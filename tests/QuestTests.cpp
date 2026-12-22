@@ -2634,10 +2634,16 @@ TEST("quest story: a quest caught up that our player never began keeps its gifts
 {
 	QuestRules::CaughtUp caught;
 	CHECK(!caught.Withholds(0x10, 0));  // begun by themselves: its gifts are theirs
-	caught.Add(0x10);
+	caught.Started(0x10, 9, "MG05", false);  // a guild's quest they joined themselves, its past put aside until then
+	caught.Started(0x10, 8, "DA01", false);
+	caught.Started(0x10, 1, "MQPaarthurnax", false);
+	CHECK(!caught.Withholds(0x10, 0));
+	caught.Started(0x10, 1, "MQ104", false);
 	CHECK(caught.Withholds(0x10, 0));
 	CHECK(!caught.Withholds(0x10, 2));  // done with a friend now: as for everyone
 	CHECK(!caught.Withholds(0x20, 0));
+	caught.Started(0x30, 10, "DLC1VQElder", true);  // begun by the story itself: the scrolls are no more given than its own items
+	CHECK(caught.Withholds(0x30, 0));
 	caught.Clear();  // a load
 	CHECK(!caught.Withholds(0x10, 0));
 }

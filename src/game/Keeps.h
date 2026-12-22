@@ -32,6 +32,9 @@ namespace Keeps
 	void BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_past = false);
 	void BeforeStart(const RE::TESQuest* a_quest);
 
+	// Whether a stage of such a quest started this one just now.
+	[[nodiscard]] bool StartedByPast(std::uint32_t a_quest);
+
 	// A reward of a quest given to our player by us (QuestRewards): the quest may take it back.
 	void Given(std::uint32_t a_quest, std::uint32_t a_item, std::uint32_t a_count);
 

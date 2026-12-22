@@ -224,6 +224,13 @@ namespace KeepRules
 			return it != starts.end() ? it->second.second : Whose::kOurs;
 		}
 
+		// Whether a quest was started last for a finished story quest our player is brought through (within MADE_FOR).
+		[[nodiscard]] bool StartedByPast(std::uint32_t a_quest, Clock::time_point a_now) const
+		{
+			const auto it = starts.find(a_quest);
+			return it != starts.end() && it->second.second == Whose::kPast && a_now - it->second.first <= MADE_FOR;
+		}
+
 		[[nodiscard]] bool OfSession(std::uint32_t a_quest, std::uint16_t a_stage, bool a_startUp, Clock::time_point a_now) { return WhoseStage(a_quest, a_stage, a_startUp, a_now) != Whose::kOurs; }
 
 		void Fragment(std::uint32_t a_quest, std::string_view a_name, Whose a_whose)

@@ -147,6 +147,11 @@ TEST("keep past: a story quest finished before us is told from one a friend play
 	CHECK(marks.WhoseStage(ELDER, 30, false, T0 + 1s) == Whose::kOurs);
 	marks.Start(ELDER, T0, Whose::kPast);
 	CHECK(marks.WhoseStage(ELDER, 0, true, T0 + 1s) == Whose::kPast);
+	CHECK(marks.StartedByPast(ELDER, T0 + KeepRules::MADE_FOR));
+	CHECK(!marks.StartedByPast(ELDER, T0 + KeepRules::MADE_FOR + 1ms));  // our player's own start, later
+	CHECK(!marks.StartedByPast(OTHER, T0 + 1s));
+	marks.Start(OTHER, T0);  // for what a friend plays now
+	CHECK(!marks.StartedByPast(OTHER, T0 + 1s));
 	marks.Fragment(ELDER, "Fragment_7", Whose::kPast);
 	CHECK(marks.Runs(ELDER, "Fragment_7") == Whose::kPast);
 	marks.Scene(ELDER, Whose::kPast);

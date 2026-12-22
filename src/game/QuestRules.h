@@ -1132,7 +1132,7 @@ namespace QuestRules
 			return std::nullopt;
 		}
 
-		// The wants held for a far friend (kFar), for the dev command.
+		// The wants held for a far friend (kFar), for the dev command: not one that waits for our player's own scene to end.
 		[[nodiscard]] std::size_t Held(const Look& a_look, Clock::time_point a_now) const
 		{
 			std::size_t n = 0;
@@ -1140,7 +1140,7 @@ namespace QuestRules
 				auto release = Release::kNone;
 				Here here;
 				auto want = w;
-				if (w.entry.kind == Entry::kStage && JudgeWant(want, a_now, a_look, release, here) == Verdict::kFar) {
+				if (w.entry.kind == Entry::kStage && JudgeWant(want, a_now, a_look, release, here) == Verdict::kFar && !want.behind) {
 					++n;
 				}
 			}
@@ -1266,6 +1266,7 @@ namespace QuestRules
 		{
 			a_here = a_look(a_want.entry, a_want.reporter);
 			a_here.reporterNear = a_here.reporterNear || a_want.nearAtStep;
+			a_want.behind = false;
 			const auto verdict = QuestRules::Judge(a_want.entry, a_want.reporter, a_here);
 			a_release = Release::kNone;
 			if (verdict == Verdict::kFarPast && a_here.notBegun) {
@@ -1420,7 +1421,15 @@ namespace QuestRules
 	class CaughtUp
 	{
 	public:
-		void               Add(std::uint32_t a_quest) { quests.insert(a_quest); }
+		// What was put aside of a quest is made here from now, as it started here. Only a story's own quest, and one
+		// that such a quest's stage started (a_byPast: DLC1VQElder, no story's by its name). A guild's or a side quest is one
+		// our player began, and gives what it gives: MG05's keystone opens MG07's door for no one who has it not.
+		void Started(std::uint32_t a_quest, std::uint8_t a_type, std::string_view a_editorId, bool a_byPast)
+		{
+			if (a_byPast || StoryQuest(a_type, a_editorId)) {
+				quests.insert(a_quest);
+			}
+		}
 		[[nodiscard]] bool Withholds(std::uint32_t a_quest, std::uint32_t a_reporter) const { return a_reporter == 0 && quests.contains(a_quest); }
 
 		void Clear() { quests.clear(); }

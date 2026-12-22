@@ -226,6 +226,13 @@ namespace Keeps
 					return false;
 				}
 			}
+			if (a_asked.act == Act::kStartScene) {  // a trigger box's too: a scene the session started once is our player's then
+				if (const auto scene = frame->self.IsObject() ? frame->self.Unpack<RE::BGSScene*>() : nullptr) {
+					std::lock_guard guard{ lock };
+					marks.Scene(scene->GetFormID(), WhoseIs(origin));
+				}
+				return true;
+			}
 			if (origin.quest == 0) {
 				if (a_asked.act == Act::kTakeAll) {
 					KeptIn(*frame, arg(0));  // a trigger's script, a mod's: nobody's stage, so it takes
@@ -233,13 +240,6 @@ namespace Keeps
 				return true;
 			}
 
-			if (a_asked.act == Act::kStartScene) {
-				if (const auto scene = frame->self.IsObject() ? frame->self.Unpack<RE::BGSScene*>() : nullptr) {
-					std::lock_guard guard{ lock };
-					marks.Scene(scene->GetFormID(), WhoseIs(origin));
-				}
-				return true;
-			}
 			if (a_asked.act == Act::kSetStage || a_asked.act == Act::kStartQuest) {
 				const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr;
 				if (quest) {
@@ -542,6 +542,12 @@ namespace Keeps
 		AskAll();
 		std::lock_guard guard{ lock };
 		marks.Start(a_quest->GetFormID(), Clock::now());
+	}
+
+	bool StartedByPast(std::uint32_t a_quest)
+	{
+		std::lock_guard guard{ lock };
+		return marks.StartedByPast(a_quest, Clock::now());
 	}
 
 	void Given(std::uint32_t a_quest, std::uint32_t a_item, std::uint32_t a_count)

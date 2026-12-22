@@ -587,7 +587,7 @@ Every game judges again by its own record before it makes anything, so a quest o
 - a value (`ModActorValue`) is lowered only as far as the quest raised it;
 - the functions that make a player another kind of being are not run at all (`src/game/CharacterCalls.h`, written by the scan: those of a script that sets the player's race, which a shared stage calls). Refusing single steps inside them would leave a player half a vampire.
 
-A quest our player had begun themselves gives what it gives, for the stages their game has not run: one done here is never made again, after a second join or a load neither. A story quest the session had finished before our player came to it (put aside at a join, and made since: `QuestRules::CaughtUp`, kept over a leave until a load; one half way in a save counts as begun by them after it, and gives the rest of its items once) gives them only what the story needs later:
+A quest our player had begun themselves gives what it gives, for the stages their game has not run: one done here is never made again, after a second join or a load neither. A story quest the session had finished before our player came to it (put aside at a join, and made since: `QuestRules::CaughtUp`, kept over a leave until a load; one half way in a save counts as begun by them after it, and gives the rest of its items once), and a quest such a story quest starts by itself, gives them only what the story needs later. A guild's or a side quest they begin after the session finished it is one they began: MG05's keystone is given, for MG07's door asks for it.
 
 | Given | Kept out, and how |
 | --- | --- |

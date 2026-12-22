@@ -1563,9 +1563,10 @@ namespace QuestSync
 		{
 			if (const auto n = maker.Unpark(a_quest, a_now); n != 0) {
 				++counts.parkedQuests;
-				{
+				if (const auto quest = QuestOf(a_quest)) {
+					const bool      byPast = Keeps::StartedByPast(a_quest);
 					std::lock_guard lock{ coSaveLock };
-					caughtUp.Add(a_quest);
+					caughtUp.Started(a_quest, static_cast<std::uint8_t>(quest->GetType()), EditorId(quest), byPast);
 				}
 				logs::info("Quests: {} started here: the session's word on it ({} entries, put aside as it never ran here) is made now", QuestName(a_quest), n);
 			}
@@ -1801,7 +1802,8 @@ namespace QuestSync
 			return false;
 		}
 		const bool done = std::ranges::any_of(Stages(a_quest), [&](const StageRead& a_read) { return a_read.index == a_stage && a_read.done; });
-		return QuestRules::SetsOffAgain(QuestRules::STAGE_RULES, EditorId(a_quest), a_stage, { ClassOf(a_quest) == Class::kShared, false, true, Current(a_quest), done });
+		// its class by its record, not ClassOf: that one's list is written on the main thread at the first session
+		return QuestRules::SetsOffAgain(QuestRules::STAGE_RULES, EditorId(a_quest), a_stage, { QuestRules::Classify(FactsOf(a_quest)) == Class::kShared, false, true, Current(a_quest), done });
 	}
 
 	bool SharesQuest(std::uint32_t a_questId)
