@@ -25,6 +25,7 @@ expect engine 0001C1B8 essential == 1 10
 bot mage --radius 60 --seconds 50 --do '8:claim:1C1B8;8.5:keep:1C1B8:1C19F'
 wait until bot:mage 'welcomed as player 2' 15
 wait until bot:mage 'owner 0001C1B8 player 2 .ours.' 25
+dev console 0001C1B8.moveto player -- set-up: back beside us, had he gone to the door
 wait 3
 dev npcs 0001C1B8
 expect reply ' role=copy .*dead=0 ' -- a copy here
@@ -47,6 +48,7 @@ expect engine 0001A68F essential == 1 10
 bot harb --radius 60 --seconds 40 --do '8:claim:1A68F;8.5:keep:1A68F:1A68E'
 wait until bot:harb 'welcomed as player 3' 15
 wait until bot:harb 'owner 0001A68F player 3 .ours.' 25
+dev console 0001A68F.moveto player -- set-up: back beside us, had he gone to the door
 wait 3
 dev npcs 0001A68F
 expect reply ' role=copy .*dead=0 ' -- a copy here
