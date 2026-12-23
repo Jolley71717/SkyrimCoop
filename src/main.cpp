@@ -28,6 +28,7 @@
 #include "game/TextureRelease.h"
 #include "game/TravelTogether.h"
 #include "game/NpcSync.h"
+#include "game/PathGuard.h"
 #include "game/PathTo.h"
 #include "game/PlayerActions.h"
 #include "game/PlayerHits.h"
@@ -35,6 +36,7 @@
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
 #include "game/ControlsBack.h"
+#include "game/WayBack.h"
 #include "game/Downed.h"
 #include "game/Pairs.h"
 #include "game/Reactions.h"
@@ -174,6 +176,7 @@ namespace
 		Pairs::ForgetWorld();
 		Downed::ForgetWorld();
 		ControlsBack::ForgetWorld();
+		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		LooseObjects::ForgetWorld();
 		Bodies::ForgetWorld();
@@ -258,6 +261,8 @@ namespace
 		Session::Frame();
 		GameThread::Stage("ControlsBack::Frame");
 		ControlsBack::Frame();  // in a session or not
+		GameThread::Stage("WayBack::Frame");
+		WayBack::Frame();
 		GameThread::Stage("RemotePlayers::TendGraveyard");
 		RemotePlayers::TendGraveyard();  // after the session's frame: a stand-in it took away is disabled in this tick
 		GameThread::Stage("RunInBackground");
@@ -343,6 +348,7 @@ namespace
 		}
 		Reactions::Install();  // our player's hits, for the copies' hit reactions they cause
 		PlayerHits::Install();  // a copy's melee blow lands only on a player it fights here (says why if not)
+		PathGuard::Install();  // the game's own fault with a rider who has no path (says why if not)
 		LooseObjects::Install();  // what explosions, hits and pickups do to loose objects (says why if not)
 		Shots::Install();  // every projectile an actor launches, said and shown (says why if not)
 		Pairs::Install();  // the load order's paired idles, by their events (kill moves said and played)
@@ -402,6 +408,7 @@ namespace
 			Pairs::ForgetWorld();
 			Downed::ForgetWorld();
 			ControlsBack::ForgetWorld();
+			WayBack::ForgetWorld();
 			Knocks::ForgetWorld();
 			LooseObjects::ForgetWorld();
 			Bodies::ForgetWorld();
@@ -501,6 +508,7 @@ namespace
 		Pairs::ForgetWorld();
 		Downed::ForgetWorld();
 		ControlsBack::ForgetWorld();
+		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		LooseObjects::ForgetWorld();
 		Bodies::ForgetWorld();
@@ -567,7 +575,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 308 bytes today: RemotePlayers' 33 and 34 bytes, NpcSync's 33, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, FaceHook's two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame, update and shutdown calls 14 each, TextureRelease's branch 14; the hooks of tables
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 322 bytes today: RemotePlayers' 33 and 34 bytes, NpcSync's 33, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, FaceHook's two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame, update and shutdown calls 14 each, TextureRelease's branch 14, PathGuard's call 14; the hooks of tables
 	// need none). Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(512);

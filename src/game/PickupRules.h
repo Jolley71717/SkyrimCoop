@@ -21,14 +21,17 @@
 //
 // The class is judged by what the engine keeps, never by a record's or a script's name, so a mod's item or plant is
 // shared as the base game's are:
-// - every loose item reference of the load order our player picks up (TESContainerChangedEvent from nothing to our player,
-//   naming the reference): a weapon, armor, ammo, a potion or food, an ingredient, misc (gold, gems, ore, clutter), a
+// - every loose item reference of the load order our player picks up (the player's PickUpObject, or an item gained from
+//   nobody whose event names its reference): a weapon, armor, ammo, a potion or food, an ingredient, misc (gold, gems, ore, clutter), a
 //   soul gem, a scroll, a torch, an apparatus. In every other game that reference goes out of the world (disabled, never
 //   deleted: a load of a save brings back what its plugin placed).
 // - every plant and tree our player harvests (a flora or a tree with something to harvest): harvested in every game, and
 //   growing back there on that game's own schedule; a harvest older than that game's respawn time is not made.
-// What stays each player's own: keys and books (each player reads their own, as with loot), a reference a quest alias
-// holds (judged by each game on its own reference), runtime references (FF: placed by one game as it ran, a dropped
+// What stays each player's own: keys and books (each player reads their own, as with loot), a persistent reference (the
+// engine keeps it itself in the inventory of whoever takes it, and it is that same reference which is put down again: one
+// taken out of the other worlds could be the one a friend has on a shelf at home), one that was persistent as it was taken
+// and is so no more (a quest's alias held it: ItselfTaken), a reference a quest alias marks as a
+// quest object (judged by each game on its own reference), runtime references (FF: placed by one game as it ran, a dropped
 // item's copy). Ore veins keep their count in their script: each player's own (no script variable is written by name).
 namespace PickupRules
 {
@@ -44,7 +47,8 @@ namespace PickupRules
 		kNotItem,    // its base is no inventory item (taken) or no plant (harvested)
 		kKey,
 		kBook,
-		kQuest,      // a quest alias holds it here
+		kQuest,      // a quest alias holds it here, as a quest object
+		kPersistent,  // a persistent reference: itself in an inventory, and again when it is put down
 		kOtherBase,  // the reference here is of another base (a mod that replaced it, an ID used again)
 		kRegrown,    // a harvest older than this game's respawn time: grown back here by now
 	};
@@ -65,6 +69,8 @@ namespace PickupRules
 			return "book";
 		case Why::kQuest:
 			return "quest";
+		case Why::kPersistent:
+			return "persistent";
 		case Why::kOtherBase:
 			return "otherBase";
 		case Why::kRegrown:
@@ -73,9 +79,14 @@ namespace PickupRules
 		return "?";
 	}
 
+	// Whether a reference is one the engine keeps itself in an inventory: persistent now (a_persistent), or once taken as such
+	// (a_carried, a mark its save keeps). A quest's alias makes one persistent only for a while; what was taken meanwhile and
+	// put down is the same reference still, on a shelf at home, when the quest has let go of it.
+	[[nodiscard]] constexpr bool ItselfTaken(bool a_persistent, bool a_carried) { return a_persistent || a_carried; }
+
 	// Whether our player's pickup of a reference of this item kind is the session's (the sender's judge; the receiver
 	// judges again on its own reference, with its quest aliases).
-	[[nodiscard]] constexpr Why Takeable(ItemKind a_kind, bool a_runtimeRef, bool a_questAlias)
+	[[nodiscard]] constexpr Why Takeable(ItemKind a_kind, bool a_runtimeRef, bool a_questAlias, bool a_persistent)
 	{
 		if (a_runtimeRef) {
 			return Why::kRuntime;
@@ -90,7 +101,7 @@ namespace PickupRules
 		default:
 			break;
 		}
-		return a_questAlias ? Why::kQuest : Why::kShared;
+		return a_questAlias ? Why::kQuest : a_persistent ? Why::kPersistent : Why::kShared;
 	}
 
 	// Whether our player's harvest of a reference is the session's.
@@ -112,8 +123,9 @@ namespace PickupRules
 		std::uint32_t base = 0;          // its base form
 		ItemKind      item = ItemKind::kOther;  // its base as an inventory item (kOther: none)
 		bool          plant = false;     // its base is a flora, or a tree with something to harvest
-		bool          questAlias = false;  // a quest alias holds it here
-		bool          inCell = false;    // in a cell (not in an inventory: a persistent item picked up stays itself there)
+		bool          questAlias = false;  // a quest alias holds it here, as a quest object
+		bool          persistent = false;  // the engine keeps it itself in an inventory, or did (ItselfTaken)
+		bool          inCell = false;    // in a cell (not in an inventory)
 		bool          attached = false;  // ... and that cell is attached (loaded around a player here)
 		bool          disabled = false;
 		bool          deleted = false;
@@ -163,7 +175,7 @@ namespace PickupRules
 			}
 			return { Verdict::kApply, Why::kShared };
 		}
-		if (const auto why = Takeable(a_ref.item, false, a_ref.questAlias); why != Why::kShared) {
+		if (const auto why = Takeable(a_ref.item, false, a_ref.questAlias, a_ref.persistent); why != Why::kShared) {
 			return { Verdict::kSkip, why };
 		}
 		if (a_ref.deleted) {
@@ -613,6 +625,55 @@ namespace PickupRules
 
 		std::unordered_map<std::uint32_t, State> seen;
 		std::uint64_t                            forgot = 0;
+	};
+
+	// One word for each loose item our player gains. The engine takes a reference out of the world in the player's own
+	// PickUpObject, and sends the event of the item gained from inside it. That event names the reference only when the item
+	// keeps it (a persistent one), so the call says what was taken, and the event is heard only outside of it: a script that
+	// puts a reference straight into our player's inventory. One of these a thread.
+	class Gains
+	{
+	public:
+		enum class Heard : std::uint8_t
+		{
+			kInCall,   // the item of the pick-up under way: its call tells of it
+			kNamed,    // a reference put in the inventory with no pick-up
+			kUnnamed,  // no reference: a script's item, a quest's reward
+		};
+
+		// A pick-up begins. a_loose: its reference lay in the world (in a cell, not disabled): a trader's own is picked up by
+		// the same call, out of their chest.
+		void Begin(std::uint32_t a_ref, std::uint32_t a_base, bool a_loose) { calls.push_back({ a_ref, a_base, a_loose }); }
+
+		// The pick-up is over: the reference our player took from the world, or none. a_out: it is out of the world now (the
+		// engine takes no item it calls unplayable, and leaves it lying there).
+		std::optional<std::uint32_t> End(bool a_out)
+		{
+			if (calls.empty()) {
+				return std::nullopt;
+			}
+			const auto call = calls.back();
+			calls.pop_back();
+			return call.loose && a_out ? std::optional{ call.ref } : std::nullopt;
+		}
+
+		// An item came to our player from nobody. a_ref: the reference its event names, 0 for none.
+		[[nodiscard]] Heard Gained(std::uint32_t a_base, std::uint32_t a_ref) const
+		{
+			if (!calls.empty() && calls.back().base == a_base) {
+				return Heard::kInCall;
+			}
+			return a_ref != 0 ? Heard::kNamed : Heard::kUnnamed;
+		}
+
+	private:
+		struct Call
+		{
+			std::uint32_t ref = 0;
+			std::uint32_t base = 0;
+			bool          loose = false;
+		};
+		std::vector<Call> calls;
 	};
 
 	// The references this game told the session of or made from its word since the welcome or the load: a friend's word on
