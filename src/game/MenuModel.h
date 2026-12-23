@@ -31,6 +31,16 @@ namespace MenuModel
 		std::uint64_t lobby = 0;
 	};
 
+	// Sleep and wait together (src/game/Rest.h), as the menu needs it.
+	struct Rest
+	{
+		bool               can = false;         // there is somebody to ask, and no ask stands
+		bool               answerable = false;  // one stands, and our yes or no still counts
+		bool               ours = false;        // it is our player's own
+		Protocol::RestWord word = Protocol::RestWord::kNone;  // our player's answer to it
+		std::string        lines;               // the ask in words, "" with none
+	};
+
 	// What the menu shows of the game and the session.
 	struct World
 	{
@@ -47,6 +57,7 @@ namespace MenuModel
 		bool                     asking = false;   // Steam is asked to put us in a friend's session
 		std::string              notice;           // the last thing that went wrong, "" for nothing
 		Settings::Values         settings;         // as the file has them (Config::Saved)
+		Rest                     rest;
 	};
 
 	// What the game is asked to do.
@@ -62,6 +73,10 @@ namespace MenuModel
 			kLeave,
 			kWrite,  // key = value in the settings
 			kClose,
+			kRestAsk,  // value: hours
+			kRestNo,   // refuse, take a yes back, or give our own ask up
+			kRestYes,
+			kRestToo,  // yes, and our player sleeps or waits as well
 		};
 		Kind          kind = Kind::kClose;
 		std::string   key;
@@ -94,6 +109,7 @@ namespace MenuModel
 		kStop,  // "stop hosting?", when friends are in the game
 		kSettings,
 		kOptions,  // one setting's, as a list
+		kRest,     // how many hours to ask for
 	};
 
 	// One row as the screen has it.
@@ -129,6 +145,7 @@ namespace MenuModel
 	};
 
 	inline constexpr std::size_t ROWS_SHOWN = 11;
+	inline constexpr std::size_t REST_HOURS_FIRST = 8;  // where the hours' page starts
 
 	// Where things are on the menu's own 1280 by 720 stage, which the game fits in the middle of any screen.
 	namespace Layout
@@ -174,6 +191,13 @@ namespace MenuModel
 			pages.assign(1, { Page::kMain });
 			editor.reset();
 			waitingFor = {};
+		}
+
+		// On the page that asks for hours (our player opened the game's own Sleep/Wait menu with nobody asked).
+		void OpenRest()
+		{
+			Open();
+			Go(Page::kRest, {}, REST_HOURS_FIRST - 1);
 		}
 
 		[[nodiscard]] Page At() const { return pages.back().page; }
@@ -320,7 +344,7 @@ namespace MenuModel
 		// The player left the session, or got in one: the page that asked about it is over.
 		void SessionChanged()
 		{
-			if (!editor && (At() == Page::kFriends || At() == Page::kStop)) {
+			if (!editor && (At() == Page::kFriends || At() == Page::kStop || At() == Page::kRest)) {
 				pages.resize(1);
 				pages.back().focus = 0;
 			}
@@ -425,6 +449,23 @@ namespace MenuModel
 			if (a_id == "close") {
 				return Command{ Command::Kind::kClose };
 			}
+			if (a_id == "rest") {
+				Go(Page::kRest, {}, REST_HOURS_FIRST - 1);
+				return std::nullopt;
+			}
+			if (a_id.starts_with("hours:")) {
+				pages.pop_back();
+				return Command{ .kind = Command::Kind::kRestAsk, .value = std::string{ a_id.substr(6) } };
+			}
+			if (a_id == "rest_no") {
+				return Command{ Command::Kind::kRestNo };
+			}
+			if (a_id == "rest_yes") {
+				return Command{ Command::Kind::kRestYes };
+			}
+			if (a_id == "rest_too") {
+				return Command{ Command::Kind::kRestToo };
+			}
 			if (a_id == "type") {
 				const auto key = std::string{ pages.back().key };
 				const auto now = MenuRows::Value(key, a_world.settings);
@@ -523,6 +564,28 @@ namespace MenuModel
 				}
 				add("settings", "menu.settings", "menu.settings.what");
 				add("close", "menu.close");
+				// Below the rest, so an ask that comes or goes while the player is about to press Enter moves no other row; and
+				// the refusal first, where the row that asks was: a key meant for that one never agrees to anything.
+				if (a_world.rest.can) {
+					add("rest", "rest.menu", "rest.menu.what");
+				} else if (a_world.rest.answerable) {
+					add("rest_no", a_world.rest.ours ? "rest.stop" : "rest.no", a_world.rest.ours ? "rest.stop.what" : "rest.no.what");
+					if (!a_world.rest.ours) {
+						const auto chosen = [&](Row& a_row, Protocol::RestWord a_word) {
+							if (a_world.rest.word == a_word) {
+								a_row.value = Text::Get("value.chosen");
+							}
+						};
+						chosen(add("rest_yes", "rest.yes", "rest.yes.what"), Protocol::RestWord::kYes);
+						chosen(add("rest_too", "rest.too", "rest.too.what"), Protocol::RestWord::kYesRest);
+					}
+				}
+				break;
+			case Page::kRest:
+				for (int hours = 1; hours <= Protocol::MAX_REST_HOURS; ++hours) {
+					rows.push_back({ "hours:" + std::to_string(hours), Text::Format("rest.hours", { { "hours", hours } }), {}, Text::Get("rest.hours.what") });
+				}
+				add("back", "menu.back");
 				break;
 			case Page::kFriends:
 				for (std::size_t i = 0; i < a_world.friends.size(); ++i) {
@@ -581,6 +644,8 @@ namespace MenuModel
 				return Text::Get("menu.settings");
 			case Page::kOptions:
 				return Text::Get(MenuRows::Find(pages.back().key)->name);
+			case Page::kRest:
+				return Text::Get("rest.menu");
 			case Page::kMain:
 				break;
 			}
@@ -594,6 +659,8 @@ namespace MenuModel
 				return !a_world.friends.empty() ? std::string{} : Text::Get(a_world.looked ? "menu.no_friends" : "menu.looking");
 			case Page::kStop:
 				return Text::Get("menu.stop.what");
+			case Page::kRest:
+				return Text::Get("rest.menu.what");
 			case Page::kMain:
 				break;
 			default:
@@ -611,6 +678,9 @@ namespace MenuModel
 			}
 			if (!a_world.welcomed) {
 				return Text::Get(a_world.role == Role::kHost ? "menu.starting" : "menu.joining");
+			}
+			if (!a_world.rest.lines.empty()) {
+				return a_world.rest.lines;
 			}
 			body = Text::Get(a_world.role == Role::kHost ? "menu.hosting" : "menu.joined");
 			if (a_world.pingMs >= 0 && a_world.role == Role::kFriend) {

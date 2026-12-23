@@ -81,6 +81,13 @@
 //                          both; in neither it is refused, and the bot's exit code is 6 (Held)
 //   down waiting|gettingup|up   it is downed and waits for help, gets up, is up (Downed)
 //   help ID                helps that downed player up (HelpUp)
+//   rest HOURS             asks to sleep or wait that many hours, 1 to 24 (RestAsk; docs/DESIGN.md, "Sleep and wait together")
+//   restanswer yes|too|no  answers the ask that stands (RestAnswer; no from its asker gives it up)
+//   restall yes|too|no|off   answers each ask of another's so as it comes
+//   restself free|fight|talk|menu|loading|down   what keeps its player from now on, said with every ask (free by default)
+//   restbegin              its Sleep/Wait menu is up (RestDo; once it heard "phase 1", as a game does)
+//   restdone HOURS         ... and shut, that many hours passed there; as the clock's owner (clock) it moves its own clock by
+//                          hours everyone agreed to, by itself
 //   leave                  leaves the session (a goodbye, as a player quitting does)
 //   rejoin                 joins again, with the same identity
 //   quit                   ends the bot now (its exit code as at --seconds)
@@ -170,6 +177,12 @@ namespace BotScript
 		kGetUp,
 		kDown,
 		kHelp,
+		kRest,
+		kRestAnswer,
+		kRestAll,
+		kRestSelf,
+		kRestBegin,
+		kRestDone,
 		kLeave,
 		kRejoin,
 		kQuit,
@@ -188,7 +201,7 @@ namespace BotScript
 		Verb               verb = Verb::kStand;
 		std::vector<Point> points;      // at, goto (one); path, loop (two or more... or one)
 		float              value = 0;   // at: heading degrees; circle: radius; speed; face: degrees; jump: height; jumpevery: seconds; depth;
-		                                // hit: points; hitplayer, healplayer: magnitude; clock: hour; act, react: a stagger's size; drop: how far it is tempered
+		                                // hit: points; hitplayer, healplayer: magnitude; clock: hour; rest, restdone: hours; act, react: a stagger's size; drop: how far it is tempered
 		float              way = 0;     // act, react: a stagger's way, a share of a turn
 		std::string        event;       // act, react: the graph event
 		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes); takedrops, helpall, door; act, react: a size is given;
@@ -201,7 +214,7 @@ namespace BotScript
 		std::uint32_t      ammo = 0;    // shoot; drop: the enchantment's charge
 		std::uint32_t      count = 1;   // take, put, drop, shoot; queststage: the stage
 		std::uint8_t       index = 0;   // hitplayer, healplayer: its effect; trap: its kind (Protocol::TrapKind)
-		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state
+		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state; restanswer, restall: Protocol::RestWord; restself: Protocol::RestBlock
 		std::vector<Protocol::LentItem> lent;  // use; wear: what it puts on
 		std::string        said;        // say: the line; drop: the item's name
 		std::string        text;        // the line as written (the verb and its words), for the bot's log
@@ -619,6 +632,40 @@ namespace BotScript
 			a.verb = Verb::kHelp;
 			if (n != 1 || !Replay::detail::Number(a_words[1], a.player) || a.player == 0) {
 				return bad("help ID");
+			}
+		} else if (verb == "rest" || verb == "restdone") {
+			a.verb = verb == "rest" ? Verb::kRest : Verb::kRestDone;
+			if (n != 1 || !Float(a_words[1], a.value) || a.value < 0.0f || a.value > Protocol::MAX_REST_HOURS || (verb == "rest" && (a.value < 1.0f || a.value != std::floor(a.value)))) {
+				return bad(verb == "rest" ? "rest HOURS (1 to 24)" : "restdone HOURS (0 to 24)");
+			}
+		} else if (verb == "restanswer") {
+			a.verb = Verb::kRestAnswer;
+			constexpr std::string_view words[] = { "no", "yes", "too" };  // Protocol::RestWord, from kNo
+			const auto it = std::ranges::find(words, n == 1 ? a_words[1] : std::string_view{});
+			if (it == std::end(words)) {
+				return bad("restanswer yes|too|no");
+			}
+			a.flags = static_cast<std::uint8_t>(1 + (it - std::begin(words)));
+		} else if (verb == "restall") {
+			a.verb = Verb::kRestAll;
+			constexpr std::string_view words[] = { "off", "no", "yes", "too" };  // Protocol::RestWord
+			const auto it = std::ranges::find(words, n == 1 ? a_words[1] : std::string_view{});
+			if (it == std::end(words)) {
+				return bad("restall yes|too|no|off");
+			}
+			a.flags = static_cast<std::uint8_t>(it - std::begin(words));
+		} else if (verb == "restself") {
+			a.verb = Verb::kRestSelf;
+			constexpr std::string_view words[] = { "free", "fight", "talk", "menu", "loading", "down" };  // Protocol::RestBlock
+			const auto it = std::ranges::find(words, n == 1 ? a_words[1] : std::string_view{});
+			if (it == std::end(words)) {
+				return bad("restself free|fight|talk|menu|loading|down");
+			}
+			a.flags = static_cast<std::uint8_t>(it - std::begin(words));
+		} else if (verb == "restbegin") {
+			a.verb = Verb::kRestBegin;
+			if (n != 0) {
+				return bad("restbegin");
 			}
 		} else {
 			a_why = std::format("no verb {}", verb);

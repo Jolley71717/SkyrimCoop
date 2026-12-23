@@ -4,6 +4,7 @@
 #include "Text.h"
 #include "game/LocalPlayer.h"
 #include "game/MenuModel.h"
+#include "game/Rest.h"
 #include "net/Session.h"
 #include "steam/Steam.h"
 
@@ -324,6 +325,7 @@ namespace Menu
 			world.asking = steamBy != Clock::time_point{};
 			world.notice = Session::Problem();
 			world.settings = Config::Saved();
+			world.rest = Rest::ForMenu();
 			return world;
 		}
 
@@ -460,6 +462,18 @@ namespace Menu
 				} else if (a_command.key == "sLanguage") {
 					Text::Load();
 				}
+				break;
+			case Kind::kRestAsk:
+				Rest::Ask(static_cast<std::uint8_t>(std::stoul(a_command.value)));
+				break;
+			case Kind::kRestNo:
+				Rest::Answer(Protocol::RestWord::kNo);
+				break;
+			case Kind::kRestYes:
+				Rest::Answer(Protocol::RestWord::kYes);
+				break;
+			case Kind::kRestToo:
+				Rest::Answer(Protocol::RestWord::kYesRest);
 				break;
 			case Kind::kClose:
 				// The game's own handlers take a key as it comes up: with the menu gone by then, the Esc that closed it
@@ -637,7 +651,7 @@ namespace Menu
 			for (const auto& row : shown.rows) {
 				rows += std::format("{}{}{}{}", rows.empty() ? "" : ",", row.id, row.enabled ? "" : "(off)", row.personal || row.value.empty() ? std::string{} : ":" + row.value);
 			}
-			constexpr std::array PAGES{ "main"sv, "friends"sv, "stop"sv, "settings"sv, "options"sv };
+			constexpr std::array PAGES{ "main"sv, "friends"sv, "stop"sv, "settings"sv, "options"sv, "rest"sv };
 			const auto [x, y] = CursorOnStage();
 			const auto controls = RE::PlayerControls::GetSingleton();
 			return std::format("open={} page={} focus={} top={} typing={} waiting={} movie={} titleWidth={} cursor={:.0f},{:.0f} held={} problem={} rows={}", open ? 1 : 0,
@@ -751,6 +765,15 @@ namespace Menu
 		}
 		SetTextInput(model.Typing() && !closing);
 		Show(now);
+	}
+
+	bool OpenRest()
+	{
+		if (!Open()) {
+			return false;
+		}
+		model.OpenRest();
+		return true;
 	}
 
 	bool IsOpen()

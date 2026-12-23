@@ -19,6 +19,9 @@ namespace Menu
 
 	[[nodiscard]] bool IsOpen();
 
+	// Opened on the page that asks the others for hours (Rest.cpp). False while it cannot come up: another menu, a load.
+	bool OpenRest();
+
 	// For the developer channel's `menu`: "open", "close", "press <key> [...]", or nothing for what it shows: one line,
 	// key=value, never a name, a password or an address.
 	[[nodiscard]] std::string Command(std::string_view a_args);

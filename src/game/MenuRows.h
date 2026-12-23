@@ -56,6 +56,8 @@ namespace MenuRows
 		{ "sLanguage", "set.language", "set.language.what", Kind::kList, Applies::kNow },
 		{ "iKeyMenu", "set.key", "set.key.what", Kind::kKey, Applies::kNow },
 		{ "iFollowKey", "set.followkey", "set.followkey.what", Kind::kKey, Applies::kNow },
+		{ "iRestKey", "set.restkey", "set.restkey.what", Kind::kKey, Applies::kNow },
+		{ "bAgreeToRest", "set.agreerest", "set.agreerest.what", Kind::kChoice, Applies::kNow },
 		{ "bSteam", "set.steam", "set.steam.what", Kind::kChoice, Applies::kNextStart },
 		{ "sLogLevel", "set.log", "set.log.what", Kind::kChoice, Applies::kNow },
 	});
@@ -170,6 +172,12 @@ namespace MenuRows
 		}
 		if (a_key == "iFollowKey") {
 			return std::to_string(a_values.followKey);
+		}
+		if (a_key == "iRestKey") {
+			return std::to_string(a_values.restKey);
+		}
+		if (a_key == "bAgreeToRest") {
+			return yes(a_values.agreeToRest);
 		}
 		if (a_key == "bSteam") {
 			return yes(a_values.steam);

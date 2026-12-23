@@ -53,6 +53,11 @@ namespace Settings
 		// The key that follows a friend's fast travel or carriage ride (src/game/TravelRules.h): a keyboard scan code, F7
 		// unless set; 0: none (no offers shown).
 		std::uint32_t followKey = 0x41;
+		// Sleep and wait together (src/game/Rest.h): the key that agrees to a friend's ask, a keyboard scan code, F6 unless
+		// set; 0: none (the menu has the answers).
+		std::uint32_t restKey = 0x40;
+		// Our player agrees to a friend's ask by themselves (the hours still wait until they are free). Off: always asked.
+		bool agreeToRest = false;
 		// The game's own texture leak is fixed while this plugin is loaded (src/game/TextureRelease.h). Counts when the game
 		// starts.
 		bool fixTextureLeak = true;
@@ -169,6 +174,17 @@ namespace Settings
 			} else {
 				note("iFollowKey = " + *key + " is not a key's scan code (0 to 255); it is " + std::to_string(values.followKey));
 			}
+		}
+		if (const auto key = IniFile::GetValue(a_text, "iRestKey")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*key, number) && number <= 255) {
+				values.restKey = number;
+			} else {
+				note("iRestKey = " + *key + " is not a key's scan code (0 to 255); it is " + std::to_string(values.restKey));
+			}
+		}
+		if (const auto agree = IniFile::GetValue(a_text, "bAgreeToRest")) {
+			values.agreeToRest = detail::ParseBool(*agree, values.agreeToRest);
 		}
 		if (const auto fix = IniFile::GetValue(a_text, "bFixTextureLeak")) {
 			values.fixTextureLeak = detail::ParseBool(*fix, values.fixTextureLeak);

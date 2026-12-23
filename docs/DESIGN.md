@@ -371,7 +371,7 @@ Since protocol 9. Not tested in a game yet; the rig step `clock` is ready for it
 - From then on the two day counts are kept a fixed number of days apart, and each move of the owner's (a wait, a sleep, the hours passing) is the friend's too. A move forward stops at 23.99 for the game to roll its own date over (its calendar and its timers see midnight), then goes on.
 - The day count moves with the hour we set (`GameDaysPassed`), as it does when the game waits; a console `set gamehour` moves the hour alone, and is followed the same way.
 - The two are lined up afresh when the offset no longer fits (the owner loaded a save, or set its hour by hand), when another player becomes the owner, when a move would be more than 72 hours, or when a move back would cross midnight.
-- A friend's own wait or sleep is undone: back to the owner's hour within the day. Nothing is moved while that wait runs: the engine passes the hours itself with its Sleep/Wait menu open and ends the wait by the clock, so following holds until the menu shuts, and the owner's clock is lined up from where the wait left the friend. (Fast travel, a carriage, jail and training jump the clock at once with no menu running, and are followed like any other jump.) One that crossed midnight cannot go back without the date going back: that friend goes on to the owner's hour the next day. The owner's game never follows anyone.
+- A friend's own wait or sleep that nobody agreed to is undone (one everyone agreed to moves the session's clock: "Sleep and wait together" below): back to the owner's hour within the day. Nothing is moved while that wait runs: the engine passes the hours itself with its Sleep/Wait menu open and ends the wait by the clock, so following holds until the menu shuts, and the owner's clock is lined up from where the wait left the friend. (Fast travel, a carriage, jail and training jump the clock at once with no menu running, and are followed like any other jump.) One that crossed midnight cannot go back without the date going back: that friend goes on to the owner's hour the next day. The owner's game never follows anyone.
 
 **Timescale.** A friend's game runs at the owner's timescale. Its own is kept: it goes into its saves (set back just before a save is written, the owner's again on the next tick) and is set back when the session ends. A save loaded in the session has its own timescale, which is kept as the game's own from then on.
 
@@ -392,6 +392,40 @@ Since protocol 9. Not tested in a game yet; the rig step `clock` is ready for it
 **Not yet:**
 - A weather a quest's script (not magic) forces in a friend's game stays in that game, held there, until the script lets it go.
 - Weather inside (none) and under a sky other than the owner's (another worldspace on its own climate) is each game's own.
+
+### Sleep and wait together
+
+Since protocol 49. Not run in a game yet; the fast lane `rest` is ready for it. The server's book is `common/RestBook.h`, this game's rules `src/game/RestRules.h` (both free of the game), the game side `src/game/Rest`. There is no second clock: agreed hours are a move of the clock owner's own clock, and every other game follows it as it follows any other (above).
+
+**The question.** With others in the session, our Sleep/Wait menu stays up only once everyone has agreed. Opened before that, it is shut again at once and the mod's menu comes up on a page that asks for how many hours, 1 to 24. The asker plays on; the menu says who is waited for and why, and has a row to stop asking. The others get a notice; the rest key (`iRestKey`, F6) agrees, and the mod's menu has Refuse, Agree, and Agree and rest too. With `bAgreeToRest = true` a player's game agrees by itself (off as it ships). When all have agreed and are free, everyone is told, and who asked (and who said they rest too) uses the bed or the Wait menu as usual, for at most the hours agreed. Alone in the session nothing is asked.
+
+**What counts as a yes.** Only a yes, from that player's own connection. The server holds the rules:
+
+| Case | What happens |
+|---|---|
+| No answer | Not agreed: after 60 seconds the ask ends and nobody's clock moves. |
+| A refusal | Ends the ask at once; also after a yes, until somebody rests. |
+| In a fight, in a talk, in a menu or a scene, on a loading screen, down or dead | Their yes stands, and the hours wait until they are free, for 90 seconds from the last yes; then the ask ends. The notice of an ask is shown once they can see it. Down is the server's own knowledge (`kDowned`), the rest is that game's word, said again every 2 seconds: one not heard for 8 seconds is waited for, as a loading screen can stop a game's main loop and the mod with it. |
+| In another cell or world | Asked the same. |
+| Somebody leaves | Not waited for any more. The asker leaving ends the ask. |
+| Somebody joins | Before anyone rests: asked too, with 60 seconds to answer. Once the hours run: told, not asked; they get the clock as any joiner does. |
+| A second player asks meanwhile | One ask at a time: theirs is a yes to the first when that is for no more hours than they wanted. |
+| Everyone agreed, nobody rests | Ends after 90 seconds. A menu opened and shut again passes nothing and may be opened again in that time. |
+| A fight begins once somebody rests | The hours pass all the same: they were agreed to. A rest ends within 3 minutes, its menu open and untouched too. |
+
+No ask stands longer than 5 minutes, whatever its players do, and nobody's game is ever held still for one: only the resting player's own menu is up.
+
+**The hours.** The resting game says what passed in its menu, read from its calendar. The server takes the longest rest, never more than was agreed, and names the clock's owner, whose game moves its own clock by them (`Follower::Pass`: through each midnight one at a time, past a wait or a load of its own) and says so. They count from the day count the owner's game had as the first rest began, so what the owner slept itself or its clock ran since is in them and nothing passes twice. If the owner leaves before it has said so, the next owner is given them, reckoned the same way; no new ask is taken until then (60 seconds at most). A friend who rested is ahead until the owner's clock has moved: its game does not follow it back meanwhile (15 seconds at most after the server's word).
+
+**Hours nobody agreed to.** The menu is asked to shut twice a second for 5 seconds. Should it stay, a friend's hours are undone as before, and the clock owner's are not said while they run and are taken back once it shuts, within the day; across midnight they stay (nothing here goes back across midnight), and the others follow. A follower's clock that is moved on by an hour or more nobody asked about (the owner's fast travel, a jail) now says so on the screen.
+
+**What the hours do to each player.** The sleeper sleeps by the game's own menu, so what sleep gives or changes (Rested and Well Rested, healing, a level-up, a vampire's or a werewolf's changes) is the sleeper's alone. The others' games only see their clock move (`GameHour` and `GameDaysPassed`), as they always did for the host's sleep: no sleep event, no move, no item touched, no healing. What a game counts from the date goes on by the hours in every game: a shop's stock, cells, bounties, a vampire's hunger, a disease. Survival Mode's hunger, tiredness and cold are its own scripts' in each game; they may count the hours (the row that agrees says so). Whether they do is not known: no game has shown it, and the mod neither feeds, warms nor rests anyone for them.
+
+**Broken or dishonest games.** An answer is always the sender's own, and to an ask by its number. Hours are 1 to 24 or refused, no number is refused, and hours from a player who does not rest by this ask, or before everyone agreed, are nothing. An ask that came to nothing makes that player wait 30 seconds before the next, twice as long each time in a row up to 10 minutes, also after leaving and coming back; an agreed one clears it. All their words together have a burst of 16, then 4 a second. A state that does not hold together (more hours passed than agreed) is refused by the games too. The log names players by number.
+
+**Messages:** `kRestAsk` 200, `kRestAnswer` 201, `kRestSelf` 202 (what keeps our player, only while an ask stands), `kRestDo` 203, `kRestState` 204 (the whole ask at each change). None carries a form.
+
+**Open, for a game to show:** whether hiding the Sleep/Wait menu (`UIMessageQueue`, `kHide`) is the clean cancel for a bed and in the middle of a wait; what scripts and Survival Mode make of a calendar that moves without a sleep.
 
 ### Containers and loot
 
@@ -687,7 +721,8 @@ Choices made to keep moving. Each is the obvious option, cheap to change now, an
 | Location aliases are the host's too: read from the quest's alias-to-location map and written into the record's forced location for the start, both found and checked by each game at load (an engine layout not in CommonLibSSE-NG). A radiant job a friend already ran with another location is stopped and started again once. | Leave locations each game's own pick, or share them through the game's scripts (`ForceLocationTo`) once that is tried in a game. |
 | Whether to ever build on another project's GPL code. | [PRIOR-ART.md](PRIOR-ART.md) sets out what that would and would not allow. Nothing has been taken. |
 | Proton and the Steam Deck are reported in the log and otherwise untested. | Test them from phase 1. |
-| The session's clock is the host's, else the player there longest, and a friend's own wait or sleep is undone (pulled back to the owner's hour within the day). | Let a friend's wait or sleep move everyone (any player may pass time), or let each game keep its own hour. |
+| The session's clock is the host's, else the player there longest. Hours slept or waited pass for everyone, whoever sleeps, and only once every player has agreed (protocol 49). | Let any player pass time without asking, let only the host, or let a majority decide; or let each game keep its own hour. |
+| Who agrees to hours is told of Survival Mode's needs, and the mod does not touch them: each game counts the hours its own clock moved by. | Hold hunger, tiredness and cold still over a friend's hours, by the Survival Mode mod's own globals, once a game has shown what they do. |
 | A friend's clock never goes back across midnight: a friend just past midnight while the owner is just before it (or one that waited past midnight itself) goes on to the owner's hour the next day, nearly a day forward, its date rolling over. | Go back across midnight, the date going back a day (timers and calendars that saw midnight would run twice). |
 | The timescale follows the owner's in the session; each game's own goes into its saves. | Each game keeps its own timescale. |
 | The owner's weather is set without an override, so a script's override in a friend's game is held and a climate may roll its own weather between reports. | Set it with an override while following, which a quest's or a shout's weather would then fight. |

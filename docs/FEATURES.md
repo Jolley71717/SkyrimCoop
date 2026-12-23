@@ -283,9 +283,9 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* nothing shared but the furniture animation; giving moves the result.
 
-**Time and weather.** The host's clock and weather are everyone's. When the host sleeps or waits, everyone's day moves on; a friend who sleeps or waits is brought back to the host's time of day.
+**Time and weather.** The host's clock and weather are everyone's. Anyone may sleep or wait, the host or a friend, once everyone has agreed: opening the bed's or the Wait menu asks the others for a number of hours, everyone plays on meanwhile, and when all have agreed and nobody is in a fight, a conversation, a menu, a loading screen or down, the one who asked sleeps or waits as usual and the hours pass for all. Nobody's silence is a yes, a refusal ends it, and no other player is moved, put to sleep or given what sleep gives. In Survival Mode each player's own hunger, tiredness and cold may count the hours, which the question says. Written, not run in a game yet ([DESIGN.md](DESIGN.md), "Sleep and wait together").
 
-*How:* the sister mod's clock (host's time sent, others follow) and weather while in the same worldspace as the host; Clear Skies from a friend is sent to the host.
+*How:* the server keeps who asked and who agreed, and the hours go through the one session clock: the sister mod's clock (host's time sent, others follow) and weather while in the same worldspace as the host; Clear Skies from a friend is sent to the host.
 
 **Cells, interiors and travel.** Everyone goes where they like: two players can be in two different dungeons. A friend shows in your game when you are in the same interior or near them outside. Through a door, a friend leaves your game and shows up again when you come through. A friend can be teleported to another (not in combat or a conversation), and fast travel offers to bring the group along.
 

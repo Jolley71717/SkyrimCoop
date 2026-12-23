@@ -36,6 +36,7 @@
 #include "game/QuestSync.h"
 #include "game/Traps.h"
 #include "game/RemotePlayers.h"
+#include "game/Rest.h"
 #include "game/Riding.h"
 #include "game/Allies.h"
 #include "game/PlayerHits.h"
@@ -522,6 +523,13 @@ namespace DevCommands
 		std::string TravelCommand(std::string_view a_args)
 		{
 			return TravelTogether::Command(a_args);
+		}
+
+		// rest [ask <hours> | yes | too | no | key]: sleep and wait together: the ask that stands and what our game does about
+		// it; `ask` to `no` answer as the menu does, `key` presses the rest key (Rest::Command).
+		std::string RestCommand(std::string_view a_args)
+		{
+			return Rest::Command(a_args);
 		}
 
 		// sit [find <kind> [radius] | off <id>]: who sits in what, ours and each actor another game says is in furniture
@@ -1828,6 +1836,7 @@ namespace DevCommands
 			{ "markers", MarkersCommand },
 			{ "mapshare", MapShareCommand },
 			{ "travel", TravelCommand },
+			{ "rest", RestCommand },
 			{ "peace", PeaceCommand },
 			{ "objects", ObjectsCommand },
 			{ "bodies", BodiesCommand },

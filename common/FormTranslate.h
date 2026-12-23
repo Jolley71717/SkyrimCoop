@@ -187,6 +187,11 @@ namespace FormTranslate
 		case MT::kAskPickups:
 		case MT::kAskTraps:
 		case MT::kQuestResetSeen:
+		case MT::kRestAsk:  // hours, players and words: no form
+		case MT::kRestAnswer:
+		case MT::kRestSelf:
+		case MT::kRestDo:
+		case MT::kRestState:
 			return false;
 		}
 		return false;  // a type this version does not know
