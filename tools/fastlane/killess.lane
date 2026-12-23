@@ -162,11 +162,11 @@ dev lookat 0001348A aim
 wait 2
 dev lookat stop
 expect engine 0001348A dead == 0
-dev pad trigger r 1 150 -- one plain blow of our player's own
-expect engine 0001348A dead == 1 5 -- it struck him dead (engine state); a blow that missed is no verdict
 
 step byus
 need game
+dev pad trigger r 1 150 -- one plain blow of our player's own (in this step: a step reads only what is said after it begins)
+expect engine 0001348A dead == 1 5 -- it struck him dead (engine state); red here alone is a blow that missed, no verdict on the mod
 wait until game 'NPCs: 0001348A died here \(killer: player [0-9]+' 10
 expect game has 'NPCs: 0001348A died here \(killer: player 1; the engine.s killer 00000014, the last friend.s hit none\)' -- by the engine's word, not by a last hit
 wait until bot:plain 'npc 0001348A died killer [0-9]+' 5
