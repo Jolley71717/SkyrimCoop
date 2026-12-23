@@ -183,6 +183,8 @@ namespace
 		case V::kQuestLooks:
 		case V::kAct:
 		case V::kReact:
+		case V::kHover:
+		case V::kNpcRace:
 		case V::kKnock:
 		case V::kGetUp:
 		case V::kDown:
@@ -1079,6 +1081,12 @@ int main(int argc, char* argv[])
 				}
 			}
 			break;
+		case V::kHover:
+			Net::Send(peer, Protocol::Encode(Protocol::Hover{ .hovers = a_action.on }), true);
+			break;
+		case V::kNpcRace:
+			Net::Send(peer, Protocol::Encode(Protocol::NpcRace{ .key = key(a_action.ref), .race = a_action.item }), true);
+			break;
 		case V::kKnock:
 			knockKind = a_action.on ? Protocol::KnockKind::kParalysis : Protocol::KnockKind::kPush;
 			sendKnock(Protocol::KnockPhase::kDown, knockKind, a_now);
@@ -1206,7 +1214,20 @@ int main(int argc, char* argv[])
 							std::cout << "player " << msg->playerId << " left" << std::endl;
 						}
 						break;
+					case Protocol::MessageType::kHover:
+						if (const auto msg = Protocol::DecodeHover(data)) {
+							std::cout << std::format("hover by {} {:08X}: {}", msg->player != 0 ? "player" : "npc", msg->player != 0 ? msg->player : msg->key.id, msg->hovers ? "up" : "down") << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kNpcRace:
+						if (const auto msg = Protocol::DecodeNpcRace(data)) {
+							std::cout << std::format("npc {:08X} is of race {:08X} in player {}'s game", msg->key.id, msg->race, msg->player) << std::endl;
+						}
+						break;
 					case Protocol::MessageType::kRemoteLooks:
+						if (const auto msg = Protocol::DecodeRemoteLooks(data)) {
+							std::cout << std::format("looks of player {}: race {:08X}, {} worn", msg->playerId, msg->looks.race, msg->looks.worn.size()) << std::endl;
+						}
 						if (const auto msg = mirror ? Protocol::DecodeRemoteLooks(data) : std::nullopt; msg && (mirrored == 0 || mirrored == msg->playerId)) {
 							mirrored = msg->playerId;
 							heardLooks = msg->looks;

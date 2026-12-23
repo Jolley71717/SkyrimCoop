@@ -71,7 +71,7 @@ The friend you see is a stand-in: a character in your game that looks like your 
 
 **Werewolf and vampire lord.** A friend who turns into a werewolf or a vampire lord turns into one in your game too, and turns back.
 
-*How:* the stand-in's race and graph change with its friend's; the beast forms' own attacks and howls are replayed events like any others.
+*How:* the stand-in is made anew with its friend's race; the beast forms' own attacks and howls are replayed events like any others, and whether a vampire lord is in the air is said besides. An NPC a script changes in one game is changed in the others. Not tested in a game yet.
 
 **Menus.** A friend in their inventory, map, crafting, lockpicking or a book stands still with "[in a menu]" by their name. A menu pauses only your own game: friends play on.
 
@@ -413,7 +413,7 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 | Gear and looks (race, armor, weapons) | shipped | v0.1 | M | Race, sex, weight and armor sent today. |
 | Face, hair, skin | shipped | v0.2 | L | Needs a face on a stand-in without a run-time base in a save. |
 | Name and health | shipped | v0.1 | S | |
-| Werewolf and vampire lord | no | later | L | Fallout 4 has none. |
+| Werewolf and vampire lord | written | 0.4.0 | L | Not tested in a game yet. Fallout 4 has none. |
 | Menus ("[in a menu]") | partial | v0.1 | S | Menus pause only your own game. |
 | **Combat** | | | | |
 | Who runs each NPC (ownership) | shipped | v0.1 | XL | The core of combat; the sister mod's largest system. |

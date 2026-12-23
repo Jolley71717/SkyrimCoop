@@ -61,6 +61,7 @@
 //   none is not sent (kDrop).
 // - a co-op rule (kQuestRules) whose quest has no ID on the other side is left out; a message left with none is not sent
 //   (kDrop) unless it begins the set.
+// - an NPC's form or hover (kNpcRace, kHover) whose NPC or new race has none is not sent (kDrop): it stays as it is there.
 // A runtime form (FF, FormIds::IsRuntime: made by one game as it ran) has no ID in any other game, so it is skipped the
 // same way, both ways, whatever the two load orders; the sender sends the plugin form it was made from instead where it
 // has one (FormIds::Shareable), and a receiver never looks one up.
@@ -142,6 +143,8 @@ namespace FormTranslate
 		case MT::kSlowTimes:
 		case MT::kMadeEffects:
 		case MT::kLooks:
+		case MT::kHover:
+		case MT::kNpcRace:
 		case MT::kAllies:
 		case MT::kPlayerHits:
 		case MT::kNpcMinds:
@@ -1157,6 +1160,28 @@ namespace FormTranslate
 			detail::Apply<Protocol::Looks>(a_packet, ctx, Protocol::DecodeLooks, [&](Protocol::Looks& a_msg) {
 				ctx.Entries(a_msg.looks, [&](Protocol::Look& a_look) { return (a_look.player != 0 || ctx.Npc(a_look.key)) && ctx.Key(a_look.base); });
 			});
+			break;
+		// Beast forms: dropped whole for an NPC the other side lacks (none would read as the sender's player), or a new race it
+		// lacks (0 would be its own again): that NPC stays as it is there.
+		case MT::kHover:
+		case MT::kNpcRace:
+			{
+				bool       had = true;
+				const auto mine = [&](auto& a_msg) {
+					had = a_msg.key.id == 0 || ctx.Npc(a_msg.key);
+					if constexpr (requires { a_msg.race; }) {
+						had = had && ctx.Key(a_msg.race);
+					}
+				};
+				if (Protocol::PeekType(a_packet) == MT::kHover) {
+					detail::Apply<Protocol::Hover>(a_packet, ctx, Protocol::DecodeHover, mine);
+				} else {
+					detail::Apply<Protocol::NpcRace>(a_packet, ctx, Protocol::DecodeNpcRace, mine);
+				}
+				if (!had) {
+					ctx.out.kind = Result::Kind::kDrop;
+				}
+			}
 			break;
 		// Friends' companions: one the other side lacks is not there to be spared.
 		case MT::kAllies:

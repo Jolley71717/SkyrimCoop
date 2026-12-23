@@ -14,6 +14,7 @@
 #include "RuntimeSupport.h"
 #include "Text.h"
 #include "game/DropSync.h"
+#include "game/Beasts.h"
 #include "game/Bodies.h"
 #include "game/Chat.h"
 #include "game/Damage.h"
@@ -200,6 +201,7 @@ namespace
 		Party::ForgetWorld();
 		SkillXp::ForgetWorld();
 		PlayerHits::ForgetWorld();
+		Beasts::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
@@ -464,6 +466,7 @@ namespace
 			Party::ForgetWorld();
 			SkillXp::ForgetWorld();
 			PlayerHits::ForgetWorld();
+			Beasts::ForgetWorld();  // an NPC changed for a friend's game: its record is its own again before the load
 			NpcSync::ForgetWorld();
 			Crime::ForgetWorld();
 			RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
@@ -511,6 +514,7 @@ namespace
 			Downed::BeforeSave();   // our flags never in a save (back next frame while down)
 			Shots::BeforeSave();    // our launches ended first: none is in the save
 			LooseObjects::BeforeSave();  // what a friend holds falls: no copy is saved keyframed
+			Beasts::BeforeSave();   // the records of NPCs changed for a friend's game are their own in every save
 			LootSync::BeforeSave(MessageText(a_msg));  // our takes since the frame read while the spawns' bodies they came from are here
 			NpcSync::BeforeSave();  // copies of spawns first: the stand-ins' save guard names them
 			WorldObjects::BeforeSave();  // what was lent to a stand-in for a friend's use is taken back first
@@ -595,6 +599,7 @@ namespace
 		Party::ForgetWorld();
 		SkillXp::ForgetWorld();
 		PlayerHits::ForgetWorld();
+		Beasts::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
 		RemotePlayers::ForgetStandIns();

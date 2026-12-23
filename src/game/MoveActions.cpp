@@ -34,6 +34,9 @@ namespace MoveActions
 		if (!state) {
 			return false;
 		}
+		if (Hovers(a_actor)) {
+			return true;
+		}
 		// The action's idles go by the engine's own answer (IsSneaking): told already what is asked for, it would do the opposite.
 		if (state->IsSneaking() == a_on) {
 			SetSneaking(a_actor, !a_on);
@@ -54,6 +57,17 @@ namespace MoveActions
 		using Fn = void (*)(RE::Actor*, bool);
 		static REL::Relocation<Fn> set{ REL::RelocationID(36926, 37951) };  // +6AEE40; SE +6089E0
 		set(a_actor, a_on);
+	}
+
+	std::optional<bool> Hovers(RE::Actor* a_actor)
+	{
+		bool hovers = false;
+		return a_actor && a_actor->GetGraphVariableBool("isLevitating", hovers) ? std::optional{ hovers } : std::nullopt;
+	}
+
+	bool ToggleHover(RE::Actor* a_actor)
+	{
+		return Hovers(a_actor) && Try(a_actor, RE::DEFAULT_OBJECT::kActionSneak);
 	}
 
 	bool Sprint(RE::Actor* a_actor, bool a_start)

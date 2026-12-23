@@ -97,6 +97,8 @@ namespace RemotePlayers
 	// The stand-in that shows a_playerId here (none: not placed), and the player a stand-in shows (0: it is none). Main
 	// thread.
 	[[nodiscard]] RE::NiPointer<RE::Actor> StandInOf(std::uint32_t a_playerId);
+	// Whether a race can be shown: a skin, a skeleton and a graph for that sex in its record.
+	[[nodiscard]] bool HasBody(const RE::TESRace* a_race, bool a_female);
 	[[nodiscard]] std::uint32_t            PlayerOf(const RE::Actor* a_actor);
 	// A friend's name as they last said it (empty: no such friend).
 	[[nodiscard]] std::string NameOf(std::uint32_t a_playerId);

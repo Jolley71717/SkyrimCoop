@@ -18,6 +18,7 @@
 #include "game/Crime.h"
 #include "game/DropSync.h"
 #include "game/Face.h"
+#include "game/Beasts.h"
 #include "game/Bodies.h"
 #include "game/LooseObjects.h"
 #include "game/FaceRules.h"
@@ -483,6 +484,7 @@ namespace Session
 			Minds::Started(playerId);
 			Dragons::Started(playerId, playerId == hostId);
 			Allies::Started(playerId);
+			Beasts::Started(playerId);
 			PlayerHits::Started(playerId);
 			Downed::Started(playerId);
 			Reactions::Started(playerId);
@@ -511,6 +513,7 @@ namespace Session
 			Minds::Clear();
 			Dragons::Clear();
 			Allies::Clear();
+			Beasts::Clear();
 			PlayerHits::Clear();
 			Damage::Clear();
 			Duels::Clear();
@@ -552,6 +555,7 @@ namespace Session
 			Furniture::Left(a_id);
 			Pairs::Left(a_id);
 			Downed::Left(a_id);
+			Beasts::Left(a_id);
 			PlayerHits::Left(a_id);
 			Knocks::Left(a_id);
 			Party::Left(a_id);
@@ -1119,6 +1123,17 @@ namespace Session
 					PlayerHits::Heard(*msg);
 				}
 				break;
+
+			case Protocol::MessageType::kHover:
+				if (const auto msg = Protocol::DecodeHover(a_data)) {
+					Beasts::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kNpcRace:
+				if (const auto msg = Protocol::DecodeNpcRace(a_data); msg && msg->player != playerId) {
+					Beasts::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kAllies:
 				if (const auto msg = Protocol::DecodeAllies(a_data); msg && msg->player != playerId) {
 					Allies::Heard(*msg);
@@ -1256,7 +1271,8 @@ namespace Session
 			// it was left once it closes (FaceRules::Settle).
 			if (a_now >= nextFace) {
 				nextFace = a_now + FACE_EVERY;
-				if (const auto read = Face::Read()) {
+				// A beast has none (its race draws no head of face parts): the others keep the one we have as a person.
+				if (const auto read = LocalPlayer::HasFace() ? Face::Read() : std::nullopt) {
 					const bool editing = Face::Editing();
 					if (editing && !faceSettle.Editing()) {
 						logs::info("Session: {}: our face is sent when it closes", Face::FaceEditorOpen() ? "a face editor is open" : "a menu that pauses the game is open");
@@ -1655,6 +1671,8 @@ namespace Session
 			Effects::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Allies::Frame");
 			Allies::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Beasts::Frame");
+			Beasts::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("PlayerHits::Frame");
 			PlayerHits::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Reactions::Frame");

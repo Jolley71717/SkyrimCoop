@@ -599,6 +599,26 @@ TEST("bot getup: ends the sit, the knock or both, whichever it is in; in neither
 	CHECK(held.GetUp().Refused());
 }
 
+TEST("bot flags: --do takes a vampire lord's rise and landing, and an NPC a script changed")
+{
+	std::vector<BotScript::Action> a;
+	using R = BotScript::FlagResult;
+	using V = BotScript::Verb;
+	CHECK(BotScript::FromFlag("--do", "2:hover:up;3:hover:down;4:npcrace:1A66B:CDD84;5:npcrace:1A66B:0", a) == R::kAdded);
+	REQUIRE(a.size() == 4);
+	CHECK(a[0].verb == V::kHover);
+	CHECK(a[0].on);
+	CHECK(!a[1].on);
+	CHECK(a[2].verb == V::kNpcRace);
+	CHECK(a[2].ref == 0x1A66B);
+	CHECK(a[2].item == 0xCDD84);
+	CHECK(a[3].item == 0);
+	CHECK(BotScript::FromFlag("--do", "1:hover", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "1:npcrace:1A66B", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "1:npcrace:0:CDD84", a) == R::kBad);
+	CHECK(a.size() == 4);
+}
+
 TEST("bot flags: --do takes a script's lines: a graph event, a hit reaction, a knock, a down")
 {
 	std::vector<BotScript::Action> a;

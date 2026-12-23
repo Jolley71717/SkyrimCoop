@@ -23,6 +23,7 @@
 #include "game/FacePictureRead.h"
 #include "game/FaceRules.h"
 #include "game/FriendMarkers.h"
+#include "game/Beasts.h"
 #include "game/Bodies.h"
 #include "game/Furniture.h"
 #include "game/LooksTry.h"
@@ -687,6 +688,12 @@ namespace DevCommands
 		std::string AlliesCommand(std::string_view a_args)
 		{
 			return Allies::Command(a_args);
+		}
+
+		// beasts: who hovers as a vampire lord does, and the NPCs changed as in a friend's game (Beasts::Describe).
+		std::string BeastsCommand(std::string_view)
+		{
+			return Beasts::Describe();
 		}
 
 		// playerhits [last | find | skill <spell hex>]: what NPCs did to players by the one pipe (PlayerHits::Command).
@@ -2062,6 +2069,7 @@ namespace DevCommands
 			{ "allies", AlliesCommand },
 			{ "rules", [](std::string_view) { return HostRules::Describe(); } },
 			{ "duel", Duels::Command },
+			{ "beasts", BeastsCommand },
 			{ "playerhits", PlayerHitsCommand },
 			{ "xp", XpCommand },
 			{ "downed", DownedCommand },

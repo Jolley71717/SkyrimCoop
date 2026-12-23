@@ -286,6 +286,9 @@ namespace
 		TokenBucket allyBudget{ 8.0, 2.0 };
 		TokenBucket duelBudget{ 6.0, 0.5 };    // a duel asked for, answered or stopped: past it dropped (a stop never is)
 		TokenBucket blowBudget{ 20.0, 10.0 };  // a game says it at most ten times a second
+		// Beast forms (kHover, kNpcRace): a burst of 16, then 4 a second (each is a change seen, seconds apart). Past it dropped.
+		TokenBucket beastBudget{ 16.0, 4.0 };
+		bool        hovers = false;
 		// What NPCs a game runs did to friends' stand-ins, passed to each friend's game (kPlayerHits): a burst of 32, then 16 a
 		// second (a few NPCs' target-actor spells at once). Past it dropped (said once): the NPC's next does it again.
 		TokenBucket playerHitBudget{ 32.0, 16.0 };
@@ -488,6 +491,15 @@ void Server::Run()
 	// Only an NPC's runner's states, events and gear are passed on.
 	NpcBook::Book                                  npcs;
 	std::map<Protocol::NpcKey, Protocol::NpcGear> npcGear;
+	// NPCs a script changed (kNpcRace) and who said so, and those that hover (kHover), for whoever joins after.
+	constexpr std::size_t                     MAX_NPC_FORMS = 256;
+	struct NpcForm
+	{
+		std::uint32_t race = 0;
+		std::uint32_t by = 0;
+	};
+	std::map<Protocol::NpcKey, NpcForm>       npcRaces;
+	std::set<Protocol::NpcKey>                npcHovers;
 	// The health of the NPCs run and those dead (common/NpcFates.h), for whoever joins after, and where each hit on a copy goes.
 	NpcFates::Book fates;
 	// The session's levelled NPCs (docs/DESIGN.md, "Shared enemy rolls"): the level they are rolled at (0: none), what each
@@ -717,6 +729,7 @@ void Server::Run()
 			for (const auto& key : released) {
 				told.owners.push_back({ key, 0 });
 				npcGear.erase(key);
+				npcHovers.erase(key);
 				fates.Released(key);
 			}
 			broadcast(Protocol::Encode(told), true, &a_key);
@@ -730,6 +743,15 @@ void Server::Run()
 		fates.Left(a_peer.playerId);
 		minds.Leave(a_peer.playerId);
 		dragons.Leave(a_peer.playerId);
+		// What their scripts made of NPCs is over with their world; a game whose own scripts did the same says it again.
+		std::erase_if(npcRaces, [&](const auto& a_npc) {
+			if (a_npc.first.spawner != a_peer.playerId && a_npc.second.by != a_peer.playerId) {
+				return false;
+			}
+			broadcast(Protocol::Encode(Protocol::NpcRace{ .key = a_npc.first }), true, &a_key);
+			return true;
+		});
+		std::erase_if(npcHovers, [&](const auto& a_npc) { return a_npc.spawner == a_peer.playerId; });
 		// Their ride, and those of the NPCs their game ran, end: the others get the riders off.
 		if (auto ended = rides.Leave(a_peer.playerId); !ended.empty()) {
 			sendRides(nullptr, &a_key, std::move(ended), false);
@@ -882,6 +904,8 @@ void Server::Run()
 			}
 			if (npcs.Claim(maker, Protocol::NpcClaim{ merge.later, Protocol::ClaimWhy::kRelease }, a_now) == NpcBook::Outcome::kReleased) {
 				npcGear.erase(merge.later);
+				npcRaces.erase(merge.later);
+				npcHovers.erase(merge.later);
 				fates.Released(merge.later);
 				fates.HandedOver(merge.later, maker, a_now);
 				broadcast(Protocol::Encode(Protocol::NpcOwners{ .owners = { { merge.later, 0 } } }), true, nullptr);
@@ -909,6 +933,8 @@ void Server::Run()
 		loot.Restart((std::uint64_t{ random() } << 32) | random());  // its loot, under a new log id
 		lootFullSaid = false;
 		drops.Clear();         // what lay about in it (its numbers go on)
+		npcRaces.clear();      // what its NPCs had become
+		npcHovers.clear();
 		fates.Clear();         // the deaths and wounds of the last one are not this one's
 		rides.Clear();         // nor its rides
 		sits.Clear();          // nor who sat where
@@ -941,6 +967,9 @@ void Server::Run()
 				}
 				if (peer.status) {
 					send(a_key, Protocol::Encode(Protocol::RemoteStatus{ peer.playerId, *peer.status }), true);
+				}
+				if (peer.hovers) {
+					send(a_key, Protocol::Encode(Protocol::Hover{ .player = peer.playerId, .hovers = true }), true);
 				}
 				for (std::size_t kind = 0; kind < peer.modLooks.size(); ++kind) {
 					a_peer.modLooksOut.Put(peer.playerId, static_cast<Protocol::ModLookKind>(kind), peer.modLooks[kind]);
@@ -989,6 +1018,14 @@ void Server::Run()
 		}
 		for (const auto& [npc, gear] : npcGear) {
 			send(a_key, Protocol::Encode(gear), true);
+		}
+		for (const auto& [npc, form] : npcRaces) {
+			send(a_key, Protocol::Encode(Protocol::NpcRace{ .key = npc, .race = form.race }), true);
+		}
+		for (const auto& npc : npcHovers) {
+			if (npcs.Owner(npc) != 0) {
+				send(a_key, Protocol::Encode(Protocol::Hover{ .key = npc, .hovers = true }), true);
+			}
 		}
 		// The health of the NPCs run now and those the session has dead (NpcFates.h): a joiner's copies show them so (one
 		// its save has dead is raised), and its game kills the dead ones it has alive. Nothing when there are none.
@@ -2141,6 +2178,7 @@ void Server::Run()
 						a_peer.status.reset();
 						a_peer.downed.reset();
 						a_peer.blows.reset();
+						a_peer.hovers = false;
 						a_peer.modLooks = {};
 						a_peer.modLooksIn = {};
 						a_peer.modLooksOut.Clear();
@@ -2229,6 +2267,8 @@ void Server::Run()
 							changes.gone.push_back(claim.key);
 						}
 						npcGear.erase(claim.key);
+						npcRaces.erase(claim.key);
+						npcHovers.erase(claim.key);
 						fates.Gone(claim.key);
 						minds.Gone(claim.key);
 						dragons.Gone(claim.key);
@@ -2897,6 +2937,44 @@ void Server::Run()
 					msg->sender = a_peer.playerId;
 					broadcast(Protocol::Encode(*msg), false, &a_key);
 				}
+			}
+			break;
+		case MT::kHover:
+			// To the others: the sender's own player, or an NPC its game runs.
+			if (auto msg = Protocol::DecodeHover(a_data); msg && a_peer.beastBudget.Take(Clock::now())) {
+				if (msg->key.id == 0) {
+					msg->player = a_peer.playerId;
+					a_peer.hovers = msg->hovers;
+				} else if (!npcs.Runs(a_peer.playerId, msg->key)) {
+					break;
+				} else if (!msg->hovers) {
+					npcHovers.erase(msg->key);
+				} else if (npcHovers.size() < MAX_NPC_FORMS) {
+					npcHovers.insert(msg->key);
+				}
+				broadcast(Protocol::Encode(*msg), true, &a_key);
+			}
+			break;
+		case MT::kNpcRace:
+			// To the others, from the game that runs the NPC. The last word is the session's; the same again goes nowhere.
+			// One that does not run it is answered with the word there is: it has taken its own for the session's.
+			if (auto msg = Protocol::DecodeNpcRace(a_data); msg && a_peer.beastBudget.Take(Clock::now())) {
+				const auto known = npcRaces.find(msg->key);
+				if (!npcs.Runs(a_peer.playerId, msg->key)) {
+					// No player named: the word may be their own from before, which they would take for an echo.
+					send(a_key, Protocol::Encode(Protocol::NpcRace{ .key = msg->key, .race = known != npcRaces.end() ? known->second.race : 0 }), true);
+					break;
+				}
+				if ((known != npcRaces.end() ? known->second.race : 0) == msg->race || (known == npcRaces.end() && npcRaces.size() >= MAX_NPC_FORMS)) {
+					break;
+				}
+				if (msg->race == 0) {
+					npcRaces.erase(known);
+				} else {
+					npcRaces[msg->key] = { msg->race, a_peer.playerId };
+				}
+				msg->player = a_peer.playerId;
+				broadcast(Protocol::Encode(*msg), true, &a_key);
 			}
 			break;
 		case MT::kAllies:
