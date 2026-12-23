@@ -30,6 +30,7 @@
 #include <map>
 #include <optional>
 #include <random>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -49,6 +50,12 @@ namespace
 		std::uint32_t     playerId = 0;
 		std::string       name;
 		std::uint64_t     identity = 0;
+		// Waiting for the host's answer (Protocol::JoinRequests): the request's number (0: not waiting), since when, and the
+		// hello, which is gone through again once the host lets them in. name and identity are the hello's meanwhile.
+		std::uint32_t             request = 0;
+		Clock::time_point         waitingSince{};
+		std::vector<std::uint8_t> hello;
+		bool                      refused = false;  // told no, and its connection is closing: nothing more is heard from it
 		bool              anyState = false;
 		std::uint32_t     lastSequence = 0;
 		// The player's newest looks, for whoever joins after (none until the first come). Always the newest: looks are
@@ -294,9 +301,10 @@ bool Server::Start(const Options& a_options, std::vector<std::unique_ptr<ServerT
 	options = a_options;
 	options.maxPlayers = std::clamp<std::size_t>(options.maxPlayers, 1, Protocol::MAX_PLAYERS);
 
-	// Allow a couple of extra connections so full servers can still send a rejection.
+	// Allow a couple of extra connections so full servers can still send a rejection, and those who wait for the host.
 	std::string error;
-	auto        enet = EnetServerTransport::Create(options.port, options.maxPlayers + 2, options.udpLoopbackOnly, error);
+	auto        enet = EnetServerTransport::Create(options.port, options.maxPlayers + 2 + (options.hostIdentity != 0 ? Protocol::MAX_JOIN_WAITING : 0),
+		options.udpLoopbackOnly, error);
 	if (!enet) {
 		log("server: " + error);
 		return false;
@@ -341,6 +349,16 @@ void Server::Run()
 	std::uint32_t                                    hostId = 0;
 	BanList                                          bans;
 	Protocol::Rules                                  rules;  // the host's (kRules); the defaults without one
+	// Whether the host is asked before a player is let in (kJoinRule); never on a dedicated server, which has none.
+	bool askToJoin = options.askToJoin && options.hostIdentity != 0;
+	// Who a player is, for the answers the host gave about them: the account the transport vouches for, or by address the
+	// number their game says (first 0). Both 0: nothing to know them by.
+	using Known = std::pair<std::uint64_t, std::uint64_t>;
+	std::set<Known>                    letIn;       // in the session at some time in this run, and not removed since: not asked about again
+	std::map<Known, Clock::time_point> turnedAway;  // told no by the host, until when
+	std::uint32_t                      nextRequest = 1;
+	Protocol::JoinRequests             saidRequests;    // the list the host's game has
+	Clock::time_point                  nextRequests{};  // when it is looked at again
 	if (!options.banFile.empty()) {
 		if (const auto wrong = bans.Load(options.banFile); !wrong.empty()) {
 			log("server: bans: " + wrong);
@@ -436,6 +454,17 @@ void Server::Run()
 		log(std::format("server: refused {}: {}", transports[a_key.first]->Describe(a_key.second), a_logged));
 		send(a_key, Protocol::Encode(Protocol::Reject{ std::move(a_reason) }), true);
 		transports[a_key.first]->Disconnect(a_key.second);
+		if (const auto it = peers.find(a_key); it != peers.end()) {
+			it->second.refused = true;
+			it->second.request = 0;
+			it->second.hello = {};
+			it->second.connectedAt = Clock::time_point::max();  // it said hello: not dropped again for saying none
+		}
+		nextRequests = {};
+	};
+	const auto knownAs = [&](const PeerKey& a_key, std::uint64_t a_identity) {
+		const auto account = transports[a_key.first]->Identity(a_key.second);
+		return account != 0 ? Known{ account, 0 } : Known{ 0, a_identity };
 	};
 	// Rides passed on in messages of at most MAX_RIDES each: to one player (a_to), or to everyone but a_except. a_full: a
 	// joiner's list (its first message says so). a_sender: the game that said them (0: the server's own word).
@@ -548,6 +577,8 @@ void Server::Run()
 		}
 		if (a_peer.playerId == hostId) {
 			hostId = 0;  // the rules stay: the session goes on as it was played
+			saidRequests = {};  // it comes back with no list
+			nextRequests = {};
 		}
 		// The NPCs their game ran are nobody's now: the games that have them loaded claim them again. Their spawns go.
 		if (const auto released = npcs.Leave(a_peer.playerId); !released.empty()) {
@@ -725,12 +756,18 @@ void Server::Run()
 	// Takes a player out of the session with the reason, as a leave: the others hear it.
 	const auto remove = [&](const PeerKey& a_key, bool a_banned) {
 		const auto it = peers.find(a_key);
+		letIn.erase(knownAs(a_key, it->second.identity));  // the host is asked about them again
 		send(a_key, Protocol::Encode(Protocol::Removed{ a_banned }), true);
 		const auto peer = std::move(it->second);
 		peers.erase(it);  // what it still sends is from nobody
 		left(a_key, peer, a_banned ? "banned by the host" : "removed by the host");
 		transports[a_key.first]->Disconnect(a_key.second);
 		players = countPlayers();
+	};
+	// Puts one on the ban list; none when there is nothing to know them by, or the list is full.
+	const auto addBan = [&](const PeerKey& a_key, const Peer& a_peer) {
+		const auto now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+		return bans.Add(transports[a_key.first]->Identity(a_key.second), a_peer.identity, static_cast<std::uint64_t>(now), a_peer.name);
 	};
 	// The host's own game asks (kHostCommand). Log lines name players by number and bans by alias.
 	const auto hostCommand = [&](const Protocol::HostCommand& a_command) {
@@ -751,8 +788,7 @@ void Server::Run()
 			remove(key, false);
 			return Result::kDone;
 		}
-		const auto now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-		const auto entry = bans.Add(transports[key.first]->Identity(key.second), target->second.identity, static_cast<std::uint64_t>(now), target->second.name);
+		const auto entry = addBan(key, target->second);
 		if (!entry) {
 			log(std::format("server: player {} can't be banned (nothing to know them by, or the list is full); removed", a_command.playerId));
 			remove(key, false);
@@ -763,8 +799,41 @@ void Server::Run()
 		return saveBans() ? Result::kDone : Result::kNotSaved;
 	};
 
-	const auto onHello = [&](const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data) {
-		if (a_peer.joined) {
+	// One who may come in but for the host's word: they wait for it, or are told no at once.
+	const auto askHost = [&](const PeerKey& a_key, Peer& a_peer, const Protocol::Hello& a_hello, std::span<const std::uint8_t> a_data) {
+		const auto now = Clock::now();
+		const auto known = knownAs(a_key, a_hello.identity);
+		std::erase_if(turnedAway, [&](const auto& a_entry) { return a_entry.second <= now; });
+		if (turnedAway.contains(known)) {
+			refuse(a_key, Text::GetEnglish("reject.refused"), "turned away by the host a moment ago");
+			return;
+		}
+		// The same player on a new connection: the old one, which may be dead, waits no more.
+		if (known != Known{}) {
+			const auto older = std::ranges::find_if(peers, [&](const auto& a_entry) {
+				return a_entry.second.request != 0 && a_entry.first != a_key && knownAs(a_entry.first, a_entry.second.identity) == known;
+			});
+			if (older != peers.end()) {
+				refuse(older->first, Text::GetEnglish("reject.elsewhere"), "asked to join again on a new connection");
+			}
+		}
+		if (static_cast<std::size_t>(std::ranges::count_if(peers, [](const auto& a_entry) { return a_entry.second.request != 0; })) >= Protocol::MAX_JOIN_WAITING) {
+			refuse(a_key, Text::GetEnglish("reject.many_waiting"), "too many wait for the host's answer");
+			return;
+		}
+		a_peer.request = nextRequest++;
+		a_peer.waitingSince = now;
+		a_peer.hello.assign(a_data.begin(), a_data.end());
+		a_peer.identity = a_hello.identity;
+		a_peer.name = Name::Shown(a_hello.name, a_peer.request);
+		send(a_key, Protocol::EncodeJoinWait(), true);
+		nextRequests = {};
+		log(std::format("server: {} waits for the host's answer (request {})", transports[a_key.first]->Describe(a_key.second), a_peer.request));
+	};
+
+	// a_approved: the host let them in; everything else is looked at again, as it may have changed while they waited.
+	const auto onHello = [&](const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data, bool a_approved = false) {
+		if (a_peer.joined || a_peer.refused || a_peer.request != 0) {
 			return;
 		}
 		const auto hello = Protocol::DecodeHello(a_data);
@@ -810,6 +879,14 @@ void Server::Run()
 		if (otherOrder && (sessionTable.empty() || hello->plugins.empty())) {
 			refuse(a_key, Text::GetEnglish("reject.mods"), "another load order, and no list of it to translate by");
 			return;
+		}
+		const auto known = knownAs(a_key, hello->identity);
+		if (askToJoin && !isHost && !a_approved && !letIn.contains(known)) {
+			askHost(a_key, a_peer, *hello, a_data);
+			return;
+		}
+		if (!isHost && known != Known{} && letIn.size() < 4096) {
+			letIn.insert(known);
 		}
 
 		if (replaced) {
@@ -976,6 +1053,81 @@ void Server::Run()
 		players = countPlayers();
 		log(std::format("server: player {} joined from {}{} ({} in the session)", a_peer.playerId, transports[a_key.first]->Describe(a_key.second),
 			a_peer.playerId == hostId ? ", the host" : "", countPlayers()));
+	};
+
+	// The host lets in the one who made the request.
+	const auto admit = [&](std::uint32_t a_request) {
+		const auto it = std::ranges::find_if(peers, [&](const auto& a_entry) { return a_entry.second.request == a_request; });
+		const auto key = it->first;  // not a reference into the map: a joiner can take the place of another connection
+		const auto hello = std::exchange(it->second.hello, {});
+		it->second.request = 0;
+		it->second.connectedAt = Clock::now();
+		nextRequests = {};
+		onHello(key, it->second, hello, true);
+	};
+	// The host's own game answers a request (kJoinAnswer); one that is gone by now is none.
+	const auto joinAnswer = [&](const PeerKey& a_host, const Protocol::JoinAnswer& a_answer) {
+		const auto it = a_answer.number == 0 ? peers.end() : std::ranges::find_if(peers, [&](const auto& a_entry) { return a_entry.second.request == a_answer.number; });
+		if (it == peers.end()) {
+			return;
+		}
+		if (a_answer.verdict == Protocol::JoinVerdict::kLetIn) {
+			log(std::format("server: the host lets in request {}", a_answer.number));
+			admit(a_answer.number);
+			return;
+		}
+		const auto key = it->first;
+		if (a_answer.verdict == Protocol::JoinVerdict::kBan) {
+			if (const auto entry = addBan(key, it->second)) {
+				refuse(key, Text::GetEnglish("reject.banned"), std::format("banned by the host ({}; {} in the list)", entry->Alias(), bans.Size()));
+				tellHost(a_host, saveBans() ? Protocol::HostResult::kDone : Protocol::HostResult::kNotSaved);
+				return;
+			}
+			tellHost(a_host, Protocol::HostResult::kNotBanned);
+		}
+		if (const auto known = knownAs(key, it->second.identity); known != Known{} && turnedAway.size() < 4096) {
+			turnedAway[known] = Clock::now() + options.askAgainAfter;
+		}
+		refuse(key, Text::GetEnglish("reject.refused"), "turned away by the host");
+	};
+	// Turned off, all who wait come in, the first to ask first.
+	const auto joinRule = [&](bool a_ask) {
+		if (a_ask == askToJoin || options.hostIdentity == 0) {
+			return;
+		}
+		askToJoin = a_ask;
+		log(a_ask ? "server: the host is asked before a player is let in" : "server: players are let in without asking the host");
+		if (!a_ask) {
+			std::set<std::uint32_t> waiting;
+			for (const auto& [key, peer] : peers) {
+				if (peer.request != 0) {
+					waiting.insert(peer.request);
+				}
+			}
+			for (const auto request : waiting) {
+				admit(request);
+			}
+		}
+	};
+	// Who waits, for the host's own game: on a change, and looked at again each second, as an account's name can come late.
+	const auto tellRequests = [&](Clock::time_point a_now) {
+		const auto host = a_now >= nextRequests && hostId != 0 ? peerOf(hostId) : std::nullopt;
+		if (!host) {
+			return;
+		}
+		nextRequests = a_now + std::chrono::seconds(1);
+		Protocol::JoinRequests now;
+		for (const auto& [key, peer] : peers) {
+			if (peer.request != 0) {
+				const bool account = transports[key.first]->Identity(key.second) != 0;
+				now.requests.push_back({ peer.request, peer.name, account ? Name::Sanitize(transports[key.first]->AccountName(key.second)) : std::string{}, account });
+			}
+		}
+		std::ranges::sort(now.requests, {}, &Protocol::JoinRequests::Request::number);
+		if (now != saidRequests) {
+			send(*host, Protocol::Encode(now), true);
+			saidRequests = std::move(now);
+		}
 	};
 
 	const auto onPacket = [&](const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data) {
@@ -2344,6 +2496,19 @@ void Server::Run()
 				tellHost(a_key, hostCommand(*command));
 			}
 			break;
+		case MT::kJoinRule:
+		case MT::kJoinAnswer:
+			if (hostId == 0 || a_peer.playerId != hostId) {
+				if (!a_peer.toldNoCommand) {
+					a_peer.toldNoCommand = true;
+					log(std::format("server: player {} is not the host, and spoke for them on who joins; nothing done (said once)", a_peer.playerId));
+				}
+			} else if (const auto rule = *type == MT::kJoinRule ? Protocol::DecodeJoinRule(a_data) : std::nullopt) {
+				joinRule(rule->ask);
+			} else if (const auto answer = *type == MT::kJoinAnswer ? Protocol::DecodeJoinAnswer(a_data) : std::nullopt) {
+				joinAnswer(a_key, *answer);
+			}
+			break;
 		case MT::kHeartbeat:
 			if (const auto beat = Protocol::DecodeHeartbeat(a_data); beat && a_peer.heartbeats.Take(Clock::now())) {
 				// Unreliable, as the heartbeat itself is sent: a resend would measure the resend, not the connection.
@@ -2385,6 +2550,9 @@ void Server::Run()
 					if (const auto it = peers.find(key); it != peers.end()) {
 						const auto peer = std::move(it->second);
 						peers.erase(it);
+						if (peer.request != 0) {
+							nextRequests = {};
+						}
 						if (peer.joined) {
 							left(key, peer, "disconnected");
 							players = countPlayers();
@@ -2485,12 +2653,17 @@ void Server::Run()
 					judgeBodies(key, peer, std::move(due), now);
 				}
 			}
-			if (!peer.joined && peer.connectedAt != Clock::time_point::max() && now - peer.connectedAt > options.helloTimeout) {
+			if (peer.request != 0) {
+				if (now - peer.waitingSince > options.answerTimeout) {
+					refuse(key, Text::GetEnglish("reject.no_answer"), "the host did not answer in time");
+				}
+			} else if (!peer.joined && peer.connectedAt != Clock::time_point::max() && now - peer.connectedAt > options.helloTimeout) {
 				log(std::format("server: dropped {}: no hello", transports[key.first]->Describe(key.second)));
 				transports[key.first]->Disconnect(key.second);
 				peer.connectedAt = Clock::time_point::max();
 			}
 		}
+		tellRequests(now);
 	}
 
 	for (const auto& transport : transports) {

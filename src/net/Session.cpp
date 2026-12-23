@@ -114,6 +114,9 @@ namespace Session
 		std::map<std::uint32_t, std::string> names;  // the other players, by number; on the screen only
 		std::optional<Protocol::Rules>       saidRules;  // hosting: our settings as the server last heard them
 		std::vector<Protocol::HostInfo::Ban> bans;  // hosting: the server's list (kHostInfo)
+		std::optional<bool>                  saidAsk;   // hosting: whether we want to be asked, as the server last heard it
+		std::vector<Request>                 requests;  // hosting: who waits for our answer (kJoinRequests)
+		bool                                 waiting = false;  // joining: the host is asked (kJoinWait)
 		// Our mods against each other player's (kPlayerMods), for the menu's Compare mods page.
 		std::map<std::uint32_t, std::shared_ptr<const ModDiff::Difference>> mods;
 		std::string                       problem;
@@ -148,7 +151,10 @@ namespace Session
 			names.clear();
 			mods.clear();
 			bans.clear();
+			requests.clear();
+			waiting = false;
 			saidRules.reset();
+			saidAsk.reset();
 			playerId = 0;
 			hostId = 0;
 			sentLooks.reset();
@@ -338,6 +344,7 @@ namespace Session
 					}
 					KeepLobby();
 					welcomed = true;
+					waiting = false;
 					playerId = msg->playerId;
 					hostId = msg->hostId;
 					sentLooks.reset();
@@ -412,6 +419,26 @@ namespace Session
 					if (msg->result == Protocol::HostResult::kNotSaved || msg->result == Protocol::HostResult::kNotBanned) {
 						Tell(Text::Get(msg->result == Protocol::HostResult::kNotSaved ? "notice.ban_unsaved" : "notice.not_banned"));
 					}
+				}
+				break;
+			case Protocol::MessageType::kJoinWait:
+				if (role == Role::kFriend && !welcomed && !waiting) {
+					waiting = true;
+					logs::info("Session: the host is asked to let us in");
+					RE::SendHUDMessage::ShowHUDMessage(Text::Get("notice.waiting").c_str());
+				}
+				break;
+			case Protocol::MessageType::kJoinRequests:
+				if (auto msg = Protocol::DecodeJoinRequests(a_data); msg && role == Role::kHost) {
+					for (const auto& request : msg->requests) {
+						BugReport::Note(request.name, BugReport::Name::kPlayer);
+						BugReport::Note(request.account, BugReport::Name::kPlayer);
+						if (std::ranges::find(requests, request.number, &Request::number) == requests.end()) {
+							RE::SendHUDMessage::ShowHUDMessage(Text::Format("notice.wants_in", { { "player", request.name } }).c_str());
+						}
+					}
+					requests = std::move(msg->requests);
+					logs::info("Session: {} wait for our word to join", requests.size());
 				}
 				break;
 			case Protocol::MessageType::kPlayerMods:
@@ -739,6 +766,10 @@ namespace Session
 					saidRules = rules;
 					Send(Protocol::Encode(rules), true);
 				}
+				if (const auto ask = Config::Get().askBeforeJoin; ask != saidAsk) {
+					saidAsk = ask;
+					Send(Protocol::Encode(Protocol::JoinRule{ ask }), true);
+				}
 			}
 			if (a_now >= nextState) {
 				// From the time the last was due, not when the tick came (about every 16 ms): 20 a second, not 15. One
@@ -971,13 +1002,14 @@ namespace Session
 			.password = config.password,
 			.udpLoopbackOnly = steam,  // friends come through Steam; the port takes only this game's own connection
 			.hostIdentity = Identity::Get(),
+			.askToJoin = config.askBeforeJoin,  // from the start: a friend can be here before our own game is in
 		};
 		if (const auto folder = Identity::DataFolder()) {
 			options.banFile = *folder / "SkyrimCoop_bans.txt";
 		}
 		std::vector<std::unique_ptr<ServerTransport>> extra;
 		if (steam) {
-			extra.push_back(std::make_unique<SteamServerTransport>(config.maxPlayers));
+			extra.push_back(std::make_unique<SteamServerTransport>(config.maxPlayers + Protocol::MAX_JOIN_WAITING));
 		}
 		server = std::make_unique<Server>([](std::string_view a_line) { logs::info("Server: {}", a_line); });
 		if (!server->Start(options, std::move(extra))) {
@@ -1182,6 +1214,8 @@ namespace Session
 	Status Now()
 	{
 		Status status{ .host = role == Role::kHost, .joining = role == Role::kFriend, .welcomed = welcomed, .trying = keeper.Trying() };
+		status.waiting = waiting;
+		status.requests = requests;
 		for (const auto& [id, name] : names) {
 			const auto known = mods.find(id);
 			status.others.push_back({ id, name, known != mods.end() ? known->second : nullptr });
@@ -1202,6 +1236,15 @@ namespace Session
 			return false;
 		}
 		Send(Protocol::Encode(Protocol::HostCommand{ a_action, a_player, a_ban }), true);
+		return true;
+	}
+
+	bool Answer(std::uint32_t a_request, Protocol::JoinVerdict a_verdict)
+	{
+		if (role != Role::kHost || !welcomed) {
+			return false;
+		}
+		Send(Protocol::Encode(Protocol::JoinAnswer{ a_request, a_verdict }), true);
 		return true;
 	}
 
@@ -1294,10 +1337,10 @@ namespace Session
 		for (const auto& [id, difference] : mods) {
 			differ += difference->Count();
 		}
-		return std::format("role={} connection={} welcomed={} player={} host={} players={} sent={} received={} looksSent={} facesSent={} actionsSent={} rtt={} serverPlayers={} modsKnown={} modsDiffer={} trying={} lastEnd={}",
+		return std::format("role={} connection={} welcomed={} player={} host={} players={} sent={} received={} looksSent={} facesSent={} actionsSent={} rtt={} serverPlayers={} modsKnown={} modsDiffer={} trying={} waiting={} requests={} lastEnd={}",
 			role == Role::kHost ? "host" : role == Role::kFriend ? "friend" : "none",
 			status == ClientConnection::Status::kConnected ? "up" : status == ClientConnection::Status::kConnecting ? "connecting" : "down",
 			welcomed ? 1 : 0, playerId, hostId, RemotePlayers::Count(), statesSent, statesIn, looksSent, facesSent, actionsSent, rttMs < 0 ? std::string{ "?" } : std::format("{:.0f}", rttMs),
-			server ? std::to_string(server->Players()) : std::string{ "-" }, mods.size(), differ, keeper.Trying() ? 1 : 0, lastEnd);
+			server ? std::to_string(server->Players()) : std::string{ "-" }, mods.size(), differ, keeper.Trying() ? 1 : 0, waiting ? 1 : 0, requests.size(), lastEnd);
 	}
 }

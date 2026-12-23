@@ -35,6 +35,7 @@ public:
 	void Close() override;
 	[[nodiscard]] std::string Describe(PeerId a_peer) const override;
 	[[nodiscard]] std::uint64_t Identity(PeerId a_peer) const override;
+	[[nodiscard]] std::string AccountName(PeerId a_peer) const override;
 
 private:
 	void Receive(int a_channel, SteamLink::Clock::time_point a_now, std::vector<TransportEvent>& a_out);

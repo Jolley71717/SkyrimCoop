@@ -37,6 +37,7 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 		"iPort = 7781\n"
 		"iMaxPlayers = 8\n"
 		"sPassword = sweetroll\n"
+		"bAskBeforeJoin = true\n"
 		"bSteam = false\n"
 		"sLanguage = pt-br\n"
 		"sLogLevel = debug\n"
@@ -57,6 +58,8 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 	CHECK(values.port == 7781);
 	CHECK(values.maxPlayers == 8);
 	CHECK(values.password == "sweetroll");
+	CHECK(values.askBeforeJoin);
+	CHECK(!Settings::Parse("").askBeforeJoin);  // off unless the host turns it on
 	CHECK(!values.steam);
 	CHECK(values.language == "pt-br");
 	CHECK(values.logLevel == "debug");

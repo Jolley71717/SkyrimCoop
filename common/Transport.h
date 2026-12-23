@@ -49,4 +49,8 @@ public:
 	// Who the peer is, as the transport itself knows them (a Steam ID), or 0 when it can't say (UDP). A
 	// client can't choose it, so the server keeps each player's budgets under it across reconnects.
 	[[nodiscard]] virtual std::uint64_t Identity(PeerId) const { return 0; }
+
+	// The name of that identity's account as the transport knows it (a Steam name), for the host's own eyes: never logged. ""
+	// when it can't say.
+	[[nodiscard]] virtual std::string AccountName(PeerId) const { return {}; }
 };

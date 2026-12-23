@@ -208,10 +208,26 @@ namespace DevCommands
 				}
 				return what == "unban" ? "error: no such ban" : "bans" + (out.empty() ? " none" : out);
 			}
+			// requests: who waits for our word to join, by number and how they came; letin, turnaway, banasker <number>: the answer
+			if (what == "requests") {
+				std::string out;
+				for (const auto& request : Session::Now().requests) {
+					out += std::format(" {}/{}", request.number, request.steam ? request.account.empty() ? "steam-unnamed" : "steam" : "address");
+				}
+				return "requests" + (out.empty() ? " none" : out);
+			}
+			if ((what == "letin" || what == "turnaway" || what == "banasker") && words.size() == 2) {
+				const auto number = DevLine::Number(words[1]);
+				if (!number || *number > 0xFFFFFFFF) {
+					return "error: a request is a number";
+				}
+				const auto verdict = what == "letin" ? Protocol::JoinVerdict::kLetIn : what == "turnaway" ? Protocol::JoinVerdict::kTurnAway : Protocol::JoinVerdict::kBan;
+				return Session::Answer(static_cast<std::uint32_t>(*number), verdict) ? "asked" : "error: not hosting";
+			}
 			if (what.empty() || what == "status") {
 				return Session::Describe() + " steamPath=" + std::string{ Steam::ApiPath() };
 			}
-			return "error: usage: session [host | join <host[:port]> | leave | status | kick <player> | ban <player> | unban <code> | bans]";
+			return "error: usage: session [host | join <host[:port]> | leave | status | kick <player> | ban <player> | unban <code> | bans | requests | letin <number> | turnaway <number> | banasker <number>]";
 		}
 
 		// log [path | flush]: where this game's log is, and its lines written out now (the fast lane reads it as they come)

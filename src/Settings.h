@@ -39,6 +39,8 @@ namespace Settings
 		// When hosting: players in the session at once, the host included.
 		std::uint32_t maxPlayers = 4;
 		std::string   password;
+		// When hosting: we are asked before a player is let in (Protocol::JoinRule).
+		bool askBeforeJoin = false;
 		// The plugin uses the game's Steam library (lobbies, invites, relay). Off: it leaves Steam alone, for
 		// finding out whether a start-up problem is Steam's; only direct UDP is left.
 		bool steam = true;
@@ -158,6 +160,9 @@ namespace Settings
 			} else {
 				note("sPassword is longer than " + std::to_string(Protocol::MAX_PASSWORD_LENGTH) + " characters; no password is used");
 			}
+		}
+		if (const auto ask = IniFile::GetValue(a_text, "bAskBeforeJoin")) {
+			values.askBeforeJoin = detail::ParseBool(*ask, values.askBeforeJoin);
 		}
 		if (const auto key = IniFile::GetValue(a_text, "iKeyMenu")) {
 			std::uint32_t number = 0;

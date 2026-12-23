@@ -321,6 +321,10 @@ namespace Menu
 			for (const auto& ban : session.bans) {
 				world.bans.push_back({ ban.id, ban.name, ban.since });
 			}
+			for (const auto& request : session.requests) {
+				world.requests.push_back({ request.number, request.name, request.account, request.steam });
+			}
+			world.waiting = session.waiting;
 			world.pingMs = session.pingMs;
 			world.inWorld = LocalPlayer::InWorld();
 			world.steam = Config::Get().steam && Steam::Available();
@@ -480,6 +484,15 @@ namespace Menu
 				break;
 			case Kind::kUnban:
 				Session::Command(Protocol::HostAction::kUnban, 0, a_command.id);
+				break;
+			case Kind::kLetIn:
+				Session::Answer(static_cast<std::uint32_t>(a_command.id), Protocol::JoinVerdict::kLetIn);
+				break;
+			case Kind::kTurnAway:
+				Session::Answer(static_cast<std::uint32_t>(a_command.id), Protocol::JoinVerdict::kTurnAway);
+				break;
+			case Kind::kBanAsker:
+				Session::Answer(static_cast<std::uint32_t>(a_command.id), Protocol::JoinVerdict::kBan);
 				break;
 			case Kind::kReport:
 				BugReport::WriteSoon(BugReport::Why::kAsked);  // off the main thread: the HUD says when it is written
