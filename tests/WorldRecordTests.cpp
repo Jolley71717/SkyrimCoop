@@ -1130,7 +1130,7 @@ TEST("record: a load that failed leaves the number as it was, session or not, wh
 
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	CHECK(SourceTree::Read(*root / "src" / "main.cpp").contains("WorldRecord::AfterLoad(a_msg->data != nullptr, HostWorld::Loaded(a_msg->data != nullptr), Session::Active())"));
+	CHECK(SourceTree::Read(*root / "src" / "main.cpp").contains("WorldRecord::AfterLoad(a_worked, HostWorld::Loaded(a_worked), Session::Active())"));
 }
 
 TEST("record: a load that failed leaves the world's own doors, traps, areas and pieces, and none of the save's")
