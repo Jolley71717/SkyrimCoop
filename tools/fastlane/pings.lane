@@ -1,17 +1,17 @@
 # Pings and shared waypoints (docs/DESIGN.md, "Pings and shared waypoints"): our player points out the friend and the
-# friend's game hears it; the friend's ping and the marker on their own map are on our compass, and go; a ping from
-# somewhere else is told and never drawn. About 70 s.
+# friend's game hears it; the friend's ping and the marker on their own map are on our compass, and go, with the friend
+# too; a ping from somewhere else is told and never drawn. About 100 s.
 #   tools\fastlane\fastlane.ps1 pings
 # Stand outdoors in Tamriel on open, flat ground with nobody near (cow Tamriel -4 -6), in no menu, friends' pings and
 # markers shown (both settings on, as they are by default).
-# Gaps, to be checked by eye: the key on a keyboard, our own marker put on the map by hand (then `pings` says it as said=
-# and marker=, and the bot prints "waypoint of player"), the names on the maps, and how it all looks.
+# Gaps, to be checked by eye: the key on a keyboard, our own marker put on the map by hand (no dev command does it the game's way; then `pings` says it as
+# said= and marker=, base=00000034, and the bot prints "waypoint of player"), the names on the maps, and how it all looks.
 title pings and the markers friends put on their maps are shown, and go; one from elsewhere is told, not drawn
 
 step join
 need game
 set PATH 'ground 250,0 250,1' 'path=([-0-9,;]+)' -- where the friend stands
-bot friend --path $PATH --seconds 75 --do '30:ping;44:waypoint;54:nowaypoint;60:place:165A3:0:0:0:0;62:ping:14' -- points out where they stand, places and removes a marker, and pings from a house (Breezehome)
+bot friend --path $PATH --seconds 100 --do '30:ping;49:waypoint;59:nowaypoint;65:place:165A3:0:0:0:0;67:ping:14;80:place:0:3C:0:0:0;82:waypoint:0:0:0;90:leave' -- points out where they stand, places and removes a marker, pings from a house (Breezehome), and leaves with a marker up
 wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
 log ME bot:friend 'welcomed as player ([0-9]+)' -- its number
 wait until game 'Players: player $ME.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
@@ -60,6 +60,17 @@ dev pings
 expect reply 'elsewhere=(?!$FAR\b)[0-9]+ .*ping player=$ME cell=000165A3 world=00000000 ' -- heard, and told as elsewhere
 dev markers
 expect reply 'hooks hud=1 (?!.*ping:$ME ).*marks=1' -- it is among the marks, and drawn nowhere
+
+step friend-leaves
+need game
+wait until bot:friend 'do waypoint 0 0 0' 25 -- the friend, outside again, puts a marker on their map
+wait 1
+dev pings
+expect reply 'marks=1 .*waypoint player=$ME cell=00000000 world=0000003C at=[(]0,0,0[)]' -- we have it
+wait until bot:friend 'do leave' 20 -- and leaves with it up
+wait until game 'Players: player $ME left' 10 -- our game heard
+dev pings
+expect reply 'marks=0' -- it went with them
 
 step out
 expect exit bot:friend 0 -- the bot ended well

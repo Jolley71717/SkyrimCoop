@@ -32,6 +32,8 @@ namespace FriendMarkers
 		constexpr float COMPASS_SIZE = 12.0f;  // a marker across, in the compass's units
 		constexpr float MAP_SIZE = 16.0f;      // on the maps, in the map movie's
 		constexpr float MARK_SIZE = 22.0f;     // a ping or a waypoint, on the HUD and the maps
+		// The names' font, and what is tried where a movie lacks it.
+		constexpr const char* NAME_FONTS[]{ "$EverywhereMediumFont", "$EverywhereBoldFont", "$EverywhereFont" };
 		constexpr const char* COMPASS_NAME = "mark";  // the one name on the compass
 		constexpr float NAME_WIDTH = 320.0f;
 		constexpr float NAME_HEIGHT = 30.0f;
@@ -278,11 +280,28 @@ namespace FriendMarkers
 			field.SetMember("selectable", RE::GFxValue{ false });
 			RE::GFxValue format;
 			a_movie->CreateObject(&format, "TextFormat");
-			format.SetMember("font", RE::GFxValue{ "$EverywhereMediumFont" });
 			format.SetMember("size", RE::GFxValue{ static_cast<double>(NAME_SIZE) });
 			format.SetMember("color", RE::GFxValue{ static_cast<double>(0xFFFFFF) });
 			format.SetMember("align", RE::GFxValue{ "center" });
-			field.Invoke("setNewTextFormat", nullptr, std::array<RE::GFxValue, 1>{ format });
+			// A movie without the font shows nothing, and its text has no width (a UI mod's map, or another game version's): the
+			// next one is tried, and the first is kept when none has any.
+			bool found = false;
+			for (const auto font : { NAME_FONTS[0], NAME_FONTS[1], NAME_FONTS[2], NAME_FONTS[0] }) {
+				format.SetMember("font", RE::GFxValue{ font });
+				field.Invoke("setNewTextFormat", nullptr, std::array<RE::GFxValue, 1>{ format });
+				field.SetMember("text", RE::GFxValue{ "A" });
+				RE::GFxValue width;
+				found = field.GetMember("textWidth", &width) && width.IsNumber() && width.GetNumber() > 0.0;
+				if (found) {
+					break;
+				}
+			}
+			if (!found) {
+				static bool said = false;
+				if (!std::exchange(said, true)) {
+					logs::warn("Friend markers: a menu's movie has none of the fonts for the names: they may not show there");
+				}
+			}
 			a_made.insert(a_name);
 			return field;
 		}

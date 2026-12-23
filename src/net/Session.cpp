@@ -3,6 +3,7 @@
 #include "Config.h"
 #include "FormIds.h"
 #include "FormTranslate.h"
+#include "Name.h"
 #include "Protocol.h"
 #include "Redact.h"
 #include "Server.h"
@@ -357,8 +358,10 @@ namespace Session
 				break;
 			case Protocol::MessageType::kPlayerJoined:
 				if (const auto msg = Protocol::DecodePlayerJoined(a_data); msg && msg->playerId != playerId) {
-					names[msg->playerId] = msg->name;
-					RemotePlayers::Joined(msg->playerId, msg->name);
+					// Cleaned here too (common/Name.h): it goes to text that reads markup, and the server may be anyone's.
+					const auto name = Name::Shown(msg->name, msg->playerId);
+					names[msg->playerId] = name;
+					RemotePlayers::Joined(msg->playerId, name);
 					QuestSync::PlayerJoined(msg->playerId);
 				}
 				break;

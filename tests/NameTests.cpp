@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include "Name.h"
+#include "SourceTree.h"
 
 #include <string>
 
@@ -160,6 +161,25 @@ TEST("name: a name nothing is left of is shown as Player N")
 	CHECK(Name::Shown("<>", 7) == "Player 7");
 	CHECK(Name::Shown("\xFF\xFE", 12) == "Player 12");
 	CHECK(Name::Shown("   ", 12) == "Player 12");
+}
+
+TEST("name: a game cleans the names it hears itself, whatever server sent them")
+{
+	CHECK(Name::Shown("<b>Na\nte</b>", 3) == "bNate/b");
+	// Where it hears them is the game's side, so the code is read: that place takes the name through Shown and no other way.
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "net" / "Session.cpp"));
+	const auto from = code.find("case Protocol::MessageType::kPlayerJoined:");
+	const auto to = code.find("case Protocol::MessageType::kPlayerLeft:", from);
+	REQUIRE(from != std::string::npos);
+	REQUIRE(to != std::string::npos);
+	const auto        heard = code.substr(from, to - from);
+	const std::string raw = "msg->name";
+	const auto        first = heard.find(raw);
+	REQUIRE(first != std::string::npos);
+	CHECK(heard.find("Name::Shown(msg->name, msg->playerId)") != std::string::npos);
+	CHECK(heard.find(raw, first + raw.size()) == std::string::npos);
 }
 
 TEST("name: what is allowed is decided per character")

@@ -327,8 +327,14 @@ TEST("pings: the key counts in the world with nothing up that has the keys")
 	PingRules::Moment now;
 	CHECK(!PingRules::KeyCounts(now));
 	now.inWorld = true;
+	CHECK(!PingRules::KeyCounts(now));  // a conversation or a crafting station has the keys, and stops nothing
+	now.gameplay = true;
 	CHECK(PingRules::KeyCounts(now));
-	for (bool PingRules::Moment::*up : { &PingRules::Moment::paused, &PingRules::Moment::textField, &PingRules::Moment::ownMenu, &PingRules::Moment::modal }) {
+	now.inWorld = false;
+	CHECK(!PingRules::KeyCounts(now));
+	now.inWorld = true;
+	for (bool PingRules::Moment::*up : { &PingRules::Moment::paused, &PingRules::Moment::textField, &PingRules::Moment::ownMenu, &PingRules::Moment::modal,
+			 &PingRules::Moment::loading }) {
 		auto busy = now;
 		busy.*up = true;
 		CHECK(!PingRules::KeyCounts(busy));
@@ -464,6 +470,10 @@ TEST("waypoints: ours is said when it is placed, moved or gone, and again in a n
 	CHECK(ours.News(Point(10, 10), true) == std::optional{ Point(10, 10) });
 	CHECK(!ours.News(Point(10, 10), true));
 	CHECK(!ours.News(Point(10.5f, 10), true));
+	CHECK(ours.News(Point(10, 500), true) == std::optional{ Point(10, 500) });  // moved: the same marker somewhere else
+	auto higher = Point(10, 500);
+	higher.z = 80;
+	CHECK(ours.News(higher, true) == std::optional{ higher });
 	CHECK(ours.News(Point(12, 10), true));
 	CHECK(ours.News(Point(12, 10, 0x1691D), true));  // the same numbers in another worldspace
 	CHECK(ours.News(Point(std::numeric_limits<float>::infinity(), 0), true) == std::optional{ Protocol::Waypoint{} });  // no place to say: gone
@@ -488,4 +498,54 @@ TEST("waypoints: ours is not said while our player keeps it to themselves; switc
 	CHECK(ours.News(Point(50, 50), true) == std::optional{ Point(50, 50) });
 	ours.Started();
 	CHECK(!ours.News(Point(50, 50), false));  // nor does a new session
+}
+
+TEST("waypoints: our marker is the reference the game places from XMarkerHeading, and nothing else")
+{
+	CHECK(PingRules::IsOurMarker(0x34));
+	CHECK(!PingRules::IsOurMarker(0x10));  // a place's own map marker
+	CHECK(!PingRules::IsOurMarker(0x3B));  // XMarker
+	CHECK(!PingRules::IsOurMarker(0));
+}
+
+TEST("pings: one at water is on its surface, from above and from under it, where the water has that height")
+{
+	using PingRules::Ray;
+	using PingRules::WaterAlong;
+	using Height = std::optional<float>;
+	const auto near = [](std::optional<float> a_met, float a_wanted) { return a_met && std::fabs(*a_met - a_wanted) < 0.5f; };
+	const auto lake = [](const Vec&) { return Height{ 100.0f }; };
+	const auto dry = [](const Vec&) { return Height{}; };
+	const Ray  down{ { 0, 0, 400 }, { 0.8f, 0, -0.6f } };
+	CHECK(near(WaterAlong(down, 32, 2000, lake), 500));  // down to 100: 300 / 0.6
+	CHECK(!WaterAlong(down, 32, 2000, dry));
+	CHECK(!WaterAlong(down, 32, 400, lake));   // the shore is met first
+	CHECK(!WaterAlong(down, 600, 2000, lake)); // under it already as the look begins
+	const Ray up{ { 0, 0, -200 }, { 0.8f, 0, 0.6f } };
+	CHECK(near(WaterAlong(up, 32, 2000, lake), 500));  // looking up from under it
+	CHECK(!WaterAlong({ { 0, 0, 400 }, { 0.8f, 0, 0.6f } }, 32, 2000, lake));  // up and away from it
+	CHECK(!WaterAlong({ { 0, 0, 400 }, { 1, 0, 0 } }, 32, 2000, lake));        // level with it
+	CHECK(!WaterAlong({ { 0, 0, 100 }, { 1, 0, 0 } }, 32, 2000, lake));        // along it
+
+	// A lake that begins 300 on, its bed met at 1200; and one that is only where the ray is over dry land at that height.
+	CHECK(near(WaterAlong(down, 32, 1200, [](const Vec& a_at) { return a_at.x > 300 ? Height{ 100.0f } : Height{}; }), 500));
+	CHECK(!WaterAlong(down, 32, 1200, [](const Vec& a_at) { return a_at.x > 700 ? Height{ 100.0f } : Height{}; }));
+	// Water met only between the two ends: a pond on the way, seen by asking along it.
+	CHECK(near(WaterAlong(down, 32, 5000, [](const Vec& a_at) { return a_at.x > 300 && a_at.x < 1000 ? Height{ 100.0f } : Height{}; }), 500));
+	// A higher water farther on, whose height the ray passes while still over the lower one: not met there.
+	CHECK(near(WaterAlong(down, 32, 5000, [](const Vec& a_at) { return Height{ a_at.x < 600 ? 100.0f : 300.0f }; }), 500));
+	// Water only by the end of the way, short of a step.
+	CHECK(near(WaterAlong(down, 32, 1000, [](const Vec& a_at) { return a_at.x > 700 ? Height{ -140.0f } : Height{}; }), 900));
+	// Two waters, the higher one nearer: its height counts, whichever is asked first.
+	CHECK(near(WaterAlong(down, 32, 5000, [](const Vec& a_at) { return a_at.x < 500 ? Height{ 200.0f } : Height{ -200.0f }; }), 333));
+}
+
+TEST("pings: the spot is the nearer of the surface and the water")
+{
+	using PingRules::Nearer;
+	CHECK(Nearer(500.0f, 300.0f) == std::optional{ 300.0f });
+	CHECK(Nearer(300.0f, 500.0f) == std::optional{ 300.0f });
+	CHECK(Nearer(500.0f, std::nullopt) == std::optional{ 500.0f });
+	CHECK(Nearer(std::nullopt, 300.0f) == std::optional{ 300.0f });  // open water, its bed out of reach
+	CHECK(!Nearer(std::nullopt, std::nullopt));
 }

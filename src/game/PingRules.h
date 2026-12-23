@@ -46,12 +46,14 @@ namespace PingRules
 		bool textField = false;  // something is being typed
 		bool ownMenu = false;    // the mod's own menu, which waits for keys and takes text without stopping the game
 		bool modal = false;      // a question box
+		bool loading = false;
+		bool gameplay = false;   // the keys are the player's: no conversation, crafting station or lock has them
 	};
 
-	// Whether the ping key means a ping: in the world, with nothing up that has the keys.
+	// Whether the ping key means a ping: in the world, the game's keys the player's (as the text chat's key).
 	[[nodiscard]] constexpr bool KeyCounts(const Moment& a_now)
 	{
-		return a_now.inWorld && !a_now.paused && !a_now.textField && !a_now.ownMenu && !a_now.modal;
+		return a_now.inWorld && !a_now.paused && !a_now.textField && !a_now.ownMenu && !a_now.modal && !a_now.loading && a_now.gameplay;
 	}
 
 	// Our own pings: one per MIN_GAP. A press sooner is let go.
@@ -108,6 +110,39 @@ namespace PingRules
 	{
 		const float along = DistanceAlong(a_ray, a_ourBody);
 		return (std::isfinite(along) ? (std::max)(along, 0.0f) : 0.0f) + OWN_BODY;
+	}
+
+	// Where along the ray the water's surface is met, from a_from to a_to, from above it or from under it: no ray of the
+	// engine's stops there, and a ping at a lake is on the lake, not on its bed. a_heightAt: the water's height at a point,
+	// if it has any there. Each cell and each placed water has its own, so it is asked every WATER_STEP on the way, and a
+	// crossing counts only where the water has that height.
+	inline constexpr float WATER_STEP = 512.0f;
+	template <class F>
+	[[nodiscard]] std::optional<float> WaterAlong(const Ray& a_ray, float a_from, float a_to, F a_heightAt)
+	{
+		std::optional<float> nearest;
+		const auto look = [&](float a_at) {
+			const std::optional<float> height = a_heightAt(Along(a_ray, a_at));
+			const float                met = height ? (*height - a_ray.from.z) / a_ray.direction.z : -1.0f;
+			if (!std::isfinite(met) || met < a_from || met > a_to || (nearest && *nearest <= met)) {
+				return;
+			}
+			const std::optional<float> there = a_heightAt(Along(a_ray, met));
+			if (there && std::fabs(*there - *height) < 1.0f) {
+				nearest = met;
+			}
+		};
+		for (float at = a_from; at < a_to; at += WATER_STEP) {
+			look(at);
+		}
+		look(a_to);
+		return nearest;
+	}
+
+	// The nearer of the surface and the water; none with neither.
+	[[nodiscard]] inline std::optional<float> Nearer(std::optional<float> a_surface, std::optional<float> a_water)
+	{
+		return a_surface && a_water ? std::optional{ (std::min)(*a_surface, *a_water) } : a_surface ? a_surface : a_water;
 	}
 
 	// Somebody the crosshair may be on: their middle and their size.
@@ -233,6 +268,13 @@ namespace PingRules
 	private:
 		std::map<std::uint32_t, Protocol::Waypoint> points;
 	};
+
+	// Whether what the player's own marker handle names is the marker the game made for it: placed from the static
+	// XMarkerHeading (00000034), with no map marker data. So a handle read wrong in some game version is no waypoint.
+	[[nodiscard]] constexpr bool IsOurMarker(std::uint32_t a_base)
+	{
+		return a_base == 0x34;
+	}
 
 	// Our own waypoint, said when it is news to the session.
 	class Ours

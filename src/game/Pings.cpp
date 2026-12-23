@@ -10,6 +10,7 @@
 #include "game/PingRules.h"
 #include "game/RemotePlayers.h"
 #include "game/TravelRules.h"
+#include "game/Water.h"
 
 #include <algorithm>
 #include <atomic>
@@ -62,9 +63,16 @@ namespace Pings
 			PingRules::Moment now;
 			now.inWorld = ui && map && LocalPlayer::InWorld();
 			now.paused = ui && ui->GameIsPaused();
-			now.textField = map && map->GetRuntimeData().textEntryCount != 0;
+			now.textField = map && (map->GetRuntimeData().textEntryCount != 0 || (ui && ui->IsMenuOpen(RE::Console::MENU_NAME)));
 			now.ownMenu = Menu::IsOpen();
 			now.modal = ui && ui->modal;
+			now.loading = ui && ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME);
+			// The gameplay context is always at the bottom of the stack, and alone in it while the player walks about; a
+			// menu's or a conversation's stands on it.
+			if (map) {
+				const auto& contexts = map->GetRuntimeData().contextPriorityStack;
+				now.gameplay = !contexts.empty() && contexts.back() == RE::UserEvents::INPUT_CONTEXT_ID::kGameplay;
+			}
 			return now;
 		}
 
@@ -122,7 +130,7 @@ namespace Pings
 		};
 
 		// What our player looks at. What the game's own crosshair has comes first (what the activate key would take), then
-		// the actor nearest the middle of the view, then the surface there: the first a ray meets from past our own body, by
+		// the actor nearest the middle of the view, then the surface there, the water's too: the first a ray meets from past our own body, by
 		// the engine's own pick on the character controllers' layer (bhkWorld::PickObject, as DevCommands' `ground`).
 		Look LookedAt(RE::PlayerCharacter* a_player, RE::TESObjectCELL* a_cell, Protocol::Ping& a_ping)
 		{
@@ -149,6 +157,11 @@ namespace Pings
 			RE::bhkPickData      cast;
 			cast.rayInput.from = RE::hkVector4{ a.x * scale, a.y * scale, a.z * scale, 0.0f };
 			cast.rayInput.to = RE::hkVector4{ b.x * scale, b.y * scale, b.z * scale, 0.0f };
+			// In our player's own collision group: with none (0) the engine's filter lets the ray hit everything, whatever its
+			// layer (AE ID 78553, SE ID 76681), bodies and debris too; with it the layers count, and our own shapes are passed.
+			RE::CFilter own{};
+			a_player->GetCollisionFilterInfo(own);
+			cast.rayInput.filterInfo.SetSystemGroup(own.GetSystemGroup());
 			cast.rayInput.filterInfo.SetCollisionLayer(RE::COL_LAYER::kCharController);
 			physics->PickObject(cast);
 			if (cast.pickFailed) {
@@ -167,10 +180,16 @@ namespace Pings
 				Name(a_ping, actors[*chosen].get());
 				return Look::kFound;
 			}
-			if (!surface) {
+			const auto tes = RE::TES::GetSingleton();
+			const auto water = PingRules::WaterAlong(ray, from, surface.value_or(PingRules::REACH), [&](const PingRules::Vec& a_at) {
+				const RE::NiPoint3 at{ a_at.x, a_at.y, a_at.z };
+				return Water::HeightAt(at, a_cell->IsInteriorCell() ? a_cell : tes ? tes->GetCell(at) : nullptr);
+			});
+			const auto met = PingRules::Nearer(surface, water);
+			if (!met) {
 				return Look::kNothing;
 			}
-			const auto at = PingRules::Along(ray, *surface);
+			const auto at = PingRules::Along(ray, *met);
 			a_ping.x = at.x;
 			a_ping.y = at.y;
 			a_ping.z = at.z;
@@ -229,23 +248,19 @@ namespace Pings
 			return ref && ref->Is3DLoaded() && !ref->IsDisabled() && !ref->IsDeleted() ? ref : nullptr;
 		}
 
-		// The custom marker our player has on the map. The player's own handle of it is only ever read. What it names must
-		// look like a map marker, so that a handle read wrong in some game version is no waypoint: a plain reference with
-		// map marker data, or made of the game's own marker static (MapMarker, 00000010).
+		// The custom marker our player has on the map (PingRules::IsOurMarker). The player's own handle of it is only ever
+		// read: the game clears it when the marker is taken off, and moves the same reference when it is moved.
 		RE::NiPointer<RE::TESObjectREFR> OurMarker(const RE::PlayerCharacter* a_player)
 		{
-			auto ref = a_player->GetInfoRuntimeData().playerMapMarker.get();
-			if (!ref || ref->GetFormType() != RE::FormType::Reference || ref->IsDeleted() || ref->IsDisabled()) {
-				return nullptr;
-			}
-			const auto base = ref->GetBaseObject();
-			return ref->extraList.HasType(RE::ExtraDataType::kMapMarker) || (base && base->GetFormID() == 0x10) ? ref : nullptr;
+			auto       ref = a_player->GetInfoRuntimeData().playerMapMarker.get();
+			const auto base = ref ? ref->GetBaseObject() : nullptr;
+			return base && !ref->IsDeleted() && PingRules::IsOurMarker(base->GetFormID()) ? ref : nullptr;
 		}
 
 		Protocol::Waypoint ReadOurs(const RE::PlayerCharacter* a_player)
 		{
 			const auto ref = OurMarker(a_player);
-			const auto world = ref ? ref->GetWorldspace() : nullptr;
+			const auto world = ref ? ref->GetWorldspace() : nullptr;  // none: a marker on an interior's own map, which is not shared
 			if (!world) {
 				return {};
 			}
@@ -374,15 +389,14 @@ namespace Pings
 		const auto  player = RE::PlayerCharacter::GetSingleton();
 		const auto  handle = player ? player->GetInfoRuntimeData().playerMapMarker : RE::ObjectRefHandle{};
 		const auto  ref = handle.get();
-		const auto  extra = ref ? ref->extraList.GetByType<RE::ExtraMapMarker>() : nullptr;
 		const auto  base = ref ? ref->GetBaseObject() : nullptr;
 		const auto& said = ours.Said();
 		// marker: what the player's own handle names, whatever we make of it
 		std::string out = std::format(
 			"key={} installed={} sent={} heard={} elsewhere={} tooFar={} turnedAway={} pointsSent={} pointsHeard={} share={} said=({:08X} {:.0f},{:.0f},{:.0f}) "
-			"marker=(ref={:08X} base={:08X} type={} deleted={} disabled={})",
+			"marker=(ref={:08X} base={:08X} deleted={} disabled={})",
 			Config::Get().pingKey, installed ? 1 : 0, sent, heard, elsewhere, tooFar, turnedAway, pointsSent, pointsHeard, Config::Get().shareWaypoint ? 1 : 0, said.worldspace, said.x, said.y, said.z,
-			ref ? ref->GetFormID() : 0, base ? base->GetFormID() : 0, extra && extra->mapData ? static_cast<int>(extra->mapData->type.underlying()) : -1,
+			ref ? ref->GetFormID() : 0, base ? base->GetFormID() : 0,
 			ref && ref->IsDeleted() ? 1 : 0, ref && ref->IsDisabled() ? 1 : 0);
 		const auto marks = Marks();
 		out += std::format(" marks={}", marks.size());
