@@ -27,7 +27,7 @@ namespace SKSE
 // sent to the server after every welcome and load, so a load is made to agree with the session.
 //
 // As our player leaves the session, our drops still lying, and our drops the server had not confirmed yet, go back to our
-// world (where they lay, or at our player's feet): the server withdraws them for everyone as we leave.
+// world (where they lay, else in our player's pack): the server withdraws them for everyone as we leave.
 //
 // From the tick (GameThread), and from SKSE's messages and co-save callbacks: every entry point takes one lock over
 // DropSync's state, never while sending. The event sinks never take it: they queue.

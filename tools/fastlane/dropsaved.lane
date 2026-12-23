@@ -35,8 +35,21 @@ dev console load SkyrimCoopLaneLiesT
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 6
+dev console tgm -- set-up: god mode on (somebody there kills)
+dev console coc RiverwoodBridge -- where it lay
+wait 12
+expect engine 14 3d == 1 60
 dev drops made 5AD93
-expect reply ' here=1 out=' -- the autosave of a fast travel
+expect reply ' here=1 out=' -- the autosave of a fast travel: it lies there, once
+set TRIPS 'pickups near 7000' 'ref=([0-9A-F]{8}) base=0005AD93'
+dev use $TRIPS
+wait 4
+dev drops count 5AD93
+expect reply 'count=2$'
+dev console coc WarehouseBookshelves -- set-up for the next step
+wait 6
+expect engine 14 3d == 1 60
+dev console tgm -- god mode off again: it only toggles
 
 step another
 need game

@@ -1,8 +1,8 @@
 # An item our player dropped that still lies in the session is in the saves made meanwhile (docs/DESIGN.md, "Our items in our
 # saves"): the save loaded outside the session has it, whole and once, also when it is saved and loaded again; loaded in the
-# session it is there once, and not at all when a friend took it since; left far behind, it is at our player's feet. The game's
+# session it is there once, and not at all when a friend took it since; left far behind, it is where it lay, not by our player. The game's
 # own quicksave and autosave hold it too. Fifty lying, and saved twenty times over, leave nothing behind in the world.
-# Up to 0.3.2 the first load outside the session has no such item. About fourteen minutes.
+# Up to 0.3.2 a save made beside it has no such item, loaded outside the session. About fourteen minutes.
 #   tools\fastlane\fastlane.ps1 dropsaves
 # Then, in a game started anew, the lane `dropsaved` with this lane's saves put back in the Saves folder (this lane moves them
 # into its own folder at its end, and says which).
@@ -183,8 +183,15 @@ dev console load SkyrimCoopLaneLiesD
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 5
-set FEET 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE3' -- at our player's feet
-dev use $FEET
+dev pickups near 400
+expect reply '^near=[0-9]+(?!.*base=0005ACE3)' -- not by our player: the same question finds it where it lay
+dev console coc WarehouseBookshelves -- where it lay
+wait 6
+expect engine 14 3d == 1 60
+set THERE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE3' -- it lies where it lay
+dev drops made 5ACE3
+expect reply ' here=1 out=' -- once
+dev use $THERE
 wait 2
 dev drops count 5ACE3
 expect reply 'count=2$' -- both of them
@@ -373,11 +380,8 @@ wait 5
 dev drops
 expect reply ' away=[1-9]' -- the save names the copy that went with its cell
 set BACK 'drops' 'cameBack=([0-9]+)'
-set NEAR 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005AD93' -- at our player's feet
-dev use $NEAR
-wait 3
-dev drops count 5AD93
-expect reply 'count=2$'
+dev pickups near 400
+expect reply '^near=[0-9]+(?!.*base=0005AD93)' -- not by our player: the same question finds it where it lay
 dev travel go 162A4
 wait 12
 dev console coc RiverwoodBridge -- where it first lay
@@ -386,6 +390,13 @@ expect engine 14 3d == 1 60
 wait until game 'of 0005AD93\) came back with its cell, enabled' 15 -- a whole one that anybody would have seen, not one already disabled
 dev drops
 expect reply ' cameBack=(?!$BACK$)[0-9]+$' -- it came back with its cell, and was taken out
+dev drops made 5AD93
+expect reply ' here=1 out=' -- ours, and not the old copy beside it
+set SPOT2 'pickups near 7000' 'ref=([0-9A-F]{8}) base=0005AD93' -- it lies where it lay
+dev use $SPOT2
+wait 4
+dev drops count 5AD93
+expect reply 'count=2$'
 dev drops made 5AD93
 expect reply ' here=0 out=' -- nothing of it stands there still
 dev console coc WarehouseBookshelves -- set-up for the next step

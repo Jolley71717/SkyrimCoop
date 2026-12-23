@@ -2,8 +2,8 @@
 # come for it (docs/DESIGN.md, "Our items in our saves" and "Leaving"). On a slope, indoors, in a village and in a river; by a
 # save made in the session and loaded outside it, and by leaving. Loaded within the session there is one of it, not two. And
 # where no place can be used it is in our player's pack.
-# Up to 0.3.2 a save lacked it, and leaving put it inside our player's body, which threw it out: 110 to 350 units as it was
-# measured, and once 2,300.
+# Up to 0.3.2 a save made beside it lacked it, one made far away had it twice when loaded within the session, and leaving put
+# it inside our player's body, which threw it out: 110 to 410 units as it was measured.
 # About eleven minutes. God mode must be off before it, as in a game just started.
 #   tools\fastlane\fastlane.ps1 dropslope
 # Stand anywhere: the lane jumps about (set-up). Our player's bag is emptied. It writes and loads three saves of its own
