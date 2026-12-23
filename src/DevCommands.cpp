@@ -705,12 +705,13 @@ namespace DevCommands
 			};
 			if (a_args == "off") {
 				if (were) {
+					if (LocalPlayer::InWorld()) {
+						travel->data.b = false;  // first, or a setting that was on would mark our player instead
+						mark();
+					}
 					disable->data.b = were->first;
 					travel->data.b = were->second;
 					were.reset();
-					if (LocalPlayer::InWorld()) {
-						mark();
-					}
 				}
 				return std::format("autosaves as they were: disabled={} travel={}", disable->data.b ? 1 : 0, travel->data.b ? 1 : 0);
 			}
