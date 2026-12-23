@@ -3,6 +3,7 @@
 # session it is there once, and not at all when a friend took it since; left far behind, it is where it lay, not by our player. The game's
 # own quicksave and autosave hold it too. Fifty lying, and saved twenty times over, leave nothing behind in the world.
 # Up to 0.3.2 a save made beside it has no such item, loaded outside the session. About fourteen minutes.
+# God mode must be off before it, as in a game just started.
 #   tools\fastlane\fastlane.ps1 dropsaves
 # Then, in a game started anew, the lane `dropsaved` with this lane's saves put back in the Saves folder (this lane moves them
 # into its own folder at its end, and says which).
@@ -279,6 +280,7 @@ expect reply 'count=1$'
 
 step outdoors
 need game
+dev console tgm -- set-up: god mode on, till the end of the step alone (somebody there kills)
 dev console coc RiverwoodBridge -- set-up: out of doors
 wait 8
 expect engine 14 3d == 1 60
@@ -402,6 +404,7 @@ expect reply ' here=0 out=' -- nothing of it stands there still
 dev console coc WarehouseBookshelves -- set-up for the next step
 wait 8
 expect engine 14 3d == 1 60
+dev console tgm -- god mode off again: it only toggles
 
 step many
 need game
