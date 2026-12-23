@@ -875,6 +875,7 @@ int main(int argc, char* argv[])
 					Net::Send(peer, Protocol::Encode(Protocol::UseEffects{ .seq = ++useSeq, .mechanism = a_action.ref, .effects = { effect } }), true);
 				}
 			}
+			break;
 		case V::kTrigger:
 			Net::Send(peer, Protocol::Encode(Protocol::Activation{ .refId = a_action.ref, .seq = ++useSeq, .kind = Protocol::Activation::kTrigger }), true);
 			break;
@@ -1177,6 +1178,7 @@ int main(int argc, char* argv[])
 			break;
 		case V::kEarnXp:
 			Net::Send(peer, Protocol::Encode(Protocol::SkillShare{ 0, a_action.value }), true);
+			break;
 		case V::kRest:
 			Net::Send(peer, Protocol::Encode(Protocol::RestAsk{ static_cast<std::uint8_t>(a_action.value) }), true);
 			break;
