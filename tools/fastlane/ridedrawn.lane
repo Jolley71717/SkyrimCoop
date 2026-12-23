@@ -126,8 +126,9 @@ wait 4
 dev 'graph $ID weapon'
 expect reply 'weaponState=3 .*IsAttackReady=1' -- its sword is out before the horse is known
 tell bot:late mount $HORSE $MAKER
-wait 1
-tell bot:late act WeapEquip -- the friend draws anew as it gets on here: left out until it sits
+wait 2 -- its boarding begins a second after the horse is known
+tell bot:late act WeapEquip -- the friend draws anew as it gets on here
+wait until game 'Players: player $ID.s stand-in $COPY gets on a horse: its friend.s WeapEquip is left out' 5 -- left out until it sits
 expect engine $COPY mounted == 1 25 -- in the saddle
 expect engine $LOCAL rider ~ '^standin:' 5 -- of that horse
 wait 6

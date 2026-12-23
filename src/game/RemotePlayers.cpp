@@ -1431,9 +1431,11 @@ namespace RemotePlayers
 			}
 			const bool gettingOn = !a_events.empty() && Riding::GettingOn(a_actor);
 			for (const auto& event : a_events) {
-				if (!StandInRules::LeavesOut(event.name, gettingOn)) {
-					todo.emplace_back(event, now);
+				if (StandInRules::LeavesOut(event.name, gettingOn)) {
+					logs::info("Players: player {}'s stand-in {:08X} gets on a horse: its friend's {} is left out", a_player, a_actor->GetFormID(), event.name);
+					continue;
 				}
+				todo.emplace_back(event, now);
 			}
 			if (todo.empty() && waited.empty()) {
 				return;

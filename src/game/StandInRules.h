@@ -240,7 +240,6 @@ namespace StandInRules
 	// weapon out under the engine's mount step. Nothing is lost: once it sits it is told to draw by what its friend has then.
 	[[nodiscard]] inline bool LeavesOut(std::string_view a_event, bool a_gettingOn) { return a_gettingOn && ActOf(a_event) == Act::kDraw; }
 
-
 	// How many events of each kind, said as "attack:3,power:1" (the kinds with none left out; "none" when all are).
 	struct ActCounts
 	{
