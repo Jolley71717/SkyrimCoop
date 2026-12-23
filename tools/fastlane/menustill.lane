@@ -47,7 +47,7 @@ need reply ' combat=0 ' -- in a fight he would not go home
 
 step menu
 need game
-bot friend --live 1 --radius 0 --watch 0003550C --take-npcs 1 --seconds 65 -- a friend who stands by, and whose game runs him once ours lets him go
+bot friend --live 1 --radius 0 --watch 0003550C --take-npcs 1 --seconds 90 -- a friend who stands by, and whose game runs him once ours lets him go
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
 wait until bot:friend 'npc 0003550C run by player [0-9]+' 15 -- our game runs him
 wait until bot:friend 'npc 0003550C walks' 15 -- on his way home
@@ -71,15 +71,19 @@ wait until bot:friend 'owner 0003550C player 0' 5 -- nobody runs him
 wait until bot:friend 'npc 0003550C run by player [0-9]+, [0-9]{1,2} units from where player [0-9]+ had it' 5 -- ours has him back, where the friend had him
 wait 5
 dev describe 0003550C
+expect reply ' target=(?!player|standin)' -- not at one of us: that would be the mod's
 need reply ' combat=0 ' -- a fight came to him: whether he walks on would say nothing of the hand-over
 set PACKAGE 'describe 0003550C' ' package=([^ ]+)' -- what he is about, and whether he follows a path, as the engine has it: for the reader of a red
-set PATHING 'describe 0003550C' ' pathing=([01])'
+set PATHING 'describe 0003550C' ' pathing=([a-z0-9]+)'
 set X1 'describe 0003550C' ' pos=(\([-0-9.,]+\))'
 wait 15 -- the game picks a package again every 15 s by itself (+70D050, ID 39645): by now it has
 dev describe 0003550C
+expect reply ' target=(?!player|standin)' -- not at one of us: that would be the mod's
 need reply ' combat=0 ' -- in a fight the engine does not let him go home (+6EB500, ID 39199)
 set PACKAGE2 'describe 0003550C' ' package=([^ ]+)'
-set PATHING2 'describe 0003550C' ' pathing=([01])'
-set X2 'describe 0003550C' ' pos=(\([-0-9.,]+\))' -- the same place as before: he stood for those 15 s
+set PATHING2 'describe 0003550C' ' pathing=([a-z0-9]+)'
+set X2 'describe 0003550C' ' pos=(\([-0-9.,]+\))'
 wait until bot:friend 'npc 0003550C walks' 10 -- and he walks on here
+expect engine 0003550C pathing == 1 10 -- he still follows a path, 20 s and more after the hand-back
+expect engine 0003550C pos != $X1 10 -- and is not where he stood 5 s after it
 expect exit bot:friend 0
