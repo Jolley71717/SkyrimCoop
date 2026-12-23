@@ -37,7 +37,9 @@ wait until bot:friend 'npc 0003550C walks' 5 -- he walks on while our player is 
 dev where
 expect reply 'menus=.*Journal' -- it is still up
 dev pad button b -- our player shuts it
-wait until game 'NPCs: 0003550C is run by player [0-9]+ now' 5 -- our game knows whose he is
+wait 2
+dev npcs 0003550C
+expect reply ' 0003550C local=0003550C owner=[1-9][0-9]* role=copy ' -- our game knows whose he is and shows his moves (no line in its log: he went through nobody's hands)
 wait until bot:friend 'owner 0003550C player 0' 40 -- the friend's game lets him go
 wait until bot:friend 'npc 0003550C run by player [0-9]+, [0-9]{1,2} units from where player [0-9]+ had it' 5 -- ours has him back, where the friend had him
 wait until bot:friend 'npc 0003550C walks' 15 -- and he walks on here
