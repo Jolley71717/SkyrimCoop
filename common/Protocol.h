@@ -206,6 +206,10 @@ namespace Protocol
 	//    others (kBlowDamage), whose games reckon a friend's blow on their player by it. Two players can agree to a duel (kDuel,
 	//    kDuelNews): then those two can hurt each other, if the host's rules allow duels. The host may be asked about each
 	//    player who wants to join (kJoinRule to kJoinAnswer).
+	// 49: the same enemies for everyone (docs/DESIGN.md "Shared enemy rolls"): each game says its player's level (kMyLevel),
+	//    the server keeps one level for the session (kSessionLevel) and each encounter zone's (kZoneLevels), every game
+	//    rolls its levelled NPCs from them with the session's own dice, and the server settles what still differs
+	//    (kRolls, kSessionRolls): message types 120-124.
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -361,6 +365,11 @@ namespace Protocol
 		kJoinWait = 186,      // server -> one who wants to join: the host is asked; a welcome or a refusal follows
 		kJoinRequests = 187,  // server -> the host's own game: who waits for the host's answer, all of them, on each change
 		kJoinAnswer = 188,    // the host's own game -> server: let one in, turn them away, or ban them
+		kMyLevel = 120,       // client -> server, reliable: our player's level, when it changes, and whether our game rolls the session's way
+		kSessionLevel = 121,  // server -> client, reliable: the level the session rolls its levelled NPCs at, and whose it is (at the welcome, then each change)
+		kZoneLevels = 122,    // client -> server, reliable: encounter zones' levels first met here, or locked in the host's save; server -> client: the session's
+		kRolls = 123,         // client -> server, reliable: what levelled NPCs were rolled as here
+		kSessionRolls = 124,  // server -> client, reliable: what the session has them as, and which are dead (to a joiner: all)
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -5731,6 +5740,232 @@ namespace Protocol
 
 	inline constexpr std::size_t MAX_ALLIES_SIZE = 1 + 4 + 1 + MAX_ALLIES * 8;
 	static_assert(MAX_ALLIES <= 0xFF && MAX_ALLIES_SIZE <= 1200, "a message of companions stays one datagram");
+
+	// ---- the session's levelled NPCs (kMyLevel ... kSessionRolls, protocol 49; docs/DESIGN.md "Shared enemy rolls") ----
+
+	// The highest level anything here may say. The game keeps an actor's level in 16 bits; its own content ends near 100.
+	inline constexpr std::uint16_t MAX_ROLL_LEVEL = 1000;
+
+	// Whose level the session's levelled NPCs are rolled at (SessionLevel.h, sNpcLevel).
+	enum class NpcLevelRule : std::uint8_t
+	{
+		kAverage = 0,
+		kHighest = 1,
+		kHost = 2,
+		kOwn = 3,  // nobody's: each game its own player's, as before protocol 49
+	};
+	inline constexpr std::uint8_t NPC_LEVEL_RULES = 4;
+
+	struct MyLevel
+	{
+		std::uint16_t level = 1;      // 1 to MAX_ROLL_LEVEL
+		bool          ourWay = false;  // this game rolls with the session's dice (all its hooks are in)
+		bool operator==(const MyLevel&) const = default;
+	};
+
+	struct SessionLevelIs
+	{
+		std::uint16_t level = 0;  // 0: none (the rule is kOwn, or nobody's level is known yet): each game rolls its own
+		NpcLevelRule  rule = NpcLevelRule::kAverage;
+		bool operator==(const SessionLevelIs&) const = default;
+	};
+
+	struct ZoneLevel
+	{
+		std::uint32_t zone = 0;
+		std::uint16_t level = 0;
+		bool operator==(const ZoneLevel&) const = default;
+	};
+	inline constexpr std::size_t MAX_ZONE_LEVELS = 128;
+
+	struct ZoneLevels
+	{
+		bool                   saved = false;  // from a game: these are locked in its save (only the host's are taken)
+		std::vector<ZoneLevel> zones;
+		bool operator==(const ZoneLevels&) const = default;
+	};
+
+	enum RollFlags : std::uint8_t
+	{
+		kRollOurWay = 1 << 0,  // rolled with the session's dice and level
+		kRollSaved = 1 << 1,   // not rolled now: what this game's save already held
+		kRollDead = 1 << 2,    // from the server: the session has it dead (its next roll is its next life)
+	};
+	inline constexpr std::uint8_t kRollAllFlags = kRollOurWay | kRollSaved | kRollDead;
+
+	// One levelled NPC's roll. ref: the reference as its plugin placed it; original: the NPC it was placed as; pick: the NPC
+	// its list gave. life: which of its lives in the session, from 0: one rolled again after it died is the next.
+	struct Roll
+	{
+		std::uint32_t ref = 0;
+		std::uint32_t original = 0;
+		std::uint32_t pick = 0;  // as read by a game that lacks it (FormTranslate.h): 0
+		std::uint32_t life = 0;
+		std::uint8_t  flags = 0;
+		bool operator==(const Roll&) const = default;
+	};
+	inline constexpr std::size_t MAX_ROLLS_SENT = 64;
+
+	// kRolls and kSessionRolls.
+	struct Rolls
+	{
+		std::vector<Roll> rolls;
+		bool operator==(const Rolls&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const MyLevel& a_msg)
+	{
+		Writer w{ MessageType::kMyLevel };
+		w.U16(a_msg.level);
+		w.U8(a_msg.ourWay ? 1 : 0);
+		return w.Data();
+	}
+
+	inline std::optional<MyLevel> DecodeMyLevel(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		MyLevel msg;
+		msg.level = r.U16();
+		const auto way = r.U8();
+		if (!r.AtEnd() || msg.level == 0 || msg.level > MAX_ROLL_LEVEL || way > 1) {
+			return std::nullopt;
+		}
+		msg.ourWay = way == 1;
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const SessionLevelIs& a_msg)
+	{
+		Writer w{ MessageType::kSessionLevel };
+		w.U16(a_msg.level);
+		w.U8(static_cast<std::uint8_t>(a_msg.rule));
+		return w.Data();
+	}
+
+	inline std::optional<SessionLevelIs> DecodeSessionLevel(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		SessionLevelIs msg;
+		msg.level = r.U16();
+		const auto rule = r.U8();
+		if (!r.AtEnd() || msg.level > MAX_ROLL_LEVEL || rule >= NPC_LEVEL_RULES) {
+			return std::nullopt;
+		}
+		msg.rule = static_cast<NpcLevelRule>(rule);
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const ZoneLevels& a_msg)
+	{
+		Writer     w{ MessageType::kZoneLevels };
+		const auto count = (std::min)(a_msg.zones.size(), MAX_ZONE_LEVELS);
+		w.U8(a_msg.saved ? 1 : 0);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.zones[i].zone);
+			w.U16(a_msg.zones[i].level);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_ZONE_LEVELS, or a zone of no id or no level a game can have.
+	inline std::optional<ZoneLevels> DecodeZoneLevels(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		ZoneLevels msg;
+		const auto saved = r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || saved > 1 || count > MAX_ZONE_LEVELS) {
+			return std::nullopt;
+		}
+		msg.saved = saved == 1;
+		msg.zones.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			ZoneLevel zone;
+			zone.zone = r.U32();
+			zone.level = r.U16();
+			if (r.Ok() && (zone.zone == 0 || zone.level == 0 || zone.level > MAX_ROLL_LEVEL)) {
+				return std::nullopt;
+			}
+			msg.zones.push_back(zone);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// a_type: kRolls or kSessionRolls.
+	inline std::vector<std::uint8_t> Encode(const Rolls& a_msg, MessageType a_type)
+	{
+		Writer     w{ a_type };
+		const auto count = (std::min)(a_msg.rolls.size(), MAX_ROLLS_SENT);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& roll = a_msg.rolls[i];
+			w.U32(roll.ref);
+			w.U32(roll.original);
+			w.U32(roll.pick);
+			w.U32(roll.life);
+			w.U8(roll.flags);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_ROLLS_SENT, a roll of no reference, or flags this version does not know.
+	inline std::optional<Rolls> DecodeRolls(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Rolls      msg;
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_ROLLS_SENT) {
+			return std::nullopt;
+		}
+		msg.rolls.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			Roll roll;
+			roll.ref = r.U32();
+			roll.original = r.U32();
+			roll.pick = r.U32();
+			roll.life = r.U32();
+			roll.flags = r.U8();
+			if (r.Ok() && (roll.ref == 0 || (roll.flags & ~kRollAllFlags) != 0)) {
+				return std::nullopt;
+			}
+			msg.rolls.push_back(roll);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	static_assert(2 + MAX_ROLLS_SENT * 17 <= 1200 && 3 + MAX_ZONE_LEVELS * 6 <= 1200, "a message of rolls stays one datagram");
+
+	// A list of any length in messages of at most the most one holds.
+	[[nodiscard]] inline std::vector<std::vector<std::uint8_t>> RollBatches(const std::vector<Roll>& a_rolls, MessageType a_type)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		for (std::size_t first = 0; first < a_rolls.size(); first += MAX_ROLLS_SENT) {
+			const auto end = (std::min)(a_rolls.size(), first + MAX_ROLLS_SENT);
+			out.push_back(Encode(Rolls{ { a_rolls.begin() + static_cast<std::ptrdiff_t>(first), a_rolls.begin() + static_cast<std::ptrdiff_t>(end) } }, a_type));
+		}
+		return out;
+	}
+
+	[[nodiscard]] inline std::vector<std::vector<std::uint8_t>> ZoneBatches(const std::vector<ZoneLevel>& a_zones, bool a_saved)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		for (std::size_t first = 0; first < a_zones.size(); first += MAX_ZONE_LEVELS) {
+			const auto end = (std::min)(a_zones.size(), first + MAX_ZONE_LEVELS);
+			out.push_back(Encode(ZoneLevels{ a_saved, { a_zones.begin() + static_cast<std::ptrdiff_t>(first), a_zones.begin() + static_cast<std::ptrdiff_t>(end) } }));
+		}
+		return out;
+	}
 
 	// ---- what an NPC does to a player, sent to that player's game (protocol 39; docs/DESIGN.md "Combat") ----
 	// An NPC's effect on a friend's stand-in that no copy of the NPC replays in the friend's game (a target-actor spell) is

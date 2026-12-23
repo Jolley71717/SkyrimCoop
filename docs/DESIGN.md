@@ -189,6 +189,8 @@ A friend keeps their own save, and nothing of the session goes into it. The sist
 - The copies of dropped items (Dropped items, below) are taken out before a save the same way, named in the co-save and removed after a load that kept any. What a save keeps of the session is which of its drops left that world or came into it, so a load is made to agree with the session.
 - The rig checks it: a friend saves mid-session, loads that save alone, and the plugin's `strays` count is 0. The load's log line says whether anything had to be removed, and by which of the two.
 
+Levelled NPCs rolled in a session do stay in the save, as every roll does; those above the player's level are put back afterwards ("Shared enemy rolls").
+
 ## NPCs
 
 Written (protocol 14), not run in a game yet; the rig step `npcs` is ready for it. The sister project's design ("Shared NPC AI" in its DESIGN.md), carried over: each NPC near a player is run by one game, its AI included, and every other game shows a copy of it moved by that game's word. Nobody's game runs a world of its own, and no game waits on another to move an NPC its player is fighting.
@@ -218,7 +220,7 @@ Written (protocol 14), not run in a game yet; the rig step `npcs` is ready for i
   - *The sister mod* pairs two games' random encounters at one place: a friend's copy is withheld where ours of the same list stands, and of two enemies shared twice the lower ranked is let go of. There the NPCs are matched; here the attack is, as two dragons of two quests are no twins, and the one that goes takes its quest with it.
   - *Not covered*: the attack's quest is not run in the friends' games, so guards who run and shout for it do so where the starter's game runs them; a road's trigger can still give another game an encounter of another kind; a dragon in a quest with a journal type ("WEJS18", a burnt cart) is not told as an attack, only its wait is; no message on screen tells a friend far away.
 - **Dragon souls and word walls** (a hit flag more, `kHitScript`, protocol 26, the dragons'; not run in a game yet). Decided for co-op: every player near a dragon when it dies absorbs its soul, in their own game, as if each had killed it alone. Nothing is sent for it: the dragon dies in every game (its runner's, and each copy when its runner's death comes, where its crash ended), and each game's own dragon script then runs its death sequence there for that game's player, once that player is near the body: the soul's light, the soul given, the skin taken off and the bones put on, the main quest's step. A copy's body is therefore not dressed in its runner's gear any more (`NpcRules::Dressing`), which would put back the skin this game's script took off; a copy raised again is dressed again. Its soul is given only once its death is real everywhere: a copy dies here only on its runner's word ("NPC health and deaths"), so no game gives a soul for a dragon that lives on in another. A summoned or commanded dragon (a spawn) is shared as long as its runner sends its states; its copy's body is kept while our player is within 8000 u of it, five minutes at most (`NpcRules::KeepsSpawnBody`), so its death sequence is not cut off. A word wall teaches its word to whichever game's player walks up to it (its trigger is that game's own), so each player learns each word at each wall, and spends their own souls on it. A player who joins after a dragon died, or is too far from its body, does not absorb that soul (as alone). Today this holds for load-order dragons and spawned ones: most dragons players meet are made by an encounter at run time, and those are not shared yet ("Not shared yet"). Not yet: the main quest's dragon steps run in each game on their own, to be shared with quests (phase 5); the soul's light on another player is drawn in their game only.
-- **Not shared yet**, each a later piece of work: actors a friend's stand-in or a copy commands (a summon of a copy: counted as `unshared`; those nobody commands are shared: "Run-time NPCs"); the leveled look and outfit roll of a leveled NPC (each game rolls its own); a dragon's flight graph, to be checked in a game; copies sitting in furniture.
+- **Not shared yet**, each a later piece of work: actors a friend's stand-in or a copy commands (a summon of a copy: counted as `unshared`; those nobody commands are shared: "Run-time NPCs"); the outfit roll of a leveled NPC (each game rolls its own; which NPC it is, is shared: "Shared enemy rolls"); a dragon's flight graph, to be checked in a game; copies sitting in furniture.
 - On the rig: `npcs`, `npcs list` and `npcs <form id>` (developer channel) say who runs each NPC, where it is and where its copy is; `tools/rig/steps/npcs.sh` checks both games agree on every runner, copies stand where their runners have them, and NPCs change hands when a player walks away, both ways.
 
 ## NPC health and deaths
@@ -246,6 +248,50 @@ Written (protocol 34, messages 89-90), not run in a game yet; the rig step `made
 - **Mods**: a mod's run-time NPCs are the same class (a quest's created alias, a script's placing): they pair by what made them in the session's numbering of forms; one the reader lacks is nobody's twin (its quest or NPC is none there).
 - **Not yet**: two different encounters rolled at one spot are both shown in both games (the sister project stops the later one's run; not done here); a script that places leveled NPCs at no marker pairs them only at the very spot; one kept from a friend goes at a save; a twin's own NPC not loaded in its game shows nothing there.
 - On the rig: `npcs made` (developer channel) gives the counts (`said`, `shared`, `twins`, `paired`, `unpaired`, `adoptedIn`, `adoptedOut`, `gone`) and each made NPC with its phase and source; `npcs list` marks a copy that is our own NPC (`twin=1`) or kept from a friend (`adopted=1`); `npcs made quests` names quests that create an NPC at a fixed reference, for the rig. `tools/rig/steps/made.sh` checks a placed NPC shared and copied, one NPC placed in both games at one marker paired, a maker walking away leaving its copy kept, and a save taking out only what is ours.
+
+## Shared enemy rolls
+
+**Not tested in a game yet.** Checked so far by reading the engine and by unit tests (`tests/SharedRollTests.cpp`).
+
+Everyone in a session meets the same enemies, of the same kind and level, in the same place. The rules come from the game's own data and code, never from a list of ids, so enemies of other mods follow them too.
+
+**How the engine rolls one** (1.7.104). A levelled NPC is placed as a record that points at a list. When its cell first comes near, the resolver (+1DCBA0) asks the list for this reference (+1E9530): the level is read (+300B90: the encounter zone's if there is one, else the player's, moved up or down a step), the list is rolled (+1E90F0, +1E8D20) with the game's dice (+CE44E0), and the first NPC of the answer becomes the reference's template. The save keeps it (`ExtraLeveledCreature`), so it is rolled once, until a cell's reset brings the NPC back.
+
+**What is shared** is what the engine's code is fed, not a pick of our own (`src/game/SharedRolls.cpp`, `common/SharedRoll.h`):
+
+- **The dice** are seeded with the session, the reference (its plugin's name and its number there, so the load order does not matter) and which of its lives this is. Every game rolls alike by itself; no game waits for another.
+- **The level** is the session's. The host's `sNpcLevel` says whose that is: `average` (the default) of the players there now, the `highest` anyone has had, the `host`'s, or `own` (each game its own, nothing shared). From it, the zone's level is worked out as the engine does for its player (minimum, maximum, `fLevelScalingMult`), and the step beside it comes from the seed.
+- **The level of an NPC that follows the player's** ("PC Level Mult") is the session's times its share while in a session, for levelled NPCs only. A named NPC is as it is alone.
+
+**A level counts only for rolls after it changes.** An NPC rolled already stays as it is, whoever joins, leaves or levels up, and a zone keeps the level it was first met at, for the whole session. The zones the host's save has locked, and that are not due to reset, are said first and come before any other word.
+
+**What can still differ** the server settles (`common/RollBook.h`): each game says what it rolled, the first word on a life stands, and a game that says another is told which one stands. A game that meets the NPC later uses the session's pick at once. This covers a mod that changes a list in one game alone, and a level that changed at the very moment. An NPC that already stands in a game is not turned into another: that game keeps what it has (counted as `differs`). A pick of a mod the other game lacks cannot stand there: that game keeps its own roll.
+
+**Dead ones.** A death marks the roll dead, and a friend who comes by later finds the same body. When the cell brings the NPC back, its next life is rolled with other dice, the same in every game.
+
+**Other plugins on the same code.** Each call is found by what it calls, not by a fixed offset. A call another plugin has made its own is chained to: ours runs, then theirs. Only code that can't be read as either turns a part off, and the log names the part and the other plugin's file. A game whose dice or level can't be hooked says so and takes the others' picks. A game that could not put NPCs back afterwards (below) does not take part at all.
+
+**After a session: nobody's own game is left too hard.** What a session rolled stays in each player's save, as every roll does. For a level 8 player who spent an evening with a level 40 host, the engine would roll only some of it again: those with the Respawn flag, in zones that reset. So each NPC rolled above its own player's level is noted in the co-save (`RollRules::PutBacks`: by plugin name and number, at most 4,096). When its cell comes back with no session on, the engine's own question "may this one be brought back now?" (+6A0E40, asked in +2D2CB0) is answered yes, and its own respawn (+676210) does the rest: a new roll at the player's own level, full health, back at the place it was made for. The host's save is treated the same.
+
+A respawn also gives an NPC its first inventory and place again, so these are left as they are:
+
+- anyone a quest's alias holds;
+- followers, now or since the session, and anyone summoned or commanded;
+- essential, protected or unique NPCs;
+- anyone who likes the player (a relationship above neutral);
+- anyone the player gave something to, or took something from;
+- anyone no longer in the cell, or outside the land, they were placed in;
+- the disabled, and anyone whose record can't be read. When unsure, nothing is done.
+
+It never happens in a session, during a load, or in the cell the player is standing in. A dead one stays dead and leaves the list. One rolled at or below the player's own level is not on the list: a high-level friend's cave may stay easier than it would have been.
+
+**Without the plugin** nothing puts them back. In the game's own files (the base game and its add-ons) 5,092 levelled NPCs are placed. 877 of them are in the 91 of 355 encounter zones that never reset, and others have no Respawn flag. Counted together, up to 2,192 could stay as the session rolled them for good, if they were first met in a session, left alive, and the mod was then removed. Using each player's own level in those zones would avoid it, but then players would meet different enemies in the big dungeons.
+
+**Not shared yet:** NPCs a save already held before the session, NPCs made as the game runs ("Run-time NPCs"), what levelled NPCs wear and carry, and what is in chests ("Containers and loot"). What a quest or a merchant gives stays each player's own.
+
+**The sister project** rolls from the lists with code of its own (`RollHook.cpp`) and writes the result over the engine's. Its seeds, dice, level rule and settling of words are used here; Skyrim's own list code does the picking.
+
+On the developer channel, `rolls` gives the counts (`rolled`, `took` a pick of the session's in place of its own, `lacked`, `differs`, `harder` on the list, `putback`, `left`), `rolls list` the levelled NPCs of our player's cell, and `rolls ref <id>` what one of them is here.
 
 ## Combat
 

@@ -79,6 +79,9 @@
 //   trap HEX BASE KIND PHASE   says what became of a trap or a claw door's puzzle (kTraps): KIND tripwire, hinge, rockfall,
 //                          breakaway, bear, soulgem, ring or clawdoor; PHASE fired, disarmed or armed, and for a ring
 //                          its position, 1 to 3
+//   level N [own]          its player is level N (kMyLevel), which the session's enemies are rolled at with the others'; own:
+//                          its game can't roll the session's way
+//   rolled HEX BASE PICK [LIFE]   its game rolled that levelled NPC, placed as BASE, as PICK (kRolls), in its life LIFE (0)
 //   take HEX ITEM COUNT [FROM]   takes COUNT of ITEM out of that container (kLoot); FROM: they were stolen from that NPC or faction
 //   put HEX ITEM COUNT [FROM]    puts them in
 //   sit HEX BASE           sits in that furniture (Sits, the bot's own player), of base record BASE, which is where the bot
@@ -186,6 +189,8 @@ namespace BotScript
 		kShoot,
 		kSwing,
 		kTrap,
+		kLevel,
+		kRolled,
 		kTake,
 		kPut,
 		kSit,
@@ -223,17 +228,17 @@ namespace BotScript
 		                                // hit: points; hitplayer, healplayer: magnitude; clock: hour; act, react: a stagger's size; blows: the right hand's; shoot: degrees up; drop: how far it is tempered
 		float              way = 0;     // act, react: a stagger's way, a share of a turn; blows: the left hand's
 		std::string        event;       // act, react: the graph event
-		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes); takedrops, helpall, door; act, react: a size is given;
+		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes); level: rolls the session's way; takedrops, helpall, door; act, react: a size is given;
 		                                // askweather: held; knock: a paralysis
 		bool               under = false;  // swim under
 		// cast: ref the NPC, item, index, value the magnitude, on: met. mind: ref the NPC (0: its last spawn), on: an effect holds
 		// (item, index, ammo its magic effect, value its magnitude, count its seconds, way what is left)
-		std::uint32_t      ref = 0;     // mount, hit, claim, keep, ally, release, died, talk, untalk, use, sit, say, failquest, door; hitplayer: the attacker; place: the cell; spawn, drop: the base; shoot: the projectile; clock, askweather: the worldspace
+		std::uint32_t      ref = 0;     // mount, hit, claim, keep, ally, release, died, talk, untalk, use, sit, say, failquest, door; hitplayer: the attacker; place: the cell; spawn, drop: the base; shoot: the projectile; rolled: the reference; clock, askweather: the worldspace
 		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim; help: who is helped
-		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; drop: its enchantment; sit: the furniture's base record;
+		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; drop: its enchantment; rolled: what it was placed as; sit: the furniture's base record;
 		                                // place: the worldspace; shoot: the weapon; mount: whose made one (0: a placed one)
-		std::uint32_t      ammo = 0;    // shoot; drop: the enchantment's charge
-		std::uint32_t      count = 1;   // take, put, drop, shoot; queststage: the stage; rules: the seconds
+		std::uint32_t      ammo = 0;    // shoot; drop: the enchantment's charge; rolled: the pick
+		std::uint32_t      count = 1;   // take, put, drop, shoot; queststage: the stage; rules: the seconds level; rolled: the life
 		std::uint8_t       index = 0;   // hitplayer, healplayer: its effect; trap: its kind (Protocol::TrapKind); rules: the difficulty
 		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state
 		std::vector<Protocol::LentItem> lent;  // use; wear: what it puts on
@@ -502,6 +507,18 @@ namespace BotScript
 			}
 			a.index = static_cast<std::uint8_t>(*kind);
 			a.flags = TrapPhaseOf(*kind, a_words[4]);
+		} else if (verb == "level") {
+			a.verb = Verb::kLevel;
+			a.on = n == 1;
+			if (n < 1 || n > 2 || (n == 2 && a_words[2] != "own") || !Replay::detail::Number(a_words[1], a.count) || a.count == 0 || a.count > Protocol::MAX_ROLL_LEVEL) {
+				return bad("level N [own] (1 to 1000)");
+			}
+		} else if (verb == "rolled") {
+			a.verb = Verb::kRolled;
+			a.count = 0;
+			if (n < 3 || n > 4 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Hex(a_words[3], a.ammo) || (n == 4 && !Replay::detail::Number(a_words[4], a.count))) {
+				return bad("rolled HEX BASE PICK [LIFE]");
+			}
 		} else if (verb == "take" || verb == "put") {
 			a.verb = verb == "take" ? Verb::kTake : Verb::kPut;
 			if ((n != 3 && n != 4) || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Replay::detail::Number(a_words[3], a.count) || a.count == 0 ||

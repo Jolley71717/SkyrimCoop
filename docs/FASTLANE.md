@@ -282,6 +282,30 @@ event, `react` a hit reaction on an NPC, `knock`, `down`, `help`...). `getup` en
 in neither it is refused, and the bot's exit code is 6, so end with `expect exit bot:<name> 0`.
 
 
+## A lane that starts the game itself: `rolls`
+
+`tools/fastlane/rolls.ps1 -Bin <folder>` checks the shared enemy rolls ([DESIGN.md](DESIGN.md)). It is no lane file, because
+it needs plugins of its own in the load order and two worlds in one session: it starts the game twice while the server and
+the bot keep the session up. Not run in a game yet.
+
+It writes two plugins from your own `Skyrim.esm` (`rollsplugin.cs`), puts them in `Data` and `Plugins.txt`, and takes
+them out again, `Plugins.txt` byte for byte:
+
+- `SCRolls.esp`: a cell in an encounter zone that never resets, with levelled NPCs of a list the plugin adds (with the Respawn
+  flag and without), of a list of the base game, and one a running quest holds in an alias;
+- `SCRollsChange.esp`: one of the base game's lists changed. Only the second game has it.
+
+| Part | What it checks |
+|---|---|
+| 1 | our player is level 8 and the friend 40: the enemies are of the session's level, 24, and not all one pick |
+| 2 | the session is over, the same world alone at level 8: those it made harder are of our level again; a dead one stays dead; one our player gave a coin and one a quest holds are as they were |
+| 3 | a second game in the same session, a new world, level 30: the same enemies as the first met, of the plugin's list and of the list that game alone has changed |
+
+Each pick of the plugin's list carries as much gold as its number, so `loot inv` says what was rolled in a build that has
+no `rolls` command: `-Old` runs it against 0.3.0, where parts 1 and 3 are to fail. Before it: no game running, Steam up,
+`bDevChannel = true`, `bSteam = false`, no `sPassword`, and the build of `-Bin` installed. It loads, writes and deletes no save;
+an autosave the game made of the lane's worlds is named at the end.
+
 ## The soak
 
 `tools/fastlane/soak.ps1` is the release soak ([RELEASING.md](RELEASING.md)) and uses the same parts: the local server, the

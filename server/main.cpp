@@ -1,5 +1,6 @@
 // Standalone dedicated server: SkyrimCoopServer.exe [--port N] [--max-players N] [--password X] [--loopback-only] [--books S]
-//                                                                         [--host-identity HEX]
+//                    [--npc-level average|highest|host|own] [--host-identity HEX]
+// --npc-level: whose level the session's levelled NPCs are rolled at (SessionLevel.h; average unless said).
 // --books S: a line with the sizes of its books every S seconds (Server::Options::bookSizes), for a soak.
 // --loopback-only: this machine only (tests and soaks): nothing from outside can reach it, and Windows asks nothing.
 // --host-identity: the player on this machine who says this identity in their hello is the session's host, as in a game
@@ -8,6 +9,7 @@
 
 #include "Protocol.h"
 #include "Server.h"
+#include "SessionLevel.h"
 
 #ifdef _WIN32
 #	include <Windows.h>
@@ -84,10 +86,12 @@ int main(int argc, char* argv[])
 			++i;
 		} else if (arg == "--host-identity" && hasValue && ParseHex(argv[i + 1], options.hostIdentity) && options.hostIdentity != 0) {
 			++i;
+		} else if (arg == "--npc-level" && hasValue && SessionLevel::Parse(argv[i + 1])) {
+			options.npcLevel = *SessionLevel::Parse(argv[++i]);
 		} else if (arg == "--loopback-only") {
 			options.udpLoopbackOnly = true;
 		} else {
-			std::cerr << "usage: SkyrimCoopServer [--port N] [--max-players 1-" << Protocol::MAX_PLAYERS << "] [--password X] [--loopback-only] [--books SECONDS] [--host-identity HEX]\n";
+			std::cerr << "usage: SkyrimCoopServer [--port N] [--max-players 1-" << Protocol::MAX_PLAYERS << "] [--password X] [--loopback-only] [--books SECONDS] [--host-identity HEX] [--npc-level average|highest|host|own]\n";
 			return 2;
 		}
 	}

@@ -2,6 +2,7 @@
 
 #include "IniFile.h"
 #include "Protocol.h"
+#include "SessionLevel.h"
 
 #include <algorithm>
 #include <array>
@@ -41,6 +42,9 @@ namespace Settings
 		std::string   password;
 		// When hosting: we are asked before a player is let in (Protocol::JoinRule).
 		bool askBeforeJoin = false;
+		// When hosting: whose level the session's levelled enemies are rolled at (common/SessionLevel.h): "average",
+		// "highest", "host" or "own".
+		std::string   npcLevel = "average";
 		// The plugin uses the game's Steam library (lobbies, invites, relay). Off: it leaves Steam alone, for
 		// finding out whether a start-up problem is Steam's; only direct UDP is left.
 		bool steam = true;
@@ -164,6 +168,13 @@ namespace Settings
 		}
 		if (const auto ask = IniFile::GetValue(a_text, "bAskBeforeJoin")) {
 			values.askBeforeJoin = detail::ParseBool(*ask, values.askBeforeJoin);
+		}
+		if (const auto level = IniFile::GetValue(a_text, "sNpcLevel")) {
+			if (const auto rule = SessionLevel::Parse(*level)) {
+				values.npcLevel = SessionLevel::Name(*rule);
+			} else {
+				note("sNpcLevel = " + *level + " is not average, highest, host or own; it is " + values.npcLevel);
+			}
 		}
 		if (const auto key = IniFile::GetValue(a_text, "iKeyMenu")) {
 			std::uint32_t number = 0;

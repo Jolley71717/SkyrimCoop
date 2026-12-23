@@ -56,6 +56,9 @@ public:
 		// A connection that has not said hello after this long is dropped. Tests shorten it.
 		std::chrono::milliseconds helloTimeout{ 10000 };
 
+		// Whose level the session's levelled NPCs are rolled at (SessionLevel.h; sNpcLevel, --npc-level).
+		Protocol::NpcLevelRule npcLevel = Protocol::NpcLevelRule::kAverage;
+
 		// How often the server logs the sizes of its books ("server: books players=... npcs=..."); 0: never. The soak
 		// (tools/fastlane/soak.ps1) reads them: a book that only grows is a leak.
 		std::chrono::seconds bookSizes{ 0 };
