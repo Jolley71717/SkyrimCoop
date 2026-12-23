@@ -1149,7 +1149,9 @@ namespace LootSync
 		ledger.Loaded(mark, out.moves, Clock::now(), !loadedUnread && out.Known());
 		guessed = loadedMark && out.from == From::kNowhere;
 		if (out.from == From::kIgnored) {
-			logs::warn("Loot: this save's record of our moves still on their way is another player's, of another ledger, or can't be read, and is left out: none of our moves is taken back, so a thing may be there twice, and none is lost");
+			logs::warn("Loot: this save's record of our moves still on their way is of another ledger, or can't be read, and is left out: none of our moves is taken back, so a thing may be there twice, and none is lost");
+		} else if (out.from == From::kAnothers) {
+			logs::info("Loot: this save was made by another player: none of our moves was on its way in it, and theirs are theirs to send");
 		}
 		waiting.Clear();
 		taken.Clear();
@@ -1160,6 +1162,7 @@ namespace LootSync
 		logs::info("Loot: this world's ledger is {} (next {}), {} move(s) waiting for their holder, {} of ours not numbered yet{}", loadedMark ? "the save's" : "none",
 			ledger.Saved().next, loadedWaiting.size(), ledger.StillOut().size(),
 			out.from == From::kRecord ? " (the save says so)" :
+			out.from == From::kAnothers ? " (another player's save)" :
 			out.from == From::kPage   ? " (this run of the game remembers)" :
 			guessed                   ? " (the save has no record of them, and is not of this run of the game: whether any were on their way as it was made is not known)" :
 										"");

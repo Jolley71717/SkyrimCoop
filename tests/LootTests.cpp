@@ -2367,8 +2367,14 @@ TEST("loot save record: it speaks for the ledger it was written beside, to the p
 	CHECK(JudgeOut(false, std::nullopt, mark, std::nullopt, 0x1234).Known());
 	// A friend's copy of the save, or a copy of a friend's: what was on its way is its player's to send. What this run remembers
 	// by the name is of another save then.
-	CHECK(JudgeOut(true, record, mark, std::nullopt, 0x5678).from == From::kIgnored);
-	CHECK(JudgeOut(true, record, mark, page, 0x5678).from == From::kIgnored);
+	for (const auto& known : { std::optional<std::vector<LootEntry>>{}, page }) {
+		const auto theirs = JudgeOut(true, record, mark, known, 0x5678);
+		CHECK(theirs.from == From::kAnothers);
+		CHECK(theirs.moves.empty());
+		CHECK(theirs.Known());  // none of ours were on their way in it
+	}
+	// ... but one of another ledger says nothing, whoever wrote it.
+	CHECK(JudgeOut(true, record, { .logId = 78, .next = 9 }, std::nullopt, 0x5678).from == From::kIgnored);
 	// No identity to tell by, in the save or here.
 	auto nobodys = record;
 	nobodys.owner = LootSaveRecord::Owner(0, 77);
@@ -2491,6 +2497,22 @@ TEST("loot and saves: put into a chest a friend had just emptied, and the connec
 	CHECK(s.us.world.bags == 0);
 	CHECK(s.Same());
 	CHECK(s.All() == 13);
+}
+
+TEST("loot and saves: a friend given a copy of a save puts something in a chest, dies and loads the copy again: they have it, and no chest does")
+{
+	Looting    s{ 0, 5 };
+	const auto save = s.Saves(s.us);  // nothing on its way: the record says so
+	s.Loads(s.them, save);
+	for (int times = 0; times < 2; ++times) {
+		s.Puts(s.them, 5);
+		REQUIRE(s.us.world.chest == 5);
+		s.Loads(s.them, save);
+		CHECK(s.them.told.size() == 1);
+		CHECK(s.them.world.bags == 5);
+		CHECK(s.them.world.chest == 0);
+		CHECK(s.us.world.chest == 0);
+	}
 }
 
 TEST("loot and saves: a copy of our save, our put still on its way, loaded by a friend: it is ours to send, never theirs")

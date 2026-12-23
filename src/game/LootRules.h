@@ -1022,10 +1022,11 @@ namespace LootRules
 	{
 		enum class From : std::uint8_t
 		{
-			kRecord,   // the save's own record says it
-			kPage,     // this run of the game made the save, and remembers
-			kNowhere,  // a save of a build without the record, made in another run: taken as if there were none
-			kIgnored,  // the save has a record that can't be used: which of our moves it holds is not known
+			kRecord,    // the save's own record says it
+			kPage,      // this run of the game made the save, and remembers
+			kNowhere,   // a save of a build without the record, made in another run: taken as if there were none
+			kAnothers,  // another player's save: none of our moves was on its way in it
+			kIgnored,   // the save has a record that can't be used: which of our moves it holds is not known
 		};
 		From                   from = From::kNowhere;
 		std::vector<LootEntry> moves;
@@ -1038,10 +1039,11 @@ namespace LootRules
 	[[nodiscard]] inline OutAtSave JudgeOut(bool a_there, const std::optional<LootSaveRecord::Record>& a_record, const Ledger::Mark& a_mark, const std::optional<std::vector<LootEntry>>& a_page, std::uint64_t a_identity)
 	{
 		using From = OutAtSave::From;
+		const bool here = a_there && a_record && a_record->logId == a_mark.logId && a_record->next == a_mark.next;
 		if (a_there && a_record && a_record->owner != 0 && a_identity != 0 && a_record->owner != LootSaveRecord::Owner(a_identity, a_record->logId)) {
-			return { From::kIgnored, {} };  // another player's save: what this run remembers by its name and number is of another one
+			return { here ? From::kAnothers : From::kIgnored, {} };  // what this run remembers by its name and number is of another save
 		}
-		if (a_there && a_record && a_record->owner != 0 && a_identity != 0 && a_record->logId == a_mark.logId && a_record->next == a_mark.next) {
+		if (here && a_record->owner != 0 && a_identity != 0) {
 			return { From::kRecord, a_record->moves };
 		}
 		if (a_page) {
