@@ -792,7 +792,7 @@ int main(int argc, char* argv[])
 			}
 			break;
 		case V::kQuestGift:
-			for (const auto& packet : Protocol::GiftBatches({ { .questId = a_action.ref, .stage = static_cast<std::uint16_t>(a_action.count), .itemId = a_action.item, .giver = a_action.player, .placed = a_action.ammo } },
+			for (const auto& packet : Protocol::GiftBatches({ { .questId = a_action.ref, .stage = static_cast<std::uint16_t>(a_action.count), .itemId = a_action.item, .giver = a_action.player, .placed = a_action.ammo, .flags = a_action.flags } },
 					 Protocol::MessageType::kQuestGifts, 0, false)) {
 				Net::Send(peer, packet, true);
 			}

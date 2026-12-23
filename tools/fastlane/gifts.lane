@@ -2,13 +2,14 @@
 # Mehrunes' Razor: our player gets the Razor as the stage is made here, one however often it is said, also after a second
 # join. A friend who finishes "The Cursed Tribe": Volendrung lies on its altar in our world too. Dawnbreaker and the Wabbajack,
 # from stages left out here as the friend is far away: owed, and given once, the quest's own Wabbajack taken for the real one.
+# Sinding's skin, which the quest itself holds, is handed over just before its stage is made here.
 # Then our own player takes the Skull of Corruption from its pedestal, and the friend's game hears of it. An older save, from
 # before all that, gets the Razor again, once. Our player lays Shagrol's hammer on the altar: only Volendrung is a gift, the
 # hammer shown for two seconds is none. A world of ours that took the other endings (Silus spared, Azura's Star) gets
-# neither the Razor nor the Black Star from the group that did not. About nine minutes. It writes and loads a save of its own
+# neither the Razor nor the Black Star from the group that did not. About ten minutes. It writes and loads a save of its own
 # (SkyrimCoopLaneGifts), and no other.
 #   tools\fastlane\fastlane.ps1 gifts
-# Load a save before it in which none of the six quests is begun (a new character will do; it looks first, and ends as NOT
+# Load a save before it in which none of the seven quests is begun (a new character will do; it looks first, and ends as NOT
 # JUDGED if one is), and load it again afterwards: do not save. Start it in Riverwood's inn (-GoTo 'coc RiverwoodSleepingGiantInn').
 title what a quest's object gives a friend, our player gets too, once, and what a stage left out here would have given
 
@@ -16,6 +17,8 @@ step setup
 need game
 dev quest DA01
 need reply 'quest=DA01 .*completed=0 failed=0 current=0 .*done=(-|0) ' -- DA01 has not begun in this save
+dev quest DA05
+need reply 'quest=DA05 .*completed=0 failed=0 current=0 .*done=(-|0) ' -- DA05 has not begun in this save
 dev quest DA06
 need reply 'quest=DA06 .*completed=0 failed=0 current=0 .*done=(-|0) ' -- DA06 has not begun in this save
 dev quest DA07
@@ -37,6 +40,8 @@ dev drops count 4E4EE
 expect reply 'count=0$' -- no Dawnbreaker
 dev drops count 2AC6F
 expect reply 'count=0$' -- no Wabbajack
+dev drops count 2AC62
+expect reply 'count=0$' -- no skin of Sinding's
 dev drops count 35066
 expect reply 'count=0$' -- no Skull
 dev ref 2E526
@@ -94,6 +99,18 @@ expect reply 'count=0$' -- for the quest's own
 dev where
 expect reply 'cell=000133C6' -- and nobody moved our player
 
+step aliased
+need game
+bot skinner --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --do '4:questgift:2A49A:65:2AC62:alias;6:queststage:2A49A:65' --seconds 30 -- a friend whom Sinding's body gave his skin, a thing the quest itself holds
+wait until bot:skinner 'do queststage 2A49A 65' 20
+wait until game 'Gifts: 0002AC62 x1 given to our player for stage 65 of quest 0002A49A, which a friend set at the object that gives it: the quest.s own, before the stage is made here' 20
+wait until game 'Quests: made DA05 stage 65 here' 15
+wait 3
+dev drops count 2AC62
+expect reply 'count=1$' -- the skin (engine state)
+expect game count 'Gifts: 0002AC62 x1 given to our player' == 1 -- before its stage, and not again with it
+expect exit bot:skinner 0 -- the bot ended well
+
 step ours
 need game
 bot hears --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --seconds 75
@@ -114,7 +131,7 @@ expect exit bot:hears 0 -- the bot ended well
 
 step older
 need game
-bot group --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --do '3:queststage:240B8:100;3:questgift:240B8:100:240D2:0;4:queststage:28AD6:110' --seconds 300 -- the group, which stays in the session
+bot group --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --do '3:queststage:240B8:100;3:questgift:240B8:100:240D2:0;4:queststage:28AD6:110' --seconds 900 -- the group, which stays in the session
 wait until bot:group 'do queststage 28AD6 110' 30
 dev drops count 240D2
 expect reply 'count=1$' -- our player has the Razor
