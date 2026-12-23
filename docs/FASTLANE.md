@@ -185,8 +185,10 @@ Three words of this runner's own:
 - `tell bot:<name> <verb ...>`: a line of the bot's script (`bot/Script.h`, no time before it), said as the lane gets there.
   The bot is started with `--live 1`; with `--relative 1` its points are offsets from where the player stood.
 - `plant names [a player's name ...]`: the real names and numbers of this PC (the Windows user and folder, the computer, the
-  Steam ids and name, the addresses) go into a crash log beside the game's, `crash-fastlane-<time>.log`, deleted at the end.
-- `expect report clean`: the newest bug report since then holds that file and none of those names. A line says kinds and
+  Steam ids and name, the addresses) go into two files beside the game's log, deleted at the end: a hang report
+  (`SkyrimCoop-hang-<time>.txt`), without the Steam name, and a crash logger's log (`crash-fastlane-<time>.log`), with it.
+- `expect report clean`: the newest bug report since then holds the first, says that the second is left out (a game off Steam
+  doesn't know the user's Steam name), and holds none of those names. A line says kinds and
   counts, never a name (`tools/fastlane/names.ps1`). The report is deleted after it is read.
 
 `server --host-identity <hex>` makes the bot with that `--identity` the session's host: its `rules` are then everyone's.

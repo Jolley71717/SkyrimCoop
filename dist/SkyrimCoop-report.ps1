@@ -4,12 +4,13 @@ SkyrimCoop-report.ps1: the bug report file, for a game that won't start (or neve
 The mod writes the bug report itself: the SkyrimCoop menu (F1) > About > Write a bug report, and on its own at the
 next start after a crash, or right after a hang. This script writes the same file from what is on disk when the game
 can't: SkyrimCoop-report-<date>_<time>.txt, next to SkyrimCoop.log in Documents\My Games\Skyrim Special Edition\SKSE.
-It holds the mod's log and the one before it, the mod's newest crash and hang reports, a crash logger's newest crash
-log, SKSE's own log (skse64.log, which says whether SKSE could load the mod) and the load order (plugins.txt), with
+It holds the mod's log and the one before it, the mod's newest crash and hang reports, SKSE's own log (skse64.log,
+which says whether SKSE could load the mod) and the load order (plugins.txt), with
 Steam IDs, IP addresses, e-mail addresses, your Windows user name and your user folder taken out. Never a .dmp.
 
 It can't know the Steam names of the players and friends your game saw (the mod knows them, the files on disk don't).
-The mod's own log never names them, but a crash logger's log may: read the file before you post it.
+The mod's own log never names them, but a crash logger's log may: that one is only named here, not put in. Read
+it first if you want to attach it too.
 
 To run it: right-click this file > Run with PowerShell. If Windows says the file is blocked (it came from the
 internet), right-click it > Properties > tick Unblock > OK, and run it again. It changes nothing on your PC except
@@ -335,7 +336,7 @@ function Get-ReportPart([string]$Dir) {
 		$logs += @(Get-ChildItem -LiteralPath $sub.FullName -File -Force -ErrorAction SilentlyContinue | ForEach-Object { [pscustomobject]@{ File = $_; Shown = "$($sub.Name)/$($_.Name)" } })
 	}
 	$logger = @($logs | Where-Object { $_.File.Name.Length -gt 10 -and $_.File.Name -match '^crash-.*\.log$' } | Sort-Object -Property { $_.File.LastWriteTimeUtc } -Descending) | Select-Object -First 1
-	if ($logger) { $parts += , [pscustomobject]@{ Kind = 'CrashLogger'; Path = $logger.File.FullName; Shown = $logger.Shown } }
+	if ($logger) { $parts += , [pscustomobject]@{ Kind = 'CrashLogger'; Path = $logger.File.FullName; Shown = $logger.Shown; LeftOut = $true } }
 	$skse = Join-Path $Dir 'skse64.log'
 	if (Test-Path -LiteralPath $skse -PathType Leaf) { $parts += , [pscustomobject]@{ Kind = 'SkseLog'; Path = $skse; Shown = 'skse64.log' } }
 	# The load order, where the game keeps it (BugReport.cpp's Install): %LOCALAPPDATA%\Skyrim Special Edition, or the
@@ -437,6 +438,7 @@ function Write-Report([string]$Dir) {
 	$parts = @(Get-ReportPart $Dir)
 	$gathered = @()
 	foreach ($part in $parts) {
+		if ($part.PSObject.Properties['LeftOut']) { continue }   # its names can't be known here: said below, never read
 		$text = $null
 		$size = [int64]0
 		$age = [TimeSpan]::Zero
@@ -459,7 +461,10 @@ function Write-Report([string]$Dir) {
 	foreach ($kind in $script:Kinds.Keys) {
 		$found = @($gathered | Where-Object { $_.Part.Kind -eq $kind }) | Select-Object -First 1
 		$describe = $script:Kinds[$kind]
-		if (-not $found) {
+		$left = @($parts | Where-Object { $_.Kind -eq $kind -and $_.PSObject.Properties['LeftOut'] }) | Select-Object -First 1
+		if ($left) {
+			[void]$out.Append("  ${describe}: $(ConvertTo-ScrubbedText $left.Shown $known) is left out: it may hold your Steam name, which this script can't know. It is still in the log's folder`n")
+		} elseif (-not $found) {
 			[void]$out.Append("  ${describe}: none`n")
 		} else {
 			$shown = ConvertTo-ScrubbedText $found.Part.Shown $known

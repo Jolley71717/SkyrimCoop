@@ -1290,15 +1290,21 @@ expect game none 'boom' -- nothing bad
 	$plant = Write-Lane 'plant-what' "title a plant of nothing known`nstep one`nneed game`nplant trees"
 	Test-Case 'plant of something else: exit 2 in -Check' @($plant, '-Check') 2 @('plant wants names')
 	. (Join-Path $PSScriptRoot 'names.ps1')
-	$made = @([pscustomobject]@{ Kind = 'Windows user'; Text = 'mira'; Word = $true }, [pscustomobject]@{ Kind = 'user folder'; Text = 'C:\Users\mira'; Word = $false })
-	$planted = [IO.File]::ReadAllText((New-NamesFile $work $made))
+	$made = @([pscustomobject]@{ Kind = 'Windows user'; Text = 'mira'; Word = $true }, [pscustomobject]@{ Kind = 'user folder'; Text = 'C:\Users\mira'; Word = $false }, [pscustomobject]@{ Kind = 'Steam name'; Text = 'Marigold'; Word = $true })
+	$files = @(New-NamesFile $work $made); $logger = [IO.File]::ReadAllText($files[1])
+	$left = "  a crash logger's newest crash log: $(Split-Path $files[1] -Leaf) is left out: it may hold your Steam name"
+	$planted = "$left`n$([IO.File]::ReadAllText($files[0]))"
+	$cases++; if ($planted.Contains('Marigold') -or -not $logger.Contains('Marigold')) { $failed++; Write-Host 'FAIL  the Steam name goes into the crash log alone' -ForegroundColor Red } else { Write-Host 'ok    the Steam name goes into the crash log alone' }
 	$clean = $planted.Replace('C:\Users\mira', '%USERPROFILE%').Replace('mira', '%USERNAME%')
 	foreach ($case in @(
 			@('a clean report', "head`n$clean`nMiranda came", '^$'),
 			@('one with a name left', "head`n$clean`nMIRA came", '^1 Windows user still in it, 1 time'),
 			@('one nothing was taken out of', $planted, '^1 user folder, 1 Windows user still in it|^1 Windows user, 1 user folder still in it'),
 			@('one without the planted file', 'head', 'nothing was looked at'),
-			@('one whose lines with names were dropped', "$NAMES_LINE`n$NAMES_LINE", 'nothing to judge'))) {
+			@('one with the crash log in it', "$clean`n$logger", 'log is in it'),
+			@('one that says nothing of the crash log', $clean.Replace($left, ''), "doesn't say"),
+			@('one with the Steam name left', "$clean`nby Marigold", '^1 Steam name still in it, 1 time'),
+			@('one whose lines with names were dropped', "$left`n$NAMES_LINE`n$NAMES_LINE", 'nothing to judge'))) {
 		$cases++
 		$got = Get-ReportFault $case[1] $made
 		if ($got -notmatch $case[2]) { $failed++; Write-Host "FAIL  the report's judge, $($case[0]): '$got'" -ForegroundColor Red } else { Write-Host "ok    the report's judge, $($case[0])" }

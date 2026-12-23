@@ -455,6 +455,57 @@ TEST("report bundle: the report is one scrubbed text file, written whole, and on
 	CHECK(!failed.error.empty());
 }
 
+// A crash logger writes what it likes, and the player's own Steam name may be in it. The mod knows that name from Steam
+// alone: with Steam off, or before it answered, nothing would take it out of a file that is posted in public.
+TEST("report bundle: a crash logger's log stays out while the player's own Steam name isn't known, and the report says so")
+{
+	TempFolder folder;
+	folder.Put("SkyrimCoop.log", "[info] a line of ours\n");
+	folder.Put("SkyrimCoop-hang-2026-11-28_10-00-00.txt", "Hang: the game froze\n");
+	folder.Put("Crashlogs/crash-2026-11-28-10-00-00.log", "persona: Marigold\n");
+	ReportBundle::Facts facts{ "0.4.0", "2026-11-29 10:15:00", "asked for in the menu", "1.7.104, SKSE 2.3.1" };
+	CHECK(!facts.ownSteamName);  // not said is not known
+
+	const auto without = ReportBundle::Write(folder.path, "SkyrimCoop.log", "2026-11-29_10-15-00", facts, Players());
+	REQUIRE(without.error.empty());
+	const auto text = ReadFile(without.path);
+	CHECK(text.find("Marigold") == std::string::npos);
+	CHECK(text.find("  a crash logger's newest crash log: Crashlogs/crash-2026-11-28-10-00-00.log is left out: it may hold your Steam name,") != std::string::npos);
+	CHECK(text.find("===== Crashlogs/") == std::string::npos);
+	CHECK(text.find("[info] a line of ours\n") != std::string::npos);  // the mod's own files are all in it
+	CHECK(text.find("Hang: the game froze\n") != std::string::npos);
+
+	// Text handed to it all the same (another caller) stays out too.
+	const std::vector<ReportBundle::Gathered> gathered{ { .part = { ReportBundle::Kind::kCrashLogger, folder.path / "x.log", "x.log" }, .text = "persona: Marigold\n", .size = 18 } };
+	CHECK(ReportBundle::Assemble(facts, gathered, Players()).find("Marigold") == std::string::npos);
+
+	// The name known, the log is in, without it.
+	facts.ownSteamName = true;
+	auto known = Players();
+	known.names.push_back({ "Marigold", std::string{ ReportScrub::YOU } });
+	const auto with = ReportBundle::Write(folder.path, "SkyrimCoop.log", "2026-11-29_10-15-02", facts, known);
+	REQUIRE(with.error.empty());
+	const auto whole = ReadFile(with.path);
+	CHECK(whole.find("persona: <you>\n") != std::string::npos);
+	CHECK(whole.find("Marigold") == std::string::npos);
+	CHECK(whole.find("is left out") == std::string::npos);
+
+	// The plugin says it is known only as Steam itself has given the name.
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	std::vector<std::string> said;
+	for (const auto& [name, code] : SourceTree::Code(*root, "src")) {
+		for (auto at = code.find("Name::kOwnSteam)"); at != std::string::npos; at = code.find("Name::kOwnSteam)", at + 1)) {
+			said.push_back(name);
+		}
+	}
+	CHECK(said == std::vector<std::string>{ "src/steam/Steam.cpp" });
+	// The script for a game that won't start never knows it.
+	const auto script = SourceTree::Read(*root / "dist" / "SkyrimCoop-report.ps1");
+	CHECK(script.find("Kind = 'CrashLogger'; Path = $logger.File.FullName; Shown = $logger.Shown; LeftOut = $true }") != std::string::npos);
+	CHECK(script.find("if ($part.PSObject.Properties['LeftOut']) { continue }") != std::string::npos);
+}
+
 TEST("report bundle: the release zip holds the report script, and the guide and the bug form point to the report")
 {
 	const auto root = SourceTree::Root();
