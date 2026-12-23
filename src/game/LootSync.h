@@ -59,7 +59,7 @@ namespace LootSync
 	// A save is about to be written (SKSE's kSaveGame, between frames), before NpcSync::BeforeSave takes the copies of
 	// spawns out of it: our player's takes since the last frame are read now, so a take from a spawn's body is named by
 	// the spawn while the copy is still here (the TLA+ spec KillLoot, finding F4). They go out with the next frame, and are
-	// remembered by the save's name (LootRules::SaveBook), as the save holds them.
+	// written into the save (COSAVE_OUT) and remembered by its name (LootRules::SaveBook), as the save holds them.
 	void BeforeSave(std::string_view a_name);
 
 	// Whether our container menu shows a_holder now (its open event, or the UI asked): NpcSync keeps a spawn's body that
@@ -86,6 +86,9 @@ namespace LootSync
 	// runs): a container is each player's own from then on (LootRules::KeptBook), kept in a co-save record of its own.
 	// Any thread.
 	void TookAll(RE::TESObjectREFR* a_holder);
+	inline constexpr std::uint32_t COSAVE_OUT = 0x4F4C4B53;  // "SKLO"; its layout and version: common/LootSaveRecord.h
+	void ReadCoSaveOut(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+
 	inline constexpr std::uint32_t COSAVE_KEPT = 0x434B4B53;  // "SKKC"
 	inline constexpr std::uint32_t COSAVE_KEPT_VERSION = 1;
 	void WriteKept(SKSE::SerializationInterface* a_intf);

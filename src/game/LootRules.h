@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FormIds.h"
+#include "LootSaveRecord.h"
 #include "Protocol.h"
 #include "game/StashRows.h"
 
@@ -416,10 +417,11 @@ namespace LootRules
 	}
 
 	// Whether what a holder holds here now says what it holds for the session (Ledger::CatchUp counts by it): not while its
-	// place is not loaded, and not an actor alive here, whose death adds to what it carries. Moves at both wait.
-	[[nodiscard]] constexpr bool Countable(bool a_loaded, const Holder& a_holder)
+	// place is not loaded, and not an actor alive here, whose death adds to what it carries. Moves at both wait. But what goes
+	// out of a living person's pockets or into them (a_pocket) is made while they live, out of what they have now.
+	[[nodiscard]] constexpr bool Countable(bool a_loaded, const Holder& a_holder, bool a_pocket = false)
 	{
-		const auto scope = HolderScope(a_holder, false);
+		const auto scope = HolderScope(a_holder, false, a_pocket);
 		return a_loaded && scope != Scope::kLiving && scope != Scope::kFollower;
 	}
 
@@ -484,7 +486,8 @@ namespace LootRules
 		// A load (from its co-save; {0, 1} when it held none) or a new game: the world is that one now. A catch-up still
 		// coming was asked for the world before: void. Our moves still out were made in the world before: this world
 		// lacks them (kUndone), but for those that were out as this save was made (a_stillOut, SaveBook): it holds
-		// them. a_known false: the save's ledger could not be read, so which of our moves it holds is not known: none is undone.
+		// them. a_known false: the save's ledger, or its record of those (OutAtSave), could not be used, so which of our moves
+		// it holds is not known: none is undone, and a friend's emptied marker in the catch-up takes nothing.
 		void Loaded(Mark a_mark, const std::vector<LootEntry>& a_stillOut = {}, Clock::time_point a_now = {}, bool a_known = true)
 		{
 			mark = a_mark.next == 0 ? Mark{ a_mark.logId, 1 } : a_mark;
@@ -492,6 +495,7 @@ namespace LootRules
 			askDue = false;
 			known = a_known;
 			undone.clear();
+			coming.clear();
 			std::erase_if(out, [](const OutMove& a_out) { return a_out.unsent; });  // nobody was told: nothing to undo
 			for (auto& o : out) {
 				o.before = true;
@@ -558,7 +562,8 @@ namespace LootRules
 			}
 			mark.next = a_move.number + 1;
 			if (!ours) {
-				return Heard::kMake;
+				// What is left there may be a put of ours that the session never got: rather there twice than gone.
+				return !known && a_ask != 0 && a_move.kind == LootEntry::kEmptied ? Heard::kHad : Heard::kMake;
 			}
 			if (mine == Mine::kNow || (mine == Mine::kNone && (a_ask == 0 || !known))) {
 				return Heard::kOwn;
@@ -609,8 +614,10 @@ namespace LootRules
 				}
 			}
 			std::map<Key, std::optional<std::int64_t>> held;
+			std::set<Key>                              pocketed;  // counted for moves through pockets alone
 			std::vector<Step>                          steps;
 			steps.reserve(a_moves.size());
+			coming.clear();
 			for (const auto& move : a_moves) {
 				Step step{ move, Take(move, a_msg.ask, a_ourId) };
 				if (move.kind != LootEntry::kEmptied && move.holderId != 0 && move.itemId != 0) {
@@ -622,8 +629,16 @@ namespace LootRules
 							*now += it->second;
 						}
 						have = held.emplace(key, now).first;
+						if (move.Pocket()) {
+							pocketed.insert(key);
+						}
+					} else if (!move.Pocket() && pocketed.erase(key) != 0 && !a_have(move)) {
+						have->second.reset();  // they died since, and are alive here: what the death adds is not in the count
 					}
 					Follow(step, have->second);
+				}
+				if (step.what == Heard::kOwn && move.Puts()) {
+					coming.push_back(move);
 				}
 				steps.push_back(step);
 			}
@@ -765,7 +780,15 @@ namespace LootRules
 			}
 		}
 
-		// How many of a_item our player put into a_holder in this world that the session has not numbered yet.
+		// A move of ours in a catch-up is reached, as its steps are made one after the other. Until then a put of ours counts as
+		// on its way (PutsOut): a friend's emptied marker before it in the log was said without it.
+		void Reached(const LootEntry& a_move)
+		{
+			std::erase_if(coming, [&](const LootEntry& a_put) { return a_put.number == a_move.number; });
+		}
+
+		// How many of a_item our player put into a_holder in this world that the session has not numbered yet, or that the
+		// catch-up being made has further on.
 		[[nodiscard]] std::uint32_t PutsOut(std::uint32_t a_holder, std::uint32_t a_item) const
 		{
 			std::int64_t n = 0;
@@ -773,6 +796,9 @@ namespace LootRules
 				if (!o.before && !o.lost && o.move.Puts() && o.move.holderId == a_holder && o.move.itemId == a_item) {
 					n += o.move.count;
 				}
+			}
+			for (const auto& put : coming) {
+				n += put.holderId == a_holder && put.itemId == a_item ? std::int64_t{ put.count } : 0;
 			}
 			return Most(n);
 		}
@@ -794,6 +820,7 @@ namespace LootRules
 		}
 
 		static constexpr std::size_t MAX_OUT = 4096;
+		static_assert(MAX_OUT == LootSaveRecord::MAX_MOVES);
 		static constexpr auto        OUT_LOST = std::chrono::seconds(60);
 		static constexpr auto        AGAIN_AFTER = std::chrono::seconds(1);
 
@@ -914,6 +941,7 @@ namespace LootRules
 		std::map<Key, Sum>  undone;
 		Mark                mark;
 		std::deque<OutMove> out;
+		std::vector<LootEntry> coming;       // our puts of the catch-up being made that are not reached yet
 		std::uint32_t       ask = 0;         // this world's newest ask (0: none yet)
 		bool                asking = false;  // ... its catch-up not done: moves passed on are held
 		bool                askDue = false;  // ... and not sent yet
@@ -923,8 +951,8 @@ namespace LootRules
 	};
 
 	// Which of our moves were still on their way as each save of this run of the game was made: the save's world holds
-	// them, and its ledger's number does not say so. Kept in memory by the save's name, so what a save file holds stays as
-	// it was; a game started anew does not know them (LootSync::AfterLoad says what is assumed then).
+	// them, and its ledger's number does not say so. Kept in memory by the save's name. The save's own record says it
+	// too (LootSaveRecord); this is for one whose record can't be used (JudgeOut).
 	class SaveBook
 	{
 	public:
@@ -987,6 +1015,35 @@ namespace LootRules
 
 		std::deque<Page> saves;
 	};
+
+	// Our moves on their way as the save now loaded was made, for Ledger::Loaded.
+	struct OutAtSave
+	{
+		enum class From : std::uint8_t
+		{
+			kRecord,   // the save's own record says it
+			kPage,     // this run of the game made the save, and remembers
+			kNowhere,  // a save of a build without the record, made in another run: taken as if there were none
+			kIgnored,  // the save has a record that can't be used: which of our moves it holds is not known
+		};
+		From                   from = From::kNowhere;
+		std::vector<LootEntry> moves;
+
+		// Ledger::Loaded's a_known: with a record that can't be used nothing of ours is undone, so nothing is lost by it.
+		[[nodiscard]] bool Known() const { return from != From::kIgnored; }
+	};
+	// a_there: the save has a record, a_record what was read of it (nullopt: it can't be read); a_page: SaveBook's.
+	[[nodiscard]] inline OutAtSave JudgeOut(bool a_there, const std::optional<LootSaveRecord::Record>& a_record, const Ledger::Mark& a_mark, const std::optional<std::vector<LootEntry>>& a_page)
+	{
+		using From = OutAtSave::From;
+		if (a_there && a_record && a_record->logId == a_mark.logId && a_record->next == a_mark.next) {
+			return { From::kRecord, a_record->moves };
+		}
+		if (a_page) {
+			return { From::kPage, *a_page };
+		}
+		return { a_there ? From::kIgnored : From::kNowhere, {} };
+	}
 
 	// ---- moves that wait ----------------------------------------------------------------------------------------------
 
