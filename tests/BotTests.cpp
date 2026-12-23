@@ -317,7 +317,7 @@ TEST("bot script: a wrong line refuses the whole script, saying where and what i
 	CHECK(BotScript::Parse("0 sneak maybe\n").error == "line 1: wants sneak on|off");
 	CHECK(BotScript::Parse("0 talk 0\n").error == "line 1: wants talk HEX");  // no form is 0
 	CHECK(BotScript::Parse("0 hit 1A66B 5 kick\n").error == "line 1: wants hit HEX POINTS [power|sneak|bash|spell|killing|script ...]");
-	CHECK(BotScript::Parse("0 died\n").error == "line 1: wants died HEX [PLAYER]");
+	CHECK(BotScript::Parse("0 died\n").error == "line 1: wants died HEX|spawn [PLAYER]");
 	CHECK(BotScript::Parse("0 claim 1A66B mine\n").error == "line 1: wants claim HEX [have|fight|follower]");
 	CHECK(BotScript::Parse("0 hitplayer 0 1A66B 12FCC 30\n").error == "line 1: wants hitplayer ID HEX ITEM MAGNITUDE [INDEX]");
 	CHECK(BotScript::Parse("0 leave now\n").error == "line 1: wants leave");
