@@ -3,7 +3,9 @@
 # hired. Our player's own follower's body stays open to them. And a copy shows a friend's, while ours stays where he is.
 #   tools\fastlane\fastlane.ps1 followers
 # Stand anywhere, with no follower: the lane jumps to a test hall and to Riverwood. It writes and loads saves of its own,
-# SkyrimCoopLane and three beside it, and no other. Load a save after it. About fifteen minutes.
+# SkyrimCoopLane and three beside it, and no other. Load a save after it. About eighteen minutes.
+# Not here, as the lanes keep the game's autosaves off: a fast travel with "save on travel" on (Followers: hooked a fast
+# travel's own save).
 # Without this feature the step `second` fails: the server names no owner, and ours goes along with our player.
 title a follower has one owner, a second player's waits, a copy shows a friend's and ours stays where he is
 
@@ -99,6 +101,18 @@ dev followers
 expect reply ' unseen=00013486 ' -- no save brought him out
 dev loot inv 00013486
 expect reply ' [|] $HAS$' -- and none touched what he has
+dev console tgm -- set-up: our player lives through what comes
+dev console player.placeatme 23ABE 1 -- set-up: a wolf beside them, an enemy who never met him
+wait 10 -- its look at each one beside it; without the hook of it the game ends here
+expect engine 14 3d == 1
+dev followers
+expect reply ' watch:[1-9]' -- it looked, and was turned away
+expect engine 00013486 culled == 1
+set WOLF 'npcs list' 'local=(FF[0-9A-F]{6}) [^|]*role=run'
+dev console $WOLF.kill -- set-up
+wait 2
+dev console $WOLF.disable
+dev console tgm
 dev console coc RiverwoodSleepingGiantInn -- away, him still out of sight
 wait 8
 expect engine 14 3d == 1 60
@@ -228,8 +242,42 @@ wait until game 'Followers: our 00013482 is back in sight' 30
 dev npcs 00013482
 expect reply ' local=00013482 ' -- the friend's is far, and our own is at home
 
+step travel
+need game
+dev console 00013482.moveto player -- set-up: the smith beside our player, who hires him
+expect engine 00013482 3d == 1 10
+bot rider --radius 60 --seconds 110 --do '2:follower:13482;7:claim:13482:follower;7.5:keep:13482:13475'
+log RIDER bot:rider 'welcomed as player ([0-9]+)'
+wait until bot:rider 'owner 00013482 player $RIDER .ours.' 20
+dev console 00013482.setplayerteammate 1 -- set-up
+dev console 00013482.setrelationshiprank player 3
+dev console cqf DialogueFollower SetFollower 00013482
+wait until game 'Followers: our 00013482 waits' 15
+wait 3
+set SX 'describe 00013482' ' x=(-?[0-9.]+)'
+set MARK 'mapshare near 45000' 'ref=([0-9A-F]{8}) [^|]*dist=[2-4][0-9]{4}[^0-9]'
+dev mapshare add $MARK -- set-up: a place far off our player can travel to
+wait 2
+dev console save SkyrimCoopLane -- the save lets him go for its moment
+dev travel go $MARK
+wait 15
+expect engine 14 3d == 1 60
+expect engine 00013482 3d == 0 -- he, who waits, was not taken along
+expect engine 00013482 x > ${SX-3000}
+expect engine 00013482 x < ${SX+3000}
+dev followers
+expect reply ' waiting=00013482:1 '
+expect exit bot:rider 0
+wait until game 'Followers: our 00013482 follows again' 15
+dev console cqf DialogueFollower DismissFollower 0 0 -- set-up
+wait 4
+dev console coc Riverwood
+wait 8
+expect engine 14 3d == 1 60
+
 step quest-off
 need game
+dev console 00013482.moveto player -- set-up
 bot third --radius 60 --seconds 45 --do '2:follower:13482;7:claim:13482:follower;7.5:keep:13482:13475'
 wait until game 'Followers: our 00013482 is out of sight' 40
 wait 2

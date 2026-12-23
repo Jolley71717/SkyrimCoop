@@ -147,14 +147,17 @@ namespace FollowerRules
 	class Unseen
 	{
 	public:
-		static constexpr auto SHOW_AFTER = 3s;  // after the copy was last near: not in and out at the edge of its reach
+		static constexpr auto SHOW_AFTER = 3s;    // after the copy was last near: not in and out at the edge of its reach
+		static constexpr auto FIGHT_IDLE = 30s;  // a fight with no blow in it this long holds them no more: the engine can leave one on
 
 		struct Facts
 		{
 			bool copyNear = false;   // the friend's copy is near our player, and ours in a cell that is loaded
 			bool apart = false;  // still a friend's that a copy shows (Apart), and ours alive
 			bool drawn = false;  // ours has 3D
-			bool free = false;   // nothing holds them: a talk, a mount, a pair, a fight
+			bool free = false;   // nothing holds them: a talk, a mount, a pair
+			bool fighting = false;  // the engine has them in a fight
+			bool blow = false;      // ... and they strike or are hurt now
 		};
 
 		// Once a tick for each that is near and each known. Whether they are out of sight now.
@@ -162,7 +165,8 @@ namespace FollowerRules
 		{
 			const auto it = all.find(a_id);
 			if (it == all.end()) {
-				if (a_facts.copyNear && a_facts.apart && a_facts.free) {
+				if (a_facts.copyNear && a_facts.apart && a_facts.free && !Fights(a_id, a_facts, a_now)) {
+					blows.erase(a_id);
 					all.emplace(a_id, a_now);
 					return true;
 				}
@@ -179,7 +183,11 @@ namespace FollowerRules
 			}
 			return true;
 		}
-		void Forget(std::uint32_t a_id) { all.erase(a_id); }
+		void Forget(std::uint32_t a_id)
+		{
+			all.erase(a_id);
+			blows.erase(a_id);
+		}
 
 		[[nodiscard]] bool Has(std::uint32_t a_id) const { return all.contains(a_id); }
 		[[nodiscard]] std::set<std::uint32_t> Known() const
@@ -190,9 +198,27 @@ namespace FollowerRules
 			}
 			return out;
 		}
-		void Clear() { all.clear(); }
+		void Clear()
+		{
+			all.clear();
+			blows.clear();
+		}
 
 	private:
-		std::map<std::uint32_t, Clock::time_point> all;  // and when the copy was last near
+		bool Fights(std::uint32_t a_id, const Facts& a_facts, Clock::time_point a_now)
+		{
+			if (!a_facts.fighting) {
+				blows.erase(a_id);
+				return false;
+			}
+			const auto [it, first] = blows.try_emplace(a_id, a_now);
+			if (a_facts.blow) {
+				it->second = a_now;
+			}
+			return a_now - it->second < FIGHT_IDLE;
+		}
+
+		std::map<std::uint32_t, Clock::time_point> all;    // and when the copy was last near
+		std::map<std::uint32_t, Clock::time_point> blows;  // ones a fight keeps in sight, and its last blow
 	};
 }

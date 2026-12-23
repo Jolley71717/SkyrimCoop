@@ -347,6 +347,29 @@ TEST("followers: ours goes out of sight while the copy is near, and comes back a
 	CHECK(unseen.Known().empty());
 }
 
+TEST("followers: a fight holds ours in sight while blows fall, and no longer than a while without one")
+{
+	using FollowerRules::Unseen;
+	const auto          t = Steady::now();
+	const Unseen::Facts fight{ .copyNear = true, .apart = true, .drawn = true, .free = true, .fighting = true };
+	auto                blow = fight;
+	blow.blow = true;
+	Unseen unseen;
+	CHECK(!unseen.Tend(LYDIA, fight, t));
+	CHECK(!unseen.Tend(LYDIA, blow, t + 20s));
+	CHECK(!unseen.Tend(LYDIA, fight, t + 20s + Unseen::FIGHT_IDLE - 1ms));
+	CHECK(unseen.Tend(LYDIA, fight, t + 20s + Unseen::FIGHT_IDLE));  // the engine left the fight on: it is over
+	Unseen other;
+	CHECK(!other.Tend(LYDIA, fight, t));
+	auto talks = fight;
+	talks.fighting = false;
+	talks.free = false;
+	CHECK(!other.Tend(LYDIA, talks, t + 1min));  // the fight is over, but our player talks with them
+	CHECK(!other.Tend(LYDIA, fight, t + 2min));  // a new fight has its own time
+	talks.free = true;
+	CHECK(other.Tend(LYDIA, talks, t + 2min + 1s));
+}
+
 TEST("followers: ours is back at once when a quest needs them, the friend lets go, they die, or their cell unloads")
 {
 	using FollowerRules::Unseen;

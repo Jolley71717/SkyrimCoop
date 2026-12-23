@@ -6,6 +6,7 @@
 #include "game/Conversations.h"
 #include "game/FollowerRules.h"
 #include "game/Furniture.h"
+#include "game/HookTarget.h"
 #include "game/Knocks.h"
 #include "game/LocalPlayer.h"
 #include "game/OutOfSight.h"
@@ -13,7 +14,10 @@
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
 
+#include <Windows.h>
+
 #include <array>
+#include <cstring>
 #include <format>
 #include <map>
 #include <optional>
@@ -60,6 +64,7 @@ namespace Followers
 		std::array<FollowerRules::HireGate, std::size(HIRE_COUNTS)> gates;
 
 		FollowerRules::Unseen                  unseen;        // ours out of sight while a copy of the friend's is near
+		std::map<std::uint32_t, float>         healths;       // of ours in a fight, at the last tick
 
 		RE::Actor* ActorById(std::uint32_t a_id)
 		{
@@ -318,7 +323,18 @@ namespace Followers
 				return false;  // our player rides them
 			}
 			return Conversations::TalkTarget() != a_actor->GetFormID() && !Riding::Seated(a_actor) && !a_actor->IsOnMount() && !Furniture::Held(a_actor) &&
-			       !Pairs::Held(a_actor) && !Knocks::Held(a_actor) && !a_actor->IsInKillMove() && !a_actor->IsInCombat();
+			       !Pairs::Held(a_actor) && !Knocks::Held(a_actor) && !a_actor->IsInKillMove();
+		}
+
+		// A blow in their fight now: they strike, or they have less health than at the last tick.
+		bool Blow(RE::Actor* a_actor)
+		{
+			const auto  values = a_actor->AsActorValueOwner();
+			const float health = values ? values->GetActorValue(RE::ActorValue::kHealth) : 0.0f;
+			const auto [it, first] = healths.try_emplace(a_actor->GetFormID(), health);
+			const float before = std::exchange(it->second, health);
+			const auto  state = a_actor->AsActorState();
+			return health < before || (state && state->GetAttackState() != RE::ATTACK_STATE_ENUM::kNone);
 		}
 
 		void TendUnseen(const std::set<std::uint32_t>& a_near)
@@ -329,14 +345,20 @@ namespace Followers
 			for (const auto id : ids) {
 				const auto actor = ActorById(id);
 				if (!actor || actor->IsDisabled()) {
+					healths.erase(id);
 					unseen.Forget(id);  // gone from our world, or switched off by the game: neither is ours to change
 					continue;
 				}
 				const bool was = unseen.Has(id);
+				const bool fighting = !was && actor->IsInCombat();
+				const bool blow = fighting && Blow(actor);
+				if (!fighting) {
+					healths.erase(id);
+				}
 				const bool is = unseen.Tend(id,
-					{ .copyNear = a_near.contains(id), .apart = apart.contains(id) && !actor->IsDead(), .drawn = actor->Is3DLoaded(), .free = Free(actor) }, now);
+					{ .copyNear = a_near.contains(id), .apart = apart.contains(id) && !actor->IsDead(), .drawn = actor->Is3DLoaded(), .free = Free(actor), .fighting = fighting, .blow = blow }, now);
 				if (is && !was) {
-					logs::info("Followers: our {:08X} is out of sight: a copy of the friend's is near", id);
+					logs::info("Followers: our {:08X} is out of sight: a copy of the friend's is near{}", id, fighting ? " (their fight had no blow in it for a while)" : "");
 				} else if (was && !is) {
 					logs::info("Followers: our {:08X} is back in sight, where they were", id);
 				}
@@ -347,6 +369,7 @@ namespace Followers
 		void ShowAll()
 		{
 			unseen.Clear();
+			healths.clear();
 			OutOfSight::Keep({});
 		}
 
@@ -379,9 +402,49 @@ namespace Followers
 		}
 	}
 
+	namespace
+	{
+		// ---- a fast travel's own save ----
+
+		// With "save on travel" on, a fast travel (+744600, ID 40445; SE +69D9A0, ID 39373) writes an autosave first (its call of
+		// +623160, ID 35732; SE +587580, ID 34822) and then, in the same call, takes along each actor whose procedure follows our
+		// player (+781980, ID 41347, by +69FF80, ID 37715). BeforeSave has just let ours go for that save, and no frame of ours
+		// comes between: so they are told again as the save returns. A door's autosave comes after the arrival (+743090).
+		constexpr std::uintptr_t                 TRAVEL_SAVE_CALL = 0x6A;  // in both versions
+		using AutosaveFn = std::uint64_t (*)(void*);
+		AutosaveFn nextAutosave = nullptr;
+		std::uint64_t TravelSaveCall(void* a_manager)
+		{
+			const auto saved = nextAutosave(a_manager);
+			AfterTravelSave();
+			return saved;
+		}
+
+		void HookTravelSave()
+		{
+			const auto   site = REL::RelocationID(39373, 40445).address() + TRAVEL_SAVE_CALL;  // +744600; SE +69D9A0
+			const auto   expected = REL::RelocationID(34822, 35732).address();                 // +623160; SE +587580
+			std::uint8_t call[5]{};
+			std::memcpy(call, reinterpret_cast<const void*>(site), sizeof(call));
+			const auto               target = HookTarget::CallTarget(site, call);
+			MEMORY_BASIC_INFORMATION info{};
+			const bool               queried = target != 0 && ::VirtualQuery(reinterpret_cast<void*>(target), &info, sizeof(info)) != 0;
+			const bool               inGame = queried && info.AllocationBase == ::GetModuleHandleW(nullptr);
+			const auto               verdict = HookTarget::JudgeCall(target, expected, queried, queried ? info.State : 0, queried ? info.Protect : 0, inGame);
+			if (verdict == HookTarget::CallVerdict::kNotTheCall) {
+				logs::warn("Followers: a fast travel's own save is not as it should be: not hooked, a follower who waits for a friend's sake may be taken along on one");
+				return;
+			}
+			nextAutosave = reinterpret_cast<AutosaveFn>(target);
+			SKSE::GetTrampoline().write_call<5>(site, &TravelSaveCall);
+			logs::info("Followers: hooked a fast travel's own save{}", verdict == HookTarget::CallVerdict::kChained ? ", in front of another plugin's hook of the same call" : "");
+		}
+	}
+
 	void Install()
 	{
 		OutOfSight::Install();
+		HookTravelSave();
 	}
 
 	void Started(std::uint32_t a_ourId)
@@ -454,6 +517,20 @@ namespace Followers
 		if (active) {
 			Undo();  // done again at the next look
 			nextLook = {};
+		}
+	}
+
+	void AfterTravelSave()
+	{
+		if (!active) {
+			return;
+		}
+		MainThread::Assert("Followers: told to wait again after a fast travel's save");
+		for (const auto& [id, one] : held) {
+			if (const auto actor = ActorById(id); actor && !Waits(actor)) {
+				TellToWait(actor, true);
+				logs::info("Followers: our {:08X} waits again: a fast travel saved the game", id);
+			}
 		}
 	}
 

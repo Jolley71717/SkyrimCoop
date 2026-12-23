@@ -31,6 +31,7 @@ namespace OutOfSight
 
 		std::atomic<std::uint64_t> ghosts{ 0 };
 		std::atomic<std::uint64_t> detections{ 0 };
+		std::atomic<std::uint64_t> watches{ 0 };
 		std::atomic<std::uint64_t> picks{ 0 };
 
 		// ---- hit by nothing ----
@@ -52,8 +53,8 @@ namespace OutOfSight
 		// ---- neither seen nor seeing ----
 
 		// What an actor's process holds on its detection of another, made when first asked for. Every question goes through it
-		// (Actor::RequestDetectionLevel, +6A2520, ID 37764, and its sisters beside it), and each takes "none", which the engine
-		// itself answers for an actor far off, as not detected (-1000). The start: push rbp; push rsi; push rdi; push r14 (both).
+		// (Actor::RequestDetectionLevel, +6A2520, ID 37764, and its sisters beside it), and each but one (below) takes "none", which
+		// the engine itself answers for an actor far off, as not detected (-1000). The start: push rbp; push rsi; push rdi; push r14 (both).
 		constexpr std::array<std::uint8_t, 6> DETECTION_START{ 0x40, 0x55, 0x56, 0x57, 0x41, 0x56 };
 		using DetectionFn = void* (*)(RE::AIProcess*, RE::Actor*, RE::Actor*);
 		DetectionFn originalDetection = nullptr;
@@ -64,6 +65,22 @@ namespace OutOfSight
 				return nullptr;
 			}
 			return originalDetection(a_process, a_this, a_other);
+		}
+
+		// The one that does not: an actor's look at another beside them (+6FFA90, ID 39517; SE +65A260, ID 38507), from each loaded
+		// actor's own round. For one it should watch and holds nothing on, it has the look-up make it and writes into the answer
+		// unchecked. So it is turned away before it asks, as its own first two tests do. The start: mov [rsp+10],rbx (SE: rbp).
+		constexpr std::array<std::uint8_t, 5> WATCH_START{ 0x48, 0x89, 0x5C, 0x24, 0x10 };
+		constexpr std::array<std::uint8_t, 5> WATCH_START_SE{ 0x48, 0x89, 0x6C, 0x24, 0x10 };
+		using WatchFn = void (*)(RE::AIProcess*, RE::Actor*, RE::Actor*);
+		WatchFn originalWatch = nullptr;
+		void    WatchHook(RE::AIProcess* a_process, RE::Actor* a_this, RE::Actor* a_other)
+		{
+			if ((a_this && Has(a_this->GetFormID())) || (a_other && Has(a_other->GetFormID()))) {
+				watches.fetch_add(1, std::memory_order_relaxed);
+				return;
+			}
+			originalWatch(a_process, a_this, a_other);
 		}
 
 		// ---- not under the crosshair ----
@@ -113,8 +130,9 @@ namespace OutOfSight
 				root->SetAppCulled(!a_shown);
 			}
 			// Read where two characters meet (bhkCharProxyController's constraints, +10976A0, ID 79130; SE +DEF090, ID 77244): the
-			// one who walks ignores the other. Nothing in the game sets it, so taking it off gives back what was.
-			if (const auto controller = a_actor->GetCharController()) {
+			// one who walks ignores the other. Nothing in the game sets it, so taking it off gives back what was. That step writes
+			// other flags of the same word, so it is written only when it differs: once for each controller, not every frame.
+			if (const auto controller = a_actor->GetCharController(); controller && controller->flags.any(RE::CHARACTER_FLAGS::kNoCharacterCollisions) == a_shown) {
 				if (a_shown) {
 					controller->flags.reset(RE::CHARACTER_FLAGS::kNoCharacterCollisions);  // engine-direct: the engine only reads this flag, +10976A0
 				} else {
@@ -132,10 +150,13 @@ namespace OutOfSight
 		const std::string_view lost = "our own of a friend's follower is never out of sight";
 		const bool ghost = EntryHook::Hook<GhostFn>(REL::RelocationID(36286, 37275).address(), GHOST_START, &GhostHook, originalGhost,  // +6756B0; SE +5D2520
 			"Out of sight", "ghost check", lost);
-		const bool detection = EntryHook::Hook<DetectionFn>(REL::RelocationID(38505, 39515).address(), DETECTION_START, &DetectionHook, originalDetection,  // +6FF550; SE +659DD0
+		// Before the look-up is: with that one hooked alone, "none" would reach the one caller that can't take it.
+		const bool watch = EntryHook::Hook<WatchFn>(REL::RelocationID(38507, 39517).address(), REL::Module::IsSE() ? WATCH_START_SE : WATCH_START, &WatchHook, originalWatch,  // +6FFA90; SE +65A260
+			"Out of sight", "look at one beside them", lost);
+		const bool detection = watch && EntryHook::Hook<DetectionFn>(REL::RelocationID(38505, 39515).address(), DETECTION_START, &DetectionHook, originalDetection,  // +6FF550; SE +659DD0
 			"Out of sight", "look-up of a detection", lost);
 		const bool pick = HookPick();
-		ready = ghost && detection && pick;
+		ready = ghost && watch && detection && pick;
 		return ready;
 	}
 
@@ -181,6 +202,7 @@ namespace OutOfSight
 
 	std::string Describe()
 	{
-		return std::format("asks=ghost:{},detect:{},pick:{}", ghosts.load(std::memory_order_relaxed), detections.load(std::memory_order_relaxed), picks.load(std::memory_order_relaxed));
+		return std::format("asks=ghost:{},detect:{},watch:{},pick:{}", ghosts.load(std::memory_order_relaxed), detections.load(std::memory_order_relaxed),
+			watches.load(std::memory_order_relaxed), picks.load(std::memory_order_relaxed));
 	}
 }

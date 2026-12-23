@@ -32,6 +32,6 @@ namespace OutOfSight
 	// Any thread, no lock.
 	[[nodiscard]] bool Has(std::uint32_t a_id) noexcept;
 
-	// Developer channel: "asks=ghost:n,detect:n,pick:n" turned away so far (in `followers`).
+	// Developer channel: "asks=ghost:n,detect:n,watch:n,pick:n" turned away so far (in `followers`).
 	[[nodiscard]] std::string Describe();
 }

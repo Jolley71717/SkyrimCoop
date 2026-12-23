@@ -32,6 +32,8 @@ namespace Followers
 	void ForgetWorld();
 	// Nothing of the session is in a save: undone before it, done again after (what is out of sight stays so: no save knows).
 	void BeforeSave();
+	// A fast travel's own save returned (its hook): ours wait again before it looks who goes along.
+	void AfterTravelSave();
 
 	// By the reference's id: a player's follower in the session; a friend's, and so not to go with our player.
 	[[nodiscard]] bool IsFollower(std::uint32_t a_id);
