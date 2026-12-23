@@ -37,8 +37,8 @@ tools\fastlane\selftest.ps1                       # the runner against a faked g
 With no game up (or `-NoGame`) every line that needs the game is SKIP, and the summary says PARTIAL. With no game the
 player's place is Riverwood's bridge in Tamriel.
 
-Exit code: 0 every check passed (with `-NoGame`, but for the game's own), 1 a FAIL, 2 the lane did not run or checked
-nothing, 3 no FAIL but checks were SKIPped for want of a game. A 3 is no pass. 4: the lane
+Exit code: 0 every check passed (with `-NoGame`, but for the game's own), 1 a FAIL, 2 the lane did not run, checked
+nothing or met a save it can't be played on (NOT JUDGED), 3 no FAIL but checks were SKIPped for want of a game. A 3 is no pass. 4: the lane
 stopped half-way (STOPPED) because its scene was gone: our player died, the game loaded a save the lane did not ask for, the
 set-up was not there, or the lane itself is at fault (a bot at a place our player has left, a `moveto` to nothing). A 4 is no verdict: the lane is played again. A game that is gone or no longer answers is a FAIL (1) in every
 step, a set-up too.
@@ -89,6 +89,8 @@ way. It knows no rocks or trees either. `need clear DX,DY DX,DY` asks the game t
 along the way, for a body's width, on the layer characters collide on). When something solid is met the check FAILs with "the
 ground is not clear" and what it is, and the rest of the step does not run, so a rock can't look like a movement fault.
 Someone standing there is given 30 s to move on. It looks once, before the walk: an animal can still run in later.
+`need reply <regex>` is on the last `dev` line's answer, for what the save must be before the lane can say anything (a quest that has not
+begun): when it is not so, the lane ends there as NOT JUDGED, exit 2, no fault of the mod and no pass.
 When a copy was held somewhere, `dev 'ground around X,Y,Z'` with the place it stopped at names what stands about it.
 
 **Saves.** A lane saves only as `console save SkyrimCoopLane<name>`. It is not begun while a file of that name is there, whatever its

@@ -28,7 +28,7 @@
 #
 # Exit code: 0 when every check passed (with -NoGame, the game's own SKIPs allowed: the last line then says PARTIAL), 1 on a
 # FAIL, 2 when the lane could not run or checked nothing (no build, a scenario that does not read or holds a check that
-# could pass on nothing (proof.ps1), a server that did not start), 3 when nothing failed but checks were SKIPped (no game), 4 when
+# could pass on nothing (proof.ps1), a server that did not start) or the save is not one for it (NOT JUDGED, need reply), 3 when nothing failed but checks were SKIPped (no game), 4 when
 # the lane stopped half-way because its scene was gone (our player died, a save was loaded that it did not ask for, or its
 # set-up was not there, or the lane itself is at fault: a bot at a place our player has left, a moveto to nothing) and the game still answers: one that is gone is a FAIL, 1, in every step.
 #
@@ -145,7 +145,8 @@ function Test-Line([string[]]$t) {
 		'need' {
 			if ($n -ge 3 -and $t[1] -eq 'clear' -and @($t[2..($n - 1)] | Where-Object { $_ -notmatch '^-?[0-9]+(\.[0-9]+)?,-?[0-9]+(\.[0-9]+)?$' }).Count -eq 0) { return '' }
 			if ($n -eq 3 -and $t[1] -eq 'newest' -and $t[2] -match "^$deathSave$") { return '' }
-			if ($n -ne 2 -or $t[1] -ne 'game') { return 'need wants game, newest Save1_00000000_1_4C616E65_SkyrimCoopLane<name>_000001_20260101000000_1_1 (a death asks before it loads any other name), or clear <DX,DY> [DX,DY...]' }
+			if ($n -eq 3 -and $t[1] -eq 'reply') { return '' }
+			if ($n -ne 2 -or $t[1] -ne 'game') { return 'need wants game, newest Save1_00000000_1_4C616E65_SkyrimCoopLane<name>_000001_20260101000000_1_1 (a death asks before it loads any other name), clear <DX,DY> [DX,DY...], or reply <regex>' }
 		}
 		{ $_ -in 'dev', 'dc' } {
 			if ($n -lt 2) { return 'dev wants a dev command' }
@@ -310,6 +311,7 @@ $joined = $false
 $vars = @{ PORT = "$Port"; LANES = $PSScriptRoot }  # LANES: a bot's --script beside its lane
 $failedToRun = $false
 $sceneLost = ''
+$notJudged = ''  # why this save is not one the lane can be played on (need reply)
 $samplings = 0  # expect rules' files
 $ownSaves = @()  # the saves this lane makes
 $onlySave = ''   # the one save the game may load by itself (need newest)
@@ -573,6 +575,11 @@ try {
 		if ($unseen.Count) { Say 'FAIL' (Name-Of $line $text) "nothing to judge: $(($unseen -replace '\|', ' ') -join ', ') was never seen to be there before it"; $sceneLost = Get-SceneEnd 'failure'; if ($sceneLost) { break }; continue }
 		switch ($t[0]) {
 			'need' {
+				# What the save must be for the lane to say anything of the mod: another one is no fault, and the lane ends here.
+				if ($t[1] -eq 'reply') {
+					if ($lastReply -notmatch $t[2]) { $notJudged = "step $step, $(Name-Of $line $text): the game said '$lastReply'" }
+					else { Write-Host "        as the lane needs it: $(Name-Of $line $text)" }
+				}
 				if ($t[1] -eq 'newest') {
 					$fault = Get-SaveFault $t[2]
 					if ($fault) { Say 'FAIL' (Name-Of $line $text) $fault; $unsafe = "no death may come now: $fault" }
@@ -896,7 +903,7 @@ try {
 		}
 		if ($stopped) { Write-Host "        (the rest of step $step is not run: $stopped)" }
 		$sceneLost = Get-SceneEnd $(if ($counts.FAIL -gt $failures) { 'failure' } else { 'line' })
-		if ($sceneLost) { break }
+		if ($sceneLost -or $notJudged) { break }
 	}
 	if ($gameUp) { foreach ($l in @((Lines-Of 'game') | Where-Object { $_ -match 'Talk: the Dialogue Menu is (up|gone)' })) { Write-Host "  a talk in this run: $($l.Trim())" -ForegroundColor Yellow } }
 	if (-not $sceneLost) { $sceneLost = Get-SceneEnd 'step' }
@@ -934,17 +941,18 @@ try {
 	if ($server) { $server.Close() }
 	if (-not $failedToRun) {
 		if ($gameDown -or $deathHangs) { $sceneLost = '' }  # said as the FAIL it is
-		$verdict = if ($sceneLost) { 'STOPPED' } elseif ($counts.FAIL) { 'FAIL' } elseif (-not $counts.PASS) { 'NOTHING CHECKED' } elseif ($counts.SKIP) { 'PARTIAL' } else { 'PASS' }
+		$verdict = if ($sceneLost) { 'STOPPED' } elseif ($counts.FAIL) { 'FAIL' } elseif ($notJudged) { 'NOT JUDGED' } elseif (-not $counts.PASS) { 'NOTHING CHECKED' } elseif ($counts.SKIP) { 'PARTIAL' } else { 'PASS' }
 		$skipped = if ($counts.SKIP) { ", $($counts.SKIP) SKIP$(if (-not $gameUp) { ' (no game: run it again with the game up for those)' })" } else { '' }
 		Write-Host ''
 		foreach ($f in $fails) { Write-Host "  failed: $f" -ForegroundColor Red }
 		if ($sceneLost) { Write-Host "  stopped: $sceneLost" -ForegroundColor Red }
-		Write-Host "FASTLANE: $verdict $($counts.PASS) PASS, $($counts.FAIL) FAIL$skipped" -ForegroundColor $(if ($counts.FAIL -or $sceneLost) { 'Red' } else { 'Green' })
+		if ($notJudged) { Write-Host "  not judged, this save is not one for this lane: $notJudged" -ForegroundColor Yellow }
+		Write-Host "FASTLANE: $verdict $($counts.PASS) PASS, $($counts.FAIL) FAIL$skipped" -ForegroundColor $(if ($counts.FAIL -or $sceneLost) { 'Red' } elseif ($notJudged) { 'Yellow' } else { 'Green' })
 		if ($counts.FAIL -or $sceneLost -or $KeepLogs -or $savesKept) { Write-Host "  logs: $logDir" } else { Remove-Item -Recurse -Force $logDir -ErrorAction SilentlyContinue }
 	}
 }
 if ($sceneLost) { exit 4 }
 if ($counts.FAIL) { exit 1 }
-if (-not $counts.PASS) { exit 2 }
+if ($notJudged -or -not $counts.PASS) { exit 2 }
 if ($counts.SKIP -and -not $NoGame) { exit 3 }
 exit 0

@@ -3,10 +3,14 @@
 #include "FormTranslate.h"
 #include "GiftBook.h"
 #include "ServerFixture.h"
+#include "SourceTree.h"
 #include "game/GiftRules.h"
 #include "game/QuestRules.h"
 
+#include <algorithm>
 #include <chrono>
+#include <map>
+#include <regex>
 #include <string>
 #include <vector>
 
@@ -351,4 +355,41 @@ TEST("quest gifts: the host's world alone says its past; its reset empties the b
 	REQUIRE(f.Join(3, Fixture::MakeHello("cat", 0x3333)));
 	REQUIRE(f.fake->Settle());
 	CHECK(GiftsTo(f, 3).empty());
+}
+
+// Records of a co-save lie side by side by their tags alone: SKSE hands each to whoever knows its tag, whatever the order.
+TEST("the co-save: every record has a tag of its own, and is read back by it")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	std::map<std::string, std::string> tags;  // tag -> the name it was given
+	const std::regex                   tag{ R"((COSAVE_[A-Z_]+)\s*=\s*0x([0-9A-Fa-f]{8})\s*;)" };
+	for (const auto& [file, code] : SourceTree::Code(*root, "src")) {
+		for (std::sregex_iterator it{ code.begin(), code.end(), tag }, end; it != end; ++it) {
+			std::string value = (*it)[2];
+			std::ranges::transform(value, value.begin(), [](char a_c) { return a_c >= 'a' && a_c <= 'f' ? static_cast<char>(a_c - 'a' + 'A') : a_c; });
+			const auto [at, fresh] = tags.emplace(value, (*it)[1]);
+			if (!fresh) {
+				Test::Fail(__FILE__, __LINE__, file + ": " + std::string{ (*it)[1] } + " has the tag of " + at->second);
+			}
+		}
+	}
+	REQUIRE(tags.contains("46474B53"));  // the gifts' own, "SKGF": the scan reads what is there
+	REQUIRE(tags.contains("4F434B53"));  // the plugin's own id
+
+	const auto dispatch = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "main.cpp"));
+	for (const auto& [value, name] : tags) {
+		if (value != "4F434B53" && dispatch.find("::" + name + ")") == std::string::npos) {
+			Test::Fail(__FILE__, __LINE__, name + " is read back by nobody in main.cpp");
+		}
+	}
+	// what other work has taken for its records, not in this tree yet: the quests caught up, what each quest gave, the
+	// containers that keep our player's things, the session's world
+	const std::map<std::string, std::string> taken{ { "55434B53", "COSAVE_CAUGHT_UP" }, { "504B4B53", "COSAVE_KEEPS" }, { "434B4B53", "COSAVE_KEPT" },
+		{ "44574B53", "COSAVE_WORLD" } };
+	for (const auto& [value, name] : taken) {
+		if (const auto it = tags.find(value); it != tags.end() && it->second != name) {
+			Test::Fail(__FILE__, __LINE__, it->second + " has the tag kept for " + name);
+		}
+	}
 }
