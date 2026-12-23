@@ -12,7 +12,7 @@
 # At nine in the evening Riverwood's inn is in these villagers' own packages (nokiller.lane), and they are kept from walking off
 # (speedmult). A step called setup looks at who must be there and whose game runs them: what is not so there is no verdict on
 # the mod, and ends the lane (exit 4).
-# Stand anywhere: the lane jumps to the inn (set-up). It brings our player down and kills five of the village: do not save,
+# Stand anywhere: the lane jumps to the inn (set-up). It brings our player down and kills six of the village: do not save,
 # load a save after it.
 title a kill move plays in the friend's game on the right two, and its victim dies once
 
