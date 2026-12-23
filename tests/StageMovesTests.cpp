@@ -37,6 +37,9 @@ TEST("stage moves: what puts the player somewhere is asked about, on the player 
 		CHECK(!Asked("ObjectReference", name, { 0, 0, 0 }));  // a chest, a guard
 	}
 	CHECK(Asked("Actor", "MoveToPackageLocation", {}, ON_PLAYER));
+	for (const auto name : { "CenterOnCell", "CenterOnCellAndWait", "PlayerMoveToAndWait" }) {
+		CHECK(Asked("Debug", name, { 0 }));  // always the player: they are called on nothing
+	}
 	CHECK(Asked("Game", "FastTravel", { 0 }));
 	CHECK(Asked("Faction", "SendPlayerToJail", { 1, 0 }));
 	CHECK(Asked("Faction", "PlayerPayCrimeGold", { 1, 1 }));

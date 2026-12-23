@@ -44,9 +44,9 @@ namespace StageMoves
 	};
 
 	// The natives of the game's script engine (SE 1.7.104: ObjectReference's are given to it in +A4A610, Actor's in +A03C00,
-	// Game's in +A25A70, ImageSpaceModifier's in +A3A5B0, Faction's in +A34EF0). TranslateToRef and SplineTranslateToRef are
-	// scripts over these. Four are latent (MoveToMyEditorLocation, MoveToInteractionLocation, MoveToPackageLocation, and
-	// SendPlayerToJail, +A34C40): a script waits in one only when its call answers 3 (+14BA380 puts the stack aside then; at 0
+	// Game's in +A25A70, Debug's in +A1FBF0, ImageSpaceModifier's in +A3A5B0, Faction's in +A34EF0). TranslateToRef and SplineTranslateToRef are
+	// scripts over these. Six are latent (MoveToMyEditorLocation, MoveToInteractionLocation, MoveToPackageLocation,
+	// SendPlayerToJail, +A34C40, and Debug's two that wait, +A1EF60 and +A1F000): a script waits in one only when its call answers 3 (+14BA380 puts the stack aside then; at 0
 	// the script goes on), so a refusal, which answers 0, leaves none waiting.
 	inline constexpr std::array HOLD_CALLS{
 		HoldCall{ "ObjectReference", "MoveTo", Hold::kMove, true, "move them" },
@@ -62,6 +62,10 @@ namespace StageMoves
 		HoldCall{ "Actor", "SetRestrained", Hold::kAlone, true, "restrain them" },
 		HoldCall{ "Actor", "SetDontMove", Hold::kAlone, true, "keep them from moving" },
 		HoldCall{ "Actor", "EnableAI", Hold::kThinking, true, "freeze them" },
+		// a cell or a reference by its name: always the player, whoever calls; the last two are latent
+		HoldCall{ "Debug", "CenterOnCell", Hold::kMove, false, "move them" },
+		HoldCall{ "Debug", "CenterOnCellAndWait", Hold::kMove, false, "move them" },
+		HoldCall{ "Debug", "PlayerMoveToAndWait", Hold::kMove, false, "move them" },
 		HoldCall{ "Game", "FastTravel", Hold::kTravel, false, "travel with them" },
 		HoldCall{ "Game", "ServeTime", Hold::kTravel, false, "have them serve time" },
 		HoldCall{ "Faction", "SendPlayerToJail", Hold::kTravel, false, "jail them" },
