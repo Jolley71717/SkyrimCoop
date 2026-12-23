@@ -16,14 +16,29 @@ class TriggerBook
 public:
 	explicit TriggerBook(std::size_t a_max = Protocol::MAX_TRIGGERS) : max(a_max) {}
 
-	// A set-off passed on: true when it is new here. A full book keeps what it has.
-	bool Add(std::uint32_t a_ref)
+	enum class Take : std::uint8_t
 	{
-		if (a_ref == 0 || FormIds::IsRuntime(a_ref) || order.size() >= max || !known.insert(a_ref).second) {
-			return false;
+		kNew,
+		kKnown,
+		kRefused,  // no area of the load order
+		kFull,     // it keeps what it has
+	};
+
+	// A set-off passed on.
+	Take Add(std::uint32_t a_ref)
+	{
+		if (a_ref == 0 || FormIds::IsRuntime(a_ref)) {
+			return Take::kRefused;
 		}
+		if (known.contains(a_ref)) {
+			return Take::kKnown;
+		}
+		if (order.size() >= max) {
+			return Take::kFull;
+		}
+		known.insert(a_ref);
 		order.push_back(a_ref);
-		return true;
+		return Take::kNew;
 	}
 
 	void Clear()

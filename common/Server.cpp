@@ -347,6 +347,7 @@ void Server::Run()
 	// (its first player in) starts it again with the table.
 	RefBook refs;
 	bool    refsFullSaid = false;
+	bool    triggersFullSaid = false;
 	// The session's word on each shared quest (common/QuestBook.h), in the table's numbering: started again with a new
 	// session, and cleared when the host's game says its world is new (kQuestReset).
 	QuestBook quests;
@@ -777,6 +778,7 @@ void Server::Run()
 			traps.Clear();  // ... and what became of its traps
 			trapsFullSaid = false;
 			triggers.Clear();  // ... and the areas walked into
+			triggersFullSaid = false;
 		} else if (otherOrder) {
 			// Not their name, and no player number yet: where they come from (masked) says which joiner it was.
 			log(std::format("server: {} has another load order ({}); its form IDs are translated by plugin name", transports[a_key.first]->Describe(a_key.second),
@@ -988,8 +990,14 @@ void Server::Run()
 				}
 				auto passed = *use;  // its number and the items it lends go with it
 				passed.playerId = a_peer.playerId;
-				if (passed.kind == Protocol::Activation::kTrigger && a_peer.questResetsOwed == 0) {  // (not one of the world before the host's reset)
-					triggers.Add(passed.refId);  // but that the group set this area off is, for whoever was not there
+				if (passed.kind == Protocol::Activation::kTrigger) {
+					if (a_peer.questResetsOwed != 0) {
+						break;  // walked into before their game heard of the host's new world: it is none of that world's
+					}
+					// Kept, unlike a use: that the group set this area off, for whoever was not there.
+					if (triggers.Add(passed.refId) == TriggerBook::Take::kFull && !std::exchange(triggersFullSaid, true)) {
+						log(std::format("server: the session keeps {} trigger areas set off, its most; a new one is passed on but not kept", triggers.Size()));
+					}
 				}
 				broadcast(Protocol::Encode(passed, MT::kRemoteActivate), true, &a_key);
 			}
@@ -1223,6 +1231,7 @@ void Server::Run()
 				questRuns.Clear();
 				questRunsFullSaid = false;
 				triggers.Clear();  // that world's areas are there to walk into
+				triggersFullSaid = false;
 				// The reset is a line no quest word crosses: each other game's reports are dropped until it says it heard
 				// the reset (kQuestResetSeen; the ones in flight were of the old world), and the host hears its reset back
 				// after every word the server passed on before it (its game makes none of those in its new world).

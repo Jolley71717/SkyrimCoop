@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -34,7 +35,8 @@
 // stands: nothing it does is done to them. Then it has started for the whole group, once: a player who walks in behind the
 // others (GROUP_WINDOW) does not start it again. A game that did not have it loaded, or joined later, or loaded a save,
 // notes that the group did it (Walks::Missed; the server keeps the list, common/TriggerBook.h): its player's own walk later
-// starts it there and is not said, so nobody's gate shuts because a latecomer came through.
+// starts it there and is not said, and what it moves goes back to the session's word after (RefRules::Settle::Late), so
+// nobody's gate shuts because a latecomer came through, theirs neither.
 namespace TriggerRules
 {
 	using Clock = std::chrono::steady_clock;
@@ -50,6 +52,7 @@ namespace TriggerRules
 		bool shareable = false;     // of the load order (not made as the game ran)
 		bool answersEnter = false;  // a bound script of it (or a type it extends) has code for OnTriggerEnter
 		std::uint32_t does = 0;     // what those scripts do, together (TriggerScripts::Does)
+		std::uint32_t aliasDoes = 0;  // ... and what the scripts of the quest aliases it is in now do: a set-off is relayed to them too
 		bool trap = false;          // a trap this game shares (Traps::IsTrap)
 	};
 
@@ -73,7 +76,12 @@ namespace TriggerRules
 		if (!a_facts.answersEnter) {
 			return Class::kNoScript;
 		}
-		return TriggerScripts::Judge(a_facts.does) == TriggerScripts::Verdict::kShared ? Class::kShared : Class::kOwn;
+		// An alias's script that sets a stage would set it in every game by the set-off, past the care the quests' own sharing
+		// takes with it (a stage that takes everything the player carries): that area stays each game's own.
+		if ((a_facts.aliasDoes & TriggerScripts::kStage) != 0) {
+			return Class::kOwn;
+		}
+		return TriggerScripts::Judge(a_facts.does | a_facts.aliasDoes) == TriggerScripts::Verdict::kShared ? Class::kShared : Class::kOwn;
 	}
 
 	[[nodiscard]] constexpr const char* ClassName(Class a_class)
@@ -108,12 +116,19 @@ namespace TriggerRules
 
 	// ---- our player's walks ------------------------------------------------------------------------------------------
 
-	// Our player put into a trigger while a load is under way (a coc, a door, a save loaded: the loading screen up, our
-	// player not yet in the world) did not walk in: that enter is not said, and nothing near the trigger is read, while
-	// the load's cells are attached and the old ones unloaded. Its scripts have it as they would alone.
-	[[nodiscard]] constexpr bool Said(bool a_shareTriggers, bool a_inWorld)
+	// When an enter of our player's is said. One while the loading screen is up is not said then, and nothing near the
+	// trigger is read, while the load's cells are attached and the old ones unloaded; its scripts have it as they would
+	// alone. A door, a journey or a coc that ends in a trigger area is a walk into it all the same, and is said once our
+	// player is in the world. A save loaded (or a new game) that has them stand in one is not: they were in it.
+	enum class Telling : std::uint8_t
 	{
-		return a_shareTriggers && a_inWorld;
+		kNow,
+		kOnArrival,
+		kNever,
+	};
+	[[nodiscard]] constexpr Telling Said(bool a_shareTriggers, bool a_inWorld, bool a_newWorld)
+	{
+		return !a_shareTriggers ? Telling::kNever : a_inWorld ? Telling::kNow : a_newWorld ? Telling::kNever : Telling::kOnArrival;
 	}
 
 	// Our player said into one trigger at most once in REPORT_GAP: stepping about on its edge sends an enter each time.
@@ -124,6 +139,9 @@ namespace TriggerRules
 	// A group walks in one behind the other: whoever comes this soon after a friend's walk started it here walks into
 	// something that has started.
 	inline constexpr auto        GROUP_WINDOW = std::chrono::seconds(10);
+	// By then a friend's walk made here has run its scripts: one that still stands in the state it was in, and would have
+	// left it, did nothing for our player (they were in a fight, a level short).
+	inline constexpr auto        RUN_BY = std::chrono::seconds(1);
 	inline constexpr std::size_t MAX_RECENT = 256;
 	inline constexpr std::size_t MAX_MISSED = 8192;  // Protocol::MAX_TRIGGERS
 
@@ -138,13 +156,15 @@ namespace TriggerRules
 	class Walks
 	{
 	public:
-		// Our player walked into a shared trigger now.
-		[[nodiscard]] Walk Ours(std::uint32_t a_ref, Clock::time_point a_now)
+		// Our player walked into a shared trigger now; a_state: the state its scripts stand in (empty: none that tells).
+		[[nodiscard]] Walk Ours(std::uint32_t a_ref, Clock::time_point a_now, std::string_view a_state = {})
 		{
 			Trim(a_now);
 			auto& entry = entries[a_ref];
-			// A quest moved on since: what the trigger's scripts ask of it may be so only now, so the walk counts.
-			if (entry.made != Clock::time_point{} && a_now - entry.made < GROUP_WINDOW && questMoved <= entry.made) {
+			// A quest moved on since: what the trigger's scripts ask of it may be so only now, so the walk counts. So does
+			// one into scripts the friend's walk did not move.
+			const bool untouched = !a_state.empty() && a_state == entry.state && a_now - entry.made >= RUN_BY;
+			if (entry.made != Clock::time_point{} && a_now - entry.made < GROUP_WINDOW && questMoved <= entry.made && !untouched) {
 				++inGroup;
 				return Walk::kInGroup;
 			}
@@ -169,12 +189,22 @@ namespace TriggerRules
 			return it != entries.end() && it->second.entered != Clock::time_point{} && it->second.entered <= a_now && a_now - it->second.entered < OWN_WINDOW;
 		}
 
-		// A friend's walk set it off here.
-		void Made(std::uint32_t a_ref, Clock::time_point a_now)
+		// A friend's walk set it off here, its scripts in a_state as it did (Ours).
+		void Made(std::uint32_t a_ref, Clock::time_point a_now, std::string_view a_state = {})
 		{
 			Trim(a_now);
-			entries[a_ref].made = a_now;
+			auto& entry = entries[a_ref];
+			entry.made = a_now;
+			entry.state = a_state;
 			missed.erase(a_ref);
+		}
+
+		// It did not after all: the script machine took no event.
+		void Unmade(std::uint32_t a_ref)
+		{
+			if (const auto it = entries.find(a_ref); it != entries.end()) {
+				it->second.made = {};
+			}
 		}
 
 		// The group set it off, and not here.
@@ -184,6 +214,10 @@ namespace TriggerRules
 				missed.insert(a_ref);
 			}
 		}
+
+		// The host's world is a new one (kQuestReset): what the group set off in the one before is there to walk into. The
+		// server's list, heard before its word of the reset, is of that world too.
+		void HostReset() { missed.clear(); }
 
 		void QuestMoved(Clock::time_point a_now) { questMoved = a_now; }
 
@@ -206,6 +240,7 @@ namespace TriggerRules
 			Clock::time_point entered{};  // our player's last walk
 			Clock::time_point said{};
 			Clock::time_point made{};     // a friend's, set off here
+			std::string       state;      // ... and the state its scripts stood in then
 
 			[[nodiscard]] Clock::time_point Last() const { return (std::max)({ entered, said, made }); }
 		};
@@ -234,6 +269,8 @@ namespace TriggerRules
 		bool  loaded = false;              // the trigger is here, in an attached cell, enabled, and our player in the world
 		Class trigger = Class::kNoScript;  // as this game's own reference reads
 		bool  ourLately = false;           // our player walked into it within OWN_WINDOW (Walks::OursLately)
+		bool  stage = false;               // its scripts set a quest's stage as well (TriggerScripts::kStage)
+		bool  friendNear = false;          // the friend who walked in is near our player (QuestSync::FriendNear)
 	};
 
 	enum class Verdict : std::uint8_t
@@ -242,6 +279,7 @@ namespace TriggerRules
 		kAlready,    // our player walked into it as they did: started here
 		kNotLoaded,  // not here now (another cell, a load under way, disabled): noted (Walks::Missed)
 		kNotShared,  // not a shared trigger here (another version of a mod, a trap)
+		kFar,        // it sets a stage too, and the friend is far: noted as kNotLoaded, and the stage goes the quests' way
 	};
 
 	[[nodiscard]] constexpr Verdict Judge(const Here& a_here)
@@ -252,8 +290,16 @@ namespace TriggerRules
 		if (a_here.trigger != Class::kShared) {
 			return Verdict::kNotShared;
 		}
-		return a_here.ourLately ? Verdict::kAlready : Verdict::kSetOff;
+		if (a_here.ourLately) {
+			return Verdict::kAlready;
+		}
+		// A stage may move whoever is there or play them a scene, so the quests' sharing holds such a one back from a player far
+		// from its doer (QuestRules, "a stage that moves the player"); a set-off would make it here at once.
+		return a_here.stage && !a_here.friendNear ? Verdict::kFar : Verdict::kSetOff;
 	}
+
+	// Whether the group's set-off is kept for our player's own walk (Walks::Missed): it was not made here for where they are.
+	[[nodiscard]] constexpr bool Keeps(Verdict a_verdict) { return a_verdict == Verdict::kNotLoaded || a_verdict == Verdict::kFar; }
 
 	[[nodiscard]] constexpr const char* VerdictName(Verdict a_verdict)
 	{
@@ -266,6 +312,8 @@ namespace TriggerRules
 			return "not loaded here";
 		case Verdict::kNotShared:
 			return "not a shared trigger here";
+		case Verdict::kFar:
+			return "it sets a quest's stage and they are far from ours";
 		}
 		return "?";
 	}

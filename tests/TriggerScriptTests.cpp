@@ -49,6 +49,14 @@ namespace
 		World()
 		{
 			// The game's own types: natives, and events nobody wrote, have no code.
+			for (const auto* name : { "Form", "Alias", "Game", "Utility", "Debug" }) {
+				Add({ .name = name });
+			}
+			for (const auto* name : { "Scene", "Weather", "MusicType", "Spell", "Keyword", "Sound", "Faction" }) {
+				Add({ .name = name, .parent = "Form" });
+			}
+			Add({ .name = "ReferenceAlias", .parent = "Alias", .functions = { { .name = "GetReference" },
+																   { .name = "GetActorReference", .code = { Method("GetReference", "self", "::temp0"), { .op = PexRead::kReturn, .args = { "::temp0" } } } } } });
 			Add({ .name = "ObjectReference", .parent = "Form", .functions = { { .name = "Activate" }, { .name = "Enable" }, { .name = "Disable" }, { .name = "GetLinkedRef" },
 																	 { .name = "OnTriggerEnter" }, { .name = "OnTriggerLeave" }, { .name = "OnTrigger" } } });
 			Add({ .name = "Actor", .parent = "ObjectReference", .functions = { { .name = "Kill" }, { .name = "IsInCombat" } } });
@@ -72,7 +80,9 @@ namespace
 		{
 			Add({ .name = "ModTrigger", .parent = "ObjectReference",
 				.variables = { { "::Gate_var", "ObjectReference" }, { "::Boss_var", "Actor" }, { "::MyQuest_var", "TG08BQuestScript" }, { "::Talk_var", "Scene" }, { "::Fog_var", "Weather" },
-					{ "::Ambient_var", "MusicType" }, { "::Hurt_var", "Spell" }, { "::PlayerRef_var", "Actor" }, { "::Event_var", "Keyword" }, { "::Thud_var", "Sound" } },
+					{ "::Ambient_var", "MusicType" }, { "::Hurt_var", "Spell" }, { "::PlayerRef_var", "Actor" }, { "::Event_var", "Keyword" }, { "::Thud_var", "Sound" },
+					{ "::Somebody_var", "ReferenceAlias" }, { "::PlayerAlias_var", "ReferenceAlias" }, { "::Chest_var", "ObjectReference" }, { "::Guards_var", "Faction" },
+					{ "::PlayerFaction_var", "Faction" }, { "::Gone_var", "LostScript" }, { "who", "Actor" } },
 				.functions = { Enter(std::move(a_code)) } });
 			return Of("ModTrigger");
 		}
@@ -281,6 +291,94 @@ TEST("trigger scripts: the calls are followed, into its own functions, its timer
 	CHECK(w.Of("AskingBox") == Verdict::kPlayer);
 	w.Add({ .name = "Ring", .parent = "ObjectReference", .functions = { Enter({ Method("Around", "self", "::t") }), { .name = "Around", .code = { Method("Around", "self", "::t") } } } });
 	CHECK(w.Of("Ring") == Verdict::kNothing);  // one that calls itself ends
+}
+
+TEST("trigger scripts: who walked in, kept in the script's own memory, is the player wherever it is used")
+{
+	World      w;
+	const auto box = [&](std::vector<Instruction> a_enter, std::vector<Instruction> a_later, std::vector<PexRead::Named> a_memory) {
+		a_enter.push_back(Method("RegisterForSingleUpdate", "self", "::t", { "" }));
+		w.Add({ .name = "PatientBox", .parent = "ObjectReference", .variables = std::move(a_memory),
+			.functions = { Enter(std::move(a_enter)), { .name = "OnUpdate", .locals = { { "::temp0", "Actor" } }, .code = std::move(a_later) } } });
+		return w.Of("PatientBox");
+	};
+	const Instruction keep{ .op = PexRead::kAssign, .args = { "guest", "akActionRef" } };
+	// moved two seconds after they walked in
+	CHECK(box({ keep }, { Method("MoveTo", "guest", "::t", { "::Gate_var" }) }, { { "guest", "ObjectReference" }, { "::Gate_var", "ObjectReference" } }) == Verdict::kPlayer);
+	// another variable of its is not them
+	CHECK(box({ keep }, { Method("Activate", "::Gate_var", "::t") }, { { "guest", "ObjectReference" }, { "::Gate_var", "ObjectReference" } }) == Verdict::kShared);
+	// kept as a property, read back as one
+	CHECK(box({ { .op = PexRead::kPropSet, .args = { "Guest", "self", "akActionRef" } } },
+			  { { .op = PexRead::kPropGet, .args = { "Guest", "self", "::temp0" } }, Method("Kill", "::temp0", "::t") }, { { "::Guest_var", "Actor" } }) == Verdict::kPlayer);
+	// used by a function walked before the one that keeps them
+	w.Add({ .name = "LoopBox", .parent = "ObjectReference", .variables = { { "guest", "ObjectReference" } },
+		.functions = { Enter({ Method("Punish", "self", "::t"), keep }), { .name = "Punish", .code = { Method("Kill", "guest", "::t") } } } });
+	CHECK(w.Of("LoopBox") == Verdict::kPlayer);
+	// put there on one way through the code, another on the other
+	CHECK(w.Enters({ Static("Game", "GetPlayer", "::temp0"), { .op = PexRead::kAssign, .args = { "who", "::temp0" } }, { .op = PexRead::kJumpIf, .args = { "::temp2", "" } },
+			  { .op = PexRead::kAssign, .args = { "who", "::Boss_var" } }, Method("Kill", "who", "::t") }) == Verdict::kPlayer);
+	// handed back by a function of its own
+	w.Add({ .name = "AskBox", .parent = "ObjectReference",
+		.functions = { Enter({ Method("Whom", "self", "::temp0"), Method("Kill", "::temp0", "::t") }),
+			{ .name = "Whom", .locals = { { "::temp3", "Actor" } }, .code = { Static("Game", "GetPlayer", "::temp3"), { .op = PexRead::kReturn, .args = { "::temp3" } } } } } });
+	CHECK(w.Of("AskBox") == Verdict::kPlayer);
+}
+
+TEST("trigger scripts: items, spells, moves and damage to someone the code can't name are the player's")
+{
+	World w;
+	for (const auto* deed : { "AddItem", "AddSpell", "MoveTo", "DamageActorValue", "Kill" }) {
+		CHECK(w.Enters({ Method("GetReference", "::Somebody_var", "::temp0"), Method(deed, "::temp0", "::t") }) == Verdict::kPlayer);
+	}
+	CHECK(w.Enters({ Method("GetActorReference", "::Somebody_var", "::temp0"), Method("AddItem", "::temp0", "::t") }) == Verdict::kPlayer);
+	CHECK(w.Enters({ Static("Game", "GetForm", "::temp0", { "" }), { .op = PexRead::kCast, .args = { "::temp1", "::temp0" } }, Method("AddItem", "::temp1", "::t") }) == Verdict::kPlayer);
+	CHECK(w.Enters({ { .op = PexRead::kPropGet, .args = { "Victim", "::MyQuest_var", "::temp0" } }, Method("AddItem", "::temp0", "::t") }) == Verdict::kPlayer);  // another script's
+	CHECK(w.Enters({ Method("GetReference", "::Somebody_var", "::temp0"), Method("Cast", "::Hurt_var", "::t", { "self", "::temp0" }) }) == Verdict::kPlayer);
+	// what is no harm to them stays shared: an alias's gate opened, its guard woken
+	CHECK(w.Enters({ Method("GetReference", "::Somebody_var", "::temp0"), Method("Enable", "::temp0", "::t") }) == Verdict::kShared);
+	// an alias, an actor or a faction named for the player is theirs, whatever is done
+	CHECK(w.Enters({ Method("GetReference", "::PlayerAlias_var", "::temp0"), Method("EvaluatePackage", "::temp0", "::t") }) == Verdict::kPlayer);
+	CHECK(w.Enters({ Method("SetEnemy", "::Guards_var", "::t", { "::PlayerFaction_var" }) }) == Verdict::kPlayer);
+	// an actor the record names is the author's choice, no unknown one
+	CHECK(w.Enters({ Method("MoveTo", "::Boss_var", "::t", { "::Gate_var" }) }) == Verdict::kShared);
+}
+
+TEST("trigger scripts: a chest that hands its things to the player is theirs")
+{
+	World w;
+	CHECK(w.Enters({ Static("Game", "GetPlayer", "::temp0"), Method("RemoveAllItems", "::Chest_var", "::t", { "::temp0" }) }) == Verdict::kPlayer);
+	CHECK(w.Enters({ Method("RemoveItem", "::Chest_var", "::t", { "", "", "", "akActionRef" }) }) == Verdict::kPlayer);
+	CHECK(w.Enters({ Method("GetReference", "::Somebody_var", "::temp0"), Method("RemoveAllItems", "::Chest_var", "::t", { "::temp0" }) }) == Verdict::kPlayer);
+	CHECK(w.Enters({ Method("RemoveAllItems", "::Chest_var", "::t", { "::Gate_var" }) }) == Verdict::kShared);  // into another chest
+}
+
+TEST("trigger scripts: a helper that can't be read, or lies too deep, leaves the area to each game")
+{
+	World w;
+	CHECK(w.Enters({ Method("Punish", "::Gone_var", "::t", { "akActionRef" }) }) == Verdict::kUnread);
+	CHECK(w.Enters({ Static("LostScript", "Punish", "::t"), Method("Enable", "::Gate_var", "::t") }) == Verdict::kUnread);
+	w.Add({ .name = "Orphan", .parent = "LostScript", .functions = { Enter({ Method("Activate", "self", "::t") }) } });
+	CHECK(w.Of("Orphan") == Verdict::kUnread);  // what it extends may answer more
+	// a chain of calls: read to its end, unless it goes deeper than the walk
+	const auto chain = [&](int a_length) {
+		Script script{ .name = "Deep", .parent = "ObjectReference", .functions = { Enter({ Method("F1", "self", "::t") }) } };
+		for (int i = 1; i <= a_length; ++i) {
+			script.functions.push_back({ .name = "F" + std::to_string(i), .code = { Method(i < a_length ? "F" + std::to_string(i + 1) : "Activate", "self", "::t") } });
+		}
+		w.Add(std::move(script));
+		return w.Of("Deep");
+	};
+	CHECK(chain(TriggerScripts::MAX_DEPTH) == Verdict::kShared);
+	CHECK(chain(TriggerScripts::MAX_DEPTH + 1) == Verdict::kUnread);
+}
+
+TEST("trigger scripts: one that goes to another state of its own tells by it whether it has done its part")
+{
+	World w;
+	CHECK(w.Enters({ Method("GotoState", "self", "::t", { "" }), Method("Enable", "::Gate_var", "::t") }) == Verdict::kShared);
+	CHECK((TriggerScripts::Of("ModTrigger", w.Lookup()) & TriggerScripts::kMovesOn) != 0);
+	CHECK(w.Enters({ Method("Enable", "::Gate_var", "::t") }) == Verdict::kShared);
+	CHECK((TriggerScripts::Of("ModTrigger", w.Lookup()) & TriggerScripts::kMovesOn) == 0);
 }
 
 TEST("trigger scripts: a walk out answered, a die rolled, a story asked for, the weather: each game's own")

@@ -40,6 +40,7 @@ namespace PexRead
 
 	enum Op : std::uint8_t
 	{
+		kNop = 0,
 		kAssign = 13,
 		kCast = 14,
 		kJump = 20,
@@ -51,7 +52,10 @@ namespace PexRead
 		kReturn = 26,
 		kPropGet = 28,     // property, on, result
 		kPropSet = 29,     // property, on, value
-		kArraySet = 33,
+		kArrayGet = 32,    // result, array, place
+		kArraySet = 33,    // array, place, value
+		kArrayFind = 34,   // array, result, value, from
+		kArrayFindLast = 35,
 		kLastOp = 35,
 	};
 
