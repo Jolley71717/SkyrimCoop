@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 #include "Redact.h"
+#include "steam/Steam.h"
 
 namespace SteamTransport
 {
@@ -167,13 +168,10 @@ std::uint64_t SteamServerTransport::Identity(PeerId a_peer) const
 	return link.SteamIdOf(a_peer);
 }
 
-std::string SteamServerTransport::AccountName(PeerId a_peer) const
+ServerTransport::AccountInfo SteamServerTransport::Account(PeerId a_peer) const
 {
-	const auto  api = SteamApi::Loaded();
-	const auto  id = link.SteamIdOf(a_peer);
-	const char* name = api && id ? api->GetFriendPersonaName(api->friends, id) : nullptr;
-	// Steam knows its user's friends and who shares a lobby with them; of anybody else it says this.
-	return name && name != "[unknown]"sv ? name : "";
+	auto account = Steam::AccountOf(link.SteamIdOf(a_peer));  // read on the main thread: this is the server's
+	return { std::move(account.name), account.steamFriend };
 }
 
 void SteamClient::Run(std::string a_address, std::uint16_t)

@@ -17,6 +17,9 @@ namespace Menu
 	// Once a tick.
 	void Frame();
 
+	// Steam answered the join the menu asked it for, and the player was told: no more waiting for it.
+	void SteamAnswered();
+
 	[[nodiscard]] bool IsOpen();
 
 	// For the developer channel's `menu`: "open", "close", "press <key> [...]", or nothing for what it shows: one line,

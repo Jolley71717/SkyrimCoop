@@ -46,8 +46,12 @@ public:
 		bool askToJoin = false;
 		// One who waits for the host's answer this long is turned away, told that none came. Tests shorten it.
 		std::chrono::milliseconds answerTimeout{ 120000 };
-		// One the host turned away is told no again for this long without the host being asked. Tests shorten it.
+		// One the host turned away, or never answered, is told no again for this long without the host being asked. Tests shorten it.
 		std::chrono::milliseconds askAgainAfter{ 60000 };
+		// One who waits and drops out keeps their place in the host's list this long. Tests shorten it.
+		std::chrono::milliseconds rememberAsker{ 60000 };
+		// The host's game hears of a change in who waits no more often than this. Tests shorten it.
+		std::chrono::milliseconds requestsEvery{ 1000 };
 
 		// A connection that has not said hello after this long is dropped. Tests shorten it.
 		std::chrono::milliseconds helloTimeout{ 10000 };

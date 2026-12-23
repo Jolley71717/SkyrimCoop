@@ -526,6 +526,9 @@ namespace Protocol
 
 	// Those who wait for the host's answer (kJoinRequests), the first to ask first.
 	inline constexpr std::size_t MAX_JOIN_WAITING = 8;
+	// How many a host's transport and its Steam lobby hold: one who waits has a connection and is in the lobby, and takes none
+	// of the players' own places.
+	[[nodiscard]] constexpr std::size_t Seats(std::size_t a_players) { return a_players + MAX_JOIN_WAITING; }
 
 	struct JoinRequests
 	{
@@ -535,6 +538,7 @@ namespace Protocol
 			std::string   name;           // as their game says it: anybody can call themselves anything
 			std::string   account;        // their Steam account's name as this PC's Steam knows it ("": not known); never their Steam ID
 			bool          steam = false;  // they come through Steam, which vouches for the account; by address nothing does
+			std::optional<bool> steamFriend;  // the account is on the host's Steam friends list; none: by address, or not known yet
 
 			bool operator==(const Request&) const = default;
 		};
@@ -3138,7 +3142,9 @@ namespace Protocol
 			w.U32(a_msg.requests[i].number);
 			w.Str(a_msg.requests[i].name, MAX_NAME_LENGTH);
 			w.Str(a_msg.requests[i].account, MAX_NAME_LENGTH);
-			w.U8(a_msg.requests[i].steam ? 1 : 0);
+			// How they come: 0 by address; through Steam 1, on the host's friends list 2, not on it 3.
+			const auto& request = a_msg.requests[i];
+			w.U8(!request.steam ? 0 : !request.steamFriend ? 1 : *request.steamFriend ? 2 : 3);
 		}
 		return w.Data();
 	}
@@ -3157,11 +3163,14 @@ namespace Protocol
 			request.number = r.U32();
 			request.name = r.Str(MAX_NAME_LENGTH);
 			request.account = r.Str(MAX_NAME_LENGTH);
-			const auto steam = r.U8();
-			if (steam > 1) {
+			const auto how = r.U8();
+			if (how > 3) {
 				return std::nullopt;
 			}
-			request.steam = steam != 0;
+			request.steam = how != 0;
+			if (how > 1) {
+				request.steamFriend = how == 2;
+			}
 			msg.requests.push_back(std::move(request));
 		}
 		if (!r.AtEnd()) {

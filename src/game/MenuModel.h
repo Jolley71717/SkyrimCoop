@@ -55,6 +55,7 @@ namespace MenuModel
 		std::string   name;           // as their game says it
 		std::string   account;        // their Steam account's; "": not known
 		bool          steam = false;  // else by address, and nothing says who they are
+		std::optional<bool> steamFriend;  // on the host's Steam friends list; none: not known yet
 	};
 
 	// What the menu shows of the game and the session.
@@ -873,7 +874,8 @@ namespace MenuModel
 					return who->name + "\n" +
 					       (!who->steam           ? Text::Get("menu.request.address") :
 						    who->account.empty() ? Text::Get("menu.request.steam_unnamed") :
-						                           Text::Format("menu.request.steam", { { "name", who->account } }));
+						                           Text::Format("menu.request.steam", { { "name", who->account } })) +
+					       (!who->steamFriend ? std::string{} : "\n" + Text::Get(*who->steamFriend ? "menu.request.friend" : "menu.request.not_friend"));
 				}
 			case Page::kPlayer:
 				{

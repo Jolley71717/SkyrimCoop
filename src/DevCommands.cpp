@@ -107,7 +107,7 @@ namespace DevCommands
 			}
 			if (what == "host") {
 				firstTest.AskedToHost(Clock::now());
-				Steam::StartHosting(Config::Get().maxPlayers);
+				Steam::StartHosting(Protocol::Seats(Config::Get().maxPlayers));
 				logs::info("First test: asked Steam for a friends-only lobby");
 				return "hosting";
 			}
@@ -212,9 +212,13 @@ namespace DevCommands
 			if (what == "requests") {
 				std::string out;
 				for (const auto& request : Session::Now().requests) {
-					out += std::format(" {}/{}", request.number, request.steam ? request.account.empty() ? "steam-unnamed" : "steam" : "address");
+					out += std::format(" {}/{}", request.number, request.steam ? request.account.empty() ? "steam-unnamed" : request.steamFriend.value_or(false) ? "steam-friend" : "steam" : "address");
 				}
 				return "requests" + (out.empty() ? " none" : out);
+			}
+			// ask on, ask off: whether we are asked, for this session alone (the setting stays)
+			if (what == "ask" && words.size() == 2 && (words[1] == "on" || words[1] == "off")) {
+				return Session::AskBeforeJoin(words[1] == "on") ? "asked" : "error: not hosting";
 			}
 			if ((what == "letin" || what == "turnaway" || what == "banasker") && words.size() == 2) {
 				const auto number = DevLine::Number(words[1]);
@@ -227,7 +231,7 @@ namespace DevCommands
 			if (what.empty() || what == "status") {
 				return Session::Describe() + " steamPath=" + std::string{ Steam::ApiPath() };
 			}
-			return "error: usage: session [host | join <host[:port]> | leave | status | kick <player> | ban <player> | unban <code> | bans | requests | letin <number> | turnaway <number> | banasker <number>]";
+			return "error: usage: session [host | join <host[:port]> | leave | status | kick <player> | ban <player> | unban <code> | bans | requests | ask on|off | letin <number> | turnaway <number> | banasker <number>]";
 		}
 
 		// log [path | flush]: where this game's log is, and its lines written out now (the fast lane reads it as they come)

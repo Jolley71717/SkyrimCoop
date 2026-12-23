@@ -625,6 +625,10 @@ TEST("menu: the host answers each player who wants to join, and sees who vouches
 	CHECK(body("request:5") == "Lydia\n" + Text::Format("menu.request.steam", { { "name", "skyrim_fan" } }));
 	CHECK(body("request:6") == "Serana\n" + Text::Get("menu.request.address"));
 	CHECK(body("request:9") == "Farkas\n" + Text::Get("menu.request.steam_unnamed"));
+	world.requests[0].steamFriend = true;
+	CHECK(body("request:5") == "Lydia\n" + Text::Format("menu.request.steam", { { "name", "skyrim_fan" } }) + "\n" + Text::Get("menu.request.friend"));
+	world.requests[0].steamFriend = false;
+	CHECK(body("request:5").ends_with("\n" + Text::Get("menu.request.not_friend")));
 
 	for (const auto& [id, kind] : { std::pair{ "letin", Command::Kind::kLetIn }, { "turnaway", Command::Kind::kTurnAway }, { "banasker", Command::Kind::kBanAsker } }) {
 		(void)Select(model, world, "request:6");

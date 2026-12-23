@@ -142,8 +142,8 @@ public:
 	void SetAddress(PeerId a_peer, std::string a_address) { std::lock_guard lock{ mutex }; addresses[a_peer] = std::move(a_address); }
 	// Who a_peer is to the transport (as Steam knows a friend by their Steam ID); 0 = can't say.
 	void SetIdentity(PeerId a_peer, std::uint64_t a_identity) { std::lock_guard lock{ mutex }; identities[a_peer] = a_identity; }
-	// That identity's account name, as Steam knows it.
-	void SetAccount(PeerId a_peer, std::string a_name) { std::lock_guard lock{ mutex }; accounts[a_peer] = std::move(a_name); }
+	// That identity's account, as Steam knows it.
+	void SetAccount(PeerId a_peer, std::string a_name, std::optional<bool> a_friend = {}) { std::lock_guard lock{ mutex }; accounts[a_peer] = { std::move(a_name), a_friend }; }
 
 	// --- the server's side ---
 
@@ -202,11 +202,11 @@ public:
 		return it != identities.end() ? it->second : 0;
 	}
 
-	[[nodiscard]] std::string AccountName(PeerId a_peer) const override
+	[[nodiscard]] AccountInfo Account(PeerId a_peer) const override
 	{
 		std::lock_guard lock{ mutex };
 		const auto it = accounts.find(a_peer);
-		return it != accounts.end() ? it->second : std::string{};
+		return it != accounts.end() ? it->second : AccountInfo{};
 	}
 
 private:
@@ -222,7 +222,7 @@ private:
 	std::vector<Sent>             sent;
 	std::map<PeerId, bool>        disconnected;
 	std::map<PeerId, bool>        local;
-	std::map<PeerId, std::string> accounts;
+	std::map<PeerId, AccountInfo> accounts;
 	std::uint64_t                 polls = 0;  // times the server came for events
 	std::map<PeerId, std::string> addresses;
 	std::map<PeerId, std::uint64_t> identities;

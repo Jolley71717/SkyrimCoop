@@ -72,6 +72,10 @@ namespace Session
 	// Hosting: the answer to one who wants to join. False when we do not host.
 	bool Answer(std::uint32_t a_request, Protocol::JoinVerdict a_verdict);
 
+	// The developer channel: be asked, or not, whatever the setting says, until this session ends. Nothing is written to the
+	// ini, so a test that stops halfway leaves the setting as it was. False when we do not host.
+	bool AskBeforeJoin(bool a_ask);
+
 	// The last thing that went wrong, in the player's language ("" for nothing): turned away and why, not reached, the
 	// connection lost, hosting failed. It stays until the next try.
 	[[nodiscard]] const std::string& Problem();

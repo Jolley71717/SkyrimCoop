@@ -20,6 +20,7 @@ namespace
 		Server::Options options;
 		options.hostIdentity = HOST_GAME;
 		options.askToJoin = true;
+		options.requestsEvery = 50ms;
 		return options;
 	}
 
@@ -83,13 +84,14 @@ TEST("join approval: one who waits hears nothing of the session, and gets in whe
 	(void)JoinHost(f);
 	(void)f.fake->Take(1);
 	f.fake->SetIdentity(2, BOB_STEAM);
-	f.fake->SetAccount(2, "bob_the_nord");
+	f.fake->SetAccount(2, "bob_the_nord", true);
 	Wait(f, 2, Fixture::MakeHello("Bob", BOB_GAME));
 	const auto list = List(f);
 	REQUIRE(list.size() == 1u);
 	CHECK(list[0].name == "Bob");
 	CHECK(list[0].account == "bob_the_nord");
 	CHECK(list[0].steam);
+	CHECK(list[0].steamFriend == true);
 	f.fake->Deliver(1, Protocol::Encode(Protocol::Rules{ .friendlyFire = true }));
 	REQUIRE(f.fake->WaitFor(1, Fixture::Type(MT::kRules)));
 	REQUIRE(f.fake->Settle());
@@ -117,14 +119,13 @@ TEST("join approval: one who comes by address is said to be known by nothing")
 	const auto list = List(f);
 	REQUIRE(list.size() == 1u);
 	CHECK(!list[0].steam);
+	CHECK(!list[0].steamFriend);
 	CHECK(list[0].account.empty());
 }
 
 TEST("join approval: one turned away is told so, and is told no again for a while without the host being asked")
 {
-	auto options = Asking();
-	options.askAgainAfter = 400ms;
-	Fixture f{ options };
+	Fixture f{ Asking() };
 	(void)JoinHost(f);
 	f.fake->SetIdentity(2, BOB_STEAM);
 	Wait(f, 2, Fixture::MakeHello("Bob", BOB_GAME));
@@ -137,10 +138,25 @@ TEST("join approval: one turned away is told so, and is told no again for a whil
 	f.fake->SetIdentity(3, BOB_STEAM);
 	CHECK(f.Refused(3, Fixture::MakeHello("Somebody else", 0x77)) == Text::GetEnglish("reject.refused"));
 	CHECK(!f.fake->WaitFor(1, Fixture::Type(MT::kJoinRequests), SOON));
-	std::this_thread::sleep_for(500ms);
-	f.fake->SetIdentity(4, BOB_STEAM);
+}
+
+TEST("join approval: that while over, one turned away is asked about again, under another number")
+{
+	auto options = Asking();
+	options.askAgainAfter = 100ms;
+	Fixture f{ options };
+	(void)JoinHost(f);
+	Wait(f, 2, Fixture::MakeHello("Bob", BOB_GAME));
+	const auto list = List(f);
+	REQUIRE(list.size() == 1u);
+	Answer(f, list[0].number, Verdict::kTurnAway);
+	(void)Reason(f, 2);
+	CHECK(List(f).empty());
+	std::this_thread::sleep_for(200ms);
 	Wait(f, 4, Fixture::MakeHello("Bob", BOB_GAME));
-	CHECK(List(f).size() == 1u);
+	const auto again = List(f);
+	REQUIRE(again.size() == 1u);
+	CHECK(again[0].number != list[0].number);
 }
 
 TEST("join approval: one banned as they wait stays out, by account or by game, and is on the host's list")
@@ -268,12 +284,28 @@ TEST("join approval: no answer in time ends the wait, and the wait outlasts the 
 	CHECK(Reason(f, 2) == Text::GetEnglish("reject.no_answer"));
 	CHECK(f.fake->WaitDisconnected(2));
 	CHECK(List(f).empty());
-	Wait(f, 3, Fixture::MakeHello("Bob", BOB_GAME));  // nobody said no: the host is asked again
+	CHECK(f.Refused(3, Fixture::MakeHello("Bob", BOB_GAME)) == Text::GetEnglish("reject.no_answer"));  // not asked about again at once
+	CHECK(!f.fake->WaitFor(1, Fixture::Type(MT::kJoinRequests), SOON));
 }
 
-TEST("join approval: one who gives up leaves the list, and an answer that comes too late does nothing")
+TEST("join approval: the time for an answer runs from the first asking, however often the player comes back")
 {
-	Fixture f{ Asking() };
+	auto options = Asking();
+	options.answerTimeout = 600ms;
+	Fixture f{ options };
+	(void)JoinHost(f);
+	Wait(f, 2, Fixture::MakeHello("Bob", BOB_GAME));
+	std::this_thread::sleep_for(400ms);
+	f.fake->Drop(2);
+	Knock(f, 3, Fixture::MakeHello("Bob", BOB_GAME));
+	CHECK(f.fake->WaitFor(3, Fixture::Type(MT::kReject), 400ms).has_value());
+}
+
+TEST("join approval: one who gives up leaves the list in the end, and an answer that comes too late does nothing")
+{
+	auto options = Asking();
+	options.rememberAsker = 100ms;
+	Fixture f{ options };
 	(void)JoinHost(f);
 	Wait(f, 2, Fixture::MakeHello("Bob", BOB_GAME));
 	const auto list = List(f);
@@ -289,19 +321,124 @@ TEST("join approval: one who gives up leaves the list, and an answer that comes 
 	CHECK(f.server.Players() == 1u);
 }
 
-TEST("join approval: the same player asking on a new connection takes their own place in the list")
+TEST("join approval: the same player asking on a new connection keeps their number and place, and the host hears nothing new")
 {
 	Fixture f{ Asking() };
 	(void)JoinHost(f);
 	Wait(f, 2, Fixture::MakeHello("Bob", BOB_GAME));
 	const auto first = List(f);
+	REQUIRE(first.size() == 1u);
 	Wait(f, 3, Fixture::MakeHello("Bob", BOB_GAME));
 	CHECK(f.fake->WaitDisconnected(2));
-	const auto second = List(f);
-	REQUIRE(second.size() == 1u);
-	CHECK(second[0].number != first.at(0).number);
-	Answer(f, second[0].number, Verdict::kLetIn);
+	CHECK(!f.fake->WaitFor(1, Fixture::Type(MT::kJoinRequests), 150ms));
+	Answer(f, first[0].number, Verdict::kLetIn);
 	CHECK(Welcomed(f, 3));
+}
+
+TEST("join approval: one account coming and going again and again, under any name, is one request said once")
+{
+	Fixture f{ Asking() };
+	(void)JoinHost(f);
+	f.fake->SetIdentity(2, BOB_STEAM);
+	Wait(f, 2, Fixture::MakeHello("Bob", BOB_GAME));
+	const auto list = List(f);
+	REQUIRE(list.size() == 1u);
+	f.fake->Drop(2);
+	for (PeerId peer = 3; peer < 12; ++peer) {
+		f.fake->SetIdentity(peer, BOB_STEAM);
+		Wait(f, peer, Fixture::MakeHello(std::format("Bob {}", peer), 0x500 + peer));
+		if (peer != 11) {
+			f.fake->Drop(peer);
+		}
+	}
+	CHECK(!f.fake->WaitFor(1, Fixture::Type(MT::kJoinRequests), 150ms));
+	Answer(f, list[0].number, Verdict::kLetIn);
+	CHECK(Welcomed(f, 11));
+}
+
+TEST("join approval: one back in time stays in the list; one known by nothing leaves it with their connection")
+{
+	auto options = Asking();
+	options.rememberAsker = 300ms;
+	Fixture f{ options };
+	(void)JoinHost(f);
+	Wait(f, 2, Fixture::MakeHello("Bob", BOB_GAME));
+	const auto list = List(f);
+	REQUIRE(list.size() == 1u);
+	f.fake->Drop(2);
+	Wait(f, 3, Fixture::MakeHello("Bob", BOB_GAME));
+	CHECK(!f.fake->WaitFor(1, Fixture::Type(MT::kJoinRequests), 600ms));
+	Answer(f, list[0].number, Verdict::kLetIn);
+	CHECK(Welcomed(f, 3, 5s));
+
+	Fixture g{ Asking() };
+	(void)JoinHost(g);
+	Wait(g, 2, Fixture::MakeHello("Nobody"));
+	CHECK(List(g).size() == 1u);
+	g.fake->Drop(2);
+	const auto gone = g.fake->WaitFor(1, Fixture::Type(MT::kJoinRequests), 5s);
+	REQUIRE(gone);
+	CHECK(Protocol::DecodeJoinRequests(*gone)->requests.empty());
+}
+
+TEST("join approval: the host's answer counts while the player's connection is down")
+{
+	for (const auto verdict : { Verdict::kLetIn, Verdict::kTurnAway, Verdict::kBan }) {
+		Fixture f{ Asking() };
+		(void)JoinHost(f);
+		f.fake->SetIdentity(2, BOB_STEAM);
+		Wait(f, 2, Fixture::MakeHello("Bob", BOB_GAME));
+		const auto list = List(f);
+		REQUIRE(list.size() == 1u);
+		f.fake->Drop(2);
+		REQUIRE(f.fake->Settle());
+		Answer(f, list[0].number, verdict);
+		CHECK(List(f).empty());
+		f.fake->SetIdentity(3, BOB_STEAM);
+		const auto hello = Fixture::MakeHello("Bob", BOB_GAME);
+		if (verdict == Verdict::kLetIn) {
+			CHECK(f.Join(3, hello));
+		} else {
+			CHECK(f.Refused(3, hello) == Text::GetEnglish(verdict == Verdict::kBan ? "reject.banned" : "reject.refused"));
+		}
+	}
+}
+
+TEST("join approval: lists for the host are paced, however many come and go")
+{
+	auto options = Asking();
+	options.requestsEvery = 30s;
+	Fixture f{ options };
+	(void)JoinHost(f);
+	Wait(f, 2, Fixture::MakeHello("Bob", BOB_GAME));
+	CHECK(List(f).size() == 1u);
+	Wait(f, 3, Fixture::MakeHello("Carol", 0xCA));
+	Wait(f, 4, Fixture::MakeHello("Dave", 0xDA));
+	CHECK(!f.fake->WaitFor(1, Fixture::Type(MT::kJoinRequests), 150ms));
+}
+
+TEST("join approval: one banned meanwhile stays out though the host lets them in")
+{
+	Fixture f{ Asking() };
+	(void)JoinHost(f);
+	Wait(f, 2, Fixture::MakeHello("Bob", BOB_GAME));
+	Answer(f, List(f).at(0).number, Verdict::kLetIn);
+	REQUIRE(Welcomed(f, 2));
+	CHECK(List(f).empty());
+	f.fake->SetIdentity(3, BOB_STEAM);
+	Wait(f, 3, Fixture::MakeHello("Bob", BOB_GAME));  // the same game through Steam: another player to the host
+	const auto list = List(f);
+	REQUIRE(list.size() == 1u);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostCommand{ Protocol::HostAction::kBan, 2 }));
+	REQUIRE(f.fake->WaitFor(2, Fixture::Type(MT::kRemoved)));
+	Answer(f, list[0].number, Verdict::kLetIn);
+	CHECK(Reason(f, 3) == Text::GetEnglish("reject.banned"));
+}
+
+TEST("join approval: those who wait have seats of their own, past the players'")
+{
+	CHECK(Protocol::Seats(Protocol::MAX_PLAYERS) == Protocol::MAX_PLAYERS + Protocol::MAX_JOIN_WAITING);
+	CHECK(Protocol::Seats(2) == 2 + Protocol::MAX_JOIN_WAITING);
 }
 
 TEST("join approval: only so many wait at once")
@@ -312,6 +449,8 @@ TEST("join approval: only so many wait at once")
 		Wait(f, peer, Fixture::MakeHello("Bob", 0x100 + peer));
 	}
 	CHECK(f.Refused(50, Fixture::MakeHello("Carol", 0xCA)) == Text::GetEnglish("reject.many_waiting"));
+	f.fake->Drop(12);  // one whose connection dropped makes room
+	Wait(f, 51, Fixture::MakeHello("Carol", 0xCA));
 }
 
 TEST("join approval: the host turns it on and off as the game goes on; off lets in all who wait")
@@ -417,6 +556,13 @@ TEST("protocol: the messages of joining come back as they went, and nothing cut 
 	REQUIRE(read->requests.size() == Protocol::MAX_JOIN_WAITING);
 	CHECK(read->requests[2] == all.requests[2]);
 	CHECK(!Protocol::DecodeJoinRequests(std::span{ sent }.first(sent.size() - 1)));
+	for (const std::optional<bool> ours : { std::optional<bool>{}, std::optional{ true }, std::optional{ false } }) {
+		const Protocol::JoinRequests one{ { { 7, "Bob", "bob", true, ours } } };
+		CHECK(Protocol::DecodeJoinRequests(Protocol::Encode(one)) == one);
+	}
+	auto how = Protocol::Encode(Protocol::JoinRequests{ { { 7, "Bob", "", false } } });
+	how.back() = 4;
+	CHECK(!Protocol::DecodeJoinRequests(how));
 	sent[1] = Protocol::MAX_JOIN_WAITING + 1;
 	CHECK(!Protocol::DecodeJoinRequests(sent));
 }

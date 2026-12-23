@@ -322,7 +322,7 @@ namespace Menu
 				world.bans.push_back({ ban.id, ban.name, ban.since });
 			}
 			for (const auto& request : session.requests) {
-				world.requests.push_back({ request.number, request.name, request.account, request.steam });
+				world.requests.push_back({ request.number, request.name, request.account, request.steam, request.steamFriend });
 			}
 			world.waiting = session.waiting;
 			world.pingMs = session.pingMs;
@@ -696,6 +696,11 @@ namespace Menu
 		installed = true;
 		const auto key = Config::Get().menuKey;
 		logs::info("Menu: {}", key == 0 ? "ready, with no key to open it (iKeyMenu = 0)"s : std::format("ready, key {} opens it", key));
+	}
+
+	void SteamAnswered()
+	{
+		steamBy = {};
 	}
 
 	void Frame()

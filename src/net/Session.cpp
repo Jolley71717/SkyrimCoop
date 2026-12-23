@@ -22,6 +22,7 @@
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
 #include "game/MapShare.h"
+#include "game/Menu.h"
 #include "game/NpcSync.h"
 #include "game/PlayerActions.h"
 #include "game/Pickups.h"
@@ -115,6 +116,7 @@ namespace Session
 		std::optional<Protocol::Rules>       saidRules;  // hosting: our settings as the server last heard them
 		std::vector<Protocol::HostInfo::Ban> bans;  // hosting: the server's list (kHostInfo)
 		std::optional<bool>                  saidAsk;   // hosting: whether we want to be asked, as the server last heard it
+		std::optional<bool>                  askOverride;  // the developer channel's word in place of the setting, until this session ends
 		std::vector<Request>                 requests;  // hosting: who waits for our answer (kJoinRequests)
 		bool                                 waiting = false;  // joining: the host is asked (kJoinWait)
 		// Our mods against each other player's (kPlayerMods), for the menu's Compare mods page.
@@ -766,7 +768,7 @@ namespace Session
 					saidRules = rules;
 					Send(Protocol::Encode(rules), true);
 				}
-				if (const auto ask = Config::Get().askBeforeJoin; ask != saidAsk) {
+				if (const auto ask = askOverride.value_or(Config::Get().askBeforeJoin); ask != saidAsk) {
 					saidAsk = ask;
 					Send(Protocol::Encode(Protocol::JoinRule{ ask }), true);
 				}
@@ -859,6 +861,10 @@ namespace Session
 			if (Steam::TakeAskedAgain()) {
 				Tell(Text::Get("notice.steam_back"));
 			}
+			if (const auto refusal = Steam::TakeLobbyRefusal()) {
+				Menu::SteamAnswered();
+				Tell(Text::Get(*refusal == Steam::LobbyRefusal::kFull ? "notice.lobby_full" : "notice.no_answer"));
+			}
 			const auto asked = Steam::TakeJoinTarget();
 			if (!asked) {
 				return;
@@ -925,6 +931,7 @@ namespace Session
 			Pickups::Clear();   // what was taken out of this world stays out: this world's now
 			Traps::Clear();     // what was made here stays made: this world's now
 			Reset();
+			askOverride.reset();
 			role = Role::kNone;
 			lastEnd = std::string{ a_why };
 			logs::info("Session: left ({})", a_why);
@@ -937,10 +944,11 @@ namespace Session
 			const bool hosted = role == Role::kHost;
 			const bool told = turnedAway;
 			const bool wasIn = welcomed;
+			const bool asked = waiting;
 			const bool trying = keeper.Trying();
 			KeepLobby();
 			EndNow(told ? "turned away" : wasIn ? "the connection ended" : "could not get in");
-			const auto end = ReconnectRules::HowEnded(hosted, told, a_hostClosed, wasIn);
+			const auto end = ReconnectRules::HowEnded(hosted, told, a_hostClosed, wasIn, asked);
 			if (keeper.Ended(end, LocalPlayer::InWorld(), Clock::now())) {
 				if (!trying) {
 					logs::info("Session: trying to get back in every {} s, for {} min", ReconnectRules::DELAY.count(), ReconnectRules::WITHIN.count());
@@ -1009,7 +1017,7 @@ namespace Session
 		}
 		std::vector<std::unique_ptr<ServerTransport>> extra;
 		if (steam) {
-			extra.push_back(std::make_unique<SteamServerTransport>(config.maxPlayers + Protocol::MAX_JOIN_WAITING));
+			extra.push_back(std::make_unique<SteamServerTransport>(Protocol::Seats(config.maxPlayers)));
 		}
 		server = std::make_unique<Server>([](std::string_view a_line) { logs::info("Server: {}", a_line); });
 		if (!server->Start(options, std::move(extra))) {
@@ -1019,7 +1027,7 @@ namespace Session
 			return false;
 		}
 		if (steam) {
-			Steam::StartHosting(config.maxPlayers);
+			Steam::StartHosting(Protocol::Seats(config.maxPlayers));
 		}
 		Reset();
 		problem.clear();
@@ -1245,6 +1253,15 @@ namespace Session
 			return false;
 		}
 		Send(Protocol::Encode(Protocol::JoinAnswer{ a_request, a_verdict }), true);
+		return true;
+	}
+
+	bool AskBeforeJoin(bool a_ask)
+	{
+		if (role != Role::kHost) {
+			return false;
+		}
+		askOverride = a_ask;
 		return true;
 	}
 
