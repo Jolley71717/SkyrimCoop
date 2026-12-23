@@ -78,6 +78,7 @@ namespace WorldObjects
 		RefRules::Settle    settle;    // a friend's use made here: its script runs before the words it caused apply
 		RefRules::OpenWatch watch;     // open states read near our player, for changes no event told of
 		bool                askAgain = false;
+		std::uint32_t       listBehind = 0;  // the developer command `refs late`: the list with this area comes right behind our next walk into it
 		std::atomic<bool>   newWorld{ false };  // a save loaded or a new game begun, our player not in it yet (the walk hooks ask)
 		Clock::time_point   nextRetry{};
 		Clock::time_point   nextReadAhead{};
@@ -1865,6 +1866,9 @@ namespace WorldObjects
 			}
 			++counts.events;
 			Look(event, a_send, now);
+			if (listBehind != 0 && event.kind == Event::Kind::kTrigger && event.ref == listBehind) {
+				HeardTriggers({ .refs = { std::exchange(listBehind, 0) } });
+			}
 		}
 		if (now >= nextReadAhead && Sharing()) {
 			nextReadAhead = now + READ_AHEAD_EVERY;
@@ -2063,9 +2067,13 @@ namespace WorldObjects
 		}
 		auto refs = a_done.refs;
 		std::erase_if(refs, [](std::uint32_t a_ref) { return !RefRules::Shareable(a_ref); });
-		const auto waits = WorldRecord::HeardAreas(refs);
+		const auto  waits = WorldRecord::HeardAreas(refs);
+		std::size_t crossed = 0;
 		{
 			std::lock_guard guard{ walksLock };
+			if (QuestSync::HostsWorld()) {
+				crossed = TriggerRules::Crossed(walks, settle, refs, Clock::now());
+			}
 			for (const auto ref : waits) {
 				walks.Missed(ref);
 			}
@@ -2073,6 +2081,9 @@ namespace WorldObjects
 		triggerCounts.kept += a_done.refs.size();
 		if (QuestSync::HostsWorld()) {
 			logs::info("World: the session has {} trigger area(s) set off; {} of them this world has not had: each starts here alone as our player walks in", refs.size(), waits.size());
+			if (crossed != 0) {
+				logs::info("World: our player walked into {} of them before that list came: what it moves goes back to the session's word", crossed);
+			}
 		}
 	}
 
@@ -2351,6 +2362,16 @@ namespace WorldObjects
 				TriggerRules::ClassName(TriggerClassOf(ref)), scripts.empty() ? "-" : scripts,
 				scripts.empty() ? "-" : TriggerScripts::VerdictName(TriggerScripts::Judge(does)),
 				static_cast<int>(ref->Is3DLoaded() ? Read(ref).open : std::uint8_t{ RefState::kUnknown }));
+		}
+		if (words[0] == "late") {
+			// The host's game: the session's list, with this area, is heard right behind our player's next walk into it, as when
+			// they walk in while the list is on its way after a load (a moment no lane can hit).
+			const auto id = words.size() == 2 ? DevLine::Hex(words[1]) : std::nullopt;
+			if (!id || !RefRules::Shareable(*id)) {
+				return "error: usage: refs late <hex form id>";
+			}
+			listBehind = *id;
+			return std::format("late={:08X}", *id);
 		}
 		if (words[0] == "triggers") {
 			// The trigger boxes within the radius (a reference with a primitive), nearest first, at most 40: each one's

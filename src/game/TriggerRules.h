@@ -334,6 +334,20 @@ namespace TriggerRules
 		}
 	}
 
+	// The host's own game, the session's list just heard after a load (Protocol::kTriggersDone): our player walked into one of
+	// a_listed while the list was on its way, so that walk was said as the group's first and was not. Its scripts may flip a gate
+	// the group has open: it settles as our late walk does. All that is listed is asked about, not only what this world has not
+	// had: that walk is in its record already. Not for a friend's game: a list it asked for may hold its own first walk.
+	// How many there were.
+	inline std::size_t Crossed(const Walks& a_walks, RefRules::Settle& a_settle, std::span<const std::uint32_t> a_listed, Clock::time_point a_now)
+	{
+		const auto crossed = static_cast<std::size_t>(std::ranges::count_if(a_listed, [&](std::uint32_t a_ref) { return a_walks.OursLately(a_ref, a_now); }));
+		if (crossed != 0) {
+			a_settle.Late(a_now);
+		}
+		return crossed;
+	}
+
 	// Why a friend's walk is not even judged here; nullptr when it is.
 	[[nodiscard]] constexpr const char* Refuses(bool a_shareTriggers, bool a_awaitsReset)
 	{

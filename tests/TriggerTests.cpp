@@ -226,6 +226,28 @@ TEST("triggers: a friend's walk into an area the group did before us leaves its 
 	CHECK(gateAfter(false) == Protocol::RefState::kNo);  // the group's first walk: the word known is older than it
 }
 
+TEST("triggers: the host's walk while the session's list was on its way leaves the gate as the session has it")
+{
+	// The host loaded an older save and walked in at once; the list, which has the area, comes behind the walk, before the
+	// area's script has flipped the gate.
+	const auto gateAfter = [](std::uint32_t a_listed, Clock::duration a_behind) {
+		Walks            walks;
+		RefRules::Settle settle;
+		RefRules::Book   book;
+		const auto       t0 = Clock::now();
+		REQUIRE(book.Heard({ .refId = 20, .open = Protocol::RefState::kYes, .playerId = 1 }, 2));
+		REQUIRE(walks.Ours(BOX, t0) == Walk::kSay);
+		const std::vector<std::uint32_t> list{ BOX + 7, a_listed };
+		const auto                       now = t0 + a_behind;
+		CHECK(TriggerRules::Crossed(walks, settle, list, now) == (settle.Active(now) ? 1u : 0u));
+		const auto back = RefRules::BackTo(settle, book, 20, now + std::chrono::milliseconds(100));
+		return back ? back->open : std::uint8_t{ Protocol::RefState::kNo };
+	};
+	CHECK(gateAfter(BOX, std::chrono::milliseconds(50)) == Protocol::RefState::kYes);
+	CHECK(gateAfter(BOX + 1, std::chrono::milliseconds(50)) == Protocol::RefState::kNo);  // another area's
+	CHECK(gateAfter(BOX, TriggerRules::OWN_WINDOW) == Protocol::RefState::kNo);           // long ago: no walk of that moment
+}
+
 TEST("triggers: the host's game hears no walk of the world before its load, and asks for no list of it")
 {
 	CHECK(TriggerRules::Refuses(true, false) == nullptr);

@@ -7,8 +7,8 @@
 # Then our own game hosts (its own port, 7780 unless the ini says another, so those friends go there): an area set off is in
 # the host's save, one set off after it is not. Friends set two off, one of them where our player is not; saved; a third set
 # off; that save loaded, still hosting: the session keeps the third, and our world has it to come. Then a gate a friend opened
-# after a save: that save loaded, a friend walks in again, and, loaded once more, our player does: the gate stays open. About
-# thirteen minutes.
+# after a save: that save loaded, a friend walks in again, and, loaded once more, our player does: the gate stays open. Last, the
+# session's list coming only behind our walk (a developer command: no lane can hit that moment). About fourteen minutes.
 #   tools\fastlane\fastlane.ps1 triggers
 # Load a save before it in which our player never was in Bleak Falls Barrow, High Gate Ruins or Folgunthur (a new
 # character will do), and load it again afterwards: do not save. God mode is on while it runs (one area wakes draugr) and off again at its end.
@@ -263,6 +263,33 @@ set DOOR 'refs is 00062B86' 'ref=([0-9A-F]{8})'
 expect bot:beside none 'use $AREA player' -- nobody else heard of a walk
 expect bot:beside none 'door $DOOR open [0] by player' -- or of a door shut
 expect exit bot:beside 0
+dev session leave
+
+step crossed
+need game
+wait 3
+dev console load SkyrimCoopLaneTriggersGate -- the same save, in a session where nobody has walked in
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev session host
+wait until game 'Record: the session heard of 0 trigger area' 30
+bot opens --server 127.0.0.1:7780 --seconds 40 --do 4:door:62B86:open -- the door is open by a friend's word, with no walk
+wait until bot:opens 'welcomed as player ([0-9]+)' 15
+wait 8
+dev refs is 00062B86
+expect reply 'open=1' -- open in our world (engine state)
+dev refs late 000632C6 -- the list with this area comes right behind our walk
+expect reply '^late=000632C6'
+dev console player.moveto 000632C6
+wait until game 'our player walked into trigger 000632C6, use [0-9]+; the others set it off too' 8 -- said as the first
+wait until game 'our player walked into 1 of them before that list came' 5
+wait 6
+dev refs is 00062B86
+expect reply 'open=1' -- open still (engine state)
+set DOOR 'refs is 00062B86' 'ref=([0-9A-F]{8})'
+expect bot:opens none 'door $DOOR open [0] by player' -- and nobody heard of a door shut
+expect exit bot:opens 0
 dev session leave
 
 step end
