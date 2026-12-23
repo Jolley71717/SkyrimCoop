@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 // The server's word on the dragon attacks the games start (kDragonAttacks, protocol 49; docs/DESIGN.md, "Dragon attacks").
@@ -90,5 +91,35 @@ namespace DragonBook
 
 	private:
 		std::vector<Protocol::DragonAttack> attacks;
+	};
+
+	// The group's wait for the next dragon (kDragonWait), kept for whoever joins a dedicated server: with a host in, its game
+	// says it. It runs by the calendar of whose clock is the session's; another owner's calendar is another, so only the days
+	// that go by between two reports of one owner count.
+	class Wait
+	{
+	public:
+		// The games only ever put theirs off, so a shorter word than what is left changes nothing.
+		void Said(const Protocol::DragonWait& a_word)
+		{
+			if (a_word.days > word.days) {
+				word = a_word;
+			}
+		}
+		void Clock(std::uint32_t a_owner, float a_daysPassed)
+		{
+			if (a_owner == owner && a_daysPassed > today) {
+				word.days = (std::max)(0.0f, word.days - (a_daysPassed - today));
+			}
+			owner = a_owner;
+			today = a_daysPassed;
+		}
+		// What is left; none: over (under a quarter of an hour of the game is the numbers' rounding), or never said.
+		[[nodiscard]] std::optional<Protocol::DragonWait> Left() const { return word.days > 0.01f ? std::optional{ word } : std::nullopt; }
+
+	private:
+		Protocol::DragonWait word;
+		std::uint32_t        owner = 0;
+		float                today = 0.0f;
 	};
 }

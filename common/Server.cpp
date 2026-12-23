@@ -379,6 +379,7 @@ void Server::Run()
 	// for whoever joins after; two of one alias are looked at for a merge every MERGE_EVERY.
 	MadeBook::Book    made;
 	DragonBook::Book  dragons;  // the dragon attacks the games' own quests started (DragonBook.h)
+	DragonBook::Wait  dragonWait;  // ... and how long until the next
 	MindBook::Book    minds;  // what calms, frightens or enrages the session's NPCs (MindBook.h)
 	Clock::time_point nextMerge{};
 	// The map markers the session's players discovered (common/MapBook.h), for whoever joins after.
@@ -765,6 +766,7 @@ void Server::Run()
 			questRuns.Clear();     // ... and their runs
 			questRunsFullSaid = false;
 			sessionClock.reset();  // ... and its clock was another world's
+			dragonWait = {};       // ... as was its wait for a dragon
 			loot.Restart((std::uint64_t{ random() } << 32) | random());  // ... and its loot, under a new log id
 			lootFullSaid = false;
 			drops.Clear();  // ... and what lay about in it (its numbers go on)
@@ -873,6 +875,10 @@ void Server::Run()
 			const auto begin = dragons.All().begin() + static_cast<std::ptrdiff_t>(at);
 			const auto count = (std::min)(dragons.All().size() - at, Protocol::MAX_DRAGON_ATTACKS);
 			send(a_key, Protocol::Encode(Protocol::DragonAttacks{ .attacks = { begin, begin + static_cast<std::ptrdiff_t>(count) } }), true);
+		}
+		// And the wait for the next: a host's game says it for each who joins, a dedicated server has none.
+		if (const auto left = dragonWait.Left(); left && hostId == 0) {
+			send(a_key, Protocol::Encode(*left), true);
 		}
 		// Who rides what (after the owners: an NPC rider's ride is read against its runner).
 		if (auto all = rides.All(); !all.empty()) {
@@ -1299,6 +1305,7 @@ void Server::Run()
 				}
 				said->playerId = a_peer.playerId;
 				sessionClock = *said;
+				dragonWait.Clock(said->playerId, said->daysPassed);
 				if (a_peer.clockBudget.Take(Clock::now())) {
 					a_peer.clockOwed = false;
 					broadcast(Protocol::Encode(*said, MT::kRemoteClock), true, &a_key);
@@ -2064,6 +2071,7 @@ void Server::Run()
 		case MT::kDragonWait:
 			if (auto msg = Protocol::DecodeDragonWait(a_data); msg && a_peer.dragonBudget.Take(Clock::now())) {
 				msg->player = a_peer.playerId;
+				dragonWait.Said(*msg);
 				broadcast(Protocol::Encode(*msg), true, &a_key);
 			}
 			break;

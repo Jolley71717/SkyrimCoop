@@ -70,7 +70,11 @@ namespace DragonRules
 			since = lining = a_now;
 			last.reset();
 		}
-		void Forget() { days = 0.0f; }
+		void Forget()
+		{
+			days = 0.0f;
+			put.reset();
+		}
 		// Once a look, before Due. a_character: the one playing (0: not known); another's save owes nothing.
 		void Look(float a_today, std::uint32_t a_character, Clock::time_point a_now)
 		{
@@ -86,15 +90,27 @@ namespace DragonRules
 				days = (std::max)(0.0f, days - gone);
 			}
 		}
-		// What our game's day becomes for it; none: nothing to do.
-		[[nodiscard]] std::optional<float> Due(float a_next, float a_today, float a_own, Clock::time_point a_now) const
+		// What our game's day becomes for it, taken as written; none: nothing to do. The clock may be set back once the day is
+		// written (half a day, as it is lined up: ClockRules::LineUp): a day that is ours and by then further off than our own
+		// scripts would put it comes back to that. One those scripts wrote is left alone.
+		[[nodiscard]] std::optional<float> Due(float a_next, float a_today, float a_own, Clock::time_point a_now)
 		{
-			return days > SLACK && a_now - since <= SETTLES_FOR ? PutOff(a_next, a_today, days, a_own) : std::nullopt;
+			std::optional<float> due;
+			if (put && a_next == *put && a_next > a_today + a_own + SLACK) {
+				due = a_today + a_own;
+			} else if (days > SLACK && a_now - since <= SETTLES_FOR) {
+				due = PutOff(a_next, a_today, days, a_own);
+			}
+			if (due) {
+				put = due;
+			}
+			return due;
 		}
 
 	private:
 		float                days = 0.0f;
 		std::optional<float> last;  // the day at the last look
+		std::optional<float> put;   // the day we wrote last
 		std::uint32_t        character = 0;
 		Clock::time_point    since{};
 		Clock::time_point    lining{};

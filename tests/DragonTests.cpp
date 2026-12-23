@@ -310,6 +310,68 @@ TEST("dragon server: the wait goes to the others under its sender's name, and pa
 	CHECK(many < 100u);
 }
 
+TEST("dragon book: the wait runs down by one owner's calendar, and no shorter word shortens it")
+{
+	DragonBook::Wait wait;
+	CHECK(!wait.Left());
+	wait.Clock(1, 10.0f);
+	wait.Said({ .player = 2, .days = 4.0f });
+	wait.Said({ .player = 3, .days = 1.0f });
+	CHECK(wait.Left() == std::optional(Protocol::DragonWait{ .player = 2, .days = 4.0f }));
+	wait.Clock(1, 11.5f);
+	CHECK(wait.Left() == std::optional(Protocol::DragonWait{ .player = 2, .days = 2.5f }));
+	wait.Clock(3, 300.0f);  // another owner's calendar: no days went by
+	wait.Clock(3, 299.0f);  // ... who loaded an older save
+	CHECK(wait.Left() == std::optional(Protocol::DragonWait{ .player = 2, .days = 2.5f }));
+	wait.Clock(3, 302.0f);
+	CHECK(!wait.Left());
+}
+
+TEST("dragon server: with no host in, a joiner hears what is left of the group's wait")
+{
+	Fixture f;
+	AllIn(f, 2);
+	const auto clock = [&](float a_days) {
+		f.fake->Deliver(1, Protocol::Encode(Protocol::ClockState{ .gameHour = 12.0f, .daysPassed = a_days, .timeScale = 20.0f }));
+	};
+	clock(10.0f);
+	f.fake->Deliver(2, Protocol::Encode(Protocol::DragonWait{ .days = 4.0f }));
+	clock(11.0f);
+	REQUIRE(f.fake->Settle());
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
+	REQUIRE(f.fake->Settle());
+	const auto heard = waitsTo(f, 3);
+	REQUIRE(heard.size() == 1u);
+	CHECK(heard[0] == (Protocol::DragonWait{ .player = 2, .days = 3.0f }));
+	// All gone: the next session's wait is its own.
+	for (PeerId peer = 1; peer <= 3; ++peer) {
+		f.fake->Drop(peer);
+	}
+	REQUIRE(f.fake->Settle());
+	REQUIRE(f.Join(4, Fixture::MakeHello("Di")));
+	REQUIRE(f.fake->Settle());
+	CHECK(waitsTo(f, 4).empty());
+}
+
+TEST("dragon server: a host's own game says the wait, the server does not")
+{
+	Server::Options options;
+	options.hostIdentity = 0x4057;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada", 0x4057)));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::DragonWait{ .days = 4.0f }));
+	REQUIRE(f.fake->Settle());
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	REQUIRE(f.fake->Settle());
+	CHECK(waitsTo(f, 2).empty());
+	f.fake->Drop(1);  // the host's game is gone: what it said still goes
+	REQUIRE(f.fake->Settle());
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
+	REQUIRE(f.fake->Settle());
+	CHECK(waitsTo(f, 3).size() == 1u);
+}
+
 TEST("dragon server: a dragon is said to be up by the game that runs it alone, and only while it lives")
 {
 	Fixture f;
@@ -373,6 +435,25 @@ TEST("dragon rules: a player's save never gets a longer wait than their own game
 	word.Loaded(T0 + 90s);
 	word.Look(41.0f, 7, T0 + 90s);
 	CHECK(word.Due(3.0f, 41.0f, OWN, T0 + 90s) == std::optional{ 44.0f });
+}
+
+TEST("dragon rules: a day we wrote comes back within the player's own wait when the clock is set back after it")
+{
+	DragonRules::Word word;
+	word.Loaded(T0);
+	word.Set(60.0f, OWN, 40.0f, T0);
+	REQUIRE(word.Due(3.0f, 40.0f, OWN, T0) == std::optional{ 44.0f });
+	word.Look(39.5f, 7, T0 + 5s);  // lined up: twelve hours back
+	auto other = word;
+	CHECK(!other.Due(45.0f, 39.5f, OWN, T0 + 5s));  // the player's own scripts wrote that one
+	CHECK(word.Due(44.0f, 39.5f, OWN, T0 + 5s) == std::optional{ 43.5f });
+	CHECK(!word.Due(43.5f, 39.5f, OWN, T0 + 6s));
+	// Another friend's clock is the session's later on: the same, long after the word.
+	word.Look(39.25f, 7, T0 + 1h);
+	CHECK(word.Due(43.5f, 39.25f, OWN, T0 + 1h) == std::optional{ 43.25f });
+	// Another character's save owes nothing, whatever day it holds.
+	word.Look(39.0f, 8, T0 + 1h);
+	CHECK(!word.Due(43.25f, 39.0f, OWN, T0 + 1h));
 }
 
 TEST("dragon rules: an attack's change is told, another script's shorter peace is its player's own")
