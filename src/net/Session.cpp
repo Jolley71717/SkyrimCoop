@@ -402,6 +402,11 @@ namespace Session
 					WorldObjects::Used(*msg);
 				}
 				break;
+			case Protocol::MessageType::kTriggersDone:
+				if (const auto msg = Protocol::DecodeTriggersDone(a_data); msg && welcomed) {
+					WorldObjects::HeardTriggers(*msg);
+				}
+				break;
 			case Protocol::MessageType::kRemoteUseEffects:
 				if (const auto msg = Protocol::DecodeUseEffects(a_data); msg && welcomed && msg->playerId != playerId) {
 					WorldObjects::HeardEffects(*msg);

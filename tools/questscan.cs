@@ -14,7 +14,7 @@ using System.Text;
 public static class SkyrimFiles
 {
     // The official masters, in their load order. A quest's file is its index here.
-    public static readonly string[] MASTERS = { "Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm" };
+    public static string[] MASTERS = { "Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm" };
     public const string SCRIPTS = "Skyrim - Misc.bsa";
 
     public static byte[] Inflate(byte[] a_data, int a_offset, int a_length, int a_size)

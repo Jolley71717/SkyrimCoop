@@ -35,6 +35,8 @@ namespace WorldObjects
 	// From the session: its word on a reference (kRemoteRefState), and a friend's use of a mechanism (kRemoteActivate).
 	void Heard(const Protocol::RefState& a_state);
 	void Used(const Protocol::Activation& a_use);
+	// The trigger areas the group set off while this game was not there (kTriggersDone: at the join, after a load).
+	void HeardTriggers(const Protocol::TriggersDone& a_done);
 	// ... and what a friend's use did in their game (kRemoteUseEffects): made here where our stand-in's use did not
 	// (docs/DESIGN.md, "What a use did"; the rules are src/game/UseRules.h).
 	void HeardEffects(const Protocol::UseEffects& a_effects);

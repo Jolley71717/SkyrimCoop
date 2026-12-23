@@ -48,8 +48,8 @@ namespace Settings
 		// (src/game/MapShare.h). Off: neither.
 		bool shareMap = true;
 		// Trigger areas a friend walks into are set off in our game too, and ours in theirs (src/game/TriggerRules.h).
-		// Off until tested in a game: each game's triggers are its own player's, as before.
-		bool shareTriggers = false;
+		// Off: each game's triggers are its own player's.
+		bool shareTriggers = true;
 		// The key that follows a friend's fast travel or carriage ride (src/game/TravelRules.h): a keyboard scan code, F7
 		// unless set; 0: none (no offers shown).
 		std::uint32_t followKey = 0x41;

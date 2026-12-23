@@ -63,7 +63,7 @@ namespace MenuRows
 	// Set somewhere else in the menu ("Join by address" on its first page).
 	inline constexpr std::array ELSEWHERE = std::to_array<std::string_view>({ "sServerAddress" });
 	// The mod's own test machines only.
-	// bShareTriggers: off until trigger areas are tested in a game; a row in the menu when they are.
+	// bShareTriggers: on; there to find out whether a problem is the sharing's.
 	// bFixTextureLeak: for finding out whether a problem is the fix's; it needs a restart.
 	inline constexpr std::array INI_ONLY = std::to_array<std::string_view>({ "bDevChannel", "iDevChannelPort", "bShareTriggers", "bFixTextureLeak" });
 

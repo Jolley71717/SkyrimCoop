@@ -11,6 +11,7 @@
 #include "NpcFates.h"
 #include "PickupBook.h"
 #include "TrapBook.h"
+#include "TriggerBook.h"
 #include "QuestBook.h"
 #include "BodyBook.h"
 #include "ObjectBook.h"
@@ -169,6 +170,8 @@ namespace
 		TokenBucket   trapBudget{ 16.0, 4.0 };
 		TokenBucket   trapAskBudget{ 2.0, 0.2 };
 		bool          trapAsksOwed = false;
+		TokenBucket   triggerAskBudget{ 2.0, 0.2 };  // as trapAskBudget, for the trigger areas set off
+		bool          triggerAsksOwed = false;
 		std::uint64_t trapsDropped = 0;
 		bool        toldNotHost = false;       // a quest reset from a player not the host (said once)
 		bool        toldWorldNotHost = false;  // ... a quest world (said once)
@@ -393,6 +396,8 @@ void Server::Run()
 	// What became of the world's traps (common/TrapBook.h), in the table's numbering: a new session starts it empty.
 	TrapBook traps;
 	bool     trapsFullSaid = false;
+	// The trigger areas the group set off (common/TriggerBook.h), in the table's numbering: cleared with the quests.
+	TriggerBook triggers;
 
 	const auto send = [&](const PeerKey& a_to, const std::vector<std::uint8_t>& a_packet, bool a_reliable) {
 		transports[a_to.first]->Send(a_to.second, a_packet, a_reliable);
@@ -616,6 +621,14 @@ void Server::Run()
 		}
 	};
 
+	// Every trigger area set off, that player's own too: a save of theirs from before has it to walk into again, which starts it
+	// for them alone (the others had it).
+	const auto sendTriggers = [&](const PeerKey& a_to) {
+		for (const auto& packet : Protocol::TriggerBatches(triggers.All())) {
+			send(a_to, packet, true);
+		}
+	};
+
 	// Every kept trap not that player's own to one game (a joiner, or one that loaded a save), marked a catch-up.
 	const auto sendTraps = [&](const PeerKey& a_to, std::uint32_t a_playerId) {
 		for (const auto& packet : Protocol::TrapBatches(traps.For(a_playerId), MT::kRemoteTraps, true)) {
@@ -763,6 +776,7 @@ void Server::Run()
 			pickupsFullSaid = false;
 			traps.Clear();  // ... and what became of its traps
 			trapsFullSaid = false;
+			triggers.Clear();  // ... and the areas walked into
 		} else if (otherOrder) {
 			// Not their name, and no player number yet: where they come from (masked) says which joiner it was.
 			log(std::format("server: {} has another load order ({}); its form IDs are translated by plugin name", transports[a_key.first]->Describe(a_key.second),
@@ -821,6 +835,7 @@ void Server::Run()
 		sendQuests(a_key);  // ... and its quests: the stages done, the objectives, the ends
 		sendPickups(a_key, a_peer.playerId);  // ... and what the others took from the world (theirs is in their world)
 		sendTraps(a_key, a_peer.playerId);    // ... and the traps the others set off or disarmed
+		sendTriggers(a_key);                  // ... and the trigger areas the group walked into
 		// ... and its clock, while the game that said it still owns it (a report is at most a few seconds old)
 		if (sessionClock && sessionClock->playerId != a_peer.playerId && sessionClock->playerId == clockOwner()) {
 			send(a_key, Protocol::Encode(*sessionClock, MT::kRemoteClock), true);
@@ -973,6 +988,9 @@ void Server::Run()
 				}
 				auto passed = *use;  // its number and the items it lends go with it
 				passed.playerId = a_peer.playerId;
+				if (passed.kind == Protocol::Activation::kTrigger) {
+					triggers.Add(passed.refId);  // but that the group set this area off is, for whoever was not there
+				}
 				broadcast(Protocol::Encode(passed, MT::kRemoteActivate), true, &a_key);
 			}
 			break;
@@ -1064,6 +1082,16 @@ void Server::Run()
 				}
 				for (const auto& packet : Protocol::TrapBatches(news, MT::kRemoteTraps)) {
 					broadcast(packet, true, &a_key);
+				}
+			}
+			break;
+		case MT::kAskTriggers:
+			if (a_data.size() == 1) {
+				if (a_peer.triggerAskBudget.Take(Clock::now())) {
+					a_peer.triggerAsksOwed = false;
+					sendTriggers(a_key);
+				} else {
+					a_peer.triggerAsksOwed = true;  // answered from the loop, as the traps
 				}
 			}
 			break;
@@ -1194,6 +1222,7 @@ void Server::Run()
 				questsFullSaid = false;
 				questRuns.Clear();
 				questRunsFullSaid = false;
+				triggers.Clear();  // that world's areas are there to walk into
 				// The reset is a line no quest word crosses: each other game's reports are dropped until it says it heard
 				// the reset (kQuestResetSeen; the ones in flight were of the old world), and the host hears its reset back
 				// after every word the server passed on before it (its game makes none of those in its new world).
@@ -2239,10 +2268,10 @@ void Server::Run()
 		if (options.bookSizes.count() > 0 && Clock::now() >= nextBookSizes) {
 			nextBookSizes = Clock::now() + options.bookSizes;
 			log(std::format("server: books players={} connections={} identities={} refs={} npcs={} gear={} fates={} rides={} talks={} loot={} "
-							"drops={} offers={} dropsTaken={} quests={} questEntries={} questRuns={} objects={} moves={} bodies={} pickups={} traps={} map={} made={}",
+							"drops={} offers={} dropsTaken={} quests={} questEntries={} questRuns={} objects={} moves={} bodies={} pickups={} traps={} triggers={} map={} made={}",
 				countPlayers(), peers.size(), knownIds.size(), refs.Size(), npcs.Size(), npcGear.size(), fates.Size(), rides.Count(), talks.Size(), loot.Size(),
 				drops.LyingCount(), drops.OfferCount(), drops.TakenCount(), quests.Quests(), quests.Entries(), questRuns.Quests(), objects.Places(), objects.Moves(),
-				bodies.Size(), pickups.Size(), traps.Size(), mapBook.Size(), made.Size()));
+				bodies.Size(), pickups.Size(), traps.Size(), triggers.Size(), mapBook.Size(), made.Size()));
 		}
 		for (std::size_t index = 0; index < transports.size(); ++index) {
 			events.clear();
@@ -2289,6 +2318,10 @@ void Server::Run()
 			if (peer.joined && peer.pickupAsksOwed && peer.pickupAskBudget.Take(now)) {
 				peer.pickupAsksOwed = false;
 				sendPickups(key, peer.playerId);
+			}
+			if (peer.joined && peer.triggerAsksOwed && peer.triggerAskBudget.Take(now)) {
+				peer.triggerAsksOwed = false;
+				sendTriggers(key);
 			}
 			if (peer.joined && peer.trapAsksOwed && peer.trapAskBudget.Take(now)) {
 				peer.trapAsksOwed = false;

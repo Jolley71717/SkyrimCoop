@@ -62,6 +62,7 @@
 //   shoot PROJECTILE WEAPON AMMO [N]   looses N arrows (1) the way it faces (kShots)
 //   swing                  swings its weapon (the graph event attackStart)
 //   use HEX [ITEM:COUNT ...]   uses that mechanism (kActivate), lending those items as a player who holds them does
+//   trigger HEX                walks into a trigger area (a use of kind trigger): the other games set it off
 //   trap HEX BASE KIND PHASE   says what became of a trap or a claw door's puzzle (kTraps): KIND tripwire, hinge, rockfall,
 //                          breakaway, bear, soulgem, ring or clawdoor; PHASE fired, disarmed or armed, and for a ring
 //                          its position, 1 to 3
@@ -158,6 +159,7 @@ namespace BotScript
 		kShoot,
 		kSwing,
 		kTrap,
+		kTrigger,
 		kTake,
 		kPut,
 		kSit,
@@ -459,6 +461,11 @@ namespace BotScript
 			}
 			if (!ok) {
 				return bad("use HEX [ITEM:COUNT ...]");
+			}
+		} else if (verb == "trigger") {
+			a.verb = Verb::kTrigger;
+			if (n != 1 || !Hex(a_words[1], a.ref)) {
+				return bad("trigger HEX");
 			}
 		} else if (verb == "trap") {
 			a.verb = Verb::kTrap;
