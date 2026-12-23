@@ -1562,3 +1562,59 @@ TEST("drop placing: one function for a save, for leaving and for copies, and it 
 	CHECK(leave.contains("PlaceItem(back.item)"));
 	CHECK(leave.contains("GiveToPack(back.item)"));
 }
+
+// The state's lock is a plain mutex: taken again by the thread that holds it, it throws, and what asked is left undone. Seen in
+// the game with a lane's own command; a player's way would lose what it was doing the same.
+TEST("drops: nobody who holds the state's lock takes it again, nor calls one who does")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/DropSync.cpp"));
+	constexpr std::string_view LOCK = "guard{ stateLock }";
+	const auto count = [&](std::string_view a_text) {
+		std::size_t n = 0;
+		for (auto at = a_text.find(LOCK); at != std::string_view::npos; at = a_text.find(LOCK, at + 1)) {
+			++n;
+		}
+		return n;
+	};
+	struct Holder
+	{
+		std::string name, body;
+	};
+	std::vector<Holder> holders;
+	std::size_t         seen = 0;
+	for (auto at = code.find("\n\t{\n"); at != std::string::npos; at = code.find("\n\t{\n", at + 1)) {
+		const auto line = code.rfind('\n', at - 1) + 1;
+		const auto head = code.substr(line, at - line);
+		const auto open = head.find('(');
+		const auto end = code.find("\n\t}\n", at);
+		if (open == std::string::npos || end == std::string::npos) {
+			continue;  // a namespace, not a function
+		}
+		const auto name = head.find_last_of(" \t*&", open) + 1;
+		const auto body = code.substr(at + 3, end - at - 3);
+		if (const auto n = count(body)) {
+			seen += n;
+			holders.push_back({ head.substr(name, open - name), body });
+		}
+	}
+	CHECK(holders.size() > 10);
+	CHECK(seen == count(code));  // every place that takes it was looked at
+	for (const auto& holder : holders) {
+		if (!holder.body.contains("\n\t\tstd::lock_guard guard{ stateLock }")) {
+			continue;  // in a block of its own: let go before the end
+		}
+		if (count(holder.body) != 1) {
+			Test::Fail(__FILE__, __LINE__, holder.name + " takes it twice");
+		}
+		for (const auto& other : holders) {
+			for (auto at = holder.body.find(other.name + "("); at != std::string::npos; at = holder.body.find(other.name + "(", at + 1)) {
+				const auto before = holder.body[at - 1];
+				if (before == '\t' || before == ' ' || before == '(' || before == '!') {
+					Test::Fail(__FILE__, __LINE__, holder.name + " calls " + other.name);
+				}
+			}
+		}
+	}
+}
