@@ -7,6 +7,7 @@
 #include "FormIds.h"
 #include "FormTranslate.h"
 #include "JoinProof.h"
+#include "KeyMaker.h"
 #include "ModLooks.h"
 #include "Name.h"
 #include "Protocol.h"
@@ -159,6 +160,8 @@ namespace Session
 		Clock::time_point                 nextName{};
 		std::vector<std::uint8_t>         hostToken;               // hosting: tells our own server which game is its own (Server::Options); never logged
 		Protocol::Hello                   saidHello;               // to this connection's server: said again with the password's answer (kChallenge)
+		KeyMaker                          passwordKey;             // our password's key, for the host's challenge
+		std::vector<std::uint8_t>         challenged;              // the challenge's nonce, still to be answered (empty: none)
 		bool                              wrongPassword = false;  // the last host turned us away for the password; until one lets us in
 		std::map<std::uint32_t, std::string> names;  // the other players, by number; on the screen only
 		std::optional<Protocol::Rules>       saidRules;  // hosting: our settings as the server last heard them
@@ -267,6 +270,7 @@ namespace Session
 
 		void Reset()
 		{
+			challenged.clear();
 			welcomed = false;
 			turnedAway = false;
 			helloSaid = false;
@@ -408,6 +412,24 @@ namespace Session
 			Send(Protocol::Encode(hello), true);
 			saidHello = hello;
 			logs::info("Session: said hello ({} plugins, load order {:08X})", plugins.full.size() + plugins.light.size(), hello.contentHash);
+		}
+
+		// The host's challenge is answered once the password's key is made (KeyMaker).
+		void AnswerChallenge()
+		{
+			if (challenged.empty() || !passwordKey.Ready()) {
+				return;
+			}
+			const auto  nonce = std::exchange(challenged, {});
+			const auto& key = passwordKey.Get();
+			if (const auto answer = key ? JoinProof::Answer(*key, nonce) : std::nullopt) {
+				auto hello = saidHello;
+				hello.proof.assign(answer->begin(), answer->end());
+				Send(Protocol::Encode(hello), true);
+				logs::info("Session: the host asks for the password: answered");
+			} else {
+				logs::error("Session: the host asks for the password, and this PC could not work out the answer");
+			}
 		}
 
 		// The lobby we are in is the one to go back to: kept while we have it, as our Steam loses it with its link.
@@ -738,16 +760,12 @@ namespace Session
 			case Protocol::MessageType::kChallenge:
 				// The password itself is never sent (common/JoinProof.h), and nothing of this is logged.
 				if (const auto msg = Protocol::DecodeChallenge(a_data); msg && playerId == 0) {
-					const auto key = JoinProof::DeriveKey(Config::Get().password, msg->salt);
-					const auto answer = key ? JoinProof::Answer(*key, msg->nonce) : std::nullopt;
-					if (answer) {
-						auto hello = saidHello;
-						hello.proof.assign(answer->begin(), answer->end());
-						Send(Protocol::Encode(hello), true);
-						logs::info("Session: the host asks for the password: answered");
-					} else {
-						logs::error("Session: the host asks for the password, and this PC could not work out the answer");
+					if (!JoinProof::RoundsOk(msg->rounds)) {
+						logs::error("Session: the host asks for the password in a way this game does not answer ({} rounds)", msg->rounds);
+						break;
 					}
+					challenged = msg->nonce;
+					passwordKey.Want(Config::Get().password, msg->salt, msg->rounds);  // a part of a second, beside this thread: AnswerChallenge
 				}
 				break;
 			case Protocol::MessageType::kReject:
@@ -1580,7 +1598,7 @@ namespace Session
 			Tell(Text::Get("notice.password_lost"));
 			return false;
 		}
-		// New for each time we host, and kept while we do: coming back to our own server after a lost link needs it.
+		// New for each time we host, and kept while we do.
 		hostToken.assign(Protocol::CHALLENGE_PROOF_SIZE, 0);
 		if (!JoinProof::Random(hostToken)) {
 			a_why = "Windows gave no random numbers";
@@ -1751,6 +1769,7 @@ namespace Session
 				return;
 			}
 		}
+		AnswerChallenge();
 		if (!welcomed || door.Shut()) {
 			WorldObjects::Alone();  // not let in yet, or in our own opening: our world alone still
 			Traps::Alone();

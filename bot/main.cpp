@@ -1344,8 +1344,8 @@ int main(int argc, char* argv[])
 						}
 						break;
 					case Protocol::MessageType::kChallenge:
-						if (const auto msg = Protocol::DecodeChallenge(data)) {
-							const auto key = JoinProof::DeriveKey(password, msg->salt);
+						if (const auto msg = Protocol::DecodeChallenge(data); msg && JoinProof::RoundsOk(msg->rounds)) {
+							const auto key = JoinProof::DeriveKey(password, msg->salt, msg->rounds);
 							if (const auto answer = key ? JoinProof::Answer(*key, msg->nonce) : std::nullopt) {
 								auto again = hello;
 								again.proof.assign(answer->begin(), answer->end());

@@ -1,11 +1,15 @@
+#include "GuessPace.h"
 #include "JoinProof.h"
+#include "KeyMaker.h"
 #include "ServerFixture.h"
 #include "Test.h"
 #include "Text.h"
 
 #include <algorithm>
+#include <chrono>
 #include <format>
 #include <string>
+#include <thread>
 #include <vector>
 
 // The session's password is proved, never sent (docs/DESIGN.md, "The password"): the hashing against its published
@@ -66,12 +70,12 @@ TEST("join proof: PBKDF2-HMAC-SHA256 gives the known test vectors")
 TEST("join proof: the answer follows the password, the salt and the nonce; random bytes differ; Equal looks at every byte")
 {
 	const auto salt = Bytes("0123456789abcdef");
-	const auto key = JoinProof::DeriveKey("hunter2", salt).value();
+	const auto key = JoinProof::DeriveKey("hunter2", salt, 1000).value();
 	const auto nonce = Bytes("a nonce of the right size 32 byt");
 	const auto answer = JoinProof::Answer(key, nonce).value();
 	CHECK(JoinProof::Equal(answer, JoinProof::Answer(key, nonce).value()));
-	CHECK(!JoinProof::Equal(answer, JoinProof::Answer(JoinProof::DeriveKey("hunter3", salt).value(), nonce).value()));
-	CHECK(!JoinProof::Equal(answer, JoinProof::Answer(JoinProof::DeriveKey("hunter2", Bytes("fedcba9876543210")).value(), nonce).value()));
+	CHECK(!JoinProof::Equal(answer, JoinProof::Answer(JoinProof::DeriveKey("hunter3", salt, 1000).value(), nonce).value()));
+	CHECK(!JoinProof::Equal(answer, JoinProof::Answer(JoinProof::DeriveKey("hunter2", Bytes("fedcba9876543210"), 1000).value(), nonce).value()));
 	CHECK(!JoinProof::Equal(answer, JoinProof::Answer(key, Bytes("another nonce, also of 32 bytes.")).value()));
 	JoinProof::Nonce a{};
 	JoinProof::Nonce b{};
@@ -89,7 +93,7 @@ TEST("join proof: a challenge reads back, cut short it doesn't, and its sizes ar
 {
 	static_assert(Protocol::CHALLENGE_SALT_SIZE == JoinProof::SALT_SIZE && Protocol::CHALLENGE_NONCE_SIZE == JoinProof::NONCE_SIZE &&
 				  Protocol::CHALLENGE_PROOF_SIZE == JoinProof::PROOF_SIZE && static_cast<int>(MT::kChallenge) == 236);
-	const Protocol::Challenge msg{ std::vector<std::uint8_t>(16, 1), std::vector<std::uint8_t>(32, 2) };
+	const Protocol::Challenge msg{ 600000, std::vector<std::uint8_t>(16, 1), std::vector<std::uint8_t>(32, 2) };
 	auto                      packet = Protocol::Encode(msg);
 	CHECK(Protocol::DecodeChallenge(packet) == msg);
 	for (std::size_t n = 0; n < packet.size(); ++n) {
@@ -212,4 +216,120 @@ TEST("password: one who hears the challenge and says nothing is dropped as one w
 	f.fake->Deliver(1, Protocol::Encode(Fixture::MakeHello("Bob")));
 	REQUIRE(f.Challenged(1));
 	CHECK(f.fake->WaitDisconnected(1));
+}
+
+TEST("join proof: a game answers neither too few rounds nor too many, and what a server asks for is one it answers")
+{
+	CHECK(JoinProof::RoundsOk(JoinProof::ROUNDS));
+	CHECK(JoinProof::RoundsOk(Server::Options{}.passwordRounds));
+	for (const std::uint32_t rounds : { 0u, 1u, JoinProof::LEAST_ROUNDS - 1, JoinProof::MOST_ROUNDS + 1, 0xFFFFFFFFu }) {
+		CHECK(!JoinProof::RoundsOk(rounds));
+	}
+	const auto salt = Bytes("0123456789abcdef");
+	CHECK(JoinProof::DeriveKey("hunter2", salt, 1000).value() != JoinProof::DeriveKey("hunter2", salt, 1001).value());
+}
+
+TEST("key maker: the newest key wanted is the one made, off this thread, and wanted again it is there")
+{
+	const auto salt = Bytes("0123456789abcdef");
+	const auto wait = [](KeyMaker& a_keys) {
+		const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+		while (!a_keys.Ready() && std::chrono::steady_clock::now() < until) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		return a_keys.Ready();
+	};
+	KeyMaker keys;
+	CHECK(!keys.Ready());
+	keys.Want("first", salt, 200000);
+	CHECK(!keys.Ready());
+	keys.Want("second", salt, 1000);
+	keys.Want("third", salt, 1000);
+	REQUIRE(wait(keys));
+	CHECK(keys.Get() == JoinProof::DeriveKey("third", salt, 1000));
+	keys.Want("third", salt, 1000);
+	CHECK(keys.Ready());
+	keys.Want("third", salt, 1001);
+	CHECK(!keys.Ready());
+	REQUIRE(wait(keys));
+	CHECK(keys.Get() == JoinProof::DeriveKey("third", salt, 1001));
+	KeyMaker{}.Want("dropped", salt, 200000);  // still being made as it goes
+}
+
+TEST("guess pace: a few wrong ones are free, then each waits longer, to a limit; another source waits for none of it")
+{
+	using namespace std::chrono_literals;
+	GuessPace  pace{ 1s };
+	const auto t0 = GuessPace::Clock::now();
+	for (int i = 1; i < GuessPace::FREE; ++i) {
+		CHECK(!pace.Wrong(7, t0));
+		CHECK(pace.MayLook(7, t0));
+	}
+	CHECK(pace.Wrong(7, t0));
+	CHECK(!pace.MayLook(7, t0 + 999ms));
+	CHECK(pace.MayLook(7, t0 + 1s));
+	CHECK(pace.MayLook(8, t0));
+	CHECK(!pace.Wrong(7, t0));
+	CHECK(!pace.MayLook(7, t0 + 1999ms));
+	CHECK(pace.MayLook(7, t0 + 2s));
+	for (int i = 0; i < 2000; ++i) {
+		CHECK(!pace.Wrong(7, t0));
+	}
+	CHECK(pace.MayLook(7, t0 + 5s));
+	CHECK(!pace.Wrong(7, t0 + GuessPace::FORGET));  // forgotten since
+	CHECK(pace.MayLook(7, t0 + GuessPace::FORGET));
+	for (std::uint64_t source = 100; source < 100 + 2 * GuessPace::MAX_SOURCES; ++source) {
+		(void)pace.Wrong(source, t0 + GuessPace::FORGET + 1s);
+	}
+	CHECK(pace.Size() == GuessPace::MAX_SOURCES);
+}
+
+TEST("password: its key is made beside the server's loop, and who answers meanwhile waits and gets in")
+{
+	auto options = With("sweetroll");
+	options.passwordRounds = 8000000;  // seconds of work
+	Fixture    f{ options };
+	const auto bob = Fixture::MakeHello("Bob", 0xB0B);
+	f.fake->Connect(1);
+	f.fake->Deliver(1, Protocol::Encode(bob));
+	const auto challenge = f.Challenged(1, std::chrono::milliseconds(700));
+	REQUIRE(challenge);
+	CHECK(challenge->rounds == 8000000);
+	f.fake->Deliver(1, Fixture::Proved(bob, *challenge, "sweetroll"));
+	CHECK(f.fake->WaitFor(1, Fixture::Type(MT::kWelcome)));
+}
+
+TEST("password: after a few wrong ones a place's answers wait their turn, and a friend from there gets in all the same")
+{
+	auto options = With("sweetroll");
+	options.guessWait = std::chrono::milliseconds(400);
+	Fixture          f{ options };
+	constexpr PeerId FRIEND = 50;
+	constexpr PeerId ELSEWHERE = 51;
+	PeerId           peer = 1;
+	for (; peer <= GuessPace::FREE; ++peer) {
+		f.fake->SetSource(peer, 7);
+		CHECK(f.RefusedWith(peer, Fixture::MakeHello("Mallory"), "guess") == Text::GetEnglish("reject.password"));
+	}
+	f.fake->SetSource(peer, 7);
+	f.KnockWith(peer, Fixture::MakeHello("Mallory"), "guess");
+	f.fake->SetSource(FRIEND, 7);
+	f.KnockWith(FRIEND, Fixture::MakeHello("Bob", 0xB0B), "sweetroll");
+	CHECK(f.JoinWith(ELSEWHERE, Fixture::MakeHello("Carol", 0xCA), "sweetroll"));  // from another address: at once
+	CHECK(!f.fake->WaitFor(peer, Fixture::Type(MT::kReject), std::chrono::milliseconds(50)));
+	CHECK(f.fake->WaitFor(FRIEND, Fixture::Type(MT::kWelcome)));
+	CHECK(f.fake->WaitFor(peer, Fixture::Type(MT::kReject)));  // in its turn
+}
+
+TEST("password: one connection is asked a few times, not as often as it likes")
+{
+	Fixture    f{ With("sweetroll") };
+	const auto hello = Protocol::Encode(Fixture::MakeHello("Mallory"));
+	f.fake->Connect(1);
+	for (int i = 0; i < 20; ++i) {
+		f.fake->Deliver(1, hello);
+	}
+	CHECK(f.fake->WaitDisconnected(1, std::chrono::seconds(5)));
+	const auto got = f.fake->Take(1);
+	CHECK(std::ranges::count_if(got, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kChallenge; }) == Server::Options::MAX_CHALLENGES);
 }

@@ -6,8 +6,10 @@
 #include "DuelBook.h"
 #include "EnetTransport.h"
 #include "FormIds.h"
+#include "GuessPace.h"
 #include "JoinBook.h"
 #include "JoinProof.h"
+#include "KeyMaker.h"
 #include "LootLog.h"
 #include "MapBook.h"
 #include "Name.h"
@@ -80,6 +82,16 @@ namespace
 		// The password challenge (kChallenge): the nonce they were sent, good for one answer, and the key their answer proved.
 		std::optional<JoinProof::Nonce> nonce;
 		std::optional<JoinProof::Key>   proved;
+		int                             challenges = 0;  // sent it
+		// A hello whose proof is still to be looked at: the password's key is being made, or its place has guessed wrong too
+		// often (GuessPace). Gone through again from the server's loop, the oldest first.
+		struct Held
+		{
+			std::uint64_t             number = 0;  // in the order they came
+			std::vector<std::uint8_t> hello;
+			bool                      approved = false;
+		};
+		std::optional<Held> held;
 		std::vector<std::uint8_t> hello;
 		bool                      refused = false;  // told no, and its connection is closing: nothing more is heard from it
 		bool              anyState = false;
@@ -501,11 +513,19 @@ void Server::Run()
 	// translates its form IDs by plugin name. Without a list (a tool's hello, or one too long to carry) nothing can
 	// translate theirs, so they must have the session's load order.
 	std::optional<std::uint32_t> sessionHash;
-	// The password's key under this run's salt, made when the first challenge needs it and again once the password is another.
+	// The password's key under this run's salt, made beside this loop: now, and again once the password is another.
 	JoinProof::Salt              joinSalt{};
 	const bool                   salted = JoinProof::Random(joinSalt);
-	std::string                  joinKeyOf;
-	std::optional<JoinProof::Key> joinKey;
+	KeyMaker                     joinKey;
+	GuessPace                    guesses{ options.guessWait };
+	std::uint64_t                heldSoFar = 0;
+	const auto                   passwordNow = [&] {
+		std::scoped_lock l{ passwordLock };
+		return options.password;
+	};
+	if (const auto password = passwordNow(); salted && !password.empty()) {
+		joinKey.Want(password, joinSalt, options.passwordRounds);
+	}
 	std::vector<std::string>     sessionTable;
 	// The session's word on each door's open state and lock (common/RefBook.h), in the table's numbering: a new session
 	// (its first player in) starts it again with the table.
@@ -1304,8 +1324,9 @@ void Server::Run()
 	};
 
 	// a_approved: the host let them in; everything else is looked at again, as it may have changed while they waited.
-	const auto onHello = [&](const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data, bool a_approved = false) {
-		if (a_peer.joined || a_peer.refused || a_peer.request != 0) {
+	// a_look: a held one whose turn it is (Peer::Held).
+	const auto onHello = [&](const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data, bool a_approved = false, bool a_look = false) {
+		if (a_peer.joined || a_peer.refused || a_peer.request != 0 || a_peer.held) {
 			return;
 		}
 		const auto hello = Protocol::DecodeHello(a_data);
@@ -1330,35 +1351,49 @@ void Server::Run()
 			refuse(a_key, Text::GetEnglish("reject.banned"), std::format("banned ({})", ban->Alias()));
 			return;
 		}
-		// The host's identity from any other game: a copy of its file. It would take the host's place, and with it end the session.
-		if (!isHost && options.hostIdentity != 0 && hello->identity == options.hostIdentity) {
+		// The host's identity from any other game, on a server a game runs: a copy of its file. It would take the host's place, and
+		// with it end the session. A server of its own can't tell: there it may be the host, on another PC today, and is an
+		// ordinary player.
+		if (!isHost && !options.hostToken.empty() && options.hostIdentity != 0 && hello->identity == options.hostIdentity) {
 			refuse(a_key, Text::GetEnglish("reject.host_identity"), "it has the host's identity, and is not the host's game");
 			return;
 		}
-		const auto password = [&] {
-			std::scoped_lock l{ passwordLock };
-			return options.password;
-		}();
+		const auto password = passwordNow();
 		if (!password.empty() && !(isHost && !options.hostToken.empty())) {  // the server's own game has proved more
-			if (!joinKey || joinKeyOf != password) {
-				joinKey = salted ? JoinProof::DeriveKey(password, joinSalt) : std::nullopt;
-				joinKeyOf = password;
+			if (salted) {
+				joinKey.Want(password, joinSalt, options.passwordRounds);
 			}
-			// One nonce, one answer.
-			if (const auto nonce = std::exchange(a_peer.nonce, std::nullopt); joinKey && nonce && !hello->proof.empty()) {
-				if (const auto right = JoinProof::Answer(*joinKey, *nonce); right && JoinProof::Equal(*right, hello->proof)) {
-					a_peer.proved = joinKey;
-				}
-			} else if (joinKey && !a_approved) {
+			const bool answers = a_peer.nonce && !hello->proof.empty();
+			if (salted && !answers && !a_approved) {
 				// Said nothing of it yet, or an answer to no nonce of ours: asked (the time for a hello goes on running).
+				if (a_peer.challenges >= Server::Options::MAX_CHALLENGES) {
+					refuse(a_key, Text::GetEnglish("reject.unreadable"), "it asks for one challenge after another");
+					return;
+				}
 				if (JoinProof::Nonce fresh{}; JoinProof::Random(fresh)) {
+					++a_peer.challenges;
 					a_peer.nonce = fresh;
-					send(a_key, Protocol::Encode(Protocol::Challenge{ { joinSalt.begin(), joinSalt.end() }, { fresh.begin(), fresh.end() } }), true);
+					send(a_key, Protocol::Encode(Protocol::Challenge{ options.passwordRounds, { joinSalt.begin(), joinSalt.end() }, { fresh.begin(), fresh.end() } }), true);
 					return;
 				}
 			}
+			// Looked at from the loop, in turn, once the key is there.
+			if (salted && (!a_look || !joinKey.Ready())) {
+				a_peer.held = Peer::Held{ ++heldSoFar, { a_data.begin(), a_data.end() }, a_approved };
+				return;
+			}
+			const auto& key = joinKey.Get();
+			// One nonce, one answer.
+			if (const auto nonce = std::exchange(a_peer.nonce, std::nullopt); key && nonce && answers) {
+				if (const auto right = JoinProof::Answer(*key, *nonce); right && JoinProof::Equal(*right, hello->proof)) {
+					a_peer.proved = key;
+				} else if (guesses.Wrong(transports[a_key.first]->Source(a_key.second), Clock::now())) {
+					log(std::format("server: {} wrong passwords from where {} comes from: answers from there are looked at one at a time, with a wait after each wrong one",
+						GuessPace::FREE, transports[a_key.first]->Describe(a_key.second)));
+				}
+			}
 			// One the host let in proved the password as they asked: it may be another by now.
-			if (!joinKey || !a_peer.proved || !JoinProof::Equal(*a_peer.proved, *joinKey)) {
+			if (!key || !a_peer.proved || !JoinProof::Equal(*a_peer.proved, *key)) {
 				refuse(a_key, Text::GetEnglish("reject.password"), "wrong password");
 				return;
 			}
@@ -1372,6 +1407,11 @@ void Server::Run()
 					break;
 				}
 			}
+		}
+		// Not the host's own, in the session from this machine: its place goes to no other (a server of its own, see above).
+		if (replaced && !isHost && hostId != 0 && peers.at(*replaced).playerId == hostId) {
+			refuse(a_key, Text::GetEnglish("reject.elsewhere"), "it has the host's identity, and the host is in");
+			return;
 		}
 		if (!replaced && countPlayers() >= options.maxPlayers) {
 			refuse(a_key, Text::FormatEnglish("reject.full", { { "n", options.maxPlayers } }), "the session is full");
@@ -3864,6 +3904,23 @@ void Server::Run()
 			}
 		}
 
+		// The answers to the password's challenge, the oldest first. From one place that guessed wrong too often, one at a time.
+		if (std::vector<std::pair<std::uint64_t, PeerKey>> turns; std::ranges::any_of(peers, [](const auto& a_entry) { return a_entry.second.held.has_value(); }) && joinKey.Ready()) {
+			for (const auto& [key, peer] : peers) {
+				if (peer.held) {
+					turns.emplace_back(peer.held->number, key);
+				}
+			}
+			std::ranges::sort(turns);
+			for (const auto& [number, key] : turns) {
+				const auto it = peers.find(key);  // a joiner can take the place of another connection
+				if (it != peers.end() && it->second.held && (it->second.held->approved || guesses.MayLook(transports[key.first]->Source(key.second), Clock::now()))) {
+					const auto held = *std::exchange(it->second.held, std::nullopt);
+					onHello(key, it->second, held.hello, held.approved, true);
+				}
+			}
+		}
+
 		// A connection that never says hello holds one of the few spare slots: dropped after a while. Its kDisconnect
 		// event removes it; until then it is not asked again. And looks and faces held back by the budget go once it has
 		// room.
@@ -3963,7 +4020,7 @@ void Server::Run()
 					judgeBodies(key, peer, std::move(due), now);
 				}
 			}
-			if (peer.request == 0 && !peer.joined && peer.connectedAt != Clock::time_point::max() && now - peer.connectedAt > options.helloTimeout) {
+			if (peer.request == 0 && !peer.held && !peer.joined && peer.connectedAt != Clock::time_point::max() && now - peer.connectedAt > options.helloTimeout) {
 				log(std::format("server: dropped {}: no hello", transports[key.first]->Describe(key.second)));
 				transports[key.first]->Disconnect(key.second);
 				peer.connectedAt = Clock::time_point::max();

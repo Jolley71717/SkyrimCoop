@@ -504,8 +504,15 @@ TEST("server: the host is the game on this machine with the host's identity, and
 	options.hostIdentity = 0x4057;
 	Fixture f{ options };
 
-	// The same identity from another machine is no player at all: the host's own place is theirs (below).
-	CHECK(f.Refused(1, Fixture::MakeHello("Copycat", 0x4057)) == Text::GetEnglish("reject.host_identity"));
+	// The same identity from another machine is an ordinary player: on a server of its own (--host-identity) it may well be
+	// the host, who plays from another PC today.
+	const auto remote = f.Join(1, Fixture::MakeHello("Host elsewhere", 0x4057));
+	REQUIRE(remote);
+	CHECK(remote->hostId == 0);
+	const auto again = f.Join(9, Fixture::MakeHello("Host elsewhere", 0x4057));  // ... and comes back as anyone does
+	REQUIRE(again);
+	CHECK(again->playerId == remote->playerId);
+	f.fake->Drop(9);
 	REQUIRE(f.fake->Settle());
 
 	// Another program on this machine (a bot) is an ordinary player too.
@@ -520,6 +527,10 @@ TEST("server: the host is the game on this machine with the host's identity, and
 	CHECK(host->hostId == host->playerId);
 	CHECK(f.LoggedSoon(", the host ("));
 
+	// The host is in: their place is not to be taken from another machine, and nobody is told to delete anything.
+	CHECK(f.Refused(6, Fixture::MakeHello("Copycat", 0x4057)) == Text::GetEnglish("reject.elsewhere"));
+	CHECK(f.server.Players() == 2);
+
 	const auto friendWelcome = f.Join(4, Fixture::MakeHello("Friend", 0x2222));
 	REQUIRE(friendWelcome);
 	CHECK(friendWelcome->hostId == host->playerId);
@@ -532,7 +543,7 @@ TEST("server: the host is the game on this machine with the host's identity, and
 	CHECK(late->hostId == 0);
 }
 
-TEST("server: a copy of the host's identity never takes the host's place; the host back after a lost link does")
+TEST("server: a copy of the host's identity never takes the host's place; the host's own game on a new connection does")
 {
 	Server::Options options;
 	options.hostIdentity = 0x4057;

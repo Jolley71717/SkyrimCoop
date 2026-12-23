@@ -1,5 +1,6 @@
 #pragma once
 
+#include "JoinProof.h"
 #include "Protocol.h"
 #include "Transport.h"
 
@@ -42,7 +43,8 @@ public:
 		// machine (a bot, a tunnel to another PC) is an ordinary player.
 		std::uint64_t hostIdentity = 0;
 		// ... and what only that game knows: random bytes made as it began to host, given in its hello (Hello::proof). The identity
-		// is a file, and a friend may have a copy of it. Empty: the identity alone tells (tests). Never logged.
+		// is a file, and a friend may have a copy of it. Empty (a server of its own, tests): the
+		// identity on this machine alone tells, and from another it is an ordinary player's. Never logged.
 		std::vector<std::uint8_t> hostToken;
 		// ... or the first game that joins from this machine, and it again when it comes back (the fast lane's: its game
 		// connects to a server of its own, whose host nobody would be).
@@ -65,6 +67,12 @@ public:
 
 		// A connection that has not said hello after this long is dropped. Tests shorten it.
 		std::chrono::milliseconds helloTimeout{ 10000 };
+		// The password's rounds, said in each challenge (JoinProof::ROUNDS). Tests take fewer.
+		std::uint32_t passwordRounds = JoinProof::ROUNDS;
+		// The first wait after wrong passwords from one place (GuessPace). Tests shorten it.
+		std::chrono::milliseconds guessWait{ 1000 };
+		// Challenges one connection may be sent: one, and a few for an answer that came too late or a password just changed.
+		static constexpr int MAX_CHALLENGES = 4;
 
 		// Whose level the session's levelled NPCs are rolled at (SessionLevel.h; sNpcLevel, --npc-level).
 		Protocol::NpcLevelRule npcLevel = Protocol::NpcLevelRule::kAverage;

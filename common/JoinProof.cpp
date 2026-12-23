@@ -230,10 +230,10 @@ namespace JoinProof
 	}
 #endif
 
-	std::optional<Key> DeriveKey(std::string_view a_password, std::span<const std::uint8_t> a_salt)
+	std::optional<Key> DeriveKey(std::string_view a_password, std::span<const std::uint8_t> a_salt, std::uint32_t a_rounds)
 	{
 		Key key{};
-		if (!Pbkdf2(a_password, a_salt, ITERATIONS, key)) {
+		if (!Pbkdf2(a_password, a_salt, a_rounds, key)) {
 			return std::nullopt;
 		}
 		return key;

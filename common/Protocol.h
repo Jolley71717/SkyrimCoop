@@ -3132,10 +3132,11 @@ namespace Protocol
 		return msg;
 	}
 
-	// kChallenge: asks for HMAC-SHA256 of the nonce under PBKDF2-HMAC-SHA256(password, salt) (common/JoinProof.h), in the
+	// kChallenge: asks for HMAC-SHA256 of the nonce under PBKDF2-HMAC-SHA256(password, salt, rounds) (common/JoinProof.h), in the
 	// same hello said again. The salt is the server's for its run; the nonce is new for each ask and good for one answer.
 	struct Challenge
 	{
+		std::uint32_t             rounds = 0;  // of PBKDF2: a game answers only JoinProof::RoundsOk
 		std::vector<std::uint8_t> salt;   // CHALLENGE_SALT_SIZE bytes
 		std::vector<std::uint8_t> nonce;  // CHALLENGE_NONCE_SIZE bytes
 		bool operator==(const Challenge&) const = default;
@@ -3144,6 +3145,7 @@ namespace Protocol
 	inline std::vector<std::uint8_t> Encode(const Challenge& a_msg)
 	{
 		Writer w{ MessageType::kChallenge };
+		w.U32(a_msg.rounds);
 		w.Bytes(a_msg.salt);
 		w.Bytes(a_msg.nonce);
 		return w.Data();
@@ -3154,6 +3156,7 @@ namespace Protocol
 		Reader r{ a_data };
 		r.U8();
 		Challenge msg;
+		msg.rounds = r.U32();
 		msg.salt = r.Bytes(CHALLENGE_SALT_SIZE);
 		msg.nonce = r.Bytes(CHALLENGE_NONCE_SIZE);
 		if (!r.Ok() || !r.AtEnd() || msg.salt.size() != CHALLENGE_SALT_SIZE || msg.nonce.size() != CHALLENGE_NONCE_SIZE) {
@@ -7829,6 +7832,8 @@ namespace Protocol
 	// state: DownRules::Said (0 up, 1 waiting for help, 2 getting up). secondsLeft: of the wait, while waiting (else 0).
 	// player: 0 from a game; the server names the sender. sentMs: when it was so (SentMs, on the sender's clock, which their
 	// Pair::sentMs is by too; 0: not known), so it can be told from a kill move of theirs whether it came after (SentAfter).
+	// Two limits: Pair::sentMs is when the move began, not its end; and only times one game sent are on one clock (a move by
+	// an NPC another game runs carries that game's: both through SenderTime first).
 	struct Downed
 	{
 		std::uint32_t player = 0;
