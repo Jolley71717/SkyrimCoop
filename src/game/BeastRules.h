@@ -85,7 +85,8 @@ namespace BeastRules
 			}
 			if (scripted) {
 				const auto here = a_now == a_own ? 0 : a_now;
-				if (a_runs && here != a_word && (!fromSave || a_word == 0)) {
+				// Its own again is said against the word as it was then: one that came after is a friend's news, not ours to end.
+				if (a_runs && here != a_word && (!fromSave || a_word == 0) && (here != 0 || a_word == past)) {
 					return { .say = here };
 				}
 				if (here != 0 || a_word == past) {

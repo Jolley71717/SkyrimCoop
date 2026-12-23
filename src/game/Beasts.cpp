@@ -11,6 +11,7 @@
 #include <format>
 #include <map>
 #include <set>
+#include <vector>
 
 #undef GetObject  // Windows' macro; a script variable's member is meant
 
@@ -47,6 +48,16 @@ namespace Beasts
 		std::map<Key, Npc>           npcs;
 		std::map<Key, std::uint32_t> words;  // the session's: the NPCs that are of another race
 		std::map<std::string, bool>  raceTypes;  // scripts looked at: whether one has a Race among its properties
+		// Quests under way: whether such a script is the quest's own, and whether an alias or a scene of it has one. A yes stays
+		// (a quest's scripts are its record's); a no counts once the quest has run a while, its scripts surely bound.
+		struct QuestLook
+		{
+			Clock::time_point since{};  // seen under way
+			bool              own = false, ownKnown = false;
+			bool              parts = false, partsKnown = false;
+		};
+		std::map<RE::FormID, QuestLook> questLooks;
+		constexpr auto                  BOUND_BY = 5s;
 		struct Counts
 		{
 			std::uint64_t said = 0, heard = 0, given = 0, refused = 0, noBody = 0, held = 0, hidden = 0, toggles = 0;
@@ -67,11 +78,12 @@ namespace Beasts
 		RE::TESNPC*  RecordOf(const Npc& a_npc) { return a_npc.base != 0 ? RE::TESForm::LookupByID<RE::TESNPC>(a_npc.base) : nullptr; }
 		RE::TESRace* RaceOf(std::uint32_t a_id) { return a_id != 0 ? RE::TESForm::LookupByID<RE::TESRace>(a_id) : nullptr; }
 
-		// Its record is its own again, its actor too when that can still be told (the engine switches no dead one's).
-		void TakeBack(Npc& a_npc, bool a_actor)
+		// Its record is its own again, its actor too when that can still be told (the engine switches no dead one's). False: the
+		// engine refused the actor's for now (a paired animation), and it is still known as ours; the record is its own all the same.
+		bool TakeBack(Npc& a_npc, bool a_actor)
 		{
 			if (a_npc.form.ours == 0) {
-				return;
+				return true;
 			}
 			const auto own = RaceOf(a_npc.form.was);
 			if (const auto actor = a_actor ? RE::TESForm::LookupByID<RE::Actor>(a_npc.actor) : nullptr; own && actor && !actor->IsDeleted()) {
@@ -79,10 +91,16 @@ namespace Beasts
 					SetRecordRace(RecordOf(a_npc), RaceOf(a_npc.form.ours));  // or the switch finds nothing to change, and its 3D stays
 				}
 				actor->SwitchRace(own, false);
+				if (actor->GetRace() != own && !actor->IsDead()) {
+					SetRecordRace(RecordOf(a_npc), own);
+					a_npc.hidden = true;
+					return false;
+				}
 			}
 			SetRecordRace(RecordOf(a_npc), own);  // nothing when the switch did it
 			a_npc.form = {};
 			a_npc.hidden = false;
+			return true;
 		}
 
 		// ---- whether a script of ours may change it ----
@@ -185,10 +203,60 @@ namespace Beasts
 			return AnyScript(a_type, a_of, [](const RE::BSScript::Object& a_script) { return HasRace(a_script.GetTypeInfo()); }) || RaceBound(a_type, a_of);
 		}
 
+		bool RaceOnQuest(RE::TESQuest* a_quest)
+		{
+			auto& look = questLooks[a_quest->GetFormID()];
+			if (!look.ownKnown) {
+				const auto now = Clock::now();
+				if (look.since == Clock::time_point{}) {
+					look.since = now;
+				}
+				look.own = RaceOn(TypeOf(a_quest), a_quest);
+				look.ownKnown = look.own || now - look.since > BOUND_BY;
+			}
+			return look.own;
+		}
+
+		bool RaceOnParts(RE::TESQuest* a_quest)
+		{
+			auto& look = questLooks[a_quest->GetFormID()];
+			if (!look.partsKnown) {
+				const auto now = Clock::now();
+				if (look.since == Clock::time_point{}) {
+					look.since = now;
+				}
+				// The aliases first copied: their scripts are asked with the quest's lock let go (one may be loaded from its file).
+				std::vector<const RE::BGSBaseAlias*> aliases;
+				{
+					RE::BSReadLockGuard guard{ a_quest->aliasAccessLock };
+					aliases.assign(a_quest->aliases.begin(), a_quest->aliases.end());
+				}
+				look.parts = std::ranges::any_of(aliases, [](const RE::BGSBaseAlias* a_alias) { return a_alias && RaceOn(a_alias->GetVMTypeID(), a_alias); }) ||
+				             std::ranges::any_of(a_quest->scenes, [](const RE::BGSScene* a_scene) { return a_scene && RaceOn(TypeOf(a_scene), a_scene); });
+				look.partsKnown = look.parts || now - look.since > BOUND_BY;
+			}
+			return look.parts;
+		}
+
+		// The quests under way whose own scripts have a Race among their properties (about twenty in the game's own data).
+		std::vector<RE::TESQuest*> RaceQuests()
+		{
+			std::vector<RE::TESQuest*> out;
+			if (const auto data = RE::TESDataHandler::GetSingleton()) {
+				for (const auto quest : data->GetFormArray<RE::TESQuest>()) {
+					if (quest && QuestFlags::Runs(*quest) && RaceOnQuest(quest)) {
+						out.push_back(quest);
+					}
+				}
+			}
+			return out;
+		}
+
 		// A script with a Race among its properties, on the NPC itself, on a quest under way whose alias holds it (the quest's, an
 		// alias's or a scene's: Sinding's is in a scene), or on one that names it in a property (Harkon). Read from the scripts,
 		// no list. A quest that holds an NPC only to have it talk has none, or most named NPCs would be held for good.
-		bool Held(RE::Actor* a_actor)
+		// a_quests: RaceQuests.
+		bool Held(RE::Actor* a_actor, const std::vector<RE::TESQuest*>& a_quests)
 		{
 			if (RaceOn(TypeOf(a_actor), a_actor)) {
 				return true;
@@ -202,35 +270,16 @@ namespace Beasts
 					}
 				}
 			}
-			for (const auto quest : quests) {
-				if (RaceOn(TypeOf(quest), quest)) {
-					return true;
-				}
-				{
-					RE::BSReadLockGuard guard{ quest->aliasAccessLock };
-					for (const auto* alias : quest->aliases) {
-						if (alias && RaceOn(alias->GetVMTypeID(), alias)) {
-							return true;
-						}
-					}
-				}
-				for (const auto scene : quest->scenes) {
-					if (scene && RaceOn(TypeOf(scene), scene)) {
-						return true;
-					}
-				}
+			if (std::ranges::any_of(quests, [](RE::TESQuest* a_quest) { return RaceOnQuest(a_quest) || RaceOnParts(a_quest); })) {
+				return true;
 			}
 			const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
 			const auto handles = vm ? vm->GetObjectHandlePolicy() : nullptr;
-			const auto data = RE::TESDataHandler::GetSingleton();
-			if (!handles || !data) {
+			if (!handles) {
 				return false;
 			}
 			const auto mine = handles->GetHandleForObject(a_actor->GetFormType(), a_actor);
-			for (const auto quest : data->GetFormArray<RE::TESQuest>()) {
-				if (!quest || !QuestFlags::Runs(*quest) || quests.contains(quest)) {
-					continue;
-				}
+			for (const auto quest : a_quests) {
 				if (AnyScript(TypeOf(quest), quest, [&](const RE::BSScript::Object& a_script) {
 						const auto type = a_script.GetTypeInfo();
 						if (!HasRace(type) || !a_script.IsInitialized()) {
@@ -261,6 +310,8 @@ namespace Beasts
 
 		void TendForms(const std::map<Key, RE::NiPointer<RE::Actor>>& a_here, const SendFn& a_send)
 		{
+			std::optional<std::vector<RE::TESQuest*>> quests;  // looked up once, where needed
+			bool                                      told = false;
 			for (const auto& [key, actor] : a_here) {
 				const auto base = actor->GetActorBase();
 				const auto race = actor->GetRace();
@@ -277,16 +328,23 @@ namespace Beasts
 					it = npcs.insert_or_assign(key, Npc{ .actor = actor->GetFormID(), .base = base->GetFormID() }).first;
 				}
 				auto&      npc = it->second;
+				if (npc.hidden) {
+					continue;  // to be put back, refused for now (Frame)
+				}
 				const bool runs = NpcSync::RunnerOf(key) == ourId;
 				const auto of = word != words.end() ? word->second : 0u;
-				const bool held = (of != 0 || npc.form.ours != 0) && Held(actor.get());
-				if (held && npc.form.ours != 0) {
-					++counts.held;
-					logs::info("Beasts: {:08X} is its own again here: a script of our game may change it itself", key.id);
+				if (npc.form.ours == 0) {  // one of ours: Frame has looked just now
+					if (of != 0 && !quests) {
+						quests = RaceQuests();
+					}
+					npc.held = of != 0 && Held(actor.get(), *quests);
 				}
-				npc.held = held;
+				const bool held = npc.held;
 				const auto step = npc.form.Look(race->GetFormID(), own, of, runs, held);
 				if (step.say) {
+					if (told) {
+						continue;  // one a look, within the server's budget: the next one says it
+					}
 					if (FormIds::IsRuntime(*step.say) || (*step.say != 0 && word == words.end() && words.size() >= MAX_FORMS)) {
 						continue;
 					}
@@ -296,6 +354,7 @@ namespace Beasts
 						words.erase(key);
 					}
 					a_send(Protocol::Encode(Protocol::NpcRace{ .key = key, .race = *step.say }), true);
+					told = true;
 					++counts.said;
 					logs::info("Beasts: {:08X} is of race {:08X} here by a script: told to the others", key.id, race->GetFormID());
 				} else if (const auto give = RaceOf(step.give)) {
@@ -378,6 +437,7 @@ namespace Beasts
 		fixPlayer.clear();
 		fixNpc.clear();
 		npcs.clear();
+		questLooks.clear();
 		words.clear();
 	}
 
@@ -392,12 +452,23 @@ namespace Beasts
 				SetRecordRace(RecordOf(npc), RaceOf(npc.form.ours));  // the save is written
 			}
 		}
-		// One we changed that a script of ours comes to hold is put back before the script asks for its race.
-		const bool taken = std::ranges::any_of(npcs, [](const auto& a_npc) {
-			const auto actor = a_npc.second.form.ours != 0 && !a_npc.second.held ? RE::TESForm::LookupByID<RE::Actor>(a_npc.second.actor) : nullptr;
-			return actor && Held(actor);
-		});
-		if (now < nextLook && !taken) {
+		// One we changed that a script of ours comes to hold is put back before the script asks for its race, loaded or not: the
+		// script reads its record.
+		if (std::ranges::any_of(npcs, [](const auto& a_npc) { return a_npc.second.form.ours != 0; })) {
+			const auto quests = RaceQuests();
+			for (auto& [key, npc] : npcs) {
+				if (npc.form.ours == 0) {
+					continue;
+				}
+				const auto actor = RE::TESForm::LookupByID<RE::Actor>(npc.actor);
+				npc.held = actor && Held(actor, quests);
+				if (npc.held && TakeBack(npc, true)) {
+					++counts.held;
+					logs::info("Beasts: {:08X} is its own again here: a script of our game may change it itself", key.id);
+				}
+			}
+		}
+		if (now < nextLook) {
 			return;
 		}
 		nextLook = now + LOOK_EVERY;
@@ -457,6 +528,7 @@ namespace Beasts
 			TakeBack(npc, false);  // the actors go with the world, the records stay in memory
 		}
 		npcs.clear();
+		questLooks.clear();
 		saidHover.clear();
 		fixPlayer.clear();
 		fixNpc.clear();

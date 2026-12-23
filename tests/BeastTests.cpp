@@ -191,6 +191,21 @@ TEST("beast rules: one a script here may change is never given a friend's word, 
 	CHECK(form.Look(WEREWOLF, NORD, 0, false, false).give == 0);     // ... after the hold too
 }
 
+TEST("beast rules: a change of ours that is over does not end a friend's that came after, once we run the NPC")
+{
+	Form form;
+	(void)form.Look(NORD, NORD, 0, false, false);
+	(void)form.Look(WEREWOLF, NORD, 0, false, false);
+	(void)form.Look(NORD, NORD, 0, false, false);
+	const auto step = form.Look(NORD, NORD, LORD, true, false);
+	CHECK(!step.say);
+	CHECK(step.give == LORD);
+	Form over;  // ... one we said ourselves is ended as before
+	(void)over.Look(NORD, NORD, 0, false, false);
+	(void)over.Look(WEREWOLF, NORD, WEREWOLF, false, false);
+	CHECK(over.Look(NORD, NORD, WEREWOLF, true, false).say == 0u);
+}
+
 TEST("beast rules: what our script changed back stays so until a word that came after")
 {
 	Form form;
@@ -300,6 +315,11 @@ TEST("beast server: an NPC's race is its runner's to say, the same word twice go
 	f.fake->Deliver(2, Protocol::Encode(NpcRace{ .key = HARKON, .race = LORD }));  // nobody's
 	f.fake->Deliver(1, Protocol::Encode(NpcRace{ .player = 9, .key = AELA, .race = WEREWOLF }));
 	f.fake->Deliver(1, Protocol::Encode(NpcRace{ .key = AELA, .race = WEREWOLF }));
+	REQUIRE(f.fake->Settle());
+	// The two refused are answered with the word there is, none yet, then player 1's is heard.
+	CHECK((Races(f, 2) == std::vector<NpcRace>{ { .key = AELA }, { .key = HARKON }, { .player = 1, .key = AELA, .race = WEREWOLF } }));
+	CHECK(Races(f, 1).empty());
+	f.fake->Deliver(2, Protocol::Encode(NpcRace{ .key = AELA, .race = LORD }));
 	REQUIRE(f.fake->Settle());
 	CHECK((Races(f, 2) == std::vector<NpcRace>{ { .player = 1, .key = AELA, .race = WEREWOLF } }));
 	CHECK(Races(f, 1).empty());

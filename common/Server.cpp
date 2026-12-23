@@ -2088,8 +2088,14 @@ void Server::Run()
 			break;
 		case MT::kNpcRace:
 			// To the others, from the game that runs the NPC. The last word is the session's; the same again goes nowhere.
-			if (auto msg = Protocol::DecodeNpcRace(a_data); msg && a_peer.beastBudget.Take(Clock::now()) && npcs.Runs(a_peer.playerId, msg->key)) {
+			// One that does not run it is answered with the word there is: it has taken its own for the session's.
+			if (auto msg = Protocol::DecodeNpcRace(a_data); msg && a_peer.beastBudget.Take(Clock::now())) {
 				const auto known = npcRaces.find(msg->key);
+				if (!npcs.Runs(a_peer.playerId, msg->key)) {
+					send(a_key, Protocol::Encode(known != npcRaces.end() ? Protocol::NpcRace{ .player = known->second.by, .key = msg->key, .race = known->second.race } :
+					                                                     Protocol::NpcRace{ .key = msg->key }), true);
+					break;
+				}
 				if ((known != npcRaces.end() ? known->second.race : 0) == msg->race || (known == npcRaces.end() && npcRaces.size() >= MAX_NPC_FORMS)) {
 					break;
 				}

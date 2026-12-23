@@ -3610,6 +3610,13 @@ namespace RemotePlayers
 		       IsStandInBase(a_actor->GetObjectReference());
 	}
 
+	bool HasBody(const RE::TESRace* a_race, bool a_female)
+	{
+		const auto sex = a_female ? RE::SEXES::kFemale : RE::SEXES::kMale;
+		const auto named = [](const char* a_path) { return a_path && *a_path; };
+		return a_race->skin && named(a_race->skeletonModels[sex].GetModel()) && named(a_race->behaviorGraphs[sex].GetModel());
+	}
+
 	RE::NiPointer<RE::Actor> StandInOf(std::uint32_t a_playerId)
 	{
 		RE::ActorHandle handle;
