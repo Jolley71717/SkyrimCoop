@@ -2,8 +2,12 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "game/ChangeRules.h"
+#include "game/Changes.h"
 #include "game/Damage.h"
 #include "game/EffectRules.h"
+#include "game/MindRules.h"
+#include "game/Minds.h"
 #include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
 
@@ -25,6 +29,10 @@ static_assert(EffectRules::kParalysis == std::to_underlying(RE::EffectArchetypes
 static_assert(EffectRules::kVampireLord == std::to_underlying(RE::EffectArchetypes::ArchetypeID::kVampireLord));
 static_assert(EffectRules::kAbsorb == std::to_underlying(RE::EffectArchetypes::ArchetypeID::kAbsorb));
 static_assert(EffectRules::AV_HEALTH == std::to_underlying(RE::ActorValue::kHealth));
+static_assert(MindRules::OF_SELF == std::to_underlying(RE::CONDITIONITEMOBJECT::kSelf));
+static_assert(MindRules::OF_TARGET == std::to_underlying(RE::CONDITIONITEMOBJECT::kTarget));
+static_assert(MindRules::OF_REFERENCE == std::to_underlying(RE::CONDITIONITEMOBJECT::kRef));
+static_assert(MindRules::IS_DUAL_CASTING == std::to_underlying(RE::FUNCTION_DATA::FunctionID::kIsDualCasting));
 static_assert(Protocol::MAX_CASTING_SOURCE == std::to_underlying(RE::MagicSystem::CastingSource::kInstant));
 static_assert(Protocol::MAX_CASTING_TYPE == std::to_underlying(RE::MagicSystem::CastingType::kScroll));
 static_assert(Protocol::MAX_SPELL_TYPE == std::to_underlying(RE::MagicSystem::SpellType::kScroll));
@@ -47,6 +55,7 @@ namespace Effects
 			std::uint8_t  index = 0;
 			std::uint32_t source = 0;
 			float         magnitude = 0;
+			float         plain = 0;  // ... as the cast gave it, a level without our player's perks (LevelOf)
 			float         power = 1;
 			std::uint8_t  castingSource = 0;
 			std::uint8_t  flags = 0;
@@ -59,6 +68,8 @@ namespace Effects
 			std::uint8_t  type = 0;
 			std::uint8_t  casting = 0;
 		};
+		std::vector<std::pair<Noted, Clock::time_point>> taking;  // main thread: until when
+
 		// A look the hook noted.
 		struct NotedLook
 		{
@@ -81,12 +92,15 @@ namespace Effects
 		constexpr std::size_t             MAX_MADE_SPELLS = 256;
 
 		EffectRules::Repeats<RE::FormID> repeats;  // main thread
+		MindRules::Levels                levels;   // main thread
 
 		struct Counts
 		{
 			// Ours: held back (refused here) and sent, by route; noted but not sent (no key, not another game's now,
 			// repeats); refused by the server's budget is the server's to say.
 			std::uint64_t heldBack = 0, both = 0, sent = 0, noKey = 0, notOthers = 0, repeats = 0, overflow = 0, noIndex = 0;
+			// Ours whose conditions ask of our player: met here, and not; put on here, the NPC ours by the time they went.
+			std::uint64_t met = 0, notMet = 0, crossed = 0;
 			// Theirs: put on, refused by the game, and why not put on.
 			std::uint64_t heard = 0, applied = 0, refusedByGame = 0, notOurs = 0, noActor = 0, dead = 0, noItem = 0, noStandIn = 0;
 			// What players made: ours sent, theirs put on, and no more room for another kind of it.
@@ -218,10 +232,64 @@ namespace Effects
 			if (a_caster && !a_caster->IsPlayerRef()) {
 				Damage::CountedElsewhere(a_caster);
 			}
+			const bool                 met = (a_flags & Protocol::kEffectMet) != 0;
+			const Minds::ConditionsMet judged{ met };
 			applying = true;
 			const bool took = target->AddTarget(data);
 			applying = false;
+			if (took && met && a_effect->conditions.head) {
+				// Asked each second as well (ActiveEffect::EvaluateConditions, +5BB470; SE +53E3E0), of the stand-in: never true.
+				if (const auto list = target->GetActiveEffectList()) {
+					for (auto* live : *list) {
+						if (live && live->spell == a_item && live->effect == a_effect) {
+							live->conditionStatus = RE::ActiveEffect::ConditionStatus::kNA;
+						}
+					}
+				}
+			}
 			return took;
+		}
+
+		// ---- conditions that ask of the caster (MindRules::AsksCaster) ----
+
+		void Gather(const RE::TESCondition& a_conditions, std::vector<MindRules::Condition>& a_out)
+		{
+			for (auto item = a_conditions.head; item; item = item->next) {
+				const auto of = item->data.runOnRef.get();
+				a_out.push_back({ .object = std::to_underlying(item->data.object.get()),
+					.swapped = item->data.flags.swapTarget,
+					.ofPlayer = of && of->IsPlayerRef(),
+					.function = static_cast<std::int32_t>(std::to_underlying(item->data.functionData.function.get())) });
+			}
+		}
+
+		enum class Judged
+		{
+			kThere,   // nothing in them asks of our player: its runner's game asks them
+			kMet,
+			kNotMet,
+		};
+
+		// The conditions of an effect of our player's, asked here when they ask something of our player.
+		Judged JudgeConditions(const RE::Effect* a_effect, RE::Actor* a_target, RE::Actor* a_caster)
+		{
+			std::vector<MindRules::Condition> asked;
+			Gather(a_effect->baseEffect->conditions, asked);
+			Gather(a_effect->conditions, asked);
+			if (!MindRules::AsksCaster(asked)) {
+				return Judged::kThere;
+			}
+			const auto holds = [&](const RE::TESCondition& a_conditions) { return !a_conditions.head || a_conditions.IsTrue(a_target, a_caster); };
+			return holds(a_effect->baseEffect->conditions) && holds(a_effect->conditions) ? Judged::kMet : Judged::kNotMet;
+		}
+
+		// The highest level our player's calm, fear or fury works on: the spell's, with their perks (Animage, Rage and the like;
+		// the check, AE +5BA950, asks entry point 0x1D of its caster, which there is a stand-in with no perks).
+		float LevelOf(RE::Actor* a_caster, RE::Actor* a_target, RE::MagicItem* a_item, float a_level)
+		{
+			float level = a_level;
+			RE::BGSEntryPoint::HandleEntryPoint(RE::BGSEntryPoint::ENTRY_POINT::kModSpellMagnitude, a_caster, a_item, a_target, &level);
+			return Protocol::IsEffectAmount(level) ? level : a_level;
 		}
 
 		bool SameSpace(RE::Actor* a_a, RE::Actor* a_b)
@@ -250,9 +318,11 @@ namespace Effects
 			noted.clear();
 			slowNoted.reset();
 			looksNoted.clear();
+			taking.clear();
 			lookBook.Clear();
 		}
 		repeats.Clear();
+		levels.Clear();
 	}
 
 	bool Applying()
@@ -266,9 +336,12 @@ namespace Effects
 			return false;
 		}
 		const auto base = a_data.effect ? a_data.effect->baseEffect : nullptr;
-		const auto route = RouteOf(base, a_archetype);
+		auto route = RouteOf(base, a_archetype);
 		if (route == EffectRules::Route::kHere) {
 			return false;
+		}
+		if (EffectRules::TakesNpc(a_archetype, a_data.magnitude, Changes::NamesCreature(base), FormIds::IsRuntime(a_target->GetFormID()), a_target->GetCurrentScene() != nullptr)) {
+			route = EffectRules::Route::kTake;
 		}
 		// Of a spell, enchantment or poison our player made (a run-time form): no other game has it, so it goes as what it is
 		// made of. A magic effect made as the game ran (none of the game's own) can't be named at all: taken here.
@@ -277,7 +350,14 @@ namespace Effects
 			return false;
 		}
 		const auto index = IndexOf(a_data.magicItem, a_data.effect);
+		const auto judged = index && base ? JudgeConditions(a_data.effect, a_target, a_caster) : Judged::kThere;
+		const auto magnitude = index && base && MindRules::LevelCapped(a_archetype) ? LevelOf(a_caster, a_target, a_data.magicItem, a_data.magnitude) : a_data.magnitude;
 		std::scoped_lock l{ notedLock };
+		if (judged == Judged::kNotMet) {
+			++counts.notMet;  // nowhere: here the game's own check says the same
+			return route != EffectRules::Route::kBoth;
+		}
+		counts.met += judged == Judged::kMet ? 1 : 0;
 		if (!index) {
 			++counts.noIndex;  // an effect not of the item it came with: taken here, as before
 			return false;
@@ -290,10 +370,11 @@ namespace Effects
 			.item = a_data.magicItem->GetFormID(),
 			.index = *index,
 			.source = a_data.source ? a_data.source->GetFormID() : 0,
-			.magnitude = a_data.magnitude,
+			.magnitude = magnitude,
+			.plain = a_data.magnitude,
 			.power = a_data.power,
 			.castingSource = static_cast<std::uint8_t>(std::to_underlying(a_data.castingSource)),
-			.flags = FlagsOf(a_data),
+			.flags = static_cast<std::uint8_t>(FlagsOf(a_data) | (judged == Judged::kMet ? Protocol::kEffectMet : 0)),
 			.archetype = a_archetype,
 			.route = route });
 		if (madeHere) {
@@ -304,7 +385,7 @@ namespace Effects
 			one.type = static_cast<std::uint8_t>(std::to_underlying(a_data.magicItem->GetSpellType()));
 			one.casting = static_cast<std::uint8_t>(std::to_underlying(a_data.magicItem->GetCastingType()));
 		}
-		if (route == EffectRules::Route::kRunner) {
+		if (route != EffectRules::Route::kBoth) {
 			heldByKind[KindSlot(a_archetype)].fetch_add(1, std::memory_order_relaxed);
 			++counts.heldBack;
 			return true;
@@ -358,6 +439,47 @@ namespace Effects
 		}
 		std::scoped_lock l{ notedLock };
 		slowNoted = Protocol::SlowTime{ .item = a_data.magicItem->GetFormID(), .index = *index, .magnitude = a_data.magnitude, .power = a_data.power };
+	}
+
+	namespace
+	{
+		// A friend's effect put on here shows here; one their game held back from its copy (a push, a paralysis) shows nowhere
+		// else yet: said to the others. A calm, a fear or a fury needs none: the copies hold the effect itself (Minds.h).
+		void SayLookOf(RE::Actor* a_actor, const RE::Effect* a_effect)
+		{
+			const auto base = a_effect->baseEffect;
+			const auto kind = static_cast<std::int32_t>(std::to_underlying(base->GetArchetype()));
+			const auto value = ValueOf(base->data.primaryAV);
+			const auto seconds = static_cast<float>(a_effect->effectItem.duration);
+			if (HasLook(base) && RouteOf(base, kind) == EffectRules::Route::kRunner &&
+				(MindRules::Paralyses(kind, value) || !MindRules::Carried(kind, value, seconds, false))) {
+				NoteLookOn(a_actor, base, seconds, 0);
+			}
+		}
+
+		void AppliedHere(RE::Actor* a_actor, const RE::Effect* a_effect)
+		{
+			++counts.crossed;
+			++appliedByKind[KindSlot(static_cast<std::int32_t>(std::to_underlying(a_effect->baseEffect->GetArchetype())))];
+			SayLookOf(a_actor, a_effect);
+		}
+
+		// Our player's own effect held back from a copy that is our own game's NPC by now (it took it over as its player
+		// fought it): put on here, as it would have been. One taken here too when it hit (kBoth) has done its part.
+		void Crossed(RE::Actor* a_actor, const Noted& a_one)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto [item, one] = EffectOf(a_one.item, a_one.index);
+			if (a_one.route == EffectRules::Route::kBoth || !player || !item || a_actor->IsDead()) {
+				++counts.notOthers;
+				return;
+			}
+			if (Apply(a_actor, player, item, one, a_one.source, a_one.plain, a_one.power, a_one.castingSource, a_one.flags)) {
+				AppliedHere(a_actor, one);
+			} else {
+				++counts.refusedByGame;
+			}
+		}
 	}
 
 	void Frame(const SendFn& a_send)
@@ -419,6 +541,19 @@ namespace Effects
 				msg.effects.clear();
 			}
 		};
+		// Those that waited for their NPC to be ours.
+		std::erase_if(taking, [&](const auto& a_one) {
+			const auto actor = RE::TESForm::LookupByID<RE::Actor>(a_one.first.target);
+			if (actor && NpcSync::RunnerOf({ a_one.first.target, 0 }) == ourId) {
+				Crossed(actor, a_one.first);
+				return true;
+			}
+			if (now >= a_one.second) {
+				logs::info("Effects: {:08X} #{} on {:08X} is lost: the NPC did not become ours", a_one.first.item, a_one.first.index, a_one.first.target);
+				return true;
+			}
+			return false;
+		});
 		for (const auto& one : ours) {
 			const auto actor = RE::TESForm::LookupByID<RE::Actor>(one.target);
 			const auto key = actor ? NpcSync::KeyOf(actor) : std::nullopt;
@@ -427,8 +562,21 @@ namespace Effects
 				continue;
 			}
 			const auto runner = NpcSync::RunnerOf(*key);
-			if (runner == 0 || runner == ourId) {
-				++counts.notOthers;  // ours, or nobody's, since the hook asked: what was refused here is lost (said in the counts)
+			if (one.route == EffectRules::Route::kTake && runner != ourId) {
+				if (taking.size() < MAX_NOTED) {
+					Protocol::NpcClaims claim;
+					claim.claims.push_back({ *key, Protocol::ClaimWhy::kChange });
+					a_send(Protocol::Encode(claim), true);
+					taking.emplace_back(one, now + ChangeRules::TAKE_WAIT);
+				}
+				continue;
+			}
+			if (runner == 0) {
+				++counts.notOthers;  // nobody's since the hook asked: what was refused here is lost (said in the counts)
+				continue;
+			}
+			if (runner == ourId) {
+				Crossed(actor, one);
 				continue;
 			}
 			if (!repeats.Due(one.target, one.item, one.index, now)) {
@@ -438,6 +586,9 @@ namespace Effects
 			lastSent = std::format("{:08X} #{} (kind {}, {}{}) on {:08X} (runner player {})", one.madeOf != 0 ? one.madeOf : one.item, one.index, one.archetype,
 				EffectRules::RouteName(one.route), one.madeOf != 0 ? ", made" : "", key->id, runner);
 			if (one.madeOf != 0) {
+				if (MindRules::LevelCapped(one.archetype)) {
+					levels.Sent(*key, one.madeOf, MindRules::Levels::MADE, one.plain, now);
+				}
 				made.effects.push_back({ .key = *key,
 					.base = one.madeOf,
 					.source = FormIds::IsRuntime(one.source) ? 0 : one.source,
@@ -453,6 +604,9 @@ namespace Effects
 					flushMade();
 				}
 				continue;
+			}
+			if (MindRules::LevelCapped(one.archetype)) {
+				levels.Sent(*key, one.item, one.index, one.plain, now);
 			}
 			msg.effects.push_back({ .key = *key,
 				.item = one.item,
@@ -496,23 +650,38 @@ namespace Effects
 			return actor;
 		}
 
-		// A friend's effect put on here shows here; one their game held back from its copy (a fear, a calm) shows nowhere
-		// else yet: said to the others.
-		void SayLookOf(RE::Actor* a_actor, const RE::Effect* a_effect)
+		// Our own effect the server sent back: the NPC was ours by the time it got there. One our copy took too (kBoth) has
+		// done its part, its health with it.
+		bool TakenAlready(const RE::EffectSetting* a_base)
 		{
-			const auto base = a_effect->baseEffect;
-			if (HasLook(base) && RouteOf(base, static_cast<std::int32_t>(std::to_underlying(base->GetArchetype()))) == EffectRules::Route::kRunner) {
-				NoteLookOn(a_actor, base, static_cast<float>(a_effect->effectItem.duration), 0);
-			}
+			return RouteOf(a_base, static_cast<std::int32_t>(std::to_underlying(a_base->GetArchetype()))) != EffectRules::Route::kRunner;
 		}
+
+		RE::NiPointer<RE::Actor> CasterOf(std::uint32_t a_player)
+		{
+			return a_player == ourId ? RE::NiPointer<RE::Actor>{ RE::PlayerCharacter::GetSingleton() } : RemotePlayers::StandInOf(a_player);
+		}
+	}
+
+	std::pair<RE::MagicItem*, RE::Effect*> ItemOf(const Protocol::MindEffect& a_effect)
+	{
+		if (a_effect.item != 0) {
+			return EffectOf(a_effect.item, a_effect.index);
+		}
+		return SpellFor(Protocol::MadeEffect{ .base = a_effect.base,
+			.magnitude = a_effect.magnitude,
+			.seconds = static_cast<std::uint32_t>(std::lround(a_effect.seconds)),
+			.area = a_effect.area,
+			.type = a_effect.type,
+			.casting = a_effect.casting });
 	}
 
 	void Heard(const Protocol::MadeEffects& a_msg)
 	{
-		if (!active || a_msg.caster == ourId) {
+		if (!active) {
 			return;
 		}
-		const auto standIn = RemotePlayers::StandInOf(a_msg.caster);
+		const auto standIn = CasterOf(a_msg.caster);
 		for (const auto& effect : a_msg.effects) {
 			const auto actor = OursFor(effect.key, standIn != nullptr);
 			if (!actor) {
@@ -523,7 +692,11 @@ namespace Effects
 				++counts.noItem;
 				continue;
 			}
-			if (Apply(actor.get(), standIn.get(), item, one, effect.source, effect.magnitude, effect.power, effect.castingSource, effect.flags)) {
+			if (a_msg.caster == ourId && TakenAlready(one->baseEffect)) {
+				continue;
+			}
+			const auto plain = a_msg.caster == ourId ? levels.Plain(effect.key, effect.base, MindRules::Levels::MADE, Clock::now()) : std::nullopt;
+			if (Apply(actor.get(), standIn.get(), item, one, effect.source, plain.value_or(effect.magnitude), effect.power, effect.castingSource, effect.flags)) {
 				++counts.applied;
 				++counts.madeApplied;
 				const auto kind = static_cast<std::int32_t>(std::to_underlying(one->baseEffect->GetArchetype()));
@@ -573,10 +746,10 @@ namespace Effects
 
 	void Heard(const Protocol::NpcEffects& a_msg)
 	{
-		if (!active || a_msg.caster == ourId) {
+		if (!active) {
 			return;
 		}
-		const auto standIn = RemotePlayers::StandInOf(a_msg.caster);
+		const auto standIn = CasterOf(a_msg.caster);
 		for (const auto& effect : a_msg.effects) {
 			const auto actor = OursFor(effect.key, standIn != nullptr);
 			if (!actor) {
@@ -587,7 +760,12 @@ namespace Effects
 				++counts.noItem;
 				continue;
 			}
-			if (Apply(actor.get(), standIn.get(), item, one, effect.source, effect.magnitude, effect.power, effect.castingSource, effect.flags)) {
+			if (a_msg.caster == ourId && TakenAlready(one->baseEffect)) {
+				continue;
+			}
+			// Our own come back: the engine asks our player's perks itself.
+			const auto plain = a_msg.caster == ourId ? levels.Plain(effect.key, effect.item, effect.index, Clock::now()) : std::nullopt;
+			if (Apply(actor.get(), standIn.get(), item, one, effect.source, plain.value_or(effect.magnitude), effect.power, effect.castingSource, effect.flags)) {
 				++counts.applied;
 				const auto kind = static_cast<std::int32_t>(std::to_underlying(one->baseEffect->GetArchetype()));
 				++appliedByKind[KindSlot(kind)];
@@ -727,9 +905,9 @@ namespace Effects
 		return std::format(
 			"active={} ours: heldBack={} both={} sent={} noKey={} notOthers={} repeats={} overflow={} noIndex={} waiting={} byKind={} | theirs: heard={} applied={} refusedByGame={} "
 			"notOurs={} noActor={} dead={} noItem={} noStandIn={} byKind={} | slowTime: sent={} heard={} shared={} far={} elsewhere={} refused={} | made: sent={} applied={} full={} | "
-			"looks: sent={} heard={} shown={} notHere={} ours={} none={}",
+			"looks: sent={} heard={} shown={} notHere={} ours={} none={} | conditions: met={} notMet={} | crossed={}",
 			active ? 1 : 0, c.heldBack, c.both, c.sent, c.noKey, c.notOthers, c.repeats, c.overflow, c.noIndex, waiting, held.empty() ? "none" : held, c.heard, c.applied,
 			c.refusedByGame, c.notOurs, c.noActor, c.dead, c.noItem, c.noStandIn, applied.empty() ? "none" : applied, c.slowSent, c.slowHeard, c.slowShared, c.slowFar, c.slowElsewhere,
-			c.slowRefused, c.madeSent, c.madeApplied, c.madeFull, c.looksSent, c.looksHeard, c.looksShown, c.looksNotHere, c.looksOurs, c.looksNone);
+			c.slowRefused, c.madeSent, c.madeApplied, c.madeFull, c.looksSent, c.looksHeard, c.looksShown, c.looksNotHere, c.looksOurs, c.looksNone, c.met, c.notMet, c.crossed);
 	}
 }

@@ -1,0 +1,39 @@
+# Quests of real Creations: "Ghosts of the Tribunal" (ccASVSSE001) has no journal tab and is shared by what it does, and "A Dying
+# Wish" (ccKRTSSE001) is each player's own (QuestRules::OWN_QUESTS), so a friend whose own copy of it moves them and sends them
+# to Riften's jail takes nobody along. Both Creations are needed. About a minute and a half.
+#   tools\fastlane\fastlane.ps1 creations
+# Load a save before it in which neither quest ran (a new character will do), and load it again afterwards: do not save.
+title a Creation's story is shared, and one that jails its player is that player's own
+
+step setup
+need game
+dev keeps awards off -- this PC's player gets no achievement for a test
+need reply 'awards=off asked=1 exit=1 '
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 3
+set INN 'where' 'cell=([0-9A-F]{8})'
+set GHOSTS 'quest ccASVSSE001_Quest' 'id=([0-9A-F]{8})'
+set WISH 'quest ccKRTSSE001_zQuest' 'id=([0-9A-F]{8})'
+dev console startquest ccASVSSE001_Quest -- set-up
+dev console startquest ccKRTSSE001_zQuest -- set-up
+wait 5
+
+step friend
+need game
+bot ann --cell 000AD5A1 --worldspace 0 --x 0 --y 0 --z 0 --quest-stage $WISH:40:3 --quest-stage $GHOSTS:20:5 --seconds 40 -- a friend in another place: the stage with the jail first, then the story's
+wait until bot:ann 'do queststage $GHOSTS 20' 15
+wait until game 'Quests: made ccASVSSE001_Quest stage 20 here' 20 -- what the friend did last is made here: the stage before it was heard
+wait 10
+dev quest ccASVSSE001_Quest
+expect reply 'quest=ccASVSSE001_Quest .*enabled=1 ' -- it runs here
+expect reply ' current=20 ' -- and is at the friend's stage (engine state)
+expect reply ' class=shared ' -- a story, by its record
+dev quest ccKRTSSE001_zQuest
+expect reply 'quest=ccKRTSSE001_zQuest .*class=own enabled=1 .*current=0 ' -- our own is where it was (engine state)
+expect engine 14 3d == 1 60
+dev where
+expect reply 'cell=$INN' -- our player is where they were
+dev downed
+expect reply 'movement=1 ' -- and can move (engine state)

@@ -225,11 +225,12 @@ function Open-Dev {
 	$writer.AutoFlush = $true
 	$reader = New-Object IO.StreamReader($stream)
 	try {
-		$writer.WriteLine("auth $((Get-Content $tokenPath -Raw).Trim())")
+		$token = (Get-Content $tokenPath -Raw).Trim()
+		$writer.WriteLine("auth $token")
 		$answer = $reader.ReadLine()
 	} catch { $answer = $null }
 	if ($answer -ne 'ok') { $client.Close(); return 'the dev channel refused the token (an old token file from another run?)' }
-	$script:dev = [pscustomobject]@{ Client = $client; Writer = $writer; Reader = $reader }
+	$script:dev = [pscustomobject]@{ Client = $client; Writer = $writer; Reader = $reader; Token = $token }
 	$script:devUsed = [Diagnostics.Stopwatch]::StartNew()
 	return ''
 }
@@ -237,7 +238,9 @@ function Open-Dev {
 # a connection idle for 10 s is opened again before the command. Never after it: the game may have run a command it did not
 # answer, and a second one of it (a press, a cast) is a scene the lane did not ask for. The next command gets a new one.
 function Dev([string]$command) {
+	if ($command -match '^\s*(console\s+)?set\s+timescale\s+to\b') { Save-TimeScale }
 	$reply = Ask-Dev $command
+	if ($command -match '^\s*pings\s+(un)?mark\b') { Watch-Marker $command $reply }
 	if ($command -match '^describe\s') { return Test-SameThing $command $reply }
 	return $reply
 }
@@ -260,12 +263,25 @@ function Test-SameThing([string]$command, [string]$reply) {
 }
 # For an id a thing just made here has: what had it before is gone (a freed stand-in's id is the next one given out).
 function Forget-Thing([string]$id) { [void]$script:known.Remove($id.ToUpperInvariant()) }
+# A line of a log names an id: another line than the one that named it before tells of another thing (a copy placed under a
+# freed one's id). The same line read again names the same thing, and what is known of it stays.
+$script:namedBy = @{}
+function Set-ThingFromLog([string]$id, [string]$line) {
+	$id = $id.ToUpperInvariant()
+	if ($script:namedBy[$id] -cne $line) { Forget-Thing $id }
+	$script:namedBy[$id] = $line
+}
 function Ask-Dev([string]$command) {
 	if (-not $script:dev) { return 'error: no game' }
 	if (-not $script:devUsed -or $script:devUsed.Elapsed.TotalSeconds -ge 10) {
 		$script:dev.Client.Close(); $script:devUsed = $null
 		$reopen = Open-Dev
 		if ($reopen) { return "error: the dev channel, opening it again: $reopen" }
+		if ($script:guarded -and $script:guarded.Token -ne $script:dev.Token) {  # each start writes a token of its own: another game than the one asked
+			$script:guardLost = Get-GuardFault $script:guarded.Untouched
+			if ($script:guardLost) { $script:guardLost = "the game was started again: $script:guardLost"; $script:dev.Client.Close(); $script:devUsed = $null }
+		}
+		if ($script:guardLost) { return "error: $script:guardLost" }
 	}
 	try {
 		$script:dev.Writer.WriteLine($command)
@@ -279,6 +295,49 @@ function Ask-Dev([string]$command) {
 function Field([string]$text, [string]$name) {
 	if ($text -match "(^|\s)$([regex]::Escape($name))=([^\s]+)") { return $Matches[2] }
 	return ''
+}
+
+# ---- what no test may do to the user ----------------------------------------------------------------------------------------------------
+# Two things a test must never do, asked of the game itself before anything else is done with it, a lane's way there included:
+#   - open a session to the user's friends on Steam: this game's log says that Steam is left alone (src/main.cpp), and of no
+#     hosting but on this PC or over plain UDP (src/net/Session.cpp);
+#   - give the user an achievement, which stays with their account: `keeps awards off` answers that the game's one way to
+#     Steam's achievements is shut now (exit=1). It holds until that game ends. A build with no such command is taken only by a
+#     lane that says of itself that it touches nothing that gives one (`awards none -- why`).
+$script:guarded = $null  # the game that was asked: its token, and whether the lane says it touches nothing
+$script:guardLost = ''
+$STEAM_ON = 'Session: hosting \((?!direct UDP,|this PC alone,)[^\r\n]*|Steam: ready[^\r\n(]*'
+function Get-AwardsFault([bool]$untouched) {
+	$deadline = (Get-Date).AddSeconds(30)
+	do { $said = Dev 'keeps awards off'; if ($said -notmatch '^error: timed out') { break }; Start-Sleep -Milliseconds 500 } while ((Get-Date) -lt $deadline)
+	if ($said -match '^awards=off asked=1 exit=1\b') { return '' }
+	if ($said -match '^error: unknown command .?keeps') {
+		if ($untouched) { return '' }
+		return "this build cannot keep achievements from the user ($said), and the lane does not say that it touches nothing that gives one (awards none -- why)"
+	}
+	return "achievements are not kept from the user: keeps awards off said '$said', not 'awards=off asked=1 exit=1'"
+}
+function Get-SteamFault([int]$seconds) {
+	$log = Dev 'log path'
+	if ($log -like 'error*') { return "the game's log cannot be found ($log): whether it is open to the user's Steam friends is not known" }
+	$deadline = (Get-Date).AddSeconds($seconds)
+	while ($true) {
+		[void](Dev 'log flush')
+		$text = Read-Text $log  # this start's alone: the last one's is moved aside as the game starts (src/Log.cpp)
+		$on = [regex]::Match($text, $STEAM_ON)
+		if ($on.Success) { return "this game is on Steam, where the user's friends could see or enter what a lane hosts: its log says '$($on.Value)'" }
+		if ($text.Contains('Steam: left alone (bSteam = false)')) { return '' }
+		if ((Get-Date) -ge $deadline) { return "the game's log does not say 'Steam: left alone (bSteam = false)': the user's friends could see or enter what a lane hosts" }
+		Start-Sleep -Milliseconds 500
+	}
+}
+# Why nothing may be done with this game, or ''. At the first contact, and again when another game answers.
+function Get-GuardFault([bool]$untouched) {
+	$script:guarded = $null
+	$why = Get-SteamFault 15
+	if (-not $why) { $why = Get-AwardsFault $untouched }
+	if (-not $why) { $script:guarded = @{ Token = $script:dev.Token; Untouched = $untouched } }
+	return $why
 }
 
 # ---- a scene of the lane's own ----------------------------------------------------------------------------------------------------------
@@ -304,7 +363,8 @@ function Stop-Encounters {
 # crashed as it ended the exit code 0 as often as not. SKSE writes of a crash only with its minidumps on, so with them off
 # nothing is known and that is said. $status: `session status` before it. A game in a session must have ended it first (the
 # log's "Session: ended, the game quits"), or its friends wait for the time-out. $script:gameGone: whether it has ended.
-function Get-QuitFault([string]$status) {
+# $says: what the game's log must say from the quit on (a lane's `quitsays`), or ''.
+function Get-QuitFault([string]$status, [string]$says = '') {
 	$script:gameGone = $false
 	$owner = if ($env:SKYRIMCOOP_LANE_GAME) { [int]$env:SKYRIMCOOP_LANE_GAME } else { (Get-NetTCPConnection -LocalPort $devPort -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess }
 	$ours = Dev 'log path'
@@ -313,6 +373,7 @@ function Get-QuitFault([string]$status) {
 	if (-not $process) { return "no process on this PC holds the dev channel's port" }
 	[void]$process.Handle  # keeps the exit code readable once it has ended
 	if ((Read-Text $skse) -notmatch 'minidumps enabled') { return 'not quit: SKSE writes of a crash only with WriteMinidumps=1 under [Debug] in Data\SKSE\SKSE.ini, and this game was started without it' }
+	$before = (Read-Text $ours).Length
 	[void](Dev 'console qqq')
 	if (-not $process.WaitForExit(60000)) { return 'it still runs 60 s after qqq' }
 	$script:gameGone = $true
@@ -325,6 +386,10 @@ function Get-QuitFault([string]$status) {
 		if (-not $said.Success) { return 'its log does not say that it ended the session before the shutdown' }
 		if ($said.Groups[1].Value) { return "its session ended,$($said.Groups[1].Value)" }
 	}
+	if ($says) {
+		$log = Read-Text $ours
+		if (-not $log.Substring([Math]::Min($before, $log.Length)).Contains($says)) { return "its log does not say at the quit: $says" }
+	}
 	return ''
 }
 function Restore-Encounters {
@@ -332,6 +397,33 @@ function Restore-Encounters {
 	$we, $wi = $script:switchesWere; $script:switchesWere = $null
 	[void](Dev "console set WEEnabled to $we"); [void](Dev "console set WIEventsEnabled to $wi")
 	Write-Host "  the game's random encounters as they were (WEEnabled $we, WIEventsEnabled $wi)"
+}
+# A map marker of our player's own that a lane put there (`pings mark`) goes into saves: it is taken off at the lane's end,
+# however that came. Kept as put there until the game says it is gone; a command that was not answered may have run.
+$script:markerPut = $false
+function Watch-Marker([string]$command, [string]$reply) {
+	if ($reply -match '^done marker=\(handle=0{8} ') { $script:markerPut = $false }
+	elseif ($command -match '^\s*pings\s+mark\b' -and $reply -match '^(done|error: (timed out|the dev channel))') { $script:markerPut = $true }
+}
+function Remove-Marker {
+	if (-not $script:markerPut) { return }
+	$reply = Dev 'pings unmark'
+	Write-Host "  the lane's own map marker taken off: $reply"
+	if ($script:markerPut) { Write-Host '  THE LANE''S MAP MARKER MAY STILL BE ON THE MAP: take it off (pings unmark, or on the map itself) before anything is saved' -ForegroundColor Red }
+}
+# A lane that sets the game's timescale (a clock that hardly runs is one it can judge) has it put back at its end, however
+# that came: a save holds it. What it was is asked of the game before the first change; not told, it is the game's own 20.
+$script:scaleWas = ''
+function Save-TimeScale {
+	if ($script:scaleWas) { return }
+	$was = Field (Ask-Dev 'clock') 'scale'
+	$script:scaleWas = if ($was -match '^\d+(\.\d+)?$' -and [double]::Parse($was, [cultureinfo]::InvariantCulture) -gt 0) { $was } else { '20' }
+}
+function Restore-TimeScale {
+	if (-not $script:scaleWas) { return }
+	$reply = Dev "console set timescale to $script:scaleWas"
+	if ($reply -match '^ran') { Write-Host "  the game's timescale as it was ($script:scaleWas)"; $script:scaleWas = '' }
+	else { Write-Host "  THE GAME'S TIMESCALE MAY STILL BE THE LANE'S ($reply): set timescale to $script:scaleWas before anything is saved" -ForegroundColor Red }
 }
 # Why the scene is not the lane's own, by name, or '': an encounter that runs, the switch still on, a menu over the game. A
 # load's own menus are given 10 s to go. A build from before the `encounters` command can only be asked for its menus.

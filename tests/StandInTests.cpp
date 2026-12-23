@@ -459,10 +459,35 @@ TEST("stand-in rules: the outbox never holds more than MAX_WAITING, whatever the
 
 // ---- what a stand-in holds ----
 
+TEST("stand-in rules: for clothes this game lacks something of the base game, so nobody is shown bare who isn't")
+{
+	using W = Protocol::Worn;
+	using Ids = std::vector<std::uint32_t>;
+	const auto of = [](std::vector<W> a_worn) { return StandInRules::InsteadOf(a_worn); };
+	const auto slot = StandInRules::SlotBit;
+
+	CHECK(of({}) == Ids{});  // nothing worn is their own choice
+	CHECK(of({ { 0x05000900, slot(32), W::kHeavy } }) == Ids{});
+	CHECK(of({ { 0, slot(32), W::kHeavy } }) == Ids{ 0x00012E49 });
+	CHECK(of({ { 0, slot(32) | slot(34) | slot(38), W::kLight } }) == Ids{ 0x0003619E });
+	CHECK((of({ { 0, slot(32), W::kClothing }, { 0, slot(33), W::kLight }, { 0, slot(37), W::kHeavy } }) == Ids{ 0x0001BE1A, 0x00013921, 0x00012E4B }));
+	CHECK((of({ { 0, slot(32) | slot(33) | slot(37), W::kClothing } }) == Ids{ 0x0001BE1A, 0x000261C1, 0x0001BE1B }));
+
+	// An outfit in pieces with nothing on the body's own slot: one of them missing is enough.
+	CHECK(of({ { 0x05000900, slot(56), W::kClothing }, { 0, slot(52), W::kClothing } }) == Ids{ 0x0001BE1A });
+	// The body's own slot is covered here, or what is missing covers no body: nothing put on over it.
+	CHECK(of({ { 0x05000900, slot(32), W::kClothing }, { 0, slot(52), W::kClothing } }) == Ids{});
+	CHECK(of({ { 0, slot(45), W::kClothing }, { 0, slot(31) | slot(42), W::kHeavy }, { 0, slot(39), W::kHeavy }, { 0, slot(55), W::kLight } }) == Ids{});
+	CHECK(of({ { 0, slot(33), W::kLight } }) == Ids{ 0x00013921 });  // gloves alone ask for gloves alone
+	// The very piece decides the kind, not one beside it.
+	CHECK(of({ { 0, slot(57), W::kHeavy }, { 0, slot(32), W::kClothing } }) == Ids{ 0x0001BE1A });
+}
+
 TEST("stand-in rules: a stand-in's gear is its friend's worn items once each, hands, quiver, and the unnamed hands kept")
 {
 	auto looks = Armed();
 	looks.worn.push_back(looks.worn.front());  // a list that names one twice
+	looks.worn.push_back({ 0, 4 });            // and a piece this game lacks
 	looks.unnamed = Protocol::kRightUnnamed | Protocol::kVoiceUnnamed;
 	const auto gear = StandInRules::GearFor(looks);
 	REQUIRE(gear.worn.size() == 2);
@@ -525,12 +550,13 @@ TEST("stand-in rules: a race without a preset is shown with its own race on its 
 	constexpr std::uint32_t NORD = 0x00013746;
 	constexpr std::uint32_t IMPERIAL = 0x00013744;
 	constexpr std::uint32_t VAMPIRE = 0x00088844;   // an Imperial vampire: a face, no preset, NAM8 the Imperial race
-	constexpr std::uint32_t WEREWOLF = 0x000CDD84;  // no face, no preset, no NAM8
+	constexpr std::uint32_t WEREWOLF = 0x000CDD84;  // no face, no preset, no NAM8; a skin, a skeleton and a graph
 	constexpr std::uint32_t MODDED = 0x05000D62;    // a mod's race with a face and no preset
 
 	const StandInRules::RaceFacts imperial{ .race = IMPERIAL, .preset = true, .faceHead = true };
 	const StandInRules::RaceFacts vampire{ .race = VAMPIRE, .faceHead = true, .faceRace = IMPERIAL, .faceRacePreset = true };
-	const StandInRules::RaceFacts werewolf{ .race = WEREWOLF };
+	const StandInRules::RaceFacts werewolf{ .race = WEREWOLF, .ownBody = true };
+	const StandInRules::RaceFacts bodiless{ .race = WEREWOLF };  // a mod's race with no skeleton, say
 	const StandInRules::RaceFacts modded{ .race = MODDED, .faceHead = true };
 
 	CHECK((BodyFor(imperial, std::nullopt, NORD) == Body{ IMPERIAL, IMPERIAL }));
@@ -541,12 +567,17 @@ TEST("stand-in rules: a race without a preset is shown with its own race on its 
 	lost.faceRacePreset = false;
 	CHECK((BodyFor(lost, std::nullopt, NORD) == Body{ VAMPIRE, NORD }));
 
-	// A beast form, or a race this game lacks: the person they were, a vampire too, or a Nord when they came as one.
-	CHECK(!BodyOf(werewolf, NORD));
+	// A beast form: its own body, told from a person's (no face, no looks of theirs), whoever they were before.
+	CHECK((BodyFor(werewolf, std::nullopt, NORD) == Body{ WEREWOLF, NORD, true }));
+	CHECK((BodyFor(werewolf, Body{ VAMPIRE, IMPERIAL }, NORD) == Body{ WEREWOLF, NORD, true }));
+	CHECK((BodyFor(imperial, Body{ WEREWOLF, NORD, true }, NORD) == Body{ IMPERIAL, IMPERIAL }));
+
+	// A race that can't stand, or one this game lacks: the person they were, a vampire too, or a Nord when they came as one.
+	CHECK(!BodyOf(bodiless, NORD));
 	CHECK((!BodyOf({}, NORD)));
-	CHECK((BodyFor(werewolf, Body{ IMPERIAL, IMPERIAL }, NORD) == Body{ IMPERIAL, IMPERIAL }));
-	CHECK((BodyFor(werewolf, Body{ VAMPIRE, IMPERIAL }, NORD) == Body{ VAMPIRE, IMPERIAL }));
-	CHECK((BodyFor(werewolf, std::nullopt, NORD) == Body{ NORD, NORD }));
+	CHECK((BodyFor(bodiless, Body{ IMPERIAL, IMPERIAL }, NORD) == Body{ IMPERIAL, IMPERIAL }));
+	CHECK((BodyFor(bodiless, Body{ VAMPIRE, IMPERIAL }, NORD) == Body{ VAMPIRE, IMPERIAL }));
+	CHECK((BodyFor(bodiless, std::nullopt, NORD) == Body{ NORD, NORD }));
 	CHECK((BodyFor({}, std::nullopt, NORD) == Body{ NORD, NORD }));
 }
 
@@ -1011,4 +1042,19 @@ TEST("stand-in fall: placed again at once, but after a wait when they keep falli
 	CHECK(falls.Fell(t0 + 125s) == Steady::duration::zero());
 	CHECK(falls.total == 7);
 	CHECK(falls.waits == 3);
+}
+
+TEST("stand-in weapons: a weapon out is known by its stand-in's id only while that stand-in is there")
+{
+	StandInRules::DrawnOut out;
+	out.Shown(0xFF000AAA, true);
+	out.Shown(0xFF000BBB, true);
+	CHECK(out.Has(0xFF000AAA));
+	out.Shown(0xFF000BBB, false);
+	CHECK(!out.Has(0xFF000BBB));
+	out.Gone(0xFF000AAA);  // taken away with it out: the id is anything's now
+	CHECK(!out.Has(0xFF000AAA));
+	out.Shown(0xFF000CCC, true);
+	out.Clear();
+	CHECK(!out.Has(0xFF000CCC));
 }

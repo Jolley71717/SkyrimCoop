@@ -4,6 +4,7 @@
 #include "Text.h"
 
 #include <algorithm>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -133,17 +134,13 @@ TEST("server: the password is asked of everyone when one is set")
 	options.password = "sweetroll";
 	Fixture f{ options };
 
-	auto wrong = Fixture::MakeHello("Guesser");
-	wrong.password = "sweetrol";
-	CHECK(f.Refused(1, wrong) == "Wrong password.");
+	CHECK(f.RefusedWith(1, Fixture::MakeHello("Guesser"), "sweetrol") == "Wrong password.");
 	CHECK(f.fake->WaitDisconnected(1));
 	CHECK(f.LoggedSoon("server: refused fake 1: wrong password"));
 
-	CHECK(f.Refused(2, Fixture::MakeHello("NoPassword")) == "Wrong password.");
+	CHECK(f.RefusedWith(2, Fixture::MakeHello("NoPassword"), "") == "Wrong password.");
 
-	auto right = Fixture::MakeHello("Friend");
-	right.password = "sweetroll";
-	const auto welcome = f.Join(3, right);
+	const auto welcome = f.JoinWith(3, Fixture::MakeHello("Friend"), "sweetroll");
 	REQUIRE(welcome);
 	CHECK(welcome->playerId == 1);
 
@@ -182,6 +179,48 @@ TEST("server: more players than the protocol allows are never let in, whatever t
 		REQUIRE(f.Join(peer, Fixture::MakeHello(std::format("P{}", peer))));
 	}
 	CHECK(f.Refused(100, Fixture::MakeHello("Late")) == std::format("The game is full ({} players).", Protocol::MAX_PLAYERS));
+}
+
+TEST("server: ten and sixteen players: each one's state reaches every other, once, and one more is refused")
+{
+	static_assert(Protocol::MAX_PLAYERS >= 16);
+	for (const std::size_t players : { std::size_t{ 10 }, std::size_t{ 16 } }) {
+		Server::Options options;
+		options.maxPlayers = players;
+		Fixture f{ options };
+		for (PeerId peer = 1; peer <= players; ++peer) {
+			REQUIRE(f.Join(peer, Fixture::MakeHello(std::format("P{}", peer))));
+		}
+		REQUIRE(f.fake->Settle());
+		for (PeerId peer = 1; peer <= players; ++peer) {
+			(void)f.fake->Take(peer);
+		}
+		for (PeerId peer = 1; peer <= players; ++peer) {
+			f.fake->Deliver(peer, Protocol::Encode(StateAt(1, static_cast<float>(peer))));
+		}
+		REQUIRE(f.fake->Settle());
+		for (PeerId peer = 1; peer <= players; ++peer) {
+			std::set<std::uint32_t> from;
+			for (const auto& remote : RemoteStates(f, peer)) {
+				CHECK(remote.playerId != peer);  // player ids are handed out in join order: peer n is player n
+				CHECK(remote.state.x == static_cast<float>(remote.playerId));
+				from.insert(remote.playerId);
+			}
+			CHECK(from.size() == players - 1);
+		}
+		CHECK(f.Refused(100, Fixture::MakeHello("Late")) == std::format("The game is full ({} players).", players));
+	}
+}
+
+TEST("server: the host's upload of states grows as the square of the players, and the limit is the most its budget carries")
+{
+	CHECK(Protocol::HostStateBytesPerSecond(1) == 0u);
+	CHECK(Protocol::HostStateBytesPerSecond(2) == 20u * 80u);
+	CHECK(Protocol::HostStateBytesPerSecond(10) == 81u * 20u * 80u);    // 130 KB/s
+	CHECK(Protocol::HostStateBytesPerSecond(16) == 225u * 20u * 80u);   // 360 KB/s, about 2.9 Mbit/s
+	CHECK(Protocol::HostStateBytesPerSecond(Protocol::MAX_PLAYERS) <= Protocol::HOST_STATE_BUDGET);
+	CHECK(Protocol::HostStateBytesPerSecond(Protocol::MAX_PLAYERS + 1) > Protocol::HOST_STATE_BUDGET);
+	CHECK(Protocol::Encode(Protocol::RemoteState{}).size() <= Protocol::STATE_WIRE_BYTES - 28);  // with IPv4 and UDP's 28
 }
 
 namespace
@@ -239,7 +278,10 @@ TEST("server: another load order is let in, its other plugins added to the table
 	Fixture    f;
 	const auto host = HelloWith("Host", { "Skyrim.esm", "Update.esm", "Dawnguard.esm", "BigMod.esp" }, { "Small.esl" });
 	REQUIRE(f.Join(1, host));
+	REQUIRE(f.fake->Settle());  // the rules come after the welcome: all of it taken here, not counted as news below
 	CHECK(TablesSent(f, 1).size() == 1u);
+	REQUIRE(f.fake->Settle());
+	f.fake->Take(1);  // what follows a welcome (the session's level)
 
 	// The joiner lacks BigMod.esp and has two plugins the host lacks, in another order.
 	const auto joiner = HelloWith("Joiner", { "Skyrim.esm", "Mine.esp", "Update.esm", "Dawnguard.esm" }, { "MyLight.esl", "Small.esl" });
@@ -335,6 +377,34 @@ TEST("server: a whole Skyrim load order is let in, and one that differs from it 
 	REQUIRE(f.Join(3, other));
 	CHECK(TablesSent(f, 3) == Tables(host.plugins));
 	CHECK(f.LoggedSoon("server: fake 3 has another load order (1 plugins the session has not, 1 of the session's it lacks)"));
+}
+
+TEST("server: each player hears the plugins of every other, after their join, and none of a hello without a list")
+{
+	Fixture f;
+	const auto wait = std::chrono::seconds(30);
+	auto       first = Fixture::MakeHello("First");
+	first.plugins = { "Skyrim.esm", "One.esp" };
+	auto second = Fixture::MakeHello("Second");
+	second.plugins = { "Skyrim.esm", "Two.esp" };
+	REQUIRE(f.Join(1, first));
+	const auto two = f.Join(2, second);
+	REQUIRE(two);
+	const auto toFirst = f.fake->WaitFor(1, Fixture::Type(MT::kPlayerMods), wait);
+	REQUIRE(toFirst);
+	CHECK((Protocol::DecodePlayerMods(*toFirst) == Protocol::PlayerMods{ two->playerId, second.plugins }));
+	const auto toSecond = f.fake->WaitFor(2, Fixture::Type(MT::kPlayerMods), wait);
+	REQUIRE(toSecond);
+	CHECK(Protocol::DecodePlayerMods(*toSecond)->plugins == first.plugins);
+	(void)f.fake->Take(1);
+	REQUIRE(f.Join(3, Fixture::MakeHello("None")));
+	REQUIRE(f.fake->Settle());
+	bool joined = false;
+	for (const auto& packet : f.fake->Take(1)) {
+		joined = joined || Protocol::PeekType(packet) == MT::kPlayerJoined;
+		CHECK(Protocol::PeekType(packet) != MT::kPlayerMods);
+	}
+	CHECK(joined);
 }
 
 TEST("server: an empty session takes the next player's load order and plugin table")
@@ -434,11 +504,15 @@ TEST("server: the host is the game on this machine with the host's identity, and
 	options.hostIdentity = 0x4057;
 	Fixture f{ options };
 
-	// The same identity from another machine is an ordinary player.
-	const auto remote = f.Join(1, Fixture::MakeHello("Copycat", 0x4057));
+	// The same identity from another machine is an ordinary player: on a server of its own (--host-identity) it may well be
+	// the host, who plays from another PC today.
+	const auto remote = f.Join(1, Fixture::MakeHello("Host elsewhere", 0x4057));
 	REQUIRE(remote);
 	CHECK(remote->hostId == 0);
-	f.fake->Drop(1);
+	const auto again = f.Join(9, Fixture::MakeHello("Host elsewhere", 0x4057));  // ... and comes back as anyone does
+	REQUIRE(again);
+	CHECK(again->playerId == remote->playerId);
+	f.fake->Drop(9);
 	REQUIRE(f.fake->Settle());
 
 	// Another program on this machine (a bot) is an ordinary player too.
@@ -453,6 +527,10 @@ TEST("server: the host is the game on this machine with the host's identity, and
 	CHECK(host->hostId == host->playerId);
 	CHECK(f.LoggedSoon(", the host ("));
 
+	// The host is in: their place is not to be taken from another machine, and nobody is told to delete anything.
+	CHECK(f.Refused(6, Fixture::MakeHello("Copycat", 0x4057)) == Text::GetEnglish("reject.elsewhere"));
+	CHECK(f.server.Players() == 2);
+
 	const auto friendWelcome = f.Join(4, Fixture::MakeHello("Friend", 0x2222));
 	REQUIRE(friendWelcome);
 	CHECK(friendWelcome->hostId == host->playerId);
@@ -463,6 +541,51 @@ TEST("server: the host is the game on this machine with the host's identity, and
 	const auto late = f.Join(5, Fixture::MakeHello("Late", 0x3333));
 	REQUIRE(late);
 	CHECK(late->hostId == 0);
+}
+
+TEST("server: a copy of the host's identity never takes the host's place; the host's own game on a new connection does")
+{
+	Server::Options options;
+	options.hostIdentity = 0x4057;
+	options.hostToken.assign(Protocol::CHALLENGE_PROOF_SIZE, 0x5A);
+	options.password = "sweetroll";
+	Fixture    f{ options };
+	const auto copy = Fixture::MakeHello("Copycat", 0x4057);
+	auto       own = Fixture::MakeHello("Host", 0x4057);
+	own.proof = options.hostToken;
+	const auto why = std::string{ Text::GetEnglish("reject.host_identity") };
+
+	CHECK(f.Refused(1, copy) == why);  // before the host is in, too
+	f.fake->SetLocal(2);
+	const auto host = f.Join(2, own);  // the server's own game: no password asked of it
+	REQUIRE(host);
+	CHECK(host->hostId == host->playerId);
+
+	CHECK(f.Refused(3, copy) == why);
+	f.fake->SetLocal(4);  // a second game on this PC, with the same folder
+	CHECK(f.Refused(4, copy) == why);
+	auto guess = own;
+	guess.proof[31] ^= 1;
+	f.fake->SetLocal(5);
+	CHECK(f.Refused(5, guess) == why);
+	CHECK(f.Refused(6, own) == why);  // not from this machine, whatever it says
+	CHECK(f.server.Players() == 1);
+	CHECK(!f.fake->WaitDisconnected(2, std::chrono::milliseconds(50)));
+
+	f.fake->SetLocal(7);
+	const auto again = f.Join(7, own);
+	REQUIRE(again);
+	CHECK(again->playerId == host->playerId);
+	CHECK(again->hostId == again->playerId);
+	CHECK(f.fake->WaitDisconnected(2));
+
+	// The token opens nothing for anyone else.
+	auto other = Fixture::MakeHello("Bo", 0xB0);
+	other.proof = options.hostToken;
+	f.fake->SetLocal(8);
+	f.fake->Connect(8);
+	f.fake->Deliver(8, Protocol::Encode(other));
+	CHECK(f.Challenged(8));
 }
 
 TEST("server: a player's state is passed on to the others, unreliably, and not back to its sender")
@@ -861,4 +984,18 @@ TEST("server: the same looks sent again and again spend none of the budget")
 	const auto sent = SentLooks(f, 1);
 	REQUIRE(sent.size() == 2);
 	CHECK(sent[1].first.looks == changed);  // at once: the repeats used up nothing
+}
+
+TEST("server: a password set while the session runs is asked of the next to join, and those in stay in")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
+	f.server.SetPassword("sweetroll");
+	CHECK(f.RefusedWith(2, Fixture::MakeHello("Bo"), "") == "Wrong password.");
+	CHECK(f.JoinWith(3, Fixture::MakeHello("Cy"), "sweetroll"));
+	f.server.SetPassword("");
+	CHECK(f.Join(4, Fixture::MakeHello("Di")));
+	REQUIRE(f.fake->Settle());  // the count is the loop's, said after the welcome
+	CHECK(f.server.Players() == 3);
+	CHECK(!f.Logged("sweetroll"));
 }

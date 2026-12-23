@@ -3,7 +3,9 @@
 #include "Text.h"
 #include "game/Damage.h"
 #include "game/DownRules.h"
+#include "game/Duels.h"
 #include "game/EngineAction.h"
+#include "game/HostRules.h"
 #include "game/LocalPlayer.h"
 #include "game/RemotePlayers.h"
 
@@ -17,6 +19,7 @@ namespace Downed
 		{
 			DownRules::Said         said = DownRules::Said::kUp;
 			std::uint16_t           secondsLeft = 0;
+			std::uint32_t           sentMs = 0;  // when their game last said it, on its clock
 			DownRules::Helper       helper;
 			DownRules::StandInKneel kneel;
 			bool                    toldDown = false;     // our player was told they are down
@@ -106,6 +109,8 @@ namespace Downed
 		{
 			DownRules::Facts facts;
 			facts.friends = a_friends > 0;
+			facts.downFor = HostRules::DownFor();
+			facts.duel = Duels::Fighting();
 			const auto base = a_player->GetActorBase();
 			const bool actorFlag = a_player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kEssential);
 			facts.ours = oursOn && actorFlag;
@@ -155,10 +160,14 @@ namespace Downed
 				GiveHealth(a_player);
 			}
 			if (a_step.wentDown) {
-				logs::info("Downed: our player is down; waiting {} s for a friend's help", DownRules::BLEED_OUT.count());
+				if (self.InDuel()) {
+					logs::info("Downed: our player is down in a duel; up by themselves in {} s", DownRules::DUEL_DOWN.count());
+				} else {
+					logs::info("Downed: our player is down; waiting {} s for a friend's help", HostRules::DownFor().count());
+				}
 				// What took its health, blow by blow (Damage): the evidence of a down nobody expected.
 				logs::info("Downed: our player's last losses (30 s): {}", Damage::OurLosses(std::chrono::seconds{ 30 }));
-				Show(Text::Format("down.you", { { "n", static_cast<int>(DownRules::BLEED_OUT.count()) } }));
+				Show(self.InDuel() ? Text::Get("down.duel") : Text::Format("down.you", { { "n", static_cast<int>(HostRules::DownFor().count()) } }));
 				// A stored set of controls left from before is what the engine's up puts back (DownRules::StoredOnDown).
 				if (const auto map = RE::ControlMap::GetSingleton()) {
 					std::uint32_t enabled = 0;
@@ -171,6 +180,9 @@ namespace Downed
 						map->SetControlsState(enabled, *fixed);
 					}
 				}
+			}
+			if (a_step.ownUp) {
+				logs::info("Downed: our player gets up by themselves: they went down in a duel ({} so far)", self.counts.ownUps);
 			}
 			if (a_step.remind != 0) {
 				Show(Text::Format("down.left", { { "n", a_step.remind } }));
@@ -330,6 +342,11 @@ namespace Downed
 		}
 	}
 
+	bool OursIsDown()
+	{
+		return self.Now() != DownRules::Phase::kUp;
+	}
+
 	void Started(std::uint32_t a_ourId)
 	{
 		ourId = a_ourId;
@@ -354,7 +371,7 @@ namespace Downed
 		Apply(player, step, now);
 		if (a_send && (step.say || self.Says() != lastSaid)) {
 			lastSaid = self.Says();
-			a_send(Protocol::Encode(Protocol::Downed{ .state = static_cast<std::uint8_t>(lastSaid), .secondsLeft = static_cast<std::uint16_t>(self.SecondsLeft(now)) }), true);
+			a_send(Protocol::Encode(Protocol::Downed{ .state = static_cast<std::uint8_t>(lastSaid), .secondsLeft = static_cast<std::uint16_t>(self.SecondsLeft(now)), .sentMs = Protocol::SentMs(now) }), true);
 		}
 		Friends(player, facts, a_send, now);
 	}
@@ -365,6 +382,10 @@ namespace Downed
 			return;
 		}
 		auto&      f = friends[a_msg.player];
+		if (Protocol::SentAfter(f.sentMs, a_msg.sentMs)) {
+			return;  // older than what we know
+		}
+		f.sentMs = a_msg.sentMs;
 		const auto said = static_cast<DownRules::Said>(a_msg.state);
 		if (said != f.said) {
 			++downsHeard;
@@ -438,11 +459,11 @@ namespace Downed
 		const auto state = player ? player->AsActorState() : nullptr;
 		const auto now = Clock::now();
 		const auto& c = self.counts;
-		std::string out = std::format("phase={} said={} secondsLeft={} oursOn={} essential={} noRecovery={} lifeState={} downs={} helped={} helpsRefused={} gotUp={} upElsewise={} flagless={} standUps={} bledOut={}"
+		std::string out = std::format("phase={} said={} secondsLeft={} oursOn={} essential={} noRecovery={} lifeState={} downs={} helped={} helpsRefused={} ownUps={} gotUp={} upElsewise={} flagless={} standUps={} bledOut={}"
 									  " neverUp={} kills={} cameraFixes={} camerasStuck={} helpsIn={} helpsSent={} downsHeard={} kneels={} kneelsTurnedAway={}",
 			DownRules::PhaseName(self.Now()), DownRules::SaidName(self.Says()), self.SecondsLeft(now), oursOn ? 1 : 0,
 			player && player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kEssential) ? 1 : 0, player && player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kNoBleedoutRecovery) ? 1 : 0, state ? std::to_underlying(state->GetLifeState()) : 0u,
-			c.downs, c.helped, c.helpsRefused, c.gotUp, c.upElsewise, c.flagless, c.standUps, c.bledOut, c.neverUp, c.kills, c.cameraFixes, c.camerasStuck, helpsIn, helpsSent, downsHeard, kneels,
+			c.downs, c.helped, c.helpsRefused, c.ownUps, c.gotUp, c.upElsewise, c.flagless, c.standUps, c.bledOut, c.neverUp, c.kills, c.cameraFixes, c.camerasStuck, helpsIn, helpsSent, downsHeard, kneels,
 			kneelsTurnedAway);
 		// Our player's health now, and its most: a down read beside what took it (`damage ours`).
 		if (const auto values = player ? player->AsActorValueOwner() : nullptr) {

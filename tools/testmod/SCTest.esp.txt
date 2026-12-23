@@ -1,0 +1,8 @@
+coop-rules 1
+game skyrimse
+plugin SCTest.esp
+
+# the test plugin's exceptions, for tools\fastlane\modhost.lane: they count only when the game is the session's host
+SCTestStory   20   everyone-moves   warn=5   # the way to Whiterun's inn
+SCTestErrand  *    dont-share
+SCTestGone    *    share            # no such quest: said in the log, left out

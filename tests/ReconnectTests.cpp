@@ -199,18 +199,22 @@ TEST("reconnect: with Steam's own connection down it waits for that, says so onc
 	CHECK(!down.Trying());
 }
 
-TEST("reconnect: a goodbye is the host stopping only to one who was let in; before that it is tried again")
+TEST("reconnect: a goodbye is the host stopping to one who was let in or waits for its answer; before that it is tried again")
 {
-	CHECK(HowEnded(false, false, true, true) == End::kHostClosed);
-	CHECK(HowEnded(false, false, true, false) == End::kLost);  // too slow to say hello, in a long load
-	CHECK(HowEnded(false, false, false, true) == End::kLost);
-	CHECK(HowEnded(false, true, true, true) == End::kTurnedAway);
-	CHECK(HowEnded(false, true, true, false) == End::kTurnedAway);
-	CHECK(HowEnded(true, false, true, true) == End::kHosted);
+	CHECK(HowEnded(false, false, true, true, false) == End::kHostClosed);
+	CHECK(HowEnded(false, false, true, false, false) == End::kLost);  // too slow to say hello, in a long load
+	CHECK(HowEnded(false, false, false, true, false) == End::kLost);
+	CHECK(HowEnded(false, true, true, true, false) == End::kTurnedAway);
+	CHECK(HowEnded(false, true, true, false, false) == End::kTurnedAway);
+	CHECK(HowEnded(true, false, true, true, false) == End::kHosted);
+	// While the host was asked: it stopped hosting, so no more tries; a line that broke is tried again.
+	CHECK(HowEnded(false, false, true, false, true) == End::kHostClosed);
+	CHECK(HowEnded(false, false, false, false, true) == End::kLost);
+	CHECK(HowEnded(false, true, true, false, true) == End::kTurnedAway);
 
 	auto keeper = Lost();
 	CHECK(keeper.Step(START + DELAY, true, false, false) == Do::kTry);
-	CHECK(keeper.Ended(HowEnded(false, false, true, false), true, START + 16s));
+	CHECK(keeper.Ended(HowEnded(false, false, true, false, false), true, START + 16s));
 	CHECK(TriesAgain(keeper, START + 16s));
 }
 

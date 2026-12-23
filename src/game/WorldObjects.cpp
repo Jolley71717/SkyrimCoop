@@ -1,12 +1,15 @@
+#include "game/OldWords.h"
 #include "game/WorldObjects.h"
 
 #include "MainThread.h"
+#include "UseMarkBook.h"
 
 #include "DevLine.h"
 #include "game/ContainerEvent.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
+#include "game/QuestSync.h"
 #include "game/RefRules.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
@@ -17,10 +20,14 @@
 #include "game/UseRules.h"
 #include "game/VtableHook.h"
 #include "game/WayBack.h"
+#include "game/WorldRecord.h"
 #include "net/FormsCommand.h"
 
 #include <atomic>
+#include <condition_variable>
 #include <mutex>
+#include <thread>
+#include <utility>
 
 // windows.h names GetObject a macro (GetObjectA); a Papyrus variable's GetObject is CommonLib's own.
 #ifdef GetObject
@@ -47,7 +54,9 @@ namespace WorldObjects
 			Kind        kind = Kind::kOpenClose;
 			RE::FormID  ref = 0;
 			bool        byOurPlayer = false;
-			bool        byLoad = false;  // kTrigger: our player was put in during a load, not walked in (TriggerRules::Said)
+			TriggerRules::Telling telling = TriggerRules::Telling::kNow;  // kTrigger: when it is said (a load's: TriggerRules::Said)
+			bool        shared = false;  // kTrigger: a shared one ...
+			TriggerRules::Walk walk = TriggerRules::Walk::kSay;  // ... and what this walk into it is
 			// Our player's use of a mechanism, read in the activate event's sink as it was made, before the mechanism's
 			// script ran (UseRules: "what a use did"): when, what it lends, and the references near it enabled or not.
 			bool                                         read = false;
@@ -67,11 +76,18 @@ namespace WorldObjects
 		RefRules::Book      book;
 		RefRules::Outbox    outbox;
 		RefRules::Pending   pending;
+		RefRules::LateWords late;
+		OldWords::Doors     words;  // all the session said, and what of it is a last character's world's (kept across loads)
 		RefRules::Again     again;     // reports the server answered busy, to send again
 		RefRules::Settle    settle;    // a friend's use made here: its script runs before the words it caused apply
 		RefRules::OpenWatch watch;     // open states read near our player, for changes no event told of
 		bool                askAgain = false;
+		std::uint32_t       listBehind = 0;  // the developer command `refs late`: the list with this area comes right behind our next walk into it
+		std::atomic<bool>   newWorld{ false };  // a save loaded or a new game begun, our player not in it yet (the walk hooks ask)
 		Clock::time_point   nextRetry{};
+		Clock::time_point   nextReadAhead{};
+		constexpr auto      READ_AHEAD_EVERY = std::chrono::seconds(1);
+		constexpr float     READ_AHEAD = 6000.0f;  // units round our player: some ten seconds of running
 		Clock::time_point   nextScan{};
 
 		struct Counts
@@ -80,6 +96,7 @@ namespace WorldObjects
 			std::uint64_t sent = 0;      // reports sent
 			std::uint64_t paced = 0;     // ... of them held a while first (RefRules::Outbox)
 			std::uint64_t heard = 0;     // words of the session
+			std::uint64_t oldWorld = 0;  // ... of a last character's world: not made
 			std::uint64_t applied = 0;   // ... brought a reference here to them
 			std::uint64_t same = 0;      // ... found it so already
 			std::uint64_t waited = 0;    // ... waited for the reference to load
@@ -177,6 +194,16 @@ namespace WorldObjects
 				std::lock_guard guard{ lock };
 				return book.Listening(a_now);
 			}
+			[[nodiscard]] std::vector<Protocol::UseEffect> TakeMatched()
+			{
+				std::lock_guard guard{ lock };
+				return book.TakeMatched();
+			}
+			[[nodiscard]] bool Awaits(std::uint32_t a_ref)
+			{
+				std::lock_guard guard{ lock };
+				return book.Awaits(a_ref);
+			}
 			[[nodiscard]] MirrorCounts Read()
 			{
 				std::lock_guard guard{ lock };
@@ -193,6 +220,42 @@ namespace WorldObjects
 			UseRules::Mirror book;
 		};
 		LockedMirror mirror;
+		// The session's last words on pieces uses switched or moved that are not made here yet (kUseMarks, and effects on what is
+		// not loaded): tried again as they load. Main thread.
+		UseMarkBook       waitingMarks;
+		Clock::time_point nextMarkTry{};
+		RefRules::LateWords    lateMarks;     // of them, those that came while our player was in the piece's cell
+		UseRules::RefusedPlays refusedPlays;  // ... and those whose animation the graph did not take
+		UseRules::OwnChanges   ownChanges;
+		// The kept pieces loaded here (WorldRecord::PiecesHere), whose changes are followed whoever makes them.
+		UseRules::PieceWatch pieceWatch;
+		UseRules::PieceSays  pieceSays;
+		UseRules::PieceFlips pieceFlips;
+		Clock::time_point    nextPieceScan{};
+		// ... and for the animation hook, on any thread.
+		struct LockedRefs
+		{
+			void Set(std::unordered_set<std::uint32_t> a_refs)
+			{
+				std::lock_guard guard{ lock };
+				refs = std::move(a_refs);
+				any.store(!refs.empty(), std::memory_order_relaxed);
+			}
+			[[nodiscard]] bool Has(std::uint32_t a_ref)
+			{
+				if (!any.load(std::memory_order_relaxed)) {
+					return false;
+				}
+				std::lock_guard guard{ lock };
+				return refs.contains(a_ref);
+			}
+
+		private:
+			std::mutex                        lock;
+			std::unordered_set<std::uint32_t> refs;
+			std::atomic<bool>                 any{ false };
+		};
+		LockedRefs followed;
 		// A friend's use's disable of the mount our player rides here, held until our player is off it (Riding::
 		// HoldForOurRide: the game's own way off first; RideRules.h, "An actor leaving the world"), at most RIDE_HOLD_MOST,
 		// then dropped: never disabled under our player. Main thread.
@@ -279,6 +342,7 @@ namespace WorldObjects
 			N made{ 0 };           // a friend's use's effects made here
 			N already{ 0 };        // ... found so here already (an enable or disable)
 			N unloaded{ 0 };       // ... on a reference not loaded here (not made)
+			N marksMade{ 0 };      // the session's last words on pieces made here, now or as they loaded
 			N refusedKind{ 0 };    // ... an enable or disable this game does not make of that kind (a carryable's disable)
 			N notes{ 0 };          // animation events read (while a use was watched or made here)
 			N early{ 0 };          // ... of them read before the tick began the use's watch (the sink's start counts)
@@ -286,23 +350,31 @@ namespace WorldObjects
 		UseCounts useCounts;
 
 		// ---- trigger areas (TriggerRules; docs/DESIGN.md, "Trigger areas") ----
-		TriggerRules::Recent triggerRecent;  // our player's walks into triggers (the tick's)
+		std::mutex          walksLock;  // the triggers' events come on the thread their volumes are updated on
+		TriggerRules::Walks walks;      // under walksLock: our player's walks into triggers, and the friends' made here
 		struct TriggerCounts
 		{
 			using N = std::atomic<std::uint64_t>;
 			N entered{ 0 };    // our player walked into a trigger (the engine's enter event)
 			N said{ 0 };       // ... a shared one, said to the session
 			N notShared{ 0 };  // ... one of no other class (runtime, no OnTriggerEnter, a trap's)
-			N byLoad{ 0 };     // ... one our player was put into during a load (a coc, a door), not walked into: not said
+			N byLoad{ 0 };     // ... one a loaded save had them stand in: not said
+			N arrived{ 0 };    // ... one a door, a journey or a coc put them into: said once they were in the world
+			N restored{ 0 };   // gates back on the session's word after a walk of ours into an area the group had set off before
 			N heard{ 0 };      // a friend's set-off heard
-			N ours{ 0 };       // ... set off here with our player
-			N standIn{ 0 };    // ... set off here with their stand-in
+			N made{ 0 };       // ... set off here
+			N kept{ 0 };       // set-offs of the group's from before (the server's list), heard
 			N refused{ 0 };    // ... not set off here (TriggerRules::Verdict, the last in lastTrigger)
 			N dropped{ 0 };    // a stand-in's own trigger event here not sent to a shared trigger's scripts (the hook)
 			N hookedEvents{ 0 };  // how many of the three sinks are hooked (0 to 3)
 		};
 		TriggerCounts triggerCounts;
+		std::atomic<bool> inSession{ false };  // the walk hooks ask it off the main thread
 		std::string   lastTrigger = "none";
+
+		// Whether trigger areas are shared: asked for, and the script machine's three sinks hooked. Without them a stand-in's own
+		// walk would set one off as well as its friend's word.
+		bool Sharing() { return Config::Get().shareTriggers && triggerCounts.hookedEvents.load() == 3; }
 
 		// The last time our player used a mechanism (the activate event's sink, Clock ticks; 0 for never): the hook reads
 		// animation events for LISTEN_GRACE after it, whether or not the tick has set `listening` yet.
@@ -345,14 +417,14 @@ namespace WorldObjects
 					return Original(a_this, a_event);
 				}
 				const auto now = Clock::now();
-				if (!listening.load(std::memory_order_relaxed) && !OwnUseRecent(now)) {
+				const auto id = static_cast<RE::TESObjectREFR*>(a_this)->GetFormID();
+				if (!listening.load(std::memory_order_relaxed) && !OwnUseRecent(now) && !followed.Has(id)) {
 					return Original(a_this, a_event);
 				}
 				const char* name = a_event.c_str();
 				if (!name || name[0] == '\0') {
 					return Original(a_this, a_event);
 				}
-				const auto id = static_cast<RE::TESObjectREFR*>(a_this)->GetFormID();
 				if (mirror.Repeat(id, name, now)) {
 					return false;  // made here already for a friend's use: the graph never plays it twice
 				}
@@ -439,25 +511,46 @@ namespace WorldObjects
 			return facts;
 		}
 
+		// The cell our player is in; 0 when none.
+		std::uint32_t OurCell()
+		{
+			const auto player = Player();
+			const auto cell = player ? player->GetParentCell() : nullptr;
+			return cell ? cell->GetFormID() : 0;
+		}
+
+		// A word that comes late, on a door in the cell our player is in: LateWords.
+		void Late(const RefState& a_state)
+		{
+			late.Heard(a_state.refId, a_state.cell, OurCell());
+		}
+
+		// Its lock alone, which is read without its 3D too.
+		void ReadLock(RE::TESObjectREFR* a_ref, RefState& a_out)
+		{
+			if (const auto lock = a_ref->GetLock()) {
+				a_out.locked = lock->IsLocked() ? RefState::kYes : RefState::kNo;
+				// locked: the game's own level (a leveled lock scaled to this player); unlocked: the lock's own number,
+				// unless it is leveled (its level then depends on the player, so it is not said)
+				if (lock->IsLocked()) {
+					a_out.lockLevel = RefRules::LevelOf(static_cast<int>(lock->GetLockLevel(a_ref)));
+				} else if (!lock->flags.any(RE::REFR_LOCK::Flag::kLeveled)) {
+					a_out.lockLevel = RefRules::LevelOfBase(lock->baseLevel);
+				}
+			} else {
+				a_out.locked = RefState::kNo;
+			}
+		}
+
 		// What the reference reads here, whole: its open state (none for what has none) and its lock (a reference with
 		// no lock reads unlocked, its level not known).
 		RefState Read(RE::TESObjectREFR* a_ref)
 		{
 			RefState state;
 			state.refId = a_ref->GetFormID();
+			state.cell = WorldRecord::CellOf(a_ref);
 			state.open = RefRules::OpenOf(static_cast<int>(RE::BGSOpenCloseForm::GetOpenState(a_ref)));
-			if (const auto lock = a_ref->GetLock()) {
-				state.locked = lock->IsLocked() ? RefState::kYes : RefState::kNo;
-				// locked: the game's own level (a leveled lock scaled to this player); unlocked: the lock's own number,
-				// unless it is leveled (its level then depends on the player, so it is not said)
-				if (lock->IsLocked()) {
-					state.lockLevel = RefRules::LevelOf(static_cast<int>(lock->GetLockLevel(a_ref)));
-				} else if (!lock->flags.any(RE::REFR_LOCK::Flag::kLeveled)) {
-					state.lockLevel = RefRules::LevelOfBase(lock->baseLevel);
-				}
-			} else {
-				state.locked = RefState::kNo;
-			}
+			ReadLock(a_ref, state);
 			return state;
 		}
 
@@ -466,71 +559,216 @@ namespace WorldObjects
 			return a_id != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_id) : nullptr;
 		}
 
-		// Whether a bound script of a_ref answers OnTriggerEnter: a function of that name in the script's own type or one
-		// it extends, in the empty state or a named one (TriggerRules). The names of the scripts that do go to a_names when
-		// asked (the developer channel). Any thread: the script machine's bound scripts are read under its own lock.
-		bool AnswersEnter(RE::TESObjectREFR* a_ref, std::string* a_names = nullptr)
+		// ---- what a trigger's scripts do (TriggerScripts), read from their own files ----
+
+		// The scripts' files read so far, by type (none: it could not be read), and what each type's answer to a walk in does.
+		// A script's code does not change as the game runs, so each is read once: ahead of our player, on a thread of its own
+		// (ReadAhead), or by whoever asks before that. scriptsLock is over the two maps alone, never held while a file is read.
+		struct ScriptAnswer
 		{
-			using namespace RE::BSScript;
-			const auto vm = Internal::VirtualMachine::GetSingleton();
-			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
-			if (!a_ref || !policy) {
-				return false;
+			bool          answers = false;
+			std::uint32_t does = TriggerScripts::kNothing;
+		};
+		std::mutex                                                    scriptsLock;
+		std::unordered_map<std::string, std::optional<PexRead::Script>> scriptFiles;
+		std::unordered_map<std::string, ScriptAnswer>                 scriptAnswers;
+		constexpr std::size_t                                         MAX_SCRIPT = 4 << 20;
+		std::atomic<std::uint64_t>                                    readAhead{ 0 };   // answers read by the thread
+		std::atomic<std::uint64_t>                                    readInGame{ 0 };  // ... and by the game's own, not read ahead in time
+
+		// A type's compiled script, through the game's own file system (loose or in an archive), as the script machine's
+		// own loader opens it (SkyrimScript::Store::Open +9CEAC0: "Scripts/<type>.pex").
+		std::optional<PexRead::Script> ReadScript(std::string_view a_type)
+		{
+			RE::BSResourceNiBinaryStream stream{ std::format("Scripts\\{}.pex", a_type) };
+			if (!stream.good()) {
+				return std::nullopt;
 			}
-			const auto handle = policy->GetHandleForObject(a_ref->GetFormType(), a_ref);
-			if (handle == policy->EmptyHandle()) {
-				return false;
+			std::vector<std::uint8_t> bytes;
+			for (bool ended = false; !ended && bytes.size() < MAX_SCRIPT;) {
+				constexpr std::uint32_t CHUNK = 4096;
+				const auto              at = bytes.size();
+				const auto              from = stream.tell();
+				bytes.resize(at + CHUNK);
+				if (!stream.read(bytes.data() + at, CHUNK)) {
+					const auto to = stream.tell();
+					bytes.resize(at + (to > from ? (std::min<std::size_t>)(CHUNK, to - from) : 0));
+					ended = true;
+				}
 			}
-			const auto named = [](const RE::BSTSmartPointer<IFunction>& a_func) {
-				return a_func && TriggerRules::SameName(a_func->GetName().c_str(), TriggerRules::ENTER_EVENT);
-			};
-			bool                answers = false;
-			RE::BSSpinLockGuard guard{ vm->attachedScriptsLock };
-			const auto          it = vm->attachedScripts.find(handle);
-			if (it == vm->attachedScripts.end()) {
-				return false;
+			return PexRead::Read(bytes);
+		}
+
+		// What it returns stays where it is (a map's entries do not move, and none is ever taken out or changed).
+		const PexRead::Script* ScriptOf(std::string_view a_type)
+		{
+			auto key = PexRead::Lowered(a_type);
+			{
+				std::lock_guard guard{ scriptsLock };
+				if (const auto it = scriptFiles.find(key); it != scriptFiles.end()) {
+					return it->second ? &*it->second : nullptr;
+				}
 			}
-			for (const auto& script : it->second) {
-				const auto object = script.get();
-				const auto type = object ? object->GetTypeInfo() : nullptr;
-				bool        found = false;
-				std::size_t depth = 0;
-				for (auto link = static_cast<const ObjectTypeInfo*>(type); link && !found && depth < 16; link = link->GetParent(), ++depth) {
-					const auto funcs = link->GetMemberFuncIter();
-					for (std::uint32_t i = 0; funcs && i < link->GetNumMemberFuncs() && !found; ++i) {
-						found = named(funcs[i].func);
-					}
-					const auto states = link->GetNamedStateIter();
-					for (std::uint32_t s = 0; states && s < link->GetNumNamedStates() && !found; ++s) {
-						const auto stateFuncs = states[s].GetFuncIter();
-						for (std::uint32_t i = 0; stateFuncs && i < states[s].GetNumFuncs() && !found; ++i) {
-							found = named(stateFuncs[i].func);
+			auto            read = ReadScript(a_type);
+			std::lock_guard guard{ scriptsLock };
+			const auto      it = scriptFiles.try_emplace(std::move(key), std::move(read)).first;  // two may have read it: the first stays
+			return it->second ? &*it->second : nullptr;
+		}
+
+		std::optional<ScriptAnswer> AnswerKnown(const std::string& a_key)
+		{
+			std::lock_guard guard{ scriptsLock };
+			const auto      it = scriptAnswers.find(a_key);
+			return it == scriptAnswers.end() ? std::nullopt : std::optional{ it->second };
+		}
+
+		ScriptAnswer AnswerOf(const std::string& a_type, bool a_ahead = false)
+		{
+			auto key = PexRead::Lowered(a_type);
+			if (const auto known = AnswerKnown(key)) {
+				return *known;
+			}
+			const TriggerScripts::Lookup lookup = [](std::string_view a_name) { return ScriptOf(a_name); };
+			ScriptAnswer                 answer;
+			if (!ScriptOf(a_type)) {
+				answer = { .answers = true, .does = TriggerScripts::kUnread };  // not known to do nothing: each game's own
+				logs::info("World: the script {} could not be read; an area that carries it stays each game's own", a_type);
+			} else if (TriggerScripts::AnswersEnter(a_type, lookup)) {
+				answer = { .answers = true, .does = TriggerScripts::Of(a_type, lookup) };
+			}
+			++(a_ahead ? readAhead : readInGame);
+			std::lock_guard guard{ scriptsLock };
+			return scriptAnswers.try_emplace(std::move(key), answer).first->second;
+		}
+
+		// The script types to read ahead, handed to a thread that lives as long as the game: it reads files and nothing of
+		// the game's world.
+		std::mutex               aheadLock;
+		std::condition_variable  aheadWake;
+		std::vector<std::string> ahead;               // under aheadLock
+		bool                     aheadRuns = false;  // ... this too
+
+		void ReadAhead(std::vector<std::string> a_types)
+		{
+			std::erase_if(a_types, [](const std::string& a_type) { return AnswerKnown(PexRead::Lowered(a_type)).has_value(); });
+			if (a_types.empty()) {
+				return;
+			}
+			std::lock_guard guard{ aheadLock };
+			ahead.insert(ahead.end(), std::make_move_iterator(a_types.begin()), std::make_move_iterator(a_types.end()));
+			if (!std::exchange(aheadRuns, true)) {
+				std::thread([] {
+					for (;;) {
+						std::vector<std::string> types;
+						{
+							std::unique_lock wait{ aheadLock };
+							aheadWake.wait(wait, [] { return !ahead.empty(); });
+							types.swap(ahead);
+						}
+						for (const auto& type : types) {
+							AnswerOf(type, true);
 						}
 					}
-				}
-				if (found) {
-					answers = true;
-					if (!a_names) {
-						break;
+				}).detach();
+			}
+			aheadWake.notify_one();
+		}
+
+		// A script bound to a reference, or to a quest alias it is in now.
+		struct Bound
+		{
+			std::string type;
+			std::string state;
+			bool        alias = false;
+		};
+
+		// The scripts a trigger event of a_ref reaches: its own, and those of the reference aliases it is in, as the script
+		// machine relays it (+9E3580: the reference's ExtraAliasInstanceArray, walked under its lock at +187920, each alias's
+		// handle asked for by type 0x8C, a reference alias, at +9E33E0; SE +92CF90). The aliases are read under that lock, the
+		// script machine's bound scripts under its own, one after the other, and nothing else is done under either.
+		std::vector<Bound> ScriptsOf(RE::TESObjectREFR* a_ref)
+		{
+			using namespace RE::BSScript;
+			std::vector<Bound> out;
+			const auto         vm = Internal::VirtualMachine::GetSingleton();
+			const auto         policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			if (!a_ref || !policy) {
+				return out;
+			}
+			std::vector<const RE::BGSBaseAlias*> aliases;
+			if (const auto held = a_ref->extraList.GetByType<RE::ExtraAliasInstanceArray>()) {
+				RE::BSReadLockGuard guard{ held->lock };
+				for (const auto* instance : held->aliases) {
+					if (instance && instance->alias) {
+						aliases.push_back(instance->alias);
 					}
-					*a_names += std::format("{}{}", a_names->empty() ? "" : ",", type->GetName() ? type->GetName() : "?");
 				}
 			}
-			return answers;
+			std::vector<std::pair<RE::VMHandle, bool>> handles{ { policy->GetHandleForObject(a_ref->GetFormType(), a_ref), false } };
+			for (const auto alias : aliases) {
+				handles.emplace_back(policy->GetHandleForObject(RE::BGSRefAlias::VMTYPEID, alias), true);
+			}
+			RE::BSSpinLockGuard guard{ vm->attachedScriptsLock };
+			for (const auto& [handle, alias] : handles) {
+				const auto it = handle == policy->EmptyHandle() ? vm->attachedScripts.end() : vm->attachedScripts.find(handle);
+				if (it == vm->attachedScripts.end()) {
+					continue;
+				}
+				for (const auto& script : it->second) {
+					const auto object = script.get();
+					const auto type = object ? object->GetTypeInfo() : nullptr;
+					if (type && type->GetName()) {
+						out.push_back({ type->GetName(), object->currentState.empty() ? std::string{} : std::string{ object->currentState.c_str() }, alias });
+					}
+				}
+			}
+			return out;
+		}
+
+		// What a_ref's scripts do together as someone walks in; the names of those that answer go to a_names when asked (the
+		// developer channel). Any thread.
+		struct AreaAnswer
+		{
+			bool          answers = false;                         // a script of its own does; an alias's alone makes no area of it
+			std::uint32_t does = TriggerScripts::kNothing;
+			std::uint32_t aliasDoes = TriggerScripts::kNothing;  // ... and its aliases' scripts
+			std::string   state;                                  // where its own scripts that move on by themselves stand (Walks::Ours)
+		};
+		AreaAnswer AnswerOf(RE::TESObjectREFR* a_ref, std::string* a_names = nullptr)
+		{
+			AreaAnswer all;
+			for (const auto& script : ScriptsOf(a_ref)) {
+				const auto one = AnswerOf(script.type);
+				if (!one.answers) {
+					continue;
+				}
+				(script.alias ? all.aliasDoes : all.does) |= one.does;
+				if (!script.alias) {
+					all.answers = true;
+					if ((one.does & TriggerScripts::kMovesOn) != 0) {
+						all.state += std::format("{}:{};", script.type, script.state);
+					}
+				}
+				if (a_names) {
+					*a_names += std::format("{}{}{}", a_names->empty() ? "" : ",", script.alias ? "alias:" : "", script.type);
+				}
+			}
+			return all;
 		}
 
 		// What a reference that sent a trigger event is (TriggerRules::Of reads it).
-		TriggerRules::Class TriggerClassOf(RE::TESObjectREFR* a_ref)
+		TriggerRules::Class TriggerClassOf(RE::TESObjectREFR* a_ref, const AreaAnswer& a_answer)
 		{
-			if (!a_ref) {
-				return TriggerRules::Class::kNoScript;
-			}
-			return TriggerRules::Of({
-				.shareable = RefRules::Shareable(a_ref->GetFormID()),
-				.answersEnter = AnswersEnter(a_ref),
-				.trap = Traps::IsTrap(a_ref),
-			});
+			return !a_ref ? TriggerRules::Class::kNoScript :
+			                TriggerRules::Of({
+								.shareable = RefRules::Shareable(a_ref->GetFormID()),
+								.answersEnter = a_answer.answers,
+								.does = a_answer.does,
+								.aliasDoes = a_answer.aliasDoes,
+								.trap = Traps::IsTrap(a_ref),
+							});
 		}
+		TriggerRules::Class TriggerClassOf(RE::TESObjectREFR* a_ref) { return TriggerClassOf(a_ref, AnswerOf(a_ref)); }
 
 		// The trigger's cell is attached here (a trigger box has no 3D of its own to be loaded).
 		bool TriggerHere(RE::TESObjectREFR* a_ref)
@@ -543,16 +781,25 @@ namespace WorldObjects
 		// +9E01A0, +0x168 OnTriggerLeave +9E0340: each sends the Papyrus event to the trigger's scripts and relays it to its
 		// aliases, +9E3580), slot 1 of each sink's vtable: a friend's stand-in in a shared trigger is not sent to its scripts
 		// (TriggerRules::DropStandInEvent), so the friend's word is the trigger's one source here. Any other reference's
-		// event, and any other trigger's, goes on to the game's own sink. On whichever thread the trigger's update runs.
+		// event, and any other trigger's, goes on to the game's own sink. Our player's own walk in is judged here too
+		// (OurWalk), before the scripts hear of it. On whichever thread the trigger's update runs.
+		bool IsOurPlayer(const RE::TESObjectREFR* a_ref);
+		bool OurWalk(RE::TESObjectREFR* a_trigger);  // whether the trigger's scripts are to have it
+
 		template <class E>
 		struct StandInTriggerHook
 		{
 			static RE::BSEventNotifyControl Thunk(RE::BSTEventSink<E>* a_this, const E* a_event, RE::BSTEventSource<E>* a_source)
 			{
 				if (a_event && a_event->caster && a_event->target && RemotePlayers::AnyStandIn() && RemotePlayers::IsStandInId(a_event->target->GetFormID()) &&
-					TriggerRules::DropStandInEvent(true, TriggerClassOf(a_event->caster.get()), Config::Get().shareTriggers)) {
+					TriggerRules::DropStandInEvent(true, TriggerClassOf(a_event->caster.get()), Sharing())) {
 					++triggerCounts.dropped;
 					return RE::BSEventNotifyControl::kContinue;
+				}
+				if constexpr (std::is_same_v<E, RE::TESTriggerEnterEvent>) {
+					if (a_event && a_event->caster && IsOurPlayer(a_event->target.get()) && !OurWalk(a_event->caster.get())) {
+						return RE::BSEventNotifyControl::kContinue;  // a friend's walk started it here just now
+					}
 				}
 				return Original(a_this, a_event, a_source);
 			}
@@ -604,10 +851,18 @@ namespace WorldObjects
 				return false;
 			}
 			const auto shares = RefRules::Of(FactsOf(ref));
-			const auto change = RefRules::Plan(a_want, RefRules::Shared(Read(ref), shares));
+			const auto whole = RefRules::Plan(a_want, RefRules::Shared(Read(ref), shares));
+			const auto change = late.Holds(a_want.refId) ? RefRules::Gently(whole) : whole;
+			const bool all = change == whole;  // else the rest waits until our player has left the cell
+			if (all) {
+				// This world has it, from here on (its record): the parts such a reference shares.
+				auto made = RefRules::Shared(a_want, shares);
+				made.cell = WorldRecord::CellOf(ref);
+				WorldRecord::Made(made);
+			}
 			if (!change.Any()) {
-				++counts.same;
-				return true;
+				counts.same += all ? 1 : 0;
+				return all;
 			}
 			NoteThread("a door's lock or open state written");
 			if (change.locked || change.level) {
@@ -633,7 +888,7 @@ namespace WorldObjects
 			logs::info("World: {:08X} ({}) brought to the session's word:{}{}{}", ref->GetFormID(), RefRules::KindName(FactsOf(ref)),
 				change.open ? (*change.open ? " opened" : " closed") : "", change.locked ? (*change.locked ? " locked" : " unlocked") : "",
 				change.level ? std::format(" level {}", *change.level) : "");
-			return true;
+			return all;
 		}
 
 		// ---- what a use did: the game side of UseRules ----
@@ -952,14 +1207,117 @@ namespace WorldObjects
 			return out;
 		}
 
+		// Whether a quest holds it in an alias: what a use did to it is that quest's own to bring about (docs/DESIGN.md, "What a
+		// use did").
+		bool QuestHolds(RE::TESObjectREFR* a_ref)
+		{
+			const auto held = a_ref ? a_ref->extraList.GetByType<RE::ExtraAliasInstanceArray>() : nullptr;
+			if (!held) {
+				return false;
+			}
+			RE::BSReadLockGuard guard{ held->lock };
+			return !held->aliases.empty();
+		}
+
+		// This world has it so now: it goes in the world's record, and no older word on it waits. A quest's is remembered nowhere.
+		void Stands(const Protocol::UseMark& a_mark, bool a_quest)
+		{
+			waitingMarks.Drop(a_mark);
+			pieceSays.Drop(a_mark);
+			pieceWatch.Set(a_mark);
+			if (!a_mark.event.empty()) {
+				pieceWatch.Live(a_mark.ref);
+			}
+			if (a_mark.on != Protocol::UseMark::kUnknown) {
+				lateMarks.Drop(a_mark.ref);
+				pieceFlips.Used(a_mark.ref);
+			}
+			if (a_quest) {
+				WorldRecord::Drop(a_mark);
+			} else {
+				WorldRecord::Made(a_mark);
+			}
+		}
+
+		// What our player's use did here, to be said to the others.
+		bool Did(std::uint32_t a_seq, RE::TESObjectREFR* a_ref, std::uint8_t a_what, std::string_view a_event, Clock::time_point a_at)
+		{
+			Protocol::UseEffect effect{ .ref = a_ref->GetFormID(), .what = a_what };
+			effect.event = std::string{ a_event.substr(0, Protocol::MAX_ANIM_EVENT) };
+			effect.cell = WorldRecord::CellOf(a_ref);
+			effect.quest = QuestHolds(a_ref);
+			if (!capture.Add(a_seq, effect.ref, a_what, a_event, a_at, effect.cell, effect.quest)) {
+				return false;
+			}
+			const auto mark = Protocol::MarkOf(effect);
+			ownChanges.Note(mark, Clock::now());
+			Stands(mark, effect.quest);
+			return true;
+		}
+
+		// An animation a use played in another game, played here: the hook passes it on as no use's of this game. Whether the
+		// graph took it.
+		bool PlayHere(RE::TESObjectREFR* ref, const Protocol::UseEffect& effect)
+		{
+			making = true;
+			const bool taken = ref->NotifyAnimationGraph(RE::BSFixedString{ effect.event.c_str() });
+			making = false;
+			animRing.Add(effect.ref, effect.event, true, Clock::now());
+			return taken;
+		}
+
+		// A friend's use's effect on what is not loaded here: made once it is, and owed to the host's world until then.
+		void Later(const Protocol::UseEffect& a_effect)
+		{
+			const auto mark = Protocol::MarkOf(a_effect);
+			if (mark.on != Protocol::UseMark::kUnknown) {
+				pieceFlips.Used(mark.ref);
+			}
+			if (a_effect.quest) {
+				waitingMarks.Drop(mark);  // the quest's own to bring about: an older word on it is true no more
+				WorldRecord::Drop(mark);
+			} else {
+				WorldRecord::Owe(mark);
+				(void)waitingMarks.Add(mark);
+			}
+		}
+
 		// The tick time the newest use's watch began at: animation events read before it were caught only because the
 		// activate event's sink began listening (counted as early).
 		Clock::time_point lastBegunAt{};
 
+		// Whether a kept animation can be played on it.
+		bool Plays(RE::TESObjectREFR* a_ref) { return AnimEffectOf(a_ref) || RefRules::Of(FactsOf(a_ref)).use; }
+
+		// A kept piece came to this with no use of ours: this world's word on it now, and the session's.
+		void PieceChanged(RE::TESObjectREFR* a_ref, Protocol::UseEffect a_effect, bool a_session, Clock::time_point a_now)
+		{
+			a_effect.cell = WorldRecord::CellOf(a_ref);
+			a_effect.quest = QuestHolds(a_ref);
+			Stands(Protocol::MarkOf(a_effect), a_effect.quest);
+			logs::info("World: {:08X}, which a use moved before, {} now", a_effect.ref,
+				a_effect.what == Protocol::UseEffect::kAnim ? std::format("played '{}'", a_effect.event) : a_effect.what == Protocol::UseEffect::kDisable ? "is disabled" : "is enabled");
+			if (!a_session) {
+				return;
+			}
+			if (a_effect.what != Protocol::UseEffect::kAnim) {
+				if (!pieceFlips.Note(a_effect.ref, a_effect.what == Protocol::UseEffect::kDisable, UseRules::PieceFlips::By::kSelf, mirror.Listening(a_now), a_now)) {
+					if (pieceFlips.Log(a_effect.ref)) {
+						logs::warn("World: {:08X} is switched back and forth, here and by the session's word; not said any more until it rests", a_effect.ref);
+					}
+					return;
+				}
+				if (!pieceWatch.MaySay(a_effect.ref, WorldRecord::Hosts(), a_now)) {
+					return;  // our own game's script as it loads, or against the session's word of just now
+				}
+			}
+			pieceSays.Add(std::move(a_effect), a_now);
+		}
+
 		// The animation events read since the last frame: each to the ring, and, while our player's use is watched, to the
 		// use whose mechanism is nearest in time and within reach. (The mirror's matches and repeats are read by the hook
 		// itself, as each is sent.)
-		void ReadNotes(Clock::time_point a_now)
+		void ReadNotes(bool a_session, Clock::time_point a_now)
 		{
 			auto read = TakeNotes();
 			std::uint64_t dropped = 0;
@@ -974,26 +1332,79 @@ namespace WorldObjects
 				return;
 			}
 			const auto watched = capture.Watched(a_now);
+			const auto ofUse = [&](const AnimNote& note, RE::TESObjectREFR* ref) {
+				for (const auto& use : watched) {
+					const auto mechanism = Find(use.mechanism);
+					const auto distance = Distance(mechanism, ref);
+					if (note.ref == use.mechanism || (distance >= 0.0f && distance <= UseRules::EFFECT_REACH && AnimEffectOf(ref))) {
+						const bool did = Did(use.seq, ref, Protocol::UseEffect::kAnim, note.event, note.at);
+						useCounts.early += did && note.at < lastBegunAt ? 1 : 0;
+						return did;
+					}
+				}
+				return false;
+			};
 			for (const auto& note : read) {
 				++useCounts.notes;
 				animRing.Add(note.ref, note.event, false, note.at);
-				if (watched.empty() || !RefRules::Shareable(note.ref)) {
+				if ((watched.empty() && !followed.Has(note.ref)) || !RefRules::Shareable(note.ref)) {
 					continue;
 				}
 				const auto ref = Find(note.ref);
 				if (!ref || Traps::IsTrap(ref)) {
 					continue;  // a trap's animation is its own word's (src/game/Traps.h), never a use's effect
 				}
-				for (const auto& use : watched) {
-					const auto mechanism = Find(use.mechanism);
-					const auto distance = Distance(mechanism, ref);
-					if (note.ref == use.mechanism || (distance >= 0.0f && distance <= UseRules::EFFECT_REACH && AnimEffectOf(ref))) {
-						if (capture.Add(use.seq, note.ref, Protocol::UseEffect::kAnim, note.event, note.at) && note.at < lastBegunAt) {
-							++useCounts.early;
-						}
-						break;
-					}
+				if (ofUse(note, ref) || !pieceWatch.Settled(note.ref, note.at) || !Plays(ref)) {
+					continue;
 				}
+				// A kept piece moved with no use of ours watched: by its own script, later. That runs here, so the same said by
+				// another game is not made again, whether it is news to this world or not.
+				pieceWatch.Live(note.ref);
+				if (Protocol::UseEffect effect{ .ref = note.ref, .what = Protocol::UseEffect::kAnim, .event = note.event.substr(0, Protocol::MAX_ANIM_EVENT) };
+					!WorldRecord::Has(Protocol::MarkOf(effect)).Says()) {
+					PieceChanged(ref, std::move(effect), a_session, a_now);
+				}
+			}
+		}
+
+		// The kept pieces loaded here, read again: one that changed since, whoever switched it, is so in this world's record
+		// and said to the session. (a_session: we are in one, and our world is the one it is in.)
+		void FollowPieces(bool a_session, Clock::time_point a_now)
+		{
+			std::unordered_set<std::uint32_t> here;
+			pieceWatch.Begin();
+			for (const auto& piece : WorldRecord::PiecesHere()) {
+				const auto ref = Find(piece.ref);
+				const auto cell = ref ? ref->GetParentCell() : nullptr;
+				if (!ref || ref->IsDeleted() || !cell || !cell->IsAttached() || Traps::IsTrap(ref)) {
+					continue;
+				}
+				here.insert(piece.ref);
+				const auto waits = waitingMarks.Find(piece.ref);
+				const bool disabled = ref->IsDisabled();
+				if ((waits && waits->on != Protocol::UseMark::kUnknown) || mirror.Awaits(piece.ref)) {
+					(void)pieceWatch.Read(piece.ref, disabled, Protocol::UseMark::kUnknown, a_now);  // it is to be switched here yet
+					continue;
+				}
+				if (!pieceWatch.Read(piece.ref, disabled, piece.on, a_now) || !UseRules::EnableSays(PlacedOf(ref), disabled) || WayBack::Opened(piece.ref)) {
+					continue;
+				}
+				PieceChanged(ref, { .ref = piece.ref, .what = disabled ? Protocol::UseEffect::kDisable : Protocol::UseEffect::kEnable }, a_session, a_now);
+			}
+			pieceWatch.End();
+			followed.Set(std::move(here));
+			// Switched back and forth until it wasn't said any more, and at rest now: as it is in the host's world.
+			const auto waitsFor = [](std::uint32_t a_ref) {
+				const auto waits = waitingMarks.Find(a_ref);
+				return waits && waits->on != Protocol::UseMark::kUnknown;
+			};
+			for (const auto& [id, disabled] : pieceFlips.Rested(a_now, waitsFor)) {
+				if (!a_session || !WorldRecord::Hosts()) {
+					continue;
+				}
+				const auto ref = Find(id);
+				logs::info("World: {:08X}, switched back and forth before, rests {}; said so", id, disabled ? "disabled" : "enabled");
+				pieceSays.Add({ .ref = id, .what = disabled ? Protocol::UseEffect::kDisable : Protocol::UseEffect::kEnable, .cell = WorldRecord::CellOf(ref), .quest = QuestHolds(ref) }, a_now);
 			}
 		}
 
@@ -1040,7 +1451,7 @@ namespace WorldObjects
 				if (Traps::IsTrap(change.ref)) {
 					continue;  // a trap disabled (a magic trap's gem, a breakaway floor): its own word's
 				}
-				capture.Add(change.seq, change.ref->GetFormID(), change.disabled ? Protocol::UseEffect::kDisable : Protocol::UseEffect::kEnable, {}, a_now);
+				Did(change.seq, change.ref, change.disabled ? Protocol::UseEffect::kDisable : Protocol::UseEffect::kEnable, {}, a_now);
 			}
 		}
 
@@ -1064,14 +1475,20 @@ namespace WorldObjects
 			for (auto& make : mirror.Due(a_now)) {
 				due.push_back(std::move(make));
 			}
+			for (const auto& effect : mirror.TakeMatched()) {
+				Stands(Protocol::MarkOf(effect), effect.quest || QuestHolds(Find(effect.ref)));
+			}
 			for (const auto& make : due) {
 				const auto& effect = make.effect;
 				const auto  ref = Find(effect.ref);
 				const auto  cell = ref ? ref->GetParentCell() : nullptr;
 				if (!ref || ref->IsDeleted() || !cell || !cell->IsAttached()) {
 					++useCounts.unloaded;
+					Later(effect);
 					continue;
 				}
+				const auto mark = Protocol::MarkOf(effect);
+				const bool quest = effect.quest || QuestHolds(ref);
 				if (Traps::IsTrap(ref)) {
 					++useCounts.refusedKind;  // a trap is made by its own word (src/game/Traps.h), never by a use's effect
 					continue;
@@ -1079,17 +1496,19 @@ namespace WorldObjects
 				if (effect.what == Protocol::UseEffect::kAnim) {
 					if (!ref->Is3DLoaded() || ref->IsDisabled()) {
 						++useCounts.unloaded;
+						Later(effect);
 						continue;
 					}
 					NoteThread("a friend's use's animation played");
 					mirror.Made(effect.ref, effect.event, a_now);  // before it is sent: a repeat racing it is held back too
-					making = true;
-					const bool taken = ref->NotifyAnimationGraph(RE::BSFixedString{ effect.event.c_str() });
-					making = false;
+					const bool taken = PlayHere(ref, effect);
 					if (!taken) {
 						mirror.Unmade(effect.ref, effect.event);  // nothing played: nothing to hold back
+						(void)refusedPlays.Refused(effect.ref, a_now);
+						Later(effect);  // tried again, and an older word is true no more
+					} else {
+						Stands(mark, quest);
 					}
-					animRing.Add(effect.ref, effect.event, true, a_now);
 					++useCounts.made;
 					logs::info("World: player {}'s use {} played {:08X}'s '{}' in their game; played here{}", make.player, make.seq, effect.ref, effect.event,
 						taken ? "" : " (its graph did not take it)");
@@ -1102,6 +1521,7 @@ namespace WorldObjects
 				}
 				if (ref->IsDisabled() == wantDisabled) {
 					++useCounts.already;
+					Stands(mark, quest);
 					continue;
 				}
 				if (wantDisabled && Riding::HoldForOurRide(ref, "a friend's use disables")) {
@@ -1114,15 +1534,105 @@ namespace WorldObjects
 				} else {
 					ref->Enable(false);
 				}
+				Stands(mark, quest);
 				++useCounts.made;
 				logs::info("World: player {}'s use {} {} {:08X} in their game; {} here", make.player, make.seq, wantDisabled ? "disabled" : "enabled", effect.ref,
 					wantDisabled ? "disabled" : "enabled");
 			}
 		}
 
+		// The session's last word on a piece, made here as far as it goes now: the parts still to be made.
+		Protocol::UseMark TryMark(Protocol::UseMark a_mark, Clock::time_point a_now)
+		{
+			const auto ref = Find(a_mark.ref);
+			const auto cell = ref ? ref->GetParentCell() : nullptr;
+			if (!ref || ref->IsDeleted() || !cell || !cell->IsAttached()) {
+				refusedPlays.Over(a_mark.ref);
+				return a_mark;
+			}
+			if (mirror.Awaits(a_mark.ref)) {
+				return a_mark;
+			}
+			const auto cant = [&](const Protocol::UseMark& a_parts) {
+				WorldRecord::Drop(a_parts);
+				a_mark = Protocol::WithoutUseMark(a_mark, a_parts);
+			};
+			const auto made = [&](const Protocol::UseMark& a_parts) {
+				WorldRecord::Made(a_parts);
+				pieceWatch.Made(a_parts, a_now);
+				if (a_parts.on != Protocol::UseMark::kUnknown) {
+					(void)pieceFlips.Note(a_parts.ref, a_parts.on == Protocol::UseMark::kDisabled, UseRules::PieceFlips::By::kWord, mirror.Listening(a_now), a_now);
+				}
+				a_mark = Protocol::WithoutUseMark(a_mark, a_parts);
+			};
+			if (Traps::IsTrap(ref) || QuestHolds(ref)) {
+				cant(a_mark);
+				return a_mark;
+			}
+			if (auto part = a_mark; part.on != Protocol::UseMark::kUnknown) {
+				part.event.clear();
+				const bool wantDisabled = part.on == Protocol::UseMark::kDisabled;
+				if (!UseRules::EnableSays(PlacedOf(ref), wantDisabled)) {
+					cant(part);
+				} else if (ref->IsDisabled() == wantDisabled) {
+					made(part);
+				} else if (lateMarks.Holds(part.ref) && PlacedOf(ref) == UseRules::Placed::kFixed) {
+					// A wall put up or a bridge taken away under our player: once they have left the cell.
+				} else if (wantDisabled && Riding::HoldForOurRide(ref, "the session's word disables")) {
+					return a_mark;
+				} else {
+					NoteThread("a kept enable or disable made");
+					if (wantDisabled) {
+						ref->Disable();
+					} else {
+						ref->Enable(false);
+					}
+					made(part);
+					++useCounts.marksMade;
+					logs::info("World: a use in the session {} {:08X} before; {} here now", wantDisabled ? "disabled" : "enabled", part.ref, wantDisabled ? "disabled" : "enabled");
+				}
+			}
+			if (a_mark.event.empty() || ref->IsDisabled() || !ref->Is3DLoaded()) {
+				return a_mark;  // an animation waits for what plays it
+			}
+			auto part = a_mark;
+			part.on = Protocol::UseMark::kUnknown;
+			if (!Plays(ref)) {
+				cant(part);
+				return a_mark;
+			}
+			if (!refusedPlays.May(part.ref, a_now)) {
+				return a_mark;
+			}
+			NoteThread("a kept animation played");
+			const bool taken = PlayHere(ref, { .ref = a_mark.ref, .event = a_mark.event });
+			if (taken) {
+				refusedPlays.Over(part.ref);
+				++useCounts.marksMade;
+				logs::info("World: a use in the session played {:08X}'s '{}' last; played here now", part.ref, part.event);
+				made(part);
+			} else if (const auto times = refusedPlays.Refused(part.ref, a_now); times == 1 || times == UseRules::RefusedPlays::TRIES) {
+				logs::info("World: a use in the session played {:08X}'s '{}' last; its graph did not take it here, {}", part.ref, part.event,
+					times == 1 ? "tried again in a moment" : "kept for the next time it loads");
+			}
+			return a_mark;
+		}
+
+		void TryMarks(Clock::time_point a_now)
+		{
+			for (const auto& mark : waitingMarks.All()) {
+				if (const auto left = TryMark(mark, a_now); left.Says()) {
+					waitingMarks.Drop(Protocol::WithoutUseMark(mark, left));
+				} else {
+					waitingMarks.Forget(mark.ref);
+				}
+			}
+		}
+
 		void Report(const RefState& a_state, const SendFn& a_send)
 		{
 			book.Sent(a_state);
+			words.Sent(a_state);
 			a_send(Protocol::Encode(a_state));
 			++counts.sent;
 		}
@@ -1141,34 +1651,57 @@ namespace WorldObjects
 			}
 		}
 
-		// Our player walked into a trigger (the engine's enter event, queued by its sink): a shared one is said as a use of
-		// it (kTrigger), at most once in TriggerRules::REPORT_GAP, and what it does near it is watched as a mechanism use's
+		// Our player walked into a trigger (queued by OurWalk): a shared one's walk that is the group's first is said as a use of
+		// it (kTrigger), and what it does near it is watched as a mechanism use's
 		// effects are (UseRules::Capture), from now: its scripts' OnTriggerEnter is queued by the script machine, so it
 		// runs after the sink, mostly after this read.
 		void LookTrigger(const Event& a_event, const SendFn& a_send, Clock::time_point a_now)
 		{
 			++triggerCounts.entered;
-			if (!Config::Get().shareTriggers) {  // bShareTriggers off: our walks stay ours (counted as entered only)
+			if (!Sharing()) {  // our walks stay ours (counted as entered only)
 				return;
 			}
-			if (a_event.byLoad) {
+			if (a_event.telling == TriggerRules::Telling::kNever) {
 				++triggerCounts.byLoad;
-				logs::info("World: our player was put into trigger {:08X} during a load, not walked in: not said", a_event.ref);
+				logs::info("World: our player stands in trigger {:08X} in the world just loaded, not walked in: not said", a_event.ref);
 				return;
 			}
-			const auto at = a_event.read ? a_event.at : a_now;
-			if (!triggerRecent.Entered(a_event.ref, at)) {
-				return;
-			}
-			const auto ref = Find(a_event.ref);
-			const auto kind = ref ? TriggerClassOf(ref) : TriggerRules::Class::kRuntime;
-			if (kind != TriggerRules::Class::kShared) {
+			auto       walk = a_event.walk;
+			const bool arrived = a_event.telling == TriggerRules::Telling::kOnArrival;
+			if (arrived) {  // judged now that its cell is here: its scripts have had the walk already
+				const auto ref = Find(a_event.ref);
+				if (!TriggerHere(ref) || TriggerClassOf(ref) != TriggerRules::Class::kShared) {
+					++triggerCounts.notShared;
+					return;
+				}
+				++triggerCounts.arrived;
+				std::lock_guard guard{ walksLock };
+				walk = walks.Ours(a_event.ref, a_event.at);
+			} else if (!a_event.shared) {
 				++triggerCounts.notShared;
 				return;
 			}
+			if (walk == TriggerRules::Walk::kLate) {
+				settle.Late(a_now);  // the group has moved what it moves: that is not said, and goes back to the session's word
+			}
+			if (walk == TriggerRules::Walk::kLate || walk == TriggerRules::Walk::kSay) {
+				WorldRecord::SetOff(a_event.ref, WorldRecord::CellOf(Find(a_event.ref)));  // started here: the host's save remembers it
+			}
+			if (walk != TriggerRules::Walk::kSay) {
+				if (walk != TriggerRules::Walk::kPaced) {
+					logs::info("World: our player walked into trigger {:08X}, which the group {}; not said", a_event.ref,
+						walk == TriggerRules::Walk::kLate ? "set off before: it starts here for us" : "has just set off: it does not start twice");
+				}
+				return;
+			}
+			const auto at = a_event.at;
 			Protocol::Activation use{ .refId = a_event.ref, .seq = ++useSeq, .kind = Protocol::Activation::kTrigger };
 			a_send(Protocol::Encode(use));
 			++triggerCounts.said;
+			if (arrived) {  // nothing near it was read as it began (the cells were coming in): each game's own scripts do it all
+				logs::info("World: our player came into the world in trigger {:08X}, use {}; the others set it off too", a_event.ref, use.seq);
+				return;
+			}
 			capture.Begin(use.seq, a_event.ref, at);
 			lastBegunAt = a_now;
 			listening.store(true, std::memory_order_relaxed);
@@ -1237,14 +1770,20 @@ namespace WorldObjects
 			if (!within.open && !within.lock) {
 				return;
 			}
+			const auto read = RefRules::Shared(Read(ref), within);
+			WorldRecord::Made(read);  // this world's, whoever changed it and however far off
 			if (part == RefRules::Part::kOpen && !a_event.byOurPlayer && settle.Active(a_now)) {
 				++counts.settled;  // the replayed script's doing: the user's game reports what it did
+				if (const auto word = RefRules::BackTo(settle, book, a_event.ref, a_now)) {
+					++triggerCounts.restored;
+					pending.Add(*word);
+				}
 				return;
 			}
 			if (!RefRules::Reports(a_event.byOurPlayer, Distance(Player(), ref))) {
 				return;
 			}
-			Offer(RefRules::Shared(Read(ref), within), a_send, a_now);
+			Offer(read, a_send, a_now);
 		}
 
 		// A held or refused report read again: the parts it was about, as the reference reads them now.
@@ -1257,15 +1796,15 @@ namespace WorldObjects
 			Offer(RefRules::Only(RefRules::Shared(Read(ref), RefRules::Of(FactsOf(ref))), a_parts), a_send, a_now);
 		}
 
-		// The open states near our player, read again: a change no event told of is taken as one (RefRules::OpenWatch).
-		void Scan(const SendFn& a_send, Clock::time_point a_now)
+		// The open states near our player, read again: those that changed since the last read (RefRules::OpenWatch).
+		std::vector<RE::FormID> Changed()
 		{
 			const auto player = Player();
 			const auto tes = RE::TES::GetSingleton();
-			if (!player || !tes) {
-				return;
-			}
 			std::vector<RE::FormID> changed;
+			if (!player || !tes) {
+				return changed;
+			}
 			watch.BeginScan();
 			tes->ForEachReferenceInRange(player, RefRules::REPORT_REACH, [&](RE::TESObjectREFR* a_ref) {
 				if (a_ref && a_ref != player && RefRules::Shareable(a_ref->GetFormID()) && a_ref->Is3DLoaded() && RefRules::Of(FactsOf(a_ref)).open) {
@@ -1277,7 +1816,13 @@ namespace WorldObjects
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
 			watch.EndScan();
-			for (const auto id : changed) {
+			return changed;
+		}
+
+		// ... a change no event told of is taken as one.
+		void Scan(const SendFn& a_send, Clock::time_point a_now)
+		{
+			for (const auto id : Changed()) {
 				const auto before = counts.sent + counts.paced;
 				Look({ .kind = Event::Kind::kOpenClose, .ref = id, .byOurPlayer = false }, a_send, a_now);
 				if (counts.sent + counts.paced != before) {
@@ -1338,33 +1883,77 @@ namespace WorldObjects
 			return a_ref && a_ref == Player();
 		}
 
+		// The scripts of the trigger areas near our player, read ahead of them on a thread of its own: a first walk into a kind
+		// of area does not wait for a file. From the tick.
+		void LookAhead()
+		{
+			const auto player = Player();
+			const auto tes = RE::TES::GetSingleton();
+			if (!player || !tes) {
+				return;
+			}
+			std::vector<RE::TESObjectREFR*> areas;
+			tes->ForEachReferenceInRange(player, READ_AHEAD, [&](RE::TESObjectREFR* a_ref) {
+				if (a_ref && a_ref != player && a_ref->extraList.HasType(RE::ExtraDataType::kPrimitive)) {
+					areas.push_back(a_ref);
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+			std::set<std::string> types;
+			for (const auto area : areas) {
+				for (auto& script : ScriptsOf(area)) {
+					types.insert(std::move(script.type));
+				}
+			}
+			ReadAhead({ types.begin(), types.end() });
+		}
+
+		// Our player walked into a_trigger: queued for the tick, and whether the trigger's scripts are to have it (not when a
+		// friend's walk has just started it here). Called by the script machine's hooked sink, before its scripts hear of it.
+		bool OurWalk(RE::TESObjectREFR* a_trigger)
+		{
+			Event event{ .kind = Event::Kind::kTrigger, .ref = a_trigger->GetFormID(), .byOurPlayer = true, .read = true, .at = Clock::now() };
+			// Not sharing: only counted (LookTrigger), nothing read. Put in during a load: said later or never, nothing read
+			// near it (TriggerRules::Said).
+			const bool share = Sharing() && inSession.load(std::memory_order_relaxed);
+			AreaAnswer area;
+			if (share) {
+				event.telling = TriggerRules::Said(share, LocalPlayer::InWorld(), newWorld.load(std::memory_order_relaxed));
+				if (event.telling == TriggerRules::Telling::kNow && RefRules::Shareable(event.ref) && TriggerHere(a_trigger)) {
+					area = AnswerOf(a_trigger);
+					event.shared = TriggerClassOf(a_trigger, area) == TriggerRules::Class::kShared;
+				}
+			}
+			if (event.shared) {
+				{
+					std::lock_guard guard{ walksLock };
+					event.walk = walks.Ours(event.ref, event.at, area.state);
+				}
+				if (event.walk != TriggerRules::Walk::kInGroup) {
+					// Its neighbours' enabling is read now, before its scripts' OnTriggerEnter runs (the script machine queues
+					// it), as a use's is in its activate event's sink (ReadUse); its animations from now.
+					ownUseAt.store(event.at.time_since_epoch().count(), std::memory_order_relaxed);
+					mirror.OurUse();
+					event.baseline = EnableReads(a_trigger);
+				}
+			}
+			const bool scripts = !event.shared || event.walk != TriggerRules::Walk::kInGroup;
+			Queue(std::move(event));
+			return scripts;
+		}
+
 		class Sinks :
 			public RE::BSTEventSink<RE::TESOpenCloseEvent>,
 			public RE::BSTEventSink<RE::TESLockChangedEvent>,
 			public RE::BSTEventSink<RE::TESActivateEvent>,
 			public RE::BSTEventSink<RE::TESContainerChangedEvent>,
-			public RE::BSTEventSink<RE::TESTriggerEnterEvent>
+			public RE::BSTEventSink<RE::TESQuestStageEvent>
 		{
 		public:
-			RE::BSEventNotifyControl ProcessEvent(const RE::TESTriggerEnterEvent* a_event, RE::BSTEventSource<RE::TESTriggerEnterEvent>*) override
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESQuestStageEvent*, RE::BSTEventSource<RE::TESQuestStageEvent>*) override
 			{
-				// Only our player's walks: a stand-in's or an NPC's is not said (the friend's own game says theirs).
-				if (a_event && a_event->caster && IsOurPlayer(a_event->target.get())) {
-					Event event{ .kind = Event::Kind::kTrigger, .ref = a_event->caster->GetFormID(), .byOurPlayer = true, .read = true, .at = Clock::now() };
-					// bShareTriggers off: only counted (LookTrigger), nothing read. Put in during a load (a coc, a door):
-					// not said, nothing read near it (TriggerRules::Said).
-					const bool share = Config::Get().shareTriggers;
-					event.byLoad = share && !TriggerRules::Said(share, LocalPlayer::InWorld());
-					// A shared one's neighbours' enabling is read now, before its scripts' OnTriggerEnter runs (the script
-					// machine queues it), as a use's is in its activate event's sink (ReadUse); its animations from now.
-					const auto trigger = a_event->caster.get();
-					if (share && !event.byLoad && RefRules::Shareable(event.ref) && TriggerHere(trigger) && TriggerClassOf(trigger) == TriggerRules::Class::kShared) {
-						ownUseAt.store(event.at.time_since_epoch().count(), std::memory_order_relaxed);
-						mirror.OurUse();
-						event.baseline = EnableReads(trigger);
-					}
-					Queue(std::move(event));
-				}
+				std::lock_guard guard{ walksLock };
+				walks.QuestMoved(Clock::now());
 				return RE::BSEventNotifyControl::kContinue;
 			}
 
@@ -1475,18 +2064,18 @@ namespace WorldObjects
 		events->AddEventSink<RE::TESLockChangedEvent>(&sinks);
 		events->AddEventSink<RE::TESActivateEvent>(&sinks);
 		events->AddEventSink<RE::TESContainerChangedEvent>(&sinks);
-		events->AddEventSink<RE::TESTriggerEnterEvent>(&sinks);
+		events->AddEventSink<RE::TESQuestStageEvent>(&sinks);
 		installed = true;
 		logs::info("World: watching doors, locks, mechanisms and trigger areas (open, close, lock, use and trigger events)");
 		if (const auto vm = RE::SkyrimVM::GetSingleton(); vm && triggerCounts.hookedEvents.load() == 0) {
-			// Trigger areas: a friend's stand-in sets off no shared trigger by its own walk (TriggerRules). Without these
-			// hooks a stand-in's walk sets one off as before, as well as the friend's word.
+			// Trigger areas: a friend's stand-in sets off no shared trigger by its own walk, and our player's walk is judged
+			// before the scripts have it (TriggerRules). Without these hooks trigger areas stay each game's own (Sharing).
 			const int count = (HookTriggerSink<RE::TESTriggerEvent>(vm, "script machine's trigger (inside) events"sv) ? 1 : 0) +
 			                  (HookTriggerSink<RE::TESTriggerEnterEvent>(vm, "script machine's trigger enter events"sv) ? 1 : 0) +
 			                  (HookTriggerSink<RE::TESTriggerLeaveEvent>(vm, "script machine's trigger leave events"sv) ? 1 : 0);
 			triggerCounts.hookedEvents = static_cast<std::uint64_t>(count);
 		} else if (!vm) {
-			logs::warn("World: the script machine is not there; a friend's stand-in sets off triggers by its own walk too");
+			logs::warn("World: the script machine is not there; trigger areas stay each game's own");
 		}
 		if (!hooked) {
 			// What a use did: the animation events sent to plain references' graphs (activators, movable statics), read
@@ -1510,6 +2099,7 @@ namespace WorldObjects
 			book.Clear();
 			outbox.Clear();
 			pending.Clear();
+			late.Clear();
 			again.Clear();
 			settle.Clear();
 			watch.Clear();
@@ -1519,7 +2109,18 @@ namespace WorldObjects
 			capture.Clear();
 			enables.Clear();
 			mirror.Clear();
-			triggerRecent.Clear();
+			{
+				std::lock_guard guard{ walksLock };
+				walks.Clear();
+			}
+			waitingMarks.Clear();
+			lateMarks.Clear();
+			refusedPlays.Clear();
+			ownChanges.Clear();
+			pieceWatch.Clear();
+			pieceSays.Clear();
+			pieceFlips.Clear();
+			followed.Set({});
 			heldForRide.clear();
 			heldUses.clear();
 			loans.Clear();
@@ -1551,8 +2152,10 @@ namespace WorldObjects
 	void Welcomed(std::uint32_t a_playerId)
 	{
 		ourId = a_playerId;
+		inSession = true;
 		TakeAllBack();
 		Forget();
+		words.Clear();
 		askAgain = false;
 	}
 
@@ -1565,23 +2168,50 @@ namespace WorldObjects
 		if (std::exchange(askAgain, false)) {
 			a_send(Protocol::Writer{ Protocol::MessageType::kAskRefStates }.Data());
 			++counts.asks;
-			logs::info("World: asked the session for every door's state again (a load)");
+			const bool areas = TriggerRules::AsksAfterLoad(QuestSync::HostsWorld());
+			if (areas) {
+				a_send(Protocol::Writer{ Protocol::MessageType::kAskTriggers }.Data());
+			}
+			logs::info("World: asked the session for every door's state{} again (a load, or the host's new world)", areas ? " and the trigger areas set off" : "");
 		}
-		for (const auto& event : TakeQueue()) {
+		newWorld = false;  // our player is in it: a walk from here on is one
+		for (auto& event : TakeQueue()) {
+			if (event.kind == Event::Kind::kTrigger && QuestSync::ResetDue()) {
+				Queue(std::move(event));  // a walk in the host's new world goes after the word that it is new (this frame's end)
+				continue;
+			}
 			++counts.events;
 			Look(event, a_send, now);
+			if (listBehind != 0 && event.kind == Event::Kind::kTrigger && event.ref == listBehind) {
+				HeardTriggers({ .refs = { std::exchange(listBehind, 0) } });
+			}
+		}
+		if (now >= nextReadAhead && Sharing()) {
+			nextReadAhead = now + READ_AHEAD_EVERY;
+			LookAhead();
 		}
 		if (now >= nextScan) {
 			nextScan = now + RefRules::SCAN_EVERY;
 			Scan(a_send, now);
 		}
 		// What uses did: ours watched and said, friends' made where ours did not, items lent taken back.
-		ReadNotes(now);
+		const bool ours = !WorldRecord::OldWorld();
+		ReadNotes(ours, now);
 		if (capture.Active(now) && now >= nextEnableScan) {
 			nextEnableScan = now + RefRules::SCAN_EVERY;
 			ScanEnables(now);
 		} else if (!capture.Active(now) && enables.Size() != 0) {
 			enables.Clear();
+		}
+		if (ours && now >= nextPieceScan) {
+			nextPieceScan = now + RefRules::SCAN_EVERY;
+			if (capture.Active(now)) {
+				ScanEnables(now);  // what our use did is said as its doing first
+			}
+			FollowPieces(true, now);
+		}
+		for (const auto& batch : pieceSays.Due(mirror.Listening(now), now)) {
+			a_send(Protocol::Encode(batch, Protocol::MessageType::kPieceChanges));
 		}
 		for (const auto& batch : capture.Due(now)) {
 			a_send(Protocol::Encode(batch));
@@ -1592,6 +2222,10 @@ namespace WorldObjects
 			Use(held.use, held.since);
 		}
 		MakeEffects(now);
+		if (now >= nextMarkTry && waitingMarks.Size() != 0) {
+			nextMarkTry = now + RefRules::RETRY_EVERY;
+			TryMarks(now);
+		}
 		ReadLentMoves();
 		TakeBack(loans.Due(now));
 		listening.store(capture.Active(now) || mirror.Listening(now), std::memory_order_relaxed);
@@ -1609,6 +2243,8 @@ namespace WorldObjects
 			++counts.resent;
 			LookAgain(parts, a_send, now);
 		}
+		late.At(OurCell());
+		lateMarks.At(OurCell());
 		// The words that wait: for their reference to load, or for a friend's use made here to settle.
 		if (now >= nextRetry && pending.Size() != 0 && !settle.Active(now)) {
 			nextRetry = now + RefRules::RETRY_EVERY;
@@ -1620,25 +2256,150 @@ namespace WorldObjects
 		}
 	}
 
-	void Heard(const RefState& a_state)
+	void Alone()
 	{
-		if (!RefRules::Shareable(a_state.refId)) {
+		if (!LocalPlayer::InWorld()) {
+			return;
+		}
+		const auto keep = [](RE::FormID a_id, RefRules::Part a_part) {
+			const auto ref = RefRules::Shareable(a_id) ? Find(a_id) : nullptr;
+			if (!ref || !ref->Is3DLoaded() || Traps::IsTrap(ref)) {
+				return;
+			}
+			const auto within = RefRules::Within(RefRules::Of(FactsOf(ref)), a_part);
+			if (within.open || within.lock) {
+				WorldRecord::Made(RefRules::Shared(Read(ref), within));
+			}
+		};
+		for (const auto& event : TakeQueue()) {
+			if (event.kind == Event::Kind::kOpenClose || event.kind == Event::Kind::kLock) {
+				keep(event.ref, event.kind == Event::Kind::kLock ? RefRules::Part::kLock : RefRules::Part::kOpen);
+			}
+		}
+		const auto now = Clock::now();
+		ReadNotes(false, now);
+		if (now >= nextScan) {
+			nextScan = now + RefRules::SCAN_EVERY;
+			for (const auto id : Changed()) {
+				keep(id, RefRules::Part::kOpen);
+			}
+			FollowPieces(false, now);
+		}
+	}
+
+	void Owed(const std::vector<RefState>& a_states)
+	{
+		for (const auto& state : a_states) {
+			Late(state);
+			pending.Add(state);
+		}
+	}
+
+	std::vector<RefState> AsTheyAre(const std::vector<RefState>& a_states)
+	{
+		std::vector<RefState> out;
+		for (const auto& state : a_states) {
+			const auto ref = Find(state.refId);
+			if (!ref || ref->IsDeleted()) {
+				continue;  // not in memory: the record's word is all there is
+			}
+			const auto shares = RefRules::Of(FactsOf(ref));
+			RefState   read;
+			if (ref->Is3DLoaded()) {
+				read = Read(ref);
+			} else {
+				read.refId = state.refId;
+				ReadLock(ref, read);
+			}
+			auto now = Protocol::MergeRefState(state, RefRules::Shared(read, shares));
+			if (!now.SameState(state)) {
+				out.push_back(now);
+			}
+		}
+		return out;
+	}
+
+	std::vector<Protocol::UseMark> AsTheyAre(const std::vector<Protocol::UseMark>& a_marks)
+	{
+		std::vector<Protocol::UseMark> out;
+		for (const auto& mark : a_marks) {
+			const auto ref = mark.on != Protocol::UseMark::kUnknown ? Find(mark.ref) : nullptr;
+			if (!ref || ref->IsDeleted()) {
+				continue;
+			}
+			const auto on = ref->IsDisabled() ? Protocol::UseMark::kDisabled : Protocol::UseMark::kEnabled;
+			if (on != mark.on) {
+				out.push_back({ .ref = mark.ref, .cell = mark.cell, .on = on });
+			}
+		}
+		return out;
+	}
+
+	void Forgotten(const std::vector<std::uint32_t>& a_refs)
+	{
+		for (const auto id : a_refs) {
+			book.Forget(id);
+		}
+	}
+
+	void HostWorldNew()
+	{
+		book.Clear();
+		pending.Clear();
+		late.Clear();
+		again.Clear();
+		{
+			std::lock_guard guard{ walksLock };
+			walks.NewWorld();
+		}
+		waitingMarks.Clear();
+		lateMarks.Clear();
+		pieceSays.Clear();
+		askAgain = ourId != 0;
+	}
+
+	void Said(const std::vector<RefState>& a_states)
+	{
+		for (const auto& state : a_states) {
+			words.Sent(state);
+		}
+	}
+
+	void Heard(const RefState& a_word)
+	{
+		if (!RefRules::Shareable(a_word.refId)) {
 			return;  // a reference this game lacks (FormTranslate made it 0)
 		}
 		++counts.heard;
+		// Noted even while it is held back: it is the last world's, should this turn out to be another one.
+		const auto a_state = words.Heard(a_word, ourId, WorldRecord::AnotherWorld());
+		if (WorldRecord::OldWorld() || !a_state.Says()) {
+			++counts.oldWorld;
+			return;
+		}
 		if (!book.Heard(a_state, ourId)) {
 			++counts.stale;
 			return;
 		}
 		const auto want = book.Known(a_state.refId).value_or(a_state);
+		if (a_state.playerId == 0) {
+			Late(a_state);  // the session's word again, or the host's world's: not something done just now
+		} else {
+			late.Drop(a_state.refId);
+		}
 		if (a_state.open != RefState::kUnknown && settle.Active(Clock::now())) {
 			// A friend's use is being made here: its script moves this first (RefRules::Settle), the word after.
 			++counts.settled;
+			WorldRecord::Owe(want);
 			pending.Add(want);
 			return;
 		}
 		if (!LocalPlayer::InWorld() || !Apply(want)) {
 			++counts.waited;
+			if (!WorldRecord::Owe(want) && a_state.playerId == 0 && LocalPlayer::InWorld()) {
+				pending.Remove(want.refId);  // our own world's word back: made again after a reset of the cell it would undo it
+				return;
+			}
 			pending.Add(want);
 		} else {
 			pending.Remove(want.refId);
@@ -1662,6 +2423,40 @@ namespace WorldObjects
 		}
 	}
 
+	void HostReset()
+	{
+		const auto notHere = WorldRecord::AreasNotHere();
+		std::lock_guard guard{ walksLock };
+		walks.HostReset(notHere);
+	}
+
+	void HeardTriggers(const Protocol::TriggersDone& a_done)
+	{
+		if (QuestSync::AwaitsReset()) {
+			return;  // the host's: it may be of the world before its load; the session's list follows the reset
+		}
+		auto refs = a_done.refs;
+		std::erase_if(refs, [](std::uint32_t a_ref) { return !RefRules::Shareable(a_ref); });
+		const auto  waits = WorldRecord::HeardAreas(refs);
+		std::size_t crossed = 0;
+		{
+			std::lock_guard guard{ walksLock };
+			if (QuestSync::HostsWorld()) {
+				crossed = TriggerRules::Crossed(walks, settle, refs, Clock::now());
+			}
+			for (const auto ref : waits) {
+				walks.Missed(ref);
+			}
+		}
+		triggerCounts.kept += a_done.refs.size();
+		if (QuestSync::HostsWorld()) {
+			logs::info("World: the session has {} trigger area(s) set off; {} of them this world has not had: each starts here alone as our player walks in", refs.size(), waits.size());
+			if (crossed != 0) {
+				logs::info("World: our player walked into {} of them before that list came: what it moves goes back to the session's word", crossed);
+			}
+		}
+	}
+
 	void Used(const Protocol::Activation& a_use)
 	{
 		Use(a_use, std::nullopt);
@@ -1676,37 +2471,53 @@ namespace WorldObjects
 		const auto shown = RemotePlayers::StandInOf(a_use.playerId);
 		const auto standIn = shown && !shown->IsDisabled() && !shown->IsDeleted() && shown->Is3DLoaded() ? shown.get() : nullptr;
 		if (a_use.kind == Protocol::Activation::kTrigger) {
-			// A trigger the friend walked into (TriggerRules): set off here through its scripts, with our player when near
-			// it, else with their stand-in; its effects in their game are timed from now, made here or not.
+			// A trigger the friend walked into (TriggerRules): set off here through its scripts, with our player as the one who
+			// walked in; its effects in their game are timed from now, made here or not.
 			const auto now = Clock::now();
 			++triggerCounts.heard;
-			if (!Config::Get().shareTriggers) {  // bShareTriggers off: a friend's walk is not set off here
+			if (const auto why = TriggerRules::Refuses(Sharing(), QuestSync::AwaitsReset())) {
 				++triggerCounts.refused;
-				lastTrigger = "off (bShareTriggers)";
-				return;
-			}
-			const auto verdict = TriggerRules::Judge({
-				.loaded = TriggerHere(ref),
-				.trigger = ref ? TriggerClassOf(ref) : TriggerRules::Class::kRuntime,
-				.ourDistance = Distance(Player(), ref),
-				.ourLately = triggerRecent.OursLately(a_use.refId, now),
-				.standIn = standIn != nullptr,
-			});
-			mirror.UseHeard(a_use.playerId, a_use.seq, now);
-			listening.store(true, std::memory_order_relaxed);
-			const auto actor = verdict == TriggerRules::Verdict::kOurPlayer ? static_cast<RE::TESObjectREFR*>(Player()) :
-			                   verdict == TriggerRules::Verdict::kStandIn   ? static_cast<RE::TESObjectREFR*>(standIn) :
-			                                                                  nullptr;
-			NoteThread("a friend's trigger set off");
-			if (!actor || !SetOff(ref, actor)) {
-				++triggerCounts.refused;
-				lastTrigger = actor ? "the script machine took no event" : TriggerRules::VerdictName(verdict);
+				lastTrigger = why;
 				logs::info("World: player {} walked into trigger {:08X}; not set off here: {}", a_use.playerId, a_use.refId, lastTrigger);
 				return;
 			}
-			++(verdict == TriggerRules::Verdict::kOurPlayer ? triggerCounts.ours : triggerCounts.standIn);
+			TriggerRules::Here here{ .loaded = LocalPlayer::InWorld() && TriggerHere(ref) };
+			AreaAnswer         area;
+			if (here.loaded) {
+				area = AnswerOf(ref);
+				here.trigger = TriggerClassOf(ref, area);
+				here.stage = (area.does & TriggerScripts::kStage) != 0;
+				here.friendNear = here.stage && QuestSync::FriendNear(a_use.playerId);
+			}
+			auto verdict = TriggerRules::Verdict::kNotLoaded;
+			bool wasMissed = false;  // the group had set it off before, without this game
+			{
+				std::lock_guard guard{ walksLock };
+				here.ourLately = walks.OursLately(a_use.refId, now);
+				verdict = TriggerRules::Judge(here);
+				if (TriggerRules::Keeps(verdict) && RefRules::Shareable(a_use.refId)) {
+					walks.Missed(a_use.refId);
+				} else if (verdict == TriggerRules::Verdict::kSetOff) {
+					wasMissed = walks.Made(a_use.refId, now, area.state);
+				}
+			}
+			mirror.UseHeard(a_use.playerId, a_use.seq, now);
+			listening.store(true, std::memory_order_relaxed);
+			NoteThread("a friend's trigger set off");
+			const bool sent = verdict == TriggerRules::Verdict::kSetOff && SetOff(ref, Player());
+			if (verdict == TriggerRules::Verdict::kSetOff) {
+				std::lock_guard guard{ walksLock };
+				TriggerRules::Sent(walks, settle, a_use.refId, now, sent, wasMissed);
+			}
+			WorldRecord::SetOff(a_use.refId, TriggerRules::StartedHere(verdict, sent) ? WorldRecord::CellOf(ref) : 0);
+			lastTrigger = verdict == TriggerRules::Verdict::kSetOff && !sent ? "the script machine took no event" : TriggerRules::VerdictName(verdict);
+			if (!sent) {
+				++triggerCounts.refused;
+				logs::info("World: player {} walked into trigger {:08X}; not set off here: {}", a_use.playerId, a_use.refId, lastTrigger);
+				return;
+			}
+			++triggerCounts.made;
 			mirror.MadeHere(a_use.playerId, a_use.seq);  // its own scripts do what it did, as a rule: its effects wait longer
-			lastTrigger = TriggerRules::VerdictName(verdict);
 			logs::info("World: player {} walked into trigger {:08X}, use {}; {} here", a_use.playerId, a_use.refId, a_use.seq, lastTrigger);
 			return;
 		}
@@ -1772,6 +2583,35 @@ namespace WorldObjects
 		listening.store(true, std::memory_order_relaxed);
 	}
 
+	void HeardMarks(const Protocol::UseMarks& a_marks, bool a_followed)
+	{
+		for (auto mark : a_marks.marks) {
+			if (!RefRules::Shareable(mark.ref)) {
+				continue;  // a reference this game lacks
+			}
+			if (a_followed && !mark.event.empty()) {
+				const auto ref = Find(mark.ref);
+				const auto cell = ref ? ref->GetParentCell() : nullptr;
+				const auto waits = waitingMarks.Find(mark.ref);
+				if (!UseRules::TakesFollowed(ref && cell && cell->IsAttached() && ref->Is3DLoaded(), waits && !waits->event.empty(), pieceWatch.Lived(mark.ref))) {
+					mark.event.clear();
+				}
+			}
+			if (const auto has = WorldRecord::Has(mark); has.Says()) {
+				waitingMarks.Drop(has);  // it stands so in this world: a pillar is not turned twice
+				mark = Protocol::WithoutUseMark(mark, has);
+			}
+			// Sent before our own use of just now, or before what this game has seen since and is about to say.
+			mark = pieceSays.Without(ownChanges.Without(mark, Clock::now()));
+			if (mark.on != Protocol::UseMark::kUnknown) {
+				lateMarks.Heard(mark.ref, mark.cell != 0 ? mark.cell : WorldRecord::CellOf(Find(mark.ref)), OurCell());
+			}
+			if (mark.Says() && waitingMarks.Add(mark) != UseMarkBook::Take::kFull) {
+				WorldRecord::Owe(mark);
+			}
+		}
+	}
+
 	bool LentToUs(std::uint32_t a_base)
 	{
 		return loans.Lends(UseRules::OUR_PLAYER, a_base);
@@ -1832,17 +2672,23 @@ namespace WorldObjects
 		}
 	}
 
-	void AfterLoad()
+	void AfterLoad(bool a_other)
 	{
 		Forget();
-		askAgain = ourId != 0;
+		newWorld = true;
+		if (a_other) {
+			words.NewWorld();
+		}
+		askAgain = ourId != 0 && !a_other;
 	}
 
 	void Clear()
 	{
 		ourId = 0;
+		inSession = false;
 		TakeAllBack();  // the session ended with something lent: our player keeps none of it
 		Forget();
+		words.Clear();
 		askAgain = false;
 	}
 
@@ -1855,7 +2701,16 @@ namespace WorldObjects
 				std::lock_guard guard{ queueLock };
 				dropped = queueDropped;
 			}
-			const auto seen = mirror.Read();
+			const auto    seen = mirror.Read();
+			std::uint64_t paced = 0, late = 0, inGroup = 0;
+			std::size_t   waiting = 0;
+			{
+				std::lock_guard guard{ walksLock };
+				paced = walks.paced;
+				late = walks.late;
+				inGroup = walks.inGroup;
+				waiting = walks.Waiting();
+			}
 			return std::format("installed={} book={} outstanding={} pending={} held={} events={} sent={} paced={} heard={} applied={} same={} waited={} stale={} "
 							   "dropped={} uses={}/{}/{} lastRefused={} asks={} notTaken={} resent={} settled={} scanned={} watched={} eventsDropped={} offmain={}",
 				installed ? 1 : 0, book.Size(), book.Outstanding(), pending.Size(), outbox.Held(), Counted(counts.events), Counted(counts.sent), Counted(counts.paced),
@@ -1874,19 +2729,52 @@ namespace WorldObjects
 					   Counted(capture.cut), Counted(useCounts.effectBatches), Counted(useCounts.early), Counted(seen.heard), Counted(seen.matched),
 					   Counted(useCounts.made), Counted(useCounts.already), Counted(useCounts.unloaded), Counted(seen.doubled), seen.waiting,
 					   Counted(useCounts.refusedKind), Counted(useCounts.notes), refuseUses ? 1 : 0, hooked ? 1 : 0, Counted(counts.usesHeld)) +
-			       // trigger areas: triggers=entered/said/paced/notShared/heard/ours/standIn/refused/dropped/hooks/byLoad (our
-			       // player's walks into triggers, said, held within the report gap, of no shared class; friends' set-offs
-			       // heard, made here with our player or their stand-in, not made; stand-ins' own trigger events not sent to
-			       // a shared trigger's scripts; the script machine's trigger sinks hooked, of 3; our player put into one by a load, not said), lastTrigger= the last
+			       // trigger areas: triggers=entered/said/paced/notShared/heard/made/0/refused/dropped/hooks/byLoad/late/inGroup/
+			       // waiting/kept/arrived/restored/ahead/inGame (our player's walks into triggers, said, held within the report gap, of no shared class;
+			       // friends' set-offs heard, made here, (once: with their stand-in), not made; stand-ins' own trigger events not sent to
+			       // a shared trigger's scripts; the script machine's trigger sinks hooked, of 3; our player put into one
+			       // by a load, not said; our walks into one the group set off before, for us alone; ... into one a friend's walk
+			       // had just started here, kept from its scripts; ones the group set off that wait for our walk; the server's
+			       // list heard; walks a door or a journey ended in, said on arrival; gates back on the session's word after a
+			       // late walk; script types read ahead of our player, and in the game's own threads), lastTrigger= the last
 			       // friend's set-off's verdict (spaces as _)
-			       std::format(" triggers={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} lastTrigger={}", Counted(triggerCounts.entered), Counted(triggerCounts.said),
-					   Counted(triggerRecent.paced), Counted(triggerCounts.notShared), Counted(triggerCounts.heard), Counted(triggerCounts.ours),
-					   Counted(triggerCounts.standIn), Counted(triggerCounts.refused), Counted(triggerCounts.dropped), Counted(triggerCounts.hookedEvents), Counted(triggerCounts.byLoad),
+			       std::format(" oldWorld={} triggers={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} lastTrigger={}", Counted(counts.oldWorld), Counted(triggerCounts.entered), Counted(triggerCounts.said),
+					   Counted(paced), Counted(triggerCounts.notShared), Counted(triggerCounts.heard), Counted(triggerCounts.made),
+					   0, Counted(triggerCounts.refused), Counted(triggerCounts.dropped), Counted(triggerCounts.hookedEvents), Counted(triggerCounts.byLoad), Counted(late), Counted(inGroup), waiting, Counted(triggerCounts.kept),
+					   Counted(triggerCounts.arrived), Counted(triggerCounts.restored), readAhead.load(), readInGame.load(),
 					   [] {
 						   std::string s = lastTrigger;
 						   std::ranges::replace(s, ' ', '_');
 						   return s;
 					   }());
+		}
+		if (words[0] == "is") {
+			// One reference as the engine has it: here (its cell attached), enabled, and what it is as a trigger area.
+			const auto id = words.size() == 2 ? DevLine::Hex(words[1]) : std::nullopt;
+			if (!id) {
+				return "error: usage: refs is <hex form id>";
+			}
+			const auto ref = Find(*id);
+			if (!ref) {
+				return std::format("ref={:08X} found=0", *id);
+			}
+			const auto  cell = ref->GetParentCell();
+			std::string scripts;
+			const auto  does = AnswerOf(ref, &scripts).does;
+			return std::format("ref={:08X} found=1 here={} enabled={} class={} enter={} does={} open={}", *id, cell && cell->IsAttached() ? 1 : 0, ref->IsDisabled() ? 0 : 1,
+				TriggerRules::ClassName(TriggerClassOf(ref)), scripts.empty() ? "-" : scripts,
+				scripts.empty() ? "-" : TriggerScripts::VerdictName(TriggerScripts::Judge(does)),
+				static_cast<int>(ref->Is3DLoaded() ? Read(ref).open : std::uint8_t{ RefState::kUnknown }));
+		}
+		if (words[0] == "late") {
+			// The host's game: the session's list, with this area, is heard right behind our player's next walk into it, as when
+			// they walk in while the list is on its way after a load (a moment no lane can hit).
+			const auto id = words.size() == 2 ? DevLine::Hex(words[1]) : std::nullopt;
+			if (!id || !RefRules::Shareable(*id)) {
+				return "error: usage: refs late <hex form id>";
+			}
+			listBehind = *id;
+			return std::format("late={:08X}", *id);
 		}
 		if (words[0] == "triggers") {
 			// The trigger boxes within the radius (a reference with a primitive), nearest first, at most 40: each one's
@@ -1912,10 +2800,11 @@ namespace WorldObjects
 			for (std::size_t i = 0; i < found.size() && i < 40; ++i) {
 				const auto  ref = found[i].second;
 				std::string scripts;
-				AnswersEnter(ref, &scripts);
+				const auto  does = AnswerOf(ref, &scripts).does;
 				const auto at = ref->GetPosition();
-				out += std::format(" | ref={:08X} class={} dist={:.0f} at=({:.0f},{:.0f},{:.0f}) enabled={} enter={}", ref->GetFormID(),
-					TriggerRules::ClassName(TriggerClassOf(ref)), found[i].first, at.x, at.y, at.z, ref->IsDisabled() ? 0 : 1, scripts.empty() ? "-" : scripts);
+				out += std::format(" | ref={:08X} class={} dist={:.0f} at=({:.0f},{:.0f},{:.0f}) enabled={} enter={} does={}", ref->GetFormID(),
+					TriggerRules::ClassName(TriggerClassOf(ref)), found[i].first, at.x, at.y, at.z, ref->IsDisabled() ? 0 : 1, scripts.empty() ? "-" : scripts,
+					scripts.empty() ? "-" : TriggerScripts::VerdictName(TriggerScripts::Judge(does)));
 			}
 			return out;
 		}
@@ -1928,7 +2817,7 @@ namespace WorldObjects
 			return std::format("refuse={}", refuseUses ? 1 : 0);
 		}
 		if (words[0] != "near" || words.size() > 3) {
-			return "error: usage: refs [near [radius [kind]] | refuse <on|off>]";
+			return "error: usage: refs [near [radius [kind]] | triggers [radius] | is <hex form id> | refuse <on|off>]";
 		}
 		const auto radius = words.size() >= 2 ? DevLine::Number(words[1]) : std::optional<std::uint64_t>{ 3000 };
 		if (!radius || *radius == 0 || *radius > 20000) {

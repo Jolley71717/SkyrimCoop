@@ -1,0 +1,61 @@
+# No Pickpocket or Search prompt over a friend's stand-in, and nothing opened by pressing at it; a person of this game keeps
+# theirs. Two minutes. What the screen shows is not read: the lane reads the game asking for the prompt and being given none.
+#   tools\fastlane\fastlane.ps1 prompt
+# Stand outdoors on flat open ground (`cow Tamriel -4 -6`), no one about, the hands down. Load the save again after: a
+# housecarl is placed.
+title a friend's stand-in shows no prompt to a sneaking player, a person of this game does
+
+step setup
+need game
+dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
+wait 3
+dev pad button ls 100 -- sneaks
+expect engine 14 sneaking == 1 5 -- our player sneaks (engine state)
+dev 'console player.placeatme a2c8e 1' -- a housecarl, a person who is nobody's enemy
+wait 3
+set NPC 'describe name:lydia' 'id=([0-9A-F]{8})' -- the person
+expect engine $NPC 3d == 1 10 -- drawn
+
+step person
+need game
+set ASKED 'peace' 'promptsAsked=([0-9]+)'
+aim $NPC 10 -- the crosshair on them
+wait 1
+dev peace
+expect reply 'promptHooked=1 promptsAsked=(?!$ASKED\b)[1-9]' -- the game asks for their prompt through the hook
+press $NPC pad button a 100
+wait 2
+dev loot
+expect reply 'menu=$NPC' -- and they open to a pickpocket, as ever
+dev pad button b 100
+wait 2
+dev 'console $NPC.disable'
+
+step friend
+need game
+bot friend --relative 1 --at 0,100,0 --seconds 85 --do 30:knock:paralysis;50:getup;60:down:waiting;72:down:up -- a friend a step away, paralysed, later downed
+wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
+set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
+expect engine $COPY 3d == 1 10 -- drawn
+expect engine 14 sneaking == 1 -- our player sneaks still
+set HIDDEN 'peace' 'promptsHidden=([0-9]+)'
+aim $COPY 6 -- the crosshair on the friend
+wait 1
+dev peace
+expect reply 'promptsHidden=(?!$HIDDEN\b)[1-9]' -- the game asked for the friend's prompt and was given none
+press $COPY pad button a 100
+wait 1
+dev loot
+expect reply 'menu=0{8}' -- nothing opened
+expect engine $COPY knock != 0 30 -- the friend is paralysed and falls
+wait 2
+set LYING 'peace' 'promptsHidden=([0-9]+)'
+aim $COPY 10 -- the crosshair on them, lying
+wait 1
+dev peace
+expect reply 'promptsHidden=(?!$LYING\b)[1-9]' -- none for them either
+wait until game 'Downed: player [0-9]+ is waiting' 40 -- later they are down
+wait until game 'Downed: our player helps player [0-9]+ up' 10 -- and standing by them helps them up, as before
+expect exit bot:friend 0 -- the bot ended well
+dev pad button ls 100

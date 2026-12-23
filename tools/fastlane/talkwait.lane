@@ -1,0 +1,42 @@
+# A friend's quest step comes while our player talks with somebody: it waits, and is made once the talk is over
+# (docs/DESIGN.md, "A talk or a scene comes first"). About a minute.
+#   tools\fastlane\fastlane.ps1 talkwait
+# In Riverwood's inn by day, in a save in which the College's quests have not begun; load it again after, do not save.
+# Not in the lane: a scene, and the ends of the waits (unit tests, BusyTests.cpp).
+title a friend's quest step waits until our talk is over, and is made then
+
+step setup
+need game
+dev console set gamehour to 12 -- by day
+dev 'console player.moveto 00013485' -- set-up: beside the innkeeper
+wait 8
+expect engine 00013485 3d == 1 10 -- the innkeeper is there, drawn (engine state)
+expect engine 00013485 health > 0 -- and alive
+dev use 00013485 -- our player talks with the innkeeper, as the activate key does
+wait 5
+dev talk
+expect reply 'menu=1 partner=00013485' -- the talk is open
+
+step talking
+need game
+bot ben --radius 100 --quest-stage 1F257:200:32 --seconds 90 -- a friend, who ends a College quest while we talk
+wait until bot:ben 'welcomed as player ([0-9]+)' 15
+wait until game 'Quests: our player is in a (talk|scene): what the session said \([1-9][0-9]* waiting\) is made after it' 40 -- the friend's step came
+wait 8
+dev talk
+expect reply 'menu=1 partner=00013485' -- we still talk
+expect game count 'Quests: made .* stage .* here' == 0
+dev quest MG07
+expect reply 'completed=0 .*current=0 ' -- not made (engine state)
+
+step over
+need game
+dev 'pad button b'
+wait 3
+dev talk
+expect reply 'menu=0 ' -- the talk is over
+wait until game 'Quests: made MG07 stage 200 here' 15 -- and the step is made
+wait 3
+dev quest MG07
+expect reply 'current=200 ' -- (engine state)
+expect exit bot:ben 0

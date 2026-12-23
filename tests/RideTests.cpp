@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include "FormTranslate.h"
+#include "NpcBook.h"
 #include "Protocol.h"
 #include "RideBook.h"
 #include "ServerFixture.h"
@@ -12,6 +13,7 @@
 #include <chrono>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 // Riding (docs/DESIGN.md, "Riding"): who rides what on the wire, the server's book of it, how a game seats a friend's
@@ -317,6 +319,309 @@ TEST("ride server: a ride goes to the others with its sender named, only from wh
 		CHECK(std::ranges::find(ends[0].rides, PlayerOff(1)) != ends[0].rides.end());
 		CHECK(std::ranges::find(ends[0].rides, NpcOff(SOLDIER)) != ends[0].rides.end());
 	}
+}
+
+TEST("ride book: the ride of an NPC let go of waits to be said anew by whoever runs it, then ends once; a deleted one's ends at once")
+{
+	RideBook::Book book;
+	const Steady::time_point t{};
+	const auto               ends = [&](Steady::duration a_at) { return book.Overdue(t + a_at, 3s); };
+	(void)book.Take(1, { NpcOn(SOLDIER, HORSE), PlayerOn(1, OTHER_HORSE) }, RunsSoldier());
+	book.Left(SOLDIER, t);
+	CHECK(book.Take(1, { NpcOff(SOLDIER) }, RunsNone()).empty());  // the old runner's end, after its release
+	book.Left(SOLDIER, t + 2s);                                     // let go of again: the wait is the first one's
+	CHECK(ends(2999ms).empty());
+	CHECK(book.Count() == 2u);
+	CHECK(ends(3s) == std::vector<Ride>({ NpcOff(SOLDIER) }));
+	CHECK(ends(1h).empty());
+	CHECK(book.All() == std::vector<Ride>({ PlayerOn(1, OTHER_HORSE) }));
+
+	// Granted to someone: the whole wait again from there, and it ends if nothing is said.
+	(void)book.Take(1, { NpcOn(SOLDIER, HORSE) }, RunsSoldier());
+	book.Left(SOLDIER, t);
+	book.Granted(SOLDIER, t + 2900ms);
+	CHECK(ends(5899ms).empty());
+	CHECK(ends(5900ms) == std::vector<Ride>({ NpcOff(SOLDIER) }));
+	book.Granted(SOLDIER, t);  // one that waits for nothing: nothing
+	CHECK(ends(1h).empty());
+
+	// Said anew, by the same game too: passed on, and it waits no more.
+	(void)book.Take(1, { NpcOn(SOLDIER, HORSE) }, RunsSoldier());
+	book.Left(SOLDIER, t);
+	CHECK(book.Take(1, { NpcOn(SOLDIER, HORSE) }, RunsSoldier()) == std::vector<Ride>({ NpcOn(SOLDIER, HORSE) }));
+	CHECK(book.Take(1, { NpcOn(SOLDIER, HORSE) }, RunsSoldier()).empty());
+	CHECK(ends(1h).empty());
+
+	// Its end said by its new runner is that end.
+	book.Left(SOLDIER, t);
+	CHECK(book.Take(2, { NpcOff(SOLDIER) }, RunsSoldier()) == std::vector<Ride>({ NpcOff(SOLDIER) }));
+	CHECK(ends(1h).empty());
+
+	// One on foot waits for nothing: a ride said later is not ended by it.
+	book.Left(SOLDIER, t);
+	(void)book.Take(2, { NpcOn(SOLDIER, HORSE) }, RunsSoldier());
+	CHECK(ends(1h).empty());
+
+	// Deleted: at once, a change of it still owed with it, and nothing left waiting.
+	book.Owe(2, NpcOn(SOLDIER, HORSE));
+	book.Left(SOLDIER, t);
+	CHECK(ends(3s) == std::vector<Ride>({ NpcOff(SOLDIER) }));  // the wait's end takes what is owed of it too
+	CHECK(!book.Owes(2));
+	(void)book.Take(2, { NpcOn(SOLDIER, HORSE) }, RunsSoldier());
+	book.Owe(2, NpcOn(SOLDIER, HORSE));
+	book.Left(SOLDIER, t);
+	CHECK(book.Gone(SOLDIER) == std::vector<Ride>({ NpcOff(SOLDIER) }));
+	CHECK(!book.Owes(2));
+	CHECK(book.Gone(SOLDIER).empty());
+	CHECK(ends(1h).empty());
+
+	// The last runner left the session: ended by that, not again.
+	(void)book.Take(2, { NpcOn(SOLDIER, HORSE) }, RunsSoldier());
+	book.Left(SOLDIER, t);
+	CHECK(book.Leave(2).size() == 1u);
+	CHECK(ends(1h).empty());
+}
+
+namespace
+{
+	Server::Options Waits(std::chrono::milliseconds a_wait)
+	{
+		Server::Options options;
+		options.rideWait = a_wait;
+		return options;
+	}
+
+	void Claims(Fixture& a_f, PeerId a_peer, Protocol::NpcKey a_npc, Protocol::ClaimWhy a_why)
+	{
+		a_f.fake->Deliver(a_peer, Protocol::Encode(Protocol::NpcClaims{ .claims = { { a_npc, a_why } } }));
+	}
+
+	void Says(Fixture& a_f, PeerId a_peer, Ride a_ride) { a_f.fake->Deliver(a_peer, Protocol::Encode(Protocol::Rides{ .rides = { a_ride } })); }
+
+	// Every ride told to a_peer since it was last asked, in order.
+	std::vector<Ride> RidesTo(Fixture& a_f, PeerId a_peer)
+	{
+		std::vector<Ride> out;
+		for (const auto& msg : SentOf<Protocol::Rides>(a_f, a_peer, MT::kRides, Protocol::DecodeRides)) {
+			out.insert(out.end(), msg.rides.begin(), msg.rides.end());
+		}
+		return out;
+	}
+
+	// What a_peer is told until that is something (or 5 s went by), and for a while after: said once is once.
+	std::vector<Ride> RidesSoon(Fixture& a_f, PeerId a_peer)
+	{
+		auto out = RidesTo(a_f, a_peer);
+		for (int i = 0; i < 500 && out.empty(); ++i) {
+			std::this_thread::sleep_for(10ms);
+			out = RidesTo(a_f, a_peer);
+		}
+		std::this_thread::sleep_for(400ms);  // past the wait of the tests that ask this
+		REQUIRE(a_f.fake->Settle());
+		const auto more = RidesTo(a_f, a_peer);
+		out.insert(out.end(), more.begin(), more.end());
+		return out;
+	}
+
+	std::vector<Ride> JoinerHears(Fixture& a_f, PeerId a_peer)
+	{
+		REQUIRE(a_f.Join(a_peer, Fixture::MakeHello("Joiner")));
+		REQUIRE(a_f.fake->Settle());
+		return RidesTo(a_f, a_peer);
+	}
+
+	// Ada runs a_rider, which rides HORSE; Bo heard it.
+	void AdasRides(Fixture& a_f, Protocol::NpcKey a_rider)
+	{
+		AllIn(a_f, 2);
+		Claims(a_f, 1, a_rider, Protocol::ClaimWhy::kHave);
+		Says(a_f, 1, NpcOn(a_rider, HORSE));
+		REQUIRE(a_f.fake->Settle());
+		REQUIRE(RidesTo(a_f, 2) == std::vector<Ride>({ NpcOn(a_rider, HORSE) }));
+		(void)a_f.fake->Take(1);
+	}
+}
+
+TEST("ride server: an NPC let go of in the saddle: its ride ends after the wait, told once to everyone, and a joiner hears none")
+{
+	Fixture f(Waits(200ms));
+	AdasRides(f, SOLDIER);
+	// As the game sends them: the release (NpcSync::Frame), then the end (Riding::Frame).
+	Claims(f, 1, SOLDIER, Protocol::ClaimWhy::kRelease);
+	Says(f, 1, NpcOff(SOLDIER));
+	CHECK(RidesSoon(f, 2) == std::vector<Ride>({ NpcOff(SOLDIER) }));
+	CHECK(RidesTo(f, 1) == std::vector<Ride>({ NpcOff(SOLDIER) }));
+	CHECK(JoinerHears(f, 3).empty());
+}
+
+TEST("ride server: an NPC that died in the saddle and was then let go of rides no more")
+{
+	Fixture f(Waits(200ms));
+	AdasRides(f, SOLDIER);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { .key = SOLDIER } } }));
+	Claims(f, 1, SOLDIER, Protocol::ClaimWhy::kRelease);
+	Says(f, 1, NpcOff(SOLDIER));
+	CHECK(RidesSoon(f, 2) == std::vector<Ride>({ NpcOff(SOLDIER) }));
+	CHECK(JoinerHears(f, 3).empty());
+}
+
+TEST("ride server: a spawn deleted in the saddle rides no more, at once")
+{
+	Fixture f(Waits(1h));
+	const Protocol::NpcKey spawn{ 0xFF000900, 1 };
+	AdasRides(f, spawn);
+	Claims(f, 1, spawn, Protocol::ClaimWhy::kGone);
+	Says(f, 1, NpcOff(spawn));
+	REQUIRE(f.fake->Settle());
+	CHECK(RidesTo(f, 2) == std::vector<Ride>({ NpcOff(spawn) }));
+	CHECK(JoinerHears(f, 3).empty());
+}
+
+TEST("ride server: at a handover the ride outlasts the release and goes on with the new runner")
+{
+	Fixture f(Waits(1s));
+	AdasRides(f, SOLDIER);
+	Claims(f, 1, SOLDIER, Protocol::ClaimWhy::kRelease);
+	Says(f, 1, NpcOff(SOLDIER));
+	REQUIRE(f.fake->Settle());  // nobody runs it for a moment
+	Claims(f, 2, SOLDIER, Protocol::ClaimWhy::kHave);
+	Says(f, 2, NpcOn(SOLDIER, HORSE));
+	std::this_thread::sleep_for(1500ms);
+	REQUIRE(f.fake->Settle());
+	CHECK(RidesTo(f, 1) == std::vector<Ride>({ NpcOn(SOLDIER, HORSE) }));  // Bo's word, and no end
+	CHECK(RidesTo(f, 2).empty());
+	CHECK(JoinerHears(f, 3) == std::vector<Ride>({ NpcOn(SOLDIER, HORSE) }));
+	f.fake->Drop(1);  // it is Bo's now: Ada's leave does not end it
+	std::this_thread::sleep_for(1200ms);
+	REQUIRE(f.fake->Settle());
+	CHECK(RidesTo(f, 3).empty());
+	CHECK(JoinerHears(f, 4) == std::vector<Ride>({ NpcOn(SOLDIER, HORSE) }));
+}
+
+TEST("ride server: a new runner who says nothing of the ride: it ends once, after the wait")
+{
+	Fixture f(Waits(200ms));
+	AdasRides(f, SOLDIER);
+	Claims(f, 1, SOLDIER, Protocol::ClaimWhy::kRelease);
+	Claims(f, 2, SOLDIER, Protocol::ClaimWhy::kHave);
+	CHECK(RidesSoon(f, 1) == std::vector<Ride>({ NpcOff(SOLDIER) }));
+	CHECK(JoinerHears(f, 3).empty());
+}
+
+TEST("ride server: an NPC taken up again by the same game: still mounted, its ride is told anew and stays; on foot, it ends")
+{
+	Fixture f(Waits(1s));
+	AdasRides(f, SOLDIER);
+	Claims(f, 1, SOLDIER, Protocol::ClaimWhy::kRelease);
+	Says(f, 1, NpcOff(SOLDIER));
+	Claims(f, 1, SOLDIER, Protocol::ClaimWhy::kHave);
+	Says(f, 1, NpcOn(SOLDIER, HORSE));
+	std::this_thread::sleep_for(1500ms);
+	REQUIRE(f.fake->Settle());
+	CHECK(RidesTo(f, 2) == std::vector<Ride>({ NpcOn(SOLDIER, HORSE) }));
+
+	// On foot this time: Ada's game says nothing of it, as it said its end already.
+	Claims(f, 1, SOLDIER, Protocol::ClaimWhy::kRelease);
+	Says(f, 1, NpcOff(SOLDIER));
+	Claims(f, 1, SOLDIER, Protocol::ClaimWhy::kHave);
+	CHECK(RidesSoon(f, 2) == std::vector<Ride>({ NpcOff(SOLDIER) }));
+	CHECK(JoinerHears(f, 3).empty());
+}
+
+TEST("ride server: the runner leaves the session: its NPC's ride ends, also one an earlier runner said")
+{
+	Fixture f(Waits(200ms));
+	AdasRides(f, SOLDIER);
+	// Bo takes the soldier and leaves before he said its ride: it is still held as Ada's word, who stays.
+	Claims(f, 1, SOLDIER, Protocol::ClaimWhy::kRelease);
+	Claims(f, 2, SOLDIER, Protocol::ClaimWhy::kHave);
+	REQUIRE(f.fake->Settle());
+	f.fake->Drop(2);
+	CHECK(RidesSoon(f, 1) == std::vector<Ride>({ NpcOff(SOLDIER) }));
+	CHECK(JoinerHears(f, 3).empty());
+
+	// And the plain way: the game that said it leaves (one end, none after the wait: RidesSoon looks past it).
+	Claims(f, 1, SOLDIER, Protocol::ClaimWhy::kHave);
+	Says(f, 1, NpcOn(SOLDIER, HORSE));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(3);
+	f.fake->Drop(1);
+	CHECK(RidesSoon(f, 3) == std::vector<Ride>({ NpcOff(SOLDIER) }));
+	CHECK(JoinerHears(f, 4).empty());
+}
+
+TEST("ride server: a takeover with no release waits for nothing: the server ends no ride of it")
+{
+	Fixture f(Waits(100ms));
+	AdasRides(f, SOLDIER);
+	std::this_thread::sleep_for(NpcBook::TAKEOVER_COOLDOWN + 200ms);
+	Claims(f, 2, SOLDIER, Protocol::ClaimWhy::kFight);
+	REQUIRE(f.fake->Settle());
+	const auto owners = SentOf<Protocol::NpcOwners>(f, 1, MT::kNpcOwners, Protocol::DecodeNpcOwners);
+	REQUIRE(owners.size() == 1u);
+	REQUIRE(owners[0].owners == std::vector<Protocol::NpcOwner>({ { SOLDIER, 2 } }));
+	std::this_thread::sleep_for(400ms);
+	REQUIRE(f.fake->Settle());
+	CHECK(RidesTo(f, 1).empty());
+	CHECK(RidesTo(f, 2).empty());
+	CHECK(JoinerHears(f, 3) == std::vector<Ride>({ NpcOn(SOLDIER, HORSE) }));
+}
+
+TEST("ride server: a made NPC its maker says gone rides no more, at once, and the next one under its id rides nothing")
+{
+	Fixture f(Waits(1h));
+	AllIn(f, 2);
+	Protocol::MadeSource source;
+	source.made = source.pick = 0x000E5F1C;
+	source.body = Protocol::BODY_PERSON;
+	source.worldspace = 0x3C;
+	source.flags = static_cast<std::uint8_t>(Protocol::kMadeByAlias);
+	source.quest = 0x00039F82;
+	source.alias = 3;
+	const Protocol::NpcKey adas{ 0xFF000801, 1 };
+	auto                   gone = source;
+	gone.flags = static_cast<std::uint8_t>(gone.flags | Protocol::kMadeGone);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { { adas, source } } }));
+	Says(f, 1, NpcOn(adas, HORSE));
+	REQUIRE(f.fake->Settle());
+	REQUIRE(RidesTo(f, 2) == std::vector<Ride>({ NpcOn(adas, HORSE) }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { { adas, gone }, { adas, source } } }));  // and another one under its id
+	REQUIRE(f.fake->Settle());
+	CHECK(RidesTo(f, 2) == std::vector<Ride>({ NpcOff(adas) }));
+	CHECK(JoinerHears(f, 3).empty());
+}
+
+TEST("ride server: a made NPC merged into its twin in the saddle rides no more")
+{
+	Fixture f(Waits(200ms));
+	AllIn(f, 2);
+	const auto courier = [](std::uint32_t a_id, std::uint32_t a_spawner, float a_x) {
+		Protocol::MadeSource s;
+		s.made = s.pick = 0x000E5F1C;
+		s.body = Protocol::BODY_PERSON;
+		s.worldspace = 0x3C;
+		s.x = a_x;
+		s.flags = static_cast<std::uint8_t>(Protocol::kMadeByAlias);
+		s.quest = 0x00039F82;
+		s.alias = 3;
+		return Protocol::NpcMade{ Protocol::NpcKey{ a_id, a_spawner }, s };
+	};
+	const Protocol::NpcKey bos{ 0xFF000901, 2 };
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { courier(0xFF000801, 1, 0.0f) } }));
+	REQUIRE(f.fake->Settle());
+	f.fake->Deliver(2, Protocol::Encode(Protocol::NpcMades{ .mades = { courier(bos.id, 2, 30000.0f) } }));
+	Says(f, 2, NpcOn(bos, HORSE));
+	REQUIRE(f.fake->Settle());
+	REQUIRE(RidesTo(f, 1) == std::vector<Ride>({ NpcOn(bos, HORSE) }));
+	Protocol::PlayerState near;
+	near.sequence = 1;
+	near.worldspace = 0x3C;
+	near.x = 200.0f;
+	f.fake->Deliver(2, Protocol::Encode(Protocol::NpcStates{ .npcs = { { bos, 0x000E5F1C, near } } }));
+	REQUIRE(f.LoggedSoon("stands as the twin of"));
+	Says(f, 2, NpcOff(bos));
+	CHECK(RidesSoon(f, 1) == std::vector<Ride>({ NpcOff(bos) }));
+	CHECK(JoinerHears(f, 3).empty());
 }
 
 // ---- seating a rider ----
@@ -917,6 +1222,17 @@ TEST("ride dismount gate: why the engine's way off would refuse a rider, in the 
 	for (const auto block : { DB::kNone, DB::kNotOn, DB::kBusy, DB::kNoMount, DB::kMountInAir, DB::kJump }) {
 		CHECK(RideRules::DismountBlockName(block) != "?");
 	}
+}
+
+TEST("ride book: a spawn's end ends its ride, and only its own; a sit's book does the same")
+{
+	RideBook::Book          book;
+	const Protocol::NpcKey  rider{ 0xFF000900, 1 };
+	const auto              all = [](const Protocol::NpcKey&) { return true; };
+	REQUIRE(book.Take(1, { NpcOn(rider, HORSE), NpcOn(SOLDIER, OTHER_HORSE) }, all).size() == 2u);
+	CHECK(book.Gone(rider) == std::vector<Ride>({ NpcOff(rider) }));
+	CHECK(book.Gone(rider).empty());
+	CHECK(book.All() == std::vector<Ride>({ NpcOn(SOLDIER, OTHER_HORSE) }));
 }
 
 TEST("ride order: a carriage's horse is never picked, however near")

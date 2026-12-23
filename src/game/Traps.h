@@ -40,12 +40,22 @@ namespace Traps
 	// what it told us.
 	void Frame(const SendFn& a_send);
 
+	// Once a tick outside a session: the traps near our player are read as in one, for the world's record alone (WorldRecord).
+	void Alone();
+
+	// The host's own record's words this world does not have yet (WorldRecord): made here as a catch-up's are.
+	void Owed(const std::vector<Protocol::Trap>& a_traps);
+	// The host's own record's words, told to the session just now: this world's (OldWords.h).
+	void Said(const std::vector<Protocol::Trap>& a_traps);
+	// The host is in another world: the session's words were the last one's, and are asked for afresh.
+	void HostWorldNew();
+
 	// From the session: another player's words (kRemoteTraps), or the kept ones (catchUp).
 	void Heard(const Protocol::TrapBatch& a_batch);
 
 	// A save was loaded or a new game started: its traps are the save's now, so the session's words are asked for again.
-	void AfterLoad();
-	void NewGame();
+	// a_other: our game hosts and this is another world (WorldRecord.h): none of them is made in it.
+	void AfterLoad(bool a_other);
 
 	// The session ended: what it told us is forgotten (what was made here stays made: this world's now).
 	void Clear();

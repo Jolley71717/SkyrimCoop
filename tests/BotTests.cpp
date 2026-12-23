@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include "../bot/Motion.h"
+#include "../bot/NpcWatch.h"
 #include "../bot/Replay.h"
 #include "../bot/Script.h"
 
@@ -179,12 +180,32 @@ TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doo
 	CHECK(picked.actions[0].ref == 0xA1C20);
 	CHECK(picked.actions[0].item == 0x12FEC);
 	CHECK(BotScript::Parse("0 pickup A1C20\n").error == "line 1: wants pickup REF BASE");
-	CHECK(BotScript::Parse("0 door 1A6F4\n").error == "line 1: wants door HEX open|close");
-	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D 17\n").error == "line 1: wants shoot PROJECTILE WEAPON AMMO [N] (1 to 16)");
+	CHECK(BotScript::Parse("0 door 1A6F4\n").error == "line 1: wants door HEX open|close [CELL]");
+	CHECK(BotScript::Parse("0 door 1A6F4 open\n").actions.at(0).item == 0);
+	CHECK(BotScript::Parse("0 door 1A6F4 close 13A7C\n").actions.at(0).item == 0x13A7C);
+	CHECK(!BotScript::Parse("0 door 1A6F4 close here\n").error.empty());
+	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D 17\n").error == "line 1: wants shoot PROJECTILE WEAPON AMMO [N [DEGREES UP]] (1 to 16, -90 to 90)");
 }
 
 TEST("bot script: a heal on a player, the session's clock and weather magic")
 {
+	const auto rules = BotScript::Parse("0 rules on 90 5\n1 rules off 45 own\n2 blows 20.5 0\n3 allies on\n");
+	REQUIRE(rules.error.empty());
+	REQUIRE(rules.actions.size() == 4u);
+	CHECK((rules.actions[0].on && rules.actions[0].count == 90u && rules.actions[0].index == 5));
+	CHECK((!rules.actions[1].on && rules.actions[1].index == Protocol::Rules::OWN_DIFFICULTY));
+	CHECK((rules.actions[2].value == 20.5f && rules.actions[2].way == 0.0f));
+	CHECK(rules.actions[3].on);
+	CHECK(!BotScript::Parse("0 rules on 10 5\n").error.empty());
+	CHECK(BotScript::Parse("0 rules on 90 5 duels\n1 duel ask 2\n2 duel yes 2\n3 duel no 2\n4 duel stop\n").error.empty());
+	for (const auto* wrong : { "0 rules on 90 5 duel\n", "0 duel\n", "0 duel ask\n", "0 duel ask 0\n", "0 duel stop 2\n", "0 duel maybe 2\n" }) {
+		CHECK(!BotScript::Parse(wrong).error.empty());
+	}
+	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D 1 -5\n").actions.at(0).value == -5.0f);
+	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D\n").actions.at(0).value == 8.6f);
+	CHECK(!BotScript::Parse("0 shoot 3BE11 13985 1397D 1 91\n").error.empty());
+	CHECK(!BotScript::Parse("0 rules on 90 6\n").error.empty());
+	CHECK(!BotScript::Parse("0 blows -1 0\n").error.empty());
 	const auto p = BotScript::Parse("0 healplayer 0 12FD2 75\n1 healplayer 2 4D3F2 10 1\n2 clock 3C 81A\n3 clock 3C C8220 6.5\n4 askweather 3C 81A\n5 askweather 3C 81A once\n6 endweather\n");
 	CHECK(p.error.empty());
 	REQUIRE(p.actions.size() == 7);
@@ -204,7 +225,34 @@ TEST("bot script: a heal on a player, the session's clock and weather magic")
 	CHECK(p.actions[4].on);
 	CHECK(!p.actions[5].on);
 	CHECK(p.actions[6].verb == V::kEndWeather);
+	const auto minds = BotScript::Parse("0 cast 1A2B 4DEEB 0 9\n1 cast 1A2B 7E8E2 1 9.5 met\n2 mind spawn none\n3 mind 1A2B 4DEEB 0 4DEEC 9 60 45.5\n");
+	REQUIRE(minds.error.empty() && minds.actions.size() == 4u);
+	CHECK(minds.actions[0].verb == V::kCast && minds.actions[0].ref == 0x1A2Bu && minds.actions[0].item == 0x4DEEBu && !minds.actions[0].on);
+	CHECK(minds.actions[1].on && minds.actions[1].index == 1);
+	CHECK(minds.actions[2].verb == V::kMind && minds.actions[2].ref == 0u && !minds.actions[2].on);
+	CHECK(minds.actions[3].on && minds.actions[3].ammo == 0x4DEECu && minds.actions[3].count == 60u && minds.actions[3].way == 45.5f);
+	for (const auto* wrong : { "0 cast 1A2B 4DEEB 0\n", "0 cast 1A2B 4DEEB 0 9 maybe\n", "0 mind 1A2B\n", "0 mind 1A2B some\n", "0 mind spawn 4DEEB 0 4DEEC 9 60 61\n" }) {
+		CHECK(!BotScript::Parse(wrong).error.empty());
+	}
+	const auto dragons = BotScript::Parse("0 dragonattack FDBAF 9C1B8 3C -50010 -30385.5\n1 dragonover FDBAF 9C1B8\n2 dragonwait 2.5\n3 dragonup FDBAF fly\n4 dragonup FDBAF ground\n5 dragonup FDBAF held\n6 dragonup FDBAF raised\n7 dragonattack spawn 9C1B8 3C 1 2\n");
+	REQUIRE(dragons.error.empty() && dragons.actions.size() == 8u);
+	CHECK(dragons.actions[4].index == 0 && dragons.actions[5].index == 1 && dragons.actions[6].index == 2 && dragons.actions[7].ref == 0u);
+	CHECK(dragons.actions[0].verb == V::kDragonAttack && dragons.actions[0].on && dragons.actions[0].ref == 0xFDBAFu && dragons.actions[0].item == 0x9C1B8u);
+	CHECK(dragons.actions[0].ammo == 0x3Cu && dragons.actions[0].value == -50010.0f && dragons.actions[0].way == -30385.5f);
+	CHECK(dragons.actions[1].verb == V::kDragonAttack && !dragons.actions[1].on);
+	CHECK(dragons.actions[2].verb == V::kDragonWait && dragons.actions[2].value == 2.5f);
+	CHECK(dragons.actions[3].verb == V::kDragonUp && dragons.actions[3].on && !dragons.actions[4].on);
+	for (const auto* wrong : { "0 dragonattack FDBAF 9C1B8 3C 1\n", "0 dragonover FDBAF\n", "0 dragonwait 0\n", "0 dragonwait 61\n", "0 dragonup FDBAF\n", "0 dragonup FDBAF swim\n" }) {
+		CHECK(!BotScript::Parse(wrong).error.empty());
+	}
 	CHECK(BotScript::Parse("0 healplayer 1 0 75\n").error == "line 1: wants healplayer ID ITEM MAGNITUDE [INDEX]");
+	const auto back = BotScript::Parse("0 healsback 0.5\n1 healsback 0\n");
+	REQUIRE(back.actions.size() == 2);
+	CHECK(back.actions[0].verb == V::kHealsBack);
+	CHECK(back.actions[0].value == 0.5f);
+	CHECK(BotScript::Parse("0 healsback 1.5\n").error == "line 1: wants healsback SHARE (0 to 1)");
+	CHECK(BotScript::Parse("0 healsback -1\n").error == "line 1: wants healsback SHARE (0 to 1)");
+	CHECK(BotScript::Parse("0 healsback\n").error == "line 1: wants healsback SHARE (0 to 1)");
 	CHECK(BotScript::Parse("0 clock 3C 81A 24\n").error == "line 1: wants clock WORLD WEATHER [HOUR] (0 to under 24)");
 	CHECK(BotScript::Parse("0 askweather 3C 81A maybe\n").error == "line 1: wants askweather WORLD WEATHER [held|once]");
 
@@ -220,6 +268,49 @@ TEST("bot script: a heal on a player, the session's clock and weather magic")
 	CHECK(a[0].item == 0x12FD2);
 	CHECK(a[2].ms == 2500);
 	CHECK(a[3].ms == 9000);
+}
+
+TEST("bot script: types a chat line, as a line of a script and as a flag that keeps its commas and colons")
+{
+	using V = BotScript::Verb;
+	const auto p = BotScript::Parse("0 chat Hello there\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 1);
+	CHECK(p.actions[0].verb == V::kChat);
+	CHECK(p.actions[0].said == "Hello there");
+	CHECK(BotScript::Parse("0 chat\n").error == "line 1: wants chat TEXT");
+	CHECK(BotScript::Parse("0 chat " + std::string(Protocol::MAX_CHAT_TEXT + 1, 'a') + "\n").error == "line 1: wants chat TEXT");
+
+	std::vector<BotScript::Action> flags;
+	CHECK(BotScript::FromFlag("--chat", "3:Now: go, go", flags) == BotScript::FlagResult::kAdded);
+	CHECK(BotScript::FromFlag("--chat", "3", flags) == BotScript::FlagResult::kBad);
+	CHECK(BotScript::FromFlag("--chat", "3:", flags) == BotScript::FlagResult::kBad);
+	CHECK(BotScript::FromFlag("--chat", "soon:Hello", flags) == BotScript::FlagResult::kBad);
+	REQUIRE(flags.size() == 1);
+	CHECK(flags[0].verb == V::kChat);
+	CHECK(flags[0].ms == 3000);
+	CHECK(flags[0].said == "Now: go, go");
+}
+
+TEST("bot script: points things out, and places and removes its map marker")
+{
+	using V = BotScript::Verb;
+	const auto p = BotScript::Parse("0 ping\n1 ping 13A73\n2 pingplayer 3\n3 waypoint\n4 waypoint 1 -2 3.5\n5 nowaypoint\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 6);
+	const auto& a = p.actions;
+	CHECK(a[0].verb == V::kPing && a[0].ref == 0u && a[0].player == 0u);
+	CHECK(a[1].verb == V::kPing && a[1].ref == 0x13A73u);
+	CHECK(a[2].verb == V::kPing && a[2].player == 3u);
+	CHECK(a[3].verb == V::kWaypoint && a[3].points.empty());
+	CHECK(a[4].verb == V::kWaypoint);
+	CHECK((a[4].points == std::vector<BotScript::Point>{ { 1, -2, 3.5f } }));
+	CHECK(a[5].verb == V::kNoWaypoint);
+	CHECK(BotScript::Parse("0 ping here\n").error == "line 1: wants ping [HEX]");
+	CHECK(BotScript::Parse("0 pingplayer 0\n").error == "line 1: wants pingplayer ID");
+	CHECK(BotScript::Parse("0 waypoint 1 2\n").error == "line 1: wants waypoint [X Y Z]");
+	CHECK(BotScript::Parse("0 waypoint 1 2 inf\n").error == "line 1: wants waypoint [X Y Z]");
+	CHECK(BotScript::Parse("0 nowaypoint 1\n").error == "line 1: wants nowaypoint alone");
 }
 
 TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags are the same")
@@ -255,11 +346,57 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(flags[2].said == "Hello there, friend.");
 	CHECK(flags[3].ms == 4000);
 
+	const auto end = BotScript::Parse("4 endquest 4E50D\n");
+	REQUIRE(end.error.empty());
+	REQUIRE(end.actions.size() == 1);
+	CHECK(end.actions[0].verb == V::kEndQuest);
+	CHECK(end.actions[0].ref == 0x4E50D);
+	CHECK(BotScript::Parse("0 endquest\n").error == "line 1: wants endquest HEX");
+
 	const auto died = BotScript::Parse("0 claim 1A66B\n2 died 1A66B\n");
 	REQUIRE(died.error.empty());
 	REQUIRE(died.actions.size() == 2);
 	CHECK(died.actions[1].verb == V::kDied);
 	CHECK(died.actions[1].ref == 0x1A66B);
+	CHECK(!died.actions[1].on);  // by the bot's own hand
+	const auto spawnDied = BotScript::Parse("0 spawn 3550B\n2 died spawn 1\n");  // the last it made, by player 1's hand
+	REQUIRE(spawnDied.error.empty());
+	CHECK(spawnDied.actions[1].verb == V::kDied);
+	CHECK(spawnDied.actions[1].ref == 0u);
+	CHECK(spawnDied.actions[1].on);
+	CHECK(spawnDied.actions[1].item == 1u);
+	CHECK(!BotScript::Parse("0 died 0\n").error.empty());
+	const auto keep = BotScript::Parse("0 keep 35534 35533\n");
+	REQUIRE(keep.error.empty());
+	CHECK(keep.actions[0].verb == V::kKeep);
+	CHECK(keep.actions[0].ref == 0x35534);
+	CHECK(keep.actions[0].item == 0x35533);
+	CHECK(BotScript::Parse("0 keep 35534\n").error == "line 1: wants keep HEX BASE");
+	const auto follower = BotScript::Parse("0 follower 35534\n1 dismiss 35534\n");
+	REQUIRE(follower.error.empty());
+	CHECK(follower.actions[0].verb == V::kFollower);
+	CHECK(follower.actions[1].verb == V::kDismiss);
+	CHECK(follower.actions[1].ref == 0x35534);
+	const auto named = BotScript::Parse("0 died 1A66B 0\n1 died 1A66B 3\n2 hit 1A66B 5 script killing\n");
+	REQUIRE(named.error.empty());
+	CHECK(named.actions[0].on);  // nobody's
+	CHECK(named.actions[0].item == 0u);
+	CHECK(named.actions[1].item == 3u);
+	CHECK(named.actions[2].flags == (Protocol::kHitScript | Protocol::kHitKilling));
+	CHECK(BotScript::Parse("0 hit 1A66B 0 lifted\n").actions[0].flags == Protocol::kHitLifted);
+	CHECK(BotScript::Parse("0 hit 1A66B 0 script essential\n").actions[0].flags == (Protocol::kHitScript | Protocol::kHitEssential));
+
+	const auto move = BotScript::Parse("1 killmove 1A66B 5570D pa_KillMoveM\n2 finish 1A66B\n3 killmove 1A66B 5570D pa_KillMoveM 35534\n");
+	REQUIRE(move.error.empty());
+	CHECK(move.actions[0].verb == V::kKillMove);
+	CHECK(move.actions[0].ref == 0x1A66B);
+	CHECK(move.actions[0].item == 0x5570D);
+	CHECK(move.actions[0].event == "pa_KillMoveM");
+	CHECK(move.actions[0].player == 0u);  // by the bot's own player
+	CHECK(move.actions[1].verb == V::kFinish);
+	CHECK(move.actions[2].player == 0x35534);
+	CHECK(BotScript::Parse("0 killmove 1A66B 5570D\n").error == "line 1: wants killmove HEX IDLE EVENT [BY]");
+	CHECK(BotScript::Parse("0 killmove 1A66B 5570D pa_KillMoveM 1A66B\n").error == "line 1: wants killmove HEX IDLE EVENT [BY]");  // not on itself
 
 	const auto stage = BotScript::Parse("5 queststage 36193 70\n");
 	REQUIRE(stage.error.empty());
@@ -275,6 +412,40 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	REQUIRE(flags.size() == 1);
 	CHECK(flags[0].count == 70);
 	CHECK(flags[0].ms == 4000);
+
+	const auto gift = BotScript::Parse("5 questgift 240B8 100 240D2\n6 questgift 3B681 200 2ACD2 2E526 2E528\n");
+	REQUIRE(gift.error.empty());
+	REQUIRE(gift.actions.size() == 2);
+	CHECK(gift.actions[0].verb == V::kQuestGift);
+	CHECK(gift.actions[0].ref == 0x240B8);
+	CHECK(gift.actions[0].count == 100);
+	CHECK(gift.actions[0].item == 0x240D2);
+	CHECK(gift.actions[0].ammo == 0);
+	CHECK(gift.actions[1].ammo == 0x2E526);
+	CHECK(gift.actions[1].player == 0x2E528);
+	CHECK(gift.actions[1].flags == 0);
+	const auto held = BotScript::Parse("5 questgift 2A49A 65 2AC62 alias\n");
+	REQUIRE(held.error.empty());
+	CHECK(held.actions[0].flags == Protocol::QuestGift::kFromAlias);
+	CHECK(held.actions[0].ammo == 0);
+	CHECK(!BotScript::Parse("5 questgift 240B8 100\n").error.empty());
+	CHECK(!BotScript::Parse("5 questgift 240B8 65536 240D2\n").error.empty());
+
+	const auto start = BotScript::Parse("5 queststart FE001803 0=D7506 3=14\n");
+	REQUIRE(start.error.empty());
+	REQUIRE(start.actions.size() == 1);
+	CHECK(start.actions[0].verb == V::kQuestStart);
+	CHECK(start.actions[0].ref == 0xFE001803);
+	REQUIRE(start.actions[0].fills.size() == 2);
+	CHECK((start.actions[0].fills[0] == Protocol::AliasFill{ 0, 0xD7506, Protocol::AliasFill::kRef }));
+	CHECK((start.actions[0].fills[1] == Protocol::AliasFill{ 3, 0x14, Protocol::AliasFill::kRef }));
+	CHECK(BotScript::Parse("5 queststart FE001803\n").error.empty());
+	CHECK(!BotScript::Parse("5 queststart FE001803 0\n").error.empty());
+	CHECK(!BotScript::Parse("5 queststart FE001803 0=0\n").error.empty());
+	const auto looks = BotScript::Parse("5 questlooks FE001801 1234567890ABCDEF\n");
+	REQUIRE(looks.actions.size() == 1);
+	CHECK(looks.actions[0].print == 0x1234567890ABCDEFull);
+	CHECK(!BotScript::Parse("5 questlooks FE001801\n").error.empty());
 }
 
 TEST("bot script: a clock read before the welcome makes no later action due")
@@ -296,9 +467,9 @@ TEST("bot script: a wrong line refuses the whole script, saying where and what i
 	CHECK(BotScript::Parse("0 at 1 2 1e30\n").error == "line 1: wants at X Y Z [HEADING]");  // not a place a game holds
 	CHECK(BotScript::Parse("0 sneak maybe\n").error == "line 1: wants sneak on|off");
 	CHECK(BotScript::Parse("0 talk 0\n").error == "line 1: wants talk HEX");  // no form is 0
-	CHECK(BotScript::Parse("0 hit 1A66B 5 kick\n").error == "line 1: wants hit HEX POINTS [power|sneak|bash|spell ...]");
-	CHECK(BotScript::Parse("0 died\n").error == "line 1: wants died HEX");
-	CHECK(BotScript::Parse("0 claim 1A66B mine\n").error == "line 1: wants claim HEX [have|fight|follower]");
+	CHECK(BotScript::Parse("0 hit 1A66B 5 kick\n").error == "line 1: wants hit HEX POINTS [power|sneak|bash|spell|killing|script|lifted ...]");
+	CHECK(BotScript::Parse("0 died\n").error == "line 1: wants died HEX|spawn [PLAYER]");
+	CHECK(BotScript::Parse("0 claim 1A66B mine\n").error == "line 1: wants claim HEX [have|fight|follower|crime|scene|change]");
 	CHECK(BotScript::Parse("0 hitplayer 0 1A66B 12FCC 30\n").error == "line 1: wants hitplayer ID HEX ITEM MAGNITUDE [INDEX]");
 	CHECK(BotScript::Parse("0 leave now\n").error == "line 1: wants leave");
 	CHECK(BotScript::Parse("# only a comment\n").error == "no actions");
@@ -351,6 +522,18 @@ TEST("bot flags: each action flag is a script line at its time; the bot's own fl
 	CHECK(a.size() == 8);
 }
 
+TEST("bot script: a walk into a trigger area")
+{
+	using V = BotScript::Verb;
+	const auto p = BotScript::Parse("2 trigger 4E421\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 1);
+	CHECK(p.actions[0].verb == V::kTrigger);
+	CHECK(p.actions[0].ref == 0x4E421);
+	CHECK(!BotScript::Parse("2 trigger\n").error.empty());
+	CHECK(!BotScript::Parse("2 trigger 4E421 5\n").error.empty());
+}
+
 TEST("bot script and flags: a trap's word, a claw door's puzzle, a chest's moves and a use with what it lends")
 {
 	using R = BotScript::FlagResult;
@@ -374,6 +557,10 @@ TEST("bot script and flags: a trap's word, a claw door's puzzle, a chest's moves
 	CHECK(!BotScript::Parse("0 trap 247B7 22F54 ring 4\n").error.empty());
 	CHECK(!BotScript::Parse("0 trap 247B7 22F54 clawdoor disarmed\n").error.empty());
 	CHECK(!BotScript::Parse("0 take 1A66B F 0\n").error.empty());
+	CHECK(!BotScript::Parse("0 take 1A66B F 1 of 0\n").error.empty());
+	const auto body = BotScript::Parse("0 take FF000D80 F 1 of 2\n");
+	REQUIRE(body.actions.size() == 1u);
+	CHECK(body.actions[0].player == 2u);
 
 	std::vector<BotScript::Action> a;
 	CHECK(BotScript::FromFlag("--trap", "4E2B9:4E2A9:clawdoor:fired:6", a) == R::kAdded);
@@ -420,6 +607,19 @@ TEST("bot script: mirror takes a face anew, wear changes clothes")
 	CHECK(a[1].lent[0].base == 0x12E49u && a[1].lent[1].base == 0x12E4Bu);
 	CHECK(a[2].verb == V::kWear && a[2].lent.empty());
 	CHECK(BotScript::FromFlag("--do", "5:mirror:2", a) == R::kBad);
+	std::vector<BotScript::Action> theirs;
+	CHECK(BotScript::FromFlag("--do", "5:wear:theirs", theirs) == R::kAdded);
+	REQUIRE(theirs.size() == 1);
+	CHECK(theirs[0].on);
+	CHECK(theirs[0].lent.empty());
+	CHECK(BotScript::FromFlag("--do", "5:wear:theirs:12E49", theirs) == R::kBad);
+	std::vector<BotScript::Action> lacks;
+	CHECK(BotScript::FromFlag("--do", "5:wear:12E4B:-32:-61", lacks) == R::kAdded);
+	REQUIRE(lacks.size() == 1);
+	CHECK(lacks[0].lent.size() == 1u);
+	CHECK(lacks[0].lacks == (4u | 0x80000000u));
+	CHECK(BotScript::FromFlag("--do", "5:wear:-29", lacks) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "5:wear:-62", lacks) == R::kBad);
 	CHECK(BotScript::FromFlag("--do", "5:wear", a) == R::kBad);
 	CHECK(BotScript::FromFlag("--do", "5:wear:none:12E49", a) == R::kBad);
 }
@@ -461,6 +661,32 @@ TEST("bot flags: --face keeps a heading whichever way it goes (a strafe); --rela
 	CHECK(Protocol::PackDirection(-0.25f) == 192);
 }
 
+TEST("bot script and flags: its character's level and the XP its combat skills earn")
+{
+	using V = BotScript::Verb;
+	const auto parsed = BotScript::Parse("0 level 10\n5 level 65535\n6 earnxp 63.5\n");
+	REQUIRE(parsed.error.empty());
+	REQUIRE(parsed.actions.size() == 3);
+	CHECK(parsed.actions[0].verb == V::kLevel);
+	CHECK(parsed.actions[0].count == 10u);
+	CHECK(parsed.actions[1].count == 65535u);
+	CHECK(!parsed.actions[1].on);
+	const auto opening = BotScript::Parse("0 level 10 opening\n");
+	REQUIRE(opening.actions.size() == 1);
+	CHECK(opening.actions[0].on);
+	CHECK(opening.actions[0].count == 10u);
+	CHECK(parsed.actions[2].verb == V::kEarnXp);
+	CHECK(parsed.actions[2].value == 63.5f);
+	for (const auto* wrong : { "0 level", "0 level 0", "0 level 65536", "0 level ten", "0 level 10 helgen", "0 level 10 opening 2", "0 earnxp 0", "0 earnxp -3", "0 earnxp nan", "0 earnxp" }) {
+		CHECK(!BotScript::Parse(wrong).error.empty());
+	}
+	std::vector<BotScript::Action> flags;
+	CHECK(BotScript::FromFlag("--level", "10", flags) == BotScript::FlagResult::kAdded);
+	CHECK(BotScript::FromFlag("--level", "0", flags) == BotScript::FlagResult::kBad);
+	REQUIRE(flags.size() == 1);
+	CHECK(flags[0] == parsed.actions[0]);
+}
+
 TEST("bot getup: ends the sit, the knock or both, whichever it is in; in neither it is refused")
 {
 	using Up = BotScript::Held::Up;
@@ -482,6 +708,50 @@ TEST("bot getup: ends the sit, the knock or both, whichever it is in; in neither
 	held.Knocked();
 	held.Left();  // a rejoin starts on its feet
 	CHECK(held.GetUp().Refused());
+}
+
+TEST("bot flags: --do takes a vampire lord's rise and landing, and an NPC a script changed")
+{
+	std::vector<BotScript::Action> a;
+	using R = BotScript::FlagResult;
+	using V = BotScript::Verb;
+	CHECK(BotScript::FromFlag("--do", "2:hover:up;3:hover:down;4:npcrace:1A66B:CDD84;5:npcrace:1A66B:0", a) == R::kAdded);
+	REQUIRE(a.size() == 4);
+	CHECK(a[0].verb == V::kHover);
+	CHECK(a[0].on);
+	CHECK(!a[1].on);
+	CHECK(a[2].verb == V::kNpcRace);
+	CHECK(a[2].ref == 0x1A66B);
+	CHECK(a[2].item == 0xCDD84);
+	CHECK(a[3].item == 0);
+	CHECK(BotScript::FromFlag("--do", "1:hover", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "1:npcrace:1A66B", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "1:npcrace:0:CDD84", a) == R::kBad);
+	CHECK(a.size() == 4);
+}
+
+TEST("bot flags: --do asks for hours, answers and rests")
+{
+	std::vector<BotScript::Action> a;
+	using R = BotScript::FlagResult;
+	using V = BotScript::Verb;
+	CHECK(BotScript::FromFlag("--do", "2:rest:8;3:restanswer:too;4:restself:fight;5:restbegin;6:restdone:7.5;7:restall:yes;8:restall:off", a) == R::kAdded);
+	REQUIRE(a.size() == 7);
+	CHECK(a[5].verb == V::kRestAll);
+	CHECK(a[5].flags == static_cast<std::uint8_t>(Protocol::RestWord::kYes));
+	CHECK(a[6].flags == 0);
+	CHECK(a[0].verb == V::kRest);
+	CHECK(a[0].value == 8.0f);
+	CHECK(a[1].verb == V::kRestAnswer);
+	CHECK(a[1].flags == static_cast<std::uint8_t>(Protocol::RestWord::kYesRest));
+	CHECK(a[2].verb == V::kRestSelf);
+	CHECK(a[2].flags == static_cast<std::uint8_t>(Protocol::RestBlock::kFight));
+	CHECK(a[3].verb == V::kRestBegin);
+	CHECK(a[4].verb == V::kRestDone);
+	CHECK(a[4].value == 7.5f);
+	for (const auto wrong : { "2:rest:0", "2:rest:25", "2:rest:1.5", "2:rest", "2:restanswer:maybe", "2:restall:maybe", "2:restself:unknown", "2:restbegin:1", "2:restdone:25" }) {
+		CHECK(BotScript::FromFlag("--do", wrong, a) == R::kBad);
+	}
 }
 
 TEST("bot flags: --do takes a script's lines: a graph event, a hit reaction, a knock, a down")
@@ -598,4 +868,105 @@ TEST("bot motion: a jump rises to its height and lands after its time; jumps com
 	CHECK(!w.InAir());
 	w.Step(0.6f);
 	CHECK(w.InAir());
+}
+
+// The words a lane waits for (tools/fastlane/menustill.lane): an NPC that stands while its states come is not one heard of
+// no more, and neither is said of one that walks.
+TEST("bot watch: an NPC walks, stands with its states still coming, walks again, falls silent, is taken over, jumps")
+{
+	using namespace std::chrono_literals;
+	NpcWatch::Watch          watch;
+	const auto               from = NpcWatch::Clock::now();
+	auto                     now = from;
+	float                    x = 0;
+	std::vector<std::string> said;
+	const auto               run = [&](std::uint32_t a_runner, float a_speed, std::chrono::milliseconds a_for) {
+		for (const auto end = now + a_for; now < end; now += 100ms) {
+			x += a_speed * 0.1f;
+			for (auto& what : watch.Heard(a_runner, { x, 0, 0 }, now)) {
+				said.push_back(std::move(what));
+			}
+			CHECK(!watch.Tick(now));
+		}
+	};
+	run(1, 80, 5s);
+	CHECK((said == std::vector<std::string>{ "run by player 1", "walks" }));
+	said.clear();
+	run(1, 0, 2900ms);
+	CHECK(said.empty());
+	run(1, 0, 10s);
+	CHECK(said == std::vector<std::string>{ "stands, 30 states in 3.0 s" });
+	said.clear();
+	run(1, 80, 5s);
+	CHECK(said == std::vector<std::string>{ "walks" });
+	now += 2s;
+	CHECK(watch.Tick(now) == "is heard of no more");
+	CHECK(!watch.Tick(now + 1min));
+	said.clear();
+	run(2, 80, 5s);
+	CHECK(said.size() == 2 && said[0] == "run by player 2, 8 units from where player 1 had it" && said[1] == "walks");
+	said.clear();
+	x += 400;
+	run(2, 80, 200ms);
+	CHECK(said.size() == 1 && said[0] == "jumps 408 units");
+}
+
+TEST("bot script: its level and what its game rolled a levelled NPC as")
+{
+	using V = BotScript::Verb;
+	const auto p = BotScript::Parse("0 rolllevel 40\n1 rolllevel 8 own\n2 rolled 1A66B 3DF08 37C00\n3 rolled 1A66B 3DF08 37C00 2\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 4);
+	CHECK(p.actions[0].verb == V::kRollLevel);
+	CHECK(p.actions[0].count == 40);
+	CHECK(p.actions[0].on);
+	CHECK(!p.actions[1].on);
+	CHECK(p.actions[2].verb == V::kRolled);
+	CHECK(p.actions[2].ref == 0x1A66B);
+	CHECK(p.actions[2].item == 0x3DF08);
+	CHECK(p.actions[2].ammo == 0x37C00);
+	CHECK(p.actions[2].count == 0);
+	CHECK(p.actions[3].count == 2);
+	CHECK(!BotScript::Parse("0 rolllevel 0\n").error.empty());
+	CHECK(!BotScript::Parse("0 rolllevel 1001\n").error.empty());
+	CHECK(!BotScript::Parse("0 rolled 1A66B 3DF08\n").error.empty());
+}
+
+
+TEST("bot script: the waiting room of a new game together, and its own opening")
+{
+	const auto p = BotScript::Parse("0 ready\n1 ready off\n2 opening 60\n3 apart on\n4 apart off\n5 room\n6 start\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 7);
+	using V = BotScript::Verb;
+	CHECK(p.actions[0].verb == V::kReady && p.actions[0].on);
+	CHECK(p.actions[1].verb == V::kReady && !p.actions[1].on);
+	CHECK(p.actions[2].verb == V::kOpening && p.actions[2].value == 60.0f);
+	CHECK(p.actions[3].verb == V::kApart && p.actions[3].on);
+	CHECK(p.actions[4].verb == V::kApart && !p.actions[4].on);
+	CHECK(p.actions[5].verb == V::kRoom);
+	CHECK(p.actions[6].verb == V::kStart);
+	CHECK(BotScript::Parse("0 apart\n").error == "line 1: wants apart on|off");
+	CHECK(BotScript::Parse("0 opening soon\n").error == "line 1: wants opening SECONDS");
+	CHECK(BotScript::Parse("0 room now\n").error == "line 1: wants room");
+	std::vector<BotScript::Action> flags;
+	CHECK(BotScript::FromFlag("--ready", "1", flags) == BotScript::FlagResult::kAdded);
+	CHECK(BotScript::FromFlag("--opening", "30", flags) == BotScript::FlagResult::kAdded);
+	CHECK(BotScript::FromFlag("--opening", "x", flags) == BotScript::FlagResult::kBad);
+	REQUIRE(flags.size() == 2);
+	CHECK(flags[0].verb == V::kReady && flags[1].value == 30.0f);
+}
+
+TEST("bot script: a spawn's id given again, said or silent")
+{
+	const auto p = BotScript::Parse("0 respawn 23ABE\n1 respawn 68D6E silent\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 2);
+	CHECK(p.actions[0].verb == BotScript::Verb::kRespawn);
+	CHECK(p.actions[0].ref == 0x23ABE);
+	CHECK(p.actions[0].on);
+	CHECK(p.actions[1].ref == 0x68D6E);
+	CHECK(!p.actions[1].on);
+	CHECK(!BotScript::Parse("0 respawn\n").error.empty());
+	CHECK(!BotScript::Parse("0 respawn 23ABE loud\n").error.empty());
 }

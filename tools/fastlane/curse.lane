@@ -1,0 +1,43 @@
+# A friend lets Serana trap a part of their soul to enter the Soul Cairn: their stage DLC1VQ04 112 plays her scene, whose
+# end sets 115, which puts 45 health, magicka and stamina less on who holds it. In our game the same scene may play and set
+# 115 itself, or the friend's 115 comes: either way the stage is made and the curse is not put on our player
+# (docs/DESIGN.md, "What a friend's stage never takes"). About a minute.
+#   tools\fastlane\fastlane.ps1 curse
+# Load a save before it in which this quest never ran (a new character will do), and load it again afterwards: do not
+# save. With Dawnguard third in the load order (its forms begin with 02), as it always is.
+title the curse a friend took to enter the Soul Cairn is not ours
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 3
+dev console player.addspell 0200EAB5 -- set-up: the curse, to see that the check sees it
+wait 1
+dev 'keeps spell 0200EAB5'
+expect reply 'has=1' -- held (engine state)
+dev console player.removespell 0200EAB5 -- set-up
+wait 1
+dev 'keeps spell 0200EAB5'
+expect reply 'has=0'
+
+step cursed
+need game
+bot ben --radius 100 --quest-stage 200284F:112:4 --quest-stage 200284F:115:24 --seconds 50 -- a friend beside us
+wait until game 'Quests: made DLC1VQ04 stage 112 here' 30
+wait 14
+dev boxes
+dev 'quest 0200284F' -- whether her scene set 115 here by itself
+wait until bot:ben 'do queststage 200284F 115' 30
+wait 14
+dev boxes
+dev 'quest 0200EA41' -- the quest about the soul gem, begun right after the curse
+dev 'quest 0200284F'
+expect reply 'objectives=.*110:[23]' -- the script that curses ran to its end here (engine state)
+dev 'keeps spell 0200EAB5'
+expect reply 'has=0' -- and our player does not hold the curse (engine state)
+dev keeps
+expect reply ' curses=1 ' -- it was asked for once, and refused (spells= counts any quest's, our own too)
+expect game count 'Keeps: DLC1VQ04 .* puts? the spell' == 1 -- and it is the only one this quest asked for
+expect exit bot:ben 0

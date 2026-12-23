@@ -188,6 +188,7 @@ namespace SteamPath
 		inline constexpr std::size_t FRIENDS_GET_FRIEND_GAME_PLAYED = 8;
 		inline constexpr std::size_t FRIENDS_SET_IN_GAME_VOICE_SPEAKING = 27;
 		inline constexpr std::size_t FRIENDS_ACTIVATE_GAME_OVERLAY_INVITE_DIALOG = 33;
+		inline constexpr std::size_t FRIENDS_REQUEST_USER_INFORMATION = 37;
 		inline constexpr std::size_t FRIENDS_SET_RICH_PRESENCE = 43;
 		inline constexpr std::size_t FRIENDS_CLEAR_RICH_PRESENCE = 44;
 		inline constexpr std::size_t FRIENDS_GET_FRIEND_RICH_PRESENCE = 45;

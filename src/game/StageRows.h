@@ -16,7 +16,7 @@
 // not in a cell). Sorted by editor ID (any case), then stage.
 namespace QuestRules
 {
-	inline constexpr std::array<StageRule, 165> STAGE_RULES{ {
+	inline constexpr std::array<StageRule, 178> STAGE_RULES{ {
 		{ "CWAttackCity", 35, StageVerdict::kMoves, StageEffect::kControls },  // QF_CWAttackCity_0004F8BF.Fragment_17: Game.DisablePlayerControls
 		{ "CWFunctions", 0, StageVerdict::kMoves, StageEffect::kMove },  // QF_CWFunctions_0002BFAE.Fragment_10: MoveTo temp26
 		{ "CWFunctions", 100, StageVerdict::kMoves, StageEffect::kMove },  // QF_CWFunctions_0002BFAE.Fragment_15: MoveTo temp39
@@ -81,6 +81,7 @@ namespace QuestRules
 		{ "DA14", 0, StageVerdict::kMoves, StageEffect::kMove },  // 5 -> QF_DA14_0001BB9B.Fragment_3: MoveTo temp8
 		{ "DA14", 5, StageVerdict::kMoves, StageEffect::kMove },  // QF_DA14_0001BB9B.Fragment_3: MoveTo temp8
 		{ "DA14", 200, StageVerdict::kMoves, StageEffect::kMove },  // QF_DA14_0001BB9B.Fragment_37: MoveTo temp23
+		{ "DA14Start", 70, StageVerdict::kMoves, StageEffect::kMove },  // DA14 5 -> QF_DA14_0001BB9B.Fragment_3: MoveTo temp8
 		{ "DA15", 0, StageVerdict::kMoves, StageEffect::kMove },  // QF_DA15_0002AC68.Fragment_0: MoveTo temp13
 		{ "DA15", 55, StageVerdict::kMoves, StageEffect::kMove },  // QF_DA15_0002AC68.Fragment_31: MoveTo temp10
 		{ "DA15", 190, StageVerdict::kMoves, StageEffect::kMove },  // 200 -> DA15Return 0 -> 10 -> QF_DA15Return_0010FF8F.Fragment_5: MoveTo temp2
@@ -110,6 +111,7 @@ namespace QuestRules
 		{ "DLC1VQ06", 65, StageVerdict::kMoves, StageEffect::kControls },  // dlc1vq06readingtriggerscript.PlayerGoesBlind -> DLC1VQ06ReadingTriggerScript.PrepForReading -> DLC1VQ06ReadingTriggerScript.PrepForReading: Game.DisablePlayerControls
 		{ "DLC1VQ07", 0, StageVerdict::kMoves, StageEffect::kMove },  // DLC1_QF_DLC1VQ07_01002853.Fragment_0: MoveTo pDLC1VQ07PlayerStart
 		{ "DLC1VQ08", 0, StageVerdict::kMoves, StageEffect::kMove },  // DLC1_QF_DLC1VQ08_01007C25.Fragment_4: MoveTo PlayerStart
+		{ "DLC1VQFVBooks", 0, StageVerdict::kMoves, StageEffect::kMove },  // DLC1_QF_DLC1VQFVBooks_0101A3E4.Fragment_0: MoveTo temp2
 		{ "DLC2dunKolbjornQST", 0, StageVerdict::kMoves, StageEffect::kMove },  // DLC2_QF_DLC2dunKolbjornQST_0201810B.Fragment_12: MoveTo DLC2dunKolbjornQSTStage0Marker
 		{ "DLC2dunKolbjornQST", 1, StageVerdict::kMoves, StageEffect::kMove },  // DLC2_QF_DLC2dunKolbjornQST_0201810B.Fragment_59: MoveTo DLC2dunKolbjorn_PlayerOutsideKolbjornMarker
 		{ "DLC2dunKolbjornQST", 2, StageVerdict::kMoves, StageEffect::kMove },  // 1 -> DLC2_QF_DLC2dunKolbjornQST_0201810B.Fragment_59: MoveTo DLC2dunKolbjorn_PlayerOutsideKolbjornMarker
@@ -120,6 +122,15 @@ namespace QuestRules
 		{ "DLC2MQ05", 320, StageVerdict::kMoves, StageEffect::kControls },  // DLC2_QF_DLC2MQ04_020179DE.Fragment_42: Game.DisablePlayerControls
 		{ "DLC2MQ06", 330, StageVerdict::kMoves, StageEffect::kControls },  // DLC2_QF_DLC2MQ07_020179D7.Fragment_6: Game.DisablePlayerControls
 		{ "DLC2RR01", 0, StageVerdict::kMoves, StageEffect::kMove },  // DLC2_QF_DLC2RR01_02018B13.Fragment_1: MoveTo pDLC2RR01StartMarker
+		{ "DLC2TTR4b", 100, StageVerdict::kMoves, StageEffect::kControls },  // DLC2_QF_DLC2TTR4b_0201CDE1.Fragment_0: Game.DisablePlayerControls
+		{ "dunAnsilvundQST", 1, StageVerdict::kMoves, StageEffect::kMove },  // QF_dunAnsilvundQST_0003D721.Fragment_17: MoveTo BossDebugStart
+		{ "dunAnsilvundQST", 5, StageVerdict::kMoves, StageEffect::kScreen },  // QF_dunAnsilvundQST_0003D721.Fragment_10: ImageSpaceModifier.applyCrossFade dunAnsilvundSummonISMD
+		{ "dunAnsilvundQST", 10, StageVerdict::kMoves, StageEffect::kScreen },  // QF_dunAnsilvundQST_0003D721.Fragment_0: ImageSpaceModifier.applyCrossFade dunAnsilvundSummonISMD
+		{ "dunAnsilvundQST", 20, StageVerdict::kMoves, StageEffect::kScreen },  // QF_dunAnsilvundQST_0003D721.Fragment_1: ImageSpaceModifier.applyCrossFade dunAnsilvundSummonISMD
+		{ "dunAnsilvundQST", 30, StageVerdict::kMoves, StageEffect::kScreen },  // QF_dunAnsilvundQST_0003D721.Fragment_2: ImageSpaceModifier.applyCrossFade dunAnsilvundSummonISMD
+		{ "dunAnsilvundQST", 51, StageVerdict::kMoves, StageEffect::kScreen },  // QF_dunAnsilvundQST_0003D721.Fragment_20: ImageSpaceModifier.applyCrossFade dunAnsilvundSummonISMD
+		{ "dunForelhostQST", 1, StageVerdict::kMoves, StageEffect::kMove },  // QF_dunForelhostQST_00035354.Fragment_24: MoveTo temp16
+		{ "dunHillgrundsTombQST", 101, StageVerdict::kMoves, StageEffect::kMove },  // QF_dunHillgrundsTombQST_0003E897.Fragment_21: MoveTo testMarker
 		{ "MG04MonkSceneQuest", 0, StageVerdict::kMoves, StageEffect::kScreen, true },  // QF_MG04MonkSceneQuest_00076F39.Fragment_0: ImageSpaceModifier.PopTo LoopFX
 		{ "mg06", 99, StageVerdict::kMoves, StageEffect::kMove },  // QF_MG06_0001F256.Fragment_18: MoveTo MG05PlayerStartMarker
 		{ "MG08", 0, StageVerdict::kMoves, StageEffect::kMove, true, { "MG07", 50 } },  // QF_MG08_0001F258.Fragment_0: MoveTo MG07TolfdirBridgeMarker
@@ -174,8 +185,10 @@ namespace QuestRules
 		{ "MQ305", 250, StageVerdict::kMoves, StageEffect::kControls },  // QF_MQ305_00046EF2.Fragment_15: Game.DisablePlayerControls
 		{ "MQ305", 260, StageVerdict::kMoves, StageEffect::kMove },  // QF_MQ305_00046EF2.Fragment_35: MoveTo TamrielMarker
 		{ "MS02", 0, StageVerdict::kMoves, StageEffect::kControls },  // crimeguardsscript.SetupCidhnaMine -> CidhnaMineJailEventScene 10 -> QF_CidhnaMineJailEventScene_000CD13F.Fragment_0: Game.DisablePlayerControls
+		{ "MS06Start", 0, StageVerdict::kMoves, StageEffect::kMove },  // QF_MS06Start_00093807.Fragment_0: MoveTo temp3
 		{ "MS10", 0, StageVerdict::kMoves, StageEffect::kMove },  // QF_MS10_0001DBFC.Fragment_26: MoveTo temp21
 		{ "MS12", 0, StageVerdict::kMoves, StageEffect::kMove },  // QF_MS12_0002C258.Fragment_11: MoveTo temp17
+		{ "TG05", 50, StageVerdict::kMoves, StageEffect::kMove },  // TG05SP 10 -> QF_TG05SP_0002C367.Fragment_0: MoveTo temp10
 		{ "TG05", 60, StageVerdict::kMoves, StageEffect::kMove },  // QF_TG05_00021551.Fragment_15: MoveTo temp3
 		{ "TG08A", 55, StageVerdict::kMoves, StageEffect::kControls },  // QF_TG08A_00057F99.Fragment_34: Game.DisablePlayerControls
 		{ "TG08B", 1, StageVerdict::kMoves, StageEffect::kMove },  // QF_TG08_00021554.Fragment_34: MoveTo pTG08BPlayerDebugFinalStart
@@ -186,7 +199,10 @@ namespace QuestRules
 
 	// What a row's stage does for good beside its effect, owed by a game that drops it (StageRule.h, StageOwed); every
 	// candidate and why it is one or not: tools/questscan.ps1 -Owed. Sorted as the rows.
-	inline constexpr std::array<StageOwed, 4> STAGE_OWED{ {
+	inline constexpr std::array<StageOwed, 7> STAGE_OWED{ {
+		{ "DA09", 450, OwedKind::kItem, "DA09DawnbreakerList", 0x0004E4F3, 1 },
+		{ "DA14Start", 70, OwedKind::kQuest, "DA14", 0x0001BB9B },
+		{ "DA15", 200, OwedKind::kItem, "RealWabbajack", 0x0002AC6F, 1, 0x0009B2B2 },
 		{ "DB09", 75, OwedKind::kQuest, "DB10", 0x0003CEDA },
 		{ "MQ206", 70, OwedKind::kWord, "WordJoor", 0x00044251 },
 		{ "MQ206", 70, OwedKind::kWord, "WordZah", 0x00044252 },

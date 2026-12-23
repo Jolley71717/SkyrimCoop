@@ -122,6 +122,12 @@ bool EnetServerTransport::IsLocal(PeerId a_peer) const
 	return std::string_view{ ip } == "127.0.0.1" || std::string_view{ ip } == "::1";
 }
 
+std::uint64_t EnetServerTransport::Source(PeerId a_peer) const
+{
+	const auto it = peers.find(a_peer);
+	return it != peers.end() ? it->second->address.host : 0;
+}
+
 std::string EnetServerTransport::Describe(PeerId a_peer) const
 {
 	const auto it = peers.find(a_peer);

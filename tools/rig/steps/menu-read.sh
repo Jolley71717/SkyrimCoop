@@ -1,13 +1,13 @@
 #!/bin/bash
 # steps/menu-read.sh: reading the `menu` reply (src/game/Menu.cpp, Describe), for steps/menu.sh. After " rows=" come the
 # rows to the end of the line, divided by commas: an id, "(off)" when it can't be chosen, ":" and its value when it has one.
-# The ids set:<key>, option:<value> and friend:<n> hold a colon of their own. `... menu-read.sh selftest` checks it.
+# The ids set:<key>, option:<value>, friend:<n> and member:<n> (the waiting room's) hold a colon of their own. `... menu-read.sh selftest` checks it.
 
 # _menu_rows <reply>: "id<tab>1 or 0 (on)<tab>value", a row a line
 _menu_rows() {
 	[[ $1 == *" rows="* ]] || return 0
 	tr ',' '\n' <<<"${1#* rows=}" | awk '{
-		p = match($0, /^(set|option|friend):/) ? RLENGTH : 0
+		p = match($0, /^(set|option|friend|member):/) ? RLENGTH : 0
 		rest = substr($0, p + 1); c = index(rest, ":")
 		id = c ? substr(rest, 1, c - 1) : rest; v = c ? substr(rest, c + 1) : ""; on = 1
 		if (id ~ /\(off\)$/) { on = 0; sub(/\(off\)$/, "", id) }
@@ -41,5 +41,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	O='page=options focus=back rows=option::Chosen,option:en,friend:0,back'
 	t "ids: an option of no value, a friend" "$(menu_ids "$O" | tr '\n' ' ')" "option: option:en friend:0 back "
 	t "value: an option of no value" "$(menu_value option: "$O")" Chosen
+	M='page=room focus=member:1 rows=member:0,member:1,start(off),back'
+	t "ids: the waiting room's members" "$(menu_ids "$M" | tr '\n' ' ')" "member:0 member:1 start back "
+	t "down: from a member" "$(menu_down back "$M")" 2
 	exit $bad
 fi

@@ -46,6 +46,7 @@ namespace PlayerActions
 		bool NotifyHook(RE::IAnimationGraphManagerHolder* a_this, const RE::BSFixedString& a_event)
 		{
 			const bool taken = originalNotify(a_this, a_event);
+			Pairs::Answered(static_cast<RE::TESObjectREFR*>(a_this)->GetFormID(), a_event.c_str(), taken);
 			if (!taken) {
 				return taken;
 			}

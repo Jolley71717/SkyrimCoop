@@ -1,0 +1,44 @@
+# An NPC our game runs while our player is in a menu that pauses it: the friend sees it stop in its tracks, and after a few
+# seconds nobody runs it any more, so the friend's game can (docs/DESIGN.md, "NPCs"). A townsman is put beside our player
+# on the plain east of Whiterun and walks home to Riverwood; the journal is opened over it. About two minutes.
+#   tools\fastlane\fastlane.ps1 menustill -GoTo 'cow Tamriel 10 0'
+# Stand anywhere outdoors; load the save again after it.
+title an NPC walks on in the friend's game while our player is in a menu
+
+step setup
+need game
+dev 'console cow Tamriel 10 0' -- the plain east of Whiterun
+wait 5
+expect engine 14 3d == 1 60 -- loaded there
+set X where 'pos=\(([-0-9.]+),' -- the friend stands where our player does
+set Y where 'pos=\([-0-9.]+,([-0-9.]+),'
+set Z where 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+dev 'console 000DC583.disable' -- two enemies who live near and would fight
+dev 'console 000DC584.disable'
+dev 'console set gamehour to 12' -- by day
+dev 'console 0003550C.moveto player' -- Embry, of Riverwood
+expect engine 0003550C 3d == 1 15 -- he is here, drawn (engine state)
+
+step menu
+need game
+bot friend --radius 0 --watch 0003550C --take-npcs 1 --release 0003550C:58 --seconds 75 -- a friend who stands by, and whose game runs him once ours lets him go, until second 58
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait until bot:friend 'npc 0003550C run by player [0-9]+' 15 -- our game runs him
+wait until bot:friend 'npc 0003550C walks' 40 -- on his way home
+dev pad button start -- our player opens the journal
+wait 1
+dev where
+expect reply 'menus=.*Journal' -- it is up (engine state)
+wait until bot:friend 'npc 0003550C stands, [1-9][0-9]+ states' 8 -- he stands still in the friend's game, his states still coming
+wait until bot:friend 'owner 0003550C player 0' 6 -- our game let him go
+wait until bot:friend 'owner 0003550C player [0-9]+ \(ours\)' 5 -- the friend's game has him
+wait until bot:friend 'npc 0003550C run by player [0-9]+, [0-9]{1,2} units from where player [0-9]+ had it' 5 -- from where he stood: no jump
+wait until bot:friend 'npc 0003550C walks' 5 -- he walks on while our player is still in the journal
+dev where
+expect reply 'menus=.*Journal' -- it is still up
+dev pad button b -- our player shuts it
+wait until game 'NPCs: 0003550C is run by player [0-9]+ now' 5 -- our game knows whose he is
+wait until bot:friend 'owner 0003550C player 0' 40 -- the friend's game lets him go
+wait until bot:friend 'npc 0003550C run by player [0-9]+, [0-9]{1,2} units from where player [0-9]+ had it' 5 -- ours has him back, where the friend had him
+wait until bot:friend 'npc 0003550C walks' 15 -- and he walks on here
+expect exit bot:friend 0

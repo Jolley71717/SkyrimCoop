@@ -1,0 +1,276 @@
+# Kill moves both ways between our game and a friend's (docs/DESIGN.md, "Kill moves and paired animations"): the pair is said
+# once, played on the right two, both are seen in it (the engine's own kill move flag on each, and how far apart they were),
+# it is let go, and the victim dies once, by the right hand. Five of them: an NPC's on our player, who goes down and loses
+# nothing; a friend's on an NPC our game runs, their killing blow coming in the middle of the move; ours on an NPC our game
+# runs; ours on an NPC the friend's game runs (a copy here); and between two NPCs the friend's game runs, whose word alone
+# kills the copy. A sixth is a friend's on an NPC a third player's game runs: neither the killer nor the victim is ours. A second
+# bot (third) stands by all through as the one who is neither host nor killer: it is told of each. The last two copies stand
+# against a bench, where our engine finds no room for the pair: the friend's game found it, so it plays here too. The moves are begun by the dev channel or said by the bot: that the game chooses one by itself in a fight,
+# and how it looks, this lane does not show. About four minutes.
+#   tools\fastlane\fastlane.ps1 killmove
+# At nine in the evening Riverwood's inn is in these villagers' own packages (nokiller.lane), and they are kept from walking off
+# (speedmult). A step called setup looks at who must be there and whose game runs them: what is not so there is no verdict on
+# the mod, and ends the lane (exit 4).
+# Stand anywhere: the lane jumps to the inn (set-up). It brings our player down and kills four of the village: do not save,
+# load a save after it.
+title a kill move plays in the friend's game on the right two, and its victim dies once
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+dev console set gamehour to 21.1 -- set-up: the evening, its guests are in
+expect engine 00013486 3d == 1 20 -- the innkeeper's man is here
+dev console 00013486.setav speedmult 1 -- set-up: he stays where he is put
+dev console player.additem 0005ACE4 7 -- set-up: what our player must not lose
+dev console player.additem 0001397E 1 -- set-up: a dagger (he may have one of his own)
+dev console player.equipitem 0001397E
+wait 1
+dev pad button x 100 -- set-up: drawn
+wait 3
+dev where
+expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- our player's dagger is out
+set ME 'session status' 'player=([0-9]+)' -- our player's number in the session
+bot third --y -200 --radius 1 --seconds 330
+wait until bot:third 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
+log THIRD bot:third 'welcomed as player ([0-9]+)'
+bot watcher --radius 1 --seconds 45 --do '34:help:$ME'
+wait until bot:watcher 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
+log WATCHER bot:watcher 'welcomed as player ([0-9]+)'
+wait until game 'Players: player $WATCHER.s stand-in [0-9A-F]{8} placed' 15
+expect engine 14 essential == 1 5 -- with a friend here a killing blow brings our player down, not dead
+dev npcs 00013486
+expect reply ' role=run .*dead=0 .* essential=0 ' -- our game runs him, and no quest keeps him alive
+dev console 00013486.setalert 1
+wait 2
+dev console 00013486.moveto player -- set-up: beside our player
+wait 1
+
+step onplayer
+need game
+expect engine 14 life == 0 -- up
+dev pairs play 000D3649 14 00013486 -- the engine's own bare-handed kill move, his on our player
+wait 1
+dev pairs play 000D3649 14 00013486 -- again: the first asks for its clip when it is not in memory, and this one plays it (refused, if the first did)
+expect engine 14 killMove == 1 4 -- our player is in it (engine state)
+wait until bot:watcher 'pair from player $ME attacker npc:00013486 victim player:$ME event pa_KillMoveH2HSlamA kill 1' 5 -- the friend is told, the right two
+wait until bot:third 'pair from player $ME attacker npc:00013486 victim player:$ME event [A-Za-z0-9_]+ kill 1' 5 -- and so is the one beside, neither host nor killer
+expect engine 14 life ~ '^[78]$' 15 -- down (7, 8), not dead
+expect engine 14 killMove == 0 12 -- and out of the move
+expect bot:watcher count 'pair from player $ME ' == 1 -- told once
+wait until bot:watcher 'do help' 30 -- the friend helps
+expect engine 14 life == 0 10 -- up again
+expect engine 14 headUp > 90 8 -- standing: not left in the move's pose
+dev loot inv 14
+expect reply '0005ACE4:7:' -- all seven ingots still there
+dev loot inv 14
+expect reply '0001397E:[1-9]' -- and the dagger
+expect exit bot:watcher 0
+wait until game 'Players: player $WATCHER left' 10
+
+step setup
+need game
+dev console set gamehour to 21.1
+dev console tgm -- set-up: our player lives through what the village makes of the deaths
+dev console 0001348A.setav speedmult 1
+dev console 0001348A.moveto player -- set-up: the sawmill's man
+wait 3
+expect engine 0001348A 3d == 1 10
+set IDLE 'pairs find kill 14 0001348A' 'idle id=([0-9A-F]{8})' -- a kill move whose conditions hold for a one-handed blade on him
+set EVENT 'pairs find kill 14 0001348A' 'event=([A-Za-z0-9_]+)'
+bot slayer --radius 1 --draw 1 --seconds 40 --do '16:killmove:1348A:$IDLE:$EVENT;18:finish:1348A'
+wait until bot:slayer 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
+log SLAYER bot:slayer 'welcomed as player ([0-9]+)'
+wait until game 'Players: player $SLAYER.s stand-in [0-9A-F]{8} placed' 14
+set COPY 'describe standin $SLAYER' 'id=([0-9A-F]{8})' -- the friend's stand-in
+dev console 0001348A.moveto player -- set-up: back, had he gone to a seat
+wait 2
+dev npcs 0001348A
+expect reply ' role=run .*dead=0 .* essential=0 ' -- our game runs him, alive, and no quest keeps him so
+
+step theirs
+need game
+wait until bot:slayer 'do killmove 1348A' 20
+wait until game 'Pairs: played attacker=player:$SLAYER victim=npc:0001348A ' 5 -- the friend's kill move is played on the two that show it
+expect engine 0001348A killMove == 1 4 -- he is in it (engine state)
+expect engine $COPY killMove == 1 4 -- with their stand-in
+wait until game 'NPCs: player $SLAYER.s kill move [0-9]+ on 0001348A plays here: it dies in it' 5 -- their killing blow, in the middle of the move
+wait until game 'NPCs: 0001348A died here \(killer: player $SLAYER, a kill move;' 8 -- by the friend's hand
+wait until game 'Pairs: let go theirs .* victim=0001348A .*sawA=1 sawV=1 apartMax=[0-9]+ apart=[0-9]+/([1-6]?[0-9]|-)/[1-6]?[0-9] .*end=ended' 15 -- both were in it, against each other, to its end
+expect engine 0001348A dead == 1 5 -- dead (engine state)
+wait until bot:third 'pair from player $SLAYER attacker player:$SLAYER victim npc:0001348A event [A-Za-z0-9_]+ kill 1' 5 -- the one beside is told of it
+wait until bot:third 'npc 0001348A died killer $SLAYER$' 5
+wait until bot:slayer 'npc 0001348A died killer $SLAYER$' 5
+wait 3 -- time for a second death
+expect game count 'NPCs: 0001348A died here' == 1 -- once
+expect bot:slayer count 'npc 0001348A died' == 1
+expect engine $COPY life == 0 -- never dead: the stand-in stands
+expect engine $COPY killMove == 0 5
+expect bot:slayer none 'pair from player $ME ' -- never said back
+expect exit bot:slayer 0
+wait until game 'Players: player $SLAYER left' 10
+
+step setup
+need game
+dev console player.paycrimegold 0 0 000267EA -- set-up: the bounty paid
+dev console set gamehour to 21.1
+dev console player.setpos x -265 -- set-up: our player back where he landed, on free floor: a move turns and shifts him, and the engine refuses ours for want of room
+dev console player.setpos y -341
+dev console player.setangle z 0
+dev console 0003550C.setav speedmult 1
+dev console 0003550C.moveto player -- set-up: the drunk of the village
+wait 3
+expect engine 0003550C 3d == 1 10
+bot second --radius 60 --seconds 35
+wait until bot:second 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
+log SECOND bot:second 'welcomed as player ([0-9]+)'
+wait until game 'Players: player $SECOND.s stand-in [0-9A-F]{8} placed' 14
+set OURS 'pairs find kill 14 0003550C' 'idle id=([0-9A-F]{8})'
+dev npcs 0003550C
+expect reply ' role=run .*dead=0 .* essential=0 ' -- our game runs him, alive, and no quest keeps him so
+dev console 0003550C.moveto player
+wait 1
+dev console 0003550C.setangle z 270 -- set-up: his back to the free floor
+
+step ours
+need game
+dev pairs play $OURS 0003550C -- our player's kill move, on an NPC our game runs
+expect reply 'played idle=$OURS'
+expect engine 0003550C killMove == 1 4 -- he is in it (engine state)
+expect engine 14 killMove == 1 2 -- and our player
+wait until bot:second 'pair from player $ME attacker player:$ME victim npc:0003550C event [A-Za-z0-9_]+ kill 1' 5 -- the friend is told, the right two
+wait until bot:third 'pair from player $ME attacker player:$ME victim npc:0003550C event [A-Za-z0-9_]+ kill 1' 5 -- and so is the one beside, neither host nor killer
+expect engine 0003550C dead == 1 15 -- dead (engine state)
+wait until bot:second 'npc 0003550C died killer $ME$' 5 -- by our player's hand
+expect engine 14 killMove == 0 12 -- our player is out of it
+wait 3 -- time for a second one
+expect bot:second count 'pair from player $ME ' == 1 -- told once
+expect bot:second count 'npc 0003550C died' == 1 -- and one death
+expect exit bot:second 0
+wait until game 'Players: player $SECOND left' 10
+
+step setup
+need game
+dev console player.paycrimegold 0 0 000267EA -- set-up: the bounty paid
+dev console set gamehour to 21.1
+dev console player.setpos x -265 -- set-up: our player back where he landed, on free floor: a move turns and shifts him, and the engine refuses ours for want of room
+dev console player.setpos y -341
+dev console player.setangle z 0
+dev console 00013491.setav speedmult 1
+dev console 00013491.moveto player -- set-up: the inn's bard
+wait 3
+expect engine 00013491 3d == 1 10
+set BARD 'describe 00013491' 'id=([0-9A-F]{8})'
+# He faces away from the bench behind which our player has no room: the engine puts the one who stabs at his back.
+bot runner --x -446 --y -341 --radius 1 --face 270 --seconds 45 --do '7:claim:13491;7.5:keep:13491:1347F;30:died:13491:$ME'
+wait until bot:runner 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
+log RUNNER bot:runner 'welcomed as player ([0-9]+)'
+wait until bot:runner 'owner 00013491 player $RUNNER .ours.' 20
+wait 3
+dev npcs 00013491
+expect reply ' role=copy .*dead=0 .* essential=0 ' -- the friend's game runs him: a copy here, alive
+set ONCOPY 'pairs find kill 14 00013491' 'idle id=([0-9A-F]{8})'
+
+step oncopy
+need game
+dev pairs play $ONCOPY 00013491 -- our player's kill move, on the friend's NPC
+expect reply 'played idle=$ONCOPY'
+expect engine 00013491 killMove == 1 4 -- the copy is in it (engine state)
+wait until bot:runner 'pair from player $ME attacker player:$ME victim npc:00013491 event [A-Za-z0-9_]+ kill 1' 5
+wait until bot:third 'pair from player $ME attacker player:$ME victim npc:00013491 event [A-Za-z0-9_]+ kill 1' 5 -- and so is the one beside, neither host nor killer
+expect engine 00013491 dead == 1 15 -- it dies in it: not held at one point as a script's kill is
+wait until game 'Pairs: let go ours .* victim=00013491 .*sawA=1 sawV=1 apartMax=[0-9]+ apart=[0-9]+/([1-6]?[0-9]|-)/[1-6]?[0-9] .*end=ended' 15 -- both were in it to its end, not pulled away by its runner's states
+wait until bot:runner 'player $ME hits 00013491 flags 3[0-7]' 5 -- its runner is told: a killing blow (10) of a kill move (20)
+wait until bot:runner 'do died 13491' 25 -- and says he died
+wait 3
+expect bot:runner count 'player $ME hits 00013491 ' == 1 -- told once
+expect bot:runner none 'player $ME hits $BARD flags [4-7C-F]' -- and never as a script's kill
+expect bot:runner count 'pair from player $ME ' == 1
+expect engine 00013491 dead == 1 -- still dead: not raised
+expect engine 14 killMove == 0 5
+expect exit bot:runner 0
+wait until game 'Players: player $RUNNER left' 10
+
+step setup
+need game
+dev console player.paycrimegold 0 0 000267EA -- set-up: the bounty paid
+dev console set gamehour to 21.1
+dev console 0001348C.setav speedmult 1
+dev console 0001348C.moveto player -- set-up: another of the village
+wait 3
+expect engine 0001348C 3d == 1 10
+set HERS 'pairs find kill 14 0001348C' 'idle id=([0-9A-F]{8})'
+set SAID 'pairs find kill 14 0001348C' 'event=([A-Za-z0-9_]+)'
+bot keeper --x -446 --y -341 --radius 1 --seconds 45 --do '7:claim:1348C;7.5:keep:1348C:13480;30:died:1348C'
+wait until bot:keeper 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
+log KEEPER bot:keeper 'welcomed as player ([0-9]+)'
+bot killer --radius 1 --draw 1 --seconds 40 --do '18:killmove:1348C:$HERS:$SAID;20:finish:1348C'
+wait until bot:killer 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
+log KILLER bot:killer 'welcomed as player ([0-9]+)'
+wait until game 'Players: player $KILLER.s stand-in [0-9A-F]{8} placed' 14
+wait until bot:keeper 'owner 0001348C player $KEEPER .ours.' 20
+wait 3
+dev npcs 0001348C
+expect reply ' role=copy .*dead=0 .* essential=0 ' -- a third player's game runs him: a copy here, alive
+
+step others
+need game
+wait until game 'Pairs: played attacker=player:$KILLER victim=npc:0001348C ' 25 -- a friend's kill move on an NPC of another friend's plays here
+expect engine 0001348C killMove == 1 4 -- he is in it (engine state)
+wait until bot:keeper 'pair from player $KILLER attacker player:$KILLER victim npc:0001348C ' 5 -- the one who runs him is told
+wait until bot:third 'pair from player $KILLER attacker player:$KILLER victim npc:0001348C ' 5 -- and the one beside
+wait until bot:keeper 'player $KILLER hits 0001348C flags ' 8 -- the killing blow goes to the one who runs him
+wait until bot:keeper 'do died 1348C' 25
+expect engine 0001348C dead == 1 5 -- and he dies here on that word
+wait until bot:third 'npc 0001348C died' 5
+expect bot:third count 'npc 0001348C died' == 1 -- once
+expect exit bot:killer 0
+expect exit bot:keeper 0
+
+step setup
+need game
+dev console player.paycrimegold 0 0 000267EA -- set-up: the bounty paid
+dev console set gamehour to 21.1
+dev console 00013482.setav speedmult 1
+dev console 00013482.moveto player -- set-up: the smith, to be killed by the innkeeper's man
+dev console 00013486.moveto player
+wait 3
+expect engine 00013482 3d == 1 10
+expect engine 00013486 3d == 1 10
+bot both --radius 60 --draw 1 --seconds 45 --do '7:claim:13482;7:claim:13486;7.5:keep:13482:13475;7.5:keep:13486:13479;18:killmove:13482:D3649:pa_KillMoveH2HSlamA:13486;23:died:13482:0'
+wait until bot:both 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
+log BOTH bot:both 'welcomed as player ([0-9]+)'
+set SMITH 'describe 00013482' 'id=([0-9A-F]{8})'
+wait until bot:both 'owner 00013482 player $BOTH .ours.' 20
+wait until bot:both 'owner 00013486 player $BOTH .ours.' 5
+wait 2
+dev npcs 00013482
+expect reply ' role=copy .*dead=0 .* essential=0 ' -- both are copies here, alive
+dev npcs 00013486
+expect reply ' role=copy .*dead=0 .* essential=0 '
+
+step between
+need game
+wait until game 'Pairs: played attacker=npc:00013486 victim=npc:00013482 ' 20 -- the friend's NPC's kill move is played on the two copies, beside the bench too
+wait until bot:third 'pair from player $BOTH attacker npc:00013486 victim npc:00013482 event [A-Za-z0-9_]+ kill 1' 5 -- and the one beside is told
+expect engine 00013482 killMove == 1 4 -- both in it (engine state)
+expect engine 00013486 killMove == 1 4
+wait until game 'Pairs: let go theirs .* attacker=00013486 victim=00013482 .*sawA=1 sawV=1 apartMax=[0-9]+ apart=[0-9]+/([0-9]{1,2}|-)/[0-9]{1,2} .*end=ended' 15
+# The slam lasts 3.2 s here, and his runner's word is said 5 s after it began: about a second and a half late, as on a bad line.
+expect engine 00013482 knock != 0 1 -- the move over, he lies: his kill was held, and he does not get up
+wait 1
+expect engine 00013482 dead == 0 -- no word yet
+expect engine 00013482 knock != 0 -- and still he lies (engine state)
+wait until bot:both 'do died 13482' 20 -- only now does his runner say he died
+wait until game 'NPCs: copy 00013482 of 00013482 killed' 5 -- so he lived till then: the move's end alone does not kill a copy
+expect engine 00013482 dead == 1 5
+expect bot:both none 'player $ME hits $SMITH ' -- and nothing of it was sent back
+expect bot:both none 'pair from player $ME '
+expect engine 00013486 killMove == 0 5
+expect engine 00013486 dead == 0 -- never the one who killed
+dev pairs
+expect reply ' played=[2-9] .*heldNow=0 ' -- nobody is held any more
+dev console player.paycrimegold 0 0 000267EA -- the bounty paid
+expect exit bot:both 0
+stop bot:third

@@ -1,0 +1,33 @@
+# A horse of ours lies dead and a friend took something from it; our player goes away, so our game lets go of it, and the
+# engine deletes it only then: its end is said all the same, and the session forgets its death and what was taken from it, for
+# its form id may be the next one's (docs/DESIGN.md, "Run-time NPCs"). About two minutes.
+#   tools\fastlane\fastlane.ps1 leftbody
+# Stand outdoors on flat open ground with nobody near (cow Tamriel -4 -6).
+title a body of ours deleted after we went away is said gone, and nothing of it is left to the next one under its id
+server --books 1
+
+step body
+need game
+set BASE 'ride base' 'base=([0-9A-F]{8})' -- a plain horse of the game's own
+dev console player.placeatme $BASE 1 -- made beside our player (set-up)
+wait until game 'our made NPC [0-9A-F]{8} .* is shared as our spawn' 15
+log HORSE game 'our made NPC ([0-9A-F]{8}) .* is shared as our spawn'
+set ME 'session status' ' player=([0-9]+)'
+expect engine $HORSE 3d == 1 10 -- drawn
+wait 2
+dev console $HORSE.kill
+wait until game 'NPCs: $HORSE .*died here' 10
+expect engine $HORSE dead == 1 5
+bot friend --radius 60 --speed 0 --seconds 120 --do 2:take:$HORSE:F:1:$ME -- a friend takes a coin from it
+wait until server 'books .* loot=1 ' 15 -- the session has the take (nobody else takes anything)
+
+step away
+need game
+dev 'console cow Tamriel 10 0' -- the plain east of Whiterun, far off
+wait 8
+expect engine $HORSE 3d == 0 10 -- far away from it
+wait until server 'books .* loot=1 ' 5 -- let go of, and the take kept
+dev console $HORSE.disable
+dev console $HORSE.markfordelete -- the engine deletes it, away from our player
+wait until game 'our spawn $HORSE, let go of before, is no more: said gone' 40
+wait until server 'books .* loot=0 ' 5 -- the take went with it

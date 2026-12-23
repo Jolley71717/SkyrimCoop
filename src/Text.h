@@ -395,6 +395,12 @@ namespace Text
 		return values;
 	}
 
+	// Whether a server's refusal is the password's (its English text, as every server sends it).
+	[[nodiscard]] inline bool IsWrongPassword(std::string_view a_reason)
+	{
+		return std::ranges::any_of(English(), [&](const Entry& a_entry) { return a_entry.key == "reject.password" && a_entry.text == a_reason; });
+	}
+
 	// A server's refusal as the joining player reads it. The server's texts are English on the wire (it builds them
 	// from the reject.* keys with FormatEnglish, so any version of the server, or a dedicated one, sends the same);
 	// the ones this game knows are shown in its language, and any other text (a changed server's) as it came.

@@ -295,6 +295,22 @@ TEST("body book: the game that said a fall may say its rest after the NPC change
 	CHECK(!book.Owes(1));
 }
 
+TEST("body book: an NPC that is no more takes its rest and its faller's word with it, and no other's")
+{
+	BodyBook::Book book;
+	const auto     t = Steady::now();
+	REQUIRE(book.Take(1, Rest(), true, true, t) == Verdict::kPass);
+	REQUIRE(book.Take(1, Rest(INNKEEPER), true, true, t) == Verdict::kPass);
+	book.Forget(SOLDIER);
+	const auto left = book.All([](const Protocol::NpcKey&) { return true; });
+	REQUIRE(left.size() == 1u);
+	CHECK(left[0].key == INNKEEPER);
+	REQUIRE(book.Take(1, Fall(), true, true, t) == Verdict::kPass);
+	REQUIRE(book.FellBy(SOLDIER, 1));
+	book.Forget(SOLDIER);
+	CHECK(!book.FellBy(SOLDIER, 1));
+}
+
 TEST("body server: a runner's fall and rest go to the others with its sender named; another game's, or an alive NPC's, do not; joiners and askers get every body")
 {
 	Fixture f;
@@ -342,6 +358,42 @@ TEST("body server: a runner's fall and rest go to the others with its sender nam
 	REQUIRE(again.size() == 1u);
 	CHECK(again[0].full);
 	CHECK(again[0].bodies.size() == 1u);
+}
+
+TEST("body server: a spawn let go of, then gone, takes its body's place with it: a joiner hears none for the next one under its id, dead too")
+{
+	Fixture f;
+	AllIn(f, 1);
+	const Protocol::NpcKey spawn{ 0xFF000D80, 1 };
+	const auto             claim = [&](Protocol::ClaimWhy a_why) { return Protocol::Encode(Protocol::NpcClaims{ .claims = { { spawn, a_why } } }); };
+	const auto             dies = [&] {
+		f.fake->Deliver(1, claim(Protocol::ClaimWhy::kHave));
+		f.fake->Deliver(1, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { spawn, 0, 0 } } }));
+		REQUIRE(f.fake->Settle());
+	};
+	// a body that stays, to show the joiner hears bodies at all
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { SOLDIER, Protocol::ClaimWhy::kHave } } }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { SOLDIER, 0, 0 } } }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Bodies{ .bodies = { Rest() } }));
+	REQUIRE(f.fake->Settle());
+	dies();
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Bodies{ .bodies = { Rest(spawn) } }));
+	f.fake->Deliver(1, claim(Protocol::ClaimWhy::kRelease));
+	REQUIRE(f.fake->Settle());
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	REQUIRE(f.fake->Settle());
+	const auto before = BodiesTo(f, 2);
+	REQUIRE(before.size() == 1u);
+	CHECK(before[0].bodies == std::vector<Body>({ Rest(), Rest(spawn) }));  // only let go of: it lies there
+
+	f.fake->Deliver(1, claim(Protocol::ClaimWhy::kGone));
+	REQUIRE(f.fake->Settle());
+	dies();
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
+	REQUIRE(f.fake->Settle());
+	const auto after = BodiesTo(f, 3);
+	REQUIRE(after.size() == 1u);
+	CHECK(after[0].bodies == std::vector<Body>({ Rest() }));
 }
 
 // ---- the game's rules ----
