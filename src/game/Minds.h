@@ -30,6 +30,8 @@ namespace Minds
 	void Heard(const Protocol::NpcMinds& a_msg);
 	// A spawn is no more, and its key may be the next one's: nothing the session said of its mind is that one's.
 	void SpawnGone(const Protocol::NpcKey& a_key);
+	// Another player left, and their spawns with them: back again under the same number, their game gives those ids out anew.
+	void Left(std::uint32_t a_player);
 	void Clear();
 	// A load or a new game took the world: the session's words stand, and are made so again as each NPC loads.
 	void ForgetWorld();

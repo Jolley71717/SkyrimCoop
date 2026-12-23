@@ -102,6 +102,17 @@ TEST("npc wiring: the game's side asks the rules of a friend's NPC whose own is 
 	}
 }
 
+TEST("npc wiring: a player who left takes what was on their spawns' minds along")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / a_file)); };
+	CHECK(Body(read("net/Session.cpp"), "void OtherGone(").contains("Minds::Left(a_id);"));
+	const auto minds = read("game/Minds.cpp");
+	CHECK(Body(minds, "void Left(").contains("a_entry.first.IsSpawn()&&a_entry.first.spawner==a_player"));
+	CHECK(Body(minds, "void SpawnGone(").contains("npcs.erase(a_key);"));
+}
+
 TEST("npc wiring: a call that is gone, or stands in another function, is seen")
 {
 	constexpr std::string_view code = "void One();\nvoid One()\n{\n\tif (a) {\n\t\tcall (x);\n\t}\n}\nvoid Two()\n{\n\tother(x);\n}\n";

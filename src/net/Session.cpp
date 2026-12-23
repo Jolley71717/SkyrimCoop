@@ -638,6 +638,7 @@ namespace Session
 			Conversations::Left(a_id);
 			QuestSync::PlayerLeft(a_id);
 			Dragons::Left(a_id);
+			Minds::Left(a_id);
 		}
 
 		std::string NamesApart()

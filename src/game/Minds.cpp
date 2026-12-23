@@ -366,6 +366,11 @@ namespace Minds
 
 	void SpawnGone(const Protocol::NpcKey& a_key) { npcs.erase(a_key); }
 
+	void Left(std::uint32_t a_player)
+	{
+		std::erase_if(npcs, [&](const auto& a_entry) { return a_entry.first.IsSpawn() && a_entry.first.spawner == a_player; });
+	}
+
 	void ForgetWorld()
 	{
 		for (auto& [key, npc] : npcs) {
