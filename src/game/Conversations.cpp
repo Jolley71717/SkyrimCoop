@@ -1307,11 +1307,24 @@ namespace Conversations
 		// A friend's line said near them by an NPC their game runs: played at our copy of it through the game's audio (a
 		// 3D sound that follows its head, through the dialogue output model, with a hard end: Play) and its text put in
 		// the subtitle area as the game shows a nearby NPC's line (TalkRules::HearNear). Never a notice.
+		// The actor that says a friend's NPC's line here: the one that shows it (NpcSync: ours, or a copy placed for it while
+		// ours is elsewhere), else the reference itself (a talking thing, an NPC nobody runs).
+		RE::NiPointer<RE::TESObjectREFR> SpeakerOf(RE::FormID a_id)
+		{
+			if (a_id == 0) {
+				return {};
+			}
+			if (const auto shown = NpcSync::ActorOf({ a_id, 0 })) {
+				return RE::NiPointer<RE::TESObjectREFR>{ shown.get() };
+			}
+			return RE::NiPointer<RE::TESObjectREFR>{ RE::TESForm::LookupByID<RE::TESObjectREFR>(a_id) };
+		}
+
 		void HeardNear(const Line& a_line)
 		{
 			++lineCounts.heard;
 			const auto now = Clock::now();
-			const auto ref = a_line.speaker != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_line.speaker) : nullptr;
+			const auto ref = SpeakerOf(a_line.speaker);
 			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
 			TalkRules::NearHeard heard;
 			heard.distance = actor && !actor->IsDead() ? DistanceTo(actor) : std::nullopt;
@@ -1591,8 +1604,10 @@ namespace Conversations
 		const bool here = shown && !shown->IsDisabled() && !shown->IsDeleted() && shown->Is3DLoaded();
 		const auto talker = here ? static_cast<RE::TESObjectREFR*>(shown.get()) : nullptr;
 		RE::TESObjectREFR* speaker = talker;
+		RE::NiPointer<RE::TESObjectREFR> held;
 		if (a_line.speakerKind == Line::kRef) {
-			speaker = a_line.speaker != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_line.speaker) : nullptr;
+			held = SpeakerOf(a_line.speaker);
+			speaker = held.get();
 		}
 		TalkRules::Where where{ DistanceTo(speaker), DistanceTo(talker) };
 		if (!where.speaker) {

@@ -330,6 +330,7 @@ namespace NpcRules
 	{
 		bool drawn = false;   // on, in a cell, its 3D loaded
 		bool coming = false;  // on and in an attached cell, its 3D not loaded yet: drawn in a moment
+		bool dead = false;
 	};
 	enum class ShownBy
 	{
@@ -337,10 +338,11 @@ namespace NpcRules
 		kWaits,  // for ours, coming: no copy is placed for that moment (one placed already stays for it)
 		kPlaced,
 	};
-	// a_bodyLies: the copy placed for it lies dead near our player (KeepsSpawnBody): it stays the one until it goes.
+	// a_bodyLies: the copy placed for it lies dead near our player (KeepsSpawnBody): it stays the one until it goes, or until
+	// ours, drawn here, is dead too (the session's death reached it): never two bodies of one.
 	[[nodiscard]] constexpr ShownBy WhoShows(Ours a_ours, bool a_bodyLies)
 	{
-		if (a_bodyLies) {
+		if (a_bodyLies && !(a_ours.drawn && a_ours.dead)) {
 			return ShownBy::kPlaced;
 		}
 		return a_ours.drawn ? ShownBy::kOurs : a_ours.coming ? ShownBy::kWaits : ShownBy::kPlaced;
@@ -349,10 +351,19 @@ namespace NpcRules
 	inline constexpr std::size_t PLACED_A_TICK = 2;
 
 	// Whether a placed copy of a load-order NPC stays though it is not mirrored now: its runner's states stopped a short
-	// while ago (a hand-over to another friend, a load, a bad line: a_fresh). A spawn's goes at once (SpawnLeaves).
-	[[nodiscard]] constexpr bool PlacedWaits(bool a_spawn, Mode a_mode, bool a_fresh)
+	// while ago (a hand-over to another friend, a bad line: a_sinceState, since the last one). Its own AI has it meanwhile, so
+	// not for long. A spawn's goes at once (SpawnLeaves).
+	inline constexpr auto PLACED_WAITS = 5s;
+	[[nodiscard]] constexpr bool PlacedWaits(bool a_spawn, Mode a_mode, Clock::duration a_sinceState)
 	{
-		return !a_spawn && a_mode == Mode::kSilent && a_fresh;
+		return !a_spawn && a_mode == Mode::kSilent && a_sinceState < PLACED_WAITS;
+	}
+
+	// The engine's count of the dead of a base after a placed copy's kill (a_after; a_before: before it): as before it. Our own
+	// of that base counts when the session's death reaches it, once, as without a copy.
+	[[nodiscard]] constexpr std::uint16_t DeadCountKept(std::uint16_t a_before, std::uint16_t a_after)
+	{
+		return a_after > a_before ? static_cast<std::uint16_t>(a_after - 1) : a_after;
 	}
 
 	// A copy the furniture holds (Furniture::Held: not placed by its runner's states) only waiting by the furniture its

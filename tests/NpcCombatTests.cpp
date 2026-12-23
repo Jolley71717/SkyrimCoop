@@ -1121,6 +1121,28 @@ TEST("copy health: a copy dead here while its runner's NPC lives is raised after
 	CHECK(down.Look({ .share = 0.0f, .dead = true }).what == Do::kNothing);
 }
 
+TEST("copy health: a placed copy seen alive says nothing of the host's own body: the host's save still has it dead")
+{
+	Run h;
+	h.copy.Word(0.8f);
+	CHECK(h.Look({ .share = 0.8f }, std::nullopt, false, true).what == Do::kNothing);  // the copy, alive
+	CHECK(h.copy.SeenAlive());
+	h.copy.AnotherActor();  // our own is drawn here now, dead in the save
+	CHECK(!h.copy.SeenAlive());
+	const auto blow = h.Look({ .share = 0.0f, .dead = true }, std::nullopt, h.copy.SeenAlive(), true);
+	CHECK(blow.what == Do::kSend);
+	CHECK(blow.hit.flags == Protocol::kHitKilling);
+	h.t += 10s;
+	CHECK(h.Look({ .share = 0.0f, .dead = true }, std::nullopt, h.copy.SeenAlive(), true).what == Do::kNothing);
+	CHECK(h.counts.revived == 0u);
+
+	// One the session raised is raised whichever actor shows it.
+	Run s;
+	s.copy.SessionRaised();
+	s.copy.AnotherActor();
+	CHECK(s.copy.SeenAlive());
+}
+
 TEST("copy health: in the host's game a body of its save never alive this session is killed in its runner's game, not raised")
 {
 	Run h;  // never seen alive here
