@@ -11,6 +11,7 @@
 #include <chrono>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 // Furniture (docs/DESIGN.md, "Furniture"): who is in what on the wire, the server's book of it, what a game says of its
@@ -324,6 +325,53 @@ TEST("sit server: a sit goes to the others with its sender named, only from whoe
 		REQUIRE(ends.size() == 1u);
 		CHECK(ends[0].sits == std::vector<Sit>({ NpcUp(SOLDIER) }));
 	}
+}
+
+TEST("sit server: an NPC let go of in its seat: its sit ends after the wait, told once, or goes on with its new runner; a deleted one's at once")
+{
+	Server::Options options;
+	options.rideWait = 1s;
+	Fixture f(options);
+	AllIn(f, 2);
+	const auto claim = [&](PeerId a_peer, Protocol::NpcKey a_npc, Protocol::ClaimWhy a_why) {
+		f.fake->Deliver(a_peer, Protocol::Encode(Protocol::NpcClaims{ .claims = { { a_npc, a_why } } }));
+	};
+	const auto says = [&](PeerId a_peer, Sit a_sit) { f.fake->Deliver(a_peer, Protocol::Encode(Protocol::Sits{ .sits = { a_sit } })); };
+	const auto told = [&](PeerId a_peer) {
+		REQUIRE(f.fake->Settle());
+		std::vector<Sit> out;
+		for (const auto& msg : SitsTo(f, a_peer)) {
+			out.insert(out.end(), msg.sits.begin(), msg.sits.end());
+		}
+		return out;
+	};
+	for (const auto npc : { SOLDIER, INNKEEPER, SPAWN_OF_1 }) {
+		claim(1, npc, Protocol::ClaimWhy::kHave);
+		says(1, NpcIn(npc));
+	}
+	REQUIRE(told(2).size() == 3u);
+
+	// As the game sends them: the releases (NpcSync::Frame), then the ends (Furniture::Frame). Bo takes the innkeeper.
+	claim(1, SOLDIER, Protocol::ClaimWhy::kRelease);
+	claim(1, INNKEEPER, Protocol::ClaimWhy::kRelease);
+	claim(1, SPAWN_OF_1, Protocol::ClaimWhy::kGone);
+	for (const auto npc : { SOLDIER, INNKEEPER, SPAWN_OF_1 }) {
+		says(1, NpcUp(npc));
+	}
+	claim(2, INNKEEPER, Protocol::ClaimWhy::kHave);
+	says(2, NpcIn(INNKEEPER));
+	auto heard = told(2);
+	for (int i = 0; i < 500 && heard.size() < 2; ++i) {
+		std::this_thread::sleep_for(10ms);
+		const auto more = told(2);
+		heard.insert(heard.end(), more.begin(), more.end());
+	}
+	std::this_thread::sleep_for(500ms);
+	const auto more = told(2);
+	heard.insert(heard.end(), more.begin(), more.end());
+	CHECK(heard == std::vector<Sit>({ NpcUp(SPAWN_OF_1), NpcUp(SOLDIER) }));
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
+	CHECK(told(3) == std::vector<Sit>({ NpcIn(INNKEEPER) }));
 }
 
 // ---- what a game says of its own ----

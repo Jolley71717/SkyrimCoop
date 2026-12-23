@@ -1,0 +1,9 @@
+0.3.3 plays together with 0.3.0, 0.3.1 and 0.3.2, but not with 0.2.0. Each fix works fully once everyone in the session has 0.3.3.
+Made and tested on Skyrim Special Edition 1.7.104. Older versions are experimental.
+You also need the latest Microsoft Visual C++ v14 Redistributable (X64). Many PCs already have it.
+Kill moves show in both games: a friend's kill move plays in yours too, and its victim dies once.
+Items you drop in a session are no longer lost or doubled when you save, load or leave. They come back where they lay, or in your pack if that place is gone.
+If you answer "No" when the game asks about missing mods, the items you dropped in the session stay as they were.
+You can get out of the pit in A Dying Wish again, if you went in by its exit door.
+The most common crash when you quit in a fight is fixed.
+All known issues are in the GitHub release notes.

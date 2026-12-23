@@ -33,6 +33,15 @@ tools\fastlane\selftest.ps1                       # the runner against a faked g
    (`session join 127.0.0.1:<port>`) and waits for `session status` to say `welcomed=1`. The bot's content hash is the
    one the game said hello with (its log's `Session: said hello (N plugins, load order XXXXXXXX)`): the server takes
    the first player's load order. At the end it sends `session leave`.
+   Before anything else, the way of `-GoTo` included, it asks two things of the game, and without either the lane is NOT JUDGED
+   (exit 4) and the game was told to do nothing. The game's log must say `Steam: left alone (bSteam = false)`, and of no hosting
+   but on this PC or over plain UDP: otherwise the user's friends on Steam could see or enter the lane's session. And `keeps awards
+   off` must answer `awards=off asked=1 exit=1`: the game's one way to Steam's achievements is shut, for as long as that game
+   runs. A build that has no such command (0.3.x) is taken only by a lane that says of itself, before its first step, `awards
+   none -- why`: nothing in it can give an achievement. The runner refuses that word in a lane that sets a stage, a level or a
+   skill, starts a quest, loads a save or begins at the main menu. Achievements are asked about again after every load, and both
+   again when another game answers in the middle of the lane; a game that goes on Steam in the lane is taken out of the session
+   at once, and the lane stops. `soak.ps1` begins with the same two questions (there exit 2).
    Before that it says `session here on`: whatever the lane hosts, by the menu too, is for this PC alone (127.0.0.1, no Steam
    lobby, bans in a list of their own), so nobody on the player's friends list sees it or can come in. A lane that hosts is
    not begun on an older build unless that has `bSteam = false`. `menu press to:<row id>` goes down to the row of that name.
@@ -47,7 +56,7 @@ player's place is Riverwood's bridge in Tamriel.
 Exit code: 0 every check passed (with `-NoGame`, but for the game's own), 1 a FAIL, 2 the lane did not run, checked
 nothing or met a save it can't be played on (NOT JUDGED), 3 no FAIL but checks were SKIPped for want of a game. A 3 is no pass. 4: the lane
 stopped half-way (STOPPED) because its scene was gone: our player died, the game loaded a save the lane did not ask for, the
-set-up was not there, or the lane itself is at fault (a bot at a place our player has left, a `moveto` to nothing). A 4 is no verdict: the lane is played again. A game that is gone or no longer answers is a FAIL (1) in every
+set-up was not there, or the lane itself is at fault (a bot at a place our player has left, a `moveto` to nothing). Also 4: the game did not say that it leaves Steam alone and keeps achievements from the user (above). A 4 is no verdict: the lane is played again. A game that is gone or no longer answers is a FAIL (1) in every
 step, a set-up too.
 
 ## Checks that cannot pass on nothing
