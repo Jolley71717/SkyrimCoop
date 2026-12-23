@@ -73,7 +73,9 @@ namespace DropSync
 
 	// A save was loaded (its co-save read first) or a new game started: the copies of the world before are forgotten,
 	// those the save kept removed, the record is the save's (none for a new game), and it is sent again in a session.
-	void AfterLoad();
+	// a_worked false (kPostLoadGame's word): nothing changes. The game says so only of a save that needs content it lacks, before it
+	// touches the world our player is in (+618970; SE +57D1A0, ID 34677), and "No" in its box leaves them there (+62CD70).
+	void AfterLoad(bool a_worked);
 	void NewGame();
 
 	// The session ended: our items lying there go back to our world, the others' copies go.
@@ -90,6 +92,10 @@ namespace DropSync
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	// ... and the items it keeps whole for our player's pack (a record of its own, COSAVE_OWED).
 	void ReadOwed(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+	// ... and the names of those items' forms (DropRules::NamesToBytes), since 0.3.4: written with that record alone, in its order.
+	inline constexpr std::uint32_t COSAVE_NAMES = 0x4E444B53;  // "SKDN"
+	inline constexpr std::uint32_t COSAVE_NAMES_VERSION = 1;
+	void ReadNames(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();
 
 	// Developer channel: `drops` (one line of counts), `drops list` (what lies in the session, each with its copy here),
