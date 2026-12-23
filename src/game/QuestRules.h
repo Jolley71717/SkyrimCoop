@@ -945,6 +945,19 @@ namespace QuestRules
 
 	[[nodiscard]] constexpr bool HandsOver(const HandingHere& a_here) { return a_here.past && !a_here.needDone && !a_here.sessionPast && !a_here.has && !a_here.given; }
 
+	// What is given of it. While a quest starts, an alias the game fills with a thing it makes, or with one not loaded,
+	// holds a stand-in: a temporary reference with the right base, which no lookup by id finds and which is thrown away
+	// when the start is done, the real one put in its place or the alias emptied (+3D5EF0 ID 25063, +1E6260 ID 14642,
+	// +1E6BD0 ID 14666; +3D9200 ID 25083). A stand-in is never handed to a player: one of its kind is.
+	enum class Hand
+	{
+		kNothing,  // the alias holds nothing
+		kThing,    // the quest's own reference
+		kKind,     // one of its base
+	};
+
+	[[nodiscard]] constexpr Hand HandOf(bool a_holds, bool a_standIn) { return !a_holds ? Hand::kNothing : a_standIn ? Hand::kKind : Hand::kThing; }
+
 	// The things lost with an entry of the session's word made here: a stage at or past the one that ends their quest, or its
 	// end itself.
 	[[nodiscard]] inline std::vector<HandedThing> HandedBy(std::span<const HandedThing> a_things, std::string_view a_editorId, const Entry& a_entry)

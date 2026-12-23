@@ -113,6 +113,7 @@ namespace QuestSync
 			RE::TESBoundObject*  base = nullptr;
 			Clock::time_point    since;
 			bool                 done = false;  // they have it, or it was given up: kept, so it is given once
+			bool                 kind = false;  // the alias held a stand-in (QuestRules::HandOf): one of its kind, at once
 		};
 		std::vector<Handed> handed;
 		constexpr auto       OWED_WAIT = std::chrono::seconds{ 30 };
@@ -159,7 +160,7 @@ namespace QuestSync
 			std::uint64_t owedStarts = 0;   // next quests started here for one
 			std::uint64_t owedRefused = 0;  // ... the game would not start
 			std::uint64_t handed = 0;       // things an object gives, given to our player as its quest ended here (HANDED_THINGS)
-			std::uint64_t handedLate = 0;   // ... not come by the script engine in OWED_WAIT: one of the kind given
+			std::uint64_t handedLate = 0;   // ... not come by the script engine in OWED_WAIT, or a stand-in: one of the kind given
 			std::uint64_t handedNot = 0;    // ... not there to give
 			std::uint64_t passed = 0;      // ... a stage below the current one of a quest started here: not set again
 			std::uint64_t notStarted = 0;  // ... an objective or end of a quest not started here
@@ -1470,10 +1471,15 @@ namespace QuestSync
 						.given = std::ranges::any_of(handed, [&](const Handed& a_h) { return a_h.quest == a_quest->GetFormID() && a_h.alias == thing.alias; }) })) {
 					continue;
 				}
-				const bool asked = base && Keeps::HandOver(ref.get());
+				const auto what = QuestRules::HandOf(base != nullptr, ref && (ref->GetFormFlags() & RE::TESForm::RecordFlags::kTemporary) != 0);
+				const bool kind = what == QuestRules::Hand::kKind;
+				const bool asked = kind || (what == QuestRules::Hand::kThing && Keeps::HandOver(ref.get()));
 				counts.handedNot += asked ? 0 : 1;
-				handed.push_back({ a_quest->GetFormID(), thing.alias, base, a_now, !asked });
-				if (asked) {
+				handed.push_back({ a_quest->GetFormID(), thing.alias, base, a_now, !asked, kind });
+				if (kind) {
+					logs::info("Quests: {} ends here as the session's past while it still starts, and {} needs what our player never took in it ({}): one of its kind is given",
+						EditorId(a_quest), thing.needs, base->GetName());
+				} else if (asked) {
 					logs::info("Quests: {} ends here as the session's past, and {} needs what our player never took in it ({}): given to them", EditorId(a_quest), thing.needs, base->GetName());
 				} else {
 					logs::warn("Quests: {} ends here as the session's past, and {} needs what our player never took in it: its alias {} holds nothing to give", EditorId(a_quest), thing.needs, thing.alias);
@@ -1491,13 +1497,15 @@ namespace QuestSync
 				if (Carried(thing.base) > 0) {
 					thing.done = true;
 					++counts.handed;
-				} else if (a_now - thing.since >= OWED_WAIT) {
+				} else if (thing.kind || a_now - thing.since >= OWED_WAIT) {
 					thing.done = true;
 					if (const auto player = Player()) {
 						NoteThread();
 						player->AddObjectToContainer(thing.base, nullptr, 1, nullptr);
 						++counts.handedLate;
-						logs::warn("Quests: {} did not come to our player in {} s: one of its kind given", thing.base->GetName(), OWED_WAIT.count());
+						if (!thing.kind) {
+							logs::warn("Quests: {} did not come to our player in {} s: one of its kind given", thing.base->GetName(), OWED_WAIT.count());
+						}
 					}
 				}
 			}

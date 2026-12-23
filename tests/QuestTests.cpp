@@ -677,6 +677,15 @@ TEST("quest rules: a story made here to its end gives what only its object gave,
 	CHECK(!QuestRules::HandsOver({ .past = true, .given = true }));         // DA04 105, then its 200
 }
 
+TEST("quest rules: a stand-in the game holds while a quest starts is never handed over, one of its kind is")
+{
+	using QuestRules::Hand;
+	using QuestRules::HandOf;
+	CHECK(HandOf(false, false) == Hand::kNothing);
+	CHECK(HandOf(true, false) == Hand::kThing);
+	CHECK(HandOf(true, true) == Hand::kKind);
+}
+
 TEST("quest rules: what is owed is paid for a stage never run here, dropped or passed, and for no other verdict")
 {
 	using QuestRules::Verdict;
