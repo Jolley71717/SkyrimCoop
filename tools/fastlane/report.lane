@@ -22,9 +22,9 @@ step menu
 need game
 dev menu open
 wait 1
-dev menu press home
-expect reply 'page=main .*rows=leave,mods,settings,about,close' -- the row is there
-dev menu press down down down select
+dev menu press to:about
+expect reply 'page=main focus=about ' -- the row is there
+dev menu press select
 expect reply 'page=about focus=report '
 dev menu press select
 wait until game 'Bug report: wrote %USERPROFILE%.*asked for in the menu' 10 -- the menu writes one too

@@ -33,6 +33,9 @@ tools\fastlane\selftest.ps1                       # the runner against a faked g
    (`session join 127.0.0.1:<port>`) and waits for `session status` to say `welcomed=1`. The bot's content hash is the
    one the game said hello with (its log's `Session: said hello (N plugins, load order XXXXXXXX)`): the server takes
    the first player's load order. At the end it sends `session leave`.
+   Before that it says `session here on`: whatever the lane hosts, by the menu too, is for this PC alone (127.0.0.1, no Steam
+   lobby, bans in a list of their own), so nobody on the player's friends list sees it or can come in. A lane that hosts is
+   not begun on an older build unless that has `bSteam = false`. `menu press to:<row id>` goes down to the row of that name.
 
 A lane with the line `menu` before its first step starts from the game's main menu instead of a world: leave the game there,
 loaded into nothing. The runner joins it to nothing; the lane does that itself, and takes `$HASH` from the game's log.

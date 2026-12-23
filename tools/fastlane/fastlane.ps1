@@ -396,6 +396,13 @@ try {
 	if (-not $why) {
 		$net = Dev 'session status'
 		if ((Field $net 'role') -ne 'none') { [void](Dev 'session leave'); Start-Sleep -Seconds 2 }
+		# Whatever this lane hosts, by the menu too, is for this PC alone: no Steam lobby a friend of the user could see or enter.
+		$here = Dev 'session here on'
+		$hosts = $fromMenu -or @($lines | Where-Object { ($_.Words -join ' ') -match '^dc (session host|steam host|newgame together)\b' }).Count
+		if ($here -ne 'here on' -and $hosts -and (Field (Dev 'status') 'steam') -ne 'unavailable') {
+			Write-Host "fastlane: this lane hosts, and this game would open it to the user's Steam friends ($here): not begun. An older build is played with bSteam = false"
+			$failedToRun = $true; exit 2
+		}
 		$gameLog = Dev 'log path'
 		[void](Dev 'log flush')
 		$gameLogFrom = if ($gameLog -notlike 'error*' -and (Test-Path $gameLog)) { (Get-Item $gameLog).Length } else { 0 }
@@ -977,7 +984,7 @@ try {
 } finally {
 	foreach ($b in $bots.Values) { $b.Run.Close() }
 	if ($namesFile -and (Test-Path $namesFile)) { Remove-Item -LiteralPath $namesFile -Force }
-	if ($joined) { [void](Dev 'session leave') }
+	if ($joined) { [void](Dev 'session leave'); [void](Dev 'session here off') }
 	if ($script:dev) { Remove-Marker; Restore-Encounters }
 	if ($gameSaves -and $gameUp) { [void](Dev 'savenow off') }  # whatever stopped the lane
 	$savesKept = $false

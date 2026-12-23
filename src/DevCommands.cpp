@@ -198,6 +198,10 @@ namespace DevCommands
 				std::string why;
 				return Session::Host(why) ? "hosting " + Session::Describe() : "error: " + why;
 			}
+			// here on, here off: what this game hosts from now on is for this PC alone, no Steam (Session::HostHere)
+			if (what == "here" && words.size() == 2 && (words[1] == "on" || words[1] == "off")) {
+				return Session::HostHere(words[1] == "on") ? "here " + std::string{ words[1] } : "error: hosting already: session leave first";
+			}
 			if (what == "leave") {
 				Session::Leave("asked on the developer channel");
 				return "left " + Session::Describe();
@@ -257,7 +261,7 @@ namespace DevCommands
 				const auto manager = RE::BGSSaveLoadManager::GetSingleton();
 				return std::format("character={:08X}", manager ? manager->currentCharacterID : 0u);
 			}
-			return "error: usage: session [host | join <host[:port]> | leave | status | character | kick <player> | ban <player> | unban <code> | bans | requests | ask on|off | letin <number> | turnaway <number> | banasker <number>]";
+			return "error: usage: session [host | here on|off | join <host[:port]> | leave | status | character | kick <player> | ban <player> | unban <code> | bans | requests | ask on|off | letin <number> | turnaway <number> | banasker <number>]";
 		}
 
 		// log [path | flush]: where this game's log is, and its lines written out now (the fast lane reads it as they come)

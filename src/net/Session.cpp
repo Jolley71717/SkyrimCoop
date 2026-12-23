@@ -112,6 +112,7 @@ namespace Session
 
 		Role                              role = Role::kNone;
 		std::unique_ptr<Server>           server;
+		bool                              hostHere = false;  // HostHere
 		std::unique_ptr<ClientConnection> client;
 		bool                              welcomed = false;
 		std::uint32_t                     playerId = 0;
@@ -1528,6 +1529,15 @@ namespace Session
 		}
 	}
 
+	bool HostHere(bool a_on)
+	{
+		if (role == Role::kHost) {
+			return false;
+		}
+		hostHere = a_on;
+		return true;
+	}
+
 	bool Host(std::string& a_why)
 	{
 		if (keeper.Trying()) {
@@ -1538,7 +1548,7 @@ namespace Session
 			return false;
 		}
 		const auto& config = Config::Get();
-		const bool  steam = config.steam && config.transport != "enet";
+		const bool  steam = config.steam && config.transport != "enet" && !hostHere;
 		if (steam && !Steam::Available()) {
 			a_why = "Steam is not available: " + Steam::Unavailable();
 			Tell(Text::Get(Steam::SecondGame() ? "notice.second_game" : "menu.no_steam"));
@@ -1554,13 +1564,13 @@ namespace Session
 			.maxPlayers = config.maxPlayers,
 			.password = config.password,
 			.rules = { config.catchUpXp, config.shareCombatXp },
-			.udpLoopbackOnly = steam,  // friends come through Steam; the port takes only this game's own connection
+			.udpLoopbackOnly = steam || hostHere,  // friends come through Steam; the port takes only this game's own connection
 			.hostIdentity = Identity::Get(),
 			.askToJoin = config.askBeforeJoin,  // from the start: a friend can be here before our own game is in
 			.npcLevel = SessionLevel::Parse(config.npcLevel).value_or(Protocol::NpcLevelRule::kAverage),
 		};
 		if (const auto folder = Identity::DataFolder()) {
-			options.banFile = *folder / "SkyrimCoop_bans.txt";
+			options.banFile = *folder / (hostHere ? "SkyrimCoop_bans_here.txt" : "SkyrimCoop_bans.txt");
 		}
 		std::vector<std::unique_ptr<ServerTransport>> extra;
 		if (steam) {
@@ -1582,7 +1592,7 @@ namespace Session
 		client = std::make_unique<NetClient>();
 		client->Connect("127.0.0.1", config.port);
 		joinedAt = Clock::now();
-		logs::info("Session: hosting ({}, up to {} players)", steam ? "friends join through Steam" : "direct UDP", config.maxPlayers);
+		logs::info("Session: hosting ({}, up to {} players)", steam ? "friends join through Steam" : hostHere ? "this PC alone" : "direct UDP", config.maxPlayers);
 		return true;
 	}
 

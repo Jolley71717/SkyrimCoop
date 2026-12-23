@@ -180,6 +180,7 @@ public class FakeSkyrimGame
 				Log("Session: in the session as player 1");
 				return "joining role=friend connection=connecting";
 			}
+			if (w.Length == 3 && w[1] == "here" && !oldBuild) { return "here " + w[2]; }
 			return "error: usage: session [host | join <host[:port]> | leave | status]";
 		case "newgame":
 			return "room=closed members=0 opening=0 inWorld=" + (menu ? "0 mainMenu=1" : "1 mainMenu=0");
@@ -396,6 +397,19 @@ wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
 	$game.menu = $true
 	Test-Case 'a lane from the main menu: it joins the game itself' @($menu) 0 @('at its main menu', 'HASH = 1234ABCD', 'PASS.*the bot is welcomed') @('  FAIL  ', 'the game joined:')
 	$game.menu = $false
+
+	# A lane that hosts, on a game that can't keep it to this PC and has Steam: not begun, or the user's friends could come in.
+	$hosting = Write-Lane 'hosting' @"
+title hosts
+step one
+need game
+dev session host
+expect reply 'role=friend'
+"@
+	if (-not $ReadOnly) { $game.oldBuild = $true }
+	Test-Case 'a lane that hosts, on a build that would open it to Steam friends: refused' @($hosting) 2 @("open it to the user's Steam friends", 'not begun') @('  PASS  ', '  FAIL  ')
+	if (-not $ReadOnly) { $game.oldBuild = $false }
+	Test-Case 'a lane that hosts, kept to this PC: it runs' @($hosting) 1 @('FAIL') @('not begun')
 
 	# The line to the server: a bot through it is cut off for good while it is down, and one through it once it is up joins.
 	$cut = Write-Lane 'line' @"

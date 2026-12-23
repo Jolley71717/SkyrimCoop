@@ -3,7 +3,7 @@
 # (UDP 7780), not the lane's. A minute and a half.
 #   tools\fastlane\fastlane.ps1 removeban
 # Nobody may be banned here when it starts (`session bans` says none): the lane's bans are its own, and gone at its end.
-# With Steam on, the game is open to the user's Steam friends for that long, as in any hosting.
+# It hosts for this PC alone: the runner says `session here on` first, so no Steam friend sees the game or can come in.
 title the host removes, bans and lets in again, and sets the rules, in the menu
 
 step host
@@ -14,6 +14,7 @@ dev session leave
 wait 2
 dev session host
 expect reply '^hosting '
+wait until game 'Session: hosting .this PC alone' 5 -- no Steam lobby: nobody outside this PC sees it
 wait 4
 dev session status
 expect reply 'role=host connection=up welcomed=1 '
@@ -25,9 +26,9 @@ step rules-in-the-menu
 need game
 dev menu open
 wait 1
-dev menu press home down down down down select
+dev menu press to:settings select
 expect reply 'page=settings ' -- the settings
-dev menu press home down down down down down down
+dev menu press to:set:bFriendlyFire
 expect reply 'focus=set:bFriendlyFire '
 dev menu press select
 wait until bot:friend 'rules friendly fire on' 5 -- turned on: the friend's game is told at once
@@ -40,7 +41,7 @@ need game
 wait 1
 dev menu open
 wait 1
-dev menu press home down down select
+dev menu press to:players select
 expect reply 'page=players .*rows=player:[0-9]+,bans.off.,back' -- the friend, and no one banned
 dev menu press select
 expect reply 'page=player focus=kick .*rows=kick,ban,back'
@@ -56,7 +57,7 @@ step ban
 need game
 dev menu open
 wait 1
-dev menu press home down down select select down
+dev menu press to:players select select down
 expect reply 'page=player focus=ban '
 dev menu press select
 wait until bot:again 'banned by the host' 5
@@ -86,7 +87,7 @@ step unban
 need game
 dev menu open
 wait 1
-dev menu press home down down select
+dev menu press to:players select
 expect reply 'page=players .*rows=bans,back'
 dev menu press select
 expect reply 'page=bans .*rows=unban:0,back'

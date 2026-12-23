@@ -19,7 +19,7 @@ dev session status
 expect reply 'modsKnown=1 modsDiffer=[1-9]'
 dev menu open
 wait 1
-dev menu press home down select
+dev menu press to:mods select
 expect reply 'page=mods .*rows=mods:[0-9]+,back' -- the friend, a row to open
 dev menu press select
 expect reply 'page=modsof .*rows=mod:0,mod:1,' -- theirs, then ours

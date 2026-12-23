@@ -3,8 +3,8 @@
 # The bots join this game's own server on this PC (UDP 7780), not the lane's. About five minutes, the game in English.
 #   tools\fastlane\fastlane.ps1 askjoin
 # bAskBeforeJoin is not touched: `session ask` holds for the hosted session alone, so a lane that stops halfway leaves the
-# setting as it was. Its one ban is lifted in the same step. With Steam on, the game is open to the user's Steam friends for
-# that long, as in any hosting.
+# setting as it was. Its one ban is lifted in the same step. It hosts for this PC
+# alone: the runner says `session here on` first, so no Steam friend sees the game or can come in.
 title the host is asked before a player is let in, and answers in the menu
 
 step host
@@ -13,6 +13,7 @@ dev session leave
 wait 2
 dev session host
 expect reply '^hosting '
+wait until game 'Session: hosting .this PC alone' 5 -- no Steam lobby: nobody outside this PC sees it
 wait 4
 dev session ask off -- as this session starts it is the setting's: off first, so that turning it on is said
 dev session ask on
@@ -33,7 +34,7 @@ expect reply '^requests [0-9]+/address$'
 expect bot:friend none 'welcomed as player'
 dev menu open
 wait 1
-dev menu press home down down down select
+dev menu press to:requests select
 expect reply 'page=requests .*rows=request:[0-9]+,back'
 dev menu press select
 expect reply 'page=request focus=letin .*rows=letin,turnaway,banasker,back'
@@ -69,7 +70,7 @@ wait until bot:stranger 'waiting for the host.s answer' 15
 wait 2
 dev menu open
 wait 1
-dev menu press home down down down select select down
+dev menu press to:requests select select down
 expect reply 'page=request focus=turnaway '
 dev menu press select
 wait until bot:stranger 'rejected: ' 5
@@ -86,7 +87,7 @@ wait until bot:banned 'waiting for the host.s answer' 15
 wait 2
 dev menu open
 wait 1
-dev menu press home down down down select select down down
+dev menu press to:requests select select down down
 expect reply 'page=request focus=banasker '
 dev menu press select
 wait until bot:banned 'rejected: .*banned' 5

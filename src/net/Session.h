@@ -32,6 +32,11 @@ namespace Session
 	// Starts hosting; false (and a_why) when it can't.
 	bool Host(std::string& a_why);
 
+	// On: what this game hosts from now on, by the menu or the developer channel, is for this PC alone: direct UDP on
+	// 127.0.0.1, no Steam lobby and nothing for a Steam friend to see, whatever the settings say, and its bans in a list of
+	// their own. The fast lanes' (docs/FASTLANE.md). False while hosting. Off as the game starts.
+	bool HostHere(bool a_on);
+
 	// Joins the server at an address ("host" or "host:port") over UDP, for a game Steam can't reach. False when already in
 	// a session.
 	bool JoinAddress(const std::string& a_address);

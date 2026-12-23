@@ -962,6 +962,21 @@ namespace Menu
 			constexpr std::pair<std::string_view, Key> KEYS[] = { { "up", Key::kUp }, { "down", Key::kDown }, { "left", Key::kLeft }, { "right", Key::kRight },
 				{ "pageup", Key::kPageUp }, { "pagedown", Key::kPageDown }, { "home", Key::kHome }, { "end", Key::kEnd }, { "select", Key::kSelect }, { "back", Key::kBack } };
 			for (auto name = word(); !name.empty(); name = word()) {
+				// to:<row id>: down until that row has the focus, as the arrow key goes; rows come and go with the session
+				if (name.starts_with("to:")) {
+					const auto focused = [&] {
+						const auto shown = model.Show(Look(Clock::now()), gamepad);
+						return shown.rows.empty() ? std::string{} : shown.rows[shown.focus].id;
+					};
+					for (std::size_t left = model.Show(Look(Clock::now()), gamepad).rows.size(); left != 0 && focused() != name.substr(3); --left) {
+						last = {};
+						Press(Key::kDown, Clock::now());
+					}
+					if (focused() != name.substr(3)) {
+						return "error: no such row";
+					}
+					continue;
+				}
 				const auto it = std::ranges::find(KEYS, name, &std::pair<std::string_view, Key>::first);
 				if (it == std::end(KEYS)) {
 					return "no such key";
@@ -972,7 +987,7 @@ namespace Menu
 			return Describe();
 		}
 		if (!what.empty() && what != "describe") {
-			return "menu [open | close | press <up|down|left|right|pageup|pagedown|home|end|select|back> [...]]";
+			return "menu [open | close | press <up|down|left|right|pageup|pagedown|home|end|select|back|to:<row id>> [...]]";
 		}
 		return Describe();
 	}
