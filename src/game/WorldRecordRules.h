@@ -260,23 +260,38 @@ namespace WorldRecordRules
 		}
 		[[nodiscard]] std::size_t Areas() const { return areas.size(); }
 
-		// A door's state in this world now, or (a_owed) one the session said that this world does not have yet.
-		void Note(const RefState& a_state, bool a_owed = false)
+		// A door's state in this world now, or (a_owed) one the session said that this world does not have yet. An owed word
+		// that changes nothing here (the server says the host's own back to it) leaves the entry this world's: false then,
+		// there is nothing to bring this world to.
+		bool Note(const RefState& a_state, bool a_owed = false)
 		{
 			if (a_state.refId == 0 || FormIds::IsRuntime(a_state.refId) || !a_state.Says()) {
-				return;
+				return true;
+			}
+			if (const auto it = doors.find(a_state.refId); a_owed && it != doors.end() && !it->second.owed) {
+				if (auto& here = it->second.state; Protocol::MergeRefState(here, a_state).SameState(here)) {
+					here.cell = here.cell != 0 ? here.cell : a_state.cell;
+					return false;
+				}
 			}
 			auto& door = Take(doors, a_state.refId);
 			door.state = Protocol::MergeRefState(door.state, a_state);
 			door.state.playerId = 0;
 			door.owed = a_owed;
 			door.order = ++last;
+			return true;
 		}
 
-		void Note(const Trap& a_trap, bool a_owed = false)
+		bool Note(const Trap& a_trap, bool a_owed = false)
 		{
 			if (a_trap.ref == 0 || FormIds::IsRuntime(a_trap.ref) || a_trap.base == 0 || !Protocol::TrapWordFits(a_trap.kind, a_trap.phase)) {
-				return;
+				return true;
+			}
+			if (const auto it = traps.find(a_trap.ref); a_owed && it != traps.end() && !it->second.owed) {
+				if (auto& here = it->second.trap; here.base == a_trap.base && here.kind == a_trap.kind && here.phase == a_trap.phase) {
+					here.cell = here.cell != 0 ? here.cell : a_trap.cell;
+					return false;
+				}
 			}
 			auto&      spent = Take(traps, a_trap.ref);
 			const auto cell = a_trap.cell != 0 ? a_trap.cell : spent.trap.cell;
@@ -285,6 +300,7 @@ namespace WorldRecordRules
 			spent.trap.playerId = 0;
 			spent.owed = a_owed;
 			spent.order = ++last;
+			return true;
 		}
 
 		// An owed trap this world can't have (another base here, tried and never took): forgotten. One made stays.

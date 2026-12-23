@@ -262,18 +262,14 @@ namespace WorldRecord
 		kept.With([&](Record& a_record) { a_record.Note(a_trap); });
 	}
 
-	void Owe(const Protocol::RefState& a_state)
+	bool Owe(const Protocol::RefState& a_state)
 	{
-		if (hooked && IsHost()) {
-			kept.With([&](Record& a_record) { a_record.Note(a_state, true); });
-		}
+		return !hooked || !IsHost() || kept.With([&](Record& a_record) { return a_record.Note(a_state, true); });
 	}
 
-	void Owe(const Protocol::Trap& a_trap)
+	bool Owe(const Protocol::Trap& a_trap)
 	{
-		if (hooked && IsHost()) {
-			kept.With([&](Record& a_record) { a_record.Note(a_trap, true); });
-		}
+		return !hooked || !IsHost() || kept.With([&](Record& a_record) { return a_record.Note(a_trap, true); });
 	}
 
 	namespace

@@ -848,7 +848,10 @@ namespace Traps
 		}
 		for (const auto& entry : a_batch.entries) {
 			++counts.heard;
-			WorldRecord::Owe(entry);
+			if (!WorldRecord::Owe(entry) && a_batch.catchUp) {
+				waiting.Remove(entry.ref);  // our own world's word back: made again after a reset of the cell it would undo it
+				continue;
+			}
 			if (!waiting.Add(entry, a_batch.catchUp, now) && waiting.Refused() == 1) {
 				logs::warn("Traps: {} of the session's words wait here, the most; a new one is not made (counted in `traps` as refused)", waiting.Size());
 			}
