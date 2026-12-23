@@ -395,7 +395,7 @@ TEST("menu: a new game together is offered at the main menu; its room lists ever
 
 TEST("menu: a player in their own opening is told so and asks nobody to come; the others see who is still in theirs")
 {
-	MenuModel::World world{ .role = MenuModel::Role::kFriend, .welcomed = true, .others = { "Ada", "Bo" }, .inWorld = true };
+	MenuModel::World world{ .role = MenuModel::Role::kFriend, .welcomed = true, .others = { { .id = 1, .name = "Ada" }, { .id = 3, .name = "Bo" } }, .inWorld = true };
 	MenuModel::Model model;
 	const auto       bring = [&] {
 		const auto view = model.Show(world);
