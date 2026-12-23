@@ -473,7 +473,8 @@ namespace
 	// and the ones still waiting for their holder; and the dropped items' record (DropSync): which of the session's drops
 	// left this world and which it took in, and the copies taken out for the save; and the radiant jobs that ran for the
 	// session's runs (QuestSync), so a load stops one no run claims; and the levelled NPCs a session rolled
-	// above our player's level (SharedRolls), so they are put back after it. Nothing else of a session is kept.
+	// above our player's level (SharedRolls), so they are put back after it, and those our player gave to or took from, so
+	// none is rolled again with a gift on it. Nothing else of a session is kept.
 	void OnSave(SKSE::SerializationInterface* a_intf)
 	{
 		RemotePlayers::WriteCoSave(a_intf);
@@ -499,6 +500,8 @@ namespace
 				QuestSync::ReadCoSave(a_intf, version, length);
 			} else if (type == SharedRolls::COSAVE_HARDER) {
 				SharedRolls::ReadCoSave(a_intf, version, length);
+			} else if (type == SharedRolls::COSAVE_GIFTS) {
+				SharedRolls::ReadGiftsCoSave(a_intf, version, length);
 			} else {
 				logs::warn("Co-save: a record of a type this version does not know ({:08X}); skipped", type);
 			}

@@ -47,8 +47,10 @@ namespace SharedRolls
 	void AfterLoad();
 
 	inline constexpr std::uint32_t COSAVE_HARDER = 0x4C524B53;  // "SKRL"
+	inline constexpr std::uint32_t COSAVE_GIFTS = 0x56474B53;   // "SKGV": who our player gave to or took from
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+	void ReadGiftsCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();
 
 	// The developer channel's `rolls`: a line of key=value; `rolls list`: the levelled NPCs of our player's cell; `rolls ref

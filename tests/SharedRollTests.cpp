@@ -540,30 +540,27 @@ TEST("saved picks: who is turned, who waits, and who is left as our save has it"
 	CHECK(with([](TurnFacts& f) { f.npc.loading = true; }) == Turn::kLater);
 }
 
-TEST("saved picks: what our player gave to or took from one in the session is remembered, over a load, until it is rolled again")
+TEST("saved picks: what our player gave to or took from one is remembered, in a session or not, until it is rolled again")
 {
+	RollRules::Book none;
+	CHECK(!none.Touch(GUARD));
+	CHECK(none.Touched(GUARD));  // given before any session
+	CHECK(!none.Touched(GUARD + 1));
+
 	auto book = GameIn(SESSION, 24);
 	book.Touch(GUARD);  // before it was said: remembered all the same
 	CHECK(book.Saved(GUARD, LIST_NPC, WEAK));
 	CHECK(book.Saved(GUARD + 1, LIST_NPC, WEAK));
 	CHECK(book.Touched(GUARD));
 	CHECK(!book.Touched(GUARD + 1));
-	book.ForgetWorld();  // a load: the save may hold the gift
-	CHECK(book.Touched(GUARD));
-	CHECK(!book.Saved(GUARD, LIST_NPC, WEAK));  // the session has it so by now
-	CHECK(book.Touched(GUARD));
 	book.Rolled(GUARD, LIST_NPC, STRONG, 1);  // brought back by its cell: another life, with its first things
 	CHECK(!book.Touched(GUARD));
-	book.Touch(GUARD);
-	book.Start(SESSION + 1);
-	CHECK(!book.Touched(GUARD));
-
-	RollRules::Book none;
-	none.Touch(GUARD);
-	CHECK(!none.Touched(GUARD));  // no session
+	book.Touch(GUARD + 1);
+	book.Untouch(GUARD + 1);  // it died
+	CHECK(!book.Touched(GUARD + 1));
 }
 
-TEST("saved picks: a gift is remembered over a lost connection, and one made while the game tries to get back in; another session forgets both")
+TEST("saved picks: a gift is remembered over a lost connection, one made while the game tries to get back in, and in the host's next session")
 {
 	auto book = GameIn(SESSION, 24);
 	book.Touch(GUARD);
@@ -573,9 +570,115 @@ TEST("saved picks: a gift is remembered over a lost connection, and one made whi
 	CHECK(book.Touched(GUARD));
 	CHECK(book.Touched(GUARD + 1));
 	book.Clear();
-	book.Start(SESSION + 1);
+	book.Start(SESSION + 1);  // the host's game was started again
+	CHECK(book.Touched(GUARD));
+	CHECK(book.Touched(GUARD + 1));
+}
+
+namespace
+{
+	// One player's saves: what the game writes and reads around them (SharedRolls.cpp). a_order: the load order, by which a
+	// plugin's NPCs have other ids.
+	std::vector<std::uint8_t> SaveGifts(const RollRules::Book& a_book)
+	{
+		return RollRules::WriteGifts({ a_book.TouchedOnes(), a_book.AllTouched() }, [](std::uint32_t a_ref) { return a_ref >> 24 == 5 ? std::string{ "B.esp" } : std::string{ "A.esm" }; });
+	}
+
+	void LoadGifts(RollRules::Book& a_book, const std::vector<std::uint8_t>& a_save, std::uint32_t a_indexOfB = 5, std::uint32_t a_version = RollRules::GIFTS_VERSION)
+	{
+		a_book.TouchedAre({}, false);  // SKSE's revert
+		const auto gifts = RollRules::ReadGifts(a_version, a_save, [&](const std::string& a_plugin, std::uint32_t a_number) {
+			return a_plugin == "A.esm" ? a_number : a_indexOfB != 0 ? (a_indexOfB << 24) | a_number : 0;
+		});
+		a_book.TouchedAre(gifts.list, gifts.all);
+	}
+
+	constexpr std::uint32_t FROM_B = 0x05001234;
+}
+
+TEST("saved picks: a gift outlives the game being closed, in the same session and in the host's next, but only in a save made after it")
+{
+	auto       book = GameIn(SESSION, 24);
+	const auto before = SaveGifts(book);
+	book.Touch(GUARD);
+	const auto after = SaveGifts(book);
+	for (const auto session : { SESSION, SESSION + 1 }) {
+		RollRules::Book again;  // the game started anew
+		LoadGifts(again, after);
+		again.Start(session);
+		CHECK(again.Touched(GUARD));
+		CHECK(!again.Touched(GUARD + 1));
+	}
+	LoadGifts(book, before);  // from before the gift: the player has it back, and the NPC never did
 	CHECK(!book.Touched(GUARD));
-	CHECK(!book.Touched(GUARD + 1));
+	LoadGifts(book, after);
+	CHECK(book.Touched(GUARD));
+}
+
+TEST("saved picks: the save's gifts name the same NPCs in another load order, and those of a plugin that is gone go with it")
+{
+	RollRules::Book book;
+	book.Touch(FROM_B);
+	book.Touch(GUARD);
+	const auto      save = SaveGifts(book);
+	RollRules::Book moved;
+	LoadGifts(moved, save, 9);
+	CHECK(moved.Touched(0x09001234));
+	CHECK(!moved.Touched(FROM_B));
+	RollRules::Book gone;
+	LoadGifts(gone, save, 0);
+	CHECK(gone.Touched(GUARD));
+	CHECK(gone.TouchedOnes().size() == 1);
+	CHECK(!gone.AllTouched());
+}
+
+TEST("saved picks: with a list of gifts that can't be read, or is a later version's, nobody is turned")
+{
+	RollRules::Book book;
+	book.Touch(GUARD);
+	const auto save = SaveGifts(book);
+	auto       cut = save;
+	cut.pop_back();
+	auto odd = save;
+	odd[0] = 2;
+	for (const auto& bytes : { cut, odd, std::vector<std::uint8_t>{}, std::vector<std::uint8_t>(RollRules::MAX_GIFTS_BYTES + 1) }) {
+		RollRules::Book again;
+		LoadGifts(again, bytes);
+		CHECK(again.Touched(GUARD));
+		CHECK(again.Touched(GUARD + 1));
+	}
+	RollRules::Book later;
+	LoadGifts(later, save, 5, RollRules::GIFTS_VERSION + 1);
+	CHECK(later.Touched(GUARD + 1));
+	LoadGifts(later, save);  // a whole one again
+	CHECK(!later.Touched(GUARD + 1));
+}
+
+TEST("saved picks: more gifts than a save's list holds are all left alone in the session, said once, and nobody is turned after a load")
+{
+	RollRules::Book book;
+	std::size_t     said = 0;
+	const auto      most = static_cast<std::uint32_t>(RollRules::MAX_PUT_BACK);
+	for (std::uint32_t i = 1; i <= most; ++i) {
+		said += book.Touch(i) ? 1 : 0;
+	}
+	CHECK(said == 0);
+	RollRules::Book fits;
+	LoadGifts(fits, SaveGifts(book));
+	CHECK(fits.Touched(most));
+	CHECK(!fits.Touched(most + 1));  // a full list that lacks none
+	for (std::uint32_t i = most + 1; i <= most + 10; ++i) {
+		said += book.Touch(i) ? 1 : 0;
+	}
+	CHECK(said == 1);
+	CHECK(book.Touched(most + 10));
+	CHECK(!book.Touched(most + 11));  // in the session it is known who
+	RollRules::Book again;
+	LoadGifts(again, SaveGifts(book));
+	CHECK(again.Touched(most + 11));
+	RollRules::Book third;
+	LoadGifts(third, SaveGifts(again));  // the next save still says so
+	CHECK(third.Touched(most + 11));
 }
 
 TEST("settings: turning a save's own enemies is off until asked for")

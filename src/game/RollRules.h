@@ -19,6 +19,9 @@
 // FormTranslate.h). No game code: tests/SharedRollTests.cpp.
 namespace RollRules
 {
+	// More than any evening's play meets; a list in the co-save that says more was not written by this mod.
+	inline constexpr std::size_t MAX_PUT_BACK = 4096;
+
 	// ---- the session, as this game knows it ------------------------------------------------------------------------
 
 	// What a zone gives the engine, and which it is (0: none).
@@ -54,10 +57,6 @@ namespace RollRules
 		void Start(std::uint64_t a_session)
 		{
 			Clear();
-			if (a_session != touchedIn) {
-				touched.clear();
-				touchedIn = a_session;
-			}
 			session = a_session;
 			on = true;
 		}
@@ -70,7 +69,7 @@ namespace RollRules
 			zones.clear();
 			rolls.clear();
 			lived.clear();
-			// touched stays: a lost connection may be back in the same session (ReconnectRules)
+			// touched stays: it is this world's, whatever session comes next
 		}
 
 		void Level(const Protocol::SessionLevelIs& a_msg) { level = a_msg.level; }
@@ -197,17 +196,34 @@ namespace RollRules
 			return same || (said->second.flags & Protocol::kRollDead) != 0 ? 0 : said->second.pick;
 		}
 
-		// Our player moved items to or from a_ref in this session, or since its connection was lost (a chest too: that costs
-		// nothing). An NPC is left as it is
-		// then, after a load too, until it is rolled again.
-		void Touch(std::uint32_t a_ref)
+		// Our player moved items to or from this levelled NPC, in a session or not: it is left as it is until it is rolled
+		// again, or what was given would go with it. The list is this world's, as the items are: each save carries it
+		// (WriteGifts), and a load puts that save's in its place. True when it has just grown past what a save's list holds.
+		bool Touch(std::uint32_t a_ref)
 		{
-			if (touchedIn != 0 && a_ref != 0 && touched.size() < MAX_KEPT) {
-				touched.insert(a_ref);
+			if (a_ref == 0 || touched.contains(a_ref)) {
+				return false;
 			}
+			if (touched.size() >= MAX_KEPT) {
+				allTouched = true;
+				return false;
+			}
+			touched.insert(a_ref);
+			return touched.size() == MAX_PUT_BACK + 1;
 		}
 
-		[[nodiscard]] bool Touched(std::uint32_t a_ref) const { return touched.contains(a_ref); }
+		[[nodiscard]] bool Touched(std::uint32_t a_ref) const { return allTouched || touched.contains(a_ref); }
+
+		// A save's list, in place of this one. a_all: it could not name them all (or can't be read): any NPC may be one.
+		void TouchedAre(const std::vector<std::uint32_t>& a_refs, bool a_all)
+		{
+			touched = { a_refs.begin(), a_refs.end() };
+			allTouched = a_all;
+		}
+
+		void                                     Untouch(std::uint32_t a_ref) { touched.erase(a_ref); }
+		[[nodiscard]] std::vector<std::uint32_t> TouchedOnes() const { return { touched.begin(), touched.end() }; }
+		[[nodiscard]] bool                       AllTouched() const { return allTouched; }
 
 		// A levelled NPC this game's save held already stands here as the session's life of it: after its death, its next
 		// roll here is another life.
@@ -255,7 +271,7 @@ namespace RollRules
 		std::unordered_map<std::uint32_t, Protocol::Roll> rolls;
 		std::unordered_map<std::uint32_t, Here>           lived;  // the last life of each this game rolled, and as what it stands
 		std::unordered_set<std::uint32_t>                 touched;
-		std::uint64_t                                     touchedIn = 0;  // the session touched is of, which may be over
+		bool                                              allTouched = false;  // the list lacks some: each NPC counts as one
 	};
 
 	// ---- which hooks are in ----------------------------------------------------------------------------------------
@@ -278,9 +294,6 @@ namespace RollRules
 	// again one day (those with the Respawn flag, in a zone that resets: +676210), the rest never. So each is kept in the
 	// co-save, and when its cell comes back with no session on, the engine is let bring it back as it does its own
 	// respawns: rolled again, at our own player's level.
-
-	// More than any evening's play meets; a list that says more was not written by this mod.
-	inline constexpr std::size_t MAX_PUT_BACK = 4096;
 
 	struct Harder
 	{
@@ -543,6 +556,50 @@ namespace RollRules
 				out.list.push_back({ ref, touched == 1 });
 			} else {
 				++out.gone;
+			}
+		}
+		return out;
+	}
+
+	// ---- who our player gave to or took from, in the co-save ---------------------------------------------------------
+	// A record of its own beside the list above, so that one's layout stays: U8 (1: there were more than fit, or an older
+	// list lacked some), then the NPCs as above.
+	inline constexpr std::uint32_t GIFTS_VERSION = 1;
+	inline constexpr std::size_t   MAX_GIFTS_BYTES = 1 + MAX_PUT_BACK_BYTES;
+
+	struct Gifts
+	{
+		std::vector<std::uint32_t> list;
+		bool                       all = false;  // any NPC may be one: none is turned
+	};
+
+	template <class PluginOf>
+	[[nodiscard]] std::vector<std::uint8_t> WriteGifts(const Gifts& a_gifts, PluginOf a_pluginOf)
+	{
+		std::vector<Harder> entries;
+		entries.reserve(a_gifts.list.size());
+		for (const auto ref : a_gifts.list) {
+			entries.push_back({ ref, true });
+		}
+		const auto                list = WritePutBacks(entries, a_pluginOf);
+		std::vector<std::uint8_t> out;
+		detail::Put(out, static_cast<std::uint8_t>(a_gifts.all || a_gifts.list.size() > MAX_PUT_BACK ? 1 : 0));
+		out.insert(out.end(), list.begin(), list.end());
+		return out;
+	}
+
+	// What can't be read (damaged, or a later version's) may have named anyone: nobody is turned rather than a gift lost.
+	template <class FormOf>
+	[[nodiscard]] Gifts ReadGifts(std::uint32_t a_version, std::span<const std::uint8_t> a_data, FormOf a_formOf)
+	{
+		if (a_version != GIFTS_VERSION || a_data.empty() || a_data[0] > 1) {
+			return { .list = {}, .all = true };
+		}
+		const auto back = ReadPutBacks(a_data.subspan(1), a_formOf);
+		Gifts      out{ .list = {}, .all = !back || a_data[0] == 1 };
+		if (back) {
+			for (const auto& entry : back->list) {
+				out.list.push_back(entry.ref);
 			}
 		}
 		return out;
