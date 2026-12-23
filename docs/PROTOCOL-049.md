@@ -74,7 +74,7 @@ Each has a tag of its own (a test looks at that). All numbers are little-endian.
 | `SKCO` | | `COSAVE_ID` in `src/main.cpp` | no record: the mark of the whole block, as in 0.3.3 |
 | `SKDR` | 1, as in 0.3.3 | `DropSync::COSAVE_DROPS` | dropped items |
 | `SKDO` | 1, as in 0.3.3 | `DropSync::COSAVE_OWED` | our own items lying in the session that had no place in the save's world: a count (4), then for each its size (4) and the item as `kDropPlaced` says it |
-| `SKDN` | 1 | `DropSync::COSAVE_NAMES` | the names of the forms of the items in `SKDO`, in its order (`DropRules::NamesToBytes`); written with that record alone, and passed over by 0.3.3 |
+| `SKDN` | 1, new | `DropSync::COSAVE_NAMES` | the names of the forms of the items in `SKDO`, in its order, so one whose mod is gone waits whole and comes back with the mod; 0.3.3 passes over it. A count (4), then for each whether it waits (1) and the name of each of its forms: the plugin's length (2) and bytes, and the id within it (4) |
 | `SKST` | 2, as in 0.3.3 | `RemotePlayers::COSAVE_STANDINS` | stand-ins and copies |
 | `SKQR` | 1, as in 0.3.3 | `QuestSync::COSAVE_RUNS` | radiant jobs run for the session |
 | `SKLT` | **2** (1 in 0.3.3, still read) | `LootSync::COSAVE_LOOT` | the loot ledger; new: whom each waiting move's item was stolen from |

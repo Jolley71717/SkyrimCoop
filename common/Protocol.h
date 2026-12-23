@@ -491,7 +491,7 @@ namespace Protocol
 		kNpcChanged = 225,        // both ways, reliable: a script has an NPC a game runs out of the world, something else in its place; the server names the runner
 		kHealsRestored = 230,     // client -> server -> the healer's game alone, reliable: how much of each of its player's heals restored
 		kDropBook = 232,   // server -> one game, or everyone, reliable: the id of the server's book of drops, new whenever it is emptied
-		kDropsSaved = 233,  // client -> server, reliable: the drops it took that a save of its holds; server -> their owner: those of theirs
+		kDropsSaved = 233,  // client -> server, reliable: the drops it took that a save of its holds; server -> their owner: those of theirs, and those handed back to them
 		kDropsLent = 234,   // server -> one game, reliable: its drops others took that no save of theirs holds yet (after its kDropRecord)
 		kDropYours = 235,   // server -> one game, reliable: a drop it took, that its world lacks, and whose owner has left: into its own world
 	};

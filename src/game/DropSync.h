@@ -67,7 +67,7 @@ namespace DropSync
 
 	// kSaveGame: the copies are taken out of the world (named in the co-save), placed again after; and our own items lying in
 	// the session are put into it, for the game's call that writes the save alone.
-	void BeforeSave();
+	void BeforeSave(std::string_view a_name);  // the save's, as kSaveGame has it
 	// As that call returns (SaveCall.h): they are out of our world again.
 	void AfterSave();
 
