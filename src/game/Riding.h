@@ -41,11 +41,11 @@ namespace Riding
 	[[nodiscard]] bool HoldForOurRide(RE::TESObjectREFR* a_ref, std::string_view a_why);
 	// Whether this game seated a_actor on its mount and the engine has it there (any thread).
 	[[nodiscard]] bool Seated(const RE::Actor* a_actor);
-	// Whether this game is getting a_actor onto its mount now (RideRules::Seat::Boarding): the update hooks leave it to the
-	// engine as a seated one, not placed at its friend's saddle height (any thread).
+	// Whether this game is getting a_actor onto its mount now (RideRules::Seat::Boarding): a stand-in's update hook leaves it
+	// to the engine as a seated one, not placed at its friend's saddle height; a copy's looks at Seated alone (any thread).
 	[[nodiscard]] bool Boarding(const RE::Actor* a_actor);
-	// Whether the engine has yet to get a_actor into its saddle: boarding, or on its mount with the climb still on. Its
-	// weapon is away for so long (RideRules::ShowsDrawn; any thread).
+	// Whether the engine has yet to get a_actor into its saddle: boarding, or on its mount with the climb still on
+	// (RideRules::CLIMB_MAX at most). A stand-in's weapon is away for so long (RideRules::ShowsDrawn), a copy's is not (any thread).
 	[[nodiscard]] bool GettingOn(const RE::Actor* a_actor);
 	// Developer channel `ride`: ours (on a mount or not, the mount's key and actor, the rides said), then each rider
 	// another game says rides: on or not, the mount's key and the actor that shows it here, the rider's actor, what the

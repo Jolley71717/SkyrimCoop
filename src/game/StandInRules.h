@@ -663,15 +663,74 @@ namespace StandInRules
 		return std::nullopt;
 	}
 
-	// How long after a reset its graph is looked at for LostDraw: past the draw's own animation.
-	inline constexpr auto LOST_DRAW_AFTER = 1500ms;
-
-	// Whether a reset took a weapon its actor still counts as drawn: its friend has it out, the state says drawn, and its
-	// graph is neither ready to attack nor attacking. It wants to draw again then. Written, not seen in a game.
-	[[nodiscard]] constexpr bool LostDraw(Weapon a_state, bool a_friendDrawn, bool a_attackReady, bool a_attacking)
+	// What LostDraw goes by. ready: any of the graph's three values for hands that are out: IsAttackReady, and for spells
+	// bMLh_Ready and bMRh_Ready (the engine keeps them apart, its table of names +224BE0). busy: in something a graph is not
+	// ready in though its weapon is out: an attack (an aimed bow is one: the engine's own check, +6CBAB0, reads
+	// IsAttackReady only at attack state 0), an equip, a block, a stagger, a cast, down or seated.
+	struct DrawnReading
 	{
-		return a_state == Weapon::kDrawn && a_friendDrawn && !a_attackReady && !a_attacking;
-	}
+		Weapon state = Weapon::kSheathed;
+		bool   friendDrawn = false;
+		bool   ready = false;
+		bool   busy = false;
+	};
+
+	// Whether a reset took from its graph a weapon its actor still counts as drawn: watched from AFTER past the reset, for
+	// WITHIN of it at most, and lost once its friend has it out, the state says drawn and the graph has not been ready for
+	// HOLD on end. It is told to want to draw again then, once for each reset. Written, not seen in a game.
+	class LostDraw
+	{
+	public:
+		static constexpr auto AFTER = 1500ms;
+		static constexpr auto HOLD = 500ms;
+		static constexpr auto WITHIN = 10s;
+
+		enum class Do : std::uint8_t
+		{
+			kWatch,
+			kFine,  // out in its graph, or put away by its friend, or never settled in WITHIN: no longer watched
+			kLost,  // to be drawn again; no longer watched
+		};
+
+		void Begin(Clock::time_point a_now)
+		{
+			resetAt = a_now;
+			lostSince.reset();
+		}
+		[[nodiscard]] bool Watching() const { return resetAt.has_value(); }
+		[[nodiscard]] bool Looks(Clock::time_point a_now) const { return resetAt && a_now - *resetAt >= AFTER; }
+
+		// Only while it Looks.
+		Do Step(const DrawnReading& a_reading, Clock::time_point a_now)
+		{
+			if (!Looks(a_now)) {
+				return Do::kWatch;
+			}
+			if (!a_reading.friendDrawn || a_now - *resetAt >= WITHIN) {
+				return End(Do::kFine);
+			}
+			if (a_reading.busy || a_reading.state != Weapon::kDrawn) {
+				lostSince.reset();
+				return Do::kWatch;
+			}
+			if (a_reading.ready) {
+				return End(Do::kFine);
+			}
+			lostSince = lostSince.value_or(a_now);
+			return a_now - *lostSince < HOLD ? Do::kWatch : End(Do::kLost);
+		}
+
+	private:
+		Do End(Do a_do)
+		{
+			resetAt.reset();
+			lostSince.reset();
+			return a_do;
+		}
+
+		std::optional<Clock::time_point> resetAt;
+		std::optional<Clock::time_point> lostSince;
+	};
 
 	// What a stand-in still wanting to draw or put away is told on its update: its friend's wish when known (a draw
 	// left wanting is turned to a sheathe when its friend put it away, and the other way; the game turns a wanted

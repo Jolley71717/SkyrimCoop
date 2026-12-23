@@ -61,7 +61,9 @@ namespace Riding
 		{
 			RE::FormID                       actor = 0;
 			RideRules::GraphLeft             graph;
-			std::optional<Clock::time_point> resetAt;  // its graph reset, and its weapon not looked at since (StandInRules::LostDraw)
+			bool                             graphDone = false;
+			StandInRules::LostDraw           drawn;    // its weapon since a reset
+			std::string                      reading;  // what drawn read last (logged as it changes)
 		};
 		std::map<Rider, GotOff> gotOff;
 		RideRules::Said         said;
@@ -451,6 +453,47 @@ namespace Riding
 		}
 
 		// The graphs of the riders that got off a moment ago (RideRules::GraphLeft). Main thread.
+		// Its weapon since a reset of its graph (StandInRules::LostDraw): drawn again when the reset took it. a_reading: what
+		// is known without its graph. Every reading that differs from the last is logged.
+		void WatchDrawn(const std::string& a_rider, GotOff& a_off, RE::Actor* a_actor, StandInRules::DrawnReading a_reading, Clock::time_point a_now)
+		{
+			if (!a_off.drawn.Looks(a_now)) {
+				return;
+			}
+			const auto  state = a_actor->AsActorState();
+			std::string line = std::format("weaponState={} friendDrawn={} attackState={} staggered={} down={} held={}", std::to_underlying(a_reading.state), a_reading.friendDrawn ? 1 : 0,
+				std::to_underlying(state->GetAttackState()), state->IsStaggered() ? 1 : 0, state->IsBleedingOut() ? 1 : 0, a_reading.busy ? 1 : 0);
+			const auto graph = [&](const char* a_name) {
+				bool       v = false;
+				const bool has = a_actor->GetGraphVariableBool(a_name, v);
+				line += has ? std::format(" {}={}", a_name, v ? 1 : 0) : std::format(" {}=none", a_name);
+				return has && v;
+			};
+			for (const auto name : { "IsAttackReady", "bMLh_Ready", "bMRh_Ready" }) {
+				a_reading.ready |= graph(name);
+			}
+			a_reading.busy |= state->GetAttackState() != RE::ATTACK_STATE_ENUM::kNone || state->IsStaggered() || state->IsBleedingOut();
+			for (const auto name : { "IsAttacking", "IsEquipping", "IsUnequipping", "IsBlocking", "IsStaggering", "IsCastingRight", "IsCastingLeft", "bWantCastLeft", "bWantCastRight",
+					 "IsBleedingOut" }) {
+				a_reading.busy |= graph(name);
+			}
+			for (const auto name : { "iRightHandType", "iLeftHandType" }) {
+				std::int32_t v = 0;
+				line += a_actor->GetGraphVariableInt(name, v) ? std::format(" {}={}", name, v) : std::format(" {}=none", name);
+			}
+			const auto what = a_off.drawn.Step(a_reading, a_now);
+			line += what == StandInRules::LostDraw::Do::kLost ? ": lost" : what == StandInRules::LostDraw::Do::kFine ? ": left" : ": watched";
+			if (line != a_off.reading) {
+				logs::info("Riding: {} ({:08X}) its weapon since the reset: {}", a_rider, a_actor->GetFormID(), line);
+				a_off.reading = line;
+			}
+			if (what == StandInRules::LostDraw::Do::kLost) {
+				// engine-direct: the engine's own write of a draw its graph did not play, +675930; no call of its sets it from kDrawn
+				state->actorState2.weaponState = RE::WEAPON_STATE::kWantToDraw;
+				logs::info("Riding: {} ({:08X}) counts as drawn but its graph is not since the reset: asked again", a_rider, a_actor->GetFormID());
+			}
+		}
+
 		void TendGotOff(Clock::time_point a_now)
 		{
 			for (auto it = gotOff.begin(); it != gotOff.end();) {
@@ -470,19 +513,10 @@ namespace Riding
 				};
 				const auto weapon = static_cast<StandInRules::Weapon>(std::to_underlying(state->GetWeaponState()));
 				const auto friendDrawn = RemotePlayers::FriendDrawn(actor->GetFormID());
-				if (it->second.resetAt && !facts.onMount && !facts.busy && a_now - *it->second.resetAt >= StandInRules::LOST_DRAW_AFTER) {
-					it->second.resetAt.reset();
-					bool ready = false, attacking = false;
-					// Values its graph does not have say nothing.
-					if (actor->GetGraphVariableBool("IsAttackReady", ready) && actor->GetGraphVariableBool("IsAttacking", attacking) &&
-						StandInRules::LostDraw(weapon, friendDrawn.value_or(false), ready, attacking)) {
-						// engine-direct: the engine's own write of a draw its graph did not play, +675930; no call of its sets it from kDrawn
-						state->actorState2.weaponState = RE::WEAPON_STATE::kWantToDraw;
-						logs::info("Riding: {} ({:08X}) counts as drawn but its graph is not since the reset: asked again", RiderText(it->first), actor->GetFormID());
-					}
-				}
-				const auto what = it->second.graph.Step(facts, a_now);
-				if (what == RideRules::GraphLeft::Do::kDone) {
+				WatchDrawn(RiderText(it->first), it->second, actor.get(), { weapon, friendDrawn.value_or(false), false, facts.busy || facts.sits || facts.riding }, a_now);
+				const auto what = it->second.graphDone ? RideRules::GraphLeft::Do::kDone : it->second.graph.Step(facts, a_now);
+				it->second.graphDone = what == RideRules::GraphLeft::Do::kDone;
+				if (RideRules::ForgetGotOff(it->second.graphDone, it->second.drawn.Watching(), facts.onMount)) {
 					it = gotOff.erase(it);
 					continue;
 				}
@@ -490,7 +524,8 @@ namespace Riding
 					const bool taken = EngineAction::Do(actor.get(), RE::DEFAULT_OBJECT::kActionResetAnimationGraph, RE::ActionInput::Priority::kImperative);
 					++(taken ? counts.graphsReset : counts.graphsNotReset);
 					if (taken) {
-						it->second.resetAt = a_now;
+						it->second.drawn.Begin(a_now);
+						it->second.reading.clear();
 					}
 					if (const auto again = taken ? StandInRules::AfterReset(weapon, friendDrawn) : std::nullopt) {
 						// engine-direct: the engine's own write of an action its graph did not play, +675930; no call of its sets it from kDrawing

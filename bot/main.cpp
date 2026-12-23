@@ -126,6 +126,7 @@ namespace
 		case V::kRace:
 		case V::kMirror:
 		case V::kWear:
+		case V::kHold:
 		case V::kMount:
 		case V::kDismount:
 		case V::kHit:
@@ -180,6 +181,7 @@ int main(int argc, char* argv[])
 	std::uint32_t mirrored = 0;       // that player's id (0: the first other one heard)
 	std::optional<Protocol::PlayerLooks> heardLooks;  // theirs now
 	std::optional<Protocol::PlayerFace>  heardFace;
+	std::optional<std::pair<std::uint32_t, std::uint32_t>> hands;  // hold: its right and left hand, instead of the sword
 	std::optional<std::vector<std::uint32_t>> worn;   // wear: what it has on instead of what it came in
 	std::optional<Protocol::PlayerLooks> mirrorLooks;
 	std::optional<Protocol::PlayerFace>  mirrorFace;
@@ -433,6 +435,10 @@ int main(int argc, char* argv[])
 		if (worn) {
 			looks.worn = *worn;
 		}
+		if (hands) {
+			looks.right = hands->first;
+			looks.left = hands->second;
+		}
 		Net::Send(peer, Protocol::Encode(looks), true);
 		if (mirror) {
 			Net::Send(peer, Protocol::Encode(*mirrorFace), true);
@@ -509,6 +515,10 @@ int main(int argc, char* argv[])
 			}
 			mirrorLooks = heardLooks;
 			mirrorFace = heardFace;
+			sendLooks();
+			break;
+		case V::kHold:
+			hands = { a_action.ref, a_action.item };
 			sendLooks();
 			break;
 		case V::kWear:

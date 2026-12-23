@@ -617,15 +617,51 @@ TEST("stand-in rules: a draw or a sheathe a graph's reset swallows is wanted aga
 	CHECK(StandInRules::AfterReset(W::kDrawing, false) == std::optional<W>{ W::kWantToDraw });
 }
 
-TEST("stand-in rules: a weapon counted as drawn that a reset took from the graph is drawn again; a ready, swinging or put away one is left")
+TEST("stand-in rules: a weapon counted as drawn that a reset took from the graph is drawn again once, when it was not ready for a while")
 {
 	using W = StandInRules::Weapon;
-	CHECK(StandInRules::LostDraw(W::kDrawn, true, false, false));
-	CHECK(!StandInRules::LostDraw(W::kDrawn, true, true, false));
-	CHECK(!StandInRules::LostDraw(W::kDrawn, true, false, true));   // in a swing
-	CHECK(!StandInRules::LostDraw(W::kDrawn, false, false, false));  // its friend put it away
-	for (const auto state : { W::kSheathed, W::kWantToDraw, W::kDrawing, W::kWantToSheathe, W::kSheathing }) {
-		CHECK(!StandInRules::LostDraw(state, true, false, false));
+	using Lost = StandInRules::LostDraw;
+	using Do = Lost::Do;
+	const auto                       t = std::chrono::steady_clock::time_point{} + 1h;
+	const StandInRules::DrawnReading gone{ .state = W::kDrawn, .friendDrawn = true };
+
+	Lost lost;
+	CHECK(!lost.Watching());
+	lost.Begin(t);
+	CHECK(lost.Step(gone, t + Lost::AFTER - 1ms) == Do::kWatch);
+	CHECK(lost.Step(gone, t + Lost::AFTER) == Do::kWatch);
+	CHECK(lost.Step(gone, t + Lost::AFTER + Lost::HOLD - 1ms) == Do::kWatch);
+	CHECK(lost.Step(gone, t + Lost::AFTER + Lost::HOLD) == Do::kLost);
+	CHECK(!lost.Watching());  // once
+
+	// Ready at any look: left, and watched no more.
+	Lost ready;
+	ready.Begin(t);
+	CHECK(ready.Step(gone, t + 1500ms) == Do::kWatch);
+	auto out = gone;
+	out.ready = true;
+	CHECK(ready.Step(out, t + 1600ms) == Do::kFine);
+	CHECK(!ready.Watching());
+
+	// Put away by its friend: left.
+	Lost away;
+	away.Begin(t);
+	CHECK(away.Step({ .state = W::kDrawn }, t + 2s) == Do::kFine);
+
+	// In a swing, a cast, a kneel; or still drawing: not judged, and the time begins again after it.
+	auto busy = gone;
+	busy.busy = true;
+	auto drawing = gone;
+	drawing.state = W::kDrawing;
+	for (const auto& other : { busy, drawing }) {
+		Lost held;
+		held.Begin(t);
+		CHECK(held.Step(gone, t + 1500ms) == Do::kWatch);
+		CHECK(held.Step(other, t + 1900ms) == Do::kWatch);
+		CHECK(held.Step(gone, t + 2100ms) == Do::kWatch);
+		CHECK(held.Step(gone, t + 2600ms) == Do::kLost);
+		held.Begin(t);
+		CHECK(held.Step(other, t + Lost::WITHIN) == Do::kFine);  // for so long at most
 	}
 }
 

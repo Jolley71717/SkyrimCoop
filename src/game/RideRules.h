@@ -369,6 +369,10 @@ namespace RideRules
 		std::size_t                      tries = 0;
 	};
 
+	// Whether a rider that got off is forgotten: its graph is done with (GraphLeft::Do::kDone) and its weapon no longer
+	// watched since a reset (StandInRules::LostDraw), or it is on a mount again.
+	[[nodiscard]] constexpr bool ForgetGotOff(bool a_graphDone, bool a_weaponWatched, bool a_onMount) { return a_onMount || (a_graphDone && !a_weaponWatched); }
+
 	// An NPC's ride kept while its runner changes (HANDOVER_WAIT): a_stale, the ride was said by a game that does not run
 	// the NPC now (as this game was told). True while it is kept as it is (nothing tried on the rider); false once it is
 	// not stale, or stale for HANDOVER_WAIT (no longer believed: its rider is got off).

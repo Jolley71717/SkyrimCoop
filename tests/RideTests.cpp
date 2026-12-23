@@ -407,6 +407,21 @@ TEST("ride seat: a rider whose friend has a weapon out has it away until it sits
 	CHECK(fix.Due(RideRules::ShowsDrawn(true, false), W::kSheathed, true, t + 4s) == Ask::kFirst);     // in the saddle: drawn
 }
 
+TEST("ride left: a rider whose graph is done with is kept while its weapon is watched after a late reset, unless it rides again")
+{
+	using Lost = StandInRules::LostDraw;
+	const auto t = Steady::time_point{} + 1h;
+	Lost       drawn;
+	CHECK(RideRules::ForgetGotOff(true, drawn.Watching(), false));  // nothing reset
+	drawn.Begin(t + 4s);                                            // a reset taken late: the graph's watch ends before the look
+	CHECK(!RideRules::ForgetGotOff(true, drawn.Watching(), false));
+	CHECK(RideRules::ForgetGotOff(true, drawn.Watching(), true));
+	CHECK(RideRules::ForgetGotOff(false, drawn.Watching(), true));
+	CHECK(drawn.Step({ .state = StandInRules::Weapon::kDrawn, .friendDrawn = true, .ready = true }, t + 5500ms) == Lost::Do::kFine);
+	CHECK(RideRules::ForgetGotOff(true, drawn.Watching(), false));
+	CHECK(!RideRules::ForgetGotOff(false, false, false));
+}
+
 TEST("ride climb: on while the engine still gets a seated rider on, CLIMB_MAX at most, and afresh for the next")
 {
 	RideRules::Climb climb;

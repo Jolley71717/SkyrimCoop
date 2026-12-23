@@ -24,6 +24,7 @@
 //                          looks, and a plain face for that race (its preset's head parts, no tints, a body of A7867A)
 //   mirror                 with --mirror: looks from now on as the player it mirrors does now
 //   wear HEX... | none     its clothes from now on are those items (its looks said again)
+//   hold RIGHT [LEFT]      what its hands hold from now on (a weapon, a spell; 0: a fist); its looks said again
 //   sneak on|off           sneaking          (PlayerState kSneaking)
 //   sprint on|off          sprinting         (kSprinting)
 //   draw on|off            weapon drawn      (kWeaponDrawn)
@@ -124,6 +125,7 @@ namespace BotScript
 		kRace,
 		kMirror,
 		kWear,
+		kHold,
 		kSneak,
 		kSprint,
 		kDraw,
@@ -193,9 +195,9 @@ namespace BotScript
 		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes); takedrops, helpall, door; act, react: a size is given;
 		                                // askweather: held; knock: a paralysis
 		bool               under = false;  // swim under
-		std::uint32_t      ref = 0;     // mount, hit, claim, release, died, talk, untalk, use, sit, say, failquest, door; hitplayer: the attacker; place: the cell; spawn, drop: the base; shoot: the projectile; clock, askweather: the worldspace
+		std::uint32_t      ref = 0;     // hold: its right hand's; mount, hit, claim, release, died, talk, untalk, use, sit, say, failquest, door; hitplayer: the attacker; place: the cell; spawn, drop: the base; shoot: the projectile; clock, askweather: the worldspace
 		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim; help: who is helped
-		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; sit: the furniture's base record;
+		std::uint32_t      item = 0;    // hold: its left hand's; hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; sit: the furniture's base record;
 		                                // place: the worldspace; shoot: the weapon; mount: whose made one (0: a placed one)
 		std::uint32_t      ammo = 0;    // shoot
 		std::uint32_t      count = 1;   // take, put, drop, shoot; queststage: the stage
@@ -397,6 +399,11 @@ namespace BotScript
 			}
 			if (!read) {
 				return bad("wear HEX... | none");
+			}
+		} else if (verb == "hold") {
+			a.verb = Verb::kHold;
+			if ((n != 1 && n != 2) || !Hex(a_words[1], a.ref) || (n == 2 && !Hex(a_words[2], a.item))) {
+				return bad("hold HEX [HEX]");
 			}
 		} else if (verb == "sneak" || verb == "sprint" || verb == "draw") {
 			a.verb = verb == "sneak" ? Verb::kSneak : verb == "sprint" ? Verb::kSprint : Verb::kDraw;
