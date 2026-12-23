@@ -26,7 +26,7 @@ wait 6
 dev faces picture
 expect reply '^same=1 .*saved=2' -- the friend's face shows the picture ours shows (both textures, read back)
 dev faces
-expect reply 'headHook=1 .* painted=1 ' -- drawn by the game's own head building, not the one colour
+expect reply 'headHook=1 .* painted=1 ' -- left to the game's own head building, not the one colour (the picture above says it is drawn)
 
 step another
 need game
@@ -41,13 +41,13 @@ wait 6
 dev faces picture
 expect reply '^same=1 .*saved=2' -- the new picture, on both
 expect exit bot:bea 0
+wait until game 'Players: player [0-9]+ left' 15 -- the friend is gone
 
 # Several friends at once, each with a face of their own our game has drawn on us first (`faces keep`), so each face is
 # compared with its owner's. Red, blue and gold are the friends', and red and blue have one skin tone. The bots do their
 # part at their own times (about 4 minutes in all); the lane waits for each.
 step several
 need game
-wait until bot:bea 'heard [0-9]+ states' 60 -- the first friend is gone
 dev faces distinct undo -- set-up
 dev faces distinct 1 -- set-up: the red face
 wait until game 'Session: sent our face' 20
@@ -89,7 +89,7 @@ dev faces menu 2 4
 expect reply '^open=1 .*worn=[0-9A-F]{6}@' -- our war paint chosen in it
 wait 2
 dev faces whose
-expect reply '^us=other p[0-9]+=red p[0-9]+=blue p[0-9]+=gold faces=4 sharedMaterials=0 sharedTextures=0 ' -- on us, and on no friend
+expect reply '^us=(other|menu) p[0-9]+=red p[0-9]+=blue p[0-9]+=gold faces=4 sharedMaterials=0 sharedTextures=0 ' -- on us, and on no friend
 dev faces menu done
 wait 3
 dev faces menu

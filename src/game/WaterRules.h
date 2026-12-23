@@ -146,6 +146,30 @@ namespace WaterRules
 	inline constexpr std::size_t SWIM_AGAIN_SOON = 20;  // times that often; from then on every SWIM_AGAIN_LATE
 	inline constexpr auto        SWIM_AGAIN_LATE = std::chrono::seconds{ 5 };
 
+	// What came of asking the swim action. An action is a tree of idles in the game's data: the engine takes the first
+	// whose conditions hold, children before their siblings, and sends its event (+3B78D0; SE +358150, ID 24067). The
+	// cow's tree has its stop, which has no condition, before its start: a cow's graph is only ever told to stop
+	// swimming, in the base game too (seen refused in both of a two-PC run's games). Many creatures (a chicken, a goat,
+	// a giant) have no tree. In every other tree the start asks IsSwimming and comes first, so whichever is picked,
+	// swimming was asked about on the way to it. Picked without that, it is picked for a swimmer and a walker alike:
+	// that creature is given no swim by its data, and nothing is owed.
+	enum class SwimAnswer : std::uint8_t
+	{
+		kTaken,
+		kRefused,  // the graph turned it away, or none of its idles held just then: owed again
+		kNoSwim,   // the game's data has no swim start for it, so no stop either
+	};
+
+	// a_listed: the data has idles under the action for its behaviour file; a_picked: one was found; a_asksSwim: it, one
+	// above it, or one tried before it asks IsSwimming.
+	[[nodiscard]] inline SwimAnswer SwimAnswerFor(bool a_taken, bool a_listed, bool a_picked, bool a_asksSwim)
+	{
+		if (a_taken) {
+			return SwimAnswer::kTaken;
+		}
+		return !a_listed || (a_picked && !a_asksSwim) ? SwimAnswer::kNoSwim : SwimAnswer::kRefused;
+	}
+
 	class SwimTold
 	{
 	public:
@@ -169,11 +193,11 @@ namespace WaterRules
 			return shown != a_swimming && (tries == 0 || a_now - askedAt >= (tries < SWIM_AGAIN_SOON ? Clock::duration{ SWIM_AGAIN } : Clock::duration{ SWIM_AGAIN_LATE }));
 		}
 
-		// The action was asked with the bit at a_swimming; a_taken: performed.
-		void Asked(bool a_swimming, bool a_taken, Clock::time_point a_now)
+		// The action was asked with the bit at a_swimming.
+		void Asked(bool a_swimming, SwimAnswer a_answer, Clock::time_point a_now)
 		{
 			askedAt = a_now;
-			shown = a_taken ? a_swimming : shown;
+			shown = a_answer != SwimAnswer::kRefused ? a_swimming : shown;
 			tries = shown == a_swimming ? 0 : tries + 1;
 		}
 

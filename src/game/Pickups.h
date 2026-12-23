@@ -16,7 +16,7 @@
 // (kRemotePickups, catchUp; kAskPickups after a load): its own come back with its save, its to take again.
 //
 // A reference not in memory here (its cell not loaded) waits, and is made when its cell attaches. Keys, books, a quest
-// alias's reference and runtime references stay each player's own.
+// object's reference, persistent references and runtime references stay each player's own.
 //
 // From the tick (GameThread) and SKSE's messages: every entry point takes one lock over the state, never while sending.
 // The event sinks never take it: they queue.
@@ -44,8 +44,13 @@ namespace Pickups
 	// The session ended: what it told us is forgotten (what was made here stays made: this world's now).
 	void Clear();
 
+	// Asked by the other sinks of the container event, on its thread: whether a_base came to our player from the world just
+	// now (the event of a pick-up names no reference).
+	[[nodiscard]] bool PickingUp(std::uint32_t a_base);
+
 	// Developer channel: `pickups` (one line of counts), `pickups near [radius]` (loose items and plants near our player),
-	// `pickups pick <item|book|key|flora> [radius]` (the nearest one of that sort, for the rig to walk to), `pickups ref
+	// `pickups pick <item|kept|book|key|flora|tree> [radius]` (the nearest one of that sort, for the rig to walk to; kept: an
+	// item whose reference the engine keeps, each player's own), `pickups ref
 	// <ref hex>` (what became of a reference here), `pickups take <ref hex>` (our player's activation of it, within reach:
 	// a Take, or a harvest). No names.
 	[[nodiscard]] std::string Command(std::string_view a_args);

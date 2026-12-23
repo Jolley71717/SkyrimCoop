@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -67,6 +68,15 @@ namespace QuestSync
 	[[nodiscard]] RewardRules::QuestHere QuestHere(std::uint32_t a_questId);
 	[[nodiscard]] bool SharesQuest(std::uint32_t a_questId);
 	[[nodiscard]] bool HearsOthers();
+	// Whether a quest, by its editor ID, runs here and which of two stages it has done, in a session or not (ControlsBack).
+	// None: this game has no such quest.
+	struct TwoStages
+	{
+		bool running = false;
+		bool first = false;
+		bool second = false;
+	};
+	[[nodiscard]] std::optional<TwoStages> StagesHere(std::string_view a_editorId, std::uint16_t a_first, std::uint16_t a_second);
 	// Whether this game is the session's host (its world is the session's).
 	[[nodiscard]] bool HostsWorld();
 

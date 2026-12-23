@@ -41,6 +41,9 @@ namespace DropRules
 		bool          runtimeBase = false;         // its base form was made at run time (a potion a player brewed)
 		bool          runtimeEnchantment = false;  // an enchantment a player made (a runtime form no other game has)
 		bool          runtimePoison = false;       // a poison a player brewed
+		bool          stolen = false;              // it is marked as stolen from someone
+		bool          ownerUntold = false;         // ... whom the others can't be told: a run-time form, or no NPC or faction
+		bool          poisoned = false;            // a poison is on it
 		bool          quest = false;               // a quest alias holds it
 		bool          scripted = false;            // no drop menu was open and the dev channel did not drop it: a script's
 		                                           // DropObject (a weapon rack, a mannequin, a mod placing our gear)
@@ -58,6 +61,8 @@ namespace DropRules
 		kOwn,          // keys and books: each player's own, as in containers (LootRules::ItemScope)
 		kQuest,        // a quest's item
 		kRuntime,      // its base, its enchantment or its poison was made at run time: no other game has it
+		kOwner,        // stolen, and whom from can't be said to the others (someone made at run time, or a poison is on it
+		               // too): given, it would be clean
 		kCount,        // no count, or more than one reference holds
 	};
 	inline constexpr std::size_t GIVABLE_COUNT = static_cast<std::size_t>(Givable::kCount) + 1;
@@ -85,6 +90,9 @@ namespace DropRules
 		if (a_item.runtimeBase || a_item.runtimeEnchantment || a_item.runtimePoison) {
 			return Givable::kRuntime;
 		}
+		if (a_item.stolen && (a_item.ownerUntold || a_item.poisoned)) {
+			return Givable::kOwner;
+		}
 		if (a_item.count == 0 || a_item.count > Protocol::MAX_DROP_COUNT) {
 			return Givable::kCount;
 		}
@@ -110,10 +118,40 @@ namespace DropRules
 			return "quest";
 		case Givable::kRuntime:
 			return "runtime";
+		case Givable::kOwner:
+			return "owner";
 		case Givable::kCount:
 			return "count";
 		}
 		return "?";
+	}
+
+	// ---- whose it is ------------------------------------------------------------------------------------------------
+
+	// The owner a reference of the item is placed with, in every game: whom it was stolen from, else that game's own player
+	// (a_us, their base form). One with no owner is the place's (+300CF0), so in an inn, a shop or a home taking it would be
+	// theft: a player's pick-up (+74C560) raises the alarm (+681DE0) and marks it stolen. The game's own drop in such a place
+	// gives an item that has no owner its player's too (+746E00; elsewhere it leaves it without, where nobody asks), and that
+	// pick-up takes the player's own mark off again.
+	enum class FormIs : std::uint8_t  // what this game has under the ID StolenFrom gives
+	{
+		kNone,
+		kSomeone,  // an NPC or a faction
+		kPotion,   // a real poison with no hits left, as 0.3.0 may send it
+		kOther,
+	};
+	enum class Whose : std::uint8_t
+	{
+		kOurs,
+		kTheirs,   // stolen from them
+		kUnknown,  // stolen, but from someone this game lacks: no copy here, as it would be clean
+	};
+	[[nodiscard]] constexpr Whose OwnerOf(const Protocol::DroppedItem& a_item, FormIs a_from)
+	{
+		if (Protocol::StolenFrom(a_item) == 0 || a_from == FormIs::kPotion) {
+			return Whose::kOurs;
+		}
+		return a_from == FormIs::kSomeone ? Whose::kTheirs : Whose::kUnknown;
 	}
 
 	// ---- when it has come to rest -------------------------------------------------------------------------------------
@@ -289,6 +327,102 @@ namespace DropRules
 	{
 		return a_take.copyInWorld ? SaveTake::kGiveBack : SaveTake::kTook;
 	}
+
+	// ---- our drops reported, not answered yet ----------------------------------------------------------------------------
+
+	// Whether two are the same thing: all that makes the item (what it is, how many, its extras), not where it lies nor
+	// whose or which drop it is.
+	[[nodiscard]] inline bool SameItem(const Protocol::DroppedItem& a_one, const Protocol::DroppedItem& a_other)
+	{
+		return a_one.base == a_other.base && a_one.count == a_other.count && a_one.health == a_other.health &&
+		       a_one.enchantment == a_other.enchantment && a_one.enchantmentMax == a_other.enchantmentMax && a_one.charge == a_other.charge &&
+		       a_one.poison == a_other.poison && a_one.poisonCount == a_other.poisonCount && a_one.soul == a_other.soul && a_one.name == a_other.name;
+	}
+
+	// Our drops at rest, reported and waiting for the server's offer, by our nonce. The offer takes the reported item out of
+	// our world, and it is found by its run-time ID, which the game gives to the next item it makes once the item is
+	// picked up. So 5 dropped and reported, picked up, and 3 of the same dropped before the offer came may lie there under
+	// the ID of the 5: the offer of the 5 must not take the 3 (the session would have 5 and our player's world 3 less: two
+	// of them from nowhere). Three things tell the old item from the new: a tick that sees the ID free (ForgetGone), a new
+	// drop named by the ID (Named), and, for what no tick has seen yet, the item there now being another (StillThere).
+	class Reports
+	{
+	public:
+		static constexpr std::size_t MAX = 64;
+		static constexpr auto        FORGET = std::chrono::seconds(60);  // no answer (a lost session): it stays ours
+
+		struct Report
+		{
+			std::uint32_t         ref = 0;  // 0: picked up since; its offer is answered kKept
+			Protocol::DroppedItem item;     // as it was reported
+			Clock::time_point     sent{};
+		};
+
+		// a_item reported, lying there as a_ref. False when full (it is not reported, and stays ours).
+		bool Sent(std::uint32_t a_ref, const Protocol::DroppedItem& a_item, Clock::time_point a_now)
+		{
+			return out.size() < MAX && out.emplace(a_item.nonce, Report{ a_ref, a_item, a_now }).second;
+		}
+
+		// References of ours gone from the world: a_exists(ref), whether this game still has it. On every tick.
+		template <class Exists>
+		void ForgetGone(Exists&& a_exists)
+		{
+			for (auto& [nonce, report] : out) {
+				if (report.ref != 0 && !a_exists(report.ref)) {
+					report.ref = 0;
+				}
+			}
+		}
+
+		// Another drop of our player's became a_ref: what we reported under that ID was picked up.
+		void Named(std::uint32_t a_ref)
+		{
+			for (auto& [nonce, report] : out) {
+				if (report.ref == a_ref) {
+					report.ref = 0;
+				}
+			}
+		}
+
+		// The one an offer of a_nonce answers; nullptr: we wait for none.
+		[[nodiscard]] const Report* Find(std::uint64_t a_nonce) const
+		{
+			const auto it = out.find(a_nonce);
+			return it != out.end() ? &it->second : nullptr;
+		}
+
+		// Whether the reported item still lies there: a_there, what its reference is now (none: nothing in the world).
+		[[nodiscard]] static bool StillThere(const Report& a_report, const std::optional<Protocol::DroppedItem>& a_there)
+		{
+			return a_report.ref != 0 && a_there && SameItem(a_report.item, *a_there);
+		}
+
+		void Answered(std::uint64_t a_nonce) { out.erase(a_nonce); }
+
+		// Those unanswered for FORGET: how many were let go of.
+		std::size_t Expire(Clock::time_point a_now)
+		{
+			return std::erase_if(out, [&](const auto& a_entry) { return a_now - a_entry.second.sent >= FORGET; });
+		}
+
+		// The references they lie there as (for the search: never another drop's).
+		void AddTo(std::unordered_set<std::uint32_t>& a_known) const
+		{
+			for (const auto& [nonce, report] : out) {
+				if (report.ref != 0) {
+					a_known.insert(report.ref);
+				}
+			}
+		}
+
+		[[nodiscard]] bool        Contains(std::uint64_t a_nonce) const { return out.contains(a_nonce); }
+		[[nodiscard]] std::size_t Size() const { return out.size(); }
+		void                      Clear() { out.clear(); }
+
+	private:
+		std::map<std::uint64_t, Report> out;
+	};
 
 	// ---- our drops the server hasn't confirmed ------------------------------------------------------------------------
 
@@ -671,12 +805,11 @@ namespace DropRules
 
 	// ---- which reference a drop became -----------------------------------------------------------------------------------
 
-	// The engine's container event for our player's drop is meant to name the reference the item became. On the rig's
-	// runtime (SE 1.7.104) it named none, for every drop, so nothing was ever given (every drop judged noref). The
-	// reference is now found three ways, the first that answers, whichever way our player dropped the item (the
+	// The engine's container event for our player's drop names the reference the item became by its form ID. Read as
+	// the handle CommonLib declares there it named none, for every drop, so nothing was given at first (every drop judged
+	// noref). The reference is found three ways, the first that answers, whichever way our player dropped the item (the
 	// inventory menu's Drop, the console's player.drop, a script's DropObject, the dev channel's):
-	//   1. the event's own handle, read in the sink and read again on the tick (the reference may only be made after the
-	//      event is sent): kEvent, kLate;
+	//   1. the event's own ID, of a reference there as the event came (kEvent) or by the tick (kLate);
 	//   2. what our player's drop call returned: the game side hooks the player's RemoveItem (reason kDropping, into the
 	//      world) and DropObject, and hands each reference they made here (AddCall); an event of the same item takes the
 	//      oldest one of the same count, else the oldest of that item: kCall;
@@ -686,8 +819,8 @@ namespace DropRules
 	// An event none of them names is kNone, judged noref as before: nothing taken out of our world, nothing given.
 	enum class NamedBy : std::uint8_t
 	{
-		kEvent,   // the event's handle, in the sink
-		kLate,    // the event's handle, read again on the tick
+		kEvent,   // the event's ID, its reference there in the sink
+		kLate,    // the event's ID, its reference there by the tick
 		kCall,    // the reference our player's drop call returned
 		kSearch,  // found near our player
 		kNone,    // not found: noref
@@ -718,16 +851,16 @@ namespace DropRules
 		static constexpr auto        CALL_KEEP = std::chrono::seconds(2);         // a call no event took is forgotten after this
 		static constexpr std::size_t MAX_EVENTS = 64;
 		static constexpr std::size_t MAX_CALLS = 64;
-		static constexpr std::size_t MAX_RECENT = 256;    // references named lately, never handed to a later event
+		static constexpr std::size_t MAX_RECENT = 256;    // references named lately and still there, never handed to a later event
 		static constexpr float       SEARCH_RADIUS = 1024.0f;  // units around our player (an item rolls down stairs)
 
 		struct Event
 		{
-			std::uint32_t     ref = 0;  // the reference the event named (in the sink, or late); 0: none
+			std::uint32_t     ref = 0;  // the reference the event named (there in the sink, or late); 0: none
 			std::uint32_t     base = 0;
 			std::uint32_t     count = 0;
 			bool              byPlayer = false;
-			bool              late = false;  // named by the handle read on the tick, not in the sink
+			bool              late = false;  // its reference was there on the tick, not yet in the sink
 			Clock::time_point at{};          // when the tick first read it
 			std::uint32_t     lent = 0;      // of count, those lent our player (UseRules::Loans): carried along
 		};
@@ -845,7 +978,7 @@ namespace DropRules
 			return best;
 		}
 
-		// A reference named (by the search too): never handed to another event.
+		// A reference named (by the search too): never handed to another event while it exists (ForgetGone).
 		void Gave(std::uint32_t a_ref)
 		{
 			if (a_ref == 0 || recent.contains(a_ref)) {
@@ -857,6 +990,22 @@ namespace DropRules
 			}
 			recentOrder.push_back(a_ref);
 			recent.insert(a_ref);
+		}
+
+		// A reference named and gone from the world since: the game gives its run-time ID to the next thing it makes, so a
+		// call or a search that finds the ID again found a new item. a_exists(ref): whether this game still has it. Called
+		// before the calls are taken in, on every tick, so an ID is seen free between its two lives.
+		template <class Exists>
+		void ForgetGone(Exists&& a_exists)
+		{
+			for (auto it = recentOrder.begin(); it != recentOrder.end();) {
+				if (a_exists(*it)) {
+					++it;
+					continue;
+				}
+				recent.erase(*it);
+				it = recentOrder.erase(it);
+			}
 		}
 
 		[[nodiscard]] std::size_t   Waiting() const { return events.size(); }

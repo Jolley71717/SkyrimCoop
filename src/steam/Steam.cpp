@@ -158,6 +158,10 @@ namespace Steam
 		Clock::time_point nextLobbyAttempt{};
 		SteamId           lobby = 0;  // the lobby we're in (ours when hosting)
 		SteamId           joiningLobby = 0;
+		Clock::time_point joiningAskedAt{};
+		SteamId           rejoining = 0;  // the host whose lobby joiningLobby is, when we only go back to it (Rejoin)
+		// A lobby asked for as our Steam's link went is asked for again when that is back, if it was not long ago.
+		constexpr auto JOIN_AGAIN_WITHIN = 120s;
 
 		std::optional<SteamId> joinTarget;
 		std::string            lastEvent;
@@ -214,10 +218,15 @@ namespace Steam
 				refusedWhileHosting = true;  // the player is told (Session), not only the log
 				return;
 			}
+			rejoining = 0;
 			joiningLobby = a_lobby;
+			joiningAskedAt = Clock::now();
 			api->JoinLobby(api->matchmaking, a_lobby);
 			Note(std::format("joining lobby {}", a_lobby));
 		}
+
+		bool serversLost = false;  // a ServersLost came and no ServersBack since
+		bool askedAgain = false;   // TakeAskedAgain
 
 		void Handle(const LobbyEntered& a_event)
 		{
@@ -227,7 +236,9 @@ namespace Steam
 					creatingLobby = false;
 					nextLobbyAttempt = Clock::now() + LOBBY_RETRY;
 				}
-				joiningLobby = 0;
+				if (!LinkDown()) {
+					joiningLobby = 0;  // else it is asked for again once the link is back
+				}
 				return;
 			}
 
@@ -262,6 +273,9 @@ namespace Steam
 				if (a_event.lobby != lobby && api->GetLobbyOwner(api->matchmaking, a_event.lobby) == LocalId()) {
 					api->LeaveLobby(api->matchmaking, a_event.lobby);
 					Note(std::format("left lobby {}: it was made after we had stopped waiting for it", a_event.lobby));
+				} else if (a_event.lobby != lobby && !hosting) {
+					api->LeaveLobby(api->matchmaking, a_event.lobby);  // a host's, asked for and then called off (Leave)
+					Note(std::format("left lobby {}: it is not wanted any more", a_event.lobby));
 				}
 				return;
 			}
@@ -269,6 +283,12 @@ namespace Steam
 
 			const auto owner = api->GetLobbyOwner(api->matchmaking, a_event.lobby);
 			const auto tag = api->GetLobbyData(api->matchmaking, a_event.lobby, LOBBY_KEY);
+			const auto back = std::exchange(rejoining, 0);
+			if (back && owner != back) {
+				Note(std::format("left lobby {}: the host we go back to is not its owner any more", a_event.lobby));
+				api->LeaveLobby(api->matchmaking, a_event.lobby);
+				return;
+			}
 			if (!tag || !*tag || owner == 0 || owner == LocalId()) {
 				Note(std::format("lobby {} is not a Skyrim co-op game", a_event.lobby));
 				api->LeaveLobby(api->matchmaking, a_event.lobby);
@@ -280,7 +300,9 @@ namespace Steam
 			}
 			lobby = a_event.lobby;
 			AdvertiseLobby();
-			joinTarget = owner;
+			if (!back) {
+				joinTarget = owner;
+			}
 			Note(std::format("joined lobby {}; host is {}", lobby, Redact::Alias(owner)));
 		}
 
@@ -298,8 +320,6 @@ namespace Steam
 				logs::info("Steam: rich presence from {} arrived", Redact::Alias(a_event.user));
 			}
 		}
-
-		bool serversLost = false;  // a ServersLost came and no ServersBack since
 
 		void Handle(const ServersLost& a_event)
 		{
@@ -320,6 +340,14 @@ namespace Steam
 				// Asked for around the loss: its answer may never come. Asked for again now (a late one is let go of).
 				creatingLobby = false;
 				nextLobbyAttempt = {};
+			}
+			if (hosting || Clock::now() - joiningAskedAt >= JOIN_AGAIN_WITHIN) {
+				joiningLobby = 0;
+				rejoining = 0;
+			} else if (joiningLobby) {
+				askedAgain = !rejoining;
+				api->JoinLobby(api->matchmaking, joiningLobby);
+				Note(std::format("our Steam is back on Steam's servers: asking for lobby {} again", joiningLobby));
 			}
 			if (!lobby) {
 				Note("our Steam is back on Steam's servers");
@@ -553,6 +581,20 @@ namespace Steam
 		if (Available() && !hosting) {
 			LeaveLobby();
 		}
+		if (std::exchange(rejoining, 0)) {
+			joiningLobby = 0;  // not one the player asked for since
+		}
+	}
+
+	bool TakeAskedAgain()
+	{
+		return std::exchange(askedAgain, false);
+	}
+
+	bool LinkDown()
+	{
+		const auto on = LoggedOn();
+		return on == "no" || (on == "unknown" && serversLost);
 	}
 
 	bool LobbyOpen()
@@ -610,6 +652,28 @@ namespace Steam
 				}
 			}
 		}
+	}
+
+	void Rejoin(SteamApi::SteamId a_host, SteamApi::SteamId a_lobby)
+	{
+		if (!Available() || hosting || (joiningLobby && !rejoining)) {
+			return;  // a lobby the player asked for comes first
+		}
+		auto at = a_lobby;
+		ForEachFriend([&](const FriendInfo& a_friend) {
+			if (a_friend.id == a_host && a_friend.lobby != 0) {
+				at = a_friend.lobby;
+			}
+			return a_friend.id != a_host;
+		});
+		if (!IsLobbyId(at) || at == lobby) {
+			return;
+		}
+		rejoining = a_host;
+		joiningLobby = at;
+		joiningAskedAt = Clock::now();
+		api->JoinLobby(api->matchmaking, at);
+		Note(std::format("going back into {} lobby {}", at == a_lobby ? "the host's" : "the host's new", at));
 	}
 
 	FriendScan ScanFriends()

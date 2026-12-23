@@ -24,8 +24,10 @@
 #include "game/LootSync.h"
 #include "game/Menu.h"
 #include "game/MapShare.h"
+#include "game/TextureRelease.h"
 #include "game/TravelTogether.h"
 #include "game/NpcSync.h"
+#include "game/PathGuard.h"
 #include "game/PathTo.h"
 #include "game/PlayerActions.h"
 #include "game/PlayerHits.h"
@@ -33,6 +35,8 @@
 #include "game/RaceMenu.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
+#include "game/ControlsBack.h"
+#include "game/WayBack.h"
 #include "game/Downed.h"
 #include "game/Pairs.h"
 #include "game/Reactions.h"
@@ -164,11 +168,14 @@ namespace
 	void NewWorld(std::string_view a_how)
 	{
 		logs::info("Load: a new game started ({})", a_how);
+		Session::WorldGone("a new game");
 		PathTo::ForgetWorld("a new game");  // the player let go before the old world goes
 		Riding::ForgetWorld();
 		Furniture::ForgetWorld();
 		Pairs::ForgetWorld();
 		Downed::ForgetWorld();
+		ControlsBack::ForgetWorld();
+		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		LooseObjects::ForgetWorld();
 		Bodies::ForgetWorld();
@@ -202,7 +209,9 @@ namespace
 		if (!inWorld) {
 			const auto ui = RE::UI::GetSingleton();
 			if (everInWorld && !loadingSave && ui && ui->IsMenuOpen(RE::MainMenu::MENU_NAME)) {
-				mainMenuSince = true;
+				if (!std::exchange(mainMenuSince, true)) {
+					Session::WorldGone("back at the main menu");
+				}
 			}
 			return;
 		}
@@ -211,6 +220,15 @@ namespace
 			mainMenuSince = false;
 			NewWorld("in a world from the main menu with no save loaded: a coc");
 		}
+	}
+
+	// The game ends (GameThread, before its shutdown). Without this the connection ended only as Windows took the plugin out of
+	// a process whose threads and Steam were gone: the friends heard no goodbye and waited for the connection to time out.
+	void OnQuit()
+	{
+		Session::Quit();
+		RunInBackground();  // out of the session: the player's own setting back (with the developer channel on it stays on)
+		Log::Flush();  // info and up are written at once; a debug line would wait for the end, where nothing of ours runs (PluginEntry.cpp)
 	}
 
 	// About once a frame on the main thread (GameThread). Steam first, so a friend's first message is let in
@@ -240,6 +258,10 @@ namespace
 		RemotePlayers::SendOutReturned();  // before the session's frame: its scan never sees one
 		GameThread::Stage("Session::Frame");
 		Session::Frame();
+		GameThread::Stage("ControlsBack::Frame");
+		ControlsBack::Frame();  // in a session or not
+		GameThread::Stage("WayBack::Frame");
+		WayBack::Frame();
 		GameThread::Stage("RemotePlayers::TendGraveyard");
 		RemotePlayers::TendGraveyard();  // after the session's frame: a stand-in it took away is disabled in this tick
 		GameThread::Stage("RunInBackground");
@@ -322,6 +344,7 @@ namespace
 		}
 		Reactions::Install();  // our player's hits, for the copies' hit reactions they cause
 		PlayerHits::Install();  // a copy's melee blow lands only on a player it fights here (says why if not)
+		PathGuard::Install();  // the game's own fault with a rider who has no path (says why if not)
 		LooseObjects::Install();  // what explosions, hits and pickups do to loose objects (says why if not)
 		Shots::Install();  // every projectile an actor launches, said and shown (says why if not)
 		Pairs::Install();  // the load order's paired idles, by their events (kill moves said and played)
@@ -338,7 +361,7 @@ namespace
 		const auto audio = ini ? ini->GetSetting("bEnableAudio:Audio") : nullptr;
 		logs::info("Config: the game's sound is {} ([Audio] bEnableAudio)", !audio ? "unknown" : audio->GetBool() ? "on" : "off");
 		VirtualKeys::Install();  // developer channel only; the game has made its input devices by now
-		GameThread::Install(OnFrame);
+		GameThread::Install(OnFrame, OnQuit);
 	}
 
 	void OnSKSEMessage(SKSE::MessagingInterface::Message* a_msg)
@@ -349,6 +372,8 @@ namespace
 		switch (a_msg->type) {
 		case SKSE::MessagingInterface::kPostLoad:
 			logs::debug("SKSE: every plugin is loaded");
+			// Here, not as we load: a plugin loaded after us may have the same fix, and the game has no renderer yet.
+			TextureRelease::Install(Config::Get().fixTextureLeak, REL::Module::get().version() == SKSE::RUNTIME_SSE_1_7_104);
 			break;
 		case SKSE::MessagingInterface::kPostPostLoad:
 			logs::debug("SKSE: every plugin has seen the others");
@@ -358,6 +383,7 @@ namespace
 			logs::debug("SKSE: the game's input is ready");
 			break;
 		case SKSE::MessagingInterface::kDataLoaded:
+			TextureRelease::LookAgain();
 			OnDataLoaded();
 			break;
 		case SKSE::MessagingInterface::kPreLoadGame:
@@ -369,12 +395,17 @@ namespace
 				const auto player = RE::PlayerCharacter::GetSingleton();
 				const bool died = player && player->Is3DLoaded() && player->IsDead();
 				logs::info("Load: about to load \"{}\"{}", MessageText(a_msg), died ? " (our player is dead)" : "");
+				if (!died) {
+					Session::WorldGone("another save is loaded");
+				}
 			}
 			PathTo::ForgetWorld("a load");  // the player let go: never AI-driven into the loaded world
 			Riding::ForgetWorld();
 			Furniture::ForgetWorld();
 			Pairs::ForgetWorld();
 			Downed::ForgetWorld();
+			ControlsBack::ForgetWorld();
+			WayBack::ForgetWorld();
 			Knocks::ForgetWorld();
 			LooseObjects::ForgetWorld();
 			Bodies::ForgetWorld();
@@ -383,6 +414,7 @@ namespace
 			NpcSync::ForgetWorld();
 			RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
 			MapShare::AfterLoad();            // no read of our map across the load is news
+			LootSync::BeforeLoad(MessageText(a_msg));  // which of our moves were on their way as it was made is known by its name
 			QuestSync::BeforeLoad();          // no quest alias record is left rewritten for a run into the load
 			Conversations::BeforeLoad();      // friends' lines' sounds and subtitles go with the world
 			break;
@@ -397,7 +429,7 @@ namespace
 			QuestRewards::AfterLoad();   // ... and its quest rewards: what our player got before is of another world
 			WorldClock::AfterLoad();     // ... and its clock: the save's day count and timescale, lined up with the owner's again
 			Conversations::AfterLoad();  // ... and our conversation, read afresh
-			LootSync::AfterLoad();       // ... and its loot: the save's ledger, the session's moves it lacks asked for
+			LootSync::AfterLoad(a_msg->data != nullptr);  // ... and its loot: the save's ledger, the session's moves it lacks asked for
 			DropSync::AfterLoad();       // ... and its dropped items: the save's record, told to the session
 			MapShare::AfterLoad();       // what the session found goes on the loaded save's map
 			Pickups::AfterLoad();        // ... and what players took from the world: the session's asked for again
@@ -417,7 +449,7 @@ namespace
 			Downed::BeforeSave();   // our flags never in a save (back next frame while down)
 			Shots::BeforeSave();    // our launches ended first: none is in the save
 			LooseObjects::BeforeSave();  // what a friend holds falls: no copy is saved keyframed
-			LootSync::BeforeSave();  // our takes since the frame read while the spawns' bodies they came from are here
+			LootSync::BeforeSave(MessageText(a_msg));  // our takes since the frame read while the spawns' bodies they came from are here
 			NpcSync::BeforeSave();  // copies of spawns first: the stand-ins' save guard names them
 			WorldObjects::BeforeSave();  // what was lent to a stand-in for a friend's use is taken back first
 			RemotePlayers::BeforeSave();
@@ -471,6 +503,8 @@ namespace
 		Furniture::ForgetWorld();
 		Pairs::ForgetWorld();
 		Downed::ForgetWorld();
+		ControlsBack::ForgetWorld();
+		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		LooseObjects::ForgetWorld();
 		Bodies::ForgetWorld();
@@ -536,7 +570,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 233 bytes today: RemotePlayers' 33 and 34 bytes, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, FaceHook's two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame call 14; the hooks of tables
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 322 bytes today: RemotePlayers' 33 and 34 bytes, NpcSync's 33, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, FaceHook's two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame, update and shutdown calls 14 each, TextureRelease's branch 14, PathGuard's call 14; the hooks of tables
 	// need none). Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(512);
@@ -592,6 +626,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	// On the main thread before the game's loop runs, so the main update is never patched under its feet; the tick it
 	// calls is set at kDataLoaded (GameThread::Install). Not written: no tick, multiplayer is off this run (said in the log).
 	GameThread::HookFrame();
+	GameThread::HookQuit();
 
 	return true;
 }

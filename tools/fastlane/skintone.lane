@@ -1,6 +1,7 @@
 # Our player's skin goes to the friends as our own game draws it (docs/DESIGN.md, "Its face"): the body's colour, and a
-# vampire's skin tone and head parts, which their race lays over the player's own. First as the game's default character,
-# then as a vampire, then cured. What is drawn is read off the body's material and the engine's lists. About a minute.
+# vampire's skin tone and head parts, which their race lays over the player's own. First as a character with
+# tint masks, as the race menu gives every new one (the engine lays a vampire's skin tone only over those: +3BE3C0), then as
+# a vampire, then cured. What is drawn is read off the body's material and the engine's lists. About a minute.
 #   tools\fastlane\fastlane.ps1 skintone
 # Stand anywhere: the lane jumps to Riverwood's inn and changes our player's race (console). Load a save before it and
 # load it again afterwards: do not save.
@@ -11,7 +12,10 @@ need game
 dev console coc RiverwoodSleepingGiantInn -- set-up
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
-wait 3
+dev faces distinct -- set-up: tint masks, which the default character has none of
+expect reply '^distinct set=1 .*tintColors=[^ ]*:' -- it has them now
+wait 5
+expect engine 14 3d == 1 30 -- drawn again (engine state)
 expect engine 14 skinGeom > 0 10 -- with bare skin to read
 set OWN 'describe player' 'skinTint=([0-9A-F]{6})' -- the body's colour as drawn (its material)
 dev faces

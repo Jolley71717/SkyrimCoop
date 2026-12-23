@@ -64,6 +64,7 @@ namespace QuestSync
 		QuestRules::Maker              maker;
 		QuestRules::MoveGuard          guard;
 		QuestRules::Apart              apart;
+		QuestRules::WentOff            wentOff;  // quests to read for their end though they do not run
 		// The friends in the session, each with the last time it was read near ours (Near; zero: never): a stage that
 		// moves the player is judged near by where its doer was as the word came, not where the stage took them.
 		std::unordered_map<std::uint32_t, Clock::time_point> friends;
@@ -630,6 +631,14 @@ namespace QuestSync
 			return true;
 		}
 
+		// A location for the log: its form id, and its name when it has one here.
+		std::string LocName(std::uint32_t a_locId)
+		{
+			const auto             loc = LocOf(a_locId);
+			const std::string_view name = loc && loc->GetFullName() ? loc->GetFullName() : "";
+			return name.empty() ? std::format("{:08X}", a_locId) : std::format("{:08X} ({})", a_locId, name);
+		}
+
 		// The run's references forced into the quest's aliases here where they do not hold. A reference not loaded here
 		// (not persistent, its cell not loaded) is tried again FORCE_EVERY, said once per run and alias; a location that
 		// differs (given only at a start) is said once per run and alias. Each forcing is said once per run, alias and
@@ -663,10 +672,9 @@ namespace QuestSync
 			}
 			counts.forced += forcedNow;
 			for (const auto& l : compare.locs) {
-				if (follower.LocApart(id, l) && locApartSaid.First(id, l.aliasId, l.refId)) {
-					logs::warn("Quests: {} (the host's run {}): its location alias {} holds another location here than the host's {:08X}; a location is given only at "
-							   "a start (said once)",
-						QuestName(id), follower.RunOf(id), l.aliasId, l.refId);
+				if (follower.LocApart(id, { l.aliasId, l.refId }) && locApartSaid.First(id, l.aliasId, l.refId)) {
+					logs::warn("Quests: {} (the host's run {}): its location alias {} {} here, the host's holds {}; a location is given only at a start (said once)",
+						QuestName(id), follower.RunOf(id), l.aliasId, l.ours != 0 ? "holds " + LocName(l.ours) : "is empty"s, LocName(l.refId));
 				}
 			}
 			if (sayForced != 0) {
@@ -1183,6 +1191,14 @@ namespace QuestSync
 					here.rule = row->verdict;
 				}
 				here.reporterNear = here.rule && Near(a_reporter);
+				if (const auto ending = here.rule && here.started && !here.has ? QuestRules::EndingOf(EditorId(quest), a_entry.index) : nullptr;
+					ending && StageDone(quest, ending->begin)) {
+					const auto map = RE::ControlMap::GetSingleton();
+					const auto ui = RE::UI::GetSingleton();
+					here.ending = ending;
+					here.canMove = !map || map->IsMovementControlsEnabled();
+					here.paused = ui && ui->GameIsPaused();
+				}
 				break;
 			case Entry::kObjective:
 				here.has = !QuestRules::ObjectiveToMake(a_entry, ObjectiveState(quest, a_entry.index), here.current).Any();
@@ -1428,14 +1444,29 @@ namespace QuestSync
 			return QuestRules::Snapshot(std::move(reads));
 		}
 
-		// What the poll reads now: the objectives and ends of the shared quests that run.
+		void AddRead(RE::TESQuest* a_quest, std::vector<Entry>& a_out)
+		{
+			const auto some = QuestRules::ObjectivesAndEnd(ReadOf(a_quest));
+			a_out.insert(a_out.end(), some.begin(), some.end());
+		}
+
+		// What the poll reads now: the objectives and ends of the shared quests that run, and of those that ended and went
+		// off since the last one (QuestRules::WentOff).
 		std::vector<Entry> Polled()
 		{
-			std::vector<Entry> out;
+			std::vector<Entry>         out;
+			std::vector<std::uint32_t> running;
 			EachShared(Runs, [&](RE::TESQuest* a_quest) {
-				const auto some = QuestRules::ObjectivesAndEnd(ReadOf(a_quest));
-				out.insert(out.end(), some.begin(), some.end());
+				running.push_back(a_quest->GetFormID());
+				AddRead(a_quest, out);
 			});
+			for (const auto id : wentOff.Poll(std::move(running))) {
+				const auto quest = QuestOf(id);
+				// a radiant job's end goes with its run's (EndRun)
+				if (quest && ClassOf(quest) == Class::kShared && !quest->IsEnabled() && (quest->IsCompleted() || Failed(quest))) {
+					AddRead(quest, out);
+				}
+			}
 			return out;
 		}
 
@@ -1443,7 +1474,9 @@ namespace QuestSync
 		// host's reset, a load). A friend's quests further on than the session's are its own until the session gets there.
 		void Rebase(Clock::time_point a_now)
 		{
-			const auto held = Polled();
+			wentOff.Clear();
+			auto held = Polled();
+			EachEnded([&](RE::TESQuest* a_quest) { AddRead(a_quest, held); });
 			view.Rebase(held);
 			std::vector<std::pair<std::uint32_t, std::uint16_t>> at;
 			if (!host) {
@@ -1508,6 +1541,7 @@ namespace QuestSync
 			maker.Clear();
 			guard.Clear();
 			apart.Clear();
+			wentOff.Clear();
 			again.clear();
 			heldStages.clear();
 			checks.clear();
@@ -1682,6 +1716,21 @@ namespace QuestSync
 		return quest && SharedHere(quest);
 	}
 
+	std::optional<TwoStages> StagesHere(std::string_view a_editorId, std::uint16_t a_first, std::uint16_t a_second)
+	{
+		const auto quest = RE::TESForm::LookupByEditorID<RE::TESQuest>(a_editorId);
+		if (!quest) {
+			return std::nullopt;
+		}
+		// The done bit itself, as GetStageDone reads it (+3D0EC0): there may be no session, and so no catalog to have judged it.
+		// Judged and not trusted, StageDone goes without it.
+		const auto stages = !bit || bit->trusted ? Stages(quest) : std::vector<StageRead>{};
+		const auto done = [&](std::uint16_t a_stage) {
+			return a_stage != 0 && (StageDone(quest, a_stage) || std::ranges::any_of(stages, [&](const StageRead& a_s) { return a_s.index == a_stage && a_s.done; }));
+		};
+		return TwoStages{ Runs(quest), done(a_first), done(a_second) };
+	}
+
 	bool HearsOthers() { return resetsOut == 0; }
 
 	bool HostsWorld() { return host && ourId != 0; }
@@ -1807,6 +1856,7 @@ namespace QuestSync
 			}
 			if (event.kind == StageEvent::kStop) {
 				seen.erase(event.quest);  // a run's stages end with it: a radiant job started again sets them anew
+				wentOff.Touched(event.quest);
 				if (host) {
 					// a radiant job's stop is said once its stages (this batch's, and any the engine reports just after) and
 					// its end are said: StopsDue, below
@@ -1820,6 +1870,7 @@ namespace QuestSync
 				continue;
 			}
 			seen[event.quest].insert(event.stage);
+			wentOff.Touched(event.quest);
 			maker.Done(event.quest, event.stage, now);
 			Unpark(event.quest, now);
 			if (quest && SharedHere(quest)) {
@@ -1975,6 +2026,11 @@ namespace QuestSync
 			}
 			switch (step->verdict) {
 			case QuestRules::Verdict::kMake:
+				if (step->release == QuestRules::Maker::Release::kEnds) {
+					logs::info("Quests: {} stage {} ends what holds our player since an earlier stage of it, and they still cannot move: it is made here, though "
+							   "the friend who set it is not near",
+						QuestName(step->want.entry.questId), step->want.entry.index);
+				}
 				Make(step->want.entry, step->want.reporter);
 				break;
 			case QuestRules::Verdict::kHas:
@@ -2025,6 +2081,12 @@ namespace QuestSync
 		StepWords(now);
 		for (const auto& held : maker.TakeHeld()) {
 			++counts.farHeld;
+			if (held.quiet != Clock::time_point{}) {
+				logs::info("Quests: {} stage {} (it {}) held here, as what it ends was begun here: made if our player still cannot move once their own quest "
+						   "has not moved on for {} s",
+					QuestName(held.entry.questId), held.entry.index, EffectOf(held.entry), QuestRules::ENDING_QUIET.count());
+				continue;
+			}
 			logs::info("Quests: {} stage {} (it {}) held here: player {} who set it was not near ours then; made if they come near, given up "
 					   "if they leave or after {} s (the quest's later stages wait behind it)",
 				QuestName(held.entry.questId), held.entry.index, EffectOf(held.entry), held.reporter, QuestRules::FAR_WAIT.count());

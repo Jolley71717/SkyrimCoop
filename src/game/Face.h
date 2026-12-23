@@ -88,7 +88,9 @@ namespace Face
 		std::size_t set = 0;
 		std::string was;
 		bool        made = false;
-		bool        painted = false;  // the game drew the face's own tint layers (FaceHook.h): left as it is, none of ours set
+		// The face's own tint layers were handed to the game to draw (FaceHook.h): left as it is, none of ours set. Its queue may
+		// still hold them: only the pixels say they are drawn (FacePictureRead.h).
+		bool        painted = false;
 		bool        ours = false;     // one of the materials is our own player's face's too: never given ours
 	};
 	// a_copy: the copy it stands on with its friend's face (nullptr: its preset's own). One colour is what a face without

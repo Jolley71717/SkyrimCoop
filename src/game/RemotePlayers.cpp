@@ -187,6 +187,7 @@ namespace RemotePlayers
 			WaterRules::SwimTold swimTold;  // what its graph has taken of them
 			std::uint64_t swimTaken = 0;
 			std::uint64_t swimRefused = 0;
+			std::uint64_t swimNone = 0;  // ... those the game's data has none for (WaterRules::SwimAnswer): never, for a person
 			std::uint64_t refloats = 0;
 			float         drift = 0.0f;  // the engine's last update's move off its height while swimming (OffDepth's a_drift)
 			Protocol::PlayerState lastDrawn;
@@ -1904,12 +1905,13 @@ namespace RemotePlayers
 							remote.swimTold = swimTold;
 							remote.swimTaken += swam.started || swam.stopped ? 1 : 0;
 							remote.swimRefused += swam.refused ? 1 : 0;
+							remote.swimNone += swam.none ? 1 : 0;
 							if ((swam.started || swam.stopped) && (remote.swimTaken <= 4 || remote.swimTaken % 50 == 0)) {
 								logs::info("Players: player {}'s stand-in {:08X} {} swimming (the engine's swim {} {}; {} so far)", playerId, remote.standInId,
-									swam.started ? "starts" : "stops", swam.started ? "start" : "stop", swam.refused ? "refused" : "performed", remote.swimTaken);
+									swam.started ? "starts" : "stops", swam.started ? "start" : "stop", swam.refused ? "refused" : swam.none ? "not in the game's data" : "performed", remote.swimTaken);
 							} else if (swam.again && (!swam.refused || remote.swimRefused <= 4)) {
 								logs::info("Players: player {}'s stand-in {:08X}'s swim {} asked again: {}", playerId, remote.standInId, swimTold.Shown() == swam.refused ? "stop" : "start",
-									swam.refused ? "refused" : "performed");
+									swam.refused ? "refused" : swam.none ? "not in the game's data" : "performed");
 							}
 						}
 					}
@@ -2505,16 +2507,15 @@ namespace RemotePlayers
 		std::optional<Clock::time_point> rebuildAsked;  // dev faces rebuild first: when it was asked for
 		void TintStep(std::uint32_t a_id, Remote& a_remote, RE::Actor* a_actor, Clock::time_point a_now)
 		{
-			if (!a_actor->Is3DLoaded() || !Face::HasHead(a_actor)) {
+			// The time first: looking for the head goes through the whole 3D. A new stand-in's is due at once (Place), so its head
+			// is looked for each frame only until it is there.
+			if (a_now < a_remote.tintAt || !a_actor->Is3DLoaded() || !Face::HasHead(a_actor)) {
 				return;
 			}
 			if (rebuildAsked && a_remote.placedAt > *rebuildAsked) {
 				rebuildAsked.reset();
 				logs::info("Face: player {}'s stand-in {:08X} asked for its 3D again on the first frame its head is there (dev faces rebuild first)", a_id, a_remote.standInId);
 				Face::Rebuild(a_actor);
-				return;
-			}
-			if (a_now < a_remote.tintAt) {
 				return;
 			}
 			a_remote.tintAt = a_now + TINT_EVERY;
@@ -4067,7 +4068,7 @@ namespace RemotePlayers
 		std::scoped_lock l{ lock };
 		for (const auto& [id, remote] : players) {
 			if (a_actor && remote.standInId != 0 && remote.standInId == a_actor->GetFormID()) {
-				return SwimAnswers{ remote.swimTaken, remote.swimRefused };
+				return SwimAnswers{ remote.swimTaken, remote.swimRefused, remote.swimNone };
 			}
 		}
 		return std::nullopt;
@@ -4084,7 +4085,7 @@ namespace RemotePlayers
 			int                  charState = -1;  // its character controller's state (hkpCharacterStateType; 5 is swimming)
 			float                z = 0.0f;
 			float                pitch = 0.0f;  // its angle x, up positive, in degrees
-			std::optional<float> body;          // its body's rise as drawn (Water::BodyRise)
+			std::string          body = "none";  // its body's rise as drawn (Water::BodyRiseText)
 			std::optional<float> water;
 			RE::NiPoint3         at;
 			float                submerged = -1.0f;  // the engine's share of it under water (GetSubmergedLevel)
@@ -4108,7 +4109,7 @@ namespace RemotePlayers
 			const auto at = actor->GetPosition();
 			read.z = at.z;
 			read.pitch = -actor->GetAngleX() * 180.0f / std::numbers::pi_v<float>;
-			read.body = Water::BodyRise(actor.get());
+			read.body = Water::BodyRiseText(actor.get());
 			read.water = Water::HeightAt(at, actor->GetParentCell());
 			read.at = at;
 			if (const auto cell = actor->GetParentCell()) {
@@ -4125,14 +4126,14 @@ namespace RemotePlayers
 			const auto& friendState = remote.lastDrawn;
 			const bool  known = remote.hasDrawn && read.swimming >= 0;
 			out += std::format(" | player {} standin={:08X} friendSwims={} friendUnder={} shown={} swimming={} engineSwimming={} inWater={} charState={} z={} friendZ={} depthErr={}"
-							   " water={} pitch={} friendPitch={} body={} swimTaken={} swimRefused={} refloats={} drift={:.0f}"
+							   " water={} pitch={} friendPitch={} friendSpeed={} body={} swimTaken={} swimRefused={} swimNone={} refloats={} drift={:.0f}"
 							   " waterRef={} submerged={:.2f} at={} gap={}",
 				id, remote.standInId, remote.hasDrawn ? ((friendState.flags & Protocol::kSwimming) != 0 ? 1 : 0) : -1,
 				remote.hasDrawn ? ((friendState.flags & Protocol::kUnderwater) != 0 ? 1 : 0) : -1, remote.shown.swimming ? "w" : "-", read.swimming,
 				read.engineSwimming, read.inWater, read.charState, known ? std::format("{:.0f}", read.z) : "none",
 				remote.hasDrawn ? std::format("{:.0f}", friendState.z) : "none", known ? std::format("{:.0f}", read.z - friendState.z) : "none",
 				read.water ? std::format("{:.0f}", *read.water) : "none", known ? std::format("{:.0f}", read.pitch) : "none",
-				remote.hasDrawn ? std::to_string(friendState.pitch) : "none", read.body ? std::format("{:.0f}", *read.body) : "none", remote.swimTaken, remote.swimRefused,
+				remote.hasDrawn ? std::to_string(friendState.pitch) : "none", remote.hasDrawn ? std::format("{:.0f}", friendState.speed) : "none", read.body, remote.swimTaken, remote.swimRefused, remote.swimNone,
 				remote.refloats, remote.drift, read.waterRef, read.submerged,
 				known ? std::format("({:.0f},{:.0f},{:.0f})", read.at.x, read.at.y, read.at.z) : "none",
 				// The stand-in from its friend's state as drawn now (the state buffer's delay behind its friend's own place).

@@ -56,6 +56,9 @@ namespace Settings
 		// The key that follows a friend's fast travel or carriage ride (src/game/TravelRules.h): a keyboard scan code, F7
 		// unless set; 0: none (no offers shown).
 		std::uint32_t followKey = 0x41;
+		// The game's own texture leak is fixed while this plugin is loaded (src/game/TextureRelease.h). Counts when the game
+		// starts.
+		bool fixTextureLeak = true;
 		// The developer channel (DevChannel.h): test tools on this PC drive the game through it. Off for players.
 		bool          devChannel = false;
 		std::uint16_t devChannelPort = DEV_CHANNEL_PORT;
@@ -172,6 +175,9 @@ namespace Settings
 			} else {
 				note("iFollowKey = " + *key + " is not a key's scan code (0 to 255); it is " + std::to_string(values.followKey));
 			}
+		}
+		if (const auto fix = IniFile::GetValue(a_text, "bFixTextureLeak")) {
+			values.fixTextureLeak = detail::ParseBool(*fix, values.fixTextureLeak);
 		}
 		if (const auto dev = IniFile::GetValue(a_text, "bDevChannel")) {
 			values.devChannel = detail::ParseBool(*dev, values.devChannel);
