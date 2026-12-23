@@ -31,6 +31,7 @@
 #include "game/PathTo.h"
 #include "game/PlayerActions.h"
 #include "game/PlayerHits.h"
+#include "game/QuitCrosshair.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
@@ -226,6 +227,7 @@ namespace
 	void OnQuit()
 	{
 		Session::Quit();
+		QuitCrosshair::LetGo();  // while the game still has its data
 		RunInBackground();  // out of the session: the player's own setting back (with the developer channel on it stays on)
 		Log::Flush();  // info and up are written at once; a debug line would wait for the end, where nothing of ours runs (PluginEntry.cpp)
 	}
