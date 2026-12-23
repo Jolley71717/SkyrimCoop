@@ -1,0 +1,685 @@
+#include "Test.h"
+
+#include "FormTranslate.h"
+#include "ServerFixture.h"
+#include "game/WorldRecordRules.h"
+
+#include <algorithm>
+#include <optional>
+#include <string>
+#include <vector>
+
+// The world's record (docs/DESIGN.md): what a world remembers of its doors and traps (src/game/WorldRecordRules.h), the
+// messages the host's game says it with (common/Protocol.h, FormTranslate.h) and what the server makes of them
+// (common/RefBook.h, TrapBook.h, Server.cpp). What reads the game itself (src/game/WorldRecord.cpp) is tested in a game only.
+
+using namespace WorldRecordRules;
+
+namespace
+{
+	using MT = Protocol::MessageType;
+
+	constexpr std::uint8_t  Type(MT a_type) { return static_cast<std::uint8_t>(a_type); }
+	constexpr std::uint32_t CELL = 0x00013A7C;
+	constexpr std::uint32_t OTHER_CELL = 0x00013A7D;
+	constexpr std::uint32_t WIRE = 0x0006A4F5;
+	constexpr std::uint64_t HOST = 0x4057;
+
+	RefState Door(std::uint32_t a_ref, std::uint8_t a_open, std::uint32_t a_cell = CELL, std::uint8_t a_locked = RefState::kUnknown)
+	{
+		return RefState{ .refId = a_ref, .open = a_open, .locked = a_locked, .cell = a_cell };
+	}
+	Trap Wire(std::uint32_t a_ref, std::uint32_t a_cell = CELL)
+	{
+		return Trap{ .ref = a_ref, .base = WIRE, .kind = TrapKind::kTripwire, .phase = Trap::kFired, .cell = a_cell };
+	}
+	ResetQueue::Reset Reset(std::uint32_t a_cell, std::uint32_t a_hour)
+	{
+		return { .cell = a_cell, .hour = a_hour };
+	}
+	std::optional<std::uint32_t> Same(std::uint32_t a_id) { return a_id; }
+	bool                         All(std::uint32_t) { return true; }
+
+	std::vector<RefState> Doors(const std::vector<std::vector<std::uint8_t>>& a_packets)
+	{
+		std::vector<RefState> out;
+		for (const auto& packet : a_packets) {
+			if (Protocol::PeekType(packet) == MT::kRemoteRefState) {
+				out.push_back(*Protocol::DecodeRefState(packet));
+			}
+		}
+		return out;
+	}
+	std::vector<Protocol::TrapBatch> TrapsIn(const std::vector<std::vector<std::uint8_t>>& a_packets)
+	{
+		std::vector<Protocol::TrapBatch> out;
+		for (const auto& packet : a_packets) {
+			if (Protocol::PeekType(packet) == MT::kRemoteTraps) {
+				out.push_back(*Protocol::DecodeTrapBatch(packet));
+			}
+		}
+		return out;
+	}
+	std::vector<std::uint8_t> HostTraps(std::vector<Trap> a_traps)
+	{
+		return Protocol::Encode(Protocol::TrapBatch{ .entries = std::move(a_traps) }, MT::kHostTraps);
+	}
+	Server::Options Hosted()
+	{
+		Server::Options options;
+		options.hostIdentity = HOST;
+		return options;
+	}
+}
+
+// ---- the record ---------------------------------------------------------------------------------------------------
+
+TEST("world record: the last word on each door and trap stands, its parts merged, and is said oldest first")
+{
+	Record record;
+	record.Note(Door(0x10, RefState::kYes));
+	record.Note(Door(0x11, RefState::kNo));
+	record.Note(Door(0x10, RefState::kUnknown, 0, RefState::kNo));  // unlocked: still open, still in its cell
+	record.Note(Wire(0x20));
+	const auto said = record.Tell(All);
+	REQUIRE(said.doors.size() == 2);
+	CHECK(said.doors[0].refId == 0x11);
+	CHECK(said.doors[1].refId == 0x10);
+	CHECK(said.doors[1].open == RefState::kYes);
+	CHECK(said.doors[1].locked == RefState::kNo);
+	CHECK(said.doors[1].cell == CELL);
+	REQUIRE(said.traps.size() == 1);
+	CHECK(said.traps[0] == Wire(0x20));
+	CHECK(said.owedDoors.empty());
+	CHECK(said.owedTraps.empty());
+}
+
+TEST("world record: nothing is kept of a runtime reference, none at all, or a word that says nothing; no player is kept")
+{
+	Record record;
+	record.Note(Door(0, RefState::kYes));
+	record.Note(Door(0xFF000812, RefState::kYes));
+	record.Note(Door(0x10, RefState::kUnknown));
+	record.Note(Wire(0xFF000813));
+	auto noBase = Wire(0x21);
+	noBase.base = 0;
+	record.Note(noBase);
+	CHECK(record.Empty());
+	auto door = Door(0x10, RefState::kYes);
+	door.playerId = 7;
+	auto wire = Wire(0x20);
+	wire.playerId = 7;
+	record.Note(door);
+	record.Note(wire);
+	CHECK(record.FindDoor(0x10)->state.playerId == 0);
+	CHECK(record.FindTrap(0x20)->trap.playerId == 0);
+}
+
+TEST("world record: a word this world does not have yet is owed until it is made here")
+{
+	Record record;
+	record.Note(Door(0x10, RefState::kYes), true);
+	record.Note(Wire(0x20), true);
+	record.Note(Wire(0x21), true);
+	CHECK(record.Owed() == 3);
+	auto said = record.Tell(All);
+	CHECK(said.doors.size() == 1);
+	CHECK(said.owedDoors.size() == 1);
+	CHECK(said.owedTraps.size() == 2);
+	record.Note(Door(0x10, RefState::kYes, 0));
+	record.Note(Wire(0x20, 0));  // made, its cell not said again
+	record.DropOwedTrap(0x20);   // made: stays
+	record.DropOwedTrap(0x21);
+	CHECK(record.Owed() == 0);
+	REQUIRE(record.Traps() == 1);
+	CHECK(record.FindTrap(0x20)->trap.cell == CELL);
+}
+
+TEST("world record: past its most the entry said longest ago is forgotten, never the new one")
+{
+	Record record;
+	for (std::uint32_t i = 0; i < Record::MAX; ++i) {
+		record.Note(Door(0x1000 + i, RefState::kYes));
+	}
+	record.Note(Door(0x1000, RefState::kNo));  // said again: no longer the oldest
+	record.Note(Door(0x9000, RefState::kYes));
+	CHECK(record.Doors() == Record::MAX);
+	CHECK(record.FindDoor(0x9000));
+	CHECK(record.FindDoor(0x1000));
+	CHECK(!record.FindDoor(0x1001));
+}
+
+TEST("world record: only what stands in a cell still as it was left is said, and nothing of an unknown cell")
+{
+	Record record;
+	record.Note(Door(0x10, RefState::kYes));
+	record.Note(Door(0x11, RefState::kYes, OTHER_CELL));
+	record.Note(Door(0x12, RefState::kYes, 0));
+	record.Note(Wire(0x20, OTHER_CELL));
+	record.Note(Wire(0x21, 0));
+	const auto said = record.Tell([](std::uint32_t a_cell) { return a_cell == CELL; });
+	REQUIRE(said.doors.size() == 1);
+	CHECK(said.doors[0].refId == 0x10);
+	CHECK(said.traps.empty());
+	CHECK(said.kept == 4);
+	CHECK(record.Tell(All).doors.size() == 2);  // never one of no known cell
+	CHECK(record.Tell(All).traps.size() == 1);
+	auto cells = record.CellsNamed();
+	std::ranges::sort(cells);
+	CHECK((cells == std::vector<std::uint32_t>{ CELL, OTHER_CELL }));
+	CHECK(record.ForgetMade(OTHER_CELL).size() == 2);
+	CHECK(!record.FindDoor(0x11));
+	CHECK(record.FindDoor(0x10));
+}
+
+TEST("world record: saved and loaded it is the same, by the load order as it is now")
+{
+	Record record;
+	record.world = 0x1122334455667788;
+	record.Note(Door(0x01000010, RefState::kYes, CELL, RefState::kNo));
+	record.Note(Door(0x02000011, RefState::kNo));                      // its plugin is gone
+	record.Note(Door(0x00000012, RefState::kNo, 0x02000099), true);    // its cell's is
+	record.Note(Wire(0x01000020), true);
+	record.Note(Wire(0x02000021));
+	const auto bytes = record.Save();
+	CHECK(bytes.size() == 16 + 3 * Record::DOOR_BYTES + 2 * Record::TRAP_BYTES);
+	const auto moved = Record::Load(bytes, [](std::uint32_t a_id) -> std::optional<std::uint32_t> {
+		switch (a_id >> 24) {
+		case 0:
+			return a_id;
+		case 1:
+			return a_id + 0x04000000;
+		default:
+			return std::nullopt;
+		}
+	});
+	REQUIRE(moved);
+	CHECK(moved->world == 0x1122334455667788);
+	CHECK(moved->Doors() == 2);
+	CHECK(moved->Traps() == 1);
+	REQUIRE(moved->FindDoor(0x05000010));
+	CHECK(moved->FindDoor(0x05000010)->state.locked == RefState::kNo);
+	CHECK(!moved->FindDoor(0x05000010)->owed);
+	REQUIRE(moved->FindDoor(0x12));
+	CHECK(moved->FindDoor(0x12)->state.cell == 0);
+	CHECK(moved->FindDoor(0x12)->owed);
+	REQUIRE(moved->FindTrap(0x05000020));
+	CHECK(moved->FindTrap(0x05000020)->owed);
+	const auto same = Record::Load(bytes, Same);
+	REQUIRE(same);
+	CHECK(same->Save() == bytes);
+}
+
+TEST("world record: one cut short, too long, too many or with a word no game says is not read at all")
+{
+	Record record;
+	record.world = 7;
+	record.Note(Door(0x10, RefState::kYes));
+	record.Note(Wire(0x20));
+	const auto bytes = record.Save();
+	for (std::size_t length = 0; length < bytes.size(); ++length) {
+		CHECK(!Record::Load(std::span{ bytes }.first(length), Same));
+	}
+	auto longer = bytes;
+	longer.push_back(0);
+	CHECK(!Record::Load(longer, Same));
+	const auto with = [&](std::size_t a_at, std::uint8_t a_value) {
+		auto bad = bytes;
+		bad[a_at] = a_value;
+		return Record::Load(bad, Same).has_value();
+	};
+	CHECK(!with(10, 1));    // 65537 doors
+	CHECK(!with(20, 3));   // an open state past unknown
+	CHECK(!with(22, 9));   // a lock level there is not
+	CHECK(!with(23, 2));   // owed or not, nothing else
+	CHECK(!with(40, 99));  // a trap kind there is not
+	CHECK(!with(42, 2));
+	CHECK(with(23, 1));
+	CHECK(!with(0, 0));  // no world at all
+	Record none;
+	none.world = 7;
+	CHECK(Record::Load(none.Save(), Same));
+}
+
+// ---- a cell's reset -----------------------------------------------------------------------------------------------
+
+TEST("world record: a cell away resets once left for more than its hours, by its location cleared or not, or when forced")
+{
+	CellFacts facts{ .here = true, .now = 1000, .detach = 760, .hours = 240, .hoursCleared = 720 };
+	CHECK(Judge(facts) == Fate::kStands);  // 240 exactly: not more
+	facts.now = 1001;
+	CHECK(Judge(facts) == Fate::kResets);
+	facts.cleared = true;
+	CHECK(Judge(facts) == Fate::kStands);
+	facts.now = 1481;
+	CHECK(Judge(facts) == Fate::kResets);
+	facts.attached = true;
+	CHECK(Judge(facts) == Fate::kStands);  // round our player: decided already
+	CHECK(Judge({ .here = true, .now = 1, .detach = FORCED, .hours = 240 }) == Fate::kResets);
+	CHECK(Judge({ .here = true, .now = 1000, .detach = 0, .hours = 240 }) == Fate::kUnknown);
+	CHECK(Judge({ .here = false, .now = 1000, .detach = 900, .hours = 240 }) == Fate::kUnknown);  // no form of it in memory
+	CHECK(Judge({ .here = true, .now = 1000, .detach = 1001, .hours = 240 }) == Fate::kStands);   // the clock turned back
+}
+
+TEST("world record: an encounter zone decides for its cells: never, by its own time, or by a reset since the cell was left")
+{
+	CellFacts facts{ .here = true, .now = 5000, .detach = 100, .hours = 240, .hoursCleared = 720, .zone = Zone{ .neverResets = true, .reset = 4000 } };
+	CHECK(Judge(facts) == Fate::kStands);
+	facts.zone = Zone{ .detach = 4900 };
+	CHECK(Judge(facts) == Fate::kStands);  // the cell's own time is long up: the zone's is not
+	facts.zone = Zone{ .detach = 4900, .reset = 101 };
+	CHECK(Judge(facts) == Fate::kResets);
+	facts.zone = Zone{ .detach = 4900, .reset = 100 };
+	CHECK(Judge(facts) == Fate::kStands);
+	facts.zone = Zone{ .detach = 4000 };
+	CHECK(Judge(facts) == Fate::kResets);
+	facts.zone = Zone{ .detach = FORCED };
+	CHECK(Judge(facts) == Fate::kResets);
+}
+
+TEST("world record: a room left behind in the zone our player is still in stands, however old the zone's own time is")
+{
+	CellFacts facts{ .here = true, .now = 5000, .detach = 4990, .hours = 240, .hoursCleared = 720, .zone = Zone{ .detach = 100 } };
+	CHECK(Judge(facts) == Fate::kResets);  // outside: the zone was left long ago
+	facts.inZone = true;
+	CHECK(Judge(facts) == Fate::kStands);
+	facts.zone->detach = FORCED;
+	CHECK(Judge(facts) == Fate::kStands);  // looked at only as our player comes in
+	facts.zone->reset = 4990;
+	CHECK(Judge(facts) == Fate::kStands);
+	facts.zone->reset = 4991;  // the zone was reset since the room was left
+	CHECK(Judge(facts) == Fate::kResets);
+}
+
+TEST("world record: the game reset a cell when it said so of one left before; a first fill puts nothing back")
+{
+	CHECK(WasReset(760, true));
+	CHECK(WasReset(FORCED, true));
+	CHECK(!WasReset(0, true));
+	CHECK(!WasReset(760, false));
+}
+
+TEST("world record: a reset just seen goes before anything is noted, said or saved")
+{
+	Kept kept;
+	kept.With([](Record& a_record) {
+		a_record.Note(Door(0x10, RefState::kYes));
+		a_record.Note(Wire(0x20));
+		a_record.Note(Door(0x11, RefState::kYes, OTHER_CELL));
+	});
+	kept.resets.Push(Reset(CELL, 500), kept.resets.World());
+	const auto said = kept.With([](Record& a_record) { return a_record.Tell(All); });  // no tick in between
+	REQUIRE(said.doors.size() == 1);
+	CHECK(said.doors[0].refId == 0x11);
+	CHECK(said.traps.empty());
+	kept.resets.Push(Reset(OTHER_CELL, 501), kept.resets.World());
+	CHECK(kept.With([](Record& a_record) { return a_record.Save(); }) == Record{}.Save());
+	// The door opened again after the reset stays: the reset was before it.
+	kept.resets.Push(Reset(CELL, 502), kept.resets.World());
+	kept.With([](Record& a_record) { a_record.Note(Door(0x10, RefState::kYes)); });
+	CHECK(kept.With([](Record& a_record) { return a_record.Doors(); }) == 1);
+	const auto gone = kept.Forgotten();
+	REQUIRE(gone.size() == 2);
+	CHECK(gone[0].reset.cell == CELL);
+	CHECK(gone[0].reset.hour == 500);
+	CHECK(gone[0].made.size() == 2);
+	CHECK((gone[1].made == std::vector<std::uint32_t>{ 0x11 }));
+	CHECK(gone[0].owed == 0);
+	CHECK(kept.Forgotten().empty());
+	CHECK(kept.Seen() == 3);
+}
+
+TEST("world record: a reset waiting as a save is loaded is the old world's, and drops nothing of the new one")
+{
+	Kept kept;
+	kept.resets.Push(Reset(CELL, 500), kept.resets.World());
+	Record loaded;
+	loaded.Note(Door(0x10, RefState::kYes));
+	kept.NewWorld(loaded);
+	CHECK(kept.With([](Record& a_record) { return a_record.Doors(); }) == 1);
+	kept.NewWorld();
+	CHECK(kept.With([](Record& a_record) { return a_record.Empty(); }));
+}
+
+TEST("world record: a decision begun in the old world and ended in the new one drops nothing of it; one of the new does")
+{
+	Kept       kept;
+	const auto before = kept.resets.World();  // the hook, as the game begins to decide
+	Record     loaded;
+	loaded.Note(Door(0x10, RefState::kYes));
+	kept.NewWorld(loaded);
+	kept.resets.Push(Reset(CELL, 500), before);
+	CHECK(kept.With([](Record& a_record) { return a_record.Doors(); }) == 1);
+	kept.resets.Push(Reset(CELL, 500), kept.resets.World());
+	CHECK(kept.With([](Record& a_record) { return a_record.Doors(); }) == 0);
+}
+
+TEST("world record: resets seen on several threads at once are all taken, each once")
+{
+	Kept                     kept;
+	std::vector<std::thread> threads;
+	for (std::uint32_t t = 0; t < 4; ++t) {
+		threads.emplace_back([&, t] {
+			for (std::uint32_t i = 0; i < 500; ++i) {
+				kept.resets.Push(Reset(1 + t * 1000 + i, i), kept.resets.World());
+			}
+		});
+	}
+	for (int i = 0; i < 100; ++i) {
+		kept.With([](Record&) {});
+	}
+	for (auto& thread : threads) {
+		thread.join();
+	}
+	kept.With([](Record&) {});
+	CHECK(kept.Seen() == 2000);
+}
+
+TEST("world record: what a session said and this world never got goes once its cell comes in with no session, a first fill too")
+{
+	Kept kept;
+	kept.With([](Record& a_record) {
+		a_record.Note(Door(0x10, RefState::kYes), true);
+		a_record.Note(Wire(0x20), true);
+		a_record.Note(Door(0x11, RefState::kYes));
+		a_record.Note(Door(0x12, RefState::kYes, OTHER_CELL), true);
+		a_record.Note(Door(0x13, RefState::kYes, 0), true);
+	});
+	auto owed = kept.With([](Record& a_record) { return a_record.CellsOwed(); });
+	std::ranges::sort(owed);
+	CHECK((owed == std::vector<std::uint32_t>{ CELL, OTHER_CELL }));
+	// Hosting: the cell comes in for the first time, then is put back; the session's words are made there after.
+	kept.resets.Push({ .cell = CELL, .hour = 500, .reset = true }, kept.resets.World());
+	CHECK(kept.With([](Record& a_record) { return a_record.Owed(); }) == 4);
+	CHECK(kept.With([](Record& a_record) { return !a_record.FindDoor(0x11); }));  // this world's own is gone with the reset
+	// With no session, a first fill: nothing was put back, but our player sees the cell as it is.
+	kept.resets.Push({ .cell = CELL, .hour = 600, .reset = false, .alone = true }, kept.resets.World());
+	CHECK(kept.With([](Record& a_record) { return a_record.Owed(); }) == 2);
+	const auto gone = kept.Forgotten();
+	REQUIRE(gone.size() == 2);
+	CHECK((gone[0].made == std::vector<std::uint32_t>{ 0x11 }));
+	CHECK(gone[0].owed == 0);
+	CHECK(gone[1].made.empty());
+	CHECK(gone[1].owed == 2);
+	CHECK(kept.Seen() == 1);  // one reset; the other only came in
+}
+
+TEST("world record: a cell that comes in with no session keeps what this world made there")
+{
+	Kept kept;
+	kept.With([](Record& a_record) { a_record.Note(Door(0x10, RefState::kYes)); });
+	kept.resets.Push({ .cell = CELL, .hour = 600, .reset = false, .alone = true }, kept.resets.World());
+	CHECK(kept.With([](Record& a_record) { return a_record.Doors(); }) == 1);
+	CHECK(kept.Forgotten().empty());
+}
+
+// ---- the messages -------------------------------------------------------------------------------------------------
+
+TEST("world record: the host's doors and traps go in batches and are read back; a malformed one is none")
+{
+	std::vector<RefState> many;
+	for (std::uint32_t i = 1; i <= Protocol::MAX_HOST_REFS + 1; ++i) {
+		many.push_back(Door(i, RefState::kYes));
+	}
+	const auto packets = Protocol::HostRefBatches(many);
+	REQUIRE(packets.size() == 2);
+	CHECK(Protocol::DecodeHostRefs(packets[0])->states.size() == Protocol::MAX_HOST_REFS);
+	CHECK(Protocol::DecodeHostRefs(packets[1])->states == std::vector{ many.back() });
+	CHECK(Protocol::HostRefBatches({}).empty());
+	auto bad = packets[1];
+	bad.pop_back();
+	CHECK(!Protocol::DecodeHostRefs(bad));
+	bad = packets[1];
+	bad.push_back(0);
+	CHECK(!Protocol::DecodeHostRefs(bad));
+	CHECK(!Protocol::DecodeHostRefs(Protocol::Encode(Protocol::HostRefs{})));
+	CHECK(!Protocol::DecodeHostRefs(Protocol::Encode(Protocol::HostRefs{ { Door(0x10, RefState::kUnknown) } })));
+	CHECK(!Protocol::DecodeHostRefs(Protocol::Encode(Protocol::HostRefs{ { Door(0, RefState::kYes) } })));
+	const auto traps = Protocol::DecodeTrapBatch(HostTraps({ Wire(0x20) }));
+	REQUIRE(traps);
+	CHECK(traps->entries == std::vector{ Wire(0x20) });
+}
+
+TEST("world record: a cell goes by its plugin; one the other side lacks is none, and the word stands")
+{
+	using Names = std::vector<std::string>;
+	const Names host = Protocol::ComparedLoadOrder({ "Skyrim.esm", "B.esp", "A.esp" }, {});
+	const Names guest = Protocol::ComparedLoadOrder({ "Skyrim.esm", "A.esp" }, {});
+	Names       session;
+	FormIds::Extend(session, guest);
+	FormIds::Extend(session, host);
+	const FormIds::Mapper hostEdge(host, session);
+	const FormIds::Mapper guestEdge(guest, session);
+	using FormTranslate::Way;
+	const auto out = FormTranslate::Translate(hostEdge, Way::kToSession, Protocol::Encode(Protocol::HostRefs{ { Door(0x02000010, RefState::kYes, 0x02000099) } }));
+	const auto onWire = Protocol::DecodeHostRefs(out.packet);
+	REQUIRE(onWire);
+	CHECK(onWire->states[0].refId == 0x01000010);
+	CHECK(onWire->states[0].cell == 0x01000099);
+	// A door of the game in a cell of B.esp's (session 02), which the guest lacks.
+	const auto door = FormTranslate::Translate(guestEdge, Way::kToLocal, Protocol::Encode(Door(0x10, RefState::kYes, 0x02000099), MT::kRemoteRefState));
+	const auto atGuest = Protocol::DecodeRefState(door.packet);
+	REQUIRE(atGuest);
+	CHECK(atGuest->refId == 0x10);
+	CHECK(atGuest->cell == 0);
+	const auto wire = FormTranslate::Translate(guestEdge, Way::kToLocal, Protocol::Encode(Protocol::TrapBatch{ .entries = { Wire(0x20, 0x02000099) } }, MT::kRemoteTraps));
+	const auto wireAt = Protocol::DecodeTrapBatch(wire.packet);
+	REQUIRE(wireAt);
+	CHECK(wireAt->entries[0].ref == 0x20);
+	CHECK(wireAt->entries[0].cell == 0);
+	// A runtime reference is no other game's: left out, and a batch of nothing else is not sent.
+	CHECK(FormTranslate::Translate(hostEdge, Way::kToSession, Protocol::Encode(Protocol::HostRefs{ { Door(0xFF000010, RefState::kYes) } })).kind ==
+		  FormTranslate::Result::Kind::kDrop);
+	const auto forgot = FormTranslate::Translate(hostEdge, Way::kToSession, Protocol::Encode(Protocol::HostForgot{ { 0x02000010, 0xFF000010 } }));
+	const auto put = Protocol::DecodeHostForgot(forgot.packet);
+	REQUIRE(put);
+	CHECK((put->refs == std::vector<std::uint32_t>{ onWire->states[0].refId }));  // as the door above; a runtime one is left out
+	CHECK(FormTranslate::Translate(hostEdge, Way::kToSession, Protocol::Encode(Protocol::HostForgot{ { 0xFF000010 } })).kind == FormTranslate::Result::Kind::kDrop);
+	CHECK(FormTranslate::CarriesForms(MT::kHostRefs));
+	CHECK(FormTranslate::CarriesForms(MT::kHostTraps));
+}
+
+// ---- the server ---------------------------------------------------------------------------------------------------
+
+TEST("world record: which world, and what was put back, are read back; a malformed one is none")
+{
+	const Protocol::HostWorld world{ 0x1122334455667788 };
+	CHECK(Protocol::DecodeHostWorld(Protocol::Encode(world)) == world);
+	CHECK(!Protocol::DecodeHostWorld(Protocol::Encode(Protocol::HostWorld{})));
+	auto bad = Protocol::Encode(world);
+	bad.push_back(0);
+	CHECK(!Protocol::DecodeHostWorld(bad));
+	bad.resize(5);
+	CHECK(!Protocol::DecodeHostWorld(bad));
+	const Protocol::HostForgot forgot{ { 0x10, 0x20 } };
+	CHECK(Protocol::DecodeHostForgot(Protocol::Encode(forgot)) == forgot);
+	CHECK(!Protocol::DecodeHostForgot(Protocol::Encode(Protocol::HostForgot{})));
+	bad = Protocol::Encode(forgot);
+	bad.pop_back();
+	CHECK(!Protocol::DecodeHostForgot(bad));
+	bad = Protocol::Encode(forgot);
+	bad.push_back(0);
+	CHECK(!Protocol::DecodeHostForgot(bad));
+	bad = Protocol::Encode(Protocol::HostForgot{ std::vector<std::uint32_t>(Protocol::MAX_HOST_FORGOT, 0x10) });
+	REQUIRE(Protocol::DecodeHostForgot(bad));
+	++bad[1];
+	bad.insert(bad.end(), 4, 0);
+	CHECK(!Protocol::DecodeHostForgot(bad));
+	CHECK(FormTranslate::CarriesForms(MT::kHostForgot));
+	CHECK(!FormTranslate::CarriesForms(MT::kHostWorld));
+}
+
+TEST("server: a friend who joins a session hosted again finds the host's doors and traps from before")
+{
+	Fixture    f{ Hosted() };
+	f.fake->SetLocal(1);
+	const auto host = f.Join(1, Fixture::MakeHello("Ada", HOST));
+	REQUIRE(host);
+	REQUIRE(host->hostId == host->playerId);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostRefs{ { Door(0x10, RefState::kYes) } }));
+	f.fake->Deliver(1, HostTraps({ Wire(0x20) }));
+	REQUIRE(f.fake->Settle());
+	const auto back = f.fake->Take(1);
+	CHECK(Doors(back).empty());  // its own world: not said back
+	CHECK(TrapsIn(back).empty());
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	REQUIRE(f.fake->Settle());
+	const auto packets = f.fake->Take(2);
+	const auto doors = Doors(packets);
+	REQUIRE(doors.size() == 1);
+	CHECK(doors[0] == Door(0x10, RefState::kYes));  // the session's word: nobody's
+	const auto traps = TrapsIn(packets);
+	REQUIRE(traps.size() == 1);
+	CHECK(traps[0].catchUp);
+	CHECK(traps[0].entries[0].ref == 0x20);
+}
+
+TEST("server: the host's record fills in only what the session has no word on, and the friends in it hear just that")
+{
+	Fixture f{ Hosted() };
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada", HOST)));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	f.fake->Deliver(2, Protocol::Encode(Door(0x10, RefState::kNo)));
+	auto bear = Wire(0x21);
+	bear.kind = TrapKind::kBearTrap;
+	bear.phase = Trap::kArmed;
+	f.fake->Deliver(2, Protocol::Encode(Protocol::TrapBatch{ .entries = { bear } }));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(2);
+	bear.phase = Trap::kFired;
+	// The host loaded an older save: its world remembers 10 open and unlocked, 11 open, the bear trap snapped, a wire cut.
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostRefs{ { Door(0x10, RefState::kYes, CELL, RefState::kNo), Door(0x11, RefState::kYes) } }));
+	f.fake->Deliver(1, HostTraps({ bear, Wire(0x20) }));
+	REQUIRE(f.fake->Settle());
+	const auto packets = f.fake->Take(2);
+	const auto doors = Doors(packets);
+	REQUIRE(doors.size() == 2);
+	CHECK(doors[0].refId == 0x10);
+	CHECK(doors[0].open == RefState::kNo);
+	CHECK(doors[0].locked == RefState::kNo);
+	CHECK(doors[0].playerId == 0);
+	CHECK(doors[1].refId == 0x11);
+	const auto traps = TrapsIn(packets);
+	REQUIRE(traps.size() == 1);
+	CHECK(traps[0].catchUp);
+	REQUIRE(traps[0].entries.size() == 1);
+	CHECK(traps[0].entries[0].ref == 0x20);
+}
+
+TEST("server: only the host's game says what the world was; a friend's record is ignored, said in the log once")
+{
+	Fixture f{ Hosted() };
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada", HOST)));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	for (int i = 0; i < 3; ++i) {
+		f.fake->Deliver(2, Protocol::Encode(Protocol::HostRefs{ { Door(0x10, RefState::kYes) } }));
+		f.fake->Deliver(2, HostTraps({ Wire(0x20) }));
+	}
+	REQUIRE(f.fake->Settle());
+	CHECK(f.LoggedSoon("its world's record is ignored"));
+	const auto lines = f.LogLines();
+	CHECK(std::ranges::count_if(lines, [](const std::string& a_l) { return a_l.find("its world's record is ignored") != std::string::npos; }) == 1);
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
+	REQUIRE(f.fake->Settle());
+	const auto packets = f.fake->Take(3);
+	CHECK(Doors(packets).empty());
+	CHECK(TrapsIn(packets).empty());
+}
+
+TEST("server: a door's cell is kept with its word and goes to every game")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
+	f.fake->Deliver(1, Protocol::Encode(Door(0x10, RefState::kYes)));
+	f.fake->Deliver(1, Protocol::Encode(Door(0x10, RefState::kUnknown, 0, RefState::kNo)));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::TrapBatch{ .entries = { Wire(0x20) } }));
+	REQUIRE(f.fake->Settle());
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	REQUIRE(f.fake->Settle());
+	const auto packets = f.fake->Take(2);
+	const auto doors = Doors(packets);
+	REQUIRE(doors.size() == 1);
+	CHECK(doors[0].cell == CELL);
+	const auto traps = TrapsIn(packets);
+	REQUIRE(traps.size() == 1);
+	CHECK(traps[0].entries[0].cell == CELL);
+}
+
+TEST("server: another character loaded while hosting: the last world's doors and traps are the session's no more")
+{
+	Fixture f{ Hosted() };
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada", HOST)));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostWorld{ 7 }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostRefs{ { Door(0x10, RefState::kYes) } }));
+	f.fake->Deliver(2, Protocol::Encode(Door(0x11, RefState::kYes)));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::TrapBatch{ .entries = { Wire(0x20) } }));
+	REQUIRE(f.fake->Settle());
+	const auto heard = [](const std::vector<std::vector<std::uint8_t>>& a_packets) {
+		return std::ranges::count_if(a_packets, [](const auto& a_p) { return Protocol::PeekType(a_p) == MT::kHostWorld; });
+	};
+	CHECK(heard(f.fake->Take(1)) == 1);  // the host hears it back; the first is no change
+	CHECK(heard(f.fake->Take(2)) == 0);
+	// An older save of the same character: the session's words stand.
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostWorld{ 7 }));
+	f.fake->Deliver(1, Protocol::Writer{ MT::kAskRefStates }.Data());
+	f.fake->Deliver(1, Protocol::Writer{ MT::kAskTraps }.Data());
+	REQUIRE(f.fake->Settle());
+	auto packets = f.fake->Take(1);
+	CHECK(Doors(packets).size() == 2);
+	CHECK(TrapsIn(packets).size() == 1);
+	REQUIRE(!packets.empty());
+	CHECK(Protocol::PeekType(packets.front()) == MT::kHostWorld);  // heard back before what it asked for
+	CHECK(heard(f.fake->Take(2)) == 0);
+	// Another character: none of it is said to them, nor to who joins later; the friend in it is told so.
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostWorld{ 8 }));
+	f.fake->Deliver(1, Protocol::Writer{ MT::kAskRefStates }.Data());
+	f.fake->Deliver(1, Protocol::Writer{ MT::kAskTraps }.Data());
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostRefs{ { Door(0x11, RefState::kNo) } }));
+	REQUIRE(f.fake->Settle());
+	packets = f.fake->Take(1);
+	CHECK(heard(packets) == 1);
+	CHECK(Doors(packets).empty());
+	CHECK(TrapsIn(packets).empty());
+	CHECK(heard(f.fake->Take(2)) == 1);
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
+	REQUIRE(f.fake->Settle());
+	packets = f.fake->Take(3);
+	const auto doors = Doors(packets);
+	REQUIRE(doors.size() == 1);
+	CHECK(doors[0] == Door(0x11, RefState::kNo));  // the new world's own word, not the old one's
+	CHECK(TrapsIn(packets).empty());
+}
+
+TEST("server: only the host says which world it is and what was put back; what was put back goes to nobody who joins later")
+{
+	Fixture f{ Hosted() };
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada", HOST)));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostWorld{ 7 }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostRefs{ { Door(0x10, RefState::kYes), Door(0x11, RefState::kYes) } }));
+	f.fake->Deliver(1, HostTraps({ Wire(0x20), Wire(0x21) }));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::HostWorld{ 9 }));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::HostForgot{ { 0x11, 0x21 } }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostForgot{ { 0x10, 0x20 } }));
+	REQUIRE(f.fake->Settle());
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
+	REQUIRE(f.fake->Settle());
+	const auto packets = f.fake->Take(3);
+	const auto doors = Doors(packets);
+	REQUIRE(doors.size() == 1);
+	CHECK(doors[0].refId == 0x11);
+	const auto traps = TrapsIn(packets);
+	REQUIRE(traps.size() == 1);
+	REQUIRE(traps[0].entries.size() == 1);
+	CHECK(traps[0].entries[0].ref == 0x21);
+	// Said again it is news: the friends hear it.
+	(void)f.fake->Take(2);
+	f.fake->Deliver(1, Protocol::Encode(Door(0x10, RefState::kYes)));
+	REQUIRE(f.fake->Settle());
+	CHECK(Doors(f.fake->Take(2)).size() == 1);
+}

@@ -567,8 +567,8 @@ namespace BotScript
 			}
 		} else if (verb == "door") {
 			a.verb = Verb::kDoor;
-			if (n != 2 || !Hex(a_words[1], a.ref) || (a_words[2] != "open" && a_words[2] != "close")) {
-				return bad("door HEX open|close");
+			if (n < 2 || n > 3 || !Hex(a_words[1], a.ref) || (a_words[2] != "open" && a_words[2] != "close") || (n == 3 && !Hex(a_words[3], a.item))) {
+				return bad("door HEX open|close [CELL]");
 			}
 			a.on = a_words[2] == "open";
 		} else if (verb == "shoot") {

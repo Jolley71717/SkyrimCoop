@@ -8,6 +8,7 @@
 #include "game/LocalPlayer.h"
 #include "game/RemotePlayers.h"
 #include "game/TrapRules.h"
+#include "game/WorldRecord.h"
 #include "net/FormsCommand.h"
 
 #include <array>
@@ -452,6 +453,14 @@ namespace Traps
 			return false;
 		}
 
+		// The session's word on a trap is so in this world: into its record.
+		void Made(const Trap& a_word, const RE::TESObjectREFR* a_ref)
+		{
+			auto word = a_word;
+			word.cell = WorldRecord::CellOf(a_ref);
+			WorldRecord::Made(word);
+		}
+
 		// The session's word on a claw door's ring: turned here until it stands there.
 		void TryRing(TrapRules::Waiting::Entry& a_entry, Clock::time_point a_now)
 		{
@@ -495,9 +504,12 @@ namespace Traps
 					word.playerId, word.phase);
 				break;
 			case Verdict::kDone:
+				Made(word, ref);
+				break;
 			case Verdict::kSkip:
 				break;
 			}
+			WorldRecord::CantMake(word.ref);  // nothing when it was made
 			waiting.Remove(word.ref);
 		}
 
@@ -534,12 +546,18 @@ namespace Traps
 			case Verdict::kNothing:
 			case Verdict::kSkip:
 				++counts.verdicts[static_cast<std::size_t>(verdict)];
+				if (verdict == Verdict::kNothing) {
+					Made(word, ref);  // it reads so here already
+				} else {
+					WorldRecord::CantMake(word.ref);
+				}
 				waiting.Remove(word.ref);
 				return;
 			case Verdict::kGiveUp:
 				++counts.verdicts[static_cast<std::size_t>(verdict)];
 				logs::warn("Traps: player {}'s word on {:08X} ({} {}) was made here {} times and it still reads {}; left as it is", word.playerId, word.ref,
 					KindName(word.kind), PhaseName(word.kind, word.phase), a_entry.attempts, TrapRules::LookName(facts.look));
+				WorldRecord::CantMake(word.ref);
 				waiting.Remove(word.ref);
 				return;
 			case Verdict::kFireLive:
@@ -567,6 +585,7 @@ namespace Traps
 					++counts.dispatchFailed;
 				}
 			}
+			// Into the record once it reads so (Verdict::kNothing), not for the try.
 			watch.Applied(word.ref, a_now, verdict == Verdict::kRearm);
 			++a_entry.attempts;  // checked again after APPLY_QUIET: done when it reads the word's way
 			if (a_entry.attempts > 1 || !a_entry.catchUp || logged++ < MAX_LOGGED) {
@@ -629,7 +648,12 @@ namespace Traps
 			if (!base) {
 				return false;
 			}
-			outbox.Add({ .ref = id, .base = base->GetFormID(), .kind = a_kind, .phase = *phase });
+			const Trap word{ .ref = id, .base = base->GetFormID(), .kind = a_kind, .phase = *phase, .cell = WorldRecord::CellOf(a_ref) };
+			WorldRecord::Made(word);
+			if (!active) {
+				return true;  // no session: this world's own
+			}
+			outbox.Add(word);
 			++counts.sent;
 			logs::info("Traps: {:08X} ({}) {} in our game{} (our player {:.0f} away); told to the session", id, KindName(a_kind), PhaseName(a_kind, *phase),
 				a_leaving ? " as it left the world" : "", a_distance);
@@ -731,6 +755,22 @@ namespace Traps
 			lastStandInAt.clear();
 			logged = 0;
 		}
+
+		// The traps near our player found and read, as often as each is due.
+		void LookAround(Clock::time_point a_now)
+		{
+			if (!LocalPlayer::InWorld()) {
+				return;
+			}
+			if (a_now >= nextFind) {
+				nextFind = a_now + FIND_EVERY;
+				Find(a_now);
+			}
+			if (a_now >= nextRead) {
+				nextRead = a_now + READ_EVERY;
+				Read(a_now);
+			}
+		}
 	}
 
 	bool Install()
@@ -765,16 +805,7 @@ namespace Traps
 		{
 			std::lock_guard guard{ stateLock };
 			const auto      now = Clock::now();
-			if (LocalPlayer::InWorld()) {
-				if (now >= nextFind) {
-					nextFind = now + FIND_EVERY;
-					Find(now);
-				}
-				if (now >= nextRead) {
-					nextRead = now + READ_EVERY;
-					Read(now);
-				}
-			}
+			LookAround(now);
 			if (askDue) {
 				askDue = false;
 				++counts.asks;
@@ -792,6 +823,22 @@ namespace Traps
 		}
 	}
 
+	void Alone()
+	{
+		std::lock_guard guard{ stateLock };
+		LookAround(Clock::now());
+	}
+
+	void Owed(const std::vector<Trap>& a_traps)
+	{
+		std::lock_guard guard{ stateLock };
+		for (const auto& trap : a_traps) {
+			if (!waiting.Find(trap.ref)) {  // a word of the session's on it is newer
+				(void)waiting.Add(trap, true, Clock::now());
+			}
+		}
+	}
+
 	void Heard(const Protocol::TrapBatch& a_batch)
 	{
 		std::lock_guard guard{ stateLock };
@@ -801,6 +848,7 @@ namespace Traps
 		}
 		for (const auto& entry : a_batch.entries) {
 			++counts.heard;
+			WorldRecord::Owe(entry);
 			if (!waiting.Add(entry, a_batch.catchUp, now) && waiting.Refused() == 1) {
 				logs::warn("Traps: {} of the session's words wait here, the most; a new one is not made (counted in `traps` as refused)", waiting.Size());
 			}
@@ -814,12 +862,20 @@ namespace Traps
 	{
 		std::lock_guard guard{ stateLock };
 		ForgetWorld();
+		outbox.Clear();   // what the last world still had to say
 		askDue = active;  // in a session: the session's words again (our own come back with the save)
 	}
 
 	void NewGame()
 	{
 		AfterLoad();
+	}
+
+	void HostWorldNew()
+	{
+		std::lock_guard guard{ stateLock };
+		waiting.Clear();
+		askDue = active;
 	}
 
 	void Clear()

@@ -282,6 +282,7 @@ namespace RefRules
 		std::optional<bool>         locked;
 		std::optional<std::uint8_t> level;
 		[[nodiscard]] bool Any() const { return open || locked || level; }
+		bool               operator==(const Change&) const = default;
 	};
 
 	constexpr Change Plan(const RefState& a_want, const RefState& a_read)
@@ -300,6 +301,49 @@ namespace RefRules
 		}
 		return out;
 	}
+
+	// A word that comes late (what the host's world remembers, or the session's word again) is no reason to shut or lock a door
+	// on a player who is in there by now: only what opens is made.
+	constexpr Change Gently(Change a_change)
+	{
+		if (a_change.open && !*a_change.open) {
+			a_change.open.reset();
+		}
+		if (a_change.locked && *a_change.locked) {
+			a_change.locked.reset();
+			a_change.level.reset();
+		}
+		return a_change;
+	}
+
+	// The doors a late word came for while our player was in their cell: made gently until our player has left it once.
+	class LateWords
+	{
+	public:
+		void Heard(std::uint32_t a_ref, std::uint32_t a_cell, std::uint32_t a_ourCell)
+		{
+			if (a_ourCell != 0 && a_cell == a_ourCell) {
+				cells[a_ref] = a_cell;
+			}
+		}
+
+		// A word said just now by another player: made whole, as ever.
+		void Drop(std::uint32_t a_ref) { cells.erase(a_ref); }
+
+		// Each tick: our player is in a_ourCell (0: not known, nothing changes).
+		void At(std::uint32_t a_ourCell)
+		{
+			if (a_ourCell != 0) {
+				std::erase_if(cells, [&](const auto& a_entry) { return a_entry.second != a_ourCell; });
+			}
+		}
+
+		[[nodiscard]] bool Holds(std::uint32_t a_ref) const { return cells.contains(a_ref); }
+		void               Clear() { cells.clear(); }
+
+	private:
+		std::unordered_map<std::uint32_t, std::uint32_t> cells;  // reference -> its cell
+	};
 
 	// What this game knows the session says of each reference: what it reported and what it heard. Every word the
 	// server passes on comes to every game, the reporter's own included (common/RefBook.h), so all of them end on the
@@ -367,6 +411,9 @@ namespace RefRules
 				known.erase(a_refId);
 			}
 		}
+
+		// The session has no word on it any more: what is read here is news again.
+		void Forget(std::uint32_t a_refId) { known.erase(a_refId); }
 
 		[[nodiscard]] std::optional<RefState> Known(std::uint32_t a_refId) const
 		{

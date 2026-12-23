@@ -709,7 +709,7 @@ int main(int argc, char* argv[])
 			helps = a_action.on;
 			break;
 		case V::kDoor:
-			Net::Send(peer, Protocol::Encode(Protocol::RefState{ .refId = a_action.ref, .open = a_action.on ? Protocol::RefState::kYes : Protocol::RefState::kNo }), true);
+			Net::Send(peer, Protocol::Encode(Protocol::RefState{ .refId = a_action.ref, .open = a_action.on ? Protocol::RefState::kYes : Protocol::RefState::kNo, .cell = a_action.item }), true);
 			break;
 		case V::kShoot:
 			{
@@ -1001,7 +1001,7 @@ int main(int argc, char* argv[])
 						break;
 					case Protocol::MessageType::kRemoteRefState:
 						if (const auto msg = Protocol::DecodeRefState(data)) {
-							std::cout << std::format("door {:08X} open {} by player {}", msg->refId, msg->open, msg->playerId) << std::endl;
+							std::cout << std::format("door {:08X} open {} by player {} locked {}", msg->refId, msg->open, msg->playerId, msg->locked) << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kPlayerHits:
