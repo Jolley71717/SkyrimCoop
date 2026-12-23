@@ -11,6 +11,7 @@
 #include "game/DropSync.h"
 #include "game/Face.h"
 #include "game/Bodies.h"
+#include "game/HostWorld.h"
 #include "game/LooseObjects.h"
 #include "game/FaceRules.h"
 #include "game/Furniture.h"
@@ -324,6 +325,7 @@ namespace Session
 					LooseObjects::Started(playerId);
 					Bodies::Started(playerId);
 					Shots::Started(playerId);
+					HostWorld::Welcomed(playerId == hostId);
 					WorldObjects::Welcomed(playerId);  // the session's doors follow the welcome
 					QuestSync::Welcomed(playerId, playerId == hostId);  // ... and its quests (the host's game says its own)
 					QuestRewards::Welcomed(playerId);  // ... and its quest rewards: none from before is said or given
@@ -805,6 +807,7 @@ namespace Session
 			Bodies::Clear();
 			NpcSync::Clear();
 			RemotePlayers::Clear();
+			HostWorld::Clear();
 			WorldObjects::Clear();
 			QuestSync::Clear();
 			QuestRewards::Clear();

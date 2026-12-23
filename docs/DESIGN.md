@@ -323,6 +323,14 @@ Since protocol 5. Not tested in a game yet; the rig step `doors` is ready for it
 
 **Late joiners and loads.** A game that joins is sent every kept word right after its welcome. A game that loads a save (or starts a new game) asks for every kept word again and applies it: its save holds its own doors as it last saw them, and the session's word wins. A word on a reference not loaded in that game waits (up to 4096) and is applied when it loads, tried again every half second.
 
+**Another character while hosting.** Not tested in a game yet: lane `othercharacter` is written, never run. Hosting goes on when the host loads another character's save or starts a new game, and the server keeps the session's doors and traps. Until 0.3.2 the host's game asked for all of them after any load, made them, and the next save of that character kept them. Now a load compares character ids, the game's own that it writes in every save (`src/game/HostWorld`, `src/game/OldWords.h`; tests in `tests/OldWordsTests.cpp`):
+- The same character, a reload after a death too: as before, the session's words are asked for and made.
+- Another character, or a new game: they are not asked for, and none said until then is ever made in it, those already on their way included (the host's quest reset comes back from the server after them) and those a later reload of that character asks for. The server says a door whole, so of a friend's later change only the parts that differ from the old world's are made.
+- A save without a character id counts as another world. Such a character was never named in the race menu (the rig's, from the main menu's `coc`); a reload of its save loses what friends changed since.
+- Back at the first character's save, that counts as another world again: what is in the save is there, and what the session said since is not made.
+- *A friend* who loads another character while joined still gets the session's words: they are the host's world's, as for anyone who joins with that character.
+- *Limit:* the friends' games and the server still hold the old world's doors and traps, and one who joins later gets them. Protocol 48 has no word that takes one back.
+
 **Threads.** The game writes (a lock, an open state, a stand-in's use) are made from the plugin's tick, on the game's main thread; each asserts it (`MainThread::Assert`: off it, said once in the log and counted, `refs`: `offmain=`).
 
 **Rewards.** Since protocol 23. Not tested in a game yet; the rig step `rewards` (tools/rig/steps/rewards.sh) checks it with Eorlund's Skyforge weapons (C00), each way. The rules, free of the game, are `src/game/RewardRules.h`; the game side is `src/game/QuestRewards`; tests in `tests/RewardTests.cpp`. A reward a stage's fragment gives (gold, the quest's item) is every game's already, as the stage is made in each. One a conversation gives (a topic info's own fragment: "here, take this") runs only in the game of the player who talks, so that game says it:

@@ -68,6 +68,9 @@ namespace QuestSync
 	[[nodiscard]] RewardRules::QuestHere QuestHere(std::uint32_t a_questId);
 	[[nodiscard]] bool SharesQuest(std::uint32_t a_questId);
 	[[nodiscard]] bool HearsOthers();
+	// The host's game, from a load (or its welcome) until its reset has come back: what the server passes on is of the world
+	// before (doors and traps: src/game/HostWorld.h).
+	[[nodiscard]] bool OldWorld();
 	// Whether a quest, by its editor ID, runs here and which of two stages it has done, in a session or not (ControlsBack).
 	// None: this game has no such quest.
 	struct TwoStages

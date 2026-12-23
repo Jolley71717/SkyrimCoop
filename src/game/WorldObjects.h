@@ -67,8 +67,9 @@ namespace WorldObjects
 	void Refused(const Protocol::RefRefusal& a_refusal);
 
 	// A save was loaded or a new game started: its doors are as that world has them, so every word of the session is
-	// asked for again and applied in full.
-	void AfterLoad();
+	// asked for again and applied in full. a_other: our game hosts and this is another character's world (HostWorld.h):
+	// the session's words are the last world's, not asked for and never made in this one.
+	void AfterLoad(bool a_other);
 
 	// The session ended.
 	void Clear();

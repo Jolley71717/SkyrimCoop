@@ -1,3 +1,5 @@
+#include "game/HostWorld.h"
+#include "game/OldWords.h"
 #include "game/Traps.h"
 
 #include "MainThread.h"
@@ -86,6 +88,7 @@ namespace Traps
 		bool                  askDue = false;
 		TrapRules::Watch      watch;
 		TrapRules::Outbox     outbox;
+		OldWords::Traps       words;  // all the session said, and what of it is a last character's world's (kept across loads)
 		TrapRules::Waiting    waiting;
 		PuzzleRules::RingWatch rings;  // a claw door's rings, by the position each stands at
 		Clock::time_point     nextFind{};
@@ -111,6 +114,7 @@ namespace Traps
 			std::uint64_t leftTold = 0;   // ... whose last read was news (a soul gem taken)
 			std::uint64_t sent = 0;       // our words told to the session
 			std::uint64_t heard = 0;      // words heard
+			std::uint64_t oldWorld = 0;   // ... of a last character's world: not made
 			std::uint64_t catchUps = 0;   // catch-up batches heard
 			std::uint64_t asks = 0;
 			std::uint64_t made = 0;       // words made here (each verdict below)
@@ -755,6 +759,7 @@ namespace Traps
 		ourId = a_playerId;
 		ForgetWorld();
 		outbox.Clear();
+		words.Clear();
 		askDue = false;  // the server sends what it holds with the welcome
 		active = true;
 	}
@@ -784,6 +789,9 @@ namespace Traps
 			if (const auto batch = outbox.Due(now)) {
 				Protocol::TrapBatch msg;
 				msg.entries = *batch;
+				for (const auto& entry : msg.entries) {
+					words.Sent(entry.ref, entry.phase);
+				}
 				packets.push_back(Protocol::Encode(msg));
 			}
 		}
@@ -796,11 +804,16 @@ namespace Traps
 	{
 		std::lock_guard guard{ stateLock };
 		const auto      now = Clock::now();
+		const bool      late = HostWorld::Late();
 		if (a_batch.catchUp) {
 			++counts.catchUps;
 		}
 		for (const auto& entry : a_batch.entries) {
 			++counts.heard;
+			if (!words.Heard(entry.ref, entry.phase, late)) {
+				++counts.oldWorld;
+				continue;
+			}
 			if (!waiting.Add(entry, a_batch.catchUp, now) && waiting.Refused() == 1) {
 				logs::warn("Traps: {} of the session's words wait here, the most; a new one is not made (counted in `traps` as refused)", waiting.Size());
 			}
@@ -810,16 +823,15 @@ namespace Traps
 		}
 	}
 
-	void AfterLoad()
+	void AfterLoad(bool a_other)
 	{
 		std::lock_guard guard{ stateLock };
 		ForgetWorld();
-		askDue = active;  // in a session: the session's words again (our own come back with the save)
-	}
-
-	void NewGame()
-	{
-		AfterLoad();
+		if (a_other) {
+			outbox.Clear();  // what the last world still had to say
+			words.NewWorld();
+		}
+		askDue = active && !a_other;  // in a session: the session's words again (our own come back with the save)
 	}
 
 	void Clear()
@@ -828,6 +840,7 @@ namespace Traps
 		active = false;
 		ForgetWorld();
 		outbox.Clear();
+		words.Clear();
 		askDue = false;
 		ourId = 0;
 	}
@@ -1059,10 +1072,10 @@ namespace Traps
 				ownedNow = owned.size();
 			}
 			return std::format("installed={} us={} session={} tracked={} owned={} watched={} waiting={} queued={} finds={} found={} reads={} left={} leftTold={} "
-							   "sent={} heard={} catchUps={} asks={} made={} verdicts={} quieted={} farToggles={} standInNearer={} ourUses={} dispatchFailed={} rings={} doors={} refused={} "
+							   "sent={} heard={} oldWorld={} catchUps={} asks={} made={} verdicts={} quieted={} farToggles={} standInNearer={} ourUses={} dispatchFailed={} rings={} doors={} refused={} "
 							   "watchRefused={} overflow={} offmain={}",
 				installed ? 1 : 0, ourId, active ? 1 : 0, tracked.size(), ownedNow, watch.Size(), waiting.Size(), outbox.Size(), Counted(counts.finds),
-				Counted(counts.found), Counted(counts.reads), Counted(counts.left), Counted(counts.leftTold), Counted(counts.sent), Counted(counts.heard),
+				Counted(counts.found), Counted(counts.reads), Counted(counts.left), Counted(counts.leftTold), Counted(counts.sent), Counted(counts.heard), Counted(counts.oldWorld),
 				Counted(counts.catchUps), Counted(counts.asks), Counted(counts.made), verdicts.empty() ? std::string{ "-" } : verdicts, Counted(watch.Quieted()),
 				Counted(watch.FarToggles()), Counted(watch.StandInsNearer()), Counted(watch.Uses()), Counted(counts.dispatchFailed), Counted(counts.ringTurns), Counted(counts.doorsOpened), Counted(waiting.Refused()), Counted(watch.Refused()),
 				Counted(outbox.Overflow()), Counted(MainThread::OffThread()));

@@ -1732,6 +1732,7 @@ namespace QuestSync
 	}
 
 	bool HearsOthers() { return resetsOut == 0; }
+	bool OldWorld() { return host && (sayWorld || resetsOut != 0); }
 
 	bool HostsWorld() { return host && ourId != 0; }
 

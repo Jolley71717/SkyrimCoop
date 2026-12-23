@@ -188,7 +188,19 @@ namespace DevCommands
 			if (what.empty() || what == "status") {
 				return Session::Describe() + " steamPath=" + std::string{ Steam::ApiPath() };
 			}
-			return "error: usage: session [host | join <host[:port]> | leave | status]";
+			// character: the id the game gives a character and writes in its saves (HostWorld.h); character new: another one for
+			// the character playing, by the game's own function, so a lane has two characters' saves without the race menu.
+			if (what == "character" && (words.size() == 1 || (words.size() == 2 && words[1] == "new"))) {
+				const auto manager = RE::BGSSaveLoadManager::GetSingleton();
+				if (!manager) {
+					return "error: no save manager";
+				}
+				if (words.size() == 2) {
+					manager->GenerateCharacterID();
+				}
+				return std::format("character={:08X}", manager->currentCharacterID);
+			}
+			return "error: usage: session [host | join <host[:port]> | leave | status | character [new]]";
 		}
 
 		// log [path | flush]: where this game's log is, and its lines written out now (the fast lane reads it as they come)

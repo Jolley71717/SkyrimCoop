@@ -44,8 +44,8 @@ namespace Traps
 	void Heard(const Protocol::TrapBatch& a_batch);
 
 	// A save was loaded or a new game started: its traps are the save's now, so the session's words are asked for again.
-	void AfterLoad();
-	void NewGame();
+	// a_other: our game hosts and this is another character's world (HostWorld.h): none of them is made in it.
+	void AfterLoad(bool a_other);
 
 	// The session ended: what it told us is forgotten (what was made here stays made: this world's now).
 	void Clear();
