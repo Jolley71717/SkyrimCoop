@@ -8,6 +8,7 @@
 // --catch-up-xp and --share-combat-xp: the host's rules, percent, as iCatchUpXp and iShareCombatXp in SkyrimCoop.ini (10 and 0).
 // --host-identity: the player on this machine who says this identity in their hello is the session's host, as in a game
 // that hosts (the fast lane: a bot as the host): its rules, removals and bans are taken. A server without it has no host.
+// From any other PC that same identity is an ordinary player, with none of the host's rights, be it the real host or not.
 // Its output names no player: "player 2", a masked address.
 
 #include "Protocol.h"
@@ -96,7 +97,8 @@ int main(int argc, char* argv[])
 		} else if (arg == "--loopback-only") {
 			options.udpLoopbackOnly = true;
 		} else {
-			std::cerr << "usage: SkyrimCoopServer [--port N] [--max-players 1-" << Protocol::MAX_PLAYERS << "] [--password X] [--loopback-only] [--books SECONDS] [--catch-up-xp 0-100] [--share-combat-xp 0-100] [--host-identity HEX] [--host first|HEX] [--npc-level average|highest|host|own]\n";
+			std::cerr << "usage: SkyrimCoopServer [--port N] [--max-players 1-" << Protocol::MAX_PLAYERS << "] [--password X] [--loopback-only] [--books SECONDS] [--catch-up-xp 0-100] [--share-combat-xp 0-100] [--host-identity HEX] [--host first|HEX] [--npc-level average|highest|host|own]\n"
+						 "--host-identity: the host is the player with that identity on this PC. From another PC the same player has no host rights.\n";
 			return 2;
 		}
 	}

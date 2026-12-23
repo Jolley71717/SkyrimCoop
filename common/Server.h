@@ -1,6 +1,7 @@
 #pragma once
 
 #include "JoinProof.h"
+#include "KeyMaker.h"
 #include "Protocol.h"
 #include "Transport.h"
 
@@ -71,6 +72,10 @@ public:
 		std::uint32_t passwordRounds = JoinProof::ROUNDS;
 		// The first wait after wrong passwords from one place (GuessPace). Tests shorten it.
 		std::chrono::milliseconds guessWait{ 1000 };
+		// Answers from one place that wait their turn after its wrong ones: the oldest. Each holds a connection.
+		static constexpr int MAX_WAITING_ANSWERS = 3;
+		// Makes the password's key (none: JoinProof::DeriveKey). Tests let it fail.
+		KeyMaker::Derive deriveKey;
 		// Challenges one connection may be sent: one, and a few for an answer that came too late or a password just changed.
 		static constexpr int MAX_CHALLENGES = 4;
 

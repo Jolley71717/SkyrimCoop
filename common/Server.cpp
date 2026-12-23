@@ -517,15 +517,27 @@ void Server::Run()
 	// The password's key under this run's salt, made beside this loop: now, and again once the password is another.
 	JoinProof::Salt              joinSalt{};
 	const bool                   salted = JoinProof::Random(joinSalt);
-	KeyMaker                     joinKey;
+	KeyMaker                     joinKey{ options.deriveKey };
 	GuessPace                    guesses{ options.guessWait };
 	std::uint64_t                heldSoFar = 0;
 	const auto                   passwordNow = [&] {
 		std::scoped_lock l{ passwordLock };
 		return options.password;
 	};
+	// The key of the password before this one: a friend who still answers under it has not guessed.
+	std::string                   keyOf;
+	std::optional<JoinProof::Key> keyBefore;
+	const auto                    wantKey = [&](const std::string& a_password) {
+		if (a_password != keyOf) {
+			if (joinKey.Ready() && joinKey.Get()) {
+				keyBefore = joinKey.Get();
+			}
+			keyOf = a_password;
+		}
+		joinKey.Want(a_password, joinSalt, options.passwordRounds);
+	};
 	if (const auto password = passwordNow(); salted && !password.empty()) {
-		joinKey.Want(password, joinSalt, options.passwordRounds);
+		wantKey(password);
 	}
 	std::vector<std::string>     sessionTable;
 	// The session's word on each door's open state and lock (common/RefBook.h), in the table's numbering: a new session
@@ -1383,7 +1395,7 @@ void Server::Run()
 		const auto password = passwordNow();
 		if (!password.empty() && !(isHost && !options.hostToken.empty())) {  // the server's own game has proved more
 			if (salted) {
-				joinKey.Want(password, joinSalt, options.passwordRounds);
+				wantKey(password);
 			}
 			const bool answers = a_peer.nonce && !hello->proof.empty();
 			if (salted && !answers && !a_approved) {
@@ -1393,7 +1405,10 @@ void Server::Run()
 					return;
 				}
 				if (JoinProof::Nonce fresh{}; JoinProof::Random(fresh)) {
-					++a_peer.challenges;
+					// The answer goes out from the game's frame, which a loading screen holds up: its time begins with the first challenge.
+					if (a_peer.challenges++ == 0) {
+						a_peer.connectedAt = Clock::now();
+					}
 					a_peer.nonce = fresh;
 					send(a_key, Protocol::Encode(Protocol::Challenge{ options.passwordRounds, { joinSalt.begin(), joinSalt.end() }, { fresh.begin(), fresh.end() } }), true);
 					return;
@@ -1405,10 +1420,22 @@ void Server::Run()
 				return;
 			}
 			const auto& key = joinKey.Get();
+			if (!key) {
+				log("server: the password's key could not be made; nobody can join until it is, and it is tried again with the next to ask");
+				refuse(a_key, Text::GetEnglish("reject.no_answer"), "the password can't be checked");
+				joinKey.Failed();
+				return;
+			}
 			// One nonce, one answer.
 			if (const auto nonce = std::exchange(a_peer.nonce, std::nullopt); key && nonce && answers) {
-				if (const auto right = JoinProof::Answer(*key, *nonce); right && JoinProof::Equal(*right, hello->proof)) {
+				const auto under = [&](const JoinProof::Key& a_under) {
+					const auto right = JoinProof::Answer(a_under, *nonce);
+					return right && JoinProof::Equal(*right, hello->proof);
+				};
+				if (under(*key)) {
 					a_peer.proved = key;
+				} else if (keyBefore && under(*keyBefore)) {
+					// The host has just changed it: refused, and no guess.
 				} else if (guesses.Wrong(transports[a_key.first]->Source(a_key.second), Clock::now())) {
 					log(std::format("server: {} wrong passwords from where {} comes from: answers from there are looked at one at a time, with a wait after each wrong one",
 						GuessPace::FREE, transports[a_key.first]->Describe(a_key.second)));
@@ -3961,9 +3988,20 @@ void Server::Run()
 				}
 			}
 			std::ranges::sort(turns);
+			std::map<std::uint64_t, int> waits;  // by where they come from
 			for (const auto& [number, key] : turns) {
 				const auto it = peers.find(key);  // a joiner can take the place of another connection
-				if (it != peers.end() && it->second.held && (it->second.held->approved || guesses.MayLook(transports[key.first]->Source(key.second), Clock::now()))) {
+				if (it == peers.end() || !it->second.held) {
+					continue;
+				}
+				const auto source = transports[key.first]->Source(key.second);
+				if (!it->second.held->approved && !guesses.MayLook(source, Clock::now())) {
+					// A few wait; more would hold every free connection for one who guesses.
+					if (++waits[source] > Server::Options::MAX_WAITING_ANSWERS) {
+						it->second.held.reset();
+						refuse(key, Text::GetEnglish("reject.no_answer"), "too many answers from there wait for their turn");
+					}
+				} else {
 					const auto held = *std::exchange(it->second.held, std::nullopt);
 					onHello(key, it->second, held.hello, held.approved, true);
 				}

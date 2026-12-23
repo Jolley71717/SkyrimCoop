@@ -429,6 +429,7 @@ namespace Session
 				logs::info("Session: the host asks for the password: answered");
 			} else {
 				logs::error("Session: the host asks for the password, and this PC could not work out the answer");
+				passwordKey.Failed();
 			}
 		}
 

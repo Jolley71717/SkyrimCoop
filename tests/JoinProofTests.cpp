@@ -6,8 +6,10 @@
 #include "Text.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <format>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -332,4 +334,85 @@ TEST("password: one connection is asked a few times, not as often as it likes")
 	CHECK(f.fake->WaitDisconnected(1, std::chrono::seconds(5)));
 	const auto got = f.fake->Take(1);
 	CHECK(std::ranges::count_if(got, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kChallenge; }) == Server::Options::MAX_CHALLENGES);
+}
+
+TEST("password: the time for the hello begins again with the first challenge, and with no later one")
+{
+	auto options = With("sweetroll");
+	options.helloTimeout = std::chrono::milliseconds(600);
+	Fixture    f{ options };
+	const auto bob = Fixture::MakeHello("Bob", 0xB0B);
+	f.fake->Connect(1);
+	std::this_thread::sleep_for(std::chrono::milliseconds(400));
+	f.fake->Deliver(1, Protocol::Encode(bob));
+	const auto challenge = f.Challenged(1);
+	REQUIRE(challenge);
+	std::this_thread::sleep_for(std::chrono::milliseconds(400));  // a loading screen: 800 ms since the connect
+	f.fake->Deliver(1, Fixture::Proved(bob, *challenge, "sweetroll"));
+	CHECK(f.fake->WaitFor(1, Fixture::Type(MT::kWelcome), std::chrono::seconds(5)));
+
+	f.fake->Connect(2);
+	f.fake->Deliver(2, Protocol::Encode(bob));
+	REQUIRE(f.Challenged(2));
+	std::this_thread::sleep_for(std::chrono::milliseconds(400));
+	f.fake->Deliver(2, Protocol::Encode(bob));  // asks for another
+	REQUIRE(f.Challenged(2));
+	CHECK(f.fake->WaitDisconnected(2, std::chrono::milliseconds(390)));
+}
+
+TEST("password: of the answers from a place that guesses, a few wait; the rest are told to come later")
+{
+	auto options = With("sweetroll");
+	options.guessWait = std::chrono::milliseconds(60000);  // none has its turn in this test
+	Fixture f{ options };
+	PeerId  peer = 1;
+	for (; peer <= GuessPace::FREE; ++peer) {
+		f.fake->SetSource(peer, 7);
+		CHECK(f.RefusedWith(peer, Fixture::MakeHello("Mallory"), "guess") == Text::GetEnglish("reject.password"));
+	}
+	const auto first = peer;
+	for (int i = 0; i < Server::Options::MAX_WAITING_ANSWERS + 2; ++i, ++peer) {
+		f.fake->SetSource(peer, 7);
+		f.KnockWith(peer, Fixture::MakeHello("Mallory"), "guess");
+		REQUIRE(f.fake->Settle());
+	}
+	for (auto held = first; held < peer; ++held) {
+		const bool waits = held < first + Server::Options::MAX_WAITING_ANSWERS;
+		const auto told = f.fake->WaitFor(held, Fixture::Type(MT::kReject), waits ? std::chrono::milliseconds(20) : std::chrono::milliseconds(5000));
+		CHECK(told.has_value() != waits);
+		if (told) {
+			CHECK(Protocol::DecodeReject(*told)->reason == Text::GetEnglish("reject.no_answer"));
+		}
+	}
+	CHECK(f.JoinWith(90, Fixture::MakeHello("Carol", 0xCA), "sweetroll"));  // from elsewhere
+}
+
+TEST("password: a key that can't be made is no wrong password: it is logged, and made anew for the next to ask")
+{
+	auto options = With("sweetroll");
+	auto fails = std::make_shared<std::atomic<bool>>(true);
+	options.deriveKey = [fails](std::string_view a_password, std::span<const std::uint8_t> a_salt, std::uint32_t a_rounds) {
+		return *fails ? std::nullopt : JoinProof::DeriveKey(a_password, a_salt, a_rounds);
+	};
+	Fixture f{ options };
+	CHECK(f.RefusedWith(1, Fixture::MakeHello("Bob", 0xB0B), "sweetroll") == Text::GetEnglish("reject.no_answer"));
+	CHECK(f.LoggedSoon("server: the password's key could not be made"));
+	*fails = false;
+	CHECK(f.JoinWith(2, Fixture::MakeHello("Bob", 0xB0B), "sweetroll"));
+}
+
+TEST("password: an answer under the password the host has just changed is refused, and is no guess")
+{
+	auto options = With("sweetroll");
+	options.guessWait = std::chrono::milliseconds(60000);
+	Fixture f{ options };
+	CHECK(f.JoinWith(80, Fixture::MakeHello("Ada", 0xADA), "sweetroll"));
+	f.server.SetPassword("skeever");
+	PeerId peer = 1;
+	for (; peer <= 2 * GuessPace::FREE; ++peer) {
+		f.fake->SetSource(peer, 7);
+		CHECK(f.RefusedWith(peer, Fixture::MakeHello("Bob"), "sweetroll") == Text::GetEnglish("reject.password"));
+	}
+	f.fake->SetSource(peer, 7);
+	CHECK(f.JoinWith(peer, Fixture::MakeHello("Bob", 0xB0B), "skeever"));  // at once
 }
