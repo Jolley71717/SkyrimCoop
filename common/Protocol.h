@@ -192,7 +192,9 @@ namespace Protocol
 	// 48: a player's own healing spell on a friend (docs/DESIGN.md "Healing a friend"): a target-actor effect of theirs that
 	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
 	// 49: a door's or a trap's word says the cell it stands in (RefState::cell, Trap::cell), and the host's game says what its
-	//    world remembers of both when it hosts and after a load (kHostRefs, kHostTraps; docs/DESIGN.md, "The world's record").
+	//    world remembers of both when it hosts and after a load (kHostRefs, kHostTraps; docs/DESIGN.md, "The world's record"),
+	//    which world that is (kHostWorld: another one's doors and traps are not the session's any more) and what its game put
+	//    back since (kHostForgot).
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -328,6 +330,8 @@ namespace Protocol
 		kAllies = 102,       // both ways, reliable: the NPCs a game runs that follow its player, all of them; the server names the player
 		kHostRefs = 180,     // host -> server, reliable: its world's doors and locks from before this session (its record)
 		kHostTraps = 181,    // host -> server, reliable: ... and its traps and claw doors
+		kHostWorld = 182,    // host -> server, reliable: which world its is (a welcome, a load); server -> the host, that heard, and the others when it is another
+		kHostForgot = 183,   // host -> server, reliable: doors and traps its game put back as they were made: no word on them any more
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
 	};
 
@@ -590,6 +594,23 @@ namespace Protocol
 		std::vector<RefState> states;
 
 		bool operator==(const HostRefs&) const = default;
+	};
+
+	// Which world the host's game is in (kHostWorld): a number its saves keep, never 0.
+	struct HostWorld
+	{
+		std::uint64_t world = 0;
+
+		bool operator==(const HostWorld&) const = default;
+	};
+
+	// Doors and traps the host's game put back as they were made (kHostForgot).
+	inline constexpr std::size_t MAX_HOST_FORGOT = 128;
+	struct HostForgot
+	{
+		std::vector<std::uint32_t> refs;
+
+		bool operator==(const HostForgot&) const = default;
 	};
 
 	// An item lent with a use: its base form (in the session's numbering) and how many the user held (at most 0xFFFF).
@@ -2929,6 +2950,54 @@ namespace Protocol
 			out.push_back(Encode(HostRefs{ { a_states.begin() + static_cast<std::ptrdiff_t>(at), a_states.begin() + static_cast<std::ptrdiff_t>(end) } }));
 		}
 		return out;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const HostWorld& a_msg)
+	{
+		Writer w{ MessageType::kHostWorld };
+		w.U64(a_msg.world);
+		return w.Data();
+	}
+
+	inline std::optional<HostWorld> DecodeHostWorld(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kHostWorld) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		const HostWorld msg{ r.U64() };
+		return r.AtEnd() && msg.world != 0 ? std::optional{ msg } : std::nullopt;
+	}
+
+	// kHostForgot: a count (1 to MAX_HOST_FORGOT), then each reference.
+	inline std::vector<std::uint8_t> Encode(const HostForgot& a_msg)
+	{
+		Writer     w{ MessageType::kHostForgot };
+		const auto count = (std::min)(a_msg.refs.size(), MAX_HOST_FORGOT);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.refs[i]);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<HostForgot> DecodeHostForgot(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kHostForgot) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		const auto count = r.U8();
+		if (count == 0 || count > MAX_HOST_FORGOT) {
+			return std::nullopt;
+		}
+		HostForgot msg;
+		for (std::size_t i = 0; i < count; ++i) {
+			msg.refs.push_back(r.U32());
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
 	}
 
 	// kRefRefused: refId, reason, the three parts said, the three parts of the session's word.

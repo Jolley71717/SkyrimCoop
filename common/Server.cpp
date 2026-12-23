@@ -394,6 +394,8 @@ void Server::Run()
 	// What became of the world's traps (common/TrapBook.h), in the table's numbering: a new session starts it empty.
 	TrapBook traps;
 	bool     trapsFullSaid = false;
+	// Which world the host's game last said it is in (kHostWorld): the doors and traps above are that world's.
+	std::optional<std::uint64_t> hostWorld;
 
 	const auto send = [&](const PeerKey& a_to, const std::vector<std::uint8_t>& a_packet, bool a_reliable) {
 		transports[a_to.first]->Send(a_to.second, a_packet, a_reliable);
@@ -764,6 +766,7 @@ void Server::Run()
 			pickupsFullSaid = false;
 			traps.Clear();  // ... and what became of its traps
 			trapsFullSaid = false;
+			hostWorld.reset();
 		} else if (otherOrder) {
 			// Not their name, and no player number yet: where they come from (masked) says which joiner it was.
 			log(std::format("server: {} has another load order ({}); its form IDs are translated by plugin name", transports[a_key.first]->Describe(a_key.second),
@@ -1068,6 +1071,8 @@ void Server::Run()
 				}
 			}
 			break;
+		case MT::kHostWorld:
+		case MT::kHostForgot:
 		case MT::kHostRefs:
 		case MT::kHostTraps:
 			// What the host's world remembers from before this session (docs/DESIGN.md, "The world's record"): it fills in
@@ -1079,7 +1084,26 @@ void Server::Run()
 				}
 				break;
 			}
-			if (const auto batch = Protocol::DecodeHostRefs(a_data)) {
+			if (const auto now = Protocol::DecodeHostWorld(a_data)) {
+				// Another character loaded, or a new game: the session's doors and traps were the old world's. An older save of the
+				// same one keeps them, and is brought to them. The host hears it back after every word passed on before it: its
+				// game makes none of those (they are of the world before).
+				if (hostWorld && *hostWorld != now->world) {
+					log(std::format("server: the host is in another world: {} doors' states and {} traps of the last one forgotten", refs.Size(), traps.Size()));
+					refs.Clear();
+					refsFullSaid = false;
+					traps.Clear();
+					trapsFullSaid = false;
+					broadcast(Protocol::Encode(*now), true, &a_key);
+				}
+				hostWorld = now->world;
+				send(a_key, Protocol::Encode(*now), true);
+			} else if (const auto gone = Protocol::DecodeHostForgot(a_data)) {
+				for (const auto ref : gone->refs) {
+					refs.Forget(ref);
+					traps.Forget(ref);
+				}
+			} else if (const auto batch = Protocol::DecodeHostRefs(a_data)) {
 				for (const auto& state : batch->states) {
 					Protocol::RefState out;
 					const auto         take = refs.Fill(state, out);

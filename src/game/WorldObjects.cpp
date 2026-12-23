@@ -68,6 +68,7 @@ namespace WorldObjects
 		RefRules::Book      book;
 		RefRules::Outbox    outbox;
 		RefRules::Pending   pending;
+		RefRules::LateWords late;
 		RefRules::Again     again;     // reports the server answered busy, to send again
 		RefRules::Settle    settle;    // a friend's use made here: its script runs before the words it caused apply
 		RefRules::OpenWatch watch;     // open states read near our player, for changes no event told of
@@ -440,6 +441,37 @@ namespace WorldObjects
 			return facts;
 		}
 
+		// The cell our player is in; 0 when none.
+		std::uint32_t OurCell()
+		{
+			const auto player = Player();
+			const auto cell = player ? player->GetParentCell() : nullptr;
+			return cell ? cell->GetFormID() : 0;
+		}
+
+		// A word that comes late, on a door in the cell our player is in: LateWords.
+		void Late(const RefState& a_state)
+		{
+			late.Heard(a_state.refId, a_state.cell, OurCell());
+		}
+
+		// Its lock alone, which is read without its 3D too.
+		void ReadLock(RE::TESObjectREFR* a_ref, RefState& a_out)
+		{
+			if (const auto lock = a_ref->GetLock()) {
+				a_out.locked = lock->IsLocked() ? RefState::kYes : RefState::kNo;
+				// locked: the game's own level (a leveled lock scaled to this player); unlocked: the lock's own number,
+				// unless it is leveled (its level then depends on the player, so it is not said)
+				if (lock->IsLocked()) {
+					a_out.lockLevel = RefRules::LevelOf(static_cast<int>(lock->GetLockLevel(a_ref)));
+				} else if (!lock->flags.any(RE::REFR_LOCK::Flag::kLeveled)) {
+					a_out.lockLevel = RefRules::LevelOfBase(lock->baseLevel);
+				}
+			} else {
+				a_out.locked = RefState::kNo;
+			}
+		}
+
 		// What the reference reads here, whole: its open state (none for what has none) and its lock (a reference with
 		// no lock reads unlocked, its level not known).
 		RefState Read(RE::TESObjectREFR* a_ref)
@@ -448,18 +480,7 @@ namespace WorldObjects
 			state.refId = a_ref->GetFormID();
 			state.cell = WorldRecord::CellOf(a_ref);
 			state.open = RefRules::OpenOf(static_cast<int>(RE::BGSOpenCloseForm::GetOpenState(a_ref)));
-			if (const auto lock = a_ref->GetLock()) {
-				state.locked = lock->IsLocked() ? RefState::kYes : RefState::kNo;
-				// locked: the game's own level (a leveled lock scaled to this player); unlocked: the lock's own number,
-				// unless it is leveled (its level then depends on the player, so it is not said)
-				if (lock->IsLocked()) {
-					state.lockLevel = RefRules::LevelOf(static_cast<int>(lock->GetLockLevel(a_ref)));
-				} else if (!lock->flags.any(RE::REFR_LOCK::Flag::kLeveled)) {
-					state.lockLevel = RefRules::LevelOfBase(lock->baseLevel);
-				}
-			} else {
-				state.locked = RefState::kNo;
-			}
+			ReadLock(a_ref, state);
 			return state;
 		}
 
@@ -606,14 +627,18 @@ namespace WorldObjects
 				return false;
 			}
 			const auto shares = RefRules::Of(FactsOf(ref));
-			const auto change = RefRules::Plan(a_want, RefRules::Shared(Read(ref), shares));
-			// This world has it, from here on (its record): the parts such a reference shares.
-			auto made = RefRules::Shared(a_want, shares);
-			made.cell = WorldRecord::CellOf(ref);
-			WorldRecord::Made(made);
+			const auto whole = RefRules::Plan(a_want, RefRules::Shared(Read(ref), shares));
+			const auto change = late.Holds(a_want.refId) ? RefRules::Gently(whole) : whole;
+			const bool all = change == whole;  // else the rest waits until our player has left the cell
+			if (all) {
+				// This world has it, from here on (its record): the parts such a reference shares.
+				auto made = RefRules::Shared(a_want, shares);
+				made.cell = WorldRecord::CellOf(ref);
+				WorldRecord::Made(made);
+			}
 			if (!change.Any()) {
-				++counts.same;
-				return true;
+				counts.same += all ? 1 : 0;
+				return all;
 			}
 			NoteThread("a door's lock or open state written");
 			if (change.locked || change.level) {
@@ -639,7 +664,7 @@ namespace WorldObjects
 			logs::info("World: {:08X} ({}) brought to the session's word:{}{}{}", ref->GetFormID(), RefRules::KindName(FactsOf(ref)),
 				change.open ? (*change.open ? " opened" : " closed") : "", change.locked ? (*change.locked ? " locked" : " unlocked") : "",
 				change.level ? std::format(" level {}", *change.level) : "");
-			return true;
+			return all;
 		}
 
 		// ---- what a use did: the game side of UseRules ----
@@ -1524,6 +1549,7 @@ namespace WorldObjects
 			book.Clear();
 			outbox.Clear();
 			pending.Clear();
+			late.Clear();
 			again.Clear();
 			settle.Clear();
 			watch.Clear();
@@ -1579,7 +1605,7 @@ namespace WorldObjects
 		if (std::exchange(askAgain, false)) {
 			a_send(Protocol::Writer{ Protocol::MessageType::kAskRefStates }.Data());
 			++counts.asks;
-			logs::info("World: asked the session for every door's state again (a load)");
+			logs::info("World: asked the session for every door's state again (a load, or the host's new world)");
 		}
 		for (const auto& event : TakeQueue()) {
 			++counts.events;
@@ -1623,6 +1649,7 @@ namespace WorldObjects
 			++counts.resent;
 			LookAgain(parts, a_send, now);
 		}
+		late.At(OurCell());
 		// The words that wait: for their reference to load, or for a friend's use made here to settle.
 		if (now >= nextRetry && pending.Size() != 0 && !settle.Active(now)) {
 			nextRetry = now + RefRules::RETRY_EVERY;
@@ -1665,8 +1692,49 @@ namespace WorldObjects
 	void Owed(const std::vector<RefState>& a_states)
 	{
 		for (const auto& state : a_states) {
+			Late(state);
 			pending.Add(state);
 		}
+	}
+
+	std::vector<RefState> AsTheyAre(const std::vector<RefState>& a_states)
+	{
+		std::vector<RefState> out;
+		for (const auto& state : a_states) {
+			const auto ref = Find(state.refId);
+			if (!ref || ref->IsDeleted()) {
+				continue;  // not in memory: the record's word is all there is
+			}
+			const auto shares = RefRules::Of(FactsOf(ref));
+			RefState   read;
+			if (ref->Is3DLoaded()) {
+				read = Read(ref);
+			} else {
+				read.refId = state.refId;
+				ReadLock(ref, read);
+			}
+			auto now = Protocol::MergeRefState(state, RefRules::Shared(read, shares));
+			if (!now.SameState(state)) {
+				out.push_back(now);
+			}
+		}
+		return out;
+	}
+
+	void Forgotten(const std::vector<std::uint32_t>& a_refs)
+	{
+		for (const auto id : a_refs) {
+			book.Forget(id);
+		}
+	}
+
+	void HostWorldNew()
+	{
+		book.Clear();
+		pending.Clear();
+		late.Clear();
+		again.Clear();
+		askAgain = ourId != 0;
 	}
 
 	void Heard(const RefState& a_state)
@@ -1680,6 +1748,11 @@ namespace WorldObjects
 			return;
 		}
 		const auto want = book.Known(a_state.refId).value_or(a_state);
+		if (a_state.playerId == 0) {
+			Late(a_state);  // the session's word again, or the host's world's: not something done just now
+		} else {
+			late.Drop(a_state.refId);
+		}
 		if (a_state.open != RefState::kUnknown && settle.Active(Clock::now())) {
 			// A friend's use is being made here: its script moves this first (RefRules::Settle), the word after.
 			++counts.settled;

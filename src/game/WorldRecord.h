@@ -37,6 +37,12 @@ namespace WorldRecord
 	// A trap's word can't be made here: no longer owed.
 	void CantMake(std::uint32_t a_trap);
 
+	// The host's game, from its welcome or a load until the server has heard which world it is in now: the session's words on
+	// doors and traps are of the world before, and are not made.
+	[[nodiscard]] bool OldWorld();
+	// kHostWorld: the host's own come back, or (true) another player's game is told that the host is in another world.
+	[[nodiscard]] bool Heard(const Protocol::HostWorld& a_msg);
+
 	void Welcomed(bool a_host);
 	void Clear();
 	// Once a tick while in a session and let in, before WorldObjects and Traps: the host's record said, each cell of it once

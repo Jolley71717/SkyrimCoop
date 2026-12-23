@@ -106,6 +106,9 @@ public:
 		return it->second.entry;
 	}
 
+	// No word on it any more: the host's world has it as it was made.
+	void Forget(std::uint32_t a_ref) { known.erase(a_ref); }
+
 	[[nodiscard]] std::size_t Size() const { return known.size(); }
 
 	void Clear()

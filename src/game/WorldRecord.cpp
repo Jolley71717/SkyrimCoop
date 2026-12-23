@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <mutex>
+#include <random>
 #include <tuple>
 #include <unordered_set>
 
@@ -34,6 +35,13 @@ namespace WorldRecord
 		std::unordered_set<std::uint32_t> told;    // the cells told this session
 		Clock::time_point                 nextLook{};
 		bool                              hooked = false;
+		std::atomic<bool>                 hosting = false;  // as host, for the loader's thread
+		// The host's game: its world is to be said (a welcome, a load), and how many times it was said and not heard back yet.
+		// Until it is, the session's words on doors and traps are of the world before.
+		bool                       sayWorld = false;
+		int                        worldsOut = 0;
+		std::vector<std::uint32_t> toForget;  // for the server: what the game put back
+		Clock::time_point          nextOwedLook{};
 		struct Counts
 		{
 			std::uint64_t forgotten = 0;  // entries gone with cells the game reset
@@ -42,6 +50,33 @@ namespace WorldRecord
 			std::uint64_t owedHere = 0;   // told ones this world is still to be brought to
 		};
 		Counts counts;
+
+		std::uint64_t NewWorldId()
+		{
+			std::random_device random;
+			std::uint64_t      id = 0;
+			while (id == 0) {
+				id = std::uint64_t{ random() } << 32 | random();
+			}
+			return id;
+		}
+
+		Record Fresh()
+		{
+			Record record;
+			record.world = NewWorldId();
+			return record;
+		}
+
+		// Another world, or the same loaded again: the server hears which.
+		void WorldChanged()
+		{
+			std::lock_guard guard{ lock };
+			told.clear();
+			toForget.clear();
+			nextLook = {};
+			sayWorld = host;
+		}
 
 		RE::TESObjectCELL* CellForm(std::uint32_t a_cell)
 		{
@@ -93,6 +128,9 @@ namespace WorldRecord
 			if (const auto zone = ZoneOf(cell)) {
 				facts.zone = WorldRecordRules::Zone{ .neverResets = zone->data.flags.any(RE::ENCOUNTER_ZONE_DATA::Flag::kNeverResets),
 					.detach = zone->gameData.detachTime, .reset = zone->gameData.resetTime };
+				const auto player = RE::PlayerCharacter::GetSingleton();
+				const auto ours = player ? player->GetParentCell() : nullptr;
+				facts.inZone = ours && ZoneOf(ours) == zone;
 			}
 			return facts;
 		}
@@ -129,8 +167,10 @@ namespace WorldRecord
 			const auto left = a_cell ? detachTime(a_cell) : 0;  // the decision clears it
 			const bool result = originalDecide(a_cell);
 			decided.fetch_add(1, std::memory_order_relaxed);
-			if (WorldRecordRules::WasReset(left, result)) {
-				kept.resets.Push(a_cell->GetFormID(), NowHour(), world);
+			const bool reset = WorldRecordRules::WasReset(left, result);
+			const bool alone = !hosting.load(std::memory_order_relaxed);
+			if (a_cell && (reset || alone)) {
+				kept.resets.Push({ .cell = a_cell->GetFormID(), .hour = NowHour(), .reset = reset, .alone = alone }, world);
 			}
 			return result;
 		}
@@ -147,10 +187,14 @@ namespace WorldRecord
 			for (const auto& gone : kept.Forgotten()) {
 				{
 					std::lock_guard guard{ lock };
-					counts.forgotten += gone.entries;
+					counts.forgotten += gone.made.size() + gone.owed;
+					if (host) {
+						toForget.insert(toForget.end(), gone.made.begin(), gone.made.end());
+						told.erase(gone.reset.cell);
+					}
 				}
-				logs::info("Record: the game put cell {:08X} back as it was made at hour {}; {} door(s) and trap(s) of it forgotten", gone.reset.cell, gone.reset.hour,
-					gone.entries);
+				logs::info("Record: cell {:08X} {} at hour {}; {} door(s) and trap(s) of it forgotten, and {} a session said that this world never got", gone.reset.cell,
+					gone.reset.reset ? "put back as it was made" : "came in with no session", gone.reset.hour, gone.made.size(), gone.owed);
 			}
 		}
 	}
@@ -175,34 +219,52 @@ namespace WorldRecord
 			return 0;
 		}
 		if (const auto world = a_ref->GetWorldspace(); world && world->persistentCell == cell) {
+			// The cells round our player are the main thread's own: the worldspace's map of all its cells is the loader's too.
+			cell = nullptr;
 			const auto at = a_ref->GetPosition();
-			const auto grid = [](float a_v) { return static_cast<std::int16_t>(std::floor(a_v / 4096.0f)); };
-			const auto it = world->cellMap.find(RE::CellID{ grid(at.y), grid(at.x) });
-			cell = it != world->cellMap.end() ? it->second : nullptr;
+			const auto grid = [](float a_v) { return static_cast<std::int32_t>(std::floor(a_v / 4096.0f)); };
+			const auto tes = RE::TES::GetSingleton();
+			const auto cells = tes ? tes->gridCells : nullptr;
+			for (std::uint32_t x = 0; cells && !cell && x < cells->length; ++x) {
+				for (std::uint32_t y = 0; !cell && y < cells->length; ++y) {
+					const auto one = cells->GetCell(x, y);
+					const auto place = one && one->GetRuntimeData().worldSpace == world ? one->GetCoordinates() : nullptr;
+					if (place && place->cellX == grid(at.x) && place->cellY == grid(at.y)) {
+						cell = one;
+					}
+				}
+			}
 		}
 		return cell && !FormIds::IsRuntime(cell->GetFormID()) ? cell->GetFormID() : 0;
 	}
 
+	// Without the hook nothing is kept either: a reset is not seen, and what it took would be told once the hook works again.
 	void Made(const Protocol::RefState& a_state)
 	{
+		if (!hooked) {
+			return;
+		}
 		kept.With([&](Record& a_record) { a_record.Note(a_state); });
 	}
 
 	void Made(const Protocol::Trap& a_trap)
 	{
+		if (!hooked) {
+			return;
+		}
 		kept.With([&](Record& a_record) { a_record.Note(a_trap); });
 	}
 
 	void Owe(const Protocol::RefState& a_state)
 	{
-		if (IsHost()) {
+		if (hooked && IsHost()) {
 			kept.With([&](Record& a_record) { a_record.Note(a_state, true); });
 		}
 	}
 
 	void Owe(const Protocol::Trap& a_trap)
 	{
-		if (IsHost()) {
+		if (hooked && IsHost()) {
 			kept.With([&](Record& a_record) { a_record.Note(a_trap, true); });
 		}
 	}
@@ -216,8 +278,12 @@ namespace WorldRecord
 	{
 		std::lock_guard guard{ lock };
 		host = a_host;
+		hosting.store(a_host, std::memory_order_relaxed);
 		told.clear();
+		toForget.clear();
 		nextLook = {};
+		sayWorld = a_host;
+		worldsOut = 0;
 		if (host && !hooked) {
 			logs::warn("Record: a cell's reset is not seen in this game: the doors and traps changed before this session are not told to it");
 		}
@@ -227,16 +293,60 @@ namespace WorldRecord
 	{
 		std::lock_guard guard{ lock };
 		host = false;
+		hosting.store(false, std::memory_order_relaxed);
 		told.clear();
+		toForget.clear();
+		sayWorld = false;
+		worldsOut = 0;
+	}
+
+	bool OldWorld()
+	{
+		std::lock_guard guard{ lock };
+		return host && (sayWorld || worldsOut > 0);
+	}
+
+	bool Heard(const Protocol::HostWorld&)
+	{
+		std::lock_guard guard{ lock };
+		if (host && worldsOut > 0) {
+			--worldsOut;
+		}
+		return !host;
 	}
 
 	void Frame(const SendFn& a_send)
 	{
+		if (!IsHost() || !LocalPlayer::InWorld()) {
+			return;
+		}
+		const auto world = kept.With([](Record& a_record) {
+			if (a_record.world == 0) {
+				a_record.world = NewWorldId();
+			}
+			return a_record.world;
+		});
+		bool                       say = false;
+		std::vector<std::uint32_t> gone;
+		{
+			std::lock_guard guard{ lock };
+			say = std::exchange(sayWorld, false);
+			worldsOut += say ? 1 : 0;
+			gone = std::exchange(toForget, {});
+		}
+		if (say) {
+			a_send(Protocol::Encode(Protocol::HostWorld{ world }));  // before anything else of it
+		}
+		WorldObjects::Forgotten(gone);
+		for (std::size_t at = 0; at < gone.size(); at += Protocol::MAX_HOST_FORGOT) {
+			const auto end = (std::min)(gone.size(), at + Protocol::MAX_HOST_FORGOT);
+			a_send(Protocol::Encode(Protocol::HostForgot{ { gone.begin() + static_cast<std::ptrdiff_t>(at), gone.begin() + static_cast<std::ptrdiff_t>(end) } }));
+		}
 		std::vector<std::uint32_t> cells;
 		{
 			std::lock_guard guard{ lock };
 			const auto      now = Clock::now();
-			if (!host || !hooked || now < nextLook || !LocalPlayer::InWorld()) {
+			if (!hooked || now < nextLook) {
 				return;
 			}
 			nextLook = now + LOOK_EVERY;
@@ -256,7 +366,19 @@ namespace WorldRecord
 			return;
 		}
 		// The resets seen up to now taken first (Kept::With): one seen since the cells were judged is not overtaken.
-		const auto said = kept.With([&](Record& a_record) { return a_record.Tell([&](std::uint32_t a_cell) { return stand.contains(a_cell); }); });
+		auto said = kept.With([&](Record& a_record) { return a_record.Tell([&](std::uint32_t a_cell) { return stand.contains(a_cell); }); });
+		// What changed while our player was elsewhere (a quest that locks a door) is not in the record: a door in memory is
+		// told as it is. One this world is still to be brought to is told as the session said it.
+		std::vector<Protocol::RefState> ours;
+		for (const auto& door : said.doors) {
+			if (std::ranges::find(said.owedDoors, door.refId, &Protocol::RefState::refId) == said.owedDoors.end()) {
+				ours.push_back(door);
+			}
+		}
+		for (const auto& now : WorldObjects::AsTheyAre(ours)) {
+			*std::ranges::find(said.doors, now.refId, &Protocol::RefState::refId) = now;
+			Made(now);
+		}
 		{
 			std::lock_guard guard{ lock };
 			told.insert(stand.begin(), stand.end());
@@ -278,31 +400,40 @@ namespace WorldRecord
 
 	void AfterLoad()
 	{
-		std::lock_guard guard{ lock };
-		told.clear();
-		nextLook = {};
+		WorldChanged();
 	}
 
 	void Tick()
 	{
 		kept.With([](Record&) {});
+		// What a session said and this world never got goes once our player has its cell loaded with no session: what they
+		// see there is this world. The decision on a cell coming in says so too (Decide); this is for one that was in already.
+		if (const auto now = Clock::now(); !IsHost() && now >= nextOwedLook && LocalPlayer::InWorld()) {
+			nextOwedLook = now + LOOK_EVERY;
+			for (const auto cell : kept.With([](Record& a_record) { return a_record.CellsOwed(); })) {
+				if (const auto form = CellForm(cell); form && form->IsAttached()) {
+					const auto gone = kept.With([&](Record& a_record) { return a_record.ForgetOwed(cell); });
+					logs::info("Record: our player is in cell {:08X} with no session: {} word(s) of a session this world never got forgotten", cell, gone);
+				}
+			}
+		}
 		SayForgotten();
 	}
 
 	void NewGame()
 	{
-		kept.NewWorld();
-		std::lock_guard guard{ lock };
-		told.clear();
-		nextLook = {};
+		kept.NewWorld(Fresh());
+		WorldChanged();
 	}
 
 	void WriteCoSave(SKSE::SerializationInterface* a_intf)
 	{
-		const auto [bytes, doors, traps] = kept.With([](Record& a_record) { return std::tuple{ a_record.Save(), a_record.Doors(), a_record.Traps() }; });
-		if (doors + traps == 0) {
-			return;
-		}
+		const auto [bytes, doors, traps] = kept.With([](Record& a_record) {
+			if (a_record.world == 0) {
+				a_record.world = NewWorldId();
+			}
+			return std::tuple{ a_record.Save(), a_record.Doors(), a_record.Traps() };
+		});
 		if (!a_intf->OpenRecord(COSAVE_WORLD, COSAVE_WORLD_VERSION)) {
 			logs::warn("Co-save: could not open the world's record");
 			return;
@@ -316,7 +447,7 @@ namespace WorldRecord
 
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
 	{
-		kept.NewWorld();  // what the old world still says is not this one's
+		kept.NewWorld(Fresh());  // what the old world still says is not this one's
 		if (a_version != COSAVE_WORLD_VERSION || a_length > Record::MAX_BYTES) {
 			logs::warn("Co-save: a world's record that can't be read (version {}, {} bytes); skipped", a_version, a_length);
 			return;
@@ -335,6 +466,12 @@ namespace WorldRecord
 			return;
 		}
 		logs::info("Co-save: the world's record read ({} door(s), {} trap(s))", loaded->Doors(), loaded->Traps());
+		if (!hooked && !loaded->Empty()) {
+			logs::warn("Co-save: its entries are not kept: a cell's reset is not seen in this game");
+			const auto world = loaded->world;
+			loaded = Record{};
+			loaded->world = world;
+		}
 		kept.NewWorld(std::move(*loaded));
 	}
 
@@ -388,6 +525,6 @@ namespace WorldRecord
 		const auto facts = FactsOf(cell);
 		return out + std::format(" cell={:08X} here={} attached={} now={} left={} hours={}/{} cleared={} zone={} fate={}", cell, facts.here ? 1 : 0, facts.attached ? 1 : 0,
 					   facts.now, facts.detach, facts.hours, facts.hoursCleared, facts.cleared ? 1 : 0,
-					   facts.zone ? std::format("{}/{}/{}", facts.zone->neverResets ? 1 : 0, facts.zone->detach, facts.zone->reset) : "none", FateName(Judge(facts)));
+					   facts.zone ? std::format("{}/{}/{}/{}", facts.zone->neverResets ? 1 : 0, facts.zone->detach, facts.zone->reset, facts.inZone ? "in" : "out") : "none", FateName(Judge(facts)));
 	}
 }

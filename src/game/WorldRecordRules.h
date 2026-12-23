@@ -60,6 +60,7 @@ namespace WorldRecordRules
 		std::uint32_t       hoursCleared = 0;  // iHoursToRespawnCellCleared
 		bool                cleared = false;   // its location was cleared
 		std::optional<Zone> zone;              // its encounter zone decides when it has one
+		bool                inZone = false;    // our player is in that zone now
 	};
 
 	// What the game will decide when the cell next comes in (its decision: AE +2C3DC0, SE +269630): left for strictly more
@@ -86,6 +87,11 @@ namespace WorldRecordRules
 			if (a_facts.zone->neverResets) {
 				return Fate::kStands;
 			}
+			if (a_facts.inZone) {
+				// Its own time runs from when our player last left it, and is looked at only as they enter: a room behind us in
+				// the zone we are in resets only if the zone did since that room was left.
+				return a_facts.zone->reset > a_facts.detach ? Fate::kResets : Fate::kStands;
+			}
 			return a_facts.zone->reset > a_facts.detach || a_facts.zone->detach == FORCED || over(a_facts.zone->detach) ? Fate::kResets : Fate::kStands;
 		}
 		return over(a_facts.detach) ? Fate::kResets : Fate::kStands;
@@ -95,7 +101,7 @@ namespace WorldRecordRules
 	// answer. It answers yes for a cell never left too, its first fill, which puts nothing back.
 	[[nodiscard]] constexpr bool WasReset(std::uint32_t a_detachBefore, bool a_result) { return a_result && a_detachBefore != 0; }
 
-	// The resets seen, from the threads cells load on to the tick. A decision belongs to the world it began in (World, read
+	// The decisions seen that the record goes by, from the threads cells load on to the tick. A decision belongs to the world it began in (World, read
 	// before the game decides): one begun before a load or a new game says nothing of the world after it.
 	class ResetQueue
 	{
@@ -104,6 +110,8 @@ namespace WorldRecordRules
 		{
 			std::uint32_t cell = 0;
 			std::uint32_t hour = 0;  // the game's, whole
+			bool          reset = true;   // put back as it was made (WasReset); else it only came in
+			bool          alone = false;  // while this game hosted no session
 		};
 
 		ResetQueue() { waiting.reserve(256); }
@@ -114,11 +122,11 @@ namespace WorldRecordRules
 			return world;
 		}
 
-		void Push(std::uint32_t a_cell, std::uint32_t a_hour, std::uint32_t a_world)
+		void Push(const Reset& a_reset, std::uint32_t a_world)
 		{
 			std::lock_guard guard{ lock };
 			if (a_world == world) {
-				waiting.push_back({ a_cell, a_hour });
+				waiting.push_back(a_reset);
 			}
 		}
 
@@ -150,6 +158,10 @@ namespace WorldRecordRules
 	class Record
 	{
 	public:
+		// Which world this is: a number made at a new game (or for a save from before there was one) and kept in every save of
+		// it since, so the server can tell an older save of one character from another character. 0: none given yet.
+		std::uint64_t world = 0;
+
 		static constexpr std::size_t MAX = 4096;  // of each kind: what a game holds of words that wait (RefRules::MAX_PENDING)
 
 		struct Door
@@ -200,11 +212,39 @@ namespace WorldRecordRules
 			}
 		}
 
-		// Everything in a_cell, forgotten: how many entries.
-		std::size_t Forget(std::uint32_t a_cell)
+		// What this world had in a_cell, forgotten: the game put it back. The references. What is owed there stays: the session
+		// said it, and it is made here once the cell is in.
+		std::vector<std::uint32_t> ForgetMade(std::uint32_t a_cell)
 		{
-			return std::erase_if(doors, [&](const auto& a_e) { return a_e.second.state.cell == a_cell; }) +
-			       std::erase_if(traps, [&](const auto& a_e) { return a_e.second.trap.cell == a_cell; });
+			std::vector<std::uint32_t> gone;
+			std::erase_if(doors, [&](const auto& a_e) { return !a_e.second.owed && a_e.second.state.cell == a_cell && (gone.push_back(a_e.first), true); });
+			std::erase_if(traps, [&](const auto& a_e) { return !a_e.second.owed && a_e.second.trap.cell == a_cell && (gone.push_back(a_e.first), true); });
+			return gone;
+		}
+
+		// What is owed in a_cell, forgotten: our player has the cell loaded with no session, so what they see there is what
+		// this world is. How many.
+		std::size_t ForgetOwed(std::uint32_t a_cell)
+		{
+			return std::erase_if(doors, [&](const auto& a_e) { return a_e.second.owed && a_e.second.state.cell == a_cell; }) +
+			       std::erase_if(traps, [&](const auto& a_e) { return a_e.second.owed && a_e.second.trap.cell == a_cell; });
+		}
+
+		[[nodiscard]] std::vector<std::uint32_t> CellsOwed() const
+		{
+			std::unordered_set<std::uint32_t> cells;
+			for (const auto& [id, door] : doors) {
+				if (door.owed) {
+					cells.insert(door.state.cell);
+				}
+			}
+			for (const auto& [id, spent] : traps) {
+				if (spent.owed) {
+					cells.insert(spent.trap.cell);
+				}
+			}
+			cells.erase(0);
+			return { cells.begin(), cells.end() };
 		}
 
 		[[nodiscard]] std::vector<std::uint32_t> CellsNamed() const
@@ -284,16 +324,18 @@ namespace WorldRecordRules
 		}
 
 		// ---- in the co-save (version 1) ----
-		// A count and the doors (ref, cell, open, locked, lock level, owed), then a count and the traps (ref, base, cell, kind,
+		// The world's number, then a count and the doors (ref, cell, open, locked, lock level, owed), then a count and the traps (ref, base, cell, kind,
 		// phase, owed), each oldest first; whole numbers of 4 bytes and bytes, little-endian.
 		static constexpr std::size_t DOOR_BYTES = 12;
 		static constexpr std::size_t TRAP_BYTES = 15;
-		static constexpr std::size_t MAX_BYTES = 8 + MAX * (DOOR_BYTES + TRAP_BYTES);
+		static constexpr std::size_t MAX_BYTES = 16 + MAX * (DOOR_BYTES + TRAP_BYTES);
 
 		[[nodiscard]] std::vector<std::uint8_t> Save() const
 		{
 			std::vector<std::uint8_t> out;
-			out.reserve(8 + doors.size() * DOOR_BYTES + traps.size() * TRAP_BYTES);
+			out.reserve(16 + doors.size() * DOOR_BYTES + traps.size() * TRAP_BYTES);
+			Put(out, static_cast<std::uint32_t>(world));
+			Put(out, static_cast<std::uint32_t>(world >> 32));
 			Put(out, static_cast<std::uint32_t>(doors.size()));
 			for (const auto* door : InOrder(doors)) {
 				Put(out, door->state.refId);
@@ -337,8 +379,10 @@ namespace WorldRecordRules
 				const std::optional<std::uint32_t> resolved = a_id != 0 ? a_resolve(a_id) : std::nullopt;
 				return resolved.value_or(0);
 			};
+			const auto low = number();
+			out.world = std::uint64_t{ number() } << 32 | low;
 			const auto doorCount = number();
-			if (!ok || doorCount > MAX) {
+			if (!ok || out.world == 0 || doorCount > MAX) {
 				return std::nullopt;
 			}
 			for (std::uint32_t i = 0; i < doorCount; ++i) {
@@ -412,11 +456,18 @@ namespace WorldRecordRules
 		std::uint64_t                            last = 0;
 	};
 
-	// The record and the resets seen, kept in order: every reset seen is taken before anything is noted, said or saved, so one
+	// The record and the decisions seen, kept in order: every one seen is taken before anything is noted, said or saved, so one
 	// just seen is never overtaken, and none reaches the record of another world. Any thread.
 	class Kept
 	{
 	public:
+		struct Gone
+		{
+			ResetQueue::Reset          reset;
+			std::vector<std::uint32_t> made;      // the references this world had words on
+			std::size_t                owed = 0;  // words of a session this world never got
+		};
+
 		ResetQueue resets;
 
 		// a_do with the record, up to date.
@@ -425,9 +476,16 @@ namespace WorldRecordRules
 		{
 			std::lock_guard guard{ lock };
 			for (const auto& reset : resets.Take()) {
-				++seen;
-				if (const auto gone = record.Forget(reset.cell); gone != 0) {
-					forgotten.push_back({ reset, gone });
+				Gone gone{ .reset = reset };
+				if (reset.reset) {
+					++seen;
+					gone.made = record.ForgetMade(reset.cell);
+				}
+				if (reset.alone) {
+					gone.owed = record.ForgetOwed(reset.cell);
+				}
+				if (!gone.made.empty() || gone.owed != 0) {
+					forgotten.push_back(std::move(gone));
 				}
 			}
 			return a_do(record);
@@ -442,12 +500,7 @@ namespace WorldRecordRules
 			forgotten.clear();
 		}
 
-		struct Gone
-		{
-			ResetQueue::Reset reset;
-			std::size_t       entries = 0;
-		};
-		// The resets that took something with them since last asked, for the log.
+		// Those that took something with them since last asked, for the log.
 		[[nodiscard]] std::vector<Gone> Forgotten()
 		{
 			std::lock_guard guard{ lock };

@@ -344,6 +344,12 @@ namespace Session
 					MapShare::Started();
 					Pickups::Welcomed(playerId);  // ... and what players took from the world: the server sends what it holds
 					Traps::Welcomed(playerId);    // ... and its traps: the server sends what it holds
+					if (playerId == hostId) {
+						// The server has not heard which world this is yet: what it sends with the welcome may be of another, so it
+						// is asked for again once it has (WorldRecord::OldWorld).
+						WorldObjects::AfterLoad();
+						Traps::AfterLoad();
+					}
 					logs::info("Session: in the session as player {} (the host is player {}){}", playerId, hostId,
 						role == Role::kFriend ? std::format(", {} ms after asking", std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - joinedAt).count()) : "");
 				}
@@ -390,8 +396,15 @@ namespace Session
 				}
 				break;
 			case Protocol::MessageType::kRemoteRefState:
-				if (const auto msg = Protocol::DecodeRefState(a_data); msg && welcomed) {
+				if (const auto msg = Protocol::DecodeRefState(a_data); msg && welcomed && !WorldRecord::OldWorld()) {
 					WorldObjects::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kHostWorld:
+				if (const auto msg = Protocol::DecodeHostWorld(a_data); msg && welcomed && WorldRecord::Heard(*msg)) {
+					logs::info("Session: the host is in another world: its doors and traps are asked for afresh");
+					WorldObjects::HostWorldNew();
+					Traps::HostWorldNew();
 				}
 				break;
 			case Protocol::MessageType::kRefRefused:
@@ -655,7 +668,7 @@ namespace Session
 				}
 				break;
 			case Protocol::MessageType::kRemoteTraps:
-				if (const auto msg = Protocol::DecodeTrapBatch(a_data); msg && welcomed) {
+				if (const auto msg = Protocol::DecodeTrapBatch(a_data); msg && welcomed && !WorldRecord::OldWorld()) {
 					Traps::Heard(*msg);
 				}
 				break;

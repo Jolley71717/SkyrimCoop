@@ -835,3 +835,43 @@ TEST("server: an ask for every door past its budget is answered later, not dropp
 	REQUIRE(owed);
 	CHECK(Protocol::DecodeRefState(*owed)->refId == 0x400);
 }
+
+// ---- a word that comes late ----------------------------------------------------------------------------------------
+
+TEST("ref rules: made gently a door is opened and unlocked, never shut or locked")
+{
+	using RefRules::Change;
+	CHECK(RefRules::Gently(Change{ .open = true, .locked = false, .level = std::uint8_t{ 25 } }) == (Change{ .open = true, .locked = false, .level = std::uint8_t{ 25 } }));
+	CHECK(!RefRules::Gently(Change{ .open = false }).Any());
+	CHECK(!RefRules::Gently(Change{ .locked = true, .level = std::uint8_t{ 50 } }).Any());
+	CHECK(RefRules::Gently(Change{ .open = false, .locked = false }) == Change{ .locked = false });
+}
+
+TEST("ref rules: a late word on a door where our player is stays gentle until they have left the cell, or a player says it now")
+{
+	RefRules::LateWords late;
+	late.Heard(0x10, 0x100, 0x100);
+	late.Heard(0x11, 0x101, 0x100);  // another cell: made whole
+	late.Heard(0x12, 0, 0);          // neither known
+	late.Heard(0x13, 0x100, 0x100);
+	CHECK(late.Holds(0x10));
+	CHECK(!late.Holds(0x11));
+	CHECK(!late.Holds(0x12));
+	late.At(0);  // a loading screen: not known where
+	late.At(0x100);
+	CHECK(late.Holds(0x10));
+	late.Drop(0x13);
+	CHECK(!late.Holds(0x13));
+	late.At(0x101);
+	CHECK(!late.Holds(0x10));
+}
+
+TEST("ref rules: a door the session has no word on any more is news as it is said again")
+{
+	RefRules::Book book;
+	const Protocol::RefState open{ .refId = 0x10, .open = Protocol::RefState::kYes };
+	book.Heard(open, 1);
+	CHECK(!book.News(open));
+	book.Forget(0x10);
+	CHECK(book.News(open));
+}

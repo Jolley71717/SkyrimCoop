@@ -163,6 +163,7 @@ namespace FormTranslate
 		case MT::kRemoteTraps:
 		case MT::kHostRefs:
 		case MT::kHostTraps:
+		case MT::kHostForgot:
 		case MT::kQuestReward:
 		case MT::kRemoteQuestReward:
 			return true;
@@ -373,6 +374,22 @@ namespace FormTranslate
 				return true;
 			});
 			if (msg->states.empty()) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+			} else if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg);
+			}
+		}
+
+		// What the host's game put back: the references with an ID on the other side (none left is kDrop).
+		inline void ApplyHostForgot(std::span<const std::uint8_t> a_packet, Context& a_ctx)
+		{
+			auto msg = Protocol::DecodeHostForgot(a_packet);
+			if (!msg) {
+				return;
+			}
+			a_ctx.Entries(msg->refs, [&](std::uint32_t& a_ref) { return a_ctx.Key(a_ref); });
+			if (msg->refs.empty()) {
 				a_ctx.out.kind = Result::Kind::kDrop;
 			} else if (a_ctx.changed) {
 				a_ctx.out.kind = Result::Kind::kChanged;
@@ -832,6 +849,9 @@ namespace FormTranslate
 			break;
 		case MT::kHostRefs:
 			detail::ApplyHostRefs(a_packet, ctx);
+			break;
+		case MT::kHostForgot:
+			detail::ApplyHostForgot(a_packet, ctx);
 			break;
 		case MT::kActivate:
 		case MT::kRemoteActivate:

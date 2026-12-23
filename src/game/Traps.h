@@ -45,6 +45,8 @@ namespace Traps
 
 	// The host's own record's words this world does not have yet (WorldRecord): made here as a catch-up's are.
 	void Owed(const std::vector<Protocol::Trap>& a_traps);
+	// The host is in another world: the session's words were the last one's, and are asked for afresh.
+	void HostWorldNew();
 
 	// From the session: another player's words (kRemoteTraps), or the kept ones (catchUp).
 	void Heard(const Protocol::TrapBatch& a_batch);

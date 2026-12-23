@@ -82,6 +82,14 @@ public:
 
 	[[nodiscard]] std::size_t Size() const { return known.size(); }
 
+	// No word on it any more: the host's world has it as it was made.
+	void Forget(std::uint32_t a_refId)
+	{
+		if (known.erase(a_refId) != 0) {
+			std::erase(order, a_refId);
+		}
+	}
+
 	void Clear()
 	{
 		known.clear();

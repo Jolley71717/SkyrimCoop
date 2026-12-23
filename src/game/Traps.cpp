@@ -557,6 +557,7 @@ namespace Traps
 				++counts.verdicts[static_cast<std::size_t>(verdict)];
 				logs::warn("Traps: player {}'s word on {:08X} ({} {}) was made here {} times and it still reads {}; left as it is", word.playerId, word.ref,
 					KindName(word.kind), PhaseName(word.kind, word.phase), a_entry.attempts, TrapRules::LookName(facts.look));
+				WorldRecord::CantMake(word.ref);
 				waiting.Remove(word.ref);
 				return;
 			case Verdict::kFireLive:
@@ -584,7 +585,7 @@ namespace Traps
 					++counts.dispatchFailed;
 				}
 			}
-			Made(word, ref);
+			// Into the record once it reads so (Verdict::kNothing), not for the try.
 			watch.Applied(word.ref, a_now, verdict == Verdict::kRearm);
 			++a_entry.attempts;  // checked again after APPLY_QUIET: done when it reads the word's way
 			if (a_entry.attempts > 1 || !a_entry.catchUp || logged++ < MAX_LOGGED) {
@@ -861,12 +862,20 @@ namespace Traps
 	{
 		std::lock_guard guard{ stateLock };
 		ForgetWorld();
+		outbox.Clear();   // what the last world still had to say
 		askDue = active;  // in a session: the session's words again (our own come back with the save)
 	}
 
 	void NewGame()
 	{
 		AfterLoad();
+	}
+
+	void HostWorldNew()
+	{
+		std::lock_guard guard{ stateLock };
+		waiting.Clear();
+		askDue = active;
 	}
 
 	void Clear()
