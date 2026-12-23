@@ -9,7 +9,9 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <iterator>
 #include <optional>
+#include <set>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
@@ -547,9 +549,30 @@ namespace DropRules
 			}
 		}
 		// We took a drop: it is in our world.
-		void Took(std::uint32_t a_dropId) { Add(Entry()->taken, a_dropId); }
+		void Took(std::uint32_t a_dropId)
+		{
+			Add(Entry()->taken, a_dropId);
+			if (current != 0) {
+				unsaved.insert({ current, a_dropId });
+			}
+		}
 		// A take we could not finish: it is not in our world.
-		void Untook(std::uint32_t a_dropId) { Erase(Entry()->taken, a_dropId); }
+		void Untook(std::uint32_t a_dropId)
+		{
+			Erase(Entry()->taken, a_dropId);
+			unsaved.erase({ current, a_dropId });
+		}
+
+		// The takes of the session we are in that a save of this world holds, and the news that one was just written.
+		[[nodiscard]] std::vector<std::uint32_t> SavedTakes() const
+		{
+			std::vector<std::uint32_t> ids;
+			if (const auto s = Find(current)) {
+				std::ranges::copy_if(s->taken, std::back_inserter(ids), [&](std::uint32_t a_id) { return !unsaved.contains({ current, a_id }); });
+			}
+			return ids;
+		}
+		void MarkSaved() { unsaved.clear(); }
 
 		[[nodiscard]] bool HasMade(std::uint64_t a_nonce) const
 		{
@@ -601,6 +624,7 @@ namespace DropRules
 		bool Load(std::span<const std::uint8_t> a_bytes)
 		{
 			sessions.clear();
+			unsaved.clear();  // all it has is in that save
 			current = 0;
 			std::size_t   at = 0;
 			std::uint16_t version = 0;
@@ -647,6 +671,7 @@ namespace DropRules
 		void Clear()
 		{
 			sessions.clear();
+			unsaved.clear();
 			current = 0;
 		}
 
@@ -729,6 +754,8 @@ namespace DropRules
 		std::deque<Session> sessions;
 		std::uint64_t       current = 0;
 		Session             unbound;
+		// Takes (session, drop) no save holds yet. Not in the save itself: what a save has, it holds.
+		std::set<std::pair<std::uint64_t, std::uint32_t>> unsaved;
 	};
 
 	// ---- what lies in the session, as this game heard it ------------------------------------------------------------
@@ -813,14 +840,44 @@ namespace DropRules
 		bool                                           listing = false;
 	};
 
+	// ---- our items others took, kept until a save of theirs holds them -------------------------------------------------------
+
+	class Pledges
+	{
+	public:
+		void Lent(const Protocol::DroppedItem& a_drop) { items[a_drop.dropId] = a_drop; }
+		void Settled(std::uint32_t a_dropId) { items.erase(a_dropId); }  // the taker's save holds it, or it lies there again
+		// The server's word of all of them, in packets: in the place of what we had, once the last is here.
+		void Listed(const Protocol::DropList& a_list)
+		{
+			for (const auto& drop : a_list.drops) {
+				listed[drop.dropId] = drop;
+			}
+			if (a_list.last) {
+				items = std::exchange(listed, {});
+			}
+		}
+		[[nodiscard]] const std::map<std::uint32_t, Protocol::DroppedItem>& All() const { return items; }
+		[[nodiscard]] std::size_t Size() const { return items.size(); }
+		void Clear()
+		{
+			items.clear();
+			listed.clear();
+		}
+
+	private:
+		std::map<std::uint32_t, Protocol::DroppedItem> items;
+		std::map<std::uint32_t, Protocol::DroppedItem> listed;
+	};
+
 	// ---- our items lying in the session, in a save ------------------------------------------------------------------------
 
 	// Those of our items that a save made now must hold: they left our world for the session (the record says so), and still
-	// lie there, or the server has not said yet that they do. A save without them would have them nowhere once it is loaded
+	// lie there, or the server has not said yet that they do, or a friend has them whose saves don't yet. A save without them would have them nowhere once it is loaded
 	// outside the session. a_takenOutAfter: whether what is placed for the save is sure to be taken out as it is written
 	// (SaveCall::Inside); if not, none is placed, and the save is as it was before.
 	[[nodiscard]] inline std::vector<Protocol::DroppedItem> InSave(bool a_takenOutAfter, const Record& a_record, const Lying& a_lying,
-		const Unconfirmed& a_unconfirmed, std::uint32_t a_us)
+		const Unconfirmed& a_unconfirmed, std::uint32_t a_us, const Pledges& a_pledges = {})
 	{
 		std::vector<Protocol::DroppedItem> items;
 		if (!a_takenOutAfter || a_us == 0) {
@@ -833,6 +890,11 @@ namespace DropRules
 		}
 		for (const auto& [id, drop] : a_unconfirmed.All()) {
 			if (a_record.HasMade(drop.nonce) && !a_lying.Find(id)) {
+				items.push_back(drop);
+			}
+		}
+		for (const auto& [id, drop] : a_pledges.All()) {
+			if (a_record.HasMade(drop.nonce) && !a_lying.Find(id) && !a_unconfirmed.Waiting(id)) {
 				items.push_back(drop);
 			}
 		}
@@ -898,6 +960,7 @@ namespace DropRules
 
 	// What our game does with a kDropPlaced (Offer): a_ours: its owner is us and its nonce one we reported and are still
 	// waiting on (a_waiting); a_stillThere: our item still lies where it came to rest (not picked up again).
+	// a_neverLeft: it is ours and our record has it as never out of our world (an offer that came after we stopped waiting).
 	enum class Offer : std::uint8_t
 	{
 		kRefused,  // dropId 0: not given; our item stays ours, an ordinary one
@@ -906,7 +969,7 @@ namespace DropRules
 		kLies,     // it lies there for everyone (ours confirmed, or anyone's): keep a copy of it
 	};
 
-	[[nodiscard]] constexpr Offer HearPlaced(std::uint32_t a_dropId, bool a_ours, bool a_waiting, bool a_stillThere)
+	[[nodiscard]] constexpr Offer HearPlaced(std::uint32_t a_dropId, bool a_ours, bool a_waiting, bool a_stillThere, bool a_neverLeft = false)
 	{
 		if (a_ours && a_waiting) {
 			if (a_dropId == 0) {
@@ -914,7 +977,10 @@ namespace DropRules
 			}
 			return a_stillThere ? Offer::kSwap : Offer::kKept;
 		}
-		return a_dropId == 0 ? Offer::kRefused : Offer::kLies;
+		if (a_dropId == 0) {
+			return Offer::kRefused;
+		}
+		return a_neverLeft ? Offer::kKept : Offer::kLies;
 	}
 
 	// ---- which reference a drop became -----------------------------------------------------------------------------------

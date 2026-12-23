@@ -235,6 +235,8 @@ namespace Protocol
 	// 49: text chat (docs/DESIGN.md "Text chat"): a line a player typed goes to the server (kChat), which passes it on to
 	//    every player in the session, the sender too (kRemoteChat), or tells the sender alone why not (kChatRefused).
 	// 49: beast forms (kHover, kNpcRace; docs/DESIGN.md "Beast forms"): a vampire lord's hovering, and an NPC a script changed.
+	// 49: dropped items whole across saves (kDropBook, kDropsSaved, kDropsLent, kDropYours; docs/DESIGN.md "Dropped items"): a
+	//    record of drops (kDropRecord) names the book it is of, no longer the welcome's session.
 	// 49: changed targets (kNpcChanged, ClaimWhy::kChange; docs/DESIGN.md "Changed targets"): an NPC turned into something else.
 	// 49: the trigger areas the group has set off (docs/DESIGN.md "Trigger areas", message types 160-164): the server keeps
 	//    them for whoever was not there, so a late walk into one starts it for that player and not for everyone again, and the
@@ -488,6 +490,10 @@ namespace Protocol
 		kNpcRace = 221,           // both ways, reliable: a script changed an NPC's race in a game, or gave it its own back; the server names the sender
 		kNpcChanged = 225,        // both ways, reliable: a script has an NPC a game runs out of the world, something else in its place; the server names the runner
 		kHealsRestored = 230,     // client -> server -> the healer's game alone, reliable: how much of each of its player's heals restored
+		kDropBook = 232,   // server -> one game, or everyone, reliable: the id of the server's book of drops, new whenever it is emptied
+		kDropsSaved = 233,  // client -> server, reliable: the drops it took that a save of its holds; server -> their owner: those of theirs
+		kDropsLent = 234,   // server -> one game, reliable: its drops others took that no save of theirs holds yet (after its kDropRecord)
+		kDropYours = 235,   // server -> one game, reliable: a drop it took, that its world lacks, and whose owner has left: into its own world
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -1676,7 +1682,7 @@ namespace Protocol
 	};
 
 	// kDropRecord: what the sender's world holds of the session's drops, as its save had it (the co-save) and its play
-	// since: the drops it made (by nonce) and the ones it took (by drop ID), in sessionId (the welcome's; 0 or another:
+	// since: the drops it made (by nonce) and the ones it took (by drop ID), in sessionId (the book's, DropBook; 0 or another:
 	// its save has no record of this session, so is from before any of it). The server makes the session agree
 	// (DropStore::Reconcile): a drop of theirs not listed is back in their world (a save from before they dropped it), so
 	// it is withdrawn; one they took and don't list isn't in their world (a save from before they took it), so it lies
@@ -1690,7 +1696,24 @@ namespace Protocol
 		bool operator==(const DropRecord&) const = default;
 	};
 
-	// kDropList: the items lying in the session, in packets; the last has last set. A game removes its copies of any not
+	// kDropBook: the server's book of drops is this one from here on. Drop numbers and records are of one book.
+	struct DropBook
+	{
+		std::uint64_t id = 0;  // never 0
+
+		bool operator==(const DropBook&) const = default;
+	};
+
+	// kDropsSaved: from a game, every drop of this book it took that is in a save of its (all each time, at most MAX_DROP_RECORD);
+	// from the server to an owner's game, those of its drops it need not keep any longer.
+	struct DropsSaved
+	{
+		std::vector<std::uint32_t> ids;
+
+		bool operator==(const DropsSaved&) const = default;
+	};
+
+	// kDropList: the items lying in the session, in packets (kDropsLent: the reader's own that others hold, likewise); the last has last set. A game removes its copies of any not
 	// listed by then.
 	struct DropList
 	{
@@ -5093,7 +5116,7 @@ namespace Protocol
 		}
 	}
 
-	// kReportDrop, kDropPlaced: one drop.
+	// kReportDrop, kDropPlaced, kDropYours: one drop.
 	inline std::vector<std::uint8_t> Encode(const DroppedItem& a_msg, MessageType a_type)
 	{
 		Writer w{ a_type };
@@ -5104,7 +5127,7 @@ namespace Protocol
 	inline std::optional<DroppedItem> DecodeDroppedItem(std::span<const std::uint8_t> a_data)
 	{
 		const auto type = PeekType(a_data);
-		if (type != MessageType::kReportDrop && type != MessageType::kDropPlaced) {
+		if (type != MessageType::kReportDrop && type != MessageType::kDropPlaced && type != MessageType::kDropYours) {
 			return std::nullopt;
 		}
 		Reader r{ a_data };
@@ -5222,9 +5245,57 @@ namespace Protocol
 
 	// kDropList: last (0 or 1), a count (0 to MAX_DROPS_PER_PACKET), each drop. Encode writes at most
 	// MAX_DROPS_PER_PACKET drops (DropLists splits).
-	inline std::vector<std::uint8_t> Encode(const DropList& a_msg)
+	inline std::vector<std::uint8_t> Encode(const DropBook& a_msg)
 	{
-		Writer     w{ MessageType::kDropList };
+		Writer w{ MessageType::kDropBook };
+		w.U64(a_msg.id);
+		return w.Data();
+	}
+
+	inline std::optional<DropBook> DecodeDropBook(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kDropBook) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		const DropBook msg{ r.U64() };
+		return r.AtEnd() && msg.id != 0 ? std::optional{ msg } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const DropsSaved& a_msg)
+	{
+		Writer     w{ MessageType::kDropsSaved };
+		const auto from = a_msg.ids.size() > MAX_DROP_RECORD ? a_msg.ids.size() - MAX_DROP_RECORD : 0;
+		w.U16(static_cast<std::uint16_t>(a_msg.ids.size() - from));
+		for (std::size_t i = from; i < a_msg.ids.size(); ++i) {
+			w.U32(a_msg.ids[i]);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<DropsSaved> DecodeDropsSaved(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kDropsSaved) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		const auto count = r.U16();
+		if (!r.Ok() || count > MAX_DROP_RECORD) {
+			return std::nullopt;
+		}
+		DropsSaved msg;
+		msg.ids.reserve(count);
+		for (std::uint16_t i = 0; i < count; ++i) {
+			msg.ids.push_back(r.U32());
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const DropList& a_msg, MessageType a_type = MessageType::kDropList)
+	{
+		Writer     w{ a_type };
 		const auto count = (std::min)(a_msg.drops.size(), MAX_DROPS_PER_PACKET);
 		w.U8(a_msg.last ? 1 : 0);
 		w.U8(static_cast<std::uint8_t>(count));
@@ -5237,7 +5308,7 @@ namespace Protocol
 	// None for a drop in it that has no number.
 	inline std::optional<DropList> DecodeDropList(std::span<const std::uint8_t> a_data)
 	{
-		if (PeekType(a_data) != MessageType::kDropList) {
+		if (const auto type = PeekType(a_data); type != MessageType::kDropList && type != MessageType::kDropsLent) {
 			return std::nullopt;
 		}
 		Reader r{ a_data };
@@ -5265,7 +5336,7 @@ namespace Protocol
 
 	// a_drops in packets of MAX_DROPS_PER_PACKET, the last marked last; one empty packet for none (the list's end still
 	// says nothing lies there).
-	inline std::vector<std::vector<std::uint8_t>> DropLists(const std::vector<DroppedItem>& a_drops)
+	inline std::vector<std::vector<std::uint8_t>> DropLists(const std::vector<DroppedItem>& a_drops, MessageType a_type = MessageType::kDropList)
 	{
 		std::vector<std::vector<std::uint8_t>> out;
 		std::size_t                            at = 0;
@@ -5274,7 +5345,7 @@ namespace Protocol
 			const auto end = (std::min)(a_drops.size(), at + MAX_DROPS_PER_PACKET);
 			list.drops.assign(a_drops.begin() + static_cast<std::ptrdiff_t>(at), a_drops.begin() + static_cast<std::ptrdiff_t>(end));
 			list.last = end == a_drops.size();
-			out.push_back(Encode(list));
+			out.push_back(Encode(list, a_type));
 			at = end;
 		} while (at < a_drops.size());
 		return out;

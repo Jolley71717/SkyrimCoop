@@ -577,7 +577,8 @@ void Server::Run()
 	bool    lootFullSaid = false;
 	loot.Restart((std::uint64_t{ random() } << 32) | random());
 	// The items dropped for the others to take (common/DropStore.h): the server grants each one to a single taker.
-	DropStore drops;
+	DropStore     drops;
+	std::uint64_t dropBook = 0;  // this book's id: another each time it is emptied (newWorld), as the run's id stays
 	std::uint64_t dupRisk = 0;
 	// Who talks with which NPC (common/TalkBook.h): one player at a time. A new session starts it empty.
 	TalkBook talks;
@@ -955,7 +956,7 @@ void Server::Run()
 	// A game's record of what its world holds of the drops (a welcome, a load): the book made to agree with it, every
 	// game told what changed (its own offers its world still has to it alone), then every item lying there, to it.
 	const auto reconcileDrops = [&](const PeerKey& a_key, const Peer& a_peer, const Protocol::DropRecord& a_record) {
-		const auto result = drops.Reconcile(a_peer.playerId, a_record, sessionId);
+		const auto result = drops.Reconcile(a_peer.playerId, a_record, dropBook);
 		for (const auto& gone : result.withdrawn) {
 			broadcast(Protocol::Encode(gone), true, nullptr);
 		}
@@ -977,7 +978,16 @@ void Server::Run()
 			log(std::format("server: player {}'s world: {} dropped item(s) are in it, {} lie there again", a_peer.playerId, result.withdrawn.size(),
 				result.returned.size()));
 		}
+		for (const auto& drop : result.yours) {
+			send(a_key, Protocol::Encode(drop, MT::kDropYours), true);
+		}
+		if (!result.yours.empty()) {
+			log(std::format("server: {} item(s) player {} took go into their own world: it lacks them, and whose they were has left", result.yours.size(), a_peer.playerId));
+		}
 		for (const auto& packet : Protocol::DropLists(drops.Lying())) {
+			send(a_key, packet, true);
+		}
+		for (const auto& packet : Protocol::DropLists(result.lent, MT::kDropsLent)) {
 			send(a_key, packet, true);
 		}
 	};
@@ -1027,7 +1037,9 @@ void Server::Run()
 		dragons = {};          // and its dragon attacks
 		loot.Restart((std::uint64_t{ random() } << 32) | random());  // its loot, under a new log id
 		lootFullSaid = false;
-		drops.Clear();         // what lay about in it (its numbers go on)
+		drops.Clear();         // what lay about in it (its numbers go on), under a new book's id
+		dropBook = (std::uint64_t{ random() } << 32) | random() | 1;
+		broadcast(Protocol::Encode(Protocol::DropBook{ dropBook }), true, nullptr);
 		npcRaces.clear();      // what its NPCs had become
 		npcHovers.clear();
 		npcsChanged.clear();   // nor which of them were something else
@@ -1066,6 +1078,7 @@ void Server::Run()
 
 	// The session's world, all of it, to one game: a joiner's after its welcome, or one that was apart and is back.
 	const auto sendWorld = [&](const PeerKey& a_key, Peer& a_peer) {
+		send(a_key, Protocol::Encode(Protocol::DropBook{ dropBook }), true);  // its game's record of drops is of this book
 		for (const auto& [key, peer] : peers) {
 			if (peer.joined && !peer.apart && key != a_key) {
 				if (peer.looks) {
@@ -2330,12 +2343,23 @@ void Server::Run()
 			}
 			break;
 		case MT::kDropRecord:
+			// What it says is of the book it names; one of another book says only that this world holds nothing of ours.
 			if (const auto record = Protocol::DecodeDropRecord(a_data)) {
 				if (a_peer.dropRecordBudget.Take(Clock::now())) {
 					a_peer.dropRecordOwed.reset();
 					reconcileDrops(a_key, a_peer, *record);
 				} else {
 					a_peer.dropRecordOwed = *record;  // the newest: its world is the one that counts
+				}
+			}
+			break;
+		case MT::kDropsSaved:
+			// A save of theirs holds what they took: each one's owner, if still in, need not keep it any longer.
+			if (const auto saved = Protocol::DecodeDropsSaved(a_data)) {
+				for (auto& [owner, ids] : drops.Saved(a_peer.playerId, saved->ids)) {
+					if (const auto to = peerOf(owner)) {
+						send(*to, Protocol::Encode(Protocol::DropsSaved{ std::move(ids) }), true);
+					}
 				}
 			}
 			break;

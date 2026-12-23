@@ -131,6 +131,8 @@ namespace FormTranslate
 		case MT::kReportDrop:
 		case MT::kDropPlaced:
 		case MT::kDropList:
+		case MT::kDropsLent:
+		case MT::kDropYours:
 		case MT::kNpcClaims:
 		case MT::kNpcOwners:
 		case MT::kNpcStates:
@@ -216,6 +218,8 @@ namespace FormTranslate
 		case MT::kRemoteChat:
 		case MT::kChatRefused:
 		case MT::kDropGone:
+		case MT::kDropBook:
+		case MT::kDropsSaved:
 		case MT::kDropRecord:
 		case MT::kAskLoot:  // a ledger: numbers, no forms
 		case MT::kLootCaughtUp:
@@ -681,7 +685,7 @@ namespace FormTranslate
 		}
 
 		// Every drop of a list is kept (a game removes its copies of the ones a list lacks), each mapped as one.
-		inline void ApplyDropList(std::span<const std::uint8_t> a_packet, Context& a_ctx)
+		inline void ApplyDropList(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
 		{
 			auto msg = Protocol::DecodeDropList(a_packet);
 			if (!msg) {
@@ -692,7 +696,7 @@ namespace FormTranslate
 			}
 			if (a_ctx.changed) {
 				a_ctx.out.kind = Result::Kind::kChanged;
-				a_ctx.out.packet = Protocol::Encode(*msg);
+				a_ctx.out.packet = Protocol::Encode(*msg, a_type);
 			}
 		}
 
@@ -1152,10 +1156,12 @@ namespace FormTranslate
 			break;
 		case MT::kReportDrop:
 		case MT::kDropPlaced:
+		case MT::kDropYours:
 			detail::ApplyDrop(a_packet, ctx, *type);
 			break;
 		case MT::kDropList:
-			detail::ApplyDropList(a_packet, ctx);
+		case MT::kDropsLent:
+			detail::ApplyDropList(a_packet, ctx, *type);
 			break;
 		case MT::kPlayerFace:
 			detail::Apply<Protocol::PlayerFace>(a_packet, ctx, Protocol::DecodePlayerFace, [&](Protocol::PlayerFace& a_face) { detail::MapFace(ctx, a_face); });

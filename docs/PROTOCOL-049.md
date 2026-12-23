@@ -41,7 +41,8 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 225 | Changed targets | `kNpcChanged` |
 | 226 to 229 | free | |
 | 230 | Restoration experience for a heal | `kHealsRestored`; 231 kept for it |
-| 232 to 255 | free | |
+| 232 to 235 | Dropped items whole across saves | `kDropBook`, `kDropsSaved`, `kDropsLent`, `kDropYours` |
+| 236 to 255 | free | |
 
 Every new type is either the session's or the world's: a player in their own opening hears only the session's. `common/ApartRules.h` lists those, and `tests/ApartTests.cpp` holds the same list; a type on neither is the world's.
 

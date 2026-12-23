@@ -487,7 +487,7 @@ namespace Session
 			WorldClock::Welcomed(playerId);  // ... and its clock: lined up afresh with the owner's
 			Conversations::Welcomed(playerId);  // ... and its conversations: a talk under way is said again
 			LootSync::Welcomed(playerId);    // ... and its loot: the moves this world lacks asked for
-			DropSync::Welcomed(playerId, sessionId);  // ... and its dropped items: this world's record told
+			DropSync::Welcomed(playerId);    // ... and its dropped items: this world's record told once their book has a name
 			Pairs::Started(playerId);
 			Effects::Started(playerId);
 			Minds::Started(playerId);
@@ -993,6 +993,26 @@ namespace Session
 			case Protocol::MessageType::kDropList:
 				if (const auto msg = Protocol::DecodeDropList(a_data); msg && welcomed) {
 					DropSync::Listed(*msg);
+				}
+				break;
+			case Protocol::MessageType::kDropBook:
+				if (const auto msg = Protocol::DecodeDropBook(a_data); msg && welcomed) {
+					DropSync::Book(msg->id);
+				}
+				break;
+			case Protocol::MessageType::kDropsSaved:
+				if (const auto msg = Protocol::DecodeDropsSaved(a_data); msg && welcomed) {
+					DropSync::Saved(*msg);
+				}
+				break;
+			case Protocol::MessageType::kDropsLent:
+				if (const auto msg = Protocol::DecodeDropList(a_data); msg && welcomed) {
+					DropSync::Lent(*msg);
+				}
+				break;
+			case Protocol::MessageType::kDropYours:
+				if (const auto msg = Protocol::DecodeDroppedItem(a_data); msg && welcomed) {
+					DropSync::Yours(*msg);
 				}
 				break;
 			case Protocol::MessageType::kRemoteFace:

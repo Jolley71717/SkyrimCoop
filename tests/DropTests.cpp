@@ -594,7 +594,7 @@ TEST("server: a record is answered with what lies there; a world that has its dr
 	(void)f.fake->TakeThrough(1, Type(MT::kDropPlaced));
 	(void)f.fake->TakeThrough(2, Type(MT::kDropPlaced));
 
-	f.fake->Deliver(2, Protocol::Encode(DropRecord{ bo->sessionId, {}, {} }));
+	f.fake->Deliver(2, Protocol::Encode(DropRecord{}));
 	const auto lists = ListsIn(f.fake->TakeThrough(2, Type(MT::kDropList)));
 	REQUIRE(lists.size() == 1);
 	CHECK(lists[0].last);
@@ -602,7 +602,7 @@ TEST("server: a record is answered with what lies there; a world that has its dr
 	CHECK(lists[0].drops[0].dropId == id);
 
 	// Ada loads a save from before the drop.
-	f.fake->Deliver(1, Protocol::Encode(DropRecord{ ada->sessionId, {}, {} }));
+	f.fake->Deliver(1, Protocol::Encode(DropRecord{}));
 	const auto packets = f.fake->TakeThrough(1, Type(MT::kDropList));
 	CHECK((GoneIn(packets) == std::vector<DropGone>{ DropGone{ id, 0 } }));
 	REQUIRE(ListsIn(packets).size() == 1);
@@ -652,7 +652,7 @@ TEST("server: a new session starts with nothing lying there, its drops numbered 
 	REQUIRE(f.fake->Settle());
 	const auto bo = f.Join(2, Fixture::MakeHello("Bo"));  // the first player in again: a new session
 	REQUIRE(bo);
-	f.fake->Deliver(2, Protocol::Encode(DropRecord{ bo->sessionId, {}, {} }));
+	f.fake->Deliver(2, Protocol::Encode(DropRecord{}));
 	const auto lists = ListsIn(f.fake->TakeThrough(2, Type(MT::kDropList)));
 	REQUIRE(lists.size() == 1);
 	CHECK(lists[0].drops.empty());
@@ -1157,6 +1157,9 @@ TEST("drop offer: ours waiting is swapped while it lies where it came to rest, k
 	CHECK(HearPlaced(5, true, false, true) == Offer::kLies);  // ours, confirmed: as everyone hears it
 	CHECK(HearPlaced(5, false, false, false) == Offer::kLies);
 	CHECK(HearPlaced(0, false, false, false) == Offer::kRefused);
+	// Ours, reported so long ago that we wait for it no more, and it never left our world: it must not lie there as well.
+	CHECK(HearPlaced(5, false, false, false, true) == Offer::kKept);
+	CHECK(HearPlaced(0, false, false, false, true) == Offer::kRefused);
 }
 
 TEST("drop offer: 5 dropped and picked up before their offer, 3 dropped that get the same ID: the offer of the 5 takes none of the 3")
@@ -1625,4 +1628,266 @@ TEST("drops: nobody who holds the state's lock takes it again, nor calls one who
 			Test::Fail(__FILE__, __LINE__, std::format("{} takes it, and is named {} times", holder.name, calls));
 		}
 	}
+}
+
+// ---- whole across saves (docs/DESIGN.md "Whole across saves"): until a save of the taker's holds an item, its owner has it ----
+
+namespace
+{
+	constexpr std::uint64_t BOOK = 77;
+
+	// Player 1's item of a_nonce, lying there, taken by player 2.
+	std::uint32_t Given(DropStore& a_store, std::uint64_t a_nonce)
+	{
+		const auto id = a_store.Add(1, Item(a_nonce)).drop->dropId;
+		(void)a_store.Confirm(1, id);
+		(void)a_store.Take(2, id);
+		return id;
+	}
+
+	std::vector<std::uint32_t> Ids(const std::vector<DroppedItem>& a_drops)
+	{
+		std::vector<std::uint32_t> ids;
+		for (const auto& drop : a_drops) {
+			ids.push_back(drop.dropId);
+		}
+		return ids;
+	}
+	using IdList = std::vector<std::uint32_t>;
+
+	std::vector<std::vector<std::uint8_t>> OfType(const std::vector<std::vector<std::uint8_t>>& a_packets, MT a_type)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		for (const auto& packet : a_packets) {
+			if (Protocol::PeekType(packet) == a_type) {
+				out.push_back(packet);
+			}
+		}
+		return out;
+	}
+}
+
+TEST("store: an owner is lent what others took and no save of theirs holds; one saved is lent no more, and its owner is told once")
+{
+	DropStore  store;
+	const auto a = Given(store, 11);
+	const auto b = Given(store, 12);
+	CHECK((Ids(store.Reconcile(1, DropRecord{ BOOK, { 11, 12 }, {} }, BOOK).lent) == IdList{ a, b }));
+	CHECK((store.Saved(3, { a }).empty()));  // not theirs to say
+	CHECK((store.Saved(2, { a, 999 }) == std::map<std::uint32_t, IdList>{ { 1, { a } } }));
+	CHECK((store.Saved(2, { a }).empty()));
+	CHECK((Ids(store.Reconcile(1, DropRecord{ BOOK, { 11, 12 }, {} }, BOOK).lent) == IdList{ b }));
+	// Its owner's world has b again: nothing to lend.
+	CHECK((store.Reconcile(1, DropRecord{ BOOK, { 11 }, {} }, BOOK).lent.empty()));
+}
+
+TEST("store: a take undone lies there again while its owner is in; once they left with it, it is theirs; once a save held it, the taker's")
+{
+	{
+		DropStore  store;
+		const auto id = Given(store, 11);
+		(void)store.Saved(2, { id });
+		const auto back = store.Reconcile(2, DropRecord{ BOOK, {}, {} }, BOOK);  // an older save
+		CHECK((Ids(back.returned) == IdList{ id }));
+		CHECK(back.yours.empty());
+	}
+	{
+		DropStore  store;
+		const auto id = Given(store, 11);
+		CHECK(store.Left(1).empty());  // lent: their game took it back with them
+		const auto back = store.Reconcile(2, DropRecord{ BOOK, {}, {} }, BOOK);
+		CHECK(back.returned.empty());
+		CHECK(back.yours.empty());
+		CHECK(store.TakerOf(id) == 1);
+		// Their world lacks it after all (a game that crashed, a save made while it was out): it lies there again.
+		CHECK((Ids(store.Reconcile(1, DropRecord{ BOOK, { 11 }, {} }, BOOK).returned) == IdList{ id }));
+	}
+	{
+		DropStore  store;
+		const auto id = Given(store, 11);
+		(void)store.Saved(2, { id });
+		(void)store.Left(1);
+		const auto back = store.Reconcile(2, DropRecord{ BOOK, {}, {} }, BOOK);
+		CHECK(back.returned.empty());  // it would lie there with nobody to have it as the session ends
+		CHECK((Ids(back.yours) == IdList{ id }));
+		CHECK(store.TakerOf(id) == 2);
+		CHECK((Ids(store.Reconcile(2, DropRecord{ BOOK, {}, {} }, BOOK).yours) == IdList{ id }));  // loaded again before it heard
+		CHECK((store.Reconcile(2, DropRecord{ BOOK, {}, { id } }, BOOK).yours.empty()));
+		// Its owner is in again, their world without it: a take undone now lies there.
+		(void)store.Reconcile(1, DropRecord{ BOOK, { 11 }, {} }, BOOK);
+		CHECK((Ids(store.Reconcile(2, DropRecord{ BOOK, {}, {} }, BOOK).returned) == IdList{ id }));
+	}
+	{
+		DropStore  store;
+		const auto id = Given(store, 11);
+		CHECK((store.Reconcile(1, DropRecord{ BOOK, {}, {} }, BOOK).dupRisk == 1));  // its owner loaded a save from before the drop
+		const auto back = store.Reconcile(2, DropRecord{ BOOK, {}, {} }, BOOK);
+		CHECK(back.returned.empty());  // they have it already
+		CHECK(back.yours.empty());
+		CHECK(store.TakerOf(id) == 1);
+	}
+	{
+		DropStore  store;
+		const auto id = Given(store, 11);
+		(void)store.Left(1);
+		CHECK(!store.GiveBack(2, id));  // the owner took it back with them
+		CHECK(store.LyingCount() == 0);
+	}
+}
+
+TEST("record: the takes a save holds are those in it as it was written or loaded, whatever was taken since")
+{
+	Record record;
+	record.Bind(BOOK);
+	record.Took(5);
+	CHECK(record.SavedTakes().empty());
+	const auto bytes = record.Save();
+	record.MarkSaved();
+	record.Took(6);
+	CHECK((record.SavedTakes() == IdList{ 5 }));
+	record.Bind(0);  // the connection broke: 6 is in no save still
+	CHECK(record.SavedTakes().empty());
+	record.Bind(BOOK);
+	CHECK((record.SavedTakes() == IdList{ 5 }));
+	record.Untook(6);
+	record.Took(6);
+	CHECK((record.SavedTakes() == IdList{ 5 }));
+	REQUIRE(record.Load(bytes));
+	record.Bind(BOOK);
+	CHECK((record.SavedTakes() == IdList{ 5 }));
+}
+
+TEST("lent: a save of ours holds what friends took of ours until theirs does; the server's list replaces what we had")
+{
+	DropRules::Lying       lying;
+	DropRules::Unconfirmed unconfirmed;
+	DropRules::Pledges     lent;
+	Record                 record;
+	record.Bind(BOOK);
+	record.Made(11);
+	record.Made(12);
+	lent.Lent(Numbered(Item(11), 1, 5));
+	lent.Lent(Numbered(Item(12), 2, 5));
+	lent.Lent(Numbered(Item(13), 3, 5));  // a load gave it back to our world: the save has it as it is
+	CHECK((Ids(DropRules::InSave(true, record, lying, unconfirmed, 5, lent)) == IdList{ 1, 2 }));
+	CHECK(DropRules::InSave(false, record, lying, unconfirmed, 5, lent).empty());
+	lent.Settled(1);
+	CHECK((Ids(DropRules::InSave(true, record, lying, unconfirmed, 5, lent)) == IdList{ 2 }));
+	lying.Placed(Numbered(Item(12), 2, 5));  // heard lying there again: once
+	CHECK((Ids(DropRules::InSave(true, record, lying, unconfirmed, 5, lent)) == IdList{ 2 }));
+	lent.Listed(DropList{ false, { Numbered(Item(11), 1, 5) } });
+	CHECK(lent.All().contains(2));  // until the last packet
+	lent.Listed(DropList{ true, { Numbered(Item(14), 4, 5) } });
+	CHECK(lent.Size() == 2);
+	CHECK(lent.All().contains(1));
+	CHECK(lent.All().contains(4));
+}
+
+TEST("server: a taker's save lets the owner go of it; a load from before the take puts it into the taker's world once the owner has left")
+{
+	Fixture    f;
+	const auto ada = f.Join(1, Fixture::MakeHello("Ada"));
+	const auto bo = f.Join(2, Fixture::MakeHello("Bo"));
+	REQUIRE(ada);
+	REQUIRE(bo);
+	const auto told = OfType(f.fake->TakeThrough(2, Type(MT::kDropBook)), MT::kDropBook);
+	REQUIRE(told.size() == 1);
+	const auto book = Protocol::DecodeDropBook(told[0]);
+	REQUIRE(book);
+	f.fake->Deliver(1, Protocol::Encode(Item(71), MT::kReportDrop));
+	const auto id = PlacedIn(f.fake->TakeThrough(1, Type(MT::kDropPlaced))).at(0).dropId;
+	f.fake->Deliver(1, Claim(id, DropClaim::kPlaced));
+	f.fake->Deliver(2, Claim(id, DropClaim::kTake));
+	(void)f.fake->TakeThrough(2, Type(MT::kDropGone));
+
+	f.fake->Deliver(1, Protocol::Encode(DropRecord{ book->id, { 71 }, {} }));
+	auto lent = OfType(f.fake->TakeThrough(1, Type(MT::kDropsLent)), MT::kDropsLent);
+	REQUIRE(lent.size() == 1);
+	CHECK((Ids(Protocol::DecodeDropList(lent[0])->drops) == IdList{ id }));
+
+	f.fake->Deliver(2, Protocol::Encode(Protocol::DropsSaved{ { id } }));
+	const auto saved = OfType(f.fake->TakeThrough(1, Type(MT::kDropsSaved)), MT::kDropsSaved);
+	REQUIRE(saved.size() == 1);
+	CHECK((*Protocol::DecodeDropsSaved(saved[0]) == Protocol::DropsSaved{ { id } }));
+
+	f.fake->Drop(1);
+	REQUIRE(f.fake->Settle());
+	f.fake->Deliver(2, Protocol::Encode(DropRecord{ book->id, {}, {} }));
+	const auto packets = f.fake->TakeThrough(2, Type(MT::kDropList));
+	CHECK(PlacedIn(packets).empty());
+	const auto yours = OfType(packets, MT::kDropYours);
+	REQUIRE(yours.size() == 1);
+	CHECK(Protocol::DecodeDroppedItem(yours[0])->dropId == id);
+}
+
+TEST("server: the drops' book is another each time it is emptied, though the server runs on: a record of the one before says nothing")
+{
+	Fixture    f;
+	const auto bookOf = [&](std::uint8_t a_peer) {
+		const auto told = OfType(f.fake->TakeThrough(a_peer, Type(MT::kDropBook)), MT::kDropBook);
+		const auto book = told.empty() ? std::nullopt : Protocol::DecodeDropBook(told.back());
+		return book ? book->id : 0;
+	};
+	const auto ada = f.Join(1, Fixture::MakeHello("Ada"));
+	REQUIRE(ada);
+	const auto first = bookOf(1);
+	CHECK(first != 0);
+	const auto bo = f.Join(2, Fixture::MakeHello("Bo"));
+	REQUIRE(bo);
+	CHECK(bookOf(2) == first);
+	f.fake->Drop(1);
+	f.fake->Drop(2);
+	REQUIRE(f.fake->Settle());
+	const auto again = f.Join(3, Fixture::MakeHello("Ada"));
+	REQUIRE(again);
+	CHECK(again->sessionId == ada->sessionId);
+	const auto second = bookOf(3);
+	CHECK(second != 0);
+	CHECK(second != first);
+}
+
+TEST("drop wire: the four messages of items whole across saves read back, cut short they don't, and they are the world's")
+{
+	static_assert(Type(MT::kDropBook) == 232 && Type(MT::kDropsSaved) == 233 && Type(MT::kDropsLent) == 234 && Type(MT::kDropYours) == 235);
+	const Protocol::DropBook   book{ 0x1122334455667788ull };
+	const Protocol::DropsSaved saved{ { 1, 7, 0xFFFFFFFF } };
+	CHECK(Protocol::DecodeDropBook(Protocol::Encode(book)) == book);
+	CHECK((!Protocol::DecodeDropBook(Protocol::Encode(Protocol::DropBook{}))));
+	CHECK(Protocol::DecodeDropsSaved(Protocol::Encode(saved)) == saved);
+	const auto lent = Protocol::DropLists({ Numbered(Fancy(5), 3, 1) }, MT::kDropsLent);
+	REQUIRE(lent.size() == 1);
+	CHECK(Protocol::PeekType(lent[0]) == MT::kDropsLent);
+	REQUIRE(Protocol::DecodeDropList(lent[0]));
+	const auto yours = Protocol::Encode(Numbered(Fancy(5), 3, 1), MT::kDropYours);
+	REQUIRE(Protocol::DecodeDroppedItem(yours));
+	for (const auto& packet : { Protocol::Encode(book), Protocol::Encode(saved), lent[0], yours }) {
+		for (std::size_t n = 0; n < packet.size(); ++n) {
+			const std::span part{ packet.data(), n };
+			CHECK((!Protocol::DecodeDropBook(part) && !Protocol::DecodeDropsSaved(part) && !Protocol::DecodeDropList(part) && !Protocol::DecodeDroppedItem(part)));
+		}
+	}
+	CHECK(FormTranslate::CarriesForms(MT::kDropsLent));
+	CHECK(FormTranslate::CarriesForms(MT::kDropYours));
+	CHECK(!FormTranslate::CarriesForms(MT::kDropBook));
+	CHECK(!FormTranslate::CarriesForms(MT::kDropsSaved));
+}
+
+TEST("drops whole, the game side: a take under way is settled as we leave, and ours with others goes back with us")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/DropSync.cpp"));
+	const auto body = [&](std::string_view a_head) {
+		const auto from = code.find(a_head);
+		const auto tabs = a_head.substr(0, a_head.find_first_not_of('\t'));
+		const auto to = from == std::string::npos ? from : code.find(std::format("\n{}}}\n", tabs), from);
+		return to == std::string::npos ? std::string{} : code.substr(from, to - from);
+	};
+	const auto clear = body("	void Clear()");
+	CHECK(clear.find("FinishGrants(") < clear.find("record.Bind(0)"));
+	CHECK(clear.contains("GiveOursBack("));
+	CHECK(body("	void BeforeSave()").contains("FinishGrants("));
+	CHECK(body("		void GiveOursBack()").contains("lent.All()"));
+	CHECK(body("	void WriteCoSave(").contains("record.MarkSaved()"));
+	CHECK(body("	void Yours(").contains("record.HasTaken("));
 }
