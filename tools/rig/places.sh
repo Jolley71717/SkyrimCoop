@@ -29,6 +29,8 @@ RiftenEsbernsVault 0003B696 - -
 DarkBrotherhoodSanctuary 000AD5A1 - -
 BleakFallsBarrow01 000371DE - -
 BleakFallsBarrow02 000371DD - -
+HighGateRuins03 0002F83D - -
+GeirmundsHall01 000A5A71 - -
 EmbershardMine01 000B6BE6 - -
 HonningbrewMeadery02 0003D35A - -
 Irkngthand02 0007614C - -

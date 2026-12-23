@@ -1,0 +1,184 @@
+# Ianusu of High Gate Ruins, whom a friend killed before our player came. As he dies his own script activates the two gates
+# between his hall and the word wall and way out, and activating a gate turns it over (+1D9590): the session has them open
+# already, so a kill made here after that word was put on them closes them again, and nothing else opens them. Which comes
+# first is a race, so our player comes five times, each from the lane's own save. About six minutes.
+#   tools\fastlane\fastlane.ps1 gates
+# Load a save in which the quest never ran (a new character will do), and load it again afterwards. It writes and loads a
+# save of its own, SkyrimCoopLaneGates, and no other. The friend is placed by the bot's own flags, elsewhere throughout.
+title the gates a friend's kill opened stay open for who comes afterwards, and let them through
+
+step dead
+need game
+dev console save SkyrimCoopLaneGates -- set-up: a save of its own, from before
+wait until game 'Save: saving .SkyrimCoopLaneGates' 10
+wait 6
+bot killer --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --do '1:claim 000327C1;3:died 000327C1;4:door 000637A9 open;4:door 000B33E6 open' --seconds 900 -- a friend elsewhere, who killed him: both gates open
+wait until bot:killer 'do door 000B33E6' 20
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+
+step come1
+need game
+dev console coc HighGateRuins03 -- set-up: his hall
+wait until game 'NPCs: 000327C1 is dead in the session .*killed' 60
+wait 9
+dev refs
+dev ref 000637A9
+expect reply ' open=1 ' -- the first gate is open
+dev ref 000B33E6
+expect reply ' open=1 ' -- and the second
+dev console player.setpos x -1720 -- set-up: before the first gate, on his side
+dev console player.setpos y -1760
+dev console player.setpos z 140
+wait 2
+expect engine 14 x < -1600 -- on his side of it
+dev walkto -1400 -1760 0.5 24 5
+wait 6
+expect engine 14 x > -1500 -- through the first gate
+dev console player.setpos x -1720 -- set-up: before the second
+dev console player.setpos y -736
+dev console player.setpos z 140
+wait 2
+expect engine 14 x < -1600 -- on his side of it
+dev walkto -1400 -736 0.5 24 5
+wait 6
+expect engine 14 x > -1500 -- through the second gate
+
+step come2
+need game
+dev console load SkyrimCoopLaneGates
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 4
+dev console coc HighGateRuins03 -- set-up: his hall
+wait until game 'NPCs: 000327C1 is dead in the session .*killed' 60
+wait 9
+dev refs
+dev ref 000637A9
+expect reply ' open=1 ' -- the first gate is open
+dev ref 000B33E6
+expect reply ' open=1 ' -- and the second
+dev console player.setpos x -1720 -- set-up: before the first gate, on his side
+dev console player.setpos y -1760
+dev console player.setpos z 140
+wait 2
+expect engine 14 x < -1600 -- on his side of it
+dev walkto -1400 -1760 0.5 24 5
+wait 6
+expect engine 14 x > -1500 -- through the first gate
+dev console player.setpos x -1720 -- set-up: before the second
+dev console player.setpos y -736
+dev console player.setpos z 140
+wait 2
+expect engine 14 x < -1600 -- on his side of it
+dev walkto -1400 -736 0.5 24 5
+wait 6
+expect engine 14 x > -1500 -- through the second gate
+
+step come3
+need game
+dev console load SkyrimCoopLaneGates
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 4
+dev console coc HighGateRuins03 -- set-up: his hall
+wait until game 'NPCs: 000327C1 is dead in the session .*killed' 60
+wait 9
+dev refs
+dev ref 000637A9
+expect reply ' open=1 ' -- the first gate is open
+dev ref 000B33E6
+expect reply ' open=1 ' -- and the second
+dev console player.setpos x -1720 -- set-up: before the first gate, on his side
+dev console player.setpos y -1760
+dev console player.setpos z 140
+wait 2
+expect engine 14 x < -1600 -- on his side of it
+dev walkto -1400 -1760 0.5 24 5
+wait 6
+expect engine 14 x > -1500 -- through the first gate
+dev console player.setpos x -1720 -- set-up: before the second
+dev console player.setpos y -736
+dev console player.setpos z 140
+wait 2
+expect engine 14 x < -1600 -- on his side of it
+dev walkto -1400 -736 0.5 24 5
+wait 6
+expect engine 14 x > -1500 -- through the second gate
+
+step come4
+need game
+dev console load SkyrimCoopLaneGates
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 4
+dev console coc HighGateRuins03 -- set-up: his hall
+wait until game 'NPCs: 000327C1 is dead in the session .*killed' 60
+wait 9
+dev refs
+dev ref 000637A9
+expect reply ' open=1 ' -- the first gate is open
+dev ref 000B33E6
+expect reply ' open=1 ' -- and the second
+dev console player.setpos x -1720 -- set-up: before the first gate, on his side
+dev console player.setpos y -1760
+dev console player.setpos z 140
+wait 2
+expect engine 14 x < -1600 -- on his side of it
+dev walkto -1400 -1760 0.5 24 5
+wait 6
+expect engine 14 x > -1500 -- through the first gate
+dev console player.setpos x -1720 -- set-up: before the second
+dev console player.setpos y -736
+dev console player.setpos z 140
+wait 2
+expect engine 14 x < -1600 -- on his side of it
+dev walkto -1400 -736 0.5 24 5
+wait 6
+expect engine 14 x > -1500 -- through the second gate
+
+step come5
+need game
+dev console load SkyrimCoopLaneGates
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 4
+dev console coc HighGateRuins03 -- set-up: his hall
+wait until game 'NPCs: 000327C1 is dead in the session .*killed' 60
+wait 9
+dev refs
+dev ref 000637A9
+expect reply ' open=1 ' -- the first gate is open
+dev ref 000B33E6
+expect reply ' open=1 ' -- and the second
+dev console player.setpos x -1720 -- set-up: before the first gate, on his side
+dev console player.setpos y -1760
+dev console player.setpos z 140
+wait 2
+expect engine 14 x < -1600 -- on his side of it
+dev walkto -1400 -1760 0.5 24 5
+wait 6
+expect engine 14 x > -1500 -- through the first gate
+dev console player.setpos x -1720 -- set-up: before the second
+dev console player.setpos y -736
+dev console player.setpos z 140
+wait 2
+expect engine 14 x < -1600 -- on his side of it
+dev walkto -1400 -736 0.5 24 5
+wait 6
+expect engine 14 x > -1500 -- through the second gate
+
+step closed
+need game
+bot closer --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --do '1:door 000637A9 close;1:door 000B33E6 close' --seconds 200 -- the session closes them: its word, whichever it is
+wait until bot:closer 'do door 000B33E6' 20
+dev console load SkyrimCoopLaneGates
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 4
+dev console coc HighGateRuins03
+wait until game 'NPCs: 000327C1 is dead in the session .*killed' 60
+wait 9
+dev ref 000637A9
+expect reply ' open=0 ' -- what the session has closed stays closed
+dev ref 000B33E6
+expect reply ' open=0 ' -- the second too

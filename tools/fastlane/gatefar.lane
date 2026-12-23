@@ -1,0 +1,35 @@
+# Our player kills Ianusu of High Gate Ruins from the far end of his hall, further from the two gates his death opens than a
+# script's change is otherwise said (RefRules::REPORT_REACH), while the session has them closed: the friends must hear that
+# they are open, or the session's old word would close them on whoever comes later. About a minute.
+#   tools\fastlane\fastlane.ps1 gatefar
+# Load a save in which the quest never ran (a new character will do), and load it again afterwards: do not save.
+# The friend is placed by the bot's own flags, elsewhere throughout.
+title gates opened by the death of an NPC of ours far from them are said to the session
+
+step shut
+need game
+bot friend --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --do '1:door 000637A9 close;1:door 000B33E6 close' --seconds 120 -- the session has them closed
+wait until bot:friend 'do door 000B33E6' 20
+dev console tgm -- set-up: the draugr there do not end the run
+dev console coc HighGateRuins03
+wait 8
+expect engine 14 3d == 1 60
+dev console player.setpos x -4000 -- set-up: the far end of the hall, about 2500 from the gates
+dev console player.setpos y -1248
+dev console player.setpos z 20
+wait 6
+expect engine 14 x < -3800 -- further than 2000 from them
+dev ref 000637A9
+expect reply ' open=0 ' -- closed at first
+
+step kill
+need game
+dev console 000327C1.kill player
+wait until bot:friend 'door 000637A9 open 1 by player' 15
+expect bot:friend has 'door 000637A9 open 1 by player' -- the friends hear that the first is open
+dev ref 000637A9
+expect reply ' open=1 ' -- as it is here
+dev ref 000B33E6
+expect reply ' open=1 '
+dev refs
+dev console tgm

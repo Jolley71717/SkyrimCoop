@@ -1,0 +1,122 @@
+# Sigdis in Geirmund's Hall, whom a friend killed before our player came: his script on the alias of a quest of each player's
+# own (dunGeirmundQST) activates the secret door behind him, which turns it over. As the lane `gates`, but it hangs on
+# whether that quest runs before he is killed here too, so our player comes five times. About five minutes.
+#   tools\fastlane\fastlane.ps1 gatequest
+# Load a save in which the quest never ran, and load it again afterwards. It writes and loads a save of its own,
+# SkyrimCoopLaneGateQ, and no other. The friend is placed by the bot's own flags, elsewhere throughout.
+title the secret door a friend's kill opened stays open for who comes afterwards, and lets them through
+
+step dead
+need game
+dev console save SkyrimCoopLaneGateQ -- set-up: a save of its own, from before
+wait until game 'Save: saving .SkyrimCoopLaneGateQ' 10
+wait 6
+bot killer --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --do '1:claim 000A5E68;3:died 000A5E68;4:door 000A5E6A open' --seconds 900 -- a friend elsewhere, who killed him: the door is open
+wait until bot:killer 'do door 000A5E6A' 20
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+
+step come1
+need game
+dev console coc GeirmundsHall01 -- set-up: the hall
+wait until game 'NPCs: 000A5E68 is dead in the session .*killed' 60
+wait 9
+dev quest dunGeirmundQST
+dev refs
+dev ref 000A5E6A
+expect reply ' open=1 ' -- the door is open
+dev console player.setpos x -3440 -- set-up: before the door, on his side
+dev console player.setpos y 1880
+dev console player.setpos z -650
+wait 2
+expect engine 14 y < 1960 -- on his side of it
+dev walkto -3440 2200 0.5 24 5
+wait 6
+expect engine 14 y > 2060 -- through the door
+
+step come2
+need game
+dev console load SkyrimCoopLaneGateQ
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 4
+dev console coc GeirmundsHall01 -- set-up: the hall
+wait until game 'NPCs: 000A5E68 is dead in the session .*killed' 60
+wait 9
+dev quest dunGeirmundQST
+dev refs
+dev ref 000A5E6A
+expect reply ' open=1 ' -- the door is open
+dev console player.setpos x -3440 -- set-up: before the door, on his side
+dev console player.setpos y 1880
+dev console player.setpos z -650
+wait 2
+expect engine 14 y < 1960 -- on his side of it
+dev walkto -3440 2200 0.5 24 5
+wait 6
+expect engine 14 y > 2060 -- through the door
+
+step come3
+need game
+dev console load SkyrimCoopLaneGateQ
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 4
+dev console coc GeirmundsHall01 -- set-up: the hall
+wait until game 'NPCs: 000A5E68 is dead in the session .*killed' 60
+wait 9
+dev quest dunGeirmundQST
+dev refs
+dev ref 000A5E6A
+expect reply ' open=1 ' -- the door is open
+dev console player.setpos x -3440 -- set-up: before the door, on his side
+dev console player.setpos y 1880
+dev console player.setpos z -650
+wait 2
+expect engine 14 y < 1960 -- on his side of it
+dev walkto -3440 2200 0.5 24 5
+wait 6
+expect engine 14 y > 2060 -- through the door
+
+step come4
+need game
+dev console load SkyrimCoopLaneGateQ
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 4
+dev console coc GeirmundsHall01 -- set-up: the hall
+wait until game 'NPCs: 000A5E68 is dead in the session .*killed' 60
+wait 9
+dev quest dunGeirmundQST
+dev refs
+dev ref 000A5E6A
+expect reply ' open=1 ' -- the door is open
+dev console player.setpos x -3440 -- set-up: before the door, on his side
+dev console player.setpos y 1880
+dev console player.setpos z -650
+wait 2
+expect engine 14 y < 1960 -- on his side of it
+dev walkto -3440 2200 0.5 24 5
+wait 6
+expect engine 14 y > 2060 -- through the door
+
+step come5
+need game
+dev console load SkyrimCoopLaneGateQ
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 4
+dev console coc GeirmundsHall01 -- set-up: the hall
+wait until game 'NPCs: 000A5E68 is dead in the session .*killed' 60
+wait 9
+dev quest dunGeirmundQST
+dev refs
+dev ref 000A5E6A
+expect reply ' open=1 ' -- the door is open
+dev console player.setpos x -3440 -- set-up: before the door, on his side
+dev console player.setpos y 1880
+dev console player.setpos z -650
+wait 2
+expect engine 14 y < 1960 -- on his side of it
+dev walkto -3440 2200 0.5 24 5
+wait 6
+expect engine 14 y > 2060 -- through the door
