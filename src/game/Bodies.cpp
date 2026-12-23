@@ -582,11 +582,7 @@ namespace Bodies
 			write(a_rest.bones, places);
 			// Read back: a bone that came out not finite (or is gone) puts every bone, and the reference, back where they lay.
 			if (BonesOf(actor.get(), Take::kAll).size() != fresh.size() + carried.size()) {
-				std::vector<std::optional<Protocol::Bone>> back;
-				for (const auto& one : carried) {
-					back.emplace_back(one.bone);
-				}
-				write(here, back);
+				write(here, BodyRules::BackOf(JustBones(carried), JustBones(carriedBefore)));
 				actor->SetPosition(RE::NiPoint3{ from.x, from.y, from.z }, true);
 				ActorEngine::NotePlaced(actor.get());
 				++counts.restored;
@@ -630,7 +626,7 @@ namespace Bodies
 			// from that bone its body (Havok) and its node (as drawn) are.
 			for (const auto& one : PartedOf(actor).carried) {
 				const auto on = std::ranges::find_if(bones, [&](const BoneBody& a_bone) { return one.on && a_bone.at == one.on; });
-				out += std::format(" carried=\"{}\"", one.node.c_str() ? one.node.c_str() : "");
+				out += std::format(" carried=\"{}\" at=({:.1f},{:.1f},{:.1f})", one.node.c_str() ? one.node.c_str() : "", one.bone.x, one.bone.y, one.bone.z);
 				if (on != bones.end()) {
 					out += std::format(" on=\"{}\" bodyOff={:.1f} drawnOff={:.1f}", on->node.c_str() ? on->node.c_str() : "",
 						ObjectRules::Distance(BodyRules::At(one.bone), BodyRules::At(on->bone)), one.at->world.translate.GetDistance(on->at->world.translate));

@@ -215,6 +215,21 @@ namespace BodyRules
 		return places;
 	}
 
+	// Where the carried things go back to when a laying went wrong: where each lay before anything was moved (a_before, by
+	// name, two alike one each), and one that was not there then where it is now.
+	[[nodiscard]] inline std::vector<std::optional<Protocol::Bone>> BackOf(const std::vector<Protocol::Bone>& a_now, std::vector<Protocol::Bone> a_before)
+	{
+		std::vector<std::optional<Protocol::Bone>> back;
+		for (const auto& now : a_now) {
+			const auto it = std::ranges::find_if(a_before, [&](const Protocol::Bone& a_bone) { return a_bone.name == now.name; });
+			back.emplace_back(it != a_before.end() ? *it : now);
+			if (it != a_before.end()) {
+				a_before.erase(it);
+			}
+		}
+		return back;
+	}
+
 	// The farthest any bone named in both lies from its other (none named in both: none).
 	[[nodiscard]] inline std::optional<float> Farthest(const std::vector<Protocol::Bone>& a_here, const std::vector<Protocol::Bone>& a_there)
 	{

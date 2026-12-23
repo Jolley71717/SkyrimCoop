@@ -569,6 +569,21 @@ TEST("body bones: what a copy carries is laid with it: where the rest says the t
 	CHECK((BodyRules::PlacesOf({ BoneAt(dagger, 2050.0f + ObjectRules::WRITE_JUMP + 10.0f) }, here, rest({ theirs })) == Places{ std::nullopt }));
 }
 
+TEST("body bones: a laying gone wrong puts each carried thing back where it lay before anything was moved")
+{
+	const auto dagger = std::string_view{ "Weapon  (0001397E)" };
+	const auto quiver = std::string_view{ "Quiver  (0001397D)" };
+	using Places = std::vector<std::optional<Bone>>;
+	const auto was = BoneAt(dagger, 1000.0f);
+	const auto wasToo = BoneAt(dagger, 1100.0f);
+	const auto now = BoneAt(dagger, 1250.0f);
+	const auto newOne = BoneAt(quiver, 1260.0f);
+	CHECK((BodyRules::BackOf({ now }, { was }) == Places{ was }));
+	CHECK((BodyRules::BackOf({ newOne, now }, { was }) == Places{ newOne, was }));  // not there before: where it is
+	CHECK((BodyRules::BackOf({ now, now }, { was, wasToo }) == Places{ was, wasToo }));
+	CHECK((BodyRules::BackOf({}, { was }).empty()));
+}
+
 TEST("body bones: why a body is not laid whole names the case and the bone")
 {
 	using BodyRules::Fit;
