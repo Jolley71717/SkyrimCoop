@@ -243,7 +243,7 @@ namespace Crime
 		// Actor's assault alarm (+682ED0, ID 37425; SE +5DE870, ID 36430): the victim, the attacker, how it came to it and the
 		// victim's aggression. Every blow that lands on an NPC not fighting yet comes to it (+6CCC50), whatever harm it does:
 		// a friend's companion is no teammate of ours to it, so a stray blow, which friendly fire takes the harm out of, booked
-		// an assault on our player.
+		// an assault on our player. A friend's stand-in comes to it as well, as the criminal when it hits our player.
 		using AssaultFn = void (*)(RE::Actor*, RE::Actor*, bool, std::int32_t);
 		constexpr std::array<std::uint8_t, 5> ASSAULT_START{ 0x44, 0x88, 0x44, 0x24, 0x18 };  // mov [rsp+18h], r8b (both runtimes)
 		AssaultFn                  originalAssault = nullptr;
@@ -251,7 +251,8 @@ namespace Crime
 
 		void Assault(RE::Actor* a_victim, RE::Actor* a_attacker, bool a_first, std::int32_t a_aggression)
 		{
-			if (a_victim && a_attacker && Allies::Between(a_attacker, a_victim)) {
+			if (a_victim && a_attacker &&
+				!CrimeRules::RaisesAssault(RemotePlayers::IsStandInId(a_victim->GetFormID()), RemotePlayers::IsStandInId(a_attacker->GetFormID()), Allies::Between(a_attacker, a_victim))) {
 				spared.fetch_add(1, std::memory_order_relaxed);
 				return;
 			}
@@ -281,7 +282,7 @@ namespace Crime
 	void Install()
 	{
 		EntryHook::Hook<AssaultFn>(REL::RelocationID(36430, 37425).address(),  // +682ED0; SE +5DE870
-			ASSAULT_START, &Assault, originalAssault, "Crime", "actor's assault alarm", "a stray blow on a friend's companion may book an assault on our player");
+			ASSAULT_START, &Assault, originalAssault, "Crime", "actor's assault alarm", "a stray blow on a friend's companion may book an assault on our player, and a friend's on our player bring the guards");
 		const auto knows = REL::RelocationID(41437, 42506).address();  // +7B7210; SE +70C7E0
 		constexpr auto LOST = "an NPC our player wronged may take it out on a friend";
 		if (REL::Module::IsSE()) {
@@ -381,16 +382,18 @@ namespace Crime
 			return "error: no player";
 		}
 		const auto now = Clock::now();
-		if (words.size() == 2 && words[0] == "assault") {
-			// What a blow of our player's on that NPC has the engine book, without the blow (for the lanes).
+		if ((words.size() == 2 || words.size() == 3) && words[0] == "assault") {
+			// What a blow on that actor, our player's or the second one's, has the engine book, without the blow (for the lanes).
 			const auto id = FormsCommand::ParseHex(words[1]);
 			const auto npc = id ? RE::TESForm::LookupByID<RE::Actor>(*id) : nullptr;
-			if (!npc || !npc->Is3DLoaded() || npc->IsDead()) {
-				return "error: usage: crime assault <hex id of an NPC loaded here>";
+			const auto by = words.size() == 3 ? FormsCommand::ParseHex(words[2]) : std::optional<std::uint32_t>{ player->GetFormID() };
+			const auto attacker = by ? RE::TESForm::LookupByID<RE::Actor>(*by) : nullptr;
+			if (!npc || !npc->Is3DLoaded() || npc->IsDead() || !attacker || !attacker->Is3DLoaded()) {
+				return "error: usage: crime assault <hex id of an actor loaded here> [<the attacker's: our player's if none>]";
 			}
 			const auto values = npc->AsActorValueOwner();
 			static REL::Relocation<AssaultFn> alarm{ REL::RelocationID(36430, 37425) };  // +682ED0; SE +5DE870
-			alarm(npc, player, false, values ? static_cast<std::int32_t>(values->GetActorValue(RE::ActorValue::kAggression)) : 0);
+			alarm(npc, attacker, false, values ? static_cast<std::int32_t>(values->GetActorValue(RE::ActorValue::kAggression)) : 0);
 			return std::format("assaulted={:08X} spared={}", npc->GetFormID(), spared.load(std::memory_order_relaxed));
 		}
 		if (!words.empty()) {
@@ -414,6 +417,7 @@ namespace Crime
 		// The engine's lists walked, for this reply alone (see Knows): a crime taken off them just then could spoil it.
 		std::size_t crimes = 0;
 		std::size_t reported = 0;
+		std::size_t any = 0;  // whoever's
 		std::string list;
 		if (const auto lists = RE::ProcessLists::GetSingleton()) {
 			for (const auto& kind : lists->globalCrimes) {
@@ -421,6 +425,7 @@ namespace Crime
 					continue;
 				}
 				for (const auto crime : *kind) {
+					any += crime != nullptr;
 					if (!IsOurs(crime, player)) {
 						continue;
 					}
@@ -441,8 +446,8 @@ namespace Crime
 				who += std::format("{}{:08X}:{}", who.empty() ? "" : ",", id, CrimeRules::WhyName(one.first));
 			}
 		}
-		return std::format("bounty={} holds={} crimes={} reported={} list={} trespassing={} jail={:08X} sentence={} eyed={} concerned={} who={} said={} heard={} spared={} last={}", total,
-			holds.empty() ? "-" : holds, crimes, reported, list.empty() ? "-" : list, player->IsTrespassing() ? 1 : 0, Jail(player), player->GetPlayerRuntimeData().jailSentence, eyed, concerned,
+		return std::format("bounty={} holds={} crimes={} any={} reported={} list={} trespassing={} jail={:08X} sentence={} eyed={} concerned={} who={} said={} heard={} spared={} last={}", total,
+			holds.empty() ? "-" : holds, crimes, any, reported, list.empty() ? "-" : list, player->IsTrespassing() ? 1 : 0, Jail(player), player->GetPlayerRuntimeData().jailSentence, eyed, concerned,
 			who.empty() ? "-" : who, said, heard, spared.load(std::memory_order_relaxed), lastHeard.empty() ? "-" : lastHeard);
 	}
 }

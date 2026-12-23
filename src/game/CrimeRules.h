@@ -21,6 +21,14 @@
 // a friend's game runs would let our player go; they are asked for instead.
 namespace CrimeRules
 {
+	// Whether the engine's assault alarm is raised for a blow. Not with a friend's stand-in on either side: the engine takes
+	// it for a person of this game, so a foe's blow on our player (friendly fire, a duel) would have it a criminal and bring
+	// the guards. And not between friends (Allies::Between).
+	[[nodiscard]] constexpr bool RaisesAssault(bool a_victimStandIn, bool a_attackerStandIn, bool a_betweenFriends)
+	{
+		return !a_victimStandIn && !a_attackerStandIn && !a_betweenFriends;
+	}
+
 	using Clock = std::chrono::steady_clock;
 
 	// How often the copies near our player are asked whether they see them. The engine's own answer goes stale after 2 s

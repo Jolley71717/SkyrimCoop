@@ -433,6 +433,16 @@ TEST("crime rules: a stray blow on a friend's companion is one the assault alarm
 	CHECK(!BetweenFriends(Dealer::kOurPlayer, On::kRunHere));
 }
 
+TEST("crime rules: no blow with a friend's stand-in on either side raises the assault alarm, and any other but friends' does")
+{
+	using CrimeRules::RaisesAssault;
+	CHECK(!RaisesAssault(false, true, false));  // a foe's in a duel, on our player
+	CHECK(!RaisesAssault(true, false, false));
+	CHECK(!RaisesAssault(true, true, false));
+	CHECK(!RaisesAssault(false, false, true));  // on a friend's companion
+	CHECK(RaisesAssault(false, false, false));
+}
+
 // ---- what the others are told ----
 
 TEST("crime news: a bounty that grows, one that is gone and the jail are told; where things stand on joining is not")

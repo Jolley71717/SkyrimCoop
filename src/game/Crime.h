@@ -40,6 +40,6 @@ namespace Crime
 
 	// Developer channel `crime`: our player's bounties by crime faction, the crimes the engine keeps, the sentence, the
 	// NPCs that concern them, the news said and heard; `crime <hex id of an NPC>`: that one's reading; `crime assault
-	// <hex id>`: the engine's alarm for a blow of our player's on it. For the lanes.
+	// <hex id> [<attacker>]`: the engine's alarm for a blow on it, our player's or that one's. For the lanes.
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

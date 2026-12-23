@@ -23,7 +23,7 @@ dev crime
 expect reply ' crimes=0 '
 
 step friends
-bot leader --radius 0 --seconds 60 --do 2:claim:00013486:follower --do 3:keep:00013486:$BASE --do 4:ally:00013486 --do 30:release:00013486 -- he follows the friend, till 30 s
+bot leader --radius 0 --seconds 70 --do 2:claim:00013486:follower --do 3:keep:00013486:$BASE --do 4:ally:00013486 --do 40:release:00013486 -- he follows the friend, till 40 s
 wait until bot:leader 'owner 00013486 player [0-9]+ \(ours\)' 15
 need game
 wait 5
@@ -34,8 +34,19 @@ expect reply ' spared=[1-9]' -- the alarm was not raised
 dev crime
 expect reply ' crimes=0 ' -- no crime in the engine's own list
 
+step stand-in
+need game
+set FOE 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $FOE 3d == 1 10
+set WAS 'crime' ' any=([0-9]+)'
+set SPARED 'crime' ' spared=([0-9]+)'
+dev crime assault 14 $FOE -- the friend's blow on our player, as in a duel
+expect reply ' spared=${SPARED+1}$' -- the alarm was not raised
+dev crime
+expect reply ' any=$WAS ' -- no crime of anyone's in the engine's own list
+
 step townsman
-wait until bot:leader 'do release 00013486' 40
+wait until bot:leader 'do release 00013486' 50
 need game
 wait 4
 dev allies
