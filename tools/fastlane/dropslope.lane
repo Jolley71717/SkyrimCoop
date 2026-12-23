@@ -1,7 +1,9 @@
 # An item our player dropped, given back to our world far from where it lay, outdoors on a slope: it lies where our player
 # sees it and can take it, once the ground has carried it as far as it will. Both ways it comes back: in a save made in the
 # session and loaded outside it, and by leaving the session (docs/DESIGN.md, "Our items in our saves" and "Leaving").
-# About three minutes.
+# Up to 0.3.2 it came back inside our player's body, which threw it out: 110 to 350 units as it was measured, and once 2,300. So
+# it is looked at twice: the moment it is back it is clear of our player, and at rest it is near them.
+# About three minutes. God mode must be off before it, as in a game just started.
 #   tools\fastlane\fastlane.ps1 dropslope
 # Stand anywhere: the lane jumps to RiverwoodBridge (set-up). Our player's bag is emptied. It writes and loads one save of its
 # own (SkyrimCoopLaneSlope).
@@ -9,6 +11,7 @@ title a dropped item back in our world far away, outdoors on a slope
 
 step saved
 need game
+dev console tgm -- set-up: god mode on, till the last step (somebody there kills)
 dev session leave
 wait 2
 dev console coc RiverwoodBridge -- set-up
@@ -38,6 +41,8 @@ dev session leave -- gives it back here too, so the load is what the next lines 
 wait 2
 dev console load SkyrimCoopLaneSlope
 wait until game 'Load: done' 60
+dev pickups near 400
+expect reply 'base=0005AD93 [^|]*dist=([3-9][0-9]|[1-9][0-9][0-9])\b' -- not inside our player
 expect engine 14 3d == 1 60
 wait 20 -- for it to come to rest
 set LIES 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005AD93' -- by our player
@@ -74,6 +79,8 @@ dev ground 0,0 200,0 200,200 -200,200 -200,-200 200,-200
 expect reply ' steepest=[1-9][0-9] ' -- outdoors, on a slope of ten degrees or more
 dev session leave
 wait until game 'item.s. of ours go back to our world' 10
+dev pickups near 400
+expect reply 'base=0005ACE3 [^|]*dist=([3-9][0-9]|[1-9][0-9][0-9])\b' -- not inside our player
 wait 20 -- for it to come to rest
 set BACK 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE3' -- by our player
 dev drops ref $BACK
@@ -82,3 +89,4 @@ dev use $BACK
 wait 3
 dev drops count 5ACE3
 expect reply 'count=2$' -- taken, both of them (engine inventory)
+dev console tgm -- god mode off again: it only toggles
