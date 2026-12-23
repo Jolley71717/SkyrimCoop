@@ -691,12 +691,30 @@ TEST("pair rules: a death in a kill move the engine names no killer for is by th
 	CHECK(DeathBy(std::nullopt, std::nullopt, 0) == 0u);
 }
 
+TEST("pair rules: a kill move's victim is its attacker's for the kill that follows, and the next move is asked anew")
+{
+	const auto           t0 = Clock::now();
+	PairRules::MoveOwner owner;
+	CHECK(!owner.Whose(t0));
+	owner.Seen(true, 2u, t0);
+	owner.Seen(true, std::nullopt, t0 + 1s);  // the engine names nobody later in it: still theirs
+	owner.Seen(false, std::nullopt, t0 + 2s);
+	CHECK(owner.Whose(t0 + 3s) == 2u);
+	CHECK(!owner.Whose(t0 + 5s));  // long over
+	// It outlived that one and begins its own, a moment later: an attacker, whom the engine names no killer.
+	owner.Seen(true, std::nullopt, t0 + 3s);
+	CHECK(!owner.Whose(t0 + 3s));
+}
+
 TEST("pair rules: why the engine would not play a pair is its first check that said no")
 {
 	using PairRules::WhyNot;
 	CHECK(WhyNot({}).starts_with("it did not begin"));
 	CHECK(WhyNot({ .turnedAway = "00000014 pa_KillMoveA" }) == "not taken as a pair, the graph's no to 00000014 pa_KillMoveA");
 	CHECK(WhyNot({ .began = true, .clips = 2, .noRoom = true }) == "no room there");
+	// The begin not hooked: only the room is known, and nothing is said of a begin nobody saw.
+	CHECK(WhyNot({ .heard = false, .noRoom = true }) == "no room there");
+	CHECK(WhyNot({ .heard = false }).starts_with("why is not known"));
 	CHECK(WhyNot({ .began = true, .clips = 1, .placed = true }) == "one of them has no clip of it, or is down or dead");
 	CHECK(WhyNot({ .began = true, .clips = 2 }) == "a clip of it not loaded yet");
 	// Its room given: not that; the victim's graph.

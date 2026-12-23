@@ -97,7 +97,7 @@ namespace NpcSync
 			std::uint32_t                    lastHitter = 0;  // the friend whose hit we applied last, and when
 			Clock::time_point                lastHitAt{};
 			std::optional<Clock::time_point> killMoveAt;  // last seen in a kill move
-			std::optional<std::uint32_t>     killMoveBy;  // ... and whose it is (NamedKiller)
+			PairRules::MoveOwner             killMoveBy;  // ... and whose it is (NamedKiller)
 			struct MoveKill
 			{
 				std::uint32_t     by = 0;  // the player whose kill it is (0: nobody's)
@@ -2655,8 +2655,7 @@ namespace NpcSync
 		// we applied to it last, a moment ago; 0: no player.
 		std::uint32_t KillerOf(RE::Actor* a_actor, const Loaded& a_npc, Clock::time_point a_now)
 		{
-			const bool inMove = a_npc.killMoveAt && a_now - *a_npc.killMoveAt <= 3s;
-			return PairRules::DeathBy(NamedKiller(a_actor), inMove ? a_npc.killMoveBy : std::nullopt,
+			return PairRules::DeathBy(NamedKiller(a_actor), a_npc.killMoveBy.Whose(a_now),
 				a_npc.lastHitter != 0 && a_now - a_npc.lastHitAt <= KILLER_HOLD ? a_npc.lastHitter : 0);
 		}
 
@@ -2721,15 +2720,12 @@ namespace NpcSync
 				if (!actor || actor->GetFormID() != npc.id) {
 					continue;
 				}
-				if (actor->IsInKillMove()) {
+				const bool inMove = actor->IsInKillMove();
+				if (inMove) {
 					npc.killMoveAt = a_now;
-					// Its killer now is the move's attacker (SetInKillMove, +6CC740, ID 37659 +6280D0); the kill itself can name none.
-					if (const auto by = actor->IsDead() ? std::nullopt : NamedKiller(actor.get())) {
-						npc.killMoveBy = by;
-					}
-				} else if (npc.killMoveAt && a_now - *npc.killMoveAt > 3s) {
-					npc.killMoveBy.reset();
 				}
+				// Its killer in it is the move's attacker (SetInKillMove, +6CC740, ID 37659; SE +6280D0); the kill itself can name none.
+				npc.killMoveBy.Seen(inMove, inMove && !actor->IsDead() ? NamedKiller(actor.get()) : std::nullopt, a_now);
 				// A friend's kill move on it, whose killing blow came while the move still plays here: the move kills it at its end
 				// (their stand-in its killer), and it is killed here only when it did not. Nothing is said of its health meanwhile.
 				if (npc.moveKill) {

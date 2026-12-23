@@ -657,6 +657,35 @@ namespace PairRules
 		std::unordered_map<std::uint32_t, Move> moves;
 	};
 
+	// Whose kill move an NPC we run was in last: whom the engine named its killer while it was in it. Each move is asked anew: one
+	// that outlived a player's move and then begins its own (an attacker is in a kill move too, and has no killer) is not theirs.
+	class MoveOwner
+	{
+	public:
+		static constexpr auto HOLD = 3s;  // the kill can come this long after the move's flag went
+
+		void Seen(bool a_in, std::optional<std::uint32_t> a_named, Clock::time_point a_now)
+		{
+			if (a_in) {
+				if (!in) {
+					whose.reset();
+				}
+				if (a_named) {
+					whose = a_named;
+				}
+				at = a_now;
+			}
+			in = a_in;
+		}
+
+		[[nodiscard]] std::optional<std::uint32_t> Whose(Clock::time_point a_now) const { return whose && a_now - at <= HOLD ? whose : std::nullopt; }
+
+	private:
+		std::optional<std::uint32_t> whose;
+		Clock::time_point            at{};
+		bool                         in = false;
+	};
+
 	// Which player an NPC's death here is said to be by (0: none). a_engine: whom the engine names, by their player (0 inside: an
 	// NPC), none when it names nobody: a kill move's kill can come with no killer (seen for our player's, begun by the rig).
 	// a_move: whom the engine named while the victim was in that move (SetInKillMove). a_hit: the friend whose hit it took last.
@@ -671,6 +700,7 @@ namespace PairRules
 	// What was heard of the engine while it was asked to play a pair (Pairs.cpp's hooks), and which of its checks said no.
 	struct Asked
 	{
+		bool          heard = true;    // the begin is hooked: without it only a want of room is known
 		bool          began = false;   // the pair's begin came to its check of place (+54E170)
 		std::uint32_t clips = 0;       // ... with this many clips in it: one an actor, in the actor's own graph
 		bool          placed = false;  // ... and that check said yes
@@ -680,6 +710,9 @@ namespace PairRules
 
 	[[nodiscard]] inline std::string WhyNot(const Asked& a_asked)
 	{
+		if (!a_asked.heard) {
+			return a_asked.noRoom ? "no room there" : "why is not known, the begin of a pair is not hooked";
+		}
 		if (!a_asked.began) {
 			return a_asked.turnedAway.empty() ? "it did not begin: refused of the attacker, or one of them is in a pair already" : "not taken as a pair, the graph's no to " + a_asked.turnedAway;
 		}

@@ -598,13 +598,13 @@ namespace Pairs
 		using PlaceFn = bool (*)(std::uint8_t*);
 		PlaceFn           originalPlace = nullptr;
 		std::mutex        askLock;
-		std::atomic<bool> asking{ false };
+		thread_local bool asking = false;  // this thread is asking now: another's pair is not this one's answer
 		PairRules::Asked  asked;
 
 		bool PlaceHook(std::uint8_t* a_pair)
 		{
 			const bool placed = originalPlace(a_pair);
-			if (asking.load(std::memory_order_acquire)) {
+			if (asking) {
 				std::uint32_t clips = 0;
 				std::memcpy(&clips, a_pair + 0x70, sizeof(clips));
 				std::scoped_lock l{ askLock };
@@ -621,7 +621,7 @@ namespace Pairs
 				return true;
 			}
 			roomNone.fetch_add(1, std::memory_order_relaxed);
-			if (asking.load(std::memory_order_acquire)) {
+			if (asking) {
 				std::scoped_lock l{ askLock };
 				asked.noRoom = true;
 			}
@@ -677,6 +677,12 @@ namespace Pairs
 			}
 		}
 
+		void TakeRoomBack()
+		{
+			std::scoped_lock l{ roomLock };
+			roomLent.Clear();
+		}
+
 		// The engine plays a_idle on the two. Its own conditions are not asked (the fifth argument of SetupSpecialIdle, +6F0A20,
 		// ID 39256; SE +64B140, ID 38290; AIProcess::PlayIdle always asks them): the game it began in chose it by them already,
 		// and most kill moves have a throw of the dice among them (GetRandomPercent), which would refuse it here every other time.
@@ -685,13 +691,13 @@ namespace Pairs
 			const auto process = a_attacker->GetActorRuntimeData().currentProcess;
 			{
 				std::scoped_lock l{ askLock };
-				asked = {};
+				asked = { .heard = originalPlace != nullptr };
 			}
-			asking.store(true, std::memory_order_release);
+			asking = true;
 			// as the game plays one first, and only when that is refused, over what the attacker is doing (the sixth argument)
 			const bool plays = process && (process->SetupSpecialIdle(a_attacker, RE::DEFAULT_OBJECT::kActionIdle, a_idle, false, false, a_victim) ||
 											  process->SetupSpecialIdle(a_attacker, RE::DEFAULT_OBJECT::kActionIdle, a_idle, false, true, a_victim));
-			asking.store(false, std::memory_order_release);
+			asking = false;
 			return plays;
 		}
 
@@ -1095,6 +1101,7 @@ namespace Pairs
 		outbox.Clear();
 		inbox.Clear();
 		again.clear();
+		TakeRoomBack();
 		flagSince.clear();
 		flagTried.clear();
 		partnerHeld.clear();
@@ -1116,6 +1123,7 @@ namespace Pairs
 		LetGoAll();
 		inbox.Clear();
 		again.clear();
+		TakeRoomBack();
 		flagSince.clear();
 		flagTried.clear();
 		partnerHeld.clear();
@@ -1192,7 +1200,7 @@ namespace Pairs
 
 	void Answered(RE::FormID a_id, const char* a_event, bool a_taken)
 	{
-		if (a_taken || !a_event || !asking.load(std::memory_order_acquire)) {
+		if (a_taken || !a_event || !asking) {
 			return;
 		}
 		const auto name = PairRules::Lower(a_event);
