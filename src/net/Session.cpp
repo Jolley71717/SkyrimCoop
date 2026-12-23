@@ -170,6 +170,8 @@ namespace Session
 		ApartRules::Door                  door;
 		std::set<std::uint32_t>           othersApart;
 		std::uint64_t                     sessionId = 0;
+		std::uint64_t                     leftSession = 0;     // the one whose world we last left with its connection; 0: none we may go back to
+		bool                              dropsKept = false;   // what our player drops and takes waits for the return to it
 		Protocol::SessionRules            sessionRules;  // the host's, from the welcome: for catch-up XP
 		std::string                       problem;
 		bool                              turnedAway = false;  // the host said why, so the end of the connection says nothing more
@@ -463,7 +465,8 @@ namespace Session
 		// Into the session's world: after the welcome, or once our own opening is over; what the server keeps of it follows.
 		// a_joins: the host's game comes into the world of the new game it started together with the others, who may be ahead:
 		// its quests are added to the session's, not put in their place (QuestSync::Welcomed).
-		void EnterWorld(bool a_joins)
+		// a_back: into the session whose connection was lost.
+		void EnterWorld(bool a_joins, bool a_back = false)
 		{
 			Bring::Clear();  // a press of the key while apart is no ask now
 			sentLooks.reset();
@@ -487,7 +490,7 @@ namespace Session
 			WorldClock::Welcomed(playerId);  // ... and its clock: lined up afresh with the owner's
 			Conversations::Welcomed(playerId);  // ... and its conversations: a talk under way is said again
 			LootSync::Welcomed(playerId);    // ... and its loot: the moves this world lacks asked for
-			DropSync::Welcomed(playerId);    // ... and its dropped items: this world's record told once their book has a name
+			DropSync::Welcomed(playerId, a_back);    // ... and its dropped items: this world's record told once their book has a name
 			Pairs::Started(playerId);
 			Effects::Started(playerId);
 			Minds::Started(playerId);
@@ -505,7 +508,7 @@ namespace Session
 			SkillXp::Started(playerId, sessionRules);  // the host's rules for catch-up XP
 			MapShare::Started();
 			Pings::Started(playerId);
-			Pickups::Welcomed(playerId);  // ... and what players took from the world: the server sends what it holds
+			Pickups::Welcomed(playerId, a_back);  // ... and what players took from the world: the server sends what it holds
 			Traps::Welcomed(playerId);    // ... and its traps: the server sends what it holds
 			if (playerId == hostId) {
 				// The server has not heard which world this is yet: what it sends now may be of another, so it is asked for again
@@ -523,8 +526,16 @@ namespace Session
 		}
 
 		// Out of the session's world: the session ended, or our own opening began.
-		void LeaveWorld()
+		// a_lost: with the session, which we may go back to by ourselves (Frame forgets what waits for that once we do not).
+		void LeaveWorld(bool a_lost = false)
 		{
+			if (!a_lost) {
+				leftSession = 0;
+				dropsKept = false;
+			} else if (welcomed) {  // else a try that failed: what waits, waits on
+				leftSession = sessionId;
+				dropsKept = true;
+			}
 			PlayerActions::Recording(false);
 			Knocks::Clear();  // actors held by a knock let go (their Paralysis values taken back)
 			Pairs::Clear();   // actors held by a pair let go first
@@ -558,7 +569,11 @@ namespace Session
 			WorldClock::Clear();
 			Conversations::Clear();
 			LootSync::Clear();
-			DropSync::Clear();  // our items lying there go back to our world
+			if (a_lost) {  // our items lying there go back to our world
+				DropSync::LinkLost();
+			} else {
+				DropSync::Clear();
+			}
 			StandInPeace::Clear();
 			Party::Clear();
 			SkillXp::Clear();  // our skills earn what the game gives again
@@ -567,7 +582,11 @@ namespace Session
 			TravelTogether::Clear();
 			Pings::Clear();
 			Bring::Clear();
-			Pickups::Clear();   // what was taken out of this world stays out: this world's now
+			if (a_lost) {  // what was taken out of this world stays out: this world's now
+				Pickups::LinkLost();
+			} else {
+				Pickups::Clear();
+			}
 			Traps::Clear();     // what was made here stays made: this world's now
 		}
 
@@ -718,7 +737,7 @@ namespace Session
 					Chat::Welcomed(playerId, msg->sessionId);  // the session's, as the room: also with one in their own opening
 					nextBeat = Clock::now();
 					if (door.Welcomed(NewGame::InOpening())) {
-						EnterWorld(false);
+						EnterWorld(false, leftSession != 0 && leftSession == sessionId);
 					} else {
 						logs::info("Session: our player is in their own opening: apart from the session's world until it is over");
 						Send(Protocol::Encode(door.Word()), true);
@@ -1476,7 +1495,7 @@ namespace Session
 				}
 			}
 			if (!door.Shut()) {
-				LeaveWorld();
+				LeaveWorld(true);
 			}
 			NewGame::Clear();  // the waiting room forgotten; an opening goes on
 			Chat::Clear();  // its lines and who is muted are kept for the same session
@@ -1693,6 +1712,14 @@ namespace Session
 		WorldRecord::Tick();
 		OutOfSight::Frame();  // 3D made anew since the last frame
 		TryAgain();
+		if (dropsKept && !client && !keeper.Trying()) {
+			dropsKept = false;
+			leftSession = 0;
+			DropSync::Forget();
+			Pickups::Forget();
+		}
+		GameThread::Stage("Pickups::Idle");
+		Pickups::Idle();
 		if (Config::Get().host && !autoHosted && role == Role::kNone && !keeper.Trying() && LocalPlayer::InWorld()) {
 			autoHosted = true;
 			std::string why;

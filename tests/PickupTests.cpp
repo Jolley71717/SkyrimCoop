@@ -3,6 +3,7 @@
 #include "FormTranslate.h"
 #include "PickupBook.h"
 #include "ServerFixture.h"
+#include "SourceTree.h"
 #include "game/PickupRules.h"
 
 #include <algorithm>
@@ -1149,4 +1150,73 @@ TEST("server and game: two take one thing at once; the session keeps and tells t
 	CHECK(onHeld == Verdict::kHeld);
 	CHECK(!PickupRules::KeepAfter(onDeleted, Pickup::kTaken, true, std::nullopt));  // nor watched for later
 	CHECK(!PickupRules::KeepAfter(onHeld, Pickup::kTaken, true, std::nullopt));
+}
+
+// ---- a lost connection ----
+
+TEST("pickups: what was told into a dying line, or taken while we were out, is told after the return, each once")
+{
+	const auto          T0 = Clock::now();
+	PickupRules::Outbox outbox;
+	CHECK(outbox.Add(Taken(1)));
+	CHECK(outbox.Due(T0).value().size() == 1);  // long before the loss: the server has it
+	const auto lost = T0 + PickupRules::Outbox::TELL_AGAIN + 5s;
+	CHECK(outbox.Add(Taken(2)));
+	CHECK(outbox.Due(lost - 8s).value().size() == 1);  // the server had dropped us by then
+	CHECK(outbox.Add(Harvest(3)));
+	outbox.LinkLost(lost);
+	CHECK(outbox.Add(Taken(4)));   // while we are out
+	CHECK(!outbox.Add(Taken(2)));  // to be told already
+	const auto told = outbox.Due(lost + 6s);
+	REQUIRE(told);
+	std::vector<std::uint32_t> refs;
+	for (const auto& entry : *told) {
+		refs.push_back(entry.ref);
+	}
+	CHECK((refs == std::vector<std::uint32_t>{ 2, 3, 4 }));
+	CHECK(outbox.Size() == 0);
+	outbox.LinkLost(lost + 7s);  // lost again at once: said once more, the server keeps one
+	CHECK(outbox.Size() == 3);
+	outbox.Clear();
+	outbox.LinkLost(lost + 8s);
+	CHECK(outbox.Size() == 0);  // another world: nothing of the one before
+}
+
+TEST("server: a pick told after a rejoin takes the item out of a friend's world; one the friend took too stays both players'")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada", 0xADA)));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo", 0xB0)));
+	f.fake->Drop(1);
+	REQUIRE(f.fake->Settle());
+	f.fake->Deliver(2, Batch({ Taken(0x00012345) }));  // Ada took this one as well, while she was out
+	REQUIRE(f.Join(3, Fixture::MakeHello("Ada", 0xADA)));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(2);
+	(void)f.fake->Take(3);
+	f.fake->Deliver(3, Batch({ Taken(0x00012345), Taken(0x00012346) }));
+	f.fake->Deliver(3, Batch({ Taken(0x00012346) }));  // said twice
+	REQUIRE(f.fake->Settle());
+	const auto heard = Heard(f.fake->Take(2));
+	REQUIRE(heard.size() == 1);
+	REQUIRE(heard[0].entries.size() == 1);
+	CHECK(heard[0].entries[0].ref == 0x00012346);
+	CHECK(Heard(f.fake->Take(3)).empty());
+}
+
+TEST("pickups, the game side: the sinks and the queue go on over a lost connection, and a first join starts empty")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Pickups.cpp"));
+	const auto body = [&](std::string_view a_head) {
+		const auto from = code.find(a_head);
+		const auto to = from == std::string::npos ? from : code.find("\n\t}\n", from);
+		return to == std::string::npos ? std::string{} : code.substr(from, to - from);
+	};
+	CHECK(body("	void LinkLost()").contains("outbox.LinkLost("));
+	CHECK(!body("	void LinkLost()").contains("active = false"));
+	CHECK(body("	void Idle()").contains("TendOurs("));
+	CHECK(body("	void Welcomed(").contains("if (!a_back)"));
+	CHECK(body("	void AfterLoad()").contains("outbox.Clear()"));
 }

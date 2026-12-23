@@ -40,7 +40,8 @@ namespace DropSync
 	bool Install();
 
 	// The session let us in as a_playerId. Nothing is said of our drops until the server's book of them has a name (Book).
-	void Welcomed(std::uint32_t a_playerId);
+	// a_back: into the session we lost, by ourselves: what our player dropped since is offered to it.
+	void Welcomed(std::uint32_t a_playerId, bool a_back = false);
 
 	// The server's book of drops (kDropBook): this world's record of it is sent. Another than before: that one was emptied, and
 	// ours that lay in it, or were lent, are ours again.
@@ -80,6 +81,10 @@ namespace DropSync
 
 	// The session ended: our items lying there go back to our world, the others' copies go.
 	void Clear();
+	// ... by the connection, and we may come back to it by ourselves: the same, and our player's drops wait for that. Until then
+	// none is offered twice: each is reported under a new number. Forget: we do not go back after all.
+	void LinkLost();
+	void Forget();
 
 	// The co-save: the record, and the copies taken out for the save (to be removed should a load bring any back).
 	inline constexpr std::uint32_t COSAVE_DROPS = 0x52444B53;  // "SKDR"

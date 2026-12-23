@@ -2352,11 +2352,11 @@ void Server::Run()
 						const bool ended = !drops.TakenBack(claim->dropId).empty();
 						if (const auto drop = drops.GiveBack(a_peer.playerId, claim->dropId)) {
 							broadcast(Protocol::Encode(*drop, MT::kDropPlaced), true, nullptr);
-							// It had come back to them and ended their loan of it, which stands again: their game let go of it.
-							if (ended) {
-								for (const auto& packet : Protocol::DropLists(drops.LentBy(a_peer.playerId), MT::kDropsLent)) {
-									send(a_key, packet, true);
-								}
+						}
+						// It had come back to them and ended their loan of it, which stands again: their game let go of it.
+						if (ended) {
+							for (const auto& packet : Protocol::DropLists(drops.LentBy(a_peer.playerId), MT::kDropsLent)) {
+								send(a_key, packet, true);
 							}
 						}
 					}

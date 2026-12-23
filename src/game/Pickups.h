@@ -29,7 +29,8 @@ namespace Pickups
 	bool Install();
 
 	// The session let us in as a_playerId: the server sends what it holds, so nothing is asked.
-	void Welcomed(std::uint32_t a_playerId);
+	// a_back: into the session we lost, by ourselves: what our player took since is told to it.
+	void Welcomed(std::uint32_t a_playerId, bool a_back = false);
 
 	// Once a tick while in a session and let in: tells the session our pickups and harvests, makes what it told us.
 	void Frame(const SendFn& a_send);
@@ -43,6 +44,11 @@ namespace Pickups
 
 	// The session ended: what it told us is forgotten (what was made here stays made: this world's now).
 	void Clear();
+	// ... by the connection, and we may come back to it by ourselves: what our player takes until then (Idle, once a tick) is kept
+	// to be told. Forget: we do not go back after all.
+	void LinkLost();
+	void Idle();
+	void Forget();
 
 	// Asked by the other sinks of the container event, on its thread: whether a_base came to our player from the world just
 	// now (the event of a pick-up names no reference).

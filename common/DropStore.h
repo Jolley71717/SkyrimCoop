@@ -153,10 +153,16 @@ public:
 	}
 
 	// a_player's game could not finish a take granted to it: the item lies there again. None: it is with its owner, who left.
+	// Loans of a_player's that the take ended stand again either way (LentBy): an owner whose game fell over unsaved has nothing
+	// of it, and one who left properly has it too, a double that is the lesser evil.
 	std::optional<Protocol::DroppedItem> GiveBack(std::uint32_t a_player, std::uint32_t a_dropId)
 	{
 		const auto it = taken.find(a_dropId);
-		if (it == taken.end() || it->second.drop.takerId != a_player || !Undo(it->second)) {
+		if (it == taken.end() || it->second.drop.takerId != a_player) {
+			return std::nullopt;
+		}
+		if (!Undo(it->second)) {
+			NotBack(a_dropId, a_player);
 			return std::nullopt;
 		}
 		return Lay(it);
@@ -399,14 +405,20 @@ private:
 		auto drop = std::move(a_taken->second.drop);
 		taken.erase(a_taken);
 		const auto taker = std::exchange(drop.takerId, 0);
-		for (auto& [id, row] : taken) {
-			if (row.backBy == drop.dropId) {  // not back after all
-				row.backBy = 0;
-				row.ownerHas = row.ownerHas && row.drop.ownerId != taker;
-			}
-		}
+		NotBack(drop.dropId, taker);
 		lying[drop.dropId] = drop;
 		return drop;
+	}
+
+	// What a_dropId had brought back to a_taker is not back after all.
+	void NotBack(std::uint32_t a_dropId, std::uint32_t a_taker)
+	{
+		for (auto& [id, row] : taken) {
+			if (row.backBy == a_dropId) {
+				row.backBy = 0;
+				row.ownerHas = row.ownerHas && row.drop.ownerId != a_taker;
+			}
+		}
 	}
 
 	// a_new is a_old again, all of it, as far as a drop can tell: a stack may have grown, and what use changes (a charge, a

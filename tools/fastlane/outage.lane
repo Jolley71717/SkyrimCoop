@@ -1,0 +1,52 @@
+# What our player drops and takes while the connection to the session is lost is told to it after the return, once
+# (docs/DESIGN.md, "Getting back in"). The line between the game and the server is cut (docs/FASTLANE.md, `line`); the friend,
+# the session's host, stays in all the while. About three minutes.
+#   tools\fastlane\fastlane.ps1 outage
+# Stand anywhere: the lane jumps to Esbern's vault in Riften (coc, set-up). Load a save after it: two loose things are gone.
+title what our player drops and takes while the connection is lost is shared after the return
+server --host-identity 40571
+
+step setup
+need game
+dev console coc RiftenEsbernsVault -- set-up: a cell full of loose things no one owns
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 3
+dev console player.additem 0005ACE4 2 -- set-up: two iron ingots of our player's own
+set ME 'session status' ' player=([0-9]+)' -- our player's number
+set X 'where' 'pos=\(([-0-9.]+),'
+set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
+set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+bot host --identity 40571 --cell 0003B696 --worldspace 0 --x $X --y $Y --z $Z --seconds 300
+wait until bot:host 'welcomed as player ([0-9]+)' 15 -- the friend is the session's host
+wait 3
+
+step out
+need game
+set OURS 'pickups pick item 1500' 'ref=([0-9A-F]{8})' -- a loose thing our player may take
+dev console player.moveto $OURS -- set-up: our player at it
+wait 2
+line down
+dev drops drop 5ACE4 1 -- into the dead line, before anyone noticed
+expect reply 'dropped ref=[0-9A-F]{8}'
+wait until game 'the connection to the host ended' 45 -- our game notices
+dev drops drop 5ACE4 1 -- and one while we are out
+expect reply 'dropped ref=[0-9A-F]{8}'
+dev pickups take $OURS -- our player activates it, as the activate key does
+expect reply 'activated'
+wait 1
+dev pickups ref $OURS
+expect reply 'inworld=0' -- out of the world (engine state; the proof for the next check)
+wait until server 'server: player $ME left' 45 -- to the friend our player is gone
+expect bot:host none 'player $ME took $OURS' -- and nobody has heard of it
+line up
+
+step back
+need game
+wait until game 'Session: in the session as player $ME ' 60 -- in again by itself, as the same player
+wait until bot:host 'player $ME took $OURS' 10 -- the friend is told
+wait 10
+dev drops
+expect reply ' lying=2 copies=2 ' -- both ingots lie in the session, each once
+expect bot:host count 'of 0005ACE4 lies' == 2 -- so the friend hears
+expect bot:host count 'player $ME took $OURS' == 1 -- once

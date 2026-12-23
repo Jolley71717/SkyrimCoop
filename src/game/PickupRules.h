@@ -352,10 +352,30 @@ namespace PickupRules
 				return std::nullopt;
 			}
 			next = a_now + PACE;
+			ForgetSent(a_now);
 			const auto           count = (std::min)(queue.size(), Protocol::MAX_PICKUP_BATCH);
 			std::vector<Pickup>  out(queue.begin(), queue.begin() + static_cast<std::ptrdiff_t>(count));
 			queue.erase(queue.begin(), queue.begin() + static_cast<std::ptrdiff_t>(count));
+			for (const auto& entry : out) {
+				sent.emplace_back(entry, a_now);
+			}
 			return out;
+		}
+
+		// The connection was lost: what went into it in its last TELL_AGAIN may not have come through (it is noticed 10 to 20
+		// seconds late), so it goes again, first, once we are back. The server keeps what it had already.
+		static constexpr auto TELL_AGAIN = std::chrono::seconds(30);
+		void LinkLost(Clock::time_point a_now)
+		{
+			ForgetSent(a_now);
+			auto later = std::exchange(queue, {});
+			for (const auto& [entry, at] : std::exchange(sent, {})) {
+				(void)Add(entry);
+			}
+			for (const auto& entry : later) {
+				(void)Add(entry);
+			}
+			next = {};
 		}
 
 		[[nodiscard]] std::size_t   Size() const { return queue.size(); }
@@ -364,11 +384,20 @@ namespace PickupRules
 		void Clear()
 		{
 			queue.clear();
+			sent.clear();
 			next = {};
 		}
 
 	private:
+		void ForgetSent(Clock::time_point a_now)
+		{
+			while (!sent.empty() && a_now - sent.front().second > TELL_AGAIN) {
+				sent.pop_front();
+			}
+		}
+
 		std::deque<Pickup> queue;
+		std::deque<std::pair<Pickup, Clock::time_point>> sent;  // ... and when: those of the last TELL_AGAIN
 		Clock::time_point  next{};
 		std::uint64_t      overflow = 0;
 	};
