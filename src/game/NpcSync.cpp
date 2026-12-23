@@ -2779,9 +2779,10 @@ namespace NpcSync
 		}
 
 		// Whom the engine has as a_actor's killer, living or dead (none: nobody). The field itself: the library's GetKiller answers
-		// nobody for anyone dead. The engine's kill writes it on every death, empty when it was given no killer, before it marks the
-		// actor dying, so whoever IsDead says is dead has it (+6A9E50 writes +108, then calls +693200; SE +603B30, ID 36872, writes
-		// +100, then calls +5EDEF0). A kill by a follower or a summon of our player's it names our player's, as Skyrim counts it.
+		// nobody for anyone dead. The engine's kill writes it, empty when it was given no killer, before it marks the actor dying
+		// (+6A9E50 writes +108, then calls +693200; SE +603B30, ID 36872, writes +100, then calls +5EDEF0). It names our player for a
+		// kill by their follower (the teammate bit) or their summon (its commander), as Skyrim counts it. KillImmediate (+6A1170;
+		// SE +5FB640) and the few deaths the engine marks without that kill leave the field as it was: nobody, nearly always.
 		RE::NiPointer<RE::Actor> KillerRef(RE::Actor* a_actor)
 		{
 			return a_actor->GetActorRuntimeData().myKiller.get();
@@ -2964,7 +2965,8 @@ namespace NpcSync
 				// A copy whose runner has it dead and that a spell here has up as a thrall or a zombie (Reanimated) is still
 				// the body: never killed again for it, the caster's summon until it ends.
 				const bool dead = actor->IsDead() || (copy.RunnerDead() && Reanimated(actor.get()));
-				// So killedByUs, below, is never set: the library's GetKiller names nobody for the dead. Left so on purpose. A copy dead
+				// So killedByUs, below, is not set for a copy dead here: the library's GetKiller names nobody for the dead. (It answers for
+				// one reanimated, of which CopyHealth::Copy::Look asks nothing: its runner has it dead.) Left so on purpose. A copy dead
 				// here by our player while its runner's NPC lives would be sent as a killing blow, and it may be dead here only because
 				// its runner has just raised it: that needs a rule of its own. Our blows on a copy go by the kill hook, before it dies.
 				// engine-direct: not the killer's field, which the engine's kill sets (+6A9E50), for that reason
