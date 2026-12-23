@@ -624,7 +624,7 @@ namespace BotScript
 			a.on = a_words[1] == "up";
 		} else if (verb == "npcrace") {
 			a.verb = Verb::kNpcRace;
-			if (n != 2 || !Hex(a_words[1], a.ref) || a.ref == 0 || !Hex(a_words[2], a.item)) {
+			if (n != 2 || !Hex(a_words[1], a.ref) || (a_words[2] != "0" && !Hex(a_words[2], a.item))) {
 				return bad("npcrace HEX RACEHEX|0");
 			}
 		} else if (verb == "knock") {
