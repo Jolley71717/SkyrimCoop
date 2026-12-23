@@ -57,6 +57,9 @@ namespace Settings
 		// they are behind the players' average (0: off), and percent of the others' combat skill XP each player gets too (0: off).
 		std::uint8_t catchUpXp = Protocol::SessionRules{}.catchUpXp;
 		std::uint8_t shareCombatXp = Protocol::SessionRules{}.shareCombatXp;
+		// The game's own texture leak is fixed while this plugin is loaded (src/game/TextureRelease.h). Counts when the game
+		// starts.
+		bool fixTextureLeak = true;
 		// The developer channel (DevChannel.h): test tools on this PC drive the game through it. Off for players.
 		bool          devChannel = false;
 		std::uint16_t devChannelPort = DEV_CHANNEL_PORT;
@@ -186,6 +189,9 @@ namespace Settings
 			} else {
 				note("iShareCombatXp = " + *percent + " is not 0 to " + std::to_string(Protocol::MAX_SHARE_COMBAT_XP) + "; it is " + std::to_string(values.shareCombatXp));
 			}
+		}
+		if (const auto fix = IniFile::GetValue(a_text, "bFixTextureLeak")) {
+			values.fixTextureLeak = detail::ParseBool(*fix, values.fixTextureLeak);
 		}
 		if (const auto dev = IniFile::GetValue(a_text, "bDevChannel")) {
 			values.devChannel = detail::ParseBool(*dev, values.devChannel);

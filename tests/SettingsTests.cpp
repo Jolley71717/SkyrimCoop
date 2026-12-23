@@ -41,6 +41,7 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 		"sLogLevel = debug\n"
 		"bRunInBackground = false\n"
 		"bShareMap = false\n"
+		"bFixTextureLeak = false\n"
 		"iFollowKey = 34\n"
 		"iCatchUpXp = 25\n"
 		"iShareCombatXp = 50\n"
@@ -75,6 +76,8 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 	CHECK(Settings::Parse("").followKey == 0x41u);  // F7
 	CHECK(Settings::Parse("iFollowKey = 0").followKey == 0u);
 	CHECK(Settings::Parse("iFollowKey = 300").followKey == 0x41u);
+	CHECK(!values.fixTextureLeak);
+	CHECK(Settings::Parse("").fixTextureLeak);  // on unless the player turns it off
 	CHECK(Settings::Parse("").shareMap);  // on unless the player turns it off
 }
 

@@ -1,0 +1,47 @@
+# A friend's face is still the one their own game draws after our game saved and loaded, and after they left and another
+# friend came (docs/DESIGN.md, "Its face"). As in facepaint, the bot sends our player's own face back and the two pictures are
+# read from the graphics card. A load frees what was made before it, so the friend's face is made again: a list kept for a
+# copy that is gone would put one person's paint on another. Our own face is read each time too: it must not have changed.
+# About two minutes.
+#   tools\fastlane\fastlane.ps1 facereload
+# Stand anywhere: the lane jumps to Riverwood's inn and changes our player's face. It writes and loads a save of its own,
+# SkyrimCoopLane, and no other. Load a save after it.
+title a friend's painted face comes back after a load, and goes with them
+
+step before
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+dev faces distinct 1 -- set-up: a tint of its own laid on our player's face
+expect reply '^distinct set=1 .*tintColors=[^ ]*:' -- it has it
+wait 5
+bot bea --mirror 1 --radius 60 --seconds 75 -- a friend with our own face
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed .*face own' 30
+wait 6
+dev faces picture
+expect reply '^same=1 .*saved=2' -- their face shows the picture ours shows
+
+step loaded
+need game
+dev console save SkyrimCoopLane -- set-up
+wait until game 'Save: saving .SkyrimCoopLane' 10
+wait 8
+dev console load SkyrimCoopLane -- that save, no other, with the friend still in the session
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60 -- our player is back in it, drawn
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed .*face own' 40 -- they stand here again
+wait 6
+dev faces picture
+expect reply '^same=1 .*saved=2' -- the same picture on both, after the load
+expect exit bot:bea 0
+wait until game 'Players: player [0-9]+ left' 15 -- the first is gone
+
+step another-friend
+need game
+bot cid --radius 60 --seconds 30 -- a friend with a plain face: no paint, no skin tone
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20
+wait 6
+dev faces picture
+expect reply '^same=0 .*friendSpread=0\.0 ' -- none of ours, nor of the one before, is on them
+expect exit bot:cid 0

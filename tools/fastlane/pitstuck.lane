@@ -1,0 +1,79 @@
+# A player who is shut in in the pit of the Creation "A Dying Wish" (ccKRTSSE001) already, and saved there, gets out: they
+# went in by its way out (pitout), walked up to the invisible wall before the door and saved against it. The save is loaded
+# in a session. About two minutes.
+#   tools\fastlane\fastlane.ps1 pitstuck
+# Load a save in which the quest never ran (a new character will do), and load it again afterwards. It writes and loads a
+# save of its own, SkyrimCoopLaneStuck, and no other. That save is made with no session running, as 0.3.0 would have left it.
+# God mode must be off before it, as in a game just started.
+title who is shut in in the pit already gets out after a load
+
+step shut-in
+need game
+dev console tgm -- set-up: god mode on, till the last step (the fighters are alive)
+dev session leave
+wait 3
+set P 'quest ccKRTSSE001_QuestPower' 'id=([0-9A-F]{5})'
+dev quest ccKRTSSE001_QuestPower
+expect reply 'enabled=0 .*current=0 ' -- it never ran here
+dev console coc FalkreathWatchtowerExterior -- set-up: outside the way out
+wait 6
+expect engine 14 3d == 1 60
+dev console 01002FE4.unlock -- set-up: a friend's play unlocked it
+wait 2
+dev use 020153C0
+wait 8
+dev where
+expect reply 'cell=01002FD4 ' -- in by the outer door
+expect engine 14 3d == 1 60
+dev use ${P}94D
+wait 8
+dev where
+expect reply 'cell=01002FD5 ' -- and into the pit by the inner
+expect engine 14 3d == 1 60
+dev quest ccKRTSSE001_QuestPower
+expect reply ' enabled=1 .*current=85 ' -- past stage 80, which never ran here
+dev use ${P}864 -- the gate of the way out
+wait 5
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+wait 3
+dev walkto 1120 8330 0.5 16 8 -- a place in the wall: only the wall stops the walk
+wait 9
+dev describe 14
+expect engine 14 y > 8256 -- against the wall (8260), further than a door puts anyone (96 from 8160)
+expect engine 14 y < 8300 -- and not through it: nothing else keeps them from 8314 on
+dev ref ${P}839
+expect reply ' enabled=1 ' -- the wall stands
+dev console save SkyrimCoopLaneStuck -- set-up
+wait until game 'Save: saving .SkyrimCoopLaneStuck' 10
+wait 8
+
+step freed
+need game
+bot friend --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --seconds 130 -- a friend, elsewhere
+dev session join 127.0.0.1:$PORT
+wait 10
+dev session status
+expect reply ' welcomed=1' -- in a session
+dev console load SkyrimCoopLaneStuck
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+expect engine 14 y > 8256 -- where they saved
+dev ref ${P}839
+expect reply ' enabled=0 ' -- the wall is away
+dev pad stick l 0 0 100
+wait 3
+dev walkto 1120 8290 0.5 24 8
+wait 9
+set E816 'ref ${P}816' 'ref=([0-9A-F]{8})'
+aim $E816 8 -- the door out
+press $E816 pad button a 100
+wait 8
+dev where
+expect reply 'cell=01002FD4 ' -- out of the pit
+
+step after
+need game
+dev console tgm -- god mode off again: it only toggles, and a load does not end it
+wait 1
+expect engine 14 health > 1 -- our player lived through it

@@ -67,7 +67,8 @@ namespace MenuRows
 	inline constexpr std::array ELSEWHERE = std::to_array<std::string_view>({ "sServerAddress" });
 	// The mod's own test machines only.
 	// bShareTriggers: off until trigger areas are tested in a game; a row in the menu when they are.
-	inline constexpr std::array INI_ONLY = std::to_array<std::string_view>({ "bDevChannel", "iDevChannelPort", "bShareTriggers" });
+	// bFixTextureLeak: for finding out whether a problem is the fix's; it needs a restart.
+	inline constexpr std::array INI_ONLY = std::to_array<std::string_view>({ "bDevChannel", "iDevChannelPort", "bShareTriggers", "bFixTextureLeak" });
 
 	inline const Row* Find(std::string_view a_key)
 	{

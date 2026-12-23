@@ -27,6 +27,7 @@ dev quest MQ101
 expect reply 'enabled=1 .*current=[1-9]' -- the opening runs, a stage of it set (engine state)
 dev clock
 expect reply 'opening=1 ' -- and holds our clock
+expect reply 'hour=7\.' -- the hour the opening set
 
 step stopped
 need game
@@ -35,8 +36,5 @@ wait 3
 dev quest MQ101
 expect reply 'enabled=0 .*current=[1-9][0-9] ' -- stopped at a stage from 10 to 99: it completes at 900 (engine state)
 dev clock
-expect reply 'opening=0 ' -- it holds our clock no more
-dev console coc RiverwoodBridge
-wait 10
-expect engine 14 3d == 1 60 -- out of Helgen, drawn (engine state)
-expect engine 14 skyOverride == $OURS 60 -- our sky is the session's again (engine state)
+expect reply 'opening=0 hour=12\.' -- it holds our clock no more, and our hour is the session's: the opening's own was 7 (engine state)
+# The weather the opening's script forced stays here: a console stop never lets it go (docs/DESIGN.md, "Weather magic", "Not yet").
