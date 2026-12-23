@@ -517,7 +517,7 @@ namespace Steam
 			api->RegisterCallback(&serversBackCallback, SteamApi::kSteamServersConnected);
 			api->InitRelayNetworkAccess(api->utils);
 			setUp = true;
-			BugReport::Note(PersonaName(), BugReport::Name::kOwn);  // taken out of a bug report as <you>
+			BugReport::Note(PersonaName(), BugReport::Name::kOwnSteam);  // taken out of a bug report as <you>
 			const auto overlay = Overlay();
 			logs::info("Steam: ready ({}); {} path, app {}, logged on {}, relay {}, overlay {}{}", Redact::Alias(LocalId()), SteamApi::PathSummary(),
 				api->steamUtils ? api->GetAppID(api->steamUtils) : 0, LoggedOn(), api->GetRelayNetworkStatus(api->utils, nullptr),

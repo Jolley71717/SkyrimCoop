@@ -28,6 +28,7 @@ namespace BugReport
 		ReportScrub::Known    seen;     // Note's
 		std::size_t           players = 0;
 		std::size_t           friends = 0;
+		bool                  steamName = false;  // Note was told our own at Steam
 		std::string           game;       // Install's: the game's and SKSE's versions
 		std::filesystem::path loadOrder;  // Install's: the game's plugins.txt; empty: not found
 		std::mutex            writing;    // one report at a time
@@ -112,6 +113,12 @@ namespace BugReport
 			auto known = machine;
 			known.names.insert(known.names.end(), seen.names.begin(), seen.names.end());
 			return known;
+		}
+
+		bool KnowsSteamName()
+		{
+			std::scoped_lock l{ namesLock };
+			return steamName;
 		}
 
 		std::string_view WhyText(Why a_why)
@@ -205,6 +212,7 @@ namespace BugReport
 			}
 		}
 		std::scoped_lock l{ namesLock };
+		steamName |= a_kind == Name::kOwnSteam && !texts.empty();  // one it can't take out is as good as unknown
 		std::erase_if(texts, [&](std::string_view a_text) { return std::ranges::any_of(seen.names, [&](const auto& a_entry) { return a_entry.text == a_text; }); });
 		if (texts.empty()) {
 			return;
@@ -212,6 +220,7 @@ namespace BugReport
 		std::string label;
 		switch (a_kind) {
 		case Name::kOwn:
+		case Name::kOwnSteam:
 			label = std::string{ ReportScrub::YOU };
 			break;
 		case Name::kPlayer:
@@ -242,6 +251,9 @@ namespace BugReport
 			return Remember(result);
 		}
 		Log::Flush();  // the log's last lines are in the report too
+		// Asked before the names are read, never after: Steam may give the name in between on the main thread, and then the
+		// log it stands in would go in with it.
+		const bool steamNameKnown = KnowsSteamName();
 		const auto known = Snapshot();
 		SYSTEMTIME time{};
 		GetLocalTime(&time);
@@ -250,6 +262,7 @@ namespace BugReport
 			.time = std::format("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond),
 			.why = std::string{ WhyText(a_why) },
 			.game = game,
+			.ownSteamName = steamNameKnown,
 		};
 		const auto stamp = std::format("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}", time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond);
 		ReportBundle::Written written;
@@ -313,7 +326,8 @@ namespace BugReport
 		if (startupChecked || !dataReadyAt) {
 			return;
 		}
-		// Our own Steam name goes into the report's scrub: wait for Steam a little (Steam.cpp notes it once it is up), unless it is turned off.
+		// Our own Steam name goes into the report's scrub: wait for Steam a little (Steam.cpp notes it once it is up), unless it is turned off (a crash
+		// logger's log is then left out of the report: it may hold that name).
 		if (Config::Get().steam && !Steam::Available() && std::chrono::steady_clock::now() - *dataReadyAt < STEAM_WAIT) {
 			return;
 		}

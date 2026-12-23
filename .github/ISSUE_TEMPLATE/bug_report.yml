@@ -110,7 +110,7 @@ body:
     id: crash_log
     attributes:
       label: Crash log
-      description: The bug report file already holds a crash logger's newest crash log. Only without one, if the game crashed and you have a crash logger installed, drag in its crash log. Attach the file itself, not a link, and check it for your Windows user name first.
+      description: The bug report file usually holds a crash logger's newest crash log; if it was left out, the file says so near its top. Then, or without a bug report file, if the game crashed and you have a crash logger installed, drag in its crash log. Attach the file itself, not a link, and check it for your Windows user name and your Steam name first.
   - type: checkboxes
     id: privacy
     attributes:

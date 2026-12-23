@@ -707,7 +707,7 @@ try {
 				$realNames = Get-RealNames @($t | Select-Object -Skip 2)
 				$namesFile = New-NamesFile (Split-Path $gameLog) $realNames
 				$namesAt = Get-Date
-				Write-Host "        in a crash log beside the game's: $(Get-KindCounts $realNames) (deleted at the end)"
+				Write-Host "        in a hang report and a crash log beside the game's: $(Get-KindCounts $realNames) (deleted at the end)"
 			}
 			'tell' {
 				$said = $t[2..($t.Count - 1)] -join ' '
@@ -1012,7 +1012,7 @@ try {
 	if ($server.Process.HasExited) { Say 'FAIL' 'the server still runs' "it ended (exit $($server.Process.ExitCode))" }
 } finally {
 	foreach ($b in $bots.Values) { $b.Run.Close() }
-	if ($namesFile -and (Test-Path $namesFile)) { Remove-Item -LiteralPath $namesFile -Force }
+	foreach ($f in @($namesFile)) { if ($f -and (Test-Path -LiteralPath $f)) { Remove-Item -LiteralPath $f -Force } }
 	if ($joined) { [void](Dev 'session leave'); [void](Dev 'session here off') }
 	if ($script:dev) { Remove-Marker; Restore-Encounters }
 	if ($gameSaves -and $gameUp) { [void](Dev 'savenow off') }  # whatever stopped the lane

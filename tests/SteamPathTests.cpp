@@ -3,6 +3,9 @@
 
 #include "steam/SteamPath.h"
 
+#include <algorithm>
+#include <cctype>
+
 // How each Steam interface is reached (src/steam/SteamPath.h): the flat exports of 1.7.104's steam_api64.dll, or the
 // vtable of an interface asked of the Steam client on 1.5.97, whose old library has no flat exports for them.
 
@@ -207,14 +210,21 @@ TEST("steam off: the library has one door, and it is shut with bSteam = false wh
 	constexpr std::string_view SWITCH = "\t\tif (!Config::Get().steam) {\n\t\t\treturn ";
 	std::string                door;
 	int                        asked = 0;
+	int                        marks = 0;
 	for (const auto& [name, code] : SourceTree::Code(*root, "src")) {
+		for (auto at = code.find("SkyrimCoop.SteamGame"); at != std::string::npos; at = code.find("SkyrimCoop.SteamGame", at + 1)) {
+			++marks;
+		}
 		if (name == DOOR) {
 			door = code;
 			continue;
 		}
-		// The names of Steam's functions stand in SteamPath.h too, as data for the door; nobody else has them.
-		for (const std::string_view way : { "\"steam_api", "\"SteamInternal_", "\"SteamAPI_", "\"steamclient" }) {
-			if (name != "src/steam/SteamPath.h" && code.find(way) != std::string::npos) {
+		// The names of Steam's functions stand in SteamPath.h too, as data for the door; nobody else has them. Windows finds
+		// a library by any spelling of its name.
+		auto lower = code;
+		std::ranges::transform(lower, lower.begin(), [](unsigned char a_c) { return static_cast<char>(std::tolower(a_c)); });
+		for (const std::string_view way : { "\"steam_api", "\"steaminternal_", "\"steamapi_", "\"steamclient64", "\"steamclient.", "\"steamclient\"" }) {
+			if (name != "src/steam/SteamPath.h" && lower.find(way) != std::string::npos) {
 				CHECK(name + " reaches Steam's library past the door" == "");
 			}
 		}
@@ -226,6 +236,7 @@ TEST("steam off: the library has one door, and it is shut with bSteam = false wh
 		}
 	}
 	CHECK(asked == 1);  // Steam.cpp's SetUp
+	CHECK(marks == 1);  // the mark that keeps a second game from Steam: Steam.cpp alone, behind the switch (the next test)
 	CHECK(BodyOf(door, "const Api* Get()").starts_with(SWITCH));
 	CHECK(BodyOf(door, "std::string Unavailable()").starts_with(SWITCH));  // it asks the library whether Steam runs
 

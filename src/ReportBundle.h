@@ -304,6 +304,9 @@ namespace ReportBundle
 		std::string time;     // "2026-11-04 07:04:37", local
 		std::string why;      // "asked for in the menu", "after a crash or a hang"
 		std::string game;     // the game's and SKSE's versions ("1.7.104, SKSE 2.3.1"); "" when not known
+		// The player's own name at Steam is among the names taken out. It is not with Steam off, or with a Steam that did
+		// not answer yet. The mod's own files never hold it, but a crash logger writes what it likes: its log stays out then.
+		bool ownSteamName = false;
 	};
 
 	struct Gathered
@@ -313,6 +316,9 @@ namespace ReportBundle
 		std::uintmax_t             size = 0;
 		std::chrono::seconds       age{};
 	};
+
+	// A file the report may not hold: a name in it could not be taken out (Facts::ownSteamName).
+	inline bool LeftOut(Kind a_kind, const Facts& a_facts) { return a_kind == Kind::kCrashLogger && !a_facts.ownSteamName; }
 
 	// The report's text: what it is and holds, then every file through ReportScrub::Text.
 	inline std::string Assemble(const Facts& a_facts, const std::vector<Gathered>& a_parts, const ReportScrub::Known& a_known)
@@ -330,6 +336,9 @@ namespace ReportBundle
 			const auto found = std::ranges::find_if(a_parts, [&](const Gathered& a_gathered) { return a_gathered.part.kind == kind; });
 			if (found == a_parts.end()) {
 				out += std::format("  {}: none\n", Describe(kind));
+			} else if (LeftOut(kind, a_facts)) {
+				out += std::format("  {}: {} is left out: it may hold your Steam name, which the mod doesn't know in this launch (Steam is off or did not answer). It is still in the log's folder\n",
+					Describe(kind), ReportScrub::Line(found->part.shown, a_known));
 			} else if (!found->text) {
 				out += std::format("  {}: {} couldn't be read\n", Describe(kind), ReportScrub::Line(found->part.shown, a_known));
 			} else {
@@ -337,7 +346,7 @@ namespace ReportBundle
 			}
 		}
 		for (const auto& gathered : a_parts) {
-			if (!gathered.text) {
+			if (!gathered.text || LeftOut(gathered.part.kind, a_facts)) {
 				continue;
 			}
 			const auto shown = ReportScrub::Line(gathered.part.shown, a_known);
@@ -372,7 +381,7 @@ namespace ReportBundle
 		const auto            now = std::filesystem::file_time_type::clock::now();
 		for (auto& part : Pick(a_folder, a_logName, a_loadOrder)) {
 			std::error_code ec;
-			Gathered        one{ .part = part, .text = Read(part.path) };
+			Gathered        one{ .part = part, .text = LeftOut(part.kind, a_facts) ? std::nullopt : Read(part.path) };
 			one.size = std::filesystem::file_size(part.path, ec);
 			const auto time = std::filesystem::last_write_time(part.path, ec);
 			one.age = ec ? std::chrono::seconds{} : std::chrono::duration_cast<std::chrono::seconds>(now - time);
