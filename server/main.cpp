@@ -1,6 +1,8 @@
 // Standalone dedicated server: SkyrimCoopServer.exe [--port N] [--max-players N] [--password X] [--loopback-only] [--books S]
 //                    [--npc-level average|highest|host|own] [--catch-up-xp 0-100] [--share-combat-xp 0-100] [--host-identity HEX]
+//                    [--host first|HEX]
 // --npc-level: whose level the session's levelled NPCs are rolled at (SessionLevel.h; average unless said).
+// --host first|HEX: tests only: the first game to join from this machine, or (as --host-identity) the one with that identity, is the session's host.
 // --books S: a line with the sizes of its books every S seconds (Server::Options::bookSizes), for a soak.
 // --loopback-only: this machine only (tests and soaks): nothing from outside can reach it, and Windows asks nothing.
 // --catch-up-xp and --share-combat-xp: the host's rules, percent, as iCatchUpXp and iShareCombatXp in SkyrimCoop.ini (10 and 0).
@@ -58,12 +60,6 @@ namespace
 		const auto [ptr, ec] = std::from_chars(a_str.data(), a_str.data() + a_str.size(), a_out, a_base);
 		return ec == std::errc{} && ptr == a_str.data() + a_str.size();
 	}
-
-	bool ParseHex(std::string_view a_str, std::uint64_t& a_out)
-	{
-		const auto [ptr, ec] = std::from_chars(a_str.data(), a_str.data() + a_str.size(), a_out, 16);
-		return ec == std::errc{} && ptr == a_str.data() + a_str.size();
-	}
 }
 
 int main(int argc, char* argv[])
@@ -85,19 +81,22 @@ int main(int argc, char* argv[])
 			++i;
 		} else if (arg == "--password" && hasValue) {
 			options.password = argv[++i];
-		} else if (arg == "--host-identity" && hasValue && ParseNumber(argv[i + 1], options.hostIdentity, 16)) {
-			++i;
 		} else if (int seconds = 0; arg == "--books" && hasValue && ParseNumber(argv[i + 1], seconds) && seconds >= 0 && seconds <= 3600) {
 			options.bookSizes = std::chrono::seconds(seconds);
 			++i;
-		} else if (arg == "--host-identity" && hasValue && ParseHex(argv[i + 1], options.hostIdentity) && options.hostIdentity != 0) {
+		} else if (arg == "--host-identity" && hasValue && ParseNumber(argv[i + 1], options.hostIdentity, 16) && options.hostIdentity != 0) {
 			++i;
 		} else if (arg == "--npc-level" && hasValue && SessionLevel::Parse(argv[i + 1])) {
 			options.npcLevel = *SessionLevel::Parse(argv[++i]);
+		} else if (arg == "--host" && hasValue && options.hostIdentity == 0 && std::string_view{ argv[i + 1] } == "first") {
+			options.hostFirst = true;
+			++i;
+		} else if (arg == "--host" && hasValue && ParseNumber(argv[i + 1], options.hostIdentity, 16) && options.hostIdentity != 0) {
+			++i;
 		} else if (arg == "--loopback-only") {
 			options.udpLoopbackOnly = true;
 		} else {
-			std::cerr << "usage: SkyrimCoopServer [--port N] [--max-players 1-" << Protocol::MAX_PLAYERS << "] [--password X] [--loopback-only] [--books SECONDS] [--catch-up-xp 0-100] [--share-combat-xp 0-100] [--host-identity HEX] [--npc-level average|highest|host|own]\n";
+			std::cerr << "usage: SkyrimCoopServer [--port N] [--max-players 1-" << Protocol::MAX_PLAYERS << "] [--password X] [--loopback-only] [--books SECONDS] [--catch-up-xp 0-100] [--share-combat-xp 0-100] [--host-identity HEX] [--host first|HEX] [--npc-level average|highest|host|own]\n";
 			return 2;
 		}
 	}

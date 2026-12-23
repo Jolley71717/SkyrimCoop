@@ -1,0 +1,415 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+// What a stage another player set may do to our player (docs/DESIGN.md, "Quests", "What a friend's stage never takes"),
+// free of the game so tests/KeepTests.cpp can run every rule; src/game/Keeps.cpp reads the game and asks these.
+//
+// A shared quest's stage is made in every game by the game's own `setstage`, so its fragment runs for our player too: what
+// it gives, it gives each player, and what it takes, it would take from each: the 2000 gold a friend paid, the red
+// nirnroots they had gathered, all our dragon souls, or our race, when it was the friend who became a vampire. So:
+// - gold is never taken, nor all they carry, nor a value lowered (dragon souls) that the quest had not raised;
+// - an item is taken only as far as the quest gave it to our player before (Ledger), or when it is the quest's own thing:
+//   one it names by reference, or one it holds in an alias;
+// - a spell that only harms who holds it (Serana's soul trap, DLC1VQ04 115: 45 health, magicka and stamina less) is not
+//   put on them;
+// - our player's race is never set, and a script that makes or cures a vampire is not run (CharacterCalls.h).
+// All that only in a fragment run for a stage the session's word made here, or for one such a fragment sets, or a scene it
+// starts sets (Marks: DLC1VQ04 112 only starts Serana's scene, and the scene's end sets 115, the curse). A
+// stage our own player sets takes what it always took.
+namespace KeepRules
+{
+	using Clock = std::chrono::steady_clock;
+	using namespace std::chrono_literals;
+
+	// What a story quest made here long after its players finished it gives our player (QuestRules::StoryStarter, and the ones
+	// its end starts): what the story needs later, nothing they would have earned by playing. Shouts, perks, factions and
+	// friendships are given by other functions and always are; every item a script adds is kept out but the ones here, and so
+	// is every achievement: those stay for good. Nothing left out is asked for by a later quest or talk (the scan's -Rewards
+	// and every dialogue condition on an item).
+	struct PastGift
+	{
+		std::uint32_t    item;
+		std::string_view what;
+	};
+	inline constexpr std::array PAST_GIFTS{
+		PastGift{ 0x000990DF, "the key to Delphine's secret room (MQ106 200): the Blades are met there later" },
+	};
+
+	[[nodiscard]] constexpr bool PastGives(std::uint32_t a_item)
+	{
+		return std::ranges::any_of(PAST_GIFTS, [&](const PastGift& a_gift) { return a_gift.item == a_item; });
+	}
+
+	// What was found when the functions the rules here are asked by were last looked up in the script engine.
+	struct Looked
+	{
+		bool                     installed = false;  // the engine's hooks are in
+		bool                     looked = false;     // the functions were looked up since
+		std::vector<std::string> unlinked;           // the function's script is not there or not linked yet: asked again
+		std::vector<std::string> lost;               // the script is linked, the function is not in it or is of another kind
+	};
+
+	// Whether a far friend's stage is kept off our player. kWaits is not final: a game that starts or loads links its
+	// scripts one after another. kBroken is: a linked script gets no function more.
+	enum class Guard : std::uint8_t
+	{
+		kWhole,
+		kWaits,
+		kBroken,
+	};
+
+	[[nodiscard]] inline Guard GuardOf(const Looked& a_looked)
+	{
+		if (!a_looked.installed || !a_looked.lost.empty()) {
+			return Guard::kBroken;
+		}
+		return a_looked.looked && a_looked.unlinked.empty() ? Guard::kWhole : Guard::kWaits;
+	}
+
+	// ... and why not, for the log: every function of the kind that decides it. Empty: it is.
+	[[nodiscard]] inline std::string WhyNot(const Looked& a_looked)
+	{
+		if (!a_looked.installed) {
+			return "the script engine's hooks are not in";
+		}
+		if (GuardOf(a_looked) == Guard::kWaits && a_looked.unlinked.empty()) {
+			return "the script engine was not looked at yet";
+		}
+		const bool  broken = !a_looked.lost.empty();
+		std::string out;
+		for (const auto& one : broken ? a_looked.lost : a_looked.unlinked) {
+			out += (!out.empty() ? ", " : broken ? "not asked about: " : "not linked yet: ") + one;
+		}
+		return out;
+	}
+
+	inline constexpr auto GUARD_AGAIN = std::chrono::milliseconds{ 250 };  // a guard that waits is looked at again this often
+	inline constexpr auto GUARD_LONG = std::chrono::seconds{ 60 };          // ... until it has waited this long with the player in the world
+	inline constexpr auto GUARD_AGAIN_LONG = std::chrono::seconds{ 5 };     // ... and from then on this often
+
+	// The guard over a session: whether the quests other plugins add are shared here now (ModRules::ApartHere). A broken
+	// one stays broken until the session ends; one that waits settles either way, however late; the player is told of a broken one, or once it has waited GUARD_LONG.
+	class GuardWatch
+	{
+	public:
+		void See(const Looked& a_looked)
+		{
+			if (state == Guard::kBroken) {
+				return;
+			}
+			state = GuardOf(a_looked);
+			if (state != Guard::kWhole) {
+				why = WhyNot(a_looked);
+			}
+		}
+
+		// Before the session's first look nothing of it is made: the quests are as their records have them.
+		[[nodiscard]] bool Shares() const { return !state || state == Guard::kWhole; }
+
+		// Whether to look the functions up again now: what was found last is not final.
+		bool AskNow(const Looked& a_looked, Clock::time_point a_now)
+		{
+			if (state == Guard::kBroken || GuardOf(a_looked) != Guard::kWaits || (asked && a_now - *asked < (Long() ? Clock::duration{ GUARD_AGAIN_LONG } : Clock::duration{ GUARD_AGAIN }))) {
+				return false;
+			}
+			asked = a_now;
+			return true;
+		}
+
+		// Each frame of the session. a_inWorld: our player is in a world; a loading screen or the main menu is no part of the
+		// wait, as the engine may link nothing meanwhile.
+		void Tick(bool a_inWorld, Clock::time_point a_now)
+		{
+			if (state == Guard::kWaits && a_inWorld && ticked) {
+				waited += a_now - *ticked;
+			}
+			ticked = a_inWorld ? std::optional{ a_now } : std::nullopt;
+		}
+
+		// Whether to tell our player now that these quests are not shared: once a session.
+		bool TellPlayer() { return (state == Guard::kBroken || (state == Guard::kWaits && Long())) && !std::exchange(toldPlayer, true); }
+
+		// What it changed to since this was last asked, once each.
+		std::optional<Guard> News()
+		{
+			if (state == told) {
+				return std::nullopt;
+			}
+			told = state;
+			return state;
+		}
+
+		[[nodiscard]] const std::string& Why() const { return why; }  // of the last look that was not whole
+		void                             EndSession() { *this = {}; }
+
+	private:
+		[[nodiscard]] bool Long() const { return waited >= GUARD_LONG; }
+
+		std::optional<Guard>             state, told;
+		std::optional<Clock::time_point> ticked;  // the last frame in a world
+		Clock::duration                  waited{};
+		bool                             toldPlayer = false;
+		std::optional<Clock::time_point> asked;
+		std::string                      why;
+	};
+
+	// Whose doing a fragment is: our own player's, a stage of the session's word, or one of its past our player missed.
+	enum class Whose : std::uint8_t
+	{
+		kOurs,
+		kSession,
+		kPast,
+	};
+
+	// Whether a fragment may set our player's race: who becomes a vampire, or is one no more, is who chose it. The functions of
+	// CharacterCalls.h are stopped before they come to it; this holds for a script not among them.
+	[[nodiscard]] constexpr bool MaySetRace(Whose a_whose) { return a_whose == Whose::kOurs; }
+
+	inline constexpr auto        MADE_FOR = 30s;  // a stage made or a quest started for the session: its event comes within this
+	inline constexpr std::size_t MAX_LEDGER = 4096;
+	inline constexpr int         MAX_COUNT = 1'000'000;
+
+	enum class Kind : std::uint32_t
+	{
+		kItem = 0,   // id: the item's form
+		kValue = 1,  // id: ValueId of the actor value's name; count: how much it was raised, rounded up
+	};
+
+	// An actor value's name as an id, any case (FNV-1a).
+	[[nodiscard]] constexpr std::uint32_t ValueId(std::string_view a_name)
+	{
+		std::uint32_t hash = 2166136261u;
+		for (const char c : a_name) {
+			hash = (hash ^ static_cast<std::uint8_t>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c)) * 16777619u;
+		}
+		return hash;
+	}
+
+	// What each quest gave our player and has not taken back, saved with the game.
+	class Ledger
+	{
+	public:
+		struct Row
+		{
+			std::uint32_t quest = 0;
+			Kind          kind = Kind::kItem;
+			std::uint32_t id = 0;
+			std::int32_t  count = 0;
+		};
+
+		void Give(std::uint32_t a_quest, Kind a_kind, std::uint32_t a_id, int a_count)
+		{
+			if (a_quest == 0 || a_id == 0 || a_count <= 0) {
+				return;
+			}
+			const Key  key{ a_quest, a_kind, a_id };
+			const auto it = rows.find(key);
+			if (it == rows.end()) {
+				if (rows.size() < MAX_LEDGER) {
+					rows.emplace(key, (std::min)(a_count, MAX_COUNT));
+				}
+				return;
+			}
+			it->second = (std::min)(it->second + (std::min)(a_count, MAX_COUNT), MAX_COUNT);
+		}
+
+		[[nodiscard]] int Holds(std::uint32_t a_quest, Kind a_kind, std::uint32_t a_id) const
+		{
+			const auto it = rows.find(Key{ a_quest, a_kind, a_id });
+			return it == rows.end() ? 0 : it->second;
+		}
+
+		// Takes back up to a_count; how many the quest had given.
+		int Take(std::uint32_t a_quest, Kind a_kind, std::uint32_t a_id, int a_count)
+		{
+			const auto it = rows.find(Key{ a_quest, a_kind, a_id });
+			if (it == rows.end() || a_count <= 0) {
+				return 0;
+			}
+			const int took = (std::min)(a_count, it->second);
+			if ((it->second -= took) == 0) {
+				rows.erase(it);
+			}
+			return took;
+		}
+
+		[[nodiscard]] std::vector<Row> Rows() const
+		{
+			std::vector<Row> out;
+			out.reserve(rows.size());
+			for (const auto& [key, count] : rows) {
+				out.push_back({ std::get<0>(key), std::get<1>(key), std::get<2>(key), count });
+			}
+			return out;
+		}
+
+		void Load(const std::vector<Row>& a_rows)
+		{
+			rows.clear();
+			for (const auto& row : a_rows) {
+				Give(row.quest, row.kind, row.id, row.count);
+			}
+		}
+
+		[[nodiscard]] std::size_t Size() const { return rows.size(); }
+
+	private:
+		using Key = std::tuple<std::uint32_t, Kind, std::uint32_t>;
+		std::map<Key, int> rows;
+	};
+
+	// A quest's script takes a_count of an item from our player.
+	struct Taking
+	{
+		bool          session = false;  // for a stage another player set
+		bool          gold = false;
+		bool          questThing = false;  // the quest names it by reference, or holds it in an alias
+		std::uint32_t quest = 0;
+		std::uint32_t item = 0;
+		int           count = 0;
+	};
+
+	// How many of them it may take. What the quest gave is off its ledger once taken, whoever set the stage.
+	[[nodiscard]] inline int MayTake(Ledger& a_ledger, const Taking& a_taking)
+	{
+		const int count = (std::max)(a_taking.count, 0);
+		const int given = a_ledger.Take(a_taking.quest, Kind::kItem, a_taking.item, count);
+		if (!a_taking.session) {
+			return count;
+		}
+		if (a_taking.gold) {
+			return 0;
+		}
+		return a_taking.questThing ? count : given;
+	}
+
+	// A quest's script changes one of our player's values by a_by; what it may change it by.
+	[[nodiscard]] inline float MayChange(Ledger& a_ledger, bool a_session, std::uint32_t a_quest, std::uint32_t a_value, float a_by)
+	{
+		if (!(a_by < 0.0f)) {  // raised (or no number at all): the engine's own business
+			if (a_by > 0.0f) {
+				a_ledger.Give(a_quest, Kind::kValue, a_value, static_cast<int>((std::min)(a_by, static_cast<float>(MAX_COUNT)) + 0.999f));
+			}
+			return a_by;
+		}
+		const float asked = (std::min)(-a_by, static_cast<float>(MAX_COUNT));
+		const int   given = a_ledger.Take(a_quest, Kind::kValue, a_value, static_cast<int>(asked + 0.999f));
+		return a_session ? -(std::min)(-a_by, static_cast<float>(given)) : a_by;
+	}
+
+	// Whether a quest's script may put a spell on our player. a_constant: one that works by being held (an ability, a
+	// disease), not one they cast; a_harmful, a_effects: how many of its effects harm who has them, of how many.
+	[[nodiscard]] constexpr bool MayAddSpell(bool a_session, bool a_constant, std::size_t a_harmful, std::size_t a_effects)
+	{
+		return !a_session || !a_constant || a_effects == 0 || a_harmful < a_effects;
+	}
+
+	// Whose doing a fragment is, and whether the player who did it was far from ours (StageMoves.h): then it moves and holds
+	// nobody here. Our own player's doing is never far.
+	struct By
+	{
+		Whose whose = Whose::kOurs;
+		bool  away = false;
+
+		constexpr By() = default;
+		constexpr By(Whose a_whose, bool a_away = false) :
+			whose(a_whose), away(a_away && a_whose != Whose::kOurs) {}
+		constexpr operator Whose() const { return whose; }
+	};
+
+	// Which fragments run for the session's word. Before a stage is made here (or a quest started) it is marked; its event
+	// names it, and the fragment the game then runs for it is remembered by its quest and its name, which is how a script
+	// on its way is told again (its first frame). A fragment that runs for our own player's stage is forgotten.
+	class Marks
+	{
+	public:
+		void Stage(std::uint32_t a_quest, std::uint16_t a_stage, Clock::time_point a_now, By a_by = Whose::kSession) { stages[{ a_quest, a_stage }] = { a_now, a_by }; }
+		void Start(std::uint32_t a_quest, Clock::time_point a_now, By a_by = Whose::kSession) { starts[a_quest] = { a_now, a_by }; }
+
+		// The game says a stage was set: whether for the session's word. a_startUp: one of the quest's start-up stages, set
+		// by its start.
+		[[nodiscard]] By WhoseStage(std::uint32_t a_quest, std::uint16_t a_stage, bool a_startUp, Clock::time_point a_now)
+		{
+			std::erase_if(stages, [&](const auto& a_e) { return a_now - a_e.second.first > MADE_FOR; });
+			std::erase_if(starts, [&](const auto& a_e) { return a_now - a_e.second.first > MADE_FOR; });
+			if (const auto it = stages.find({ a_quest, a_stage }); it != stages.end()) {
+				return it->second.second;
+			}
+			const auto it = a_startUp ? starts.find(a_quest) : starts.end();
+			return it != starts.end() ? it->second.second : By{};
+		}
+
+		[[nodiscard]] bool OfSession(std::uint32_t a_quest, std::uint16_t a_stage, bool a_startUp, Clock::time_point a_now) { return WhoseStage(a_quest, a_stage, a_startUp, a_now) != Whose::kOurs; }
+
+		void Fragment(std::uint32_t a_quest, std::string_view a_name, By a_by)
+		{
+			if (a_by.whose != Whose::kOurs) {
+				fragments[a_quest][Lower(a_name)] = a_by;
+			} else if (const auto it = fragments.find(a_quest); it != fragments.end()) {
+				it->second.erase(Lower(a_name));
+			}
+		}
+
+		[[nodiscard]] By Runs(std::uint32_t a_quest, std::string_view a_name) const
+		{
+			const auto it = fragments.find(a_quest);
+			if (it == fragments.end()) {
+				return {};
+			}
+			const auto at = it->second.find(Lower(a_name));
+			return at != it->second.end() ? at->second : By{};
+		}
+
+		// A fragment, or a script it called, starts a scene: whether what the scene's own fragments do is the session's.
+		void Scene(std::uint32_t a_scene, By a_by)
+		{
+			if (a_by.whose != Whose::kOurs) {
+				scenes[a_scene] = a_by;
+			} else {
+				scenes.erase(a_scene);
+			}
+		}
+
+		[[nodiscard]] By PlaysScene(std::uint32_t a_scene) const
+		{
+			const auto it = scenes.find(a_scene);
+			return a_scene != 0 && it != scenes.end() ? it->second : By{};
+		}
+
+		void Clear()
+		{
+			scenes.clear();
+			stages.clear();
+			starts.clear();
+			fragments.clear();
+		}
+
+	private:
+		// Script names are the same in any case.
+		[[nodiscard]] static std::string Lower(std::string_view a_name)
+		{
+			std::string out{ a_name };
+			std::ranges::transform(out, out.begin(), [](char a_c) { return a_c >= 'A' && a_c <= 'Z' ? static_cast<char>(a_c - 'A' + 'a') : a_c; });
+			return out;
+		}
+
+		using Mark = std::pair<Clock::time_point, By>;
+
+		std::map<std::pair<std::uint32_t, std::uint16_t>, Mark>  stages;
+		std::map<std::uint32_t, Mark>                            starts;
+		std::map<std::uint32_t, std::map<std::string, By>>       fragments;
+		std::map<std::uint32_t, By>                              scenes;
+	};
+}

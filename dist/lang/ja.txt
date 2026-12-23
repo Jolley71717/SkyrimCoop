@@ -247,3 +247,6 @@ talk.line = {speaker}「{line}」
 talk.busy = {name}は{player}と話しています。
 talk.another = 別のプレイヤー
 looks.missing = {player}は、あなたが導入していないMOD（{mods}）の装備を使っています。代わりの装備で表示されます。
+quest.other_version = {plugin}のバージョンがセッションと異なります。内容が違うクエストは共有されません。
+quest.mods_apart = このセッションでは、MODが追加したクエストは共有されません。理由はログに記録されています。
+quest.everyone_moves = あと{seconds}秒で、物語の展開により仲間と一緒に移動します。

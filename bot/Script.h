@@ -89,7 +89,10 @@
 //   say HEX TEXT...        a line of the NPC the bot talks with (Line kRef; talk HEX first: the session passes no other's)
 //                          (a comma is a blank in a script: --say keeps it)
 //   failquest HEX          that quest failed in the bot's game (a quest's end, kFailed)
+//   endquest HEX           that quest was completed in the bot's game (a quest's end, kCompleted)
 //   queststage HEX STAGE   that quest's stage was set in the bot's game
+//   queststart HEX [ALIAS=HEX ...]   that quest was started in the bot's game, those references in its aliases (kFriendRun)
+//   questlooks HEX HEX     what that quest looks like in the bot's game (kQuestPlan)
 //   act EVENT [MAGNITUDE [DIRECTION]]        its graph takes EVENT, as a player's does (PlayerActions: staggerStart, recoilStart,
 //                                            blockHitStart...); a stagger's size (0 to 2) and way (0 to 1 of a turn)
 //   react HEX EVENT [MAGNITUDE [DIRECTION]]  its blow gave that NPC, which another game runs, a hit reaction (NpcReactions)
@@ -198,7 +201,10 @@ namespace BotScript
 		kSit,
 		kSay,
 		kFailQuest,
+		kEndQuest,
 		kQuestStage,
+		kQuestStart,
+		kQuestLooks,
 		kAct,
 		kReact,
 		kKnock,
@@ -247,6 +253,8 @@ namespace BotScript
 		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state
 		std::vector<Protocol::LentItem> lent;  // use; wear: what it puts on
 		std::uint32_t      lacks = 0;   // wear: the slots of pieces from a mod no game here has, a bit each from slot 30
+		std::vector<Protocol::AliasFill> fills;  // queststart
+		std::uint64_t      print = 0;   // questlooks
 		std::string        said;        // say: the line; drop: the item's name
 		std::string        text;        // the line as written (the verb and its words), for the bot's log
 
@@ -505,8 +513,8 @@ namespace BotScript
 			if (n < 1 || n > 2 || !Hex(a_words[1], a.ref) || (n == 2 && (!Replay::detail::Number(a_words[2], a.item) || a.item == 0))) {
 				return bad("mount HEX [PLAYER]");
 			}
-		} else if (verb == "release" || verb == "died" || verb == "talk" || verb == "untalk" || verb == "failquest") {
-			a.verb = verb == "failquest" ? Verb::kFailQuest : verb == "release" ? Verb::kRelease : verb == "died" ? Verb::kDied : verb == "talk" ? Verb::kTalk : Verb::kUntalk;
+		} else if (verb == "release" || verb == "died" || verb == "talk" || verb == "untalk" || verb == "failquest" || verb == "endquest") {
+			a.verb = verb == "failquest" ? Verb::kFailQuest : verb == "endquest" ? Verb::kEndQuest : verb == "release" ? Verb::kRelease : verb == "died" ? Verb::kDied : verb == "talk" ? Verb::kTalk : Verb::kUntalk;
 			if (n != 1 || !Hex(a_words[1], a.ref)) {
 				return bad(std::format("{} HEX", verb));
 			}
@@ -514,6 +522,24 @@ namespace BotScript
 			a.verb = Verb::kQuestStage;
 			if (n != 2 || !Hex(a_words[1], a.ref) || !Replay::detail::Number(a_words[2], a.count) || a.count > 0xFFFF) {
 				return bad("queststage HEX STAGE (0 to 65535)");
+			}
+		} else if (verb == "questlooks") {
+			a.verb = Verb::kQuestLooks;
+			if (n != 2 || !Hex(a_words[1], a.ref) || !Replay::detail::Number(a_words[2], a.print, 16)) {
+				return bad("questlooks HEX HEX");
+			}
+		} else if (verb == "queststart") {
+			a.verb = Verb::kQuestStart;
+			bool ok = n >= 1 && Hex(a_words[1], a.ref);
+			for (std::size_t i = 2; ok && i < a_words.size(); ++i) {
+				const auto          at = a_words[i].find('=');
+				Protocol::AliasFill fill;
+				fill.kind = Protocol::AliasFill::kRef;
+				ok = at != std::string_view::npos && Replay::detail::Number(a_words[i].substr(0, at), fill.aliasId) && Hex(a_words[i].substr(at + 1), fill.refId) && fill.refId != 0;
+				a.fills.push_back(fill);
+			}
+			if (!ok) {
+				return bad("queststart HEX [ALIAS=HEX ...]");
 			}
 		} else if (verb == "use") {
 			a.verb = Verb::kUse;

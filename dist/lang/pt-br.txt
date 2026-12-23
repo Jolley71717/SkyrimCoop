@@ -247,3 +247,6 @@ talk.line = {speaker}: “{line}”
 talk.busy = {name} está conversando com {player}.
 talk.another = outro jogador
 looks.missing = {player} usa itens de mods que você não tem ({mods}). Você vê outros no lugar.
+quest.other_version = Sua versão de {plugin} é diferente da versão da sessão. As missões diferentes são só suas.
+quest.mods_apart = As missões adicionadas por mods não são compartilhadas nesta sessão. O registro diz o motivo.
+quest.everyone_moves = A história vai levar você com seus amigos em {seconds} segundos.

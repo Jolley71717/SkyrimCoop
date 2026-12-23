@@ -247,3 +247,6 @@ talk.line = {speaker}：{line}
 talk.busy = {name}正在与{player}交谈。
 talk.another = 另一名玩家
 looks.missing = {player}穿戴或手持的物品来自你没有的模组（{mods}）。你看到的是替代物品。
+quest.other_version = 你的{plugin}版本与会话中的不同。有差异的任务不会共享。
+quest.mods_apart = 本次会话不共享模组添加的任务。原因见日志。
+quest.everyone_moves = {seconds}秒后，剧情将带你与好友一同前往。

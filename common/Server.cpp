@@ -17,6 +17,7 @@
 #include "NpcBook.h"
 #include "NpcFates.h"
 #include "PickupBook.h"
+#include "PrintBook.h"
 #include "TrapBook.h"
 #include "QuestBook.h"
 #include "BodyBook.h"
@@ -133,6 +134,10 @@ namespace
 		// The host's resets this game has not said it heard (kQuestResetSeen): its quest reports are dropped until then.
 		std::uint32_t questResetsOwed = 0;
 		std::uint64_t questsStale = 0;
+		// What its mods' quests look like (kQuestPlan): said once at its welcome, a few messages; past it dropped.
+		TokenBucket questPlanBudget{ 128.0, 1.0 };
+		bool        toldPlanApart = false;
+		bool        toldRulesNotHost = false;
 		TokenBucket questAskBudget{ 2.0, 0.2 };
 		bool        questAsksOwed = false;
 		std::uint64_t questsDropped = 0;
@@ -140,6 +145,7 @@ namespace
 		// started, a few with its snapshot, and again when an alias changes; past a burst of 512 then 64 a second one is
 		// dropped (said once, counted): a game saying more is broken, not busy.
 		TokenBucket runBudget{ 512.0, 64.0 };
+		TokenBucket friendRunBudget{ 32.0, 1.0 };  // the quests a friend's game asks the host's to start
 		std::uint64_t runsDropped = 0;
 		// Quest rewards (docs/DESIGN.md, "Quests", "Rewards"): a conversation gives a few items at most; a burst of 32 then
 		// one a second, past it dropped (said once, counted): a game saying more is broken, not generous.
@@ -431,6 +437,12 @@ void Server::Run()
 	// session, and cleared when the host's game says its world is new (kQuestReset).
 	QuestBook quests;
 	bool      questsFullSaid = false;
+	// ... and what the quests mods add look like in it (common/PrintBook.h): a new session starts it again; a load of the
+	// host's changes nothing in it.
+	PrintBook prints;
+	bool      printsFullSaid = false;
+	// ... and the host's co-op rules (docs/COOP-RULES.md), as its game last said them.
+	std::vector<Protocol::QuestRule> coopRules;
 	// ... and the runs of its quests (common/QuestRuns.h): the host's word on each quest its game started, the
 	// references in its aliases, and the radiant jobs stopped. Kept and cleared with the quests.
 	QuestRuns questRuns;
@@ -945,7 +957,8 @@ void Server::Run()
 			return;
 		}
 		// Before the password: a banned player is not told whether theirs is right.
-		const bool isHost = options.hostIdentity != 0 && hello->identity == options.hostIdentity && transports[a_key.first]->IsLocal(a_key.second);
+		const bool firstHost = options.hostFirst && options.hostIdentity == 0 && hello->identity != 0 && transports[a_key.first]->IsLocal(a_key.second);  // tests: from its joining on
+		const bool isHost = firstHost || (options.hostIdentity != 0 && hello->identity == options.hostIdentity && transports[a_key.first]->IsLocal(a_key.second));
 		if (const auto ban = isHost ? nullptr : bans.Find(transports[a_key.first]->Identity(a_key.second), hello->identity)) {
 			refuse(a_key, Text::GetEnglish("reject.banned"), std::format("banned ({})", ban->Alias()));
 			return;
@@ -1001,6 +1014,9 @@ void Server::Run()
 			questsFullSaid = false;
 			questRuns.Clear();     // ... and their runs
 			questRunsFullSaid = false;
+			prints.Clear();        // ... and what they look like
+			printsFullSaid = false;
+			coopRules.clear();
 			sessionClock.reset();  // ... and its clock was another world's
 			dragonWait = {};       // ... as was its wait for a dragon
 			loot.Restart((std::uint64_t{ random() } << 32) | random());  // ... and its loot, under a new log id
@@ -1057,6 +1073,9 @@ void Server::Run()
 		a_peer.plugins = hello->plugins;
 		a_peer.joinedAt = Clock::now();
 		a_peer.clockOwed = false;
+		if (firstHost) {
+			options.hostIdentity = hello->identity;
+		}
 		if (isHost) {
 			hostId = a_peer.playerId;
 		}
@@ -1097,6 +1116,14 @@ void Server::Run()
 		}
 		// The session's doors, after the players: what was opened, closed, locked and picked before they came.
 		sendRefs(a_key);
+		for (const auto& packet : Protocol::PlanBatches(prints.All())) {
+			send(a_key, packet, true);  // ... and what its mods' quests look like: ahead of what was done in them
+		}
+		if (!coopRules.empty()) {
+			for (const auto& packet : Protocol::RuleBatches(coopRules)) {
+				send(a_key, packet, true);  // ... and how the host's rules files have them judged
+			}
+		}
 		sendQuests(a_key);  // ... and its quests: the stages done, the objectives, the ends
 		sendPickups(a_key, a_peer.playerId);  // ... and what the others took from the world (theirs is in their world)
 		sendTraps(a_key, a_peer.playerId);    // ... and the traps the others set off or disarmed
@@ -1575,6 +1602,45 @@ void Server::Run()
 				}
 			}
 			break;
+		case MT::kQuestPlan:
+			// What the quests of mods look like in a game: the first said is the session's, and goes to the others; a game that
+			// says another hears the session's, and does not share that quest.
+			if (const auto plan = Protocol::DecodeQuestPlan(a_data); plan && a_peer.questPlanBudget.Take(Clock::now())) {
+				const auto took = prints.Report(plan->entries);
+				for (const auto& packet : Protocol::PlanBatches(took.news)) {
+					broadcast(packet, true, &a_key);
+				}
+				for (const auto& packet : Protocol::PlanBatches(took.apart)) {
+					send(a_key, packet, true);
+				}
+				if (took.apart.size() > took.over && !std::exchange(a_peer.toldPlanApart, true)) {
+					log(std::format("server: player {} has another version of a mod than the session: its quests that differ are not shared with them ({} so far)",
+						a_peer.playerId, took.apart.size() - took.over));
+				}
+				if (took.over != 0 && !std::exchange(printsFullSaid, true)) {
+					log(std::format("server: the session keeps what {} quests of mods look like, its most; {} more so far can't be compared, and are each player's own", prints.Size(), took.over));
+				}
+			}
+			break;
+		case MT::kQuestRules:
+			// The host's co-op rules files, their quests found: one set for the session.
+			if (auto rules = Protocol::DecodeQuestRules(a_data)) {
+				if (a_peer.playerId != hostId || hostId == 0) {
+					if (!std::exchange(a_peer.toldRulesNotHost, true)) {
+						log(std::format("server: player {} is not the host: its co-op rules are not the session's", a_peer.playerId));
+					}
+					break;
+				}
+				if (rules->first) {
+					coopRules.clear();
+				}
+				if (coopRules.size() + rules->rules.size() > Protocol::MAX_SESSION_QUEST_RULES) {
+					break;  // the host's game sends no more than that
+				}
+				coopRules.insert(coopRules.end(), rules->rules.begin(), rules->rules.end());
+				broadcast(Protocol::Encode(*rules), true, &a_key);
+			}
+			break;
 		case MT::kAskQuests:
 			if (a_data.size() == 1) {
 				if (a_peer.questAskBudget.Take(Clock::now())) {
@@ -1618,7 +1684,7 @@ void Server::Run()
 			break;
 		case MT::kQuestRun:
 			// The host's game started a quest, read its aliases or stopped a radiant job: kept, and passed on to the others
-			// when new. Only the host's game says runs: a friend's quests started there are its own picks.
+			// when new. Only the host's game says runs: a quest a friend's game started is asked of it (kFriendRun).
 			if (auto run = Protocol::DecodeQuestRun(a_data)) {
 				if (a_peer.playerId != hostId || hostId == 0) {
 					if (!std::exchange(a_peer.toldNotRunHost, true)) {
@@ -1644,6 +1710,28 @@ void Server::Run()
 				}
 				run->playerId = a_peer.playerId;
 				broadcast(Protocol::Encode(*run, MT::kRemoteQuestRun), true, &a_key);
+			}
+			break;
+		case MT::kFriendRun:
+			// A friend's game started a quest: the host's is asked to start it with what that one's aliases hold. One sent before
+			// its game heard the host's reset is of the old world, as its quest reports are.
+			if (auto run = Protocol::DecodeQuestRun(a_data); run && a_peer.playerId != hostId && a_peer.questResetsOwed == 0) {
+				const auto theHost = std::ranges::find_if(peers, [&](const auto& a_p) { return hostId != 0 && a_p.second.joined && a_p.second.playerId == hostId; });
+				if (theHost == peers.end() || !a_peer.friendRunBudget.Take(Clock::now())) {
+					send(a_key, Protocol::Encode(Protocol::FriendRunAnswer{ a_peer.playerId, run->questId, run->run, Protocol::FriendRunAnswer::kNotNow }), true);
+					break;
+				}
+				run->playerId = a_peer.playerId;
+				send(theHost->first, Protocol::Encode(*run, MT::kFriendRun), true);
+			}
+			break;
+		case MT::kFriendRunAnswer:
+			// ... and the host's answer goes to that friend alone.
+			if (const auto answer = Protocol::DecodeFriendRunAnswer(a_data); answer && a_peer.playerId == hostId && hostId != 0) {
+				const auto asker = std::ranges::find_if(peers, [&](const auto& a_p) { return a_p.second.joined && a_p.second.playerId == answer->playerId; });
+				if (asker != peers.end()) {
+					send(asker->first, Protocol::Encode(*answer), true);
+				}
 			}
 			break;
 		case MT::kQuestReward:

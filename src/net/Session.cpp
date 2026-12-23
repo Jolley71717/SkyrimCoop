@@ -633,6 +633,26 @@ namespace Session
 					QuestSync::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kQuestPlan:
+				if (const auto msg = Protocol::DecodeQuestPlan(a_data); msg && welcomed) {
+					QuestSync::HeardPlan(*msg);
+				}
+				break;
+			case Protocol::MessageType::kQuestRules:
+				if (const auto msg = Protocol::DecodeQuestRules(a_data); msg && welcomed) {
+					QuestSync::HeardRules(*msg);
+				}
+				break;
+			case Protocol::MessageType::kFriendRun:
+				if (const auto msg = Protocol::DecodeQuestRun(a_data); msg && welcomed) {
+					QuestSync::HeardFriendRun(*msg);
+				}
+				break;
+			case Protocol::MessageType::kFriendRunAnswer:
+				if (const auto msg = Protocol::DecodeFriendRunAnswer(a_data); msg && welcomed) {
+					QuestSync::HeardFriendRunAnswer(*msg);
+				}
+				break;
 			case Protocol::MessageType::kQuestAnswer:
 				if (const auto msg = Protocol::DecodeQuestBatch(a_data); msg && welcomed) {
 					QuestSync::Answered(*msg);

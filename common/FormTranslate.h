@@ -31,7 +31,7 @@
 //   nothing of: a door of a plugin some game lacks is that game's own;
 // - an entry of a quest batch whose quest has no ID is left out (a mod's quest some game lacks is that game's own); a
 //   batch left with no entry is not sent at all (kDrop), as it could not be read;
-// - a quest's run (kQuestRun, kRemoteQuestRun) whose quest has no ID is not sent (kDrop); a reference or a location one
+// - a quest's run (kQuestRun, kRemoteQuestRun, a friend's kFriendRun; its answer too) whose quest has no ID is not sent (kDrop); a reference or a location one
 //   of its aliases holds that has none becomes kUnknown (no form: that game keeps its own pick in that alias);
 // - a move of loot the session passes on (kRemoteLoot) whose holder or item has no ID is left out (a mod's chest or
 //   item some game lacks is that game's own), a batch left with none dropped; in a game's own moves going out (kLoot) and
@@ -57,6 +57,10 @@
 // - an encounter zone's level (kZoneLevels) or a levelled NPC's roll (kRolls, kSessionRolls) whose zone or reference has no
 //   ID on the other side is left out; a roll whose pick or original has none keeps the reference with 0 there (that game
 //   lacks the enemy the others met: its own roll stands).
+// - what a mod's quest looks like (kQuestPlan) whose quest has no ID on the other side is left out, and a message left with
+//   none is not sent (kDrop).
+// - a co-op rule (kQuestRules) whose quest has no ID on the other side is left out; a message left with none is not sent
+//   (kDrop) unless it begins the set.
 // A runtime form (FF, FormIds::IsRuntime: made by one game as it ran) has no ID in any other game, so it is skipped the
 // same way, both ways, whatever the two load orders; the sender sends the plugin form it was made from instead where it
 // has one (FormIds::Shareable), and a receiver never looks one up.
@@ -174,6 +178,10 @@ namespace FormTranslate
 		case MT::kZoneLevels:
 		case MT::kRolls:
 		case MT::kSessionRolls:
+		case MT::kQuestPlan:
+		case MT::kQuestRules:
+		case MT::kFriendRun:
+		case MT::kFriendRunAnswer:
 			return true;
 		case MT::kClaimDrop:  // drop numbers, no forms
 		case MT::kDropGone:
@@ -701,6 +709,74 @@ namespace FormTranslate
 			}
 		}
 
+		// What quests look like: those the other side has.
+		inline void ApplyQuestPlan(std::span<const std::uint8_t> a_packet, Context& a_ctx)
+		{
+			auto msg = Protocol::DecodeQuestPlan(a_packet);
+			if (!msg) {
+				return;
+			}
+			std::vector<Protocol::QuestPrint> kept;
+			kept.reserve(msg->entries.size());
+			for (auto entry : msg->entries) {
+				if (a_ctx.Key(entry.questId)) {
+					kept.push_back(entry);
+				}
+			}
+			const auto left = msg->entries.size() - kept.size();
+			a_ctx.out.entries += static_cast<std::uint32_t>(left);
+			if (kept.empty()) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+				return;
+			}
+			if (a_ctx.changed || left != 0) {
+				msg->entries = std::move(kept);
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg);
+			}
+		}
+
+		// Co-op rules: those whose quest the other side has.
+		inline void ApplyQuestRules(std::span<const std::uint8_t> a_packet, Context& a_ctx)
+		{
+			auto msg = Protocol::DecodeQuestRules(a_packet);
+			if (!msg) {
+				return;
+			}
+			std::vector<Protocol::QuestRule> kept;
+			kept.reserve(msg->rules.size());
+			for (auto rule : msg->rules) {
+				if (a_ctx.Key(rule.questId)) {
+					kept.push_back(rule);
+				}
+			}
+			const auto left = msg->rules.size() - kept.size();
+			a_ctx.out.entries += static_cast<std::uint32_t>(left);
+			if (kept.empty() && !msg->first) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+				return;
+			}
+			if (a_ctx.changed || left != 0) {
+				msg->rules = std::move(kept);
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg);
+			}
+		}
+
+		inline void ApplyFriendRunAnswer(std::span<const std::uint8_t> a_packet, Context& a_ctx)
+		{
+			auto msg = Protocol::DecodeFriendRunAnswer(a_packet);
+			if (!msg) {
+				return;
+			}
+			if (!a_ctx.Key(msg->questId)) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+			} else if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg);
+			}
+		}
+
 		// Traps, written back with their own type: the entries whose reference and base both have an ID on the other side
 		// (none left is kDrop: a batch with no entry can't be read).
 		inline void ApplyTraps(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
@@ -1194,6 +1270,7 @@ namespace FormTranslate
 			break;
 		case MT::kQuestRun:
 		case MT::kRemoteQuestRun:
+		case MT::kFriendRun:
 			detail::ApplyQuestRun(a_packet, ctx, *type);
 			break;
 		case MT::kLine:
@@ -1229,6 +1306,15 @@ namespace FormTranslate
 		case MT::kRolls:
 		case MT::kSessionRolls:
 			detail::ApplyRolls(a_packet, ctx, *type);
+			break;
+		case MT::kQuestPlan:
+			detail::ApplyQuestPlan(a_packet, ctx);
+			break;
+		case MT::kQuestRules:
+			detail::ApplyQuestRules(a_packet, ctx);
+			break;
+		case MT::kFriendRunAnswer:
+			detail::ApplyFriendRunAnswer(a_packet, ctx);
 			break;
 		default:
 			break;

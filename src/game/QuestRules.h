@@ -31,11 +31,12 @@
 //
 // A quest is judged by what its record says, never by a name list alone, so a mod's quest is shared as the base game's
 // are and the load order does not matter: its type (the journal's tab: the main quest, the guilds, the Daedric quests,
-// side quests, the Civil War, Dawnguard and Dragonborn are shared; misc and untyped quests are each game's own in this
-// version), and whether the Story Manager starts it for an event again and again (a radiant job: shared while it runs as
-// the host's run, with the host's targets, QuestRunRules.h; a friend's own job stays its own). A short list names the typed
-// quests that are each player's own anyway (the Helgen opening). Every game judges again by its own record before it
-// makes anything.
+// side quests, the Civil War, Dawnguard and Dragonborn are shared), what it does when it is in the misc tab or has none (most of those are the
+// game's machinery, but whole stories are filed so too, the base game's own Heart of Dibella and nearly every Creation's:
+// one with an objective, that tells the player something, is a story), and whether the Story Manager starts it for an event
+// again and again, or it can run again and its objectives name who and where it picked this time (a radiant job: shared while it runs as the host's run, with the host's targets, QuestRunRules.h; a friend's own job
+// stays its own). A short list names the quests that are each player's own anyway (the Helgen opening). Every game judges
+// again by its own record before it makes anything.
 namespace QuestRules
 {
 	using Clock = std::chrono::steady_clock;
@@ -51,17 +52,22 @@ namespace QuestRules
 		std::int32_t  event = -1;   // QuestEvent: the Story Manager event that starts it, -1 none
 		std::uint16_t flags = 0;    // QuestFlag
 		std::string   editorId;     // its editor ID (quests keep theirs in the game)
+		bool          objective = false;  // it has an objective
+		bool          told = false;       // ... and tells the player of it: a stage writes in the journal, or the player has a line in it
+		bool          named = false;      // half its objectives or more name one of its aliases ("for <Alias=Innkeeper>"): it picks them anew
 	};
 
-	inline constexpr std::uint16_t FLAG_RUN_ONCE = 1 << 8;  // QuestFlag::kRunOnce
+	inline constexpr std::uint16_t FLAG_STARTS_WITH_GAME = 1 << 0;  // QuestFlag::kStartGameEnabled
+	inline constexpr std::uint16_t FLAG_REPEATS_STAGES = 1 << 3;    // QuestFlag::kRepeatStages
+	inline constexpr std::uint16_t FLAG_RUN_ONCE = 1 << 8;          // QuestFlag::kRunOnce
 
 	enum class Class : std::uint8_t
 	{
 		kShared,   // its stages, objectives and end are the session's
-		kOwn,      // a typed quest each player plays for themselves (OWN_QUESTS)
-		kRadiant,  // the Story Manager starts it for an event, again and again: a run of the host's is shared (QuestRunRules.h)
-		kMisc,     // the misc tab ("more quests": shared later, once a scan shows which play the same everywhere)
-		kUntyped,  // no journal tab: the game's machinery (dialogue, followers, radiant trackers, encounters)
+		kOwn,      // a quest each player plays for themselves (OWN_QUESTS)
+		kRadiant,  // a job, started for an event or by a script again and again: a run of the host's is shared (QuestRunRules.h)
+		kMisc,     // the misc tab, and nothing a session can share by what it does (WhyMisc)
+		kUntyped,  // no journal tab, and no story by what it does (WhyNotShared): the game's machinery, mostly
 		kNoName,   // no editor ID: nothing to name it by when it is made here (QuestSync makes stages by the console)
 	};
 
@@ -84,7 +90,7 @@ namespace QuestRules
 		return "?";
 	}
 
-	// Typed quests that are each player's own, by editor ID (any case), each for a reason the record does not show.
+	// Quests that are each player's own, by editor ID (any case), each for a reason the record does not show.
 	// The audit of every quest (docs/QUEST-AUDIT.md, QUEST_AUDIT) lists the base game's as ownList; a mod's quest is judged
 	// by its record like any other, but for one named here (extra).
 	struct OwnQuest
@@ -99,6 +105,35 @@ namespace QuestRules
 		OwnQuest{ "RelationshipMarriage", "marriage is a character's own" },
 		OwnQuest{ "BYOHRelationshipAdoption", "adoption is a character's own" },
 		OwnQuest{ "VC01", "the cure for vampirism is a character's own: shared, one player's cure would cure every vampire" },
+		OwnQuest{ "DialogueTutorial", "the game's first steps are shown to each new player" },
+		OwnQuest{ "C00VilkasTrainingQuest", "Vilkas tries out the one who fights him" },
+		OwnQuest{ "JailQuest", "a jail sentence is the prisoner's own" },
+		OwnQuest{ "DialogueCidhnaMine", "a term in Cidhna Mine is the prisoner's own" },
+		OwnQuest{ "FreeformCidhnaMineA", "a term in Cidhna Mine is the prisoner's own" },
+		OwnQuest{ "DialogueFollower", "who follows a player is that player's own" },
+		OwnQuest{ "HousePurchase", "a house is bought and furnished by its owner" },
+		OwnQuest{ "BYOHHouseBuilding", "a homestead is built by its owner" },
+		OwnQuest{ "BYOHHouseFalkreath", "a homestead is built by its owner" },
+		OwnQuest{ "BYOHHouseHjaalmarch", "a homestead is built by its owner" },
+		OwnQuest{ "BYOHHousePale", "a homestead is built by its owner" },
+		OwnQuest{ "BYOHHouseBanditAttack2", "an attack on a homestead is its owner's" },
+		OwnQuest{ "BYOHRelationshipAdoptable", "adoption is a character's own" },
+		OwnQuest{ "RelationshipMarriageFIN", "marriage is a character's own" },
+		OwnQuest{ "DLC1Surgery", "a new face is a character's own" },
+		OwnQuest{ "DLC1VampireTutorial", "a lesson for the one who became a vampire lord" },
+		OwnQuest{ "TutorialAlchemy", "a lesson for the one who asked for it" },
+		OwnQuest{ "TutorialBlacksmithing", "a lesson for the one who asked for it" },
+		OwnQuest{ "TutorialEnchanting", "a lesson for the one who asked for it" },
+		OwnQuest{ "WIAddItem07", "a chance encounter is of the one who meets it" },
+		OwnQuest{ "WIAssault02", "a chance encounter is of the one who meets it" },
+		OwnQuest{ "WICastMagic03", "a chance encounter is of the one who meets it" },
+		OwnQuest{ "WIChangeLocation03", "a chance encounter is of the one who meets it" },
+		OwnQuest{ "WIChangeLocation04", "a chance encounter is of the one who meets it" },
+		OwnQuest{ "WIGamesHideAndSeek", "a chance encounter is of the one who meets it" },
+		OwnQuest{ "WIGamesTag", "a chance encounter is of the one who meets it" },
+		OwnQuest{ "WIKill04", "a chance encounter is of the one who meets it" },
+		OwnQuest{ "DLC2WE06", "a chance encounter is of the one who meets it" },
+		OwnQuest{ "DLC2WE09", "a chance encounter is of the one who meets it" },
 		// "A Dying Wish". Its stage 7 waits 3 s, takes the controls, waits 6 s and sets 40, which jails the player and is the only
 		// one to give the controls back. Stages made here one after another (the host's world said to a friend behind in it) set 40
 		// before 7 has taken them; set again, a stage that is done does nothing (+3E19B0): the friend could not move any more.
@@ -117,13 +152,76 @@ namespace QuestRules
 		return it == OWN_QUESTS.end() ? nullptr : &*it;
 	}
 
+	// A quest's flags as its record has them, from those of the quest in the game. There bit 0 says that it runs now: at
+	// start-up the game moves the record's "starts with the game" to bit 4 (QuestFlag::kStartsEnabled).
+	inline constexpr std::uint16_t FLAG_LIVE_STARTS_WITH_GAME = 1 << 4;
+	[[nodiscard]] constexpr std::uint16_t RecordFlags(std::uint16_t a_live)
+	{
+		const auto rest = static_cast<std::uint16_t>(a_live & ~(FLAG_STARTS_WITH_GAME | FLAG_LIVE_STARTS_WITH_GAME));
+		return static_cast<std::uint16_t>(rest | ((a_live & FLAG_LIVE_STARTS_WITH_GAME) != 0 ? FLAG_STARTS_WITH_GAME : 0));
+	}
+
+	// Whether an objective's text names an alias of its quest (the engine puts the name in when it is shown).
+	[[nodiscard]] inline bool NamesAlias(const char* a_text)
+	{
+		constexpr std::string_view TAG = "<alias";
+		const std::string_view     text = a_text ? a_text : "";
+		return !std::ranges::search(text, TAG, [](char a_a, char a_b) { return (a_a >= 'A' && a_a <= 'Z' ? a_a + ('a' - 'A') : a_a) == a_b; }).empty();
+	}
+
+	// Whether a quest runs once: marked so, or started with the game and not one that sets its stages again.
+	[[nodiscard]] constexpr bool RunsOnce(std::uint16_t a_flags)
+	{
+		return (a_flags & FLAG_RUN_ONCE) != 0 || ((a_flags & FLAG_STARTS_WITH_GAME) != 0 && (a_flags & FLAG_REPEATS_STAGES) == 0);
+	}
+
+	// Whether it can be started again: neither run once nor started with the game, which runs on or never.
+	[[nodiscard]] constexpr bool RunsAgain(std::uint16_t a_flags) { return (a_flags & (FLAG_RUN_ONCE | FLAG_STARTS_WITH_GAME)) == 0; }
+
+	// Why a quest with no tab in the journal is not shared; empty: it is one (the sister project's rule, by which it shares
+	// the stories other mods file so: an objective, something told to the player, and either run once or able to run
+	// again). Trackers, settings, dialogue and encounters have none, or tell nothing.
+	[[nodiscard]] constexpr std::string_view WhyUntyped(const Facts& a_facts)
+	{
+		if (!a_facts.objective) {
+			return "it has no journal tab and no objective";
+		}
+		if (!a_facts.told) {
+			return "it has an objective, but no journal entry and no line for the player";
+		}
+		if (!RunsOnce(a_facts.flags) && !RunsAgain(a_facts.flags)) {
+			return "it runs from the start of the game and sets its stages again, as one that keeps track of something does";
+		}
+		return {};
+	}
+
+	// Why a quest of the misc tab is not shared; empty: it is. Its objective is all most of them ever say, so that is enough
+	// here; what is left out is what keeps track of something for one player, and the chance encounters: started by an event
+	// again and again, with nothing told of them.
+	[[nodiscard]] constexpr std::string_view WhyMisc(const Facts& a_facts)
+	{
+		if (!a_facts.objective) {
+			return "it is in the misc tab with no objective";
+		}
+		if (!RunsOnce(a_facts.flags) && !RunsAgain(a_facts.flags)) {
+			return "it runs from the start of the game and sets its stages again, as one that keeps track of something does";
+		}
+		if (a_facts.event >= 0 && (a_facts.flags & FLAG_RUN_ONCE) == 0 && !a_facts.told) {
+			return "an event starts it again and again and it tells the player nothing, as a chance encounter does";
+		}
+		return {};
+	}
+
 	[[nodiscard]] inline Class Classify(const Facts& a_facts)
 	{
-		if (a_facts.type == 0 || a_facts.type > 11) {
+		if (a_facts.type > 11) {
 			return Class::kUntyped;
 		}
-		if (a_facts.type == 6) {
-			return Class::kMisc;
+		if (a_facts.type == 6 && !WhyMisc(a_facts).empty()) {
+			return OwnQuestOf(a_facts.editorId) ? Class::kOwn : Class::kMisc;
+		}
+		if (a_facts.type == 0 && !WhyUntyped(a_facts).empty()) {
+			return OwnQuestOf(a_facts.editorId) ? Class::kOwn : Class::kUntyped;
 		}
 		if (a_facts.editorId.empty()) {
 			return Class::kNoName;
@@ -132,11 +230,33 @@ namespace QuestRules
 			return Class::kOwn;
 		}
 		// Started by the Story Manager for an event and not once only: a job each game's Story Manager picks for itself
-		// (its targets come from the event), so the same quest is a different job in each game.
+		// (its targets come from the event), so the same quest is a different job in each game. One a script starts tells the
+		// same by its objectives (the Fishing Creation's "for <Alias=Innkeeper> in <Alias=Town>"). Being able to run again
+		// says nothing by itself: Forbidden Legend and that Creation's own story are not marked to run once either.
 		if (a_facts.event >= 0 && (a_facts.flags & FLAG_RUN_ONCE) == 0) {
 			return Class::kRadiant;
 		}
+		if ((a_facts.type == 0 || a_facts.type == 6) && a_facts.named && RunsAgain(a_facts.flags)) {
+			return Class::kRadiant;
+		}
 		return Class::kShared;
+	}
+
+	// Why this game does not share a quest, for its log (docs/QUEST-AUDIT.md has the base game's); empty: it does.
+	[[nodiscard]] inline std::string_view WhyNotShared(const Facts& a_facts)
+	{
+		switch (Classify(a_facts)) {
+		case Class::kOwn:
+			return OwnQuestOf(a_facts.editorId)->why;
+		case Class::kMisc:
+			return WhyMisc(a_facts);
+		case Class::kUntyped:
+			return a_facts.type == 0 ? WhyUntyped(a_facts) : "its journal tab is none the game has";
+		case Class::kNoName:
+			return "it has no editor ID to make its stages by";
+		default:
+			return {};
+		}
 	}
 
 	// ---- stages that are not made as they are ---------------------------------------------------------------------
@@ -263,10 +383,10 @@ namespace QuestRules
 		return Class::kUntyped;
 	}
 
-	// The facts an audit row keeps, as QuestSync reads them from the game (the event is any one when it is radiant).
+	// The facts an audit row keeps, as QuestSync reads them from the game (which event it is does not matter).
 	[[nodiscard]] inline Facts FactsOf(const AuditRow& a_row)
 	{
-		return { a_row.type, a_row.radiant ? 0 : -1, 0, std::string{ a_row.editorId } };
+		return { a_row.type, a_row.event ? 0 : -1, a_row.flags, std::string{ a_row.editorId }, a_row.told != AuditTold::kNoObjective, a_row.told == AuditTold::kTold, a_row.named };
 	}
 
 	// A base game quest's row (QUEST_AUDIT, sorted by form ID), by its form ID as the game loads it; none for any other.
@@ -433,6 +553,15 @@ namespace QuestRules
 			}
 		}
 
+		// ... of a few quests alone, the others' base as it was (they became the session's while it was on).
+		void AddBase(std::span<const Entry> a_held)
+		{
+			Entry merged;
+			for (const auto& e : a_held) {
+				base.Report(e, merged);
+			}
+		}
+
 		[[nodiscard]] const Entry* Known(const Entry& a_what) const { return session.Find(a_what); }
 		[[nodiscard]] bool         Reached(std::uint32_t a_questId, std::uint16_t a_stage) const { return session.Reached(a_questId, a_stage); }
 		[[nodiscard]] std::size_t  Quests() const { return session.Quests(); }
@@ -510,6 +639,17 @@ namespace QuestRules
 		void Rebase(std::span<const std::pair<std::uint32_t, std::uint16_t>> a_at, Clock::time_point a_now)
 		{
 			at.clear();
+			for (const auto& [quest, stage] : a_at) {
+				if (stage != 0) {
+					at[quest] = Quest{ stage, false };
+				}
+			}
+			since = a_now;
+		}
+
+		// ... of a few quests alone, which became the session's while it was on.
+		void Add(std::span<const std::pair<std::uint32_t, std::uint16_t>> a_at, Clock::time_point a_now)
+		{
 			for (const auto& [quest, stage] : a_at) {
 				if (stage != 0) {
 					at[quest] = Quest{ stage, false };
@@ -652,6 +792,8 @@ namespace QuestRules
 		// The session's word has the quest ended (completed or failed): one the host's world finished, before the session
 		// or in it.
 		bool                        sessionEnded = false;
+		// ... and this game brings our player's story through it now (StoryStarter): its past is made, not put aside.
+		bool                        caughtUp = false;
 
 		// This game ran the quest: it runs, has ended, or was stopped part way (it has a current stage). The one notion of
 		// "started here" the rules use (kParked, PAST_SETTLE, kPassed, kStopped).
@@ -750,7 +892,7 @@ namespace QuestRules
 		// friend's save is from before it): the friend's world is not walked through every quest the host ever ended, one
 		// after another, at a join. Its word waits until the quest starts here, and is made then; a quest started here, a
 		// stage or end said live, are made as ever.
-		if (!a_here.Ran() && a_reporter == 0 && a_here.sessionEnded) {
+		if (!a_here.Ran() && a_reporter == 0 && a_here.sessionEnded && !a_here.caughtUp) {
 			return Verdict::kParked;
 		}
 		// Stopped here part way (ran, not running, not ended): the session's word does not start it again. Its stages below
@@ -1053,6 +1195,19 @@ namespace QuestRules
 			return n;
 		}
 
+		// The quests put aside.
+		[[nodiscard]] std::vector<std::uint32_t> ParkedIds() const
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto& [id, list] : parked) {
+				out.push_back(id);
+			}
+			return out;
+		}
+
+		// Whether nothing is to be judged or waited for: every step heard was made, dropped or put aside.
+		[[nodiscard]] bool Idle() const { return wants.empty() && flight.empty(); }
+
 		[[nodiscard]] std::size_t   Parked() const { return parkedCount; }
 		[[nodiscard]] std::size_t   ParkedQuests() const { return parked.size(); }
 		[[nodiscard]] std::uint64_t Unparked() const { return unparked; }
@@ -1164,6 +1319,74 @@ namespace QuestRules
 		std::uint64_t                                            unparked = 0;
 	};
 
+	// ---- the story a session has finished ---------------------------------------------------------------------------
+
+	// Whether a quest is one of the three stories' own (main quest, Dawnguard, Dragonborn), whose quests follow each other
+	// and open the world to those after: its tab, and its name, a story's prefix and its number in it (MQ204, DLC1VQ05,
+	// DLC2MQ02). A side quest filed under a story's tab is not (dunPinewatchQST, MQPaarthurnax: a choice).
+	[[nodiscard]] constexpr bool StoryQuest(std::uint8_t a_type, std::string_view a_editorId)
+	{
+		const auto named = [&](std::string_view a_prefix) {
+			return a_editorId.size() > a_prefix.size() && SameName(a_editorId.substr(0, a_prefix.size()), a_prefix) && a_editorId[a_prefix.size()] >= '0' && a_editorId[a_prefix.size()] <= '9';
+		};
+		return (a_type == 1 && named("MQ")) || (a_type == 10 && named("DLC1VQ")) || (a_type == 11 && named("DLC2MQ"));
+	}
+
+	// Brings the story of a friend's character to where the session is. The quests the session has ended that never ran here
+	// are put aside (kParked), and each is made once it starts here, by the end of the one before, as in play. But a
+	// character from another start never has the first, or one whose game lacks a link. So once all that was heard is made
+	// (Maker::Idle) and nothing new came for QUIET, the first story quest put aside, in the stories' order, is begun: one at
+	// a time, since its end mostly starts the next.
+	class StoryStarter
+	{
+	public:
+		static constexpr auto QUIET = std::chrono::seconds{ 10 };
+
+		struct Aside
+		{
+			std::uint32_t id = 0;
+			std::uint8_t  type = 0;
+			std::string   editorId;
+		};
+
+		// The quest to begin now, if any. a_aside: the quests put aside.
+		[[nodiscard]] std::optional<std::uint32_t> Next(bool a_idle, const std::vector<Aside>& a_aside, Clock::time_point a_now)
+		{
+			if (!a_idle || a_aside.empty()) {
+				quietSince.reset();
+				return std::nullopt;
+			}
+			if (!quietSince) {
+				quietSince = a_now;
+			}
+			if (a_now - *quietSince < QUIET) {
+				return std::nullopt;
+			}
+			const Aside* first = nullptr;
+			for (const auto& quest : a_aside) {
+				if (StoryQuest(quest.type, quest.editorId) && !begun.contains(quest.id) &&
+					(!first || quest.type < first->type || (quest.type == first->type && CompareName(quest.editorId, first->editorId) < 0))) {
+					first = &quest;
+				}
+			}
+			if (!first) {
+				return std::nullopt;
+			}
+			quietSince.reset();
+			begun.insert(first->id);
+			return first->id;
+		}
+
+		[[nodiscard]] bool        Begun(std::uint32_t a_quest) const { return begun.contains(a_quest); }
+		[[nodiscard]] std::size_t Count() const { return begun.size(); }
+
+		void Clear() { *this = {}; }
+
+	private:
+		std::optional<Clock::time_point>  quietSince;
+		std::unordered_set<std::uint32_t> begun;
+	};
+
 	// ---- a stage that moved our player ------------------------------------------------------------------------------
 
 	// Where our player is: a space (an interior cell's or a worldspace's form ID) and a point in it.
@@ -1258,6 +1481,43 @@ namespace QuestRules
 		}
 		return out;
 	}
+
+	// A friend's game in the Helgen opening (ClockRules::OpeningHolds) makes nothing of the session's quests: caught up
+	// there, a new character bound on the cart would be told of dragons, handed quests and moved on in a story they have
+	// not begun. What it hears is let go, and once it is out it asks the session for its quests, as after a load. Out only
+	// after OPENING_OUT without a break: the scripts give the player's movement back for a moment between two scenes.
+	inline constexpr auto OPENING_OUT = std::chrono::seconds{ 5 };
+
+	class OpeningGate
+	{
+	public:
+		enum class Step
+		{
+			kNone,
+			kIn,   // it holds from now: what is waiting is let go
+			kOut,  // over: ask the session again
+		};
+
+		Step See(bool a_opening, std::chrono::steady_clock::time_point a_now)
+		{
+			if (a_opening) {
+				lastIn = a_now;
+				return std::exchange(holds, true) ? Step::kNone : Step::kIn;
+			}
+			if (holds && a_now - lastIn >= OPENING_OUT) {
+				holds = false;
+				return Step::kOut;
+			}
+			return Step::kNone;
+		}
+
+		[[nodiscard]] bool Holds() const { return holds; }
+		void               Clear() { holds = false; }
+
+	private:
+		bool                                  holds = false;
+		std::chrono::steady_clock::time_point lastIn{};
+	};
 
 	// How many polls (one a second) look at a quest that is off for its end: more than APART_WAIT, which can hold its report.
 	// Polls, not time: none is made in a loading screen, which often comes right after a quest's end.

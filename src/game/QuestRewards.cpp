@@ -6,6 +6,7 @@
 #include "FormIds.h"
 #include "game/Console.h"
 #include "game/GameThread.h"
+#include "game/Keeps.h"
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
 #include "game/ContainerEvent.h"
@@ -293,6 +294,7 @@ namespace QuestRewards
 				++counts.noRun;
 				return false;
 			}
+			Keeps::Given(a_heard.reward.quest, a_heard.reward.item, a_count);
 			return true;
 		}
 

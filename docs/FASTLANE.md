@@ -240,6 +240,16 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `questfail` | anywhere; load the save again after | a quest a friend failed is failed here with the game's notice, and the session keeps it failed |
 | `questaway` | anywhere, in a save where the College and the Brotherhood have not begun; load it again after | stages a friend sets while our player is away: Dragonrend's words are taught, the next quests started, once, our player not moved |
 | `owncure` | anywhere (it jumps to Riverwood's inn); load the save again after | a friend is cured of vampirism: our vampire stays one, and their own quest for a cure stays where it was |
+| `seranagift` | a new character, or a save where Serana's quest never ran; load it again after | a friend who becomes a vampire makes nobody else one |
+| `curse` | anywhere, a save in which Dawnguard has not begun; load it again after | a friend lets Serana trap a part of their soul: her scene and its stage here put no curse on our player |
+| `story` | a new character by `coc` from the main menu, the game quit after it | a character still in Helgen gets none of the session's quests; out of it, their story is brought through the four the session has finished to the one it is at |
+| `story-start` | the same, another game | the same for a character that never played Helgen (another start) |
+| `talkwait` | Riverwood's inn, by day; load the save again after | a friend's quest step waits until our talk is over, and is made then |
+| `modquests` | anywhere (it jumps to Riverwood's inn), with the test plugin in the game (`tools/testmod`); load the save again after | a mod's quests are shared by what they do; a far friend's stages in one move nobody, take no controls and no gold, and their scripts run to the end; our own do all of it |
+| `creations` | anywhere (it jumps to Riverwood's inn), with the two Creations its header names; load the save again after | a real Creation's story with no journal tab is shared, and one that jails its player is that player's own: our quest, and we, stay where we were |
+| `modhost` | as `modquests`, with the test plugin's rules file; load the save again after | our game the session's host: a stage the file says moves everyone warns our player and takes them along, an errand it keeps is each player's own, a job a friend started runs here with their picks |
+| `modfriend` | as `modquests` | a bot the host: a quest whose version differs is ours alone, and a job and a story our player starts are asked of the host's game, then the session's |
+| `keeps` | anywhere (it jumps to Riverwood's inn), in a save where the quests it names have not begun; load it again after | stages a friend sets near us that would take gold, thirty nirnroots, dragon souls and our race: all kept; our own stage takes its gold; a container a script puts everything in is ours alone |
 | `reborn` | outdoors, flat, nobody near (`cow Tamriel -4 -6`) | a horse of ours killed and deleted, and the next one the engine makes under its form id: it lives, and dies only of its own death (a summon ends the same way; the console's cast makes none here) |
 | `restrained` | anywhere (it jumps to the pit's back room), with the Creation "A Dying Wish", its quest never begun; load the save again after | five fighters a friend killed, three of them restrained by their quest as they die here: all stay dead, the quest hears of it, and the session has none of them raised |
 | `restrainedown` | outdoors, flat, nobody near (`cow Tamriel -4 -6`) | a horse of ours killed, then restrained and made unconscious by the console: it stays dead, in the session too; a resurrect still raises it |
@@ -276,6 +286,10 @@ session before the game; and it takes a friend's weather magic as the owner's ga
 SECONDS:WORLD:WEATHER[:held|once]` and `--end-weather-at SECONDS`.
 
 `--quest-stage HEX:STAGE:SECONDS`: that quest's stage was set in the bot's game (`queststage` in a script).
+`queststart HEX [ALIAS=HEX ...]`: that quest was started in the bot's game, with those references in its aliases; `questlooks
+HEX HEX`: what a mod's quest looks like in the bot's game. `--take-starts HEX`: the bot, as the host, starts what a friend's
+game started and says it as its run (HEX: the quest that is a job, 0 for none). Who the host is, a lane's server is told:
+`server --host first` is the first game that joins, `server --host HEX` the player with that `--identity`.
 
 For `catchup`: the bot's `--level N` (its character's level) and the script lines `level N [opening]` (still in Helgen) and `earnxp XP` (what its combat
 skills earned); the server's `--catch-up-xp` and `--share-combat-xp`; and the dev command `xp`: the rules, our level, the

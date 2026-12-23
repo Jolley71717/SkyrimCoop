@@ -19,6 +19,7 @@
 #include "game/FaceHook.h"
 #include "game/Furniture.h"
 #include "game/HelpBoxes.h"
+#include "game/Keeps.h"
 #include "game/FriendMarkers.h"
 #include "game/LooseObjects.h"
 #include "game/GameThread.h"
@@ -178,6 +179,7 @@ namespace
 	{
 		logs::info("Load: a new game started ({})", a_how);
 		Session::WorldGone("a new game");
+		Keeps::AfterLoad();
 		PathTo::ForgetWorld("a new game");  // the player let go before the old world goes
 		Riding::ForgetWorld();
 		Furniture::ForgetWorld();
@@ -337,6 +339,9 @@ namespace
 		if (!QuestSync::Install()) {
 			logs::warn("Quests: quests are not shared in this game; a session still runs");
 		}
+		if (!Keeps::Install()) {
+			logs::warn("Keeps: what a friend's stage takes from its player is taken from ours too; a session still runs");
+		}
 		if (!WorldObjects::Install()) {
 			logs::warn("World: doors, locks and mechanisms are not shared in this game; a session still runs");
 		}
@@ -468,6 +473,7 @@ namespace
 			SharedRolls::AfterLoad();
 			RemotePlayers::AfterLoad();  // any stand-in the save brought back goes
 			WorldObjects::AfterLoad();   // the loaded world's doors are the save's: the session's words are asked for again
+			Keeps::AfterLoad();          // the script engine's functions that take from our player are asked about again
 			QuestSync::AfterLoad();      // ... and its quests: the host says them again, a friend asks for the session's
 			QuestRewards::AfterLoad();   // ... and its quest rewards: what our player got before is of another world
 			WorldClock::AfterLoad();     // ... and its clock: the save's day count and timescale, lined up with the owner's again
@@ -514,9 +520,10 @@ namespace
 	// that the save brought back, and the loot ledger (LootSync): which of the session's moves of loot this world holds,
 	// and the ones still waiting for their holder; and the dropped items' record (DropSync): which of the session's drops
 	// left this world and which it took in, and the copies taken out for the save; and the radiant jobs that ran for the
-	// session's runs (QuestSync), so a load stops one no run claims; and the levelled NPCs a session rolled
+	// session's runs (QuestSync), so a load stops one no run claims; the levelled NPCs a session rolled
 	// above our player's level (SharedRolls), so they are put back after it, and those our player gave to or took from, so
-	// none is rolled again with a gift on it. Nothing else of a session is kept.
+	// none is rolled again with a gift on it; and what each quest gave our player (Keeps), which is all a friend's stage may
+	// take back. Nothing else of a session is kept.
 	void OnSave(SKSE::SerializationInterface* a_intf)
 	{
 		RemotePlayers::WriteCoSave(a_intf);
@@ -524,6 +531,8 @@ namespace
 		DropSync::WriteCoSave(a_intf);
 		QuestSync::WriteCoSave(a_intf);
 		SharedRolls::WriteCoSave(a_intf);
+		Keeps::WriteCoSave(a_intf);
+		LootSync::WriteKept(a_intf);
 	}
 
 	void OnLoad(SKSE::SerializationInterface* a_intf)
@@ -544,6 +553,10 @@ namespace
 				SharedRolls::ReadCoSave(a_intf, version, length);
 			} else if (type == SharedRolls::COSAVE_GIFTS) {
 				SharedRolls::ReadGiftsCoSave(a_intf, version, length);
+			} else if (type == Keeps::COSAVE_KEEPS) {
+				Keeps::ReadCoSave(a_intf, version, length);
+			} else if (type == LootSync::COSAVE_KEPT) {
+				LootSync::ReadKept(a_intf, version, length);
 			} else {
 				logs::warn("Co-save: a record of a type this version does not know ({:08X}); skipped", type);
 			}
@@ -574,6 +587,7 @@ namespace
 		DropSync::RevertCoSave();
 		QuestSync::RevertCoSave();
 		SharedRolls::RevertCoSave();
+		Keeps::RevertCoSave();
 	}
 
 	// Which runtime CommonLib picked (its addresses are that line's), and every feature turned off on it.

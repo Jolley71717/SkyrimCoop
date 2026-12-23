@@ -292,6 +292,13 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(flags[2].said == "Hello there, friend.");
 	CHECK(flags[3].ms == 4000);
 
+	const auto end = BotScript::Parse("4 endquest 4E50D\n");
+	REQUIRE(end.error.empty());
+	REQUIRE(end.actions.size() == 1);
+	CHECK(end.actions[0].verb == V::kEndQuest);
+	CHECK(end.actions[0].ref == 0x4E50D);
+	CHECK(BotScript::Parse("0 endquest\n").error == "line 1: wants endquest HEX");
+
 	const auto died = BotScript::Parse("0 claim 1A66B\n2 died 1A66B\n");
 	REQUIRE(died.error.empty());
 	REQUIRE(died.actions.size() == 2);
@@ -312,6 +319,22 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	REQUIRE(flags.size() == 1);
 	CHECK(flags[0].count == 70);
 	CHECK(flags[0].ms == 4000);
+
+	const auto start = BotScript::Parse("5 queststart FE001803 0=D7506 3=14\n");
+	REQUIRE(start.error.empty());
+	REQUIRE(start.actions.size() == 1);
+	CHECK(start.actions[0].verb == V::kQuestStart);
+	CHECK(start.actions[0].ref == 0xFE001803);
+	REQUIRE(start.actions[0].fills.size() == 2);
+	CHECK((start.actions[0].fills[0] == Protocol::AliasFill{ 0, 0xD7506, Protocol::AliasFill::kRef }));
+	CHECK((start.actions[0].fills[1] == Protocol::AliasFill{ 3, 0x14, Protocol::AliasFill::kRef }));
+	CHECK(BotScript::Parse("5 queststart FE001803\n").error.empty());
+	CHECK(!BotScript::Parse("5 queststart FE001803 0\n").error.empty());
+	CHECK(!BotScript::Parse("5 queststart FE001803 0=0\n").error.empty());
+	const auto looks = BotScript::Parse("5 questlooks FE001801 1234567890ABCDEF\n");
+	REQUIRE(looks.actions.size() == 1);
+	CHECK(looks.actions[0].print == 0x1234567890ABCDEFull);
+	CHECK(!BotScript::Parse("5 questlooks FE001801\n").error.empty());
 }
 
 TEST("bot script: a clock read before the welcome makes no later action due")

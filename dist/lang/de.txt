@@ -247,3 +247,6 @@ talk.line = {speaker}: „{line}“
 talk.busy = {name} spricht gerade mit {player}.
 talk.another = ein anderer Spieler
 looks.missing = {player} trägt oder hält Dinge aus Mods, die du nicht hast ({mods}). Du siehst stattdessen andere.
+quest.other_version = Deine Version von {plugin} ist eine andere als in der Sitzung. Die abweichenden Quests spielst du allein.
+quest.mods_apart = Quests aus Mods werden in dieser Sitzung nicht geteilt. Im Protokoll steht, warum.
+quest.everyone_moves = Die Geschichte nimmt dich in {seconds} Sekunden mit deinen Freunden mit.

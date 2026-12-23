@@ -1,0 +1,48 @@
+# A friend's game with a mod's quests, a bot the host. A quest that looks another way in the host's game is another version's:
+# ours alone, and our player is told. A job and a story our own player starts are asked of the host's game with what their
+# aliases hold here, before any stage of them is said; once the host's run is ours, their stages are the session's, those done
+# before it too. With the test plugin in the game (tools/testmod/README.md). About a minute and a half.
+#   tools\fastlane\fastlane.ps1 modfriend
+# Load a save before it, with SCTest.esp active, and load it again afterwards: do not save.
+title what our player starts as a friend is the session's, with our picks; another version's quest is ours alone
+server --host C0FFEE
+
+step version
+need game
+set STORY 'quest SCTestStory' 'id=([0-9A-F]{8})'
+set JOB 'quest SCTestJob' 'id=([0-9A-F]{8})'
+set CHOICE 'quest SCTestChoice' 'id=([0-9A-F]{8})'
+dev quest SCTestChoice
+expect reply 'quest=SCTestChoice .*class=shared '
+dev session leave
+wait 3
+bot host --identity C0FFEE --take-starts $JOB --cell 000AD5A1 --worldspace 0 --x 0 --y 0 --z 0 --do 1:questlooks:$CHOICE:1234567890ABCDEF --seconds 120
+wait until bot:host 'do questlooks $CHOICE' 15
+dev session join 127.0.0.1:$PORT
+wait until bot:host 'player [0-9]+ is here' 30 -- our game joins it, a friend
+wait until game 'Quests: SCTestChoice .* is another here than in the session' 20
+dev quest SCTestChoice
+expect reply 'quest=SCTestChoice .*class=own '
+dev quest SCTestStory
+expect reply 'quest=SCTestStory .*class=shared ' -- the rest of the plugin still is
+
+step job
+need game
+dev quest SCTestJob
+expect reply 'quest=SCTestJob .*class=radiant enabled=0 '
+wait 5
+dev console startquest SCTestJob
+dev console setstage SCTestJob 10
+wait until bot:host 'heard start of $JOB flags 2 0=00000014' 15 -- what our alias holds
+wait until game 'Quests: the host.s game on SCTestJob: it starts it with ours' 10
+wait until game 'Quests: SCTestJob ran here already: it is the host.s run' 10
+wait until bot:host 'heard quest $JOB stage 10' 15 -- done before the run was ours, said after
+
+step story
+need game
+dev console startquest SCTestStory
+wait until bot:host 'heard start of $STORY flags 2' 15
+dev console setstage SCTestStory 10
+wait until bot:host 'heard quest $STORY stage 10' 15
+dev quest SCTestStory
+expect reply 'quest=SCTestStory .*enabled=1 .* current=10 ' -- it went on here (engine state)

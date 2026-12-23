@@ -66,6 +66,10 @@ namespace LootSync
 		LootRules::StolenBook          stolenBook;  // what the holder shown in our container menu holds stolen, by whom from
 		std::unordered_set<RE::FormID> vendorChests;  // every faction's merchant container
 		std::unordered_set<RE::FormID> jailChests;    // every faction's containers for what its jail takes from the player
+		// The containers a script put everything our player carried in: said by the script engine's own threads (TookAll), so
+		// behind a lock of its own, held for nothing else.
+		std::mutex          keptLock;
+		LootRules::KeptBook kept;
 		bool                           installed = false;
 		Clock::time_point              lastBarter{};
 		Clock::time_point              nextRetry{};
@@ -396,7 +400,10 @@ namespace LootSync
 				holder.kind = LootRules::HolderKind::kContainer;
 			}
 			holder.vendor = vendorChests.contains(a_ref->GetFormID());
-			holder.stash = LootRules::IsStash(a_ref->GetFormID(), jailChests);
+			{
+				std::lock_guard guard{ keptLock };
+				holder.stash = LootRules::IsStash(a_ref->GetFormID(), jailChests, kept);
+			}
 			const auto cell = a_ref->GetParentCell();
 			holder.storage = OwnedByPlayer(a_ref->GetOwner()) || (cell && OwnedByPlayer(cell->GetOwner()));
 			return holder;
@@ -1158,6 +1165,56 @@ namespace LootSync
 		Forget();
 	}
 
+	void TookAll(RE::TESObjectREFR* a_holder)
+	{
+		if (!a_holder) {
+			return;
+		}
+		const auto base = a_holder->GetBaseObject();
+		const bool container = base && base->GetFormType() == RE::FormType::Container;
+		std::lock_guard guard{ keptLock };
+		if (kept.Took(a_holder->GetFormID(), container, FormIds::IsRuntime(a_holder->GetFormID()))) {
+			logs::info("Loot: a script put everything our player carries in {:08X}: each player's own from now", a_holder->GetFormID());
+		}
+	}
+
+	void WriteKept(SKSE::SerializationInterface* a_intf)
+	{
+		std::vector<RE::FormID> all;
+		{
+			std::lock_guard guard{ keptLock };
+			all.assign(kept.All().begin(), kept.All().end());
+		}
+		if (all.empty()) {
+			return;
+		}
+		if (!a_intf->OpenRecord(COSAVE_KEPT, COSAVE_KEPT_VERSION)) {
+			logs::warn("Co-save: could not open the record of the containers that keep our player's things");
+			return;
+		}
+		a_intf->WriteRecordData(all.data(), static_cast<std::uint32_t>(all.size() * sizeof(RE::FormID)));
+	}
+
+	void ReadKept(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		if (a_version != COSAVE_KEPT_VERSION || a_length % sizeof(RE::FormID) != 0 || a_length / sizeof(RE::FormID) > LootRules::KeptBook::MAX_KEPT) {
+			logs::warn("Co-save: a record of the containers that keep our player's things that can't be read (version {}, {} bytes)", a_version, a_length);
+			return;
+		}
+		std::vector<RE::FormID> all(a_length / sizeof(RE::FormID));
+		if (a_intf->ReadRecordData(all.data(), a_length) != a_length) {
+			logs::warn("Co-save: the record of the containers that keep our player's things ended early");
+			return;
+		}
+		std::lock_guard guard{ keptLock };
+		for (const auto saved : all) {
+			RE::FormID now = 0;
+			if (a_intf->ResolveFormID(saved, now)) {  // a plugin no longer loaded took its container with it
+				(void)kept.Took(now, true, false);
+			}
+		}
+	}
+
 	bool SharesPut(std::uint32_t a_holder, std::uint32_t a_item)
 	{
 		std::lock_guard guard{ stateLock };
@@ -1264,6 +1321,8 @@ namespace LootSync
 		loadedUnread = false;
 		loadedMark.reset();
 		loadedWaiting.clear();
+		std::lock_guard keptGuard{ keptLock };
+		kept.Clear();
 	}
 
 	namespace

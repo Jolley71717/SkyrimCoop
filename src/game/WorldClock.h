@@ -27,6 +27,9 @@ namespace WorldClock
 	// Once a tick while in a session and let in: follows the owner's clock heard, and says ours when it is due.
 	void Frame(const SendFn& a_send);
 
+	// Whether our player is in the Helgen opening (ClockRules::OpeningHolds), read now. Main thread.
+	[[nodiscard]] bool InHelgen();
+
 	// The owner's clock, from the session (kRemoteClock).
 	void Heard(const Protocol::ClockState& a_clock);
 

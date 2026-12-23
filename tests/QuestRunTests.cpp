@@ -1467,3 +1467,24 @@ TEST("server: a radiant job's stop goes to the others and its run's stages are r
 	CHECK(RunsIn(toFriend).empty());
 	CHECK(EntriesIn(toFriend).empty());
 }
+
+TEST("quest follower: a run heard while its quest was each player's own is taken up when it is the session's again, no other phase touched")
+{
+	using QuestRunRules::Act;
+	using QuestRunRules::Phase;
+	QuestRunRules::Follower f;
+	auto                    own = RunsHere();
+	own.shared = false;
+	own.radiant = false;
+	f.Hear(Filled(0x10, 1, { Ref(0, 0x50) }), own, T0);
+	CHECK(f.Due(0x10, own, T0) == Act::kNothing);
+	CHECK(f.PhaseOf(0x10) == Phase::kNotHere);
+	const auto here = RunsHere();
+	CHECK(f.Due(0x10, here, T0 + 1s) == Act::kNothing);
+	f.SharedAgain(0x10, T0 + 1s);
+	CHECK(f.Due(0x10, here, T0 + 1s) == Act::kStart);
+	f.SharedAgain(0x10, T0 + 2s);
+	CHECK(f.PhaseOf(0x10) == Phase::kStarting);
+	f.SharedAgain(0x11, T0 + 2s);  // none heard
+	CHECK(!f.PhaseOf(0x11));
+}

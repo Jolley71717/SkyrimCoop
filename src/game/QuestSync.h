@@ -55,6 +55,16 @@ namespace QuestSync
 	// on before it; other players' words are made again from here.
 	void ResetEchoed();
 	void HeardRun(const Protocol::QuestRun& a_run);
+	// What the quests of mods look like in the session (kQuestPlan): one that is another here, another version of the mod, is
+	// this game's own until the session ends, and our player is told (docs/DESIGN.md, "The same quest in every game").
+	void HeardPlan(const Protocol::QuestPlan& a_plan);
+	// The host's co-op rules files (kQuestRules): how some quests of mods are judged for everyone (docs/COOP-RULES.md).
+	void HeardRules(const Protocol::QuestRuleSet& a_rules);
+
+	// The host's game: a friend's started a quest, or stopped one it asked for (kFriendRun). A friend's: what became of its
+	// ask (docs/DESIGN.md, "Quests", "Runs and aliases").
+	void HeardFriendRun(const Protocol::QuestRun& a_run);
+	void HeardFriendRunAnswer(const Protocol::FriendRunAnswer& a_answer);
 
 	// A friend joined or left the session (kPlayerJoined, kPlayerLeft): a stage that moves the player is judged by how
 	// near its doer was as its word came, and a stage held for a friend who left is given up (QuestRules::Maker).
@@ -68,6 +78,9 @@ namespace QuestSync
 	[[nodiscard]] RewardRules::QuestHere QuestHere(std::uint32_t a_questId);
 	[[nodiscard]] bool SharesQuest(std::uint32_t a_questId);
 	[[nodiscard]] bool HearsOthers();
+	// Whether a stage is one the game sets when the quest starts, by its record.
+	[[nodiscard]] bool StartUpStage(const RE::TESQuest* a_quest, std::uint16_t a_stage);
+
 	// Whether a quest, by its editor ID, runs here and which of two stages it has done, in a session or not (ControlsBack).
 	// None: this game has no such quest.
 	struct TwoStages
