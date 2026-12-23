@@ -681,6 +681,67 @@ namespace DevCommands
 			return a_args.empty() ? SaveCheck::Command() : "error: usage: cansave";
 		}
 
+		// savenow <auto | quick | menu | on | off>: asks the game for a save of its own making. auto and quick go by the queue the game
+		// asks itself (+625850, ID 35769; SE +5897A0, 34859): an autosave (0xF0000040, as after a door) or a quicksave (0xF0000200, as
+		// F5), taken on its main update (+625B90), which may still refuse. menu is what the pause menu's New Save does (+991430: type 2,
+		// no name). on lets the game make its own autosaves as our player travels (bDisableAutoSave off, bSaveOnTravel on: a test's ini has them
+		// the other way), and marks our player for one at the end of the next trip: only the fast travel off the map does that (+284040),
+		// the script's, which `travel go` calls, does not. auto lets one through too; off puts all of it back. It writes over the oldest of the
+		// player's own auto or quick saves: a test's own Saves folder only (the lanes see to that).
+		std::string SaveNow(std::string_view a_args)
+		{
+			const auto manager = RE::BGSSaveLoadManager::GetSingleton();
+			const auto ini = RE::INISettingCollection::GetSingleton();
+			const auto prefs = RE::INIPrefSettingCollection::GetSingleton();
+			const auto disable = ini ? ini->GetSetting("bDisableAutoSave:SaveGame") : nullptr;
+			const auto travel = prefs ? prefs->GetSetting("bSaveOnTravel") : nullptr;  // registered with no section in its name (+20BC7B8, INIPrefSettingCollection), though the file has it under [MAIN]
+			if (!manager || !disable || !travel) {
+				return std::format("error: not there: {}{}{}", manager ? "" : "the save manager ", disable ? "" : "bDisableAutoSave ", travel ? "" : "bSaveOnTravel");
+			}
+			static std::optional<std::pair<bool, bool>> were;  // the two as they were before the first auto or on
+			const auto mark = [] {  // the setting's value into our player's mark, which the end of a trip looks at (+743090) and clears
+				using MarkFn = void (*)(RE::PlayerCharacter*);
+				reinterpret_cast<MarkFn>(REL::RelocationID(39467, 40544).address())(RE::PlayerCharacter::GetSingleton());  // +7513A0; SE +6A9E90
+			};
+			if (a_args == "off") {
+				if (were) {
+					if (LocalPlayer::InWorld()) {
+						travel->data.b = false;  // first, or a setting that was on would mark our player instead
+						mark();
+					}
+					disable->data.b = were->first;
+					travel->data.b = were->second;
+					were.reset();
+				}
+				return std::format("autosaves as they were: disabled={} travel={}", disable->data.b ? 1 : 0, travel->data.b ? 1 : 0);
+			}
+			if (a_args != "auto" && a_args != "quick" && a_args != "menu" && a_args != "on") {
+				return "error: usage: savenow <auto | quick | menu | on | off>";
+			}
+			if (!LocalPlayer::InWorld()) {
+				return "error: not in the world";
+			}
+			if (a_args == "auto" || a_args == "on") {
+				if (!were) {
+					were.emplace(disable->data.b, travel->data.b);
+				}
+				disable->data.b = false;
+				if (a_args == "on") {
+					travel->data.b = true;
+					mark();
+					return "autosaves on";
+				}
+			}
+			logs::info("Dev: a save of the game's own making asked for ({})", a_args);
+			if (a_args == "menu") {
+				using SaveFn = bool (*)(RE::BGSSaveLoadManager*, std::int32_t, std::uint32_t, const char*);
+				return reinterpret_cast<SaveFn>(REL::RelocationID(34818, 35727).address())(manager, 2, 0, nullptr) ? "saved" : "error: the game refused the save";  // +6227F0; SE +586DE0
+			}
+			using QueueFn = void (*)(RE::BGSSaveLoadManager*, std::uint32_t, void*, void*);
+			reinterpret_cast<QueueFn>(REL::RelocationID(34859, 35769).address())(manager, a_args == "auto" ? 0xF0000040 : 0xF0000200, nullptr, nullptr);  // +625850; SE +5897A0
+			return "asked";
+		}
+
 		// mainmenu: back to the main menu, as the pause menu's Quit to Main Menu (the engine's reset flag, RE::Main::resetGame,
 		// which SKSE's Game.QuitToMainMenu sets): the world goes; nothing here leaves the session. The rig's way to a host
 		// world that is new without loading a save on the host (a coc from the main menu after it). Not tried in a game yet:
@@ -763,7 +824,7 @@ namespace DevCommands
 			return LootSync::Command(a_args);
 		}
 
-		// drops [list | drop <item> <n> | take <drop id> | count <item> | ref <ref> | menu [open | close | <item>]]: items given by dropping them (DropSync)
+		// drops [list | drop <item> <n> | take <drop id> | count <item> | ref <ref> | made [<item>] | menu [open | close | <item>]]: items given by dropping them (DropSync)
 		std::string DropsCommand(std::string_view a_args)
 		{
 			return DropSync::Command(a_args);
@@ -1839,6 +1900,7 @@ namespace DevCommands
 			{ "session", SessionCommand },
 			{ "log", LogCommand },
 			{ "forms", Forms },
+			{ "savenow", SaveNow },
 			{ "where", Where },
 			{ "textures", TexturesCommand },
 			{ "menu", MenuCommand },

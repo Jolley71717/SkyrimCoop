@@ -457,6 +457,48 @@ TEST("npc book: no more than MAX_NPCS are run at once")
 	CHECK(book.All().size() == Protocol::MAX_NPCS);
 }
 
+TEST("npc book: neither of a paired animation changes hands in it, and it does again after")
+{
+	NpcBook::Book book;
+	const auto    t = Steady::now();
+	REQUIRE(book.Claim(1, { GUARD, Why::kHave }, t) == NpcBook::Outcome::kGranted);
+	const auto move = t + 10s;  // long past the cooldown, nobody fought it: a fight would take it
+	book.Paired(GUARD, move);
+	CHECK(book.Claim(2, { GUARD, Why::kFight }, move + 1s) == NpcBook::Outcome::kRefused);
+	CHECK(book.Claim(2, { GUARD, Why::kFollower }, move + 2s) == NpcBook::Outcome::kRefused);
+	CHECK(book.Owner(GUARD) == 1u);
+	// Its runner may still let go of it (it left), and one nobody runs is anyone's.
+	CHECK(book.Claim(1, { GUARD, Why::kRelease }, move + 3s) == NpcBook::Outcome::kReleased);
+	CHECK(book.Claim(2, { GUARD, Why::kFight }, move + 3s) == NpcBook::Outcome::kGranted);
+	// It outlived a pair (a vampire's feeding): a fight takes it once that is over, however often pairs of it are said.
+	for (auto at = move + 20s; at < move + 20s + NpcBook::PAIR_KEEPS; at += 1s) {
+		book.Paired(GUARD, at);
+	}
+	CHECK(book.Claim(1, { GUARD, Why::kFight }, move + 20s + NpcBook::PAIR_KEEPS - 1ms) == NpcBook::Outcome::kRefused);
+	CHECK(book.Claim(1, { GUARD, Why::kFight }, move + 20s + NpcBook::PAIR_KEEPS) == NpcBook::Outcome::kGranted);
+}
+
+TEST("npc rules: our player's kill move on a friend's NPC does not take it over in the move, nor is its graph reset in it")
+{
+	using namespace NpcRules;
+	const auto t = Steady::now();
+	// The blow that began the move is a fight with it.
+	Facts theirs{ .owner = Owner::kOther, .ours = 90.0f, .nearestFriend = 100.0f, .fighting = true };
+	CHECK(Decide(theirs, t) == Ask::kFight);
+	theirs.inPair = true;
+	CHECK(Decide(theirs, t) == Ask::kNone);
+	// One of ours in a pair is not let go of either, however much nearer a friend is.
+	Facts ours{ .owner = Owner::kUs, .nearestFriend = 100.0f };
+	CHECK(Decide(ours, t) == Ask::kRelease);
+	ours.inPair = true;
+	CHECK(Decide(ours, t) == Ask::kNone);
+	// Handed over all the same (the claim was on its way): its graph is left alone until the move is over, or it is dead of it.
+	CHECK(ResetWaitsForPair(true, true, false));
+	CHECK(ResetWaitsForPair(true, false, true));
+	CHECK(!ResetWaitsForPair(true, false, false));
+	CHECK(!ResetWaitsForPair(false, true, true));
+}
+
 // ---- what each game decides ----
 
 TEST("npc rules: nobody runs it: the nearest player's game asks first, any game after a wait, a fight or a follower at once")

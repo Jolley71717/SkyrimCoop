@@ -57,6 +57,9 @@ namespace Pairs
 	// From the graph notify hooks (any thread), for our player and the NPCs this game runs: an event a_actor's graph
 	// took; a pair's is kept (the attacker's said by the next tick).
 	void Noted(RE::Actor* a_actor, std::string_view a_event);
+	// From the same hooks, for every actor: what the graph of a_id said to an event. Kept only while the engine is asked to play
+	// a pair here, to say why it would not.
+	void Answered(std::uint32_t a_id, const char* a_event, bool a_taken);
 	// Whether a_actor's graph events stay in this game now: it is in a pair (any thread; counted).
 	[[nodiscard]] bool EventsStay(RE::Actor* a_actor);
 	// Whose kill move a kill of a_victim by a_attacker is (PairRules::KillMoves: the engine deals it a moment after the
@@ -66,12 +69,16 @@ namespace Pairs
 	// update run for it (any thread).
 	[[nodiscard]] bool Held(const RE::Actor* a_actor);
 
+	// A kill move's kill of a_victim by a_attacker that the move did not deal, dealt as the engine's own handler does (+7CD430; SE
+	// +7217B0): the hold on its death a kill move sets is lifted first, else the kill would only be counted. True: it is dead.
+	bool KillForMove(RE::Actor* a_victim, RE::Actor* a_attacker);
+
 	// Developer channel `pairs`: ours (pair events heard by role, said by event and by flag, by kind, coalesced, what was
 	// not said and why, events kept here) | theirs (heard, played by kind, refused by verdict, failed, took, ended, never
 	// took, given up, released, held now, late) | the load order's paired idles. `pairs last`: the last said and played.
 	// `pairs list`: each pair held here (a friend's played here, or a copy held as our actor's partner: from=here), with
 	// whether each actor is in it now and was ever, and how far apart they are. `pairs holds`: the last of each let go (sawA,
-	// sawV: each side seen in it; apartMax: the most they were apart while both were). `pairs find <kill|feed|any>`: the lowest-id paired idle of that kind (a kill
+	// sawV: each side seen in it; apartMax: the most they were apart while both were; apart: at first/a second in/at last). `pairs find <kill|feed|any>`: the lowest-id paired idle of that kind (a kill
 	// move's event holds "KillMove", a feeding's "Feed"; `[<attacker> <victim>]`: the lowest whose idle-tree conditions hold for them), for the rig. `pairs play <idle> <victim> [<attacker>]`: our
 	// player (or an NPC this game runs, by its local id) plays that paired idle on the victim (local ids, hex): the rig's
 	// set-up, as its injected attacks are.

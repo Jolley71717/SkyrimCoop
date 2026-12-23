@@ -139,6 +139,7 @@ function Test-Line([string[]]$t) {
 	switch ($t[0]) {
 		'title' { if ($n -lt 2) { return 'title wants text' } }
 		'server' { if ($n -lt 2) { return 'server wants the server''s extra arguments' } }
+		'quitsays' { if ($n -ne 2 -or -not $t[1].Trim()) { return 'quitsays wants one text in quotes: what the game''s log says at the quit' } }
 		'step' { if ($n -ne 2 -or $t[1] -notmatch '^[A-Za-z0-9_.-]+$') { return 'step wants one name (letters, digits, . _ -)' } }
 		'line' { if ($n -ne 2 -or $t[1] -notin 'down', 'up') { return 'line wants down or up' } }
 		'may' { if ($n -ne 2 -or $t[1] -ne 'die') { return 'may wants die (our player''s death to come, one a line)' } }
@@ -189,18 +190,19 @@ function Test-Line([string[]]$t) {
 }
 
 $lines = New-Object System.Collections.ArrayList
-$title = ''; $serverArgs = @(); $bad = 0; $steps = 0; $ln = 0
+$title = ''; $quitSays = ''; $serverArgs = @(); $bad = 0; $steps = 0; $ln = 0
 foreach ($raw in [IO.File]::ReadAllLines((Resolve-Path $path))) {
 	$ln++
 	if ($raw -match '^\s*(#|$)') { continue }
 	$body, $label = Split-Label $raw
 	$t = Split-Words $body
 	if ($null -eq $t) { Write-Host "$path`:$ln`: a quote is not closed"; $bad++; continue }
+	if ($t[0] -eq 'dev' -and $label -eq '' -and $raw -match '\s$') { Write-Host "$path`:$ln`: a dev line ends in a blank: a value that went missing (a `$NAME swallowed as the lane was written)?"; $bad++; continue }
 	$why = Test-Line $t
 	if ($why) { Write-Host "$path`:$ln`: $why"; $bad++; continue }
-	if ($t[0] -eq 'title' -or $t[0] -eq 'server') {
+	if ($t[0] -in 'title', 'server', 'quitsays') {
 		if ($steps -gt 0) { Write-Host "$path`:$ln`: $($t[0]) belongs before the first step"; $bad++; continue }
-		if ($t[0] -eq 'title') { $title = ($t[1..($t.Count - 1)] -join ' ') } else { $serverArgs += $t[1..($t.Count - 1)] }
+		if ($t[0] -eq 'title') { $title = ($t[1..($t.Count - 1)] -join ' ') } elseif ($t[0] -eq 'quitsays') { $quitSays = $t[1] } else { $serverArgs += $t[1..($t.Count - 1)] }
 		continue
 	}
 	if ($t[0] -eq 'step') { $steps++ } elseif ($steps -eq 0) { Write-Host "$path`:$ln`: '$($t[0])' before any step"; $bad++; continue }
@@ -215,7 +217,7 @@ if ($bad) { Write-Host "fastlane: the scenario does not read ($bad above)"; exit
 # A check that could pass on nothing is refused before anything starts.
 . (Join-Path $laneDir 'proof.ps1')
 $ours = (Split-Path (Resolve-Path $path) -Parent) -eq $laneDir
-$unproven = Get-ProofFaults $lines $(if ($ours) { $root } else { '' }) @('PORT', 'HASH', 'X', 'Y', 'Z', 'CELL', 'WS', 'LANES', 'LINE')
+$unproven = Get-ProofFaults $lines $(if ($ours) { $root } else { '' }) (@('PORT', 'HASH', 'X', 'Y', 'Z', 'CELL', 'WS', 'LANES') + @($lines | Where-Object { $_.Words[0] -eq 'line' } | ForEach-Object { 'LINE' } | Select-Object -First 1))
 if ($unproven.Count) {
 	foreach ($u in $unproven) { Write-Host "  $u" }
 	Write-Host "fastlane: refused, $($unproven.Count) check(s) could pass on nothing (docs/FASTLANE.md, `"Checks that cannot pass on nothing`")"
@@ -318,9 +320,12 @@ $saveDir = if ($env:SKYRIMCOOP_SAVES) { $env:SKYRIMCOOP_SAVES } else { Join-Path
 # A save is never deleted or written over: a lane that saves does not begin while a file of that name is there (.ess, .skse or
 # any other, whatever its capitals), nor when the folder cannot be looked at.
 $willSave = @($lines | ForEach-Object { if (($_.Words -join ' ') -match "^dc console save ($laneSave)$") { $Matches[1] } } | Select-Object -Unique)
-if ($willSave.Count -and -not $NoGame) {
+# `dev savenow auto|quick` has the game write its own Autosave or Quicksave over the oldest: only where there is none yet.
+# `savenow on` has it autosave as our player travels, `savenow menu` write a save as the pause menu's New Save does.
+$gameSaves = @($lines | ForEach-Object { if (($_.Words -join ' ') -match '^dc savenow (auto|quick|on|menu)$') { switch ($Matches[1]) { 'on' { 'autosave' } 'menu' { 'save\d+_' } default { "$($_)save" } } } } | Select-Object -Unique) -join '|'
+if (($willSave.Count -or $gameSaves) -and -not $NoGame) {
 	$there = ''
-	try { $there = (@(Get-ChildItem -LiteralPath $saveDir -Recurse -Force -ErrorAction Stop | Where-Object { $willSave -contains ($_.Name -split '\.')[0] }) | ForEach-Object Name) -join ', '; if ($there) { $there = "a save of the lane's own name is there already ($there): move it away first" } }
+	try { $there = (@(Get-ChildItem -LiteralPath $saveDir -Recurse -Force -ErrorAction Stop | Where-Object { $willSave -contains ($_.Name -split '\.')[0] -or ($gameSaves -and $_.Name -match "^($gameSaves)") }) | ForEach-Object Name) -join ', '; if ($there) { $there = "a save of the lane's own name is there already ($there): move it away first" } }
 	catch { $there = "the saves cannot be looked at ($($_.Exception.Message))" }
 	if ($there) { Write-Host "fastlane: $there. Nothing was started"; Remove-Item -Recurse -Force $logDir -ErrorAction SilentlyContinue; exit 2 }
 }
@@ -911,9 +916,10 @@ try {
 		if (-not (Field $f 'role')) { $gameDown = $true; Say 'FAIL' 'the game still answers' $f }
 	}
 	# After what the lane itself saved is known, and with the bots still in: most players leave with their friends there.
+	if ($quitSays -and -not $Quit) { Say 'SKIP' 'the game ends well' 'this lane is about the quit: play it with -Quit' }
 	if ($Quit -and -not $gameUp) { Say 'SKIP' 'the game ends well' 'no game' }
 	if ($Quit -and $gameUp -and -not $counts.FAIL -and -not $sceneLost) {
-		$why = Get-QuitFault $f
+		$why = Get-QuitFault $f $quitSays
 		if ($why) { Say 'FAIL' 'the game ends well' $why } else { Say 'PASS' 'the game ends well' "gone, SKSE wrote of no crash, $(if ((Field $f 'role') -eq 'none') { 'NO SESSION was left to end: the goodbye is not tested' } else { 'and its session ended first' })" }
 		if ($script:gameGone) { $joined = $false; $script:switchesWere = $null }  # nothing left to put back
 	}
@@ -922,9 +928,11 @@ try {
 	foreach ($b in $bots.Values) { $b.Run.Close() }
 	if ($joined) { [void](Dev 'session leave') }
 	if ($script:dev) { Restore-Encounters }
+	if ($gameSaves -and $gameUp) { [void](Dev 'savenow off') }  # whatever stopped the lane
 	$savesKept = $false
+	if ($gameSaves -and $gameUp) { $ownSaves += @(Get-ChildItem $saveDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "^($gameSaves)" } | ForEach-Object BaseName | Select-Object -Unique) }
 	foreach ($own in $ownSaves) {
-		foreach ($f in @(Get-ChildItem $saveDir -File -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -eq $own })) {
+		foreach ($f in @(Get-ChildItem $saveDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "$own.*" })) {
 			try { Move-Item -LiteralPath $f.FullName -Destination (Join-Path $logDir $f.Name) -ErrorAction Stop; $savesKept = $true; Write-Host "  the lane's own save $($f.Name) moved to $logDir" }
 			catch { Say 'FAIL' "the lane's own save $($f.Name) moved aside" $_.Exception.Message }
 		}
