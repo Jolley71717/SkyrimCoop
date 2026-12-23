@@ -3,14 +3,17 @@
 #include "FormTranslate.h"
 #include "QuestBook.h"
 #include "ServerFixture.h"
+#include "SourceTree.h"
 #include "game/QuestRules.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <functional>
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -2875,4 +2878,56 @@ TEST("quests: the host makes nothing of the others' until its reset is back, but
 	CHECK(AwaitsReset(true, true, true, 1));
 	CHECK(!ResetDue(false, true, false));  // a friend's game
 	CHECK(!AwaitsReset(false, true, false, 1));
+}
+
+// The rule above where the game's side asks it (src/game/QuestSync.cpp, src/net/Session.cpp). That code runs only in the game,
+// so this reads it; it does not run it.
+TEST("quests: a host out of the opening last makes nothing of the others' until its own reset is back, then does; out into the new game started together, at once")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](std::string_view a_file) {
+		auto code = SourceTree::WithoutComments(SourceTree::Read(*root / a_file));
+		std::erase_if(code, [](char a_c) { return std::isspace(static_cast<unsigned char>(a_c)) != 0; });
+		return code;
+	};
+	// What stands between a_from and the first a_to after it; a_from stands there once.
+	const auto part = [](const std::string& a_code, std::string_view a_from, std::string_view a_to) {
+		const auto from = a_code.find(a_from);
+		REQUIRE(from != std::string::npos);
+		REQUIRE(a_code.find(a_from, from + 1) == std::string::npos);
+		const auto to = a_code.find(a_to, from);
+		REQUIRE(to != std::string::npos);
+		return a_code.substr(from, to - from);
+	};
+	const auto sync = read("src/game/QuestSync.cpp");
+	const auto session = read("src/net/Session.cpp");
+
+	// Out of its opening, the host comes in with its world to say; it adds it to the session's only when both began together.
+	const auto out = part(session, "voidHeardApart(", "NamesApart()");
+	CHECK(out.contains("constbooljoins=NewGame::PlayedTogether();"));
+	CHECK(out.contains("EnterWorld(joins);"));
+	CHECK(read("src/game/NewGame.cpp").contains("boolPlayedTogether(){returnOpeningRules::JoinsSession(watch,together);}"));
+	CHECK(session.contains("QuestSync::Welcomed(playerId,playerId==hostId,a_joins);"));
+	const auto welcomed = part(sync, "voidWelcomed(std::uint32_ta_playerId,boola_host,boola_joins){", "rebase=true;");
+	CHECK(welcomed.contains("host=a_host;"));
+	CHECK(welcomed.contains("sayWorld=a_host;addsWorld=a_joins;resetsOut=0;"));
+
+	// Until then a word of another player is dropped, before anything is made or noted of it.
+	CHECK(sync.contains("boolAwaitsReset(){returnQuestRules::AwaitsReset(host,sayWorld,addsWorld,resetsOut);}"));
+	const auto heard = part(sync, "voidHeard(constProtocol::QuestBatch&a_batch){", "voidPlayerJoined(");
+	CHECK(heard.contains("constboolours=a_batch.playerId!=0&&a_batch.playerId==ourId;"));
+	const auto waits = heard.find("if(!ours&&AwaitsReset()){");
+	const auto drops = heard.find("counts.beforeReset+=a_batch.entries.size();return;}", waits);
+	const auto notes = heard.find("view.Heard(entry,ours)");
+	const auto makes = heard.find("maker.Add(entry,a_batch.playerId,now,nearAtStep);");
+	REQUIRE((waits != std::string::npos && drops != std::string::npos && notes != std::string::npos && makes != std::string::npos));
+	CHECK((waits < drops && drops < notes && notes < makes));
+
+	// Its reset goes out and is counted, none for a new game started together, and the wait ends as it comes back.
+	CHECK(sync.contains("if(std::exchange(sayWorld,false)){if(!addsWorld){a_send(Protocol::Encode(Protocol::QuestReset{},false));++resetsOut;resetSentAt=now;}"));
+	CHECK(sync.contains("voidResetEchoed(){if(resetsOut!=0){--resetsOut;}}"));
+	const auto reset = part(session, "caseProtocol::MessageType::kQuestReset:", "break;");
+	CHECK(reset.contains("if(msg->playerId!=playerId){QuestSync::HostReset(msg->playerId);"));
+	CHECK(reset.contains("}else{WorldObjects::HostReset();QuestSync::ResetEchoed();}"));
 }

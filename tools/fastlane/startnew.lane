@@ -1,6 +1,6 @@
 # Start new with friends, our game as the host (docs/DESIGN.md, "Start new with friends"): from the main menu, the waiting
 # room, the friend's ready, the start, the game's own opening as far as making the character, then out of it, where the
-# friend who was out first is met. About 10 minutes: the ride to Helgen is played as it is.
+# friend who was out first is met, and what a friend did in a quest meanwhile is made in our world. About 10 minutes: the ride to Helgen is played as it is.
 # Start the game and leave it at its main menu.
 #   tools\fastlane\fastlane.ps1 startnew
 # The keep and the cave are not played: after the character is made the lane sets MQ101's last stage, as the way out of the
@@ -37,7 +37,7 @@ expect engine 14 3d == 1 60 -- our player is in the world
 set NX 'where' 'pos=\(([-0-9.]+),'
 set NY 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
 set NZ 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
-bot near --server 127.0.0.1:$HOSTPORT --content-hash $HASH --x $NX --y $NY --z $NZ --radius 100 --seconds 240
+bot near --server 127.0.0.1:$HOSTPORT --content-hash $HASH --x $NX --y $NY --z $NZ --radius 100 --seconds 240 --do 10:queststage:C9BA0:15
 wait until bot:near 'welcomed as player 3' 20 -- another player is in the world, beside the cart
 wait until game 'player 2 is out of their own opening' 120 -- the friend is out first
 wait 5
@@ -46,6 +46,7 @@ expect reply 'players=0 .*apart=1 othersApart=0' -- nobody of the session's worl
 expect reply 'serverPlayers=3' -- though both others are in the session
 expect game none 'stand-in [0-9A-F]{8} placed' -- no stand-in in the carts
 expect game none 'NewGame: our player is (out of) the opening' -- the opening goes on
+wait until bot:near 'do queststage C9BA0 15' 30 -- and does a step of a quest there (A Return to Your Roots: one line in the journal)
 stop bot:near
 wait until game 'server: player 3 left' 40 -- it goes before our opening ends
 
@@ -58,6 +59,8 @@ expect reply 'racemenu=1' -- the race menu is open
 dev 'newgame racemenu close'
 wait until game 'NewGame: the opening is at stage (8[0-9]|9[0-9]) ' 120 -- the opening goes on after it
 expect game none 'NewGame: our player is (out of) the opening' -- in it still
+dev 'quest NN01'
+expect reply 'quest=NN01 .* current=0 ' -- the friend's step is not made in our opening
 
 step out
 need game
@@ -67,6 +70,11 @@ wait until game 'our own opening is over: in the session.s world, which began wi
 wait until bot:friend 'player 1 is out of their own opening' 10 -- the friend hears it
 dev 'session status'
 expect reply 'players=1 .*apart=0' -- the friend is in our world
+# The host out last into the world both began: it sends no reset, and what the friends did before is the session's.
+wait until game 'Quests: made NN01 stage 15 here' 30 -- the friend's step is made in our world at once
+wait 2
+dev 'quest NN01'
+expect reply 'quest=NN01 .* current=15 ' -- the game has it (engine state)
 dev 'console coc RiverwoodBridge'
 wait until game 'Players: player 2.s stand-in [0-9A-F]{8} placed' 120 -- and stands where they are
 set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
