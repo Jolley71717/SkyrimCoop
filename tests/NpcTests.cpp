@@ -1664,8 +1664,9 @@ TEST("npc rules: an NPC found under a watched id is judged as it is seen, once, 
 	CHECK(!left.Seen(ID, 9, 0x23ABE, true));   // loaded again, dead by now
 	CHECK(left.Size() == 1u);                  // watched on, as it is now
 	left.WorldGone();
-	CHECK(left.Seen(ID, 7, 0x23ABE, false));   // a save from before its death: said gone before it is said again
-	CHECK(!left.Seen(ID, 7, 0x23ABE, false));  // and never after
+	// A save from before its death: said gone before it is said again, though the load gave its reference the handle it had.
+	CHECK(left.Seen(ID, 9, 0x23ABE, false));
+	CHECK(!left.Seen(ID, 9, 0x23ABE, false));  // and never after
 	held = false;
 	runs = false;
 	CHECK(ends().empty());
