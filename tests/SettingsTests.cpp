@@ -49,6 +49,10 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 		"iCatchUpXp = 25\n"
 		"iShareCombatXp = 50\n"
 		"iChatKey = 20\n"
+		"iPingKey = 48\n"
+		"bShowPings = false\n"
+		"bShowWaypoints = false\n"
+		"bShareWaypoint = false\n"
 		"bDevChannel = true\n"
 		"iKeyMenu = 0\n"
 		"iDevChannelPort = 7795\n";
@@ -88,6 +92,17 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 	CHECK(Settings::Parse("").chatKey == 0x15u);  // Y
 	CHECK(Settings::Parse("iChatKey = 0").chatKey == 0u);
 	CHECK(Settings::Parse("iChatKey = 300").chatKey == 0x15u);
+	CHECK(values.pingKey == 48u);
+	CHECK(Settings::Parse("").pingKey == 0x2Fu);  // V
+	CHECK(Settings::Parse("iPingKey = 0").pingKey == 0u);
+	CHECK(Settings::Parse("iPingKey = 300").pingKey == 0x2Fu);
+	CHECK(!values.showPings);
+	CHECK(!values.showWaypoints);
+	CHECK(!values.shareWaypoint);
+	CHECK(Settings::Parse("").shareWaypoint);  // on unless the player turns it off
+	CHECK(!Settings::Parse("bShareWaypoint = 0").shareWaypoint);
+	CHECK(Settings::Parse("").showPings);  // both on unless the player turns them off
+	CHECK(Settings::Parse("").showWaypoints);
 	CHECK(!values.fixTextureLeak);
 	CHECK(Settings::Parse("").fixTextureLeak);  // on unless the player turns it off
 	CHECK(Settings::Parse("").shareMap);  // on unless the player turns it off

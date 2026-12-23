@@ -100,6 +100,10 @@
 //                          (a comma is a blank in a script: --say keeps it)
 //   chat TEXT...           types a line of the text chat (kChat), sent as it stands: one that breaks the rules is refused
 //                          (a comma is a blank in a script: --chat keeps it)
+//   ping [HEX]             points out where the bot is, or HEX there (kPing)
+//   pingplayer ID          points out that player, where the bot is
+//   waypoint [X Y Z]       puts its own map marker there (none given: where the bot is), in the worldspace it is in (kWaypoint)
+//   nowaypoint             takes it off its map
 //   failquest HEX          that quest failed in the bot's game (a quest's end, kFailed)
 //   endquest HEX           that quest was completed in the bot's game (a quest's end, kCompleted)
 //   queststage HEX STAGE   that quest's stage was set in the bot's game
@@ -225,6 +229,9 @@ namespace BotScript
 		kSit,
 		kSay,
 		kChat,
+		kPing,
+		kWaypoint,
+		kNoWaypoint,
 		kFailQuest,
 		kEndQuest,
 		kQuestStage,
@@ -262,7 +269,7 @@ namespace BotScript
 	{
 		std::uint32_t      ms = 0;
 		Verb               verb = Verb::kStand;
-		std::vector<Point> points;      // at, goto (one); path, loop (two or more... or one)
+		std::vector<Point> points;      // at, goto (one), waypoint (one or none); path, loop (two or more... or one)
 		float              value = 0;   // earnxp: the XP; at: heading degrees; circle: radius; speed; face: degrees; jump: height; jumpevery: seconds; depth;
 		                                // hit: points; hitplayer, healplayer: magnitude; healsback: the share; clock: hour; act, react: a stagger's size; blows: the right hand's; shoot: degrees up; drop: how far it is tempered
 		float              way = 0;     // act, react: a stagger's way, a share of a turn; blows: the left hand's
@@ -272,8 +279,8 @@ namespace BotScript
 		bool               under = false;  // swim under
 		// cast: ref the NPC, item, index, value the magnitude, on: met. mind: ref the NPC (0: its last spawn), on: an effect holds
 		// (item, index, ammo its magic effect, value its magnitude, count its seconds, way what is left)
-		std::uint32_t      ref = 0;     // mount, hit, claim, keep, ally, release, died, talk, untalk, use, sit, say, failquest, door; hitplayer: the attacker; place: the cell; spawn, drop: the base; shoot: the projectile; rolled: the reference; clock, askweather: the worldspace
-		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim; help: who is helped
+		std::uint32_t      ref = 0;     // mount, hit, claim, keep, ally, release, died, talk, untalk, use, sit, say, failquest, door, ping; hitplayer: the attacker; place: the cell; spawn, drop: the base; shoot: the projectile; rolled: the reference; clock, askweather: the worldspace
+		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim; help: who is helped; pingplayer: who is pointed out
 		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; drop: its enchantment; rolled: what it was placed as; sit: the furniture's base record;
 		                                // place: the worldspace; shoot: the weapon; mount: whose made one (0: a placed one)
 		std::uint32_t      ammo = 0;    // shoot; drop: the enchantment's charge; rolled: the pick
@@ -571,6 +578,26 @@ namespace BotScript
 			a.verb = verb == "failquest" ? Verb::kFailQuest : verb == "endquest" ? Verb::kEndQuest : verb == "release" ? Verb::kRelease : verb == "died" ? Verb::kDied : verb == "talk" ? Verb::kTalk : Verb::kUntalk;
 			if (n != 1 || !Hex(a_words[1], a.ref)) {
 				return bad(std::format("{} HEX", verb));
+			}
+		} else if (verb == "ping") {
+			a.verb = Verb::kPing;
+			if (n > 1 || (n == 1 && !Hex(a_words[1], a.ref))) {
+				return bad("ping [HEX]");
+			}
+		} else if (verb == "pingplayer") {
+			a.verb = Verb::kPing;
+			if (n != 1 || !Replay::detail::Number(a_words[1], a.player) || a.player == 0) {
+				return bad("pingplayer ID");
+			}
+		} else if (verb == "waypoint") {
+			a.verb = Verb::kWaypoint;
+			if (n != 0 && (n != 3 || !Points(a_words, 1, a.points))) {
+				return bad("waypoint [X Y Z]");
+			}
+		} else if (verb == "nowaypoint") {
+			a.verb = Verb::kNoWaypoint;
+			if (n != 0) {
+				return bad("nowaypoint alone");
 			}
 		} else if (verb == "queststage") {
 			a.verb = Verb::kQuestStage;
@@ -925,7 +952,7 @@ namespace BotScript
 		return a;
 	}
 
-	// --relative 1: every point of at, goto, path and loop is an offset from the bot's --x --y --z, so a lane can say
+	// --relative 1: every point of at, goto, path, loop and waypoint is an offset from the bot's --x --y --z, so a lane can say
 	// "200 units east of where it stands" without knowing where that is.
 	inline void Offset(Action& a_action, const Point& a_from)
 	{

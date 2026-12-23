@@ -487,6 +487,15 @@ TEST("menu: each key setting waits for its own key and writes its own setting")
 	(void)Select(model, world, "settings");
 	world.settings.chatKey = 20;
 	CHECK(MenuRows::Value("iChatKey", world.settings) == "20");
+	world.settings.pingKey = 48;
+	world.settings.showPings = false;
+	CHECK(MenuRows::Value("iPingKey", world.settings) == "48");
+	CHECK(MenuRows::Value("bShowPings", world.settings) != MenuRows::Value("bShowWaypoints", world.settings));
+	world.settings.showWaypoints = false;
+	CHECK(MenuRows::Value("bShowPings", world.settings) == MenuRows::Value("bShowWaypoints", world.settings));
+	CHECK(MenuRows::Value("bShareWaypoint", world.settings) != MenuRows::Value("bShowWaypoints", world.settings));
+	world.settings.shareWaypoint = false;
+	CHECK(MenuRows::Value("bShareWaypoint", world.settings) == MenuRows::Value("bShowWaypoints", world.settings));
 	(void)Select(model, world, "set:iFollowKey");
 	CHECK(RowOf(model.Show(world), "set:iFollowKey")->value == "...");
 	CHECK(RowOf(model.Show(world), "set:iKeyMenu")->value == "59");

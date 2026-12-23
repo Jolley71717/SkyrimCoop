@@ -288,6 +288,27 @@ TEST("bot script: types a chat line, as a line of a script and as a flag that ke
 	CHECK(flags[0].said == "Now: go, go");
 }
 
+TEST("bot script: points things out, and places and removes its map marker")
+{
+	using V = BotScript::Verb;
+	const auto p = BotScript::Parse("0 ping\n1 ping 13A73\n2 pingplayer 3\n3 waypoint\n4 waypoint 1 -2 3.5\n5 nowaypoint\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 6);
+	const auto& a = p.actions;
+	CHECK(a[0].verb == V::kPing && a[0].ref == 0u && a[0].player == 0u);
+	CHECK(a[1].verb == V::kPing && a[1].ref == 0x13A73u);
+	CHECK(a[2].verb == V::kPing && a[2].player == 3u);
+	CHECK(a[3].verb == V::kWaypoint && a[3].points.empty());
+	CHECK(a[4].verb == V::kWaypoint);
+	CHECK((a[4].points == std::vector<BotScript::Point>{ { 1, -2, 3.5f } }));
+	CHECK(a[5].verb == V::kNoWaypoint);
+	CHECK(BotScript::Parse("0 ping here\n").error == "line 1: wants ping [HEX]");
+	CHECK(BotScript::Parse("0 pingplayer 0\n").error == "line 1: wants pingplayer ID");
+	CHECK(BotScript::Parse("0 waypoint 1 2\n").error == "line 1: wants waypoint [X Y Z]");
+	CHECK(BotScript::Parse("0 waypoint 1 2 inf\n").error == "line 1: wants waypoint [X Y Z]");
+	CHECK(BotScript::Parse("0 nowaypoint 1\n").error == "line 1: wants nowaypoint alone");
+}
+
 TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags are the same")
 {
 	using V = BotScript::Verb;

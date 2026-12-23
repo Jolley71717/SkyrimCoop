@@ -187,6 +187,12 @@ set.downtime = 助けを待つ時間
 set.downtime.what = 倒れたプレイヤーが死ぬまで助けを待つ秒数です。ホストが全員分を決めます。
 set.difficulty = 難易度
 set.difficulty.what = ホスト中は全員同じ難易度にするか、各自の設定にします。終わると自分の設定に戻ります。
+set.showpings = フレンドの合図を表示
+set.showpings.what = フレンドが指し示したものを、画面、コンパス、地図に表示します。
+set.showwaypoints = フレンドの地図マーカーを表示
+set.showwaypoints.what = フレンドがそれぞれ自分の地図に置いたマーカーを、名前と一緒に表示します。
+set.sharewaypoint = 自分の地図マーカーを共有する
+set.sharewaypoint.what = 自分の地図に置いたマーカーがフレンドに表示されます。オフにすると何も送信されません。
 set.language = 言語
 set.language.what = このMODの文章の言語です。
 set.key = メニューキー
@@ -197,6 +203,8 @@ set.bringkey = 呼び寄せキー
 set.bringkey.what = 他のすべてのプレイヤーに、あなたのところへ来るよう頼むキー。
 set.chatkey = チャットキー
 set.chatkey.what = チャットを開いて、セッションの全員に文字を送るキーです。
+set.pingkey = 合図キー
+set.pingkey.what = 見ているものをフレンドに知らせるキーです。
 set.steam = Steamを使う
 set.steam.what = オフ：Steamでの招待と参加ができません。問題の原因がSteamかどうかを調べるとき専用です。
 set.log = ログ
@@ -269,6 +277,11 @@ down.helped_you = {player} があなたを助け起こしました。
 party.tag_hurt = {name}（{health}%）
 
 map.found = {player}が{place}を発見しました
+
+# --- Something a friend points out, and the marker they put on their own map (src/game/Pings.cpp) ---
+ping.you = 自分
+ping.elsewhere = {player} が何かを指し示しましたが、あなたのいる場所ではありません。
+ping.too_far = 遠すぎて指し示せません。
 
 travel.offer = {player}が{place}へ移動します。{key}で同行します。
 travel.offer_somewhere = {player}が移動します。{key}で同行します。

@@ -52,6 +52,8 @@
 //   plant some game lacks is that game's own), and a batch left with none is not sent (kDrop).
 // - a trap (kTraps, kRemoteTraps) whose reference or base has no ID on the other side is left out (a mod's trap some game
 //   lacks is that game's own), and a batch left with none is not sent (kDrop).
+// - a ping (kPing) at a thing with no ID on the other side is one at the spot it was at; a waypoint (kWaypoint) in a
+//   worldspace with none is no waypoint there;
 // - a quest's reward (kQuestReward, kRemoteQuestReward) whose quest or item has none is not sent (kDrop): that game's
 //   players get nothing of it, never another item.
 // - an encounter zone's level (kZoneLevels) or a levelled NPC's roll (kRolls, kSessionRolls) whose zone or reference has no
@@ -161,6 +163,8 @@ namespace FormTranslate
 		case MT::kMapMarkers:
 		case MT::kTrip:
 		case MT::kBring:
+		case MT::kPing:
+		case MT::kWaypoint:
 		case MT::kObjectHolds:
 		case MT::kObjectRests:
 		case MT::kBodies:
@@ -1346,6 +1350,26 @@ namespace FormTranslate
 		// Bring my friends: an asker's place the reader lacks reads nowhere (both 0), which the friend refuses.
 		case MT::kBring:
 			detail::Apply<Protocol::Bring>(a_packet, ctx, Protocol::DecodeBring, [&](Protocol::Bring& a_msg) { ctx.Place(a_msg.cell, a_msg.world); });
+			break;
+		// A ping: a thing the other side lacks (a mod's, one made as the game ran) is the spot it was at; a place it lacks reads
+		// nowhere (told, never drawn). A player's number is no form.
+		case MT::kPing:
+			detail::Apply<Protocol::Ping>(a_packet, ctx, Protocol::DecodePing, [&](Protocol::Ping& a_ping) {
+				if (a_ping.kind == Protocol::PingKind::kThing) {
+					ctx.Detail(a_ping.target);
+					a_ping.kind = a_ping.target == 0 ? Protocol::PingKind::kSpot : a_ping.kind;
+				}
+				ctx.Place(a_ping.cell, a_ping.worldspace);
+			});
+			break;
+		// A waypoint in a worldspace the other side lacks is none there; it still goes, as the one before it is gone too.
+		case MT::kWaypoint:
+			detail::Apply<Protocol::Waypoint>(a_packet, ctx, Protocol::DecodeWaypoint, [&](Protocol::Waypoint& a_point) {
+				ctx.Detail(a_point.worldspace);
+				if (a_point.worldspace == 0) {
+					a_point = { .playerId = a_point.playerId };
+				}
+			});
 			break;
 		// Loose objects: an object the other side lacks (a mod's it does not have; a runtime reference never maps) is left
 		// out, and so is a rest in a cell or worldspace it lacks. A drop's id is the session's own, never a form.

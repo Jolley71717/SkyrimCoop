@@ -7,6 +7,7 @@
 #include "FormIds.h"
 #include "FormTranslate.h"
 #include "ModLooks.h"
+#include "Name.h"
 #include "Protocol.h"
 #include "Redact.h"
 #include "Server.h"
@@ -56,6 +57,7 @@
 #include "game/Dragons.h"
 #include "game/Minds.h"
 #include "game/Party.h"
+#include "game/Pings.h"
 #include "game/PlayerHits.h"
 #include "game/SharedRolls.h"
 #include "game/Shots.h"
@@ -495,6 +497,7 @@ namespace Session
 			Party::Started();
 			SkillXp::Started(playerId, sessionRules);  // the host's rules for catch-up XP
 			MapShare::Started();
+			Pings::Started(playerId);
 			Pickups::Welcomed(playerId);  // ... and what players took from the world: the server sends what it holds
 			Traps::Welcomed(playerId);    // ... and its traps: the server sends what it holds
 			for (const auto& [id, name] : names) {
@@ -546,6 +549,7 @@ namespace Session
 			FriendMarkers::Clear();
 			MapShare::Clear();
 			TravelTogether::Clear();
+			Pings::Clear();
 			Bring::Clear();
 			Pickups::Clear();   // what was taken out of this world stays out: this world's now
 			Traps::Clear();     // what was made here stays made: this world's now
@@ -564,6 +568,7 @@ namespace Session
 			PlayerHits::Left(a_id);
 			Knocks::Left(a_id);
 			Party::Left(a_id);
+			Pings::Left(a_id);
 			LooseObjects::Left(a_id);
 			Conversations::Left(a_id);
 			QuestSync::PlayerLeft(a_id);
@@ -717,11 +722,13 @@ namespace Session
 				break;
 			case Protocol::MessageType::kPlayerJoined:
 				if (const auto msg = Protocol::DecodePlayerJoined(a_data); msg && msg->playerId != playerId) {
-					names[msg->playerId] = msg->name;
-					BugReport::Note(msg->name, BugReport::Name::kPlayer);  // the HUD names them: a bug report never does
+					// Cleaned here too (common/Name.h): it goes to text that reads markup, and the server may be anyone's.
+					const auto name = Name::Shown(msg->name, msg->playerId);
+					names[msg->playerId] = name;
+					BugReport::Note(name, BugReport::Name::kPlayer);  // the HUD names them: a bug report never does
 					othersApart.erase(msg->playerId);  // said next when they are
 					if (!door.Shut()) {
-						RemotePlayers::Joined(msg->playerId, msg->name);
+						RemotePlayers::Joined(msg->playerId, name);
 						QuestSync::PlayerJoined(msg->playerId);
 						Dragons::Joined();
 					}
@@ -729,9 +736,10 @@ namespace Session
 				break;
 			case Protocol::MessageType::kName:
 				if (const auto msg = Protocol::DecodePlayerJoined(a_data); msg && names.contains(msg->playerId)) {
-					BugReport::Note(msg->name, BugReport::Name::kPlayer);
-					names[msg->playerId] = msg->name;
-					RemotePlayers::Named(msg->playerId, msg->name);
+					const auto name = Name::Shown(msg->name, msg->playerId);  // as at kPlayerJoined
+					BugReport::Note(name, BugReport::Name::kPlayer);
+					names[msg->playerId] = name;
+					RemotePlayers::Named(msg->playerId, name);
 					logs::info("Session: player {} has another name now", msg->playerId);
 				}
 				break;
@@ -976,6 +984,16 @@ namespace Session
 			case Protocol::MessageType::kBring:
 				if (const auto msg = Protocol::DecodeBring(a_data); msg && msg->from != playerId) {
 					Bring::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kPing:
+				if (const auto msg = Protocol::DecodePing(a_data); msg && names.contains(msg->playerId)) {
+					Pings::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kWaypoint:
+				if (const auto msg = Protocol::DecodeWaypoint(a_data); msg && names.contains(msg->playerId)) {
+					Pings::Heard(*msg);
 				}
 				break;
 			case Protocol::MessageType::kRemoteActions:
@@ -1724,6 +1742,8 @@ namespace Session
 			TravelTogether::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Bring::Frame");
 			Bring::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Pings::Frame");
+			Pings::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("LooseObjects::Frame");
 			LooseObjects::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Bodies::Frame");

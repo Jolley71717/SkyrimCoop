@@ -54,6 +54,7 @@
 #include "game/Dragons.h"
 #include "game/Minds.h"
 #include "game/Party.h"
+#include "game/Pings.h"
 #include "game/SaveGuard.h"
 #include "game/SharedRolls.h"
 #include "game/Shots.h"
@@ -400,6 +401,7 @@ namespace
 		// Friends on the compass and the maps, their names over their heads, and the chat's lines on the HUD, by one hook of it
 		// (each says why if not).
 		Chat::Install(FriendMarkers::Install());
+		Pings::Install();  // the key that points something out (says why if not)
 		TravelTogether::Install();  // the key that follows a friend's fast travel (says why if not)
 		Bring::Install();  // the key that asks every friend to come to us (says why if not)
 		SaveGuard::Install();  // a death loads only a save of the character playing (says why if not)

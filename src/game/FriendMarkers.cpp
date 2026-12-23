@@ -3,6 +3,7 @@
 #include "game/Chat.h"
 #include "game/MarkerRules.h"
 #include "game/Party.h"
+#include "game/Pings.h"
 #include "game/RemotePlayers.h"
 #include "game/VtableHook.h"
 
@@ -31,6 +32,10 @@ namespace FriendMarkers
 
 		constexpr float COMPASS_SIZE = 12.0f;  // a marker across, in the compass's units
 		constexpr float MAP_SIZE = 16.0f;      // on the maps, in the map movie's
+		constexpr float MARK_SIZE = 22.0f;     // a ping or a waypoint, on the HUD and the maps
+		// The names' font, and what is tried where a movie lacks it.
+		constexpr const char* NAME_FONTS[]{ "$EverywhereMediumFont", "$EverywhereBoldFont", "$EverywhereFont" };
+		constexpr const char* COMPASS_NAME = "mark";  // the one name on the compass
 		constexpr float NAME_WIDTH = 320.0f;
 		constexpr float NAME_HEIGHT = 30.0f;
 		constexpr float NAME_SIZE = 18.0f;  // the name's font size
@@ -51,6 +56,20 @@ namespace FriendMarkers
 			std::uint32_t       standIn = 0;  // its stand-in's handle, when loaded and shown (the engine's compass marker)
 		};
 
+		// A ping or a friend's waypoint.
+		struct Marked
+		{
+			std::uint32_t          player = 0;
+			bool                   waypoint = false;
+			std::uint32_t          colour = 0;
+			MarkerRules::MarkPlace place;
+			std::string            name;
+
+			[[nodiscard]] std::string Field() const { return std::format("{}{}", waypoint ? "waypoint" : "ping", player); }
+			// Apart from the friends' names, whose depths are their players' numbers.
+			[[nodiscard]] std::int32_t Depth() const { return static_cast<std::int32_t>(player % 100000) + (waypoint ? 200000 : 100000); }
+		};
+
 		// What the menus draw, as Frame took it.
 		struct Snapshot
 		{
@@ -58,6 +77,7 @@ namespace FriendMarkers
 			MarkerRules::Here  here;
 			RE::NiPoint3       at;  // our player
 			std::vector<Shown> friends;
+			std::vector<Marked> marks;
 		};
 
 		// What a menu drew last, for `markers`.
@@ -161,11 +181,6 @@ namespace FriendMarkers
 			return world ? world->GetFormID() : 0;
 		}
 
-		std::uint32_t MapWorldOf(std::uint32_t a_worldId)
-		{
-			return a_worldId == 0 ? 0 : MapWorldOf(RE::TESForm::LookupByID<RE::TESWorldSpace>(a_worldId));
-		}
-
 		// ---- drawing ------------------------------------------------------------------------------------------------
 
 		// Our layer in a_parent (made the first time), emptied of what was drawn last. None: a_parent is no clip.
@@ -220,23 +235,102 @@ namespace FriendMarkers
 			return rect;
 		}
 
-		void DrawShape(RE::GFxValue& a_layer, const MarkerRules::Look& a_look, float a_x, float a_y, float a_size, int a_alpha)
+		void DrawOutline(RE::GFxValue& a_layer, const std::vector<MarkerRules::Point>& a_outline, std::uint32_t a_colour, float a_x, float a_y, int a_alpha)
 		{
-			const auto outline = MarkerRules::Outline(a_look.shape, a_size);
-			if (outline.empty()) {
+			if (a_outline.empty()) {
 				return;
 			}
 			a_layer.Invoke("lineStyle", std::array<RE::GFxValue, 3>{ RE::GFxValue{ 1.5 }, RE::GFxValue{ 0.0 }, RE::GFxValue{ static_cast<double>(a_alpha) } });
-			a_layer.Invoke("beginFill", std::array<RE::GFxValue, 2>{ RE::GFxValue{ static_cast<double>(a_look.colour) }, RE::GFxValue{ static_cast<double>(a_alpha) } });
+			a_layer.Invoke("beginFill", std::array<RE::GFxValue, 2>{ RE::GFxValue{ static_cast<double>(a_colour) }, RE::GFxValue{ static_cast<double>(a_alpha) } });
 			const auto to = [&](const char* a_how, const MarkerRules::Point& a_p) {
 				a_layer.Invoke(a_how, std::array<RE::GFxValue, 2>{ RE::GFxValue{ static_cast<double>(a_x + a_p.x) }, RE::GFxValue{ static_cast<double>(a_y + a_p.y) } });
 			};
-			to("moveTo", outline.front());
-			for (std::size_t i = 1; i < outline.size(); ++i) {
-				to("lineTo", outline[i]);
+			to("moveTo", a_outline.front());
+			for (std::size_t i = 1; i < a_outline.size(); ++i) {
+				to("lineTo", a_outline[i]);
 			}
-			to("lineTo", outline.front());
+			to("lineTo", a_outline.front());
 			a_layer.Invoke("endFill");
+		}
+
+		void DrawShape(RE::GFxValue& a_layer, const MarkerRules::Look& a_look, float a_x, float a_y, float a_size, int a_alpha)
+		{
+			DrawOutline(a_layer, MarkerRules::Outline(a_look.shape, a_size), a_look.colour, a_x, a_y, a_alpha);
+		}
+
+		// A ping's arrow or a waypoint's flag, its foot at a_x a_y.
+		void DrawMark(RE::GFxValue& a_layer, const Marked& a_mark, float a_x, float a_y, float a_size, int a_alpha)
+		{
+			DrawOutline(a_layer, a_mark.waypoint ? MarkerRules::Flag(a_size) : MarkerRules::Arrow(a_size), a_mark.colour, a_x, a_y, a_alpha);
+		}
+
+		// A text field of a layer, made the first time (its name noted in a_made, for HideOthers).
+		RE::GFxValue TextField(RE::GFxMovieView* a_movie, RE::GFxValue& a_layer, const std::string& a_name, std::int32_t a_depth, std::set<std::string>& a_made)
+		{
+			RE::GFxValue field;
+			if (a_layer.GetMember(a_name.c_str(), &field) && field.IsDisplayObject()) {
+				return field;
+			}
+			a_layer.Invoke("createTextField", nullptr,
+				std::array<RE::GFxValue, 6>{ RE::GFxValue{ std::string_view{ a_name } }, RE::GFxValue{ static_cast<double>(a_depth) }, RE::GFxValue{ 0.0 }, RE::GFxValue{ 0.0 },
+					RE::GFxValue{ static_cast<double>(NAME_WIDTH) }, RE::GFxValue{ static_cast<double>(NAME_HEIGHT) } });
+			if (!a_layer.GetMember(a_name.c_str(), &field) || !field.IsDisplayObject()) {
+				return {};
+			}
+			field.SetMember("embedFonts", RE::GFxValue{ true });
+			field.SetMember("selectable", RE::GFxValue{ false });
+			RE::GFxValue format;
+			a_movie->CreateObject(&format, "TextFormat");
+			format.SetMember("size", RE::GFxValue{ static_cast<double>(NAME_SIZE) });
+			format.SetMember("color", RE::GFxValue{ static_cast<double>(0xFFFFFF) });
+			format.SetMember("align", RE::GFxValue{ "center" });
+			// A movie without the font shows nothing, and its text has no width (a UI mod's map, or another game version's): the
+			// next one is tried, and the first is kept when none has any.
+			bool found = false;
+			for (const auto font : { NAME_FONTS[0], NAME_FONTS[1], NAME_FONTS[2], NAME_FONTS[0] }) {
+				format.SetMember("font", RE::GFxValue{ font });
+				field.Invoke("setNewTextFormat", nullptr, std::array<RE::GFxValue, 1>{ format });
+				field.SetMember("text", RE::GFxValue{ "A" });
+				RE::GFxValue width;
+				found = field.GetMember("textWidth", &width) && width.IsNumber() && width.GetNumber() > 0.0;
+				if (found) {
+					break;
+				}
+			}
+			if (!found) {
+				static bool said = false;
+				if (!std::exchange(said, true)) {
+					logs::warn("Friend markers: a menu's movie has none of the fonts for the names: they may not show there");
+				}
+			}
+			a_made.insert(a_name);
+			return field;
+		}
+
+		// A name in its field, its middle at a_x and its top at a_y. False: there is no field.
+		bool ShowName(RE::GFxMovieView* a_movie, RE::GFxValue& a_layer, const std::string& a_field, std::int32_t a_depth, std::string_view a_text, float a_x, float a_y,
+			std::set<std::string>& a_made)
+		{
+			auto field = TextField(a_movie, a_layer, a_field, a_depth, a_made);
+			if (!field.IsDisplayObject()) {
+				return false;
+			}
+			field.SetMember("text", RE::GFxValue{ a_text });
+			field.SetMember("_x", RE::GFxValue{ static_cast<double>(a_x - NAME_WIDTH / 2.0f) });
+			field.SetMember("_y", RE::GFxValue{ static_cast<double>(a_y) });
+			field.SetMember("_visible", RE::GFxValue{ true });
+			return true;
+		}
+
+		// The fields of a layer that show no name now.
+		void HideOthers(RE::GFxValue& a_layer, const std::set<std::string>& a_made, const std::set<std::string>& a_shown)
+		{
+			for (const auto& name : a_made) {
+				RE::GFxValue field;
+				if (!a_shown.contains(name) && a_layer.GetMember(name.c_str(), &field) && field.IsDisplayObject()) {
+					field.SetMember("_visible", RE::GFxValue{ false });
+				}
+			}
 		}
 
 		// A point of the stage in a_clip's own units (AS2's globalToLocal). None: no clip.
@@ -303,7 +397,10 @@ namespace FriendMarkers
 			auto        layer = Layer(clip, MARKS);
 			Drawn       drawn{ .how = how };
 			if (layer) {
-				// The compass's width, read with our layer empty (it is a child: what it holds would count).
+				// The compass's width, read with our layer empty (it is a child: what it holds would count, the name too).
+				if (RE::GFxValue name; layer->GetMember(COMPASS_NAME, &name) && name.IsDisplayObject()) {
+					name.Invoke("removeTextField");
+				}
 				const auto bounds = Bounds(clip, clip);
 				const auto camera = RE::Main::WorldRootCamera();
 				if (bounds && camera && a_snap.active) {
@@ -327,6 +424,26 @@ namespace FriendMarkers
 						}
 						drawn.spots += std::format(" player {} x={:.0f}{}{}{}", shown.id, at.x, at.pinned ? " pinned" : "", spot->inside ? " wayIn" : "", byEngine ? " engine" : "");
 					}
+					std::vector<float>         ways;
+					std::vector<const Marked*> drawnMarks;
+					for (const auto& mark : a_snap.marks) {
+						const auto spot = MarkerRules::Where(MarkerRules::View::kCompass, a_snap.here, mark.place);
+						if (!spot) {
+							continue;
+						}
+						const float rel = MarkerRules::Relative(spot->x - a_snap.at.x, spot->y - a_snap.at.y, yaw);
+						const auto  at = MarkerRules::CompassAt(rel, halfWidth, a_half);
+						DrawMark(*layer, mark, mid + at.x, y + COMPASS_SIZE / 2.0f, COMPASS_SIZE, MarkerRules::Alpha(at.pinned, false));
+						ways.push_back(rel);
+						drawnMarks.push_back(&mark);
+						drawn.spots += std::format(" {}:{} x={:.0f}{}", mark.waypoint ? "waypoint" : "ping", mark.player, at.x, at.pinned ? " pinned" : "");
+					}
+					if (const auto named = MarkerRules::NamedOnCompass(ways)) {
+						std::set<std::string> made;  // taken out again next time, above
+						const bool            shown = ShowName(a_hud->uiMovie.get(), *layer, COMPASS_NAME, 1, drawnMarks[*named]->name,
+										   mid + MarkerRules::CompassAt(ways[*named], halfWidth, a_half).x, bounds->bottom, made);
+						drawn.spots += std::format(" named={}:{}{}", drawnMarks[*named]->waypoint ? "waypoint" : "ping", drawnMarks[*named]->player, shown ? "" : " (no field)");
+					}
 				} else if (!bounds) {
 					drawn.how += " (no bounds)";
 				}
@@ -336,33 +453,7 @@ namespace FriendMarkers
 			compassDrawn = std::move(drawn);
 		}
 
-		std::set<std::uint32_t> namesMade;  // the HUD's thread: text fields made, by player
-
-		RE::GFxValue NameField(RE::GFxMovieView* a_movie, RE::GFxValue& a_layer, std::uint32_t a_id)
-		{
-			const auto   name = std::format("tag{}", a_id);
-			RE::GFxValue field;
-			if (a_layer.GetMember(name.c_str(), &field) && field.IsDisplayObject()) {
-				return field;
-			}
-			a_layer.Invoke("createTextField", nullptr,
-				std::array<RE::GFxValue, 6>{ RE::GFxValue{ std::string_view{ name } }, RE::GFxValue{ static_cast<double>(a_id) }, RE::GFxValue{ 0.0 }, RE::GFxValue{ 0.0 },
-					RE::GFxValue{ static_cast<double>(NAME_WIDTH) }, RE::GFxValue{ static_cast<double>(NAME_HEIGHT) } });
-			if (!a_layer.GetMember(name.c_str(), &field) || !field.IsDisplayObject()) {
-				return {};
-			}
-			field.SetMember("embedFonts", RE::GFxValue{ true });
-			field.SetMember("selectable", RE::GFxValue{ false });
-			RE::GFxValue format;
-			a_movie->CreateObject(&format, "TextFormat");
-			format.SetMember("font", RE::GFxValue{ "$EverywhereMediumFont" });
-			format.SetMember("size", RE::GFxValue{ static_cast<double>(NAME_SIZE) });
-			format.SetMember("color", RE::GFxValue{ static_cast<double>(0xFFFFFF) });
-			format.SetMember("align", RE::GFxValue{ "center" });
-			field.Invoke("setNewTextFormat", nullptr, std::array<RE::GFxValue, 1>{ format });
-			namesMade.insert(a_id);
-			return field;
-		}
+		std::set<std::string> hudFields, mapFields;  // the text fields made on each (the menus' thread)
 
 		void DrawNames(RE::HUDMenu* a_hud, const Snapshot& a_snap)
 		{
@@ -372,7 +463,7 @@ namespace FriendMarkers
 			if (movie && movie->GetVariable(&base, HUD_BASE_PATH) && base.IsDisplayObject()) {
 				drawn.how = "HUD";
 				auto layer = Layer(base, NAMES);
-				std::set<std::uint32_t> shownIds;
+				std::set<std::string>   shownFields;
 				const auto              camera = RE::Main::WorldRootCamera();
 				const auto              ui = RE::UI::GetSingleton();
 				const bool              paused = ui && ui->GameIsPaused();
@@ -387,28 +478,30 @@ namespace FriendMarkers
 							continue;
 						}
 						const auto local = ToClip(movie, *layer, MarkerRules::ToMovie(view->x, view->y, stage));
-						auto       field = local ? NameField(movie, *layer, shown.id) : RE::GFxValue{};
-						if (!field.IsDisplayObject()) {
+						const auto field = std::format("tag{}", shown.id);
+						if (!local || !ShowName(movie, *layer, field, static_cast<std::int32_t>(shown.id), shown.tag, local->x, local->y - NAME_HEIGHT, hudFields)) {
 							continue;
 						}
-						field.SetMember("text", RE::GFxValue{ std::string_view{ shown.tag } });
-						field.SetMember("_x", RE::GFxValue{ static_cast<double>(local->x - NAME_WIDTH / 2.0f) });
-						field.SetMember("_y", RE::GFxValue{ static_cast<double>(local->y - NAME_HEIGHT) });
-						field.SetMember("_visible", RE::GFxValue{ true });
-						shownIds.insert(shown.id);
+						shownFields.insert(field);
 						drawn.spots += std::format(" player {} at=({:.0f},{:.0f})", shown.id, local->x, local->y);
+					}
+					// What is pointed out, where it is; a waypoint is on the compass and the maps alone, as the game's own is.
+					for (const auto& mark : a_snap.marks) {
+						const auto spot = mark.waypoint ? std::nullopt : MarkerRules::Where(MarkerRules::View::kCompass, a_snap.here, mark.place);
+						const auto view = spot ? Project(camera, RE::NiPoint3{ spot->x, spot->y, spot->z }) : std::nullopt;
+						const auto local = view && MarkerRules::InView(view->x, view->y) ? ToClip(movie, *layer, MarkerRules::ToMovie(view->x, view->y, stage)) : std::nullopt;
+						if (!local) {
+							continue;
+						}
+						DrawMark(*layer, mark, local->x, local->y, MARK_SIZE, 100);
+						if (ShowName(movie, *layer, mark.Field(), mark.Depth(), mark.name, local->x, local->y - MARK_SIZE - NAME_HEIGHT, hudFields)) {
+							shownFields.insert(mark.Field());
+						}
+						drawn.spots += std::format(" ping:{} at=({:.0f},{:.0f})", mark.player, local->x, local->y);
 					}
 				}
 				if (layer) {
-					for (const auto id : namesMade) {
-						if (shownIds.contains(id)) {
-							continue;
-						}
-						RE::GFxValue field;
-						if (layer->GetMember(std::format("tag{}", id).c_str(), &field) && field.IsDisplayObject()) {
-							field.SetMember("_visible", RE::GFxValue{ false });
-						}
-					}
+					HideOthers(*layer, hudFields, shownFields);
 				}
 			}
 			std::scoped_lock l{ lock };
@@ -429,19 +522,15 @@ namespace FriendMarkers
 		{
 			float      half = MarkerRules::COMPASS_HALF;
 			const auto snap = Taken(&half);
-			if (!snap.active && snap.friends.empty()) {
+			if (!snap.active && snap.friends.empty() && snap.marks.empty()) {
 				std::string how;
 				auto        clip = CompassClip(hud, how);
 				HideLayer(clip, MARKS);
 				RE::GFxValue base;
 				if (hud->uiMovie && hud->uiMovie->GetVariable(&base, HUD_BASE_PATH)) {
 					HideLayer(base, NAMES);
-					for (const auto id : namesMade) {
-						RE::GFxValue layer, field;
-						if (base.IsDisplayObject() && base.GetMember(NAMES, &layer) && layer.IsDisplayObject() && layer.GetMember(std::format("tag{}", id).c_str(), &field) &&
-							field.IsDisplayObject()) {
-							field.SetMember("_visible", RE::GFxValue{ false });
-						}
+					if (RE::GFxValue layer; base.IsDisplayObject() && base.GetMember(NAMES, &layer) && layer.IsDisplayObject()) {
+						HideOthers(layer, hudFields, {});
 					}
 				}
 				return;
@@ -491,9 +580,14 @@ namespace FriendMarkers
 			}
 			const auto snap = Taken();
 			auto       layer = Layer(root, MARKS);
-			if (!layer || snap.friends.empty()) {
+			if (!layer) {
 				return;
 			}
+			if (snap.friends.empty() && snap.marks.empty()) {
+				HideOthers(*layer, mapFields, {});
+				return;
+			}
+			std::set<std::string> shownFields;
 			const auto data = map->GetRuntimeData2();
 			auto&      local = map->GetRuntimeData()->localMapMenu;
 			const bool showingLocal = local.GetRuntimeData().showingMap;
@@ -532,9 +626,29 @@ namespace FriendMarkers
 					DrawShape(*layer, shown.look, at.x, at.y, MAP_SIZE, MarkerRules::Alpha(false, spot->inside));
 					drawn.spots += std::format(" player {} at=({:.0f},{:.0f}){}", shown.id, at.x, at.y, spot->inside ? " wayIn" : "");
 				}
+				for (const auto& mark : snap.marks) {
+					const auto spot = MarkerRules::Where(view, here, mark.place);
+					const auto seen = spot ? Project(camera, RE::NiPoint3{ spot->x, spot->y, spot->z }) : std::nullopt;
+					if (!spot) {
+						continue;
+					}
+					drawn.spots += std::format(" {}:{}", mark.waypoint ? "waypoint" : "ping", mark.player);
+					if (!seen || !MarkerRules::InView(seen->x, seen->y)) {
+						drawn.spots += " off";
+						continue;
+					}
+					const auto at = MarkerRules::ToMovie(seen->x, seen->y, *rect);
+					DrawMark(*layer, mark, at.x, at.y, MARK_SIZE, 100);
+					const bool named = ShowName(movie, *layer, mark.Field(), mark.Depth(), mark.name, at.x, at.y - MARK_SIZE - NAME_HEIGHT, mapFields);
+					if (named) {
+						shownFields.insert(mark.Field());
+					}
+					drawn.spots += std::format(" at=({:.0f},{:.0f}){}", at.x, at.y, named ? "" : " (no field)");
+				}
 			} else {
 				drawn.how += " (no rect)";
 			}
+			HideOthers(*layer, mapFields, shownFields);
 			std::scoped_lock l{ lock };
 			auto&            kept = showingLocal ? localDrawn : worldDrawn;
 			drawn.frames = kept.frames + 1;
@@ -560,6 +674,21 @@ namespace FriendMarkers
 		return hudHooked;
 	}
 
+	std::uint32_t MapWorldOf(std::uint32_t a_worldId)
+	{
+		return a_worldId == 0 ? 0 : MapWorldOf(RE::TESForm::LookupByID<RE::TESWorldSpace>(a_worldId));
+	}
+
+	MarkerRules::Here HereNow()
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto cell = player ? player->GetParentCell() : nullptr;
+		if (!cell) {
+			return {};
+		}
+		return cell->IsInteriorCell() ? MarkerRules::Here{ .cell = cell->GetFormID() } : MarkerRules::Here{ .mapWorld = MapWorldOf(player->GetWorldspace()) };
+	}
+
 	void Frame()
 	{
 		Snapshot   next;
@@ -573,11 +702,7 @@ namespace FriendMarkers
 			const auto aimed = pick ? pick->GetActiveTarget().get() : RE::NiPointer<RE::TESObjectREFR>{};
 			if (cell) {
 				next.active = true;
-				if (cell->IsInteriorCell()) {
-					next.here.cell = cell->GetFormID();
-				} else {
-					next.here.mapWorld = MapWorldOf(player->GetWorldspace());
-				}
+				next.here = HereNow();
 				next.at = player->GetPosition();
 			}
 			const auto eye = camera ? camera->world.translate : next.at;
@@ -610,6 +735,10 @@ namespace FriendMarkers
 					}
 				}
 				next.friends.push_back(std::move(shown));
+			}
+			for (auto& mark : Pings::Marks()) {
+				next.marks.push_back({ mark.player, mark.waypoint, MarkerRules::LookOf(mark.player).colour, { mark.cell, MapWorldOf(mark.worldspace), mark.x, mark.y, mark.z },
+					std::move(mark.name) });
 			}
 		}
 		std::erase_if(lookedAt, [&](const auto& a_entry) { return !ids.contains(a_entry.first); });
@@ -649,8 +778,8 @@ namespace FriendMarkers
 		const auto       line = [](std::string_view a_what, const Drawn& a_drawn) {
             return std::format(" | {} frames={} {}{}", a_what, a_drawn.frames, a_drawn.how, a_drawn.spots);
 		};
-		std::string out = std::format("hooks hud={} map={} friends={} here=(cell {:08X} map {:08X}) span={:.0f}", hudHooked ? 1 : 0, mapHooked ? 1 : 0,
-			snapshot.friends.size(), snapshot.here.cell, snapshot.here.mapWorld, compassHalf * 360.0f / MarkerRules::PI);
+		std::string out = std::format("hooks hud={} map={} friends={} here=(cell {:08X} map {:08X}) span={:.0f} marks={}", hudHooked ? 1 : 0, mapHooked ? 1 : 0,
+			snapshot.friends.size(), snapshot.here.cell, snapshot.here.mapWorld, compassHalf * 360.0f / MarkerRules::PI, snapshot.marks.size());
 		out += line("compass", compassDrawn);
 		out += std::format(" | engine hooked={} frames={} added={} refused={} friends={} targets={}", compassHooked ? 1 : 0, engineDrawn.frames, engineDrawn.added,
 			engineDrawn.refused, engineDrawn.ids.empty() ? "-" : engineDrawn.ids, engineDrawn.targets);

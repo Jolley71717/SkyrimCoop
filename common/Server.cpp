@@ -130,6 +130,14 @@ namespace
 		// NPCs taken from another game for our player's effect (ClaimWhy::kChange): a burst of 6, then one every 2 s (a staff is
 		// not cast faster at new ones for long). Past it refused: the effect is lost.
 		TokenBucket changeBudget{ 6.0, 0.5 };
+		// Pings passed on (kPing): of the moment, so past the budget dropped (said once).
+		TokenBucket   pingBudget{ Protocol::PING_BURST, Protocol::PING_PER_SECOND };
+		std::uint64_t pingsDropped = 0;
+		// The player's own custom map marker (kWaypoint; worldspace 0: none), kept for whoever joins and passed on like the
+		// status: the same again is not, and past the budget the newest is owed.
+		Protocol::Waypoint waypoint;
+		TokenBucket        waypointBudget{ Protocol::WAYPOINT_BURST, Protocol::WAYPOINT_PER_SECOND };
+		bool               waypointOwed = false;
 		// Heartbeats answered: a burst of twenty, then ten a second (the game sends a few a second at most).
 		TokenBucket heartbeats{ 20.0, 10.0 };
 		// Doors and mechanisms (docs/DESIGN.md, "Doors, locks and mechanisms"): reports of a reference's state, a burst of
@@ -1344,6 +1352,9 @@ void Server::Run()
 				if (peer.apart) {
 					send(a_key, Protocol::Encode(Protocol::Apart{ .playerId = peer.playerId, .on = true }), true);
 				}
+				if (peer.waypoint.worldspace != 0) {
+					send(a_key, Protocol::Encode(peer.waypoint), true);
+				}
 			}
 		}
 		send(a_key, Protocol::Encode(rules), true);  // the host's rules
@@ -2269,11 +2280,12 @@ void Server::Run()
 						a_peer.downed.reset();
 						a_peer.blows.reset();
 						a_peer.hovers = false;
+						a_peer.waypoint = {};
 						a_peer.modLooks = {};
 						a_peer.modLooksIn = {};
 						a_peer.modLooksOut.Clear();
 						a_peer.rollLevel = 0;
-						a_peer.looksOwed = a_peer.faceOwed = a_peer.statusOwed = false;
+						a_peer.looksOwed = a_peer.faceOwed = a_peer.statusOwed = a_peer.waypointOwed = false;
 						a_peer.asksOwed = a_peer.pickupAsksOwed = a_peer.trapAsksOwed = a_peer.triggerAsksOwed = a_peer.questAsksOwed = a_peer.clockOwed = false;
 						a_peer.lootAskOwed.reset();
 						a_peer.dropRecordOwed.reset();
@@ -2313,6 +2325,34 @@ void Server::Run()
 					broadcast(Protocol::Encode(*msg), true, &a_key);
 				} else {
 					send(*to, Protocol::Encode(*msg), true);
+				}
+			}
+			break;
+		case MT::kPing:
+			// Something a player points out: to the others with the player named, within its budget. One in a place the
+			// session can't name is nowhere for anyone.
+			if (auto ping = Protocol::DecodePing(a_data); ping && (ping->cell != 0 || ping->worldspace != 0)) {
+				if (!a_peer.pingBudget.Take(Clock::now())) {
+					if (a_peer.pingsDropped++ == 0) {
+						log(std::format("server: player {} pings faster than the server passes them on; the rest are dropped", a_peer.playerId));
+					}
+					break;
+				}
+				ping->playerId = a_peer.playerId;
+				broadcast(Protocol::Encode(*ping), true, &a_key);
+			}
+			break;
+		case MT::kWaypoint:
+			// As the status: kept for whoever joins later, passed on to those there now, the same again ignored.
+			if (auto point = Protocol::DecodeWaypoint(a_data)) {
+				point->playerId = a_peer.playerId;
+				if (a_peer.waypoint == *point || (a_peer.waypoint.worldspace == 0 && point->worldspace == 0)) {
+					break;
+				}
+				a_peer.waypoint = *point;
+				a_peer.waypointOwed = !a_peer.waypointBudget.Take(Clock::now());
+				if (!a_peer.waypointOwed) {
+					broadcast(Protocol::Encode(a_peer.waypoint), true, &a_key);
 				}
 			}
 			break;
@@ -3569,6 +3609,10 @@ void Server::Run()
 			if (peer.joined && peer.statusOwed && peer.status && peer.statusBudget.Take(now)) {
 				peer.statusOwed = false;
 				broadcast(Protocol::Encode(Protocol::RemoteStatus{ peer.playerId, *peer.status }), true, &key);
+			}
+			if (peer.joined && peer.waypointOwed && peer.waypointBudget.Take(now)) {
+				peer.waypointOwed = false;
+				broadcast(Protocol::Encode(peer.waypoint), true, &key);
 			}
 			if (peer.joined && rides.Owes(peer.playerId)) {
 				std::vector<Protocol::Ride> pass;

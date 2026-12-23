@@ -59,6 +59,7 @@ The settings are kept in `Data\SKSE\Plugins\SkyrimCoop.ini`. If you edit that fi
 - `iKeyMenu` (59): the key that opens the menu, by its number. The menu's "Menu key" row sets it by pressing the key. 0 is no key.
 
 - `iChatKey` (21): the key that opens the text chat while you are in a session, by its number (21 is Y). Type a line and press Enter: everyone in the session sees it. The menu has the chat too, and a Players page to mute somebody. 0 is no key.
+- `iPingKey` (47): the key that points out what you look at to your friends for ten seconds, by its number (47 is V). 0 is no key. `bShowPings` (true) and `bShowWaypoints` (true): whether you see what friends point out, and the marker each has put on their own map. `bShareWaypoint` (true): whether they see the marker you put on yours.
 
 - `bRunInBackground` (true): while you are in a session, your game keeps running when you alt-tab, so friends still see you, and you can be hurt meanwhile. Playing alone, alt-tab pauses the game as before, and the game's own setting (`bAlwaysActive`) is left as you had it.
 

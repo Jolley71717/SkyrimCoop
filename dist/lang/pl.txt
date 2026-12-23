@@ -187,6 +187,12 @@ set.downtime = Czas na pomoc
 set.downtime.what = Ile sekund powalony gracz czeka na pomoc, zanim zginie. Gospodarz decyduje za wszystkich.
 set.difficulty = Poziom trudności
 set.difficulty.what = Jeden poziom dla wszystkich, gdy hostujesz, albo własny każdego gracza. Po sesji wraca twoje ustawienie.
+set.showpings = Pokazuj wskazania znajomych
+set.showpings.what = Zobacz, co wskazują znajomi: na ekranie, kompasie i mapie.
+set.showwaypoints = Pokazuj znaczniki znajomych na mapie
+set.showwaypoints.what = Zobacz znacznik, który każdy znajomy umieścił na własnej mapie, z jego imieniem.
+set.sharewaypoint = Udostępniaj mój znacznik na mapie
+set.sharewaypoint.what = Znajomi widzą znacznik, który umieszczasz na własnej mapie. Po wyłączeniu nic o nim nie jest wysyłane.
 set.language = Język
 set.language.what = Język tekstów moda.
 set.key = Klawisz menu
@@ -197,6 +203,8 @@ set.bringkey = Klawisz sprowadzania
 set.bringkey.what = Klawisz, który prosi wszystkich pozostałych graczy, by przyszli do ciebie.
 set.chatkey = Klawisz czatu
 set.chatkey.what = Klawisz, który otwiera czat, by napisać do wszystkich w sesji.
+set.pingkey = Klawisz wskazywania
+set.pingkey.what = Klawisz, którym wskazujesz znajomym to, na co patrzysz.
 set.steam = Używaj Steam
 set.steam.what = Wył.: bez zaproszeń i dołączania przez Steam. Tylko do sprawdzenia, czy problem pochodzi ze Steam.
 set.log = Dziennik
@@ -269,6 +277,11 @@ down.helped_you = {player} cię podniósł.
 party.tag_hurt = {name} ({health}%)
 
 map.found = {player} odkrywa: {place}
+
+# --- Something a friend points out, and the marker they put on their own map (src/game/Pings.cpp) ---
+ping.you = Ty
+ping.elsewhere = {player} wskazuje coś, ale nie tam, gdzie jesteś.
+ping.too_far = To za daleko, aby to wskazać.
 
 travel.offer = {player} – podróż do: {place}. Naciśnij {key}, aby podążyć.
 travel.offer_somewhere = {player} – podróż. Naciśnij {key}, aby podążyć.

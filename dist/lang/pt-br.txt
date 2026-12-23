@@ -187,6 +187,12 @@ set.downtime = Tempo para ser ajudado
 set.downtime.what = Quantos segundos um jogador caído espera por ajuda antes de morrer. O anfitrião decide por todos.
 set.difficulty = Dificuldade
 set.difficulty.what = Uma dificuldade para todos enquanto você hospeda, ou a de cada um. A sua volta depois da sessão.
+set.showpings = Mostrar os sinais dos amigos
+set.showpings.what = Veja o que os amigos apontam: na tela, na bússola e no mapa.
+set.showwaypoints = Mostrar os marcadores de mapa dos amigos
+set.showwaypoints.what = Veja o marcador que cada amigo colocou no próprio mapa, com o nome dele.
+set.sharewaypoint = Compartilhar meu marcador do mapa
+set.sharewaypoint.what = Os amigos veem o marcador que você coloca no seu próprio mapa. Desativado, nada dele é enviado.
 set.language = Idioma
 set.language.what = O idioma dos textos do mod.
 set.key = Tecla do menu
@@ -197,6 +203,8 @@ set.bringkey = Tecla para trazer
 set.bringkey.what = A tecla que pede a todos os outros jogadores que venham até você.
 set.chatkey = Tecla do chat
 set.chatkey.what = A tecla que abre o chat para escrever a todos na sessão.
+set.pingkey = Tecla de sinalizar
+set.pingkey.what = A tecla que mostra aos amigos o que você está olhando.
 set.steam = Usar o Steam
 set.steam.what = Não: sem convites e sem entrar pelo Steam. Só para descobrir se um problema vem do Steam.
 set.log = Registro
@@ -269,6 +277,11 @@ down.helped_you = {player} levantou você.
 party.tag_hurt = {name} ({health}%)
 
 map.found = {player} descobriu {place}
+
+# --- Something a friend points out, and the marker they put on their own map (src/game/Pings.cpp) ---
+ping.you = Você
+ping.elsewhere = {player} apontou algo, mas não é onde você está.
+ping.too_far = Isso está longe demais para apontar.
 
 travel.offer = {player} está viajando para {place}. Pressione {key} para seguir.
 travel.offer_somewhere = {player} está viajando. Pressione {key} para seguir.

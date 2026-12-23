@@ -187,6 +187,12 @@ set.downtime = Zeit für Hilfe
 set.downtime.what = Wie viele Sekunden ein Spieler am Boden auf Hilfe wartet, bevor er stirbt. Der Host entscheidet für alle.
 set.difficulty = Schwierigkeitsgrad
 set.difficulty.what = Ein Schwierigkeitsgrad für alle, solange du hostest, oder für jeden der eigene. Danach gilt wieder deine Einstellung.
+set.showpings = Hinweise von Freunden zeigen
+set.showpings.what = Zeigt, worauf Freunde hinweisen: auf dem Bildschirm, dem Kompass und der Karte.
+set.showwaypoints = Kartenmarkierungen von Freunden zeigen
+set.showwaypoints.what = Zeigt die Markierung, die jeder Freund auf seiner eigenen Karte gesetzt hat, mit seinem Namen.
+set.sharewaypoint = Meine Kartenmarkierung teilen
+set.sharewaypoint.what = Freunde sehen die Markierung, die du auf deiner eigenen Karte setzt. Aus: Nichts davon wird gesendet.
 set.language = Sprache
 set.language.what = Die Sprache der Mod-Texte.
 set.key = Menütaste
@@ -197,6 +203,8 @@ set.bringkey = Holen-Taste
 set.bringkey.what = Die Taste, die alle anderen Spieler bittet, zu dir zu kommen.
 set.chatkey = Chat-Taste
 set.chatkey.what = Die Taste, die den Chat öffnet, um allen in der Sitzung zu schreiben.
+set.pingkey = Hinweis-Taste
+set.pingkey.what = Die Taste, mit der du deinen Freunden zeigst, was du gerade ansiehst.
 set.steam = Steam nutzen
 set.steam.what = Aus: keine Einladungen und kein Beitritt über Steam. Nur um zu prüfen, ob ein Problem an Steam liegt.
 set.log = Protokoll
@@ -269,6 +277,11 @@ down.helped_you = {player} hat dir aufgeholfen.
 party.tag_hurt = {name} ({health}%)
 
 map.found = {player} hat {place} entdeckt
+
+# --- Something a friend points out, and the marker they put on their own map (src/game/Pings.cpp) ---
+ping.you = Du
+ping.elsewhere = {player} hat auf etwas hingewiesen, aber es ist nicht dort, wo du bist.
+ping.too_far = Das ist zu weit weg, um darauf hinzuweisen.
 
 travel.offer = {player} reist nach {place}. Drücke {key}, um zu folgen.
 travel.offer_somewhere = {player} reist ab. Drücke {key}, um zu folgen.

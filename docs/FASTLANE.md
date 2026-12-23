@@ -248,6 +248,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `stash` | anywhere (it jumps to Riverwood's inn); load the save again after | a script takes all our player carries and gives it back while a friend's game says the same of the same chest: every coin and dagger back, none of the friend's, neither told of the other's |
 | `say` | near an NPC, General Subtitles on | an NPC's lines a friend hears go up in the subtitle area one at a time, stay, and come down (`talk subs`) |
 | `chat` | in the world, in no menu | a friend's chat line is heard and on the HUD, ours reaches them, markup and a flood are refused, a muted friend's line is not shown, the chat page takes text (`chat`, counts only) |
+| `pings` | outdoors in Tamriel, flat, nobody near (`cow Tamriel -4 -6`), no marker of our own on the map | our ping at a friend reaches their game; so does our own map marker, placed, moved, taken off and placed again (`pings mark`, `unmark`); a friend's ping and the marker on their own map are on our compass (`pings`, `markers`) and go, with the friend too; a ping from inside a house is told and drawn nowhere |
 | `talklines` | Riverwood's inn, by day, sound on, the game in English, the courier not met yet | a friend hears each line of our talks with three NPCs, the right words, in order, once each: greetings, an answer after a rejoin in the middle of the talk, and the courier's three in a row |
 | `questend` | anywhere; load the save again after | a quest that fails, and one that completes, and goes off within that stage has its end in the session's record |
 | `questfail` | anywhere; load the save again after | a quest a friend failed is failed here with the game's notice, and the session keeps it failed |
@@ -327,7 +328,7 @@ The bot's flags the lanes use beyond the old ones: `--trap`, `--take`, `--put` a
 claw door or a chest, and a mechanism used with the items it lends, each at its second: bot/Script.h), `--relative 1`
 (its points are offsets from where the player stood), `--face DEGREES` (it keeps that heading whichever way it goes, so
 going sideways is a strafe) and `--do SECONDS:VERB[:WORD...];...` (any lines of a script, bot/Script.h: `act` a graph
-event, `react` a hit reaction on an NPC, `knock`, `down`, `help`...). `--chat SECONDS:TEXT` types a line of the text chat. `getup` ends the sit and the knock the bot is in;
+event, `react` a hit reaction on an NPC, `knock`, `down`, `help`, `ping`, `waypoint`, `nowaypoint`...). `--chat SECONDS:TEXT` types a line of the text chat. `getup` ends the sit and the knock the bot is in;
 in neither it is refused, and the bot's exit code is 6, so end with `expect exit bot:<name> 0`.
 
 

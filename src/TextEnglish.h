@@ -210,6 +210,12 @@ namespace Text
 		{ "set.downtime.what", "How many seconds a downed player waits for help before dying. The host decides for everyone." },
 		{ "set.difficulty", "Difficulty" },
 		{ "set.difficulty.what", "One difficulty for everyone while you host, or each player's own. Your own setting comes back after the session." },
+		{ "set.showpings", "Show friends' pings" },
+		{ "set.showpings.what", "See what friends point out: on the screen, the compass and the map." },
+		{ "set.showwaypoints", "Show friends' map markers" },
+		{ "set.showwaypoints.what", "See the marker each friend has put on their own map, with their name." },
+		{ "set.sharewaypoint", "Share my map marker" },
+		{ "set.sharewaypoint.what", "Friends see the marker you put on your own map. Off, nothing of it is sent." },
 		{ "set.language", "Language" },
 		{ "set.language.what", "The language of the mod's texts." },
 		{ "set.key", "Menu key" },
@@ -220,6 +226,8 @@ namespace Text
 		{ "set.bringkey.what", "The key that asks every other player to come to you." },
 		{ "set.chatkey", "Chat key" },
 		{ "set.chatkey.what", "The key that opens the chat, to type to everyone in the session." },
+		{ "set.pingkey", "Ping key" },
+		{ "set.pingkey.what", "The key that points out what you look at to your friends." },
 		{ "set.steam", "Use Steam" },
 		{ "set.steam.what", "Off: no invites and no joining through Steam. Only for finding out whether a problem comes from Steam." },
 		{ "set.log", "Log" },
@@ -296,6 +304,12 @@ namespace Text
 
 		// --- A friend discovered a place: it is now on our map too, ready for fast travel (src/game/MapShare.cpp) ---
 		{ "map.found", "{player} discovered {place}" },
+
+		// --- Something pointed out, and the marker a friend put on their own map (src/game/Pings.cpp): the name on our own
+		// ping, a friend's ping somewhere else than where we are, and a press with nothing in reach under the crosshair ---
+		{ "ping.you", "You" },
+		{ "ping.elsewhere", "{player} pointed something out, but it is not where you are." },
+		{ "ping.too_far", "That is too far away to point out." },
 
 		// --- Fast travel together: a friend near us fast travelled or took a carriage, and we may follow; why following was
 		// refused (src/game/TravelTogether.cpp) ---

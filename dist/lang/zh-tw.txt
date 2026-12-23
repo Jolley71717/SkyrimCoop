@@ -187,6 +187,12 @@ set.downtime = 等待救援的時間
 set.downtime.what = 倒地玩家在死亡前等待救援的秒數。由主機為所有人決定。
 set.difficulty = 難度
 set.difficulty.what = 你主持時所有人使用同一難度，或各用各的。連線結束後恢復你自己的設定。
+set.showpings = 顯示好友的標記
+set.showpings.what = 查看好友指出的東西：顯示在畫面、羅盤和地圖上。
+set.showwaypoints = 顯示好友的地圖標記
+set.showwaypoints.what = 查看每位好友在自己地圖上放置的標記及其名字。
+set.sharewaypoint = 共享我的地圖標記
+set.sharewaypoint.what = 好友能看到你在自己地圖上放置的標記。關閉後不會傳送任何相關資訊。
 set.language = 語言
 set.language.what = 本模組文字的語言。
 set.key = 選單按鍵
@@ -197,6 +203,8 @@ set.bringkey = 召喚鍵
 set.bringkey.what = 請其他所有玩家來到你身邊的按鍵。
 set.chatkey = 聊天鍵
 set.chatkey.what = 開啟聊天、向連線中所有人傳送文字的按鍵。
+set.pingkey = 標記鍵
+set.pingkey.what = 向好友指出你正在看的東西的按鍵。
 set.steam = 使用 Steam
 set.steam.what = 關：不能透過 Steam 邀請和加入。只用於查明問題是否與 Steam 有關。
 set.log = 記錄檔
@@ -269,6 +277,11 @@ down.helped_you = {player} 扶你起來了。
 party.tag_hurt = {name}（{health}%）
 
 map.found = {player}發現了{place}
+
+# --- Something a friend points out, and the marker they put on their own map (src/game/Pings.cpp) ---
+ping.you = 你
+ping.elsewhere = {player} 指出了某樣東西，但不在你所在的地方。
+ping.too_far = 太遠了，無法指出。
 
 travel.offer = {player}正在前往{place}。按 {key} 跟隨。
 travel.offer_somewhere = {player}正在旅行。按 {key} 跟隨。

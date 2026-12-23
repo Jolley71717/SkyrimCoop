@@ -99,6 +99,14 @@ namespace Settings
 		// The key that opens the text chat's line (src/game/Chat.h): a keyboard scan code, Y unless set; 0: none (the menu
 		// opens it still).
 		std::uint32_t chatKey = 0x15;
+		// The key that points out what our player looks at to the others (src/game/Pings.h): a keyboard scan code, V unless set
+		// (the game itself binds nothing to it); 0: none.
+		std::uint32_t pingKey = 0x2F;
+		// Friends' pings, and the markers they put on their own maps, are shown here. Off: not to us; ours still go to them.
+		bool showPings = true;
+		bool showWaypoints = true;
+		// The marker our player puts on their own map is shown to friends. Off: nothing of it is sent.
+		bool shareWaypoint = true;
 		// The game's own texture leak is fixed while this plugin is loaded (src/game/TextureRelease.h). Counts when the game
 		// starts.
 		bool fixTextureLeak = true;
@@ -306,6 +314,23 @@ namespace Settings
 			} else {
 				note("iChatKey = " + *key + " is not a key's scan code (0 to 255); it is " + std::to_string(values.chatKey));
 			}
+		}
+		if (const auto key = IniFile::GetValue(a_text, "iPingKey")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*key, number) && number <= 255) {
+				values.pingKey = number;
+			} else {
+				note("iPingKey = " + *key + " is not a key's scan code (0 to 255); it is " + std::to_string(values.pingKey));
+			}
+		}
+		if (const auto show = IniFile::GetValue(a_text, "bShowPings")) {
+			values.showPings = detail::ParseBool(*show, values.showPings);
+		}
+		if (const auto show = IniFile::GetValue(a_text, "bShowWaypoints")) {
+			values.showWaypoints = detail::ParseBool(*show, values.showWaypoints);
+		}
+		if (const auto share = IniFile::GetValue(a_text, "bShareWaypoint")) {
+			values.shareWaypoint = detail::ParseBool(*share, values.shareWaypoint);
 		}
 		if (const auto fix = IniFile::GetValue(a_text, "bFixTextureLeak")) {
 			values.fixTextureLeak = detail::ParseBool(*fix, values.fixTextureLeak);

@@ -61,11 +61,15 @@ namespace MenuRows
 		{ "iShareCombatXp", "set.sharexp", "set.sharexp.what", Kind::kChoice, Applies::kNextSession },
 		{ "bRunInBackground", "set.background", "set.background.what", Kind::kChoice, Applies::kNow },
 		{ "bShareMap", "set.sharemap", "set.sharemap.what", Kind::kChoice, Applies::kNow },
+		{ "bShowPings", "set.showpings", "set.showpings.what", Kind::kChoice, Applies::kNow },
+		{ "bShowWaypoints", "set.showwaypoints", "set.showwaypoints.what", Kind::kChoice, Applies::kNow },
+		{ "bShareWaypoint", "set.sharewaypoint", "set.sharewaypoint.what", Kind::kChoice, Applies::kNow },
 		{ "sLanguage", "set.language", "set.language.what", Kind::kList, Applies::kNow },
 		{ "iKeyMenu", "set.key", "set.key.what", Kind::kKey, Applies::kNow },
 		{ "iFollowKey", "set.followkey", "set.followkey.what", Kind::kKey, Applies::kNow },
 		{ "iBringKey", "set.bringkey", "set.bringkey.what", Kind::kKey, Applies::kNow },
 		{ "iChatKey", "set.chatkey", "set.chatkey.what", Kind::kKey, Applies::kNow },
+		{ "iPingKey", "set.pingkey", "set.pingkey.what", Kind::kKey, Applies::kNow },
 		{ "bSteam", "set.steam", "set.steam.what", Kind::kChoice, Applies::kNextStart },
 		{ "sLogLevel", "set.log", "set.log.what", Kind::kChoice, Applies::kNow },
 	});
@@ -235,6 +239,18 @@ namespace MenuRows
 
 		if (a_key == "iChatKey") {
 			return std::to_string(a_values.chatKey);
+		}
+		if (a_key == "iPingKey") {
+			return std::to_string(a_values.pingKey);
+		}
+		if (a_key == "bShowPings") {
+			return yes(a_values.showPings);
+		}
+		if (a_key == "bShowWaypoints") {
+			return yes(a_values.showWaypoints);
+		}
+		if (a_key == "bShareWaypoint") {
+			return yes(a_values.shareWaypoint);
 		}
 		if (a_key == "bSteam") {
 			return yes(a_values.steam);

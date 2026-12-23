@@ -187,6 +187,12 @@ set.downtime = Час на допомогу
 set.downtime.what = Скільки секунд повалений гравець чекає на допомогу перед смертю. Вирішує господар за всіх.
 set.difficulty = Складність
 set.difficulty.what = Одна складність для всіх, доки ви господар гри, або своя в кожного. Після сеансу повернеться ваша.
+set.showpings = Показувати позначки друзів
+set.showpings.what = Бачити, на що вказують друзі: на екрані, компасі й мапі.
+set.showwaypoints = Показувати маркери друзів на мапі
+set.showwaypoints.what = Бачити маркер, який кожен друг поставив на своїй мапі, з його іменем.
+set.sharewaypoint = Показувати мій маркер друзям
+set.sharewaypoint.what = Друзі бачать маркер, який ви ставите на своїй мапі. Якщо вимкнено, про нього нічого не надсилається.
 set.language = Мова
 set.language.what = Мова текстів мода.
 set.key = Клавіша меню
@@ -197,6 +203,8 @@ set.bringkey = Клавіша виклику
 set.bringkey.what = Клавіша, яка просить усіх інших гравців прийти до вас.
 set.chatkey = Клавіша чату
 set.chatkey.what = Клавіша, яка відкриває чат, щоб написати всім у сеансі.
+set.pingkey = Клавіша позначки
+set.pingkey.what = Клавіша, щоб указати друзям на те, на що ви дивитеся.
 set.steam = Використовувати Steam
 set.steam.what = Вимк.: без запрошень і входу через Steam. Лише щоб з'ясувати, чи пов'язана проблема зі Steam.
 set.log = Журнал
@@ -269,6 +277,11 @@ down.helped_you = {player} підняв вас.
 party.tag_hurt = {name} ({health}%)
 
 map.found = {player}: відкрито місце «{place}»
+
+# --- Something a friend points out, and the marker they put on their own map (src/game/Pings.cpp) ---
+ping.you = Ви
+ping.elsewhere = {player} вказує на щось, але не там, де ви перебуваєте.
+ping.too_far = Це надто далеко, щоб указати.
 
 travel.offer = {player}: подорож до «{place}». Натисніть {key}, щоб вирушити слідом.
 travel.offer_somewhere = {player}: подорож. Натисніть {key}, щоб вирушити слідом.
