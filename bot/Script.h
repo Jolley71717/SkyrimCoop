@@ -118,6 +118,8 @@
 //                          (kQuestGifts), or, with REF, put that reference in its world (alias: it is a thing one of the
 //                          quest's aliases holds); FROM: the object
 //   queststart HEX [ALIAS=HEX ...]   that quest was started in the bot's game, those references in its aliases (kFriendRun)
+//   questrun HEX [ALIAS=[L]HEX ...]   the bot is the host: that quest runs in its game, its aliases holding those references
+//                          (L: a location) (kQuestRun)
 //   questlooks HEX HEX     what that quest looks like in the bot's game (kQuestPlan)
 //   act EVENT [MAGNITUDE [DIRECTION]]        its graph takes EVENT, as a player's does (PlayerActions: staggerStart, recoilStart,
 //                                            blockHitStart...); a stagger's size (0 to 2) and way (0 to 1 of a turn)
@@ -257,6 +259,7 @@ namespace BotScript
 		kQuestStage,
 		kQuestGift,
 		kQuestStart,
+		kQuestRun,
 		kQuestLooks,
 		kAct,
 		kReact,
@@ -317,7 +320,7 @@ namespace BotScript
 		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state; questgift: Protocol::QuestGift's; restanswer, restall: Protocol::RestWord; restself: Protocol::RestBlock
 		std::vector<Protocol::LentItem> lent;  // use; wear: what it puts on
 		std::uint32_t      lacks = 0;   // wear: the slots of pieces from a mod no game here has, a bit each from slot 30
-		std::vector<Protocol::AliasFill> fills;  // queststart
+		std::vector<Protocol::AliasFill> fills;  // queststart, questrun
 		std::uint64_t      print = 0;   // questlooks
 		std::string        said;        // say, chat: the line; drop: the item's name
 		std::string        text;        // the line as written (the verb and its words), for the bot's log
@@ -655,18 +658,24 @@ namespace BotScript
 			if (n != 2 || !Hex(a_words[1], a.ref) || !Replay::detail::Number(a_words[2], a.print, 16)) {
 				return bad("questlooks HEX HEX");
 			}
-		} else if (verb == "queststart") {
-			a.verb = Verb::kQuestStart;
+		} else if (verb == "queststart" || verb == "questrun") {
+			const bool run = verb == "questrun";
+			a.verb = run ? Verb::kQuestRun : Verb::kQuestStart;
 			bool ok = n >= 1 && Hex(a_words[1], a.ref);
 			for (std::size_t i = 2; ok && i < a_words.size(); ++i) {
 				const auto          at = a_words[i].find('=');
 				Protocol::AliasFill fill;
 				fill.kind = Protocol::AliasFill::kRef;
-				ok = at != std::string_view::npos && Replay::detail::Number(a_words[i].substr(0, at), fill.aliasId) && Hex(a_words[i].substr(at + 1), fill.refId) && fill.refId != 0;
+				auto                form = at != std::string_view::npos ? a_words[i].substr(at + 1) : std::string_view{};
+				if (run && form.starts_with('L')) {
+					fill.kind = Protocol::AliasFill::kLoc;
+					form.remove_prefix(1);
+				}
+				ok = at != std::string_view::npos && Replay::detail::Number(a_words[i].substr(0, at), fill.aliasId) && Hex(form, fill.refId) && fill.refId != 0;
 				a.fills.push_back(fill);
 			}
 			if (!ok) {
-				return bad("queststart HEX [ALIAS=HEX ...]");
+				return bad(run ? "questrun HEX [ALIAS=[L]HEX ...]" : "queststart HEX [ALIAS=HEX ...]");
 			}
 		} else if (verb == "use") {
 			a.verb = Verb::kUse;

@@ -335,7 +335,7 @@ namespace QuestRunRules
 		kGaveUp,      // its fills or its start did not come within START_WAIT, or the game would not start it (tried again)
 		kEnded,       // the quest is ended here already: nothing to start
 		kNotHere,     // the quest is missing here, or not shared by this game's record
-		kRestarting,  // a radiant job that ran here with another location (or an earlier run's): stopped, to be started again for the run
+		kRestarting,  // a quest that ran here with another location (or an earlier run's radiant job): stopped, to be started again for the run
 		kStopping,    // a radiant job the host's run of is over: what the session said of it is made first, then it is stopped here
 	};
 
@@ -410,7 +410,7 @@ namespace QuestRunRules
 		std::size_t locApart = 0;         // distinct location aliases holding another location than the host's while it runs (said once each)
 		std::size_t retries = 0;          // starts tried again after the run was given up
 		std::size_t refused = 0;          // starts the game would not make with the run's fills as they are (START_TRIES)
-		bool        restarted = false;    // stopped and started again for the host's location (a radiant job)
+		bool        restarted = false;    // stopped and started again for the host's location
 		bool        heldFar = false;      // its start was held: its start-up stage moves the player and the host was far
 		bool        farGaveUp = false;    // ... and the run was given up after START_FAR_WAIT with the host still far
 	};
@@ -650,9 +650,9 @@ namespace QuestRunRules
 			return spent;
 		}
 
-		// A radiant job this game runs as the run (adopted: it ran here with this game's own pick) holds another location
-		// than the host's: the caller stops it, and it is started again for the run once stopped. Once a run: false when
-		// it was restarted already (or is no radiant job this game runs as the run).
+		// A quest this game runs as the run (adopted: it ran here with this game's own pick) holds another location than the
+		// host's: the caller stops it, and it is started again for the run once stopped. A radiant job, or a shared quest
+		// nothing was done in (JudgeRestart). Once a run: false when it was restarted already (or does not run as the run).
 		bool Restart(std::uint32_t a_questId, Clock::time_point a_now)
 		{
 			const auto it = quests.find(a_questId);
@@ -1474,6 +1474,159 @@ namespace QuestRunRules
 			}
 		}
 		return out;
+	}
+
+	// ---- a shared quest that runs here in another place than the host's ------------------------------------------------
+
+	// Whether an alias of the quest is filled from one of the locations apart: the place matters to what the quest picked
+	// here. a_from: the alias each alias is filled from by its record (FillType::kFromAlias), one entry per such alias.
+	[[nodiscard]] inline bool PicksFrom(const std::vector<LocHere>& a_apart, const std::vector<std::uint32_t>& a_from)
+	{
+		return std::ranges::any_of(a_apart, [&](const LocHere& a_l) { return std::ranges::find(a_from, a_l.aliasId) != a_from.end(); });
+	}
+
+	// What this game reads of a shared quest that ran here before the host's run came and holds another location than the
+	// host's. It may be stopped and started again with the host's only while our player has done nothing in it.
+	struct RestartFacts
+	{
+		bool before = false;      // it was started again already while this game runs
+		bool picks = false;       // PicksFrom
+		bool stages = false;      // a stage of it is done or current here
+		bool stagesRead = false;  // the done bit is trusted (else a stage done cannot be told)
+		bool objectives = false;  // an objective of it is shown, completed or failed
+		bool held = false;        // our player holds a thing of one of its aliases
+		bool read = false;        // a book of one of its aliases was read
+		bool scene = false;       // a scene of it plays, or our player is in one
+		bool talk = false;        // our player is in a talk
+		bool shutDown = false;    // it has a stage the game runs as it stops
+		bool runOnce = false;     // the game would not start it again
+		bool leansOn = false;     // another quest that runs fills an alias from it
+		bool moves = false;       // its start-up stage moves the player
+		bool startable = false;   // a start with the host's fills can be made, every location apart given
+		std::optional<bool> timed;  // a script of it or its aliases waits for a timed update; none: not told in this game
+	};
+
+	enum class Left : std::uint8_t
+	{
+		kNot,  // it is started again
+		kBefore,
+		kNoPicks,
+		kStage,
+		kStagesUnread,
+		kObjective,
+		kHeld,
+		kRead,
+		kScene,
+		kTalk,
+		kShutDown,
+		kRunOnce,
+		kLeansOn,
+		kMoves,
+		kNoStart,
+		kTimed,
+		kTimedUnread,
+	};
+
+	[[nodiscard]] constexpr Left JudgeRestart(const RestartFacts& a_f)
+	{
+		if (a_f.before) {
+			return Left::kBefore;
+		}
+		if (!a_f.picks) {
+			return Left::kNoPicks;
+		}
+		if (a_f.stages) {
+			return Left::kStage;
+		}
+		if (!a_f.stagesRead) {
+			return Left::kStagesUnread;
+		}
+		if (a_f.objectives) {
+			return Left::kObjective;
+		}
+		if (a_f.held) {
+			return Left::kHeld;
+		}
+		if (a_f.read) {
+			return Left::kRead;
+		}
+		if (a_f.shutDown) {
+			return Left::kShutDown;
+		}
+		if (a_f.runOnce) {
+			return Left::kRunOnce;
+		}
+		if (a_f.leansOn) {
+			return Left::kLeansOn;
+		}
+		if (a_f.moves) {
+			return Left::kMoves;
+		}
+		if (!a_f.startable) {
+			return Left::kNoStart;
+		}
+		if (!a_f.timed) {
+			return Left::kTimedUnread;
+		}
+		if (*a_f.timed) {
+			return Left::kTimed;
+		}
+		if (a_f.scene) {
+			return Left::kScene;
+		}
+		if (a_f.talk) {
+			return Left::kTalk;
+		}
+		return Left::kNot;
+	}
+
+	// For the log: why it is left as it is.
+	[[nodiscard]] constexpr std::string_view LeftName(Left a_left)
+	{
+		switch (a_left) {
+		case Left::kNot:
+			return "nothing keeps it";
+		case Left::kBefore:
+			return "it was started again once already";
+		case Left::kNoPicks:
+			return "nothing in it is picked from that location";
+		case Left::kStage:
+			return "a stage of it is done here";
+		case Left::kStagesUnread:
+			return "its done stages can't be read in this game";
+		case Left::kObjective:
+			return "an objective of it is shown here";
+		case Left::kHeld:
+			return "our player holds a thing of it";
+		case Left::kRead:
+			return "a book of it was read here";
+		case Left::kScene:
+			return "a scene of it plays";
+		case Left::kTalk:
+			return "our player is in a talk";
+		case Left::kShutDown:
+			return "it has a stage that runs as it stops";
+		case Left::kRunOnce:
+			return "the game starts it only once";
+		case Left::kLeansOn:
+			return "another quest takes a part from it";
+		case Left::kMoves:
+			return "its start moves the player";
+		case Left::kNoStart:
+			return "it can't be started with what the host's holds";
+		case Left::kTimed:
+			return "a script of it waits for a timed update";
+		case Left::kTimedUnread:
+			return "timed updates can't be read in this game";
+		}
+		return "?";
+	}
+
+	// The script engine's handle of a quest is its form id with FFFF above it, an alias's its form id with the alias's
+	// number above it, and nothing in the top word (1.7.104 +9B9610): whether a_handle is one of a_questId's.
+	[[nodiscard]] constexpr bool HandleOfQuest(std::uint64_t a_handle, std::uint32_t a_questId)
+	{
+		return a_questId != 0 && (a_handle >> 48) == 0 && static_cast<std::uint32_t>(a_handle) == a_questId;
 	}
 
 	// The host's game: what one reference alias holds, for the wire (a reference made as the game ran is no other game's).

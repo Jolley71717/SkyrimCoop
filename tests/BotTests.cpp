@@ -433,6 +433,14 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(BotScript::Parse("5 queststart FE001803\n").error.empty());
 	CHECK(!BotScript::Parse("5 queststart FE001803 0\n").error.empty());
 	CHECK(!BotScript::Parse("5 queststart FE001803 0=0\n").error.empty());
+	const auto run = BotScript::Parse("5 questrun E0E04 2=L19157 3=14\n");
+	REQUIRE(run.error.empty());
+	CHECK(run.actions[0].verb == V::kQuestRun);
+	REQUIRE(run.actions[0].fills.size() == 2);
+	CHECK((run.actions[0].fills[0] == Protocol::AliasFill{ 2, 0x19157, Protocol::AliasFill::kLoc }));
+	CHECK((run.actions[0].fills[1] == Protocol::AliasFill{ 3, 0x14, Protocol::AliasFill::kRef }));
+	CHECK(!BotScript::Parse("5 questrun E0E04 2=L\n").error.empty());
+	CHECK(!BotScript::Parse("5 queststart E0E04 2=L19157\n").error.empty());  // a friend's start names references alone
 	const auto looks = BotScript::Parse("5 questlooks FE001801 1234567890ABCDEF\n");
 	REQUIRE(looks.actions.size() == 1);
 	CHECK(looks.actions[0].print == 0x1234567890ABCDEFull);

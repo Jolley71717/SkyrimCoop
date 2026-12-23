@@ -269,6 +269,8 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `talklines` | Riverwood's inn, by day, sound on, the game in English, the courier not met yet | a friend hears each line of our talks with three NPCs, the right words, in order, once each: greetings, an answer after a rejoin in the middle of the talk, and the courier's three in a row |
 | `questend` | anywhere; load the save again after | a quest that fails, and one that completes, and goes off within that stage has its end in the session's record |
 | `questfail` | anywhere; load the save again after | a quest a friend failed is failed here with the game's notice, and the session keeps it failed |
+| `questplace` | a new character (`coc` will do) in which "Hitting the Books" was never taken; load a save again after | a quest nobody has begun, in another dungeon than the host's, is started again in the host's, once |
+| `questplacebegun` | the same | begun by our player, it keeps its dungeon, and the log says why |
 | `questaway` | anywhere, in a save where the College and the Brotherhood have not begun; load it again after | stages a friend sets while our player is away: Dragonrend's words are taught, the next quests started, once, our player not moved |
 | `gifts` | anywhere (it jumps to Riverwood's inn and to Nightcaller Temple), a save in which "The Black Star", "Pieces of the Past", "The Cursed Tribe", "The Break of Dawn", "The Mind of Madness", "Waking Nightmare" and "Ill Met by Moonlight" are not begun; load it again after | not played yet: Mehrunes' Razor from a friend's altar comes to our player once, also after a second join; Volendrung lies in our world too; Dawnbreaker and the real Wabbajack come though their stages are left out here; Sinding's skin, which the quest itself holds, is handed over just before its stage; the Skull our player takes is told to the friend; an older save gets the Razor again, once; the hammer only shown on Volendrung's altar is no gift; a world that took the other endings gets neither the Razor nor the Black Star |
 | `owncure` | anywhere (it jumps to Riverwood's inn); load the save again after | a friend is cured of vampirism: our vampire stays one, and their own quest for a cure stays where it was |
@@ -338,7 +340,8 @@ SECONDS:WORLD:WEATHER[:held|once]` and `--end-weather-at SECONDS`.
 
 `--quest-stage HEX:STAGE:SECONDS`: that quest's stage was set in the bot's game (`queststage` in a script).
 `questgift HEX STAGE ITEM [REF [FROM]]`: an object of that quest gave the bot's player that item as it set that stage; with REF, it put that reference in the bot's world.
-`queststart HEX [ALIAS=HEX ...]`: that quest was started in the bot's game, with those references in its aliases; `questlooks
+`queststart HEX [ALIAS=HEX ...]`: that quest was started in the bot's game, with those references in its aliases; `questrun HEX [ALIAS=[L]HEX ...]`: the bot is the host and that quest runs in its game, its aliases
+holding those references, or locations (`L`); `questlooks
 HEX HEX`: what a mod's quest looks like in the bot's game. `--take-starts HEX`: the bot, as the host, starts what a friend's
 game started and says it as its run (HEX: the quest that is a job, 0 for none). Who the host is, a lane's server is told:
 `server --host first` is the first game that joins, `server --host HEX` the player with that `--identity`.

@@ -195,6 +195,7 @@ namespace
 		case V::kQuestStage:
 		case V::kQuestGift:
 		case V::kQuestStart:
+		case V::kQuestRun:
 		case V::kQuestLooks:
 		case V::kAct:
 		case V::kReact:
@@ -1159,6 +1160,16 @@ int main(int argc, char* argv[])
 			break;
 		case V::kQuestLooks:
 			Net::Send(peer, Protocol::Encode(Protocol::QuestPlan{ { { a_action.ref, a_action.print } } }), true);
+			break;
+		case V::kQuestRun:
+			{
+				Protocol::QuestRun run;
+				run.questId = a_action.ref;
+				run.run = ++runNumber;
+				run.flags = Protocol::QuestRun::kFilled;
+				run.fills = a_action.fills;
+				Net::Send(peer, Protocol::Encode(run, Protocol::MessageType::kQuestRun), true);
+			}
 			break;
 		case V::kQuestStart:
 			{

@@ -10,7 +10,9 @@
 #include <algorithm>
 #include <chrono>
 #include <functional>
+#include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -1500,4 +1502,89 @@ TEST("quest follower: a run heard while its quest was each player's own is taken
 	CHECK(f.PhaseOf(0x10) == Phase::kStarting);
 	f.SharedAgain(0x11, T0 + 2s);  // none heard
 	CHECK(!f.PhaseOf(0x11));
+}
+
+namespace
+{
+	// A shared quest nothing was done in, that ran here in another place than the host's.
+	QuestRunRules::RestartFacts Untouched()
+	{
+		return { .picks = true, .stagesRead = true, .startable = true, .timed = false };
+	}
+}
+
+TEST("quest runs: a shared quest in another place is started again only while nothing was done in it, and each reason to leave it is its own")
+{
+	using QuestRunRules::JudgeRestart;
+	using QuestRunRules::Left;
+	using QuestRunRules::RestartFacts;
+	CHECK(JudgeRestart(Untouched()) == Left::kNot);
+	CHECK(JudgeRestart({}) != Left::kNot);  // nothing known: left alone
+	const auto with = [](auto a_change) {
+		auto facts = Untouched();
+		a_change(facts);
+		return JudgeRestart(facts);
+	};
+	CHECK(with([](RestartFacts& f) { f.before = true; }) == Left::kBefore);
+	CHECK(with([](RestartFacts& f) { f.picks = false; }) == Left::kNoPicks);
+	CHECK(with([](RestartFacts& f) { f.stages = true; }) == Left::kStage);
+	CHECK(with([](RestartFacts& f) { f.stagesRead = false; }) == Left::kStagesUnread);
+	CHECK(with([](RestartFacts& f) { f.objectives = true; }) == Left::kObjective);
+	CHECK(with([](RestartFacts& f) { f.held = true; }) == Left::kHeld);
+	CHECK(with([](RestartFacts& f) { f.read = true; }) == Left::kRead);
+	CHECK(with([](RestartFacts& f) { f.scene = true; }) == Left::kScene);
+	CHECK(with([](RestartFacts& f) { f.talk = true; }) == Left::kTalk);
+	CHECK(with([](RestartFacts& f) { f.shutDown = true; }) == Left::kShutDown);
+	CHECK(with([](RestartFacts& f) { f.runOnce = true; }) == Left::kRunOnce);
+	CHECK(with([](RestartFacts& f) { f.leansOn = true; }) == Left::kLeansOn);
+	CHECK(with([](RestartFacts& f) { f.moves = true; }) == Left::kMoves);
+	CHECK(with([](RestartFacts& f) { f.startable = false; }) == Left::kNoStart);
+	CHECK(with([](RestartFacts& f) { f.timed = true; }) == Left::kTimed);
+	CHECK(with([](RestartFacts& f) { f.timed.reset(); }) == Left::kTimedUnread);  // not told is not "none"
+	// what lasts is said before what passes: a talk hides no reason that holds after it
+	CHECK(with([](RestartFacts& f) { f.talk = f.shutDown = true; }) == Left::kShutDown);
+	std::set<std::string_view> names;
+	for (int i = 0; i <= static_cast<int>(Left::kTimedUnread); ++i) {
+		names.insert(QuestRunRules::LeftName(static_cast<Left>(i)));
+	}
+	CHECK(names.size() == static_cast<std::size_t>(Left::kTimedUnread) + 1);
+	CHECK(!names.contains("?"));
+}
+
+TEST("quest runs: a place counts when an alias is picked from it, and a script's handle names its quest")
+{
+	using QuestRunRules::HandleOfQuest;
+	using QuestRunRules::PicksFrom;
+	CHECK(PicksFrom({ { 2, 0x19157, 0x192BE } }, { 2 }));
+	CHECK(PicksFrom({ { 1, 0x10, 0 }, { 2, 0x19157, 0x192BE } }, { 5, 2 }));
+	CHECK(!PicksFrom({ { 2, 0x19157, 0x192BE } }, { 3 }));
+	CHECK(!PicksFrom({ { 2, 0x19157, 0x192BE } }, {}));
+	CHECK(!PicksFrom({}, { 2 }));
+
+	CHECK(HandleOfQuest(0x0000FFFF000E0E04, 0xE0E04));   // the quest's own
+	CHECK(HandleOfQuest(0x00000004000E0E04, 0xE0E04));   // its alias 4's
+	CHECK(!HandleOfQuest(0x0000FFFF000E0E0C, 0xE0E04));  // another quest's
+	CHECK(!HandleOfQuest(0x00010004000E0E04, 0xE0E04));  // a thing in a container
+	CHECK(!HandleOfQuest(0x00020001000E0E04, 0xE0E04));  // a magic effect on an actor
+	CHECK(!HandleOfQuest(0x0000FFFF00000000, 0));
+}
+
+TEST("quest follower: a shared quest is started again for the host's place once, and with nothing given it runs as the run all the same")
+{
+	using QuestRunRules::Act;
+	QuestRunRules::Follower f;
+	auto                    here = RunsHere(false);
+	here.running = true;
+	f.Hear(Filled(0x10, 1, { Loc(2, 0x60) }), here, T0);
+	CHECK(f.Due(0x10, here, T0) == Act::kAdopt);
+	CHECK(f.Restart(0x10, T0));
+	CHECK(f.Hold(0x10));  // its stages wait
+	here.running = false;
+	CHECK(f.Due(0x10, here, T0 + 1s) == Act::kStart);
+	f.StartMade(0x10, {});  // the host's place would not go: this game's own picks
+	here.running = true;
+	CHECK(f.Due(0x10, here, T0 + 2s) == Act::kStarted);
+	CHECK(f.TakeLate(0x10));
+	CHECK(f.Ours(0x10));
+	CHECK(!f.Restart(0x10, T0 + 3s));
 }
