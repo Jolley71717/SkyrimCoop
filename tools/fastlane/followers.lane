@@ -234,7 +234,7 @@ expect engine 14 3d == 1 60
 dev console 00013482.moveto player -- set-up: the smith
 expect engine 00013482 3d == 1 10
 dev console tcl -- set-up: our player flies, whatever the ground
-bot leader --radius 60 --seconds 110 --do '2:follower:13482;7:claim:13482:follower;7.5:keep:13482:13475;35:place:0:$WS:${X-4000}:$Y:$Z;45:place:0:$WS:${X-8000}:$Y:$Z;55:place:0:$WS:${X-12000}:$Y:$Z;65:place:0:$WS:${X-16000}:$Y:$Z'
+bot leader --live 1 --radius 60 --seconds 240 --do '2:follower:13482;7:claim:13482:follower;7.5:keep:13482:13475;35:place:0:$WS:${X-4000}:$Y:$Z;45:place:0:$WS:${X-8000}:$Y:$Z;55:place:0:$WS:${X-12000}:$Y:$Z;65:place:0:$WS:${X-16000}:$Y:$Z'
 log LEADER bot:leader 'welcomed as player ([0-9]+)'
 wait until bot:leader 'owner 00013482 player $LEADER .ours.' 20
 wait until game 'Followers: our 00013482 is out of sight' 10
@@ -271,6 +271,9 @@ expect reply ' local=00013482 ' -- the friend's is far, and our own is at home
 
 step travel
 need game
+tell bot:leader dismiss 13482 -- set-up: the server keeps a follower for a player who left for two minutes
+tell bot:leader quit
+wait 2
 dev console 00013482.moveto player -- set-up: the smith beside our player, who hires him
 expect engine 00013482 3d == 1 10
 bot rider --live 1 --radius 60 --seconds 170 --do '2:follower:13482;7:claim:13482:follower;7.5:keep:13482:13475'
@@ -297,6 +300,7 @@ expect engine 00013482 x > ${SX-3000}
 expect engine 00013482 x < ${SX+3000}
 dev followers
 expect reply ' waiting=00013482:1 '
+tell bot:rider dismiss 13482 -- they part with him, and so he is not kept for them
 tell bot:rider quit
 expect exit bot:rider 0
 wait until game 'Followers: our 00013482 follows again' 15

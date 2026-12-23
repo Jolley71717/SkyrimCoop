@@ -190,7 +190,7 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `scene` `commandedBy` `fade` `talking` | what the game's answer to an activation goes by too: the scene it is in; who commands it; its fade (0 none, 1 in, 2 out, 3 to 6 teleporting or going); in a talk with our player (`none`: not in high process) |
 | `skyWeather` `skyOverride` `skyDefault` `skyLeaving` | our player only: the sky's weather, the one held over the climate, the climate's own, the one a change under way is leaving |
 
-Three words of this runner's own:
+Words of this runner's own:
 
 - `tell bot:<name> <verb ...>`: a line of the bot's script (`bot/Script.h`, no time before it), said as the lane gets there.
   The bot is started with `--live 1`; with `--relative 1` its points are offsets from where the player stood.

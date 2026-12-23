@@ -60,9 +60,9 @@ wait until bot:ann 'heard [0-9]+ states' 60
 # Three at once, one of them joining late; one's clothes off and on, one's head another beside heads that must stay.
 step several
 need game
-bot bea --live 1 --mirror once --mirror-player 1 --relative 1 --at 90,0,0 --seconds 280 --do 1:wear:theirs;60:wear:none;75:wear:theirs;90:wear:none;105:wear:theirs
+bot bea --live 1 --mirror once --mirror-player 1 --relative 1 --at 90,0,0 --seconds 400 --do 1:wear:theirs;60:wear:none;75:wear:theirs;90:wear:none;105:wear:theirs
 bot cat --mirror once --mirror-player 1 --relative 1 --at 0,90,0 --seconds 200 --do 1:wear:theirs;140:mirror
-bot dan --live 1 --mirror once --mirror-player 1 --relative 1 --at -90,0,0 --seconds 280 --do 1:wear:theirs
+bot dan --live 1 --mirror once --mirror-player 1 --relative 1 --at -90,0,0 --seconds 400 --do 1:wear:theirs
 wait until bot:dan 'mirrors mod looks 6' 40
 wait 35
 dev modlooks compare
