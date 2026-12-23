@@ -4,6 +4,7 @@
 #include "game/Effects.h"
 #include "game/EntryHook.h"
 #include "game/NpcSync.h"
+#include "game/OutOfSight.h"
 #include "game/PeaceRules.h"
 #include "game/RemotePlayers.h"
 #include "game/Shots.h"
@@ -171,6 +172,11 @@ namespace StandInPeace
 		{
 			const auto i = static_cast<std::size_t>(a_ask);
 			asked[i].fetch_add(1, std::memory_order_relaxed);
+			// One of ours out of sight is left alone by all, and leaves all alone (OutOfSight.h).
+			if ((a_asker && OutOfSight::Has(a_asker->GetFormID())) || (a_other && OutOfSight::Has(a_other->GetFormID()))) {
+				refused[i].fetch_add(1, std::memory_order_relaxed);
+				return true;
+			}
 			if (!RemotePlayers::AnyStandIn()) {
 				return false;
 			}

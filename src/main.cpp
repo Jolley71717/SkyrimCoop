@@ -343,7 +343,7 @@ namespace
 		if (!NpcSync::Install()) {
 			logs::warn("NPCs: copies of the NPCs this game runs show no actions in the others' games (the graph notify is not hooked)");
 		}
-		Followers::Install();  // a quest that switches off one of ours that is out of sight is heard (says why if not)
+		Followers::Install();  // ours of a friend's follower out of sight while a copy shows them (says why if not)
 		Reactions::Install();  // our player's hits, for the copies' hit reactions they cause
 		PlayerHits::Install();  // a copy's melee blow lands only on a player it fights here (says why if not)
 		PathGuard::Install();  // the game's own fault with a rider who has no path (says why if not)
@@ -452,7 +452,7 @@ namespace
 			Shots::BeforeSave();    // our launches ended first: none is in the save
 			LooseObjects::BeforeSave();  // what a friend holds falls: no copy is saved keyframed
 			LootSync::BeforeSave(MessageText(a_msg));  // our takes since the frame read while the spawns' bodies they came from are here
-			Followers::BeforeSave();  // none told to wait, out of sight, or counted as hired for a friend is saved so
+			Followers::BeforeSave();  // none told to wait or counted as hired for a friend is saved so
 			NpcSync::BeforeSave();  // copies of spawns first: the stand-ins' save guard names them
 			WorldObjects::BeforeSave();  // what was lent to a stand-in for a friend's use is taken back first
 			RemotePlayers::BeforeSave();
@@ -574,7 +574,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 356 bytes today: RemotePlayers' 33 and 34 bytes, NpcSync's 33, Followers' 34, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, FaceHook's two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame, update and shutdown calls 14 each, TextureRelease's branch 14, PathGuard's call 14; the hooks of tables
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 403 bytes today: RemotePlayers' 33 and 34 bytes, NpcSync's 33, OutOfSight's 33 and 34 and its call 14, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, FaceHook's two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame, update and shutdown calls 14 each, TextureRelease's branch 14, PathGuard's call 14; the hooks of tables
 	// need none). Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(512);

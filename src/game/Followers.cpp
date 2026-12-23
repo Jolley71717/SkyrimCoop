@@ -4,20 +4,18 @@
 #include "MainThread.h"
 #include "Text.h"
 #include "game/Conversations.h"
-#include "game/EntryHook.h"
 #include "game/FollowerRules.h"
 #include "game/Furniture.h"
 #include "game/Knocks.h"
 #include "game/LocalPlayer.h"
+#include "game/OutOfSight.h"
 #include "game/Pairs.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
-#include "game/VtableHook.h"
 
 #include <array>
 #include <format>
 #include <map>
-#include <mutex>
 #include <optional>
 #include <set>
 #include <utility>
@@ -61,8 +59,7 @@ namespace Followers
 		std::uint32_t                          talked = 0;    // the friend's follower our player talks with, or did last
 		std::array<FollowerRules::HireGate, std::size(HIRE_COUNTS)> gates;
 
-		std::mutex            unseenLock;  // the hooks below run on the scripts' threads
-		FollowerRules::Unseen unseen;      // ours switched off while a copy of the friend's is near
+		FollowerRules::Unseen                  unseen;        // ours out of sight while a copy of the friend's is near
 
 		RE::Actor* ActorById(std::uint32_t a_id)
 		{
@@ -88,9 +85,7 @@ namespace Followers
 		{
 			if (const auto values = a_actor->AsActorValueOwner()) {
 				values->SetActorValue(RE::ActorValue::kWaitingForPlayer, a_wait ? 1.0f : 0.0f);
-				if (!a_actor->IsDisabled()) {
-					a_actor->EvaluatePackage(false, false);  // (one switched off has no AI: it looks as it is switched on)
-				}
+				a_actor->EvaluatePackage(false, false);
 			}
 		}
 
@@ -109,25 +104,21 @@ namespace Followers
 			return out;
 		}
 
-		// Whether a quest of ours needs them seen and spoken to now, by the game's own data: an objective in our journal points
-		// to them, or a scene has them.
+		// Whether a quest of ours needs them seen and spoken to now, by the game's own data: a scene has them, or a running quest
+		// does (one of its aliases holds them) with an objective in our journal, whatever that one points to: a talk with them may
+		// be what it asks for all the same. Not the follower quest, which has every follower.
 		bool QuestNeeds(RE::Actor* a_actor)
 		{
 			if (a_actor->GetCurrentScene()) {
 				return true;
 			}
 			for (const auto& [quest, alias] : AliasesOf(a_actor)) {
-				if (!quest->IsEnabled()) {
+				if (quest->GetFormID() == FOLLOWER_QUEST || !quest->IsEnabled()) {
 					continue;
 				}
 				for (const auto objective : quest->objectives) {
-					if (!objective || objective->state.get() != RE::QUEST_OBJECTIVE_STATE::kDisplayed || !objective->targets) {
-						continue;
-					}
-					for (std::uint32_t i = 0; i < objective->numTargets; ++i) {
-						if (const auto target = objective->targets[i]; target && target->alias == alias->aliasID) {
-							return true;
-						}
+					if (objective && objective->state.get() == RE::QUEST_OBJECTIVE_STATE::kDisplayed) {
+						return true;
 					}
 				}
 			}
@@ -319,43 +310,6 @@ namespace Followers
 
 		// ---- ours out of sight ----
 
-		// Switched off by the game's own Disable (Character's slot 0x89: +6754E0, ID 37267; SE +5D2360, ID 36278; it is done a
-		// moment later, by the task it queues), which leaves them where they are, their things, their hire and their quests'
-		// aliases with them; switched on by its Enable (ID 19800; SE +298190, ID 19373), at once.
-		thread_local bool ourDisable = false;
-
-		// The game switches one off that we have switched off already (a script, or the parent its state follows): then they stay
-		// off by its word when ours ends. A script's Disable is lost on one that is off (+A56710, ID 56491; SE +9A93E0, ID
-		// 56037: it looks at the flag first and does nothing), so it is heard where it begins.
-		void HeardDisable(const RE::TESObjectREFR* a_ref)
-		{
-			if (!a_ref || ourDisable) {
-				return;
-			}
-			std::scoped_lock l{ unseenLock };
-			if (unseen.Theirs(a_ref->GetFormID())) {
-				logs::info("Followers: the game switches our {:08X} off itself: left so", a_ref->GetFormID());
-			}
-		}
-
-		constexpr std::size_t DISABLE_INDEX = 0x89;
-		using DisableFn = void (*)(RE::Actor*);
-		DisableFn originalDisable = nullptr;
-		void      DisableHook(RE::Actor* a_this)
-		{
-			HeardDisable(a_this);
-			originalDisable(a_this);
-		}
-
-		constexpr std::array<std::uint8_t, 6> SCRIPT_DISABLE_START{ 0x48, 0x8B, 0xC4, 0x57, 0x41, 0x56 };  // mov rax, rsp; push rdi; push r14 (both versions)
-		using ScriptDisableFn = bool (*)(RE::TESObjectREFR*, bool, bool, void*, std::uint32_t);
-		ScriptDisableFn originalScriptDisable = nullptr;
-		bool            ScriptDisableHook(RE::TESObjectREFR* a_ref, bool a_fade, bool a_wait, void* a_vm, std::uint32_t a_stack)
-		{
-			HeardDisable(a_ref);
-			return originalScriptDisable(a_ref, a_fade, a_wait, a_vm, a_stack);
-		}
-
 		bool Free(RE::Actor* a_actor)
 		{
 			const auto               player = RE::PlayerCharacter::GetSingleton();
@@ -364,50 +318,36 @@ namespace Followers
 				return false;  // our player rides them
 			}
 			return Conversations::TalkTarget() != a_actor->GetFormID() && !Riding::Seated(a_actor) && !a_actor->IsOnMount() && !Furniture::Held(a_actor) &&
-			       !Pairs::Held(a_actor) && !Knocks::Held(a_actor) && !a_actor->IsInKillMove();
+			       !Pairs::Held(a_actor) && !Knocks::Held(a_actor) && !a_actor->IsInKillMove() && !a_actor->IsInCombat();
 		}
 
-		void TendUnseen(const std::set<std::uint32_t>& a_wanted)
+		void TendUnseen(const std::set<std::uint32_t>& a_near)
 		{
 			const auto now = Clock::now();
-			auto       ids = a_wanted;
-			{
-				std::scoped_lock l{ unseenLock };
-				ids.merge(unseen.Known());
-			}
+			auto       ids = a_near;
+			ids.merge(unseen.Known());
 			for (const auto id : ids) {
 				const auto actor = ActorById(id);
-				if (!actor) {
-					std::scoped_lock l{ unseenLock };
-					unseen.Theirs(id);  // gone from our world
+				if (!actor || actor->IsDisabled()) {
+					unseen.Forget(id);  // gone from our world, or switched off by the game: neither is ours to change
 					continue;
 				}
-				const bool may = Free(actor);
-				auto       what = FollowerRules::Unseen::Do::kNothing;
-				{
-					std::scoped_lock l{ unseenLock };
-					what = unseen.Tend(id, a_wanted.contains(id), actor->IsDisabled(), may, now);
-				}
-				// (outside the lock: the game may come by the hooks above for what is switched along with them)
-				if (what == FollowerRules::Unseen::Do::kHide) {
-					ourDisable = true;
-					actor->Disable();
-					ourDisable = false;
+				const bool was = unseen.Has(id);
+				const bool is = unseen.Tend(id,
+					{ .copyNear = a_near.contains(id), .apart = apart.contains(id) && !actor->IsDead(), .drawn = actor->Is3DLoaded(), .free = Free(actor) }, now);
+				if (is && !was) {
 					logs::info("Followers: our {:08X} is out of sight: a copy of the friend's is near", id);
-				} else if (what == FollowerRules::Unseen::Do::kShow) {
-					actor->Enable(false);
+				} else if (was && !is) {
 					logs::info("Followers: our {:08X} is back in sight, where they were", id);
 				}
 			}
+			OutOfSight::Keep(unseen.Known());
 		}
 
 		void ShowAll()
 		{
-			{
-				std::scoped_lock l{ unseenLock };
-				unseen.Leave();
-			}
-			TendUnseen({});
+			unseen.Clear();
+			OutOfSight::Keep({});
 		}
 
 		void Forget()
@@ -428,7 +368,6 @@ namespace Followers
 		// What the session did to our world, undone.
 		void Undo()
 		{
-			ShowAll();
 			for (std::size_t i = 0; i < gates.size(); ++i) {
 				SetHireCount(i, false);
 			}
@@ -442,10 +381,7 @@ namespace Followers
 
 	void Install()
 	{
-		REL::Relocation<std::uintptr_t> character{ RE::VTABLE_Character[0] };
-		VtableHook::Slot<DisableFn>(character.address(), DISABLE_INDEX, &DisableHook, originalDisable, "Followers", "Character's disable");
-		EntryHook::Hook<ScriptDisableFn>(REL::RelocationID(56037, 56491).address(),  // +A56710; SE +9A93E0
-			SCRIPT_DISABLE_START, &ScriptDisableHook, originalScriptDisable, "Followers", "scripts' Disable", "a quest that switches a friend's follower off here while a copy shows them has them on again after");
+		OutOfSight::Install();
 	}
 
 	void Started(std::uint32_t a_ourId)
@@ -501,18 +437,16 @@ namespace Followers
 		}
 	}
 
-	void KeepUnseen(const std::set<std::uint32_t>& a_wanted)
+	void KeepUnseen(const std::set<std::uint32_t>& a_near)
 	{
-		if (active) {
-			TendUnseen(a_wanted);
+		if (active && OutOfSight::Ready()) {
+			TendUnseen(a_near);
 		}
 	}
 
-	void Idle()
+	bool IsUnseen(std::uint32_t a_id)
 	{
-		if (!active && LocalPlayer::InWorld()) {
-			TendUnseen({});  // one whose switching off came after the session's end
-		}
+		return OutOfSight::Has(a_id);
 	}
 
 	void BeforeSave()
@@ -526,6 +460,7 @@ namespace Followers
 	void BeforeLoad()
 	{
 		if (active) {
+			ShowAll();
 			Undo();
 		}
 		ForgetWorld();
@@ -534,6 +469,7 @@ namespace Followers
 	void Clear()
 	{
 		if (active) {
+			ShowAll();
 			Undo();
 		}
 		Forget();
@@ -545,8 +481,7 @@ namespace Followers
 	void ForgetWorld()
 	{
 		Forget();
-		std::scoped_lock l{ unseenLock };
-		unseen.Clear();
+		ShowAll();
 	}
 
 	bool IsFollower(std::uint32_t a_id)
@@ -575,17 +510,12 @@ namespace Followers
 			return out.empty() ? std::string{ "none" } : out;
 		};
 		const auto id = [](std::uint32_t a_id) { return std::format("{:08X}", a_id); };
-		std::set<std::uint32_t> off;
-		{
-			std::scoped_lock l{ unseenLock };
-			off = unseen.Known();
-		}
 		const auto count = RE::TESForm::LookupByID<RE::TESGlobal>(HIRE_COUNTS[0]);
-		return std::format("us={} ours={} waiting={} owners={} apart={} unseen={} hired={:.0f}", ourId, list(roster.Living(), id), list(held, [](const auto& a_one) {
+		return std::format("us={} ours={} waiting={} owners={} apart={} unseen={} {} hired={:.0f}", ourId, list(roster.Living(), id), list(held, [](const auto& a_one) {
 				const auto actor = ActorById(a_one.first);
 				const auto values = actor ? actor->AsActorValueOwner() : nullptr;
 				return std::format("{:08X}:{:.0f}", a_one.first, values ? values->GetActorValue(RE::ActorValue::kWaitingForPlayer) : -1.0f);
 			}),
-			list(owners, [](const auto& a_one) { return std::format("{:08X}:{}", a_one.first, a_one.second); }), list(apart, id), list(off, id), count ? count->value : -1.0f);
+			list(owners, [](const auto& a_one) { return std::format("{:08X}:{}", a_one.first, a_one.second); }), list(apart, id), list(unseen.Known(), id), OutOfSight::Describe(), count ? count->value : -1.0f);
 	}
 }

@@ -29,6 +29,7 @@
 #include "game/Riding.h"
 #include "game/Downed.h"
 #include "game/GameThread.h"
+#include "game/OutOfSight.h"
 #include "game/Pairs.h"
 #include "game/Allies.h"
 #include "game/Followers.h"
@@ -1002,7 +1003,7 @@ namespace Session
 		LookForJoin();
 		GameThread::Stage("DropSync::Idle");
 		DropSync::Idle();  // in a session or not: copies on their way out, our items back after one
-		Followers::Idle();  // ... and ours that were out of sight back in it
+		OutOfSight::Frame();  // 3D made anew since the last frame
 		TryAgain();
 		if (Config::Get().host && !autoHosted && role == Role::kNone && !keeper.Trying() && LocalPlayer::InWorld()) {
 			autoHosted = true;

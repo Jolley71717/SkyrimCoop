@@ -1775,6 +1775,14 @@ namespace DevCommands
 			add("temp", flag((formFlags & RE::TESForm::RecordFlags::kTemporary) != 0));
 			add("deleted", flag(actor->IsDeleted()));
 			add("disabled", flag(actor->IsDisabled()));
+			// culled at the root of its 3D; the engine's own word on whether anything hits it (none: all does; saved: by its own
+			// flag, which a save keeps; told: with no such flag, its base's or ours, OutOfSight.h); whether other characters walk
+			// through it
+			const auto root = actor->Get3D();
+			add("culled", root ? flag(root->GetAppCulled()) : "none");
+			add("ghost", !actor->IsGhost() ? "none" : actor->extraList.HasType(RE::ExtraDataType::kGhost) ? "saved" : "told");
+			const auto controller = actor->GetCharController();
+			add("walkThrough", controller ? flag(controller->flags.all(RE::CHARACTER_FLAGS::kNoCharacterCollisions)) : "none");
 			// marked for the engine to end the form as its cell lets go of it (EngineDelete)
 			add("wantsDelete", flag(actor->inGameFormFlags.all(RE::TESForm::InGameFormFlag::kWantsDelete)));
 			// markers: a map marker of its own (ExtraMapMarker), and, for a friend's stand-in, our compass layer of

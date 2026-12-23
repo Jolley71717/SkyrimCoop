@@ -3,7 +3,7 @@
 # hired. Our player's own follower's body stays open to them. And a copy shows a friend's, while ours stays where he is.
 #   tools\fastlane\fastlane.ps1 followers
 # Stand anywhere, with no follower: the lane jumps to a test hall and to Riverwood. It writes and loads saves of its own,
-# SkyrimCoopLane and two beside it, and no other. Load a save after it. About twelve minutes.
+# SkyrimCoopLane and three beside it, and no other. Load a save after it. About fifteen minutes.
 # Without this feature the step `second` fails: the server names no owner, and ours goes along with our player.
 title a follower has one owner, a second player's waits, a copy shows a friend's and ours stays where he is
 
@@ -72,6 +72,58 @@ wait 4
 dev followers
 expect reply ' ours=none .*owners=none .*hired=0$'
 
+step unload
+need game
+dev console 00013486.moveto player -- set-up: nobody's follower now, and one whose reference goes when his cell does
+expect engine 00013486 3d == 1 10
+dev console 00013486.additem 1397E 3 -- set-up: three daggers, which are no part of what the game deals him
+wait 3
+set HAS 'loot inv 00013486' ' items=[0-9]+ [|] (.+)$'
+bot keeper --radius 60 --seconds 110 --do '2:follower:13486;7:claim:13486:follower;7.5:keep:13486:13479;100:dismiss:13486'
+wait until game 'Followers: our 00013486 is out of sight' 30
+expect engine 00013486 culled == 1 5 -- not drawn, though his 3D is here
+expect engine 00013486 3d == 1
+expect engine 00013486 walkThrough == 1 -- in nobody's way
+expect engine 00013486 ghost == told -- hit by nothing, as the engine itself answers, and no save knows
+dev describe 00013486
+expect reply ' disabled=0 ' -- never switched off
+dev npcs 00013486
+expect reply ' local=FF[0-9A-F]{6} .* role=copy ' -- a copy shows the friend's
+dev console save SkyrimCoopLane -- set-up: three saves with him out of sight
+wait 6
+dev console save SkyrimCoopLane
+wait 6
+dev console save SkyrimCoopLane
+wait 6
+dev followers
+expect reply ' unseen=00013486 ' -- no save brought him out
+dev loot inv 00013486
+expect reply ' [|] $HAS$' -- and none touched what he has
+dev console coc RiverwoodSleepingGiantInn -- away, him still out of sight
+wait 8
+expect engine 14 3d == 1 60
+dev console pcb -- set-up: the hall is let go of, and he with it
+wait 4
+dev followers
+expect reply ' unseen=none '
+dev console save SkyrimCoopLaneGone -- set-up
+wait 6
+expect exit bot:keeper 0
+dev console load SkyrimCoopLaneGone
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+dev console coc WarehouseBookshelves -- set-up: back to him
+wait 8
+expect engine 14 3d == 1 60
+expect engine 00013486 3d == 1 20
+dev describe 00013486
+expect reply ' disabled=0 ' -- there, and seen
+expect engine 00013486 culled == 0
+expect engine 00013486 ghost == none
+expect engine 00013486 walkThrough == 0
+dev loot inv 00013486
+expect reply ' [|] $HAS$' -- with all he had
+
 step own-body
 need game
 dev console 00013486.setplayerteammate 1 -- set-up: our player's own follower, nobody else's
@@ -119,11 +171,12 @@ wait until game 'Followers: our 00013491 is out of sight' 10
 wait 3
 dev npcs 00013491
 expect reply ' local=FF[0-9A-F]{6} .* role=copy ' -- a copy shows the friend's
-expect engine 00013491 3d == 0 -- and ours is not seen beside him
+expect engine 00013491 culled == 1 5 -- and ours is not seen beside him
 wait until bot:second 'do died 13491' 40
 wait until bot:second 'do dismiss 13491' 15
 wait until game 'Followers: our 00013491 is back in sight' 15
 expect engine 00013491 dead == 1 20 -- the session's death is his too
+expect engine 00013491 culled == 0 5 -- and his body is seen
 wait 2
 dev use 00013491
 wait 2
@@ -148,9 +201,16 @@ wait 3
 set HX 'describe 00013482' ' x=(-?[0-9.]+)'
 dev npcs 00013482
 expect reply ' local=FF[0-9A-F]{6} .* role=copy ' -- a copy shows the friend's, though ours is right here
-dev console save SkyrimCoopLaneSeen -- set-up
-wait until game 'Followers: our 00013482 is back in sight' 10 -- on again before it is written
-wait until game 'Followers: our 00013482 is out of sight' 15 -- and off after
+expect engine 00013482 culled == 1 5
+dev describe 00013482
+expect reply ' disabled=0 '
+dev lookat 00013482 -- our player looks at him all the same
+wait 3
+dev pickinfo 00013482
+expect reply ' target=(?!00013482)' -- and the crosshair does not find him
+dev followers
+expect reply ' pick:[1-9]' -- it passed over him
+dev lookat stop
 wait until bot:leader 'do place' 40
 dev console player.setpos x ${X-4000} -- our player goes with them
 wait 10
@@ -174,10 +234,9 @@ bot third --radius 60 --seconds 45 --do '2:follower:13482;7:claim:13482:follower
 wait until game 'Followers: our 00013482 is out of sight' 40
 wait 2
 dev console 00013482.disable -- as a quest would, while he is out of sight
-wait until game 'Followers: the game switches our 00013482 off itself' 5
 expect exit bot:third 0
 wait 8
 dev describe 00013482
-expect reply ' disabled=1 ' -- by its word he stays off
+expect reply ' disabled=1 ' -- by its word he stays off, nothing of ours has him on again
 dev console 00013482.enable
 dev console tcl

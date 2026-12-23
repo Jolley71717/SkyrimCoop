@@ -26,22 +26,21 @@ namespace Followers
 	void Heard(const Protocol::FollowerOwners& a_msg);
 	// The session ended: ours that waited follow again, and what was shut or turned down is as before.
 	void Clear();
-	// Every frame, in a session or not.
-	void Idle();
 	// Another save is about to be loaded: undone in this world first, which stays if the load fails.
 	void BeforeLoad();
 	// A load or a new game: nothing done to the old world is undone in the new one.
 	void ForgetWorld();
-	// Nothing of the session is in a save: undone before it, done again after.
+	// Nothing of the session is in a save: undone before it, done again after (what is out of sight stays so: no save knows).
 	void BeforeSave();
 
 	// By the reference's id: a player's follower in the session; a friend's, and so not to go with our player.
 	[[nodiscard]] bool IsFollower(std::uint32_t a_id);
 	[[nodiscard]] bool IsFriends(std::uint32_t a_id);
-	// A friend's that a placed copy shows and ours never does; and those of ours to keep out of sight now, the copy near (from
-	// NpcSync, once a tick, outside its lock).
+	// A friend's that a placed copy shows and ours never does; and those whose copy is near our player now (from NpcSync, once
+	// a tick, outside its lock): ours are out of sight meanwhile (OutOfSight.h).
 	[[nodiscard]] bool Apart(std::uint32_t a_id);
-	void               KeepUnseen(const std::set<std::uint32_t>& a_wanted);
+	void               KeepUnseen(const std::set<std::uint32_t>& a_near);
+	[[nodiscard]] bool IsUnseen(std::uint32_t a_id);
 
 	// Developer channel `followers`: ours, those of them that wait, whose each is in the session, which a copy
 	// shows, which of ours are out of sight, and the hire count.

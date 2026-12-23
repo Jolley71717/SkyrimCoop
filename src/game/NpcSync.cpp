@@ -2042,7 +2042,7 @@ namespace NpcSync
 				Protocol::PlayerState at;
 			};
 			std::vector<Work> work;
-			std::set<std::uint32_t> unseen;  // ours of friends' followers that a copy near our player shows (Followers::KeepUnseen)
+			std::set<std::uint32_t> apartNear;  // friends' followers a copy near our player shows, ours loaded too (Followers::KeepUnseen)
 			std::size_t       placing = 0;  // copies of load-order NPCs placed this tick (NpcRules::PLACED_A_TICK)
 			// The speaker of our player's conversation (its Dialogue Menu open), or the actor our player just activated (its
 			// greeting begins on the activation, before the menu opens: Conversations::TalkTarget): a copy of it runs its own
@@ -2180,12 +2180,12 @@ namespace NpcSync
 						ours = { .drawn = on && found->Is3DLoaded(), .coming = on && !found->Is3DLoaded() && cell->IsAttached(), .dead = found && found->IsDead() };
 						// A friend's follower: a placed copy shows them, and ours stays where it is, out of sight while that
 						// copy is near (FollowerRules::Apart).
-						if (othersRun && Followers::Apart(key.id)) {
+						if (othersRun && !ours.dead && Followers::Apart(key.id)) {
 							const bool here = sample && a_here && SameSpace(sample->state, *a_here) && NpcRules::CopyMode(true, true, Distance(sample->state, *a_here)) == NpcRules::Mode::kMirror;
 							if ((here || keepBody) && cell && cell->IsAttached()) {
-								unseen.insert(key.id);
+								apartNear.insert(key.id);
 							}
-							ours.coming = ours.drawn || ours.coming;  // placed once ours is out of sight
+							ours.coming = (ours.drawn || ours.coming) && !Followers::IsUnseen(key.id);  // placed once ours is out of sight
 							ours.drawn = false;
 						}
 						const auto by = NpcRules::WhoShows(ours, keepBody);
@@ -2347,7 +2347,7 @@ namespace NpcSync
 				}
 			}
 			ResetLetGo();
-			Followers::KeepUnseen(unseen);
+			Followers::KeepUnseen(apartNear);
 			// What calls the game at length (placing, equipping) runs outside the lock: the hook takes it on job threads,
 			// and a placed actor's first update may come at once.
 			for (const auto& job : work) {

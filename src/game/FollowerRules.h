@@ -127,15 +127,14 @@ namespace FollowerRules
 	// ---- ours of a friend's follower ----
 
 	// A friend's follower is shown by a placed copy (NpcRules::WhoShows), and ours stays where our game has them: never moved,
-	// so no save has them elsewhere. While the copy is near, ours is out of sight (switched off, the game's own way), so there
-	// are never two. All that is needed, and all that is undone, is said here.
+	// so no save has them elsewhere. While the copy is near, ours is out of sight (OutOfSight.h), so there are never two.
 	struct ApartFacts
 	{
 		bool friends = false;  // a friend's in the session
 		bool ours = false;     // our player's follower too
 		bool waits = false;    // ... and waiting, so not going along
 		bool dead = false;     // ours is
-		bool needed = false;   // a quest of ours points our player to them now, or has them in a scene
+		bool needed = false;   // a quest of ours has them, with an objective in our journal, or a scene has them
 	};
 	// Not ours that goes along with our player (a quest's own companion: she is near them anyway), nor one our own quest needs
 	// seen and spoken to: those show the friend's themselves, as any NPC does.
@@ -144,62 +143,49 @@ namespace FollowerRules
 		return a_facts.friends && !a_facts.dead && !a_facts.needed && (!a_facts.ours || a_facts.waits);
 	}
 
-	// Ours switched off and on again. The game's switching off comes a moment after it is asked for.
+	// Which of ours are out of sight. Nothing of it is in a save (OutOfSight.h), so it needs no undoing before one.
 	class Unseen
 	{
 	public:
-		static constexpr auto SHOW_AFTER = 3s;  // after the copy was last near: not on and off at the edge of its reach
-		static constexpr auto TAKES_WITHIN = 2s;
-		enum class Do
+		static constexpr auto SHOW_AFTER = 3s;  // after the copy was last near: not in and out at the edge of its reach
+
+		struct Facts
 		{
-			kNothing,
-			kHide,
-			kShow,
+			bool copyNear = false;   // the friend's copy is near our player, and ours in a cell that is loaded
+			bool apart = false;  // still a friend's that a copy shows (Apart), and ours alive
+			bool drawn = false;  // ours has 3D
+			bool free = false;   // nothing holds them: a talk, a mount, a pair, a fight
 		};
 
-		// Once a tick for each wanted and each known. a_off: switched off now; a_may: nothing holds them (a talk, a mount).
-		Do Tend(std::uint32_t a_id, bool a_wanted, bool a_off, bool a_may, Clock::time_point a_now)
+		// Once a tick for each that is near and each known. Whether they are out of sight now.
+		bool Tend(std::uint32_t a_id, const Facts& a_facts, Clock::time_point a_now)
 		{
 			const auto it = all.find(a_id);
 			if (it == all.end()) {
-				if (!a_wanted || a_off || !a_may) {
-					return Do::kNothing;  // (one the game itself has switched off is not ours to switch on)
+				if (a_facts.copyNear && a_facts.apart && a_facts.free) {
+					all.emplace(a_id, a_now);
+					return true;
 				}
-				all.emplace(a_id, One{ .wantedAt = a_now, .askedAt = a_now });
-				return Do::kHide;
+				return false;
 			}
-			auto& one = it->second;
-			if (a_wanted) {
-				one.wantedAt = a_now;
-				one.leaving = false;
+			if (a_facts.apart && a_facts.copyNear) {
+				it->second = a_now;
+				return true;
 			}
-			if (!a_off) {
-				if (one.took || a_now - one.askedAt >= TAKES_WITHIN) {
-					all.erase(it);  // switched on by a quest, or it never took: asked anew while wanted
-				}
-				return Do::kNothing;
-			}
-			one.took = true;
-			if (!a_wanted && (one.leaving || a_now - one.wantedAt >= SHOW_AFTER)) {
+			// Needed by a quest, let go or dead: back at once. Not drawn: nothing is left to keep out of sight.
+			if (!a_facts.apart || !a_facts.drawn || a_now - it->second >= SHOW_AFTER) {
 				all.erase(it);
-				return Do::kShow;
+				return false;
 			}
-			return Do::kNothing;
+			return true;
 		}
-		// Shown at the next Tend, without the wait (a save, the session's end).
-		void Leave()
-		{
-			for (auto& [id, one] : all) {
-				one.leaving = true;
-			}
-		}
-		// The game switched them off as well (a quest's script): they stay off, by its word. Whether they were known.
-		bool Theirs(std::uint32_t a_id) { return all.erase(a_id) != 0; }
+		void Forget(std::uint32_t a_id) { all.erase(a_id); }
 
+		[[nodiscard]] bool Has(std::uint32_t a_id) const { return all.contains(a_id); }
 		[[nodiscard]] std::set<std::uint32_t> Known() const
 		{
 			std::set<std::uint32_t> out;
-			for (const auto& [id, one] : all) {
+			for (const auto& [id, at] : all) {
 				out.insert(id);
 			}
 			return out;
@@ -207,13 +193,6 @@ namespace FollowerRules
 		void Clear() { all.clear(); }
 
 	private:
-		struct One
-		{
-			Clock::time_point wantedAt{};
-			Clock::time_point askedAt{};
-			bool              took = false;
-			bool              leaving = false;
-		};
-		std::map<std::uint32_t, One> all;
+		std::map<std::uint32_t, Clock::time_point> all;  // and when the copy was last near
 	};
 }

@@ -4,11 +4,14 @@
 #include "FormTranslate.h"
 #include "NpcBook.h"
 #include "ServerFixture.h"
+#include "SourceTree.h"
 #include "game/FollowerRules.h"
 #include "game/NpcRules.h"
 
 #include <optional>
+#include <regex>
 #include <set>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -328,56 +331,60 @@ TEST("followers: no copy of a player's follower is thrown after their owner")
 TEST("followers: ours goes out of sight while the copy is near, and comes back a while after it left")
 {
 	using FollowerRules::Unseen;
-	using Hide = Unseen::Do;
-	const auto t = Steady::now();
-	Unseen     unseen;
-	CHECK(unseen.Tend(LYDIA, true, false, false, t) == Hide::kNothing);  // talked with, or on a horse
-	CHECK(unseen.Tend(LYDIA, true, false, true, t) == Hide::kHide);
-	CHECK(unseen.Tend(LYDIA, true, false, true, t + 50ms) == Hide::kNothing);  // asked once
-	CHECK(unseen.Tend(LYDIA, true, true, true, t + 100ms) == Hide::kNothing);
-	CHECK(unseen.Tend(LYDIA, false, true, true, t + 1s) == Hide::kNothing);  // the copy just left: it may come back
-	CHECK(unseen.Tend(LYDIA, true, true, true, t + 3s) == Hide::kNothing);
-	CHECK(unseen.Tend(LYDIA, false, true, true, t + 3s + Unseen::SHOW_AFTER - 1ms) == Hide::kNothing);
-	CHECK(unseen.Tend(LYDIA, false, true, true, t + 3s + Unseen::SHOW_AFTER) == Hide::kShow);
+	const auto          t = Steady::now();
+	const Unseen::Facts here{ .copyNear = true, .apart = true, .drawn = true, .free = true };
+	const Unseen::Facts left{ .copyNear = false, .apart = true, .drawn = true, .free = true };
+	Unseen              unseen;
+	CHECK(!unseen.Tend(LYDIA, { .copyNear = true, .apart = true, .drawn = true, .free = false }, t));  // talked with, on a horse, in a fight
+	CHECK(!unseen.Tend(LYDIA, left, t));
+	CHECK(unseen.Tend(LYDIA, here, t));
+	CHECK(unseen.Tend(LYDIA, { .copyNear = true, .apart = true, .drawn = true, .free = false }, t + 100ms));  // out of sight already: nothing holds them
+	CHECK(unseen.Tend(LYDIA, left, t + 1s));  // the copy just left: it may come back
+	CHECK(unseen.Tend(LYDIA, here, t + 3s));
+	CHECK(unseen.Tend(LYDIA, left, t + 3s + Unseen::SHOW_AFTER - 1ms));
+	CHECK(unseen.Known() == std::set{ LYDIA });
+	CHECK(!unseen.Tend(LYDIA, left, t + 3s + Unseen::SHOW_AFTER));
 	CHECK(unseen.Known().empty());
 }
 
-TEST("followers: a save or the session's end has ours back at once, one whose switching off is still to come too")
+TEST("followers: ours is back at once when a quest needs them, the friend lets go, they die, or their cell unloads")
 {
 	using FollowerRules::Unseen;
-	using Hide = Unseen::Do;
-	const auto t = Steady::now();
-	Unseen     unseen;
-	CHECK(unseen.Tend(LYDIA, true, false, true, t) == Hide::kHide);
-	CHECK(unseen.Tend(FAENDAL, true, false, true, t) == Hide::kHide);
-	CHECK(unseen.Tend(LYDIA, true, true, true, t + 100ms) == Hide::kNothing);
-	unseen.Leave();
-	CHECK(unseen.Tend(LYDIA, false, true, true, t + 101ms) == Hide::kShow);
-	CHECK(unseen.Tend(FAENDAL, false, false, true, t + 101ms) == Hide::kNothing);
-	CHECK(unseen.Tend(FAENDAL, false, true, true, t + 150ms) == Hide::kShow);  // now it took
+	const auto          t = Steady::now();
+	const Unseen::Facts here{ .copyNear = true, .apart = true, .drawn = true, .free = true };
+	Unseen              unseen;
+	CHECK(unseen.Tend(LYDIA, here, t));
+	CHECK(unseen.Tend(FAENDAL, here, t));
+	CHECK(!unseen.Tend(LYDIA, { .copyNear = true, .apart = false, .drawn = true, .free = true }, t + 50ms));  // the copy still near: no matter
+	CHECK(unseen.Has(FAENDAL));
+	CHECK(!unseen.Tend(FAENDAL, { .copyNear = false, .apart = true, .drawn = false, .free = true }, t + 50ms));  // no 3D left to hide
 	CHECK(unseen.Known().empty());
-	// Wanted again after the save: the hurry is over.
-	CHECK(unseen.Tend(LYDIA, true, false, true, t + 1s) == Hide::kHide);
-	unseen.Leave();
-	CHECK(unseen.Tend(LYDIA, true, true, true, t + 1100ms) == Hide::kNothing);
-	CHECK(unseen.Tend(LYDIA, false, true, true, t + 1200ms) == Hide::kNothing);
+	// Loaded again by the friend's: hidden before the 3D is made, so nobody sees two for a moment.
+	CHECK(unseen.Tend(FAENDAL, { .copyNear = true, .apart = true, .drawn = false, .free = true }, t + 1s));
+	unseen.Forget(FAENDAL);  // gone from our world, or switched off by a quest
+	CHECK(!unseen.Has(FAENDAL));
 }
 
-TEST("followers: one the game switches off is never switched on by us, and one it switches on is asked anew")
+TEST("followers: what keeps ours out of sight writes nothing that a save keeps")
 {
-	using FollowerRules::Unseen;
-	using Hide = Unseen::Do;
-	const auto t = Steady::now();
-	Unseen     unseen;
-	CHECK(unseen.Tend(LYDIA, true, true, true, t) == Hide::kNothing);  // off before we looked
-	CHECK(unseen.Tend(LYDIA, false, true, true, t + 1min) == Hide::kNothing);
-	CHECK(unseen.Tend(LYDIA, true, false, true, t + 2min) == Hide::kHide);
-	CHECK(unseen.Tend(LYDIA, true, true, true, t + 2min + 1s) == Hide::kNothing);
-	CHECK(unseen.Theirs(LYDIA));  // a quest switches them off while ours are
-	CHECK(!unseen.Theirs(LYDIA));
-	CHECK(unseen.Tend(LYDIA, false, true, true, t + 3min) == Hide::kNothing);
-	CHECK(unseen.Tend(LYDIA, true, false, true, t + 4min) == Hide::kHide);
-	CHECK(unseen.Tend(LYDIA, true, true, true, t + 4min + 1s) == Hide::kNothing);
-	CHECK(unseen.Tend(LYDIA, true, false, true, t + 4min + 2s) == Hide::kNothing);  // a quest switched them on
-	CHECK(unseen.Tend(LYDIA, true, false, true, t + 4min + 3s) == Hide::kHide);
+	// Switched off, ours could stay so in a save after a cell unloaded, and switched on again they got a new leveled gear and lost
+	// what had been done to their values. A ghost by the game's own flag and a block of activation are saved as well.
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	static const std::regex saved{ R"(\b(Disable|Enable|SetGhost|SetExtraFlags|AddChange|SetPosition|SetActorValue|ResetInventory|AllowPCDialogue|Resurrect)\s*\(|formFlags|boolFlags|boolBits|extraList)" };
+	int                     seen = 0;
+	for (const auto& [file, code] : SourceTree::Code(*root, "src")) {
+		if (!file.ends_with("game/OutOfSight.cpp")) {
+			continue;
+		}
+		++seen;
+		std::istringstream lines{ code };
+		std::string        text;
+		for (int number = 1; std::getline(lines, text); ++number) {
+			if (std::regex_search(text, saved)) {
+				Test::Fail(file.c_str(), number, "a change to one of ours that a save keeps: hide them by their 3D and by what the engine is told alone");
+			}
+		}
+	}
+	CHECK(seen == 1);
 }
