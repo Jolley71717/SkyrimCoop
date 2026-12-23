@@ -75,7 +75,7 @@ void EnetServerTransport::Poll(std::vector<TransportEvent>& a_out, int a_waitMs)
 			break;
 		case ENET_EVENT_TYPE_DISCONNECT:
 			if (const auto it = ids.find(event.peer); it != ids.end()) {
-				a_out.push_back({ TransportEvent::Type::kDisconnect, it->second, {} });
+				a_out.push_back({ TransportEvent::Type::kDisconnect, it->second, {}, event.data == Net::GOODBYE });  // 0 for one that timed out
 				peers.erase(it->second);
 				ids.erase(it);
 			}

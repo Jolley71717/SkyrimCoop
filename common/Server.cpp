@@ -835,7 +835,7 @@ void Server::Run()
 	};
 
 	// What a player holds of the session's world goes with them: as they leave the session, or their game goes apart.
-	const auto leaveWorld = [&](const PeerKey& a_key, const Peer& a_peer) {
+	const auto leaveWorld = [&](const PeerKey& a_key, const Peer& a_peer, bool a_goodbye = false) {
 		// The NPC they talked with is free for the others.
 		(void)talks.Left(a_peer.playerId);
 		// Their drops still lying go with them: their game puts each back in its world as it leaves the session.
@@ -889,12 +889,14 @@ void Server::Run()
 		// What they held or threw is nobody's now (the others' games end a hold that stops coming).
 		objects.Leave(a_peer.playerId);
 		bodies.Leave(a_peer.playerId);
-		followers.Left(a_peer.playerId, Clock::now());  // theirs for a while yet, if they come back
+		if (followers.Left(a_peer.playerId, Clock::now(), a_goodbye)) {  // without a goodbye theirs for a while yet, if they come back
+			broadcast(Protocol::Encode(Protocol::FollowerOwners{ followers.All() }), true, &a_key);
+		}
 		rests.Left(a_peer.playerId, Clock::now());  // their yes is not waited for any more, and their own ask ends
 		updateLevel(a_peer.playerId);
 	};
 	// A joined player is gone: the others hear it.
-	const auto left = [&](const PeerKey& a_key, const Peer& a_peer, std::string_view a_why) {
+	const auto left = [&](const PeerKey& a_key, const Peer& a_peer, std::string_view a_why, bool a_goodbye = false) {
 		log(std::format("server: player {} left ({})", a_peer.playerId, a_why));
 		tellDuels(duels.Left(a_peer.playerId));  // before the others forget them: the notice has their name
 		broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_peer.playerId }), true, &a_key);
@@ -912,7 +914,7 @@ void Server::Run()
 			nextSaid = {};
 		}
 		if (!a_peer.apart) {
-			leaveWorld(a_key, a_peer);  // one apart holds nothing of it
+			leaveWorld(a_key, a_peer, a_goodbye);  // one apart holds nothing of it
 		}
 	};
 
@@ -4018,7 +4020,7 @@ void Server::Run()
 							requestsChanged = true;
 						}
 						if (peer.joined) {
-							left(key, peer, "disconnected");
+							left(key, peer, event.goodbye ? "said goodbye" : "disconnected", event.goodbye);
 							players = countPlayers();
 						}
 					}

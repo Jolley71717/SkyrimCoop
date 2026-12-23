@@ -83,7 +83,7 @@ TEST("followers: a player who lost the connection finds theirs still their own, 
 		FollowerBook::Book book;
 		book.Say(1, { LYDIA });
 		book.Say(2, { LYDIA });
-		book.Left(1, t);
+		CHECK(!book.Left(1, t, false));
 		CHECK(!book.Lapse(t + FollowerBook::HOLD - 1s));
 		CHECK(book.Owner(LYDIA) == 1u);
 		CHECK(!book.Say(1, { LYDIA }));  // back
@@ -94,11 +94,46 @@ TEST("followers: a player who lost the connection finds theirs still their own, 
 		FollowerBook::Book book;
 		book.Say(1, { LYDIA });
 		book.Say(2, { LYDIA });
-		book.Left(1, t);
+		CHECK(!book.Left(1, t, false));
 		CHECK(book.Lapse(t + FollowerBook::HOLD));
 		CHECK(book.Owner(LYDIA) == 2u);
 		CHECK(!book.Lapse(t + FollowerBook::HOLD * 2));
 	}
+}
+
+TEST("followers: a player who says goodbye lets go of theirs at once, also of a place in line")
+{
+	const auto t = Steady::now();
+	FollowerBook::Book book;
+	book.Say(1, { LYDIA });
+	book.Say(2, { LYDIA, FAENDAL });
+	book.Say(3, { FAENDAL });
+	CHECK(book.Left(1, t, true));
+	CHECK(book.Owner(LYDIA) == 2u);
+	CHECK(!book.Left(3, t, true));  // was only waiting
+	CHECK(book.Left(2, t, true));
+	CHECK(book.All().empty());
+	CHECK(!book.Lapse(t + FollowerBook::HOLD));  // nothing is held for any of them
+}
+
+TEST("followers: the server gives a follower on as its player says goodbye, and keeps it for one who is only gone")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Ben")));
+	f.fake->Deliver(1, Say({ LYDIA }));
+	f.fake->Deliver(2, Say({ LYDIA, FAENDAL }));
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cid")));
+	const Protocol::FollowerOwners both{ .owners = { { FAENDAL, 2 }, { LYDIA, 1 } } };
+	CHECK(NextOwners(f, 3) == both);
+	f.fake->Goodbye(1);
+	const Protocol::FollowerOwners bens{ .owners = { { FAENDAL, 2 }, { LYDIA, 2 } } };
+	CHECK(NextOwners(f, 3) == bens);
+	CHECK(f.LoggedSoon("server: player 1 left (said goodbye)"));
+	f.fake->Drop(2);
+	REQUIRE(f.LoggedSoon("server: player 2 left (disconnected)"));
+	REQUIRE(f.Join(4, Fixture::MakeHello("Dan")));
+	CHECK(NextOwners(f, 4) == bens);  // still theirs, should they come back
 }
 
 TEST("followers: one made as a game ran is no session's follower")

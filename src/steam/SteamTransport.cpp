@@ -227,6 +227,7 @@ void SteamClient::Run(std::string a_address, std::uint16_t)
 	auto              lastHeard = started;
 	bool              connected = false;
 	bool              hostClosed = false;
+	bool              lost = false;
 
 	const auto receiveData = [&](Clock::time_point a_now) {
 		Drain(api, CHANNEL_TO_CLIENT, [&](const SteamApi::NetworkingMessage& a_message) {
@@ -289,13 +290,14 @@ void SteamClient::Run(std::string a_address, std::uint16_t)
 		}
 		if (connected && now - lastHeard > SteamLink::TIMEOUT) {
 			logs::warn("SteamClient: lost connection to {}", Redact::Alias(host));
+			lost = true;
 			break;
 		}
 		std::this_thread::sleep_for(2ms);
 	}
 
 	if (connected && !hostClosed) {
-		SendTo(api, host, CHANNEL_CONTROL_TO_SERVER, link.Bye(), true);
+		SendTo(api, host, CHANNEL_CONTROL_TO_SERVER, link.Bye(lost), true);
 	}
 	Finish(hostClosed);
 }

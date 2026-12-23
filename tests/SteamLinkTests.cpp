@@ -245,3 +245,32 @@ TEST("steam link: shutdown says goodbye to each open connection, with its number
 	CHECK(SteamLink::NumberOf(side.out.controls[0].second, SteamLink::CONTROL_BYE) == OLD);
 	CHECK(side.host.Count() == 0u);
 }
+
+TEST("steam link: only a goodbye ends a connection as one; a player who lost the host, one gone quiet and one replaced do not say it")
+{
+	const auto goodbye = [](HostSide& a_side) -> std::optional<bool> {
+		for (const auto& event : std::exchange(a_side.events, {})) {
+			if (event.type == Type::kDisconnect) {
+				return event.goodbye;
+			}
+		}
+		return std::nullopt;
+	};
+	const SteamLink::Joiner player{ OLD };
+	auto left = Joined();
+	left.Control(PLAYER, player.Bye());
+	CHECK(goodbye(left) == true);
+	auto lost = Joined();
+	lost.Control(PLAYER, SteamLink::Joiner{ NEW }.Bye(true));
+	CHECK(!goodbye(lost));  // another connection's
+	lost.Control(PLAYER, player.Bye(true));
+	CHECK(goodbye(lost) == false);
+	CHECK((lost.out.closes == std::vector<SteamLink::SteamId>{ PLAYER }));
+	CHECK(lost.host.Count() == 0u);
+	auto quiet = Joined();
+	quiet.Tick(START + SteamLink::TIMEOUT + 1s);
+	CHECK(goodbye(quiet) == false);
+	auto replaced = Joined();
+	replaced.Control(PLAYER, Open(NEW));
+	CHECK(goodbye(replaced) == false);
+}

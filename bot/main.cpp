@@ -1316,8 +1316,9 @@ int main(int argc, char* argv[])
 			Net::Send(peer, Protocol::Encode(Protocol::RestDo{ .ask = restAsk, .what = Protocol::RestDo::kDone, .hours = a_action.value }), true);
 			break;
 		case V::kLeave:
+		case V::kLose:
 			leaving = true;
-			enet_peer_disconnect(peer, 0);
+			enet_peer_disconnect(peer, a_action.verb == V::kLeave ? Net::GOODBYE : 0);
 			break;
 		case V::kRejoin:
 			left = false;
@@ -2212,7 +2213,7 @@ int main(int argc, char* argv[])
 	}
 
 	if (peer && result == 0) {
-		enet_peer_disconnect(peer, 0);
+		enet_peer_disconnect(peer, Net::GOODBYE);
 		enet_host_flush(host);
 	}
 	enet_host_destroy(host);

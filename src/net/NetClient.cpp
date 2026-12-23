@@ -74,7 +74,7 @@ void NetClient::Run(std::string a_address, std::uint16_t a_defaultPort)
 	}
 
 	if (connected) {
-		enet_peer_disconnect(peer, 0);
+		enet_peer_disconnect(peer, Net::GOODBYE);  // here only when we leave: a connection lost is not connected any more
 		// Give the server a moment to hear about it, so others see us leave immediately.
 		ENetEvent event;
 		const auto deadline = std::chrono::steady_clock::now() + 300ms;
