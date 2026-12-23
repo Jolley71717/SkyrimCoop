@@ -69,6 +69,12 @@ namespace Pairs
 	// update run for it (any thread).
 	[[nodiscard]] bool Held(const RE::Actor* a_actor);
 
+	// The victim of a friend's kill move is laid down as the move's kill was held on it (Knocks::StayDown): it is out of the move,
+	// as one killed is, and its attacker plays it out. The game's main thread.
+	void VictimLaid(RE::Actor* a_victim);
+	// Whether a graph event sent to a_actor is kept from it (PairRules::KeptFromAttacker; any thread, no lock).
+	[[nodiscard]] bool KeptFromAttacker(RE::FormID a_actor, const char* a_event);
+
 	// A kill move's kill of a_victim by a_attacker that the move did not deal, dealt as the engine's own handler does (+7CD430; SE
 	// +7217B0): the hold on its death a kill move sets is lifted first, else the kill would only be counted. True: it is dead.
 	bool KillForMove(RE::Actor* a_victim, RE::Actor* a_attacker);
