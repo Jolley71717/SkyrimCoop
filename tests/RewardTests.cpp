@@ -2,11 +2,13 @@
 
 #include "FormTranslate.h"
 #include "ServerFixture.h"
+#include "SourceTree.h"
 #include "game/RewardRules.h"
 
 #include <algorithm>
 #include <chrono>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // Quest rewards for everyone (docs/DESIGN.md, "Quests", "Rewards"): the messages (common/Protocol.h), their form IDs on
@@ -487,4 +489,72 @@ TEST("reward give: nothing is given while our own player talks (it would be take
 	const auto d = Judge(heard, quest, ledger, T0 + SETTLE, false);
 	CHECK(d.verdict == Verdict::kGive);
 	CHECK(d.give == 1);
+}
+
+TEST("rewards: a load that failed drops no reward that waits, and forgets nothing our player got: it is the same world")
+{
+	// Two of an item from the quest's stage, then a friend's reward of three of it: one more is given. With what our player got
+	// forgotten, all three would be.
+	const auto given = [](bool a_forgotten) {
+		Ledger     ledger;
+		const auto heard = Reward40(0x1234, 3, T0);
+		ledger.Add(0x1234, 2, T0 - 1s);
+		if (a_forgotten) {
+			ledger.Clear();
+		}
+		return Judge(heard, Ran(T0 - 1s), ledger, T0 + SETTLE).give;
+	};
+	CHECK(given(false) == 1);
+	CHECK(given(true) == 3);
+
+	// The code that is told of a load runs only in the game, so it is held where it is written: a failed one returns first.
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
+	CHECK(main.contains("QuestRewards::AfterLoad(a_worked);"));
+	CHECK(main.contains("QuestRewards::AfterLoad(true);"));  // a new game
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestRewards.cpp"));
+	const auto from = code.find("void AfterLoad(bool a_worked)");
+	REQUIRE(from != std::string::npos);
+	const auto body = code.substr(from, code.find("\n\t}\n", from) - from);
+	const auto back = body.find("if (!a_worked) {\n\t\t\treturn;\n\t\t}");
+	REQUIRE(back != std::string::npos);
+	const auto forgets = body.find("Forget();");
+	const auto drops = body.find("DropWaiting(");
+	CHECK((forgets != std::string::npos && back < forgets));
+	CHECK((drops != std::string::npos && back < drops));
+	for (const std::string_view word : { "Forget", "Drop", "clear", "Clear", "erase", "exchange", "= {}" }) {
+		CHECK(!body.substr(0, back).contains(word));
+	}
+}
+
+TEST("quests: a load that failed announces no new world to the friends and asks for nothing again; one that worked does, as ever")
+{
+	// A host's new world (kQuestReset) has every friend drop the rewards that wait there and start its jobs over. The code runs only
+	// in the game, so it is held where it is written.
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
+	CHECK(main.contains("QuestSync::AfterLoad(a_worked);"));
+	CHECK(main.contains("QuestSync::AfterLoad(true);"));  // a new game
+	CHECK(!main.contains("QuestSync::AfterLoad();"));
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestSync.cpp"));
+	const auto from = code.find("void AfterLoad(bool a_worked)");
+	REQUIRE(from != std::string::npos);
+	const auto body = code.substr(from, code.find("\n\t}\n", from) - from);
+	const std::string_view failed = "if (!a_worked) {\n\t\t\treturn;\n\t\t}\n";
+	const auto             back = body.find(failed);
+	REQUIRE(back != std::string::npos);
+	const auto before = body.substr(0, back);
+	const auto after = body.substr(back + failed.size());
+	// What a load that worked does, all of it after that return and in this order; a failed one does none of it.
+	std::size_t at = 0;
+	for (const std::string_view does : { "Forget();", "seen.clear();", "TakeLoadedRuns();", "follower.Loaded(saved);", "if (ourId != 0) {", "view.Clear();", "rebase = true;",
+			 "if (host) {", "sayWorld = true;", "follower.Forsake();", "} else {", "askAgain = true;", "follower.Arm(Clock::now());", "NoteRan();" }) {
+		CHECK(!before.contains(does));
+		const auto found = after.find(does, at);
+		CHECK(found != std::string::npos);
+		at = found == std::string::npos ? at : found + does.size();
+	}
+	CHECK(!after.contains("a_worked"));  // nothing more hangs on it
 }

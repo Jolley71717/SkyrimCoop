@@ -51,10 +51,10 @@ namespace LootSync
 
 	// A save was loaded (its co-save read first) or a new game started: the world's ledger is the save's (none for a new
 	// game), and the moves it lacks are asked for again; in a session, moves passed on are held from now (the loading
-	// screen still up), not from when the ask can go out. BeforeLoad names the save (SKSE's kPreLoadGame).
+	// screen still up), not from when the ask can go out. BeforeLoad names the save, as the game leaves the world for it.
 	// a_worked false: the load failed, so there is no new world, and nothing changes.
 	void BeforeLoad(std::string_view a_name);
-	void AfterLoad(bool a_worked = true);
+	void AfterLoad(bool a_worked);
 
 	// A save is about to be written (SKSE's kSaveGame, between frames), before NpcSync::BeforeSave takes the copies of
 	// spawns out of it: our player's takes since the last frame are read now, so a take from a spawn's body is named by

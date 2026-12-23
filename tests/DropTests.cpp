@@ -2075,7 +2075,7 @@ TEST("drops: a load that failed leaves the record of the world our player is sti
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
-	CHECK(main.contains("DropSync::AfterLoad(a_msg->data != nullptr);"));
+	CHECK(main.contains("DropSync::AfterLoad(a_worked);"));
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/DropSync.cpp"));
 	const auto from = code.find("void AfterLoad(");
 	REQUIRE(from != std::string::npos);

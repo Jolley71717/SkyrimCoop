@@ -8,7 +8,7 @@ title a friend who joins late has the two Elder Scrolls their story still needs,
 step setup
 need game
 dev keeps awards off -- this PC's player gets no achievement for a test
-expect reply 'awards=off asked=1'
+expect reply 'awards=off asked=1 exit=1 '
 dev session leave
 wait 3
 dev loot inv 14

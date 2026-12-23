@@ -1130,7 +1130,7 @@ TEST("record: a load that failed leaves the number as it was, session or not, wh
 
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	CHECK(SourceTree::Read(*root / "src" / "main.cpp").contains("WorldRecord::AfterLoad(a_msg->data != nullptr, HostWorld::Loaded(a_msg->data != nullptr), Session::Active())"));
+	CHECK(SourceTree::Read(*root / "src" / "main.cpp").contains("WorldRecord::AfterLoad(a_worked, HostWorld::Loaded(a_worked), Session::Active())"));
 }
 
 TEST("record: a load that failed leaves the world's own doors, traps, areas and pieces, and none of the save's")
@@ -1188,10 +1188,10 @@ TEST("record: a load that failed leaves the world's own doors, traps, areas and 
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto main = SourceTree::Read(*root / "src" / "main.cpp");
-	const auto begins = main.find("case SKSE::MessagingInterface::kPreLoadGame:");
+	const auto begins = main.find("\tvoid LeaveWorld()\n");  // run as the game empties the world for a save (tests/LoadTests.cpp)
 	const auto aside = main.find("WorldRecord::BeforeLoad();");
 	CHECK(begins != std::string::npos);
-	CHECK((aside != std::string::npos && aside > begins && aside < main.find("case SKSE::MessagingInterface::kPostLoadGame:")));
+	CHECK((aside != std::string::npos && aside > begins && aside < main.find("\n\t}\n", begins)));
 	CHECK(SourceTree::Read(*root / "src" / "game" / "WorldRecord.cpp").contains("kept.AfterLoad(a_worked)"));
 }
 

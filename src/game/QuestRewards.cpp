@@ -451,8 +451,11 @@ namespace QuestRewards
 		waiting.push_back({ a_reward.playerId, { a_reward.questId, a_reward.itemId, a_reward.count }, Clock::now() });
 	}
 
-	void AfterLoad()
+	void AfterLoad(bool a_worked)
 	{
+		if (!a_worked) {
+			return;
+		}
 		std::lock_guard guard{ stateLock };
 		Forget();
 		// A friend's load: the rewards heard still wait (the session's stages are made again in the loaded world, then they
