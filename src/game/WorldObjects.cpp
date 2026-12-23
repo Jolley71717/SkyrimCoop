@@ -1762,7 +1762,10 @@ namespace WorldObjects
 		}
 		if (!LocalPlayer::InWorld() || !Apply(want)) {
 			++counts.waited;
-			WorldRecord::Owe(want);
+			if (!WorldRecord::Owe(want) && a_state.playerId == 0 && LocalPlayer::InWorld()) {
+				pending.Remove(want.refId);  // our own world's word back: made again after a reset of the cell it would undo it
+				return;
+			}
 			pending.Add(want);
 		} else {
 			pending.Remove(want.refId);

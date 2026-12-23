@@ -31,9 +31,10 @@ namespace WorldRecord
 	void Made(const Protocol::RefState& a_state);
 	void Made(const Protocol::Trap& a_trap);
 	// The session's word on one this world does not have yet (not loaded here): kept for the next time it hosts, when this
-	// game is the host. A friend's world keeps only what was made in it.
-	void Owe(const Protocol::RefState& a_state);
-	void Owe(const Protocol::Trap& a_trap);
+	// game is the host. A friend's world keeps only what was made in it. False: the host's world has it so already, and there
+	// is nothing to bring it to.
+	bool Owe(const Protocol::RefState& a_state);
+	bool Owe(const Protocol::Trap& a_trap);
 	// A trap's word can't be made here: no longer owed.
 	void CantMake(std::uint32_t a_trap);
 

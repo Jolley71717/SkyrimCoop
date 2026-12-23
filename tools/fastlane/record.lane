@@ -69,6 +69,13 @@ step hosted
 need game
 dev session host
 wait until game 'Record: told the session of ' 30 -- the server hears it as our game is let in
+wait 5
+dev record ref $DOOR
+expect reply '^kept=door open=1 .* owed=0 cell=$INN ' -- the server said it back to us: it is still this world's own
+dev record ref $LOCKED
+expect reply '^kept=door .*locked=1 .* owed=0 ' -- the locked one too
+dev record ref $BEAR
+expect reply '^kept=trap base=$BEARBASE kind=5 phase=1 owed=0 ' -- and the trap
 bot late --server 127.0.0.1:7780 --seconds 20 -- a friend who joins after
 wait until bot:late 'welcomed as player ([0-9]+)' 15
 wait until bot:late 'trap $BEAR base $BEARBASE kind 5 phase 1' 15 -- and hears the trap set off before the session

@@ -135,6 +135,40 @@ TEST("world record: a word this world does not have yet is owed until it is made
 	CHECK(record.FindTrap(0x20)->trap.cell == CELL);
 }
 
+TEST("world record: what this world has already is not owed when the session says it again: it stands alone, and goes with a reset")
+{
+	// The server says the host's own doors back to it as it begins to host, wherever they are.
+	Record record;
+	record.world = 7;
+	record.Note(Door(0x10, RefState::kYes, CELL, RefState::kNo));
+	record.Note(Wire(0x20));
+	CHECK(!record.Note(Door(0x10, RefState::kYes, CELL, RefState::kNo), true));  // nothing to bring this world to
+	CHECK(!record.Note(Door(0x10, RefState::kYes, 0), true));                    // a part of it, its cell not named
+	CHECK(!record.Note(Wire(0x20), true));
+	CHECK(record.Owed() == 0u);
+	// Our player comes there alone: both still stand, for the next one who joins.
+	auto alone = record;
+	CHECK(alone.ForgetOwed(CELL) == 0u);
+	CHECK(alone.Tell(All).doors.size() == 1u);
+	CHECK(alone.Tell(All).traps.size() == 1u);
+	// The game puts the cell back: neither is made again.
+	auto reset = record;
+	CHECK((reset.ForgetMade(CELL) == std::vector<std::uint32_t>{ 0x10, 0x20 }));
+	CHECK(reset.Empty());
+	// A word that changes something is owed as before, and said again it still is.
+	for (int i = 0; i < 2; ++i) {
+		CHECK(record.Note(Door(0x10, RefState::kNo), true));
+		CHECK(record.Note(Trap{ .ref = 0x20, .base = WIRE, .kind = TrapKind::kTripwire, .phase = Trap::kDisarmed, .cell = CELL }, true));
+		CHECK(record.Owed() == 2u);
+	}
+	// One kept with no cell learns it from the session's word.
+	Record bare;
+	bare.Note(Door(0x11, RefState::kYes, 0));
+	bare.Note(Door(0x11, RefState::kYes, CELL), true);
+	CHECK(bare.Owed() == 0u);
+	CHECK((bare.ForgetMade(CELL) == std::vector<std::uint32_t>{ 0x11 }));
+}
+
 TEST("world record: past its most the entry said longest ago is forgotten, never the new one")
 {
 	Record record;
