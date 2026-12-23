@@ -227,6 +227,9 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `talkwait` | Riverwood's inn, by day; load the save again after | a friend's quest step waits until our talk is over, and is made then |
 | `modquests` | anywhere (it jumps to Riverwood's inn), with the test plugin in the game (`tools/testmod`); load the save again after | a mod's quests are shared by what they do; a far friend's stages in one move nobody, take no controls and no gold, and their scripts run to the end; our own do all of it |
 | `creations` | anywhere (it jumps to Riverwood's inn), with the two Creations its header names; load the save again after | a real Creation's story with no journal tab is shared, and one that jails its player is that player's own: our quest, and we, stay where we were |
+| `creationgear` | anywhere (it jumps to Riverwood's inn), with the Creations its header names; load the save again after | not played yet: a friend who has the same Creations: what they wear, drop and leave in a wardrobe is here, what our player wears is told to them, and two more Creations' quests move on together |
+| `creationhomes` | anywhere (it jumps into four homes), with the Creations its header names; load the save again after | not played yet: a friend in each Creation's home stands before our player, and what they put in a chest there is in ours |
+| `creationless` | anywhere (it jumps to Riverwood's inn), with "Bloodfall" and "Blades: Iron" and without "Umbra" and "Staff of Sheogorath"; load the save again after | not played yet: a friend with other Creations than ours: what only one of us has is left out and named once in the log, and the rest of what they wear, do, drop and leave is here |
 | `modhost` | as `modquests`, with the test plugin's rules file; load the save again after | our game the session's host: a stage the file says moves everyone warns our player and takes them along, an errand it keeps is each player's own, a job a friend started runs here with their picks |
 | `modfriend` | as `modquests` | a bot the host: a quest whose version differs is ours alone, and a job and a story our player starts are asked of the host's game, then the session's |
 | `keeps` | anywhere (it jumps to Riverwood's inn), in a save where the quests it names have not begun; load it again after | stages a friend sets near us that would take gold, thirty nirnroots, dragon souls and our race: all kept; our own stage takes its gold; a container a script puts everything in is ours alone |
@@ -260,6 +263,10 @@ SECONDS:WORLD:WEATHER[:held|once]` and `--end-weather-at SECONDS`.
 HEX HEX`: what a mod's quest looks like in the bot's game. `--take-starts HEX`: the bot, as the host, starts what a friend's
 game started and says it as its run (HEX: the quest that is a job, 0 for none). Who the host is, a lane's server is told:
 `server --host first` is the first game that joins, `server --host HEX` the player with that `--identity`.
+`--plugins NAME;NAME...`: the files the bot's game loads, in order, so a friend can lack a Creation or bring one our game has
+not. When the bot joins first, its files number the session's forms: the sixth full one is `05......`, the first light one
+`FE000...`. Our own form's number in the session is `set S 'forms id <hex>' 'session=([0-9A-F]{8})'`. The bot says what each
+other player wears as it hears it (`heard looks of player 1 wearing ...`).
 
 The bot's flags the lanes use beyond the old ones: `--trap`, `--take`, `--put` and `--use` (what became of a trap, a
 claw door or a chest, and a mechanism used with the items it lends, each at its second: bot/Script.h), `--relative 1`

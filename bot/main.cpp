@@ -3,6 +3,9 @@
 //
 //   SkyrimCoopBot --server 127.0.0.1:7780 --name Bot --cell 0 --worldspace 0000003C
 //                 --x 0 --y 0 --z 0 [--radius 300] [--speed 150] [--content-hash HEX] [--password X]
+//                 [--plugins NAME;NAME...]  (the files its game loads, in order, an .esl a light one: a friend without a Creation our
+//                                    game has, or with one it lacks. The hash is then theirs, whatever --content-hash says, and
+//                                    the first to join numbers the session's forms: its first light file is FE000)
 //                 [--identity HEX]  (sent in the hello; the server gives the same identity the same player id again. A bot
 //                                    that leaves and rejoins makes one up when none is given)
 //                 [--race HEX]      (joins as one of that race, with a plain face for it: a vampire, say; else a Nord)
@@ -49,6 +52,7 @@
 
 #include "Motion.h"
 #include "Net.h"
+#include "Plugins.h"
 #include "Protocol.h"
 #include "Replay.h"
 #include "Script.h"
@@ -191,6 +195,7 @@ int main(int argc, char* argv[])
 	std::uint32_t cell = 0;
 	std::uint32_t worldspace = 0x3C;  // Tamriel
 	std::uint32_t contentHash = 0;
+	std::vector<std::string> plugins;  // --plugins
 	std::uint64_t identity = 0;
 	std::optional<std::uint32_t> takeStarts;  // the job
 	std::uint32_t runNumber = 0;
@@ -235,6 +240,10 @@ int main(int argc, char* argv[])
 			ok = ParseNumber(value, worldspace, 16);
 		} else if (key == "--content-hash") {
 			ok = ParseNumber(value, contentHash, 16);
+		} else if (key == "--plugins") {
+			auto list = BotPlugins::Parse(value);
+			ok = list.has_value();
+			plugins = std::move(list).value_or(std::vector<std::string>{});
 		} else if (key == "--identity") {
 			ok = ParseNumber(value, identity, 16);
 		} else if (key == "--take-starts") {
@@ -288,6 +297,9 @@ int main(int argc, char* argv[])
 			std::cerr << "bad argument: " << key << ' ' << value << '\n';
 			return 2;
 		}
+	}
+	if (!plugins.empty()) {
+		contentHash = Protocol::LoadOrderHash(plugins);
 	}
 	BotScript::Sort(actions);
 	if (relative) {
@@ -867,7 +879,7 @@ int main(int argc, char* argv[])
 		while (!done && enet_host_service(host, &event, 5) > 0) {
 			switch (event.type) {
 			case ENET_EVENT_TYPE_CONNECT:
-				Net::Send(peer, Protocol::Encode(Protocol::Hello{ .contentHash = contentHash, .name = name, .password = password, .identity = identity }), true);
+				Net::Send(peer, Protocol::Encode(Protocol::Hello{ .contentHash = contentHash, .name = name, .password = password, .identity = identity, .plugins = plugins }), true);
 				break;
 			case ENET_EVENT_TYPE_RECEIVE:
 				{
@@ -905,6 +917,13 @@ int main(int argc, char* argv[])
 						}
 						break;
 					case Protocol::MessageType::kRemoteLooks:
+						if (const auto msg = Protocol::DecodeRemoteLooks(data)) {
+							std::string on;
+							for (const auto item : msg->looks.worn) {
+								on += std::format(" {:08X}", item);
+							}
+							std::cout << std::format("heard looks of player {} wearing{}", msg->playerId, on.empty() ? " nothing" : on) << std::endl;
+						}
 						if (const auto msg = mirror ? Protocol::DecodeRemoteLooks(data) : std::nullopt; msg && (mirrored == 0 || mirrored == msg->playerId)) {
 							mirrored = msg->playerId;
 							heardLooks = msg->looks;

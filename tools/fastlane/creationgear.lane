@@ -1,0 +1,67 @@
+# A friend who has the same Creations as we: what they wear of them, what they drop and what they leave in a wardrobe is here,
+# what our player wears of them is told to the friend, and the quests of two more Creations move on together (docs/DESIGN.md,
+# "Quests with no journal tab"; the lane creations has two others). The Creations: Blades Iron (ccBGSSSE052), Saints & Seducers
+# (ccBGSSSE025), Goldbrand (ccBGSSSE005) and Bloodfall (ccBGSSSE068). About two and a half minutes.
+#   tools\fastlane\fastlane.ps1 creationgear
+# Load a save before it in which the quests of Blades Iron and Bloodfall never ran (a new character will do), and load it again
+# afterwards: do not save.
+title gear, things and quests of the Creations with a friend who has them too
+
+step setup
+need game
+dev keeps awards off -- this PC's player gets no achievement for a test
+expect reply 'awards=off asked=1'
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 3
+set PLATE 'forms find ccBGSSSE052-ba_iron.esl 801' 'id=([0-9A-F]{8})'
+set BOOTS 'forms find ccBGSSSE052-ba_iron.esl 800' 'id=([0-9A-F]{8})'
+set AMBER 'forms find ccBGSSSE025-AdvDSGS.esm BC2' 'id=([0-9A-F]{8})'
+set SWORD 'forms find ccBGSSSE005-Goldbrand.esl D61' 'id=([0-9A-F]{8})'
+set IRON 'quest ccBGSSSE052_Quest' 'id=([0-9A-F]{8})'
+set BLOOD 'quest ccBGSSSE068_Quest' 'id=([0-9A-F]{8})'
+set CHEST 'refs near 3000 container' 'ref=([0-9A-F]{8}) [^|]*name=Wardrobe' -- a wardrobe of the inn: the nearest chest is the innkeeper's shop, never shared
+dev console $CHEST.removeallitems -- set-up: known contents
+
+step wears
+need game
+bot eve --relative 1 --at 90,0,0 --seconds 60 --do 3:wear:$PLATE:$BOOTS:$AMBER;12:drop:$SWORD:1;14:put:$CHEST:$SWORD:1 -- a friend beside our player puts on three pieces of two Creations
+wait until bot:eve 'do wear $PLATE' 15
+wait 5
+dev standins
+expect reply ' why=shown ' -- the friend stands here
+expect reply ' equippedIds=[0-9A-F,]*$PLATE' -- with the cuirass on (engine state)
+expect reply ' equippedIds=[0-9A-F,]*$BOOTS'
+expect reply ' equippedIds=[0-9A-F,]*$AMBER'
+wait until bot:eve 'do put $CHEST $SWORD' 15
+wait 3
+dev drops list
+expect reply 'base=$SWORD count=1 .*copy=[0-9A-F]{8} ' -- Goldbrand lies here
+dev loot inv $CHEST
+expect reply '$SWORD:1:' -- and one is in the wardrobe (engine inventory)
+dev console player.additem $AMBER 1 -- set-up
+wait 1
+dev console player.equipitem $AMBER -- our player puts one on
+wait until bot:eve 'heard looks of player [0-9]+ wearing.* $AMBER' 15 -- the friend's game hears it
+expect exit bot:eve 0 -- the bot ended well
+
+step quests
+need game
+dev console startquest ccBGSSSE052_Quest -- set-up
+dev console startquest ccBGSSSE068_Quest -- set-up
+wait 5
+dev quest ccBGSSSE052_Quest
+expect reply ' class=shared enabled=1 ' -- a story, by its record
+dev quest ccBGSSSE068_Quest
+expect reply ' class=shared enabled=1 '
+bot ann --quest-stage $IRON:20:3 --quest-stage $BLOOD:20:5 --seconds 30 -- the friend reads on in both
+wait until game 'Quests: made ccBGSSSE052_Quest stage 20 here' 30
+wait until game 'Quests: made ccBGSSSE068_Quest stage 20 here' 30
+dev quest ccBGSSSE052_Quest
+expect reply ' current=20 ' -- engine state
+dev quest ccBGSSSE068_Quest
+expect reply ' current=20 '
+dev console setstage ccBGSSSE068_Quest 30 -- our player's own step
+wait until bot:ann 'heard quest $BLOOD stage 30' 15
+expect exit bot:ann 0 -- the bot ended well

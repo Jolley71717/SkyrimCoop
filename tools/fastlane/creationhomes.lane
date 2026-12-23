@@ -1,0 +1,104 @@
+# The homes the Creations bring, with a friend in them: the friend stands before our player in each, and the gold they put in a
+# chest there is in ours (a home's chests are each player's own store, and their moves are shared: docs/DESIGN.md, "Containers
+# and loot"). The Creations: Bloodchill (ccEEJSSE005), Gallows Hall (ccRMSSSE001), Nchuanthumz (ccAFDSSE001) and Goldenhills
+# (ccVSVSSE004). Their front rooms only. About three minutes.
+#   tools\fastlane\fastlane.ps1 creationhomes
+# Load a save afterwards: do not save.
+title a friend stands with our player in the Creations' homes, and a chest there is one for both
+
+step setup
+need game
+dev keeps awards off -- this PC's player gets no achievement for a test
+expect reply 'awards=off asked=1'
+dev forms place ccEEJSSE005-Cave.esm
+expect reply 'place=full:[0-9]+' -- the four Creations are here
+dev forms place ccRMSSSE001-NecroHouse.esl
+expect reply 'place=light:[0-9]+'
+dev forms place ccAFDSSE001-DweSanctuary.esm
+expect reply 'place=full:[0-9]+'
+dev forms place ccVSVSSE004-BeAFarmer.esl
+expect reply 'place=light:[0-9]+'
+
+step cave
+need game
+dev console coc ccEEJSSE005Interior01 -- set-up
+wait 8
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 3
+bot cave --relative 1 --at 0,0,0 --radius 0 --seconds 30 -- a friend where our player is
+wait until bot:cave 'welcomed as player ([0-9]+)' 15
+wait 5
+dev standins
+expect reply ' why=shown ' -- they are here
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY 3d == 1 15 -- and drawn (engine state)
+set CHEST 'refs near 20000 container' 'ref=([0-9A-F]{8}) kind=container (?![^|]*locked=1)[^|]*loaded=1' -- the nearest container that is not locked
+dev console $CHEST.removeitem F 99999 -- set-up: no gold in it
+bot giver --put $CHEST:F:77:3 --seconds 12 -- a friend's 77 gold
+wait until bot:giver 'loot $CHEST put 0000000F x77' 15 -- the session took it
+wait 2
+dev loot inv $CHEST
+expect reply '0000000F:77:' -- it is in ours (engine inventory)
+expect exit bot:giver 0
+expect exit bot:cave 0 -- the bot ended well
+
+step hall
+need game
+dev console coc ccRMSSSE001Interior01 -- set-up
+wait 8
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 3
+bot hall --relative 1 --at 0,0,0 --radius 0 --seconds 30 -- a friend where our player is
+wait until bot:hall 'welcomed as player ([0-9]+)' 15
+wait 5
+dev standins
+expect reply ' why=shown ' -- they are here
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY 3d == 1 15 -- and drawn (engine state)
+set CHEST 'refs near 20000 container' 'ref=([0-9A-F]{8}) kind=container (?![^|]*locked=1)[^|]*loaded=1' -- the nearest container that is not locked
+dev console $CHEST.removeitem F 99999 -- set-up: no gold in it
+bot giver --put $CHEST:F:77:3 --seconds 12 -- a friend's 77 gold
+wait until bot:giver 'loot $CHEST put 0000000F x77' 15 -- the session took it
+wait 2
+dev loot inv $CHEST
+expect reply '0000000F:77:' -- it is in ours (engine inventory)
+expect exit bot:giver 0
+expect exit bot:hall 0 -- the bot ended well
+
+step ruin
+need game
+dev console coc ccAFDSSE001Interior01Cave -- set-up
+wait 8
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 3
+bot ruin --relative 1 --at 0,0,0 --radius 0 --seconds 30 -- a friend where our player is
+wait until bot:ruin 'welcomed as player ([0-9]+)' 15
+wait 5
+dev standins
+expect reply ' why=shown ' -- they are here
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY 3d == 1 15 -- and drawn (engine state)
+expect exit bot:ruin 0 -- the bot ended well
+
+step farm
+need game
+dev console coc ccVSVSSE004FarmhouseInterior -- set-up
+wait 8
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 3
+bot farm --relative 1 --at 0,0,0 --radius 0 --seconds 30 -- a friend where our player is
+wait until bot:farm 'welcomed as player ([0-9]+)' 15
+wait 5
+dev standins
+expect reply ' why=shown ' -- they are here
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY 3d == 1 15 -- and drawn (engine state)
+set CHEST 'refs near 20000 container' 'ref=([0-9A-F]{8}) kind=container (?![^|]*locked=1)[^|]*loaded=1' -- the nearest container that is not locked
+dev console $CHEST.removeitem F 99999 -- set-up: no gold in it
+bot giver --put $CHEST:F:77:3 --seconds 12 -- a friend's 77 gold
+wait until bot:giver 'loot $CHEST put 0000000F x77' 15 -- the session took it
+wait 2
+dev loot inv $CHEST
+expect reply '0000000F:77:' -- it is in ours (engine inventory)
+expect exit bot:giver 0
+expect exit bot:farm 0 -- the bot ended well

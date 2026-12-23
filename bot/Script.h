@@ -11,7 +11,7 @@
 // each once, and the bot prints "do <line>" as it runs one. With --live 1 it also takes lines from its standard input,
 // "<verb> [args...]" with no time, each run as it comes (tools/fastlane/soak.ps1 drives its friends so).
 // Verbs (form ids in hex, in the session's numbering: the
-// host's load order, which is the bot's own as it brings no plugins):
+// first player's load order, then what others add. The bot's own is that one unless --plugins says another):
 //
 //   at X Y Z [HEADING]     stand there now (a fake player is put, never walked), facing HEADING degrees
 //   goto X Y Z             walk straight there at the speed, then stand

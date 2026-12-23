@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include "../bot/Motion.h"
+#include "../bot/Plugins.h"
 #include "../bot/Replay.h"
 #include "../bot/Script.h"
 
@@ -608,4 +609,23 @@ TEST("bot motion: a jump rises to its height and lands after its time; jumps com
 	CHECK(!w.InAir());
 	w.Step(0.6f);
 	CHECK(w.InAir());
+}
+
+TEST("bot plugins: the files its game says it loads are a hello's, the light ones apart; a list that is none is refused")
+{
+	const auto list = BotPlugins::Parse("Skyrim.esm;ccBGSSSE019-StaffofSheogorath.esl;Update.esm;A Mod's.esp");
+	REQUIRE(list);
+	CHECK((*list == Protocol::ComparedLoadOrder({ "Skyrim.esm", "Update.esm", "A Mod's.esp" }, { "ccBGSSSE019-StaffofSheogorath.esl" })));
+	CHECK(BotPlugins::Parse("Skyrim.esm;")->size() == 2);  // a last ; is no file; the line between full and light is the list's own
+	for (const auto* wrong : { "", ";", "Skyrim", ".esm", "Skyrim.esm;;Update.esm", "Skyrim.esm;SKYRIM.ESM", "Skyrim.esm,Update.esm;Skyrim.bsa" }) {
+		CHECK(!BotPlugins::Parse(wrong));
+	}
+
+	// A friend without our Creation who came first: our own file gets the next light place, theirs stays FE000.
+	auto session = *BotPlugins::Parse("Skyrim.esm;ccBGSSSE019-StaffofSheogorath.esl");
+	const auto ours = Protocol::ComparedLoadOrder({ "Skyrim.esm" }, { "ccbgssse052-ba_iron.esl" });
+	CHECK(FormIds::Extend(session, ours) == 1);
+	const FormIds::Mapper mapper{ ours, session };
+	CHECK(mapper.ToSession(0xFE000801) == 0xFE001801u);
+	CHECK(!mapper.ToLocal(0xFE000801));
 }

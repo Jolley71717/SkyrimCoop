@@ -1,0 +1,99 @@
+# A friend whose Creations are not ours (docs/DESIGN.md, "Form ids across load orders"). They have "Umbra" and "Staff of
+# Sheogorath", which our game lacks: what they wear, drop, leave in a wardrobe and do of those is left out here, named once in
+# our log, and all the rest of it comes. We have "Bloodfall" and "Blades: Iron", which they lack: our own quest goes on, and a
+# third friend who has it hears of it by the session's number. Then the same after a second join. About two and a half minutes.
+#   tools\fastlane\fastlane.ps1 creationless
+# Our game must have ccBGSSSE052 and ccBGSSSE068 and must not have ccBGSSSE016 and ccBGSSSE019. Load a save before it in which
+# Bloodfall's quest never ran, and load it again afterwards: do not save.
+title what only one player's Creations have is left out for the other, and the rest is shared
+server --host C0FFEE
+
+step setup
+need game
+dev keeps awards off -- this PC's player gets no achievement for a test
+expect reply 'awards=off asked=1'
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 3
+dev forms place ccBGSSSE052-ba_iron.esl
+expect reply 'place=light:[0-9]+' -- our game has this one
+dev forms place ccBGSSSE068-Bloodfall.esl
+expect reply 'place=light:[0-9]+'
+dev forms place ccBGSSSE016-Umbra.esm
+expect reply 'place=none' -- our game lacks it
+dev forms place ccBGSSSE019-StaffofSheogorath.esl
+expect reply 'place=none' -- and this one
+set PLATE 'forms find ccBGSSSE052-ba_iron.esl 801' 'id=([0-9A-F]{8})'
+set BLOOD 'quest ccBGSSSE068_Quest' 'id=([0-9A-F]{8})'
+set CHEST 'refs near 3000 container' 'ref=([0-9A-F]{8}) [^|]*name=Wardrobe' -- a wardrobe of the inn: the nearest chest is the innkeeper's shop, never shared
+dev console $CHEST.removeallitems -- set-up: known contents
+dev console $CHEST.additem 1397E 1 -- set-up: one iron dagger
+dev console startquest ccBGSSSE068_Quest -- set-up
+wait 3
+dev session leave -- out of the session: the friend is to be in it first
+wait 3
+bot host --identity C0FFEE --plugins Skyrim.esm;Update.esm;Dawnguard.esm;HearthFires.esm;Dragonborn.esm;ccBGSSSE016-Umbra.esm;ccBGSSSE019-StaffofSheogorath.esl --relative 1 --at 90,0,0 --seconds 170 --do 20:wear:12E49:5000800:FE000801:12E4B;22:queststage:5000900:10;22:queststage:FE000900:10;24:put:$CHEST:5000801:1;25:put:$CHEST:F:25;27:drop:5000801:1;28:drop:1397E:1;40:place:500083C:0:0:0:0;50:place:133C6:0:90:0:0 -- the friend, whose sixth file and first light one we lack
+wait until bot:host 'welcomed as player ([0-9]+)' 15
+
+step lacks
+need game
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player' 30
+wait until game 'Session: plugins of the session.s this game lacks .*ccBGSSSE016-Umbra.esm, ccBGSSSE019-StaffofSheogorath.esl' 10
+wait until bot:host 'do wear 12E49 5000800 FE000801 12E4B' 30
+wait until game 'Session: forms of ccBGSSSE016-Umbra.esm are skipped: this game doesn.t have it' 10 -- said once
+wait 4
+dev standins
+expect reply ' why=shown ' -- the friend stands here
+expect reply ' wornIds=00012E49,00012E4B equippedIds=' -- in what we have of it, and in nothing else
+expect reply ' equippedIds=[0-9A-F,]*00012E49' -- the iron armor is on (engine state)
+wait until bot:host 'do drop 1397E 1' 20
+wait 3
+dev loot inv $CHEST
+expect reply '^ref=$CHEST items=2 ' -- the dagger and the gold, and not a third thing
+expect reply '0000000F:25:' -- the friend's gold came, after the thing we lack (engine inventory)
+dev drops list
+expect reply 'lying=2 ' -- both lie in the session
+expect reply 'base=00000000 count=1 .*copy=none ' -- the one we lack is not shown
+expect reply 'base=0001397E count=1 .*copy=[0-9A-F]{8} ' -- the dagger is
+
+step elsewhere
+need game
+wait until bot:host 'do place 500083C 0' 30 -- into a place of a Creation we lack
+wait 3
+dev standins
+expect reply ' why=(?!shown)[a-z ]+ ' -- they are nowhere here
+wait until bot:host 'do place 133C6 0' 20 -- and back
+wait 4
+dev standins
+expect reply ' why=shown ' -- they stand here again
+
+step ours
+need game
+set SPLATE 'forms id $PLATE' 'session=([0-9A-F]{8})' -- what the session calls our cuirass
+set SBLOOD 'forms id $BLOOD' 'session=([0-9A-F]{8})'
+bot cat --plugins Skyrim.esm;Update.esm;Dawnguard.esm;HearthFires.esm;Dragonborn.esm;ccBGSSSE068-Bloodfall.esl --quest-stage $SBLOOD:20:4 --seconds 35 -- a third friend, with Bloodfall
+wait until game 'Quests: made ccBGSSSE068_Quest stage 20 here' 30 -- their step is made in ours, whatever number each game gives it
+dev console setstage ccBGSSSE068_Quest 30 -- our player's own
+wait until bot:cat 'heard quest $SBLOOD stage 30' 15
+dev console player.additem $PLATE 1 -- set-up
+wait 1
+dev console player.equipitem $PLATE
+wait until bot:cat 'heard looks of player [0-9]+ wearing.* $SPLATE' 15 -- a cuirass they lack, by the session's number: their game leaves it out as ours does
+expect exit bot:cat 0 -- the bot ended well
+
+step again
+need game
+dev session leave
+wait 3
+dev session join 127.0.0.1:$PORT -- a second join, the table now grown
+wait until game 'Session: in the session as player' 30
+wait 6
+dev standins
+expect reply ' why=shown '
+expect reply ' wornIds=00012E49,00012E4B equippedIds=' -- the same again
+dev quest ccBGSSSE068_Quest
+expect reply ' enabled=1 .*current=30 ' -- our quest is where it was (engine state)
+dev loot inv $CHEST
+expect reply '0000000F:25:' -- the gold once
