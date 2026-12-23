@@ -53,7 +53,7 @@ expect engine $COPY mounted == 0 15 -- off the horse
 tell bot:bow goto $FAR
 wait 8
 expect game has 'player=$ID .*on no mount but its graph still rides: reset, taken' -- its graph was reset
-expect game has 'player=$ID .*its weapon since the reset: ' -- and the weapon looked at after it
+expect game has 'player=$ID .*its weapon since the reset: .*friendDrawn=1 .*(IsAttackReady|bMLh_Ready|bMRh_Ready)=1.*: left' -- and its graph has the weapon ready after it
 dev 'graph $ID weapon'
 expect reply 'weaponState=3 ' -- out as its friend has it
 expect engine $LOCAL z < ${HZ+200} 2 -- the horse on the ground
@@ -88,7 +88,7 @@ expect engine $COPY mounted == 0 15 -- off the horse
 tell bot:spells goto $FAR
 wait 8
 expect game has 'player=$ID .*on no mount but its graph still rides: reset, taken' -- its graph was reset
-expect game has 'player=$ID .*its weapon since the reset: ' -- and the weapon looked at after it
+expect game has 'player=$ID .*its weapon since the reset: .*friendDrawn=1 .*(IsAttackReady|bMLh_Ready|bMRh_Ready)=1.*: left' -- and its graph has the weapon ready after it
 dev 'graph $ID weapon'
 expect reply 'weaponState=3 ' -- out as its friend has it
 expect engine $LOCAL z < ${HZ+200} 2 -- the horse on the ground
@@ -123,7 +123,7 @@ expect engine $COPY mounted == 0 15 -- off the horse
 tell bot:fists goto $FAR
 wait 8
 expect game has 'player=$ID .*on no mount but its graph still rides: reset, taken' -- its graph was reset
-expect game has 'player=$ID .*its weapon since the reset: ' -- and the weapon looked at after it
+expect game has 'player=$ID .*its weapon since the reset: .*friendDrawn=1 .*(IsAttackReady|bMLh_Ready|bMRh_Ready)=1.*: left' -- and its graph has the weapon ready after it
 dev 'graph $ID weapon'
 expect reply 'weaponState=3 ' -- out as its friend has it
 expect engine $LOCAL z < ${HZ+200} 2 -- the horse on the ground
