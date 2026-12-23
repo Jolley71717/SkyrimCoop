@@ -50,6 +50,7 @@
 #include "game/VirtualPad.h"
 #include "game/WorldClock.h"
 #include "game/Conversations.h"
+#include "game/Crime.h"
 #include "game/Pickups.h"
 #include "game/QuestRewards.h"
 #include "game/Traps.h"
@@ -185,6 +186,7 @@ namespace
 		Shots::ForgetWorld();
 		Party::ForgetWorld();
 		NpcSync::ForgetWorld();
+		Crime::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
 		Conversations::BeforeLoad();
 		WorldObjects::AfterLoad();
@@ -334,6 +336,7 @@ namespace
 		if (!Conversations::Install()) {
 			logs::warn("Talk: conversations are not shared in this game; a session still runs");
 		}
+		Crime::Install();  // a stray blow on a friend's companion books no assault (says why if not)
 		Damage::Install();  // every loss of health, who dealt it and how (says why if not); before the others' hooks of the same call
 		FaceHook::Install();  // a friend's face drawn by the game itself (says why if not); before any copy is made
 		if (!RemotePlayers::Install()) {
@@ -417,6 +420,7 @@ namespace
 			Shots::ForgetWorld();
 			Party::ForgetWorld();
 			NpcSync::ForgetWorld();
+			Crime::ForgetWorld();
 			RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
 			MapShare::AfterLoad();            // no read of our map across the load is news
 			LootSync::BeforeLoad(MessageText(a_msg));  // which of our moves were on their way as it was made is known by its name
@@ -518,6 +522,7 @@ namespace
 		Shots::ForgetWorld();
 		Party::ForgetWorld();
 		NpcSync::ForgetWorld();
+		Crime::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
 		LootSync::RevertCoSave();
 		DropSync::RevertCoSave();

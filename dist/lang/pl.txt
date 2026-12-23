@@ -111,6 +111,10 @@ notice.not_saved = Nie udało się zapisać ustawienia. Czy SkyrimCoop.ini jest 
 notice.no_answer = Steam nie wpuścił cię do gry znajomego. Poproś o zaproszenie albo spróbuj ponownie.
 notice.no_menu = Nie udało się wczytać menu SkyrimCoop. Zainstaluj moda ponownie.
 
+crime.bounty = Za głowę gracza {player} wyznaczono {n} sztuk złota ({place}).
+crime.cleared = Za głowę gracza {player} nie ma już nagrody ({place}).
+crime.jailed = {player} siedzi w więzieniu ({place}).
+
 down.you = Leżysz. Przyjaciel, który zostanie przy tobie, może cię podnieść. Masz {n} sekund.
 down.left = Zostało {n} sekund, by przyjaciel cię podniósł.
 down.friend = {player} leży. Zostań przy nim, aby go podnieść.

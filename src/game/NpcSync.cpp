@@ -5,6 +5,7 @@
 #include "game/ActorEngine.h"
 #include "game/CellKeep.h"
 #include "game/Conversations.h"
+#include "game/Crime.h"
 #include "game/CopyHealth.h"
 #include "game/Allies.h"
 #include "game/Damage.h"
@@ -1827,6 +1828,8 @@ namespace NpcSync
 					NoteFight(npc.id, a_now);
 				}
 				facts.fighting = sayDeath || FoughtLately(npc.id, a_now);
+				facts.sought = Crime::Concerned(npc.id);
+				facts.staged = facts.owner == NpcRules::Owner::kUs && actor->IsGuard() && actor->GetCurrentScene() != nullptr;
 				const auto ridden = RiddenByOf(actor.get(), player);
 				facts.ridden = ridden == RiddenBy::kOurs;
 				facts.riddenThere = ridden == RiddenBy::kTheirs;

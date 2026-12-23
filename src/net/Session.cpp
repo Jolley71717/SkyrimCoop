@@ -8,6 +8,7 @@
 #include "Server.h"
 #include "Text.h"
 #include "game/Conversations.h"
+#include "game/Crime.h"
 #include "game/DropSync.h"
 #include "game/Face.h"
 #include "game/Bodies.h"
@@ -658,6 +659,11 @@ namespace Session
 					Downed::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kRemoteCrimeNews:
+				if (const auto msg = Protocol::DecodeCrimeNews(a_data); msg && msg->player != playerId) {
+					Crime::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kHelpUp:
 				if (const auto msg = Protocol::DecodeHelpUp(a_data); msg && msg->player != playerId) {
 					Downed::HelpedBy(msg->player);
@@ -830,6 +836,7 @@ namespace Session
 			PlayerHits::Clear();
 			Damage::Clear();
 			Downed::Clear();  // friends' downs forgotten; ours goes on (its clock ends it)
+			Crime::Clear();
 			Reactions::Clear();
 			Shots::Clear();   // our launches ended while the stand-ins and copies that shot them are still there
 			Riding::Clear();  // riders off their mounts before the stand-ins and copies go
@@ -1083,6 +1090,8 @@ namespace Session
 			DropSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("NpcSync::Frame");
 			NpcSync::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Crime::Frame");
+			Crime::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Riding::Frame");
 			Riding::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Furniture::Frame");

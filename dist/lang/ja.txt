@@ -111,6 +111,10 @@ notice.not_saved = 設定を保存できませんでした。SkyrimCoop.iniが�
 notice.no_answer = Steamからフレンドのゲームに入れませんでした。招待してもらうか、もう一度試してください。
 notice.no_menu = SkyrimCoopのメニューを読み込めませんでした。MODをもう一度インストールしてください。
 
+crime.bounty = {player} に {n} ゴールドの懸賞金がかけられました（{place}）。
+crime.cleared = {player} の懸賞金はなくなりました（{place}）。
+crime.jailed = {player} は投獄されています（{place}）。
+
 down.you = あなたは倒れました。そばにいる仲間が助け起こせます。残り {n} 秒です。
 down.left = 仲間に助け起こしてもらうまで残り {n} 秒。
 down.friend = {player} が倒れました。そばにいて助け起こしてください。

@@ -197,6 +197,10 @@ namespace Protocol
 	//    caster is judged in the caster's game (kEffectMet). A dragon attack is the group's (docs/DESIGN.md "Dragon attacks"):
 	//    the attacks each game's Story Manager starts (kDragonAttacks, kDragonStandDown), the wait for the next one
 	//    (kDragonWait), and a dragon its quest lets go of (kDragonsUp).
+	// 49: crime (docs/DESIGN.md "Crime and bounty"): a game asks for the NPC that saw its player's crime, or the guard who
+	//    comes for them (ClaimWhy::kCrime), but a guard in a scene of its runner's stays there (kScene); a player's bounty and jail are told to the others for a notice (CrimeNews,
+	//    message types 170-171); a move of loot says whom the item was stolen from (LootEntry::stolenFrom), so stolen goods
+	//    put into a chest or a pocket are stolen in every game's copy of it.
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -338,6 +342,8 @@ namespace Protocol
 		kDragonStandDown = 156,  // server -> client, reliable: another player's attack is on where yours began: end yours
 		kDragonWait = 157,       // both ways, reliable: how long until the next dragon may come, in days of the game; the server names the sender
 		kDragonsUp = 158,        // both ways, reliable: dragons a game runs that fight now, held by no quest, or are held again, and ones a mound there raises; the server names the sender
+		kCrimeNews = 170,        // client -> server, reliable: our player's bounty in a hold changed, or they are in jail
+		kRemoteCrimeNews = 171,  // server -> the others: that player's (never kept: news)
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -937,6 +943,9 @@ namespace Protocol
 		// Not 0: holderId is that player's spawn (its game's own runtime reference, an NPC made as it ran, never
 		// translated; NpcSync's spawn key), shown in every other game by its copy of the spawn (protocol 43).
 		std::uint32_t spawner = 0;
+		// Whom the items were stolen from (an NPC's or a faction's form ID, in the session's numbering), 0: nobody, or someone
+		// the other side lacks (protocol 49). A take's: the stack taken was marked so, and the others take that one.
+		std::uint32_t stolenFrom = 0;
 		std::uint8_t  kind = kTake;
 		std::uint8_t  answer = kBusy;  // kLootAnswer only
 
@@ -1200,8 +1209,11 @@ namespace Protocol
 		kRelease = 2,   // we let go of it (unloaded here, or our player went far): someone else's to claim
 		kFollower = 3,  // it follows our player: ours, unless it also follows its runner's player
 		kGone = 4,      // our spawn our engine deleted (a summon's end): let go of, and the others' copies go at once
+		kCrime = 5,     // it saw our player's crime, warns them, or is a guard who is after them: ours, unless its runner's
+		                // player fights it or it follows them, or it is after its runner's player as well
+		kScene = 6,     // a guard we run plays a part in a scene here: as kHave, and kept from a kCrime while it does
 	};
-	inline constexpr std::uint8_t CLAIM_WHY_COUNT = 5;
+	inline constexpr std::uint8_t CLAIM_WHY_COUNT = 7;
 
 	struct NpcClaim
 	{
@@ -3389,7 +3401,7 @@ namespace Protocol
 		return msg;
 	}
 
-	// kLoot: a count (1 to MAX_LOOT_BATCH), then each move: tag, holderId, itemId, count, kind. kRemoteLoot: the ask it
+	// kLoot: a count (1 to MAX_LOOT_BATCH), then each move: tag, holderId, itemId, count, spawner, stolenFrom, kind. kRemoteLoot: the ask it
 	// answers (0: none, moves passed on as they came), the count, then each: number, playerId, tag, holderId, itemId,
 	// count, kind. kLootAnswer: the count, then each move as kLoot has it and its answer. None for an empty batch, a kind not known, an answer past ANSWER_MAX, a take or
 	// put of a count out of 1 to MAX_LOOT_COUNT (or of no item, in kRemoteLoot), an emptied marker that names an item,
@@ -3413,6 +3425,7 @@ namespace Protocol
 			w.U32(e.itemId);
 			w.U32(e.count);
 			w.U32(e.spawner);
+			w.U32(e.stolenFrom);
 			w.U8(e.kind);
 			if (a_type == MessageType::kLootAnswer) {
 				w.U8(e.answer);
@@ -3477,6 +3490,7 @@ namespace Protocol
 			e.itemId = r.U32();
 			e.count = r.U32();
 			e.spawner = r.U32();
+			e.stolenFrom = r.U32();
 			e.kind = r.U8();
 			if (type == MessageType::kLootAnswer) {
 				e.answer = r.U8();
@@ -5614,6 +5628,60 @@ namespace Protocol
 		HelpUp msg;
 		msg.player = r.U32();
 		if (!r.Ok() || !r.AtEnd() || msg.player == 0) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// ---- crime (docs/DESIGN.md, "Crime and bounty") ----
+	// What the others are told of a player's trouble with the law, for a notice and nothing else: the bounty is that
+	// player's own, in their own game.
+
+	// player: 0 from a game (kCrimeNews); the server names whose it is (kRemoteCrimeNews). hold: the crime faction, as each
+	// game names it; 0 when the reader's game has none by that id (its notice leaves the place out).
+	struct CrimeNews
+	{
+		enum Kind : std::uint8_t
+		{
+			kBounty = 0,   // their bounty there is `gold` now, more than it was
+			kCleared = 1,  // they have none there any more (paid, served, or forgiven)
+			kJailed = 2,   // they are in that hold's jail
+		};
+		static constexpr std::uint8_t KIND_COUNT = 3;
+
+		std::uint32_t player = 0;
+		std::uint8_t  kind = kBounty;
+		std::uint32_t hold = 0;
+		std::uint32_t gold = 0;
+		bool operator==(const CrimeNews&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const CrimeNews& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.player);
+		w.U8(a_msg.kind);
+		w.U32(a_msg.hold);
+		w.U32(a_msg.gold);
+		return w.Data();
+	}
+	inline std::vector<std::uint8_t> Encode(const CrimeNews& a_msg) { return Encode(a_msg, MessageType::kCrimeNews); }
+
+	// Either of the two. None for a kind past KIND_COUNT, a bounty of nothing, gold with a kind that has none, or a byte too many.
+	inline std::optional<CrimeNews> DecodeCrimeNews(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kCrimeNews && type != MessageType::kRemoteCrimeNews) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		CrimeNews msg;
+		msg.player = r.U32();
+		msg.kind = r.U8();
+		msg.hold = r.U32();
+		msg.gold = r.U32();
+		if (!r.Ok() || !r.AtEnd() || msg.kind >= CrimeNews::KIND_COUNT || (msg.kind == CrimeNews::kBounty) != (msg.gold != 0)) {
 			return std::nullopt;
 		}
 		return msg;

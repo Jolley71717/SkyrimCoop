@@ -1424,6 +1424,97 @@ TEST("loot and saves: out of a living person's pockets and into them, taken back
 	CHECK(s.Same());
 }
 
+TEST("loot and saves: stolen goods a load takes back out of the others' games go back as stolen from the same")
+{
+	constexpr std::uint32_t INN = 0x35D44;
+	Looting                 s{ 6, 3 };
+	const auto              save = s.Saves(s.us);
+	s.us.world.chest -= 2;
+	s.us.world.bags += 2;
+	s.Goes(s.us, { .holderId = Looting::CHEST, .itemId = Looting::ITEM, .count = 2, .stolenFrom = INN, .kind = LootEntry::kTake });
+	s.Loads(s.us, save);
+	REQUIRE(s.us.told.size() == 1);
+	CHECK(s.us.told[0].kind == LootEntry::kPut);
+	CHECK(s.us.told[0].count == 2);
+	CHECK(s.us.told[0].stolenFrom == INN);
+	CHECK(s.Same());
+}
+
+TEST("loot and saves: of one stolen arrow and nine clean ones a load takes back, one comes back stolen")
+{
+	constexpr std::uint32_t INN = 0x35D44;
+	constexpr std::uint32_t SMITH = 0x13475;
+	const auto take = [](Looting& a_s, std::uint32_t a_count, std::uint32_t a_from) {
+		a_s.us.world.chest -= static_cast<int>(a_count);
+		a_s.us.world.bags += static_cast<int>(a_count);
+		a_s.Goes(a_s.us, { .holderId = Looting::CHEST, .itemId = Looting::ITEM, .count = a_count, .stolenFrom = a_from, .kind = LootEntry::kTake });
+	};
+	{
+		Looting    s{ 12, 0 };
+		const auto save = s.Saves(s.us);
+		take(s, 1, INN);
+		take(s, 9, 0);
+		s.Loads(s.us, save);
+		REQUIRE(s.us.told.size() == 2);
+		CHECK(s.us.told[0].kind == LootEntry::kPut);
+		CHECK(s.us.told[0].count == 9);
+		CHECK(s.us.told[0].stolenFrom == 0);
+		CHECK(s.us.told[1].kind == LootEntry::kPut);
+		CHECK(s.us.told[1].count == 1);
+		CHECK(s.us.told[1].stolenFrom == INN);
+		CHECK(s.Same());
+	}
+	{
+		// Two owners' goods go back to each.
+		Looting    s{ 12, 0 };
+		const auto save = s.Saves(s.us);
+		take(s, 2, INN);
+		take(s, 3, SMITH);
+		s.Loads(s.us, save);
+		REQUIRE(s.us.told.size() == 2);
+		CHECK(s.us.told[0].count == 3);
+		CHECK(s.us.told[0].stolenFrom == SMITH);
+		CHECK(s.us.told[1].count == 2);
+		CHECK(s.us.told[1].stolenFrom == INN);
+		CHECK(s.Same());
+	}
+	{
+		// Stolen ones taken, clean ones put in their place: as many as before, and not the same.
+		Looting    s{ 6, 4 };
+		const auto save = s.Saves(s.us);
+		take(s, 4, INN);
+		s.Puts(s.us, 4);
+		s.Loads(s.us, save);
+		REQUIRE(s.us.told.size() == 2);
+		CHECK(s.us.told[0].kind == LootEntry::kPut);
+		CHECK(s.us.told[0].stolenFrom == INN);
+		CHECK(s.us.told[1].kind == LootEntry::kTake);
+		CHECK(s.us.told[1].stolenFrom == 0);
+		CHECK(s.Same());
+	}
+}
+
+TEST("loot and saves: a friend who takes the stolen goods we had put in leaves the clean ones to be taken back")
+{
+	constexpr std::uint32_t INN = 0x35D44;
+	Looting                 s{ 0, 8 };
+	const auto              save = s.Saves(s.us);
+	for (const auto from : { INN, 0u }) {
+		s.us.world.chest += 3;
+		s.us.world.bags -= 3;
+		s.Goes(s.us, { .holderId = Looting::CHEST, .itemId = Looting::ITEM, .count = 3, .stolenFrom = from, .kind = LootEntry::kPut });
+	}
+	s.them.world.chest -= 3;
+	s.them.world.bags += 3;
+	s.Goes(s.them, { .holderId = Looting::CHEST, .itemId = Looting::ITEM, .count = 3, .stolenFrom = INN, .kind = LootEntry::kTake });
+	s.Loads(s.us, save);
+	REQUIRE(s.us.told.size() == 1);
+	CHECK(s.us.told[0].kind == LootEntry::kTake);
+	CHECK(s.us.told[0].count == 3);
+	CHECK(s.us.told[0].stolenFrom == 0);
+	CHECK(s.Same());
+}
+
 TEST("loot and saves: a taking back the session refuses is over: nothing moves in the ledger, and it is not told again")
 {
 	Looting s{ 10, 0 };

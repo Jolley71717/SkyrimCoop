@@ -133,6 +133,10 @@ namespace Text
 		{ "notice.no_menu", "The SkyrimCoop menu could not be loaded. Install the mod again." },
 
 		// --- A player brought down and helped up (src/game/Downed.cpp), on the screen's top left ---
+		{ "crime.bounty", "{player} has a bounty of {n} gold in {place}." },
+		{ "crime.cleared", "{player} no longer has a bounty in {place}." },
+		{ "crime.jailed", "{player} is in jail in {place}." },
+
 		{ "down.you", "You are down. A friend who stays by your side can help you up. You have {n} seconds." },
 		{ "down.left", "{n} seconds left for a friend to help you up." },
 		{ "down.friend", "{player} is down. Stay by their side to help them up." },

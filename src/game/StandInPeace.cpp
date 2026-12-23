@@ -1,6 +1,7 @@
 #include "game/StandInPeace.h"
 
 #include "DevLine.h"
+#include "game/Crime.h"
 #include "game/Effects.h"
 #include "game/EntryHook.h"
 #include "game/NpcSync.h"
@@ -271,11 +272,18 @@ namespace StandInPeace
 
 		// Whether a_npc, an NPC this game runs, may fight a friend's stand-in now (PeaceRules::Foe). Main thread.
 		// Actor::IsHostileToActor (+68C9D0, ID 37537) asks its combat group, its factions' reaction with its aggression
-		// (+68C170), a crime on the player; Actor::IsGuard reads the guard bit of its bool bits.
+		// (+68C170), a crime on the player (told from the rest by Crime::OursAlone); Actor::IsGuard reads the guard bit of its bool bits.
 		bool IsFoe(RE::Actor* a_npc)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
-			return a_npc && player && PeaceRules::Foe(!a_npc->IsDead(), a_npc->IsGuard(), a_npc->IsPlayerTeammate(), a_npc->IsHostileToActor(player));
+			if (!a_npc || !player) {
+				return false;
+			}
+			const bool hostile = a_npc->IsHostileToActor(player);
+			if (!hostile) {
+				Crime::Calm(a_npc);
+			}
+			return PeaceRules::Foe(!a_npc->IsDead(), a_npc->IsGuard(), a_npc->IsPlayerTeammate(), hostile, hostile && Crime::OursAlone(a_npc));
 		}
 
 		struct Fighter

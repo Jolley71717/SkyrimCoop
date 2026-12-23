@@ -54,7 +54,11 @@
 //                                     (what the owner's game does: ClockRules::AskKeeper), printed each time
 //   askweather WORLD WEATHER [held|once]   its own weather magic, asked of the clock's owner (WeatherAsk; held by default)
 //   endweather                        its held weather magic ended
-//   claim HEX [have|fight|follower]   asks to run that NPC (NpcClaims; fight by default: as a player fighting or talking)
+//   claim HEX [have|fight|follower|crime|scene]   asks to run that NPC (NpcClaims; fight by default: as a player fighting or talking)
+//   keep HEX BASE          runs that NPC (claim it first), made of BASE, as its game does: it stands beside the bot, whole (its
+//                          states and its health), until it was released or another player got it
+//   ally HEX               that NPC goes with the bot's player, as a follower (kAllies, again every 5 s), until it was released
+//   crime bounty|cleared|jailed FACTION [GOLD]   its player's trouble with the law, told to the others (kCrimeNews)
 //   release HEX            lets go of it, for another game to run (a hand-over)
 //   died HEX               that NPC, which the bot runs (claim it first), died in its game, by the bot's hand (NpcDeaths)
 //   talk HEX               talks with that NPC (Talk on, again every 2 s)
@@ -75,8 +79,8 @@
 //   trap HEX BASE KIND PHASE   says what became of a trap or a claw door's puzzle (kTraps): KIND tripwire, hinge, rockfall,
 //                          breakaway, bear, soulgem, ring or clawdoor; PHASE fired, disarmed or armed, and for a ring
 //                          its position, 1 to 3
-//   take HEX ITEM COUNT    takes COUNT of ITEM out of that container (kLoot)
-//   put HEX ITEM COUNT     puts them in
+//   take HEX ITEM COUNT [FROM]   takes COUNT of ITEM out of that container (kLoot); FROM: they were stolen from that NPC or faction
+//   put HEX ITEM COUNT [FROM]    puts them in
 //   sit HEX BASE           sits in that furniture (Sits, the bot's own player), of base record BASE, which is where the bot
 //                          is: put it at the furniture's place first (at)
 //   say HEX TEXT...        a line of the NPC the bot talks with (Line kRef; talk HEX first: the session passes no other's)
@@ -165,6 +169,9 @@ namespace BotScript
 		kPlace,
 		kSpawn,
 		kDespawn,
+		kKeep,
+		kAlly,
+		kCrime,
 		kDrop,
 		kPickUp,
 		kTakeDrops,
@@ -211,7 +218,7 @@ namespace BotScript
 		bool               under = false;  // swim under
 		// cast: ref the NPC, item, index, value the magnitude, on: met. mind: ref the NPC (0: its last spawn), on: an effect holds
 		// (item, index, ammo its magic effect, value its magnitude, count its seconds, way what is left)
-		std::uint32_t      ref = 0;     // mount, hit, claim, release, died, talk, untalk, use, sit, say, failquest, door; hitplayer: the attacker; place: the cell; spawn, drop: the base; shoot: the projectile; clock, askweather: the worldspace
+		std::uint32_t      ref = 0;     // mount, hit, claim, keep, ally, release, died, talk, untalk, use, sit, say, failquest, door; hitplayer: the attacker; place: the cell; spawn, drop: the base; shoot: the projectile; clock, askweather: the worldspace
 		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim; help: who is helped
 		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; drop: its enchantment; sit: the furniture's base record;
 		                                // place: the worldspace; shoot: the weapon; mount: whose made one (0: a placed one)
@@ -487,8 +494,9 @@ namespace BotScript
 			a.flags = TrapPhaseOf(*kind, a_words[4]);
 		} else if (verb == "take" || verb == "put") {
 			a.verb = verb == "take" ? Verb::kTake : Verb::kPut;
-			if (n != 3 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Replay::detail::Number(a_words[3], a.count) || a.count == 0 || a.count > Protocol::MAX_LOOT_COUNT) {
-				return bad(std::format("{} HEX ITEM COUNT", verb));
+			if ((n != 3 && n != 4) || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Replay::detail::Number(a_words[3], a.count) || a.count == 0 ||
+				a.count > Protocol::MAX_LOOT_COUNT || (n == 4 && !Hex(a_words[4], a.ammo))) {
+				return bad(std::format("{} HEX ITEM COUNT [FROM]", verb));
 			}
 		} else if (verb == "sit") {
 			a.verb = Verb::kSit;
@@ -505,7 +513,7 @@ namespace BotScript
 			a.verb = Verb::kClaim;
 			a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kFight);
 			if (n < 1 || n > 2 || !Hex(a_words[1], a.ref)) {
-				return bad("claim HEX [have|fight|follower]");
+				return bad("claim HEX [have|fight|follower|crime|scene]");
 			}
 			if (n == 2) {
 				const auto why = a_words[2];
@@ -513,8 +521,12 @@ namespace BotScript
 					a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kHave);
 				} else if (why == "follower") {
 					a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kFollower);
+				} else if (why == "crime") {
+					a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kCrime);
+				} else if (why == "scene") {
+					a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kScene);
 				} else if (why != "fight") {
-					return bad("claim HEX [have|fight|follower]");
+					return bad("claim HEX [have|fight|follower|crime|scene]");
 				}
 			}
 		} else if (verb == "hit") {
@@ -559,6 +571,25 @@ namespace BotScript
 			a.verb = Verb::kSpawn;
 			if (n != 1 || !Hex(a_words[1], a.ref)) {
 				return bad("spawn BASE");
+			}
+		} else if (verb == "keep") {
+			a.verb = Verb::kKeep;
+			if (n != 2 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item)) {
+				return bad("keep HEX BASE");
+			}
+		} else if (verb == "ally") {
+			a.verb = Verb::kAlly;
+			if (n != 1 || !Hex(a_words[1], a.ref)) {
+				return bad("ally HEX");
+			}
+		} else if (verb == "crime") {
+			a.verb = Verb::kCrime;
+			const auto kind = n >= 1 ? a_words[1] : std::string_view{};
+			const bool bounty = kind == "bounty";
+			a.flags = bounty ? Protocol::CrimeNews::kBounty : kind == "cleared" ? Protocol::CrimeNews::kCleared : Protocol::CrimeNews::kJailed;
+			if ((!bounty && kind != "cleared" && kind != "jailed") || n != (bounty ? 3u : 2u) || !Hex(a_words[2], a.ref) ||
+				(bounty && (!Replay::detail::Number(a_words[3], a.count) || a.count == 0))) {
+				return bad("crime bounty|cleared|jailed FACTION [GOLD]");
 			}
 		} else if (verb == "pickup") {
 			a.verb = Verb::kPickUp;

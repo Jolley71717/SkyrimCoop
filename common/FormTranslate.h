@@ -165,6 +165,8 @@ namespace FormTranslate
 		case MT::kRemoteTraps:
 		case MT::kQuestReward:
 		case MT::kRemoteQuestReward:
+		case MT::kCrimeNews:
+		case MT::kRemoteCrimeNews:
 			return true;
 		case MT::kClaimDrop:  // drop numbers, no forms
 		case MT::kDropGone:
@@ -424,6 +426,21 @@ namespace FormTranslate
 			}
 		}
 
+		// A player's trouble with the law, written back with its own type: its hold, or none (0) when it has no ID on the
+		// other side (the notice leaves the place out).
+		inline void ApplyCrimeNews(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
+		{
+			auto msg = Protocol::DecodeCrimeNews(a_packet);
+			if (!msg) {
+				return;
+			}
+			a_ctx.Detail(msg->hold);
+			if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg, a_type);
+			}
+		}
+
 		// A batch of loot moves, written back with its own type. kRemoteLoot: the moves whose holder and item (an emptied
 		// marker has none) have IDs on the other side; none left is kDrop. kLoot and kLootAnswer: every move kept, a form
 		// with no ID made 0, so each of a game's moves is answered once.
@@ -439,6 +456,7 @@ namespace FormTranslate
 				for (auto entry : msg->entries) {
 					// a spawn's body: its spawner's own id, never translated (as a spawn key's)
 					if ((entry.spawner != 0 || a_ctx.Key(entry.holderId)) && a_ctx.Key(entry.itemId)) {
+						a_ctx.Detail(entry.stolenFrom);  // someone this game lacks: the item comes all the same, unmarked
 						kept.push_back(entry);
 					}
 				}
@@ -460,6 +478,7 @@ namespace FormTranslate
 					a_ctx.Detail(entry.holderId);
 				}
 				a_ctx.Detail(entry.itemId);
+				a_ctx.Detail(entry.stolenFrom);
 			}
 			if (a_ctx.changed) {
 				a_ctx.out.kind = Result::Kind::kChanged;
@@ -813,6 +832,10 @@ namespace FormTranslate
 		case MT::kRemoteLoot:
 		case MT::kLootAnswer:
 			detail::ApplyLoot(a_packet, ctx, *type);
+			break;
+		case MT::kCrimeNews:
+		case MT::kRemoteCrimeNews:
+			detail::ApplyCrimeNews(a_packet, ctx, *type);
 			break;
 		case MT::kReportDrop:
 		case MT::kDropPlaced:
