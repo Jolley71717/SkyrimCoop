@@ -1,5 +1,5 @@
 {
- "release": "0.3.1",
+ "release": "0.3.2",
  "known_issues": [
   "A dead horse's or summon's body vanishes in the friend's game",
   "A friend's character may vanish after travelling together across the map",
@@ -14,8 +14,6 @@
   "In A Dying Wish there can be no way out of the pit",
   "Leaving the peace council early can leave the other player without controls",
   "A dropped item can be missing from later saves or come back plain",
-  "Taking a friend's dropped item indoors can count as stealing",
-  "Things lying in the world aren't shared on game 1.7.104",
   "Two players can pickpocket the same item at the same moment",
   "The Respite perk's stamina reaches a healed friend only if both have the perk",
   "A weather spell isn't shared when it sets the weather already showing",
@@ -24,7 +22,7 @@
   "Skyrim can crash as it closes",
   "A Pickpocket or Search prompt shows on a friend's character"
  ],
- "updated": "2026-12-23T06:50:32+00:00",
+ "updated": "2026-12-23T06:50:52+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1064,7 +1062,7 @@
    "id": "taking-a-friend-s-dropped-item-indoors-can-count-as-stealing",
    "title": "Taking a friend's dropped item indoors can count as stealing",
    "kind": "bug",
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "issue": 208,
    "milestone": "0.3.2",
@@ -1191,7 +1189,7 @@
    "id": "things-lying-in-the-world-aren-t-shared-on-game-1-7-104",
    "title": "Things lying in the world aren't shared on game 1.7.104",
    "kind": "bug",
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "issue": 210,
    "milestone": "0.3.2",
