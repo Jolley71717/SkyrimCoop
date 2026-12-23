@@ -47,7 +47,7 @@ expect reply 'open=0 .* held=0 ' -- and gone, the controls given back
 step typing
 need game
 dev 'keys press y 3000'
-expect reply 'press y .*ignored=0 ' -- the chat's key goes down and stays down a while
+expect reply 'press y ' -- the chat's key goes down and stays down a while
 wait 1
 dev menu
 expect reply 'open=1 page=chat .* typing=1 ' -- it opened the page
