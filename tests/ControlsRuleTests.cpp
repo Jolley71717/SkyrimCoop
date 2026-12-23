@@ -309,6 +309,54 @@ TEST("controls: saving and waiting come back with Mercer's row alone")
 	}
 }
 
+TEST("controls: a stage that gives them back and was left out here: given back 60 s after the quest went past it, not while our own scene is on")
+{
+	for (const std::string_view quest : { "MQ201", "DA01" }) {
+		for (const bool ended : { false, true }) {
+			Play  play;
+			auto& here = play.heres[RowOf(quest)];
+			here.running = true;
+			play.Run(5);
+			here.taken = true;
+			play.player.canMove = false;
+			CHECK(!play.Run(300).has_value());  // our own scene still sets the giving stage
+			here.past = true;                   // the friend's later stages were made here
+			here.running = !ended;              // ... its end too
+			int        at = 0;
+			const auto back = play.Run(200, seconds{ 1 }, &at);
+			REQUIRE(back.has_value());
+			CHECK(ROWS[back->row].quest == quest);
+			CHECK(back->why == Why::kPassed);
+			CHECK(at == 60);
+		}
+
+		// long past, and something else takes them: nothing
+		Play  later;
+		auto& over = later.heres[RowOf(quest)];
+		over.running = true;
+		over.taken = true;
+		over.past = true;
+		later.Run(5);
+		later.player.canMove = false;
+		CHECK(!later.Run(300).has_value());
+
+		// a save made without them: while the quest runs, not when it is over
+		for (const bool running : { true, false }) {
+			Play  load;
+			auto& saved = load.heres[RowOf(quest)];
+			saved.running = running;
+			saved.taken = true;
+			saved.past = true;
+			load.player.canMove = false;
+			CHECK(load.Run(200).has_value() == running);
+		}
+	}
+	for (const auto& row : ROWS) {
+		CHECK((row.past != 0) == (row.quest == "MQ201" || row.quest == "DA01"));
+		CHECK((row.past == 0 || row.past > row.take));
+	}
+}
+
 TEST("controls: given back twice for nothing, the third time is said once and then it is left alone; 30 s of moving begin anew")
 {
 	auto play = Mercer();

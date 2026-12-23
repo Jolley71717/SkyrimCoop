@@ -76,6 +76,75 @@ public static class SkyrimFiles
         public string W() { int n = U16(); var s = Encoding.ASCII.GetString(B, P, n); P += n; return s; }
     }
 
+    // The scripts of any record's VMAD (a quest's own, or its aliases'), each with its object properties: the form, and the
+    // alias of it the property names (-1: none).
+    public class Held { public string Script; public Dictionary<string, KeyValuePair<uint, int>> Props = new Dictionary<string, KeyValuePair<uint, int>>(StringComparer.OrdinalIgnoreCase); }
+
+    static void HeldScripts(Reader r, int a_version, int a_format, Func<uint, uint> a_global, List<Held> a_into)
+    {
+        int count = r.U16();
+        for (int i = 0; i < count; i++)
+        {
+            var h = new Held { Script = r.W() };
+            if (a_version >= 4) r.U8();
+            int props = r.U16();
+            for (int p = 0; p < props; p++)
+            {
+                var name = r.W();
+                int type = r.U8();
+                if (a_version >= 4) r.U8();
+                if (type == 1)
+                {
+                    int alias; uint form;
+                    if (a_format == 1) { form = r.U32(); alias = r.I16(); r.U16(); }
+                    else { r.U16(); alias = r.I16(); form = r.U32(); }
+                    h.Props[name] = new KeyValuePair<uint, int>(a_global(form), alias);
+                }
+                else if (type == 2) r.W();
+                else if (type == 3 || type == 4) r.U32();
+                else if (type == 5) r.U8();
+                else
+                {
+                    uint n = r.U32();
+                    if (type == 12) for (uint k = 0; k < n; k++) r.W();
+                    else r.P += (int)(n * (type == 11 ? 8u : type == 15 ? 1u : 4u));
+                }
+            }
+            a_into.Add(h);
+        }
+    }
+
+    public static List<Held> HeldBy(string a_type, byte[] a_body, int a_at, int a_size, Func<uint, uint> a_global)
+    {
+        var into = new List<Held>();
+        int big = -1;
+        for (int s = a_at; s + 6 <= a_at + a_size;)
+        {
+            var st = Encoding.ASCII.GetString(a_body, s, 4);
+            int ss = BitConverter.ToUInt16(a_body, s + 4);
+            if (big >= 0) { ss = big; big = -1; }
+            if (st == "XXXX") { big = (int)BitConverter.ToUInt32(a_body, s + 6); s += 10; continue; }
+            if (st == "VMAD")
+            {
+                var r = new Reader { B = a_body, P = s + 6, End = s + 6 + ss };
+                int version = r.I16(), format = r.I16();
+                HeldScripts(r, version, format, a_global, into);
+                if (a_type == "QUST" && r.P < r.End)
+                {
+                    r.U8();
+                    int frags = r.U16();
+                    r.W();
+                    for (int i = 0; i < frags; i++) { r.U16(); r.I16(); r.I32(); r.U8(); r.W(); r.W(); }
+                    int aliases = r.U16();
+                    for (int i = 0; i < aliases; i++) { r.P += 8; int v = r.I16(), f = r.I16(); HeldScripts(r, v, f, a_global, into); }
+                }
+                break;
+            }
+            s += 6 + ss;
+        }
+        return into;
+    }
+
     // An object value in a VMAD: its form ID (objFormat 2: unused, alias, form; 1: form, alias, unused).
     static uint Object(Reader r, int a_format)
     {
@@ -576,7 +645,7 @@ public static class SkyrimFiles
     // count and that many more.
     static readonly int[] ARGS = { 0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 1, 2, 2, 3, 2, 3, 1, 3, 3, 3, 2, 2, 3, 3, 4, 4 };
     public static readonly string[] OPS = { "nop", "iadd", "fadd", "isub", "fsub", "imul", "fmul", "idiv", "fdiv", "imod", "not", "ineg", "fneg", "assign", "cast", "cmp_eq", "cmp_lt", "cmp_le", "cmp_gt", "cmp_ge", "jmp", "jmpt", "jmpf", "callmethod", "callparent", "callstatic", "return", "strcat", "propget", "propset", "array_create", "array_length", "array_getelement", "array_setelement", "array_findelement", "array_rfindelement" };
-    public const int JMP = 20, JMPT = 21, JMPF = 22, CALLMETHOD = 23, CALLPARENT = 24, CALLSTATIC = 25, RETURN = 26, ASSIGN = 13, CAST = 14, CMP_EQ = 15, NOT = 10;
+    public const int JMP = 20, JMPT = 21, JMPF = 22, CALLMETHOD = 23, CALLPARENT = 24, CALLSTATIC = 25, RETURN = 26, ASSIGN = 13, CAST = 14, CMP_EQ = 15, NOT = 10, PROPGET = 28, PROPSET = 29;
 
     static Func ReadFunc(PR r, string a_obj, string a_state, string a_name)
     {
@@ -655,6 +724,8 @@ public static class Game
     public static readonly Dictionary<uint, SkyrimFiles.Imod> imods = new Dictionary<uint, SkyrimFiles.Imod>();
     public static readonly Dictionary<string, SkyrimFiles.Imod> imodByEdid = new Dictionary<string, SkyrimFiles.Imod>(StringComparer.OrdinalIgnoreCase);
     public static readonly List<string> notes = new List<string>();
+    // every function, those of a script's states too (Script.Funcs holds the first of each name only)
+    public static readonly List<SkyrimFiles.Func> allFuncs = new List<SkyrimFiles.Func>();
 
     static void AddScript(string a_name, byte[] a_pex)
     {
@@ -662,6 +733,7 @@ public static class Game
         try { funcs = SkyrimFiles.Pex(a_pex, out objs); }
         catch (Exception e) { notes.Add("# unread script " + a_name + ": " + e.Message); return; }
         foreach (var o in objs) scripts[o.Name] = new Script { Obj = o };
+        allFuncs.AddRange(funcs);
         foreach (var f in funcs) { Script s; if (scripts.TryGetValue(f.Obj, out s) && !s.Funcs.ContainsKey(f.Name)) s.Funcs[f.Name] = f; }
     }
 
@@ -821,6 +893,40 @@ public static class MoveScan
         if (Game.byEdid.TryGetValue(n, out q)) return q;
         if (n.Length > 1 && (n[0] == 'p' || n[0] == 'P') && Game.byEdid.TryGetValue(n.Substring(1), out q)) return q;
         return null;
+    }
+
+    // The quest a call's object is, at a_at in a_code: as QuestOf names it, else what its variable was last given before the
+    // call: a property of a quest's own script (kmyQuest.pOtherQuest), or another variable. A temporary is used again and
+    // again, so the last thing written to it is the one that counts.
+    static SkyrimFiles.Quest QuestAt(List<SkyrimFiles.Instr> a_code, int a_at, string a_var, SkyrimFiles.Quest a_quest, HashSet<string> a_own)
+    {
+        for (int step = 0; step < 16; step++)
+        {
+            int n = a_at - 1;
+            while (n >= 0 && !Is(Written(a_code[n]), a_var)) n--;
+            // self, a parameter, a variable or property of the script (kmyQuest is written once, in every fragment's head)
+            if (n < 0 || Is(a_var, "self") || Is(a_var, "kmyQuest")) return a_own.Contains(a_var) ? a_quest : QuestOf(a_var, a_quest);
+            var i = a_code[n];
+            if (i.Op == SkyrimFiles.PROPGET)
+            {
+                var from = QuestAt(a_code, n, i.Args[1], a_quest, a_own);
+                uint form; SkyrimFiles.Quest q;
+                if (from == null || !from.Forms.TryGetValue(Bare(i.Args[0]), out form)) return null;
+                return Game.quests.TryGetValue(form, out q) ? q : null;
+            }
+            if (i.Op == SkyrimFiles.CALLMETHOD && Is(i.Args[0], "GetOwningQuest") && Is(i.Args[1], "self")) return a_quest;
+            if (i.Op != SkyrimFiles.ASSIGN && i.Op != SkyrimFiles.CAST) return QuestOf(a_var, a_quest);
+            a_var = i.Args[1];
+            a_at = n;
+        }
+        return null;
+    }
+
+    // The variable an instruction writes ("": none).
+    static string Written(SkyrimFiles.Instr i)
+    {
+        if (i.Op == SkyrimFiles.JMP || i.Op == SkyrimFiles.JMPT || i.Op == SkyrimFiles.JMPF || i.Op == SkyrimFiles.RETURN || i.Op == SkyrimFiles.PROPSET || i.Args.Count == 0) return "";
+        return i.Op == SkyrimFiles.CALLMETHOD || i.Op == SkyrimFiles.CALLSTATIC || i.Op == SkyrimFiles.PROPGET ? i.Args[2] : i.Op == SkyrimFiles.CALLPARENT ? i.Args[1] : i.Args[0];
     }
 
     // The instructions a call can run, in order: with the literal arguments it is called with (null: not known), a branch
@@ -1129,8 +1235,8 @@ public static class MoveScan
         public Func<List<SkyrimFiles.Instr>, SkyrimFiles.Func, SkyrimFiles.Quest, string> Direct;
         // Set for a re-check of a row (Clear): the paths followed one by one, with this taken as given (null: nothing).
         public bool ByPath; public Given Given; public Action<string, string, uint> Met;
-        // Told each call on the way; OwnOnly: the stages set and the quests started on the way are not followed (Debts).
-        public Action<SkyrimFiles.Func, SkyrimFiles.Instr, SkyrimFiles.Quest> Call; public bool OwnOnly;
+        // Told each call on the way, with the quest its script is of and the quest its object is (null: not known); OwnOnly: the stages set and the quests started on the way are not followed (Debts).
+        public Action<SkyrimFiles.Func, SkyrimFiles.Instr, SkyrimFiles.Quest, SkyrimFiles.Quest> Call; public bool OwnOnly;
         readonly Dictionary<string, string> funcs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, string> stages = new Dictionary<string, string>();
 
@@ -1150,14 +1256,13 @@ public static class MoveScan
             {
                 var i = code[n];
                 if (i.Op != SkyrimFiles.CALLMETHOD && i.Op != SkyrimFiles.CALLPARENT && i.Op != SkyrimFiles.CALLSTATIC) continue;
-                if (Call != null) Call(f, i, a_quest);
+                if (Call != null) Call(f, i, a_quest, i.Op == SkyrimFiles.CALLMETHOD ? QuestAt(code, n, i.Args[1], a_quest, own) : null);
                 if (i.Op == SkyrimFiles.CALLMETHOD && (Is(i.Args[0], "SetStage") || Is(i.Args[0], "SetCurrentStageID") || Is(i.Args[0], "Start")))
                 {
                     if (OwnOnly) continue;
-                    bool mine = own.Contains(i.Args[1]);
-                    var target = mine ? a_quest : QuestOf(i.Args[1], a_quest);
+                    var target = QuestAt(code, n, i.Args[1], a_quest, own);
                     if (target == null) continue;
-                    mine = mine || target == a_quest;
+                    bool mine = target == a_quest;
                     var list = new List<int>();
                     int s;
                     // a stage set is the stage's own fragment; a quest started runs its start-up stages (a stage set on a
@@ -1183,8 +1288,8 @@ public static class MoveScan
                 // a call on the quest's own script keeps the quest; one through a variable typed with the script of exactly
                 // one quest is that quest's; any other script's is no quest's
                 SkyrimFiles.Quest q = null;
-                if (i.Op == SkyrimFiles.CALLPARENT || (i.Op == SkyrimFiles.CALLMETHOD && own.Contains(i.Args[1]))) q = a_quest;
-                else if (i.Op == SkyrimFiles.CALLMETHOD) Game.questOfScript.TryGetValue(type, out q);
+                if (i.Op == SkyrimFiles.CALLPARENT) q = a_quest;
+                else if (i.Op == SkyrimFiles.CALLMETHOD && (q = QuestAt(code, n, i.Args[1], a_quest, own)) == null) Game.questOfScript.TryGetValue(type, out q);
                 int first = i.Op == SkyrimFiles.CALLPARENT ? 2 : 3;
                 var args = i.Args.Skip(first).Select(a => Literal(a) ? a : null).ToArray();
                 var w2 = Function(g, args, q, a_seen);
@@ -1256,7 +1361,7 @@ public static class MoveScan
     {
         var debts = new List<Debt>();
         var look = new Walk { Direct = (c, f, q) => null, ByPath = true, OwnOnly = true };
-        look.Call = (f, i, q) =>
+        look.Call = (f, i, q, t) =>
         {
             uint form;
             if (i.Op == SkyrimFiles.CALLSTATIC && Is(i.Args[0], "game") && (Is(i.Args[1], "TeachWord") || Is(i.Args[1], "UnlockWord")))
@@ -1266,7 +1371,6 @@ public static class MoveScan
             }
             if (i.Op == SkyrimFiles.CALLMETHOD && (Is(i.Args[0], "Start") || Is(i.Args[0], "SetStage") || Is(i.Args[0], "SetCurrentStageID")))
             {
-                var t = OwnVars(f).Contains(i.Args[1]) ? a_quest : QuestOf(i.Args[1], q);
                 int s;
                 if (t == null || t == a_quest) return;
                 if (Is(i.Args[0], "Start") || i.Args.Count <= 3 || !int.TryParse(i.Args[3], out s)) s = -1;
@@ -1462,7 +1566,7 @@ public static class MoveScan
             foreach (var stage in quest.Stages.Select(s => s.Index).Distinct())
             {
                 var walk = new Walk { Direct = (c, f, z) => null };
-                walk.Call = (f, i, z) =>
+                walk.Call = (f, i, z, o) =>
                 {
                     if (i.Op != SkyrimFiles.CALLMETHOD) return;
                     var type = TypeOf(f, i.Args[1]); string owner;
@@ -1592,10 +1696,12 @@ public static class MoveScan
     {
         if (a_depth > 4 || !a_seen.Add(f.Obj + "." + f.State + "." + f.Name)) return;
         var own = OwnVars(f);
-        foreach (var i in Reachable(f, null))
+        var code = Reachable(f, null);
+        for (int n = 0; n < code.Count; n++)
         {
+            var i = code[n];
             if (i.Op != SkyrimFiles.CALLMETHOD && i.Op != SkyrimFiles.CALLPARENT) continue;
-            bool mine = i.Op == SkyrimFiles.CALLPARENT || own.Contains(i.Args[1]) || (i.Op == SkyrimFiles.CALLMETHOD && QuestOf(i.Args[1], a_quest) == a_quest);
+            bool mine = i.Op == SkyrimFiles.CALLPARENT || QuestAt(code, n, i.Args[1], a_quest, own) == a_quest;
             if (!mine) continue;
             int s;
             if (i.Op == SkyrimFiles.CALLMETHOD && (Is(i.Args[0], "SetStage") || Is(i.Args[0], "SetCurrentStageID")))
@@ -1718,6 +1824,164 @@ public static class MoveScan
     }
 
     // ---- rewards a conversation gives (docs/DESIGN.md, "Rewards"; tools/rig/steps/rewards.sh) -----------------------
+
+    // ---- things an object gives that a later quest needs (docs/DESIGN.md, "What a friend's stage never takes") --------
+    // An object's script (not a stage's, a talk's or a scene's fragment) puts what an alias of its quest holds on the
+    // player as they use it. A game that has that quest made here as the session's past never used it, and past the
+    // quest's end it gives nothing any more. Such a thing matters after it when using it sets a stage of another quest:
+    // the item's own script, followed through the calls it makes. Those are the rows of src/game/HandedRows.h.
+    public class Handing
+    {
+        public string Script; public SkyrimFiles.Quest Quest; public int Alias; public string AliasName = "?"; public uint Item; public string ItemName = "?";
+        public SortedDictionary<string, int> Needs = new SortedDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        public int Ends { get { var e = Quest.Stages.Where(s => s.Completes || s.Fails).Select(s => s.Index).ToList(); return e.Count > 0 ? e.Min() : -1; } }
+        public bool Row { get { return Game.Typed(Quest) && !Game.Radiant(Quest) && Ends >= 0 && Item != 0 && Needs.Count > 0; } }
+    }
+
+    static bool FragmentScript(string a_name) { return System.Text.RegularExpressions.Regex.IsMatch(a_name, "^((DLC1|DLC2|BYOH)_)?(QF|TIF|SF|PF)_", System.Text.RegularExpressions.RegexOptions.IgnoreCase); }
+
+    // The stages of other quests a script's function sets, itself or through what it calls on itself and on its properties.
+    // The one form a script's property holds wherever it is attached (a reference has its base's), 0 when they differ.
+    static readonly Dictionary<string, uint> heldForms = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+
+    static void Uses(string a_type, SkyrimFiles.Func f, Dictionary<string, KeyValuePair<uint, int>> a_props, int a_depth, HashSet<string> a_seen, SkyrimFiles.Quest a_giver, SortedDictionary<string, int> a_into)
+    {
+        if (a_depth > 5 || !a_seen.Add(f.Obj + "." + f.Name + "." + f.State)) return;
+        Func<string, uint> form = v => { KeyValuePair<uint, int> p; uint one; return a_props != null ? a_props.TryGetValue(Bare(v), out p) ? p.Key : 0 : heldForms.TryGetValue(a_type + "." + Bare(v), out one) ? one : 0; };
+        foreach (var i in f.Code.Where(c => c.Op == SkyrimFiles.CALLMETHOD))
+        {
+            SkyrimFiles.Quest q; int stage;
+            if (Is(i.Args[0], "SetStage"))
+            {
+                if (i.Args[1].StartsWith("::") && Game.quests.TryGetValue(form(i.Args[1]), out q) && q != a_giver && Game.Typed(q) && int.TryParse(i.Args[3], out stage) && (!a_into.ContainsKey(q.Edid) || a_into[q.Edid] > stage)) a_into[q.Edid] = stage;
+                continue;
+            }
+            var type = TypeOf(f, i.Args[1]);
+            if (type == null || !Game.scripts.ContainsKey(type)) continue;
+            bool own = Is(i.Args[1], "self");
+            foreach (var next in Game.allFuncs.Where(x => Is(x.Obj, type) && Is(x.Name, i.Args[0])).ToList()) Uses(type, next, own ? a_props : null, a_depth + 1, a_seen, a_giver, a_into);
+        }
+    }
+
+    public static List<Handing> Handings(string a_data)
+    {
+        Game.Load(a_data);
+        // the scripts that do it, each with the alias properties it gives from
+        var gives = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var f in Game.allFuncs)
+        {
+            if (FragmentScript(f.Obj)) continue;
+            var players = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var from = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var i in f.Code)
+            {
+                if (i.Op == SkyrimFiles.CALLSTATIC) { players.Remove(i.Args[2]); from.Remove(i.Args[2]); if (Is(i.Args[0], "game") && Is(i.Args[1], "GetPlayer")) players.Add(i.Args[2]); continue; }
+                if (i.Op == SkyrimFiles.ASSIGN || i.Op == SkyrimFiles.CAST)
+                {
+                    string a;
+                    if (players.Contains(i.Args[1]) || PlayerName(i.Args[1])) players.Add(i.Args[0]); else players.Remove(i.Args[0]);
+                    if (from.TryGetValue(i.Args[1], out a)) from[i.Args[0]] = a; else from.Remove(i.Args[0]);
+                    continue;
+                }
+                if (i.Op != SkyrimFiles.CALLMETHOD) continue;
+                if (GETREF.Any(g => Is(i.Args[0], g))) { players.Remove(i.Args[2]); if (i.Args[1].StartsWith("::") && !PlayerName(i.Args[1])) from[i.Args[2]] = Bare(i.Args[1]); else from.Remove(i.Args[2]); continue; }
+                string alias;
+                if (Is(i.Args[0], "AddItem") && i.Args.Count > 3 && (players.Contains(i.Args[1]) || PlayerName(i.Args[1])) && from.TryGetValue(i.Args[3], out alias))
+                {
+                    HashSet<string> set;
+                    if (!gives.TryGetValue(f.Obj, out set)) gives[f.Obj] = set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    set.Add(alias);
+                }
+            }
+        }
+        // where those scripts are, whose alias each names
+        var all = new Dictionary<string, Handing>(StringComparer.OrdinalIgnoreCase);
+        var items = new Dictionary<uint, List<SkyrimFiles.Held>>();
+        var names = new Dictionary<uint, string>();
+        var aliases = new Dictionary<string, KeyValuePair<string, uint>>();  // "quest alias": its name, the item made for it or the reference forced into it
+        var bases = new Dictionary<uint, uint>();
+        Action<string, uint, byte[], int, int, Func<uint, uint>> look = (type, id, body, at, size, global) =>
+        {
+            var held = SkyrimFiles.HeldBy(type, body, at, size, global);
+            foreach (var h in held)
+            {
+                HashSet<string> set;
+                foreach (var p in h.Props)
+                {
+                    uint had; var key = h.Script + "." + p.Key;
+                    heldForms[key] = !heldForms.TryGetValue(key, out had) || had == p.Value.Key ? p.Value.Key : 0;
+                }
+                if (!gives.TryGetValue(h.Script, out set)) continue;
+                foreach (var p in set)
+                {
+                    KeyValuePair<uint, int> to; SkyrimFiles.Quest q;
+                    if (!h.Props.TryGetValue(p, out to) || to.Value < 0 || !Game.quests.TryGetValue(to.Key, out q)) continue;
+                    all[h.Script + " " + q.Edid + " " + to.Value] = new Handing { Script = h.Script, Quest = q, Alias = to.Value };
+                }
+            }
+            if (ITEM_TYPES.Contains(type)) items[id] = held;
+            string edid = "", alias = ""; int num = -1;
+            for (int s = at; s + 6 <= at + size;)
+            {
+                var st = Encoding.ASCII.GetString(body, s, 4); int ss = BitConverter.ToUInt16(body, s + 4);
+                if (st == "XXXX") { s += 10 + (int)BitConverter.ToUInt32(body, s + 6) + 6; continue; }
+                if (st == "EDID") edid = Encoding.ASCII.GetString(body, s + 6, Math.Max(0, ss - 1));
+                else if (type == "QUST" && st == "ALST") { num = BitConverter.ToInt32(body, s + 6); alias = ""; }
+                else if (type == "QUST" && st == "ALID") alias = Encoding.ASCII.GetString(body, s + 6, Math.Max(0, ss - 1));
+                else if (type == "QUST" && (st == "ALCO" || st == "ALFR") && num >= 0) aliases[id + " " + num] = new KeyValuePair<string, uint>(alias, global(BitConverter.ToUInt32(body, s + 6)));
+                else if (st == "ALLS") num = -1;
+                else if (type == "REFR" && st == "NAME" && ss >= 4) bases[id] = global(BitConverter.ToUInt32(body, s + 6));
+                s += 6 + ss;
+            }
+            if (ITEM_TYPES.Contains(type)) names[id] = edid;
+        };
+        var types = new[] { "QUST", "ACTI", "CONT", "FURN", "DOOR", "FLOR", "CELL", "WRLD" }.Concat(ITEM_TYPES).Distinct().ToArray();
+        for (int file = 0; file < SkyrimFiles.MASTERS.Length; file++)
+        {
+            var path = Path.Combine(a_data, SkyrimFiles.MASTERS[file]);
+            if (File.Exists(path)) foreach (var t in types) SkyrimFiles.Group(path, file, t, look);
+        }
+        foreach (var h in all.Values)
+        {
+            KeyValuePair<string, uint> a; uint b; List<SkyrimFiles.Held> held;
+            if (!aliases.TryGetValue(h.Quest.Id + " " + h.Alias, out a)) continue;
+            h.AliasName = a.Key;
+            h.Item = names.ContainsKey(a.Value) ? a.Value : bases.TryGetValue(a.Value, out b) ? b : 0;
+            if (h.Item == 0) continue;
+            names.TryGetValue(h.Item, out h.ItemName);
+            if (!items.TryGetValue(h.Item, out held)) continue;
+            foreach (var s in held)
+                foreach (var f in Game.allFuncs.Where(x => Is(x.Obj, s.Script)).ToList()) Uses(s.Script, f, s.Props, 0, new HashSet<string>(StringComparer.OrdinalIgnoreCase), h.Quest, h.Needs);
+        }
+        return all.Values.OrderBy(h => h.Quest.Edid, StringComparer.OrdinalIgnoreCase).ThenBy(h => h.Alias).ThenBy(h => h.Script, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    // -Handed: every one, with why it is a row or not.
+    public static string Handed(string a_data)
+    {
+        var all = Handings(a_data);
+        var sb = new StringBuilder();
+        foreach (var h in all)
+            sb.Append(string.Format("{0} {1} alias {2} ({3}) {4:X8} {5} by {6}{7}\n", h.Row ? "row " : "    ", h.Quest.Edid, h.Alias, h.AliasName, h.Item, h.ItemName, h.Script,
+                h.Needs.Count > 0 ? ": its use sets " + string.Join(", ", h.Needs.Select(n => n.Key + " " + n.Value).ToArray()) : ""));
+        sb.Append("# " + all.Count + " things an object gives from an alias; " + all.Count(h => h.Row) + " that another quest needs after it\n");
+        return sb.ToString();
+    }
+
+    // src/game/HandedRows.h (ASCII, LF).
+    public static string HandedHeader(string a_data)
+    {
+        var rows = Handings(a_data).Where(h => h.Row).SelectMany(h => h.Needs.Select(n => string.Format("\t\t{{ \"{0}\", {1}, {2}, \"{3}\", {4} }},  // {5}: {6} ({7})\n", h.Quest.Edid, h.Ends, h.Alias, n.Key, n.Value, h.ItemName, h.Script, h.AliasName))).Distinct().ToList();
+        var sb = new StringBuilder();
+        sb.Append("#pragma once\n\n#include \"StageRule.h\"\n\n#include <array>\n\n");
+        sb.Append("// Written by tools/questscan.ps1 -Write from the game's own files; do not edit by hand, run it again (-Handed lists every\n");
+        sb.Append("// candidate). Each row is a thing an object's own script gives the player who uses it, out of an alias of its quest, and\n");
+        sb.Append("// that a later quest cannot go on without: using the thing sets that quest's stage (StageRule.h, HandedThing).\n");
+        sb.Append("namespace QuestRules\n{\n\tinline constexpr std::array<HandedThing, " + rows.Count + "> HANDED_THINGS{ {\n");
+        foreach (var r in rows) sb.Append(r);
+        sb.Append("\t} };\n}\n");
+        return sb.ToString();
+    }
 
     static readonly string[] ITEM_TYPES = { "ALCH", "AMMO", "ARMO", "BOOK", "INGR", "KEYM", "MISC", "SCRL", "SLGM", "WEAP", "LVLI", "NPC_" };
     static readonly string[] CMP = { "==", "!=", ">", ">=", "<", "<=" };

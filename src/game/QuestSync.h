@@ -80,14 +80,19 @@ namespace QuestSync
 	[[nodiscard]] bool HearsOthers();
 	// Whether a stage is one the game sets when the quest starts, by its record.
 	[[nodiscard]] bool StartUpStage(const RE::TESQuest* a_quest, std::uint16_t a_stage);
+	// Whether a script that sets this stage would set off again a quest that is over here (QuestRules::SetsOffAgain), in a
+	// session or not. Reads only the quest's record and what the game holds of it: any thread of the script engine asks.
+	[[nodiscard]] bool SetsOffAgain(RE::TESQuest* a_quest, std::uint16_t a_stage);
 
-	// Whether a quest, by its editor ID, runs here and which of two stages it has done, in a session or not (ControlsBack).
+	// Whether a quest, by its editor ID, runs here, which of two stages it has done and its current one, in a session or not
+	// (ControlsBack).
 	// None: this game has no such quest.
 	struct TwoStages
 	{
 		bool running = false;
 		bool first = false;
 		bool second = false;
+		std::uint16_t current = 0;  // the highest set
 	};
 	[[nodiscard]] std::optional<TwoStages> StagesHere(std::string_view a_editorId, std::uint16_t a_first, std::uint16_t a_second);
 	// Whether this game is the session's host (its world is the session's).

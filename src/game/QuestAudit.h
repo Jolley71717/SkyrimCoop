@@ -140,7 +140,7 @@ namespace QuestRules
 		{ 0x0002154E, "TG02", 3, false, 0x0000, AuditTold::kTold, false, 0, AuditVerdict::kShared, AuditWhy::kWhole },
 		{ 0x0002154F, "TG03", 3, false, 0x0000, AuditTold::kTold, false, 0, AuditVerdict::kShared, AuditWhy::kWhole },
 		{ 0x00021550, "TG04", 3, false, 0x0008, AuditTold::kTold, false, 0, AuditVerdict::kShared, AuditWhy::kWhole },
-		{ 0x00021551, "TG05", 3, false, 0x0000, AuditTold::kTold, false, 1, AuditVerdict::kLimited, AuditWhy::kNearStages },
+		{ 0x00021551, "TG05", 3, false, 0x0000, AuditTold::kTold, false, 2, AuditVerdict::kLimited, AuditWhy::kNearStages },
 		{ 0x00021552, "TG06", 3, false, 0x0000, AuditTold::kTold, false, 0, AuditVerdict::kShared, AuditWhy::kWhole },
 		{ 0x00021553, "TG07", 3, false, 0x0000, AuditTold::kTold, false, 0, AuditVerdict::kShared, AuditWhy::kWhole },
 		{ 0x00021554, "TG08B", 3, false, 0x0008, AuditTold::kTold, false, 2, AuditVerdict::kLimited, AuditWhy::kNearStages },
