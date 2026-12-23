@@ -1,6 +1,7 @@
 #include "game/ActorEngine.h"
 
 #include "game/GameThread.h"
+#include "game/OutOfSight.h"
 #include "game/VtableHook.h"
 
 namespace ActorEngine
@@ -112,6 +113,12 @@ namespace ActorEngine
 			auto& slot = SlotOf(a_this->GetFormID(), true);
 			slot.stepTick.store(GameThread::Ticks(), std::memory_order_relaxed);
 			slot.stepOurs.store(false, std::memory_order_relaxed);
+			// One of ours out of sight goes nowhere, whatever their AI had begun (OutOfSight.h).
+			if (a_translation && a_rotation && OutOfSight::Has(a_this->GetFormID())) {
+				*a_translation = {};
+				*a_rotation = {};
+				return;
+			}
 			if (!on.load(std::memory_order_relaxed) || !a_translation || !a_rotation) {
 				return;
 			}

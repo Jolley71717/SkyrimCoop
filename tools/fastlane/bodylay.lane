@@ -1,61 +1,97 @@
-# A body is never seen to jump (docs/DESIGN.md, "Bodies"). Two men of Riverwood die here: one our game runs, whose rest the
-# friend's game hears; the other the friend's game runs, a copy here, whose rest it says is the first one's pose 250 units
-# away. While our player looks at the copy's body it stays where it fell; once they look away it is laid. The places are the
-# ragdoll's own, read from the engine. That a body out of reach is laid in view is only in the unit tests. About a minute.
+# Where a dead man's weapon ends up as his body is laid (docs/DESIGN.md, "Bodies"), on a flat floor. A woman dies here, run by our
+# game: her rest, dagger and all, is heard by the friend's game. It runs two men, copies here, and says that each lies as she does,
+# 450 and 750 units from her: Sven, who wears the same dagger, and Hod, who wears an axe. Nothing moves while our player looks; once
+# they look away both lie as she does, their weapons too. `bodies apart` is how far each bone (least,most) and each carried thing
+# of the first lies from the same of the second (engine state). That a body out of reach is laid in view is only in the unit
+# tests. About 1.5 min.
 #   tools\fastlane\fastlane.ps1 bodylay
-# Stand outdoors on flat open ground with nobody near (cow Tamriel -4 -6). It kills two of a village: do not save, load a
-# save after it.
-title a body in view is not moved, and is laid once our player looks away
+# It goes to its own cell (WarehouseBookshelves) and kills three of a village: do not save, load a save after it.
+title bodies are laid with their weapons, the same or another
 
 step setup
 need game
-set FARX 'ground 700,0 700,1' 'path=(-?[0-9.]+),' -- where our player stands to look at them
-set FARY 'ground 700,0 700,1' 'path=-?[0-9.]+,(-?[0-9.]+)'
-set FARZ 'ground 700,0 700,1' 'path=-?[0-9.]+,-?[0-9.]+,(-?[0-9.]+)'
-set AWAYX 'ground 1500,0 1500,1' 'path=(-?[0-9.]+),' -- straight on from there: their back to the bodies
-set AWAYY 'ground 1500,0 1500,1' 'path=-?[0-9.]+,(-?[0-9.]+)'
-dev console 0001348A.moveto player -- set-up: the sawmill's man
-dev console 00013491.moveto player -- set-up: the bard
+dev console coc WarehouseBookshelves -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+dev console tgm
+dev console 00013483.moveto player 75 0 0 -- set-up: her
+dev console 00013491.moveto player 75 0 0 -- set-up: Sven
+dev console 0001348A.moveto player 75 0 0 -- set-up: Hod
 wait 3
-expect engine 0001348A 3d == 1 10
-expect engine 00013491 3d == 1 10
-bot friend --radius 60 --seconds 65 --do '7:claim:13491;16:died:13491;32:layas:13491:1348A:0:250:0'
+expect engine 00013483 3d == 1 15
+expect engine 00013491 3d == 1 15
+expect engine 0001348A 3d == 1 15
+dev console 00013483.setav speedmult 1
+dev console 00013491.setav speedmult 1
+dev console 0001348A.setav speedmult 1
+dev console 00013483.additem 1397E 1 -- set-up: the dagger in her belt
+dev console 00013483.equipitem 1397E
+dev console 00013491.additem 1397E 1 -- set-up: the same in his
+dev console 00013491.equipitem 1397E
+dev console 0001348A.additem 13790 1 -- set-up: and an axe in the other's
+dev console 0001348A.equipitem 13790
+place 14 1720 1480 13348 90 -- set-up: our player at the end of the hall, all of them before them
+place 00013483 1850 1360 13346 90
+place 00013491 2300 1600 13346 270
+place 0001348A 2600 1600 13346 270
+wait 2
+dev bodies apart 00013491 00013483
+expect reply ' bones=18 .* carries=1,1 carried=same ' -- set-up: the same weapon on both, no bone
+dev bodies apart 0001348A 00013483
+expect reply ' bones=18 .* carries=1,1 carried=other ' -- set-up: another weapon
+bot friend --x 1720 --y 1400 --radius 0 --seconds 90 --do '7:claim:13491;7.2:claim:1348A;7.5:keep:13491:1347F;7.7:keep:1348A:1347D;18:died:13491;18.2:died:1348A;40:layas:13491:13483:450:0:0;40.2:layas:1348A:13483:750:0:0'
+wait until bot:friend 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
 log FRIEND bot:friend 'welcomed as player ([0-9]+)'
 wait until bot:friend 'owner 00013491 player $FRIEND .ours.' 20
-set BARD 'describe 00013491' 'id=([0-9A-F]{8})'
+wait until bot:friend 'owner 0001348A player $FRIEND .ours.' 20
+wait 2 -- the friend's game says its first state of them half a second after the claim
 dev npcs 00013491
 expect reply ' role=copy .*dead=0 ' -- the friend's game runs him: a copy here, alive
 dev npcs 0001348A
-expect reply ' role=run .*dead=0 ' -- and ours the other
-dev console 0001348A.kill
-wait until bot:friend 'body 0001348A at rest, [1-9][0-9]* bones' 15 -- how he lies, for the friend to say of the other
+expect reply ' role=copy .*dead=0 '
+dev npcs 00013483
+expect reply ' role=run .*dead=0 .* essential=0 ' -- and ours her
+dev console 00013483.kill
+wait until bot:friend 'body 00013483 at rest, 19 bones' 15 -- how she lies, her dagger said with her
 
 step inview
 need game
-expect engine 00013491 dead == 1 20 -- the copy died as its runner said (engine state)
-dev console player.setpos x $FARX -- set-up: our player away from them
-dev console player.setpos y $FARY
-dev console player.setpos z $FARZ
-wait 1
-dev 'lookat 00013491 aim' -- his body in view
-wait 4 -- its fall is over
-set HEREX 'bodies probe 00013491' 'pelvis=\((-?[0-9]+)\.' -- where it lies (engine state)
+expect engine 00013491 dead == 1 20 -- the copies died as their runner said (engine state)
+expect engine 0001348A dead == 1 20
+dev 'lookat 00013491 aim' -- the bodies in view
+wait 5 -- their fall is over
+set HEREX 'bodies probe 00013491' 'pelvis=\((-?[0-9]+)\.' -- where he lies (engine state)
 set HEREY 'bodies probe 00013491' 'pelvis=\(-?[0-9.]+,(-?[0-9]+)\.'
-wait until bot:friend 'do layas 13491' 25 -- the friend's game says it lies elsewhere
+dev bodies apart 00013491 00013483 -- for the record: where they lie by themselves
+dev bodies apart 0001348A 00013483
+wait until bot:friend 'do layas 13491' 30 -- the friend's game says they lie elsewhere
 wait until game 'Bodies: 00013491 lies [0-9]+ u from where its runner.s does, in our player.s view: laid once out of it' 5
-wait 6
+wait 4
 dev bodies probe 00013491
-expect reply 'dead=1 .*pelvis=\($HEREX\.[0-9],$HEREY\..* restWaiting=1' -- not moved while looked at
-expect game none 'Bodies: $BARD laid where its runner.s lies'
+expect reply 'dead=1 .* bones=18 .*pelvis=\($HEREX\.[0-9],$HEREY\..* restWaiting=1' -- not moved while looked at
 
 step away
 need game
-dev 'lookat $AWAYX $AWAYY' -- our player looks away
-wait until game 'Bodies: 00013491 laid where its runner.s lies, out of view' 5
-set THEREX 'bodies probe 0001348A' 'pelvis=\((-?[0-9]+)[0-9]\.' -- the other's, as far east
-wait 1
+dev 'lookat 1200 1480' -- our player turns to the near wall
+wait until game 'Bodies: 00013491 laid where its runner.s lies, out of view; 1 of 1 carried with it' 5
+wait until game 'Bodies: 0001348A laid where its runner.s lies, out of view; 1 of 1 carried with it' 5
+dev bodies apart 00013491 00013483
+expect reply ' bones=18 x=4[3-6][0-9]\.[0-9],4[3-6][0-9]\.[0-9] y=-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9] z=-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9] ' -- every bone where the friend's game says
+expect reply ' carried=same at=4[3-6][0-9]\.[0-9],-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9]' -- his dagger too
+dev bodies apart 0001348A 00013483
+expect reply ' bones=18 x=7[3-6][0-9]\.[0-9],7[3-6][0-9]\.[0-9] y=-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9] z=-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9] ' -- the other the same
+expect reply ' carried=other at=7[3-6][0-9]\.[0-9],-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9]' -- his axe where her dagger lies
+
+step stays
+need game
+wait 3
+dev 'lookat 00013491 aim'
+wait 2
+dev bodies apart 00013491 00013483
+expect reply ' x=4[3-6][0-9]\.[0-9],4[3-6][0-9]\.[0-9] .* carried=same at=4[3-6][0-9]\.[0-9],-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9]' -- both still there, looked at
+dev bodies apart 0001348A 00013483
+expect reply ' x=7[3-6][0-9]\.[0-9],7[3-6][0-9]\.[0-9] .* carried=other at=7[3-6][0-9]\.[0-9],-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9]'
 dev bodies probe 00013491
-expect reply 'dead=1 .*pelvis=\($THEREX[0-9]\.' -- it lies as the friend's game says (engine state)
 expect reply 'dead=1 .* restWaiting=0' -- and is done with
 dev 'lookat stop'
 expect exit bot:friend 0

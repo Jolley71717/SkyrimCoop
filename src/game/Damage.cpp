@@ -4,7 +4,9 @@
 #include "game/Allies.h"
 #include "game/DamageRules.h"
 #include "game/EffectRules.h"
+#include "game/Duels.h"
 #include "game/NpcSync.h"
+#include "game/PlayerHits.h"
 #include "game/RemotePlayers.h"
 #include "game/VtableHook.h"
 
@@ -148,7 +150,8 @@ namespace Damage
 		template <std::size_t I>
 		bool HoldHealth(RE::ValueModifierEffect* a_this, RE::Actor* a_actor, float a_value, RE::ActorValue a_which)
 		{
-			if (a_value >= 0.0f || !a_this || !a_actor) {
+			// On our player it is friendly fire (none takes hold otherwise): counted here, no hit comes for it.
+			if (a_value >= 0.0f || !a_this || !a_actor || a_actor->IsPlayerRef()) {
 				return false;
 			}
 			const auto caster = a_this->caster.get();
@@ -195,7 +198,12 @@ namespace Damage
 				.lasting = a_this && (a_this->duration > 0.0f || stream),
 				.recovers = base && base->data.flags.all(RE::EffectSetting::EffectSettingData::Flag::kRecover) };
 			if (!HoldHealth<I>(a_this, a_actor, a_value, a_which)) {
+				// A friend's heal on our player: what this one change of it restored (PlayerHits), read right before and after.
+				const auto missing = PlayerHits::BeforeHeal(a_this, a_actor, a_value);
 				originalModify[I](a_this, a_actor, a_value, a_which);
+				if (missing) {
+					PlayerHits::AfterHeal(a_this, a_actor, a_value, *missing);
+				}
 			}
 			now = before;
 		}
@@ -222,7 +230,7 @@ namespace Damage
 			const auto on = OnOf(a_this);
 			const auto by = !now.effect ? By::kBlow : now.lasting ? By::kLasting : By::kEffect;
 			const bool recovers = now.effect && now.recovers;
-			const auto counted = DamageRules::Judge(from, on);
+			const auto counted = DamageRules::Judge(from, on, dealer && Duels::Harms(dealer->GetFormID()));
 			const auto points = std::fabs(a_damage);
 			const auto id = a_this->GetFormID();
 			if (recovers) {
@@ -233,6 +241,9 @@ namespace Damage
 				if (const auto values = a_this->AsActorValueOwner()) {
 					after = values->GetActorValue(RE::ActorValue::kHealth);
 				}
+			}
+			if (on == On::kOurPlayer && dealer && !recovers) {
+				Duels::HurtUs(dealer->GetFormID());
 			}
 			std::scoped_lock l{ lock };
 			if (on == On::kOurPlayer) {
@@ -460,7 +471,7 @@ namespace Damage
 			for (std::size_t o = 0; o < Size<On>; ++o) {
 				for (std::size_t b = 0; b < Size<By>; ++b) {
 					if (const auto& cell = cells[d][o][b]; cell.times != 0) {
-						const auto counted = DamageRules::Judge(static_cast<Dealer>(d), static_cast<On>(o));
+						const auto counted = DamageRules::Judge(static_cast<Dealer>(d), static_cast<On>(o), Duels::Any());
 						out += std::format(" {}>{}.{}={}/{:.1f}:{}", DamageRules::Name(static_cast<Dealer>(d)), DamageRules::Name(static_cast<On>(o)),
 							DamageRules::Name(static_cast<By>(b)), cell.times, cell.points, DamageRules::Name(counted));
 					}

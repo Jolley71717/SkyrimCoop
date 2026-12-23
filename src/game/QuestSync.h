@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/GiftRules.h"
 #include "game/RewardRules.h"
 
 #include <cstdint>
@@ -39,8 +40,10 @@ namespace QuestSync
 	bool Install();
 
 	// The session let us in as a_playerId (the host's game when a_host): what this game knew of the session's quests
-	// is forgotten; the host's game says its world's quests next.
-	void Welcomed(std::uint32_t a_playerId, bool a_host);
+	// is forgotten; the host's game says its world's quests next,
+	// in the place of the session's; or added to them when a_joins: it comes into a new game it started together with the
+	// others, whose games have said what they did in it already.
+	void Welcomed(std::uint32_t a_playerId, bool a_host, bool a_joins = false);
 
 	// Once a tick while in a session and let in: reports what is new here, makes the session's word where this game is
 	// behind, and says the host's world or asks for the session's word again after a load.
@@ -55,6 +58,16 @@ namespace QuestSync
 	// on before it; other players' words are made again from here.
 	void ResetEchoed();
 	void HeardRun(const Protocol::QuestRun& a_run);
+	// What the quests of mods look like in the session (kQuestPlan): one that is another here, another version of the mod, is
+	// this game's own until the session ends, and our player is told (docs/DESIGN.md, "The same quest in every game").
+	void HeardPlan(const Protocol::QuestPlan& a_plan);
+	// The host's co-op rules files (kQuestRules): how some quests of mods are judged for everyone (docs/COOP-RULES.md).
+	void HeardRules(const Protocol::QuestRuleSet& a_rules);
+
+	// The host's game: a friend's started a quest, or stopped one it asked for (kFriendRun). A friend's: what became of its
+	// ask (docs/DESIGN.md, "Quests", "Runs and aliases").
+	void HeardFriendRun(const Protocol::QuestRun& a_run);
+	void HeardFriendRunAnswer(const Protocol::FriendRunAnswer& a_answer);
 
 	// A friend joined or left the session (kPlayerJoined, kPlayerLeft): a stage that moves the player is judged by how
 	// near its doer was as its word came, and a stage held for a friend who left is given up (QuestRules::Maker).
@@ -67,18 +80,37 @@ namespace QuestSync
 	// world's).
 	[[nodiscard]] RewardRules::QuestHere QuestHere(std::uint32_t a_questId);
 	[[nodiscard]] bool SharesQuest(std::uint32_t a_questId);
+	// For the gifts of quests' objects (src/game/QuestGifts.h): whether a session shares that quest and it is no job that
+	// comes again; and what this game is with one of its stages.
+	[[nodiscard]] bool SharesOnce(std::uint32_t a_questId);
+	[[nodiscard]] GiftRules::StageHere StageHere(std::uint32_t a_questId, std::uint16_t a_stage);
 	[[nodiscard]] bool HearsOthers();
-	// Whether a quest, by its editor ID, runs here and which of two stages it has done, in a session or not (ControlsBack).
+	// Whether a stage is one the game sets when the quest starts, by its record.
+	[[nodiscard]] bool StartUpStage(const RE::TESQuest* a_quest, std::uint16_t a_stage);
+	// Whether a script that sets this stage would set off again a quest that is over here (QuestRules::SetsOffAgain), in a
+	// session or not. Reads only the quest's record and what the game holds of it: any thread of the script engine asks.
+	[[nodiscard]] bool SetsOffAgain(RE::TESQuest* a_quest, std::uint16_t a_stage);
+
+	// Whether a quest, by its editor ID, runs here, which of two stages it has done and its current one, in a session or not
+	// (ControlsBack).
 	// None: this game has no such quest.
 	struct TwoStages
 	{
 		bool running = false;
 		bool first = false;
 		bool second = false;
+		std::uint16_t current = 0;  // the highest set
 	};
 	[[nodiscard]] std::optional<TwoStages> StagesHere(std::string_view a_editorId, std::uint16_t a_first, std::uint16_t a_second);
 	// Whether this game is the session's host (its world is the session's).
 	[[nodiscard]] bool HostsWorld();
+	// The host's game: its world is new (its welcome, a load) and the session does not know it yet: ResetDue until its reset is
+	// sent (this frame's or the next's QuestSync::Frame), AwaitsReset until that came back too. What others did, heard until
+	// then, they did in the world before. Neither after a new game started together: the session's world is that one already.
+	[[nodiscard]] bool ResetDue();
+	[[nodiscard]] bool AwaitsReset();
+	// Whether a friend is near our player, or was a moment ago (as a stage that moves the player is judged).
+	[[nodiscard]] bool FriendNear(std::uint32_t a_playerId);
 
 	// A save is about to load: the alias records rewritten for a run's start are put back.
 	void BeforeLoad();
@@ -95,6 +127,12 @@ namespace QuestSync
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();
+
+	// ... and the quests caught up here that our player never began (QuestRules::CaughtUp), taken out by the same revert.
+	inline constexpr std::uint32_t COSAVE_CAUGHT_UP = 0x55434B53;  // "SKCU"
+	inline constexpr std::uint32_t COSAVE_CAUGHT_UP_VERSION = 1;
+	void WriteCaughtUp(SKSE::SerializationInterface* a_intf);
+	void ReadCaughtUp(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 
 	// The session ended.
 	void Clear();

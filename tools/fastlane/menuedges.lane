@@ -1,0 +1,81 @@
+# The edges of handing NPCs over while our player is in a menu (the lane menustill has the plain case; docs/DESIGN.md,
+# "NPCs"): a friend in a menu too, a menu shut just as the NPC is let go of, a friend who leaves with it, and a fight.
+# Embry of Riverwood beside our player on the plain east of Whiterun; the journal is opened. About four minutes.
+#   tools\fastlane\fastlane.ps1 menuedges -GoTo 'cow Tamriel 10 0'
+# Stand anywhere outdoors; load the save again after it.
+title who runs an NPC when both are in a menu, the menu shuts, the friend leaves or a fight is on
+
+step setup
+need game
+dev 'console cow Tamriel 10 0' -- the plain east of Whiterun
+wait 5
+expect engine 14 3d == 1 60 -- loaded there
+set X where 'pos=\(([-0-9.]+),' -- the friend stands where our player does
+set Y where 'pos=\([-0-9.]+,([-0-9.]+),'
+set Z where 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+dev 'console 000DC583.disable' -- two enemies who live near and would fight
+dev 'console 000DC584.disable'
+dev 'console set gamehour to 12' -- by day
+dev 'console player.forceav health 2000' -- the fight is not lost to his fists
+dev 'console 0003550C.moveto player'
+expect engine 0003550C 3d == 1 15 -- he is here, drawn (engine state)
+
+step both
+need game
+bot both --radius 0 --watch 0003550C --take-npcs 1 --menu 0:35 --release 0003550C:60 --seconds 66
+wait until bot:both 'in a menu' 15
+wait until bot:both 'npc 0003550C run by player [0-9]+' 15
+wait until bot:both 'npc 0003550C walks' 15 -- on his way home
+dev pad button start
+wait 1
+dev where
+expect reply 'menus=.*Journal' -- it is up (engine state)
+wait until bot:both 'npc 0003550C stands, [1-9][0-9]+ states' 8 -- both worlds stand still, and so does he
+wait 6
+expect bot:both none 'owner [0-9A-F]+ player [0]' -- not let go of: a friend in a menu can't run him either
+wait until bot:both 'out of the menu' 35 -- the friend shuts theirs
+wait until bot:both 'owner 0003550C player 0' 6 -- now he is let go of
+dev pad button b -- and our player shuts ours at that moment
+wait until bot:both 'owner 0003550C player [1-9][0-9]*' 5 -- one game has him again
+wait until bot:both 'npc 0003550C walks' 15 -- and he walks on
+expect exit bot:both 0
+
+step leaver
+need game
+dev 'console 0003550C.moveto player'
+wait 2
+bot leaver --radius 0 --watch 0003550C --take-npcs 1 --seconds 30
+wait until bot:leaver 'npc 0003550C run by player [0-9]+' 15
+dev pad button start
+wait until bot:leaver 'owner 0003550C player [0-9]+ \(ours\)' 14 -- the friend's game has him
+expect exit bot:leaver 0 -- and leaves, our player still in the journal
+dev where
+expect reply 'menus=.*Journal' -- it is still up
+wait until game 'NPCs: 0003550C is run here now' 10 -- ours has him back
+dev pad button b
+wait 1
+dev npcs 0003550C
+expect reply 'owner=[1-9][0-9]* role=run' -- run here
+
+step fight
+need game
+dev 'console 0003550C.moveto player'
+wait 2
+bot onlooker --radius 0 --watch 0003550C --take-npcs 1 --seconds 45
+wait until bot:onlooker 'npc 0003550C run by player [0-9]+' 15
+dev 'console 0003550C.startcombat player'
+expect engine 0003550C combat == 1 10 -- he fights our player (engine state)
+dev pad button start
+wait 1
+dev where
+expect reply 'menus=.*Journal'
+wait until bot:onlooker 'npc 0003550C stands, [1-9][0-9]+ states' 10 -- he stands still for the friend
+wait 14
+expect bot:onlooker none 'owner [0-9A-F]+ player [0]' -- never let go of, longer than a fight counts after its last blow
+dev pad button b
+wait 2
+dev npcs 0003550C
+expect reply 'owner=[1-9][0-9]* role=run' -- still run here
+expect engine 0003550C combat == 1 5 -- and still in the fight (engine state)
+dev 'console 0003550C.stopcombat'
+expect exit bot:onlooker 0

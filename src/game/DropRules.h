@@ -4,13 +4,17 @@
 #include "game/LootRules.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <iterator>
 #include <optional>
+#include <set>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -448,6 +452,7 @@ namespace DropRules
 		// The server says it lies there (or lay there: someone took it).
 		bool Heard(std::uint32_t a_dropId) { return out.erase(a_dropId) != 0; }
 
+		[[nodiscard]] const std::map<std::uint32_t, Protocol::DroppedItem>& All() const { return out; }
 		// We left: the ones never heard of, in the order they were dropped, to be given back to our world.
 		std::vector<Protocol::DroppedItem> TakeAll()
 		{
@@ -513,10 +518,71 @@ namespace DropRules
 				Erase(s->made, a_nonce);
 			}
 		}
+		// The session played last as the save was made, whose items the save may hold (InSave). 0: none.
+		[[nodiscard]] std::uint64_t Newest() const { return sessions.empty() ? 0 : sessions.back().id; }
+		// The save being made holds these items of ours (InSave): their nonces go to the end of this session's, in this order,
+		// as their references come last in the list of what the save names. So a load knows which is whose with nothing more
+		// in the save, and a game that knows nothing of it reads the record as ever.
+		void HeldBySave(const std::vector<std::uint64_t>& a_nonces)
+		{
+			auto& made = Entry()->made;
+			for (const auto nonce : a_nonces) {
+				if (std::erase(made, nonce) != 0) {
+					made.push_back(nonce);
+				}
+			}
+		}
+		// A load gave some of them back to this world (AtLoad::kKeep), each by its place from the end of that list (0: the
+		// last): they are out of it no more.
+		void NewestBack(const std::vector<std::size_t>& a_fromEnd)
+		{
+			if (sessions.empty()) {
+				return;
+			}
+			auto&                      made = sessions.back().made;
+			std::vector<std::uint64_t> back;
+			for (const auto at : a_fromEnd) {
+				if (at < made.size()) {
+					back.push_back(made[made.size() - 1 - at]);
+				}
+			}
+			for (const auto nonce : back) {
+				Erase(made, nonce);
+			}
+		}
 		// We took a drop: it is in our world.
-		void Took(std::uint32_t a_dropId) { Add(Entry()->taken, a_dropId); }
+		void Took(std::uint32_t a_dropId)
+		{
+			Add(Entry()->taken, a_dropId);
+			if (current != 0) {
+				unsaved.insert({ current, a_dropId });
+			}
+		}
 		// A take we could not finish: it is not in our world.
-		void Untook(std::uint32_t a_dropId) { Erase(Entry()->taken, a_dropId); }
+		void Untook(std::uint32_t a_dropId)
+		{
+			Erase(Entry()->taken, a_dropId);
+			unsaved.erase({ current, a_dropId });
+		}
+
+		// The takes of the session we are in that a save of this world holds, and the news that one was just written.
+		[[nodiscard]] std::vector<std::uint32_t> SavedTakes() const
+		{
+			std::vector<std::uint32_t> ids;
+			if (const auto s = Find(current)) {
+				std::ranges::copy_if(s->taken, std::back_inserter(ids), [&](std::uint32_t a_id) { return !unsaved.contains({ current, a_id }); });
+			}
+			return ids;
+		}
+		// A save's takes: those no save had held as it was written (Unsaved), and that one being on the disk (MarkSaved).
+		using Takes = std::set<std::pair<std::uint64_t, std::uint32_t>>;
+		[[nodiscard]] const Takes& Unsaved() const { return unsaved; }
+		void MarkSaved(const Takes& a_takes)
+		{
+			for (const auto& take : a_takes) {
+				unsaved.erase(take);
+			}
+		}
 
 		[[nodiscard]] bool HasMade(std::uint64_t a_nonce) const
 		{
@@ -568,6 +634,7 @@ namespace DropRules
 		bool Load(std::span<const std::uint8_t> a_bytes)
 		{
 			sessions.clear();
+			unsaved.clear();  // all it has is in that save
 			current = 0;
 			std::size_t   at = 0;
 			std::uint16_t version = 0;
@@ -614,6 +681,7 @@ namespace DropRules
 		void Clear()
 		{
 			sessions.clear();
+			unsaved.clear();
 			current = 0;
 		}
 
@@ -696,6 +764,8 @@ namespace DropRules
 		std::deque<Session> sessions;
 		std::uint64_t       current = 0;
 		Session             unbound;
+		// Takes (session, drop) no save holds yet. Not in the save itself: what a save has, it holds.
+		Takes unsaved;
 	};
 
 	// ---- what lies in the session, as this game heard it ------------------------------------------------------------
@@ -780,10 +850,268 @@ namespace DropRules
 		bool                                           listing = false;
 	};
 
+	// ---- our items others took, kept until a save of theirs holds them -------------------------------------------------------
+
+	class Pledges
+	{
+	public:
+		void Lent(const Protocol::DroppedItem& a_drop) { items[a_drop.dropId] = a_drop; }
+		// Our own, granted to us and given back: ours to keep until the server's word that it lies there again. The server lists
+		// it as ours, not as lent, so its list does not end this; a load does (FromLoad).
+		void GivenBack(const Protocol::DroppedItem& a_drop)
+		{
+			items[a_drop.dropId] = a_drop;
+			givenBack.insert(a_drop.dropId);
+		}
+		void FromLoad()
+		{
+			for (const auto id : std::exchange(givenBack, {})) {
+				items.erase(id);
+			}
+		}
+		// The taker's save holds it, it lies there again, or it was handed back to us.
+		void Settled(std::uint32_t a_dropId)
+		{
+			items.erase(a_dropId);
+			givenBack.erase(a_dropId);
+		}
+		// The server's word of all of them, in packets: in the place of what we had, once the last is here.
+		void Listed(const Protocol::DropList& a_list)
+		{
+			for (const auto& drop : a_list.drops) {
+				listed[drop.dropId] = drop;
+			}
+			if (a_list.last) {
+				for (const auto id : givenBack) {
+					listed.insert({ id, items.at(id) });
+				}
+				items = std::exchange(listed, {});
+			}
+		}
+		[[nodiscard]] const std::map<std::uint32_t, Protocol::DroppedItem>& All() const { return items; }
+		[[nodiscard]] std::size_t Size() const { return items.size(); }
+		void Clear()
+		{
+			items.clear();
+			listed.clear();
+			givenBack.clear();
+		}
+
+	private:
+		std::map<std::uint32_t, Protocol::DroppedItem> items;
+		std::map<std::uint32_t, Protocol::DroppedItem> listed;
+		std::set<std::uint32_t>                        givenBack;  // of items
+	};
+
+	// ---- our items lying in the session, in a save ------------------------------------------------------------------------
+
+	// Those of our items that a save made now must hold: they left our world for the session (the record says so), and still
+	// lie there, or the server has not said yet that they do, or a friend has them whose saves don't yet. A save without them would have them nowhere once it is loaded
+	// outside the session. a_takenOutAfter: whether what is placed for the save is sure to be taken out as it is written
+	// (SaveCall::Inside); if not, none is placed, and the save is as it was before.
+	[[nodiscard]] inline std::vector<Protocol::DroppedItem> InSave(bool a_takenOutAfter, const Record& a_record, const Lying& a_lying,
+		const Unconfirmed& a_unconfirmed, std::uint32_t a_us, const Pledges& a_pledges = {})
+	{
+		std::vector<Protocol::DroppedItem> items;
+		if (!a_takenOutAfter || a_us == 0) {
+			return items;
+		}
+		for (auto& drop : a_lying.OwnedBy(a_us)) {
+			if (a_record.HasMade(drop.nonce)) {
+				items.push_back(std::move(drop));
+			}
+		}
+		for (const auto& [id, drop] : a_unconfirmed.All()) {
+			if (a_record.HasMade(drop.nonce) && !a_lying.Find(id)) {
+				items.push_back(drop);
+			}
+		}
+		for (const auto& [id, drop] : a_pledges.All()) {
+			if (a_record.HasMade(drop.nonce) && !a_lying.Find(id) && !a_unconfirmed.Waiting(id)) {
+				items.push_back(drop);
+			}
+		}
+		return items;
+	}
+
+	// Where an item of ours goes that is put back into our world, for a save or as we leave a session.
+	enum class Home : std::uint8_t
+	{
+		kSpot,  // where it lay, in its own cell or world, however far our player is; never by our player
+		kPack,  // that place can't be used: our player's pack
+	};
+
+	// a_interior: the cell it names is an interior this game has. a_world: this game has the world it names.
+	[[nodiscard]] inline Home HomeOf(const Protocol::DroppedItem& a_item, bool a_interior, bool a_world)
+	{
+		if (!std::isfinite(a_item.x) || !std::isfinite(a_item.y) || !std::isfinite(a_item.z)) {
+			return Home::kPack;
+		}
+		return (a_item.cell != 0 ? a_interior : a_item.worldspace != 0 && a_world) ? Home::kSpot : Home::kPack;
+	}
+
+	// Whether an item the co-save keeps whole (it had no place in the save's world) comes back at this load: as with those that
+	// do lie in it (JudgeAtLoad), anywhere but in the session it lies in. a_session: ours now (0: none). a_saved: the save's.
+	[[nodiscard]] constexpr bool OwedAtLoad(std::uint64_t a_session, std::uint64_t a_saved)
+	{
+		return a_session == 0 || a_session != a_saved;
+	}
+
+	// The way into the pack. A pick-up is what the game does with a thing of our player's own. It is a theft for one stolen from
+	// somebody: whoever sees it raises the alarm a second time (+681DE0, from +74C560). And it takes nothing the game calls
+	// unplayable, but leaves it lying. Those two are added to the pack as they are, with nobody's hand on them.
+	enum class PackWay : std::uint8_t
+	{
+		kPickUp,
+		kAdd,
+	};
+	[[nodiscard]] constexpr PackWay PackWayOf(bool a_stolen, bool a_playable)
+	{
+		return a_stolen || !a_playable ? PackWay::kAdd : PackWay::kPickUp;
+	}
+
+	// Whether what was handed to the pack is in it, or was: its count there rose, the reference picked up left the world, or the
+	// game told that our player gained it. Another mod may take it out again within the same call: then the count says nothing, and
+	// giving it again would double it.
+	[[nodiscard]] constexpr bool WasGiven(std::int64_t a_before, std::int64_t a_now, bool a_leftWorld, bool a_told)
+	{
+		return a_now > a_before || a_leftWorld || a_told;
+	}
+
+	// A form as its plugin names it, which holds whatever the load order is by then. No plugin: no form, or, with a
+	// number, one that could not be named: something was there, and what it was nobody can say any more.
+	struct FormName
+	{
+		std::string   plugin;
+		std::uint32_t local = 0;
+
+		bool operator==(const FormName&) const = default;
+	};
+
+	// An item the co-save keeps whole, with the names of what makes it that item: its base, its enchantment, and its poison or whom
+	// it was stolen from. waits: it lies in no session, but waits in our saves until it can come back as it was.
+	struct Kept
+	{
+		Protocol::DroppedItem   item;
+		std::array<FormName, 3> names;
+		bool                    waits = false;
+	};
+
+	// At a load: each named form's ID as it is now (a_find: 0 for one this game lacks), and whether the item can come back. One that
+	// lacks a mod would come back as less than it was, a stolen one as our player's own, so it goes on waiting for that mod.
+	// Without names (a save of 0.3.3) the IDs are as the save's own load order gave them.
+	template <class Find>
+	[[nodiscard]] bool ComesBack(Kept& a_kept, Find&& a_find)
+	{
+		bool whole = true;
+		const std::array ids{ &a_kept.item.base, &a_kept.item.enchantment, &a_kept.item.poison };
+		for (std::size_t i = 0; i < ids.size(); ++i) {
+			if (const auto& name = a_kept.names[i]; !name.plugin.empty()) {
+				*ids[i] = a_find(name);
+				whole = whole && *ids[i] != 0;
+			} else if (name.local != 0) {
+				whole = false;
+			}
+		}
+		return whole;
+	}
+
+	// The names, in a record of their own beside the items' (in the same order): that one stays as 0.3.3 writes and reads it.
+	[[nodiscard]] inline std::vector<std::uint8_t> NamesToBytes(const std::vector<Kept>& a_kept)
+	{
+		std::vector<std::uint8_t> out;
+		const auto number = [&](std::uint32_t a_value, int a_bytes) {
+			for (int i = 0; i < a_bytes; ++i) {
+				out.push_back(static_cast<std::uint8_t>(a_value >> (8 * i)));
+			}
+		};
+		number(static_cast<std::uint32_t>(a_kept.size()), 4);
+		for (const auto& kept : a_kept) {
+			number(kept.waits ? 1 : 0, 1);
+			for (const auto& name : kept.names) {
+				const auto size = (std::min<std::size_t>)(name.plugin.size(), 0xFFFF);
+				number(static_cast<std::uint32_t>(size), 2);
+				out.insert(out.end(), name.plugin.begin(), name.plugin.begin() + static_cast<std::ptrdiff_t>(size));
+				number(name.local, 4);
+			}
+		}
+		return out;
+	}
+
+	// Each item's names and whether it waits, its item empty. Of bytes cut short (a damaged save), those read whole before the cut.
+	[[nodiscard]] inline std::vector<Kept> NamesFromBytes(std::span<const std::uint8_t> a_bytes)
+	{
+		std::size_t at = 0;
+		bool        good = true;
+		const auto number = [&](std::size_t a_size) {
+			std::uint32_t value = 0;
+			if (!good || a_bytes.size() - at < a_size) {
+				good = false;
+				return value;
+			}
+			for (std::size_t i = 0; i < a_size; ++i) {
+				value |= static_cast<std::uint32_t>(a_bytes[at++]) << (8 * i);
+			}
+			return value;
+		};
+		std::vector<Kept> out;
+		const auto        n = number(4);
+		for (std::uint32_t i = 0; good && i < n; ++i) {
+			Kept kept;
+			kept.waits = number(1) != 0;
+			for (auto& name : kept.names) {
+				const auto size = number(2);
+				if (!good || a_bytes.size() - at < size) {
+					return out;
+				}
+				name.plugin.assign(a_bytes.begin() + static_cast<std::ptrdiff_t>(at), a_bytes.begin() + static_cast<std::ptrdiff_t>(at + size));
+				at += size;
+				name.local = number(4);
+			}
+			if (good) {
+				out.push_back(std::move(kept));
+			}
+		}
+		return out;
+	}
+
+	// What the co-save names, as pairs of a reference and its base: first the session's copies, then OURS_FROM_HERE if there are
+	// any of ours, then our own items put into the save (InSave). That entry names no reference (none has ID 0), so a game of 0.3.2
+	// or older passes over it, and removes both kinds. A copy can't be told by being disabled: one that went with its cell when
+	// it unloaded (Retire::Lost) is in the save as it was, enabled.
+	using Named = std::pair<std::uint32_t, std::uint32_t>;
+	inline constexpr Named OURS_FROM_HERE{ 0, 0 };
+
+	// Where ours begin in the list; its size: none are ours (a save of 0.3.2 or older too).
+	[[nodiscard]] inline std::size_t FirstOurs(const std::vector<Named>& a_named)
+	{
+		const auto it = std::ranges::find(a_named, OURS_FROM_HERE);
+		return it == a_named.end() ? a_named.size() : static_cast<std::size_t>(it - a_named.begin()) + 1;
+	}
+
+	// What a load does with one the list names.
+	enum class AtLoad : std::uint8_t
+	{
+		kNothing,  // not in this world
+		kRemove,   // a copy; or our item, loaded in the very session it lies in: the server knows who has it now
+		kKeep,     // our item, loaded anywhere else: ours again, whoever took it since (nothing lost goes before never doubled)
+	};
+
+	// a_ours: it is named after OURS_FROM_HERE. a_there: the world has it (or keeps it for a cell not loaded). a_disabled: it is there
+	// and disabled. a_session: the session we are in (0: none). a_saved: Record::Newest of the save.
+	[[nodiscard]] constexpr AtLoad JudgeAtLoad(bool a_ours, bool a_there, bool a_disabled, std::uint64_t a_session, std::uint64_t a_saved)
+	{
+		if (!a_there) {
+			return AtLoad::kNothing;
+		}
+		return a_ours && !a_disabled && (a_session == 0 || a_session != a_saved) ? AtLoad::kKeep : AtLoad::kRemove;
+	}
+
 	// ---- an offer heard ---------------------------------------------------------------------------------------------------
 
 	// What our game does with a kDropPlaced (Offer): a_ours: its owner is us and its nonce one we reported and are still
 	// waiting on (a_waiting); a_stillThere: our item still lies where it came to rest (not picked up again).
+	// a_neverLeft: it is ours and our record has it as never out of our world (an offer that came after we stopped waiting).
 	enum class Offer : std::uint8_t
 	{
 		kRefused,  // dropId 0: not given; our item stays ours, an ordinary one
@@ -792,7 +1120,7 @@ namespace DropRules
 		kLies,     // it lies there for everyone (ours confirmed, or anyone's): keep a copy of it
 	};
 
-	[[nodiscard]] constexpr Offer HearPlaced(std::uint32_t a_dropId, bool a_ours, bool a_waiting, bool a_stillThere)
+	[[nodiscard]] constexpr Offer HearPlaced(std::uint32_t a_dropId, bool a_ours, bool a_waiting, bool a_stillThere, bool a_neverLeft = false)
 	{
 		if (a_ours && a_waiting) {
 			if (a_dropId == 0) {
@@ -800,7 +1128,10 @@ namespace DropRules
 			}
 			return a_stillThere ? Offer::kSwap : Offer::kKept;
 		}
-		return a_dropId == 0 ? Offer::kRefused : Offer::kLies;
+		if (a_dropId == 0) {
+			return Offer::kRefused;
+		}
+		return a_neverLeft ? Offer::kKept : Offer::kLies;
 	}
 
 	// ---- which reference a drop became -----------------------------------------------------------------------------------

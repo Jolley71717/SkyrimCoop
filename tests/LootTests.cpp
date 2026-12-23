@@ -9,6 +9,7 @@
 #include <chrono>
 #include <format>
 #include <map>
+#include <set>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -554,6 +555,11 @@ TEST("loot scope: every container and every dead actor's body shares its plain i
 		CHECK(Of(CHEST, Item{ .kind = kind }, false) == Scope::kShared);
 	}
 	CHECK(Of(LIVING, GOLD, false) == Scope::kLiving);
+	// A player's follower, or one that died as one: what they carry is their owner's, body and pockets.
+	CHECK(Of(Holder{ .kind = HolderKind::kActor, .follower = true }, GOLD, false, true) == Scope::kFollower);
+	CHECK(Of(Holder{ .kind = HolderKind::kActor, .dead = true, .follower = true }, SWORD, false) == Scope::kFollower);
+	CHECK(Judge(true, Holder{ .kind = HolderKind::kActor, .dead = true, .follower = true }, SWORD, false).verdict == Verdict::kSkip);
+	CHECK(!Countable(true, Holder{ .kind = HolderKind::kActor, .dead = true, .follower = true }));
 	CHECK(Of(Holder{ .kind = HolderKind::kContainer, .vendor = true }, GOLD, false) == Scope::kVendor);
 	CHECK(Of(CHEST, GOLD, true) == Scope::kBarter);
 	CHECK(Of(Holder{ .kind = HolderKind::kContainer, .runtime = true }, GOLD, false) == Scope::kRuntimeHolder);
@@ -586,7 +592,7 @@ namespace
 		Carried                               carried, held;
 		LootRules::TakenBook                  taken;
 
-		Holder Facts() const { return { .kind = HolderKind::kContainer, .stash = LootRules::IsStash(chest, jails) }; }
+		Holder Facts() const { return { .kind = HolderKind::kContainer, .stash = LootRules::IsStash(chest, jails, std::set<std::uint32_t>{}) }; }
 
 		std::vector<LootEntry> MoveAll(Carried& a_from, Carried& a_to, bool a_take)
 		{
@@ -691,18 +697,36 @@ TEST("loot stash: the scan's containers and the jails' are each player's own, ta
 {
 	const std::unordered_set<std::uint32_t> none;
 	for (const std::uint32_t ref : { 0x000D0754u, 0x000539EFu, 0x00039CF1u, 0x0002AC73u }) {  // the Augur's, Delphine's, the embassy's, Sheogorath's
-		CHECK(LootRules::IsStash(ref, none));
+		CHECK(LootRules::IsStash(ref, none, none));
 	}
-	CHECK(LootRules::IsStash(JAIL_CHEST, JAILS));
-	CHECK(!LootRules::IsStash(JAIL_CHEST, none));  // known only by the crime data
-	CHECK(!LootRules::IsStash(0x000D9A2C, JAILS));
-	CHECK(!LootRules::IsStash(0, JAILS));
+	CHECK(LootRules::IsStash(JAIL_CHEST, JAILS, none));
+	CHECK(!LootRules::IsStash(JAIL_CHEST, none, none));  // known only by the crime data
+	CHECK(!LootRules::IsStash(0x000D9A2C, JAILS, none));
+	CHECK(!LootRules::IsStash(0, JAILS, none));
 	const Holder stash{ .kind = HolderKind::kContainer, .stash = true };
 	CHECK(Of(stash, GOLD, false) == Scope::kStash);
 	CHECK(LootRules::HolderScope(stash, false) == Scope::kStash);  // never said empty
 	CHECK(Judge(true, stash, GOLD, false).verdict == Verdict::kSkip);
 	CHECK(Judge(true, stash, Item{}, true).verdict == Verdict::kSkip);
 	CHECK(Judge(false, stash, GOLD, false).verdict == Verdict::kSkip);  // not kept waiting for its place to load
+}
+
+TEST("loot stash: a container a script once put all our player carried in is theirs alone from then on; a person, a body and a runtime one are not marked")
+{
+	const std::set<std::uint32_t> none;
+	LootRules::KeptBook           kept;
+	constexpr std::uint32_t       MOD_CHEST = 0x05000D62;
+	CHECK(!LootRules::IsStash(MOD_CHEST, JAILS, kept));
+	CHECK(kept.Took(MOD_CHEST, true, false));
+	CHECK(!kept.Took(MOD_CHEST, true, false));  // said once
+	CHECK(LootRules::IsStash(MOD_CHEST, JAILS, kept));
+	CHECK(!LootRules::IsStash(MOD_CHEST + 1, JAILS, kept));
+	CHECK(!kept.Took(0x14, false, false));
+	CHECK(!kept.Took(0xFF000D62, true, true));
+	CHECK(!kept.Took(0, true, false));
+	CHECK(kept.All().size() == std::size_t{ 1 });
+	kept.Clear();
+	CHECK(!LootRules::IsStash(MOD_CHEST, JAILS, kept));
 }
 
 TEST("loot scope: keys, books, quest items, instances and runtime forms stay each player's own")
@@ -1421,6 +1445,97 @@ TEST("loot and saves: out of a living person's pockets and into them, taken back
 	CHECK(s.us.told[0].kind == LootEntry::kPick);
 	CHECK(s.us.told[0].count == 3);
 	CHECK(s.us.world.chest == 6);
+	CHECK(s.Same());
+}
+
+TEST("loot and saves: stolen goods a load takes back out of the others' games go back as stolen from the same")
+{
+	constexpr std::uint32_t INN = 0x35D44;
+	Looting                 s{ 6, 3 };
+	const auto              save = s.Saves(s.us);
+	s.us.world.chest -= 2;
+	s.us.world.bags += 2;
+	s.Goes(s.us, { .holderId = Looting::CHEST, .itemId = Looting::ITEM, .count = 2, .stolenFrom = INN, .kind = LootEntry::kTake });
+	s.Loads(s.us, save);
+	REQUIRE(s.us.told.size() == 1);
+	CHECK(s.us.told[0].kind == LootEntry::kPut);
+	CHECK(s.us.told[0].count == 2);
+	CHECK(s.us.told[0].stolenFrom == INN);
+	CHECK(s.Same());
+}
+
+TEST("loot and saves: of one stolen arrow and nine clean ones a load takes back, one comes back stolen")
+{
+	constexpr std::uint32_t INN = 0x35D44;
+	constexpr std::uint32_t SMITH = 0x13475;
+	const auto take = [](Looting& a_s, std::uint32_t a_count, std::uint32_t a_from) {
+		a_s.us.world.chest -= static_cast<int>(a_count);
+		a_s.us.world.bags += static_cast<int>(a_count);
+		a_s.Goes(a_s.us, { .holderId = Looting::CHEST, .itemId = Looting::ITEM, .count = a_count, .stolenFrom = a_from, .kind = LootEntry::kTake });
+	};
+	{
+		Looting    s{ 12, 0 };
+		const auto save = s.Saves(s.us);
+		take(s, 1, INN);
+		take(s, 9, 0);
+		s.Loads(s.us, save);
+		REQUIRE(s.us.told.size() == 2);
+		CHECK(s.us.told[0].kind == LootEntry::kPut);
+		CHECK(s.us.told[0].count == 9);
+		CHECK(s.us.told[0].stolenFrom == 0);
+		CHECK(s.us.told[1].kind == LootEntry::kPut);
+		CHECK(s.us.told[1].count == 1);
+		CHECK(s.us.told[1].stolenFrom == INN);
+		CHECK(s.Same());
+	}
+	{
+		// Two owners' goods go back to each.
+		Looting    s{ 12, 0 };
+		const auto save = s.Saves(s.us);
+		take(s, 2, INN);
+		take(s, 3, SMITH);
+		s.Loads(s.us, save);
+		REQUIRE(s.us.told.size() == 2);
+		CHECK(s.us.told[0].count == 3);
+		CHECK(s.us.told[0].stolenFrom == SMITH);
+		CHECK(s.us.told[1].count == 2);
+		CHECK(s.us.told[1].stolenFrom == INN);
+		CHECK(s.Same());
+	}
+	{
+		// Stolen ones taken, clean ones put in their place: as many as before, and not the same.
+		Looting    s{ 6, 4 };
+		const auto save = s.Saves(s.us);
+		take(s, 4, INN);
+		s.Puts(s.us, 4);
+		s.Loads(s.us, save);
+		REQUIRE(s.us.told.size() == 2);
+		CHECK(s.us.told[0].kind == LootEntry::kPut);
+		CHECK(s.us.told[0].stolenFrom == INN);
+		CHECK(s.us.told[1].kind == LootEntry::kTake);
+		CHECK(s.us.told[1].stolenFrom == 0);
+		CHECK(s.Same());
+	}
+}
+
+TEST("loot and saves: a friend who takes the stolen goods we had put in leaves the clean ones to be taken back")
+{
+	constexpr std::uint32_t INN = 0x35D44;
+	Looting                 s{ 0, 8 };
+	const auto              save = s.Saves(s.us);
+	for (const auto from : { INN, 0u }) {
+		s.us.world.chest += 3;
+		s.us.world.bags -= 3;
+		s.Goes(s.us, { .holderId = Looting::CHEST, .itemId = Looting::ITEM, .count = 3, .stolenFrom = from, .kind = LootEntry::kPut });
+	}
+	s.them.world.chest -= 3;
+	s.them.world.bags += 3;
+	s.Goes(s.them, { .holderId = Looting::CHEST, .itemId = Looting::ITEM, .count = 3, .stolenFrom = INN, .kind = LootEntry::kTake });
+	s.Loads(s.us, save);
+	REQUIRE(s.us.told.size() == 1);
+	CHECK(s.us.told[0].kind == LootEntry::kTake);
+	CHECK(s.us.told[0].count == 3);
+	CHECK(s.us.told[0].stolenFrom == 0);
 	CHECK(s.Same());
 }
 

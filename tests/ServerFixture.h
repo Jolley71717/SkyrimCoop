@@ -5,6 +5,7 @@
 // which ServerEnetTests.cpp connects to with a real ENet client.
 
 #include "FakeTransport.h"
+#include "JoinProof.h"
 #include "Protocol.h"
 #include "Server.h"
 
@@ -32,6 +33,9 @@ struct Fixture
 	explicit Fixture(Server::Options a_options = {})
 	{
 		a_options.udpLoopbackOnly = true;
+		if (a_options.passwordRounds == JoinProof::ROUNDS) {
+			a_options.passwordRounds = 50;  // the real number is for guessers; in the coverage build, which optimizes nothing, even 1000 take a good part of a second
+		}
 		// Another program (or another run of the tests) may hold the port picked: try others.
 		std::random_device random;
 		for (int attempt = 0; attempt < 50 && !fake; ++attempt) {
@@ -76,6 +80,47 @@ struct Fixture
 	{
 		fake->Connect(a_peer);
 		fake->Deliver(a_peer, Protocol::Encode(a_hello));
+		const auto packet = fake->WaitFor(a_peer, Type(MT::kReject));
+		const auto reject = packet ? Protocol::DecodeReject(*packet) : std::nullopt;
+		return reject ? reject->reason : std::string{};
+	}
+
+	// a_hello said again with the answer to a_challenge under a_password, as a game says it.
+	static std::vector<std::uint8_t> Proved(Protocol::Hello a_hello, const Protocol::Challenge& a_challenge, std::string_view a_password)
+	{
+		const auto key = JoinProof::DeriveKey(a_password, a_challenge.salt, a_challenge.rounds);
+		const auto answer = key ? JoinProof::Answer(*key, a_challenge.nonce) : std::nullopt;
+		REQUIRE(answer);
+		a_hello.proof.assign(answer->begin(), answer->end());
+		return Protocol::Encode(a_hello);
+	}
+
+	std::optional<Protocol::Challenge> Challenged(PeerId a_peer, std::chrono::milliseconds a_timeout = std::chrono::seconds(30))
+	{
+		const auto packet = fake->WaitFor(a_peer, Type(MT::kChallenge), a_timeout);
+		return packet ? Protocol::DecodeChallenge(*packet) : std::nullopt;
+	}
+
+	// Connects a_peer and says hello as it to a session with a password, answering the challenge under a_password.
+	void KnockWith(PeerId a_peer, const Protocol::Hello& a_hello, std::string_view a_password)
+	{
+		fake->Connect(a_peer);
+		fake->Deliver(a_peer, Protocol::Encode(a_hello));
+		const auto challenge = Challenged(a_peer);
+		REQUIRE(challenge);
+		fake->Deliver(a_peer, Proved(a_hello, *challenge, a_password));
+	}
+
+	std::optional<Protocol::Welcome> JoinWith(PeerId a_peer, const Protocol::Hello& a_hello, std::string_view a_password)
+	{
+		KnockWith(a_peer, a_hello, a_password);
+		const auto packet = fake->WaitFor(a_peer, Type(MT::kWelcome));
+		return packet ? Protocol::DecodeWelcome(*packet) : std::nullopt;
+	}
+
+	std::string RefusedWith(PeerId a_peer, const Protocol::Hello& a_hello, std::string_view a_password)
+	{
+		KnockWith(a_peer, a_hello, a_password);
 		const auto packet = fake->WaitFor(a_peer, Type(MT::kReject));
 		const auto reject = packet ? Protocol::DecodeReject(*packet) : std::nullopt;
 		return reject ? reject->reason : std::string{};

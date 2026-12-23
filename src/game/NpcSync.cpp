@@ -4,11 +4,14 @@
 #include "FormIds.h"
 #include "game/ActorEngine.h"
 #include "game/CellKeep.h"
+#include "game/Changes.h"
 #include "game/Conversations.h"
+#include "game/Crime.h"
 #include "game/CopyHealth.h"
 #include "game/Allies.h"
 #include "game/Damage.h"
 #include "game/EntryHook.h"
+#include "game/Followers.h"
 #include "game/Furniture.h"
 #include "game/PairRules.h"
 #include "game/Pairs.h"
@@ -22,6 +25,7 @@
 #include "game/MadeRules.h"
 #include "game/MoveActions.h"
 #include "game/NpcRules.h"
+#include "game/Party.h"
 #include "game/PeaceRules.h"
 #include "game/QuestFlags.h"
 #include "game/RemotePlayers.h"
@@ -132,6 +136,7 @@ namespace NpcSync
 			NpcRules::ActionQueue actions;
 			NpcRules::Mode        mode = NpcRules::Mode::kSilent;
 			bool                  mirror = false;  // the hook moves it now
+			std::optional<Protocol::PlayerState> still;  // where it stands while it is something else in its runner's game (Stand)
 			Clock::time_point     nextCellCheck{};  // when a mirrored copy is next checked to be in the cell under it (CellKeep.h)
 			Clock::time_point     nextFarSnap{};    // when a far copy loaded here may next be placed at its runner's (NpcRules::FarSnaps)
 			RE::FormID            actorId = 0;     // the actor that shows it here (0: none)
@@ -158,6 +163,7 @@ namespace NpcSync
 			bool                  gone = false;    // a spawn its runner's engine deleted (protocol 45): it goes at once, a body too
 			Clock::time_point     nextWearCheck{};
 			bool                  saidLook = false;
+			std::string           saidWhyNone;  // why it is not shown here, as last logged (a load-order NPC's)
 			Protocol::PlayerState lastDrawn;
 			bool                  hasDrawn = false;
 			std::uint64_t         waitPlaced = 0;  // frames placed while the furniture held it only waiting by, far off its runner (NpcRules::FurnitureHolds)
@@ -234,13 +240,14 @@ namespace NpcSync
 		auto&                            ourDeaths = theDead.ours;    // of those, the ones this game said
 		std::vector<Key>                 deathsSaid;      // said since Bodies last took them (TakeDeathsSaid)
 		auto&                            deadHere = theDead.here;     // the session's dead killed here, since the world loaded
+		NpcRules::StoppedClock           stoppedClock;    // how long a menu has had our world stand still
 		std::mutex                       raiseLock;
 		CopyHealth::Raises               raises;          // under raiseLock: deliberate raises seen here (ResurrectHook, the scan)
 
 		// Counts for the developer channel.
 		struct Counts
 		{
-			std::uint64_t claims = 0, granted = 0, refused = 0, released = 0, hands = 0, letGo = 0, graphsReset = 0;
+			std::uint64_t claims = 0, granted = 0, refused = 0, released = 0, hands = 0, handedInMenu = 0, letGo = 0, graphsReset = 0;
 			std::uint64_t statesSent = 0, statesIn = 0, actionsSent = 0, actionsIn = 0, echoesSkipped = 0, gearSent = 0, gearIn = 0, gearMissing = 0, gearSkipped = 0, gearTakenOff = 0;
 			std::uint64_t spawnsEnded = 0, spawnsGone = 0;  // our spawns our engine deleted, said; friends' said so, heard
 			std::uint64_t spawnsPlaced = 0, spawnsTaken = 0, bodiesOpened = 0, bodiesClosed = 0, unshared = 0, lookDiffers = 0;
@@ -277,6 +284,7 @@ namespace NpcSync
 		// written by TendCopies when the copies change). Far above any scene's; past it, the rest are not judged (said once).
 		constexpr std::size_t                                                                           MAX_COPY_IDS = 512;
 		PeaceRules::IdSet<MAX_COPY_IDS>                                                                 othersCopyIds;
+		PeaceRules::IdSet<MAX_COPY_IDS>                                                                 placedCopyIds;  // of them, the copies placed for NPCs of the load order (NpcRules::WhoShows)
 		// This thread kills a copy on its runner's (or the session's) word: the kill hook lets it through (KillHook).
 		thread_local bool killingOnWord = false;
 		class OnWord
@@ -516,11 +524,11 @@ namespace NpcSync
 		};
 		HitSink hitSink;
 
-		bool FoughtLately(RE::FormID a_id, Clock::time_point a_now)
+		bool FoughtLately(RE::FormID a_id, Clock::time_point a_now, std::optional<Clock::duration> a_stopped = std::nullopt)
 		{
 			std::scoped_lock l{ fightLock };
 			const auto       it = fights.find(a_id);
-			return it != fights.end() && a_now - it->second < NpcRules::FIGHT_HOLD;
+			return it != fights.end() && NpcRules::FoughtLately(it->second, a_now, a_stopped);
 		}
 
 		void NoteFight(RE::FormID a_id, Clock::time_point a_now)
@@ -529,12 +537,26 @@ namespace NpcSync
 			fights[a_id] = a_now;
 		}
 
-		void ForgetOldFights(Clock::time_point a_now)
+		std::set<Key> kept;      // Hold
+		std::set<Key> standing;  // Stand
+
+		// Our world goes on after a menu that had it stand still for a_stood.
+		void FightsGoOn(Clock::time_point a_now, Clock::duration a_stood)
 		{
 			std::scoped_lock l{ fightLock };
-			std::erase_if(fights, [&](const auto& a_entry) { return a_now - a_entry.second >= NpcRules::FIGHT_HOLD; });
+			for (auto* const one : { &fights, &struck }) {
+				for (auto& [id, last] : *one) {
+					last = NpcRules::FightGoesOn(last, a_now, a_stood);
+				}
+			}
+		}
+
+		void ForgetOldFights(Clock::time_point a_now, std::optional<Clock::duration> a_stopped)
+		{
+			std::scoped_lock l{ fightLock };
+			std::erase_if(fights, [&](const auto& a_entry) { return !NpcRules::FoughtLately(a_entry.second, a_now, a_stopped); });
 			std::erase_if(ourHits, [&](const auto& a_entry) { return a_now - a_entry.second.at > CopyHealth::HIT_REACH; });
-			std::erase_if(struck, [&](const auto& a_entry) { return a_now - a_entry.second >= NpcRules::FIGHT_HOLD; });
+			std::erase_if(struck, [&](const auto& a_entry) { return !NpcRules::FoughtLately(a_entry.second, a_now, a_stopped); });
 		}
 
 		std::optional<CopyHealth::OurHit> OurHitOn(RE::FormID a_id)
@@ -663,7 +685,7 @@ namespace NpcSync
 
 		bool FollowsUs(RE::Actor* a_actor, RE::PlayerCharacter* a_player)
 		{
-			if (a_actor->IsPlayerTeammate() || a_actor->GetCommandingActor().get() == a_player) {
+			if ((a_actor->IsPlayerTeammate() && !Followers::IsFriends(a_actor->GetFormID())) || a_actor->GetCommandingActor().get() == a_player) {
 				return true;
 			}
 			RE::NiPointer<RE::Actor> mount;
@@ -986,13 +1008,19 @@ namespace NpcSync
 			}
 		}
 
+		// The NPC a copy shows, for the log.
+		std::string KeyText(const Key& a_key)
+		{
+			return a_key.IsSpawn() ? std::format("player {}'s spawn {:08X}", a_key.spawner, a_key.id) : std::format("{:08X}", a_key.id);
+		}
+
 		void TakeAwaySpawn(const Key& a_key, Copy& a_copy, std::string_view a_why)
 		{
 			const auto actor = a_copy.handle.get();
 			if (a_copy.spawned && actor && actor->GetFormID() == a_copy.actorId) {
 				RemotePlayers::TakeOut(actor.get(), a_copy.placedAt);
 				++counts.spawnsTaken;
-				logs::info("NPCs: the copy {:08X} of player {}'s spawn {:08X} taken away ({})", a_copy.actorId, a_key.spawner, a_key.id, a_why);
+				logs::info("NPCs: the copy {:08X} of {} taken away ({})", a_copy.actorId, KeyText(a_key), a_why);
 			} else if (actor) {
 				LetCopyGo(actor.get());
 			} else if (const auto there = a_copy.spawned && a_copy.actorId != 0 ? RE::TESForm::LookupByID<RE::Actor>(a_copy.actorId) : nullptr;
@@ -1001,10 +1029,10 @@ namespace NpcSync
 				// summon, dissolved and deleted as any dead summon is) before its runner's word came. Taken away all the
 				// same: it was counted nowhere, and the rig read spawnsTaken 0 -> 0 with the copy gone from the list.
 				++counts.spawnsTaken;
-				logs::info("NPCs: the copy {:08X} of player {}'s spawn {:08X} was gone from our world already ({})", a_copy.actorId, a_key.spawner, a_key.id, a_why);
+				logs::info("NPCs: the copy {:08X} of {} was gone from our world already ({})", a_copy.actorId, KeyText(a_key), a_why);
 			} else if (a_copy.spawned && a_copy.actorId != 0) {
 				RemotePlayers::PutBy(a_copy.actorId, a_copy.placedBase);
-				logs::info("NPCs: the copy {:08X} of player {}'s spawn {:08X} left with its cell ({}): taken out if it comes back", a_copy.actorId, a_key.spawner, a_key.id, a_why);
+				logs::info("NPCs: the copy {:08X} of {} left with its cell ({}): taken out if it comes back", a_copy.actorId, KeyText(a_key), a_why);
 			}
 			copyByActor.erase(actor.get());
 			a_copy.handle = {};
@@ -1015,6 +1043,78 @@ namespace NpcSync
 			a_copy.mirror = false;
 			a_copy.geared = false;
 			a_copy.placeAfter = Clock::now() + RESPAWN_AFTER;
+		}
+
+		// Under copyLock: each of them is mirrored at one place, its own when it began, as if its runner said so all the time.
+		void TendStanding(Clock::time_point a_now)
+		{
+			for (const auto& key : standing) {
+				const auto owner = owners.find(key);
+				if (owner != owners.end() && owner->second != ourId) {
+					copies.try_emplace(key);  // its game may never have sent a state of it
+				}
+			}
+			for (auto& [key, copy] : copies) {
+				const auto actor = standing.contains(key) ? RE::TESForm::LookupByID<RE::Actor>(key.id) : nullptr;
+				if (!actor || !actor->Is3DLoaded() || actor->IsDisabled()) {
+					if (copy.still) {
+						copy.still.reset();
+						copy.buffer.Clear();
+					}
+					continue;
+				}
+				if (!copy.still) {
+					const auto at = Read(actor);
+					if (!at) {
+						continue;
+					}
+					copy.still = Protocol::PlayerState{ .cell = at->cell, .worldspace = at->worldspace, .x = at->x, .y = at->y, .z = at->z, .heading = at->heading };
+				}
+				copy.buffer.Clear();
+				copy.buffer.snapshots.push_back({ a_now, *copy.still });
+			}
+		}
+
+		// Where this game's own of a load-order NPC is while a copy shows a friend's, for the log.
+		std::string OursText(RE::FormID a_id)
+		{
+			const auto own = RE::TESForm::LookupByID<RE::Actor>(a_id);
+			if (!own) {
+				return ", ours not in memory";
+			}
+			const auto cell = own->GetParentCell();
+			return std::format(", ours left as it is ({}{}{})", own->IsDisabled() ? "switched off" : own->IsDead() ? "dead" : "elsewhere", cell ? ", cell " : "",
+				cell ? std::format("{:08X}", cell->GetFormID()) : std::string{});
+		}
+
+		// The ids the hooks on any thread know the copies by (under copyLock): those another game runs, and of them the ones
+		// placed for NPCs of the load order. (Such a one stays among them while nobody runs it a moment: nothing here kills it.)
+		void NoteCopyIds()
+		{
+			std::vector<std::uint32_t> others;
+			std::vector<std::uint32_t> placedOurs;
+			for (const auto& [key, copy] : copies) {
+				if (copy.actorId == 0) {
+					continue;
+				}
+				const bool placed = copy.spawned && !key.IsSpawn();
+				if (copy.othersRun || placed) {
+					others.push_back(copy.actorId);
+				}
+				if (placed) {
+					placedOurs.push_back(copy.actorId);
+				}
+			}
+			std::ranges::sort(placedOurs);
+			placedCopyIds.Assign(placedOurs);
+			std::ranges::sort(others);
+			if (others != othersCopyList) {
+				if (!othersCopyIds.Assign(others) && !saidCopyIdsFull) {
+					saidCopyIdsFull = true;
+					logs::warn("NPCs: more than {} copies: the effects of the rest are not judged (what they make here is still ended by the scan)", MAX_COPY_IDS);
+				}
+				othersCopyList = std::move(others);
+			}
 		}
 
 		// A copy blocked to activation: our player can neither talk to it, pickpocket it nor open it (TESObjectREFR::ActivateRef
@@ -1679,8 +1779,41 @@ namespace NpcSync
 			return it != copies.end() && NpcRules::HoldsDeath(it->second.crashAt, it->second.flyingAt, a_now);
 		}
 
-		void SendClaims(const SendFn& a_send, Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here, const std::vector<Protocol::PlayerState>& a_friends)
+		// The NPCs our player's open menus are about, which stay with this game however long its world stands still
+		// (NpcRules::Facts::held): whom they talk with (a merchant's or a trainer's menu opens over the talk), the merchant,
+		// and whose things the container menu shows (a pocket, a follower's).
+		std::unordered_set<RE::FormID> HeldByMenus()
 		{
+			std::unordered_set<RE::FormID> out;
+			if (const auto target = Conversations::TalkTarget(); target != 0) {
+				out.insert(target);
+			}
+			if (const auto topics = RE::MenuTopicManager::GetSingleton()) {
+				if (const auto speaker = topics->speaker.get()) {
+					out.insert(speaker->GetFormID());
+				}
+			}
+			const auto ui = RE::UI::GetSingleton();
+			const auto add = [&](RE::RefHandle a_handle) {
+				if (const auto ref = RE::TESObjectREFR::LookupByHandle(a_handle)) {
+					out.insert(ref->GetFormID());
+				}
+			};
+			if (ui && ui->IsMenuOpen(RE::BarterMenu::MENU_NAME)) {
+				add(RE::BarterMenu::GetTargetRefHandle());
+			}
+			if (ui && ui->IsMenuOpen(RE::ContainerMenu::MENU_NAME)) {
+				add(RE::ContainerMenu::GetTargetRefHandle());
+			}
+			return out;
+		}
+
+		// a_friends: those whose own world does not stand still (one in a menu takes no NPC over). a_stopped: how long ours has.
+		void SendClaims(const SendFn& a_send, Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here, const std::vector<Protocol::PlayerState>& a_friends,
+			std::optional<Clock::duration> a_stopped)
+		{
+			const auto held = a_stopped ? HeldByMenus() : std::unordered_set<RE::FormID>{};
+			std::size_t handedOver = 0;
 			{
 				std::scoped_lock l{ raiseLock };
 				raises.Forget(a_now);
@@ -1839,13 +1972,19 @@ namespace NpcSync
 				if (target && target.get() == player) {
 					NoteFight(npc.id, a_now);
 				}
-				facts.fighting = sayDeath || FoughtLately(npc.id, a_now);
+				facts.fighting = sayDeath || FoughtLately(npc.id, a_now, a_stopped);
+				facts.sought = Crime::Concerned(npc.id);
+				facts.staged = facts.owner == NpcRules::Owner::kUs && actor->IsGuard() && actor->GetCurrentScene() != nullptr;
 				const auto ridden = RiddenByOf(actor.get(), player);
 				facts.ridden = ridden == RiddenBy::kOurs;
 				facts.riddenThere = ridden == RiddenBy::kTheirs;
 				facts.followsUs = facts.ridden || (player && FollowsUs(actor.get(), player));
 				facts.spawn = key.IsSpawn();
 				facts.crashing = npc.crash.Active();
+				facts.stopped = a_stopped;
+				facts.held = sayDeath || held.contains(npc.id) || (a_stopped && facts.owner == NpcRules::Owner::kUs && actor->GetCurrentScene() != nullptr);
+				// Our horse too, got off or not: a friend's game would have it on its own feet, and it would be gone from beside us.
+				facts.held = facts.held || (a_stopped && facts.owner == NpcRules::Owner::kUs && OurMount(actor.get(), player));
 				facts.inPair = !actor->IsDead() && (actor->IsInKillMove() || Pairs::Held(actor.get()));
 				const auto ask = NpcRules::Decide(facts, a_now);
 				if (ask == NpcRules::Ask::kNone) {
@@ -1857,12 +1996,20 @@ namespace NpcSync
 				} else if (ask == NpcRules::Ask::kHave || ask == NpcRules::Ask::kRelease) {
 					npc.saidFollows.reset();  // the book holds it as no follower of ours after this
 				}
+				if (ask == NpcRules::Ask::kRelease && a_stopped) {
+					++handedOver;
+				}
 				msg.claims.push_back({ key, NpcRules::WhyOf(ask) });
 				if (msg.claims.size() >= Protocol::MAX_NPC_CLAIMS) {
 					flush();
 				}
 			}
 			flush();
+			if (handedOver != 0) {
+				counts.handedInMenu += handedOver;
+				logs::info("NPCs: our world has stood still for {:.0f} s (a menu): {} NPC(s) near a friend let go of for their game to run", std::chrono::duration<float>(*a_stopped).count(),
+					handedOver);
+			}
 		}
 
 		// The NPCs we run: their states at their rate, their gear when it changed, and their events as they came.
@@ -1999,6 +2146,8 @@ namespace NpcSync
 				Protocol::PlayerState at;
 			};
 			std::vector<Work> work;
+			std::set<std::uint32_t> apartNear;  // friends' followers a copy near our player shows, ours loaded too (Followers::KeepUnseen)
+			std::size_t       placing = 0;  // copies of load-order NPCs placed this tick (NpcRules::PLACED_A_TICK)
 			// The speaker of our player's conversation (its Dialogue Menu open), or the actor our player just activated (its
 			// greeting begins on the activation, before the menu opens: Conversations::TalkTarget): a copy of it runs its own
 			// AI for the talk, so it says its lines here (NpcRules::CopyMode, kTalking).
@@ -2008,6 +2157,7 @@ namespace NpcSync
 			}
 			{
 				std::scoped_lock l{ copyLock };
+				TendStanding(a_now);
 				for (auto it = copies.begin(); it != copies.end();) {
 					auto& [key, copy] = *it;
 					const auto owner = owners.find(key);
@@ -2018,11 +2168,13 @@ namespace NpcSync
 					const auto sample = copy.buffer.Sample(a_now);
 					// A spawn's copy lying dead near our player is kept a while (NpcRules::KeepsSpawnBody): its death scripts run.
 					bool keepBody = false;
-					if (key.IsSpawn()) {
+					if (key.IsSpawn() || copy.spawned) {
 						const auto held = copy.handle.get();
 						const auto body = held && held->GetFormID() == copy.actorId && !held->IsDeleted() && held->IsDead() ? held.get() : nullptr;
 						if (body) {
-							if (!copy.opened && copy.spawned) {
+							// A load-order NPC's stays shut: the session has its things as that reference's, not this copy's, and
+							// what this copy carries is no one's to take.
+							if (!copy.opened && copy.spawned && key.IsSpawn()) {
 								// Placed blocked to activation (PlaceActor: a living copy is nothing to say to here). A body
 								// is searched by activating it (TESObjectREFR::ActivateRef +2F11B0, ID 19796, refuses a
 								// reference whose ExtraFlags hold kBlockActivate), and its loot is the session's
@@ -2105,7 +2257,9 @@ namespace NpcSync
 						}
 					}
 					// The actor that shows it here.
-					RE::Actor* actor = nullptr;
+					RE::Actor*     actor = nullptr;
+					NpcRules::Ours ours;  // a load-order NPC's own reference here
+					bool           changed = false;  // ... which is something else in its runner's game
 					if (key.IsSpawn()) {
 						const auto held = copy.handle.get();
 						actor = held && held->GetFormID() == copy.actorId && !held->IsDeleted() ? held.get() : nullptr;
@@ -2127,8 +2281,41 @@ namespace NpcSync
 						}
 					} else {
 						const auto found = othersRun ? RE::TESForm::LookupByID<RE::Actor>(key.id) : nullptr;
-						actor = found && !found->IsDeleted() && !found->IsDisabled() && found->Is3DLoaded() && found->GetParentCell() && !found->IsPlayerRef() ? found : nullptr;
-						if (actor && copy.actorId != actor->GetFormID()) {
+						const auto cell = found ? found->GetParentCell() : nullptr;
+						const bool on = found && cell && !found->IsDeleted() && !found->IsDisabled() && !found->IsPlayerRef();
+						ours = { .drawn = on && found->Is3DLoaded(), .coming = on && !found->Is3DLoaded() && cell->IsAttached(), .dead = found && found->IsDead() };
+						// A friend's follower: a placed copy shows them, and ours stays where it is, out of sight while that
+						// copy is near (FollowerRules::Apart).
+						if (othersRun && !ours.dead && Followers::Apart(key.id)) {
+							const bool here = sample && a_here && SameSpace(sample->state, *a_here) && NpcRules::CopyMode(true, true, Distance(sample->state, *a_here)) == NpcRules::Mode::kMirror;
+							if ((here || keepBody) && cell && cell->IsAttached()) {
+								apartNear.insert(key.id);
+							}
+							ours.coming = (ours.drawn || ours.coming) && !Followers::IsUnseen(key.id);  // placed once ours is out of sight
+							ours.drawn = false;
+						}
+						const auto by = NpcRules::WhoShows(ours, keepBody, othersRun && Changes::Told(key));
+						changed = by == NpcRules::ShownBy::kNobody;
+						if (by == NpcRules::ShownBy::kOurs) {
+							actor = found;
+							if (copy.spawned) {
+								TakeAwaySpawn(key, copy, "our own is here now");
+							}
+							copy.bodyAt.reset();
+						} else if (changed) {
+							if (copy.spawned) {
+								TakeAwaySpawn(key, copy, "something else in its runner's game");
+							}
+						} else if (copy.spawned) {
+							const auto held = copy.handle.get();
+							actor = held && held->GetFormID() == copy.actorId && !held->IsDeleted() ? held.get() : nullptr;
+							if (!actor) {
+								TakeAwaySpawn(key, copy, "gone from the world");
+							}
+						}
+						if (copy.spawned) {
+							// a copy placed for it: as a spawn's from here
+						} else if (actor && copy.actorId != actor->GetFormID()) {
 							copy.handle = actor->GetHandle();
 							copy.actorId = actor->GetFormID();
 							copy.geared = false;
@@ -2153,7 +2340,7 @@ namespace NpcSync
 						counts.fallbackTalking += mode == NpcRules::Mode::kTalking ? 1 : 0;
 					}
 					copy.mode = mode;
-					if (key.IsSpawn() && !copy.twin) {
+					if (key.IsSpawn() ? !copy.twin : copy.spawned || !actor) {
 						// A spawn's copy is there only while it is mirrored: left to its own AI, another game's summon
 						// would be nobody's here. A made NPC's body stays (its runner sends no states of a body) until its
 						// maker lets it go, then it is ours (MadeRules::OnLetGo).
@@ -2162,12 +2349,37 @@ namespace NpcSync
 						if (want) {
 							copy.bodyAt.reset();
 						}
-						if (want && !actor && a_now >= copy.placeAfter) {
+						if (!key.IsSpawn()) {
+							// One of the load order, ours not drawn here (NpcRules::WhoShows).
+							const bool made = want && !FormIds::IsRuntime(copy.base) && RE::TESForm::LookupByID<RE::TESNPC>(copy.base);
+							if (want && !actor && made && !changed && !ours.coming && a_now >= copy.placeAfter && placing < NpcRules::PLACED_A_TICK && OverLoadedCell(sample->state)) {
+								++placing;
+								work.push_back({ .key = key, .place = true, .base = copy.base, .at = sample->state });
+							}
+							// Why nothing shows it, said once for each reason.
+							std::string why;
+							if (mode == NpcRules::Mode::kMirror && !actor) {
+								why = !made       ? std::format("its base {:08X} is no NPC of this game's", copy.base) :
+								      changed     ? "it is something else in its runner's game" :
+								      ours.coming ? "our own is being drawn" :
+								      !OverLoadedCell(sample->state) ? "the cell it is in is not loaded" :
+								                                       "";
+							}
+							if (!why.empty() && why != copy.saidWhyNone) {
+								logs::info("NPCs: {:08X}, run by player {} {:.0f} u from us, is not shown here: {}", key.id, owner->second, fromUs.value_or(0.0f), why);
+							}
+							copy.saidWhyNone = std::move(why);
+						} else if (want && !actor && a_now >= copy.placeAfter) {
 							work.push_back({ .key = key, .place = true, .base = copy.base, .at = sample->state });
-						} else if (!actor && copy.bodyAt && copy.base != 0 && a_now >= copy.placeAfter) {
+						}
+						const bool placed = !work.empty() && work.back().place && work.back().key == key;
+						const bool waits = !copy.buffer.snapshots.empty() && NpcRules::PlacedWaits(key.IsSpawn(), mode, a_now - copy.buffer.snapshots.back().stamp);
+						if (placed) {
+							// placed below
+						} else if (!actor && !changed && !ours.coming && copy.bodyAt && copy.base != 0 && a_now >= copy.placeAfter) {
 							// its body back after the save: placed alive, killed at once by its runner's word (TendCopyHealth's kKill)
 							work.push_back({ .key = key, .place = true, .base = copy.base, .at = *copy.bodyAt });
-						} else if (!want && actor && !keepBody && !body && NpcRules::SpawnLeaves(mode, a_now - copy.placedAt, copy.bodyBack)) {
+						} else if (!want && actor && !keepBody && !body && !waits && NpcRules::SpawnLeaves(mode, a_now - copy.placedAt, copy.bodyBack)) {
 							TakeAwaySpawn(key, copy,
 								sample && a_here ? std::format("{}: its runner's at cell {:08X} world {:08X}, ours cell {:08X} world {:08X}", NpcRules::ModeName(mode), sample->state.cell,
 													   sample->state.worldspace, a_here->cell, a_here->worldspace) :
@@ -2200,7 +2412,7 @@ namespace NpcSync
 					if (actor && sample && a_now >= copy.nextFarSnap) {
 						const auto p = actor->GetPosition();
 						const float off = std::hypot(p.x - sample->state.x, p.y - sample->state.y, p.z - sample->state.z);
-						if (NpcRules::FarSnaps(mode, !actor->IsDead(), off)) {
+						if (NpcRules::FarSnaps(mode, !actor->IsDead(), off, !key.IsSpawn() && (Followers::IsFollower(key.id) || actor->IsPlayerTeammate()))) {
 							copy.nextFarSnap = a_now + NpcRules::FAR_SNAP_EVERY;
 							work.push_back({ .key = key, .snap = true, .at = sample->state });
 						}
@@ -2236,20 +2448,7 @@ namespace NpcSync
 					}
 				}
 				RemotePlayers::SetCopies(copyByActor.size());
-				std::vector<std::uint32_t> others;
-				for (const auto& [key, copy] : copies) {
-					if (copy.othersRun && copy.actorId != 0) {
-						others.push_back(copy.actorId);
-					}
-				}
-				std::ranges::sort(others);
-				if (others != othersCopyList) {
-					if (!othersCopyIds.Assign(others) && !saidCopyIdsFull) {
-						saidCopyIdsFull = true;
-						logs::warn("NPCs: more than {} copies: the effects of the rest are not judged (what they make here is still ended by the scan)", MAX_COPY_IDS);
-					}
-					othersCopyList = std::move(others);
-				}
+				NoteCopyIds();
 				if (a_now >= nextMagicka) {
 					nextMagicka = a_now + MAGICKA_EVERY;
 					for (const auto& [key, copy] : copies) {
@@ -2260,6 +2459,7 @@ namespace NpcSync
 				}
 			}
 			ResetLetGo();
+			Followers::KeepUnseen(apartNear);
 			// What calls the game at length (placing, equipping) runs outside the lock: the hook takes it on job threads,
 			// and a placed actor's first update may come at once.
 			for (const auto& job : work) {
@@ -2269,7 +2469,7 @@ namespace NpcSync
 					std::scoped_lock l{ copyLock };
 					const auto       it = copies.find(job.key);
 					if (!actor) {
-						logs::warn("NPCs: the game placed no actor for player {}'s spawn {:08X} (base {:08X})", job.key.spawner, job.key.id, job.base);
+						logs::warn("NPCs: the game placed no actor for {} (base {:08X})", KeyText(job.key), job.base);
 						if (it != copies.end()) {
 							it->second.placeAfter = a_now + 10s;
 						}
@@ -2289,14 +2489,15 @@ namespace NpcSync
 					copy.mirror = !copy.bodyAt;
 					copy.bodyBack = copy.bodyAt.has_value();
 					if (copy.bodyAt) {
-						logs::info("NPCs: the body of player {}'s spawn {:08X} placed again after the save", job.key.spawner, job.key.id);
+						logs::info("NPCs: the body of {} placed again after the save", KeyText(job.key));
 					}
 					copy.bodyAt.reset();
 					copyByActor[actor] = job.key;
+					NoteCopyIds();  // before its first kill, which may come this frame (a body back after a save)
 					RemotePlayers::SetCopies(copyByActor.size());
 					++counts.spawnsPlaced;
-					logs::info("NPCs: player {}'s spawn {:08X} shown by a copy {:08X} of {:08X} at ({:.0f},{:.0f},{:.0f})", job.key.spawner, job.key.id, copy.actorId, job.base, job.at.x,
-						job.at.y, job.at.z);
+					logs::info("NPCs: {} shown by a copy {:08X} of {:08X} at ({:.0f},{:.0f},{:.0f}){}", KeyText(job.key), copy.actorId, job.base, job.at.x, job.at.y, job.at.z,
+						job.key.IsSpawn() ? std::string{} : OursText(job.key.id));
 					continue;
 				}
 				if (job.magicka) {
@@ -2514,6 +2715,44 @@ namespace NpcSync
 		std::unordered_map<RE::FormID, Clock::time_point> npcMoves;  // under heldLock: copies a kill move of an NPC we run killed here, not said yet
 		std::atomic<std::uint64_t>  standInMoves{ 0 };  // kill moves' kills of stand-ins, never dealt
 
+		// The engine's count of the dead of a_base (GetDeadCount; TES+0x150, a list of base and count, which the save keeps,
+		// +1A73E0): none, no one of it died.
+		std::uint16_t* DeadCountOf(const RE::TESForm* a_base)
+		{
+			const auto tes = a_base ? RE::TES::GetSingleton() : nullptr;
+			if (tes) {
+				for (const auto entry : tes->GetRuntimeData2().deadCount) {
+					if (entry && entry->first == a_base) {
+						return &entry->second;
+					}
+				}
+			}
+			return nullptr;
+		}
+
+		// The kill of a copy placed for an NPC of the load order (NpcRules::WhoShows): our own dies of the same death when it
+		// loads, and that is the one that counts, for the dead of its base (+1A4A30, KillImpl's last step but the scripts', of
+		// the leveled creature's base or its own) and for the Story Manager's kill event (a_sendEvent), as without a copy.
+		void KillPlaced(RE::Actor* a_this, RE::Actor* a_attacker, float a_damage, bool a_ragdollInstant)
+		{
+			const auto                            leveled = a_this->extraList.GetByType<RE::ExtraLeveledCreature>();
+			std::array<const RE::TESForm*, 3>     bases{ a_this->GetObjectReference(), leveled ? leveled->originalBase : nullptr, leveled ? leveled->templateBase : nullptr };
+			std::array<std::uint16_t, 3>          before{};
+			for (std::size_t i = 0; i < bases.size(); ++i) {
+				if (std::find(bases.begin(), bases.begin() + static_cast<std::ptrdiff_t>(i), bases[i]) != bases.begin() + static_cast<std::ptrdiff_t>(i)) {
+					bases[i] = nullptr;  // looked at once
+				}
+				const auto count = DeadCountOf(bases[i]);
+				before[i] = count ? *count : std::uint16_t{ 0 };
+			}
+			originalKill(a_this, a_attacker, a_damage, false, a_ragdollInstant);
+			for (std::size_t i = 0; i < bases.size(); ++i) {
+				if (const auto count = DeadCountOf(bases[i])) {
+					*count = NpcRules::DeadCountKept(before[i], *count);  // engine-direct: its own call (+1A4A30) has no id
+				}
+			}
+		}
+
 		void KillHook(RE::Actor* a_this, RE::Actor* a_attacker, float a_damage, bool a_sendEvent, bool a_ragdollInstant)
 		{
 			const auto move = a_this && a_attacker && !killingOnWord ? Pairs::KillBy(a_this, a_attacker) : PairRules::Whose::kNone;
@@ -2578,6 +2817,10 @@ namespace NpcSync
 					std::scoped_lock l{ heldLock };
 					npcMoves[a_this->GetFormID()] = Clock::now();
 				}
+			}
+			if (a_this && placedCopyIds.Contains(a_this->GetFormID()) && !a_this->IsDead()) {
+				KillPlaced(a_this, a_attacker, a_damage, a_ragdollInstant);
+				return;
 			}
 			originalKill(a_this, a_attacker, a_damage, a_sendEvent, a_ragdollInstant);
 		}
@@ -2752,7 +2995,9 @@ namespace NpcSync
 					if (!npc.deathSent) {
 						npc.deathSent = true;
 						const bool killMove = npc.killMoveAt && a_now - *npc.killMoveAt <= 3s;
-						const Protocol::NpcDeath death{ .key = key, .killer = KillerOf(actor.get(), npc, a_now), .flags = static_cast<std::uint8_t>(killMove ? Protocol::kDeathKillMove : 0) };
+						const bool follower = !key.IsSpawn() && Followers::IsFollower(key.id);
+						const Protocol::NpcDeath death{ .key = key, .killer = KillerOf(actor.get(), npc, a_now),
+							.flags = static_cast<std::uint8_t>((killMove ? Protocol::kDeathKillMove : 0) | (follower ? Protocol::kDeathFollower : 0)) };
 						deaths.deaths.push_back(death);
 						sessionDead[key] = death;
 						ourDeaths.insert(key);
@@ -2846,6 +3091,9 @@ namespace NpcSync
 					continue;
 				}
 				auto& copy = health[one.key];
+				if (!one.key.IsSpawn()) {
+					copy.ShownBy(one.id);
+				}
 				// A copy whose runner has it dead and that a spell here has up as a thrall or a zombie (Reanimated) is still
 				// the body: never killed again for it, the caster's summon until it ends.
 				const bool dead = actor->IsDead() || (copy.RunnerDead() && Reanimated(actor.get()));
@@ -3036,6 +3284,10 @@ namespace NpcSync
 			return;  // a loading screen or a menu with no world: nothing loaded to share
 		}
 		const auto friends = RemotePlayers::FriendStates();
+		const auto stopped = stoppedClock.See(Party::Stopped(), now);
+		if (const auto stood = stoppedClock.Over(); stood > Clock::duration::zero()) {
+			FightsGoOn(now, stood);  // before anything asks whether one is on
+		}
 		// The answers to friends' hits and the deaths of the NPCs we run go first, before this frame's releases and claims:
 		// a death the server reads after we let go of its NPC is taken only for a moment (NpcFates::DEATH_GRACE).
 		SendFates(a_send, now);
@@ -3049,14 +3301,14 @@ namespace NpcSync
 				}
 			}
 			Scan(now);
-			ForgetOldFights(now);
+			ForgetOldFights(now, stopped);
 			Protocol::NpcClaims releases;
 			for (const auto& key : before) {
 				const auto made = key.spawner == ourId ? ourMade.find(key.id) : ourMade.end();
 				if (made != ourMade.end() && made->second.rules.phase == MadeRules::Phase::kAsked) {
 					continue;  // granted as it was said (kNpcOwners came before its answer): the answer comes next
 				}
-				if (!loaded.contains(key) && releases.claims.size() < Protocol::MAX_NPC_CLAIMS) {
+				if (!loaded.contains(key) && !kept.contains(key) && releases.claims.size() < Protocol::MAX_NPC_CLAIMS) {
 					// Our spawn our engine deleted (not one of our made NPCs: those end by their kMadeGone): said gone.
 					const bool deleted = made == ourMade.end() && deletedSpawns.contains(key);
 					releases.claims.push_back({ key, deleted ? Protocol::ClaimWhy::kGone : Protocol::ClaimWhy::kRelease });
@@ -3079,7 +3331,7 @@ namespace NpcSync
 				counts.claims += releases.claims.size();
 				a_send(Protocol::Encode(releases), true);
 			}
-			SendClaims(a_send, now, here, friends);
+			SendClaims(a_send, now, here, RemotePlayers::FriendStates(true), stopped);
 		}
 		SendOurs(a_send, now, here, friends);
 		TendCopies(now, here);
@@ -3094,10 +3346,12 @@ namespace NpcSync
 				TakeAwaySpawn(key, copy, "the session ended");
 			}
 			copies.clear();
+			stoppedClock = {};
 			refusalsLoggedAll = 0;
 			copyByActor.clear();
 			RemotePlayers::SetCopies(0);
 			othersCopyIds.Assign({});
+			placedCopyIds.Assign({});
 			othersCopyList.clear();
 		}
 		{
@@ -3217,6 +3471,9 @@ namespace NpcSync
 				health.erase(key);
 				std::scoped_lock l{ copyLock };
 				if (const auto copy = copies.find(key); copy != copies.end()) {
+					if (copy->second.spawned && !key.IsSpawn()) {
+						TakeAwaySpawn(key, copy->second, "run here now");  // our own is run, not the copy placed for a friend's
+					}
 					if (const auto actor = copy->second.handle.get()) {
 						copyByActor.erase(actor.get());
 						if (copy->second.spawned) {
@@ -3397,6 +3654,7 @@ namespace NpcSync
 			// An enemy of the players struck by the friend turns on them here, as it would on our player (StandInPeace::
 			// TurnOn: the friend's stand-in made its combat target); its blows pass through the stand-in here, and the
 			// friend's game lands them on the friend, once. Counted in `peace` (turnedOn=).
+			Changes::Struck(actor.get());
 			if (!actor->IsDead()) {  // no stand-in of the hitter here: counted in `peace` (turnNoStandIn=)
 				StandInPeace::TurnOn(actor.get(), by);
 			}
@@ -3734,6 +3992,30 @@ namespace NpcSync
 		ResetLetGo();
 	}
 
+	void Hold(const Key& a_key, bool a_on)
+	{
+		if (a_on) {
+			kept.insert(a_key);
+		} else {
+			kept.erase(a_key);
+		}
+	}
+
+	void Stand(const Key& a_key, bool a_on)
+	{
+		if (a_on) {
+			standing.insert(a_key);
+		} else {
+			standing.erase(a_key);
+		}
+	}
+
+	bool DiedFollower(std::uint32_t a_id)
+	{
+		const auto it = sessionDead.find(Key{ a_id, 0 });
+		return it != sessionDead.end() && (it->second.flags & Protocol::kDeathFollower) != 0;
+	}
+
 	void ForgetWorld()
 	{
 		if (!active) {
@@ -3754,6 +4036,7 @@ namespace NpcSync
 		copyByActor.clear();
 		RemotePlayers::SetCopies(0);
 		othersCopyIds.Assign({});
+		placedCopyIds.Assign({});
 		othersCopyList.clear();
 		madeEnding.clear();
 		loaded.clear();
@@ -3810,7 +4093,7 @@ namespace NpcSync
 			}
 			RemotePlayers::SetCopies(copyByActor.size());
 			if (taken > 0 || twins > 0) {
-				logs::info("Save: {} copy(ies) of other players' spawns taken out of the world before the save; placed again after; {} of our own NPCs that show "
+				logs::info("Save: {} copy(ies) of other players' NPCs taken out of the world before the save; placed again after; {} of our own NPCs that show "
 						   "friends' let go of for it",
 					taken, twins);
 			}
@@ -3969,7 +4252,7 @@ namespace NpcSync
 		}
 		if (words.empty()) {
 			return std::format(
-				"active={} loaded={} run={} owners={} copies={} shown={} mirrored={} spawnCopies={} kinds={} claims={} granted={} refused={} released={} hands={} letGo={} graphsReset={} statesSent={} statesIn={} "
+				"active={} loaded={} run={} owners={} copies={} shown={} mirrored={} spawnCopies={} kinds={} claims={} granted={} refused={} released={} hands={} handedInMenu={} letGo={} graphsReset={} statesSent={} statesIn={} "
 				"actionsSent={} actionsIn={} echoesSkipped={} played={} refusedEvents={} walkRefused={} eventsLost={} gearSent={} gearIn={} gearMissing={} "
 				"gearSkipped={} gearTakenOff={} spawnsEnded={} spawnsGone={} spawnsPlaced={} spawnsTaken={} bodiesOpened={} bodiesClosed={} unshared={} lookDiffers={} fallbacks={}/{}/{} talkOwnAi={} recelled={} recelledMounts={} hooked={} "
 				"hitsSent={} hitsApplied={} hitsRefused={} hitsLost={} givenBack={} takenBack={} hitsIn={} hitsInApplied={} ownBlowsSaid={} healthsSent={} healthsIn={} deathsSent={} "
@@ -3977,7 +4260,7 @@ namespace NpcSync
 				"pairActionsSent={} heldActionsDropped={} crashes={} crashStatesIn={} deathsHeld={} deathsHeldOurs={} heldKills={} killMovesLet={} deathsHeldScript={} "
 				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={} made={} madeShared={} madeTwins={} madeAdopted={} hitTicks={} hitsAgain={} farSnaps={} ourCommanded={} ourCommandedOutside={}",
 				active ? 1 : 0, loaded.size(), run, owners.size(), copies.size(), shown, mirrored, spawnCopies, kindList, counts.claims, counts.granted, counts.refused, counts.released,
-				counts.hands, counts.letGo, counts.graphsReset, counts.statesSent, counts.statesIn, counts.actionsSent, counts.actionsIn, counts.echoesSkipped, played, refused, walkRefused, eventsLost.load(), counts.gearSent, counts.gearIn,
+				counts.hands, counts.handedInMenu, counts.letGo, counts.graphsReset, counts.statesSent, counts.statesIn, counts.actionsSent, counts.actionsIn, counts.echoesSkipped, played, refused, walkRefused, eventsLost.load(), counts.gearSent, counts.gearIn,
 				counts.gearMissing, counts.gearSkipped, counts.gearTakenOff, counts.spawnsEnded, counts.spawnsGone, counts.spawnsPlaced, counts.spawnsTaken, counts.bodiesOpened, counts.bodiesClosed, counts.unshared, counts.lookDiffers, counts.fallbackSilent, counts.fallbackElsewhere,
 				counts.fallbackFar, counts.fallbackTalking, counts.recelled, counts.recelledMounts, originalNotify ? 1 : 0, healthCounts.sent, healthCounts.applied, healthCounts.refused, healthCounts.lost,
 				healthCounts.givenBack, healthCounts.takenBack, counts.hitsIn, counts.hitsApplied, counts.ownBlowsSaid, counts.healthsSent, counts.healthsIn, counts.deathsSent, counts.deathsIn,
@@ -4200,6 +4483,29 @@ namespace NpcSync
 			if (auto actor = npc.handle.get(); actor && actor->GetFormID() == npc.id) {
 				out.emplace_back(key, std::move(actor));
 			}
+		}
+		return out;
+	}
+
+	std::vector<std::pair<Protocol::NpcKey, RE::NiPointer<RE::Actor>>> ShownActors()
+	{
+		std::vector<std::pair<Protocol::NpcKey, RE::NiPointer<RE::Actor>>> out;
+		std::unordered_set<RE::FormID>                                     seen;
+		const auto add = [&](const Key& a_key, const RE::ActorHandle& a_handle, RE::FormID a_id) {
+			if (auto actor = a_handle.get(); actor && actor->GetFormID() == a_id && !actor->IsDeleted() && seen.insert(a_id).second) {
+				out.emplace_back(a_key, std::move(actor));
+			}
+		};
+		{
+			std::scoped_lock l{ copyLock };
+			for (const auto& [key, copy] : copies) {
+				if (copy.actorId != 0) {
+					add(key, copy.handle, copy.actorId);
+				}
+			}
+		}
+		for (const auto& [key, npc] : loaded) {
+			add(key, npc.handle, npc.id);
 		}
 		return out;
 	}

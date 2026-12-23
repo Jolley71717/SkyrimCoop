@@ -162,7 +162,7 @@ TEST("effect protocol: the most fit; more, an effect of no NPC or no item, an am
 	bad.castingSource = Protocol::MAX_CASTING_SOURCE + 1;
 	CHECK(refused(bad));
 	bad = Push();
-	bad.flags = 4;
+	bad.flags = Protocol::kEffectAllFlags + 1;
 	CHECK(refused(bad));
 	auto extra = Protocol::Encode(Protocol::NpcEffects{ .effects = { Push() } });
 	extra.push_back(0);
@@ -230,10 +230,14 @@ TEST("effect server: each effect goes to its NPC's runner alone, the caster name
 	CHECK(toCy[0].first.effects == std::vector<Protocol::NpcEffect>({ Push(DRAGON) }));
 	CHECK(f.fake->Take(2).empty());
 
-	// The runner's own on its NPC (a copy it held a moment ago): nowhere.
+	// The runner's own on its NPC (a copy it held a moment ago, its game refused it there): back to it, and to nobody else.
 	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcEffects{ .effects = { Push(BANDIT) } }));
 	REQUIRE(f.fake->Settle());
-	for (PeerId peer = 1; peer <= 3; ++peer) {
+	const auto back = SentOf<Protocol::NpcEffects>(f, 1, MT::kNpcEffects, Protocol::DecodeNpcEffects);
+	REQUIRE(back.size() == 1u);
+	CHECK(back[0].first.caster == 1u);
+	CHECK(back[0].first.effects == std::vector<Protocol::NpcEffect>({ Push(BANDIT) }));
+	for (PeerId peer = 2; peer <= 3; ++peer) {
 		CHECK(SentOf<Protocol::NpcEffects>(f, peer, MT::kNpcEffects, Protocol::DecodeNpcEffects).empty());
 	}
 }
@@ -352,7 +356,7 @@ TEST("damage protocol: the most fit in a datagram; more, or one that does not ho
 	CHECK(madeRefused([](auto& a_e) { a_e.type = Protocol::MAX_SPELL_TYPE + 1; }));
 	CHECK(madeRefused([](auto& a_e) { a_e.casting = Protocol::MAX_CASTING_TYPE + 1; }));
 	CHECK(madeRefused([](auto& a_e) { a_e.castingSource = Protocol::MAX_CASTING_SOURCE + 1; }));
-	CHECK(madeRefused([](auto& a_e) { a_e.flags = 4; }));
+	CHECK(madeRefused([](auto& a_e) { a_e.flags = Protocol::kEffectAllFlags + 1; }));
 	const auto lookRefused = [](auto a_change) {
 		auto look = Burn();
 		a_change(look);
@@ -546,6 +550,9 @@ TEST("effect rules: a friend's heal or cure helps our player; nothing harmful, l
 	CHECK(PeaceRules::JudgeMagic(true, false, false, false, true) == PeaceRules::Magic::kHelps);
 	CHECK(PeaceRules::JudgeMagic(true, false, false, false) == PeaceRules::Magic::kRefused);
 	CHECK(PeaceRules::JudgeMagic(true, true, false, false, true) == PeaceRules::Magic::kRefusedOn);
+	CHECK(PeaceRules::JudgeMagic(true, false, false, false, false, true) == PeaceRules::Magic::kHarms);  // friendly fire on
+	CHECK(PeaceRules::JudgeMagic(true, true, false, false, false, true) == PeaceRules::Magic::kRefusedOn);
+	CHECK(PeaceRules::JudgeMagic(true, true, true, false, false, true) == PeaceRules::Magic::kRefused);
 }
 
 TEST("effect rules: a look is said once while it lasts, and again as it nears its end")

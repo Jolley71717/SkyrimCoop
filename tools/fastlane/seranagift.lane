@@ -1,0 +1,27 @@
+# A friend takes Serana's gift (their stage DLC1VQ04 110 makes who plays it a vampire: another race). In our game the stage
+# is made and our player stays what they are (docs/DESIGN.md, "What a friend's stage never takes"). About a minute.
+#   tools\fastlane\fastlane.ps1 seranagift
+# Load a save before it in which this quest never ran (a new character will do), and load it again afterwards: do not
+# save. With Dawnguard third in the load order (its forms begin with 02), as it always is.
+title a friend who becomes a vampire makes nobody else one
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 3
+set RACE 'keeps' 'race=([0-9A-F]+)'
+
+step gift
+need game
+bot ben --radius 100 --quest-stage 200284F:110:4 --seconds 60 -- a friend beside us
+wait until game 'Quests: made DLC1VQ04 stage 110 here' 30
+wait 35
+dev boxes
+dev 'quest 0200284F'
+expect reply 'objectives=.*120:1' -- the script that turns who plays it ran to its end here (engine state)
+dev keeps
+expect reply 'race=$RACE ' -- our player is what they were (engine state)
+expect reply 'races=0 .*calls=1 .*ReceiveSeranasGift not run' -- the gift was asked for once, and stopped before any of it
+expect exit bot:ben 0

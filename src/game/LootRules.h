@@ -12,6 +12,8 @@
 #include <list>
 #include <map>
 #include <optional>
+#include <span>
+#include <set>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -35,7 +37,8 @@
 //   pockets or slips into them: that is shared, and made in the other games while that person lives;
 // - a merchant's chest (any faction's vendor container), and anything moved while the barter menu is open or just shut;
 // - a container that keeps a player's own things for a while (IsStash): where a jail puts what it takes from them (each
-//   faction's crime data) and where a script puts all they carry (STASHES, from the scan). Each game's holds its own
+//   faction's crime data) and where a script puts all they carry (STASHES, from the scan; KeptBook, any other container a
+//   script once did it with, a mod's too). Each game's holds its own
 //   player's: shared, the first to get theirs back would take the others' out of every copy;
 // - keys, books (notes, journals, skill books and spell tomes: each player reads their own), quest items, and an
 //   instance with its own extras (tempered, enchanted or poisoned by a player, renamed, a soul gem a player filled): a
@@ -84,6 +87,7 @@ namespace LootRules
 		bool       stash = false;    // keeps a player's own things for a while (IsStash)
 		bool       runtime = false;  // a runtime reference (FF)
 		bool       spawn = false;    // ... that is a session spawn's actor here (NpcSync: ours, or a copy of a friend's)
+		bool       follower = false;  // a player's follower in the session, or one that died as one
 	};
 
 	// What a game knows of the item of a move.
@@ -102,6 +106,7 @@ namespace LootRules
 		kNotHolder,      // neither a container nor an actor
 		kRuntimeHolder,  // a runtime reference
 		kLiving,         // a living actor's inventory
+		kFollower,       // a player's follower, their pockets and their body: what they carry is their owner's
 		kVendor,         // a merchant's chest
 		kStash,          // a container that keeps each player's own things for a while
 		kBarter,         // the barter menu open, or shut less than BARTER_GRACE ago
@@ -125,6 +130,8 @@ namespace LootRules
 			return "runtimeHolder";
 		case Scope::kLiving:
 			return "living";
+		case Scope::kFollower:
+			return "follower";
 		case Scope::kVendor:
 			return "vendor";
 		case Scope::kStash:
@@ -147,11 +154,34 @@ namespace LootRules
 		return "?";
 	}
 
-	// Whether a container keeps a player's own things for a while: one of the scan's (STASHES), or one a faction's crime data
-	// names for what a jail takes (a_jails: the player's things and the stolen ones).
-	[[nodiscard]] bool IsStash(std::uint32_t a_ref, const auto& a_jails)
+	// The containers a script put everything our player carried in, whichever script did it (a mod's too, which the scan
+	// can't know): private from then on, in this world and its saves.
+	class KeptBook
 	{
-		return a_ref != 0 && (std::ranges::find(STASHES, a_ref) != STASHES.end() || a_jails.contains(a_ref));
+	public:
+		static constexpr std::size_t MAX_KEPT = 1024;
+
+		// a_container: it is one (not a person, not a body); a_runtime: made as the game ran, each player's own anyway.
+		// Whether it is new.
+		bool Took(std::uint32_t a_ref, bool a_container, bool a_runtime)
+		{
+			return a_ref != 0 && a_container && !a_runtime && kept.size() < MAX_KEPT && kept.insert(a_ref).second;
+		}
+
+		[[nodiscard]] bool                           contains(std::uint32_t a_ref) const { return kept.contains(a_ref); }
+		[[nodiscard]] const std::set<std::uint32_t>& All() const { return kept; }
+		void                                         Clear() { kept.clear(); }
+
+	private:
+		std::set<std::uint32_t> kept;
+	};
+
+	// Whether a container keeps a player's own things for a while: one of the scan's (STASHES), one a faction's crime data
+	// names for what a jail takes (a_jails: the player's things and the stolen ones), or one that once took everything our
+	// player carried (a_kept, KeptBook).
+	[[nodiscard]] bool IsStash(std::uint32_t a_ref, const auto& a_jails, const auto& a_kept)
+	{
+		return a_ref != 0 && (std::ranges::find(STASHES, a_ref) != STASHES.end() || a_jails.contains(a_ref) || a_kept.contains(a_ref));
 	}
 
 	// How long after the barter menu shuts a move still counts as a trade (its last items land as it closes).
@@ -174,6 +204,9 @@ namespace LootRules
 		}
 		if (a_holder.vendor) {
 			return Scope::kVendor;
+		}
+		if (a_holder.kind == HolderKind::kActor && a_holder.follower) {
+			return Scope::kFollower;
 		}
 		if (a_holder.kind == HolderKind::kActor && !a_holder.dead && !a_pocket) {
 			return Scope::kLiving;
@@ -211,6 +244,137 @@ namespace LootRules
 	{
 		const auto holder = HolderScope(a_holder, a_barter, a_pocket);
 		return holder != Scope::kShared ? holder : ItemScope(a_item);
+	}
+
+	// ---- stolen goods -------------------------------------------------------------------------------------------------
+
+	// How many of an item a holder holds stolen, by whom from (its stacks' ExtraOwnership, but our player's own).
+	using Stolen = std::map<std::uint32_t, std::uint32_t>;
+
+	// A part of a move: `count` of its items, stolen from stolenFrom (0: from nobody).
+	struct Share
+	{
+		std::uint32_t stolenFrom = 0;
+		std::uint32_t count = 0;
+		bool operator==(const Share&) const = default;
+	};
+
+	// Whom the items of a move of our player's were stolen from. The engine's event of it (TESContainerChangedEvent) says
+	// the item and how many alone, so it is read off the holder's own stacks: what it holds stolen more of after a put than
+	// before, and less of after a take. a_before unknown (nullopt: the move was not made in the container menu): said as
+	// stolen from nobody, since clean goods must never come out stolen. Never more than a_count in all; the rest was stolen
+	// from nobody, and goes last.
+	[[nodiscard]] inline std::vector<Share> SharesOf(const std::optional<Stolen>& a_before, const Stolen& a_after, std::uint32_t a_count, bool a_take)
+	{
+		std::vector<Share> out;
+		if (!a_before) {
+			if (a_count != 0) {
+				out.push_back({ 0, a_count });
+			}
+			return out;
+		}
+		auto        left = a_count;
+		const auto& before = *a_before;
+		const auto& more = a_take ? before : a_after;
+		const auto& less = a_take ? a_after : before;
+		for (const auto& [from, n] : more) {
+			const auto it = less.find(from);
+			const auto other = it != less.end() ? it->second : 0u;
+			const auto moved = (std::min)(n > other ? n - other : 0u, left);
+			if (from != 0 && moved != 0) {
+				out.push_back({ from, moved });
+				left -= moved;
+			}
+		}
+		if (left != 0) {
+			out.push_back({ 0, left });
+		}
+		return out;
+	}
+
+	// What the holder our container menu shows held stolen as the menu opened, kept up with our player's moves there. Our
+	// player alone moves things at it while it shows (LootSync's Make waits), so each move is told from the one before. The
+	// reading is for that time alone: once the menu shut, others move things there (Clear), and a move a script makes there
+	// is not known by it.
+	class StolenBook
+	{
+	public:
+		void Opened(std::uint32_t a_holder, std::map<std::uint32_t, Stolen> a_items)
+		{
+			holder = a_holder;
+			items = std::move(a_items);
+			seen.clear();
+		}
+
+		// A move of our player's at a_holder, which holds a_after of a_item stolen now. a_shown: made while the menu showed it.
+		[[nodiscard]] std::vector<Share> Moved(std::uint32_t a_holder, std::uint32_t a_item, const Stolen& a_after, std::uint32_t a_count, bool a_take, bool a_shown = true)
+		{
+			if (!a_shown || holder == 0 || a_holder != holder) {
+				return SharesOf(std::nullopt, a_after, a_count, a_take);
+			}
+			auto& known = items[a_item];
+			auto  shares = SharesOf(known, a_after, a_count, a_take);
+			// By what is told, not to a_after at once: a move of several stacks comes as a move each, and all of them are read
+			// after the last was made.
+			for (const auto& share : shares) {
+				if (share.stolenFrom != 0) {
+					known[share.stolenFrom] += a_take ? 0u - share.count : share.count;
+				}
+			}
+			seen[a_item] = a_after;
+			return shares;
+		}
+
+		// The moves made so far are all told: what is there now is where the next ones start.
+		void Settle()
+		{
+			for (auto& [item, now] : seen) {
+				items[item] = std::move(now);
+			}
+			seen.clear();
+		}
+
+		void Clear()
+		{
+			holder = 0;
+			items.clear();
+			seen.clear();
+		}
+
+	private:
+		std::uint32_t                   holder = 0;
+		std::map<std::uint32_t, Stolen> items;
+		std::map<std::uint32_t, Stolen> seen;  // what those moved since the last Settle hold now
+	};
+
+	// A stack of an item in a holder, as a take looks for it.
+	struct Stack
+	{
+		std::uint32_t stolenFrom = 0;
+		std::uint32_t count = 0;
+		bool          kept = false;  // an instance or a quest's: never taken for a plain one
+	};
+	struct Pick
+	{
+		std::size_t   stack = 0;
+		std::uint32_t count = 0;
+		bool operator==(const Pick&) const = default;
+	};
+
+	// Which stack the next of a take's a_left items, stolen from a_from, come out of, and how many of them: the first marked
+	// so. nullopt: none is (or the take is of clean goods), and the engine takes the rest where it likes. Asked again after
+	// each, since a stack taken whole is gone.
+	[[nodiscard]] constexpr std::optional<Pick> NextStack(std::span<const Stack> a_stacks, std::uint32_t a_left, std::uint32_t a_from)
+	{
+		if (a_from == 0 || a_left == 0) {
+			return std::nullopt;
+		}
+		for (std::size_t i = 0; i < a_stacks.size(); ++i) {
+			if (a_stacks[i].stolenFrom == a_from && a_stacks[i].count != 0 && !a_stacks[i].kept) {
+				return Pick{ i, (std::min)(a_left, a_stacks[i].count) };
+			}
+		}
+		return std::nullopt;
 	}
 
 	// What a game does with a move of the session's (another player's, or its own from a catch-up), by its own facts: the
@@ -255,7 +419,8 @@ namespace LootRules
 	// place is not loaded, and not an actor alive here, whose death adds to what it carries. Moves at both wait.
 	[[nodiscard]] constexpr bool Countable(bool a_loaded, const Holder& a_holder)
 	{
-		return a_loaded && HolderScope(a_holder, false) != Scope::kLiving;
+		const auto scope = HolderScope(a_holder, false);
+		return a_loaded && scope != Scope::kLiving && scope != Scope::kFollower;
 	}
 
 	// ---- the ledger ---------------------------------------------------------------------------------------------------
@@ -400,7 +565,7 @@ namespace LootRules
 			}
 			if (a_move.kind != LootEntry::kEmptied && a_move.holderId != 0 && a_move.itemId != 0) {
 				auto& sum = undone[KeyOf(a_move)];
-				sum.count += a_move.Puts() ? std::int64_t{ a_move.count } : -std::int64_t{ a_move.count };
+				sum.of[a_move.stolenFrom] += a_move.Puts() ? std::int64_t{ a_move.count } : -std::int64_t{ a_move.count };
 				sum.pocket = sum.pocket || a_move.Pocket();
 			}
 			return Heard::kUndone;
@@ -494,17 +659,18 @@ namespace LootRules
 		[[nodiscard]] std::uint32_t TakesUndone(std::uint32_t a_holder, std::uint32_t a_spawner, std::uint32_t a_item) const
 		{
 			const auto it = undone.find({ a_spawner, a_holder, a_item });
-			return it != undone.end() && it->second.count < 0 ? Most(-it->second.count) : 0;
+			return it != undone.end() && it->second.Count() < 0 ? Most(-it->second.Count()) : 0;
 		}
 		// ... of any item.
 		[[nodiscard]] bool TakesUndone(std::uint32_t a_holder, std::uint32_t a_spawner) const
 		{
 			return std::ranges::any_of(undone, [&](const auto& a_one) {
-				return std::get<0>(a_one.first) == a_spawner && std::get<1>(a_one.first) == a_holder && a_one.second.count < 0;
+				return std::get<0>(a_one.first) == a_spawner && std::get<1>(a_one.first) == a_holder && a_one.second.Count() < 0;
 			});
 		}
 
-		// What to tell the session of our moves undone, once each: the opposite of their sum at each holder, by item (none
+		// What to tell the session of our moves undone, once each: the opposite of their sum at each holder, by item and
+		// by whom it was stolen from, what goes back there before what comes out of there (none
 		// while a catch-up is coming, which may bring more of them). Made here already: the save is from before them.
 		[[nodiscard]] std::vector<LootEntry> TakeBack()
 		{
@@ -513,9 +679,13 @@ namespace LootRules
 				return moves;
 			}
 			for (const auto& [key, sum] : undone) {
-				const auto kind = sum.count < 0 ? (sum.pocket ? LootEntry::kPlant : LootEntry::kPut) : (sum.pocket ? LootEntry::kPick : LootEntry::kTake);
-				for (auto left = sum.count < 0 ? -sum.count : sum.count; left > 0; left -= Protocol::MAX_LOOT_COUNT) {
-					moves.push_back({ .holderId = std::get<1>(key), .itemId = std::get<2>(key), .count = Most(left), .spawner = std::get<0>(key), .kind = kind });
+				for (const bool puts : { true, false }) {
+					const auto kind = puts ? (sum.pocket ? LootEntry::kPlant : LootEntry::kPut) : (sum.pocket ? LootEntry::kPick : LootEntry::kTake);
+					for (const auto& [from, n] : sum.of) {
+						for (auto left = puts ? -n : n; left > 0; left -= Protocol::MAX_LOOT_COUNT) {
+							moves.push_back({ .holderId = std::get<1>(key), .itemId = std::get<2>(key), .count = Most(left), .spawner = std::get<0>(key), .stolenFrom = from, .kind = kind });
+						}
+					}
 				}
 			}
 			undone.clear();
@@ -638,11 +808,45 @@ namespace LootRules
 			Clock::time_point notBefore{};     // ... from then
 		};
 
-		// The sum of our moves undone at a holder, of an item: what we put there less what we took.
+		// The sum of our moves undone at a holder, of an item: what we put there less what we took, by whom it was stolen from
+		// (0: nobody), so each goes back as what it was. How many a holder has is counted over all of them.
 		struct Sum
 		{
-			std::int64_t count = 0;
-			bool         pocket = false;  // a living person's pockets
+			std::map<std::uint32_t, std::int64_t> of;
+			bool                                  pocket = false;  // a living person's pockets
+
+			[[nodiscard]] std::int64_t Count() const
+			{
+				std::int64_t n = 0;
+				for (const auto& [from, one] : of) {
+					n += one;
+				}
+				return n;
+			}
+			// a_n fewer of what we put (Count is a_n or more): those stolen from a_from first, as the one who took them said.
+			void LessPut(std::int64_t a_n, std::uint32_t a_from)
+			{
+				const auto less = [&](std::int64_t& a_one) {
+					const auto n = (std::min)(a_n, (std::max<std::int64_t>)(a_one, 0));
+					a_one -= n;
+					a_n -= n;
+				};
+				if (const auto it = of.find(a_from); it != of.end()) {
+					less(it->second);
+				}
+				for (auto& [from, one] : of) {
+					less(one);
+				}
+			}
+			// a_n fewer of what we took: stolen ones first, so that none comes back marked that may not have been there.
+			void LessTaken(std::int64_t a_n)
+			{
+				for (auto it = of.rbegin(); it != of.rend(); ++it) {
+					const auto n = (std::min)(a_n, (std::max<std::int64_t>)(-it->second, 0));
+					it->second += n;
+					a_n -= n;
+				}
+			}
 		};
 		using Key = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>;  // spawner, holder, item
 
@@ -656,18 +860,18 @@ namespace LootRules
 		{
 			auto&      move = a_step.move;
 			const auto it = undone.find(KeyOf(move));
-			auto*      sum = it != undone.end() ? &it->second.count : nullptr;
+			auto*      sum = it != undone.end() ? &it->second : nullptr;
 			if (a_step.what == Heard::kUndone) {
 				if (!move.Puts() && a_have) {
 					// Take has it in the sum whole: their copies held the sum before it more than ours.
-					const auto theirs = (std::max<std::int64_t>)(0, *a_have + *sum + move.count);
-					*sum += move.count - (std::min<std::int64_t>)(move.count, theirs);
+					const auto theirs = (std::max<std::int64_t>)(0, *a_have + sum->Count() + move.count);
+					sum->of[move.stolenFrom] += move.count - (std::min<std::int64_t>)(move.count, theirs);
 				}
 				return;
 			}
-			if (a_step.what == Heard::kMake && !move.Puts() && sum && *sum > 0) {
-				const auto ours = (std::min<std::int64_t>)(*sum, move.count);
-				*sum -= ours;
+			if (a_step.what == Heard::kMake && !move.Puts() && sum && sum->Count() > 0) {
+				const auto ours = (std::min<std::int64_t>)(sum->Count(), move.count);
+				sum->LessPut(ours, move.stolenFrom);
 				move.count -= static_cast<std::uint32_t>(ours);
 			}
 			if (a_step.what == Heard::kMake && !move.Puts() && a_have) {
@@ -675,8 +879,8 @@ namespace LootRules
 			}
 			if (a_have && (a_step.what == Heard::kMake || a_step.what == Heard::kOwn)) {
 				*a_have = (std::max<std::int64_t>)(0, *a_have + (move.Puts() ? std::int64_t{ move.count } : -std::int64_t{ move.count }));
-				if (sum) {
-					*sum = (std::max)(*sum, -*a_have);  // the rolls differ: never more back than there is here
+				if (sum && sum->Count() < -*a_have) {
+					sum->LessTaken(-*a_have - sum->Count());  // the rolls differ: never more back than there is here
 				}
 			}
 		}

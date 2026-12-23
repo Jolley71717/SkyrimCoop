@@ -1,0 +1,49 @@
+# A friend who joins after the others took the two Elder Scrolls a later quest cannot go on without (docs/DESIGN.md, "What an
+# object gave, and a later quest needs"): the Dragon scroll (DA04, for MQ206) and the Blood scroll (DLC1VQ05, for DLC1VQ06).
+# Each comes to our player once, and a second join gives no other. About four minutes.
+#   tools\fastlane\fastlane.ps1 scrolls
+# A new character by `coc` from the main menu, with Dawnguard third in the load order. Quit the game after it: do not save.
+title a friend who joins late has the two Elder Scrolls their story still needs, one of each
+
+step setup
+need game
+dev keeps awards off -- this PC's player gets no achievement for a test
+expect reply 'awards=off asked=1'
+dev session leave
+wait 3
+dev loot inv 14
+expect reply 'ref=00000014 items=[1-9]' -- our player's things can be read
+expect reply '^(?!.*(0002D513|020118F9)).*ref=00000014 items=[1-9]' -- neither scroll among them
+
+step join
+need game
+bot ben --radius 200 --script '$LANES\scrolls.bot' --seconds 300 -- a session past both quests
+wait until bot:ben 'do queststage 2002852 20' 30 -- all of it said
+dev session join 127.0.0.1:$PORT
+wait until bot:ben 'player [0-9]+ is here' 30 -- our game joins it
+wait until game 'Quests: DA04 ends here as the session.s past, and MQ206 needs .*: given to them' 90
+wait until game 'Quests: DLC1VQ05 ends here as the session.s past, and DLC1VQ06 needs .*: given to them' 180
+
+step carried
+need game
+wait until game 'Quests: made DLC1VQ06 stage 20 here' 60 -- our story is where the session's is
+wait 5
+dev loot inv 14
+expect reply ' 0002D513:(1:[^ :]+:[^ :]+|0:[^ :]+:[^ :]+:all1)( |$)' -- one Dragon scroll (engine state)
+expect reply ' 020118F9:(1:[^ :]+:[^ :]+|0:[^ :]+:[^ :]+:all1)( |$)' -- one Blood scroll (engine state)
+dev quests
+expect reply ' handed=2/0/0' -- both the objects' own scrolls, none made anew
+dev quest 02002850
+expect reply 'completed=1 ' -- the quest it came from is over here too (engine state)
+dev quest 02005DA9
+
+step again
+need game
+dev session leave
+wait 3
+dev session join 127.0.0.1:$PORT
+wait 20
+dev loot inv 14
+expect reply ' 0002D513:(1:[^ :]+:[^ :]+|0:[^ :]+:[^ :]+:all1)( |$)' -- still one
+expect reply ' 020118F9:(1:[^ :]+:[^ :]+|0:[^ :]+:[^ :]+:all1)( |$)' -- still one
+expect game count 'as the session.s past, and (MQ206|DLC1VQ06) needs .*: given to them' == 2

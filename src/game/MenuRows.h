@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -47,15 +48,30 @@ namespace MenuRows
 	inline constexpr std::array ROWS = std::to_array<Row>({
 		{ "sPlayerName", "set.name", "set.name.what", Kind::kList, Applies::kNextSession },
 		{ "iMaxPlayers", "set.players", "set.players.what", Kind::kChoice, Applies::kNextSession },
-		{ "sPassword", "set.password", "set.password.what", Kind::kSecret, Applies::kNextSession },
+		{ "sPassword", "set.password", "set.password.what", Kind::kSecret, Applies::kNow },
 		{ "bHost", "set.autohost", "set.autohost.what", Kind::kChoice, Applies::kNextStart },
 		{ "sTransport", "set.transport", "set.transport.what", Kind::kChoice, Applies::kNextSession },
 		{ "iPort", "set.port", "set.port.what", Kind::kNumber, Applies::kNextSession },
+		{ "bFriendlyFire", "set.friendlyfire", "set.friendlyfire.what", Kind::kChoice, Applies::kNow },
+		{ "bDuels", "set.duels", "set.duels.what", Kind::kChoice, Applies::kNow },
+		{ "iDownSeconds", "set.downtime", "set.downtime.what", Kind::kChoice, Applies::kNow },
+		{ "sDifficulty", "set.difficulty", "set.difficulty.what", Kind::kChoice, Applies::kNow },
+		{ "bAskBeforeJoin", "set.askjoin", "set.askjoin.what", Kind::kChoice, Applies::kNow },
+		{ "iCatchUpXp", "set.catchup", "set.catchup.what", Kind::kChoice, Applies::kNextSession },
+		{ "iShareCombatXp", "set.sharexp", "set.sharexp.what", Kind::kChoice, Applies::kNextSession },
 		{ "bRunInBackground", "set.background", "set.background.what", Kind::kChoice, Applies::kNow },
 		{ "bShareMap", "set.sharemap", "set.sharemap.what", Kind::kChoice, Applies::kNow },
+		{ "bShowPings", "set.showpings", "set.showpings.what", Kind::kChoice, Applies::kNow },
+		{ "bShowWaypoints", "set.showwaypoints", "set.showwaypoints.what", Kind::kChoice, Applies::kNow },
+		{ "bShareWaypoint", "set.sharewaypoint", "set.sharewaypoint.what", Kind::kChoice, Applies::kNow },
 		{ "sLanguage", "set.language", "set.language.what", Kind::kList, Applies::kNow },
 		{ "iKeyMenu", "set.key", "set.key.what", Kind::kKey, Applies::kNow },
 		{ "iFollowKey", "set.followkey", "set.followkey.what", Kind::kKey, Applies::kNow },
+		{ "iBringKey", "set.bringkey", "set.bringkey.what", Kind::kKey, Applies::kNow },
+		{ "iChatKey", "set.chatkey", "set.chatkey.what", Kind::kKey, Applies::kNow },
+		{ "iPingKey", "set.pingkey", "set.pingkey.what", Kind::kKey, Applies::kNow },
+		{ "iRestKey", "set.restkey", "set.restkey.what", Kind::kKey, Applies::kNow },
+		{ "bAgreeToRest", "set.agreerest", "set.agreerest.what", Kind::kChoice, Applies::kNow },
 		{ "bSteam", "set.steam", "set.steam.what", Kind::kChoice, Applies::kNextStart },
 		{ "sLogLevel", "set.log", "set.log.what", Kind::kChoice, Applies::kNow },
 	});
@@ -63,9 +79,12 @@ namespace MenuRows
 	// Set somewhere else in the menu ("Join by address" on its first page).
 	inline constexpr std::array ELSEWHERE = std::to_array<std::string_view>({ "sServerAddress" });
 	// The mod's own test machines only.
-	// bShareTriggers: off until trigger areas are tested in a game; a row in the menu when they are.
+	// bShareTriggers: on; there to find out whether a problem is the sharing's.
+	// iHangSeconds, bHangDump, bCrashReport: troubleshooting the bug report needs (HangWatch.h, CrashWatch.h), set by hand when
+	// asked to; the defaults are right for players.
+	// sNpcLevel and bTurnEnemies: the same, until shared enemy rolls are tested in a game.
 	// bFixTextureLeak: for finding out whether a problem is the fix's; it needs a restart.
-	inline constexpr std::array INI_ONLY = std::to_array<std::string_view>({ "bDevChannel", "iDevChannelPort", "bShareTriggers", "bFixTextureLeak" });
+	inline constexpr std::array INI_ONLY = std::to_array<std::string_view>({ "bDevChannel", "iDevChannelPort", "bShareTriggers", "iHangSeconds", "bHangDump", "bCrashReport", "sNpcLevel", "bTurnEnemies", "bShareBodyShapes", "bFixTextureLeak" });
 
 	inline const Row* Find(std::string_view a_key)
 	{
@@ -98,6 +117,12 @@ namespace MenuRows
 		{ "zh-tw", "繁體中文" },
 	} };
 
+	// A row whose value is a percent. The ini takes any from 0 to 100, the menu offers a few.
+	inline bool IsPercent(std::string_view a_key)
+	{
+		return a_key == "iCatchUpXp" || a_key == "iShareCombatXp";
+	}
+
 	// A choice's or a list's options, in their order on the screen; none for what is typed or pressed.
 	inline std::vector<Option> Options(const Row& a_row)
 	{
@@ -111,6 +136,24 @@ namespace MenuRows
 			std::vector<Option> out;
 			for (std::size_t n = 2; n <= Protocol::MAX_PLAYERS; ++n) {
 				out.push_back({ std::to_string(n), std::to_string(n) });
+			}
+			return out;
+		}
+		if (a_row.key == "iDownSeconds") {
+			std::vector<Option> out;
+			for (const int seconds : { 15, 30, 45, 60, 90, 120, 180, 300, 600 }) {
+				out.push_back({ std::to_string(seconds), std::to_string(seconds) });
+			}
+			return out;
+		}
+		if (a_row.key == "sDifficulty") {
+			return { { "own", Text::Get("value.each_own") }, { "novice", Text::Get("value.novice") }, { "apprentice", Text::Get("value.apprentice") },
+				{ "adept", Text::Get("value.adept") }, { "expert", Text::Get("value.expert") }, { "master", Text::Get("value.master") }, { "legendary", Text::Get("value.legendary") } };
+		}
+		if (IsPercent(a_row.key)) {
+			std::vector<Option> out{ { "0", Text::Get("value.off") } };
+			for (const auto percent : a_row.key == "iCatchUpXp" ? std::vector{ 5, 10, 15, 20, 30, 50 } : std::vector{ 10, 25, 50, 75, 100 }) {
+				out.push_back({ std::to_string(percent), std::format("{} %", percent) });
 			}
 			return out;
 		}
@@ -144,6 +187,12 @@ namespace MenuRows
 		if (a_key == "iMaxPlayers") {
 			return std::to_string(a_values.maxPlayers);
 		}
+		if (a_key == "iCatchUpXp") {
+			return std::to_string(a_values.catchUpXp);
+		}
+		if (a_key == "iShareCombatXp") {
+			return std::to_string(a_values.shareCombatXp);
+		}
 		if (a_key == "sPassword") {
 			return a_values.password;
 		}
@@ -165,11 +214,51 @@ namespace MenuRows
 		if (a_key == "iKeyMenu") {
 			return std::to_string(a_values.menuKey);
 		}
+		if (a_key == "bAskBeforeJoin") {
+			return yes(a_values.askBeforeJoin);
+		}
+		if (a_key == "bFriendlyFire") {
+			return yes(a_values.friendlyFire);
+		}
+		if (a_key == "bDuels") {
+			return yes(a_values.duels);
+		}
+		if (a_key == "iDownSeconds") {
+			return std::to_string(a_values.downSeconds);
+		}
+		if (a_key == "sDifficulty") {
+			return a_values.difficulty;
+		}
 		if (a_key == "bShareMap") {
 			return yes(a_values.shareMap);
 		}
 		if (a_key == "iFollowKey") {
 			return std::to_string(a_values.followKey);
+		}
+		if (a_key == "iBringKey") {
+			return std::to_string(a_values.bringKey);
+		}
+
+		if (a_key == "iChatKey") {
+			return std::to_string(a_values.chatKey);
+		}
+		if (a_key == "iPingKey") {
+			return std::to_string(a_values.pingKey);
+		}
+		if (a_key == "bShowPings") {
+			return yes(a_values.showPings);
+		}
+		if (a_key == "bShowWaypoints") {
+			return yes(a_values.showWaypoints);
+		}
+		if (a_key == "bShareWaypoint") {
+			return yes(a_values.shareWaypoint);
+		}
+		if (a_key == "iRestKey") {
+			return std::to_string(a_values.restKey);
+		}
+		if (a_key == "bAgreeToRest") {
+			return yes(a_values.agreeToRest);
 		}
 		if (a_key == "bSteam") {
 			return yes(a_values.steam);
@@ -192,6 +281,24 @@ namespace MenuRows
 			}
 		}
 		return -1;
+	}
+
+	// The option a press goes to from a_value, round the ends: the next one, or with a_back the one before. From a percent that
+	// is not offered, the next offered above it or below it; from any other value that is not, as from the first option.
+	inline std::size_t Step(const Row& a_row, const std::vector<Option>& a_options, std::string_view a_value, bool a_back)
+	{
+		const auto count = a_options.size();
+		const auto found = OptionOf(a_options, a_value);
+		auto       at = static_cast<std::size_t>(found < 0 ? 0 : found);
+		if (found < 0 && IsPercent(a_row.key)) {
+			// Percents are written without leading zeros and go up, so the longer is the greater.
+			const auto above = std::ranges::find_if(a_options, [&](const Option& a_option) {
+				return a_option.value.size() != a_value.size() ? a_option.value.size() > a_value.size() : a_option.value > a_value;
+			});
+			at = static_cast<std::size_t>(above - a_options.begin());
+			return (a_back ? at + count - 1 : at) % count;
+		}
+		return (a_back ? at + count - 1 : at + 1) % count;
 	}
 
 	// The most bytes a typed value has.

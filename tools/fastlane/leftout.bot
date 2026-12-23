@@ -1,0 +1,6 @@
+# SkyrimCoopBot's script (bot/Script.h) for the lane leftout: the friend is with our player as Nelacar's spell begins (DA01 75
+# takes the controls), and is far away when it puts them into Azura's Star (85, which gives them back) and goes on there (80).
+20 queststage 28AD6 75
+30 place 0 3C 0 0 0
+42 queststage 28AD6 85
+45 queststage 28AD6 80

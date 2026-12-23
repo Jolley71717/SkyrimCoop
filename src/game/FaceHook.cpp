@@ -4,6 +4,7 @@
 #include "game/Face.h"
 #include "game/FaceHeads.h"
 #include "game/FaceRules.h"
+#include "game/HeadShape.h"
 #include "game/HookTarget.h"
 
 #include <Windows.h>
@@ -88,6 +89,7 @@ namespace FaceHook
 		void Finish(void* a_manager, RE::NiAVObject* a_head, RE::BGSHeadPart* a_part, RE::TESNPC* a_npc)
 		{
 			nextOf[N](a_manager, a_head, a_part, a_npc);
+			HeadShape::Finish(a_head, a_part, a_npc);  // every part's, after the sliders and what another plugin adds
 			if (!a_head || !a_part || !a_npc || a_part->type != RE::BGSHeadPart::HeadPartType::kFace) {
 				return;
 			}

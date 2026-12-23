@@ -36,8 +36,8 @@ namespace
 		Protocol::Hello hello;
 		hello.contentHash = 0xCAFEF00D;
 		hello.name = "Lydia";
-		hello.password = "secret";
 		hello.identity = 0x0123456789ABCDEFull;
+		hello.proof.assign(Protocol::CHALLENGE_PROOF_SIZE, 0x5A);
 		hello.plugins = Protocol::ComparedLoadOrder({ "Skyrim.esm", "Update.esm", "Dawnguard.esm" }, { "ccBGSSSE001-Fish.esm" });
 		return hello;
 	}
@@ -273,8 +273,8 @@ namespace
 		writer.U16(Protocol::VERSION);
 		writer.U32(0);
 		writer.Str("name", Protocol::MAX_NAME_LENGTH);
-		writer.Str("", Protocol::MAX_PASSWORD_LENGTH);
 		writer.U64(0);
+		writer.U8(0);  // no answer
 		writer.U16(static_cast<std::uint16_t>(a_count));
 		for (const auto& name : a_names) {
 			writer.LongStr(name, 0xFFFF);
@@ -333,7 +333,7 @@ TEST("protocol: the longest hello fits in one message on every transport, its li
 	Protocol::Hello hello;
 	hello.contentHash = 0xFFFFFFFF;
 	hello.name = std::string(Protocol::MAX_NAME_LENGTH + 10, 'n');
-	hello.password = std::string(Protocol::MAX_PASSWORD_LENGTH + 10, 'p');
+	hello.proof.assign(Protocol::CHALLENGE_PROOF_SIZE, 0xFF);
 	hello.identity = ~std::uint64_t{ 0 };
 	hello.plugins = std::vector<std::string>(Protocol::MAX_PLUGINS, std::string(Protocol::MAX_PLUGIN_NAME_LENGTH + 10, 'x'));
 	CHECK(!Protocol::PluginsFit(hello.plugins));
@@ -367,8 +367,8 @@ TEST("protocol: a plugin's name longer than a file name may be is not read")
 	writer.U16(Protocol::VERSION);
 	writer.U32(0);
 	writer.Str("name", Protocol::MAX_NAME_LENGTH);
-	writer.Str("", Protocol::MAX_PASSWORD_LENGTH);
 	writer.U64(0);
+	writer.U8(0);  // no answer
 	writer.U16(1);
 	writer.LongStr(std::string(Protocol::MAX_PLUGIN_NAME_LENGTH + 1, 'p'), 0xFFFF);
 	CHECK(!Protocol::DecodeHello(writer.Data()).has_value());
@@ -403,6 +403,21 @@ TEST("protocol: the load order's hash is the same in any case, and differs with 
 	CHECK(Protocol::SamePluginName("Skyrim.esm", "SKYRIM.ESM"));
 	CHECK(!Protocol::SamePluginName("Skyrim.esm", "Skyrim.esp"));
 	CHECK(!Protocol::SamePluginName("Skyrim.esm", "Skyrim.es"));
+}
+
+TEST("protocol: a player's plugins come back as they went, the longest list too, and nothing cut short is read")
+{
+	const Protocol::PlayerMods mods{ 3, { "Skyrim.esm", std::string{ Protocol::LIGHT_PLUGINS }, "A.esl" } };
+	auto                       packet = Protocol::Encode(mods);
+	CHECK(Protocol::PeekType(packet) == Protocol::MessageType::kPlayerMods);
+	CHECK(Protocol::DecodePlayerMods(packet) == mods);
+	for (std::size_t size = 1; size < packet.size(); ++size) {
+		CHECK(!Protocol::DecodePlayerMods(std::span{ packet }.first(size)));
+	}
+	packet.push_back(0);
+	CHECK(!Protocol::DecodePlayerMods(packet));
+	const Protocol::PlayerMods most{ 8, std::vector<std::string>(Protocol::MAX_PLUGINS, std::string(Protocol::MAX_PLUGIN_NAME_LENGTH, 'x')) };
+	CHECK(Protocol::Encode(most).size() <= Protocol::MAX_MESSAGE_SIZE);
 }
 
 TEST("protocol: direction and pitch pack into a byte each")
@@ -490,8 +505,27 @@ TEST("protocol: looks are sent with at most MAX_WORN items, and read with no mor
 	writer.U8(static_cast<std::uint8_t>(Protocol::MAX_WORN + 1));
 	for (std::size_t i = 0; i <= Protocol::MAX_WORN; ++i) {
 		writer.U32(0x00012E49);
+		writer.U32(0);
+		writer.U8(0);
 	}
 	CHECK(!Protocol::DecodePlayerLooks(writer.Data()).has_value());
+
+	auto odd = SampleLooks();
+	odd.worn = { { 0x00012E49, 4, Protocol::Worn::kKinds } };
+	CHECK(!Protocol::DecodePlayerLooks(Protocol::Encode(odd)).has_value());
+}
+
+TEST("protocol: a character may wear a piece on every slot of its body, and each is read with its slot and kind")
+{
+	auto looks = SampleLooks();
+	looks.faceRace = 0x00013746;
+	looks.worn.clear();
+	for (std::uint32_t bit = 0; bit < 32; ++bit) {
+		looks.worn.emplace_back(0x05000800 + bit, 1u << bit, static_cast<std::uint8_t>(bit % Protocol::Worn::kKinds));
+	}
+	const auto back = Protocol::DecodePlayerLooks(Protocol::Encode(looks));
+	REQUIRE(back);
+	CHECK(*back == looks);
 }
 
 TEST("protocol: looks with a sex that is neither, or a weight that is no number, are not read")

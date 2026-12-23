@@ -34,11 +34,11 @@ namespace ReconnectRules
 	};
 
 	// a_hosted: the host was this game; a_told: the host said why; a_goodbye: the connection ended with a goodbye; a_wasIn: we
-	// had been let in. The server also says goodbye to one who is slow to say hello (a long load just then), so before the
-	// welcome a goodbye does not mean that the host stopped.
-	[[nodiscard]] constexpr End HowEnded(bool a_hosted, bool a_told, bool a_goodbye, bool a_wasIn)
+	// had been let in; a_waiting: we were told that the host is asked. The server also says goodbye to one who is slow to say
+	// hello (a long load just then), so before either a goodbye does not mean that the host stopped.
+	[[nodiscard]] constexpr End HowEnded(bool a_hosted, bool a_told, bool a_goodbye, bool a_wasIn, bool a_waiting)
 	{
-		return a_hosted ? End::kHosted : a_told ? End::kTurnedAway : a_goodbye && a_wasIn ? End::kHostClosed : End::kLost;
+		return a_hosted ? End::kHosted : a_told ? End::kTurnedAway : a_goodbye && (a_wasIn || a_waiting) ? End::kHostClosed : End::kLost;
 	}
 
 	enum class Do : std::uint8_t

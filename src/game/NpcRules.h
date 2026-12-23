@@ -48,6 +48,35 @@ namespace NpcRules
 	// stops following, we say kHave once, and a friend who hired it can have it.
 	inline constexpr auto FOLLOWER_EVERY = 15s;
 
+	// Our world stands still while a menu that pauses the game is up (Main::Update, +658870, AE ID 36564; SE +5B2FF0,
+	// 35565, skips the actors' updates then), but goes on telling the session of the NPCs it runs: they stood where they
+	// were in every friend's game. So once it has stood this long, the NPCs a friend is near go to that friend's game
+	// (F4Multiplayer's rule and its times, PauseHandOff.h). Not:
+	// - one that follows our player, carries them, or is what the menu is about (the merchant, whose pocket it is: held);
+	// - one our player fights: let go of, its fight would go on against whoever is there, or end. Our game stops saying it
+	//   fights it, though, so a friend whose player fights it too has it as soon as the book's own wait is over
+	//   (NpcBook::TAKEOVER_COOLDOWN).
+	// - one that saw our player's crime or is after them, and a guard in a scene here: only our game knows of the crime, and
+	//   the scene is ours. Both go on being said, so a friend's crime takes neither.
+	// - one in a scene of ours at all (held): its lines and walks are made here, and wait with our world.
+	// And a game that stands still asks for no NPC a friend could run. Once it goes on, the usual rules hold again: an NPC
+	// handed over stays with the friend until they leave it behind, so it never trades back and forth.
+	inline constexpr auto  STOPPED_AFTER = 5s;
+	inline constexpr float STOPPED_FRIEND_WITHIN = 6000.0f;
+
+	// Whether our player fought it within FIGHT_HOLD. a_stopped: how long our world has stood still. A fight does not pass
+	// while nothing in our world moves: one whose last blow was just before the menu is still on, however long the menu.
+	[[nodiscard]] inline bool FoughtLately(Clock::time_point a_last, Clock::time_point a_now, std::optional<Clock::duration> a_stopped)
+	{
+		return a_now - a_stopped.value_or(Clock::duration::zero()) - a_last < FIGHT_HOLD;
+	}
+	// ... and once it goes on, after a_stood: that time is no part of the fight's ten seconds then either. The moment its last
+	// blow counts from.
+	[[nodiscard]] inline Clock::time_point FightGoesOn(Clock::time_point a_last, Clock::time_point a_now, Clock::duration a_stood)
+	{
+		return std::min(a_last + a_stood, a_now);
+	}
+
 	enum class Owner
 	{
 		kNobody,
@@ -62,6 +91,8 @@ namespace NpcRules
 		kFight,
 		kRelease,
 		kFollower,
+		kCrime,
+		kScene,
 	};
 
 	struct Facts
@@ -69,8 +100,13 @@ namespace NpcRules
 		Owner                            owner = Owner::kNobody;
 		std::optional<Clock::time_point> unownedSince;  // when this game first saw it with nobody running it
 		std::optional<float>             ours;          // our player's distance from it; none in another space
-		std::optional<float>             nearestFriend;  // the nearest friend's distance from it, in its space; none: no friend there
+		std::optional<float>             nearestFriend;  // the nearest friend's distance from it, in its space, one whose own world stands still left out; none: no friend there
 		bool                             fighting = false;    // our player fought or talked to it within FIGHT_HOLD
+		// It saw our player's crime, warns them, or is a guard who is after them (src/game/CrimeRules.h, Concerned): what it
+		// does about it (the bounty, the warning, the arrest) runs in its own AI, so in the game that runs it, and only our
+		// game knows of the crime.
+		bool                             sought = false;
+		bool                             staged = false;      // a guard we run in a scene here: said, so no friend's crime calls it away
 		bool                             followsUs = false;   // it follows our player (a follower, a summon, a mount)
 		bool                             spawn = false;       // made as this game ran (a summon): no other game has it to run
 		// A mount ridden here (docs/DESIGN.md, "Riding"): by our player or an NPC we run (ridden: it goes with its rider
@@ -85,6 +121,31 @@ namespace NpcRules
 		// Our last kFollower claim of it, kept until we say kHave or kRelease of it: none, the book has not heard from us
 		// that it follows our player (or has heard that it stopped).
 		std::optional<Clock::time_point> saidFollows;
+		std::optional<Clock::duration>   stopped;       // how long our world has stood still (a menu that pauses it); none: it runs
+		bool                             held = false;  // whatever our world does, it stays: the menu up is about it, or its death is ours to say
+	};
+
+	// How long our world has stood still, from a look every frame.
+	class StoppedClock
+	{
+	public:
+		std::optional<Clock::duration> See(bool a_stopped, Clock::time_point a_now)
+		{
+			if (!a_stopped) {
+				over = since ? a_now - *since : Clock::duration::zero();
+				since.reset();
+				return std::nullopt;
+			}
+			over = Clock::duration::zero();
+			since = since.value_or(a_now);
+			return a_now - *since;
+		}
+		// How long it stood still, at the one look that finds it going on again; else nothing.
+		[[nodiscard]] Clock::duration Over() const { return over; }
+
+	private:
+		std::optional<Clock::time_point> since;
+		Clock::duration                  over{ 0 };
 	};
 
 	// A friend's game is the better place for it: our player is in another space than it (it walked through a door our
@@ -100,6 +161,9 @@ namespace NpcRules
 	[[nodiscard]] inline Ask Decide(const Facts& a_facts, Clock::time_point a_now)
 	{
 		const auto since = [&](Clock::duration a_every) { return !a_facts.lastClaim || a_now - *a_facts.lastClaim >= a_every; };
+		// Our world stands still, and a friend near it could run it.
+		const bool stands = a_facts.stopped && !a_facts.held;
+		const bool theirs = stands && a_facts.nearestFriend && *a_facts.nearestFriend <= STOPPED_FRIEND_WITHIN;
 		if (a_facts.spawn) {
 			// Ours alone (common/NpcBook.h refuses it to anyone else): kept while it is loaded here, and asked for at once
 			// when nobody runs it. Letting it go would only have it asked for again.
@@ -124,25 +188,35 @@ namespace NpcRules
 				return Ask::kHave;
 			}
 			if (a_facts.fighting) {
-				return since(FIGHT_EVERY) ? Ask::kFight : Ask::kNone;
+				return since(FIGHT_EVERY) && !theirs ? Ask::kFight : Ask::kNone;
 			}
 			if (a_facts.followsUs) {
 				return Ask::kNone;
 			}
+			if (a_facts.sought) {
+				// Kept however far our player gets, and said, so a friend it is after as well does not take it meanwhile.
+				return since(FIGHT_EVERY) ? Ask::kCrime : Ask::kNone;
+			}
+			if (theirs && *a_facts.stopped >= STOPPED_AFTER) {
+				return since(CLAIM_EVERY) ? Ask::kRelease : Ask::kNone;
+			}
 			// With no friend near, nobody needs it run elsewhere more than here.
-			return BetterThere(a_facts) ? Ask::kRelease : Ask::kNone;
+			if (BetterThere(a_facts)) {
+				return Ask::kRelease;
+			}
+			return a_facts.staged && a_facts.nearestFriend && since(FIGHT_EVERY) ? Ask::kScene : Ask::kNone;
 		case Owner::kOther:
 			if (a_facts.inPair) {
 				return Ask::kNone;
 			}
-			if (a_facts.fighting) {
+			if (a_facts.fighting && !stands) {
 				return since(FIGHT_EVERY) ? Ask::kFight : Ask::kNone;
 			}
 			if (a_facts.followsUs) {
 				// A mount our rider sits on is asked for at the claim rate: rider and mount move in one game.
 				return since(a_facts.ridden ? CLAIM_EVERY : FOLLOWER_EVERY) ? Ask::kFollower : Ask::kNone;
 			}
-			return Ask::kNone;
+			return a_facts.sought && !stands && since(FIGHT_EVERY) ? Ask::kCrime : Ask::kNone;
 		case Owner::kNobody:
 			break;
 		}
@@ -152,8 +226,14 @@ namespace NpcRules
 		if (a_facts.followsUs) {
 			return Ask::kFollower;
 		}
+		if (theirs) {
+			return Ask::kNone;
+		}
 		if (a_facts.fighting) {
 			return Ask::kFight;
+		}
+		if (a_facts.sought) {
+			return Ask::kCrime;
 		}
 		const bool nearest = !a_facts.nearestFriend || (a_facts.ours && *a_facts.ours <= *a_facts.nearestFriend + CLAIM_MARGIN);
 		// After the wait, any game that has it asks (the nearest friend's game may not list it: disabled in that save, or
@@ -172,6 +252,10 @@ namespace NpcRules
 			return Protocol::ClaimWhy::kRelease;
 		case Ask::kFollower:
 			return Protocol::ClaimWhy::kFollower;
+		case Ask::kCrime:
+			return Protocol::ClaimWhy::kCrime;
+		case Ask::kScene:
+			return Protocol::ClaimWhy::kScene;
 		default:
 			return Protocol::ClaimWhy::kHave;
 		}
@@ -288,9 +372,11 @@ namespace NpcRules
 	// So whoever looks out that far, or walks up to it, sees it about where it is in its runner's game.
 	inline constexpr float FAR_SNAP = 512.0f;
 	inline constexpr auto  FAR_SNAP_EVERY = 2s;
-	[[nodiscard]] constexpr bool FarSnaps(Mode a_mode, bool a_alive, float a_offRunner)
+	// Never a player's follower (a_follower): their owner goes any distance, and ours would be thrown after them across the
+	// land, with what our player gave them, and be saved there.
+	[[nodiscard]] constexpr bool FarSnaps(Mode a_mode, bool a_alive, float a_offRunner, bool a_follower = false)
 	{
-		return a_mode == Mode::kFar && a_alive && a_offRunner > FAR_SNAP;
+		return a_mode == Mode::kFar && a_alive && !a_follower && a_offRunner > FAR_SNAP;
 	}
 
 	// A spawn's copy is there only while it is mirrored: left to its own AI, another game's summon is nobody's here and
@@ -328,6 +414,54 @@ namespace NpcRules
 			return a_placedFor >= BODY_BACK_WAIT;
 		}
 		return a_mode != Mode::kElsewhere || a_placedFor >= SPAWN_LEAVE_AFTER;
+	}
+
+	// Which actor shows an NPC of the load order that another game runs near our player: this game's own reference when it
+	// is drawn here; else a copy placed for the time, as a spawn's is. Ours at home far away, in another cell, switched off
+	// or dead in our story is never fetched, switched on or raised for it: our save keeps it as it is, and a copy is in no
+	// save (NpcSync::BeforeSave). Only fetching what was drawn, a friend's follower, or an NPC a quest or an encounter had
+	// moved in their game, was seen by nobody else.
+	struct Ours
+	{
+		bool drawn = false;   // on, in a cell, its 3D loaded
+		bool coming = false;  // on and in an attached cell, its 3D not loaded yet: drawn in a moment
+		bool dead = false;
+	};
+	enum class ShownBy
+	{
+		kOurs,
+		kWaits,  // for ours, coming: no copy is placed for that moment (one placed already stays for it)
+		kPlaced,
+		kNobody,  // it is something else in its runner's game, which is seen in its place: a copy placed for it goes, none is placed
+	};
+	// a_changed: its runner's game has it out of the world, something else in its place (Changes::Told). Ours, drawn, stands for
+	// it unseen (Changes); a placed copy would be seen beside what it became.
+	// a_bodyLies: the copy placed for it lies dead near our player (KeepsSpawnBody): it stays the one until it goes, or until
+	// ours, drawn here, is dead too (the session's death reached it): never two bodies of one.
+	[[nodiscard]] constexpr ShownBy WhoShows(Ours a_ours, bool a_bodyLies, bool a_changed = false)
+	{
+		if (a_bodyLies && !(a_ours.drawn && a_ours.dead)) {
+			return ShownBy::kPlaced;
+		}
+		return a_ours.drawn ? ShownBy::kOurs : a_changed ? ShownBy::kNobody : a_ours.coming ? ShownBy::kWaits : ShownBy::kPlaced;
+	}
+	// How many such copies are placed in one tick (a friend coming with a whole party places them over a few).
+	inline constexpr std::size_t PLACED_A_TICK = 2;
+
+	// Whether a placed copy of a load-order NPC stays though it is not mirrored now: its runner's states stopped a short
+	// while ago (a hand-over to another friend, a bad line: a_sinceState, since the last one). Its own AI has it meanwhile, so
+	// not for long. A spawn's goes at once (SpawnLeaves).
+	inline constexpr auto PLACED_WAITS = 5s;
+	[[nodiscard]] constexpr bool PlacedWaits(bool a_spawn, Mode a_mode, Clock::duration a_sinceState)
+	{
+		return !a_spawn && a_mode == Mode::kSilent && a_sinceState < PLACED_WAITS;
+	}
+
+	// The engine's count of the dead of a base after a placed copy's kill (a_after; a_before: before it): as before it. Our own
+	// of that base counts when the session's death reaches it, once, as without a copy.
+	[[nodiscard]] constexpr std::uint16_t DeadCountKept(std::uint16_t a_before, std::uint16_t a_after)
+	{
+		return a_after > a_before ? static_cast<std::uint16_t>(a_after - 1) : a_after;
 	}
 
 	// A copy the furniture holds (Furniture::Held: not placed by its runner's states) only waiting by the furniture its

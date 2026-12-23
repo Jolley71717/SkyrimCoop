@@ -213,7 +213,7 @@ TEST("npc combat protocol: the longest of each fits, and one past a limit, cut s
 
 	// A death of no NPC or of a flag unknown, and a full flag that is no flag.
 	CHECK(!Protocol::DecodeNpcDeaths(Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { { 0, 0 }, 1, 0 } } })));
-	CHECK(!Protocol::DecodeNpcDeaths(Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { GUARD, 1, 0x02 } } })));
+	CHECK(!Protocol::DecodeNpcDeaths(Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { GUARD, 1, 0x04 } } })));
 	auto fullTwo = Protocol::Encode(Protocol::NpcDeaths{ .full = true, .deaths = { { GUARD, 1, 0 } } });
 	fullTwo[5] = 2;  // type, runner, then full
 	CHECK(!Protocol::DecodeNpcDeaths(fullTwo));
@@ -1119,6 +1119,32 @@ TEST("copy health: a copy dead here while its runner's NPC lives is raised after
 	down.Look({ .share = 0.0f, .dead = true });
 	down.t += 10s;
 	CHECK(down.Look({ .share = 0.0f, .dead = true }).what == Do::kNothing);
+}
+
+TEST("copy health: a placed copy seen alive says nothing of the host's own body: the host's save still has it dead")
+{
+	Run h;
+	h.copy.Word(0.8f);
+	h.copy.ShownBy(0xFF000812);
+	CHECK(h.Look({ .share = 0.8f }, std::nullopt, false, true).what == Do::kNothing);  // the copy, alive
+	h.copy.ShownBy(0xFF000812);
+	CHECK(h.copy.SeenAlive());
+	// Our own is drawn here, dead in the save, whether the copy stood till then or went long before (a door, a save).
+	h.copy.ShownBy(0x0001A693);
+	CHECK(!h.copy.SeenAlive());
+	const auto blow = h.Look({ .share = 0.0f, .dead = true }, std::nullopt, h.copy.SeenAlive(), true);
+	CHECK(blow.what == Do::kSend);
+	CHECK(blow.hit.flags == Protocol::kHitKilling);
+	h.t += 10s;
+	CHECK(h.Look({ .share = 0.0f, .dead = true }, std::nullopt, h.copy.SeenAlive(), true).what == Do::kNothing);
+	CHECK(h.counts.revived == 0u);
+
+	// One the session raised is raised whichever actor shows it.
+	Run s;
+	s.copy.ShownBy(0xFF000812);
+	s.copy.SessionRaised();
+	s.copy.ShownBy(0x0001A693);
+	CHECK(s.copy.SeenAlive());
 }
 
 TEST("copy health: in the host's game a body of its save never alive this session is killed in its runner's game, not raised")

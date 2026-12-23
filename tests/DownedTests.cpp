@@ -63,6 +63,58 @@ namespace
 	}
 }
 
+TEST("downed: one who goes down in a duel gets up by themselves, with no save loaded over it")
+{
+	const auto       t0 = Steady::time_point{} + 1h;
+	DownRules::Self  self;
+	auto             facts = Down();
+	facts.duel = true;
+	facts.downFor = 45s;
+	CHECK(self.Frame(facts, t0).wentDown);
+	CHECK(self.InDuel());
+	CHECK(self.SecondsLeft(t0) == 5);
+	facts.duel = false;  // the server has said who won
+	facts.noRecovery = true;
+	CHECK(!self.Frame(facts, t0 + 4999ms).ownUp);
+	const auto up = self.Frame(facts, t0 + 5s);
+	CHECK(up.ownUp);
+	CHECK(up.health);
+	CHECK(up.recovery);
+	CHECK(up.say);
+	CHECK(!up.kill);
+	CHECK(self.Now() == Phase::kGettingUp);
+	CHECK(self.Says() == Said::kGettingUp);
+	CHECK(!self.Help(t0 + 5s));  // on their way up
+	CHECK(!self.Frame(facts, t0 + 6s).standUp);
+	CHECK(self.Frame(facts, t0 + 6600ms).standUp);  // by hand when the engine does not, as a helped one
+	facts.down = false;
+	CHECK(self.Frame(facts, t0 + 7s).gotUp);
+	CHECK(self.counts.ownUps == 1u);
+	CHECK(self.counts.kills == 0u);
+	// The next one, no duel: help is waited for.
+	facts = Down();
+	CHECK(self.Frame(facts, t0 + 60s).wentDown);
+	CHECK(!self.InDuel());
+	CHECK(!self.Frame(facts, t0 + 66s).ownUp);
+	CHECK(self.SecondsLeft(t0 + 66s) == 39);
+	CHECK(self.Frame(facts, t0 + 105s).kill);
+}
+
+TEST("downed: the winner can still help the one down in a duel, and a long frame never kills them")
+{
+	const auto      t0 = Steady::time_point{} + 1h;
+	auto            facts = Down();
+	facts.duel = true;
+	DownRules::Self helped;
+	(void)helped.Frame(facts, t0);
+	CHECK(helped.Help(t0 + 2s));
+	DownRules::Self late;
+	(void)late.Frame(facts, t0);
+	const auto step = late.Frame(facts, t0 + 120s);
+	CHECK(step.ownUp);
+	CHECK(!step.kill);
+}
+
 // ---- the messages ----
 
 TEST("downed protocol: downs and helps read back as written, as messages 77 and 78 of protocol 27, and carry no forms")
@@ -71,7 +123,7 @@ TEST("downed protocol: downs and helps read back as written, as messages 77 and 
 	static_assert(static_cast<std::uint8_t>(MT::kDowned) == 77);
 	static_assert(static_cast<std::uint8_t>(MT::kHelpUp) == 78);
 	static_assert(Protocol::DOWNED_STATES == DownRules::SAID_COUNT);
-	for (const auto& down : { Protocol::Downed{ 2, 1, 45 }, Protocol::Downed{ 0, 2, 0 }, Protocol::Downed{ 3, 0, 0 } }) {
+	for (const auto& down : { Protocol::Downed{ 2, 1, 45 }, Protocol::Downed{ 0, 2, 0 }, Protocol::Downed{ 3, 0, 0 }, Protocol::Downed{ 2, 1, 45, 0xFFFFFFF0u }, Protocol::Downed{ 2, 0, 0, 7 } }) {
 		CHECK(Protocol::DecodeDowned(Protocol::Encode(down)) == down);
 		CHECK(Protocol::PeekType(Protocol::Encode(down)) == MT::kDowned);
 	}
@@ -95,17 +147,59 @@ TEST("downed protocol: a state past the last, seconds left while not waiting, a 
 	CHECK(!Protocol::DecodeHelpUp(help));
 }
 
+TEST("downed protocol: a down says when it was so, on the clock its player's kill moves are said by")
+{
+	const auto t0 = std::chrono::steady_clock::time_point{} + std::chrono::milliseconds(5000);
+	const auto move = Protocol::Pair{ .sentMs = Protocol::SentMs(t0) };
+	const auto before = Protocol::Downed{ .state = 1, .secondsLeft = 45, .sentMs = Protocol::SentMs(t0 - std::chrono::milliseconds(1)) };
+	const auto after = Protocol::Downed{ .state = 0, .sentMs = Protocol::SentMs(t0 + std::chrono::milliseconds(1)) };
+	CHECK(!Protocol::SentAfter(before.sentMs, move.sentMs));
+	CHECK(Protocol::SentAfter(after.sentMs, move.sentMs));
+	CHECK(!Protocol::SentAfter(move.sentMs, move.sentMs));
+	CHECK(Protocol::SentAfter(5, 0xFFFFFFF0u));  // the clock started over between them
+	CHECK(!Protocol::SentAfter(0xFFFFFFF0u, 5));
+	CHECK(!Protocol::SentAfter(0, 5));  // not known
+	CHECK(!Protocol::SentAfter(5, 0));
+}
+
+// ---- the host's rule ----
+
+TEST("downed rules: the wait for help is the host's, and one changed while a player is down counts at once")
+{
+	for (const auto wait : { 15s, 45s, 300s }) {
+		DownRules::Self self;
+		auto            facts = Down();
+		facts.downFor = wait;
+		const auto t = DownRules::Clock::time_point{ 1000s };
+		(void)self.Frame(facts, t);
+		REQUIRE(self.Now() == DownRules::Phase::kDown);
+		CHECK(self.SecondsLeft(t) == static_cast<int>(wait.count()));
+		(void)self.Frame(facts, t + wait - 1s);
+		CHECK(self.Now() == DownRules::Phase::kDown);
+		(void)self.Frame(facts, t + wait);
+		CHECK(self.Now() == DownRules::Phase::kBledOut);
+	}
+	DownRules::Self self;
+	auto            facts = Down();
+	const auto      t = DownRules::Clock::time_point{ 1000s };
+	(void)self.Frame(facts, t);
+	facts.downFor = 120s;
+	(void)self.Frame(facts, t + 60s);
+	CHECK(self.Now() == DownRules::Phase::kDown);
+	CHECK(self.SecondsLeft(t + 60s) == 60);
+}
+
 // ---- the server ----
 
 TEST("downed server: a down goes to the others with the sender named, a waiting one is kept for a joiner, an up ends it")
 {
 	Fixture f;
 	AllIn(f, 2);
-	f.fake->Deliver(2, Protocol::Encode(Protocol::Downed{ .player = 99, .state = 1, .secondsLeft = 45 }));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Downed{ .player = 99, .state = 1, .secondsLeft = 45, .sentMs = 1234 }));
 	REQUIRE(f.fake->Settle());
 	auto got = SentTo<Protocol::Downed>(f, 1, MT::kDowned, Protocol::DecodeDowned);
 	REQUIRE(got.size() == 1u);
-	CHECK((got[0] == Protocol::Downed{ 2, 1, 45 }));
+	CHECK((got[0] == Protocol::Downed{ 2, 1, 45, 1234 }));
 	CHECK(SentTo<Protocol::Downed>(f, 2, MT::kDowned, Protocol::DecodeDowned).empty());  // not back to its sender
 	CHECK(f.LoggedSoon("server: player 2 is down, waiting for help"));
 
@@ -115,6 +209,7 @@ TEST("downed server: a down goes to the others with the sender named, a waiting 
 	got = SentTo<Protocol::Downed>(f, 3, MT::kDowned, Protocol::DecodeDowned);
 	REQUIRE(got.size() == 1u);
 	CHECK(got[0].player == 2u);
+	CHECK(got[0].sentMs == 1234u);  // as Bo's game said it, not when the joiner came
 
 	// Bo is up: everyone hears, and the next joiner hears nothing.
 	f.fake->Deliver(2, Protocol::Encode(Protocol::Downed{ .state = 0 }));

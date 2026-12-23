@@ -14,6 +14,9 @@ namespace LocalPlayer
 	// sentMs are the sender's to set). Nothing while not InWorld.
 	[[nodiscard]] std::optional<Protocol::PlayerState> Read();
 
+	// Whether our player has a face of parts to send (not as a werewolf or a vampire lord).
+	[[nodiscard]] bool HasFace();
+
 	// What the character looks like, as a friend's stand-in of them shows it: race, sex, weight, the armor worn, and
 	// what each hand, the quiver and the voice hold. Nothing while not InWorld.
 	[[nodiscard]] std::optional<Protocol::PlayerLooks> Looks();

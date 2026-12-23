@@ -74,6 +74,7 @@ namespace QuestRules
 	{
 		kWord,   // teaches and unlocks a word of power (Dragonrend, seen in the Elder Scroll's vision): form
 		kQuest,  // starts the next quest (name), one a session may share
+		kItem,   // gives the player a thing, itself or by a quest no session shares: form, an item or a list one is drawn from
 	};
 
 	struct StageOwed
@@ -81,8 +82,21 @@ namespace QuestRules
 		std::string_view editorId;
 		std::uint16_t    stage = 0;
 		OwedKind         kind = OwedKind::kWord;
-		std::string_view what;      // the word's property, for the log; the quest's editor ID
+		std::string_view what;      // the word's or the item's property, for the log; the quest's editor ID
 		std::uint32_t    form = 0;  // of Skyrim.esm, whose IDs are the same in every game
+		std::uint32_t    count = 0;    // kItem: how many
+		std::uint32_t    instead = 0;  // ... for this one, taken back (the quest's own Wabbajack); 0: for none
+	};
+
+	// A thing an object's own script puts on the player who uses it, out of an alias of its quest, that a later quest cannot
+	// go on without: written by the scan (HandedRows.h; questscan -Handed lists every candidate).
+	struct HandedThing
+	{
+		std::string_view editorId;    // the quest whose object gives it
+		std::uint16_t    ends = 0;    // its first stage that completes or fails it: past that the object gives nothing for good
+		std::uint32_t    alias = 0;   // the alias that holds the thing
+		std::string_view needs;       // the quest that cannot go on without it
+		std::uint16_t    until = 0;   // ... until this stage of it, which using the thing sets
 	};
 
 	// The rows' order: editor ID in any case (compared upper-cased, as the scan sorts them: C#'s OrdinalIgnoreCase), then

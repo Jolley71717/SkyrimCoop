@@ -1,0 +1,117 @@
+# Protocol 49
+
+The numbers taken by the features of 0.4.0, in one place, so that no two take the same. A new one is written here in the same change that brings it. What each message says is in `common/Protocol.h`.
+
+## Message types
+
+| Numbers | Feature | Types |
+| --- | --- | --- |
+| 104 to 109 | Start new with friends, names, bring my friends | `kRoomWord`, `kRoom`, `kRoomStart`, `kApart`, `kName`, `kBring` |
+| 110 | Catch-up XP | `kSkillShare` |
+| 111 | Looks from mods | `kModLook` |
+| 112 to 119 | free | |
+| 120 to 124 | Shared enemy rolls | `kMyLevel`, `kSessionLevel`, `kZoneLevels`, `kRolls`, `kSessionRolls` |
+| 125 to 129 | free | |
+| 130 to 133 | Quests of mods, co-op rules, a quest a friend starts | `kQuestPlan`, `kQuestRules`, `kFriendRun`, `kFriendRunAnswer` |
+| 134 to 139 | free | |
+| 140 to 145 | Comparing mods, removing and banning, host rules | `kPlayerMods`, `kHostCommand`, `kRemoved`, `kHostInfo`, `kRules`, `kBlowDamage` |
+| 146 to 149 | free | |
+| 150 | Minds of NPCs | `kNpcMinds`; 151 to 154 kept for it |
+| 155 to 158 | Dragon attacks | `kDragonAttacks`, `kDragonStandDown`, `kDragonWait`, `kDragonsUp`; 159 kept for it |
+| 160 to 162 | Trigger areas | `kTriggersDone`, `kAskTriggers`, `kHostTriggers` (the areas the host's save remembers); 163 and 164 kept for them |
+| 165, 166 | Gifts of quests' objects | `kQuestGifts`, `kRemoteQuestGifts` |
+| 167 to 169 | free | |
+| 170, 171 | Crime | `kCrimeNews`, `kRemoteCrimeNews` |
+| 172 to 174 | free | |
+| 175, 176 | Duels | `kDuel`, `kDuelNews` |
+| 177 to 179 | free | |
+| 180 to 183 | The host's world remembered, for who joins later | `kHostRefs`, `kHostTraps`, `kHostWorld`, `kHostForgot` |
+| 184 | Levers and pillars of the host's world | `kHostMarks` |
+| 185 to 188 | Asking before a player joins | `kJoinRule`, `kJoinWait`, `kJoinRequests`, `kJoinAnswer` |
+| 189 to 194 | free | |
+| 195 to 197 | Levers and pillars moved by a use | `kUseMarks`, `kPieceChanges`, `kPieceMarks`; 198 and 199 kept for them |
+| 200 to 204 | Sleep and wait together | `kRestAsk`, `kRestAnswer`, `kRestSelf`, `kRestDo`, `kRestState` |
+| 205, 206 | Pings and shared waypoints | `kPing`, `kWaypoint` |
+| 207 to 209 | free | |
+| 210 to 212 | Text chat | `kChat`, `kRemoteChat`, `kChatRefused`; 213 and 214 kept for it |
+| 215, 216 | Followers | `kFollowers`, `kFollowerOwners` |
+| 217 to 219 | free | |
+| 220, 221 | Beast forms | `kHover`, `kNpcRace` |
+| 222 to 224 | free | |
+| 225 | Changed targets | `kNpcChanged` |
+| 226 to 229 | free | |
+| 230 | Restoration experience for a heal | `kHealsRestored`; 231 kept for it |
+| 232 to 235 | Dropped items whole across saves | `kDropBook`, `kDropsSaved`, `kDropsLent`, `kDropYours` |
+| 236 | The password, proved | `kChallenge` (the rounds, a salt and a nonce; the answer is in the hello, said again); 237 to 239 kept for joining |
+| 240 to 255 | free | |
+
+Every new type is either the session's or the world's: a player in their own opening hears only the session's. `common/ApartRules.h` lists those, and `tests/ApartTests.cpp` holds the same list; a type on neither is the world's.
+
+### What ends what the server keeps of a world
+
+- `kHostWorld` (182) says which world the host's game is in, at its welcome and after each load. Another number than the last one clears the doors, the traps, the trigger areas and the pieces uses moved (levers, pillars, walls); the same number (an older save of the same world) keeps them all. A save that says no number goes on with the one running, but ends a new game begun together.
+- `kQuestReset` clears the quests, their runs and the gifts of quests' objects. It no longer clears the trigger areas: they follow the doors. After each reset the server sends the host `kTriggersDone` with the session's list, and its game keeps those its save lacks as areas its player has not had yet. A reset that came with another world also drops the walks said between that number and the reset, and a friend's walks until their game has said it heard it (`kQuestResetSeen`).
+- A friend's game forgets the areas it missed at `kHostWorld`, not at `kQuestReset`.
+- `kRoomStart` (106) clears everything kept of the world, and which world it was. A host that comes out of the opening of that new game sends its number and its quests but no reset, so what friends did there before it stays.
+
+## Values inside messages
+
+| Where | Value | Feature |
+| --- | --- | --- |
+| `ClaimWhy` | 5 `kCrime`, 6 `kScene` | Crime |
+| `ClaimWhy` | 7 `kChange` | Changed targets |
+| `PlayerStatus` flags | `1 << 2` `kStatusOpening` | Catch-up XP |
+| `PlayerStatus` flags | `1 << 3` `kStatusInMenu` | NPCs of a player whose world a menu has stand still |
+| `Downed` | `sentMs` (4 bytes at its end): when it was so, on the sender's clock, as `Pair::sentMs` | Downed and helped up |
+| `NpcDeath` flags | `1 << 1` | Followers: a follower's death (`kDeathFollower`) |
+
+`CLAIM_WHY_COUNT` is 8. A guard in a scene of the game that runs it (`kScene`) is given up for a fight alone, not for a crime or a changed target.
+
+## Records of the co-save
+
+Each has a tag of its own (a test looks at that). All numbers are little-endian.
+
+| Tag | Version | Constant | Holds |
+| --- | --- | --- | --- |
+| `SKCO` | | `COSAVE_ID` in `src/main.cpp` | no record: the mark of the whole block, as in 0.3.3 |
+| `SKDR` | 1, as in 0.3.3 | `DropSync::COSAVE_DROPS` | dropped items |
+| `SKDO` | 1, as in 0.3.3 | `DropSync::COSAVE_OWED` | our own items lying in the session that had no place in the save's world: a count (4), then for each its size (4) and the item as `kDropPlaced` says it |
+| `SKDN` | 1, new | `DropSync::COSAVE_NAMES` | the names of the forms of the items in `SKDO`, in its order, so one whose mod is gone waits whole and comes back with the mod; 0.3.3 passes over it. A count (4), then for each whether it waits (1) and the name of each of its forms: the plugin's length (2) and bytes, and the id within it (4) |
+| `SKST` | 2, as in 0.3.3 | `RemotePlayers::COSAVE_STANDINS` | stand-ins and copies |
+| `SKQR` | 1, as in 0.3.3 | `QuestSync::COSAVE_RUNS` | radiant jobs run for the session |
+| `SKLT` | **2** (1 in 0.3.3, still read) | `LootSync::COSAVE_LOOT` | the loot ledger; new: whom each waiting move's item was stolen from |
+| `SKKC` | 1 | `LootSync::COSAVE_KEPT` | containers a script put all of our player's things in: a form id (4) each |
+| `SKKP` | 1 | `Keeps::COSAVE_KEEPS` | what each quest gave our player: a count (4), then the rows of `KeepRules::Ledger` |
+| `SKCU` | 1 | `QuestSync::COSAVE_CAUGHT_UP` | quests caught up on: a count (4), then a form id (4) each |
+| `SKGF` | 1 | `QuestGifts::COSAVE_GIFTS` | gifts of quests' objects our player had, and those that wait |
+| `SKRL` | 1 | `SharedRolls::COSAVE_HARDER` | NPCs rolled above our player's level, to be put back (docs/DESIGN.md, "Shared enemy rolls") |
+| `SKGV` | 1 | `SharedRolls::COSAVE_GIFTS` | levelled NPCs our player gave to or took from |
+| `SKWD` | 3 (1 and 2 are still read) | `WorldRecord::COSAVE_WORLD` | the host's doors and traps (version 1), and after them the areas set off (version 2): a count (4), then for each its reference (4) and its cell (4; 0: set off by the group, not started in this world), oldest first, at most 8192; and last the pieces uses moved (version 3): a count (4), then for each its reference (4), its cell (4), enabled or not (1), which parts are owed (1), its last animation's length (1) and name, oldest first, at most 4096. Version 1 has neither areas nor pieces, version 2 no pieces. This layout must not change |
+
+## The trampoline
+
+Every hook put in the game's code takes room from one trampoline, made once (`src/main.cpp`: 1024 bytes). A call or a jump takes 14; an entry hook takes its function's first instructions and 28 (`src/game/EntryHook.h`). Hooks of virtual tables take none.
+
+| Part | Hooks | Bytes |
+| --- | --- | --- |
+| RemotePlayers | three entries: 5, 6 and 8 bytes, and 28 each | 33 + 34 + 36 = 103 |
+| NpcSync | one entry: 5 + 28 | 33 |
+| StandInPeace | one entry: 6 + 28 | 34 |
+| Conversations | one entry: 6 + 28 | 34 |
+| PlayerHits | three calls | 42 |
+| FaceHook | two calls | 28 |
+| SaveGuard | a call and a jump | 28 |
+| GameThread | three calls | 42 |
+| TextureRelease | a jump | 14 |
+| PathGuard | a call | 14 |
+| Minds | two calls | 28 |
+| Crime | two entries: 5 and 9 bytes, and 28 each | 33 + 37 = 70 |
+| SharedRolls | seven calls, one entry: 8 + 28 | 98 + 36 = 134 |
+| WorldRecord | one entry: 15 + 28 | 43 |
+| OutOfSight | three entries: 5, 5 and 6 bytes, and 28 each; a call | 33 + 33 + 34 + 14 = 114 |
+| Followers | a call | 14 |
+| Pairs | three calls | 42 |
+| SaveCall | a call | 14 |
+| **All** | | **831** |
+
+Each is the most either version of the game takes.

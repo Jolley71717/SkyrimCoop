@@ -1,5 +1,7 @@
 #include "Test.h"
 
+#include "SourceTree.h"
+
 #include "FormTranslate.h"
 #include "NpcBook.h"
 #include "ServerFixture.h"
@@ -638,6 +640,236 @@ TEST("npc rules: an NPC let go of for a friend whose game lacks it is not asked 
 	// Far, but no friend nearer by the margin: the wait still lets any game that has it ask.
 	const Facts farBoth{ .owner = Owner::kNobody, .unownedSince = t - 2s, .ours = 6500.0f, .nearestFriend = 5800.0f };
 	CHECK(Decide(farBoth, t) == Ask::kHave);
+}
+
+TEST("npc rules: while a menu has our world stand still, the NPCs near a friend are let go of after five seconds, and none is asked for")
+{
+	using namespace NpcRules;
+	const auto t = Steady::time_point{} + 1h;
+	Facts      run;
+	run.owner = Owner::kUs;
+	run.ours = 200.0f;
+	run.nearestFriend = 900.0f;
+	run.stopped = 4900ms;
+	CHECK(Decide(run, t) == Ask::kNone);
+	run.stopped = STOPPED_AFTER;
+	CHECK(Decide(run, t) == Ask::kRelease);
+	run.lastClaim = t;
+	CHECK(Decide(run, t + CLAIM_EVERY / 2) == Ask::kNone);
+	run.lastClaim.reset();
+	auto going = run;
+	going.stopped.reset();
+	CHECK(Decide(going, t) == Ask::kNone);  // our world runs: it stays
+	auto lonely = run;
+	lonely.nearestFriend.reset();
+	CHECK(Decide(lonely, t) == Ask::kNone);  // nobody there to run it (or their world stands still too)
+	lonely.nearestFriend = STOPPED_FRIEND_WITHIN + 1.0f;
+	CHECK(Decide(lonely, t) == Ask::kNone);
+	auto held = run;
+	held.held = true;
+	CHECK(Decide(held, t) == Ask::kNone);  // the merchant whose goods the menu shows
+	auto follower = run;
+	follower.followsUs = true;
+	follower.saidFollows = t;
+	CHECK(Decide(follower, t) == Ask::kNone);
+	auto spawn = run;
+	spawn.spawn = true;
+	CHECK(Decide(spawn, t) == Ask::kNone);  // no other game has it: two of it else
+
+	// Let go of, it is the friend's to ask for, not ours again; and when we go on, no sooner than the usual rules say.
+	auto left = run;
+	left.owner = Owner::kNobody;
+	left.unownedSince = t;
+	CHECK(Decide(left, t + 1min) == Ask::kNone);
+	left.stopped.reset();
+	CHECK(Decide(left, t + 1min) == Ask::kHave);
+	auto theirs = run;
+	theirs.owner = Owner::kOther;
+	theirs.stopped.reset();
+	CHECK(Decide(theirs, t) == Ask::kNone);  // the friend's now: not traded back
+	auto paired = run;
+	paired.inPair = true;
+	CHECK(Decide(paired, t) == Ask::kNone);  // the menu came up in a kill move: it goes over after the move
+	auto dead = left;
+	dead.stopped = 10s;
+	dead.fighting = dead.held = true;
+	CHECK(Decide(dead, t) == Ask::kFight);  // its death is ours to say
+}
+
+TEST("npc rules: a menu gives away no witness of our player's crime and no one in a scene of ours, and seeks none of a friend's")
+{
+	using namespace NpcRules;
+	const auto t = Steady::time_point{} + 1h;
+	Facts      witness{ .owner = Owner::kUs, .ours = 200.0f, .nearestFriend = 300.0f, .sought = true };
+	witness.stopped = 1min;
+	CHECK(Decide(witness, t) == Ask::kCrime);  // and it is still said, so a friend's crime does not take it
+	witness.lastClaim = t;
+	CHECK(Decide(witness, t + 1s) == Ask::kNone);
+	auto theirs = witness;
+	theirs.owner = Owner::kOther;
+	CHECK(Decide(theirs, t + FIGHT_EVERY) == Ask::kNone);  // nothing it would do here happens while our world stands still
+	theirs.stopped.reset();
+	CHECK(Decide(theirs, t + FIGHT_EVERY) == Ask::kCrime);
+
+	Facts guard{ .owner = Owner::kUs, .ours = 200.0f, .nearestFriend = 300.0f, .staged = true };
+	guard.stopped = 1min;
+	guard.held = true;  // in a scene here (NpcSync)
+	CHECK(Decide(guard, t) == Ask::kScene);
+	guard.staged = false;  // anyone else in one
+	CHECK(Decide(guard, t) == Ask::kNone);
+	guard.held = false;
+	CHECK(Decide(guard, t) == Ask::kRelease);
+
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto sync = SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp");
+	CHECK(sync.contains("(a_stopped && facts.owner == NpcRules::Owner::kUs && actor->GetCurrentScene() != nullptr)"));
+}
+
+TEST("protocol: being in a menu and in the opening are two things a status says, beside each other")
+{
+	using namespace Protocol;
+	constexpr std::array flags{ kStatusTravelling, kStatusInside, kStatusOpening, kStatusInMenu };
+	unsigned             all = 0;
+	for (const auto flag : flags) {
+		CHECK((all & flag) == 0);
+		all |= flag;
+	}
+	CHECK(all == kStatusAllFlags);
+	const PlayerStatus both{ .flags = static_cast<std::uint8_t>(kStatusOpening | kStatusInMenu), .level = 3 };
+	const auto         read = DecodePlayerStatus(Encode(both));
+	REQUIRE(read);
+	CHECK(*read == both);
+}
+
+TEST("npc rules: a fight is not lost to a menu: ours is kept but no longer said, and a friend who fights it too has it")
+{
+	using namespace NpcRules;
+	const auto t = Steady::time_point{} + 1h;
+	Facts      fought;
+	fought.owner = Owner::kUs;
+	fought.ours = 200.0f;
+	fought.nearestFriend = 300.0f;
+	fought.fighting = true;
+	CHECK(Decide(fought, t) == Ask::kFight);
+	fought.stopped = 100ms;
+	CHECK(Decide(fought, t) == Ask::kNone);
+	fought.stopped = 1min;
+	CHECK(Decide(fought, t) == Ask::kNone);  // never let go of
+	auto alone = fought;
+	alone.nearestFriend.reset();
+	CHECK(Decide(alone, t) == Ask::kFight);
+	auto talked = fought;
+	talked.held = true;
+	CHECK(Decide(talked, t) == Ask::kFight);  // a talk's menu: it stays with who talks
+
+	// The server's side: our last word of it is as old as the menu, so the friend's blow takes it over.
+	NpcBook::Book book;
+	CHECK(book.Claim(1, { WOLF, Why::kFight }, t) == NpcBook::Outcome::kGranted);
+	CHECK(book.Claim(1, { WOLF, Why::kFight }, t + 10s) == NpcBook::Outcome::kKept);
+	CHECK(book.Claim(2, { WOLF, Why::kFight }, t + 14s) == NpcBook::Outcome::kRefused);
+	CHECK(book.Claim(2, { WOLF, Why::kFight }, t + 10s + NpcBook::TAKEOVER_COOLDOWN) == NpcBook::Outcome::kGranted);
+	auto back = fought;
+	back.owner = Owner::kOther;
+	CHECK(Decide(back, t) == Ask::kNone);  // it still targets our player here, whose world stands still
+	back.stopped.reset();
+	CHECK(Decide(back, t) == Ask::kFight);  // our player is back in the fight
+}
+
+TEST("npc rules: a fight is not over because our player read their bag for a minute in the middle of it")
+{
+	using namespace NpcRules;
+	const auto t = Steady::time_point{} + 1h;
+	CHECK(FoughtLately(t, t + FIGHT_HOLD - 1s, std::nullopt));
+	CHECK(!FoughtLately(t, t + FIGHT_HOLD, std::nullopt));
+	CHECK(FoughtLately(t, t + 1min, 1min - 3s));   // the last blow three seconds before the menu
+	CHECK(!FoughtLately(t, t + 1min, 1min - 11s));  // over before it
+
+	// And the menu shut: the first look after it has the whole menu between the last blow and now.
+	StoppedClock clock;
+	const auto   opened = t + 3s;
+	clock.See(false, opened - 1s);
+	CHECK(clock.Over() == Steady::duration{ 0 });
+	clock.See(true, opened);
+	clock.See(true, opened + 30s);
+	CHECK(clock.Over() == Steady::duration{ 0 });
+	const auto shut = opened + 1min;
+	REQUIRE(!clock.See(false, shut));
+	CHECK(clock.Over() == Steady::duration{ 1min });
+	const auto last = FightGoesOn(t, shut, clock.Over());
+	CHECK(FoughtLately(last, shut, std::nullopt));
+	CHECK(FoughtLately(last, shut + FIGHT_HOLD - 4s, std::nullopt));
+	CHECK(!FoughtLately(last, shut + FIGHT_HOLD - 3s, std::nullopt));  // three of its seconds had passed before the menu
+	CHECK(FightGoesOn(shut - 1s, shut, clock.Over()) == shut);  // a blow while it was up is never of the time to come
+	clock.See(false, shut + 1s);
+	CHECK(clock.Over() == Steady::duration{ 0 });  // once
+
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto sync = SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp");
+	const auto goes = sync.find("FightsGoOn(now, stood);");
+	CHECK((goes != std::string::npos && goes < sync.find("ForgetOldFights(now, stopped);")));
+	CHECK(sync.contains("(a_stopped && facts.owner == NpcRules::Owner::kUs && OurMount(actor.get(), player))"));
+}
+
+TEST("npc rules: a menu shut as an NPC is handed over, a friend who leaves with it, and both in a menu: one game runs it, never two or none for good")
+{
+	using namespace NpcRules;
+	using NpcBook::Outcome;
+	const auto t = Steady::time_point{} + 1h;
+	Facts      ours;
+	ours.owner = Owner::kUs;
+	ours.ours = 200.0f;
+	ours.nearestFriend = 400.0f;
+	ours.stopped = STOPPED_AFTER;
+	Facts friends;  // the friend's game, whose world goes on; our player in a menu is no friend near to it
+	friends.owner = Owner::kOther;
+	friends.ours = 400.0f;
+
+	// Shut just after we let go: both games ask, the server gives it to the one it hears first and tells the other.
+	NpcBook::Book book;
+	REQUIRE(book.Claim(1, { GUARD, Why::kHave }, t - 1min) == Outcome::kGranted);
+	REQUIRE(Decide(ours, t) == Ask::kRelease);
+	REQUIRE(book.Claim(1, { GUARD, Why::kRelease }, t) == Outcome::kReleased);
+	ours.owner = friends.owner = Owner::kNobody;
+	ours.unownedSince = friends.unownedSince = t;
+	ours.stopped.reset();
+	friends.nearestFriend = 200.0f;
+	CHECK(Decide(ours, t) == Ask::kHave);
+	CHECK(Decide(friends, t) == Ask::kHave);  // within CLAIM_MARGIN of the nearest
+	CHECK(book.Claim(2, { GUARD, Why::kHave }, t + 50ms) == Outcome::kGranted);
+	CHECK(book.Claim(1, { GUARD, Why::kHave }, t + 60ms) == Outcome::kRefused);
+	CHECK(book.Owner(GUARD) == 2);
+
+	// The friend leaves while we are still in the menu: nobody's, and ours to ask for again, there being nobody else.
+	CHECK(book.Leave(2).size() == 1);
+	Facts left = ours;
+	left.stopped = 1min;
+	left.nearestFriend.reset();
+	CHECK(Decide(left, t + 10s) == Ask::kHave);
+	CHECK(book.Claim(1, { GUARD, Why::kHave }, t + 10s) == Outcome::kGranted);
+
+	// Both in a menu: neither lets go of what it runs (the friend is left out of the nearest), and what nobody runs may
+	// be had by either. Out of theirs, the friend is near again, and ours lets it go to them.
+	Facts both = ours;
+	both.owner = Owner::kUs;
+	both.stopped = 1min;
+	both.nearestFriend.reset();
+	CHECK(Decide(both, t + 1min) == Ask::kNone);
+	both.nearestFriend = 400.0f;
+	CHECK(Decide(both, t + 1min) == Ask::kRelease);
+}
+
+TEST("npc rules: how long our world has stood still is counted from its first look, and starts over")
+{
+	using namespace NpcRules;
+	const auto   t = Steady::time_point{} + 1h;
+	StoppedClock clock;
+	CHECK(!clock.See(false, t));
+	CHECK(clock.See(true, t + 1s) == Steady::duration{ 0 });
+	CHECK(clock.See(true, t + 7s) == Steady::duration{ 6s });
+	CHECK(!clock.See(false, t + 8s));
+	CHECK(clock.See(true, t + 9s) == Steady::duration{ 0 });
 }
 
 TEST("npc rules: a spawn is kept by its spawner's game while it has it, and asked for at once when nobody runs it")
@@ -1427,7 +1659,7 @@ TEST("npc server: a runner lets go, and everyone hears the NPC is nobody's; anot
 TEST("npc protocol 45: a spawn's end (kGone) and the owners' gone list read back; a gone NPC of no spawn, or a list past its limit, is refused")
 {
 	static_assert(Protocol::VERSION >= 45);
-	static_assert(static_cast<std::uint8_t>(Why::kGone) == 4 && Protocol::CLAIM_WHY_COUNT == 5);
+	static_assert(static_cast<std::uint8_t>(Why::kGone) == 4 && static_cast<std::uint8_t>(Why::kCrime) == 5 && static_cast<std::uint8_t>(Why::kScene) == 6 && Protocol::CLAIM_WHY_COUNT == 8);
 	const auto claims = Claims({ { ATRONACH_OF_1, Why::kGone } });
 	CHECK(Protocol::DecodeNpcClaims(Protocol::Encode(claims)) == claims);
 	auto unknown = Protocol::Encode(claims);
@@ -1647,6 +1879,55 @@ TEST("npc rules: a spawn's copy not mirrored is taken away at once, but one just
 	CHECK(!SpawnLeaves(Mode::kElsewhere, 260ms));                  // the made horse's copy, 0.26 s after its place
 	CHECK(!SpawnLeaves(Mode::kElsewhere, SPAWN_LEAVE_AFTER - 1ms));
 	CHECK(SpawnLeaves(Mode::kElsewhere, SPAWN_LEAVE_AFTER));       // through a door for real
+}
+
+TEST("npc rules: a friend's NPC whose own reference is not drawn here is shown by a placed copy, and ours is the one as soon as it is drawn")
+{
+	using namespace NpcRules;
+	// At home far away, in another cell, switched off, dead unseen in our story, or not in memory: a copy, ours left alone.
+	CHECK(WhoShows({}, false) == ShownBy::kPlaced);
+	// Drawn here (we walked into its home, a quest brought it): ours, never two; the copy gives way.
+	CHECK(WhoShows({ .drawn = true }, false) == ShownBy::kOurs);
+	// Its cell is here and its 3D a moment away: no copy placed for that moment.
+	CHECK(WhoShows({ .coming = true }, false) == ShownBy::kWaits);
+	// The copy lies dead here: its body stays, whatever ours does.
+	CHECK(WhoShows({ .drawn = true }, true) == ShownBy::kPlaced);
+	CHECK(WhoShows({ .coming = true }, true) == ShownBy::kPlaced);
+	// Until ours is dead here too: never two bodies of one.
+	CHECK(WhoShows({ .drawn = true, .dead = true }, true) == ShownBy::kOurs);
+	CHECK(WhoShows({ .dead = true }, true) == ShownBy::kPlaced);  // dead in some other cell: it shows nothing here
+}
+
+TEST("npc rules: a friend's NPC that is something else in the friend's game is shown by no placed copy, ours loaded or not")
+{
+	using namespace NpcRules;
+	// Ours, drawn, stands for it unseen.
+	CHECK(WhoShows({ .drawn = true }, false, true) == ShownBy::kOurs);
+	// Ours far away, or being drawn, or a follower's kept apart from the friend's (no longer "drawn" then): the copy goes at once.
+	CHECK(WhoShows({}, false, true) == ShownBy::kNobody);
+	CHECK(WhoShows({ .coming = true }, false, true) == ShownBy::kNobody);
+	// A body lies where it fell.
+	CHECK(WhoShows({}, true, true) == ShownBy::kPlaced);
+	// Itself again: a copy as before.
+	CHECK(WhoShows({}, false, false) == ShownBy::kPlaced);
+}
+
+TEST("npc rules: a placed copy's kill leaves the count of its base's dead as it was, so the one death counts once")
+{
+	using namespace NpcRules;
+	CHECK(DeadCountKept(0, 1) == 0);
+	CHECK(DeadCountKept(4, 5) == 4);
+	CHECK(DeadCountKept(4, 4) == 4);  // the kill did not take, or counted another base
+}
+
+TEST("npc rules: a load-order NPC's placed copy waits through a hand-over, a spawn's does not, and neither stays for one gone far")
+{
+	using namespace NpcRules;
+	CHECK(PlacedWaits(false, Mode::kSilent, PLACED_WAITS - 1ms));
+	CHECK(!PlacedWaits(false, Mode::kSilent, PLACED_WAITS));  // nobody's for long: it goes
+	CHECK(!PlacedWaits(true, Mode::kSilent, 0ms));            // a summon left to itself would fight us
+	CHECK(!PlacedWaits(false, Mode::kFar, 0ms));              // its runner went far away with it
+	CHECK(!PlacedWaits(false, Mode::kElsewhere, 0ms));        // through a door
 }
 
 TEST("npc rules: a let-go copy's graph is reset only once our player has been in the world LOAD_SETTLE")

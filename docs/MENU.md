@@ -6,14 +6,19 @@ F1 (`iKeyMenu`) opens the mod's menu, in the game or on the main menu. It follow
 
 | Page | What it does |
 | --- | --- |
-| First page | Host a game, join a friend, join by address, settings. In a session: invite friends, stop hosting or leave, who is there, and a friend's ping to the host. While a lost session is tried again: stop trying. |
+| First page | Host a game, join a friend, join by address, settings. At the main menu: start a new game with friends (it hosts and opens the waiting room). In a session: bring friends to me (asks every other player to come, as the bring key does; not tried in a game yet), invite friends, stop hosting or leave, who is there, and a friend's ping to the host. While a lost session is tried again: stop trying. |
 | Join a friend | The Steam friends who are hosting now. |
 | Stop hosting | Asks first, only when friends are in the game. |
+| Waiting room | A new game together ([DESIGN.md](DESIGN.md), "Start new with friends"): who is in it and who is ready; the host starts once every friend is ready, a friend says ready or not. A friend reaches it from the first page while it is open, and once it has started, at the main menu, to begin a new game of their own. |
+| Chat | In a session: the last lines typed, and one to type. `iChatKey` (Y) opens this page alone, in the world only. |
+| Players | In a session: the others. Each has a page: mute them for yourself until the session ends or your own game restarts, or hear them again; ask for a duel where the host allows them; the host can also remove or ban them, and lift a ban. |
 | Settings | Every setting of `SkyrimCoop.ini` a player has a use for. |
 
 A setting is written to the ini as it is changed; the rest of the file stays as it was. Each row says when a change counts: at once, from the next session, or after a restart. The two developer channel keys are the only ones left out.
 
 Keys: arrows, Page Up and Down, Home, End, Enter, Esc or Tab to go back, F1 to close. Mouse: point, click, wheel, right button to go back. Controller: D-pad or left stick, A, B. Text is typed on a keyboard; Ctrl+V pastes.
+
+On the chat page Enter sends the line, Up, Down, Page Up, Page Down and the wheel go through the older ones, and Esc closes. Opened by its key, the page closes once a line is sent; opened from the menu, it stays. A message box that comes up closes it, so that one Enter does not answer the box and send the line; what was typed is there the next time.
 
 The game does not pause while the menu is open, because the other players' games go on. The player's own controls are held until it closes.
 
@@ -22,6 +27,7 @@ The game does not pause while the menu is open, because the other players' games
 - `src/game/MenuRows.h`: one row for each setting. A new key in `Settings.h` needs a row there; a test fails until it has one.
 - `src/game/MenuModel.h`: the pages, what a key or a click does, and where things are on the screen. No game in it, so `tests/MenuTests.cpp` walks through all of it.
 - `src/game/Menu.cpp`: the game's side: a menu of the game's own UI, the input, the drawing, and carrying out what was chosen.
+- `src/game/Canvas.h`: the boxes and the text, here and on the HUD (the chat's lines). Its text fields read no HTML.
 - `src/game/MenuMovie.h`: the bytes of the movie file. Skyrim shows a menu only as a movie file, so the mod ships an empty one and draws on it. The build writes it as `Menu.swf` beside the DLL (`tools/menu-movie`); it goes in `Data\Interface\SkyrimCoop\`, and no compiled file is committed. Fallout 4's movie can't be used: it is ActionScript 3, and Skyrim's player runs ActionScript 2.
 - The texts are in `src/TextEnglish.h` and `dist/lang`, in all 14 languages. The language list leaves out those the
   game's font has no letters for (Russian in an English game); `sLanguage` in the ini still takes them.
@@ -32,4 +38,4 @@ The developer command `menu` says what the menu shows (`open`, `page`, `focus`, 
 
 ## What has been checked
 
-The unit tests cover the pages, the settings and the movie file. Seen in the game (on the rig, an English game): every page but the name and password boxes, the font, the arrow keys, Enter and Esc, typing a port, the mouse pointer, click, wheel and right button, the player held still while it is open, hosting, a friend joining through "Join a friend", and stopping. Not tried there yet: a typed name or password, Ctrl+V, a new menu key, the controller, the invitation, joining by address, and the menu in another language.
+The unit tests cover the pages, the settings and the movie file. Seen in the game (on the rig, an English game): every page but the name and password boxes, the font, the arrow keys, Enter and Esc, typing a port, the mouse pointer, click, wheel and right button, the player held still while it is open, hosting, a friend joining through "Join a friend", and stopping. Not tried there yet: a typed name or password, Ctrl+V, a new menu key, the controller, the invitation, joining by address, the menu in another language, and the chat and players pages.

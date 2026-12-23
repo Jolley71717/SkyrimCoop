@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 #include "Redact.h"
+#include "steam/Steam.h"
 
 namespace SteamTransport
 {
@@ -13,15 +14,43 @@ namespace SteamTransport
 		constexpr std::size_t MAX_MESSAGE_SIZE = Protocol::MAX_MESSAGE_SIZE;  // Steam's limit for one message
 		constexpr int BATCH = 64;
 
+		// A message Steam did not take is said in the log (at most one line every few seconds, with how many since), so a
+		// join that is never answered shows whether the host's game failed to send (2026-12-19: nothing said either way).
+		void SaySendFailed(SteamApi::SteamId a_to, int a_channel, std::size_t a_size, bool a_reliable, int a_result)
+		{
+			static std::mutex        lock;
+			static Clock::time_point next{};
+			static std::uint64_t     unsaid = 0;
+			std::scoped_lock         l{ lock };
+			const auto               now = Clock::now();
+			if (now < next) {
+				++unsaid;
+				return;
+			}
+			next = now + 5s;
+			logs::warn("Steam: a {} message of {} bytes on channel {} to {} was not sent (EResult {}{}){}", a_reliable ? "reliable" : "unreliable", a_size, a_channel,
+				Redact::Alias(a_to), a_result, a_result == 0 ? ", over the size limit" : "",
+				unsaid ? std::format("; {} more not sent before it", std::exchange(unsaid, 0)) : std::string{});
+		}
+
 		bool SendTo(const SteamApi::Api* a_api, SteamApi::SteamId a_to, int a_channel, std::span<const std::uint8_t> a_data, bool a_reliable)
 		{
-			if (a_data.empty() || a_data.size() > MAX_MESSAGE_SIZE) {
+			if (a_data.empty()) {
+				return false;
+			}
+			if (a_data.size() > MAX_MESSAGE_SIZE) {
+				SaySendFailed(a_to, a_channel, a_data.size(), a_reliable, 0);
 				return false;
 			}
 			const auto identity = SteamApi::IdentityOf(a_to);
 			const int  flags = SteamApi::SEND_AUTO_RESTART_BROKEN_SESSION |
 			                  (a_reliable ? SteamApi::SEND_RELIABLE : SteamApi::SEND_UNRELIABLE | SteamApi::SEND_NO_NAGLE);
-			return a_api->SendMessageToUser(a_api->messages, &identity, a_data.data(), static_cast<std::uint32_t>(a_data.size()), flags, a_channel) == 1;  // k_EResultOK
+			const int result = a_api->SendMessageToUser(a_api->messages, &identity, a_data.data(), static_cast<std::uint32_t>(a_data.size()), flags, a_channel);
+			if (result != 1) {  // k_EResultOK
+				SaySendFailed(a_to, a_channel, a_data.size(), a_reliable, result);
+				return false;
+			}
+			return true;
 		}
 
 		// Calls a_fn(message) for every waiting message on a channel, then releases them.
@@ -165,6 +194,12 @@ std::string SteamServerTransport::Describe(PeerId a_peer) const
 std::uint64_t SteamServerTransport::Identity(PeerId a_peer) const
 {
 	return link.SteamIdOf(a_peer);
+}
+
+ServerTransport::AccountInfo SteamServerTransport::Account(PeerId a_peer) const
+{
+	auto account = Steam::AccountOf(link.SteamIdOf(a_peer));  // read on the main thread: this is the server's
+	return { std::move(account.name), account.steamFriend };
 }
 
 void SteamClient::Run(std::string a_address, std::uint16_t)

@@ -72,10 +72,10 @@ namespace PlayerHitRules
 	}
 
 	// In the caster's game: our own player's effect on a friend's stand-in. Only one that helps (EffectRules::HelpsPlayer)
-	// is sent: friendly fire is off.
-	[[nodiscard]] constexpr AtRunner JudgeOurs(Pipe a_pipe, bool a_helps)
+	// is sent, or with friendly fire on (HostRules) one that harms too.
+	[[nodiscard]] constexpr AtRunner JudgeOurs(Pipe a_pipe, bool a_helps, bool a_harmsAllowed = false)
 	{
-		return a_pipe == Pipe::kRunner && a_helps ? AtRunner::kSend : AtRunner::kNotOurs;
+		return a_pipe == Pipe::kRunner && (a_helps || a_harmsAllowed) ? AtRunner::kSend : AtRunner::kNotOurs;
 	}
 
 	// In the caster's game: how much stronger than the spell's own magnitude our player's cast is: the caster's perks (a_perked
@@ -111,6 +111,29 @@ namespace PlayerHitRules
 		return a_hostileToUs || a_weStruckIt || a_targetsUs;
 	}
 
+	// In the victim's game, a blow of a friend's stand-in the engine is about to land on our player: with friendly fire on it
+	// takes what the stand-in's weapon does. Its damage is off otherwise (RemotePlayers' Neutralise), so on is for this blow alone:
+	// what the same swing does to anyone else is still dealt in the friend's game.
+	[[nodiscard]] constexpr bool StandInBlowCounts(bool a_attackerIsStandIn, bool a_onOurPlayer, bool a_friendlyFire)
+	{
+		return a_attackerIsStandIn && a_onOurPlayer && a_friendlyFire;
+	}
+
+	// How much stronger than their stand-in's such a blow is: the stand-in holds the friend's weapon, with none of their
+	// skill, perks, temper or enchantments. a_theirs: what their own game says the hand's blow does (Protocol::BlowDamage);
+	// a_standIns: the same reckoning here of the stand-in's own (PlayerCharacter::GetDamage, +739980). Their quotient is the
+	// stand-in's kAttackDamageMult for that hit, which the engine multiplies the blow by before our player's armor (+7F17C0).
+	// Either unknown (an older word, a hand that does nothing): the weapon as the stand-in has it.
+	[[nodiscard]] constexpr float BlowScale(float a_theirs, float a_standIns)
+	{
+		constexpr float LEAST = 0.05f, MOST = 100.0f;
+		if (!(a_theirs > 0.0f) || !(a_standIns > 0.0f)) {
+			return 1.0f;
+		}
+		const float scale = a_theirs / a_standIns;
+		return scale < LEAST ? LEAST : scale > MOST ? MOST : scale;
+	}
+
 	// In the victim's game, a hit its friend's game sent.
 	enum class Heard : std::uint8_t
 	{
@@ -121,13 +144,15 @@ namespace PlayerHitRules
 		kCount,
 	};
 
-	// a_fromPlayer: the friend's own effect (not an NPC's); a_helps: EffectRules::HelpsPlayer of it.
-	[[nodiscard]] constexpr Heard JudgeHeard(bool a_fresh, bool a_casterFriendAlly, bool a_harmful, bool a_playerReady, bool a_fromPlayer = false, bool a_helps = false)
+	// a_fromPlayer: the friend's own effect (not an NPC's); a_helps: EffectRules::HelpsPlayer of it; a_friendlyFire: the host's
+	// rule here, the victim's game (a companion's harm is refused either way).
+	[[nodiscard]] constexpr Heard JudgeHeard(bool a_fresh, bool a_casterFriendAlly, bool a_harmful, bool a_playerReady, bool a_fromPlayer = false, bool a_helps = false,
+		bool a_friendlyFire = false)
 	{
 		if (!a_fresh) {
 			return Heard::kDupe;
 		}
-		if ((a_casterFriendAlly && a_harmful) || (a_fromPlayer && !a_helps)) {
+		if ((a_casterFriendAlly && a_harmful) || (a_fromPlayer && !a_helps && !(a_friendlyFire && a_harmful))) {
 			return Heard::kFriendly;
 		}
 		return a_playerReady ? Heard::kApply : Heard::kNoPlayer;

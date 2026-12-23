@@ -1,0 +1,61 @@
+# The host's game with a mod's quests: its co-op rules file counts (docs/COOP-RULES.md), and a job a friend started is started
+# here with the friend's picks. With the test plugin and its rules file in the game (tools/testmod/README.md). A far friend's
+# stage that the file says moves everyone warns our player, then takes them along; an errand it keeps to its doer is each
+# player's own; the job's run says the reference the friend named, read from our game's alias. About a minute and a half.
+#   tools\fastlane\fastlane.ps1 modhost
+# Load a save before it, with SCTest.esp active, and load it again afterwards: do not save.
+title the host's rules file counts, and a job a friend started has the friend's picks
+server --host first
+
+step rules
+need game
+dev quest SCTestStory
+need reply 'quest=SCTestStory ' -- the test plugin is in the game
+wait until game 'Rules: SCTest\.esp line 8: there is no such quest' 20 -- the quest that is not there is said
+wait until game 'Rules: 2 rule\(s\) of SCTest\.esp count in this session' 20
+
+step setup
+need game
+set STORY 'quest SCTestStory' 'id=([0-9A-F]{8})'
+set JOB 'quest SCTestJob' 'id=([0-9A-F]{8})'
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 3
+
+step own
+need game
+dev quest SCTestErrand
+expect reply 'quest=SCTestErrand .*class=own ' -- the file keeps it to its doer
+dev quest SCTestStory
+expect reply 'quest=SCTestStory .*class=shared '
+dev console startquest SCTestStory -- set-up
+wait 2
+dev console setstage SCTestStory 10 -- set-up
+wait 2
+
+step along
+need game
+set INN 'where' 'cell=([0-9A-F]{8})'
+bot far --cell 000AD5A1 --worldspace 0 --x 0 --y 0 --z 0 --quest-stage $STORY:20:4 --seconds 45 -- a friend in another place
+wait until bot:far 'heard 2 rule\(s\) of the host' 10
+wait until game 'Quests: SCTestStory stage 20 takes our player along in 5 s' 20
+dev where
+expect reply 'cell=$INN' -- warned, not moved yet
+wait until game 'Quests: made SCTestStory stage 20 here' 15
+wait 6
+expect engine 14 3d == 1 60
+dev where
+expect reply 'cell=(?!$INN)' -- and taken along (engine state)
+
+step picks
+need game
+dev quest SCTestJob
+expect reply 'quest=SCTestJob .*class=radiant enabled=0 ' -- nobody does it yet
+bot pick --cell 000AD5A1 --worldspace 0 --x 0 --y 0 --z 0 --do 4:queststart:$JOB:0=000D7506 --seconds 40
+wait until bot:pick 'heard answer 0 on $JOB' 20
+wait until game 'Quests: player [0-9]+ started SCTestJob .* started here with their picks' 10
+wait until bot:pick 'heard run of $JOB flags [0-9]+ 0=000D7506' 15 -- what our alias holds, read from the engine; the record names our player
+dev quest SCTestJob
+expect reply 'quest=SCTestJob .*enabled=1 ' -- it runs here (engine state)
+dev console stopquest SCTestJob

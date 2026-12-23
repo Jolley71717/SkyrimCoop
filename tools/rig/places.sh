@@ -28,12 +28,16 @@ WarehouseTraps 000243DF - -
 RiftenEsbernsVault 0003B696 - -
 DarkBrotherhoodSanctuary 000AD5A1 - -
 BleakFallsBarrow01 000371DE - -
+NightcallerTemple01 0009AA4A - -
 BleakFallsBarrow02 000371DD - -
 EmbershardMine01 000B6BE6 - -
 HonningbrewMeadery02 0003D35A - -
 Irkngthand02 0007614C - -
 Irkngthand04 000466CB - -
+SnowVeilSanctum02 00025E24 - -
 Avanchnzel03 0004C6DD - -
+HighGateRuins03 0002F83D - -
+Folgunthur01 00015280 - -
 HobsFallCave01 0001525F - -
 Valthume02 000336FB - -
 ccKRTSSE001QPInterior01 01002FD6 - -

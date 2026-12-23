@@ -1,0 +1,49 @@
+# A wolf that fights our player is a friend's enemy too (docs/DESIGN.md, "Crime and bounty"): our player strikes it as it
+# would strike a townsperson (the engine's own alarm books that as an assault), it fights them, a friend hits it, and it
+# turns on the friend's stand-in. A wolf is unaggressive by its record: what makes it anybody's enemy is its aggro radius.
+# About a minute.
+#   tools\fastlane\fastlane.ps1 wolf
+# Stand anywhere outdoors: the lane goes to open ground with nobody near. Load the save again after it.
+# With the aggro radius left out of CrimeRules::HostileByNature the wolf is taken for our player's own trouble: the steps
+# `ours` (`oursAlone=1`) and `friend` (its target stays our player) fail.
+title a wolf our player fights turns on the friend who hits it
+
+step setup
+need game
+dev console cow Tamriel -4 -6 -- open ground, nobody near
+wait 5
+expect engine 14 3d == 1 60 -- loaded there
+dev console tgm -- set-up: our player lives through the fight
+dev console tdetect -- set-up: nothing notices anybody, so the wolf is in no fight yet when it is struck
+dev console player.placeatme 00023ABE 1 -- a wolf beside our player (set-up)
+wait 3
+set WOLF 'peace find 00023ABE 3000' ' id=([0-9A-F]{8})'
+dev console $WOLF.setav health 3000 -- set-up: it lives through it too
+expect engine $WOLF 3d == 1 10
+
+step ours
+need game
+dev crime assault $WOLF -- our player's blow on it, as the engine books one
+expect reply '^assaulted=$WOLF '
+dev crime $WOLF
+expect reply 'wronged=1 byNature=1 oursAlone=0' -- a crime of ours is on it, and it is everybody's enemy all the same
+dev console tdetect -- it notices us again
+expect engine $WOLF combat == 1 20
+expect engine $WOLF target == player 20 -- it fights our player (engine state)
+dev crime $WOLF
+expect reply ' hostile=1 .*wronged=1 byNature=1 oursAlone=0'
+
+step friend
+bot hunter --radius 0 --seconds 40 --do 8:hit:$WOLF:5 --do 10:hit:$WOLF:5 -- a friend hits it
+wait until game 'NPCs: player [0-9]+.s hit [0-9]+ on $WOLF applied' 25
+need game
+expect engine $WOLF target ~ '^standin:' 10 -- it is on the friend's stand-in now (engine state)
+wait 4
+expect engine $WOLF target ~ '^standin:' 5 -- and stays on it: the sweep does not stop the fight
+
+step out
+need game
+stop bot:hunter
+dev console $WOLF.disable
+dev console $WOLF.markfordelete
+dev console tgm -- god mode off again

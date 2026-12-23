@@ -1,0 +1,32 @@
+# The Helgen opening played to its real end, part 1 of 4: a new game from the waiting room, the ride, the character made,
+# and a save of the lane's own (SkyrimCoopLaneHelgen1) right after it. About 7 minutes. docs/FASTLANE.md, "The opening played".
+#   tools\fastlane\fastlane.ps1 startnew-helgen1
+# Parts 2 to 4 each load the save of the part before, so each runs again alone. The runner moves a lane's save into the run's
+# folder as it ends: copy it (.ess and .skse) back into the saves' folder before the next part.
+title Helgen 1 of 4: the start from the waiting room, the ride, the character made, saved
+menu
+
+step start
+need game
+dev 'newgame together'
+wait until game 'the waiting room of a new game together is open' 30 -- our game hosts, its waiting room is open
+dev 'newgame start'
+wait until game 'Load: a new game started' 120 -- the game makes its new world
+wait until game 'our player is in their own opening: apart' 10 -- apart from the session's world
+
+step character
+need game
+wait until game 'NewGame: the opening is at stage 75 ' 420 -- the ride ends at the making of the character
+wait 5
+dev 'newgame'
+expect reply 'racemenu=1' -- the race menu is open
+dev 'newgame racemenu close'
+wait until game 'NewGame: the opening is at stage 80 ' 60 -- the character is made
+
+step save
+need game
+wait 2
+dev 'cansave'
+expect reply 'can=1' -- the game saves now
+dev 'console save SkyrimCoopLaneHelgen1'
+wait until game 'Save: saving in the opening .SkyrimCoopLaneHelgen1' 20 -- the lane's save is written

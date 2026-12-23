@@ -1,0 +1,103 @@
+# What looks mods add to a character is drawn on its stand-in (docs/DESIGN.md, "Looks from mods"). The bot sends our player's
+# own looks back (--mirror), so the friend beside us must be drawn as we are: `modlooks compare` goes through every shape our
+# player is drawn with and looks for the same on the friend, point by point, with its texture, colours and light, and every
+# bone's size. What is set on our player is set through RaceMenu's own interface, as its menu and other mods do; `head` moves
+# the points a sculpt moves, `swell` gives the worn meshes other vertices, as files made with BodySlide have.
+#   tools\fastlane\fastlane.ps1 racemenu
+# Wants RaceMenu, and a body made for its sliders for the slider's step. Stand anywhere: the lane jumps to Riverwood's inn and
+# changes our player. It writes a save of its own, SkyrimCoopLane, and no other. Load a save after it. About eight minutes.
+title what RaceMenu, body sliders and BodySlide make of a player is drawn on their friend's side too
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+dev modlooks
+expect reply '^racemenu=.*BodyMorph:5.*Overlay:2.*Override:2.*NiTransform:3.*ItemData:3' -- RaceMenu is here, with the interfaces this mod knows
+
+step dressed
+need game
+dev modlooks slider Breasts 1.0 -- set-up: what a player sets
+expect reply '^slider=Breasts value=1\.000'
+dev modlooks slider Waist 0.8
+expect reply '^slider=Waist value=0\.800'
+dev modlooks overlay 0 0 landscape\dirt01.dds 00FF4020 0.8
+expect reply '^overlay=Body '
+dev modlooks bone NPC Head [Head] 1.15
+expect reply '^bone=NPC Head \[Head\] size=1\.150'
+dev modlooks head 0.12
+expect reply '^parts=[1-9]' -- the head is another shape
+dev modlooks swell 0.06
+expect reply '^meshes=[1-9]' -- and so are the body and what is worn
+wait 5
+
+# A friend whose game sends their clothes and face, and nothing of what the mods made: the comparison must see it.
+step seen-to-fail
+need game
+bot ann --mirror 1 --mirror-mods 0 --radius 60 --seconds 60 --do 30:mirror;1:wear:theirs
+wait until bot:ann 'mirrors player [0-9]+' 20
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20
+wait 8
+dev modlooks compare
+expect reply 'drawnOther=[1-9]' -- shapes drawn otherwise are found
+expect reply 'shape:[0-9.]+' -- in their points
+expect reply 'bonesOther=[1-9]' -- and bones of another size
+expect reply 'Ovl0.*not there|Ovl0.*texture' -- and the picture on the skin that is missing
+
+# Then their game sends it: the same friend, the same body, now ours.
+step sent
+need game
+wait until bot:ann 'do mirror' 40
+wait until bot:ann 'passes on the places of [1-9][0-9]* points' 40 -- the shapes were asked for and came
+wait 10
+dev modlooks compare
+expect reply ' drawnOther=0 lacks=0 extra=0 withPoints=[1-9][0-9]* bonesSame=[1-9][0-9]* bonesOther=0 headShape=([1-9][0-9]*)/\1of\1 ' -- every shape, texture, colour and bone as ours
+dev modlooks
+expect reply 'shapesMade=[0-9]+ .*refused=0 '
+wait until bot:ann 'heard [0-9]+ states' 60
+
+# Three at once, one of them joining late; one's clothes off and on, one's head another beside heads that must stay.
+step several
+need game
+bot bea --mirror once --mirror-player 1 --relative 1 --at 90,0,0 --seconds 280 --do 1:wear:theirs;60:wear:none;75:wear:theirs;90:wear:none;105:wear:theirs
+bot cat --mirror once --mirror-player 1 --relative 1 --at 0,90,0 --seconds 200 --do 1:wear:theirs;140:mirror
+bot dan --mirror once --mirror-player 1 --relative 1 --at -90,0,0 --seconds 280 --do 1:wear:theirs
+wait until bot:dan 'mirrors mod looks 6' 40
+wait 35
+dev modlooks compare
+expect reply '^(p[0-9]+ drawnSame=[1-9][0-9]* drawnOther=0 lacks=0 extra=0 [^|]*(\| )?){3}$' -- all three as we are
+set CAME 'modlooks' 'came=([0-9]+) '
+set THERE 'modlooks' 'shapesThere=([0-9]+) '
+wait until bot:bea 't=10[0-9.]+ do wear theirs' 130
+wait 10
+dev modlooks compare
+expect reply '^(p[0-9]+ drawnSame=[1-9][0-9]* drawnOther=0 lacks=0 extra=0 [^|]*(\| )?){3}$' -- the shape is back with the clothes
+dev modlooks
+expect reply 'came=$CAME ' -- each was kept, none asked for again
+dev modlooks
+expect reply 'shapesThere=$THERE ' -- as many copies of meshes as before it all: none left behind
+dev modlooks watch -- everyone near, as they are drawn now
+expect reply '^watching=[3-9]'
+dev modlooks head -0.1 -- set-up: our head is another
+wait until bot:cat 'do mirror' 80 -- one friend takes it
+wait 12
+dev modlooks watched
+expect reply ' changed=1 standIns=3 ' -- theirs changed; the other two friends' and every NPC's did not
+
+step saved
+need game
+dev console save SkyrimCoopLane -- set-up
+wait until game 'RaceMenu: [1-9][0-9]* stand-ins. looks taken back for the save \(0 left with it\)' 10 -- RaceMenu wrote nothing of a friend into it
+wait 8
+dev modlooks compare
+expect reply 'drawnOther=0 ' -- and they are drawn as before
+dev console load SkyrimCoopLane -- that save, no other, with the friends still in the session
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60 -- our player is back in it, drawn
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed .*face own' 40 -- they stand here again
+wait 20
+dev modlooks compare
+expect reply 'drawnSame=[1-9][0-9]* drawnOther=0 lacks=0 extra=0 ' -- and look as they did
+expect exit bot:bea 0
+expect exit bot:dan 0

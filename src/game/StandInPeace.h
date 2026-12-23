@@ -34,7 +34,7 @@ namespace StandInPeace
 {
 	// At kDataLoaded, after RemotePlayers::Install: hooks the four Character functions and Actor::CanAttackActor's entry
 	// (+68C060, the check a creature's fight asks: a stand-in joins no combat group's targets). Says in the log what it could not
-	// (the sweep still runs then).
+	// (the sweep still runs then). And TESNPC's activation prompt: none over a stand-in (PeaceRules::ShowsPrompt).
 	void Install();
 	// In a stand-in's own update, after the engine's (RemotePlayers' update hook, on the thread that updates it): the
 	// ghost flag kept on. Any thread.
@@ -54,7 +54,8 @@ namespace StandInPeace
 	// asks about a stand-in let through), turnedOn= and lastTurnedOn= (foes turned on a friend who struck them), the sweep's counts (calmed=: actors told to stop fighting a stand-in; givenUp=; targeting=: those
 	// seen fighting one at the last sweep; standInsFighting=: stand-ins in a fight then; standInsStopped=: stand-ins taken
 	// out of one; the book's size), the last actor turned away or told and about which stand-in, the ghost flag kept
-	// (ghostSet=: times set again after an update; noProcess=), our player's bounty in every crime faction together
+	// (ghostSet=: times set again after an update; noProcess=), the prompt over a person (promptHooked=; promptsAsked=: of
+	// anyone; promptsHidden=: of a stand-in, none given), our player's bounty in every crime faction together
 	// (bounty=), our player's hits on anyone else (ourHitsElsewhere=, lastHitElsewhere=: a bystander a spell passing
 	// through a stand-in hit), then each stand-in (RemotePlayers::Peace: its health now and at most, dead, kneeling, the
 	// wounds given back). `peace targeting`: every actor in high process whose combat target is a stand-in, now.
