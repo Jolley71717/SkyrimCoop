@@ -263,6 +263,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `askjoin` | anywhere, the game in English; UDP 7780 free | this game hosts and is asked before a player is let in: the notice on the HUD, a friend let in in the menu who comes back without a question, one whose line drops and is let in meanwhile, a stranger turned away, one banned (and the ban lifted), one never answered; about five minutes; not run yet |
 | `textures` | anywhere, in a game just started | long trips between Whiterun and Solitude, alone and with three friends, leave the graphics card's memory within 300 MB of what it was ([TEXTURE-LEAK.md](TEXTURE-LEAK.md)) |
 | `weather` | outdoors under Tamriel's sky | a friend's storm is our sky until it ends; following a friend's sky, our Clear Skies and Storm Call are asked of its owner and a heal on ourselves asks nothing |
+| `catchup` | anywhere; load the save again after | the same use of One-Handed five levels behind the group gains half as much again (`xp gained`), a level given by the console is no use of it; a friend's combat XP gives us the host's half, less of it when we are ahead; a friend still in the opening is left out of the average |
 | `stagger` | outdoors, flat, nobody near | a friend's stagger twice: `staggered` 1 then 0 by itself, its size and way; the same on an NPC, and its recoil |
 | `knock` | outdoors, flat, nobody near | a friend paralysed, then pushed: `paralyzed`, `knock`, `ragdoll`, lying, and up again; an NPC paralysed, down in the same call |
 | `dragons` | anywhere (it jumps to Riverwood's inn, to a burial mound and to open ground); load the save again after | the wait for the next dragon, put off by either game, is one for both and for one who joins, never brought nearer and never longer than our own game's scripts would make it, and another script's shorter peace is not said; a dragon its burial mound holds is let out here by the mound's script once a friend's game that runs it says it is up; a hold that begins here later stays until the friend's game said its own held and up again, then goes at once, on the ground or free to fly as there; of two attacks in one place the one begun later is ended, theirs or ours, ours with its quest (a stand-in of the same kind: no dragon quest can be begun by the console). About five minutes. Not played yet |
@@ -275,6 +276,11 @@ session before the game; and it takes a friend's weather magic as the owner's ga
 SECONDS:WORLD:WEATHER[:held|once]` and `--end-weather-at SECONDS`.
 
 `--quest-stage HEX:STAGE:SECONDS`: that quest's stage was set in the bot's game (`queststage` in a script).
+
+For `catchup`: the bot's `--level N` (its character's level) and the script lines `level N [opening]` (still in Helgen) and `earnxp XP` (what its combat
+skills earned); the server's `--catch-up-xp` and `--share-combat-xp`; and the dev command `xp`: the rules, our level, the
+average and what is made of them, `xp mark <skill>` (its actor value, 6 One-Handed) and `xp gained [xp]`, what that skill has
+gained since by the game's own count, `times=` that many times the XP given.
 
 The bot's flags the lanes use beyond the old ones: `--trap`, `--take`, `--put` and `--use` (what became of a trap, a
 claw door or a chest, and a mechanism used with the items it lends, each at its second: bot/Script.h), `--relative 1`

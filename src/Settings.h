@@ -87,6 +87,10 @@ namespace Settings
 		// The crash report (CrashWatch.h): a crash to desktop writes a short report next to the log, and a bug report at
 		// the next start. Off: the plugin puts in no exception filter.
 		bool crashReport = true;
+		// When hosting, for everyone in the session (common/CatchUpXp.h): percent more skill XP a player gets for each level
+		// they are behind the players' average (0: off), and percent of the others' combat skill XP each player gets too (0: off).
+		std::uint8_t catchUpXp = Protocol::SessionRules{}.catchUpXp;
+		std::uint8_t shareCombatXp = Protocol::SessionRules{}.shareCombatXp;
 		// The game's own texture leak is fixed while this plugin is loaded (src/game/TextureRelease.h). Counts when the game
 		// starts.
 		bool fixTextureLeak = true;
@@ -255,6 +259,22 @@ namespace Settings
 		}
 		if (const auto crash = IniFile::GetValue(a_text, "bCrashReport")) {
 			values.crashReport = detail::ParseBool(*crash, values.crashReport);
+		}
+		if (const auto percent = IniFile::GetValue(a_text, "iCatchUpXp")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*percent, number) && number <= Protocol::MAX_CATCH_UP_XP) {
+				values.catchUpXp = static_cast<std::uint8_t>(number);
+			} else {
+				note("iCatchUpXp = " + *percent + " is not 0 to " + std::to_string(Protocol::MAX_CATCH_UP_XP) + "; it is " + std::to_string(values.catchUpXp));
+			}
+		}
+		if (const auto percent = IniFile::GetValue(a_text, "iShareCombatXp")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*percent, number) && number <= Protocol::MAX_SHARE_COMBAT_XP) {
+				values.shareCombatXp = static_cast<std::uint8_t>(number);
+			} else {
+				note("iShareCombatXp = " + *percent + " is not 0 to " + std::to_string(Protocol::MAX_SHARE_COMBAT_XP) + "; it is " + std::to_string(values.shareCombatXp));
+			}
 		}
 		if (const auto fix = IniFile::GetValue(a_text, "bFixTextureLeak")) {
 			values.fixTextureLeak = detail::ParseBool(*fix, values.fixTextureLeak);

@@ -46,6 +46,8 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 		"bShareBodyShapes = false\n"
 		"bFixTextureLeak = false\n"
 		"iFollowKey = 34\n"
+		"iCatchUpXp = 25\n"
+		"iShareCombatXp = 50\n"
 		"bDevChannel = true\n"
 		"iKeyMenu = 0\n"
 		"iDevChannelPort = 7795\n";
@@ -73,6 +75,11 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 	CHECK(!values.shareBodyShapes);
 	CHECK(Settings::Parse("").shareBodyShapes);
 	CHECK(values.followKey == 34u);
+	CHECK(values.catchUpXp == 25);
+	CHECK(values.shareCombatXp == 50);
+	CHECK(Settings::Parse("").catchUpXp == 10);  // on unless the host turns it off
+	CHECK(Settings::Parse("").shareCombatXp == 0);  // off unless the host shares it
+	CHECK(Settings::Parse("iCatchUpXp = 0").catchUpXp == 0);
 	CHECK(Settings::Parse("").followKey == 0x41u);  // F7
 	CHECK(Settings::Parse("iFollowKey = 0").followKey == 0u);
 	CHECK(Settings::Parse("iFollowKey = 300").followKey == 0x41u);
@@ -101,17 +108,21 @@ TEST("settings: a value that can't be used keeps the default and is said, withou
 		"iPort = 70000\n"
 		"iMaxPlayers = 1\n"
 		"sPassword = " + std::string(Protocol::MAX_PASSWORD_LENGTH + 1, 'x') + "\n"
+		"iCatchUpXp = 101\n"
+		"iShareCombatXp = half\n"
 		"sLogLevel = loud\n"
 		"bHost = maybe\n";
 	std::vector<std::string> notes;
 	const auto               values = Settings::Parse(text, &notes);
 	CHECK(values == Settings::Values{});
-	REQUIRE(notes.size() == 5);
+	REQUIRE(notes.size() == 7);
 	CHECK(notes[0] == "sTransport = carrier pigeon is not auto, steam or enet; it is auto");
 	CHECK(notes[1] == "iPort = 70000 is not a port (1 to 65535); it is 7780");
 	CHECK(notes[2] == "iMaxPlayers = 1 is not 2 to 8; it is 4");
 	CHECK(notes[3] == "sPassword is longer than 64 characters; no password is used");
-	CHECK(notes[4] == "sLogLevel = loud is not info or debug; it is info");
+	CHECK(notes[4] == "iCatchUpXp = 101 is not 0 to 100; it is 10");
+	CHECK(notes[5] == "iShareCombatXp = half is not 0 to 100; it is 0");
+	CHECK(notes[6] == "sLogLevel = loud is not info or debug; it is info");
 	for (const auto& note : notes) {
 		CHECK(note.find("xxxx") == std::string::npos);
 	}

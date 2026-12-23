@@ -498,6 +498,32 @@ TEST("bot flags: --face keeps a heading whichever way it goes (a strafe); --rela
 	CHECK(Protocol::PackDirection(-0.25f) == 192);
 }
 
+TEST("bot script and flags: its character's level and the XP its combat skills earn")
+{
+	using V = BotScript::Verb;
+	const auto parsed = BotScript::Parse("0 level 10\n5 level 65535\n6 earnxp 63.5\n");
+	REQUIRE(parsed.error.empty());
+	REQUIRE(parsed.actions.size() == 3);
+	CHECK(parsed.actions[0].verb == V::kLevel);
+	CHECK(parsed.actions[0].count == 10u);
+	CHECK(parsed.actions[1].count == 65535u);
+	CHECK(!parsed.actions[1].on);
+	const auto opening = BotScript::Parse("0 level 10 opening\n");
+	REQUIRE(opening.actions.size() == 1);
+	CHECK(opening.actions[0].on);
+	CHECK(opening.actions[0].count == 10u);
+	CHECK(parsed.actions[2].verb == V::kEarnXp);
+	CHECK(parsed.actions[2].value == 63.5f);
+	for (const auto* wrong : { "0 level", "0 level 0", "0 level 65536", "0 level ten", "0 level 10 helgen", "0 level 10 opening 2", "0 earnxp 0", "0 earnxp -3", "0 earnxp nan", "0 earnxp" }) {
+		CHECK(!BotScript::Parse(wrong).error.empty());
+	}
+	std::vector<BotScript::Action> flags;
+	CHECK(BotScript::FromFlag("--level", "10", flags) == BotScript::FlagResult::kAdded);
+	CHECK(BotScript::FromFlag("--level", "0", flags) == BotScript::FlagResult::kBad);
+	REQUIRE(flags.size() == 1);
+	CHECK(flags[0] == parsed.actions[0]);
+}
+
 TEST("bot getup: ends the sit, the knock or both, whichever it is in; in neither it is refused")
 {
 	using Up = BotScript::Held::Up;
@@ -640,10 +666,10 @@ TEST("bot motion: a jump rises to its height and lands after its time; jumps com
 TEST("bot script: its level and what its game rolled a levelled NPC as")
 {
 	using V = BotScript::Verb;
-	const auto p = BotScript::Parse("0 level 40\n1 level 8 own\n2 rolled 1A66B 3DF08 37C00\n3 rolled 1A66B 3DF08 37C00 2\n");
+	const auto p = BotScript::Parse("0 rolllevel 40\n1 rolllevel 8 own\n2 rolled 1A66B 3DF08 37C00\n3 rolled 1A66B 3DF08 37C00 2\n");
 	CHECK(p.error.empty());
 	REQUIRE(p.actions.size() == 4);
-	CHECK(p.actions[0].verb == V::kLevel);
+	CHECK(p.actions[0].verb == V::kRollLevel);
 	CHECK(p.actions[0].count == 40);
 	CHECK(p.actions[0].on);
 	CHECK(!p.actions[1].on);
@@ -653,7 +679,7 @@ TEST("bot script: its level and what its game rolled a levelled NPC as")
 	CHECK(p.actions[2].ammo == 0x37C00);
 	CHECK(p.actions[2].count == 0);
 	CHECK(p.actions[3].count == 2);
-	CHECK(!BotScript::Parse("0 level 0\n").error.empty());
-	CHECK(!BotScript::Parse("0 level 1001\n").error.empty());
+	CHECK(!BotScript::Parse("0 rolllevel 0\n").error.empty());
+	CHECK(!BotScript::Parse("0 rolllevel 1001\n").error.empty());
 	CHECK(!BotScript::Parse("0 rolled 1A66B 3DF08\n").error.empty());
 }

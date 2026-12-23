@@ -47,6 +47,9 @@ namespace WorldClock
 	// A save was loaded or a new game started: our day count and timescale are the save's; lined up again.
 	void AfterLoad();
 
+	// Whether our player is still in the Helgen opening (ClockRules::OpeningHolds).
+	[[nodiscard]] bool InOpening();
+
 	// The session ended: our own timescale back, nothing followed.
 	void Clear();
 

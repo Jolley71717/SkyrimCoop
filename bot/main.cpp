@@ -34,6 +34,7 @@
 //                 [--talk HEX] [--use HEX] [--leave-at SECONDS] [--rejoin-at SECONDS]
 //                 [--sit HEX:BASE] [--getup-at SECONDS]  (sits in that furniture, where the bot is: --at)
 //                 [--say HEX:SECONDS:TEXT]  (a line of the NPC it talks with)  [--fail-quest HEX:SECONDS]  [--quest-stage HEX:STAGE:SECONDS]
+//                 [--level N]       (its character's level, for catch-up XP)
 //                 [--do SECONDS:VERB[:WORD...][;SECONDS:VERB...]]  (any lines of a script: a stagger, a knock, a down...)
 //
 //                 [--live 1]        (takes script lines from its standard input as they come, "<verb> [args...]"; its end is
@@ -74,6 +75,7 @@
 #include <string_view>
 #include <thread>
 #include <type_traits>
+#include <utility>
 
 namespace
 {
@@ -128,6 +130,8 @@ namespace
 	{
 		using V = BotScript::Verb;
 		switch (a_verb) {
+		case V::kLevel:
+		case V::kEarnXp:
 		case V::kRace:
 		case V::kMirror:
 		case V::kWear:
@@ -158,7 +162,7 @@ namespace
 		case V::kShoot:
 		case V::kSwing:
 		case V::kTrap:
-		case V::kLevel:
+		case V::kRollLevel:
 		case V::kRolled:
 		case V::kTake:
 		case V::kPut:
@@ -394,6 +398,7 @@ int main(int argc, char* argv[])
 	std::uint32_t                    lineSeq = 0;  // Line::seq
 	std::set<std::uint32_t>          talking;
 	std::set<std::uint32_t>          others;   // the other players here
+	std::map<std::uint32_t, std::uint16_t> levels;  // ... and their characters' levels, as they said them last
 	// clock: what it says as the session's clock owner; its own weather, and a friend's held weather magic over it
 	std::optional<Protocol::ClockState> clock;
 	std::uint32_t                       ownWeather = 0;
@@ -791,7 +796,7 @@ int main(int argc, char* argv[])
 				Net::Send(peer, Protocol::Encode(batch), true);
 			}
 			break;
-		case V::kLevel:
+		case V::kRollLevel:
 			Net::Send(peer, Protocol::Encode(Protocol::MyLevel{ static_cast<std::uint16_t>(a_action.count), a_action.on }), true);
 			break;
 		case V::kRolled:
@@ -1008,6 +1013,12 @@ int main(int argc, char* argv[])
 				sendAllies();
 			}
 			break;
+		case V::kLevel:
+			Net::Send(peer, Protocol::Encode(Protocol::PlayerStatus{ .flags = static_cast<std::uint8_t>(a_action.on ? Protocol::kStatusOpening : 0), .level = static_cast<std::uint16_t>(a_action.count) }), true);
+			break;
+		case V::kEarnXp:
+			Net::Send(peer, Protocol::Encode(Protocol::SkillShare{ 0, a_action.value }), true);
+			break;
 		case V::kLeave:
 			leaving = true;
 			enet_peer_disconnect(peer, 0);
@@ -1053,6 +1064,7 @@ int main(int argc, char* argv[])
 								scriptFrom = Clock::now();
 							}
 							std::cout << "welcomed as player " << msg->playerId << (msg->hostId ? " (a host is in the session)" : "") << std::endl;
+							std::cout << std::format("rules: catch-up XP {} % a level, combat XP shared {} %", msg->rules.catchUpXp, msg->rules.shareCombatXp) << std::endl;
 							sendLooks();
 							modsOut.Clear();
 							for (const auto& [kind, bytes] : heardMods) {
@@ -1317,6 +1329,16 @@ int main(int argc, char* argv[])
 							for (const auto& hit : msg->hits) {
 								std::cout << std::format("npc {:08X} hit by player {} points {:.1f}", hit.key.id, msg->hitter, hit.points) << std::endl;
 							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteStatus:
+						if (const auto msg = Protocol::DecodeRemoteStatus(data); msg && std::exchange(levels[msg->playerId], msg->status.level) != msg->status.level) {
+							std::cout << std::format("player {} is level {}", msg->playerId, msg->status.level) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kSkillShare:
+						if (const auto msg = Protocol::DecodeSkillShare(data)) {
+							std::cout << std::format("player {} earned {:.2f} XP of combat skills", msg->player, msg->xp) << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kRemoteClock:
