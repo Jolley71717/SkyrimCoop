@@ -1,7 +1,8 @@
-# The Helgen opening played, part 2 of 4: from SCHelgen1 (startnew-helgen1), the block, the dragon, and through the burning
-# yard into the keep, saved there (SCHelgen2). Our player walks on the navmesh by the engine's own movement (pathto), through the
+# The Helgen opening played, part 2 of 4: from SkyrimCoopLaneHelgen1 (startnew-helgen1), the block, the dragon, and through the burning
+# yard into the keep, saved there (SkyrimCoopLaneHelgen2). Our player walks on the navmesh by the engine's own movement (pathto), through the
 # places the quest's own triggers stand at, and jumps from the tower by the pad: nothing is placed, no stage is set. About 8 minutes.
 #   tools\fastlane\fastlane.ps1 startnew-helgen2
+# First copy SkyrimCoopLaneHelgen1 (.ess and .skse) from that run's folder back into the saves' folder: the runner moved it there.
 # A bot is a friend who is out of their opening already: nothing of theirs may reach ours. If our player dies, the lane says
 # STOPPED: that is a result, not a fault of the mod.
 title Helgen 2 of 4: the dragon and the burning yard, into the keep, by our player's own walk
@@ -9,7 +10,7 @@ menu
 
 step load
 need game
-dev 'console load SCHelgen1'
+dev 'console load SkyrimCoopLaneHelgen1'
 wait until game 'NewGame: the opening is at stage 80 ' 120 -- the save is loaded, in the opening
 dev 'session host'
 wait until game 'Session: in the session as player 1 ' 30 -- our game hosts from inside it
@@ -65,5 +66,5 @@ need game
 wait 10
 dev 'cansave'
 expect reply 'can=1' -- the game saves now
-dev 'console save SCHelgen2'
-wait until game 'Save: saving in the opening .SCHelgen2' 20 -- the lane's save is written
+dev 'console save SkyrimCoopLaneHelgen2'
+wait until game 'Save: saving in the opening .SkyrimCoopLaneHelgen2' 20 -- the lane's save is written

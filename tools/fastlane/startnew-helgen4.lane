@@ -1,12 +1,13 @@
-# The Helgen opening played, part 4 of 4: from SCHelgen3 (startnew-helgen3), the cave, past the spiders and the bear, and out by
+# The Helgen opening played, part 4 of 4: from SkyrimCoopLaneHelgen3 (startnew-helgen3), the cave, past the spiders and the bear, and out by
 # its own way: the opening ends by the game, not by a set stage, and the friend is met. About 7 minutes.
 #   tools\fastlane\fastlane.ps1 startnew-helgen4
+# First copy SkyrimCoopLaneHelgen3 (.ess and .skse) from that run's folder back into the saves' folder: the runner moved it there.
 title Helgen 4 of 4: the cave and out of it by its own way, into the shared world
 menu
 
 step load
 need game
-dev 'console load SCHelgen3'
+dev 'console load SkyrimCoopLaneHelgen3'
 wait until game 'NewGame: the opening is at stage 5[0-9]+ ' 120 -- the save is loaded, over the bridge
 dev 'session host'
 wait until game 'Session: in the session as player 1 ' 30 -- our game hosts from inside it

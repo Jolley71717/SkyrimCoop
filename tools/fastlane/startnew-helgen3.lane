@@ -1,13 +1,14 @@
-# The Helgen opening played, part 3 of 4: from SCHelgen2 (startnew-helgen2), the keep with its companion and its fights as
-# far as the bridge that falls, saved there (SCHelgen3). The companion fights; our player follows and may die: STOPPED, a result.
+# The Helgen opening played, part 3 of 4: from SkyrimCoopLaneHelgen2 (startnew-helgen2), the keep with its companion and its fights as
+# far as the bridge that falls, saved there (SkyrimCoopLaneHelgen3). The companion fights; our player follows and may die: STOPPED, a result.
 # The sword is given by the console (set-up: the one that lies in the first room), nothing else. About 9 minutes.
 #   tools\fastlane\fastlane.ps1 startnew-helgen3
+# First copy SkyrimCoopLaneHelgen2 (.ess and .skse) from that run's folder back into the saves' folder: the runner moved it there.
 title Helgen 3 of 4: the keep, its doors and fights, as far as the bridge
 menu
 
 step load
 need game
-dev 'console load SCHelgen2'
+dev 'console load SkyrimCoopLaneHelgen2'
 wait until game 'NewGame: the opening is at stage 2[0-9]+ ' 120 -- the save is loaded, in the keep
 expect engine 14 health > 0 -- our player lives
 
@@ -49,5 +50,5 @@ need game
 wait 8
 dev 'cansave'
 expect reply 'can=1' -- the game saves now
-dev 'console save SCHelgen3'
-wait until game 'Save: saving in the opening .SCHelgen3' 20 -- the lane's save is written
+dev 'console save SkyrimCoopLaneHelgen3'
+wait until game 'Save: saving in the opening .SkyrimCoopLaneHelgen3' 20 -- the lane's save is written

@@ -1,7 +1,8 @@
 # The Helgen opening played to its real end, part 1 of 4: a new game from the waiting room, the ride, the character made,
-# and a save of the lane's own (SCHelgen1) right after it. About 7 minutes. docs/FASTLANE.md, "The opening played".
+# and a save of the lane's own (SkyrimCoopLaneHelgen1) right after it. About 7 minutes. docs/FASTLANE.md, "The opening played".
 #   tools\fastlane\fastlane.ps1 startnew-helgen1
-# Parts 2 to 4 each load the save of the part before, so each runs again alone.
+# Parts 2 to 4 each load the save of the part before, so each runs again alone. The runner moves a lane's save into the run's
+# folder as it ends: copy it (.ess and .skse) back into the saves' folder before the next part.
 title Helgen 1 of 4: the start from the waiting room, the ride, the character made, saved
 menu
 
@@ -27,5 +28,5 @@ need game
 wait 2
 dev 'cansave'
 expect reply 'can=1' -- the game saves now
-dev 'console save SCHelgen1'
-wait until game 'Save: saving in the opening .SCHelgen1' 20 -- the lane's save is written
+dev 'console save SkyrimCoopLaneHelgen1'
+wait until game 'Save: saving in the opening .SkyrimCoopLaneHelgen1' 20 -- the lane's save is written
