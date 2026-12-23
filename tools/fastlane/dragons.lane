@@ -3,7 +3,7 @@
 # friend. What is judged is the engine's own state: the game's day for the next dragon, and whether the dragon is a ghost,
 # restrained and free to fly. Five minutes.
 #   tools\fastlane\fastlane.ps1 dragons
-# Anywhere: it goes to Riverwood's inn, then to a burial mound and to open ground. Load the save again after: the mound is left open.
+# A save before the main quest's end: the game's own wait is three days longer after it. Anywhere: it goes to Riverwood's inn, then to a burial mound and to open ground. Load the save again after: the mound is left open.
 # Gaps: every quest that sends a random dragon takes a place from its story event (a road's trigger, the location reached),
 # and the console's startquest gives none, so none can be begun as set-up. In its place stands a quest that can be begun
 # anywhere (MGRAppOnmund01, 6BC33), with a person for the dragon.
@@ -124,6 +124,7 @@ dev console stopquest MGRAppOnmund01 -- our attack's quest ends
 wait until bot:other 'dragon attack of player [0-9]+: [0-9A-F]{8} by quest 0006BC33 over' 5 -- and the friend's game is told
 dev console $ONE.disable -- set-up: out of the way
 expect engine $ONE disabled == 1 3
+wait 2 -- the game finishes that end on a later look
 dev console startquest MGRAppOnmund01 -- set-up: another begins
 dev 'quest MGRAppOnmund01'
 expect reply 'quest=MGRAppOnmund01 .*enabled=1 '
@@ -133,6 +134,8 @@ set TWO 'describe name:jordis' 'id=([0-9A-F]{8})'
 wait until bot:other 'do dragonattack spawn' 30 -- the friend's is first now
 wait 2
 expect engine $TWO disabled == 0
+dev 'quest MGRAppOnmund01'
+expect reply 'quest=MGRAppOnmund01 .*enabled=1 ' -- runs until ours stands down
 dev dragons pretend 6BC33 $TWO
 expect reply 'said key='
 expect engine $TWO disabled == 1 5 -- ours is taken back
