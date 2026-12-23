@@ -186,7 +186,7 @@ namespace
 		RemotePlayers::ForgetStandIns();
 		Conversations::BeforeLoad();
 		WorldObjects::AfterLoad();
-		QuestSync::AfterLoad();
+		QuestSync::AfterLoad(true);
 		QuestRewards::AfterLoad(true);
 		WorldClock::AfterLoad();
 		Conversations::AfterLoad();
@@ -427,7 +427,7 @@ namespace
 			logs::info("Load: {}", a_msg->data ? "done" : "failed");
 			RemotePlayers::AfterLoad();  // any stand-in the save brought back goes
 			WorldObjects::AfterLoad();   // the loaded world's doors are the save's: the session's words are asked for again
-			QuestSync::AfterLoad();      // ... and its quests: the host says them again, a friend asks for the session's
+			QuestSync::AfterLoad(a_msg->data != nullptr);  // ... and its quests: the host says them again, a friend asks for the session's
 			QuestRewards::AfterLoad(a_msg->data != nullptr);  // ... and its quest rewards: what our player got before is of another world
 			WorldClock::AfterLoad();     // ... and its clock: the save's day count and timescale, lined up with the owner's again
 			Conversations::AfterLoad();  // ... and our conversation, read afresh
