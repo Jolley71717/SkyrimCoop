@@ -11,6 +11,7 @@
 #include "game/NpcSync.h"
 #include "game/WorldObjects.h"
 #include "net/FormsCommand.h"
+#include "net/Identity.h"
 
 #include <memory>
 
@@ -1144,11 +1145,11 @@ namespace LootSync
 		Forget();
 		const auto mark = loadedMark.value_or(LootRules::Ledger::Mark{});
 		using From = LootRules::OutAtSave::From;
-		const auto out = LootRules::JudgeOut(std::exchange(loadedOutThere, false), std::exchange(loadedOut, std::nullopt), mark, saveBook.Of(std::exchange(loadingName, {}), mark));
+		const auto out = LootRules::JudgeOut(std::exchange(loadedOutThere, false), std::exchange(loadedOut, std::nullopt), mark, saveBook.Of(std::exchange(loadingName, {}), mark), Identity::Get());
 		ledger.Loaded(mark, out.moves, Clock::now(), !loadedUnread && out.Known());
 		guessed = loadedMark && out.from == From::kNowhere;
 		if (out.from == From::kIgnored) {
-			logs::warn("Loot: this save's record of our moves still on their way is of another ledger, or can't be read, and is left out: none of our moves is taken back, so a thing may be there twice, and none is lost");
+			logs::warn("Loot: this save's record of our moves still on their way is another player's, of another ledger, or can't be read, and is left out: none of our moves is taken back, so a thing may be there twice, and none is lost");
 		}
 		waiting.Clear();
 		taken.Clear();
@@ -1266,7 +1267,7 @@ namespace LootSync
 		saveBook.Note(std::exchange(savingName, {}), mark, stillOut);
 		// Into the save too, for a game started anew: also when there are none, so that is known.
 		if (mark.logId != 0 || waiting.Size() != 0 || outCount != 0) {
-			const auto bytes = LootSaveRecord::Write({ mark.logId, mark.next, std::move(stillOut) });
+			const auto bytes = LootSaveRecord::Write({ mark.logId, mark.next, LootSaveRecord::Owner(Identity::Get(), mark.logId), std::move(stillOut) });
 			if (!a_intf->OpenRecord(COSAVE_OUT, LootSaveRecord::VERSION) || !a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
 				logs::warn("Co-save: could not write the record of our moves of loot still on their way");
 			} else if (outCount != 0) {

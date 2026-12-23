@@ -606,10 +606,11 @@ namespace LootRules
 				undone.clear();  // of a session that is over
 			}
 			mark.next = (std::min)(mark.next, a_msg.from);
-			// Our moves out were made here already, and come at their own place in the log, or after it.
+			// Our moves out were made here already, and come at their own place in the log, or after it. One sent to another
+			// session comes in this log nowhere: what it did is in what a holder has from the start.
 			std::map<Key, std::int64_t> ahead;
 			for (const auto& o : out) {
-				if (!o.before && o.move.itemId != 0) {
+				if (!o.before && (same || o.unsent) && o.move.itemId != 0) {
 					ahead[KeyOf(o.move)] += o.move.Puts() ? -std::int64_t{ o.move.count } : std::int64_t{ o.move.count };
 				}
 			}
@@ -1033,10 +1034,14 @@ namespace LootRules
 		[[nodiscard]] bool Known() const { return from != From::kIgnored; }
 	};
 	// a_there: the save has a record, a_record what was read of it (nullopt: it can't be read); a_page: SaveBook's.
-	[[nodiscard]] inline OutAtSave JudgeOut(bool a_there, const std::optional<LootSaveRecord::Record>& a_record, const Ledger::Mark& a_mark, const std::optional<std::vector<LootEntry>>& a_page)
+	// a_identity: our game's (Protocol::Hello). In a friend's copy of the save, or in ours of a friend's, the moves are not ours.
+	[[nodiscard]] inline OutAtSave JudgeOut(bool a_there, const std::optional<LootSaveRecord::Record>& a_record, const Ledger::Mark& a_mark, const std::optional<std::vector<LootEntry>>& a_page, std::uint64_t a_identity)
 	{
 		using From = OutAtSave::From;
-		if (a_there && a_record && a_record->logId == a_mark.logId && a_record->next == a_mark.next) {
+		if (a_there && a_record && a_record->owner != 0 && a_identity != 0 && a_record->owner != LootSaveRecord::Owner(a_identity, a_record->logId)) {
+			return { From::kIgnored, {} };  // another player's save: what this run remembers by its name and number is of another one
+		}
+		if (a_there && a_record && a_record->owner != 0 && a_identity != 0 && a_record->logId == a_mark.logId && a_record->next == a_mark.next) {
 			return { From::kRecord, a_record->moves };
 		}
 		if (a_page) {

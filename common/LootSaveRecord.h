@@ -19,7 +19,7 @@ namespace LootSaveRecord
 
 	inline constexpr std::uint32_t VERSION = 1;
 	inline constexpr std::size_t   MAX_MOVES = 4096;  // LootRules::Ledger::MAX_OUT
-	inline constexpr std::size_t   HEAD_BYTES = sizeof(std::uint64_t) + 2 * sizeof(std::uint32_t);
+	inline constexpr std::size_t   HEAD_BYTES = sizeof(std::uint64_t) + 3 * sizeof(std::uint32_t);
 	inline constexpr std::size_t   MOVE_BYTES = 6 * sizeof(std::uint32_t) + 1;
 	inline constexpr std::size_t   MAX_BYTES = HEAD_BYTES + MAX_MOVES * MOVE_BYTES;
 
@@ -28,11 +28,29 @@ namespace LootSaveRecord
 		// The ledger it was written beside: with any other it says nothing.
 		std::uint64_t logId = 0;
 		std::uint32_t next = 1;
+		// Whose moves they are (Owner): a friend who loads a copy of the save does not send them as their own.
+		std::uint32_t owner = 0;
 		// In the order made. Forms as the game that saved numbers them; at a spawn, the holder is its spawner's own number.
 		std::vector<LootEntry> moves;
 
 		bool operator==(const Record&) const = default;
 	};
+
+	// A player as the record names them: a short hash of the number their game says hello with (Protocol::Hello::identity, random,
+	// no name, account or address), mixed with the log's id, so it is another in each session's saves. 0: they have none.
+	[[nodiscard]] constexpr std::uint32_t Owner(std::uint64_t a_identity, std::uint64_t a_logId)
+	{
+		if (a_identity == 0) {
+			return 0;
+		}
+		const auto mix = [](std::uint64_t a_n) {
+			a_n = (a_n ^ (a_n >> 30)) * 0xBF58476D1CE4E5B9ull;
+			a_n = (a_n ^ (a_n >> 27)) * 0x94D049BB133111EBull;
+			return a_n ^ (a_n >> 31);
+		};
+		const auto hash = static_cast<std::uint32_t>(mix(mix(a_identity) ^ a_logId) >> 32);
+		return hash != 0 ? hash : 1;
+	}
 
 	[[nodiscard]] inline std::vector<std::uint8_t> Write(const Record& a_record)
 	{
@@ -40,6 +58,7 @@ namespace LootSaveRecord
 		const auto       count = (std::min)(a_record.moves.size(), MAX_MOVES);
 		w.U64(a_record.logId);
 		w.U32(a_record.next);
+		w.U32(a_record.owner);
 		w.U32(static_cast<std::uint32_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
 			const auto& move = a_record.moves[i];
@@ -64,6 +83,7 @@ namespace LootSaveRecord
 		Record           record;
 		record.logId = r.U64();
 		record.next = r.U32();
+		record.owner = r.U32();
 		const std::size_t count = r.U32();
 		if (count > MAX_MOVES || a_bytes.size() != HEAD_BYTES + count * MOVE_BYTES) {
 			return std::nullopt;

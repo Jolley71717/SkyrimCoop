@@ -967,6 +967,7 @@ namespace
 		struct Game
 		{
 			std::uint32_t          id = 0;
+			std::uint64_t          identity = 0;  // what its hello says (Protocol::Hello)
 			World                  world;
 			Ledger                 ledger;
 			TakenBook              taken;
@@ -990,6 +991,8 @@ namespace
 			log.Restart(77);
 			us.id = 1;
 			them.id = 2;
+			us.identity = 0x1234;
+			them.identity = 0x5678;
 			us.ledger.FirstTag(100);
 			them.ledger.FirstTag(9000);
 			for (auto* game : { &us, &them }) {
@@ -1099,7 +1102,7 @@ namespace
 			save.mark = a_game.ledger.Saved();
 			save.name = std::format("Save{}", ++saved);
 			a_game.saves.Note(save.name, save.mark, a_game.ledger.StillOut());
-			save.record = LootSaveRecord::Write({ save.mark.logId, save.mark.next, a_game.ledger.StillOut() });
+			save.record = LootSaveRecord::Write({ save.mark.logId, save.mark.next, LootSaveRecord::Owner(a_game.identity, save.mark.logId), a_game.ledger.StillOut() });
 			return save;
 		}
 		LootAsk Asks(Game& a_game)
@@ -1142,7 +1145,7 @@ namespace
 			a_game.taken.Clear();
 			a_game.empty.Clear();
 			a_game.outbox.clear();
-			const auto out = JudgeOut(!a_save.record.empty(), LootSaveRecord::Read(LootSaveRecord::VERSION, a_save.record), a_save.mark, a_game.saves.Of(a_save.name + ".ess", a_save.mark));
+			const auto out = JudgeOut(!a_save.record.empty(), LootSaveRecord::Read(LootSaveRecord::VERSION, a_save.record), a_save.mark, a_game.saves.Of(a_save.name + ".ess", a_save.mark), a_game.identity);
 			a_game.ledger.Loaded(a_save.mark, out.moves, now, a_known && out.Known());
 		}
 		void Loads(Game& a_game, const World& a_save)
@@ -2305,13 +2308,13 @@ TEST("loot save record: written and read; none at all from one cut short, longer
 	body.tag = 8;
 	body.spawner = 2;
 	const LootEntry              emptied{ .tag = 9, .holderId = 0x1A332, .count = 4, .kind = LootEntry::kEmptied };
-	const LootSaveRecord::Record record{ 0x1122334455667788, 9, { put, body, emptied } };
+	const LootSaveRecord::Record record{ 0x1122334455667788, 9, 0xA1B2C3D4, { put, body, emptied } };
 	const auto                   bytes = LootSaveRecord::Write(record);
 	const auto                   read = [](std::vector<std::uint8_t> a_bytes) { return LootSaveRecord::Read(LootSaveRecord::VERSION, a_bytes); };
 	CHECK(bytes.size() == LootSaveRecord::HEAD_BYTES + 3 * LootSaveRecord::MOVE_BYTES);
 	REQUIRE(read(bytes));
 	CHECK((*read(bytes) == record));
-	const LootSaveRecord::Record none{ 5, 1, {} };  // known that there were none
+	const LootSaveRecord::Record none{ 5, 1, 3, {} };  // known that there were none
 	REQUIRE(read(LootSaveRecord::Write(none)));
 	CHECK((*read(LootSaveRecord::Write(none)) == none));
 
@@ -2328,40 +2331,54 @@ TEST("loot save record: written and read; none at all from one cut short, longer
 		changed[a_at] = a_value;
 		return read(changed);
 	};
-	CHECK(!with(12, 0xFF));                                                                   // more moves than there are bytes
-	CHECK(!with(15, 0xFF));                                                                   // ... than any record holds
+	CHECK(!with(16, 0xFF));                                                                   // more moves than there are bytes
+	CHECK(!with(19, 0xFF));                                                                   // ... than any record holds
 	CHECK(!with(LootSaveRecord::HEAD_BYTES, 0));                                              // a move without a tag
 	CHECK(!with(LootSaveRecord::HEAD_BYTES + LootSaveRecord::MOVE_BYTES - 1, 9));             // of no kind
 	CHECK(!with(LootSaveRecord::HEAD_BYTES + 16, 0));                                         // of nothing
 	CHECK(!with(LootSaveRecord::HEAD_BYTES + 19, 0xFF));                                      // of too many
 
 	// The most a ledger can hold fits.
-	LootSaveRecord::Record full{ 1, 1, std::vector<LootEntry>(Ledger::MAX_OUT, put) };
+	LootSaveRecord::Record full{ 1, 1, 0, std::vector<LootEntry>(Ledger::MAX_OUT, put) };
 	const auto             most = LootSaveRecord::Write(full);
 	CHECK(most.size() == LootSaveRecord::MAX_BYTES);
 	REQUIRE(read(most));
 	CHECK(read(most)->moves.size() == Ledger::MAX_OUT);
 }
 
-TEST("loot save record: it speaks for the ledger it was written beside, and for no other")
+TEST("loot save record: it speaks for the ledger it was written beside, to the player who saved, and for no other")
 {
-	const LootSaveRecord::Record record{ 77, 9, { Put(0x1A332, 0xF, 5) } };
+	const LootSaveRecord::Record record{ 77, 9, LootSaveRecord::Owner(0x1234, 77), { Put(0x1A332, 0xF, 5) } };
 	using From = OutAtSave::From;
 	const Ledger::Mark                          mark{ .logId = 77, .next = 9 };
 	const std::optional<std::vector<LootEntry>> page{ std::vector<LootEntry>(2, Take(0xA, 0xF, 1)) };
-	const auto                                  own = JudgeOut(true, record, mark, page);
+	const auto                                  own = JudgeOut(true, record, mark, page, 0x1234);
 	CHECK(own.from == From::kRecord);
 	CHECK(own.moves.size() == 1);
 	CHECK(own.Known());
 	for (const Ledger::Mark other : { Ledger::Mark{ .logId = 78, .next = 9 }, Ledger::Mark{ .logId = 77, .next = 10 } }) {
-		CHECK(JudgeOut(true, record, other, std::nullopt).from == From::kIgnored);
-		CHECK(!JudgeOut(true, record, other, std::nullopt).Known());
-		CHECK(JudgeOut(true, record, other, page).from == From::kPage);  // this run knows it all the same
+		CHECK(JudgeOut(true, record, other, std::nullopt, 0x1234).from == From::kIgnored);
+		CHECK(!JudgeOut(true, record, other, std::nullopt, 0x1234).Known());
+		CHECK(JudgeOut(true, record, other, page, 0x1234).from == From::kPage);  // this run knows it all the same
 	}
-	CHECK(JudgeOut(true, std::nullopt, mark, std::nullopt).from == From::kIgnored);  // there, and not to be read
-	CHECK(JudgeOut(false, std::nullopt, mark, page).moves.size() == 2);
-	CHECK(JudgeOut(false, std::nullopt, mark, std::nullopt).from == From::kNowhere);
-	CHECK(JudgeOut(false, std::nullopt, mark, std::nullopt).Known());
+	CHECK(JudgeOut(true, std::nullopt, mark, std::nullopt, 0x1234).from == From::kIgnored);  // there, and not to be read
+	CHECK(JudgeOut(false, std::nullopt, mark, page, 0x1234).moves.size() == 2);
+	CHECK(JudgeOut(false, std::nullopt, mark, std::nullopt, 0x1234).from == From::kNowhere);
+	CHECK(JudgeOut(false, std::nullopt, mark, std::nullopt, 0x1234).Known());
+	// A friend's copy of the save, or a copy of a friend's: what was on its way is its player's to send. What this run remembers
+	// by the name is of another save then.
+	CHECK(JudgeOut(true, record, mark, std::nullopt, 0x5678).from == From::kIgnored);
+	CHECK(JudgeOut(true, record, mark, page, 0x5678).from == From::kIgnored);
+	// No identity to tell by, in the save or here.
+	auto nobodys = record;
+	nobodys.owner = LootSaveRecord::Owner(0, 77);
+	CHECK(nobodys.owner == 0);
+	CHECK(JudgeOut(true, nobodys, mark, std::nullopt, 0x1234).from == From::kIgnored);
+	CHECK(JudgeOut(true, nobodys, mark, std::nullopt, 0).from == From::kIgnored);
+	CHECK(JudgeOut(true, record, mark, page, 0).from == From::kPage);
+	// The number says who only beside its own log: the same player's is another in the next session's saves.
+	CHECK(LootSaveRecord::Owner(0x1234, 77) != LootSaveRecord::Owner(0x1234, 78));
+	CHECK(LootSaveRecord::Owner(0x1234, 77) != 0x1234);
 }
 
 TEST("loot and saves: a record that can't be used, of another ledger or cut short: a thing may be there twice, and none is lost")
@@ -2435,4 +2452,62 @@ TEST("loot and saves: robbed by us, then killed and looted by a friend, and aliv
 	Looting::Dies(s.us, 5);
 	CHECK(s.us.world.chest == 1);
 	CHECK(s.Same());
+}
+
+TEST("loot and saves: saved with a put on its way, and a new session since: what was there is counted with the put, at every load")
+{
+	for (const bool friends : { false, true }) {
+		Looting s{ 0, 5 };
+		s.lostOnTheWay = true;
+		s.Puts(s.us, 5);
+		const auto save = s.Saves(s.us);
+		s.lostOnTheWay = false;
+		s.log.Restart(78);
+		s.them.world.chest = 5;  // the friend's world has it: they heard it before the end
+		s.Joins(s.them);
+		s.Loads(s.us, save);
+		REQUIRE(s.us.world.chest == 5);
+		s.Takes(friends ? s.them : s.us, 3);
+		REQUIRE(s.Same());
+		s.Loads(s.us, save);
+		CHECK(s.us.told.size() == (friends ? 0u : 1u));
+		CHECK(s.us.world.chest == (friends ? 2 : 5));
+		CHECK(s.Same());
+		CHECK(s.All() == 10);
+	}
+}
+
+TEST("loot and saves: put into a chest a friend had just emptied, and the connection lost before we heard of either: still there after the return")
+{
+	Looting s{ 3, 5 };
+	s.lostOnTheWay = true;
+	s.Takes(s.them, 3);
+	REQUIRE(s.SaysEmpty(s.them));
+	s.Puts(s.us, 5);
+	s.lostOnTheWay = false;
+	s.Joins(s.them);
+	s.Joins(s.us);
+	CHECK(s.us.world.chest == 5);
+	CHECK(s.us.world.bags == 0);
+	CHECK(s.Same());
+	CHECK(s.All() == 13);
+}
+
+TEST("loot and saves: a copy of our save, our put still on its way, loaded by a friend: it is ours to send, never theirs")
+{
+	for (const bool friends : { false, true }) {
+		Looting s{ 0, 5 };
+		s.busy = true;
+		s.Puts(s.us, 5);
+		const auto save = s.Saves(s.us);
+		s.busy = false;
+		auto& loader = friends ? s.them : s.us;
+		Looting::Restarts(loader);
+		s.Loads(loader, save);
+		s.now += Ledger::AGAIN_AFTER;
+		s.Flushes(loader);
+		CHECK(loader.world.chest == 5);
+		CHECK(loader.told.empty());
+		CHECK(s.log.From(1).size() == (friends ? 0u : 1u));
+	}
 }
