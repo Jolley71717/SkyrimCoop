@@ -34,7 +34,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Graphics memory (new in 0.3.1) | Skyrim 1.7's own leak is fixed, based on DwemerEngineer's fix ([docs/TEXTURE-LEAK.md](TEXTURE-LEAK.md)) |
 | Things lying in the world (new in 0.3.2) | Once one of you takes the sword from the table, it is gone for the others too |
 | Kill moves (new in 0.3.3) | A friend's kill move plays in your game too, and its victim dies once. Tried on 1.7.104 with bots as the friends, not yet with two people. One on a friend's own character isn't shown yet |
-| Dropped items in your saves (new in 0.3.3) | An item you drop in a session is no longer lost or doubled when you save, load or leave: it comes back where it lay, or in your pack if that place is gone. Tried on 1.7.104 with a bot as the friend. Saves from older versions aren't repaired |
+| Dropped items in your saves (new in 0.3.3) | An item you drop in a session is no longer lost or doubled when you save, load or leave: it comes back where it lay, or in your pack if that place is gone. If a friend picks it up after you saved and you load that save outside the session, you each have one. Tried on 1.7.104 with a bot as the friend. Saves from older versions aren't repaired |
 | Quitting in a fight (new in 0.3.3) | Quitting while the enemy you are fighting is under your crosshair no longer crashes the game. Tried on 1.7.104, outside a session |
 
 <!-- 0.3.3: a row for anything else merged before the release goes at the end of the table above. -->
