@@ -1655,9 +1655,20 @@ namespace DropSync
 			std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count());
 	}
 
-	void AfterLoad()
+	void AfterLoad(bool a_worked)
 	{
 		std::lock_guard guard{ stateLock };
+		if (!a_worked) {
+			// Our player is in the world they were in, or on the way to the main menu: all we keep is still that world's. Emptied, the
+			// server took ours lying in the session for back with us, and laid down again what we had taken.
+			loadedRecord.reset();
+			loadedOut.clear();
+			loadedOwed.clear();
+			loadedNames.clear();
+			logs::warn("Drops: the load failed; what we know of this world's dropped items stays as it was ({} session(s) in the record, {} lying)", record.Sessions(),
+				lying.Size());
+			return;
+		}
 		// The world before the load is gone, its references with it: none of ours is touched again.
 		copies.clear();
 		copyBases.clear();
@@ -1773,7 +1784,7 @@ namespace DropSync
 			loadedOwed.clear();
 			loadedNames.clear();
 		}
-		AfterLoad();
+		AfterLoad(true);
 	}
 
 	void Clear()

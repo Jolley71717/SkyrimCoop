@@ -432,7 +432,7 @@ namespace
 			WorldClock::AfterLoad();     // ... and its clock: the save's day count and timescale, lined up with the owner's again
 			Conversations::AfterLoad();  // ... and our conversation, read afresh
 			LootSync::AfterLoad(a_msg->data != nullptr);  // ... and its loot: the save's ledger, the session's moves it lacks asked for
-			DropSync::AfterLoad();       // ... and its dropped items: the save's record, told to the session
+			DropSync::AfterLoad(a_msg->data != nullptr);  // ... and its dropped items: the save's record, told to the session
 			MapShare::AfterLoad();       // what the session found goes on the loaded save's map
 			Pickups::AfterLoad();        // ... and what players took from the world: the session's asked for again
 			Traps::AfterLoad();          // ... and its traps: the session's words asked for again

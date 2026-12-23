@@ -63,7 +63,9 @@ namespace DropSync
 
 	// A save was loaded (its co-save read first) or a new game started: the copies of the world before are forgotten,
 	// those the save kept removed, the record is the save's (none for a new game), and it is sent again in a session.
-	void AfterLoad();
+	// a_worked false (kPostLoadGame's word): nothing changes. The game says so only of a save that needs content it lacks, before it
+	// touches the world our player is in (+618970; SE +57D1A0, ID 34677), and "No" in its box leaves them there (+62CD70).
+	void AfterLoad(bool a_worked);
 	void NewGame();
 
 	// The session ended: our items lying there go back to our world, the others' copies go.
