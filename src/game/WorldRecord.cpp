@@ -288,14 +288,41 @@ namespace WorldRecord
 		return has;
 	}
 
-	bool Owe(const Protocol::RefState& a_state)
+	namespace
 	{
-		return !hooked || !IsHost() || kept.With([&](Record& a_record) { return a_record.Note(a_state, true); });
+		// Whether the game will put a_cell back as it is next entered.
+		bool DueReset(std::uint32_t a_cell) { return a_cell != 0 && Judge(FactsOf(a_cell)) == Fate::kResets; }
 	}
 
-	bool Owe(const Protocol::Trap& a_trap)
+	bool Owe(const Protocol::RefState& a_state, bool a_live)
 	{
-		return !hooked || !IsHost() || kept.With([&](Record& a_record) { return a_record.Note(a_trap, true); });
+		if (!hooked || !IsHost()) {
+			return true;
+		}
+		const auto cell = kept.With([&](Record& a_record) {
+			const auto door = a_record.FindDoor(a_state.refId);
+			return door ? door->state.cell : 0u;
+		});
+		const bool newer = a_live && DueReset(cell);
+		return kept.With([&](Record& a_record) { return a_record.Note(a_state, true, newer); });
+	}
+
+	bool Owe(const Protocol::Trap& a_trap, bool a_live)
+	{
+		if (!hooked || !IsHost()) {
+			return true;
+		}
+		const auto cell = kept.With([&](Record& a_record) {
+			const auto spent = a_record.FindTrap(a_trap.ref);
+			return spent ? spent->trap.cell : 0u;
+		});
+		const bool newer = a_live && DueReset(cell);
+		return kept.With([&](Record& a_record) { return a_record.Note(a_trap, true, newer); });
+	}
+
+	bool Keeps(std::uint32_t a_door)
+	{
+		return !hooked || !IsHost() || kept.With([&](Record& a_record) { return a_record.FindDoor(a_door) != nullptr; });
 	}
 
 	namespace

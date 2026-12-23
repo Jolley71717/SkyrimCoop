@@ -92,6 +92,9 @@ namespace OldWords
 		RefState Heard(const RefState& a_word, std::uint32_t a_ourId, bool a_late)
 		{
 			auto&      known = said.try_emplace(a_word.refId).first->second;
+			if (a_word.playerId != 0 && a_word.playerId != a_ourId && !a_late) {
+				friends.insert(a_word.refId);
+			}
 			const bool own = a_word.playerId == a_ourId && mine.contains(a_word.refId);
 			auto       out = a_word;
 			Part(a_word.open, known.word.open, RefState::kUnknown, kOpen, known.old, own, a_late, out.open);
@@ -108,6 +111,7 @@ namespace OldWords
 		void Sent(const RefState& a_word)
 		{
 			mine.insert(a_word.refId);
+			friends.erase(a_word.refId);
 			auto& known = said[a_word.refId];
 			if (a_word.open != RefState::kUnknown) {
 				known.word.open = a_word.open;
@@ -127,6 +131,7 @@ namespace OldWords
 		void NewWorld()
 		{
 			mine.clear();
+			friends.clear();
 			for (auto& [ref, known] : said) {
 				known.old = kOpen | kLocked | kLevel;
 			}
@@ -135,8 +140,12 @@ namespace OldWords
 		void Clear()
 		{
 			mine.clear();
+			friends.clear();
 			said.clear();
 		}
+
+		// Whether a friend was the last to change that door in this world, this session: our loads don't undo it.
+		[[nodiscard]] bool Friends(std::uint32_t a_ref) const { return friends.contains(a_ref); }
 
 	private:
 		enum : std::uint32_t
@@ -167,6 +176,7 @@ namespace OldWords
 
 		std::unordered_map<std::uint32_t, Known> said;  // every door the session said something of
 		std::unordered_set<std::uint32_t>        mine;  // those our game said something of in this world
+		std::unordered_set<std::uint32_t>        friends;  // those a friend said something of since
 	};
 
 	// The same for the traps: one word each.

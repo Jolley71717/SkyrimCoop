@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 // Doors, locks and mechanisms as one class (docs/DESIGN.md, "Doors, locks and mechanisms"): which of a reference's
@@ -522,8 +523,12 @@ namespace RefRules
 	{
 	public:
 		// False: dropped (full).
-		bool Add(const RefState& a_state)
+		// a_whileKept: it goes once the host's record has no word on that reference any more (DropGone).
+		bool Add(const RefState& a_state, bool a_whileKept = false)
 		{
+			if (!a_whileKept) {
+				whileKept.erase(a_state.refId);
+			}
 			if (const auto it = waiting.find(a_state.refId); it != waiting.end()) {
 				it->second = Protocol::MergeRefState(it->second, a_state);
 				return true;
@@ -533,10 +538,24 @@ namespace RefRules
 				return false;
 			}
 			waiting.emplace(a_state.refId, a_state);
+			if (a_whileKept) {
+				whileKept.insert(a_state.refId);
+			}
 			return true;
 		}
 
-		void Remove(std::uint32_t a_refId) { waiting.erase(a_refId); }
+		void Remove(std::uint32_t a_refId)
+		{
+			waiting.erase(a_refId);
+			whileKept.erase(a_refId);
+		}
+
+		// Before any is made: those the record has lost (a_keeps) are of a cell the game has put back since.
+		template <class Keeps>
+		void DropGone(Keeps a_keeps)
+		{
+			std::erase_if(whileKept, [&](std::uint32_t a_refId) { return !a_keeps(a_refId) && (waiting.erase(a_refId), true); });
+		}
 
 		[[nodiscard]] std::vector<RefState> All() const
 		{
@@ -551,10 +570,15 @@ namespace RefRules
 		[[nodiscard]] std::size_t   Size() const { return waiting.size(); }
 		[[nodiscard]] std::uint64_t Dropped() const { return dropped; }
 
-		void Clear() { waiting.clear(); }
+		void Clear()
+		{
+			waiting.clear();
+			whileKept.clear();
+		}
 
 	private:
 		std::unordered_map<std::uint32_t, RefState> waiting;
+		std::unordered_set<std::uint32_t>           whileKept;
 		std::uint64_t                               dropped = 0;
 	};
 

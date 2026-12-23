@@ -875,3 +875,22 @@ TEST("ref rules: a door the session has no word on any more is news as it is sai
 	book.Forget(0x10);
 	CHECK(book.News(open));
 }
+
+TEST("refs: a word that waits while the host's record has it goes once the record has lost it, any other stays")
+{
+	const auto        word = [](std::uint32_t a_ref) { return Protocol::RefState{ .refId = a_ref, .open = Protocol::RefState::kYes }; };
+	RefRules::Pending pending;
+	pending.Add(word(0x10), true);
+	pending.Add(word(0x11), true);
+	pending.Add(word(0x12));
+	pending.Add(word(0x13), true);
+	pending.Add(word(0x13));  // a friend says it now: it waits whatever the record has
+	pending.DropGone([](std::uint32_t a_ref) { return a_ref == 0x10; });
+	CHECK(pending.Size() == 3);
+	pending.Remove(0x11);
+	pending.Remove(0x10);
+	CHECK(pending.Size() == 2);
+	pending.Add(word(0x10));
+	pending.DropGone([](std::uint32_t) { return false; });
+	CHECK(pending.Size() == 3);
+}

@@ -172,6 +172,33 @@ TEST("world record: what this world has already is not owed when the session say
 	CHECK((bare.ForgetMade(CELL) == std::vector<std::uint32_t>{ 0x11 }));
 }
 
+TEST("world record: a friend's word of a moment ago outlives the reset its cell is due, though this world had it so already")
+{
+	// The door stands open and the trap spent in this world, in a cell that will be put back as it is next entered.
+	const auto run = [](bool a_newer) {
+		Record record;
+		record.world = 7;
+		record.Note(Door(0x10, RefState::kYes));
+		record.Note(Wire(0x20));
+		CHECK(record.Note(Door(0x10, RefState::kYes), true, a_newer) == a_newer);
+		CHECK(record.Note(Wire(0x20), true, a_newer) == a_newer);
+		CHECK(record.Owed() == (a_newer ? 2u : 0u));
+		const auto gone = record.ForgetMade(CELL);  // what the server is told to forget too
+		return std::pair{ gone.size(), record.Doors() + record.Traps() };
+	};
+	CHECK((run(true) == std::pair{ std::size_t{ 0 }, std::size_t{ 2 } }));
+	CHECK((run(false) == std::pair{ std::size_t{ 2 }, std::size_t{ 0 } }));
+}
+
+TEST("world record: our own world's word back does not wait to be made; one that changes something, or a friend's, does")
+{
+	CHECK(Waits(true, false, false, true) == Wait::kYes);
+	CHECK(Waits(false, true, false, true) == Wait::kYes);        // said just now
+	CHECK(Waits(false, false, false, false) == Wait::kYes);      // no world yet: the record is not this one's
+	CHECK(Waits(false, false, false, true) == Wait::kNo);
+	CHECK(Waits(false, false, true, true) == Wait::kWhileKept);  // a friend opened what a quest had locked, and we loaded
+}
+
 TEST("world record: past its most the entry said longest ago is forgotten, never the new one")
 {
 	Record record;

@@ -21,6 +21,7 @@
 #include "game/VtableHook.h"
 #include "game/WayBack.h"
 #include "game/WorldRecord.h"
+#include "game/WorldRecordRules.h"
 #include "net/FormsCommand.h"
 
 #include <atomic>
@@ -2096,6 +2097,7 @@ namespace WorldObjects
 		// Everything this game knew of the session's doors, forgotten (a welcome, a load, the session's end).
 		void Forget()
 		{
+			listBehind = 0;
 			book.Clear();
 			outbox.Clear();
 			pending.Clear();
@@ -2248,6 +2250,7 @@ namespace WorldObjects
 		// The words that wait: for their reference to load, or for a friend's use made here to settle.
 		if (now >= nextRetry && pending.Size() != 0 && !settle.Active(now)) {
 			nextRetry = now + RefRules::RETRY_EVERY;
+			pending.DropGone([](std::uint32_t a_door) { return WorldRecord::Keeps(a_door); });
 			for (const auto& want : pending.All()) {
 				if (Apply(want)) {
 					pending.Remove(want.refId);
@@ -2382,7 +2385,8 @@ namespace WorldObjects
 			return;
 		}
 		const auto want = book.Known(a_state.refId).value_or(a_state);
-		if (a_state.playerId == 0) {
+		const bool live = a_state.playerId != 0;
+		if (!live) {
 			Late(a_state);  // the session's word again, or the host's world's: not something done just now
 		} else {
 			late.Drop(a_state.refId);
@@ -2390,17 +2394,18 @@ namespace WorldObjects
 		if (a_state.open != RefState::kUnknown && settle.Active(Clock::now())) {
 			// A friend's use is being made here: its script moves this first (RefRules::Settle), the word after.
 			++counts.settled;
-			WorldRecord::Owe(want);
+			WorldRecord::Owe(want, live);
 			pending.Add(want);
 			return;
 		}
 		if (!LocalPlayer::InWorld() || !Apply(want)) {
 			++counts.waited;
-			if (!WorldRecord::Owe(want) && a_state.playerId == 0 && LocalPlayer::InWorld()) {
+			const auto wait = WorldRecordRules::Waits(WorldRecord::Owe(want, live), live, words.Friends(want.refId), LocalPlayer::InWorld());
+			if (wait == WorldRecordRules::Wait::kNo) {
 				pending.Remove(want.refId);  // our own world's word back: made again after a reset of the cell it would undo it
 				return;
 			}
-			pending.Add(want);
+			pending.Add(want, wait == WorldRecordRules::Wait::kWhileKept);
 		} else {
 			pending.Remove(want.refId);
 		}
