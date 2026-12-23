@@ -99,6 +99,8 @@ bot's flag left out, before it counts.
 | `expect rules <ref> <table> ...` | `describe <ref>` as fast as it answers, all its fields ([below](#expect-rules-a-bodys-states-against-a-table)) |
 | `expect passes <ref> <field> <v1,v2,...> [seconds] [<field>=<value> ...]` | `describe <ref>` as fast as it answers (about once a frame): the field goes through these values, each right after the one before, with the other fields so in every reading on the way |
 | `aim <ref> [tries]` | `lookat <ref> aim` (the virtual pad turns the view), then `pickinfo <ref>` until its `target=` is the ref (a thing that is no actor: the floor at it, then a little past it, `lookat <x> <y> ground`); `lookat stop` after |
+| `place <ref> <x> <y> <z> <angle>` | puts it there (`console player.setpos` and `setangle` for 14, else `moveto` beside our player and `setangle`), then reads `describe <ref>` until place, height and facing are right in two looks a second apart (20 units sideways, 25 up or down, 45 degrees); not so in 5 s, it is moved once more (one who walks off is slowed first, and the answer says how far it goes in a second); still not, the check fails with what was read after each move. For a scene's set-up, before what is judged, never during it |
+| `placed <ref\|'standin N'> <x> <y> <z> <angle>` | the same two looks for up to 10 s, and nobody is moved: for a friend's stand-in, which the bot places |
 | `press <ref> <command...>` | `pickinfo <ref>`: the command only when the crosshair is on the ref |
 | the game's log | `log path` once, `log flush` before each read |
 
