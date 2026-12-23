@@ -28,7 +28,9 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 180 to 183 | The host's world remembered, for who joins later | `kHostRefs`, `kHostTraps`, `kHostWorld`, `kHostForgot` |
 | 184 | free | |
 | 185 to 188 | Asking before a player joins | `kJoinRule`, `kJoinWait`, `kJoinRequests`, `kJoinAnswer` |
-| 189 to 204 | free | |
+| 189 to 195 | free | |
+| 196 | Levers and pillars of the host's world | kept: `kPieceChanges`, not merged yet |
+| 197 to 204 | free | |
 | 205, 206 | Pings and shared waypoints | `kPing`, `kWaypoint` |
 | 207 to 209 | free | |
 | 210 to 212 | Text chat | `kChat`, `kRemoteChat`, `kChatRefused`; 213 and 214 kept for it |
