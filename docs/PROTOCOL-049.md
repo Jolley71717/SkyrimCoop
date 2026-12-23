@@ -2,6 +2,10 @@
 
 The numbers taken by the features of 0.4.0, in one place, so that no two take the same. A new one is written here in the same change that brings it. What each message says is in `common/Protocol.h`.
 
+## Must be updated before any release
+
+- **Trigger areas** are merged here at `6e9f3e3c` only to keep the conflicts solved. That state has a known fault: an older save of the same world, loaded in a session, lets the next walk into an area shut an open gate for everyone. No release may be made from this branch until the mended and reviewed state of `feature/trigger-areas` is merged.
+
 ## Message types
 
 | Numbers | Feature | Types |
