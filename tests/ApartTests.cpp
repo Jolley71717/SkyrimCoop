@@ -167,6 +167,60 @@ TEST("opening: a character made or changed in the shared world is alone while th
 	CHECK(!watch.SameWorld());
 }
 
+TEST("opening: a new game begun together is the others' world while its number is the same: a death's load keeps it, another save ends it")
+{
+	auto                   now = OpeningRules::Clock::now();
+	OpeningRules::Watch    watch;
+	OpeningRules::Together together;
+	const auto             begin = [&](std::uint64_t a_world, bool a_room) {
+		together.Set(a_room);
+		watch.NewGame(now);
+		CHECK(watch.Step(World(true, false, 70, false), now += 5s));
+		CHECK(!together.Loaded(a_world));  // no load under way
+	};
+	const auto load = [&](std::uint64_t a_from, std::uint64_t a_to) {
+		watch.Loading();
+		together.Loading(a_from);
+		const bool ended = together.Loaded(a_to);
+		CHECK(watch.Step(World(true, false, 80, false), now += 5s));  // made inside the opening
+		return ended;
+	};
+	const auto out = [&] {
+		CHECK(!watch.Step(World(false, true, 1000), now += 60s));
+		return together.On() && watch.PlayedOut();
+	};
+	begin(7, true);
+	CHECK(out());
+	begin(7, true);
+	CHECK(!load(7, 7));  // died in the opening: the same game
+	CHECK(!load(7, 7));
+	CHECK(out());
+	begin(7, true);
+	CHECK(load(7, 8));  // another character's save, made inside its own opening
+	CHECK(!out());      // the session is to be told anew: it holds the last world's quests and areas
+	begin(9, true);
+	CHECK(load(9, 8));
+	CHECK(!load(8, 9));  // back in the first: it went through another world, and the session with it
+	CHECK(!out());
+	begin(7, false);  // the main menu's own New
+	CHECK(!load(7, 8));
+	CHECK(!out());
+	// A second load asked for before the first is read: the world it all began in counts.
+	begin(7, true);
+	together.Loading(7);
+	together.Loading(8);
+	CHECK(together.Loaded(8));
+	begin(7, true);
+	together.Loading(7);
+	together.Loading(8);
+	CHECK(!together.Loaded(7));
+	CHECK(together.On());
+	// A load that failed, then a new game begun from the room.
+	together.Loading(8);
+	begin(9, true);
+	CHECK(out());
+}
+
 TEST("opening: every way out of the race menu brings its player back to the others")
 {
 	auto                now = OpeningRules::Clock::now();

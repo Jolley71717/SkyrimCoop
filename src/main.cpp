@@ -494,6 +494,7 @@ namespace
 			SharedRolls::AfterLoad();
 			RemotePlayers::AfterLoad();  // any stand-in the save brought back goes
 			WorldRecord::AfterLoad();    // the save's record of its doors and traps: the host's is told afresh
+			NewGame::Loaded();           // ... and which world it is: another one is not the new game begun together
 			WorldObjects::AfterLoad();   // the loaded world's doors are the save's: the session's words are asked for again
 			Keeps::AfterLoad();          // the script engine's functions that take from our player are asked about again
 			QuestSync::AfterLoad();      // ... and its quests: the host says them again, a friend asks for the session's
