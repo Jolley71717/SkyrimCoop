@@ -1722,6 +1722,51 @@ TEST("npc rules: an NPC at home in a cell we left is not ours to run, so the fri
 	CHECK(!HereToRun({ .has3D = true, .attached = true }, {}));
 }
 
+TEST("npc rules: an NPC that dies in a cell our player left is this game's to say, once, whoever runs it by then")
+{
+	using namespace NpcRules;
+	constexpr std::uint32_t BARD = 0x13491;
+	const auto              t = Steady::now();
+	const OursRead          left{ .on = true, .has3D = true };
+	const auto              keeps = [&](LeftBehind& a_left, bool a_dead, bool a_aliveUnrun, bool a_said, Clock::time_point a_at) {
+		const bool owed = a_left.Owes(BARD, a_dead, a_aliveUnrun, a_said, a_at);
+		a_left.ScanDone();
+		return HereToRun(left, { .deathOwed = owed });
+	};
+	// Left alive: not kept. Killed there by a script: kept, and asked for even from the friend who runs it alive by now.
+	LeftBehind behind;
+	CHECK(!keeps(behind, false, true, false, t));
+	CHECK(keeps(behind, true, false, false, t + 20s));
+	CHECK(SaysDeath(true, false, false, true));
+	CHECK(SaysDeath(false, false, false, true));
+	CHECK(keeps(behind, true, false, false, t + 21s));  // until it is said
+	CHECK(!keeps(behind, true, false, true, t + 22s));
+	CHECK(!SaysDeath(true, false, true, true));
+	CHECK(!keeps(behind, true, false, false, t + 23s));  // once
+	// Never granted (it follows a friend): given up, and not begun again.
+	LeftBehind refused;
+	CHECK(!keeps(refused, false, true, false, t));
+	CHECK(keeps(refused, true, false, false, t + 1s));
+	CHECK(keeps(refused, true, false, false, t + 1s + AWAY_DEATH_FOR - 1ms));
+	CHECK(!keeps(refused, true, false, false, t + 1s + AWAY_DEATH_FOR));
+	CHECK(!keeps(refused, true, false, false, t + 5min));
+	// It died in the very moment we left, between two scans.
+	LeftBehind atTheDoor;
+	CHECK(keeps(atTheDoor, true, true, false, t));
+	// A body that lay there before is nobody's to say; nor one that was here again, or out of the buffer, in between.
+	LeftBehind before;
+	CHECK(!keeps(before, true, false, false, t));
+	LeftBehind back;
+	CHECK(!keeps(back, false, true, false, t));
+	back.ScanDone();
+	CHECK(!keeps(back, true, false, false, t + 1s));
+	// As before for one here: said only when nobody ran it and we saw it alive.
+	CHECK(SaysDeath(false, true, false, false));
+	CHECK(!SaysDeath(true, true, false, false));
+	CHECK(!SaysDeath(false, false, false, false));
+	CHECK(!SaysDeath(false, true, true, false));
+}
+
 TEST("npc book: two games let go of an NPC at once, and whichever comes back first has it, however often")
 {
 	NpcBook::Book book;

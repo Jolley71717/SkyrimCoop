@@ -4,7 +4,7 @@
 # it is let go of, is in no save, and this game's own NPC is still at home, alive and untouched.
 #   tools\fastlane\fastlane.ps1 bringnpc
 # Stand anywhere: the lane jumps to a test hall and to Riverwood's inn. It writes and loads a save of its own, SkyrimCoopLane, and
-# no other. Load a save after it. About four minutes.
+# no other. An NPC killed in the inn just after our player left it is told to the friend. Load a save after it. About six minutes.
 title a friend's NPC whose home is far from here is seen, and ours stays at home
 
 step shown
@@ -122,12 +122,15 @@ wait 4
 set BODY 'npcs 0001348C' 'local=(FF[0-9A-F]{6}) '
 expect engine $BODY 3d == 1 10
 expect engine $BODY dead == 0
+set COUNT 'npcs 0001348C' ' baseDead=([0-9]+)' -- how many of him the game counts dead
 dev describe $BODY
 expect reply 'found=1 .* scripts=0( |$)' -- his base's scripts (a trainer's, a carrier's) are not on the copy
 wait until bot:killer 'do died 1348C' 20
 expect engine $BODY dead == 1 10 -- he dies as he does in the friend's game
 wait 3
 expect engine $BODY 3d == 1 -- and his body lies here
+dev npcs 0001348C
+expect reply ' local=$BODY .* dead=1 .* baseDead=$COUNT( |$)' -- the copy's death is not counted: ours lives yet
 dev describe $BODY
 expect reply 'found=1 .* scripts=0( |$)' -- still none of his base's scripts, after his death
 expect exit bot:killer 0
@@ -135,3 +138,46 @@ dev console 0001348C.moveto player -- set-up: our own comes here after it
 expect engine 0001348C 3d == 1 10
 expect engine 0001348C scripts >= 1 -- our own has them, as always
 expect engine 0001348C dead == 1 20 -- the session's death is his too, as always
+wait 1
+dev npcs 0001348C
+expect reply ' local=0001348C .* dead=1 .* baseDead=${COUNT+1}( |$)' -- and his own death is, once
+
+step killed-behind
+need game
+dev console set gamehour to 21.1
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60
+dev console 0003550C.moveto player -- set-up: the drunk of the village, and the smith
+dev console 00013482.moveto player
+wait 3
+expect engine 0003550C 3d == 1 10
+expect engine 00013482 3d == 1 10
+expect engine 0003550C life == 0
+expect engine 00013482 life == 0
+bot heir --radius 60 --seconds 85 --do '25:claim:13482:have'
+wait until bot:heir 'welcomed as player [0-9]+' 15 -- set-up: a friend, who hears of the deaths
+log HEIR bot:heir 'welcomed as player ([0-9]+)'
+dev npcs 0003550C
+expect reply ' role=run .*dead=0 ' -- both are ours to run while our player is in there
+dev npcs 00013482
+expect reply ' role=run .*dead=0 '
+dev console coc WarehouseBookshelves -- our player leaves them
+wait 4
+expect engine 14 3d == 1 60
+expect engine 0003550C 3d == 1 -- set-up: the game still has both in its buffer
+expect engine 00013482 3d == 1
+expect engine 0003550C dead == 0
+dev console 0003550C.kill -- as a quest's script does: nobody runs him
+expect engine 0003550C dead == 1 5
+wait until bot:heir 'npc 0003550C died killer [0-9]+$' 10 -- the friend is told
+wait until bot:heir 'owner 00013482 player $HEIR .ours.' 35 -- the friend's game has the smith now
+wait 6 -- longer than one who just changed hands is kept (TAKEOVER_COOLDOWN)
+expect engine 00013482 dead == 0
+dev console 00013482.kill
+expect engine 00013482 dead == 1 5
+wait until bot:heir 'npc 00013482 died killer [0-9]+$' 15 -- told as well, though the friend ran him alive
+wait 3
+expect bot:heir count 'npc 0003550C died' == 1 -- each once
+expect bot:heir count 'npc 00013482 died' == 1
+expect exit bot:heir 0

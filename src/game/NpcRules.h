@@ -11,6 +11,7 @@
 #include <deque>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -376,12 +377,64 @@ namespace NpcRules
 		bool ridden = false;    // by our player or an NPC we run: a mount goes with its rider
 		bool inPair = false;    // a kill move or another pair, or a kill of one still owed
 		bool crashing = false;  // a flyer's body still falls
+		bool deathOwed = false;  // it died there, and the session was not told (LeftBehind); whoever runs it
 	};
 	[[nodiscard]] constexpr bool HereToRun(const OursRead& a_read, const Held& a_held)
 	{
 		const auto ours = OursHere(a_read);
-		const bool held = a_held.followsUs || (a_held.runHere && (a_held.fighting || a_held.ridden || a_held.inPair || a_held.crashing));
+		const bool held = a_held.followsUs || a_held.deathOwed || (a_held.runHere && (a_held.fighting || a_held.ridden || a_held.inPair || a_held.crashing));
 		return a_read.on && a_read.has3D && (ours.drawn || ours.coming || held);
+	}
+	// The NPCs of a cell our player left that the engine still keeps in its buffer. One that was alive as we left and dies there
+	// (a quest's script kills it) is a death only this game knows of: it is this game's to say, as it was when the NPC was
+	// still ours to run, or a friend who runs it alive has it raised here as we come back. Asked for as a fight until it is
+	// said, or for AWAY_DEATH_FOR (the server refuses it: a friend's follower, one a friend fights).
+	inline constexpr auto AWAY_DEATH_FOR = 30s;
+	class LeftBehind
+	{
+	public:
+		// At each scan, for one not here to run otherwise. a_aliveUnrun: this game last had it alive with no other game running
+		// it (Loaded::aliveUnrun). a_said: the session has it dead. Whether its death is owed.
+		[[nodiscard]] bool Owes(std::uint32_t a_id, bool a_dead, bool a_aliveUnrun, bool a_said, Clock::time_point a_now)
+		{
+			seen.insert(a_id);
+			if (!a_dead) {
+				left[a_id].reset();
+				return false;
+			}
+			auto it = left.find(a_id);
+			if (a_said || (it == left.end() && !a_aliveUnrun)) {
+				left.erase(a_id);
+				return false;  // told, or dead before we left
+			}
+			if (it == left.end()) {
+				it = left.emplace(a_id, std::nullopt).first;
+			}
+			if (!it->second) {
+				it->second = a_now;
+			}
+			return a_now - *it->second < AWAY_DEATH_FOR;
+		}
+		// After each scan: one it did not ask of is here again, or out of the buffer.
+		void ScanDone()
+		{
+			std::erase_if(left, [&](const auto& a_one) { return !seen.contains(a_one.first); });
+			seen.clear();
+		}
+		void Clear()
+		{
+			left.clear();
+			seen.clear();
+		}
+
+	private:
+		std::map<std::uint32_t, std::optional<Clock::time_point>> left;  // since when it is dead there: none, alive
+		std::set<std::uint32_t>                                   seen;
+	};
+	// Whether a body another game does not have as ours is this game's to say (asked for as a fight, said once granted).
+	[[nodiscard]] constexpr bool SaysDeath(bool a_owned, bool a_aliveUnrun, bool a_sessionDead, bool a_deathOwed)
+	{
+		return !a_sessionDead && (a_deathOwed || (!a_owned && a_aliveUnrun));
 	}
 	enum class ShownBy
 	{

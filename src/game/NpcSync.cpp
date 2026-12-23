@@ -105,12 +105,14 @@ namespace NpcSync
 			};
 			std::optional<MoveKill>          moveKill;    // a friend's kill move still plays here on it: it dies in it
 			bool                             aliveUnrun = false;  // last seen alive while no other game ran it (a death here after is ours to say)
+			bool                             deathOwed = false;    // it died in a cell our player left, not said yet (NpcRules::LeftBehind)
 			bool                             raisedUnrun = false;  // raised here on purpose while another game ran it: asked for until it is ours
 			std::uint64_t                    castsSent = 0;  // its graph's cast events said (SpellRules::CastEvent), while we ran it
 			bool                             flying = false;  // the last state sent of it said it flies
 			NpcRules::Crash                  crash;           // its body's fall, once it died flying
 		};
 		std::map<Key, Loaded> loaded;
+		NpcRules::LeftBehind  leftBehind;  // the load order's NPCs still in the engine's buffer, in a cell our player left
 		// Our own spawns (a summon of our player's) gone from `loaded` because our engine deleted them, not unloaded: their
 		// release says so (ClaimWhy::kGone, protocol 45), so the others' copies go at once. Filled by Scan, sent by Frame.
 		std::set<Key> deletedSpawns;
@@ -1681,8 +1683,18 @@ namespace NpcSync
 					if (spawnCopies.contains(id) || RemotePlayers::IsOurs(actor.get())) {
 						continue;  // our stand-ins and the copies we placed are no NPC of this game's
 					}
-					if (!FormIds::IsRuntime(id) && !NpcRules::HereToRun(ReadOurs(actor.get()), HeldHere(actor.get(), player, a_now))) {
-						continue;  // in a cell our player left, which the engine only keeps in its buffer: let go of below
+					bool deathOwed = false;
+					if (!FormIds::IsRuntime(id)) {
+						const auto read = ReadOurs(actor.get());
+						auto       holds = HeldHere(actor.get(), player, a_now);
+						if (!NpcRules::HereToRun(read, holds)) {
+							const auto before = loaded.find(Key{ id, 0 });
+							const bool dead = actor->IsDead() && !Reanimated(actor.get());
+							holds.deathOwed = deathOwed = leftBehind.Owes(id, dead, before != loaded.end() && before->second.aliveUnrun, sessionDead.contains(Key{ id, 0 }), a_now);
+							if (!NpcRules::HereToRun(read, holds)) {
+								continue;  // in a cell our player left, which the engine only keeps in its buffer: let go of below
+							}
+						}
 					}
 					Key key{ id, 0 };
 					if (FormIds::IsRuntime(id)) {
@@ -1732,12 +1744,14 @@ namespace NpcSync
 					}
 					npc.kind = KindOf(actor.get());
 					npc.seen = a_now;
+					npc.deathOwed = deathOwed;
 					if (!actor->IsDead()) {
 						const auto owner = owners.find(key);
 						npc.aliveUnrun = owner == owners.end() || owner->second == ourId;
 					}
 				}
 			}
+			leftBehind.ScanDone();
 			std::erase_if(madeEnding, [&](const auto& a_entry) { return std::ranges::none_of(made, [&](const Made& a_m) { return a_m.id == a_entry.first; }); });
 			EndMades(made, a_now);
 			TendOurMade(madeSeen, a_now);
@@ -1910,10 +1924,10 @@ namespace NpcSync
 				// run, a trap's): then its death is this game's to say, so it is asked for as a fight and said once granted
 				// (SendFates). Refused, another game runs it: a copy here, whose killing blow goes there if our player
 				// killed it (CopyHealth::Seen::killedByUs), and which is raised if not. One that died here as a copy is
-				// its runner's to say, never ours.
+				// its runner's to say, never ours. One that died in a cell our player left is asked for whoever runs it.
 				bool sayDeath = false;
 				if (actor->IsDead() && !ours) {
-					if (owner != owners.end() || !npc.aliveUnrun || sessionDead.contains(key)) {
+					if (!NpcRules::SaysDeath(owner != owners.end(), npc.aliveUnrun, sessionDead.contains(key), npc.deathOwed)) {
 						continue;
 					}
 					sayDeath = true;
@@ -3385,6 +3399,7 @@ namespace NpcSync
 			struck.clear();
 		}
 		loaded.clear();
+		leftBehind.Clear();
 		sequences.Clear();
 		owners.clear();
 		active = false;
@@ -4010,6 +4025,7 @@ namespace NpcSync
 		othersCopyList.clear();
 		madeEnding.clear();
 		loaded.clear();
+		leftBehind.Clear();
 		// Our made NPCs and the copies kept as ours were the old world's: the new one's are seen and said afresh.
 		ourMade.clear();
 		adopted.clear();
@@ -4320,6 +4336,9 @@ namespace NpcSync
 					out += std::format(" health={:.0f} max={:.0f} essential={} protected={}", values->GetActorValue(RE::ActorValue::kHealth), actor->GetActorValueMax(RE::ActorValue::kHealth),
 						actor->IsEssential() ? 1 : 0, actor->IsProtected() ? 1 : 0);
 				}
+				// how many of its base died in this game, as it counts them (GetDeadCount): a copy's death adds none (KillPlaced)
+				const auto dead = DeadCountOf(actor->GetObjectReference());
+				out += std::format(" baseDead={}", dead ? *dead : 0);
 				// whom it fights here: targetsUs, our player is its combat target; fought, this game's fight with it counts
 				// (FIGHT_HOLD: what keeps this game's fight claim of it going; the rig's damage step holds its runner's)
 				const auto target = actor->GetActorRuntimeData().currentCombatTarget.get();
