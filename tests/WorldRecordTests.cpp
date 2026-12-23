@@ -298,7 +298,7 @@ TEST("world record: a save from before the areas were kept knows of none, and it
 	CHECK(!Record::Load(record.Save(), Same, Record::VERSION + 1));
 }
 
-TEST("world record: an older save brings back its own shorter list, so an area set off after it can start again")
+TEST("world record: an older save's list is shorter; what the session has besides is kept as not had here yet")
 {
 	Kept kept;
 	kept.With([](Record& a_record) {
@@ -310,7 +310,11 @@ TEST("world record: an older save brings back its own shorter list, so an area s
 	kept.NewWorld(*Record::Load(older, Same));  // loaded again
 	const auto stands = [](std::uint32_t) { return Fate::kStands; };
 	CHECK((kept.With([&](Record& a_record) { return a_record.TellAreas(stands); }) == std::vector<std::uint32_t>{ 0x30 }));
-	CHECK(kept.With([](Record& a_record) { return a_record.NoteArea(0x31, CELL); }) == Record::Noted::kNew);
+	CHECK((kept.HeardAreas(true, { 0x30, 0x31 }).notHere == std::vector<std::uint32_t>{ 0x31 }));  // the session's list
+	CHECK(kept.With([](Record& a_record) { return a_record.FindArea(0x30)->cell; }) == CELL);
+	CHECK((kept.AreasNotHere(true) == std::vector<std::uint32_t>{ 0x31 }));  // and the next save says it
+	CHECK(kept.SetOff(true, 0x31, CELL) == Record::Noted::kKnown);           // our player walked in
+	CHECK(kept.HeardAreas(true, { 0x30, 0x31 }).notHere.empty());
 	kept.NewWorld();  // another character, or a new game
 	CHECK(kept.With([](Record& a_record) { return a_record.Areas(); }) == 0);
 }
@@ -328,6 +332,7 @@ TEST("world record: a save opened outside a session, or in a friend's game, is n
 	CHECK(kept.SetOff(false, 0x32, CELL) == Record::Noted::kRefused);
 	CHECK(kept.SetOff(false, 0x31, CELL) == Record::Noted::kRefused);
 	CHECK(kept.AreasNotHere(false).empty());  // our player's walk alone is one as in any game
+	CHECK((kept.HeardAreas(false, { 0x30, 0x33 }).notHere == std::vector<std::uint32_t>{ 0x30, 0x33 }));  // a friend's save says nothing of them
 	kept.resets.Push({ .cell = CELL, .hour = 500, .reset = false, .alone = true }, kept.resets.World());  // the cell came in, no session
 	CHECK(now() == bytes);
 	CHECK((kept.AreasNotHere(true) == std::vector<std::uint32_t>{ 0x31 }));
@@ -348,6 +353,16 @@ TEST("world record: past their most no area is added, which is said once, and a 
 	CHECK(record.NoteArea(0x1000, OTHER_CELL) == Record::Noted::kKnown);
 	CHECK(record.Areas() == Record::MAX_AREAS);
 	CHECK(!record.FindArea(0x9000));
+	Kept full;
+	full.With([&](Record& a_record) {
+		for (std::uint32_t i = 0; i < Record::MAX_AREAS; ++i) {
+			a_record.NoteArea(0x1000 + i, CELL);
+		}
+	});
+	const auto heard = full.HeardAreas(true, { 0x1000, 0x9000, 0x9001 });
+	CHECK((heard.notHere == std::vector<std::uint32_t>{ 0x9000, 0x9001 }));  // waited for all the same
+	CHECK(heard.full == 0x9000);
+	CHECK(full.HeardAreas(true, { 0x9000 }).full == 0);  // said once
 	const auto bytes = record.Save();
 	CHECK(bytes.size() <= Record::MAX_BYTES);
 	REQUIRE(Record::Load(bytes, Same));
@@ -367,6 +382,15 @@ TEST("world record: an area started here goes with its cell's reset, one owed to
 	record.NoteArea(0x32, 0);
 	record.NoteArea(0x31, 0);  // a friend walked in again with the host away: it had started here all the same
 	CHECK(record.FindArea(0x31)->cell == OTHER_CELL);
+	// Walked into again where the cell is to be put back: newer than that reset, which leaves it.
+	Record again;
+	again.NoteArea(0x30, CELL);
+	again.NoteArea(0x31, CELL);
+	CHECK(again.NoteArea(0x30, 0, CELL) == Record::Noted::kKnown);
+	CHECK(again.NoteArea(0x31, 0, OTHER_CELL) == Record::Noted::kKnown);  // another cell's reset is none of its
+	CHECK((again.AreasNotHere() == std::vector<std::uint32_t>{ 0x30 }));
+	CHECK((again.ForgetMade(CELL) == std::vector<std::uint32_t>{ 0x31 }));
+	CHECK(again.FindArea(0x30));
 	// One in a cell the game will put back is not told: it may start again there, for everyone.
 	CHECK((record.TellAreas([](std::uint32_t a_cell) { return a_cell == CELL ? Fate::kResets : Fate::kUnknown; }) == std::vector<std::uint32_t>{ 0x31, 0x32 }));
 	CHECK((record.ForgetMade(CELL) == std::vector<std::uint32_t>{ 0x30 }));
@@ -425,7 +449,9 @@ TEST("server: a friend's walk into an area the host's save has done shuts no gat
 
 TEST("server: the host's remembered areas go to the friends here, only the host's are taken, and one put back is forgotten")
 {
-	Fixture f{ Hosted() };
+	auto options = Hosted();
+	options.maxPlayers = 5;
+	Fixture f{ options };
 	f.fake->SetLocal(1);
 	REQUIRE(f.Join(1, Fixture::MakeHello("Ada", HOST)));
 	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
@@ -444,13 +470,195 @@ TEST("server: the host's remembered areas go to the friends here, only the host'
 	const auto late = f.fake->WaitFor(3, Type(MT::kTriggersDone));
 	REQUIRE(late);
 	CHECK((Protocol::DecodeTriggersDone(*late)->refs == std::vector<std::uint32_t>{ 0x31, 0x32 }));
-	// The host loads an older save of this world: the session's list is that save's.
-	f.fake->Deliver(1, Protocol::Encode(Protocol::QuestReset{}, false));
-	f.fake->Deliver(1, say({ 0x31 }));
+	const auto load = [&](std::uint64_t a_world) {
+		f.fake->Deliver(1, Protocol::Encode(Protocol::HostWorld{ a_world }));
+		f.fake->Deliver(1, Protocol::Encode(Protocol::QuestReset{}, false));
+		f.fake->Deliver(1, say({ 0x31 }));
+		REQUIRE(f.fake->Settle());
+	};
+	const auto told = [&](PeerId a_peer) {
+		std::vector<std::uint32_t> out;
+		for (const auto& packet : f.fake->Take(a_peer)) {
+			if (Protocol::PeekType(packet) == MT::kTriggersDone) {
+				const auto refs = Protocol::DecodeTriggersDone(packet)->refs;
+				out.insert(out.end(), refs.begin(), refs.end());
+			}
+		}
+		return out;
+	};
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostWorld{ 7 }));
+	REQUIRE(f.fake->Settle());
+	told(1);
+	// The host loads an older save of this world: the session keeps its areas as it keeps its doors, and the host hears them.
+	load(7);
+	CHECK((told(1) == std::vector<std::uint32_t>{ 0x31, 0x32 }));
+	// A walk said before the friend's game heard of that load is of the same world, and kept.
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Activation{ .refId = 0x33, .seq = 1, .kind = Protocol::Activation::kTrigger }));
+	REQUIRE(f.fake->Settle());
 	REQUIRE(f.Join(4, Fixture::MakeHello("Di")));
-	const auto after = f.fake->WaitFor(4, Type(MT::kTriggersDone));
-	REQUIRE(after);
-	CHECK((Protocol::DecodeTriggersDone(*after)->refs == std::vector<std::uint32_t>{ 0x31 }));
+	REQUIRE(f.fake->Settle());
+	CHECK((told(4) == std::vector<std::uint32_t>{ 0x31, 0x32, 0x33 }));
+	// Another character: the list is what that one's save says, and a walk said before the friend's game heard of it is none.
+	load(8);
+	CHECK(told(1).empty());
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Activation{ .refId = 0x34, .seq = 2, .kind = Protocol::Activation::kTrigger }));
+	REQUIRE(f.fake->Settle());
+	REQUIRE(f.Join(5, Fixture::MakeHello("Ed")));
+	REQUIRE(f.fake->Settle());
+	CHECK((told(5) == std::vector<std::uint32_t>{ 0x31 }));
+	// Heard twice, both loads, that friend's walks count again.
+	f.fake->Deliver(2, Protocol::Writer{ MT::kQuestResetSeen }.Data());
+	f.fake->Deliver(2, Protocol::Writer{ MT::kQuestResetSeen }.Data());
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Activation{ .refId = 0x35, .seq = 3, .kind = Protocol::Activation::kTrigger }));
+	f.fake->Deliver(1, Protocol::Writer{ MT::kAskTriggers }.Data());
+	REQUIRE(f.fake->Settle());
+	CHECK((told(1) == std::vector<std::uint32_t>{ 0x31, 0x35 }));
+}
+
+namespace
+{
+	constexpr std::uint32_t AREA = 0x30;  // its script flips GATE
+	constexpr std::uint32_t GATE = 0x10;
+
+	// One player's game, as WorldObjects and WorldRecord drive the rules: an area whose script flips a gate, once in a world.
+	struct GateGame
+	{
+		bool                hosts = false;
+		Kept                kept;
+		TriggerRules::Walks walks;
+		RefRules::Settle    settle;
+		RefRules::Book      book;
+		bool                open = false;
+		bool                ran = false;
+
+		// The area's script, and what this game makes of the gate it moved. True: said to the session.
+		bool Script(TriggerRules::Clock::time_point a_now)
+		{
+			if (std::exchange(ran, true)) {
+				return false;
+			}
+			open = !open;
+			if (!settle.Active(a_now)) {
+				return true;
+			}
+			if (const auto back = RefRules::BackTo(settle, book, GATE, a_now)) {
+				open = back->open == RefState::kYes;
+			}
+			return false;
+		}
+
+		// The session's words, in their order.
+		void Hear(const std::vector<std::vector<std::uint8_t>>& a_packets, TriggerRules::Clock::time_point a_now)
+		{
+			for (const auto& packet : a_packets) {
+				if (Protocol::PeekType(packet) == MT::kRemoteRefState) {
+					const auto word = *Protocol::DecodeRefState(packet);
+					(void)book.Heard(word, hosts ? 1 : 2);
+					open = word.open == RefState::kYes;
+				} else if (Protocol::PeekType(packet) == MT::kQuestReset) {
+					if (hosts) {
+						walks.HostReset(kept.AreasNotHere(true));
+					}
+				} else if (Protocol::PeekType(packet) == MT::kHostWorld) {
+					if (!hosts) {
+						walks.NewWorld();
+					}
+				} else if (Protocol::PeekType(packet) == MT::kTriggersDone) {
+					for (const auto ref : kept.HeardAreas(hosts, Protocol::DecodeTriggersDone(packet)->refs).notHere) {
+						walks.Missed(ref);
+					}
+				} else if (Protocol::PeekType(packet) == MT::kRemoteActivate) {
+					const bool late = walks.Made(AREA, a_now);
+					TriggerRules::Sent(walks, settle, AREA, a_now, true, late);
+					kept.SetOff(hosts, AREA, CELL);
+					CHECK(!Script(a_now));
+				}
+			}
+		}
+	};
+
+	// The host saves, a friend's walk into an area opens a gate, the host loads that save, and someone walks in again: the
+	// friend, who has done it, or the host. Whether the gate is open then, in the host's game and in the friend's.
+	std::pair<bool, bool> GateAfterOlderSave(bool a_hostWalks)
+	{
+		Fixture f{ Hosted() };
+		f.fake->SetLocal(1);
+		REQUIRE(f.Join(1, Fixture::MakeHello("Ada", HOST)));
+		GateGame host{ .hosts = true };
+		GateGame friendly;
+		auto     now = TriggerRules::Clock::now();
+		const auto pass = [&] {
+			REQUIRE(f.fake->Settle());
+			host.Hear(f.fake->Take(1), now);
+			const auto toFriend = f.fake->Take(2);
+			friendly.Hear(toFriend, now);
+			for (const auto& packet : toFriend) {
+				if (Protocol::PeekType(packet) == MT::kQuestReset) {
+					f.fake->Deliver(2, Protocol::Writer{ MT::kQuestResetSeen }.Data());
+				}
+			}
+		};
+		// As the host's game says its world: its number, its ask for the doors, its reset, then what its save remembers.
+		const auto say = [&] {
+			f.fake->Deliver(1, Protocol::Encode(Protocol::HostWorld{ 7 }));
+			f.fake->Deliver(1, Protocol::Writer{ MT::kAskRefStates }.Data());
+			f.fake->Deliver(1, Protocol::Encode(Protocol::QuestReset{}, false));
+			const auto areas = host.kept.With([](Record& a_record) { return a_record.TellAreas([](std::uint32_t) { return Fate::kStands; }); });
+			for (auto& packet : Protocol::TriggerBatches(areas, MT::kHostTriggers)) {
+				f.fake->Deliver(1, std::move(packet));
+			}
+		};
+		// A walk by a_who, as WorldObjects says it: the walk, then what its script moved.
+		const auto walk = [&](GateGame& a_who, PeerId a_peer, std::uint32_t a_seq) {
+			const auto how = a_who.walks.Ours(AREA, now);
+			if (how == TriggerRules::Walk::kLate) {
+				a_who.settle.Late(now);
+			}
+			a_who.kept.SetOff(a_who.hosts, AREA, CELL);
+			if (how == TriggerRules::Walk::kSay) {
+				f.fake->Deliver(a_peer, Protocol::Encode(Protocol::Activation{ .refId = AREA, .seq = a_seq, .kind = Protocol::Activation::kTrigger }));
+			}
+			if (a_who.Script(now)) {
+				f.fake->Deliver(a_peer, Protocol::Encode(Door(GATE, a_who.open ? RefState::kYes : RefState::kNo)));
+			}
+			pass();
+		};
+		host.kept.With([](Record& a_record) { a_record.world = 7; });
+		say();
+		REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+		pass();
+		const auto older = host.kept.With([](Record& a_record) { return a_record.Save(); });  // the gate shut, nobody walked in
+		walk(friendly, 2, 1);
+		REQUIRE((host.open && friendly.open));
+		// The load: that save's record, gate and script; the game's own notes of walks and words start afresh.
+		now += std::chrono::seconds(60);
+		host.kept.NewWorld(*Record::Load(older, Same));
+		host.walks.Clear();
+		host.settle.Clear();
+		host.book = {};
+		host.open = host.ran = false;
+		say();
+		pass();
+		REQUIRE((host.open && friendly.open));  // the session's word on the gate, made in the host's world
+		now += std::chrono::seconds(60);
+		if (a_hostWalks) {
+			walk(host, 1, 1);
+		} else {
+			walk(friendly, 2, 2);
+		}
+		CHECK(host.ran);  // the host's own script did run
+		return { host.open, friendly.open };
+	}
+}
+
+TEST("server: the host loads an older save of the same world, a friend walks in again: the gate the area opened stays open")
+{
+	CHECK((GateAfterOlderSave(false) == std::pair{ true, true }));
+}
+
+TEST("server: the host loads an older save of the same world and walks in: the gate the area opened stays open")
+{
+	CHECK((GateAfterOlderSave(true) == std::pair{ true, true }));
 }
 
 // ---- a cell's reset -----------------------------------------------------------------------------------------------

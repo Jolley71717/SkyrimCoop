@@ -193,7 +193,8 @@ namespace Protocol
 	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
 	// 49: the trigger areas the group has set off (docs/DESIGN.md "Trigger areas", message types 160-164): the server keeps
 	//    them for whoever was not there, so a late walk into one starts it for that player and not for everyone again, and the
-	//    host's save remembers them (kHostTriggers).
+	//    host's save remembers them (kHostTriggers). The host's load of an older save of the same world leaves the session's
+	//    list as it leaves its doors, and the host hears it after its reset; another world (kHostWorld) ends it.
 	// 49: a door's or a trap's word says the cell it stands in (RefState::cell, Trap::cell), and the host's game says what its
 	//    world remembers of both when it hosts and after a load (kHostRefs, kHostTraps; docs/DESIGN.md, "The world's record"),
 	//    which world that is (kHostWorld: another one's doors and traps are not the session's any more) and what its game put
@@ -331,7 +332,7 @@ namespace Protocol
 		kMadeEffects = 100,  // client -> server -> the NPC's runner alone, reliable: our player's own enchantments' and poisons' effects on copies
 		kLooks = 101,        // both ways: an effect that took hold here on an NPC or our player, for its look; the server names the sender
 		kAllies = 102,       // both ways, reliable: the NPCs a game runs that follow its player, all of them; the server names the player
-		kTriggersDone = 160,  // server -> one game, reliable: the trigger areas the group has set off (to a joiner and an asker)
+		kTriggersDone = 160,  // server -> one game, reliable: the trigger areas the group has set off (to a joiner, an asker, and the host after its reset)
 		kAskTriggers = 161,   // client -> server, reliable: send me those again (after a load)
 		kHostTriggers = 162,  // host -> server, reliable: those its world remembers from before (its record), after its reset (kQuestReset)
 		kHostRefs = 180,     // host -> server, reliable: its world's doors and locks from before this session (its record)

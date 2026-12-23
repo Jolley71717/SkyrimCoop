@@ -1993,6 +1993,10 @@ namespace WorldObjects
 		pending.Clear();
 		late.Clear();
 		again.Clear();
+		{
+			std::lock_guard guard{ walksLock };
+			walks.NewWorld();
+		}
 		askAgain = ourId != 0;
 	}
 
@@ -2047,20 +2051,29 @@ namespace WorldObjects
 
 	void HostReset()
 	{
-		const auto notHere = WorldRecord::AreasNotHere();  // the host's: its own save's; none in a friend's game
+		const auto notHere = WorldRecord::AreasNotHere();
 		std::lock_guard guard{ walksLock };
 		walks.HostReset(notHere);
 	}
 
 	void HeardTriggers(const Protocol::TriggersDone& a_done)
 	{
-		std::lock_guard guard{ walksLock };
-		for (const auto ref : a_done.refs) {
-			if (RefRules::Shareable(ref)) {
+		if (QuestSync::AwaitsReset()) {
+			return;  // the host's: it may be of the world before its load; the session's list follows the reset
+		}
+		auto refs = a_done.refs;
+		std::erase_if(refs, [](std::uint32_t a_ref) { return !RefRules::Shareable(a_ref); });
+		const auto waits = WorldRecord::HeardAreas(refs);
+		{
+			std::lock_guard guard{ walksLock };
+			for (const auto ref : waits) {
 				walks.Missed(ref);
 			}
 		}
 		triggerCounts.kept += a_done.refs.size();
+		if (QuestSync::HostsWorld()) {
+			logs::info("World: the session has {} trigger area(s) set off; {} of them this world has not had: each starts here alone as our player walks in", refs.size(), waits.size());
+		}
 	}
 
 	void Used(const Protocol::Activation& a_use)
@@ -2096,6 +2109,7 @@ namespace WorldObjects
 				here.friendNear = here.stage && QuestSync::FriendNear(a_use.playerId);
 			}
 			auto verdict = TriggerRules::Verdict::kNotLoaded;
+			bool wasMissed = false;  // the group had set it off before, without this game
 			{
 				std::lock_guard guard{ walksLock };
 				here.ourLately = walks.OursLately(a_use.refId, now);
@@ -2103,7 +2117,7 @@ namespace WorldObjects
 				if (TriggerRules::Keeps(verdict) && RefRules::Shareable(a_use.refId)) {
 					walks.Missed(a_use.refId);
 				} else if (verdict == TriggerRules::Verdict::kSetOff) {
-					walks.Made(a_use.refId, now, area.state);
+					wasMissed = walks.Made(a_use.refId, now, area.state);
 				}
 			}
 			mirror.UseHeard(a_use.playerId, a_use.seq, now);
@@ -2112,7 +2126,7 @@ namespace WorldObjects
 			const bool sent = verdict == TriggerRules::Verdict::kSetOff && SetOff(ref, Player());
 			if (verdict == TriggerRules::Verdict::kSetOff) {
 				std::lock_guard guard{ walksLock };
-				TriggerRules::Sent(walks, settle, a_use.refId, now, sent);
+				TriggerRules::Sent(walks, settle, a_use.refId, now, sent, wasMissed);
 			}
 			WorldRecord::SetOff(a_use.refId, TriggerRules::StartedHere(verdict, sent) ? WorldRecord::CellOf(ref) : 0);
 			lastTrigger = verdict == TriggerRules::Verdict::kSetOff && !sent ? "the script machine took no event" : TriggerRules::VerdictName(verdict);

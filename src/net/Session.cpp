@@ -402,7 +402,7 @@ namespace Session
 				break;
 			case Protocol::MessageType::kHostWorld:
 				if (const auto msg = Protocol::DecodeHostWorld(a_data); msg && welcomed && WorldRecord::Heard(*msg)) {
-					logs::info("Session: the host is in another world: its doors and traps are asked for afresh");
+					logs::info("Session: the host is in another world: its doors, traps and trigger areas are asked for afresh");
 					WorldObjects::HostWorldNew();
 					Traps::HostWorldNew();
 				}
@@ -444,11 +444,11 @@ namespace Session
 				break;
 			case Protocol::MessageType::kQuestReset:
 				if (const auto msg = Protocol::DecodeQuestReset(a_data, true); msg && welcomed) {
-					WorldObjects::HostReset();  // the host's own too: what it heard of trigger areas until now was of its world before
 					if (msg->playerId != playerId) {
 						QuestSync::HostReset(msg->playerId);
 						QuestRewards::HostReset(msg->playerId);  // ... and the rewards heard from its world before are dropped
 					} else {
+						WorldObjects::HostReset();
 						QuestSync::ResetEchoed();  // our own reset, back from the server after every word it passed on before it
 					}
 				}

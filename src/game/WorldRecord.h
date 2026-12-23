@@ -42,6 +42,9 @@ namespace WorldRecord
 	void SetOff(std::uint32_t a_area, std::uint32_t a_cell);
 	// The host's: those its save remembers that this world has not had yet. None in any other game.
 	[[nodiscard]] std::vector<std::uint32_t> AreasNotHere();
+	// The session's list, heard: those this world has not had. In the host's game its save's own are left out, and one it
+	// lacks (an older save of this world) is kept from now on; any other game's save says nothing of them, so all.
+	[[nodiscard]] std::vector<std::uint32_t> HeardAreas(const std::vector<std::uint32_t>& a_areas);
 
 	// The host's game, from its welcome or a load until the server has heard which world it is in now: the session's words on
 	// doors and traps are of the world before, and are not made.

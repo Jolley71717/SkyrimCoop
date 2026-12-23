@@ -196,14 +196,18 @@ namespace WorldRecordRules
 			kStillFull,  // ... and any after it
 		};
 
-		// The group set a_ref off: it started here too, in a_cell, or (0) not yet.
-		Noted NoteArea(std::uint32_t a_ref, std::uint32_t a_cell)
+		// The group set a_ref off: it started here too, in a_cell, or (0) not yet. One that had started here before keeps its
+		// cell then, unless that is a_resets, a cell the game will put back as it is next entered: this walk is newer than the
+		// reset to come, which must not forget it, and this world has not had it since.
+		Noted NoteArea(std::uint32_t a_ref, std::uint32_t a_cell, std::uint32_t a_resets = 0)
 		{
 			if (a_ref == 0 || FormIds::IsRuntime(a_ref)) {
 				return Noted::kRefused;
 			}
 			if (const auto it = areas.find(a_ref); it != areas.end()) {
-				it->second.cell = a_cell != 0 ? a_cell : it->second.cell;
+				if (a_cell != 0 || it->second.cell == a_resets) {
+					it->second.cell = a_cell;
+				}
 				return Noted::kKnown;
 			}
 			if (areas.size() >= MAX_AREAS) {
@@ -602,14 +606,41 @@ namespace WorldRecordRules
 
 		// The group set a trigger area off (Record::NoteArea): kept by the game that hosts alone. A save opened outside a
 		// session, or a friend's, is never changed by the session's areas.
-		Record::Noted SetOff(bool a_hosting, std::uint32_t a_area, std::uint32_t a_cell)
+		Record::Noted SetOff(bool a_hosting, std::uint32_t a_area, std::uint32_t a_cell, std::uint32_t a_resets = 0)
 		{
-			return a_hosting ? With([&](Record& a_record) { return a_record.NoteArea(a_area, a_cell); }) : Record::Noted::kRefused;
+			return a_hosting ? With([&](Record& a_record) { return a_record.NoteArea(a_area, a_cell, a_resets); }) : Record::Noted::kRefused;
 		}
 		// ... and those it is to wait for in its own world (Record::AreasNotHere): none in a game that does not host.
 		[[nodiscard]] std::vector<std::uint32_t> AreasNotHere(bool a_hosting)
 		{
 			return a_hosting ? With([](Record& a_record) { return a_record.AreasNotHere(); }) : std::vector<std::uint32_t>{};
+		}
+
+		// The session's list of areas set off, heard in this game (Protocol::kTriggersDone).
+		struct AreasHeard
+		{
+			std::vector<std::uint32_t> notHere;   // this world has not had them: its player's own walk starts each here alone
+			std::uint32_t              full = 0;  // the first not kept, the first time there is no room (Noted::kFull)
+		};
+		// The host's game knows from its record which have started in its world; one that is not in it (the host loaded an older
+		// save of the world) is kept as not had yet, for this world's gates are brought to the session's word too.
+		[[nodiscard]] AreasHeard HeardAreas(bool a_hosting, const std::vector<std::uint32_t>& a_areas)
+		{
+			if (!a_hosting) {
+				return { .notHere = a_areas };
+			}
+			return With([&](Record& a_record) {
+				AreasHeard out;
+				for (const auto ref : a_areas) {
+					if (a_record.NoteArea(ref, 0) == Record::Noted::kFull) {
+						out.full = ref;
+					}
+					if (const auto area = a_record.FindArea(ref); !area || area->cell == 0) {
+						out.notHere.push_back(ref);
+					}
+				}
+				return out;
+			});
 		}
 
 		// Another world's record (a load), or none (a revert, a new game).

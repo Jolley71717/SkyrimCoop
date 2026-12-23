@@ -134,7 +134,7 @@ TEST("triggers: a walk behind a friend's counts when theirs moved nothing here, 
 	CHECK(walks.Ours(BOX + 1, t0 + seconds(5)) == Walk::kInGroup);
 	walks.Made(BOX + 2, t0);
 	RefRules::Settle settle;
-	TriggerRules::Sent(walks, settle, BOX + 2, t0, false);  // the script machine took no event
+	TriggerRules::Sent(walks, settle, BOX + 2, t0, false, false);  // the script machine took no event
 	CHECK(!settle.Active(t0));
 	CHECK(walks.Ours(BOX + 2, t0 + seconds(1)) == Walk::kSay);
 	walks.Unmade(BOX + 3);
@@ -160,7 +160,7 @@ TEST("triggers: an area set off late ends with its gate as the session has it, a
 		} else {
 			Walks walks;
 			walks.Made(BOX, t0);
-			TriggerRules::Sent(walks, settle, BOX, t0, true);
+			TriggerRules::Sent(walks, settle, BOX, t0, true, false);
 		}
 		here = Protocol::RefState::kNo;  // the script
 		const auto now = t0 + std::chrono::milliseconds(300);
@@ -192,7 +192,7 @@ TEST("triggers: a friend's walk made here settles before a word on what it moves
 		RefRules::Settle settle;
 		const auto       t0 = Clock::now();
 		walks.Made(BOX, t0);
-		TriggerRules::Sent(walks, settle, BOX, t0, a_sent);
+		TriggerRules::Sent(walks, settle, BOX, t0, a_sent, false);
 		const bool wordWaits = settle.Active(t0 + std::chrono::milliseconds(100));
 		CHECK(!settle.Restores(t0));  // no late walk: nothing goes back to an older word
 		CHECK(!settle.Active(t0 + RefRules::SETTLE));
@@ -200,6 +200,30 @@ TEST("triggers: a friend's walk made here settles before a word on what it moves
 	};
 	CHECK((run(true) == std::pair{ true, Walk::kInGroup }));
 	CHECK((run(false) == std::pair{ false, Walk::kSay }));
+}
+
+TEST("triggers: a friend's walk into an area the group did before us leaves its gate open here")
+{
+	// The group opened a gate by the area while our game did not have it; the session's word opened it here. Someone who had
+	// done it walks in again with us beside the gate: our own scripts run for the first time, and flip it.
+	const auto gateAfter = [](bool a_missed) {
+		Walks             walks;
+		RefRules::Settle  settle;
+		RefRules::Book    book;
+		const auto        t0 = Clock::now();
+		REQUIRE(book.Heard({ .refId = 20, .open = Protocol::RefState::kYes, .playerId = 1 }, 2));
+		if (a_missed) {
+			walks.Missed(BOX);
+		}
+		const bool late = walks.Made(BOX, t0);
+		TriggerRules::Sent(walks, settle, BOX, t0, true, late);
+		CHECK(walks.Waiting() == 0);
+		CHECK(settle.Active(t0 + std::chrono::milliseconds(300)));  // what our scripts do is not said
+		const auto back = RefRules::BackTo(settle, book, 20, t0 + std::chrono::milliseconds(300));
+		return back ? back->open : std::uint8_t{ Protocol::RefState::kNo };
+	};
+	CHECK(gateAfter(true) == Protocol::RefState::kYes);
+	CHECK(gateAfter(false) == Protocol::RefState::kNo);  // the group's first walk: the word known is older than it
 }
 
 TEST("triggers: the host's game hears no walk of the world before its load, and asks for no list of it")
@@ -227,7 +251,7 @@ TEST("triggers: the host's new world has every area to walk into again, for ever
 	const auto t0 = Clock::now();
 	walks.Missed(BOX);
 	walks.Missed(BOX + 1);
-	walks.HostReset();
+	walks.NewWorld();
 	CHECK(walks.Waiting() == 0);
 	CHECK(walks.Ours(BOX, t0) == Walk::kSay);
 	walks.Missed(BOX + 1);  // set off in the new world
@@ -385,6 +409,7 @@ TEST("server: who joins later, or loads a save, hears which areas the group set 
 	Fixture f{ options };
 	f.fake->SetLocal(1);
 	REQUIRE(f.Join(1, Fixture::MakeHello("Ada", 0x4057)));  // the host
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostWorld{ 7 }));
 	f.fake->Deliver(1, Protocol::Encode(Activation{ .refId = BOX, .seq = 1, .kind = Activation::kTrigger }));
 	f.fake->Deliver(1, Protocol::Encode(Activation{ .refId = BOX, .seq = 2, .kind = Activation::kTrigger }));
 	f.fake->Deliver(1, Protocol::Encode(Activation{ .refId = 0x50, .seq = 3 }));  // a lever is no area
@@ -397,8 +422,8 @@ TEST("server: who joins later, or loads a save, hears which areas the group set 
 	const auto asked = f.fake->WaitFor(2, Type(MT::kTriggersDone));
 	REQUIRE(asked);
 	CHECK((Protocol::DecodeTriggersDone(*asked)->refs == std::vector<std::uint32_t>{ BOX, BOX + 1 }));  // their own too: their save is from before
-	// The host's world is a new one: nobody has walked into anything of it. A list asked for just before the reset is the old
-	// world's still; the reset comes back to every game after it, the host's too, and each forgets then what it had missed.
+	// The host is in another world: nobody has walked into anything of it. A list asked for just before is the old world's
+	// still; the word of the new one comes to every game after it, and each forgets then what it had missed.
 	Walks      host;
 	Walks      guest;
 	const auto hear = [](Walks& a_walks, const std::vector<std::vector<std::uint8_t>>& a_packets) {
@@ -409,14 +434,17 @@ TEST("server: who joins later, or loads a save, hears which areas the group set 
 					a_walks.Missed(ref);
 				}
 				listed += done->refs.size();
-			} else if (Protocol::DecodeQuestReset(packet, true)) {
-				a_walks.HostReset();
+			} else if (Protocol::DecodeHostWorld(packet)) {
+				a_walks.NewWorld();
 			}
 		}
 		return listed;
 	};
 	guest.Missed(BOX);
 	f.fake->Deliver(1, Protocol::Writer{ MT::kAskTriggers }.Data());
+	REQUIRE(f.fake->Settle());
+	f.fake->TakeThrough(1, Type(MT::kHostWorld));  // the first world's
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostWorld{ 8 }));
 	f.fake->Deliver(1, Protocol::Encode(Protocol::QuestReset{}, false));
 	CHECK(hear(host, f.fake->TakeThrough(1, Type(MT::kQuestReset))) == 2);
 	const auto toGuest = f.fake->TakeThrough(2, Type(MT::kQuestReset));

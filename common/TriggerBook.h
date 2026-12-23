@@ -10,8 +10,8 @@
 
 // The trigger areas the group has set off this session (docs/DESIGN.md, "Trigger areas"): kept by the server for whoever was not
 // there, so a player who walks in later has it start for them and does not start it for everyone a second time. Free of the
-// game and of the transports: tests/TriggerTests.cpp. Kept until the session ends or the host's world is a new one, which
-// then says those it remembers (kHostTriggers).
+// game and of the transports: tests/TriggerTests.cpp. Kept as the doors are (RefBook.h): until the session ends or the host
+// is in another world, whatever save of the same one it loads. The host's game adds those its save remembers (kHostTriggers).
 class TriggerBook
 {
 public:

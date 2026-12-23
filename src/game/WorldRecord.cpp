@@ -276,16 +276,42 @@ namespace WorldRecord
 		}
 	}
 
+	namespace
+	{
+		void SayFull(std::uint32_t a_area)
+		{
+			logs::warn("Record: this world remembers {} trigger areas set off, its most; {:08X} and any new one after it are not kept", Record::MAX_AREAS, a_area);
+		}
+	}
+
 	void SetOff(std::uint32_t a_area, std::uint32_t a_cell)
 	{
-		if (kept.SetOff(hooked && IsHost(), a_area, a_cell) == Record::Noted::kFull) {
-			logs::warn("Record: this world remembers {} trigger areas set off, its most; {:08X} and any new one after it are not kept", Record::MAX_AREAS, a_area);
+		const bool    hosting = hooked && IsHost();
+		std::uint32_t resets = 0;  // the cell it started in before, when the game will put that back
+		if (hosting && a_cell == 0) {
+			const auto was = kept.With([&](Record& a_record) {
+				const auto area = a_record.FindArea(a_area);
+				return area ? area->cell : 0u;
+			});
+			resets = was != 0 && Judge(FactsOf(was)) == Fate::kResets ? was : 0;
+		}
+		if (kept.SetOff(hosting, a_area, a_cell, resets) == Record::Noted::kFull) {
+			SayFull(a_area);
 		}
 	}
 
 	std::vector<std::uint32_t> AreasNotHere()
 	{
 		return kept.AreasNotHere(IsHost());
+	}
+
+	std::vector<std::uint32_t> HeardAreas(const std::vector<std::uint32_t>& a_areas)
+	{
+		auto heard = kept.HeardAreas(hooked && IsHost(), a_areas);
+		if (heard.full != 0) {
+			SayFull(heard.full);
+		}
+		return std::move(heard.notHere);
 	}
 
 	void CantMake(std::uint32_t a_trap)
@@ -364,7 +390,7 @@ namespace WorldRecord
 			a_send(Protocol::Encode(Protocol::HostForgot{ { gone.begin() + static_cast<std::ptrdiff_t>(at), gone.begin() + static_cast<std::ptrdiff_t>(end) } }));
 		}
 		// The trigger areas set off before, once the server has heard that this world is new (QuestSync's reset, sent in its own
-		// frame after this one): the reset clears the session's list. Our player's walks are said after this, in WorldObjects'.
+		// frame after this one): another world's reset clears the session's list. Our player's walks are said after this, in WorldObjects'.
 		const bool resetDue = QuestSync::ResetDue();
 		bool       sayThem = false;
 		{

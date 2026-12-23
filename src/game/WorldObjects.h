@@ -48,10 +48,10 @@ namespace WorldObjects
 	// From the session: its word on a reference (kRemoteRefState), and a friend's use of a mechanism (kRemoteActivate).
 	void Heard(const Protocol::RefState& a_state);
 	void Used(const Protocol::Activation& a_use);
-	// The trigger areas the group set off while this game was not there (kTriggersDone: at the join, after a load).
+	// The trigger areas the group set off while this game was not there (kTriggersDone: at the join, after a load; the host's own
+	// game hears the session's after its reset, and waits for those its save lacks).
 	void HeardTriggers(const Protocol::TriggersDone& a_done);
-	// The host's world is a new one (kQuestReset, in every game, the host's too): the trigger areas set off before were of the
-	// one before.
+	// The host's own game: its reset came back (kQuestReset). What it heard of trigger areas before is of its world before.
 	void HostReset();
 	// ... and what a friend's use did in their game (kRemoteUseEffects): made here where our stand-in's use did not
 	// (docs/DESIGN.md, "What a use did"; the rules are src/game/UseRules.h).
