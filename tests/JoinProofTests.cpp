@@ -288,16 +288,30 @@ TEST("guess pace: a few wrong ones are free, then each waits longer, to a limit;
 
 TEST("password: its key is made beside the server's loop, and who answers meanwhile waits and gets in")
 {
+	// The making lasts until the test lets it go on (20 s at most), whatever the machine: millions of rounds instead can take
+	// longer than the job has in the coverage build, which optimizes nothing.
 	auto options = With("sweetroll");
-	options.passwordRounds = 8000000;  // seconds of work
+	auto goOn = std::make_shared<std::atomic<bool>>(false);
+	auto over = std::make_shared<std::atomic<bool>>(false);
+	options.deriveKey = [goOn, over](std::string_view a_password, std::span<const std::uint8_t> a_salt, std::uint32_t a_rounds) {
+		const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		while (!*goOn && std::chrono::steady_clock::now() < until) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		*over = true;
+		return JoinProof::DeriveKey(a_password, a_salt, a_rounds);
+	};
 	Fixture    f{ options };
 	const auto bob = Fixture::MakeHello("Bob", 0xB0B);
 	f.fake->Connect(1);
 	f.fake->Deliver(1, Protocol::Encode(bob));
-	const auto challenge = f.Challenged(1, std::chrono::milliseconds(700));
+	const auto challenge = f.Challenged(1, std::chrono::seconds(10));
 	REQUIRE(challenge);
-	CHECK(challenge->rounds == 8000000);
 	f.fake->Deliver(1, Fixture::Proved(bob, *challenge, "sweetroll"));
+	CHECK(f.fake->Settle(std::chrono::seconds(5)));
+	CHECK(!*over);  // challenged, and the answer heard, with the key still being made
+	CHECK(Welcomes(f, 1) == 0u);
+	*goOn = true;
 	CHECK(f.fake->WaitFor(1, Fixture::Type(MT::kWelcome)));
 }
 

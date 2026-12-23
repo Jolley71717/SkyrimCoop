@@ -63,9 +63,16 @@ find "$build" -name '*.gcda' -delete
 
 echo "== run $tests ${filter:+(only tests matching \"$filter\")}"
 set +e
-"$tests" ${filter:+"$filter"} > "$out/tests.log" 2>&1
+# The tests take about five minutes in CI. Past 20 one hangs, or works far too long for a build that optimizes nothing: said
+# here, as a job stopped at its own limit shows nothing of tests.log.
+timeout -k 10 20m "$tests" ${filter:+"$filter"} > "$out/tests.log" 2>&1
 failed=$?
 set -e
+if [ "$failed" = 124 ] || [ "$failed" = 137 ]; then
+	echo "The tests were stopped after 20 minutes. The last lines; the test after the last one named was running:"
+	tail -n 15 "$out/tests.log"
+	die "the tests did not end"
+fi
 # Each failed test's name (or the one it crashed in), with the checks that failed in it on the lines before: a job's log holds nothing else of tests.log.
 grep -E '^(  )?FAILED |^(CRASHED|EXITED) in |^FIXED[?] ' "$out/tests.log" | head -n 200 || true
 tail -n 3 "$out/tests.log"
