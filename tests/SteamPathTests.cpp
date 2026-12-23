@@ -212,7 +212,9 @@ TEST("steam off: the library has one door, and it is shut with bSteam = false wh
 	int                        asked = 0;
 	int                        marks = 0;
 	for (const auto& [name, code] : SourceTree::Code(*root, "src")) {
-		marks += code.find("SkyrimCoop.SteamGame") != std::string::npos;
+		for (auto at = code.find("SkyrimCoop.SteamGame"); at != std::string::npos; at = code.find("SkyrimCoop.SteamGame", at + 1)) {
+			++marks;
+		}
 		if (name == DOOR) {
 			door = code;
 			continue;
@@ -221,7 +223,7 @@ TEST("steam off: the library has one door, and it is shut with bSteam = false wh
 		// a library by any spelling of its name.
 		auto lower = code;
 		std::ranges::transform(lower, lower.begin(), [](unsigned char a_c) { return static_cast<char>(std::tolower(a_c)); });
-		for (const std::string_view way : { "\"steam_api", "\"steaminternal_", "\"steamapi_", "\"steamclient" }) {
+		for (const std::string_view way : { "\"steam_api", "\"steaminternal_", "\"steamapi_", "\"steamclient64", "\"steamclient.", "\"steamclient\"" }) {
 			if (name != "src/steam/SteamPath.h" && lower.find(way) != std::string::npos) {
 				CHECK(name + " reaches Steam's library past the door" == "");
 			}

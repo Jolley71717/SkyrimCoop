@@ -251,6 +251,9 @@ namespace BugReport
 			return Remember(result);
 		}
 		Log::Flush();  // the log's last lines are in the report too
+		// Asked before the names are read, never after: Steam may give the name in between on the main thread, and then the
+		// log it stands in would go in with it.
+		const bool steamNameKnown = KnowsSteamName();
 		const auto known = Snapshot();
 		SYSTEMTIME time{};
 		GetLocalTime(&time);
@@ -259,7 +262,7 @@ namespace BugReport
 			.time = std::format("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond),
 			.why = std::string{ WhyText(a_why) },
 			.game = game,
-			.ownSteamName = KnowsSteamName(),
+			.ownSteamName = steamNameKnown,
 		};
 		const auto stamp = std::format("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}", time.wYear, time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond);
 		ReportBundle::Written written;

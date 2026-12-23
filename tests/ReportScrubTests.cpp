@@ -500,6 +500,14 @@ TEST("report bundle: a crash logger's log stays out while the player's own Steam
 		}
 	}
 	CHECK(said == std::vector<std::string>{ "src/steam/Steam.cpp" });
+	// Whether it is known is asked before the names are read: a name given in between would be in the log and not taken out.
+	const auto writer = SourceTree::WithoutComments(SourceTree::Read(*root / "src/BugReport.cpp"));
+	const auto asked = writer.find("const bool steamNameKnown = KnowsSteamName();");
+	const auto names = writer.find("const auto known = Snapshot();");
+	CHECK(asked != std::string::npos);
+	CHECK(names != std::string::npos);
+	CHECK(asked < names);
+	CHECK(writer.find(".ownSteamName = steamNameKnown,") != std::string::npos);
 	// The script for a game that won't start never knows it.
 	const auto script = SourceTree::Read(*root / "dist" / "SkyrimCoop-report.ps1");
 	CHECK(script.find("Kind = 'CrashLogger'; Path = $logger.File.FullName; Shown = $logger.Shown; LeftOut = $true }") != std::string::npos);
