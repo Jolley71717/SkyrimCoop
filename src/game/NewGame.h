@@ -31,7 +31,8 @@ namespace NewGame
 	void HeardRoom(const Protocol::Room& a_room);
 	void HeardStart(const Protocol::RoomStart& a_start);
 	void Frame(const SendFn& a_send);
-	// What to tell our player when the host is gone (before Clear).
+	// What to tell our player when the host is gone while they wait in the room or play their own opening (before Clear);
+	// empty: neither, so what any lost session says.
 	[[nodiscard]] std::string LostText();
 	// Leaving the session: the room forgotten. An opening goes on: it is our game's own.
 	void Clear();

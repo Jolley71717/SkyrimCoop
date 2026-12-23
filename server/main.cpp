@@ -1,5 +1,6 @@
-// Standalone dedicated server: SkyrimCoopServer.exe [--port N] [--max-players N] [--password X] [--loopback-only]
+// Standalone dedicated server: SkyrimCoopServer.exe [--port N] [--max-players N] [--password X] [--loopback-only] [--books S]
 //                                                                         [--host-identity HEX]
+// --books S: a line with the sizes of its books every S seconds (Server::Options::bookSizes), for a soak.
 // --loopback-only: this machine only (tests and soaks): nothing from outside can reach it, and Windows asks nothing.
 // --host-identity: the player on this machine who says this identity in their hello is the session's host, as in a game
 // that hosts (the fast lane: a bot as the host).
@@ -72,10 +73,13 @@ int main(int argc, char* argv[])
 			options.password = argv[++i];
 		} else if (arg == "--host-identity" && hasValue && ParseNumber(argv[i + 1], options.hostIdentity, 16)) {
 			++i;
+		} else if (int seconds = 0; arg == "--books" && hasValue && ParseNumber(argv[i + 1], seconds) && seconds >= 0 && seconds <= 3600) {
+			options.bookSizes = std::chrono::seconds(seconds);
+			++i;
 		} else if (arg == "--loopback-only") {
 			options.udpLoopbackOnly = true;
 		} else {
-			std::cerr << "usage: SkyrimCoopServer [--port N] [--max-players 1-" << Protocol::MAX_PLAYERS << "] [--password X] [--loopback-only] [--host-identity HEX]\n";
+			std::cerr << "usage: SkyrimCoopServer [--port N] [--max-players 1-" << Protocol::MAX_PLAYERS << "] [--password X] [--loopback-only] [--books SECONDS] [--host-identity HEX]\n";
 			return 2;
 		}
 	}

@@ -1,5 +1,6 @@
 #!/bin/bash
 # smoke.sh [--only step,...] [--skip step,...] [--build <folder>] [--cell <cell>] [--join url|dev|url-first] [--keep]
+#          [--no-encounter-watch]
 # smoke.sh --list | --restore <run folder> | --selftest
 #
 # The functional test of two games of Skyrim with a verdict: named steps (steps.sh), each a set of asserting checks read
@@ -38,6 +39,8 @@
 # first join (menu's, or join's when menu is not run), dev for every rejoin after it: one invite's path a run, short rejoins. --keep leaves both games
 # running and in the world after the run; the rest of the restore (the ini files, --build's install undone and both DLLs
 # checked, the game tasks, the Saves listings) is then done by --restore <run folder>, once both games are closed.
+# --no-encounter-watch lets a build without the developer channel's `encounters` be tested: without the switch the preflight
+# stops there, as the run could not see a random encounter walk into a step. The summary says it was given.
 # CHECK_DLL=<md5> fails the run unless both machines run that build.
 #
 # Hold the rig: bash $STAGE/rigq.sh take <name>, then SKYRIMCOOP_RIG_OWNER=<name>. Fallout 4 must not be running.
@@ -59,7 +62,8 @@ while [ $# -gt 0 ]; do
 	--list) mode=list ;;
 	--restore) mode=restore; restore_from=$2; shift ;;
 	--selftest) mode=selftest ;;
-	*) sed -n '2,3p' "$0"; exit 2 ;;
+	--no-encounter-watch) NO_ENCOUNTER_WATCH=1 ;;
+	*) sed -n '2,4p' "$0"; exit 2 ;;
 	esac
 	shift
 done
@@ -68,6 +72,7 @@ for s in $only $skip; do case " $STEPS " in *" $s "*) ;; *) echo "no step '$s' (
 case " $only " in *" menu "*) [ -n "$join_asked" ] || { JOIN=url; echo "--only names menu: --join url (an invite's path)"; } ;; esac
 case $JOIN in url|dev|url-first) ;; *) echo "--join url, dev or url-first"; exit 2 ;; esac
 [[ $SMOKE_CELL =~ ^[A-Za-z0-9_]+$ ]] || { echo "--cell takes a cell's editor id (letters, digits and _ only)"; exit 2; }
+[ -n "$(place_row "$SMOKE_CELL")" ] || { echo "--cell $SMOKE_CELL: no such row in tools/rig/places.sh, so nobody could tell whether a player got there: add it"; exit 2; }
 [ -z "$build" ] || { [ -f "$build/SkyrimCoop.dll" ] && [ -f "$build/SkyrimCoop.pdb" ]; } || { echo "--build: no SkyrimCoop.dll and SkyrimCoop.pdb in '$build'"; exit 2; }
 # a step runs unless --skip names it; with --only, only those named; a step of OPTIN_STEPS (steps.sh) only when --only names it
 selected() { case " $skip " in *" $1 "*) return 1 ;; esac; if [ -z "$only" ]; then case " $OPTIN_STEPS " in *" $1 "*) return 1 ;; esac; return 0; fi; case " $only " in *" $1 "*) return 0 ;; esac; return 1; }
@@ -196,9 +201,10 @@ smoke_restore() {
 	section "restore"
 	if [ -z "${BACKUP_OK:-}" ]; then warn "restore: nothing to put back" "the run stopped before its backup was whole: it changed nothing on either machine, and leaves them as they are"; return; fi
 	stall_check "as the run ends, after ${STEP_BEFORE:-the start}"   # steps/ready.sh: a game that stopped is dumped before anything closes it
+	for w in host vm; do life_end $w "the end of the run"; done
 	mirror_apart_undo   # steps/mirror.sh: the faces the run set apart put back, in memory
 	forms_restore   # steps/forms.sh: the VM's load order put back if that step left it changed (it closes the VM's game then)
-	for w in host vm; do still $w; done
+	for w in host vm; do still $w; encounters_back $w; done   # a soak on these games (--keep) has them, as real play does
 	dc vm 'session leave' >/dev/null; dc host 'session leave' >/dev/null; dc host 'steam stophost' >/dev/null
 	stamp=$(date +%Y%m%d-%H%M%S)
 	# the VM's test save: moved aside into the project's folder on the VM, never deleted
@@ -225,10 +231,30 @@ vm_tasks_gone() {
 }
 # saves_changed <listing before> <listing now>: what changed, in counts (a save's name is never printed)
 saves_changed() { awk -F'\t' 'NR == FNR { a[$1] = $0; next } { if (!($1 in a)) n++; else if (a[$1] != $0) c++; delete a[$1] } END { for (k in a) g++; printf "%d new, %d changed, %d gone", n, c, g }' "$1" "$2"; }
+# move_new_saves <backup folder>: with SMOKE_NEW_SAVES=move (play rounds, where a new game together makes each player's
+# own first save), a save that is new in the run is moved, never deleted, into $STAGE/<run folder>-moved-saves (the VM's
+# into $VM_DIR\<run folder>-moved-saves) and counted, before the folders are compared. A changed or gone save is still
+# reported and left as it is. Without it, nothing is moved.
+_new_saves() { awk -F'\t' 'NR == FNR { a[$1]; next } !($1 in a) { print $1 }' "$1" "$2"; }
+_saves_move_vm() { local list; list=$(paste -sd'|' "$1" | sed "s/'/''/g"); vmssh "\$d = \"\$env:USERPROFILE\\Documents\\My Games\\Skyrim Special Edition\\Saves\"; \$t = '$2'; New-Item -ItemType Directory -Force \$t | Out-Null; \$n = 0; '$list'.Split('|') | ForEach-Object { Move-Item -LiteralPath (Join-Path \$d \$_) -Destination \$t -ErrorAction SilentlyContinue; if (\$?) { \$n++ } }; 'moved ' + \$n"; }
+move_new_saves() {
+	[ "${SMOKE_NEW_SAVES:-}" = move ] || return 0
+	local b=$1 run h n=0 c f r; run=$(basename "$(dirname "$b")"); h=$(mktemp)
+	_new_saves "$b/host-saves.tsv" <(_saves_host) > "$h"
+	if [ -s "$h" ]; then mkdir -p "$STAGE/$run-moved-saves"
+		while IFS= read -r f; do mv -n -- "$HOST_MYGAMES/Saves/$f" "$STAGE/$run-moved-saves/" && [ ! -e "$HOST_MYGAMES/Saves/$f" ] && n=$((n + 1)); done < "$h"
+		c=$(wc -l < "$h"); [ $n -eq $c ] && pass "restore: the host's new saves are moved aside" "$n file(s) into $STAGE/$run-moved-saves" || fail "restore: the host's new saves are moved aside" "only $n of $c moved into $STAGE/$run-moved-saves (one of that name there already?): the rest are still in the Saves folder"; fi
+	_new_saves "$b/vm-saves.tsv" <(_saves_vm) > "$h"
+	if [ -s "$h" ]; then r=$(_saves_move_vm "$h" "$VM_DIR\\$run-moved-saves" | tr -d '\r')
+		# proof: r is compared only when it starts with "moved", the VM's own answer; the list c counts is not empty (-s above)
+		c=$(wc -l < "$h"); if [[ $r != moved* ]]; then warn "restore: the VM's new saves are moved aside" "no answer over ssh"; elif [ "${r#moved }" = "$c" ]; then pass "restore: the VM's new saves are moved aside" "$c file(s) into $VM_DIR\\$run-moved-saves"; else fail "restore: the VM's new saves are moved aside" "only ${r#moved } of $c moved into $VM_DIR\\$run-moved-saves: the rest are still in the Saves folder"; fi; fi
+	rm -f "$h"
+}
 # compare_saves <backup folder>: the host's saves never change in a run; the VM's only by its test save, moved aside. A
 # change is reported and left as it is: what to do with a save is the maintainer's to say, and the copies are there.
 compare_saves() {
 	local b=$1
+	move_new_saves "$b"
 	if diff -q <(_saves_host) "$b/host-saves.tsv" >/dev/null; then pass "restore: the host's Saves folder is as before" "$(wc -l < "$b/host-saves.tsv") files, unchanged"
 	else fail "restore: the host's Saves folder is as before" "it changed in the run (the host's game must never save): $(saves_changed "$b/host-saves.tsv" <(_saves_host)). Nothing was put back; the copies from before are in $b/host/Saves"; fi
 	if diff -q <(_saves_vm) "$b/vm-saves.tsv" >/dev/null; then pass "restore: the VM's Saves folder is as before" "$(wc -l < "$b/vm-saves.tsv") files, unchanged"
@@ -313,6 +339,8 @@ if [ $mode = run ]; then
 	no_host_load "set-up: "
 	vm_token_fetch && tunnel || rig_broken ssh "set-up: the VM's dev channel is reachable" "no token read, or no tunnel made"
 	log_mark host; log_mark vm; crash_mark
+	for w in host vm; do life_begin $w; done   # steps/card.sh: each game's memory, and the card both share
+	card_watch $$ &
 	down_watch $$ "$DOWN_FLAG" &
 
 	# run <step>: one step behind the state guard; a rig fault in a step that can run again runs it once more
@@ -323,9 +351,12 @@ if [ $mode = run ]; then
 		[ -n "$A_RIG_STOPPED" ] && return 0
 		lock_keepalive
 		stall_check "before $s, after ${STEP_BEFORE:-the start}" || { _rig_stop "a game stopped" "$STALL_SEEN's main thread does not answer"; return 0; }
+		if [ "$s" != final ]; then card_room "$s" "" "$(case " $CARD_LONG " in *" $s "*) echo fresh ;; esac)" || return 0; fi
+		CARD_SINCE=$(date +%s)
 		case " world join preflight final " in *" $s "*) ;; *) guard_world "$s" || return 0 ;; esac
 		case " $SESSION_STEPS " in *" $s "*) guard_session "$s" || return 0 ;; esac
-		a_attempt_mark; first=$A_ATTEMPT_LINE; "step_$s"; down_resume   # a pause of the watch (steps/downed.sh) ends with its step
+		a_attempt_mark; first=$A_ATTEMPT_LINE; "step_$s"; down_resume; shields_settle "$s"   # a pause of the watch (steps/downed.sh) ends with its step
+		life_step "$s"; for w in host vm; do [ -n "${LIFE_FROM[$w]}" ] || life_begin $w; done   # a step that started a game itself
 		STEP_BEFORE=$s
 		case " $RERUN_STEPS " in *" $s "*) ;; *) return 0 ;; esac
 		if [ -z "$A_RIG_STOPPED" ] && sig=$(a_attempt_rig); then
@@ -333,7 +364,7 @@ if [ $mode = run ]; then
 			healed "$s: run again after a rig fault" "$sig"
 			# the second attempt starts from a checked state too (a walk that stuck is stopped, both in the world)
 			guard_world "$s" || return 0
-			A_AGAIN=1; a_attempt_mark; "step_$s"; down_resume; A_AGAIN=""
+			A_AGAIN=1; a_attempt_mark; "step_$s"; down_resume; shields_settle "$s"; A_AGAIN=""
 			if [ -z "$A_RIG_STOPPED" ] && sig=$(a_attempt_rig); then
 				a_attempt_void "$first"
 				rig_unhealed walk "$s: a rig fault in both attempts" "$sig"
@@ -348,7 +379,7 @@ if [ $mode = run ]; then
 			[ "$(dc $w ping)" = pong ] || { rig_broken game "state before $1: $w answers" "its dev channel gives no answer"; return 1; }
 			[[ $(dc $w walkto) == walking* ]] && { still $w; healed "state before $1" "$w: a walk left going was stopped"; }
 			dc $w 'pad off' >/dev/null
-			if in_world $w || wait_until 20 in_world $w; then clear_menus $w "$1" || return 1; continue; fi
+			if in_world $w || wait_until 20 in_world $w; then clear_menus $w "$1" || return 1; encounters_off $w "$1"; continue; fi
 			if [[ $(dc $w where) == "not in world"* ]]; then place $w "state before $1: $w in the world" || return 1
 			elif close_boxes $w "state before $1: $w in the world"; then continue
 			else rig_unhealed state "state before $1: $w in the world" "a box stays open: $(dc $w where | grep -o 'menus=.*')"; return 1; fi
@@ -388,6 +419,7 @@ if [ $mode = selftest ]; then
 	t "--join url-first: url for the first join, dev once a session is made" "$(cat "${TMPDIR:-/tmp}/uf.$$")" "url dev"; rm -f "${TMPDIR:-/tmp}/uf.$$"
 	t "--join url and dev keep their way" "$(JOIN=url join_way) $(JOIN=dev join_way)" "url dev"
 	bash "$me" --cell 'Riverwood;x' >/dev/null 2>&1; t "--cell with other characters is refused" "$?" 2
+	bash "$me" --cell RiftenExterior01 >/dev/null 2>&1; t "--cell that is no cell of places.sh is refused" "$?" 2
 	bash "$me" --build /nonexistent >/dev/null 2>&1; t "--build without a DLL is refused" "$?" 2
 	rd=$(mktemp -d); bash "$me" --restore "$rd" >/dev/null 2>&1; t "--restore of a folder with no backup is refused" "$?" 2
 	mkdir -p "$rd/backup"; : > "$rd/backup/host.md5"; echo "2026-11-22 10:00:00" > "$rd/restored"
@@ -439,12 +471,26 @@ if [ $mode = selftest ]; then
 	o=$( (fake 8; smoke_backup >/dev/null; echo new > "$V/Saves/Autosave2.ess"; echo longer > "$V/Saves/Autosave1.ess"; rm "$HOST_MYGAMES/Saves/Save 1.ess"; compare_saves "$A_OUT/backup"; ls "$V/Saves" | wc -l; ls "$HOST_MYGAMES/Saves") 2>&1 )
 	case "$o" in *"FAIL restore: the host's"*"0 new, 0 changed, 1 gone"*"WARN restore: the VM's"*"1 new, 1 changed, 0 gone"*) echo "ok   compare_saves: changed saves are reported in counts";; *) echo "FAIL compare_saves: [$o]"; bad=1;; esac
 	t "... no save named, none put back" "$(grep -c 'ess' <<<"$o") $(tail -2 <<<"$o" | tr -d ' ' | tr '\n' ' ')" "0 2 sub "
+	o=$( (fake 9; smoke_backup >/dev/null; STAGE=$sd/stage; VM_DIR=$sd/vmdir; SMOKE_NEW_SAVES=move
+		_saves_move_vm() { local t=${2//\\//}; mkdir -p "$t"; n=0; while IFS= read -r f; do mv "$V/Saves/$f" "$t/" && n=$((n + 1)); done < "$1"; echo "moved $n"; }
+		echo new > "$HOST_MYGAMES/Saves/Save2.ess"; echo new > "$HOST_MYGAMES/Saves/Save2.skse"; echo new > "$V/Saves/Save3.ess"; echo longer > "$V/Saves/Autosave1.ess"
+		compare_saves "$A_OUT/backup"; { ls "$sd/stage/run9-moved-saves"; ls "$sd/vmdir/run9-moved-saves"; } | tr '\n' ' '; echo; ls "$HOST_MYGAMES/Saves" | tr '\n' ' ') 2>&1 )
+	case "$o" in *"PASS restore: the host's new saves are moved aside (2 file(s)"*"PASS restore: the VM's new saves are moved aside (1 file(s)"*"PASS restore: the host's Saves folder is as before"*"WARN restore: the VM's"*"0 new, 1 changed, 0 gone"*) echo "ok   compare_saves with SMOKE_NEW_SAVES=move: new saves moved aside and counted, a changed one still reported";; *) echo "FAIL compare_saves move: [$o]"; bad=1;; esac
+	t "... moved, not deleted, the old saves left" "$(tail -2 <<<"$o" | tr '\n' '|')" "Save2.ess Save2.skse Save3.ess |Save 1.ess sub |"
+	o=$( (fake 10; smoke_backup >/dev/null; STAGE=$sd/stage; SMOKE_NEW_SAVES=move; _saves_move_vm() { echo "moved 0"; }
+		echo new > "$HOST_MYGAMES/Saves/Save4.ess"; mkdir -p "$sd/stage/run10-moved-saves"; echo there > "$sd/stage/run10-moved-saves/Save4.ess"; echo new > "$V/Saves/Save5.ess"
+		move_new_saves "$A_OUT/backup"; cat "$HOST_MYGAMES/Saves/Save4.ess" "$sd/stage/run10-moved-saves/Save4.ess") 2>&1 )
+	case "$o" in *"FAIL restore: the host's new saves are moved aside (only 0 of 1"*"FAIL restore: the VM's new saves are moved aside (only 0 of 1"*) echo "ok   move_new_saves: a save not moved fails, on both machines";; *) echo "FAIL move_new_saves partial: [$o]"; bad=1;; esac
+	t "... and nothing is overwritten" "$(tail -2 <<<"$o" | tr '\n' ' ')" "new there "
+	l=$(mktemp); printf '%s\n' "J'zargo.ess" "Save6.ess" > "$l"; o=$(vmssh() { printf '%s' "$1"; }; _saves_move_vm "$l" 'C:\x\run-moved-saves'); rm -f "$l"
+	case "$o" in *"'J''zargo.ess|Save6.ess'.Split('|')"*) echo "ok   _saves_move_vm: an apostrophe in a save name is doubled in PowerShell's quotes";; *) echo "FAIL _saves_move_vm quoting: [$o]"; bad=1;; esac
 	rm -rf "$sd"
 	t "the run turns autosaves off after the backup and before a game starts" "$(sed -n '/^if \[ $mode = run/,/^fi/p' "$me" | grep -oE '^	(smoke_backup|autosaves_off|running_host)' | tr -d '\t' | tr '\n' ' ')" "smoke_backup autosaves_off running_host "
 	grep -q 'a_log_to "$A_OUT/run.log"' "$me" && ! grep -qE '^[^#]*exec > >\(tee ' "$me" && echo "ok   the run's log goes through a_log_to (a tee Ctrl-C does not kill)" || { echo "FAIL the run's log does not go through a_log_to"; bad=1; }
 	o=$(env -u SKYRIMCOOP_SKIP_LOCK_CHECK SKYRIMCOOP_RIG_OWNER=someone bash "$me" --only see 2>&1); r=$?   # never a real run
 	t "a run without the rig's lock is refused" "$r" 2; case "$o" in *"nobody holds the rig"*) echo "ok   ... saying why";; *) echo "FAIL ... saying why: [$o]"; bad=1;; esac
 	t "run() ends any pause of the watch after each step it runs" "$(sed -n '/^	run() {/,/^	}/p' "$me" | grep -c '"step_$s"; down_resume')" 2
+	t "run() takes back what a step left of its shields" "$(sed -n '/^	run() {/,/^	}/p' "$me" | grep -c 'shields_settle "$s"')" 2
 	for s in $STEPS; do grep -q "\`$s\`" "$RIG/README.md" || { echo "FAIL README.md does not describe step $s"; bad=1; }; done
 	echo "ok   README.md names every step"
 	only=""; skip="see"; selected see && { echo "FAIL selected: a skipped step"; bad=1; } || echo "ok   selected: a skipped step is not run"

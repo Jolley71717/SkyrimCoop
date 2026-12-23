@@ -1,0 +1,132 @@
+# Our player dies while the connection is gone and tried again: the game's own death and the load it makes, a down that began
+# with a friend here and bleeds out alone, and a down that is still waiting as our game comes back. No try ends with the load
+# or hangs over it, our game goes back in once, and the friend has one of us, up. About eight minutes.
+#   tools\fastlane\fastlane.ps1 reconnectdeath
+# Stand anywhere quiet, the game's autosaves off in its ini files before it starts. The lane writes a save of its own, named as
+# the game names one (docs/FASTLANE.md, Saves), so that a death loads that one: before each death it must be the newest there
+# and the autosaves read as off, and a load of any other save ends the lane at once. Its set-up is a death outside a session:
+# if that does not load the save by itself, the lane stops there and nothing of the mod is judged.
+title a death during the tries: loaded, back in once, and alive to the friend
+server --host-identity 40571
+
+step setup
+need game
+dev console save Save1_00000000_1_4C616E65_SkyrimCoopLaneDeath_000001_20260101000000_1_1 -- what a death loads
+wait until game 'Save: saving .Save1_00000000_1_4C616E65_SkyrimCoopLaneDeath_000001_20260101000000_1_1' 10
+wait 6
+dev 'session leave' -- alone, no mod's session in it: the game's own death must load that save by itself
+wait 2
+need newest Save1_00000000_1_4C616E65_SkyrimCoopLaneDeath_000001_20260101000000_1_1 -- the death can load no other, and no autosave is written
+dev console player.kill
+expect engine 14 life ~ '^[12]$' 5 -- dying or dead (engine state)
+wait until game 'Load: about to load .Save1_00000000_1_4C616E65_SkyrimCoopLaneDeath_000001_20260101000000_1_1.*our player is dead' 40 -- a death alone loads the lane's save
+wait until game 'Load: done' 90
+expect engine 14 3d == 1 60
+expect engine 14 life == 0 5 -- alive again
+dev 'session join 127.0.0.1:$LINE'
+wait until game 'Session: in the session as player' 30
+
+step ready
+need game
+set ME 'session status' ' player=([0-9]+)' -- our player's number
+bot host --identity 40571 --radius 60 --speed 0 --seconds 600 -- the session's host, there all the while
+wait until bot:host 'welcomed as player ([0-9]+)' 15
+log HOST bot:host 'welcomed as player ([0-9]+)'
+wait until game 'Players: player $HOST.s stand-in [0-9A-F]{8} placed' 20 -- drawn in our game
+wait 3
+
+step dies
+need game
+line down
+wait until game 'the connection to the host ended' 45
+wait until game 'another try to get back in' 20 -- the tries are on
+expect engine 14 essential == 0 5 -- no friend here: a blow kills
+need newest Save1_00000000_1_4C616E65_SkyrimCoopLaneDeath_000001_20260101000000_1_1 -- the death can load no other, and no autosave is written
+dev console player.kill
+expect engine 14 life ~ '^[12]$' 5 -- dying or dead (engine state)
+wait until game 'Load: about to load .Save1_00000000_1_4C616E65_SkyrimCoopLaneDeath_000001_20260101000000_1_1.*our player is dead' 40 -- the game's own load after a death
+wait until game 'Load: done' 90
+expect engine 14 3d == 1 60
+expect engine 14 life == 0 5 -- alive again
+dev 'session status'
+expect reply 'welcomed=0 .*trying=1' -- the load did not end the tries
+line up
+wait until game 'Session: in the session as player $ME ' 60 -- in again by itself, as the same player
+wait until game 'Players: player $HOST.s stand-in [0-9A-F]{8} placed' 20
+wait until bot:host 'player $ME is here' 5
+wait 6
+expect game count 'Session: in the session as player' == 1 -- once
+expect bot:host count 'player $ME is here' == 1 -- and one of us to the friend
+dev 'session status'
+expect reply 'role=friend .*welcomed=1 .*players=1 .*trying=0'
+dev downed
+expect reply 'phase=up said=up '
+
+step backdead
+need game
+line down
+wait until game 'the connection to the host ended' 45
+wait until game 'another try to get back in' 20
+need newest Save1_00000000_1_4C616E65_SkyrimCoopLaneDeath_000001_20260101000000_1_1 -- the death can load no other, and no autosave is written
+dev console player.kill
+expect engine 14 life ~ '^[12]$' 5 -- dying or dead (engine state)
+line up -- the way is free again before the game has loaded
+wait until game 'Load: about to load .Save1_00000000_1_4C616E65_SkyrimCoopLaneDeath_000001_20260101000000_1_1.*our player is dead' 40
+wait until game 'Load: done' 90
+expect engine 14 3d == 1 60
+wait 15
+expect game count 'Session: in the session as player $ME ' == 1 -- in once, whether before the load or after it
+expect bot:host count 'player $ME is here' == 1
+dev 'session status'
+expect reply 'role=friend .*welcomed=1 .*players=1 .*trying=0'
+expect engine 14 life == 0 5
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY 3d == 1 10 -- the friend stands in the loaded world
+dev downed
+expect reply 'phase=up said=up '
+
+step bleeds
+need game
+expect engine 14 essential == 1 10 -- a friend is here: our player goes down, not dead
+need newest Save1_00000000_1_4C616E65_SkyrimCoopLaneDeath_000001_20260101000000_1_1 -- the death can load no other, and no autosave is written
+dev console player.damageav health 5000 -- a killing blow
+expect engine 14 life ~ '^[78]$' 5 -- down (engine state)
+wait until bot:host 'player $ME is down' 5
+may die -- nobody is left to help: the bleed-out ends in a death
+line down
+wait until game 'the connection to the host ended' 40
+expect engine 14 life ~ '^[78]$' 1 -- still down as the friend is gone
+wait until game 'Downed: no help came: our player dies' 50 -- nobody can come: its clock runs on
+wait until game 'Load: about to load .Save1_00000000_1_4C616E65_SkyrimCoopLaneDeath_000001_20260101000000_1_1.*our player is dead' 40
+wait until game 'Load: done' 90
+expect engine 14 3d == 1 60
+expect engine 14 life == 0 5 -- alive again
+dev 'session status'
+expect reply 'welcomed=0 .*trying=1'
+line up
+wait until game 'Session: in the session as player $ME ' 60
+wait until bot:host 'player $ME is here' 5
+wait 6
+expect game count 'Session: in the session as player' == 1
+expect bot:host count 'player $ME is here' == 1
+dev downed
+expect reply 'phase=up said=up ' -- up, to the friend too
+
+step helped
+need game
+expect engine 14 essential == 1 10
+need newest Save1_00000000_1_4C616E65_SkyrimCoopLaneDeath_000001_20260101000000_1_1 -- the death can load no other, and no autosave is written
+dev console player.damageav health 5000
+expect engine 14 life ~ '^[78]$' 5 -- down (engine state)
+line down
+wait until game 'the connection to the host ended' 40
+line up -- back while our player still waits for help
+wait until game 'Session: in the session as player $ME ' 20
+wait until bot:host 'player $ME is here' 5
+wait until bot:host 'player $ME is down' 8 -- the friend is told again
+expect engine 14 life ~ '^[78]$' 1
+bot helper --radius 60 --speed 0 --do 1:help:$ME --seconds 40 -- another friend helps
+wait until game 'Downed: player [0-9]+ helped our player up' 15
+expect engine 14 life == 0 10 -- up again (engine state)
+wait until bot:host 'player $ME is up' 10 -- and up to the friend
+expect game count 'Session: in the session as player' == 1

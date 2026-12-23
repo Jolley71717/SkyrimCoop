@@ -3,6 +3,7 @@
 #include "Text.h"
 #include "game/LocalPlayer.h"
 #include "game/OpeningRules.h"
+#include "game/QuestFlags.h"
 #include "game/RoomRules.h"
 #include "net/Session.h"
 
@@ -164,6 +165,9 @@ namespace NewGame
 	std::string LostText()
 	{
 		const auto key = RoomRules::LostKey(watch.In(), room.open && AtMainMenu());
+		if (key == RoomRules::LostKey(false, false)) {
+			return {};
+		}
 		logs::info("NewGame: the host is gone: our player is told {}", key);
 		return Text::Format(key, { { "join", Text::Get("menu.join") } });
 	}
@@ -193,7 +197,7 @@ namespace NewGame
 	{
 		facts = { .inWorld = LocalPlayer::InWorld(), .mainMenu = AtMainMenu() };
 		if (const auto quest = OpeningQuest()) {
-			facts.running = quest->IsRunning();
+			facts.running = QuestFlags::Runs(*quest);
 			facts.completed = quest->IsCompleted();
 			facts.stage = quest->GetCurrentStageID();
 		}

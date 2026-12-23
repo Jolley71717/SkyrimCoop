@@ -343,11 +343,15 @@ step_travel() {
 	section "travel: both together in $SMOKE_CELL"
 	doors_coc "$SMOKE_CELL" || return
 	mem_note "before the travels"
+	card_trip "travel, the vm first" || return
 	tv_way vm host; mem_note "after the travel vm first"
+	card_left "travel, the vm first" && card_trip "travel, the host first" || return
 	tv_way host vm; mem_note "after the travel host first"
+	card_left "travel, the host first" && card_trip "travel, the carriage" || return
 	section "travel: both together in $SMOKE_CELL again"
 	doors_coc "$SMOKE_CELL" || return
 	tv_carriage vm host; mem_note "after the carriage"
+	card_left "travel, the carriage" || return
 	section "travel: both back in $SMOKE_CELL"
 	doors_coc "$SMOKE_CELL"
 }

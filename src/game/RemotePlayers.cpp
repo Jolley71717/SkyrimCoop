@@ -9,6 +9,7 @@
 #include "game/Effects.h"
 #include "game/EntryHook.h"
 #include "game/Face.h"
+#include "game/FaceHook.h"
 #include "game/FaceRules.h"
 #include "game/Furniture.h"
 #include "game/Gait.h"
@@ -148,7 +149,8 @@ namespace RemotePlayers
 		struct Remote
 		{
 			std::string                          name;
-			std::optional<Protocol::PlayerLooks> looks;
+			std::optional<Protocol::PlayerLooks> looks;  // its race: the one it is shown with (shownAs)
+			std::optional<StandInRules::Body>    shownAs;  // the race it is shown with and the preset that is made from
 			StateBuffer::Buffer                  buffer;  // under lock: the hook reads it
 
 			// The stand-in (main thread), and what the hook keeps of it (under lock).
@@ -179,6 +181,7 @@ namespace RemotePlayers
 			WaterRules::SwimTold swimTold;  // what its graph has taken of them
 			std::uint64_t swimTaken = 0;
 			std::uint64_t swimRefused = 0;
+			std::uint64_t swimNone = 0;  // ... those the game's data has none for (WaterRules::SwimAnswer): never, for a person
 			std::uint64_t refloats = 0;
 			float         drift = 0.0f;  // the engine's last update's move off its height while swimming (OffDepth's a_drift)
 			Protocol::PlayerState lastDrawn;
@@ -1885,12 +1888,13 @@ namespace RemotePlayers
 							remote.swimTold = swimTold;
 							remote.swimTaken += swam.started || swam.stopped ? 1 : 0;
 							remote.swimRefused += swam.refused ? 1 : 0;
+							remote.swimNone += swam.none ? 1 : 0;
 							if ((swam.started || swam.stopped) && (remote.swimTaken <= 4 || remote.swimTaken % 50 == 0)) {
 								logs::info("Players: player {}'s stand-in {:08X} {} swimming (the engine's swim {} {}; {} so far)", playerId, remote.standInId,
-									swam.started ? "starts" : "stops", swam.started ? "start" : "stop", swam.refused ? "refused" : "performed", remote.swimTaken);
+									swam.started ? "starts" : "stops", swam.started ? "start" : "stop", swam.refused ? "refused" : swam.none ? "not in the game's data" : "performed", remote.swimTaken);
 							} else if (swam.again && (!swam.refused || remote.swimRefused <= 4)) {
 								logs::info("Players: player {}'s stand-in {:08X}'s swim {} asked again: {}", playerId, remote.standInId, swimTold.Shown() == swam.refused ? "stop" : "start",
-									swam.refused ? "refused" : "performed");
+									swam.refused ? "refused" : swam.none ? "not in the game's data" : "performed");
 							}
 						}
 					}
@@ -1964,9 +1968,23 @@ namespace RemotePlayers
 			if (best) {
 				logs::info("Players: stand-ins of race {:08X} ({}) are made from preset {:08X}", a_race, a_female ? "female" : "male", best->GetFormID());
 			} else {
-				logs::warn("Players: no character-creation preset of race {:08X} ({}): no stand-in can be made for it", a_race, a_female ? "female" : "male");
+				logs::info("Players: race {:08X} ({}) has no character-creation preset of its own", a_race, a_female ? "female" : "male");
 			}
 			return best;
+		}
+
+		StandInRules::RaceFacts RaceFactsOf(RE::FormID a_race, bool a_female)
+		{
+			const auto race = a_race != 0 && !FormIds::IsRuntime(a_race) ? RE::TESForm::LookupByID<RE::TESRace>(a_race) : nullptr;
+			if (!race) {
+				return {};
+			}
+			const auto faceRace = race->morphRace ? race->morphRace->GetFormID() : 0;
+			return { .race = a_race,
+				.preset = BaseFor(a_race, a_female) != nullptr,
+				.faceHead = race->data.flags.any(RE::RACE_DATA::Flag::kFaceGenHead),
+				.faceRace = faceRace,
+				.faceRacePreset = faceRace != 0 && BaseFor(faceRace, a_female) != nullptr };
 		}
 
 		bool IsStandInBase(const RE::TESBoundObject* a_base)
@@ -2358,13 +2376,12 @@ namespace RemotePlayers
 			return StandInRules::FallOf(state ? std::to_underlying(state->GetLifeState()) : StandInRules::kLifeAlive, a_actor->IsDead());
 		}
 
-		// Whether its friend's face goes on a stand-in standing on a_preset (FaceRules::Fits), and the face it should show
+		// Whether its friend's face goes on a stand-in of the race it is shown with (FaceRules::Fits), and the face it should show
 		// then (its hash; 0: the preset's). The wanted face leaves out a full copy book: a stand-in placed with its preset's
 		// face for that reason is not placed again and again.
 		FaceRules::Fit FitOf(const Remote& a_remote, const RE::TESNPC* a_preset, bool a_full)
 		{
-			const auto race = a_preset && a_preset->race ? a_preset->race->GetFormID() : 0;
-			return FaceRules::Fits(a_remote.face, race, a_preset && a_preset->IsFemale(), a_remote.faceGivenUp, a_full);
+			return FaceRules::Fits(a_remote.face, a_remote.shownAs ? a_remote.shownAs->race : 0, a_preset && a_preset->IsFemale(), a_remote.faceGivenUp, a_full);
 		}
 
 		std::uint32_t WantedFace(const Remote& a_remote, const RE::TESNPC* a_preset)
@@ -2382,8 +2399,7 @@ namespace RemotePlayers
 		void Place(std::uint32_t a_id, Remote& a_remote, const Protocol::PlayerState& a_at)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
-			const auto race = a_remote.looks->race;  // none, or a runtime form (another game's ID): a Nord
-			const auto preset = BaseFor(race != 0 && !FormIds::IsRuntime(race) ? race : NORD_RACE, a_remote.looks->female);
+			const auto preset = BaseFor(a_remote.shownAs ? a_remote.shownAs->preset : NORD_RACE, a_remote.looks->female);
 			if (!preset || !player) {
 				a_remote.placeAfter = Clock::now() + 10s;  // said once in the log; looked at again now and then
 				return;
@@ -2445,6 +2461,7 @@ namespace RemotePlayers
 			a_remote.drawFix.Reset();
 			a_remote.equipNudge.Reset();
 			a_remote.placedAt = Clock::now();
+			a_remote.tintAt = {};  // a new head is looked at as soon as it is there
 			++a_remote.placed;
 			{
 				std::scoped_lock l{ lock };
@@ -2462,16 +2479,26 @@ namespace RemotePlayers
 		// A stand-in's face tint, once its head is built and every TINT_EVERY after (its 3D may be built again): the
 		// friend's skin tone on a copy that shows their face, the neutral grey on its preset's own face (FaceRules::
 		// FaceTintColor). The engine gives a head built at run time no tint of its own (the dark face).
-		constexpr auto TINT_EVERY = 1s;
+		// A head the game drew from the friend's own layers as it built it (FaceHook.h) is left as it is.
+		constexpr auto                   TINT_EVERY = 1s;
+		std::optional<Clock::time_point> rebuildAsked;  // dev faces rebuild first: when it was asked for
 		void TintStep(std::uint32_t a_id, Remote& a_remote, RE::Actor* a_actor, Clock::time_point a_now)
 		{
+			// The time first: looking for the head goes through the whole 3D. A new stand-in's is due at once (Place), so its head
+			// is looked for each frame only until it is there.
 			if (a_now < a_remote.tintAt || !a_actor->Is3DLoaded() || !Face::HasHead(a_actor)) {
+				return;
+			}
+			if (rebuildAsked && a_remote.placedAt > *rebuildAsked) {
+				rebuildAsked.reset();
+				logs::info("Face: player {}'s stand-in {:08X} asked for its 3D again on the first frame its head is there (dev faces rebuild first)", a_id, a_remote.standInId);
+				Face::Rebuild(a_actor);
 				return;
 			}
 			a_remote.tintAt = a_now + TINT_EVERY;
 			const bool onCopy = a_remote.copy && a_remote.face && a_actor->GetActorBase() == a_remote.copy;
 			a_remote.tintColor = onCopy ? FaceRules::FaceTintColor(*a_remote.face) : FaceRules::TINT_GREY;
-			const auto tinted = Face::Tint(a_actor, a_remote.tintColor);
+			const auto tinted = Face::Tint(a_actor, a_remote.tintColor, onCopy ? a_remote.copy : nullptr);
 			a_remote.tintsSet += tinted.set;
 			if (tinted.set > 0) {
 				logs::info("Face: player {}'s stand-in {:08X} given its face tint {:08X} ({}; {} of {} face material(s), which had {})", a_id, a_remote.standInId, a_remote.tintColor,
@@ -2865,10 +2892,17 @@ namespace RemotePlayers
 		if (it == players.end()) {
 			return;
 		}
-		auto&      remote = it->second;
-		const auto change = remote.looks ? StandInRules::Compare(*remote.looks, a_looks) : StandInRules::Change::kRemake;
-		const bool body = !remote.looks || change == StandInRules::Change::kRemake || remote.looks->worn != a_looks.worn;
-		remote.looks = a_looks;
+		auto& remote = it->second;
+		// The race it is shown with: a race with no body here (a werewolf's) leaves it the person it was, still standing.
+		auto looks = a_looks;
+		remote.shownAs = StandInRules::BodyFor(RaceFactsOf(a_looks.race, a_looks.female), remote.shownAs, NORD_RACE);
+		looks.race = remote.shownAs->race;
+		if (looks.race != a_looks.race) {
+			logs::info("Players: player {}'s race {:08X} has no body here: shown as race {:08X}", a_playerId, a_looks.race, looks.race);
+		}
+		const auto change = remote.looks ? StandInRules::Compare(*remote.looks, looks) : StandInRules::Change::kRemake;
+		const bool body = !remote.looks || change == StandInRules::Change::kRemake || remote.looks->worn != looks.worn;
+		remote.looks = looks;
 		if (body) {
 			// Said when the body or the armor changed; a hand's change (many a fight) only re-dresses.
 			logs::info("Players: player {}'s looks: race {:08X}, {}, {} worn items", a_playerId, a_looks.race, a_looks.female ? "female" : "male", a_looks.worn.size());
@@ -2893,6 +2927,9 @@ namespace RemotePlayers
 		++remote.facesIn;
 		if (remote.face && *remote.face == a_face) {
 			return;
+		}
+		if (a_face.race != 0 && !StandInRules::BodyOf(RaceFactsOf(a_face.race, a_face.female), NORD_RACE)) {
+			return;  // a werewolf's: the face they have as a person is kept for the body they are shown with
 		}
 		remote.face = a_face;
 		logs::info("Players: player {}'s face {:08X}: race {:08X}, {}, {} head parts, {} tints", a_playerId, FaceRules::Hash(a_face), a_face.race,
@@ -2921,6 +2958,7 @@ namespace RemotePlayers
 
 	void Frame()
 	{
+		FaceHook::Frame();
 		if (players.empty()) {
 			return;
 		}
@@ -3770,8 +3808,9 @@ namespace RemotePlayers
 			// Its face tint as its 3D has it now: the face materials with ours of the colour it was given, of all of them, and
 			// what one without it has (the dark face: a head built at run time gets none of its own).
 			{
-				const auto tint = here ? Face::TintShown(actor.get(), remote.tintColor) : Face::Tinted{};
-				out += std::format(" tint={:08X} tintShown={}/{} tintOther={} tintsSet={}", remote.tintColor, tint.set, tint.materials, tint.was.empty() ? "-" : tint.was, remote.tintsSet);
+				const auto tint = here ? Face::TintShown(actor.get(), remote.tintColor, on == remote.copy ? remote.copy : nullptr) : Face::Tinted{};
+				out += std::format(" tint={:08X} tintShown={}/{} tintOther={} tintsSet={} painted={} tintShared={}", remote.tintColor, tint.set, tint.materials, tint.was.empty() ? "-" : tint.was,
+					remote.tintsSet, tint.painted ? 1 : 0, tint.ours ? 1 : 0);
 			}
 			// What its built head shows, read from its 3D: the copy's head parts under its face node, none of the preset's
 			// the copy left out, its hair the colour that came. Then what the copy holds against what came (all equal when
@@ -3785,6 +3824,20 @@ namespace RemotePlayers
 			}
 		}
 		return out;
+	}
+
+	std::string RebuildFace(bool a_first)
+	{
+		if (a_first) {
+			rebuildAsked = Clock::now();
+			return "asked: the next stand-in placed has its 3D built again on the first frame its head is there";
+		}
+		std::size_t asked = 0;
+		for (const auto& [id, actor] : StandIns()) {
+			Face::Rebuild(actor.get());
+			++asked;
+		}
+		return std::format("rebuilt={}", asked);
 	}
 
 	std::string Strays()
@@ -3823,7 +3876,7 @@ namespace RemotePlayers
 		std::scoped_lock l{ lock };
 		for (const auto& [id, remote] : players) {
 			if (a_actor && remote.standInId != 0 && remote.standInId == a_actor->GetFormID()) {
-				return SwimAnswers{ remote.swimTaken, remote.swimRefused };
+				return SwimAnswers{ remote.swimTaken, remote.swimRefused, remote.swimNone };
 			}
 		}
 		return std::nullopt;
@@ -3840,7 +3893,7 @@ namespace RemotePlayers
 			int                  charState = -1;  // its character controller's state (hkpCharacterStateType; 5 is swimming)
 			float                z = 0.0f;
 			float                pitch = 0.0f;  // its angle x, up positive, in degrees
-			std::optional<float> body;          // its body's rise as drawn (Water::BodyRise)
+			std::string          body = "none";  // its body's rise as drawn (Water::BodyRiseText)
 			std::optional<float> water;
 			RE::NiPoint3         at;
 			float                submerged = -1.0f;  // the engine's share of it under water (GetSubmergedLevel)
@@ -3864,7 +3917,7 @@ namespace RemotePlayers
 			const auto at = actor->GetPosition();
 			read.z = at.z;
 			read.pitch = -actor->GetAngleX() * 180.0f / std::numbers::pi_v<float>;
-			read.body = Water::BodyRise(actor.get());
+			read.body = Water::BodyRiseText(actor.get());
 			read.water = Water::HeightAt(at, actor->GetParentCell());
 			read.at = at;
 			if (const auto cell = actor->GetParentCell()) {
@@ -3881,14 +3934,14 @@ namespace RemotePlayers
 			const auto& friendState = remote.lastDrawn;
 			const bool  known = remote.hasDrawn && read.swimming >= 0;
 			out += std::format(" | player {} standin={:08X} friendSwims={} friendUnder={} shown={} swimming={} engineSwimming={} inWater={} charState={} z={} friendZ={} depthErr={}"
-							   " water={} pitch={} friendPitch={} body={} swimTaken={} swimRefused={} refloats={} drift={:.0f}"
+							   " water={} pitch={} friendPitch={} friendSpeed={} body={} swimTaken={} swimRefused={} swimNone={} refloats={} drift={:.0f}"
 							   " waterRef={} submerged={:.2f} at={} gap={}",
 				id, remote.standInId, remote.hasDrawn ? ((friendState.flags & Protocol::kSwimming) != 0 ? 1 : 0) : -1,
 				remote.hasDrawn ? ((friendState.flags & Protocol::kUnderwater) != 0 ? 1 : 0) : -1, remote.shown.swimming ? "w" : "-", read.swimming,
 				read.engineSwimming, read.inWater, read.charState, known ? std::format("{:.0f}", read.z) : "none",
 				remote.hasDrawn ? std::format("{:.0f}", friendState.z) : "none", known ? std::format("{:.0f}", read.z - friendState.z) : "none",
 				read.water ? std::format("{:.0f}", *read.water) : "none", known ? std::format("{:.0f}", read.pitch) : "none",
-				remote.hasDrawn ? std::to_string(friendState.pitch) : "none", read.body ? std::format("{:.0f}", *read.body) : "none", remote.swimTaken, remote.swimRefused,
+				remote.hasDrawn ? std::to_string(friendState.pitch) : "none", remote.hasDrawn ? std::format("{:.0f}", friendState.speed) : "none", read.body, remote.swimTaken, remote.swimRefused, remote.swimNone,
 				remote.refloats, remote.drift, read.waterRef, read.submerged,
 				known ? std::format("({:.0f},{:.0f},{:.0f})", read.at.x, read.at.y, read.at.z) : "none",
 				// The stand-in from its friend's state as drawn now (the state buffer's delay behind its friend's own place).

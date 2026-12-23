@@ -877,6 +877,9 @@ void Server::Run()
 		if (replaced) {
 			const auto old = peers.find(*replaced);
 			left(*replaced, old->second, "joined again on a new connection");
+			// Still there to hear it, it is another game with this player's identity: told why, it does not come back to do
+			// the same to this one. A connection that is dead hears nothing.
+			send(*replaced, Protocol::Encode(Protocol::Reject{ Text::GetEnglish("reject.elsewhere") }), true);
 			transports[replaced->first]->Disconnect(replaced->second);
 			peers.erase(old);
 		}
@@ -2394,8 +2397,17 @@ void Server::Run()
 		}
 	};
 
+	auto                        nextBookSizes = Clock::now();
 	std::vector<TransportEvent> events;
 	while (!stopRequested) {
+		if (options.bookSizes.count() > 0 && Clock::now() >= nextBookSizes) {
+			nextBookSizes = Clock::now() + options.bookSizes;
+			log(std::format("server: books players={} connections={} identities={} refs={} npcs={} gear={} fates={} rides={} talks={} loot={} "
+							"drops={} offers={} dropsTaken={} quests={} questEntries={} questRuns={} objects={} moves={} bodies={} pickups={} traps={} map={} made={}",
+				countPlayers(), peers.size(), knownIds.size(), refs.Size(), npcs.Size(), npcGear.size(), fates.Size(), rides.Count(), talks.Size(), loot.Size(),
+				drops.LyingCount(), drops.OfferCount(), drops.TakenCount(), quests.Quests(), quests.Entries(), questRuns.Quests(), objects.Places(), objects.Moves(),
+				bodies.Size(), pickups.Size(), traps.Size(), mapBook.Size(), made.Size()));
+		}
 		for (std::size_t index = 0; index < transports.size(); ++index) {
 			events.clear();
 			// Only the first transport waits (a few ms, so the thread does not spin); the others are asked in passing.

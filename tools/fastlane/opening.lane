@@ -1,0 +1,40 @@
+# The Helgen opening holds our clock only while its quest runs (docs/DESIGN.md, "The Helgen opening"): one stopped part-way
+# and never completed, as an alternate start leaves it, lets our game follow the session's clock. About two minutes.
+#   tools\fastlane\fastlane.ps1 opening
+# Stand outdoors under Tamriel's sky, in a game that came by `coc` or `cow` from the main menu (its opening never started).
+# Play it last and quit the game after it: it starts the opening, which takes the player to Helgen's cart.
+title the Helgen opening stopped part-way does not hold our clock
+
+step follow
+need game
+set WORLD 'clock' ' world=([0-9A-F]{8})' -- the sky we stand under
+set OURS 'clock pick rain' 'weather=([0-9A-F]{8})' -- the weather of the session to come
+dev session leave
+wait 3
+bot owner --radius 200 --clock $WORLD:$OURS:12 --seconds 200 -- a friend who keeps the session's clock
+wait until bot:owner 'welcomed as player ([0-9]+)' 15
+dev session join 127.0.0.1:$PORT
+wait until bot:owner 'player [0-9]+ is here' 30 -- our game joins it
+expect engine 14 skyOverride == $OURS 30 -- it follows: the session's weather held here (engine state)
+dev quest MQ101
+expect reply 'enabled=0 ' -- the opening never started in this game
+
+step running
+need game
+dev console startquest MQ101 -- what the main menu's new game does
+wait 12
+dev quest MQ101
+expect reply 'enabled=1 .*current=[1-9]' -- the opening runs, a stage of it set (engine state)
+dev clock
+expect reply 'opening=1 ' -- and holds our clock
+expect reply 'hour=7\.' -- the hour the opening set
+
+step stopped
+need game
+dev console stopquest MQ101
+wait 3
+dev quest MQ101
+expect reply 'enabled=0 .*current=[1-9][0-9] ' -- stopped at a stage from 10 to 99: it completes at 900 (engine state)
+dev clock
+expect reply 'opening=0 hour=12\.' -- it holds our clock no more, and our hour is the session's: the opening's own was 7 (engine state)
+# The weather the opening's script forced stays here: a console stop never lets it go (docs/DESIGN.md, "Weather magic", "Not yet").

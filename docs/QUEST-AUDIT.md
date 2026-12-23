@@ -7,9 +7,9 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | limited | hostRun | 80 |
 | limited | nearStages | 46 |
 | notShared | misc | 337 |
-| notShared | ownList | 4 |
+| notShared | ownList | 5 |
 | notShared | untyped | 1608 |
-| shared | whole | 199 |
+| shared | whole | 198 |
 | | all | 2274 |
 
 ## Shared
@@ -46,6 +46,7 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | MG03 | 0001F253 | College | every stage as it is |
 | MG04 | 0001F254 | College | every stage as it is |
 | MG05 | 0001F255 | College | every stage as it is |
+| MG07 | 0001F257 | College | every stage as it is |
 | MGMainQuestBridge | 000C9F08 | College | every stage as it is |
 | MGR21 | 000E0E04 | College | every stage as it is |
 | MGR30 | 000C1E72 | College | every stage as it is |
@@ -59,7 +60,6 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | MGRitual01 | 000A4E82 | College | every stage as it is |
 | MGRitual02 | 000B3233 | College | every stage as it is |
 | MGRitual03 | 00099F27 | College | every stage as it is |
-| MGRitual04 | 000CD987 | College | every stage as it is |
 | MGRRogue | 0005A609 | College | every stage as it is |
 | TG00 | 00021556 | Thieves Guild | every stage as it is |
 | TG00SP | 00020BE7 | Thieves Guild | every stage as it is |
@@ -179,7 +179,6 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | MS13 | 00039645 | side | every stage as it is |
 | MS14 | 00025F3E | side | every stage as it is |
 | NN01 | 000C9BA0 | side | every stage as it is |
-| VC01 | 0005C625 | side | every stage as it is |
 | CW | 00019E53 | Civil War | every stage as it is |
 | CW01A | 000D517A | Civil War | every stage as it is |
 | CW01B | 000E2D29 | Civil War | every stage as it is |
@@ -225,7 +224,7 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | FreeformWinterholdCFin | 0006531D | main | a radiant job: shared while it runs as the host's, with the host's targets |
 | MG04MonkSceneQuest | 00076F39 | main | 1 stage made only with the friend who did it near |
 | MQ105 | 000242BA | main | 1 stage made only with the friend who did it near |
-| MQ201 | 00035D5F | main | 2 stages made only with the friend who did it near |
+| MQ201 | 00035D5F | main | 3 stages made only with the friend who did it near |
 | MQ203 | 00036192 | main | 2 stages made only with the friend who did it near |
 | MQ206 | 00036193 | main | 9 stages made only with the friend who did it near |
 | MQ301 | 00044C56 | main | 2 stages made only with the friend who did it near |
@@ -237,8 +236,8 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | WIChangeLocation05 | 00070E30 | main | a radiant job: shared while it runs as the host's, with the host's targets |
 | WISabotage | 0006D1E1 | main | a radiant job: shared while it runs as the host's, with the host's targets |
 | mg06 | 0001F256 | College | 1 stage made only with the friend who did it near |
-| MG07 | 0001F257 | College | 1 stage made only with the friend who did it near |
 | MG08 | 0001F258 | College | 2 stages made only with the friend who did it near |
+| MGRitual04 | 000CD987 | College | 1 stage each player's own, never made for another |
 | MGSuspensionQuest | 0005B5DC | College | a radiant job: shared while it runs as the host's, with the host's targets |
 | TG05 | 00021551 | Thieves Guild | 1 stage made only with the friend who did it near |
 | TG08A | 00057F99 | Thieves Guild | 1 stage made only with the friend who did it near |
@@ -254,7 +253,7 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | DarkBrotherhoodSanctuaryConvSystem | 0003444D | Dark Brotherhood | a radiant job: shared while it runs as the host's, with the host's targets |
 | DB03GetArrestedQuest | 0008D5DA | Dark Brotherhood | a radiant job: shared while it runs as the host's, with the host's targets |
 | DB09 | 0001EA58 | Dark Brotherhood | 1 stage made only with the friend who did it near |
-| DB10 | 0003CEDA | Dark Brotherhood | 3 stages made only with the friend who did it near |
+| DB10 | 0003CEDA | Dark Brotherhood | 2 stages made only with the friend who did it near |
 | DBSuspensionQuest | 000A2490 | Dark Brotherhood | a radiant job: shared while it runs as the host's, with the host's targets |
 | C00LocationMonitoring1 | 000A3EC5 | Companions | a radiant job: shared while it runs as the host's, with the host's targets |
 | C00LocationMonitoring2 | 000A3EE4 | Companions | a radiant job: shared while it runs as the host's, with the host's targets |
@@ -692,3 +691,4 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | WIKill04RivalDialgoue | 00071445 | misc | the misc tab: each player's own in this version |
 | WITavern | 000DEE92 | misc | the misc tab: each player's own in this version |
 | WITavernServerPatronSceneA | 000DEE9A | misc | the misc tab: each player's own in this version |
+| VC01 | 0005C625 | side | each player plays it for themselves |

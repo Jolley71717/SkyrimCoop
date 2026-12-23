@@ -17,7 +17,7 @@ end
 
 -- set project constants
 set_project("SkyrimCoop")
-set_version("0.3.0")
+set_version("0.3.2")
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")
@@ -92,6 +92,15 @@ target("SkyrimCoop")
     add_includedirs("src")
     set_pcxxheader("src/pch.h")
     add_syslinks("ws2_32", "bcrypt", "shell32", "ole32", "user32")
+    -- our own entry point: no static of ours is destroyed once the game is gone (src/PluginEntry.cpp)
+    add_shflags("/ENTRY:SkyrimCoopEntry", { force = true })
+
+-- a small DLL with the same entry point, for tests/ExitTests.cpp
+target("SkyrimCoopExitProbe")
+    set_kind("shared")
+    analyze()
+    add_files("src/PluginEntry.cpp", "tests/exit/ExitProbe.cpp")
+    add_shflags("/ENTRY:SkyrimCoopEntry", { force = true })
 end
 
 -- the movie file the mod's menu is drawn on (src/game/MenuMovie.h): built, then run to write Menu.swf beside the DLL
@@ -123,8 +132,11 @@ target("SkyrimCoopBot")
 target("SkyrimCoopTests")
     set_kind("binary")
     add_deps("SkyrimCoopCommon")
+    if is_plat("windows") then
+        add_deps("SkyrimCoopExitProbe", { inherit = false })  -- loaded by a test, never linked
+    end
     analyze()
-    add_files("tests/**.cpp")
+    add_files("tests/**.cpp|exit/**.cpp")
     -- Unoptimised, and with the standard headers every test file would re-read precompiled: test bodies run once,
     -- and optimising them is most of a clean build's time. SkyrimCoopCommon (the server and the protocol) is still
     -- built as it ships; the header-only client logic the tests include is compiled here, unoptimised.

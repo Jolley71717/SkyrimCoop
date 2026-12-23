@@ -51,10 +51,12 @@
 #include "net/LaunchArgs.h"
 #include "net/NameChoice.h"
 #include "net/NetClient.h"
+#include "net/ReconnectRules.h"
 #include "steam/Steam.h"
 #include "steam/SteamTransport.h"
 
 #include <Windows.h>
+#include <future>
 #include <set>
 
 namespace Session
@@ -130,6 +132,16 @@ namespace Session
 		std::uint64_t                     formsTranslated = 0;  // packets that went or came with other IDs
 		std::uint64_t                     formsSkipped = 0;     // packets with a form left out, set to none or nowhere
 		std::uint64_t                     formsPlaceless = 0;   // states of a friend somewhere this game lacks
+		// Going back in after a lost connection (net/ReconnectRules.h): where to, and whether to.
+		struct Target
+		{
+			SteamApi::SteamId host = 0;   // through Steam
+			SteamApi::SteamId lobby = 0;  // ... the lobby of it we were in
+			std::string       address;    // over UDP
+		};
+		Target                            target;
+		ReconnectRules::Keeper            keeper;
+		bool                              otherSession = false;  // let into another session than the one lost: out again
 		bool                              launchChecked = false;
 		bool                              autoHosted = false;
 
@@ -252,14 +264,35 @@ namespace Session
 			logs::info("Session: said hello ({} plugins, load order {:08X})", plugins.full.size() + plugins.light.size(), hello.contentHash);
 		}
 
-		void Join(SteamApi::SteamId a_host)
+		// The lobby we are in is the one to go back to: kept while we have it, as our Steam loses it with its link.
+		void KeepLobby()
+		{
+			if (const auto lobby = Steam::Lobby(); target.host && lobby) {
+				target.lobby = lobby;
+			}
+		}
+
+		// A connection to the target begins: a join of the player's, or a try to get back in.
+		void Connect()
 		{
 			Reset();
-			problem.clear();
 			role = Role::kFriend;
-			client = std::make_unique<SteamClient>();
-			client->Connect(SteamTransport::FormatAddress(a_host), Config::Get().port);
 			joinedAt = Clock::now();
+			if (target.host) {
+				client = std::make_unique<SteamClient>();
+				client->Connect(SteamTransport::FormatAddress(target.host), Config::Get().port);
+			} else {
+				client = std::make_unique<NetClient>();
+				client->Connect(target.address, Config::Get().port);
+			}
+		}
+
+		void Join(SteamApi::SteamId a_host)
+		{
+			keeper.Join();
+			target = { .host = a_host };
+			problem.clear();
+			Connect();
 			logs::info("Session: joining the host {} through Steam", Redact::Alias(a_host));
 		}
 
@@ -463,6 +496,17 @@ namespace Session
 				break;
 			case Protocol::MessageType::kWelcome:
 				if (const auto msg = Protocol::DecodeWelcome(a_data)) {
+					const bool back = keeper.Trying();
+					if (role == Role::kFriend && !keeper.Welcomed(msg->sessionId, Clock::now())) {
+						otherSession = true;  // Frame leaves, before anything of it is heard here
+						break;
+					}
+					if (back) {
+						problem.clear();
+						RE::SendHUDMessage::ShowHUDMessage(Text::Get("notice.back").c_str());
+						logs::info("Session: back in");
+					}
+					KeepLobby();
 					welcomed = true;
 					playerId = msg->playerId;
 					hostId = msg->hostId;
@@ -898,6 +942,8 @@ namespace Session
 			}
 		}
 
+		void EndNow(std::string_view a_why, bool a_intoLobby = false);
+
 		// The join Steam asked for: an invite or Join Game while running, a steam://joinlobby address, or the lobby on the
 		// command line this game was started with.
 		void LookForJoin()
@@ -911,8 +957,11 @@ namespace Session
 					Steam::Join(*lobby);
 				}
 			}
-			const auto target = Steam::TakeJoinTarget();
-			if (!target) {
+			if (Steam::TakeAskedAgain()) {
+				Tell(Text::Get("notice.steam_back"));
+			}
+			const auto asked = Steam::TakeJoinTarget();
+			if (!asked) {
 				return;
 			}
 			if (role == Role::kHost) {
@@ -920,14 +969,105 @@ namespace Session
 				return;
 			}
 			if (role == Role::kFriend) {
-				Leave("joining another host");
+				keeper.Stop();
+				EndNow("joining another host", true);
 			}
-			Join(*target);
+			Join(*asked);
+		}
+
+		// Out of the session, or of a connection that never got in one. Whether it is tried again is the caller's word (keeper).
+		// a_intoLobby: for a friend's lobby just entered, which is not left with it.
+		void EndNow(std::string_view a_why, bool a_intoLobby)
+		{
+			if (role == Role::kNone) {
+				return;
+			}
+			const auto was = role;
+			client.reset();  // its destructor says goodbye and ends its thread
+			if (server) {
+				server->Stop();
+				server.reset();
+			}
+			if (Config::Get().steam && Steam::Available()) {
+				if (was == Role::kHost) {
+					Steam::StopHosting();
+				} else if (!a_intoLobby) {
+					Steam::Leave();
+				}
+			}
+			if (!door.Shut()) {
+				LeaveWorld();
+			}
+			NewGame::Clear();  // the waiting room forgotten; an opening goes on
+			Reset();
+			role = Role::kNone;
+			lastEnd = std::string{ a_why };
+			logs::info("Session: left ({})", a_why);
+		}
+
+		// The connection to the host ended, or none came: whether it is tried again, and what the player is told.
+		void Ended(bool a_hostClosed)
+		{
+			using ReconnectRules::End;
+			const bool hosted = role == Role::kHost;
+			const bool told = turnedAway;
+			const bool wasIn = welcomed;
+			const bool trying = keeper.Trying();
+			// Connected and said hello, and no word back (no welcome, no refusal): the host took the connection and never
+			// answered, which is not "could not be reached".
+			const bool silent = helloSaid && !wasIn && !told;
+			const auto ownGame = wasIn ? NewGame::LostText() : std::string{};  // before EndNow forgets the room
+			if (silent) {
+				logs::warn("Session: the host took our connection and our hello, and never answered (no welcome, no refusal)");
+			}
+			KeepLobby();
+			EndNow(told ? "turned away" : wasIn ? "the connection ended" : "could not get in");
+			const auto end = ReconnectRules::HowEnded(hosted, told, a_hostClosed, wasIn);
+			if (keeper.Ended(end, LocalPlayer::InWorld(), Clock::now())) {
+				if (!trying) {
+					logs::info("Session: trying to get back in every {} s, for {} min", ReconnectRules::DELAY.count(), ReconnectRules::WITHIN.count());
+					Tell(Text::Get(wasIn ? "notice.lost_trying" : "notice.not_in_trying"));
+				}
+			} else if (!told) {
+				Tell(!ownGame.empty() ? ownGame :
+				                        Text::Get(end == End::kHostClosed ? "notice.host_closed" : wasIn ? "notice.lost" : silent ? "notice.no_welcome" : "notice.not_in"));
+			}
+		}
+
+		void TryAgain()
+		{
+			using ReconnectRules::Do;
+			switch (keeper.Step(Clock::now(), LocalPlayer::InWorld(), client != nullptr, target.host && Steam::LinkDown())) {
+			case Do::kTry:
+				logs::info("Session: another try to get back in");
+				Connect();
+				if (target.host) {
+					Steam::Rejoin(target.host, target.lobby);
+				}
+				break;
+			case Do::kSaySteam:
+				logs::info("Session: our Steam has no connection to its servers: waiting for it before the next try");
+				Tell(Text::Get("notice.steam_down"));
+				break;
+			case Do::kSaySteamBack:
+				logs::info("Session: our Steam is connected again: going on trying");
+				Tell(Text::Get("notice.steam_back"));
+				break;
+			case Do::kGiveUp:
+				logs::info("Session: not back in after {} min: no more tries", ReconnectRules::WITHIN.count());
+				Tell(Text::Get("notice.gave_up"));
+				break;
+			case Do::kNothing:
+				break;
+			}
 		}
 	}
 
 	bool Host(std::string& a_why)
 	{
+		if (keeper.Trying()) {
+			Leave("hosting instead");
+		}
 		if (role != Role::kNone) {
 			a_why = "already in a session";
 			return false;
@@ -972,15 +1112,16 @@ namespace Session
 
 	bool JoinAddress(const std::string& a_address)
 	{
+		if (keeper.Trying()) {
+			Leave("joining an address instead");
+		}
 		if (role != Role::kNone) {
 			return false;
 		}
-		Reset();
+		keeper.Join();
+		target = { .address = a_address };
 		problem.clear();
-		role = Role::kFriend;
-		client = std::make_unique<NetClient>();
-		client->Connect(a_address, Config::Get().port);
-		joinedAt = Clock::now();
+		Connect();
 		logs::info("Session: joining an address over UDP");
 		return true;
 	}
@@ -994,30 +1135,53 @@ namespace Session
 
 	void Leave(std::string_view a_why)
 	{
-		if (role == Role::kNone) {
-			return;
+		if (keeper.Trying()) {
+			logs::info("Session: no more tries to get back in ({})", a_why);
+			problem.clear();
 		}
-		const auto was = role;
-		client.reset();  // its destructor says goodbye and ends its thread
-		if (server) {
-			server->Stop();
-			server.reset();
-		}
-		if (Config::Get().steam && Steam::Available()) {
-			if (was == Role::kHost) {
+		keeper.Stop();
+		EndNow(a_why);
+	}
+
+	void Quit()
+	{
+		keeper.Stop();  // or Active() stays true, and the player's own settings are not put back
+		if (Config::Get().steam && Steam::Available()) {  // also a room entered with no session yet
+			if (role == Role::kHost) {
 				Steam::StopHosting();
 			} else {
 				Steam::Leave();
 			}
 		}
-		if (!door.Shut()) {
-			LeaveWorld();
+		if (role == Role::kNone) {
+			return;
 		}
-		NewGame::Clear();  // the waiting room forgotten; an opening goes on
-		Reset();
+		// The goodbyes wait for threads (a name being looked up, a transport that does not answer), so they are said on a
+		// thread of their own, and the game is held up for no longer than this: what is not done by then ends with the
+		// process.
+		constexpr auto GOODBYE = 1s;  // NetClient gives its own 300 ms
+		std::promise<void> said;
+		const auto         done = said.get_future();
+		std::thread([ours = std::move(client), theirs = std::move(server), said = std::move(said)]() mutable {
+			ours.reset();  // its destructor says goodbye and ends its thread
+			if (theirs) {
+				theirs->Stop();
+				theirs.reset();
+			}
+			said.set_value();
+		}).detach();
+		const bool ended = done.wait_for(GOODBYE) == std::future_status::ready;
 		role = Role::kNone;
-		lastEnd = std::string{ a_why };
-		logs::info("Session: left ({})", a_why);
+		logs::info("Session: ended, the game quits{}", ended ? "" : " (its goodbyes took too long: not waited for)");
+	}
+
+	void WorldGone(std::string_view a_why)
+	{
+		if (keeper.WorldGone()) {
+			logs::info("Session: no more tries to get back in ({})", a_why);
+			EndNow(a_why);  // a try under way, if there is one
+			Tell(Text::Get("notice.world_gone"));
+		}
 	}
 
 	void Frame()
@@ -1025,7 +1189,8 @@ namespace Session
 		LookForJoin();
 		GameThread::Stage("DropSync::Idle");
 		DropSync::Idle();  // in a session or not: copies on their way out, our items back after one
-		if (Config::Get().host && !autoHosted && role == Role::kNone && LocalPlayer::InWorld()) {
+		TryAgain();
+		if (Config::Get().host && !autoHosted && role == Role::kNone && !keeper.Trying() && LocalPlayer::InWorld()) {
 			autoHosted = true;
 			std::string why;
 			if (!Host(why)) {
@@ -1051,22 +1216,15 @@ namespace Session
 				break;
 			case ClientConnection::Event::Type::kPacket:
 				Handle(event.data);
+				if (std::exchange(otherSession, false)) {
+					EndNow("another session than the one that was lost");
+					Tell(Text::Get("notice.other_session"));
+					return;
+				}
 				break;
 			case ClientConnection::Event::Type::kDisconnected:
 				logs::info("Session: the connection to the {} ended", role == Role::kHost ? "session server" : "host");
-				{
-					const bool told = turnedAway;
-					// Connected and said hello, and no word back (no welcome, no refusal): the host took the connection and never
-					// answered, which is not "could not be reached".
-					const auto why = welcomed ? NewGame::LostText() : Text::Get(helloSaid ? "notice.no_welcome" : "notice.not_in");
-					if (!welcomed && helloSaid && !told) {
-						logs::warn("Session: the host took our connection and our hello, and never answered (no welcome, no refusal)");
-					}
-					Leave(told ? "turned away" : welcomed ? "the connection ended" : "could not get in");
-					if (!told) {
-						Tell(why);
-					}
-				}
+				Ended(event.hostClosed);
 				return;
 			}
 		}
@@ -1151,7 +1309,7 @@ namespace Session
 
 	Status Now()
 	{
-		Status status{ .host = role == Role::kHost, .joining = role == Role::kFriend, .welcomed = welcomed, .apart = door.Shut(), .opening = NamesApart() };
+		Status status{ .host = role == Role::kHost, .joining = role == Role::kFriend, .welcomed = welcomed, .trying = keeper.Trying(), .apart = door.Shut(), .opening = NamesApart() };
 		for (const auto& [id, name] : names) {
 			status.others.push_back(name);
 		}
@@ -1180,7 +1338,7 @@ namespace Session
 
 	bool Active()
 	{
-		return role != Role::kNone;
+		return role != Role::kNone || keeper.Trying();
 	}
 
 	// What a form id is in this game, for the rig to check the ids it uses: its type, its name, and for a spell (or any
@@ -1251,10 +1409,10 @@ namespace Session
 	std::string Describe()
 	{
 		const auto status = client ? client->GetStatus() : ClientConnection::Status::kDisconnected;
-		return std::format("role={} connection={} welcomed={} player={} host={} players={} sent={} received={} looksSent={} facesSent={} actionsSent={} rtt={} serverPlayers={} apart={} othersApart={} lastEnd={}",
+		return std::format("role={} connection={} welcomed={} player={} host={} players={} sent={} received={} looksSent={} facesSent={} actionsSent={} rtt={} serverPlayers={} trying={} apart={} othersApart={} lastEnd={}",
 			role == Role::kHost ? "host" : role == Role::kFriend ? "friend" : "none",
 			status == ClientConnection::Status::kConnected ? "up" : status == ClientConnection::Status::kConnecting ? "connecting" : "down",
 			welcomed ? 1 : 0, playerId, hostId, RemotePlayers::Count(), statesSent, statesIn, looksSent, facesSent, actionsSent, rttMs < 0 ? std::string{ "?" } : std::format("{:.0f}", rttMs),
-			server ? std::to_string(server->Players()) : std::string{ "-" }, door.Shut() ? 1 : 0, othersApart.size(), lastEnd);
+			server ? std::to_string(server->Players()) : std::string{ "-" }, keeper.Trying() ? 1 : 0, door.Shut() ? 1 : 0, othersApart.size(), lastEnd);
 	}
 }

@@ -2,7 +2,7 @@
 
 This page describes how a release is made, with the tools in the repository. They come from the sister project, [F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer), where every release is made this way.
 
-The rule the whole page serves: **what was tested is what ships.** A version is first a release candidate; exactly that candidate's files are played for a long session by two scripted games; if it holds, the release is made from those same files without building anything again.
+The rule the whole page serves: **what was tested is what ships.** A version is first a release candidate; exactly that candidate's files are played for 30 minutes by one game with scripted friends; if it holds, the release is made from those same files without building anything again.
 
 ## Before the rig exists
 
@@ -61,9 +61,24 @@ The certainty comes from the unit tests and the TLA+ models, not from the gate. 
 
 ## The soak
 
-After the gate, the same candidate is played by the two scripted games for about 30 minutes: the gate's checks in random order, with real input, both directions, while the logs are watched for errors, for warnings that repeat, for crashes and for the two games drifting apart. Every action is shown to have taken effect; 30 idle minutes prove nothing. A long test does not notice everything: a thing that silently stops working (hits that no longer count) needs a check that asserts it, and that check belongs in the loop.
+After the gate, the same candidate's zip, installed as a player installs it, is soaked for 30 minutes by `tools/fastlane/soak.ps1`: one real game, a local server and up to seven scripted friends.
+ Every action is shown to have taken effect; 30 idle minutes prove nothing. A long run does not notice everything: a thing that silently stops working (hits that no longer count) needs a check that asserts it, and that check belongs in the loop.
 
-The soak ends with a verdict file, `dist/out/soak-verdict.txt`:
+```
+tools\fastlane\soak.ps1 -Candidate dist\out\SkyrimCoop-X.Y.Z-rcN.manifest.txt
+```
+
+It replaces a 90-minute run. Time alone finds little; what goes wrong over hours goes wrong because something was done often: a copy left behind each time a friend leaves, a little memory at each load. So the soak does those things as often as it can, in a shuffled order from a seed it prints (`-Seed N` runs the same order again):
+
+- friends join, leave, come back, all at once and one by one, in the saddle, in a chair, swimming, in a fight, down, while the game loads, with their spawns out, and with no goodbye at all; the game itself leaves the session and joins again;
+- the player goes in and out of the inn, fast travels, saves and loads (with a friend in the saddle too), goes down and is helped up, moves doors, gold, chests and drops, talks, and fights;
+- friends' arrows, weather and downs come in while all that goes on.
+
+An action counts only when the game's own state, its log or the server shows it happened. One that never took effect fails the soak, so a thing that silently stops working is seen. After each cycle everyone leaves, and everything of theirs must be gone from the game's and the server's counters within 30 s. Memory, handles, frame time, save size and the server's memory are then compared from one such moment to the next: they may not keep growing (what the game asks for at each load may, as it does without a session, but no faster). A crash, a hang, an error in the plugin's log or a frame over the limit ends the run at once. The limits, and where each comes from, are in `tools/fastlane/soak-rules.ps1`; how to run and read it is in [FASTLANE.md](FASTLANE.md).
+
+What it does not cover, and what the gate on two real games is for: a second real game's side of things (what the host's world does to a friend's, NPCs handed over between two games, quests), Steam's own network, real key presses, and long play in many places of the world. Growth slower than its limits, or a fault that needs more than 30 minutes or a much older save, can still get past it. A release that changes how the session, saves or stand-ins are kept may be given a longer run (`-Minutes 90`); it is the same soak, with more cycles.
+
+With `-Candidate` it runs only on the candidate's own DLL, and a full pass writes the verdict file, `dist/out/soak-verdict.txt`:
 
 ```
 commit=<the candidate's commit, at least 7 characters>

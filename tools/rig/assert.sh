@@ -105,6 +105,19 @@ rig_broken() {  # rig_broken <signal: game|input|ssh> <check name> <reason>
 }
 # A rig fault is a check the rig could not make this time with the rest of the rig fine (a scripted walk that stuck on
 # a fence before it got anywhere): RIG, not FAIL, and no verdict either way. smoke.sh runs a step that met one once more.
+# rig_stop <what> <why>: the run ends here as the rig's fault, nothing of the mod's: verdict RIG, unless a check had failed
+rig_stop() {
+	A_RIG_STOPPED=1
+	record RIGFAULT "run stopped: $1" "$2. The checks after this point were not made"; echo "STOP (rig): $1: $2"
+	declare -F a_on_stop >/dev/null && a_on_stop
+	a_summary
+}
+# a_attempt_aside <why>: the failures since a_attempt_mark set aside (listed in the summary), a rig fault having made them
+a_attempt_aside() {
+	local t; t=$(mktemp)
+	awk -F'\t' -v OFS='\t' -v s="${A_ATTEMPT_LINE:-0}" -v why="$1" 'NR > s && $1 == "FAIL" { $4 = "[was FAIL] (" why ") " $4; $1 = "VOID" } { print }' "$A_RESULTS" > "$t" && cat "$t" > "$A_RESULTS"
+	rm -f "$t"
+}
 rig_fault() {  # rig_fault <signal: walk|input|state> <check name> <reason>
 	record RIG "$2" "rig fault ($1): $3"
 }
@@ -149,11 +162,15 @@ _cmp() { awk -v a="$1" -v b="$3" "BEGIN{exit !(a $2 b)}"; }  # _cmp a <= b
 # Two empty readings are equal and say nothing: a count that was never read, before and after, is a FAIL. A 0 wanted is a
 # "nothing happened" check: something in this step must have passed before it (_shown), or it stands on nothing.
 expect_eq() {
-	if [[ $2 != "$3" ]]; then fail "$1" "got '$2', want '$3'"
-	elif [ -z "${3//[[:space:]]/}" ]; then fail "$1" "nothing was read, neither now nor what it should be"
+	# an empty wanted side is no check: a healthy empty reading and no reading look the same. Read the reply, then name
+	# what it says in a word (sprint or none, listed or gone) and want that word. tools/lint-checks.sh finds a written one.
+	if [ -z "${3//[[:space:]]/}" ]; then fail "$1" "got '${2:-}', and what it should be is empty (nothing was read, or the script asks for nothing: $(_asked_at))"
+	elif [[ $2 != "$3" ]]; then fail "$1" "got '$2', want '$3'"
 	elif [ "$3" = 0 ] && ! _shown; then fail "$1" "0, but nothing in this step passed before it: it proves nothing (check first that the thing was there)"
 	else pass "$1" "$2"; fi
 }
+# _asked_at: the script and line that called the check
+_asked_at() { local i; for ((i = 1; i < ${#BASH_SOURCE[@]}; i++)); do [[ ${BASH_SOURCE[i]} == */assert.sh ]] || { echo "${BASH_SOURCE[i]##*/}:${BASH_LINENO[i - 1]}"; return; }; done; echo "assert.sh:${BASH_LINENO[1]}"; }
 # _shown: a check of this step (the word before the section title's colon) passed already, one that is not itself a 0
 _shown() { awk -F'\t' -v s="${A_SECTION%%:*}" '$1 == "PASS" && $4 != "0" { split($2, a, ":"); if (a[1] == s) { f = 1; exit } } END { exit !f }' "$A_RESULTS"; }
 expect_zero() { expect_eq "$1" "$2" 0; }
@@ -181,7 +198,11 @@ warn_gt() {  # warn_gt <label> <got> <soft limit> [unit]
 }
 
 # --- reading the games -----------------------------------------------------------------------------------------
-dc() { case "$1" in host) host "${@:2}" ;; vm) vm "${@:2}" ;; *) return 2 ;; esac; }
+dc() {
+	# a load brings the save's own switches back: in_world sets them again (steps/ready.sh, encounters_off)
+	[[ ${2:-} != "console load "* ]] || [ ! -d "${A_OUT:-}" ] || : > "$A_OUT/encounters-again-$1"
+	case "$1" in host) host "${@:2}" ;; vm) vm "${@:2}" ;; *) return 2 ;; esac
+}
 xyz() { sed -n "s/.*$1(\([-0-9.]*\),\([-0-9.]*\),\([-0-9.]*\)).*/\1 \2 \3/p" <<<"$2" | head -1; }
 dist2() {  # dist2 "x y z" "x y z": the distance on the ground, whole units; empty when either is missing
 	[ -n "$1" ] && [ -n "$2" ] || return 0
@@ -207,7 +228,7 @@ _mark_from() {  # _mark_from <who> <dir>: the mark of that log as the folder hol
 	MARK_SIZE[$1]=$(stat -c %s "$2/0.log" 2>/dev/null || echo 0)
 	MARK_FIRST[$1]=$(head -1 "$2/0.log" 2>/dev/null)
 }
-log_mark() { _log_fetch "$1" "$A_OUT/logmark-$1"; _mark_from "$1" "$A_OUT/logmark-$1"; }
+log_mark() { rm -f "$A_OUT/logkept-$1.txt"; _log_fetch "$1" "$A_OUT/logmark-$1"; _mark_from "$1" "$A_OUT/logmark-$1"; }
 _log_delta() {  # _log_delta <who> <dir with 0.log..3.log>: the lines since the mark, to stdout
 	local d=$2 i hit=-1
 	for i in 0 1 2 3; do [ -s "$d/$i.log" ] && [ "$(head -1 "$d/$i.log")" = "${MARK_FIRST[$1]-}" ] && { hit=$i; break; }; done
@@ -216,9 +237,13 @@ _log_delta() {  # _log_delta <who> <dir with 0.log..3.log>: the lines since the 
 	for ((i = hit - 1; i >= 0; i--)); do cat "$d/$i.log"; done
 }
 log_delta_file() {  # log_delta_file <who>: fetches the log now; the delta goes to $A_OUT/logdelta-<who>.txt (its name printed)
-	_log_fetch "$1" "$A_OUT/lognow-$1"; _log_delta "$1" "$A_OUT/lognow-$1" > "$A_OUT/logdelta-$1.txt"
+	_log_fetch "$1" "$A_OUT/lognow-$1"; { cat "$A_OUT/logkept-$1.txt" 2>/dev/null; _log_delta "$1" "$A_OUT/lognow-$1"; } > "$A_OUT/logdelta-$1.txt"
 	echo "$A_OUT/logdelta-$1.txt"
 }
+# log_keep <who> before a game is started afresh, log_fresh <who> after: what it wrote since the mark stays in what the checks
+# read, whatever number of starts rotate the files away; the new game's log counts from its first line
+log_keep() { cp "$(log_delta_file "$1")" "$A_OUT/logkept-$1.new" && mv "$A_OUT/logkept-$1.new" "$A_OUT/logkept-$1.txt"; }
+log_fresh() { _log_fetch "$1" "$A_OUT/logmark-$1"; _mark_from "$1" "$A_OUT/logmark-$1"; MARK_SIZE[$1]=0; }
 log_since_mark() { grep -aE -- "$2" "$(log_delta_file "$1")"; }
 # log_count <who> <regex>: how many lines since the mark match; empty, not 0, when the log has no line at all since it (it
 # was not read), so no check takes an unread log for "never happened"
@@ -289,6 +314,9 @@ a_summary() {  # prints the one-screen summary, writes $A_OUT/summary.txt, exits
 		elif [ "$nu" -gt 0 ]; then echo "VERDICT: RIG ($A_NAME: no check failed; $nu check(s) the rig never made, listed under rig faults: run them again$vnote)"
 		elif [ "$empty" = 1 ]; then echo "VERDICT: FAIL ($A_NAME: no check was made)"
 		else echo "VERDICT: PASS ($A_NAME$([ "$nh" -gt 0 ] && echo "; $nh rig state(s) healed, every check made")$vnote)"; fi
+		declare -F reach_summary >/dev/null && reach_summary
+		declare -F handed_summary >/dev/null && handed_summary
+		declare -F life_summary >/dev/null && life_summary
 		echo "details: $A_OUT"
 	} | tee "$A_OUT/summary.txt"
 	nf=$((nf + nu + nx + empty)); [ "$nf" -gt 125 ] && nf=125
@@ -342,6 +370,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	expect_zero a 0 >/dev/null; t "zero pass" "$(last)" PASS
 	expect_eq a "" "" >/dev/null; t "eq: two empty readings are a fail" "$(last)" FAIL
 	expect_eq a " " " " >/dev/null; t "eq: two readings of blanks are a fail" "$(last)" FAIL
+	caller=$(mktemp); printf '\nexpect_eq a "" ""\n' > "$caller"
+	t "eq: an empty wanted value names the script and its line" "$(. "$caller" | grep -c "${caller##*/}:2)")" 1; rm -f "$caller"
 	section s0 >/dev/null; expect_zero a 0 >/dev/null; t "zero with nothing shown before it in its step is a fail" "$(last)" FAIL
 	expect_zero a 0 >/dev/null; t "... a zero never shows for another" "$(last)" FAIL
 	fail b x >/dev/null; expect_zero a 0 >/dev/null; t "... nor does a failed check" "$(last)" FAIL

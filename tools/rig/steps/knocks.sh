@@ -58,7 +58,9 @@
 #   PS3. the mover's copy plays that down (played= up, `knocks last` played actor=npc:<key>). Not is a FAIL.
 #   PS4. the mover asks nothing of its own for it (askedParalysis= unchanged). Asked is a FAIL.
 #   PS5. after the spell the watcher says its NPC up (saidUp= up) and the mover lets its copy go (gaveUp= up a WARN).
-#   Then, as PA9, nothing taken again. The ask: a paralysis this world gave the copy (a trap's, a hazard's; the mover's
+#   PS6. whoever runs it by then: it lay down in both games, and stands in both after. Not is a FAIL.
+#   The runner is read when a check is made: an NPC given to the mover's game since the cast is said down and up by that game.
+#   Then, as PA9, nothing taken again. The ask (of an NPC the watcher runs then; PS6 for it too): a paralysis this world gave the copy (a trap's, a hazard's; the mover's
 #   `knocks paralyze <copy> on` stands for it, off after KNOCKS_PARA_SPELL_S):
 #   PA1. the mover asks the runner a paralysis (askedParalysis= up, `knocks last` asked actor=npc:<key> kind=paralysis).
 #   PA2. the watcher applies it to its NPC (paraApplied= up). Not is a FAIL, with what it was refused for.
@@ -138,6 +140,64 @@ kn_ask_kept() { [ "$(kn_state "$1" "$2" askKept)" = 1 ]; }
 # paralysis is over, and the watcher let its NPC up and said it up
 kn_para_over() { kn_rose "$1" askUpSent "$2" && kn_rose "$3" askLetUp "$4" && kn_rose "$3" saidUp "$5"; }
 
+# An NPC can change its runner in the middle of a leg: the mover's cast makes it fight the mover's player, and the session gives
+# it to that game (2026-12-22: half a second after the cast; both games had it down for ten seconds, while the checks asked the
+# game that had run it for the down, and the other for its copy's). So who runs it is read when a check is made.
+# kn_watch <runner> <its local> <other> <the copy's local> <key>: before the knock: who runs it, and what each game has said
+KN_NPC=""; KN_KEY=""; KN_HANDED=0; KN_SAYER=""; KN_LAY=0
+declare -A KN_SD0=() KN_SU0=()
+kn_watch() {
+	local g; KN_NPC="$1 $2 $3 $4"; KN_KEY=$5; KN_HANDED=0; KN_SAYER=""; KN_LAY=0
+	for g in "$1" "$3"; do KN_SD0[$g]=$(kn_get "$g" saidDown); KN_SU0[$g]=$(kn_get "$g" saidUp); done
+}
+# kn_handed: the other game runs the watched NPC now, or has since the leg began (its own word on it says so too)
+kn_handed() {
+	local r rl o ol; [ "$KN_HANDED" = 1 ] && return 0
+	read -r r rl o ol <<<"$KN_NPC"; [ -n "$ol" ] || return 1
+	if { _dm_runs "$o" "$ol" && ! _dm_runs "$r" "$rl"; } || kn_said "$o" "${KN_SD0[$o]}" "npc:$KN_KEY" paralysis; then
+		KN_HANDED=1; say "knocks: $KN_KEY changed its runner since the knock, from the $r to the $o: judged by the new roles"; return 0
+	fi
+	return 1
+}
+# kn_down_said, kn_up_said: a game that runs it, or ran it since the knock, said it down (a paralysis; KN_SAYER is that
+# game), or up
+kn_down_said() {
+	local r o _; read -r r _ o _ <<<"$KN_NPC"
+	if kn_said "$r" "${KN_SD0[$r]}" "npc:$KN_KEY" paralysis; then KN_SAYER=$r; return 0; fi
+	kn_handed && kn_said "$o" "${KN_SD0[$o]}" "npc:$KN_KEY" paralysis && KN_SAYER=$o
+}
+kn_up_said() { local r o _; read -r r _ o _ <<<"$KN_NPC"; kn_rose "$r" saidUp "${KN_SU0[$r]}" || { kn_handed && kn_rose "$o" saidUp "${KN_SU0[$o]}"; }; }
+# kn_both <phase>...: in both games the watched NPC is in one of those phases (`knocks state` phase=)
+kn_both() {
+	local r rl o ol a b; read -r r rl o ol <<<"$KN_NPC"; a=$(kn_state "$r" "$rl" phase); b=$(kn_state "$o" "$ol" phase)
+	[ -n "$a" ] && [ -n "$b" ] && [[ " $* " == *" $a "* ]] && [[ " $* " == *" $b "* ]]
+}
+kn_both_say() { local r rl o ol; read -r r rl o ol <<<"$KN_NPC"; echo "the $r's: $(dc "$r" "knocks state $rl" | cut -c1-140); the $o's: $(dc "$o" "knocks state $ol" | cut -c1-140)"; }
+# kn_lies <label>, kn_stands <label>: whoever runs it, it lies down in both games, and stands in both after. The second is
+# judged only once the first was seen.
+kn_lies() {
+	if wait_until "$KNOCKS_WAIT" kn_both down; then KN_LAY=1; pass "$1: it lies down in both games" "$(kn_both_say)"
+	else fail "$1: it lies down in both games" "$(kn_both_say)"; fi
+}
+kn_stands() {
+	if [ "$KN_LAY" != 1 ]; then say "$1: it gets up in both games: not judged, it was not seen down in both"
+	elif wait_until "$KNOCKS_UP_WAIT" kn_both standing; then pass "$1: it gets up in both games" "$(kn_both_say)"
+	else fail "$1: it gets up in both games" "after $KNOCKS_UP_WAIT s: $(kn_both_say)"; fi
+	local r rl _; read -r r rl _ <<<"$KN_NPC"; [ "$KN_HANDED" = 1 ] && npc_handed "$r" "$rl" && handed_same "$r" "$rl" "$1"
+	return 0
+}
+# kn_fail <check> <what was read>: a check that names the first runner or the other's copy: a FAIL, unless the NPC changed
+# its runner, when it asks the wrong game (steps/ready.sh npc_unjudged: the leg is made again for it; the checks that go by the
+# runner, kn_lies and kn_stands judge this one)
+kn_fail() { if kn_handed; then npc_unjudged "$1" "the NPC changed its runner: $2"; else fail "$1" "$2"; fi; }
+# kn_fail_push <check> <what was read>: as kn_fail for a push, too short to read down in both games after
+KN_PUSH_SAID=0
+kn_fail_push() {
+	local r rl _; read -r r rl _ <<<"$KN_NPC"
+	[ "$KN_PUSH_SAID" = 1 ] && { npc_unjudged "$1" "the NPC changed its runner: $2"; return; }
+	if [ -n "$rl" ]; then npc_handed "$r" "$rl" && KN_PUSH_SAID=1; npc_fail "$r" "$rl" "$1" "$2"; else fail "$1" "$2"; fi
+}
+
 # kn_quiet <who> <label>: a hold that game let go is not taken again as its own knock for KNOCKS_QUIET_WAIT (no ask, no
 # copy or stand-in held as native, nothing held)
 kn_quiet() {
@@ -187,6 +247,7 @@ kn_leg() {
 	ms0=$(kn_get "$m" saidDown); mu0=$(kn_get "$m" saidUp); me0=$(kn_get "$m" eventsKept)
 	ws0=$(kn_get "$w" saidDown); wp0=$(kn_get "$w" played); wt0=$(kn_get "$w" took); wn0=$(kn_get "$w" noTake)
 	wu0=$(kn_get "$w" upHeard); wg0=$(kn_get "$w" gaveUp); wb0=$(kn_refused_n "$w" busy)
+	KN_NPC=""; KN_PUSH_SAID=0; [ -n "$wl" ] && kn_watch "$m" "$ml" "$w" "$wl" "${side#npc:}"
 	# A friend's down on a busy actor is refused by design (KnockRules::Judge: in a pair, furniture or a saddle): an NPC
 	# that sat down since it was picked (the f6 run: the host's paralysed person refused busy in the vm) is no test of a
 	# knock played. Read again just before the knock (the mover's own NPC sitting is busy=sitting there).
@@ -229,7 +290,7 @@ kn_leg() {
 	if wait_until "$KNOCKS_WAIT" kn_said "$m" "$ms0" "$side" "$kind"; then
 		pass "$label: the $m says it down" "saidDown $ms0 -> $(kn_get "$m" saidDown): $(kn_part "$(dc "$m" 'knocks last')" said | cut -c1-160)"
 	else
-		fail "$label: the $m says it down" "saidDown $ms0 -> $(kn_get "$m" saidDown), last: $(dc "$m" 'knocks last' | cut -c1-200); $(dc "$m" knocks | cut -d'|' -f1 | cut -c1-200)"
+		kn_fail_push "$label: the $m says it down" "saidDown $ms0 -> $(kn_get "$m" saidDown), last: $(dc "$m" 'knocks last' | cut -c1-200); $(dc "$m" knocks | cut -d'|' -f1 | cut -c1-200)"
 	fi
 	# 2. played
 	if wait_until "$KNOCKS_WAIT" kn_played "$w" "$wp0" "$side"; then
@@ -240,18 +301,20 @@ kn_leg() {
 		rig_fault state "$label: the $w knocks the actor that shows it" "refused busy $wb0 -> $(kn_refused_n "$w" busy): the $w's ${wl:-stand-in} went busy (a pair, furniture, a saddle) as the down came, and a busy actor's down is refused by design (KnockRules::Judge)${wl:+; busy now: the $w's $(kn_busy "$w" "$wl"), the $m's $(kn_busy "$m" "$ml")}"
 	else
 		# (`knocks last`'s said is the watcher's own word, not the mover's: only its played is read here)
-		fail "$label: the $w knocks the actor that shows it" "played $wp0 -> $(kn_get "$w" played) heard=$(kn_get "$w" heard) refused=$(kn_get "$w" refused) failed=$(kn_get "$w" failed) late=$(kn_get "$w" late)${wl:+ busy=$(kn_busy "$w" "$wl")}; the $w's last played: $(kn_part "$(dc "$w" 'knocks last')" played | cut -c1-160)"
+		kn_fail_push "$label: the $w knocks the actor that shows it" "played $wp0 -> $(kn_get "$w" played) heard=$(kn_get "$w" heard) refused=$(kn_get "$w" refused) failed=$(kn_get "$w" failed) late=$(kn_get "$w" late)${wl:+ busy=$(kn_busy "$w" "$wl")}; the $w's last played: $(kn_part "$(dc "$w" 'knocks last')" played | cut -c1-160)"
 	fi
 	# 3. took
 	if [ "$played" = 1 ]; then
 		if wait_until "$KNOCKS_WAIT" kn_rose "$w" took "$wt0"; then
 			pass "$label: the $w's actor goes down" "took $wt0 -> $(kn_get "$w" took); $(dc "$w" 'knocks list' | cut -c1-200)"
 		else
-			fail "$label: the $w's actor goes down" "took $wt0 -> $(kn_get "$w" took), noTake $wn0 -> $(kn_get "$w" noTake): the engine's knock did not take there"
+			kn_fail_push "$label: the $w's actor goes down" "took $wt0 -> $(kn_get "$w" took), noTake $wn0 -> $(kn_get "$w" noTake): the engine's knock did not take there"
 		fi
 	fi
 	# 4. not said back
-	expect_eq "$label: the $w says no knock of its own back" "$(kn_get "$w" saidDown)" "$ws0"
+	r=$(kn_get "$w" saidDown)
+	if is_num "$ws0" && [ "$r" = "$ws0" ]; then pass "$label: the $w says no knock of its own back" "$r"
+	else kn_fail_push "$label: the $w says no knock of its own back" "saidDown $ws0 -> $r"; fi
 	# 5. kept here
 	if kn_rose "$m" eventsKept "$me0"; then
 		pass "$label: the $m sends none of the knocked actor's graph events as actions" "eventsKept $me0 -> $(kn_get "$m" eventsKept)"
@@ -264,7 +327,7 @@ kn_leg() {
 			if wait_until "$KNOCKS_WAIT" kn_kept "$w" "$wl"; then
 				pass "$label: the $w keeps its copy down while its runner's NPC is" "$(dc "$w" "knocks state $wl" | cut -c1-160)"
 			else
-				fail "$label: the $w keeps its copy down while its runner's NPC is" "$(dc "$w" "knocks state $wl" | cut -c1-160) keptDown=$(kn_get "$w" keptDown)"
+				kn_fail_push "$label: the $w keeps its copy down while its runner's NPC is" "$(dc "$w" "knocks state $wl" | cut -c1-160) keptDown=$(kn_get "$w" keptDown)"
 			fi
 			# P2. the VM saves with it kept down
 			[ "$w" = vm ] && sleep "$KNOCKS_PARA_HOLD" && kn_save "$w" "$wl" "$label"
@@ -277,7 +340,7 @@ kn_leg() {
 	if wait_until "$KNOCKS_UP_WAIT" kn_up "$m" "$mu0" "$w" "$wu0" "$played"; then
 		pass "$label: the $m says it up and the $w hears it" "saidUp $mu0 -> $(kn_get "$m" saidUp), the $w's upHeard $wu0 -> $(kn_get "$w" upHeard)"
 	else
-		fail "$label: the $m says it up and the $w hears it" "saidUp $mu0 -> $(kn_get "$m" saidUp), the $w's upHeard $wu0 -> $(kn_get "$w" upHeard) upUnknown=$(kn_get "$w" upUnknown) after $KNOCKS_UP_WAIT s; the $m's: $(dc "$m" "knocks state $ml" | cut -c1-260)"
+		kn_fail_push "$label: the $m says it up and the $w hears it" "saidUp $mu0 -> $(kn_get "$m" saidUp), the $w's upHeard $wu0 -> $(kn_get "$w" upHeard) upUnknown=$(kn_get "$w" upUnknown) after $KNOCKS_UP_WAIT s; the $m's: $(dc "$m" "knocks state $ml" | cut -c1-260)"
 	fi
 	# 7. let go
 	if [ "$played" = 1 ]; then
@@ -290,7 +353,7 @@ kn_leg() {
 				pass "$label: the $w lets its actor go" "heldNow=0, ended=$(kn_get "$w" ended) noTake=$(kn_get "$w" noTake): $(dc "$w" 'knocks holds' | cut -c1-160)"
 			fi
 		else
-			fail "$label: the $w lets its actor go" "still held after $KNOCKS_HOLD_WAIT s: $(dc "$w" 'knocks list' | cut -c1-240)"
+			kn_fail_push "$label: the $w lets its actor go" "still held after $KNOCKS_HOLD_WAIT s: $(dc "$w" 'knocks list' | cut -c1-240)"
 		fi
 	fi
 	if [ "$released" = 1 ]; then
@@ -299,7 +362,7 @@ kn_leg() {
 			if kn_freed "$w" "$wl"; then
 				pass "$label: the $w's copy has no Paralysis value of the mod's left" "$(dc "$w" "knocks state $wl" | cut -c1-160), letUp=$(kn_get "$w" letUp)"
 			else
-				fail "$label: the $w's copy has no Paralysis value of the mod's left" "$(dc "$w" "knocks state $wl" | cut -c1-160): kept down for good"
+				kn_fail_push "$label: the $w's copy has no Paralysis value of the mod's left" "$(dc "$w" "knocks state $wl" | cut -c1-160): kept down for good"
 			fi
 		else
 			# 8. rest
@@ -317,7 +380,7 @@ kn_leg() {
 		if wait_until "$KNOCKS_WAIT" kn_placed "$w" "$mid"; then
 			pass "$label: the $w's stand-in is placed by its states again" "$(pr_gap "$(dc "$w" standins)" "$mid") u from where it is drawn"
 		else
-			fail "$label: the $w's stand-in is placed by its states again" "$(pr_gap "$(dc "$w" standins)" "$mid") u from where it is drawn after $KNOCKS_WAIT s (at most $KNOCKS_PLACED)"
+			kn_fail_push "$label: the $w's stand-in is placed by its states again" "$(pr_gap "$(dc "$w" standins)" "$mid") u from where it is drawn after $KNOCKS_WAIT s (at most $KNOCKS_PLACED)"
 		fi
 	fi
 	return 0
@@ -425,6 +488,7 @@ knocks_ask_way() {
 	fi
 	local key=$COMBAT_KEY rl=$COMBAT_R cl=$COMBAT_W
 	say "$label: set-up: $key (the $w's $rl, the $m's copy $cl)"
+	KN_PUSH_SAID=0; kn_watch "$w" "$rl" "$m" "$cl" "$key"
 	ma0=$(kn_get "$m" asked); mc0=$(kn_get "$m" copies); mj0=$(kn_get "$m" joined); mg0=$(kn_get "$m" gaveUp)
 	wa0=$(kn_get "$w" applied); ws0=$(kn_get "$w" saidDown)
 	r=$(dc "$m" "knocks push $cl $KNOCKS_MAGNITUDE")
@@ -437,27 +501,27 @@ knocks_ask_way() {
 	if wait_until "$KNOCKS_WAIT" kn_rose "$m" asked "$ma0"; then
 		pass "$label: the $m holds its copy and asks the $w" "copies $mc0 -> $(kn_get "$m" copies), asked $ma0 -> $(kn_get "$m" asked): $(kn_part "$(dc "$m" 'knocks last')" asked | cut -c1-160)"
 	else
-		fail "$label: the $m holds its copy and asks the $w" "copies $mc0 -> $(kn_get "$m" copies), asked $ma0 -> $(kn_get "$m" asked): $(dc "$m" 'knocks list' | cut -c1-200)"
+		kn_fail_push "$label: the $m holds its copy and asks the $w" "copies $mc0 -> $(kn_get "$m" copies), asked $ma0 -> $(kn_get "$m" asked): $(dc "$m" 'knocks list' | cut -c1-200)"
 	fi
 	# A2. applied
 	if wait_until "$KNOCKS_WAIT" kn_rose "$w" applied "$wa0"; then
 		applied=1
 		pass "$label: the $w knocks its NPC as asked" "applied $wa0 -> $(kn_get "$w" applied)"
 	else
-		fail "$label: the $w knocks its NPC as asked" "applied $wa0 -> $(kn_get "$w" applied) askHeard=$(kn_get "$w" askHeard) askRefused=$(kn_get "$w" askRefused)"
+		kn_fail_push "$label: the $w knocks its NPC as asked" "applied $wa0 -> $(kn_get "$w" applied) askHeard=$(kn_get "$w" askHeard) askRefused=$(kn_get "$w" askRefused)"
 	fi
 	if [ "$applied" = 1 ]; then
 		# A3. said as its own
 		if wait_until "$KNOCKS_WAIT" kn_said "$w" "$ws0" "npc:$key" push; then
 			pass "$label: the $w says its NPC down" "saidDown $ws0 -> $(kn_get "$w" saidDown)"
 		else
-			fail "$label: the $w says its NPC down" "saidDown $ws0 -> $(kn_get "$w" saidDown), last: $(dc "$w" 'knocks last' | cut -c1-200)"
+			kn_fail_push "$label: the $w says its NPC down" "saidDown $ws0 -> $(kn_get "$w" saidDown), last: $(dc "$w" 'knocks last' | cut -c1-200)"
 		fi
 		# A4. joined
 		if wait_until "$KNOCKS_WAIT" kn_rose "$m" joined "$mj0"; then
 			pass "$label: the $m's held copy joins that down" "joined $mj0 -> $(kn_get "$m" joined)"
 		else
-			fail "$label: the $m's held copy joins that down" "joined $mj0 -> $(kn_get "$m" joined) refused=$(kn_get "$m" refused): $(dc "$m" 'knocks list' | cut -c1-200)"
+			kn_fail_push "$label: the $m's held copy joins that down" "joined $mj0 -> $(kn_get "$m" joined) refused=$(kn_get "$m" refused): $(dc "$m" 'knocks list' | cut -c1-200)"
 		fi
 	fi
 	# A5. let go
@@ -468,7 +532,7 @@ knocks_ask_way() {
 			pass "$label: the $m lets its copy go" "heldNow=0: $(dc "$m" 'knocks holds' | cut -c1-160)"
 		fi
 	else
-		fail "$label: the $m lets its copy go" "still held after $KNOCKS_HOLD_WAIT s: $(dc "$m" 'knocks list' | cut -c1-240)"
+		kn_fail_push "$label: the $m lets its copy go" "still held after $KNOCKS_HOLD_WAIT s: $(dc "$m" 'knocks list' | cut -c1-240)"
 	fi
 	dc "$w" "console $rl.stopcombat" >/dev/null
 	say "knocks: put back: the $w's $rl out of combat"
@@ -483,7 +547,7 @@ knocks_ask_way() {
 # paralysis is over, and says it down and up as its own; the mover's copy joins that down
 knocks_para_ask_way() {
 	local m=$1 w=$2 label="knocks ($1's player paralyses its copy of the $2's NPC)" wid foes r
-	local ma0 mj0 mg0 mu0 mp0 wa0 ws0 wu0 wl0 we0 es0 eh0 applied=0 took=0
+	local ma0 mj0 mg0 mu0 mp0 wa0 ws0 wu0 wl0 wp0 we0 es0 eh0 applied=0 took=0 o oid
 	section "knocks: the $m's player paralyses its copy of a person the $w runs: the spell sent, a world's paralysis asked"
 	wid=$(field player "$(dc "$w" 'session status')")
 	foes=$(combat_foes "$(npc_rows "$(dc "$w" 'npcs list')")" "$(npc_rows "$(dc "$m" 'npcs list')")" "$wid" "$(pos_of "$m")" human)
@@ -496,6 +560,7 @@ knocks_para_ask_way() {
 	# -- the spell --
 	ma0=$(kn_get "$m" askedParalysis); mp0=$(kn_get "$m" played); mg0=$(kn_get "$m" gaveUp)
 	ws0=$(kn_get "$w" saidDown); wu0=$(kn_get "$w" saidUp); we0=$(field applied "$(dc "$w" effects)")
+	wp0=$(kn_get "$w" played); kn_watch "$w" "$rl" "$m" "$cl" "$key"
 	es0=$(field sent "$(dc "$m" effects)"); eh0=$(field heldBack "$(dc "$m" effects)")
 	# from near enough (npccombat.sh's combat_walk_in): gate030n's two casts from 1378 u off reached nothing
 	combat_walk_in "$m" "$cl"
@@ -522,19 +587,22 @@ knocks_para_ask_way() {
 		if wait_until "$KNOCKS_WAIT" kn_eff_applied "$w" "$we0"; then
 			pass "$label: the $w puts the $m's paralysis on its NPC" "effects applied $we0 -> $(field applied "$(dc "$w" effects)")"
 		else
-			fail "$label: the $w puts the $m's paralysis on its NPC" "effects applied $we0 -> $(field applied "$(dc "$w" effects)"): $(dc "$w" effects | cut -c1-200)"
+			kn_fail "$label: the $w puts the $m's paralysis on its NPC" "effects applied $we0 -> $(field applied "$(dc "$w" effects)"): $(dc "$w" effects | cut -c1-200)"
 		fi
-		# PS2. said down, a paralysis, as its own
-		if wait_until "$KNOCKS_WAIT" kn_said "$w" "$ws0" "npc:$key" paralysis; then
-			pass "$label: the $w says its NPC down, paralysed" "saidDown $ws0 -> $(kn_get "$w" saidDown)"
+		# PS6. down in both games, whoever runs it
+		kn_lies "$label: the spell"
+		# PS2. said down, a paralysis, as its own, by the game that runs it (then or now)
+		if wait_until "$KNOCKS_WAIT" kn_down_said; then
+			pass "$label: the $KN_SAYER says its NPC down, paralysed" "saidDown ${KN_SD0[$KN_SAYER]} -> $(kn_get "$KN_SAYER" saidDown)"
 		else
 			fail "$label: the $w says its NPC down, paralysed" "saidDown $ws0 -> $(kn_get "$w" saidDown), last: $(dc "$w" 'knocks last' | cut -c1-200)"
 		fi
 		# PS3. the mover's copy plays that down
-		if wait_until "$KNOCKS_WAIT" kn_played "$m" "$mp0" "npc:$key"; then
-			pass "$label: the $m's copy plays that down" "played $mp0 -> $(kn_get "$m" played): $(kn_part "$(dc "$m" 'knocks last')" played | cut -c1-160)"
+		o=$m; oid=$mp0; [ "$KN_SAYER" = "$m" ] && { o=$w; oid=$wp0; }
+		if wait_until "$KNOCKS_WAIT" kn_played "$o" "$oid" "npc:$key"; then
+			pass "$label: the $o's copy plays that down" "played $oid -> $(kn_get "$o" played): $(kn_part "$(dc "$o" 'knocks last')" played | cut -c1-160)"
 		else
-			fail "$label: the $m's copy plays that down" "played $mp0 -> $(kn_get "$m" played): $(dc "$m" 'knocks list' | cut -c1-200)"
+			kn_fail "$label: the $m's copy plays that down" "played $mp0 -> $(kn_get "$m" played): $(dc "$m" 'knocks list' | cut -c1-200)"
 		fi
 		# PS4. no ask of the mover's own for it
 		if is_num "$ma0" && is_num "$(kn_get "$m" askedParalysis)" && ! kn_rose "$m" askedParalysis "$ma0"; then
@@ -544,19 +612,30 @@ knocks_para_ask_way() {
 		fi
 		# PS5. over: the watcher says its NPC up, and the mover lets its copy go
 		sleep "$KNOCKS_PARA_SPELL_S"
-		if wait_until "$KNOCKS_PARA_LAST" kn_rose "$w" saidUp "$wu0" && wait_until "$KNOCKS_HOLD_WAIT" kn_let_go "$m"; then
+		if wait_until "$KNOCKS_PARA_LAST" kn_up_said && wait_until "$KNOCKS_HOLD_WAIT" kn_let_go "$m" && { ! kn_handed || wait_until "$KNOCKS_HOLD_WAIT" kn_let_go "$w"; }; then
 			if kn_rose "$m" gaveUp "$mg0"; then
 				warn "$label: the spell's paralysis over, the $w says its NPC up and the $m lets its copy go" "still down after the up (gaveUp $mg0 -> $(kn_get "$m" gaveUp))"
 			else
-				pass "$label: the spell's paralysis over, the $w says its NPC up and the $m lets its copy go" "saidUp $wu0 -> $(kn_get "$w" saidUp), heldNow=0"
+				pass "$label: the spell's paralysis over, the $w says its NPC up and the $m lets its copy go" "saidUp $wu0 -> $(kn_get "$w" saidUp)$(kn_handed >/dev/null && echo " (the $m's, its runner now, ${KN_SU0[$m]} -> $(kn_get "$m" saidUp))"), heldNow=0"
 			fi
 		else
 			fail "$label: the spell's paralysis over, the $w says its NPC up and the $m lets its copy go" "saidUp $wu0 -> $(kn_get "$w" saidUp), the $m's: $(dc "$m" 'knocks list' | cut -c1-200)"
 		fi
+		kn_stands "$label: the spell"
 		kn_quiet "$m" "$label"
 	fi
 	dc "$m" 'console player.stopcombat' >/dev/null; dc "$m" "console $cl.stopcombat" >/dev/null; dc "$w" "console $rl.stopcombat" >/dev/null
-	# -- the ask --
+	# -- the ask -- of an NPC the watcher runs now: the one the spell was cast at may have become the mover's
+	if ! _dm_runs "$w" "$rl"; then
+		say "$label: the $w runs $key no more: another person for the ask"
+		foes=$(combat_foes "$(npc_rows "$(dc "$w" 'npcs list')")" "$(npc_rows "$(dc "$m" 'npcs list')")" "$wid" "$(pos_of "$m")" human)
+		if ! combat_pick "$w" "$foes" "$label"; then
+			warn "$label: a person the $w runs, neither essential nor protected, that the $m shows, for the ask" "none any more, $key is the $m's now: the paralysis asked is not tried; $(dc "$w" npcs | cut -c1-160)"
+			return 0
+		fi
+		key=$COMBAT_KEY; rl=$COMBAT_R; cl=$COMBAT_W
+	fi
+	kn_watch "$w" "$rl" "$m" "$cl" "$key"
 	ma0=$(kn_get "$m" askedParalysis); mj0=$(kn_get "$m" joined); mg0=$(kn_get "$m" gaveUp); mu0=$(kn_get "$m" askUpSent)
 	wa0=$(kn_get "$w" paraApplied); ws0=$(kn_get "$w" saidDown); wu0=$(kn_get "$w" saidUp); wl0=$(kn_get "$w" askLetUp)
 	r=$(dc "$m" "knocks paralyze $cl on")
@@ -570,19 +649,20 @@ knocks_para_ask_way() {
 	if wait_until "$KNOCKS_WAIT" kn_asked_para "$m" "$ma0" "npc:$key"; then
 		pass "$label: the $m asks the $w a paralysis" "askedParalysis $ma0 -> $(kn_get "$m" askedParalysis): $(kn_part "$(dc "$m" 'knocks last')" asked | cut -c1-160)"
 	else
-		fail "$label: the $m asks the $w a paralysis" "askedParalysis $ma0 -> $(kn_get "$m" askedParalysis) copies=$(kn_get "$m" copies): $(dc "$m" 'knocks list' | cut -c1-200)"
+		kn_fail "$label: the $m asks the $w a paralysis" "askedParalysis $ma0 -> $(kn_get "$m" askedParalysis) copies=$(kn_get "$m" copies): $(dc "$m" 'knocks list' | cut -c1-200)"
 	fi
 	# PA2. applied
 	if wait_until "$KNOCKS_WAIT" kn_rose "$w" paraApplied "$wa0"; then
 		applied=1
 		pass "$label: the $w paralyses its NPC as asked" "paraApplied $wa0 -> $(kn_get "$w" paraApplied)"
 	else
-		fail "$label: the $w paralyses its NPC as asked" "paraApplied $wa0 -> $(kn_get "$w" paraApplied) askHeard=$(kn_get "$w" askHeard) askRefused=$(kn_get "$w" askRefused)"
+		kn_fail "$label: the $w paralyses its NPC as asked" "paraApplied $wa0 -> $(kn_get "$w" paraApplied) askHeard=$(kn_get "$w" askHeard) askRefused=$(kn_get "$w" askRefused)"
 	fi
-	if [ "$applied" = 1 ]; then
-		# PA3. said as its own
-		if wait_until "$KNOCKS_WAIT" kn_said "$w" "$ws0" "npc:$key" paralysis; then
-			pass "$label: the $w says its NPC down, paralysed as asked" "saidDown $ws0 -> $(kn_get "$w" saidDown)"
+	if [ "$applied" = 1 ] || kn_handed; then
+		kn_lies "$label: the ask"   # PS6
+		# PA3. said as its own, by the game that runs it (then or now)
+		if wait_until "$KNOCKS_WAIT" kn_down_said; then
+			pass "$label: the $KN_SAYER says its NPC down, paralysed as asked" "saidDown ${KN_SD0[$KN_SAYER]} -> $(kn_get "$KN_SAYER" saidDown)"
 		else
 			fail "$label: the $w says its NPC down, paralysed as asked" "saidDown $ws0 -> $(kn_get "$w" saidDown), last: $(dc "$w" 'knocks last' | cut -c1-200)"
 		fi
@@ -590,13 +670,13 @@ knocks_para_ask_way() {
 		if wait_until "$KNOCKS_WAIT" kn_ask_kept "$w" "$rl"; then
 			pass "$label: the $w holds its NPC down while the $m's copy is paralysed" "askKept=1 askKeptNow=$(kn_get "$w" askKeptNow)"
 		else
-			fail "$label: the $w holds its NPC down while the $m's copy is paralysed" "$(dc "$w" "knocks state $rl" | cut -c1-160): its NPC fights on"
+			kn_fail "$label: the $w holds its NPC down while the $m's copy is paralysed" "$(dc "$w" "knocks state $rl" | cut -c1-160): its NPC fights on"
 		fi
 		# PA5. joined
 		if wait_until "$KNOCKS_WAIT" kn_rose "$m" joined "$mj0"; then
 			pass "$label: the $m's held copy joins that down" "joined $mj0 -> $(kn_get "$m" joined)"
 		else
-			fail "$label: the $m's held copy joins that down" "joined $mj0 -> $(kn_get "$m" joined) refused=$(kn_get "$m" refused): $(dc "$m" 'knocks list' | cut -c1-200)"
+			kn_fail "$label: the $m's held copy joins that down" "joined $mj0 -> $(kn_get "$m" joined) refused=$(kn_get "$m" refused): $(dc "$m" 'knocks list' | cut -c1-200)"
 		fi
 	fi
 	# PA6. over (the world's paralysis taken back): the ask-up, the NPC let up and said up
@@ -606,15 +686,16 @@ knocks_para_ask_way() {
 		if wait_until "$KNOCKS_PARA_LAST" kn_para_over "$m" "$mu0" "$w" "$wl0" "$wu0"; then
 			pass "$label: the $m says its copy's paralysis is over, the $w lets its NPC up and says it up" "askUpSent $mu0 -> $(kn_get "$m" askUpSent), the $w's askLetUp $wl0 -> $(kn_get "$w" askLetUp) saidUp $wu0 -> $(kn_get "$w" saidUp)"
 		else
-			fail "$label: the $m says its copy's paralysis is over, the $w lets its NPC up and says it up" "askUpSent $mu0 -> $(kn_get "$m" askUpSent), the $w's askLetUp $wl0 -> $(kn_get "$w" askLetUp) askUpHeard=$(kn_get "$w" askUpHeard) saidUp $wu0 -> $(kn_get "$w" saidUp) after $((KNOCKS_PARA_SPELL_S + KNOCKS_PARA_LAST)) s; the $m's copy: $(dc "$m" "knocks state $cl" | cut -c1-120)"
+			kn_fail "$label: the $m says its copy's paralysis is over, the $w lets its NPC up and says it up" "askUpSent $mu0 -> $(kn_get "$m" askUpSent), the $w's askLetUp $wl0 -> $(kn_get "$w" askLetUp) askUpHeard=$(kn_get "$w" askUpHeard) saidUp $wu0 -> $(kn_get "$w" saidUp) after $((KNOCKS_PARA_SPELL_S + KNOCKS_PARA_LAST)) s; the $m's copy: $(dc "$m" "knocks state $cl" | cut -c1-120)"
 		fi
 		# PA7. no value left
 		if [ "$(kn_state "$w" "$rl" askKept)" = 0 ]; then
 			pass "$label: the $w's NPC has no Paralysis value of the mod's left" "$(dc "$w" "knocks state $rl" | cut -c1-160)"
 		else
-			fail "$label: the $w's NPC has no Paralysis value of the mod's left" "$(dc "$w" "knocks state $rl" | cut -c1-160): held down for good (until MAX_DOWN)"
+			kn_fail "$label: the $w's NPC has no Paralysis value of the mod's left" "$(dc "$w" "knocks state $rl" | cut -c1-160): held down for good (until MAX_DOWN)"
 		fi
 	fi
+	kn_stands "$label: the ask"   # PS6
 	# PA8. let go
 	if wait_until "$KNOCKS_HOLD_WAIT" kn_let_go "$m"; then
 		if kn_rose "$m" gaveUp "$mg0"; then
@@ -623,7 +704,7 @@ knocks_para_ask_way() {
 			pass "$label: the $m lets its copy go" "heldNow=0: $(dc "$m" 'knocks holds' | cut -c1-160)"
 		fi
 	else
-		fail "$label: the $m lets its copy go" "still held after $KNOCKS_HOLD_WAIT s: $(dc "$m" 'knocks list' | cut -c1-240)"
+		kn_fail "$label: the $m lets its copy go" "still held after $KNOCKS_HOLD_WAIT s: $(dc "$m" 'knocks list' | cut -c1-240)"
 	fi
 	# PA9. not taken again
 	kn_quiet "$m" "$label"
@@ -699,10 +780,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		local g f
 		for g in vm host; do
 			for f in saidDown saidUp eventsKept played took noTake upHeard gaveUp ended keptDown letUp savedBack asked copies joined applied heldNow held kept paraon \
-				askedParalysis askUpSent paraApplied askLetUp askKept busy effHeld effSent effApplied; do echo 0 > "$FK/$g.$f"; done
+				askedParalysis askUpSent paraApplied askLetUp askKept busy effHeld effSent effApplied lies; do echo 0 > "$FK/$g.$f"; done
 			echo 40 > "$FK/$g.restGapLast"; echo 0.0 > "$FK/$g.paralysis"; echo none > "$FK/$g.lsaid"; echo none > "$FK/$g.lplayed"; echo none > "$FK/$g.lasked"
 		done
-		echo 0 > "$FK/gap"; echo 0 > "$FK/saved"; echo none > "$FK/paraover"
+		echo 0 > "$FK/gap"; echo 0 > "$FK/saved"; echo none > "$FK/paraover"; echo none > "$FK/swapped"
 		# The waits the step sleeps out: the spell's paralysis ends (the ask-up), and the quiet watch after a let-go (a
 		# hold taken again, regrab).
 		sleep() {
@@ -718,17 +799,31 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			fk_inc "$m.effHeld"
 			[ "$FK_MODE" = selfask ] && fk_inc "$m.askedParalysis"
 			[ "$FK_MODE" = noeff ] && return 0
-			fk_inc "$w.effApplied"; fk_inc "$w.saidDown"; fk_set "$w.lsaid" "actor=npc:$2 phase=down kind=paralysis at=(150,200,0) speed=0"
+			fk_inc "$w.effApplied"
+			case $FK_MODE in handed*) fk_swap "$m" "$2"; fk_set paraover "eff $m"; return 0 ;; esac
+			fk_set "$m.lies" 1; fk_set "$w.lies" 1
+			fk_inc "$w.saidDown"; fk_set "$w.lsaid" "actor=npc:$2 phase=down kind=paralysis at=(150,200,0) speed=0"
 			fk_inc "$m.played"; fk_set "$m.lplayed" "actor=npc:$2 phase=down kind=paralysis at=(150,200,0) speed=0 on $2"; fk_set "$m.heldNow" 1
 			fk_set paraover "eff $m"
 			return 0
 		}
+		# fk_swap <mover> <local>: the session gives the NPC to the mover's game: that one says it down, the other plays it on
+		# its copy now. handedmute: no game says it; handedup: it never gets up; handedstand: it never lies in the other
+		fk_swap() {
+			local w; w=$(fk_other "$1"); fk_set swapped "$2"
+			fk_set "$1.lies" 1; [ "$FK_MODE" = handedstand ] || fk_set "$w.lies" 1
+			fk_set "$1.heldNow" 0; [ "$FK_MODE" = handedmute ] && return 0
+			fk_inc "$1.saidDown"; fk_set "$1.lsaid" "actor=npc:$2 phase=down kind=paralysis at=(150,200,0) speed=0"
+			fk_inc "$w.played"; fk_set "$w.lplayed" "actor=npc:$2 phase=down kind=paralysis at=(150,200,0) speed=0 on $2"; fk_set "$w.heldNow" 1
+		}
 		fk_para_ask() {  # $1 mover, $2 its copy's local: the world's paralysis there, asked, applied, said, kept there, joined
 			local m=$1 w; w=$(fk_other "$1")
-			fk_set "$m.paralysis" 1.0; fk_inc "$m.copies"; fk_set "$m.heldNow" 1
+			fk_set "$m.paralysis" 1.0; fk_inc "$m.copies"; fk_set "$m.heldNow" 1; fk_set "$m.lies" 1
 			[ "$FK_MODE" = noask ] && { fk_set "$m.heldNow" 0; return 0; }
 			fk_inc "$m.asked"; fk_inc "$m.askedParalysis"; fk_set "$m.lasked" "actor=npc:$2 phase=ask kind=paralysis at=(150,200,0) speed=0"
 			[ "$FK_MODE" = noapply ] && { fk_set "$m.heldNow" 0; return 0; }
+			[ "$FK_MODE" = askhanded ] && { fk_swap "$m" "$2"; fk_set paraover "ask $m"; return 0; }
+			fk_set "$w.lies" 1
 			fk_inc "$w.paraApplied"; fk_inc "$w.saidDown"; fk_set "$w.lsaid" "actor=npc:$2 phase=down kind=paralysis at=(150,200,0) speed=0"; fk_set "$w.askKept" 1
 			[ "$FK_MODE" = nojoin ] || fk_inc "$m.joined"
 			fk_set paraover "ask $m"
@@ -738,11 +833,17 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			# world paralysis taken back (its ask-up, the runner's NPC let up and said up)
 			local m w p; p=$(fk_get paraover); [ "${p%% *}" = "$1" ] || return 0
 			m=${p#* }; fk_set paraover none; w=$(fk_other "$m")
+			if [ "$(fk_get swapped)" != none ] && { [ "$1" = eff ] || [ "$FK_MODE" = askhanded ]; }; then
+				fk_inc "$m.saidUp"; fk_set "$w.heldNow" 0; fk_set "$m.paralysis" 0.0; fk_set "$w.lies" 0; [ "$FK_MODE" = handedup ] || fk_set "$m.lies" 0
+				return 0
+			fi
 			if [ "$1" = eff ]; then
 				[ "$FK_MODE" = noup ] && return 0
+				fk_set "$m.lies" 0; fk_set "$w.lies" 0
 				fk_inc "$w.saidUp"; fk_set "$m.heldNow" 0
 			else
 				[ "$FK_MODE" = noaskup ] && return 0
+				fk_set "$m.lies" 0; fk_set "$w.lies" 0
 				fk_set "$m.paralysis" 0.0; fk_inc "$m.askUpSent"; fk_inc "$w.askLetUp"; fk_set "$w.askKept" 0; fk_inc "$w.saidUp"; fk_set "$m.heldNow" 0
 			fi
 			{ [ "$FK_MODE" = gaveup ] || [ "$FK_MODE" = regrab ]; } && fk_inc "$m.gaveUp"
@@ -754,11 +855,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		fk_get() { cat "$FK/$1"; }
 		fk_other() { [ "$1" = vm ] && echo host || echo vm; }
 		fk_copy() {  # $1 game, $2 local: a copy there
+			if [ "$(fk_get swapped)" = "$2" ]; then case "$1 $2" in "host 0001B111"|"vm 0001A67C"|"vm 0001A6A0") return 0 ;; esac; return 1; fi
 			case "$1 $2" in "vm 0001B111"|"host 0001A67C"|"host 0001A6A0") return 0 ;; esac; return 1
 		}
 		fk_side() { [ "$2" = 00000014 ] && { [ "$1" = vm ] && echo player:2 || echo player:1; } || echo "npc:$2"; }
 		fk_down() {  # $1 mover, $2 local, $3 kind: the mover's knock said and played
 			local m=$1 w; w=$(fk_other "$1"); local s; s=$(fk_side "$m" "$2")
+			[ "$FK_MODE" = handpush ] && { fk_set swapped "$2"; return 0; }   # given to the other game as it is pushed
 			[ "$FK_MODE" = nosay ] || { fk_inc "$m.saidDown"; fk_set "$m.lsaid" "actor=$s phase=down kind=$3 at=(100,200,0) speed=500"; }
 			[ "$FK_MODE" = noevents ] || fk_inc "$m.eventsKept" 3
 			[ "$FK_MODE" = saidback ] && fk_inc "$w.saidDown"
@@ -773,7 +876,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		}
 		fk_up() {  # $1 mover, $2 local, $3 kind: the mover's actor up
 			local m=$1 w; w=$(fk_other "$1"); local s; s=$(fk_side "$m" "$2")
-			[ "$FK_MODE" = noup ] && return 0
+			case "$FK_MODE" in noup|handpush) return 0 ;; esac
 			fk_inc "$m.saidUp"; fk_set "$m.lsaid" "actor=$s phase=up kind=$3 at=(110,200,0) speed=0"
 			case "$FK_MODE" in noplay|busy) return 0 ;; esac
 			fk_inc "$w.upHeard"
@@ -812,19 +915,22 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				"vm where"|"host where") echo "cell=0000A1B2 world=0000003C pos=(100,200,0) modal=0" ;;
 				"vm effects"|"host effects") echo "active=0 ours: heldBack=$(fk_get "$g.effHeld") both=0 sent=$(fk_get "$g.effSent") | theirs: heard=0 applied=$(fk_get "$g.effApplied")" ;;
 				"vm npcs list")
-					case "$FK_MODE" in
+					case "$([ "$(fk_get swapped)" = none ] && echo "$FK_MODE" || echo swapped)" in
+						swapped) echo 'npcs=2 | 0001A67C local=0001A67C owner=1 role=copy kind=human at=(100,200,0) dead=0 child=0 runner=1 mode=mirror | 0001A6A0 local=0001A6A0 owner=2 role=run kind=creature at=(300,200,0) dead=0 child=0' ;;
 						nopick) echo "npcs=0" ;;
 						nocreature) echo 'npcs=2 | 0001A67C local=0001A67C owner=2 role=run kind=human at=(100,200,0) dead=0 child=0 | 0001B111 local=0001B111 owner=1 role=copy kind=human at=(151,200,0) dead=0 child=0 runner=1 mode=mirror' ;;
 						*) echo 'npcs=3 | 0001A67C local=0001A67C owner=2 role=run kind=human at=(100,200,0) dead=0 child=0 | 0001A6A0 local=0001A6A0 owner=2 role=run kind=creature at=(300,200,0) dead=0 child=0 | 0001B111 local=0001B111 owner=1 role=copy kind=human at=(151,200,0) dead=0 child=0 runner=1 mode=mirror' ;;
 					esac ;;
 				"host npcs list")
-					case "$FK_MODE" in
+					case "$([ "$(fk_get swapped)" = none ] && echo "$FK_MODE" || echo swapped)" in
+						swapped) echo 'npcs=2 | 0001A67C local=0001A67C owner=1 role=run kind=human at=(100,200,0) dead=0 child=0 | 0001A6A0 local=0001A6A0 owner=2 role=copy kind=creature at=(301,200,0) dead=0 child=0 runner=2 mode=mirror' ;;
 						nopick) echo "npcs=0" ;;
 						*) echo 'npcs=3 | 0001A67C local=0001A67C owner=2 role=copy kind=human at=(101,200,0) dead=0 child=0 runner=2 mode=mirror | 0001A6A0 local=0001A6A0 owner=2 role=copy kind=creature at=(301,200,0) dead=0 child=0 runner=2 mode=mirror | 0001B111 local=0001B111 owner=1 role=run kind=human at=(150,200,0) dead=0 child=0' ;;
 					esac ;;
 				"vm npcs 0001"*|"host npcs 0001"*) fk_one "$g" "$2" ;;
 				"vm npcs"|"host npcs") echo "npcs run=2 copies=1" ;;
 				"vm ping"|"host ping") echo pong ;;
+				"vm actions"|"host actions") echo "actions hooked=1 hp=5100.0/5100.0" ;;  # shield_off reads its health
 				*" knocks push "*)
 					[ "$FK_MODE" = refused ] && { echo "refused: the actor has no process"; return; }
 					if fk_copy "$g" "$3"; then fk_ask "$g" "$3"; else fk_down "$g" "$3" push; fk_up "$g" "$3" push; fi
@@ -837,10 +943,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 					if [ "$FK_MODE" != noplay ] && [ "$FK_MODE" != nokeep ] && [ "$FK_MODE" != busy ]; then fk_inc "$w.keptDown"; fk_set "$w.kept" 1; fk_set "$w.paralysis" 1.0; fi
 					echo "on id=$3 paralysis=1.0 knock=3" ;;
 				*" knocks paralyze "*" off")
-					if fk_copy "$g" "$3"; then fk_para_over ask; echo "off id=$3 raised=1 paralysis=0.0"; return; fi
+					if fk_copy "$g" "$3" || [ "$(fk_get swapped)" = "$3" ]; then fk_para_over ask; echo "off id=$3 raised=1 paralysis=0.0"; return; fi
 					if [ "$(fk_get "$g.paraon")" = 1 ]; then fk_set "$g.paraon" 0; fk_up "$g" "$3" paralysis; fi
 					echo "off id=$3 raised=1 paralysis=0.0" ;;
-				*" knocks state "*) echo "state id=$3 knock=0 phase=standing resting=0 paralysis=$(fk_get "$g.paralysis") dead=0 held=$(fk_get "$g.held") kept=$(fk_get "$g.kept") askKept=$(fk_get "$g.askKept") quiet=0 askUpOwed=0 busy=$([ "$FK_MODE" = busynow ] && echo furniture || echo none) at=(0,0,0)" ;;
+				*" knocks state "*) echo "state id=$3 knock=0 phase=$([ "$(fk_get "$g.lies")" = 1 ] && echo down || echo standing) resting=0 paralysis=$(fk_get "$g.paralysis") dead=0 held=$(fk_get "$g.held") kept=$(fk_get "$g.kept") askKept=$(fk_get "$g.askKept") quiet=0 askUpOwed=0 busy=$([ "$FK_MODE" = busynow ] && echo furniture || echo none) at=(0,0,0)" ;;
 				*" knocks last") echo "said $(fk_get "$g.lsaid") | played $(fk_get "$g.lplayed") | asked $(fk_get "$g.lasked")" ;;
 				*" knocks list") echo "held=$(fk_get "$g.heldNow")" ;;
 				*" knocks holds") echo "holds none" ;;
@@ -865,32 +971,40 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# no value left: 9), the ask (asked, applied, said, joined, let go: 5), the paralysis on a copy (the spell: applied there,
 	# said, played, no ask, over, not taken again: 6; the ask: asked, applied, said, held there, joined, over, no value left,
 	# let go, not taken again: 9)
-	t "ways: all of it" "$(fake_kn ok)" "PASS:54"
-	t "ways: no down said fails, each leg but the asks" "$(fake_kn nosay)" "FAIL:4 PASS:50"
-	t "ways: nothing played fails, nothing after it read" "$(fake_kn noplay)" "FAIL:4 PASS:36"
-	t "ways: a down refused as busy (the actor went busy since it was picked) is the rig's, each leg" "$(fake_kn busy)" "PASS:36 RIG:4"
-	t "ways: an actor busy just before its knock is the rig's, each NPC leg" "$(fake_kn busynow)" "PASS:29 RIG:3"
-	t "ways: played and never down fails" "$(fake_kn notake)" "FAIL:4 PASS:50"
-	t "ways: a knock said back fails" "$(fake_kn saidback)" "FAIL:4 PASS:50"
-	t "ways: no event kept is a WARN" "$(fake_kn noevents)" "PASS:50 WARN:4"
-	t "ways: never up fails the up and the let-go, and the stand-in unplaced (the spell's paralysis never over: its up and the quiet)" "$(fake_kn noup)" "FAIL:11 PASS:39"
-	t "ways: resting far apart is a WARN" "$(fake_kn far)" "PASS:51 WARN:3"
-	t "ways: held to the end is a WARN, and nothing is taken again after" "$(fake_kn gaveup)" "PASS:52 WARN:6"
-	t "ways: a hold given up and then taken again as the game's own knock fails, each leg" "$(fake_kn regrab)" "FAIL:6 PASS:46 WARN:6"
-	t "ways: a stand-in left where it fell fails" "$(fake_kn unplaced)" "FAIL:1 PASS:53"
-	t "ways: a paralysed copy not kept down fails" "$(fake_kn nokeep)" "FAIL:1 PASS:53"
-	t "ways: a copy's knock not asked fails, and not applied, the push and the paralysis" "$(fake_kn noask)" "FAIL:4 PASS:43"
-	t "ways: an ask not applied fails, the push and the paralysis" "$(fake_kn noapply)" "FAIL:2 PASS:45"
-	t "ways: the mover's copy not joined fails, the push and the paralysis" "$(fake_kn nojoin)" "FAIL:2 PASS:52"
-	t "ways: the copy's paralysis never said over: the runner's NPC held, the copy held" "$(fake_kn noaskup)" "FAIL:4 PASS:50"
-	t "ways: a paralysis spell that reaches nothing is the rig's, the ask still tried" "$(fake_kn nospell)" "PASS:48 RIG:1"
+	t "ways: all of it" "$(fake_kn ok)" "PASS:58"
+	t "ways: no down said fails, each leg but the asks" "$(fake_kn nosay)" "FAIL:4 PASS:54"
+	t "ways: nothing played fails, nothing after it read" "$(fake_kn noplay)" "FAIL:4 PASS:40"
+	t "ways: a down refused as busy (the actor went busy since it was picked) is the rig's, each leg" "$(fake_kn busy)" "PASS:40 RIG:4"
+	t "ways: an actor busy just before its knock is the rig's, each NPC leg" "$(fake_kn busynow)" "PASS:33 RIG:3"
+	t "ways: played and never down fails" "$(fake_kn notake)" "FAIL:4 PASS:54"
+	t "ways: a knock said back fails" "$(fake_kn saidback)" "FAIL:4 PASS:54"
+	t "ways: no event kept is a WARN" "$(fake_kn noevents)" "PASS:54 WARN:4"
+	t "ways: never up fails the up and the let-go, and the stand-in unplaced (the spell's paralysis never over: its up and the quiet)" "$(fake_kn noup)" "FAIL:12 PASS:42"
+	t "ways: resting far apart is a WARN" "$(fake_kn far)" "PASS:55 WARN:3"
+	t "ways: held to the end is a WARN, and nothing is taken again after" "$(fake_kn gaveup)" "PASS:56 WARN:6"
+	t "ways: a hold given up and then taken again as the game's own knock fails, each leg" "$(fake_kn regrab)" "FAIL:6 PASS:50 WARN:6"
+	t "ways: a stand-in left where it fell fails" "$(fake_kn unplaced)" "FAIL:1 PASS:57"
+	t "ways: a paralysed copy not kept down fails" "$(fake_kn nokeep)" "FAIL:1 PASS:57"
+	t "ways: a copy's knock not asked fails, and not applied, the push and the paralysis" "$(fake_kn noask)" "FAIL:4 PASS:45"
+	t "ways: an ask not applied fails, the push and the paralysis" "$(fake_kn noapply)" "FAIL:2 PASS:47"
+	t "ways: the mover's copy not joined fails, the push and the paralysis" "$(fake_kn nojoin)" "FAIL:2 PASS:56"
+	t "ways: the copy's paralysis never said over: the runner's NPC held, the copy held" "$(fake_kn noaskup)" "FAIL:5 PASS:53"
+	t "ways: a paralysis spell that reaches nothing is the rig's, the ask still tried" "$(fake_kn nospell)" "PASS:50 RIG:1"
 	t "ways: refused knocks and casts are the rig's" "$(fake_kn refused)" "RIG:7"
 	t "ways: no NPC: the person and the paralysis the rig's, the creature and the asks WARNs" "$(fake_kn nopick)" "PASS:9 RIG:2 WARN:3"
-	t "ways: no creature is a WARN" "$(fake_kn nocreature)" "PASS:46 WARN:1"
+	t "ways: no creature is a WARN" "$(fake_kn nocreature)" "PASS:50 WARN:1"
 	# the host the mover (its player paralyses its copy of the VM's person)
-	t "para asked, the host the mover: all of it" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn ok)" "PASS:15"
-	t "para on a copy: the spell never put on the runner's NPC fails it, said, played and its up" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn noeff)" "FAIL:4 PASS:11"
-	t "para on a copy: the copy took the spell itself and asked fails" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn selfask)" "FAIL:1 PASS:14"
+	t "para asked, the host the mover: all of it" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn ok)" "PASS:19"
+	# The spell's NPC becomes the mover's as the cast lands: that game says it down and up, the watcher's copy plays it; the
+	# ask goes to another the watcher runs. All of it passes, and what is truly wrong still fails.
+	t "para: the runner changes with the cast: judged by the new roles, all of it" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn handed)" "PASS:20"
+	t "para: the runner changes, and no game says it down" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn handedmute)" "FAIL:1 PASS:18 RIG:1"
+	t "para: the runner changes, and it never lies down in the other game" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn handedstand)" "FAIL:1 PASS:18"
+	t "para: the runner changes, and it never gets up in its game" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn handedup)" "FAIL:2 PASS:18"
+	t "push: the runner changes meanwhile: outside of a leg each check is the rig's, never the mod's" "$(FK_LEGS='knocks_npc_way vm host human' fake_kn handpush)" "PASS:2 RIG:3 WARN:1"
+	t "para: the runner changes as the ask comes" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn askhanded)" "PASS:15 RIG:3"
+	t "para on a copy: the spell never put on the runner's NPC fails it, said, played and its up" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn noeff)" "FAIL:5 PASS:13"
+	t "para on a copy: the copy took the spell itself and asked fails" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn selfask)" "FAIL:1 PASS:18"
 	# the host the mover, the VM watching a paralysis: 9 and the save (lives, log, savedBack, kept again: 4)
 	t "para, the VM watching: all of it, and its save" "$(FK_LEGS='knocks_para_way host vm' fake_kn ok)" "PASS:13"
 	t "para, the VM watching: its value saved fails" "$(FK_LEGS='knocks_para_way host vm' fake_kn nosaveback)" "FAIL:1 PASS:12"

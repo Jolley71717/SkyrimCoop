@@ -44,6 +44,17 @@ namespace Steam
 	// friend's session from the menu.
 	void Leave();
 
+	// Back to a host whose connection was lost, by its Steam id (Session): into its lobby again, for a host that lets in only
+	// its Steam friends and its lobby's members. The lobby it advertises now, when it is a friend of ours: its Steam may have
+	// lost the old one and made a new one. Else a_lobby, the one we were in. TakeJoinTarget says nothing of it.
+	void Rejoin(SteamApi::SteamId a_host, SteamApi::SteamId a_lobby);
+
+	// A lobby the player asked for was asked for again, as our Steam's connection to its servers came back. Says it once.
+	bool TakeAskedAgain();
+
+	// Our Steam has no connection to Steam's servers now.
+	[[nodiscard]] bool LinkDown();
+
 	// We are hosting and our friends-only lobby is open (so "Join Game" and invites work).
 	[[nodiscard]] bool LobbyOpen();
 

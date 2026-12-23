@@ -55,6 +55,7 @@ namespace MenuModel
 	{
 		Role                     role = Role::kNone;
 		bool                     welcomed = false;  // in the session (else still joining)
+		bool                     trying = false;    // the session was lost, and is tried again by itself
 		std::vector<std::string> others;            // the other players' names
 		int                      pingMs = -1;
 		bool                     apart = false;     // our player is in their own opening, apart from the others' world
@@ -567,10 +568,12 @@ namespace MenuModel
 			const auto& at = pages.back();
 			switch (at.page) {
 			case Page::kMain:
-				if (a_world.role == Role::kNone && a_world.wrongPassword) {
+				if (a_world.role == Role::kNone && !a_world.trying && a_world.wrongPassword) {
 					setting(*MenuRows::Find("sPassword"));  // typed here, and joined again below
 				}
-				if (a_world.role == Role::kNone) {
+				if (a_world.trying) {
+					add("leave", "menu.stop_trying", "menu.leave.what");
+				} else if (a_world.role == Role::kNone) {
 					add("host", "menu.host", "menu.host.what", a_world.inWorld);
 					if (!a_world.inWorld) {
 						add("together", "menu.together", "menu.together.what");
@@ -696,6 +699,9 @@ namespace MenuModel
 				return {};
 			}
 			std::string body;
+			if (a_world.trying) {
+				return Text::Get("menu.trying");
+			}
 			if (a_world.role == Role::kNone && a_world.asking) {
 				return Text::Get("menu.joining");
 			}
