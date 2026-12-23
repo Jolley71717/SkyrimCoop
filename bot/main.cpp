@@ -380,6 +380,7 @@ int main(int argc, char* argv[])
 	std::uint32_t                          spawnSequence = 0;
 	// drop: the drops offered and not yet said to lie there, by nonce; takedrops, help
 	std::set<std::uint64_t> offeredDrops;
+	std::set<std::uint32_t> othersDrops;  // heard lying here since it joined, not gone yet
 	std::uint64_t           nextNonce = (std::uint64_t{ run } << 32) | 1;
 	bool                    takesDrops = false;
 	bool                    helps = false;
@@ -709,7 +710,7 @@ int main(int argc, char* argv[])
 					drop.health = a_action.value;
 					drop.enchantment = a_action.item;
 					drop.enchantmentMax = static_cast<std::uint16_t>(a_action.ammo);
-					drop.charge = static_cast<float>(a_action.ammo);
+					drop.charge = static_cast<float>(a_action.ammo) * 0.75f;  // part of it used, so a full one is told from it
 					drop.name = a_action.said;
 				}
 				drop.cell = cell;
@@ -723,6 +724,9 @@ int main(int argc, char* argv[])
 			break;
 		case V::kTakeDrops:
 			takesDrops = a_action.on;
+			for (const auto id : takesDrops ? othersDrops : std::set<std::uint32_t>{}) {
+				Net::Send(peer, Protocol::Encode(Protocol::ClaimDrop{ .dropId = id, .op = Protocol::DropClaim::kTake, .nonce = 1 }), true);
+			}
 			break;
 		case V::kHelpAll:
 			helps = a_action.on;
@@ -1041,6 +1045,9 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kDropPlaced:
 						if (const auto msg = Protocol::DecodeDroppedItem(data)) {
 							if (msg->ownerId != playerId) {
+								if (msg->dropId != 0) {
+									othersDrops.insert(msg->dropId);
+								}
 								if (takesDrops && msg->dropId != 0) {
 									Net::Send(peer, Protocol::Encode(Protocol::ClaimDrop{ .dropId = msg->dropId, .op = Protocol::DropClaim::kTake, .nonce = 1 }), true);
 								}
@@ -1061,6 +1068,7 @@ int main(int argc, char* argv[])
 						break;
 					case Protocol::MessageType::kDropGone:
 						if (const auto msg = Protocol::DecodeDropGone(data)) {
+							othersDrops.erase(msg->dropId);
 							std::cout << std::format("drop {} gone to player {}{}", msg->dropId, msg->takerId, msg->takerId == playerId ? " (ours)" : "") << std::endl;
 						}
 						break;
@@ -1172,6 +1180,7 @@ int main(int argc, char* argv[])
 					spawns.clear();
 					kept.clear();
 					offeredDrops.clear();
+					othersDrops.clear();
 					isDown = false;
 					held.Left();
 				} else {
