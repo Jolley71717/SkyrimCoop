@@ -21,10 +21,10 @@ expect engine 0003550C 3d == 1 15 -- he is here, drawn (engine state)
 
 step menu
 need game
-bot friend --radius 0 --watch 0003550C --take-npcs 1 --release 0003550C:58 --seconds 75 -- a friend who stands by, and whose game runs him once ours lets him go, until second 58
+bot friend --radius 0 --watch 0003550C --take-npcs 1 --release 0003550C:26 --seconds 50 -- a friend who stands by, and whose game runs him once ours lets him go, until second 26
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
 wait until bot:friend 'npc 0003550C run by player [0-9]+' 15 -- our game runs him
-wait until bot:friend 'npc 0003550C walks' 40 -- on his way home
+wait until bot:friend 'npc 0003550C walks' 15 -- on his way home
 dev pad button start -- our player opens the journal
 wait 1
 dev where
@@ -40,7 +40,7 @@ dev pad button b -- our player shuts it
 wait 2
 dev npcs 0003550C
 expect reply ' 0003550C local=0003550C owner=[1-9][0-9]* role=copy ' -- our game knows whose he is and shows his moves (no line in its log: he went through nobody's hands)
-wait until bot:friend 'owner 0003550C player 0' 40 -- the friend's game lets him go
+wait until bot:friend 'owner 0003550C player 0' 30 -- the friend's game lets him go
 wait until bot:friend 'npc 0003550C run by player [0-9]+, [0-9]{1,2} units from where player [0-9]+ had it' 5 -- ours has him back, where the friend had him
 wait until bot:friend 'npc 0003550C walks' 15 -- and he walks on here
 expect exit bot:friend 0
