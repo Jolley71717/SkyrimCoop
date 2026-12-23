@@ -17,13 +17,16 @@ LLVM=$(brew --prefix llvm)
 xmake f -y -m releasedbg --toolchain=llvm --sdk=$LLVM --cxflags=-D_LIBCPP_DISABLE_AVAILABILITY \
     --ldflags="-L$LLVM/lib/c++ -Wl,-rpath,$LLVM/lib/c++"
 xmake build -y
+xmake run SkyrimCoopTests
 ```
 
 ## The plugin
 
 clang-cl against the Microsoft C++ runtime and Windows SDK that [xwin](https://github.com/Jake-Shadle/xwin) downloads
 (running it accepts Microsoft's license for them). `tools/xwin.lua` holds the toolchain. `XMAKE_CONFIGDIR` keeps this
-configuration apart from the native one, and `SKYRIMCOOP_XWIN=1` is needed while configuring only.
+configuration apart from the native one, and `SKYRIMCOOP_XWIN=1` is needed while configuring only. Use a shell of its own
+for this: the variable stays set in it, and a native build there would take the Windows configuration (or
+`unset XMAKE_CONFIGDIR` first).
 
 ```sh
 brew install lld xwin

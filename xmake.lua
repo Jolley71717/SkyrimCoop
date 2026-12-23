@@ -8,7 +8,7 @@ end
 -- this file for its command line, and the library's options (--skyrim_vr, --skse_patch_safety) must be known by then.
 -- On a Mac the toolchain is not known yet either when xmake reads this file for its command line, so configuring sets
 -- SKYRIMCOOP_XWIN=1; the saved configuration answers for the builds after it.
-if is_host("windows") or os.getenv("SKYRIMCOOP_XWIN") or get_config("toolchain") == "xwin" then
+if is_host("windows") or (is_host("macosx") and (os.getenv("SKYRIMCOOP_XWIN") or get_config("toolchain") == "xwin")) then
     -- Skyrim VR is not supported (docs/DESIGN.md), and without it the library needs neither the OpenVR headers nor
     -- rapidcsv. The library's "patch safety" option downloads MinHook; nothing here uses it. Both are also given on
     -- the `xmake f` line in CONTRIBUTING.md and the workflows, since a configuration made before this file was read
