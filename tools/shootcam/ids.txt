@@ -60,3 +60,9 @@ B5535	Skyrim.esm	ACHR	TG02Mercenary02
 1B750	Skyrim.esm	ACHR	GuardRiverwoodSonsOfSkyrim03
 1B74F	Skyrim.esm	ACHR	GuardRiverwoodSonsOfSkyrim01
 1B743	Skyrim.esm	ACHR	GuardRiverwoodImperial01
+B89E6	Skyrim.esm	REFR	defaultSetStageTRIG
+1066FB	Skyrim.esm	ACHR	EncChicken
+1066FA	Skyrim.esm	ACHR	EncChicken
+E514A	Skyrim.esm	REFR	CWFortSiegePhase3Trigger
+50785	Skyrim.esm	REFR	MG05WinterholdUpdateTrigger
+37A60	Skyrim.esm	REFR	MG01AtronachTrigger

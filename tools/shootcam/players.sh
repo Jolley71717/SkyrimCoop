@@ -35,6 +35,7 @@ lists() {
 		$2 ~ /^player\.(additem|equipitem|addspell|equipspell|cast)$/ { id($3); next }
 		$2 ~ /^player\.(setpos|setangle|removeallitems)$/ { next }
 		$2 ~ /^[0-9A-Fa-f]+\.disable$/ { sub(/\.disable$/, "", $2); id($2); next }  # people or triggers that stand there, in this unsaved game only
+		$2 ~ /^[0-9A-Fa-f]+\.kill$/ { sub(/\.kill$/, "", $2); id($2); next }  # enemies that disable does not take away
 		{ print "unknown console line: " $0 }' | sort -u)
 	[ -z "$bad" ] || { echo "STOP: the lists hold what not every player has, or a line this script does not know:"; echo "$bad"; return 1; }
 	echo "the lists hold only the base game's own ($(grep -c . "$HERE/ids.txt") ids known)"
