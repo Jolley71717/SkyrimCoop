@@ -574,7 +574,7 @@ namespace WorldRecord
 			said.doors.size(), said.traps.size(), said.marks.size(), stand.size(), said.owedDoors.size() + said.owedTraps.size() + said.owedMarks.size());
 	}
 
-	bool AfterLoad(bool a_otherCharacter, bool a_session)
+	bool AfterLoad(bool a_worked, bool a_otherCharacter, bool a_session)
 	{
 		const auto    fresh = NewWorldId();
 		std::uint64_t running = 0;
@@ -582,9 +582,9 @@ namespace WorldRecord
 		{
 			std::lock_guard guard{ lock };
 			const auto      saved = std::exchange(savedNumber, 0);
-			const bool      another = number.Loaded(saved, a_otherCharacter, a_session, fresh);
+			const bool      another = number.Loaded(a_worked, saved, a_otherCharacter, a_session, fresh);
 			running = number.Running(fresh);
-			logs::info("Record: the save {}: {}", saved != 0 ? "says its world's number" : "says no world's number", another ? "another world than the one before" : "the same world as before");
+			logs::info("Record: {}: {}", !a_worked ? "the load failed" : saved != 0 ? "the save says its world's number" : "the save says no world's number", another ? "another world than the one before" : "the same world as before");
 			other = WorldChanged(another) && another;
 		}
 		kept.With([&](Record& a_record) { a_record.world = running; });

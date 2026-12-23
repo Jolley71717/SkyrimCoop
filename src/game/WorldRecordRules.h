@@ -164,10 +164,14 @@ namespace WorldRecordRules
 	class WorldNumber
 	{
 	public:
-		// A save was loaded. a_saved: its number (0: none); a_otherCharacter: both known, and different (OldWords::Character);
+		// A load is over. a_worked: a save is in; else our player may be in the world before still, whose number stays, whatever
+		// was read of the save. a_saved: its number (0: none); a_otherCharacter: both known, and different (OldWords::Character);
 		// a_session: one is on; a_fresh: one for a world with none. Whether this is another world than the one before.
-		bool Loaded(std::uint64_t a_saved, bool a_otherCharacter, bool a_session, std::uint64_t a_fresh)
+		bool Loaded(bool a_worked, std::uint64_t a_saved, bool a_otherCharacter, bool a_session, std::uint64_t a_fresh)
 		{
+			if (!a_worked) {
+				return false;
+			}
 			const auto before = now;
 			now = a_saved != 0 ? a_saved : before != 0 && a_session && !a_otherCharacter ? before : a_fresh;
 			return before != 0 ? now != before : a_otherCharacter;
