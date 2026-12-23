@@ -253,6 +253,8 @@ namespace Protocol
 	// 49: sleep and wait together (kRestAsk to kRestState, message types 200-204; docs/DESIGN.md "Sleep and wait together"):
 	//    a player who would sleep or wait asks the others for a number of hours; the hours pass, by the one session clock,
 	//    only once everyone has agreed, and the clock's owner is told how many passed.
+	// 49: followers (docs/DESIGN.md "Followers"): each game says its player's followers (kFollowers) and the server says
+	//    whose each is (kFollowerOwners); a follower's death says so (kDeathFollower), so nothing their body holds is shared.
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -478,6 +480,8 @@ namespace Protocol
 		kChat = 210,              // client -> server, reliable: a line our player typed, to the whole session
 		kRemoteChat = 211,        // server -> everyone in the session, the sender too (that is how it knows): who said it; never kept
 		kChatRefused = 212,       // server -> its sender alone, reliable: a line that was not passed on, and why
+		kFollowers = 215,       // client -> server, reliable: our player's followers, all of them, near them or not
+		kFollowerOwners = 216,  // server -> everyone (and to a joiner), reliable: whose each follower is, all of them
 		kHover = 220,             // both ways, reliable: whether a player, or an NPC its game runs, hovers as a vampire lord does; the server names the player
 		kNpcRace = 221,           // both ways, reliable: a script changed an NPC's race in a game, or gave it its own back; the server names the sender
 		kNpcChanged = 225,        // both ways, reliable: a script has an NPC a game runs out of the world, something else in its place; the server names the runner
@@ -2106,7 +2110,8 @@ namespace Protocol
 	enum NpcDeathFlags : std::uint8_t
 	{
 		kDeathKillMove = 1 << 0,  // it died in a kill move
-		kDeathAllFlags = kDeathKillMove,
+		kDeathFollower = 1 << 1,  // it was a player's follower: the server's word (FollowerBook), whatever a game says
+		kDeathAllFlags = kDeathKillMove | kDeathFollower,
 	};
 
 	// killer: the player whose hit killed it (0: no player's, or not known).
@@ -6970,6 +6975,100 @@ namespace Protocol
 		}
 		return msg;
 	}
+
+	// ---- followers (docs/DESIGN.md, "Followers") ----
+
+	inline constexpr std::size_t MAX_FOLLOWERS = 16;
+	inline constexpr std::size_t MAX_FOLLOWER_OWNERS = 128;
+
+	// Load-order NPCs, by reference: every one that is the player's follower in their game (none: none is).
+	struct Followers
+	{
+		std::vector<std::uint32_t> ids;
+		bool operator==(const Followers&) const = default;
+	};
+	struct FollowerOwner
+	{
+		std::uint32_t id = 0;
+		std::uint32_t player = 0;
+		bool operator==(const FollowerOwner&) const = default;
+	};
+	// All there are: one not among them is nobody's.
+	struct FollowerOwners
+	{
+		std::vector<FollowerOwner> owners;
+		bool operator==(const FollowerOwners&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const Followers& a_msg)
+	{
+		Writer     w{ MessageType::kFollowers };
+		const auto count = (std::min)(a_msg.ids.size(), MAX_FOLLOWERS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.ids[i]);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<Followers> DecodeFollowers(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Followers  msg;
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_FOLLOWERS) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			msg.ids.push_back(r.U32());
+			if (r.Ok() && msg.ids.back() == 0) {
+				return std::nullopt;
+			}
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const FollowerOwners& a_msg)
+	{
+		Writer     w{ MessageType::kFollowerOwners };
+		const auto count = (std::min)(a_msg.owners.size(), MAX_FOLLOWER_OWNERS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.owners[i].id);
+			w.U32(a_msg.owners[i].player);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<FollowerOwners> DecodeFollowerOwners(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		FollowerOwners msg;
+		const auto     count = r.U8();
+		if (!r.Ok() || count > MAX_FOLLOWER_OWNERS) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			FollowerOwner owner;
+			owner.id = r.U32();
+			owner.player = r.U32();
+			if (r.Ok() && (owner.id == 0 || owner.player == 0)) {
+				return std::nullopt;
+			}
+			msg.owners.push_back(owner);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	static_assert(1 + 1 + MAX_FOLLOWER_OWNERS * 8 <= 1200, "a message of followers stays one datagram");
 
 	inline constexpr std::size_t MAX_ALLIES_SIZE = 1 + 4 + 1 + MAX_ALLIES * 8;
 	static_assert(MAX_ALLIES <= 0xFF && MAX_ALLIES_SIZE <= 1200, "a message of companions stays one datagram");

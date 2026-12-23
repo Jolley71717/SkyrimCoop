@@ -48,8 +48,10 @@
 #include "game/GameThread.h"
 #include "game/HostRules.h"
 #include "game/Duels.h"
+#include "game/OutOfSight.h"
 #include "game/Pairs.h"
 #include "game/Allies.h"
+#include "game/Followers.h"
 #include "game/Damage.h"
 #include "game/Effects.h"
 #include "game/Reactions.h"
@@ -492,6 +494,7 @@ namespace Session
 			Changes::Started(playerId);
 			Dragons::Started(playerId, playerId == hostId);
 			Allies::Started(playerId);
+			Followers::Started(playerId);
 			Beasts::Started(playerId);
 			PlayerHits::Started(playerId);
 			Downed::Started(playerId);
@@ -530,6 +533,7 @@ namespace Session
 			Changes::Clear();
 			Dragons::Clear();
 			Allies::Clear();
+			Followers::Clear();  // ours that waited follow again
 			Beasts::Clear();
 			PlayerHits::Clear();
 			Damage::Clear();
@@ -1211,6 +1215,11 @@ namespace Session
 					Beasts::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kFollowerOwners:
+				if (const auto msg = Protocol::DecodeFollowerOwners(a_data); msg && welcomed) {
+					Followers::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kAllies:
 				if (const auto msg = Protocol::DecodeAllies(a_data); msg && msg->player != playerId) {
 					Allies::Heard(*msg);
@@ -1662,6 +1671,7 @@ namespace Session
 		GameThread::Stage("DropSync::Idle");
 		DropSync::Idle();  // in a session or not: copies on their way out, our items back after one
 		WorldRecord::Tick();
+		OutOfSight::Frame();  // 3D made anew since the last frame
 		TryAgain();
 		if (Config::Get().host && !autoHosted && role == Role::kNone && !keeper.Trying() && LocalPlayer::InWorld()) {
 			autoHosted = true;
@@ -1747,6 +1757,8 @@ namespace Session
 			SharedRolls::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("Changes::Frame");
 			Changes::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Followers::Frame");
+			Followers::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });  // before the claims: whose each is
 			GameThread::Stage("NpcSync::Frame");
 			NpcSync::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Crime::Frame");

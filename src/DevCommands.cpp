@@ -53,6 +53,7 @@
 #include "game/Rest.h"
 #include "game/Riding.h"
 #include "game/Allies.h"
+#include "game/Followers.h"
 #include "game/PlayerHits.h"
 #include "game/Damage.h"
 #include "game/Effects.h"
@@ -714,6 +715,12 @@ namespace DevCommands
 		std::string DamageCommand(std::string_view a_args)
 		{
 			return Damage::Command(a_args);
+		}
+
+		// followers: whose each follower is in the session, and what this game does about it (Followers::Command).
+		std::string FollowersCommand(std::string_view a_args)
+		{
+			return Followers::Command(a_args);
 		}
 
 		// allies: the NPCs that follow our player and friends', spared by friendly fire (Allies::Command).
@@ -1733,6 +1740,7 @@ namespace DevCommands
 			add("staggerMag", graph("staggerMagnitude"));
 			add("staggerDir", graph("staggerDirection"));
 			add("knock", state ? std::to_string(std::to_underlying(state->GetKnockState())) : "none");
+			add("killMove", flag(a_actor->IsInKillMove()));
 			add("ragdoll", flag(a_actor->IsInRagdollState()));
 			const auto values = a_actor->AsActorValueOwner();
 			add("paralysis", std::format("{:.0f}", values ? values->GetActorValue(RE::ActorValue::kParalysis) : 0.0f));
@@ -1954,6 +1962,14 @@ namespace DevCommands
 			add("temp", flag((formFlags & RE::TESForm::RecordFlags::kTemporary) != 0));
 			add("deleted", flag(actor->IsDeleted()));
 			add("disabled", flag(actor->IsDisabled()));
+			// culled at the root of its 3D; the engine's own word on whether anything hits it (none: all does; saved: by its own
+			// flag, which a save keeps; told: with no such flag, its base's or ours, OutOfSight.h); whether other characters walk
+			// through it
+			const auto root = actor->Get3D();
+			add("culled", root ? flag(root->GetAppCulled()) : "none");
+			add("ghost", !actor->IsGhost() ? "none" : actor->extraList.HasType(RE::ExtraDataType::kGhost) ? "saved" : "told");
+			const auto controller = actor->GetCharController();
+			add("walkThrough", controller ? flag(controller->flags.all(RE::CHARACTER_FLAGS::kNoCharacterCollisions)) : "none");
 			// marked for the engine to end the form as its cell lets go of it (EngineDelete)
 			add("wantsDelete", flag(actor->inGameFormFlags.all(RE::TESForm::InGameFormFlag::kWantsDelete)));
 			// markers: a map marker of its own (ExtraMapMarker), and, for a friend's stand-in, our compass layer of
@@ -2117,6 +2133,7 @@ namespace DevCommands
 			{ "rules", [](std::string_view) { return HostRules::Describe(); } },
 			{ "duel", Duels::Command },
 			{ "beasts", BeastsCommand },
+			{ "followers", FollowersCommand },
 			{ "playerhits", PlayerHitsCommand },
 			{ "xp", XpCommand },
 			{ "downed", DownedCommand },

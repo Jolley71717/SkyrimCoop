@@ -314,7 +314,7 @@ namespace Riding
 		template <class Fn>
 		void Unblocked(RE::Actor* a_mount, const Key& a_mountKey, Fn&& a_activate)
 		{
-			const bool placed = a_mountKey.IsSpawn() && a_mountKey.spawner != ourId;
+			const bool placed = a_mountKey.spawner != ourId && (a_mount->GetFormID() >> 24) == 0xFF;  // a load-order NPC's too (NpcRules::WhoShows)
 			if (placed) {
 				a_mount->extraList.SetExtraFlags(RE::ExtraFlags::Flag::kBlockActivate, false);
 			}

@@ -373,3 +373,6 @@ chat.not_sent = Nie jesteś teraz w sesji. Wiadomość nie została wysłana.
 players.what = Wycisz gracza, aby nie widzieć, co pisze. Działa do końca tej sesji lub do ponownego uruchomienia gry.
 players.muted = Wyciszony
 players.mute.what = Wycisza tego gracza tylko u ciebie albo znów pokazuje, co pisze. Gracz się o tym nie dowie.
+
+follow.taken = {name} jest już w drużynie gracza {player} i na razie czeka na ciebie.
+follow.back = {name} znowu podąża za tobą.

@@ -373,3 +373,6 @@ chat.not_sent = Du bist gerade nicht in der Sitzung. Deine Zeile wurde nicht ges
 players.what = Schalte einen Spieler stumm, um nicht mehr zu sehen, was er schreibt. Das gilt, bis diese Sitzung endet oder du dein Spiel neu startest.
 players.muted = Stumm
 players.mute.what = Schaltet diesen Spieler für dich stumm oder zeigt wieder, was er schreibt. Er erfährt es nicht.
+
+follow.taken = {name} reist schon mit {player} und wartet so lange auf dich.
+follow.back = {name} folgt dir wieder.

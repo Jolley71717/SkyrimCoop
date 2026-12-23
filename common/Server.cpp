@@ -11,6 +11,7 @@
 #include "MapBook.h"
 #include "Name.h"
 #include "MadeBook.h"
+#include "FollowerBook.h"
 #include "DragonBook.h"
 #include "MindBook.h"
 #include "ModLooks.h"
@@ -317,6 +318,8 @@ namespace
 		// Beast forms (kHover, kNpcRace): a burst of 16, then 4 a second (each is a change seen, seconds apart). Past it dropped.
 		TokenBucket beastBudget{ 16.0, 4.0 };
 		bool        hovers = false;
+		// A player's followers (kFollowers), as their companions: past it dropped, said again by their game in a few seconds.
+		TokenBucket followerBudget{ 8.0, 2.0 };
 		// What NPCs a game runs did to friends' stand-ins, passed to each friend's game (kPlayerHits): a burst of 32, then 16 a
 		// second (a few NPCs' target-actor spells at once). Past it dropped (said once): the NPC's next does it again.
 		TokenBucket playerHitBudget{ 32.0, 16.0 };
@@ -526,6 +529,8 @@ void Server::Run()
 	// Who runs each NPC (common/NpcBook.h), and the last gear each runner reported of its NPCs, for whoever joins after.
 	// Only an NPC's runner's states, events and gear are passed on.
 	NpcBook::Book                                  npcs;
+	// Whose follower each NPC is (common/FollowerBook.h), for whoever joins after.
+	FollowerBook::Book followers;
 	std::map<Protocol::NpcKey, Protocol::NpcGear> npcGear;
 	// NPCs a script changed (kNpcRace) and who said so, and those that hover (kHover), for whoever joins after.
 	constexpr std::size_t                     MAX_NPC_FORMS = 256;
@@ -812,6 +817,7 @@ void Server::Run()
 		// What they held or threw is nobody's now (the others' games end a hold that stops coming).
 		objects.Leave(a_peer.playerId);
 		bodies.Leave(a_peer.playerId);
+		followers.Left(a_peer.playerId, Clock::now());  // theirs for a while yet, if they come back
 		rests.Left(a_peer.playerId, Clock::now());  // their yes is not waited for any more, and their own ask ends
 		updateLevel(a_peer.playerId);
 	};
@@ -1041,6 +1047,10 @@ void Server::Run()
 		marksFullSaid = false;
 		hostWorld.reset();     // nor which world the host was in
 		otherWorld = false;
+		if (!followers.All().empty()) {
+			broadcast(Protocol::Encode(Protocol::FollowerOwners{}), true, nullptr);  // the games still in it would keep the old word
+		}
+		followers = {};        // nor whose its followers were
 		rests.NewWorld(Clock::now());  // nor who would sleep in it: an ask ends for all, and who is in the new one may ask at once
 		for (const auto& [key, peer] : peers) {
 			if (peer.joined && !peer.apart) {
@@ -1118,6 +1128,9 @@ void Server::Run()
 				msg.mades.assign(all.begin() + static_cast<std::ptrdiff_t>(first), all.begin() + static_cast<std::ptrdiff_t>(end));
 				send(a_key, Protocol::Encode(msg), true);
 			}
+		}
+		if (auto all = followers.All(); !all.empty()) {
+			send(a_key, Protocol::Encode(Protocol::FollowerOwners{ std::move(all) }), true);
 		}
 		if (auto all = npcs.All(); !all.empty()) {
 			send(a_key, Protocol::Encode(Protocol::NpcOwners{ .full = true, .owners = std::move(all) }), true);
@@ -2556,7 +2569,13 @@ void Server::Run()
 				Protocol::NpcOwners refused;
 				// Blows the last runner dealt with no health said since (NpcFates::TakeUnsaid), to the claimant by hitter.
 				std::map<std::uint32_t, Protocol::NpcHits> unsaid;
-				for (const auto& claim : msg->claims) {
+				for (auto claim : msg->claims) {
+					// One that follows two players goes with its owner alone (FollowerBook): the other's game has it, no more. Nor
+					// does a crime seen take a follower from their owner's game, one told to wait either.
+					const auto follows = claim.key.IsSpawn() ? 0 : followers.Owner(claim.key.id);
+					if ((claim.why == Protocol::ClaimWhy::kFollower || claim.why == Protocol::ClaimWhy::kCrime) && follows != 0 && follows != a_peer.playerId) {
+						claim.why = Protocol::ClaimWhy::kHave;
+					}
 					// Who ran it: a death in that game a moment after it lost the NPC still counts (NpcFates::DEATH_GRACE).
 					const auto was = npcs.Owner(claim.key);
 					if (!claim.key.IsSpawn() && FormIds::IsRuntime(claim.key.id)) {
@@ -2850,6 +2869,10 @@ void Server::Run()
 				const auto                  now = Clock::now();
 				Protocol::NpcDeaths         late;
 				std::vector<Protocol::Roll> over;  // levelled ones: their rolls marked dead, so their next is another life
+				for (auto& death : msg->deaths) {
+					const bool follower = !death.key.IsSpawn() && followers.Owner(death.key.id) != 0;
+					death.flags = static_cast<std::uint8_t>((death.flags & ~Protocol::kDeathFollower) | (follower ? Protocol::kDeathFollower : 0));
+				}
 				std::erase_if(msg->deaths, [&](const Protocol::NpcDeath& a_death) {
 					const auto taken = fates.Died(a_peer.playerId, npcs.Owner(a_death.key), a_death, now);
 					if (taken == NpcFates::Death::kLate) {
@@ -3329,6 +3352,12 @@ void Server::Run()
 				broadcast(Protocol::Encode(*msg), true, &a_key);
 			}
 			break;
+		case MT::kFollowers:
+			// Each game says all of its player's; everyone hears whose each is when that changed (the sayer too: its answer).
+			if (const auto msg = Protocol::DecodeFollowers(a_data); msg && a_peer.followerBudget.Take(Clock::now()) && followers.Say(a_peer.playerId, msg->ids)) {
+				broadcast(Protocol::Encode(Protocol::FollowerOwners{ followers.All() }), true, nullptr);
+			}
+			break;
 		case MT::kPlayerHits:
 			// To the victim's game alone, the sender named: only hits by an NPC the sender's game runs (the server's own book) or by
 			// the sender itself (a heal: the friend's game takes only what helps), on another player who is here. Each within the sender's budget (past it dropped, said once).
@@ -3749,6 +3778,9 @@ void Server::Run()
 	auto                        nextBookSizes = Clock::now();
 	std::vector<TransportEvent> events;
 	while (!stopRequested) {
+		if (followers.Lapse(Clock::now())) {
+			broadcast(Protocol::Encode(Protocol::FollowerOwners{ followers.All() }), true, nullptr);
+		}
 		if (options.bookSizes.count() > 0 && Clock::now() >= nextBookSizes) {
 			nextBookSizes = Clock::now() + options.bookSizes;
 			log(std::format("server: books players={} connections={} identities={} refs={} npcs={} gear={} fates={} rides={} talks={} loot={} "

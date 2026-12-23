@@ -7,6 +7,7 @@
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
 #include "game/LootRules.h"
+#include "game/Followers.h"
 #include "game/NpcSync.h"
 #include "game/WorldObjects.h"
 #include "net/FormsCommand.h"
@@ -396,6 +397,7 @@ namespace LootSync
 				holder.kind = LootRules::HolderKind::kActor;
 				holder.dead = actor->IsDead();
 				holder.spawn = holder.runtime && SpawnOf(actor).has_value();
+				holder.follower = !holder.runtime && (Followers::IsFollower(a_ref->GetFormID()) || NpcSync::DiedFollower(a_ref->GetFormID()));
 			} else if (const auto base = a_ref->GetBaseObject(); base && base->GetFormType() == RE::FormType::Container) {
 				holder.kind = LootRules::HolderKind::kContainer;
 			}

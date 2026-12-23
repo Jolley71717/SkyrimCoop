@@ -34,7 +34,7 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 205, 206 | Pings and shared waypoints | `kPing`, `kWaypoint` |
 | 207 to 209 | free | |
 | 210 to 212 | Text chat | `kChat`, `kRemoteChat`, `kChatRefused`; 213 and 214 kept for it |
-| 215, 216 | Followers | kept: not merged yet |
+| 215, 216 | Followers | `kFollowers`, `kFollowerOwners` |
 | 217 to 219 | free | |
 | 220, 221 | Beast forms | `kHover`, `kNpcRace` |
 | 222 to 224 | free | |
@@ -102,6 +102,8 @@ Every hook put in the game's code takes room from one trampoline, made once (`sr
 | Crime | two entries: 5 and 9 bytes, and 28 each | 33 + 37 = 70 |
 | SharedRolls | seven calls, one entry: 8 + 28 | 98 + 36 = 134 |
 | WorldRecord | one entry: 15 + 28 | 43 |
-| **All** | | **647** |
+| OutOfSight | three entries: 5, 5 and 6 bytes, and 28 each; a call | 33 + 33 + 34 + 14 = 114 |
+| Followers | a call | 14 |
+| **All** | | **775** |
 
 Each is the most either version of the game takes.

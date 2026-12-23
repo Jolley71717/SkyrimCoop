@@ -373,3 +373,6 @@ chat.not_sent = Vous n'êtes pas dans la session en ce moment. Votre ligne n'a p
 players.what = Rendez un joueur muet pour ne plus voir ce qu'il écrit. Cela dure jusqu'à la fin de cette session ou jusqu'à ce que vous relanciez le jeu.
 players.muted = Muet
 players.mute.what = Rend ce joueur muet pour vous seul, ou affiche de nouveau ce qu'il écrit. Il n'en est pas averti.
+
+follow.taken = {name} voyage déjà avec {player} et vous attend entre-temps.
+follow.back = {name} vous suit de nouveau.

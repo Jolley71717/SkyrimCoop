@@ -373,3 +373,6 @@ chat.not_sent = Ahora mismo no estás en la sesión. Tu línea no se ha enviado.
 players.what = Silencia a un jugador para no ver lo que escribe. Dura hasta que termine esta sesión o reinicies el juego.
 players.muted = Silenciado
 players.mute.what = Silencia a este jugador solo para ti, o vuelve a ver lo que escribe. No se le avisa.
+
+follow.taken = {name} ya viaja con {player} y mientras tanto te espera.
+follow.back = {name} vuelve a seguirte.

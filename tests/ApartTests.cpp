@@ -660,6 +660,38 @@ TEST("apart server: an ask to sleep waits for nobody in their opening, asks them
 	CHECK(anew->hours == 3);
 }
 
+TEST("apart server: whose each follower is comes with the way back from an opening, and is nobody's in a new world")
+{
+	Server::Options options;
+	options.hostIdentity = 0x4057;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	const auto host = f.Join(1, Fixture::MakeHello("Host", 0x4057));
+	REQUIRE(host);
+	REQUIRE(f.Join(2, Fixture::MakeHello("Friend", 0x2222)));
+	const auto owners = [&](PeerId a_to) -> std::optional<Protocol::FollowerOwners> {
+		const auto packet = f.fake->WaitFor(a_to, Fixture::Type(MT::kFollowerOwners));
+		return packet ? Protocol::DecodeFollowerOwners(*packet) : std::nullopt;
+	};
+	Say(f, 2, true, 1);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Followers{ .ids = { 0x000A2C94 } }));
+	REQUIRE(owners(1));
+	CHECK(!f.fake->WaitFor(2, Fixture::Type(MT::kFollowerOwners), 200ms));
+	Say(f, 2, false, 2);
+	const auto back = owners(2);
+	REQUIRE(back);
+	REQUIRE(back->owners.size() == 1u);
+	CHECK(back->owners[0].id == 0x000A2C94u);
+	CHECK(back->owners[0].player == host->playerId);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::RoomWord{ true, false }));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::RoomWord{ false, true }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::RoomStart{ 0 }));
+	const auto anew = owners(2);
+	REQUIRE(anew);
+	CHECK(anew->owners.empty());
+	REQUIRE(f.fake->WaitFor(2, Fixture::Type(MT::kRoomStart)));
+}
+
 TEST("apart server: a new game started together begins with nothing kept of the world before it")
 {
 	Server::Options options;

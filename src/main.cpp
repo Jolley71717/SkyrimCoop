@@ -19,6 +19,7 @@
 #include "game/Chat.h"
 #include "game/Damage.h"
 #include "game/FaceHook.h"
+#include "game/Followers.h"
 #include "game/Furniture.h"
 #include "game/NewGame.h"
 #include "game/HelpBoxes.h"
@@ -209,6 +210,7 @@ namespace
 		SkillXp::ForgetWorld();
 		PlayerHits::ForgetWorld();
 		Beasts::ForgetWorld();
+		Followers::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
@@ -399,6 +401,7 @@ namespace
 			logs::warn("NPCs: copies of the NPCs this game runs show no actions in the others' games (the graph notify is not hooked)");
 		}
 		SharedRolls::Install();  // levelled NPCs rolled alike in every game of a session (says why if not)
+		Followers::Install();  // ours of a friend's follower out of sight while a copy shows them (says why if not)
 		Reactions::Install();  // our player's hits, for the copies' hit reactions they cause
 		PlayerHits::Install();  // a copy's melee blow lands only on a player it fights here (says why if not)
 		Minds::Install();  // the check of a magic effect that holds in another game already (says why if not)
@@ -485,6 +488,7 @@ namespace
 			SkillXp::ForgetWorld();
 			PlayerHits::ForgetWorld();
 			Beasts::ForgetWorld();  // an NPC changed for a friend's game: its record is its own again before the load
+			Followers::BeforeLoad();  // undone in this world first: a load that fails leaves it standing
 			NpcSync::ForgetWorld();
 			Crime::ForgetWorld();
 			RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
@@ -540,6 +544,7 @@ namespace
 			Beasts::BeforeSave();   // the records of NPCs changed for a friend's game are their own in every save
 			Changes::BeforeSave();  // nothing of ours on NPCs kept unseen for a friend's game
 			LootSync::BeforeSave(MessageText(a_msg));  // our takes since the frame read while the spawns' bodies they came from are here
+			Followers::BeforeSave();  // none told to wait or counted as hired for a friend is saved so
 			NpcSync::BeforeSave();  // copies of spawns first: the stand-ins' save guard names them
 			WorldObjects::BeforeSave();  // what was lent to a stand-in for a friend's use is taken back first
 			Duels::BeforeSave();  // what a duel's foe left burning on our player ends: none is in the save
@@ -632,6 +637,7 @@ namespace
 		SkillXp::ForgetWorld();
 		PlayerHits::ForgetWorld();
 		Beasts::ForgetWorld();
+		Followers::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
@@ -697,8 +703,8 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 647 bytes today, 103 + 33 + 34 + 34 + 42
-	// + 28 + 28 + 42 + 14 + 14 + 28 + 70 + 134 + 43, by part in docs/PROTOCOL-049.md, "The trampoline"; the hooks of tables
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 775 bytes today, 103 + 33 + 34 + 34 + 42
+	// + 28 + 28 + 42 + 14 + 14 + 28 + 70 + 134 + 43 + 114 + 14, by part in docs/PROTOCOL-049.md, "The trampoline"; the hooks of tables
 	// need none. Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(1024);

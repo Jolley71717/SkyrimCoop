@@ -49,6 +49,7 @@ namespace Pairs
 		std::mutex                                           lock;
 		std::vector<NotedEvent>                              noted;           // attackers' events to say
 		std::unordered_map<RE::FormID, Clock::time_point>    lastPairEvent;   // each actor's last pair event
+		PairRules::KillMoves                                 killMoves;       // whose kill move each victim is in or was just in (KillBy)
 		std::atomic<bool>                                    anyPairEvent{ false };
 		std::atomic<std::uint64_t>                           eventsKept{ 0 };  // graph events not sent: an actor in a pair
 		std::atomic<std::uint64_t>                           notedLost{ 0 };
@@ -113,9 +114,9 @@ namespace Pairs
 
 		struct Counts
 		{
-			std::uint64_t byEvent = 0, byFlag = 0, ambiguous = 0, notPaired = 0, stale = 0, heldNotSaid = 0, noPartner = 0, victimStandIn = 0, alliesSpared = 0, unshared = 0, gone = 0;
+			std::uint64_t byEvent = 0, byFlag = 0, ambiguous = 0, notPaired = 0, stale = 0, heldNotSaid = 0, noPartner = 0, victimStandIn = 0, alliesSpared = 0, unshared = 0, tooFar = 0, gone = 0;
 			std::uint64_t copyHolds = 0, copyHoldsEnded = 0, holdFull = 0;
-			std::uint64_t heard = 0, failed = 0, second = 0, took = 0, ended = 0, noTake = 0, gaveUp = 0, released = 0, playedOnOurs = 0;
+			std::uint64_t heard = 0, failed = 0, took = 0, ended = 0, noTake = 0, gaveUp = 0, released = 0, playedOnOurs = 0;
 			PairRules::KindCounts    said;
 			PairRules::KindCounts    playedKinds;
 			PairRules::VerdictCounts verdicts;
@@ -245,6 +246,23 @@ namespace Pairs
 			return std::ranges::any_of(played, [&](const Played& a_pair) { return a_pair.victimId == a_id || (!a_pair.ours && a_pair.attackerId == a_id); });
 		}
 
+		void SeenKillMove(RE::FormID a_victim, RE::FormID a_attacker, bool a_ours, Clock::time_point a_now)
+		{
+			std::scoped_lock l{ lock };
+			killMoves.Seen(a_victim, a_attacker, a_ours, a_now);
+		}
+
+		// How far from its attacker a victim may stand: two people's reach, more for bigger bodies (the engine's own bounds).
+		float ReachOf(RE::Actor* a_attacker, RE::Actor* a_victim)
+		{
+			const auto half = [](RE::Actor* a_actor) {
+				const auto from = a_actor->GetBoundMin();
+				const auto to = a_actor->GetBoundMax();
+				return (std::max)({ std::fabs(from.x), std::fabs(from.y), std::fabs(to.x), std::fabs(to.y) });
+			};
+			return PairRules::PAIR_REACH + PairRules::MoreReach(half(a_attacker), half(a_victim));
+		}
+
 		// The engine plays a pair here on a_ours (our player or an NPC we run) and a_partner. When a_partner is a copy (an
 		// NPC another game runs, placed by its runner's states: the victim of our player's sneak kill on an NPC the other
 		// game runs, of our follower's kill move, or one handed over mid-move), it is held like a friend's pair played here:
@@ -254,6 +272,9 @@ namespace Pairs
 		{
 			if (!a_ours || !a_partner || !NpcSync::Mirrored(a_partner)) {
 				return false;
+			}
+			if (!(a_ours->GetPosition().GetDistance(a_partner->GetPosition()) <= ReachOf(a_ours, a_partner))) {
+				return false;  // marked, but too far to be in it (Say)
 			}
 			const auto id = a_partner->GetFormID();
 			if (HeldHere(id)) {
@@ -273,6 +294,9 @@ namespace Pairs
 				.since = a_now,
 				.event = std::string{ a_event } });
 			Publish();
+			if (a_kill) {
+				SeenKillMove(id, a_ours->GetFormID(), true, a_now);
+			}
 			++counts.copyHolds;
 			logs::info("Pairs: the copy {:08X} held while in a pair with {:08X} here ({})", id, a_ours->GetFormID(), a_event.empty() ? "by its flag" : a_event);
 			return true;
@@ -302,6 +326,13 @@ namespace Pairs
 			if (!partner) {
 				++counts.noPartner;
 				NotSaid(a_actor, a_event, a_how, "no partner: its process has no target");
+				return;
+			}
+			// The engine marks both of a kill move wherever they stand, and plays it on the attacker alone when the other is out of
+			// its reach: no pair, and nothing to show.
+			if (const auto apart = a_actor->GetPosition().GetDistance(partner->GetPosition()), reach = ReachOf(a_actor, partner.get()); !(apart <= reach)) {
+				++counts.tooFar;
+				NotSaid(a_actor, a_event, a_how, std::format("its partner {:08X} is {:.0f} u away, past {:.0f}", partner->GetFormID(), apart, reach));
 				return;
 			}
 			const bool kill = a_actor->IsInKillMove() || partner->IsInKillMove() || PairRules::Lower(a_event).find("killmove") != std::string::npos;
@@ -470,7 +501,29 @@ namespace Pairs
 			Shown                    shown = Shown::kNone;
 			RE::NiPointer<RE::Actor> actor;
 			std::uint32_t            player = 0;  // a stand-in's player
+			std::string              why;         // shown is kNone: why, for the log
 		};
+
+		// Why the one a side names is not shown here.
+		std::string WhyNone(const Side& a_side, RE::Actor* a_actor)
+		{
+			if (a_actor) {
+				return a_actor->IsDisabled() ? "disabled here" : "not drawn here";
+			}
+			if (a_side.player != 0) {
+				return "no stand-in here";
+			}
+			if (a_side.npc.IsSpawn()) {
+				return "no copy of it here";
+			}
+			const auto own = RE::TESForm::LookupByID<RE::Actor>(a_side.npc.id);
+			if (!own) {
+				return "no such actor here";
+			}
+			const auto cell = own->GetParentCell();
+			return std::format("this game's own is {}{}", own->IsDisabled() ? "disabled" : own->Is3DLoaded() ? "drawn, no copy" : "not loaded",
+				cell ? std::format(", in cell {:08X}", cell->GetFormID()) : std::string{});
+		}
 
 		Here HereOf(const Side& a_side)
 		{
@@ -488,8 +541,8 @@ namespace Pairs
 				here.actor = NpcSync::ActorOf(a_side.npc);
 				here.shown = !here.actor ? Shown::kNone : NpcSync::RunnerOf(a_side.npc) == ourId.load() ? Shown::kRunHere : Shown::kCopy;
 			}
-			if (here.actor && (here.actor->IsDisabled() || !here.actor->Is3DLoaded())) {
-				here = {};
+			if (!here.actor || here.actor->IsDisabled() || !here.actor->Is3DLoaded()) {
+				here = { .why = WhyNone(a_side, here.actor.get()) };
 			}
 			return here;
 		}
@@ -510,6 +563,41 @@ namespace Pairs
 			return id ? RE::TESForm::LookupByID<RE::TESIdleForm>(*id) : nullptr;
 		}
 
+		// What the engine's play of an idle asks of an actor first (+6F0A20; SE +64B140), for the log when it refuses.
+		std::string StateText(RE::Actor* a_actor)
+		{
+			const auto state = a_actor->AsActorState();
+			return std::format("{:08X} (sit {}, knock {}, life {})", a_actor->GetFormID(), state ? static_cast<int>(state->GetSitSleepState()) : -1,
+				state ? static_cast<int>(state->GetKnockState()) : -1, state ? static_cast<int>(state->GetLifeState()) : -1);
+		}
+
+		// The engine plays a_idle on the two. Its own conditions are not asked (the fifth argument of SetupSpecialIdle, +6F0A20,
+		// ID 39256; SE +64B140, ID 38290; AIProcess::PlayIdle always asks them): the game it began in chose it by them already,
+		// and most kill moves have a throw of the dice among them (GetRandomPercent), which would refuse it here every other time.
+		bool PlayPaired(RE::Actor* a_attacker, RE::TESIdleForm* a_idle, RE::Actor* a_victim)
+		{
+			const auto process = a_attacker->GetActorRuntimeData().currentProcess;
+			// as the game plays one first, and only when that is refused, over what the attacker is doing (the sixth argument)
+			return process && (process->SetupSpecialIdle(a_attacker, RE::DEFAULT_OBJECT::kActionIdle, a_idle, false, false, a_victim) ||
+								  process->SetupSpecialIdle(a_attacker, RE::DEFAULT_OBJECT::kActionIdle, a_idle, false, true, a_victim));
+		}
+
+		// A pair that did not end by itself: both told so, in the engine's words for a pair whose clip is over (+54F110).
+		void EndPair(const Played& a_pair)
+		{
+			for (const auto& handle : { a_pair.attacker, a_pair.victim }) {
+				const auto actor = handle.get();
+				if (!actor || actor->IsDead()) {
+					continue;
+				}
+				// engine-direct: as the engine itself ends a pair whose clip stopped, PairEnd and else PairedStop, +54F110
+				if (!actor->NotifyAnimationGraph("PairEnd")) {
+					// engine-direct: the same, +54F110
+					actor->NotifyAnimationGraph("PairedStop");
+				}
+			}
+		}
+
 		void Play(std::uint32_t a_sender, const Protocol::Pair& a_pair)
 		{
 			const auto attacker = HereOf(a_pair.attacker);
@@ -523,28 +611,39 @@ namespace Pairs
 			if (attacker.actor && victim.actor) {
 				facts.attackerAlive = !attacker.actor->IsDead();
 				facts.victimAlive = !victim.actor->IsDead();
+				facts.victimEssential = victim.actor->IsEssential();
 				facts.attackerBusy = Busy(attacker.actor.get());
 				facts.victimBusy = Busy(victim.actor.get());
 				facts.apart = attacker.actor->GetPosition().GetDistance(victim.actor->GetPosition());
+				facts.more = ReachOf(attacker.actor.get(), victim.actor.get()) - PairRules::PAIR_REACH;
 				facts.drift = attacker.actor->GetPosition().GetDistance({ a_pair.x, a_pair.y, a_pair.z });
 			}
 			const auto verdict = PairRules::Judge(facts);
 			counts.verdicts.Add(verdict);
 			if (verdict != Verdict::kPlay) {
 				const auto why = PairRules::NameOf(verdict);  // (outside the log call: its guard reads "NameOf(" as a player's name)
-				logs::info("Pairs: not played ({}): {} from player {}", why, PairText(a_pair), a_sender);
+				// Only what was measured: the two actors' places when both are here, and our player's distance when one is (it began in this space then).
+				std::string how;
+				if (attacker.actor && victim.actor) {
+					how = std::format("{:.0f} u apart, {:.0f} u from where it began", facts.apart, facts.drift);
+				} else {
+					how = (attacker.actor ? std::string{} : "attacker: " + attacker.why) + (attacker.actor || victim.actor ? "" : ", ") + (victim.actor ? std::string{} : "victim: " + victim.why);
+				}
+				const auto player = RE::PlayerCharacter::GetSingleton();
+				const auto from = player && (attacker.actor || victim.actor) ? std::format("our player {:.0f} u from it", player->GetPosition().GetDistance({ a_pair.x, a_pair.y, a_pair.z })) :
+				                                                               std::string{ "our player's distance not known" };
+				logs::info("Pairs: not played ({}): {} from player {} ({}; {})", why, PairText(a_pair), a_sender, how, from);
 				return;
 			}
-			const auto process = attacker.actor->GetActorRuntimeData().currentProcess;
-			bool       ok = process && process->PlayIdle(attacker.actor.get(), idle, victim.actor.get());
-			if (!ok && process) {
-				ok = process->SetupSpecialIdle(attacker.actor.get(), RE::DEFAULT_OBJECT::kActionIdle, idle, true, true, victim.actor.get());
-				counts.second += ok ? 1 : 0;
-			}
-			if (!ok) {
+			if (!PlayPaired(attacker.actor.get(), idle, victim.actor.get())) {
 				++counts.failed;
-				logs::info("Pairs: the engine would not play {} from player {}", PairText(a_pair), a_sender);
+				logs::info("Pairs: the engine would not play {} from player {}: attacker {}, victim {}", PairText(a_pair), a_sender, StateText(attacker.actor.get()),
+					StateText(victim.actor.get()));
 				return;
+			}
+			const auto now = Clock::now();
+			if (facts.kill) {
+				SeenKillMove(victim.actor->GetFormID(), attacker.actor->GetFormID(), false, now);
 			}
 			counts.playedKinds.Add(PairRules::KindOf(a_pair.flags));
 			counts.playedOnOurs += victim.shown == Shown::kRunHere ? 1 : 0;
@@ -556,7 +655,7 @@ namespace Pairs
 				.attackerPlayer = attacker.player,
 				.victimPlayer = victim.player,
 				.kill = facts.kill,
-				.since = Clock::now(),
+				.since = now,
 				.event = a_pair.event });
 			Publish();
 			lastPlayed = std::format("{} on {:08X} and {:08X}", PairText(a_pair), attacker.actor->GetFormID(), victim.actor->GetFormID());
@@ -589,6 +688,9 @@ namespace Pairs
 					pair.apartMax = (std::max)(pair.apartMax, attacker->GetPosition().GetDistance(victim->GetPosition()));
 				}
 				pair.inNow = in;
+				if (inV && pair.kill) {
+					SeenKillMove(pair.victimId, pair.attackerId, pair.ours, a_now);
+				}
 			}
 			// What each pair let go was, for `pairs holds`.
 			const auto summary = [&](const Played& a_pair, std::string_view a_end) {
@@ -600,7 +702,9 @@ namespace Pairs
 				if (a_pair.ours) {
 					++counts.copyHoldsEnded;
 				}
+				logs::info("Pairs: let go {} {}", a_pair.ours ? "ours" : "theirs", last);
 			};
+			std::vector<Played> stuck;
 			std::erase_if(played, [&](const Played& a_pair) {
 				const auto in = a_pair.inNow;
 				if (!in) {
@@ -608,7 +712,7 @@ namespace Pairs
 					summary(a_pair, "released");
 					return true;
 				}
-				switch (PairRules::HoldStep(a_pair.since, a_now, a_pair.kill, *in, a_pair.took)) {
+				switch (PairRules::HoldStep(a_pair.since, a_now, a_pair.kill, *in, a_pair.took, a_pair.ours)) {
 				case PairRules::Hold::kHold:
 					return false;
 				case PairRules::Hold::kEnded:
@@ -623,8 +727,9 @@ namespace Pairs
 				case PairRules::Hold::kGaveUp:
 					counts.gaveUp += a_pair.ours ? 0 : 1;
 					summary(a_pair, "gaveUp");
-					logs::info("Pairs: {} on {:08X} and {:08X} still playing after {} s; let go", a_pair.event, a_pair.attackerId, a_pair.victimId,
-						std::chrono::duration_cast<std::chrono::seconds>(PairRules::MAX_HOLD).count());
+					logs::info("Pairs: {} on {:08X} and {:08X} still playing after {} s; ended and let go", a_pair.event, a_pair.attackerId, a_pair.victimId,
+						std::chrono::duration_cast<std::chrono::seconds>(a_now - a_pair.since).count());
+					stuck.push_back(a_pair);
 					return true;
 				}
 				return true;
@@ -632,18 +737,23 @@ namespace Pairs
 			if (played.size() != before) {
 				Publish();
 			}
+			for (const auto& pair : stuck) {
+				EndPair(pair);
+			}
+			std::scoped_lock l{ lock };
+			killMoves.Forget(a_now);
 		}
 
 		std::string Report()
 		{
 			return std::format(
 				"pairs ours attackerEvents={} victimEvents={} endEvents={} said={} byEvent={} byFlag={} saidKinds={} coalesced={} outboxDropped={} ambiguous={} notPaired={} "
-				"stale={} heldNotSaid={} noPartner={} victimStandIn={} alliesSpared={} unshared={} gone={} notedLost={} eventsKept={} copyHolds={} copyHoldsEnded={} holdFull={} | theirs heard={} "
-				"played={} playedKinds={} refused={} failed={} second={} took={} ended={} noTake={} gaveUp={} released={} playedOnOurs={} heldNow={} waiting={} late={} dropped={} "
+				"stale={} heldNotSaid={} noPartner={} victimStandIn={} alliesSpared={} unshared={} tooFar={} gone={} notedLost={} eventsKept={} copyHolds={} copyHoldsEnded={} holdFull={} | theirs heard={} "
+				"played={} playedKinds={} refused={} failed={} took={} ended={} noTake={} gaveUp={} released={} playedOnOurs={} heldNow={} waiting={} late={} dropped={} "
 				"| idles={} events={}",
 				heardByRole[1].load(), heardByRole[2].load(), heardByRole[3].load(), outbox.said, counts.byEvent, counts.byFlag, counts.said.Line(), outbox.coalesced,
-				outbox.dropped, counts.ambiguous, counts.notPaired, counts.stale, counts.heldNotSaid, counts.noPartner, counts.victimStandIn, counts.alliesSpared, counts.unshared, counts.gone,
-				notedLost.load(), eventsKept.load(), counts.copyHolds, counts.copyHoldsEnded, counts.holdFull, counts.heard, counts.playedKinds.Total(), counts.playedKinds.Line(), counts.verdicts.Refused(), counts.failed, counts.second, counts.took, counts.ended,
+				outbox.dropped, counts.ambiguous, counts.notPaired, counts.stale, counts.heldNotSaid, counts.noPartner, counts.victimStandIn, counts.alliesSpared, counts.unshared, counts.tooFar, counts.gone,
+				notedLost.load(), eventsKept.load(), counts.copyHolds, counts.copyHoldsEnded, counts.holdFull, counts.heard, counts.playedKinds.Total(), counts.playedKinds.Line(), counts.verdicts.Refused(), counts.failed, counts.took, counts.ended,
 				counts.noTake, counts.gaveUp, counts.released, counts.playedOnOurs, played.size(), inbox.Size(), inbox.late, inbox.dropped, idles.size(), index.Size());
 		}
 
@@ -749,11 +859,10 @@ namespace Pairs
 			if (victim->IsDead() || attacker->IsDead() || !victim->Is3DLoaded() || !attacker->Is3DLoaded()) {
 				return "refused: an actor is dead or not loaded";
 			}
-			const auto process = attacker->GetActorRuntimeData().currentProcess;
-			bool       ok = process && process->PlayIdle(attacker, idle, victim);
-			if (!ok && process) {
-				ok = process->SetupSpecialIdle(attacker, RE::DEFAULT_OBJECT::kActionIdle, idle, true, true, victim);
+			if (const auto apart = attacker->GetPosition().GetDistance(victim->GetPosition()), reach = ReachOf(attacker, victim); !(apart <= reach)) {
+				return std::format("refused: {:.0f} u apart, past {:.0f}: bring them together first", apart, reach);
 			}
+			const bool ok = PlayPaired(attacker, idle, victim);
 			logs::info("Pairs: the developer channel played {:08X} ({}) on {:08X} with {:08X}: {}", idle->GetFormID(), EventOf(idle), attacker->GetFormID(), victim->GetFormID(),
 				ok ? "played" : "refused by the engine");
 			return ok ? std::format("played idle={:08X} event={} attacker={:08X} victim={:08X}", idle->GetFormID(), EventOf(idle), attacker->GetFormID(), victim->GetFormID()) :
@@ -851,6 +960,7 @@ namespace Pairs
 			std::scoped_lock l{ lock };
 			noted.clear();
 			lastPairEvent.clear();
+			killMoves.Clear();
 			anyPairEvent = false;
 		}
 		active = false;
@@ -869,6 +979,7 @@ namespace Pairs
 		std::scoped_lock l{ lock };
 		noted.clear();
 		lastPairEvent.clear();
+		killMoves.Clear();
 		anyPairEvent = false;
 	}
 
@@ -937,6 +1048,15 @@ namespace Pairs
 	bool Held(const RE::Actor* a_actor)
 	{
 		return a_actor && anyHeld.load(std::memory_order_acquire) && heldIds.Contains(a_actor->GetFormID());
+	}
+
+	PairRules::Whose KillBy(const RE::Actor* a_victim, const RE::Actor* a_attacker)
+	{
+		if (!a_victim || !a_attacker || !active.load(std::memory_order_relaxed)) {
+			return PairRules::Whose::kNone;
+		}
+		std::scoped_lock l{ lock };
+		return killMoves.Of(a_victim->GetFormID(), a_attacker->GetFormID(), Clock::now());
 	}
 
 	std::string Command(std::string_view a_args)

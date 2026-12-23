@@ -373,3 +373,6 @@ chat.not_sent = 你現在不在連線中。發言沒有送出。
 players.what = 將一名玩家靜音後，就不會再看到對方的發言，直到這次連線結束或你重新啟動遊戲。
 players.muted = 已靜音
 players.mute.what = 只為自己將這名玩家靜音，或重新顯示對方的發言。對方不會收到通知。
+
+follow.taken = {name}已在與{player}同行，期間會等著你。
+follow.back = {name}又開始跟隨你了。

@@ -373,3 +373,6 @@ chat.not_sent = 你现在不在联机中。发言没有发送。
 players.what = 屏蔽一名玩家后，就不会再看到对方的发言，直到本次联机结束或你重新启动游戏。
 players.muted = 已屏蔽
 players.mute.what = 只为自己屏蔽这名玩家，或重新显示对方的发言。对方不会收到通知。
+
+follow.taken = {name}已在与{player}同行，期间会等着你。
+follow.back = {name}又开始跟随你了。
