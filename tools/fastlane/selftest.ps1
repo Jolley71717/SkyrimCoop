@@ -1071,7 +1071,7 @@ expect engine 14 3d == 1
 	Test-Case 'a build with no encounters command: run, and said' @($plain) 0 @('NOT LOOKED FOR: this build has no', 'FASTLANE: PASS')
 	if (-not $ReadOnly) { $game.oldBuild = $false; $game.here = '' }
 	Test-Case '-GoTo from the main menu: the encounters off before the road, none rolled there' @($plain, '-GoTo', 'cow Tamriel -4 -6') 0 @('switched off', 'switch=0 running=none', 'FASTLANE: PASS')
-	if (-not $ReadOnly) { $stuck = New-Object FakeSkyrimGame($token, (Join-Path $work 'stuck.log')); $stuck.stuckSwitch = $true; $stuck.here = '' }
+	if (-not $ReadOnly) { $stuck = New-Object FakeSkyrimGame((Get-Content $tokenFile -Raw).Trim(), (Join-Path $work 'stuck.log')); $stuck.stuckSwitch = $true; $stuck.here = '' }
 	Test-Case 'the switch does not take: the encounter the road rolled is named, exit 2' @($pass, '-GoTo', 'cow Tamriel -4 -6') 2 @('random encounter WERoad03 runs here') @('  PASS  ', '  FAIL  ') $(if ($ReadOnly) { 0 } else { $stuck.Port })
 	if (-not $ReadOnly) { $stuck.here = [FakeSkyrimGame]::ROAD; $stuck.encounter = 'none' }
 	Test-Case 'the switch does not take and nothing runs yet: refused all the same' @($pass) 2 @('could not be switched off') @('  PASS  ', '  FAIL  ') $(if ($ReadOnly) { 0 } else { $stuck.Port })
