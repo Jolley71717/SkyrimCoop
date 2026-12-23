@@ -198,7 +198,7 @@ namespace NewGame
 
 	void Loaded(bool a_worked)
 	{
-		if (together.Loaded(a_worked, a_worked ? WorldRecord::SaidNumber() : WorldRecord::Number())) {
+		if (together.Loaded(a_worked, a_worked ? WorldRecord::SaidNumber() : WorldRecord::World())) {
 			logs::info("NewGame: {}: the session's world is not its own",
 				a_worked ? "the loaded save is of another world than the new game begun together" : "the load failed, and the new game begun together is gone");
 		}
@@ -219,7 +219,7 @@ namespace NewGame
 		const bool was = watch.In();
 		const bool now = watch.Step(facts, Clock::now());
 		if (facts.inWorld && together.WantsWorld()) {
-			together.World(WorldRecord::Number());
+			together.World(WorldRecord::World());
 		}
 		if (facts.inWorld && !now) {
 			together.Out();

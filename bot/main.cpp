@@ -172,6 +172,7 @@ namespace
 		case V::kRollLevel:
 		case V::kRolled:
 		case V::kTrigger:
+		case V::kPiece:
 		case V::kTake:
 		case V::kPut:
 		case V::kSit:
@@ -860,6 +861,20 @@ int main(int argc, char* argv[])
 		case V::kUse:
 			Net::Send(peer, Protocol::Encode(Protocol::Activation{ .refId = a_action.ref, .seq = ++useSeq, .lent = a_action.lent }), true);
 			break;
+		case V::kPiece:
+			{
+				Protocol::UseEffect effect{ .ref = a_action.ref, .cell = a_action.item, .quest = a_action.on };
+				if (a_action.said == "on" || a_action.said == "off") {
+					effect.what = a_action.said == "on" ? Protocol::UseEffect::kEnable : Protocol::UseEffect::kDisable;
+				} else {
+					effect.event = a_action.said;
+				}
+				if (a_action.flags != 0) {
+					Net::Send(peer, Protocol::Encode(Protocol::UseEffects{ .effects = { effect } }, Protocol::MessageType::kPieceChanges), true);
+				} else {
+					Net::Send(peer, Protocol::Encode(Protocol::UseEffects{ .seq = ++useSeq, .mechanism = a_action.ref, .effects = { effect } }), true);
+				}
+			}
 		case V::kTrigger:
 			Net::Send(peer, Protocol::Encode(Protocol::Activation{ .refId = a_action.ref, .seq = ++useSeq, .kind = Protocol::Activation::kTrigger }), true);
 			break;
@@ -1741,6 +1756,17 @@ int main(int argc, char* argv[])
 							for (const auto& e : msg->entries) {
 								std::cout << std::format("trap {:08X} base {:08X} kind {} phase {} player {}{}", e.ref, e.base, static_cast<int>(e.kind), e.phase, e.playerId,
 											 msg->catchUp ? " (kept)" : "")
+										  << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kUseMarks:
+					case Protocol::MessageType::kPieceMarks:
+						if (const auto msg = Protocol::DecodeUseMarks(data)) {
+							for (const auto& mark : msg->marks) {
+								std::cout << std::format("piece {:08X} {} event {} cell {:08X}", mark.ref,
+											 mark.on == Protocol::UseMark::kEnabled ? "on" : mark.on == Protocol::UseMark::kDisabled ? "off" : "-",
+											 mark.event.empty() ? "-" : mark.event, mark.cell)
 										  << std::endl;
 							}
 						}

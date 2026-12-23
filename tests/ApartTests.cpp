@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -547,7 +548,7 @@ TEST("apart server: the host's quest reset is not owed by a game in its opening;
 	CHECK(said->gameHour == 14.0f);
 }
 
-TEST("apart server: the host out last into the new game started together says its world, and the door and the area a friend got to first stay")
+TEST("apart server: the host out last into the new game started together says its world, and the door, the area and the lever's wall a friend got to first stay")
 {
 	Server::Options options;
 	options.hostIdentity = 0x4057;
@@ -558,8 +559,12 @@ TEST("apart server: the host out last into the new game started together says it
 	const auto walk = [&](std::uint32_t a_area) {
 		f.fake->Deliver(2, Protocol::Encode(Protocol::Activation{ .refId = a_area, .seq = 1, .kind = Protocol::Activation::kTrigger }));
 	};
+	const auto uses = [&](std::uint32_t a_wall) {
+		f.fake->Deliver(2, Protocol::Encode(Protocol::UseEffects{ .seq = 1, .mechanism = 0x50, .effects = { { .ref = a_wall, .what = Protocol::UseEffect::kDisable, .cell = 0x3C } } }));
+	};
 	f.fake->Deliver(1, Protocol::Encode(Protocol::HostWorld{ 7 }));  // the world before
 	walk(0x500);
+	uses(0x700);
 	REQUIRE(f.fake->Settle());
 	f.fake->Deliver(1, Protocol::Encode(Protocol::RoomWord{ true, false }));
 	f.fake->Deliver(2, Protocol::Encode(Protocol::RoomWord{ false, true }));
@@ -572,6 +577,7 @@ TEST("apart server: the host out last into the new game started together says it
 	Say(f, 2, false, 2);
 	f.fake->Deliver(2, Protocol::Encode(Gate(0x400)));
 	walk(0x600);
+	uses(0x701);
 	REQUIRE(f.fake->Settle());
 	(void)f.fake->Take(1);
 	Say(f, 1, false, 2);
@@ -586,13 +592,26 @@ TEST("apart server: the host out last into the new game started together says it
 		return out;
 	};
 	REQUIRE(f.fake->Settle());
-	CHECK((areasOf(f.fake->Take(1)) == std::vector<std::uint32_t>{ 0x600 }));  // with the world it comes into; it sends no reset
+	const auto toHost = f.fake->Take(1);
+	const auto wallsOf = [](const std::vector<std::vector<std::uint8_t>>& a_packets) {
+		std::vector<std::uint32_t> out;
+		for (const auto& packet : a_packets) {
+			if (Protocol::PeekType(packet) == MT::kUseMarks) {
+				const auto told = Protocol::DecodeUseMarks(packet);
+				std::ranges::transform(told->marks, std::back_inserter(out), &Protocol::UseMark::ref);
+			}
+		}
+		return out;
+	};
+	CHECK((areasOf(toHost) == std::vector<std::uint32_t>{ 0x600 }));  // with the world it comes into; it sends no reset
+	CHECK((wallsOf(toHost) == std::vector<std::uint32_t>{ 0x701 }));
 	f.fake->Deliver(1, Protocol::Encode(Protocol::HostWorld{ 8 }));
 	REQUIRE(f.fake->Settle());
 	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
 	REQUIRE(f.fake->Settle());
 	const auto toCy = f.fake->Take(3);
 	CHECK((areasOf(toCy) == std::vector<std::uint32_t>{ 0x600 }));
+	CHECK((wallsOf(toCy) == std::vector<std::uint32_t>{ 0x701 }));
 	CHECK(CountOf(toCy, MT::kRemoteRefState) == 1);
 }
 

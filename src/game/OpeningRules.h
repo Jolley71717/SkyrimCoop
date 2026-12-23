@@ -136,7 +136,7 @@ namespace OpeningRules
 	};
 
 	// Whether the new game we are in was started from the waiting room: its world is the others' too, so what the session
-	// knows stands when our player comes out of the opening. Of that world alone, told by its number (WorldRecord::Number): a
+	// knows stands when our player comes out of the opening. Of that world alone, told by its number (WorldRecord::World): a
 	// load of the same (a death in the opening) keeps it. In another world it doesn't count, and is over for good once our
 	// player is out in that one, for the session is told of it anew then; loaded back before that, it counts again.
 	class Together

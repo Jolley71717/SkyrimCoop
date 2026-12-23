@@ -8,9 +8,11 @@
 #include <cstdint>
 #include <initializer_list>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -411,7 +413,9 @@ namespace UseRules
 
 		// An effect of the use a_seq, which happened at a_at: false when that use is not watched then, or has said its
 		// most (counted as cut).
-		bool Add(std::uint32_t a_seq, std::uint32_t a_ref, std::uint8_t a_what, std::string_view a_event, Clock::time_point a_at)
+		// a_cell: where it stands. a_quest: a quest holds it, so no game keeps the word.
+		bool Add(std::uint32_t a_seq, std::uint32_t a_ref, std::uint8_t a_what, std::string_view a_event, Clock::time_point a_at, std::uint32_t a_cell = 0,
+			bool a_quest = false)
 		{
 			const auto it = std::ranges::find_if(watches, [&](const Watch& a_watch) { return a_watch.seq == a_seq && a_at < a_watch.until; });
 			if (it == watches.end() || a_ref == 0 || a_what > Protocol::USE_EFFECT_MAX || (a_what == UseEffect::kAnim) == a_event.empty()) {
@@ -425,6 +429,8 @@ namespace UseRules
 			UseEffect effect;
 			effect.ref = a_ref;
 			effect.what = a_what;
+			effect.cell = a_cell;
+			effect.quest = a_quest;
 			effect.atMs = static_cast<std::uint16_t>(std::clamp<long long>(ms, 0, 0xFFFF));
 			if (a_what == UseEffect::kAnim) {
 				effect.event = std::string{ a_event.substr(0, Protocol::MAX_ANIM_EVENT) };
@@ -672,6 +678,7 @@ namespace UseRules
 					if (match != own.end()) {
 						match->used = true;
 						++matched;
+						done.push_back(std::move(p.make.effect));
 						continue;
 					}
 				}
@@ -679,6 +686,15 @@ namespace UseRules
 				out.push_back(std::move(p.make));
 			}
 			return out;
+		}
+
+		// The effects found due and matched since the last call: this game's own run did them.
+		[[nodiscard]] std::vector<UseEffect> TakeMatched() { return std::exchange(done, {}); }
+
+		// Whether an effect on that reference waits: a kept word on it is older, or says the same, so it waits too.
+		[[nodiscard]] bool Awaits(std::uint32_t a_ref) const
+		{
+			return std::ranges::any_of(pending, [&](const Pending& a_p) { return a_p.make.effect.ref == a_ref; });
 		}
 
 		// We are playing this animation (a Make; said before it is sent, so a repeat racing it is caught): one this game
@@ -719,6 +735,7 @@ namespace UseRules
 			pending.clear();
 			own.clear();
 			madeEvents.clear();
+			done.clear();
 		}
 
 		std::uint64_t heard = 0;    // effects heard
@@ -752,6 +769,238 @@ namespace UseRules
 		std::vector<Pending> pending;
 		std::vector<Event>   own;
 		std::vector<Event>   madeEvents;
+		std::vector<UseEffect> done;  // matched, not taken yet
+	};
+
+	// ---- the kept pieces, followed ---------------------------------------------------------------------------------
+
+	inline constexpr auto PIECE_SETTLE = std::chrono::seconds(5);  // a piece's own script may pose it again as it loads
+	inline constexpr auto PIECE_SAY_EVERY = std::chrono::seconds(2);
+	inline constexpr auto PIECE_SAY_MOST = std::chrono::seconds(30);  // a change waits no longer than this for friends' uses to settle
+	inline constexpr auto OWN_CHANGE = std::chrono::seconds(5);
+	inline constexpr auto PIECE_FLIP_SPAN = std::chrono::minutes(1);
+	inline constexpr std::size_t PIECE_FLIPS = 3;
+
+	// Whether an animation a kept piece played later in a friend's game is to be made here: not on a piece loaded here, whose
+	// script runs here too, unless an older one waits for it still.
+	[[nodiscard]] constexpr bool TakesFollowed(bool a_loaded, bool a_olderWaits) { return !a_loaded || a_olderWaits; }
+
+	// The pieces a use once switched or moved, while they are loaded here: whatever changes one later (a timer of its script, a
+	// quest, the console) is the last word on it too. Read again every scan; a piece not read in a scan is not loaded any more.
+	class PieceWatch
+	{
+	public:
+		void Begin() { ++generation; }
+
+		// Whether a_ref changed: since the scan before, or, first read, from what this world's record has (a_kept; kUnknown when
+		// it doesn't say, or can't be trusted to).
+		bool Read(std::uint32_t a_ref, bool a_disabled, std::uint8_t a_kept, Clock::time_point a_now)
+		{
+			const auto [it, added] = last.try_emplace(a_ref, Entry{ a_disabled, generation, a_now });
+			const bool before = added ? a_kept == Protocol::UseMark::kDisabled : it->second.disabled;
+			it->second.disabled = a_disabled;
+			it->second.generation = generation;
+			return (!added || a_kept != Protocol::UseMark::kUnknown) && before != a_disabled;
+		}
+		void End()
+		{
+			std::erase_if(last, [&](const auto& a_e) { return a_e.second.generation != generation; });
+		}
+
+		// Made so here, or said already: no change of the piece's own.
+		void Set(const Protocol::UseMark& a_mark)
+		{
+			if (const auto it = last.find(a_mark.ref); it != last.end() && a_mark.on != Protocol::UseMark::kUnknown) {
+				it->second.disabled = a_mark.on == Protocol::UseMark::kDisabled;
+			}
+		}
+
+		// The session's word on it made here just now (or found so): what its script does to that at once is no news in a
+		// friend's game (MaySay).
+		void Made(const Protocol::UseMark& a_mark, Clock::time_point a_now)
+		{
+			Set(a_mark);
+			if (const auto it = last.find(a_mark.ref); it != last.end() && a_mark.on != Protocol::UseMark::kUnknown) {
+				it->second.made = a_now;
+			}
+		}
+
+		// Whether a switching of it seen now is said to the session. In a friend's game a script may switch a piece by that
+		// player's own quests as it loads, or right after the session's word: that is their game's alone. The host's counts.
+		[[nodiscard]] bool MaySay(std::uint32_t a_ref, bool a_host, Clock::time_point a_now) const
+		{
+			const auto it = last.find(a_ref);
+			return a_host || (Settled(a_ref, a_now) && (!it->second.made || a_now - *it->second.made >= PIECE_SETTLE));
+		}
+
+		// Whether an animation it plays now is news: not while it is loading.
+		[[nodiscard]] bool Settled(std::uint32_t a_ref, Clock::time_point a_now) const
+		{
+			const auto it = last.find(a_ref);
+			return it != last.end() && a_now - it->second.since >= PIECE_SETTLE;
+		}
+
+		void Clear() { last.clear(); }
+
+	private:
+		struct Entry
+		{
+			bool              disabled = false;
+			std::uint64_t     generation = 0;
+			Clock::time_point since{};
+			std::optional<Clock::time_point> made;
+		};
+		std::unordered_map<std::uint32_t, Entry> last;
+		std::uint64_t                            generation = 0;
+	};
+
+	// Two games whose scripts want a piece otherwise would switch it back and forth for ever: past PIECE_FLIPS opposite
+	// switchings within PIECE_FLIP_SPAN, the session's words and its own changes alike, a game says it no more until it has
+	// come to rest.
+	class PieceFlips
+	{
+	public:
+		// It was switched here now. Whether that may be said.
+		bool Note(std::uint32_t a_ref, bool a_disabled, Clock::time_point a_now)
+		{
+			std::erase_if(pieces, [&](const auto& a_e) { return a_now - a_e.second.last >= PIECE_FLIP_SPAN; });
+			const auto [it, added] = pieces.try_emplace(a_ref, Entry{ a_disabled, a_now, {} });
+			auto& piece = it->second;
+			std::erase_if(piece.flips, [&](Clock::time_point a_at) { return a_now - a_at >= PIECE_FLIP_SPAN; });
+			if (!added && std::exchange(piece.disabled, a_disabled) != a_disabled) {
+				piece.flips.push_back(a_now);
+			}
+			piece.last = a_now;
+			return piece.flips.size() <= PIECE_FLIPS;
+		}
+		// Whether to log that it isn't said: once for a piece.
+		bool Log(std::uint32_t a_ref) { return logged.insert(a_ref).second; }
+		void Clear()
+		{
+			pieces.clear();
+			logged.clear();
+		}
+
+	private:
+		struct Entry
+		{
+			bool                           disabled = false;
+			Clock::time_point              last{};
+			std::vector<Clock::time_point> flips;
+		};
+		std::unordered_map<std::uint32_t, Entry> pieces;
+		std::unordered_set<std::uint32_t>        logged;
+	};
+
+	// What followed pieces came to, to be said: the newest of each piece's parts, together every PIECE_SAY_EVERY, and not while
+	// a friend's use is being made here (its user's game says what it did).
+	class PieceSays
+	{
+	public:
+		void Add(UseEffect a_effect, Clock::time_point a_now)
+		{
+			Drop(Protocol::MarkOf(a_effect));
+			since = waiting.empty() ? a_now : since;
+			a_effect.atMs = 0;
+			waiting.push_back(std::move(a_effect));
+		}
+
+		// Those parts were made or said otherwise since: nothing of them is to be said any more.
+		void Drop(const Protocol::UseMark& a_parts)
+		{
+			std::erase_if(waiting, [&](const UseEffect& a_e) {
+				return a_e.ref == a_parts.ref && (a_e.what == UseEffect::kAnim ? !a_parts.event.empty() : a_parts.on != Protocol::UseMark::kUnknown);
+			});
+		}
+
+		// a_mark without the parts that wait here: the session's word on them is older.
+		[[nodiscard]] Protocol::UseMark Without(Protocol::UseMark a_mark) const
+		{
+			for (const auto& effect : waiting) {
+				if (effect.ref == a_mark.ref) {
+					a_mark = Protocol::WithoutUseMark(std::move(a_mark), Protocol::MarkOf(effect));
+				}
+			}
+			return a_mark;
+		}
+
+		[[nodiscard]] std::vector<Protocol::UseEffects> Due(bool a_friendsUse, Clock::time_point a_now)
+		{
+			std::vector<Protocol::UseEffects> out;
+			if (waiting.empty() || a_now - since < (a_friendsUse ? Clock::duration{ PIECE_SAY_MOST } : Clock::duration{ PIECE_SAY_EVERY })) {
+				return out;
+			}
+			for (auto& effect : std::exchange(waiting, {})) {
+				if (out.empty() || out.back().effects.size() >= Protocol::MAX_USE_EFFECTS) {
+					out.emplace_back();
+				}
+				out.back().effects.push_back(std::move(effect));
+			}
+			return out;
+		}
+
+		void Clear() { waiting.clear(); }
+
+	private:
+		std::vector<UseEffect> waiting;
+		Clock::time_point      since{};
+	};
+
+	// The parts of pieces our player's own uses changed just now: a kept word that comes meanwhile was sent before it.
+	class OwnChanges
+	{
+	public:
+		void Note(const Protocol::UseMark& a_mark, Clock::time_point a_now)
+		{
+			std::erase_if(changes, [&](const auto& a_c) { return a_now - a_c.second >= OWN_CHANGE; });
+			changes.emplace_back(a_mark, a_now);
+		}
+		// a_mark without them.
+		[[nodiscard]] Protocol::UseMark Without(Protocol::UseMark a_mark, Clock::time_point a_now) const
+		{
+			for (const auto& [mark, at] : changes) {
+				if (mark.ref == a_mark.ref && a_now - at < OWN_CHANGE) {
+					a_mark = Protocol::WithoutUseMark(std::move(a_mark), mark);
+				}
+			}
+			return a_mark;
+		}
+		void Clear() { changes.clear(); }
+
+	private:
+		std::vector<std::pair<Protocol::UseMark, Clock::time_point>> changes;
+	};
+
+	// Animations a piece's graph did not take: tried again a few times while the piece is loaded, then kept for its next loading.
+	class RefusedPlays
+	{
+	public:
+		static constexpr int  TRIES = 5;
+		static constexpr auto EVERY = std::chrono::seconds(2);
+
+		[[nodiscard]] bool May(std::uint32_t a_ref, Clock::time_point a_now) const
+		{
+			const auto it = refused.find(a_ref);
+			return it == refused.end() || (it->second.times < TRIES && a_now - it->second.at >= EVERY);
+		}
+		// How many times by now.
+		int Refused(std::uint32_t a_ref, Clock::time_point a_now)
+		{
+			auto& entry = refused[a_ref];
+			entry.at = a_now;
+			return ++entry.times;
+		}
+		// It played, or is not loaded any more.
+		void Over(std::uint32_t a_ref) { refused.erase(a_ref); }
+		void Clear() { refused.clear(); }
+
+	private:
+		struct Entry
+		{
+			int               times = 0;
+			Clock::time_point at{};
+		};
+		std::unordered_map<std::uint32_t, Entry> refused;
 	};
 
 	// The last animation events read here (the dev command `anims`), whoever played them: ours made for a friend marked.
