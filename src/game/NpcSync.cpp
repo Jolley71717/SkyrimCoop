@@ -955,6 +955,10 @@ namespace NpcSync
 						}
 					}
 				}
+				if (NpcRules::ResetWaitsForPair(!actor->IsDead(), actor->IsInKillMove(), Pairs::Held(actor.get()))) {
+					letGoPending.push_back(handle);  // no more than were pending
+					continue;
+				}
 				const auto state = actor->AsActorState();
 				if (!state) {
 					continue;
@@ -1841,6 +1845,7 @@ namespace NpcSync
 				facts.followsUs = facts.ridden || (player && FollowsUs(actor.get(), player));
 				facts.spawn = key.IsSpawn();
 				facts.crashing = npc.crash.Active();
+				facts.inPair = !actor->IsDead() && (actor->IsInKillMove() || Pairs::Held(actor.get()));
 				const auto ask = NpcRules::Decide(facts, a_now);
 				if (ask == NpcRules::Ask::kNone) {
 					continue;

@@ -80,11 +80,21 @@ namespace Pairs
 			bool                           sawV = false;  // ... the victim side
 			float                          apartMax = -1.0f;  // u: the most the two were apart while both were in it (-1: never both)
 			PairRules::Apart               apart;             // ... and at its begin, a second in, at its end
+			std::optional<Clock::time_point> aloneSince;  // the attacker out of it, the victim alive and still in it
 			std::optional<bool>            inNow;  // Tend: either actor in it now (none: an actor is gone)
 			Clock::time_point              since;
 			std::string                    event;
 		};
 		std::vector<Played> played;
+		// Victims of our kill moves on copies, let go: killed at `at` if the move did not do it (PairRules::LateKill).
+		struct Owed
+		{
+			RE::ActorHandle   attacker;
+			RE::ActorHandle   victim;
+			Clock::time_point at{};
+			std::string       event;
+		};
+		std::vector<Owed> owed;
 		std::string         lastHoldTheirs = "none";  // the last pair played here that was let go (`pairs holds`)
 		std::string         lastHoldOurs = "none";    // ... the last copy held as our actor's partner
 
@@ -164,6 +174,7 @@ namespace Pairs
 		{
 			counts.released += played.size();
 			played.clear();
+			owed.clear();
 			Publish();
 		}
 
@@ -802,6 +813,28 @@ namespace Pairs
 			return true;
 		}
 
+		// The kill our move owed and did not deal, dealt here, once: the attacker its killer, as the engine deals it (+668030 to
+		// KillImpl). NpcSync's kill hook knows it for the move's (KillBy) and says it to whoever runs the victim now.
+		void PayOwed(Clock::time_point a_now)
+		{
+			for (std::size_t i = 0; i < owed.size();) {
+				const auto attacker = owed[i].attacker.get();
+				const auto victim = owed[i].victim.get();
+				const auto late = victim && attacker ? PairRules::LateKill(owed[i].at, victim->IsDead(), victim->IsEssential(), a_now) : PairRules::Late::kLetBe;
+				if (late == PairRules::Late::kWait) {
+					++i;
+					continue;
+				}
+				const auto event = std::move(owed[i].event);
+				owed.erase(owed.begin() + static_cast<std::ptrdiff_t>(i));
+				if (late == PairRules::Late::kKill) {
+					logs::info("Pairs: {:08X} outlived the kill move {} of {:08X}, ours: killed for it", victim->GetFormID(), event, attacker->GetFormID());
+					SeenKillMove(victim->GetFormID(), attacker->GetFormID(), true, a_now);
+					victim->KillImpl(attacker.get(), 0.0f, true, false);
+				}
+			}
+		}
+
 		// The pairs played here, each let go when it is over.
 		void Tend(Clock::time_point a_now)
 		{
@@ -830,6 +863,11 @@ namespace Pairs
 					pair.apart.Seen(units, a_now - pair.since);
 				}
 				pair.inNow = in;
+				if (pair.sawA && !inA && inV && !victim->IsDead()) {
+					pair.aloneSince = pair.aloneSince.value_or(a_now);
+				} else {
+					pair.aloneSince.reset();
+				}
 				if (inV && pair.kill) {
 					SeenKillMove(pair.victimId, pair.attackerId, pair.ours, a_now);
 				}
@@ -846,6 +884,14 @@ namespace Pairs
 				}
 				logs::info("Pairs: let go {} {}", a_pair.ours ? "ours" : "theirs", last);
 			};
+			const auto owe = [&](const Played& a_pair) {
+				const auto attacker = a_pair.attacker.get();
+				const auto victim = a_pair.victim.get();
+				if (attacker && victim && !victim->IsDead() && owed.size() < PairRules::MAX_HELD &&
+					PairRules::OwesKill(a_pair.ours, a_pair.kill, a_pair.sawA && a_pair.sawV, attacker->IsDead(), Allies::Between(attacker.get(), victim.get()))) {
+					owed.push_back({ a_pair.attacker, a_pair.victim, PairRules::LateKillAt(a_now, true, a_now), a_pair.event });
+				}
+			};
 			std::vector<Played> stuck;
 			std::erase_if(played, [&](const Played& a_pair) {
 				const auto in = a_pair.inNow;
@@ -854,12 +900,19 @@ namespace Pairs
 					summary(a_pair, "released");
 					return true;
 				}
+				if (a_pair.ours && a_pair.kill && PairRules::LeftAlone(a_pair.aloneSince, a_now)) {
+					summary(a_pair, "leftAlone");
+					owe(a_pair);
+					stuck.push_back(a_pair);
+					return true;
+				}
 				switch (PairRules::HoldStep(a_pair.since, a_now, a_pair.kill, *in, a_pair.took, a_pair.ours)) {
 				case PairRules::Hold::kHold:
 					return false;
 				case PairRules::Hold::kEnded:
 					counts.ended += a_pair.ours ? 0 : 1;
 					summary(a_pair, "ended");
+					owe(a_pair);
 					return true;
 				case PairRules::Hold::kNoTake:
 					counts.noTake += a_pair.ours ? 0 : 1;
@@ -869,6 +922,7 @@ namespace Pairs
 				case PairRules::Hold::kGaveUp:
 					counts.gaveUp += a_pair.ours ? 0 : 1;
 					summary(a_pair, "gaveUp");
+					owe(a_pair);
 					logs::info("Pairs: {} on {:08X} and {:08X} still playing after {} s; ended and let go", a_pair.event, a_pair.attackerId, a_pair.victimId,
 						std::chrono::duration_cast<std::chrono::seconds>(a_now - a_pair.since).count());
 					stuck.push_back(a_pair);
@@ -882,6 +936,7 @@ namespace Pairs
 			for (const auto& pair : stuck) {
 				EndPair(pair);
 			}
+			PayOwed(a_now);
 			std::scoped_lock l{ lock };
 			killMoves.Forget(a_now);
 		}

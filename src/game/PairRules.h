@@ -838,6 +838,22 @@ namespace PairRules
 		return a_essential || a_now - a_at >= LATE_FOR ? Late::kLetBe : Late::kKill;
 	}
 
+	// A kill move of ours on a copy whose attacker is out of it while its victim, alive, is still in it: the two halves end
+	// together, so this long after the victim's was cut off and will not end (the engine lets its flag go after ten seconds only).
+	inline constexpr auto LEFT_ALONE = 2s;
+
+	[[nodiscard]] constexpr bool LeftAlone(std::optional<Clock::time_point> a_aloneSince, Clock::time_point a_now)
+	{
+		return a_aloneSince && a_now - *a_aloneSince >= LEFT_ALONE;
+	}
+
+	// Whether the victim of a pair of ours, let go now, is still owed its death: a kill move the game picked kills, always. Not of one
+	// that never took, whose attacker died in it (it is over for both), or on a friend's companion.
+	[[nodiscard]] constexpr bool OwesKill(bool a_ours, bool a_kill, bool a_sawBoth, bool a_attackerDead, bool a_friendsCompanion)
+	{
+		return a_ours && a_kill && a_sawBoth && !a_attackerDead && !a_friendsCompanion;
+	}
+
 	// One pair played here, from its play: a_in, whether either actor is in it now (a kill move's flag; for a pair that
 	// kills no one there is none, and it is held FEED_HOLD); a_took, whether either was ever seen in it; a_ours: one of ours
 	// with a copy, which our own kill camera may slow (MAX_OWN_HOLD).

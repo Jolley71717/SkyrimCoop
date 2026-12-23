@@ -706,6 +706,32 @@ TEST("pair rules: a kill move's victim is its attacker's for the kill that follo
 	CHECK(!owner.Whose(t0 + 3s));
 }
 
+TEST("pair rules: a kill move of ours on a friend's NPC kills it, when its own end did not, and only once")
+{
+	const auto t0 = PairRules::Clock::now();
+	// Its victim cut off in it: the attacker is out, the victim stands there in it still.
+	CHECK(!PairRules::LeftAlone(std::nullopt, t0));
+	CHECK(!PairRules::LeftAlone(t0, t0 + 1s));
+	CHECK(PairRules::LeftAlone(t0, t0 + PairRules::LEFT_ALONE));
+	// ours, a kill, both seen in it, its attacker alive, no friend's companion
+	CHECK(PairRules::OwesKill(true, true, true, false, false));
+	CHECK(!PairRules::OwesKill(false, true, true, false, false));  // a friend's: its runner's word kills it
+	CHECK(!PairRules::OwesKill(true, false, true, false, false));  // a feeding
+	CHECK(!PairRules::OwesKill(true, true, false, false, false));  // never took
+	CHECK(!PairRules::OwesKill(true, true, true, true, false));    // the attacker died in it
+	CHECK(!PairRules::OwesKill(true, true, true, false, true));
+	// Let go: the engine's own kill comes a moment after and is waited for; then ours, unless it is dead or essential.
+	const auto at = PairRules::LateKillAt(t0, true, t0);
+	CHECK(PairRules::LateKill(at, false, false, t0) == PairRules::Late::kWait);
+	CHECK(PairRules::LateKill(at, true, false, at) == PairRules::Late::kLetBe);
+	CHECK(PairRules::LateKill(at, false, true, at) == PairRules::Late::kLetBe);
+	CHECK(PairRules::LateKill(at, false, false, at) == PairRules::Late::kKill);
+	// That kill is known for our move's, whoever runs the victim by then: it dies here and its runner is told.
+	PairRules::KillMoves moves;
+	moves.Seen(0x13491, 0x14, true, at);
+	CHECK(PairRules::OnMoveKill(moves.Of(0x13491, 0x14, at), false, false) == PairRules::MoveKill::kDies);
+}
+
 TEST("pair rules: how far apart two are in a pair is told at its begin, a second in and at its end")
 {
 	PairRules::Apart apart;
