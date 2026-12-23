@@ -4,6 +4,7 @@
 #include "../bot/Plugins.h"
 #include "../bot/Replay.h"
 #include "../bot/Script.h"
+#include "FormIds.h"
 
 // SkyrimCoopBot, the fast lane's fake friend: its recordings (bot/Replay.h), its scripts and flags (bot/Script.h) and
 // how it moves (bot/Motion.h).
