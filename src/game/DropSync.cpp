@@ -536,9 +536,12 @@ namespace DropSync
 				return;
 			}
 			for (const auto id : away.Returned(LookAtAway)) {
-				Bury(id, BaseOf(id));
+				const auto base = BaseOf(id);
+				const auto ref = Ref(id, base);
+				// One disabled before its cell went is no double seen by anybody: the log tells the two apart.
+				logs::info("Drops: a copy ({:08X} of {:08X}) came back with its cell, {}: taken out of the world", id, base, ref && !ref->IsDisabled() ? "enabled" : "disabled");
+				Bury(id, base);
 				++counts.cameBack;
-				logs::info("Drops: a copy ({:08X}) came back with its cell: taken out of the world", id);
 			}
 		}
 
@@ -712,6 +715,9 @@ namespace DropSync
 			}
 			for (const auto& retiring : graveyard) {
 				known.insert(retiring.id);
+			}
+			for (const auto& body : away.All()) {
+				known.insert(body.id);
 			}
 			constexpr std::size_t                  MAX_FOUND = 256;
 			std::vector<DropRules::Naming::Found> around;

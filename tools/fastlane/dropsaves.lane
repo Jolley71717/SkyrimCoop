@@ -137,7 +137,7 @@ wait until game 'Drops: told the session' 30
 wait until game 'item.s. lie in the session' 15 -- the session has answered
 wait 3
 dev drops list
-expect reply '^lying=0' -- the friend has it
+expect reply '^lying=1 (?!.*base=0005ACE5)' -- the friend has it; the dagger of the step before lies there still
 dev drops made 5ACE5
 expect reply ' here=0 out=' -- in the same session the friend has it, and nobody else
 dev drops count 5ACE5
@@ -349,6 +349,7 @@ wait 12
 dev console coc RiverwoodBridge
 wait 8
 expect engine 14 3d == 1 60
+wait until game 'of 0005AD93\) came back with its cell, enabled' 15 -- a whole one that anybody would have seen, not one already disabled
 dev drops
 expect reply ' cameBack=(?!$BACK$)[0-9]+$' -- it came back with its cell, and was taken out
 dev drops made 5AD93
@@ -382,6 +383,7 @@ wait 12
 dev console coc RiverwoodBridge -- where it first lay
 wait 8
 expect engine 14 3d == 1 60
+wait until game 'of 0005AD93\) came back with its cell, enabled' 15 -- a whole one that anybody would have seen, not one already disabled
 dev drops
 expect reply ' cameBack=(?!$BACK$)[0-9]+$' -- it came back with its cell, and was taken out
 dev drops made 5AD93
