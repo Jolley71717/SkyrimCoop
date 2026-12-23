@@ -2,12 +2,14 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "Config.h"
 #include "SharedRoll.h"
 #include "game/CallHook.h"
 #include "game/RollRules.h"
 #include "net/FormsCommand.h"
 
 #include <atomic>
+#include <map>
 #include <mutex>
 
 namespace SharedRolls
@@ -15,6 +17,7 @@ namespace SharedRolls
 	namespace
 	{
 		constexpr std::string_view WHO = "Rolls";
+		constexpr auto             LOOK_EVERY = std::chrono::seconds(1);
 
 		// ---- what the hooks and the main thread share: under `lock` ------------------------------------------------------
 
@@ -23,6 +26,7 @@ namespace SharedRolls
 		RollRules::PutBacks              harder;  // what this world holds above our level (the co-save)
 		std::vector<Protocol::Roll>      rollsToSay;
 		std::vector<Protocol::ZoneLevel> zonesToSay;
+		std::map<RE::FormID, RE::FormID> triedTurn;  // what each was turned into last, in this session
 		bool                             harderFullSaid = false;
 		RE::FormID                       standsIn = 0;  // the cell our player was in at the last tick (0: none yet since a load)
 
@@ -39,8 +43,12 @@ namespace SharedRolls
 		std::vector<std::uint64_t> fullKeys;
 		std::vector<std::uint64_t> lightKeys;
 
+		std::atomic<bool> turnOn{ false };  // bTurnEnemies, as of the last frame (the hooks run on loader threads)
+		std::atomic<bool> hosting{ false };
+
 		// Main thread.
 		std::uint16_t saidLevel = 0;
+		std::chrono::steady_clock::time_point nextLook{};
 		bool          sayHostZones = false;
 		RE::FormID    tended = 0;  // the last of the list looked at (Tend)
 		bool          lackedSaid = false;
@@ -54,6 +62,8 @@ namespace SharedRolls
 		std::atomic<std::uint64_t> differs{ 0 };  // the session has it otherwise than it already stands here
 		std::atomic<std::uint64_t> putBack{ 0 };
 		std::atomic<std::uint64_t> leftAsIs{ 0 };
+		std::atomic<std::uint64_t> saved{ 0 };         // of our save, said to the session
+		std::atomic<std::uint64_t> turnedAtLoad{ 0 };  // turned into the session's as their cell came in
 
 		// ---- the roll under way on this thread ------------------------------------------------------------------------
 
@@ -288,6 +298,30 @@ namespace SharedRolls
 			return !land || (fromCell ? fromCell->IsInteriorCell() || fromCell->GetRuntimeData().worldSpace != land : from != land);
 		}
 
+		// What the actor itself says, whether it is brought back after a session or turned in one.
+		void Look(RE::Actor* a_actor, RollRules::Facts& a_facts)
+		{
+			a_facts.dead = a_actor->IsDead();
+			a_facts.disabled = a_actor->IsDisabled() || a_actor->IsDeleted();
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto ours = player ? player->GetActorBase() : nullptr;
+			const auto now = a_actor->GetActorBase();
+			const auto extra = a_actor->extraList.GetByType<RE::ExtraLeveledCreature>();
+			const auto placed = extra && extra->originalBase ? extra->originalBase->As<RE::TESNPC>() : nullptr;
+			if (!ours || !now || !placed) {
+				return;  // not sure of its record
+			}
+			a_facts.sureOfBase = true;
+			const auto pick = extra->templateBase ? extra->templateBase->As<RE::TESNPC>() : nullptr;
+			a_facts.special = a_actor->IsEssential() || a_actor->IsProtected() || Special(now) || Special(placed) || (pick && Special(pick));
+			if (const auto aliases = a_actor->extraList.GetByType<RE::ExtraAliasInstanceArray>()) {
+				RE::BSReadLockGuard guard{ aliases->lock };
+				a_facts.alias = !aliases->aliases.empty();
+			}
+			a_facts.companion = a_actor->IsPlayerTeammate() || a_actor->IsSummoned() || a_actor->IsCommandedActor();
+			a_facts.liked = Liked(now, ours) || Liked(placed, ours);
+		}
+
 		RollRules::Facts FactsOf(RE::Actor* a_actor)
 		{
 			RollRules::Facts facts{ .session = busy, .loading = loading };
@@ -302,27 +336,81 @@ namespace SharedRolls
 			if (!facts.listed || facts.session || facts.loading || facts.playersCell) {
 				return facts;
 			}
-			facts.dead = a_actor->IsDead();
-			facts.disabled = a_actor->IsDisabled() || a_actor->IsDeleted();
-			const auto player = RE::PlayerCharacter::GetSingleton();
-			const auto ours = player ? player->GetActorBase() : nullptr;
-			const auto now = a_actor->GetActorBase();
-			const auto extra = a_actor->extraList.GetByType<RE::ExtraLeveledCreature>();
-			const auto placed = extra && extra->originalBase ? extra->originalBase->As<RE::TESNPC>() : nullptr;
-			if (!ours || !now || !placed) {
-				return facts;  // not sure of its record
-			}
-			facts.sureOfBase = true;
-			const auto pick = extra->templateBase ? extra->templateBase->As<RE::TESNPC>() : nullptr;
-			facts.special = a_actor->IsEssential() || a_actor->IsProtected() || Special(now) || Special(placed) || (pick && Special(pick));
-			if (const auto aliases = a_actor->extraList.GetByType<RE::ExtraAliasInstanceArray>()) {
-				RE::BSReadLockGuard guard{ aliases->lock };
-				facts.alias = !aliases->aliases.empty();
-			}
-			facts.companion = a_actor->IsPlayerTeammate() || a_actor->IsSummoned() || a_actor->IsCommandedActor();
-			facts.liked = Liked(now, ours) || Liked(placed, ours);
+			Look(a_actor, facts);
 			facts.elsewhere = Elsewhere(a_actor);
 			return facts;
+		}
+
+		// What a levelled NPC stands as, by the engine's own note on it: what it was placed as, and what the list gave.
+		struct Standing
+		{
+			RE::FormID original = 0;
+			RE::FormID pick = 0;
+		};
+
+		// None: not a levelled one, or made as the game runs, dead or disabled.
+		std::optional<Standing> StandingOf(RE::Actor* a_actor)
+		{
+			if (FormIds::IsRuntime(a_actor->GetFormID()) || a_actor->IsDead() || a_actor->IsDisabled()) {
+				return std::nullopt;
+			}
+			const auto extra = a_actor->extraList.GetByType<RE::ExtraLeveledCreature>();
+			if (!extra || !extra->originalBase || !extra->templateBase) {
+				return std::nullopt;
+			}
+			return Standing{ extra->originalBase->GetFormID(), extra->templateBase->GetFormID() };
+		}
+
+		// Whether one that stands here otherwise than the session has it may be turned now.
+		RollRules::Turn TurnOf(RE::Actor* a_actor)
+		{
+			RollRules::TurnFacts facts{ .npc = { .loading = loading }, .on = turnOn && sessionLevel != 0 && part != RollRules::Part::kOff };
+			if (!facts.on) {
+				return RollRules::Turn::kNo;
+			}
+			const auto ref = a_actor->GetFormID();
+			RE::FormID pick = 0;
+			{
+				std::lock_guard guard{ lock };
+				pick = book.Wrong(ref);
+				facts.npc.touched = book.Touched(ref);
+				const auto tried = triedTurn.find(ref);
+				facts.tried = tried != triedTurn.end() && tried->second == pick;
+			}
+			facts.wrong = pick != 0;
+			if (!facts.wrong) {
+				return RollRules::Turn::kNo;
+			}
+			facts.ours = NpcOf(pick) != nullptr;
+			Look(a_actor, facts.npc);
+			facts.drawn = a_actor->Is3DLoaded();
+			return RollRules::JudgeTurn(facts);
+		}
+
+		// As its cell comes in, one that stands otherwise than the session has it, met before or right now, and not drawn: the
+		// engine's own way back (+676210) rolls it again, and our hook gives the session's pick.
+		bool TurnedAsItComesIn(RE::Actor* a_actor)
+		{
+			if (!turnOn || loading || sessionLevel == 0 || a_actor->Is3DLoaded()) {
+				return false;
+			}
+			const auto ref = a_actor->GetFormID();
+			if (const auto stands = StandingOf(a_actor)) {
+				std::lock_guard guard{ lock };
+				static_cast<void>(book.Meets(ref, stands->pick, hosting));
+			}
+			if (TurnOf(a_actor) != RollRules::Turn::kTurn) {
+				return false;
+			}
+			RE::FormID pick = 0;
+			{
+				std::lock_guard guard{ lock };
+				pick = book.Wrong(ref);
+				triedTurn[ref] = pick;
+			}
+			turnedAtLoad.fetch_add(1, std::memory_order_relaxed);
+			logs::info("{}: {:08X} is of our save, and {:08X} in the session: turned into it as its cell comes in", WHO, ref, pick);
+			return true;
 		}
 
 		// As a cell comes back, the engine asks of each actor whether it may be brought back now (+2D2CB0 asks +6A0E40: its
@@ -333,6 +421,11 @@ namespace SharedRolls
 			const auto may = mayReroll(a_actor, a_now, a_loaded);
 			if (!a_actor || part == RollRules::Part::kOff) {
 				return may;
+			}
+			if (TurnedAsItComesIn(a_actor)) {
+				// engine-direct: as below, for +676210 to roll one with no Respawn flag
+				a_actor->GetActorRuntimeData().lastSeenTime = 0;
+				return true;
 			}
 			switch (RollRules::Judge(FactsOf(a_actor))) {
 			case RollRules::Verdict::kPutBack:
@@ -365,8 +458,15 @@ namespace SharedRolls
 			{
 				constexpr RE::FormID PLAYER = 0x14;
 				if (a_event && (a_event->oldContainer == PLAYER || a_event->newContainer == PLAYER)) {
+					const auto other = a_event->oldContainer == PLAYER ? a_event->newContainer : a_event->oldContainer;
+					// Only one a turn could take the things of: no chest, no body.
+					const auto actor = RE::TESForm::LookupByID<RE::Actor>(other);
+					const bool levelled = actor && StandingOf(actor).has_value();
 					std::lock_guard guard{ lock };
-					harder.Touch(a_event->oldContainer == PLAYER ? a_event->newContainer : a_event->oldContainer);
+					harder.Touch(other);
+					if (levelled && book.Touch(other)) {
+						logs::info("Shared enemies: our player gave to or took from more than {} NPCs: a save can't name them all, so from its next load none is turned", RollRules::MAX_PUT_BACK);
+					}
 				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
@@ -463,6 +563,23 @@ namespace SharedRolls
 			return "?";
 		}
 
+		// The levelled NPCs our save holds, as they come near: said to the session, whose word may be another.
+		void SaySaved(const RE::BSTArray<RE::ActorHandle>& a_handles)
+		{
+			for (const auto& handle : a_handles) {
+				const auto actor = handle.get();
+				const auto stands = actor ? StandingOf(actor.get()) : std::nullopt;
+				if (!stands) {
+					continue;
+				}
+				std::lock_guard guard{ lock };
+				if (const auto roll = book.Saved(actor->GetFormID(), stands->original, stands->pick)) {
+					rollsToSay.push_back(*roll);
+					saved.fetch_add(1, std::memory_order_relaxed);
+				}
+			}
+		}
+
 		// Whether a levelled NPC is already resolved in this world (its cell has been here).
 		bool StandsHere(RE::FormID a_ref)
 		{
@@ -529,10 +646,12 @@ namespace SharedRolls
 	{
 		saidLevel = 0;
 		sayHostZones = a_ourId == a_hostId;
+		hosting = a_ourId == a_hostId;
 		sessionLevel = 0;
 		std::lock_guard guard{ lock };
 		rollsToSay.clear();
 		zonesToSay.clear();
+		triedTurn.clear();
 		book.Start(a_sessionId);
 	}
 
@@ -540,6 +659,7 @@ namespace SharedRolls
 	{
 		sessionLevel = 0;
 		sayHostZones = false;
+		hosting = false;
 		std::lock_guard guard{ lock };
 		rollsToSay.clear();
 		zonesToSay.clear();
@@ -609,6 +729,14 @@ namespace SharedRolls
 				a_send(std::move(packet));
 			}
 		}
+		turnOn = Config::Get().turnEnemies;
+		const auto now = std::chrono::steady_clock::now();
+		if (turnOn && !loading && player->GetParentCell() && now >= nextLook) {
+			nextLook = now + LOOK_EVERY;
+			if (const auto lists = RE::ProcessLists::GetSingleton()) {
+				SaySaved(lists->highActorHandles);
+			}
+		}
 		std::vector<Protocol::Roll>      sayRolls;
 		std::vector<Protocol::ZoneLevel> sayZones;
 		{
@@ -662,6 +790,7 @@ namespace SharedRolls
 			std::lock_guard guard{ lock };
 			standsIn = cell ? cell->GetFormID() : 0;
 			book.ForgetWorld();
+			triedTurn.clear();
 			dead = book.Dead();
 		}
 		std::erase_if(dead, [](std::uint32_t a_ref) { return !StandsHere(a_ref); });
@@ -671,8 +800,58 @@ namespace SharedRolls
 		}
 	}
 
+	namespace
+	{
+		std::string PluginOf(RE::FormID a_ref)
+		{
+			const auto data = RE::TESDataHandler::GetSingleton();
+			const auto place = FormIds::PlaceOf(a_ref);
+			if (!data || !place) {
+				return {};
+			}
+			const auto file = place->light ? data->LookupLoadedLightModByIndex(place->index) : data->LookupLoadedModByIndex(static_cast<std::uint8_t>(place->index));
+			return file ? std::string{ file->GetFilename() } : std::string{};
+		}
+
+		// Who our player gave to or took from, in the save that holds the things (RollRules::WriteGifts).
+		void WriteGiftsRecord(SKSE::SerializationInterface* a_intf)
+		{
+			RollRules::Gifts gifts;
+			{
+				std::lock_guard guard{ lock };
+				gifts = { book.TouchedOnes(), book.AllTouched() };
+			}
+			std::vector<std::uint32_t> dead;
+			std::erase_if(gifts.list, [&](std::uint32_t a_ref) {
+				const auto actor = RE::TESForm::LookupByID<RE::Actor>(a_ref);
+				if (!actor || !actor->IsDead()) {
+					return false;
+				}
+				dead.push_back(a_ref);  // a body is never turned
+				return true;
+			});
+			{
+				std::lock_guard guard{ lock };
+				for (const auto ref : dead) {
+					book.Untouch(ref);
+				}
+			}
+			if (gifts.list.empty() && !gifts.all) {
+				return;
+			}
+			const auto bytes = RollRules::WriteGifts(gifts, PluginOf);
+			if (!a_intf->OpenRecord(COSAVE_GIFTS, RollRules::GIFTS_VERSION) || !a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
+				logs::warn("Co-save: could not write the list of NPCs our player gave to or took from: after a load of this save one may be turned, and a gift lost");
+				return;
+			}
+			logs::info("Co-save: {} NPC(s) our player gave to or took from are noted, to be left as they are{}", (std::min)(gifts.list.size(), RollRules::MAX_PUT_BACK),
+				bytes[0] != 0 ? "; not all fit, so none is turned after a load" : "");
+		}
+	}
+
 	void WriteCoSave(SKSE::SerializationInterface* a_intf)
 	{
+		WriteGiftsRecord(a_intf);
 		std::vector<RollRules::Harder> all;
 		{
 			std::lock_guard guard{ lock };
@@ -681,15 +860,7 @@ namespace SharedRolls
 		if (all.empty()) {
 			return;
 		}
-		const auto data = RE::TESDataHandler::GetSingleton();
-		const auto bytes = RollRules::WritePutBacks(all, [&](RE::FormID a_ref) -> std::string {
-			const auto place = FormIds::PlaceOf(a_ref);
-			if (!data || !place) {
-				return {};
-			}
-			const auto file = place->light ? data->LookupLoadedLightModByIndex(place->index) : data->LookupLoadedModByIndex(static_cast<std::uint8_t>(place->index));
-			return file ? std::string{ file->GetFilename() } : std::string{};
-		});
+		const auto bytes = RollRules::WritePutBacks(all, PluginOf);
 		if (!a_intf->OpenRecord(COSAVE_HARDER, RollRules::PUT_BACK_VERSION) || !a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
 			logs::warn("Co-save: could not write the list of NPCs a session rolled above our level");
 			return;
@@ -725,10 +896,34 @@ namespace SharedRolls
 		logs::info("Co-save: {} NPC(s) a session rolled above our level are to be put back ({} of plugins no longer here)", harder.Size(), back->gone);
 	}
 
+	void ReadGiftsCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		std::vector<std::uint8_t> bytes;
+		if (a_length <= RollRules::MAX_GIFTS_BYTES) {
+			bytes.resize(a_length);
+			if (a_length != 0 && a_intf->ReadRecordData(bytes.data(), a_length) != a_length) {
+				bytes.clear();
+			}
+		}
+		const auto data = RE::TESDataHandler::GetSingleton();
+		const auto gifts = RollRules::ReadGifts(a_version, bytes, [&](const std::string& a_plugin, std::uint32_t a_number) { return data ? data->LookupFormID(a_number, a_plugin) : 0; });
+		{
+			std::lock_guard guard{ lock };
+			book.TouchedAre(gifts.list, gifts.all);
+		}
+		if (gifts.all) {
+			logs::warn("Co-save: the list of NPCs our player gave to or took from is not whole (version {}, {} bytes, {} read): no NPC of this save is turned", a_version, a_length,
+				gifts.list.size());
+		} else {
+			logs::info("Co-save: {} NPC(s) our player gave to or took from are left as they are", gifts.list.size());
+		}
+	}
+
 	void RevertCoSave()
 	{
 		std::lock_guard guard{ lock };
 		harder.Clear();
+		book.TouchedAre({}, false);  // the next world's own list comes with its save
 		harderFullSaid = false;
 		standsIn = 0;
 	}
@@ -776,8 +971,8 @@ namespace SharedRolls
 				entry ? 1 : 0, entry && entry->touched ? 1 : 0);
 		}
 		std::lock_guard guard{ lock };
-		return std::format("part={} baselevel={} putbackhook={} level={} zones={} known={} rolled={} took={} lacked={} empty={} own={} differs={} harder={} putback={} left={}",
+		return std::format("part={} baselevel={} putbackhook={} level={} zones={} known={} rolled={} took={} lacked={} empty={} own={} differs={} harder={} putback={} left={} turn={} saved={} turnedatload={}",
 			Name(part), levelHooked ? 1 : 0, putBackHooked ? 1 : 0, sessionLevel.load(), book.ZoneCount(), book.RollCount(), rolled.load(), took.load(), lacked.load(), empty.load(),
-			own.load(), differs.load(), harder.Size(), putBack.load(), leftAsIs.load());
+			own.load(), differs.load(), harder.Size(), putBack.load(), leftAsIs.load(), turnOn ? 1 : 0, saved.load(), turnedAtLoad.load());
 	}
 }

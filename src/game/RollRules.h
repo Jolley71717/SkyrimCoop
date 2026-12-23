@@ -11,6 +11,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 // How this game rolls a levelled NPC in a session, and what it puts back after one (docs/DESIGN.md, "Shared enemy
@@ -18,6 +19,9 @@
 // FormTranslate.h). No game code: tests/SharedRollTests.cpp.
 namespace RollRules
 {
+	// More than any evening's play meets; a list in the co-save that says more was not written by this mod.
+	inline constexpr std::size_t MAX_PUT_BACK = 4096;
+
 	// ---- the session, as this game knows it ------------------------------------------------------------------------
 
 	// What a zone gives the engine, and which it is (0: none).
@@ -65,6 +69,7 @@ namespace RollRules
 			zones.clear();
 			rolls.clear();
 			lived.clear();
+			// touched stays: it is this world's, whatever session comes next
 		}
 
 		void Level(const Protocol::SessionLevelIs& a_msg) { level = a_msg.level; }
@@ -135,6 +140,7 @@ namespace RollRules
 				return;
 			}
 			lived[a_ref] = { a_life, a_pick };
+			touched.erase(a_ref);  // it has its first things now
 			if (const auto said = rolls.find(a_ref); said == rolls.end()) {
 				if (rolls.size() < MAX_KEPT) {
 					rolls.emplace(a_ref, Protocol::Roll{ .ref = a_ref, .original = a_original, .pick = a_pick, .life = a_life });
@@ -144,6 +150,80 @@ namespace RollRules
 				said->second = { .ref = a_ref, .original = a_original, .pick = a_pick, .life = a_life, .flags = static_cast<std::uint8_t>(dead) };
 			}
 		}
+
+		// One this game's save held already stands here as a_pick, and lives: it is the session's life of it. What to say of
+		// it, once; nothing when the session has it so, or has it dead (it is killed here then, NpcSync).
+		std::optional<Protocol::Roll> Saved(std::uint32_t a_ref, std::uint32_t a_original, std::uint32_t a_pick)
+		{
+			if (!On() || a_pick == 0 || a_original == 0 || lived.contains(a_ref) || lived.size() >= MAX_KEPT) {
+				return std::nullopt;
+			}
+			const auto said = rolls.find(a_ref);
+			if (said != rolls.end() && (said->second.flags & Protocol::kRollDead) != 0) {
+				return std::nullopt;
+			}
+			const auto life = said != rolls.end() ? said->second.life : 0;
+			const bool so = said != rolls.end() && said->second.pick == a_pick;
+			lived[a_ref] = { life, a_pick };
+			if (said == rolls.end() && rolls.size() < MAX_KEPT) {
+				rolls.emplace(a_ref, Protocol::Roll{ .ref = a_ref, .original = a_original, .pick = a_pick, .life = life });
+			}
+			return so ? std::nullopt : std::optional{ Protocol::Roll{ .ref = a_ref, .original = a_original, .pick = a_pick, .life = life, .flags = Protocol::kRollSaved } };
+		}
+
+		// One of our save comes in with its cell, not drawn yet and alive, and stands as a_pick. True when the session has it
+		// as another: it can be turned before anyone sees it, and nothing need be said (a friend's word never takes the place
+		// of the one that stands). Not on the host's game (a_host): what its save holds may take that place, so it is said
+		// first (Saved) and the server's answer decides. One the session has no word on is said once it is near, after
+		// whatever the engine does with it as its cell comes in.
+		[[nodiscard]] bool Meets(std::uint32_t a_ref, std::uint32_t a_pick, bool a_host)
+		{
+			const auto said = rolls.find(a_ref);
+			if (!On() || a_host || a_pick == 0 || lived.contains(a_ref) || lived.size() >= MAX_KEPT || said == rolls.end() || said->second.pick == 0 ||
+				said->second.pick == a_pick || (said->second.flags & Protocol::kRollDead) != 0) {
+				return false;
+			}
+			lived[a_ref] = { said->second.life, a_pick };
+			return true;
+		}
+
+		// The session's pick for one that stands here, alive, as another; 0: it stands as it should, or never stood here.
+		[[nodiscard]] std::uint32_t Wrong(std::uint32_t a_ref) const
+		{
+			const auto here = lived.find(a_ref);
+			const auto said = here != lived.end() ? rolls.find(a_ref) : rolls.end();
+			const bool same = said == rolls.end() || said->second.life != here->second.life || said->second.pick == here->second.pick;
+			return same || (said->second.flags & Protocol::kRollDead) != 0 ? 0 : said->second.pick;
+		}
+
+		// Our player moved items to or from this levelled NPC, in a session or not: it is left as it is until it is rolled
+		// again, or what was given would go with it. The list is this world's, as the items are: each save carries it
+		// (WriteGifts), and a load puts that save's in its place. True when it has just grown past what a save's list holds.
+		bool Touch(std::uint32_t a_ref)
+		{
+			if (a_ref == 0 || touched.contains(a_ref)) {
+				return false;
+			}
+			if (touched.size() >= MAX_KEPT) {
+				allTouched = true;
+				return false;
+			}
+			touched.insert(a_ref);
+			return touched.size() == MAX_PUT_BACK + 1;
+		}
+
+		[[nodiscard]] bool Touched(std::uint32_t a_ref) const { return allTouched || touched.contains(a_ref); }
+
+		// A save's list, in place of this one. a_all: it could not name them all (or can't be read): any NPC may be one.
+		void TouchedAre(const std::vector<std::uint32_t>& a_refs, bool a_all)
+		{
+			touched = { a_refs.begin(), a_refs.end() };
+			allTouched = a_all;
+		}
+
+		void                                     Untouch(std::uint32_t a_ref) { touched.erase(a_ref); }
+		[[nodiscard]] std::vector<std::uint32_t> TouchedOnes() const { return { touched.begin(), touched.end() }; }
+		[[nodiscard]] bool                       AllTouched() const { return allTouched; }
 
 		// A levelled NPC this game's save held already stands here as the session's life of it: after its death, its next
 		// roll here is another life.
@@ -190,6 +270,8 @@ namespace RollRules
 		std::unordered_map<std::uint32_t, std::uint16_t>  zones;
 		std::unordered_map<std::uint32_t, Protocol::Roll> rolls;
 		std::unordered_map<std::uint32_t, Here>           lived;  // the last life of each this game rolled, and as what it stands
+		std::unordered_set<std::uint32_t>                 touched;
+		bool                                              allTouched = false;  // the list lacks some: each NPC counts as one
 	};
 
 	// ---- which hooks are in ----------------------------------------------------------------------------------------
@@ -212,9 +294,6 @@ namespace RollRules
 	// again one day (those with the Respawn flag, in a zone that resets: +676210), the rest never. So each is kept in the
 	// co-save, and when its cell comes back with no session on, the engine is let bring it back as it does its own
 	// respawns: rolled again, at our own player's level.
-
-	// More than any evening's play meets; a list that says more was not written by this mod.
-	inline constexpr std::size_t MAX_PUT_BACK = 4096;
 
 	struct Harder
 	{
@@ -300,6 +379,12 @@ namespace RollRules
 		bool elsewhere = false;     // not in the cell or the land it was placed in, or that can't be read
 	};
 
+	// Whoever a respawn would spoil: it gives an NPC its first inventory, place and health again.
+	[[nodiscard]] constexpr bool Keeps(const Facts& a_facts)
+	{
+		return a_facts.touched || a_facts.disabled || !a_facts.sureOfBase || a_facts.special || a_facts.alias || a_facts.companion || a_facts.liked;
+	}
+
 	enum class Verdict
 	{
 		kNotListed,
@@ -320,7 +405,7 @@ namespace RollRules
 		if (a_facts.dead) {
 			return Verdict::kForget;
 		}
-		if (a_facts.touched || a_facts.disabled || !a_facts.sureOfBase || a_facts.special || a_facts.alias || a_facts.companion || a_facts.liked || a_facts.elsewhere) {
+		if (Keeps(a_facts) || a_facts.elsewhere) {
 			return Verdict::kLeft;
 		}
 		return Verdict::kPutBack;
@@ -329,6 +414,38 @@ namespace RollRules
 	// ---- the list in the co-save ------------------------------------------------------------------------------------
 	// By plugin file name and the reference's number within it, so a changed load order names the same NPCs:
 	// U16 plugins, each a U16 length and its name; U32 entries, each a U16 plugin, a U32 number and a U8 (1: touched).
+
+	// ---- turning one that stands here otherwise than the session has it --------------------------------------------------
+
+	struct TurnFacts
+	{
+		Facts npc;            // listed, session and elsewhere don't count here: a turn is for a session, and takes it home
+		bool  on = false;     // bTurnEnemies, and this game rolls or takes the session's picks
+		bool  wrong = false;  // the session has it as another (Book::Wrong)
+		bool  ours = false;   // ... and that one is an NPC of this game's plugins
+		bool  tried = false;  // turned into that one already, and it did not become it
+		bool  drawn = false;  // its 3D is up
+	};
+
+	enum class Turn
+	{
+		kNo,     // nothing to turn
+		kLeave,  // left as it is, though the session has another
+		kLater,
+		kTurn,
+	};
+
+	// Never one that is drawn: it waits for its cell to go and come back.
+	[[nodiscard]] constexpr Turn JudgeTurn(const TurnFacts& a_facts)
+	{
+		if (!a_facts.on || !a_facts.wrong || a_facts.npc.dead) {
+			return Turn::kNo;
+		}
+		if (!a_facts.ours || a_facts.tried || Keeps(a_facts.npc)) {
+			return Turn::kLeave;
+		}
+		return a_facts.npc.loading || a_facts.drawn ? Turn::kLater : Turn::kTurn;
+	}
 
 	inline constexpr std::uint32_t PUT_BACK_VERSION = 1;
 	inline constexpr std::size_t   MAX_PUT_BACK_BYTES = 2 + MAX_PUT_BACK * (2 + Protocol::MAX_PLUGIN_NAME_LENGTH) + 4 + MAX_PUT_BACK * 7;
@@ -439,6 +556,50 @@ namespace RollRules
 				out.list.push_back({ ref, touched == 1 });
 			} else {
 				++out.gone;
+			}
+		}
+		return out;
+	}
+
+	// ---- who our player gave to or took from, in the co-save ---------------------------------------------------------
+	// A record of its own beside the list above, so that one's layout stays: U8 (1: there were more than fit, or an older
+	// list lacked some), then the NPCs as above.
+	inline constexpr std::uint32_t GIFTS_VERSION = 1;
+	inline constexpr std::size_t   MAX_GIFTS_BYTES = 1 + MAX_PUT_BACK_BYTES;
+
+	struct Gifts
+	{
+		std::vector<std::uint32_t> list;
+		bool                       all = false;  // any NPC may be one: none is turned
+	};
+
+	template <class PluginOf>
+	[[nodiscard]] std::vector<std::uint8_t> WriteGifts(const Gifts& a_gifts, PluginOf a_pluginOf)
+	{
+		std::vector<Harder> entries;
+		entries.reserve(a_gifts.list.size());
+		for (const auto ref : a_gifts.list) {
+			entries.push_back({ ref, true });
+		}
+		const auto                list = WritePutBacks(entries, a_pluginOf);
+		std::vector<std::uint8_t> out;
+		detail::Put(out, static_cast<std::uint8_t>(a_gifts.all || a_gifts.list.size() > MAX_PUT_BACK ? 1 : 0));
+		out.insert(out.end(), list.begin(), list.end());
+		return out;
+	}
+
+	// What can't be read (damaged, or a later version's) may have named anyone: nobody is turned rather than a gift lost.
+	template <class FormOf>
+	[[nodiscard]] Gifts ReadGifts(std::uint32_t a_version, std::span<const std::uint8_t> a_data, FormOf a_formOf)
+	{
+		if (a_version != GIFTS_VERSION || a_data.empty() || a_data[0] > 1) {
+			return { .list = {}, .all = true };
+		}
+		const auto back = ReadPutBacks(a_data.subspan(1), a_formOf);
+		Gifts      out{ .list = {}, .all = !back || a_data[0] == 1 };
+		if (back) {
+			for (const auto& entry : back->list) {
+				out.list.push_back(entry.ref);
 			}
 		}
 		return out;

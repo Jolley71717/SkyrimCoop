@@ -238,7 +238,7 @@ namespace BotScript
 		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; drop: its enchantment; rolled: what it was placed as; sit: the furniture's base record;
 		                                // place: the worldspace; shoot: the weapon; mount: whose made one (0: a placed one)
 		std::uint32_t      ammo = 0;    // shoot; drop: the enchantment's charge; rolled: the pick
-		std::uint32_t      count = 1;   // take, put, drop, shoot; queststage: the stage; rules: the seconds level; rolled: the life
+		std::uint32_t      count = 1;   // take, put, drop, shoot; queststage: the stage; rules: the seconds; level; rolled: the life
 		std::uint8_t       index = 0;   // hitplayer, healplayer: its effect; trap: its kind (Protocol::TrapKind); rules: the difficulty
 		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state
 		std::vector<Protocol::LentItem> lent;  // use; wear: what it puts on

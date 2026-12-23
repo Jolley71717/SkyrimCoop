@@ -21,8 +21,9 @@
 // How the sister project does it: its RollHook.cpp picks from the lists with code of its own and writes the result over
 // the engine's; Fallout's resolver fills 13 slots, Skyrim's one, so here the engine's own code does the picking.
 //
-// Not covered: NPCs made as the game runs (no two games name them alike; MadeRules.h), an NPC a save already holds, what
-// they carry, and containers: each game's own as before.
+// An NPC a save already holds is said to the session, and turned into the session's where that is another as its
+// cell comes in, never while it is drawn, with bTurnEnemies on (off until tested in a game).
+// Not covered: NPCs made as the game runs (no two games name them alike; MadeRules.h), what they carry, and containers: each game's own as before.
 namespace SharedRolls
 {
 	// Once, when the game's data is loaded, before any world. False: levelled NPCs stay this game's own (the log says why).
@@ -46,8 +47,10 @@ namespace SharedRolls
 	void AfterLoad();
 
 	inline constexpr std::uint32_t COSAVE_HARDER = 0x4C524B53;  // "SKRL"
+	inline constexpr std::uint32_t COSAVE_GIFTS = 0x56474B53;   // "SKGV": who our player gave to or took from
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+	void ReadGiftsCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();
 
 	// The developer channel's `rolls`: a line of key=value; `rolls list`: the levelled NPCs of our player's cell; `rolls ref

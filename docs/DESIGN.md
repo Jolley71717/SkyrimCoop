@@ -265,7 +265,7 @@ Everyone in a session meets the same enemies, of the same kind and level, in the
 
 **A level counts only for rolls after it changes.** An NPC rolled already stays as it is, whoever joins, leaves or levels up, and a zone keeps the level it was first met at, for the whole session. The zones the host's save has locked, and that are not due to reset, are said first and come before any other word.
 
-**What can still differ** the server settles (`common/RollBook.h`): each game says what it rolled, the first word on a life stands, and a game that says another is told which one stands. A game that meets the NPC later uses the session's pick at once. This covers a mod that changes a list in one game alone, and a level that changed at the very moment. An NPC that already stands in a game is not turned into another: that game keeps what it has (counted as `differs`). A pick of a mod the other game lacks cannot stand there: that game keeps its own roll.
+**What can still differ** the server settles (`common/RollBook.h`): each game says what it rolled, the first word on a life stands, and a game that says another is told which one stands. A game that meets the NPC later uses the session's pick at once. This covers a mod that changes a list in one game alone, and a level that changed at the very moment. An NPC that already stands in a game is not turned into another, unless `bTurnEnemies` is on (below): that game keeps what it has (counted as `differs`). A pick of a mod the other game lacks cannot stand there: that game keeps its own roll.
 
 **Dead ones.** A death marks the roll dead, and a friend who comes by later finds the same body. When the cell brings the NPC back, its next life is rolled with other dice, the same in every game.
 
@@ -287,11 +287,27 @@ It never happens in a session, during a load, or in the cell the player is stand
 
 **Without the plugin** nothing puts them back. In the game's own files (the base game and its add-ons) 5,092 levelled NPCs are placed. 877 of them are in the 91 of 355 encounter zones that never reset, and others have no Respawn flag. Counted together, up to 2,192 could stay as the session rolled them for good, if they were first met in a session, left alive, and the mod was then removed. Using each player's own level in those zones would avoid it, but then players would meet different enemies in the big dungeons.
 
-**Not shared yet:** NPCs a save already held before the session, NPCs made as the game runs ("Run-time NPCs"), what levelled NPCs wear and carry, and what is in chests ("Containers and loot"). What a quest or a merchant gives stays each player's own.
+**What a save holds of this**, in three places:
+
+- **The game's own save file** has each NPC as it stands, by the game's own records: what the list gave (`ExtraLeveledCreature`), and its place, health and things. Nothing of ours is in it, and it loads without the mod. With `bTurnEnemies` on, an NPC that was turned is in it as the session's.
+- **Our part of the SKSE co-save** (`.skse`) gets one record, `SKRL` version 1, and only while the put-back's list has anybody on it: how many plugins and their file names, then how many NPCs (4,096 at most) and for each its plugin, its number in that plugin and whether our player gave to or took from it. Seven bytes an NPC. No level, no pick, no player's name. `bTurnEnemies` changes nothing in the layout.
+- **A second record there**, `SKGV` version 1: the levelled NPCs our player gave to or took from, in a session or not, and only while there are any. One byte (1: not all fit), then the NPCs as in `SKRL`, 4,096 at most. The things are in the same save, so the two always agree: a load puts that save's list in place of the one before. An NPC leaves the list when it is rolled again or dies. With more than fit, or a record that can't be read, nobody in that save is turned from then on: no item is lost for it.
+
+**The mod removed, or an older version** (0.3.3 and before): the save loads. An older version logs that it does not know the records and skips them, and the next save it makes is without it; so is, by SKSE's own way of saving, one made without the mod. From then on the list is gone for good, also if this version comes back, and the NPCs on it stay as the session had them until their cell resets, if it does (above). Not tried in a game.
+
+**Enemies a save already holds** (`bTurnEnemies`, off until tested in a game; built and unit tested, not run in a game yet). A friend's save can hold a camp as weak bandits where the host's holds strong ones. With the setting on in every game, each says the levelled NPCs of its save as they come near. What the host's save holds stands over what a friend's holds, whenever it is said; between two friends the first word does. Where a game holds another than the session's, its NPC is turned as its cell comes in, before it is drawn: the engine's question "may this one be brought back now?" is answered yes, as for the put-back, and the engine's own respawn rolls it again with the session's pick.
+
+- A friend's game does this the first time it meets the NPC, if the session had a word on it by then. The host's game never does at the first meeting: it says what its save holds, and the server decides.
+- One that is drawn is never turned. It stays as it is until its cell has gone and come back. So players who reach a place at the same moment, or who are in it as the session starts, can still see different enemies there that first time.
+- Left as they are: dead ones, those the put-back leaves alone (but one that strayed is turned, and stands at its place again), and one whose pick in the session is of a mod this game lacks. Each is tried once.
+- **Things can be lost.** What our player gives to or takes from an NPC, in a session or not, leaves it as it is until it is rolled again: after a load, a lost connection, the game closed, and in later sessions (`SKGV`, above). So such an NPC can stay different between games. What was put on one before this version is not known, and is gone when it is turned.
+- **The save changes, the host's too.** The save keeps an NPC as it was turned; one left above the player's own level is on the put-back's list. The host's is changed only where a friend's game had rolled the NPC anew (one their save did not hold yet) more than ten seconds before the host came near it.
+
+**Not shared yet:** NPCs a save already held before the session (while `bTurnEnemies` is off), NPCs made as the game runs ("Run-time NPCs"), what levelled NPCs wear and carry, and what is in chests ("Containers and loot"). What a quest or a merchant gives stays each player's own.
 
 **The sister project** rolls from the lists with code of its own (`RollHook.cpp`) and writes the result over the engine's. Its seeds, dice, level rule and settling of words are used here; Skyrim's own list code does the picking.
 
-On the developer channel, `rolls` gives the counts (`rolled`, `took` a pick of the session's in place of its own, `lacked`, `differs`, `harder` on the list, `putback`, `left`), `rolls list` the levelled NPCs of our player's cell, and `rolls ref <id>` what one of them is here.
+On the developer channel, `rolls` gives the counts (`rolled`, `took` a pick of the session's in place of its own, `lacked`, `differs`, `harder` on the list, `putback`, `left`; with `bTurnEnemies` on also `saved` said and `turnedatload`), `rolls list` the levelled NPCs of our player's cell, and `rolls ref <id>` what one of them is here.
 
 ## Combat
 
