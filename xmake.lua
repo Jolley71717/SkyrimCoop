@@ -1,7 +1,14 @@
+-- the plugin built for Windows on a Mac (tools/xwin.lua)
+if is_host("macosx") then
+    includes("tools/xwin.lua")
+end
+
 -- Only the plugin needs CommonLibSSE-NG (and MSVC); on Linux the game-free targets below are built with gcc and
 -- the plugin is skipped. The test is on the host, not the platform: the platform is not known yet when xmake reads
 -- this file for its command line, and the library's options (--skyrim_vr, --skse_patch_safety) must be known by then.
-if is_host("windows") then
+-- On a Mac the toolchain is not known yet either when xmake reads this file for its command line, so configuring sets
+-- SKYRIMCOOP_XWIN=1; the saved configuration answers for the builds after it.
+if is_host("windows") or (is_host("macosx") and (os.getenv("SKYRIMCOOP_XWIN") or get_config("toolchain") == "xwin")) then
     -- Skyrim VR is not supported (docs/DESIGN.md), and without it the library needs neither the OpenVR headers nor
     -- rapidcsv. The library's "patch safety" option downloads MinHook; nothing here uses it. Both are also given on
     -- the `xmake f` line in CONTRIBUTING.md and the workflows, since a configuration made before this file was read
@@ -21,7 +28,7 @@ set_version("0.3.2")
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")
-if not is_plat("windows") then
+if not is_plat("windows") or get_config("toolchain") == "xwin" then
     -- gcc's and clang's -Wextra warn on every aggregate init that leaves fields to their defaults, which the
     -- code does on purpose everywhere (MSVC, the plugin's compiler, says nothing)
     add_cxxflags("-Wno-missing-field-initializers")
@@ -110,6 +117,9 @@ target("SkyrimCoopMenuMovie")
     add_files("tools/menu-movie/*.cpp")
     add_includedirs("src")
     after_build(function (target)
+        if is_host("macosx") and target:is_plat("windows") then
+            return  -- a Windows program: nothing here can run it (tools/xwin.lua)
+        end
         os.vrunv(target:targetfile(), { path.join(target:targetdir(), "Menu.swf") })
     end)
 

@@ -631,6 +631,14 @@ namespace QuestSync
 			return true;
 		}
 
+		// A location for the log: its form id, and its name when it has one here.
+		std::string LocName(std::uint32_t a_locId)
+		{
+			const auto             loc = LocOf(a_locId);
+			const std::string_view name = loc && loc->GetFullName() ? loc->GetFullName() : "";
+			return name.empty() ? std::format("{:08X}", a_locId) : std::format("{:08X} ({})", a_locId, name);
+		}
+
 		// The run's references forced into the quest's aliases here where they do not hold. A reference not loaded here
 		// (not persistent, its cell not loaded) is tried again FORCE_EVERY, said once per run and alias; a location that
 		// differs (given only at a start) is said once per run and alias. Each forcing is said once per run, alias and
@@ -664,10 +672,9 @@ namespace QuestSync
 			}
 			counts.forced += forcedNow;
 			for (const auto& l : compare.locs) {
-				if (follower.LocApart(id, l) && locApartSaid.First(id, l.aliasId, l.refId)) {
-					logs::warn("Quests: {} (the host's run {}): its location alias {} holds another location here than the host's {:08X}; a location is given only at "
-							   "a start (said once)",
-						QuestName(id), follower.RunOf(id), l.aliasId, l.refId);
+				if (follower.LocApart(id, { l.aliasId, l.refId }) && locApartSaid.First(id, l.aliasId, l.refId)) {
+					logs::warn("Quests: {} (the host's run {}): its location alias {} {} here, the host's holds {}; a location is given only at a start (said once)",
+						QuestName(id), follower.RunOf(id), l.aliasId, l.ours != 0 ? "holds " + LocName(l.ours) : "is empty"s, LocName(l.refId));
 				}
 			}
 			if (sayForced != 0) {
