@@ -1483,6 +1483,33 @@ TEST("drop placing: one the co-save keeps whole comes back anywhere but in the s
 	}
 }
 
+// The co-save keeps an item whole as the wire writes it, and a save outlives a protocol: whoever changes this layout has to
+// raise DropSync::COSAVE_OWED_VERSION and go on reading the old one.
+TEST("drop placing: the layout an item is kept in by a save has not changed")
+{
+	Protocol::DroppedItem item;
+	item.nonce = 0x0102030405060708;
+	item.base = 0x1397E;
+	item.health = 1.5f;
+	item.enchantment = 0x45D58;
+	item.enchantmentMax = 800;
+	item.charge = 600.0f;
+	item.name = "Gift";
+	item.worldspace = 0x3C;
+	item.x = 1.0f;
+	const auto bytes = Protocol::Encode(item, Protocol::MessageType::kReportDrop);
+	REQUIRE(bytes.size() == 73);  // the message's number, 67 bytes of numbers, the name's length and the name
+	CHECK(bytes[9] == 0x08);    // the nonce
+	CHECK(bytes[17] == 0x7E);   // the base
+	CHECK(bytes[27] == 0x58);   // the enchantment
+	CHECK(bytes[31] == 0x20);   // the charge it holds at most
+	CHECK(bytes[44] == 4);      // the name's length
+	CHECK(bytes[53] == 0x3C);   // the world
+	const auto back = Protocol::DecodeDroppedItem(bytes);
+	REQUIRE(back);
+	CHECK(*back == item);
+}
+
 // That code runs only in the game (the lane dropslope sees it there), so here it is held where it is written.
 TEST("drop placing: one function for a save, for leaving and for copies, and it never asks for our player's place")
 {
@@ -1503,6 +1530,9 @@ TEST("drop placing: one function for a save, for leaving and for copies, and it 
 	const auto revert = code.find("void RevertCoSave()");
 	REQUIRE(revert != std::string::npos);
 	CHECK(code.substr(revert, code.find("\n\t}\n", revert) - revert).contains("loadedOwed.clear()"));  // one save's items never come with another
+	const auto tend = body("void TendGraveyard(");
+	CHECK(tend.contains("LetGoOfWorld(ref)"));  // else each save far away leaves one more in every later save
+	CHECK(tend.find("LetGoOfWorld(ref)") < tend.find("EngineDelete::Delete("));
 	const auto save = body("void PlaceForSave()");
 	const auto leave = body("void TendReturns()");
 	CHECK(save.contains("PlaceItem(item, "));

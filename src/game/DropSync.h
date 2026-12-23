@@ -73,6 +73,8 @@ namespace DropSync
 	inline constexpr std::uint32_t COSAVE_DROPS = 0x52444B53;  // "SKDR"
 	inline constexpr std::uint32_t COSAVE_DROPS_VERSION = 1;
 	inline constexpr std::uint32_t COSAVE_OWED = 0x4F444B53;  // "SKDO"
+	// Raise it when the wire's DroppedItem changes, which the record is written as, and read the old one too (a unit test holds
+	// the layout).
 	inline constexpr std::uint32_t COSAVE_OWED_VERSION = 1;
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);

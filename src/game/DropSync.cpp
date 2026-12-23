@@ -119,6 +119,7 @@ namespace DropSync
 			DroppedItem   item;
 			RE::FormID    copy = 0;
 			std::uint64_t session = 0;
+			int           tries = 0;  // it failed this often already
 		};
 
 		bool          installed = false;
@@ -489,8 +490,14 @@ namespace DropSync
 				BuryNow(ref, a_item.base, Clock::now());
 				return nullptr;
 			}
-			Dress(ref, a_item);
-			Own(ref, owner);
+			try {
+				Dress(ref, a_item);
+				Own(ref, owner);
+			} catch (const std::exception& e) {
+				logs::error("Drops: {:08X} x {}, placed as {:08X}, could not be given what it had: {}", a_item.base, a_item.count, ref->GetFormID(), e.what());
+				BuryNow(ref, a_item.base, Clock::now());  // half an item is none: the caller has another way for it
+				return nullptr;
+			}
 			return ref;
 		}
 
@@ -601,6 +608,21 @@ namespace DropSync
 		}
 
 		// The references on their way out: disabled, then deleted (EngineDelete.h) a second and some ticks later.
+		// One placed outdoors in a cell not in memory is persistent and kept with the world (PlaceItem). The delete takes no persistent
+		// one out of the changes a save holds (+2E3DE0), nor may the collector have it, so each would stay in every later save. The
+		// engine's own setter ends that: the flag goes, and the reference leaves the world's cell (+2E4B20, then +310800), as the
+		// engine does before it deletes one (+617F50).
+		void LetGoOfWorld(RE::TESObjectREFR* a_ref)
+		{
+			if (!FormIds::IsRuntime(a_ref->GetFormID()) || (a_ref->GetFormFlags() & RE::TESForm::RecordFlags::kPersistent) == 0) {
+				return;
+			}
+			NoteThread("a copy kept with the world let go of");
+			using SetPersistentFn = void (*)(RE::TESObjectREFR*, bool);
+			static REL::Relocation<SetPersistentFn> setPersistent{ REL::RelocationID(19182, 19597) };  // +2E4B20; SE +28A990
+			setPersistent(a_ref, false);
+		}
+
 		void TendGraveyard(Clock::time_point a_now, bool a_saving)
 		{
 			const auto ticks = GameThread::Ticks();
@@ -628,6 +650,11 @@ namespace DropSync
 				if (Retire::Next(facts) == Retire::Step::kDelete) {
 					NoteThread("a copy deleted");
 					const RE::NiPointer<RE::TESObjectREFR> held{ ref };
+					if (a_saving || !LocalPlayer::InWorld()) {
+						++it;  // not now; disabled and named by the save as it is
+						continue;
+					}
+					LetGoOfWorld(ref);
 					if (EngineDelete::Delete(ref, EngineDelete::Kind::kItem, a_saving) == EngineDelete::Done::kWait) {
 						++it;  // a save being written, or a load: asked again at a later tick
 						continue;
@@ -680,7 +707,7 @@ namespace DropSync
 				}
 			}
 			std::vector<RE::FormID> given;  // the IDs of those placed here: no later one's copy
-			for (const auto& back : backs) {
+			for (const auto& back : backs) try {
 				if (const auto copy = Ref(back.copy, back.item.base); copy && InWorld(copy) && std::ranges::find(given, back.copy) == given.end()) {
 					NoteThread("a copy made our own again");
 					copy->SetActivationBlocked(false);
@@ -702,6 +729,11 @@ namespace DropSync
 				// and loaded later in that session, sends this entry). One that could not be given back stays out.
 				record.Unmade(back.session, back.item.nonce);
 				++counts.returned;
+			} catch (const std::exception& e) {  // the others still go back, and this one is tried again at the next tick
+				logs::error("Drops: ours ({:08X} x {}) failed to go back ({} of 3): {}", back.item.base, back.item.count, back.tries + 1, e.what());
+				if (back.tries < 2) {
+					returns.push_back({ back.item, 0, back.session, back.tries + 1 });
+				}
 			}
 		}
 
@@ -757,7 +789,6 @@ namespace DropSync
 			if (!owed.empty()) {
 				logs::warn("Save: {} of our {} item(s) lying in the session have no place to lie in this save; it keeps them for our pack", owed.size(), items.size());
 			}
-		}
 		}
 
 		void Send(std::vector<std::uint8_t> a_packet)
