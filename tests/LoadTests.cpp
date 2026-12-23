@@ -44,6 +44,23 @@ TEST("load: no module is told that the world goes, or that another is here, stra
 	for (const auto& name : messages) {
 		Test::Fail(__FILE__, __LINE__, name + " is called in OnSKSEMessage, which hears of a refused load too: call it in LeaveWorld or LoadedWorld");
 	}
+	// Under the two messages of a load, only these are called at all, whatever a module's function is named.
+	const auto body = Body(main, "void OnSKSEMessage(");
+	for (const std::string_view message : { "kPreLoadGame:", "kPostLoadGame:" }) {
+		const auto from = body.find(message);
+		REQUIRE(from != std::string::npos);
+		const auto part = body.substr(from, body.find("\n\t\t\tbreak;", from) - from);
+		static const std::regex  module{ R"((\w+)::\w+\()" };
+		std::size_t              calls = 0;
+		for (auto it = std::sregex_iterator(part.begin(), part.end(), module); it != std::sregex_iterator(); ++it) {
+			++calls;
+			const auto name = (*it)[1].str();
+			if (name != "logs" && name != "PlayerCharacter" && name != "LoadCall") {
+				Test::Fail(__FILE__, __LINE__, it->str() + "...) is called under " + std::string{ message } + ", for a refused load too");
+			}
+		}
+		CHECK(calls > 0);
+	}
 	// Every other place is one of those above, or the main menu's own (WatchNewWorld).
 	std::size_t known = messages.size() + Told(Body(main, "void WatchNewWorld()")).size();
 	for (const auto head : TOLD_IN) {
@@ -100,7 +117,9 @@ TEST("load: one that works leaves the world once, as the game empties it, and th
 	(void)load.Asked("Refused", true, true);
 	(void)load.End(false);
 	CHECK(!load.Asked("Save2", false, true));
+	CHECK(!load.Left());
 	CHECK(load.Leaves());
+	CHECK(load.Left());
 	CHECK(!load.Leaves());
 	CHECK(load.Name() == "Save2");
 	CHECK(!load.Died());
@@ -129,7 +148,7 @@ TEST("load: main leaves the world as the game empties it, and tells nobody of a 
 	const auto messages = Body(main, "void OnSKSEMessage(");
 	CHECK(messages.contains("if (load.Asked(MessageText(a_msg), died, LoadCall::Installed())) {\n\t\t\t\t\tLeaveWorld();\n\t\t\t\t}"));
 	CHECK(messages.contains("switch (load.End(a_msg->data != nullptr)) {"));
-	CHECK(messages.contains("case LoadRules::Ended::kLoaded:\n\t\t\t\tLoadedWorld(true);\n\t\t\t\tbreak;"));
+	CHECK(messages.contains("\t\t\t\tLoadedWorld(true);\n\t\t\t\tbreak;"));
 	CHECK(messages.contains("case LoadRules::Ended::kBroken:\n\t\t\t\tLoadedWorld(false);\n\t\t\t\tbreak;"));
 	const auto count = [&](std::string_view a_call) {
 		std::size_t found = 0;

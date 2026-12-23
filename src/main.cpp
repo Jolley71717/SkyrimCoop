@@ -238,7 +238,7 @@ namespace
 		QuestRewards::AfterLoad(true);
 		WorldClock::AfterLoad();
 		Conversations::AfterLoad();
-		LootSync::AfterLoad();
+		LootSync::AfterLoad(true);
 		DropSync::NewGame();
 		MapShare::AfterLoad();
 		Pickups::NewGame();
@@ -460,6 +460,9 @@ namespace
 			logs::info("Load: {}", a_msg->data ? "done" : "failed");
 			switch (load.End(a_msg->data != nullptr)) {
 			case LoadRules::Ended::kLoaded:
+				if (!load.Left()) {
+					logs::warn("Load: it worked, but the game was not seen to empty the world for it: what we keep of the old one was let go by SKSE's revert alone");
+				}
 				LoadedWorld(true);
 				break;
 			case LoadRules::Ended::kBroken:

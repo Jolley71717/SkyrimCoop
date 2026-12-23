@@ -33,6 +33,9 @@ namespace LoadRules
 		// The world goes now. True once for each load.
 		[[nodiscard]] bool Leaves() { return !std::exchange(left, true); }
 
+		// Whether the world was let go for this load. A load that worked without it (nothing known does that) is one to say in the log.
+		[[nodiscard]] bool Left() const { return left; }
+
 		// SKSE's kPostLoadGame, with whether the load worked.
 		[[nodiscard]] Ended End(bool a_worked)
 		{

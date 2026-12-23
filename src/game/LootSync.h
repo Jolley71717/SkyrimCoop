@@ -54,7 +54,7 @@ namespace LootSync
 	// screen still up), not from when the ask can go out. BeforeLoad names the save, as the game leaves the world for it.
 	// a_worked false: the load failed, so there is no new world, and nothing changes.
 	void BeforeLoad(std::string_view a_name);
-	void AfterLoad(bool a_worked = true);
+	void AfterLoad(bool a_worked);
 
 	// A save is about to be written (SKSE's kSaveGame, between frames), before NpcSync::BeforeSave takes the copies of
 	// spawns out of it: our player's takes since the last frame are read now, so a take from a spawn's body is named by
