@@ -256,6 +256,8 @@ TEST("keeps: a guard that waits a minute in the world is told of once and looked
 	frames(std::chrono::seconds{ 3 }, true);
 	CHECK(watch.TellPlayer());
 	CHECK(!watch.TellPlayer());
+	CHECK(!watch.AskNow(UNLINKED, now));  // 3 s after the last look
+	frames(std::chrono::seconds{ 3 }, true);
 	CHECK(watch.AskNow(UNLINKED, now));
 	CHECK(!watch.AskNow(UNLINKED, now + GUARD_AGAIN_LONG / 2));
 	CHECK(watch.AskNow(UNLINKED, now + GUARD_AGAIN_LONG));
