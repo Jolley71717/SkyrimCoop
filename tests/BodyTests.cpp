@@ -598,6 +598,18 @@ TEST("body bones: a copy with a broken bone is not laid at all, never without th
 	CHECK(BodyRules::NeedsLaying(stretched, Skeleton()));
 }
 
+TEST("body bones: a broken rotation read from physics stays broken; one a little off is brought to length 1")
+{
+	for (const auto& broken : BrokenWays(Skeleton().front())) {
+		auto bone = broken;
+		bone.rot = BodyRules::RotationOf(broken.rot);
+		CHECK(BodyRules::Broken(bone));
+	}
+	const auto off = BodyRules::RotationOf({ 0.0f, 0.0f, 0.6f * 1.01f, 0.8f * 1.01f });
+	CHECK(std::fabs(off.z - 0.6f) < 0.0001f);
+	CHECK(std::fabs(off.w - 0.8f) < 0.0001f);
+}
+
 TEST("body bones: a rest with a broken or far bone is refused whole, as it is made and as it is heard")
 {
 	auto far = Rest().bones[1];
@@ -815,7 +827,8 @@ TEST("body bones: in the game, a broken bone is counted and kept, and refuses th
 	REQUIRE(root);
 	const auto files = SourceTree::Code(*root, "src");
 	const auto has = [&](std::string_view a_text) { return std::ranges::any_of(files, [&](const auto& a_file) { return a_file.second.contains(a_text); }); };
+	CHECK(has("one.bone.rot = BodyRules::RotationOf("));
 	CHECK(has("counts.badPoses += std::ranges::count_if(found,"));
-	CHECK(has("if (BodyRules::AnyBroken(JustBones(bones))) {\n\t\t\t\treturn true;"));
+	CHECK(has("if (BodyRules::AnyBroken(JustBones(bones))) {\n\t\t\t\tlogs::info("));
 	CHECK(has("back.size() != fresh.size() || BodyRules::AnyBroken(back)"));
 }

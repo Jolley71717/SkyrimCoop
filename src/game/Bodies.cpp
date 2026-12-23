@@ -157,7 +157,7 @@ namespace Bodies
 				one.bone.x = p.x;
 				one.bone.y = p.y;
 				one.bone.z = p.z;
-				one.bone.rot = ObjectRules::Normalized({ q[0], q[1], q[2], q[3] });
+				one.bone.rot = BodyRules::RotationOf({ q[0], q[1], q[2], q[3] });
 			}
 			if (a_take == Take::kRagdoll) {
 				BodyRules::KeepRagdoll(found);
@@ -437,6 +437,7 @@ namespace Bodies
 				return false;  // not in its ragdoll yet
 			}
 			if (BodyRules::AnyBroken(JustBones(bones))) {
+				logs::info("Bodies: {:08X} is not pushed as it falls: a bone here has a broken pose", a_fall.key.id);
 				return true;  // no push without the broken bone, nor of it
 			}
 			const auto velocity = ToHavok(BodyRules::Capped({ a_fall.vx, a_fall.vy, a_fall.vz }));

@@ -59,6 +59,12 @@ namespace BodyRules
 	{
 		return !Protocol::InWorld(a_bone.x) || !Protocol::InWorld(a_bone.y) || !Protocol::InWorld(a_bone.z) || !Protocol::QuatHolds(a_bone.rot);
 	}
+	// A bone's rotation as physics has it: brought to length 1 if it is a rotation, else left as it is. Normalized makes "no
+	// rotation" of a broken one, which would pass for a whole bone.
+	[[nodiscard]] inline Protocol::Quat RotationOf(const Protocol::Quat& a_raw)
+	{
+		return Protocol::QuatHolds(a_raw) ? ObjectRules::Normalized(a_raw) : a_raw;
+	}
 	[[nodiscard]] inline bool AnyBroken(const std::vector<Protocol::Bone>& a_bones) { return std::ranges::any_of(a_bones, Broken); }
 
 	// Whether no two bones share a name (a bone named twice can't be told from its twin: the body is not laid).
