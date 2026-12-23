@@ -21,9 +21,10 @@ namespace Duels
 		using Word = Protocol::DuelWord;
 
 		DuelRules::Ours                ours;  // main thread
+		DuelRules::Aftermath           after;  // main thread
 		std::vector<Protocol::DuelSay> toSay;
 		bool                           toldOn = false;  // "Fight!" was said for this one
-		std::uint32_t                  begun = 0, won = 0, lost = 0;
+		std::uint32_t                  begun = 0, won = 0, lost = 0, ended = 0;  // ended: effects of a foe's taken off our player
 		std::atomic<std::uint32_t>     foe{ 0 };  // the stand-in whose harm counts
 		std::atomic<bool>              fighting{ false };
 
@@ -36,6 +37,43 @@ namespace Duels
 		{
 			auto name = RemotePlayers::NameOf(a_player);
 			return name.empty() ? std::format("player {}", a_player) : name;
+		}
+
+		// Every harmful effect on our player that a_standIn cast (0: nobody's), ended as the engine ends one: a poison, a fire, a
+		// paralysis, a drain. Main thread.
+		void EndHarmOf(std::uint32_t a_standIn)
+		{
+			const auto player = a_standIn != 0 ? RE::PlayerCharacter::GetSingleton() : nullptr;
+			const auto target = player && LocalPlayer::InWorld() ? player->AsMagicTarget() : nullptr;
+			const auto harms = [&](RE::ActiveEffect* a_effect) {
+				using Flag = RE::EffectSetting::EffectSettingData::Flag;
+				const auto base = a_effect ? a_effect->GetBaseObject() : nullptr;
+				if (!base || !base->data.flags.any(Flag::kHostile, Flag::kDetrimental) || a_effect->flags.any(RE::ActiveEffect::Flag::kDispelled)) {
+					return false;
+				}
+				const auto caster = a_effect->caster.get();
+				return caster && caster->GetFormID() == a_standIn;
+			};
+			std::uint32_t did = 0;
+			for (; target && did < 64; ++did) {  // the list is read afresh each time: an effect's end may end others
+				RE::ActiveEffect* next = nullptr;
+				if (const auto list = target->GetActiveEffectList()) {
+					for (const auto effect : *list) {
+						if (harms(effect)) {
+							next = effect;
+							break;
+						}
+					}
+				}
+				if (!next) {
+					break;
+				}
+				next->Dispel(true);
+			}
+			if (did != 0) {
+				ended += did;
+				logs::info("Duels: {} effect(s) of stand-in {:08X} on our player ended with the duel, or with the stand-in", did, a_standIn);
+			}
 		}
 
 		// What our player is told of it ("" for nothing).
@@ -76,11 +114,15 @@ namespace Duels
 
 	void Heard(const Protocol::DuelNews& a_news, std::uint32_t a_us)
 	{
+		const auto before = ours.With();
+		if (!ours.Heard(a_news, a_us, Clock::now())) {
+			logs::info("Duels: one with player {} began that our player did not agree to in this world: stopped", a_news.first == a_us ? a_news.second : a_news.first);
+			Say(Word::kStop);
+			return;
+		}
 		if (const auto text = NoticeOf(a_news, a_us); !text.empty()) {
 			Show(text);
 		}
-		const auto before = ours.With();
-		ours.Heard(a_news, a_us, Clock::now());
 		if (a_news.what == What::kBegan && ours.With() != 0) {
 			++begun;
 			toldOn = false;
@@ -109,6 +151,9 @@ namespace Duels
 		const auto id = ours.Foe(Clock::now());
 		const auto standIn = id != 0 ? RemotePlayers::StandInOf(id) : nullptr;
 		foe.store(standIn ? standIn->GetFormID() : 0, std::memory_order_relaxed);
+		if (LocalPlayer::InWorld()) {
+			EndHarmOf(after.Frame(standIn ? standIn->GetFormID() : 0, HostRules::FriendlyFire(), Clock::now()));
+		}
 		if (id != 0 && !toldOn) {
 			toldOn = true;
 			Show(Text::Get("duel.fight"));
@@ -128,26 +173,52 @@ namespace Duels
 		}
 	}
 
-	void ForgetWorld()
+	void ForgetWorld(bool a_gone)
 	{
-		if (ours.With() != 0 || ours.Asked() != 0) {
-			(void)ours.Lost();
+		// The last world's question or yes is not said any more, and what the server holds of it ends.
+		const auto asks = ours.Asks();
+		std::erase_if(toSay, [](const Protocol::DuelSay& a_say) { return a_say.word == Word::kAsk || a_say.word == Word::kYes; });
+		if (HostRules::Duels()) {
+			if (asks != 0) {
+				Say(Word::kNo, asks);
+			}
 			Say(Word::kStop);
+		}
+		ours.ForgetWorld();
+		if (a_gone) {
+			after.Clear();  // the effects went with it; in a world a failed load leaves, the next Frame ends them
 		}
 		foe.store(0, std::memory_order_relaxed);
 	}
 
+	void StandInGoes(std::uint32_t a_standIn)
+	{
+		if (a_standIn == 0) {
+			return;
+		}
+		auto mine = a_standIn;
+		(void)foe.compare_exchange_strong(mine, 0, std::memory_order_relaxed);  // nothing of it lands from here on
+		EndHarmOf(after.Gone(a_standIn, HostRules::FriendlyFire()));
+	}
+
 	void Clear()
 	{
+		foe.store(0, std::memory_order_relaxed);
+		EndHarmOf(after.Gone(0, HostRules::FriendlyFire()));
+		after.Clear();
 		ours.Clear();
 		toSay.clear();
-		foe.store(0, std::memory_order_relaxed);
 		fighting.store(false, std::memory_order_relaxed);
 	}
 
 	bool Harms(std::uint32_t a_standIn)
 	{
 		return DuelRules::Harms(HostRules::FriendlyFire(), foe.load(std::memory_order_relaxed), a_standIn);
+	}
+
+	bool EffectHarms(std::uint32_t a_standIn, std::int32_t a_archetype)
+	{
+		return DuelRules::EffectHarms(HostRules::FriendlyFire(), foe.load(std::memory_order_relaxed), a_standIn, a_archetype);
 	}
 
 	bool Any()
@@ -158,6 +229,11 @@ namespace Duels
 	const DuelRules::Ours& Ours()
 	{
 		return ours;
+	}
+
+	bool Fighting()
+	{
+		return ours.Fighting(Clock::now());
 	}
 
 	std::string Command(std::string_view a_args)
@@ -178,7 +254,7 @@ namespace Duels
 				return "error: duel [ask N | yes | no | stop]";
 			}
 		}
-		return std::format("allowed={} with={} on={} foe={:08X} asks={} asked={} begun={} won={} lost={}", HostRules::Duels() ? 1 : 0, ours.With(), ours.On(Clock::now()) ? 1 : 0,
-			foe.load(), ours.Asks(), ours.Asked(), begun, won, lost);
+		return std::format("allowed={} with={} on={} foe={:08X} asks={} asked={} begun={} won={} lost={} ended={}", HostRules::Duels() ? 1 : 0, ours.With(), ours.On(Clock::now()) ? 1 : 0,
+			foe.load(), ours.Asks(), ours.Asked(), begun, won, lost, ended);
 	}
 }

@@ -129,6 +129,19 @@ TEST("duels: another question takes the last one back, and so does a stop")
 	CHECK(Tell(book, BOB, Word::kYes, ANN).empty());
 	CHECK((Tell(book, ANN, Word::kStop) == Said{ { CAROL, { What::kTakenBack, ANN, CAROL } }, { ANN, { What::kTakenBack, ANN, CAROL } } }));
 	CHECK(Tell(book, CAROL, Word::kYes, ANN).empty());
+	// Neither is asked again at once: a question taken back over and over is a question over and over.
+	for (const auto who : { BOB, CAROL }) {
+		CHECK((Tell(book, ANN, Word::kAsk, who, T0 + 29s) == Said{ { ANN, { What::kCannot, ANN, who } } }));
+	}
+	CHECK(Tell(book, ANN, Word::kAsk, CAROL, T0 + 30s).size() == 2u);
+}
+
+TEST("duels: a question that ends with no word of the asker's can be asked again at once")
+{
+	DuelBook book;
+	(void)Tell(book, ANN, Word::kAsk, BOB);
+	(void)book.Off();
+	CHECK(Tell(book, ANN, Word::kAsk, BOB).size() == 2u);
 }
 
 TEST("duels: one that begins ends what both had asked others, and what others asked them")
@@ -185,13 +198,15 @@ TEST("duels: once our player is down nothing more counts, before the server has 
 {
 	Ours ours;
 	CHECK(!ours.Lost());  // no duel
+	ours.Heard({ What::kWaits, ANN, BOB }, ANN, T0);
 	ours.Heard({ What::kBegan, ANN, BOB }, ANN, T0);
 	CHECK(ours.Foe(T0 + 3s) == BOB);
 	CHECK(ours.Lost());
 	CHECK(!ours.Lost());  // said once
 	CHECK(ours.Foe(T0 + 3s) == 0u);
 	ours.Heard({ What::kWon, BOB, ANN }, ANN, T0);
-	ours.Heard({ What::kBegan, ANN, BOB }, ANN, T0 + 60s);
+	ours.Heard({ What::kAsked, BOB, ANN }, ANN, T0 + 60s);
+	ours.Heard({ What::kBegan, BOB, ANN }, ANN, T0 + 60s);
 	CHECK(ours.Foe(T0 + 63s) == BOB);
 	ours.Clear();
 	CHECK(ours.With() == 0u);
@@ -214,6 +229,97 @@ TEST("duels: our game knows whose answer is waited for, and forgets a question h
 	CHECK(asked.Asks() == 0u);
 }
 
+TEST("duels: one that began counts only with who asked our player, or was asked, in this world")
+{
+	Ours ours;
+	CHECK(!ours.Heard({ What::kBegan, ANN, BOB }, BOB, T0));  // out of nowhere
+	CHECK(ours.With() == 0u);
+	ours.Heard({ What::kAsked, CAROL, BOB }, BOB, T0);
+	CHECK(!ours.Heard({ What::kBegan, ANN, BOB }, BOB, T0));  // another's
+	CHECK(ours.Heard({ What::kBegan, ANN, CAROL }, BOB, T0));  // others': nothing of ours to refuse
+	CHECK(ours.With() == 0u);
+	ours.ForgetWorld();
+	CHECK(ours.Asks() == 0u);
+	CHECK(!ours.Heard({ What::kBegan, CAROL, BOB }, BOB, T0));  // said yes to before the load
+	ours.Heard({ What::kWaits, BOB, ANN }, BOB, T0);
+	ours.ForgetWorld();
+	CHECK(ours.Asked() == 0u);
+	CHECK(!ours.Heard({ What::kBegan, BOB, ANN }, BOB, T0));
+	CHECK(ours.Foe(T0 + 3s) == 0u);
+}
+
+TEST("duels: a load ends the harm of the one that is on, and a down after it is no duel's")
+{
+	Ours ours;
+	ours.Heard({ What::kAsked, ANN, BOB }, BOB, T0);
+	CHECK(ours.Heard({ What::kBegan, ANN, BOB }, BOB, T0));
+	CHECK(ours.Foe(T0 + 3s) == ANN);
+	ours.ForgetWorld();
+	CHECK(ours.Foe(T0 + 3s) == 0u);
+	CHECK(!ours.Fighting(T0 + 3s));
+	ours.Heard({ What::kOver, ANN, BOB }, BOB, T0 + 4s);
+	CHECK(ours.With() == 0u);
+}
+
+TEST("duels: a down is a duel's from the yes to a moment after the end")
+{
+	Ours ours;
+	CHECK(!ours.Fighting(T0));
+	ours.Heard({ What::kAsked, ANN, BOB }, BOB, T0);
+	CHECK(!ours.Fighting(T0));
+	ours.Heard({ What::kBegan, ANN, BOB }, BOB, T0);
+	CHECK(ours.Fighting(T0));  // the server has them fight already
+	CHECK(ours.Fighting(T0 + 600s));
+	ours.Heard({ What::kWon, BOB, ANN }, BOB, T0 + 600s);  // both went down: theirs was heard first
+	CHECK(ours.Fighting(T0 + 602s));
+	CHECK(!ours.Fighting(T0 + 603s));
+}
+
+TEST("duels: what still burns of the foe's is taken off at the end, for a moment, and never with friendly fire on")
+{
+	constexpr std::uint32_t FOE = 0xFF000801, AGAIN = 0xFF000802;
+	DuelRules::Aftermath after;
+	CHECK(after.Frame(0, false, T0) == 0u);
+	CHECK(after.Frame(FOE, false, T0) == 0u);
+	CHECK(after.Frame(FOE, false, T0 + 60s) == 0u);
+	CHECK(after.Frame(0, false, T0 + 61s) == FOE);
+	CHECK(after.Frame(0, false, T0 + 62s) == FOE);  // one that landed as it ended
+	CHECK(after.Frame(0, false, T0 + 63s) == 0u);
+	// The foe's stand-in placed anew in the middle of it: the old one's.
+	(void)after.Frame(FOE, false, T0 + 70s);
+	CHECK(after.Frame(AGAIN, false, T0 + 71s) == FOE);
+	CHECK(after.Frame(0, false, T0 + 72s) == AGAIN);
+	// Friendly fire on: theirs burns on, as everyone's does.
+	DuelRules::Aftermath fire;
+	(void)fire.Frame(FOE, true, T0);
+	CHECK(fire.Frame(0, true, T0) == 0u);
+}
+
+TEST("duels: what the foe's stand-in left goes with it, and with the session")
+{
+	constexpr std::uint32_t FOE = 0xFF000801, OTHER = 0xFF000802;
+	DuelRules::Aftermath after;
+	CHECK(after.Gone(FOE, false) == 0u);  // never hurt us
+	(void)after.Frame(FOE, false, T0);
+	CHECK(after.Gone(OTHER, false) == 0u);
+	CHECK(after.Gone(FOE, false) == FOE);
+	CHECK(after.Gone(FOE, false) == 0u);
+	(void)after.Frame(FOE, false, T0);
+	CHECK(after.Gone(0, false) == FOE);
+	(void)after.Frame(FOE, true, T0);
+	CHECK(after.Gone(FOE, true) == 0u);
+}
+
+TEST("duels: nobody's weapon is taken in one")
+{
+	constexpr std::uint32_t FOE = 0xFF000801;
+	CHECK(DuelRules::EffectHarms(false, FOE, FOE, EffectRules::kValueModifier));
+	CHECK(DuelRules::EffectHarms(false, FOE, FOE, EffectRules::kParalysis));
+	CHECK(!DuelRules::EffectHarms(false, FOE, FOE, EffectRules::kDisarm));
+	CHECK(!DuelRules::EffectHarms(false, FOE, 0xFF000802, EffectRules::kValueModifier));
+	CHECK(DuelRules::EffectHarms(true, 0, FOE, EffectRules::kDisarm));  // friendly fire is what it was
+}
+
 TEST("duels: harm counts from the foe's stand-in alone, or from any with friendly fire on")
 {
 	CHECK(Harms(false, 0xFF000801, 0xFF000801));
@@ -227,16 +333,20 @@ TEST("duels: every place that lets a friend's harm count asks whose it is")
 {
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	std::size_t asked = 0;
+	std::size_t asked = 0, landing = 0, goes = 0;
 	for (const auto& [file, text] : SourceTree::Code(*root, "src")) {
 		for (auto at = text.find("Duels::Harms("); at != std::string::npos; at = text.find("Duels::Harms(", at + 1)) {
 			++asked;
 		}
+		landing += text.find("Duels::EffectHarms(") != std::string::npos ? 1 : 0;
+		goes += text.find("Duels::StandInGoes(") != std::string::npos ? 1 : 0;
 		if (file.find("HostRules") == std::string::npos && file.find("Duels.cpp") == std::string::npos) {
 			CHECK(text.find("HostRules::FriendlyFire()") == std::string::npos);
 		}
 	}
-	CHECK(asked == 6u);
+	CHECK(asked == 5u);
+	CHECK(landing == 1u);  // an effect landing
+	CHECK(goes == 1u);     // and a stand-in on its way out
 }
 
 TEST("duels: the messages come back as they went, and nothing else is read")

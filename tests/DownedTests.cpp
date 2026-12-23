@@ -63,6 +63,58 @@ namespace
 	}
 }
 
+TEST("downed: one who goes down in a duel gets up by themselves, with no save loaded over it")
+{
+	const auto       t0 = Steady::time_point{} + 1h;
+	DownRules::Self  self;
+	auto             facts = Down();
+	facts.duel = true;
+	facts.downFor = 45s;
+	CHECK(self.Frame(facts, t0).wentDown);
+	CHECK(self.InDuel());
+	CHECK(self.SecondsLeft(t0) == 5);
+	facts.duel = false;  // the server has said who won
+	facts.noRecovery = true;
+	CHECK(!self.Frame(facts, t0 + 4999ms).ownUp);
+	const auto up = self.Frame(facts, t0 + 5s);
+	CHECK(up.ownUp);
+	CHECK(up.health);
+	CHECK(up.recovery);
+	CHECK(up.say);
+	CHECK(!up.kill);
+	CHECK(self.Now() == Phase::kGettingUp);
+	CHECK(self.Says() == Said::kGettingUp);
+	CHECK(!self.Help(t0 + 5s));  // on their way up
+	CHECK(!self.Frame(facts, t0 + 6s).standUp);
+	CHECK(self.Frame(facts, t0 + 6600ms).standUp);  // by hand when the engine does not, as a helped one
+	facts.down = false;
+	CHECK(self.Frame(facts, t0 + 7s).gotUp);
+	CHECK(self.counts.ownUps == 1u);
+	CHECK(self.counts.kills == 0u);
+	// The next one, no duel: help is waited for.
+	facts = Down();
+	CHECK(self.Frame(facts, t0 + 60s).wentDown);
+	CHECK(!self.InDuel());
+	CHECK(!self.Frame(facts, t0 + 66s).ownUp);
+	CHECK(self.SecondsLeft(t0 + 66s) == 39);
+	CHECK(self.Frame(facts, t0 + 105s).kill);
+}
+
+TEST("downed: the winner can still help the one down in a duel, and a long frame never kills them")
+{
+	const auto      t0 = Steady::time_point{} + 1h;
+	auto            facts = Down();
+	facts.duel = true;
+	DownRules::Self helped;
+	(void)helped.Frame(facts, t0);
+	CHECK(helped.Help(t0 + 2s));
+	DownRules::Self late;
+	(void)late.Frame(facts, t0);
+	const auto step = late.Frame(facts, t0 + 120s);
+	CHECK(step.ownUp);
+	CHECK(!step.kill);
+}
+
 // ---- the messages ----
 
 TEST("downed protocol: downs and helps read back as written, as messages 77 and 78 of protocol 27, and carry no forms")

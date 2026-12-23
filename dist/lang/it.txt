@@ -192,6 +192,7 @@ report.after_problem = Il gioco è andato in crash o si è bloccato, quindi una 
 report.failed = Impossibile scrivere la segnalazione di bug di SkyrimCoop. SkyrimCoop.log spiega perché.
 
 down.you = Sei a terra. Un amico che resta al tuo fianco può rialzarti. Hai {n} secondi.
+down.duel = Sei a terra. Tra un attimo ti rialzerai da solo.
 down.left = Restano {n} secondi perché un amico ti rialzi.
 down.friend = {player} è a terra. Resta al suo fianco per rialzarlo.
 down.helping = Stai rialzando {player}...

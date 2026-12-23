@@ -34,6 +34,7 @@ namespace DownRules
 	using namespace std::chrono_literals;
 
 	inline constexpr auto  BLEED_OUT = 45s;           // unless the host says another (Facts::downFor): down this long with no help: the death
+	inline constexpr auto  DUEL_DOWN = 5s;            // down in a duel: up by themselves after this long, no save lost over it
 	inline constexpr auto  HELP_TIME = 2s;            // a friend this long within HELP_RANGE helps us up
 	inline constexpr float HELP_RANGE = 300.0f;       // game units (about four metres) from where the friend lies
 	inline constexpr auto  HELP_AGAIN = 3s;           // a helper asks again no sooner (its first was lost, or came late)
@@ -97,6 +98,7 @@ namespace DownRules
 	struct Facts
 	{
 		bool friends = false;        // another player is in the session
+		bool duel = false;           // our player fights a duel (Duels::Fighting)
 		std::chrono::seconds downFor{ BLEED_OUT };  // the host's rule (HostRules::DownFor)
 		bool ours = false;           // our essential flag is on (set by us)
 		bool elsewise = false;       // essential (or protected) for another reason: a quest, a mod, the console
@@ -115,6 +117,7 @@ namespace DownRules
 		bool noRecovery = false;        // the engine must not stand them up on its own (went down)
 		bool recovery = false;          // it may again (helped, or up)
 		bool wentDown = false;
+		bool ownUp = false;             // up by themselves: they went down in a duel
 		bool health = false;            // give HEALTH_ON_UP of the most health (helped)
 		bool standUp = false;           // end the bleedout by hand (the engine's own get-up did not come)
 		bool flagless = false;          // (with standUp) the down was no flag's: a save made while down, loaded
@@ -131,6 +134,7 @@ namespace DownRules
 		std::uint64_t downs = 0;
 		std::uint64_t helped = 0;       // helps taken
 		std::uint64_t helpsRefused = 0; // helps that came while not waiting
+		std::uint64_t ownUps = 0;       // got up with nobody's help: a duel's down
 		std::uint64_t gotUp = 0;
 		std::uint64_t flagless = 0;     // downs no flag held (a save made while down, loaded): stood up
 		std::uint64_t upElsewise = 0;   // stood up by another path while down (a console, a script): taken as up
@@ -155,6 +159,7 @@ namespace DownRules
 			case Phase::kUp:
 				if (a_facts.down && a_facts.ours && !a_facts.dead) {
 					phase = Phase::kDown;
+					duel = a_facts.duel;
 					downAt = a_now;
 					reminded = 0;
 					saidAt = a_now;
@@ -199,6 +204,12 @@ namespace DownRules
 				keepOurs(a_facts, step);  // put back after a save took it off
 				if (!a_facts.noRecovery) {
 					step.noRecovery = true;  // the same
+				}
+				if (duel && a_now - downAt >= DUEL_DOWN) {
+					StartUp(a_now);
+					++counts.ownUps;
+					step.ownUp = step.health = step.recovery = step.say = true;
+					break;
 				}
 				if (a_now - downAt >= bleedOutAfter) {
 					phase = Phase::kBledOut;
@@ -299,11 +310,7 @@ namespace DownRules
 				++counts.helpsRefused;
 				return false;
 			}
-			phase = Phase::kGettingUp;
-			gettingUp = Clock::duration::zero();
-			standUpAt.reset();
-			helpedAt = a_now;
-			last = a_now;  // the get-up's play time counts from the help
+			StartUp(a_now);
 			++counts.helped;
 			helpPending = true;
 			return true;
@@ -334,13 +341,14 @@ namespace DownRules
 		{
 			return phase == Phase::kDown ? Said::kWaiting : phase == Phase::kGettingUp ? Said::kGettingUp : Said::kUp;
 		}
+		[[nodiscard]] bool InDuel() const { return phase == Phase::kDown && duel; }
 		[[nodiscard]] bool WaitsForHelp() const { return phase == Phase::kDown; }
 		[[nodiscard]] int SecondsLeft(Clock::time_point a_now) const
 		{
 			if (phase != Phase::kDown) {
 				return 0;
 			}
-			const auto left = std::chrono::duration_cast<std::chrono::seconds>(bleedOutAfter - (a_now - downAt) + 999ms).count();
+			const auto left = std::chrono::duration_cast<std::chrono::seconds>((duel ? DUEL_DOWN : bleedOutAfter) - (a_now - downAt) + 999ms).count();
 			return static_cast<int>(std::clamp<long long>(left, 0, 0xFFFF));
 		}
 
@@ -348,6 +356,15 @@ namespace DownRules
 
 	private:
 		std::chrono::seconds bleedOutAfter{ BLEED_OUT };
+
+		void StartUp(Clock::time_point a_now)
+		{
+			phase = Phase::kGettingUp;
+			gettingUp = Clock::duration::zero();
+			standUpAt.reset();
+			helpedAt = a_now;
+			last = a_now;  // the get-up's play time counts from here
+		}
 
 		void keepOurs(const Facts& a_facts, Step& a_step) const
 		{
@@ -371,6 +388,7 @@ namespace DownRules
 		Clock::time_point                helpedAt{};
 		Clock::duration                  gettingUp{};
 		Clock::duration                  flagless{};  // play time down with no flag, while up
+		bool                             duel = false;  // this down is a duel's
 		int                              reminded = 0;
 		bool                             helpPending = false;
 		std::optional<Clock::time_point> last;

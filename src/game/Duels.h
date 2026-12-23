@@ -20,17 +20,25 @@ namespace Duels
 	void Frame(const SendFn& a_send);
 	// The next Frame sends it.
 	void Say(Protocol::DuelWord a_word, std::uint32_t a_player = 0);
-	// A load or a new game: our player's duel, and what they asked, is over.
-	void ForgetWorld();
+	// A load or a new game: our player's duel, and what they asked or were asked, is over. a_gone: the old world is gone; not
+	// yet before a load, which may fail.
+	void ForgetWorld(bool a_gone = true);
+	// The session's end.
 	void Clear();
+	// That stand-in is about to be taken away: what the foe's left on our player goes with it. Main thread, while it is there.
+	void StandInGoes(std::uint32_t a_standIn);
 
 	// Any thread, with no lock: whether harm between our player and that stand-in counts (the host's friendly fire, or our duel).
 	[[nodiscard]] bool Harms(std::uint32_t a_standIn);
+	// ... and that stand-in's effect of that kind (EffectRules::Archetype) on our player: in a duel, all but a Disarm.
+	[[nodiscard]] bool EffectHarms(std::uint32_t a_standIn, std::int32_t a_archetype);
 	// Whether it can between our player and any friend at all, a duel's first seconds included.
 	[[nodiscard]] bool Any();
 
 	// Main thread.
 	[[nodiscard]] const DuelRules::Ours& Ours();
+	// Whether our player, going down now, goes down in a duel.
+	[[nodiscard]] bool Fighting();
 
 	// Developer channel `duel [ask N | yes | no | stop]`.
 	[[nodiscard]] std::string Command(std::string_view a_args);

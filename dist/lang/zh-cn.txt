@@ -192,6 +192,7 @@ report.after_problem = 游戏崩溃或卡死了，已准备好可附上的 Skyri
 report.failed = 无法生成 SkyrimCoop 错误报告。原因见 SkyrimCoop.log。
 
 down.you = 你倒下了。留在你身边的朋友可以扶你起来。你还有 {n} 秒。
+down.duel = 你倒下了。片刻后你会自己站起来。
 down.left = 还剩 {n} 秒让朋友扶你起来。
 down.friend = {player} 倒下了。留在其身边即可扶其起来。
 down.helping = 正在扶起 {player}...

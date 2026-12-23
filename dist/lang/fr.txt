@@ -192,6 +192,7 @@ report.after_problem = Le jeu a planté ou s'est figé, un rapport de bug Skyrim
 report.failed = Le rapport de bug SkyrimCoop n'a pas pu être écrit. SkyrimCoop.log indique pourquoi.
 
 down.you = Vous êtes à terre. Un ami qui reste à vos côtés peut vous relever. Il vous reste {n} secondes.
+down.duel = Vous êtes à terre. Vous vous relèverez tout seul dans un instant.
 down.left = Plus que {n} secondes pour qu'un ami vous relève.
 down.friend = {player} est à terre. Restez à ses côtés pour le relever.
 down.helping = Vous relevez {player}...

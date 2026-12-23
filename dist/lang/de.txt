@@ -192,6 +192,7 @@ report.after_problem = Das Spiel ist abgestürzt oder eingefroren, darum liegt e
 report.failed = Der SkyrimCoop-Fehlerbericht konnte nicht geschrieben werden. In SkyrimCoop.log steht, warum.
 
 down.you = Du bist am Boden. Ein Freund, der bei dir bleibt, kann dir aufhelfen. Du hast {n} Sekunden.
+down.duel = Du bist am Boden. Du stehst gleich von selbst wieder auf.
 down.left = Noch {n} Sekunden, bis dir ein Freund aufhelfen muss.
 down.friend = {player} ist am Boden. Bleib bei ihm, um ihm aufzuhelfen.
 down.helping = Du hilfst {player} auf ...

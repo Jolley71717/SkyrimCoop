@@ -192,6 +192,7 @@ report.after_problem = Gra uległa awarii lub zawiesiła się, więc zgłoszenie
 report.failed = Nie udało się zapisać zgłoszenia błędu SkyrimCoop. Powód jest w SkyrimCoop.log.
 
 down.you = Leżysz. Przyjaciel, który zostanie przy tobie, może cię podnieść. Masz {n} sekund.
+down.duel = Leżysz. Za chwilę podniesiesz się bez pomocy.
 down.left = Zostało {n} sekund, by przyjaciel cię podniósł.
 down.friend = {player} leży. Zostań przy nim, aby go podnieść.
 down.helping = Podnosisz gracza {player}...

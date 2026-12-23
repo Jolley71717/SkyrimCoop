@@ -214,6 +214,7 @@ namespace Text
 
 		// --- A player brought down and helped up (src/game/Downed.cpp), on the screen's top left ---
 		{ "down.you", "You are down. A friend who stays by your side can help you up. You have {n} seconds." },
+		{ "down.duel", "You are down. You get up by yourself in a moment." },
 		{ "down.left", "{n} seconds left for a friend to help you up." },
 		{ "down.friend", "{player} is down. Stay by their side to help them up." },
 		{ "down.helping", "Helping {player} up..." },

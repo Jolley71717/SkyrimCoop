@@ -192,6 +192,7 @@ report.after_problem = ゲームがクラッシュまたはフリーズしたた
 report.failed = SkyrimCoopのバグ報告を作成できませんでした。理由は SkyrimCoop.log を参照してください。
 
 down.you = あなたは倒れました。そばにいる仲間が助け起こせます。残り {n} 秒です。
+down.duel = あなたは倒れました。まもなく自力で起き上がります。
 down.left = 仲間に助け起こしてもらうまで残り {n} 秒。
 down.friend = {player} が倒れました。そばにいて助け起こしてください。
 down.helping = {player} を助け起こしています...

@@ -1,8 +1,8 @@
 # A duel, all the way into this game: the bot hosts and allows duels, asks our player, and only from the yes on do its blows
 # and its spell take health, a third player's never. Our player goes down in it, which ends it: the next blow of the bot's
-# takes nothing. Then one of ours that is refused, and one that is stopped. About four minutes. docs/DESIGN.md, "Duels".
+# takes nothing. A poison of the bot's ends with the next one. Then one of ours that is refused, and one that is stopped. About five minutes. docs/DESIGN.md, "Duels".
 #   tools\fastlane\fastlane.ps1 duel -GoTo 'cow Tamriel -4 -6'
-# Stand outdoors on flat open ground, nobody near. Our player goes down once: load the save again after.
+# Stand outdoors on flat open ground, nobody near. Our player goes down once, and gets up by themselves.
 # Gaps: the bot has no health, so what our blow does to a real friend is not seen; no guard is near.
 title a duel: asked, accepted, only those two, over when one is down
 server --host-identity B075
@@ -71,14 +71,31 @@ wait until game 'Duels: won .players $FOE and $ME.' 5
 wait until bot:third 'duel won $FOE $ME' 5 -- the third hears who won
 dev duel
 expect reply 'with=0 on=0 foe=00000000 .*lost=1' -- over
-tell bot:foe help $ME
-wait until game 'Downed: our player is up again' 15 -- the winner helps the loser up
+wait until game 'Downed: our player gets up by themselves' 8 -- nobody helps
+wait until game 'Downed: our player is up again' 15
 dev console player.restoreav health 1000
 expect engine 14 health >= 999 3
 wait 3
 tell bot:foe swing
 wait 2
 expect engine 14 health >= 999 -- nothing counts after it
+
+step poison
+need game
+tell bot:foe duel ask $ME
+wait until game 'Duels: asked .players $FOE and $ME.' 5
+dev duel yes
+wait until game 'Duels: on, with player $FOE ' 10
+tell bot:foe healplayer 0 00073F37 2 -- a poison that takes 2 a second for 20 s
+wait 4
+expect engine 14 health <= 996 -- it burns
+dev duel stop
+wait until game 'Duels: over .players $FOE and $ME.' 5
+wait until game 'Duels: [1-9][0-9]* effect.s. of stand-in [0-9A-F]{8} on our player ended' 3
+dev console player.restoreav health 1000
+expect engine 14 health >= 999 3
+wait 5
+expect engine 14 health >= 999 -- it burns no more
 
 step ours
 need game

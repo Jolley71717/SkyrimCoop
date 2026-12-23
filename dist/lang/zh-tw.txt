@@ -192,6 +192,7 @@ report.after_problem = 遊戲當機或卡住了，已準備好可附上的 Skyri
 report.failed = 無法產生 SkyrimCoop 錯誤回報。原因見 SkyrimCoop.log。
 
 down.you = 你倒下了。留在你身邊的朋友可以扶你起來。你還有 {n} 秒。
+down.duel = 你倒下了。片刻後你會自己站起來。
 down.left = 還剩 {n} 秒讓朋友扶你起來。
 down.friend = {player} 倒下了。留在其身邊即可扶其起來。
 down.helping = 正在扶起 {player}...

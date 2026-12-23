@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 // Who asked whom for a duel and who fights one (docs/DESIGN.md, "Duels"): the server's book, free of the network
@@ -17,7 +18,7 @@ public:
 	using What = Protocol::DuelWhat;
 
 	static constexpr std::chrono::seconds ANSWER_WITHIN{ 30 };
-	// After a no, or no answer, the same player is not asked by the same one for this long.
+	// After a no, no answer, or a question taken back, the same player is not asked by the same one for this long.
 	static constexpr std::chrono::seconds ASK_AGAIN{ 30 };
 
 	struct Told
@@ -57,7 +58,7 @@ public:
 			}
 			break;
 		case Protocol::DuelWord::kStop:
-			TakeBack(out, a_from);
+			TakeBack(out, a_from, a_now);
 			Over(out, a_from);
 			break;
 		}
@@ -169,7 +170,7 @@ private:
 			a_out.push_back({ a_from, { What::kCannot, a_from, a_to } });
 			return;
 		}
-		TakeBack(a_out, a_from);
+		TakeBack(a_out, a_from, a_now);
 		asks.push_back({ a_from, a_to, a_now + ANSWER_WITHIN });
 		a_out.push_back({ a_to, { What::kAsked, a_from, a_to } });
 		a_out.push_back({ a_from, { What::kWaits, a_from, a_to } });
@@ -189,8 +190,8 @@ private:
 		std::erase_if(asks, [&](const Open& a_ask) { return a_ask.asker == a_asker; });
 	}
 
-	// What a player asked: the one asked is told that it is off.
-	void TakeBack(Said& a_out, std::uint32_t a_asker)
+	// What a player asked: the one asked is told that it is off. a_now: they took it back themselves.
+	void TakeBack(Said& a_out, std::uint32_t a_asker, std::optional<Clock::time_point> a_now = std::nullopt)
 	{
 		std::erase_if(asks, [&](const Open& a_ask) {
 			if (a_ask.asker != a_asker) {
@@ -198,6 +199,9 @@ private:
 			}
 			a_out.push_back({ a_ask.asked, { What::kTakenBack, a_ask.asker, a_ask.asked } });
 			a_out.push_back({ a_ask.asker, { What::kTakenBack, a_ask.asker, a_ask.asked } });
+			if (a_now) {
+				refused.push_back({ a_ask.asker, a_ask.asked, *a_now + ASK_AGAIN });
+			}
 			return true;
 		});
 	}

@@ -202,6 +202,7 @@ report.after_problem = The game crashed or froze, so a SkyrimCoop bug report is 
 report.failed = The SkyrimCoop bug report could not be written. SkyrimCoop.log says why.
 
 down.you = You are down. A friend who stays by your side can help you up. You have {n} seconds.
+down.duel = You are down. You get up by yourself in a moment.
 down.left = {n} seconds left for a friend to help you up.
 down.friend = {player} is down. Stay by their side to help them up.
 down.helping = Helping {player} up...

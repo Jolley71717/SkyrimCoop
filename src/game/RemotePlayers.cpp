@@ -1474,7 +1474,7 @@ namespace RemotePlayers
 			const bool helpsUs = casterRemote && target && target->IsPlayerRef() &&
 			                     EffectRules::HelpsPlayer(archetype, harmful, a_data.magicItem && a_data.magicItem->GetCastingType() == RE::MagicSystem::CastingType::kConstantEffect);
 			switch (PeaceRules::JudgeMagic(casterRemote != nullptr, targetRemote != nullptr, onItself, StandInRules::MagicKept(onItself, archetype), helpsUs,
-				casterRemote && harmful && target && target->IsPlayerRef() && Duels::Harms(casterRemote->standInId))) {
+				casterRemote && harmful && target && target->IsPlayerRef() && Duels::EffectHarms(casterRemote->standInId, archetype))) {
 			case PeaceRules::Magic::kHarms:
 				if (friendsHurt.fetch_add(1, std::memory_order_relaxed) == 0) {
 					logs::info("Players: stand-in {:08X}'s spell harms our player, the first (friendly fire is on, or a duel)", casterRemote->standInId);
@@ -2221,6 +2221,7 @@ namespace RemotePlayers
 			const auto actor = a_remote.standIn.get();
 			const bool same = actor && actor->GetFormID() == a_remote.standInId;
 			if (same) {
+				Duels::StandInGoes(a_remote.standInId);
 				drive.Erase(actor.get());
 				ActorEngine::Forget(actor.get());
 				a_remote.body = {};

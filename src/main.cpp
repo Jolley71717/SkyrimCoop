@@ -422,7 +422,7 @@ namespace
 			Furniture::ForgetWorld();
 			Pairs::ForgetWorld();
 			Downed::ForgetWorld();
-			Duels::ForgetWorld();
+			Duels::ForgetWorld(false);
 			ControlsBack::ForgetWorld();
 			WayBack::ForgetWorld();
 			Knocks::ForgetWorld();

@@ -192,6 +192,7 @@ report.after_problem = O jogo travou ou congelou, então um relatório de bug do
 report.failed = Não foi possível escrever o relatório de bug do SkyrimCoop. O SkyrimCoop.log diz o motivo.
 
 down.you = Você caiu. Um amigo que fique ao seu lado pode levantar você. Você tem {n} segundos.
+down.duel = Você caiu. Em instantes vai se levantar por conta própria.
 down.left = Faltam {n} segundos para um amigo levantar você.
 down.friend = {player} caiu. Fique ao lado dele para levantá-lo.
 down.helping = Levantando {player}...
