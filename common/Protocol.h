@@ -583,7 +583,7 @@ namespace Protocol
 		// whole list all the same.
 		std::vector<std::string> plugins;
 		// The answer to the server's kChallenge, CHALLENGE_PROOF_SIZE bytes; empty in a hello that answers none. The password
-		// itself is in no message.
+		// itself is in no message. From the game the server runs in, to it alone: Server::Options::hostToken.
 		std::vector<std::uint8_t> proof;
 
 		bool operator==(const Hello&) const = default;

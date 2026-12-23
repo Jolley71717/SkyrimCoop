@@ -6,6 +6,7 @@ reject.not_this_mod = 這不是 SkyrimCoop 遊戲。
 reject.version = 這個遊戲使用另一個版本的模組（通訊協定 {you}，房主為 {host}）。雙方需要相同的版本。
 reject.password = 密碼錯誤。
 reject.banned = 主機已禁止你加入其遊戲。
+reject.host_identity = 你的遊戲裡有主機玩家檔案的副本。請關閉 Skyrim，刪除「文件/My Games」中 SKSE 資料夾裡的 SkyrimCoop_player.id，然後重新啟動。
 reject.full = 遊戲已滿（{n} 名玩家）。
 reject.mods = 你的模組與房主的不同。
 reject.elsewhere = 你已從另一個正在執行的 Skyrim 加入了此遊戲。

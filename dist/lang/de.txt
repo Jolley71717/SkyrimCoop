@@ -6,6 +6,7 @@ reject.not_this_mod = Das ist kein SkyrimCoop-Spiel.
 reject.version = Dieses Spiel nutzt eine andere Version der Mod (Protokoll {you}, der Host hat {host}). Beide Spieler brauchen dieselbe Version.
 reject.password = Falsches Passwort.
 reject.banned = Der Host hat dich aus seinen Spielen verbannt.
+reject.host_identity = Dein Spiel hat eine Kopie der Spielerdatei des Hosts. Beende Skyrim, lösche SkyrimCoop_player.id im SKSE-Ordner unter Dokumente/My Games und starte neu.
 reject.full = Das Spiel ist voll ({n} Spieler).
 reject.mods = Deine Mods unterscheiden sich von denen des Hosts.
 reject.elsewhere = Du bist diesem Spiel von einem anderen gestarteten Skyrim aus beigetreten.

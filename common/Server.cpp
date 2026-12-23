@@ -1324,16 +1324,22 @@ void Server::Run()
 		}
 		// Before the password: a banned player is not told whether theirs is right.
 		const bool firstHost = options.hostFirst && options.hostIdentity == 0 && hello->identity != 0 && transports[a_key.first]->IsLocal(a_key.second);  // tests: from its joining on
-		const bool isHost = firstHost || (options.hostIdentity != 0 && hello->identity == options.hostIdentity && transports[a_key.first]->IsLocal(a_key.second));
+		const bool isHost = firstHost || (options.hostIdentity != 0 && hello->identity == options.hostIdentity && transports[a_key.first]->IsLocal(a_key.second) &&
+		                                      (options.hostToken.empty() || JoinProof::Equal(options.hostToken, hello->proof)));
 		if (const auto ban = isHost ? nullptr : bans.Find(transports[a_key.first]->Identity(a_key.second), hello->identity)) {
 			refuse(a_key, Text::GetEnglish("reject.banned"), std::format("banned ({})", ban->Alias()));
+			return;
+		}
+		// The host's identity from any other game: a copy of its file. It would take the host's place, and with it end the session.
+		if (!isHost && options.hostIdentity != 0 && hello->identity == options.hostIdentity) {
+			refuse(a_key, Text::GetEnglish("reject.host_identity"), "it has the host's identity, and is not the host's game");
 			return;
 		}
 		const auto password = [&] {
 			std::scoped_lock l{ passwordLock };
 			return options.password;
 		}();
-		if (!password.empty()) {
+		if (!password.empty() && !(isHost && !options.hostToken.empty())) {  // the server's own game has proved more
 			if (!joinKey || joinKeyOf != password) {
 				joinKey = salted ? JoinProof::DeriveKey(password, joinSalt) : std::nullopt;
 				joinKeyOf = password;

@@ -41,6 +41,9 @@ public:
 		// connecting from this machine, is the host: every welcome names it. Any other connection from this
 		// machine (a bot, a tunnel to another PC) is an ordinary player.
 		std::uint64_t hostIdentity = 0;
+		// ... and what only that game knows: random bytes made as it began to host, given in its hello (Hello::proof). The identity
+		// is a file, and a friend may have a copy of it. Empty: the identity alone tells (tests). Never logged.
+		std::vector<std::uint8_t> hostToken;
 		// ... or the first game that joins from this machine, and it again when it comes back (the fast lane's: its game
 		// connects to a server of its own, whose host nobody would be).
 		bool hostFirst = false;

@@ -164,17 +164,15 @@ TEST("host controls: nobody but the host is heard, and the host can't remove the
 	CHECK(f.server.Players() == 3u);
 }
 
-TEST("host controls: one who claims the host's identity from another machine gets no list and no say")
+TEST("host controls: one who claims the host's identity from another machine is not let in, and has no say")
 {
 	Fixture f{ Options() };
-	const auto welcome = f.Join(2, Fixture::MakeHello("Mallory", HOST_GAME));
-	REQUIRE(welcome);
-	CHECK(welcome->hostId == 0u);
+	CHECK(f.Refused(2, Fixture::MakeHello("Mallory", HOST_GAME)) == Text::GetEnglish("reject.host_identity"));
 	const auto bob = f.Join(3, Fixture::MakeHello("Bob", BOB_GAME));
 	REQUIRE(bob);
 	f.fake->Deliver(2, Protocol::Encode(Protocol::HostCommand{ Action::kKick, bob->playerId }));
-	CHECK(f.LoggedSoon("is not the host"));
-	CHECK(f.server.Players() == 2u);
+	REQUIRE(f.fake->Settle());
+	CHECK(f.server.Players() == 1u);
 }
 
 TEST("host controls: a ban that can't be written holds, and the host is told")

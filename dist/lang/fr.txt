@@ -6,6 +6,7 @@ reject.not_this_mod = Ce n'est pas une partie SkyrimCoop.
 reject.version = Cette partie utilise une autre version du mod (protocole {you}, l'hôte a le {host}). Les deux joueurs doivent avoir la même version.
 reject.password = Mot de passe incorrect.
 reject.banned = L'hôte vous a banni de ses parties.
+reject.host_identity = Votre jeu a une copie du fichier de joueur de l'hôte. Fermez Skyrim, supprimez SkyrimCoop_player.id du dossier SKSE dans Documents/My Games, puis relancez.
 reject.full = La partie est pleine ({n} joueurs).
 reject.mods = Vos mods diffèrent de ceux de l'hôte.
 reject.elsewhere = Vous avez rejoint cette partie depuis un autre Skyrim ouvert.

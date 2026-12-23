@@ -6,6 +6,7 @@ reject.not_this_mod = To nie jest gra SkyrimCoop.
 reject.version = Ta gra używa innej wersji moda (protokół {you}, host ma {host}). Obaj gracze potrzebują tej samej wersji.
 reject.password = Błędne hasło.
 reject.banned = Gospodarz zablokował ci dostęp do swoich gier.
+reject.host_identity = Twoja gra ma kopię pliku gracza gospodarza. Zamknij Skyrim, usuń SkyrimCoop_player.id z folderu SKSE w Dokumenty/My Games i uruchom grę ponownie.
 reject.full = Gra jest pełna (graczy: {n}).
 reject.mods = Twoje mody różnią się od modów hosta.
 reject.elsewhere = Dołączono do tej gry z innego uruchomionego Skyrima.
