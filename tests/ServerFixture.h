@@ -33,6 +33,9 @@ struct Fixture
 	explicit Fixture(Server::Options a_options = {})
 	{
 		a_options.udpLoopbackOnly = true;
+		if (a_options.passwordRounds == JoinProof::ROUNDS) {
+			a_options.passwordRounds = 1000;  // the real number is for guessers; a test with a password would take a second
+		}
 		// Another program (or another run of the tests) may hold the port picked: try others.
 		std::random_device random;
 		for (int attempt = 0; attempt < 50 && !fake; ++attempt) {
@@ -85,7 +88,7 @@ struct Fixture
 	// a_hello said again with the answer to a_challenge under a_password, as a game says it.
 	static std::vector<std::uint8_t> Proved(Protocol::Hello a_hello, const Protocol::Challenge& a_challenge, std::string_view a_password)
 	{
-		const auto key = JoinProof::DeriveKey(a_password, a_challenge.salt);
+		const auto key = JoinProof::DeriveKey(a_password, a_challenge.salt, a_challenge.rounds);
 		const auto answer = key ? JoinProof::Answer(*key, a_challenge.nonce) : std::nullopt;
 		REQUIRE(answer);
 		a_hello.proof.assign(answer->begin(), answer->end());

@@ -142,6 +142,8 @@ public:
 	void SetAddress(PeerId a_peer, std::string a_address) { std::lock_guard lock{ mutex }; addresses[a_peer] = std::move(a_address); }
 	// Who a_peer is to the transport (as Steam knows a friend by their Steam ID); 0 = can't say.
 	void SetIdentity(PeerId a_peer, std::uint64_t a_identity) { std::lock_guard lock{ mutex }; identities[a_peer] = a_identity; }
+	// Where a_peer comes from, when that is not its own place.
+	void SetSource(PeerId a_peer, std::uint64_t a_source) { std::lock_guard lock{ mutex }; sources[a_peer] = a_source; }
 	// That identity's account, as Steam knows it.
 	void SetAccount(PeerId a_peer, std::string a_name, std::optional<bool> a_friend = {}) { std::lock_guard lock{ mutex }; accounts[a_peer] = { std::move(a_name), a_friend }; }
 
@@ -195,6 +197,13 @@ public:
 		return it != local.end() && it->second;
 	}
 
+	[[nodiscard]] std::uint64_t Source(PeerId a_peer) const override
+	{
+		std::lock_guard lock{ mutex };
+		const auto it = sources.find(a_peer);
+		return it != sources.end() ? it->second : 0xFA4E000000000000u + a_peer;
+	}
+
 	[[nodiscard]] std::uint64_t Identity(PeerId a_peer) const override
 	{
 		std::lock_guard lock{ mutex };
@@ -225,5 +234,6 @@ private:
 	std::map<PeerId, AccountInfo> accounts;
 	std::uint64_t                 polls = 0;  // times the server came for events
 	std::map<PeerId, std::string> addresses;
+	std::map<PeerId, std::uint64_t> sources;
 	std::map<PeerId, std::uint64_t> identities;
 };
