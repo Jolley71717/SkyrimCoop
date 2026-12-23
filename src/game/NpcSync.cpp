@@ -1741,7 +1741,7 @@ namespace NpcSync
 					const bool alive = looks == CopyHealth::DeadLooks::kRisen;
 					// A copy here its runner's death just found alive: TendCopyHealth kills it, this same frame, by whom its runner
 					// said (once out of a kill move or a crash). Killed here first it would die by nobody when it was our player's.
-					if (const auto copy = health.find(key); alive && copy != health.end() && copy->second.DiesAsCopy(healthLooks)) {
+					if (const auto copy = health.find(key); CopyHealth::LeftToCopy(alive, copy != health.end() ? &copy->second : nullptr, healthLooks)) {
 						continue;
 					}
 					// (one in a kill move or another pair is left to it, and a copy whose runner's body crashes is left to its
@@ -2874,10 +2874,10 @@ namespace NpcSync
 						const auto               death = sessionDead.find(one.key);
 						RE::NiPointer<RE::Actor> hold;
 						const auto               said = death != sessionDead.end() ? death->second.killer : 0;
-						const auto               killer = CopyHealth::CopysKiller(said, ourId, TakeNobodys(one.id, a_now));
+						const auto               killer = CopyHealth::CopysKiller(said, ourId, TakeNobodys(one.id, a_now), step.old);
 						const auto               by = ActorOfPlayer(killer, hold);
-						logs::info("NPCs: copy {:08X} of {:08X} killed: its runner (player {}) said it died (killer said: player {}, here: player {})", one.id, one.key.id, one.runner,
-							said, killer);
+						logs::info("NPCs: copy {:08X} of {:08X} killed: its runner (player {}) said it died{} (killer said: player {}, here: player {})", one.id, one.key.id, one.runner,
+							step.old ? " before" : "", said, killer);
 						OnWord word;
 						actor->KillImpl(by, 0.0f, true, false);
 					}

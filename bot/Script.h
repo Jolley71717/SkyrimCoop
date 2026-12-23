@@ -50,7 +50,7 @@
 //                          states and its health), until it died or was released
 //   release HEX            lets go of it, for another game to run (a hand-over)
 //   died HEX [PLAYER]      that NPC, which the bot runs (claim it first), died in its game, by the bot's hand or that player's
-//                          (0: nobody's) (NpcDeaths)
+//                          (0: nobody's) (NpcDeaths); HEX spawn: the last NPC its game made (spawn)
 //   talk HEX               talks with that NPC (Talk on, again every 2 s)
 //   untalk HEX             no longer (Talk off)
 //   place CELL WORLD X Y Z stands in that cell, or outside in that worldspace (hex, the other 0), now: as after a journey
@@ -459,8 +459,9 @@ namespace BotScript
 		} else if (verb == "died") {
 			a.verb = Verb::kDied;
 			a.on = n == 2;  // a player is named (item; 0: nobody), else the bot's own
-			if (n < 1 || n > 2 || !Hex(a_words[1], a.ref) || (n == 2 && !Replay::detail::Number(a_words[2], a.item))) {
-				return bad("died HEX [PLAYER]");
+			// (ref 0: its last spawn)
+			if (n < 1 || n > 2 || (a_words[1] != "spawn" && (!Hex(a_words[1], a.ref) || a.ref == 0)) || (n == 2 && !Replay::detail::Number(a_words[2], a.item))) {
+				return bad("died HEX|spawn [PLAYER]");
 			}
 		} else if (verb == "queststage") {
 			a.verb = Verb::kQuestStage;

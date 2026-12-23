@@ -261,6 +261,13 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(died.actions[1].verb == V::kDied);
 	CHECK(died.actions[1].ref == 0x1A66B);
 	CHECK(!died.actions[1].on);  // by the bot's own hand
+	const auto spawnDied = BotScript::Parse("0 spawn 3550B\n2 died spawn 1\n");  // the last it made, by player 1's hand
+	REQUIRE(spawnDied.error.empty());
+	CHECK(spawnDied.actions[1].verb == V::kDied);
+	CHECK(spawnDied.actions[1].ref == 0u);
+	CHECK(spawnDied.actions[1].on);
+	CHECK(spawnDied.actions[1].item == 1u);
+	CHECK(!BotScript::Parse("0 died 0\n").error.empty());
 	const auto keep = BotScript::Parse("0 keep 35534 35533\n");
 	REQUIRE(keep.error.empty());
 	CHECK(keep.actions[0].verb == V::kKeep);

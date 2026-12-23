@@ -620,8 +620,19 @@ int main(int argc, char* argv[])
 			Net::Send(peer, Protocol::Encode(Protocol::NpcHealths{ .npcs = { { key(a_action.ref), 1.0f } } }), true);
 			break;
 		case V::kDied:
-			kept.erase(a_action.ref);
-			Net::Send(peer, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { key(a_action.ref), a_action.on ? a_action.item : playerId, 0 } } }), true);
+			{
+				auto who = key(a_action.ref);
+				if (a_action.ref == 0) {
+					if (spawns.empty()) {
+						std::cout << "error: died spawn: it made none" << std::endl;
+						break;
+					}
+					who = { spawns.rbegin()->first, playerId };
+					spawns.erase(who.id);  // a body: no more states of it
+				}
+				kept.erase(a_action.ref);
+				Net::Send(peer, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { who, a_action.on ? a_action.item : playerId, 0 } } }), true);
+			}
 			break;
 		case V::kTalk:
 			talking.insert(a_action.ref);
