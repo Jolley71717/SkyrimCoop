@@ -24,14 +24,19 @@ namespace Keeps
 	// At kDataLoaded: the two hooks. False: friends' stages take what they take, as in single player.
 	bool Install();
 
+	// Why a far friend's stage may move or hold our player here all the same (KeepRules::GapOf), as last seen; empty: it
+	// cannot. While it is not empty, no quest another plugin adds is shared here (ModRules::ApartHere).
+	[[nodiscard]] std::string Gap();
+
 	// After a load or a new game: the functions asked about, in a script engine that may have made them anew.
 	void AfterLoad();
 
 	// Before a stage of the session's word is made here, or a quest started for it. a_past: a stage of a quest the session
 	// had finished before our player came to it (KeepRules::PAST_GIFTS). a_near:
 	// the player who set it is near ours, so it may take our player along (StageMoves.h).
-	void BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_past, bool a_near);
-	void BeforeStart(const RE::TESQuest* a_quest, bool a_near);
+	// False: the functions asked about are not whole any more (Gap), so a mod's quest is not to be touched.
+	[[nodiscard]] bool BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_past, bool a_near);
+	[[nodiscard]] bool BeforeStart(const RE::TESQuest* a_quest, bool a_near);
 
 	// A reward of a quest given to our player by us (QuestRewards): the quest may take it back.
 	void Given(std::uint32_t a_quest, std::uint32_t a_item, std::uint32_t a_count);

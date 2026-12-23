@@ -49,6 +49,7 @@ namespace Keeps
 		Counts      counts;
 		std::string last;
 		std::string lastMove;
+		std::string gap = "the script engine was not looked at yet";  // Gap()
 
 		// ---- whose stage a script runs for ----
 
@@ -469,12 +470,14 @@ namespace Keeps
 			if (!vm) {
 				return;
 			}
+			std::vector<std::string> lost;
 			for (const auto& asked : AllAsked()) {
 				const auto function = FunctionOf(*vm, asked->type, asked->function);
 				if (!function) {
-					static std::set<std::string_view> said;
-					if (said.insert(asked->function).second) {
-						logs::warn("Keeps: {}.{} is not in this game: a friend's stage that calls it is not stopped", asked->type, asked->function);
+					lost.push_back(std::format("{}.{}", asked->type, asked->function));
+					static std::set<std::string> said;
+					if (said.insert(lost.back()).second) {
+						logs::warn("Keeps: {} is not in this game: a friend's stage that calls it is not stopped", lost.back());
 					}
 					continue;
 				}
@@ -491,10 +494,19 @@ namespace Keeps
 					asked->original = held;
 				} else if (asked->original != held) {
 					logs::warn("Keeps: {}.{} came back as another kind of function: left as it is", asked->type, asked->function);
+					lost.push_back(std::format("{}.{}", asked->type, asked->function));
 					continue;
 				}
 				std::atomic_ref{ held }.store(ours, std::memory_order_release);
 			}
+			std::lock_guard guard{ lock };
+			gap = KeepRules::GapOf(true, lost);
+		}
+
+		bool Whole()
+		{
+			std::lock_guard guard{ lock };
+			return gap.empty();
 		}
 
 		// ---- which fragment the game runs for a stage ----
@@ -560,6 +572,15 @@ namespace Keeps
 		return true;
 	}
 
+	std::string Gap()
+	{
+		if (!installed) {
+			return KeepRules::GapOf(false, {});
+		}
+		std::lock_guard guard{ lock };
+		return gap;
+	}
+
 	void AfterLoad()
 	{
 		if (installed) {
@@ -567,27 +588,31 @@ namespace Keeps
 		}
 	}
 
-	void BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_past, bool a_near)
+	bool BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_past, bool a_near)
 	{
 		if (!installed || !a_quest) {
-			return;
+			return false;
 		}
 		AskAll();
 		const auto      now = Clock::now();
 		const KeepRules::By whose{ a_past ? KeepRules::Whose::kPast : KeepRules::Whose::kSession, !a_near };
+		const bool whole = Whole();
 		std::lock_guard guard{ lock };
 		marks.Stage(a_quest->GetFormID(), a_stage, now, whose);
 		marks.Start(a_quest->GetFormID(), now, whose);  // a stage set on a quest that does not run starts it
+		return whole;
 	}
 
-	void BeforeStart(const RE::TESQuest* a_quest, bool a_near)
+	bool BeforeStart(const RE::TESQuest* a_quest, bool a_near)
 	{
 		if (!installed || !a_quest) {
-			return;
+			return false;
 		}
 		AskAll();
+		const bool whole = Whole();
 		std::lock_guard guard{ lock };
 		marks.Start(a_quest->GetFormID(), Clock::now(), { KeepRules::Whose::kSession, !a_near });
+		return whole;
 	}
 
 	void Given(std::uint32_t a_quest, std::uint32_t a_item, std::uint32_t a_count)

@@ -1207,12 +1207,12 @@ void Server::Run()
 				for (const auto& packet : Protocol::PlanBatches(took.apart)) {
 					send(a_key, packet, true);
 				}
-				if (!took.apart.empty() && !std::exchange(a_peer.toldPlanApart, true)) {
+				if (took.apart.size() > took.over && !std::exchange(a_peer.toldPlanApart, true)) {
 					log(std::format("server: player {} has another version of a mod than the session: its quests that differ are not shared with them ({} so far)",
-						a_peer.playerId, took.apart.size()));
+						a_peer.playerId, took.apart.size() - took.over));
 				}
-				if (took.full && !std::exchange(printsFullSaid, true)) {
-					log(std::format("server: the session keeps what {} quests of mods look like, its most; more are shared without a look at their version", prints.Size()));
+				if (took.over != 0 && !std::exchange(printsFullSaid, true)) {
+					log(std::format("server: the session keeps what {} quests of mods look like, its most; {} more so far can't be compared, and are each player's own", prints.Size(), took.over));
 				}
 			}
 			break;

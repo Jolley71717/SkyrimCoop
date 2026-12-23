@@ -165,6 +165,7 @@ namespace Text
 
 		// --- Quests (src/game/QuestSync.cpp): a notice, a mod's plugin of another version than the session's ---
 		{ "quest.other_version", "Your version of {plugin} differs from the session's. The quests that differ are yours alone." },
+		{ "quest.mods_apart", "Quests added by mods are not shared in this session. The log says why." },
 		{ "quest.everyone_moves", "The story takes you along with your friends in {seconds} seconds." },
 	};
 }

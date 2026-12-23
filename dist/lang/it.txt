@@ -133,4 +133,5 @@ talk.line = {speaker}: «{line}»
 talk.busy = {name} sta parlando con {player}.
 talk.another = un altro giocatore
 quest.other_version = La tua versione di {plugin} è diversa da quella della sessione. Le missioni diverse restano solo tue.
+quest.mods_apart = Le missioni aggiunte dalle mod non sono condivise in questa sessione. Il log spiega perché.
 quest.everyone_moves = La storia ti porterà con i tuoi amici tra {seconds} secondi.

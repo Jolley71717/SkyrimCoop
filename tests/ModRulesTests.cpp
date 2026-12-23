@@ -255,3 +255,20 @@ TEST("mod rules: an option near-moves does not use is said, and the rule counts"
 	CHECK(read.said[0].starts_with("line 4: near-moves counts"));
 	CHECK(Read("EX_Story 20 near-moves\n").said.empty());
 }
+
+TEST("mod rules: without the guard on a far friend's stage, what mods add is each player's own, whatever a file says; the base game's quests go on")
+{
+	using C = QuestRules::Class;
+	constexpr std::uint32_t BASE = 0x0001F251, ADD_ON = 0x04017F8E, MOD = 0x05000800, LIGHT = 0xFE001800;
+	for (const auto quest : { BASE, ADD_ON, MOD, LIGHT }) {
+		CHECK(!ModRules::ApartHere(quest, false, true));
+		CHECK(ModRules::ApartHere(quest, true, true));  // another version
+	}
+	CHECK(!ModRules::ApartHere(BASE, false, false));
+	CHECK(!ModRules::ApartHere(ADD_ON, false, false));
+	CHECK(ModRules::ApartHere(MOD, false, false));
+	CHECK(ModRules::ApartHere(LIGHT, false, false));
+	CHECK(ModRules::ClassHere(C::kShared, true, ModRules::ApartHere(MOD, false, false)) == C::kOwn);
+	CHECK(ModRules::ClassHere(C::kRadiant, std::nullopt, ModRules::ApartHere(MOD, false, false)) == C::kOwn);
+	CHECK(ModRules::ClassHere(C::kShared, std::nullopt, ModRules::ApartHere(BASE, false, false)) == C::kShared);
+}

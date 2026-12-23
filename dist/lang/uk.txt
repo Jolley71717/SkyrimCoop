@@ -133,4 +133,5 @@ talk.line = {speaker}: «{line}»
 talk.busy = {name} розмовляє з: {player}.
 talk.another = інший гравець
 quest.other_version = Ваша версія {plugin} відрізняється від версії сеансу. Завдання, що відрізняються, лишаються тільки вашими.
+quest.mods_apart = Завдання з модів у цьому сеансі не спільні. Причину вказано в журналі.
 quest.everyone_moves = Через {seconds} с сюжет перенесе вас разом із друзями.

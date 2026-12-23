@@ -96,6 +96,9 @@ namespace PlanRules
 				const auto it = ours.find(one.questId);
 				if (it != ours.end() && it->second != one.print && apart.insert(one.questId).second) {
 					out.push_back(one.questId);
+					if (one.print == Protocol::NO_PRINT) {
+						noRoom.insert(one.questId);
+					}
 				}
 			}
 			return out;
@@ -103,12 +106,18 @@ namespace PlanRules
 
 		[[nodiscard]] bool        Knows(std::uint32_t a_quest) const { return ours.contains(a_quest); }
 		[[nodiscard]] bool        Apart(std::uint32_t a_quest) const { return apart.contains(a_quest); }
+		[[nodiscard]] bool        NoRoom(std::uint32_t a_quest) const { return noRoom.contains(a_quest); }  // apart as the server could not compare it
 		[[nodiscard]] std::size_t ApartCount() const { return apart.size(); }
 		[[nodiscard]] std::size_t Size() const { return ours.size(); }
-		void                      EndSession() { apart.clear(); }
+		void                      EndSession()
+		{
+			apart.clear();
+			noRoom.clear();
+		}
 
 	private:
 		std::unordered_map<std::uint32_t, std::uint64_t> ours;
 		std::unordered_set<std::uint32_t>                apart;
+		std::unordered_set<std::uint32_t>                noRoom;
 	};
 }

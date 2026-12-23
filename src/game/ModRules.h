@@ -121,6 +121,14 @@ namespace ModRules
 		return a_shares == true && a_record != C::kRadiant ? C::kShared : a_record;
 	}
 
+	// Whether a quest is each player's own here whatever its record and the files say: another version of the mod in the
+	// session, or a quest another plugin adds in a game that cannot keep a far friend's stage off our player
+	// (a_guarded: Keeps.h, whole). The base game's have rows for the stages that move someone; a mod's have none.
+	[[nodiscard]] constexpr bool ApartHere(std::uint32_t a_quest, bool a_version, bool a_guarded)
+	{
+		return a_version || (!a_guarded && !QuestRules::OfAuditedMaster(a_quest));
+	}
+
 	// How a stage a friend set is judged here, with this mod's own row on it (QuestRules::STAGE_RULES), if any: none is a stage
 	// like any other. A row that keeps a stage from the others stays, whatever a file says.
 	[[nodiscard]] constexpr std::optional<QuestRules::StageVerdict> VerdictHere(Treat a_treat, std::optional<QuestRules::StageVerdict> a_row)

@@ -22,8 +22,8 @@ public:
 	struct Took
 	{
 		std::vector<Protocol::QuestPrint> news;   // first said now: for the others
-		std::vector<Protocol::QuestPrint> apart;  // the session has another: its own number, for the one who said it
-		bool                              full = false;
+		std::vector<Protocol::QuestPrint> apart;  // the session has another, its number, or had no room for it (NO_PRINT): for the one who said it
+		std::size_t                       over = 0;  // quests there was no room for
 	};
 
 	Took Report(const std::vector<Protocol::QuestPrint>& a_prints)
@@ -39,7 +39,8 @@ public:
 					out.apart.push_back({ one.questId, it->second });
 				}
 			} else if (known.size() >= max) {
-				out.full = true;
+				++out.over;
+				out.apart.push_back({ one.questId, Protocol::NO_PRINT });  // nobody can say whether theirs is the same
 			} else {
 				known.emplace(one.questId, one.print);
 				out.news.push_back(one);

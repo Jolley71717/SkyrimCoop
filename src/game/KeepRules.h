@@ -51,6 +51,19 @@ namespace KeepRules
 		return std::ranges::any_of(PAST_GIFTS, [&](const PastGift& a_gift) { return a_gift.item == a_item; });
 	}
 
+	// Why the rules here cannot be asked in this game; empty: they can. a_lost: the functions not asked about ("Actor.SetRace").
+	[[nodiscard]] inline std::string GapOf(bool a_installed, const std::vector<std::string>& a_lost)
+	{
+		if (!a_installed) {
+			return "the script engine's hooks are not in";
+		}
+		std::string out;
+		for (const auto& one : a_lost) {
+			out += (out.empty() ? "not asked about: " : ", ") + one;
+		}
+		return out;
+	}
+
 	// Whose doing a fragment is: our own player's, a stage of the session's word, or one of its past our player missed.
 	enum class Whose : std::uint8_t
 	{

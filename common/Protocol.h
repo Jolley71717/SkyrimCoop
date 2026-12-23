@@ -739,6 +739,7 @@ namespace Protocol
 		std::uint64_t print = 0;
 		bool operator==(const QuestPrint&) const = default;
 	};
+	inline constexpr std::uint64_t NO_PRINT = 0;  // from the server: it has no room to compare the quest, so nobody shares it. No quest's own number
 	struct QuestPlan
 	{
 		std::vector<QuestPrint> entries;

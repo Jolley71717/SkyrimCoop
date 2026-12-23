@@ -63,7 +63,9 @@ namespace QuestSync
 		PlanRules::Plan          versions;
 		std::vector<std::string> partedPlugins;    // the plugins to tell our player of, then empty
 		std::set<std::string>    partedSaid;       // ... told of in this session
+		bool                     noRoomSaid = false;  // a quest the server could not compare, said once a session
 		bool                     sayPlan = false;  // ours are due
+		std::string              unguarded;        // why no quest a mod adds is shared here until the session ends (Keeps::Gap); empty: they are
 		std::vector<Protocol::QuestPrint> planHeard;  // the session's, heard before that
 		std::vector<Protocol::QuestPrint> planOwed;   // of quests a rules file shares, to say after ours
 		// The co-op rules files (ModRules.h): the host's own, or the set its game sent; empty outside a session.
@@ -474,6 +476,9 @@ namespace QuestSync
 			return host ? keeper.Live(a_quest->GetFormID()) : follower.Ours(a_quest->GetFormID());
 		}
 		bool SharedHere(RE::TESQuest* a_quest) { return SharedHere(a_quest, ClassOf(a_quest)); }
+
+		// Whether a quest may be touched for the session, by what Keeps said before it (a_whole).
+		bool MayTouch(const RE::TESQuest* a_quest, bool a_whole) { return a_whole || QuestRules::OfAuditedMaster(a_quest->GetFormID()); }
 
 		// ---- runs and aliases (QuestRunRules.h) ----
 
@@ -933,7 +938,10 @@ namespace QuestSync
 					RewriteAlias(done, alias, step);
 				}
 			}
-			Keeps::BeforeStart(a_quest, a_near);
+			if (!MayTouch(a_quest, Keeps::BeforeStart(a_quest, a_near))) {
+				Restore(done);
+				return false;  // each player's own from the next frame (LookAtGuard)
+			}
 			busyWatch.Made(id, a_now);
 			// a radiant job that ran here before starts afresh (the Story Manager resets one it starts again)
 			if (ClassOf(a_quest) == Class::kRadiant && a_quest->alreadyRun && !a_quest->IsEnabled()) {
@@ -1213,7 +1221,7 @@ namespace QuestSync
 		{
 			for (auto& known : catalog) {
 				const auto id = known.quest->GetFormID();
-				known.cls = ModRules::ClassHere(known.record, modRules.Shares(id), versions.Apart(id));
+				known.cls = ModRules::ClassHere(known.record, modRules.Shares(id), ModRules::ApartHere(id, versions.Apart(id), unguarded.empty()));
 				if (known.cls == Class::kShared && known.record != Class::kShared && !QuestRules::OfAuditedMaster(id) && !FormIds::IsRuntime(id) && !versions.Knows(id)) {
 					const auto print = PrintOf(known.quest, FactsOf(known.quest));
 					versions.SetOurs(id, print);
@@ -1231,6 +1239,13 @@ namespace QuestSync
 					continue;
 				}
 				const auto& known = catalog[it->second];
+				if (versions.NoRoom(id)) {
+					if (!std::exchange(noRoomSaid, true)) {
+						logs::warn("Quests: {} ({:08X}) can't be compared with the session's, which has no room for more quests of mods: it and any others like it stay each player's own",
+							QuestName(id), id);
+					}
+					continue;
+				}
 				const auto        file = known.quest->GetFile(0);
 				const std::string plugin = file ? std::string{ file->GetFilename() } : std::string{};
 				logs::warn("Quests: {} ({:08X}) of {} is another here than in the session, another version of the mod: it stays each player's own", QuestName(id), id,
@@ -1242,11 +1257,30 @@ namespace QuestSync
 			Reclass();
 		}
 
+		// A game that cannot keep a far friend's stage off our player shares no quest a mod adds, from when that is seen until
+		// the session ends: which of their stages move someone is not known, and not known is not harmless.
+		void LookAtGuard()
+		{
+			if (!unguarded.empty()) {
+				return;
+			}
+			unguarded = Keeps::Gap();
+			if (unguarded.empty()) {
+				return;
+			}
+			logs::warn("Quests: the quests mods add are each player's own here in this session, as a friend's stage of one could move our player ({})", unguarded);
+			Reclass();
+			NoteThread();
+			RE::SendHUDMessage::ShowHUDMessage(Text::Get("quest.mods_apart").c_str(), nullptr, false);
+		}
+
 		// The session is over (or another begins): every quest as its record has it, and no other game's word on any.
 		void Unpart()
 		{
 			partedPlugins.clear();
 			partedSaid.clear();
+			noRoomSaid = false;
+			unguarded.clear();
 			versions.EndSession();
 			modRules.Use({});
 			warnings.Clear();
@@ -1596,10 +1630,12 @@ namespace QuestSync
 			const auto name = EditorId(quest);
 			switch (a_entry.kind) {
 			case Entry::kStage:
+				if (!MayTouch(quest, Keeps::BeforeStage(quest, a_entry.index, a_reporter == 0 && pastQuests.contains(quest->GetFormID()),
+										 a_nearAtStep || Near(a_reporter) || ModRules::TakesAlong(FileRule(quest, a_entry.index).treat, a_reporter == 0)))) {  // what its fragment would take from our player stays theirs
+					return;  // each player's own from the next frame (LookAtGuard)
+				}
 				guard.Made(a_entry, PlaceOf(Player()), Clock::now());
 				busyWatch.Made(quest->GetFormID(), Clock::now());
-				Keeps::BeforeStage(quest, a_entry.index, a_reporter == 0 && pastQuests.contains(quest->GetFormID()),
-					a_nearAtStep || Near(a_reporter) || ModRules::TakesAlong(FileRule(quest, a_entry.index).treat, a_reporter == 0));  // what its fragment would take from our player stays theirs
 				warnings.Made(a_entry.questId, a_entry.index);
 				if (Run(std::format("setstage {} {}", name, a_entry.index))) {
 					++counts.made;
@@ -1728,7 +1764,9 @@ namespace QuestSync
 				NoteThread();
 				// the engine's own start: nothing on a quest that runs, refused for one that runs once and has (+3D0CB0)
 				bool       result = false;
-				Keeps::BeforeStart(next, false);  // owed by a stage not made here: its player is elsewhere
+				if (!MayTouch(next, Keeps::BeforeStart(next, false))) {  // owed by a stage not made here: its player is elsewhere
+					continue;
+				}
 				const bool took = next->EnsureQuestStarted(result, true) || result;
 				++(took ? counts.owedStarts : counts.owedRefused);
 				logs::info("Quests: {} here: {} stage {} starts it, and was not made here: {}", took ? "started " + std::string{ owed.what } : std::string{ owed.what } + " not started",
@@ -2189,14 +2227,20 @@ namespace QuestSync
 			}
 		}
 		Catalog();
+		if (sayPlan) {
+			Keeps::AfterLoad();  // looked at anew: this session is judged by what is there now
+		}
+		LookAtGuard();
 		if (std::exchange(sayPlan, false)) {
 			if (host) {
 				modRules.Use(ModRulesFiles::Read(StageNumbers));
 			}
 			Reclass();
 			planOwed.clear();  // in ours below
-			for (auto& packet : Protocol::PlanBatches(versions.Ours())) {  // before anything of these quests
-				a_send(std::move(packet));
+			if (unguarded.empty()) {  // ... or none of them is shared: another's is then the session's
+				for (auto& packet : Protocol::PlanBatches(versions.Ours())) {  // before anything of these quests
+					a_send(std::move(packet));
+				}
 			}
 			if (host && !modRules.All().empty()) {
 				for (auto& packet : Protocol::RuleBatches(modRules.All())) {

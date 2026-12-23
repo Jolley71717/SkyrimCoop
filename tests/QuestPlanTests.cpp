@@ -94,6 +94,20 @@ TEST("quest plan: a quest that is another in the session is apart until the sess
 	CHECK(plan.Heard({ { STORY, 8 } }).size() == 1);
 }
 
+TEST("quest plan: a quest the server had no room for is apart, and known as that")
+{
+	PlanRules::Plan plan;
+	plan.SetOurs(STORY, 7);
+	plan.SetOurs(OTHER, 9);
+	CHECK(plan.Heard({ { STORY, Protocol::NO_PRINT }, { OTHER, 8 } }).size() == 2);
+	CHECK(plan.Apart(STORY));
+	CHECK(plan.NoRoom(STORY));
+	CHECK(plan.Apart(OTHER));
+	CHECK(!plan.NoRoom(OTHER));
+	plan.EndSession();
+	CHECK(!plan.NoRoom(STORY));
+}
+
 TEST("quest plan: the message comes back as it went; an empty, short or long one is refused")
 {
 	static_assert(Type(MT::kQuestPlan) == 130);
@@ -134,9 +148,13 @@ TEST("quest plan: the first word on a quest is the session's; another is told ap
 	took = book.Report({ { STORY, 8 }, { OTHER, 9 } });
 	CHECK(took.apart == Prints({ { STORY, 7 } }));
 	CHECK(took.news == Prints({ { OTHER, 9 } }));
-	CHECK(!took.full);
-	took = book.Report({ { 0x06000001, 1 } });
-	CHECK(took.full);
+	CHECK(took.over == 0);
+	took = book.Report({ { 0x06000001, 1 }, { STORY, 7 }, { 0x06000002, 1 } });  // no room: nobody can say whether it is the same
+	CHECK(took.over == 2);
+	CHECK(took.news.empty());
+	CHECK(took.apart == Prints({ { 0x06000001, Protocol::NO_PRINT }, { 0x06000002, Protocol::NO_PRINT } }));
+	took = book.Report({ { 0x06000001, 1 } });  // ... the next one who has it hears the same
+	CHECK(took.apart == Prints({ { 0x06000001, Protocol::NO_PRINT } }));
 	CHECK(book.All() == Prints({ { OTHER, 9 }, { STORY, 7 } }));
 	book.Clear();
 	CHECK(book.Size() == 0);
@@ -180,4 +198,29 @@ TEST("quest plan: over the server, a joiner hears the session's ahead of its que
 	REQUIRE(f.fake->Settle());
 	CHECK(PlansTo(f, 1) == Prints({ { OTHER, 9 } }));  // the new one alone
 	CHECK(PlansTo(f, 2) == Prints({ { STORY, 7 } }));  // the session's, of the one that differs alone
+}
+
+TEST("quest plan: over the server, a quest past the book's room is told apart to everyone who says it, and the log counts them once")
+{
+	Fixture                 f;
+	std::vector<QuestPrint> many;
+	for (std::uint32_t k = 1; k <= Protocol::MAX_QUEST_PRINTS + 3; ++k) {
+		many.push_back({ 0x05000000 | k, k });
+	}
+	REQUIRE(f.Join(1, Fixture::MakeHello("ada")));
+	for (const auto& packet : Protocol::PlanBatches(many)) {
+		f.fake->Deliver(1, packet);
+	}
+	REQUIRE(f.LoggedSoon("3 more"));
+	REQUIRE(f.fake->Settle());
+	const auto last = static_cast<std::uint32_t>(0x05000000 | (Protocol::MAX_QUEST_PRINTS + 3));
+	const auto none = Prints({ { last - 2, Protocol::NO_PRINT }, { last - 1, Protocol::NO_PRINT }, { last, Protocol::NO_PRINT } });
+	CHECK(PlansTo(f, 1) == none);
+
+	REQUIRE(f.Join(2, Fixture::MakeHello("ben")));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(2);  // the session's, all of it
+	f.fake->Deliver(2, Protocol::Encode(QuestPlan{ { many.end() - 3, many.end() } }));
+	REQUIRE(f.fake->Settle());
+	CHECK(PlansTo(f, 2) == none);
 }

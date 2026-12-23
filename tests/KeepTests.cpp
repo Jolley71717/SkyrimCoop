@@ -169,3 +169,14 @@ TEST("keep calls: the scan's list holds both gifts of vampire blood and the scri
 	CHECK(has("PlayerVampireQuestScript", "VampireChange"));
 	CHECK(!has("PlayerVampireQuestScript", "VampireFeed"));
 }
+
+TEST("keeps: hooks that are not in, or one function not asked about, is a gap, and says which")
+{
+	CHECK(KeepRules::GapOf(true, {}).empty());
+	CHECK(!KeepRules::GapOf(false, {}).empty());
+	const auto one = KeepRules::GapOf(true, { "Actor.SetRace" });
+	CHECK(one.find("Actor.SetRace") != std::string::npos);
+	const auto two = KeepRules::GapOf(true, { "Actor.SetRace", "Game.FastTravel" });
+	CHECK(two.find("Actor.SetRace") != std::string::npos);
+	CHECK(two.find("Game.FastTravel") != std::string::npos);
+}
