@@ -39,7 +39,7 @@ public:
 	static constexpr auto REST_WITHIN = std::chrono::seconds(180);
 	// Others who said they rest too have this long to begin after the first one did.
 	static constexpr auto JOIN_WITHIN = std::chrono::seconds(20);
-	// The longest an ask stands, whatever its players do.
+	// The longest an ask stands with nobody resting, whatever its players do. A rest that has begun has its REST_WITHIN even so.
 	static constexpr auto ASK_MOST = std::chrono::seconds(300);
 	// Someone was no longer free as a rest began: the game had been told "open", and its menu may be up already.
 	static constexpr auto BEGIN_GRACE = std::chrono::seconds(3);
@@ -48,7 +48,8 @@ public:
 	static constexpr auto SELF_LASTS = std::chrono::seconds(8);
 	// The clock's owner has this long to say it moved the clock; no new ask meanwhile.
 	static constexpr auto PASS_WITHIN = std::chrono::seconds(60);
-	// After an ask of theirs came to nothing, a player asks again no sooner than this, twice as long each time in a row.
+	// After an ask of theirs came to nothing, a player asks again no sooner than this, twice as long each time in a row. The
+	// first one they give up themselves costs nothing (the hours were wrong).
 	static constexpr auto AGAIN_FIRST = std::chrono::seconds(30);
 	static constexpr auto AGAIN_MOST = std::chrono::seconds(600);
 	// Less than this passed: the menu was opened and shut again.
@@ -189,7 +190,7 @@ public:
 		if (!ask->begun) {
 			ask->begun = a_now;
 			ask->beforeBegun = ask->deadline;
-			ask->deadline = (std::min)(a_now + REST_WITHIN, ask->madeAt + ASK_MOST);
+			ask->deadline = a_now + REST_WITHIN;
 		}
 		changed = true;
 	}
@@ -289,6 +290,7 @@ private:
 	{
 		Clock::time_point until{};
 		int               misses = 0;
+		bool              corrected = false;  // gave one up themselves at no cost, to ask for other hours; once until hours pass
 	};
 
 	struct Owed
@@ -363,10 +365,13 @@ private:
 		state.seconds = 0;
 		out.push_back({ 0, std::move(state) });
 		auto& wait = again[ask->asker];
-		wait.misses = (std::min)(wait.misses + 1, 10);
-		wait.until = a_now + (std::min)(std::chrono::seconds{ AGAIN_MOST }, std::chrono::seconds{ AGAIN_FIRST } * (1 << (wait.misses - 1)));
 		ask.reset();
 		changed = false;
+		if (a_why == State::kGivenUp && wait.misses == 0 && !std::exchange(wait.corrected, true)) {
+			return;
+		}
+		wait.misses = (std::min)(wait.misses + 1, 10);
+		wait.until = a_now + (std::min)(std::chrono::seconds{ AGAIN_MOST }, std::chrono::seconds{ AGAIN_FIRST } * (1 << (wait.misses - 1)));
 	}
 
 	void Pass(Clock::time_point a_now)

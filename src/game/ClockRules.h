@@ -154,10 +154,15 @@ namespace ClockRules
 		// Agreed hours still to move by.
 		[[nodiscard]] double Agreed() const { return agreed; }
 
-		// The owner's clock against ours, by the day offset kept: hours it is ahead (below 0: behind). None when not lined up.
-		[[nodiscard]] std::optional<double> Ahead(const Protocol::ClockState& a_owner, double a_days) const
+		// The owner's clock against ours, by the day offset kept: hours it is ahead (below 0: behind). Of an owner not lined up
+		// with yet (the last one left) only the hour is known: it is behind when a rest of ours of a_rested hours can be why.
+		[[nodiscard]] double Ahead(const Protocol::ClockState& a_owner, float a_hour, double a_days, double a_rested) const
 		{
-			return dayOffset && a_owner.playerId == owner ? std::optional{ (a_owner.daysPassed + *dayOffset - a_days) * 24.0 } : std::nullopt;
+			if (dayOffset && a_owner.playerId == owner) {
+				return (a_owner.daysPassed + *dayOffset - a_days) * 24.0;
+			}
+			const double behind = std::fmod(a_hour - a_owner.gameHour + 24.0, 24.0);
+			return behind <= a_rested + MAX_HOUR_DRIFT ? -behind : 24.0 - behind;
 		}
 
 	private:

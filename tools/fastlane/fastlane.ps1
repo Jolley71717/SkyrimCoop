@@ -929,7 +929,7 @@ try {
 			catch { Say 'FAIL' "the lane's own save $($f.Name) moved aside" $_.Exception.Message }
 		}
 	}
-	if ($script:dev) { $script:dev.Client.Close() }
+	if ($script:dev) { Restore-TimeScale; $script:dev.Client.Close() }
 	if ($wire) { $wire.Close() }
 	if ($server) { $server.Close() }
 	if (-not $failedToRun) {

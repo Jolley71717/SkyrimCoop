@@ -13,6 +13,7 @@
 #include <atomic>
 #include <deque>
 #include <format>
+#include <mutex>
 
 namespace Rest
 {
@@ -38,17 +39,27 @@ namespace Rest
 		std::deque<RestRules::Notice>          notices;  // not shown yet: the player could not see them
 		RestRules::SelfSayer                   self;
 		std::uint32_t                          agreedSelf = 0;  // the ask bAgreeToRest answered
+		std::uint32_t                          openSaid = 0;    // the ask said to be agreed by all
 
 		// Our own Sleep/Wait menu.
 		bool                                   open = false;
 		Gate                                   gate = Gate::kAlone;  // as it was let up
 		double                                 openDays = 0.0;       // the day count then
-		std::uint32_t                          begun = 0;            // the ask it runs by, 0 none
-		Clock::time_point                      begunAt{};
-		std::uint8_t                           begunHours = 0;
+		RestRules::OwnMenu                     own;
 		std::uint32_t                          done = 0;             // the ask we have rested by
 		RestRules::Shutter                     shutter;
+		bool                                   waitSaid = false;     // told why it was shut as they chose the hours
 		std::optional<Clock::time_point>       menuUntil;            // our menu is to come up, until then
+		std::atomic<bool>                      startHeard{ false };  // the game's own events, since the last frame: a sleep or wait began
+		std::atomic<bool>                      stopHeard{ false };   // ... and is over
+
+		// The sleep or wait our player tried before all had agreed.
+		RestRules::Reopen                      reopen;
+		RE::ObjectRefHandle                    triedBed;
+		std::optional<Clock::time_point>       reopening;  // it is to be up again by then
+		std::mutex                             bedLock;    // the activation's thread writes these two
+		RE::ObjectRefHandle                    bed;        // the bed our player activated last
+		Clock::time_point                      bedAt{};
 
 		// The clock.
 		RestRules::Passing                     passing;
@@ -60,6 +71,7 @@ namespace Rest
 		std::uint64_t                          shut = 0;
 		std::uint64_t                          rests = 0;
 		std::uint64_t                          takenBack = 0;
+		std::uint64_t                          reopened = 0;
 
 		std::string NameOf(std::uint32_t a_playerId)
 		{
@@ -89,6 +101,50 @@ namespace Rest
 				return RE::BSEventNotifyControl::kContinue;
 			}
 		};
+
+		// The game's own word that a sleep or wait begins (sent as its OK is taken, before the first hour) and is over (after the
+		// last one). CommonLib declares the start events and does not say what is in them: that they come is all that is read.
+		template <class T, std::atomic<bool>& HEARD>
+		class HoursSink final : public RE::BSTEventSink<T>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const T*, RE::BSTEventSource<T>*) override
+			{
+				HEARD = true;
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+
+		class BedSink final : public RE::BSTEventSink<RE::TESActivateEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESActivateEvent* a_event, RE::BSTEventSource<RE::TESActivateEvent>*) override
+			{
+				if (!a_event || !a_event->objectActivated || !a_event->actionRef || !a_event->actionRef->IsPlayerRef()) {
+					return RE::BSEventNotifyControl::kContinue;
+				}
+				const auto base = a_event->objectActivated->GetBaseObject();
+				const auto furniture = base ? base->As<RE::TESFurniture>() : nullptr;
+				if (furniture && furniture->furnFlags.all(RE::TESFurniture::ActiveMarker::kCanSleep)) {
+					std::lock_guard guard{ bedLock };
+					bed = a_event->objectActivated->GetHandle();
+					bedAt = Clock::now();
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+
+		RestRules::Place Here()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!player) {
+				return {};
+			}
+			const auto world = player->GetWorldspace();
+			const auto cell = player->GetParentCell();
+			const auto at = player->GetPosition();
+			return { world ? world->GetFormID() : cell ? cell->GetFormID() : 0, at.x, at.y, at.z };
+		}
 
 		bool SleepWaitOpen()
 		{
@@ -142,24 +198,79 @@ namespace Rest
 			}
 		}
 
-		// Our own Sleep/Wait menu has just come up.
-		void Opened(double a_days, Clock::time_point a_now, const SendFn& a_send)
+		// The menu that just came up is to be shut: what our player was about to do is kept, to be opened again once all agreed.
+		void KeepTried(Clock::time_point a_now)
 		{
-			gate = RestRules::GateOf(others, state, ourId, state && done == state->ask);
+			const auto ui = RE::UI::GetSingleton();
+			const auto menu = ui ? ui->GetMenu<RE::SleepWaitMenu>() : nullptr;
+			if (!menu) {
+				return;
+			}
+			if (!menu->GetRuntimeData().isSleeping) {
+				reopen.Try(RestRules::Tried::kWait, Here(), a_now);
+				return;
+			}
+			std::lock_guard guard{ bedLock };
+			const bool known = bed && a_now - bedAt <= RestRules::BED_FOR;  // else a sleep some script or mod began: not to be repeated
+			triedBed = known ? bed : RE::ObjectRefHandle{};
+			reopen.Try(known ? RestRules::Tried::kBed : RestRules::Tried::kNone, Here(), a_now);
+		}
+
+		// Nothing of the ask is left for our player to rest: they have already, or its hours reached our clock before our menu.
+		bool NothingLeft(double a_days)
+		{
+			return state && (done == state->ask || passing.Left(state->ask, state->hours, a_days) < RestRules::NO_HOURS);
+		}
+
+		// All have agreed: the bed our player tried is activated again, or the Wait menu opened, while they are free and still there.
+		void OpenAgain(Block a_block, double a_days, Clock::time_point a_now)
+		{
+			const bool free = a_block == Block::kFree && !open && !SleepWaitOpen() && !Menu::IsOpen();
+			const auto what = reopen.Due(state, ourId, free, NothingLeft(a_days), Here(), a_now);
+			if (what != RestRules::Tried::kNone) {
+				const auto ref = triedBed.get();
+				const auto player = RE::PlayerCharacter::GetSingleton();
+				if (what == RestRules::Tried::kWait) {
+					if (player->GetGameStatsData().byCharGenFlag.any(RE::PlayerCharacter::ByCharGenFlag::kDisableWaiting)) {
+						return;
+					}
+					RE::SleepWaitMenu::ToggleOpenMenu(false);
+				} else if (ref && ref->Is3DLoaded() && !ref->IsDisabled() && !ref->IsDeleted()) {
+					ref->ActivateRef(player, 0, nullptr, 0, false);
+				} else {
+					return;  // told to do it themselves, as anyone is
+				}
+				++reopened;
+				reopening = a_now + RestRules::REOPEN_WITHIN;
+				std::erase_if(notices, [](const auto& a_notice) { return a_notice.key == "rest.open_us"; });
+				logs::info("Rest: everyone agreed to ask {}: {}", state->ask, what == RestRules::Tried::kWait ? "our Wait menu is opened again" : "the bed our player tried is activated again");
+			}
+			if (reopening && free && a_now >= *reopening) {  // a question of the game's (a jail bed's) is waited for
+				reopening.reset();
+				if (RestRules::Answerable(state)) {
+					Tell({ .key = "rest.open_us", .player = state->asker, .hours = state->hours, .ask = state->ask });
+				}
+				logs::info("Rest: no Sleep/Wait menu came up: our player is told that all agreed");
+			}
+		}
+
+		// Our own Sleep/Wait menu has just come up.
+		void Opened(double a_days, Clock::time_point a_now)
+		{
+			gate = RestRules::GateOf(others, state, ourId, NothingLeft(a_days));
 			openDays = a_days;
-			begun = 0;
+			own.Open(gate == Gate::kAgreed ? state->ask : 0, gate == Gate::kAgreed ? state->hours : 0);
 			shutter.Reset();
+			reopening.reset();
+			startHeard = false;
+			stopHeard = false;
 			if (gate == Gate::kAgreed) {
-				begun = state->ask;
-				begunAt = a_now;
-				begunHours = state->hours;
-				passing.Began(a_days);
-				a_send(Protocol::Encode(Do{ begun, Do::kBegun, 0.0f }));
-				logs::info("Rest: our player sleeps or waits by ask {} (up to {} hours)", begun, begunHours);
+				logs::info("Rest: our Sleep/Wait menu may stay: ask {}, up to {} hours", state->ask, state->hours);
 			} else if (gate == Gate::kShut) {
 				++shut;
+				KeepTried(a_now);
 				if (RestRules::Stands(state)) {
-					Tell({ .key = "rest.wait" });
+					Tell({ .key = state->phase == State::kResting ? "rest.running" : "rest.wait" });
 				} else {
 					menuUntil = a_now + OPEN_MENU_WITHIN;
 				}
@@ -167,28 +278,44 @@ namespace Rest
 			}
 		}
 
-		void Closed(double a_days, const SendFn& a_send)
+		// The game begins the hours of our own menu.
+		void Began(const SendFn& a_send)
 		{
-			const auto hours = (a_days - openDays) * 24.0;
+			shutter.Reset();  // whatever was asked of the menu before: hours that run are shut anew
+			if (own.Started()) {
+				passing.Began(own.Ask(), openDays);
+				a_send(Protocol::Encode(Do{ own.Ask(), Do::kBegun, 0.0f }));
+				logs::info("Rest: our player sleeps or waits by ask {}", own.Ask());
+			} else if (gate != Gate::kAlone) {
+				logs::info("Rest: our player's sleep or wait began as its menu was shut: nobody agreed to it");
+			}
+		}
+
+		// Our own hours are over: the game's stop event, or the menu gone.
+		void Ended(double a_days, Clock::time_point a_now, const SendFn& a_send)
+		{
 			if (gate == Gate::kAlone) {
 				return;
 			}
-			const auto agreed = begun != 0 ? static_cast<double>(begunHours) : 0.0;
-			if (begun != 0) {
-				a_send(Protocol::Encode(Do{ begun, Do::kDone, static_cast<float>(std::clamp(hours, 0.0, agreed)) }));
-				logs::info("Rest: our sleep or wait by ask {} is over: {:.2f} hours", begun, hours);
-				if (hours >= RestRules::NO_HOURS) {
+			const auto hours = (a_days - openDays) * 24.0;
+			const auto end = own.Ended(hours, passing.Since(own.Ask(), a_days));
+			if (end.ask != 0) {
+				a_send(Protocol::Encode(Do{ end.ask, Do::kDone, static_cast<float>(end.done) }));
+				logs::info("Rest: our sleep or wait by ask {} is over: {:.2f} hours", end.ask, hours);
+				if (end.done > 0.0) {
 					++rests;
-					done = begun;
-					hold.Rested();
+					done = end.ask;
+					hold.Rested(end.ask, hours, a_now);
+				} else {
+					passing.Reset();
 				}
-				begun = 0;
 			}
-			if (hours - agreed > ClockRules::MAX_HOUR_DRIFT) {
+			if (end.excess > ClockRules::MAX_HOUR_DRIFT) {
 				++takenBack;
-				if (WorldClock::TakeBack(hours - agreed)) {
-					Tell({ .key = "rest.taken_back" });
+				if (end.ask == 0 && WorldClock::Follows()) {
+					hold.Rested(0, hours, a_now);
 				}
+				Tell({ .key = WorldClock::TakeBack(end.excess) ? "rest.taken_back" : "rest.kept" });
 			}
 		}
 
@@ -196,18 +323,31 @@ namespace Rest
 		{
 			const bool now = SleepWaitOpen();
 			if (now && !open) {
-				Opened(a_days, a_now, a_send);
+				Opened(a_days, a_now);
 			}
-			if (now && gate != Gate::kAlone) {
-				const bool over = begun == 0 || !RestRules::MayStay(state, begun, a_now - begunAt) || (a_days - openDays) * 24.0 >= begunHours - RestRules::NO_HOURS;
-				if (over && shutter.Due(a_now)) {
-					HideSleepWait();
+			if (now || open) {
+				// Hours that run with no start event heard have begun all the same.
+				if ((startHeard.exchange(false) || (a_days - openDays) * 24.0 >= RestRules::NO_HOURS) && !own.HasStarted()) {
+					Began(a_send);
+				}
+				if (now && gate != Gate::kAlone && !own.HasEnded()) {
+					const bool ran = own.HasStarted();
+					const bool wasOurs = own.Ask() != 0;
+					if (own.Over(state, passing.Since(own.Ask(), a_days), a_now) && shutter.Due(a_now)) {
+						HideSleepWait();
+						if (wasOurs && !ran && RestRules::Stands(state) && !std::exchange(waitSaid, true)) {
+							Tell({ .key = "rest.wait" });
+						}
+					}
+				}
+				if (stopHeard.exchange(false) || !now) {
+					Ended(a_days, a_now, a_send);
 				}
 			}
-			if (!now && open) {
-				Closed(a_days, a_send);
-			}
 			open = now;
+			if (!now) {
+				waitSaid = false;
+			}
 			if (menuUntil && !now) {
 				if (Menu::OpenRest()) {
 					menuUntil.reset();
@@ -219,13 +359,13 @@ namespace Rest
 		}
 
 		// The hours that passed, as the clock's owner: ours moves by what is left of them, then the server hears that it did.
-		void PassOn(double a_days, const SendFn& a_send)
+		void PassOn(double a_days, Clock::time_point a_now, const SendFn& a_send)
 		{
-			if (!toPass || open) {
+			if (!toPass || open || hold.Settling(a_now)) {
 				return;
 			}
 			if (!std::exchange(passingOn, true)) {
-				WorldClock::Pass(passing.Left(toPass->passed, a_days));
+				WorldClock::Pass(passing.Left(toPass->ask, toPass->passed, a_days));
 				return;
 			}
 			if (WorldClock::PassLeft() <= 0.0) {
@@ -237,6 +377,20 @@ namespace Rest
 
 	void Install()
 	{
+		if (const auto events = RE::ScriptEventSourceHolder::GetSingleton()) {
+			static HoursSink<RE::TESSleepStartEvent, startHeard> sleepStart;
+			static HoursSink<RE::TESWaitStartEvent, startHeard>  waitStart;
+			static HoursSink<RE::TESSleepStopEvent, stopHeard>   sleepStop;
+			static HoursSink<RE::TESWaitStopEvent, stopHeard>    waitStop;
+			static BedSink                                       beds;
+			events->AddEventSink<RE::TESSleepStartEvent>(&sleepStart);
+			events->AddEventSink<RE::TESWaitStartEvent>(&waitStart);
+			events->AddEventSink<RE::TESSleepStopEvent>(&sleepStop);
+			events->AddEventSink<RE::TESWaitStopEvent>(&waitStop);
+			events->AddEventSink<RE::TESActivateEvent>(&beds);
+		} else {
+			logs::warn("Rest: no event source: a sleep's or wait's beginning and end are read from the menu and the clock");
+		}
 		const auto input = RE::BSInputDeviceManager::GetSingleton();
 		if (!input) {
 			logs::warn("Rest: no input manager: the rest key does nothing (the mod's menu still answers)");
@@ -281,15 +435,14 @@ namespace Rest
 				passing.Loaded(*days);
 				passingOn = false;
 			}
-			WatchOwnMenu(*days, now, a_send);
 			if (state && state->phase == State::kResting) {
-				passing.Began(*days);
-			} else if (RestRules::Answerable(state) && begun == 0) {
-				passing.Reset();
+				passing.Began(state->ask, *days);  // before our own menu is looked at: it is held to the hours since then
 			}
-			PassOn(*days, a_send);
-			says.hold = hold.Holds(state, WorldClock::Ahead(), now);
-			says.quiet = open && gate == Gate::kShut;
+			OpenAgain(block, *days, now);
+			WatchOwnMenu(*days, now, a_send);
+			PassOn(*days, now, a_send);
+			says.hold = hold.Holds(state, ourId, WorldClock::Hour(), WorldClock::Ahead(hold.Hours()), now);
+			says.quiet = open && gate != Gate::kAlone && own.HasStarted() && own.Ask() == 0 && !own.HasEnded();
 		}
 		says.agreed = state && (state->phase == State::kResting || (state->phase == State::kPassed && now - heardAt < KNOWN_FOR));
 		WorldClock::Rest(says);
@@ -299,7 +452,7 @@ namespace Rest
 	void Heard(const State& a_state)
 	{
 		const auto& config = Config::Get();
-		if (const auto notice = RestRules::NoticeOf(state, a_state, ourId, config.agreeToRest, config.restKey != 0)) {
+		if (const auto notice = RestRules::NoticeOf(state, a_state, ourId, config.agreeToRest, config.restKey != 0, openSaid)) {
 			Tell(*notice);
 		}
 		if (a_state.end == State::kTooSoon) {
@@ -308,6 +461,9 @@ namespace Rest
 		if (!state || state->ask != a_state.ask || state->phase != a_state.phase) {
 			logs::info("Rest: ask {}: player {}, {} hours, phase {}, end {}, {:.2f} hours passed, by player {}", a_state.ask, a_state.asker, a_state.hours, a_state.phase, a_state.end,
 				a_state.passed, a_state.by);
+		}
+		if (state && state->ask == a_state.ask && state->phase == State::kResting && a_state.phase <= State::kOpen && !own.Runs()) {
+			passing.Reset();  // a menu shut again with nothing passed: the hours begin with the next one
 		}
 		state = a_state;
 		heardAt = Clock::now();
@@ -321,9 +477,11 @@ namespace Rest
 	{
 		loaded = true;
 		open = false;
-		begun = 0;
+		own = {};
 		hold.Reset();
 		menuUntil.reset();
+		reopen.Reset();
+		reopening.reset();
 	}
 
 	void Clear()
@@ -336,11 +494,14 @@ namespace Rest
 		notices.clear();
 		self.Reset();
 		agreedSelf = 0;
+		openSaid = 0;
 		// A menu that is up as the session ends is the game's own business from here.
 		gate = Gate::kAlone;
-		begun = 0;
+		own = {};
 		done = 0;
 		menuUntil.reset();
+		reopen.Reset();
+		reopening.reset();
 		passing.Reset();
 		hold.Reset();
 		toPass.reset();
@@ -404,9 +565,9 @@ namespace Rest
 				players += std::format("{}{}:{}/{}", players.empty() ? "" : ",", entry.player, static_cast<int>(entry.word), static_cast<int>(entry.block));
 			}
 		}
-		return std::format("key={} installed={} others={} block={} ask={} asker={} hours={} phase={} end={} passed={:.2f} by={} players={} menuOpen={} gate={} begun={} shut={} rests={} takenBack={} toPass={} passLeft={:.3f}",
+		return std::format("key={} installed={} others={} block={} ask={} asker={} hours={} phase={} end={} passed={:.2f} by={} players={} menuOpen={} gate={} begun={} shut={} rests={} takenBack={} reopened={} toPass={} passLeft={:.3f}",
 			TravelRules::KeyName(Config::Get().restKey), installed ? 1 : 0, others, static_cast<int>(ReadBlock()), state ? state->ask : 0, state ? state->asker : 0, state ? state->hours : 0,
 			state ? std::to_string(state->phase) : std::string{ "-" }, state ? state->end : 0, state ? state->passed : 0.0f, state ? state->by : 0, players.empty() ? std::string{ "-" } : players, open ? 1 : 0,
-			static_cast<int>(gate), begun, shut, rests, takenBack, toPass ? 1 : 0, WorldClock::PassLeft());
+			static_cast<int>(gate), own.Runs() ? own.Ask() : 0, shut, rests, takenBack, reopened, toPass ? 1 : 0, WorldClock::PassLeft());
 	}
 }

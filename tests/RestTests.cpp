@@ -432,6 +432,73 @@ TEST("rest book: every step ends in time, whatever a game does")
 	CHECK(!blink.book.Stands());
 }
 
+TEST("rest book: a rest has its full time, however late in the ask it began")
+{
+	Book b{ 2 };
+	b.book.Ask(2, 8, b.now);
+	const auto ask = b.Said()->ask;
+	b.now += 59s;
+	b.book.Joined(3, b.now);
+	b.now += 59s;
+	b.book.Joined(4, b.now);
+	b.now += 59s;
+	b.Free(4);
+	for (const auto id : { 1u, 3u, 4u }) {
+		b.book.Answer(id, ask, Word::kYes, b.now);
+	}
+	b.now += RestBook::BEGIN_WITHIN - 5s;
+	b.Free(4);
+	CHECK(b.Said()->phase == State::kOpen);  // 262 seconds after the ask
+	b.book.Begun(2, ask, b.now);
+	CHECK(b.Said()->seconds == 180);
+	b.now += RestBook::REST_WITHIN - 1s;
+	(void)b.Take();
+	CHECK(b.book.Stands());
+	b.book.Done(2, ask, 8.0f, b.now);
+	CHECK(b.Said()->passed == 8.0f);
+}
+
+TEST("rest book: the first ask given up costs no wait, the next does until hours have passed")
+{
+	Book       b{ 2 };
+	const auto giveUp = [&] {
+		b.book.Ask(2, 8, b.now);
+		const auto said = b.Said();
+		if (!said) {
+			return false;
+		}
+		b.book.Answer(2, said->ask, Word::kNo, b.now);
+		CHECK(b.Said()->end == State::kGivenUp);
+		return true;
+	};
+	CHECK(giveUp());
+	CHECK(giveUp());
+	CHECK(!giveUp());
+	b.now += RestBook::AGAIN_FIRST;
+	const auto ask = b.Open(2);
+	b.book.Begun(2, ask, b.now);
+	b.book.Done(2, ask, 1.0f, b.now);
+	(void)b.Take();
+	b.book.Passed(1, ask);
+	CHECK(giveUp());
+	CHECK(giveUp());
+
+	// Refused first: then giving one up is no way round the wait.
+	Book c{ 2 };
+	c.book.Ask(2, 8, c.now);
+	c.book.Answer(1, c.Said()->ask, Word::kNo, c.now);
+	(void)c.Take();
+	c.now += RestBook::AGAIN_FIRST;
+	c.book.Ask(2, 8, c.now);
+	c.book.Answer(2, c.Said()->ask, Word::kNo, c.now);
+	(void)c.Take();
+	c.book.Ask(2, 8, c.now);
+	const auto put = c.Take();
+	REQUIRE(put.size() == 1u);
+	CHECK(put.front().state.end == State::kTooSoon);
+	CHECK(put.front().state.seconds == 60);
+}
+
 TEST("rest book: another who said they rest too is waited for a moment only")
 {
 	Book b{ 2 };

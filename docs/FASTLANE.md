@@ -99,6 +99,10 @@ is to load is named `Save1_00000000_1_4C616E65_SkyrimCoopLane<name>_000001_20260
 the game reads the mark of a game with mods from the third part, and with mods loaded and no mark there it asks whether to go on
 loading and waits, our player dead behind the question. A death no line meant stops the lane.
 
+**The game's timescale.** A lane may set it (`dev console set timescale to 1`: a clock that hardly runs by itself is one it can judge).
+The runner reads it before the first change and puts it back at the lane's end, however that comes; when the game does not say that it
+did, the runner says so in red.
+
 **Our player's death.** A lane whose player dies without a line that meant it is stopped (exit 4), whether or not the game then
 loads: what follows would be judged with a dead player. The runner reads the game's log after each line, and the life state after
 each FAIL, at each step's end and at the lane's end. `dev console player.kill` means one death. Where something else is to kill
@@ -235,7 +239,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `skintone` | anywhere (it jumps to Riverwood's inn); load the save again after | our player's body colour, skin tone and head parts are sent as our own game draws them: the default character, a vampire, cured |
 | `heal` | outdoors, flat and empty (`cow Tamriel -4 -6`) | a friend's Heal Other raises our player's health, their Flames is refused; our Heal Other and Healing Hands, cast at the stand-in through the pad, reach the friend, a perk's strength with them |
 | `textures` | anywhere, in a game just started | long trips between Whiterun and Solitude, alone and with three friends, leave the graphics card's memory within 300 MB of what it was ([TEXTURE-LEAK.md](TEXTURE-LEAK.md)) |
-| `rest` | somewhere quiet where waiting is allowed; load a save again after | a friend asks for 8 hours: nothing passes for the ask, nor for our yes, until they have rested, then our own clock moves by 8; a refusal passes nothing; our Wait menu opened with nobody asked is shut and the mod's menu asks instead, and once agreed the wait is made and told |
+| `rest` | somewhere quiet where waiting is allowed; load a save again after | a friend asks for 8 hours: nothing passes for the ask, nor for our yes, until they have rested, then our own clock moves by 8; the same from 22:00, through midnight to the next day; a refusal passes nothing; our Wait menu opened with nobody asked is shut and the mod's menu asks instead, and once agreed the Wait menu opens again by itself, the wait is made and told |
 | `weather` | outdoors under Tamriel's sky | a friend's storm is our sky until it ends; following a friend's sky, our Clear Skies and Storm Call are asked of its owner and a heal on ourselves asks nothing |
 | `stagger` | outdoors, flat, nobody near | a friend's stagger twice: `staggered` 1 then 0 by itself, its size and way; the same on an NPC, and its recoil |
 | `knock` | outdoors, flat, nobody near | a friend paralysed, then pushed: `paralyzed`, `knock`, `ragdoll`, lying, and up again; an NPC paralysed, down in the same call |

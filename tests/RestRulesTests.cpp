@@ -1,5 +1,7 @@
 #include "Test.h"
 
+#include "RestBook.h"
+
 #include "Text.h"
 #include "game/ClockRules.h"
 #include "game/MenuModel.h"
@@ -115,7 +117,8 @@ TEST("rest rules: a notice waits until the player can see it")
 TEST("rest rules: each turn of an ask is said once, in words that exist")
 {
 	const auto said = [](const std::optional<State>& a_was, const State& a_now, std::uint32_t a_us = US, bool a_agrees = false, bool a_key = true) {
-		const auto notice = NoticeOf(a_was, a_now, a_us, a_agrees, a_key);
+		std::uint32_t openSaid = 0;
+		const auto notice = NoticeOf(a_was, a_now, a_us, a_agrees, a_key, openSaid);
 		if (notice) {
 			CHECK(std::ranges::any_of(Text::English(), [&](const auto& a_entry) { return a_entry.key == notice->key; }));
 		}
@@ -133,7 +136,8 @@ TEST("rest rules: each turn of an ask is said once, in words that exist")
 	auto passed = Asked(State::kPassed);
 	passed.passed = 7.9f;
 	CHECK(said(Asked(State::kResting), passed) == "rest.passed");
-	CHECK(NoticeOf(std::nullopt, passed, US, false, true)->hours == 8);
+	std::uint32_t openSaid = 0;
+	CHECK(NoticeOf(std::nullopt, passed, US, false, true, openSaid)->hours == 8);
 	CHECK(said(passed, passed).empty());  // the same hours, given to a new owner of the clock
 	CHECK(said(Asked(), Ended(State::kRefused, 3)) == "rest.refused");
 	CHECK(said(Asked(), Ended(State::kRefused, US)) == "rest.refused_us");
@@ -149,7 +153,7 @@ TEST("rest rules: each turn of an ask is said once, in words that exist")
 	auto next = Asked();
 	next.ask = 8;
 	CHECK(said(Asked(), next) == "rest.asked");
-	CHECK(Said(*NoticeOf(std::nullopt, Asked(), US, false, true), Name, "F6").find("Bo asks to sleep or wait (hours: 8). Press F6") == 0);
+	CHECK(Said(*NoticeOf(std::nullopt, Asked(), US, false, true, openSaid), Name, "F6").find("Bo asks to sleep or wait (hours: 8). Press F6") == 0);
 }
 
 TEST("rest rules: the menu says whose ask it is, who is waited for and why")
@@ -169,43 +173,258 @@ TEST("rest rules: the menu says whose ask it is, who is waited for and why")
 	CHECK(Lines(state, US, Name, 42).ends_with("\nWaiting for: Cy"));
 }
 
+TEST("rest rules: that everyone agreed is said once an ask, however often its players are free, busy and free again")
+{
+	std::uint32_t        openSaid = 0;
+	std::optional<State> was;
+	int                  said = 0;
+	for (int i = 0; i < 6; ++i) {
+		auto now = Asked(i % 2 == 0 ? State::kAsking : State::kOpen);
+		now.ask = i < 4 ? 7 : 8;
+		const auto notice = NoticeOf(was, now, US, false, true, openSaid);
+		said += notice && notice->key == "rest.open" ? 1 : 0;
+		was = now;
+	}
+	CHECK(said == 2);  // ask 7 and ask 8
+}
+
 TEST("rest rules: the clock's owner moves by what is left of the hours, whatever it rested or ran itself")
 {
 	Passing passing;
-	CHECK(passing.Left(8.0f, 10.0) == 8.0);  // heard of no beginning: all of them
-	passing.Began(10.0);
-	passing.Began(10.2);  // the first counts
-	CHECK(Near(passing.Left(8.0f, 10.0 + 3.0 / 24.0), 5.0, 1e-6));
-	CHECK(passing.Left(8.0f, 10.0 + 9.0 / 24.0) == 0.0);
-	CHECK(passing.Left(8.0f, 9.0) == 8.0);
+	CHECK(passing.Left(7, 8.0f, 10.0) == 8.0);  // heard of no beginning: all of them
+	passing.Began(7, 10.0);
+	passing.Began(7, 10.2);  // the first counts
+	CHECK(Near(passing.Left(7, 8.0f, 10.0 + 3.0 / 24.0), 5.0, 1e-6));
+	CHECK(Near(passing.Since(7, 10.0 + 3.0 / 24.0), 3.0, 1e-6));
+	CHECK(passing.Left(7, 8.0f, 10.0 + 9.0 / 24.0) == 0.0);
+	CHECK(passing.Left(7, 8.0f, 9.0) == 8.0);
+	CHECK(passing.Left(8, 8.0f, 10.5) == 8.0);  // another ask's hours are not this one's
+	passing.Began(8, 10.5);
+	CHECK(Near(passing.Since(8, 10.5 + 1.0 / 24.0), 1.0, 1e-6));
 	passing.Loaded(50.0);  // another save: its clock has none of them
-	CHECK(passing.Left(8.0f, 50.0) == 8.0);
+	CHECK(passing.Left(8, 8.0f, 50.0) == 8.0);
 	passing.Reset();
 	passing.Loaded(3.0);
-	CHECK(passing.Left(8.0f, 4.0) == 8.0);
+	CHECK(passing.Left(8, 8.0f, 4.0) == 8.0);
 }
 
-TEST("rest rules: after our own rest the owner's clock is waited for, and not for ever")
+TEST("rest rules: a menu nobody agreed to goes at once, and one that all did stays until its hours are up")
 {
-	Hold hold;
-	CHECK(!hold.Holds(Asked(State::kResting), -8.0, T0));  // we did not rest
-	hold.Rested();
-	CHECK(hold.Holds(Asked(State::kResting), -8.0, T0));
+	OwnMenu none;
+	none.Open(0, 0);
+	CHECK(none.Over(std::nullopt, 0.0, T0));
+	CHECK(none.Ended(0.0, 0.0) == OwnMenu::End{});  // shut before its hours: nothing happened, nothing is said
+
+	OwnMenu own;
+	own.Open(7, 8);
+	CHECK(!own.Over(Asked(State::kOpen), 0.0, T0));
+	CHECK(!own.Over(Asked(State::kOpen), 0.0, T0 + 60s));  // the hours are being chosen
+	CHECK(own.Started());
+	CHECK(!own.Started());  // said once
+	CHECK(own.Runs());
+	CHECK(!own.Over(Asked(State::kResting), 7.5, T0 + 61s));
+	CHECK(own.Over(Asked(State::kResting), 8.0, T0 + 62s));
+	CHECK((own.Ended(8.0, 8.0) == OwnMenu::End{ .ask = 7, .done = 8.0 }));
+	CHECK(own.Ended(8.0, 8.0) == OwnMenu::End{});  // the stop event, then the menu gone: once
+	CHECK(!own.Runs());
+
+	OwnMenu cancelled;
+	cancelled.Open(7, 8);
+	CHECK(cancelled.Started());
+	CHECK((cancelled.Ended(0.0, 0.4) == OwnMenu::End{ .ask = 7 }));  // none of our own, whatever passed since the first rest
+}
+
+TEST("rest rules: somebody busy as the hours are chosen shuts the menu, not at the first blink")
+{
+	OwnMenu own;
+	own.Open(7, 8);
+	CHECK(!own.Over(Asked(State::kOpen), 0.0, T0));
+	CHECK(!own.Over(Asked(State::kAsking), 0.0, T0 + 20s));
+	CHECK(!own.Over(Asked(State::kOpen), 0.0, T0 + 22s));  // free again
+	CHECK(!own.Over(Asked(State::kAsking), 0.0, T0 + 24s));
+	CHECK(own.Over(Asked(State::kAsking), 0.0, T0 + 24s + CROSSED));
+	CHECK(!own.Started());  // the press crossed our word to go: nobody's agreed rest
+	CHECK(own.Over(Asked(State::kOpen), 0.0, T0 + 28s));
+	CHECK((own.Ended(0.5, 0.5) == OwnMenu::End{ .excess = 0.5 }));
+}
+
+TEST("rest rules: a rest that runs when its ask is over is shut; its hours count when the server had taken it for one")
+{
+	OwnMenu taken;
+	taken.Open(7, 8);
+	CHECK(taken.Started());
+	CHECK(!taken.Over(Asked(State::kResting), 1.0, T0));
+	CHECK(taken.Over(Ended(State::kUnused), 3.0, T0 + 1s));
+	CHECK((taken.Ended(3.0, 3.0) == OwnMenu::End{ .ask = 7, .done = 3.0 }));
+
+	OwnMenu late;  // the server did not take the begin: somebody was in a fight by then
+	late.Open(7, 8);
+	CHECK(late.Started());
+	CHECK(!late.Over(Asked(State::kAsking), 0.5, T0));
+	CHECK(late.Over(Asked(State::kAsking), 1.0, T0 + CROSSED));
+	CHECK((late.Ended(1.0, 1.0) == OwnMenu::End{ .excess = 1.0 }));
+
+	OwnMenu quick;  // over before the server's word came
+	quick.Open(7, 1);
+	CHECK(quick.Started());
+	CHECK(!quick.Over(Asked(State::kOpen), 0.5, T0));
+	CHECK((quick.Ended(1.0, 1.0) == OwnMenu::End{ .ask = 7, .done = 1.0 }));
+}
+
+TEST("rest rules: one who begins after the first rest ends when the agreed hours are up, not after their own full count")
+{
+	// The owner rested 3 of the 8 hours before our menu came up, and our clock followed them.
+	Passing passing;
+	passing.Began(7, 10.0);
+	OwnMenu own;
+	own.Open(7, 8);
+	CHECK(own.Started());
+	const double from = 10.0 + 3.0 / 24.0;
+	double       slept = 0.0;
+	while (slept < 24.0 && !own.Over(Asked(State::kResting), passing.Since(7, from + slept / 24.0), T0)) {
+		slept += 0.25;
+	}
+	CHECK(slept == 5.0);
+	const auto end = own.Ended(slept, passing.Since(7, from + slept / 24.0));
+	CHECK(Near(end.done, 8.0, 1e-6));  // as the owner's clock counts them
+	CHECK(Near(end.excess, 0.0, 1e-6));
+
+	OwnMenu over;  // it could not be shut in time: what is over the agreed hours is its own
+	over.Open(7, 8);
+	CHECK(over.Started());
+	const auto more = over.Ended(7.0, 10.0);
+	CHECK(more.done == 8.0);
+	CHECK(more.excess == 2.0);
+}
+
+TEST("rest rules: after our own rest the owner's clock is waited for, longer than the server gives it")
+{
+	CHECK(CATCH_UP > RestBook::PASS_WITHIN);
 	auto passed = Asked(State::kPassed);
 	passed.passed = 8.0f;
-	CHECK(hold.Holds(passed, -8.0, T0 + 1s));
-	CHECK(!hold.Holds(passed, -0.1, T0 + 2s));  // it came to ours
-	CHECK(!hold.Holds(passed, -8.0, T0 + 3s));  // over for good
+	passed.by = 2;
+	const auto rested = [](double a_hours = 8.0) {
+		Hold hold;
+		hold.Rested(7, a_hours, T0);
+		return hold;
+	};
+	Hold hold;
+	CHECK(!hold.Holds(Asked(State::kResting), US, 14.0, -8.0, T0));  // we did not rest
+	hold = rested();
+	CHECK(hold.Holds(Asked(State::kOpen), US, 14.0, -8.0, T0 + 10s));  // the server's word has yet to come
+	CHECK(hold.Holds(Asked(State::kResting), US, 14.0, -8.0, T0 + 100s));
+	CHECK(hold.Holds(passed, US, 14.0, -8.0, T0 + 101s));
+	CHECK(hold.Holds(passed, US, 14.0, -8.0, T0 + 101s + RestBook::PASS_WITHIN));
+	CHECK(!hold.Holds(passed, US, 14.0, -0.1, T0 + 102s));  // it came to ours
+	CHECK(!hold.Holds(passed, US, 14.0, -8.0, T0 + 103s));  // over for good
 
-	hold.Rested();
-	CHECK(hold.Holds(passed, -8.0, T0));
-	CHECK(!hold.Holds(passed, -8.0, T0 + CATCH_UP));
-	hold.Rested();
-	CHECK(!hold.Holds(Ended(State::kUnused), -8.0, T0));
-	hold.Rested();
-	CHECK(!hold.Holds(passed, std::nullopt, T0));  // we keep the clock ourselves
-	hold.Rested();
-	CHECK(!hold.Holds(passed, 5.0, T0));  // others rested longer: followed at once
+	hold = rested();
+	CHECK(hold.Holds(passed, US, 14.0, -8.0, T0 + 10s));
+	CHECK(!hold.Holds(passed, US, 14.0, -8.0, T0 + 10s + CATCH_UP));  // back within the day
+	hold = rested();
+	CHECK(!hold.Holds(Ended(State::kUnused), US, 14.0, -8.0, T0 + 10s));  // nothing will come: back at once
+	hold = rested();
+	CHECK(!hold.Holds(passed, US, 14.0, 5.0, T0 + 10s));  // others rested longer: followed at once
+	hold = rested();
+	passed.by = US;
+	CHECK(!hold.Holds(passed, US, 14.0, -8.0, T0 + 10s));  // the session's clock is ours
+
+	// Nothing moves it just after the stop, whatever is heard: the game still reckons with it.
+	hold = rested();
+	CHECK(hold.Settling(T0 + STOP_SETTLES - 1ms));
+	CHECK(hold.Holds(Ended(State::kUnused), US, 14.0, 5.0, T0 + STOP_SETTLES - 1ms));
+	CHECK(!hold.Holds(Ended(State::kUnused), US, 14.0, 5.0, T0 + STOP_SETTLES));
+	CHECK(!hold.Settling(T0));
+}
+
+TEST("rest rules: a friend who slept past midnight is not thrown a day ahead by a host who sits in a menu")
+{
+	// 22:00 to 6:00 on our own day 40; the host's clock stands at 22:00 of its day 3 for a long time, goes quiet, then moves.
+	for (const bool agreed : { true, false }) {
+		ClockRules::Follower friendOf;
+		float                hour = 22.0f;
+		double               days = 40.0 + 22.0 / 24.0;
+		auto                 host = Owner(22.0f, 3.0f + 22.0f / 24.0f);
+		CHECK(!friendOf.Follow(host, hour, days));
+		hour = 6.0f;
+		days += 8.0 / 24.0;
+		auto passed = Asked(State::kPassed);
+		passed.passed = 8.0f;
+		passed.by = 2;
+		Hold hold;
+		hold.Rested(agreed ? 7 : 0, 8.0, T0);
+		double     moved = 0.0;
+		const auto tick = [&](int a_second, bool a_heard = true) {
+			const auto ahead = a_heard ? std::optional{ friendOf.Ahead(host, hour, days, hold.Hours()) } : std::nullopt;
+			if (!hold.Holds(passed, US, hour, ahead, T0 + std::chrono::seconds{ a_second }) && a_heard) {
+				if (const auto set = friendOf.Follow(host, hour, days)) {
+					moved += set->days * 24.0 + friendOf.Left();
+				}
+			}
+		};
+		for (int second = 0; second < 600; ++second) {
+			tick(second, second < 100 || second > 160);
+		}
+		CHECK(moved == 0.0);
+		host = Owner(6.0f, 4.25f);
+		tick(601);
+		CHECK(moved == 0.0);  // eight hours in all
+		CHECK(friendOf.lineUps == 1u);
+	}
+}
+
+TEST("clock: how far an owner not heard before is behind is told from its hour and the hours we rested")
+{
+	ClockRules::Follower follower;
+	(void)follower.Follow(Owner(10.0f, 3.0f), 10.0f, 40.0);
+	auto next = Owner(22.0f, 90.0f);
+	CHECK(Near(follower.Ahead(Owner(10.0f, 3.0f), 18.0f, 40.0 + 8.0 / 24.0, 8.0), -8.0, 1e-4));
+	next.playerId = 3;
+	CHECK(Near(follower.Ahead(next, 6.0f, 40.0, 8.0), -8.0, 1e-4));
+	CHECK(Near(follower.Ahead(next, 13.0f, 40.0, 15.0), -15.0, 1e-4));
+	CHECK(Near(follower.Ahead(next, 13.0f, 40.0, 8.0), 9.0, 1e-4));  // no rest of ours can be why: it is ahead
+}
+
+TEST("rest rules: what our player tried is opened again once, when all agreed, they are free and still there")
+{
+	const Place bedside{ 0x3C, 100.0f, 200.0f, 50.0f };
+	const Place away{ 0x3C, 100.0f, 200.0f + TRIED_NEAR + 1.0f, 50.0f };
+	auto        asking = Asked();
+	asking.players[0].word = Word::kYesRest;
+	auto open = asking;
+	open.phase = State::kOpen;
+	const auto tried = [&](Clock::time_point a_seen = T0) {
+		Reopen reopen;
+		reopen.Try(Tried::kBed, bedside, T0);
+		CHECK(reopen.Due(std::nullopt, US, true, false, bedside, T0) == Tried::kNone);
+		CHECK(reopen.Due(asking, US, true, false, bedside, a_seen) == Tried::kNone);
+		return reopen;
+	};
+	auto reopen = tried();
+	CHECK(reopen.Due(open, US, false, false, bedside, T0 + 200s) == Tried::kNone);  // not free yet
+	CHECK(reopen.Due(open, US, true, false, bedside, T0 + 201s) == Tried::kBed);
+	CHECK(reopen.Due(open, US, true, false, bedside, T0 + 202s) == Tried::kNone);
+	reopen.Try(Tried::kWait, bedside, T0 + 203s);
+	CHECK(reopen.Due(open, US, true, false, bedside, T0 + 203s) == Tried::kNone);  // once an ask
+
+	reopen = tried();
+	CHECK(reopen.Due(open, US, true, false, away, T0) == Tried::kNone);
+	CHECK(reopen.Due(open, US, true, false, bedside, T0) == Tried::kNone);  // gone on, and come back: left alone
+	reopen = tried();
+	CHECK(reopen.Due(open, US, true, false, Place{ 0x3D, 100.0f, 200.0f, 50.0f }, T0) == Tried::kNone);
+	reopen = tried();
+	CHECK(reopen.Due(open, US, true, true, bedside, T0) == Tried::kNone);  // rested already
+	reopen = tried(T0 + TRIED_FOR + 1s);
+	CHECK(reopen.Due(open, US, true, false, bedside, T0 + TRIED_FOR + 2s) == Tried::kNone);  // tried long before the ask
+	reopen = tried();
+	CHECK(reopen.Due(Ended(State::kRefused), US, true, false, bedside, T0) == Tried::kNone);
+	open.ask = 8;
+	CHECK(reopen.Due(open, US, true, false, bedside, T0) == Tried::kNone);  // it went with its own ask
+	reopen = tried();
+	open.ask = 7;
+	open.players[0].word = Word::kYes;
+	CHECK(reopen.Due(open, US, true, false, bedside, T0) == Tried::kNone);  // agreed to the hours, not to rest
+	CHECK(!Near(Place{}, Place{}));
 }
 
 TEST("clock: agreed hours move the owner's own clock once, through midnight, past a wait and a load")
@@ -272,8 +491,7 @@ TEST("clock: a day's hours agreed to reach every follower once, with the date")
 	CHECK(Near(theirs, 10.0f, 0.05));
 	CHECK(Near(theirDays, 41.0 + 10.0 / 24.0, 1e-2));
 	CHECK(friendOf.lineUps == 1u);
-	CHECK(Near(*friendOf.Ahead(Owner(hour, static_cast<float>(days)), theirDays - 8.0 / 24.0), 8.0, 0.05));
-	CHECK(!friendOf.Ahead(Protocol::ClockState{ .playerId = 3 }, theirDays));
+	CHECK(Near(friendOf.Ahead(Owner(hour, static_cast<float>(days)), theirs, theirDays - 8.0 / 24.0, 0.0), 8.0, 0.05));
 }
 
 TEST("clock: hours nobody agreed to go back within the day only, and an unasked move is told")

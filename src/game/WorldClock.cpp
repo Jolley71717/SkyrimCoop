@@ -812,19 +812,33 @@ namespace WorldClock
 		return follower.Agreed();
 	}
 
-	std::optional<double> Ahead()
+	double Hour()
 	{
-		const auto days = Days();
-		return heard && days ? follower.Ahead(*heard, *days) : std::nullopt;
+		const auto calendar = LocalPlayer::InWorld() ? Calendar() : nullptr;
+		return calendar ? calendar->gameHour->value : 0.0;
+	}
+
+	bool Follows()
+	{
+		return heard.has_value();
+	}
+
+	std::optional<double> Ahead(double a_rested)
+	{
+		const auto calendar = LocalPlayer::InWorld() ? Calendar() : nullptr;
+		return heard && calendar ? std::optional{ follower.Ahead(*heard, calendar->gameHour->value, calendar->gameDaysPassed->value, a_rested) } : std::nullopt;
 	}
 
 	bool TakeBack(double a_hours)
 	{
 		const auto calendar = LocalPlayer::InWorld() ? Calendar() : nullptr;
-		if (!calendar || heard) {
-			return calendar != nullptr;  // a follower's wait is undone by the following
+		if (!calendar) {
+			return false;
 		}
 		const auto set = ClockRules::TakeBack(calendar->gameHour->value, a_hours);
+		if (set && heard) {
+			return true;  // a follower's wait is undone by the following
+		}
 		if (!set) {
 			logs::warn("Clock: {:.2f} hours of our own sleep or wait nobody agreed to cannot be taken back across midnight: they stay", a_hours);
 			return false;

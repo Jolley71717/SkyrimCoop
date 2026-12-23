@@ -70,8 +70,11 @@ namespace WorldClock
 	void                 Pass(double a_hours);
 	[[nodiscard]] double PassLeft();
 
-	// Hours the owner's clock is ahead of ours (below 0: behind); none when none is followed.
-	[[nodiscard]] std::optional<double> Ahead();
+	// Our hour (0 with no world), whether another game's clock is followed, and the hours that one is ahead of ours (below 0:
+	// behind; none when none is followed). a_rested: how far ahead our own rests can have brought us.
+	[[nodiscard]] double                Hour();
+	[[nodiscard]] bool                  Follows();
+	[[nodiscard]] std::optional<double> Ahead(double a_rested);
 
 	// Hours of our own menu nobody agreed to, taken back at once, when ours is the session's clock (a follower's are undone
 	// by the following itself). False when they could not be (across midnight).

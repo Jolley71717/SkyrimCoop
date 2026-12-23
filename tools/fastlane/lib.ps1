@@ -234,6 +234,7 @@ function Open-Dev {
 # a connection idle for 10 s is opened again before the command. Never after it: the game may have run a command it did not
 # answer, and a second one of it (a press, a cast) is a scene the lane did not ask for. The next command gets a new one.
 function Dev([string]$command) {
+	if ($command -match '^\s*(console\s+)?set\s+timescale\s+to\b') { Save-TimeScale }
 	$reply = Ask-Dev $command
 	if ($command -match '^describe\s') { return Test-SameThing $command $reply }
 	return $reply
@@ -329,6 +330,20 @@ function Restore-Encounters {
 	$we, $wi = $script:switchesWere; $script:switchesWere = $null
 	[void](Dev "console set WEEnabled to $we"); [void](Dev "console set WIEventsEnabled to $wi")
 	Write-Host "  the game's random encounters as they were (WEEnabled $we, WIEventsEnabled $wi)"
+}
+# A lane that sets the game's timescale (a clock that hardly runs is one it can judge) has it put back at its end, however
+# that came: a save holds it. What it was is asked of the game before the first change; not told, it is the game's own 20.
+$script:scaleWas = ''
+function Save-TimeScale {
+	if ($script:scaleWas) { return }
+	$was = Field (Ask-Dev 'clock') 'scale'
+	$script:scaleWas = if ($was -match '^\d+(\.\d+)?$' -and [double]::Parse($was, [cultureinfo]::InvariantCulture) -gt 0) { $was } else { '20' }
+}
+function Restore-TimeScale {
+	if (-not $script:scaleWas) { return }
+	$reply = Dev "console set timescale to $script:scaleWas"
+	if ($reply -match '^ran') { Write-Host "  the game's timescale as it was ($script:scaleWas)"; $script:scaleWas = '' }
+	else { Write-Host "  THE GAME'S TIMESCALE MAY STILL BE THE LANE'S ($reply): set timescale to $script:scaleWas before anything is saved" -ForegroundColor Red }
 }
 # Why the scene is not the lane's own, by name, or '': an encounter that runs, the switch still on, a menu over the game. A
 # load's own menus are given 10 s to go. A build from before the `encounters` command can only be asked for its menus.

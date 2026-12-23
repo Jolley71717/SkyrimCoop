@@ -1,11 +1,14 @@
-# Sleep and wait together (docs/DESIGN.md): hours pass for everyone only once everyone has agreed. About three minutes; the
-# save you are in is not written, but its clock moves on by about 11 hours: load it again after.
+# Sleep and wait together (docs/DESIGN.md): hours pass for everyone only once everyone has agreed. About four minutes; the
+# save you are in is not written, but its clock moves on by a day and a half: load it again after. The timescale the lane
+# sets is put back by the runner, however the lane ends.
 #   tools\fastlane\fastlane.ps1 rest
 # Stand somewhere quiet where waiting is allowed (not in a city's shop, nobody hostile near), no menu open, and leave iRestKey
 # and bAgreeToRest as they ship. Our game is in the session first, so it keeps the session's clock.
 # friend-rests: the bot asks, our player agrees, the bot rests 8 hours: our clock moves by them, our player does not.
+# past-midnight: the same from 22:00: our clock goes through midnight to 6:00 of the next day, 8 hours and not 32.
 # we-refuse: the bot asks, our player refuses: our clock stays.
-# we-rest: our Wait menu opened with nobody asked is shut again and the mod's menu asks instead; agreed to, the wait is made.
+# we-rest: our Wait menu opened with nobody asked is shut again and the mod's menu asks instead; agreed to, the Wait menu comes
+#   up again by itself and the wait is made.
 title nobody's hours pass before everyone agreed; then they pass for all
 
 step friend-rests
@@ -32,6 +35,28 @@ expect reply ' hour=1[56][.]' -- the game's own clock reads them
 dev where
 expect reply 'menus=(?!.*Sleep/Wait)' -- our player was put in no menu
 expect exit bot:sleeper 0
+
+step past-midnight
+need game
+dev console set timescale to 20 -- midnight is passed by the game itself: its last 36 seconds would take 36 at 1
+expect reply '^ran'
+dev console set gamehour to 22
+expect reply '^ran'
+wait 2
+set DAY 'clock' ' midnights=([0-9]+) ' -- midnights our game has passed
+bot night --radius 200 --do 8:rest:8;22:restbegin;28:restdone:8 --seconds 60
+wait until bot:night 'welcomed as player ([0-9]+)' 15
+wait until game 'Rest: ask [0-9]+: player [0-9]+, 8 hours, phase 0' 20
+dev rest yes
+wait until bot:night 'rest ask [0-9]+ by player [0-9]+ hours 8 phase 1 ' 10
+wait until bot:night 'rest ask [0-9]+ by player [0-9]+ hours 8 phase 3 end 0 passed 8[.]00' 40
+wait until game 'Clock: forward to midnight 22[.][0-9]+ -> 23[.]' 10 -- up to midnight, which the game passes itself
+wait until game 'Clock: forward 0[.][0-9]+ -> [56][.]' 15 -- and the rest of the hours after it
+dev clock
+expect reply ' hour=[56][.]' -- the game's own clock reads them
+expect reply ' midnights=(?!$DAY )[0-9]+ ' -- and its calendar the next day
+expect reply ' passLeft=0[.]000 ' -- nothing is left to move by
+expect exit bot:night 0
 
 step we-refuse
 need game
@@ -62,21 +87,20 @@ dev menu
 expect reply 'open=1 page=rest focus=hours:8' -- and the mod's menu asks for how many hours
 dev menu press select
 wait until bot:other 'rest ask [0-9]+ by player [0-9]+ hours 8 phase 1 ' 15 -- asked and agreed to
-dev menu close
-wait 2
 set FROM 'clock' ' hour=([0-9]+)[.]'
-dev pad button back 100 -- the same menu again, agreed to now
-wait until game 'Rest: our player sleeps or waits by ask' 10
+dev menu close -- free now, and still where we tried to wait
+wait until game 'Rest: everyone agreed to ask [0-9]+: our Wait menu is opened again' 10
+wait until game 'Rest: our Sleep/Wait menu may stay: ask' 10 -- the same menu, agreed to now
 wait 2
 dev pad button right 100
 wait 1
 dev pad button right 100 -- three hours
 wait 1
 dev pad button a 100
+wait until game 'Rest: our player sleeps or waits by ask' 10 -- the game's own word that the hours begin
 wait until bot:other 'rest ask [0-9]+ by player [0-9]+ hours 8 phase 3 end 0 passed (2[.]9|3[.]0)' 40 -- the friend hears three hours passed
 dev clock
 expect reply ' hour=(?!$FROM[.])[0-9]+[.]' -- the game's own clock moved
 dev where
 expect reply 'menus=(?!.*Sleep/Wait)' -- the menu shut by itself
 expect exit bot:other 0
-dev console set timescale to 20 -- the game's own again
