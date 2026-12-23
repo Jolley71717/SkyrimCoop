@@ -8,10 +8,11 @@
 # the side that runs the NPC, by the bot's word, which stands in for a friend's quest: a real killing blow, a plain script's
 # kill and an older game's guess leave the inn's essential keeper alive, the marked kill does not, and she is still dead in a
 # save. The Jarl of Whiterun, whom a running quest of this game holds essential, stays alive after the marked kill too, and
-# the log names that quest. About five minutes.
+# the log names that quest. Last, a kill with a plain killer: our player's own
+# dagger kills a man our game runs, whom no friend hit, and the friend hears it was our player (before, nobody). About six minutes.
 #   tools\fastlane\fastlane.ps1 killess
 # A step called setup looks at who must be there and whose game runs them: one that is not is no verdict on the mod (exit 4).
-# Stand anywhere: the lane jumps to Riverwood's inn and to Dragonsreach (set-up). It writes and loads a save of its own,
+# Stand anywhere: the lane jumps to Riverwood's inn, to Dragonsreach and to a test hall (set-up). It writes and loads a save of its own,
 # SkyrimCoopLaneKill, and no other. Load a save after it.
 title a quest's kill of an essential NPC in a friend's game kills it here, and nothing less does
 
@@ -130,3 +131,45 @@ dev npcs 0001A677
 expect reply ' role=run .*dead=0 ' -- alive, and ours to run
 expect engine 0001A677 essential == 1 -- as he was
 wait until game 'Players: player 6 left' 10
+
+step setup
+need game
+dev console coc WarehouseBookshelves -- set-up: a test hall, nobody there to see it
+wait 6
+expect engine 14 3d == 1 60
+dev console set killmoverandom to 0 -- set-up: a plain blow, no kill move
+dev console set killmove to 0
+dev console player.additem 0001397E 1 -- set-up: a dagger
+dev console player.equipitem 0001397E
+wait 1
+dev pad button x 100 -- set-up: drawn
+wait 3
+dev where
+expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- our player's dagger is out
+dev console 0001348A.setav speedmult 1
+dev console 0001348A.moveto player 0 100 0 -- set-up: the sawmill's man of Riverwood, an arm's length off
+wait 3
+expect engine 0001348A 3d == 1 10
+bot plain --radius 300 --seconds 45
+wait until bot:plain 'welcomed as player 7' 15
+wait until game 'Players: player 7.s stand-in [0-9A-F]{8} placed' 15
+dev console 0001348A.moveto player 0 100 0
+wait 1
+dev npcs 0001348A
+expect reply ' role=run .*dead=0 .* essential=0 ' -- our game runs him, alive, and no quest keeps him so
+dev console 0001348A.setav health 1 -- set-up: the next blow kills him, however weak the dagger
+dev lookat 0001348A aim
+wait 2
+dev lookat stop
+expect engine 0001348A dead == 0
+dev pad trigger r 1 150 -- one plain blow of our player's own
+expect engine 0001348A dead == 1 5 -- it struck him dead (engine state); a blow that missed is no verdict
+
+step byus
+need game
+wait until game 'NPCs: 0001348A died here \(killer: player [0-9]+' 10
+expect game has 'NPCs: 0001348A died here \(killer: player 1; the engine.s killer 00000014, the last friend.s hit none\)' -- by the engine's word, not by a last hit
+wait until bot:plain 'npc 0001348A died killer [0-9]+' 5
+expect bot:plain has 'npc 0001348A died killer 1$' -- the friend is told it was our player
+expect exit bot:plain 0
+wait until game 'Players: player 7 left' 10

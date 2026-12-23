@@ -2778,13 +2778,22 @@ namespace NpcSync
 			return {};
 		}
 
+		// Whom the engine has as a_actor's killer, living or dead (none: nobody). The field itself: the library's GetKiller answers
+		// nobody for anyone dead. The engine's kill writes it on every death, empty when it was given no killer, before it marks the
+		// actor dying, so whoever IsDead says is dead has it (+6A9E50 writes +108, then calls +693200; SE +603B30, ID 36872, writes
+		// +100, then calls +5EDEF0). A kill by a follower or a summon of our player's it names our player's, as Skyrim counts it.
+		RE::NiPointer<RE::Actor> KillerRef(RE::Actor* a_actor)
+		{
+			return a_actor->GetActorRuntimeData().myKiller.get();
+		}
+
 		// Who killed an NPC we ran: the player its killer shows (our player, or a friend's stand-in), else the friend
 		// whose hit we applied to it last, a moment ago, unless the kill was nobody's; 0: no player (CopyHealth::Killer).
 		std::uint32_t KillerOf(RE::Actor* a_actor, const Loaded& a_npc, Clock::time_point a_now)
 		{
 			std::uint32_t engines = 0;
-			if (const auto killer = a_actor->GetKiller()) {
-				engines = killer->IsPlayerRef() ? ourId : RemotePlayers::PlayerOf(killer);
+			if (const auto killer = KillerRef(a_actor)) {
+				engines = killer->IsPlayerRef() ? ourId : RemotePlayers::PlayerOf(killer.get());
 			}
 			return CopyHealth::Killer(engines, TakeNobodys(a_npc.id, a_now), a_npc.lastHitter, a_now - a_npc.lastHitAt);
 		}
@@ -2867,7 +2876,7 @@ namespace NpcSync
 						}
 						// With what the engine named its killer and the friend's hit it last took, so a death no player is named for
 						// tells what took it (an NPC's, a hazard's, or a friend's hit older than CopyHealth::KILLER_HOLD).
-						const auto killerRef = actor->GetKiller();
+						const auto killerRef = KillerRef(actor.get());
 						const auto hitAgo = npc.lastHitter != 0 ? std::format("player {}'s {} ms ago", npc.lastHitter,
 						                                                      std::chrono::duration_cast<std::chrono::milliseconds>(a_now - npc.lastHitAt).count()) :
 						                                          std::string("none");
@@ -2955,6 +2964,10 @@ namespace NpcSync
 				// A copy whose runner has it dead and that a spell here has up as a thrall or a zombie (Reanimated) is still
 				// the body: never killed again for it, the caster's summon until it ends.
 				const bool dead = actor->IsDead() || (copy.RunnerDead() && Reanimated(actor.get()));
+				// So killedByUs, below, is never set: the library's GetKiller names nobody for the dead. Left so on purpose. A copy dead
+				// here by our player while its runner's NPC lives would be sent as a killing blow, and it may be dead here only because
+				// its runner has just raised it: that needs a rule of its own. Our blows on a copy go by the kill hook, before it dies.
+				// engine-direct: not the killer's field, which the engine's kill sets (+6A9E50), for that reason
 				const auto killer = dead ? actor->GetKiller() : nullptr;
 				// What is owed of a kill held here: sent once its runner's word is here, nothing once it is dead.
 				CopyHealth::HeldKills::Due owed;

@@ -959,6 +959,7 @@ TEST("copy health: a death with nobody behind it is named after nobody, a friend
 	CHECK(IsHittersOwn(0));
 	// The engine's killer goes first; then nobody's kill; then the friend whose burn took it a moment ago.
 	CHECK(Killer(1, true, FRIEND, 0s) == 1u);
+	CHECK(Killer(1, false, FRIEND, 1s) == 1u);  // our player's kill of an NPC a friend hit a moment before is ours
 	CHECK(Killer(0, true, FRIEND, 0s) == 0u);
 	CHECK(Killer(0, false, FRIEND, KILLER_HOLD) == FRIEND);
 	CHECK(Killer(0, false, FRIEND, KILLER_HOLD + 1ms) == 0u);
