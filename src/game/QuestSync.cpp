@@ -12,6 +12,7 @@
 #include "game/ModRules.h"
 #include "game/ModRulesFiles.h"
 #include "game/PlanRules.h"
+#include "game/QuestGifts.h"
 #include "game/QuestRules.h"
 #include "game/QuestRunRules.h"
 #include "game/RemotePlayers.h"
@@ -306,7 +307,7 @@ namespace QuestSync
 		std::string QuestName(std::uint32_t a_questId);
 		void        NoteThread();
 		bool        Run(const std::string& a_command);
-		bool        NearLately(std::uint32_t a_playerId, Clock::time_point a_now);
+		bool        NearLately(std::uint32_t a_playerId);
 
 		// A quest's stages as the engine keeps them: its index, whether bit 0 (done) is set, and its record flags.
 		//
@@ -329,7 +330,30 @@ namespace QuestSync
 			bool          done = false;
 			bool          startUp = false;
 			bool          shutDown = false;
+			bool          ends = false;  // a log entry of it completes or fails the quest
 		};
+		// A stage's log entries hang on it at +8, the first node of a list itself (the record's loader, +3CE9D0; SE +36E780).
+		struct ItemNode
+		{
+			RE::TESQuestStageItem* item;
+			ItemNode*              next;
+		};
+		const ItemNode* ItemsOf(const RE::TESQuestStage* a_stage) { return reinterpret_cast<const ItemNode*>(reinterpret_cast<const std::byte*>(a_stage) + sizeof(RE::TESQuestStage)); }
+
+		// The entry's flags are its byte at +14: bit 0 completes the quest as the entry is run, bit 1 fails it (+3E1F60; SE
+		// +3829B0 ID 24779).
+		static_assert(offsetof(RE::TESQuestStageItem, data) == 0x14);
+		bool EndsQuest(const RE::TESQuestStage* a_stage)
+		{
+			std::size_t walked = 0;
+			for (auto at = ItemsOf(a_stage); at && walked < MAX_STAGES; at = at->next, ++walked) {
+				if (at->item && (at->item->data & 3) != 0) {
+					return true;
+				}
+			}
+			return false;
+		}
+
 		std::vector<StageRead> Stages(const RE::TESQuest* a_quest)
 		{
 			std::vector<StageRead> out;
@@ -344,20 +368,14 @@ namespace QuestSync
 				}
 				const auto flags = stage->data.flags.underlying();
 				out.push_back({ stage->data.index, (flags & 1) != 0,
-					stage->data.flags.any(RE::QUEST_STAGE_DATA::Flag::kStartUpStage), stage->data.flags.any(RE::QUEST_STAGE_DATA::Flag::kShutDownStage) });
+					stage->data.flags.any(RE::QUEST_STAGE_DATA::Flag::kStartUpStage), stage->data.flags.any(RE::QUEST_STAGE_DATA::Flag::kShutDownStage), EndsQuest(stage) });
 			}
 			std::ranges::sort(out, {}, &StageRead::index);
 			return out;
 		}
 
-		// Whether a stage of the quest writes in the journal. The record's loader (+3CE9D0; SE +36E780) hangs a stage's log
-		// entries on the stage at +8, the first node of a list itself, and marks one that has a text (hasLogEntry). The
+		// Whether a stage of the quest writes in the journal. The loader marks a log entry that has a text (hasLogEntry). The
 		// text of a localized plugin is known by its number; any other plugin's stays in its file, and is read from there.
-		struct ItemNode
-		{
-			RE::TESQuestStageItem* item;
-			ItemNode*              next;
-		};
 		bool HasJournal(const RE::TESQuest* a_quest)
 		{
 			std::size_t walked = 0;
@@ -365,8 +383,7 @@ namespace QuestSync
 				if (!node->stage) {
 					continue;
 				}
-				const auto first = reinterpret_cast<const ItemNode*>(reinterpret_cast<const std::byte*>(node->stage) + sizeof(RE::TESQuestStage));
-				for (auto at = first; at && walked < MAX_STAGES; at = at->next, ++walked) {
+				for (auto at = ItemsOf(node->stage); at && walked < MAX_STAGES; at = at->next, ++walked) {
 					if (!at->item || !at->item->hasLogEntry) {
 						continue;
 					}
@@ -457,6 +474,21 @@ namespace QuestSync
 				}
 			}
 			return false;
+		}
+
+		// Whether a stage of the session's word is another end of a quest our own world has ended (QuestRules::EndsAnotherWay).
+		bool EndsAnotherWay(RE::TESQuest* a_quest, std::uint16_t a_stage)
+		{
+			if (!a_quest->IsCompleted() && !Failed(a_quest)) {
+				return false;
+			}
+			std::vector<QuestRules::EndStage> ends;
+			for (const auto& s : Stages(a_quest)) {
+				if (s.ends) {
+					ends.push_back({ s.index, StageDone(a_quest, s.index), view.Known(Entry{ a_quest->GetFormID(), Entry::kStage, s.index, 0 }) != nullptr });
+				}
+			}
+			return QuestRules::EndsAnotherWay(ends, a_stage, true);
 		}
 
 		std::uint8_t ObjectiveState(RE::TESQuest* a_quest, std::uint16_t a_index)
@@ -1039,7 +1071,7 @@ namespace QuestSync
 					locSlot ? "" : ", locations not written in this game", ClassOf(a_quest) == Class::kRadiant ? "its stages dropped meanwhile" : "its stages made as they come");
 				return;
 			}
-			const bool took = StartGiven(a_quest, plan, follower.NearAtWord(id) || NearLately(runsFrom, a_now), a_now);
+			const bool took = StartGiven(a_quest, plan, follower.NearAtWord(id) || NearLately(runsFrom), a_now);
 			const bool onMain = MainThread::IsMain();
 			logs::info("Quests: started {} here for the host's run {} with {} of its aliases given the host's references, {} of its location aliases the host's "
 					   "locations and {} made empty as the host's ({} this game's own pick, {} of them not loaded here), on {} thread: {}",
@@ -1121,7 +1153,7 @@ namespace QuestSync
 			const auto quest = QuestOf(run->questId);
 			auto       answer = static_cast<std::uint8_t>(A::kNotNow);
 			if (!late) {
-				const bool nearOurs = NearLately(run->playerId, a_now);
+				const bool nearOurs = NearLately(run->playerId);
 				const auto plan = quest ? PlanOf(quest, &run->fills) : QuestRunRules::StartPlan{};
 				answer = QuestRunRules::JudgeFriendRun(HereRun(quest, nearOurs), run->fills, plan);
 				if (answer == A::kTaken) {
@@ -1568,6 +1600,7 @@ namespace QuestSync
 			switch (a_entry.kind) {
 			case Entry::kStage:
 				here.has = StageDone(quest, a_entry.index);
+				here.otherEnd = !here.has && EndsAnotherWay(quest, a_entry.index);
 				{
 					const auto row = RowNow(quest, a_entry.index);
 					const auto file = FileRule(quest, a_entry.index);
@@ -1772,7 +1805,7 @@ namespace QuestSync
 		// A stage of the session's that was dropped here, or is below the one its quest is at here: what its fragment would
 		// have done for good is done without it. Asked again with every word of that stage (a join, a load): what the player
 		// has, and a quest that ran, are left as they are.
-		void PayOwed(const Entry& a_entry, Clock::time_point a_now)
+		void PayOwed(const Entry& a_entry, std::uint32_t a_reporter, Clock::time_point a_now)
 		{
 			const auto quest = QuestOf(a_entry.questId);
 			if (!quest) {
@@ -1783,6 +1816,12 @@ namespace QuestSync
 					const auto word = WordOf(owed.form);
 					if (word && !(word->GetKnown() && WordUnlocked(word)) && std::ranges::none_of(owedWords, [&](const OwedWord& a_w) { return a_w.form == owed.form; })) {
 						owedWords.push_back({ owed.form, std::string{ owed.what }, EditorId(quest), a_entry.index, a_now });
+					}
+					continue;
+				}
+				if (owed.kind == QuestRules::OwedKind::kItem) {
+					if (!Withholds(a_entry.questId, a_reporter)) {
+						QuestGifts::Owe(a_entry.questId, a_entry.index, owed.form, owed.count, owed.instead);  // once: known by its co-save
 					}
 					continue;
 				}
@@ -2253,6 +2292,21 @@ namespace QuestSync
 		return out;
 	}
 
+	bool SharesOnce(std::uint32_t a_questId)
+	{
+		const auto quest = QuestOf(a_questId);
+		return quest && ClassOf(quest) == Class::kShared;
+	}
+
+	GiftRules::StageHere StageHere(std::uint32_t a_questId, std::uint16_t a_stage)
+	{
+		const auto quest = QuestOf(a_questId);
+		if (!quest || ClassOf(quest) != Class::kShared) {
+			return {};
+		}
+		return { .shared = true, .withheld = Withholds(a_questId, 0), .done = StageDone(quest, a_stage) };
+	}
+
 	bool StartUpStage(const RE::TESQuest* a_quest, std::uint16_t a_stage)
 	{
 		return std::ranges::any_of(Stages(a_quest), [&](const StageRead& a_read) { return a_read.index == a_stage && a_read.startUp; });
@@ -2542,6 +2596,7 @@ namespace QuestSync
 			for (auto& packet : Protocol::Batches(world, Protocol::MessageType::kQuestWorld)) {
 				a_send(std::move(packet));
 			}
+			QuestGifts::SayWorld(a_send);  // ... and what their objects gave
 			++counts.snapshots;
 			counts.snapshotEntries += world.size();
 			counts.snapshotEnded = endedSaid;
@@ -2565,6 +2620,9 @@ namespace QuestSync
 		for (const auto& event : TakeQueue()) {
 			++counts.events;
 			const auto quest = QuestOf(event.quest);
+			if (event.kind == StageEvent::kStage) {
+				QuestGifts::StageHad(event.quest, event.stage);  // whoever set it here: a friend at the object as our player is, too
+			}
 			if (event.kind == StageEvent::kStart) {
 				// the host's game: a shared quest or a radiant job begun here is a run of the session's
 				if (host && quest && !FormIds::IsRuntime(event.quest)) {
@@ -2781,7 +2839,11 @@ namespace QuestSync
 				break;
 			}
 			if (step->want.entry.kind == Entry::kStage && QuestRules::LeavesOwed(step->verdict)) {
-				PayOwed(step->want.entry, now);
+				PayOwed(step->want.entry, step->want.reporter, now);
+			}
+			const auto word = step->want.entry.kind == Entry::kStage ? GiftRules::WordOf(step->verdict) : GiftRules::Word::kNothing;
+			if (word == GiftRules::Word::kHad && step->verdict == QuestRules::Verdict::kMake) {
+				QuestGifts::BeforeStage(step->want.entry.questId, step->want.entry.index);
 			}
 			switch (step->verdict) {
 			case QuestRules::Verdict::kMake:
@@ -2844,6 +2906,11 @@ namespace QuestSync
 			case QuestRules::Verdict::kFar:
 			case QuestRules::Verdict::kHold:
 				break;
+			}
+			if (word == GiftRules::Word::kHad) {
+				QuestGifts::StageHad(step->want.entry.questId, step->want.entry.index);
+			} else if (word == GiftRules::Word::kPassed) {
+				QuestGifts::StagePassed(step->want.entry.questId, step->want.entry.index);
 			}
 		}
 		if (!host && !busy) {

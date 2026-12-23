@@ -199,8 +199,10 @@ namespace QuestRules
 
 	// What a row's stage does for good beside its effect, owed by a game that drops it (StageRule.h, StageOwed); every
 	// candidate and why it is one or not: tools/questscan.ps1 -Owed. Sorted as the rows.
-	inline constexpr std::array<StageOwed, 5> STAGE_OWED{ {
+	inline constexpr std::array<StageOwed, 7> STAGE_OWED{ {
+		{ "DA09", 450, OwedKind::kItem, "DA09DawnbreakerList", 0x0004E4F3, 1 },
 		{ "DA14Start", 70, OwedKind::kQuest, "DA14", 0x0001BB9B },
+		{ "DA15", 200, OwedKind::kItem, "RealWabbajack", 0x0002AC6F, 1, 0x0009B2B2 },
 		{ "DB09", 75, OwedKind::kQuest, "DB10", 0x0003CEDA },
 		{ "MQ206", 70, OwedKind::kWord, "WordJoor", 0x00044251 },
 		{ "MQ206", 70, OwedKind::kWord, "WordZah", 0x00044252 },

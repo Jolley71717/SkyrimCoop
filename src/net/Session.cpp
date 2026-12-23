@@ -38,6 +38,7 @@
 #include "game/Pickups.h"
 #include "game/RaceMenu.h"
 #include "game/Traps.h"
+#include "game/QuestGifts.h"
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
@@ -534,6 +535,7 @@ namespace Session
 			WorldObjects::Clear();
 			QuestSync::Clear();
 			QuestRewards::Clear();
+			QuestGifts::Clear();
 			WorldClock::Clear();
 			Conversations::Clear();
 			LootSync::Clear();
@@ -877,6 +879,11 @@ namespace Session
 			case Protocol::MessageType::kRemoteQuestReward:
 				if (const auto msg = Protocol::DecodeQuestReward(a_data); msg && welcomed && msg->playerId != playerId) {
 					QuestRewards::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRemoteQuestGifts:
+				if (const auto msg = Protocol::DecodeQuestGifts(a_data); msg && welcomed && msg->playerId != playerId) {
+					QuestGifts::Heard(*msg);
 				}
 				break;
 			case Protocol::MessageType::kRemoteClock:
@@ -1651,6 +1658,8 @@ namespace Session
 			WorldObjects::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("QuestSync::Frame");
 			QuestSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			GameThread::Stage("QuestGifts::Frame");
+			QuestGifts::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });  // after the quests: a stage made comes first
 			GameThread::Stage("QuestRewards::Frame");
 			QuestRewards::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });  // after the quests: a reward goes after its stage
 			GameThread::Stage("WorldClock::Frame");

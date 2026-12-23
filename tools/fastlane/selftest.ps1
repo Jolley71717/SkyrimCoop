@@ -1047,6 +1047,31 @@ need clear 300,0 300,1500 -- clear, but no ray cast
 		'FAIL +a way with a rock: the ground is not clear: clear=0 along=128 .*base=00012345', 'FAIL +no answer: the ground could not be looked at: error: no physics', 'FAIL +clear, but no ray cast: the ground could not be looked at') @('does not run after')
 	Test-Case 'need clear with no game: SKIP, nothing checked, exit 2' @($ground) 2 @('SKIP', 'NOTHING CHECKED') @('  FAIL  ', '  PASS  ') $nothing
 
+	# need reply: a save the lane can't be played on ends it there, not judged: no FAIL, no pass, and nothing after it runs.
+	$fits = Write-Lane 'fits' @"
+title a save the lane can be played on, and one it can't
+step fits
+need game
+expect engine 14 3d == 1 -- a check before it
+dev 'fake ground quest=DA06 completed=0 current=0 done=0 seen=-'
+dev 'ground clear 1,0'
+need reply 'current=0 done=(-|0) ' -- not begun
+expect engine 14 3d == 1 -- runs on a save that fits
+step begun
+need game
+dev 'fake ground quest=DA06 completed=0 current=10 done=0,10 seen=-'
+dev 'ground clear 1,0'
+need reply 'current=0 done=(-|0) ' -- begun already
+expect engine 14 3d == 1 -- does not run on it
+step after
+need game
+expect engine 14 3d == 1 -- does not run in a later step
+"@
+	Test-Case 'need reply: a save that does not fit is NOT JUDGED, exit 2, and ends the lane' @($fits) 2 @('as the lane needs it: not begun', 'PASS +runs on a save that fits',
+		'not judged, this save is not one for this lane: step begun, begun already: .*done=0,10', 'FASTLANE: NOT JUDGED [1-9][0-9]* PASS, 0 FAIL') @('  FAIL  ', 'does not run')
+	$fault = Write-Lane 'fits-fault' "title a fault before it stays a fault`nstep one`nneed game`nexpect engine 14 3d == 7 -- a fault`ndev 'fake ground done=5 '`ndev 'ground clear 1,0'`nneed reply 'done=0 ' -- begun already"
+	Test-Case 'need reply after a FAIL: the lane still fails' @($fault) 1 @('FAIL +a fault', 'not judged, this save', 'FASTLANE: FAIL')
+
 	# expect samples: one field through the last expect rules' samples.
 	$samples = Write-Lane 'samples' @"
 title one field through the samples

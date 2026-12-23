@@ -65,6 +65,7 @@
 #include "game/Conversations.h"
 #include "game/Crime.h"
 #include "game/Pickups.h"
+#include "game/QuestGifts.h"
 #include "game/QuestRewards.h"
 #include "game/Traps.h"
 #include "game/WorldObjects.h"
@@ -541,8 +542,9 @@ namespace
 	// left this world and which it took in, and the copies taken out for the save; and the radiant jobs that ran for the
 	// session's runs (QuestSync), so a load stops one no run claims; the levelled NPCs a session rolled
 	// above our player's level (SharedRolls), so they are put back after it, and those our player gave to or took from, so
-	// none is rolled again with a gift on it; and what each quest gave our player (Keeps), which is all a friend's stage may
-	// take back. Nothing else of a session is kept.
+	// none is rolled again with a gift on it; what each quest gave our player (Keeps), which is all a friend's stage may
+	// take back; and what the quests' objects gave them (QuestGifts), so nothing is given twice or lost. Nothing else of a
+	// session is kept.
 	void OnSave(SKSE::SerializationInterface* a_intf)
 	{
 		RemotePlayers::WriteCoSave(a_intf);
@@ -553,6 +555,7 @@ namespace
 		QuestSync::WriteCaughtUp(a_intf);
 		Keeps::WriteCoSave(a_intf);
 		LootSync::WriteKept(a_intf);
+		QuestGifts::WriteCoSave(a_intf);
 	}
 
 	void OnLoad(SKSE::SerializationInterface* a_intf)
@@ -579,6 +582,8 @@ namespace
 				Keeps::ReadCoSave(a_intf, version, length);
 			} else if (type == LootSync::COSAVE_KEPT) {
 				LootSync::ReadKept(a_intf, version, length);
+			} else if (type == QuestGifts::COSAVE_GIFTS) {
+				QuestGifts::ReadCoSave(a_intf, version, length);
 			} else {
 				logs::warn("Co-save: a record of a type this version does not know ({:08X}); skipped", type);
 			}
@@ -613,6 +618,7 @@ namespace
 		QuestSync::RevertCoSave();
 		SharedRolls::RevertCoSave();
 		Keeps::RevertCoSave();
+		QuestGifts::RevertCoSave();
 	}
 
 	// Which runtime CommonLib picked (its addresses are that line's), and every feature turned off on it.

@@ -77,8 +77,8 @@ public static class SkyrimFiles
     }
 
     // The scripts of any record's VMAD (a quest's own, or its aliases'), each with its object properties: the form, and the
-    // alias of it the property names (-1: none).
-    public class Held { public string Script; public Dictionary<string, KeyValuePair<uint, int>> Props = new Dictionary<string, KeyValuePair<uint, int>>(StringComparer.OrdinalIgnoreCase); }
+    // alias of it the property names (-1: none), and its whole numbers.
+    public class Held { public string Script; public Dictionary<string, KeyValuePair<uint, int>> Props = new Dictionary<string, KeyValuePair<uint, int>>(StringComparer.OrdinalIgnoreCase); public Dictionary<string, int> Ints = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase); }
 
     static void HeldScripts(Reader r, int a_version, int a_format, Func<uint, uint> a_global, List<Held> a_into)
     {
@@ -101,7 +101,8 @@ public static class SkyrimFiles
                     h.Props[name] = new KeyValuePair<uint, int>(a_global(form), alias);
                 }
                 else if (type == 2) r.W();
-                else if (type == 3 || type == 4) r.U32();
+                else if (type == 3) h.Ints[name] = (int)r.U32();
+                else if (type == 4) r.U32();
                 else if (type == 5) r.U8();
                 else
                 {
@@ -1381,6 +1382,61 @@ public static class MoveScan
         return debts;
     }
 
+    // The things a stage's own fragment gives our player, itself or through the stages of a quest no session shares that it
+    // starts (DA15Return swaps the quest's Wabbajack for the real one): the list or item, how many, and what is taken for it
+    // (a thing taken from the player by the call before, 0: none).
+    public class Gift { public string Name; public uint Form; public int Count; public uint Instead; }
+    static void Gifts(SkyrimFiles.Quest a_quest, int a_stage, HashSet<string> a_seen, List<Gift> a_into)
+    {
+        if (!a_seen.Add(a_quest.Edid + " " + a_stage)) return;
+        List<string> names; Game.Script script;
+        if (!a_quest.Fragments.TryGetValue(a_stage, out names) || !Game.scripts.TryGetValue(a_quest.FragmentScript, out script)) return;
+        foreach (var name in names)
+        {
+            SkyrimFiles.Func f;
+            if (!script.Funcs.TryGetValue(name, out f)) continue;
+            var own = OwnVars(f);
+            uint taken = 0;
+            for (int n = 0; n < f.Code.Count; n++)
+            {
+                var i = f.Code[n]; int num;
+                if (i.Op != SkyrimFiles.CALLMETHOD) continue;
+                if (Is(i.Args[0], "AddItem") || Is(i.Args[0], "RemoveItem"))
+                {
+                    if (i.Args.Count < 5 || !Whence(f.Code, n, i.Args[1], f, a_quest, own).Player) continue;
+                    var what = Whence(f.Code, n, i.Args[3], f, a_quest, own);
+                    if (Is(i.Args[0], "RemoveItem")) { taken = what.Form; continue; }
+                    if (what.Form == 0 || !int.TryParse(i.Args[4], out num)) { Game.notes.Add("# " + a_quest.Edid + " " + a_stage + " gives an item the scan cannot name: " + what.Name); continue; }
+                    a_into.Add(new Gift { Name = what.Name, Form = what.Form, Count = num, Instead = taken });
+                    taken = 0;
+                }
+                if (!(Is(i.Args[0], "SetStage") || Is(i.Args[0], "SetCurrentStageID") || Is(i.Args[0], "Start"))) continue;
+                var to = QuestAt(f.Code, n, i.Args[1], a_quest, own);
+                if (to == null || (Game.Typed(to) && a_seen.Count == 1) || (to != a_quest && Game.Typed(to))) continue;  // a shared quest's stage is told by itself
+                if (Is(i.Args[0], "Start")) { foreach (var s in to.Startup()) Gifts(to, s, a_seen, a_into); }
+                else if (i.Args.Count > 3 && int.TryParse(i.Args[3], out num)) Gifts(to, num, a_seen, a_into);
+            }
+        }
+    }
+
+    // ... those a game that drops a row's stage owes its player: of a stage something in the game sets (one only the console
+    // sets is a jump ahead for testing), of a quest that is not each game's own.
+    static Dictionary<string, List<string>> setBy;
+    public static List<Gift> OwedGifts(string a_data, Row a_row, out string a_not)
+    {
+        var gifts = new List<Gift>();
+        Gifts(a_row.Quest, a_row.Stage, new HashSet<string>(StringComparer.OrdinalIgnoreCase), gifts);
+        a_not = null;
+        if (gifts.Count == 0) return gifts;
+        if (setBy == null) setBy = SetBy(a_data);
+        if (a_row.Own) a_not = "each player walks there";
+        else if (OWN_QUESTS.Any(e => Is(e, a_row.Quest.Edid))) a_not = "its quest is each game's own";
+        else if (!setBy.ContainsKey(a_row.Quest.Edid + " " + a_row.Stage) && !a_row.Quest.Startup().Contains(a_row.Stage)) a_not = "nothing in the game sets it: a jump ahead for testing";
+        else if (QUICK_STARTS.Contains(a_row.Quest.Edid + " " + a_row.Stage)) a_not = "a quick start (named)";
+        else if (a_row.Quest.Startup().Contains(a_row.Stage) && gifts.Count > 0) a_not = "a start-up stage: run as the quest starts here";
+        return gifts;
+    }
+
     // Quick starts: stages that jump ahead for testing (no player sets them) and look like a next quest's start.
     static readonly string[] QUICK_STARTS = { "DA08 1" };
     // The quests that are each game's own whatever their record says (the audit's own list).
@@ -1420,6 +1476,12 @@ public static class MoveScan
                 var not = NotOwed(r, d, all);
                 if (not == null) owed++;
                 sb.AppendLine(string.Format("{0} {1} {2}: {3} {4}{5}{6}", not == null ? "OWED " : "not  ", r.Quest.Edid, r.Stage, d.Kind, d.Name, d.Stage >= 0 ? " " + d.Stage : "", not == null ? "" : " (" + not + ")"));
+            }
+            string no;
+            foreach (var g in OwedGifts(a_data, r, out no))
+            {
+                if (no == null) owed++;
+                sb.AppendLine(string.Format("{0} {1} {2}: item {3} {4:X8} x{5}{6}{7}", no == null ? "OWED " : "not  ", r.Quest.Edid, r.Stage, g.Name, g.Form, g.Count, g.Instead != 0 ? " for " + g.Instead.ToString("X8") : "", no == null ? "" : " (" + no + ")"));
             }
         }
         foreach (var r in settled) sb.AppendLine(string.Format("no row {0} {1}: its effect needs a stage it is past ({2})", r.Quest.Edid, r.Stage, r.Why));
@@ -1844,6 +1906,12 @@ public static class MoveScan
     // The one form a script's property holds wherever it is attached (a reference has its base's), 0 when they differ.
     static readonly Dictionary<string, uint> heldForms = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
 
+    // The scripts held with a whole number and a form among their properties, by name: a "set this stage" box or lever.
+    static readonly Dictionary<string, List<SkyrimFiles.Held>> numbered = new Dictionary<string, List<SkyrimFiles.Held>>(StringComparer.OrdinalIgnoreCase);
+
+    // The quests that hold a script, themselves or on an alias: what GetOwningQuest answers there.
+    static readonly Dictionary<string, HashSet<uint>> owners = new Dictionary<string, HashSet<uint>>(StringComparer.OrdinalIgnoreCase);
+
     static void Uses(string a_type, SkyrimFiles.Func f, Dictionary<string, KeyValuePair<uint, int>> a_props, int a_depth, HashSet<string> a_seen, SkyrimFiles.Quest a_giver, SortedDictionary<string, int> a_into)
     {
         if (a_depth > 5 || !a_seen.Add(f.Obj + "." + f.Name + "." + f.State)) return;
@@ -1905,7 +1973,14 @@ public static class MoveScan
             var held = SkyrimFiles.HeldBy(type, body, at, size, global);
             foreach (var h in held)
             {
-                HashSet<string> set;
+                HashSet<string> set; HashSet<uint> owned;
+                if (type == "QUST") { if (!owners.TryGetValue(h.Script, out owned)) owners[h.Script] = owned = new HashSet<uint>(); owned.Add(id); }
+                if (h.Ints.Count > 0 && h.Props.Count > 0)
+                {
+                    List<SkyrimFiles.Held> with;
+                    if (!numbered.TryGetValue(h.Script, out with)) numbered[h.Script] = with = new List<SkyrimFiles.Held>();
+                    with.Add(h);
+                }
                 foreach (var p in h.Props)
                 {
                     uint had; var key = h.Script + "." + p.Key;
@@ -1980,6 +2055,212 @@ public static class MoveScan
         sb.Append("namespace QuestRules\n{\n\tinline constexpr std::array<HandedThing, " + rows.Count + "> HANDED_THINGS{ {\n");
         foreach (var r in rows) sb.Append(r);
         sb.Append("\t} };\n}\n");
+        return sb.ToString();
+    }
+
+    // ---- what the quests' scripts give and take (-Items) -------------------------------------------------------------
+
+    // Where a variable's value comes from, at a_at in a function's code: "alias NAME" (a reference an alias holds), "NAME"
+    // (a property), "?" (known at run time only), with the form it holds when the scan knows it. "player" for the player.
+    class From { public string Alias = ""; public string Name = "?"; public uint Form; public bool Player; }
+    static From Whence(List<SkyrimFiles.Instr> a_code, int a_at, string a_var, SkyrimFiles.Func f, SkyrimFiles.Quest a_quest, HashSet<string> a_own, int a_depth = 0)
+    {
+        uint form;
+        if (PlayerName(a_var) || PlayerForm(a_var, a_quest)) return new From { Player = true, Name = "player" };
+        int n = a_at - 1;
+        while (n >= 0 && !Is(Written(a_code[n]), a_var)) n--;
+        if (n < 0 || a_depth > 12)
+        {
+            var bare = Bare(a_var);
+            if (a_quest != null && a_quest.Forms.TryGetValue(bare, out form)) return new From { Name = bare, Form = form };
+            if (heldForms.TryGetValue(f.Obj + "." + bare, out form)) return new From { Name = bare, Form = form };
+            return new From { Name = bare };
+        }
+        var i = a_code[n];
+        if (i.Op == SkyrimFiles.CALLSTATIC) return Is(i.Args[0], "game") && Is(i.Args[1], "GetPlayer") ? new From { Player = true, Name = "player" } : new From { Name = i.Args[1] + "()" };
+        if (i.Op == SkyrimFiles.CALLMETHOD)
+        {
+            if (!GETREF.Any(g => Is(i.Args[0], g))) return new From { Name = i.Args[0] + "()" };
+            var of = i.Args[1];
+            var alias = Is(of, "self") ? "self" : Bare(of);
+            for (int k = n - 1; k >= 0; k--) if (Is(Written(a_code[k]), of)) { if (a_code[k].Op == SkyrimFiles.PROPGET) alias = Bare(a_code[k].Args[0]); else if (a_code[k].Op == SkyrimFiles.ASSIGN || a_code[k].Op == SkyrimFiles.CAST) alias = Bare(a_code[k].Args[1]); break; }
+            if (PlayerName(alias)) return new From { Player = true, Name = "player" };
+            return new From { Alias = alias, Name = "alias " + alias };
+        }
+        if (i.Op == SkyrimFiles.PROPGET)
+        {
+            var owner = Is(i.Args[1], "self") ? a_quest : QuestAt(a_code, n, i.Args[1], a_quest, a_own);
+            var bare = Bare(i.Args[0]);
+            if (owner == null) { var type = TypeOf(f, i.Args[1]); if (type != null) Game.questOfScript.TryGetValue(type, out owner); }
+            if (PlayerForm(i.Args[0], owner)) return new From { Player = true, Name = "player" };
+            return new From { Name = bare, Form = owner != null && owner.Forms.TryGetValue(bare, out form) ? form : 0 };
+        }
+        if (i.Op == SkyrimFiles.ASSIGN || i.Op == SkyrimFiles.CAST) return Whence(a_code, n, i.Args[1], f, a_quest, a_own, a_depth + 1);
+        return new From { Name = "?" };
+    }
+
+    static readonly string[] ITEM_CALLS = { "AddItem", "RemoveItem", "RemoveAllItems", "AddPerk", "AddSpell", "RemoveSpell", "AddShout", "ModActorValue", "EquipItem" };
+
+    // What one call gives our player or takes from them, "" when it does neither.
+    static string ItemCall(SkyrimFiles.Func f, SkyrimFiles.Instr i, SkyrimFiles.Quest a_quest, Func<uint, string> a_name)
+    {
+        if (i.Op != SkyrimFiles.CALLMETHOD || !ITEM_CALLS.Any(c => Is(c, i.Args[0]))) return "";
+        int at = f.Code.IndexOf(i);
+        var own = OwnVars(f);
+        var self = Whence(f.Code, at, i.Args[1], f, a_quest, own);
+        bool toPlayer = i.Args.Count > 6 && Is(i.Args[0], "RemoveItem") && Whence(f.Code, at, i.Args[6], f, a_quest, own).Player;
+        if (!self.Player && !toPlayer) return "";
+        var what = i.Args.Count > 3 ? Whence(f.Code, at, i.Args[3], f, a_quest, own) : new From { Name = "" };
+        return (toPlayer ? "HandsOver" : i.Args[0]) + " " + what.Name + (what.Form != 0 ? string.Format(" {0:X8} {1}", what.Form, a_name(what.Form)) : "") +
+               (i.Args.Count > 4 ? " x" + i.Args[4] : "") + (toPlayer ? " from " + self.Name : "");
+    }
+
+    // -Items: everything a script of a quest a session shares gives our player or takes from them, by where it runs: a stage's
+    // fragment (in every game, but where a row keeps the stage out), and the scripts of objects, aliases, scenes and packages
+    // (in the game where it happens only).
+    public static string Items(string a_data)
+    {
+        Handings(a_data);  // the scripts' properties, wherever they are held (heldForms)
+        var names = new Dictionary<uint, string>();
+        for (int file = 0; file < SkyrimFiles.MASTERS.Length; file++)
+        {
+            var path = Path.Combine(a_data, SkyrimFiles.MASTERS[file]);
+            if (File.Exists(path)) foreach (var t in ITEM_TYPES.Concat(new[] { "PERK", "SPEL", "SHOU" })) SkyrimFiles.Edids(path, file, t, names);
+        }
+        Func<uint, string> name = id => { string n; return names.TryGetValue(id, out n) ? n : "?"; };
+        var rows = Rows(a_data).ToDictionary(r => r.Quest.Edid + " " + r.Stage, StringComparer.OrdinalIgnoreCase);
+        var sb = new StringBuilder();
+        foreach (var q in Game.quests.Values.Where(Game.Typed).OrderBy(x => x.Edid, StringComparer.OrdinalIgnoreCase))
+            foreach (var st in q.Fragments.Keys.OrderBy(x => x))
+            {
+                var found = new List<string>();
+                var look = new Walk { Direct = (c, f, o) => null, OwnOnly = true };
+                look.Call = (f, i, o, t) => { var s = ItemCall(f, i, o, name); if (s.Length > 0 && !found.Contains(s)) found.Add(s); };
+                look.Stage(q, st);
+                Row row;
+                foreach (var s in found) sb.Append(string.Format("{0} {1} {2} type={3}: {4}\n", rows.TryGetValue(q.Edid + " " + st, out row) ? (row.Own ? "OWN  " : "ROW  ") : "stage", q.Edid, st, q.Type, s));
+            }
+        foreach (var f in Game.allFuncs.Where(x => !System.Text.RegularExpressions.Regex.IsMatch(x.Obj, "^((DLC1|DLC2|BYOH)_)?(QF|TIF)_", System.Text.RegularExpressions.RegexOptions.IgnoreCase)).OrderBy(x => x.Obj, StringComparer.OrdinalIgnoreCase))
+            foreach (var i in f.Code)
+            {
+                SkyrimFiles.Quest q;
+                Game.questOfScript.TryGetValue(f.Obj, out q);
+                var s = ItemCall(f, i, q, name);
+                if (s.Length > 0) sb.Append(string.Format("script {0}.{1}{2}: {3}\n", f.Obj, f.State.Length > 0 ? f.State + "." : "", f.Name, s));
+            }
+        return sb.ToString();
+    }
+
+    // The quest a script's fragments are of: a talk's by its topic, a scene's by its record (PNAM), else by the script.
+    static Dictionary<string, SkyrimFiles.Quest> FragmentQuests(string a_data)
+    {
+        var of = new Dictionary<string, SkyrimFiles.Quest>(StringComparer.OrdinalIgnoreCase);
+        var topics = new Dictionary<uint, SkyrimFiles.Topic>(); var infos = new Dictionary<uint, SkyrimFiles.Info>();
+        for (int file = 0; file < SkyrimFiles.MASTERS.Length; file++)
+        {
+            var path = Path.Combine(a_data, SkyrimFiles.MASTERS[file]);
+            if (!File.Exists(path)) continue;
+            SkyrimFiles.Dialogue(path, file, topics, infos);
+            SkyrimFiles.Group(path, file, "SCEN", (type, id, body, at, size, global) =>
+            {
+                uint quest = 0;
+                for (int s = at; s + 6 <= at + size;)
+                {
+                    var st = Encoding.ASCII.GetString(body, s, 4); int ss = BitConverter.ToUInt16(body, s + 4);
+                    if (st == "XXXX") { s += 10 + (int)BitConverter.ToUInt32(body, s + 6) + 6; continue; }
+                    if (st == "PNAM" && ss == 4) quest = global(BitConverter.ToUInt32(body, s + 6));
+                    s += 6 + ss;
+                }
+                SkyrimFiles.Quest q;
+                if (Game.quests.TryGetValue(quest, out q)) foreach (var h in SkyrimFiles.HeldBy(type, body, at, size, global)) of[h.Script] = q;
+            });
+        }
+        foreach (var i in infos.Values)
+        {
+            SkyrimFiles.Topic topic; SkyrimFiles.Quest q;
+            if (i.Script.Length > 0 && topics.TryGetValue(i.Topic, out topic) && Game.quests.TryGetValue(topic.Quest, out q)) of[i.Script] = q;
+            if (i.Script.Length > 0) foreach (var p in i.Forms) heldForms[i.Script + "." + p.Key] = p.Value;
+        }
+        foreach (var q in Game.quests.Values) if (q.FragmentScript.Length > 0) of[q.FragmentScript] = q;
+        return of;
+    }
+
+    // -Setters: every stage of every quest a session shares, with what sets it: a stage's fragment, a talk (TIF), a scene or a
+    // package (SF, PF), or an object's, an alias's or a quest's own script with its function. "nothing found": a stage only the
+    // console sets, or one set with a number known at run time.
+    public static Dictionary<string, List<string>> SetBy(string a_data)
+    {
+        Handings(a_data);
+        var of = FragmentQuests(a_data);
+        var by = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var f in Game.allFuncs)
+        {
+            SkyrimFiles.Quest mine;
+            if (!of.TryGetValue(f.Obj, out mine)) Game.questOfScript.TryGetValue(f.Obj, out mine);
+            HashSet<string> own = null;
+            for (int n = 0; n < f.Code.Count; n++)
+            {
+                var i = f.Code[n];
+                if (i.Op != SkyrimFiles.CALLMETHOD || !(Is(i.Args[0], "SetStage") || Is(i.Args[0], "SetCurrentStageID")) || i.Args.Count < 4) continue;
+                if (own == null) own = OwnVars(f);
+                var target = mine != null || !Is(i.Args[1], "self") ? QuestAt(f.Code, n, i.Args[1], mine, own) : null;
+                uint form;
+                if (target == null)
+                {
+                    var from = Whence(f.Code, n, i.Args[1], f, mine, own);
+                    if (from.Form == 0 || !Game.quests.TryGetValue(from.Form, out target)) target = null;
+                }
+                if (target == null && heldForms.TryGetValue(f.Obj + "." + Bare(i.Args[1]), out form)) Game.quests.TryGetValue(form, out target);
+                var stage = i.Args[3];
+                int num;
+                List<string> list;
+                List<SkyrimFiles.Held> holders;
+                if (!int.TryParse(stage, out num) && numbered.TryGetValue(f.Obj, out holders))
+                    foreach (var h in holders)
+                    {
+                        KeyValuePair<uint, int> of1; SkyrimFiles.Quest to = target; int at;
+                        if (h.Props.TryGetValue(Bare(i.Args[1]), out of1)) Game.quests.TryGetValue(of1.Key, out to);
+                        if (to == null || !h.Ints.TryGetValue(Bare(stage), out at)) continue;
+                        if (!by.TryGetValue(to.Edid + " " + at, out list)) by[to.Edid + " " + at] = list = new List<string>();
+                        if (!list.Contains(f.Obj + " (its number)")) list.Add(f.Obj + " (its number)");
+                    }
+                HashSet<uint> owned; int w = n - 1;
+                while (w >= 0 && !Is(Written(f.Code[w]), i.Args[1])) w--;
+                if (target == null && w >= 0 && f.Code[w].Op == SkyrimFiles.CALLMETHOD && Is(f.Code[w].Args[0], "GetOwningQuest") && int.TryParse(stage, out num) && owners.TryGetValue(f.Obj, out owned))
+                    foreach (var o in owned)
+                    {
+                        SkyrimFiles.Quest to;
+                        if (!Game.quests.TryGetValue(o, out to)) continue;
+                        if (!by.TryGetValue(to.Edid + " " + num, out list)) by[to.Edid + " " + num] = list = new List<string>();
+                        if (!list.Contains(f.Obj + "." + f.Name)) list.Add(f.Obj + "." + f.Name);
+                    }
+                if (!int.TryParse(stage, out num)) stage = "?" + Bare(stage);
+                var key = (target == null ? "?" : target.Edid) + " " + stage;
+                if (!by.TryGetValue(key, out list)) by[key] = list = new List<string>();
+                var who = f.Obj + "." + (f.State.Length > 0 ? f.State + "." : "") + f.Name;
+                if (f.Obj.Length > 0 && target != null && Is(f.Obj, target.FragmentScript)) who = "stage " + string.Join("/", target.Fragments.Where(x => x.Value.Any(y => Is(y, f.Name))).Select(x => x.Key.ToString()).ToArray());
+                if (!list.Contains(who)) list.Add(who);
+            }
+        }
+        return by;
+    }
+
+    public static string Setters(string a_data)
+    {
+        var by = SetBy(a_data);
+        var rows = Rows(a_data).ToDictionary(r => r.Quest.Edid + " " + r.Stage, StringComparer.OrdinalIgnoreCase);
+        var sb = new StringBuilder();
+        foreach (var q in Game.quests.Values.Where(Game.Typed).OrderBy(x => x.Edid, StringComparer.OrdinalIgnoreCase))
+        {
+            foreach (var s in q.Stages.OrderBy(x => x.Index))
+            {
+                List<string> list; Row row;
+                by.TryGetValue(q.Edid + " " + s.Index, out list);
+                sb.Append(string.Format("{0} {1} type={2}{3}{4}{5}: {6}\n", q.Edid, s.Index, q.Type, rows.TryGetValue(q.Edid + " " + s.Index, out row) ? row.Own ? " OWN" : " ROW" : "", (s.Flags & 0x02) != 0 ? " start-up" : "",
+                    s.Completes ? " completes" : s.Fails ? " fails" : "", list != null ? string.Join(", ", list.ToArray()) : "nothing found"));
+            }
+            foreach (var k in by.Where(k => k.Key.StartsWith(q.Edid + " ?", StringComparison.OrdinalIgnoreCase))) sb.Append(k.Key + ": " + string.Join(", ", k.Value.ToArray()) + "\n");
+        }
         return sb.ToString();
     }
 
@@ -2252,6 +2533,12 @@ public static class MoveScan
             {
                 if (d.Form >> 24 != 0) throw new Exception(r.Quest.Edid + " " + r.Stage + ": owes a form of an add-on, which the rows cannot name");
                 owed.Add(string.Format("\t\t{{ \"{0}\", {1}, OwedKind::{2}, \"{3}\", 0x{4:X8} }},\n", r.Quest.Edid, r.Stage, d.Kind == "word" ? "kWord" : "kQuest", d.Name, d.Form));
+            }
+            string no;
+            foreach (var g in OwedGifts(a_data, r, out no).Where(x => no == null))
+            {
+                if (g.Form >> 24 != 0 || g.Instead >> 24 != 0) throw new Exception(r.Quest.Edid + " " + r.Stage + ": owes an item of an add-on, which the rows cannot name");
+                owed.Add(string.Format("\t\t{{ \"{0}\", {1}, OwedKind::kItem, \"{2}\", 0x{3:X8}, {4}{5} }},\n", r.Quest.Edid, r.Stage, g.Name, g.Form, g.Count, g.Instead != 0 ? ", 0x" + g.Instead.ToString("X8") : ""));
             }
         }
         sb.Append("\tinline constexpr std::array<StageOwed, " + owed.Count + "> STAGE_OWED{ {\n");

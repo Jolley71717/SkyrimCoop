@@ -220,7 +220,9 @@ namespace Protocol
 	// 49: each game says what the quests mods add look like in it (kQuestPlan): a game whose quest is another than the
 	//    session's, another version of the mod, does not share it (docs/DESIGN.md "The same quest in every game"); and the
 	//    host's co-op rules files count for everyone (kQuestRules, docs/COOP-RULES.md); and a quest a friend's game starts is
-	//    asked of the host's with what its aliases hold (kFriendRun), so whoever starts a quest picks who and where it is about.
+	//    asked of the host's with what its aliases hold (kFriendRun), so whoever starts a quest picks who and where it is about;
+	//    and what an object's own script gives the player who uses it as it sets a quest's stage is each player's
+	//    (kQuestGifts, kRemoteQuestGifts; docs/DESIGN.md "Gifts of a quest's objects").
 	// 49: start new with friends (docs/DESIGN.md; message types 104-106): a waiting room the host opens from the main menu
 	//    (kRoomWord, kRoom) and its start in every game at once (kRoomStart); a game apart from the session's world while
 	//    its player plays their own opening (kApart, 107; common/ApartRules.h); and bring my friends (kBring, 109): a player
@@ -440,6 +442,10 @@ namespace Protocol
 		kHover = 220,       // both ways, reliable: whether a player, or an NPC its game runs, hovers as a vampire lord does; the server names the player
 		kNpcRace = 221,     // both ways, reliable: a script changed an NPC's race in a game, or gave it its own back; the server names the sender
 		kNpcChanged = 225,   // both ways, reliable: a script has an NPC a game runs out of the world, something else in its place; the server names the runner
+		// 165 and 166: what an object's own script gives the player who uses it as it sets a quest's stage (docs/DESIGN.md
+		// "Gifts of a quest's objects"): Mehrunes' Razor from its altar, the Skull of Corruption from its pedestal.
+		kQuestGifts = 165,        // client -> server, reliable: our player got that; the host's game, with its world: every such gift it knows of
+		kRemoteQuestGifts = 166,  // server -> the others: new ones; to a joiner or a game that asks for the quests, all of the session's
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -1167,6 +1173,35 @@ namespace Protocol
 		std::vector<AliasFill> fills;  // with kFilled only, by alias id, at most MAX_ALIAS_FILLS
 		bool operator==(const QuestRun&) const = default;
 	};
+	// A thing an object's own script gave the player who used it, in the one stack in which it set a stage of a shared quest.
+	inline constexpr std::size_t MAX_QUEST_GIFTS = 64;
+	struct QuestGift
+	{
+		enum Flag : std::uint8_t
+		{
+			kFromAlias = 1 << 0,  // a reference made as the game ran, held by an alias of the quest: each game gives its own
+			kItself = 1 << 1,     // the placed reference itself was given
+			kKnownFlags = kFromAlias | kItself,
+		};
+
+		std::uint32_t questId = 0;
+		std::uint16_t stage = 0;
+		std::uint32_t itemId = 0;  // its base, or the list it is drawn from
+		std::uint32_t count = 1;
+		std::uint32_t giver = 0;   // the object, 0 when it has no ID of a plugin's
+		std::uint32_t placed = 0;  // the reference it is: put in the world for them (Volendrung), or with kItself given (the Skull)
+		std::uint8_t  flags = 0;
+		bool operator==(const QuestGift&) const = default;
+	};
+
+	struct QuestGifts
+	{
+		std::uint32_t          playerId = 0;   // kRemoteQuestGifts: whose; 0 for the session's past
+		bool                   past = false;   // what the host's world holds from before
+		std::vector<QuestGift> gifts;
+		bool operator==(const QuestGifts&) const = default;
+	};
+
 	// kFriendRun is a QuestRun too: the friend's player id (0 from their game), a number of their game's own, and kFilled with
 	// the fills, or kStopped. What the host's game made of it (kFriendRunAnswer): playerId is the friend's.
 	struct FriendRunAnswer
@@ -4094,6 +4129,87 @@ namespace Protocol
 			return std::nullopt;
 		}
 		return msg;
+	}
+
+
+	// kQuestGifts (whether it is the world's past) or kRemoteQuestGifts (the player id first, 0 for the past): a count (1 to
+	// MAX_QUEST_GIFTS), then each gift. None for an entry with no quest or item, a count of 0 or past MAX_REWARD_COUNT, or
+	// a flag not known.
+	inline std::vector<std::uint8_t> Encode(const QuestGifts& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		if (a_type == MessageType::kRemoteQuestGifts) {
+			w.U32(a_msg.playerId);
+		} else {
+			w.U8(a_msg.past ? 1 : 0);
+		}
+		const auto count = (std::min)(a_msg.gifts.size(), MAX_QUEST_GIFTS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& g = a_msg.gifts[i];
+			w.U32(g.questId);
+			w.U16(g.stage);
+			w.U32(g.itemId);
+			w.U32(g.count);
+			w.U32(g.giver);
+			w.U32(g.placed);
+			w.U8(g.flags);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<QuestGifts> DecodeQuestGifts(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kQuestGifts && type != MessageType::kRemoteQuestGifts) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		QuestGifts msg;
+		if (type == MessageType::kRemoteQuestGifts) {
+			msg.playerId = r.U32();
+			msg.past = msg.playerId == 0;
+		} else {
+			const auto past = r.U8();
+			if (past > 1) {
+				return std::nullopt;
+			}
+			msg.past = past != 0;
+		}
+		const std::size_t count = r.U8();
+		if (!r.Ok() || count == 0 || count > MAX_QUEST_GIFTS) {
+			return std::nullopt;
+		}
+		for (std::size_t i = 0; i < count; ++i) {
+			QuestGift g;
+			g.questId = r.U32();
+			g.stage = r.U16();
+			g.itemId = r.U32();
+			g.count = r.U32();
+			g.giver = r.U32();
+			g.placed = r.U32();
+			g.flags = r.U8();
+			if (!r.Ok() || g.questId == 0 || g.itemId == 0 || g.count == 0 || g.count > MAX_REWARD_COUNT || (g.flags & ~QuestGift::kKnownFlags) != 0) {
+				return std::nullopt;
+			}
+			msg.gifts.push_back(g);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// Gifts in messages of MAX_QUEST_GIFTS; none for none.
+	inline std::vector<std::vector<std::uint8_t>> GiftBatches(const std::vector<QuestGift>& a_gifts, MessageType a_type, std::uint32_t a_playerId, bool a_past)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		for (std::size_t at = 0; at < a_gifts.size(); at += MAX_QUEST_GIFTS) {
+			const auto end = (std::min)(a_gifts.size(), at + MAX_QUEST_GIFTS);
+			out.push_back(Encode(QuestGifts{ a_playerId, a_past, { a_gifts.begin() + static_cast<std::ptrdiff_t>(at), a_gifts.begin() + static_cast<std::ptrdiff_t>(end) } }, a_type));
+		}
+		return out;
 	}
 
 	// kQuestRun (no player id: the server knows whose it is) or kRemoteQuestRun (the host's player id first): questId,

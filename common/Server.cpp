@@ -17,6 +17,7 @@
 #include "NpcBook.h"
 #include "NpcFates.h"
 #include "PickupBook.h"
+#include "GiftBook.h"
 #include "PrintBook.h"
 #include "TrapBook.h"
 #include "QuestBook.h"
@@ -170,6 +171,7 @@ namespace
 		TokenBucket rewardBudget{ 32.0, 1.0 };
 		std::uint64_t rewardsDropped = 0;
 		std::uint64_t rewardsStale = 0;  // said before its game heard the host's reset
+		std::uint64_t giftsStale = 0;    // ... of a quest's object
 		bool          toldNotRunHost = false;
 		// The clock (docs/DESIGN.md, "Time and weather"): every game says its own every 5 s and on a change; only the
 		// clock owner's is passed on, a burst of 4 then one a second. Past the budget the newest is kept and owed, as looks.
@@ -488,6 +490,9 @@ void Server::Run()
 	// references in its aliases, and the radiant jobs stopped. Kept and cleared with the quests.
 	QuestRuns questRuns;
 	bool      questRunsFullSaid = false;
+	// ... and what its quests' objects gave whoever used them (common/GiftBook.h): kept and cleared with the quests.
+	GiftBook gifts;
+	bool     giftsFullSaid = false;
 	// The session's clock: the clock owner's last report, kept for whoever joins (a new session starts with none).
 	std::optional<Protocol::ClockState> sessionClock;
 	// Who runs each NPC (common/NpcBook.h), and the last gear each runner reported of its NPCs, for whoever joins after.
@@ -833,6 +838,10 @@ void Server::Run()
 		for (const auto& packet : Protocol::Batches(quests.All(), MT::kRemoteQuests, 0)) {
 			send(a_to, packet, true);
 		}
+		// ... and what their objects gave: that game gives its player what they lack of it once it has made the stages
+		for (const auto& packet : Protocol::GiftBatches(gifts.All(), MT::kRemoteQuestGifts, 0, true)) {
+			send(a_to, packet, true);
+		}
 	};
 
 	// The session clock's day now (the owner's GameDaysPassed, a report at most a few seconds old), by which a harvest is
@@ -934,6 +943,8 @@ void Server::Run()
 		questsFullSaid = false;
 		questRuns.Clear();     // their runs
 		questRunsFullSaid = false;
+		gifts.Clear();         // what their objects gave
+		giftsFullSaid = false;
 		prints.Clear();        // what they look like
 		printsFullSaid = false;
 		coopRules.clear();     // and how they are judged
@@ -1799,6 +1810,8 @@ void Server::Run()
 				questsFullSaid = false;
 				questRuns.Clear();
 				questRunsFullSaid = false;
+				gifts.Clear();
+				giftsFullSaid = false;
 				// The reset is a line no quest word crosses: each other game's reports are dropped until it says it heard
 				// the reset (kQuestResetSeen; the ones in flight were of the old world), and the host hears its reset back
 				// after every word the server passed on before it (its game makes none of those in its new world).
@@ -1887,6 +1900,30 @@ void Server::Run()
 				}
 				reward->playerId = a_peer.playerId;
 				broadcast(Protocol::Encode(*reward, MT::kRemoteQuestReward), true, &a_key);
+			}
+			break;
+		case MT::kQuestGifts:
+			// What an object of a quest gave the player who used it: the first word on it is the session's, kept as the stage
+			// it came with is, and goes to the others. The host's game says its world's with its quests.
+			if (const auto said = Protocol::DecodeQuestGifts(a_data)) {
+				if (a_peer.questResetsOwed != 0) {
+					if (a_peer.giftsStale++ == 0) {
+						log(std::format("server: player {} said a quest object's gift of the world before the host's reset; dropped", a_peer.playerId));
+					}
+					break;
+				}
+				if (said->past && (a_peer.playerId != hostId || hostId == 0)) {
+					break;  // a friend's world is never the session's
+				}
+				// no budget as a talk's rewards have: one dropped here would never be said again. Each is kept and passed on
+				// once, and the book has its most.
+				const auto took = gifts.Report(said->gifts);
+				if (took.over != 0 && !std::exchange(giftsFullSaid, true)) {
+					log(std::format("server: the session keeps {} gifts of quests' objects, its most; a new one is not kept or passed on", gifts.Size()));
+				}
+				for (const auto& packet : Protocol::GiftBatches(took.news, MT::kRemoteQuestGifts, said->past ? 0 : a_peer.playerId, said->past)) {
+					broadcast(packet, true, &a_key);
+				}
 			}
 			break;
 		case MT::kClock:

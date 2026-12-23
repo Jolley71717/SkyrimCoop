@@ -43,6 +43,7 @@
 #include "game/NpcSync.h"
 #include "game/PlayerActions.h"
 #include "game/Pickups.h"
+#include "game/QuestGifts.h"
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
 #include "game/Traps.h"
@@ -875,6 +876,12 @@ namespace DevCommands
 		std::string RewardsCommand(std::string_view a_args)
 		{
 			return QuestRewards::Command(a_args);
+		}
+
+		// gifts [list]: what quests' objects gave our player, and what waits (QuestGifts)
+		std::string GiftsCommand(std::string_view a_args)
+		{
+			return QuestGifts::Command(a_args);
 		}
 
 		// keeps [strip <container>]: what a friend's stages would have taken from our player, and did not (Keeps)
@@ -2108,6 +2115,7 @@ namespace DevCommands
 			{ "quests", Quests },
 			{ "quest", Quest },
 			{ "rewards", RewardsCommand },
+			{ "gifts", GiftsCommand },
 			{ "keeps", KeepsCommand },
 			{ "clock", ClockCommand },
 			{ "crime", CrimeCommand },

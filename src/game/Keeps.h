@@ -8,6 +8,7 @@
 
 namespace RE
 {
+	class TESForm;
 	class TESObjectREFR;
 	class TESQuest;
 }
@@ -50,6 +51,11 @@ namespace Keeps
 	// Gives our player a reference as an object's own script does: ObjectReference.Enable, when it is not there yet, and
 	// AddItem, through the script engine. False: it took no call. Main thread.
 	bool HandOver(RE::TESObjectREFR* a_thing);
+
+	// ... one of a kind (or drawn from a list), and takes a_instead back for it; or only puts a disabled reference in the
+	// world. False: it took no call. Main thread.
+	bool Hand(RE::TESForm* a_thing, std::uint32_t a_count, RE::TESForm* a_instead);
+	bool Enable(RE::TESObjectREFR* a_thing);
 
 	// The co-save: what each quest gave our player (KeepRules::Ledger).
 	inline constexpr std::uint32_t COSAVE_KEEPS = 0x504B4B53;  // "SKKP"

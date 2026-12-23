@@ -41,8 +41,8 @@ loaded into nothing. The runner joins it to nothing; the lane does that itself, 
 With no game up (or `-NoGame`) every line that needs the game is SKIP, and the summary says PARTIAL. With no game the
 player's place is Riverwood's bridge in Tamriel.
 
-Exit code: 0 every check passed (with `-NoGame`, but for the game's own), 1 a FAIL, 2 the lane did not run or checked
-nothing, 3 no FAIL but checks were SKIPped for want of a game. A 3 is no pass. 4: the lane
+Exit code: 0 every check passed (with `-NoGame`, but for the game's own), 1 a FAIL, 2 the lane did not run, checked
+nothing or met a save it can't be played on (NOT JUDGED), 3 no FAIL but checks were SKIPped for want of a game. A 3 is no pass. 4: the lane
 stopped half-way (STOPPED) because its scene was gone: our player died, the game loaded a save the lane did not ask for, the
 set-up was not there, or the lane itself is at fault (a bot at a place our player has left, a `moveto` to nothing). A 4 is no verdict: the lane is played again. A game that is gone or no longer answers is a FAIL (1) in every
 step, a set-up too.
@@ -96,6 +96,8 @@ way. It knows no rocks or trees either. `need clear DX,DY DX,DY` asks the game t
 along the way, for a body's width, on the layer characters collide on). When something solid is met the check FAILs with "the
 ground is not clear" and what it is, and the rest of the step does not run, so a rock can't look like a movement fault.
 Someone standing there is given 30 s to move on. It looks once, before the walk: an animal can still run in later.
+`need reply <regex>` is on the last `dev` line's answer, for what the save must be before the lane can say anything (a quest that has not
+begun): when it is not so, the lane ends there as NOT JUDGED, exit 2, no fault of the mod and no pass.
 When a copy was held somewhere, `dev 'ground around X,Y,Z'` with the place it stopped at names what stands about it.
 
 **Saves.** A lane saves only as `console save SkyrimCoopLane<name>`. It is not begun while a file of that name is there, whatever its
@@ -250,6 +252,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `questend` | anywhere; load the save again after | a quest that fails, and one that completes, and goes off within that stage has its end in the session's record |
 | `questfail` | anywhere; load the save again after | a quest a friend failed is failed here with the game's notice, and the session keeps it failed |
 | `questaway` | anywhere, in a save where the College and the Brotherhood have not begun; load it again after | stages a friend sets while our player is away: Dragonrend's words are taught, the next quests started, once, our player not moved |
+| `gifts` | anywhere (it jumps to Riverwood's inn and to Nightcaller Temple), a save in which "The Black Star", "Pieces of the Past", "The Cursed Tribe", "The Break of Dawn", "The Mind of Madness" and "Waking Nightmare" are not begun; load it again after | not played yet: Mehrunes' Razor from a friend's altar comes to our player once, also after a second join; Volendrung lies in our world too; Dawnbreaker and the real Wabbajack come though their stages are left out here; the Skull our player takes is told to the friend; an older save gets the Razor again, once; the hammer only shown on Volendrung's altar is no gift; a world that took the other endings gets neither the Razor nor the Black Star |
 | `owncure` | anywhere (it jumps to Riverwood's inn); load the save again after | a friend is cured of vampirism: our vampire stays one, and their own quest for a cure stays where it was |
 | `seranagift` | a new character, or a save where Serana's quest never ran; load it again after | a friend who becomes a vampire makes nobody else one |
 | `curse` | anywhere, a save in which Dawnguard has not begun; load it again after | a friend lets Serana trap a part of their soul: her scene and its stage here put no curse on our player |
@@ -309,6 +312,7 @@ session before the game; and it takes a friend's weather magic as the owner's ga
 SECONDS:WORLD:WEATHER[:held|once]` and `--end-weather-at SECONDS`.
 
 `--quest-stage HEX:STAGE:SECONDS`: that quest's stage was set in the bot's game (`queststage` in a script).
+`questgift HEX STAGE ITEM [REF [FROM]]`: an object of that quest gave the bot's player that item as it set that stage; with REF, it put that reference in the bot's world.
 `queststart HEX [ALIAS=HEX ...]`: that quest was started in the bot's game, with those references in its aliases; `questlooks
 HEX HEX`: what a mod's quest looks like in the bot's game. `--take-starts HEX`: the bot, as the host, starts what a friend's
 game started and says it as its run (HEX: the quest that is a job, 0 for none). Who the host is, a lane's server is told:
