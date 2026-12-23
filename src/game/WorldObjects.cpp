@@ -1098,6 +1098,9 @@ namespace WorldObjects
 		void Later(const Protocol::UseEffect& a_effect)
 		{
 			const auto mark = Protocol::MarkOf(a_effect);
+			if (mark.on != Protocol::UseMark::kUnknown) {
+				pieceFlips.Used(mark.ref);
+			}
 			if (a_effect.quest) {
 				waitingMarks.Drop(mark);  // the quest's own to bring about: an older word on it is true no more
 				WorldRecord::Drop(mark);
@@ -1182,7 +1185,9 @@ namespace WorldObjects
 				if (ofUse(note, ref) || !pieceWatch.Settled(note.ref, note.at) || !Plays(ref)) {
 					continue;
 				}
-				// A kept piece moved with no use of ours watched: by its own script, later.
+				// A kept piece moved with no use of ours watched: by its own script, later. That runs here, so the same said by
+				// another game is not made again, whether it is news to this world or not.
+				pieceWatch.Live(note.ref);
 				if (Protocol::UseEffect effect{ .ref = note.ref, .what = Protocol::UseEffect::kAnim, .event = note.event.substr(0, Protocol::MAX_ANIM_EVENT) };
 					!WorldRecord::Has(Protocol::MarkOf(effect)).Says()) {
 					PieceChanged(ref, std::move(effect), a_session, a_now);
@@ -1217,7 +1222,11 @@ namespace WorldObjects
 			pieceWatch.End();
 			followed.Set(std::move(here));
 			// Switched back and forth until it wasn't said any more, and at rest now: as it is in the host's world.
-			for (const auto& [id, disabled] : pieceFlips.Rested(a_now)) {
+			const auto waitsFor = [](std::uint32_t a_ref) {
+				const auto waits = waitingMarks.Find(a_ref);
+				return waits && waits->on != Protocol::UseMark::kUnknown;
+			};
+			for (const auto& [id, disabled] : pieceFlips.Rested(a_now, waitsFor)) {
 				if (!a_session || !WorldRecord::Hosts()) {
 					continue;
 				}

@@ -571,6 +571,7 @@ TEST("piece flips: once a piece switched back and forth rests, the host says how
 	const auto                                        start = UseRules::Clock::time_point{} + 1h;
 	const std::vector<std::pair<std::uint32_t, bool>> none;
 	UseRules::PieceFlips                              host;  // its script disables the wall, a friend's enables it
+	const auto nothing = [](std::uint32_t) { return false; };
 	const auto fight = [&](UseRules::Clock::time_point a_at) {
 		bool said = true;
 		for (int i = 0; i < 5; ++i) {
@@ -579,20 +580,31 @@ TEST("piece flips: once a piece switched back and forth rests, the host says how
 		return said;
 	};
 	CHECK(!fight(start));  // the session was told enabled last, and it is disabled here
-	CHECK(host.Rested(start + 63s) == none);
+	CHECK(host.Rested(start + 63s, nothing) == none);
 	CHECK(host.Note(GATE, true, By::kSelf, false, start + 64s));  // another piece's change meanwhile loses nothing
-	CHECK((host.Rested(start + 64s) == std::vector<std::pair<std::uint32_t, bool>>{ { WALL, true } }));
-	CHECK(host.Rested(start + 200s) == none);
+	CHECK((host.Rested(start + 64s, nothing) == std::vector<std::pair<std::uint32_t, bool>>{ { WALL, true } }));
+	CHECK(host.Rested(start + 200s, nothing) == none);
 	CHECK(!fight(start + 300s));
-	CHECK(host.Rested(start + 400s) == none);  // once: a slow script of a friend's would begin it anew each time
+	CHECK(host.Rested(start + 400s, nothing) == none);  // once: a slow script of a friend's would begin it anew each time
 	host.Clear();
 	CHECK(!fight(start));
 	host.Used(WALL);  // a use's word is newer
-	CHECK(host.Rested(start + 100s) == none);
+	CHECK(host.Rested(start + 100s, nothing) == none);
+	host.Clear();
+	CHECK(!fight(start));
+	host.Used(WALL);  // a friend's use while the host is out of its cell, owed to this world (WorldObjects::Later): newer too
+	CHECK(host.Rested(start + 64s, nothing) == none);
+	CHECK(host.Rested(start + 300s, nothing) == none);
+	host.Clear();
+	CHECK(!fight(start));  // a switching said by a friend waits, the host standing in the cell
+	CHECK(host.Rested(start + 64s, [](std::uint32_t a_ref) { return a_ref == WALL; }) == none);
+	CHECK(host.Rested(start + 300s, nothing) == none);
+	CHECK(!fight(start + 400s));  // ... which was no saying of ours: a later rest is said
+	CHECK(host.Rested(start + 500s, [](std::uint32_t a_ref) { return a_ref == GATE; }).size() == 1);
 	host.Clear();
 	CHECK(!fight(start));
 	CHECK(!host.Note(WALL, false, By::kWord, false, start + 5s));  // it stands as the session says
-	CHECK(host.Rested(start + 100s) == none);
+	CHECK(host.Rested(start + 100s, nothing) == none);
 }
 
 TEST("piece flips: switchings while a friend's use is being made are not counted")
@@ -820,7 +832,9 @@ TEST("use marks: in the game, no word of the host's last world is made, what wai
 	CHECK(has("if (Traps::IsTrap(ref) || QuestHolds(ref))"));
 	CHECK(has("WorldObjects::HeardMarks(*msg, true);"));
 	CHECK(has("if (!a_mark.event.empty()) {\n\t\t\t\tpieceWatch.Live(a_mark.ref);"));
-	CHECK(has("for (const auto& [id, disabled] : pieceFlips.Rested(a_now))"));
+	CHECK(has("if (mark.on != Protocol::UseMark::kUnknown) {\n\t\t\t\tpieceFlips.Used(mark.ref);\n\t\t\t}\n\t\t\tif (a_effect.quest) {"));
+	CHECK(has("pieceWatch.Live(note.ref);\n\t\t\t\tif (Protocol::UseEffect effect"));
+	CHECK(has("for (const auto& [id, disabled] : pieceFlips.Rested(a_now, waitsFor))"));
 	CHECK(has("if (!pieceWatch.MaySay(a_effect.ref, WorldRecord::Hosts(), a_now))"));
 	CHECK(has("pieceSays.Clear();\n\t\t\tpieceFlips.Clear();"));
 }

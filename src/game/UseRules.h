@@ -897,21 +897,23 @@ namespace UseRules
 			piece.unsaid = a_by == By::kSelf && !may;
 			return may;
 		}
-		// A use did it: its word is the session's newest, so nothing is left to be said.
+		// A use did it, here or owed to our world yet: its word is the session's newest, so nothing is left to be said.
 		void Used(std::uint32_t a_ref)
 		{
 			if (const auto it = pieces.find(a_ref); it != pieces.end()) {
 				it->second.unsaid = false;
 			}
 		}
-		// The pieces at rest whose last change was not said, and whether each is disabled: once for each piece.
-		[[nodiscard]] std::vector<std::pair<std::uint32_t, bool>> Rested(Clock::time_point a_now)
+		// The pieces at rest whose last change was not said, and whether each is disabled: once for each piece. a_waits: whether
+		// a switching of it waits to be made here: that word is newer than how it stands, which is not said then.
+		template <class Waits>
+		[[nodiscard]] std::vector<std::pair<std::uint32_t, bool>> Rested(Clock::time_point a_now, Waits&& a_waits)
 		{
 			std::vector<std::pair<std::uint32_t, bool>> out;
 			for (auto& [ref, piece] : pieces) {
 				if (piece.unsaid && a_now - piece.last >= PIECE_FLIP_SPAN) {
 					piece.unsaid = false;
-					if (rested.insert(ref).second) {
+					if (!a_waits(ref) && rested.insert(ref).second) {
 						out.emplace_back(ref, piece.disabled);
 					}
 				}
