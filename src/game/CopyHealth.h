@@ -194,6 +194,16 @@ namespace CopyHealth
 		}
 
 		[[nodiscard]] bool RunnerDead() const { return runnerDead; }
+
+		// It lived here at this look: a_look, the number of the look over every copy (1 the first).
+		void Lived(std::uint64_t a_look) { livedAt = a_look; }
+
+		// Its runner's death found it alive before our eyes (it lived here at the last look, a_lastLook), and it was not killed
+		// for it yet: this copy's own kill deals that death (Look), which knows whose it is (CopysKiller). The pass over whom
+		// the session has dead leaves it: that one kills an NPC that died while it was not here, long ago perhaps, and so names
+		// our player for none (their murder a second time, before whoever stands there now). It deals this one too if the
+		// copy's kill does not take, or if the copy is gone from here first.
+		[[nodiscard]] bool DiesAsCopy(std::uint64_t a_lastLook) const { return runnerDead && !killTried && livedAt != 0 && livedAt == a_lastLook; }
 		[[nodiscard]] std::optional<float> RunnersWord() const { return word; }
 		[[nodiscard]] std::size_t InFlight() const { return inFlight.size(); }
 
@@ -455,6 +465,7 @@ namespace CopyHealth
 		bool                             runnerDead = false;
 		bool                             setOwed = false;
 		bool                             seenAlive = false;
+		std::uint64_t                    livedAt = 0;  // the last look it lived at (Lived; 0: none)
 		bool                             killBooked = false;  // dead here: our killing blow went (once a death)
 		std::optional<std::uint32_t>     heldKill;  // alive here: our held killing blow on its way (its number)
 		std::optional<std::uint32_t>     scriptKill;  // of them, a held kill no blow explains (kHitScript)

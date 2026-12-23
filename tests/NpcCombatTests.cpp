@@ -946,6 +946,55 @@ TEST("copy health: a script's held kill of a copy goes to its runner as a death,
 	CHECK(down.hit.flags == (Protocol::kHitScript | Protocol::kHitKilling));  // Kill(player): our player its killer
 }
 
+TEST("copy health: a copy its runner's death finds alive here dies as a copy, by whom its runner said; one that died while it was away does not")
+{
+	Run           r;
+	std::uint64_t look = 0;
+	const auto    lives = [&] {
+		r.copy.Lived(++look);
+		(void)r.Look({ .share = 1.0f });
+		r.t += 16ms;
+	};
+	CHECK(!r.copy.DiesAsCopy(0));  // never looked at
+	r.copy.Died();
+	CHECK(!r.copy.DiesAsCopy(0));  // the session had it dead before it was ever seen here
+	r.copy.Word(1.0f);
+	lives();
+	lives();
+	CHECK(!r.copy.DiesAsCopy(look));  // its runner's NPC lives
+
+	// The word of its death comes between two looks, whether the pass over the session's dead runs in that frame or not.
+	r.copy.Died();
+	CHECK(r.copy.DiesAsCopy(look));
+	// In a kill move, or its runner's body still falling: it waits, still the copy's own to die.
+	r.copy.Lived(++look);
+	CHECK(r.Look({ .share = 0.1f, .inKillMove = true }).what == Do::kNothing);
+	CHECK(r.copy.DiesAsCopy(look));
+	r.copy.Lived(++look);
+	CHECK(r.Look({ .share = 0.1f, .crashing = true }).what == Do::kNothing);
+	CHECK(r.copy.DiesAsCopy(look));
+	// Killed for it. Did that not take, the pass over the session's dead has it from here.
+	r.copy.Lived(++look);
+	CHECK(r.Look({ .share = 0.1f }).what == Do::kKill);
+	CHECK(!r.copy.DiesAsCopy(look));
+
+	// Raised in its runner's game and killed again: a death of its own.
+	r.copy.Word(1.0f);
+	r.t += 3s;
+	lives();
+	r.copy.Died();
+	CHECK(r.copy.DiesAsCopy(look));
+
+	// Gone from here before it died (our player walked off, a door, a load), and back later alive: an old death.
+	r.copy.Word(1.0f);
+	lives();
+	++look;  // a look without it
+	r.copy.Died();
+	CHECK(!r.copy.DiesAsCopy(look));
+	++look;
+	CHECK(!r.copy.DiesAsCopy(look));
+}
+
 TEST("copy health: a death with nobody behind it is named after nobody, a friend's blow, burn or named kill after them")
 {
 	using namespace CopyHealth;
