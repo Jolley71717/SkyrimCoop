@@ -81,7 +81,8 @@ dev console coc WarehouseBookshelves -- set-up
 wait 6
 expect engine 14 3d == 1 60
 expect engine 00013491 3d == 1 -- we have just left the inn's bard at home: the game keeps that cell, him and his 3D, in its buffer, seen by nobody (nothing is purged here, on purpose)
-bot second --radius 60 --seconds 70 --do '7:claim:13491;7.5:keep:13491:1347F'
+# A plain ask, which takes nobody from a game that runs him: ours has let go of him with the inn (NpcRules::HereToRun).
+bot second --radius 60 --seconds 70 --do '7:claim:13491:have;7.5:keep:13491:1347F'
 wait until bot:second 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
 log SECOND bot:second 'welcomed as player ([0-9]+)'
 wait until bot:second 'owner 00013491 player $SECOND .ours.' 20

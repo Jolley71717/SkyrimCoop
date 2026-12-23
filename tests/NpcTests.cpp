@@ -1694,8 +1694,8 @@ TEST("npc rules: an NPC at home in a cell we left is not ours to run, so the fri
 	using namespace NpcRules;
 	const OursRead home{ .on = true, .has3D = true, .attached = true };
 	const OursRead left{ .on = true, .has3D = true };  // the cell only let go into the buffer: middle-high process, its 3D kept
-	CHECK(HereToRun(home, false));
-	CHECK(!HereToRun(left, false));
+	CHECK(HereToRun(home, {}));
+	CHECK(!HereToRun(left, {}));
 	// Were it still held here, nothing else would let go of it: no friend is in that cell, theirs stands beside us elsewhere.
 	Facts held;
 	held.owner = Owner::kUs;
@@ -1704,14 +1704,37 @@ TEST("npc rules: an NPC at home in a cell we left is not ours to run, so the fri
 	CHECK(WhoShows(OursHere(left), false) == ShownBy::kPlaced);
 	CHECK(WhoShows(OursHere(home), false) == ShownBy::kOurs);
 	// Our own follower, still in the room our player just walked out of, stays ours until it is through the door.
-	CHECK(HereToRun(left, true));
-	CHECK(!HereToRun({}, true));
+	CHECK(HereToRun(left, { .followsUs = true }));
+	CHECK(!HereToRun({}, { .followsUs = true }));
+	// One we run that is in the middle of something stays until that is over: a fight that may follow us through the door, a
+	// mount under a rider of ours, a kill move, a body falling. One another game runs is never kept, or taken back, for it.
+	CHECK(HereToRun(left, { .runHere = true, .fighting = true }));
+	CHECK(HereToRun(left, { .runHere = true, .ridden = true }));
+	CHECK(HereToRun(left, { .runHere = true, .inPair = true }));
+	CHECK(HereToRun(left, { .runHere = true, .crashing = true }));
+	CHECK(!HereToRun(left, { .runHere = true }));
+	CHECK(!HereToRun(left, { .fighting = true, .ridden = true, .inPair = true, .crashing = true }));
 	// A cell being put in the scene, and an actor moved along outside over an attached one.
-	CHECK(HereToRun({ .on = true, .has3D = true, .attaching = true }, false));
-	CHECK(HereToRun({ .on = true, .has3D = true, .overHere = true }, false));
+	CHECK(HereToRun({ .on = true, .has3D = true, .attaching = true }, {}));
+	CHECK(HereToRun({ .on = true, .has3D = true, .overHere = true }, {}));
 	// Without 3D, or switched off, as before.
-	CHECK(!HereToRun({ .on = true, .attached = true }, false));
-	CHECK(!HereToRun({ .has3D = true, .attached = true }, false));
+	CHECK(!HereToRun({ .on = true, .attached = true }, {}));
+	CHECK(!HereToRun({ .has3D = true, .attached = true }, {}));
+}
+
+TEST("npc book: two games let go of an NPC at once, and whichever comes back first has it, however often")
+{
+	NpcBook::Book book;
+	const auto    t = Steady::now();
+	for (std::uint32_t i = 0; i < 6; ++i) {
+		const std::uint32_t first = 1 + i % 2, other = 3 - first;
+		const auto          at = t + i * 200ms;
+		CHECK(book.Claim(first, { GUARD, Why::kHave }, at) == NpcBook::Outcome::kGranted);  // no cooldown: nobody ran it
+		CHECK(book.Claim(first, { GUARD, Why::kRelease }, at + 100ms) == NpcBook::Outcome::kReleased);
+		CHECK(book.Claim(other, { GUARD, Why::kRelease }, at + 100ms) == NpcBook::Outcome::kIgnored);
+		CHECK(!book.Runs(first, GUARD));
+		CHECK(!book.Runs(other, GUARD));
+	}
 }
 
 TEST("npc rules: a copy of a load-order NPC gets none of its base's scripts, from the call that places it on; every other reference does")

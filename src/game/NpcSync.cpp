@@ -1598,6 +1598,20 @@ namespace NpcSync
 			madeToSay.clear();
 		}
 
+		// What keeps a load-order NPC this game's though its cell has left the scene (NpcRules::Held).
+		NpcRules::Held HeldHere(RE::Actor* a_actor, RE::PlayerCharacter* a_player, Clock::time_point a_now)
+		{
+			const Key  key{ a_actor->GetFormID(), 0 };
+			const auto owner = owners.find(key);
+			const auto npc = loaded.find(key);
+			return { .followsUs = FollowsUs(a_actor, a_player),
+				.runHere = owner != owners.end() && owner->second == ourId,
+				.fighting = FoughtLately(key.id, a_now),
+				.ridden = RiddenByOf(a_actor, a_player) == RiddenBy::kOurs,
+				.inPair = (!a_actor->IsDead() && (a_actor->IsInKillMove() || Pairs::Held(a_actor))) || (npc != loaded.end() && npc->second.moveKill),
+				.crashing = npc != loaded.end() && npc->second.crash.Active() };
+		}
+
 		void Scan(Clock::time_point a_now)
 		{
 			const auto lists = RE::ProcessLists::GetSingleton();
@@ -1667,7 +1681,7 @@ namespace NpcSync
 					if (spawnCopies.contains(id) || RemotePlayers::IsOurs(actor.get())) {
 						continue;  // our stand-ins and the copies we placed are no NPC of this game's
 					}
-					if (!FormIds::IsRuntime(id) && !NpcRules::HereToRun(ReadOurs(actor.get()), FollowsUs(actor.get(), player))) {
+					if (!FormIds::IsRuntime(id) && !NpcRules::HereToRun(ReadOurs(actor.get()), HeldHere(actor.get(), player, a_now))) {
 						continue;  // in a cell our player left, which the engine only keeps in its buffer: let go of below
 					}
 					Key key{ id, 0 };
@@ -1925,7 +1939,8 @@ namespace NpcSync
 					}
 				}
 				const auto target = actor->GetActorRuntimeData().currentCombatTarget.get();
-				if (target && target.get() == player) {
+				// Not in a cell our player left: there it may have them as its target for as long as the buffer keeps it.
+				if (target && target.get() == player && (key.IsSpawn() || NpcRules::OursHere(ReadOurs(actor.get())).drawn)) {
 					NoteFight(npc.id, a_now);
 				}
 				facts.fighting = sayDeath || FoughtLately(npc.id, a_now);

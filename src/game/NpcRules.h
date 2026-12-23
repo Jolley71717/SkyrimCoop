@@ -365,12 +365,23 @@ namespace NpcRules
 	// Whether this game has an NPC of the load order to run (Scan). The same question from the other side: the engine keeps an
 	// actor that has its 3D in middle-high process though its cell was only let go into the buffer (Actor's process level,
 	// +688E40, ID 37503; SE +5E4380, ID 36503), so the process lists alone still held one whose home our player had just left. It
-	// stayed ours to run there, seen by nobody, and a friend's game that has it elsewhere was never asked for it. One that
-	// follows our player is only on its way after them through the door, and stays ours.
-	[[nodiscard]] constexpr bool HereToRun(const OursRead& a_read, bool a_followsUs)
+	// stayed ours to run there, seen by nobody, and a friend's game that has it elsewhere was never asked for it.
+	// What keeps one there ours a while longer: it follows our player, or fought them just now, and may come after them through
+	// the door; or, run by us, it is in the middle of something that must end in one game.
+	struct Held
+	{
+		bool followsUs = false;
+		bool runHere = false;   // this game runs it; the rest counts only then
+		bool fighting = false;  // our player fought it within FIGHT_HOLD
+		bool ridden = false;    // by our player or an NPC we run: a mount goes with its rider
+		bool inPair = false;    // a kill move or another pair, or a kill of one still owed
+		bool crashing = false;  // a flyer's body still falls
+	};
+	[[nodiscard]] constexpr bool HereToRun(const OursRead& a_read, const Held& a_held)
 	{
 		const auto ours = OursHere(a_read);
-		return a_followsUs ? a_read.on && a_read.has3D : ours.drawn || (ours.coming && a_read.has3D);
+		const bool held = a_held.followsUs || (a_held.runHere && (a_held.fighting || a_held.ridden || a_held.inPair || a_held.crashing));
+		return a_read.on && a_read.has3D && (ours.drawn || ours.coming || held);
 	}
 	enum class ShownBy
 	{
