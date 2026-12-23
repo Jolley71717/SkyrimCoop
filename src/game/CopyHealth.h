@@ -125,16 +125,24 @@ namespace CopyHealth
 	inline constexpr std::uint32_t LIFE_RESTRAINED = 6;
 	inline constexpr std::uint32_t LIFE_DONT_MOVE = 9;
 
-	// An NPC essential here whose essential flags are lifted for a friend's quest's kill. The engine's kill works them out
-	// anew as it starts, from its base record and the quest aliases that hold it (+673F30, called by +6A9E50), and again
-	// each frame, and an essential one's death is turned into going down (+693200). So they stay lifted while it is dying;
-	// then the aliases', which another NPC may fill, are put back, and at once when the kill did not take. A death that never
-	// ends is waited for LIFTED_MOST.
-	inline constexpr auto LIFTED_MOST = 15s;
-
-	[[nodiscard]] constexpr bool PutsEssentialBack(bool a_gone, std::uint32_t a_lifeState, Clock::duration a_since)
+	// A friend's quest's kill of an NPC essential here (kHitLifted). The engine's kill works out anew whether it is, as it
+	// starts, from one base record and the quest aliases that hold the NPC (+673F30, called by +6A9E50). The record's flag is
+	// taken off as the game's own KillEssential does it, for good, and only a unique NPC's: another's protects others too,
+	// whom a blow could then kill. One a running quest of this game holds essential stays alive: that quest needs it (the
+	// peace talks their jarls), and losing it is worse than the friend's quest waiting. Which quest asks for the kill is not
+	// said in protocol 48, so this game's own of the same name refuses as well.
+	enum class LiftedKill
 	{
-		return a_gone || a_lifeState != LIFE_DYING || a_since > LIFTED_MOST;
+		kKill,
+		kSharedRecord,
+		kQuestHolds,
+	};
+
+	[[nodiscard]] constexpr LiftedKill OnLiftedKill(bool a_baseEssential, bool a_baseUnique, bool a_aliasHolds)
+	{
+		return a_aliasHolds                       ? LiftedKill::kQuestHolds :
+		       a_baseEssential && !a_baseUnique ? LiftedKill::kSharedRecord :
+		                                          LiftedKill::kKill;
 	}
 
 	// The scripts' kills that end an essential NPC's protection, known for certain. The game's KillEssential is a script: it
@@ -287,6 +295,9 @@ namespace CopyHealth
 			}
 			return (std::max)(share, 0.0f);
 		}
+
+		// Whether the script's kill last sent was an essential one's: read with Answer's true.
+		[[nodiscard]] bool ScriptLifted() const { return scriptLifted; }
 
 		// The answer to one of our hits on it. Applied: the runner's health after it is its word. Refused: the drop goes
 		// back (the next Look sets it). kYours: our game runs the NPC now, and what the copy took stands. True: it was a
@@ -443,6 +454,7 @@ namespace CopyHealth
 					heldKill = step.hit.seq;
 					if (a_seen.heldScript) {
 						scriptKill = step.hit.seq;
+						scriptLifted = a_seen.heldEssential;
 					}
 					++(a_seen.heldScript ? a_counts.scriptKills : a_counts.heldKills);
 					return step;
@@ -535,6 +547,7 @@ namespace CopyHealth
 		bool                             seenAlive = false;
 		bool                             killBooked = false;  // dead here: our killing blow went (once a death)
 		std::optional<std::uint32_t>     heldKill;  // alive here: our held killing blow on its way (its number)
+		bool                             scriptLifted = false;  // that one is an essential one's (kHitLifted)
 		std::optional<std::uint32_t>     scriptKill;  // of them, a held kill no blow explains (kHitScript)
 		std::optional<Clock::time_point> bookedHit;  // the hit event whose drop was booked last
 		float                            pendingBlow = 0;    // what our player took of it, not sent yet (shares): by blows,
@@ -931,8 +944,8 @@ namespace CopyHealth
 			}
 			entry->script = true;
 			entry->scriptByUs = entry->scriptByUs || a_byUs;
-			if (a_lifted && !entry->essential) {
-				entry->essential = true;  // a plain kill its runner refused is no answer to this one
+			if (a_lifted) {
+				entry->essential = true;  // no answer to a kill before it settles this one
 				entry->settled = false;
 				entry->sends = 0;
 				entry->sentAt.reset();
@@ -948,8 +961,9 @@ namespace CopyHealth
 			bool byUs = false;       // our player is its killer
 		};
 
-		// A look at a living copy. a_canSend: its runner's word is here (what is owed waits for it otherwise). The blow is taken; the script's kill stays owed, due again SCRIPT_RESEND after until
-		// its runner settles it or it went SCRIPT_SENDS_MOST times.
+		// A look at a living copy. a_canSend: its runner's word is here (what is owed waits for it otherwise). The blow is taken;
+		// the script's kill stays owed, due again SCRIPT_RESEND after until its runner settles it or it went SCRIPT_SENDS_MOST
+		// times.
 		Due Look(std::uint32_t a_id, bool a_canSend, Clock::time_point a_now)
 		{
 			const auto it = entries.find(a_id);
@@ -976,10 +990,11 @@ namespace CopyHealth
 		}
 
 		// Its runner answered the kill no blow explains (applied: it died there; or it lives there, essential, and refused
-		// it): it is sent no more, and stays owed for a take-over here.
-		void Answered(std::uint32_t a_id)
+		// it): it is sent no more, and stays owed for a take-over here. a_lifted: the kill it answered was an essential one's
+		// (kHitLifted): the answer to a plain one, sent before, settles no such kill.
+		void Answered(std::uint32_t a_id, bool a_lifted)
 		{
-			if (const auto it = entries.find(a_id); it != entries.end()) {
+			if (const auto it = entries.find(a_id); it != entries.end() && (a_lifted || !it->second.essential)) {
 				it->second.settled = true;
 			}
 		}
@@ -1042,15 +1057,15 @@ namespace CopyHealth
 			return &entries[a_id];
 		}
 
-		std::unordered_map<std::uint32_t, Owed>              entries;
+		std::unordered_map<std::uint32_t, Owed> entries;
 	};
 
 	// A friend's hit on an NPC we run counts as theirs at its death for this long (their burn or poison kills with no killer
 	// the engine knows).
 	inline constexpr auto KILLER_HOLD = 5s;
 
-	// Kills with nobody behind them, of NPCs this game runs and of the copies here whose kill it sent, by form id: a kill no blow explains (a script's Kill, a scene's
-	// execution, the console's kill) that named no killer, dealt here or in a friend's game (kHitScript without
+	// Kills with nobody behind them, of NPCs this game runs and of the copies here whose kill it sent, by form id: a kill no
+	// blow explains (a script's Kill, a scene's execution, the console's kill) that named no killer, dealt here or in a friend's game (kHitScript without
 	// kHitKilling). Such a death stays nobody's: named after the friend whose game it came from, their copy would die by
 	// their player's hand there: the engine's kill (+6A9E50; SE +603B30, ID 36872) given a killer sets the murder alarm of a
 	// victim that has a crime faction, and its death then tells the witnesses (+6A1170).

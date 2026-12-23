@@ -3,9 +3,11 @@
 # the game that ran the NPC only answered that it lived, and a quest of the friend's could wait for that death for ever.
 # First the friend's side, by a real quest script: the College's stage 99 takes the Arch-Mage's protection off and kills him
 # while a friend's game runs him; he goes out marked as that (flags C4), and the console's kill of him before does not go out
-# at all. Then the side that runs the NPC, by the bot's word, which stands in for a friend's quest: a real killing blow, a
-# plain script's kill and an older game's guess leave the inn's essential keeper alive, the marked kill does not; and the
-# Jarl of Whiterun, whom only quests hold essential, dies of one too. Both are still dead in a save. About four minutes.
+# at all. The Companions' quest does it by clearing the alias that protects their Harbinger, and he goes out so too. Then
+# the side that runs the NPC, by the bot's word, which stands in for a friend's quest: a real killing blow, a plain script's
+# kill and an older game's guess leave the inn's essential keeper alive, the marked kill does not, and she is still dead in a
+# save. The Jarl of Whiterun, whom a running quest of this game holds essential, stays alive after the marked kill too, and
+# the log names that quest. About five minutes.
 #   tools\fastlane\fastlane.ps1 killess
 # Stand anywhere: the lane jumps to Riverwood's inn and to Dragonsreach (set-up). It writes and loads a save of its own,
 # SkyrimCoopLaneKill, and no other. Load a save after it.
@@ -32,54 +34,56 @@ wait 2
 dev console setstage MG06 99 -- the quest's own script: SetEssential(false), then Kill
 wait until bot:mage 'player 1 hits 0001C1B8 flags' 15
 expect bot:mage has 'player 1 hits 0001C1B8 flags C4' -- known for certain, no guess
+expect game has 'NPCs: script QF_MG06_[0-9A-Fa-f]+ took 0001C1B8.s protection off and kills it'
 expect exit bot:mage 0
 wait until game 'Players: player 2 left' 10
+
+step cleared
+need game
+dev console 0001A68F.moveto player -- set-up: the Harbinger, essential by a quest's alias, not by his record
+wait 4
+expect engine 0001A68F essential == 1 10
+bot harb --radius 60 --seconds 40 --do '8:claim:1A68F;8.5:keep:1A68F:1A68E'
+wait until bot:harb 'welcomed as player 3' 15
+wait until bot:harb 'owner 0001A68F player 3 .ours.' 25
+wait 3
+dev npcs 0001A68F
+expect reply ' role=copy .*dead=0 ' -- a copy here
+dev console startquest C05 -- its first stage's script clears the alias, then kills him
+wait until bot:harb 'player 1 hits 0001A68F flags' 15
+expect bot:harb has 'player 1 hits 0001A68F flags C4'
+expect exit bot:harb 0
+wait until game 'Players: player 3 left' 10
 
 step less
 need game
 expect engine 00013485 3d == 1 20 -- the inn's keeper
 expect engine 00013485 essential == 1
 bot blows --radius 60 --seconds 45 --do '10:hit:13485:5000:power:killing;18:hit:13485:0:script;22:hit:13485:0:script:essential'
-wait until bot:blows 'welcomed as player 3' 15
+wait until bot:blows 'welcomed as player 4' 15
 wait 4
 dev npcs 00013485
 expect reply ' role=run .*dead=0 ' -- our game runs her
-wait until game 'NPCs: player 3.s killing blow 1 on 00013485 left it alive here' 25 -- a real blow: she goes down
-wait until game 'NPCs: player 3.s script kill of 00013485 refused' 20 -- a plain script's kill
+wait until game 'NPCs: player 4.s killing blow 1 on 00013485 left it alive here' 25 -- a real blow: she goes down
+wait until game 'NPCs: player 4.s script kill of 00013485 refused' 20 -- a plain script's kill
 expect exit bot:blows 0 -- (the third, an older game's guess, came at 22 s)
-expect game count 'NPCs: player 3.s script kill of 00013485 refused' == 2 -- refused too
+expect game count 'NPCs: player 4.s script kill of 00013485 refused' == 2 -- refused too
 expect engine 00013485 dead == 0 -- alive after all three
 expect engine 00013485 essential == 1
-wait until game 'Players: player 3 left' 10
+wait until game 'Players: player 4 left' 10
 
 step lifted
 need game
 bot quest --radius 60 --seconds 30 --do '10:hit:13485:0:lifted'
-wait until bot:quest 'welcomed as player 4' 15
+wait until bot:quest 'welcomed as player 5' 15
 wait until game 'NPCs: 00013485, essential here, killed as a friend.s quest' 25
 expect engine 00013485 dead == 1 10 -- dead (engine state)
 wait until bot:quest 'npc 00013485 died killer 0' 10 -- and told so, nobody's
 expect exit bot:quest 0
-wait until game 'Players: player 4 left' 10
-
-step alias
-need game
-dev console coc WhiterunDragonsreach -- set-up
-wait 6
-expect engine 14 3d == 1 60
-expect engine 0001A677 3d == 1 20 -- the Jarl
-expect engine 0001A677 essential == 1 -- his record does not say so: a quest's alias does
-bot jarl --radius 60 --seconds 30 --do '12:hit:1A677:0:lifted'
-wait until bot:jarl 'welcomed as player 5' 15
-wait until game 'NPCs: 0001A677 is held essential by alias [0-9]+ of quest' 25 -- which one, in the log
-expect engine 0001A677 dead == 1 10
-expect exit bot:jarl 0
 wait until game 'Players: player 5 left' 10
 
 step kept
 need game
-wait 16 -- the alias's flag is back by now
-expect engine 0001A677 dead == 1 -- and does not stand him up
 dev console save SkyrimCoopLaneKill
 wait until game 'Save: saving .SkyrimCoopLaneKill' 10
 wait 8
@@ -87,4 +91,20 @@ dev console load SkyrimCoopLaneKill
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60 -- our player is back in it, drawn
 wait 10
-expect engine 0001A677 dead == 1 20 -- dead in the save too
+expect engine 00013485 dead == 1 20 -- dead in the save too
+
+step held
+need game
+dev console coc WhiterunDragonsreach -- set-up
+wait 6
+expect engine 14 3d == 1 60
+expect engine 0001A677 3d == 1 20 -- the Jarl
+expect engine 0001A677 essential == 1 -- his record does not say so: a quest's alias does
+bot jarl --radius 60 --seconds 30 --do '12:hit:1A677:0:lifted'
+wait until bot:jarl 'welcomed as player 6' 15
+wait until game 'NPCs: player 6.s quest.s kill of 0001A677, essential here, refused: a running quest here needs it alive: alias [0-9]+ of quest' 25
+expect exit bot:jarl 0
+dev npcs 0001A677
+expect reply ' role=run .*dead=0 ' -- alive, and ours to run
+expect engine 0001A677 essential == 1 -- as he was
+wait until game 'Players: player 6 left' 10

@@ -1724,14 +1724,14 @@ TEST("copy health: a kill no blow explains on an essential NPC: owed nothing her
 	CHECK(CopyHealth::OnScriptKill(false, true) == SK::kKill);
 	CHECK(CopyHealth::OnScriptKill(true, true) == SK::kKillEssential);
 	CHECK(CopyHealth::OnScriptKill(true, false) == SK::kRefuse);
-	// Its essential flags, lifted for a KillEssential, stay off while it is dying (the engine asks again each frame, and
-	// would stand it up), and go back once it is dead, lives, is gone, or never ends dying.
-	CHECK(!CopyHealth::PutsEssentialBack(false, CopyHealth::LIFE_DYING, 0s));
-	CHECK(!CopyHealth::PutsEssentialBack(false, CopyHealth::LIFE_DYING, CopyHealth::LIFTED_MOST));
-	CHECK(CopyHealth::PutsEssentialBack(false, CopyHealth::LIFE_DYING, CopyHealth::LIFTED_MOST + 1ms));
-	CHECK(CopyHealth::PutsEssentialBack(false, CopyHealth::LIFE_DEAD, 0s));
-	CHECK(CopyHealth::PutsEssentialBack(false, 0, 0s));
-	CHECK(CopyHealth::PutsEssentialBack(true, CopyHealth::LIFE_DYING, 0s));
+	// A sure one still leaves alive an NPC a running quest here holds, and one whose record protects others too.
+	using LK = CopyHealth::LiftedKill;
+	CHECK(CopyHealth::OnLiftedKill(true, true, false) == LK::kKill);
+	CHECK(CopyHealth::OnLiftedKill(false, false, false) == LK::kKill);
+	CHECK(CopyHealth::OnLiftedKill(true, false, false) == LK::kSharedRecord);
+	CHECK(CopyHealth::OnLiftedKill(false, true, true) == LK::kQuestHolds);
+	CHECK(CopyHealth::OnLiftedKill(true, true, true) == LK::kQuestHolds);
+	CHECK(CopyHealth::OnLiftedKill(true, false, true) == LK::kQuestHolds);
 }
 
 TEST("copy health: only a script's run that took an NPC's protection off and then killed it is an essential one's kill")
@@ -1777,13 +1777,19 @@ TEST("copy health: an essential one's kill goes with kHitLifted, a plain one nev
 	Held held;
 	REQUIRE(held.Script(0x2345, false, false));
 	CHECK(!held.Look(0x2345, true, t0).essential);
-	held.Answered(0x2345);  // refused there: essential
+	held.Answered(0x2345, false);  // refused there: essential
 	CHECK(!held.Look(0x2345, true, t0 + Held::SCRIPT_RESEND).script);
 	// Its quest then takes the protection off and kills it: sent, though the plain one was answered.
 	REQUIRE(held.Script(0x2345, false, true));
 	const auto due = held.Look(0x2345, true, t0 + Held::SCRIPT_RESEND + 16ms);
 	CHECK(due.script);
 	CHECK(due.essential);
+	held.Answered(0x2345, false);  // the plain one's answer, late: not this one's
+	CHECK(held.Look(0x2345, true, t0 + Held::SCRIPT_RESEND * 2 + 16ms).script);
+	held.Answered(0x2345, true);
+	CHECK(!held.Look(0x2345, true, t0 + 1h).script);
+	REQUIRE(held.Script(0x2345, false, true));  // killed so again: sent again
+	CHECK(held.Look(0x2345, true, t0 + 2h).essential);
 	// Our player's blow on one just lifted is a blow.
 	held.Blow(0x3456, t0);
 	const auto blow = held.Look(0x3456, true, t0);
@@ -1837,7 +1843,7 @@ TEST("copy health: a kill owed in the world before a load is not made in the one
 	raises.Look(0x1234, true, false, t0);                 // a body seen there
 	CHECK(!held.Look(0x2345, true, t0).script);     // one essential there
 	REQUIRE(held.Script(0x1234, true, false));               // a quest's kill, refused where the NPC is run: owed for a take-over
-	held.Answered(0x1234);
+	held.Answered(0x1234, false);
 	REQUIRE(held.Owes(0x1234));
 	CopyHealth::WorldGone(raises, held);
 	CHECK(!held.Look(0x1234, true, t0 + 1s).script);
@@ -1882,7 +1888,7 @@ TEST("copy health: a script's kill its runner answered is sent no more, but stay
 	Held held;
 	REQUIRE(held.Script(0x1234, true, false));
 	CHECK(held.Look(0x1234, true, t0).script);
-	held.Answered(0x1234);
+	held.Answered(0x1234, false);
 	CHECK(!held.Look(0x1234, true, t0 + 1h).script);
 	CHECK(held.Owes(0x1234));
 	CHECK(held.Run(0x1234) == std::optional<bool>{ true });
