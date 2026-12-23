@@ -453,8 +453,10 @@ namespace DropSync
 		// Places a reference of the item where it lies: in its own cell or world, never by our player (their own place is inside
 		// their body, and what is put there is thrown, once 2,278 units off). The engine's own maker of references does it, +1BC1C0
 		// (SE +16C210), as it does for every created reference a save holds (+6210B0, case 5). Outside it finds the cell from the
-		// place (+1B4B50); one that is not in memory: the reference is made persistent and kept with the world (+3106F0) until our
-		// player comes there. Inside it joins the cell named, loaded or not (+2D6F80). Null when it can't be: nothing of it is left in
+		// place (+1B4B50; SE +165770); one that is not in memory: the reference is made persistent and kept with the world (+3106F0) until our
+		// player comes there (+2CDB80). Inside it joins the cell named, loaded or not (+2D6F80), and the cell's load only adds to what is
+		// there (+2C52D0). A cell's reset passes over every reference made in play, by its ID (+2D2CB0, +2F3830; SE +2991B0), but for
+		// ashes and the like (extra 0xA0), so ours stays exactly as long as one the game's own drop made. Null when it can't be: nothing of it is left in
 		// the world then. a_made: told of the reference as soon as there is one, before anything is put on it.
 		RE::TESObjectREFR* PlaceItem(const DroppedItem& a_item, const std::function<void(RE::TESObjectREFR*)>& a_made = {})
 		{
@@ -682,10 +684,11 @@ namespace DropSync
 				if (const auto copy = Ref(back.copy, back.item.base); copy && InWorld(copy) && std::ranges::find(given, back.copy) == given.end()) {
 					NoteThread("a copy made our own again");
 					copy->SetActivationBlocked(false);
+					logs::info("Drops: ours ({:08X} x {}) is back as {:08X}, by its copy here: {}", back.item.base, back.item.count, back.copy, SpotText(copy));
 				} else {
 					if (const auto ref = PlaceItem(back.item); ref) {
 						given.push_back(ref->GetFormID());
-						logs::info("Drops: ours ({:08X} x {}) lies where it lay, as {:08X}: {}", back.item.base, back.item.count, ref->GetFormID(), SpotText(ref));
+						logs::info("Drops: ours ({:08X} x {}) is back as {:08X}, placed where it lay: {}", back.item.base, back.item.count, ref->GetFormID(), SpotText(ref));
 					} else if (GiveToPack(back.item)) {
 						logs::info("Drops: ours ({:08X} x {}) went to our pack: its place (cell {:08X}, world {:08X}) can't be used", back.item.base, back.item.count,
 							back.item.cell, back.item.worldspace);
@@ -1522,6 +1525,7 @@ namespace DropSync
 			case DropRules::AtLoad::kNothing:
 				break;
 			case DropRules::AtLoad::kKeep:
+				logs::info("Drops: ours ({:08X}) is back as {:08X}, by the save: {}", base, id, ref ? SpotText(ref) : "kept for a cell not loaded");
 				kept.push_back(loadedOut.size() - 1 - i);
 				break;
 			case DropRules::AtLoad::kRemove:
@@ -1732,6 +1736,7 @@ namespace DropSync
 		std::lock_guard guard{ stateLock };
 		loadedRecord.reset();
 		loadedOut.clear();
+		loadedOwed.clear();  // a load that failed after them: the next save's are its own
 	}
 
 	namespace

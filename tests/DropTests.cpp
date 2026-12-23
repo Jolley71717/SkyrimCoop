@@ -1500,6 +1500,9 @@ TEST("drop placing: one function for a save, for leaving and for copies, and it 
 	CHECK(place.contains("DropRules::HomeOf("));
 	CHECK(!place.contains("PlaceObjectAtMe("));
 	CHECK(!place.contains("player->GetPosition()"));
+	const auto revert = code.find("void RevertCoSave()");
+	REQUIRE(revert != std::string::npos);
+	CHECK(code.substr(revert, code.find("\n\t}\n", revert) - revert).contains("loadedOwed.clear()"));  // one save's items never come with another
 	const auto save = body("void PlaceForSave()");
 	const auto leave = body("void TendReturns()");
 	CHECK(save.contains("PlaceItem(item, "));

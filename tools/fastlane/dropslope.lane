@@ -4,7 +4,7 @@
 # where no place can be used it is in our player's pack.
 # Up to 0.3.2 a save lacked it, and leaving put it inside our player's body, which threw it out: 110 to 350 units as it was
 # measured, and once 2,300.
-# About eight minutes. God mode must be off before it, as in a game just started.
+# About eleven minutes. God mode must be off before it, as in a game just started.
 #   tools\fastlane\fastlane.ps1 dropslope
 # Stand anywhere: the lane jumps about (set-up). Our player's bag is emptied. It writes and loads three saves of its own
 # (SkyrimCoopLaneSlope, SkyrimCoopLanePlaces, SkyrimCoopLanePack).
@@ -22,10 +22,11 @@ dev console player.removeallitems -- set-up
 dev session join 127.0.0.1:$PORT
 wait until game 'Drops: told the session' 30
 wait 3
-bot giver --relative 1 --seconds 40 --do 4.5:at:60:0:60 --do 5:drop:1397E:1:1.6:45D58:800:Gift -- a friend lets an iron dagger fall, tempered, enchanted and named
+bot giver --relative 1 --seconds 40 --do 4.5:at:60:0:60 --do 5:drop:1397E:1:1.6:45D58:800:Gift -- a friend lets an iron dagger fall, tempered, enchanted, part of its charge used, and named
 wait until bot:giver 'drop [0-9]+ of 0001397E lies' 20
 wait 3
 set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 ench=00045D58 [^|]*copy=[0-9A-F]{8}'
+set CHARGE 'drops list' 'base=0001397E [^|]*charge=([0-9]+)' -- 600 of 800
 dev drops take $GIFT
 wait 3
 dev drops count 1397E
@@ -41,7 +42,7 @@ wait 9
 dev drops ref $SAVED
 expect reply 'inworld=0' -- it lies in the session
 dev drops list
-expect reply '^lying=1 .*base=0001397E count=1 health=1\.60 ench=00045D58 charge=[1-9][0-9]* [^|]*named=1 ' -- lies in the session whole: temper, enchantment, charge and name
+expect reply '^lying=1 .*base=0001397E count=1 health=1\.60 ench=00045D58 charge=$CHARGE [^|]*named=1 ' -- lies in the session whole: temper, enchantment, charge and name
 dev travel go 16232 -- far from it
 wait 12
 expect engine 14 3d == 1 60
@@ -67,7 +68,7 @@ dev console coc RiverwoodBridge -- set-up
 wait 8
 expect engine 14 3d == 1 60
 dev drops list
-expect reply '^lying=1 .*base=0001397E count=1 health=1\.60 ench=00045D58 charge=[1-9][0-9]* [^|]*named=1 ' -- lies in the session whole: temper, enchantment, charge and name
+expect reply '^lying=1 .*base=0001397E count=1 health=1\.60 ench=00045D58 charge=$CHARGE [^|]*named=1 ' -- lies in the session whole: temper, enchantment, charge and name
 dev drops made 1397E
 expect reply ' here=1 out=' -- loaded within the session: its copy, and no second one
 dev session leave
@@ -95,6 +96,17 @@ dev use $LIES
 wait 3
 dev drops count 1397E
 expect reply 'count=1$' -- taken, all of it (engine inventory)
+dev console save SkyrimCoopLaneSlope
+wait until game 'Save: saving .SkyrimCoopLaneSlope' 10
+wait 5
+dev console load SkyrimCoopLaneSlope
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 4
+dev drops count 1397E
+expect reply 'count=1$' -- picked up, saved, loaded: one in the pack
+dev drops made 1397E
+expect reply ' here=0 out=' -- and none lying there
 dev session join 127.0.0.1:$PORT
 wait until game 'Drops: told the session' 30
 wait 3
@@ -105,9 +117,14 @@ wait 9
 dev drops ref $SAME
 expect reply 'inworld=0' -- it lies in the session
 dev drops list
-expect reply '^lying=1 .*base=0001397E count=1 health=1\.60 ench=00045D58 charge=[1-9][0-9]* [^|]*named=1 ' -- lies in the session whole: temper, enchantment, charge and name
+expect reply '^lying=1 .*base=0001397E count=1 health=1\.60 ench=00045D58 charge=$CHARGE [^|]*named=1 ' -- lies in the session whole: temper, enchantment, charge and name
 dev session leave
-wait 2
+wait 3
+set SAMEB 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E'
+dev use $SAMEB
+wait 3
+dev drops count 1397E
+expect reply 'count=1$' -- taken up again: none is left lying for the next step
 
 step left
 need game
@@ -161,13 +178,23 @@ dev console coc WarehouseBookshelves -- set-up
 wait 8
 expect engine 14 3d == 1 60
 dev console player.removeallitems -- set-up
-dev console player.additem 0005ACE4 2 -- set-up
 dev console player.additem 0005ACE5 2 -- set-up
 dev console player.additem 0005AD93 2 -- set-up
 dev session join 127.0.0.1:$PORT
 wait until game 'Drops: told the session' 30
 wait 3
-set INSIDE 'drops drop 5ACE4 2' 'ref=([0-9A-F]{8})'
+bot inside --relative 1 --seconds 40 --do 4.5:at:60:0:60 --do 5:drop:1397E:1:1.6:45D58:800:Gift -- a friend lets an iron dagger fall, tempered, enchanted, part of its charge used, and named
+wait until bot:inside 'drop [0-9]+ of 0001397E lies' 20
+wait 3
+set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 ench=00045D58 [^|]*copy=[0-9A-F]{8}'
+set CHARGE 'drops list' 'base=0001397E [^|]*charge=([0-9]+)' -- 600 of 800
+dev drops take $GIFT
+wait 3
+dev drops count 1397E
+expect reply 'count=1$' -- ours now
+stop bot:inside
+wait 2
+set INSIDE 'drops drop 1397E 1' 'ref=([0-9A-F]{8})'
 dev drops ref $INSIDE
 expect reply 'inworld=1' -- in the world first (engine reference)
 wait 9
@@ -213,19 +240,37 @@ wait 4
 dev console coc WarehouseBookshelves -- set-up
 wait 8
 expect engine 14 3d == 1 60
-set IN 'pickups near 1500' 'ref=(FF[0-9A-F]{6}) base=0005ACE4' -- indoors
+set IN 'pickups near 1500' 'ref=(FF[0-9A-F]{6}) base=0001397E' -- indoors
 set IN_AT 'objects probe $IN' '\b(at=\([^)]*\))' -- for the log: where
 dev where -- and our player
 dev drops ref $IN
 expect reply 'inworld=1 disabled=0 deleted=0'
-dev drops made 5ACE4
+dev drops made 1397E
 expect reply ' here=1 out=' -- once
 dev console player.moveto $IN
 wait 3
 dev use $IN
 wait 3
-dev drops count 5ACE4
-expect reply 'count=2$' -- taken, all of it (engine inventory)
+dev drops count 1397E
+expect reply 'count=1$' -- taken, all of it (engine inventory)
+dev session join 127.0.0.1:$PORT
+wait until game 'Drops: told the session' 30
+wait 3
+set INAGAIN 'drops drop 1397E 1' 'ref=([0-9A-F]{8})'
+dev drops ref $INAGAIN
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $INAGAIN
+expect reply 'inworld=0' -- it lies in the session
+dev drops list
+expect reply '^lying=1 .*base=0001397E count=1 health=1\.60 ench=00045D58 charge=$CHARGE [^|]*named=1 ' -- lies in the session whole: temper, enchantment, charge and name
+dev session leave
+wait 3
+set INAGAINB 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E'
+dev use $INAGAINB
+wait 3
+dev drops count 1397E
+expect reply 'count=1$' -- taken up again: none is left lying for the next step
 dev console coc Riverwood -- set-up
 wait 8
 expect engine 14 3d == 1 60
@@ -271,16 +316,28 @@ dev console coc RiverwoodBridge -- set-up
 wait 8
 expect engine 14 3d == 1 60
 dev console player.removeallitems -- set-up
-dev console player.additem 00012E49 2 -- set-up
 dev session join 127.0.0.1:$PORT
 wait until game 'Drops: told the session' 30
 wait 3
-set PACK 'drops drop 12E49 2' 'ref=([0-9A-F]{8})'
+bot packer --relative 1 --seconds 40 --do 4.5:at:60:0:60 --do 5:drop:1397E:1:1.6:45D58:800:Gift -- a friend lets an iron dagger fall, tempered, enchanted, part of its charge used, and named
+wait until bot:packer 'drop [0-9]+ of 0001397E lies' 20
+wait 3
+set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 ench=00045D58 [^|]*copy=[0-9A-F]{8}'
+set CHARGE 'drops list' 'base=0001397E [^|]*charge=([0-9]+)' -- 600 of 800
+dev drops take $GIFT
+wait 3
+dev drops count 1397E
+expect reply 'count=1$' -- ours now
+stop bot:packer
+wait 2
+set PACK 'drops drop 1397E 1' 'ref=([0-9A-F]{8})'
 dev drops ref $PACK
 expect reply 'inworld=1' -- in the world first (engine reference)
 wait 9
 dev drops ref $PACK
 expect reply 'inworld=0' -- it lies in the session
+dev drops list
+expect reply '^lying=1 .*base=0001397E count=1 health=1\.60 ench=00045D58 charge=$CHARGE [^|]*named=1 ' -- lies in the session whole: temper, enchantment, charge and name
 dev drops refuse on -- from here no place can be used
 expect reply 'refuse=1 packed=0'
 dev console save SkyrimCoopLanePack
@@ -294,20 +351,49 @@ wait until game 'Drops: told the session' 30
 wait 3
 dev drops list
 expect reply '^lying=1 ' -- loaded within the session: it lies there
-dev drops count 12E49
+dev drops count 1397E
 expect reply 'count=0$' -- and is not in the pack too
 dev session leave
 wait until game 'went to our pack' 10
-dev drops count 12E49
-expect reply 'count=2$' -- left: both in the pack
+dev drops count 1397E
+expect reply 'count=1$' -- left: it is in the pack
 dev console load SkyrimCoopLanePack
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 4
-dev drops count 12E49
-expect reply 'count=2$' -- loaded outside the session: both in the pack
-dev drops made 12E49
+dev drops count 1397E
+expect reply 'count=1$' -- loaded outside the session: it is in the pack
+dev drops made 1397E
 expect reply ' here=0 out=' -- and none in the world
+dev console save SkyrimCoopLanePack
+wait until game 'Save: saving .SkyrimCoopLanePack' 10
+wait 5
+dev console load SkyrimCoopLanePack
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 4
+dev drops count 1397E
+expect reply 'count=1$' -- saved and loaded again: still one
+dev drops made 1397E
+expect reply ' here=0 out='
 dev drops refuse off
 expect reply 'refuse=0'
+dev session join 127.0.0.1:$PORT
+wait until game 'Drops: told the session' 30
+wait 3
+set OUT 'drops drop 1397E 1' 'ref=([0-9A-F]{8})'
+dev drops ref $OUT
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $OUT
+expect reply 'inworld=0' -- it lies in the session
+dev drops list
+expect reply '^lying=1 .*base=0001397E count=1 health=1\.60 ench=00045D58 charge=$CHARGE [^|]*named=1 ' -- lies in the session whole: temper, enchantment, charge and name
+dev session leave
+wait 3
+set OUTB 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E'
+dev use $OUTB
+wait 3
+dev drops count 1397E
+expect reply 'count=1$' -- taken up again: none is left lying for the next step
 dev console tgm -- god mode off again: it only toggles
