@@ -221,6 +221,14 @@ namespace GiftRules
 		return a_here.done ? Next::kDrop : Next::kWait;
 	}
 
+	// Whether a gift that waits is handed over just before its stage is made here: a thing an alias of the quest holds, for the
+	// stage's own fragment, or what follows it, may empty the alias (Auriel's Bow), and then only another of its kind is left.
+	[[nodiscard]] constexpr bool GoesBefore(const Had& a_had, std::uint32_t a_quest, std::uint16_t a_stage, const StageHere& a_here)
+	{
+		return a_had.waits && a_had.gift.questId == a_quest && a_had.gift.stage == a_stage && (a_had.gift.flags & QuestGift::kFromAlias) != 0 &&
+		       a_here.shared && !a_here.withheld && !a_here.done;
+	}
+
 	// The gifts our player has had, and those that wait: in the co-save, so a rejoin gives nothing twice and a load gives
 	// again only what the loaded world has not.
 	class Book

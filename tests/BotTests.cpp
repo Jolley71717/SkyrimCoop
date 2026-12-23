@@ -359,6 +359,11 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(gift.actions[0].ammo == 0);
 	CHECK(gift.actions[1].ammo == 0x2E526);
 	CHECK(gift.actions[1].player == 0x2E528);
+	CHECK(gift.actions[1].flags == 0);
+	const auto held = BotScript::Parse("5 questgift 2A49A 65 2AC62 alias\n");
+	REQUIRE(held.error.empty());
+	CHECK(held.actions[0].flags == Protocol::QuestGift::kFromAlias);
+	CHECK(held.actions[0].ammo == 0);
 	CHECK(!BotScript::Parse("5 questgift 240B8 100\n").error.empty());
 	CHECK(!BotScript::Parse("5 questgift 240B8 65536 240D2\n").error.empty());
 

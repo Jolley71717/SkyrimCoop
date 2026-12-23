@@ -291,6 +291,32 @@ TEST("quest rules: a quest our world ended one way is not ended another: no Blac
 	CHECK(QuestRules::Judge(black, 0, here) == QuestRules::Verdict::kMake);
 }
 
+TEST("quest gifts: a thing the quest's alias holds is handed over before its stage is made, and not again after it")
+{
+	const QuestGift skin{ .questId = 0x2A49A, .stage = 65, .itemId = 0x2AC62, .flags = QuestGift::kFromAlias };
+	const GiftRules::StageHere toCome{ .shared = true };
+	Book                       book;
+	REQUIRE(book.Heard(skin));
+	REQUIRE(book.Waiting().size() == 1);
+	const auto had = book.Waiting().front();
+	CHECK(GiftRules::GoesBefore(had, 0x2A49A, 65, toCome));
+	CHECK(!GiftRules::GoesBefore(had, 0x2A49A, 61, toCome));  // another stage of it
+	CHECK(!GiftRules::GoesBefore(had, 0x2A49B, 65, toCome));
+	CHECK(!GiftRules::GoesBefore(had, 0x2A49A, 65, { .shared = true, .done = true }));      // done here before: never theirs
+	CHECK(!GiftRules::GoesBefore(had, 0x2A49A, 65, { .shared = true, .withheld = true }));  // an old story's
+	CHECK(!GiftRules::GoesBefore(had, 0x2A49A, 65, {}));
+	auto placed = had;
+	placed.gift.flags = 0;  // one made new, or put in the world: with its stage, as ever
+	CHECK(!GiftRules::GoesBefore(placed, 0x2A49A, 65, toCome));
+	book.Given(skin);
+	book.StageHad(0x2A49A, 65);  // the stage is made now
+	CHECK(book.Waiting().empty());
+	CHECK(!book.Heard(skin));  // nor when it is said again
+	auto given = had;
+	given.waits = false;
+	CHECK(!GiftRules::GoesBefore(given, 0x2A49A, 65, toCome));
+}
+
 // ---- one run of a script --------------------------------------------------------------------------------------------------
 
 TEST("quest gifts: a thing put in the world and taken out again before the stage was only shown: the hammer before Volendrung")

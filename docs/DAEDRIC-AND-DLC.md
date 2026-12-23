@@ -22,7 +22,7 @@ A stage's own fragment runs in every player's game, so what it gives, everyone g
 | Boethiah's Calling (`DA02`) | the Ebony Mail lies on the champion's body, held by the quest | each player takes their own |
 | A Daedra's Best Friend (`DA03`) | stage 200: the Masque. The Rueful Axe is a placed thing | worked; the axe is each player's own |
 | Discerning the Transmundane (`DA04`) | the Oghma Infinium is a thing the quest holds; the scrolls are handed over where a later quest needs them | worked by "a story made to its end" |
-| Ill Met by Moonlight (`DA05`) | stage 100: Savior's Hide; the Ring of Hircine is given in a talk | the same for all, but for a world that had ended it with the ring (other endings, below). Sinding's skin, given by his body with stage 65, was B: mended |
+| Ill Met by Moonlight (`DA05`) | stage 100: Savior's Hide; the Ring of Hircine is given in a talk | the same for all when the group takes one ending; both ends in one session are not (known limits, below), nor is a world that had ended it with the ring (other endings, below). Sinding's skin, given by his body with stage 65, was B: mended |
 | The Cursed Tribe (`DA06`) | Volendrung appears on the altar with stage 200. The hammer laid there first, shown for two seconds, is a weapon of its own | C: mended; the hammer that is only shown is no gift |
 | Pieces of the Past (`DA07`) | the altar gives Mehrunes' Razor and sets stage 100 | B: mended |
 | The Whispering Door (`DA08`) | the Ebony Blade is a placed thing | each player takes their own |
@@ -59,7 +59,7 @@ before keeps theirs, and gets nothing of the group's:
   the sapling (`T03` 75).
 - A stage above it that ends the quest is not made in a world that ended it another way: no Black Star beside Azura's Star
   (`DA01` 100 and 110), no second reward of `DA07` 150 for who has the Razor.
-- Two players who take the two endings within the same moment can each get both.
+- Two players who take the two endings within the same moment can each get both: left as it is.
 
 ## Others the same rule covers
 
@@ -67,6 +67,12 @@ Saarthal's amulet (`MG02`), the sap of the Eldergleam (`T03`), and the reward an
 
 ## Known limits
 
+- Ill Met by Moonlight can be ended both ways in the game: the ring from Hircine first (stage 105), then Sinding killed after
+  all (61, 65, 100). Done so in one session, only the player who does it gets Sinding's skin and Savior's Hide: 105 is made for
+  the friends, and a lower stage after a higher one is taken for a way their world went past. The rule stands, as it is what
+  keeps a friend's own ending theirs, and one quest is no reason to run every quest's stages backwards.
+- A gift said in the moment before the host loads a save is dropped with its stage: both are of the world the host has left.
+- Two players who take the two endings within the same moment can each get both (above).
 - An object that gave a player its thing through a friend's use gives a second to one who sold or stored the first and then
   uses it too, where the game still lets them.
 - Perks and achievements in a stage left out for a far friend are not made up for.

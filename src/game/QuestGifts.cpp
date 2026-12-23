@@ -240,12 +240,9 @@ namespace QuestGifts
 			std::lock_guard guard{ lock };
 			waiting = book.Waiting();
 		}
-		std::erase_if(waiting, [&](const Had& a_h) { return a_h.gift.questId != a_quest || a_h.gift.stage != a_stage || (a_h.gift.flags & QuestGift::kFromAlias) == 0; });
+		const auto here = waiting.empty() ? GiftRules::StageHere{} : QuestSync::StageHere(a_quest, a_stage);
+		std::erase_if(waiting, [&](const Had& a_h) { return !GiftRules::GoesBefore(a_h, a_quest, a_stage, here); });
 		if (waiting.empty() || !CanGive()) {
-			return;
-		}
-		const auto here = QuestSync::StageHere(a_quest, a_stage);
-		if (!here.shared || here.withheld || here.done) {
 			return;
 		}
 		for (const auto& had : waiting) {

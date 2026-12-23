@@ -103,8 +103,9 @@
 //   failquest HEX          that quest failed in the bot's game (a quest's end, kFailed)
 //   endquest HEX           that quest was completed in the bot's game (a quest's end, kCompleted)
 //   queststage HEX STAGE   that quest's stage was set in the bot's game
-//   questgift HEX STAGE ITEM [REF [FROM]]   an object of that quest gave the bot's player that item as it set that stage
-//                          (kQuestGifts), or, with REF, put that reference in its world; FROM: the object
+//   questgift HEX STAGE ITEM [REF|alias [FROM]]   an object of that quest gave the bot's player that item as it set that stage
+//                          (kQuestGifts), or, with REF, put that reference in its world (alias: it is a thing one of the
+//                          quest's aliases holds); FROM: the object
 //   queststart HEX [ALIAS=HEX ...]   that quest was started in the bot's game, those references in its aliases (kFriendRun)
 //   questlooks HEX HEX     what that quest looks like in the bot's game (kQuestPlan)
 //   act EVENT [MAGNITUDE [DIRECTION]]        its graph takes EVENT, as a player's does (PlayerActions: staggerStart, recoilStart,
@@ -278,7 +279,7 @@ namespace BotScript
 		std::uint32_t      ammo = 0;    // shoot; drop: the enchantment's charge; rolled: the pick
 		std::uint32_t      count = 1;   // take, put, drop, shoot; queststage, questgift: the stage (questgift: item, ammo the reference, player who gave it); rules: the seconds; level, rolllevel: the level; rolled: the life
 		std::uint8_t       index = 0;   // hitplayer, healplayer: its effect; trap: its kind (Protocol::TrapKind); rules: the difficulty
-		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state
+		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state; questgift: Protocol::QuestGift's
 		std::vector<Protocol::LentItem> lent;  // use; wear: what it puts on
 		std::uint32_t      lacks = 0;   // wear: the slots of pieces from a mod no game here has, a bit each from slot 30
 		std::vector<Protocol::AliasFill> fills;  // queststart
@@ -579,9 +580,10 @@ namespace BotScript
 		} else if (verb == "questgift") {
 			a.verb = Verb::kQuestGift;
 			if (n < 3 || n > 5 || !Hex(a_words[1], a.ref) || !Replay::detail::Number(a_words[2], a.count) || a.count > 0xFFFF || !Hex(a_words[3], a.item) ||
-				(n > 3 && !Hex(a_words[4], a.ammo)) || (n > 4 && !Hex(a_words[5], a.player))) {
-				return bad("questgift HEX STAGE ITEM [REF [FROM]]");
+				(n > 3 && a_words[4] != "alias" && !Hex(a_words[4], a.ammo)) || (n > 4 && !Hex(a_words[5], a.player))) {
+				return bad("questgift HEX STAGE ITEM [REF|alias [FROM]]");
 			}
+			a.flags = n > 3 && a_words[4] == "alias" ? std::uint8_t{ Protocol::QuestGift::kFromAlias } : std::uint8_t{ 0 };
 		} else if (verb == "questlooks") {
 			a.verb = Verb::kQuestLooks;
 			if (n != 2 || !Hex(a_words[1], a.ref) || !Replay::detail::Number(a_words[2], a.print, 16)) {
