@@ -25,6 +25,7 @@
 #include "game/MadeRules.h"
 #include "game/MoveActions.h"
 #include "game/NpcRules.h"
+#include "game/Party.h"
 #include "game/PeaceRules.h"
 #include "game/QuestFlags.h"
 #include "game/RemotePlayers.h"
@@ -238,13 +239,14 @@ namespace NpcSync
 		auto&                            ourDeaths = theDead.ours;    // of those, the ones this game said
 		std::vector<Key>                 deathsSaid;      // said since Bodies last took them (TakeDeathsSaid)
 		auto&                            deadHere = theDead.here;     // the session's dead killed here, since the world loaded
+		NpcRules::StoppedClock           stoppedClock;    // how long a menu has had our world stand still
 		std::mutex                       raiseLock;
 		CopyHealth::Raises               raises;          // under raiseLock: deliberate raises seen here (ResurrectHook, the scan)
 
 		// Counts for the developer channel.
 		struct Counts
 		{
-			std::uint64_t claims = 0, granted = 0, refused = 0, released = 0, hands = 0, letGo = 0, graphsReset = 0;
+			std::uint64_t claims = 0, granted = 0, refused = 0, released = 0, hands = 0, handedInMenu = 0, letGo = 0, graphsReset = 0;
 			std::uint64_t statesSent = 0, statesIn = 0, actionsSent = 0, actionsIn = 0, echoesSkipped = 0, gearSent = 0, gearIn = 0, gearMissing = 0, gearSkipped = 0, gearTakenOff = 0;
 			std::uint64_t spawnsEnded = 0, spawnsGone = 0;  // our spawns our engine deleted, said; friends' said so, heard
 			std::uint64_t spawnsPlaced = 0, spawnsTaken = 0, bodiesOpened = 0, bodiesClosed = 0, unshared = 0, lookDiffers = 0;
@@ -520,11 +522,11 @@ namespace NpcSync
 		};
 		HitSink hitSink;
 
-		bool FoughtLately(RE::FormID a_id, Clock::time_point a_now)
+		bool FoughtLately(RE::FormID a_id, Clock::time_point a_now, std::optional<Clock::duration> a_stopped = std::nullopt)
 		{
 			std::scoped_lock l{ fightLock };
 			const auto       it = fights.find(a_id);
-			return it != fights.end() && a_now - it->second < NpcRules::FIGHT_HOLD;
+			return it != fights.end() && NpcRules::FoughtLately(it->second, a_now, a_stopped);
 		}
 
 		void NoteFight(RE::FormID a_id, Clock::time_point a_now)
@@ -536,10 +538,10 @@ namespace NpcSync
 		std::set<Key> kept;      // Hold
 		std::set<Key> standing;  // Stand
 
-		void ForgetOldFights(Clock::time_point a_now)
+		void ForgetOldFights(Clock::time_point a_now, std::optional<Clock::duration> a_stopped)
 		{
 			std::scoped_lock l{ fightLock };
-			std::erase_if(fights, [&](const auto& a_entry) { return a_now - a_entry.second >= NpcRules::FIGHT_HOLD; });
+			std::erase_if(fights, [&](const auto& a_entry) { return !NpcRules::FoughtLately(a_entry.second, a_now, a_stopped); });
 			std::erase_if(ourHits, [&](const auto& a_entry) { return a_now - a_entry.second.at > CopyHealth::HIT_REACH; });
 			std::erase_if(struck, [&](const auto& a_entry) { return a_now - a_entry.second >= NpcRules::FIGHT_HOLD; });
 		}
@@ -1759,8 +1761,41 @@ namespace NpcSync
 			return it != copies.end() && NpcRules::HoldsDeath(it->second.crashAt, it->second.flyingAt, a_now);
 		}
 
-		void SendClaims(const SendFn& a_send, Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here, const std::vector<Protocol::PlayerState>& a_friends)
+		// The NPCs our player's open menus are about, which stay with this game however long its world stands still
+		// (NpcRules::Facts::held): whom they talk with (a merchant's or a trainer's menu opens over the talk), the merchant,
+		// and whose things the container menu shows (a pocket, a follower's).
+		std::unordered_set<RE::FormID> HeldByMenus()
 		{
+			std::unordered_set<RE::FormID> out;
+			if (const auto target = Conversations::TalkTarget(); target != 0) {
+				out.insert(target);
+			}
+			if (const auto topics = RE::MenuTopicManager::GetSingleton()) {
+				if (const auto speaker = topics->speaker.get()) {
+					out.insert(speaker->GetFormID());
+				}
+			}
+			const auto ui = RE::UI::GetSingleton();
+			const auto add = [&](RE::RefHandle a_handle) {
+				if (const auto ref = RE::TESObjectREFR::LookupByHandle(a_handle)) {
+					out.insert(ref->GetFormID());
+				}
+			};
+			if (ui && ui->IsMenuOpen(RE::BarterMenu::MENU_NAME)) {
+				add(RE::BarterMenu::GetTargetRefHandle());
+			}
+			if (ui && ui->IsMenuOpen(RE::ContainerMenu::MENU_NAME)) {
+				add(RE::ContainerMenu::GetTargetRefHandle());
+			}
+			return out;
+		}
+
+		// a_friends: those whose own world does not stand still (one in a menu takes no NPC over). a_stopped: how long ours has.
+		void SendClaims(const SendFn& a_send, Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here, const std::vector<Protocol::PlayerState>& a_friends,
+			std::optional<Clock::duration> a_stopped)
+		{
+			const auto held = a_stopped ? HeldByMenus() : std::unordered_set<RE::FormID>{};
+			std::size_t handedOver = 0;
 			{
 				std::scoped_lock l{ raiseLock };
 				raises.Forget(a_now);
@@ -1919,7 +1954,7 @@ namespace NpcSync
 				if (target && target.get() == player) {
 					NoteFight(npc.id, a_now);
 				}
-				facts.fighting = sayDeath || FoughtLately(npc.id, a_now);
+				facts.fighting = sayDeath || FoughtLately(npc.id, a_now, a_stopped);
 				facts.sought = Crime::Concerned(npc.id);
 				facts.staged = facts.owner == NpcRules::Owner::kUs && actor->IsGuard() && actor->GetCurrentScene() != nullptr;
 				const auto ridden = RiddenByOf(actor.get(), player);
@@ -1928,6 +1963,8 @@ namespace NpcSync
 				facts.followsUs = facts.ridden || (player && FollowsUs(actor.get(), player));
 				facts.spawn = key.IsSpawn();
 				facts.crashing = npc.crash.Active();
+				facts.stopped = a_stopped;
+				facts.held = sayDeath || held.contains(npc.id) || (a_stopped && facts.owner == NpcRules::Owner::kUs && actor->GetCurrentScene() != nullptr);
 				const auto ask = NpcRules::Decide(facts, a_now);
 				if (ask == NpcRules::Ask::kNone) {
 					continue;
@@ -1938,12 +1975,20 @@ namespace NpcSync
 				} else if (ask == NpcRules::Ask::kHave || ask == NpcRules::Ask::kRelease) {
 					npc.saidFollows.reset();  // the book holds it as no follower of ours after this
 				}
+				if (ask == NpcRules::Ask::kRelease && a_stopped) {
+					++handedOver;
+				}
 				msg.claims.push_back({ key, NpcRules::WhyOf(ask) });
 				if (msg.claims.size() >= Protocol::MAX_NPC_CLAIMS) {
 					flush();
 				}
 			}
 			flush();
+			if (handedOver != 0) {
+				counts.handedInMenu += handedOver;
+				logs::info("NPCs: our world has stood still for {:.0f} s (a menu): {} NPC(s) near a friend let go of for their game to run", std::chrono::duration<float>(*a_stopped).count(),
+					handedOver);
+			}
 		}
 
 		// The NPCs we run: their states at their rate, their gear when it changed, and their events as they came.
@@ -3212,6 +3257,7 @@ namespace NpcSync
 			return;  // a loading screen or a menu with no world: nothing loaded to share
 		}
 		const auto friends = RemotePlayers::FriendStates();
+		const auto stopped = stoppedClock.See(Party::Stopped(), now);
 		// The answers to friends' hits and the deaths of the NPCs we run go first, before this frame's releases and claims:
 		// a death the server reads after we let go of its NPC is taken only for a moment (NpcFates::DEATH_GRACE).
 		SendFates(a_send, now);
@@ -3225,7 +3271,7 @@ namespace NpcSync
 				}
 			}
 			Scan(now);
-			ForgetOldFights(now);
+			ForgetOldFights(now, stopped);
 			Protocol::NpcClaims releases;
 			for (const auto& key : before) {
 				const auto made = key.spawner == ourId ? ourMade.find(key.id) : ourMade.end();
@@ -3255,7 +3301,7 @@ namespace NpcSync
 				counts.claims += releases.claims.size();
 				a_send(Protocol::Encode(releases), true);
 			}
-			SendClaims(a_send, now, here, friends);
+			SendClaims(a_send, now, here, RemotePlayers::FriendStates(true), stopped);
 		}
 		SendOurs(a_send, now, here, friends);
 		TendCopies(now, here);
@@ -3270,6 +3316,7 @@ namespace NpcSync
 				TakeAwaySpawn(key, copy, "the session ended");
 			}
 			copies.clear();
+			stoppedClock = {};
 			refusalsLoggedAll = 0;
 			copyByActor.clear();
 			RemotePlayers::SetCopies(0);
@@ -4175,7 +4222,7 @@ namespace NpcSync
 		}
 		if (words.empty()) {
 			return std::format(
-				"active={} loaded={} run={} owners={} copies={} shown={} mirrored={} spawnCopies={} kinds={} claims={} granted={} refused={} released={} hands={} letGo={} graphsReset={} statesSent={} statesIn={} "
+				"active={} loaded={} run={} owners={} copies={} shown={} mirrored={} spawnCopies={} kinds={} claims={} granted={} refused={} released={} hands={} handedInMenu={} letGo={} graphsReset={} statesSent={} statesIn={} "
 				"actionsSent={} actionsIn={} echoesSkipped={} played={} refusedEvents={} walkRefused={} eventsLost={} gearSent={} gearIn={} gearMissing={} "
 				"gearSkipped={} gearTakenOff={} spawnsEnded={} spawnsGone={} spawnsPlaced={} spawnsTaken={} bodiesOpened={} bodiesClosed={} unshared={} lookDiffers={} fallbacks={}/{}/{} talkOwnAi={} recelled={} recelledMounts={} hooked={} "
 				"hitsSent={} hitsApplied={} hitsRefused={} hitsLost={} givenBack={} takenBack={} hitsIn={} hitsInApplied={} ownBlowsSaid={} healthsSent={} healthsIn={} deathsSent={} "
@@ -4183,7 +4230,7 @@ namespace NpcSync
 				"pairActionsSent={} heldActionsDropped={} crashes={} crashStatesIn={} deathsHeld={} deathsHeldOurs={} heldKills={} killMovesLet={} deathsHeldScript={} "
 				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={} made={} madeShared={} madeTwins={} madeAdopted={} hitTicks={} hitsAgain={} farSnaps={} ourCommanded={} ourCommandedOutside={}",
 				active ? 1 : 0, loaded.size(), run, owners.size(), copies.size(), shown, mirrored, spawnCopies, kindList, counts.claims, counts.granted, counts.refused, counts.released,
-				counts.hands, counts.letGo, counts.graphsReset, counts.statesSent, counts.statesIn, counts.actionsSent, counts.actionsIn, counts.echoesSkipped, played, refused, walkRefused, eventsLost.load(), counts.gearSent, counts.gearIn,
+				counts.hands, counts.handedInMenu, counts.letGo, counts.graphsReset, counts.statesSent, counts.statesIn, counts.actionsSent, counts.actionsIn, counts.echoesSkipped, played, refused, walkRefused, eventsLost.load(), counts.gearSent, counts.gearIn,
 				counts.gearMissing, counts.gearSkipped, counts.gearTakenOff, counts.spawnsEnded, counts.spawnsGone, counts.spawnsPlaced, counts.spawnsTaken, counts.bodiesOpened, counts.bodiesClosed, counts.unshared, counts.lookDiffers, counts.fallbackSilent, counts.fallbackElsewhere,
 				counts.fallbackFar, counts.fallbackTalking, counts.recelled, counts.recelledMounts, originalNotify ? 1 : 0, healthCounts.sent, healthCounts.applied, healthCounts.refused, healthCounts.lost,
 				healthCounts.givenBack, healthCounts.takenBack, counts.hitsIn, counts.hitsApplied, counts.ownBlowsSaid, counts.healthsSent, counts.healthsIn, counts.deathsSent, counts.deathsIn,

@@ -75,7 +75,7 @@ The friend you see is a stand-in: a character in your game that looks like your 
 
 **Menus.** A friend in their inventory, map, crafting, lockpicking or a book stands still with "[in a menu]" by their name. A menu pauses only your own game: friends play on.
 
-*How:* menu open and close events become a state flag. NPCs that a paused game runs pass to a nearby friend's game after a few seconds, as in the Fallout 4 mod.
+*How:* menu open and close events become a state flag. NPCs that a paused game runs pass to a nearby friend's game after 5 seconds, as in the Fallout 4 mod; not followers, not whoever the menu is about, not one in a scene or after the player for a crime, and not one in a fight with the player.
 
 ## 2. Combat
 

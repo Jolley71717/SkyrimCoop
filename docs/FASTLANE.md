@@ -311,6 +311,8 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `dragons` | anywhere (it jumps to Riverwood's inn, to a burial mound and to open ground); load the save again after | the wait for the next dragon, put off by either game, is one for both and for one who joins, never brought nearer and never longer than our own game's scripts would make it, and another script's shorter peace is not said; a dragon its burial mound holds is let out here by the mound's script once a friend's game that runs it says it is up; a hold that begins here later stays until the friend's game said its own held and up again, then goes at once, on the ground or free to fly as there; of two attacks in one place the one begun later is ended, theirs or ours, ours with its quest (a stand-in of the same kind: no dragon quest can be begun by the console). About five minutes. Not played yet |
 | `changes` | anywhere (it jumps to Riverwood's inn); writes a save of its own; load a save after | an NPC a friend's spell turned into something is unseen in ours and seen again, also when the friend leaves meanwhile, when we go away meanwhile, and in a save made meanwhile; our spell makes an animal of an NPC a friend's game ran, the friend is told, and it comes back alive. Not played yet |
 | `minds` | anywhere (it jumps to Riverwood's inn, then to open ground); load the save again after | a friend's Calm on our NPC, and one who joins hears of it; an NPC paralysed in a friend's game is paralysed here once ours; Ice Spike's Deep Freeze with and without its perk; a fury in a friend's game shown and ended on our copy; our own Calm sent to the game that runs the NPC. Not played yet |
+| `menustill` | anywhere outdoors (it goes to cell Tamriel 10,0); load the save again after | an NPC our game runs stands still for the friend while our player's journal is open, is let go of after 5 seconds, walks on in the friend's game from where he stood, and comes back the same way |
+| `menuedges` | as `menustill` | the friend in a menu too, the menu shut as the NPC is let go of, the friend leaving with him, and a fight: he is run by one game, and the fight goes on |
 | `downed` | outdoors, flat, nobody near; a save you can load again | a downed friend's stand-in kneels and gets up; one that fell here is replaced; one taken away is `wantsDelete`; our player goes down and is helped up |
 | `killmove` | anywhere (it jumps to Riverwood's inn); load a save again after | kill moves both ways, begun by the dev channel or the bot: said once, played on the right two, both seen in it by the engine's own flag and against each other, let go, one death by the right hand; on our player it ends in going down, nothing lost. Not whether the game chooses one by itself, nor how it looks |
 | `killpick` | anywhere (it jumps to a test hall); load a save again after | a kill move the game picks by itself, its dice set to always, on one real blow of our player's: told to the friend on the right two, one death. Not how often the game picks one in play |
@@ -336,6 +338,11 @@ For `catchup`: the bot's `--level N` (its character's level) and the script line
 skills earned); the server's `--catch-up-xp` and `--share-combat-xp`; and the dev command `xp`: the rules, our level, the
 average and what is made of them, `xp mark <skill>` (its actor value, 6 One-Handed) and `xp gained [xp]`, what that skill has
 gained since by the game's own count, `times=` that many times the XP given.
+
+The bot's flags for the NPC lanes: `--watch HEX` (what an NPC does as its states say it: walks, stands with its states still
+coming, jumps, is heard of no more, and who runs it), `--take-npcs 1` (it asks for a watched NPC once its runner lets it go and
+has it walk on), `--release HEX:SECONDS` and `--menu FROM:TO` (its player is in a menu that pauses their game between those
+seconds).
 
 The bot's flags the lanes use beyond the old ones: `--trap`, `--take`, `--put` and `--use` (what became of a trap, a
 claw door or a chest, and a mechanism used with the items it lends, each at its second: bot/Script.h), `--relative 1`
