@@ -1,9 +1,11 @@
 #pragma once
 
 #include "game/MenuRows.h"
+#include "net/ModDiff.h"
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -31,13 +33,29 @@ namespace MenuModel
 		std::uint64_t lobby = 0;
 	};
 
+	// Another player in the session. mods: our mods against theirs (none: their list is not known).
+	struct Player
+	{
+		std::uint32_t                              id = 0;
+		std::string                                name;
+		std::shared_ptr<const ModDiff::Difference> mods;
+	};
+
+	struct Ban
+	{
+		std::uint64_t id = 0;
+		std::string   name;   // or its code
+		std::string   since;  // the day
+	};
+
 	// What the menu shows of the game and the session.
 	struct World
 	{
 		Role                     role = Role::kNone;
 		bool                     welcomed = false;  // in the session (else still joining)
 		bool                     trying = false;    // the session was lost, and is tried again by itself
-		std::vector<std::string> others;            // the other players' names
+		std::vector<Player>      others;            // the other players
+		std::vector<Ban>         bans;              // hosting: whom the host banned
 		int                      pingMs = -1;
 		bool                     inWorld = false;  // a save is loaded
 		bool                     steam = false;    // Steam can be used
@@ -46,7 +64,14 @@ namespace MenuModel
 		std::vector<Friend>      friends;          // those who host now
 		bool                     asking = false;   // Steam is asked to put us in a friend's session
 		std::string              notice;           // the last thing that went wrong, "" for nothing
+		bool                     duels = false;    // the host allows them
+		std::uint32_t            duelWith = 0;     // the player ours fights (0: none)
+		std::uint32_t            duelAsks = 0;     // who asks ours for a duel
+		std::uint32_t            duelAsked = 0;    // whom ours asked
 		Settings::Values         settings;         // as the file has them (Config::Saved)
+		std::string              version;          // the plugin's, for the About page
+		std::string              report;           // the last bug report's file name; "" for none
+		bool                     reportFailed = false;  // the last bug report could not be written
 	};
 
 	// What the game is asked to do.
@@ -61,12 +86,21 @@ namespace MenuModel
 			kJoinAddress,  // value: written to the settings first, then joined
 			kLeave,
 			kWrite,  // key = value in the settings
+			kKick,   // id: the player
+			kBan,    // id: the player
+			kUnban,  // id: the ban
+			kDuelAsk,   // id: the player
+			kDuelYes,   // id: who asked
+			kDuelNo,    // id: who asked
+			kDuelStop,  // the duel, or what was asked
+			kReport,  // write a bug report (BugReport.h)
 			kClose,
 		};
 		Kind          kind = Kind::kClose;
 		std::string   key;
 		std::string   value;
 		std::uint64_t lobby = 0;
+		std::uint64_t id = 0;
 
 		friend bool operator==(const Command&, const Command&) = default;
 	};
@@ -94,7 +128,45 @@ namespace MenuModel
 		kStop,  // "stop hosting?", when friends are in the game
 		kSettings,
 		kOptions,  // one setting's, as a list
+		kAbout,    // the version, and the bug report
+		kMods,     // the other players, and how many mods differ from each one's
+		kModsOf,   // the mods that differ from one player's
+		kPlayers,  // hosting: the other players, and the banned ones' page
+		kPlayer,   // hosting: one player, to remove or ban
+		kBans,     // hosting: the banned players, to unban
 	};
+
+	inline constexpr Page LAST_PAGE = Page::kBans;
+
+	// The page as the developer channel names it.
+	[[nodiscard]] constexpr std::string_view PageName(Page a_page)
+	{
+		switch (a_page) {
+		case Page::kMain:
+			return "main";
+		case Page::kFriends:
+			return "friends";
+		case Page::kStop:
+			return "stop";
+		case Page::kSettings:
+			return "settings";
+		case Page::kOptions:
+			return "options";
+		case Page::kAbout:
+			return "about";
+		case Page::kMods:
+			return "mods";
+		case Page::kModsOf:
+			return "modsof";
+		case Page::kPlayers:
+			return "players";
+		case Page::kPlayer:
+			return "player";
+		case Page::kBans:
+			return "bans";
+		}
+		return "unknown";
+	}
 
 	// One row as the screen has it.
 	struct Row
@@ -129,6 +201,7 @@ namespace MenuModel
 	};
 
 	inline constexpr std::size_t ROWS_SHOWN = 11;
+	inline constexpr std::size_t MODS_LISTED = 200;  // of one player's; the log names them all
 
 	// Where things are on the menu's own 1280 by 720 stage, which the game fits in the middle of any screen.
 	namespace Layout
@@ -320,7 +393,19 @@ namespace MenuModel
 		// The player left the session, or got in one: the page that asked about it is over.
 		void SessionChanged()
 		{
-			if (!editor && (At() == Page::kFriends || At() == Page::kStop)) {
+			switch (At()) {
+			case Page::kFriends:
+			case Page::kStop:
+			case Page::kMods:
+			case Page::kModsOf:
+			case Page::kPlayers:
+			case Page::kPlayer:
+			case Page::kBans:
+				break;
+			default:
+				return;
+			}
+			if (!editor) {
 				pages.resize(1);
 				pages.back().focus = 0;
 			}
@@ -332,7 +417,8 @@ namespace MenuModel
 			Page             page = Page::kMain;
 			std::size_t      focus = 0;
 			std::size_t      top = 0;
-			std::string_view key;  // kOptions: the setting's
+			std::string_view key;         // kOptions: the setting's
+			std::uint32_t    player = 0;  // kModsOf, kPlayer: whose
 		};
 		struct Editor
 		{
@@ -421,6 +507,61 @@ namespace MenuModel
 			if (a_id == "settings") {
 				Go(Page::kSettings);
 				return std::nullopt;
+			}
+			if (a_id == "mods") {
+				Go(Page::kMods);
+				return std::nullopt;
+			}
+			if (a_id.starts_with("mods:")) {
+				const auto id = a_world.others.at(pages.back().focus).id;
+				Go(Page::kModsOf);
+				pages.back().player = id;
+				return std::nullopt;
+			}
+			if (a_id.starts_with("mod:")) {
+				return std::nullopt;  // a row to read
+			}
+			if (a_id == "players") {
+				Go(Page::kPlayers);
+				return std::nullopt;
+			}
+			if (a_id.starts_with("player:")) {
+				const auto id = a_world.others.at(pages.back().focus).id;
+				Go(Page::kPlayer);
+				pages.back().player = id;
+				return std::nullopt;
+			}
+			if (a_id == "kick" || a_id == "ban") {
+				const auto id = pages.back().player;
+				pages.pop_back();
+				return Command{ .kind = a_id == "kick" ? Command::Kind::kKick : Command::Kind::kBan, .id = id };
+			}
+			if (a_id == "duelasked") {
+				Go(Page::kPlayer);
+				pages.back().player = a_world.duelAsks;
+				return std::nullopt;
+			}
+			if (a_id.starts_with("duel:")) {
+				const auto id = pages.back().player;
+				if (At() == Page::kPlayer) {
+					pages.pop_back();
+				}
+				return Command{ .kind = a_id == "duel:ask" ? Command::Kind::kDuelAsk : a_id == "duel:yes" ? Command::Kind::kDuelYes : a_id == "duel:no" ? Command::Kind::kDuelNo : Command::Kind::kDuelStop,
+					.id = a_id == "duel:stop" ? 0 : id };
+			}
+			if (a_id == "bans") {
+				Go(Page::kBans);
+				return std::nullopt;
+			}
+			if (a_id.starts_with("unban:")) {
+				return Command{ .kind = Command::Kind::kUnban, .id = a_world.bans.at(pages.back().focus).id };
+			}
+			if (a_id == "about") {
+				Go(Page::kAbout);
+				return std::nullopt;
+			}
+			if (a_id == "report") {
+				return Command{ Command::Kind::kReport };
 			}
 			if (a_id == "close") {
 				return Command{ Command::Kind::kClose };
@@ -521,7 +662,21 @@ namespace MenuModel
 						add("leave", "menu.leave", "menu.leave.what");
 					}
 				}
+				if (a_world.duelWith != 0) {
+					add("duel:stop", "menu.duel.stop", "menu.duel.stop.what");
+				} else if (const auto asker = std::ranges::find(a_world.others, a_world.duelAsks, &Player::id); a_world.duelAsks != 0 && asker != a_world.others.end()) {
+					rows.push_back({ "duelasked", Text::Get("menu.duel.asked"), asker->name, Text::Get("menu.duel.what"), true, true });
+				}
+				if (a_world.role == Role::kHost && a_world.welcomed) {
+					add("players", "menu.players", "menu.players.what");
+				} else if (a_world.role == Role::kFriend && a_world.duels && !a_world.others.empty()) {
+					add("players", "menu.players", "menu.players.duel");
+				}
+				if (!a_world.others.empty()) {
+					add("mods", "menu.mods", "menu.mods.what");
+				}
 				add("settings", "menu.settings", "menu.settings.what");
+				add("about", "menu.about", "menu.about.what");
 				add("close", "menu.close");
 				break;
 			case Page::kFriends:
@@ -534,6 +689,78 @@ namespace MenuModel
 			case Page::kStop:
 				add("yes", "menu.stop");
 				add("back", "menu.back");
+				break;
+			case Page::kAbout:
+				add("report", "menu.bug_report", "menu.bug_report.what");
+				add("back", "menu.back");
+				break;
+			case Page::kPlayers:
+				for (const auto& other : a_world.others) {
+					rows.push_back({ "player:" + std::to_string(other.id), other.name, {}, {}, true, true });
+				}
+				if (a_world.role == Role::kHost) {
+					add("bans", "menu.bans", "menu.bans.what").enabled = !a_world.bans.empty();
+				}
+				add("back", "menu.back");
+				break;
+			case Page::kPlayer:
+				if (std::ranges::find(a_world.others, at.player, &Player::id) != a_world.others.end()) {
+					if (a_world.duelWith == at.player) {
+						add("duel:stop", "menu.duel.stop", "menu.duel.stop.what");
+					} else if (a_world.duelAsks == at.player) {
+						add("duel:yes", "menu.duel.yes", "menu.duel.what");
+						add("duel:no", "menu.duel.no");
+					} else if (a_world.duelAsked == at.player) {
+						add("duel:stop", "menu.duel.take_back");
+					} else if (a_world.duels) {
+						add("duel:ask", "menu.duel.ask", "menu.duel.what", a_world.duelWith == 0 && a_world.inWorld);
+					}
+					if (a_world.role == Role::kHost) {
+						add("kick", "menu.kick", "menu.kick.what");
+						add("ban", "menu.ban", "menu.ban.what");
+					}
+				}
+				add("back", "menu.back");
+				break;
+			case Page::kBans:
+				for (std::size_t i = 0; i < a_world.bans.size(); ++i) {
+					rows.push_back({ "unban:" + std::to_string(i), a_world.bans[i].name, a_world.bans[i].since, Text::Get("menu.unban.what"), true, true });
+				}
+				add("back", "menu.back");
+				break;
+			case Page::kMods:
+				for (const auto& other : a_world.others) {
+					const auto known = other.mods.get();
+					const bool differ = known && known->Count() != 0;
+					rows.push_back({ "mods:" + std::to_string(other.id), other.name,
+						!known ? Text::Get("menu.mods.unknown") : differ ? Text::Format("menu.mods.differ", { { "n", known->Count() } }) : Text::Get("menu.mods.same"),
+						{}, differ, true });
+				}
+				add("back", "menu.back");
+				break;
+			case Page::kModsOf:
+				{
+					const auto  who = std::ranges::find(a_world.others, at.player, &Player::id);
+					const auto  known = who != a_world.others.end() ? who->mods.get() : nullptr;
+					std::size_t left = known ? known->Count() : 0;
+					if (known) {
+						for (const auto* list : { &known->theirs, &known->yours }) {
+							const bool ours = list == &known->yours;
+							for (const auto& name : *list) {
+								if (rows.size() == MODS_LISTED) {
+									break;
+								}
+								rows.push_back({ "mod:" + std::to_string(rows.size()), name, Text::Get(ours ? "menu.mods.yours" : "menu.mods.theirs"),
+									Text::Get(ours ? "menu.mods.yours.what" : "menu.mods.theirs.what"), true, true });
+								--left;
+							}
+						}
+					}
+					if (left != 0) {
+						rows.push_back({ "mod:more", Text::Format("menu.mods.more", { { "n", left } }), {}, Text::Get("menu.mods.more.what") });
+					}
+					add("back", "menu.back");
+				}
 				break;
 			case Page::kSettings:
 				for (const auto& row : MenuRows::ROWS) {
@@ -581,6 +808,16 @@ namespace MenuModel
 				return Text::Get("menu.settings");
 			case Page::kOptions:
 				return Text::Get(MenuRows::Find(pages.back().key)->name);
+			case Page::kAbout:
+				return Text::Get("menu.about");
+			case Page::kMods:
+			case Page::kModsOf:
+				return Text::Get("menu.mods");
+			case Page::kPlayers:
+			case Page::kPlayer:
+				return Text::Get("menu.players");
+			case Page::kBans:
+				return Text::Get("menu.bans");
 			case Page::kMain:
 				break;
 			}
@@ -594,6 +831,26 @@ namespace MenuModel
 				return !a_world.friends.empty() ? std::string{} : Text::Get(a_world.looked ? "menu.no_friends" : "menu.looking");
 			case Page::kStop:
 				return Text::Get("menu.stop.what");
+			case Page::kAbout:
+				{
+					auto about = Text::Format("menu.about.body", { { "version", a_world.version } });
+					if (!a_world.report.empty()) {
+						about += "\n" + Text::Format("menu.report_written", { { "file", a_world.report } });
+					} else if (a_world.reportFailed) {
+						about += "\n" + Text::Get("menu.report_failed");
+					}
+					return about;
+				}
+			case Page::kMods:
+			case Page::kModsOf:
+				return Text::Get("menu.mods.body");
+			case Page::kBans:
+				return Text::Get("menu.bans.body");
+			case Page::kPlayer:
+				{
+					const auto who = std::ranges::find(a_world.others, pages.back().player, &Player::id);
+					return who != a_world.others.end() ? who->name : std::string{};
+				}
 			case Page::kMain:
 				break;
 			default:
@@ -617,8 +874,8 @@ namespace MenuModel
 				body += " " + Text::Format("menu.ping", { { "ms", a_world.pingMs } });
 			}
 			std::string names;
-			for (const auto& name : a_world.others) {
-				names += (names.empty() ? "" : ", ") + name;
+			for (const auto& other : a_world.others) {
+				names += (names.empty() ? "" : ", ") + other.name;
 			}
 			body += "\n" + (names.empty() ? Text::Get("menu.nobody") : Text::Format("menu.with", { { "players", names } }));
 			return body;

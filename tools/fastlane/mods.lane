@@ -1,0 +1,30 @@
+# A friend with other mods comes in: our player is told on the HUD, the log names what differs, and the menu's Compare mods
+# page lists it. One with the same mods brings no notice. Half a minute.
+#   tools\fastlane\fastlane.ps1 mods
+# The game in English (the notice's words). The first friend has three of our plugins at most and one nobody has.
+title a friend's different mods are told and listed
+
+step other-mods
+need game
+bot friend --plugins Skyrim.esm,Update.esm,FastLaneNobodyHasThis.esp --seconds 60
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait until game 'Mods: player [0-9]+ has 3 plugins, we have [0-9]+: [1-9][0-9]* differ' 10
+dev hudtext
+wait 1
+dev hudtext
+expect reply 'has other mods than you .different: [1-9][0-9]*' -- our player is told, on the HUD
+expect game has 'Mods: plugins of player [0-9]+ we lack .1.: FastLaneNobodyHasThis.esp' -- the one of theirs
+expect game has 'Mods: plugins player [0-9]+ lacks .[1-9][0-9]*.: ' -- and ours
+dev session status
+expect reply 'modsKnown=1 modsDiffer=[1-9]'
+dev menu open
+wait 1
+dev menu press home down select
+expect reply 'page=mods .*rows=mods:[0-9]+,back' -- the friend, a row to open
+dev menu press select
+expect reply 'page=modsof .*rows=mod:0,mod:1,' -- theirs, then ours
+dev menu close
+stop bot:friend
+wait until game 'Players: player [0-9]+ left' 10
+dev session status
+expect reply 'modsKnown=0 modsDiffer=0 ' -- gone with them

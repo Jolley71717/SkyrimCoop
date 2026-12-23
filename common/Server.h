@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -36,6 +37,9 @@ public:
 		// connecting from this machine, is the host: every welcome names it. Any other connection from this
 		// machine (a bot, a tunnel to another PC) is an ordinary player.
 		std::uint64_t hostIdentity = 0;
+
+		// Where the host's bans are kept (common/BanList.h); empty: they hold only until the server stops.
+		std::filesystem::path banFile;
 
 		// A connection that has not said hello after this long is dropped. Tests shorten it.
 		std::chrono::milliseconds helloTimeout{ 10000 };

@@ -51,6 +51,10 @@ namespace MenuRows
 		{ "bHost", "set.autohost", "set.autohost.what", Kind::kChoice, Applies::kNextStart },
 		{ "sTransport", "set.transport", "set.transport.what", Kind::kChoice, Applies::kNextSession },
 		{ "iPort", "set.port", "set.port.what", Kind::kNumber, Applies::kNextSession },
+		{ "bFriendlyFire", "set.friendlyfire", "set.friendlyfire.what", Kind::kChoice, Applies::kNow },
+		{ "bDuels", "set.duels", "set.duels.what", Kind::kChoice, Applies::kNow },
+		{ "iDownSeconds", "set.downtime", "set.downtime.what", Kind::kChoice, Applies::kNow },
+		{ "sDifficulty", "set.difficulty", "set.difficulty.what", Kind::kChoice, Applies::kNow },
 		{ "bRunInBackground", "set.background", "set.background.what", Kind::kChoice, Applies::kNow },
 		{ "bShareMap", "set.sharemap", "set.sharemap.what", Kind::kChoice, Applies::kNow },
 		{ "sLanguage", "set.language", "set.language.what", Kind::kList, Applies::kNow },
@@ -64,8 +68,10 @@ namespace MenuRows
 	inline constexpr std::array ELSEWHERE = std::to_array<std::string_view>({ "sServerAddress" });
 	// The mod's own test machines only.
 	// bShareTriggers: off until trigger areas are tested in a game; a row in the menu when they are.
+	// iHangSeconds, bHangDump, bCrashReport: troubleshooting the bug report needs (HangWatch.h, CrashWatch.h), set by hand when
+	// asked to; the defaults are right for players.
 	// bFixTextureLeak: for finding out whether a problem is the fix's; it needs a restart.
-	inline constexpr std::array INI_ONLY = std::to_array<std::string_view>({ "bDevChannel", "iDevChannelPort", "bShareTriggers", "bFixTextureLeak" });
+	inline constexpr std::array INI_ONLY = std::to_array<std::string_view>({ "bDevChannel", "iDevChannelPort", "bShareTriggers", "iHangSeconds", "bHangDump", "bCrashReport", "bFixTextureLeak" });
 
 	inline const Row* Find(std::string_view a_key)
 	{
@@ -113,6 +119,17 @@ namespace MenuRows
 				out.push_back({ std::to_string(n), std::to_string(n) });
 			}
 			return out;
+		}
+		if (a_row.key == "iDownSeconds") {
+			std::vector<Option> out;
+			for (const int seconds : { 15, 30, 45, 60, 90, 120, 180, 300, 600 }) {
+				out.push_back({ std::to_string(seconds), std::to_string(seconds) });
+			}
+			return out;
+		}
+		if (a_row.key == "sDifficulty") {
+			return { { "own", Text::Get("value.each_own") }, { "novice", Text::Get("value.novice") }, { "apprentice", Text::Get("value.apprentice") },
+				{ "adept", Text::Get("value.adept") }, { "expert", Text::Get("value.expert") }, { "master", Text::Get("value.master") }, { "legendary", Text::Get("value.legendary") } };
 		}
 		if (a_row.key == "sTransport") {
 			return { { "auto", Text::Get("value.automatic") }, { "steam", "Steam" }, { "enet", Text::Get("value.direct") } };
@@ -164,6 +181,18 @@ namespace MenuRows
 		}
 		if (a_key == "iKeyMenu") {
 			return std::to_string(a_values.menuKey);
+		}
+		if (a_key == "bFriendlyFire") {
+			return yes(a_values.friendlyFire);
+		}
+		if (a_key == "bDuels") {
+			return yes(a_values.duels);
+		}
+		if (a_key == "iDownSeconds") {
+			return std::to_string(a_values.downSeconds);
+		}
+		if (a_key == "sDifficulty") {
+			return a_values.difficulty;
 		}
 		if (a_key == "bShareMap") {
 			return yes(a_values.shareMap);

@@ -1,6 +1,9 @@
 #include "net/Session.h"
 
+#include "BanList.h"
+#include "BugReport.h"
 #include "Config.h"
+#include "CrashWatch.h"
 #include "FormIds.h"
 #include "FormTranslate.h"
 #include "Protocol.h"
@@ -30,6 +33,8 @@
 #include "game/Riding.h"
 #include "game/Downed.h"
 #include "game/GameThread.h"
+#include "game/HostRules.h"
+#include "game/Duels.h"
 #include "game/Pairs.h"
 #include "game/Allies.h"
 #include "game/Damage.h"
@@ -97,6 +102,7 @@ namespace Session
 		// whenever they change. What comes the other way is another player's game's word: RemotePlayers takes a race
 		// only as the race of a load-order preset and a worn id only as a TESObjectARMO.
 		std::optional<Protocol::PlayerLooks> sentLooks;
+		std::optional<Protocol::BlowDamage>  sentBlows;
 		// Our face, the same way: sent after every welcome and when it changed (FaceRules::Settle: once it holds still).
 		std::optional<Protocol::PlayerFace> sentFace;
 		FaceRules::Settle                   faceSettle;
@@ -110,6 +116,10 @@ namespace Session
 		std::uint64_t                     actionsSent = 0;  // our player's graph events sent (PlayerActions)
 		std::string                       lastEnd = "none";
 		std::map<std::uint32_t, std::string> names;  // the other players, by number; on the screen only
+		std::optional<Protocol::Rules>       saidRules;  // hosting: our settings as the server last heard them
+		std::vector<Protocol::HostInfo::Ban> bans;  // hosting: the server's list (kHostInfo)
+		// Our mods against each other player's (kPlayerMods), for the menu's Compare mods page.
+		std::map<std::uint32_t, std::shared_ptr<const ModDiff::Difference>> mods;
 		std::string                       problem;
 		bool                              turnedAway = false;  // the host said why, so the end of the connection says nothing more
 		// This game's edge to the session's form IDs (common/FormTranslate.h): our load order as the hello sent it, and
@@ -140,9 +150,13 @@ namespace Session
 			welcomed = false;
 			turnedAway = false;
 			names.clear();
+			mods.clear();
+			bans.clear();
+			saidRules.reset();
 			playerId = 0;
 			hostId = 0;
 			sentLooks.reset();
+			sentBlows.reset();
 			sentFace.reset();
 			faceSettle.Reset();
 			PlayerActions::Recording(false);
@@ -222,6 +236,19 @@ namespace Session
 			SayDifferences();
 		}
 
+		// Another player's plugins came: named in the log where they differ from ours, and said on the screen once.
+		void OnMods(const Protocol::PlayerMods& a_msg)
+		{
+			const auto difference = std::make_shared<const ModDiff::Difference>(ModDiff::Compare(ourOrder, a_msg.plugins));
+			mods[a_msg.playerId] = difference;
+			for (const auto& line : ModDiff::LogLines(a_msg.playerId, *difference, [](const std::string& a_name) { return FormsCommand::Shown(a_name); })) {
+				logs::info("Mods: {}", line);
+			}
+			if (difference->Count() != 0) {
+				RE::SendHUDMessage::ShowHUDMessage(Text::Format("notice.mods", { { "player", names[a_msg.playerId] }, { "n", difference->Count() } }).c_str());
+			}
+		}
+
 		void SayHello()
 		{
 			const auto plugins = LoadOrder::Read();
@@ -234,6 +261,7 @@ namespace Session
 				.password = Config::Get().password,
 				.identity = Identity::Get(),
 			};
+			BugReport::Note(hello.name, BugReport::Name::kOwn);  // the name the others see us by: taken out of a bug report as <you>
 			// The list only says which plugin differs (the host compares the hash); one that would go on the wire cut
 			// (too many names, or more than MAX_PLUGIN_LIST_BYTES) is left off whole, so the host never names a
 			// difference that is only where the list was cut.
@@ -317,6 +345,7 @@ namespace Session
 					playerId = msg->playerId;
 					hostId = msg->hostId;
 					sentLooks.reset();
+					sentBlows.reset();
 					sentFace.reset();
 					faceSettle.Reset();
 					nextState = nextLooks = nextHands = nextFace = nextBeat = Clock::now();
@@ -361,20 +390,58 @@ namespace Session
 			case Protocol::MessageType::kPlayerJoined:
 				if (const auto msg = Protocol::DecodePlayerJoined(a_data); msg && msg->playerId != playerId) {
 					names[msg->playerId] = msg->name;
+					BugReport::Note(msg->name, BugReport::Name::kPlayer);  // the HUD names them: a bug report never does
 					RemotePlayers::Joined(msg->playerId, msg->name);
 					QuestSync::PlayerJoined(msg->playerId);
 					Dragons::Joined();
 				}
 				break;
+			case Protocol::MessageType::kRemoved:
+				if (const auto msg = Protocol::DecodeRemoved(a_data)) {
+					logs::warn("Session: the host {} us", msg->banned ? "banned" : "removed");
+					turnedAway = true;
+					Tell(Text::Get(msg->banned ? "notice.banned" : "notice.kicked"));
+				}
+				break;
+			case Protocol::MessageType::kRules:
+				if (const auto msg = Protocol::DecodeRules(a_data)) {
+					HostRules::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kDuelNews:
+				if (const auto msg = Protocol::DecodeDuelNews(a_data)) {
+					Duels::Heard(*msg, playerId);
+				}
+				break;
+			case Protocol::MessageType::kBlowDamage:
+				if (const auto msg = Protocol::DecodeBlowDamage(a_data); msg && msg->player != playerId) {
+					PlayerHits::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kHostInfo:
+				if (auto msg = Protocol::DecodeHostInfo(a_data); msg && role == Role::kHost) {
+					bans = std::move(msg->bans);
+					if (msg->result == Protocol::HostResult::kNotSaved || msg->result == Protocol::HostResult::kNotBanned) {
+						Tell(Text::Get(msg->result == Protocol::HostResult::kNotSaved ? "notice.ban_unsaved" : "notice.not_banned"));
+					}
+				}
+				break;
+			case Protocol::MessageType::kPlayerMods:
+				if (const auto msg = Protocol::DecodePlayerMods(a_data); msg && msg->playerId != playerId && names.contains(msg->playerId)) {
+					OnMods(*msg);
+				}
+				break;
 			case Protocol::MessageType::kPlayerLeft:
 				if (const auto msg = Protocol::DecodePlayerLeft(a_data)) {
 					names.erase(msg->playerId);
+					mods.erase(msg->playerId);
 					RemotePlayers::Left(msg->playerId);
 					WorldClock::Left(msg->playerId);
 					Riding::Left(msg->playerId);
 					Furniture::Left(msg->playerId);
 					Pairs::Left(msg->playerId);
 					Downed::Left(msg->playerId);
+					PlayerHits::Left(msg->playerId);
 					Knocks::Left(msg->playerId);
 					Party::Left(msg->playerId);
 					LooseObjects::Left(msg->playerId);
@@ -709,6 +776,13 @@ namespace Session
 
 		void SendOurs(Clock::time_point a_now)
 		{
+			// Hosting: the rules, at the welcome and as the host changes them in the menu.
+			if (role == Role::kHost) {
+				if (const auto rules = Settings::RulesOf(Config::Get()); rules != saidRules) {
+					saidRules = rules;
+					Send(Protocol::Encode(rules), true);
+				}
+			}
 			if (a_now >= nextState) {
 				// From the time the last was due, not when the tick came (about every 16 ms): 20 a second, not 15. One
 				// that fell far behind (a stall) starts over from now rather than sending a burst.
@@ -725,6 +799,11 @@ namespace Session
 				if (const auto hands = LocalPlayer::Hands(); hands && sentLooks &&
 					*hands != Gear::Hands{ sentLooks->right, sentLooks->left, sentLooks->ammo, sentLooks->voice, sentLooks->unnamed }) {
 					nextLooks = a_now;
+				}
+				// With friendly fire on or in a duel, what our blows do goes with them: a friend's game reckons one on its player by it.
+				if (const auto blows = Duels::Any() ? PlayerHits::OurBlows() : std::nullopt; blows && blows != sentBlows) {
+					Send(Protocol::Encode(*blows), true);
+					sentBlows = blows;
 				}
 			}
 			if (a_now >= nextLooks) {
@@ -835,6 +914,8 @@ namespace Session
 			Allies::Clear();
 			PlayerHits::Clear();
 			Damage::Clear();
+			HostRules::Clear();
+			Duels::Clear();
 			Downed::Clear();  // friends' downs forgotten; ours goes on (its clock ends it)
 			Crime::Clear();
 			Reactions::Clear();
@@ -938,6 +1019,9 @@ namespace Session
 			.udpLoopbackOnly = steam,  // friends come through Steam; the port takes only this game's own connection
 			.hostIdentity = Identity::Get(),
 		};
+		if (const auto folder = Identity::DataFolder()) {
+			options.banFile = *folder / "SkyrimCoop_bans.txt";
+		}
 		std::vector<std::unique_ptr<ServerTransport>> extra;
 		if (steam) {
 			extra.push_back(std::make_unique<SteamServerTransport>(config.maxPlayers));
@@ -1031,6 +1115,8 @@ namespace Session
 
 	void Frame()
 	{
+		CrashWatch::SetSession(role == Role::kHost ? CrashReport::Session::kHosting : role == Role::kFriend ? CrashReport::Session::kJoined : CrashReport::Session::kNone,
+			welcomed ? static_cast<std::uint32_t>(names.size() + 1) : 0);
 		LookForJoin();
 		GameThread::Stage("DropSync::Idle");
 		DropSync::Idle();  // in a session or not: copies on their way out, our items back after one
@@ -1108,8 +1194,12 @@ namespace Session
 			PlayerHits::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Reactions::Frame");
 			Reactions::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("HostRules::Frame");
+			HostRules::Frame();
 			GameThread::Stage("Downed::Frame");
 			Downed::Frame(RemotePlayers::Count(), [](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Duels::Frame");
+			Duels::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Knocks::Frame");
 			Knocks::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Minds::Frame");  // after the NPCs that changed hands and the knocks let go of them
@@ -1148,12 +1238,26 @@ namespace Session
 	{
 		Status status{ .host = role == Role::kHost, .joining = role == Role::kFriend, .welcomed = welcomed, .trying = keeper.Trying() };
 		for (const auto& [id, name] : names) {
-			status.others.push_back(name);
+			const auto known = mods.find(id);
+			status.others.push_back({ id, name, known != mods.end() ? known->second : nullptr });
+		}
+		for (const auto& ban : bans) {
+			const std::chrono::sys_seconds at{ std::chrono::seconds{ ban.bannedAt } };
+			status.bans.push_back({ ban.id, ban.name.empty() ? BanList::AliasOf(ban.id) : ban.name, std::format("{:%Y-%m-%d}", std::chrono::floor<std::chrono::days>(at)) });
 		}
 		if (rttMs >= 0) {
 			status.pingMs = static_cast<int>(std::lround(rttMs));
 		}
 		return status;
+	}
+
+	bool Command(Protocol::HostAction a_action, std::uint32_t a_player, std::uint64_t a_ban)
+	{
+		if (role != Role::kHost || !welcomed) {
+			return false;
+		}
+		Send(Protocol::Encode(Protocol::HostCommand{ a_action, a_player, a_ban }), true);
+		return true;
 	}
 
 	const std::string& Problem()
@@ -1240,11 +1344,15 @@ namespace Session
 
 	std::string Describe()
 	{
-		const auto status = client ? client->GetStatus() : ClientConnection::Status::kDisconnected;
-		return std::format("role={} connection={} welcomed={} player={} host={} players={} sent={} received={} looksSent={} facesSent={} actionsSent={} rtt={} serverPlayers={} trying={} lastEnd={}",
+		const auto  status = client ? client->GetStatus() : ClientConnection::Status::kDisconnected;
+		std::size_t differ = 0;  // plugins, over all the other players
+		for (const auto& [id, difference] : mods) {
+			differ += difference->Count();
+		}
+		return std::format("role={} connection={} welcomed={} player={} host={} players={} sent={} received={} looksSent={} facesSent={} actionsSent={} rtt={} serverPlayers={} modsKnown={} modsDiffer={} trying={} lastEnd={}",
 			role == Role::kHost ? "host" : role == Role::kFriend ? "friend" : "none",
 			status == ClientConnection::Status::kConnected ? "up" : status == ClientConnection::Status::kConnecting ? "connecting" : "down",
 			welcomed ? 1 : 0, playerId, hostId, RemotePlayers::Count(), statesSent, statesIn, looksSent, facesSent, actionsSent, rttMs < 0 ? std::string{ "?" } : std::format("{:.0f}", rttMs),
-			server ? std::to_string(server->Players()) : std::string{ "-" }, keeper.Trying() ? 1 : 0, lastEnd);
+			server ? std::to_string(server->Players()) : std::string{ "-" }, mods.size(), differ, keeper.Trying() ? 1 : 0, lastEnd);
 	}
 }

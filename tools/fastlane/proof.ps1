@@ -84,6 +84,7 @@ function Get-LineProof([string[]]$t) {
 			$p.Check = $true
 			switch ($t[1]) {
 				'reply' { $reply = $t[2] }
+				'report' { $p.Shows = @('game') }  # it judges only a report that holds the planted file's own lines
 				'exit' { }
 				'engine' {
 					$key = "$($t[2])|$($t[3])"

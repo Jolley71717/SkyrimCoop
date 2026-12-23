@@ -181,6 +181,12 @@ namespace FormTranslate
 		case MT::kHeartbeat:
 		case MT::kHeartbeatAck:
 		case MT::kPluginTable:
+		case MT::kPlayerMods:
+		case MT::kHostCommand:
+		case MT::kRemoved:
+		case MT::kHostInfo:
+		case MT::kRules:
+		case MT::kBlowDamage:
 		case MT::kAskRefStates:
 		case MT::kAskQuests:
 		case MT::kQuestReset:

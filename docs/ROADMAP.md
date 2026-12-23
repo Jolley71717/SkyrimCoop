@@ -43,6 +43,15 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Sitting, sleeping and working at crafting stations | [#83](https://github.com/Jolley71717/SkyrimCoop/issues/83) |
 | More Skyrim versions tested | [#152](https://github.com/Jolley71717/SkyrimCoop/issues/152) |
 
+## Written for the version after, not yet tested in a game
+
+| Feature | Issue |
+|---|---|
+| A bug report file from the menu, and after a crash or a hang | |
+| A page that compares the players' mods | |
+| The host can remove or ban a player | [#171](https://github.com/Jolley71717/SkyrimCoop/issues/171) |
+| Host rules: friendly fire, time to be helped up, difficulty | [#149](https://github.com/Jolley71717/SkyrimCoop/issues/149) |
+
 ## Wanted after that, in no fixed order
 
 | Feature | Issue |
@@ -56,7 +65,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Sleep and wait together | [#146](https://github.com/Jolley71717/SkyrimCoop/issues/146) |
 | Shared combat skill XP (host setting) | [#147](https://github.com/Jolley71717/SkyrimCoop/issues/147) |
 | Player homes, shared or your own (host setting) | [#148](https://github.com/Jolley71717/SkyrimCoop/issues/148) |
-| Duels and PvP (host setting) | [#149](https://github.com/Jolley71717/SkyrimCoop/issues/149) |
+| Duels (friendly fire is written, above) | [#149](https://github.com/Jolley71717/SkyrimCoop/issues/149) |
 | Wabbajack and other effects that change a target | [#150](https://github.com/Jolley71717/SkyrimCoop/issues/150) |
 | Crime and bounty | [#151](https://github.com/Jolley71717/SkyrimCoop/issues/151) |
 | Kill moves | [#99](https://github.com/Jolley71717/SkyrimCoop/issues/99) |
@@ -77,7 +86,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | RaceMenu body changes and overlays on friends | [#168](https://github.com/Jolley71717/SkyrimCoop/issues/168) |
 | Places that reset | [#169](https://github.com/Jolley71717/SkyrimCoop/issues/169) |
 | The host loads an older save, or crashes | [#170](https://github.com/Jolley71717/SkyrimCoop/issues/170) |
-| Approve who joins, and bans | [#171](https://github.com/Jolley71717/SkyrimCoop/issues/171) |
+| Approve who joins (bans are written, above) | [#171](https://github.com/Jolley71717/SkyrimCoop/issues/171) |
 | Anniversary Edition content tested | [#172](https://github.com/Jolley71717/SkyrimCoop/issues/172) |
 | Linux and the Steam Deck | [#173](https://github.com/Jolley71717/SkyrimCoop/issues/173) |
 

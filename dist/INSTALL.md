@@ -77,7 +77,12 @@ and no update touches the file. Corrections are welcome on the mod's GitHub page
 
 ## Reporting a problem
 
-Use the bug form at <https://github.com/Jolley71717/SkyrimCoop/issues/new/choose> and attach the log. The log is written to leave out player names, Steam ids and network addresses; check anything else you attach.
+Use the bug form at <https://github.com/Jolley71717/SkyrimCoop/issues/new/choose> and attach the bug report file:
+
+- In the game: press **F1** > **About** > **Write a bug report**. The mod writes `SkyrimCoop-report-<date>_<time>.txt` next to `SkyrimCoop.log` and says so on the screen. It holds the mod's logs, its crash and hang reports, a crash logger's newest crash log, `skse64.log`, the load order and the game's version, with your Windows user name, PC name, user folder, Steam names, Steam ids and IP addresses taken out. After a crash the mod writes one on its own at the next start, and after a freeze it saw, right away.
+- If the game won't start: right-click `SkyrimCoop-report.ps1` (in the `SkyrimCoop` folder of the download) > **Run with PowerShell**. It writes the same file from what is on disk and shows it in Explorer. It can't know the Steam names your game saw, so look the file over for them. If Windows says the file is blocked, right-click it > Properties > tick Unblock > OK, and run it again.
+
+The file is plain text: read it before you post it, and check anything else you attach.
 
 ## License
 

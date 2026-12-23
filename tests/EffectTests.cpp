@@ -550,6 +550,9 @@ TEST("effect rules: a friend's heal or cure helps our player; nothing harmful, l
 	CHECK(PeaceRules::JudgeMagic(true, false, false, false, true) == PeaceRules::Magic::kHelps);
 	CHECK(PeaceRules::JudgeMagic(true, false, false, false) == PeaceRules::Magic::kRefused);
 	CHECK(PeaceRules::JudgeMagic(true, true, false, false, true) == PeaceRules::Magic::kRefusedOn);
+	CHECK(PeaceRules::JudgeMagic(true, false, false, false, false, true) == PeaceRules::Magic::kHarms);  // friendly fire on
+	CHECK(PeaceRules::JudgeMagic(true, true, false, false, false, true) == PeaceRules::Magic::kRefusedOn);
+	CHECK(PeaceRules::JudgeMagic(true, true, true, false, false, true) == PeaceRules::Magic::kRefused);
 }
 
 TEST("effect rules: a look is said once while it lasts, and again as it nears its end")

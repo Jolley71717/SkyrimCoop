@@ -1,0 +1,32 @@
+# The bug report holds none of the real names and numbers of this PC: the Windows user and folder, the computer's name, the
+# Steam ids and name, the addresses, the players of the session. They are read as the lane runs, put into a file the report
+# gathers, and looked for in it; the lane prints how many, never which. The dev channel's report, then the menu's own row.
+# A quarter of a minute. The report files are deleted, the player's own older ones kept.
+#   tools\fastlane\fastlane.ps1 report
+title the bug report gives away nobody
+
+step join
+bot friend --name 'Quillon Vexmoor' --seconds 60 -- a friend with a name to leave out
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+need game
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20
+
+step asked-for
+need game
+plant names 'Quillon Vexmoor'
+dev report
+expect reply '^report=%USERPROFILE%.*SkyrimCoop-report-[-0-9_]+\.txt$' -- written, its place said without the user's name
+expect report clean
+
+step menu
+need game
+dev menu open
+wait 1
+dev menu press home
+expect reply 'page=main .*rows=leave,mods,settings,about,close' -- the row is there
+dev menu press down down down select
+expect reply 'page=about focus=report '
+dev menu press select
+wait until game 'Bug report: wrote %USERPROFILE%.*asked for in the menu' 10 -- the menu writes one too
+dev menu close
+expect report clean

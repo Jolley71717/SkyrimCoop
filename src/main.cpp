@@ -1,8 +1,11 @@
 #include "AddressLibraryFile.h"
 #include "Background.h"
+#include "BugReport.h"
 #include "Config.h"
+#include "CrashWatch.h"
 #include "DevChannel.h"
 #include "DevCommands.h"
+#include "HangWatch.h"
 #include "MainThread.h"
 #include "Log.h"
 #include "Platform.h"
@@ -37,6 +40,7 @@
 #include "game/ControlsBack.h"
 #include "game/WayBack.h"
 #include "game/Downed.h"
+#include "game/Duels.h"
 #include "game/Pairs.h"
 #include "game/Reactions.h"
 #include "game/Knocks.h"
@@ -176,6 +180,7 @@ namespace
 		Furniture::ForgetWorld();
 		Pairs::ForgetWorld();
 		Downed::ForgetWorld();
+		Duels::ForgetWorld();
 		ControlsBack::ForgetWorld();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
@@ -207,6 +212,7 @@ namespace
 	bool everInWorld = false;
 	bool mainMenuSince = false;
 	bool loadingSave = false;  // between kPreLoadGame and kPostLoadGame: the main menu up then is a load's, never a coc's
+	bool saving = false;       // from kSaveGame to the next frame: the hang watch's save (SKSE sends nothing after a save)
 
 	void WatchNewWorld()
 	{
@@ -240,6 +246,16 @@ namespace
 	// (SessionRequested) before the probe reads its channel.
 	void OnFrame()
 	{
+		// What the hang watch counts the main thread busy with: a loading screen while one is up, and a save until the
+		// first frame after it (the save is written on this thread before that frame).
+		if (const auto ui = RE::UI::GetSingleton()) {
+			HangWatch::SetLoading(ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME));
+		}
+		if (saving) {
+			saving = false;
+			HangWatch::SetSaveOrLoad(HangWatch::Phase::kPlay);
+		}
+		BugReport::Frame();
 		// Work other threads handed to the main thread (the developer channel's commands, Papyrus callbacks), first.
 		GameThread::Stage("MainThread::Drain");
 		MainThread::Drain();
@@ -302,6 +318,9 @@ namespace
 	void OnDataLoaded()
 	{
 		Text::Load();  // the game's own sLanguage is known by now
+		CrashWatch::OnDataReady();  // every plugin is in: a crash logger is known, and ours goes back in front of the game's filter
+		HangWatch::Start();
+		BugReport::OnDataReady();
 		const auto plugins = LoadOrder::Read();
 		logs::info("Game data loaded ({} plugins read)", plugins.full.size() + plugins.light.size());
 		if (Config::Get().steam) {
@@ -393,6 +412,7 @@ namespace
 			OnDataLoaded();
 			break;
 		case SKSE::MessagingInterface::kPreLoadGame:
+			HangWatch::SetSaveOrLoad(HangWatch::Phase::kLoad);
 			mainMenuSince = false;  // a load: its world is said by kPostLoadGame
 			loadingSave = true;
 			// Which save is loaded: the line a report of "an old save" is read by.
@@ -410,6 +430,7 @@ namespace
 			Furniture::ForgetWorld();
 			Pairs::ForgetWorld();
 			Downed::ForgetWorld();
+			Duels::ForgetWorld(false);
 			ControlsBack::ForgetWorld();
 			WayBack::ForgetWorld();
 			Knocks::ForgetWorld();
@@ -428,6 +449,7 @@ namespace
 			Conversations::BeforeLoad();      // friends' lines' sounds and subtitles go with the world
 			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
+			HangWatch::SetSaveOrLoad(HangWatch::Phase::kPlay);
 			mainMenuSince = false;
 			loadingSave = false;
 			// data is not a pointer here: it is whether the load worked.
@@ -450,6 +472,8 @@ namespace
 			NewWorld("SKSE's new game");
 			break;
 		case SKSE::MessagingInterface::kSaveGame:
+			saving = true;
+			HangWatch::SetSaveOrLoad(HangWatch::Phase::kSave);
 			// Sent before the game writes the save: no stand-in is in it (kept out by the engine's temporary flag, or taken out of the world).
 			logs::info("Save: saving \"{}\"", MessageText(a_msg));
 			PathTo::BeforeSave();  // the player let go: no save holds it AI-driven (driven again after)
@@ -461,6 +485,7 @@ namespace
 			LootSync::BeforeSave(MessageText(a_msg));  // our takes since the frame read while the spawns' bodies they came from are here
 			NpcSync::BeforeSave();  // copies of spawns first: the stand-ins' save guard names them
 			WorldObjects::BeforeSave();  // what was lent to a stand-in for a friend's use is taken back first
+			Duels::BeforeSave();  // what a duel's foe left burning on our player ends: none is in the save
 			RemotePlayers::BeforeSave();
 			WorldClock::BeforeSave();  // ... and our own timescale goes into it, not the session's
 			DropSync::BeforeSave();    // ... and no copy of a dropped item is in it
@@ -512,6 +537,7 @@ namespace
 		Furniture::ForgetWorld();
 		Pairs::ForgetWorld();
 		Downed::ForgetWorld();
+		Duels::ForgetWorld();
 		ControlsBack::ForgetWorld();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
@@ -632,6 +658,11 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 		logs::warn("SKSE: no co-save interface; nothing of the mod will be kept in saves");
 	}
 
+	CrashWatch::Install();  // after the ini (bCrashReport) and the log
+	{
+		const auto skse = a_skse->SKSEVersion();  // packed as SKSE packs it: major, minor, build in its top 8, 8 and 12 bits
+		BugReport::Install(std::format("{}, SKSE {}.{}.{}", a_skse->RuntimeVersion().string("."), skse >> 24, (skse >> 16) & 0xFF, (skse >> 4) & 0xFFF));
+	}
 	// Last, once nothing can fail the load: a plugin that is not loaded leaves no listener thread and no patched import.
 	DevChannel::Start();
 	VirtualPad::Install();  // developer channel only; before the game makes its gamepad

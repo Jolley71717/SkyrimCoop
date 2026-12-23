@@ -405,6 +405,21 @@ TEST("protocol: the load order's hash is the same in any case, and differs with 
 	CHECK(!Protocol::SamePluginName("Skyrim.esm", "Skyrim.es"));
 }
 
+TEST("protocol: a player's plugins come back as they went, the longest list too, and nothing cut short is read")
+{
+	const Protocol::PlayerMods mods{ 3, { "Skyrim.esm", std::string{ Protocol::LIGHT_PLUGINS }, "A.esl" } };
+	auto                       packet = Protocol::Encode(mods);
+	CHECK(Protocol::PeekType(packet) == Protocol::MessageType::kPlayerMods);
+	CHECK(Protocol::DecodePlayerMods(packet) == mods);
+	for (std::size_t size = 1; size < packet.size(); ++size) {
+		CHECK(!Protocol::DecodePlayerMods(std::span{ packet }.first(size)));
+	}
+	packet.push_back(0);
+	CHECK(!Protocol::DecodePlayerMods(packet));
+	const Protocol::PlayerMods most{ 8, std::vector<std::string>(Protocol::MAX_PLUGINS, std::string(Protocol::MAX_PLUGIN_NAME_LENGTH, 'x')) };
+	CHECK(Protocol::Encode(most).size() <= Protocol::MAX_MESSAGE_SIZE);
+}
+
 TEST("protocol: direction and pitch pack into a byte each")
 {
 	CHECK(Protocol::PackDirection(0.0f) == 0);

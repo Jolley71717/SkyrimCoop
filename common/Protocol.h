@@ -201,6 +201,10 @@ namespace Protocol
 	//    comes for them (ClaimWhy::kCrime), but a guard in a scene of its runner's stays there (kScene); a player's bounty and jail are told to the others for a notice (CrimeNews,
 	//    message types 170-171); a move of loot says whom the item was stolen from (LootEntry::stolenFrom), so stolen goods
 	//    put into a chest or a pocket are stolen in every game's copy of it.
+	// 49: a player's plugin list goes to the others (kPlayerMods), so each game can say which mods they do not share. The host
+	//    removes and bans players (kHostCommand) and sets rules for everyone (kRules); how hard a player's blows are goes to the
+	//    others (kBlowDamage), whose games reckon a friend's blow on their player by it. Two players can agree to a duel (kDuel,
+	//    kDuelNews): then those two can hurt each other, if the host's rules allow duels.
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -344,6 +348,14 @@ namespace Protocol
 		kDragonsUp = 158,        // both ways, reliable: dragons a game runs that fight now, held by no quest, or are held again, and ones a mound there raises; the server names the sender
 		kCrimeNews = 170,        // client -> server, reliable: our player's bounty in a hold changed, or they are in jail
 		kRemoteCrimeNews = 171,  // server -> the others: that player's (never kept: news)
+		kPlayerMods = 140,   // server -> the others (and each one there, to the one who joined), reliable: that player's plugins
+		kHostCommand = 141,  // the host's own game -> server: remove, ban or unban a player
+		kRemoved = 142,      // server -> a player the host removed: why; the connection closes after it
+		kHostInfo = 143,     // server -> the host's own game: the ban list, at its welcome and after each command
+		kRules = 144,        // the host's own game -> server -> every game, that one too: the host's rules
+		kBlowDamage = 145,   // both ways, reliable: what a blow of that player's does before it meets armor; the server names the player
+		kDuel = 175,      // client -> server, reliable: a duel asked for, answered or stopped
+		kDuelNews = 176,  // server -> who it is about, or everyone, reliable: what became of a duel
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -447,6 +459,143 @@ namespace Protocol
 		std::vector<std::string> plugins;
 
 		bool operator==(const PluginTable&) const = default;
+	};
+
+	// A player's load order as their hello gave it (kPlayerMods). None is sent for a hello without a list.
+	struct PlayerMods
+	{
+		std::uint32_t            playerId = 0;
+		std::vector<std::string> plugins;
+
+		bool operator==(const PlayerMods&) const = default;
+	};
+
+	// The host's rules (kRules). The defaults are how a session without any is played.
+	struct Rules
+	{
+		static constexpr std::uint8_t  OWN_DIFFICULTY = 0xFF;  // each player's own
+		static constexpr std::uint8_t  MAX_DIFFICULTY = 5;     // 0 Novice to 5 Legendary, as the game numbers them
+		static constexpr std::uint16_t MIN_DOWN = 15, MAX_DOWN = 600;
+
+		bool          friendlyFire = false;
+		bool          duels = false;  // two players may agree to a duel
+		std::uint16_t downSeconds = 45;  // how long a player who is down waits for help
+		std::uint8_t  difficulty = OWN_DIFFICULTY;
+
+		bool operator==(const Rules&) const = default;
+	};
+
+	// What a blow of a player's does with what each hand holds, as their own game reckons it (PlayerCharacter::GetDamage,
+	// +739980: the weapon, its temper, their skill, perks and enchantments). Bare hands: their unarmed damage. Said with
+	// friendly fire on, when it changes (kBlowDamage).
+	struct BlowDamage
+	{
+		static constexpr float MOST = 100000.0f;
+
+		std::uint32_t player = 0;  // the server's to set
+		float         right = 0;
+		float         left = 0;
+
+		bool operator==(const BlowDamage&) const = default;
+	};
+
+	// What a player says of a duel (kDuel). player: whom they ask (kAsk), or whose question they answer (kYes, kNo); 0 for
+	// kStop, which takes back what they asked and ends the duel they fight.
+	enum class DuelWord : std::uint8_t
+	{
+		kAsk = 1,
+		kYes = 2,
+		kNo = 3,
+		kStop = 4,
+	};
+
+	struct DuelSay
+	{
+		DuelWord      word = DuelWord::kStop;
+		std::uint32_t player = 0;
+
+		bool operator==(const DuelSay&) const = default;
+	};
+
+	// What became of it (kDuelNews), about first and second: who asked and who was asked, but for kWon the winner first.
+	enum class DuelWhat : std::uint8_t
+	{
+		kAsked = 1,      // to the second: they are asked
+		kWaits = 2,      // to the first: the question is out
+		kRefused = 3,    // to the first
+		kTakenBack = 4,  // to both: the first asks no more
+		kNoAnswer = 5,   // to both: nobody answered in time
+		kCannot = 6,     // to the first: not now (not allowed, busy, down, just refused)
+		kBegan = 7,      // to everyone, as all that follow
+		kWon = 8,        // the second went down
+		kOver = 9,       // stopped, one left, or the host allows none any more
+	};
+
+	struct DuelNews
+	{
+		DuelWhat      what = DuelWhat::kOver;
+		std::uint32_t first = 0;
+		std::uint32_t second = 0;
+
+		bool operator==(const DuelNews&) const = default;
+	};
+
+	[[nodiscard]] constexpr std::string_view Name(DuelWhat a_what)
+	{
+		constexpr std::string_view NAMES[]{ "?", "asked", "waits", "refused", "taken back", "no answer", "cannot", "began", "won", "over" };
+		return static_cast<std::size_t>(a_what) < std::size(NAMES) ? NAMES[static_cast<std::size_t>(a_what)] : NAMES[0];
+	}
+
+	// What the host does about a player (kHostCommand). Only the host's own game is heard (Server::Options::hostIdentity).
+	enum class HostAction : std::uint8_t
+	{
+		kKick = 1,   // playerId
+		kBan = 2,    // playerId
+		kUnban = 3,  // ban
+	};
+
+	struct HostCommand
+	{
+		HostAction    action = HostAction::kKick;
+		std::uint32_t playerId = 0;
+		std::uint64_t ban = 0;  // HostInfo::Ban::id
+
+		bool operator==(const HostCommand&) const = default;
+	};
+
+	struct Removed
+	{
+		bool banned = false;
+
+		bool operator==(const Removed&) const = default;
+	};
+
+	enum class HostResult : std::uint8_t
+	{
+		kNone,      // no command: the list alone
+		kDone,
+		kRefused,   // no such player or ban, or the host themself
+		kNotSaved,  // done, but the ban list could not be written: it holds until the server stops
+		kNotBanned, // removed, but there is nothing to ban them by, or the list is full
+	};
+
+	// Bans a kHostInfo carries, the newest first (the file may hold more: common/BanList.h).
+	inline constexpr std::size_t MAX_BANS_SENT = 64;
+
+	struct HostInfo
+	{
+		struct Ban
+		{
+			std::uint64_t id = 0;        // a salted hash (BanList::Entry::Id), never a Steam ID
+			std::uint64_t bannedAt = 0;  // seconds since 1970
+			std::string   name;          // "" once the server they were banned on has stopped
+
+			bool operator==(const Ban&) const = default;
+		};
+		HostResult       result = HostResult::kNone;
+		std::vector<Ban> bans;
+
+		bool operator==(const HostInfo&) const = default;
 	};
 
 	struct Welcome
@@ -2833,6 +2982,202 @@ namespace Protocol
 			return std::nullopt;
 		}
 		return PluginTable{ std::move(*plugins) };
+	}
+
+	inline std::vector<std::uint8_t> Encode(const PlayerMods& a_msg)
+	{
+		Writer w{ MessageType::kPlayerMods };
+		w.U32(a_msg.playerId);
+		WritePlugins(w, a_msg.plugins);
+		return w.Data();
+	}
+
+	inline std::optional<PlayerMods> DecodePlayerMods(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		PlayerMods msg;
+		msg.playerId = r.U32();
+		auto plugins = ReadPlugins(r);
+		if (!plugins || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		msg.plugins = std::move(*plugins);
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Rules& a_msg)
+	{
+		Writer w{ MessageType::kRules };
+		w.U8(static_cast<std::uint8_t>((a_msg.friendlyFire ? 1 : 0) | (a_msg.duels ? 2 : 0)));
+		w.U16(a_msg.downSeconds);
+		w.U8(a_msg.difficulty);
+		return w.Data();
+	}
+
+	inline std::optional<Rules> DecodeRules(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto fire = r.U8();
+		Rules      msg;
+		msg.friendlyFire = (fire & 1) != 0;
+		msg.duels = (fire & 2) != 0;
+		msg.downSeconds = r.U16();
+		msg.difficulty = r.U8();
+		if (!r.AtEnd() || fire > 3 || msg.downSeconds < Rules::MIN_DOWN || msg.downSeconds > Rules::MAX_DOWN ||
+			(msg.difficulty > Rules::MAX_DIFFICULTY && msg.difficulty != Rules::OWN_DIFFICULTY)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const BlowDamage& a_msg)
+	{
+		Writer w{ MessageType::kBlowDamage };
+		w.U32(a_msg.player);
+		w.F32(a_msg.right);
+		w.F32(a_msg.left);
+		return w.Data();
+	}
+
+	inline std::optional<BlowDamage> DecodeBlowDamage(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		BlowDamage msg;
+		msg.player = r.U32();
+		msg.right = r.F32();
+		msg.left = r.F32();
+		const auto sound = [](float a_v) { return a_v >= 0.0f && a_v <= BlowDamage::MOST; };  // not a number: neither
+		if (!r.AtEnd() || !sound(msg.right) || !sound(msg.left)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const DuelSay& a_msg)
+	{
+		Writer w{ MessageType::kDuel };
+		w.U8(static_cast<std::uint8_t>(a_msg.word));
+		w.U32(a_msg.player);
+		return w.Data();
+	}
+
+	inline std::optional<DuelSay> DecodeDuelSay(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto word = r.U8();
+		DuelSay    msg{ static_cast<DuelWord>(word), r.U32() };
+		if (!r.AtEnd() || word < 1 || word > static_cast<std::uint8_t>(DuelWord::kStop)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const DuelNews& a_msg)
+	{
+		Writer w{ MessageType::kDuelNews };
+		w.U8(static_cast<std::uint8_t>(a_msg.what));
+		w.U32(a_msg.first);
+		w.U32(a_msg.second);
+		return w.Data();
+	}
+
+	inline std::optional<DuelNews> DecodeDuelNews(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto what = r.U8();
+		DuelNews   msg;
+		msg.what = static_cast<DuelWhat>(what);
+		msg.first = r.U32();
+		msg.second = r.U32();
+		if (!r.AtEnd() || what < 1 || what > static_cast<std::uint8_t>(DuelWhat::kOver)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const HostCommand& a_msg)
+	{
+		Writer w{ MessageType::kHostCommand };
+		w.U8(static_cast<std::uint8_t>(a_msg.action));
+		w.U32(a_msg.playerId);
+		w.U64(a_msg.ban);
+		return w.Data();
+	}
+
+	inline std::optional<HostCommand> DecodeHostCommand(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto  action = r.U8();
+		HostCommand msg;
+		msg.playerId = r.U32();
+		msg.ban = r.U64();
+		if (!r.AtEnd() || action < static_cast<std::uint8_t>(HostAction::kKick) || action > static_cast<std::uint8_t>(HostAction::kUnban)) {
+			return std::nullopt;
+		}
+		msg.action = static_cast<HostAction>(action);
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Removed& a_msg)
+	{
+		Writer w{ MessageType::kRemoved };
+		w.U8(a_msg.banned ? 1 : 0);
+		return w.Data();
+	}
+
+	inline std::optional<Removed> DecodeRemoved(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto banned = r.U8();
+		if (!r.AtEnd() || banned > 1) {
+			return std::nullopt;
+		}
+		return Removed{ banned != 0 };
+	}
+
+	inline std::vector<std::uint8_t> Encode(const HostInfo& a_msg)
+	{
+		Writer w{ MessageType::kHostInfo };
+		w.U8(static_cast<std::uint8_t>(a_msg.result));
+		const auto count = (std::min)(a_msg.bans.size(), MAX_BANS_SENT);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U64(a_msg.bans[i].id);
+			w.U64(a_msg.bans[i].bannedAt);
+			w.Str(a_msg.bans[i].name, MAX_NAME_LENGTH);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<HostInfo> DecodeHostInfo(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto  result = r.U8();
+		const auto  count = r.U8();
+		HostInfo    msg;
+		if (result > static_cast<std::uint8_t>(HostResult::kNotBanned) || count > MAX_BANS_SENT) {
+			return std::nullopt;
+		}
+		msg.result = static_cast<HostResult>(result);
+		for (std::size_t i = 0; i < count; ++i) {
+			HostInfo::Ban ban;
+			ban.id = r.U64();
+			ban.bannedAt = r.U64();
+			ban.name = r.Str(MAX_NAME_LENGTH);
+			msg.bans.push_back(std::move(ban));
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
 	}
 
 	// kRefState: refId, open, locked, lockLevel. kRemoteRefState: the same, then playerId. None for a part out of its

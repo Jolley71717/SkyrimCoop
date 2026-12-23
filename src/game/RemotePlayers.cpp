@@ -16,6 +16,7 @@
 #include "game/EngineDelete.h"
 #include "game/GaitDrive.h"
 #include "game/GameThread.h"
+#include "game/Duels.h"
 #include "game/Gear.h"
 #include "game/LocalPlayer.h"
 #include "game/MoveActions.h"
@@ -1394,6 +1395,7 @@ namespace RemotePlayers
 		std::atomic<std::uint64_t> alliesSpared{ 0 };     // effects of a friend on a friend's companion, or of theirs on ours, refused
 		std::atomic<std::uint64_t> allyBlowsSpared{ 0 };  // ... and blows, given back
 		std::atomic<std::uint64_t> friendsHelped{ 0 };    // friends' spells that helped our player
+		std::atomic<std::uint64_t> friendsHurt{ 0 };      // friends' spells and blows that hurt our player, friendly fire on
 		AddTargetFn           originalCharacterAddTarget = nullptr;
 		AddTargetFn           originalPlayerAddTarget = nullptr;
 		bool                  characterMagicTried = false;
@@ -1471,7 +1473,13 @@ namespace RemotePlayers
 			const auto targetRemote = !onItself && target ? RemoteOf(target) : nullptr;
 			const bool helpsUs = casterRemote && target && target->IsPlayerRef() &&
 			                     EffectRules::HelpsPlayer(archetype, harmful, a_data.magicItem && a_data.magicItem->GetCastingType() == RE::MagicSystem::CastingType::kConstantEffect);
-			switch (PeaceRules::JudgeMagic(casterRemote != nullptr, targetRemote != nullptr, onItself, StandInRules::MagicKept(onItself, archetype), helpsUs)) {
+			switch (PeaceRules::JudgeMagic(casterRemote != nullptr, targetRemote != nullptr, onItself, StandInRules::MagicKept(onItself, archetype), helpsUs,
+				casterRemote && harmful && target && target->IsPlayerRef() && Duels::EffectHarms(casterRemote->standInId, archetype))) {
+			case PeaceRules::Magic::kHarms:
+				if (friendsHurt.fetch_add(1, std::memory_order_relaxed) == 0) {
+					logs::info("Players: stand-in {:08X}'s spell harms our player, the first (friendly fire is on, or a duel)", casterRemote->standInId);
+				}
+				return true;
 			case PeaceRules::Magic::kHelps:
 				if (friendsHelped.fetch_add(1, std::memory_order_relaxed) == 0) {
 					logs::info("Players: stand-in {:08X}'s spell helps our player, the first (a friend's heal)", casterRemote->standInId);
@@ -1579,6 +1587,10 @@ namespace RemotePlayers
 			}
 			if (!Watching()) {
 				return;
+			}
+			if (a_target->IsPlayerRef() && Duels::Harms(a_attacker->GetFormID()) && watchedIds.Contains(a_attacker->GetFormID())) {
+				friendsHurt.fetch_add(1, std::memory_order_relaxed);
+				return;  // it counts here: no other game deals it
 			}
 			const float amount = std::abs(a_damage);
 			{
@@ -2209,6 +2221,7 @@ namespace RemotePlayers
 			const auto actor = a_remote.standIn.get();
 			const bool same = actor && actor->GetFormID() == a_remote.standInId;
 			if (same) {
+				Duels::StandInGoes(a_remote.standInId);
 				drive.Erase(actor.get());
 				ActorEngine::Forget(actor.get());
 				a_remote.body = {};
@@ -3308,8 +3321,8 @@ namespace RemotePlayers
 			}
 		}
 		std::scoped_lock l{ lock };
-		std::string      out = std::format(" ourHitsElsewhere={} lastHitElsewhere={:08X} alliesSpared={} allyBlowsSpared={} friendsHelped={}", ourHitsElsewhere, lastHitElsewhere,
-			alliesSpared.load(), allyBlowsSpared.load(), friendsHelped.load());
+		std::string      out = std::format(" ourHitsElsewhere={} lastHitElsewhere={:08X} alliesSpared={} allyBlowsSpared={} friendsHelped={} friendsHurt={}", ourHitsElsewhere, lastHitElsewhere,
+			alliesSpared.load(), allyBlowsSpared.load(), friendsHelped.load(), friendsHurt.load());
 		for (const auto& [id, remote] : players) {
 			const auto read = reads.contains(id) ? reads[id] : Read{};
 			out += std::format(" | standin player={} id={:08X} ghost={} processGhost={} inCombat={} combatTarget={:08X} crimeFaction={:08X} hp={:.1f} hpMax={:.1f} dead={}"

@@ -180,11 +180,28 @@ TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doo
 	CHECK(picked.actions[0].item == 0x12FEC);
 	CHECK(BotScript::Parse("0 pickup A1C20\n").error == "line 1: wants pickup REF BASE");
 	CHECK(BotScript::Parse("0 door 1A6F4\n").error == "line 1: wants door HEX open|close");
-	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D 17\n").error == "line 1: wants shoot PROJECTILE WEAPON AMMO [N] (1 to 16)");
+	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D 17\n").error == "line 1: wants shoot PROJECTILE WEAPON AMMO [N [DEGREES UP]] (1 to 16, -90 to 90)");
 }
 
 TEST("bot script: a heal on a player, the session's clock and weather magic")
 {
+	const auto rules = BotScript::Parse("0 rules on 90 5\n1 rules off 45 own\n2 blows 20.5 0\n3 allies on\n");
+	REQUIRE(rules.error.empty());
+	REQUIRE(rules.actions.size() == 4u);
+	CHECK((rules.actions[0].on && rules.actions[0].count == 90u && rules.actions[0].index == 5));
+	CHECK((!rules.actions[1].on && rules.actions[1].index == Protocol::Rules::OWN_DIFFICULTY));
+	CHECK((rules.actions[2].value == 20.5f && rules.actions[2].way == 0.0f));
+	CHECK(rules.actions[3].on);
+	CHECK(!BotScript::Parse("0 rules on 10 5\n").error.empty());
+	CHECK(BotScript::Parse("0 rules on 90 5 duels\n1 duel ask 2\n2 duel yes 2\n3 duel no 2\n4 duel stop\n").error.empty());
+	for (const auto* wrong : { "0 rules on 90 5 duel\n", "0 duel\n", "0 duel ask\n", "0 duel ask 0\n", "0 duel stop 2\n", "0 duel maybe 2\n" }) {
+		CHECK(!BotScript::Parse(wrong).error.empty());
+	}
+	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D 1 -5\n").actions.at(0).value == -5.0f);
+	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D\n").actions.at(0).value == 8.6f);
+	CHECK(!BotScript::Parse("0 shoot 3BE11 13985 1397D 1 91\n").error.empty());
+	CHECK(!BotScript::Parse("0 rules on 90 6\n").error.empty());
+	CHECK(!BotScript::Parse("0 blows -1 0\n").error.empty());
 	const auto p = BotScript::Parse("0 healplayer 0 12FD2 75\n1 healplayer 2 4D3F2 10 1\n2 clock 3C 81A\n3 clock 3C C8220 6.5\n4 askweather 3C 81A\n5 askweather 3C 81A once\n6 endweather\n");
 	CHECK(p.error.empty());
 	REQUIRE(p.actions.size() == 7);

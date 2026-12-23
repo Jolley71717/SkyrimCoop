@@ -3,6 +3,8 @@
 #include "IniFile.h"
 #include "Protocol.h"
 
+#include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstdint>
 #include <string>
@@ -17,6 +19,11 @@ namespace Settings
 	inline constexpr std::uint16_t DEV_CHANNEL_PORT = 7791;
 	// F1, as DirectInput numbers the keyboard's keys (and as the game and the input events do).
 	inline constexpr std::uint32_t MENU_KEY = 0x3B;
+	// iHangSeconds' largest: an hour.
+	inline constexpr std::uint32_t HANG_SECONDS_MAX = 3600;
+
+	// sDifficulty's names, in the game's own order (0 to 5).
+	inline constexpr std::array<std::string_view, Protocol::Rules::MAX_DIFFICULTY + 1> DIFFICULTIES{ "novice", "apprentice", "adept", "expert", "master", "legendary" };
 
 	struct Values
 	{
@@ -47,12 +54,26 @@ namespace Settings
 		// Map markers a friend discovers in the session go on our map, ready for fast travel, and ours go on theirs
 		// (src/game/MapShare.h). Off: neither.
 		bool shareMap = true;
+		// Hosting: the rules for everyone (Protocol::Rules, src/game/HostRules.h). difficulty: "own" (each player's) or one of
+		// DIFFICULTIES.
+		bool          friendlyFire = false;
+		bool          duels = false;
+		std::uint32_t downSeconds = 45;
+		std::string   difficulty = "own";
 		// Trigger areas a friend walks into are set off in our game too, and ours in theirs (src/game/TriggerRules.h).
 		// Off until tested in a game: each game's triggers are its own player's, as before.
 		bool shareTriggers = false;
 		// The key that follows a friend's fast travel or carriage ride (src/game/TravelRules.h): a keyboard scan code, F7
 		// unless set; 0: none (no offers shown).
 		std::uint32_t followKey = 0x41;
+		// The hang watch (HangWatch.h): a main thread stalled this many seconds (four times that while saving, loading or
+		// on a loading screen) is logged with a short report and a bug report; 0: off. At most HANG_SECONDS_MAX.
+		std::uint32_t hangSeconds = 15;
+		// With a hang's report, a minidump of the game too (large, and full of this PC's paths: never for a public issue).
+		bool hangDump = false;
+		// The crash report (CrashWatch.h): a crash to desktop writes a short report next to the log, and a bug report at
+		// the next start. Off: the plugin puts in no exception filter.
+		bool crashReport = true;
 		// The game's own texture leak is fixed while this plugin is loaded (src/game/TextureRelease.h). Counts when the game
 		// starts.
 		bool fixTextureLeak = true;
@@ -159,6 +180,28 @@ namespace Settings
 		if (const auto share = IniFile::GetValue(a_text, "bShareMap")) {
 			values.shareMap = detail::ParseBool(*share, values.shareMap);
 		}
+		if (const auto fire = IniFile::GetValue(a_text, "bFriendlyFire")) {
+			values.friendlyFire = detail::ParseBool(*fire, values.friendlyFire);
+		}
+		if (const auto duels = IniFile::GetValue(a_text, "bDuels")) {
+			values.duels = detail::ParseBool(*duels, values.duels);
+		}
+		if (const auto down = IniFile::GetValue(a_text, "iDownSeconds")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*down, number) && number >= Protocol::Rules::MIN_DOWN && number <= Protocol::Rules::MAX_DOWN) {
+				values.downSeconds = number;
+			} else {
+				note("iDownSeconds = " + *down + " is not " + std::to_string(Protocol::Rules::MIN_DOWN) + " to " + std::to_string(Protocol::Rules::MAX_DOWN) + "; it is " +
+					 std::to_string(values.downSeconds));
+			}
+		}
+		if (const auto difficulty = IniFile::GetValue(a_text, "sDifficulty")) {
+			if (*difficulty == "own" || std::ranges::find(DIFFICULTIES, *difficulty) != DIFFICULTIES.end()) {
+				values.difficulty = *difficulty;
+			} else {
+				note("sDifficulty = " + *difficulty + " is not own, novice, apprentice, adept, expert, master or legendary; it is own");
+			}
+		}
 		if (const auto share = IniFile::GetValue(a_text, "bShareTriggers")) {
 			values.shareTriggers = detail::ParseBool(*share, values.shareTriggers);
 		}
@@ -169,6 +212,20 @@ namespace Settings
 			} else {
 				note("iFollowKey = " + *key + " is not a key's scan code (0 to 255); it is " + std::to_string(values.followKey));
 			}
+		}
+		if (const auto hang = IniFile::GetValue(a_text, "iHangSeconds")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*hang, number) && number <= HANG_SECONDS_MAX) {
+				values.hangSeconds = number;
+			} else {
+				note("iHangSeconds = " + *hang + " is not 0 to " + std::to_string(HANG_SECONDS_MAX) + "; it is " + std::to_string(values.hangSeconds));
+			}
+		}
+		if (const auto dump = IniFile::GetValue(a_text, "bHangDump")) {
+			values.hangDump = detail::ParseBool(*dump, values.hangDump);
+		}
+		if (const auto crash = IniFile::GetValue(a_text, "bCrashReport")) {
+			values.crashReport = detail::ParseBool(*crash, values.crashReport);
 		}
 		if (const auto fix = IniFile::GetValue(a_text, "bFixTextureLeak")) {
 			values.fixTextureLeak = detail::ParseBool(*fix, values.fixTextureLeak);
@@ -193,6 +250,17 @@ namespace Settings
 		}
 		return values;
 	}
+
+	// The host's rules as these settings have them.
+	[[nodiscard]] inline Protocol::Rules RulesOf(const Values& a_values)
+	{
+		const auto at = std::ranges::find(DIFFICULTIES, a_values.difficulty);
+		return { .friendlyFire = a_values.friendlyFire,
+			.duels = a_values.duels,
+			.downSeconds = static_cast<std::uint16_t>(a_values.downSeconds),
+			.difficulty = at == DIFFICULTIES.end() ? Protocol::Rules::OWN_DIFFICULTY : static_cast<std::uint8_t>(at - DIFFICULTIES.begin()) };
+	}
+
 	// What a running game goes by once the file holds a_saved: all of it, but for the settings that are read as the game
 	// starts, which stay as they were (a_running).
 	[[nodiscard]] inline Values AtRun(const Values& a_saved, const Values& a_running)
