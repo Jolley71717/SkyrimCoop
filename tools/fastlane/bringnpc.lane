@@ -19,7 +19,7 @@ log FRIEND bot:friend 'welcomed as player ([0-9]+)'
 wait until bot:friend 'owner 00013486 player $FRIEND .ours.' 20
 wait 4
 dev npcs 00013486
-expect reply ' role=copy .*dead=0 ' -- shown here, moved by the friend's game
+expect reply ' owner=$FRIEND role=copy .*dead=0 ' -- shown here, moved by the friend's game
 set COPY 'npcs 00013486' 'local=(FF[0-9A-F]{6}) ' -- by a copy, not by our own
 expect engine $COPY 3d == 1 10 -- drawn
 expect engine $COPY life == 0 -- alive
