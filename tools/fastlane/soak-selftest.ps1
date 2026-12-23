@@ -42,9 +42,9 @@ public class FakeSoakGame
 	Process bot;
 	string us = "0", hour = "8.000", sky = "", place = "3C";
 	int talks, uses, looks, slip; bool talkOpen;  // the inn's one NPC, and our player's talk with it
-	int saveCount, joins;
+	int saveCount, joins, loads;
 	double nextLeak;
-	bool planted;
+	bool planted, left;
 
 	public FakeSoakGame(string plant, string work, string botExe)
 	{
@@ -52,7 +52,8 @@ public class FakeSoakGame
 		token = File.ReadAllText(Path.Combine(work, "dev.token")).Trim();
 		logPath = Path.Combine(work, "SkyrimCoop.log");
 		saves = Path.Combine(work, "saves");
-		File.WriteAllText(logPath, plant == "steam" ? "" : "[13:00:00.000] [1    ] [I] Steam: left alone (bSteam = false)\n");
+		File.WriteAllText(logPath, plant == "steam" ? "" : plant.StartsWith("on") ? "[13:00:00.000] [1    ] [I] Steam: ready (someone); flat path, app 489830, logged on true\n" : "[13:00:00.000] [1    ] [I] Steam: left alone (bSteam = false)\n");
+		if (plant == "onhosts") Log("I", "Session: hosting (friends join through Steam, up to 8 players)");
 	}
 
 	void Log(string level, string line) { File.AppendAllText(logPath, (plant == "mute" ? level + ": " : "[13:00:00.000] [1    ] [" + level + "] ") + line + "\n"); }
@@ -183,7 +184,7 @@ public class FakeSoakGame
 		if (plant != "unfreed" && plant != "keeps") freed = joins;
 		leaving = (plant == "renamed" ? "going=" : "leaving=") + graves + " (disabled=0 deleted=" + graves + " held=0)";
 		switch (w[0]) {
-		case "status": return "skyrimcoop protocol=46 ticks=" + (plant == "frozen" ? 5 : Ticks - tickLost) + " frameHook=on offThread=0 postedMost=1";
+		case "status": return "skyrimcoop protocol=46 ticks=" + (plant == "frozen" ? 5 : Ticks - tickLost) + " frameHook=on offThread=0 postedMost=1 hosting=0 lobby=" + ((plant == "lobby" || plant == "onlobby") && joins > 0 || plant == "onendlobby" && left ? "1" : "0") + " members=0";
 		case "where": return (place == "inn" ? "cell=000133C6 world=00000000" : "cell=00009732 world=0000003C") + " pos=(1000,2000,-50) heading=0 menus=HUD_Menu";
 		case "talk":
 			if (w.Length > 1) return "ref=0001347A dist=300 of=1";
@@ -201,7 +202,8 @@ public class FakeSoakGame
 		case "session":
 			if (w.Length == 1 || w[1] == "status") return "role=" + (inSession ? "friend" : "none") + " connection=" + (inSession ? "up" : "down") + " welcomed=" + (us == "0" ? 0 : 1) + " player=" + us;
 			if (w[1] == "leave") {
-				Leave();
+				Leave(); if (joins > 0) left = true;
+				if (plant == "hosts" && joins > 0) Log("I", "Session: hosting (friends join through Steam, up to 8 players)");
 				if (plant == "endcrash" && joins > 0) { bot.Kill(); Environment.Exit(3); }
 				if (plant == "endred" && joins > 0) Log("E", "Players: a planted error at the end");
 				return "left role=none";
@@ -216,7 +218,7 @@ public class FakeSoakGame
 			Log("I", "Session: said hello (3 plugins, load order 1234ABCD)");
 			return "joining role=friend connection=connecting";
 		case "standins": return "players=" + count + " standins=" + count + " " + leaving + " lost=0 detachedNow=0 detachedBack=0";
-		case "keeps": return plant == "awards" ? "awards=on asked=0 exit=0 stopped=0" : "awards=off asked=1 exit=1 stopped=0";
+		case "keeps": return plant == "awards" || (plant == "awardsload" && loads > 0) ? "awards=on asked=0 exit=0 stopped=0" : "awards=off asked=1 exit=1 stopped=0";
 		case "collect": return plant == "keeps" ? "error: unknown command collect" : "actors: given=" + (plant == "ungiven" ? 0 : joins) + " freed=0 waiting=0 | items: given=0 freed=0 waiting=0 | markers: given=0 freed=0 waiting=0";
 		case "strays": return "strays=0 standins=" + count + " held=0 presetActors=" + count;
 		case "refs": return "installed=1 book=0 outstanding=0 pending=0 held=0";
@@ -249,7 +251,7 @@ public class FakeSoakGame
 				File.WriteAllBytes(Path.Combine(saves, w[2] + ".ess"), new byte[500000 + (plant == "saves" ? saveCount * 2000000 : saveCount * 100)]);
 				Log("I", "Save: saving \"" + w[2] + "\"");
 			}
-			if (w[1] == "load") { if (plant == "loadleak") leaked.Add(new byte[400 << 20]); Log("I", "Load: about to load \"" + w[2] + "\""); Thread.Sleep(1500); Log("I", "Load: done"); if (plant != "unfreed") freed = joins; }
+			if (w[1] == "load") { if (plant == "loadleak") leaked.Add(new byte[400 << 20]); Log("I", "Load: about to load \"" + w[2] + "\""); Thread.Sleep(1500); Log("I", "Load: done"); loads++; if (plant != "unfreed") freed = joins; }
 			if (w[1] == "load" && plant == "encload") we = "0";
 			if (w[1] == "set" && w[2] == "WEEnabled") { if (plant != "encoff" && we != "0") we = w[4]; return "ran"; }
 			if (w[1] == "set" && w[2] == "WIEventsEnabled") { if (plant != "evoff") wi = w[4]; return "ran"; }
@@ -291,6 +293,10 @@ $came = { param([int[]]$ids) ($ids | ForEach-Object { "server: player $_ joined 
 $went = "`r`nserver: player 1 left (disconnected)`r`nserver: the 21 NPC(s) player 1 ran are nobody's now`r`n"
 $word = "`r`nserver: player 1 does not keep the session's clock (player 9 does): its clock is not passed on"
 Check 'an NPC is on the way into a seat or out of it, or at rest' (-not (@('1', '2', '4', '5', '6', '8') | Where-Object { -not (Test-SeatMoving $_) }) -and -not (@('0', '3', '7', '', 'none') | Where-Object { Test-SeatMoving $_ }))
+Check 'only the full run on a candidate is a release soak' ((Test-ReleaseSoak 'x.txt' 30 @() '' $false) -and -not (Test-ReleaseSoak '' 30 @() '' $false) -and -not (Test-ReleaseSoak 'x.txt' 29 @() '' $false) -and -not (Test-ReleaseSoak 'x.txt' 30 @('talk') '' $false) -and -not (Test-ReleaseSoak 'x.txt' 30 @() 'deaf' $false) -and -not (Test-ReleaseSoak 'x.txt' 30 @() '' $true))
+$ours = "[1] [1] [I] Steam: ready (someone); flat path`n[1] [1] [I] Session: joining an address over UDP`n[1] [1] [I] Steam: left alone (bSteam = false)"
+Check 'Steam ready, or left alone, and a session over UDP are not open to friends' (-not (Get-SteamOpen $ours 'ticks=1 hosting=0 lobby=0 members=0') -and -not (Get-SteamOpen $ours))
+Check 'hosting, a lobby, an invite, and a status that does not say are' (-not (@('Session: hosting (this PC alone, up to 8 players)', 'Session: joining the host X through Steam', 'Steam: asking for a lobby', 'Steam: joined lobby 1', 'First test: asked Steam for a friends-only lobby') | Where-Object { -not (Get-SteamOpen "$ours`n[1] [1] [I] $_") }) -and -not (@('hosting=1 lobby=0', 'hosting=0 lobby=5', 'ticks=1', '') | Where-Object { -not (Get-SteamOpen $ours $_) }))
 Check 'three weather changes seen, both ways, are enough' (-not (Test-WeatherSeen 2 1) -and -not (Test-WeatherSeen 1 2))
 Check 'two are not, nor three with one side alone keeping the clock' ((Test-WeatherSeen 1 1) -and (Test-WeatherSeen 3 0) -and (Test-WeatherSeen 0 3))
 Check 'the clock is ours while we are longest in' ((Get-ClockKeeper (& $came 1, 9, 10)) -eq 1)
@@ -346,6 +352,7 @@ function Test-Run([string]$name, [string]$plant, [double]$minutes, [string]$only
 		$env:SKYRIMCOOP_DEV_PORT = (Get-Content (Join-Path $work 'port') -Raw).Trim()
 		$env:SKYRIMCOOP_DEV_TOKEN = Join-Path $work 'dev.token'
 		$env:SKYRIMCOOP_SAVES = Join-Path $work 'saves'
+		$env:SKYRIMCOOP_SOAK_FAKE = $(if ($plant -like 'on*') { 'steam' } else { '' })  # as a release soak has it
 		$planted = @(if ($soakPlant) { '-Plant'; $soakPlant }) + @(if ($CountUnfreed) { '-CountUnfreed' })
 		$out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'soak.ps1') -Minutes $minutes -Seed 11 -Only $only -PerCycle $perCycle -MostFriends 3 -Mode $Mode @planted -Out (Join-Path $work 'out') 2>&1 | Out-String -Width 400
 		$got = $LASTEXITCODE
@@ -361,7 +368,7 @@ function Test-Run([string]$name, [string]$plant, [double]$minutes, [string]$only
 		if ($bad) { Write-Host (($out -split "`r?`n" | ForEach-Object { "      | $_" }) -join "`n") }
 	} finally {
 		if (-not $fakeGame.HasExited) { & taskkill /F /T /PID $fakeGame.Id 2>&1 | Out-Null }
-		foreach ($v in 'SKYRIMCOOP_DEV_PORT', 'SKYRIMCOOP_DEV_TOKEN', 'SKYRIMCOOP_SAVES') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+		foreach ($v in 'SKYRIMCOOP_DEV_PORT', 'SKYRIMCOOP_DEV_TOKEN', 'SKYRIMCOOP_SAVES', 'SKYRIMCOOP_SOAK_FAKE') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
 	}
 }
 if (-not $Quick) {
@@ -369,6 +376,14 @@ if (-not $Quick) {
 		Test-Run 'nothing planted: PASS, every action seen' 'none' 3.5 'rejoin,burst,crash,session,save,weather' 0 @('soak: PASS', 'looked at: [1-9]\d* lines of the game.s log, [1-9]\d* frames, [1-9]\d* quiet points', 'back at 0 after having been above it: .*actors not freed.*stand-ins not freed', 'back at 0 after having been above it: .*server players, stand-ins', 'memory in use \(MB\).*\(at most', 'coverage: rejoin [1-9]', 'saves the run made, removed \([1-9]') 3
 		Test-Run 'a game that does not say it leaves Steam alone: not begun' 'steam' 1 'rejoin' 2 @('soak: NOT JUDGED, nothing was played: the game.s log does not say .Steam: left alone')
 		Test-Run 'a game that does not keep achievements from the user: not begun' 'awards' 1 'rejoin' 2 @('soak: NOT JUDGED, nothing was played: achievements are not kept from the user')
+		$wasOpen = 'soak: NOT JUDGED, the game was open to Steam friends', 'was closed at once'
+		Test-Run 'Steam on as in a release soak, nothing hosted: PASS, looked at to the end and after each load' 'on' 1 'rejoin,save' 0 @('soak: PASS', 'a release soak: Steam is on; the game hosts nothing', 'Steam: on; looked at \d{2,} times, the end among them: hosted nothing, in no lobby; achievements kept from the user, asked ([3-9]|\d{2,}) times') 2
+		Test-Run 'Steam on and hosting as it starts: the game is closed, nothing played' 'onhosts' 1 'rejoin' 2 @('soak: NOT JUDGED, nothing was played: the game was open to the user.s Steam friends during the first look, and was closed at once')
+		Test-Run 'Steam on and a lobby in the middle: the game is closed, not judged' 'onlobby' 1 'rejoin' 2 ($wasOpen + 'hosting=0 lobby=1')
+		Test-Run 'Steam on and a lobby only at the end: the game is closed, not judged' 'onendlobby' 0.3 'rejoin' 2 ($wasOpen + 'during the end') 1
+		Test-Run 'Steam left alone and a lobby all the same: the game is closed, not judged' 'lobby' 1 'rejoin' 2 ($wasOpen + 'hosting=0 lobby=1')
+		Test-Run 'the log says hosting though the status does not: the game is closed, not judged' 'hosts' 1 'session' 2 ($wasOpen + 'its log says .*Session: hosting') 1
+		Test-Run 'achievements open again after a load: not judged' 'awardsload' 1 'save' 2 @('soak: NOT JUDGED, achievements were not kept from the user', 'awards=on asked=0 exit=0') 1
 		Test-Run 'a planted leak of memory: FAIL' 'leak' 3.5 'rejoin,weather' 1 @('FAIL  memory in use')
 		Test-Run 'more asked for at each load than the plain game does: FAIL' 'loadleak' 3 'save' 1 @('FAIL  memory asked for') 1
 		Test-Run 'nearly nothing left for the game to ask for: the run ends' 'none' 1 'rejoin' 2 @('soak: NOT JUDGED, this PC.s limit', 'Windows has only 1000 MB left') 1 'commit'

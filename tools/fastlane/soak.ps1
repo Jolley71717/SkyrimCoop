@@ -7,7 +7,14 @@
 #
 # Before it: start the game with bDevChannel = true and open the console's `coc RiverwoodBridge` from the main menu, or
 # load a save of a character that may change (it is given health and gold, travels, fights and is saved). The game's own
-# autosaves are put back at the end as they were. The script never starts or ends the game.
+# autosaves are put back at the end as they were. The script never starts the game, and ends it only when it is open to Steam
+# friends (below).
+#
+# Steam and achievements: a release soak (-Candidate, the full 30 minutes, everything in it) is played with Steam on, as players
+# have it (bSteam = true, bHost = false). It must host nothing and be in no lobby, which is looked at as it starts, all the while
+# and at the end. Every other run wants a game that leaves Steam alone (bSteam = false), and looks for the same. Should a game be
+# open to friends, it is closed at once and the run is not judged. In every run achievements are kept from the user, and the game
+# is asked again after each load (lib.ps1, Get-AwardsFault): one that does not say so is not judged either.
 #
 # Each cycle: friends join; some actions from a shuffled deck; the friends leave, each its own way; then everything that
 # belongs to them must be gone (the quiet point) and the game's memory, handles and frame time are read there, always at
@@ -28,7 +35,7 @@
 # ended; serverend: the server is, after the last cycle; servermem: the server's memory is read as growing. It can never pass as a release soak.
 #
 # Exit code: 0 PASS, 1 FAIL, 2 could not run, or not judged, no pass: this PC's limit ended it (memory, the graphics card),
-# or the game's random encounters were not on.
+# the game's random encounters were not on, or what no test may do to the user was not kept from them (Steam, achievements).
 [CmdletBinding()]
 param(
 	[double]$Minutes = 30,
@@ -99,6 +106,26 @@ function Stop-Soak([string]$what) {
 # it stay faults.
 $limit = ''; $limitIs = ''
 function Stop-Limit([string]$what, [string]$is = "this PC's limit") { $script:limit = $what; $script:limitIs = $is; Note "NOT JUDGED  $what"; throw 'soak: stopped' }
+# What no test may do to the user (lib.ps1): the game open to their Steam friends, or an achievement.
+$release = Test-ReleaseSoak $Candidate $Minutes $Only $Plant $CountUnfreed
+$steam = @{ On = $release; Looks = 0; Ended = $false }; $awards = @{ Read = 0; Last = 'not asked' }
+# Closes a game that is open to friends, at once: no goodbye, nothing more is asked of it.
+function Close-Open([string]$why) {
+	try { $game.Kill(); [void]$game.WaitForExit(15000) } catch {}
+	$closed = $game.HasExited
+	$script:limit = "the game was open to the user's Steam friends during $current$(if ($closed) { ', and was closed at once' } else { ', AND COULD NOT BE CLOSED: close it by hand' }): $why"
+	$script:limitIs = 'the game was open to Steam friends'
+	Note "NOT JUDGED  $limit" 'Red'
+}
+function Test-Open([string]$log, $status) {
+	$why = Get-SteamOpen $log $status; $steam.Looks++
+	if ($why) { Close-Open $why; throw 'soak: stopped' }
+}
+function Test-Awards {
+	$no = Get-AwardsFault $false | Select-Object -Last 1
+	if ($no) { Stop-Limit $no 'achievements were not kept from the user' }
+	$awards.Read++
+}
 $card = @{ First = -1; Last = -1; Least = -1 }  # the graphics card's free memory, MB; -1: not read
 function Test-CardLost {
 	return ($card.Least -ge 0 -and $card.Least -lt $SOAK_LIMITS.FreeCardMB -and $gameLog -and ($gameText.ToString() + (Read-Text $gameLog $gameLogAt)) -match "the renderer's device: removed")
@@ -122,6 +149,7 @@ function Test-Game { if ($game.HasExited) { Stop-Soak "the game ended by itself 
 function Ask([string]$command, [bool]$tell = $true) {
 	$t0 = $clock.Elapsed.TotalMilliseconds
 	$reply = Dev $command
+	if ($guardLost) { Stop-Limit $guardLost 'another game answered' }
 	$took = $clock.Elapsed.TotalMilliseconds - $t0
 	# The game answers at its next tick, so an answer that took long is a long frame, whatever was asked: most of the run's
 	# questions are not `status`, and a stall under one of them would go unseen by Read-Frame.
@@ -155,7 +183,9 @@ function Ask-Deed([string]$command) { if ($Plant -eq 'deaf') { Note "  not done 
 # `status` carries the game's tick count: two answers a tick or two apart with much wall time between them are one long
 # frame; many ticks between them is this script having been busy, not the game.
 function Read-Frame {
-	$ticks = Field (Look 'status') 'ticks'
+	$status = Look 'status'
+	Test-Open '' $status
+	$ticks = Field $status 'ticks'
 	$now = $clock.Elapsed.TotalMilliseconds
 	if ($ticks -eq '') { Stop-Soak 'status no longer says ticks=' }
 	$t = [long]$ticks
@@ -182,6 +212,8 @@ function Read-GameLog {
 	$text = $text.Substring(0, $end + 1)
 	$script:gameLogAt += [Text.Encoding]::UTF8.GetByteCount($text)
 	[void]$gameText.Append($text)
+	Test-Open $text $null
+	if ($text -match 'Load: (done|failed)') { Test-Awards }
 	foreach ($line in ($text -split "`r?`n")) {
 		if (Test-LogLine $line) { $looked.LogLines++ }  # only a line in the shape the red lines are looked for in counts
 		$kind = Get-WarningKind $line
@@ -288,6 +320,7 @@ function Invoke-Load([string]$command, [scriptblock]$there) {
 	if (-not (Pump $SOAK_LIMITS.LoadSeconds $there)) { Stop-Soak "a load that did not end in $($SOAK_LIMITS.LoadSeconds) s: $command" }
 	[void](Pump 2.5)  # the first frames in a new place belong to its loading
 	Set-Encounters
+	Test-Awards
 	$script:loading = $false
 	Reset-Frame
 	return $true
@@ -921,14 +954,28 @@ Note "soak: seed $Seed, $Minutes minutes, actions $($names -join ' '); logs in $
 try {
 	$no = Open-Dev
 	if ($no) { Write-Host "soak: $no"; exit 2 }
-	$no = Get-GuardFault $false | Select-Object -Last 1
-	if ($no) { Write-Host "soak: NOT JUDGED, nothing was played: $no"; exit 2 }
 	$owner = @(Get-NetTCPConnection -LocalPort $devPort -State Listen -ErrorAction SilentlyContinue)
 	if (-not $owner.Count) { Write-Host "soak: no process on this PC holds the dev channel's port $devPort (run the soak on the game's own PC: it reads its memory)"; exit 2 }
 	$game = Get-Process -Id $owner[0].OwningProcess
 	[void]$game.Handle  # keeps the exit code readable once it has ended
 	$dll = @($game.Modules | Where-Object { $_.ModuleName -eq 'SkyrimCoop.dll' } | ForEach-Object { $_.FileName })
 	$dllHash = if ($dll.Count) { (Get-FileHash $dll[0] -Algorithm SHA256).Hash.ToLower() } else { '' }
+	if ($env:SKYRIMCOOP_SOAK_FAKE -eq 'steam' -and $game.ProcessName -eq 'powershell') { $steam.On = $true }  # the self-test's faked game, never a real one
+	if ($steam.On) {
+		# the release soak alone: Steam on, nothing hosted, no lobby. Then achievements, as in every other run.
+		$gameLog = Dev 'log path'; $status = Dev 'status'
+		$till = (Get-Date).AddSeconds(15)
+		do { [void](Dev 'log flush'); $text = Read-Text $gameLog; if ($text -match 'Steam: ready \(') { break }; Start-Sleep -Milliseconds 500 } while ((Get-Date) -lt $till)
+		$current = 'the first look'
+		$open = Get-SteamOpen $text $status; $steam.Looks++
+		if ($open) { Close-Open $open; Write-Host "soak: NOT JUDGED, nothing was played: $limit"; exit 2 }
+		if ($text -notmatch 'Steam: ready \(') { Write-Host "soak: NOT JUDGED, nothing was played: a release soak is played with Steam on, and the game's log does not say 'Steam: ready'"; exit 2 }
+		$no = Get-AwardsFault $false | Select-Object -Last 1
+		if (-not $no) { $guarded = @{ Token = $dev.Token; Untouched = $false } }  # another game that answers later is not this one: it is refused
+	} else { $no = Get-GuardFault $false | Select-Object -Last 1 }
+	if ($no) { Write-Host "soak: NOT JUDGED, nothing was played: $no"; exit 2 }
+	$awards.Read++
+	Note $(if ($steam.On) { 'a release soak: Steam is on; the game hosts nothing and is in no lobby, and keeps achievements from the user' } else { 'the game leaves Steam alone, and keeps achievements from the user' })
 	Note "the game: $($game.ProcessName), its SkyrimCoop.dll $(if ($dllHash) { $dllHash } else { 'not found' })"
 	if ($Candidate) {
 		foreach ($l in (Get-Content $Candidate)) { if ($l -match '^([a-z0-9_]+)=(.*)$') { $manifest[$Matches[1]] = $Matches[2].Trim() } }
@@ -1037,6 +1084,12 @@ try {
 		$ErrorActionPreference = 'Continue'
 		# A game or a server that is down at the end is a FAIL, also when it went after the last sample.
 		if (-not $game.HasExited) { [void](Dev 'session leave'); [void](Dev 'log flush'); if ($Plant -eq 'serverend') { $serverChild.Close() }; Start-Sleep -Milliseconds 1500 }
+		if (-not $game.HasExited) {
+			$current = 'the end'; $status = Dev 'status'
+			if ($status -like 'error*') { $status = $null }  # a game that does not answer: its log alone, and the end is not looked at
+			$open = Get-SteamOpen (Read-Text $gameLog $gameLogAt) $status; $steam.Looks++
+			if ($open) { Close-Open $open } else { $steam.Ended = $null -ne $status; $awards.Last = Dev 'keeps awards off' }
+		}
 		if ($game.HasExited -and -not $limit -and "$faults" -notmatch 'the game (ended|no longer)') { Fault "the game was down at the end (exit code $($game.ExitCode))" }
 		if ($serverUp -and $serverChild.Process.HasExited -and "$faults" -notmatch 'the server ended') { Fault "the server was down at the end (exit code $($serverChild.Process.ExitCode))" }
 		$tail = Get-RedLines (Read-Text $gameLog $gameLogAt)
@@ -1063,6 +1116,8 @@ try {
 
 # ---- the verdict ----------------------------------------------------------------------------------------------------------------------
 $full = $Minutes -ge 30 -and -not $Only -and -not $Plant -and -not $CountUnfreed
+Note "Steam: $(if ($steam.On) { 'on' } else { 'left alone' }); looked at $($steam.Looks) times$(if ($steam.Ended) { ', the end among them: hosted nothing, in no lobby' }); achievements kept from the user, asked $($awards.Read) times, after each load too; the last answer: $($awards.Last)"
+if (-not $steam.Ended -and -not $limit -and -not $faults.Count) { Fault 'whether the game was open to Steam friends was not looked at as the run ended' }
 if (-not $CountUnfreed) { $shouldCount['stand-ins not freed'] = $true; if ($tally['drops'] -and $tally['drops'].Landed) { $shouldCount['items not freed'] = $true } }
 Note "looked at: $($looked.LogLines) lines of the game's log, $($looked.Frames) frames, $($quiet.Count) quiet points"
 if (-not $limit -and ($looked.LogLines -eq 0 -or $looked.Frames -eq 0 -or $quiet.Count -eq 0)) { Fault 'a check had nothing to look at (above): the run proves nothing' }

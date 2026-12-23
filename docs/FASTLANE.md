@@ -441,6 +441,12 @@ save of a character that may change: it gets gold and health, fights, and is sav
 removed at the end, autosaves that were there are put back, and no other save is touched. Nothing else may use the PC
 meanwhile: frame times are judged.
 
+Steam is off (`bSteam = false`), except in a release soak: `-Candidate` with the full 30 minutes of everything. That one is
+played with Steam on, as players have it (`bSteam = true`, `bHost = false`). In every run the game must host nothing and be in
+no lobby, looked at as it starts, all the while and at the end; if it ever does, it is closed at once and the run is not judged.
+Achievements are kept from the user in every run (`keeps awards off`), asked again after each load; a game that does not say so
+is not judged.
+
 Each cycle: two to seven friends join (seven in the first, a full server), six actions are dealt from a shuffled deck of all
 of them, everyone leaves (now and then one with no goodbye), and at the quiet point nothing of theirs may be left.
 

@@ -156,6 +156,21 @@ function Get-ClockKeeper([string]$serverLog) {
 # bits; seen in a game at sit=2, and a second use once they sat opened the talk). What cannot be read is not such a state.
 function Test-SeatMoving([string]$sit) { return $sit -match '^[124568]$' }
 
+# Whether a run is a release soak: 30 minutes of everything on a candidate, nothing planted, nothing let off. Only this one is
+# played with Steam on, as players have it; every other run of soak.ps1 is with a game that leaves Steam alone.
+function Test-ReleaseSoak([string]$candidate, [double]$minutes, $only, [string]$plant, [bool]$countUnfreed) {
+	return ([bool]$candidate -and $minutes -ge 30 -and -not $only -and -not $plant -and -not $countUnfreed)
+}
+
+# What in the game's log, or in its `status`, says that the user's friends could see or enter it: hosting of any kind, a lobby
+# made, asked for or gone into. '' when neither does. A status that does not say hosting=0 lobby=0 is not known, so it is said.
+$SOAK_STEAM_OPEN = 'Session: hosting \(|Session: joining the host .* through Steam|started from a friend''s invite|First test: asked|Steam: (hosting|joining|joined|asking for|going back into|left(?! alone)) |Steam: accepted connection|Steam: our Steam is back .*(hosting|asking|lobby)|Steam: no answer to our lobby'
+function Get-SteamOpen([string]$log, $status = $null) {
+	foreach ($l in ($log -split "`r?`n")) { if ($l -match $SOAK_STEAM_OPEN) { return "its log says '$l'" } }
+	if ($null -ne $status -and "$status" -notmatch '(^| )hosting=0 lobby=0( |$)') { return "its status does not say hosting=0 lobby=0: '$status'" }
+	return ''
+}
+
 # A line in the shape the red lines and the warnings are looked for in. A log with none was not read, or is written another
 # way now: then finding nothing red in it means nothing.
 function Test-LogLine([string]$line) { return $line -match '^\[[^\]]*\] \[[^\]]*\] \[[A-Z]\] ' }
