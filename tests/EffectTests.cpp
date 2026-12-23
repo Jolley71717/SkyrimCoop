@@ -162,7 +162,7 @@ TEST("effect protocol: the most fit; more, an effect of no NPC or no item, an am
 	bad.castingSource = Protocol::MAX_CASTING_SOURCE + 1;
 	CHECK(refused(bad));
 	bad = Push();
-	bad.flags = 4;
+	bad.flags = Protocol::kEffectAllFlags + 1;
 	CHECK(refused(bad));
 	auto extra = Protocol::Encode(Protocol::NpcEffects{ .effects = { Push() } });
 	extra.push_back(0);
@@ -356,7 +356,7 @@ TEST("damage protocol: the most fit in a datagram; more, or one that does not ho
 	CHECK(madeRefused([](auto& a_e) { a_e.type = Protocol::MAX_SPELL_TYPE + 1; }));
 	CHECK(madeRefused([](auto& a_e) { a_e.casting = Protocol::MAX_CASTING_TYPE + 1; }));
 	CHECK(madeRefused([](auto& a_e) { a_e.castingSource = Protocol::MAX_CASTING_SOURCE + 1; }));
-	CHECK(madeRefused([](auto& a_e) { a_e.flags = 4; }));
+	CHECK(madeRefused([](auto& a_e) { a_e.flags = Protocol::kEffectAllFlags + 1; }));
 	const auto lookRefused = [](auto a_change) {
 		auto look = Burn();
 		a_change(look);
