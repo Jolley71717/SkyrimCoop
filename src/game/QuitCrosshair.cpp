@@ -17,7 +17,7 @@ namespace QuitCrosshair
 		// The game's own update (+757A70, ID 40621; SE +6B0570, 39535): it looks the target's handle up, by the call SKSE hooks, and
 		// tells the HUD. With no handle the lookup gives nobody, and SKSE puts that in place of whom it held.
 		using UpdateFn = void (*)(RE::PlayerCharacter*);
-		static const REL::Relocation<UpdateFn> update{ REL::RelocationID(39535, 40621) };
+		static const REL::Relocation<UpdateFn> update{ REL::RelocationID(39535, 40621) };  // +757A70; SE +6B0570
 		update(player);
 		logs::info("Quit: the crosshair was updated with nobody under it");
 	}
