@@ -65,7 +65,8 @@ namespace MenuRows
 	// The mod's own test machines only.
 	// bShareTriggers: off until trigger areas are tested in a game; a row in the menu when they are.
 	// sNpcLevel and bTurnEnemies: the same, until shared enemy rolls are tested in a game.
-	inline constexpr std::array INI_ONLY = std::to_array<std::string_view>({ "bDevChannel", "iDevChannelPort", "bShareTriggers", "sNpcLevel", "bTurnEnemies" });
+	// bFixTextureLeak: for finding out whether a problem is the fix's; it needs a restart.
+	inline constexpr std::array INI_ONLY = std::to_array<std::string_view>({ "bDevChannel", "iDevChannelPort", "bShareTriggers", "sNpcLevel", "bTurnEnemies", "bFixTextureLeak" });
 
 	inline const Row* Find(std::string_view a_key)
 	{

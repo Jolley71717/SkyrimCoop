@@ -191,7 +191,7 @@ stagger_copy_way() {
 		if wait_until "$STAGGER_WAIT" sg_played_up "$w" stagger "$p0"; then
 			pass "$label: S2 the $w plays it on its NPC" "played stagger $p0 -> $(sg_played "$w" stagger)"
 		else
-			fail "$label: S2 the $w plays it on its NPC" "played stagger $p0 -> $(sg_played "$w" stagger) in $STAGGER_WAIT s: $(sg_theirs "$w")"
+			npc_fail "$w" "$rl" "$label: S2 the $w plays it on its NPC" "played stagger $p0 -> $(sg_played "$w" stagger) in $STAGGER_WAIT s: $(sg_theirs "$w")"
 		fi
 		if wait_until "$STAGGER_WAIT" sg_up "$m" echoesSkipped "$e0"; then
 			pass "$label: S3 the $m's copy skips the stagger coming back" "echoesSkipped $e0 -> $(sg_get "$m" echoesSkipped)"
@@ -230,7 +230,7 @@ stagger_run_way() {
 			pass "$label: R1 the $w's copy plays its runner's reaction" "playedHere $h0 -> $(sg_get "$w" playedHere)"
 		else
 			o=$(dc "$w" "npcs $cl")
-			fail "$label: R1 the $w's copy plays its runner's reaction" "playedHere $h0 -> $(sg_get "$w" playedHere) in $STAGGER_WAIT s; its copy $cl played=$(combat_one "$o" played) refused=$(combat_one "$o" refused) refusedLast=$(combat_one "$o" refusedLast)"
+			npc_fail "$m" "$rl" "$label: R1 the $w's copy plays its runner's reaction" "playedHere $h0 -> $(sg_get "$w" playedHere) in $STAGGER_WAIT s; its copy $cl played=$(combat_one "$o" played) refused=$(combat_one "$o" refused) refusedLast=$(combat_one "$o" refusedLast)"
 		fi
 	else
 		rig_fault input "$label: the $m's blows and shout stagger its NPC $rl" "no reaction of it heard (notCopies $n0 -> $(sg_get "$m" notCopies)) after $STAGGER_TRIES power attacks and Unrelenting Force; aim: ${DM_AIM:-none}"

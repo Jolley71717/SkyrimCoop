@@ -1,0 +1,12 @@
+0.3.1 plays together with 0.3.0, but not with 0.2.0. Each fix works fully once everyone in the session has 0.3.1.
+Made and tested on Skyrim Special Edition 1.7.104. Older versions are experimental.
+Friends who are vampires can be seen, with their own face.
+War paint, make-up and scars show on your friend's face.
+Quests that complete or fail in one step end for everyone in the session.
+Skyrim 1.7's own loss of graphics memory on long trips is fixed, based on DwemerEngineer's GOG and 1.7 Memory Leak Fix. If you have that mod, ours stays off.
+Loading an older save puts back what you took from chests and bodies since that save.
+If your connection drops, the mod tries to get you back into the session by itself.
+People and animals a quest holds in place, as in A Dying Wish's pit, stay dead once a friend has killed them.
+A friend who got on and straight off a horse no longer stays stuck in the riding pose, and is shown kneeling when they go down.
+Quitting the game or closing its window in a session no longer crashes it in most cases, and friends are told that you left.
+All known issues are in the GitHub release notes.

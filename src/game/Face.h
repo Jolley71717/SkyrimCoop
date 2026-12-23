@@ -78,7 +78,7 @@ namespace Face
 	[[nodiscard]] RuntimePresets CountRuntimePresets();
 
 	// A stand-in's face tint (the dark face's fix, FaceRules::FaceTintColor): every face-generated material under its face
-	// node given a texture of a_color, made once a colour. materials: those found; set: those given ours now (the rest had
+	// node given a texture of a_color of its own (one a face, whatever the colour). materials: those found; set: those given ours now (the rest had
 	// it already); was: what the last one given ours had (a texture's name, "none"); made: the texture is there.
 	struct Tinted
 	{
@@ -86,10 +86,26 @@ namespace Face
 		std::size_t set = 0;
 		std::string was;
 		bool        made = false;
+		// The face's own tint layers were handed to the game to draw (FaceHook.h): left as it is, none of ours set. Its queue may
+		// still hold them: only the pixels say they are drawn (FacePictureRead.h).
+		bool        painted = false;
+		bool        ours = false;     // one of the materials is our own player's face's too: never given ours
 	};
-	Tinted Tint(RE::Actor* a_actor, std::uint32_t a_color);
-	// What it shows, changing nothing: set counts the materials with our texture of a_color, was names another's.
-	[[nodiscard]] Tinted TintShown(RE::Actor* a_actor, std::uint32_t a_color);
+	// a_copy: the copy it stands on with its friend's face (nullptr: its preset's own). One colour is what a face without
+	// layers of its own gets, and every friend's where the game's head building could not be hooked.
+	Tinted Tint(RE::Actor* a_actor, std::uint32_t a_color, const RE::TESNPC* a_copy);
+	// What it shows, changing nothing: set counts the materials with the texture they should have, was names another's.
+	[[nodiscard]] Tinted TintShown(RE::Actor* a_actor, std::uint32_t a_color, const RE::TESNPC* a_copy);
+	// The texture an actor's face is drawn with (null: no head, or its material has none): `faces picture` reads it back.
+	[[nodiscard]] RE::NiPointer<RE::NiSourceTexture> TextureShown(RE::Actor* a_actor);
+	// Every face-generated material of an actor's whole third-person 3D, not only those under its face node: a second head
+	// there would be drawn over the one we look at. Each with the texture it has now.
+	struct FaceShown
+	{
+		const void*                        material = nullptr;
+		RE::NiPointer<RE::NiSourceTexture> texture;
+	};
+	[[nodiscard]] std::vector<FaceShown> FacesShown(RE::Actor* a_actor);
 	// The tint textures made, refused and set, and what the last material had before ours (developer channel `faces`).
 	[[nodiscard]] std::string DescribeTints();
 

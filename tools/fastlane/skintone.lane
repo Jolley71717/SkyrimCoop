@@ -1,0 +1,46 @@
+# Our player's skin goes to the friends as our own game draws it (docs/DESIGN.md, "Its face"): the body's colour, and a
+# vampire's skin tone and head parts, which their race lays over the player's own. First as a character with
+# tint masks, as the race menu gives every new one (the engine lays a vampire's skin tone only over those: +3BE3C0), then as
+# a vampire, then cured. What is drawn is read off the body's material and the engine's lists. About a minute.
+#   tools\fastlane\fastlane.ps1 skintone
+# Stand anywhere: the lane jumps to Riverwood's inn and changes our player's race (console). Load a save before it and
+# load it again afterwards: do not save.
+title our player's skin is sent as our own game draws it, a vampire's too
+
+step own
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+dev faces distinct -- set-up: tint masks, which the default character has none of
+expect reply '^distinct set=1 .*tintColors=[^ ]*:' -- it has them now
+wait 5
+expect engine 14 3d == 1 30 -- drawn again (engine state)
+expect engine 14 skinGeom > 0 10 -- with bare skin to read
+set OWN 'describe player' 'skinTint=([0-9A-F]{6})' -- the body's colour as drawn (its material)
+dev faces
+expect reply 'read=1 .*bodyRgb=$OWN ' -- the same is sent
+
+step vampire
+need game
+dev console player.setrace NordRaceVampire -- set-up: a vampire
+wait 5
+expect engine 14 3d == 1 30 -- drawn again (engine state)
+dev faces
+expect reply 'read=1 .*race=00088794 ' -- a vampire's race (engine state)
+set DRAWN 'describe player' 'skinTint=([0-9A-F]{6})' -- a vampire's body as drawn
+set PARTS 'describe player' 'headparts=([0-9]+)' -- and how many head parts the engine draws it with
+dev faces
+expect reply 'read=1 .*parts=$PARTS .*bodyRgb=$DRAWN ' -- both are sent
+set TONE 'faces' 'skinTone=([0-9A-F]{6}):[1-9]' -- the skin tone sent for the face
+dev describe player
+expect reply 'tintColors=[^ ]*:$TONE' -- it is one the engine draws the vampire's face with
+
+step cured
+need game
+dev console player.setrace NordRace -- set-up: their own race again
+wait 5
+expect engine 14 3d == 1 30 -- drawn again (engine state)
+set BACK 'describe player' 'skinTint=([0-9A-F]{6})' -- the body as drawn
+dev faces
+expect reply 'read=1 .*race=00013746 .*bodyRgb=$BACK ' -- the same is sent

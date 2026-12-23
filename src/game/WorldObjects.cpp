@@ -3,6 +3,7 @@
 #include "MainThread.h"
 
 #include "DevLine.h"
+#include "game/ContainerEvent.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
@@ -15,6 +16,7 @@
 #include "game/TriggerRules.h"
 #include "game/UseRules.h"
 #include "game/VtableHook.h"
+#include "game/WayBack.h"
 #include "net/FormsCommand.h"
 
 #include <atomic>
@@ -1032,6 +1034,9 @@ namespace WorldObjects
 				if (!UseRules::EnableSays(PlacedOf(change.ref), change.disabled)) {
 					continue;  // a carryable item gone: a pickup, loot's and drops'
 				}
+				if (WayBack::Opened(change.ref->GetFormID())) {
+					continue;  // our player let out by this game: not the use's doing, and a friend's own wall stands
+				}
 				if (Traps::IsTrap(change.ref)) {
 					continue;  // a trap disabled (a magic trap's gem, a breakaway floor): its own word's
 				}
@@ -1321,7 +1326,7 @@ namespace WorldObjects
 			if (takingBack || a_event.oldContainer == UseRules::OUR_PLAYER || !loans.Lends(a_event.oldContainer, a_event.baseObj)) {
 				return;
 			}
-			const bool placed = a_event.newContainer == 0 && static_cast<bool>(a_event.reference.get());
+			const bool placed = a_event.newContainer == 0 && ContainerEvent::NamedReference(a_event) != 0;
 			std::lock_guard guard{ movesLock };
 			if (lentMoves.size() < MAX_LENT_MOVES) {
 				lentMoves.push_back({ a_event.oldContainer, a_event.baseObj, static_cast<std::uint32_t>(a_event.itemCount), a_event.newContainer, placed });
