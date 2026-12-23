@@ -4,7 +4,7 @@ SkyrimCoop is for playing Skyrim Special Edition through with a few friends: one
 
 [ROADMAP.md](ROADMAP.md) says what is released, what comes next and what is wanted. This page is the feature plan. For each feature it says what players get, how it is meant to be built, what the Fallout 4 sister mod ([F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer)) already does, and in which release it is meant to arrive. It is a draft for the maintainer to review: nothing here is a promise or a date. [PLAN.md](PLAN.md) has the phases and what each must prove; [DESIGN.md](DESIGN.md) has the decisions made so far.
 
-**Where it is today.** The newest version is 0.3.1; [ROADMAP.md](ROADMAP.md) says what is in it. Much of this page is written in the plugin by now and checked by unit tests: movement, actions, faces, riding, furniture, projectiles, NPCs and their fights, doors, quests, conversations, loot, drops, traps, the clock and weather, map markers, fast travel together. Little of it has been seen in a running game. [DESIGN.md](DESIGN.md) says of each part what is written and what has been tested; the *How* lines below are the plan as it was drafted before most of it was written, so where the two differ, DESIGN.md is right.
+**Where it is today.** The newest version is 0.3.3; [ROADMAP.md](ROADMAP.md) says what is in it. Much of this page is written in the plugin by now and checked by unit tests: movement, actions, faces, riding, furniture, projectiles, NPCs and their fights, doors, quests, conversations, loot, drops, traps, the clock and weather, map markers, fast travel together. Little of it has been seen in a running game. [DESIGN.md](DESIGN.md) says of each part what is written and what has been tested; the *How* lines below are the plan as it was drafted before most of it was written, so where the two differ, DESIGN.md is right.
 
 ## How to read this page
 
@@ -115,7 +115,7 @@ The rule from the Fallout 4 mod carries: every NPC is run by exactly one game, e
 
 **Kill moves.** A finishing blow can play its kill move, and friends see it.
 
-*How:* a kill move is a paired animation between the killer and the victim. The killer's game plays it, whoever runs the victim, and says it once; every other game plays the same pair on the two actors that show them ([DESIGN.md](DESIGN.md), "Kill moves and paired animations"). The game picks no kill move on a player who can go down (below); one a mod begins ends in going down. Written, and on in every session; no log up to 0.3.2 shows one playing in a friend's game ([#99](https://github.com/Jolley71717/SkyrimCoop/issues/99)).
+*How:* a kill move is a paired animation between the killer and the victim. The killer's game plays it, whoever runs the victim, and says it once; every other game plays the same pair on the two actors that show them ([DESIGN.md](DESIGN.md), "Kill moves and paired animations"). The game picks no kill move on a player who can go down (below); one a mod begins ends in going down. Written, and on in every session. Since 0.3.3 a friend's kill move plays in your game too, seen on 1.7.104 with bots as the friends, not yet with two people; one on a friend's character isn't shown yet ([#99](https://github.com/Jolley71717/SkyrimCoop/issues/99)).
 
 **Ragdoll and bodies.** The dead fall where they fall and stay there for everyone, so you loot the same body in the same place.
 
@@ -267,7 +267,7 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* the sister mod's pickups and moved objects: pickups disable the reference elsewhere; physics objects settle in the game that moved them, and their resting place is sent.
 
-**Giving and dropping items.** Drop an item near a friend and they can pick it up, with its enchantment, tempering and name. Only one of you can take it.
+**Giving and dropping items.** Drop an item near a friend and they can pick it up, with its enchantment, tempering and name. Only one of you can take it. Since 0.3.3, one that nobody took is in your own saves, where it lay.
 
 *How:* the sister mod's drops: the item is sent with its extra data and placed in the friend's game. Items a player made at run time (their own enchanted gear) are sent whole, since only their game has them.
 
@@ -411,7 +411,7 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 | Conjured creatures and raised dead | partial | v0.2 | L | Like the sister mod's spawns. |
 | Bound weapons | no | v0.2 | S | Gear in a hand. |
 | Shouts | no | v0.2 | L | Slow Time is an open question. |
-| Kill moves | no | v0.3 | XL | Said and played as one pair; no log yet shows one playing in the friend's game. |
+| Kill moves | no | v0.3 | XL | Said and played as one pair; since 0.3.3 seen in the game, with bots as the friends. |
 | Ragdoll and bodies | partial | v0.1 | M | Deaths are shared there; moving bodies to the runner's resting place is new. |
 | Damage and health agreement | shipped | v0.1 | L | The sister mod's numbered damage and answers. |
 | Enemies fight every player | partial | v0.1 | M | Your own armor and perks count here, unlike the sister mod. |
