@@ -191,7 +191,11 @@ namespace Protocol
 	//    door opened are words the session keeps, so a friend without the claw passes it and a late joiner finds it open.
 	// 48: a player's own healing spell on a friend (docs/DESIGN.md "Healing a friend"): a target-actor effect of theirs that
 	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
-	inline constexpr std::uint16_t VERSION = 48;
+	// 49: an NPC's mind in every game (kNpcMinds; docs/DESIGN.md "Magic on NPCs", "In every game"): what calms, frightens,
+	//    enrages, heartens or paralyses an NPC is said by its runner's game, kept by the session and held by its copies; the
+	//    next game to run it goes on with it, and one that joins hears it. A player's effect whose conditions ask of its
+	//    caster is judged in the caster's game (kEffectMet).
+	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -325,6 +329,8 @@ namespace Protocol
 		kLooks = 101,        // both ways: an effect that took hold here on an NPC or our player, for its look; the server names the sender
 		kAllies = 102,       // both ways, reliable: the NPCs a game runs that follow its player, all of them; the server names the player
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
+		// 150 to 154: minds
+		kNpcMinds = 150,     // both ways, reliable: what is on the minds of NPCs a game runs; the server names the runner (0: the session's, to a joiner)
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -4830,8 +4836,9 @@ namespace Protocol
 	{
 		kEffectDual = 1 << 0,  // dual cast
 		kEffectArea = 1 << 1,  // it reached the NPC as an area's (an explosion's, a cone's) target
+		kEffectMet = 1 << 2,   // its conditions ask of its caster (a perk): judged, and met, in the caster's game (protocol 49)
 	};
-	inline constexpr std::uint8_t kEffectAllFlags = kEffectDual | kEffectArea;
+	inline constexpr std::uint8_t kEffectAllFlags = kEffectDual | kEffectArea | kEffectMet;
 	// MagicSystem::CastingSource: left hand, right hand, other (a voice, a power), instant (a scroll, a potion, a trap).
 	inline constexpr std::uint8_t MAX_CASTING_SOURCE = 3;
 
@@ -6322,6 +6329,159 @@ namespace Protocol
 			const auto end = (std::min)(a_entries.size(), at + MAX_TRAP_BATCH);
 			batch.entries.assign(a_entries.begin() + static_cast<std::ptrdiff_t>(at), a_entries.begin() + static_cast<std::ptrdiff_t>(end));
 			out.push_back(Encode(batch, a_type));
+		}
+		return out;
+	}
+
+	// ---- what is on an NPC's mind (protocol 49) ----
+	// docs/DESIGN.md, "Magic on NPCs", "In every game". Which effects: src/game/MindRules.h.
+
+	inline constexpr std::size_t MAX_MINDS = 8;      // effects of one NPC in a message
+	inline constexpr std::size_t MAX_MIND_NPCS = 4;  // NPCs in a message
+
+	// One effect in force. item and index: of which magic item, and which of its effects; item 0: of one the other games
+	// lack (a player's own poison or enchantment), which base, type, casting and area make again. base: the magic effect,
+	// always. magnitude: the item's (a calm's highest level), or the change itself of one that changes a value by it.
+	// seconds: how long it holds from its start; left: how much of that is left, as it is said. caster: the player whose
+	// it is (0: no player's).
+	struct MindEffect
+	{
+		std::uint32_t item = 0;
+		std::uint8_t  index = 0;
+		std::uint32_t base = 0;
+		float         magnitude = 0;
+		std::uint32_t area = 0;
+		std::uint8_t  type = 0;
+		std::uint8_t  casting = 0;
+		std::uint8_t  castingSource = 0;
+		float         seconds = 0;
+		float         left = 0;
+		std::uint32_t caster = 0;
+		bool operator==(const MindEffect&) const = default;
+	};
+
+	// All that is on one NPC's mind (none: nothing any more).
+	struct NpcMind
+	{
+		NpcKey                  key;
+		std::vector<MindEffect> effects;
+		bool                    lacks = false;    // its runner's game was told of effects it does not have (a mod's): they may still hold
+		bool                    leftOut = false;  // such were left out here, for the reader (never from a game: FormTranslate sets it)
+		bool operator==(const NpcMind&) const = default;
+	};
+
+	// runner: 0 from a game; the server names the game that said it (0 to a joiner: the session's word). last: the word of
+	// the game that ran the NPC until a moment ago, set by the server.
+	struct NpcMinds
+	{
+		std::uint32_t        runner = 0;
+		bool                 last = false;
+		std::vector<NpcMind> npcs;
+		bool operator==(const NpcMinds&) const = default;
+	};
+
+	[[nodiscard]] inline bool MindEffectHolds(const MindEffect& a_effect)
+	{
+		return a_effect.base != 0 && IsEffectAmount(a_effect.magnitude) && a_effect.area <= MAX_EFFECT_AREA && a_effect.type <= MAX_SPELL_TYPE &&
+		       a_effect.casting <= MAX_CASTING_TYPE && a_effect.castingSource <= MAX_CASTING_SOURCE && std::isfinite(a_effect.seconds) && std::isfinite(a_effect.left) &&
+		       a_effect.seconds > 0.0f && a_effect.seconds <= static_cast<float>(MAX_EFFECT_SECONDS) && a_effect.left >= 0.0f && a_effect.left <= a_effect.seconds;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const NpcMinds& a_msg)
+	{
+		Writer     w{ MessageType::kNpcMinds };
+		const auto count = (std::min)(a_msg.npcs.size(), MAX_MIND_NPCS);
+		w.U32(a_msg.runner);
+		w.U8(a_msg.last ? 1 : 0);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& npc = a_msg.npcs[i];
+			const auto  effects = (std::min)(npc.effects.size(), MAX_MINDS);
+			WriteKey(w, npc.key);
+			w.U8(static_cast<std::uint8_t>((npc.lacks ? 1 : 0) | (npc.leftOut ? 2 : 0)));
+			w.U8(static_cast<std::uint8_t>(effects));
+			for (std::size_t j = 0; j < effects; ++j) {
+				const auto& effect = npc.effects[j];
+				w.U32(effect.item);
+				w.U8(effect.index);
+				w.U32(effect.base);
+				w.F32(effect.magnitude);
+				w.U32(effect.area);
+				w.U8(effect.type);
+				w.U8(effect.casting);
+				w.U8(effect.castingSource);
+				w.F32(effect.seconds);
+				w.F32(effect.left);
+				w.U32(effect.caster);
+			}
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_MIND_NPCS or MAX_MINDS, no NPC, or an effect that does not hold (MindEffectHolds).
+	inline std::optional<NpcMinds> DecodeNpcMinds(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		NpcMinds msg;
+		msg.runner = r.U32();
+		const auto last = r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || last > 1 || count > MAX_MIND_NPCS) {
+			return std::nullopt;
+		}
+		msg.last = last != 0;
+		msg.npcs.reserve(count);
+		for (std::uint8_t i = 0; i < count; ++i) {
+			NpcMind npc;
+			npc.key = ReadKey(r);
+			const auto flags = r.U8();
+			const auto effects = r.U8();
+			if (!r.Ok() || npc.key.id == 0 || flags > 3 || effects > MAX_MINDS) {
+				return std::nullopt;
+			}
+			npc.lacks = (flags & 1) != 0;
+			npc.leftOut = (flags & 2) != 0;
+			npc.effects.reserve(effects);
+			for (std::uint8_t j = 0; j < effects; ++j) {
+				MindEffect effect;
+				effect.item = r.U32();
+				effect.index = r.U8();
+				effect.base = r.U32();
+				effect.magnitude = r.F32();
+				effect.area = r.U32();
+				effect.type = r.U8();
+				effect.casting = r.U8();
+				effect.castingSource = r.U8();
+				effect.seconds = r.F32();
+				effect.left = r.F32();
+				effect.caster = r.U32();
+				if (!r.Ok() || !MindEffectHolds(effect)) {
+					return std::nullopt;
+				}
+				npc.effects.push_back(effect);
+			}
+			msg.npcs.push_back(std::move(npc));
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t MIND_EFFECT_BYTES = 4 + 1 + 4 + 4 + 4 + 1 + 1 + 1 + 4 + 4 + 4;
+	inline constexpr std::size_t MAX_NPC_MINDS_SIZE = 1 + 4 + 1 + 1 + MAX_MIND_NPCS * (8 + 1 + 1 + MAX_MINDS * MIND_EFFECT_BYTES);
+	static_assert(MAX_NPC_MINDS_SIZE <= 1200, "a message of minds stays one datagram");
+
+	// a_npcs in as many messages as they take.
+	[[nodiscard]] inline std::vector<std::vector<std::uint8_t>> MindMessages(const std::vector<NpcMind>& a_npcs, std::uint32_t a_runner = 0, bool a_last = false)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		for (std::size_t at = 0; at < a_npcs.size(); at += MAX_MIND_NPCS) {
+			NpcMinds   msg{ .runner = a_runner, .last = a_last };
+			const auto end = (std::min)(a_npcs.size(), at + MAX_MIND_NPCS);
+			msg.npcs.assign(a_npcs.begin() + static_cast<std::ptrdiff_t>(at), a_npcs.begin() + static_cast<std::ptrdiff_t>(end));
+			out.push_back(Encode(msg));
 		}
 		return out;
 	}

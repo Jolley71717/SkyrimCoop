@@ -204,6 +204,15 @@ TEST("bot script: a heal on a player, the session's clock and weather magic")
 	CHECK(p.actions[4].on);
 	CHECK(!p.actions[5].on);
 	CHECK(p.actions[6].verb == V::kEndWeather);
+	const auto minds = BotScript::Parse("0 cast 1A2B 4DEEB 0 9\n1 cast 1A2B 7E8E2 1 9.5 met\n2 mind spawn none\n3 mind 1A2B 4DEEB 0 4DEEC 9 60 45.5\n");
+	REQUIRE(minds.error.empty() && minds.actions.size() == 4u);
+	CHECK(minds.actions[0].verb == V::kCast && minds.actions[0].ref == 0x1A2Bu && minds.actions[0].item == 0x4DEEBu && !minds.actions[0].on);
+	CHECK(minds.actions[1].on && minds.actions[1].index == 1);
+	CHECK(minds.actions[2].verb == V::kMind && minds.actions[2].ref == 0u && !minds.actions[2].on);
+	CHECK(minds.actions[3].on && minds.actions[3].ammo == 0x4DEECu && minds.actions[3].count == 60u && minds.actions[3].way == 45.5f);
+	for (const auto* wrong : { "0 cast 1A2B 4DEEB 0\n", "0 cast 1A2B 4DEEB 0 9 maybe\n", "0 mind 1A2B\n", "0 mind 1A2B some\n", "0 mind spawn 4DEEB 0 4DEEC 9 60 61\n" }) {
+		CHECK(!BotScript::Parse(wrong).error.empty());
+	}
 	CHECK(BotScript::Parse("0 healplayer 1 0 75\n").error == "line 1: wants healplayer ID ITEM MAGNITUDE [INDEX]");
 	CHECK(BotScript::Parse("0 clock 3C 81A 24\n").error == "line 1: wants clock WORLD WEATHER [HOUR] (0 to under 24)");
 	CHECK(BotScript::Parse("0 askweather 3C 81A maybe\n").error == "line 1: wants askweather WORLD WEATHER [held|once]");

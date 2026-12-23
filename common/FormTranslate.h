@@ -136,6 +136,7 @@ namespace FormTranslate
 		case MT::kLooks:
 		case MT::kAllies:
 		case MT::kPlayerHits:
+		case MT::kNpcMinds:
 		case MT::kNpcMades:
 		case MT::kKnocks:
 		case MT::kPlayerStatus:
@@ -995,6 +996,18 @@ namespace FormTranslate
 		case MT::kAllies:
 			detail::Apply<Protocol::Allies>(a_packet, ctx, Protocol::DecodeAllies,
 				[&](Protocol::Allies& a_msg) { ctx.Entries(a_msg.npcs, [&](Protocol::NpcKey& a_npc) { return ctx.Npc(a_npc); }); });
+			break;
+		// What is on NPCs' minds: an NPC the other side lacks is left out, and so is an effect of a magic item or a magic
+		// effect it lacks (a mod's; its NPC goes on without that one, marked so: the reader's silence on it is no end of it).
+		case MT::kNpcMinds:
+			detail::Apply<Protocol::NpcMinds>(a_packet, ctx, Protocol::DecodeNpcMinds, [&](Protocol::NpcMinds& a_msg) {
+				ctx.Entries(a_msg.npcs, [&](Protocol::NpcMind& a_npc) { return ctx.Npc(a_npc.key); });
+				for (auto& npc : a_msg.npcs) {
+					const auto had = npc.effects.size();
+					ctx.Entries(npc.effects, [&](Protocol::MindEffect& a_effect) { return (a_effect.item == 0 || ctx.Key(a_effect.item)) && ctx.Key(a_effect.base); });
+					npc.leftOut = npc.leftOut || npc.effects.size() != had;
+				}
+			});
 			break;
 		// What an NPC did to a player, or the sender itself (no NPC to translate): one by an NPC the other side lacks, or of a magic item it lacks (a mod's spell), is left
 		// out; a source it lacks becomes none.

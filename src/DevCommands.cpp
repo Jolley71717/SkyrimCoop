@@ -48,6 +48,7 @@
 #include "game/Pairs.h"
 #include "game/Reactions.h"
 #include "game/Knocks.h"
+#include "game/Minds.h"
 #include "game/Party.h"
 #include "game/SaveCheck.h"
 #include "game/Shots.h"
@@ -576,6 +577,12 @@ namespace DevCommands
 		std::string EffectsCommand(std::string_view a_args)
 		{
 			return Effects::Command(a_args);
+		}
+
+		// minds [<form id>]: what calms, frightens, enrages or paralyses NPCs, held in every game (Minds::Command).
+		std::string MindsCommand(std::string_view a_args)
+		{
+			return Minds::Command(a_args);
 		}
 
 		// damage [reset | on <form id> | ours]: every loss of health dealt here, who to whom and how, and what is counted of it
@@ -1748,6 +1755,13 @@ namespace DevCommands
 			add("healthShare", std::format("{:.3f}", most > 0.0f ? std::clamp(health / most, 0.0f, 1.0f) : 0.0f));
 			add("dead", flag(actor->IsDead()));
 			add("combat", flag(actor->IsInCombat()));
+			// how ready it is to fight and whether it flees, as the engine reckons them now, and the timed effects on its mind
+			const auto mind = [&](RE::ActorValue a_value) { return values ? std::format("{:.0f}", values->GetActorValue(a_value)) : std::string{ "none" }; };
+			add("aggression", mind(RE::ActorValue::kAggression));
+			add("confidence", mind(RE::ActorValue::kConfidence));
+			const auto onMind = Minds::HeldBy(actor);
+			add("minds", std::to_string(onMind.count));
+			add("mindLeft", std::format("{:.0f}", onMind.left));
 			const auto foe = actor->GetActorRuntimeData().currentCombatTarget.get();
 			add("target", Person(foe.get()));
 			// what the game's own answer to an activation goes by, beside the fight and the life state (TESNPC::Activate,
@@ -1834,6 +1848,7 @@ namespace DevCommands
 			{ "shots", ShotsCommand },
 			{ "pairs", PairsCommand },
 			{ "effects", EffectsCommand },
+			{ "minds", MindsCommand },
 			{ "damage", DamageCommand },
 			{ "allies", AlliesCommand },
 			{ "playerhits", PlayerHitsCommand },
