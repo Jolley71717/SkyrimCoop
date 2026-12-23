@@ -2907,6 +2907,7 @@ TEST("quests: a host out of the opening last makes nothing of the others' until 
 	const auto out = part(session, "voidHeardApart(", "NamesApart()");
 	CHECK(out.contains("constbooljoins=NewGame::PlayedTogether();"));
 	CHECK(out.contains("EnterWorld(joins);"));
+	CHECK(read("src/game/NewGame.cpp").contains("boolPlayedTogether(){returnOpeningRules::JoinsSession(watch,together);}"));
 	CHECK(session.contains("QuestSync::Welcomed(playerId,playerId==hostId,a_joins);"));
 	const auto welcomed = part(sync, "voidWelcomed(std::uint32_ta_playerId,boola_host,boola_joins){", "rebase=true;");
 	CHECK(welcomed.contains("host=a_host;"));
@@ -2915,6 +2916,7 @@ TEST("quests: a host out of the opening last makes nothing of the others' until 
 	// Until then a word of another player is dropped, before anything is made or noted of it.
 	CHECK(sync.contains("boolAwaitsReset(){returnQuestRules::AwaitsReset(host,sayWorld,addsWorld,resetsOut);}"));
 	const auto heard = part(sync, "voidHeard(constProtocol::QuestBatch&a_batch){", "voidPlayerJoined(");
+	CHECK(heard.contains("constboolours=a_batch.playerId!=0&&a_batch.playerId==ourId;"));
 	const auto waits = heard.find("if(!ours&&AwaitsReset()){");
 	const auto drops = heard.find("counts.beforeReset+=a_batch.entries.size();return;}", waits);
 	const auto notes = heard.find("view.Heard(entry,ours)");
