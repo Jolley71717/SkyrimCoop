@@ -605,6 +605,11 @@ TEST("pair rules: judge: a stand-in's or a copy's pair plays on a stand-in or a 
 	CHECK(with([](auto& f) { f.victim = Shown::kOurPlayer; }) == Verdict::kVictimOurPlayer);
 	CHECK(with([](auto& f) { f.victimAlive = false; }) == Verdict::kDead);
 	CHECK(with([](auto& f) { f.attackerAlive = false; }) == Verdict::kDead);
+	// An essential NPC we run is not killed by it; one the friend's game runs, and one kept from dying only there, plays.
+	CHECK(with([](auto& f) { f.victim = Shown::kRunHere; f.victimEssential = true; }) == Verdict::kEssential);
+	CHECK(with([](auto& f) { f.victim = Shown::kCopy; f.victimEssential = true; }) == Verdict::kPlay);
+	CHECK(with([](auto& f) { f.victim = Shown::kStandIn; f.victimEssential = true; }) == Verdict::kPlay);
+	CHECK(PairRules::NameOf(Verdict::kEssential) == "essential");
 	CHECK(with([](auto& f) { f.attackerBusy = true; }) == Verdict::kBusy);
 	CHECK(with([](auto& f) { f.victimBusy = true; }) == Verdict::kBusy);
 	CHECK(with([](auto& f) { f.apart = PairRules::PAIR_REACH + 1.0f; }) == Verdict::kFar);
@@ -686,6 +691,26 @@ TEST("pair rules: a kill move's kill: ours kills its victim here, a friend's lea
 	CHECK(OnMoveKill(Whose::kFriends, false, false) == MoveKill::kHeld);
 	CHECK(OnMoveKill(Whose::kOurs, true, false) == MoveKill::kStandIn);
 	CHECK(OnMoveKill(Whose::kFriends, true, false) == MoveKill::kStandIn);
+}
+
+TEST("pair rules: a friend's killing blow in the middle of their move waits for its end, and kills only one that outlived it")
+{
+	using PairRules::Late;
+	const auto t0 = Steady::now();
+	// Put off while it is held in the move; from the last tick it was held, LATE_KILL more.
+	auto at = PairRules::LateKillAt(t0, true, t0);
+	CHECK(at == t0 + PairRules::LATE_KILL);
+	at = PairRules::LateKillAt(at, true, t0 + 3s);
+	CHECK(at == t0 + 3s + PairRules::LATE_KILL);
+	CHECK(PairRules::LateKill(at, false, false, t0 + 3s) == Late::kWait);
+	CHECK(PairRules::LateKillAt(at, false, t0 + 3s + 100ms) == at);  // let go: the time stands
+	CHECK(PairRules::LateKill(at, false, false, at - 1ms) == Late::kWait);
+	CHECK(PairRules::LateKill(at, false, false, at) == Late::kKill);
+	CHECK(PairRules::LateKill(at, false, false, at + PairRules::LATE_FOR - 1ms) == Late::kKill);
+	CHECK(PairRules::LateKill(at, false, false, at + PairRules::LATE_FOR) == Late::kLetBe);  // another game ran it meanwhile
+	CHECK(PairRules::LateKill(at, true, false, t0 + 1s) == Late::kLetBe);                    // the move did it: its death is said at once
+	CHECK(PairRules::LateKill(at, false, true, at) == Late::kLetBe);                         // essential here: it lives
+	CHECK(PairRules::LateKill(at, false, true, at - 1ms) == Late::kWait);
 }
 
 TEST("pair rules: a big body's kill move reaches further: a dragon is no two people")

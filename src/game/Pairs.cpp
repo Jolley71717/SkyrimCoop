@@ -501,7 +501,29 @@ namespace Pairs
 			Shown                    shown = Shown::kNone;
 			RE::NiPointer<RE::Actor> actor;
 			std::uint32_t            player = 0;  // a stand-in's player
+			std::string              why;         // shown is kNone: why, for the log
 		};
+
+		// Why the one a side names is not shown here.
+		std::string WhyNone(const Side& a_side, RE::Actor* a_actor)
+		{
+			if (a_actor) {
+				return a_actor->IsDisabled() ? "disabled here" : "not drawn here";
+			}
+			if (a_side.player != 0) {
+				return "no stand-in here";
+			}
+			if (a_side.npc.IsSpawn()) {
+				return "no copy of it here";
+			}
+			const auto own = RE::TESForm::LookupByID<RE::Actor>(a_side.npc.id);
+			if (!own) {
+				return "no such actor here";
+			}
+			const auto cell = own->GetParentCell();
+			return std::format("this game's own is {}{}", own->IsDisabled() ? "disabled" : own->Is3DLoaded() ? "drawn, no copy" : "not loaded",
+				cell ? std::format(", in cell {:08X}", cell->GetFormID()) : std::string{});
+		}
 
 		Here HereOf(const Side& a_side)
 		{
@@ -519,8 +541,8 @@ namespace Pairs
 				here.actor = NpcSync::ActorOf(a_side.npc);
 				here.shown = !here.actor ? Shown::kNone : NpcSync::RunnerOf(a_side.npc) == ourId.load() ? Shown::kRunHere : Shown::kCopy;
 			}
-			if (here.actor && (here.actor->IsDisabled() || !here.actor->Is3DLoaded())) {
-				here = {};
+			if (!here.actor || here.actor->IsDisabled() || !here.actor->Is3DLoaded()) {
+				here = { .why = WhyNone(a_side, here.actor.get()) };
 			}
 			return here;
 		}
@@ -589,6 +611,7 @@ namespace Pairs
 			if (attacker.actor && victim.actor) {
 				facts.attackerAlive = !attacker.actor->IsDead();
 				facts.victimAlive = !victim.actor->IsDead();
+				facts.victimEssential = victim.actor->IsEssential();
 				facts.attackerBusy = Busy(attacker.actor.get());
 				facts.victimBusy = Busy(victim.actor.get());
 				facts.apart = attacker.actor->GetPosition().GetDistance(victim.actor->GetPosition());
@@ -599,7 +622,17 @@ namespace Pairs
 			counts.verdicts.Add(verdict);
 			if (verdict != Verdict::kPlay) {
 				const auto why = PairRules::NameOf(verdict);  // (outside the log call: its guard reads "NameOf(" as a player's name)
-				logs::info("Pairs: not played ({}): {} from player {} ({:.0f} u apart, {:.0f} u from where it began)", why, PairText(a_pair), a_sender, facts.apart, facts.drift);
+				// Only what was measured: the two actors' places when both are here, and our player's distance when one is (it began in this space then).
+				std::string how;
+				if (attacker.actor && victim.actor) {
+					how = std::format("{:.0f} u apart, {:.0f} u from where it began", facts.apart, facts.drift);
+				} else {
+					how = (attacker.actor ? std::string{} : "attacker: " + attacker.why) + (attacker.actor || victim.actor ? "" : ", ") + (victim.actor ? std::string{} : "victim: " + victim.why);
+				}
+				const auto player = RE::PlayerCharacter::GetSingleton();
+				const auto from = player && (attacker.actor || victim.actor) ? std::format("our player {:.0f} u from it", player->GetPosition().GetDistance({ a_pair.x, a_pair.y, a_pair.z })) :
+				                                                               std::string{ "our player's distance not known" };
+				logs::info("Pairs: not played ({}): {} from player {} ({}; {})", why, PairText(a_pair), a_sender, how, from);
 				return;
 			}
 			if (!PlayPaired(attacker.actor.get(), idle, victim.actor.get())) {

@@ -77,8 +77,6 @@ namespace NpcSync
 
 		// A friend's hit on an NPC we run counts as theirs at its death for this long (its killer, for the others).
 		constexpr auto KILLER_HOLD = 5s;
-		// The engine's kill at a kill move's end comes from its task queue: given this long after the pair is let go.
-		constexpr auto MOVE_KILL_WAIT = 500ms;
 
 		// Every NPC this game has loaded and shares, whoever runs it (main thread).
 		struct Loaded
@@ -2723,15 +2721,14 @@ namespace NpcSync
 				// A friend's kill move on it, whose killing blow came while the move still plays here: the move kills it at its end
 				// (their stand-in its killer), and it is killed here only when it did not. Nothing is said of its health meanwhile.
 				if (npc.moveKill) {
-					if (Pairs::Held(actor.get())) {
-						npc.moveKill->until = a_now + MOVE_KILL_WAIT;
-					}
-					if (!actor->IsDead() && a_now < npc.moveKill->until) {
+					npc.moveKill->until = PairRules::LateKillAt(npc.moveKill->until, Pairs::Held(actor.get()), a_now);
+					const auto late = PairRules::LateKill(npc.moveKill->until, actor->IsDead(), actor->IsEssential(), a_now);
+					if (late == PairRules::Late::kWait) {
 						continue;
 					}
 					const auto kill = *std::exchange(npc.moveKill, std::nullopt);
-					// long past: another game ran it since (this game answered the blow, so the server gave it that game)
-					if (!actor->IsDead() && !actor->IsEssential() && a_now - kill.until < KILLER_HOLD) {
+					if (late == PairRules::Late::kKill) {
+						const OnWord             word;  // the friend's kill: no script's, whoever is named
 						RE::NiPointer<RE::Actor> hold;
 						logs::info("NPCs: {:08X} outlived player {}'s kill move here: killed for it", key.id, kill.by);
 						actor->KillImpl(ActorOfPlayer(kill.by, hold), 0.0f, true, false);
@@ -3358,7 +3355,7 @@ namespace NpcSync
 				// Their kill move still plays here on it (their word came ahead of the move, which is played the stand-ins' delay
 				// behind): it dies in it, once, not in the middle of it (SendFates).
 				if (killing && Pairs::Held(actor.get()) && !actor->IsEssential()) {
-					run.moveKill = Loaded::MoveKill{ .by = script ? 0 : a_msg.hitter, .until = now + MOVE_KILL_WAIT };
+					run.moveKill = Loaded::MoveKill{ .by = script ? 0 : a_msg.hitter, .until = PairRules::LateKillAt(now, true, now) };
 					answer.verdict = Protocol::HitVerdict::kApplied;
 					answer.share = 0.0f;
 					answer.blow = hit.share;

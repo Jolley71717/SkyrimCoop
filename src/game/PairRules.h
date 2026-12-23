@@ -502,6 +502,7 @@ namespace PairRules
 		bool  victimAlive = true;
 		bool  attackerBusy = false;  // already in a pair (a kill move, or held by one here), or in furniture or a saddle
 		bool  victimBusy = false;
+		bool  victimEssential = false;  // kept from dying: the engine never picks a kill move on one (+674030)
 		float apart = 0.0f;           // u: between the two actors here
 		float more = 0.0f;            // u: how much further their bodies reach than two people's (MoreReach)
 		float drift = 0.0f;           // u: the attacker here from where the pair began
@@ -523,10 +524,11 @@ namespace PairRules
 		kFar,
 		kNoIdle,
 		kFull,            // MAX_HELD actors held already: not played, rather than played unheld and pulled apart by its states
+		kEssential,       // an NPC we run that is essential here: a move that kills it would leave it lying in its pose, alive
 		kCount,
 	};
 	inline constexpr std::array<std::string_view, static_cast<std::size_t>(Verdict::kCount)> VERDICT_NAMES{ "play", "noAttacker", "noVictim", "attackerOurs",
-		"victimOurPlayer", "victimOurs", "dead", "busy", "far", "noIdle", "full" };
+		"victimOurPlayer", "victimOurs", "dead", "busy", "far", "noIdle", "full", "essential" };
 
 	[[nodiscard]] constexpr std::string_view NameOf(Verdict a_verdict)
 	{
@@ -560,6 +562,9 @@ namespace PairRules
 		}
 		if (!a_facts.attackerAlive || !a_facts.victimAlive) {
 			return Verdict::kDead;
+		}
+		if (a_facts.victim == Shown::kRunHere && a_facts.victimEssential) {
+			return Verdict::kEssential;
 		}
 		if (a_facts.attackerBusy || a_facts.victimBusy) {
 			return Verdict::kBusy;
@@ -669,6 +674,33 @@ namespace PairRules
 			return MoveKill::kStandIn;
 		}
 		return a_whose == Whose::kOurs && !a_friendsCompanion ? MoveKill::kDies : MoveKill::kHeld;
+	}
+
+	// A friend's killing blow on an NPC we run, come while their kill move still plays here on it: the move kills it at its
+	// end, and it is killed here only when the move did not, LATE_KILL after both were let go. Past LATE_FOR more it is let
+	// be: another game ran it meanwhile (this game answered the blow, so the server gave it that game).
+	inline constexpr auto LATE_KILL = 500ms;
+	inline constexpr auto LATE_FOR = 5s;
+
+	// When it is killed here if the move does not do it: put off for as long as it is held in the move.
+	[[nodiscard]] constexpr Clock::time_point LateKillAt(Clock::time_point a_at, bool a_held, Clock::time_point a_now) { return a_held ? a_now + LATE_KILL : a_at; }
+
+	enum class Late : std::uint8_t
+	{
+		kWait,   // the move may still do it: nothing is said of its health
+		kKill,   // it outlived the move: killed now
+		kLetBe,  // dead of it, essential here, or too late
+	};
+
+	[[nodiscard]] constexpr Late LateKill(Clock::time_point a_at, bool a_dead, bool a_essential, Clock::time_point a_now)
+	{
+		if (a_dead) {
+			return Late::kLetBe;
+		}
+		if (a_now < a_at) {
+			return Late::kWait;
+		}
+		return a_essential || a_now - a_at >= LATE_FOR ? Late::kLetBe : Late::kKill;
 	}
 
 	// One pair played here, from its play: a_in, whether either actor is in it now (a kill move's flag; for a pair that
