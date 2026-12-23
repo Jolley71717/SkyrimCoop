@@ -781,9 +781,10 @@ namespace UseRules
 	inline constexpr auto PIECE_FLIP_SPAN = std::chrono::minutes(1);
 	inline constexpr std::size_t PIECE_FLIPS = 3;
 
-	// Whether an animation a kept piece played later in a friend's game is to be made here: not on a piece loaded here, whose
-	// script runs here too, unless an older one waits for it still.
-	[[nodiscard]] constexpr bool TakesFollowed(bool a_loaded, bool a_olderWaits) { return !a_loaded || a_olderWaits; }
+	// Whether an animation a kept piece played later in a friend's game is to be made here. Not on a piece loaded here whose last
+	// animation happened here too (a_lived, PieceWatch::Lived): its script plays the later one itself. One that came in only
+	// after the use has its pose from a word, and no script here to end it. An older one that waits still is replaced.
+	[[nodiscard]] constexpr bool TakesFollowed(bool a_loaded, bool a_olderWaits, bool a_lived) { return !a_loaded || a_olderWaits || !a_lived; }
 
 	// The pieces a use once switched or moved, while they are loaded here: whatever changes one later (a timer of its script, a
 	// quest, the console) is the last word on it too. Read again every scan; a piece not read in a scan is not loaded any more.
@@ -804,7 +805,13 @@ namespace UseRules
 		}
 		void End()
 		{
-			std::erase_if(last, [&](const auto& a_e) { return a_e.second.generation != generation; });
+			std::erase_if(last, [&](const auto& a_e) {
+				if (a_e.second.generation == generation) {
+					return false;
+				}
+				lived.erase(a_e.first);
+				return true;
+			});
 		}
 
 		// Made so here, or said already: no change of the piece's own.
@@ -825,6 +832,10 @@ namespace UseRules
 			}
 		}
 
+		// An animation of it happened here, by a use or its own script, not by a word made: until it is not loaded any more.
+		void Live(std::uint32_t a_ref) { lived.insert(a_ref); }
+		[[nodiscard]] bool Lived(std::uint32_t a_ref) const { return lived.contains(a_ref); }
+
 		// Whether a switching of it seen now is said to the session. In a friend's game a script may switch a piece by that
 		// player's own quests as it loads, or right after the session's word: that is their game's alone. The host's counts.
 		[[nodiscard]] bool MaySay(std::uint32_t a_ref, bool a_host, Clock::time_point a_now) const
@@ -840,7 +851,11 @@ namespace UseRules
 			return it != last.end() && a_now - it->second.since >= PIECE_SETTLE;
 		}
 
-		void Clear() { last.clear(); }
+		void Clear()
+		{
+			last.clear();
+			lived.clear();
+		}
 
 	private:
 		struct Entry
@@ -851,27 +866,57 @@ namespace UseRules
 			std::optional<Clock::time_point> made;
 		};
 		std::unordered_map<std::uint32_t, Entry> last;
+		std::unordered_set<std::uint32_t>        lived;
 		std::uint64_t                            generation = 0;
 	};
 
 	// Two games whose scripts want a piece otherwise would switch it back and forth for ever: past PIECE_FLIPS opposite
 	// switchings within PIECE_FLIP_SPAN, the session's words and its own changes alike, a game says it no more until it has
-	// come to rest.
+	// come to rest. The host's game says then how it is in its world, once for a piece (Rested).
 	class PieceFlips
 	{
 	public:
-		// It was switched here now. Whether that may be said.
-		bool Note(std::uint32_t a_ref, bool a_disabled, Clock::time_point a_now)
+		enum class By : std::uint8_t
 		{
-			std::erase_if(pieces, [&](const auto& a_e) { return a_now - a_e.second.last >= PIECE_FLIP_SPAN; });
-			const auto [it, added] = pieces.try_emplace(a_ref, Entry{ a_disabled, a_now, {} });
+			kWord,  // the session's word on it, made here
+			kSelf,  // its own change
+		};
+		// It was switched here now. a_friendsUse: while a friend's use is being made here, which may switch it to and fro: not
+		// counted. Whether a change of its own may be said.
+		bool Note(std::uint32_t a_ref, bool a_disabled, By a_by, bool a_friendsUse, Clock::time_point a_now)
+		{
+			std::erase_if(pieces, [&](const auto& a_e) { return !a_e.second.unsaid && a_now - a_e.second.last >= PIECE_FLIP_SPAN; });
+			const auto [it, added] = pieces.try_emplace(a_ref, Entry{ .disabled = a_disabled });
 			auto& piece = it->second;
 			std::erase_if(piece.flips, [&](Clock::time_point a_at) { return a_now - a_at >= PIECE_FLIP_SPAN; });
-			if (!added && std::exchange(piece.disabled, a_disabled) != a_disabled) {
+			if (std::exchange(piece.disabled, a_disabled) != a_disabled && !a_friendsUse) {
 				piece.flips.push_back(a_now);
 			}
 			piece.last = a_now;
-			return piece.flips.size() <= PIECE_FLIPS;
+			const bool may = piece.flips.size() <= PIECE_FLIPS;
+			piece.unsaid = a_by == By::kSelf && !may;
+			return may;
+		}
+		// A use did it: its word is the session's newest, so nothing is left to be said.
+		void Used(std::uint32_t a_ref)
+		{
+			if (const auto it = pieces.find(a_ref); it != pieces.end()) {
+				it->second.unsaid = false;
+			}
+		}
+		// The pieces at rest whose last change was not said, and whether each is disabled: once for each piece.
+		[[nodiscard]] std::vector<std::pair<std::uint32_t, bool>> Rested(Clock::time_point a_now)
+		{
+			std::vector<std::pair<std::uint32_t, bool>> out;
+			for (auto& [ref, piece] : pieces) {
+				if (piece.unsaid && a_now - piece.last >= PIECE_FLIP_SPAN) {
+					piece.unsaid = false;
+					if (rested.insert(ref).second) {
+						out.emplace_back(ref, piece.disabled);
+					}
+				}
+			}
+			return out;
 		}
 		// Whether to log that it isn't said: once for a piece.
 		bool Log(std::uint32_t a_ref) { return logged.insert(a_ref).second; }
@@ -879,17 +924,20 @@ namespace UseRules
 		{
 			pieces.clear();
 			logged.clear();
+			rested.clear();
 		}
 
 	private:
 		struct Entry
 		{
 			bool                           disabled = false;
+			bool                           unsaid = false;
 			Clock::time_point              last{};
 			std::vector<Clock::time_point> flips;
 		};
 		std::unordered_map<std::uint32_t, Entry> pieces;
 		std::unordered_set<std::uint32_t>        logged;
+		std::unordered_set<std::uint32_t>        rested;
 	};
 
 	// What followed pieces came to, to be said: the newest of each piece's parts, together every PIECE_SAY_EVERY, and not while

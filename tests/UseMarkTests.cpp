@@ -485,16 +485,16 @@ TEST("followed piece: a gate opened by a friend's use while the host is away, th
 	record.Note(Mark(GATE, UseMark::kUnknown, "Open"), true);
 	const auto heard = MarksIn(f.fake->Take(1));
 	REQUIRE(heard.size() == 1);
-	CHECK(UseRules::TakesFollowed(false, true));
+	CHECK(UseRules::TakesFollowed(false, true, true));
 	(void)waiting.Add(heard[0]);
 	record.Note(heard[0], true);
 	CHECK((waiting.All() == std::vector{ Mark(GATE, UseMark::kUnknown, "Close") }));
 	REQUIRE(record.FindMark(GATE));
 	CHECK(record.FindMark(GATE)->Of(true) == Mark(GATE, UseMark::kUnknown, "Close"));
 	// Loaded there, its own script closes it: not a second time. One whose older word waits still takes the newer.
-	CHECK(!UseRules::TakesFollowed(true, false));
-	CHECK(UseRules::TakesFollowed(true, true));
-	CHECK(UseRules::TakesFollowed(false, false));
+	CHECK(!UseRules::TakesFollowed(true, false, true));
+	CHECK(UseRules::TakesFollowed(true, true, true));
+	CHECK(UseRules::TakesFollowed(false, false, true));
 }
 
 TEST("piece watch: what a friend's own script switches as the piece loads or against the session's word is not said; the host's is")
@@ -523,44 +523,121 @@ TEST("piece watch: what a friend's own script switches as the piece loads or aga
 TEST("piece flips: two games whose scripts want a piece otherwise stop saying it, and it is said again once it has rested")
 {
 	using namespace std::chrono_literals;
+	using By = UseRules::PieceFlips::By;
 	auto                 now = UseRules::Clock::time_point{} + 1h;
 	UseRules::PieceFlips on;   // its script enables the piece whenever it is disabled
 	UseRules::PieceFlips off;  // ... and the other's disables it
 	int                  said = 0;
-	bool                 going = off.Note(WALL, true, now);
+	bool                 going = off.Note(WALL, true, By::kSelf, false, now);
 	while (going && said < 100) {
 		++said;
 		now += 3s;
-		(void)on.Note(WALL, true, now);
-		going = on.Note(WALL, false, now);
+		(void)on.Note(WALL, true, By::kWord, false, now);
+		going = on.Note(WALL, false, By::kSelf, false, now);
 		if (!going) {
 			break;
 		}
 		++said;
 		now += 3s;
-		(void)off.Note(WALL, false, now);
-		going = off.Note(WALL, true, now);
+		(void)off.Note(WALL, false, By::kWord, false, now);
+		going = off.Note(WALL, true, By::kSelf, false, now);
 	}
 	CHECK(said == 4);
 	CHECK(on.Log(WALL));
 	CHECK(!on.Log(WALL));
 	CHECK(on.Log(GATE));
-	CHECK(on.Note(GATE, true, now));  // each piece on its own
-	CHECK(on.Note(WALL, true, now + 61s));
-	CHECK(off.Note(WALL, true, now + 61s));
+	CHECK(on.Note(GATE, true, By::kSelf, false, now));  // each piece on its own
+	CHECK(on.Note(WALL, true, By::kSelf, false, now + 61s));
+	CHECK(off.Note(WALL, true, By::kSelf, false, now + 61s));
 	// At rest for a minute, the next switching is a first one again, not an opposite one.
 	UseRules::PieceFlips rested;
-	CHECK(rested.Note(WALL, true, now));
+	CHECK(rested.Note(WALL, true, By::kSelf, false, now));
 	bool way = false;
 	for (int i = 0; i < 4; ++i, way = !way) {
-		CHECK(rested.Note(WALL, way, now + 61s + i * 1s));
+		CHECK(rested.Note(WALL, way, By::kSelf, false, now + 61s + i * 1s));
 	}
-	CHECK(!rested.Note(WALL, way, now + 65s));
+	CHECK(!rested.Note(WALL, way, By::kSelf, false, now + 65s));
 	// The same way each time, as a use's gate that a timer shuts in every game: never stopped.
 	UseRules::PieceFlips timer;
 	for (int i = 0; i < 20; ++i) {
-		CHECK(timer.Note(GATE, true, now + i * 2s));
+		CHECK(timer.Note(GATE, true, By::kSelf, false, now + i * 2s));
 	}
+}
+
+TEST("piece flips: once a piece switched back and forth rests, the host says how it is in its world, once")
+{
+	using namespace std::chrono_literals;
+	using By = UseRules::PieceFlips::By;
+	const auto                                        start = UseRules::Clock::time_point{} + 1h;
+	const std::vector<std::pair<std::uint32_t, bool>> none;
+	UseRules::PieceFlips                              host;  // its script disables the wall, a friend's enables it
+	const auto fight = [&](UseRules::Clock::time_point a_at) {
+		bool said = true;
+		for (int i = 0; i < 5; ++i) {
+			said = host.Note(WALL, i % 2 == 0, i % 2 == 0 ? By::kSelf : By::kWord, false, a_at + i * 1s);
+		}
+		return said;
+	};
+	CHECK(!fight(start));  // the session was told enabled last, and it is disabled here
+	CHECK(host.Rested(start + 63s) == none);
+	CHECK(host.Note(GATE, true, By::kSelf, false, start + 64s));  // another piece's change meanwhile loses nothing
+	CHECK((host.Rested(start + 64s) == std::vector<std::pair<std::uint32_t, bool>>{ { WALL, true } }));
+	CHECK(host.Rested(start + 200s) == none);
+	CHECK(!fight(start + 300s));
+	CHECK(host.Rested(start + 400s) == none);  // once: a slow script of a friend's would begin it anew each time
+	host.Clear();
+	CHECK(!fight(start));
+	host.Used(WALL);  // a use's word is newer
+	CHECK(host.Rested(start + 100s) == none);
+	host.Clear();
+	CHECK(!fight(start));
+	CHECK(!host.Note(WALL, false, By::kWord, false, start + 5s));  // it stands as the session says
+	CHECK(host.Rested(start + 100s) == none);
+}
+
+TEST("piece flips: switchings while a friend's use is being made are not counted")
+{
+	using namespace std::chrono_literals;
+	using By = UseRules::PieceFlips::By;
+	const auto           start = UseRules::Clock::time_point{} + 1h;
+	UseRules::PieceFlips flips;
+	for (int i = 0; i < 20; ++i) {
+		CHECK(flips.Note(WALL, i % 2 == 0, By::kSelf, true, start + i * 1s));
+	}
+	// ... but how it stands is known: the next one the same way is no opposite one.
+	CHECK(flips.Note(WALL, false, By::kSelf, false, start + 21s));
+	for (int i = 0; i < 3; ++i) {
+		CHECK(flips.Note(WALL, i % 2 == 0, By::kSelf, false, start + 22s + i * 1s));
+	}
+	CHECK(!flips.Note(WALL, false, By::kSelf, false, start + 25s));
+}
+
+TEST("piece watch: who comes to a gate between a use and its script's later animation has that one made; who saw the use does not")
+{
+	using namespace std::chrono_literals;
+	const auto           now = UseRules::Clock::time_point{} + 1h;
+	UseRules::PieceWatch watch;
+	const auto           scan = [&](bool a_gate, UseRules::Clock::time_point a_at) {
+		watch.Begin();
+		if (a_gate) {
+			(void)watch.Read(GATE, false, UseMark::kUnknown, a_at);
+		}
+		watch.End();
+	};
+	const auto takes = [&] { return UseRules::TakesFollowed(true, false, watch.Lived(GATE)); };
+	scan(true, now);
+	watch.Made(Mark(GATE, UseMark::kUnknown, "Open"), now + 1s);  // the session's word, as we came in
+	CHECK(takes());
+	watch.Live(GATE);  // a use, with the gate loaded here: its script runs here
+	CHECK(!takes());
+	scan(true, now + 2s);
+	CHECK(!takes());
+	scan(false, now + 3s);  // we left
+	scan(true, now + 4s);
+	CHECK(takes());
+	watch.Live(GATE);
+	watch.Clear();  // a load
+	CHECK(takes());
 }
 
 TEST("piece watch: a change is read against the last read, or first against this world's record when that may be trusted")
@@ -742,6 +819,8 @@ TEST("use marks: in the game, no word of the host's last world is made, what wai
 	CHECK(has("if (mirror.Awaits(a_mark.ref)) {\n\t\t\t\treturn a_mark;"));
 	CHECK(has("if (Traps::IsTrap(ref) || QuestHolds(ref))"));
 	CHECK(has("WorldObjects::HeardMarks(*msg, true);"));
+	CHECK(has("if (!a_mark.event.empty()) {\n\t\t\t\tpieceWatch.Live(a_mark.ref);"));
+	CHECK(has("for (const auto& [id, disabled] : pieceFlips.Rested(a_now))"));
 	CHECK(has("if (!pieceWatch.MaySay(a_effect.ref, WorldRecord::Hosts(), a_now))"));
 	CHECK(has("pieceSays.Clear();\n\t\t\tpieceFlips.Clear();"));
 }
