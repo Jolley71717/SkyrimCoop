@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 
+#include <chrono>
 #include <compare>
 #include <cstdint>
 #include <map>
@@ -14,10 +15,17 @@
 // runner it is, that runner named), and gives a joiner every ride the session has. A player who leaves takes every ride their game said with them: the others hear each one end.
 // Past a sender's budget a change is still kept and owed (Owe): the server's loop passes the newest of it on once the
 // budget has room, so an end of a ride is never lost. The same book keeps who is in what furniture (kSits,
-// common/SitBook.h): a sit is said, passed on, owed and ended as a ride is. No game and no network here:
-// tests/RideTests.cpp, tests/SitTests.cpp.
+// common/SitBook.h): a sit is said, passed on, owed and ended as a ride is.
+// A game lets go of an NPC before it says that NPC's ride ended, and by then the ride is not its to say. So the ride of an
+// NPC let go of (Left) waits LEFT_WAIT for whoever runs it next, the same game too, to say it anew (counted
+// again from the moment that game has it: Granted), and then ends (Overdue); a deleted one's ends at once (Gone).
+// No game and no network here: tests/RideTests.cpp, tests/SitTests.cpp.
 namespace RideBook
 {
+	using Clock = std::chrono::steady_clock;
+	// As long as the games keep a rider in its saddle while its runner changes (src/game/RideRules.h, HANDOVER_WAIT).
+	inline constexpr std::chrono::milliseconds LEFT_WAIT{ 3000 };
+
 	// Who rides (or sits): a player (npc none), or an NPC (player 0).
 	struct Rider
 	{
@@ -67,11 +75,13 @@ namespace RideBook
 				}
 				const auto rider = RiderOf(ride);
 				const auto held = rides.find(rider);
+				const bool waited = left.erase(rider) != 0;  // its runner's word of it now: it waits for none
 				if (ride.on) {
 					// The same ride from the same game is no change. From another game it is: the NPC was handed to that
 					// game (its runner now), so the book holds it as that game's (a leave of the old runner does not end
-					// it) and every other game, the old runner's too, hears it with its new sender.
-					if (held != rides.end() && held->second.ride == ride && held->second.sender == a_sender) {
+					// it) and every other game, the old runner's too, hears it with its new sender. Nor is it the
+					// same once its NPC was let go of: said anew.
+					if (!waited && held != rides.end() && held->second.ride == ride && held->second.sender == a_sender) {
 						continue;
 					}
 					rides[rider] = Held{ ride, a_sender };
@@ -114,12 +124,44 @@ namespace RideBook
 			return out;
 		}
 
-		// An NPC's end: its ride (or sit) ends, returned to pass on. Its game says no end of it that would be taken (it let go
-		// of the NPC first), and its key may be the next spawn's.
+		// Nobody runs a_npc now: its ride, if any, waits to be said anew.
+		void Left(const Protocol::NpcKey& a_npc, Clock::time_point a_now)
+		{
+			if (const Rider rider{ 0, a_npc }; rides.contains(rider)) {
+				left.try_emplace(rider, a_now);
+			}
+		}
+
+		// Someone runs a_npc now: a ride that waits has the whole wait again, for its runner's word.
+		void Granted(const Protocol::NpcKey& a_npc, Clock::time_point a_now)
+		{
+			if (const auto it = left.find(Rider{ 0, a_npc }); it != left.end()) {
+				it->second = a_now;
+			}
+		}
+
+		// The rides that waited a_wait for that and were not said: they end, returned to pass on.
+		std::vector<Item> Overdue(Clock::time_point a_now, Clock::duration a_wait)
+		{
+			std::vector<Item> out;
+			for (auto it = left.begin(); it != left.end();) {
+				if (a_now - it->second < a_wait) {
+					++it;
+					continue;
+				}
+				End(it->first, out);
+				it = left.erase(it);
+			}
+			return out;
+		}
+
+		// a_npc is deleted: its ride ends now, returned to pass on.
 		std::vector<Item> Gone(const Protocol::NpcKey& a_npc)
 		{
-			const Rider rider{ 0, a_npc };
-			return rides.erase(rider) != 0 ? std::vector<Item>{ EndOf<Item>(rider) } : std::vector<Item>{};
+			const Rider       rider{ 0, a_npc };
+			std::vector<Item> out;
+			End(rider, out);
+			return out;
 		}
 
 		// A change of a_sender's held back by its budget: its newest state goes later (Owed).
@@ -149,6 +191,7 @@ namespace RideBook
 		void Clear()
 		{
 			rides.clear();
+			left.clear();
 			owed.clear();
 		}
 
@@ -156,12 +199,24 @@ namespace RideBook
 		[[nodiscard]] std::uint64_t Refused() const { return refused; }
 
 	private:
+		// A ride the server ends itself; a change of it still owed is told by that end.
+		void End(const Rider& a_rider, std::vector<Item>& a_out)
+		{
+			if (rides.erase(a_rider) != 0) {
+				a_out.push_back(EndOf<Item>(a_rider));
+			}
+			for (auto& [sender, riders] : owed) {
+				riders.erase(a_rider);
+			}
+		}
+
 		struct Held
 		{
 			Item          ride;
 			std::uint32_t sender = 0;
 		};
 		std::map<Rider, Held>                        rides;
+		std::map<Rider, Clock::time_point>           left;  // whose NPC was let go of, and when
 		std::map<std::uint32_t, std::set<Rider>>     owed;
 		std::uint64_t                                refused = 0;
 	};

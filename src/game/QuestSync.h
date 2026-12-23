@@ -84,8 +84,9 @@ namespace QuestSync
 	void BeforeLoad();
 
 	// A save was loaded or a new game started: the host's game says its world again; a friend's asks for the session's
-	// word again and makes what its save is behind on.
-	void AfterLoad();
+	// word again and makes what its save is behind on. A load that failed (a_worked false)
+	// changes nothing: the game refuses a save before it touches the world our player is in.
+	void AfterLoad(bool a_worked);
 
 	// The co-save: the radiant jobs this game runs for the session's runs as it saves, so that a load of that save stops
 	// each one no run of the session claims (a job left running for a run that is over). Read before AfterLoad; a revert
