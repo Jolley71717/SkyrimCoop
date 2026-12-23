@@ -39,7 +39,9 @@ player's place is Riverwood's bridge in Tamriel.
 
 Exit code: 0 every check passed (with `-NoGame`, but for the game's own), 1 a FAIL, 2 the lane did not run or checked
 nothing, 3 no FAIL but checks were SKIPped for want of a game. A 3 is no pass. 4: the lane
-stopped half-way (STOPPED) because its scene was gone: our player died, or the game loaded a save the lane did not ask for.
+stopped half-way (STOPPED) because its scene was gone: our player died, the game loaded a save the lane did not ask for, the
+set-up was not there, or the lane itself is at fault (a bot at a place our player has left, a `moveto` to nothing). A 4 is no verdict: the lane is played again. A game that is gone or no longer answers is a FAIL (1) in every
+step, a set-up too.
 
 ## Checks that cannot pass on nothing
 
@@ -91,8 +93,31 @@ When a copy was held somewhere, `dev 'ground around X,Y,Z'` with the place it st
 
 **Saves.** A lane saves only as `console save SkyrimCoopLane<name>`, or has the game save by itself (`savenow quick`, `savenow auto`, `savenow on` for its autosave as our player travels, `savenow menu` as the pause menu's New Save; the runner puts the autosaves back with `savenow off`), which is not begun where a save of that kind lies. It is not begun while a file of that name is there, whatever its
 ending and capitals, or while the folder cannot be looked at; at the end its save is moved into the run's folder, never deleted.
-`need newest SkyrimCoopLane<name>` goes before anything that may kill our player: that save is the newest there and the game's
-autosaves read as off in both ini files, or the lane stops before the death. From then on a load of any other save stops it.
+`need newest <save>` goes before anything that may kill our player: that save is the newest there and the game's autosaves read
+as off in both ini files, or the lane stops before the death. From then on a load of any other save stops it. A save that a death
+is to load is named `Save1_00000000_1_4C616E65_SkyrimCoopLane<name>_000001_20260101000000_1_1`, the shape of the game's own names:
+the game reads the mark of a game with mods from the third part, and with mods loaded and no mark there it asks whether to go on
+loading and waits, our player dead behind the question. A death no line meant stops the lane.
+
+**Our player's death.** A lane whose player dies without a line that meant it is stopped (exit 4), whether or not the game then
+loads: what follows would be judged with a dead player. The runner reads the game's log after each line, and the life state after
+each FAIL, at each step's end and at the lane's end. `dev console player.kill` means one death. Where something else is to kill
+our player (a bleed-out nobody ends), `may die -- <why>` goes before it and means one too. A death that is meant ends in its load
+within its own step: our player still dead as the step ends is a FAIL and ends the lane, and one that never came gives no later
+death leave.
+
+**A step called `setup`** shows that the lane's own scene works before anything is judged. What fails in it is printed as
+`NO SET-UP`, never as a FAIL, and the lane stops there (exit 4). It says that nothing of the mod was judged, not that the mod is
+free of the fault: it runs in the set-up too.
+
+**Where a bot stands.** A bot given no `--cell` and `--worldspace` stands with our player. `$CELL` `$WS` `$X` `$Y` `$Z` are read
+at the join, and again before such a bot when our player is by then in another cell or worldspace, or more than a cell away
+outdoors; the runner says so. While our game is in no world (its main menu) they stay. Those a lane sets itself (`set CELL 'where' ...`) stay as it set them: when they name another cell
+or worldspace than our player's, the lane stops as its own fault (exit 4) with both places named. A friend who is to be
+elsewhere gets `--cell` and `--worldspace`.
+
+A `moveto` to a reference the game does not hold stops the lane the same way, the reference named: the console says "ran" and moves
+nobody. One that is not persistent is there only once its cell is loaded: go to the cell first.
 
 A ref is a form id in hex, a `$NAME`, or `name:<text>`: `describe name:<text>` names the nearest loaded actor whose
 name, in lower case, holds the text, and the runner reads its `id=`. A friend's stand-in has no fixed id: a lane takes
