@@ -175,6 +175,12 @@ namespace QuestRules
 		return !std::ranges::search(text, TAG, [](char a_a, char a_b) { return (a_a >= 'A' && a_a <= 'Z' ? a_a + ('a' - 'A') : a_a) == a_b; }).empty();
 	}
 
+	// The host's game has its world to say (a_due): its reset goes first, except after a new game started together (a_adds),
+	// whose host adds to what the session has, and sends none.
+	[[nodiscard]] constexpr bool ResetDue(bool a_host, bool a_due, bool a_adds) { return a_host && a_due && !a_adds; }
+	// Until that reset is back (a_out: those on their way) what the others are heard to have done was in the world before.
+	[[nodiscard]] constexpr bool AwaitsReset(bool a_host, bool a_due, bool a_adds, std::uint32_t a_out) { return ResetDue(a_host, a_due, a_adds) || (a_host && a_out != 0); }
+
 	// Whether a quest runs once: marked so, or started with the game and not one that sets its stages again.
 	[[nodiscard]] constexpr bool RunsOnce(std::uint16_t a_flags)
 	{

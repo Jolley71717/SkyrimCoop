@@ -106,7 +106,7 @@ namespace QuestSync
 	[[nodiscard]] bool HostsWorld();
 	// The host's game: its world is new (its welcome, a load) and the session does not know it yet: ResetDue until its reset is
 	// sent (this frame's or the next's QuestSync::Frame), AwaitsReset until that came back too. What others did, heard until
-	// then, they did in the world before.
+	// then, they did in the world before. Neither after a new game started together: the session's world is that one already.
 	[[nodiscard]] bool ResetDue();
 	[[nodiscard]] bool AwaitsReset();
 	// Whether a friend is near our player, or was a moment ago (as a stage that moves the player is judged).

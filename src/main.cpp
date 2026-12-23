@@ -70,6 +70,7 @@
 #include "game/QuestRewards.h"
 #include "game/Traps.h"
 #include "game/WorldObjects.h"
+#include "game/WorldRecord.h"
 #include "net/Session.h"
 #include "steam/Steam.h"
 #include "steam/SteamProbe.h"
@@ -211,6 +212,7 @@ namespace
 		RemotePlayers::ForgetStandIns();
 		SharedRolls::AfterLoad();
 		Conversations::BeforeLoad();
+		WorldRecord::NewGame();
 		WorldObjects::AfterLoad();
 		QuestSync::AfterLoad();
 		QuestRewards::AfterLoad();
@@ -352,6 +354,7 @@ namespace
 		if (!Keeps::Install()) {
 			logs::warn("Keeps: what a friend's stage takes from its player is taken from ours too; a session still runs");
 		}
+		WorldRecord::Install();
 		if (!WorldObjects::Install()) {
 			logs::warn("World: doors, locks and mechanisms are not shared in this game; a session still runs");
 		}
@@ -490,6 +493,7 @@ namespace
 			logs::info("Load: {}", a_msg->data ? "done" : "failed");
 			SharedRolls::AfterLoad();
 			RemotePlayers::AfterLoad();  // any stand-in the save brought back goes
+			WorldRecord::AfterLoad();    // the save's record of its doors and traps: the host's is told afresh
 			WorldObjects::AfterLoad();   // the loaded world's doors are the save's: the session's words are asked for again
 			Keeps::AfterLoad();          // the script engine's functions that take from our player are asked about again
 			QuestSync::AfterLoad();      // ... and its quests: the host says them again, a friend asks for the session's
@@ -558,6 +562,7 @@ namespace
 		Keeps::WriteCoSave(a_intf);
 		LootSync::WriteKept(a_intf);
 		QuestGifts::WriteCoSave(a_intf);
+		WorldRecord::WriteCoSave(a_intf);
 	}
 
 	void OnLoad(SKSE::SerializationInterface* a_intf)
@@ -586,6 +591,8 @@ namespace
 				LootSync::ReadKept(a_intf, version, length);
 			} else if (type == QuestGifts::COSAVE_GIFTS) {
 				QuestGifts::ReadCoSave(a_intf, version, length);
+			} else if (type == WorldRecord::COSAVE_WORLD) {
+				WorldRecord::ReadCoSave(a_intf, version, length);
 			} else {
 				logs::warn("Co-save: a record of a type this version does not know ({:08X}); skipped", type);
 			}
@@ -621,6 +628,7 @@ namespace
 		SharedRolls::RevertCoSave();
 		Keeps::RevertCoSave();
 		QuestGifts::RevertCoSave();
+		WorldRecord::RevertCoSave();
 	}
 
 	// Which runtime CommonLib picked (its addresses are that line's), and every feature turned off on it.
@@ -676,10 +684,10 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 604 bytes today, 103 + 33 + 34 + 34 + 42
-	// + 28 + 28 + 42 + 14 + 14 + 28 + 70 + 134, by part in docs/PROTOCOL-049.md, "The trampoline"; the hooks of tables need
-	// none. Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a second one
-	// adds nothing and a hook that finds no room ends the game at its start.
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 647 bytes today, 103 + 33 + 34 + 34 + 42
+	// + 28 + 28 + 42 + 14 + 14 + 28 + 70 + 134 + 43, by part in docs/PROTOCOL-049.md, "The trampoline"; the hooks of tables
+	// need none. Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
+	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(1024);
 	Log::InstallScrubber();
 	MainThread::NoteMain();

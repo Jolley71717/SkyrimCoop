@@ -68,6 +68,7 @@
 #include "game/Water.h"
 #include "game/WorldClock.h"
 #include "game/WorldObjects.h"
+#include "game/WorldRecord.h"
 #include "game/WornShapes.h"
 #include "net/FormsCommand.h"
 #include "net/Identity.h"
@@ -476,6 +477,7 @@ namespace Session
 			LooseObjects::Started(playerId);
 			Bodies::Started(playerId);
 			Shots::Started(playerId);
+			WorldRecord::Welcomed(playerId == hostId);  // the host's world's doors and traps from before are told
 			WorldObjects::Welcomed(playerId);  // the session's doors follow the welcome
 			QuestSync::Welcomed(playerId, playerId == hostId, a_joins);  // ... and its quests (the host's game says its own)
 			QuestRewards::Welcomed(playerId);  // ... and its quest rewards: none from before is said or given
@@ -500,6 +502,12 @@ namespace Session
 			Pings::Started(playerId);
 			Pickups::Welcomed(playerId);  // ... and what players took from the world: the server sends what it holds
 			Traps::Welcomed(playerId);    // ... and its traps: the server sends what it holds
+			if (playerId == hostId) {
+				// The server has not heard which world this is yet: what it sends now may be of another, so it is asked for again
+				// once it has (WorldRecord::OldWorld).
+				WorldObjects::AfterLoad();
+				Traps::AfterLoad();
+			}
 			for (const auto& [id, name] : names) {
 				if (!othersApart.contains(id)) {
 					RemotePlayers::Joined(id, name);
@@ -535,6 +543,7 @@ namespace Session
 			SharedRolls::Clear();
 			NpcSync::Clear();
 			RemotePlayers::Clear();
+			WorldRecord::Clear();
 			WorldObjects::Clear();
 			QuestSync::Clear();
 			QuestRewards::Clear();
@@ -820,8 +829,15 @@ namespace Session
 				}
 				break;
 			case Protocol::MessageType::kRemoteRefState:
-				if (const auto msg = Protocol::DecodeRefState(a_data); msg && welcomed) {
+				if (const auto msg = Protocol::DecodeRefState(a_data); msg && welcomed && !WorldRecord::OldWorld()) {
 					WorldObjects::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kHostWorld:
+				if (const auto msg = Protocol::DecodeHostWorld(a_data); msg && welcomed && WorldRecord::Heard(*msg)) {
+					logs::info("Session: the host is in another world: its doors, traps and trigger areas are asked for afresh");
+					WorldObjects::HostWorldNew();
+					Traps::HostWorldNew();
 				}
 				break;
 			case Protocol::MessageType::kRefRefused:
@@ -881,11 +897,11 @@ namespace Session
 				break;
 			case Protocol::MessageType::kQuestReset:
 				if (const auto msg = Protocol::DecodeQuestReset(a_data, true); msg && welcomed) {
-					WorldObjects::HostReset();  // the host's own too: what it heard of trigger areas until now was of its world before
 					if (msg->playerId != playerId) {
 						QuestSync::HostReset(msg->playerId);
 						QuestRewards::HostReset(msg->playerId);  // ... and the rewards heard from its world before are dropped
 					} else {
+						WorldObjects::HostReset();
 						QuestSync::ResetEchoed();  // our own reset, back from the server after every word it passed on before it
 					}
 				}
@@ -1234,7 +1250,7 @@ namespace Session
 				}
 				break;
 			case Protocol::MessageType::kRemoteTraps:
-				if (const auto msg = Protocol::DecodeTrapBatch(a_data); msg && welcomed) {
+				if (const auto msg = Protocol::DecodeTrapBatch(a_data); msg && welcomed && !WorldRecord::OldWorld()) {
 					Traps::Heard(*msg);
 				}
 				break;
@@ -1623,6 +1639,7 @@ namespace Session
 		SharedRolls::Tend();  // in a session or not: what one left harder is put back after it
 		GameThread::Stage("DropSync::Idle");
 		DropSync::Idle();  // in a session or not: copies on their way out, our items back after one
+		WorldRecord::Tick();
 		TryAgain();
 		if (Config::Get().host && !autoHosted && role == Role::kNone && !keeper.Trying() && LocalPlayer::InWorld()) {
 			autoHosted = true;
@@ -1634,6 +1651,8 @@ namespace Session
 		const bool opening = NewGame::Look();  // in a session or not
 		if (!client) {
 			GameThread::Stage("Downed::Frame");
+			WorldObjects::Alone();  // the world's record is kept outside a session too
+			Traps::Alone();
 			Downed::Frame(0, {});  // no friends: our flag off, or a down that began in a session goes on its clock
 			return;
 		}
@@ -1662,6 +1681,10 @@ namespace Session
 				return;
 			}
 		}
+		if (!welcomed || door.Shut()) {
+			WorldObjects::Alone();  // not let in yet, or in our own opening: our world alone still
+			Traps::Alone();
+		}
 		if (welcomed) {
 			Beat(Clock::now());
 			SayRules();
@@ -1678,6 +1701,8 @@ namespace Session
 			Water::Sample();          // our player in and out of the water, for the rig (dev `swim`)
 			GameThread::Stage("Session::SendOurs");
 			SendOurs(Clock::now());
+			GameThread::Stage("WorldRecord::Frame");
+			WorldRecord::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("WorldObjects::Frame");
 			WorldObjects::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("QuestSync::Frame");

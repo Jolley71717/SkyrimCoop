@@ -10,7 +10,8 @@
 
 // The trigger areas the group has set off this session (docs/DESIGN.md, "Trigger areas"): kept by the server for whoever was not
 // there, so a player who walks in later has it start for them and does not start it for everyone a second time. Free of the
-// game and of the transports: tests/TriggerTests.cpp. Kept until the session ends or the host's world is a new one.
+// game and of the transports: tests/TriggerTests.cpp. Kept as the doors are (RefBook.h): until the session ends or the host
+// is in another world, whatever save of the same one it loads. The host's game adds those its save remembers (kHostTriggers).
 class TriggerBook
 {
 public:
@@ -39,6 +40,14 @@ public:
 		known.insert(a_ref);
 		order.push_back(a_ref);
 		return Take::kNew;
+	}
+
+	// The host's game put it back as it was made: there to walk into again.
+	void Forget(std::uint32_t a_ref)
+	{
+		if (known.erase(a_ref) != 0) {
+			std::erase(order, a_ref);
+		}
 	}
 
 	void Clear()

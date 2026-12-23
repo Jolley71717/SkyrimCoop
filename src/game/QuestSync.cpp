@@ -2346,8 +2346,8 @@ namespace QuestSync
 	bool HearsOthers() { return resetsOut == 0; }
 
 	bool HostsWorld() { return host && ourId != 0; }
-	bool ResetDue() { return host && sayWorld; }
-	bool AwaitsReset() { return host && (sayWorld || resetsOut != 0); }
+	bool ResetDue() { return QuestRules::ResetDue(host, sayWorld, addsWorld); }
+	bool AwaitsReset() { return QuestRules::AwaitsReset(host, sayWorld, addsWorld, resetsOut); }
 	bool FriendNear(std::uint32_t a_playerId) { return NearLately(a_playerId); }
 
 	bool Install()

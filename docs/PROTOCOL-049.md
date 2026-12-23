@@ -2,15 +2,6 @@
 
 The numbers taken by the features of 0.4.0, in one place, so that no two take the same. A new one is written here in the same change that brings it. What each message says is in `common/Protocol.h`.
 
-## Must be updated before any release
-
-- **Trigger areas** are merged here at `6e9f3e3c` only to keep the conflicts solved. That state has a known fault: an older save of the same world, loaded in a session, lets the next walk into an area shut an open gate for everyone. No release may be made from this branch until the mended and reviewed state of `feature/trigger-areas` is merged.
-  - What the mend changes, with no new number and no new layout (`SKWD` stays version 2); in review, not in this branch yet:
-    - The areas follow the doors. `kHostWorld` (182) with another number clears the server's list, the same number keeps it; `kQuestReset` no longer clears it.
-    - After each reset of the host's the server sends it `kTriggersDone` (160) with the session's list. The host keeps the areas its save lacks as not had yet.
-    - Friends forget the areas they missed at `kHostWorld`, no longer at `kQuestReset`.
-    - A friend's walk into an area is dropped only while they owe a `kQuestResetSeen` for a reset that came with another world.
-
 ## Message types
 
 | Numbers | Feature | Types |
@@ -27,14 +18,14 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 146 to 149 | free | |
 | 150 | Minds of NPCs | `kNpcMinds`; 151 to 154 kept for it |
 | 155 to 158 | Dragon attacks | `kDragonAttacks`, `kDragonStandDown`, `kDragonWait`, `kDragonsUp`; 159 kept for it |
-| 160, 161 | Trigger areas | `kTriggersDone`, `kAskTriggers`; 162 to 164 kept for them (162: the areas the host's save remembers) |
+| 160 to 162 | Trigger areas | `kTriggersDone`, `kAskTriggers`, `kHostTriggers` (the areas the host's save remembers); 163 and 164 kept for them |
 | 165, 166 | Gifts of quests' objects | `kQuestGifts`, `kRemoteQuestGifts` |
 | 167 to 169 | free | |
 | 170, 171 | Crime | `kCrimeNews`, `kRemoteCrimeNews` |
 | 172 to 174 | free | |
 | 175, 176 | Duels | `kDuel`, `kDuelNews` |
 | 177 to 179 | free | |
-| 180 to 183 | The host's world remembered, for who joins later | kept: not merged yet |
+| 180 to 183 | The host's world remembered, for who joins later | `kHostRefs`, `kHostTraps`, `kHostWorld`, `kHostForgot` |
 | 184 | free | |
 | 185 to 188 | Asking before a player joins | `kJoinRule`, `kJoinWait`, `kJoinRequests`, `kJoinAnswer` |
 | 189 to 204 | free | |
@@ -51,6 +42,13 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 232 to 255 | free | |
 
 Every new type is either the session's or the world's: a player in their own opening hears only the session's. `common/ApartRules.h` lists those, and `tests/ApartTests.cpp` holds the same list; a type on neither is the world's.
+
+### What ends what the server keeps of a world
+
+- `kHostWorld` (182) says which world the host's game is in, at its welcome and after each load. Another number than the last one clears the doors, the traps and the trigger areas; the same number (an older save of the same world) keeps all three.
+- `kQuestReset` clears the quests, their runs and the gifts of quests' objects. It no longer clears the trigger areas: they follow the doors. After each reset the server sends the host `kTriggersDone` with the session's list, and its game keeps those its save lacks as areas its player has not had yet. A reset that came with another world also drops the walks said between that number and the reset, and a friend's walks until their game has said it heard it (`kQuestResetSeen`).
+- A friend's game forgets the areas it missed at `kHostWorld`, not at `kQuestReset`.
+- `kRoomStart` (106) clears everything kept of the world, and which world it was. A host that comes out of the opening of that new game sends its number and its quests but no reset, so what friends did there before it stays.
 
 ## Values inside messages
 
@@ -80,7 +78,7 @@ Each has a tag of its own (a test looks at that). All numbers are little-endian.
 | `SKGF` | 1 | `QuestGifts::COSAVE_GIFTS` | gifts of quests' objects our player had, and those that wait |
 | `SKRL` | 1 | `SharedRolls::COSAVE_HARDER` | NPCs rolled above our player's level, to be put back (docs/DESIGN.md, "Shared enemy rolls") |
 | `SKGV` | 1 | `SharedRolls::COSAVE_GIFTS` | levelled NPCs our player gave to or took from |
-| `SKWD` | kept: 2 | `COSAVE_WORLD`, not merged yet | the host's doors and traps (version 1), and after them the areas set off (version 2): a count (4), then for each its reference (4) and its cell (4; 0: set off by the group, not started in this world), oldest first, at most 8192. Version 1 is still read and has no areas. This layout must not change |
+| `SKWD` | 2 (1 is still read) | `WorldRecord::COSAVE_WORLD` | the host's doors and traps (version 1), and after them the areas set off (version 2): a count (4), then for each its reference (4) and its cell (4; 0: set off by the group, not started in this world), oldest first, at most 8192. Version 1 is still read and has no areas. This layout must not change |
 
 ## The trampoline
 
@@ -101,6 +99,7 @@ Every hook put in the game's code takes room from one trampoline, made once (`sr
 | Minds | two calls | 28 |
 | Crime | two entries: 5 and 9 bytes, and 28 each | 33 + 37 = 70 |
 | SharedRolls | seven calls, one entry: 8 + 28 | 98 + 36 = 134 |
-| **All** | | **604** |
+| WorldRecord | one entry: 15 + 28 | 43 |
+| **All** | | **647** |
 
-Each is the most either version of the game takes. The record of the host's world (not merged yet) adds one entry.
+Each is the most either version of the game takes.

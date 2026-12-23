@@ -237,7 +237,13 @@ namespace Protocol
 	// 49: beast forms (kHover, kNpcRace; docs/DESIGN.md "Beast forms"): a vampire lord's hovering, and an NPC a script changed.
 	// 49: changed targets (kNpcChanged, ClaimWhy::kChange; docs/DESIGN.md "Changed targets"): an NPC turned into something else.
 	// 49: the trigger areas the group has set off (docs/DESIGN.md "Trigger areas", message types 160-164): the server keeps
-	//    them for whoever was not there, so a late walk into one starts it for that player and not for everyone again.
+	//    them for whoever was not there, so a late walk into one starts it for that player and not for everyone again, and the
+	//    host's save remembers them (kHostTriggers). The host's load of an older save of the same world leaves the session's
+	//    list as it leaves its doors, and the host hears it after its reset; another world (kHostWorld) ends it.
+	// 49: a door's or a trap's word says the cell it stands in (RefState::cell, Trap::cell), and the host's game says what its
+	//    world remembers of both when it hosts and after a load (kHostRefs, kHostTraps; docs/DESIGN.md, "The world's record"),
+	//    which world that is (kHostWorld: another one's doors and traps are not the session's any more) and what its game put
+	//    back since (kHostForgot).
 	// 49: pings and shared waypoints (docs/DESIGN.md "Pings and shared waypoints"): the spot, the actor or the thing a player
 	//    points out (kPing), and the custom marker each player has on their own map (kWaypoint), which the server keeps for
 	//    whoever joins.
@@ -433,8 +439,9 @@ namespace Protocol
 		kDragonStandDown = 156,   // server -> client, reliable: another player's attack is on where yours began: end yours
 		kDragonWait = 157,        // both ways, reliable: how long until the next dragon may come, in days of the game; the server names the sender
 		kDragonsUp = 158,         // both ways, reliable: dragons a game runs that fight now, held by no quest, or are held again, and ones a mound there raises; the server names the sender
-		kTriggersDone = 160,      // server -> one game, reliable: the trigger areas the group has set off (to a joiner and an asker)
-		kAskTriggers = 161,       // client -> server, reliable: send me those again (after a load)
+		kTriggersDone = 160,  // server -> one game, reliable: the trigger areas the group has set off (to a joiner, an asker, and the host after its reset)
+		kAskTriggers = 161,   // client -> server, reliable: send me those again (after a load)
+		kHostTriggers = 162,  // host -> server, reliable: those its world remembers from before (its record), after its reset (kQuestReset)
 		// 165 and 166: what an object's own script gives the player who uses it as it sets a quest's stage (docs/DESIGN.md
 		// "Gifts of a quest's objects"): Mehrunes' Razor from its altar, the Skull of Corruption from its pedestal.
 		kQuestGifts = 165,        // client -> server, reliable: our player got that; the host's game, with its world: every such gift it knows of
@@ -443,6 +450,10 @@ namespace Protocol
 		kRemoteCrimeNews = 171,   // server -> the others: that player's (never kept: news)
 		kDuel = 175,              // client -> server, reliable: a duel asked for, answered or stopped
 		kDuelNews = 176,          // server -> who it is about, or everyone, reliable: what became of a duel
+		kHostRefs = 180,     // host -> server, reliable: its world's doors and locks from before this session (its record)
+		kHostTraps = 181,    // host -> server, reliable: ... and its traps and claw doors
+		kHostWorld = 182,    // host -> server, reliable: which world its is (a welcome, a load); server -> the host, that heard, and the others when it is another
+		kHostForgot = 183,   // host -> server, reliable: doors, traps and trigger areas its game put back as they were made: no word on them any more
 		kJoinRule = 185,          // the host's own game -> server: whether the host is asked before a player is let in
 		kJoinWait = 186,          // server -> one who wants to join: the host is asked; a welcome or a refusal follows
 		kJoinRequests = 187,      // server -> the host's own game: who waits for the host's answer, all of them, on each change
@@ -895,6 +906,9 @@ namespace Protocol
 		// Who said it (set by the server; what a client sends carries none). 0: the session's word as kept, sent again
 		// (to a joiner, or to a game that loaded a save).
 		std::uint32_t playerId = 0;
+		// The cell it stands in, as its reporter's game has it (0: not known, or one no plugin places): a game that does not
+		// have the reference loaded, the host's, keeps the word by it (docs/DESIGN.md, "The world's record").
+		std::uint32_t cell = 0;
 
 		// The same state, whoever said it.
 		[[nodiscard]] bool SameState(const RefState& a_other) const
@@ -919,8 +933,44 @@ namespace Protocol
 		if (a_said.lockLevel != RefState::LEVEL_UNKNOWN) {
 			a_known.lockLevel = a_said.lockLevel;
 		}
+		if (a_said.cell != 0) {
+			a_known.cell = a_said.cell;
+		}
 		return a_known;
 	}
+
+	// Whether a state's parts are ones a game can say.
+	[[nodiscard]] constexpr bool RefStateFits(const RefState& a_state)
+	{
+		return a_state.open <= RefState::kUnknown && a_state.locked <= RefState::kUnknown &&
+		       (a_state.lockLevel <= RefState::LEVEL_MAX || a_state.lockLevel == RefState::LEVEL_UNKNOWN);
+	}
+
+	// The host's game's doors and locks from its world's record (kHostRefs).
+	inline constexpr std::size_t MAX_HOST_REFS = 64;
+	struct HostRefs
+	{
+		std::vector<RefState> states;
+
+		bool operator==(const HostRefs&) const = default;
+	};
+
+	// Which world the host's game is in (kHostWorld): a number its saves keep, never 0.
+	struct HostWorld
+	{
+		std::uint64_t world = 0;
+
+		bool operator==(const HostWorld&) const = default;
+	};
+
+	// Doors, traps and trigger areas the host's game put back as they were made (kHostForgot).
+	inline constexpr std::size_t MAX_HOST_FORGOT = 128;
+	struct HostForgot
+	{
+		std::vector<std::uint32_t> refs;
+
+		bool operator==(const HostForgot&) const = default;
+	};
 
 	// An item lent with a use: its base form (in the session's numbering) and how many the user held (at most 0xFFFF).
 	struct LentItem
@@ -2627,6 +2677,7 @@ namespace Protocol
 		TrapKind      kind = TrapKind::kNone;
 		std::uint8_t  phase = kFired;
 		std::uint32_t playerId = 0;
+		std::uint32_t cell = 0;  // the cell it stands in, as RefState::cell
 
 		bool operator==(const Trap&) const = default;
 	};
@@ -3693,7 +3744,7 @@ namespace Protocol
 		return msg;
 	}
 
-	// kRefState: refId, open, locked, lockLevel. kRemoteRefState: the same, then playerId. None for a part out of its
+	// kRefState: refId, open, locked, lockLevel, cell. kRemoteRefState: the same, then playerId. None for a part out of its
 	// range (open or locked past kUnknown, a level past LEVEL_MAX that is not LEVEL_UNKNOWN).
 	inline std::vector<std::uint8_t> Encode(const RefState& a_msg, MessageType a_type)
 	{
@@ -3702,6 +3753,7 @@ namespace Protocol
 		w.U8(a_msg.open);
 		w.U8(a_msg.locked);
 		w.U8(a_msg.lockLevel);
+		w.U32(a_msg.cell);
 		if (a_type == MessageType::kRemoteRefState) {
 			w.U32(a_msg.playerId);
 		}
@@ -3722,14 +3774,116 @@ namespace Protocol
 		msg.open = r.U8();
 		msg.locked = r.U8();
 		msg.lockLevel = r.U8();
+		msg.cell = r.U32();
 		if (type == MessageType::kRemoteRefState) {
 			msg.playerId = r.U32();
 		}
-		if (!r.AtEnd() || msg.open > RefState::kUnknown || msg.locked > RefState::kUnknown ||
-			(msg.lockLevel > RefState::LEVEL_MAX && msg.lockLevel != RefState::LEVEL_UNKNOWN)) {
+		if (!r.AtEnd() || !RefStateFits(msg)) {
 			return std::nullopt;
 		}
 		return msg;
+	}
+
+	// kHostRefs: a count (1 to MAX_HOST_REFS), then each state as kRefState has it. None for one that says nothing.
+	inline std::vector<std::uint8_t> Encode(const HostRefs& a_msg)
+	{
+		Writer     w{ MessageType::kHostRefs };
+		const auto count = (std::min)(a_msg.states.size(), MAX_HOST_REFS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& state = a_msg.states[i];
+			w.U32(state.refId);
+			w.U8(state.open);
+			w.U8(state.locked);
+			w.U8(state.lockLevel);
+			w.U32(state.cell);
+		}
+		return w.Data();
+	}
+	inline std::optional<HostRefs> DecodeHostRefs(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kHostRefs) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || count == 0 || count > MAX_HOST_REFS) {
+			return std::nullopt;
+		}
+		HostRefs msg;
+		msg.states.reserve(count);
+		for (std::uint8_t i = 0; i < count; ++i) {
+			RefState state;
+			state.refId = r.U32();
+			state.open = r.U8();
+			state.locked = r.U8();
+			state.lockLevel = r.U8();
+			state.cell = r.U32();
+			if (!r.Ok() || state.refId == 0 || !RefStateFits(state) || !state.Says()) {
+				return std::nullopt;
+			}
+			msg.states.push_back(state);
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+	// a_states in batches of MAX_HOST_REFS; none for none.
+	inline std::vector<std::vector<std::uint8_t>> HostRefBatches(const std::vector<RefState>& a_states)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		for (std::size_t at = 0; at < a_states.size(); at += MAX_HOST_REFS) {
+			const auto end = (std::min)(a_states.size(), at + MAX_HOST_REFS);
+			out.push_back(Encode(HostRefs{ { a_states.begin() + static_cast<std::ptrdiff_t>(at), a_states.begin() + static_cast<std::ptrdiff_t>(end) } }));
+		}
+		return out;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const HostWorld& a_msg)
+	{
+		Writer w{ MessageType::kHostWorld };
+		w.U64(a_msg.world);
+		return w.Data();
+	}
+
+	inline std::optional<HostWorld> DecodeHostWorld(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kHostWorld) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		const HostWorld msg{ r.U64() };
+		return r.AtEnd() && msg.world != 0 ? std::optional{ msg } : std::nullopt;
+	}
+
+	// kHostForgot: a count (1 to MAX_HOST_FORGOT), then each reference.
+	inline std::vector<std::uint8_t> Encode(const HostForgot& a_msg)
+	{
+		Writer     w{ MessageType::kHostForgot };
+		const auto count = (std::min)(a_msg.refs.size(), MAX_HOST_FORGOT);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.refs[i]);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<HostForgot> DecodeHostForgot(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kHostForgot) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		const auto count = r.U8();
+		if (count == 0 || count > MAX_HOST_FORGOT) {
+			return std::nullopt;
+		}
+		HostForgot msg;
+		for (std::size_t i = 0; i < count; ++i) {
+			msg.refs.push_back(r.U32());
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
 	}
 
 	// kRefRefused: refId, reason, the three parts said, the three parts of the session's word.
@@ -8133,7 +8287,7 @@ namespace Protocol
 		return out;
 	}
 
-	// kTraps: a count (1 to MAX_TRAP_BATCH), then each entry: ref, base, kind, phase. kRemoteTraps: a flags byte (1:
+	// kTraps: a count (1 to MAX_TRAP_BATCH), then each entry: ref, base, kind, phase, cell (kHostTraps too). kRemoteTraps: a flags byte (1:
 	// catchUp) first, and each entry with playerId after its phase. None for no entry, an entry of no reference or no base,
 	// or a kind and phase the session can't hold (TrapWordFits).
 	inline std::vector<std::uint8_t> Encode(const TrapBatch& a_msg, MessageType a_type)
@@ -8151,6 +8305,7 @@ namespace Protocol
 			w.U32(entry.base);
 			w.U8(static_cast<std::uint8_t>(entry.kind));
 			w.U8(entry.phase);
+			w.U32(entry.cell);
 			if (remote) {
 				w.U32(entry.playerId);
 			}
@@ -8162,7 +8317,7 @@ namespace Protocol
 	inline std::optional<TrapBatch> DecodeTrapBatch(std::span<const std::uint8_t> a_data)
 	{
 		const auto type = PeekType(a_data);
-		if (type != MessageType::kTraps && type != MessageType::kRemoteTraps) {
+		if (type != MessageType::kTraps && type != MessageType::kRemoteTraps && type != MessageType::kHostTraps) {
 			return std::nullopt;
 		}
 		const bool remote = type == MessageType::kRemoteTraps;
@@ -8187,6 +8342,7 @@ namespace Protocol
 			entry.base = r.U32();
 			entry.kind = static_cast<TrapKind>(r.U8());
 			entry.phase = r.U8();
+			entry.cell = r.U32();
 			if (remote) {
 				entry.playerId = r.U32();
 			}
@@ -8584,7 +8740,8 @@ namespace Protocol
 
 	// ---- trigger areas ---------------------------------------------------------------
 
-	// The trigger areas the group has set off (common/TriggerBook.h), in the session's numbering, a batch at a time.
+	// The trigger areas the group has set off (common/TriggerBook.h), in the session's numbering, a batch at a time: the server's
+	// (kTriggersDone), and the host's own from before the session (kHostTriggers).
 	struct TriggersDone
 	{
 		std::vector<std::uint32_t> refs;
@@ -8595,9 +8752,9 @@ namespace Protocol
 	inline constexpr std::size_t MAX_TRIGGERS = 8192;  // the most a session keeps
 
 	// A count (1 to MAX_TRIGGER_BATCH), then each reference. None for no reference, one of 0, or a byte too many.
-	inline std::vector<std::uint8_t> Encode(const TriggersDone& a_msg)
+	inline std::vector<std::uint8_t> Encode(const TriggersDone& a_msg, MessageType a_type = MessageType::kTriggersDone)
 	{
-		Writer     w{ MessageType::kTriggersDone };
+		Writer     w{ a_type };
 		const auto count = (std::min)(a_msg.refs.size(), MAX_TRIGGER_BATCH);
 		w.U8(static_cast<std::uint8_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
@@ -8608,7 +8765,7 @@ namespace Protocol
 
 	inline std::optional<TriggersDone> DecodeTriggersDone(std::span<const std::uint8_t> a_data)
 	{
-		if (PeekType(a_data) != MessageType::kTriggersDone) {
+		if (const auto type = PeekType(a_data); type != MessageType::kTriggersDone && type != MessageType::kHostTriggers) {
 			return std::nullopt;
 		}
 		Reader r{ a_data };
@@ -8631,12 +8788,12 @@ namespace Protocol
 	}
 
 	// a_refs in batches, each encoded; none for none.
-	inline std::vector<std::vector<std::uint8_t>> TriggerBatches(std::span<const std::uint32_t> a_refs)
+	inline std::vector<std::vector<std::uint8_t>> TriggerBatches(std::span<const std::uint32_t> a_refs, MessageType a_type = MessageType::kTriggersDone)
 	{
 		std::vector<std::vector<std::uint8_t>> out;
 		for (std::size_t at = 0; at < a_refs.size(); at += MAX_TRIGGER_BATCH) {
 			const auto part = a_refs.subspan(at, (std::min)(MAX_TRIGGER_BATCH, a_refs.size() - at));
-			out.push_back(Encode(TriggersDone{ .refs = { part.begin(), part.end() } }));
+			out.push_back(Encode(TriggersDone{ .refs = { part.begin(), part.end() } }, a_type));
 		}
 		return out;
 	}

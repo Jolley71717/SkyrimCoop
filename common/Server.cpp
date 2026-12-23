@@ -161,6 +161,9 @@ namespace
 		TokenBucket questWorldBudget{ 1024.0, 8.0 };
 		// The host's resets this game has not said it heard (kQuestResetSeen): its quest reports are dropped until then.
 		std::uint32_t questResetsOwed = 0;
+		// How many of those until the last one that came with another world: its walks into trigger areas are dropped until
+		// then. A reset of the same world (an older save of it) leaves its areas as they are.
+		std::uint32_t worldResetsOwed = 0;
 		std::uint64_t questsStale = 0;
 		// What its mods' quests look like (kQuestPlan): said once at its welcome, a few messages; past it dropped.
 		TokenBucket questPlanBudget{ 128.0, 1.0 };
@@ -182,6 +185,7 @@ namespace
 		std::uint64_t rewardsStale = 0;  // said before its game heard the host's reset
 		std::uint64_t giftsStale = 0;    // ... of a quest's object
 		bool          toldNotRunHost = false;
+		bool toldNotRecordHost = false;  // ... and that its world's record is ignored
 		// The clock (docs/DESIGN.md, "Time and weather"): every game says its own every 5 s and on a change; only the
 		// clock owner's is passed on, a burst of 4 then one a second. Past the budget the newest is kept and owed, as looks.
 		Clock::time_point joinedAt{};
@@ -566,8 +570,11 @@ void Server::Run()
 	// What became of the world's traps (common/TrapBook.h), in the table's numbering: a new session starts it empty.
 	TrapBook traps;
 	bool     trapsFullSaid = false;
-	// The trigger areas the group set off (common/TriggerBook.h), in the table's numbering: cleared with the quests.
+	// The trigger areas the group set off (common/TriggerBook.h), in the table's numbering: cleared with the doors.
 	TriggerBook triggers;
+	// Which world the host's game last said it is in (kHostWorld): the doors, traps and areas above are that world's.
+	std::optional<std::uint64_t> hostWorld;
+	bool                         otherWorld = false;  // it is another one, and its reset (kQuestReset) is still to come
 	// The waiting room of a new game together (common/RoomBook.h): a new session starts it empty.
 	RoomBook::Book room;
 
@@ -992,6 +999,8 @@ void Server::Run()
 		trapsFullSaid = false;
 		triggers.Clear();      // nor the areas walked into
 		triggersFullSaid = false;
+		hostWorld.reset();     // nor which world the host was in
+		otherWorld = false;
 		mapBook = {};          // nor the places found in it
 		sessionLevel = 0;      // nor its enemies: their level, and what they were rolled as
 		rolls.Clear();
@@ -1579,8 +1588,8 @@ void Server::Run()
 				auto passed = *use;  // its number and the items it lends go with it
 				passed.playerId = a_peer.playerId;
 				if (passed.kind == Protocol::Activation::kTrigger) {
-					if (a_peer.questResetsOwed != 0) {
-						break;  // walked into before their game heard of the host's new world: it is none of that world's
+					if (a_peer.worldResetsOwed != 0) {
+						break;  // walked into before their game heard that the host is in another world: it is none of that world's
 					}
 					// Kept, unlike a use: that the group set this area off, for whoever was not there.
 					if (triggers.Add(passed.refId) == TriggerBook::Take::kFull && !std::exchange(triggersFullSaid, true)) {
@@ -1688,6 +1697,84 @@ void Server::Run()
 					sendTriggers(a_key);
 				} else {
 					a_peer.triggerAsksOwed = true;  // answered from the loop, as the traps
+				}
+			}
+			break;
+		case MT::kHostWorld:
+		case MT::kHostForgot:
+		case MT::kHostRefs:
+		case MT::kHostTraps:
+		case MT::kHostTriggers:
+			// What the host's world remembers from before this session (docs/DESIGN.md, "The world's record"): it fills in
+			// what the session has no word on yet, for the friends here and those who join later. Never said back: it is the
+			// host's own world. No budget: only the host's game says it, and the books hold their most.
+			if (a_peer.playerId != hostId || hostId == 0) {
+				if (!std::exchange(a_peer.toldNotRecordHost, true)) {
+					log(std::format("server: player {} is not the host: its world's record is ignored", a_peer.playerId));
+				}
+				break;
+			}
+			if (const auto now = Protocol::DecodeHostWorld(a_data)) {
+				// Another character loaded, or a new game: the session's doors, traps and trigger areas were the old world's. An
+				// older save of the same one keeps them (a gate stays open, so the area that opened it stays set off), and is brought to them. The host hears it back after every word passed on before it: its
+				// game makes none of those (they are of the world before).
+				if (hostWorld && *hostWorld != now->world) {
+					log(std::format("server: the host is in another world: {} doors' states, {} traps and {} trigger areas of the last one forgotten", refs.Size(), traps.Size(), triggers.Size()));
+					refs.Clear();
+					refsFullSaid = false;
+					traps.Clear();
+					trapsFullSaid = false;
+					triggers.Clear();
+					triggersFullSaid = false;
+					otherWorld = true;
+					broadcast(Protocol::Encode(*now), true, &a_key);
+				}
+				hostWorld = now->world;
+				send(a_key, Protocol::Encode(*now), true);
+			} else if (const auto gone = Protocol::DecodeHostForgot(a_data)) {
+				for (const auto ref : gone->refs) {
+					refs.Forget(ref);
+					traps.Forget(ref);
+					triggers.Forget(ref);
+				}
+			} else if (const auto areas = Protocol::DecodeTriggersDone(a_data); areas && *type == MT::kHostTriggers) {
+				std::vector<std::uint32_t> fresh;
+				for (const auto ref : areas->refs) {
+					const auto take = triggers.Add(ref);
+					if (take == TriggerBook::Take::kNew) {
+						fresh.push_back(ref);
+					} else if (take == TriggerBook::Take::kFull && !std::exchange(triggersFullSaid, true)) {
+						log(std::format("server: the session keeps {} trigger areas set off, its most; one of the host's world is not kept", triggers.Size()));
+					}
+				}
+				for (const auto& packet : Protocol::TriggerBatches(fresh)) {
+					broadcast(packet, true, &a_key);
+				}
+			} else if (const auto batch = Protocol::DecodeHostRefs(a_data)) {
+				for (const auto& state : batch->states) {
+					Protocol::RefState out;
+					const auto         take = refs.Fill(state, out);
+					if (take == RefBook::Take::kNews) {
+						out.playerId = 0;
+						broadcast(Protocol::Encode(out, MT::kRemoteRefState), true, &a_key);
+					} else if (take == RefBook::Take::kFull && !std::exchange(refsFullSaid, true)) {
+						log(std::format("server: the session keeps {} doors' states, its most; a new one is not kept or passed on", refs.Size()));
+					}
+				}
+			} else if (const auto spent = Protocol::DecodeTrapBatch(a_data)) {
+				std::vector<Protocol::Trap> news;
+				for (const auto& entry : spent->entries) {
+					Protocol::Trap out;
+					const auto     take = traps.Fill(entry, a_peer.playerId, out);
+					if (take == TrapBook::Take::kNews) {
+						news.push_back(out);
+					} else if (take == TrapBook::Take::kFull && !std::exchange(trapsFullSaid, true)) {
+						log(std::format("server: the session keeps {} traps, its most; a new one is not kept or passed on", traps.Size()));
+					}
+				}
+				// Marked a catch-up: spent long ago, made quietly.
+				for (const auto& packet : Protocol::TrapBatches(news, MT::kRemoteTraps, true)) {
+					broadcast(packet, true, &a_key);
 				}
 			}
 			break;
@@ -1859,23 +1946,35 @@ void Server::Run()
 				questRunsFullSaid = false;
 				gifts.Clear();
 				giftsFullSaid = false;
-				triggers.Clear();  // that world's areas are there to walk into
-				triggersFullSaid = false;
+				// Another world: a walk said between its number (kHostWorld) and this was the last world's too.
+				const bool other = std::exchange(otherWorld, false);
+				if (other) {
+					triggers.Clear();
+					triggersFullSaid = false;
+				}
 				// The reset is a line no quest word crosses: each other game's reports are dropped until it says it heard
 				// the reset (kQuestResetSeen; the ones in flight were of the old world), and the host hears its reset back
 				// after every word the server passed on before it (its game makes none of those in its new world).
 				for (auto& [key, peer] : peers) {
 					if (peer.joined && !peer.apart && key != a_key) {
 						++peer.questResetsOwed;
+						if (other) {
+							peer.worldResetsOwed = peer.questResetsOwed;
+						}
 					}
 				}
 				broadcast(Protocol::Encode(Protocol::QuestReset{ a_peer.playerId }, true), true, &a_key);
 				send(a_key, Protocol::Encode(Protocol::QuestReset{ a_peer.playerId }, true), true);
+				// An older save of the same world: its game hears what the session has, for that save may lack some of it.
+				sendTriggers(a_key);
 			}
 			break;
 		case MT::kQuestResetSeen:
 			if (a_data.size() == 1 && a_peer.questResetsOwed > 0) {
 				--a_peer.questResetsOwed;
+				if (a_peer.worldResetsOwed > 0) {
+					--a_peer.worldResetsOwed;
+				}
 			}
 			break;
 		case MT::kQuestRun:
@@ -2289,7 +2388,7 @@ void Server::Run()
 						a_peer.asksOwed = a_peer.pickupAsksOwed = a_peer.trapAsksOwed = a_peer.triggerAsksOwed = a_peer.questAsksOwed = a_peer.clockOwed = false;
 						a_peer.lootAskOwed.reset();
 						a_peer.dropRecordOwed.reset();
-						a_peer.questResetsOwed = 0;
+						a_peer.questResetsOwed = a_peer.worldResetsOwed = 0;
 					}
 					send(a_key, said, true);
 				} else {

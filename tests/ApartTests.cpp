@@ -398,6 +398,55 @@ TEST("apart server: the host's quest reset is not owed by a game in its opening;
 	CHECK(said->gameHour == 14.0f);
 }
 
+TEST("apart server: the host out last into the new game started together says its world, and the door and the area a friend got to first stay")
+{
+	Server::Options options;
+	options.hostIdentity = 0x4057;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("Host", 0x4057)));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Friend", 0x2222)));
+	const auto walk = [&](std::uint32_t a_area) {
+		f.fake->Deliver(2, Protocol::Encode(Protocol::Activation{ .refId = a_area, .seq = 1, .kind = Protocol::Activation::kTrigger }));
+	};
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostWorld{ 7 }));  // the world before
+	walk(0x500);
+	REQUIRE(f.fake->Settle());
+	f.fake->Deliver(1, Protocol::Encode(Protocol::RoomWord{ true, false }));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::RoomWord{ false, true }));
+	REQUIRE(f.fake->WaitFor(1, Fixture::Type(MT::kRoom)));
+	REQUIRE(f.fake->WaitFor(1, Fixture::Type(MT::kRoom)));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::RoomStart{ 0 }));
+	REQUIRE(f.fake->WaitFor(2, Fixture::Type(MT::kRoomStart)));
+	Say(f, 1, true, 1);
+	Say(f, 2, true, 1);
+	Say(f, 2, false, 2);
+	f.fake->Deliver(2, Protocol::Encode(Gate(0x400)));
+	walk(0x600);
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(1);
+	Say(f, 1, false, 2);
+	const auto areasOf = [](const std::vector<std::vector<std::uint8_t>>& a_packets) {
+		std::vector<std::uint32_t> out;
+		for (const auto& packet : a_packets) {
+			if (Protocol::PeekType(packet) == MT::kTriggersDone) {
+				const auto done = Protocol::DecodeTriggersDone(packet);
+				out.insert(out.end(), done->refs.begin(), done->refs.end());
+			}
+		}
+		return out;
+	};
+	REQUIRE(f.fake->Settle());
+	CHECK((areasOf(f.fake->Take(1)) == std::vector<std::uint32_t>{ 0x600 }));  // with the world it comes into; it sends no reset
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostWorld{ 8 }));
+	REQUIRE(f.fake->Settle());
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
+	REQUIRE(f.fake->Settle());
+	const auto toCy = f.fake->Take(3);
+	CHECK((areasOf(toCy) == std::vector<std::uint32_t>{ 0x600 }));
+	CHECK(CountOf(toCy, MT::kRemoteRefState) == 1);
+}
+
 TEST("apart server: a new game started together begins with nothing kept of the world before it")
 {
 	Server::Options options;

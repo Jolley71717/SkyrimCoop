@@ -548,13 +548,13 @@ TEST("the co-save: every record has a tag of its own, and is read back by it")
 			Test::Fail(__FILE__, __LINE__, name + " is read back by nobody in main.cpp");
 		}
 	}
-	// what other work has taken for its records, not in this tree yet: the quests caught up, what each quest gave, the
-	// containers that keep our player's things, the session's world
+	// and these keep the tags they were given while each was in a branch of its own: the quests caught up, what each quest gave,
+	// the containers that keep our player's things, the session's world
 	const std::map<std::string, std::string> taken{ { "55434B53", "COSAVE_CAUGHT_UP" }, { "504B4B53", "COSAVE_KEEPS" }, { "434B4B53", "COSAVE_KEPT" },
 		{ "44574B53", "COSAVE_WORLD" } };
 	for (const auto& [value, name] : taken) {
-		if (const auto it = tags.find(value); it != tags.end() && it->second != name) {
-			Test::Fail(__FILE__, __LINE__, it->second + " has the tag kept for " + name);
+		if (const auto it = tags.find(value); it == tags.end() || it->second != name) {
+			Test::Fail(__FILE__, __LINE__, it == tags.end() ? name + " is gone, or has another tag" : it->second + " has the tag of " + name);
 		}
 	}
 }

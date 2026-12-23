@@ -2860,3 +2860,19 @@ TEST("quests: a quest that becomes the session's while it is on has its own past
 	view.Heard(Stage(0x50, 5), false);
 	CHECK(apart.Judge(0x50, view, T0 + 1min + 1s) == QuestRules::Apart::Say::kReport);
 }
+
+TEST("quests: the host makes nothing of the others' until its reset is back, but after a new game started together it has none to wait for")
+{
+	using QuestRules::AwaitsReset;
+	using QuestRules::ResetDue;
+	CHECK(ResetDue(true, true, false));
+	CHECK(AwaitsReset(true, true, false, 0));
+	CHECK(!ResetDue(true, false, false));       // sent...
+	CHECK(AwaitsReset(true, false, false, 1));  // ... and not back
+	CHECK(!AwaitsReset(true, false, false, 0));
+	CHECK(!ResetDue(true, true, true));  // the session's list and quests come with the answer that lets it in: they are of this world
+	CHECK(!AwaitsReset(true, true, true, 0));
+	CHECK(AwaitsReset(true, true, true, 1));
+	CHECK(!ResetDue(false, true, false));  // a friend's game
+	CHECK(!AwaitsReset(false, true, false, 1));
+}
