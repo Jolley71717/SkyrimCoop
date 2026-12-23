@@ -319,7 +319,9 @@ TEST("pair rules: an event's part in a pair, in any case: the idle's own, the vi
 		{ "PA_KILLMOVEBEARMAUL", Role::kAttacker },
 		{ "pa_VampireFeedFront", Role::kAttacker },  // a feeding (kills no one)
 		{ "pa_DragonKillMoveBite", Role::kAttacker },
-		{ "KillMoveDualWieldXCross", Role::kAttacker },
+		{ "KillMove1HMDecap", Role::kVictim },  // what the engine sends the other one: the same, less its "pa_"
+		{ "KillMoveDualWieldXCross", Role::kVictim },
+		{ "Ground_KillMove_Bite_Grapple", Role::kAttacker },  // the one kill move idle of the game's data with no "pa_"
 		{ "PairedKillTarget", Role::kVictim },
 		{ "pairedkilltarget", Role::kVictim },
 		{ "PairedTargetStart", Role::kVictim },
@@ -637,10 +639,68 @@ TEST("pair rules: hold: a kill held while in it (at least MIN_HOLD, at most MAX_
 	CHECK(PairRules::HoldStep(since, since + 300ms, true, false, true) == Hold::kHold);
 	CHECK(PairRules::HoldStep(since, since + PairRules::MIN_HOLD, true, false, true) == Hold::kEnded);
 	CHECK(PairRules::HoldStep(since, since + 5s, true, true, true) == Hold::kHold);
+	// Longer than the engine lets a kill move with no end go on (fKillMoveMaxDuration, 10 s): its flag falls first.
+	CHECK(PairRules::HoldStep(since, since + 10s, true, true, true) == Hold::kHold);
 	CHECK(PairRules::HoldStep(since, since + PairRules::MAX_HOLD, true, true, true) == Hold::kGaveUp);
+	// One of ours with a copy, our kill camera slowing this game: held for as long as the engine has it in the move.
+	CHECK(PairRules::HoldStep(since, since + PairRules::MAX_HOLD, true, true, true, true) == Hold::kHold);
+	CHECK(PairRules::HoldStep(since, since + PairRules::MAX_HOLD, true, false, true, true) == Hold::kEnded);
+	CHECK(PairRules::HoldStep(since, since + PairRules::MAX_OWN_HOLD, true, true, true, true) == Hold::kGaveUp);
 	// One that kills no one (a feeding): no flag to end by.
 	CHECK(PairRules::HoldStep(since, since + 5s, false, false, false) == Hold::kHold);
 	CHECK(PairRules::HoldStep(since, since + PairRules::FEED_HOLD, false, false, false) == Hold::kEnded);
+}
+
+TEST("pair rules: a kill just after a kill move, its flag down, is that move's when its attacker deals it; any other kill is not")
+{
+	using PairRules::KillMoves;
+	using PairRules::Whose;
+	const auto t0 = Steady::now();
+	KillMoves  moves;
+	CHECK(moves.Of(0x111, 0x14, t0) == Whose::kNone);
+	moves.Seen(0x111, 0x14, true, t0);
+	moves.Seen(0x222, 0xFF000801, false, t0);
+	CHECK(moves.Of(0x111, 0x14, t0 + 1s) == Whose::kOurs);
+	CHECK(moves.Of(0x222, 0xFF000801, t0 + 1s) == Whose::kFriends);
+	CHECK(moves.Of(0x111, 0x333, t0) == Whose::kNone);  // another's blow meanwhile
+	CHECK(moves.Of(0x111, 0, t0) == Whose::kNone);      // nobody's: a script's
+	CHECK(moves.Of(0x111, 0x14, t0 + PairRules::KILL_AFTER + 1ms) == Whose::kNone);
+	// Seen again while it lasts; then forgotten.
+	moves.Seen(0x111, 0x14, true, t0 + 3s);
+	moves.Forget(t0 + 4s);
+	CHECK(moves.Size() == 1u);
+	CHECK(moves.Of(0x111, 0x14, t0 + 4s) == Whose::kOurs);
+	moves.Clear();
+	CHECK(moves.Of(0x111, 0x14, t0 + 4s) == Whose::kNone);
+}
+
+TEST("pair rules: a kill move's kill: ours kills its victim here, a friend's leaves a copy to its runner, none kills a stand-in")
+{
+	using PairRules::MoveKill;
+	using PairRules::OnMoveKill;
+	using PairRules::Whose;
+	CHECK(OnMoveKill(Whose::kNone, false, false) == MoveKill::kNotOne);
+	CHECK(OnMoveKill(Whose::kNone, true, false) == MoveKill::kNotOne);
+	CHECK(OnMoveKill(Whose::kOurs, false, false) == MoveKill::kDies);
+	CHECK(OnMoveKill(Whose::kOurs, false, true) == MoveKill::kHeld);  // a friend's companion: friendly fire is off
+	CHECK(OnMoveKill(Whose::kFriends, false, false) == MoveKill::kHeld);
+	CHECK(OnMoveKill(Whose::kOurs, true, false) == MoveKill::kStandIn);
+	CHECK(OnMoveKill(Whose::kFriends, true, false) == MoveKill::kStandIn);
+}
+
+TEST("pair rules: a big body's kill move reaches further: a dragon is no two people")
+{
+	CHECK(PairRules::MoreReach(40.0f, 40.0f) == 0.0f);
+	CHECK(PairRules::MoreReach(PairRules::BODY + 200.0f, 40.0f) == 200.0f);
+	CHECK(PairRules::MoreReach(5000.0f, 40.0f) == PairRules::MORE_REACH);
+	CHECK(PairRules::MoreReach(std::nanf(""), 40.0f) == 0.0f);
+	auto facts = Playable();
+	facts.apart = PairRules::PAIR_REACH + 150.0f;
+	CHECK(PairRules::Judge(facts) == Verdict::kFar);
+	facts.more = 200.0f;
+	CHECK(PairRules::Judge(facts) == Verdict::kPlay);
+	facts.apart = PairRules::PAIR_REACH + 201.0f;
+	CHECK(PairRules::Judge(facts) == Verdict::kFar);
 }
 
 TEST("pair rules: an attacker's event with no partner yet is asked again for PARTNER_WAIT (the engine marks the victim after the hook)")

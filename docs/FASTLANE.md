@@ -239,6 +239,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `stagger` | outdoors, flat, nobody near | a friend's stagger twice: `staggered` 1 then 0 by itself, its size and way; the same on an NPC, and its recoil |
 | `knock` | outdoors, flat, nobody near | a friend paralysed, then pushed: `paralyzed`, `knock`, `ragdoll`, lying, and up again; an NPC paralysed, down in the same call |
 | `downed` | outdoors, flat, nobody near; a save you can load again | a downed friend's stand-in kneels and gets up; one that fell here is replaced; one taken away is `wantsDelete`; our player goes down and is helped up |
+| `killmove` | anywhere (it jumps to Riverwood's inn); load a save again after | kill moves both ways, begun by the dev channel or the bot: said once, played on the right two, both seen in it by the engine's own flag and against each other, let go, one death by the right hand; on our player it ends in going down, nothing lost. Not whether the game chooses one by itself, nor how it looks |
 
 The bot's flags for `heal` and `weather`: `--heal-player SECONDS:ID:ITEM:MAGNITUDE[:INDEX]` (its own spell on a player; ID 0 is the
 first other one), `--clock WORLD:WEATHER[:HOUR]` (it says the session's clock, when it is the clock's owner: in the
