@@ -5,6 +5,11 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 ## Must be updated before any release
 
 - **Trigger areas** are merged here at `6e9f3e3c` only to keep the conflicts solved. That state has a known fault: an older save of the same world, loaded in a session, lets the next walk into an area shut an open gate for everyone. No release may be made from this branch until the mended and reviewed state of `feature/trigger-areas` is merged.
+  - What the mend changes, with no new number and no new layout (`SKWD` stays version 2); in review, not in this branch yet:
+    - The areas follow the doors. `kHostWorld` (182) with another number clears the server's list, the same number keeps it; `kQuestReset` no longer clears it.
+    - After each reset of the host's the server sends it `kTriggersDone` (160) with the session's list. The host keeps the areas its save lacks as not had yet.
+    - Friends forget the areas they missed at `kHostWorld`, no longer at `kQuestReset`.
+    - A friend's walk into an area is dropped only while they owe a `kQuestResetSeen` for a reset that came with another world.
 
 ## Message types
 
