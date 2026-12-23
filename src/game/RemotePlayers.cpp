@@ -1429,8 +1429,11 @@ namespace RemotePlayers
 					player->second.waiting.clear();
 				}
 			}
+			const bool gettingOn = !a_events.empty() && Riding::GettingOn(a_actor);
 			for (const auto& event : a_events) {
-				todo.emplace_back(event, now);
+				if (!StandInRules::LeavesOut(event.name, gettingOn)) {
+					todo.emplace_back(event, now);
+				}
 			}
 			if (todo.empty() && waited.empty()) {
 				return;

@@ -697,6 +697,12 @@ TEST("ride seat: a rider whose friend has a weapon out has it away until it sits
 	CHECK(!RideRules::ShowsDrawn(false, false));
 	CHECK(!RideRules::ShowsDrawn(false, true));
 
+	// Their own draw is not played meanwhile; what they do else is.
+	CHECK(StandInRules::LeavesOut("WeapEquip", true));
+	CHECK(StandInRules::LeavesOut("Unequip", true));
+	CHECK(!StandInRules::LeavesOut("WeapEquip", false));
+	CHECK(!StandInRules::LeavesOut("attackStart", true));
+
 	// What it is told: away as it begins to board, out as it sits; the engine's sheathe passes only in between.
 	using W = StandInRules::Weapon;
 	using Ask = StandInRules::DrawFix::Ask;
