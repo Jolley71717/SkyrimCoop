@@ -278,6 +278,15 @@ namespace NpcSync
 		constexpr std::size_t                                                                           MAX_COPY_IDS = 512;
 		PeaceRules::IdSet<MAX_COPY_IDS>                                                                 othersCopyIds;
 		PeaceRules::IdSet<MAX_COPY_IDS>                                                                 placedCopyIds;  // of them, the copies placed for NPCs of the load order (NpcRules::WhoShows)
+		// This thread places a copy for an NPC of the load order: its base, and whether the scripts of that base were kept off
+		// it yet (ScriptsHook).
+		struct Placing
+		{
+			const RE::TESForm* base = nullptr;
+			bool               kept = false;
+		};
+		thread_local Placing placingOurs;
+		bool                 scriptsHooked = false;  // main thread; false: no such copy is placed
 		// This thread kills a copy on its runner's (or the session's) word: the kill hook lets it through (KillHook).
 		thread_local bool killingOnWord = false;
 		class OnWord
@@ -2229,7 +2238,8 @@ namespace NpcSync
 						if (!key.IsSpawn()) {
 							// One of the load order, ours not drawn here (NpcRules::WhoShows).
 							const bool made = want && !FormIds::IsRuntime(copy.base) && RE::TESForm::LookupByID<RE::TESNPC>(copy.base);
-							if (want && !actor && made && !ours.coming && a_now >= copy.placeAfter && placing < NpcRules::PLACED_A_TICK && OverLoadedCell(sample->state)) {
+							if (want && !actor && made && !ours.coming && a_now >= copy.placeAfter && placing < NpcRules::PLACED_A_TICK && scriptsHooked &&
+								OverLoadedCell(sample->state)) {
 								++placing;
 								work.push_back({ .key = key, .place = true, .base = copy.base, .at = sample->state });
 							}
@@ -2238,6 +2248,7 @@ namespace NpcSync
 							if (mode == NpcRules::Mode::kMirror && !actor) {
 								why = !made       ? std::format("its base {:08X} is no NPC of this game's", copy.base) :
 								      ours.coming ? "our own is being drawn" :
+								      !scriptsHooked ? "the game would run its story's scripts on a copy (their hook is not set)" :
 								      !OverLoadedCell(sample->state) ? "the cell it is in is not loaded" :
 								                                       "";
 							}
@@ -2252,7 +2263,7 @@ namespace NpcSync
 						const bool waits = !copy.buffer.snapshots.empty() && NpcRules::PlacedWaits(key.IsSpawn(), mode, a_now - copy.buffer.snapshots.back().stamp);
 						if (placed) {
 							// placed below
-						} else if (!actor && !ours.coming && copy.bodyAt && copy.base != 0 && a_now >= copy.placeAfter) {
+						} else if (!actor && !ours.coming && copy.bodyAt && copy.base != 0 && a_now >= copy.placeAfter && (key.IsSpawn() || scriptsHooked)) {
 							// its body back after the save: placed alive, killed at once by its runner's word (TendCopyHealth's kKill)
 							work.push_back({ .key = key, .place = true, .base = copy.base, .at = *copy.bodyAt });
 						} else if (!want && actor && !keepBody && !body && !waits && NpcRules::SpawnLeaves(mode, a_now - copy.placedAt, copy.bodyBack)) {
@@ -2340,7 +2351,20 @@ namespace NpcSync
 			for (const auto& job : work) {
 				if (job.place) {
 					GameThread::Stage("NpcSync::PlaceActor", job.base);
+					const bool ours = !job.key.IsSpawn();
+					placingOurs = { .base = ours ? RE::TESForm::LookupByID(job.base) : nullptr };
 					const auto actor = PlaceActor(job.base, job.at);
+					const bool kept = placingOurs.kept;
+					placingOurs = {};
+					if (actor && ours && !kept) {
+						// The game took another way than the one read: its story's scripts may be on it. Out, and no more of them.
+						scriptsHooked = false;
+						std::scoped_lock l{ copyLock };
+						RemotePlayers::TakeOut(actor, a_now);
+						logs::error("NPCs: the copy of {} was made without the scripts hook seeing it: taken out, and no friend's NPC whose own is elsewhere here is shown from now on",
+							NameOf(job.key));
+						continue;
+					}
 					std::scoped_lock l{ copyLock };
 					const auto       it = copies.find(job.key);
 					if (!actor) {
@@ -2626,6 +2650,38 @@ namespace NpcSync
 					*count = NpcRules::DeadCountKept(before[i], *count);  // engine-direct: its own call (+1A4A30) has no id
 				}
 			}
+		}
+
+		// The script machine's part of TESInitScriptEvent (SkyrimVM's sink of it, +9DCF60; SE +927340, ID 53164), which binds the
+		// scripts of a reference's base to it. The event is sent (+2E7400; SE +28D120, ID 19245) inside the call that places a reference
+		// (CreateReferenceAtLocation, +1BC1C0; SE +16C210), so one refused here never has a script: no OnInit, OnLoad, OnDeath or OnUnload.
+		using ScriptsFn = RE::BSEventNotifyControl (*)(void*, const RE::TESInitScriptEvent*, RE::BSTEventSource<RE::TESInitScriptEvent>*);
+		constexpr std::size_t      SCRIPTS_SINK = 18;  // which of SkyrimVM's vtables: 1991768 (SE 16CDF88)
+		ScriptsFn                  originalScripts = nullptr;
+		std::atomic<std::uint32_t> scriptsKept{ 0 };
+
+		// Whether a_made is the copy this thread places right now, and no other reference made inside that call.
+		bool IsPlacing(RE::TESObjectREFR* a_made)
+		{
+			if (!placingOurs.base || !a_made->As<RE::Actor>()) {
+				return false;
+			}
+			const auto leveled = a_made->extraList.GetByType<RE::ExtraLeveledCreature>();
+			return a_made->GetObjectReference() == placingOurs.base || (leveled && (leveled->originalBase == placingOurs.base || leveled->templateBase == placingOurs.base));
+		}
+
+		RE::BSEventNotifyControl ScriptsHook(void* a_this, const RE::TESInitScriptEvent* a_event, RE::BSTEventSource<RE::TESInitScriptEvent>* a_source)
+		{
+			const auto made = a_event ? a_event->objectInitialized.get() : nullptr;
+			const bool placing = made && IsPlacing(made);
+			if (made && !NpcRules::TakesScripts(placing, placedCopyIds.Contains(made->GetFormID()))) {
+				if (placing) {
+					placingOurs.kept = true;
+				}
+				++scriptsKept;
+				return RE::BSEventNotifyControl::kContinue;
+			}
+			return originalScripts(a_this, a_event, a_source);
 		}
 
 		void KillHook(RE::Actor* a_this, RE::Actor* a_attacker, float a_damage, bool a_sendEvent, bool a_ragdollInstant)
@@ -3123,6 +3179,10 @@ namespace NpcSync
 			"an NPC a script restrains as it dies stands up again, in every game");
 		if (!VtableHook::Slot<KillFn>(character.address(), KILL_INDEX, &KillHook, originalKill, "NPCs", "Character's kill")) {
 			logs::warn("NPCs: without the kill hook, a copy something here kills dies here before its runner's NPC (and is raised after)");
+		}
+		scriptsHooked = VtableHook::Slot<ScriptsFn>(RE::VTABLE_SkyrimVM[SCRIPTS_SINK].address(), 1, &ScriptsHook, originalScripts, "NPCs", "script machine's binding of scripts");
+		if (!scriptsHooked) {
+			logs::warn("NPCs: without the scripts hook, a friend's NPC whose own is elsewhere here is not shown");
 		}
 		if (!VtableHook::Slot<NotifyFn>(holder.address(), 1, &NotifyHook, originalNotify, "NPCs", "Character's graph notify")) {
 			logs::warn("NPCs: without the graph notify hook, copies of the NPCs this game runs show their walk but not their attacks or other actions");
@@ -4095,7 +4155,7 @@ namespace NpcSync
 				"hitsSent={} hitsApplied={} hitsRefused={} hitsLost={} givenBack={} takenBack={} hitsIn={} hitsInApplied={} ownBlowsSaid={} healthsSent={} healthsIn={} deathsSent={} "
 				"deathsIn={} copyKills={} killsOnLoad={} deadRisen={} deadGivenUp={} keptDead={} sessionRaises={} raisesHooked={} saveKills={} revived={} healthSets={} dead={} "
 				"pairActionsSent={} heldActionsDropped={} crashes={} crashStatesIn={} deathsHeld={} deathsHeldOurs={} heldKills={} killMovesLet={} deathsHeldScript={} "
-				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={} made={} madeShared={} madeTwins={} madeAdopted={} hitTicks={} hitsAgain={} farSnaps={} ourCommanded={} ourCommandedOutside={}",
+				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={} scriptsKept={} made={} madeShared={} madeTwins={} madeAdopted={} hitTicks={} hitsAgain={} farSnaps={} ourCommanded={} ourCommandedOutside={}",
 				active ? 1 : 0, loaded.size(), run, owners.size(), copies.size(), shown, mirrored, spawnCopies, kindList, counts.claims, counts.granted, counts.refused, counts.released,
 				counts.hands, counts.letGo, counts.graphsReset, counts.statesSent, counts.statesIn, counts.actionsSent, counts.actionsIn, counts.echoesSkipped, played, refused, walkRefused, eventsLost.load(), counts.gearSent, counts.gearIn,
 				counts.gearMissing, counts.gearSkipped, counts.gearTakenOff, counts.spawnsEnded, counts.spawnsGone, counts.spawnsPlaced, counts.spawnsTaken, counts.bodiesOpened, counts.bodiesClosed, counts.unshared, counts.lookDiffers, counts.fallbackSilent, counts.fallbackElsewhere,
@@ -4104,7 +4164,7 @@ namespace NpcSync
 				healthCounts.kills, counts.killsOnLoad, deadHere.risen, deadHere.givenUp, keptDead.load(), counts.sessionRaises, raisesHooked.load(), healthCounts.saveKills, healthCounts.revived,
 				counts.healthSets, sessionDead.size(), pairActionsSent, heldActionsDropped.load(), counts.crashes, counts.crashStatesIn, deathsHeld.load(), deathsHeldOurs.load(),
 				healthCounts.heldKills, deathsLetMoves.load(), deathsHeldScript.load(), healthCounts.scriptKills, owedKillsPut.load(), deathsHeldEssential.load(),
-				scriptKillsRefused.load(), ourMade.size(), madeCounts.shared, madeCounts.twins, madeCounts.adopted, healthCounts.ticks, healthCounts.again, counts.farSnaps, counts.ourCommanded, counts.ourCommandedOutside);
+				scriptKillsRefused.load(), scriptsKept.load(), ourMade.size(), madeCounts.shared, madeCounts.twins, madeCounts.adopted, healthCounts.ticks, healthCounts.again, counts.farSnaps, counts.ourCommanded, counts.ourCommandedOutside);
 		}
 		// One line per NPC: `npcs list`, or `npcs <form id>` for one. Its local form id, who runs it, its kind, where its
 		// actor is here (at=) and, for a copy, where its runner's state puts it (target=) and how far apart they are.

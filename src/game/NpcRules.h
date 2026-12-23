@@ -347,6 +347,14 @@ namespace NpcRules
 		}
 		return a_ours.drawn ? ShownBy::kOurs : a_ours.coming ? ShownBy::kWaits : ShownBy::kPlaced;
 	}
+	// Whether the game may give an actor its base's own scripts as it is made or made ready again (TESInitScriptEvent, sent in
+	// the placing call itself). Not a copy of a load-order NPC, while it is placed (a_placing) or since (a_placed): its base is
+	// one of a kind, its scripts tell its story (a quest's stage at its death, a global, a rented room, a body cleaned away),
+	// and our own runs them once, when the session's word reaches it. Told by what the copy is, so any mod's scripts are covered.
+	[[nodiscard]] constexpr bool TakesScripts(bool a_placing, bool a_placed)
+	{
+		return !a_placing && !a_placed;
+	}
 	// How many such copies are placed in one tick (a friend coming with a whole party places them over a few).
 	inline constexpr std::size_t PLACED_A_TICK = 2;
 

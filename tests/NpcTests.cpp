@@ -1624,6 +1624,14 @@ TEST("npc rules: a friend's NPC whose own reference is not drawn here is shown b
 	CHECK(WhoShows({ .dead = true }, true) == ShownBy::kPlaced);  // dead in some other cell: it shows nothing here
 }
 
+TEST("npc rules: a copy of a load-order NPC gets none of its base's scripts, from the call that places it on; every other reference does")
+{
+	using namespace NpcRules;
+	CHECK(!TakesScripts(true, false));  // inside the placing call: its id is noted only after it
+	CHECK(!TakesScripts(false, true));  // made ready again later
+	CHECK(TakesScripts(false, false));  // our own NPCs, a spawn's copy, anything else
+}
+
 TEST("npc rules: a placed copy's kill leaves the count of its base's dead as it was, so the one death counts once")
 {
 	using namespace NpcRules;

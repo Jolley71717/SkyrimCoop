@@ -95,19 +95,22 @@ expect exit bot:second 0
 
 step dies
 need game
-expect engine 00013482 3d == 0 5 -- the smith is at home
-bot killer --radius 60 --seconds 40 --do '7:claim:13482;7.5:keep:13482:13475;20:died:13482'
+expect engine 0001348C 3d == 0 5 -- Faendal is at home
+bot killer --radius 60 --seconds 40 --do '7:claim:1348C;7.5:keep:1348C:13480;20:died:1348C'
 log KILLER bot:killer 'welcomed as player ([0-9]+)'
-wait until bot:killer 'owner 00013482 player $KILLER .ours.' 20
+wait until bot:killer 'owner 0001348C player $KILLER .ours.' 20
 wait 4
-set BODY 'npcs 00013482' 'local=(FF[0-9A-F]{6}) '
+set BODY 'npcs 0001348C' 'local=(FF[0-9A-F]{6}) '
 expect engine $BODY 3d == 1 10
 expect engine $BODY dead == 0
-wait until bot:killer 'do died 13482' 20
+dev describe $BODY
+expect reply 'found=1 .* scripts=0( |$)' -- his base's scripts (a trainer's, a carrier's) are not on the copy
+wait until bot:killer 'do died 1348C' 20
 expect engine $BODY dead == 1 10 -- he dies as he does in the friend's game
 wait 3
 expect engine $BODY 3d == 1 -- and his body lies here
 expect exit bot:killer 0
-dev console 00013482.moveto player -- set-up: our own comes here after it
-expect engine 00013482 3d == 1 10
-expect engine 00013482 dead == 1 20 -- the session's death is his too, as always
+dev console 0001348C.moveto player -- set-up: our own comes here after it
+expect engine 0001348C 3d == 1 10
+expect engine 0001348C scripts >= 1 -- our own has them, as always
+expect engine 0001348C dead == 1 20 -- the session's death is his too, as always
