@@ -96,6 +96,8 @@
 //                          is: put it at the furniture's place first (at)
 //   say HEX TEXT...        a line of the NPC the bot talks with (Line kRef; talk HEX first: the session passes no other's)
 //                          (a comma is a blank in a script: --say keeps it)
+//   chat TEXT...           types a line of the text chat (kChat), sent as it stands: one that breaks the rules is refused
+//                          (a comma is a blank in a script: --chat keeps it)
 //   failquest HEX          that quest failed in the bot's game (a quest's end, kFailed)
 //   endquest HEX           that quest was completed in the bot's game (a quest's end, kCompleted)
 //   queststage HEX STAGE   that quest's stage was set in the bot's game
@@ -214,6 +216,7 @@ namespace BotScript
 		kStart,
 		kSit,
 		kSay,
+		kChat,
 		kFailQuest,
 		kEndQuest,
 		kQuestStage,
@@ -269,7 +272,7 @@ namespace BotScript
 		std::uint32_t      lacks = 0;   // wear: the slots of pieces from a mod no game here has, a bit each from slot 30
 		std::vector<Protocol::AliasFill> fills;  // queststart
 		std::uint64_t      print = 0;   // questlooks
-		std::string        said;        // say: the line; drop: the item's name
+		std::string        said;        // say, chat: the line; drop: the item's name
 		std::string        text;        // the line as written (the verb and its words), for the bot's log
 
 		bool operator==(const Action&) const = default;
@@ -626,6 +629,12 @@ namespace BotScript
 			if (n < 2 || !Hex(a_words[1], a.ref) || a.said.size() > Protocol::MAX_LINE_TEXT) {
 				return bad("say HEX TEXT");
 			}
+		} else if (verb == "chat") {
+			a.verb = Verb::kChat;
+			a.said = Join(a_words, 1);
+			if (n < 1 || a.said.empty() || a.said.size() > Protocol::MAX_CHAT_TEXT) {
+				return bad("chat TEXT");
+			}
 		} else if (verb == "claim") {
 			a.verb = Verb::kClaim;
 			a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kFight);
@@ -962,7 +971,7 @@ namespace BotScript
 	//   --claim HEX[:have|fight|follower]  --release HEX:SECONDS  --talk HEX  --leave-at SECONDS
 	//   --rejoin-at SECONDS  --use HEX[:SECONDS[:ITEM[:COUNT]]]  --trap HEX:BASE:KIND:PHASE[:SECONDS]
 	//   --take HEX:ITEM:COUNT[:SECONDS]  --put HEX:ITEM:COUNT[:SECONDS]
-	//   --sit HEX:BASE  --getup-at SECONDS  --say HEX:SECONDS:TEXT  --fail-quest HEX:SECONDS
+	//   --sit HEX:BASE  --getup-at SECONDS  --say HEX:SECONDS:TEXT  --chat SECONDS:TEXT  --fail-quest HEX:SECONDS
 	//   --quest-stage HEX:STAGE:SECONDS
 	//   --ready 1  --opening SECONDS
 	//   --do SECONDS:VERB[:WORD...][;SECONDS:VERB...]   any lines of a script, ':' for a blank and ';' for a new line
@@ -1121,6 +1130,10 @@ namespace BotScript
 			const auto f = split(a_value, ':');
 			const auto ms = f.size() == 3 ? seconds(f[1]) : std::nullopt;
 			return ms ? add({ "say", f[0], f[2] }, *ms) : FlagResult::kBad;
+		} else if (a_key == "--chat") {  // the text is all after the first ':'
+			const auto colon = a_value.find(':');
+			const auto ms = colon == std::string_view::npos ? std::nullopt : seconds(a_value.substr(0, colon));
+			return ms ? add({ "chat", a_value.substr(colon + 1) }, *ms) : FlagResult::kBad;
 		} else if (a_key == "--fail-quest") {
 			const auto f = split(a_value, ':');
 			const auto ms = f.size() == 2 ? seconds(f[1]) : std::nullopt;

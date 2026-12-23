@@ -5,6 +5,7 @@
 #include "Config.h"
 #include "Text.h"
 #include "game/LocalPlayer.h"
+#include "game/Menu.h"
 #include "game/MapShare.h"
 #include "game/RemotePlayers.h"
 #include "game/TravelRules.h"
@@ -367,7 +368,7 @@ namespace TravelTogether
 			Began(player, queue, a_send);
 		}
 		wasQueued = queued;
-		if (pressed.exchange(false)) {
+		if (pressed.exchange(false) && !Menu::IsOpen()) {  // a letter typed in the chat is no follow
 			Follow(player);
 		}
 	}

@@ -104,7 +104,7 @@ TEST("menu: every text a row or a page asks for is there")
 	}
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	const std::regex quoted{ R"re("((?:menu|value|set|notice)\.[a-z0-9_.]+)")re" };
+	const std::regex quoted{ R"re("((?:menu|value|set|notice|chat|players)\.[a-z0-9_.]+)")re" };
 	std::size_t      found = 0;
 	for (const auto& [name, code] : SourceTree::Code(*root, "src")) {
 		if (name == "src/TextEnglish.h") {
@@ -261,7 +261,7 @@ TEST("menu: a friend who hosts is found and joined")
 	REQUIRE(join);
 	CHECK(join->kind == Command::Kind::kJoinFriend && join->lobby == 22u);
 	world.role = Role::kFriend;
-	model.SessionChanged();
+	(void)model.SessionChanged();
 	CHECK(model.At() == Page::kMain);
 	CHECK(model.Show(world).body == Text::Get("menu.joining"));
 	world.welcomed = true;
@@ -294,7 +294,7 @@ TEST("menu: stopping a game friends are in asks first, with No under the player'
 	REQUIRE(stop);
 	CHECK(stop->kind == Command::Kind::kLeave);
 	world.role = Role::kNone;
-	model.SessionChanged();
+	(void)model.SessionChanged();
 	CHECK(model.At() == Page::kMain);
 }
 
@@ -485,6 +485,8 @@ TEST("menu: each key setting waits for its own key and writes its own setting")
 	Model model;
 	auto  world = Playing();
 	(void)Select(model, world, "settings");
+	world.settings.chatKey = 20;
+	CHECK(MenuRows::Value("iChatKey", world.settings) == "20");
 	(void)Select(model, world, "set:iFollowKey");
 	CHECK(RowOf(model.Show(world), "set:iFollowKey")->value == "...");
 	CHECK(RowOf(model.Show(world), "set:iKeyMenu")->value == "59");
@@ -575,7 +577,7 @@ TEST("menu: Compare mods lists each player, and the plugins only one of two has"
 	CHECK(model.At() == Page::kModsOf);
 	world.others.erase(world.others.begin() + 1);  // they left: an empty list, no other player's
 	CHECK(model.Show(world).rows.size() == 1u);
-	model.SessionChanged();
+	(void)model.SessionChanged();
 	CHECK(model.At() == Page::kMain);
 }
 
@@ -606,8 +608,12 @@ TEST("menu: a duel is asked for, answered and stopped, by a friend too, and only
 	world.welcomed = true;
 	world.others = { { 1, "Host" }, { 3, "Lydia" } };
 	model.Open();
-	CHECK(!RowOf(model.Show(world), "players"));
+	CHECK(!Select(model, world, "players"));
+	CHECK(!Select(model, world, "player:3"));
+	CHECK(RowOf(model.Show(world), "mute"));
+	CHECK(!RowOf(model.Show(world), "duel:ask"));
 	world.duels = true;
+	model.Open();
 	CHECK(!Select(model, world, "players"));
 	CHECK(!RowOf(model.Show(world), "bans"));  // the host's alone
 	CHECK(!Select(model, world, "player:3"));
@@ -644,7 +650,7 @@ TEST("menu: a duel is asked for, answered and stopped, by a friend too, and only
 	CHECK(!RowOf(model.Show(world), "duel:ask")->enabled);  // one at a time
 }
 
-TEST("menu: the host's Players page removes, bans and unbans; a friend has none")
+TEST("menu: the host's Players page removes, bans and unbans; a friend's does not")
 {
 	Model model;
 	auto  world = Playing();
@@ -652,7 +658,12 @@ TEST("menu: the host's Players page removes, bans and unbans; a friend has none"
 	world.welcomed = true;
 	world.others = { { 1, "Host" }, { 3, "Lydia" }, { 4, "Serana" } };
 	model.Open();
-	CHECK(!RowOf(model.Show(world), "players"));
+	CHECK(!Select(model, world, "players"));
+	CHECK(!RowOf(model.Show(world), "bans"));
+	CHECK(!Select(model, world, "player:4"));
+	CHECK(!RowOf(model.Show(world), "kick"));
+	CHECK(!RowOf(model.Show(world), "ban"));
+	model.Open();
 	world.role = Role::kHost;
 	world.others = { { 3, "Lydia" }, { 4, "Serana" } };
 	CHECK(!Select(model, world, "players"));
@@ -683,7 +694,7 @@ TEST("menu: the host's Players page removes, bans and unbans; a friend has none"
 	REQUIRE(unban);
 	CHECK(unban->kind == Command::Kind::kUnban);
 	CHECK(unban->id == 0x52u);
-	model.SessionChanged();
+	(void)model.SessionChanged();
 	CHECK(model.At() == Page::kMain);
 }
 
@@ -736,7 +747,7 @@ TEST("menu: the host answers each player who wants to join, and sees who vouches
 	world.requests.clear();
 	CHECK(model.Show(world).rows.size() == 1u);  // she gave up too: nothing but the way back
 	CHECK(model.Show(world).body.empty());
-	model.SessionChanged();
+	(void)model.SessionChanged();
 	CHECK(model.At() == Page::kMain);
 }
 

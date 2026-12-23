@@ -263,7 +263,8 @@ TEST("apart: the session's own messages pass, and nothing else of the protocol d
 		                     type == MT::kPlayerLeft || type == MT::kHeartbeat || type == MT::kHeartbeatAck || type == MT::kRoomWord || type == MT::kRoom ||
 		                     type == MT::kRoomStart || type == MT::kApart || type == MT::kName || type == MT::kPlayerMods || type == MT::kHostCommand ||
 		                     type == MT::kRemoved || type == MT::kHostInfo || type == MT::kRules || type == MT::kJoinRule || type == MT::kJoinWait ||
-		                     type == MT::kJoinRequests || type == MT::kJoinAnswer;
+		                     type == MT::kJoinRequests || type == MT::kJoinAnswer || type == MT::kChat || type == MT::kRemoteChat ||
+		                     type == MT::kChatRefused;
 		CHECK(ApartRules::OfTheSession(type) == session);
 	}
 	const Protocol::Apart word{ 7, true, 12 };

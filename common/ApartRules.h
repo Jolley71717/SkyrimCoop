@@ -41,6 +41,10 @@ namespace ApartRules
 		case MT::kJoinWait:
 		case MT::kJoinRequests:
 		case MT::kJoinAnswer:
+		// What is typed is for everyone in it, one in their own opening too.
+		case MT::kChat:
+		case MT::kRemoteChat:
+		case MT::kChatRefused:
 			return true;
 		default:
 			return false;

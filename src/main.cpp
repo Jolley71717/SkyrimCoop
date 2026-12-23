@@ -15,6 +15,7 @@
 #include "Text.h"
 #include "game/DropSync.h"
 #include "game/Bodies.h"
+#include "game/Chat.h"
 #include "game/Damage.h"
 #include "game/FaceHook.h"
 #include "game/Furniture.h"
@@ -391,7 +392,9 @@ namespace
 		Pairs::Install();  // the load order's paired idles, by their events (kill moves said and played)
 		PlayerActions::Install();  // our player's attacks, casts and shouts, for the others' stand-in of us (says why if not)
 		SkillXp::Install();  // our player's use of skills, for catch-up XP and shared combat XP (says why if not)
-		FriendMarkers::Install();  // friends on the compass and the maps, their names over their heads (says why if not)
+		// Friends on the compass and the maps, their names over their heads, and the chat's lines on the HUD, by one hook of it
+		// (each says why if not).
+		Chat::Install(FriendMarkers::Install());
 		TravelTogether::Install();  // the key that follows a friend's fast travel (says why if not)
 		Bring::Install();  // the key that asks every friend to come to us (says why if not)
 		SaveGuard::Install();  // a death loads only a save of the character playing (says why if not)

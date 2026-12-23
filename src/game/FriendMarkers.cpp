@@ -1,5 +1,6 @@
 #include "game/FriendMarkers.h"
 
+#include "game/Chat.h"
 #include "game/MarkerRules.h"
 #include "game/Party.h"
 #include "game/RemotePlayers.h"
@@ -424,12 +425,10 @@ namespace FriendMarkers
 			return snapshot;
 		}
 
-		void HudAdvance(RE::IMenu* a_this, float a_interval, std::uint32_t a_time)
+		void DrawOnHud(RE::HUDMenu* hud)
 		{
-			originalHud(a_this, a_interval, a_time);
 			float      half = MarkerRules::COMPASS_HALF;
 			const auto snap = Taken(&half);
-			const auto hud = static_cast<RE::HUDMenu*>(a_this);
 			if (!snap.active && snap.friends.empty()) {
 				std::string how;
 				auto        clip = CompassClip(hud, how);
@@ -454,6 +453,14 @@ namespace FriendMarkers
 			}
 			DrawCompass(hud, snap, half, engine);
 			DrawNames(hud, snap);
+		}
+
+		// The one hook of the HUD menu's advance: ours to draw, then the chat's lines.
+		void HudAdvance(RE::IMenu* a_this, float a_interval, std::uint32_t a_time)
+		{
+			originalHud(a_this, a_interval, a_time);
+			DrawOnHud(static_cast<RE::HUDMenu*>(a_this));
+			Chat::OnHud(*a_this);
 		}
 
 		// ---- the maps -----------------------------------------------------------------------------------------------
@@ -535,7 +542,7 @@ namespace FriendMarkers
 		}
 	}
 
-	void Install()
+	bool Install()
 	{
 		hudHooked = VtableHook::Slot<AdvanceFn>(RE::VTABLE_HUDMenu[0].address(), ADVANCE_SLOT, &HudAdvance, originalHud, "Markers", "HUD menu's advance");
 		mapHooked = VtableHook::Slot<AdvanceFn>(RE::VTABLE_MapMenu[0].address(), ADVANCE_SLOT, &MapAdvance, originalMap, "Markers", "map menu's advance");
@@ -550,6 +557,7 @@ namespace FriendMarkers
 		if (!mapHooked) {
 			logs::warn("Markers: friends are not on the maps (the map menu is not hooked)");
 		}
+		return hudHooked;
 	}
 
 	void Frame()

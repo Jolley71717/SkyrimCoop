@@ -266,6 +266,28 @@ TEST("bot script: a heal on a player, the session's clock and weather magic")
 	CHECK(a[3].ms == 9000);
 }
 
+TEST("bot script: types a chat line, as a line of a script and as a flag that keeps its commas and colons")
+{
+	using V = BotScript::Verb;
+	const auto p = BotScript::Parse("0 chat Hello there\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 1);
+	CHECK(p.actions[0].verb == V::kChat);
+	CHECK(p.actions[0].said == "Hello there");
+	CHECK(BotScript::Parse("0 chat\n").error == "line 1: wants chat TEXT");
+	CHECK(BotScript::Parse("0 chat " + std::string(Protocol::MAX_CHAT_TEXT + 1, 'a') + "\n").error == "line 1: wants chat TEXT");
+
+	std::vector<BotScript::Action> flags;
+	CHECK(BotScript::FromFlag("--chat", "3:Now: go, go", flags) == BotScript::FlagResult::kAdded);
+	CHECK(BotScript::FromFlag("--chat", "3", flags) == BotScript::FlagResult::kBad);
+	CHECK(BotScript::FromFlag("--chat", "3:", flags) == BotScript::FlagResult::kBad);
+	CHECK(BotScript::FromFlag("--chat", "soon:Hello", flags) == BotScript::FlagResult::kBad);
+	REQUIRE(flags.size() == 1);
+	CHECK(flags[0].verb == V::kChat);
+	CHECK(flags[0].ms == 3000);
+	CHECK(flags[0].said == "Now: go, go");
+}
+
 TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags are the same")
 {
 	using V = BotScript::Verb;

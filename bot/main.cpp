@@ -39,6 +39,7 @@
 //                 [--level N]       (its character's level, for catch-up XP)
 //                 [--take-starts HEX]  (as the host: it starts what a friend's game started, and says it as its run; HEX: the
 //                 quest that is a job, begun afresh each time, 0 for none)
+//                 [--chat SECONDS:TEXT]  (types that line in the text chat)
 //                 [--do SECONDS:VERB[:WORD...][;SECONDS:VERB...]]  (any lines of a script: a stagger, a knock, a down...)
 //
 //                 [--live 1]        (takes script lines from its standard input as they come, "<verb> [args...]"; its end is
@@ -56,6 +57,7 @@
 
 #include "ModLooks.h"
 #include "Motion.h"
+#include "Name.h"
 #include "Net.h"
 #include "Protocol.h"
 #include "Replay.h"
@@ -173,6 +175,7 @@ namespace
 		case V::kPut:
 		case V::kSit:
 		case V::kSay:
+		case V::kChat:
 		case V::kFailQuest:
 		case V::kEndQuest:
 		case V::kQuestStage:
@@ -404,6 +407,7 @@ int main(int argc, char* argv[])
 	bool                             sneaking = false, sprinting = false, drawn = false, swimming = false, under = false;
 	std::optional<float>             facing;  // face: the heading it keeps (radians); none: the way it goes
 	std::map<std::uint32_t, std::string> heardLines;    // each NPC's lines heard, their texts' hashes
+	std::map<std::uint32_t, int>         chatsHeard;    // each player's chat lines so far
 	std::uint32_t                    heardWeather = 0;  // the session's weather last heard
 	float                            depth = 0;
 	std::uint32_t                    mount = 0;
@@ -412,6 +416,7 @@ int main(int argc, char* argv[])
 	Protocol::KnockKind              knockKind = Protocol::KnockKind::kPush;
 	bool                             refused = false;  // an action was: exit code 6
 	std::uint32_t                    lineSeq = 0;  // Line::seq
+	std::uint32_t                    chatNumber = 0;  // ChatSay::number
 	std::set<std::uint32_t>          talking;
 	std::set<std::uint32_t>          others;   // the other players here
 	std::map<std::uint32_t, std::uint16_t> levels;  // ... and their characters' levels, as they said them last
@@ -1026,6 +1031,9 @@ int main(int argc, char* argv[])
 				Net::Send(peer, Protocol::Encode(line), true);
 			}
 			break;
+		case V::kChat:
+			Net::Send(peer, Protocol::Encode(Protocol::ChatSay{ ++chatNumber, a_action.said }), true);
+			break;
 		case V::kFailQuest:
 		case V::kEndQuest:
 			for (const auto& packet : Protocol::Batches({ { a_action.ref, a_action.verb == V::kEndQuest ? Protocol::QuestEntry::kCompleted : Protocol::QuestEntry::kFailed, 0, 0 } }, Protocol::MessageType::kQuests)) {
@@ -1575,6 +1583,20 @@ int main(int argc, char* argv[])
 											 (roll.flags & Protocol::kRollDead) != 0 ? " dead" : "")
 										  << std::endl;
 							}
+						}
+						break;
+
+					case Protocol::MessageType::kRemoteChat:
+						// Counts only, as for an NPC's lines: a real player may be in the session. The bot's own come back too.
+						if (const auto msg = Protocol::DecodeChatLine(data)) {
+							std::cout << std::format("chat {} player {}: line {}, {} characters", msg->playerId == playerId ? "own" : "from", msg->playerId, ++chatsHeard[msg->playerId],
+											 Name::Characters(msg->text))
+									  << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kChatRefused:
+						if (const auto msg = Protocol::DecodeChatRefusal(data)) {
+							std::cout << std::format("chat refused line {}: {}", msg->number, msg->reason == Protocol::ChatRefusal::kTooFast ? "too fast" : "not allowed") << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kRemoteTraps:

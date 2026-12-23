@@ -6,6 +6,8 @@
 #include "Config.h"
 #include "Text.h"
 #include "game/Bring.h"
+#include "game/Canvas.h"
+#include "game/Chat.h"
 #include "game/LocalPlayer.h"
 #include "game/MenuModel.h"
 #include "game/NewGame.h"
@@ -23,7 +25,6 @@ namespace Menu
 
 		constexpr auto NAME = "SkyrimCoopMenu"sv;
 		constexpr auto MOVIE = "SkyrimCoop/Menu";
-		constexpr auto FONT = "$EverywhereMediumFont";  // the game's own, from the font library every movie can use
 
 		constexpr auto REPEAT_AFTER = 400ms;
 		constexpr auto REPEAT_EVERY = 80ms;
@@ -53,6 +54,7 @@ namespace Menu
 		std::mutex         lock;
 		std::vector<Input> inputs;         // lock
 		MenuModel::View    view;           // lock
+		ChatRules::HeldAttack heldAttack;  // lock
 		bool               dirty = false;  // lock: the movie has not drawn the view yet
 		std::atomic<bool>  open = false;
 		std::atomic<bool>  movieFailed = false;
@@ -66,69 +68,14 @@ namespace Menu
 		constexpr std::uint32_t BLACK = 0x000000;
 		constexpr std::uint32_t WARNING = 0xE8C070;
 
-		class Canvas
-		{
-		public:
-			explicit Canvas(RE::GFxMovieView& a_movie) :
-				movie(a_movie)
-			{
-				RE::GFxValue root;
-				// A clip made at a depth that has one takes its place: each drawing starts from nothing.
-				ready = movie.GetVariable(&root, "_root") && root.CreateEmptyMovieClip(&clip, "coop", 1);
-			}
-
-			[[nodiscard]] bool Ready() const { return ready; }
-
-			void Box(float a_left, float a_top, float a_right, float a_bottom, std::uint32_t a_color, int a_alpha)
-			{
-				Call("beginFill", { a_color, a_alpha });
-				Call("moveTo", { a_left, a_top });
-				Call("lineTo", { a_right, a_top });
-				Call("lineTo", { a_right, a_bottom });
-				Call("lineTo", { a_left, a_bottom });
-				Call("lineTo", { a_left, a_top });
-				clip.Invoke("endFill");
-			}
-
-			// Returns how wide the text came out, -1 when there is no field.
-			double Write(const std::string& a_text, float a_left, float a_top, float a_width, float a_height, int a_size, std::uint32_t a_color, const char* a_align = "left",
-				bool a_lines = false)
-			{
-				const auto name = std::format("text{}", ++fields);
-				Call("createTextField", { name.c_str(), fields, a_left, a_top, a_width, a_height });
-				RE::GFxValue field;
-				if (!clip.GetMember(name.c_str(), &field) || !field.IsObject()) {
-					return -1;
-				}
-				RE::GFxValue format;
-				movie.CreateObject(&format, "TextFormat");
-				format.SetMember("font", RE::GFxValue(FONT));
-				format.SetMember("size", RE::GFxValue(static_cast<double>(a_size)));
-				format.SetMember("color", RE::GFxValue(static_cast<double>(a_color)));
-				format.SetMember("align", RE::GFxValue(a_align));
-				field.SetMember("embedFonts", RE::GFxValue(true));
-				field.SetMember("selectable", RE::GFxValue(false));
-				field.SetMember("multiline", RE::GFxValue(a_lines));
-				field.SetMember("wordWrap", RE::GFxValue(a_lines));
-				field.Invoke("setNewTextFormat", nullptr, &format, 1);
-				field.SetMember("text", RE::GFxValue(a_text.c_str()));
-				RE::GFxValue width;
-				return field.GetMember("textWidth", &width) && width.IsNumber() ? width.GetNumber() : -1;
-			}
-
-		private:
-			void Call(const char* a_name, std::initializer_list<RE::GFxValue> a_args) { clip.Invoke(a_name, nullptr, a_args.begin(), static_cast<RE::UPInt>(a_args.size())); }
-
-			RE::GFxMovieView& movie;
-			RE::GFxValue      clip;
-			bool              ready = false;
-			int               fields = 0;
-		};
-
 		void Draw(RE::GFxMovieView& a_movie, const MenuModel::View& a_view)
 		{
 			using namespace MenuModel::Layout;
-			Canvas canvas{ a_movie };
+			RE::GFxValue root;
+			if (!a_movie.GetVariable(&root, "_root")) {
+				return;
+			}
+			Canvas canvas{ a_movie, root, "coop", 1 };
 			if (!canvas.Ready()) {
 				return;
 			}
@@ -142,10 +89,28 @@ namespace Menu
 			canvas.Box(LEFT, TOP, LEFT + LINE, BOTTOM, GREY, 60);
 			canvas.Box(RIGHT - LINE, TOP, RIGHT, BOTTOM, GREY, 60);
 			canvas.Box(IN_LEFT, TOP + 64, IN_RIGHT, TOP + 64 + LINE, GREY, 60);
-			canvas.Box(IN_LEFT, ROWS_END + 8, IN_RIGHT, ROWS_END + 8 + LINE, GREY, 60);
 
 			titleWidth = static_cast<int>(canvas.Write(a_view.title, IN_LEFT, TOP + 16, IN_WIDTH, 44, 30, WHITE));
 			canvas.Write(a_view.body, IN_LEFT, TOP + 72, IN_WIDTH, 68, 18, WHITE, "left", true);
+			canvas.Write(a_view.keys, IN_LEFT, BOTTOM - 32, IN_WIDTH, 26, 16, WHITE, "right");
+			if (a_view.page == MenuModel::Page::kChat && !a_view.rows.empty()) {
+				// The line being typed at the bottom, as many rows as it takes, and the others' above it up to the title.
+				const auto& say = a_view.rows.front();
+				canvas.Write(say.what, IN_LEFT, BOTTOM - 32, 120, 26, 16, GREY);
+				const auto entry = canvas.Entry(say.label, GREY, say.value, IN_LEFT, BOTTOM - 42, IN_WIDTH, TOP + 200, 18, WHITE, true).value_or(TOP + 200);
+				canvas.Box(IN_LEFT, entry - 6, IN_RIGHT, entry - 6 + LINE, GREY, 60);
+				auto bottom = entry - 12;
+				for (auto line = a_view.chat.rbegin(); line != a_view.chat.rend(); ++line) {
+					const auto top = canvas.Entry(line->name, ChatRules::NameColor(line->own), ChatText::Literal(line->text), IN_LEFT, bottom, IN_WIDTH, TOP + 72, 18, WHITE,
+						line == a_view.chat.rbegin());
+					if (!top) {
+						break;
+					}
+					bottom = *top - 2;
+				}
+				return;
+			}
+			canvas.Box(IN_LEFT, ROWS_END + 8, IN_RIGHT, ROWS_END + 8 + LINE, GREY, 60);
 			canvas.Write(a_view.notice, IN_LEFT, TOP + 138, IN_WIDTH, 44, 16, WARNING, "left", true);
 
 			for (std::size_t shown = 0; shown < MenuModel::ROWS_SHOWN && a_view.top + shown < a_view.rows.size(); ++shown) {
@@ -169,7 +134,6 @@ namespace Menu
 					ROWS_TOP + height * static_cast<float>(a_view.top + MenuModel::ROWS_SHOWN) / all, WHITE, 70);
 			}
 			canvas.Write(a_view.what, IN_LEFT, ROWS_END + 14, IN_WIDTH, 76, 16, GREY, "left", true);
-			canvas.Write(a_view.keys, IN_LEFT, BOTTOM - 32, IN_WIDTH, 26, 16, WHITE, "right");
 		}
 
 		// --- The game's side of it ------------------------------------------------------------------------------------
@@ -224,7 +188,9 @@ namespace Menu
 					if (const auto button = event->AsButtonEvent()) {
 						const auto kind = button->IsDown() ? Input::Kind::kDown : button->IsUp() ? Input::Kind::kUp : Input::Kind::kHeld;
 						const auto code = button->GetIDCode();
-						if (all || (device == RE::INPUT_DEVICE::kKeyboard && kind != Input::Kind::kHeld && code == Config::Get().menuKey)) {
+						Attack(*button, kind != Input::Kind::kUp);
+						const auto& config = Config::Get();
+						if (all || (device == RE::INPUT_DEVICE::kKeyboard && kind != Input::Kind::kHeld && code != 0 && (code == config.menuKey || code == config.chatKey))) {
 							Push({ kind, device, code });
 						}
 					} else if (const auto typed = all ? event->AsCharEvent() : nullptr) {
@@ -237,6 +203,19 @@ namespace Menu
 			}
 
 		private:
+			static void Attack(const RE::ButtonEvent& a_button, bool a_down)
+			{
+				const auto events = RE::UserEvents::GetSingleton();
+				if (!events) {
+					return;
+				}
+				const auto& what = a_button.QUserEvent();
+				if (what == events->leftAttack || what == events->rightAttack || what == events->dualAttack || what == events->shout) {
+					const std::scoped_lock held{ lock };
+					a_down ? heldAttack.Down(Clock::now()) : heldAttack.Up();
+				}
+			}
+
 			static void Push(Input a_input)
 			{
 				const std::scoped_lock held{ lock };
@@ -311,6 +290,8 @@ namespace Menu
 		Clock::time_point              nextScan{};
 		Clock::time_point              steamBy{};  // Steam was asked to join a friend, and has until then
 		bool                           wasInSession = false;
+		ChatRules::Opener              opener;  // the chat's key, still down
+		std::uint32_t                  openerKey = 0;
 
 		MenuModel::World Look(Clock::time_point a_now)
 		{
@@ -320,7 +301,7 @@ namespace Menu
 			world.welcomed = session.welcomed;
 			world.trying = session.trying;
 			for (const auto& other : session.others) {
-				world.others.push_back({ other.id, other.name, other.mods });
+				world.others.push_back({ other.id, other.name, other.mods, Chat::Muted(other.id) });
 			}
 			for (const auto& ban : session.bans) {
 				world.bans.push_back({ ban.id, ban.name, ban.since });
@@ -335,6 +316,9 @@ namespace Menu
 			world.waiting = session.waiting;
 			world.apart = session.apart;
 			world.opening = session.opening;
+			if (model.At() == MenuModel::Page::kChat) {
+				world.chat = Chat::Lines();
+			}
 			world.pingMs = session.pingMs;
 			world.inWorld = LocalPlayer::InWorld();
 			world.steam = Config::Get().steam && Steam::Available();
@@ -397,10 +381,39 @@ namespace Menu
 			return ui->numPausesGame == 0 || ui->IsMenuOpen(RE::MainMenu::MENU_NAME);
 		}
 
-		bool Open()
+		// The chat's line can come up where the game's keys are the player's, and nowhere else.
+		bool CanChat()
+		{
+			const auto ui = RE::UI::GetSingleton();
+			const auto map = RE::ControlMap::GetSingleton();
+			if (!installed || !ui || !map) {
+				return false;
+			}
+			const auto  session = Session::Now();
+			// The gameplay context is always at the bottom of the stack, and alone in it while the player walks about (AE ID
+			// 68543, SE ID 67243); a menu's or a conversation's stands on it.
+			const auto& contexts = map->GetRuntimeData().contextPriorityStack;
+			bool        attacking = false;
+			{
+				const std::scoped_lock held{ lock };
+				attacking = heldAttack.Held(Clock::now());
+			}
+			return ChatRules::CanOpen({
+				.inSession = session.welcomed && !session.trying,
+				.inWorld = LocalPlayer::InWorld(),
+				.modal = ui->modal,
+				.textField = map->GetRuntimeData().textEntryCount != 0 || ui->IsMenuOpen(RE::Console::MENU_NAME),
+				.paused = ui->numPausesGame != 0,
+				.loading = ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME),
+				.gameplay = !contexts.empty() && contexts.back() == RE::UserEvents::INPUT_CONTEXT_ID::kGameplay,
+				.attacking = attacking,
+			});
+		}
+
+		bool Open(bool a_chat = false)
 		{
 			const auto queue = RE::UIMessageQueue::GetSingleton();
-			if (asked || !queue || !CanOpen()) {
+			if (asked || !queue || !(a_chat ? CanChat() : CanOpen())) {
 				return false;
 			}
 			asked = true;
@@ -412,7 +425,12 @@ namespace Menu
 			movieFailed = false;
 			titleWidth = -1;
 			wasInSession = Session::Active();
-			model.Open();
+			opener = {};
+			if (a_chat) {
+				model.OpenChat();
+			} else {
+				model.Open();
+			}
 			if (const auto mouse = RE::MenuCursor::GetSingleton()) {
 				cursor = { mouse->cursorPosX, mouse->cursorPosY };  // a mouse that lies still points at nothing
 			}
@@ -424,7 +442,7 @@ namespace Menu
 			}
 			HoldControls(true);
 			queue->AddMessage(NAME, RE::UI_MESSAGE_TYPE::kShow, nullptr);
-			logs::info("Menu: opened");
+			logs::info("Menu: opened{}", a_chat ? " on the chat" : "");
 			return true;
 		}
 
@@ -436,6 +454,10 @@ namespace Menu
 			open = false;
 			SetTextInput(false);
 			HoldControls(false);
+			if (auto draft = model.Draft(); !draft.empty()) {
+				Chat::KeepDraft(std::move(draft));  // a load or a message box took the menu in the middle of a line
+			}
+			model.Open();
 			{
 				const std::scoped_lock held{ lock };
 				inputs.clear();
@@ -550,6 +572,18 @@ namespace Menu
 				closing = true;
 				closeBy = a_now + CLOSE_WITHIN;
 				break;
+			case Kind::kMute:
+				Chat::Mute(static_cast<std::uint32_t>(a_command.id), !Chat::Muted(static_cast<std::uint32_t>(a_command.id)));
+				break;
+			case Kind::kSay:
+				if (!Chat::Say(a_command.value)) {
+					Chat::KeepDraft(a_command.value);
+					Session::Tell(Text::Get("chat.not_sent"));
+				}
+				if (!a_command.close) {
+					break;
+				}
+				[[fallthrough]];
 			case Kind::kClose:
 				// The game's own handlers take a key as it comes up: with the menu gone by then, the Esc that closed it
 				// would open the pause menu. So it stays until the key is let go.
@@ -646,6 +680,11 @@ namespace Menu
 			if (keyboard && (a_input.code == 0x1D || a_input.code == 0x9D) && a_input.kind != Input::Kind::kChar) {
 				control = a_input.kind != Input::Kind::kUp;
 			}
+			if (a_input.kind == Input::Kind::kDown) {
+				opener.KeyDown();
+			} else if (keyboard && a_input.kind == Input::Kind::kUp && a_input.code == openerKey) {
+				opener.KeyUp();
+			}
 			if (closing) {
 				if (a_input.kind == Input::Kind::kUp && a_input.code == last.code && a_input.device == last.device) {
 					closeBy = a_now;
@@ -654,7 +693,7 @@ namespace Menu
 			}
 			switch (a_input.kind) {
 			case Input::Kind::kChar:
-				if (!control) {
+				if (!control && opener.Takes()) {
 					model.Type(Utf8(a_input.code));
 				}
 				return;
@@ -781,8 +820,16 @@ namespace Menu
 				taken.swap(inputs);
 			}
 			for (const auto& input : taken) {
-				if (input.kind == Input::Kind::kDown && input.device == RE::INPUT_DEVICE::kKeyboard && input.code == Config::Get().menuKey && Open()) {
-					break;
+				const bool down = input.kind == Input::Kind::kDown && input.device == RE::INPUT_DEVICE::kKeyboard;
+				if (asked) {
+					if (input.kind == Input::Kind::kUp && input.code == openerKey) {
+						opener.KeyUp();  // a tap: down and up in one tick
+					}
+				} else if (down && input.code == Config::Get().menuKey) {
+					Open();
+				} else if (down && input.code == Config::Get().chatKey && Open(true)) {
+					openerKey = input.code;
+					opener.Opened();
 				}
 			}
 			return;
@@ -805,7 +852,7 @@ namespace Menu
 			Closed("no movie");
 			return;
 		}
-		if (ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME)) {
+		if (model.GoesFor(ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME), ui->IsMenuOpen(RE::MessageBoxMenu::MENU_NAME))) {
 			Hide();
 			return;
 		}
@@ -813,7 +860,9 @@ namespace Menu
 
 		const bool inSession = Session::Active();
 		if (std::exchange(wasInSession, inSession) != inSession) {
-			model.SessionChanged();
+			if (const auto command = model.SessionChanged()) {
+				Do(*command, now);
+			}
 		}
 		if (now >= nextScan && model.At() == MenuModel::Page::kFriends) {
 			nextScan = now + 1s;
@@ -825,6 +874,9 @@ namespace Menu
 		}
 		for (const auto& input : taken) {
 			Take(input, now);
+		}
+		if (model.WantsDraft() && !closing) {
+			model.Type(Chat::TakeDraft());
 		}
 		if (stick != 0 && now >= stickAt && !closing) {
 			stickAt = now + REPEAT_EVERY;
@@ -849,6 +901,16 @@ namespace Menu
 	bool IsOpen()
 	{
 		return open;
+	}
+
+	bool OpenChat()
+	{
+		return Open(true);
+	}
+
+	bool ShowsChat()
+	{
+		return open && model.At() == MenuModel::Page::kChat;
 	}
 
 	std::string Command(std::string_view a_args)

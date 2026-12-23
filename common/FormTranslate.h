@@ -185,6 +185,9 @@ namespace FormTranslate
 		case MT::kFriendRunAnswer:
 			return true;
 		case MT::kClaimDrop:  // drop numbers, no forms
+		case MT::kChat:  // a player's words, and numbers
+		case MT::kRemoteChat:
+		case MT::kChatRefused:
 		case MT::kDropGone:
 		case MT::kDropRecord:
 		case MT::kAskLoot:  // a ledger: numbers, no forms

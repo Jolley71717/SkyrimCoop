@@ -58,7 +58,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 |---|---|
 | Teleport to a friend | [#140](https://github.com/Jolley71717/SkyrimCoop/issues/140) |
 | Pings and shared map waypoints | [#141](https://github.com/Jolley71717/SkyrimCoop/issues/141) |
-| Text chat | [#142](https://github.com/Jolley71717/SkyrimCoop/issues/142) |
+| Text chat (written, not run in a game yet: [DESIGN.md](DESIGN.md#text-chat)) | [#142](https://github.com/Jolley71717/SkyrimCoop/issues/142) |
 | Voice chat | [#143](https://github.com/Jolley71717/SkyrimCoop/issues/143) |
 | Werewolf and vampire lord forms shown to friends | [#144](https://github.com/Jolley71717/SkyrimCoop/issues/144) |
 | Followers that stay with their player | [#145](https://github.com/Jolley71717/SkyrimCoop/issues/145) |

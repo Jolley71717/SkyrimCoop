@@ -18,7 +18,8 @@
 namespace FriendMarkers
 {
 	// At kDataLoaded: hooks the HUD menu's and the map menu's advance. Each says in the log when it can't.
-	void Install();
+	// Returns whether the HUD menu's is: the chat's lines are drawn from it too.
+	bool Install();
 
 	// Once a tick in a session: each friend's place, look and name as the menus will draw them.
 	void Frame();

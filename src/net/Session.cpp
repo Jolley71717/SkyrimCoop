@@ -12,6 +12,7 @@
 #include "Server.h"
 #include "SessionLevel.h"
 #include "Text.h"
+#include "game/Chat.h"
 #include "TokenBucket.h"
 #include "game/Conversations.h"
 #include "game/Crime.h"
@@ -684,6 +685,7 @@ namespace Session
 					sessionId = msg->sessionId;
 					sessionRules = msg->rules;
 					NewGame::Welcomed(playerId);  // the waiting room the server sends next
+					Chat::Welcomed(playerId, msg->sessionId);  // the session's, as the room: also with one in their own opening
 					nextBeat = Clock::now();
 					if (door.Welcomed(NewGame::InOpening())) {
 						EnterWorld(false);
@@ -878,6 +880,17 @@ namespace Session
 			case Protocol::MessageType::kRemoteLine:
 				if (const auto msg = Protocol::DecodeLine(a_data); msg && welcomed && msg->playerId != playerId) {
 					Conversations::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRemoteChat:
+				if (const auto msg = Protocol::DecodeChatLine(a_data); msg && welcomed) {
+					const auto name = names.find(msg->playerId);
+					Chat::Heard(*msg, msg->playerId == playerId ? Text::Get("chat.you") : name == names.end() ? std::string{} : name->second);
+				}
+				break;
+			case Protocol::MessageType::kChatRefused:
+				if (const auto msg = Protocol::DecodeChatRefusal(a_data); msg && welcomed) {
+					Chat::Refused(*msg);
 				}
 				break;
 			case Protocol::MessageType::kTalkAnswer:
@@ -1344,6 +1357,7 @@ namespace Session
 				LeaveWorld();
 			}
 			NewGame::Clear();  // the waiting room forgotten; an opening goes on
+			Chat::Clear();  // its lines and who is muted are kept for the same session
 			HostRules::Clear();
 			SharedRolls::Busy(false);
 			Reset();
@@ -1596,6 +1610,8 @@ namespace Session
 		if (welcomed) {
 			Beat(Clock::now());
 			SayRules();
+			GameThread::Stage("Chat::Frame");
+			Chat::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("NewGame::Frame");
 			SayName(Clock::now());
 			NewGame::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
