@@ -298,6 +298,16 @@ dev followers
 expect reply ' waiting=00013482:1 '
 expect exit bot:rider 0
 wait until game 'Followers: our 00013482 follows again' 15
+dev console coc Riverwood -- the same trip once more, now that he follows: he does come along
+wait 8
+expect engine 14 3d == 1 60
+dev console 00013482.moveto player -- set-up: beside our player
+expect engine 00013482 3d == 1 10
+wait 4
+dev travel map $MARK
+wait 15
+expect engine 14 3d == 1 60
+expect engine 00013482 3d == 1 10 -- far from Riverwood, and drawn: he came along, as he did not when he waited
 dev console cqf DialogueFollower DismissFollower 0 0 -- set-up
 wait 4
 dev console coc Riverwood
