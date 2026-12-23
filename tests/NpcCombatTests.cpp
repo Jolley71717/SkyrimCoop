@@ -1014,9 +1014,9 @@ TEST("copy health: a held kill no blow explains is owed until the NPC dies: sent
 	held.Forget(t0 + 1h);
 	CHECK(held.Owes(0x1234));
 	// This game comes to run it: put on here, nobody its killer; then owed no more.
-	CHECK(held.Run(0x1234, t0) == std::optional<bool>{ false });
+	CHECK(held.Run(0x1234, false, t0) == std::optional<bool>{ false });
 	CHECK(!held.Owes(0x1234));
-	CHECK(!held.Run(0x1234, t0));
+	CHECK(!held.Run(0x1234, false, t0));
 	// A Kill(player) on another: our player its killer; it died: owed no more.
 	held.Script(0x5678, true, false);
 	CHECK(held.Look(0x5678, true, t0).byUs);
@@ -1048,7 +1048,7 @@ TEST("copy health: our player's held blow is owed only a moment: one never looke
 	CHECK(held.Look(0x4567, true, t0 + 200ms).blow);
 	// A blow is never put on here when this game comes to run it (only a script's kill is).
 	held.Blow(0x5678, t0);
-	CHECK(!held.Run(0x5678, t0));
+	CHECK(!held.Run(0x5678, false, t0));
 	CHECK(held.Size() == 0u);
 }
 
@@ -1816,7 +1816,7 @@ TEST("copy health: an essential one's kill goes with kHitLifted, a plain one nev
 	CHECK(!sure(Protocol::kHitBash | Protocol::kHitKilling | Protocol::kHitPower));  // a blow
 }
 
-TEST("copy health: a refusal that crosses a take-over still ends a script's kill, and only an NPC that lives refused it")
+TEST("copy health: a refusal that crosses a take-over still ends a script's kill, and an older runner's answer, and a death in the wait")
 {
 	using Held = CopyHealth::HeldKills;
 	const Steady::time_point t0{ 100s };
@@ -1830,22 +1830,22 @@ TEST("copy health: a refusal that crosses a take-over still ends a script's kill
 	for (const bool lifted : { false, true }) {
 		// This game takes the NPC over with the kill on its way: it waits. The refusal comes: the NPC lives, for good.
 		auto held = onItsWay(lifted);
-		CHECK(!held.Run(0x1234, t0 + 16ms));
-		CHECK(!held.Run(0x1234, t0 + 1s));
+		CHECK(!held.Run(0x1234, false, t0 + 16ms));
+		CHECK(!held.Run(0x1234, false, t0 + 1s));
 		held.Answered(7, true);
-		CHECK(!held.Run(0x1234, t0 + 1s));
-		CHECK(!held.Run(0x1234, t0 + 1h));
+		CHECK(!held.Run(0x1234, false, t0 + 1s));
+		CHECK(!held.Run(0x1234, false, t0 + 1h));
 		CHECK(!held.Owes(0x1234));
 		// It lost the NPC before the kill reached it (not there, or ours now), or dealt it: put on here at once.
 		held = onItsWay(lifted);
-		CHECK(!held.Run(0x1234, t0 + 16ms));
+		CHECK(!held.Run(0x1234, false, t0 + 16ms));
 		held.Answered(7, false);
-		CHECK(held.Run(0x1234, t0 + 32ms) == std::optional<bool>{ false });
+		CHECK(held.Run(0x1234, false, t0 + 32ms) == std::optional<bool>{ false });
 		// No answer: put on after the wait, counted from the take-over, not from the send.
 		held = onItsWay(lifted);
-		CHECK(!held.Run(0x1234, t0 + 10s));
-		CHECK(!held.Run(0x1234, t0 + 10s + Held::ANSWER_WAIT - 1ms));
-		CHECK(held.Run(0x1234, t0 + 10s + Held::ANSWER_WAIT) == std::optional<bool>{ false });
+		CHECK(!held.Run(0x1234, false, t0 + 10s));
+		CHECK(!held.Run(0x1234, false, t0 + 10s + Held::ANSWER_WAIT - 1ms));
+		CHECK(held.Run(0x1234, false, t0 + 10s + Held::ANSWER_WAIT) == std::optional<bool>{ false });
 	}
 	// Another hit's answer says nothing of it; a plain kill's refusal ends no essential one's.
 	auto held = onItsWay(false);
@@ -1853,19 +1853,43 @@ TEST("copy health: a refusal that crosses a take-over still ends a script's kill
 	CHECK(held.Owes(0x1234));
 	REQUIRE(held.Script(0x1234, false, true));
 	held.Answered(7, true);
-	CHECK(held.Run(0x1234, t0 + 16ms) == std::optional<bool>{ false });
+	CHECK(held.Run(0x1234, false, t0 + 16ms) == std::optional<bool>{ false });
 
-	const auto refused = [](Verdict a_verdict, float a_share, std::uint8_t a_flags) {
-		return CopyHealth::IsRefusedKill({ .hitter = 1, .seq = 7, .verdict = a_verdict, .share = a_share, .flags = a_flags });
+	const auto answer = [](Verdict a_verdict, float a_share, std::uint8_t a_flags) {
+		return Protocol::NpcHitAnswer{ .hitter = 1, .seq = 7, .verdict = a_verdict, .share = a_share, .flags = a_flags };
 	};
-	CHECK(refused(Verdict::kApplied, 1.0f, 0));
-	CHECK(refused(Verdict::kApplied, 0.0f, 0));                               // an older runner's, its NPC down
-	CHECK(refused(Verdict::kApplied, 0.5f, Protocol::kHitLifted));            // dealt, and the engine let it live
-	CHECK(refused(Verdict::kApplied, CopyHealth::LivingShare(0.0f), Protocol::kHitLifted));
-	CHECK(!refused(Verdict::kApplied, 0.0f, Protocol::kHitLifted));           // it died there
-	CHECK(!refused(Verdict::kNotHere, 0.0f, 0));
-	CHECK(!refused(Verdict::kYours, 0.0f, 0));
-	CHECK(!refused(Verdict::kDead, 0.0f, 0));
+	using CopyHealth::EndsKill;
+	for (const bool weRun : { false, true }) {
+		CHECK(EndsKill(answer(Verdict::kApplied, 1.0f, 0), weRun));
+		CHECK(EndsKill(answer(Verdict::kApplied, 0.0f, 0), weRun));                                              // an older runner's refusal, its NPC down
+		CHECK(EndsKill(answer(Verdict::kApplied, 0.5f, Protocol::kHitLifted), weRun));                           // dealt, and the engine let it live
+		CHECK(EndsKill(answer(Verdict::kApplied, CopyHealth::LivingShare(0.0f), Protocol::kHitLifted), weRun));  // and it is down
+		CHECK(!EndsKill(answer(Verdict::kNotHere, 0.0f, 0), weRun));
+		CHECK(!EndsKill(answer(Verdict::kYours, 0.0f, 0), weRun));
+	}
+	// A runner of 0.3.1 or 0.3.2 with the NPC alive, essential: no health, the hit's flags. It is sent no more, and a take-over
+	// later does not put it on. The same answer to a game that runs the NPC by now: it may have died there unsaid, so it is.
+	const auto old = answer(Verdict::kApplied, 0.0f, Protocol::kHitLifted);
+	CopyHealth::Counts counts;
+	CopyHealth::Copy   copy;
+	held = onItsWay(true);
+	CopyHealth::TakeAnswer(held, &copy, old, false, counts);
+	CHECK(!held.Look(0x1234, true, t0 + 1h).script);
+	CHECK(!held.Run(0x1234, false, t0 + 1h));
+	held = onItsWay(true);
+	CopyHealth::TakeAnswer(held, nullptr, old, true, counts);
+	CHECK(held.Run(0x1234, false, t0 + 16ms) == std::optional<bool>{ false });
+	// The take-over erased the copy's book before the refusal came: heard all the same.
+	held = onItsWay(true);
+	CHECK(!held.Run(0x1234, false, t0 + 16ms));
+	CopyHealth::TakeAnswer(held, nullptr, answer(Verdict::kApplied, 1.0f, 0), true, counts);
+	CHECK(!held.Run(0x1234, false, t0 + 1h));
+	// It dies here in the wait, and a quest raises it later: it lives.
+	held = onItsWay(true);
+	CHECK(!held.Run(0x1234, false, t0 + 16ms));
+	CHECK(!held.Run(0x1234, true, t0 + 1s));
+	CHECK(!held.Run(0x1234, false, t0 + 1h));
+	CHECK(!held.Owes(0x1234));
 }
 
 TEST("copy health: a script that restrains a dying or dead NPC does not stand it up")
@@ -1899,7 +1923,7 @@ TEST("copy health: a kill owed in the world before a load is not made in the one
 	REQUIRE(held.Owes(0x1234));
 	CopyHealth::WorldGone(raises, held);
 	CHECK(!held.Look(0x1234, true, t0 + 1s).script);
-	CHECK(!held.Run(0x1234, t0));                             // this game comes to run it: it lives
+	CHECK(!held.Run(0x1234, false, t0));                             // this game comes to run it: it lives
 	CHECK(held.Size() == 0u);
 	CHECK(!raises.Look(0x1234, false, false, t0 + 1s));   // alive in the loaded world: no raise
 	// The loaded world's own: owed as ever, and the essential one of before is no reason for a KillEssential.
@@ -1907,7 +1931,7 @@ TEST("copy health: a kill owed in the world before a load is not made in the one
 	const auto due = held.Look(0x2345, true, t0 + 1s);
 	CHECK(due.script);
 	CHECK(!due.essential);
-	CHECK(held.Run(0x2345, t0) == std::optional<bool>{ false });
+	CHECK(held.Run(0x2345, false, t0) == std::optional<bool>{ false });
 }
 
 TEST("copy health: a script's kill its runner answered is owed no more, not for a take-over either; resends are bounded")
@@ -1937,12 +1961,12 @@ TEST("copy health: a script's kill its runner answered is owed no more, not for 
 		held.Answered(7, true);
 		CHECK(!held.Look(0x1234, true, t0 + 1h).script);
 		CHECK(!held.Owes(0x1234));
-		CHECK(!held.Run(0x1234, t0));
+		CHECK(!held.Run(0x1234, false, t0));
 	}
 	// The quest asks again: sent again. Before its runner answers, this game comes to run the NPC: put on.
 	REQUIRE(held.Script(0x1234, true, true));
 	CHECK(held.Look(0x1234, true, t0 + 1h).essential);
-	CHECK(held.Run(0x1234, t0) == std::optional<bool>{ true });
+	CHECK(held.Run(0x1234, false, t0) == std::optional<bool>{ true });
 	// A blow of our player's held meanwhile is still theirs.
 	REQUIRE(held.Script(0x1234, false, false));
 	held.Blow(0x1234, t0);
@@ -1961,7 +1985,7 @@ TEST("copy health: a script's kill its runner answered is owed no more, not for 
 	CHECK(held.Owes(0x2345));
 	// A death of it said anywhere (Deaths, loaded here or not) ends it: raised later, it is never killed for it.
 	held.Dead(0x2345);
-	CHECK(!held.Run(0x2345, t0));
+	CHECK(!held.Run(0x2345, false, t0));
 	// Too many owed: a new one is dropped, and says so.
 	Held full;
 	for (std::uint32_t i = 0; i < Held::MOST; ++i) {

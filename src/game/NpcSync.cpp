@@ -1653,7 +1653,7 @@ namespace NpcSync
 			return it != owners.end() && it->second == ourId;
 		}
 
-		std::optional<bool> OwedKill(RE::FormID a_id, Clock::time_point a_now);  // the kill hook's, below
+		std::optional<bool> OwedKill(RE::FormID a_id, bool a_dead, Clock::time_point a_now);  // the kill hook's, below
 		void NobodyKills(RE::FormID a_id, Clock::time_point a_now);
 
 		// Our copy of a_key follows its runner's crashing body (NpcRules::HoldsDeath): the session's death waits for the crash.
@@ -1780,8 +1780,8 @@ namespace NpcSync
 				}
 				// A kill held here while another game ran it, which no blow explains (a script's: a quest here waits on that
 				// death), and its runner never dealt: this game runs it now, so it is put on here.
-				if (ours && !actor->IsDead()) {
-					if (const auto owed = OwedKill(npc.id, a_now)) {
+				if (ours) {
+					if (const auto owed = OwedKill(npc.id, actor->IsDead(), a_now)) {
 						logs::info("NPCs: {:08X} is ours now, and a script's kill held here while another game ran it is still owed: killed", key.id);
 						if (!*owed) {
 							NobodyKills(npc.id, a_now);
@@ -2713,10 +2713,10 @@ namespace NpcSync
 		}
 
 		// This game runs the NPC now: a kill held here no blow explained, still owed (true: our player its killer).
-		std::optional<bool> OwedKill(RE::FormID a_id, Clock::time_point a_now)
+		std::optional<bool> OwedKill(RE::FormID a_id, bool a_dead, Clock::time_point a_now)
 		{
 			std::scoped_lock l{ heldLock };
-			const auto       owed = held.Run(a_id, a_now);
+			const auto       owed = held.Run(a_id, a_dead, a_now);
 			if (owed) {
 				++owedKillsPut;
 			}
@@ -2856,6 +2856,7 @@ namespace NpcSync
 				if (actor->IsDead()) {
 					if (!npc.deathSent) {
 						npc.deathSent = true;
+						HeldDead(npc.id);  // a kill still on its way as this game took it over: raised before the next scan, it lives
 						const bool killMove = npc.killMoveAt && a_now - *npc.killMoveAt <= 3s;
 						const Protocol::NpcDeath death{ .key = key, .killer = KillerOf(actor.get(), npc, a_now), .flags = static_cast<std::uint8_t>(killMove ? Protocol::kDeathKillMove : 0) };
 						deaths.deaths.push_back(death);
@@ -3547,16 +3548,15 @@ namespace NpcSync
 			return;
 		}
 		for (const auto& answer : a_msg.answers) {
-			if (answer.hitter == ourId) {  // before the copy's book, gone if this game took the NPC over meanwhile
-				std::scoped_lock l{ heldLock };
-				held.Answered(answer.seq, CopyHealth::IsRefusedKill(answer));
+			if (answer.hitter != ourId) {
+				continue;  // not our hit
 			}
-			const auto it = answer.hitter == ourId ? health.find(answer.key) : health.end();
-			if (it == health.end()) {
-				continue;  // ours now (what the copy took stands), or not our hit
-			}
+			const auto it = health.find(answer.key);  // (none: ours now, and what the copy took stands)
 			const auto refusedBefore = healthCounts.refused;
-			it->second.Answer(answer.seq, answer.verdict, answer.share, healthCounts);
+			{
+				std::scoped_lock l{ heldLock };
+				CopyHealth::TakeAnswer(held, it != health.end() ? &it->second : nullptr, answer, Runs(answer.key), healthCounts);
+			}
 			// The first refusals, then one in a hundred: a refused hit is given back, which a player sees.
 			if (healthCounts.refused != refusedBefore && (healthCounts.refused <= 20 || healthCounts.refused % 100 == 0)) {
 				logs::info("NPCs: our hit {} on {:08X} was refused ({}): given back ({} refused in all)", answer.seq, answer.key.id, static_cast<int>(answer.verdict), healthCounts.refused);

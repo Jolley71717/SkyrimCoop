@@ -901,7 +901,7 @@ namespace CopyHealth
 	//   A kill of a copy essential here is the engine's refusal and owes nothing (OwesScriptKill: the caller does not add
 	//   it). One whose script took its protection off here first (ScriptLifts) is sent with kHitLifted, so its runner kills
 	//   it essential or not.
-	//   Its runner's refusal ends it for good (Answered: it lives there, essential): it is never put on here later, when this
+	//   Its runner's answer ends it for good (EndsKill): one refused is never put on here later, when this
 	//   game comes to run the NPC, as the runner's quest may need it alive still. The quest here may ask again. Not refused,
 	//   it is sent SCRIPT_SENDS_MOST times at most and stays owed for a take-over (one on its way then waits for its answer:
 	//   Run), and a death of it said anywhere (Dead) ends it, so it never kills an NPC raised after.
@@ -988,10 +988,9 @@ namespace CopyHealth
 		}
 
 		// The answer to one of our hits, found by its number alone: this game may run the NPC by now, and its copy's book be gone.
-		// a_lives: the runner took the kill and its NPC lives (IsRefusedKill): refused, so it is owed no more, not for a
-		// take-over here either; but the answer to a plain kill, sent before, ends no essential one's. Any other answer (it
-		// died there, whose death is still to be said; not loaded there; handed on) leaves it owed.
-		void Answered(std::uint32_t a_seq, bool a_lives)
+		// a_ends (EndsKill): it is owed no more, not for a take-over here either; but the answer to a plain kill, sent before,
+		// ends no essential one's. Any other answer (not loaded there; handed on) leaves it owed.
+		void Answered(std::uint32_t a_seq, bool a_ends)
 		{
 			for (auto it = entries.begin(); it != entries.end(); ++it) {
 				auto&      entry = it->second;
@@ -1001,7 +1000,7 @@ namespace CopyHealth
 				}
 				const bool lifted = one->lifted;
 				entry.sent.erase(one);
-				if (a_lives && (lifted || !entry.essential)) {
+				if (a_ends && (lifted || !entry.essential)) {
 					entry = Owed{ .blowAt = entry.blowAt };  // (our player's blow is not the script's)
 					if (!entry.blowAt) {
 						entries.erase(it);
@@ -1013,11 +1012,16 @@ namespace CopyHealth
 
 		// This game runs the NPC now: a kill no blow explains that is still owed is put on here (true: our player its
 		// killer). One on its way as this game took the NPC over waits for its answer, ANSWER_WAIT at most: it may be a refusal
-		// that crossed the take-over. Asked again each scan. Whatever else was held of it is owed no more.
-		std::optional<bool> Run(std::uint32_t a_id, Clock::time_point a_now)
+		// that crossed the take-over. Asked again each scan. a_dead: it is dead here, so nothing is owed, though it died
+		// in that wait: raised later, it is not killed for it. Whatever else was held of it is owed no more.
+		std::optional<bool> Run(std::uint32_t a_id, bool a_dead, Clock::time_point a_now)
 		{
 			const auto it = entries.find(a_id);
 			if (it == entries.end()) {
+				return std::nullopt;
+			}
+			if (a_dead) {
+				entries.erase(it);
 				return std::nullopt;
 			}
 			auto& entry = it->second;
@@ -1087,12 +1091,27 @@ namespace CopyHealth
 		std::unordered_map<std::uint32_t, Owed> entries;
 	};
 
-	// Whether an answer to a script's kill says the runner refused it: it took the hit and its NPC lives. A refusal carries
-	// none of the hit's flags (an older runner's too, whose NPC, down, may stand at no health); an NPC that lives after a kill
-	// dealt has some health left (LivingShare).
-	[[nodiscard]] constexpr bool IsRefusedKill(const Protocol::NpcHitAnswer& a_answer)
+	// Whether an answer to a script's kill ends it, so it is owed no more. Taken by its runner, always: it died there, and that
+	// death is said to all, or it lives there, and it was refused. A runner older than 0.3.3 never makes an essential one's
+	// kill, yet may answer as if it died (no health left, the hit's flags): it says nothing more of it, so nothing more is sent.
+	// a_weRun: this game has taken the NPC over meanwhile. Then no death of it may come, as its last runner may have lost it
+	// first, so an answer that says it died there leaves the kill owed, to be put on here. (That older runner's answer is not
+	// told from a death then, and the kill is put on: accepted.) The engine's kill marks its victim dying before it returns
+	// (+6A9E50 calls +693200, which IsDead reads, +6879A0; SE +603B30 calls +5EDEF0), so an answer made after it that says it
+	// lives (LivingShare) is a kill that did not take. A refusal carries none of the hit's flags.
+	[[nodiscard]] constexpr bool EndsKill(const Protocol::NpcHitAnswer& a_answer, bool a_weRun)
 	{
-		return a_answer.verdict == Protocol::HitVerdict::kApplied && (a_answer.share > 0.0f || (a_answer.flags & Protocol::kHitScript) == 0);
+		return a_answer.verdict == Protocol::HitVerdict::kApplied && (!a_weRun || a_answer.share > 0.0f || (a_answer.flags & Protocol::kHitScript) == 0);
+	}
+
+	// The answer to one of our hits. The kills owed come first, by the hit's number: a_copy, the book of the copy it was made
+	// on, is gone (null) once this game has taken the NPC over. The caller locks a_held.
+	inline void TakeAnswer(HeldKills& a_held, Copy* a_copy, const Protocol::NpcHitAnswer& a_answer, bool a_weRun, Counts& a_counts)
+	{
+		a_held.Answered(a_answer.seq, EndsKill(a_answer, a_weRun));
+		if (a_copy) {
+			a_copy->Answer(a_answer.seq, a_answer.verdict, a_answer.share, a_counts);
+		}
 	}
 
 	// The share said of an NPC that lives: never none, which would say it died (one down stands at no health).
