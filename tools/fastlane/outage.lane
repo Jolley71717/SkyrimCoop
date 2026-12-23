@@ -1,0 +1,153 @@
+# What our player drops and takes while the connection to the session is lost is told to it after the return, once
+# (docs/DESIGN.md, "Getting back in"). The line between the game and the server is cut (docs/FASTLANE.md, `line`); the friend,
+# the session's host, stays in all the while. Then it is cut twice more: a save made while out is loaded after the return, and the
+# server is started anew while we are out. About ten minutes.
+#   tools\fastlane\fastlane.ps1 outage
+# Stand anywhere: the lane jumps to Esbern's vault in Riften and to Riverwood (coc, set-up). Load a save after it: loose things
+# and a plant are gone. It writes and loads a save of its own, SkyrimCoopLaneOutage, and no other.
+title what our player drops and takes while the connection is lost is shared after the return
+server --host-identity 40571
+
+step setup
+need game
+dev console coc RiftenEsbernsVault -- set-up: a cell full of loose things no one owns
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 3
+dev console player.additem 0005ACE4 2 -- set-up: two iron ingots of our player's own
+dev console player.additem 00012EB7 1 -- set-up: an iron sword
+dev console player.additem 0001397E 1 -- set-up: an iron dagger
+set ME 'session status' ' player=([0-9]+)' -- our player's number
+set X 'where' 'pos=\(([-0-9.]+),'
+set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
+set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+bot host --identity 40571 --cell 0003B696 --worldspace 0 --x $X --y $Y --z $Z --seconds 900
+wait until bot:host 'welcomed as player ([0-9]+)' 15 -- the friend is the session's host
+wait 3
+
+step out
+need game
+set OURS 'pickups pick item 1500' 'ref=([0-9A-F]{8})' -- a loose thing our player may take
+dev console player.moveto $OURS -- set-up: our player at it
+wait 2
+line down
+dev drops drop 5ACE4 1 -- into the dead line, before anyone noticed
+expect reply 'dropped ref=[0-9A-F]{8}'
+wait until game 'the connection to the host ended' 45 -- our game notices
+dev drops drop 5ACE4 1 -- and one while we are out
+expect reply 'dropped ref=[0-9A-F]{8}'
+set SWORDS 'drops count 00012EB7' '^count=([0-9]+)' -- what our player has of it
+set SWORD 'drops drop 00012EB7 1' 'ref=([0-9A-F]{8})' -- a sword dropped while out ...
+wait 3
+dev drops ref $SWORD
+expect reply 'found=1 .*inworld=1' -- it lies in our world (engine state)
+dev use $SWORD -- ... and picked up again before the return
+wait 3
+dev drops count 00012EB7
+expect reply '^count=$SWORDS$' -- in our player's hands again
+dev pickups take $OURS -- our player activates it, as the activate key does
+expect reply 'activated'
+wait 1
+dev pickups ref $OURS
+expect reply 'inworld=0' -- out of the world (engine state; the proof for the next check)
+wait until server 'server: player $ME left' 45 -- to the friend our player is gone
+wait until bot:host 'player $ME left' 10 -- the friend was told so, and still listens (the proof for the next check)
+expect bot:host none 'player $ME took $OURS' -- and nobody has heard of it
+line up
+
+step back
+need game
+wait until game 'Session: in the session as player $ME ' 60 -- in again by itself, as the same player
+wait until bot:host 'player $ME took $OURS' 10 -- the friend is told
+wait 10
+dev drops
+expect reply ' lying=2 copies=2 ' -- both ingots lie in the session, each once
+expect bot:host count 'of 0005ACE4 lies' == 2 -- so the friend hears
+expect bot:host count 'player $ME took $OURS' == 1 -- once
+expect bot:host none 'of (00012EB7) lies' -- and never of the sword
+
+# A plant harvested while out, and a save made then. After the return the save is loaded in the session: the dagger dropped
+# before it lies in our world as the save has it, so it goes from the session, and is there once.
+step saved
+need game
+dev console coc Riverwood -- set-up
+wait 6
+expect engine 14 3d == 1 60
+wait 5
+set PLANT 'pickups pick flora 8000' 'ref=([0-9A-F]{8})' -- the nearest plant not harvested
+dev console player.moveto $PLANT -- set-up
+wait 2
+line down
+wait until game 'the connection to the host ended' 45
+dev pickups take $PLANT
+expect reply 'activated'
+wait 3
+dev pickups ref $PLANT
+expect reply 'harvested=1' -- harvested here (engine state)
+dev drops drop 0001397E 1
+expect reply 'dropped ref=[0-9A-F]{8}'
+wait 3
+dev drops made 1397E
+expect reply ' here=1 out=' -- the dagger lies in our world (engine state)
+dev console save SkyrimCoopLaneOutage -- while we are out
+wait until game 'Save: saving .SkyrimCoopLaneOutage' 10
+wait until server 'server: player $ME left' 45
+wait 6
+line up
+wait until game 'Session: in the session as player $ME ' 60
+wait until bot:host 'player $ME harvested $PLANT' 10 -- the friend is told of the harvest
+wait until bot:host 'of 0001397E lies' 15 -- and of the dagger
+dev drops list
+expect reply 'base=0001397E' -- which lies in the session
+dev console load SkyrimCoopLaneOutage -- that save, no other
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 12
+dev drops made 1397E
+expect reply ' here=1 out=' -- the dagger is in our world, once
+dev drops list
+expect reply '^lying=[0-9]+(?!.*base=0001397E)' -- and in the session no more
+dev pickups ref $PLANT
+expect reply 'harvested=1' -- harvested in the save too
+expect bot:host count 'player $ME harvested $PLANT' == 1 -- and told once in all
+
+# The server is started anew while we are out: the session our game finds is another, so it does not go in, and what our player
+# took meanwhile is told to nobody, also when they join by hand.
+step anew
+need game
+dev console coc RiftenEsbernsVault -- set-up
+wait 6
+expect engine 14 3d == 1 60
+wait 3
+set ALONE 'pickups pick item 1500' 'ref=([0-9A-F]{8})' -- one more loose thing
+dev console player.moveto $ALONE -- set-up
+wait 2
+dev 'session status'
+expect reply 'role=friend ' -- in the session before the cut (the proof for role=none below)
+line down
+wait until game 'the connection to the host ended' 45
+dev pickups take $ALONE
+expect reply 'activated'
+wait 1
+dev pickups ref $ALONE
+expect reply 'inworld=0' -- taken while out (engine state)
+stop bot:host
+restart server
+line up
+wait until game 'another session than the one that was lost' 60 -- our game finds another session, and leaves it
+wait 2
+dev 'session status'
+expect reply 'role=none ' -- no more tries
+bot second --identity 40571 --cell 0003B696 --worldspace 0 --x $X --y $Y --z $Z --seconds 200
+wait until bot:second 'welcomed as player ([0-9]+)' 15
+dev 'session join 127.0.0.1:$LINE' -- our player joins by hand
+wait until game 'Session: in the session as player [0-9]+' 60
+set NOW 'session status' ' player=([0-9]+)'
+wait 4
+set NEXT 'pickups pick item 1500' 'ref=([0-9A-F]{8})'
+dev console player.moveto $NEXT -- set-up
+wait 2
+dev pickups take $NEXT
+expect reply 'activated'
+wait until bot:second 'player $NOW took $NEXT' 10 -- a new take is told
+expect bot:second none 'took $ALONE' -- the one from before is not

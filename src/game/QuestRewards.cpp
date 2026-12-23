@@ -6,6 +6,7 @@
 #include "FormIds.h"
 #include "game/Console.h"
 #include "game/GameThread.h"
+#include "game/Keeps.h"
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
 #include "game/ContainerEvent.h"
@@ -293,6 +294,7 @@ namespace QuestRewards
 				++counts.noRun;
 				return false;
 			}
+			Keeps::Given(a_heard.reward.quest, a_heard.reward.item, a_count);
 			return true;
 		}
 
@@ -449,8 +451,11 @@ namespace QuestRewards
 		waiting.push_back({ a_reward.playerId, { a_reward.questId, a_reward.itemId, a_reward.count }, Clock::now() });
 	}
 
-	void AfterLoad()
+	void AfterLoad(bool a_worked)
 	{
+		if (!a_worked) {
+			return;
+		}
 		std::lock_guard guard{ stateLock };
 		Forget();
 		// A friend's load: the rewards heard still wait (the session's stages are made again in the loaded world, then they

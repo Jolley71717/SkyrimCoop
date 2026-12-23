@@ -1,8 +1,12 @@
 #pragma once
 
 #include "IniFile.h"
+#include "PasswordStore.h"
 #include "Protocol.h"
+#include "SessionLevel.h"
 
+#include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstdint>
 #include <string>
@@ -17,6 +21,11 @@ namespace Settings
 	inline constexpr std::uint16_t DEV_CHANNEL_PORT = 7791;
 	// F1, as DirectInput numbers the keyboard's keys (and as the game and the input events do).
 	inline constexpr std::uint32_t MENU_KEY = 0x3B;
+	// iHangSeconds' largest: an hour.
+	inline constexpr std::uint32_t HANG_SECONDS_MAX = 3600;
+
+	// sDifficulty's names, in the game's own order (0 to 5).
+	inline constexpr std::array<std::string_view, Protocol::Rules::MAX_DIFFICULTY + 1> DIFFICULTIES{ "novice", "apprentice", "adept", "expert", "master", "legendary" };
 
 	struct Values
 	{
@@ -32,6 +41,12 @@ namespace Settings
 		// When hosting: players in the session at once, the host included.
 		std::uint32_t maxPlayers = 4;
 		std::string   password;
+		bool          passwordLost = false;  // the file has one, protected, that can't be opened here (PasswordStore.h)
+		// When hosting: we are asked before a player is let in (Protocol::JoinRule).
+		bool askBeforeJoin = false;
+		// When hosting: whose level the session's levelled enemies are rolled at (common/SessionLevel.h): "average",
+		// "highest", "host" or "own".
+		std::string   npcLevel = "average";
 		// The plugin uses the game's Steam library (lobbies, invites, relay). Off: it leaves Steam alone, for
 		// finding out whether a start-up problem is Steam's; only direct UDP is left.
 		bool steam = true;
@@ -47,12 +62,56 @@ namespace Settings
 		// Map markers a friend discovers in the session go on our map, ready for fast travel, and ours go on theirs
 		// (src/game/MapShare.h). Off: neither.
 		bool shareMap = true;
+		// Hosting: the rules for everyone (Protocol::Rules, src/game/HostRules.h). difficulty: "own" (each player's) or one of
+		// DIFFICULTIES.
+		bool          friendlyFire = false;
+		bool          duels = false;
+		std::uint32_t downSeconds = 45;
+		std::string   difficulty = "own";
+		// The shapes a player gave body and clothes with a tool like BodySlide (src/game/WornShapes.h): ours sent to friends who
+		// have the same meshes, theirs shown. Off: neither.
+		bool shareBodyShapes = true;
 		// Trigger areas a friend walks into are set off in our game too, and ours in theirs (src/game/TriggerRules.h).
-		// Off until tested in a game: each game's triggers are its own player's, as before.
-		bool shareTriggers = false;
+		// Off: each game's triggers are its own player's.
+		bool shareTriggers = true;
+		// Levelled NPCs this game's save already holds are said to the session, and turned into the session's where they differ,
+		// as their cell comes in (src/game/RollRules.h, JudgeTurn). What was put on one before the session is lost then, and
+		// the save keeps the change, the host's too. Off until tested in a game: such an NPC stays as each save has it.
+		bool turnEnemies = false;
 		// The key that follows a friend's fast travel or carriage ride (src/game/TravelRules.h): a keyboard scan code, F7
 		// unless set; 0: none (no offers shown).
 		std::uint32_t followKey = 0x41;
+		// The hang watch (HangWatch.h): a main thread stalled this many seconds (four times that while saving, loading or
+		// on a loading screen) is logged with a short report and a bug report; 0: off. At most HANG_SECONDS_MAX.
+		std::uint32_t hangSeconds = 15;
+		// With a hang's report, a minidump of the game too (large, and full of this PC's paths: never for a public issue).
+		bool hangDump = false;
+		// The crash report (CrashWatch.h): a crash to desktop writes a short report next to the log, and a bug report at
+		// the next start. Off: the plugin puts in no exception filter.
+		bool crashReport = true;
+		// When hosting, for everyone in the session (common/CatchUpXp.h): percent more skill XP a player gets for each level
+		// they are behind the players' average (0: off), and percent of the others' combat skill XP each player gets too (0: off).
+		std::uint8_t catchUpXp = Protocol::SessionRules{}.catchUpXp;
+		std::uint8_t shareCombatXp = Protocol::SessionRules{}.shareCombatXp;
+		// The key that asks every other player in the session to come to ours (src/game/BringRules.h): a keyboard scan
+		// code, F8 unless set; 0: none (the menu's row still asks).
+		std::uint32_t bringKey = 0x42;
+		// The key that opens the text chat's line (src/game/Chat.h): a keyboard scan code, Y unless set; 0: none (the menu
+		// opens it still).
+		std::uint32_t chatKey = 0x15;
+		// The key that points out what our player looks at to the others (src/game/Pings.h): a keyboard scan code, V unless set
+		// (the game itself binds nothing to it); 0: none.
+		std::uint32_t pingKey = 0x2F;
+		// Friends' pings, and the markers they put on their own maps, are shown here. Off: not to us; ours still go to them.
+		bool showPings = true;
+		bool showWaypoints = true;
+		// The marker our player puts on their own map is shown to friends. Off: nothing of it is sent.
+		bool shareWaypoint = true;
+		// Sleep and wait together (src/game/Rest.h): the key that agrees to a friend's ask, a keyboard scan code, F6 unless
+		// set; 0: none (the menu has the answers).
+		std::uint32_t restKey = 0x40;
+		// Our player agrees to a friend's ask by themselves (the hours still wait until they are free). Off: always asked.
+		bool agreeToRest = false;
 		// The game's own texture leak is fixed while this plugin is loaded (src/game/TextureRelease.h). Counts when the game
 		// starts.
 		bool fixTextureLeak = true;
@@ -90,8 +149,9 @@ namespace Settings
 	}
 
 	// The settings a_text holds; a key that is missing, or whose value can't be used, keeps its default. What could
-	// not be used is said in a_notes, one line each, for the log (never a password's value).
-	[[nodiscard]] inline Values Parse(std::string_view a_text, std::vector<std::string>* a_notes = nullptr)
+	// not be used is said in a_notes, one line each, for the log (never a password's value). a_vault: what opens a protected
+	// password; without one it can't be read.
+	[[nodiscard]] inline Values Parse(std::string_view a_text, std::vector<std::string>* a_notes = nullptr, const PasswordStore::Vault* a_vault = nullptr)
 	{
 		Values     values;
 		const auto note = [&](std::string a_line) {
@@ -132,11 +192,25 @@ namespace Settings
 				note("iMaxPlayers = " + *players + " is not 2 to " + std::to_string(Protocol::MAX_PLAYERS) + "; it is " + std::to_string(values.maxPlayers));
 			}
 		}
-		if (const auto password = IniFile::GetValue(a_text, "sPassword")) {
-			if (password->size() <= Protocol::MAX_PASSWORD_LENGTH) {
+		if (const auto written = IniFile::GetValue(a_text, "sPassword")) {
+			const auto password = a_vault || !PasswordStore::IsProtected(*written) ? PasswordStore::Read(*written, a_vault ? *a_vault : PasswordStore::Vault{}) : std::nullopt;
+			if (!password) {
+				values.passwordLost = true;
+				note("sPassword was protected on another PC or by another Windows user and can't be read here; it has to be entered again");
+			} else if (password->size() <= Protocol::MAX_PASSWORD_LENGTH) {
 				values.password = *password;
 			} else {
 				note("sPassword is longer than " + std::to_string(Protocol::MAX_PASSWORD_LENGTH) + " characters; no password is used");
+			}
+		}
+		if (const auto ask = IniFile::GetValue(a_text, "bAskBeforeJoin")) {
+			values.askBeforeJoin = detail::ParseBool(*ask, values.askBeforeJoin);
+		}
+		if (const auto level = IniFile::GetValue(a_text, "sNpcLevel")) {
+			if (const auto rule = SessionLevel::Parse(*level)) {
+				values.npcLevel = SessionLevel::Name(*rule);
+			} else {
+				note("sNpcLevel = " + *level + " is not average, highest, host or own; it is " + values.npcLevel);
 			}
 		}
 		if (const auto key = IniFile::GetValue(a_text, "iKeyMenu")) {
@@ -159,8 +233,36 @@ namespace Settings
 		if (const auto share = IniFile::GetValue(a_text, "bShareMap")) {
 			values.shareMap = detail::ParseBool(*share, values.shareMap);
 		}
+		if (const auto fire = IniFile::GetValue(a_text, "bFriendlyFire")) {
+			values.friendlyFire = detail::ParseBool(*fire, values.friendlyFire);
+		}
+		if (const auto duels = IniFile::GetValue(a_text, "bDuels")) {
+			values.duels = detail::ParseBool(*duels, values.duels);
+		}
+		if (const auto down = IniFile::GetValue(a_text, "iDownSeconds")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*down, number) && number >= Protocol::Rules::MIN_DOWN && number <= Protocol::Rules::MAX_DOWN) {
+				values.downSeconds = number;
+			} else {
+				note("iDownSeconds = " + *down + " is not " + std::to_string(Protocol::Rules::MIN_DOWN) + " to " + std::to_string(Protocol::Rules::MAX_DOWN) + "; it is " +
+					 std::to_string(values.downSeconds));
+			}
+		}
+		if (const auto difficulty = IniFile::GetValue(a_text, "sDifficulty")) {
+			if (*difficulty == "own" || std::ranges::find(DIFFICULTIES, *difficulty) != DIFFICULTIES.end()) {
+				values.difficulty = *difficulty;
+			} else {
+				note("sDifficulty = " + *difficulty + " is not own, novice, apprentice, adept, expert, master or legendary; it is own");
+			}
+		}
+		if (const auto share = IniFile::GetValue(a_text, "bShareBodyShapes")) {
+			values.shareBodyShapes = detail::ParseBool(*share, values.shareBodyShapes);
+		}
 		if (const auto share = IniFile::GetValue(a_text, "bShareTriggers")) {
 			values.shareTriggers = detail::ParseBool(*share, values.shareTriggers);
+		}
+		if (const auto turn = IniFile::GetValue(a_text, "bTurnEnemies")) {
+			values.turnEnemies = detail::ParseBool(*turn, values.turnEnemies);
 		}
 		if (const auto key = IniFile::GetValue(a_text, "iFollowKey")) {
 			std::uint32_t number = 0;
@@ -169,6 +271,82 @@ namespace Settings
 			} else {
 				note("iFollowKey = " + *key + " is not a key's scan code (0 to 255); it is " + std::to_string(values.followKey));
 			}
+		}
+		if (const auto hang = IniFile::GetValue(a_text, "iHangSeconds")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*hang, number) && number <= HANG_SECONDS_MAX) {
+				values.hangSeconds = number;
+			} else {
+				note("iHangSeconds = " + *hang + " is not 0 to " + std::to_string(HANG_SECONDS_MAX) + "; it is " + std::to_string(values.hangSeconds));
+			}
+		}
+		if (const auto dump = IniFile::GetValue(a_text, "bHangDump")) {
+			values.hangDump = detail::ParseBool(*dump, values.hangDump);
+		}
+		if (const auto crash = IniFile::GetValue(a_text, "bCrashReport")) {
+			values.crashReport = detail::ParseBool(*crash, values.crashReport);
+		}
+		if (const auto percent = IniFile::GetValue(a_text, "iCatchUpXp")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*percent, number) && number <= Protocol::MAX_CATCH_UP_XP) {
+				values.catchUpXp = static_cast<std::uint8_t>(number);
+			} else {
+				note("iCatchUpXp = " + *percent + " is not 0 to " + std::to_string(Protocol::MAX_CATCH_UP_XP) + "; it is " + std::to_string(values.catchUpXp));
+			}
+		}
+		if (const auto percent = IniFile::GetValue(a_text, "iShareCombatXp")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*percent, number) && number <= Protocol::MAX_SHARE_COMBAT_XP) {
+				values.shareCombatXp = static_cast<std::uint8_t>(number);
+			} else {
+				note("iShareCombatXp = " + *percent + " is not 0 to " + std::to_string(Protocol::MAX_SHARE_COMBAT_XP) + "; it is " + std::to_string(values.shareCombatXp));
+			}
+		}
+
+		if (const auto key = IniFile::GetValue(a_text, "iBringKey")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*key, number) && number <= 255) {
+				values.bringKey = number;
+			} else {
+				note("iBringKey = " + *key + " is not a key's scan code (0 to 255); it is " + std::to_string(values.bringKey));
+			}
+		}
+
+		if (const auto key = IniFile::GetValue(a_text, "iChatKey")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*key, number) && number <= 255) {
+				values.chatKey = number;
+			} else {
+				note("iChatKey = " + *key + " is not a key's scan code (0 to 255); it is " + std::to_string(values.chatKey));
+			}
+		}
+		if (const auto key = IniFile::GetValue(a_text, "iPingKey")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*key, number) && number <= 255) {
+				values.pingKey = number;
+			} else {
+				note("iPingKey = " + *key + " is not a key's scan code (0 to 255); it is " + std::to_string(values.pingKey));
+			}
+		}
+		if (const auto show = IniFile::GetValue(a_text, "bShowPings")) {
+			values.showPings = detail::ParseBool(*show, values.showPings);
+		}
+		if (const auto show = IniFile::GetValue(a_text, "bShowWaypoints")) {
+			values.showWaypoints = detail::ParseBool(*show, values.showWaypoints);
+		}
+		if (const auto share = IniFile::GetValue(a_text, "bShareWaypoint")) {
+			values.shareWaypoint = detail::ParseBool(*share, values.shareWaypoint);
+		}
+		if (const auto key = IniFile::GetValue(a_text, "iRestKey")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*key, number) && number <= 255) {
+				values.restKey = number;
+			} else {
+				note("iRestKey = " + *key + " is not a key's scan code (0 to 255); it is " + std::to_string(values.restKey));
+			}
+		}
+		if (const auto agree = IniFile::GetValue(a_text, "bAgreeToRest")) {
+			values.agreeToRest = detail::ParseBool(*agree, values.agreeToRest);
 		}
 		if (const auto fix = IniFile::GetValue(a_text, "bFixTextureLeak")) {
 			values.fixTextureLeak = detail::ParseBool(*fix, values.fixTextureLeak);
@@ -193,6 +371,17 @@ namespace Settings
 		}
 		return values;
 	}
+
+	// The host's rules as these settings have them.
+	[[nodiscard]] inline Protocol::Rules RulesOf(const Values& a_values)
+	{
+		const auto at = std::ranges::find(DIFFICULTIES, a_values.difficulty);
+		return { .friendlyFire = a_values.friendlyFire,
+			.duels = a_values.duels,
+			.downSeconds = static_cast<std::uint16_t>(a_values.downSeconds),
+			.difficulty = at == DIFFICULTIES.end() ? Protocol::Rules::OWN_DIFFICULTY : static_cast<std::uint8_t>(at - DIFFICULTIES.begin()) };
+	}
+
 	// What a running game goes by once the file holds a_saved: all of it, but for the settings that are read as the game
 	// starts, which stay as they were (a_running).
 	[[nodiscard]] inline Values AtRun(const Values& a_saved, const Values& a_running)

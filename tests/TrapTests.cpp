@@ -98,7 +98,7 @@ TEST("traps: a game's batch and the server's go there and back as they were; the
 	ours.entries = { Word(0x0001A2B3), Bear(0x0003C001, Trap::kArmed), Word(0x02000D10, TrapKind::kHinge, Trap::kDisarmed, HINGE) };
 	const auto packet = Protocol::Encode(ours);
 	CHECK(Protocol::PeekType(packet) == MT::kTraps);
-	CHECK(packet.size() == 2 + 3 * 10);
+	CHECK(packet.size() == 2 + 3 * 14);
 	CHECK(Protocol::DecodeTrapBatch(packet) == ours);
 
 	auto told = ours;

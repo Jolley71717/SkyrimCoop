@@ -99,7 +99,16 @@ namespace NpcSync
 	[[nodiscard]] RE::NiPointer<RE::Actor>                                         ActorOf(const Protocol::NpcKey& a_key);
 	[[nodiscard]] std::optional<Protocol::NpcKey>                                  KeyOf(RE::Actor* a_actor);
 	[[nodiscard]] std::uint32_t                                                    RunnerOf(const Protocol::NpcKey& a_key);
+	// One we run is not let go of while it is out of our world (Changes.h). Main thread.
+	void Hold(const Protocol::NpcKey& a_key, bool a_on);
+	// One another game runs stands where it is, its AI still, until told otherwise: it is something else in that game, which
+	// sends no states of it (Changes). Main thread.
+	void Stand(const Protocol::NpcKey& a_key, bool a_on);
+	// Whether the session has it dead as a player's follower (Protocol::kDeathFollower), by reference.
+	[[nodiscard]] bool                                                             DiedFollower(std::uint32_t a_id);
 	[[nodiscard]] std::vector<std::pair<Protocol::NpcKey, RE::NiPointer<RE::Actor>>> RunActors();
+	// Every actor that shows a shared NPC here, whoever runs it: the NPC itself, or a friend's spawn's copy. Main thread.
+	[[nodiscard]] std::vector<std::pair<Protocol::NpcKey, RE::NiPointer<RE::Actor>>> ShownActors();
 	// The copies this game moves by their runners' states now, with their actors (knockdowns: src/game/Knocks.h). Main
 	// thread.
 	[[nodiscard]] std::vector<std::pair<Protocol::NpcKey, RE::NiPointer<RE::Actor>>> CopyActors();

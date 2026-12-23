@@ -282,6 +282,7 @@ namespace RefRules
 		std::optional<bool>         locked;
 		std::optional<std::uint8_t> level;
 		[[nodiscard]] bool Any() const { return open || locked || level; }
+		bool               operator==(const Change&) const = default;
 	};
 
 	constexpr Change Plan(const RefState& a_want, const RefState& a_read)
@@ -300,6 +301,49 @@ namespace RefRules
 		}
 		return out;
 	}
+
+	// A word that comes late (what the host's world remembers, or the session's word again) is no reason to shut or lock a door
+	// on a player who is in there by now: only what opens is made.
+	constexpr Change Gently(Change a_change)
+	{
+		if (a_change.open && !*a_change.open) {
+			a_change.open.reset();
+		}
+		if (a_change.locked && *a_change.locked) {
+			a_change.locked.reset();
+			a_change.level.reset();
+		}
+		return a_change;
+	}
+
+	// The doors a late word came for while our player was in their cell: made gently until our player has left it once.
+	class LateWords
+	{
+	public:
+		void Heard(std::uint32_t a_ref, std::uint32_t a_cell, std::uint32_t a_ourCell)
+		{
+			if (a_ourCell != 0 && a_cell == a_ourCell) {
+				cells[a_ref] = a_cell;
+			}
+		}
+
+		// A word said just now by another player: made whole, as ever.
+		void Drop(std::uint32_t a_ref) { cells.erase(a_ref); }
+
+		// Each tick: our player is in a_ourCell (0: not known, nothing changes).
+		void At(std::uint32_t a_ourCell)
+		{
+			if (a_ourCell != 0) {
+				std::erase_if(cells, [&](const auto& a_entry) { return a_entry.second != a_ourCell; });
+			}
+		}
+
+		[[nodiscard]] bool Holds(std::uint32_t a_ref) const { return cells.contains(a_ref); }
+		void               Clear() { cells.clear(); }
+
+	private:
+		std::unordered_map<std::uint32_t, std::uint32_t> cells;  // reference -> its cell
+	};
 
 	// What this game knows the session says of each reference: what it reported and what it heard. Every word the
 	// server passes on comes to every game, the reporter's own included (common/RefBook.h), so all of them end on the
@@ -367,6 +411,9 @@ namespace RefRules
 				known.erase(a_refId);
 			}
 		}
+
+		// The session has no word on it any more: what is read here is news again.
+		void Forget(std::uint32_t a_refId) { known.erase(a_refId); }
 
 		[[nodiscard]] std::optional<RefState> Known(std::uint32_t a_refId) const
 		{
@@ -569,11 +616,31 @@ namespace RefRules
 	public:
 		void               Used(Clock::time_point a_now) { until = a_now + SETTLE; }
 		[[nodiscard]] bool Active(Clock::time_point a_now) const { return a_now < until; }
-		void               Clear() { until = {}; }
+		// Our player set something off here that the group set off before (a trigger area: TriggerRules::Walk::kLate). What it
+		// moves the group has moved already, and the session's word on it was made here: its script may flip the gate back.
+		// So nothing it moves is said, and each thing the session has a word on goes back to that word after (BackTo).
+		void               Late(Clock::time_point a_now) { until = back = a_now + SETTLE; }
+		[[nodiscard]] bool Restores(Clock::time_point a_now) const { return a_now < back; }
+		void               Clear() { until = back = {}; }
 
 	private:
 		Clock::time_point until{};
+		Clock::time_point back{};
 	};
+
+	// The word a reference that moved here by itself goes back to once things have settled (Pending): the session's, while
+	// what our player set off late runs. None otherwise, or where the session has said nothing of its open state.
+	[[nodiscard]] inline std::optional<RefState> BackTo(const Settle& a_settle, const Book& a_book, std::uint32_t a_refId, Clock::time_point a_now)
+	{
+		const auto word = a_settle.Restores(a_now) ? a_book.Known(a_refId) : std::nullopt;
+		if (!word || word->open == RefState::kUnknown) {
+			return std::nullopt;
+		}
+		RefState out;
+		out.refId = a_refId;
+		out.open = word->open;
+		return out;
+	}
 
 	// Open states that change with no event: the engine is not known to send TESOpenCloseEvent for every kind (an
 	// activator a script opens), so the open states of the references near our player are read every SCAN_EVERY and a

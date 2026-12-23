@@ -63,3 +63,14 @@ TEST("name: only the word 'character' asks for the character's name")
 	CHECK(!NameChoice::WantsCharacter("Sam"));
 	CHECK(!NameChoice::WantsCharacter("steam"));
 }
+
+TEST("name: a character made after joining gives its name once, and no other choice of name is touched")
+{
+	CHECK(NameChoice::Renamed("SteamUser", "character", " Lydia ") == "Lydia");
+	CHECK(NameChoice::Renamed("Dragonborn", "Character", "Lydia") == "Lydia");
+	CHECK(!NameChoice::Renamed("Lydia", "character", "Lydia"));      // said already
+	CHECK(!NameChoice::Renamed("SteamUser", "character", ""));       // no character yet
+	CHECK(!NameChoice::Renamed("SteamUser", "character", " <> "));   // nothing of it can be shown
+	CHECK(!NameChoice::Renamed("Boss", "Boss", "Lydia"));            // the ini names us
+	CHECK(!NameChoice::Renamed("SteamUser", "", "Lydia"));           // the Steam name was asked for
+}

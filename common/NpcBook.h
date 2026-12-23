@@ -15,6 +15,13 @@
 // - a game whose player fights or talks to it takes it over, so that player's blows land on the real NPC with no wait,
 //   unless it changed hands, or its runner's own player fought it, in the last TAKEOVER_COOLDOWN: two players fighting
 //   one NPC leave it with the first instead of trading it, and its AI starting over, every few seconds;
+// - an NPC that saw a player's crime, or a guard who is after them, goes to that player's game (kCrime): the engine books
+//   the bounty, warns and arrests in the NPC's own AI (docs/DESIGN.md, "Crime and bounty"), and the crime is known there
+//   alone. Its runner keeps it when its player fights it or it follows them, or while it is after its runner's player too
+//   (said in the last TAKEOVER_COOLDOWN), or, a guard, while it plays a part in a scene there (kScene, said as often):
+//   the scene would stand still without it; another player's fight still takes it;
+// - an NPC a player's effect turns into something else goes to that player's game at once (kChange), whoever fights it or is
+//   followed by it, but for such a guard in a scene;
 // - an NPC that follows a player goes to that player's game, unless it follows the runner's player too (two players
 //   who each hired the same follower: the first keeps it). Its runner says so (kFollower) when it starts following
 //   their player and every FOLLOWER_EVERY after, however the runner first got it. A runner that stops saying so, or
@@ -83,6 +90,7 @@ namespace NpcBook
 												 .since = a_now,
 												 .fought = a_claim.why == Why::kFight ? std::optional{ a_now } : std::nullopt,
 												 .follows = a_claim.why == Why::kFollower ? std::optional{ a_now } : std::nullopt,
+												 .sought = a_claim.why == Why::kCrime ? std::optional{ a_now } : std::nullopt,
 											 });
 				return Outcome::kGranted;
 			}
@@ -91,6 +99,12 @@ namespace NpcBook
 				if (a_claim.why == Why::kFight) {
 					entry.fought = a_now;
 				}
+				if (a_claim.why == Why::kCrime) {
+					entry.sought = a_now;
+				}
+				if (a_claim.why == Why::kScene) {
+					entry.staged = a_now;
+				}
 				if (a_claim.why == Why::kFollower) {
 					entry.follows = a_now;
 				} else if (a_claim.why == Why::kHave) {
@@ -98,12 +112,31 @@ namespace NpcBook
 				}
 				return Outcome::kKept;
 			}
-			if (a_claim.key.IsSpawn() || a_now - entry.since < TAKEOVER_COOLDOWN || (entry.paired && a_now - *entry.paired < PAIR_KEEPS)) {
+			// In a paired animation it stays with its runner, whatever it is asked for: a kill move's victim dies by its own half alone.
+			if (entry.paired && a_now - *entry.paired < PAIR_KEEPS) {
+				return Outcome::kRefused;
+			}
+			// Its player's effect is on it and waits for this: once, and no fight or follower is worth its being lost. A guard in
+			// a scene of its runner's is: the scene would stand still for good.
+			if (a_claim.why == Why::kChange && !a_claim.key.IsSpawn()) {
+				if (entry.staged && a_now - *entry.staged < TAKEOVER_COOLDOWN) {
+					return Outcome::kRefused;
+				}
+				entry = Entry{ .owner = a_player, .since = a_now, .fought = a_now, .follows = std::nullopt };
+				return Outcome::kGranted;
+			}
+			if (a_claim.key.IsSpawn() || a_now - entry.since < TAKEOVER_COOLDOWN) {
 				return Outcome::kRefused;
 			}
 			switch (a_claim.why) {
 			case Why::kFight:
 				if (Follows(entry, a_now) || (entry.fought && a_now - *entry.fought < TAKEOVER_COOLDOWN)) {
+					return Outcome::kRefused;
+				}
+				break;
+			case Why::kCrime:
+				if (Follows(entry, a_now) || (entry.fought && a_now - *entry.fought < TAKEOVER_COOLDOWN) ||
+					(entry.sought && a_now - *entry.sought < TAKEOVER_COOLDOWN) || (entry.staged && a_now - *entry.staged < TAKEOVER_COOLDOWN)) {
 					return Outcome::kRefused;
 				}
 				break;
@@ -120,6 +153,7 @@ namespace NpcBook
 				.since = a_now,
 				.fought = a_claim.why == Why::kFight ? std::optional{ a_now } : std::nullopt,
 				.follows = a_claim.why == Why::kFollower ? std::optional{ a_now } : std::nullopt,
+				.sought = a_claim.why == Why::kCrime ? std::optional{ a_now } : std::nullopt,
 			};
 			return Outcome::kGranted;
 		}
@@ -177,6 +211,8 @@ namespace NpcBook
 			Clock::time_point                since{};   // when it came to this owner
 			std::optional<Clock::time_point> fought;    // the owner's player last fought it (their game's kFight)
 			std::optional<Clock::time_point> follows;   // the owner last said it follows their player (their kFollower)
+			std::optional<Clock::time_point> sought;    // it was last after the owner's player for a crime (their kCrime)
+			std::optional<Clock::time_point> staged;    // the owner last said it is in a scene there (their kScene)
 			std::optional<Clock::time_point> paired;    // a paired animation with it in was last passed on
 		};
 

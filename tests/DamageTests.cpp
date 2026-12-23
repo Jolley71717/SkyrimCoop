@@ -47,6 +47,19 @@ TEST("damage rules: a stand-in deals nothing and takes nothing, whoever the othe
 	}
 }
 
+TEST("damage rules: with friendly fire on, a friend's stand-in's deed counts on our player and on no one else")
+{
+	CHECK(Judge(Dealer::kStandIn, On::kOurPlayer, true) == Counted::kStands);
+	CHECK(Judge(Dealer::kStandIn, On::kOurPlayer, false) == Counted::kBack);
+	for (int dealer = 0; dealer < static_cast<int>(Dealer::kCount); ++dealer) {
+		for (int on = 0; on < static_cast<int>(On::kCount); ++on) {
+			if (static_cast<Dealer>(dealer) != Dealer::kStandIn || static_cast<On>(on) != On::kOurPlayer) {
+				CHECK(Judge(static_cast<Dealer>(dealer), static_cast<On>(on), true) == Judge(static_cast<Dealer>(dealer), static_cast<On>(on)));
+			}
+		}
+	}
+}
+
 TEST("damage rules: in three games that all show one blow, it counts exactly once, or never between friends")
 {
 	// Game 0 is the dealer's where it has one. Each row: the dealer and the hurt one as games 0, 1 and 2 have them, and how

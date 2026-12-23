@@ -37,10 +37,14 @@ namespace MarkerRules
 
 	inline constexpr std::uint32_t COLOURS[] = { 0x3AA0FF, 0xFF9A1F, 0xFF5FC8, 0xA56CFF };  // blue, orange, pink, purple
 
+	// The first four ids have a shape and a colour each; each next four take the four shapes again with the colours
+	// turned one further, so sixteen ids in a row (Protocol::MAX_PLAYERS) are sixteen different looks, each told from
+	// the others by its shape or its colour, and two of the same colour always differ in shape.
 	[[nodiscard]] inline Look LookOf(std::uint32_t a_playerId)
 	{
-		const auto slot = (a_playerId == 0 ? 0u : a_playerId - 1) % 4;
-		return { static_cast<Shape>(slot), COLOURS[slot] };
+		const auto slot = (a_playerId == 0 ? 0u : a_playerId - 1) % 16;
+		const auto shape = slot % 4;
+		return { static_cast<Shape>(shape), COLOURS[(shape + slot / 4) % 4] };
 	}
 
 	struct Point
@@ -72,6 +76,22 @@ namespace MarkerRules
 				return out;
 			}
 		}
+	}
+
+	// What a player points out: an arrow down on the spot, a_size high, its tip at 0,0. Neither it nor the flag below is a
+	// friend's own shape, and both have the friend's color.
+	[[nodiscard]] inline std::vector<Point> Arrow(float a_size)
+	{
+		const float s = a_size;
+		return { { 0, 0 }, { -0.5f * s, -0.55f * s }, { -0.18f * s, -0.55f * s }, { -0.18f * s, -s }, { 0.18f * s, -s }, { 0.18f * s, -0.55f * s }, { 0.5f * s, -0.55f * s } };
+	}
+
+	// The marker a friend put on their own map: a flag, a_size high, the foot of its pole at 0,0. The game's own custom
+	// marker keeps its picture, so our player's is told from a friend's.
+	[[nodiscard]] inline std::vector<Point> Flag(float a_size)
+	{
+		const float s = a_size;
+		return { { 0, 0 }, { 0, -s }, { 0.75f * s, -0.72f * s }, { 0.12f * s, -0.45f * s }, { 0.12f * s, 0 } };
 	}
 
 	// ---- the compass --------------------------------------------------------------------------------------------------
@@ -200,6 +220,39 @@ namespace MarkerRules
 		return std::nullopt;
 	}
 
+	// Something marked: a ping or a waypoint. The interior it is in (its own coordinates), or the map its worldspace is on
+	// (both 0: nowhere this game has).
+	struct MarkPlace
+	{
+		std::uint32_t cell = 0;
+		std::uint32_t mapWorld = 0;
+		float         x = 0, y = 0, z = 0;
+	};
+
+	// Where a mark is drawn in a_view, or nowhere: in our own interior, or on the map we are on or look at. One in another
+	// place is not drawn at all: its coordinates mean nothing here.
+	[[nodiscard]] inline std::optional<Spot> Where(View a_view, const Here& a_here, const MarkPlace& a_mark)
+	{
+		const bool insideHere = a_view != View::kWorldMap && a_here.cell != 0;
+		const bool here = insideHere ? a_mark.cell == a_here.cell : a_here.mapWorld != 0 && a_mark.cell == 0 && a_mark.mapWorld == a_here.mapWorld;
+		return here ? std::optional<Spot>{ { a_mark.x, a_mark.y, a_mark.z, false } } : std::nullopt;
+	}
+
+	// The compass has room for one name: that of the mark nearest its middle, when our player looks that way (as the game
+	// names a place there). a_relative: each mark's way round from the camera (Relative). None looked at: none.
+	inline constexpr float COMPASS_NAMED = PI / 18.0f;  // 10 degrees
+	[[nodiscard]] inline std::optional<std::size_t> NamedOnCompass(const std::vector<float>& a_relative)
+	{
+		std::optional<std::size_t> best;
+		for (std::size_t i = 0; i < a_relative.size(); ++i) {
+			const float off = std::fabs(a_relative[i]);
+			if (off <= COMPASS_NAMED && (!best || off < std::fabs(a_relative[*best]))) {
+				best = i;
+			}
+		}
+		return best;
+	}
+
 	// ---- the name over their head ------------------------------------------------------------------------------------
 
 	// The health shown beside a friend's name: none at full health, else to the nearest ten (a scratch doesn't change the
@@ -267,7 +320,7 @@ namespace MarkerRules
 	inline constexpr float SPOT_MOVE = 512.0f;                             // a way in this far from the last said is said
 
 	// Whether a_now is worth sending after a_sent (none: nothing sent yet this session): a change of travel, of being
-	// inside, of place or map, the way in moved, or health by HEALTH_STEP or onto 0 or 100 (the name's ends), and no
+	// inside, of place, map or level, the way in moved, or health by HEALTH_STEP or onto 0 or 100 (the name's ends), and no
 	// sooner than STATUS_GAP after the last; travel is said at once, gap or not (a stand-in leaves its door as it goes).
 	[[nodiscard]] inline bool Worth(const std::optional<Protocol::PlayerStatus>& a_sent, const Protocol::PlayerStatus& a_now, std::chrono::steady_clock::duration a_sinceSent)
 	{
@@ -284,7 +337,7 @@ namespace MarkerRules
 		const bool health = std::abs(static_cast<int>(s.health) - static_cast<int>(a_now.health)) >= HEALTH_STEP ||
 		                    (s.health != a_now.health && (a_now.health == 0 || a_now.health == 100));
 		const bool moved = std::hypot(s.mapX - a_now.mapX, s.mapY - a_now.mapY, s.mapZ - a_now.mapZ) >= SPOT_MOVE;
-		return health || s.flags != a_now.flags || s.location != a_now.location || s.mapWorld != a_now.mapWorld || moved;
+		return health || s.level != a_now.level || s.flags != a_now.flags || s.location != a_now.location || s.mapWorld != a_now.mapWorld || moved;
 	}
 
 	// Health in percent from the actor's value and its whole (the permanent value and what is added to it for now): 0 to

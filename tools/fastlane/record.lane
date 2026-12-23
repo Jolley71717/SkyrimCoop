@@ -1,0 +1,195 @@
+# What a world remembers of its doors and traps (docs/DESIGN.md, "The world's record"): a door opened, a door locked and a bear
+# trap set off alone, with no session, are in the save, and a friend who joins the session our game hosts after a load hears
+# of them. Then what a friend does in a cell our game has not loaded (owed): it outlives a load while hosting, is made here as
+# we come there in the session, and is dropped when we first come there after it. Then a piece a friend's use took away, and brought
+# back later with no use.
+# Our game hosts by itself here (its own port, 7780 unless the ini says another), so the friends go there, not to the lane's
+# server. About ten minutes. Not in it: another character loaded while hosting, or a save with
+# no number (lane othercharacter).
+#   tools\fastlane\fastlane.ps1 record
+# Stand anywhere: the lane jumps to Riverwood's inn and the game's own trap test cell (coc WarehouseTraps, set-up). It gives our
+# player health instead of god mode, which would outlive the lane if it stopped halfway: loading any save of yours ends it.
+# It writes and loads a save of its own (SkyrimCoopLaneRecord), and no other. Load a save after it. With Steam on, the game is
+# open to the user's Steam friends while it hosts, as in any hosting.
+title doors and a trap changed before the session are known to a friend who joins it
+
+step alone-doors
+need game
+dev session leave -- alone: nothing below comes from a session
+dev console player.setav health 10000 -- set-up: no trap kills our player
+dev console coc RiverwoodSleepingGiantInn -- set-up: an inn with doors that lead nowhere else
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 5
+dev record
+expect reply '^hooked=1 host=0 ' -- the game's cell resets are seen
+set DOOR 'refs near 3000 door' 'ref=([0-9A-F]{8}) kind=door open=0 locked=0 [^|]*loaded=1' -- a closed door
+dev console $DOOR.setopenstate 1 -- opened, alone
+wait 5
+dev record ref $DOOR
+expect reply '^kept=door open=1 .* owed=0 cell=[0-9A-F]{8} here=1 attached=1 .* fate=stands' -- remembered, in a cell that stands
+set INN 'record ref $DOOR' 'cell=([0-9A-F]{8})'
+set LOCKED 'refs near 3000 door' 'ref=((?!$DOOR)[0-9A-F]{8}) kind=door open=0 locked=0 [^|]*loaded=1' -- another closed door
+dev console $LOCKED.lock 50 -- locked, alone
+wait 5
+dev record ref $LOCKED
+expect reply '^kept=door .*locked=1 .* owed=0 ' -- remembered too
+
+step alone-trap
+need game
+dev console coc WarehouseTraps -- set-up: the game's trap test cell
+wait 6
+expect engine 14 3d == 1 60
+wait 5
+set BEAR 'traps pick bear armed 8000' 'ref=([0-9A-F]{8})' -- an open bear trap
+set BEARBASE 'traps ref $BEAR' 'base=([0-9A-F]{8})'
+dev record ref $BEAR
+expect reply '^kept=none' -- nothing is remembered of it yet
+dev console player.moveto $BEAR -- our player steps into it
+wait 6
+dev traps ref $BEAR
+expect reply 'look=fired state=Closed' -- shut here (script state)
+dev record ref $BEAR
+expect reply '^kept=trap base=$BEARBASE kind=5 phase=1 owed=0 cell=[0-9A-F]{8} here=1 attached=1 .* fate=stands' -- remembered, in a cell that stands
+
+step saved
+need game
+dev console save SkyrimCoopLaneRecord
+wait until game 'Co-save: the world.s record written' 15
+wait 5
+dev console load SkyrimCoopLaneRecord
+wait until game 'Co-save: the world.s record read' 60
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev record ref $BEAR
+expect reply '^kept=trap base=$BEARBASE kind=5 phase=1 ' -- still remembered after the load
+dev record ref $DOOR
+expect reply '^kept=door open=1 .* fate=stands' -- the inn was left just now: it would stand
+
+step hosted
+need game
+dev session host
+wait until game 'Record: told the session of ' 30 -- the server hears it as our game is let in
+wait 5
+dev record ref $DOOR
+expect reply '^kept=door open=1 .* owed=0 cell=$INN ' -- the server said it back to us: it is still this world's own
+dev record ref $LOCKED
+expect reply '^kept=door .*locked=1 .* owed=0 ' -- the locked one too
+dev record ref $BEAR
+expect reply '^kept=trap base=$BEARBASE kind=5 phase=1 owed=0 ' -- and the trap
+bot late --server 127.0.0.1:7780 --seconds 20 -- a friend who joins after
+wait until bot:late 'welcomed as player ([0-9]+)' 15
+wait until bot:late 'trap $BEAR base $BEARBASE kind 5 phase 1' 15 -- and hears the trap set off before the session
+expect bot:late has 'door $DOOR open 1 by player 0' -- the door opened before it
+expect bot:late has 'door $LOCKED open [0-9]+ by player 0 locked 1' -- and the one locked
+expect exit bot:late 0
+
+step owed
+need game
+bot away --server 127.0.0.1:7780 --seconds 100 --do 3:door:$DOOR:close:$INN -- a friend in the inn shuts the door; our game has the inn not loaded
+wait until bot:away 'welcomed as player ([0-9]+)' 15
+wait 6
+dev record ref $DOOR
+expect reply '^kept=door open=0 .* owed=1 ' -- kept for this world, not made in it yet
+dev console load SkyrimCoopLaneRecord -- the same character's older save, while hosting
+wait until game 'Co-save: the world.s record read' 60
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 8
+dev record ref $DOOR
+expect reply '^kept=door open=0 .* owed=1 ' -- the session's word stands over the older save's
+dev console coc RiverwoodSleepingGiantInn -- we come there, in the session
+wait 6
+expect engine 14 3d == 1 60
+wait 8
+dev record ref $DOOR
+expect reply '^kept=door open=0 .* owed=0 ' -- made here now
+dev refs near 3000 door
+expect reply 'ref=$DOOR kind=door open=0 ' -- shut (engine state)
+expect exit bot:away 0
+
+step pieces
+need game
+bot mover --server 127.0.0.1:7780 --seconds 15 --do 3:piece:$LOCKED:off:$INN -- a friend's use takes a piece away (a door stands for a wall here)
+wait until bot:mover 'welcomed as player ([0-9]+)' 15
+wait until game 's use [0-9]+ disabled $LOCKED in their game; disabled here' 15
+dev record ref $LOCKED
+expect reply ' piece on=2 event=- owed=0' -- in our world's record
+expect exit bot:mover 0
+bot joiner --server 127.0.0.1:7780 --seconds 10
+wait until bot:joiner 'piece $LOCKED off event - cell $INN' 15 -- one who joins after hears of it
+expect exit bot:joiner 0
+dev console load SkyrimCoopLaneRecord -- the older save, where it still stands
+wait until game 'Co-save: the world.s record read' 60
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 8
+dev record ref $LOCKED
+expect reply ' piece on=2 event=- owed=1' -- the session's word waits for its cell
+dev console coc RiverwoodSleepingGiantInn
+wait 6
+expect engine 14 3d == 1 60
+wait 8
+dev record ref $LOCKED
+expect reply ' piece on=2 event=- owed=0' -- made here
+dev enables $DOOR 3000
+expect reply 'ids=.*$LOCKED' -- gone (engine state)
+
+step moved-back
+need game
+wait 20 -- well past the ten seconds a use is watched
+dev console $LOCKED.enable -- the piece comes back with no use, as a script's timer would bring it
+wait until game '$LOCKED, which a use moved before, is enabled now' 10
+wait 4
+bot after --server 127.0.0.1:7780 --seconds 10
+wait until bot:after 'piece $LOCKED on event - cell $INN' 15 -- one who joins now hears of it as it is
+expect exit bot:after 0
+dev console load SkyrimCoopLaneRecord -- and with a load of ours in between
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 8
+bot again --server 127.0.0.1:7780 --seconds 10
+wait until bot:again 'piece $LOCKED on event - cell $INN' 15
+expect exit bot:again 0
+dev console coc RiverwoodSleepingGiantInn
+wait 6
+expect engine 14 3d == 1 60
+wait 8
+dev refs near 3000 door
+expect reply 'ref=$LOCKED ' -- it stands in our world: the older word was not made again
+
+step closed-elsewhere
+need game
+dev console coc WarehouseTraps -- set-up: away from the inn
+wait 6
+expect engine 14 3d == 1 60
+bot user --server 127.0.0.1:7780 --seconds 25 --do 3:piece:$LOCKED:LaneOpen:$INN;10:piece:$LOCKED:LaneClose:$INN:later -- a friend's use plays an animation on a piece we don't have loaded, and its own script another one later
+wait until bot:user 'welcomed as player ([0-9]+)' 15
+wait 6
+dev record ref $LOCKED
+expect reply ' piece on=1 event=LaneOpen owed=2' -- the use's waits for its cell
+wait 8
+dev record ref $LOCKED
+expect reply ' piece on=1 event=LaneClose owed=2' -- the later one took its place: that is what we would walk into
+expect exit bot:user 0
+
+step owed-after
+need game
+dev console coc WarehouseTraps -- set-up: away from the inn again
+wait 6
+expect engine 14 3d == 1 60
+bot last --server 127.0.0.1:7780 --seconds 20 --do 3:door:$DOOR:open:$INN -- a friend opens it, and we never come there in this session
+wait until bot:last 'welcomed as player ([0-9]+)' 15
+wait 6
+dev record ref $DOOR
+expect reply '^kept=door open=1 .* owed=1 '
+expect exit bot:last 0
+dev session leave
+wait 3
+dev console coc RiverwoodSleepingGiantInn -- alone: the inn is as we left it
+wait 6
+expect engine 14 3d == 1 60
+wait 5
+dev record ref $DOOR
+expect reply '^kept=none' -- that session's word is not told in the next one

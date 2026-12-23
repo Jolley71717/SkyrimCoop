@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -67,5 +68,17 @@ namespace NameChoice
 		}
 		const auto steam = detail::Trim(a_steam);
 		return std::string{ steam.empty() ? FALLBACK : steam };
+	}
+
+	// The name to say in place of a_said, the last one said, while in a session: the character's, once there is one and it
+	// is another (a character made after joining from the main menu, another character's save loaded). None when it is the
+	// same, when the ini names us itself, or while the character has no name: a name once shown is never taken back.
+	[[nodiscard]] inline std::optional<std::string> Renamed(std::string_view a_said, std::string_view a_ini, std::string_view a_character)
+	{
+		const auto character = detail::Trim(a_character);
+		if (!WantsCharacter(a_ini) || !detail::Usable(character) || character == a_said) {
+			return std::nullopt;
+		}
+		return std::string{ character };
 	}
 }

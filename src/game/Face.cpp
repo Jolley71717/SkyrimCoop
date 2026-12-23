@@ -4,6 +4,9 @@
 #include "FormIds.h"
 #include "game/FaceHook.h"
 #include "game/FaceRules.h"
+#include "game/HeadShape.h"
+
+#include <map>
 
 namespace Face
 {
@@ -27,7 +30,8 @@ namespace Face
 		std::uint64_t rebuilds = 0;   // stand-ins' 3D built again for a head that did not come
 		std::uint64_t repairs = 0;    // our own head asked back
 		std::uint64_t tintsLeft = 0;  // friends' tint layers no mask of this game's race has (put on no copy)
-		std::uint64_t ourTintsLeft = 0;  // our tint masks our race has no mask of (not sent)
+		std::uint64_t paintsLeft = 0;  // friends' paints of a texture this game has not (not drawn)
+		std::uint64_t ourTintsLeft = 0;  // our drawn layers of no race mask that could not be sent as paints either
 		std::size_t   ourPaintCut = 0;   // of our layers that draw, those over the limit of what is sent
 		std::uint64_t facesSent = 0;
 		std::uint32_t sentHash = 0;
@@ -222,18 +226,47 @@ namespace Face
 			return 0;
 		}
 
+		// A paint's texture as the composer takes it, which is by its path (+43C530 reads the name alone). Made once for each
+		// path and never freed: a head may be built from it at any time. Null: this game has no such file. Main thread.
+		RE::TESTexture* PaintTexture(const std::string& a_path)
+		{
+			static std::map<std::string, RE::TESTexture*, std::less<>> made;
+			if (const auto it = made.find(a_path); it != made.end()) {
+				return it->second;
+			}
+			if (!RE::BSResourceNiBinaryStream{ "textures\\" + a_path }.good()) {
+				return nullptr;  // asked again next time: nothing is kept of a file that is not there
+			}
+			const auto texture = RE::calloc<RE::TESTexture>(1);
+			if (texture) {
+				SKSE::stl::emplace_vtable(texture);
+				texture->textureName = a_path;
+				made.emplace(a_path, texture);
+			}
+			return texture;
+		}
+
 		// A copy's own tint layers for the game to draw on its face (FaceHook.h). Not the engine's list of an NPC's layers
 		// (+3C8870): it lays a race's defaults on for each layer the friend's game did not name.
-		std::vector<FaceHook::Layer> LayersOf(const RE::TESNPC* a_copy)
+		std::vector<FaceHook::Layer> LayersOf(const RE::TESNPC* a_copy, std::span<const std::uint8_t> a_tintOf, std::span<const Protocol::FacePaint> a_paints)
 		{
 			std::vector<FaceHook::Layer> out;
-			if (!a_copy->tintLayers) {
-				return out;
-			}
 			const bool                         female = a_copy->GetSex() == RE::SEX::kFemale;
 			std::vector<FaceHook::Layer>       all;
 			std::vector<FaceRules::PaintLayer> what;
-			for (const auto layer : *a_copy->tintLayers) {
+			const auto                         count = a_copy->tintLayers ? a_copy->tintLayers->size() : 0u;
+			for (const auto& laid : FaceRules::Laid(a_tintOf, a_paints)) {
+				if (laid.paint) {
+					const auto& paint = a_paints[laid.at];
+					if (const auto texture = PaintTexture(paint.path)) {
+						all.push_back({ .texture = texture, .color = Unpack(paint.color), .alpha = static_cast<float>(paint.value) / 100.0f, .type = static_cast<RE::TintMask::Type>(paint.type) });
+						what.push_back({ .value = paint.value, .type = paint.type });
+					} else {
+						++paintsLeft;
+					}
+					continue;
+				}
+				const auto layer = laid.at < count ? (*a_copy->tintLayers)[static_cast<std::uint32_t>(laid.at)] : nullptr;
 				const auto asset = layer ? RaceTint(a_copy->race, female, layer->tintIndex) : nullptr;
 				if (!asset) {
 					continue;
@@ -336,6 +369,7 @@ namespace Face
 
 			const auto raceTints = RaceTints(race, a_face.female);
 			const auto layers = new RE::BSTArray<RE::TESNPC::Layer*>();
+			std::vector<std::uint8_t> tintOf;  // which of the face's tints each layer is
 			for (const auto& tint : a_face.tints) {
 				const auto index = FaceRules::TintIndexFor(tint, raceTints);
 				const auto layer = index ? RE::calloc<RE::TESNPC::Layer>(1) : nullptr;
@@ -348,9 +382,10 @@ namespace Face
 				layer->preset = PresetFor(race, a_face.female, *index, tint.color);
 				layer->interpolationValue = tint.value;
 				layers->push_back(layer);
+				tintOf.push_back(static_cast<std::uint8_t>(&tint - a_face.tints.data()));
 			}
 			a_copy->tintLayers = layers;
-			FaceHook::Give(a_copy, LayersOf(a_copy));
+			FaceHook::Give(a_copy, LayersOf(a_copy, tintOf, a_face.paints));
 			a_copy->bodyTintColor = Unpack(a_face.bodyTint);
 
 			// Its own face, never another NPC's: no face template, and its traits its own.
@@ -425,21 +460,23 @@ namespace Face
 			if (!mask || !mask->texture) {
 				continue;
 			}
-			const auto path = FaceRules::PathHash(mask->texture->textureName.c_str());
-			const auto known = std::ranges::find(raceTints, path, &FaceRules::RaceTint::path);
+			const float alpha = std::isfinite(mask->alpha) ? std::clamp(mask->alpha, 0.0f, 1.0f) : 0.0f;
+			const auto  value = static_cast<std::uint8_t>(std::lround(alpha * 100.0f));
+			const auto  type = static_cast<std::uint32_t>(mask->type.underlying());
+			const auto  path = FaceRules::PathHash(mask->texture->textureName.c_str());
+			const auto  known = std::ranges::find(raceTints, path, &FaceRules::RaceTint::path);
 			if (known == raceTints.end()) {
-				++left;  // a mask the race does not list (a face editor's own): no other game could find it
+				// a mask the race does not list (a face editor's own): no other game could find it but by its texture's path
+				left += FaceRules::AddPaint(face, mask->texture->textureName.c_str(), Pack(mask->color), value, static_cast<std::uint8_t>((std::min)(type, 0xFFu))) ? 0 : 1;
 				continue;
 			}
-			const float alpha = std::isfinite(mask->alpha) ? std::clamp(mask->alpha, 0.0f, 1.0f) : 0.0f;
-			const auto  type = static_cast<std::uint32_t>(mask->type.underlying());
 			face.tints.push_back({ .index = known->index,
 				.path = path,
 				.color = Pack(mask->color),
-				.value = static_cast<std::uint8_t>(std::lround(alpha * 100.0f)),
+				.value = value,
 				.type = static_cast<std::uint8_t>(type < Protocol::TINT_TYPES ? type : 0u) });
 		}
-		if (const auto cut = FaceRules::DrawnFirst(face.tints); cut != ourPaintCut) {
+		if (const auto cut = FaceRules::DrawnFirst(face); cut != ourPaintCut) {
 			ourPaintCut = cut;
 			if (cut > 0) {
 				logs::warn("Face: our face wears {} tint layers more than a friend can be sent ({}): the last of them are not on their picture of us", cut, Protocol::MAX_FACE_TINTS);
@@ -448,7 +485,8 @@ namespace Face
 		if (left != ourTintsLeft) {
 			ourTintsLeft = left;
 			if (left > 0) {
-				logs::info("Face: {} of our tint masks are of no texture our race lists: not sent", left);
+				logs::info("Face: {} of our paints can't be sent (a texture's path over {} characters or not a plain one, or more than {} paints)", left,
+					Protocol::MAX_TEXTURE_PATH, Protocol::MAX_FACE_PAINTS);
 			}
 		}
 		return face;
@@ -527,6 +565,12 @@ namespace Face
 		book.Forget();
 		presets.clear();
 		FaceHook::Forget();
+		HeadShape::Forget();
+	}
+
+	RE::NiAVObject* HeadNode(RE::Actor* a_actor)
+	{
+		return FaceNodeOf(a_actor);
 	}
 
 	bool HasHead(RE::Actor* a_actor)
@@ -885,9 +929,9 @@ namespace Face
 		const auto ours = OurHead();
 		const auto runtime = CountRuntimePresets();
 		out += std::format(
-			" ourTintsLeft={} sent={} sentHash={:08X} nudged={} copiesMade={} copiesKept={} copiesRewritten={} full={} refused={} colors={} tintsLeft={} rebuilds={} repairs={}"
+			" ourTintsLeft={} sent={} sentHash={:08X} nudged={} copiesMade={} copiesKept={} copiesRewritten={} full={} refused={} colors={} tintsLeft={} paintsLeft={} rebuilds={} repairs={}"
 			" repairsRefused={} firstPerson={} editing={} ourHead={} ourHeadJudged={} ourHeadRace={:08X} runtimePresets={} savedCopies={}",
-			ourTintsLeft, facesSent, sentHash, nudged ? 1 : 0, book.Made(), book.Kept(), book.Rewrites(), book.CanMake() ? 0 : 1, refused, colors.size(), tintsLeft, rebuilds, repairs,
+			ourTintsLeft, facesSent, sentHash, nudged ? 1 : 0, book.Made(), book.Kept(), book.Rewrites(), book.CanMake() ? 0 : 1, refused, colors.size(), tintsLeft, paintsLeft, rebuilds, repairs,
 			repairsRefused, FirstPerson() ? 1 : 0, Editing() ? 1 : 0, ours.head ? 1 : 0, ours.judged ? 1 : 0, ourHeadRace, runtime.all, runtime.notOurs);
 		return out;
 	}

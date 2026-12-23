@@ -152,7 +152,7 @@ namespace Name
 		return out.substr(first, out.find_last_not_of(' ') - first + 1);
 	}
 
-	// The name a player is shown under: Sanitize, or "Player N" for a name nothing is left of.
+	// The name a player is shown under, on the server and in each game that hears it: Sanitize, or "Player N" for a name nothing is left of.
 	[[nodiscard]] inline std::string Shown(std::string_view a_name, std::uint32_t a_id)
 	{
 		auto name = Sanitize(a_name);

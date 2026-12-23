@@ -1,0 +1,44 @@
+# A friend whose character never played the Helgen opening (another start: a mod's, or here a `coc` from the main menu) joins
+# a session far into the main story: none of the quests it has finished ever started in our game, and none would by itself.
+# About five minutes.
+#   tools\fastlane\fastlane.ps1 story-start
+# A new character by `coc` from the main menu. Load another save after it, or quit the game: do not save.
+title a character from another start gets the story the session has finished, up to where it is
+
+step setup
+need game
+dev keeps awards off -- this PC's player gets no achievement for a test
+need reply 'awards=off asked=1 exit=1 '
+dev session leave
+wait 3
+bot ben --radius 200 --script '$LANES\story.bot' --seconds 330 -- a session far into the story
+wait until bot:ben 'do queststage 32926 10' 30 -- all of it said
+dev quest MQ101
+expect reply 'enabled=0 ' -- the opening never started in this game
+dev quest MQ102
+expect reply 'enabled=0 completed=0 .*current=0 ' -- nor what follows it
+
+step join
+need game
+dev session join 127.0.0.1:$PORT
+wait until bot:ben 'player [0-9]+ is here' 30 -- our game joins it
+wait until game 'Quests: made MQ106 stage 10 here' 60 -- the quest the session is at
+
+step story
+need game
+wait until game 'Quests: made MQ105 stage 290 here' 240 -- the last of the four it has finished
+wait until game 'Quests: made MQ102 stage 160 here' 60 -- the first of them, which never started here: it began when the rest were made (its script goes on to 200, the end, by itself)
+wait 5
+dev quests
+dev quest MQ102
+expect reply 'completed=1 ' -- done in our game too (engine state)
+dev quest MQ103
+expect reply 'completed=1 '
+dev quest MQ104
+expect reply 'completed=1 '
+dev quest MQ105
+expect reply 'completed=1 '
+dev quest MQ106
+expect reply 'enabled=1 completed=0 .*current=10 ' -- and our story is where the session's is
+dev keeps
+expect reply 'pastItems=[1-9][0-9]* pastAwards=[1-9]' -- the Jarl's gifts and two achievements are not given for what the others did

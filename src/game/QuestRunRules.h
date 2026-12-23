@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <deque>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -28,8 +29,9 @@
 //
 // The class is every quest the session shares by its record (QuestRules::Class::kShared), and every radiant job (the
 // Story Manager's repeating ones, QuestRules::Class::kRadiant) the host's game starts: a radiant job is the session's
-// when, and only when, the host's game runs it, with the host's targets; one a friend's game starts on its own stays
-// that friend's own job. Each alias is the host's: a reference alias or a location alias, filled by conditions, from the
+// when, and only when, the host's game runs it, with the host's targets; one a friend's game starts on its own is asked of
+// the host's game (FriendAsks), which starts it with the friend's targets and says it as its own run: whoever starts it
+// picks. One the host's game can't start so stays that friend's own job. Each alias is the host's: a reference alias or a location alias, filled by conditions, from the
 // Story Manager's event, from another alias, a unique actor or a forced form alike. Not yet: an actor the quest creates
 // for its alias (each game makes its own until NPCs are paired). A location can only be given to a quest as it starts
 // (the engine has no call to force one into a running quest's alias that is known here): a radiant job running here with
@@ -725,6 +727,16 @@ namespace QuestRunRules
 			return true;
 		}
 
+		// a_questId was each player's own here and is the session's again: a run of it heard meanwhile is taken up now.
+		void SharedAgain(std::uint32_t a_questId, Clock::time_point a_now)
+		{
+			const auto it = quests.find(a_questId);
+			if (it != quests.end() && it->second.live && it->second.phase == Phase::kNotHere) {
+				it->second.phase = Phase::kWaiting;
+				it->second.since = a_now;
+			}
+		}
+
 		// Whether a_questId came to run as the run after it was given up (its stages dropped meanwhile are to be made
 		// again from the session's word): true once.
 		bool TakeLate(std::uint32_t a_questId)
@@ -794,6 +806,12 @@ namespace QuestRunRules
 		{
 			const auto it = quests.find(a_questId);
 			return it != quests.end() ? it->second.run : 0;
+		}
+		// Whether the host was near ours as the run's word came.
+		[[nodiscard]] bool NearAtWord(std::uint32_t a_questId) const
+		{
+			const auto it = quests.find(a_questId);
+			return it != quests.end() && it->second.nearAtWord;
 		}
 		[[nodiscard]] bool WasOurs(std::uint32_t a_questId) const
 		{
@@ -871,6 +889,16 @@ namespace QuestRunRules
 			quests.clear();
 			candidates = std::unordered_set<std::uint32_t>(a_saved.begin(), a_saved.end());
 			armedAt.reset();
+		}
+
+		// So long was no play (QuestRules::PlayTime): a start held for a far host waits on.
+		void NotPlayed(Clock::duration a_time, Clock::time_point a_now)
+		{
+			for (auto& [id, q] : quests) {
+				if (q.farSince) {
+					*q.farSince = (std::min)(*q.farSince + a_time, a_now);
+				}
+			}
 		}
 
 		// This game is a friend in a session and asked for the session's runs (welcomed, the host's world new, its own
@@ -1111,6 +1139,174 @@ namespace QuestRunRules
 		}
 		return plan;
 	}
+
+	// ---- a quest a friend's game started ------------------------------------------------------------------------------
+
+	using RunAnswer = Protocol::FriendRunAnswer;
+
+	// How long the host's game keeps a friend's start while its own player is in a talk or a scene, and how long the friend's
+	// game waits for the answer (the host's wait and the way there and back).
+	inline constexpr auto ASK_KEPT = std::chrono::seconds{ 20 };
+	inline constexpr auto ASK_WAIT = std::chrono::seconds{ 30 };
+
+	// The host's game: what becomes of a friend's start. a_here: the quest in our game, hostNear read as the friend's
+	// nearness; a_plan: the start with their fills. A radiant job is about its targets alone, so one of them that can't be
+	// given here makes it another job, and it is not started; a shared quest is the same story with one of ours in its place.
+	[[nodiscard]] inline RunAnswer::Answer JudgeFriendRun(const Here& a_here, const std::vector<Fill>& a_fills, const StartPlan& a_plan)
+	{
+		if (!a_here.exists || (!a_here.shared && !a_here.radiant)) {
+			return RunAnswer::kNotShared;
+		}
+		if (a_here.running || a_here.starting) {
+			return RunAnswer::kRunsHere;
+		}
+		if (a_here.ended && !a_here.radiant) {
+			return RunAnswer::kEnded;
+		}
+		if (a_here.startUpMoves && !a_here.hostNear) {
+			return RunAnswer::kFar;
+		}
+		if (!a_plan.CanStart()) {
+			return RunAnswer::kCannotFill;
+		}
+		if (a_here.radiant && (a_plan.locsKept != 0 || a_plan.note.notLoaded != 0 || std::ranges::any_of(a_fills, [](const Fill& a_f) { return a_f.kind == Fill::kUnknown; }))) {
+			return RunAnswer::kCannotFill;
+		}
+		return RunAnswer::kTaken;
+	}
+
+	// A friend's game: the quests it started and asked the host's to start.
+	class FriendAsks
+	{
+	public:
+		// a_questId started here, of our player's own doing: the number to ask with; none while it is asked already.
+		std::optional<std::uint32_t> Ask(std::uint32_t a_questId, Clock::time_point a_now)
+		{
+			const auto it = asks.find(a_questId);
+			if (it != asks.end() && a_now - it->second.since < ASK_WAIT) {
+				return std::nullopt;
+			}
+			asks[a_questId] = { ++counter, a_now, false };
+			return counter;
+		}
+
+		// The host's answer. False when it is to no ask of ours that is on.
+		bool Answered(const RunAnswer& a_answer)
+		{
+			const auto it = asks.find(a_answer.questId);
+			if (it == asks.end() || it->second.run != a_answer.run) {
+				return false;
+			}
+			if (a_answer.answer == RunAnswer::kTaken) {
+				it->second.taken = true;
+			} else {
+				asks.erase(it);
+			}
+			return true;
+		}
+
+		// The host's run of a_questId is ours here now: whether it is the one we asked for, so what was done in it here before
+		// is the session's. The ask is done.
+		bool TakeAdopted(std::uint32_t a_questId)
+		{
+			const auto it = asks.find(a_questId);
+			const bool ours = it != asks.end() && it->second.taken;
+			if (it != asks.end()) {
+				asks.erase(it);
+			}
+			return ours;
+		}
+
+		// a_questId stopped here before the host's run of it was ours: the number to call back.
+		std::optional<std::uint32_t> Stopped(std::uint32_t a_questId)
+		{
+			const auto it = asks.find(a_questId);
+			if (it == asks.end()) {
+				return std::nullopt;
+			}
+			const auto run = it->second.run;
+			asks.erase(it);
+			return run;
+		}
+
+		void                      Clear() { asks.clear(); }
+		[[nodiscard]] std::size_t Size() const { return asks.size(); }
+
+	private:
+		struct One
+		{
+			std::uint32_t     run = 0;
+			Clock::time_point since{};
+			bool              taken = false;
+		};
+		std::unordered_map<std::uint32_t, One> asks;
+		std::uint32_t                          counter = 0;
+	};
+
+	// The host's game: friends' starts, in the order heard, one at a time.
+	class FriendStarts
+	{
+	public:
+		struct One
+		{
+			Run               run;
+			Clock::time_point since{};
+		};
+
+		void Hear(const Run& a_run, Clock::time_point a_now)
+		{
+			if (waiting.size() < MAX_WAITING) {
+				waiting.push_back({ a_run, a_now });
+			}
+		}
+
+		// The friend's game says it is over there. True when ours started it for that ask and its run is on: it is to be
+		// stopped here too. One still waiting is forgotten.
+		bool Stopped(const Run& a_run)
+		{
+			std::erase_if(waiting, [&](const One& a_w) { return a_w.run.playerId == a_run.playerId && a_w.run.questId == a_run.questId; });
+			const auto it = made.find(a_run.questId);
+			return it != made.end() && it->second == std::pair{ a_run.playerId, a_run.run } && made.erase(a_run.questId) != 0;
+		}
+
+		// The next to judge; a_late: it waited too long. None while a_busy, but for one that is late.
+		std::optional<Run> Next(bool a_busy, Clock::time_point a_now, bool& a_late)
+		{
+			a_late = !waiting.empty() && a_now - waiting.front().since >= ASK_KEPT;
+			if (waiting.empty() || (a_busy && !a_late)) {
+				return std::nullopt;
+			}
+			auto run = std::move(waiting.front().run);
+			waiting.pop_front();
+			return run;
+		}
+
+		// Whether a start of the quest is waiting: its stages wait behind it, or the first would start it with our own picks.
+		[[nodiscard]] bool Waits(std::uint32_t a_questId) const
+		{
+			return std::ranges::any_of(waiting, [&](const One& a_w) { return a_w.run.questId == a_questId; });
+		}
+
+		void Made(const Run& a_run) { made[a_run.questId] = { a_run.playerId, a_run.run }; }
+		// Whose start the run of a_questId is (0: our own player's, or the game's).
+		[[nodiscard]] std::uint32_t StarterOf(std::uint32_t a_questId) const
+		{
+			const auto it = made.find(a_questId);
+			return it != made.end() ? it->second.first : 0;
+		}
+		void Over(std::uint32_t a_questId) { made.erase(a_questId); }
+		void Clear()
+		{
+			waiting.clear();
+			made.clear();
+		}
+
+	private:
+		static constexpr std::size_t MAX_WAITING = 64;
+
+		std::deque<One>                                                    waiting;
+		std::unordered_map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>> made;  // quest -> whose, their number
+	};
 
 	// ---- a location alias's record and the quest's locations, found and checked ------------------------------------
 

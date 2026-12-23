@@ -1,3 +1,4 @@
+#include "game/OldWords.h"
 #include "game/Traps.h"
 
 #include "MainThread.h"
@@ -8,6 +9,7 @@
 #include "game/LocalPlayer.h"
 #include "game/RemotePlayers.h"
 #include "game/TrapRules.h"
+#include "game/WorldRecord.h"
 #include "net/FormsCommand.h"
 
 #include <array>
@@ -86,6 +88,7 @@ namespace Traps
 		bool                  askDue = false;
 		TrapRules::Watch      watch;
 		TrapRules::Outbox     outbox;
+		OldWords::Traps       words;  // all the session said, and what of it is a last character's world's (kept across loads)
 		TrapRules::Waiting    waiting;
 		PuzzleRules::RingWatch rings;  // a claw door's rings, by the position each stands at
 		Clock::time_point     nextFind{};
@@ -111,6 +114,7 @@ namespace Traps
 			std::uint64_t leftTold = 0;   // ... whose last read was news (a soul gem taken)
 			std::uint64_t sent = 0;       // our words told to the session
 			std::uint64_t heard = 0;      // words heard
+			std::uint64_t oldWorld = 0;   // ... of a last character's world: not made
 			std::uint64_t catchUps = 0;   // catch-up batches heard
 			std::uint64_t asks = 0;
 			std::uint64_t made = 0;       // words made here (each verdict below)
@@ -452,6 +456,14 @@ namespace Traps
 			return false;
 		}
 
+		// The session's word on a trap is so in this world: into its record.
+		void Made(const Trap& a_word, const RE::TESObjectREFR* a_ref)
+		{
+			auto word = a_word;
+			word.cell = WorldRecord::CellOf(a_ref);
+			WorldRecord::Made(word);
+		}
+
 		// The session's word on a claw door's ring: turned here until it stands there.
 		void TryRing(TrapRules::Waiting::Entry& a_entry, Clock::time_point a_now)
 		{
@@ -495,9 +507,12 @@ namespace Traps
 					word.playerId, word.phase);
 				break;
 			case Verdict::kDone:
+				Made(word, ref);
+				break;
 			case Verdict::kSkip:
 				break;
 			}
+			WorldRecord::CantMake(word.ref);  // nothing when it was made
 			waiting.Remove(word.ref);
 		}
 
@@ -534,12 +549,18 @@ namespace Traps
 			case Verdict::kNothing:
 			case Verdict::kSkip:
 				++counts.verdicts[static_cast<std::size_t>(verdict)];
+				if (verdict == Verdict::kNothing) {
+					Made(word, ref);  // it reads so here already
+				} else {
+					WorldRecord::CantMake(word.ref);
+				}
 				waiting.Remove(word.ref);
 				return;
 			case Verdict::kGiveUp:
 				++counts.verdicts[static_cast<std::size_t>(verdict)];
 				logs::warn("Traps: player {}'s word on {:08X} ({} {}) was made here {} times and it still reads {}; left as it is", word.playerId, word.ref,
 					KindName(word.kind), PhaseName(word.kind, word.phase), a_entry.attempts, TrapRules::LookName(facts.look));
+				WorldRecord::CantMake(word.ref);
 				waiting.Remove(word.ref);
 				return;
 			case Verdict::kFireLive:
@@ -567,6 +588,7 @@ namespace Traps
 					++counts.dispatchFailed;
 				}
 			}
+			// Into the record once it reads so (Verdict::kNothing), not for the try.
 			watch.Applied(word.ref, a_now, verdict == Verdict::kRearm);
 			++a_entry.attempts;  // checked again after APPLY_QUIET: done when it reads the word's way
 			if (a_entry.attempts > 1 || !a_entry.catchUp || logged++ < MAX_LOGGED) {
@@ -629,7 +651,12 @@ namespace Traps
 			if (!base) {
 				return false;
 			}
-			outbox.Add({ .ref = id, .base = base->GetFormID(), .kind = a_kind, .phase = *phase });
+			const Trap word{ .ref = id, .base = base->GetFormID(), .kind = a_kind, .phase = *phase, .cell = WorldRecord::CellOf(a_ref) };
+			WorldRecord::Made(word);
+			if (!active) {
+				return true;  // no session: this world's own
+			}
+			outbox.Add(word);
 			++counts.sent;
 			logs::info("Traps: {:08X} ({}) {} in our game{} (our player {:.0f} away); told to the session", id, KindName(a_kind), PhaseName(a_kind, *phase),
 				a_leaving ? " as it left the world" : "", a_distance);
@@ -731,6 +758,22 @@ namespace Traps
 			lastStandInAt.clear();
 			logged = 0;
 		}
+
+		// The traps near our player found and read, as often as each is due.
+		void LookAround(Clock::time_point a_now)
+		{
+			if (!LocalPlayer::InWorld()) {
+				return;
+			}
+			if (a_now >= nextFind) {
+				nextFind = a_now + FIND_EVERY;
+				Find(a_now);
+			}
+			if (a_now >= nextRead) {
+				nextRead = a_now + READ_EVERY;
+				Read(a_now);
+			}
+		}
 	}
 
 	bool Install()
@@ -755,6 +798,7 @@ namespace Traps
 		ourId = a_playerId;
 		ForgetWorld();
 		outbox.Clear();
+		words.Clear();
 		askDue = false;  // the server sends what it holds with the welcome
 		active = true;
 	}
@@ -765,16 +809,7 @@ namespace Traps
 		{
 			std::lock_guard guard{ stateLock };
 			const auto      now = Clock::now();
-			if (LocalPlayer::InWorld()) {
-				if (now >= nextFind) {
-					nextFind = now + FIND_EVERY;
-					Find(now);
-				}
-				if (now >= nextRead) {
-					nextRead = now + READ_EVERY;
-					Read(now);
-				}
-			}
+			LookAround(now);
 			if (askDue) {
 				askDue = false;
 				++counts.asks;
@@ -784,6 +819,9 @@ namespace Traps
 			if (const auto batch = outbox.Due(now)) {
 				Protocol::TrapBatch msg;
 				msg.entries = *batch;
+				for (const auto& entry : msg.entries) {
+					words.Sent(entry.ref, entry.phase);
+				}
 				packets.push_back(Protocol::Encode(msg));
 			}
 		}
@@ -792,15 +830,50 @@ namespace Traps
 		}
 	}
 
+	void Alone()
+	{
+		std::lock_guard guard{ stateLock };
+		LookAround(Clock::now());
+	}
+
+	void Owed(const std::vector<Trap>& a_traps)
+	{
+		std::lock_guard guard{ stateLock };
+		for (const auto& trap : a_traps) {
+			if (!waiting.Find(trap.ref)) {  // a word of the session's on it is newer
+				(void)waiting.Add(trap, true, Clock::now());
+			}
+		}
+	}
+
+	void Said(const std::vector<Trap>& a_traps)
+	{
+		std::lock_guard guard{ stateLock };
+		for (const auto& trap : a_traps) {
+			words.Sent(trap.ref, trap.phase);
+		}
+	}
+
 	void Heard(const Protocol::TrapBatch& a_batch)
 	{
 		std::lock_guard guard{ stateLock };
 		const auto      now = Clock::now();
+		const bool      old = WorldRecord::OldWorld();
+		const bool      another = WorldRecord::AnotherWorld();
 		if (a_batch.catchUp) {
 			++counts.catchUps;
 		}
 		for (const auto& entry : a_batch.entries) {
 			++counts.heard;
+			// Noted even while it is held back: it is the last world's, should this turn out to be another one.
+			if (!words.Heard(entry.ref, entry.phase, another) || old) {
+				++counts.oldWorld;
+				continue;
+			}
+			if (!WorldRecord::Owe(entry) && a_batch.catchUp) {
+				waiting.Remove(entry.ref);  // our own world's word back: made again after a reset of the cell it would undo it
+				continue;
+			}
 			if (!waiting.Add(entry, a_batch.catchUp, now) && waiting.Refused() == 1) {
 				logs::warn("Traps: {} of the session's words wait here, the most; a new one is not made (counted in `traps` as refused)", waiting.Size());
 			}
@@ -810,16 +883,22 @@ namespace Traps
 		}
 	}
 
-	void AfterLoad()
+	void AfterLoad(bool a_other)
 	{
 		std::lock_guard guard{ stateLock };
 		ForgetWorld();
-		askDue = active;  // in a session: the session's words again (our own come back with the save)
+		outbox.Clear();  // what the last world still had to say
+		if (a_other) {
+			words.NewWorld();
+		}
+		askDue = active && !a_other;  // in a session: the session's words again (our own come back with the save)
 	}
 
-	void NewGame()
+	void HostWorldNew()
 	{
-		AfterLoad();
+		std::lock_guard guard{ stateLock };
+		waiting.Clear();
+		askDue = active;
 	}
 
 	void Clear()
@@ -828,6 +907,7 @@ namespace Traps
 		active = false;
 		ForgetWorld();
 		outbox.Clear();
+		words.Clear();
 		askDue = false;
 		ourId = 0;
 	}
@@ -1059,10 +1139,10 @@ namespace Traps
 				ownedNow = owned.size();
 			}
 			return std::format("installed={} us={} session={} tracked={} owned={} watched={} waiting={} queued={} finds={} found={} reads={} left={} leftTold={} "
-							   "sent={} heard={} catchUps={} asks={} made={} verdicts={} quieted={} farToggles={} standInNearer={} ourUses={} dispatchFailed={} rings={} doors={} refused={} "
+							   "sent={} heard={} oldWorld={} catchUps={} asks={} made={} verdicts={} quieted={} farToggles={} standInNearer={} ourUses={} dispatchFailed={} rings={} doors={} refused={} "
 							   "watchRefused={} overflow={} offmain={}",
 				installed ? 1 : 0, ourId, active ? 1 : 0, tracked.size(), ownedNow, watch.Size(), waiting.Size(), outbox.Size(), Counted(counts.finds),
-				Counted(counts.found), Counted(counts.reads), Counted(counts.left), Counted(counts.leftTold), Counted(counts.sent), Counted(counts.heard),
+				Counted(counts.found), Counted(counts.reads), Counted(counts.left), Counted(counts.leftTold), Counted(counts.sent), Counted(counts.heard), Counted(counts.oldWorld),
 				Counted(counts.catchUps), Counted(counts.asks), Counted(counts.made), verdicts.empty() ? std::string{ "-" } : verdicts, Counted(watch.Quieted()),
 				Counted(watch.FarToggles()), Counted(watch.StandInsNearer()), Counted(watch.Uses()), Counted(counts.dispatchFailed), Counted(counts.ringTurns), Counted(counts.doorsOpened), Counted(waiting.Refused()), Counted(watch.Refused()),
 				Counted(outbox.Overflow()), Counted(MainThread::OffThread()));

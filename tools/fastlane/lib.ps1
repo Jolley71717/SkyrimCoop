@@ -234,7 +234,9 @@ function Open-Dev {
 # a connection idle for 10 s is opened again before the command. Never after it: the game may have run a command it did not
 # answer, and a second one of it (a press, a cast) is a scene the lane did not ask for. The next command gets a new one.
 function Dev([string]$command) {
+	if ($command -match '^\s*(console\s+)?set\s+timescale\s+to\b') { Save-TimeScale }
 	$reply = Ask-Dev $command
+	if ($command -match '^\s*pings\s+(un)?mark\b') { Watch-Marker $command $reply }
 	if ($command -match '^describe\s') { return Test-SameThing $command $reply }
 	return $reply
 }
@@ -257,6 +259,14 @@ function Test-SameThing([string]$command, [string]$reply) {
 }
 # For an id a thing just made here has: what had it before is gone (a freed stand-in's id is the next one given out).
 function Forget-Thing([string]$id) { [void]$script:known.Remove($id.ToUpperInvariant()) }
+# A line of a log names an id: another line than the one that named it before tells of another thing (a copy placed under a
+# freed one's id). The same line read again names the same thing, and what is known of it stays.
+$script:namedBy = @{}
+function Set-ThingFromLog([string]$id, [string]$line) {
+	$id = $id.ToUpperInvariant()
+	if ($script:namedBy[$id] -cne $line) { Forget-Thing $id }
+	$script:namedBy[$id] = $line
+}
 function Ask-Dev([string]$command) {
 	if (-not $script:dev) { return 'error: no game' }
 	if (-not $script:devUsed -or $script:devUsed.Elapsed.TotalSeconds -ge 10) {
@@ -301,7 +311,8 @@ function Stop-Encounters {
 # crashed as it ended the exit code 0 as often as not. SKSE writes of a crash only with its minidumps on, so with them off
 # nothing is known and that is said. $status: `session status` before it. A game in a session must have ended it first (the
 # log's "Session: ended, the game quits"), or its friends wait for the time-out. $script:gameGone: whether it has ended.
-function Get-QuitFault([string]$status) {
+# $says: what the game's log must say from the quit on (a lane's `quitsays`), or ''.
+function Get-QuitFault([string]$status, [string]$says = '') {
 	$script:gameGone = $false
 	$owner = if ($env:SKYRIMCOOP_LANE_GAME) { [int]$env:SKYRIMCOOP_LANE_GAME } else { (Get-NetTCPConnection -LocalPort $devPort -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess }
 	$ours = Dev 'log path'
@@ -310,6 +321,7 @@ function Get-QuitFault([string]$status) {
 	if (-not $process) { return "no process on this PC holds the dev channel's port" }
 	[void]$process.Handle  # keeps the exit code readable once it has ended
 	if ((Read-Text $skse) -notmatch 'minidumps enabled') { return 'not quit: SKSE writes of a crash only with WriteMinidumps=1 under [Debug] in Data\SKSE\SKSE.ini, and this game was started without it' }
+	$before = (Read-Text $ours).Length
 	[void](Dev 'console qqq')
 	if (-not $process.WaitForExit(60000)) { return 'it still runs 60 s after qqq' }
 	$script:gameGone = $true
@@ -322,6 +334,10 @@ function Get-QuitFault([string]$status) {
 		if (-not $said.Success) { return 'its log does not say that it ended the session before the shutdown' }
 		if ($said.Groups[1].Value) { return "its session ended,$($said.Groups[1].Value)" }
 	}
+	if ($says) {
+		$log = Read-Text $ours
+		if (-not $log.Substring([Math]::Min($before, $log.Length)).Contains($says)) { return "its log does not say at the quit: $says" }
+	}
 	return ''
 }
 function Restore-Encounters {
@@ -329,6 +345,33 @@ function Restore-Encounters {
 	$we, $wi = $script:switchesWere; $script:switchesWere = $null
 	[void](Dev "console set WEEnabled to $we"); [void](Dev "console set WIEventsEnabled to $wi")
 	Write-Host "  the game's random encounters as they were (WEEnabled $we, WIEventsEnabled $wi)"
+}
+# A map marker of our player's own that a lane put there (`pings mark`) goes into saves: it is taken off at the lane's end,
+# however that came. Kept as put there until the game says it is gone; a command that was not answered may have run.
+$script:markerPut = $false
+function Watch-Marker([string]$command, [string]$reply) {
+	if ($reply -match '^done marker=\(handle=0{8} ') { $script:markerPut = $false }
+	elseif ($command -match '^\s*pings\s+mark\b' -and $reply -match '^(done|error: (timed out|the dev channel))') { $script:markerPut = $true }
+}
+function Remove-Marker {
+	if (-not $script:markerPut) { return }
+	$reply = Dev 'pings unmark'
+	Write-Host "  the lane's own map marker taken off: $reply"
+	if ($script:markerPut) { Write-Host '  THE LANE''S MAP MARKER MAY STILL BE ON THE MAP: take it off (pings unmark, or on the map itself) before anything is saved' -ForegroundColor Red }
+}
+# A lane that sets the game's timescale (a clock that hardly runs is one it can judge) has it put back at its end, however
+# that came: a save holds it. What it was is asked of the game before the first change; not told, it is the game's own 20.
+$script:scaleWas = ''
+function Save-TimeScale {
+	if ($script:scaleWas) { return }
+	$was = Field (Ask-Dev 'clock') 'scale'
+	$script:scaleWas = if ($was -match '^\d+(\.\d+)?$' -and [double]::Parse($was, [cultureinfo]::InvariantCulture) -gt 0) { $was } else { '20' }
+}
+function Restore-TimeScale {
+	if (-not $script:scaleWas) { return }
+	$reply = Dev "console set timescale to $script:scaleWas"
+	if ($reply -match '^ran') { Write-Host "  the game's timescale as it was ($script:scaleWas)"; $script:scaleWas = '' }
+	else { Write-Host "  THE GAME'S TIMESCALE MAY STILL BE THE LANE'S ($reply): set timescale to $script:scaleWas before anything is saved" -ForegroundColor Red }
 }
 # Why the scene is not the lane's own, by name, or '': an encounter that runs, the switch still on, a menu over the game. A
 # load's own menus are given 10 s to go. A build from before the `encounters` command can only be asked for its menus.

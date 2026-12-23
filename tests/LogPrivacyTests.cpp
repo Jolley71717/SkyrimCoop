@@ -74,26 +74,21 @@ TEST("log privacy: a whole evening (a wrong password, joins over UDP and Steam, 
 
 	// Someone guesses the password from the internet.
 	f.fake->SetAddress(9, "udp 203.0.113.9:1111");
-	auto guess = Fixture::MakeHello("Mallory");
-	guess.password = "letmein";
-	CHECK(f.Refused(9, guess) == "Wrong password.");
+	CHECK(f.RefusedWith(9, Fixture::MakeHello("Mallory"), "letmein") == "Wrong password.");
 
 	// Alice joins over UDP from her home address, Bob over Steam (a transport whose description names the account in
 	// full: the server's own transports alias it, this one does not).
 	f.fake->SetAddress(1, "udp 198.51.100.7:4321");
 	f.fake->SetAddress(2, "steam " + ID);
-	auto aliceHello = Fixture::MakeHello("Alice", 0xA11CE);
-	aliceHello.password = "hunter2";
-	auto bobHello = Fixture::MakeHello("Bob", 0xB0B);
-	bobHello.password = "hunter2";
-	const auto alice = f.Join(1, aliceHello);
+	const auto bobHello = Fixture::MakeHello("Bob", 0xB0B);
+	const auto alice = f.JoinWith(1, Fixture::MakeHello("Alice", 0xA11CE), "hunter2");
 	REQUIRE(alice);
-	const auto bob = f.Join(2, bobHello);
+	const auto bob = f.JoinWith(2, bobHello, "hunter2");
 	REQUIRE(bob);
 
 	// Bob's game crashes and he is back (same identity) before the server noticed.
 	f.fake->SetAddress(3, "steam " + ID);
-	const auto bobAgain = f.Join(3, bobHello);
+	const auto bobAgain = f.JoinWith(3, bobHello, "hunter2");
 	REQUIRE(bobAgain);
 	CHECK(bobAgain->playerId == bob->playerId);
 
@@ -307,6 +302,16 @@ namespace
 		ENetPeer* peer = nullptr;
 		bool      connected = false;
 	};
+
+	// Says a_hello to a session with a password, answering its challenge under a_password.
+	void SayWith(UdpPlayer& a_player, const Protocol::Hello& a_hello, std::string_view a_password)
+	{
+		a_player.Send(Protocol::Encode(a_hello));
+		const auto packet = a_player.WaitFor(Type(MT::kChallenge));
+		const auto challenge = packet ? Protocol::DecodeChallenge(*packet) : std::nullopt;
+		REQUIRE(challenge);
+		a_player.Send(Fixture::Proved(a_hello, *challenge, a_password));
+	}
 }
 
 TEST("log privacy: over the real UDP transport, a wrong password, a join and a quit are logged by address and player number, never by name")
@@ -320,18 +325,14 @@ TEST("log privacy: over the real UDP transport, a wrong password, a join and a q
 	{
 		UdpPlayer guesser{ f.udpPort };
 		REQUIRE(guesser.Connect());
-		auto guess = Fixture::MakeHello("Mallory");
-		guess.password = "letmein";
-		guesser.Send(Protocol::Encode(guess));
+		SayWith(guesser, Fixture::MakeHello("Mallory"), "letmein");
 		REQUIRE(guesser.WaitFor(Type(MT::kReject)));
 	}
 
 	// Alice's game joins and quits.
 	UdpPlayer alice{ f.udpPort };
 	REQUIRE(alice.Connect());
-	auto hello = Fixture::MakeHello("Alice", 0xA11CE);
-	hello.password = "hunter2";
-	alice.Send(Protocol::Encode(hello));
+	SayWith(alice, Fixture::MakeHello("Alice", 0xA11CE), "hunter2");
 	const auto packet = alice.WaitFor(Type(MT::kWelcome));
 	REQUIRE(packet);
 	const auto welcome = Protocol::DecodeWelcome(*packet);

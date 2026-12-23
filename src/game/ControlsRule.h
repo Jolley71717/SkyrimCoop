@@ -30,6 +30,7 @@ namespace ControlsRule
 		std::chrono::seconds wait{ 30 };       // how long the controls are off, of play (no pause, no load), before anything is done
 		bool                 saving = false;   // its taking stage also takes saving and waiting (SetInChargen), and its giving one gives them
 		bool                 loadOnly = false; // only for a save made without the controls; its quest may have stopped since
+		std::uint16_t        past = 0;         // the quest at this stage or a higher one went past its giving stage; 0: not told so
 	};
 	inline constexpr std::array ROWS{
 		// Mercer, in Irkngthand: TG08BEncounterTrigger01Script takes the controls and sets 35 at whatever stage the quest is;
@@ -48,6 +49,12 @@ namespace ControlsRule
 		// "A Dying Wish", shared by a build before OWN_QUESTS named it: a save made with the controls gone. Its 7 and 40 stay done
 		// while the quest runs on, so in play they say nothing of who took the controls (the Elder Scroll's vision, MQ206 20)
 		Row{ .quest = "ccKRTSSE001_zQuest", .take = 7, .give = 40, .loadOnly = true },
+		// the carriage to the embassy, and Nelacar's spell: the stage that gives them back also takes all our player carries and
+		// shuts them in the embassy (MQ201 100), or puts them into Azura's Star (DA01 85). For a friend far away it is not made
+		// here (QuestRules::ENDINGS), and the friend's later stages go on: the controls alone come back then. While the quest
+		// is not past it our player's own scene is on, and sets it itself
+		Row{ .quest = "MQ201", .take = 95, .give = 100, .wait = std::chrono::seconds{ 60 }, .past = 102 },
+		Row{ .quest = "DA01", .take = 75, .give = 85, .wait = std::chrono::seconds{ 60 }, .past = 80 },
 	};
 
 	// A row's quest as this game has it now.
@@ -56,6 +63,7 @@ namespace ControlsRule
 		bool running = false;
 		bool taken = false;      // its taking stage is done (never for a trigger alone)
 		bool given = false;      // its giving stage is done
+		bool past = false;       // the quest went past its giving stage (Row::past), done or not
 		bool atTrigger = false;  // our player is by its trigger
 		bool inHall = true;      // our player is in its hall (true when it has none, or the cell is not known)
 	};
@@ -79,6 +87,7 @@ namespace ControlsRule
 	{
 		kGivenAlready,  // the stage that gives them back is done, and they are off all the same
 		kNotThere,      // taken by a scene our player is not at
+		kPassed,        // the stage that gives them back was left out here, and the quest went past it
 		kGivenUp,       // given back MOST_TRIES times for nothing: said once, then left alone
 	};
 	struct Back
@@ -90,7 +99,7 @@ namespace ControlsRule
 	// A row's quest holds the controls rightly: it has taken them, will still give them back, and our player is at it.
 	[[nodiscard]] constexpr bool Holds(const Row&, const Here& a_here)
 	{
-		return a_here.running && a_here.taken && !a_here.given && a_here.inHall;
+		return a_here.running && a_here.taken && !a_here.given && !a_here.past && a_here.inHall;
 	}
 
 	class Watch
@@ -156,6 +165,11 @@ namespace ControlsRule
 			}
 			if (row.loadOnly) {
 				return a_here.given && a_here.taken && sinceLoad ? std::optional{ Why::kGivenAlready } : std::nullopt;
+			}
+			// Its quest may have ended since it took them (a friend's end of it). A loaded save's says nothing then: it may be
+			// long over.
+			if (a_here.taken && !a_here.given && a_here.past && (tookThem[a_row] || (sinceLoad && a_here.running))) {
+				return Why::kPassed;
 			}
 			if (!a_here.running || !a_here.taken || !(tookThem[a_row] || sinceLoad)) {
 				return std::nullopt;
