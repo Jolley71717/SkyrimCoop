@@ -193,6 +193,10 @@ TEST("bot script: a heal on a player, the session's clock and weather magic")
 	CHECK((rules.actions[2].value == 20.5f && rules.actions[2].way == 0.0f));
 	CHECK(rules.actions[3].on);
 	CHECK(!BotScript::Parse("0 rules on 10 5\n").error.empty());
+	CHECK(BotScript::Parse("0 rules on 90 5 duels\n1 duel ask 2\n2 duel yes 2\n3 duel no 2\n4 duel stop\n").error.empty());
+	for (const auto* wrong : { "0 rules on 90 5 duel\n", "0 duel\n", "0 duel ask\n", "0 duel ask 0\n", "0 duel stop 2\n", "0 duel maybe 2\n" }) {
+		CHECK(!BotScript::Parse(wrong).error.empty());
+	}
 	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D 1 -5\n").actions.at(0).value == -5.0f);
 	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D\n").actions.at(0).value == 8.6f);
 	CHECK(!BotScript::Parse("0 shoot 3BE11 13985 1397D 1 91\n").error.empty());

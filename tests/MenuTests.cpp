@@ -556,6 +556,52 @@ TEST("menu: a very long list of mods is cut, and says how many are left")
 	CHECK(view.rows[MenuModel::MODS_LISTED].label == "And 100 more");
 }
 
+TEST("menu: a duel is asked for, answered and stopped, by a friend too, and only when the host allows them")
+{
+	Model model;
+	auto  world = Playing();
+	world.role = Role::kFriend;
+	world.welcomed = true;
+	world.others = { { 1, "Host" }, { 3, "Lydia" } };
+	model.Open();
+	CHECK(!RowOf(model.Show(world), "players"));
+	world.duels = true;
+	CHECK(!Select(model, world, "players"));
+	CHECK(!RowOf(model.Show(world), "bans"));  // the host's alone
+	CHECK(!Select(model, world, "player:3"));
+	CHECK(!RowOf(model.Show(world), "kick"));
+	CHECK(!RowOf(model.Show(world), "ban"));
+	const auto is = [&](std::string_view a_row, Command::Kind a_kind, std::uint64_t a_id) {
+		const auto command = Select(model, world, a_row);
+		CHECK((command && *command == Command{ .kind = a_kind, .id = a_id }));
+	};
+	is("duel:ask", Command::Kind::kDuelAsk, 3);
+	CHECK(model.At() == Page::kPlayers);
+	world.duelAsked = 3;
+	CHECK(!Select(model, world, "player:3"));
+	CHECK(!RowOf(model.Show(world), "duel:ask"));
+	is("duel:stop", Command::Kind::kDuelStop, 0);
+	world.duelAsked = 0;
+	model.Open();
+	world.duelAsks = 1;
+	CHECK(RowOf(model.Show(world), "duelasked")->value == "Host");
+	CHECK(!Select(model, world, "duelasked"));
+	CHECK(model.Show(world).body == "Host");
+	CHECK(RowOf(model.Show(world), "duel:no"));
+	is("duel:yes", Command::Kind::kDuelYes, 1);
+	CHECK(model.At() == Page::kMain);
+	CHECK(!Select(model, world, "duelasked"));
+	is("duel:no", Command::Kind::kDuelNo, 1);
+	world.duelAsks = 0;
+	world.duelWith = 1;
+	CHECK(!RowOf(model.Show(world), "duelasked"));
+	is("duel:stop", Command::Kind::kDuelStop, 0);
+	CHECK(model.At() == Page::kMain);
+	CHECK(!Select(model, world, "players"));
+	CHECK(!Select(model, world, "player:3"));
+	CHECK(!RowOf(model.Show(world), "duel:ask")->enabled);  // one at a time
+}
+
 TEST("menu: the host's Players page removes, bans and unbans; a friend has none")
 {
 	Model model;

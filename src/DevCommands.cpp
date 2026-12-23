@@ -48,6 +48,7 @@
 #include "game/ControlsBack.h"
 #include "game/WayBack.h"
 #include "game/Downed.h"
+#include "game/Duels.h"
 #include "game/Encounters.h"
 #include "game/Pairs.h"
 #include "game/Reactions.h"
@@ -1941,6 +1942,7 @@ namespace DevCommands
 			{ "damage", DamageCommand },
 			{ "allies", AlliesCommand },
 			{ "rules", [](std::string_view) { return HostRules::Describe(); } },
+			{ "duel", Duels::Command },
 			{ "playerhits", PlayerHitsCommand },
 			{ "downed", DownedCommand },
 			{ "reactions", ReactionsCommand },

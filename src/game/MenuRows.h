@@ -52,6 +52,7 @@ namespace MenuRows
 		{ "sTransport", "set.transport", "set.transport.what", Kind::kChoice, Applies::kNextSession },
 		{ "iPort", "set.port", "set.port.what", Kind::kNumber, Applies::kNextSession },
 		{ "bFriendlyFire", "set.friendlyfire", "set.friendlyfire.what", Kind::kChoice, Applies::kNow },
+		{ "bDuels", "set.duels", "set.duels.what", Kind::kChoice, Applies::kNow },
 		{ "iDownSeconds", "set.downtime", "set.downtime.what", Kind::kChoice, Applies::kNow },
 		{ "sDifficulty", "set.difficulty", "set.difficulty.what", Kind::kChoice, Applies::kNow },
 		{ "bRunInBackground", "set.background", "set.background.what", Kind::kChoice, Applies::kNow },
@@ -183,6 +184,9 @@ namespace MenuRows
 		}
 		if (a_key == "bFriendlyFire") {
 			return yes(a_values.friendlyFire);
+		}
+		if (a_key == "bDuels") {
+			return yes(a_values.duels);
 		}
 		if (a_key == "iDownSeconds") {
 			return std::to_string(a_values.downSeconds);

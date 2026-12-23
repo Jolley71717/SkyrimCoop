@@ -57,6 +57,7 @@ namespace Settings
 		// Hosting: the rules for everyone (Protocol::Rules, src/game/HostRules.h). difficulty: "own" (each player's) or one of
 		// DIFFICULTIES.
 		bool          friendlyFire = false;
+		bool          duels = false;
 		std::uint32_t downSeconds = 45;
 		std::string   difficulty = "own";
 		// Trigger areas a friend walks into are set off in our game too, and ours in theirs (src/game/TriggerRules.h).
@@ -182,6 +183,9 @@ namespace Settings
 		if (const auto fire = IniFile::GetValue(a_text, "bFriendlyFire")) {
 			values.friendlyFire = detail::ParseBool(*fire, values.friendlyFire);
 		}
+		if (const auto duels = IniFile::GetValue(a_text, "bDuels")) {
+			values.duels = detail::ParseBool(*duels, values.duels);
+		}
 		if (const auto down = IniFile::GetValue(a_text, "iDownSeconds")) {
 			std::uint32_t number = 0;
 			if (detail::ParseNumber(*down, number) && number >= Protocol::Rules::MIN_DOWN && number <= Protocol::Rules::MAX_DOWN) {
@@ -252,6 +256,7 @@ namespace Settings
 	{
 		const auto at = std::ranges::find(DIFFICULTIES, a_values.difficulty);
 		return { .friendlyFire = a_values.friendlyFire,
+			.duels = a_values.duels,
 			.downSeconds = static_cast<std::uint16_t>(a_values.downSeconds),
 			.difficulty = at == DIFFICULTIES.end() ? Protocol::Rules::OWN_DIFFICULTY : static_cast<std::uint8_t>(at - DIFFICULTIES.begin()) };
 	}

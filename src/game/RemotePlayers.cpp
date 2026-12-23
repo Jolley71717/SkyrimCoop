@@ -16,7 +16,7 @@
 #include "game/EngineDelete.h"
 #include "game/GaitDrive.h"
 #include "game/GameThread.h"
-#include "game/HostRules.h"
+#include "game/Duels.h"
 #include "game/Gear.h"
 #include "game/LocalPlayer.h"
 #include "game/MoveActions.h"
@@ -1474,10 +1474,10 @@ namespace RemotePlayers
 			const bool helpsUs = casterRemote && target && target->IsPlayerRef() &&
 			                     EffectRules::HelpsPlayer(archetype, harmful, a_data.magicItem && a_data.magicItem->GetCastingType() == RE::MagicSystem::CastingType::kConstantEffect);
 			switch (PeaceRules::JudgeMagic(casterRemote != nullptr, targetRemote != nullptr, onItself, StandInRules::MagicKept(onItself, archetype), helpsUs,
-				casterRemote && harmful && target && target->IsPlayerRef() && HostRules::FriendlyFire())) {
+				casterRemote && harmful && target && target->IsPlayerRef() && Duels::Harms(casterRemote->standInId))) {
 			case PeaceRules::Magic::kHarms:
 				if (friendsHurt.fetch_add(1, std::memory_order_relaxed) == 0) {
-					logs::info("Players: stand-in {:08X}'s spell harms our player, the first (friendly fire is on)", casterRemote->standInId);
+					logs::info("Players: stand-in {:08X}'s spell harms our player, the first (friendly fire is on, or a duel)", casterRemote->standInId);
 				}
 				return true;
 			case PeaceRules::Magic::kHelps:
@@ -1588,7 +1588,7 @@ namespace RemotePlayers
 			if (!Watching()) {
 				return;
 			}
-			if (a_target->IsPlayerRef() && HostRules::FriendlyFire() && watchedIds.Contains(a_attacker->GetFormID())) {
+			if (a_target->IsPlayerRef() && Duels::Harms(a_attacker->GetFormID()) && watchedIds.Contains(a_attacker->GetFormID())) {
 				friendsHurt.fetch_add(1, std::memory_order_relaxed);
 				return;  // it counts here: no other game deals it
 			}

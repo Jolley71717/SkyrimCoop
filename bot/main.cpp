@@ -162,6 +162,7 @@ namespace
 		case V::kDown:
 		case V::kHelp:
 		case V::kRules:
+		case V::kDuel:
 		case V::kBlows:
 		case V::kAllies:
 		case V::kLeave:
@@ -829,7 +830,10 @@ int main(int argc, char* argv[])
 			Net::Send(peer, Protocol::Encode(Protocol::HelpUp{ a_action.player }), true);
 			break;
 		case V::kRules:
-			Net::Send(peer, Protocol::Encode(Protocol::Rules{ .friendlyFire = a_action.on, .downSeconds = static_cast<std::uint16_t>(a_action.count), .difficulty = a_action.index }), true);
+			Net::Send(peer, Protocol::Encode(Protocol::Rules{ .friendlyFire = a_action.on, .duels = a_action.flags != 0, .downSeconds = static_cast<std::uint16_t>(a_action.count), .difficulty = a_action.index }), true);
+			break;
+		case V::kDuel:
+			Net::Send(peer, Protocol::Encode(Protocol::DuelSay{ static_cast<Protocol::DuelWord>(a_action.index), a_action.player }), true);
 			break;
 		case V::kBlows:
 			Net::Send(peer, Protocol::Encode(Protocol::BlowDamage{ .right = a_action.value, .left = a_action.way }), true);
@@ -1049,7 +1053,12 @@ int main(int argc, char* argv[])
 						if (const auto msg = Protocol::DecodeRules(data)) {
 							std::cout << std::format("rules friendly fire {} down {} s difficulty {}", msg->friendlyFire ? "on" : "off", msg->downSeconds,
 											 msg->difficulty == Protocol::Rules::OWN_DIFFICULTY ? std::string{ "own" } : std::to_string(msg->difficulty))
-									  << std::endl;
+									  << (msg->duels ? " duels" : "") << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kDuelNews:
+						if (const auto msg = Protocol::DecodeDuelNews(data)) {
+							std::cout << std::format("duel {} {} {}", Protocol::Name(msg->what), msg->first, msg->second) << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kBlowDamage:

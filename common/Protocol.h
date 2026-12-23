@@ -193,7 +193,8 @@ namespace Protocol
 	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
 	// 49: a player's plugin list goes to the others (kPlayerMods), so each game can say which mods they do not share. The host
 	//    removes and bans players (kHostCommand) and sets rules for everyone (kRules); how hard a player's blows are goes to the
-	//    others (kBlowDamage), whose games reckon a friend's blow on their player by it.
+	//    others (kBlowDamage), whose games reckon a friend's blow on their player by it. Two players can agree to a duel (kDuel,
+	//    kDuelNews): then those two can hurt each other, if the host's rules allow duels.
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -335,6 +336,8 @@ namespace Protocol
 		kHostInfo = 143,     // server -> the host's own game: the ban list, at its welcome and after each command
 		kRules = 144,        // the host's own game -> server -> every game, that one too: the host's rules
 		kBlowDamage = 145,   // both ways, reliable: what a blow of that player's does before it meets armor; the server names the player
+		kDuel = 175,      // client -> server, reliable: a duel asked for, answered or stopped
+		kDuelNews = 176,  // server -> who it is about, or everyone, reliable: what became of a duel
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -457,6 +460,7 @@ namespace Protocol
 		static constexpr std::uint16_t MIN_DOWN = 15, MAX_DOWN = 600;
 
 		bool          friendlyFire = false;
+		bool          duels = false;  // two players may agree to a duel
 		std::uint16_t downSeconds = 45;  // how long a player who is down waits for help
 		std::uint8_t  difficulty = OWN_DIFFICULTY;
 
@@ -476,6 +480,53 @@ namespace Protocol
 
 		bool operator==(const BlowDamage&) const = default;
 	};
+
+	// What a player says of a duel (kDuel). player: whom they ask (kAsk), or whose question they answer (kYes, kNo); 0 for
+	// kStop, which takes back what they asked and ends the duel they fight.
+	enum class DuelWord : std::uint8_t
+	{
+		kAsk = 1,
+		kYes = 2,
+		kNo = 3,
+		kStop = 4,
+	};
+
+	struct DuelSay
+	{
+		DuelWord      word = DuelWord::kStop;
+		std::uint32_t player = 0;
+
+		bool operator==(const DuelSay&) const = default;
+	};
+
+	// What became of it (kDuelNews), about first and second: who asked and who was asked, but for kWon the winner first.
+	enum class DuelWhat : std::uint8_t
+	{
+		kAsked = 1,      // to the second: they are asked
+		kWaits = 2,      // to the first: the question is out
+		kRefused = 3,    // to the first
+		kTakenBack = 4,  // to both: the first asks no more
+		kNoAnswer = 5,   // to both: nobody answered in time
+		kCannot = 6,     // to the first: not now (not allowed, busy, down, just refused)
+		kBegan = 7,      // to everyone, as all that follow
+		kWon = 8,        // the second went down
+		kOver = 9,       // stopped, one left, or the host allows none any more
+	};
+
+	struct DuelNews
+	{
+		DuelWhat      what = DuelWhat::kOver;
+		std::uint32_t first = 0;
+		std::uint32_t second = 0;
+
+		bool operator==(const DuelNews&) const = default;
+	};
+
+	[[nodiscard]] constexpr std::string_view Name(DuelWhat a_what)
+	{
+		constexpr std::string_view NAMES[]{ "?", "asked", "waits", "refused", "taken back", "no answer", "cannot", "began", "won", "over" };
+		return static_cast<std::size_t>(a_what) < std::size(NAMES) ? NAMES[static_cast<std::size_t>(a_what)] : NAMES[0];
+	}
 
 	// What the host does about a player (kHostCommand). Only the host's own game is heard (Server::Options::hostIdentity).
 	enum class HostAction : std::uint8_t
@@ -2934,7 +2985,7 @@ namespace Protocol
 	inline std::vector<std::uint8_t> Encode(const Rules& a_msg)
 	{
 		Writer w{ MessageType::kRules };
-		w.U8(a_msg.friendlyFire ? 1 : 0);
+		w.U8(static_cast<std::uint8_t>((a_msg.friendlyFire ? 1 : 0) | (a_msg.duels ? 2 : 0)));
 		w.U16(a_msg.downSeconds);
 		w.U8(a_msg.difficulty);
 		return w.Data();
@@ -2946,10 +2997,11 @@ namespace Protocol
 		r.U8();
 		const auto fire = r.U8();
 		Rules      msg;
-		msg.friendlyFire = fire != 0;
+		msg.friendlyFire = (fire & 1) != 0;
+		msg.duels = (fire & 2) != 0;
 		msg.downSeconds = r.U16();
 		msg.difficulty = r.U8();
-		if (!r.AtEnd() || fire > 1 || msg.downSeconds < Rules::MIN_DOWN || msg.downSeconds > Rules::MAX_DOWN ||
+		if (!r.AtEnd() || fire > 3 || msg.downSeconds < Rules::MIN_DOWN || msg.downSeconds > Rules::MAX_DOWN ||
 			(msg.difficulty > Rules::MAX_DIFFICULTY && msg.difficulty != Rules::OWN_DIFFICULTY)) {
 			return std::nullopt;
 		}
@@ -2975,6 +3027,50 @@ namespace Protocol
 		msg.left = r.F32();
 		const auto sound = [](float a_v) { return a_v >= 0.0f && a_v <= BlowDamage::MOST; };  // not a number: neither
 		if (!r.AtEnd() || !sound(msg.right) || !sound(msg.left)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const DuelSay& a_msg)
+	{
+		Writer w{ MessageType::kDuel };
+		w.U8(static_cast<std::uint8_t>(a_msg.word));
+		w.U32(a_msg.player);
+		return w.Data();
+	}
+
+	inline std::optional<DuelSay> DecodeDuelSay(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto word = r.U8();
+		DuelSay    msg{ static_cast<DuelWord>(word), r.U32() };
+		if (!r.AtEnd() || word < 1 || word > static_cast<std::uint8_t>(DuelWord::kStop)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const DuelNews& a_msg)
+	{
+		Writer w{ MessageType::kDuelNews };
+		w.U8(static_cast<std::uint8_t>(a_msg.what));
+		w.U32(a_msg.first);
+		w.U32(a_msg.second);
+		return w.Data();
+	}
+
+	inline std::optional<DuelNews> DecodeDuelNews(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto what = r.U8();
+		DuelNews   msg;
+		msg.what = static_cast<DuelWhat>(what);
+		msg.first = r.U32();
+		msg.second = r.U32();
+		if (!r.AtEnd() || what < 1 || what > static_cast<std::uint8_t>(DuelWhat::kOver)) {
 			return std::nullopt;
 		}
 		return msg;

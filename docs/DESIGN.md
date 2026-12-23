@@ -270,9 +270,22 @@ Each NPC is run by one game (above, "NPCs"), and its health and death are settle
 
 ## Host rules
 
-Written (protocol 49, `kRules`; `src/game/HostRules`); not run in a game yet. Three settings of the host's hold for everyone in the session: friendly fire (`bFriendlyFire`, off), how long a player who is down waits for help (`iDownSeconds`, 45, from 15 to 600) and the difficulty (`sDifficulty`, each player's own). The host's game says them at its welcome and when they change in the menu. The server takes them from the host's own game alone, keeps them for whoever joins later and sends them to every game. They stay if the host's game drops out, and go with the session.
+Written (protocol 49, `kRules`; `src/game/HostRules`); not run in a game yet. Four settings of the host's hold for everyone in the session: friendly fire (`bFriendlyFire`, off), whether two players may agree to a duel (`bDuels`, off; "Duels", below), how long a player who is down waits for help (`iDownSeconds`, 45, from 15 to 600) and the difficulty (`sDifficulty`, each player's own). The host's game says them at its welcome and when they change in the menu. The server takes them from the host's own game alone, keeps them for whoever joins later and sends them to every game. They stay if the host's game drops out, and go with the session.
 
 **The difficulty** is a number the player's object holds (`+0xB08`; SE `+0xAF8`), which the engine reads at each loss of health, a player's or an NPC's, to pick a multiplier (`+421CC0`, called by `+6797C0` and `+6892F0`; SE `+3C1200`). The engine writes it from the player's own setting after a load and in the settings menu (`+754640`). So each game sets that number again whenever it differs, never touches the player's setting, and puts the number back from it when the session ends. The dev command `rules` says the rules and the number in use.
+
+## Duels
+
+Written (protocol 49, `kDuel` 175 and `kDuelNews` 176; `common/DuelBook.h`, `src/game/DuelRules.h`, `src/game/Duels`; tests in `tests/DuelTests.cpp`); not run in a game yet. Where the host allows it (`bDuels`, off), one player asks another in the menu (Players, then the player), the other accepts there, and from then on those two can hurt each other and nobody else can.
+
+- **Who asked and who fights** is the server's to keep. A question waits 30 s for its answer, a player asks one at a time and is asked one at a time, and after a no, or no answer, the same player can't ask the same one again for 30 s. Two who ask each other have both said yes. One who is down, who fights already, or who left can't be asked, nor accepted. A game says at most a burst of six and then one every two seconds; a stop is always heard.
+- **The harm** goes the way friendly fire's does ("Combat"), decided in the struck player's own game: a blow, an arrow, a spell or a blast of a friend's stand-in counts when friendly fire is on or that stand-in is the foe's (`Duels::Harms`, asked in the engine's hooks with no lock). So a third player's fireball in the middle of a duel does nothing to either, and theirs nothing to the third. It counts from 3 s after the yes: the one who asked has no menu to close.
+- **Followers, summons and mounts** stay out as they do with friendly fire on, and nobody takes the stand-in's blow for an assault, so no guard comes and no bounty is made ("The world leaves it alone").
+- **The end**: the one who goes down loses, and is down as from any blow: they wait for help, and the winner can give it. Their own game stops counting the harm at that moment, before the server has said anything; a poison or fire that still burns is given back from then on. It also ends, with no winner, when either stops it, leaves, dies with no down before it or loads a save, and when the host turns duels off. Nothing is taken from the loser.
+- **What is told**: the two hear each step; the others hear that a duel began and who won it.
+- *Limits*: a duel begun just before a third joined shows them only its end. With friendly fire on, a duel adds nothing but its beginning and its end. No distance ends it.
+
+The dev command `duel` says it (`duel ask N`, `yes`, `no`, `stop`).
 
 ## Downed and helped up
 

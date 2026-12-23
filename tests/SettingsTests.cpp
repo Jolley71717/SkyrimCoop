@@ -79,9 +79,9 @@ TEST("settings: the host's rules, as the ini names them and as they are sent")
 {
 	std::vector<std::string> notes;
 	CHECK((Settings::RulesOf(Settings::Values{}) == Protocol::Rules{}));  // the defaults change nothing
-	const auto values = Settings::Parse("bFriendlyFire = true\niDownSeconds = 90\nsDifficulty = legendary\n", &notes);
+	const auto values = Settings::Parse("bFriendlyFire = true\nbDuels = true\niDownSeconds = 90\nsDifficulty = legendary\n", &notes);
 	CHECK(notes.empty());
-	CHECK((Settings::RulesOf(values) == Protocol::Rules{ .friendlyFire = true, .downSeconds = 90, .difficulty = 5 }));
+	CHECK((Settings::RulesOf(values) == Protocol::Rules{ .friendlyFire = true, .duels = true, .downSeconds = 90, .difficulty = 5 }));
 	CHECK(Settings::RulesOf(Settings::Parse("sDifficulty = novice")).difficulty == 0);
 	const auto wrong = Settings::Parse("iDownSeconds = 5\nsDifficulty = survival\n", &notes);
 	CHECK(notes.size() == 2u);

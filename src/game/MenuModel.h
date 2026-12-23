@@ -64,6 +64,10 @@ namespace MenuModel
 		std::vector<Friend>      friends;          // those who host now
 		bool                     asking = false;   // Steam is asked to put us in a friend's session
 		std::string              notice;           // the last thing that went wrong, "" for nothing
+		bool                     duels = false;    // the host allows them
+		std::uint32_t            duelWith = 0;     // the player ours fights (0: none)
+		std::uint32_t            duelAsks = 0;     // who asks ours for a duel
+		std::uint32_t            duelAsked = 0;    // whom ours asked
 		Settings::Values         settings;         // as the file has them (Config::Saved)
 		std::string              version;          // the plugin's, for the About page
 		std::string              report;           // the last bug report's file name; "" for none
@@ -85,6 +89,10 @@ namespace MenuModel
 			kKick,   // id: the player
 			kBan,    // id: the player
 			kUnban,  // id: the ban
+			kDuelAsk,   // id: the player
+			kDuelYes,   // id: who asked
+			kDuelNo,    // id: who asked
+			kDuelStop,  // the duel, or what was asked
 			kReport,  // write a bug report (BugReport.h)
 			kClose,
 		};
@@ -528,6 +536,19 @@ namespace MenuModel
 				pages.pop_back();
 				return Command{ .kind = a_id == "kick" ? Command::Kind::kKick : Command::Kind::kBan, .id = id };
 			}
+			if (a_id == "duelasked") {
+				Go(Page::kPlayer);
+				pages.back().player = a_world.duelAsks;
+				return std::nullopt;
+			}
+			if (a_id.starts_with("duel:")) {
+				const auto id = pages.back().player;
+				if (At() == Page::kPlayer) {
+					pages.pop_back();
+				}
+				return Command{ .kind = a_id == "duel:ask" ? Command::Kind::kDuelAsk : a_id == "duel:yes" ? Command::Kind::kDuelYes : a_id == "duel:no" ? Command::Kind::kDuelNo : Command::Kind::kDuelStop,
+					.id = a_id == "duel:stop" ? 0 : id };
+			}
 			if (a_id == "bans") {
 				Go(Page::kBans);
 				return std::nullopt;
@@ -641,8 +662,15 @@ namespace MenuModel
 						add("leave", "menu.leave", "menu.leave.what");
 					}
 				}
+				if (a_world.duelWith != 0) {
+					add("duel:stop", "menu.duel.stop", "menu.duel.stop.what");
+				} else if (const auto asker = std::ranges::find(a_world.others, a_world.duelAsks, &Player::id); a_world.duelAsks != 0 && asker != a_world.others.end()) {
+					rows.push_back({ "duelasked", Text::Get("menu.duel.asked"), asker->name, Text::Get("menu.duel.what"), true, true });
+				}
 				if (a_world.role == Role::kHost && a_world.welcomed) {
 					add("players", "menu.players", "menu.players.what");
+				} else if (a_world.role == Role::kFriend && a_world.duels && !a_world.others.empty()) {
+					add("players", "menu.players", "menu.players.duel");
 				}
 				if (!a_world.others.empty()) {
 					add("mods", "menu.mods", "menu.mods.what");
@@ -670,13 +698,27 @@ namespace MenuModel
 				for (const auto& other : a_world.others) {
 					rows.push_back({ "player:" + std::to_string(other.id), other.name, {}, {}, true, true });
 				}
-				add("bans", "menu.bans", "menu.bans.what").enabled = !a_world.bans.empty();
+				if (a_world.role == Role::kHost) {
+					add("bans", "menu.bans", "menu.bans.what").enabled = !a_world.bans.empty();
+				}
 				add("back", "menu.back");
 				break;
 			case Page::kPlayer:
 				if (std::ranges::find(a_world.others, at.player, &Player::id) != a_world.others.end()) {
-					add("kick", "menu.kick", "menu.kick.what");
-					add("ban", "menu.ban", "menu.ban.what");
+					if (a_world.duelWith == at.player) {
+						add("duel:stop", "menu.duel.stop", "menu.duel.stop.what");
+					} else if (a_world.duelAsks == at.player) {
+						add("duel:yes", "menu.duel.yes", "menu.duel.what");
+						add("duel:no", "menu.duel.no");
+					} else if (a_world.duelAsked == at.player) {
+						add("duel:stop", "menu.duel.take_back");
+					} else if (a_world.duels) {
+						add("duel:ask", "menu.duel.ask", "menu.duel.what", a_world.duelWith == 0 && a_world.inWorld);
+					}
+					if (a_world.role == Role::kHost) {
+						add("kick", "menu.kick", "menu.kick.what");
+						add("ban", "menu.ban", "menu.ban.what");
+					}
 				}
 				add("back", "menu.back");
 				break;

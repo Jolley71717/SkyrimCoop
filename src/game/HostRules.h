@@ -6,7 +6,7 @@
 #include <string>
 
 // The host's rules for everyone in the session (docs/DESIGN.md, "Host rules"; protocol 49, kRules): whether players can hurt
-// each other, how long one who is down waits for help, and the difficulty. The host's game says its own settings, the server
+// each other, always or in a duel they agreed to (Duels.h), how long one who is down waits for help, and the difficulty. The host's game says its own settings, the server
 // sends them to every game, the host's too, and each game plays by what it heard. Outside a session: the defaults, which are
 // how a session without them is (friendly fire off, 45 s, each player's own difficulty).
 namespace HostRules
@@ -22,6 +22,7 @@ namespace HostRules
 
 	// Any thread.
 	[[nodiscard]] bool FriendlyFire();
+	[[nodiscard]] bool Duels();
 	[[nodiscard]] std::chrono::seconds DownFor();
 
 	// Developer channel `rules`.

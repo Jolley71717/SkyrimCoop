@@ -263,11 +263,13 @@ TEST("host rules: they come back as they went, and nothing out of range is read"
 {
 	const Protocol::Rules rules{ .friendlyFire = true, .downSeconds = 600, .difficulty = 0 };
 	CHECK((Protocol::DecodeRules(Protocol::Encode(rules)) == rules));
+	const Protocol::Rules duels{ .duels = true };
+	CHECK((Protocol::DecodeRules(Protocol::Encode(duels)) == duels));
 	CHECK(!Protocol::DecodeRules(Protocol::Encode(Protocol::Rules{ .downSeconds = 14 })));
 	CHECK(!Protocol::DecodeRules(Protocol::Encode(Protocol::Rules{ .downSeconds = 601 })));
 	CHECK(!Protocol::DecodeRules(Protocol::Encode(Protocol::Rules{ .difficulty = 6 })));
 	auto packet = Protocol::Encode(rules);
-	packet[1] = 2;
+	packet[1] = 4;
 	CHECK(!Protocol::DecodeRules(packet));
 	packet.pop_back();
 	CHECK(!Protocol::DecodeRules(packet));

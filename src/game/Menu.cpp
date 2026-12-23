@@ -1,3 +1,5 @@
+#include "game/Duels.h"
+#include "game/HostRules.h"
 #include "game/Menu.h"
 
 #include "BugReport.h"
@@ -321,6 +323,10 @@ namespace Menu
 			for (const auto& ban : session.bans) {
 				world.bans.push_back({ ban.id, ban.name, ban.since });
 			}
+			world.duels = HostRules::Duels();
+			world.duelWith = Duels::Ours().With();
+			world.duelAsks = Duels::Ours().Asks();
+			world.duelAsked = Duels::Ours().Asked();
 			world.pingMs = session.pingMs;
 			world.inWorld = LocalPlayer::InWorld();
 			world.steam = Config::Get().steam && Steam::Available();
@@ -480,6 +486,18 @@ namespace Menu
 				break;
 			case Kind::kUnban:
 				Session::Command(Protocol::HostAction::kUnban, 0, a_command.id);
+				break;
+			case Kind::kDuelAsk:
+				Duels::Say(Protocol::DuelWord::kAsk, static_cast<std::uint32_t>(a_command.id));
+				break;
+			case Kind::kDuelYes:
+				Duels::Say(Protocol::DuelWord::kYes, static_cast<std::uint32_t>(a_command.id));
+				break;
+			case Kind::kDuelNo:
+				Duels::Say(Protocol::DuelWord::kNo, static_cast<std::uint32_t>(a_command.id));
+				break;
+			case Kind::kDuelStop:
+				Duels::Say(Protocol::DuelWord::kStop);
 				break;
 			case Kind::kReport:
 				BugReport::WriteSoon(BugReport::Why::kAsked);  // off the main thread: the HUD says when it is written

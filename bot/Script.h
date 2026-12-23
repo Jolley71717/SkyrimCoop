@@ -81,7 +81,8 @@
 //                          both; in neither it is refused, and the bot's exit code is 6 (Held)
 //   down waiting|gettingup|up   it is downed and waits for help, gets up, is up (Downed)
 //   help ID                helps that downed player up (HelpUp)
-//   rules on|off SECONDS DIFFICULTY|own      the host's rules (Rules: friendly fire, how long one who is down waits, the
+//   duel ask|yes|no ID     asks that player for a duel, or answers theirs; duel stop: takes it back, or ends it (kDuel)
+//   rules on|off SECONDS DIFFICULTY|own [duels]   the host's rules (Rules: friendly fire, how long one who is down waits, the
 //                          difficulty 0 to 5), as the host's game says them: the server takes them from its host alone
 //                          (SkyrimCoopServer --host-identity HEX, the bot's --identity the same)
 //   blows RIGHT LEFT       what its blows do with each hand (BlowDamage), as a game says it with friendly fire on
@@ -176,6 +177,7 @@ namespace BotScript
 		kDown,
 		kHelp,
 		kRules,
+		kDuel,
 		kBlows,
 		kAllies,
 		kLeave,
@@ -633,14 +635,24 @@ namespace BotScript
 		} else if (verb == "rules") {
 			using R = Protocol::Rules;
 			a.verb = Verb::kRules;
-			const auto    on = n == 3 ? OnOff(a_words[1]) : std::nullopt;
+			const bool    duels = n == 4 && a_words[4] == "duels";
+			const auto    on = n == 3 || duels ? OnOff(a_words[1]) : std::nullopt;
 			std::uint32_t difficulty = R::OWN_DIFFICULTY;
 			if (!on || !Replay::detail::Number(a_words[2], a.count) || a.count < R::MIN_DOWN || a.count > R::MAX_DOWN ||
 				(a_words[3] != "own" && (!Replay::detail::Number(a_words[3], difficulty) || difficulty > R::MAX_DIFFICULTY))) {
-				return bad("rules on|off SECONDS DIFFICULTY|own (15 to 600 s, 0 to 5)");
+				return bad("rules on|off SECONDS DIFFICULTY|own [duels] (15 to 600 s, 0 to 5)");
 			}
 			a.on = *on;
+			a.flags = duels ? 1 : 0;
 			a.index = static_cast<std::uint8_t>(difficulty);
+		} else if (verb == "duel") {
+			using W = Protocol::DuelWord;
+			a.verb = Verb::kDuel;
+			const auto word = n == 0 ? std::string_view{} : std::string_view{ a_words[1] };
+			a.index = static_cast<std::uint8_t>(word == "ask" ? W::kAsk : word == "yes" ? W::kYes : word == "no" ? W::kNo : W::kStop);
+			if (word == "stop" ? n != 1 : ((word != "ask" && word != "yes" && word != "no") || n != 2 || !Replay::detail::Number(a_words[2], a.player) || a.player == 0)) {
+				return bad("duel ask|yes|no ID, or duel stop");
+			}
 		} else if (verb == "blows") {
 			a.verb = Verb::kBlows;
 			const auto sound = [](float a_v) { return a_v >= 0.0f && a_v <= Protocol::BlowDamage::MOST; };

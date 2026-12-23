@@ -40,6 +40,7 @@
 #include "game/ControlsBack.h"
 #include "game/WayBack.h"
 #include "game/Downed.h"
+#include "game/Duels.h"
 #include "game/Pairs.h"
 #include "game/Reactions.h"
 #include "game/Knocks.h"
@@ -176,6 +177,7 @@ namespace
 		Furniture::ForgetWorld();
 		Pairs::ForgetWorld();
 		Downed::ForgetWorld();
+		Duels::ForgetWorld();
 		ControlsBack::ForgetWorld();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
@@ -420,6 +422,7 @@ namespace
 			Furniture::ForgetWorld();
 			Pairs::ForgetWorld();
 			Downed::ForgetWorld();
+			Duels::ForgetWorld();
 			ControlsBack::ForgetWorld();
 			WayBack::ForgetWorld();
 			Knocks::ForgetWorld();
@@ -522,6 +525,7 @@ namespace
 		Furniture::ForgetWorld();
 		Pairs::ForgetWorld();
 		Downed::ForgetWorld();
+		Duels::ForgetWorld();
 		ControlsBack::ForgetWorld();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();

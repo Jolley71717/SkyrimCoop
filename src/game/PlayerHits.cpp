@@ -1,4 +1,4 @@
-#include "game/HostRules.h"
+#include "game/Duels.h"
 #include "game/PlayerHits.h"
 
 #include "DevLine.h"
@@ -227,7 +227,7 @@ namespace PlayerHits
 				return;
 			}
 			const bool counts = a_attacker && a_target &&
-			                    PlayerHitRules::StandInBlowCounts(RemotePlayers::IsStandInId(a_attacker->GetFormID()), a_target->IsPlayerRef(), HostRules::FriendlyFire());
+			                    PlayerHitRules::StandInBlowCounts(RemotePlayers::IsStandInId(a_attacker->GetFormID()), a_target->IsPlayerRef(), Duels::Harms(a_attacker->GetFormID()));
 			const auto values = counts ? a_attacker->AsActorValueOwner() : nullptr;
 			if (values) {
 				values->SetActorValue(RE::ActorValue::kAttackDamageMult, 1.0f);  // the hit is reckoned within the call (HitData::Populate, +7EFCA0; a projectile's, +7F0030)
@@ -333,7 +333,7 @@ namespace PlayerHits
 		// not a stand-in, not a copy of another game's NPC.
 		const bool ours = a_caster->IsPlayerRef();
 		const bool runHere = !ours && !RemotePlayers::IsStandInId(a_caster->GetFormID()) && !NpcSync::OthersCopy(a_caster);
-		switch (ours ? PlayerHitRules::JudgeOurs(PipeOf(a_data), Helps(a_data.magicItem, base), Harmful(base) && HostRules::FriendlyFire()) :
+		switch (ours ? PlayerHitRules::JudgeOurs(PipeOf(a_data), Helps(a_data.magicItem, base), Harmful(base) && Duels::Harms(a_standIn->GetFormID())) :
 		               PlayerHitRules::JudgeAtRunner(runHere, Allies::IsOurs(a_caster->GetFormID()), PipeOf(a_data), Harmful(base))) {
 		case PlayerHitRules::AtRunner::kNotOurs:
 			return false;
@@ -480,7 +480,7 @@ namespace PlayerHits
 			}
 			const bool friends = caster && Allies::IsFriends(caster->GetFormID());
 			const auto verdict = PlayerHitRules::JudgeHeard(fresh, friends, effect && Harmful(effect->baseEffect), Ready(player), fromPlayer,
-				effect && Helps(item, effect->baseEffect), HostRules::FriendlyFire());
+				effect && Helps(item, effect->baseEffect), Duels::Harms(caster ? caster->GetFormID() : 0));
 			if (verdict == PlayerHitRules::Heard::kDupe) {
 				counts.dupes.fetch_add(1, std::memory_order_relaxed);
 				continue;

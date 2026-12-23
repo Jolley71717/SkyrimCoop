@@ -33,6 +33,7 @@
 #include "game/Downed.h"
 #include "game/GameThread.h"
 #include "game/HostRules.h"
+#include "game/Duels.h"
 #include "game/Pairs.h"
 #include "game/Allies.h"
 #include "game/Damage.h"
@@ -401,6 +402,11 @@ namespace Session
 					HostRules::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kDuelNews:
+				if (const auto msg = Protocol::DecodeDuelNews(a_data)) {
+					Duels::Heard(*msg, playerId);
+				}
+				break;
 			case Protocol::MessageType::kBlowDamage:
 				if (const auto msg = Protocol::DecodeBlowDamage(a_data); msg && msg->player != playerId) {
 					PlayerHits::Heard(*msg);
@@ -757,8 +763,8 @@ namespace Session
 					*hands != Gear::Hands{ sentLooks->right, sentLooks->left, sentLooks->ammo, sentLooks->voice, sentLooks->unnamed }) {
 					nextLooks = a_now;
 				}
-				// With friendly fire on, what our blows do goes with them: a friend's game reckons one on its player by it.
-				if (const auto blows = HostRules::FriendlyFire() ? PlayerHits::OurBlows() : std::nullopt; blows && blows != sentBlows) {
+				// With friendly fire on or in a duel, what our blows do goes with them: a friend's game reckons one on its player by it.
+				if (const auto blows = Duels::Any() ? PlayerHits::OurBlows() : std::nullopt; blows && blows != sentBlows) {
 					Send(Protocol::Encode(*blows), true);
 					sentBlows = blows;
 				}
@@ -870,6 +876,7 @@ namespace Session
 			PlayerHits::Clear();
 			Damage::Clear();
 			HostRules::Clear();
+			Duels::Clear();
 			Downed::Clear();  // friends' downs forgotten; ours goes on (its clock ends it)
 			Reactions::Clear();
 			Shots::Clear();   // our launches ended while the stand-ins and copies that shot them are still there
@@ -1149,6 +1156,8 @@ namespace Session
 			HostRules::Frame();
 			GameThread::Stage("Downed::Frame");
 			Downed::Frame(RemotePlayers::Count(), [](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Duels::Frame");
+			Duels::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Knocks::Frame");
 			Knocks::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Party::Frame");

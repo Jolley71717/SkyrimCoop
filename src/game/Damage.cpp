@@ -4,7 +4,7 @@
 #include "game/Allies.h"
 #include "game/DamageRules.h"
 #include "game/EffectRules.h"
-#include "game/HostRules.h"
+#include "game/Duels.h"
 #include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
 #include "game/VtableHook.h"
@@ -224,7 +224,7 @@ namespace Damage
 			const auto on = OnOf(a_this);
 			const auto by = !now.effect ? By::kBlow : now.lasting ? By::kLasting : By::kEffect;
 			const bool recovers = now.effect && now.recovers;
-			const auto counted = DamageRules::Judge(from, on, HostRules::FriendlyFire());
+			const auto counted = DamageRules::Judge(from, on, dealer && Duels::Harms(dealer->GetFormID()));
 			const auto points = std::fabs(a_damage);
 			const auto id = a_this->GetFormID();
 			if (recovers) {
@@ -462,7 +462,7 @@ namespace Damage
 			for (std::size_t o = 0; o < Size<On>; ++o) {
 				for (std::size_t b = 0; b < Size<By>; ++b) {
 					if (const auto& cell = cells[d][o][b]; cell.times != 0) {
-						const auto counted = DamageRules::Judge(static_cast<Dealer>(d), static_cast<On>(o), HostRules::FriendlyFire());
+						const auto counted = DamageRules::Judge(static_cast<Dealer>(d), static_cast<On>(o), Duels::Any());
 						out += std::format(" {}>{}.{}={}/{:.1f}:{}", DamageRules::Name(static_cast<Dealer>(d)), DamageRules::Name(static_cast<On>(o)),
 							DamageRules::Name(static_cast<By>(b)), cell.times, cell.points, DamageRules::Name(counted));
 					}

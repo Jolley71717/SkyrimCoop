@@ -1,0 +1,98 @@
+# A duel, all the way into this game: the bot hosts and allows duels, asks our player, and only from the yes on do its blows
+# and its spell take health, a third player's never. Our player goes down in it, which ends it: the next blow of the bot's
+# takes nothing. Then one of ours that is refused, and one that is stopped. About four minutes. docs/DESIGN.md, "Duels".
+#   tools\fastlane\fastlane.ps1 duel -GoTo 'cow Tamriel -4 -6'
+# Stand outdoors on flat open ground, nobody near. Our player goes down once: load the save again after.
+# Gaps: the bot has no health, so what our blow does to a real friend is not seen; no guard is near.
+title a duel: asked, accepted, only those two, over when one is down
+server --host-identity B075
+
+step join
+bot foe --identity B075 --live 1 --relative 1 --at 0,100,0 --face 180 --draw 1 --seconds 600 -- a friend a step away, who hosts
+wait until bot:foe 'welcomed as player ([0-9]+) .a host is in the session' 15
+log FOE bot:foe 'welcomed as player ([0-9]+)'
+bot third --live 1 --relative 1 --at 0,-100,0 --face 0 --draw 1 --seconds 600 -- another, on the other side
+wait until bot:third 'welcomed as player ([0-9]+)' 15
+need game
+wait until game 'Players: player $FOE.s stand-in [0-9A-F]{8} placed' 15
+wait until bot:third 'welcomed as player ([0-9]+)' 5
+log THIRD bot:third 'welcomed as player ([0-9]+)'
+wait until game 'Players: player $THIRD.s stand-in [0-9A-F]{8} placed' 15
+set ME 'session status' ' player=([0-9]+)'
+dev console player.unequipall
+dev console player.setav healrate 0
+dev console player.setav health 1000
+dev console player.restoreav health 1000
+expect engine 14 health >= 999 5 -- the set-up
+tell bot:foe rules off 45 2 duels
+tell bot:foe blows 20 20
+tell bot:third blows 20 20
+wait until game 'HostRules: friendlyFire=0 downSeconds=45 difficulty=2 .*duels=1' 5 -- duels are allowed, friendly fire is off
+
+step asked
+need game
+tell bot:foe duel ask $ME
+wait until game 'Duels: asked .players $FOE and $ME.' 5
+dev duel
+expect reply 'with=0 .*asks=$FOE ' -- the question waits for our answer
+tell bot:foe swing
+wait 2
+expect engine 14 health >= 999 -- not yet: its blow took nothing
+
+step fight
+need game
+dev duel yes
+wait until game 'Duels: began .players $FOE and $ME.' 5
+wait until game 'Duels: on, with player $FOE ' 6 -- three seconds later
+dev duel
+expect reply 'with=$FOE on=1 foe=(?!00000000)[0-9A-F]{8} '
+tell bot:foe swing
+wait 2
+expect engine 14 health <= 981 -- the foe's blow lands
+expect engine 14 health >= 979 -- and takes 20
+tell bot:foe healplayer 0 00012FCD 50 -- Flames, straight at our player
+wait 2
+expect engine 14 health <= 978 -- so does its spell
+dev console player.restoreav health 1000
+expect engine 14 health >= 999 3
+tell bot:third swing
+wait 2
+tell bot:third healplayer 0 00012FCD 50
+wait 2
+expect engine 14 health >= 999 -- a third player's blow and spell take nothing
+
+step down
+need game
+dev console player.damageav health 990
+expect engine 14 health <= 11 3
+tell bot:foe swing
+wait until game 'Downed: our player is down' 5
+wait until game 'Duels: won .players $FOE and $ME.' 5
+wait until bot:third 'duel won $FOE $ME' 5 -- the third hears who won
+dev duel
+expect reply 'with=0 on=0 foe=00000000 .*lost=1' -- over
+tell bot:foe help $ME
+wait until game 'Downed: our player is up again' 15 -- the winner helps the loser up
+dev console player.restoreav health 1000
+expect engine 14 health >= 999 3
+wait 3
+tell bot:foe swing
+wait 2
+expect engine 14 health >= 999 -- nothing counts after it
+
+step ours
+need game
+dev duel ask $FOE
+wait until bot:foe 'duel asked $ME $FOE' 5
+tell bot:foe duel no $ME
+wait until game 'Duels: refused .players $ME and $FOE.' 5
+dev duel ask $FOE
+wait until game 'Duels: cannot .players $ME and $FOE.' 5 -- not again at once
+dev duel ask $THIRD
+wait until bot:third 'duel asked $ME $THIRD' 5
+tell bot:third duel yes $ME
+wait until game 'Duels: on, with player $THIRD ' 10
+dev duel stop
+wait until bot:third 'duel over $ME $THIRD' 5
+dev duel
+expect reply 'with=0 on=0 foe=00000000 ' -- stopped by us

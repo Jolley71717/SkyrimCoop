@@ -332,6 +332,11 @@ namespace Downed
 		}
 	}
 
+	bool OursIsDown()
+	{
+		return self.Now() != DownRules::Phase::kUp;
+	}
+
 	void Started(std::uint32_t a_ourId)
 	{
 		ourId = a_ourId;

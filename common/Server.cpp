@@ -3,6 +3,7 @@
 #include "BanList.h"
 
 #include "DropStore.h"
+#include "DuelBook.h"
 #include "EnetTransport.h"
 #include "FormIds.h"
 #include "LootLog.h"
@@ -214,6 +215,7 @@ namespace
 		// A player's companions (kAllies): a burst of 8, then 2 a second (a change now and then, and all of them every few
 		// seconds). Past it dropped: the next says them all.
 		TokenBucket allyBudget{ 8.0, 2.0 };
+		TokenBucket duelBudget{ 6.0, 0.5 };    // a duel asked for, answered or stopped: past it dropped (a stop never is)
 		TokenBucket blowBudget{ 20.0, 10.0 };  // a game says it at most ten times a second
 		// What NPCs a game runs did to friends' stand-ins, passed to each friend's game (kPlayerHits): a burst of 32, then 16 a
 		// second (a few NPCs' target-actor spells at once). Past it dropped (said once): the NPC's next does it again.
@@ -341,6 +343,7 @@ void Server::Run()
 	std::uint32_t                                    hostId = 0;
 	BanList                                          bans;
 	Protocol::Rules                                  rules;  // the host's (kRules); the defaults without one
+	DuelBook                                         duels;  // who asked whom, and who fights
 	if (!options.banFile.empty()) {
 		if (const auto wrong = bans.Load(options.banFile); !wrong.empty()) {
 			log("server: bans: " + wrong);
@@ -532,9 +535,22 @@ void Server::Run()
 			sendObjectRests(&a_key, nullptr, answers, false);
 		}
 	};
+	const auto tellDuels = [&](const DuelBook::Said& a_said) {
+		for (const auto& [to, news] : a_said) {
+			if (news.what >= Protocol::DuelWhat::kBegan) {
+				log(std::format("server: duel of players {} and {}: {}", news.first, news.second, Protocol::Name(news.what)));
+			}
+			if (to == 0) {
+				broadcast(Protocol::Encode(news), true, nullptr);
+			} else if (const auto key = peerOf(to)) {
+				send(*key, Protocol::Encode(news), true);
+			}
+		}
+	};
 	// A joined player is gone: the others hear it.
 	const auto left = [&](const PeerKey& a_key, const Peer& a_peer, std::string_view a_why) {
 		log(std::format("server: player {} left ({})", a_peer.playerId, a_why));
+		tellDuels(duels.Left(a_peer.playerId));  // before the others forget them: the notice has their name
 		broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_peer.playerId }), true, &a_key);
 		// The NPC they talked with is free for the others.
 		(void)talks.Left(a_peer.playerId);
@@ -845,6 +861,7 @@ void Server::Run()
 			traps.Clear();  // ... and what became of its traps
 			trapsFullSaid = false;
 			rules = {};  // ... and its host's rules
+			duels.Clear();
 		} else if (otherOrder) {
 			// Not their name, and no player number yet: where they come from (masked) says which joiner it was.
 			log(std::format("server: {} has another load order ({}); its form IDs are translated by plugin name", transports[a_key.first]->Describe(a_key.second),
@@ -2162,6 +2179,9 @@ void Server::Run()
 					log(std::format("server: player {} is {}", a_peer.playerId, up ? "up again" : msg->state == 1 ? "down, waiting for help" : "down, getting up"));
 				}
 				broadcast(Protocol::Encode(*msg), true, &a_key);
+				if (!up) {
+					tellDuels(duels.Down(a_peer.playerId));
+				}
 			}
 			break;
 		case MT::kHelpUp:
@@ -2321,9 +2341,20 @@ void Server::Run()
 				}
 			} else if (const auto said = Protocol::DecodeRules(a_data); said && *said != rules) {
 				rules = *said;
-				log(std::format("server: the host's rules: friendly fire {}, {} s to be helped up, difficulty {}", rules.friendlyFire ? "on" : "off", rules.downSeconds,
+				log(std::format("server: the host's rules: friendly fire {}, duels {}, {} s to be helped up, difficulty {}", rules.friendlyFire ? "on" : "off", rules.duels ? "allowed" : "off", rules.downSeconds,
 					rules.difficulty == Protocol::Rules::OWN_DIFFICULTY ? std::string{ "each player's own" } : std::to_string(rules.difficulty)));
 				broadcast(Protocol::Encode(rules), true, nullptr);
+				if (!rules.duels) {
+					tellDuels(duels.Off());
+				}
+			}
+			break;
+		case MT::kDuel:
+			if (const auto msg = Protocol::DecodeDuelSay(a_data); msg && (msg->word == Protocol::DuelWord::kStop || a_peer.duelBudget.Take(Clock::now()))) {
+				tellDuels(duels.Say(a_peer.playerId, *msg, Clock::now(), [&](std::uint32_t a_player) {
+					const auto key = peerOf(a_player);
+					return rules.duels && key && !peers.at(*key).downed;
+				}));
 			}
 			break;
 		case MT::kBlowDamage:
@@ -2404,6 +2435,7 @@ void Server::Run()
 		// event removes it; until then it is not asked again. And looks and faces held back by the budget go once it has
 		// room.
 		const auto now = Clock::now();
+		tellDuels(duels.Tick(Clock::now()));
 		for (auto& [key, peer] : peers) {
 			if (peer.joined && peer.looksOwed && peer.looks && peer.looksBudget.Take(now)) {
 				peer.looksOwed = false;
