@@ -24,7 +24,7 @@ Fixed in 0.3.3:
 Known issues:
 
 - Quitting during a session in a fight can still crash Skyrim as it closes.
-- Quitting in the middle of a kill move can crash Skyrim, with or without the mod. Let the move end first.
+- Quitting while a kill move is playing, or while someone is getting on a horse nearby, can crash Skyrim. For the kill move that happens with or without the mod. Let it end first.
 - A kill move on a friend's own character isn't shown yet. Other paired animations may still not play in the other game.
 - The victim of a friend's kill move may stand up for about half a second before they fall.
 - An NPC who is somewhere else in your friend's game, a follower far from home for example, may not be seen by that friend, and a kill move on them doesn't show there either.
