@@ -43,6 +43,7 @@ namespace Beasts
 			RE::FormID       actor = 0;
 			RE::FormID       base = 0;
 			bool             hidden = false;  // its record is its own for a save just written
+			bool             refused = false;  // its record is its own, its actor not yet: the engine refused the switch
 			bool             held = false;    // at the last look
 		};
 		std::map<Key, Npc>           npcs;
@@ -87,19 +88,20 @@ namespace Beasts
 			}
 			const auto own = RaceOf(a_npc.form.was);
 			if (const auto actor = a_actor ? RE::TESForm::LookupByID<RE::Actor>(a_npc.actor) : nullptr; own && actor && !actor->IsDeleted()) {
-				if (a_npc.hidden) {
+				if (a_npc.hidden || a_npc.refused) {
 					SetRecordRace(RecordOf(a_npc), RaceOf(a_npc.form.ours));  // or the switch finds nothing to change, and its 3D stays
 				}
 				actor->SwitchRace(own, false);
 				if (actor->GetRace() != own && !actor->IsDead()) {
 					SetRecordRace(RecordOf(a_npc), own);
-					a_npc.hidden = true;
+					a_npc.hidden = false;
+					a_npc.refused = true;
 					return false;
 				}
 			}
 			SetRecordRace(RecordOf(a_npc), own);  // nothing when the switch did it
 			a_npc.form = {};
-			a_npc.hidden = false;
+			a_npc.hidden = a_npc.refused = false;
 			return true;
 		}
 
@@ -194,7 +196,11 @@ namespace Beasts
 					return it->second;
 				}
 				RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo> type;
-				return vm->GetScriptObjectType1(a_name, type) && HasRace(type.get());
+				if (!vm->GetScriptObjectType1(a_name, type) || !type) {
+					raceTypes[a_name.c_str()] = false;  // its file is missing: not looked for again
+					return false;
+				}
+				return HasRace(type.get());
 			});
 		}
 
@@ -328,8 +334,8 @@ namespace Beasts
 					it = npcs.insert_or_assign(key, Npc{ .actor = actor->GetFormID(), .base = base->GetFormID() }).first;
 				}
 				auto&      npc = it->second;
-				if (npc.hidden) {
-					continue;  // to be put back, refused for now (Frame)
+				if (npc.refused) {
+					continue;  // to be put back (Frame)
 				}
 				const bool runs = NpcSync::RunnerOf(key) == ourId;
 				const auto of = word != words.end() ? word->second : 0u;
@@ -462,7 +468,11 @@ namespace Beasts
 				}
 				const auto actor = RE::TESForm::LookupByID<RE::Actor>(npc.actor);
 				npc.held = actor && Held(actor, quests);
-				if (npc.held && TakeBack(npc, true)) {
+				if (!npc.held) {
+					if (std::exchange(npc.refused, false)) {
+						SetRecordRace(RecordOf(npc), RaceOf(npc.form.ours));  // the hold is over first: it goes on as given
+					}
+				} else if (TakeBack(npc, true)) {
 					++counts.held;
 					logs::info("Beasts: {:08X} is its own again here: a script of our game may change it itself", key.id);
 				}
@@ -514,7 +524,7 @@ namespace Beasts
 	void BeforeSave()
 	{
 		for (auto& [key, npc] : npcs) {
-			if (npc.form.ours != 0 && !npc.hidden) {
+			if (npc.form.ours != 0 && !npc.hidden && !npc.refused) {
 				SetRecordRace(RecordOf(npc), RaceOf(npc.form.was));
 				npc.hidden = true;
 				++counts.hidden;

@@ -321,7 +321,7 @@ TEST("beast server: an NPC's race is its runner's to say, the same word twice go
 	CHECK(Races(f, 1).empty());
 	f.fake->Deliver(2, Protocol::Encode(NpcRace{ .key = AELA, .race = LORD }));
 	REQUIRE(f.fake->Settle());
-	CHECK((Races(f, 2) == std::vector<NpcRace>{ { .player = 1, .key = AELA, .race = WEREWOLF } }));
+	CHECK((Races(f, 2) == std::vector<NpcRace>{ { .key = AELA, .race = WEREWOLF } }));
 	CHECK(Races(f, 1).empty());
 
 	Join(f, 3);
@@ -335,6 +335,22 @@ TEST("beast server: an NPC's race is its runner's to say, the same word twice go
 	Join(f, 4);  // its own again is no word to keep
 	REQUIRE(f.fake->Settle());
 	CHECK(Races(f, 4).empty());
+}
+
+TEST("beast server: one who no longer runs an NPC is told their own word still stands, as nobody's echo")
+{
+	Fixture f;
+	Join(f, 1);
+	Join(f, 2);
+	Run(f, 1, AELA);
+	f.fake->Deliver(1, Protocol::Encode(NpcRace{ .key = AELA, .race = WEREWOLF }));
+	REQUIRE(f.fake->Settle());
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { AELA, Protocol::ClaimWhy::kRelease } } }));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(1);
+	f.fake->Deliver(1, Protocol::Encode(NpcRace{ .key = AELA }));
+	REQUIRE(f.fake->Settle());
+	CHECK((Races(f, 1) == std::vector<NpcRace>{ { .key = AELA, .race = WEREWOLF } }));
 }
 
 TEST("beast server: a new session has no word of the last one's NPCs")

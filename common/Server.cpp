@@ -2092,8 +2092,8 @@ void Server::Run()
 			if (auto msg = Protocol::DecodeNpcRace(a_data); msg && a_peer.beastBudget.Take(Clock::now())) {
 				const auto known = npcRaces.find(msg->key);
 				if (!npcs.Runs(a_peer.playerId, msg->key)) {
-					send(a_key, Protocol::Encode(known != npcRaces.end() ? Protocol::NpcRace{ .player = known->second.by, .key = msg->key, .race = known->second.race } :
-					                                                     Protocol::NpcRace{ .key = msg->key }), true);
+					// No player named: the word may be their own from before, which they would take for an echo.
+					send(a_key, Protocol::Encode(Protocol::NpcRace{ .key = msg->key, .race = known != npcRaces.end() ? known->second.race : 0 }), true);
 					break;
 				}
 				if ((known != npcRaces.end() ? known->second.race : 0) == msg->race || (known == npcRaces.end() && npcRaces.size() >= MAX_NPC_FORMS)) {
