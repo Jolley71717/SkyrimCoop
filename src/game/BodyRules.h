@@ -55,6 +55,19 @@ namespace BodyRules
 
 	[[nodiscard]] inline Vec At(const Protocol::Bone& a_bone) { return { a_bone.x, a_bone.y, a_bone.z }; }
 
+	// Whether a bone has no place or turn that can be: not finite, outside the world, or no rotation.
+	[[nodiscard]] inline bool Broken(const Protocol::Bone& a_bone)
+	{
+		return !Protocol::InWorld(a_bone.x) || !Protocol::InWorld(a_bone.y) || !Protocol::InWorld(a_bone.z) || !Protocol::QuatHolds(a_bone.rot);
+	}
+	// A bone's rotation as physics has it: brought to length 1 if it is a rotation, else left as it is. Normalized makes "no
+	// rotation" of a broken one, which would pass for a whole bone.
+	[[nodiscard]] inline Protocol::Quat RotationOf(const Protocol::Quat& a_raw)
+	{
+		return Protocol::QuatHolds(a_raw) ? ObjectRules::Normalized(a_raw) : a_raw;
+	}
+	[[nodiscard]] inline bool AnyBroken(const std::vector<Protocol::Bone>& a_bones) { return std::ranges::any_of(a_bones, Broken); }
+
 	// Whether no two bones share a name (a bone named twice can't be told from its twin: the body is not laid).
 	[[nodiscard]] inline bool Distinct(const std::vector<Protocol::Bone>& a_bones)
 	{
@@ -96,9 +109,37 @@ namespace BodyRules
 		std::erase_if(a_found, std::not_fn(OfRagdoll(a_found)));
 	}
 
+	// The bodies found under an actor, parted: its ragdoll's, a broken one too (it refuses the whole: FitOf), and what it carries,
+	// but not a carried thing with a broken pose: that is left as it is, never pushed or written, and no reason not to lay the body.
+	template <class T>
+	struct Parted
+	{
+		std::vector<T> ragdoll;
+		std::vector<T> carried;
+	};
+	template <class T>
+	[[nodiscard]] Parted<T> PartedOf(const std::vector<T>& a_found)
+	{
+		Parted<T>  out;
+		const auto ofRagdoll = OfRagdoll(a_found);
+		for (const auto& one : a_found) {
+			if (ofRagdoll(one)) {
+				out.ragdoll.push_back(one);
+			} else if (!Broken(one.bone)) {
+				out.carried.push_back(one);
+			}
+		}
+		return out;
+	}
+	// Whether a body just laid reads back right: every bone written is there and none is broken, and no carried thing is lost.
+	[[nodiscard]] inline bool ReadsBack(const std::vector<Protocol::Bone>& a_ragdoll, std::size_t a_carried, std::size_t a_wroteRagdoll, std::size_t a_wroteCarried)
+	{
+		return a_ragdoll.size() == a_wroteRagdoll && !AnyBroken(a_ragdoll) && a_carried >= a_wroteCarried;
+	}
+
 	// What the runner says of them: the ragdoll, and what it carries too, since 0.3.2 lays a body only if every body it finds
 	// there, the weapon's too, is named in the rest. Not a carried thing that would keep the whole body from being said: one
-	// whose name another body has (a dagger in each hand), one outside the world, or any where all are more than MAX_BONES.
+	// whose name another body has (a dagger in each hand), one with a broken pose, or any where all are more than MAX_BONES.
 	template <class T>
 	void KeepSaid(std::vector<T>& a_found)
 	{
@@ -106,8 +147,7 @@ namespace BodyRules
 		const auto all = a_found;
 		std::erase_if(a_found, [&](const T& a_one) {
 			const auto& bone = a_one.bone;
-			return !ofRagdoll(a_one) && (!Protocol::InWorld(bone.x) || !Protocol::InWorld(bone.y) || !Protocol::InWorld(bone.z) ||
-											std::ranges::count_if(all, [&](const T& a_other) { return a_other.bone.name == bone.name; }) > 1);
+			return !ofRagdoll(a_one) && (Broken(bone) || std::ranges::count_if(all, [&](const T& a_other) { return a_other.bone.name == bone.name; }) > 1);
 		});
 		if (a_found.size() > Protocol::MAX_BONES) {
 			std::erase_if(a_found, std::not_fn(ofRagdoll));
@@ -122,7 +162,7 @@ namespace BodyRules
 			return std::nullopt;
 		}
 		for (const auto& bone : a_bones) {
-			if (bone.name == 0 || !Protocol::InWorld(bone.x) || !Protocol::InWorld(bone.y) || !Protocol::InWorld(bone.z) || !Protocol::QuatHolds(bone.rot)) {
+			if (bone.name == 0 || Broken(bone)) {
 				return std::nullopt;
 			}
 		}
@@ -131,11 +171,13 @@ namespace BodyRules
 
 	// Whether a copy whose ragdoll has a_here can be laid from a rest of a_there, and if not, why and for which bone here:
 	// every bone here is named in the rest once (a rest may name more: another game's skeleton can have bones this one
-	// lacks), and no two here share a name.
+	// lacks), no two here share a name, and none here is broken. A broken one refuses the whole: laid without it, the rest of
+	// the ragdoll would be pulled back to it, and a good pose written over it does not mend what physics keeps of it besides.
 	enum class Fit : std::uint8_t
 	{
 		kWhole,
 		kNoBones,     // no ragdoll here
+		kBrokenHere,  // a bone here with no place or turn that can be (Broken)
 		kTwiceHere,   // two bones here share a name
 		kNotInRest,   // a bone here the rest does not name
 		kTwiceInRest  // one the rest names more than once
@@ -153,6 +195,9 @@ namespace BodyRules
 		const auto named = [](const std::vector<Protocol::Bone>& a_bones, std::uint32_t a_name) {
 			return std::count_if(a_bones.begin(), a_bones.end(), [&](const Protocol::Bone& a_bone) { return a_bone.name == a_name; });
 		};
+		if (const auto broken = std::ranges::find_if(a_here, Broken); broken != a_here.end()) {
+			return { Fit::kBrokenHere, broken->name };
+		}
 		for (const auto& bone : a_here) {
 			if (named(a_here, bone.name) > 1) {
 				return { Fit::kTwiceHere, bone.name };
@@ -174,6 +219,8 @@ namespace BodyRules
 		switch (a_fit) {
 		case Fit::kNoBones:
 			return "no ragdoll here";
+		case Fit::kBrokenHere:
+			return "a bone here has a broken pose";
 		case Fit::kTwiceHere:
 			return "two bones here share a name";
 		case Fit::kNotInRest:
@@ -246,11 +293,12 @@ namespace BodyRules
 		return farthest;
 	}
 
-	// Whether a copy lying a_here is laid as its runner's a_there: more than CORPSE_SLACK off somewhere.
+	// Whether a copy lying a_here is laid as its runner's a_there: more than CORPSE_SLACK off somewhere. One with a broken bone
+	// lies nowhere: FitOf refuses it.
 	[[nodiscard]] inline bool NeedsLaying(const std::vector<Protocol::Bone>& a_here, const std::vector<Protocol::Bone>& a_there)
 	{
 		const auto farthest = Farthest(a_here, a_there);
-		return farthest && *farthest > CORPSE_SLACK;
+		return AnyBroken(a_here) || (farthest && *farthest > CORPSE_SLACK);
 	}
 	// The same with what it carries: also when the body lies near enough, but a thing of a name in the rest does not.
 	[[nodiscard]] inline bool NeedsLaying(const std::vector<Protocol::Bone>& a_here, const std::vector<Protocol::Bone>& a_carried, const std::vector<Protocol::Bone>& a_there)

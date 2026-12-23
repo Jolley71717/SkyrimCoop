@@ -1,3 +1,4 @@
+#include "SourceTree.h"
 #include "Test.h"
 
 #include "BodyBook.h"
@@ -9,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -602,6 +604,123 @@ TEST("body bones: why a body is not laid whole names the case and the bone")
 	CHECK(BodyRules::FitOf(Skeleton(), twice).name == twice.back().name);
 }
 
+namespace
+{
+	constexpr float NONE = std::numeric_limits<float>::quiet_NaN();
+	constexpr float ENDLESS = std::numeric_limits<float>::infinity();
+	// A bone with a broken pose, each way it can be.
+	std::vector<Bone> BrokenWays(const Bone& a_bone)
+	{
+		std::vector<Bone> ways;
+		for (const auto axis : { &Bone::x, &Bone::y, &Bone::z }) {
+			for (const auto value : { NONE, ENDLESS, -ENDLESS, 2.0e7f }) {
+				ways.push_back(a_bone);
+				ways.back().*axis = value;
+			}
+		}
+		for (const auto w : { NONE, ENDLESS, 0.0f, 3.0f }) {
+			ways.push_back(a_bone);
+			ways.back().rot = { 0.0f, 0.0f, 0.0f, w };
+		}
+		return ways;
+	}
+}
+
+TEST("body bones: a copy with a broken bone is not laid at all, never without that bone")
+{
+	using BodyRules::Fit;
+	const auto there = Skeleton(2000.0f);
+	for (const std::size_t at : { std::size_t{ 0 }, Skeleton().size() - 1 }) {
+		for (const auto& broken : BrokenWays(Skeleton()[at])) {
+			auto here = Skeleton();
+			here[at] = broken;
+			CHECK(BodyRules::FitOf(here, there).fit == Fit::kBrokenHere);
+			CHECK(BodyRules::FitOf(here, there).name == broken.name);
+			CHECK(!BodyRules::LaysWhole(here, there));
+			CHECK(BodyRules::NeedsLaying(here, there));  // however near the rest of it lies: refused and said, not taken for well laid
+			CHECK(BodyRules::NeedsLaying(here, Skeleton()));
+		}
+	}
+	// Far from the rest of its body, but a place all the same: laid with every other.
+	auto stretched = Skeleton();
+	stretched.back().x += 3000.0f;
+	CHECK(BodyRules::LaysWhole(stretched, there));
+	CHECK(BodyRules::NeedsLaying(stretched, Skeleton()));
+}
+
+TEST("body bones: a broken rotation read from physics stays broken; one a little off is brought to length 1")
+{
+	for (const auto& broken : BrokenWays(Skeleton().front())) {
+		auto bone = broken;
+		bone.rot = BodyRules::RotationOf(broken.rot);
+		CHECK(BodyRules::Broken(bone));
+	}
+	const auto off = BodyRules::RotationOf({ 0.0f, 0.0f, 0.6f * 1.01f, 0.8f * 1.01f });
+	CHECK(std::fabs(off.z - 0.6f) < 0.0001f);
+	CHECK(std::fabs(off.w - 0.8f) < 0.0001f);
+}
+
+TEST("body bones: a rest with a broken or far bone is refused whole, as it is made and as it is heard")
+{
+	auto far = Rest().bones[1];
+	far.x += Protocol::MAX_BONE_REACH + 100.0f;
+	auto ways = BrokenWays(Rest().bones[1]);
+	ways.push_back(far);
+	for (const auto& broken : ways) {
+		auto rest = Rest();
+		rest.bones[1] = broken;
+		CHECK(!Protocol::DecodeBodies(Protocol::Encode(Protocol::Bodies{ .bodies = { rest } })));
+		CHECK(!BodyRules::RestOf(rest.key, rest.cell, rest.worldspace, { rest.x, rest.y, rest.z }, rest.bones));
+	}
+}
+
+TEST("body bones: a carried thing with a broken pose is not said, and the body is; with a broken bone of its own it is not")
+{
+	for (const auto& broken : BrokenWays(BoneAt("Weapon Iron Dagger (0001397E)", 1000.0f))) {
+		auto found = FoundWith(1000.0f, { "Weapon Iron Dagger (0001397E)" });
+		std::ranges::find_if(found, [](const Found& a_one) { return a_one.part == Part::kHung; })->bone = broken;
+		CHECK(Said(found) == Skeleton());
+	}
+	for (const auto& broken : BrokenWays(Skeleton().front())) {
+		auto found = FoundWith(1000.0f, {});
+		found.front().bone = broken;
+		CHECK(Said(found).size() == found.size());
+		CHECK(!BodyRules::Whole(Said(found)));
+	}
+}
+
+TEST("body bones: a broken thing a copy carries is left alone and its body is laid; a broken bone stays in the ragdoll and refuses the whole")
+{
+	const auto there = Skeleton(2000.0f);
+	for (const auto& broken : BrokenWays(BoneAt("Weapon Iron Dagger (0001397E)", 0.0f))) {
+		auto found = FoundWith(0.0f, { "Weapon Iron Dagger (0001397E)", "QUIVER (0001397D)" });
+		std::ranges::find_if(found, [](const Found& a_one) { return a_one.part == Part::kHung; })->bone = broken;
+		const auto parted = BodyRules::PartedOf(found);
+		CHECK(JustBones(parted.ragdoll) == Skeleton());
+		REQUIRE(parted.carried.size() == 1u);  // the whole one is still laid
+		CHECK(parted.carried.front().bone.name != broken.name);
+		CHECK(BodyRules::LaysWhole(JustBones(parted.ragdoll), there));
+		CHECK(!BodyRules::NeedsLaying(JustBones(parted.ragdoll), JustBones(parted.carried), Skeleton()));  // a body that lies well is not laid for it
+	}
+	for (const auto& broken : BrokenWays(Skeleton().front())) {
+		auto found = FoundWith(0.0f, { "Weapon Iron Dagger (0001397E)" });
+		found.front().bone = broken;
+		const auto parted = BodyRules::PartedOf(found);
+		CHECK(parted.ragdoll.size() == Skeleton().size());
+		CHECK(BodyRules::FitOf(JustBones(parted.ragdoll), there).fit == BodyRules::Fit::kBrokenHere);
+		CHECK(!BodyRules::ReadsBack(JustBones(parted.ragdoll), 1, Skeleton().size(), 1));
+	}
+}
+
+TEST("body bones: a laying reads back right only with every bone there and whole, and no carried thing lost")
+{
+	const auto whole = Skeleton();
+	CHECK(BodyRules::ReadsBack(whole, 2, whole.size(), 2));
+	CHECK(BodyRules::ReadsBack(whole, 3, whole.size(), 2));  // one that was broken before reads well again
+	CHECK(!BodyRules::ReadsBack(whole, 1, whole.size(), 2));
+	CHECK(!BodyRules::ReadsBack(whole, 2, whole.size() + 1, 2));
+}
+
 TEST("body laying: a copy more than CORPSE_SLACK off is laid; a closer one, or one with no bone named in both, is left")
 {
 	const auto there = Skeleton(1000.0f);
@@ -782,4 +901,17 @@ TEST("body waiting: the newest rest of each body waits until laid; a fall waits 
 	const auto capped = BodyRules::Capped({ 0.0f, 0.0f, 3.0f * Protocol::MAX_OBJECT_SPEED });
 	CHECK(std::fabs(capped.z - Protocol::MAX_OBJECT_SPEED) < 0.5f);
 	CHECK(BodyRules::Capped({ std::nanf(""), 0.0f, 0.0f }) == BodyRules::Vec{});
+}
+
+TEST("body bones: in the game, a broken bone is counted and kept, and refuses the push and the read-back too")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto files = SourceTree::Code(*root, "src");
+	const auto has = [&](std::string_view a_text) { return std::ranges::any_of(files, [&](const auto& a_file) { return a_file.second.contains(a_text); }); };
+	CHECK(has("one.bone.rot = BodyRules::RotationOf("));
+	CHECK(has("counts.badPoses += std::ranges::count_if(found,"));
+	CHECK(has("if (BodyRules::AnyBroken(JustBones(bones))) {\n\t\t\t\tlogs::info("));
+	CHECK(has("return BodyRules::PartedOf(BonesOf(a_actor, Take::kAll));"));
+	CHECK(has("!BodyRules::ReadsBack(JustBones(after.ragdoll), after.carried.size(), fresh.size(), carried.size())"));
 }

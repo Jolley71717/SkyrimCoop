@@ -139,7 +139,7 @@ namespace Bodies
 			kAll
 		};
 
-		// An actor's bones, with their poses in game units (a bone whose pose is not finite is left out).
+		// An actor's bones, with their poses in game units (a broken one too, counted: BodyRules::Broken, whoever asks refuses the whole).
 		std::vector<BoneBody> BonesOf(RE::Actor* a_actor, Take a_take = Take::kRagdoll)
 		{
 			std::vector<BoneBody> found;
@@ -157,14 +157,14 @@ namespace Bodies
 				one.bone.x = p.x;
 				one.bone.y = p.y;
 				one.bone.z = p.z;
-				one.bone.rot = ObjectRules::Normalized({ q[0], q[1], q[2], q[3] });
+				one.bone.rot = BodyRules::RotationOf({ q[0], q[1], q[2], q[3] });
 			}
 			if (a_take == Take::kRagdoll) {
 				BodyRules::KeepRagdoll(found);
 			} else if (a_take == Take::kSaid) {
 				BodyRules::KeepSaid(found);
 			}
-			counts.badPoses += std::erase_if(found, [](const BoneBody& a_one) { return !ObjectRules::Finite(BodyRules::At(a_one.bone)) || !Protocol::QuatHolds(a_one.bone.rot); });
+			counts.badPoses += std::ranges::count_if(found, [](const BoneBody& a_one) { return BodyRules::Broken(a_one.bone); });
 			return found;
 		}
 
@@ -179,21 +179,7 @@ namespace Bodies
 		}
 
 		// All of an actor's bodies parted: its ragdoll's, and what it carries.
-		struct Parted
-		{
-			std::vector<BoneBody> ragdoll;
-			std::vector<BoneBody> carried;
-		};
-		Parted PartedOf(RE::Actor* a_actor)
-		{
-			Parted     out;
-			const auto all = BonesOf(a_actor, Take::kAll);
-			const auto ofRagdoll = BodyRules::OfRagdoll(all);
-			for (const auto& one : all) {
-				(ofRagdoll(one) ? out.ragdoll : out.carried).push_back(one);
-			}
-			return out;
-		}
+		BodyRules::Parted<BoneBody> PartedOf(RE::Actor* a_actor) { return BodyRules::PartedOf(BonesOf(a_actor, Take::kAll)); }
 
 		// Why a body is not laid whole, for the log: the case and the bone.
 		std::string WhyNot(const BodyRules::Fitting& a_fitting, const std::vector<BoneBody>& a_bones)
@@ -453,6 +439,10 @@ namespace Bodies
 			if (!hk || !ObjectRules::Loose(static_cast<ObjectRules::Motion>(hk->motion.type.underlying()))) {
 				return false;  // not in its ragdoll yet
 			}
+			if (BodyRules::AnyBroken(JustBones(bones))) {
+				logs::info("Bodies: {:08X} is not pushed as it falls: a bone here has a broken pose", a_fall.key.id);
+				return true;  // no push without the broken bone, nor of it
+			}
 			const auto velocity = ToHavok(BodyRules::Capped({ a_fall.vx, a_fall.vy, a_fall.vz }));
 			Locked(actor.get(), [&] {
 				for (const auto* list : { &bones, &carried }) {
@@ -498,7 +488,7 @@ namespace Bodies
 				++counts.left;
 				return true;
 			}
-			// Whole or not at all: every ragdoll body here is named in the rest once.
+			// Whole or not at all: every ragdoll body here is named in the rest once, and none is broken.
 			if (const auto fitting = BodyRules::FitOf(here, a_rest.bones); fitting.fit != BodyRules::Fit::kWhole) {
 				++counts.partial;
 				logs::info("Bodies: {:08X}'s rest names {} bones, this game's ragdoll has {}, {}: left as it lies", a_rest.key.id, a_rest.bones.size(), bones.size(),
@@ -580,8 +570,8 @@ namespace Bodies
 			};
 			const auto places = BodyRules::PlacesOf(JustBones(carried), JustBones(fresh), a_rest.bones);
 			write(a_rest.bones, places);
-			// Read back: a bone that came out not finite (or is gone) puts every bone, and the reference, back where they lay.
-			if (BonesOf(actor.get(), Take::kAll).size() != fresh.size() + carried.size()) {
+			// Read back: a bone that came out broken, or a body that is gone, puts every bone, and the reference, back where they lay.
+			if (const auto after = PartedOf(actor.get()); !BodyRules::ReadsBack(JustBones(after.ragdoll), after.carried.size(), fresh.size(), carried.size())) {
 				write(here, BodyRules::BackOf(JustBones(carried), JustBones(carriedBefore)));
 				actor->SetPosition(RE::NiPoint3{ from.x, from.y, from.z }, true);
 				ActorEngine::NotePlaced(actor.get());
