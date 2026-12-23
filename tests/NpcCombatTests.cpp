@@ -946,6 +946,49 @@ TEST("copy health: a script's held kill of a copy goes to its runner as a death,
 	CHECK(down.hit.flags == (Protocol::kHitScript | Protocol::kHitKilling));  // Kill(player): our player its killer
 }
 
+TEST("copy health: a death with nobody behind it is named after nobody, a friend's blow, burn or named kill after them")
+{
+	using namespace CopyHealth;
+	constexpr std::uint32_t FRIEND = 2;
+	// A script's kill in a friend's game that named no killer is not their player's; one that named them is, and any blow.
+	CHECK(!IsHittersOwn(Protocol::kHitScript));
+	CHECK(!IsHittersOwn(Protocol::kHitScript | Protocol::kHitEssential));
+	CHECK(IsHittersOwn(Protocol::kHitScript | Protocol::kHitKilling));
+	CHECK(IsHittersOwn(Protocol::kHitKilling | Protocol::kHitPower));
+	CHECK(IsHittersOwn(Protocol::kHitSpell));
+	CHECK(IsHittersOwn(0));
+	// The engine's killer goes first; then nobody's kill; then the friend whose burn took it a moment ago.
+	CHECK(Killer(1, true, FRIEND, 0s) == 1u);
+	CHECK(Killer(0, true, FRIEND, 0s) == 0u);
+	CHECK(Killer(0, false, FRIEND, KILLER_HOLD) == FRIEND);
+	CHECK(Killer(0, false, FRIEND, KILLER_HOLD + 1ms) == 0u);
+	CHECK(Killer(0, false, 0, 0s) == 0u);
+	// The kills of our own game: a quest's or the console's is nobody's; a burn or a fall (health at nothing), a named
+	// killer's and one of our player's effect are not.
+	CHECK(IsNobodysKill(true, false, false));
+	CHECK(!IsNobodysKill(false, false, false));
+	CHECK(!IsNobodysKill(true, true, false));
+	CHECK(!IsNobodysKill(true, false, true));
+
+	const Steady::time_point t{ 100s };
+	NobodysKills             kills;
+	kills.Add(0x35534, t);
+	CHECK(!kills.Take(0x13482, t));           // another one's death
+	CHECK(kills.Take(0x35534, t + 16ms));     // its own, once
+	CHECK(!kills.Take(0x35534, t + 32ms));
+	kills.Add(0x35534, t);                    // refused by the engine (essential): no later death's
+	CHECK(!kills.Take(0x35534, t + KILLER_HOLD + 1ms));
+	kills.Add(0x35534, t);
+	kills.Forget(t + KILLER_HOLD);
+	CHECK(kills.Size() == 1u);
+	kills.Forget(t + KILLER_HOLD + 1ms);
+	CHECK(kills.Size() == 0u);
+	for (std::uint32_t id = 1; id <= NobodysKills::MOST + 1; ++id) {
+		kills.Add(id, t);
+	}
+	CHECK(kills.Size() == NobodysKills::MOST);
+}
+
 TEST("copy health: a held kill no blow explains is owed until the NPC dies: sent again, waits for the word, put on here if this game runs it")
 {
 	using Held = CopyHealth::HeldKills;

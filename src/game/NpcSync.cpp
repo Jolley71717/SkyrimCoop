@@ -75,9 +75,6 @@ namespace NpcSync
 		std::uint32_t ourId = 0;
 		std::uint32_t hostId = 0;
 
-		// A friend's hit on an NPC we run counts as theirs at its death for this long (its killer, for the others).
-		constexpr auto KILLER_HOLD = 5s;
-
 		// Every NPC this game has loaded and shares, whoever runs it (main thread).
 		struct Loaded
 		{
@@ -1657,6 +1654,7 @@ namespace NpcSync
 		}
 
 		std::optional<bool> OwedKill(RE::FormID a_id);  // the kill hook's, below
+		void NobodyKills(RE::FormID a_id, Clock::time_point a_now);
 
 		// Our copy of a_key follows its runner's crashing body (NpcRules::HoldsDeath): the session's death waits for the crash.
 		bool CrashHeld(const Key& a_key, Clock::time_point a_now)
@@ -1785,6 +1783,9 @@ namespace NpcSync
 				if (ours && !actor->IsDead()) {
 					if (const auto owed = OwedKill(npc.id)) {
 						logs::info("NPCs: {:08X} is ours now, and a script's kill held here while another game ran it is still owed: killed", key.id);
+						if (!*owed) {
+							NobodyKills(npc.id, a_now);
+						}
 						OnWord word;
 						actor->KillImpl(*owed ? player : nullptr, 0.0f, true, false);
 					}
@@ -2492,6 +2493,7 @@ namespace NpcSync
 		std::atomic<std::uint64_t>  killsOutlived{ 0 };        // a friend's blow that killed their copy, less than the NPC's health here
 		std::mutex                  heldLock;
 		CopyHealth::HeldKills       held;  // under heldLock: what is owed of the kills held here
+		CopyHealth::NobodysKills    nobodys;  // under heldLock: kills of NPCs we run with nobody behind them
 
 		void KillHook(RE::Actor* a_this, RE::Actor* a_attacker, float a_damage, bool a_sendEvent, bool a_ragdollInstant)
 		{
@@ -2544,7 +2546,23 @@ namespace NpcSync
 				}
 				++deathsLetMoves;
 			}
+			// A kill no blow explains that names nobody (a quest's, the console's), of an NPC no other game runs: its death is
+			// nobody's, though a friend hit it a moment ago.
+			if (a_this && active && !killingOnWord && !a_attacker && !a_this->IsDead()) {
+				const auto  values = a_this->AsActorValueOwner();
+				const float health = values ? values->GetActorValue(RE::ActorValue::kHealth) : 0.0f;
+				if (CopyHealth::IsNobodysKill(std::isfinite(health) && health > 0.0f && !a_this->IsInKillMove(), false, Damage::InOurEffect())) {
+					std::scoped_lock l{ heldLock };
+					nobodys.Add(a_this->GetFormID(), Clock::now());
+				}
+			}
 			originalKill(a_this, a_attacker, a_damage, a_sendEvent, a_ragdollInstant);
+		}
+
+		void NobodyKills(RE::FormID a_id, Clock::time_point a_now)
+		{
+			std::scoped_lock l{ heldLock };
+			nobodys.Add(a_id, a_now);
 		}
 
 		// What is owed of the kills held of a living copy, at a look with (a_canSend) or without its runner's word;
@@ -2606,18 +2624,19 @@ namespace NpcSync
 		}
 
 		// Who killed an NPC we ran: the player its killer shows (our player, or a friend's stand-in), else the friend
-		// whose hit we applied to it last, a moment ago; 0: no player.
+		// whose hit we applied to it last, a moment ago, unless the kill was nobody's; 0: no player (CopyHealth::Killer).
 		std::uint32_t KillerOf(RE::Actor* a_actor, const Loaded& a_npc, Clock::time_point a_now)
 		{
+			std::uint32_t engines = 0;
 			if (const auto killer = a_actor->GetKiller()) {
-				if (killer->IsPlayerRef()) {
-					return ourId;
-				}
-				if (const auto player = RemotePlayers::PlayerOf(killer)) {
-					return player;
-				}
+				engines = killer->IsPlayerRef() ? ourId : RemotePlayers::PlayerOf(killer);
 			}
-			return a_npc.lastHitter != 0 && a_now - a_npc.lastHitAt <= KILLER_HOLD ? a_npc.lastHitter : 0;
+			bool ofNobody = false;
+			{
+				std::scoped_lock l{ heldLock };
+				ofNobody = nobodys.Take(a_npc.id, a_now);
+			}
+			return CopyHealth::Killer(engines, ofNobody, a_npc.lastHitter, a_now - a_npc.lastHitAt);
 		}
 
 		// The answers to friends' hits, then the health and deaths of the NPCs we run.
@@ -2696,7 +2715,7 @@ namespace NpcSync
 							deathsSaid.push_back(key);
 						}
 						// With what the engine named its killer and the friend's hit it last took, so a death no player is named for
-						// tells what took it (an NPC's, a hazard's, or a friend's hit older than KILLER_HOLD).
+						// tells what took it (an NPC's, a hazard's, or a friend's hit older than CopyHealth::KILLER_HOLD).
 						const auto killerRef = actor->GetKiller();
 						const auto hitAgo = npc.lastHitter != 0 ? std::format("player {}'s {} ms ago", npc.lastHitter,
 						                                                      std::chrono::duration_cast<std::chrono::milliseconds>(a_now - npc.lastHitAt).count()) :
@@ -2872,6 +2891,7 @@ namespace NpcSync
 			flush();
 			std::scoped_lock l{ heldLock };
 			held.Forget(a_now);
+			nobodys.Forget(a_now);
 		}
 
 		Copy& CopyOf(const Key& a_key, std::uint32_t a_runner)  // under copyLock
@@ -3036,6 +3056,7 @@ namespace NpcSync
 		{
 			std::scoped_lock l{ heldLock };
 			held.Clear();
+			nobodys.Clear();
 		}
 		madeEnding.clear();
 		deletedSpawns.clear();
@@ -3294,15 +3315,24 @@ namespace NpcSync
 				logs::info("NPCs: player {}'s killing blow {} on {:08X} ({:.1f} points) left it alive here: its own health {:.1f} of {:.1f} outlasts their copy's",
 					a_msg.hitter, hit.seq, hit.key.id, damage, HealthOf(actor.get()), max);
 			}
-			run.lastHitter = a_msg.hitter;
-			run.lastHitAt = now;
+			// A kill no blow explains that named no killer is nobody's here and in every game: never the hitter's player's, whose
+			// murder it would be there (CopyHealth::NobodysKills).
+			const bool theirs = CopyHealth::IsHittersOwn(hit.flags);
+			if (theirs) {
+				run.lastHitter = a_msg.hitter;
+				run.lastHitAt = now;
+			} else {
+				NobodyKills(run.id, now);
+			}
 			if ((hit.flags & Protocol::kHitKillMove) != 0) {
 				run.killMoveAt = now;
 			}
 			if (script && scriptKill == CopyHealth::ScriptKill::kKillEssential) {
+				const OnWord word;
 				actor->KillImmediate();  // the kill that ignores the essential flag (a KillEssential's, there)
 			} else if (killing && (script || !actor->IsEssential())) {
-				actor->KillImpl(script && (hit.flags & Protocol::kHitKilling) == 0 ? nullptr : by, damage, true, false);  // killed first, so the friend is its killer
+				const OnWord word;  // the friend's: with no stand-in of theirs here it names no killer, and is still theirs
+				actor->KillImpl(theirs ? by : nullptr, damage, true, false);  // killed first, so the friend is its killer
 			}
 			if (damage > 0.0f) {
 				const Damage::OnWord word;          // the friend's, counted in their game
@@ -3316,7 +3346,7 @@ namespace NpcSync
 			// An enemy of the players struck by the friend turns on them here, as it would on our player (StandInPeace::
 			// TurnOn: the friend's stand-in made its combat target); its blows pass through the stand-in here, and the
 			// friend's game lands them on the friend, once. Counted in `peace` (turnedOn=).
-			if (!actor->IsDead()) {  // no stand-in of the hitter here: counted in `peace` (turnNoStandIn=)
+			if (theirs && !actor->IsDead()) {  // no stand-in of the hitter here: counted in `peace` (turnNoStandIn=)
 				StandInPeace::TurnOn(actor.get(), by);
 			}
 			answer.verdict = Protocol::HitVerdict::kApplied;
@@ -3685,6 +3715,7 @@ namespace NpcSync
 		{
 			std::scoped_lock r{ raiseLock, heldLock };
 			CopyHealth::WorldGone(raises, held);
+			nobodys.Clear();
 		}
 		hitApplied.clear();
 		std::scoped_lock f{ fightLock };

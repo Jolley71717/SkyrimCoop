@@ -973,6 +973,77 @@ namespace CopyHealth
 		std::unordered_map<std::uint32_t, Clock::time_point> essentialAt;  // copies seen essential here, when last
 	};
 
+	// A friend's hit on an NPC we run counts as theirs at its death for this long (their burn or poison kills with no killer
+	// the engine knows).
+	inline constexpr auto KILLER_HOLD = 5s;
+
+	// Kills with nobody behind them of NPCs this game runs, by form id: a kill no blow explains (a script's Kill, a scene's
+	// execution, the console's kill) that named no killer, dealt here or in a friend's game (kHitScript without
+	// kHitKilling). Such a death stays nobody's: named after the friend whose game it came from, their copy would die by
+	// their player's hand there: the engine's kill (+6A9E50; SE +603B30, ID 36872) given a killer sets the murder alarm of a
+	// victim that has a crime faction, and its death then tells the witnesses (+6A1170).
+	// The kill hook adds them on any thread: the caller locks.
+	class NobodysKills
+	{
+	public:
+		static constexpr std::size_t MOST = 256;
+
+		void Add(std::uint32_t a_id, Clock::time_point a_now)
+		{
+			if (kills.size() < MOST || kills.contains(a_id)) {
+				kills[a_id] = a_now;
+			}
+		}
+
+		// Whether the death of a_id seen now is such a kill's; it is taken. One the engine refused (an essential NPC's) is
+		// too old for a later death.
+		bool Take(std::uint32_t a_id, Clock::time_point a_now)
+		{
+			const auto it = kills.find(a_id);
+			if (it == kills.end()) {
+				return false;
+			}
+			const bool fresh = a_now - it->second <= KILLER_HOLD;
+			kills.erase(it);
+			return fresh;
+		}
+
+		void Forget(Clock::time_point a_now)
+		{
+			std::erase_if(kills, [&](const auto& a_kill) { return a_now - a_kill.second > KILLER_HOLD; });
+		}
+
+		void                      Clear() { kills.clear(); }
+		[[nodiscard]] std::size_t Size() const { return kills.size(); }
+
+	private:
+		std::unordered_map<std::uint32_t, Clock::time_point> kills;
+	};
+
+	// Whether a kill of an NPC this game runs is nobody's. a_noBlow: its health was not brought to nothing before it (a blow,
+	// a burn, a fall do that first); a_named: the engine was given a killer; a_ourEffect: inside our player's effect.
+	[[nodiscard]] constexpr bool IsNobodysKill(bool a_noBlow, bool a_named, bool a_ourEffect)
+	{
+		return a_noBlow && !a_named && !a_ourEffect;
+	}
+
+	// The player a death of an NPC we ran is named after (0: nobody): the one its killer shows in the engine (a_engines), else
+	// nobody if the kill was nobody's, else the friend whose hit or effect it took last, a moment ago.
+	[[nodiscard]] constexpr std::uint32_t Killer(std::uint32_t a_engines, bool a_nobodys, std::uint32_t a_lastHitter, Clock::duration a_since)
+	{
+		if (a_engines != 0) {
+			return a_engines;
+		}
+		return !a_nobodys && a_lastHitter != 0 && a_since <= KILLER_HOLD ? a_lastHitter : 0;
+	}
+
+	// Whether a friend's hit is their player's (their stand-in the attacker, the NPC turned on it, its death theirs): any but
+	// a kill no blow explains that named no killer.
+	[[nodiscard]] constexpr bool IsHittersOwn(std::uint8_t a_flags)
+	{
+		return (a_flags & Protocol::kHitScript) == 0 || (a_flags & Protocol::kHitKilling) != 0;
+	}
+
 	// A load or a new game takes the world: what was seen of its raises, and the kills owed in it, go with it. A kill owed
 	// was that world's story: the one loaded may not be there yet, and put on in it (HeldKills::Run) the next save would
 	// keep the NPC dead. Whom the session has dead comes back by the server's word. The caller locks both.
