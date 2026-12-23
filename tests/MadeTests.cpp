@@ -633,6 +633,48 @@ TEST("made server: a made NPC under the id of one that died and is gone is alive
 	CHECK(told == 1u);  // and the second one's
 }
 
+TEST("made server: the end of a made NPC of another race is the end of that race in every game: the next one under its id has its own")
+{
+	const auto bandit = Made(0xFF000801, 1, Placed(LVL_BANDIT, Protocol::BODY_PERSON, 0.0f));
+	auto       gone = bandit;
+	gone.source.flags = static_cast<std::uint8_t>(gone.source.flags | Protocol::kMadeGone);
+	const std::vector<std::vector<std::uint8_t>> ends{
+		Protocol::Encode(Protocol::NpcMades{ .mades = { gone } }),  // its maker says it is gone
+		Protocol::Encode(Protocol::NpcClaims{ .claims = { { bandit.key, Protocol::ClaimWhy::kGone } } }),  // the engine deleted it
+	};
+	for (const auto& end : ends) {
+		Fixture f;
+		AllIn(f, 2);
+		const auto races = [&](PeerId a_peer) {
+			std::vector<std::uint32_t> out;
+			for (const auto& packet : f.fake->Take(a_peer)) {
+				if (const auto msg = Protocol::PeekType(packet) == MT::kNpcRace ? Protocol::DecodeNpcRace(packet) : std::nullopt; msg && msg->key == bandit.key) {
+					out.push_back(msg->race);
+				}
+			}
+			return out;
+		};
+		f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { bandit } }));
+		REQUIRE(f.fake->Settle());
+		f.fake->Deliver(1, Protocol::Encode(Protocol::NpcRace{ .key = bandit.key, .race = 0x000CDD84 }));
+		REQUIRE(f.fake->Settle());
+		REQUIRE(races(2) == std::vector<std::uint32_t>({ 0x000CDD84 }));
+
+		f.fake->Deliver(1, end);
+		f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { bandit } }));
+		REQUIRE(f.fake->Settle());
+		CHECK(races(2) == std::vector<std::uint32_t>({ 0 }));
+		REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
+		REQUIRE(f.fake->Settle());
+		CHECK(races(3).empty());
+
+		// One that had its own race all along: nothing to say of it.
+		f.fake->Deliver(1, end);
+		REQUIRE(f.fake->Settle());
+		CHECK(races(2).empty());
+	}
+}
+
 TEST("made server: loot at a made NPC's body is taken when the old one's end and the new one under its id come in one message")
 {
 	Fixture f;

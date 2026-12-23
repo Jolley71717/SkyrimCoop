@@ -712,11 +712,14 @@ void Server::Run()
 	};
 	// A spawn's end: its spawner's game deleted it, or its maker says it is gone from its world. Everything kept under its
 	// key goes, in every book, for the key may be the spawner's next spawn's: the engine gives its run-time form ids out
-	// again. A book kept by NPC keys is cleared here. The ends of its ride and sit are the caller's to send, after its word
-	// of who runs what. (Let go of, it only unloaded there: what is kept of it stays.)
-	const auto endNpc = [&](const Protocol::NpcKey& a_key, std::vector<Protocol::Ride>& a_ridesEnded, std::vector<Protocol::Sit>& a_sitsEnded) {
+	// again. A book kept by NPC keys is cleared here. The ends of its ride, its sit and its other race are the caller's to
+	// send, after its word of who runs what: the games keep a race by key too, and the next one under the key says none.
+	// (Let go of, it only unloaded there: what is kept of it stays.)
+	const auto endNpc = [&](const Protocol::NpcKey& a_key, std::vector<Protocol::Ride>& a_ridesEnded, std::vector<Protocol::Sit>& a_sitsEnded, std::vector<Protocol::NpcKey>& a_racesEnded) {
 		npcGear.erase(a_key);
-		npcRaces.erase(a_key);
+		if (npcRaces.erase(a_key) != 0) {
+			a_racesEnded.push_back(a_key);
+		}
 		npcHovers.erase(a_key);
 		fates.Gone(a_key);
 		minds.Gone(a_key);
@@ -727,6 +730,11 @@ void Server::Run()
 		endChange(a_key);  // something else in its place: not so of the next one
 		std::ranges::move(rides.Gone(a_key), std::back_inserter(a_ridesEnded));
 		std::ranges::move(sits.Gone(a_key), std::back_inserter(a_sitsEnded));
+	};
+	const auto sendRacesEnded = [&](const std::vector<Protocol::NpcKey>& a_npcs) {
+		for (const auto& npc : a_npcs) {
+			broadcast(Protocol::Encode(Protocol::NpcRace{ .key = npc, .race = 0 }), true, nullptr);
+		}
 	};
 	// The same for loose objects' rests (as many as one message holds: Protocol::ObjectRestsFit, by count and parts);
 	// sender 0 is the session's word.
@@ -2747,6 +2755,7 @@ void Server::Run()
 				Protocol::NpcOwners refused;
 				std::vector<Protocol::Ride> ridesEnded;  // of the spawns deleted, and their sits
 				std::vector<Protocol::Sit>  sitsEnded;
+				std::vector<Protocol::NpcKey> racesEnded;  // of those that were of another race
 				// Blows the last runner dealt with no health said since (NpcFates::TakeUnsaid), to the claimant by hitter.
 				std::map<std::uint32_t, Protocol::NpcHits> unsaid;
 				for (auto claim : msg->claims) {
@@ -2804,7 +2813,7 @@ void Server::Run()
 						if (changes.gone.size() < Protocol::MAX_NPC_CLAIMS) {
 							changes.gone.push_back(claim.key);
 						}
-						endNpc(claim.key, ridesEnded, sitsEnded);
+						endNpc(claim.key, ridesEnded, sitsEnded, racesEnded);
 						break;
 					case NpcBook::Outcome::kRefused:
 						refused.owners.push_back({ claim.key, npcs.Owner(claim.key) });
@@ -2819,6 +2828,7 @@ void Server::Run()
 				}
 				sendRides(nullptr, nullptr, std::move(ridesEnded), false);
 				sendSits(nullptr, nullptr, std::move(sitsEnded), false);
+				sendRacesEnded(racesEnded);
 				// After the owners: the claimant deals them as the runner (TLA+ NpcBlow F6, F7).
 				for (const auto& [hitter, hits] : unsaid) {
 					send(a_key, Protocol::Encode(hits), true);
@@ -2858,6 +2868,7 @@ void Server::Run()
 				Protocol::NpcOwners      granted;
 				std::vector<Protocol::Ride> ridesEnded;  // of the ones gone, and their sits
 				std::vector<Protocol::Sit>  sitsEnded;
+				std::vector<Protocol::NpcKey> racesEnded;  // of those that were of another race
 				for (const auto& said : msg->mades) {
 					if (said.source.Gone()) {
 						// gone from its maker's world: the others' copies go with it (passed on), nothing to answer
@@ -2865,7 +2876,7 @@ void Server::Run()
 							shared.mades.push_back(said);
 						}
 						if (said.key.IsSpawn() && said.key.spawner == a_peer.playerId) {
-							endNpc(said.key, ridesEnded, sitsEnded);
+							endNpc(said.key, ridesEnded, sitsEnded, racesEnded);
 						}
 						continue;
 					}
@@ -2891,6 +2902,7 @@ void Server::Run()
 				}
 				sendRides(nullptr, nullptr, std::move(ridesEnded), false);
 				sendSits(nullptr, nullptr, std::move(sitsEnded), false);
+				sendRacesEnded(racesEnded);
 				if (!answers.answers.empty()) {
 					send(a_key, Protocol::Encode(answers), true);
 				}

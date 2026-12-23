@@ -2472,8 +2472,8 @@ namespace NpcSync
 						read.waited = copy.comingSince ? a_now - *copy.comingSince : NpcRules::Clock::duration::zero();
 						ours = NpcRules::OursHere(read);
 						// A friend's follower: a placed copy shows them, and ours stays where it is, out of sight while that
-						// copy is near (FollowerRules::Apart).
-						if (othersRun && !ours.dead && Followers::Apart(key.id)) {
+						// copy is near (FollowerRules::Apart). No copy is placed without the scripts' hook: ours shows them then.
+						if (scriptsHooked && othersRun && !ours.dead && Followers::Apart(key.id)) {
 							const auto cell = found ? found->GetParentCell() : nullptr;
 							const bool here = sample && a_here && SameSpace(sample->state, *a_here) && NpcRules::CopyMode(true, true, Distance(sample->state, *a_here)) == NpcRules::Mode::kMirror;
 							if ((here || keepBody) && cell && cell->IsAttached()) {
