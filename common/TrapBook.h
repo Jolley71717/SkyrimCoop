@@ -62,9 +62,19 @@ public:
 		}
 		kept.entry.phase = a_entry.phase;
 		kept.entry.playerId = a_playerId;
+		if (a_entry.cell != 0) {
+			kept.entry.cell = a_entry.cell;
+		}
 		kept.order = nextOrder++;  // said again last: a joiner's list ends with the newest
 		a_out = kept.entry;
 		return Take::kNews;
+	}
+
+	// A trap of the host's record (kHostTraps): taken only when the session has no word on it (a bear trap or a ring said in
+	// the session is newer than what the host's world remembered).
+	Take Fill(const Protocol::Trap& a_record, std::uint32_t a_playerId, Protocol::Trap& a_out)
+	{
+		return known.contains(a_record.ref) ? Take::kSame : Report(a_record, a_playerId, a_out);
 	}
 
 	// Every kept entry not a_playerId's own (a puzzle's: their own too), in the order the session took them.

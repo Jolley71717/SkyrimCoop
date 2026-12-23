@@ -43,6 +43,7 @@
 #include "game/Water.h"
 #include "game/WorldClock.h"
 #include "game/WorldObjects.h"
+#include "game/WorldRecord.h"
 #include "net/FormsCommand.h"
 #include "net/Identity.h"
 #include "net/LaunchArgs.h"
@@ -324,6 +325,7 @@ namespace Session
 					LooseObjects::Started(playerId);
 					Bodies::Started(playerId);
 					Shots::Started(playerId);
+					WorldRecord::Welcomed(playerId == hostId);  // the host's world's doors and traps from before are told
 					WorldObjects::Welcomed(playerId);  // the session's doors follow the welcome
 					QuestSync::Welcomed(playerId, playerId == hostId);  // ... and its quests (the host's game says its own)
 					QuestRewards::Welcomed(playerId);  // ... and its quest rewards: none from before is said or given
@@ -805,6 +807,7 @@ namespace Session
 			Bodies::Clear();
 			NpcSync::Clear();
 			RemotePlayers::Clear();
+			WorldRecord::Clear();
 			WorldObjects::Clear();
 			QuestSync::Clear();
 			QuestRewards::Clear();
@@ -994,6 +997,7 @@ namespace Session
 		LookForJoin();
 		GameThread::Stage("DropSync::Idle");
 		DropSync::Idle();  // in a session or not: copies on their way out, our items back after one
+		WorldRecord::Tick();
 		TryAgain();
 		if (Config::Get().host && !autoHosted && role == Role::kNone && !keeper.Trying() && LocalPlayer::InWorld()) {
 			autoHosted = true;
@@ -1004,6 +1008,8 @@ namespace Session
 		}
 		if (!client) {
 			GameThread::Stage("Downed::Frame");
+			WorldObjects::Alone();  // the world's record is kept outside a session too
+			Traps::Alone();
 			Downed::Frame(0, {});  // no friends: our flag off, or a down that began in a session goes on its clock
 			return;
 		}
@@ -1027,6 +1033,10 @@ namespace Session
 				return;
 			}
 		}
+		if (!welcomed) {
+			WorldObjects::Alone();  // not let in yet: our world alone still
+			Traps::Alone();
+		}
 		if (welcomed) {
 			GameThread::Stage("PlayerActions::Sample");
 			PlayerActions::Sample();  // what the game shows our player doing, for the rig (dev `actions` seen=)
@@ -1034,6 +1044,8 @@ namespace Session
 			Water::Sample();          // our player in and out of the water, for the rig (dev `swim`)
 			GameThread::Stage("Session::SendOurs");
 			SendOurs(Clock::now());
+			GameThread::Stage("WorldRecord::Frame");
+			WorldRecord::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("WorldObjects::Frame");
 			WorldObjects::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("QuestSync::Frame");

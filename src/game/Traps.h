@@ -40,6 +40,12 @@ namespace Traps
 	// what it told us.
 	void Frame(const SendFn& a_send);
 
+	// Once a tick outside a session: the traps near our player are read as in one, for the world's record alone (WorldRecord).
+	void Alone();
+
+	// The host's own record's words this world does not have yet (WorldRecord): made here as a catch-up's are.
+	void Owed(const std::vector<Protocol::Trap>& a_traps);
+
 	// From the session: another player's words (kRemoteTraps), or the kept ones (catchUp).
 	void Heard(const Protocol::TrapBatch& a_batch);
 

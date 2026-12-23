@@ -110,6 +110,7 @@ namespace
 		std::uint64_t rewardsDropped = 0;
 		std::uint64_t rewardsStale = 0;  // said before its game heard the host's reset
 		bool          toldNotRunHost = false;
+		bool toldNotRecordHost = false;  // ... and that its world's record is ignored
 		// The clock (docs/DESIGN.md, "Time and weather"): every game says its own every 5 s and on a change; only the
 		// clock owner's is passed on, a burst of 4 then one a second. Past the budget the newest is kept and owed, as looks.
 		Clock::time_point joinedAt{};
@@ -1063,6 +1064,45 @@ void Server::Run()
 					}
 				}
 				for (const auto& packet : Protocol::TrapBatches(news, MT::kRemoteTraps)) {
+					broadcast(packet, true, &a_key);
+				}
+			}
+			break;
+		case MT::kHostRefs:
+		case MT::kHostTraps:
+			// What the host's world remembers from before this session (docs/DESIGN.md, "The world's record"): it fills in
+			// what the session has no word on yet, for the friends here and those who join later. Never said back: it is the
+			// host's own world. No budget: only the host's game says it, and the books hold their most.
+			if (a_peer.playerId != hostId || hostId == 0) {
+				if (!std::exchange(a_peer.toldNotRecordHost, true)) {
+					log(std::format("server: player {} is not the host: its world's record is ignored", a_peer.playerId));
+				}
+				break;
+			}
+			if (const auto batch = Protocol::DecodeHostRefs(a_data)) {
+				for (const auto& state : batch->states) {
+					Protocol::RefState out;
+					const auto         take = refs.Fill(state, out);
+					if (take == RefBook::Take::kNews) {
+						out.playerId = 0;
+						broadcast(Protocol::Encode(out, MT::kRemoteRefState), true, &a_key);
+					} else if (take == RefBook::Take::kFull && !std::exchange(refsFullSaid, true)) {
+						log(std::format("server: the session keeps {} doors' states, its most; a new one is not kept or passed on", refs.Size()));
+					}
+				}
+			} else if (const auto spent = Protocol::DecodeTrapBatch(a_data)) {
+				std::vector<Protocol::Trap> news;
+				for (const auto& entry : spent->entries) {
+					Protocol::Trap out;
+					const auto     take = traps.Fill(entry, a_peer.playerId, out);
+					if (take == TrapBook::Take::kNews) {
+						news.push_back(out);
+					} else if (take == TrapBook::Take::kFull && !std::exchange(trapsFullSaid, true)) {
+						log(std::format("server: the session keeps {} traps, its most; a new one is not kept or passed on", traps.Size()));
+					}
+				}
+				// Marked a catch-up: spent long ago, made quietly.
+				for (const auto& packet : Protocol::TrapBatches(news, MT::kRemoteTraps, true)) {
 					broadcast(packet, true, &a_key);
 				}
 			}

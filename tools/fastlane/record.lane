@@ -1,0 +1,57 @@
+# What a world remembers of its doors and traps (docs/DESIGN.md, "The world's record"): a bear trap our player set off alone,
+# with no session, is in the save, and a friend who joins the session our game hosts after a load hears of it. Our game
+# hosts by itself here (its own port, 7780 unless the ini says another), so the friend goes there, not to the lane's server.
+# About three minutes.
+#   tools\fastlane\fastlane.ps1 record
+# Stand anywhere: the lane jumps to the game's own trap test cell (coc WarehouseTraps, set-up). God mode is on while it runs.
+# It writes and loads a save of its own (SkyrimCoopLaneRecord), and no other. Load a save after it. With Steam on, the game is
+# open to the user's Steam friends while it hosts, as in any hosting.
+title a trap set off before the session is known to a friend who joins it
+
+step alone
+need game
+dev session leave -- alone: nothing below comes from a session
+dev console coc WarehouseTraps -- set-up: the game's trap test cell
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 5
+dev console tgm -- set-up: god mode on, no trap hurts our player
+dev record
+expect reply '^hooked=1 host=0 ' -- the game's cell resets are seen
+set BEAR 'traps pick bear armed 8000' 'ref=([0-9A-F]{8})' -- an open bear trap
+set BEARBASE 'traps ref $BEAR' 'base=([0-9A-F]{8})'
+dev record ref $BEAR
+expect reply '^kept=none' -- nothing is remembered of it yet
+dev console player.moveto $BEAR -- our player steps into it
+wait 6
+dev traps ref $BEAR
+expect reply 'look=fired state=Closed' -- shut here (script state)
+dev record ref $BEAR
+expect reply '^kept=trap base=$BEARBASE kind=5 phase=1 owed=0 cell=[0-9A-F]{8} here=1 attached=1 .* fate=stands' -- remembered, in a cell that stands
+
+step saved
+need game
+dev console save SkyrimCoopLaneRecord
+wait until game 'Co-save: the world.s record written' 15
+wait 5
+dev console load SkyrimCoopLaneRecord
+wait until game 'Co-save: the world.s record read' 60
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev record ref $BEAR
+expect reply '^kept=trap base=$BEARBASE kind=5 phase=1 ' -- still remembered after the load
+
+step hosted
+need game
+dev session host
+wait until game 'Record: told the session of ' 30 -- the server hears it as our game is let in
+bot late --server 127.0.0.1:7780 --seconds 20 -- a friend who joins after
+wait until bot:late 'welcomed as player ([0-9]+)' 15
+wait until bot:late 'trap $BEAR base $BEARBASE kind 5 phase 1' 15 -- and hears the trap set off before the session
+expect exit bot:late 0
+dev session leave
+
+step out
+need game
+dev console tgm -- god mode off again

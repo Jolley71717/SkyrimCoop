@@ -191,7 +191,9 @@ namespace Protocol
 	//    door opened are words the session keeps, so a friend without the claw passes it and a late joiner finds it open.
 	// 48: a player's own healing spell on a friend (docs/DESIGN.md "Healing a friend"): a target-actor effect of theirs that
 	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
-	inline constexpr std::uint16_t VERSION = 48;
+	// 49: a door's or a trap's word says the cell it stands in (RefState::cell, Trap::cell), and the host's game says what its
+	//    world remembers of both when it hosts and after a load (kHostRefs, kHostTraps; docs/DESIGN.md, "The world's record").
+	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -324,6 +326,8 @@ namespace Protocol
 		kMadeEffects = 100,  // client -> server -> the NPC's runner alone, reliable: our player's own enchantments' and poisons' effects on copies
 		kLooks = 101,        // both ways: an effect that took hold here on an NPC or our player, for its look; the server names the sender
 		kAllies = 102,       // both ways, reliable: the NPCs a game runs that follow its player, all of them; the server names the player
+		kHostRefs = 180,     // host -> server, reliable: its world's doors and locks from before this session (its record)
+		kHostTraps = 181,    // host -> server, reliable: ... and its traps and claw doors
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
 	};
 
@@ -539,6 +543,9 @@ namespace Protocol
 		// Who said it (set by the server; what a client sends carries none). 0: the session's word as kept, sent again
 		// (to a joiner, or to a game that loaded a save).
 		std::uint32_t playerId = 0;
+		// The cell it stands in, as its reporter's game has it (0: not known, or one no plugin places): a game that does not
+		// have the reference loaded, the host's, keeps the word by it (docs/DESIGN.md, "The world's record").
+		std::uint32_t cell = 0;
 
 		// The same state, whoever said it.
 		[[nodiscard]] bool SameState(const RefState& a_other) const
@@ -563,8 +570,27 @@ namespace Protocol
 		if (a_said.lockLevel != RefState::LEVEL_UNKNOWN) {
 			a_known.lockLevel = a_said.lockLevel;
 		}
+		if (a_said.cell != 0) {
+			a_known.cell = a_said.cell;
+		}
 		return a_known;
 	}
+
+	// Whether a state's parts are ones a game can say.
+	[[nodiscard]] constexpr bool RefStateFits(const RefState& a_state)
+	{
+		return a_state.open <= RefState::kUnknown && a_state.locked <= RefState::kUnknown &&
+		       (a_state.lockLevel <= RefState::LEVEL_MAX || a_state.lockLevel == RefState::LEVEL_UNKNOWN);
+	}
+
+	// The host's game's doors and locks from its world's record (kHostRefs).
+	inline constexpr std::size_t MAX_HOST_REFS = 64;
+	struct HostRefs
+	{
+		std::vector<RefState> states;
+
+		bool operator==(const HostRefs&) const = default;
+	};
 
 	// An item lent with a use: its base form (in the session's numbering) and how many the user held (at most 0xFFFF).
 	struct LentItem
@@ -2099,6 +2125,7 @@ namespace Protocol
 		TrapKind      kind = TrapKind::kNone;
 		std::uint8_t  phase = kFired;
 		std::uint32_t playerId = 0;
+		std::uint32_t cell = 0;  // the cell it stands in, as RefState::cell
 
 		bool operator==(const Trap&) const = default;
 	};
@@ -2810,7 +2837,7 @@ namespace Protocol
 		return PluginTable{ std::move(*plugins) };
 	}
 
-	// kRefState: refId, open, locked, lockLevel. kRemoteRefState: the same, then playerId. None for a part out of its
+	// kRefState: refId, open, locked, lockLevel, cell. kRemoteRefState: the same, then playerId. None for a part out of its
 	// range (open or locked past kUnknown, a level past LEVEL_MAX that is not LEVEL_UNKNOWN).
 	inline std::vector<std::uint8_t> Encode(const RefState& a_msg, MessageType a_type)
 	{
@@ -2819,6 +2846,7 @@ namespace Protocol
 		w.U8(a_msg.open);
 		w.U8(a_msg.locked);
 		w.U8(a_msg.lockLevel);
+		w.U32(a_msg.cell);
 		if (a_type == MessageType::kRemoteRefState) {
 			w.U32(a_msg.playerId);
 		}
@@ -2839,14 +2867,68 @@ namespace Protocol
 		msg.open = r.U8();
 		msg.locked = r.U8();
 		msg.lockLevel = r.U8();
+		msg.cell = r.U32();
 		if (type == MessageType::kRemoteRefState) {
 			msg.playerId = r.U32();
 		}
-		if (!r.AtEnd() || msg.open > RefState::kUnknown || msg.locked > RefState::kUnknown ||
-			(msg.lockLevel > RefState::LEVEL_MAX && msg.lockLevel != RefState::LEVEL_UNKNOWN)) {
+		if (!r.AtEnd() || !RefStateFits(msg)) {
 			return std::nullopt;
 		}
 		return msg;
+	}
+
+	// kHostRefs: a count (1 to MAX_HOST_REFS), then each state as kRefState has it. None for one that says nothing.
+	inline std::vector<std::uint8_t> Encode(const HostRefs& a_msg)
+	{
+		Writer     w{ MessageType::kHostRefs };
+		const auto count = (std::min)(a_msg.states.size(), MAX_HOST_REFS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& state = a_msg.states[i];
+			w.U32(state.refId);
+			w.U8(state.open);
+			w.U8(state.locked);
+			w.U8(state.lockLevel);
+			w.U32(state.cell);
+		}
+		return w.Data();
+	}
+	inline std::optional<HostRefs> DecodeHostRefs(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kHostRefs) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || count == 0 || count > MAX_HOST_REFS) {
+			return std::nullopt;
+		}
+		HostRefs msg;
+		msg.states.reserve(count);
+		for (std::uint8_t i = 0; i < count; ++i) {
+			RefState state;
+			state.refId = r.U32();
+			state.open = r.U8();
+			state.locked = r.U8();
+			state.lockLevel = r.U8();
+			state.cell = r.U32();
+			if (!r.Ok() || state.refId == 0 || !RefStateFits(state) || !state.Says()) {
+				return std::nullopt;
+			}
+			msg.states.push_back(state);
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+	// a_states in batches of MAX_HOST_REFS; none for none.
+	inline std::vector<std::vector<std::uint8_t>> HostRefBatches(const std::vector<RefState>& a_states)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		for (std::size_t at = 0; at < a_states.size(); at += MAX_HOST_REFS) {
+			const auto end = (std::min)(a_states.size(), at + MAX_HOST_REFS);
+			out.push_back(Encode(HostRefs{ { a_states.begin() + static_cast<std::ptrdiff_t>(at), a_states.begin() + static_cast<std::ptrdiff_t>(end) } }));
+		}
+		return out;
 	}
 
 	// kRefRefused: refId, reason, the three parts said, the three parts of the session's word.
@@ -6244,7 +6326,7 @@ namespace Protocol
 		return out;
 	}
 
-	// kTraps: a count (1 to MAX_TRAP_BATCH), then each entry: ref, base, kind, phase. kRemoteTraps: a flags byte (1:
+	// kTraps: a count (1 to MAX_TRAP_BATCH), then each entry: ref, base, kind, phase, cell (kHostTraps too). kRemoteTraps: a flags byte (1:
 	// catchUp) first, and each entry with playerId after its phase. None for no entry, an entry of no reference or no base,
 	// or a kind and phase the session can't hold (TrapWordFits).
 	inline std::vector<std::uint8_t> Encode(const TrapBatch& a_msg, MessageType a_type)
@@ -6262,6 +6344,7 @@ namespace Protocol
 			w.U32(entry.base);
 			w.U8(static_cast<std::uint8_t>(entry.kind));
 			w.U8(entry.phase);
+			w.U32(entry.cell);
 			if (remote) {
 				w.U32(entry.playerId);
 			}
@@ -6273,7 +6356,7 @@ namespace Protocol
 	inline std::optional<TrapBatch> DecodeTrapBatch(std::span<const std::uint8_t> a_data)
 	{
 		const auto type = PeekType(a_data);
-		if (type != MessageType::kTraps && type != MessageType::kRemoteTraps) {
+		if (type != MessageType::kTraps && type != MessageType::kRemoteTraps && type != MessageType::kHostTraps) {
 			return std::nullopt;
 		}
 		const bool remote = type == MessageType::kRemoteTraps;
@@ -6298,6 +6381,7 @@ namespace Protocol
 			entry.base = r.U32();
 			entry.kind = static_cast<TrapKind>(r.U8());
 			entry.phase = r.U8();
+			entry.cell = r.U32();
 			if (remote) {
 				entry.playerId = r.U32();
 			}

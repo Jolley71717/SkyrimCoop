@@ -58,6 +58,7 @@
 #include "game/Water.h"
 #include "game/WorldClock.h"
 #include "game/WorldObjects.h"
+#include "game/WorldRecord.h"
 #include "net/Session.h"
 #include "steam/Steam.h"
 #include "steam/SteamProbe.h"
@@ -773,6 +774,12 @@ namespace DevCommands
 		std::string PickupsCommand(std::string_view a_args)
 		{
 			return Pickups::Command(a_args);
+		}
+
+		// record | record ref <ref>: what this world remembers of its doors and traps (WorldRecord)
+		std::string RecordCommand(std::string_view a_args)
+		{
+			return WorldRecord::Command(a_args);
 		}
 
 		// traps [near [radius] | pick <kind> [armed|spent] [radius] | ref <ref> | use <ref>]: world traps (Traps)
@@ -1867,6 +1874,7 @@ namespace DevCommands
 			{ "drops", DropsCommand },
 			{ "pickups", PickupsCommand },
 			{ "traps", TrapsCommand },
+			{ "record", RecordCommand },
 			{ "talk", TalkCommand },
 			{ "lines", LinesCommand },
 			{ "encounters", EncountersCommand },

@@ -49,7 +49,9 @@
 //   the mechanism becomes 0, and a batch left with no effect is not sent (kDrop).
 // - a pickup (kPickups, kRemotePickups) whose reference or base has no ID on the other side is left out (a mod's item or
 //   plant some game lacks is that game's own), and a batch left with none is not sent (kDrop).
-// - a trap (kTraps, kRemoteTraps) whose reference or base has no ID on the other side is left out (a mod's trap some game
+// - a door's or a trap's cell (RefState::cell, Trap::cell) with no ID on the other side is none (0) there: the word stands.
+// - a door of the host's record (kHostRefs) whose reference has none is left out, and a batch left with none is not sent.
+// - a trap (kTraps, kRemoteTraps, kHostTraps) whose reference or base has no ID on the other side is left out (a mod's trap some game
 //   lacks is that game's own), and a batch left with none is not sent (kDrop).
 // - a quest's reward (kQuestReward, kRemoteQuestReward) whose quest or item has none is not sent (kDrop): that game's
 //   players get nothing of it, never another item.
@@ -159,6 +161,8 @@ namespace FormTranslate
 		case MT::kRemotePickups:
 		case MT::kTraps:
 		case MT::kRemoteTraps:
+		case MT::kHostRefs:
+		case MT::kHostTraps:
 		case MT::kQuestReward:
 		case MT::kRemoteQuestReward:
 			return true;
@@ -336,6 +340,43 @@ namespace FormTranslate
 			if (a_ctx.changed) {
 				a_ctx.out.kind = Result::Kind::kChanged;
 				a_ctx.out.packet = Protocol::Encode(static_cast<const T&>(*msg), a_type);
+			}
+		}
+
+		// A door's word: its reference as ApplyRef has it, and its cell, none when that has no ID on the other side.
+		inline void ApplyRefState(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
+		{
+			auto msg = Protocol::DecodeRefState(a_packet);
+			if (!msg) {
+				return;
+			}
+			a_ctx.Detail(msg->refId);
+			a_ctx.Detail(msg->cell);
+			if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg, a_type);
+			}
+		}
+
+		// The doors of the host's record: those whose reference has an ID on the other side (none left is kDrop).
+		inline void ApplyHostRefs(std::span<const std::uint8_t> a_packet, Context& a_ctx)
+		{
+			auto msg = Protocol::DecodeHostRefs(a_packet);
+			if (!msg) {
+				return;
+			}
+			a_ctx.Entries(msg->states, [&](Protocol::RefState& a_state) {
+				if (!a_ctx.Key(a_state.refId)) {
+					return false;
+				}
+				a_ctx.Detail(a_state.cell);
+				return true;
+			});
+			if (msg->states.empty()) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+			} else if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg);
 			}
 		}
 
@@ -649,6 +690,7 @@ namespace FormTranslate
 			kept.reserve(msg->entries.size());
 			for (auto entry : msg->entries) {
 				if (a_ctx.Key(entry.ref) && a_ctx.Key(entry.base)) {
+					a_ctx.Detail(entry.cell);
 					kept.push_back(entry);
 				}
 			}
@@ -786,7 +828,10 @@ namespace FormTranslate
 			break;
 		case MT::kRefState:
 		case MT::kRemoteRefState:
-			detail::ApplyRef<Protocol::RefState>(a_packet, ctx, *type, Protocol::DecodeRefState);
+			detail::ApplyRefState(a_packet, ctx, *type);
+			break;
+		case MT::kHostRefs:
+			detail::ApplyHostRefs(a_packet, ctx);
 			break;
 		case MT::kActivate:
 		case MT::kRemoteActivate:
@@ -1095,6 +1140,7 @@ namespace FormTranslate
 			break;
 		case MT::kTraps:
 		case MT::kRemoteTraps:
+		case MT::kHostTraps:
 			detail::ApplyTraps(a_packet, ctx, *type);
 			break;
 		case MT::kQuestReward:

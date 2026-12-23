@@ -58,7 +58,7 @@ TEST("refs: a door's state goes to the server and back to every game, its report
 	const auto said = Door(0x0001A2B3, RefState::kYes, RefState::kNo, 2);
 	const auto packet = Protocol::Encode(said);
 	CHECK(Protocol::PeekType(packet) == MT::kRefState);
-	CHECK(packet.size() == 1 + 4 + 3);
+	CHECK(packet.size() == 1 + 4 + 3 + 4);
 	const auto back = Protocol::DecodeRefState(packet);
 	REQUIRE(back);
 	CHECK(*back == said);

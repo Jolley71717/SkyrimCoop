@@ -1,0 +1,468 @@
+#pragma once
+
+#include "FormIds.h"
+#include "Protocol.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+// What a world remembers of its own doors, locks, traps and claw doors (docs/DESIGN.md, "The world's record"): kept in
+// SKSE's co-save, in a session or alone, and told to the server by the host's game when it hosts and after it loads, so a
+// friend who joins later finds them as the host left them. Free of the game: tests/WorldRecordTests.cpp; the game side is
+// src/game/WorldRecord.cpp.
+//
+// - The last word on each reference stands, merged as the server's book merges it. Past MAX of a kind the one said longest
+//   ago is forgotten.
+// - An entry is made (this world has it) or owed (the session said it while its reference was not loaded in the host's
+//   game): an owed one is brought to this world when it hosts again.
+// - An entry holds only as long as its cell does: the game puts a cell back as it was made once it has been left long
+//   enough, and what is recorded there goes with it (WasReset). Judge says so beforehand, for one that is away.
+namespace WorldRecordRules
+{
+	using Protocol::RefState;
+	using Protocol::Trap;
+	using Protocol::TrapKind;
+
+	// ---- whether a cell still is as it was left ----
+
+	enum class Fate
+	{
+		kStands,   // as it was left, or as it is round our player now
+		kResets,   // to be put back as it is next entered (a guess where its encounter zone decides)
+		kUnknown,  // not known here: never left, or no form of it in memory (an outdoor cell far off)
+	};
+
+	// What the game keeps of a cell. Hours are the calendar's days passed times 24, rounded down.
+	inline constexpr std::uint32_t FORCED = 0xFFFFFFFF;  // a detach time that says "reset it, whenever"
+
+	struct Zone
+	{
+		bool          neverResets = false;
+		std::uint32_t detach = 0;  // when it was last left
+		std::uint32_t reset = 0;   // when it last reset, 0 never
+	};
+
+	struct CellFacts
+	{
+		bool                here = false;      // a form of it is in memory
+		bool                attached = false;  // loaded round our player: the game has decided on it already
+		std::uint32_t       now = 0;
+		std::uint32_t       detach = 0;        // when it was last left, 0 not since it last came in
+		std::uint32_t       hours = 0;         // iHoursToRespawnCell
+		std::uint32_t       hoursCleared = 0;  // iHoursToRespawnCellCleared
+		bool                cleared = false;   // its location was cleared
+		std::optional<Zone> zone;              // its encounter zone decides when it has one
+	};
+
+	// What the game will decide when the cell next comes in (its decision: AE +2C3DC0, SE +269630): left for strictly more
+	// than its limit, or forced. An encounter zone's cell resets when the zone has reset since the cell was left; a zone whose
+	// own time is up is taken to reset as it is entered. It only says what is told of a cell that is away; what the record
+	// forgets is what the game really reset (WasReset).
+	[[nodiscard]] constexpr Fate Judge(const CellFacts& a_facts)
+	{
+		if (!a_facts.here) {
+			return Fate::kUnknown;
+		}
+		if (a_facts.attached) {
+			return Fate::kStands;
+		}
+		if (a_facts.detach == 0) {
+			return Fate::kUnknown;
+		}
+		if (a_facts.detach == FORCED) {
+			return Fate::kResets;
+		}
+		const auto limit = a_facts.cleared ? a_facts.hoursCleared : a_facts.hours;
+		const auto over = [&](std::uint32_t a_since) { return a_facts.now > a_since && a_facts.now - a_since > limit; };
+		if (a_facts.zone) {
+			if (a_facts.zone->neverResets) {
+				return Fate::kStands;
+			}
+			return a_facts.zone->reset > a_facts.detach || a_facts.zone->detach == FORCED || over(a_facts.zone->detach) ? Fate::kResets : Fate::kStands;
+		}
+		return over(a_facts.detach) ? Fate::kResets : Fate::kStands;
+	}
+
+	// The game decided on a cell as it came in: a_detachBefore its detach time before (cleared by the decision), a_result its
+	// answer. It answers yes for a cell never left too, its first fill, which puts nothing back.
+	[[nodiscard]] constexpr bool WasReset(std::uint32_t a_detachBefore, bool a_result) { return a_result && a_detachBefore != 0; }
+
+	// The resets seen, from the threads cells load on to the tick. A decision belongs to the world it began in (World, read
+	// before the game decides): one begun before a load or a new game says nothing of the world after it.
+	class ResetQueue
+	{
+	public:
+		struct Reset
+		{
+			std::uint32_t cell = 0;
+			std::uint32_t hour = 0;  // the game's, whole
+		};
+
+		ResetQueue() { waiting.reserve(256); }
+
+		[[nodiscard]] std::uint32_t World() const
+		{
+			std::lock_guard guard{ lock };
+			return world;
+		}
+
+		void Push(std::uint32_t a_cell, std::uint32_t a_hour, std::uint32_t a_world)
+		{
+			std::lock_guard guard{ lock };
+			if (a_world == world) {
+				waiting.push_back({ a_cell, a_hour });
+			}
+		}
+
+		[[nodiscard]] std::vector<Reset> Take()
+		{
+			std::lock_guard    guard{ lock };
+			std::vector<Reset> out{ waiting.begin(), waiting.end() };
+			waiting.clear();  // its room kept
+			return out;
+		}
+
+		// Another world: what waits, and what the old one still decides, is not its.
+		void NewWorld()
+		{
+			std::lock_guard guard{ lock };
+			++world;
+			waiting.clear();
+		}
+
+	private:
+		mutable std::mutex lock;
+		std::vector<Reset> waiting;
+		std::uint32_t      world = 0;
+	};
+
+	// ---- the record ----
+
+	// The record itself holds no lock; Kept does, and is what the game side uses.
+	class Record
+	{
+	public:
+		static constexpr std::size_t MAX = 4096;  // of each kind: what a game holds of words that wait (RefRules::MAX_PENDING)
+
+		struct Door
+		{
+			RefState      state;  // playerId 0
+			bool          owed = false;
+			std::uint64_t order = 0;
+		};
+		struct Spent
+		{
+			Trap          trap;  // playerId 0
+			bool          owed = false;
+			std::uint64_t order = 0;
+		};
+
+		// A door's state in this world now, or (a_owed) one the session said that this world does not have yet.
+		void Note(const RefState& a_state, bool a_owed = false)
+		{
+			if (a_state.refId == 0 || FormIds::IsRuntime(a_state.refId) || !a_state.Says()) {
+				return;
+			}
+			auto& door = Take(doors, a_state.refId);
+			door.state = Protocol::MergeRefState(door.state, a_state);
+			door.state.playerId = 0;
+			door.owed = a_owed;
+			door.order = ++last;
+		}
+
+		void Note(const Trap& a_trap, bool a_owed = false)
+		{
+			if (a_trap.ref == 0 || FormIds::IsRuntime(a_trap.ref) || a_trap.base == 0 || !Protocol::TrapWordFits(a_trap.kind, a_trap.phase)) {
+				return;
+			}
+			auto&      spent = Take(traps, a_trap.ref);
+			const auto cell = a_trap.cell != 0 ? a_trap.cell : spent.trap.cell;
+			spent.trap = a_trap;
+			spent.trap.cell = cell;
+			spent.trap.playerId = 0;
+			spent.owed = a_owed;
+			spent.order = ++last;
+		}
+
+		// An owed trap this world can't have (another base here, tried and never took): forgotten. One made stays.
+		void DropOwedTrap(std::uint32_t a_ref)
+		{
+			if (const auto it = traps.find(a_ref); it != traps.end() && it->second.owed) {
+				traps.erase(it);
+			}
+		}
+
+		// Everything in a_cell, forgotten: how many entries.
+		std::size_t Forget(std::uint32_t a_cell)
+		{
+			return std::erase_if(doors, [&](const auto& a_e) { return a_e.second.state.cell == a_cell; }) +
+			       std::erase_if(traps, [&](const auto& a_e) { return a_e.second.trap.cell == a_cell; });
+		}
+
+		[[nodiscard]] std::vector<std::uint32_t> CellsNamed() const
+		{
+			std::unordered_set<std::uint32_t> cells;
+			for (const auto& [id, door] : doors) {
+				cells.insert(door.state.cell);
+			}
+			for (const auto& [id, spent] : traps) {
+				cells.insert(spent.trap.cell);
+			}
+			cells.erase(0);
+			return { cells.begin(), cells.end() };
+		}
+
+		// What is said of this world, the oldest first: the entries whose cell a_holds says is still as it was left. One of
+		// no known cell is not said (nothing would ever tell that it was reset).
+		struct Said
+		{
+			std::vector<RefState> doors;
+			std::vector<Trap>     traps;
+			std::vector<RefState> owedDoors;  // of them, those this world is still to be brought to
+			std::vector<Trap>     owedTraps;
+			std::size_t           kept = 0;   // not said
+		};
+		template <class Holds>
+		[[nodiscard]] Said Tell(Holds a_holds) const
+		{
+			Said out;
+			for (const auto* door : InOrder(doors)) {
+				if (door->state.cell == 0 || !a_holds(door->state.cell)) {
+					++out.kept;
+					continue;
+				}
+				out.doors.push_back(door->state);
+				if (door->owed) {
+					out.owedDoors.push_back(door->state);
+				}
+			}
+			for (const auto* spent : InOrder(traps)) {
+				if (spent->trap.cell == 0 || !a_holds(spent->trap.cell)) {
+					++out.kept;
+					continue;
+				}
+				out.traps.push_back(spent->trap);
+				if (spent->owed) {
+					out.owedTraps.push_back(spent->trap);
+				}
+			}
+			return out;
+		}
+
+		[[nodiscard]] const Door* FindDoor(std::uint32_t a_ref) const
+		{
+			const auto it = doors.find(a_ref);
+			return it != doors.end() ? &it->second : nullptr;
+		}
+		[[nodiscard]] const Spent* FindTrap(std::uint32_t a_ref) const
+		{
+			const auto it = traps.find(a_ref);
+			return it != traps.end() ? &it->second : nullptr;
+		}
+		[[nodiscard]] std::size_t Doors() const { return doors.size(); }
+		[[nodiscard]] std::size_t Traps() const { return traps.size(); }
+		[[nodiscard]] std::size_t Owed() const
+		{
+			return static_cast<std::size_t>(std::ranges::count_if(doors, [](const auto& a_e) { return a_e.second.owed; }) +
+											std::ranges::count_if(traps, [](const auto& a_e) { return a_e.second.owed; }));
+		}
+		[[nodiscard]] bool Empty() const { return doors.empty() && traps.empty(); }
+
+		void Clear()
+		{
+			doors.clear();
+			traps.clear();
+			last = 0;
+		}
+
+		// ---- in the co-save (version 1) ----
+		// A count and the doors (ref, cell, open, locked, lock level, owed), then a count and the traps (ref, base, cell, kind,
+		// phase, owed), each oldest first; whole numbers of 4 bytes and bytes, little-endian.
+		static constexpr std::size_t DOOR_BYTES = 12;
+		static constexpr std::size_t TRAP_BYTES = 15;
+		static constexpr std::size_t MAX_BYTES = 8 + MAX * (DOOR_BYTES + TRAP_BYTES);
+
+		[[nodiscard]] std::vector<std::uint8_t> Save() const
+		{
+			std::vector<std::uint8_t> out;
+			out.reserve(8 + doors.size() * DOOR_BYTES + traps.size() * TRAP_BYTES);
+			Put(out, static_cast<std::uint32_t>(doors.size()));
+			for (const auto* door : InOrder(doors)) {
+				Put(out, door->state.refId);
+				Put(out, door->state.cell);
+				out.insert(out.end(), { door->state.open, door->state.locked, door->state.lockLevel, static_cast<std::uint8_t>(door->owed ? 1 : 0) });
+			}
+			Put(out, static_cast<std::uint32_t>(traps.size()));
+			for (const auto* spent : InOrder(traps)) {
+				Put(out, spent->trap.ref);
+				Put(out, spent->trap.base);
+				Put(out, spent->trap.cell);
+				out.insert(out.end(), { static_cast<std::uint8_t>(spent->trap.kind), spent->trap.phase, static_cast<std::uint8_t>(spent->owed ? 1 : 0) });
+			}
+			return out;
+		}
+
+		// A saved record, each form id put through a_resolve (the load order may have changed since: none for one whose plugin
+		// is gone, and its entry is left out; an entry whose cell alone is gone keeps no cell). Nothing when it can't be read
+		// whole: a record is never guessed at.
+		template <class Resolve>
+		[[nodiscard]] static std::optional<Record> Load(std::span<const std::uint8_t> a_bytes, Resolve a_resolve)
+		{
+			Record      out;
+			std::size_t at = 0;
+			bool        ok = true;
+			const auto  byte = [&]() -> std::uint8_t {
+				if (at >= a_bytes.size()) {
+					ok = false;
+					return 0;
+				}
+				return a_bytes[at++];
+			};
+			const auto number = [&]() {
+				std::uint32_t value = 0;
+				for (int shift = 0; shift < 32; shift += 8) {
+					value |= std::uint32_t{ byte() } << shift;
+				}
+				return value;
+			};
+			const auto form = [&](std::uint32_t a_id) -> std::uint32_t {
+				const std::optional<std::uint32_t> resolved = a_id != 0 ? a_resolve(a_id) : std::nullopt;
+				return resolved.value_or(0);
+			};
+			const auto doorCount = number();
+			if (!ok || doorCount > MAX) {
+				return std::nullopt;
+			}
+			for (std::uint32_t i = 0; i < doorCount; ++i) {
+				RefState state;
+				state.refId = form(number());
+				state.cell = form(number());
+				state.open = byte();
+				state.locked = byte();
+				state.lockLevel = byte();
+				const auto owed = byte();
+				if (!ok || !Protocol::RefStateFits(state) || owed > 1) {
+					return std::nullopt;
+				}
+				out.Note(state, owed == 1);
+			}
+			const auto trapCount = number();
+			if (!ok || trapCount > MAX) {
+				return std::nullopt;
+			}
+			for (std::uint32_t i = 0; i < trapCount; ++i) {
+				Trap trap;
+				trap.ref = form(number());
+				trap.base = form(number());
+				trap.cell = form(number());
+				trap.kind = static_cast<TrapKind>(byte());
+				trap.phase = byte();
+				const auto owed = byte();
+				if (!ok || !Protocol::TrapWordFits(trap.kind, trap.phase) || owed > 1) {
+					return std::nullopt;
+				}
+				out.Note(trap, owed == 1);
+			}
+			return at == a_bytes.size() ? std::optional{ std::move(out) } : std::nullopt;
+		}
+
+	private:
+		static void Put(std::vector<std::uint8_t>& a_out, std::uint32_t a_value)
+		{
+			for (int shift = 0; shift < 32; shift += 8) {
+				a_out.push_back(static_cast<std::uint8_t>(a_value >> shift));
+			}
+		}
+
+		// a_ref's entry, made when there is none: past MAX in the place of the one said longest ago.
+		template <class Map>
+		static typename Map::mapped_type& Take(Map& a_map, std::uint32_t a_ref)
+		{
+			if (const auto it = a_map.find(a_ref); it != a_map.end()) {
+				return it->second;
+			}
+			if (a_map.size() >= MAX) {
+				a_map.erase(std::ranges::min_element(a_map, {}, [](const auto& a_e) { return a_e.second.order; }));
+			}
+			return a_map[a_ref];
+		}
+
+		template <class Map>
+		[[nodiscard]] static std::vector<const typename Map::mapped_type*> InOrder(const Map& a_map)
+		{
+			std::vector<const typename Map::mapped_type*> out;
+			out.reserve(a_map.size());
+			for (const auto& [id, entry] : a_map) {
+				out.push_back(&entry);
+			}
+			std::ranges::sort(out, {}, [](const auto* a_e) { return a_e->order; });
+			return out;
+		}
+
+		std::unordered_map<std::uint32_t, Door>  doors;
+		std::unordered_map<std::uint32_t, Spent> traps;
+		std::uint64_t                            last = 0;
+	};
+
+	// The record and the resets seen, kept in order: every reset seen is taken before anything is noted, said or saved, so one
+	// just seen is never overtaken, and none reaches the record of another world. Any thread.
+	class Kept
+	{
+	public:
+		ResetQueue resets;
+
+		// a_do with the record, up to date.
+		template <class Do>
+		auto With(Do a_do)
+		{
+			std::lock_guard guard{ lock };
+			for (const auto& reset : resets.Take()) {
+				++seen;
+				if (const auto gone = record.Forget(reset.cell); gone != 0) {
+					forgotten.push_back({ reset, gone });
+				}
+			}
+			return a_do(record);
+		}
+
+		// Another world's record (a load), or none (a revert, a new game).
+		void NewWorld(Record a_record = {})
+		{
+			std::lock_guard guard{ lock };
+			resets.NewWorld();
+			record = std::move(a_record);
+			forgotten.clear();
+		}
+
+		struct Gone
+		{
+			ResetQueue::Reset reset;
+			std::size_t       entries = 0;
+		};
+		// The resets that took something with them since last asked, for the log.
+		[[nodiscard]] std::vector<Gone> Forgotten()
+		{
+			std::lock_guard guard{ lock };
+			return std::exchange(forgotten, {});
+		}
+		[[nodiscard]] std::uint64_t Seen()
+		{
+			std::lock_guard guard{ lock };
+			return seen;
+		}
+
+	private:
+		std::mutex        lock;
+		Record            record;
+		std::vector<Gone> forgotten;
+		std::uint64_t     seen = 0;
+	};
+}

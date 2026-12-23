@@ -32,6 +32,12 @@ namespace WorldObjects
 	// and asks for every kept word again after a load. a_send sends one packet on the reliable channel.
 	void Frame(const SendFn& a_send);
 
+	// Once a tick outside a session: the doors and locks that change here go into the world's record (WorldRecord), nothing else.
+	void Alone();
+
+	// The host's own record's words this world does not have yet (WorldRecord): applied once their references load.
+	void Owed(const std::vector<Protocol::RefState>& a_states);
+
 	// From the session: its word on a reference (kRemoteRefState), and a friend's use of a mechanism (kRemoteActivate).
 	void Heard(const Protocol::RefState& a_state);
 	void Used(const Protocol::Activation& a_use);

@@ -17,6 +17,7 @@
 #include "game/UseRules.h"
 #include "game/VtableHook.h"
 #include "game/WayBack.h"
+#include "game/WorldRecord.h"
 #include "net/FormsCommand.h"
 
 #include <atomic>
@@ -445,6 +446,7 @@ namespace WorldObjects
 		{
 			RefState state;
 			state.refId = a_ref->GetFormID();
+			state.cell = WorldRecord::CellOf(a_ref);
 			state.open = RefRules::OpenOf(static_cast<int>(RE::BGSOpenCloseForm::GetOpenState(a_ref)));
 			if (const auto lock = a_ref->GetLock()) {
 				state.locked = lock->IsLocked() ? RefState::kYes : RefState::kNo;
@@ -605,6 +607,10 @@ namespace WorldObjects
 			}
 			const auto shares = RefRules::Of(FactsOf(ref));
 			const auto change = RefRules::Plan(a_want, RefRules::Shared(Read(ref), shares));
+			// This world has it, from here on (its record): the parts such a reference shares.
+			auto made = RefRules::Shared(a_want, shares);
+			made.cell = WorldRecord::CellOf(ref);
+			WorldRecord::Made(made);
 			if (!change.Any()) {
 				++counts.same;
 				return true;
@@ -1237,6 +1243,8 @@ namespace WorldObjects
 			if (!within.open && !within.lock) {
 				return;
 			}
+			const auto read = RefRules::Shared(Read(ref), within);
+			WorldRecord::Made(read);  // this world's, whoever changed it and however far off
 			if (part == RefRules::Part::kOpen && !a_event.byOurPlayer && settle.Active(a_now)) {
 				++counts.settled;  // the replayed script's doing: the user's game reports what it did
 				return;
@@ -1244,7 +1252,7 @@ namespace WorldObjects
 			if (!RefRules::Reports(a_event.byOurPlayer, Distance(Player(), ref))) {
 				return;
 			}
-			Offer(RefRules::Shared(Read(ref), within), a_send, a_now);
+			Offer(read, a_send, a_now);
 		}
 
 		// A held or refused report read again: the parts it was about, as the reference reads them now.
@@ -1257,15 +1265,15 @@ namespace WorldObjects
 			Offer(RefRules::Only(RefRules::Shared(Read(ref), RefRules::Of(FactsOf(ref))), a_parts), a_send, a_now);
 		}
 
-		// The open states near our player, read again: a change no event told of is taken as one (RefRules::OpenWatch).
-		void Scan(const SendFn& a_send, Clock::time_point a_now)
+		// The open states near our player, read again: those that changed since the last read (RefRules::OpenWatch).
+		std::vector<RE::FormID> Changed()
 		{
 			const auto player = Player();
 			const auto tes = RE::TES::GetSingleton();
-			if (!player || !tes) {
-				return;
-			}
 			std::vector<RE::FormID> changed;
+			if (!player || !tes) {
+				return changed;
+			}
 			watch.BeginScan();
 			tes->ForEachReferenceInRange(player, RefRules::REPORT_REACH, [&](RE::TESObjectREFR* a_ref) {
 				if (a_ref && a_ref != player && RefRules::Shareable(a_ref->GetFormID()) && a_ref->Is3DLoaded() && RefRules::Of(FactsOf(a_ref)).open) {
@@ -1277,7 +1285,13 @@ namespace WorldObjects
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
 			watch.EndScan();
-			for (const auto id : changed) {
+			return changed;
+		}
+
+		// ... a change no event told of is taken as one.
+		void Scan(const SendFn& a_send, Clock::time_point a_now)
+		{
+			for (const auto id : Changed()) {
 				const auto before = counts.sent + counts.paced;
 				Look({ .kind = Event::Kind::kOpenClose, .ref = id, .byOurPlayer = false }, a_send, a_now);
 				if (counts.sent + counts.paced != before) {
@@ -1620,6 +1634,41 @@ namespace WorldObjects
 		}
 	}
 
+	void Alone()
+	{
+		if (!LocalPlayer::InWorld()) {
+			return;
+		}
+		const auto keep = [](RE::FormID a_id, RefRules::Part a_part) {
+			const auto ref = RefRules::Shareable(a_id) ? Find(a_id) : nullptr;
+			if (!ref || !ref->Is3DLoaded() || Traps::IsTrap(ref)) {
+				return;
+			}
+			const auto within = RefRules::Within(RefRules::Of(FactsOf(ref)), a_part);
+			if (within.open || within.lock) {
+				WorldRecord::Made(RefRules::Shared(Read(ref), within));
+			}
+		};
+		for (const auto& event : TakeQueue()) {
+			if (event.kind == Event::Kind::kOpenClose || event.kind == Event::Kind::kLock) {
+				keep(event.ref, event.kind == Event::Kind::kLock ? RefRules::Part::kLock : RefRules::Part::kOpen);
+			}
+		}
+		if (const auto now = Clock::now(); now >= nextScan) {
+			nextScan = now + RefRules::SCAN_EVERY;
+			for (const auto id : Changed()) {
+				keep(id, RefRules::Part::kOpen);
+			}
+		}
+	}
+
+	void Owed(const std::vector<RefState>& a_states)
+	{
+		for (const auto& state : a_states) {
+			pending.Add(state);
+		}
+	}
+
 	void Heard(const RefState& a_state)
 	{
 		if (!RefRules::Shareable(a_state.refId)) {
@@ -1634,11 +1683,13 @@ namespace WorldObjects
 		if (a_state.open != RefState::kUnknown && settle.Active(Clock::now())) {
 			// A friend's use is being made here: its script moves this first (RefRules::Settle), the word after.
 			++counts.settled;
+			WorldRecord::Owe(want);
 			pending.Add(want);
 			return;
 		}
 		if (!LocalPlayer::InWorld() || !Apply(want)) {
 			++counts.waited;
+			WorldRecord::Owe(want);
 			pending.Add(want);
 		} else {
 			pending.Remove(want.refId);

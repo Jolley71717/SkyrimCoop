@@ -321,7 +321,7 @@ Since protocol 5. Not tested in a game yet; the rig step `doors` is ready for it
 
 **Pacing.** Each game sends at most 8 reports for one reference at once and then one every 2 seconds (a door spammed open and shut, a script that loops), the latest held back and sent when due. The server allows each player a burst of 32 reports and 8 a second after that (past it, answered busy), 8 uses and 4 a second, and two asks for every word and one in 5 seconds after that (past it, the ask is answered when the budget allows, never dropped).
 
-**Late joiners and loads.** A game that joins is sent every kept word right after its welcome. A game that loads a save (or starts a new game) asks for every kept word again and applies it: its save holds its own doors as it last saw them, and the session's word wins. A word on a reference not loaded in that game waits (up to 4096) and is applied when it loads, tried again every half second.
+**Late joiners and loads.** A game that joins is sent every kept word right after its welcome. The host's game first says what its world remembers from before the session ("The world's record"). A game that loads a save (or starts a new game) asks for every kept word again and applies it: its save holds its own doors as it last saw them, and the session's word wins. A word on a reference not loaded in that game waits (up to 4096) and is applied when it loads, tried again every half second.
 
 **Threads.** The game writes (a lock, an open state, a stand-in's use) are made from the plugin's tick, on the game's main thread; each asserts it (`MainThread::Assert`: off it, said once in the log and counted, `refs`: `offmain=`).
 
@@ -334,7 +334,7 @@ Since protocol 5. Not tested in a game yet; the rig step `doors` is ready for it
 - Trigger areas: an `OnTriggerLeave` or `OnTrigger` (inside) of a friend is not made here (only their walk in); a trigger set off here with our player near it acts on our player, not on the friend (a script that moves or shows the one who walked in); one with no stand-in placed and our player far is not set off; set-offs are not kept for a friend who joins later.
 - What a use did: an animation played the old way (`PlayGamebryoAnimation`, not the behavior graph) is not read; effects are not kept for a friend who joins later (what they changed of doors and locks is); an item a script names that an NPC could equip is not lent; a script's own state in a game where it did nothing for the stand-in stays as it was (the pillar's face is shown turned, its variable is not); a trap near a mechanism that its use set off is mirrored as any animation is.
 - The server does not judge whether a reporter could have reached what it reports, nor whether a player could have been given the reward it says (any item a game can name, up to 1,000,000 of it).
-- The session's book lives as long as the server runs; a session hosted again starts with an empty one.
+- The session's book lives as long as the server runs; a session hosted again starts from the host's record alone ("The world's record").
 
 ### What Fallout 4 taught us about world objects
 
@@ -509,7 +509,25 @@ A trap is never a door's, a mechanism's or a loose item's (`WorldObjects` and `P
 - Pressure plates that only a player sets off (`playerOnlyTrigger`) and the Light Foot perk: a friend's stand-in may or may not set one off here; each game's own for now.
 - Rune traps (the record they are placed as is not known yet), and oil pools, oil lamps and gas (set off by destruction stages: with destructible objects).
 - A cell that resets re-arms a trap in a game whose save keeps it spent, and the session still holds it spent: each game's own after a reset.
-- The server keeps no file: what became of the traps does not outlive the session.
+- The server keeps no file: what became of the traps outlives the session in the host's own record ("The world's record"), not in the server.
+
+### The world's record
+
+Since protocol 49. Not tested in a game yet: lane `record` is written, never run. The rules, free of the game, are `src/game/WorldRecordRules.h`; the game side is `src/game/WorldRecord`; tests in `tests/WorldRecordTests.cpp`. The server's books of doors and traps start empty each time the host hosts, so before this a friend who joined then found the doors closed and the traps set that the host had long dealt with. The host's save is the world, so the host's world remembers them itself.
+
+- *What.* The last word on each door, gate and lock ("Doors, locks and mechanisms"), one-shot trap, bear trap and claw door ("Traps", "Claw doors") that changed in this world, with the cell it stands in. Kept all the time, in a session or alone: outside one the same events and reads run, and only the record hears of them. At most 4096 doors and 4096 traps; past that the one said longest ago goes.
+- *In the save.* A record of its own in SKSE's co-save (`SKWD`, version 1). One of another version, too long, cut short or with a value no game says is skipped whole, never guessed at. An entry of a plugin no longer loaded is left out.
+- *Told.* The host's game says it as it is let in and again after a load (`kHostRefs`, `kHostTraps`: only the host's are taken). It fills in what the session has no word on yet; a word said in the session is newer and stands. The friends in the session hear what was new, marked as old for traps (made quietly), and one who joins later hears it all with the rest.
+- *Owed.* A friend may change something in a cell the host's game does not have loaded. A door's and a trap's word says its cell since protocol 49, so the host's record keeps such a word as owed, and the next session brings the host's own world to it too. A friend's own save remembers only what was made in it.
+- *Resets.* The game puts a cell back as it was made once it was left long enough, and an old open door must not be opened again then. It decides in one function as a cell comes in (`+2C3DC0`, AE ID 19084; SE `+269630`, ID 18615), hooked at its entry: a cell with a detach time before (`+2BE600`, ID 18985; SE `+2650F0`, ID 18527) and a yes after was reset, and its entries are forgotten. A yes for a cell with no detach time is its first fill, which puts nothing back. The function runs on the loader's thread too, so the hook only queues the cell, by the world the decision began in; the queue is emptied before anything is noted, told or saved, and a reset of the old world never touches a loaded one. The hook takes 43 bytes of the trampoline on AE and 38 on SE; the trampoline is 1024 bytes for it (512 before, 442 of them used on another branch).
+- *A cell that is away.* It is told only if the game would leave it alone were it entered now, by the same rule: strictly more than `iHoursToRespawnCell` game hours since it was left, or `iHoursToRespawnCellCleared` when its location is cleared, both read live; an encounter zone's own flag and times stand in the cell's place. A zone whose time is up is taken to reset. If the hook could not be placed, nothing of the record is told (said in the log).
+
+**Limits:**
+- What changed before this version of the mod was installed is not known.
+- An outdoor cell far off has no form in memory: what is recorded there is told when it next comes in at the host. Until then a friend who gets there first finds it as their own game has it.
+- A cell the host never visited has no time it was left: what a friend changed there lasts for that session only.
+- A cell that resets while a session runs is forgotten by the record, but the server still holds the session's word on it.
+- What a use did apart from doors and locks, and friends' trigger areas, are not in it yet.
 
 ## Loose objects
 

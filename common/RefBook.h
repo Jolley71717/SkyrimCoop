@@ -51,6 +51,14 @@ public:
 		return same ? Take::kSame : Take::kNews;
 	}
 
+	// A door of the host's record (kHostRefs): only the parts the session has no word on yet are taken, as what was said in
+	// the session is newer than what the host's world remembered. a_out as Report's.
+	Take Fill(const Protocol::RefState& a_record, Protocol::RefState& a_out)
+	{
+		const auto it = known.find(a_record.refId);
+		return Report(it == known.end() ? a_record : Protocol::MergeRefState(a_record, it->second), a_out);
+	}
+
 	// Every kept state, in the order the references were first reported, each with player id 0: the session's word,
 	// sent again.
 	[[nodiscard]] std::vector<Protocol::RefState> All() const
