@@ -1,0 +1,51 @@
+# The achievements a test must never give (docs/FASTLANE.md): the block is in at the main menu, in a
+# world and after a load, and a script that asks for an achievement is stopped by it. It asks for number 9999, which the game's
+# list of 75 does not have: Steam knows none of that name (+159F2A0), so nothing could be given even with no block. About two
+# minutes.
+#   tools\fastlane\fastlane.ps1 awardsblock
+# Start the game with no plugin but its own, and leave it at its main menu: with a mod's plugin on, the game gives no achievement
+# at all (+1BFA00), and the call would never reach the block. Then `stopped` stays as it was, and the lane says nothing is
+# proven. It writes a save of its own (SkyrimCoopLaneAwards). Quit the game after it.
+title no script gives an achievement while a test plays: at the main menu, in a world and after a load
+menu
+
+step menu
+need game
+dev newgame
+need reply 'inWorld=0 mainMenu=1' -- nothing is loaded yet
+dev keeps awards off
+expect reply '^awards=off asked=1 exit=1 ' -- read in the game's own table
+need reply '^awards=off asked=1 exit=1 stopped=0$' -- else no world is loaded
+
+step world
+need game
+dev console coc WarehouseBookshelves
+expect engine 14 3d == 1 120 -- a new character stands in a world
+wait 5
+dev keeps awards off
+expect reply '^awards=off asked=1 exit=1 ' -- still in
+need reply '^awards=off asked=1 exit=1 stopped=0$'
+dev keeps awards probe
+need reply '^keeps: sent$'
+wait 5
+dev keeps awards off
+expect reply '^awards=off asked=1 exit=1 '
+need reply '^awards=off asked=1 exit=1 stopped=1$' -- the script's call came as far as the block and no further; 0: nothing is proven
+
+step loaded
+need game
+dev console save SkyrimCoopLaneAwards
+wait 8
+dev console load SkyrimCoopLaneAwards
+wait until game 'Load: done' 90
+expect engine 14 3d == 1 60
+wait 5
+dev keeps awards off
+expect reply '^awards=off asked=1 exit=1 ' -- the load took nothing out
+need reply '^awards=off asked=1 exit=1 stopped=1$'
+dev keeps awards probe
+need reply '^keeps: sent$'
+wait 5
+dev keeps awards off
+expect reply '^awards=off asked=1 exit=1 '
+need reply '^awards=off asked=1 exit=1 stopped=2$' -- and it stops the next one too
