@@ -170,6 +170,7 @@ TEST("quest gifts: the host's world says what its objects gave, whoever used the
 	const QuestGift skull{ .questId = 0x242AF, .stage = 200, .itemId = 0x35066 };
 	CHECK(book.Heard(skull));
 	CHECK(book.Owe({ .questId = 0x4E4E1, .stage = 450, .itemId = 0x4E4F3 }, 0));
+	book.Given({ .questId = 0x4E4E1, .stage = 450, .itemId = 0x4E4F3 });  // every game owes its own player that one
 	CHECK(book.World() == std::vector<QuestGift>{ Razor() });
 	book.StageHad(skull.questId, 200);
 	book.Given(skull);

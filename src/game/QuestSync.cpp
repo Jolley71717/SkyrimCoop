@@ -306,7 +306,7 @@ namespace QuestSync
 		std::string QuestName(std::uint32_t a_questId);
 		void        NoteThread();
 		bool        Run(const std::string& a_command);
-		bool        NearLately(std::uint32_t a_playerId, Clock::time_point a_now);
+		bool        NearLately(std::uint32_t a_playerId);
 
 		// A quest's stages as the engine keeps them: its index, whether bit 0 (done) is set, and its record flags.
 		//
@@ -1039,7 +1039,7 @@ namespace QuestSync
 					locSlot ? "" : ", locations not written in this game", ClassOf(a_quest) == Class::kRadiant ? "its stages dropped meanwhile" : "its stages made as they come");
 				return;
 			}
-			const bool took = StartGiven(a_quest, plan, follower.NearAtWord(id) || NearLately(runsFrom, a_now), a_now);
+			const bool took = StartGiven(a_quest, plan, follower.NearAtWord(id) || NearLately(runsFrom), a_now);
 			const bool onMain = MainThread::IsMain();
 			logs::info("Quests: started {} here for the host's run {} with {} of its aliases given the host's references, {} of its location aliases the host's "
 					   "locations and {} made empty as the host's ({} this game's own pick, {} of them not loaded here), on {} thread: {}",
@@ -1121,7 +1121,7 @@ namespace QuestSync
 			const auto quest = QuestOf(run->questId);
 			auto       answer = static_cast<std::uint8_t>(A::kNotNow);
 			if (!late) {
-				const bool nearOurs = NearLately(run->playerId, a_now);
+				const bool nearOurs = NearLately(run->playerId);
 				const auto plan = quest ? PlanOf(quest, &run->fills) : QuestRunRules::StartPlan{};
 				answer = QuestRunRules::JudgeFriendRun(HereRun(quest, nearOurs), run->fills, plan);
 				if (answer == A::kTaken) {
