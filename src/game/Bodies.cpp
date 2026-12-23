@@ -139,7 +139,7 @@ namespace Bodies
 			kAll
 		};
 
-		// An actor's bones, with their poses in game units (a bone whose pose is not finite is left out).
+		// An actor's bones, with their poses in game units (a broken one too, counted: BodyRules::Broken, whoever asks refuses the whole).
 		std::vector<BoneBody> BonesOf(RE::Actor* a_actor, Take a_take = Take::kRagdoll)
 		{
 			std::vector<BoneBody> found;
@@ -164,7 +164,7 @@ namespace Bodies
 			} else if (a_take == Take::kSaid) {
 				BodyRules::KeepSaid(found);
 			}
-			counts.badPoses += std::erase_if(found, [](const BoneBody& a_one) { return !ObjectRules::Finite(BodyRules::At(a_one.bone)) || !Protocol::QuatHolds(a_one.bone.rot); });
+			counts.badPoses += std::ranges::count_if(found, [](const BoneBody& a_one) { return BodyRules::Broken(a_one.bone); });
 			return found;
 		}
 
@@ -436,6 +436,9 @@ namespace Bodies
 			if (!hk || !ObjectRules::Loose(static_cast<ObjectRules::Motion>(hk->motion.type.underlying()))) {
 				return false;  // not in its ragdoll yet
 			}
+			if (BodyRules::AnyBroken(JustBones(bones))) {
+				return true;  // no push without the broken bone, nor of it
+			}
 			const auto velocity = ToHavok(BodyRules::Capped({ a_fall.vx, a_fall.vy, a_fall.vz }));
 			Locked(actor.get(), [&] {
 				for (const auto& one : bones) {
@@ -479,7 +482,7 @@ namespace Bodies
 				++counts.left;
 				return true;
 			}
-			// Whole or not at all: every ragdoll body here is named in the rest once.
+			// Whole or not at all: every ragdoll body here is named in the rest once, and none is broken.
 			if (const auto fitting = BodyRules::FitOf(here, a_rest.bones); fitting.fit != BodyRules::Fit::kWhole) {
 				++counts.partial;
 				logs::info("Bodies: {:08X}'s rest names {} bones, this game's ragdoll has {}, {}: left as it lies", a_rest.key.id, a_rest.bones.size(), bones.size(),
@@ -553,8 +556,8 @@ namespace Bodies
 				});
 			};
 			write(a_rest.bones);
-			// Read back: a bone that came out not finite (or is gone) puts every bone, and the reference, back where they lay.
-			if (BonesOf(actor.get()).size() != fresh.size()) {
+			// Read back: a bone that came out broken (or is gone) puts every bone, and the reference, back where they lay.
+			if (const auto back = JustBones(BonesOf(actor.get())); back.size() != fresh.size() || BodyRules::AnyBroken(back)) {
 				write(here);
 				actor->SetPosition(RE::NiPoint3{ from.x, from.y, from.z }, true);
 				ActorEngine::NotePlaced(actor.get());
