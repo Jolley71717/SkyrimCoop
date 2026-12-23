@@ -839,6 +839,29 @@ namespace DropRules
 		return items;
 	}
 
+	// Where an item of ours goes that is put back into our world, for a save or as we leave a session.
+	enum class Home : std::uint8_t
+	{
+		kSpot,  // where it lay, in its own cell or world, however far our player is; never by our player
+		kPack,  // that place can't be used: our player's pack
+	};
+
+	// a_interior: the cell it names is an interior this game has. a_world: this game has the world it names.
+	[[nodiscard]] inline Home HomeOf(const Protocol::DroppedItem& a_item, bool a_interior, bool a_world)
+	{
+		if (!std::isfinite(a_item.x) || !std::isfinite(a_item.y) || !std::isfinite(a_item.z)) {
+			return Home::kPack;
+		}
+		return (a_item.cell != 0 ? a_interior : a_item.worldspace != 0 && a_world) ? Home::kSpot : Home::kPack;
+	}
+
+	// Whether an item the co-save keeps whole (it had no place in the save's world) comes back at this load: as with those that
+	// do lie in it (JudgeAtLoad), anywhere but in the session it lies in. a_session: ours now (0: none). a_saved: the save's.
+	[[nodiscard]] constexpr bool OwedAtLoad(std::uint64_t a_session, std::uint64_t a_saved)
+	{
+		return a_session == 0 || a_session != a_saved;
+	}
+
 	// What the co-save names, as pairs of a reference and its base: first the session's copies, then OURS_FROM_HERE if there are
 	// any of ours, then our own items put into the save (InSave). That entry names no reference (none has ID 0), so a game of 0.3.2
 	// or older passes over it, and removes both kinds. A copy can't be told by being disabled: one that went with its cell when

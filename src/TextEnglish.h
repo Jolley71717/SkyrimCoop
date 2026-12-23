@@ -162,5 +162,8 @@ namespace Text
 		{ "talk.line", "{speaker}: {line}" },
 		{ "talk.busy", "{name} is talking with {player}." },
 		{ "talk.another", "another player" },
+
+		// --- an item of ours lying in a session whose place in our own world can't be used ({item}: its name) ---
+		{ "drops.pack", "No place left where it lay: {item} is back in your pack." },
 	};
 }

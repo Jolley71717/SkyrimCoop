@@ -132,3 +132,4 @@ travel.refused_place = You can't fast travel from here.
 talk.line = {speaker}: {line}
 talk.busy = {name} is talking with {player}.
 talk.another = another player
+drops.pack = No place left where it lay: {item} is back in your pack.

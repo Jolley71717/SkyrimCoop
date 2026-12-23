@@ -14,7 +14,7 @@ wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 5
 dev drops made 1397E
-expect reply ' here=1 out=0$' -- the dagger is there, once
+expect reply ' here=1 out=' -- the dagger is there, once
 set KEPT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E'
 dev use $KEPT
 wait 2
@@ -25,7 +25,7 @@ wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 5
 dev drops made 5ACE5
-expect reply ' here=1 out=0$'
+expect reply ' here=1 out='
 set THREE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE5'
 dev use $THREE
 wait 2

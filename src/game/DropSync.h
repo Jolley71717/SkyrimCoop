@@ -72,8 +72,12 @@ namespace DropSync
 	// The co-save: the record, and the copies taken out for the save (to be removed should a load bring any back).
 	inline constexpr std::uint32_t COSAVE_DROPS = 0x52444B53;  // "SKDR"
 	inline constexpr std::uint32_t COSAVE_DROPS_VERSION = 1;
+	inline constexpr std::uint32_t COSAVE_OWED = 0x4F444B53;  // "SKDO"
+	inline constexpr std::uint32_t COSAVE_OWED_VERSION = 1;
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+	// ... and the items it keeps whole for our player's pack (a record of its own, COSAVE_OWED).
+	void ReadOwed(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();
 
 	// Developer channel: `drops` (one line of counts), `drops list` (what lies in the session, each with its copy here),

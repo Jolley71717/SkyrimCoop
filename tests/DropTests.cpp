@@ -1444,6 +1444,45 @@ TEST("drop naming: at most MAX_EVENTS wait; past MAX_CALLS the oldest call goes;
 	CHECK(naming.Calls() == 0);
 }
 
+// An item of ours put back into our world (a save, or leaving) goes where it lay. The way before put it by our player when that
+// was far: inside their body, from where the physics threw it down the slope, once 2,278 units off.
+TEST("drop placing: ours go where they lay, however far: a slope, a wall, an edge, water; else the pack")
+{
+	Protocol::DroppedItem item;
+	item.worldspace = 0x3C;
+	struct Spot
+	{
+		float x, y, z;
+	};
+	for (const auto& at : { Spot{ 3121.9f, -40630.7f, 4206.2f }, Spot{ 0.0f, 0.0f, 0.0f }, Spot{ -64427.9f, 103443.2f, -8311.7f }, Spot{ 22545.2f, -37896.3f, -79.3f } }) {
+		item.x = at.x;
+		item.y = at.y;
+		item.z = at.z;
+		CHECK(DropRules::HomeOf(item, false, true) == DropRules::Home::kSpot);
+		CHECK(DropRules::HomeOf(item, false, false) == DropRules::Home::kPack);  // a world this game lacks
+	}
+	item.cell = 0x165B5;
+	item.worldspace = 0;
+	CHECK(DropRules::HomeOf(item, true, false) == DropRules::Home::kSpot);
+	CHECK(DropRules::HomeOf(item, false, false) == DropRules::Home::kPack);  // no such interior
+	item.cell = 0;
+	CHECK(DropRules::HomeOf(item, false, true) == DropRules::Home::kPack);  // it names no place
+	item.worldspace = 0x3C;
+	item.z = std::numeric_limits<float>::quiet_NaN();
+	CHECK(DropRules::HomeOf(item, false, true) == DropRules::Home::kPack);
+}
+
+TEST("drop placing: one the co-save keeps whole comes back anywhere but in the session it lies in")
+{
+	CHECK(DropRules::OwedAtLoad(0, 7));
+	CHECK(DropRules::OwedAtLoad(8, 7));
+	CHECK(!DropRules::OwedAtLoad(7, 7));
+	// The same answer as for those that lie in the save's world, so neither way loses or doubles one.
+	for (const std::uint64_t session : { 0, 7, 8 }) {
+		CHECK(DropRules::OwedAtLoad(session, 7) == (DropRules::JudgeAtLoad(true, true, false, session, 7) == DropRules::AtLoad::kKeep));
+	}
+}
+
 // That code runs only in the game (the lane dropslope sees it there), so here it is held where it is written.
 TEST("drop placing: one function for a save, for leaving and for copies, and it never asks for our player's place")
 {

@@ -132,3 +132,4 @@ travel.refused_place = Von hier aus kannst du nicht schnellreisen.
 talk.line = {speaker}: „{line}“
 talk.busy = {name} spricht gerade mit {player}.
 talk.another = ein anderer Spieler
+drops.pack = Kein Platz mehr, wo es lag: {item} ist wieder in deinem Gepäck.

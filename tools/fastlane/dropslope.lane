@@ -1,13 +1,14 @@
-# An item our player dropped, given back to our world far from where it lay, outdoors on a slope: it lies where our player
-# sees it and can take it, once the ground has carried it as far as it will. Both ways it comes back: in a save made in the
-# session and loaded outside it, and by leaving the session (docs/DESIGN.md, "Our items in our saves" and "Leaving").
-# Up to 0.3.2 it came back inside our player's body, which threw it out: 110 to 350 units as it was measured, and once 2,300. So
-# it is looked at twice: the moment it is back it is clear of our player, and at rest it is near them.
-# About three minutes. God mode must be off before it, as in a game just started.
+# An item our player dropped, back in our world while our player is far away: it lies where it lay, in its own cell, until they
+# come for it (docs/DESIGN.md, "Our items in our saves" and "Leaving"). On a slope, indoors, in a village and in a river; by a
+# save made in the session and loaded outside it, and by leaving. Loaded within the session there is one of it, not two. And
+# where no place can be used it is in our player's pack.
+# Up to 0.3.2 a save lacked it, and leaving put it inside our player's body, which threw it out: 110 to 350 units as it was
+# measured, and once 2,300.
+# About eight minutes. God mode must be off before it, as in a game just started.
 #   tools\fastlane\fastlane.ps1 dropslope
-# Stand anywhere: the lane jumps to RiverwoodBridge (set-up). Our player's bag is emptied. It writes and loads one save of its
-# own (SkyrimCoopLaneSlope).
-title a dropped item back in our world far away, outdoors on a slope
+# Stand anywhere: the lane jumps about (set-up). Our player's bag is emptied. It writes and loads three saves of its own
+# (SkyrimCoopLaneSlope, SkyrimCoopLanePlaces, SkyrimCoopLanePack).
+title a dropped item back in our world while our player is far away
 
 step saved
 need game
@@ -18,40 +19,95 @@ dev console coc RiverwoodBridge -- set-up
 wait 8
 expect engine 14 3d == 1 60
 dev console player.removeallitems -- set-up
-dev console player.additem 0005AD93 2 -- set-up: two
 dev session join 127.0.0.1:$PORT
 wait until game 'Drops: told the session' 30
 wait 3
-set SAVED 'drops drop 5AD93 2' 'ref=([0-9A-F]{8})'
+bot giver --relative 1 --seconds 40 --do 4.5:at:60:0:60 --do 5:drop:1397E:1:1.6:45D58:800:Gift -- a friend lets an iron dagger fall, tempered, enchanted and named
+wait until bot:giver 'drop [0-9]+ of 0001397E lies' 20
+wait 3
+set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 ench=00045D58 [^|]*copy=[0-9A-F]{8}'
+dev drops take $GIFT
+wait 3
+dev drops count 1397E
+expect reply 'count=1$' -- ours now
+stop bot:giver
+wait 2
+dev ground 0,0 200,0 200,200 -200,200 -200,-200 200,-200
+expect reply ' steepest=[1-9][0-9] ' -- outdoors, on a slope of ten degrees or more
+set SAVED 'drops drop 1397E 1' 'ref=([0-9A-F]{8})'
 dev drops ref $SAVED
 expect reply 'inworld=1' -- in the world first (engine reference)
 wait 9
 dev drops ref $SAVED
 expect reply 'inworld=0' -- it lies in the session
+dev drops list
+expect reply '^lying=1 .*base=0001397E count=1 health=1\.60 ench=00045D58 charge=[1-9][0-9]* [^|]*named=1 ' -- lies in the session whole: temper, enchantment, charge and name
 dev travel go 16232 -- far from it
 wait 12
 expect engine 14 3d == 1 60
 expect engine 14 x < 9000 -- our player is far off
-dev ground 0,0 200,0 200,200 -200,200 -200,-200 200,-200
-expect reply ' steepest=[1-9][0-9] ' -- outdoors, on a slope of ten degrees or more
 dev console save SkyrimCoopLaneSlope
 wait until game 'Save: 1 item.s. of ours lying in the session are in this save' 10
 wait 4
-dev session leave -- gives it back here too, so the load is what the next lines read
+dev console save SkyrimCoopLaneSlope
+wait 5
+dev console save SkyrimCoopLaneSlope
+wait 5
+dev console save SkyrimCoopLaneSlope
+wait 8
+dev drops made 1397E
+expect reply ' here=0 out=[01]$' -- four saves, and none of theirs is left with the world
+dev console load SkyrimCoopLaneSlope
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 4
+wait until game 'Drops: told the session' 30
+wait 3
+dev console coc RiverwoodBridge -- set-up
+wait 8
+expect engine 14 3d == 1 60
+dev drops list
+expect reply '^lying=1 .*base=0001397E count=1 health=1\.60 ench=00045D58 charge=[1-9][0-9]* [^|]*named=1 ' -- lies in the session whole: temper, enchantment, charge and name
+dev drops made 1397E
+expect reply ' here=1 out=' -- loaded within the session: its copy, and no second one
+dev session leave
 wait 2
 dev console load SkyrimCoopLaneSlope
 wait until game 'Load: done' 60
-dev pickups near 400
-expect reply 'ref=FF[0-9A-F]{6} base=0005AD93 [^|]*dist=([3-9][0-9]|[1-9][0-9][0-9])\b' -- not inside our player
 expect engine 14 3d == 1 60
-wait 20 -- for it to come to rest
-set LIES 'pickups near 400' 'ref=(FF[0-9A-F]{6}) base=0005AD93' -- by our player
+wait 4
+expect engine 14 x < 9000 -- loaded outside the session, far from it
+dev console coc RiverwoodBridge -- set-up
+wait 8
+expect engine 14 3d == 1 60
+dev ground 0,0 200,0 200,200 -200,200 -200,-200 200,-200
+expect reply ' steepest=[1-9][0-9] ' -- outdoors, on a slope of ten degrees or more
+set LIES 'pickups near 1500' 'ref=(FF[0-9A-F]{6}) base=0001397E' -- where it lay
+set LIES_AT 'objects probe $LIES' '\b(at=\([^)]*\))' -- for the log: where
+dev where -- and our player
 dev drops ref $LIES
 expect reply 'inworld=1 disabled=0 deleted=0'
+dev drops made 1397E
+expect reply ' here=1 out=' -- once
+dev console player.moveto $LIES
+wait 3
 dev use $LIES
 wait 3
-dev drops count 5AD93
-expect reply 'count=2$' -- taken, both of them (engine inventory)
+dev drops count 1397E
+expect reply 'count=1$' -- taken, all of it (engine inventory)
+dev session join 127.0.0.1:$PORT
+wait until game 'Drops: told the session' 30
+wait 3
+set SAME 'drops drop 1397E 1' 'ref=([0-9A-F]{8})'
+dev drops ref $SAME
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $SAME
+expect reply 'inworld=0' -- it lies in the session
+dev drops list
+expect reply '^lying=1 .*base=0001397E count=1 health=1\.60 ench=00045D58 charge=[1-9][0-9]* [^|]*named=1 ' -- lies in the session whole: temper, enchantment, charge and name
+dev session leave
+wait 2
 
 step left
 need game
@@ -65,6 +121,8 @@ dev console player.additem 0005ACE3 2 -- set-up: two
 dev session join 127.0.0.1:$PORT
 wait until game 'Drops: told the session' 30
 wait 3
+dev ground 0,0 200,0 200,200 -200,200 -200,-200 200,-200
+expect reply ' steepest=[1-9][0-9] ' -- outdoors, on a slope of ten degrees or more
 set LEFT 'drops drop 5ACE3 2' 'ref=([0-9A-F]{8})'
 dev drops ref $LEFT
 expect reply 'inworld=1' -- in the world first (engine reference)
@@ -75,18 +133,181 @@ dev travel go 16232 -- far from it
 wait 12
 expect engine 14 3d == 1 60
 expect engine 14 x < 9000 -- our player is far off
-dev ground 0,0 200,0 200,200 -200,200 -200,-200 200,-200
-expect reply ' steepest=[1-9][0-9] ' -- outdoors, on a slope of ten degrees or more
 dev session leave
 wait until game 'item.s. of ours go back to our world' 10
-dev pickups near 400
-expect reply 'ref=FF[0-9A-F]{6} base=0005ACE3 [^|]*dist=([3-9][0-9]|[1-9][0-9][0-9])\b' -- not inside our player
-wait 20 -- for it to come to rest
-set BACK 'pickups near 400' 'ref=(FF[0-9A-F]{6}) base=0005ACE3' -- by our player
+wait 3
+dev console coc RiverwoodBridge -- set-up
+wait 8
+expect engine 14 3d == 1 60
+set BACK 'pickups near 1500' 'ref=(FF[0-9A-F]{6}) base=0005ACE3' -- where it lay
+set BACK_AT 'objects probe $BACK' '\b(at=\([^)]*\))' -- for the log: where
+dev where -- and our player
 dev drops ref $BACK
 expect reply 'inworld=1 disabled=0 deleted=0'
+dev drops made 5ACE3
+expect reply ' here=1 out=' -- once
+dev console player.moveto $BACK
+wait 3
 dev use $BACK
 wait 3
 dev drops count 5ACE3
-expect reply 'count=2$' -- taken, both of them (engine inventory)
+expect reply 'count=2$' -- taken, all of it (engine inventory)
+
+step places
+need game
+dev session leave
+wait 2
+dev console coc WarehouseBookshelves -- set-up
+wait 8
+expect engine 14 3d == 1 60
+dev console player.removeallitems -- set-up
+dev console player.additem 0005ACE4 2 -- set-up
+dev console player.additem 0005ACE5 2 -- set-up
+dev console player.additem 0005AD93 2 -- set-up
+dev session join 127.0.0.1:$PORT
+wait until game 'Drops: told the session' 30
+wait 3
+set INSIDE 'drops drop 5ACE4 2' 'ref=([0-9A-F]{8})'
+dev drops ref $INSIDE
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $INSIDE
+expect reply 'inworld=0' -- it lies in the session
+dev console coc Riverwood -- set-up
+wait 8
+expect engine 14 3d == 1 60
+set VILLAGE 'drops drop 5ACE5 2' 'ref=([0-9A-F]{8})'
+dev drops ref $VILLAGE
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $VILLAGE
+expect reply 'inworld=0' -- it lies in the session
+dev console coc RiverwoodBridge -- set-up
+wait 8
+expect engine 14 3d == 1 60
+dev 'console player.setpos x 23243' -- set-up: the lane swim's river
+dev 'console player.setpos y -42219'
+dev 'console player.setpos z -130'
+wait 4
+set RIVER 'drops drop 5AD93 2' 'ref=([0-9A-F]{8})'
+dev drops ref $RIVER
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $RIVER
+expect reply 'inworld=0' -- it lies in the session
+dev travel go 16232 -- far from it
+wait 12
+expect engine 14 3d == 1 60
+expect engine 14 x < 9000 -- our player is far off
+dev drops list
+expect reply '^lying=3 '
+dev console save SkyrimCoopLanePlaces
+wait until game 'Save: 3 item.s. of ours lying in the session are in this save' 10
+wait 4
+dev session leave
+wait 2
+dev console load SkyrimCoopLanePlaces
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 4
+dev console coc WarehouseBookshelves -- set-up
+wait 8
+expect engine 14 3d == 1 60
+set IN 'pickups near 1500' 'ref=(FF[0-9A-F]{6}) base=0005ACE4' -- indoors
+set IN_AT 'objects probe $IN' '\b(at=\([^)]*\))' -- for the log: where
+dev where -- and our player
+dev drops ref $IN
+expect reply 'inworld=1 disabled=0 deleted=0'
+dev drops made 5ACE4
+expect reply ' here=1 out=' -- once
+dev console player.moveto $IN
+wait 3
+dev use $IN
+wait 3
+dev drops count 5ACE4
+expect reply 'count=2$' -- taken, all of it (engine inventory)
+dev console coc Riverwood -- set-up
+wait 8
+expect engine 14 3d == 1 60
+set VIL 'pickups near 1500' 'ref=(FF[0-9A-F]{6}) base=0005ACE5' -- in the village
+set VIL_AT 'objects probe $VIL' '\b(at=\([^)]*\))' -- for the log: where
+dev where -- and our player
+dev drops ref $VIL
+expect reply 'inworld=1 disabled=0 deleted=0'
+dev drops made 5ACE5
+expect reply ' here=1 out=' -- once
+dev console player.moveto $VIL
+wait 3
+dev use $VIL
+wait 3
+dev drops count 5ACE5
+expect reply 'count=2$' -- taken, all of it (engine inventory)
+dev console coc RiverwoodBridge -- set-up
+wait 8
+expect engine 14 3d == 1 60
+dev 'console player.setpos x 23243'
+dev 'console player.setpos y -42219'
+dev 'console player.setpos z -130'
+wait 4
+set RIV 'pickups near 1500' 'ref=(FF[0-9A-F]{6}) base=0005AD93' -- in the river
+set RIV_AT 'objects probe $RIV' '\b(at=\([^)]*\))' -- for the log: where
+dev where -- and our player
+dev drops ref $RIV
+expect reply 'inworld=1 disabled=0 deleted=0'
+dev drops made 5AD93
+expect reply ' here=1 out=' -- once
+dev console player.moveto $RIV
+wait 3
+dev use $RIV
+wait 3
+dev drops count 5AD93
+expect reply 'count=2$' -- taken, all of it (engine inventory)
+
+step pack
+need game
+dev session leave
+wait 2
+dev console coc RiverwoodBridge -- set-up
+wait 8
+expect engine 14 3d == 1 60
+dev console player.removeallitems -- set-up
+dev console player.additem 00012E49 2 -- set-up
+dev session join 127.0.0.1:$PORT
+wait until game 'Drops: told the session' 30
+wait 3
+set PACK 'drops drop 12E49 2' 'ref=([0-9A-F]{8})'
+dev drops ref $PACK
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $PACK
+expect reply 'inworld=0' -- it lies in the session
+dev drops refuse on -- from here no place can be used
+expect reply 'refuse=1 packed=0'
+dev console save SkyrimCoopLanePack
+wait until game 'Co-save: 1 item.s. of ours kept whole for our pack' 10
+wait 4
+dev console load SkyrimCoopLanePack
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 4
+wait until game 'Drops: told the session' 30
+wait 3
+dev drops list
+expect reply '^lying=1 ' -- loaded within the session: it lies there
+dev drops count 12E49
+expect reply 'count=0$' -- and is not in the pack too
+dev session leave
+wait until game 'went to our pack' 10
+dev drops count 12E49
+expect reply 'count=2$' -- left: both in the pack
+dev console load SkyrimCoopLanePack
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 4
+dev drops count 12E49
+expect reply 'count=2$' -- loaded outside the session: both in the pack
+dev drops made 12E49
+expect reply ' here=0 out=' -- and none in the world
+dev drops refuse off
+expect reply 'refuse=0'
 dev console tgm -- god mode off again: it only toggles
