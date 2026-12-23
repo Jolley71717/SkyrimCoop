@@ -96,7 +96,7 @@ set.name.what = 其他玩家看到的名稱。
 set.players = 玩家人數上限
 set.players.what = 你開的房間最多能有幾人，包括你自己。
 set.password = 密碼
-set.password.what = 可以不填。連線的所有人必須使用同一組密碼。
+set.password.what = 可以不填。連線的所有人必須使用同一組密碼。密碼會依您輸入的內容原樣傳送，請選一組沒在別處用過的。
 set.autohost = 啟動遊戲時開房
 set.autohost.what = 載入存檔後自動開房。
 set.transport = 連線方式
@@ -138,6 +138,8 @@ notice.no_welcome = 主機接受了連線，但一直沒有回應。請主機只
 notice.second_game = 這台電腦上執行了兩個 Skyrim：只有第一個可以使用 Steam。請關閉另一個。
 notice.port = 開房失敗：UDP 連接埠 {port} 是否被其他程式佔用？
 notice.not_saved = 無法儲存設定。SkyrimCoop.ini 是否為唯讀？
+notice.password_for_now = 新密碼在關閉遊戲前有效。無法安全地儲存它。
+notice.password_lost = 無法在這台電腦上讀取已儲存的密碼。請在設定中重新輸入。
 notice.no_answer = Steam 沒能讓你進入好友的遊戲。請好友邀請你，或再試一次。
 notice.no_menu = 無法載入 SkyrimCoop 選單。請重新安裝模組。
 

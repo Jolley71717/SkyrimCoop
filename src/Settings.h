@@ -1,6 +1,7 @@
 #pragma once
 
 #include "IniFile.h"
+#include "PasswordStore.h"
 #include "Protocol.h"
 
 #include <charconv>
@@ -32,6 +33,7 @@ namespace Settings
 		// When hosting: players in the session at once, the host included.
 		std::uint32_t maxPlayers = 4;
 		std::string   password;
+		bool          passwordLost = false;  // the file has one, protected, that can't be opened here (PasswordStore.h)
 		// The plugin uses the game's Steam library (lobbies, invites, relay). Off: it leaves Steam alone, for
 		// finding out whether a start-up problem is Steam's; only direct UDP is left.
 		bool steam = true;
@@ -93,8 +95,9 @@ namespace Settings
 	}
 
 	// The settings a_text holds; a key that is missing, or whose value can't be used, keeps its default. What could
-	// not be used is said in a_notes, one line each, for the log (never a password's value).
-	[[nodiscard]] inline Values Parse(std::string_view a_text, std::vector<std::string>* a_notes = nullptr)
+	// not be used is said in a_notes, one line each, for the log (never a password's value). a_vault: what opens a protected
+	// password; without one it can't be read.
+	[[nodiscard]] inline Values Parse(std::string_view a_text, std::vector<std::string>* a_notes = nullptr, const PasswordStore::Vault* a_vault = nullptr)
 	{
 		Values     values;
 		const auto note = [&](std::string a_line) {
@@ -135,8 +138,12 @@ namespace Settings
 				note("iMaxPlayers = " + *players + " is not 2 to " + std::to_string(Protocol::MAX_PLAYERS) + "; it is " + std::to_string(values.maxPlayers));
 			}
 		}
-		if (const auto password = IniFile::GetValue(a_text, "sPassword")) {
-			if (password->size() <= Protocol::MAX_PASSWORD_LENGTH) {
+		if (const auto written = IniFile::GetValue(a_text, "sPassword")) {
+			const auto password = a_vault || !PasswordStore::IsProtected(*written) ? PasswordStore::Read(*written, a_vault ? *a_vault : PasswordStore::Vault{}) : std::nullopt;
+			if (!password) {
+				values.passwordLost = true;
+				note("sPassword was protected on another PC or by another Windows user and can't be read here; it has to be entered again");
+			} else if (password->size() <= Protocol::MAX_PASSWORD_LENGTH) {
 				values.password = *password;
 			} else {
 				note("sPassword is longer than " + std::to_string(Protocol::MAX_PASSWORD_LENGTH) + " characters; no password is used");

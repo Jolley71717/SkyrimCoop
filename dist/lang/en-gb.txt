@@ -96,7 +96,7 @@ set.name.what = How other players see you.
 set.players = Most players
 set.players.what = How many can be in a session you host, you included.
 set.password = Password
-set.password.what = Optional. Everyone in the session needs the same one.
+set.password.what = Optional. Everyone in the session needs the same one. It is sent just as you type it, so pick one you use nowhere else.
 set.autohost = Host when the game starts
 set.autohost.what = Starts hosting by itself once you load a save.
 set.transport = Connection
@@ -138,6 +138,8 @@ notice.no_welcome = The host took the connection but never answered. Ask the hos
 notice.second_game = Skyrim runs twice on this PC: only the first one can use Steam. Close the other.
 notice.port = Hosting failed: is UDP port {port} in use by another program?
 notice.not_saved = The setting could not be saved. Is SkyrimCoop.ini write-protected?
+notice.password_for_now = Your new password works until you close the game. It could not be saved safely.
+notice.password_lost = Your saved password can't be read on this PC. Enter it again in the settings.
 notice.no_answer = Steam did not let you into your friend's game. Ask for an invite, or try again.
 notice.no_menu = The SkyrimCoop menu could not be loaded. Install the mod again.
 

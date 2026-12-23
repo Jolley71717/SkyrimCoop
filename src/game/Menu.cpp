@@ -473,12 +473,21 @@ namespace Menu
 				Session::Leave("from the menu");
 				break;
 			case Kind::kWrite:
-				if (!Config::Write(a_command.key, a_command.value)) {
+				switch (Config::Write(a_command.key, a_command.value)) {
+				case Config::Wrote::kNo:
 					Session::Tell(Text::Get("notice.not_saved"));
-				} else if (a_command.key == "sLanguage") {
-					Text::Load();
-				} else if (a_command.key == "sPassword") {
+					break;
+				case Config::Wrote::kForNow:
 					Session::PasswordChanged();
+					Session::Tell(Text::Get("notice.password_for_now"));
+					break;
+				case Config::Wrote::kYes:
+					if (a_command.key == "sLanguage") {
+						Text::Load();
+					} else if (a_command.key == PasswordStore::KEY) {
+						Session::PasswordChanged();
+					}
+					break;
 				}
 				break;
 			case Kind::kBring:

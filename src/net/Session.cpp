@@ -1079,6 +1079,11 @@ namespace Session
 			Tell(Text::Get(Steam::SecondGame() ? "notice.second_game" : "menu.no_steam"));
 			return false;
 		}
+		if (config.passwordLost) {  // never open to everyone in its place
+			a_why = "the saved password can't be read on this PC";
+			Tell(Text::Get("notice.password_lost"));
+			return false;
+		}
 		Server::Options options{
 			.port = config.port,
 			.maxPlayers = config.maxPlayers,

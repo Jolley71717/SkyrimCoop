@@ -23,7 +23,7 @@ namespace Redact
 	std::string MaskAddress(std::string_view a_ip, std::uint16_t a_port);
 
 	// The line with every SteamID64 (17 digits starting as every personal account's id does) replaced by its alias and every IPv4
-	// address other than loopback masked. Lobby ids (18 digits), form ids and hex hashes stay.
+	// address other than loopback masked. What follows "sPassword =" (SkyrimCoop.ini's line, as typed or protected) is left out. Lobby ids (18 digits), form ids and hex hashes stay.
 	// A version number of four parts reads as an address unless a letter comes first: log "v1.11.240.0".
 	std::string Scrub(std::string_view a_line);
 

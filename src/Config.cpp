@@ -1,6 +1,6 @@
 #include "Config.h"
 
-#include "IniFile.h"
+#include "DataProtection.h"
 #include "Log.h"
 #include "Platform.h"
 
@@ -12,6 +12,7 @@ namespace Config
 
 		Settings::Values values;
 		Settings::Values saved;
+		std::optional<std::string> passwordForNow;  // the menu's, that could not be protected: never in the file
 
 		std::optional<std::string> ReadFile()
 		{
@@ -34,7 +35,7 @@ namespace Config
 		}
 
 		std::vector<std::string> notes;
-		values = saved = Settings::Parse(*text, &notes);
+		values = saved = Settings::Parse(*text, &notes, &DataProtection::ThisUser());
 		for (const auto& note : notes) {
 			logs::warn("Config: {}", note);
 		}
@@ -56,10 +57,10 @@ namespace Config
 		return saved;
 	}
 
-	bool Write(std::string_view a_key, std::string_view a_value)
+	Wrote Write(std::string_view a_key, std::string_view a_value)
 	{
-		const auto text = IniFile::SetValue(ReadFile().value_or(std::string{}), a_key, a_value);
-		{
+		const auto [text, forNow] = PasswordStore::Set(ReadFile().value_or(std::string{}), a_key, a_value, DataProtection::ThisUser());
+		if (!forNow) {
 			// Written in place, not through a second file renamed over it: a mod manager's virtual folder keeps the file
 			// where it is that way.
 			std::ofstream file{ Platform::GamePath(PATH), std::ios::binary | std::ios::trunc };
@@ -67,13 +68,24 @@ namespace Config
 			file.flush();
 			if (!file) {
 				logs::warn("Config: {} could not be written; {} is as it was", PATH, a_key);
-				return false;
+				return Wrote::kNo;
 			}
 		}
-		saved = Settings::Parse(text);
+		if (a_key == PasswordStore::KEY) {
+			passwordForNow = forNow;
+		}
+		saved = Settings::Parse(text, nullptr, &DataProtection::ThisUser());
+		if (passwordForNow) {
+			saved.password = *passwordForNow;
+			saved.passwordLost = false;
+		}
 		values = Settings::AtRun(saved, values);
 		Log::SetLevel(values.logLevel);
 		logs::info("Config: {} changed in the menu", a_key);  // never the value: it may be a name, a password or an address
-		return true;
+		if (forNow) {
+			logs::warn("Config: {} could not be protected, so it is not in the file; it counts until the game closes", a_key);
+			return Wrote::kForNow;
+		}
+		return Wrote::kYes;
 	}
 }

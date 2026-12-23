@@ -96,7 +96,7 @@ set.name.what = Comment les autres joueurs vous voient.
 set.players = Joueurs au maximum
 set.players.what = Combien peuvent être dans une session que vous hébergez, vous compris.
 set.password = Mot de passe
-set.password.what = Facultatif. Tous ceux de la session ont besoin du même.
+set.password.what = Facultatif. Tous ceux de la session ont besoin du même. Il est envoyé tel que vous le tapez : choisissez-en un que vous n'utilisez nulle part ailleurs.
 set.autohost = Héberger au démarrage du jeu
 set.autohost.what = Héberge tout seul dès que vous chargez une sauvegarde.
 set.transport = Connexion
@@ -138,6 +138,8 @@ notice.no_welcome = L'hôte a accepté la connexion mais n'a jamais répondu. De
 notice.second_game = Skyrim tourne deux fois sur ce PC : seul le premier peut utiliser Steam. Fermez l'autre.
 notice.port = Échec de l'hébergement : le port UDP {port} est-il utilisé par un autre programme ?
 notice.not_saved = Le réglage n'a pas pu être enregistré. SkyrimCoop.ini est-il protégé en écriture ?
+notice.password_for_now = Votre nouveau mot de passe est valable jusqu'à la fermeture du jeu. Il n'a pas pu être enregistré de façon sûre.
+notice.password_lost = Le mot de passe enregistré est illisible sur ce PC. Saisissez-le à nouveau dans les réglages.
 notice.no_answer = Steam ne vous a pas fait entrer dans la partie de votre ami. Demandez une invitation ou réessayez.
 notice.no_menu = Le menu de SkyrimCoop n'a pas pu être chargé. Réinstallez le mod.
 

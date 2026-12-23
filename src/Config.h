@@ -15,7 +15,14 @@ namespace Config
 	// bSteam, the developer channel): Get() keeps what this game started with, this has what the menu has changed since.
 	[[nodiscard]] const Settings::Values& Saved();
 
-	// The menu's change of one setting: that line of the file is rewritten, the rest of it left as it is (IniFile.h), and
-	// the settings are read again. False when the file can't be written; nothing is changed then.
-	bool Write(std::string_view a_key, std::string_view a_value);
+	enum class Wrote
+	{
+		kYes,
+		kNo,      // the file can't be written; nothing is changed
+		kForNow,  // a password that could not be protected: it counts until the game closes, and the file is as it was
+	};
+
+	// The menu's change of one setting: that line of the file is rewritten, the rest of it left as it is (IniFile.h) but for
+	// a password typed there by hand, which is protected (PasswordStore.h), and the settings are read again.
+	Wrote Write(std::string_view a_key, std::string_view a_value);
 }

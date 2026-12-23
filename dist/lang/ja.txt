@@ -96,7 +96,7 @@ set.name.what = ほかのプレイヤーに表示される名前です。
 set.players = 最大人数
 set.players.what = あなたがホストするセッションに入れる人数です（あなたを含む）。
 set.password = パスワード
-set.password.what = 任意です。セッションの全員が同じものを使います。
+set.password.what = 任意です。セッションの全員が同じものを使います。入力したまま送られるので、ほかで使っていないものにしてください。
 set.autohost = ゲーム開始時にホストする
 set.autohost.what = セーブデータをロードすると自動でホストを始めます。
 set.transport = 接続方法
@@ -138,6 +138,8 @@ notice.no_welcome = ホストは接続を受け入れましたが、応答があ
 notice.second_game = このPCでSkyrimが2つ起動しています。Steamを使えるのは最初の1つだけです。もう一方を閉じてください。
 notice.port = ホストできませんでした。UDPポート{port}をほかのプログラムが使っていませんか？
 notice.not_saved = 設定を保存できませんでした。SkyrimCoop.iniが書き込み禁止になっていませんか？
+notice.password_for_now = 新しいパスワードはゲームを終了するまで有効です。安全に保存できませんでした。
+notice.password_lost = 保存されたパスワードをこのPCで読み取れません。設定でもう一度入力してください。
 notice.no_answer = Steamからフレンドのゲームに入れませんでした。招待してもらうか、もう一度試してください。
 notice.no_menu = SkyrimCoopのメニューを読み込めませんでした。MODをもう一度インストールしてください。
 

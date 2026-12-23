@@ -96,7 +96,7 @@ set.name.what = Tak widzą cię inni gracze.
 set.players = Najwięcej graczy
 set.players.what = Ilu może być w sesji, którą hostujesz, razem z tobą.
 set.password = Hasło
-set.password.what = Nieobowiązkowe. Wszyscy w sesji potrzebują tego samego.
+set.password.what = Nieobowiązkowe. Wszyscy w sesji potrzebują tego samego. Jest wysyłane tak, jak je wpiszesz, więc wybierz takie, którego nie używasz nigdzie indziej.
 set.autohost = Hostuj po uruchomieniu gry
 set.autohost.what = Zaczyna hostować samo, gdy wczytasz zapis.
 set.transport = Połączenie
@@ -138,6 +138,8 @@ notice.no_welcome = Host przyjął połączenie, ale nie odpowiedział. Poproś 
 notice.second_game = Skyrim działa na tym komputerze dwa razy: tylko pierwsza gra może używać Steam. Zamknij drugą.
 notice.port = Hostowanie nie powiodło się: czy portu UDP {port} używa inny program?
 notice.not_saved = Nie udało się zapisać ustawienia. Czy SkyrimCoop.ini jest chroniony przed zapisem?
+notice.password_for_now = Nowe hasło działa do zamknięcia gry. Nie udało się go bezpiecznie zapisać.
+notice.password_lost = Zapisanego hasła nie da się odczytać na tym komputerze. Wpisz je ponownie w ustawieniach.
 notice.no_answer = Steam nie wpuścił cię do gry znajomego. Poproś o zaproszenie albo spróbuj ponownie.
 notice.no_menu = Nie udało się wczytać menu SkyrimCoop. Zainstaluj moda ponownie.
 
