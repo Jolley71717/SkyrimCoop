@@ -132,3 +132,5 @@ travel.refused_place = 無法從這裡快速旅行。
 talk.line = {speaker}：{line}
 talk.busy = {name}正在與{player}交談。
 talk.another = 另一名玩家
+follow.taken = {name}已在與{player}同行，期間會等著你。
+follow.back = {name}又開始跟隨你了。

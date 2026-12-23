@@ -31,6 +31,7 @@
 #include "game/GameThread.h"
 #include "game/Pairs.h"
 #include "game/Allies.h"
+#include "game/Followers.h"
 #include "game/Damage.h"
 #include "game/Effects.h"
 #include "game/Reactions.h"
@@ -334,6 +335,7 @@ namespace Session
 					Pairs::Started(playerId);
 					Effects::Started(playerId);
 					Allies::Started(playerId);
+					Followers::Started(playerId);
 					PlayerHits::Started(playerId);
 					Downed::Started(playerId);
 					Reactions::Started(playerId);
@@ -612,6 +614,11 @@ namespace Session
 					PlayerHits::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kFollowerOwners:
+				if (const auto msg = Protocol::DecodeFollowerOwners(a_data); msg && welcomed) {
+					Followers::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kAllies:
 				if (const auto msg = Protocol::DecodeAllies(a_data); msg && msg->player != playerId) {
 					Allies::Heard(*msg);
@@ -794,6 +801,7 @@ namespace Session
 			Pairs::Clear();   // actors held by a pair let go first
 			Effects::Clear();
 			Allies::Clear();
+			Followers::Clear();  // ours that waited follow again
 			PlayerHits::Clear();
 			Damage::Clear();
 			Downed::Clear();  // friends' downs forgotten; ours goes on (its clock ends it)
@@ -1048,6 +1056,8 @@ namespace Session
 			LootSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("DropSync::Frame");
 			DropSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			GameThread::Stage("Followers::Frame");
+			Followers::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });  // before the claims: whose each is
 			GameThread::Stage("NpcSync::Frame");
 			NpcSync::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Riding::Frame");

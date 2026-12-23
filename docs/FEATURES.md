@@ -303,9 +303,9 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* a dragon is an NPC like any other, owned and copied, but its flight is not on the ground: its states need the height, pitch and roll and a higher rate in flight, and its landings and take-offs are graph events. Random dragon attacks are Story Manager starts: one game starts one, the others get it.
 
-**Followers.** Lydia, Serana, a hireling or a dog follows the player who recruited them, in every game. Each follower has one owner: the first to recruit them keeps them, and only they can talk to, trade with or dismiss them.
+**Followers.** Lydia, Serana, a hireling or a dog follows the player who recruited them, in every game. Each follower has one owner: the first to recruit them keeps them, and only they can trade with or dismiss them. When a second player had the same one already, theirs waits, still hired, until the first lets go.
 
-*How:* the sister mod's companions: one owner each, the follower runs in the owner's game, a second player's recruiting is refused with a notice. Skyrim's followers are a faction and an alias rather than Fallout 4's companion system: the rules carry, the engine side is new.
+*How:* the sister mod's companions: one owner each, the follower runs in the owner's game, a second player's recruiting is refused by the game's own dialogue. Skyrim's followers are a faction and an alias rather than Fallout 4's companion system: the rules carry, the engine side is new.
 
 **Horses.** Your horse is yours: bought, named and stabled in your own game, and shown to friends while you ride or lead it. Friends can't take it.
 

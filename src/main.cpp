@@ -14,6 +14,7 @@
 #include "game/Bodies.h"
 #include "game/Damage.h"
 #include "game/FaceHook.h"
+#include "game/Followers.h"
 #include "game/Furniture.h"
 #include "game/HelpBoxes.h"
 #include "game/FriendMarkers.h"
@@ -180,6 +181,7 @@ namespace
 		Bodies::ForgetWorld();
 		Shots::ForgetWorld();
 		Party::ForgetWorld();
+		Followers::ForgetWorld();
 		NpcSync::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
 		Conversations::BeforeLoad();
@@ -409,6 +411,7 @@ namespace
 			Bodies::ForgetWorld();
 			Shots::ForgetWorld();
 			Party::ForgetWorld();
+			Followers::ForgetWorld();
 			NpcSync::ForgetWorld();
 			RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
 			MapShare::AfterLoad();            // no read of our map across the load is news
@@ -448,6 +451,7 @@ namespace
 			Shots::BeforeSave();    // our launches ended first: none is in the save
 			LooseObjects::BeforeSave();  // what a friend holds falls: no copy is saved keyframed
 			LootSync::BeforeSave(MessageText(a_msg));  // our takes since the frame read while the spawns' bodies they came from are here
+			Followers::BeforeSave();  // none told to wait, shut, or counted as hired for a friend is saved so
 			NpcSync::BeforeSave();  // copies of spawns first: the stand-ins' save guard names them
 			WorldObjects::BeforeSave();  // what was lent to a stand-in for a friend's use is taken back first
 			RemotePlayers::BeforeSave();
@@ -508,6 +512,7 @@ namespace
 		Bodies::ForgetWorld();
 		Shots::ForgetWorld();
 		Party::ForgetWorld();
+		Followers::ForgetWorld();
 		NpcSync::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
 		LootSync::RevertCoSave();

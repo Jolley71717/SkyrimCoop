@@ -142,3 +142,5 @@ travel.refused_place = You can't fast travel from here.
 talk.line = {speaker}: {line}
 talk.busy = {name} is talking with {player}.
 talk.another = another player
+follow.taken = {name} already travels with {player}, and waits for you meanwhile.
+follow.back = {name} follows you again.

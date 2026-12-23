@@ -162,5 +162,10 @@ namespace Text
 		{ "talk.line", "{speaker}: {line}" },
 		{ "talk.busy", "{name} is talking with {player}." },
 		{ "talk.another", "another player" },
+
+		// --- Followers (src/game/Followers.cpp): a friend has the same follower as we do, so ours waits (the follower's name,
+		// then the friend's, or talk.another); and ours goes with us again ---
+		{ "follow.taken", "{name} already travels with {player}, and waits for you meanwhile." },
+		{ "follow.back", "{name} follows you again." },
 	};
 }

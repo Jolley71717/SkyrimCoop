@@ -267,6 +267,11 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(keep.actions[0].ref == 0x35534);
 	CHECK(keep.actions[0].item == 0x35533);
 	CHECK(BotScript::Parse("0 keep 35534\n").error == "line 1: wants keep HEX BASE");
+	const auto follower = BotScript::Parse("0 follower 35534\n1 dismiss 35534\n");
+	REQUIRE(follower.error.empty());
+	CHECK(follower.actions[0].verb == V::kFollower);
+	CHECK(follower.actions[1].verb == V::kDismiss);
+	CHECK(follower.actions[1].ref == 0x35534);
 	const auto named = BotScript::Parse("0 died 1A66B 0\n1 died 1A66B 3\n2 hit 1A66B 5 script killing\n");
 	REQUIRE(named.error.empty());
 	CHECK(named.actions[0].on);  // nobody's

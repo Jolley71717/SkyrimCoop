@@ -132,3 +132,5 @@ travel.refused_place = Stąd nie można szybko podróżować.
 talk.line = {speaker}: „{line}”
 talk.busy = {name} rozmawia teraz z: {player}.
 talk.another = inny gracz
+follow.taken = {name} jest już w drużynie gracza {player} i na razie czeka na ciebie.
+follow.back = {name} znowu podąża za tobą.

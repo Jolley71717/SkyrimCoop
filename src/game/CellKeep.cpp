@@ -37,6 +37,17 @@ namespace CellKeep
 		}
 	}
 
+	bool Send(RE::Actor* a_actor, const Protocol::PlayerState& a_at)
+	{
+		const auto cell = a_at.cell != 0 ? RE::TESForm::LookupByID<RE::TESObjectCELL>(a_at.cell) : nullptr;
+		const auto world = a_at.cell == 0 ? RE::TESForm::LookupByID<RE::TESWorldSpace>(a_at.worldspace) : nullptr;
+		if (!a_actor || (!cell && !world) || Riding::Seated(a_actor) || a_actor->IsOnMount() || Furniture::Held(a_actor) || Pairs::Held(a_actor) || Knocks::Held(a_actor)) {
+			return false;
+		}
+		MoveInto(a_actor, cell, world, { a_at.x, a_at.y, a_at.z }, { 0.0f, 0.0f, a_at.heading });
+		return true;
+	}
+
 	std::optional<Moved> Keep(RE::Actor* a_actor)
 	{
 		if (!a_actor) {

@@ -84,6 +84,7 @@ namespace LootRules
 		bool       stash = false;    // keeps a player's own things for a while (IsStash)
 		bool       runtime = false;  // a runtime reference (FF)
 		bool       spawn = false;    // ... that is a session spawn's actor here (NpcSync: ours, or a copy of a friend's)
+		bool       follower = false;  // a player's follower in the session, or one that died as one
 	};
 
 	// What a game knows of the item of a move.
@@ -102,6 +103,7 @@ namespace LootRules
 		kNotHolder,      // neither a container nor an actor
 		kRuntimeHolder,  // a runtime reference
 		kLiving,         // a living actor's inventory
+		kFollower,       // a player's follower, their pockets and their body: what they carry is their owner's
 		kVendor,         // a merchant's chest
 		kStash,          // a container that keeps each player's own things for a while
 		kBarter,         // the barter menu open, or shut less than BARTER_GRACE ago
@@ -125,6 +127,8 @@ namespace LootRules
 			return "runtimeHolder";
 		case Scope::kLiving:
 			return "living";
+		case Scope::kFollower:
+			return "follower";
 		case Scope::kVendor:
 			return "vendor";
 		case Scope::kStash:
@@ -174,6 +178,9 @@ namespace LootRules
 		}
 		if (a_holder.vendor) {
 			return Scope::kVendor;
+		}
+		if (a_holder.kind == HolderKind::kActor && a_holder.follower) {
+			return Scope::kFollower;
 		}
 		if (a_holder.kind == HolderKind::kActor && !a_holder.dead && !a_pocket) {
 			return Scope::kLiving;
@@ -255,7 +262,8 @@ namespace LootRules
 	// place is not loaded, and not an actor alive here, whose death adds to what it carries. Moves at both wait.
 	[[nodiscard]] constexpr bool Countable(bool a_loaded, const Holder& a_holder)
 	{
-		return a_loaded && HolderScope(a_holder, false) != Scope::kLiving;
+		const auto scope = HolderScope(a_holder, false);
+		return a_loaded && scope != Scope::kLiving && scope != Scope::kFollower;
 	}
 
 	// ---- the ledger ---------------------------------------------------------------------------------------------------

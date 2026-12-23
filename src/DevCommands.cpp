@@ -38,6 +38,7 @@
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
 #include "game/Allies.h"
+#include "game/Followers.h"
 #include "game/PlayerHits.h"
 #include "game/Damage.h"
 #include "game/Effects.h"
@@ -583,6 +584,12 @@ namespace DevCommands
 		std::string DamageCommand(std::string_view a_args)
 		{
 			return Damage::Command(a_args);
+		}
+
+		// followers: whose each follower is in the session, and what this game does about it (Followers::Command).
+		std::string FollowersCommand(std::string_view a_args)
+		{
+			return Followers::Command(a_args);
 		}
 
 		// allies: the NPCs that follow our player and friends', spared by friendly fire (Allies::Command).
@@ -1837,6 +1844,7 @@ namespace DevCommands
 			{ "effects", EffectsCommand },
 			{ "damage", DamageCommand },
 			{ "allies", AlliesCommand },
+			{ "followers", FollowersCommand },
 			{ "playerhits", PlayerHitsCommand },
 			{ "downed", DownedCommand },
 			{ "reactions", ReactionsCommand },

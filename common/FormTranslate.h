@@ -135,6 +135,8 @@ namespace FormTranslate
 		case MT::kMadeEffects:
 		case MT::kLooks:
 		case MT::kAllies:
+		case MT::kFollowers:
+		case MT::kFollowerOwners:
 		case MT::kPlayerHits:
 		case MT::kNpcMades:
 		case MT::kKnocks:
@@ -995,6 +997,15 @@ namespace FormTranslate
 		case MT::kAllies:
 			detail::Apply<Protocol::Allies>(a_packet, ctx, Protocol::DecodeAllies,
 				[&](Protocol::Allies& a_msg) { ctx.Entries(a_msg.npcs, [&](Protocol::NpcKey& a_npc) { return ctx.Npc(a_npc); }); });
+			break;
+		// Followers: one of a plugin the other side lacks is that game's own.
+		case MT::kFollowers:
+			detail::Apply<Protocol::Followers>(a_packet, ctx, Protocol::DecodeFollowers,
+				[&](Protocol::Followers& a_msg) { ctx.Entries(a_msg.ids, [&](std::uint32_t& a_id) { return ctx.Key(a_id); }); });
+			break;
+		case MT::kFollowerOwners:
+			detail::Apply<Protocol::FollowerOwners>(a_packet, ctx, Protocol::DecodeFollowerOwners,
+				[&](Protocol::FollowerOwners& a_msg) { ctx.Entries(a_msg.owners, [&](Protocol::FollowerOwner& a_one) { return ctx.Key(a_one.id); }); });
 			break;
 		// What an NPC did to a player, or the sender itself (no NPC to translate): one by an NPC the other side lacks, or of a magic item it lacks (a mod's spell), is left
 		// out; a source it lacks becomes none.

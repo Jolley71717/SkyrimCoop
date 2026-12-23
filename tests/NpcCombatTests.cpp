@@ -213,7 +213,7 @@ TEST("npc combat protocol: the longest of each fits, and one past a limit, cut s
 
 	// A death of no NPC or of a flag unknown, and a full flag that is no flag.
 	CHECK(!Protocol::DecodeNpcDeaths(Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { { 0, 0 }, 1, 0 } } })));
-	CHECK(!Protocol::DecodeNpcDeaths(Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { GUARD, 1, 0x02 } } })));
+	CHECK(!Protocol::DecodeNpcDeaths(Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { GUARD, 1, 0x04 } } })));
 	auto fullTwo = Protocol::Encode(Protocol::NpcDeaths{ .full = true, .deaths = { { GUARD, 1, 0 } } });
 	fullTwo[5] = 2;  // type, runner, then full
 	CHECK(!Protocol::DecodeNpcDeaths(fullTwo));

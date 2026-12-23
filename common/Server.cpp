@@ -7,6 +7,7 @@
 #include "MapBook.h"
 #include "Name.h"
 #include "MadeBook.h"
+#include "FollowerBook.h"
 #include "NpcBook.h"
 #include "NpcFates.h"
 #include "PickupBook.h"
@@ -210,6 +211,8 @@ namespace
 		// A player's companions (kAllies): a burst of 8, then 2 a second (a change now and then, and all of them every few
 		// seconds). Past it dropped: the next says them all.
 		TokenBucket allyBudget{ 8.0, 2.0 };
+		// A player's followers (kFollowers), as their companions: past it dropped, said again by their game in a few seconds.
+		TokenBucket followerBudget{ 8.0, 2.0 };
 		// What NPCs a game runs did to friends' stand-ins, passed to each friend's game (kPlayerHits): a burst of 32, then 16 a
 		// second (a few NPCs' target-actor spells at once). Past it dropped (said once): the NPC's next does it again.
 		TokenBucket playerHitBudget{ 32.0, 16.0 };
@@ -357,6 +360,8 @@ void Server::Run()
 	// Who runs each NPC (common/NpcBook.h), and the last gear each runner reported of its NPCs, for whoever joins after.
 	// Only an NPC's runner's states, events and gear are passed on.
 	NpcBook::Book                                  npcs;
+	// Whose follower each NPC is (common/FollowerBook.h), for whoever joins after.
+	FollowerBook::Book followers;
 	std::map<Protocol::NpcKey, Protocol::NpcGear> npcGear;
 	// The health of the NPCs run and those dead (common/NpcFates.h), for whoever joins after, and where each hit on a copy goes.
 	NpcFates::Book fates;
@@ -533,6 +538,7 @@ void Server::Run()
 		if (a_peer.playerId == hostId) {
 			hostId = 0;
 		}
+		followers.Left(a_peer.playerId, Clock::now());  // theirs for a while yet, if they come back
 		// The NPCs their game ran are nobody's now: the games that have them loaded claim them again. Their spawns go.
 		if (const auto released = npcs.Leave(a_peer.playerId); !released.empty()) {
 			Protocol::NpcOwners told;
@@ -835,6 +841,9 @@ void Server::Run()
 				msg.mades.assign(all.begin() + static_cast<std::ptrdiff_t>(first), all.begin() + static_cast<std::ptrdiff_t>(end));
 				send(a_key, Protocol::Encode(msg), true);
 			}
+		}
+		if (auto all = followers.All(); !all.empty()) {
+			send(a_key, Protocol::Encode(Protocol::FollowerOwners{ std::move(all) }), true);
 		}
 		if (auto all = npcs.All(); !all.empty()) {
 			send(a_key, Protocol::Encode(Protocol::NpcOwners{ .full = true, .owners = std::move(all) }), true);
@@ -1482,7 +1491,12 @@ void Server::Run()
 				Protocol::NpcOwners refused;
 				// Blows the last runner dealt with no health said since (NpcFates::TakeUnsaid), to the claimant by hitter.
 				std::map<std::uint32_t, Protocol::NpcHits> unsaid;
-				for (const auto& claim : msg->claims) {
+				for (auto claim : msg->claims) {
+					// One that follows two players goes with its owner alone (FollowerBook): the other's game has it, no more.
+					const auto follows = claim.key.IsSpawn() ? 0 : followers.Owner(claim.key.id);
+					if (claim.why == Protocol::ClaimWhy::kFollower && follows != 0 && follows != a_peer.playerId) {
+						claim.why = Protocol::ClaimWhy::kHave;
+					}
 					// Who ran it: a death in that game a moment after it lost the NPC still counts (NpcFates::DEATH_GRACE).
 					const auto was = npcs.Owner(claim.key);
 					switch (npcs.Claim(a_peer.playerId, claim, now)) {
@@ -1758,6 +1772,10 @@ void Server::Run()
 			if (auto msg = Protocol::DecodeNpcDeaths(a_data); msg && !msg->full) {
 				const auto          now = Clock::now();
 				Protocol::NpcDeaths late;
+				for (auto& death : msg->deaths) {
+					const bool follower = !death.key.IsSpawn() && followers.Owner(death.key.id) != 0;
+					death.flags = static_cast<std::uint8_t>((death.flags & ~Protocol::kDeathFollower) | (follower ? Protocol::kDeathFollower : 0));
+				}
 				std::erase_if(msg->deaths, [&](const Protocol::NpcDeath& a_death) {
 					const auto taken = fates.Died(a_peer.playerId, npcs.Owner(a_death.key), a_death, now);
 					if (taken == NpcFates::Death::kLate) {
@@ -1982,6 +2000,12 @@ void Server::Run()
 				std::erase_if(msg->npcs, [&](const Protocol::NpcKey& a_npc) { return !npcs.Runs(a_peer.playerId, a_npc); });
 				msg->player = a_peer.playerId;
 				broadcast(Protocol::Encode(*msg), true, &a_key);
+			}
+			break;
+		case MT::kFollowers:
+			// Each game says all of its player's; everyone hears whose each is when that changed (the sayer too: its answer).
+			if (const auto msg = Protocol::DecodeFollowers(a_data); msg && a_peer.followerBudget.Take(Clock::now()) && followers.Say(a_peer.playerId, msg->ids)) {
+				broadcast(Protocol::Encode(Protocol::FollowerOwners{ followers.All() }), true, nullptr);
 			}
 			break;
 		case MT::kPlayerHits:
@@ -2236,6 +2260,9 @@ void Server::Run()
 	auto                        nextBookSizes = Clock::now();
 	std::vector<TransportEvent> events;
 	while (!stopRequested) {
+		if (followers.Lapse(Clock::now())) {
+			broadcast(Protocol::Encode(Protocol::FollowerOwners{ followers.All() }), true, nullptr);
+		}
 		if (options.bookSizes.count() > 0 && Clock::now() >= nextBookSizes) {
 			nextBookSizes = Clock::now() + options.bookSizes;
 			log(std::format("server: books players={} connections={} identities={} refs={} npcs={} gear={} fates={} rides={} talks={} loot={} "

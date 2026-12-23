@@ -137,6 +137,8 @@ namespace
 		case V::kRelease:
 		case V::kDied:
 		case V::kKeep:
+		case V::kFollower:
+		case V::kDismiss:
 		case V::kTalk:
 		case V::kUntalk:
 		case V::kUse:
@@ -375,6 +377,7 @@ int main(int argc, char* argv[])
 	bool                             replayToldDone = false;
 	// spawn: the NPCs its game made, each an id of its own (FF as a game's are, never used twice) and its base
 	std::map<std::uint32_t, std::uint32_t> spawns;
+	std::set<std::uint32_t>                followers;  // follower: its player's
 	std::map<std::uint32_t, std::uint32_t> kept;  // keep: the placed NPCs it runs as a game does, and their bases
 	std::uint32_t                          nextSpawn = 0xFF000800;
 	std::uint32_t                          spawnSequence = 0;
@@ -409,6 +412,10 @@ int main(int argc, char* argv[])
 		return scriptFrom ? std::chrono::duration<double>(a_now - *scriptFrom).count() : 0.0;
 	};
 	const auto key = [](std::uint32_t a_ref) { return Protocol::NpcKey{ a_ref, 0 }; };
+
+	const auto sendFollowers = [&] {
+		Net::Send(peer, Protocol::Encode(Protocol::Followers{ .ids = { followers.begin(), followers.end() } }), true);
+	};
 
 	const auto sendKnock = [&](Protocol::KnockPhase a_phase, Protocol::KnockKind a_kind, Clock::time_point a_now) {
 		Protocol::Knocks knocks;
@@ -616,6 +623,15 @@ int main(int argc, char* argv[])
 					kept.erase(a_action.ref);
 				}
 			}
+			break;
+		case V::kFollower:
+		case V::kDismiss:
+			if (a_action.verb == V::kFollower) {
+				followers.insert(a_action.ref);
+			} else {
+				followers.erase(a_action.ref);
+			}
+			sendFollowers();
 			break;
 		case V::kKeep:
 			kept[a_action.ref] = a_action.item;
@@ -977,6 +993,13 @@ int main(int argc, char* argv[])
 								if (watched.contains(owner.key.id) && owner.key.spawner == 0) {
 									std::cout << std::format("owner {:08X} player {}{}", owner.key.id, owner.owner, owner.owner == playerId ? " (ours)" : "") << std::endl;
 								}
+							}
+						}
+						break;
+					case Protocol::MessageType::kFollowerOwners:
+						if (const auto msg = Protocol::DecodeFollowerOwners(data)) {
+							for (const auto& owner : msg->owners) {
+								std::cout << std::format("follower {:08X} player {}{}", owner.id, owner.player, owner.player == playerId ? " (ours)" : "") << std::endl;
 							}
 						}
 						break;

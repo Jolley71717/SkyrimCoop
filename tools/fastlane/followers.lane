@@ -1,0 +1,117 @@
+# One owner for each follower (docs/DESIGN.md, "Followers"): our player hires a man a friend already has, so ours waits,
+# keeps the hire, is saved as if nobody had told him to, and follows again when the friend lets him go. A friend's own can't be
+# hired, nor his body opened. And ours that shows a friend's follower is not led far from home.
+#   tools\fastlane\fastlane.ps1 followers
+# Stand anywhere, with no follower: the lane jumps to a test hall and to Riverwood. It writes and loads a save of its own,
+# SkyrimCoopLane, and no other. Load a save after it. About seven minutes.
+# Without this feature the step `second` fails: the server names no owner, and ours goes along with our player.
+title a follower has one owner, a second player's waits, and nobody's is led far from home
+
+step setup
+need game
+dev console coc WarehouseBookshelves
+wait 6
+expect engine 14 3d == 1 60
+dev console 00013486.moveto player -- the innkeeper's man of Riverwood
+expect engine 00013486 3d == 1 10
+dev followers
+expect reply ' ours=none waiting=none .* hired=0$' -- our player has no follower
+
+step hire
+need game
+bot friend --radius 60 --seconds 170 --do '2:follower:13486;130:dismiss:13486'
+log FRIEND bot:friend 'welcomed as player ([0-9]+)'
+wait until bot:friend 'follower 00013486 player $FRIEND .ours.' 20
+wait 2
+dev followers
+expect reply ' owners=00013486:$FRIEND '
+dev use 00013486
+expect engine 00013486 talking == 1 10 -- our player talks with the friend's follower
+dev followers
+expect reply ' hired=1$' -- the game's own count (engine): its dialogue offers no hire
+dev pad button b
+wait 2
+dev pad button b
+expect engine 00013486 talking == 0 15
+wait 2
+dev followers
+expect reply ' hired=0$' -- given back
+
+step second
+need game
+dev console 00013486.setplayerteammate 1 -- set-up: hired all the same, as a script would
+dev console 00013486.setrelationshiprank player 3
+dev console cqf DialogueFollower SetFollower 00013486
+wait until game 'Followers: our 00013486 waits' 15
+wait 2
+dev followers
+expect reply ' ours=00013486 waiting=00013486:1 .*owners=00013486:$FRIEND ' -- ours still, and the engine's own value says he waits
+
+step saved
+need game
+dev console save SkyrimCoopLane -- set-up
+wait 6
+dev followers
+expect reply ' waiting=00013486:1 ' -- told again after it
+dev console load SkyrimCoopLane
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait until game 'Followers: our 00013486 waits' 15 -- the save has him following, so he is told anew
+dev followers
+expect reply ' ours=00013486 waiting=00013486:1 '
+
+step let-go
+need game
+wait until bot:friend 'do dismiss 13486' 140
+wait until game 'Followers: our 00013486 follows again' 15
+dev followers
+expect reply 'us=([0-9]+) ours=00013486 waiting=none owners=00013486:\1 ' -- ours in the session too
+expect exit bot:friend 0
+dev console cqf DialogueFollower DismissFollower 0 0 -- set-up
+wait 4
+dev followers
+expect reply ' ours=none .*owners=none .*hired=0$'
+
+step body
+need game
+bot second --radius 60 --seconds 45 --do '2:follower:13486;7:claim:13486:follower;7.5:keep:13486:13479;20:died:13486'
+log SECOND bot:second 'welcomed as player ([0-9]+)'
+wait until bot:second 'owner 00013486 player $SECOND .ours.' 20
+wait until bot:second 'do died 13486' 30
+expect engine 00013486 dead == 1 10
+wait 3
+dev followers
+expect reply ' shut=00013486' -- a friend's follower's body is not ours to search
+expect exit bot:second 0
+
+step led
+need game
+dev console coc Riverwood -- outdoors
+wait 8
+expect engine 14 3d == 1 60
+dev console 00013482.moveto player -- set-up: the smith, his home here for the lane
+expect engine 00013482 3d == 1 10
+set HX 'describe 00013482' ' x=(-?[0-9.]+)'
+dev console tcl -- set-up: our player flies, whatever the ground
+bot leader --radius 60 --seconds 90 --do '2:follower:13482;7:claim:13482:follower;7.5:keep:13482:13475;25:place:0:$WS:${X-4000}:$Y:$Z;35:place:0:$WS:${X-8000}:$Y:$Z;45:place:0:$WS:${X-12000}:$Y:$Z;55:place:0:$WS:${X-16000}:$Y:$Z'
+log LEADER bot:leader 'welcomed as player ([0-9]+)'
+wait until bot:leader 'owner 00013482 player $LEADER .ours.' 20
+wait 3
+dev npcs 00013482
+expect reply ' local=00013482 .* role=copy ' -- our own shows the friend's
+wait until bot:leader 'do place' 40
+dev console player.setpos x ${X-4000} -- our player goes with them
+wait 10
+dev console player.setpos x ${X-8000}
+wait 10
+dev console player.setpos x ${X-12000}
+wait 10
+dev console player.setpos x ${X-16000}
+wait until game 'our own 00013482, led away by a friend.s, is sent home' 20
+wait 4
+expect engine 00013482 3d == 0 -- out of what is loaded here
+expect engine 00013482 x == $HX -- at home, as he was
+dev npcs 00013482
+expect reply ' local=FF[0-9A-F]{6} .* role=copy ' -- and a copy shows the friend's
+dev console tcl
+expect exit bot:leader 0

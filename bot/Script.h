@@ -51,6 +51,8 @@
 //   release HEX            lets go of it, for another game to run (a hand-over)
 //   died HEX [PLAYER]      that NPC, which the bot runs (claim it first), died in its game, by the bot's hand or that player's
 //                          (0: nobody's) (NpcDeaths)
+//   follower HEX           that NPC is its player's follower (kFollowers: whose each is comes back, printed), run or not
+//   dismiss HEX            and no longer
 //   talk HEX               talks with that NPC (Talk on, again every 2 s)
 //   untalk HEX             no longer (Talk off)
 //   place CELL WORLD X Y Z stands in that cell, or outside in that worldspace (hex, the other 0), now: as after a journey
@@ -152,6 +154,8 @@ namespace BotScript
 		kRelease,
 		kDied,
 		kKeep,
+		kFollower,
+		kDismiss,
 		kTalk,
 		kUntalk,
 		kUse,
@@ -453,6 +457,11 @@ namespace BotScript
 			}
 		} else if (verb == "release" || verb == "talk" || verb == "untalk" || verb == "failquest") {
 			a.verb = verb == "failquest" ? Verb::kFailQuest : verb == "release" ? Verb::kRelease : verb == "talk" ? Verb::kTalk : Verb::kUntalk;
+			if (n != 1 || !Hex(a_words[1], a.ref)) {
+				return bad(std::format("{} HEX", verb));
+			}
+		} else if (verb == "follower" || verb == "dismiss") {
+			a.verb = verb == "follower" ? Verb::kFollower : Verb::kDismiss;
 			if (n != 1 || !Hex(a_words[1], a.ref)) {
 				return bad(std::format("{} HEX", verb));
 			}
