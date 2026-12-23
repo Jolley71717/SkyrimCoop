@@ -47,6 +47,9 @@ namespace LootSync
 	// did not take (kLootAnswer).
 	void Heard(const Protocol::LootBatch& a_batch);
 	void CaughtUp(const Protocol::LootCaughtUp& a_msg);
+
+	// A friend's spawn is gone from its world (NpcSync heard it; its copyLock not held): the moves at its body are forgotten.
+	void SpawnGone(const Protocol::NpcKey& a_spawn);
 	void Answered(const Protocol::LootBatch& a_batch);
 
 	// A save was loaded (its co-save read first) or a new game started: the world's ledger is the save's (none for a new

@@ -1791,6 +1791,30 @@ namespace DevCommands
 		//                   +5D0E30)
 		//   headUp          how far its head is above its place, in units: about 120 standing, half that on one knee, near 0
 		//                   lying; none without a head
+		//   scripts         how many scripts the script machine has bound to it
+		std::string ScriptsOn(RE::Actor* a_actor)
+		{
+			const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			if (!policy) {
+				return "none";
+			}
+			const auto          handle = policy->GetHandleForObject(a_actor->GetFormType(), a_actor);
+			RE::BSSpinLockGuard guard{ vm->attachedScriptsLock };
+			const auto          it = vm->attachedScripts.find(handle);
+			int                 count = 0;
+			if (it != vm->attachedScripts.end()) {
+				for (const auto& script : it->second) {
+					const auto object = script.get();
+					const auto type = object ? object->GetTypeInfo() : nullptr;
+					const std::string_view name = type ? type->GetName() : "";
+					// A script that only names the actor has the game make one of its own type for it: no script of the actor's.
+					count += !name.empty() && _stricmp(name.data(), "Actor") != 0 && _stricmp(name.data(), "ObjectReference") != 0 ? 1 : 0;
+				}
+			}
+			return std::to_string(count);
+		}
+
 		void AddBlow(std::vector<std::pair<std::string, std::string>>& a_fields, RE::Actor* a_actor)
 		{
 			const auto add = [&](std::string a_key, std::string a_value) { a_fields.emplace_back(std::move(a_key), std::move(a_value)); };
@@ -1815,6 +1839,7 @@ namespace DevCommands
 			const auto root = a_actor->Get3D(false);
 			const auto head = root ? root->GetObjectByName("NPC Head [Head]") : nullptr;
 			add("headUp", head ? std::format("{:.0f}", head->world.translate.z - a_actor->GetPositionZ()) : "none");
+			add("scripts", ScriptsOn(a_actor));
 		}
 
 		// The nearest loaded actor (our player, or one in high or middle-high process) whose name, in lower case, holds a_name:

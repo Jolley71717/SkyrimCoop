@@ -1,0 +1,178 @@
+# A quest that ends an essential NPC's protection and kills it (the game's own KillEssential, or the same done by hand) kills
+# it in every game, and nothing else a friend does kills an essential one (docs/DESIGN.md, "NPC health and deaths"). Before,
+# the game that ran the NPC only answered that it lived, and a quest of the friend's could wait for that death for ever.
+# First the friend's side, by a real quest script: the College's stage 99 takes the Arch-Mage's protection off and kills him
+# while a friend's game runs him; he goes out marked as that (flags C4), and the console's kill of him before does not go out
+# at all. The Companions' quest (C04, stage 30) does it by clearing the alias that protects their Harbinger, and he goes out so too;
+# it stands for every quest that clears an alias first, and is begun there by the console, not played up to it. Then
+# the side that runs the NPC, by the bot's word, which stands in for a friend's quest: a real killing blow, a plain script's
+# kill and an older game's guess leave the inn's essential keeper alive, the marked kill does not, and she is still dead in a
+# save. The Jarl of Whiterun, whom a running quest of this game holds essential, stays alive after the marked kill too, and
+# the log names that quest. Last, a kill with a plain killer: our player's own
+# dagger kills a man our game runs, whom no friend hit, and the friend hears it was our player (before, nobody). About six minutes.
+#   tools\fastlane\fastlane.ps1 killess
+# A step called setup looks at who must be there and whose game runs them: one that is not is no verdict on the mod (exit 4).
+# Stand anywhere: the lane jumps to Riverwood's inn, to Dragonsreach and to a test hall (set-up). It writes and loads a save of its own,
+# SkyrimCoopLaneKill, and no other. Load a save after it.
+title a quest's kill of an essential NPC in a friend's game kills it here, and nothing less does
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+dev console 0001C1B8.moveto player -- set-up: the Arch-Mage, essential by his own record
+dev console 0001C1B8.setrestrained 1 -- set-up: he stays. Only slowed (speedmult), he was still gone from here in one turn
+wait 4
+expect engine 0001C1B8 essential == 1 10
+bot mage --radius 60 --seconds 50 --do '8:claim:1C1B8;8.5:keep:1C1B8:1C19F'
+wait until bot:mage 'welcomed as player 2' 15
+wait until bot:mage 'owner 0001C1B8 player 2 .ours.' 25
+dev console 0001C1B8.setrestrained 0 -- set-up: the friend's game runs him now, and places him here
+dev console 0001C1B8.moveto player -- set-up: back beside us, had he gone to the door
+wait 3
+expect engine 0001C1B8 3d == 1 15 -- he is here
+dev npcs 0001C1B8
+expect reply ' role=copy .*dead=0 ' -- a copy here
+
+step theirs
+need game
+dev console 0001C1B8.kill -- the console's kill, his protection on
+wait until game 'NPCs: copy 0001C1B8 is essential here: a kill no blow explains' 10 -- refused, as alone
+dev console startquest MG06 -- set-up
+wait 2
+dev console setstage MG06 99 -- the quest's own script: SetEssential(false), then Kill
+wait until bot:mage 'player 1 hits 0001C1B8 flags' 15
+expect bot:mage has 'player 1 hits 0001C1B8 flags C4' -- known for certain, no guess
+expect game has 'NPCs: script QF_MG06_[0-9A-Fa-f]+ took 0001C1B8.s protection off and kills it'
+expect exit bot:mage 0
+wait until game 'Players: player 2 left' 10
+
+step setup
+need game
+dev console 0001A68F.moveto player -- set-up: the Harbinger, essential by a quest's alias, not by his record
+wait 4
+expect engine 0001A68F essential == 1 10
+bot harb --radius 60 --seconds 40 --do '8:claim:1A68F;8.5:keep:1A68F:1A68E'
+wait until bot:harb 'welcomed as player 3' 15
+wait until bot:harb 'owner 0001A68F player 3 .ours.' 25
+dev console 0001A68F.moveto player -- set-up: back beside us, had he gone to the door
+wait 3
+dev npcs 0001A68F
+expect reply ' role=copy .*dead=0 ' -- a copy here
+
+step cleared
+need game
+dev console startquest C04 -- set-up
+wait 2
+dev console setstage C04 30 -- the quest's own script: the alias cleared, Kill, then Disable
+wait until game 'NPCs: script .* took 0001A68F.s protection off and kills it' 10 -- (none: the save did not fill the quest's aliases)
+wait until bot:harb 'player 1 hits 0001A68F flags' 15
+expect bot:harb has 'player 1 hits 0001A68F flags C4'
+expect exit bot:harb 0
+wait until game 'Players: player 3 left' 10
+
+step setup
+need game
+expect engine 00013485 3d == 1 20 -- the inn's keeper
+expect engine 00013485 essential == 1
+bot blows --radius 60 --seconds 45 --do '10:hit:13485:5000:power:killing;18:hit:13485:0:script;22:hit:13485:0:script:essential'
+wait until bot:blows 'welcomed as player 4' 15
+wait 4
+dev npcs 00013485
+expect reply ' role=run .*dead=0 ' -- our game runs her
+
+step less
+need game
+wait until game 'NPCs: player 4.s killing blow 1 on 00013485 left it alive here' 25 -- a real blow: she goes down
+wait until game 'NPCs: player 4.s script kill of 00013485 refused' 20 -- a plain script's kill
+expect exit bot:blows 0 -- (the third, an older game's guess, came at 22 s)
+expect game count 'NPCs: player 4.s script kill of 00013485 refused' == 2 -- refused too
+expect engine 00013485 dead == 0 -- alive after all three
+expect engine 00013485 essential == 1
+wait until game 'Players: player 4 left' 10
+
+step lifted
+need game
+bot quest --radius 60 --seconds 30 --do '10:hit:13485:0:lifted'
+wait until bot:quest 'welcomed as player 5' 15
+wait until game 'NPCs: 00013485, essential here, killed as a friend.s quest' 25
+expect engine 00013485 dead == 1 10 -- dead (engine state)
+wait until bot:quest 'npc 00013485 died killer 0' 10 -- and told so, nobody's
+expect exit bot:quest 0
+wait until game 'Players: player 5 left' 10
+
+step kept
+need game
+dev console save SkyrimCoopLaneKill
+wait until game 'Save: saving .SkyrimCoopLaneKill' 10
+wait 8
+dev console load SkyrimCoopLaneKill
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60 -- our player is back in it, drawn
+wait 10
+expect engine 00013485 dead == 1 20 -- dead in the save too
+
+step setup
+need game
+dev console coc WhiterunDragonsreach -- set-up
+wait 6
+expect engine 14 3d == 1 60
+expect engine 0001A677 3d == 1 20 -- the Jarl
+expect engine 0001A677 essential == 1 -- his record does not say so: a quest's alias does
+bot jarl --radius 60 --seconds 30 --do '12:hit:1A677:0:lifted'
+wait until bot:jarl 'welcomed as player 6' 15
+wait 4
+dev npcs 0001A677
+expect reply ' role=run .*dead=0 ' -- our game runs him
+
+step held
+need game
+wait until game 'NPCs: player 6.s quest.s kill of 0001A677, essential here, refused: a running quest here needs it alive: alias [0-9]+ of quest' 25
+expect exit bot:jarl 0
+dev npcs 0001A677
+expect reply ' role=run .*dead=0 ' -- alive, and ours to run
+expect engine 0001A677 essential == 1 -- as he was
+wait until game 'Players: player 6 left' 10
+
+step setup
+need game
+dev console coc WarehouseBookshelves -- set-up: a test hall, nobody there to see it
+wait 6
+expect engine 14 3d == 1 60
+dev console set killmoverandom to 0 -- set-up: a plain blow, no kill move
+dev console set killmove to 0
+dev console player.additem 0001397E 1 -- set-up: a dagger
+dev console player.equipitem 0001397E
+wait 1
+dev pad button x 100 -- set-up: drawn
+wait 3
+dev where
+expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- our player's dagger is out
+dev console 0001348A.setav speedmult 1
+dev console 0001348A.moveto player 0 100 0 -- set-up: the sawmill's man of Riverwood, an arm's length off
+wait 3
+expect engine 0001348A 3d == 1 10
+bot plain --radius 300 --seconds 45
+wait until bot:plain 'welcomed as player 7' 15
+wait until game 'Players: player 7.s stand-in [0-9A-F]{8} placed' 15
+dev console 0001348A.moveto player 0 100 0
+wait 1
+dev npcs 0001348A
+expect reply ' role=run .*dead=0 .* essential=0 ' -- our game runs him, alive, and no quest keeps him so
+dev console 0001348A.setav health 1 -- set-up: the next blow kills him, however weak the dagger
+dev lookat 0001348A aim
+wait 2
+dev lookat stop
+expect engine 0001348A dead == 0
+
+step byus
+need game
+dev pad trigger r 1 150 -- one plain blow of our player's own (in this step: a step reads only what is said after it begins)
+expect engine 0001348A dead == 1 5 -- it struck him dead (engine state); red here alone is a blow that missed, no verdict on the mod
+wait until game 'NPCs: 0001348A died here \(killer: player [0-9]+' 10
+expect game has 'NPCs: 0001348A died here \(killer: player 1; the engine.s killer 00000014, the last friend.s hit none\)' -- by the engine's word, not by a last hit
+wait until bot:plain 'npc 0001348A died killer [0-9]+' 5
+expect bot:plain has 'npc 0001348A died killer 1$' -- the friend is told it was our player
+expect exit bot:plain 0
+wait until game 'Players: player 7 left' 10

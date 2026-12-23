@@ -64,6 +64,7 @@ namespace LootSync
 		LootRules::Waiting             waiting;
 		LootRules::TakenBook           taken;
 		LootRules::EmptyWatch          empty;
+		LootRules::HolderWatch         holderWatch;  // which body each run-time id was, for the two above
 		LootRules::SpawnBook           spawnBook;  // friends' spawns' bodies: their moves, for a copy placed again
 		LootRules::StolenBook          stolenBook;  // what the holder shown in our container menu holds stolen, by whom from
 		std::unordered_set<RE::FormID> vendorChests;  // every faction's merchant container
@@ -496,6 +497,16 @@ namespace LootSync
 			return cell && cell->IsAttached();
 		}
 
+		// A holder about to be read or changed: another body than the one last seen under its id owes nothing of it.
+		void Meet(RE::TESObjectREFR* a_holder)
+		{
+			const auto id = a_holder->GetFormID();
+			if (FormIds::IsRuntime(id) && holderWatch.Another(id, a_holder->GetHandle().native_handle())) {
+				taken.Forget(id);
+				empty.Forget(id);
+			}
+		}
+
 		// Makes a move of the session's here, or says why not now.
 		LootRules::Verdict Make(const LootEntry& a_move)
 		{
@@ -522,6 +533,7 @@ namespace LootSync
 				}
 				return LootRules::Verdict::kWait;
 			}
+			Meet(ref);
 			NoteThread("a container's inventory changed");
 			// Its inventory as this game makes it when the place loads (its leveled roll), before the move goes in.
 			(void)ref->GetInventoryChanges();
@@ -659,6 +671,7 @@ namespace LootSync
 			if (!ref || !item || a_event.count == 0) {
 				return;
 			}
+			Meet(ref);
 			const auto holder = HolderOf(ref);
 			const auto barter = Bartering(a_now);
 			const auto itemFacts = ItemOf(item, a_event.take ? Player() : ref, a_event.uniqueID);
@@ -826,6 +839,7 @@ namespace LootSync
 			outbox.clear();
 			catching.clear();
 			empty.Clear();
+			holderWatch.Clear();
 			spawnBook.Clear();
 			stolenBook.Clear();
 		}
@@ -1050,6 +1064,12 @@ namespace LootSync
 		++counts.caughtUp;
 		logs::info("Loot: caught up with the session's moves from {} to {} (ask {}; {} made here, {} waiting for their holder)", a_msg.from, a_msg.next, a_msg.ask,
 			counts.caughtUpMade, waiting.Size());
+	}
+
+	void SpawnGone(const Protocol::NpcKey& a_spawn)
+	{
+		std::lock_guard guard{ stateLock };
+		spawnBook.Gone({ a_spawn.id, a_spawn.spawner });
 	}
 
 	void Answered(const Protocol::LootBatch& a_batch)

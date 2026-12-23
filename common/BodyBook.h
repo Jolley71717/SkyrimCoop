@@ -133,7 +133,12 @@ namespace BodyBook
 			std::erase_if(fellBy, [&](const auto& a_entry) { return a_entry.second.player == a_player; });
 		}
 
-		void Forget(const Protocol::NpcKey& a_key) { kept.erase(a_key); }
+		// The NPC is no more (its key may be the next spawn's): where it lay, and whose word its rest was.
+		void Forget(const Protocol::NpcKey& a_key)
+		{
+			kept.erase(a_key);
+			fellBy.erase(a_key);
+		}
 		void Clear()
 		{
 			kept.clear();

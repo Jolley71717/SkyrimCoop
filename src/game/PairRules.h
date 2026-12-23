@@ -715,17 +715,6 @@ namespace PairRules
 		}
 	};
 
-	// Which player an NPC's death here is said to be by (0: none). a_engine: whom the engine names, by their player (0 inside: an
-	// NPC), none when it names nobody: a kill move's kill can come with no killer (seen for our player's, begun by the rig).
-	// a_move: whom the engine named while the victim was in that move (SetInKillMove). a_hit: the friend whose hit it took last.
-	[[nodiscard]] constexpr std::uint32_t DeathBy(std::optional<std::uint32_t> a_engine, std::optional<std::uint32_t> a_move, std::uint32_t a_hit)
-	{
-		if (a_engine && *a_engine != 0) {
-			return *a_engine;
-		}
-		return !a_engine && a_move ? *a_move : a_hit;
-	}
-
 	// What was heard of the engine while it was asked to play a pair (Pairs.cpp's hooks), and which of its checks said no.
 	struct Asked
 	{

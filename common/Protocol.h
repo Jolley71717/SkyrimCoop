@@ -2056,10 +2056,14 @@ namespace Protocol
 		kHitKilling = 1 << 4,   // it brought the copy to nothing: the NPC dies of it
 		kHitKillMove = 1 << 5,  // a kill move (the copy died in our player's paired animation)
 		kHitScript = 1 << 6,    // a kill of the copy no blow explains (a script's Kill or KillEssential, the console's kill):
-		                        // the NPC dies of it where it is not essential, else only with kHitEssential (refused otherwise:
+		                        // the NPC dies of it where it is not essential, else only with kHitLifted (refused otherwise:
 		                        // Skyrim alone only knocks it down); its killer is the hitter's player with kHitKilling, else none
-		kHitEssential = 1 << 7, // with kHitScript only: a KillEssential (the copy was essential here until the kill): it dies
-		                        // even where it is essential
+		kHitEssential = 1 << 7, // with kHitScript only: a KillEssential; it dies where it is essential too only when it is sure
+		                        // (kHitLifted)
+		kHitLifted = kHitScript | kHitEssential | kHitBash, // the essential kill known for certain: one run of a script there
+		                        // took the NPC's protection off and killed it. Before 0.4.0 kHitEssential alone was said, a guess
+		                        // by time (a kill soon after the protection ended): no reason to kill one essential here. No
+		                        // script's kill is a bash, so an older game reads it as the kHitEssential it knows
 		kHitAllFlags = kHitPower | kHitSneak | kHitBash | kHitSpell | kHitKilling | kHitKillMove | kHitScript | kHitEssential,
 	};
 

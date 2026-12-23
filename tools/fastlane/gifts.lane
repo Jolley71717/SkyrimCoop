@@ -30,7 +30,7 @@ need reply 'quest=DA15 .*completed=0 failed=0 current=0 .*done=(-|0) ' -- DA15 h
 dev quest DA16
 need reply 'quest=DA16 .*completed=0 failed=0 current=0 .*done=(-|0) ' -- DA16 has not begun in this save
 dev keeps awards off -- this PC's player gets no achievement for a test
-expect reply 'awards=off asked=1 exit=1 '
+need reply 'awards=off asked=1 exit=1 '
 dev console coc RiverwoodSleepingGiantInn -- set-up
 wait 6
 expect engine 14 3d == 1 60 -- our player is there, drawn (engine state)

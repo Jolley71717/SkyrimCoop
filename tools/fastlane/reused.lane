@@ -1,0 +1,47 @@
+# A friend's spawn whose form id its game gives to the next NPC it makes (docs/DESIGN.md, "Run-time NPCs"): the copy that
+# showed the old one goes and a new one is placed, whether the old one's end was said (the same kind of NPC too) or not (told
+# by its base). The bot's spawn stands beside it; nothing here belongs to our game. About a minute.
+#   tools\fastlane\fastlane.ps1 reused
+# Stand outdoors on flat open ground with nobody near (cow Tamriel -4 -6).
+title a friend's new spawn under an old one's form id is not shown by the old one's copy
+
+step first
+need game
+bot friend --radius 60 --speed 0 --seconds 75 --do 2:spawn:68D6E;16:respawn:23ABE;30:respawn:23ABE;44:respawn:68D6E:silent;58:despawn -- a horse, a wolf, another wolf, a horse
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait until game 'spawn FF000800 shown by a copy [0-9A-F]{8} of 00068D6E' 15 -- the horse is shown
+log A game 'spawn FF000800 shown by a copy ([0-9A-F]{8}) of 00068D6E'
+expect engine $A 3d == 1 10 -- drawn
+
+step said
+need game
+wait until bot:friend 'spawned FF000800 of 00023ABE again' 20 -- its id is a wolf's now
+wait until game 'spawn FF000800 shown by a copy [0-9A-F]{8} of 00023ABE' 10 -- a wolf is placed for it
+log B game 'spawn FF000800 shown by a copy ([0-9A-F]{8}) of 00023ABE'
+expect game has 'the copy $A of .* taken away' -- the horse went first
+expect engine $B 3d == 1 10 -- drawn
+
+step same-kind
+need game
+wait until bot:friend 'spawned FF000800 of 00023ABE again' 20 -- and the next wolf's
+wait until game 'the copy $B of .* taken away' 10 -- the first wolf goes
+wait until game 'spawn FF000800 shown by a copy [0-9A-F]{8} of 00023ABE' 10 -- and a new one is placed
+log C game 'spawn FF000800 shown by a copy ([0-9A-F]{8}) of 00023ABE'
+expect engine $C 3d == 1 10 -- drawn
+
+step silent
+need game
+wait until bot:friend 'spawned FF000800 of 00068D6E again, its old one' 20 -- a horse's again, with no word of the wolf's end
+wait until game 'spawn FF000800 shown by a copy [0-9A-F]{8} of 00068D6E' 10 -- a horse is placed
+log D game 'spawn FF000800 shown by a copy ([0-9A-F]{8}) of 00068D6E'
+expect game has 'the copy $C of .* taken away' -- the wolf went first
+expect engine $D 3d == 1 10 -- drawn
+dev npcs
+expect reply ' keysReused=3 ' -- three times, no more
+
+step gone
+need game
+wait until game 'the copy $D of .* taken away' 25 -- its end said, no new one: it goes
+wait 5
+dev npcs
+expect reply ' keysReused=3 '

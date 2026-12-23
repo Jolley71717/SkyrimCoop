@@ -562,3 +562,96 @@ TEST("made server: two of one alias shared apart that come near: the later's mak
 	CHECK(earlier.owners[0].owners == std::vector<Protocol::NpcOwner>({ { bos.key, 0 } }));
 	CHECK(f.LoggedSoon("stands as the twin of player 1's FF000801"));
 }
+
+// The key of a made NPC that is gone may be its maker's next one's: nothing kept of the old one is the new one's.
+namespace
+{
+	// Ada's made NPC, shared with Bo; what is to be known of it; it is gone, and another is made under its id.
+	template <class Between>
+	void MadeAgain(Fixture& a_f, const NpcMade& a_made, Between&& a_between)
+	{
+		a_f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { a_made } }));
+		(void)a_f.fake->Settle();
+		a_between();
+		(void)a_f.fake->Settle();
+		MadeSource gone = a_made.source;
+		gone.flags = static_cast<std::uint8_t>(gone.flags | Protocol::kMadeGone);
+		a_f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { NpcMade{ a_made.key, gone } } }));
+		a_f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { a_made.key, Protocol::ClaimWhy::kRelease } } }));
+		(void)a_f.fake->Settle();
+		a_f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { a_made } }));
+		(void)a_f.fake->Settle();
+	}
+}
+
+TEST("made server: one let go of dead, said gone and made again under its id (its maker loaded a save) is kept as made: a joiner hears it, and its own end goes to the others")
+{
+	Fixture f;
+	AllIn(f, 2);
+	const auto bandit = Made(0xFF000801, 1, Placed(LVL_BANDIT, Protocol::BODY_PERSON, 0.0f));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { bandit } }));
+	REQUIRE(f.fake->Settle());
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { bandit.key, 0, 0 } } }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { bandit.key, Protocol::ClaimWhy::kGone } } }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { bandit } }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { bandit.key, Protocol::ClaimWhy::kRelease } } }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { bandit } }));
+	REQUIRE(f.fake->Settle());
+	(void)HeardBy(f, 2);
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
+	REQUIRE(f.fake->Settle());
+	const auto joiner = HeardBy(f, 3);
+	REQUIRE(joiner.mades.size() == 1u);
+	CHECK(joiner.mades[0].mades == std::vector<NpcMade>({ bandit }));
+	auto gone = bandit;
+	gone.source.flags = static_cast<std::uint8_t>(gone.source.flags | Protocol::kMadeGone);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { gone } }));
+	REQUIRE(f.fake->Settle());
+	const auto other = HeardBy(f, 2);
+	REQUIRE(other.mades.size() == 1u);
+	CHECK(other.mades[0].mades[0].source.Gone());
+}
+
+TEST("made server: a made NPC under the id of one that died and is gone is alive: its own death is told")
+{
+	Fixture f;
+	AllIn(f, 2);
+	const auto bandit = Made(0xFF000801, 1, Placed(LVL_BANDIT, Protocol::BODY_PERSON, 0.0f));
+	const auto died = Protocol::Encode(Protocol::NpcDeaths{ .deaths = { Protocol::NpcDeath{ .key = bandit.key } } });
+	MadeAgain(f, bandit, [&] { f.fake->Deliver(1, died); });
+	std::size_t told = 0;
+	for (const auto& packet : f.fake->Take(2)) {
+		told += Protocol::PeekType(packet) == Protocol::PeekType(Protocol::Encode(Protocol::NpcDeaths{ .runner = 1, .deaths = { Protocol::NpcDeath{ .key = bandit.key } } })) ? 1 : 0;
+	}
+	REQUIRE(told == 1u);  // the first one's
+	f.fake->Deliver(1, died);
+	REQUIRE(f.fake->Settle());
+	told = 0;
+	for (const auto& packet : f.fake->Take(2)) {
+		told += Protocol::PeekType(packet) == Protocol::PeekType(died) ? 1 : 0;
+	}
+	CHECK(told == 1u);  // and the second one's
+}
+
+TEST("made server: loot at a made NPC's body is taken when the old one's end and the new one under its id come in one message")
+{
+	Fixture f;
+	AllIn(f, 2);
+	const auto bandit = Made(0xFF000801, 1, Placed(LVL_BANDIT, Protocol::BODY_PERSON, 0.0f));
+	MadeSource gone = bandit.source;
+	gone.flags = static_cast<std::uint8_t>(gone.flags | Protocol::kMadeGone);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { bandit } }));
+	REQUIRE(f.fake->Settle());
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { NpcMade{ bandit.key, gone }, bandit } }));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(1);
+	Protocol::LootBatch batch;
+	batch.entries = { Protocol::LootEntry{ .holderId = bandit.key.id, .itemId = 0xF, .count = 5, .spawner = 1 } };
+	f.fake->Deliver(2, Protocol::Encode(batch));
+	REQUIRE(f.fake->Settle());
+	std::size_t heard = 0;
+	for (const auto& packet : f.fake->Take(1)) {
+		heard += Protocol::PeekType(packet) == MT::kRemoteLoot ? 1 : 0;
+	}
+	CHECK(heard == 1u);
+}

@@ -8,7 +8,7 @@ title a character from another start gets the story the session has finished, up
 step setup
 need game
 dev keeps awards off -- this PC's player gets no achievement for a test
-expect reply 'awards=off asked=1 exit=1 '
+need reply 'awards=off asked=1 exit=1 '
 dev session leave
 wait 3
 bot ben --radius 200 --script '$LANES\story.bot' --seconds 330 -- a session far into the story
