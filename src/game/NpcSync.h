@@ -100,6 +100,8 @@ namespace NpcSync
 	[[nodiscard]] std::optional<Protocol::NpcKey>                                  KeyOf(RE::Actor* a_actor);
 	[[nodiscard]] std::uint32_t                                                    RunnerOf(const Protocol::NpcKey& a_key);
 	[[nodiscard]] std::vector<std::pair<Protocol::NpcKey, RE::NiPointer<RE::Actor>>> RunActors();
+	// Every actor that shows a shared NPC here, whoever runs it: the NPC itself, or a friend's spawn's copy. Main thread.
+	[[nodiscard]] std::vector<std::pair<Protocol::NpcKey, RE::NiPointer<RE::Actor>>> ShownActors();
 	// The copies this game moves by their runners' states now, with their actors (knockdowns: src/game/Knocks.h). Main
 	// thread.
 	[[nodiscard]] std::vector<std::pair<Protocol::NpcKey, RE::NiPointer<RE::Actor>>> CopyActors();

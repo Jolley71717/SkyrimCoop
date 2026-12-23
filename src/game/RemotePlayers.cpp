@@ -264,6 +264,7 @@ namespace RemotePlayers
 			bool                                faceGivenUp = false;
 			std::uint64_t                       faceRemakes = 0;
 			Clock::time_point                   faceRemakeAfter{};
+			std::vector<RE::ActorHandle>        foes;  // FoesOf it, until they are turned on the next one
 			// Its face tint (Face::Tint, the dark face's fix): the colour it is given, when it is next looked at (its 3D may
 			// be built again), the face materials given it and whether that was said.
 			std::uint32_t                       tintColor = 0;
@@ -1990,6 +1991,13 @@ namespace RemotePlayers
 			return best;
 		}
 
+		bool HasBody(const RE::TESRace* a_race, bool a_female)
+		{
+			const auto sex = a_female ? RE::SEXES::kFemale : RE::SEXES::kMale;
+			const auto named = [](const char* a_path) { return a_path && *a_path; };
+			return a_race->skin && named(a_race->skeletonModels[sex].GetModel()) && named(a_race->behaviorGraphs[sex].GetModel());
+		}
+
 		StandInRules::RaceFacts RaceFactsOf(RE::FormID a_race, bool a_female)
 		{
 			const auto race = a_race != 0 && !FormIds::IsRuntime(a_race) ? RE::TESForm::LookupByID<RE::TESRace>(a_race) : nullptr;
@@ -2001,7 +2009,8 @@ namespace RemotePlayers
 				.preset = BaseFor(a_race, a_female) != nullptr,
 				.faceHead = race->data.flags.any(RE::RACE_DATA::Flag::kFaceGenHead),
 				.faceRace = faceRace,
-				.faceRacePreset = faceRace != 0 && BaseFor(faceRace, a_female) != nullptr };
+				.faceRacePreset = faceRace != 0 && BaseFor(faceRace, a_female) != nullptr,
+				.ownBody = HasBody(race, a_female) };
 		}
 
 		bool IsStandInBase(const RE::TESBoundObject* a_base)
@@ -2409,6 +2418,35 @@ namespace RemotePlayers
 			return FitOf(a_remote, a_preset, false) == FaceRules::Fit::kOwn ? FaceRules::Hash(*a_remote.face) : 0;
 		}
 
+		// Its friend is a beast now: nothing of their face, their skin or their body's shape goes on it (Face, RaceMenu, HeadShape).
+		bool IsBeast(const Remote& a_remote) { return a_remote.shownAs && a_remote.shownAs->beast; }
+
+		// Those our game runs that fight the stand-in of a friend who changes: turned on the one placed for their new body.
+		std::vector<RE::ActorHandle> FoesOf(RE::Actor* a_standIn)
+		{
+			std::vector<RE::ActorHandle> out;
+			const auto                   handle = a_standIn ? a_standIn->GetHandle() : RE::ActorHandle{};
+			for (const auto& [key, actor] : NpcSync::RunActors()) {
+				if (handle && actor->GetActorRuntimeData().currentCombatTarget == handle) {
+					out.push_back(actor->GetHandle());
+				}
+			}
+			return out;
+		}
+
+		void TurnFoes(std::uint32_t a_id, Remote& a_remote, RE::Actor* a_actor)
+		{
+			if (a_remote.foes.empty() || !a_actor->Is3DLoaded()) {
+				return;
+			}
+			std::size_t turned = 0;
+			for (const auto& handle : std::exchange(a_remote.foes, {})) {
+				const auto foe = handle.get();
+				turned += foe && !foe->IsDead() && StandInPeace::TurnOn(foe.get(), a_actor) ? 1 : 0;
+			}
+			logs::info("Players: {} who fought player {} before they changed fight on ({:08X})", turned, a_id, a_remote.standInId);
+		}
+
 		// Whether an actor stands on that copy: a stand-in here, or one on its way out whose 3D may still be built from it.
 		bool CopyInUse(const RE::TESNPC* a_copy)
 		{
@@ -2436,10 +2474,23 @@ namespace RemotePlayers
 				} else {
 					fit = FaceRules::Fit::kGivenUp;  // the game made no copy: its preset's face (Face.cpp says it once)
 				}
+			} else if (IsBeast(a_remote)) {
+				// A beast's body: its race and that race's skin on the copy, no face (its race draws none). The colour of its
+				// body is its friend's as a person, as on their own player; middle grey changes nothing.
+				Protocol::PlayerFace none{ .race = a_remote.shownAs->race, .female = a_remote.looks->female };
+				const auto           race = RE::TESForm::LookupByID<RE::TESRace>(none.race);
+				none.skin = race && race->skin ? race->skin->GetFormID() : 0;
+				none.bodyTint = a_remote.face ? a_remote.face->bodyTint : 0x00808080;
+				const auto copy = Face::CopyFor(a_id, preset, none, a_remote.looks->weight, CopyInUse);
+				if (!copy.base) {
+					a_remote.shownAs = StandInRules::Body{ NORD_RACE, NORD_RACE };  // said by Face.cpp; a person rather than nobody
+				} else {
+					base = copy.base;
+				}
 			}
 			a_remote.fit = fit;
 			a_remote.faceTried = WantedFace(a_remote, preset);
-			if (base != preset) {
+			if (base != preset && !IsBeast(a_remote)) {
 				HeadShape::Give(base, a_remote.head.value_or(HeadShape::Shape{}));  // for its head from the first; none: a copy used again keeps no other's
 			}
 			const auto placed = player->PlaceObjectAtMe(base, false);
@@ -2472,7 +2523,7 @@ namespace RemotePlayers
 			a_remote.standIn = actor->GetHandle();
 			a_remote.base = preset;
 			a_remote.copy = base != preset ? base : nullptr;
-			a_remote.faceShown = a_remote.copy ? FaceRules::Hash(*a_remote.face) : 0;
+			a_remote.faceShown = a_remote.copy && !IsBeast(a_remote) ? FaceRules::Hash(*a_remote.face) : 0;
 			a_remote.weightShown = a_remote.looks->weight;
 			a_remote.watch = {};
 			a_remote.dressed = false;
@@ -2607,6 +2658,9 @@ namespace RemotePlayers
 				++a_remote.faceRemakes;
 				TakeAway(a_id, a_remote, "their face changed");
 				return true;
+			}
+			if (IsBeast(a_remote)) {
+				return false;  // no head to watch or to give a tint
 			}
 			TintStep(a_id, a_remote, a_actor, a_now);
 			if (!a_remote.copy) {
@@ -2987,7 +3041,7 @@ namespace RemotePlayers
 			return;
 		}
 		auto& remote = it->second;
-		// The race it is shown with: a race with no body here (a werewolf's) leaves it the person it was, still standing.
+		// The race it is shown with: one with no body here (a mod's beast this game lacks) leaves it as it was, still standing.
 		auto looks = a_looks;
 		remote.shownAs = StandInRules::BodyFor(RaceFactsOf(a_looks.race, a_looks.female), remote.shownAs, NORD_RACE);
 		looks.race = remote.shownAs->race;
@@ -3005,6 +3059,7 @@ namespace RemotePlayers
 			return;
 		}
 		if (change == StandInRules::Change::kRemake) {
+			remote.foes = FoesOf(remote.standIn.get().get());
 			TakeAway(a_playerId, remote, "their body changed");  // another race, sex or weight: another preset, another body
 		} else {
 			remote.dressed = false;  // the same stand-in, dressed again in the next frame
@@ -3022,8 +3077,10 @@ namespace RemotePlayers
 		if (remote.face && *remote.face == a_face) {
 			return;
 		}
-		if (a_face.race != 0 && !StandInRules::BodyOf(RaceFactsOf(a_face.race, a_face.female), NORD_RACE)) {
-			return;  // a werewolf's: the face they have as a person is kept for the body they are shown with
+		if (a_face.race != 0) {
+			if (const auto body = StandInRules::BodyOf(RaceFactsOf(a_face.race, a_face.female), NORD_RACE); !body || body->beast) {
+				return;  // a werewolf's: the face they have as a person is kept for when they are one again
+			}
 		}
 		remote.face = a_face;
 		logs::info("Players: player {}'s face {:08X}: race {:08X}, {}, {} head parts, {} tints", a_playerId, FaceRules::Hash(a_face), a_face.race,
@@ -3221,8 +3278,11 @@ namespace RemotePlayers
 				remote.nextCellCheck = now + SpaceRules::CELL_CHECK_EVERY;
 				KeepInCell(id, actor.get());
 			}
-			ModLooksStep(id, remote, actor.get(), now);
-			WornShapes::Step(id, actor.get(), remote.shapes);
+			if (!IsBeast(remote)) {
+				ModLooksStep(id, remote, actor.get(), now);
+				WornShapes::Step(id, actor.get(), remote.shapes);
+			}
+			TurnFoes(id, remote, actor.get());
 			if (!remote.dressed) {
 				Dress(id, remote, actor.get());
 			} else if (now >= remote.nextCheck && actor->Is3DLoaded()) {

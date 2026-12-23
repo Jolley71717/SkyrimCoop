@@ -1,6 +1,6 @@
 # A friend joins as a vampire; another becomes a vampire, a werewolf and themselves again (docs/DESIGN.md, "What it is"). Only the races of the character
 # menu have presets to make a stand-in from. A vampire's has none: the friend's stand-in is made from their ordinary race's
-# preset and is of the vampire race all the same. A werewolf's body is not shown yet: the friend stays the person they were.
+# preset and is of the vampire race all the same. A werewolf's has no face and is made without one (more of it: beasts.lane).
 # Before this, a friend of any such race was gone from the others' games. About two and
 # a half minutes.
 #   tools\fastlane\fastlane.ps1 vampire
@@ -41,11 +41,11 @@ expect reply 'found=1 .*race=Skyrim.esm:088794 .*3d=1 face3d=1 .*skinTint=A7867A
 
 step werewolf
 need game
-wait until game 'Players: player [0-9]+.s race 000CDD84 has no body here' 25 -- the friend is a werewolf now
+expect engine $VAMP 3d == 1 5 -- the vampire, still there
+wait until game 'Players: player [0-9]+.s stand-in $VAMP taken away \(their body changed\)' 25 -- the friend is a werewolf now
 wait 5
-expect engine $VAMP 3d == 1 5 -- the same stand-in, never taken away
 dev describe standin
-expect reply 'found=1 .*id=$VAMP .*race=Skyrim.esm:088794 ' -- the person they were
+expect reply 'found=1 .*race=Skyrim.esm:0CDD84 .*3d=1 ' -- and is shown as one (engine state)
 
 step other-race
 need game

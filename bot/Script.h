@@ -76,6 +76,8 @@
 //   act EVENT [MAGNITUDE [DIRECTION]]        its graph takes EVENT, as a player's does (PlayerActions: staggerStart, recoilStart,
 //                                            blockHitStart...); a stagger's size (0 to 2) and way (0 to 1 of a turn)
 //   react HEX EVENT [MAGNITUDE [DIRECTION]]  its blow gave that NPC, which another game runs, a hit reaction (NpcReactions)
+//   hover up|down          it rises or lands, as a vampire lord does (Hover)
+//   npcrace HEX RACEHEX|0  a script in its game gave that NPC that race, or its own back (NpcRace)
 //   knock push|paralysis   it is knocked down where it is (Knocks, the bot's own player)
 //   getup                  gets up: from the furniture it sits in (Sits), from its knock (Knocks), from both when it is in
 //                          both; in neither it is refused, and the bot's exit code is 6 (Held)
@@ -167,6 +169,8 @@ namespace BotScript
 		kAct,
 		kReact,
 		kKnock,
+		kHover,
+		kNpcRace,
 		kGetUp,
 		kDown,
 		kHelp,
@@ -612,6 +616,17 @@ namespace BotScript
 			}
 			a.event = std::string(a_words[at]);
 			a.on = words > at + 1;
+		} else if (verb == "hover") {
+			a.verb = Verb::kHover;
+			if (n != 1 || (a_words[1] != "up" && a_words[1] != "down")) {
+				return bad("hover up|down");
+			}
+			a.on = a_words[1] == "up";
+		} else if (verb == "npcrace") {
+			a.verb = Verb::kNpcRace;
+			if (n != 2 || !Hex(a_words[1], a.ref) || a.ref == 0 || !Hex(a_words[2], a.item)) {
+				return bad("npcrace HEX RACEHEX|0");
+			}
 		} else if (verb == "knock") {
 			a.verb = Verb::kKnock;
 			if (n != 1 || (a_words[1] != "push" && a_words[1] != "paralysis")) {

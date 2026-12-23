@@ -1,0 +1,116 @@
+# Beast forms (docs/DESIGN.md, "Beast forms"): a friend is a werewolf and a person again, a vampire lord in the air and down,
+# an NPC is changed by a script in a friend's game and changed back, one who fought the friend fights the beast, and our own
+# player turns by the game's own power with their gear counted before and after. About five minutes.
+#   tools\fastlane\fastlane.ps1 beasts
+# Stand anywhere: the lane jumps to Riverwood's inn. It needs Dawnguard as the third plugin (it is in every Special Edition). It writes a
+# save of its own (SkyrimCoopLaneBeasts). Load a save after it.
+# Gaps: the friend is a bot, so its bites and howls are not here, and its save is not looked at; the lane reads the NPC's
+# record as our game's save finds it, not the save file.
+title a friend, an NPC and our player turn into beasts and back, and nothing of ours is lost
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+expect engine 00013486 3d == 1 20 -- and the innkeeper's man, a person of the game's own
+
+step werewolf
+need game
+bot ann --radius 60 --do '1:race:13746;18:race:CDD84;40:race:13746' --seconds 62 -- a Nord, a werewolf, a Nord again
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed .*face own' 18 -- the friend as they are
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} taken away \(their body changed\)' 20 -- the friend turns
+wait 5
+set WOLF 'describe standin' 'id=([0-9A-F]{8})'
+dev describe standin
+expect reply 'found=1 .*race=Skyrim.esm:0CDD84 .*3d=1 ' -- a werewolf, drawn (engine state)
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed .*face own' 30 -- and turns back
+wait 4
+dev describe standin
+expect reply 'found=1 .*race=Skyrim.esm:013746 .*3d=1 face3d=1 ' -- the person they were, with their own face
+dev faces
+expect reply 'ourHead=1 .*facesGivenUp=0 ' -- no head was looked for on the beast
+expect exit bot:ann 0
+wait until game 'Players: player [0-9]+ left' 15
+
+step vampire-lord
+need game
+bot lord --radius 60 --race 200283A --do '15:hover:up;28:hover:down' --seconds 45 -- a friend who comes as a vampire lord
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
+wait 5
+dev describe standin
+expect reply 'found=1 .*race=Dawnguard.esm:00283A .*3d=1 ' -- a vampire lord, drawn (engine state)
+dev beasts
+expect reply '(?!.*hover=1 shown=1)active=1' -- on the ground
+wait until bot:lord 'do hover up' 15
+wait 5
+dev beasts
+expect reply 'friend player=[0-9]+ hover=1 shown=1' -- in the air: the graph's own isLevitating (engine state)
+wait until bot:lord 'do hover down' 15
+wait 5
+dev beasts
+expect reply 'friend player=[0-9]+ hover=0 shown=0' -- and down
+expect exit bot:lord 0
+wait until game 'Players: player [0-9]+ left' 15
+
+step npc
+need game
+bot script --radius 60 --do '8:npcrace:13486:CDD84;40:npcrace:13486:0' --seconds 60 -- a script in the friend's game turns the innkeeper's man, and back
+dev describe 00013486
+expect reply 'race=Skyrim.esm:013746 ' -- a Nord before
+wait until game 'Beasts: 00013486 given race 000CDD84' 20
+wait 3
+dev describe 00013486
+expect reply 'race=Skyrim.esm:0CDD84 .*3d=1 ' -- a werewolf here too (engine state)
+dev beasts
+expect reply 'npc=00013486 word=000CDD84 race=000CDD84 ours=000CDD84 record=000CDD84'
+expect reply 'hidden=0 ' -- no save yet
+dev console save SkyrimCoopLaneBeasts
+wait 4
+dev beasts
+expect reply 'hidden=1 ' -- its record was its own for the save
+expect reply 'npc=00013486 word=000CDD84 race=000CDD84 ours=000CDD84 record=000CDD84' -- and the beast's again after
+wait until game 'Beasts: 00013486 given race 00013746' 40 -- changed back there
+wait 3
+dev describe 00013486
+expect reply 'race=Skyrim.esm:013746 .*3d=1 ' -- a Nord again (engine state)
+dev beasts
+expect reply 'npc=00013486 word=00000000 race=00013746 ours=00000000 record=00013746'
+expect exit bot:script 0
+wait until game 'Players: player [0-9]+ left' 15
+
+step ours
+need game
+bot friend --radius 60 --seconds 75 -- who sees what our game says of us
+wait until bot:friend 'looks of player [0-9]+: race ' 15
+dev console player.additem 12E49 1 -- set-up: an iron cuirass, worn
+dev console player.equipitem 12E49
+wait 3
+dev drops count 12E49
+expect reply 'count=[1-9]' -- it is in the bag (engine inventory)
+set ARMOR 'drops count 12E49' 'count=([0-9]+)'
+dev console player.cast 92C48 player voice -- the game's own beast form power
+wait until bot:friend 'looks of player [0-9]+: race 000CDD84' 25 -- the friend hears we are a werewolf
+dev describe 14
+expect reply 'race=Skyrim.esm:0CDD84 ' -- our player is one (engine state)
+dev drops count 12E49
+expect reply 'count=$ARMOR$' -- and has all they had
+dev console setstage 2BA16 100 -- the end of it, as its own timer sets it
+wait until bot:friend 'looks of player [0-9]+: race (?!000CDD84)[0-9A-F]{8}' 30 -- the friend hears we are a person again
+wait 3
+dev drops count 12E49
+expect reply 'count=$ARMOR$' -- no less and no more (engine inventory)
+expect exit bot:friend 0
+wait until game 'Players: player [0-9]+ left' 15
+
+step fight
+need game
+dev console player.setav health 5000 -- set-up: a brawl in an inn does our player no harm
+bot foe --radius 60 --do '1:race:13746;14:hit:13486:1;24:race:CDD84' --seconds 45
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed .*face own' 18
+dev console 00013486.startcombat player -- an enemy of the players
+expect engine 00013486 combat == 1 10
+wait until bot:foe 'do hit' 20 -- the friend strikes them
+wait until game 'Players: [1-9][0-9]* who fought player [0-9]+ before they changed fight on' 25 -- it changes, and the fight goes on with the beast
+expect engine 00013486 combat == 1 2
+expect exit bot:foe 0

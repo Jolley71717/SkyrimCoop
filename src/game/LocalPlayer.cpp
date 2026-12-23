@@ -122,6 +122,13 @@ namespace LocalPlayer
 		return state;
 	}
 
+	bool HasFace()
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto race = player ? player->GetRace() : nullptr;
+		return race && (race->data.flags.any(RE::RACE_DATA::Flag::kFaceGenHead, RE::RACE_DATA::Flag::kPlayable));
+	}
+
 	std::optional<Protocol::PlayerLooks> Looks()
 	{
 		if (!InWorld()) {

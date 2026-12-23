@@ -4122,6 +4122,29 @@ namespace NpcSync
 		return out;
 	}
 
+	std::vector<std::pair<Protocol::NpcKey, RE::NiPointer<RE::Actor>>> ShownActors()
+	{
+		std::vector<std::pair<Protocol::NpcKey, RE::NiPointer<RE::Actor>>> out;
+		std::unordered_set<RE::FormID>                                     seen;
+		const auto add = [&](const Key& a_key, const RE::ActorHandle& a_handle, RE::FormID a_id) {
+			if (auto actor = a_handle.get(); actor && actor->GetFormID() == a_id && !actor->IsDeleted() && seen.insert(a_id).second) {
+				out.emplace_back(a_key, std::move(actor));
+			}
+		};
+		{
+			std::scoped_lock l{ copyLock };
+			for (const auto& [key, copy] : copies) {
+				if (copy.actorId != 0) {
+					add(key, copy.handle, copy.actorId);
+				}
+			}
+		}
+		for (const auto& [key, npc] : loaded) {
+			add(key, npc.handle, npc.id);
+		}
+		return out;
+	}
+
 	bool StruckByUs(RE::FormID a_id)
 	{
 		std::scoped_lock l{ fightLock };

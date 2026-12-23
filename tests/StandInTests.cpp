@@ -550,12 +550,13 @@ TEST("stand-in rules: a race without a preset is shown with its own race on its 
 	constexpr std::uint32_t NORD = 0x00013746;
 	constexpr std::uint32_t IMPERIAL = 0x00013744;
 	constexpr std::uint32_t VAMPIRE = 0x00088844;   // an Imperial vampire: a face, no preset, NAM8 the Imperial race
-	constexpr std::uint32_t WEREWOLF = 0x000CDD84;  // no face, no preset, no NAM8
+	constexpr std::uint32_t WEREWOLF = 0x000CDD84;  // no face, no preset, no NAM8; a skin, a skeleton and a graph
 	constexpr std::uint32_t MODDED = 0x05000D62;    // a mod's race with a face and no preset
 
 	const StandInRules::RaceFacts imperial{ .race = IMPERIAL, .preset = true, .faceHead = true };
 	const StandInRules::RaceFacts vampire{ .race = VAMPIRE, .faceHead = true, .faceRace = IMPERIAL, .faceRacePreset = true };
-	const StandInRules::RaceFacts werewolf{ .race = WEREWOLF };
+	const StandInRules::RaceFacts werewolf{ .race = WEREWOLF, .ownBody = true };
+	const StandInRules::RaceFacts bodiless{ .race = WEREWOLF };  // a mod's race with no skeleton, say
 	const StandInRules::RaceFacts modded{ .race = MODDED, .faceHead = true };
 
 	CHECK((BodyFor(imperial, std::nullopt, NORD) == Body{ IMPERIAL, IMPERIAL }));
@@ -566,12 +567,17 @@ TEST("stand-in rules: a race without a preset is shown with its own race on its 
 	lost.faceRacePreset = false;
 	CHECK((BodyFor(lost, std::nullopt, NORD) == Body{ VAMPIRE, NORD }));
 
-	// A beast form, or a race this game lacks: the person they were, a vampire too, or a Nord when they came as one.
-	CHECK(!BodyOf(werewolf, NORD));
+	// A beast form: its own body, told from a person's (no face, no looks of theirs), whoever they were before.
+	CHECK((BodyFor(werewolf, std::nullopt, NORD) == Body{ WEREWOLF, NORD, true }));
+	CHECK((BodyFor(werewolf, Body{ VAMPIRE, IMPERIAL }, NORD) == Body{ WEREWOLF, NORD, true }));
+	CHECK((BodyFor(imperial, Body{ WEREWOLF, NORD, true }, NORD) == Body{ IMPERIAL, IMPERIAL }));
+
+	// A race that can't stand, or one this game lacks: the person they were, a vampire too, or a Nord when they came as one.
+	CHECK(!BodyOf(bodiless, NORD));
 	CHECK((!BodyOf({}, NORD)));
-	CHECK((BodyFor(werewolf, Body{ IMPERIAL, IMPERIAL }, NORD) == Body{ IMPERIAL, IMPERIAL }));
-	CHECK((BodyFor(werewolf, Body{ VAMPIRE, IMPERIAL }, NORD) == Body{ VAMPIRE, IMPERIAL }));
-	CHECK((BodyFor(werewolf, std::nullopt, NORD) == Body{ NORD, NORD }));
+	CHECK((BodyFor(bodiless, Body{ IMPERIAL, IMPERIAL }, NORD) == Body{ IMPERIAL, IMPERIAL }));
+	CHECK((BodyFor(bodiless, Body{ VAMPIRE, IMPERIAL }, NORD) == Body{ VAMPIRE, IMPERIAL }));
+	CHECK((BodyFor(bodiless, std::nullopt, NORD) == Body{ NORD, NORD }));
 	CHECK((BodyFor({}, std::nullopt, NORD) == Body{ NORD, NORD }));
 }
 

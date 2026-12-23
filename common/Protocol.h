@@ -195,6 +195,7 @@ namespace Protocol
 	//    add beyond the face goes in a message of its own, in parts (kModLook, common/ModLooks.h): the body's sliders, the pictures
 	//    laid over its skin, the shape of its head,
 	//    its bones' changes, what its skin is drawn with, the dyes of what it wears, the shapes of what it wears.
+	//    Beast forms (kHover, kNpcRace; docs/DESIGN.md "Beast forms"): a vampire lord's hovering, and an NPC a script changed.
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -330,6 +331,8 @@ namespace Protocol
 		kAllies = 102,       // both ways, reliable: the NPCs a game runs that follow its player, all of them; the server names the player
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
 		kModLook = 111,     // both ways, reliable: a part of what looks mods add to our player (ModLooks.h); the server names the player
+		kHover = 220,       // both ways, reliable: whether a player, or an NPC its game runs, hovers as a vampire lord does; the server names the player
+		kNpcRace = 221,     // both ways, reliable: a script changed an NPC's race in a game, or gave it its own back; the server names the sender
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -5291,6 +5294,65 @@ namespace Protocol
 	inline constexpr std::size_t LOOK_BYTES = 4 + 8 + 4 + 4 + 1;
 	inline constexpr std::size_t MAX_LOOKS_SIZE = 1 + 4 + 1 + MAX_LOOKS * LOOK_BYTES;
 	static_assert(MAX_LOOKS <= 0xFF && MAX_LOOKS_SIZE <= 1200, "a message of looks stays one datagram");
+
+	// Beast forms (docs/DESIGN.md, "Beast forms"). player: 0 from a game, and for an NPC (key) always; the server names one.
+	struct Hover
+	{
+		std::uint32_t player = 0;
+		NpcKey        key;
+		bool          hovers = false;
+		bool operator==(const Hover&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const Hover& a_msg)
+	{
+		Writer w{ MessageType::kHover };
+		w.U32(a_msg.player);
+		WriteKey(w, a_msg.key);
+		w.U8(a_msg.hovers ? 1 : 0);
+		return w.Data();
+	}
+
+	inline std::optional<Hover> DecodeHover(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Hover msg;
+		msg.player = r.U32();
+		msg.key = ReadKey(r);
+		const auto hovers = r.U8();
+		msg.hovers = hovers == 1;
+		return r.AtEnd() && hovers <= 1 && (msg.player == 0 || msg.key.id == 0) ? std::optional{ msg } : std::nullopt;
+	}
+
+	// race: 0 is its own again.
+	struct NpcRace
+	{
+		std::uint32_t player = 0;
+		NpcKey        key;
+		std::uint32_t race = 0;
+		bool operator==(const NpcRace&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const NpcRace& a_msg)
+	{
+		Writer w{ MessageType::kNpcRace };
+		w.U32(a_msg.player);
+		WriteKey(w, a_msg.key);
+		w.U32(a_msg.race);
+		return w.Data();
+	}
+
+	inline std::optional<NpcRace> DecodeNpcRace(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		NpcRace msg;
+		msg.player = r.U32();
+		msg.key = ReadKey(r);
+		msg.race = r.U32();
+		return r.AtEnd() && msg.key.id != 0 ? std::optional{ msg } : std::nullopt;
+	}
 
 	// More companions than a player can have by far (followers, a horse, summons, raised dead).
 	inline constexpr std::size_t MAX_ALLIES = 32;

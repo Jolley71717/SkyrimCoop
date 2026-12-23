@@ -563,12 +563,15 @@ namespace StandInRules
 	// from. Only the races of the character menu have presets. A race without one is made from the preset of the race it
 	// takes its face from (the race record's NAM8: every vampire race names its own ordinary race there), or a Nord's, and
 	// is given its own race on the copy: the engine takes an actor's race from its base (base +158), as it does for the
-	// game's own vampires. A race whose head is no face of the menu's (a werewolf, a vampire lord, an animal) has no body
-	// here: none, and its friend stays the person they were (docs/DESIGN.md, "Players").
+	// game's own vampires. A race whose head is no face of the menu's (a werewolf, a vampire lord, a mod's beast) goes on a
+	// Nord's preset too, given its race and nothing of a face: the engine builds its body from the race's own skin and
+	// skeleton. One that lacks those, or that this game lacks, has no body here: none, and its friend stays as they were
+	// (docs/DESIGN.md, "Beast forms").
 	struct Body
 	{
 		std::uint32_t race = 0;
 		std::uint32_t preset = 0;
+		bool          beast = false;  // no face, and nothing of the looks that go on a person's body
 
 		bool operator==(const Body&) const = default;
 	};
@@ -580,6 +583,7 @@ namespace StandInRules
 		bool          faceHead = false;     // its head is built from face parts, as a menu character's is
 		std::uint32_t faceRace = 0;         // the race it takes its face from (0: none)
 		bool          faceRacePreset = false;
+		bool          ownBody = false;  // a skin, a skeleton and a behavior graph of its own: an actor of it can stand
 	};
 
 	[[nodiscard]] constexpr std::optional<Body> BodyOf(const RaceFacts& a_race, std::uint32_t a_nord)
@@ -591,7 +595,7 @@ namespace StandInRules
 			return Body{ a_race.race, a_race.race };
 		}
 		if (!a_race.faceHead) {
-			return std::nullopt;
+			return a_race.ownBody ? std::optional{ Body{ a_race.race, a_nord, true } } : std::nullopt;
 		}
 		return Body{ a_race.race, a_race.faceRace != 0 && a_race.faceRacePreset ? a_race.faceRace : a_nord };
 	}
