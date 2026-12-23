@@ -66,6 +66,37 @@ namespace BodyRules
 		return true;
 	}
 
+	// The ragdoll's own bodies of all those found below an actor's root. What it wears or carries hangs there too with a body
+	// of its own, named after the thing in the player's language and by its id in this game's load order ("Weapon Iron
+	// Dagger (0001397E)"): that name is not the race's, and need not be the same for one person in two games. A ragdoll's
+	// bone is known by its blended collision object (T::blended), as in the skeleton of every race of the game, its DLCs and
+	// its Creations; a weapon's, a quiver's or a shield's is a plain one. A skeleton with none blended (a mod's) keeps all.
+	// What a copy is compared by, pushed and laid with.
+	template <class T>
+	void KeepRagdoll(std::vector<T>& a_found)
+	{
+		if (std::ranges::any_of(a_found, [](const T& a_one) { return a_one.blended; })) {
+			std::erase_if(a_found, [](const T& a_one) { return !a_one.blended; });
+		}
+	}
+
+	// What the runner says of them: the ragdoll, and what it carries too, since 0.3.2 lays a body only if every body it finds
+	// there, the weapon's too, is named in the rest. Not a carried thing that would keep the whole body from being said: one
+	// whose name another body has (a dagger in each hand), or any where all are more than MAX_BONES.
+	template <class T>
+	void KeepSaid(std::vector<T>& a_found)
+	{
+		auto ragdoll = a_found;
+		KeepRagdoll(ragdoll);
+		const auto all = a_found;
+		std::erase_if(a_found, [&](const T& a_one) {
+			return !a_one.blended && std::ranges::count_if(all, [&](const T& a_other) { return a_other.bone.name == a_one.bone.name; }) > 1;
+		});
+		if (a_found.size() > Protocol::MAX_BONES || a_found.size() < ragdoll.size()) {
+			a_found = std::move(ragdoll);
+		}
+	}
+
 	// The bones a body sends: every one or none. None when there are none, more than MAX_BONES, one unnamed or not
 	// finite, or two of one name.
 	[[nodiscard]] inline std::optional<std::vector<Protocol::Bone>> Whole(const std::vector<Protocol::Bone>& a_bones)
@@ -81,16 +112,60 @@ namespace BodyRules
 		return a_bones;
 	}
 
-	// Whether a copy whose ragdoll has a_here can be laid from a rest of a_there: every bone here is named in it once (a
-	// rest may name more: another game's skeleton can have bones this one lacks), and no two here share a name.
+	// Whether a copy whose ragdoll has a_here can be laid from a rest of a_there, and if not, why and for which bone here:
+	// every bone here is named in the rest once (a rest may name more: another game's skeleton can have bones this one
+	// lacks), and no two here share a name.
+	enum class Fit : std::uint8_t
+	{
+		kWhole,
+		kNoBones,     // no ragdoll here
+		kTwiceHere,   // two bones here share a name
+		kNotInRest,   // a bone here the rest does not name
+		kTwiceInRest  // one the rest names more than once
+	};
+	struct Fitting
+	{
+		Fit           fit = Fit::kWhole;
+		std::uint32_t name = 0;  // the bone's (NameHash)
+	};
+	[[nodiscard]] inline Fitting FitOf(const std::vector<Protocol::Bone>& a_here, const std::vector<Protocol::Bone>& a_there)
+	{
+		if (a_here.empty()) {
+			return { Fit::kNoBones, 0 };
+		}
+		const auto named = [](const std::vector<Protocol::Bone>& a_bones, std::uint32_t a_name) {
+			return std::count_if(a_bones.begin(), a_bones.end(), [&](const Protocol::Bone& a_bone) { return a_bone.name == a_name; });
+		};
+		for (const auto& bone : a_here) {
+			if (named(a_here, bone.name) > 1) {
+				return { Fit::kTwiceHere, bone.name };
+			}
+		}
+		for (const auto& bone : a_here) {
+			if (const auto times = named(a_there, bone.name); times != 1) {
+				return { times == 0 ? Fit::kNotInRest : Fit::kTwiceInRest, bone.name };
+			}
+		}
+		return {};
+	}
 	[[nodiscard]] inline bool LaysWhole(const std::vector<Protocol::Bone>& a_here, const std::vector<Protocol::Bone>& a_there)
 	{
-		if (a_here.empty() || !Distinct(a_here)) {
-			return false;
+		return FitOf(a_here, a_there).fit == Fit::kWhole;
+	}
+	[[nodiscard]] inline std::string_view Say(Fit a_fit)
+	{
+		switch (a_fit) {
+		case Fit::kNoBones:
+			return "no ragdoll here";
+		case Fit::kTwiceHere:
+			return "two bones here share a name";
+		case Fit::kNotInRest:
+			return "the rest does not name a bone here";
+		case Fit::kTwiceInRest:
+			return "the rest names a bone twice";
+		default:
+			return "whole";
 		}
-		return std::all_of(a_here.begin(), a_here.end(), [&](const Protocol::Bone& a_bone) {
-			return std::count_if(a_there.begin(), a_there.end(), [&](const Protocol::Bone& a_other) { return a_other.name == a_bone.name; }) == 1;
-		});
 	}
 
 	// The farthest any bone named in both lies from its other (none named in both: none).

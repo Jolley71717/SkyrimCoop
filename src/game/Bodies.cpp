@@ -39,11 +39,15 @@ namespace Bodies
 		std::uint32_t ourId = 0;
 		bool          active = false;
 
-		// A ragdoll bone: its name and pose, and its body here.
+		// A body below an actor's root: its name and pose, its body here, and whether it is the ragdoll's (KeepRagdoll).
 		struct BoneBody
 		{
 			Protocol::Bone    bone;
 			RE::bhkRigidBody* body = nullptr;
+			RE::BSFixedString node;
+			bool              blended = false;
+			RE::NiAVObject*   at = nullptr;  // its node, and the nearest one above it with a body of the ragdoll: for the probe,
+			RE::NiAVObject*   on = nullptr;  // good only while the 3D is
 		};
 
 		struct Watch
@@ -79,7 +83,10 @@ namespace Bodies
 
 		// ---- the engine ----
 
-		void FindBones(RE::NiAVObject* a_node, std::vector<BoneBody>& a_out, std::size_t& a_seen, int a_depth)
+		// Every rigid body below a_node, those of worn and carried things too: the engine hangs a weapon under the skeleton with
+		// its mesh's body and names its node "Weapon <its name> (<its form id>)" (+21A4B0; a quiver's the like, +21AD80). In the
+		// game's meshes every bone of a ragdoll has a bhkBlendCollisionObject, no weapon, quiver or shield has one.
+		void FindBones(RE::NiAVObject* a_node, std::vector<BoneBody>& a_out, std::size_t& a_seen, int a_depth, RE::NiAVObject* a_on = nullptr)
 		{
 			if (!a_node || a_depth > MAX_DEPTH || ++a_seen > MAX_NODES) {
 				return;
@@ -90,13 +97,20 @@ namespace Bodies
 						BoneBody one;
 						one.bone.name = BodyRules::NameHash(std::string_view{ a_node->name.c_str() ? a_node->name.c_str() : "" });
 						one.body = body;
+						one.node = a_node->name;
+						one.blended = netimmerse_cast<RE::bhkBlendCollisionObject*>(collision) != nullptr;
+						one.at = a_node;
+						one.on = a_on;
+						if (one.blended) {
+							a_on = a_node;
+						}
 						a_out.push_back(one);
 					}
 				}
 			}
 			if (const auto node = a_node->AsNode()) {
 				for (const auto& child : node->GetChildren()) {
-					FindBones(child.get(), a_out, a_seen, a_depth + 1);
+					FindBones(child.get(), a_out, a_seen, a_depth + 1, a_on);
 				}
 			}
 		}
@@ -108,12 +122,25 @@ namespace Bodies
 			return { f[0] * a_scale, f[1] * a_scale, f[2] * a_scale };
 		}
 
-		// The ragdoll's bones of an actor, with their poses in game units (a bone whose pose is not finite is left out).
-		std::vector<BoneBody> BonesOf(RE::Actor* a_actor)
+		// Which of an actor's bodies: its ragdoll's, those its runner says (KeepSaid), or every one.
+		enum class Take
+		{
+			kRagdoll,
+			kSaid,
+			kAll
+		};
+
+		// An actor's bones, with their poses in game units (a bone whose pose is not finite is left out).
+		std::vector<BoneBody> BonesOf(RE::Actor* a_actor, Take a_take = Take::kRagdoll)
 		{
 			std::vector<BoneBody> found;
 			std::size_t           seen = 0;
 			FindBones(a_actor ? a_actor->Get3D() : nullptr, found, seen, 0);
+			if (a_take == Take::kRagdoll) {
+				BodyRules::KeepRagdoll(found);
+			} else if (a_take == Take::kSaid) {
+				BodyRules::KeepSaid(found);
+			}
 			const auto inverse = RE::bhkWorld::GetWorldScaleInverse();
 			std::vector<BoneBody> out;
 			out.reserve(found.size());
@@ -146,6 +173,14 @@ namespace Bodies
 				out.push_back(one.bone);
 			}
 			return out;
+		}
+
+		// Why a body is not laid whole, for the log: the case and the bone.
+		std::string WhyNot(const BodyRules::Fitting& a_fitting, const std::vector<BoneBody>& a_bones)
+		{
+			const auto it = std::find_if(a_bones.begin(), a_bones.end(), [&](const BoneBody& a_one) { return a_one.bone.name == a_fitting.name; });
+			const auto node = it != a_bones.end() ? it->node.c_str() : nullptr;
+			return std::format("{} ({})", BodyRules::Say(a_fitting.fit), node ? node : "-");
 		}
 
 		// The bone of that name in a list (none: not in it).
@@ -370,7 +405,7 @@ namespace Bodies
 					++counts.gaveUp;
 				}
 				const auto [cell, worldspace] = SpaceOf(actor.get());
-				if (const auto rest = BodyRules::RestOf(key, cell, worldspace, At(actor.get()), JustBones(bones))) {
+				if (const auto rest = BodyRules::RestOf(key, cell, worldspace, At(actor.get()), JustBones(BonesOf(actor.get(), Take::kSaid)))) {
 					outbox.push_back(*rest);
 					++counts.restsSent;
 				} else {
@@ -442,10 +477,10 @@ namespace Bodies
 				return true;
 			}
 			// Whole or not at all: every ragdoll body here is named in the rest once.
-			if (!BodyRules::LaysWhole(here, a_rest.bones)) {
+			if (const auto fitting = BodyRules::FitOf(here, a_rest.bones); fitting.fit != BodyRules::Fit::kWhole) {
 				++counts.partial;
-				logs::info("Bodies: {:08X}'s rest names {} bones, this game's ragdoll has {} not all named in it: left as it lies", a_rest.key.id, a_rest.bones.size(),
-					bones.size());
+				logs::info("Bodies: {:08X}'s rest names {} bones, this game's ragdoll has {}, {}: left as it lies", a_rest.key.id, a_rest.bones.size(), bones.size(),
+					WhyNot(fitting, bones));
 				return true;
 			}
 			for (const auto& one : bones) {
@@ -487,13 +522,13 @@ namespace Bodies
 			// Its bones found again: the move may have rebuilt its 3D (another cell), and the bodies found before it with
 			// it. Still whole, or left (the reference goes back).
 			const auto fresh = BonesOf(actor.get());
-			if (!BodyRules::LaysWhole(JustBones(fresh), a_rest.bones)) {
+			if (const auto fitting = BodyRules::FitOf(JustBones(fresh), a_rest.bones); fitting.fit != BodyRules::Fit::kWhole) {
 				if (ObjectRules::Distance(At(actor.get()), from) > BodyRules::REF_SLACK) {
 					actor->SetPosition(RE::NiPoint3{ from.x, from.y, from.z }, true);
 					ActorEngine::NotePlaced(actor.get());
 				}
 				++counts.partial;
-				logs::info("Bodies: {:08X}'s ragdoll changed as its reference moved: left as it lies", a_rest.key.id);
+				logs::info("Bodies: {:08X}'s ragdoll changed as its reference moved, {}: left as it lies", a_rest.key.id, WhyNot(fitting, fresh));
 				return true;
 			}
 			// Each bone's pose by name from a_from (every one is there: LaysWhole), written with no velocity under the
@@ -555,6 +590,19 @@ namespace Bodies
 			}
 			if (const auto key = NpcSync::KeyOf(actor)) {
 				out += std::format(" runner={} watched={} restWaiting={}", NpcSync::RunnerOf(*key), watches.contains(*key) ? 1 : 0, waiting.HasRest(*key) ? 1 : 0);
+			}
+			// What it wears and carries: each body below its root that is not its ragdoll's, the bone it hangs on, and how far
+			// from that bone its body (Havok) and its node (as drawn) are.
+			for (const auto& one : BonesOf(actor, Take::kAll)) {
+				if (one.blended) {
+					continue;
+				}
+				const auto on = std::ranges::find_if(bones, [&](const BoneBody& a_bone) { return one.on && a_bone.at == one.on; });
+				out += std::format(" carried=\"{}\"", one.node.c_str() ? one.node.c_str() : "");
+				if (on != bones.end()) {
+					out += std::format(" on=\"{}\" bodyOff={:.1f} drawnOff={:.1f}", on->node.c_str() ? on->node.c_str() : "",
+						ObjectRules::Distance(BodyRules::At(one.bone), BodyRules::At(on->bone)), one.at->world.translate.GetDistance(on->at->world.translate));
+				}
 			}
 			return out;
 		}

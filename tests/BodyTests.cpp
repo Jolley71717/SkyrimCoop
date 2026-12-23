@@ -402,6 +402,125 @@ TEST("body bones: a copy is laid only when every ragdoll bone it has is named on
 	CHECK(!BodyRules::LaysWhole({}, there));
 }
 
+namespace
+{
+	// The bodies found below an actor's root: a skeleton's, and what it carries among them.
+	struct Found
+	{
+		Bone bone;
+		bool blended = true;
+	};
+	std::vector<Found> FoundWith(float a_x, const std::vector<std::string_view>& a_carried, bool a_blended = true)
+	{
+		std::vector<Found> found;
+		for (const auto& bone : Skeleton(a_x)) {
+			found.push_back({ bone, a_blended });
+		}
+		for (const auto carried : a_carried) {
+			found.insert(found.begin() + 2, { BoneAt(carried, a_x), false });
+		}
+		return found;
+	}
+	std::vector<Bone> JustBones(const std::vector<Found>& a_found)
+	{
+		std::vector<Bone> bones;
+		for (const auto& one : a_found) {
+			bones.push_back(one.bone);
+		}
+		return bones;
+	}
+	std::vector<Bone> Ragdoll(std::vector<Found> a_found)
+	{
+		BodyRules::KeepRagdoll(a_found);
+		return JustBones(a_found);
+	}
+	std::vector<Bone> Said(std::vector<Found> a_found)
+	{
+		BodyRules::KeepSaid(a_found);
+		return JustBones(a_found);
+	}
+}
+
+TEST("body bones: what a body carries is not of its ragdoll: the same man is laid with a dagger named otherwise in each game")
+{
+	const auto bodies = [](float a_x, std::string_view a_carried) {
+		return Ragdoll(FoundWith(a_x, a_carried.empty() ? std::vector<std::string_view>{} : std::vector{ a_carried }));
+	};
+	const auto runner = bodies(2000.0f, "Weapon Iron Dagger (0001397E)");
+	CHECK(runner == Skeleton(2000.0f));
+	CHECK(BodyRules::LaysWhole(bodies(1000.0f, "Weapon Eisendolch (0001397E)"), runner));   // another language
+	CHECK(BodyRules::LaysWhole(bodies(1000.0f, "Weapon Iron War Axe (00013790)"), runner));  // another weapon worn
+	CHECK(BodyRules::LaysWhole(bodies(1000.0f, "Weapon Iron Dagger (0001397E)"), bodies(2000.0f, "")));  // the runner's dropped his
+	CHECK(bodies(1000.0f, "Weapon Iron Dagger (0001397E)").size() == Skeleton().size());
+}
+
+TEST("body bones: the runner says what a body carries too, so 0.3.2, which looks for its weapon in the rest, still lays it")
+{
+	const auto dagger = std::string_view{ "Weapon Iron Dagger (0001397E)" };
+	const auto old = JustBones(FoundWith(1000.0f, { dagger }));  // what 0.3.2 finds there: every body
+	const auto said = Said(FoundWith(2000.0f, { dagger }));
+	CHECK(said == JustBones(FoundWith(2000.0f, { dagger })));
+	CHECK(BodyRules::LaysWhole(old, said));
+	CHECK(BodyRules::LaysWhole(Ragdoll(FoundWith(1000.0f, {})), said));  // and this one, whatever its copy carries
+	CHECK(BodyRules::Whole(said));
+}
+
+TEST("body bones: a carried thing never keeps a body from being said: one of a name with another, or too many, is left out")
+{
+	const auto dagger = std::string_view{ "Weapon Iron Dagger (0001397E)" };
+	const auto twoAlike = Said(FoundWith(2000.0f, { dagger, dagger }));
+	CHECK(twoAlike == Skeleton(2000.0f));
+	CHECK(BodyRules::Whole(twoAlike));
+	const auto oneMore = Said(FoundWith(2000.0f, { dagger, "Quiver Iron Arrow (0001397D)", dagger }));
+	CHECK(oneMore.size() == Skeleton().size() + 1);  // the quiver is still said
+	// A ragdoll of as many bones as a message holds, and a weapon.
+	std::vector<Found> many;
+	for (std::size_t i = 0; i < Protocol::MAX_BONES; ++i) {
+		many.push_back({ BoneAt("Bone" + std::to_string(i), 1000.0f) });
+	}
+	const auto ragdoll = JustBones(many);
+	many.push_back({ BoneAt(dagger, 1000.0f), false });
+	CHECK(Said(many) == ragdoll);
+	CHECK(BodyRules::Whole(Said(many)));
+}
+
+TEST("body bones: a skeleton with no blended body keeps every one; one all blended loses none")
+{
+	const auto plain = FoundWith(1000.0f, {}, false);
+	CHECK(Ragdoll(plain) == Skeleton());
+	CHECK(Said(plain) == Skeleton());
+	auto twice = plain;
+	twice.push_back(twice.front());
+	CHECK(Said(twice).size() == twice.size());  // not said in part: Whole refuses it
+	CHECK(!BodyRules::Whole(Said(twice)));
+	// The bone colossus of a Creation: its race's own skeleton, 21 bodies, every one blended.
+	std::vector<Found> colossus;
+	for (int i = 0; i < 21; ++i) {
+		colossus.push_back({ BoneAt("Colossus" + std::to_string(i), 1000.0f) });
+	}
+	CHECK(Ragdoll(colossus) == JustBones(colossus));
+	CHECK(Ragdoll({}).empty());
+	CHECK(Said({}).empty());
+}
+
+TEST("body bones: why a body is not laid whole names the case and the bone")
+{
+	using BodyRules::Fit;
+	const auto there = Skeleton(2000.0f);
+	CHECK(BodyRules::FitOf(Skeleton(), there).fit == Fit::kWhole);
+	CHECK(BodyRules::FitOf({}, there).fit == Fit::kNoBones);
+	auto more = Skeleton();
+	more.push_back(BoneAt("NPC Tail1 [Tal1]", 1000.0f));
+	CHECK(BodyRules::FitOf(more, there).fit == Fit::kNotInRest);
+	CHECK(BodyRules::FitOf(more, there).name == BodyRules::NameHash("NPC Tail1 [Tal1]"));
+	auto twice = Skeleton();
+	twice.push_back(twice.back());
+	CHECK(BodyRules::FitOf(twice, there).fit == Fit::kTwiceHere);
+	CHECK(BodyRules::FitOf(twice, there).name == twice.back().name);
+	CHECK(BodyRules::FitOf(Skeleton(), twice).fit == Fit::kTwiceInRest);
+	CHECK(BodyRules::FitOf(Skeleton(), twice).name == twice.back().name);
+}
+
 TEST("body laying: a copy more than CORPSE_SLACK off is laid; a closer one, or one with no bone named in both, is left")
 {
 	const auto there = Skeleton(1000.0f);
