@@ -250,7 +250,12 @@ namespace DevCommands
 			if (what.empty() || what == "status") {
 				return Session::Describe() + " steamPath=" + std::string{ Steam::ApiPath() };
 			}
-			return "error: usage: session [host | join <host[:port]> | leave | status | kick <player> | ban <player> | unban <code> | bans | requests | ask on|off | letin <number> | turnaway <number> | banasker <number>]";
+			// character: the id the game gives a character and writes in its saves' names, 0 for none (HostWorld.h)
+			if (what == "character" && words.size() == 1) {
+				const auto manager = RE::BGSSaveLoadManager::GetSingleton();
+				return std::format("character={:08X}", manager ? manager->currentCharacterID : 0u);
+			}
+			return "error: usage: session [host | join <host[:port]> | leave | status | character | kick <player> | ban <player> | unban <code> | bans | requests | ask on|off | letin <number> | turnaway <number> | banasker <number>]";
 		}
 
 		// log [path | flush]: where this game's log is, and its lines written out now (the fast lane reads it as they come)

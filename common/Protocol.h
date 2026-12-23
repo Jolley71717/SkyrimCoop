@@ -243,7 +243,10 @@ namespace Protocol
 	// 49: a door's or a trap's word says the cell it stands in (RefState::cell, Trap::cell), and the host's game says what its
 	//    world remembers of both when it hosts and after a load (kHostRefs, kHostTraps; docs/DESIGN.md, "The world's record"),
 	//    which world that is (kHostWorld: another one's doors and traps are not the session's any more) and what its game put
-	//    back since (kHostForgot).
+	//    back since (kHostForgot). What a use switched or moved apart from doors is kept too, the last word on each piece
+	//    (UseMark): a use's effects say the cell and whether a quest's (kUseEffects), the host's world says its own
+	//    (kHostMarks), and one who joins or loads is told all of it (kUseMarks). A kept piece that changes later, whoever
+	//    moved it, is said by a game that sees it (kPieceChanges), and told the others (kPieceMarks).
 	// 49: pings and shared waypoints (docs/DESIGN.md "Pings and shared waypoints"): the spot, the actor or the thing a player
 	//    points out (kPing), and the custom marker each player has on their own map (kWaypoint), which the server keeps for
 	//    whoever joins.
@@ -454,10 +457,14 @@ namespace Protocol
 		kHostTraps = 181,    // host -> server, reliable: ... and its traps and claw doors
 		kHostWorld = 182,    // host -> server, reliable: which world its is (a welcome, a load); server -> the host, that heard, and the others when it is another
 		kHostForgot = 183,   // host -> server, reliable: doors, traps and trigger areas its game put back as they were made: no word on them any more
+		kHostMarks = 184,    // host -> server, reliable: its world's pieces that uses switched or moved (UseMark), from its record
 		kJoinRule = 185,          // the host's own game -> server: whether the host is asked before a player is let in
 		kJoinWait = 186,          // server -> one who wants to join: the host is asked; a welcome or a refusal follows
 		kJoinRequests = 187,      // server -> the host's own game: who waits for the host's answer, all of them, on each change
 		kJoinAnswer = 188,        // the host's own game -> server: let one in, turn them away, or ban them
+		kUseMarks = 195,     // server -> client, reliable: the pieces uses switched or moved, to one who joins or loads
+		kPieceChanges = 196, // client -> server, reliable: kept pieces that changed here since a use moved them (UseEffects of no use)
+		kPieceMarks = 197,   // server -> the others, reliable: ... the last words that changed so (UseMarks)
 		kPing = 205,       // both ways, reliable: a player points something out; the server names who (never kept)
 		kWaypoint = 206,   // both ways, reliable: a player's own custom map marker, placed, moved or gone; the server names whose
 		kChat = 210,              // client -> server, reliable: a line our player typed, to the whole session
@@ -1022,9 +1029,12 @@ namespace Protocol
 		std::uint8_t  what = kAnim;
 		std::uint16_t atMs = 0;
 		std::string   event;
+		std::uint32_t cell = 0;       // where it stands (0: none another game could name)
+		bool          quest = false;  // a quest holds the reference: made now, never kept for later (its quest's own to catch up)
 		bool operator==(const UseEffect&) const = default;
 	};
 	inline constexpr std::uint8_t USE_EFFECT_MAX = UseEffect::kDisable;
+	inline constexpr std::uint8_t USE_EFFECT_QUEST = 0x80;  // beside `what` on the wire
 	inline constexpr std::size_t  MAX_USE_EFFECTS = 32;  // in one message (a use's go in as many as it takes)
 	inline constexpr std::size_t  MAX_ANIM_EVENT = 64;   // bytes of an animation event's name
 
@@ -1039,6 +1049,66 @@ namespace Protocol
 		std::vector<UseEffect> effects;
 		bool operator==(const UseEffects&) const = default;
 	};
+
+	// The last word on a piece that uses switched or moved: enabled or not, and the last animation event played on it.
+	struct UseMark
+	{
+		enum On : std::uint8_t
+		{
+			kUnknown = 0,
+			kEnabled = 1,
+			kDisabled = 2,
+		};
+		std::uint32_t ref = 0;
+		std::uint32_t cell = 0;
+		std::uint8_t  on = kUnknown;
+		std::string   event;  // "" for none
+
+		[[nodiscard]] bool Says() const { return on != kUnknown || !event.empty(); }
+		bool               operator==(const UseMark&) const = default;
+	};
+	inline constexpr std::size_t MAX_USE_MARKS = 4096;     // kept, in a session and in a world's record
+	inline constexpr std::size_t MAX_USE_MARK_BATCH = 32;  // in one message (kHostMarks, kUseMarks)
+	struct UseMarks
+	{
+		std::vector<UseMark> marks;
+		bool operator==(const UseMarks&) const = default;
+	};
+
+	[[nodiscard]] inline UseMark MarkOf(const UseEffect& a_effect)
+	{
+		UseMark mark{ .ref = a_effect.ref, .cell = a_effect.cell };
+		if (a_effect.what == UseEffect::kAnim) {
+			mark.event = a_effect.event;
+		} else {
+			mark.on = a_effect.what == UseEffect::kEnable ? UseMark::kEnabled : UseMark::kDisabled;
+		}
+		return mark;
+	}
+
+	// a_new over a_old, each part of its own.
+	[[nodiscard]] inline UseMark MergeUseMark(UseMark a_old, const UseMark& a_new)
+	{
+		a_old.ref = a_new.ref;
+		a_old.cell = a_new.cell != 0 ? a_new.cell : a_old.cell;
+		a_old.on = a_new.on != UseMark::kUnknown ? a_new.on : a_old.on;
+		if (!a_new.event.empty()) {
+			a_old.event = a_new.event;
+		}
+		return a_old;
+	}
+
+	// a_mark without the parts a_parts says.
+	[[nodiscard]] inline UseMark WithoutUseMark(UseMark a_mark, const UseMark& a_parts)
+	{
+		if (a_parts.on != UseMark::kUnknown) {
+			a_mark.on = UseMark::kUnknown;
+		}
+		if (!a_parts.event.empty()) {
+			a_mark.event.clear();
+		}
+		return a_mark;
+	}
 
 	// The server's answer to a report it did not take (kRefRefused), to the reporter alone: every report is answered, so
 	// a game never waits for an echo that is not coming. refId and the parts reported (said*), why, and the session's
@@ -3982,8 +4052,8 @@ namespace Protocol
 		return msg;
 	}
 
-	// kUseEffects: seq, mechanism, a count (1 to MAX_USE_EFFECTS), then each effect: ref, what, atMs, event (a string,
-	// kAnim only). kRemoteUseEffects: playerId first. None for no effect, an effect of no reference, a kind not known, an
+	// kUseEffects: seq, mechanism, a count (1 to MAX_USE_EFFECTS), then each effect: ref, what (with USE_EFFECT_QUEST), cell,
+	// atMs, event (a string, kAnim only). kRemoteUseEffects: playerId first. None for no effect, an effect of no reference, a kind not known, an
 	// animation of no event, or another kind with one.
 	inline std::vector<std::uint8_t> Encode(const UseEffects& a_msg, MessageType a_type)
 	{
@@ -3998,7 +4068,8 @@ namespace Protocol
 		for (std::size_t i = 0; i < count; ++i) {
 			const auto& effect = a_msg.effects[i];
 			w.U32(effect.ref);
-			w.U8(effect.what);
+			w.U8(static_cast<std::uint8_t>(effect.what | (effect.quest ? USE_EFFECT_QUEST : 0)));
+			w.U32(effect.cell);
 			w.U16(effect.atMs);
 			w.Str(effect.what == UseEffect::kAnim ? std::string_view{ effect.event } : std::string_view{}, MAX_ANIM_EVENT);
 		}
@@ -4009,7 +4080,7 @@ namespace Protocol
 	inline std::optional<UseEffects> DecodeUseEffects(std::span<const std::uint8_t> a_data)
 	{
 		const auto type = PeekType(a_data);
-		if (type != MessageType::kUseEffects && type != MessageType::kRemoteUseEffects) {
+		if (type != MessageType::kUseEffects && type != MessageType::kRemoteUseEffects && type != MessageType::kPieceChanges) {
 			return std::nullopt;
 		}
 		Reader r{ a_data };
@@ -4027,7 +4098,10 @@ namespace Protocol
 		for (std::uint8_t i = 0; i < count; ++i) {
 			UseEffect effect;
 			effect.ref = r.U32();
-			effect.what = r.U8();
+			const auto what = r.U8();
+			effect.what = static_cast<std::uint8_t>(what & ~USE_EFFECT_QUEST);
+			effect.quest = (what & USE_EFFECT_QUEST) != 0;
+			effect.cell = r.U32();
 			effect.atMs = r.U16();
 			effect.event = r.Str(MAX_ANIM_EVENT);
 			if (!r.Ok() || effect.ref == 0 || effect.what > USE_EFFECT_MAX || (effect.what == UseEffect::kAnim) == effect.event.empty()) {
@@ -4039,6 +4113,61 @@ namespace Protocol
 			return std::nullopt;
 		}
 		return msg;
+	}
+
+	// kPieceChanges goes as kUseEffects, its use's number, mechanism and moments 0.
+	// kHostMarks, kUseMarks, kPieceMarks: a count (1 to MAX_USE_MARK_BATCH), then each mark: ref, cell, on, event (a string, "" for none).
+	// None for one of no reference, one that says nothing, or an `on` not known.
+	inline std::vector<std::uint8_t> Encode(const UseMarks& a_msg, MessageType a_type)
+	{
+		Writer     w{ a_type };
+		const auto count = (std::min)(a_msg.marks.size(), MAX_USE_MARK_BATCH);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& mark = a_msg.marks[i];
+			w.U32(mark.ref);
+			w.U32(mark.cell);
+			w.U8(mark.on);
+			w.Str(mark.event, MAX_ANIM_EVENT);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<UseMarks> DecodeUseMarks(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kHostMarks && type != MessageType::kUseMarks && type != MessageType::kPieceMarks) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || count == 0 || count > MAX_USE_MARK_BATCH) {
+			return std::nullopt;
+		}
+		UseMarks msg;
+		for (std::uint8_t i = 0; i < count; ++i) {
+			UseMark mark;
+			mark.ref = r.U32();
+			mark.cell = r.U32();
+			mark.on = r.U8();
+			mark.event = r.Str(MAX_ANIM_EVENT);
+			if (!r.Ok() || mark.ref == 0 || mark.on > UseMark::kDisabled || !mark.Says()) {
+				return std::nullopt;
+			}
+			msg.marks.push_back(std::move(mark));
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+
+	inline std::vector<std::vector<std::uint8_t>> UseMarkBatches(const std::vector<UseMark>& a_marks, MessageType a_type)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		for (std::size_t at = 0; at < a_marks.size(); at += MAX_USE_MARK_BATCH) {
+			const auto end = (std::min)(a_marks.size(), at + MAX_USE_MARK_BATCH);
+			out.push_back(Encode(UseMarks{ { a_marks.begin() + static_cast<std::ptrdiff_t>(at), a_marks.begin() + static_cast<std::ptrdiff_t>(end) } }, a_type));
+		}
+		return out;
 	}
 
 	// kQuests, kQuestWorld, kRemoteQuests, kQuestAnswer: playerId (kRemoteQuests only), a count (1 to MAX_QUEST_BATCH), then each

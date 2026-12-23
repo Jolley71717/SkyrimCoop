@@ -37,7 +37,7 @@ namespace NewGame
 	// Leaving the session: the room forgotten. An opening goes on: it is our game's own.
 	void Clear();
 
-	// The game began a new game (SKSE's word), is about to load a save, or has loaded it (after WorldRecord::AfterLoad).
+	// The game began a new game (SKSE's word), is about to load a save, or has loaded it (before WorldRecord::AfterLoad).
 	void Began();
 	void Loading();
 	void Loaded();

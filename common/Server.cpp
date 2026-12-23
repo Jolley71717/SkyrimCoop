@@ -21,6 +21,7 @@
 #include "PrintBook.h"
 #include "TrapBook.h"
 #include "TriggerBook.h"
+#include "UseMarkBook.h"
 #include "QuestBook.h"
 #include "ApartRules.h"
 #include "BodyBook.h"
@@ -238,6 +239,7 @@ namespace
 		// of 16 then 4 a second (a use's go out every half second for 10 s, a few uses at once); past it dropped (said
 		// once, counted): the other games keep what their own stand-in's use did.
 		TokenBucket   useEffectBudget{ 16.0, 4.0 };
+		TokenBucket   pieceBudget{ 160.0, 2.0 };  // kept pieces that changed since; the host says up to the book's most after a load
 		std::uint64_t effectsDropped = 0;
 		// What a player took from the world (docs/DESIGN.md, "Taken from the world"): batches, a burst of 32 then 8 a second
 		// (a game sends at most four a second, each up to 64 entries: an auto-loot mod's sweep); past it dropped (said once,
@@ -489,6 +491,8 @@ void Server::Run()
 	std::vector<std::string>     sessionTable;
 	// The session's word on each door's open state and lock (common/RefBook.h), in the table's numbering: a new session
 	// (its first player in) starts it again with the table.
+	UseMarkBook marks;  // the pieces uses switched or moved (docs/DESIGN.md, "What a use did")
+	bool        marksFullSaid = false;
 	RefBook refs;
 	bool    refsFullSaid = false;
 	bool    triggersFullSaid = false;
@@ -844,9 +848,13 @@ void Server::Run()
 	};
 
 	// Every kept door state to one game, the session's word (player id 0), in the order first reported.
+	// ... and every piece uses switched or moved.
 	const auto sendRefs = [&](const PeerKey& a_to) {
 		for (const auto& state : refs.All()) {
 			send(a_to, Protocol::Encode(state, MT::kRemoteRefState), true);
+		}
+		for (const auto& packet : Protocol::UseMarkBatches(marks.All(), MT::kUseMarks)) {
+			send(a_to, packet, true);
 		}
 	};
 
@@ -999,6 +1007,8 @@ void Server::Run()
 		trapsFullSaid = false;
 		triggers.Clear();      // nor the areas walked into
 		triggersFullSaid = false;
+		marks.Clear();         // nor what uses switched and moved in it
+		marksFullSaid = false;
 		hostWorld.reset();     // nor which world the host was in
 		otherWorld = false;
 		mapBook = {};          // nor the places found in it
@@ -1600,8 +1610,8 @@ void Server::Run()
 			}
 			break;
 		case MT::kUseEffects:
-			// What a use did in its user's game: of the moment, passed on to the others, never kept (a joiner's world is
-			// the host's save's, and a door it moved is a door's state, kept as any other).
+			// What a use did in its user's game: passed on to the others, and the last word on each piece kept for who joins or
+			// loads, but one a quest holds (a door it moved is a door's state, kept as any other).
 			if (auto effects = Protocol::DecodeUseEffects(a_data)) {
 				if (!a_peer.useEffectBudget.Take(Clock::now())) {
 					if (a_peer.effectsDropped++ == 0) {
@@ -1610,7 +1620,34 @@ void Server::Run()
 					break;
 				}
 				effects->playerId = a_peer.playerId;
+				for (const auto& effect : effects->effects) {
+					if (marks.Add(effect) == UseMarkBook::Take::kFull && !std::exchange(marksFullSaid, true)) {
+						log(std::format("server: the session keeps {} pieces uses switched or moved, its most; a new one is not kept", marks.Size()));
+					}
+				}
 				broadcast(Protocol::Encode(*effects, MT::kRemoteUseEffects), true, &a_key);
+			}
+			break;
+		case MT::kPieceChanges:
+			// Kept pieces a game saw change since a use moved them: the last word follows them, for who joins or loads. What
+			// is another now goes to the others: a game that has the piece loaded leaves an animation of it to its own script.
+			if (const auto changes = Protocol::DecodeUseEffects(a_data)) {
+				if (!a_peer.pieceBudget.Take(Clock::now())) {
+					if (a_peer.effectsDropped++ == 0) {
+						log(std::format("server: player {} says what its uses did faster than the server passes it on; dropped (counted after this)", a_peer.playerId));
+					}
+					break;
+				}
+				std::vector<Protocol::UseMark> news;
+				for (const auto& change : changes->effects) {
+					Protocol::UseMark now;
+					if (marks.Follow(change, now); now.Says()) {
+						news.push_back(std::move(now));
+					}
+				}
+				for (const auto& packet : Protocol::UseMarkBatches(news, MT::kPieceMarks)) {
+					broadcast(packet, true, &a_key);
+				}
 			}
 			break;
 		case MT::kPickups:
@@ -1705,6 +1742,7 @@ void Server::Run()
 		case MT::kHostRefs:
 		case MT::kHostTraps:
 		case MT::kHostTriggers:
+		case MT::kHostMarks:
 			// What the host's world remembers from before this session (docs/DESIGN.md, "The world's record"): it fills in
 			// what the session has no word on yet, for the friends here and those who join later. Never said back: it is the
 			// host's own world. No budget: only the host's game says it, and the books hold their most.
@@ -1727,6 +1765,8 @@ void Server::Run()
 					triggers.Clear();
 					triggersFullSaid = false;
 					otherWorld = true;
+					marks.Clear();
+					marksFullSaid = false;
 					broadcast(Protocol::Encode(*now), true, &a_key);
 				}
 				hostWorld = now->world;
@@ -1736,6 +1776,7 @@ void Server::Run()
 					refs.Forget(ref);
 					traps.Forget(ref);
 					triggers.Forget(ref);
+					marks.Forget(ref);
 				}
 			} else if (const auto areas = Protocol::DecodeTriggersDone(a_data); areas && *type == MT::kHostTriggers) {
 				std::vector<std::uint32_t> fresh;
@@ -1748,6 +1789,20 @@ void Server::Run()
 					}
 				}
 				for (const auto& packet : Protocol::TriggerBatches(fresh)) {
+					broadcast(packet, true, &a_key);
+				}
+			} else if (const auto moved = Protocol::DecodeUseMarks(a_data)) {
+				std::vector<Protocol::UseMark> news;
+				for (const auto& mark : moved->marks) {
+					Protocol::UseMark out;
+					const auto        take = marks.Fill(mark, out);
+					if (take == UseMarkBook::Take::kNews) {
+						news.push_back(std::move(out));
+					} else if (take == UseMarkBook::Take::kFull && !std::exchange(marksFullSaid, true)) {
+						log(std::format("server: the session keeps {} pieces uses switched or moved, its most; a new one is not kept", marks.Size()));
+					}
+				}
+				for (const auto& packet : Protocol::UseMarkBatches(news, MT::kUseMarks)) {
 					broadcast(packet, true, &a_key);
 				}
 			} else if (const auto batch = Protocol::DecodeHostRefs(a_data)) {

@@ -80,6 +80,9 @@
 //   swing                  swings its weapon (the graph event attackStart)
 //   use HEX [ITEM:COUNT ...]   uses that mechanism (kActivate), lending those items as a player who holds them does
 //   trigger HEX                walks into a trigger area (a use of kind trigger): the other games set it off
+//   piece HEX on|off|EVENT CELL [quest|later]   says a use of its own enabled or disabled that wall or bridge, or played that
+//                          animation on that pillar or gate (kUseEffects), which stands in CELL; quest: a quest holds it;
+//                          later: no use did, the piece changed by itself since (kPieceChanges)
 //   trap HEX BASE KIND PHASE   says what became of a trap or a claw door's puzzle (kTraps): KIND tripwire, hinge, rockfall,
 //                          breakaway, bear, soulgem, ring or clawdoor; PHASE fired, disarmed or armed, and for a ring
 //                          its position, 1 to 3
@@ -219,6 +222,7 @@ namespace BotScript
 		kRollLevel,
 		kRolled,
 		kTrigger,
+		kPiece,
 		kTake,
 		kPut,
 		kReady,
@@ -651,6 +655,15 @@ namespace BotScript
 			}
 			a.index = static_cast<std::uint8_t>(*kind);
 			a.flags = TrapPhaseOf(*kind, a_words[4]);
+		} else if (verb == "piece") {
+			a.verb = Verb::kPiece;
+			if (n < 3 || n > 4 || !Hex(a_words[1], a.ref) || !Hex(a_words[3], a.item) || a_words[2].empty() || a_words[2].size() > Protocol::MAX_ANIM_EVENT ||
+				(n == 4 && a_words[4] != "quest" && a_words[4] != "later")) {
+				return bad("piece HEX on|off|EVENT CELL [quest|later]");
+			}
+			a.said = std::string{ a_words[2] };
+			a.on = n == 4 && a_words[4] == "quest";
+			a.flags = n == 4 && a_words[4] == "later" ? 1 : 0;
 		} else if (verb == "rolllevel") {
 			a.verb = Verb::kRollLevel;
 			a.on = n == 1;

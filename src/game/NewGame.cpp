@@ -193,13 +193,13 @@ namespace NewGame
 	{
 		beginning = false;
 		watch.Loading();
-		together.Loading(WorldRecord::Number());
+		together.Loading(WorldRecord::World());
 	}
 
 	void Loaded()
 	{
-		if (together.Loaded(WorldRecord::Number())) {
-			logs::info("NewGame: the loaded save is of another world than the new game begun together: the session's world is not its own");
+		if (together.Loaded(WorldRecord::SaveSays())) {
+			logs::info("NewGame: the loaded save is of another world than the new game begun together, or does not say which: the session's world is not its own");
 		}
 	}
 

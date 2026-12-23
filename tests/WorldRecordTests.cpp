@@ -2,6 +2,7 @@
 
 #include "FormTranslate.h"
 #include "ServerFixture.h"
+#include "game/OpeningRules.h"
 #include "game/TriggerRules.h"
 #include "game/WorldRecordRules.h"
 
@@ -217,7 +218,7 @@ TEST("world record: saved and loaded it is the same, by the load order as it is 
 	record.Note(Wire(0x01000020), true);
 	record.Note(Wire(0x02000021));
 	const auto bytes = record.Save();
-	CHECK(bytes.size() == 20 + 3 * Record::DOOR_BYTES + 2 * Record::TRAP_BYTES);
+	CHECK(bytes.size() == 24 + 3 * Record::DOOR_BYTES + 2 * Record::TRAP_BYTES);
 	const auto moved = Record::Load(bytes, [](std::uint32_t a_id) -> std::optional<std::uint32_t> {
 		switch (a_id >> 24) {
 		case 0:
@@ -290,7 +291,7 @@ TEST("world record: the areas set off are saved, by the load order as it is now,
 	CHECK(record.NoteArea(0, CELL) == Record::Noted::kRefused);
 	CHECK(record.NoteArea(0xFF000812, CELL) == Record::Noted::kRefused);
 	const auto bytes = record.Save();
-	CHECK(bytes.size() == 20 + Record::DOOR_BYTES + 4 * Record::AREA_BYTES);
+	CHECK(bytes.size() == 24 + Record::DOOR_BYTES + 4 * Record::AREA_BYTES);
 	const auto same = Record::Load(bytes, Same);
 	REQUIRE(same);
 	CHECK(same->Save() == bytes);
@@ -320,7 +321,7 @@ TEST("world record: a save from before the areas were kept knows of none, and it
 	record.Note(Door(0x10, RefState::kYes));
 	record.Note(Wire(0x20));
 	auto old = record.Save();
-	old.resize(old.size() - 4);  // version 1 ended with its traps
+	old.resize(old.size() - 8);  // version 1 ended with its traps
 	const auto loaded = Record::Load(old, Same, 1);
 	REQUIRE(loaded);
 	CHECK(loaded->Doors() == 1);
@@ -414,8 +415,8 @@ TEST("world record: past their most no area is added, which is said once, and a 
 	Record none;
 	none.world = 7;
 	auto tooMany = none.Save();
-	tooMany[tooMany.size() - 3] = 0x21;  // 8448 of them
-	tooMany.resize(tooMany.size() + 0x2100 * Record::AREA_BYTES, 1);
+	tooMany[tooMany.size() - 7] = 0x21;  // 8448 of them, ahead of the count of pieces
+	tooMany.insert(tooMany.end() - 4, 0x2100 * Record::AREA_BYTES, 1);
 	CHECK(!Record::Load(tooMany, Same));
 }
 
@@ -1070,6 +1071,138 @@ TEST("server: a door's cell is kept with its word and goes to every game")
 	const auto traps = TrapsIn(packets);
 	REQUIRE(traps.size() == 1);
 	CHECK(traps[0].entries[0].cell == CELL);
+}
+
+TEST("record: a save's own number says which world it is, whoever's save it is")
+{
+	WorldRecordRules::WorldNumber number;
+	CHECK(!number.Loaded(7, false, true, 100));  // the first load: no world before
+	CHECK(number.Running(101) == 7);
+	CHECK(!number.Loaded(7, true, true, 102));  // a character renamed since: the same world
+	CHECK(number.Loaded(8, false, true, 103));  // another world, though nobody knows whose
+	CHECK(number.Running(104) == 8);
+	CHECK(number.Loaded(7, false, true, 105));  // and back
+}
+
+TEST("record: a save with no number goes on with the one running in a session, but for another character's or a new game")
+{
+	WorldRecordRules::WorldNumber number;
+	CHECK(!number.Loaded(0, false, true, 100));  // the first load
+	CHECK(number.Running(101) == 100);
+	CHECK(!number.Loaded(0, false, true, 102));  // from before there was a number, or not read: a reload after a death
+	CHECK(number.Running(103) == 100);
+	CHECK(number.Loaded(7, false, true, 104));
+	CHECK(!number.Loaded(0, false, true, 105));
+	CHECK(number.Running(106) == 7);
+	CHECK(number.Loaded(0, true, true, 107));  // known to be another character's
+	CHECK(number.Running(108) == 107);
+	number.New(109);
+	CHECK(number.Running(110) == 109);
+	CHECK(!number.Loaded(0, false, true, 111));
+	CHECK(number.Running(112) == 109);
+	// With no session: its own number from now on, or two characters played one after the other would share a world for good.
+	CHECK(number.Loaded(0, false, false, 113));
+	CHECK(number.Running(114) == 113);
+	CHECK(number.Loaded(7, false, false, 115));
+	CHECK(!number.Loaded(7, true, false, 116));  // a save's own number stands, session or not
+	CHECK(number.Running(117) == 7);
+	WorldRecordRules::WorldNumber none;
+	CHECK(none.Running(5) == 5);
+	CHECK(none.Running(6) == 5);
+}
+
+TEST("record: a save with no number goes on with the one running, but is not known to be the world begun together")
+{
+	WorldRecordRules::WorldNumber number;
+	WorldRecordRules::LoadedSave  save;
+	OpeningRules::Together        together;
+	const auto                    load = [&](std::optional<std::uint64_t> a_saved, bool a_reverted = true) {
+		together.Loading(number.Running(100));
+		if (a_reverted) {
+			save.Reverted();
+		}
+		if (a_saved) {
+			save.Read(*a_saved);
+		}
+		const bool ended = together.Loaded(save.Says(number.Running(101)));
+		number.Loaded(save.Take(), false, true, 102);  // in a session, and nobody knows whose save it is
+		return ended;
+	};
+	number.New(7);
+	together.Set(true);
+	CHECK(!load(7));  // the same game's own save
+	CHECK(!load(std::nullopt, false));  // a load that failed with the world still there
+	CHECK(together.On());
+	CHECK(load(std::nullopt));  // another character's from before 0.4.0, made in its opening
+	CHECK(!together.On());
+	CHECK(number.Running(103) == 7);  // the number says nothing of it
+	together.Set(true);
+	CHECK(load(8));
+	CHECK(number.Running(104) == 8);
+}
+
+TEST("record: a cell put back forgets its trigger areas and its pieces, and neither is left when the world is another")
+{
+	Record record;
+	record.world = 7;
+	CHECK(record.Empty());
+	CHECK(record.NoteArea(0x30, CELL) == Record::Noted::kNew);
+	CHECK(!record.Empty());
+	record.Note(Protocol::UseMark{ .ref = 0x40, .cell = CELL, .on = Protocol::UseMark::kDisabled });
+	record.Note(Protocol::UseMark{ .ref = 0x41, .cell = OTHER_CELL, .on = Protocol::UseMark::kDisabled });
+	const auto back = Record::Load(record.Save(), Same);
+	REQUIRE(back);
+	CHECK(back->Areas() == 1u);
+	CHECK(back->Marks() == 2u);
+	auto gone = record.ForgetMade(CELL);
+	std::ranges::sort(gone);
+	CHECK((gone == std::vector<std::uint32_t>{ 0x30, 0x40 }));
+	CHECK(record.Areas() == 0u);
+	CHECK(record.Marks() == 1u);
+	CHECK(!record.Empty());
+	CHECK(record.NoteArea(0x31, CELL) == Record::Noted::kNew);
+	record.Clear();
+	CHECK(record.Empty());
+}
+
+TEST("record: the session's words are held back until every number the host said has come back")
+{
+	WorldRecordRules::WorldHold hold;
+	CHECK(!hold.Old());
+	hold.Changed(true);  // no session, or a friend's game
+	CHECK(!hold.Old());
+	CHECK(!hold.Another());
+	CHECK(!hold.Say());
+	hold.Welcomed(true);
+	CHECK(hold.Old());
+	CHECK(hold.Say());
+	CHECK(!hold.Say());
+	CHECK(hold.Old());
+	hold.Back();
+	CHECK(!hold.Old());
+	hold.Changed(false);  // the same world loaded again
+	CHECK(hold.Old());
+	CHECK(!hold.Another());
+	CHECK(hold.Say());
+	hold.Changed(true);  // another before that came back
+	CHECK(hold.Say());
+	hold.Changed(false);  // and that one loaded again
+	hold.Back();
+	CHECK(hold.Another());
+	CHECK(hold.Say());
+	hold.Back();
+	CHECK(hold.Old());
+	CHECK(hold.Another());
+	hold.Back();
+	CHECK(!hold.Old());
+	CHECK(!hold.Another());
+	hold.Back();  // one too many counts for nothing
+	hold.Changed(true);
+	CHECK(hold.Say());
+	CHECK(hold.Old());
+	hold.Welcomed(false);
+	CHECK(!hold.Old());
+	CHECK(!hold.Another());
 }
 
 TEST("server: another character loaded while hosting: the last world's doors and traps are the session's no more")

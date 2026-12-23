@@ -137,8 +137,8 @@ namespace OpeningRules
 
 	// Whether the new game we are in was started from the waiting room: its world is the others' too, so what the session
 	// knows stands when our player comes out of the opening. Of that world alone: a load of another one ends it, a load of the
-	// same (a death in the opening) does not. A world is told by its number (WorldRecord::Number), and a loaded save's is known
-	// only once the save has been read.
+	// same (a death in the opening) does not. A world is told by its number (WorldRecord::World), and a loaded save's is the one
+	// it says itself (WorldRecord::SaveSays): one that says none may be another character's, whatever number our record goes on with.
 	class Together
 	{
 	public:
@@ -150,7 +150,7 @@ namespace OpeningRules
 		}
 		// A save is about to load over the world of that number, and is read.
 		void Loading(std::uint64_t a_world) { before = before.value_or(a_world); }
-		// Whether this ended it.
+		// ... and says its own world is a_world, 0 for no word of it. Whether this ended it.
 		bool Loaded(std::uint64_t a_world)
 		{
 			const auto was = std::exchange(before, std::nullopt);

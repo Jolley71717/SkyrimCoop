@@ -24,6 +24,7 @@
 #include "game/HelpBoxes.h"
 #include "game/Keeps.h"
 #include "game/FriendMarkers.h"
+#include "game/HostWorld.h"
 #include "game/LooseObjects.h"
 #include "game/GameThread.h"
 #include "game/LoadOrder.h"
@@ -212,8 +213,9 @@ namespace
 		RemotePlayers::ForgetStandIns();
 		SharedRolls::AfterLoad();
 		Conversations::BeforeLoad();
-		WorldRecord::NewGame();
-		WorldObjects::AfterLoad();
+		HostWorld::New();
+		const bool other = WorldRecord::NewGame();
+		WorldObjects::AfterLoad(other);
 		QuestSync::AfterLoad();
 		QuestRewards::AfterLoad();
 		WorldClock::AfterLoad();
@@ -222,7 +224,7 @@ namespace
 		DropSync::NewGame();
 		MapShare::AfterLoad();
 		Pickups::NewGame();
-		Traps::NewGame();
+		Traps::AfterLoad(other);
 		CheckSteam();
 	}
 
@@ -250,6 +252,9 @@ namespace
 		if (mainMenuSince) {
 			mainMenuSince = false;
 			NewWorld("in a world from the main menu with no save loaded: a coc");
+		}
+		if (!loadingSave) {
+			HostWorld::Playing();
 		}
 	}
 
@@ -457,6 +462,7 @@ namespace
 				}
 			}
 			NewGame::Loading();  // whether it is in the opening is read once it is up
+			HostWorld::Loading(MessageText(a_msg));  // whose save it is
 			PathTo::ForgetWorld("a load");  // the player let go: never AI-driven into the loaded world
 			Riding::ForgetWorld();
 			Furniture::ForgetWorld();
@@ -486,6 +492,7 @@ namespace
 			Conversations::BeforeLoad();      // friends' lines' sounds and subtitles go with the world
 			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
+		{
 			HangWatch::SetSaveOrLoad(HangWatch::Phase::kPlay);
 			mainMenuSince = false;
 			loadingSave = false;
@@ -493,9 +500,9 @@ namespace
 			logs::info("Load: {}", a_msg->data ? "done" : "failed");
 			SharedRolls::AfterLoad();
 			RemotePlayers::AfterLoad();  // any stand-in the save brought back goes
-			WorldRecord::AfterLoad();    // the save's record of its doors and traps: the host's is told afresh
-			NewGame::Loaded();           // ... and which world it is: another one is not the new game begun together
-			WorldObjects::AfterLoad();   // the loaded world's doors are the save's: the session's words are asked for again
+			NewGame::Loaded();           // which world the save says it is, before our record goes on with a number of its own: another one, or none said, is not the new game begun together
+			const bool other = WorldRecord::AfterLoad(HostWorld::Loaded(a_msg->data != nullptr), Session::Active());  // we host and this is another world: the session's doors and traps are not its
+			WorldObjects::AfterLoad(other);  // the loaded world's doors are the save's: the session's words are asked for again
 			Keeps::AfterLoad();          // the script engine's functions that take from our player are asked about again
 			QuestSync::AfterLoad();      // ... and its quests: the host says them again, a friend asks for the session's
 			QuestRewards::AfterLoad();   // ... and its quest rewards: what our player got before is of another world
@@ -505,9 +512,10 @@ namespace
 			DropSync::AfterLoad();       // ... and its dropped items: the save's record, told to the session
 			MapShare::AfterLoad();       // what the session found goes on the loaded save's map
 			Pickups::AfterLoad();        // ... and what players took from the world: the session's asked for again
-			Traps::AfterLoad();          // ... and its traps: the session's words asked for again
+			Traps::AfterLoad(other);     // ... and its traps: the session's words asked for again
 			CheckSteam();
 			break;
+		}
 		case SKSE::MessagingInterface::kNewGame:
 			mainMenuSince = false;
 			NewGame::Began();  // in the opening from its first frame

@@ -1,6 +1,8 @@
+#include "game/OldWords.h"
 #include "game/WorldObjects.h"
 
 #include "MainThread.h"
+#include "UseMarkBook.h"
 
 #include "DevLine.h"
 #include "game/ContainerEvent.h"
@@ -25,6 +27,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 // windows.h names GetObject a macro (GetObjectA); a Papyrus variable's GetObject is CommonLib's own.
 #ifdef GetObject
@@ -74,6 +77,7 @@ namespace WorldObjects
 		RefRules::Outbox    outbox;
 		RefRules::Pending   pending;
 		RefRules::LateWords late;
+		OldWords::Doors     words;  // all the session said, and what of it is a last character's world's (kept across loads)
 		RefRules::Again     again;     // reports the server answered busy, to send again
 		RefRules::Settle    settle;    // a friend's use made here: its script runs before the words it caused apply
 		RefRules::OpenWatch watch;     // open states read near our player, for changes no event told of
@@ -92,6 +96,7 @@ namespace WorldObjects
 			std::uint64_t sent = 0;      // reports sent
 			std::uint64_t paced = 0;     // ... of them held a while first (RefRules::Outbox)
 			std::uint64_t heard = 0;     // words of the session
+			std::uint64_t oldWorld = 0;  // ... of a last character's world: not made
 			std::uint64_t applied = 0;   // ... brought a reference here to them
 			std::uint64_t same = 0;      // ... found it so already
 			std::uint64_t waited = 0;    // ... waited for the reference to load
@@ -189,6 +194,16 @@ namespace WorldObjects
 				std::lock_guard guard{ lock };
 				return book.Listening(a_now);
 			}
+			[[nodiscard]] std::vector<Protocol::UseEffect> TakeMatched()
+			{
+				std::lock_guard guard{ lock };
+				return book.TakeMatched();
+			}
+			[[nodiscard]] bool Awaits(std::uint32_t a_ref)
+			{
+				std::lock_guard guard{ lock };
+				return book.Awaits(a_ref);
+			}
 			[[nodiscard]] MirrorCounts Read()
 			{
 				std::lock_guard guard{ lock };
@@ -205,6 +220,42 @@ namespace WorldObjects
 			UseRules::Mirror book;
 		};
 		LockedMirror mirror;
+		// The session's last words on pieces uses switched or moved that are not made here yet (kUseMarks, and effects on what is
+		// not loaded): tried again as they load. Main thread.
+		UseMarkBook       waitingMarks;
+		Clock::time_point nextMarkTry{};
+		RefRules::LateWords    lateMarks;     // of them, those that came while our player was in the piece's cell
+		UseRules::RefusedPlays refusedPlays;  // ... and those whose animation the graph did not take
+		UseRules::OwnChanges   ownChanges;
+		// The kept pieces loaded here (WorldRecord::PiecesHere), whose changes are followed whoever makes them.
+		UseRules::PieceWatch pieceWatch;
+		UseRules::PieceSays  pieceSays;
+		UseRules::PieceFlips pieceFlips;
+		Clock::time_point    nextPieceScan{};
+		// ... and for the animation hook, on any thread.
+		struct LockedRefs
+		{
+			void Set(std::unordered_set<std::uint32_t> a_refs)
+			{
+				std::lock_guard guard{ lock };
+				refs = std::move(a_refs);
+				any.store(!refs.empty(), std::memory_order_relaxed);
+			}
+			[[nodiscard]] bool Has(std::uint32_t a_ref)
+			{
+				if (!any.load(std::memory_order_relaxed)) {
+					return false;
+				}
+				std::lock_guard guard{ lock };
+				return refs.contains(a_ref);
+			}
+
+		private:
+			std::mutex                        lock;
+			std::unordered_set<std::uint32_t> refs;
+			std::atomic<bool>                 any{ false };
+		};
+		LockedRefs followed;
 		// A friend's use's disable of the mount our player rides here, held until our player is off it (Riding::
 		// HoldForOurRide: the game's own way off first; RideRules.h, "An actor leaving the world"), at most RIDE_HOLD_MOST,
 		// then dropped: never disabled under our player. Main thread.
@@ -291,6 +342,7 @@ namespace WorldObjects
 			N made{ 0 };           // a friend's use's effects made here
 			N already{ 0 };        // ... found so here already (an enable or disable)
 			N unloaded{ 0 };       // ... on a reference not loaded here (not made)
+			N marksMade{ 0 };      // the session's last words on pieces made here, now or as they loaded
 			N refusedKind{ 0 };    // ... an enable or disable this game does not make of that kind (a carryable's disable)
 			N notes{ 0 };          // animation events read (while a use was watched or made here)
 			N early{ 0 };          // ... of them read before the tick began the use's watch (the sink's start counts)
@@ -365,14 +417,14 @@ namespace WorldObjects
 					return Original(a_this, a_event);
 				}
 				const auto now = Clock::now();
-				if (!listening.load(std::memory_order_relaxed) && !OwnUseRecent(now)) {
+				const auto id = static_cast<RE::TESObjectREFR*>(a_this)->GetFormID();
+				if (!listening.load(std::memory_order_relaxed) && !OwnUseRecent(now) && !followed.Has(id)) {
 					return Original(a_this, a_event);
 				}
 				const char* name = a_event.c_str();
 				if (!name || name[0] == '\0') {
 					return Original(a_this, a_event);
 				}
-				const auto id = static_cast<RE::TESObjectREFR*>(a_this)->GetFormID();
 				if (mirror.Repeat(id, name, now)) {
 					return false;  // made here already for a friend's use: the graph never plays it twice
 				}
@@ -1155,14 +1207,110 @@ namespace WorldObjects
 			return out;
 		}
 
+		// Whether a quest holds it in an alias: what a use did to it is that quest's own to bring about (docs/DESIGN.md, "What a
+		// use did").
+		bool QuestHolds(RE::TESObjectREFR* a_ref)
+		{
+			const auto held = a_ref ? a_ref->extraList.GetByType<RE::ExtraAliasInstanceArray>() : nullptr;
+			if (!held) {
+				return false;
+			}
+			RE::BSReadLockGuard guard{ held->lock };
+			return !held->aliases.empty();
+		}
+
+		// This world has it so now: it goes in the world's record, and no older word on it waits. A quest's is remembered nowhere.
+		void Stands(const Protocol::UseMark& a_mark, bool a_quest)
+		{
+			waitingMarks.Drop(a_mark);
+			pieceSays.Drop(a_mark);
+			pieceWatch.Set(a_mark);
+			if (a_mark.on != Protocol::UseMark::kUnknown) {
+				lateMarks.Drop(a_mark.ref);
+			}
+			if (a_quest) {
+				WorldRecord::Drop(a_mark);
+			} else {
+				WorldRecord::Made(a_mark);
+			}
+		}
+
+		// What our player's use did here, to be said to the others.
+		bool Did(std::uint32_t a_seq, RE::TESObjectREFR* a_ref, std::uint8_t a_what, std::string_view a_event, Clock::time_point a_at)
+		{
+			Protocol::UseEffect effect{ .ref = a_ref->GetFormID(), .what = a_what };
+			effect.event = std::string{ a_event.substr(0, Protocol::MAX_ANIM_EVENT) };
+			effect.cell = WorldRecord::CellOf(a_ref);
+			effect.quest = QuestHolds(a_ref);
+			if (!capture.Add(a_seq, effect.ref, a_what, a_event, a_at, effect.cell, effect.quest)) {
+				return false;
+			}
+			const auto mark = Protocol::MarkOf(effect);
+			ownChanges.Note(mark, Clock::now());
+			Stands(mark, effect.quest);
+			return true;
+		}
+
+		// An animation a use played in another game, played here: the hook passes it on as no use's of this game. Whether the
+		// graph took it.
+		bool PlayHere(RE::TESObjectREFR* ref, const Protocol::UseEffect& effect)
+		{
+			making = true;
+			const bool taken = ref->NotifyAnimationGraph(RE::BSFixedString{ effect.event.c_str() });
+			making = false;
+			animRing.Add(effect.ref, effect.event, true, Clock::now());
+			return taken;
+		}
+
+		// A friend's use's effect on what is not loaded here: made once it is, and owed to the host's world until then.
+		void Later(const Protocol::UseEffect& a_effect)
+		{
+			const auto mark = Protocol::MarkOf(a_effect);
+			if (a_effect.quest) {
+				waitingMarks.Drop(mark);  // the quest's own to bring about: an older word on it is true no more
+				WorldRecord::Drop(mark);
+			} else {
+				WorldRecord::Owe(mark);
+				(void)waitingMarks.Add(mark);
+			}
+		}
+
 		// The tick time the newest use's watch began at: animation events read before it were caught only because the
 		// activate event's sink began listening (counted as early).
 		Clock::time_point lastBegunAt{};
 
+		// Whether a kept animation can be played on it.
+		bool Plays(RE::TESObjectREFR* a_ref) { return AnimEffectOf(a_ref) || RefRules::Of(FactsOf(a_ref)).use; }
+
+		// A kept piece came to this with no use of ours: this world's word on it now, and the session's.
+		void PieceChanged(RE::TESObjectREFR* a_ref, Protocol::UseEffect a_effect, bool a_session, Clock::time_point a_now)
+		{
+			a_effect.cell = WorldRecord::CellOf(a_ref);
+			a_effect.quest = QuestHolds(a_ref);
+			Stands(Protocol::MarkOf(a_effect), a_effect.quest);
+			logs::info("World: {:08X}, which a use moved before, {} now", a_effect.ref,
+				a_effect.what == Protocol::UseEffect::kAnim ? std::format("played '{}'", a_effect.event) : a_effect.what == Protocol::UseEffect::kDisable ? "is disabled" : "is enabled");
+			if (!a_session) {
+				return;
+			}
+			if (a_effect.what != Protocol::UseEffect::kAnim) {
+				if (!pieceFlips.Note(a_effect.ref, a_effect.what == Protocol::UseEffect::kDisable, a_now)) {
+					if (pieceFlips.Log(a_effect.ref)) {
+						logs::warn("World: {:08X} is switched back and forth, here and by the session's word; not said any more until it rests", a_effect.ref);
+					}
+					return;
+				}
+				if (!pieceWatch.MaySay(a_effect.ref, WorldRecord::Hosts(), a_now)) {
+					return;  // our own game's script as it loads, or against the session's word of just now
+				}
+			}
+			pieceSays.Add(std::move(a_effect), a_now);
+		}
+
 		// The animation events read since the last frame: each to the ring, and, while our player's use is watched, to the
 		// use whose mechanism is nearest in time and within reach. (The mirror's matches and repeats are read by the hook
 		// itself, as each is sent.)
-		void ReadNotes(Clock::time_point a_now)
+		void ReadNotes(bool a_session, Clock::time_point a_now)
 		{
 			auto read = TakeNotes();
 			std::uint64_t dropped = 0;
@@ -1177,27 +1325,65 @@ namespace WorldObjects
 				return;
 			}
 			const auto watched = capture.Watched(a_now);
+			const auto ofUse = [&](const AnimNote& note, RE::TESObjectREFR* ref) {
+				for (const auto& use : watched) {
+					const auto mechanism = Find(use.mechanism);
+					const auto distance = Distance(mechanism, ref);
+					if (note.ref == use.mechanism || (distance >= 0.0f && distance <= UseRules::EFFECT_REACH && AnimEffectOf(ref))) {
+						const bool did = Did(use.seq, ref, Protocol::UseEffect::kAnim, note.event, note.at);
+						useCounts.early += did && note.at < lastBegunAt ? 1 : 0;
+						return did;
+					}
+				}
+				return false;
+			};
 			for (const auto& note : read) {
 				++useCounts.notes;
 				animRing.Add(note.ref, note.event, false, note.at);
-				if (watched.empty() || !RefRules::Shareable(note.ref)) {
+				if ((watched.empty() && !followed.Has(note.ref)) || !RefRules::Shareable(note.ref)) {
 					continue;
 				}
 				const auto ref = Find(note.ref);
 				if (!ref || Traps::IsTrap(ref)) {
 					continue;  // a trap's animation is its own word's (src/game/Traps.h), never a use's effect
 				}
-				for (const auto& use : watched) {
-					const auto mechanism = Find(use.mechanism);
-					const auto distance = Distance(mechanism, ref);
-					if (note.ref == use.mechanism || (distance >= 0.0f && distance <= UseRules::EFFECT_REACH && AnimEffectOf(ref))) {
-						if (capture.Add(use.seq, note.ref, Protocol::UseEffect::kAnim, note.event, note.at) && note.at < lastBegunAt) {
-							++useCounts.early;
-						}
-						break;
-					}
+				if (ofUse(note, ref) || !pieceWatch.Settled(note.ref, note.at) || !Plays(ref)) {
+					continue;
+				}
+				// A kept piece moved with no use of ours watched: by its own script, later.
+				if (Protocol::UseEffect effect{ .ref = note.ref, .what = Protocol::UseEffect::kAnim, .event = note.event.substr(0, Protocol::MAX_ANIM_EVENT) };
+					!WorldRecord::Has(Protocol::MarkOf(effect)).Says()) {
+					PieceChanged(ref, std::move(effect), a_session, a_now);
 				}
 			}
+		}
+
+		// The kept pieces loaded here, read again: one that changed since, whoever switched it, is so in this world's record
+		// and said to the session. (a_session: we are in one, and our world is the one it is in.)
+		void FollowPieces(bool a_session, Clock::time_point a_now)
+		{
+			std::unordered_set<std::uint32_t> here;
+			pieceWatch.Begin();
+			for (const auto& piece : WorldRecord::PiecesHere()) {
+				const auto ref = Find(piece.ref);
+				const auto cell = ref ? ref->GetParentCell() : nullptr;
+				if (!ref || ref->IsDeleted() || !cell || !cell->IsAttached() || Traps::IsTrap(ref)) {
+					continue;
+				}
+				here.insert(piece.ref);
+				const auto waits = waitingMarks.Find(piece.ref);
+				const bool disabled = ref->IsDisabled();
+				if ((waits && waits->on != Protocol::UseMark::kUnknown) || mirror.Awaits(piece.ref)) {
+					(void)pieceWatch.Read(piece.ref, disabled, Protocol::UseMark::kUnknown, a_now);  // it is to be switched here yet
+					continue;
+				}
+				if (!pieceWatch.Read(piece.ref, disabled, piece.on, a_now) || !UseRules::EnableSays(PlacedOf(ref), disabled) || WayBack::Opened(piece.ref)) {
+					continue;
+				}
+				PieceChanged(ref, { .ref = piece.ref, .what = disabled ? Protocol::UseEffect::kDisable : Protocol::UseEffect::kEnable }, a_session, a_now);
+			}
+			pieceWatch.End();
+			followed.Set(std::move(here));
 		}
 
 		// The references near each watched use, enabled or not: a change since the last read (the sink's at the use, then
@@ -1243,7 +1429,7 @@ namespace WorldObjects
 				if (Traps::IsTrap(change.ref)) {
 					continue;  // a trap disabled (a magic trap's gem, a breakaway floor): its own word's
 				}
-				capture.Add(change.seq, change.ref->GetFormID(), change.disabled ? Protocol::UseEffect::kDisable : Protocol::UseEffect::kEnable, {}, a_now);
+				Did(change.seq, change.ref, change.disabled ? Protocol::UseEffect::kDisable : Protocol::UseEffect::kEnable, {}, a_now);
 			}
 		}
 
@@ -1267,14 +1453,20 @@ namespace WorldObjects
 			for (auto& make : mirror.Due(a_now)) {
 				due.push_back(std::move(make));
 			}
+			for (const auto& effect : mirror.TakeMatched()) {
+				Stands(Protocol::MarkOf(effect), effect.quest || QuestHolds(Find(effect.ref)));
+			}
 			for (const auto& make : due) {
 				const auto& effect = make.effect;
 				const auto  ref = Find(effect.ref);
 				const auto  cell = ref ? ref->GetParentCell() : nullptr;
 				if (!ref || ref->IsDeleted() || !cell || !cell->IsAttached()) {
 					++useCounts.unloaded;
+					Later(effect);
 					continue;
 				}
+				const auto mark = Protocol::MarkOf(effect);
+				const bool quest = effect.quest || QuestHolds(ref);
 				if (Traps::IsTrap(ref)) {
 					++useCounts.refusedKind;  // a trap is made by its own word (src/game/Traps.h), never by a use's effect
 					continue;
@@ -1282,17 +1474,19 @@ namespace WorldObjects
 				if (effect.what == Protocol::UseEffect::kAnim) {
 					if (!ref->Is3DLoaded() || ref->IsDisabled()) {
 						++useCounts.unloaded;
+						Later(effect);
 						continue;
 					}
 					NoteThread("a friend's use's animation played");
 					mirror.Made(effect.ref, effect.event, a_now);  // before it is sent: a repeat racing it is held back too
-					making = true;
-					const bool taken = ref->NotifyAnimationGraph(RE::BSFixedString{ effect.event.c_str() });
-					making = false;
+					const bool taken = PlayHere(ref, effect);
 					if (!taken) {
 						mirror.Unmade(effect.ref, effect.event);  // nothing played: nothing to hold back
+						(void)refusedPlays.Refused(effect.ref, a_now);
+						Later(effect);  // tried again, and an older word is true no more
+					} else {
+						Stands(mark, quest);
 					}
-					animRing.Add(effect.ref, effect.event, true, a_now);
 					++useCounts.made;
 					logs::info("World: player {}'s use {} played {:08X}'s '{}' in their game; played here{}", make.player, make.seq, effect.ref, effect.event,
 						taken ? "" : " (its graph did not take it)");
@@ -1305,6 +1499,7 @@ namespace WorldObjects
 				}
 				if (ref->IsDisabled() == wantDisabled) {
 					++useCounts.already;
+					Stands(mark, quest);
 					continue;
 				}
 				if (wantDisabled && Riding::HoldForOurRide(ref, "a friend's use disables")) {
@@ -1317,15 +1512,105 @@ namespace WorldObjects
 				} else {
 					ref->Enable(false);
 				}
+				Stands(mark, quest);
 				++useCounts.made;
 				logs::info("World: player {}'s use {} {} {:08X} in their game; {} here", make.player, make.seq, wantDisabled ? "disabled" : "enabled", effect.ref,
 					wantDisabled ? "disabled" : "enabled");
 			}
 		}
 
+		// The session's last word on a piece, made here as far as it goes now: the parts still to be made.
+		Protocol::UseMark TryMark(Protocol::UseMark a_mark, Clock::time_point a_now)
+		{
+			const auto ref = Find(a_mark.ref);
+			const auto cell = ref ? ref->GetParentCell() : nullptr;
+			if (!ref || ref->IsDeleted() || !cell || !cell->IsAttached()) {
+				refusedPlays.Over(a_mark.ref);
+				return a_mark;
+			}
+			if (mirror.Awaits(a_mark.ref)) {
+				return a_mark;
+			}
+			const auto cant = [&](const Protocol::UseMark& a_parts) {
+				WorldRecord::Drop(a_parts);
+				a_mark = Protocol::WithoutUseMark(a_mark, a_parts);
+			};
+			const auto made = [&](const Protocol::UseMark& a_parts) {
+				WorldRecord::Made(a_parts);
+				pieceWatch.Made(a_parts, a_now);
+				if (a_parts.on != Protocol::UseMark::kUnknown) {
+					(void)pieceFlips.Note(a_parts.ref, a_parts.on == Protocol::UseMark::kDisabled, a_now);
+				}
+				a_mark = Protocol::WithoutUseMark(a_mark, a_parts);
+			};
+			if (Traps::IsTrap(ref) || QuestHolds(ref)) {
+				cant(a_mark);
+				return a_mark;
+			}
+			if (auto part = a_mark; part.on != Protocol::UseMark::kUnknown) {
+				part.event.clear();
+				const bool wantDisabled = part.on == Protocol::UseMark::kDisabled;
+				if (!UseRules::EnableSays(PlacedOf(ref), wantDisabled)) {
+					cant(part);
+				} else if (ref->IsDisabled() == wantDisabled) {
+					made(part);
+				} else if (lateMarks.Holds(part.ref) && PlacedOf(ref) == UseRules::Placed::kFixed) {
+					// A wall put up or a bridge taken away under our player: once they have left the cell.
+				} else if (wantDisabled && Riding::HoldForOurRide(ref, "the session's word disables")) {
+					return a_mark;
+				} else {
+					NoteThread("a kept enable or disable made");
+					if (wantDisabled) {
+						ref->Disable();
+					} else {
+						ref->Enable(false);
+					}
+					made(part);
+					++useCounts.marksMade;
+					logs::info("World: a use in the session {} {:08X} before; {} here now", wantDisabled ? "disabled" : "enabled", part.ref, wantDisabled ? "disabled" : "enabled");
+				}
+			}
+			if (a_mark.event.empty() || ref->IsDisabled() || !ref->Is3DLoaded()) {
+				return a_mark;  // an animation waits for what plays it
+			}
+			auto part = a_mark;
+			part.on = Protocol::UseMark::kUnknown;
+			if (!Plays(ref)) {
+				cant(part);
+				return a_mark;
+			}
+			if (!refusedPlays.May(part.ref, a_now)) {
+				return a_mark;
+			}
+			NoteThread("a kept animation played");
+			const bool taken = PlayHere(ref, { .ref = a_mark.ref, .event = a_mark.event });
+			if (taken) {
+				refusedPlays.Over(part.ref);
+				++useCounts.marksMade;
+				logs::info("World: a use in the session played {:08X}'s '{}' last; played here now", part.ref, part.event);
+				made(part);
+			} else if (const auto times = refusedPlays.Refused(part.ref, a_now); times == 1 || times == UseRules::RefusedPlays::TRIES) {
+				logs::info("World: a use in the session played {:08X}'s '{}' last; its graph did not take it here, {}", part.ref, part.event,
+					times == 1 ? "tried again in a moment" : "kept for the next time it loads");
+			}
+			return a_mark;
+		}
+
+		void TryMarks(Clock::time_point a_now)
+		{
+			for (const auto& mark : waitingMarks.All()) {
+				if (const auto left = TryMark(mark, a_now); left.Says()) {
+					waitingMarks.Drop(Protocol::WithoutUseMark(mark, left));
+				} else {
+					waitingMarks.Forget(mark.ref);
+				}
+			}
+		}
+
 		void Report(const RefState& a_state, const SendFn& a_send)
 		{
 			book.Sent(a_state);
+			words.Sent(a_state);
 			a_send(Protocol::Encode(a_state));
 			++counts.sent;
 		}
@@ -1806,6 +2091,14 @@ namespace WorldObjects
 				std::lock_guard guard{ walksLock };
 				walks.Clear();
 			}
+			waitingMarks.Clear();
+			lateMarks.Clear();
+			refusedPlays.Clear();
+			ownChanges.Clear();
+			pieceWatch.Clear();
+			pieceSays.Clear();
+			pieceFlips.Clear();
+			followed.Set({});
 			heldForRide.clear();
 			heldUses.clear();
 			loans.Clear();
@@ -1840,6 +2133,7 @@ namespace WorldObjects
 		inSession = true;
 		TakeAllBack();
 		Forget();
+		words.Clear();
 		askAgain = false;
 	}
 
@@ -1879,12 +2173,23 @@ namespace WorldObjects
 			Scan(a_send, now);
 		}
 		// What uses did: ours watched and said, friends' made where ours did not, items lent taken back.
-		ReadNotes(now);
+		const bool ours = !WorldRecord::OldWorld();
+		ReadNotes(ours, now);
 		if (capture.Active(now) && now >= nextEnableScan) {
 			nextEnableScan = now + RefRules::SCAN_EVERY;
 			ScanEnables(now);
 		} else if (!capture.Active(now) && enables.Size() != 0) {
 			enables.Clear();
+		}
+		if (ours && now >= nextPieceScan) {
+			nextPieceScan = now + RefRules::SCAN_EVERY;
+			if (capture.Active(now)) {
+				ScanEnables(now);  // what our use did is said as its doing first
+			}
+			FollowPieces(true, now);
+		}
+		for (const auto& batch : pieceSays.Due(mirror.Listening(now), now)) {
+			a_send(Protocol::Encode(batch, Protocol::MessageType::kPieceChanges));
 		}
 		for (const auto& batch : capture.Due(now)) {
 			a_send(Protocol::Encode(batch));
@@ -1895,6 +2200,10 @@ namespace WorldObjects
 			Use(held.use, held.since);
 		}
 		MakeEffects(now);
+		if (now >= nextMarkTry && waitingMarks.Size() != 0) {
+			nextMarkTry = now + RefRules::RETRY_EVERY;
+			TryMarks(now);
+		}
 		ReadLentMoves();
 		TakeBack(loans.Due(now));
 		listening.store(capture.Active(now) || mirror.Listening(now), std::memory_order_relaxed);
@@ -1913,6 +2222,7 @@ namespace WorldObjects
 			LookAgain(parts, a_send, now);
 		}
 		late.At(OurCell());
+		lateMarks.At(OurCell());
 		// The words that wait: for their reference to load, or for a friend's use made here to settle.
 		if (now >= nextRetry && pending.Size() != 0 && !settle.Active(now)) {
 			nextRetry = now + RefRules::RETRY_EVERY;
@@ -1944,11 +2254,14 @@ namespace WorldObjects
 				keep(event.ref, event.kind == Event::Kind::kLock ? RefRules::Part::kLock : RefRules::Part::kOpen);
 			}
 		}
-		if (const auto now = Clock::now(); now >= nextScan) {
+		const auto now = Clock::now();
+		ReadNotes(false, now);
+		if (now >= nextScan) {
 			nextScan = now + RefRules::SCAN_EVERY;
 			for (const auto id : Changed()) {
 				keep(id, RefRules::Part::kOpen);
 			}
+			FollowPieces(false, now);
 		}
 	}
 
@@ -1984,6 +2297,22 @@ namespace WorldObjects
 		return out;
 	}
 
+	std::vector<Protocol::UseMark> AsTheyAre(const std::vector<Protocol::UseMark>& a_marks)
+	{
+		std::vector<Protocol::UseMark> out;
+		for (const auto& mark : a_marks) {
+			const auto ref = mark.on != Protocol::UseMark::kUnknown ? Find(mark.ref) : nullptr;
+			if (!ref || ref->IsDeleted()) {
+				continue;
+			}
+			const auto on = ref->IsDisabled() ? Protocol::UseMark::kDisabled : Protocol::UseMark::kEnabled;
+			if (on != mark.on) {
+				out.push_back({ .ref = mark.ref, .cell = mark.cell, .on = on });
+			}
+		}
+		return out;
+	}
+
 	void Forgotten(const std::vector<std::uint32_t>& a_refs)
 	{
 		for (const auto id : a_refs) {
@@ -2001,15 +2330,31 @@ namespace WorldObjects
 			std::lock_guard guard{ walksLock };
 			walks.NewWorld();
 		}
+		waitingMarks.Clear();
+		lateMarks.Clear();
+		pieceSays.Clear();
 		askAgain = ourId != 0;
 	}
 
-	void Heard(const RefState& a_state)
+	void Said(const std::vector<RefState>& a_states)
 	{
-		if (!RefRules::Shareable(a_state.refId)) {
+		for (const auto& state : a_states) {
+			words.Sent(state);
+		}
+	}
+
+	void Heard(const RefState& a_word)
+	{
+		if (!RefRules::Shareable(a_word.refId)) {
 			return;  // a reference this game lacks (FormTranslate made it 0)
 		}
 		++counts.heard;
+		// Noted even while it is held back: it is the last world's, should this turn out to be another one.
+		const auto a_state = words.Heard(a_word, ourId, WorldRecord::AnotherWorld());
+		if (WorldRecord::OldWorld() || !a_state.Says()) {
+			++counts.oldWorld;
+			return;
+		}
 		if (!book.Heard(a_state, ourId)) {
 			++counts.stale;
 			return;
@@ -2216,6 +2561,35 @@ namespace WorldObjects
 		listening.store(true, std::memory_order_relaxed);
 	}
 
+	void HeardMarks(const Protocol::UseMarks& a_marks, bool a_followed)
+	{
+		for (auto mark : a_marks.marks) {
+			if (!RefRules::Shareable(mark.ref)) {
+				continue;  // a reference this game lacks
+			}
+			if (a_followed && !mark.event.empty()) {
+				const auto ref = Find(mark.ref);
+				const auto cell = ref ? ref->GetParentCell() : nullptr;
+				const auto waits = waitingMarks.Find(mark.ref);
+				if (!UseRules::TakesFollowed(ref && cell && cell->IsAttached() && ref->Is3DLoaded(), waits && !waits->event.empty())) {
+					mark.event.clear();
+				}
+			}
+			if (const auto has = WorldRecord::Has(mark); has.Says()) {
+				waitingMarks.Drop(has);  // it stands so in this world: a pillar is not turned twice
+				mark = Protocol::WithoutUseMark(mark, has);
+			}
+			// Sent before our own use of just now, or before what this game has seen since and is about to say.
+			mark = pieceSays.Without(ownChanges.Without(mark, Clock::now()));
+			if (mark.on != Protocol::UseMark::kUnknown) {
+				lateMarks.Heard(mark.ref, mark.cell != 0 ? mark.cell : WorldRecord::CellOf(Find(mark.ref)), OurCell());
+			}
+			if (mark.Says() && waitingMarks.Add(mark) != UseMarkBook::Take::kFull) {
+				WorldRecord::Owe(mark);
+			}
+		}
+	}
+
 	bool LentToUs(std::uint32_t a_base)
 	{
 		return loans.Lends(UseRules::OUR_PLAYER, a_base);
@@ -2276,11 +2650,14 @@ namespace WorldObjects
 		}
 	}
 
-	void AfterLoad()
+	void AfterLoad(bool a_other)
 	{
 		Forget();
 		newWorld = true;
-		askAgain = ourId != 0;
+		if (a_other) {
+			words.NewWorld();
+		}
+		askAgain = ourId != 0 && !a_other;
 	}
 
 	void Clear()
@@ -2289,6 +2666,7 @@ namespace WorldObjects
 		inSession = false;
 		TakeAllBack();  // the session ended with something lent: our player keeps none of it
 		Forget();
+		words.Clear();
 		askAgain = false;
 	}
 
@@ -2338,7 +2716,7 @@ namespace WorldObjects
 			       // list heard; walks a door or a journey ended in, said on arrival; gates back on the session's word after a
 			       // late walk; script types read ahead of our player, and in the game's own threads), lastTrigger= the last
 			       // friend's set-off's verdict (spaces as _)
-			       std::format(" triggers={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} lastTrigger={}", Counted(triggerCounts.entered), Counted(triggerCounts.said),
+			       std::format(" oldWorld={} triggers={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} lastTrigger={}", Counted(counts.oldWorld), Counted(triggerCounts.entered), Counted(triggerCounts.said),
 					   Counted(paced), Counted(triggerCounts.notShared), Counted(triggerCounts.heard), Counted(triggerCounts.made),
 					   0, Counted(triggerCounts.refused), Counted(triggerCounts.dropped), Counted(triggerCounts.hookedEvents), Counted(triggerCounts.byLoad), Counted(late), Counted(inGroup), waiting, Counted(triggerCounts.kept),
 					   Counted(triggerCounts.arrived), Counted(triggerCounts.restored), readAhead.load(), readInGame.load(),
