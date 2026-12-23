@@ -7,6 +7,7 @@
 #include "Redact.h"
 #include "Server.h"
 #include "Text.h"
+#include "game/Changes.h"
 #include "game/Conversations.h"
 #include "game/DropSync.h"
 #include "game/Face.h"
@@ -335,6 +336,7 @@ namespace Session
 					Pairs::Started(playerId);
 					Effects::Started(playerId);
 					Minds::Started(playerId);
+					Changes::Started(playerId);
 					Allies::Started(playerId);
 					PlayerHits::Started(playerId);
 					Downed::Started(playerId);
@@ -604,6 +606,11 @@ namespace Session
 					Effects::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kNpcChanged:
+				if (const auto msg = Protocol::DecodeNpcChanged(a_data)) {
+					Changes::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kNpcMinds:
 				if (const auto msg = Protocol::DecodeNpcMinds(a_data)) {
 					Minds::Heard(*msg);
@@ -801,6 +808,7 @@ namespace Session
 			Pairs::Clear();   // actors held by a pair let go first
 			Effects::Clear();
 			Minds::Clear();
+			Changes::Clear();
 			Allies::Clear();
 			PlayerHits::Clear();
 			Damage::Clear();
@@ -1056,6 +1064,8 @@ namespace Session
 			LootSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("DropSync::Frame");
 			DropSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			GameThread::Stage("Changes::Frame");
+			Changes::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("NpcSync::Frame");
 			NpcSync::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Riding::Frame");

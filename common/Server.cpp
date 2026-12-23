@@ -29,6 +29,7 @@
 #include <map>
 #include <optional>
 #include <random>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -365,6 +366,8 @@ void Server::Run()
 	// Only an NPC's runner's states, events and gear are passed on.
 	NpcBook::Book                                  npcs;
 	std::map<Protocol::NpcKey, Protocol::NpcGear> npcGear;
+	// NPCs out of the world in their runners' games, something else in their place (kNpcChanged): so while that game runs them.
+	std::set<Protocol::NpcKey> npcsChanged;
 	// The health of the NPCs run and those dead (common/NpcFates.h), for whoever joins after, and where each hit on a copy goes.
 	NpcFates::Book fates;
 	// Who rides what (common/RideBook.h), for whoever joins after.
@@ -410,6 +413,11 @@ void Server::Run()
 			if (peer.joined && (!a_except || key != *a_except)) {
 				send(key, a_packet, a_reliable);
 			}
+		}
+	};
+	const auto endChange = [&](const Protocol::NpcKey& a_key) {
+		if (npcsChanged.erase(a_key) != 0) {
+			broadcast(Protocol::Encode(Protocol::NpcChanged{ .key = a_key }), true, nullptr);
 		}
 	};
 	// The connection of a player in the session (none: not in it).
@@ -547,6 +555,7 @@ void Server::Run()
 			for (const auto& key : released) {
 				told.owners.push_back({ key, 0 });
 				npcGear.erase(key);
+				endChange(key);
 				fates.Released(key);
 			}
 			broadcast(Protocol::Encode(told), true, &a_key);
@@ -850,6 +859,9 @@ void Server::Run()
 		}
 		for (const auto& [npc, gear] : npcGear) {
 			send(a_key, Protocol::Encode(gear), true);
+		}
+		for (const auto& npc : npcsChanged) {
+			send(a_key, Protocol::Encode(Protocol::NpcChanged{ .key = npc, .changed = true }), true);
 		}
 		// The health of the NPCs run now and those the session has dead (NpcFates.h): a joiner's copies show them so (one
 		// its save has dead is raised), and its game kills the dead ones it has alive. Nothing when there are none.
@@ -1503,6 +1515,9 @@ void Server::Run()
 						changes.owners.push_back({ claim.key, a_peer.playerId });
 						npcGear.erase(claim.key);  // the new runner reports its own
 						if (was != a_peer.playerId) {
+							endChange(claim.key);  // in the last one's world it was
+						}
+						if (was != a_peer.playerId) {
 							fates.HandedOver(claim.key, was, now);
 							for (const auto& blow : fates.TakeUnsaid(claim.key, a_peer.playerId)) {
 								auto& hits = unsaid[blow.hitter];
@@ -1516,6 +1531,7 @@ void Server::Run()
 					case NpcBook::Outcome::kReleased:
 						changes.owners.push_back({ claim.key, 0 });
 						npcGear.erase(claim.key);
+						endChange(claim.key);
 						fates.Released(claim.key);
 						fates.HandedOver(claim.key, was, now);
 						made.Erase(claim.key);  // its maker let go of it: said again if it loads there again
@@ -1979,6 +1995,16 @@ void Server::Run()
 						send(*to, Protocol::Encode(effects), true);
 					}
 				}
+			}
+			break;
+		case MT::kNpcChanged:
+			// From its runner, of an NPC every game has (a spawn that goes is its runner's to say gone), to the others.
+			if (auto msg = Protocol::DecodeNpcChanged(a_data); msg && !msg->key.IsSpawn() && npcs.Runs(a_peer.playerId, msg->key)) {
+				if (msg->changed ? npcsChanged.size() >= Protocol::MAX_CHANGED || !npcsChanged.insert(msg->key).second : npcsChanged.erase(msg->key) == 0) {
+					break;
+				}
+				msg->runner = a_peer.playerId;
+				broadcast(Protocol::Encode(*msg), true, &a_key);
 			}
 			break;
 		case MT::kNpcMinds:

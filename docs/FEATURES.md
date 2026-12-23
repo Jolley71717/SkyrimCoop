@@ -406,6 +406,7 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 | Magic: fire-and-forget and concentration | no | v0.1 | L | Fallout 4 has no spells; projectiles are the nearest. |
 | Magic: dual casting | no | v0.2 | M | |
 | Magic: calm, fear, fury and paralysis on NPCs, in every game | no | after v0.3 | M | The runner's game says what is on its NPC; every other game puts the same on its copy ([DESIGN.md](DESIGN.md), "Magic on NPCs"). Unit-tested; not tested in a game. |
+| Magic: the Wabbajack and what else turns a target into something | no | 0.4.0 | M | The caster's game runs the NPC for it, and it is out of every world until it is itself again ([DESIGN.md](DESIGN.md), "Changed targets"). Unit tests written; not tested in a game. |
 | Magic: healing and buffing a friend | no | v0.1 | M | Co-op needs it from the start. |
 | Magic: wards and cloaks | no | v0.2 | M | |
 | Magic: runes | partial | v0.2 | M | Like the sister mod's mines: set off once. |

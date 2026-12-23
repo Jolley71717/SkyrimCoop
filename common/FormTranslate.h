@@ -137,6 +137,7 @@ namespace FormTranslate
 		case MT::kAllies:
 		case MT::kPlayerHits:
 		case MT::kNpcMinds:
+		case MT::kNpcChanged:
 		case MT::kNpcMades:
 		case MT::kKnocks:
 		case MT::kPlayerStatus:
@@ -991,6 +992,16 @@ namespace FormTranslate
 			detail::Apply<Protocol::Looks>(a_packet, ctx, Protocol::DecodeLooks, [&](Protocol::Looks& a_msg) {
 				ctx.Entries(a_msg.looks, [&](Protocol::Look& a_look) { return (a_look.player != 0 || ctx.Npc(a_look.key)) && ctx.Key(a_look.base); });
 			});
+			break;
+		// A changed NPC the other side lacks is that game's own: not sent (kDrop).
+		case MT::kNpcChanged:
+			{
+				bool had = true;
+				detail::Apply<Protocol::NpcChanged>(a_packet, ctx, Protocol::DecodeNpcChanged, [&](Protocol::NpcChanged& a_msg) { had = ctx.Npc(a_msg.key); });
+				if (!had) {
+					ctx.out.kind = Result::Kind::kDrop;
+				}
+			}
 			break;
 		// Friends' companions: one the other side lacks is not there to be spared.
 		case MT::kAllies:

@@ -195,6 +195,7 @@ namespace Protocol
 	//    enrages, heartens or paralyses an NPC is said by its runner's game, kept by the session and held by its copies; the
 	//    next game to run it goes on with it, and one that joins hears it. A player's effect whose conditions ask of its
 	//    caster is judged in the caster's game (kEffectMet).
+	//    Changed targets (kNpcChanged, ClaimWhy::kChange; docs/DESIGN.md "Changed targets"): an NPC turned into something else.
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -331,6 +332,7 @@ namespace Protocol
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
 		// 150 to 154: minds
 		kNpcMinds = 150,     // both ways, reliable: what is on the minds of NPCs a game runs; the server names the runner (0: the session's, to a joiner)
+		kNpcChanged = 225,   // both ways, reliable: a script has an NPC a game runs out of the world, something else in its place; the server names the runner
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -1193,8 +1195,9 @@ namespace Protocol
 		kRelease = 2,   // we let go of it (unloaded here, or our player went far): someone else's to claim
 		kFollower = 3,  // it follows our player: ours, unless it also follows its runner's player
 		kGone = 4,      // our spawn our engine deleted (a summon's end): let go of, and the others' copies go at once
+		kChange = 5,    // our player's effect turns it into something else, which its script does for its caster alone: ours at once
 	};
-	inline constexpr std::uint8_t CLAIM_WHY_COUNT = 5;
+	inline constexpr std::uint8_t CLAIM_WHY_COUNT = 6;
 
 	struct NpcClaim
 	{
@@ -6369,6 +6372,38 @@ namespace Protocol
 		bool                    leftOut = false;  // such were left out here, for the reader (never from a game: FormTranslate sets it)
 		bool operator==(const NpcMind&) const = default;
 	};
+
+	inline constexpr std::size_t MAX_CHANGED = 64;
+
+	// runner: 0 from a game, and when the word is the session's.
+	struct NpcChanged
+	{
+		std::uint32_t runner = 0;
+		NpcKey        key;
+		bool          changed = false;
+		bool operator==(const NpcChanged&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const NpcChanged& a_msg)
+	{
+		Writer w{ MessageType::kNpcChanged };
+		w.U32(a_msg.runner);
+		WriteKey(w, a_msg.key);
+		w.U8(a_msg.changed ? 1 : 0);
+		return w.Data();
+	}
+
+	inline std::optional<NpcChanged> DecodeNpcChanged(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		NpcChanged msg;
+		msg.runner = r.U32();
+		msg.key = ReadKey(r);
+		const auto changed = r.U8();
+		msg.changed = changed == 1;
+		return r.AtEnd() && changed <= 1 && msg.key.id != 0 ? std::optional{ msg } : std::nullopt;
+	}
 
 	// runner: 0 from a game; the server names the game that said it (0 to a joiner: the session's word). last: the word of
 	// the game that ran the NPC until a moment ago, set by the server.

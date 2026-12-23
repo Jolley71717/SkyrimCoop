@@ -4,6 +4,7 @@
 #include "FormIds.h"
 #include "game/ActorEngine.h"
 #include "game/CellKeep.h"
+#include "game/Changes.h"
 #include "game/Conversations.h"
 #include "game/CopyHealth.h"
 #include "game/Allies.h"
@@ -520,6 +521,8 @@ namespace NpcSync
 			std::scoped_lock l{ fightLock };
 			fights[a_id] = a_now;
 		}
+
+		std::set<Key> kept;  // Hold
 
 		void ForgetOldFights(Clock::time_point a_now)
 		{
@@ -2989,7 +2992,7 @@ namespace NpcSync
 				if (made != ourMade.end() && made->second.rules.phase == MadeRules::Phase::kAsked) {
 					continue;  // granted as it was said (kNpcOwners came before its answer): the answer comes next
 				}
-				if (!loaded.contains(key) && releases.claims.size() < Protocol::MAX_NPC_CLAIMS) {
+				if (!loaded.contains(key) && !kept.contains(key) && releases.claims.size() < Protocol::MAX_NPC_CLAIMS) {
 					// Our spawn our engine deleted (not one of our made NPCs: those end by their kMadeGone): said gone.
 					const bool deleted = made == ourMade.end() && deletedSpawns.contains(key);
 					releases.claims.push_back({ key, deleted ? Protocol::ClaimWhy::kGone : Protocol::ClaimWhy::kRelease });
@@ -3316,6 +3319,7 @@ namespace NpcSync
 			// An enemy of the players struck by the friend turns on them here, as it would on our player (StandInPeace::
 			// TurnOn: the friend's stand-in made its combat target); its blows pass through the stand-in here, and the
 			// friend's game lands them on the friend, once. Counted in `peace` (turnedOn=).
+			Changes::Struck(actor.get());
 			if (!actor->IsDead()) {  // no stand-in of the hitter here: counted in `peace` (turnNoStandIn=)
 				StandInPeace::TurnOn(actor.get(), by);
 			}
@@ -3651,6 +3655,15 @@ namespace NpcSync
 			}
 		}
 		ResetLetGo();
+	}
+
+	void Hold(const Key& a_key, bool a_on)
+	{
+		if (a_on) {
+			kept.insert(a_key);
+		} else {
+			kept.erase(a_key);
+		}
 	}
 
 	void ForgetWorld()

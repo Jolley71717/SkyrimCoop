@@ -11,6 +11,7 @@
 #include "Redact.h"
 #include "RuntimeFeatures.h"
 #include "game/ActorEngine.h"
+#include "game/Changes.h"
 #include "game/Console.h"
 #include "game/DropSync.h"
 #include "game/EngineDelete.h"
@@ -583,6 +584,12 @@ namespace DevCommands
 		std::string MindsCommand(std::string_view a_args)
 		{
 			return Minds::Command(a_args);
+		}
+
+		// changes: NPCs turned into something else, by a script here or in a friend's game (Changes::Describe).
+		std::string ChangesCommand(std::string_view)
+		{
+			return Changes::Describe();
 		}
 
 		// damage [reset | on <form id> | ours]: every loss of health dealt here, who to whom and how, and what is counted of it
@@ -1849,6 +1856,7 @@ namespace DevCommands
 			{ "pairs", PairsCommand },
 			{ "effects", EffectsCommand },
 			{ "minds", MindsCommand },
+			{ "changes", ChangesCommand },
 			{ "damage", DamageCommand },
 			{ "allies", AlliesCommand },
 			{ "playerhits", PlayerHitsCommand },

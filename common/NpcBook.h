@@ -95,6 +95,11 @@ namespace NpcBook
 				}
 				return Outcome::kKept;
 			}
+			// Its player's effect is on it and waits for this: once, and no fight or follower is worth its being lost.
+			if (a_claim.why == Why::kChange && !a_claim.key.IsSpawn()) {
+				entry = Entry{ .owner = a_player, .since = a_now, .fought = a_now, .follows = std::nullopt };
+				return Outcome::kGranted;
+			}
 			if (a_claim.key.IsSpawn() || a_now - entry.since < TAKEOVER_COOLDOWN) {
 				return Outcome::kRefused;
 			}

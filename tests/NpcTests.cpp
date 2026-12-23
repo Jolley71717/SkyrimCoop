@@ -1385,7 +1385,7 @@ TEST("npc server: a runner lets go, and everyone hears the NPC is nobody's; anot
 TEST("npc protocol 45: a spawn's end (kGone) and the owners' gone list read back; a gone NPC of no spawn, or a list past its limit, is refused")
 {
 	static_assert(Protocol::VERSION >= 45);
-	static_assert(static_cast<std::uint8_t>(Why::kGone) == 4 && Protocol::CLAIM_WHY_COUNT == 5);
+	static_assert(static_cast<std::uint8_t>(Why::kGone) == 4 && Protocol::CLAIM_WHY_COUNT == 6);
 	const auto claims = Claims({ { ATRONACH_OF_1, Why::kGone } });
 	CHECK(Protocol::DecodeNpcClaims(Protocol::Encode(claims)) == claims);
 	auto unknown = Protocol::Encode(claims);

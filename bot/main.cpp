@@ -158,6 +158,7 @@ namespace
 		case V::kQuestStage:
 		case V::kAct:
 		case V::kReact:
+		case V::kChanged:
 		case V::kKnock:
 		case V::kGetUp:
 		case V::kDown:
@@ -840,6 +841,9 @@ int main(int argc, char* argv[])
 				}
 			}
 			break;
+		case V::kChanged:
+			Net::Send(peer, Protocol::Encode(Protocol::NpcChanged{ .key = key(a_action.ref), .changed = a_action.on }), true);
+			break;
 		case V::kKnock:
 			knockKind = a_action.on ? Protocol::KnockKind::kParalysis : Protocol::KnockKind::kPush;
 			sendKnock(Protocol::KnockPhase::kDown, knockKind, a_now);
@@ -918,6 +922,11 @@ int main(int argc, char* argv[])
 						if (const auto msg = Protocol::DecodePlayerLeft(data)) {
 							others.erase(msg->playerId);
 							std::cout << "player " << msg->playerId << " left" << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kNpcChanged:
+						if (const auto msg = Protocol::DecodeNpcChanged(data)) {
+							std::cout << std::format("npc {:08X} is {} (player {})", msg->key.id, msg->changed ? "changed" : "itself again", msg->runner) << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kRemoteLooks:

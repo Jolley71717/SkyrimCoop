@@ -28,6 +28,7 @@
 #include "game/Reactions.h"
 #include "game/Retire.h"
 #include "game/CellKeep.h"
+#include "game/Changes.h"
 #include "game/SpaceRules.h"
 #include "game/Riding.h"
 #include "game/SpellRules.h"
@@ -1502,6 +1503,7 @@ namespace RemotePlayers
 			if (!LetMagic(a_this, a_data) || !originalCharacterAddTarget(a_this, a_data)) {
 				return false;
 			}
+			Changes::Touched(a_this, a_data);
 			Effects::NoteLook(a_this, a_data);
 			return true;
 		}

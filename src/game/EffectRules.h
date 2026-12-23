@@ -88,6 +88,7 @@ namespace EffectRules
 		kHere,    // taken here alone (an absorb; what makes or moves something here)
 		kRunner,  // held back here, put on the real NPC in its runner's game
 		kBoth,    // taken here and there (what takes health: counted here alone; what only shows on the NPC)
+		kTake,    // held back here until this game runs the NPC, then put on it, our player its caster
 	};
 
 	// What the game's data says of an effect beside its kind. second: the second value it changes (a dual one's; -1: none);
@@ -179,9 +180,21 @@ namespace EffectRules
 		}
 	}
 
+	// An effect that is all its script's doing, and whose script turns its target into something else (a_namesCreature:
+	// Changes::NamesCreature): the Wabbajack takes one point of health by itself and does the rest only for its own game's
+	// player as the caster, so on a copy it is nothing and in the runner's game no more. A breath or a drain whose script calls
+	// up a creature besides goes as what it is. One made as its game ran (a_spawn) can't change hands: as before.
+	inline constexpr float SCRIPT_ALONE = 1.0f;
+	[[nodiscard]] constexpr bool TakesNpc(std::int32_t a_archetype, float a_magnitude, bool a_namesCreature, bool a_spawn)
+	{
+		return a_namesCreature && !a_spawn && (a_archetype == kScript || a_magnitude <= SCRIPT_ALONE);
+	}
+
 	[[nodiscard]] constexpr std::string_view RouteName(Route a_route)
 	{
 		switch (a_route) {
+		case Route::kTake:
+			return "take";
 		case Route::kHere:
 			return "here";
 		case Route::kRunner:

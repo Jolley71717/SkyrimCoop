@@ -49,7 +49,8 @@
 //                                     (what the owner's game does: ClockRules::AskKeeper), printed each time
 //   askweather WORLD WEATHER [held|once]   its own weather magic, asked of the clock's owner (WeatherAsk; held by default)
 //   endweather                        its held weather magic ended
-//   claim HEX [have|fight|follower]   asks to run that NPC (NpcClaims; fight by default: as a player fighting or talking)
+//   changed HEX on|off     that NPC, which the bot runs, is out of its world, something else in its place (NpcChanged)
+//   claim HEX [have|fight|follower|change]   asks to run that NPC (NpcClaims; fight by default: as a player fighting or talking)
 //   release HEX            lets go of it, for another game to run (a hand-over)
 //   died HEX               that NPC, which the bot runs (claim it first), died in its game, by the bot's hand (NpcDeaths)
 //   talk HEX               talks with that NPC (Talk on, again every 2 s)
@@ -174,6 +175,7 @@ namespace BotScript
 		kAct,
 		kReact,
 		kKnock,
+		kChanged,
 		kGetUp,
 		kDown,
 		kHelp,
@@ -505,8 +507,10 @@ namespace BotScript
 					a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kHave);
 				} else if (why == "follower") {
 					a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kFollower);
+				} else if (why == "change") {
+					a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kChange);
 				} else if (why != "fight") {
-					return bad("claim HEX [have|fight|follower]");
+					return bad("claim HEX [have|fight|follower|change]");
 				}
 			}
 		} else if (verb == "hit") {
@@ -632,6 +636,12 @@ namespace BotScript
 			}
 			a.event = std::string(a_words[at]);
 			a.on = words > at + 1;
+		} else if (verb == "changed") {
+			a.verb = Verb::kChanged;
+			if (n != 2 || !Hex(a_words[1], a.ref) || a.ref == 0 || (a_words[2] != "on" && a_words[2] != "off")) {
+				return bad("changed HEX on|off");
+			}
+			a.on = a_words[2] == "on";
 		} else if (verb == "knock") {
 			a.verb = Verb::kKnock;
 			if (n != 1 || (a_words[1] != "push" && a_words[1] != "paralysis")) {

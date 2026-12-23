@@ -1,0 +1,50 @@
+# Changed targets (docs/DESIGN.md, "Changed targets"): an NPC a friend's Wabbajack turned into something is out of our world
+# until it is itself again, also when the friend leaves meanwhile, and never in our save so; one the friend's game runs is
+# ours for our own spell, whose script turns it into an animal and brings it back. About three minutes.
+#   tools\fastlane\fastlane.ps1 changes
+# Stand anywhere: the lane jumps to Riverwood's inn. It writes a save of its own (SkyrimCoopLaneChanges). Load a save after it.
+# The spell is the game's own dunTransmogrifySpell, a chicken every time; the Wabbajack does the same among other things by chance.
+# Gaps: the friend is a bot, so the creature its script would place is not here, nor a friend's blow on ours.
+title an NPC turned into something else is so for all, and comes back
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+expect engine 00013486 3d == 1 20 -- and the innkeeper's man, a person of the game's own
+
+step friends
+need game
+bot ann --radius 60 --do '6:claim:13486:change;8:changed:13486:on;30:changed:13486:off;36:changed:13486:on' --seconds 46 -- changed, itself again, changed as the friend leaves
+wait until game 'Changes: 00013486 out of our world' 20 -- the friend's word
+expect engine 00013486 3d == 0 5 -- gone from ours (engine state)
+dev changes
+expect reply 'theirs npc=00013486 disabled=1 byUs=1'
+expect reply 'shown=0 '
+dev console save SkyrimCoopLaneChanges
+wait 5
+dev changes
+expect reply 'shown=1 ' -- it was back in the world for the save
+expect reply 'theirs npc=00013486 disabled=1 byUs=1' -- and is out of it again
+wait until game 'Changes: 00013486 back in our world' 25 -- itself again there
+expect engine 00013486 3d == 1 10 -- and here (engine state)
+wait until game 'Changes: 00013486 out of our world' 15 -- changed once more
+expect engine 00013486 3d == 0 5
+expect exit bot:ann 0 -- the friend leaves meanwhile
+wait until game 'Changes: 00013486 back in our world' 10
+expect engine 00013486 3d == 1 10 -- and it is not lost (engine state)
+
+step ours
+need game
+bot bea --radius 60 --do '3:claim:13486:follower' --seconds 50 -- whose game runs the man, as a follower of theirs
+wait until game 'NPCs: 00013486 is run by player [0-9]+ now' 15
+dev console player.cast 1092A2 13486 right -- our spell at him
+wait until bot:bea 'npc 00013486 is changed' 10 -- he is something else in our game: told to the friend
+expect engine 00013486 3d == 0 5 -- he is out of our world (engine state)
+dev changes
+expect reply 'ours npc=00013486 disabled=1 byUs=0' -- by the spell's own script
+wait until bot:bea 'npc 00013486 is itself again' 25 -- its fifteen seconds are over
+expect engine 00013486 3d == 1 10 -- he is back (engine state)
+expect engine 00013486 health > 0 1 -- and alive
+expect exit bot:bea 0
