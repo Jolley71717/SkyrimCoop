@@ -1027,6 +1027,9 @@ void Server::Run()
 				if (peer.hovers) {
 					send(a_key, Protocol::Encode(Protocol::Hover{ .player = peer.playerId, .hovers = true }), true);
 				}
+				if (peer.waypoint.worldspace != 0) {
+					send(a_key, Protocol::Encode(peer.waypoint), true);
+				}
 				for (std::size_t kind = 0; kind < peer.modLooks.size(); ++kind) {
 					a_peer.modLooksOut.Put(peer.playerId, static_cast<Protocol::ModLookKind>(kind), peer.modLooks[kind]);
 				}
@@ -1360,9 +1363,6 @@ void Server::Run()
 				}
 				if (peer.apart) {
 					send(a_key, Protocol::Encode(Protocol::Apart{ .playerId = peer.playerId, .on = true }), true);
-				}
-				if (peer.waypoint.worldspace != 0) {
-					send(a_key, Protocol::Encode(peer.waypoint), true);
 				}
 			}
 		}

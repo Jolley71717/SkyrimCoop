@@ -791,7 +791,8 @@ namespace Session
 				break;
 			case Protocol::MessageType::kJoinRequests:
 				if (auto msg = Protocol::DecodeJoinRequests(a_data); msg && role == Role::kHost) {
-					for (const auto& request : msg->requests) {
+					for (auto& request : msg->requests) {
+						request.name = Name::Shown(request.name, request.number);  // as at kPlayerJoined
 						BugReport::Note(request.name, BugReport::Name::kPlayer);
 						BugReport::Note(request.account, BugReport::Name::kPlayer);
 						if (std::ranges::find(requests, request.number, &Request::number) == requests.end()) {
@@ -1148,7 +1149,10 @@ namespace Session
 				}
 				break;
 			case Protocol::MessageType::kRoom:
-				if (const auto msg = Protocol::DecodeRoom(a_data)) {
+				if (auto msg = Protocol::DecodeRoom(a_data)) {
+					for (auto& member : msg->members) {
+						member.name = Name::Shown(member.name, member.playerId);  // as at kPlayerJoined
+					}
 					NewGame::HeardRoom(*msg);
 				}
 				break;
