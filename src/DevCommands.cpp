@@ -1559,8 +1559,9 @@ namespace DevCommands
 				RE::hkVector4 speed;
 				controller->GetPositionImpl(place, true);
 				controller->GetLinearVelocityImpl(speed);
-				add("ccZ", std::format("{:.1f}", place.quad.m128_f32[2] * units));
-				add("ccVelZ", std::format("{:.0f}", speed.quad.m128_f32[2] * units));
+				// The third float, z: not quad.m128_f32[2], which only MSVC has (clang-cl builds this too, docs/MAC.md).
+				add("ccZ", std::format("{:.1f}", _mm_cvtss_f32(_mm_movehl_ps(place.quad, place.quad)) * units));
+				add("ccVelZ", std::format("{:.0f}", _mm_cvtss_f32(_mm_movehl_ps(speed.quad, speed.quad)) * units));
 			} else {
 				add("ccZ", "none");
 				add("ccVelZ", "none");
