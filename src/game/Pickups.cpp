@@ -4,14 +4,17 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "game/ContainerEvent.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
+#include "game/LooseObjects.h"
 #include "game/PickupRules.h"
 #include "game/Traps.h"
 #include "net/FormsCommand.h"
 
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <deque>
 
 namespace Pickups
@@ -28,9 +31,11 @@ namespace Pickups
 		// What the sinks saw (under queueLock, never stateLock), read on the next tick.
 		struct TakeEvent
 		{
-			RE::FormID ref = 0;
-			RE::FormID base = 0;
-			bool       quest = false;  // a quest alias held it as the event came
+			RE::FormID    ref = 0;
+			RE::FormID    base = 0;
+			bool          quest = false;  // a quest alias held it as it was taken
+			bool          persistent = false;  // read before the engine's call too
+			bool          trap = false;   // its script is a trap's (read before the engine lets go of its scripts)
 		};
 		struct ActivateEvent
 		{
@@ -51,8 +56,10 @@ namespace Pickups
 		std::vector<PlantSeen>     plantQueue;    // plants whose cell attached, as they read then
 		constexpr std::size_t      MAX_QUEUED = 256;
 		std::uint64_t              queueDropped = 0;
-		std::uint64_t              takesNoRef = 0;      // our player's gains from nowhere that named no reference (a script's
-		                                                // AddItem, or a pickup the event does not name: the rig reads it)
+		std::uint64_t              takesCall = 0;       // our player's pick-ups of a loose reference, by the engine's call
+		std::uint64_t              takesNamed = 0;      // ... put in the inventory without one, the event naming it (a script)
+		std::uint64_t              takesNoRef = 0;      // our player's gains from nowhere that name no reference (a script's
+		                                                // item, a quest's reward): no pickup
 		std::uint64_t              takesOtherBase = 0;  // ... naming a reference of another base than the item's (never a pickup)
 		std::uint64_t              takesTrap = 0;       // ... naming a trap (a magic trap's soul gem): its own word's (src/game/Traps.h)
 		std::atomic<bool>          active{ false };    // in a session: the sinks queue
@@ -71,6 +78,7 @@ namespace Pickups
 		PickupRules::Plants     plants;
 		std::deque<Pickup>      heard;  // from the session, made a few a tick
 		std::deque<bool>        heardNews;  // ... each: news (not a catch-up), for the log
+		Clock::time_point       heardLate{};  // the developer channel's (late): not made before, as on a slow line
 		constexpr std::size_t   MAX_HEARD = Protocol::MAX_PICKUPS;
 		constexpr std::size_t   MADE_PER_TICK = 64;
 		constexpr std::size_t   SWEEP_COUNT = 32;
@@ -239,6 +247,27 @@ namespace Pickups
 			return a_ref && (a_ref->GetFormFlags() & RE::TESObjectREFR::RecordFlags::kHarvested) != 0;
 		}
 
+		// Taking it leaves it itself, in the inventory (+2E7B60), and putting it down puts the same reference back in the world.
+		bool PersistentNow(const RE::TESObjectREFR* a_ref)
+		{
+			return a_ref && (a_ref->GetFormFlags() & RE::TESObjectREFR::RecordFlags::kPersistent) != 0;
+		}
+
+		// Whether it was taken as a persistent one before, however long ago: the engine marks its change record then (+2E7B60:
+		// AddChange 0x400, as it notes the reference on the item) and never takes that mark off by itself (a save keeps it:
+		// +618260 with the reference's own test +2E0A40; so do an unload, +616430, and a load), while the persistent bit goes
+		// when the last quest alias lets go of the reference (+204BA0). The question is the engine's own (+616DC0, ID 35577).
+		bool Carried(RE::TESObjectREFR* a_ref)
+		{
+			const auto saves = RE::BGSSaveLoadGame::GetSingleton();
+			return a_ref && saves && saves->GetChange(a_ref, RE::TESObjectREFR::ChangeFlags::kItemExtraData);
+		}
+
+		bool Persistent(RE::TESObjectREFR* a_ref)
+		{
+			return PickupRules::ItselfTaken(PersistentNow(a_ref), Carried(a_ref));
+		}
+
 		bool QuestAlias(RE::TESObjectREFR* a_ref)
 		{
 			return a_ref && a_ref->extraList.HasQuestObjectAlias();
@@ -279,6 +308,7 @@ namespace Pickups
 			facts.item = KindOf(base);
 			(void)ProduceOf(base, facts.plant);
 			facts.questAlias = QuestAlias(ref);
+			facts.persistent = Persistent(ref);
 			const auto cell = ref->GetParentCell();
 			facts.inCell = cell != nullptr;
 			facts.attached = cell && cell->IsAttached();
@@ -465,6 +495,59 @@ namespace Pickups
 			}
 		}
 
+		// Our player took something out of the world: for the next tick. Any thread.
+		void QueueTake(const TakeEvent& a_take, std::uint64_t& a_counter)
+		{
+			std::lock_guard guard{ queueLock };
+			if (a_take.trap) {
+				++takesTrap;  // a trap taken (a magic trap's soul gem) is told by Traps, which makes its script's own end
+				return;
+			}
+			++a_counter;
+			if (takeQueue.size() < MAX_QUEUED) {
+				takeQueue.push_back(a_take);
+			} else {
+				++queueDropped;
+			}
+		}
+
+		TakeEvent TakeOf(RE::TESObjectREFR& a_ref)
+		{
+			const auto base = a_ref.GetBaseObject();
+			return { .ref = a_ref.GetFormID(), .base = base ? base->GetFormID() : 0,
+				.quest = a_ref.extraList.HasQuestObjectAlias(), .persistent = Persistent(&a_ref), .trap = Traps::IsTrap(&a_ref) };
+		}
+
+		thread_local PickupRules::Gains gains;
+
+		// PlayerCharacter::PickUpObject (vtable 0xCC: +74C560, in 1.5.97 +6A5300). Every way our player takes a loose thing ends in
+		// it: the activation of an item (+278E50: the activate key, a thing held with it or by telekinesis, a script's
+		// Activate), of a book with no menu (+27FFD0), Take in the Book Menu (+9063D0), a dead body's dropped weapon from the
+		// container menu (+9120D0), and a trader's persistent item (+1C2590: in no cell, so not loose). It adds the item, which
+		// sends the container event (+22B990, +23F640), and then marks the reference deleted: so it is read before. The whole
+		// reference goes whatever count the caller gives: no stack is taken in part. The player's vtable only: no other
+		// actor's call comes here. The thread is the caller's.
+		struct PickUpHook
+		{
+			static void Thunk(RE::PlayerCharacter* a_this, RE::TESObjectREFR* a_ref, std::int32_t a_count, bool a_arg3, bool a_playSound)
+			{
+				if (!active || !a_ref) {
+					Original(a_this, a_ref, a_count, a_arg3, a_playSound);
+					return;
+				}
+				const RE::NiPointer<RE::TESObjectREFR> held{ a_ref };  // its id is read after
+				const auto                             take = TakeOf(*a_ref);
+				gains.Begin(take.ref, take.base, a_ref->GetParentCell() && !a_ref->IsDisabled() && !a_ref->IsDeleted());
+				Original(a_this, a_ref, a_count, a_arg3, a_playSound);
+				if (gains.End(a_ref->IsDeleted() || a_ref->IsMarkedForDeletion() || !a_ref->GetParentCell())) {
+					QueueTake(take, takesCall);
+					LooseObjects::PickedUp(take.ref);
+				}
+			}
+			static inline REL::Relocation<decltype(Thunk)> Original;
+		};
+		bool hooked = false;
+
 		class Sinks :
 			public RE::BSTEventSink<RE::TESContainerChangedEvent>,
 			public RE::BSTEventSink<RE::TESActivateEvent>,
@@ -474,37 +557,33 @@ namespace Pickups
 		public:
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent* a_event, RE::BSTEventSource<RE::TESContainerChangedEvent>*) override
 			{
-				// Our player's pickup of a loose reference: from nobody to our player, the reference named.
+				// Our player gains an item from nobody. A pick-up from the world is its call's to tell (PickUpHook); what is left is a
+				// reference a script puts straight into the inventory (+A564C0).
 				if (!active || !a_event || a_event->oldContainer != 0 || a_event->newContainer != PLAYER_REF || a_event->baseObj == 0) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
-				const auto ref = a_event->reference.get();
-				if (!ref) {
-					std::lock_guard guard{ queueLock };
-					++takesNoRef;
+				const auto named = ContainerEvent::NamedReference(*a_event);
+				switch (gains.Gained(a_event->baseObj, named)) {
+				case PickupRules::Gains::Heard::kInCall:
 					return RE::BSEventNotifyControl::kContinue;
+				case PickupRules::Gains::Heard::kUnnamed:
+					{
+						std::lock_guard guard{ queueLock };
+						++takesNoRef;
+						return RE::BSEventNotifyControl::kContinue;
+					}
+				case PickupRules::Gains::Heard::kNamed:
+					break;
 				}
-				// The reference must be one of the item gained: a source of another kind (a plant on its produce's gain, a
-				// script's AddItem naming some reference) is no pickup, and one wrong word would hold that reference's first
-				// kind in the server's book for the whole session.
-				const auto base = ref->GetBaseObject();
-				if (!base || base->GetFormID() != a_event->baseObj) {
+				// The reference must be one of the item gained: a source of another kind is no pickup, and one wrong word would hold
+				// that reference's first kind in the server's book for the whole session.
+				const auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(named);
+				if (!ref || !ref->GetBaseObject() || ref->GetBaseObject()->GetFormID() != a_event->baseObj) {
 					std::lock_guard guard{ queueLock };
 					++takesOtherBase;
 					return RE::BSEventNotifyControl::kContinue;
 				}
-				if (Traps::IsTrap(ref.get())) {
-					std::lock_guard guard{ queueLock };
-					++takesTrap;  // a trap taken (a magic trap's soul gem) is told by Traps, which makes its script's own end
-					return RE::BSEventNotifyControl::kContinue;
-				}
-				TakeEvent event{ .ref = ref->GetFormID(), .base = a_event->baseObj, .quest = ref->extraList.HasQuestObjectAlias() };
-				std::lock_guard guard{ queueLock };
-				if (takeQueue.size() < MAX_QUEUED) {
-					takeQueue.push_back(event);
-				} else {
-					++queueDropped;
-				}
+				QueueTake(TakeOf(*ref), takesNamed);
 				return RE::BSEventNotifyControl::kContinue;
 			}
 
@@ -603,6 +682,7 @@ namespace Pickups
 			plants.Clear();
 			heard.clear();
 			heardNews.clear();
+			heardLate = {};
 			anyWaiting = false;
 			loggedCatchUp = 0;
 		}
@@ -628,9 +708,15 @@ namespace Pickups
 			logs::warn("Pickups: the engine's harvest events are not there; a harvest is read from our player's activations only");
 		}
 		installed = true;
+		if (!std::exchange(hooked, true)) {
+			REL::Relocation<std::uintptr_t> vtable{ RE::VTABLE_PlayerCharacter[0] };
+			PickUpHook::Original = vtable.write_vfunc(0xCC, PickUpHook::Thunk);
+		}
 		logs::info("Pickups: watching what our player takes from the world");
 		return true;
 	}
+
+	bool PickingUp(std::uint32_t a_base) { return gains.Gained(a_base, 0) == PickupRules::Gains::Heard::kInCall; }
 
 	void Welcomed(std::uint32_t a_playerId)
 	{
@@ -670,7 +756,7 @@ namespace Pickups
 			for (const auto& take : takes) {
 				++counts.takes;
 				const auto base = RE::TESForm::LookupByID(take.base);
-				const auto why = PickupRules::Takeable(KindOf(base), FormIds::IsRuntime(take.ref), take.quest);
+				const auto why = PickupRules::Takeable(KindOf(base), FormIds::IsRuntime(take.ref), take.quest, take.persistent);
 				++counts.sentJudged[static_cast<std::size_t>(why)];
 				if (waiting.Find(take.ref)) {
 					// The session's word had us watch it (parked, or taken out here and enabled since): our player has it now,
@@ -725,7 +811,7 @@ namespace Pickups
 						Try(copy, false, true);
 					}
 				}
-				for (std::size_t i = 0; i < MADE_PER_TICK && !heard.empty(); ++i) {
+				for (std::size_t i = 0; i < MADE_PER_TICK && !heard.empty() && now >= heardLate; ++i) {
 					const auto entry = heard.front();
 					const bool news = heardNews.front();
 					heard.pop_front();
@@ -789,6 +875,7 @@ namespace Pickups
 	{
 		std::lock_guard guard{ stateLock };
 		ForgetWorld();
+		ClearQueues();   // taken in the world before the load
 		askDue = active;  // in a session: the session's word again (our own pickups come back with the save: ours again)
 	}
 
@@ -890,7 +977,7 @@ namespace Pickups
 			return out;
 		}
 
-		// pick <item|book|key|flora|tree> [radius]: the nearest one of that sort the session would share a take of (of the
+		// pick <item|kept|book|key|flora|tree> [radius]: the nearest one of that sort the session would share a take of (of the
 		// load order, no quest's, in the world, its 3D loaded: never a marker-like reference with nothing drawn; a plant not
 		// harvested), that our player's activation takes as a player's does (not blocked by a script, which would take it
 		// its own way or not at all; a light only if it can be carried, KindOf; a book that can be taken and teaches
@@ -899,13 +986,13 @@ namespace Pickups
 		// "tree": a tree with something to harvest.
 		std::string PickCommand(const std::vector<std::string_view>& a_words)
 		{
-			constexpr auto USAGE = "error: usage: pickups pick <item|book|key|flora|tree> [radius]";
+			constexpr auto USAGE = "error: usage: pickups pick <item|kept|book|key|flora|tree> [radius]";
 			const auto     radius = Radius(a_words, 2, 1500.0f);
 			if (a_words.size() < 2 || a_words.size() > 3 || !radius) {
 				return USAGE;
 			}
 			const auto sort = a_words[1];
-			if (sort != "item" && sort != "book" && sort != "key" && sort != "flora" && sort != "tree") {
+			if (sort != "item" && sort != "kept" && sort != "book" && sort != "key" && sort != "flora" && sort != "tree") {
 				return USAGE;
 			}
 			if (!LocalPlayer::InWorld()) {
@@ -935,7 +1022,7 @@ namespace Pickups
 				} else if (sort == "key") {
 					match = !spot.plant && spot.item == ItemKind::kKey;
 				} else {
-					match = !spot.plant && PickupRules::Takeable(spot.item, false, false) == Why::kShared;
+					match = !spot.plant && PickupRules::Takeable(spot.item, false, false, Persistent(spot.ref)) == (sort == "kept" ? Why::kPersistent : Why::kShared);
 				}
 				if (match) {
 					const auto at = spot.ref->GetPosition();
@@ -1021,11 +1108,28 @@ namespace Pickups
 			const auto ref = facts.found ? RE::TESForm::LookupByID<RE::TESObjectREFR>(*id) : nullptr;
 			const auto shape = ShapeOf(ref);
 			return std::format("ref={:08X} found={} base={:08X} inworld={} disabled={} deleted={} harvested={} held={} waiting={} watch={} known={} ours={} "
-							   "seenGrowing={} loaded3d={} shown={}:{:08X} dist={:.0f}",
+							   "seenGrowing={} persistent={} carried={} loaded3d={} shown={}:{:08X} dist={:.0f}",
 				*id, facts.found ? 1 : 0, facts.base, facts.found && facts.inCell && !facts.disabled && !facts.deleted ? 1 : 0, facts.disabled ? 1 : 0,
 				facts.deleted ? 1 : 0, facts.harvested ? 1 : 0, facts.found && !facts.inCell ? 1 : 0, waiting.Find(*id) ? 1 : 0, StateName(waiting.StateOf(*id)),
-				known.Has(*id) ? 1 : 0, known.IsOurs(*id) ? 1 : 0, plants.SeenGrowing(*id) ? 1 : 0, shape.loaded ? 1 : 0, shape.count, shape.hash,
+				known.Has(*id) ? 1 : 0, known.IsOurs(*id) ? 1 : 0, plants.SeenGrowing(*id) ? 1 : 0, PersistentNow(ref) ? 1 : 0, Carried(ref) ? 1 : 0, shape.loaded ? 1 : 0, shape.count, shape.hash,
 				ref ? Distance(Player(), ref) : -1.0f);
+		}
+
+		// hold <ref hex> <on|off>: the persistent bit alone, as a quest's alias sets it (+2049C0) and takes it off (+204BA0).
+		std::string HoldCommand(const std::vector<std::string_view>& a_words)
+		{
+			const auto id = a_words.size() == 3 && (a_words[2] == "on" || a_words[2] == "off") ? FormsCommand::ParseHex(a_words[1]) : std::nullopt;
+			const auto ref = id ? RE::TESForm::LookupByID<RE::TESObjectREFR>(*id) : nullptr;
+			if (!ref) {
+				return id ? "error: no such reference in memory here" : "error: usage: pickups hold <ref hex> <on|off>";
+			}
+			constexpr auto PERSISTENT = static_cast<std::uint32_t>(RE::TESObjectREFR::RecordFlags::kPersistent);
+			if (a_words[2] == "on") {
+				ref->formFlags |= PERSISTENT;  // engine-direct: a test sets the bit alone, not the lists of the cell, +1E6450
+			} else {
+				ref->formFlags &= ~PERSISTENT;  // engine-direct: a test clears the bit alone, not the lists of the cell, +1E6450
+			}
+			return std::format("ref={:08X} persistent={}", *id, PersistentNow(ref) ? 1 : 0);
 		}
 
 		// take <ref hex>: our player's activation of a reference within reach (the rig walks there first): a Take, or a
@@ -1049,7 +1153,8 @@ namespace Pickups
 				return "error: taking it is a crime here";
 			}
 			logs::info("Pickups: the developer channel has our player activate {:08X}", *id);
-			ref->ActivateRef(player, 0, nullptr, 0, false);
+			// the stack's own count, as the activate key passes it (+751580): with 0 the reference goes and nothing is gained
+			ref->ActivateRef(player, 0, nullptr, ref->extraList.GetCount(), false);
 			return "activated";
 		}
 	}
@@ -1071,12 +1176,16 @@ namespace Pickups
 		if (words.empty()) {
 			std::uint64_t dropped = 0;
 			std::uint64_t noRef = 0;
+			std::uint64_t byCall = 0;
+			std::uint64_t byName = 0;
 			std::uint64_t otherBase = 0;
 			std::uint64_t trapTakes = 0;
 			{
 				std::lock_guard queueGuard{ queueLock };
 				dropped = queueDropped;
 				noRef = takesNoRef;
+				byCall = takesCall;
+				byName = takesNamed;
 				otherBase = takesOtherBase;
 				trapTakes = takesTrap;
 			}
@@ -1091,12 +1200,12 @@ namespace Pickups
 			};
 			using State = PickupRules::Waiting::State;
 			return std::format("installed={} us={} session={} queued={} waiting={} parkedNow={} madeNow={} loadedNow={} known={} plants={} heardQueued={} "
-							   "watched={} takes={} takesNoRef={} takesOtherBase={} takesTrap={} trapsLeft={} activations={} oldActivations={} harvestEvents={} sent={} harvestsSent={} paired={} scans={} "
+							   "watched={} takes={} takesCall={} takesNamed={} takesNoRef={} takesOtherBase={} takesTrap={} trapsLeft={} activations={} oldActivations={} harvestEvents={} sent={} harvestsSent={} paired={} scans={} "
 							   "scanned={} censuses={} heard={} catchUps={} applied={} harvestsApplied={} already={} bothTook={} parked={} reapplied={} held={} "
 							   "waited={} attached={} ownTakesWatched={} asks={} overflow={} refused={} eventsDropped={} heardDropped={} plantsForgot={} "
 							   "judged={} skipped={} respawnHours={:.0f} offmain={}",
 				installed ? 1 : 0, ourId, active ? 1 : 0, outbox.Size(), waiting.Count(State::kWaiting), waiting.Count(State::kParked),
-				waiting.Count(State::kMade), waiting.Loaded(), known.Size(), plants.Size(), heard.size(), harvests.Watched(), Counted(counts.takes), Counted(noRef),
+				waiting.Count(State::kMade), waiting.Loaded(), known.Size(), plants.Size(), heard.size(), harvests.Watched(), Counted(counts.takes), Counted(byCall), Counted(byName), Counted(noRef),
 				Counted(otherBase), Counted(trapTakes), Counted(counts.trapsLeft), Counted(counts.activations), Counted(counts.oldActivations), Counted(counts.harvestEvents), Counted(counts.sent), Counted(counts.harvestsSent),
 				Counted(counts.paired), Counted(counts.scans), Counted(counts.scanned), Counted(counts.censuses), Counted(counts.heard), Counted(counts.catchUps),
 				Counted(counts.applied), Counted(counts.harvestsApplied), Counted(counts.already), Counted(counts.bothTook), Counted(counts.parked),
@@ -1107,6 +1216,19 @@ namespace Pickups
 		if (words[0] == "ref") {
 			return RefCommand(words);
 		}
-		return "error: usage: pickups [near [radius] | pick <item|book|key|flora|tree> [radius] | ref <ref hex> | take <ref hex>]";
+		if (words[0] == "hold") {
+			return HoldCommand(words);
+		}
+		// late <seconds>: what the session says is made that much later, once: two players at one thing, on one PC.
+		if (words[0] == "late" && words.size() == 2) {
+			std::uint32_t seconds = 0;
+			const auto    end = words[1].data() + words[1].size();
+			if (const auto [at, error] = std::from_chars(words[1].data(), end, seconds); error == std::errc{} && at == end && seconds <= 10) {
+				heardLate = Clock::now() + std::chrono::seconds(seconds);
+				return std::format("late={}", seconds);
+			}
+			return "error: usage: pickups late <0 to 10 seconds>";
+		}
+		return "error: usage: pickups [near [radius] | pick <item|kept|book|key|flora|tree> [radius] | ref <ref hex> | take <ref hex> | hold <ref hex> <on|off> | late <seconds>]";
 	}
 }

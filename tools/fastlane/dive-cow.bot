@@ -1,0 +1,5 @@
+# SkyrimCoopBot's script (bot/Script.h) for dive.lane's step cow: a friend treading water with a cow (EncCow) of its game's.
+0 depth 100
+0 swim on
+0 stand
+2 spawn 00023A90

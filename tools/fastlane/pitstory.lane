@@ -1,0 +1,105 @@
+# The one whose quest it is, in the pit of the Creation "A Dying Wish" (ccKRTSSE001): the invisible wall of its way out
+# stands until the quest's own stage 80 takes it away, also after a save and a load on the very spot the way out's door
+# puts who comes in by it, and the quest is where it was when they come in again by that way. The same on 0.3.0 as after it: this lane passes on both. About three minutes.
+#   tools\fastlane\fastlane.ps1 pitstory
+# Load a save in which the quest never ran (a new character will do), and load it again afterwards.
+# It writes and loads a save of its own, SkyrimCoopLaneStory, and no other. In by the prisoners' door, the stages set in their order and the fighters killed by console; the way out is played.
+# God mode must be off before it, as in a game just started.
+title whose quest the pit is plays it as without us
+
+step in
+need game
+dev console tgm -- set-up: god mode on, till the last step
+set P 'quest ccKRTSSE001_QuestPower' 'id=([0-9A-F]{5})'
+dev quest ccKRTSSE001_QuestPower
+expect reply 'enabled=0 .*current=0 ' -- it never ran here
+bot friend --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --seconds 230 -- a friend, elsewhere
+dev console coc ccKRTSSE001QPInterior01 -- set-up: the cells before the pit
+wait 6
+dev where
+expect reply 'cell=01002FD6 '
+expect engine 14 3d == 1 60
+dev console setstage ccKRTSSE001_QuestPower 10
+wait 3
+dev use ${P}C41
+wait 8
+dev where
+expect reply 'cell=01002FD5 ' -- in by the prisoners' door
+expect engine 14 3d == 1 60
+dev ref ${P}839
+expect reply ' enabled=1 ' -- the wall stands
+
+step fight
+need game
+dev console setstage ccKRTSSE001_QuestPower 20
+wait 6
+dev console ${P}852.kill
+dev console ${P}85C.kill
+wait 10
+dev console ${P}853.kill
+dev console ${P}82B.kill
+wait 10
+dev console ${P}83F.kill
+wait 10
+dev quest ccKRTSSE001_QuestPower
+expect reply ' current=70 ' -- the champion is dead, as the quest has it
+dev ref ${P}839
+expect reply ' enabled=1 ' -- the wall still stands
+dev console player.moveto ${P}864 -- past the last gate, by the lever
+wait 2
+dev console player.setpos x 1120 -- and where the way out's door puts who comes in
+dev console player.setpos y 8160
+wait 3
+dev console save SkyrimCoopLaneStory -- set-up: a save of its own, no other
+wait until game 'Save: saving .SkyrimCoopLaneStory' 10
+wait 8
+dev console load SkyrimCoopLaneStory
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+expect engine 14 y > 8100 -- our player stands on the way out
+expect engine 14 y < 8200
+dev quest ccKRTSSE001_QuestPower
+expect reply ' current=70 '
+dev ref ${P}839
+expect reply ' enabled=1 ' -- a load there takes nothing away from whose quest it is
+
+step out
+need game
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+wait 3
+dev use ${P}864 -- the lever of the gate
+wait 6
+dev quest ccKRTSSE001_QuestPower
+expect reply ' current=80 ' -- the lever's own stage
+dev ref ${P}839
+expect reply ' enabled=0 ' -- the quest took its wall away
+dev walkto 1120 8290 0.5 24 8
+wait 9
+set E816 'ref ${P}816' 'ref=([0-9A-F]{8})'
+aim $E816 8
+press $E816 pad button a 100
+wait 8
+dev where
+expect reply 'cell=01002FD4 ' -- out of the pit
+expect engine 14 3d == 1 60
+wait 5
+dev quest ccKRTSSE001_QuestPower
+expect reply ' current=85 ' -- and the next stage
+
+step again
+need game
+dev use ${P}94D
+wait 8
+dev where
+expect reply 'cell=01002FD5 ' -- in again by the way out
+dev quest ccKRTSSE001_QuestPower
+expect reply ' current=85 .* done=[0-9,]*70,80,85' -- the quest is where it was
+dev ref ${P}839
+expect reply ' enabled=0 '
+
+step after
+need game
+dev console tgm -- god mode off again: it only toggles, and a load does not end it
+wait 1
+expect engine 14 health > 1 -- our player lived through it

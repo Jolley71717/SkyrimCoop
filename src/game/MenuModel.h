@@ -53,6 +53,7 @@ namespace MenuModel
 	{
 		Role                     role = Role::kNone;
 		bool                     welcomed = false;  // in the session (else still joining)
+		bool                     trying = false;    // the session was lost, and is tried again by itself
 		std::vector<Player>      others;            // the other players
 		std::vector<Ban>         bans;              // hosting: whom the host banned
 		int                      pingMs = -1;
@@ -622,7 +623,9 @@ namespace MenuModel
 			const auto& at = pages.back();
 			switch (at.page) {
 			case Page::kMain:
-				if (a_world.role == Role::kNone) {
+				if (a_world.trying) {
+					add("leave", "menu.stop_trying", "menu.leave.what");
+				} else if (a_world.role == Role::kNone) {
 					add("host", "menu.host", "menu.host.what", a_world.inWorld);
 					add("friends", "menu.join", a_world.steam ? "menu.join.what" : "menu.no_steam", a_world.steam);
 					auto& address = add("address", "menu.address", editor && editor->wrong ? "menu.wrong" : "menu.address.what");
@@ -812,6 +815,9 @@ namespace MenuModel
 				return {};
 			}
 			std::string body;
+			if (a_world.trying) {
+				return Text::Get("menu.trying");
+			}
 			if (a_world.role == Role::kNone && a_world.asking) {
 				return Text::Get("menu.joining");
 			}

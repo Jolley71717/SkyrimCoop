@@ -180,6 +180,25 @@ TEST("menu: hosting needs a save, joining a friend needs Steam")
 	CHECK(host->kind == Command::Kind::kHost);
 }
 
+TEST("menu: while a lost session is tried again, one row stops it, whether a try is under way or not")
+{
+	for (const auto role : { Role::kNone, Role::kFriend }) {
+		Model model;
+		auto  world = Playing();
+		world.role = role;
+		world.trying = true;
+		const auto view = model.Show(world);
+		CHECK(view.body == Text::Get("menu.trying"));
+		CHECK(!RowOf(view, "host"));
+		CHECK(!RowOf(view, "friends"));
+		REQUIRE(RowOf(view, "leave"));
+		CHECK(RowOf(view, "leave")->label == Text::Get("menu.stop_trying"));
+		const auto stop = Select(model, world, "leave");
+		REQUIRE(stop);
+		CHECK(stop->kind == Command::Kind::kLeave);
+	}
+}
+
 TEST("menu: a friend who hosts is found and joined")
 {
 	Model model;

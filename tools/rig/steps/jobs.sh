@@ -800,7 +800,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 					for q in $JOBS; do [ "$(fget vm "$q" phase none)" = running ] && { fput vm "$q" phase none; if [ "$SELFENDVM" = 1 ]; then fput vm "$q" running 0; flog vm "Quests: $q stopped here by its own scripts while it ran for a run of the host's (run 0): nothing of it left to stop here"; else frun_over "$q"; fi; }; done
 				fi
 				echo ran ;;
-			where) if [ "$w" = host ] && [ "$(cat "$FK/menu")" = 1 ]; then echo "error: not in the world"; else echo "cell=0000003C x=0 y=0 z=0 modal=0"; fi ;;
+			where) if [ "$w" = host ] && [ "$(cat "$FK/menu")" = 1 ]; then echo "error: not in the world"; else place_where "$SMOKE_CELL"; fi ;;
 			*) echo "error: the fake has no '$c'" ;;
 		esac
 	}

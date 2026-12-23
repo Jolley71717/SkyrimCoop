@@ -1,0 +1,187 @@
+# A dropped item is nobody else's: taken in an inn it is no theft, whether a friend dropped it, our player did, or it came
+# back with us as we left the session (docs/DESIGN.md, "Dropped items", "Whose it is"). One our player had stolen stays
+# stolen. Last, a real theft before the same people, so that the check of who fights our player is seen to notice one. The
+# game's own theft check and who fights our player are read in the game; the bounty is written down only (dev peace), as it
+# still read 0 after a theft that was seen. Every Take is the pad's a
+# with the crosshair on the item. About four minutes.
+#   tools\fastlane\fastlane.ps1 dropowner
+# Stand anywhere: the lane jumps to Riverwood's inn and to the game's own warehouse of bookshelves, which nobody owns
+# (set-up). Our player's bag is emptied. Load a save after it.
+title a dropped item taken in an inn is no theft, and a stolen one stays stolen
+
+step gift
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up: an inn, which has an owner
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+dev console set gamehour to 14 -- set-up: its people are up
+dev console player.removeallitems -- set-up
+dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
+wait 3
+expect engine 00013486 3d == 1 20 -- the innkeeper's man is here
+dev peace
+expect engine 14 healthShare == 1.000 20 -- our player is well
+expect engine 14 combat == 0 -- and nobody fights them
+set CELL 'where' 'cell=([0-9A-Fa-f]+)'
+set WS 'where' 'world=([0-9A-Fa-f]+)'
+set X 'where' 'pos=\(([-0-9.]+),'
+set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
+set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+bot giver --radius 100 --seconds 90 --do 4.5:at:-232:-247:60 --do 5:drop:1397E:1 --do 5.5:at:-165:-341:0 -- a friend lets an iron dagger fall a step from our player, from the hand's height: put at the floor's own, it falls through
+wait until bot:giver 'drop [0-9]+ of 0001397E lies' 20
+wait 4
+dev drops list
+set GIFT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E [^|]*runtime=1 ' -- its copy here
+expect reply 'ref=$GIFT base=0001397E [^|]*crime=0 ' -- taking it is no crime (the game's own check)
+dev walkto $GIFT 0.6 70 6 -- up to it: the game takes nothing from further off
+wait 5
+aim $GIFT 10 -- the crosshair on it
+dev console 00013486.moveto player -- set-up: the innkeeper's man right beside our player, to see it
+wait 2
+aim $GIFT 10
+press $GIFT pad button a -- Take
+wait 3
+dev drops count 1397E
+expect reply 'count=1$' -- it is in the bag (engine inventory)
+wait 12 -- time for whoever saw a theft to come
+dev peace
+expect engine 14 combat == 0 -- nobody fights our player
+expect engine 00013486 combat == 0
+expect engine 14 healthShare == 1.000 -- nor has hurt them
+stop bot:giver
+
+step own
+need game
+dev console player.additem 0005ACE4 7 -- set-up: seven iron ingots
+wait 1
+set OWN 'drops drop 5ACE4 7' 'ref=([0-9A-F]{8})' -- our player drops them
+dev drops ref $OWN
+expect reply 'inworld=1' -- in the world first (engine reference)
+dev pickups near 400
+expect reply 'ref=$OWN base=0005ACE4 [^|]*crime=0 ' -- as the game's own drop has it
+wait 9
+dev drops ref $OWN
+expect reply 'inworld=0' -- the session's copy stands for them now
+set MINE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE4'
+expect reply 'ref=$MINE base=0005ACE4 [^|]*crime=0 ' -- the copy too is no crime to take
+dev walkto $MINE 0.6 70 6 -- up to it: the game takes nothing from further off
+wait 5
+aim $MINE 10
+press $MINE pad button a -- our player takes them back
+wait 3
+dev drops count 5ACE4
+expect reply 'count=7$' -- all seven, by the player's own press (engine inventory)
+
+step left
+need game
+set THEN 'drops drop 5ACE4 7' 'ref=([0-9A-F]{8})' -- dropped again
+dev drops ref $THEN
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $THEN
+expect reply 'inworld=0'
+dev session leave -- we leave: they are back in our world
+wait 3
+set BACK 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE4'
+expect reply 'ref=$BACK base=0005ACE4 [^|]*crime=0 ' -- and no crime to take
+dev session join 127.0.0.1:$PORT -- in the session again: outside it a game in the background takes no press
+wait until game 'Drops: told the session' 30
+wait 2
+dev console 00013486.moveto player -- set-up: the innkeeper's man right beside our player, to see it
+wait 2
+dev walkto $BACK 0.6 70 6 -- up to it: the game takes nothing from further off
+wait 5
+aim $BACK 10
+press $BACK pad button a
+wait 3
+dev drops count 5ACE4
+expect reply 'count=7$'
+wait 12
+dev peace
+expect engine 14 combat == 0
+expect engine 14 healthShare == 1.000
+
+step stolen
+need game
+dev session leave -- so that the item is ours alone to mark as the inn's
+wait 2
+dev console coc WarehouseBookshelves -- set-up: a place nobody owns, with nobody in it
+wait 6
+expect engine 14 3d == 1 60
+wait 3
+dev console player.additem 0005ACE5 1 -- set-up: a steel ingot
+wait 1
+set THEIRS 'drops drop 5ACE5 1' 'ref=([0-9A-F]{8})'
+wait 3
+dev console $THEIRS.setownership 00035D44 -- set-up: it is the inn's now
+wait 1
+dev pickups near 400
+expect reply 'ref=$THEIRS base=0005ACE5 [^|]*crime=1 ' -- so taking it is a theft
+dev session join 127.0.0.1:$PORT
+wait until game 'Drops: told the session' 30
+wait 2
+dev walkto $THEIRS 0.6 70 6 -- up to it: the game takes nothing from further off
+wait 5
+aim $THEIRS 10
+press $THEIRS pad button a -- our player steals it
+wait 3
+dev drops count 5ACE5
+expect reply 'count=1$'
+set LOOT 'drops drop 5ACE5 1' 'ref=([0-9A-F]{8})' -- and drops it in the session
+dev drops ref $LOOT
+expect reply 'inworld=1' -- in the world first (engine reference)
+dev pickups near 400
+expect reply 'ref=$LOOT base=0005ACE5 [^|]*crime=1 ' -- stolen, as the game's own drop has it
+wait 9
+dev drops ref $LOOT
+expect reply 'inworld=0'
+set COPY 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE5'
+expect reply 'ref=$COPY base=0005ACE5 [^|]*crime=1 ' -- the session's copy is stolen still
+dev session leave
+wait 3
+set HOT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE5'
+expect reply 'ref=$HOT base=0005ACE5 [^|]*crime=1 ' -- and so is the item once it is back in our world
+dev session join 127.0.0.1:$PORT
+wait until game 'Drops: told the session' 30
+wait 2
+dev walkto $HOT 0.6 70 6 -- up to it: the game takes nothing from further off
+wait 5
+aim $HOT 10
+press $HOT pad button a -- our player takes it up, with nobody there to see
+wait 3
+dev drops count 5ACE5
+expect reply 'count=1$'
+set AGAIN 'drops drop 5ACE5 1' 'ref=([0-9A-F]{8})'
+wait 1
+dev pickups near 400
+expect reply 'ref=$AGAIN base=0005ACE5 [^|]*crime=1 ' -- it was stolen in the bag too
+
+step theft
+need game
+dev session leave -- so that the item is ours alone to mark as the inn's
+wait 2
+dev console coc RiverwoodSleepingGiantInn -- set-up: back to the inn
+wait 6
+expect engine 14 3d == 1 60
+expect engine 00013486 3d == 1 20
+dev console player.additem 0005ACE4 1 -- set-up
+wait 1
+set THEFT 'drops drop 5ACE4 1' 'ref=([0-9A-F]{8})'
+wait 3
+dev console $THEFT.setownership 00035D44 -- set-up: the inn's
+wait 1
+dev pickups near 400
+expect reply 'ref=$THEFT base=0005ACE4 [^|]*crime=1 ' -- a theft to take
+dev session join 127.0.0.1:$PORT
+wait until game 'Drops: told the session' 30
+wait 2
+dev console 00013486.moveto player -- set-up: the innkeeper's man right beside our player, to see it
+wait 2
+dev walkto $THEFT 0.6 70 6 -- up to it: the game takes nothing from further off
+wait 5
+aim $THEFT 10
+press $THEFT pad button a -- our player steals it before the people of the inn
+wait 5
+dev peace -- for the record only: it read bounty=0 5 s after a theft that was seen (it may be booked only once the witness has told of it), so no check here is made of it
+expect engine 14 combat == 1 20 -- and the fight: a theft seen is what starts it here
+expect engine 00013486 combat == 1 20

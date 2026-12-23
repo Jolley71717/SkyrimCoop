@@ -69,7 +69,8 @@ namespace MenuRows
 	// bShareTriggers: off until trigger areas are tested in a game; a row in the menu when they are.
 	// iHangSeconds, bHangDump, bCrashReport: troubleshooting the bug report needs (HangWatch.h, CrashWatch.h), set by hand when
 	// asked to; the defaults are right for players.
-	inline constexpr std::array INI_ONLY = std::to_array<std::string_view>({ "bDevChannel", "iDevChannelPort", "bShareTriggers", "iHangSeconds", "bHangDump", "bCrashReport" });
+	// bFixTextureLeak: for finding out whether a problem is the fix's; it needs a restart.
+	inline constexpr std::array INI_ONLY = std::to_array<std::string_view>({ "bDevChannel", "iDevChannelPort", "bShareTriggers", "iHangSeconds", "bHangDump", "bCrashReport", "bFixTextureLeak" });
 
 	inline const Row* Find(std::string_view a_key)
 	{

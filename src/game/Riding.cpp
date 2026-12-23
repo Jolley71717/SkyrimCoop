@@ -3,7 +3,11 @@
 #include "DevLine.h"
 #include "game/ActorEngine.h"
 #include "game/Console.h"
+#include "game/EngineAction.h"
+#include "game/Furniture.h"
+#include "game/Knocks.h"
 #include "game/NpcSync.h"
+#include "game/Pairs.h"
 #include "game/RemotePlayers.h"
 #include "game/RideRules.h"
 #include "net/FormsCommand.h"
@@ -49,6 +53,14 @@ namespace Riding
 			std::uint64_t                    heard = 0;
 		};
 		std::map<Rider, Wanted> wanted;
+
+		// A rider whose ride the engine ended a moment ago, and its graph since (RideRules::GraphLeft).
+		struct GotOff
+		{
+			RE::FormID           actor = 0;
+			RideRules::GraphLeft graph;
+		};
+		std::map<Rider, GotOff> gotOff;
 		RideRules::Said         said;
 
 		// The riders this game has seated: the update hooks leave their place to the engine (any thread).
@@ -61,6 +73,7 @@ namespace Riding
 			std::uint64_t sent = 0, heard = 0, notBelieved = 0, lacked = 0;
 			std::uint64_t activates = 0, consoles = 0, quicks = 0, dismounts = 0, holds = 0, releases = 0, handedToUs = 0;
 			std::uint64_t leaveDismounts = 0, leaveStuck = 0, lostDismounts = 0, lostCannot = 0;  // RideRules::Leave, LostMount
+			std::uint64_t graphsReset = 0, graphsNotReset = 0;  // RideRules::GraphLeft: the action taken, and turned away
 		};
 		Counts counts;
 
@@ -372,6 +385,9 @@ namespace Riding
 				bool jumps = false;  // its graph in a jump: a try waits for its landing (RideRules::Seat)
 				facts.jumping = rider->GetGraphVariableBool("bInJumpState", jumps) && jumps;
 			}
+			if (a_wanted.engineOn && !on) {
+				gotOff[a_rider] = GotOff{ .actor = rider->GetFormID() };
+			}
 			a_wanted.engineOn = on != nullptr;
 			a_wanted.onOther = facts.onOther;
 			a_wanted.busy = facts.busy;
@@ -422,6 +438,39 @@ namespace Riding
 				default:
 					break;
 				}
+			}
+		}
+
+		// The graphs of the riders that got off a moment ago (RideRules::GraphLeft). Main thread.
+		void TendGotOff(Clock::time_point a_now)
+		{
+			for (auto it = gotOff.begin(); it != gotOff.end();) {
+				const auto actor = RiderActor(it->first);
+				const auto state = actor ? actor->AsActorState() : nullptr;
+				if (!state || actor->GetFormID() != it->second.actor || !actor->Is3DLoaded() || actor->IsDead()) {
+					it = gotOff.erase(it);  // another actor shows it now, or none: a graph made anew rides nothing
+					continue;
+				}
+				bool riding = false;
+				const RideRules::GraphLeftFacts facts{
+					.onMount = actor->IsOnMount(),
+					.busy = GettingOnOrOff(actor.get()) || Boarding(actor.get()) || actor->IsInKillMove() || state->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal ||
+					        Pairs::Held(actor.get()) || Knocks::Held(actor.get()) || Furniture::Held(actor.get()),
+					.sits = state->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal,
+					.riding = actor->GetGraphVariableBool("bIsRiding", riding) && riding,
+				};
+				const auto what = it->second.graph.Step(facts, a_now);
+				if (what == RideRules::GraphLeft::Do::kDone) {
+					it = gotOff.erase(it);
+					continue;
+				}
+				if (what == RideRules::GraphLeft::Do::kReset) {
+					const bool taken = EngineAction::Do(actor.get(), RE::DEFAULT_OBJECT::kActionResetAnimationGraph, RE::ActionInput::Priority::kImperative);
+					++(taken ? counts.graphsReset : counts.graphsNotReset);
+					logs::info("Riding: {} ({:08X}) is on no mount but its graph still rides: reset, {} (try {})", RiderText(it->first), actor->GetFormID(),
+						taken ? "taken" : "turned away", it->second.graph.Tries());
+				}
+				++it;
 			}
 		}
 
@@ -493,9 +542,10 @@ namespace Riding
 		}
 
 		// `ride order`: a horse of the load order (a reference of Skyrim.esm's, never one made as the game ran), alive,
-		// enabled and ridden by no one, in our player's worldspace: the nearest of those with their 3D, else the nearest
-		// the game holds. For the rig to bring over with the console's moveto (set-up): its NPC rider leg needs a mount
-		// the session keys by its own reference.
+		// enabled, ridden by no one and a mount to the engine (RideRules::BetterHorse: a carriage's horse is none), in our
+		// player's worldspace: the nearest of those with their 3D, else the nearest the game holds. For the
+		// rig to bring over with the console's moveto (set-up): its NPC rider leg needs a mount the session keys by its own
+		// reference.
 		std::string Order()
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
@@ -503,12 +553,11 @@ namespace Riding
 			if (!player || !map) {
 				return "horse none";
 			}
-			const auto   at = player->GetPosition();
-			const auto   world = player->GetWorldspace();
-			RE::Actor*   best = nullptr;
-			bool         bestLoaded = false;
-			float        bestDistance = 0.0f;
-			std::size_t  seen = 0;
+			const auto           at = player->GetPosition();
+			const auto           world = player->GetWorldspace();
+			RE::Actor*           best = nullptr;
+			RideRules::HorseSeen bestSeen;
+			std::size_t          seen = 0;
 			RE::BSReadLockGuard guard{ mapLock };
 			for (const auto& [id, form] : *map) {
 				if (!form || (id >> 24) != 0 || form->GetFormType() != RE::FormType::ActorCharacter) {
@@ -525,12 +574,10 @@ namespace Riding
 					continue;
 				}
 				++seen;
-				const bool  loaded = actor->Is3DLoaded();
-				const float d = Distance(actor->GetPosition(), at);
-				if (!best || (loaded && !bestLoaded) || (loaded == bestLoaded && d < bestDistance)) {
+				const RideRules::HorseSeen horse{ .mount = actor->IsAMount(), .loaded = actor->Is3DLoaded(), .distance = Distance(actor->GetPosition(), at) };
+				if (RideRules::BetterHorse(horse, best ? &bestSeen : nullptr)) {
 					best = actor;
-					bestLoaded = loaded;
-					bestDistance = d;
+					bestSeen = horse;
 				}
 			}
 			if (!best) {
@@ -543,7 +590,7 @@ namespace Riding
 			const auto state = best->AsActorState();
 			const auto process = best->GetActorRuntimeData().currentProcess;
 			return std::format("horse id={:08X} base={:08X} loaded={} dist={:.0f} seen={} isMount={} interaction={} fly={} gettingOn={} high={} copy={}", best->GetFormID(),
-				base ? base->GetFormID() : 0, bestLoaded ? 1 : 0, bestDistance, seen, best->IsAMount() ? 1 : 0, best->extraList.HasType(RE::ExtraDataType::kInteraction) ? 1 : 0,
+				base ? base->GetFormID() : 0, bestSeen.loaded ? 1 : 0, bestSeen.distance, seen, best->IsAMount() ? 1 : 0, best->extraList.HasType(RE::ExtraDataType::kInteraction) ? 1 : 0,
 				state ? static_cast<int>(std::to_underlying(state->GetFlyState())) : -1,
 				best->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kGettingOnOffMount) ? 1 : 0, process && process->InHighProcess() ? 1 : 0,
 				NpcSync::OthersCopy(best) ? 1 : 0);
@@ -607,6 +654,7 @@ namespace Riding
 		active = true;
 		said.Clear();
 		wanted.clear();
+		gotOff.clear();
 	}
 
 	void Frame(const SendFn& a_send)
@@ -646,6 +694,7 @@ namespace Riding
 				++it;
 			}
 		}
+		TendGotOff(now);
 	}
 
 	void Rides(const Protocol::Rides& a_msg)
@@ -705,6 +754,7 @@ namespace Riding
 			}
 		}
 		wanted.clear();
+		gotOff.clear();
 		said.Clear();
 		{
 			std::scoped_lock l{ seatLock };
@@ -720,6 +770,7 @@ namespace Riding
 		lostMount = {};
 		lostMountId = 0;
 		holdAsked.reset();
+		gotOff.clear();
 		for (auto& [rider, want] : wanted) {
 			want.seat = {};
 			want.saddle = {};
@@ -860,9 +911,9 @@ namespace Riding
 				want.ready ? 1 : 0, want.seat.UnreadyRounds(), want.seat.JumpWaits(),
 				want.gap, want.saddle.Quicks(), want.saddle.Holds(), want.seat.Dismounts(), want.sender, want.held ? 1 : 0, want.heard, want.mountX, want.mountY);
 		}
-		out += std::format(" | rides sent={} heard={} notBelieved={} lacked={} activates={} consoles={} quicks={} dismounts={} holds={} releases={} handedToUs={} leaveDismounts={} leaveStuck={} lostDismounts={} lostCannot={}", counts.sent, counts.heard,
+		out += std::format(" | rides sent={} heard={} notBelieved={} lacked={} activates={} consoles={} quicks={} dismounts={} holds={} releases={} handedToUs={} leaveDismounts={} leaveStuck={} lostDismounts={} lostCannot={} graphsReset={} graphsNotReset={}", counts.sent, counts.heard,
 			counts.notBelieved, counts.lacked, counts.activates, counts.consoles, counts.quicks, counts.dismounts, counts.holds, counts.releases, counts.handedToUs,
-			counts.leaveDismounts, counts.leaveStuck, counts.lostDismounts, counts.lostCannot);
+			counts.leaveDismounts, counts.leaveStuck, counts.lostDismounts, counts.lostCannot, counts.graphsReset, counts.graphsNotReset);
 		return out;
 	}
 }

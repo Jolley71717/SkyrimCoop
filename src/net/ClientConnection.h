@@ -24,6 +24,7 @@ public:
 
 		Type                      type;
 		std::vector<std::uint8_t> data;
+		bool                      hostClosed = false;  // kDisconnected: the host said goodbye, the connection was not lost
 	};
 
 	ClientConnection() = default;
@@ -101,10 +102,10 @@ protected:
 		inbox.push_back(std::move(a_event));
 	}
 
-	void Finish()
+	void Finish(bool a_hostClosed = false)
 	{
 		status = Status::kDisconnected;
-		Push({ Event::Type::kDisconnected, {} });
+		Push({ Event::Type::kDisconnected, {}, a_hostClosed });
 	}
 
 	std::atomic<bool>   stopRequested{ false };

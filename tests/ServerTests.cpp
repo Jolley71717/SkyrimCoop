@@ -1,7 +1,9 @@
 #include "Test.h"
 
 #include "ServerFixture.h"
+#include "Text.h"
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -436,6 +438,13 @@ TEST("server: a player who joins again while their old connection stands takes i
 	CHECK(again->playerId == 2);
 	CHECK(f.fake->WaitDisconnected(2));
 	CHECK(f.LoggedSoon("server: player 2 left (joined again on a new connection)"));
+	// Told why: another game with Bo's identity, still there to hear it, does not come back to do the same to this one.
+	const auto told = f.fake->Take(2);
+	const auto why = std::ranges::find_if(told, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kReject; });
+	REQUIRE(why != told.end());
+	const auto reject = Protocol::DecodeReject(*why);
+	REQUIRE(reject);
+	CHECK(reject->reason == Text::GetEnglish("reject.elsewhere"));
 
 	// The other player hears them leave, then join.
 	const auto packets = f.fake->TakeThrough(1, Type(MT::kPlayerJoined));

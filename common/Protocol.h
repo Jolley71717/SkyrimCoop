@@ -1099,7 +1099,8 @@ namespace Protocol
 		std::uint32_t enchantment = 0;      // an enchantment of a plugin's on the item itself (not its base's); 0: none
 		std::uint16_t enchantmentMax = 0;   // ... and the charge it holds at most
 		float         charge = -1.0f;       // a weapon's charge left; -1: none (full, or no enchantment)
-		std::uint32_t poison = 0;           // a poison on a weapon; 0: none
+		std::uint32_t poison = 0;           // a poison on a weapon; 0: none. With poisonCount 0: no poison, but whom the item was
+		                                    // stolen from (StolenFrom)
 		std::uint32_t poisonCount = 0;      // ... and the hits it has left (at most 65535)
 		std::uint8_t  soul = 0;             // a soul gem's soul, 0 (none) .. MAX_SOUL
 		std::string   name;                 // a name the player gave it; empty: the game's own
@@ -1111,6 +1112,14 @@ namespace Protocol
 
 		bool operator==(const DroppedItem&) const = default;
 	};
+
+	// Whom the item was stolen from (an NPC's or a faction's form ID), 0: nobody. It shares the poison's field, which a game
+	// of protocol 48 that knows nothing of it reads as no poison (it looks up a potion and finds none), and which is mapped
+	// between load orders as every form. An item both stolen and poisoned is not given (DropRules::Givable::kOwner).
+	[[nodiscard]] constexpr std::uint32_t StolenFrom(const DroppedItem& a_item)
+	{
+		return a_item.poisonCount == 0 ? a_item.poison : 0;
+	}
 
 	// kClaimDrop. kTake: the sender's player pressed Take on its copy; the server grants it to the first who asks (kDropGone
 	// naming them), and answers a later one with who has it. kGiveBack: a grant the sender's game could not finish (its

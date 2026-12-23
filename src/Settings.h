@@ -73,6 +73,9 @@ namespace Settings
 		// The crash report (CrashWatch.h): a crash to desktop writes a short report next to the log, and a bug report at
 		// the next start. Off: the plugin puts in no exception filter.
 		bool crashReport = true;
+		// The game's own texture leak is fixed while this plugin is loaded (src/game/TextureRelease.h). Counts when the game
+		// starts.
+		bool fixTextureLeak = true;
 		// The developer channel (DevChannel.h): test tools on this PC drive the game through it. Off for players.
 		bool          devChannel = false;
 		std::uint16_t devChannelPort = DEV_CHANNEL_PORT;
@@ -219,6 +222,9 @@ namespace Settings
 		}
 		if (const auto crash = IniFile::GetValue(a_text, "bCrashReport")) {
 			values.crashReport = detail::ParseBool(*crash, values.crashReport);
+		}
+		if (const auto fix = IniFile::GetValue(a_text, "bFixTextureLeak")) {
+			values.fixTextureLeak = detail::ParseBool(*fix, values.fixTextureLeak);
 		}
 		if (const auto dev = IniFile::GetValue(a_text, "bDevChannel")) {
 			values.devChannel = detail::ParseBool(*dev, values.devChannel);

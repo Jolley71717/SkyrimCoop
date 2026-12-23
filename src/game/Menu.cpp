@@ -314,6 +314,7 @@ namespace Menu
 			const auto       session = Session::Now();
 			world.role = session.host ? MenuModel::Role::kHost : session.joining ? MenuModel::Role::kFriend : MenuModel::Role::kNone;
 			world.welcomed = session.welcomed;
+			world.trying = session.trying;
 			for (const auto& other : session.others) {
 				world.others.push_back({ other.id, other.name, other.mods });
 			}
@@ -693,6 +694,9 @@ namespace Menu
 		if (steamBy != Clock::time_point{}) {
 			if (Session::Active()) {
 				steamBy = {};
+			} else if (now >= steamBy && Steam::LinkDown()) {
+				steamBy = {};  // asked for again once it is back (Steam)
+				Session::Tell(Text::Get("notice.steam_down"));
 			} else if (now >= steamBy) {
 				steamBy = {};
 				logs::warn("Menu: Steam did not put us in the friend's lobby");

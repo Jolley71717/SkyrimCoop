@@ -19,9 +19,8 @@ _away_none() { [ "$(field standins "$(dc "$1" standins)")" = 0 ]; }
 
 # away_coc <who> <cell>: 0 once that player is in the world there
 away_coc() {
-	local r; r=$(dc "$1" "console coc $2")
-	[ "$r" = ran ] && sleep "$AWAY_SETTLE" && wait_until 90 in_world "$1" && return 0
-	rig_fault state "$1: goes to $2" "coc $2 ('$r') did not leave the player in the world with no box open"
+	coc_to "$1" "$2" "$AWAY_SETTLE" && return 0
+	rig_fault state "$1: goes to $2" "$ARRIVE_WHY"
 	return 1
 }
 
@@ -64,8 +63,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		local here back=0 stray=0; here=$(cat "$d/cell"); [ -e "$d/went" ] && [ "$here" = "$SMOKE_CELL" ] && case $MODE in fixed) back=1 ;; double) stray=1 ;; esac
 		case "$2" in
 			"console coc nowhere") echo "no such cell" ;;
-			"console coc "*) echo "${2##* }" >"$d/cell"; [ "${2##* }" = "$SMOKE_CELL" ] || : >"$d/went"; echo ran ;;
-			where) echo "cell=00000000 world=0000003C pos=(1,2,3) modal=0" ;;
+			"console coc "*) [ "$MODE" = lost ] || echo "${2##* }" >"$d/cell"; [ "${2##* }" = "$SMOKE_CELL" ] || : >"$d/went"; echo ran ;;
+			where) place_where "$here" ;;
 			strays) echo "strays=$stray standins=1 presetActors=$((1 + stray)) FF000A9D(handle=1,cell=00009732,attached=1,3d=1,refs=4)" ;;
 			standins) if [ "$here" = "$SMOKE_CELL" ]; then echo "players=1 standins=1 leaving=0 (disabled=0 deleted=0) lost=0 (back=$back) driven speed=1 | player 2 standin=FF000D05 placed=2 at=(1,2,3)"
 				else echo "players=1 standins=0 leaving=0 (disabled=0 deleted=0) lost=1 (back=0) driven speed=1 | player 2 standin=00000000 placed=1 at=none"; fi ;;
@@ -77,6 +76,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	o=$(leg double); t "away: the old one left standing fails" "$(n FAIL)" 1
 	o=$(leg none); t "away: none brought back is a warning, no pass" "$(n PASS) $(n FAIL) $(n WARN)" "5 0 1"
 	o=$(placed() { false; }; leg fixed); t "away: a friend never placed fails, and its absence far away is no pass" "$(n PASS) $(n FAIL)" "0 1"
+	o=$(leg lost); t "away: a coc that ran and moved nobody is the rig's, no pass of what is far away" "$(n RIG) $(n PASS) $(n FAIL)" "1 1 0"
 	o=$(AWAY_CELLS=nowhere leg fixed); t "away: a coc refused is the rig's" "$(n RIG) $(n FAIL) $(cat "$d/cell")" "1 0 $SMOKE_CELL"
 	rm -rf "$d"; exit $bad
 fi

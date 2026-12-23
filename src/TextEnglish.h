@@ -27,6 +27,7 @@ namespace Text
 		{ "reject.banned", "The host has banned you from their games." },
 		{ "reject.full", "The game is full ({n} players)." },
 		{ "reject.mods", "Your mods differ from the host's." },
+		{ "reject.elsewhere", "You joined this game from another running Skyrim." },
 
 		// --- Steam: the status line friends see beside our name in their friends list (src/steam/Steam.cpp), in the
 		// language of the player who sets it ---
@@ -92,6 +93,8 @@ namespace Text
 		{ "menu.no_save", "You are playing alone. Load a save to host a game." },
 		{ "menu.starting", "Starting the session..." },
 		{ "menu.joining", "Joining..." },
+		{ "menu.trying", "The connection was lost. Trying to get back in..." },
+		{ "menu.stop_trying", "Stop trying" },
 		{ "menu.hosting", "You are hosting." },
 		{ "menu.joined", "You are in a friend's game." },
 		{ "menu.ping", "Ping: {ms} ms." },
@@ -165,6 +168,15 @@ namespace Text
 		{ "notice.not_banned", "The player was removed but could not be banned." },
 		{ "notice.friendly_fire_on", "Friendly fire is on. Players can hurt each other." },
 		{ "notice.friendly_fire_off", "Friendly fire is off." },
+		{ "notice.lost_trying", "The connection to the session was lost. Trying to get back in. You can stop this in the SkyrimCoop menu." },
+		{ "notice.not_in_trying", "The host did not answer. Trying again. You can stop this in the SkyrimCoop menu." },
+		{ "notice.steam_down", "Your Steam has lost its connection to Steam's servers. You go back in once Steam is connected again." },
+		{ "notice.steam_back", "Steam is connected again. Trying to get back in." },
+		{ "notice.gave_up", "The session could not be reached again. Join your friend from the SkyrimCoop menu to try once more." },
+		{ "notice.host_closed", "The host has ended the session." },
+		{ "notice.world_gone", "You are in another world now, so the lost session is not joined again. Join your friend from the SkyrimCoop menu if you want to." },
+		{ "notice.other_session", "Your friend has started a new session. Join it from the SkyrimCoop menu if you want to." },
+		{ "notice.back", "You are back in the session." },
 		{ "notice.port", "Hosting failed: is UDP port {port} in use by another program?" },
 		{ "notice.not_saved", "The setting could not be saved. Is SkyrimCoop.ini write-protected?" },
 		{ "notice.no_answer", "Steam did not let you into your friend's game. Ask for an invite, or try again." },

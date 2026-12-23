@@ -13,6 +13,64 @@
 . "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 set -u
 VM_RUN=${VM_RUN:-C:/F4MP/in-vm-run.ps1}
+# into_world <host|vm>: coc to the cell from the main menu, then up to 90 s for the player in the world with no modal box
+into_world() {
+	local who=$1 r w i
+	if [ "$ENCOUNTERS" = off ]; then  # by an inn first: the game's random encounters off before a road can start one (env.sh)
+		$who "console coc $ENCOUNTERS_INN" >/dev/null
+		for i in $(seq 1 60); do w=$($who where); [[ $w == *" modal=0"* ]] && is_at "$ENCOUNTERS_INN" "$w" && break; sleep 1; done
+		w=""; for r in $ENCOUNTER_SWITCHES; do [ "$($who "console set $r to 0")" = ran ] || w="$w $r"; done
+		if [ -z "$w" ]; then say "$who: the game's random encounters switched off ($ENCOUNTER_SWITCHES)"
+		else say "$who: the game's random encounters: no answer to switching off$w; the run's steps set and read them again"; fi
+	fi
+	r=$($who "console coc $cell")
+	coc_may_run "$r" || { say "$who: coc $cell refused ('$r')"; return 1; }
+	[ "$r" = ran ] || say "$who: no answer to coc $cell in the channel's 10 s: a slow load, or a game that stands still; waiting for the player there"
+	for i in $(seq 1 90); do
+		w=$($who where)
+		if [[ $w == *" modal=0"* ]] && is_at "$cell" "$w"; then say "$who: in $cell: $w"; return 0; fi
+		sleep 1; [ $((i % 30)) = 0 ] && lock_keepalive
+	done
+	say "$who: not in $cell with no box open after 90 s: $w"; return 1
+}
+# start.sh selftest: into_world with a made-up game (selftest.sh runs it): a refused coc stops at once, one whose answer timed out
+# waits for the player and passes or fails by where they are
+if [ "${1:-}" = selftest ]; then
+	cell=Riverwood; ENCOUNTERS=off; bad=0; D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
+	sleep() { :; }; lock_keepalive() { :; }; say() { echo "$*"; }
+	THERE="cell=00000000 world=0000003C pos=(17225,-47204,-128) menus=HUD_Menu modal=0"
+	SLOW="error: timed out waiting for the game's main thread (frame hook hooked, 427 ticks; \`ping\` answers without it)"
+	fake() {  # fake <command>: COC is the answer to a coc; the player is there from the ARRIVES'th `where` on (0: never)
+		case "$1" in
+		"console coc $ENCOUNTERS_INN") : > "$D/inn"; echo "$COC" ;;
+		"console coc"*) rm -f "$D/inn"; echo "$COC" ;;
+		"console set "*) echo "$1" >> "$D/set"; echo "${SET:-ran}" ;;
+		where) [ ! -e "$D/inn" ] || { [ "${INN:-1}" = 1 ] && place_where "$ENCOUNTERS_INN" || echo "not in world"; return; }
+			echo x >> "$D/where"; [ "$ARRIVES" -gt 0 ] && [ "$(wc -l < "$D/where")" -ge "$ARRIVES" ] && echo "$THERE" || echo "not in world" ;;
+		*) echo ran ;;
+		esac
+	}
+	it() {  # it <what> <coc's answer> <arrives> <exit> <how many `where`s> <in what it says>
+		local r out n; COC=$2; ARRIVES=$3; : > "$D/where"
+		: > "$D/set"; rm -f "$D/inn"
+		out=$(ENCOUNTERS=${EN:-on}; into_world fake); r=$?; n=$(wc -l < "$D/where" | tr -d ' ')
+		if [ "$r $n" = "$4 $5" ] && [[ $out == *"$6"* ]]; then echo "ok   $1"; else echo "FAIL $1: exit $r after $n looks, said: $out"; bad=1; fi
+	}
+	it "a coc that ran, the player there" ran 3 0 3 "in Riverwood"
+	it "a refused coc stops at once" "error: no such command" 1 1 0 "refused"
+	it "no answer at all stops at once" "" 1 1 0 "refused"
+	it "a timed-out answer, the player there later" "$SLOW" 40 0 40 "in Riverwood"
+	it "a timed-out answer, the player never there" "$SLOW" 0 1 90 "not in Riverwood with no box open after 90 s"
+	it "a coc that ran, the player never there" ran 0 1 90 "not in Riverwood with no box open after 90 s"
+	# a round as it is run: the encounters off, by the inn, whose own first load can be the slow one
+	EN=off it "encounters off: by the inn, both switches, then the cell" ran 3 0 3 "encounters switched off"
+	if [ "$(tr '\n' '|' < "$D/set")" = "console set WEEnabled to 0|console set WIEventsEnabled to 0|" ]; then echo "ok   ... both were set"; else echo "FAIL ... set: $(cat "$D/set")"; bad=1; fi
+	EN=off it "encounters off: the inn's load too slow for an answer" "$SLOW" 3 0 3 "in Riverwood"
+	EN=off INN=0 it "encounters off: the inn never reached: the cell all the same" ran 3 0 3 "in Riverwood"
+	EN=off SET=$SLOW it "encounters off: a switch that gave no answer is not said to be off" ran 3 0 3 "no answer to switching off WEEnabled WIEventsEnabled"
+	[ $bad = 0 ] && echo "start.sh selftest: all ok" || echo "start.sh selftest: FAILED"
+	exit $bad
+fi
 what=start; cell=""; host=1; vmside=1
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -24,6 +82,7 @@ while [ $# -gt 0 ]; do
 	esac
 	shift
 done
+[ -z "$cell" ] || [ -n "$(place_row "$cell")" ] || { echo "--cell $cell: no such row in tools/rig/places.sh, so nobody could tell whether a player got there: add it"; exit 2; }
 # checked here as start.ps1 checks it: the cell goes into the VM's remote command line unquoted
 [ -z "$cell" ] || [[ $cell =~ ^[A-Za-z0-9_]+$ ]] || { echo "--cell takes a cell's editor id (letters, digits and _ only)"; exit 2; }
 rig_guard || exit 1
@@ -67,17 +126,6 @@ if [ $vmside = 1 ]; then
 		say "vm: no dev token read, or no tunnel made"; rc=1
 	fi
 fi
-# into_world <host|vm>: coc to the cell from the main menu, then up to 90 s for the player in the world with no modal box
-into_world() {
-	local who=$1 r w i
-	r=$($who "console coc $cell"); [ "$r" = ran ] || { say "$who: coc $cell refused ('$r')"; return 1; }
-	for i in $(seq 1 90); do
-		w=$($who where)
-		if [[ $w == cell=* ]] && [[ $w == *" modal=0"* ]]; then say "$who: in the world: $w"; return 0; fi
-		sleep 1; [ $((i % 30)) = 0 ] && lock_keepalive
-	done
-	say "$who: not in the world with no box open after 90 s: $w"; return 1
-}
 if [ $rc = 0 ] && [ -n "$cell" ]; then
 	[ $host = 1 ] && { into_world host || rc=1; }
 	[ $vmside = 1 ] && { into_world vm || rc=1; }

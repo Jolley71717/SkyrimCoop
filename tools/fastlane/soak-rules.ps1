@@ -20,6 +20,9 @@ $SOAK_LIMITS = @{
 	PrivateMBPerLoad = 300
 	# With less than this left of what Windows can give out, the next load may end the game: the run stops and says so.
 	FreeCommitMB = 2048
+	# The same for the graphics card. The game keeps more of it with every far trip, without the plugin too (measured), and
+	# loses its graphics device on a full card, whatever the plugin does.
+	FreeCardMB = 1024
 	HandlesPerMinute = 30
 	ServerMBPerMinute = 2
 	SaveKBPerSave = 200
