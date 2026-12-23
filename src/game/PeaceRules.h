@@ -201,6 +201,8 @@ namespace PeaceRules
 	//   made), that friend's stand-in named its caster. Character's AddTarget (+6D7B90) asks the caster whether its target
 	//   is a valid one (CheckValidTarget, slot 0xD6) before a hostile effect takes hold: refused there, every friend's
 	//   hostile effect was refused by the game (`effects` refusedByGame=).
+	// - PlayerHits is putting a friend's own spell on our player (a duel, friendly fire on): the same check, the player's
+	//   AddTarget being Character's. Refused there, no hostile spell of a friend's took hold (`playerhits` notTaken=).
 	// - The impacts of a friend's arrow launched here from their stand-in (Shots): a projectile's impact on an actor
 	//   (+802F40, ID 44218) asks its shooter the same before it makes the hit (+6CD2F0, 38627): refused there, a friend's
 	//   arrow struck and never hit. What the hit takes is given back (RemotePlayers: a stand-in deals nothing here).
