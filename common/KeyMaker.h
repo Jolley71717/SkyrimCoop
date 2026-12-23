@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -21,6 +22,12 @@
 class KeyMaker
 {
 public:
+	using Derive = std::function<std::optional<JoinProof::Key>(std::string_view, std::span<const std::uint8_t>, std::uint32_t)>;
+
+	explicit KeyMaker(Derive a_derive = {}) :
+		derive(a_derive ? std::move(a_derive) : Derive{ &JoinProof::DeriveKey })
+	{}
+
 	// The key wanted from now on; nothing happens when it is the one there, or being made.
 	void Want(std::string_view a_password, std::span<const std::uint8_t> a_salt, std::uint32_t a_rounds)
 	{
@@ -51,6 +58,15 @@ public:
 	}
 	[[nodiscard]] const std::optional<JoinProof::Key>& Get() const { return key; }
 
+	// The key could not be made: the next Want makes it anew, whatever it wants.
+	void Failed()
+	{
+		if (made && !key) {
+			wanted.reset();
+			made = false;
+		}
+	}
+
 private:
 	struct Job
 	{
@@ -71,8 +87,8 @@ private:
 		making = std::make_shared<Making>();
 		making->job = wanted;
 		try {
-			std::thread([work = making] {
-				work->key = JoinProof::DeriveKey(work->job->password, work->job->salt, work->job->rounds);
+			std::thread([work = making, make = derive] {
+				work->key = make(work->job->password, work->job->salt, work->job->rounds);
 				work->done.store(true, std::memory_order_release);
 			}).detach();
 		} catch (const std::system_error&) {  // no thread to be had
@@ -81,6 +97,7 @@ private:
 		}
 	}
 
+	Derive                        derive;
 	std::optional<Job>            wanted;
 	std::shared_ptr<Making>       making;
 	bool                          made = false;
