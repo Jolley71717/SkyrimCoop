@@ -126,6 +126,21 @@ function Test-Awards {
 	if ($no) { Stop-Limit $no 'achievements were not kept from the user' }
 	$awards.Read++
 }
+# Why a release soak may not begin with this game, or '': Steam is on, nothing is hosted, no lobby, and achievements are kept off.
+# The one exception to Get-GuardFault, which every other run asks instead.
+function Get-ReleaseFault {
+	$gameLog = Dev 'log path'
+	if ($gameLog -like 'error*') { return "the game's log cannot be found ($gameLog)" }
+	$status = Dev 'status'; $till = (Get-Date).AddSeconds(15)
+	do { [void](Dev 'log flush'); $text = Read-Text $gameLog; if ($text -match 'Steam: ready \(') { break }; Start-Sleep -Milliseconds 500 } while ((Get-Date) -lt $till)
+	$current = 'the first look'
+	$open = Get-SteamOpen $text $status; $steam.Looks++
+	if ($open) { Close-Open $open; return $limit }
+	if ($text -notmatch 'Steam: ready \(') { return "a release soak is played with Steam on, and the game's log does not say 'Steam: ready'" }
+	$fault = Get-AwardsFault $false | Select-Object -Last 1
+	if (-not $fault) { $script:guarded = @{ Token = $script:dev.Token; Untouched = $false } }  # another game that answers later is not this one: it is refused
+	return $fault
+}
 $card = @{ First = -1; Last = -1; Least = -1 }  # the graphics card's free memory, MB; -1: not read
 function Test-CardLost {
 	return ($card.Least -ge 0 -and $card.Least -lt $SOAK_LIMITS.FreeCardMB -and $gameLog -and ($gameText.ToString() + (Read-Text $gameLog $gameLogAt)) -match "the renderer's device: removed")
@@ -952,29 +967,20 @@ $savesBefore = @{}; $savesKept = Join-Path $logDir 'saves-before'
 $manifest = @{}; $started = 0.0
 Note "soak: seed $Seed, $Minutes minutes, actions $($names -join ' '); logs in $logDir"
 try {
+	$owner = @(Get-NetTCPConnection -LocalPort $devPort -State Listen -ErrorAction SilentlyContinue)
+	if ($owner.Count) {
+		$game = Get-Process -Id $owner[0].OwningProcess
+		[void]$game.Handle  # keeps the exit code readable once it has ended
+		if ($env:SKYRIMCOOP_SOAK_FAKE -eq 'steam' -and $game.ProcessName -eq 'powershell') { $steam.On = $true }  # the self-test's faked game, never a real one
+	}
 	$no = Open-Dev
 	if ($no) { Write-Host "soak: $no"; exit 2 }
-	$owner = @(Get-NetTCPConnection -LocalPort $devPort -State Listen -ErrorAction SilentlyContinue)
-	if (-not $owner.Count) { Write-Host "soak: no process on this PC holds the dev channel's port $devPort (run the soak on the game's own PC: it reads its memory)"; exit 2 }
-	$game = Get-Process -Id $owner[0].OwningProcess
-	[void]$game.Handle  # keeps the exit code readable once it has ended
-	$dll = @($game.Modules | Where-Object { $_.ModuleName -eq 'SkyrimCoop.dll' } | ForEach-Object { $_.FileName })
-	$dllHash = if ($dll.Count) { (Get-FileHash $dll[0] -Algorithm SHA256).Hash.ToLower() } else { '' }
-	if ($env:SKYRIMCOOP_SOAK_FAKE -eq 'steam' -and $game.ProcessName -eq 'powershell') { $steam.On = $true }  # the self-test's faked game, never a real one
-	if ($steam.On) {
-		# the release soak alone: Steam on, nothing hosted, no lobby. Then achievements, as in every other run.
-		$gameLog = Dev 'log path'; $status = Dev 'status'
-		$till = (Get-Date).AddSeconds(15)
-		do { [void](Dev 'log flush'); $text = Read-Text $gameLog; if ($text -match 'Steam: ready \(') { break }; Start-Sleep -Milliseconds 500 } while ((Get-Date) -lt $till)
-		$current = 'the first look'
-		$open = Get-SteamOpen $text $status; $steam.Looks++
-		if ($open) { Close-Open $open; Write-Host "soak: NOT JUDGED, nothing was played: $limit"; exit 2 }
-		if ($text -notmatch 'Steam: ready \(') { Write-Host "soak: NOT JUDGED, nothing was played: a release soak is played with Steam on, and the game's log does not say 'Steam: ready'"; exit 2 }
-		$no = Get-AwardsFault $false | Select-Object -Last 1
-		if (-not $no) { $guarded = @{ Token = $dev.Token; Untouched = $false } }  # another game that answers later is not this one: it is refused
-	} else { $no = Get-GuardFault $false | Select-Object -Last 1 }
+	if (-not $game) { Write-Host "soak: no process on this PC holds the dev channel's port $devPort (run the soak on the game's own PC: it reads its memory)"; exit 2 }
+	if ($steam.On) { $no = Get-ReleaseFault | Select-Object -Last 1 } else { $no = Get-GuardFault $false | Select-Object -Last 1 }
 	if ($no) { Write-Host "soak: NOT JUDGED, nothing was played: $no"; exit 2 }
 	$awards.Read++
+	$dll = @($game.Modules | Where-Object { $_.ModuleName -eq 'SkyrimCoop.dll' } | ForEach-Object { $_.FileName })
+	$dllHash = if ($dll.Count) { (Get-FileHash $dll[0] -Algorithm SHA256).Hash.ToLower() } else { '' }
 	Note $(if ($steam.On) { 'a release soak: Steam is on; the game hosts nothing and is in no lobby, and keeps achievements from the user' } else { 'the game leaves Steam alone, and keeps achievements from the user' })
 	Note "the game: $($game.ProcessName), its SkyrimCoop.dll $(if ($dllHash) { $dllHash } else { 'not found' })"
 	if ($Candidate) {
