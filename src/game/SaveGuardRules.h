@@ -62,16 +62,6 @@ namespace SaveGuardRules
 		return true;
 	}
 
-	// A save's name as SKSE says it as it is loaded may have the file's ending, which the engine's list has not.
-	[[nodiscard]] constexpr bool SameSave(std::string_view a_listed, std::string_view a_loaded)
-	{
-		constexpr std::string_view ENDING = ".ess";
-		if (a_loaded.size() > ENDING.size() && SameName(a_loaded.substr(a_loaded.size() - ENDING.size()), ENDING)) {
-			a_loaded.remove_suffix(ENDING.size());
-		}
-		return SameName(a_listed, a_loaded);
-	}
-
 	// a_saves: the engine's list, oldest first (the fill takes its last as the newest, +624B40). a_character: the
 	// character playing (the manager's currentCharacterID, +0xD0); 0 is none known, and the game's load is kept.
 	[[nodiscard]] constexpr Choice ForDeath(std::span<const Save> a_saves, std::string_view a_last, std::uint32_t a_character)

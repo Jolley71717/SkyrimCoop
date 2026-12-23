@@ -429,7 +429,7 @@ namespace
 			// data is not a pointer here: it is whether the load worked.
 			logs::info("Load: {}", a_msg->data ? "done" : "failed");
 			RemotePlayers::AfterLoad();  // any stand-in the save brought back goes
-			const bool other = HostWorld::Loaded();  // we host and this is another character's: the session's doors and traps are not its
+			const bool other = HostWorld::Loaded(a_msg->data != nullptr);  // we host and this is another character's: the session's doors and traps are not its
 			WorldObjects::AfterLoad(other);  // the loaded world's doors are the save's: the session's words are asked for again
 			QuestSync::AfterLoad();      // ... and its quests: the host says them again, a friend asks for the session's
 			QuestRewards::AfterLoad();   // ... and its quest rewards: what our player got before is of another world

@@ -65,7 +65,7 @@ if ($Quit -and $NoGame) { Write-Host 'fastlane: -Quit is the end of a game: not 
 # A save the lane makes. One that a death is to load carries a name in the game's own shape (nine parts, the third the mark
 # of a game with mods): the reload after a death reads that mark from the name (+159BBC0), and with mods loaded and no mark it
 # asks "Do you wish to continue loading this save?" and waits (+627DE0). A console load does not ask.
-$deathSave = 'Save1_00000000_1_4C616E65_SkyrimCoopLane[A-Za-z0-9]*_000001_20260101000000_1_1'
+$deathSave = 'Save1_0000[0-9A-F]{4}_1_4C616E65_SkyrimCoopLane[A-Za-z0-9]*_000001_2026010100000[0-9]_1_1'
 $laneSave = "(?:SkyrimCoopLane[A-Za-z0-9]*|$deathSave)"
 
 # ---- reading a scenario -----------------------------------------------------------------------------------------------------------------

@@ -2,23 +2,30 @@
 
 #include "game/OldWords.h"
 #include "game/QuestSync.h"
-#include "game/SaveGuardRules.h"
 
-#include <optional>
+#include <utility>
 
 namespace HostWorld
 {
 	namespace
 	{
-		OldWords::Character          character;
-		bool                         host = false;
-		std::optional<std::uint32_t> loading;  // the character of the save being loaded, when the game's list names it
+		OldWords::Character character;
+		OldWords::Late      late;
+		bool                host = false;
+		std::uint32_t       loading = 0;  // the character of the save being loaded, by its name (0: not known)
+
+		std::uint32_t GameSays()
+		{
+			const auto manager = RE::BGSSaveLoadManager::GetSingleton();
+			return manager ? manager->currentCharacterID : 0u;
+		}
 
 		bool Say(bool a_other, std::string_view a_how)
 		{
 			if (!a_other || !host) {
 				return false;
 			}
+			late.NewWorld();
 			logs::info("Session: our game hosts and is in another character's world now ({}): the doors and traps the session knows are the last world's and are not made in it",
 				a_how);
 			return true;
@@ -28,56 +35,48 @@ namespace HostWorld
 	void Welcomed(bool a_host)
 	{
 		host = a_host;
+		late.Clear();
 	}
 
 	void Clear()
 	{
 		host = false;
+		late.Clear();
 	}
 
 	void Playing()
 	{
-		if (const auto manager = RE::BGSSaveLoadManager::GetSingleton()) {
-			character.Playing(manager->currentCharacterID);
-		}
+		character.Playing(GameSays());
+		late.Tick(QuestSync::OldWorld());
 	}
 
 	void Loading(std::string_view a_save)
 	{
-		loading.reset();
-		const auto manager = RE::BGSSaveLoadManager::GetSingleton();
-		if (!manager || a_save.empty()) {
-			return;
-		}
-		for (const auto entry : manager->saveGameList) {
-			if (entry && SaveGuardRules::SameSave(entry->fileName.c_str(), a_save)) {
-				loading = entry->characterID;
-			}
-		}
+		loading = OldWords::CharacterOf(a_save);
 	}
 
-	bool Loaded()
+	bool Loaded(bool a_worked)
 	{
-		const auto manager = RE::BGSSaveLoadManager::GetSingleton();
-		const auto listed = std::exchange(loading, std::nullopt);
+		// The game's own current id is the last character's still as SKSE says the load is done: the save's name has the new one.
+		const auto now = std::exchange(loading, 0u);
+		if (!a_worked) {
+			return false;  // failed, or answered No as content is missing: no other world came
+		}
 		const auto before = character.Ours();
-		const auto now = listed.value_or(manager ? manager->currentCharacterID : 0u);
 		const bool other = character.Loaded(now);
-		logs::info("Load: the character's id is {:08X} ({}), before it {:08X}{}", now, listed ? "from the list of saves" : "from the game", before,
-			now == 0 ? ": none, taken for another character" : "");
-		return Say(other, now == 0 ? "a save without a character id" : "a load");
+		logs::info("Load: the save is of character {:08X}, before it {:08X}{}", now, before, now == 0 || before == 0 ? " (0: not known, taken for the same)" : "");
+		return Say(other, "a load");
 	}
 
 	bool New()
 	{
-		loading.reset();
-		const auto manager = RE::BGSSaveLoadManager::GetSingleton();
-		character.New(manager ? manager->currentCharacterID : 0u);
+		loading = 0;
+		character.New(GameSays());
 		return Say(true, "a new game");
 	}
 
 	bool Late()
 	{
-		return host && QuestSync::OldWorld();
+		return late.Is(host && QuestSync::OldWorld());
 	}
 }

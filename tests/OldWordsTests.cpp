@@ -1,7 +1,6 @@
 #include "Test.h"
 
 #include "game/OldWords.h"
-#include "game/SaveGuardRules.h"
 
 // Another character loaded, or a new game started, while hosting (docs/DESIGN.md, "Another character while hosting"): what
 // the session said of the last world's doors and traps is never made in the new one (src/game/OldWords.h).
@@ -20,35 +19,78 @@ namespace
 	bool Says(Doors& a_doors, const RefState& a_word, bool a_late = false) { return a_doors.Heard(a_word, US, a_late).Says(); }
 }
 
-TEST("old words: a load of the same character is the same world; another's, one with no id and a new game are not")
+TEST("old words: a save's character is read from the name the game gives it; any other name says nothing")
+{
+	CHECK(CharacterOf("Save12_0000AB01_0_4C616E65_Tamriel_000001_20260101000000_1_1") == 0xAB01u);
+	CHECK(CharacterOf("Save12_0000ab01_0_4C616E65_Tamriel_000001_20260101000000_1_1.ess") == 0xAB01u);
+	CHECK(CharacterOf("Quicksave0_FEDCBA98_1_4C616E65_Tamriel_000001_20260101000000_1_1") == 0xFEDCBA98u);
+	CHECK(CharacterOf("Save12_00000000_0_4C616E65_Tamriel_000001_20260101000000_1_1") == 0u);
+	CHECK(CharacterOf("Save12_0000AB01_0_4C616E65_My_Cell_000001_20260101000000_1_1") == 0u);  // ten parts: the game reads none
+	CHECK(CharacterOf("Save12_0000AB01_0_4C616E65") == 0u);
+	CHECK(CharacterOf("Save12_0000AB0X_0_4C616E65_Tamriel_000001_20260101000000_1_1") == 0u);
+	CHECK(CharacterOf("Save12__0_4C616E65_Tamriel_000001_20260101000000_1_1") == 0u);
+	CHECK(CharacterOf("Save12_10000AB01_0_4C616E65_Tamriel_000001_20260101000000_1_1") == 0u);
+	CHECK(CharacterOf("myname") == 0u);
+	CHECK(CharacterOf("") == 0u);
+}
+
+TEST("old words: another world is another character's save, both known; one not known is taken for the same")
 {
 	Character character;
 	character.Playing(7);
 	CHECK(!character.Loaded(7));
 	CHECK(character.Loaded(8));
 	CHECK(!character.Loaded(8));
-	CHECK(character.Loaded(0));
-	CHECK(character.Loaded(0));  // none on either side: can't be told
-	CHECK(character.Loaded(8));
+	CHECK(!character.Loaded(0));  // a save with a name of its own
+	CHECK(!character.Loaded(0));
+	CHECK(!character.Loaded(8));
 	// A character named while it is played is the same one still.
 	Character fresh;
 	fresh.Playing(0);
 	fresh.Playing(9);
 	CHECK(!fresh.Loaded(9));
+	CHECK(fresh.Loaded(7));
 }
 
-TEST("old words: a new game is nobody's until it is named, whatever id the game still says")
+TEST("old words: a new game is nobody's until the game gives it its id, whatever id it still says")
 {
 	Character character;
 	character.Playing(7);
 	character.New(7);
 	character.Playing(7);
 	CHECK(character.Ours() == 0);
-	CHECK(character.Loaded(7));  // the last character's save again: another world than the new game's
-	character.New(7);
-	character.Playing(7);
 	character.Playing(8);
+	CHECK(character.Ours() == 8);
 	CHECK(!character.Loaded(8));
+	CHECK(character.Loaded(7));  // the last character's again
+}
+
+TEST("old words: late is only what comes after another world and before the server is in it, not after a reload")
+{
+	Late late;
+	late.Tick(true);
+	CHECK(!late.Is(true));  // the same character loaded: the reset is on its way then too
+	late.NewWorld();
+	CHECK(late.Is(true));
+	late.Tick(true);
+	CHECK(late.Is(true));
+	CHECK(!late.Is(false));  // it is back
+	late.Tick(false);
+	CHECK(!late.Is(true));  // a reload of this character, later
+	late.NewWorld();
+	late.Clear();
+	CHECK(!late.Is(true));
+}
+
+TEST("old words: a friend's change said as the same character's save is loaded is made, and comes again as asked for")
+{
+	Doors doors;
+	Late  late;
+	Traps traps;
+	CHECK(doors.Heard(Word(RefState::kYes), US, late.Is(true)).open == RefState::kYes);
+	CHECK(doors.Heard(Word(RefState::kYes, RefState::kUnknown, 0), US, late.Is(false)).open == RefState::kYes);
+	CHECK(traps.Heard(0x20, 1, late.Is(true)));
+	CHECK(traps.Heard(0x20, 1, late.Is(false)));
 }
 
 TEST("old words: with no other world every word passes whole")
@@ -145,10 +187,27 @@ TEST("old words: a new session knows nothing of the last one's worlds")
 	CHECK(traps.Heard(0x20, 1, false));
 }
 
-TEST("old words: a save's name is found in the game's list with the file's ending or without")
+TEST("old words: a door locked again in the new world is locked at its level, though the old world's was the same")
 {
-	CHECK(SaveGuardRules::SameSave("Save1_AB", "Save1_AB"));
-	CHECK(SaveGuardRules::SameSave("Save1_AB", "save1_ab.ESS"));
-	CHECK(!SaveGuardRules::SameSave("Save1_AB", "Save1_AC.ess"));
-	CHECK(!SaveGuardRules::SameSave("Save1_AB", ".ess"));
+	const auto at = [](std::uint8_t a_locked, std::uint8_t a_open = RefState::kNo) {
+		auto word = Word(a_open, a_locked);
+		word.lockLevel = 3;
+		return word;
+	};
+	Doors doors;
+	CHECK(Says(doors, at(RefState::kYes)));
+	CHECK(Says(doors, at(RefState::kNo)));  // picked in the old world
+	doors.NewWorld();
+	CHECK(doors.Heard(at(RefState::kNo, RefState::kYes), US, false).lockLevel == RefState::LEVEL_UNKNOWN);  // opened: no word on the lock
+	const auto locked = doors.Heard(at(RefState::kYes, RefState::kYes), US, false);
+	CHECK(locked.locked == RefState::kYes);
+	CHECK(locked.lockLevel == 3);
+	doors.NewWorld();
+	CHECK(!Says(doors, at(RefState::kYes, RefState::kYes)));
+	// Locked on its way as the new world came: neither is made.
+	Doors other;
+	CHECK(Says(other, at(RefState::kNo)));
+	other.NewWorld();
+	CHECK(!Says(other, at(RefState::kYes), true));
+	CHECK(!Says(other, at(RefState::kYes), false));
 }

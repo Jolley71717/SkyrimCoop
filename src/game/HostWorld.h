@@ -12,12 +12,13 @@ namespace HostWorld
 
 	// Each frame in a world.
 	void Playing();
-	// SKSE's kPreLoadGame, with the save's name, and kPostLoadGame: true when our game hosts and this is another character's world.
+	// SKSE's kPreLoadGame, with the save's name, and kPostLoadGame, with whether the load worked: true when our game hosts and
+	// this is another character's world.
 	void Loading(std::string_view a_save);
-	[[nodiscard]] bool Loaded();
+	[[nodiscard]] bool Loaded(bool a_worked);
 	// A new game: another world, always.
 	[[nodiscard]] bool New();
 
-	// Our game hosts and the server has not come to its new world yet: what it passes on is of the world before.
+	// Our game hosts, went to another character's world, and the server has not come to it yet: what it passes on is of the world before.
 	[[nodiscard]] bool Late();
 }

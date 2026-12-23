@@ -2,8 +2,10 @@
 
 #include "Protocol.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -15,11 +17,38 @@ namespace OldWords
 {
 	using Protocol::RefState;
 
-	// Whose world our game is in: the character id the game gives a character as it is named and writes in its saves (0: none).
+	// The character a save is of, by its file's name: the game names a save of its own Save1_<id>_<...>, nine parts, and reads
+	// the id there and nowhere else. 0: not known (a save with a name of its own, or a character that never had an id).
+	[[nodiscard]] constexpr std::uint32_t CharacterOf(std::string_view a_save)
+	{
+		constexpr std::size_t PARTS = 9;
+		if (a_save.size() > 4 && a_save[a_save.size() - 4] == '.') {
+			a_save.remove_suffix(4);  // the file's ending, when it is said too
+		}
+		if (static_cast<std::size_t>(std::ranges::count(a_save, '_')) != PARTS - 1) {
+			return 0;
+		}
+		const auto       start = a_save.find('_') + 1;
+		const auto       id = a_save.substr(start, a_save.find('_', start) - start);
+		std::uint32_t    out = 0;
+		if (id.empty() || id.size() > 8) {
+			return 0;
+		}
+		for (const char c : id) {
+			const auto digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+			if (digit < 0) {
+				return 0;
+			}
+			out = out * 16 + static_cast<std::uint32_t>(digit);
+		}
+		return out;
+	}
+
+	// Whose world our game is in: the character's id (0: not known).
 	class Character
 	{
 	public:
-		// Each frame in a world: a character that gets its id while it is played is the same one still.
+		// Each frame in a world, what the game says: a character that gets its id while it is played is the same one still.
 		void Playing(std::uint32_t a_id)
 		{
 			if (!last || a_id != *last) {
@@ -28,18 +57,19 @@ namespace OldWords
 			}
 		}
 
-		// A new game: nobody's yet. a_id: what the game still says, the last character's until this one is named.
+		// A new game: nobody's yet. a_id: what the game still says, the last character's until it gives this one its own.
 		void New(std::uint32_t a_id)
 		{
 			ours = 0;
 			last = a_id;
 		}
 
-		// A save of a_id was loaded: whether that is another world. One without an id, on either side, counts as another: it
-		// can't be told.
+		// A save of a_id was loaded, and the load worked: whether that is another character's world. Only when both are known:
+		// one that isn't is taken for the same, or a character whose saves carry no id would lose the session's words at every
+		// load, a death's too.
 		bool Loaded(std::uint32_t a_id)
 		{
-			const bool other = a_id == 0 || a_id != ours;
+			const bool other = a_id != 0 && ours != 0 && a_id != ours;
 			ours = a_id;
 			last.reset();
 			return other;
@@ -50,6 +80,22 @@ namespace OldWords
 	private:
 		std::uint32_t                ours = 0;
 		std::optional<std::uint32_t> last;
+	};
+
+	// From the moment our game is in another character's world until the server has come to it (the host's quest reset is
+	// back): what it passes on meanwhile is of the world before. After a load of the same character nothing is late, though
+	// a reset goes then too: the session goes on, and its words are this world's.
+	class Late
+	{
+	public:
+		void NewWorld() { on = true; }
+		// Each frame. a_out: a reset of ours is due or on its way.
+		void Tick(bool a_out) { on = on && a_out; }
+		void Clear() { on = false; }
+		[[nodiscard]] bool Is(bool a_out) const { return on && a_out; }
+
+	private:
+		bool on = false;
 	};
 
 	// The session's words on doors, part by part. The server says a door whole, so what it says of a friend's change now
@@ -65,7 +111,11 @@ namespace OldWords
 			const bool own = a_word.playerId == a_ourId && mine.contains(a_word.refId);
 			auto       out = a_word;
 			Part(a_word.open, known.word.open, RefState::kUnknown, kOpen, known.old, own, a_late, out.open);
+			const bool locks = a_word.locked == RefState::kYes && known.word.locked != RefState::kYes;
 			Part(a_word.locked, known.word.locked, RefState::kUnknown, kLocked, known.old, own, a_late, out.locked);
+			if (locks && (known.old & kLocked) == 0) {
+				known.old &= ~kLevel;  // locked in this world: at the level it is said with, the old one's or not
+			}
 			Part(a_word.lockLevel, known.word.lockLevel, RefState::LEVEL_UNKNOWN, kLevel, known.old, own, a_late, out.lockLevel);
 			return out;
 		}

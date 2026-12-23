@@ -1,13 +1,14 @@
 # Another character's save loaded while our game hosts (docs/DESIGN.md, "Another character while hosting"): the doors the session
 # knows are the last world's, so none is made in the new one; a reload of the same character's save still brings them, and what
-# a friend does after the load is made in the new world. Two characters without the race menu: `session character new` gives
-# the one playing another id by the game's own function, and its saves carry it.
+# a friend does after the load is made in the new world. The game reads whose a save is from its name alone, so the two saves
+# of this lane, made alike but for the id in their names, are two characters' to it.
 # Our game hosts by itself here (its own port, 7780 unless the ini says another), so the friend goes there, not to the lane's
 # server. About five minutes.
 #   tools\fastlane\fastlane.ps1 othercharacter
-# Stand anywhere: the lane jumps to Riverwood's inn. It writes and loads two saves of its own (SkyrimCoopLaneOne and
-# SkyrimCoopLaneTwo), and no other. Load a save after it. With Steam on, the game is open to the user's Steam friends while it
-# hosts, as in any hosting.
+# RUN IT ONLY IN A TEST FOLDER OF SAVES, never in a player's own: its two saves (moved aside at the end) are the newest while
+# it runs, so Continue and a death would load them, and what is saved after it goes under their ids. The game's autosaves are
+# off in its ini files before it starts (docs/FASTLANE.md, Saves): the lane looks, and stops when they are not. Stand anywhere:
+# it jumps to Riverwood's inn. Load a save after it. With Steam on, the game is open to the user's Steam friends while it hosts.
 title a session's doors never reach another character's save
 
 step saves
@@ -17,19 +18,22 @@ dev console coc RiverwoodSleepingGiantInn -- set-up: an inn with doors that lead
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
 wait 5
-set DOOR 'refs near 3000 door' 'ref=([0-9A-F]{8}) kind=door open=0 locked=0 [^|]*loaded=1' -- a closed door
-set LATER 'refs near 3000 door' 'ref=((?!$DOOR)[0-9A-F]{8}) kind=door open=0 locked=0 [^|]*loaded=1' -- another
-dev session character new -- the first character
-set ONE 'session character' 'character=([0-9A-F]{8})'
-dev console save SkyrimCoopLaneOne
-wait until game 'Save: saving .SkyrimCoopLaneOne' 10
+set DOOR 'refs near 3000 door' 'ref=([0-9A-F]{8}) kind=door open=0 (?![^|]*locked=1)[^|]*loaded=1' -- a closed door that is not locked
+set LATER 'refs near 3000 door' 'ref=((?!$DOOR)[0-9A-F]{8}) kind=door open=0 (?![^|]*locked=1)[^|]*loaded=1' -- another
+dev console save Save1_0000AB01_1_4C616E65_SkyrimCoopLaneOne_000001_20260101000000_1_1
+wait until game 'Save: saving .Save1_0000AB01_1_4C616E65_SkyrimCoopLaneOne_000001_20260101000000_1_1' 10
 wait 8
-dev session character new -- the second
+dev console save Save1_0000AB02_1_4C616E65_SkyrimCoopLaneTwo_000001_20260101000001_1_1
+wait until game 'Save: saving .Save1_0000AB02_1_4C616E65_SkyrimCoopLaneTwo_000001_20260101000001_1_1' 10
+wait 8
+need newest Save1_0000AB02_1_4C616E65_SkyrimCoopLaneTwo_000001_20260101000001_1_1 -- and the autosaves are off
+dev console load Save1_0000AB02_1_4C616E65_SkyrimCoopLaneTwo_000001_20260101000001_1_1 -- now our game knows whose world it is in
+wait until game 'Load: done' 60
+wait until game 'Load: the save is of character 0000AB02' 5
+expect engine 14 3d == 1 60
+wait 5
 dev session character
-expect reply '^character=(?!$ONE|00000000)[0-9A-F]{8}$' -- another id than the first's
-dev console save SkyrimCoopLaneTwo
-wait until game 'Save: saving .SkyrimCoopLaneTwo' 10
-wait 8
+expect reply '^character=0000AB02$' -- the game says the same
 
 step hosted
 need game
@@ -40,8 +44,9 @@ wait until bot:friend 'welcomed as player ([0-9]+)' 15
 wait 8
 dev refs near 3000 door
 expect reply 'ref=$DOOR kind=door open=1 ' -- open here (engine state)
-dev console load SkyrimCoopLaneTwo -- the same character's save from before it
-wait until game 'Load: done' 60
+dev console load Save1_0000AB02_1_4C616E65_SkyrimCoopLaneTwo_000001_20260101000001_1_1 -- the same character's save from before it
+wait until game 'Load: the save is of character 0000AB02, before it 0000AB02' 60
+wait until game 'World: asked the session for every door.s state again' 60
 expect engine 14 3d == 1 60
 wait 8
 dev refs near 3000 door
@@ -49,14 +54,14 @@ expect reply 'ref=$DOOR kind=door open=1 ' -- the session's word is made again, 
 
 step other
 need game
-dev console load SkyrimCoopLaneOne -- the first character's, while hosting
-wait until game 'Load: the character.s id is $ONE ' 60
+dev console load Save1_0000AB01_1_4C616E65_SkyrimCoopLaneOne_000001_20260101000000_1_1 -- the first character's, while hosting
+wait until game 'Load: the save is of character 0000AB01, before it 0000AB02' 60
 wait until game 'our game hosts and is in another character.s world now' 5
 expect engine 14 3d == 1 60
 wait 12
 dev refs near 3000 door
 expect reply 'ref=$DOOR kind=door open=0 ' -- closed, as this character left it
-dev console load SkyrimCoopLaneOne -- and again: a reload of this character asks for the session's words
+dev console load Save1_0000AB01_1_4C616E65_SkyrimCoopLaneOne_000001_20260101000000_1_1 -- and again: a reload of this character asks for the session's words
 wait until game 'World: asked the session for every door.s state again' 60
 expect engine 14 3d == 1 60
 wait 10
