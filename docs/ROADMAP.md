@@ -37,8 +37,6 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Dropped items in your saves (new in 0.3.3) | An item you drop in a session is no longer lost or doubled when you save, load or leave: it comes back where it lay, or in your pack if that place is gone. If a friend picks it up after you saved and you load that save outside the session, you each have one. Tried on 1.7.104 with a bot as the friend. Saves from older versions aren't repaired |
 | Quitting in a fight (new in 0.3.3) | Quitting while the enemy you are fighting is under your crosshair no longer crashes the game. Tried on 1.7.104, outside a session |
 
-<!-- 0.3.3: a row for anything else merged before the release goes at the end of the table above. -->
-
 ## Next
 
 | Feature | Issue |
