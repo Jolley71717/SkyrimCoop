@@ -192,7 +192,7 @@ namespace Protocol
 	// 48: a player's own healing spell on a friend (docs/DESIGN.md "Healing a friend"): a target-actor effect of theirs that
 	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
 	// 49: followers (docs/DESIGN.md "Followers"): each game says its player's followers (kFollowers) and the server says
-	//    whose each is (kFollowerOwners); a follower's death says so (kDeathFollower), so their body stays their owner's.
+	//    whose each is (kFollowerOwners); a follower's death says so (kDeathFollower), so nothing their body holds is shared.
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).

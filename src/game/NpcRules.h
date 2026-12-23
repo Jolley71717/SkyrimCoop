@@ -284,9 +284,11 @@ namespace NpcRules
 	// So whoever looks out that far, or walks up to it, sees it about where it is in its runner's game.
 	inline constexpr float FAR_SNAP = 512.0f;
 	inline constexpr auto  FAR_SNAP_EVERY = 2s;
-	[[nodiscard]] constexpr bool FarSnaps(Mode a_mode, bool a_alive, float a_offRunner)
+	// Never a player's follower (a_follower): their owner goes any distance, and ours would be thrown after them across the
+	// land, with what our player gave them, and be saved there.
+	[[nodiscard]] constexpr bool FarSnaps(Mode a_mode, bool a_alive, float a_offRunner, bool a_follower = false)
 	{
-		return a_mode == Mode::kFar && a_alive && a_offRunner > FAR_SNAP;
+		return a_mode == Mode::kFar && a_alive && !a_follower && a_offRunner > FAR_SNAP;
 	}
 
 	// A spawn's copy is there only while it is mirrored: left to its own AI, another game's summon is nobody's here and

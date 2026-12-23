@@ -9,7 +9,6 @@
 #include "game/Allies.h"
 #include "game/Damage.h"
 #include "game/EntryHook.h"
-#include "game/FollowerRules.h"
 #include "game/Followers.h"
 #include "game/Furniture.h"
 #include "game/PairRules.h"
@@ -224,11 +223,6 @@ namespace NpcSync
 		// Our player's last blow on each actor (under fightLock), its fight for FIGHT_HOLD: a copy's blow lands on our player
 		// only when it fights them here (PlayerHitRules::CopyBlowLands); its own blow on us does not make it our fight.
 		std::unordered_map<RE::FormID, Clock::time_point> struck;
-
-		// ---- friends' followers that our own shows (docs/DESIGN.md, "Followers"; main thread) ----
-		std::map<std::uint32_t, Protocol::PlayerState> homes;     // where ours was when it first showed the friend's
-		std::map<std::uint32_t, Clock::time_point>     sentHome;  // since when: it shows nobody for SENT_HOME
-		Clock::time_point                              nextHomes{};
 
 		// ---- health and deaths (docs/DESIGN.md, "NPC health and deaths"; main thread) ----
 		std::map<Key, CopyHealth::Copy>  health;  // each copy's (CopyHealth.h), by its NPC
@@ -2032,86 +2026,6 @@ namespace NpcSync
 			}
 		}
 
-		// Where an actor is, drawn or not (Read asks its graph as well).
-		std::optional<Protocol::PlayerState> PlaceOf(RE::Actor* a_actor)
-		{
-			auto state = Space(a_actor);
-			if (state) {
-				const auto at = a_actor->GetPosition();
-				state->x = at.x;
-				state->y = at.y;
-				state->z = at.z;
-				state->heading = a_actor->GetAngleZ();
-			}
-			return state;
-		}
-
-		// Ours led away from home by a friend's follower it shows goes back there once that place is not loaded here any more
-		// (FollowerRules::GoesHome): the friend's is shown by a placed copy from then on, and no save has ours far from home.
-		// a_all: the session ends.
-		void SendHome(Clock::time_point a_now, bool a_all)
-		{
-			std::erase_if(sentHome, [&](const auto& a_one) { return a_now - a_one.second >= FollowerRules::SENT_HOME; });
-			if (!a_all && a_now < nextHomes) {
-				return;
-			}
-			nextHomes = a_now + FollowerRules::LOOK_EVERY;
-			const auto talking = Conversations::TalkTarget();
-			for (auto it = homes.begin(); it != homes.end();) {
-				const auto id = it->first;
-				const auto& home = it->second;
-				const auto actor = RE::TESForm::LookupByID<RE::Actor>(id);
-				const auto at = actor && !actor->IsDeleted() && !actor->IsDisabled() && !actor->IsDead() ? PlaceOf(actor) : std::nullopt;
-				const bool friends = Followers::ShowsFriends(id);
-				if (!at || (Followers::IsFollower(id) && !friends)) {
-					it = homes.erase(it);  // gone, dead, or our player's own now
-					continue;
-				}
-				bool mirrored = false;
-				{
-					std::scoped_lock l{ copyLock };
-					const auto       copy = copies.find(Key{ id, 0 });
-					mirrored = copy != copies.end() && !copy->second.spawned && copy->second.actorId == id && copy->second.mirror;
-				}
-				const bool same = SameSpace(*at, home);
-				const auto homeCell = home.cell != 0 ? RE::TESForm::LookupByID<RE::TESObjectCELL>(home.cell) : nullptr;
-				const bool homeLoaded = home.cell != 0 ? homeCell && homeCell->IsAttached() : same && OverLoadedCell(home);
-				if (!FollowerRules::GoesHome(Distance(*at, home), same, homeLoaded)) {
-					if (!friends && same && Distance(*at, home) <= FollowerRules::AT_HOME) {
-						it = homes.erase(it);
-						continue;
-					}
-					++it;
-					continue;
-				}
-				// One nobody shows here, in our player's sight, walks home by its own packages, and is sent once out of it.
-				if (!a_all && (talking == id || (!mirrored && actor->Is3DLoaded()))) {
-					++it;
-					continue;
-				}
-				{
-					// The hook moves it no more, or it would be back at the friend's the next frame.
-					std::scoped_lock l{ copyLock };
-					if (const auto copy = copies.find(Key{ id, 0 }); copy != copies.end() && !copy->second.spawned && copy->second.actorId == id) {
-						LetCopyGo(actor);
-						copyByActor.erase(actor);
-						copy->second.actions.Clear();
-						copy->second.mirror = false;
-						copy->second.handle = {};
-						copy->second.actorId = 0;
-						copy->second.geared = false;
-					}
-				}
-				if (!CellKeep::Send(actor, home)) {
-					++it;  // on a mount, in furniture or held by another: at the next look
-					continue;
-				}
-				logs::info("NPCs: our own {:08X}, led away by a friend's, is sent home (cell {:08X} world {:08X})", id, home.cell, home.worldspace);
-				sentHome[id] = a_now;
-				it = homes.erase(it);
-			}
-		}
-
 		// The copies: each one's actor here found (a load-order NPC's own reference, or a spawn's copy placed), whether
 		// the hook moves it now, and its gear put on.
 		void TendCopies(Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here)
@@ -2128,6 +2042,7 @@ namespace NpcSync
 				Protocol::PlayerState at;
 			};
 			std::vector<Work> work;
+			std::set<std::uint32_t> unseen;  // ours of friends' followers that a copy near our player shows (Followers::KeepUnseen)
 			std::size_t       placing = 0;  // copies of load-order NPCs placed this tick (NpcRules::PLACED_A_TICK)
 			// The speaker of our player's conversation (its Dialogue Menu open), or the actor our player just activated (its
 			// greeting begins on the activation, before the menu opens: Conversations::TalkTarget): a copy of it runs its own
@@ -2261,8 +2176,18 @@ namespace NpcSync
 					} else {
 						const auto found = othersRun ? RE::TESForm::LookupByID<RE::Actor>(key.id) : nullptr;
 						const auto cell = found ? found->GetParentCell() : nullptr;
-						const bool on = found && cell && !sentHome.contains(key.id) && !found->IsDeleted() && !found->IsDisabled() && !found->IsPlayerRef();
+						const bool on = found && cell && !found->IsDeleted() && !found->IsDisabled() && !found->IsPlayerRef();
 						ours = { .drawn = on && found->Is3DLoaded(), .coming = on && !found->Is3DLoaded() && cell->IsAttached(), .dead = found && found->IsDead() };
+						// A friend's follower: a placed copy shows them, and ours stays where it is, out of sight while that
+						// copy is near (FollowerRules::Apart).
+						if (othersRun && Followers::Apart(key.id)) {
+							const bool here = sample && a_here && SameSpace(sample->state, *a_here) && NpcRules::CopyMode(true, true, Distance(sample->state, *a_here)) == NpcRules::Mode::kMirror;
+							if ((here || keepBody) && cell && cell->IsAttached()) {
+								unseen.insert(key.id);
+							}
+							ours.coming = ours.drawn || ours.coming;  // placed once ours is out of sight
+							ours.drawn = false;
+						}
 						const auto by = NpcRules::WhoShows(ours, keepBody);
 						if (by == NpcRules::ShownBy::kOurs) {
 							actor = found;
@@ -2365,11 +2290,6 @@ namespace NpcSync
 						copy.told.Forget();  // its graph was its own AI's, or sent back to its default state (ResetLetGo)
 					}
 					copy.mirror = mirror;
-					if (mirror && !copy.spawned && !key.IsSpawn() && !homes.contains(key.id) && Followers::ShowsFriends(key.id)) {
-						if (const auto at = PlaceOf(actor)) {
-							homes.emplace(key.id, *at);
-						}
-					}
 					// Moved by its position alone, as a stand-in is: kept in the cell under it, or the cell it was in is let
 					// go under it as the group walks on (a friend's follower, the horse a stand-in rides).
 					if (mirror && a_now >= copy.nextCellCheck) {
@@ -2380,7 +2300,7 @@ namespace NpcSync
 					if (actor && sample && a_now >= copy.nextFarSnap) {
 						const auto p = actor->GetPosition();
 						const float off = std::hypot(p.x - sample->state.x, p.y - sample->state.y, p.z - sample->state.z);
-						if (NpcRules::FarSnaps(mode, !actor->IsDead(), off)) {
+						if (NpcRules::FarSnaps(mode, !actor->IsDead(), off, !key.IsSpawn() && (Followers::IsFollower(key.id) || actor->IsPlayerTeammate()))) {
 							copy.nextFarSnap = a_now + NpcRules::FAR_SNAP_EVERY;
 							work.push_back({ .key = key, .snap = true, .at = sample->state });
 						}
@@ -2427,6 +2347,7 @@ namespace NpcSync
 				}
 			}
 			ResetLetGo();
+			Followers::KeepUnseen(unseen);
 			// What calls the game at length (placing, equipping) runs outside the lock: the hook takes it on job threads,
 			// and a placed actor's first update may come at once.
 			for (const auto& job : work) {
@@ -3291,16 +3212,12 @@ namespace NpcSync
 			SendClaims(a_send, now, here, friends);
 		}
 		SendOurs(a_send, now, here, friends);
-		SendHome(now, false);
 		TendCopies(now, here);
 		TendCopyHealth(a_send, now);
 	}
 
 	void Clear()
 	{
-		SendHome(Clock::now(), true);
-		homes.clear();
-		sentHome.clear();
 		{
 			std::scoped_lock l{ copyLock };
 			for (auto& [key, copy] : copies) {
@@ -3951,17 +3868,6 @@ namespace NpcSync
 		ResetLetGo();
 	}
 
-	std::vector<std::uint32_t> DeadFollowers()
-	{
-		std::vector<std::uint32_t> out;
-		for (const auto& [key, death] : sessionDead) {
-			if (!key.IsSpawn() && (death.flags & Protocol::kDeathFollower) != 0) {
-				out.push_back(key.id);
-			}
-		}
-		return out;
-	}
-
 	bool DiedFollower(std::uint32_t a_id)
 	{
 		const auto it = sessionDead.find(Key{ a_id, 0 });
@@ -3970,8 +3876,6 @@ namespace NpcSync
 
 	void ForgetWorld()
 	{
-		homes.clear();
-		sentHome.clear();
 		if (!active) {
 			return;
 		}

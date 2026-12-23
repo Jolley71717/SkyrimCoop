@@ -5,6 +5,7 @@
 #include "NpcBook.h"
 #include "ServerFixture.h"
 #include "game/FollowerRules.h"
+#include "game/NpcRules.h"
 
 #include <optional>
 #include <set>
@@ -13,7 +14,7 @@
 #include <vector>
 
 // Followers (docs/DESIGN.md, "Followers"): one owner each (the server's book), a second player's waits instead of going
-// along, a friend's can't be hired or opened, and one of ours that shows a friend's is not led far from home.
+// along, a friend's can't be hired, and a copy shows a friend's while ours stays where our game has them.
 
 using namespace std::chrono_literals;
 
@@ -95,6 +96,14 @@ TEST("followers: a player who lost the connection finds theirs still their own, 
 		CHECK(book.Owner(LYDIA) == 2u);
 		CHECK(!book.Lapse(t + FollowerBook::HOLD * 2));
 	}
+}
+
+TEST("followers: one made as a game ran is no session's follower")
+{
+	FollowerBook::Book book;
+	CHECK(!book.Say(1, { 0xFF000801 }));
+	CHECK(book.Say(1, { 0xFF000801, LYDIA }));
+	CHECK((book.All() == std::vector<Protocol::FollowerOwner>{ { LYDIA, 1 } }));
 }
 
 TEST("followers: the book holds no more than one message says")
@@ -286,20 +295,89 @@ TEST("followers: the game's count of hires is 1 only while our player talks with
 	CHECK(!gate.Look(false, 1.0f));
 }
 
-TEST("followers: ours led away by a friend's goes home once its home is no longer loaded")
+TEST("followers: a script's hire of a friend's follower during the talk keeps the count it reads")
 {
-	using FollowerRules::GoesHome;
-	CHECK(!GoesHome(6000.0f, true, true));  // still within what is loaded: led along
-	CHECK(GoesHome(9000.0f, true, false));
-	CHECK(GoesHome(10.0f, false, false));  // another cell: the distance says nothing
-	CHECK(!GoesHome(100.0f, true, false));  // at home
+	FollowerRules::HireGate gate;
+	CHECK(gate.Look(true, 0.0f) == 1.0f);
+	CHECK(!gate.Look(false, 1.0f, true));  // the script saw 1 and left it: they are our player's one follower now
+	CHECK(!gate.Look(false, 1.0f, false));  // ... and no later look gives it back
+	CHECK(gate.Look(true, 0.0f) == 1.0f);
+	CHECK(gate.Look(false, 1.0f, false) == 0.0f);
 }
 
-TEST("followers: a friend's pockets and body are shut to our player, and talking to them is not")
+TEST("followers: a copy shows a friend's, and ours stays put, but for one that goes with our player or that our quest needs")
 {
-	using FollowerRules::Shut;
-	CHECK(Shut(true, true, false));
-	CHECK(Shut(true, false, true));
-	CHECK(!Shut(true, false, false));
-	CHECK(!Shut(false, true, true));
+	using FollowerRules::Apart;
+	CHECK(Apart({ .friends = true }));
+	CHECK(Apart({ .friends = true, .ours = true, .waits = true }));  // the second player's: waits where they left them
+	CHECK(!Apart({ .friends = true, .ours = true }));  // a quest's own companion, going along
+	CHECK(!Apart({ .friends = true, .needed = true }));
+	CHECK(!Apart({ .friends = true, .ours = true, .waits = true, .needed = true }));
+	CHECK(!Apart({ .friends = true, .dead = true }));  // a body is left as it lies, open to our player
+	CHECK(!Apart({}));  // no friend's: ours alone, or let go
+	CHECK(!Apart({ .ours = true, .waits = true }));
+}
+
+TEST("followers: no copy of a player's follower is thrown after their owner")
+{
+	using namespace NpcRules;
+	CHECK(FarSnaps(Mode::kFar, true, 50000.0f));
+	CHECK(!FarSnaps(Mode::kFar, true, 50000.0f, true));
+}
+
+TEST("followers: ours goes out of sight while the copy is near, and comes back a while after it left")
+{
+	using FollowerRules::Unseen;
+	using Hide = Unseen::Do;
+	const auto t = Steady::now();
+	Unseen     unseen;
+	CHECK(unseen.Tend(LYDIA, true, false, false, t) == Hide::kNothing);  // talked with, or on a horse
+	CHECK(unseen.Tend(LYDIA, true, false, true, t) == Hide::kHide);
+	CHECK(unseen.Tend(LYDIA, true, false, true, t + 50ms) == Hide::kNothing);  // asked once
+	CHECK(unseen.Tend(LYDIA, true, true, true, t + 100ms) == Hide::kNothing);
+	CHECK(unseen.Tend(LYDIA, false, true, true, t + 1s) == Hide::kNothing);  // the copy just left: it may come back
+	CHECK(unseen.Tend(LYDIA, true, true, true, t + 3s) == Hide::kNothing);
+	CHECK(unseen.Tend(LYDIA, false, true, true, t + 3s + Unseen::SHOW_AFTER - 1ms) == Hide::kNothing);
+	CHECK(unseen.Tend(LYDIA, false, true, true, t + 3s + Unseen::SHOW_AFTER) == Hide::kShow);
+	CHECK(unseen.Known().empty());
+}
+
+TEST("followers: a save or the session's end has ours back at once, one whose switching off is still to come too")
+{
+	using FollowerRules::Unseen;
+	using Hide = Unseen::Do;
+	const auto t = Steady::now();
+	Unseen     unseen;
+	CHECK(unseen.Tend(LYDIA, true, false, true, t) == Hide::kHide);
+	CHECK(unseen.Tend(FAENDAL, true, false, true, t) == Hide::kHide);
+	CHECK(unseen.Tend(LYDIA, true, true, true, t + 100ms) == Hide::kNothing);
+	unseen.Leave();
+	CHECK(unseen.Tend(LYDIA, false, true, true, t + 101ms) == Hide::kShow);
+	CHECK(unseen.Tend(FAENDAL, false, false, true, t + 101ms) == Hide::kNothing);
+	CHECK(unseen.Tend(FAENDAL, false, true, true, t + 150ms) == Hide::kShow);  // now it took
+	CHECK(unseen.Known().empty());
+	// Wanted again after the save: the hurry is over.
+	CHECK(unseen.Tend(LYDIA, true, false, true, t + 1s) == Hide::kHide);
+	unseen.Leave();
+	CHECK(unseen.Tend(LYDIA, true, true, true, t + 1100ms) == Hide::kNothing);
+	CHECK(unseen.Tend(LYDIA, false, true, true, t + 1200ms) == Hide::kNothing);
+}
+
+TEST("followers: one the game switches off is never switched on by us, and one it switches on is asked anew")
+{
+	using FollowerRules::Unseen;
+	using Hide = Unseen::Do;
+	const auto t = Steady::now();
+	Unseen     unseen;
+	CHECK(unseen.Tend(LYDIA, true, true, true, t) == Hide::kNothing);  // off before we looked
+	CHECK(unseen.Tend(LYDIA, false, true, true, t + 1min) == Hide::kNothing);
+	CHECK(unseen.Tend(LYDIA, true, false, true, t + 2min) == Hide::kHide);
+	CHECK(unseen.Tend(LYDIA, true, true, true, t + 2min + 1s) == Hide::kNothing);
+	CHECK(unseen.Theirs(LYDIA));  // a quest switches them off while ours are
+	CHECK(!unseen.Theirs(LYDIA));
+	CHECK(unseen.Tend(LYDIA, false, true, true, t + 3min) == Hide::kNothing);
+	CHECK(unseen.Tend(LYDIA, true, false, true, t + 4min) == Hide::kHide);
+	CHECK(unseen.Tend(LYDIA, true, true, true, t + 4min + 1s) == Hide::kNothing);
+	CHECK(unseen.Tend(LYDIA, true, false, true, t + 4min + 2s) == Hide::kNothing);  // a quest switched them on
+	CHECK(unseen.Tend(LYDIA, true, false, true, t + 4min + 3s) == Hide::kHide);
 }

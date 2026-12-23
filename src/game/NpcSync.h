@@ -99,8 +99,7 @@ namespace NpcSync
 	[[nodiscard]] RE::NiPointer<RE::Actor>                                         ActorOf(const Protocol::NpcKey& a_key);
 	[[nodiscard]] std::optional<Protocol::NpcKey>                                  KeyOf(RE::Actor* a_actor);
 	[[nodiscard]] std::uint32_t                                                    RunnerOf(const Protocol::NpcKey& a_key);
-	// The followers the session has dead (Protocol::kDeathFollower), by reference, and whether one is.
-	[[nodiscard]] std::vector<std::uint32_t>                                       DeadFollowers();
+	// Whether the session has it dead as a player's follower (Protocol::kDeathFollower), by reference.
 	[[nodiscard]] bool                                                             DiedFollower(std::uint32_t a_id);
 	[[nodiscard]] std::vector<std::pair<Protocol::NpcKey, RE::NiPointer<RE::Actor>>> RunActors();
 	// The copies this game moves by their runners' states now, with their actors (knockdowns: src/game/Knocks.h). Main

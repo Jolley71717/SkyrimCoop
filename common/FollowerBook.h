@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FormIds.h"
 #include "Protocol.h"
 
 #include <algorithm>
@@ -39,8 +40,8 @@ namespace FollowerBook
 				it = it->second.empty() ? lines.erase(it) : std::next(it);
 			}
 			for (const auto id : a_ids) {
-				if (id == 0) {
-					continue;
+				if (id == 0 || FormIds::IsRuntime(id)) {
+					continue;  // one made as a game ran is no other game's: the next game's thing of that id is another
 				}
 				if (!lines.contains(id) && lines.size() >= Protocol::MAX_FOLLOWER_OWNERS) {
 					continue;

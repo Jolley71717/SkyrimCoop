@@ -1,7 +1,5 @@
 #pragma once
 
-#include "Protocol.h"
-
 #include <cstdint>
 #include <optional>
 
@@ -25,8 +23,4 @@ namespace CellKeep
 	// Moves a_actor (or the mount it is seated on) into the loaded exterior cell under it when that is another: what was
 	// moved, or none.
 	std::optional<Moved> Keep(RE::Actor* a_actor);
-
-	// Moves a_actor to a place, its cell loaded or not (a_at: an interior cell, or a worldspace and a spot in it). False: it
-	// is held by a mount, furniture or a pair now, or this game has no such place.
-	bool Send(RE::Actor* a_actor, const Protocol::PlayerState& a_at);
 }

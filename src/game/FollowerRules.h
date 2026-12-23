@@ -103,7 +103,8 @@ namespace FollowerRules
 	{
 	public:
 		// What to write to the count now, if anything.
-		[[nodiscard]] std::optional<float> Look(bool a_withFriends, float a_count)
+		// a_ours: the friend's became our player's as well meanwhile (a script's hire, past the dialogue): the 1 is theirs.
+		[[nodiscard]] std::optional<float> Look(bool a_withFriends, float a_count, bool a_ours = false)
 		{
 			if (a_withFriends && !raised && a_count == 0.0f) {
 				raised = true;
@@ -111,7 +112,7 @@ namespace FollowerRules
 			}
 			if (!a_withFriends && raised) {
 				raised = false;
-				if (a_count == 1.0f) {
+				if (a_count == 1.0f && !a_ours) {
 					return 0.0f;
 				}
 			}
@@ -123,22 +124,96 @@ namespace FollowerRules
 		bool raised = false;
 	};
 
-	// ---- one of ours that shows a friend's ----
+	// ---- ours of a friend's follower ----
 
-	// Where ours was when it first showed the friend's. It is led along with the friend's while that place is loaded here;
-	// past that it goes back there and a placed copy shows the friend's (NpcRules::WhoShows), so no save has it far from home.
-	inline constexpr float AT_HOME = 512.0f;
-	[[nodiscard]] constexpr bool GoesHome(float a_offHome, bool a_sameSpace, bool a_homeLoaded)
+	// A friend's follower is shown by a placed copy (NpcRules::WhoShows), and ours stays where our game has them: never moved,
+	// so no save has them elsewhere. While the copy is near, ours is out of sight (switched off, the game's own way), so there
+	// are never two. All that is needed, and all that is undone, is said here.
+	struct ApartFacts
 	{
-		return !a_homeLoaded && (!a_sameSpace || a_offHome > AT_HOME);
+		bool friends = false;  // a friend's in the session
+		bool ours = false;     // our player's follower too
+		bool waits = false;    // ... and waiting, so not going along
+		bool dead = false;     // ours is
+		bool needed = false;   // a quest of ours points our player to them now, or has them in a scene
+	};
+	// Not ours that goes along with our player (a quest's own companion: she is near them anyway), nor one our own quest needs
+	// seen and spoken to: those show the friend's themselves, as any NPC does.
+	[[nodiscard]] constexpr bool Apart(const ApartFacts& a_facts)
+	{
+		return a_facts.friends && !a_facts.dead && !a_facts.needed && (!a_facts.ours || a_facts.waits);
 	}
-	// Its 3D may stay a moment after it was sent home: it shows nobody meanwhile.
-	inline constexpr auto SENT_HOME = 3s;
 
-	// Whether our player is kept from activating ours that shows a friend's follower: their pockets while sneaking, their body.
-	// What they carry is their owner's, and ours holds only this game's own version of it.
-	[[nodiscard]] constexpr bool Shut(bool a_friends, bool a_dead, bool a_sneaking)
+	// Ours switched off and on again. The game's switching off comes a moment after it is asked for.
+	class Unseen
 	{
-		return a_friends && (a_dead || a_sneaking);
-	}
+	public:
+		static constexpr auto SHOW_AFTER = 3s;  // after the copy was last near: not on and off at the edge of its reach
+		static constexpr auto TAKES_WITHIN = 2s;
+		enum class Do
+		{
+			kNothing,
+			kHide,
+			kShow,
+		};
+
+		// Once a tick for each wanted and each known. a_off: switched off now; a_may: nothing holds them (a talk, a mount).
+		Do Tend(std::uint32_t a_id, bool a_wanted, bool a_off, bool a_may, Clock::time_point a_now)
+		{
+			const auto it = all.find(a_id);
+			if (it == all.end()) {
+				if (!a_wanted || a_off || !a_may) {
+					return Do::kNothing;  // (one the game itself has switched off is not ours to switch on)
+				}
+				all.emplace(a_id, One{ .wantedAt = a_now, .askedAt = a_now });
+				return Do::kHide;
+			}
+			auto& one = it->second;
+			if (a_wanted) {
+				one.wantedAt = a_now;
+				one.leaving = false;
+			}
+			if (!a_off) {
+				if (one.took || a_now - one.askedAt >= TAKES_WITHIN) {
+					all.erase(it);  // switched on by a quest, or it never took: asked anew while wanted
+				}
+				return Do::kNothing;
+			}
+			one.took = true;
+			if (!a_wanted && (one.leaving || a_now - one.wantedAt >= SHOW_AFTER)) {
+				all.erase(it);
+				return Do::kShow;
+			}
+			return Do::kNothing;
+		}
+		// Shown at the next Tend, without the wait (a save, the session's end).
+		void Leave()
+		{
+			for (auto& [id, one] : all) {
+				one.leaving = true;
+			}
+		}
+		// The game switched them off as well (a quest's script): they stay off, by its word. Whether they were known.
+		bool Theirs(std::uint32_t a_id) { return all.erase(a_id) != 0; }
+
+		[[nodiscard]] std::set<std::uint32_t> Known() const
+		{
+			std::set<std::uint32_t> out;
+			for (const auto& [id, one] : all) {
+				out.insert(id);
+			}
+			return out;
+		}
+		void Clear() { all.clear(); }
+
+	private:
+		struct One
+		{
+			Clock::time_point wantedAt{};
+			Clock::time_point askedAt{};
+			bool              took = false;
+			bool              leaving = false;
+		};
+		std::map<std::uint32_t, One> all;
+	};
 }
