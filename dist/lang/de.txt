@@ -377,3 +377,5 @@ players.mute.what = Schaltet diesen Spieler für dich stumm oder zeigt wieder, w
 
 follow.taken = {name} reist schon mit {player} und wartet so lange auf dich.
 follow.back = {name} folgt dir wieder.
+
+drops.pack = Kein Platz mehr, wo es lag: {item} ist wieder in deinem Gepäck.

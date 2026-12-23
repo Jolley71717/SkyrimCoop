@@ -377,3 +377,5 @@ players.mute.what = Wycisza tego gracza tylko u ciebie albo znów pokazuje, co p
 
 follow.taken = {name} jest już w drużynie gracza {player} i na razie czeka na ciebie.
 follow.back = {name} znowu podąża za tobą.
+
+drops.pack = Nie ma już miejsca, gdzie leżało: {item} wraca do twojego ekwipunku.

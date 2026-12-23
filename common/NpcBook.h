@@ -36,6 +36,9 @@ namespace NpcBook
 	using namespace std::chrono_literals;
 
 	inline constexpr auto TAKEOVER_COOLDOWN = 5s;
+	// Neither of a paired animation changes hands this long after it was passed on: the game that takes an NPC on resets it, and a
+	// kill move's victim dies only by its own animation's event. The longest kill moves take about five seconds.
+	inline constexpr auto PAIR_KEEPS = 8s;
 	// A runner says its NPC follows its player every 15 s (src/game/NpcRules.h, FOLLOWER_EVERY). Not said for this long
 	// (two missed, and some slack), it follows nobody as far as the book knows.
 	inline constexpr auto FOLLOWS_LAPSE = 35s;
@@ -109,6 +112,10 @@ namespace NpcBook
 				}
 				return Outcome::kKept;
 			}
+			// In a paired animation it stays with its runner, whatever it is asked for: a kill move's victim dies by its own half alone.
+			if (entry.paired && a_now - *entry.paired < PAIR_KEEPS) {
+				return Outcome::kRefused;
+			}
 			// Its player's effect is on it and waits for this: once, and no fight or follower is worth its being lost. A guard in
 			// a scene of its runner's is: the scene would stand still for good.
 			if (a_claim.why == Why::kChange && !a_claim.key.IsSpawn()) {
@@ -149,6 +156,15 @@ namespace NpcBook
 				.sought = a_claim.why == Why::kCrime ? std::optional{ a_now } : std::nullopt,
 			};
 			return Outcome::kGranted;
+		}
+
+		// It is in a paired animation just passed on, on either side: with its runner until that is over. Said again meanwhile, or
+		// soon after, it is held no longer: pairs without end would keep an NPC from everyone else.
+		void Paired(const Protocol::NpcKey& a_key, Clock::time_point a_now)
+		{
+			if (const auto it = entries.find(a_key); it != entries.end() && (!it->second.paired || a_now - *it->second.paired >= PAIR_KEEPS + TAKEOVER_COOLDOWN)) {
+				it->second.paired = a_now;
+			}
 		}
 
 		// A player left: every NPC they ran, now run by nobody (their spawns among them: gone).
@@ -197,6 +213,7 @@ namespace NpcBook
 			std::optional<Clock::time_point> follows;   // the owner last said it follows their player (their kFollower)
 			std::optional<Clock::time_point> sought;    // it was last after the owner's player for a crime (their kCrime)
 			std::optional<Clock::time_point> staged;    // the owner last said it is in a scene there (their kScene)
+			std::optional<Clock::time_point> paired;    // a paired animation with it in was last passed on
 		};
 
 		[[nodiscard]] static bool Follows(const Entry& a_entry, Clock::time_point a_now)

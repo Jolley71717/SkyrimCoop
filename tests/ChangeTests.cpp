@@ -146,6 +146,18 @@ TEST("change book: a claim for an effect that changes its target is granted over
 	CHECK(book.Claim(2, { WOLF_OF_1, Why::kChange }, t + 60s) == Outcome::kRefused);
 }
 
+TEST("change book: an NPC in a kill move is not taken for an effect till the move is over")
+{
+	NpcBook::Book book;
+	const auto    t = NpcBook::Clock::time_point{} + 1000s;
+	using Outcome = NpcBook::Outcome;
+	REQUIRE(book.Claim(2, { BANDIT, Why::kFight }, t) == Outcome::kGranted);
+	book.Paired(BANDIT, t + 20s);
+	CHECK(book.Claim(1, { BANDIT, Why::kChange }, t + 21s) == Outcome::kRefused);
+	CHECK(book.Owner(BANDIT) == 2u);
+	CHECK(book.Claim(1, { BANDIT, Why::kChange }, t + 20s + NpcBook::PAIR_KEEPS) == Outcome::kGranted);
+}
+
 TEST("change book: a guard in a scene of its runner's is not taken for an effect while the scene lasts")
 {
 	NpcBook::Book book;

@@ -72,6 +72,7 @@ Each has a tag of its own (a test looks at that). All numbers are little-endian.
 | --- | --- | --- | --- |
 | `SKCO` | | `COSAVE_ID` in `src/main.cpp` | no record: the mark of the whole block, as in 0.3.3 |
 | `SKDR` | 1, as in 0.3.3 | `DropSync::COSAVE_DROPS` | dropped items |
+| `SKDO` | 1, as in 0.3.3 | `DropSync::COSAVE_OWED` | our own items lying in the session that had no place in the save's world: a count (4), then for each its size (4) and the item as `kDropPlaced` says it |
 | `SKST` | 2, as in 0.3.3 | `RemotePlayers::COSAVE_STANDINS` | stand-ins and copies |
 | `SKQR` | 1, as in 0.3.3 | `QuestSync::COSAVE_RUNS` | radiant jobs run for the session |
 | `SKLT` | **2** (1 in 0.3.3, still read) | `LootSync::COSAVE_LOOT` | the loot ledger; new: whom each waiting move's item was stolen from |
@@ -105,6 +106,8 @@ Every hook put in the game's code takes room from one trampoline, made once (`sr
 | WorldRecord | one entry: 15 + 28 | 43 |
 | OutOfSight | three entries: 5, 5 and 6 bytes, and 28 each; a call | 33 + 33 + 34 + 14 = 114 |
 | Followers | a call | 14 |
-| **All** | | **775** |
+| Pairs | three calls | 42 |
+| SaveCall | a call | 14 |
+| **All** | | **831** |
 
 Each is the most either version of the game takes.

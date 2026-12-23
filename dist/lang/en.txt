@@ -388,3 +388,5 @@ players.mute.what = Mute this player for yourself, or see what they type again. 
 
 follow.taken = {name} already travels with {player}, and waits for you meanwhile.
 follow.back = {name} follows you again.
+
+drops.pack = No place left where it lay: {item} is back in your pack.

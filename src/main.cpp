@@ -41,6 +41,7 @@
 #include "game/PathTo.h"
 #include "game/PlayerActions.h"
 #include "game/PlayerHits.h"
+#include "game/QuitCrosshair.h"
 #include "game/QuestSync.h"
 #include "game/RaceMenu.h"
 #include "game/RemotePlayers.h"
@@ -58,6 +59,7 @@
 #include "game/Minds.h"
 #include "game/Party.h"
 #include "game/Pings.h"
+#include "game/SaveCall.h"
 #include "game/SaveGuard.h"
 #include "game/SharedRolls.h"
 #include "game/Shots.h"
@@ -269,6 +271,7 @@ namespace
 		Session::Quit();
 		RunInBackground();  // out of the session: the player's own setting back (with the developer channel on it stays on)
 		Log::Flush();  // info and up are written at once; a debug line would wait for the end, where nothing of ours runs (PluginEntry.cpp)
+		QuitCrosshair::LetGo();  // while the game still has its data. Last: SKSE tells every plugin that nobody is there
 	}
 
 	// About once a frame on the main thread (GameThread). Steam first, so a friend's first message is let in
@@ -419,6 +422,7 @@ namespace
 		Bring::Install();  // the key that asks every friend to come to us (says why if not)
 		Rest::Install();  // the key that agrees to a friend's sleep or wait (says why if not)
 		SaveGuard::Install();  // a death loads only a save of the character playing (says why if not)
+		SaveCall::Install(DropSync::AfterSave);  // our items lying in a session are in our saves (says why if not)
 		LocalPlayer::NoteDefaultName();
 		NoFirstRunPrompts();
 		HelpBoxes::Frame();  // the rig only: no tutorial box
@@ -551,7 +555,7 @@ namespace
 			Duels::BeforeSave();  // what a duel's foe left burning on our player ends: none is in the save
 			RemotePlayers::BeforeSave();
 			WorldClock::BeforeSave();  // ... and our own timescale goes into it, not the session's
-			DropSync::BeforeSave();    // ... and no copy of a dropped item is in it
+			DropSync::BeforeSave();    // ... and no copy of a dropped item is in it, but our own items lying in the session are
 			break;
 		case SKSE::MessagingInterface::kDeleteGame:
 			logs::debug("Save: \"{}\" was deleted", MessageText(a_msg));
@@ -596,6 +600,8 @@ namespace
 				LootSync::ReadCoSave(a_intf, version, length);
 			} else if (type == DropSync::COSAVE_DROPS) {
 				DropSync::ReadCoSave(a_intf, version, length);
+			} else if (type == DropSync::COSAVE_OWED) {
+				DropSync::ReadOwed(a_intf, version, length);
 			} else if (type == QuestSync::COSAVE_RUNS) {
 				QuestSync::ReadCoSave(a_intf, version, length);
 			} else if (type == SharedRolls::COSAVE_HARDER) {
@@ -704,8 +710,8 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 775 bytes today, 103 + 33 + 34 + 34 + 42
-	// + 28 + 28 + 42 + 14 + 14 + 28 + 70 + 134 + 43 + 114 + 14, by part in docs/PROTOCOL-049.md, "The trampoline"; the hooks of tables
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 831 bytes today, 103 + 33 + 34 + 34 + 42
+	// + 28 + 28 + 42 + 14 + 14 + 28 + 70 + 134 + 43 + 114 + 14 + 42 + 14, by part in docs/PROTOCOL-049.md, "The trampoline"; the hooks of tables
 	// need none. Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(1024);

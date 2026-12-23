@@ -3446,6 +3446,13 @@ void Server::Run()
 					a_peer.toldPairsDropped = true;
 					log(std::format("server: player {} sends paired animations faster than they are passed on: the rest are dropped (said once)", a_peer.playerId));
 				}
+				for (const auto& pair : msg->pairs) {
+					for (const auto& side : { pair.attacker, pair.victim }) {
+						if (side.player == 0) {
+							npcs.Paired(side.npc, now);
+						}
+					}
+				}
 				if (!msg->pairs.empty()) {
 					msg->sender = a_peer.playerId;
 					broadcast(Protocol::Encode(*msg), true, &a_key);

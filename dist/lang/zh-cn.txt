@@ -377,3 +377,5 @@ players.mute.what = 只为自己屏蔽这名玩家，或重新显示对方的发
 
 follow.taken = {name}已在与{player}同行，期间会等着你。
 follow.back = {name}又开始跟随你了。
+
+drops.pack = 原来的位置已无法放置：{item}已回到你的物品栏。

@@ -377,3 +377,5 @@ players.mute.what = このプレイヤーを自分だけミュートするか、
 
 follow.taken = {name}はすでに{player}と旅をしています。その間、あなたを待っています。
 follow.back = {name}が再びあなたについてきます。
+
+drops.pack = 元の場所に戻せないため、{item}は持ち物に戻りました。

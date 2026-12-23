@@ -1,0 +1,164 @@
+# The saves of the lane `dropsaves`, loaded in a game started anew (docs/DESIGN.md, "Our items in our saves"): nothing of the
+# game that made them is in memory, so all that is there was read from the save. About three minutes.
+#   tools\fastlane\fastlane.ps1 dropsaved -GoTo 'coc WarehouseBookshelves'
+# Before it, put back into the Saves folder what that lane moved into its own: SkyrimCoopLaneLiesA, C, G and I, and its quicksave
+# (as SkyrimCoopLaneLiesQ), its pause menu save (P) and its autosaves, the first as T and the last as U (.ess and .skse). It writes no save and is in a session of its own for one step.
+title the saves made while our items lay in a session, in a game started anew
+
+step one
+need game
+dev session leave
+wait 2
+dev console load SkyrimCoopLaneLiesA
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev drops made 1397E
+expect reply ' here=1 out=' -- the dagger is there, once
+set KEPT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E'
+dev use $KEPT
+wait 2
+dev drops count 1397E
+expect reply 'count=1$' -- and our player's to take
+dev console load SkyrimCoopLaneLiesC
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev drops made 5ACE5
+expect reply ' here=1 out='
+set THREE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE5'
+dev use $THREE
+wait 2
+dev drops count 5ACE5
+expect reply 'count=3$' -- a stack of three, not one
+dev console load SkyrimCoopLaneLiesT
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 6
+dev console tgm -- set-up: god mode on (somebody there kills)
+dev console coc RiverwoodBridge -- where it lay
+wait 12
+expect engine 14 3d == 1 60
+dev drops made 5AD93
+expect reply ' here=1 out=' -- the autosave of a fast travel: it lies there, once
+set TRIPS 'pickups near 7000' 'ref=([0-9A-F]{8}) base=0005AD93'
+dev use $TRIPS
+wait 4
+dev drops count 5AD93
+expect reply 'count=2$'
+dev console coc WarehouseBookshelves -- set-up for the next step
+wait 6
+expect engine 14 3d == 1 60
+dev console tgm -- god mode off again: it only toggles
+
+step another
+need game
+line up -- the lane joins through its line: a session of its own, begun after the game was started anew
+dev session join 127.0.0.1:$LINE -- another session than the one they lay in
+wait until game 'Drops: told the session' 30
+dev console load SkyrimCoopLaneLiesC
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait until game 'Drops: told the session' 30
+wait until game 'item.s. lie in the session' 15 -- the session has answered
+wait 3
+dev drops made 5ACE5
+expect reply ' here=1 out=' -- ours, though we are in a session
+dev drops list
+expect reply '^lying=0' -- which knows nothing of it
+set OTHER 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE5'
+dev use $OTHER
+wait 2
+dev drops count 5ACE5
+expect reply 'count=3$'
+dev drops drop 5ACE5 3
+wait 9
+dev drops list
+expect reply '^lying=1 .*base=0005ACE5 count=3 ' -- dropped in this session it lies there as any other
+dev session leave
+wait 3
+
+step many
+need game
+dev console load SkyrimCoopLaneLiesG
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 6
+dev drops made 5ACE4
+expect reply ' here=10 out=' -- the twentieth save with fifty lying: ten of each of the five are there
+dev drops made 12E49
+expect reply ' here=10 out='
+dev drops made 12E4B
+expect reply ' here=10 out='
+dev drops made 12E46
+expect reply ' here=10 out='
+dev drops made 12E4D
+expect reply ' here=10 out='
+
+step heels
+need game
+dev console load SkyrimCoopLaneLiesI
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 6
+dev drops made 5ACE4
+expect reply ' here=10 out=' -- one on the heels of another: ten of each of the five are there
+dev drops made 12E49
+expect reply ' here=10 out='
+dev drops made 12E4B
+expect reply ' here=10 out='
+dev drops made 12E46
+expect reply ' here=10 out='
+dev drops made 12E4D
+expect reply ' here=10 out='
+
+step quick
+need game
+dev console load SkyrimCoopLaneLiesQ
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 6
+dev drops made 5ACE4
+expect reply ' here=10 out=' -- the game's quicksave: ten of each of the five are there
+dev drops made 12E49
+expect reply ' here=10 out='
+dev drops made 12E4B
+expect reply ' here=10 out='
+dev drops made 12E46
+expect reply ' here=10 out='
+dev drops made 12E4D
+expect reply ' here=10 out='
+
+step auto
+need game
+dev console load SkyrimCoopLaneLiesU
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 6
+dev drops made 5ACE4
+expect reply ' here=10 out=' -- its autosave: ten of each of the five are there
+dev drops made 12E49
+expect reply ' here=10 out='
+dev drops made 12E4B
+expect reply ' here=10 out='
+dev drops made 12E46
+expect reply ' here=10 out='
+dev drops made 12E4D
+expect reply ' here=10 out='
+
+step paused
+need game
+dev console load SkyrimCoopLaneLiesP
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 6
+dev drops made 5ACE4
+expect reply ' here=10 out=' -- the pause menu's save: ten of each of the five are there
+dev drops made 12E49
+expect reply ' here=10 out='
+dev drops made 12E4B
+expect reply ' here=10 out='
+dev drops made 12E46
+expect reply ' here=10 out='
+dev drops made 12E4D
+expect reply ' here=10 out='

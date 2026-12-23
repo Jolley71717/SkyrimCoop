@@ -116,6 +116,7 @@ namespace NpcRules
 		// A body we ran that died flying and still falls (Crash): kept until it lies still, so its crash states go on from
 		// one game (handed over now, its new runner would never send them).
 		bool                             crashing = false;
+		bool                             inPair = false;  // in a paired animation here (a kill move): it changes hands after it, not in it
 		std::optional<Clock::time_point> lastClaim;     // our last claim of it, of any kind
 		// Our last kFollower claim of it, kept until we say kHave or kRelease of it: none, the book has not heard from us
 		// that it follows our player (or has heard that it stopped).
@@ -170,7 +171,7 @@ namespace NpcRules
 		}
 		switch (a_facts.owner) {
 		case Owner::kUs:
-			if (a_facts.crashing) {
+			if (a_facts.crashing || a_facts.inPair) {
 				return Ask::kNone;
 			}
 			if (a_facts.riddenThere && !a_facts.ridden) {
@@ -205,6 +206,9 @@ namespace NpcRules
 			}
 			return a_facts.staged && a_facts.nearestFriend && since(FIGHT_EVERY) ? Ask::kScene : Ask::kNone;
 		case Owner::kOther:
+			if (a_facts.inPair) {
+				return Ask::kNone;
+			}
 			if (a_facts.fighting && !stands) {
 				return since(FIGHT_EVERY) ? Ask::kFight : Ask::kNone;
 			}
@@ -393,6 +397,11 @@ namespace NpcRules
 	{
 		return !a_inWorld || a_sinceInWorld < LOAD_SETTLE;
 	}
+
+	// One in a paired animation is let go of after it. The reset takes its graph out of its half, and a kill move's victim is killed
+	// by that half's own event alone (KillActor, +7CD430; SE +7217B0, ID 41757, or KillMoveEnd, +7CE420 to +6CC840; SE +722770, ID 41790, to +628190):
+	// one that changed hands in the move was reset in it, and stood there alive with its kill move flag up (seen in a game).
+	[[nodiscard]] constexpr bool ResetWaitsForPair(bool a_alive, bool a_inKillMove, bool a_held) { return a_alive && (a_inKillMove || a_held); }
 
 	// A spawn's body placed again after a save (NpcSync BeforeSave) is placed alive and killed by its runner's word
 	// (TendCopyHealth's kKill) once its 3D is loaded, a few frames later. Its runner sends no states of a body, so its mode

@@ -154,11 +154,20 @@ public:
 	}
 
 	// a_owner left the session: their offers go (their game gives those items back to its world as it leaves), and so do
-	// their drops still lying, each remembered as theirs (their game puts it back in its world as it leaves; a record of a
+	// their drops still lying (an offer's confirm may have been on its way as the connection went), each remembered as theirs (their game puts it back in its world as it leaves; a record of a
 	// world that lacks it after all, a game that crashed first, lays it down again). The drops withdrawn, for everyone.
 	std::vector<Protocol::DropGone> Left(std::uint32_t a_owner)
 	{
-		std::erase_if(offers, [&](const auto& a_entry) { return a_entry.second.ownerId == a_owner; });
+		for (auto it = offers.begin(); it != offers.end();) {
+			if (it->second.ownerId != a_owner) {
+				++it;
+				continue;
+			}
+			auto drop = std::move(it->second);
+			it = offers.erase(it);
+			drop.takerId = a_owner;
+			Remember(std::move(drop));  // it lay nowhere: nobody is told
+		}
 		std::vector<Protocol::DropGone> out;
 		for (auto it = lying.begin(); it != lying.end();) {
 			if (it->second.ownerId != a_owner) {
