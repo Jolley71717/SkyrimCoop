@@ -52,6 +52,7 @@
 //   release HEX            lets go of it, for another game to run (a hand-over)
 //   died HEX [PLAYER]      that NPC, which the bot runs (claim it first), died in its game, by the bot's hand or that player's
 //                          (0: nobody's) (NpcDeaths)
+//   layas HEX OTHER DX DY DZ   that NPC's body lies in its game as OTHER's last heard at rest, that far from it (Bodies)
 //   talk HEX               talks with that NPC (Talk on, again every 2 s)
 //   untalk HEX             no longer (Talk off)
 //   place CELL WORLD X Y Z stands in that cell, or outside in that worldspace (hex, the other 0), now: as after a journey
@@ -153,6 +154,7 @@ namespace BotScript
 		kRelease,
 		kDied,
 		kKeep,
+		kLayAs,
 		kTalk,
 		kUntalk,
 		kUse,
@@ -467,6 +469,11 @@ namespace BotScript
 			a.on = n == 2;  // a player is named (item; 0: nobody), else the bot's own
 			if (n < 1 || n > 2 || !Hex(a_words[1], a.ref) || (n == 2 && !Replay::detail::Number(a_words[2], a.item))) {
 				return bad("died HEX [PLAYER]");
+			}
+		} else if (verb == "layas") {
+			a.verb = Verb::kLayAs;
+			if (n != 5 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || a.ref == a.item || !Points(a_words, 3, a.points)) {
+				return bad("layas HEX OTHER DX DY DZ");
 			}
 		} else if (verb == "queststage") {
 			a.verb = Verb::kQuestStage;

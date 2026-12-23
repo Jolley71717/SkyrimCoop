@@ -24,6 +24,9 @@
 // - A copy is laid where the runner's lies only when it is more than CORPSE_SLACK off (two games' ragdolls rarely fall
 //   the same; a few units is not worth a twitch), loaded within APPLY_RANGE of where the runner's lies, and dead here
 //   for DEAD_FOR (its own fall is over).
+// - It is never seen to jump: while it, or the place it would be laid, is in our player's view it waits (LaysNow), and is
+//   laid once neither is. Only one our player could not reach to search (Reached: nobody can stand by it, as the navmesh of
+//   its cell says), while the runner's lies where they can, is laid in view.
 // No game here: tests/BodyTests.cpp.
 namespace BodyRules
 {
@@ -41,6 +44,8 @@ namespace BodyRules
 	inline constexpr auto  FALL_WAIT = 3s;  // a fall heard before the copy died here waits this long for its death
 	inline constexpr auto  FALL_READ_WAIT = 1s;  // the runner's fall is read once its ragdoll starts, or this long after the death
 	inline constexpr float REF_SLACK = 8.0f;     // a copy's reference this far from the runner's is moved there with its bones
+	inline constexpr float UNDER_FLOOR = 64.0f;  // a bone this far under the navmesh is under the floor (it lies a little over the ground)
+	inline constexpr float VIEW_EDGE = 0.15f;    // of the view: a bone this near outside its edge is in it (its limb's width)
 	inline constexpr std::size_t MAX_WAITING = 512;
 
 	// A bone's name (ObjectRules::NameHash: FNV-1a over the node's name, lower-cased).
@@ -109,6 +114,145 @@ namespace BodyRules
 	{
 		const auto farthest = Farthest(a_here, a_there);
 		return farthest && *farthest > CORPSE_SLACK;
+	}
+
+	// A floor's piece, from the navmesh: where somebody can stand.
+	struct Floor
+	{
+		Vec a, b, c;
+	};
+
+	// The point of a_floor nearest a_p.
+	[[nodiscard]] inline Vec Nearest(const Floor& a_floor, const Vec& a_p)
+	{
+		const auto ab = a_floor.b - a_floor.a, ac = a_floor.c - a_floor.a;
+		const auto side = [&](const Vec& a_from, const Vec& a_to) {
+			const auto along = a_to - a_from;
+			const auto length2 = ObjectRules::Dot(along, along);
+			const auto t = length2 > 0.0f ? std::clamp(ObjectRules::Dot(a_p - a_from, along) / length2, 0.0f, 1.0f) : 0.0f;
+			return a_from + along * t;
+		};
+		// inside its three sides: the point under a_p on its plane
+		const auto  ap = a_p - a_floor.a;
+		const float d00 = ObjectRules::Dot(ab, ab), d01 = ObjectRules::Dot(ab, ac), d11 = ObjectRules::Dot(ac, ac);
+		const float d20 = ObjectRules::Dot(ap, ab), d21 = ObjectRules::Dot(ap, ac);
+		const float area = d00 * d11 - d01 * d01;
+		if (area > 0.0f) {
+			const float v = (d11 * d20 - d01 * d21) / area, w = (d00 * d21 - d01 * d20) / area;
+			if (v >= 0.0f && w >= 0.0f && v + w <= 1.0f) {
+				return a_floor.a + ab * v + ac * w;
+			}
+		}
+		auto best = side(a_floor.a, a_floor.b);
+		for (const auto& one : { side(a_floor.b, a_floor.c), side(a_floor.c, a_floor.a) }) {
+			if (ObjectRules::Distance(one, a_p) < ObjectRules::Distance(best, a_p)) {
+				best = one;
+			}
+		}
+		return best;
+	}
+
+	// Whether somebody standing on a_floor can search a body whose bone lies at a_bone: within a_reach (how far the game lets
+	// a player activate), and the bone not under the floor (a body that fell through it).
+	[[nodiscard]] inline bool Reached(const Floor& a_floor, const Vec& a_bone, float a_reach)
+	{
+		const auto at = Nearest(a_floor, a_bone);
+		return ObjectRules::Distance(at, a_bone) <= a_reach && at.z - a_bone.z <= UNDER_FLOOR;
+	}
+
+	// The space round a body's bones, a_reach more on every side: a floor's piece wholly outside it is in reach of none of
+	// them, and is not looked at (a cell's navmesh has thousands).
+	struct Box
+	{
+		Vec low, high;
+	};
+	[[nodiscard]] inline Box BoxOf(const std::vector<Protocol::Bone>& a_bones, float a_reach)
+	{
+		constexpr float NOWHERE = 1.0e30f;
+		Box             box{ { NOWHERE, NOWHERE, NOWHERE }, { -NOWHERE, -NOWHERE, -NOWHERE } };
+		for (const auto& bone : a_bones) {
+			const auto at = At(bone);
+			box.low = { (std::min)(box.low.x, at.x - a_reach), (std::min)(box.low.y, at.y - a_reach), (std::min)(box.low.z, at.z - a_reach) };
+			box.high = { (std::max)(box.high.x, at.x + a_reach), (std::max)(box.high.y, at.y + a_reach), (std::max)(box.high.z, at.z + a_reach) };
+		}
+		return box;
+	}
+	[[nodiscard]] constexpr bool Outside(const Box& a_box, const Floor& a_floor)
+	{
+		const auto past = [](float a_a, float a_b, float a_c, float a_low, float a_high) {
+			return (a_a < a_low && a_b < a_low && a_c < a_low) || (a_a > a_high && a_b > a_high && a_c > a_high);
+		};
+		return past(a_floor.a.x, a_floor.b.x, a_floor.c.x, a_box.low.x, a_box.high.x) || past(a_floor.a.y, a_floor.b.y, a_floor.c.y, a_box.low.y, a_box.high.y) ||
+		       past(a_floor.a.z, a_floor.b.z, a_floor.c.z, a_box.low.z, a_box.high.z);
+	}
+
+	// Whether a player can swim to a bone at height a_bone: under the water's surface there and not under the ground (none:
+	// not known, inside). A lake's bed has no navmesh, and a body on it can be searched all the same.
+	[[nodiscard]] constexpr bool Swum(float a_bone, std::optional<float> a_water, std::optional<float> a_ground)
+	{
+		return a_water && a_bone < *a_water && (!a_ground || *a_ground - a_bone <= UNDER_FLOOR);
+	}
+
+	// A body waiting in view, looked at every so often: at rest once no bone moved MOVE_EPSILON for STILL_FOR (or after
+	// GIVE_UP of sliding), and from then on moved when a bone is CORPSE_SLACK from there: dragged, blasted or taken away by a
+	// quest here since. Its runner's place is old news then, and it is never pulled back to it.
+	class Lying
+	{
+	public:
+		enum class State : std::uint8_t
+		{
+			kFalling,
+			kAtRest,
+			kMoved,
+		};
+		[[nodiscard]] State Look(const std::vector<Protocol::Bone>& a_bones, Clock::time_point a_now)
+		{
+			if (atRest) {
+				return Farthest(bones, a_bones).value_or(0.0f) > CORPSE_SLACK ? State::kMoved : State::kAtRest;
+			}
+			if (!first) {
+				first = a_now;
+			}
+			if (bones.empty() || Farthest(bones, a_bones).value_or(0.0f) > MOVE_EPSILON) {
+				bones = a_bones;
+				since = a_now;
+			}
+			atRest = a_now - since >= STILL_FOR || a_now - *first >= GIVE_UP;
+			return atRest ? State::kAtRest : State::kFalling;
+		}
+
+	private:
+		std::vector<Protocol::Bone>      bones;  // as last seen moving; once at rest, where it came to rest
+		Clock::time_point                since{};
+		std::optional<Clock::time_point> first;
+		bool                             atRest = false;
+	};
+
+	// Whether a body lying still can be reached, asked again only once it moved MOVE_EPSILON from where it was asked.
+	class Asked
+	{
+	public:
+		template <class Fn>
+		[[nodiscard]] bool Of(const std::vector<Protocol::Bone>& a_bones, Fn&& a_ask)
+		{
+			if (!answer || Farthest(bones, a_bones).value_or(0.0f) > MOVE_EPSILON) {
+				bones = a_bones;
+				answer = a_ask();
+			}
+			return *answer;
+		}
+
+	private:
+		std::vector<Protocol::Bone> bones;
+		std::optional<bool>         answer;
+	};
+
+	// Whether a copy that needs laying is laid now. a_seen: it, or where it would lie, is in our player's view.
+	// a_reachedHere, a_reachedThere: asked only as far as needed (each goes through a cell's navmesh).
+	template <class Here, class There>
+	[[nodiscard]] constexpr bool LaysNow(bool a_seen, Here&& a_reachedHere, There&& a_reachedThere)
+	{
+		return !a_seen || (!a_reachedHere() && a_reachedThere());
 	}
 
 	// The runner's body, from its death to its rest.

@@ -415,6 +415,95 @@ TEST("body laying: a copy more than CORPSE_SLACK off is laid; a closer one, or o
 	CHECK(*BodyRules::Farthest(Skeleton(1010.0f), there) == 10.0f);
 }
 
+TEST("body laying: never seen to jump: it waits while in view, but for one nobody can reach whose runner's can be")
+{
+	int        askedThere = 0;
+	const auto lays = [&](bool a_seen, bool a_here, bool a_there) {
+		return BodyRules::LaysNow(
+			a_seen, [&] { return a_here; }, [&] { return ++askedThere, a_there; });
+	};
+	CHECK(lays(false, true, true));
+	CHECK(lays(false, false, false));
+	CHECK(!lays(true, true, true));
+	CHECK(!lays(true, true, false));
+	CHECK(askedThere == 0);  // its runner's place is looked at only when its own is out of reach
+	CHECK(!lays(true, false, false));  // out of reach either way: nothing gained by a jump
+	CHECK(lays(true, false, true));
+}
+
+TEST("body laying: a body is reached from the floor within the activation reach, not from over it when it fell through")
+{
+	const auto near = [](const BodyRules::Vec& a_a, const BodyRules::Vec& a_b) { return ObjectRules::Distance(a_a, a_b) < 0.01f; };
+	const BodyRules::Floor floor{ { 0.0f, 0.0f, 100.0f }, { 1000.0f, 0.0f, 100.0f }, { 0.0f, 1000.0f, 100.0f } };
+	CHECK(near(BodyRules::Nearest(floor, { 200.0f, 200.0f, 130.0f }), { 200.0f, 200.0f, 100.0f }));  // in the middle of it, far from every corner
+	CHECK(near(BodyRules::Nearest(floor, { 300.0f, -50.0f, 100.0f }), { 300.0f, 0.0f, 100.0f }));    // beside a side
+	CHECK(near(BodyRules::Nearest(floor, { 1200.0f, -10.0f, 100.0f }), { 1000.0f, 0.0f, 100.0f }));  // past a corner
+	CHECK(BodyRules::Reached(floor, { 200.0f, 200.0f, 110.0f }, 180.0f));
+	CHECK(BodyRules::Reached(floor, { 300.0f, -170.0f, 90.0f }, 180.0f));
+	CHECK(!BodyRules::Reached(floor, { 300.0f, -190.0f, 100.0f }, 180.0f));
+	CHECK(BodyRules::Reached(floor, { 200.0f, 200.0f, 100.0f - BodyRules::UNDER_FLOOR }, 180.0f));
+	CHECK(!BodyRules::Reached(floor, { 200.0f, 200.0f, 99.0f - BodyRules::UNDER_FLOOR }, 180.0f));
+	// a piece with no area has sides still
+	CHECK(near(BodyRules::Nearest({ { 0.0f, 0.0f, 0.0f }, { 10.0f, 0.0f, 0.0f }, { 20.0f, 0.0f, 0.0f } }, { 5.0f, 5.0f, 0.0f }), { 5.0f, 0.0f, 0.0f }));
+}
+
+TEST("body laying: a floor outside the box round the bones is skipped, one that reaches into it is not")
+{
+	const auto  bones = Skeleton(1000.0f);
+	const auto  box = BodyRules::BoxOf(bones, 180.0f);
+	const auto  p = BodyRules::At(bones.front());
+	const float x = p.x, y = p.y, z = p.z;
+	const auto  floor = [&](float a_dx, float a_dy, float a_dz) {
+		return BodyRules::Floor{ { x + a_dx, y + a_dy, z + a_dz }, { x + a_dx + 10.0f, y + a_dy, z + a_dz }, { x + a_dx, y + a_dy + 10.0f, z + a_dz } };
+	};
+	CHECK(!BodyRules::Outside(box, floor(0.0f, 0.0f, 0.0f)));
+	CHECK(!BodyRules::Outside(box, floor(-179.0f, 0.0f, 0.0f)));
+	CHECK(BodyRules::Outside(box, floor(-5000.0f, 0.0f, 0.0f)));
+	CHECK(BodyRules::Outside(box, floor(5000.0f, 0.0f, 0.0f)));
+	CHECK(BodyRules::Outside(box, floor(0.0f, -5000.0f, 0.0f)));
+	CHECK(BodyRules::Outside(box, floor(0.0f, 0.0f, 5000.0f)));
+	// A great piece with every corner far off lies round the body all the same.
+	CHECK(!BodyRules::Outside(box, BodyRules::Floor{ { x - 9000.0f, y - 9000.0f, z }, { x + 9000.0f, y - 9000.0f, z }, { x, y + 9000.0f, z } }));
+}
+
+TEST("body laying: a body in deep water is reached by swimming, one under the bed or over the water is not")
+{
+	CHECK(BodyRules::Swum(-500.0f, 0.0f, -510.0f));
+	CHECK(BodyRules::Swum(-500.0f, 0.0f, std::nullopt));  // inside, the bed's height is not known
+	CHECK(!BodyRules::Swum(-600.0f, 0.0f, -510.0f));      // fell through the bed
+	CHECK(!BodyRules::Swum(10.0f, 0.0f, -510.0f));
+	CHECK(!BodyRules::Swum(-500.0f, std::nullopt, -510.0f));
+}
+
+TEST("body laying: one moved here since it came to rest is left, one still falling or only settling is not")
+{
+	using State = BodyRules::Lying::State;
+	const auto       t0 = Steady::now();
+	BodyRules::Lying lying;
+	CHECK(lying.Look(Skeleton(0.0f), t0) == State::kFalling);
+	CHECK(lying.Look(Skeleton(400.0f), t0 + 500ms) == State::kFalling);  // its own fall, however far
+	CHECK(lying.Look(Skeleton(401.0f), t0 + 1s) == State::kFalling);
+	CHECK(lying.Look(Skeleton(401.0f), t0 + 1500ms) == State::kAtRest);
+	CHECK(lying.Look(Skeleton(450.0f), t0 + 2s) == State::kAtRest);  // nudged
+	CHECK(lying.Look(Skeleton(400.0f + BodyRules::CORPSE_SLACK + 1.0f), t0 + 3s) == State::kMoved);
+	BodyRules::Lying slides;
+	CHECK(slides.Look(Skeleton(0.0f), t0) == State::kFalling);
+	CHECK(slides.Look(Skeleton(500.0f), t0 + BodyRules::GIVE_UP) == State::kAtRest);  // for ever: taken as it is then
+}
+
+TEST("body laying: whether a body can be reached is asked again only once it moved")
+{
+	BodyRules::Asked asked;
+	int              times = 0;
+	const auto       ask = [&] { return ++times == 1; };
+	CHECK(asked.Of(Skeleton(0.0f), ask));
+	CHECK(asked.Of(Skeleton(1.0f), ask));
+	CHECK(times == 1);
+	CHECK(!asked.Of(Skeleton(10.0f), ask));
+	CHECK(!asked.Of(Skeleton(10.5f), ask));
+	CHECK(times == 2);
+}
+
 TEST("body settle: at rest once no bone moved MOVE_EPSILON for STILL_FOR, never before MIN_FALL; a body that slides for ever is given up on")
 {
 	const auto        t = Steady::now();
