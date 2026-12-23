@@ -14,6 +14,7 @@ wait 2
 dev session host
 expect reply '^hosting '
 wait 4
+dev session ask off -- as this session starts it is the setting's: off first, so that turning it on is said
 dev session ask on
 expect reply '^asked$'
 wait until game 'the host is asked before a player is let in' 5
@@ -49,10 +50,11 @@ step let-in-while-away
 need game
 bot dropped --server 127.0.0.1:7780 --identity B0C5 --seconds 3
 wait until bot:dropped 'waiting for the host.s answer' 15
+wait 1 -- the list comes a moment after the friend hears that they wait
 set AWAY 'session requests' '^requests ([0-9]+)/address$'
 wait 6 -- their time is up, and nobody has answered
 dev session requests
-expect reply '^requests $AWAY/address$' -- still in the list
+expect reply '^requests $AWAY/address/away$' -- still in the list, said to be away
 dev session letin $AWAY
 wait 2
 bot back --server 127.0.0.1:7780 --identity B0C5 --seconds 5

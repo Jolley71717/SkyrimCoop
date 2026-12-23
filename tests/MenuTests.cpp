@@ -629,6 +629,10 @@ TEST("menu: the host answers each player who wants to join, and sees who vouches
 	CHECK(body("request:5") == "Lydia\n" + Text::Format("menu.request.steam", { { "name", "skyrim_fan" } }) + "\n" + Text::Get("menu.request.friend"));
 	world.requests[0].steamFriend = false;
 	CHECK(body("request:5").ends_with("\n" + Text::Get("menu.request.not_friend")));
+	world.requests[0].away = true;
+	CHECK(RowOf(model.Show(world), "request:5")->value == Text::Get("menu.request.away"));
+	CHECK(body("request:5").ends_with("\n" + Text::Get("menu.request.not_friend") + "\n" + Text::Get("menu.request.away.what")));
+	world.requests[0].away = false;
 
 	for (const auto& [id, kind] : { std::pair{ "letin", Command::Kind::kLetIn }, { "turnaway", Command::Kind::kTurnAway }, { "banasker", Command::Kind::kBanAsker } }) {
 		(void)Select(model, world, "request:6");

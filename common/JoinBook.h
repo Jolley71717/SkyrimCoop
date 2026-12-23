@@ -86,7 +86,8 @@ public:
 		std::erase_if(askers, [&](const auto& a_asker) { return a_asker.number == a_number; });
 	}
 
-	// Takes out who has waited too long since they first asked (returned), and who has been gone too long.
+	// Takes out who has waited too long since they first asked (returned; one not there then, gone set, never heard that nobody
+	// answered), and who has been gone too long.
 	std::vector<Asker> Tick(Clock::time_point a_now, Clock::duration a_wait, Clock::duration a_remember)
 	{
 		std::vector<Asker> late;

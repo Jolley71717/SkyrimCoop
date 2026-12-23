@@ -539,6 +539,7 @@ namespace Protocol
 			std::string   account;        // their Steam account's name as this PC's Steam knows it ("": not known); never their Steam ID
 			bool          steam = false;  // they come through Steam, which vouches for the account; by address nothing does
 			std::optional<bool> steamFriend;  // the account is on the host's Steam friends list; none: by address, or not known yet
+			bool away = false;  // their connection dropped a moment ago: an answer counts once they are back
 
 			bool operator==(const Request&) const = default;
 		};
@@ -3142,9 +3143,9 @@ namespace Protocol
 			w.U32(a_msg.requests[i].number);
 			w.Str(a_msg.requests[i].name, MAX_NAME_LENGTH);
 			w.Str(a_msg.requests[i].account, MAX_NAME_LENGTH);
-			// How they come: 0 by address; through Steam 1, on the host's friends list 2, not on it 3.
+			// How they come: 0 by address; through Steam 1, on the host's friends list 2, not on it 3; 4 more when they are away.
 			const auto& request = a_msg.requests[i];
-			w.U8(!request.steam ? 0 : !request.steamFriend ? 1 : *request.steamFriend ? 2 : 3);
+			w.U8(static_cast<std::uint8_t>((!request.steam ? 0 : !request.steamFriend ? 1 : *request.steamFriend ? 2 : 3) + (request.away ? 4 : 0)));
 		}
 		return w.Data();
 	}
@@ -3163,10 +3164,12 @@ namespace Protocol
 			request.number = r.U32();
 			request.name = r.Str(MAX_NAME_LENGTH);
 			request.account = r.Str(MAX_NAME_LENGTH);
-			const auto how = r.U8();
-			if (how > 3) {
+			const auto said = r.U8();
+			if (said > 7) {
 				return std::nullopt;
 			}
+			request.away = said > 3;
+			const auto how = said % 4;
 			request.steam = how != 0;
 			if (how > 1) {
 				request.steamFriend = how == 2;

@@ -56,6 +56,7 @@ namespace MenuModel
 		std::string   account;        // their Steam account's; "": not known
 		bool          steam = false;  // else by address, and nothing says who they are
 		std::optional<bool> steamFriend;  // on the host's Steam friends list; none: not known yet
+		bool                away = false;  // their connection dropped: they come in once they are back
 	};
 
 	// What the menu shows of the game and the session.
@@ -729,7 +730,7 @@ namespace MenuModel
 				break;
 			case Page::kRequests:
 				for (const auto& request : a_world.requests) {
-					rows.push_back({ "request:" + std::to_string(request.number), request.name, request.steam ? request.account : Text::Get("menu.request.by_address"),
+					rows.push_back({ "request:" + std::to_string(request.number), request.name, request.away ? Text::Get("menu.request.away") : request.steam ? request.account : Text::Get("menu.request.by_address"),
 						Text::Get("menu.requests.what"), true, true });
 				}
 				add("back", "menu.back");
@@ -875,7 +876,8 @@ namespace MenuModel
 					       (!who->steam           ? Text::Get("menu.request.address") :
 						    who->account.empty() ? Text::Get("menu.request.steam_unnamed") :
 						                           Text::Format("menu.request.steam", { { "name", who->account } })) +
-					       (!who->steamFriend ? std::string{} : "\n" + Text::Get(*who->steamFriend ? "menu.request.friend" : "menu.request.not_friend"));
+					       (!who->steamFriend ? std::string{} : "\n" + Text::Get(*who->steamFriend ? "menu.request.friend" : "menu.request.not_friend")) +
+					       (who->away ? "\n" + Text::Get("menu.request.away.what") : std::string{});
 				}
 			case Page::kPlayer:
 				{

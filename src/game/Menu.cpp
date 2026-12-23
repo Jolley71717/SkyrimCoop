@@ -322,7 +322,7 @@ namespace Menu
 				world.bans.push_back({ ban.id, ban.name, ban.since });
 			}
 			for (const auto& request : session.requests) {
-				world.requests.push_back({ request.number, request.name, request.account, request.steam, request.steamFriend });
+				world.requests.push_back({ request.number, request.name, request.account, request.steam, request.steamFriend, request.away });
 			}
 			world.waiting = session.waiting;
 			world.pingMs = session.pingMs;

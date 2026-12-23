@@ -1157,7 +1157,7 @@ void Server::Run()
 		}
 		Protocol::JoinRequests now;
 		for (const auto& asker : askers.All()) {
-			now.requests.push_back({ asker.number, asker.name, asker.accountName, asker.account != 0, asker.steamFriend });
+			now.requests.push_back({ asker.number, asker.name, asker.accountName, asker.account != 0, asker.steamFriend, asker.gone.has_value() });
 		}
 		if (now != saidRequests) {
 			send(*host, Protocol::Encode(now), true);
@@ -2697,7 +2697,9 @@ void Server::Run()
 			}
 		}
 		for (const auto& late : askers.Tick(now, options.answerTimeout, options.rememberAsker)) {
-			pause(late.known, "reject.no_answer");
+			if (!late.gone) {
+				pause(late.known, "reject.no_answer");  // one who lost the connection meanwhile is asked about afresh when back
+			}
 			if (const auto it = waiter(late.number); it != peers.end()) {
 				refuse(it->first, Text::GetEnglish("reject.no_answer"), "the host did not answer in time");
 			}

@@ -208,11 +208,11 @@ namespace DevCommands
 				}
 				return what == "unban" ? "error: no such ban" : "bans" + (out.empty() ? " none" : out);
 			}
-			// requests: who waits for our word to join, by number and how they came; letin, turnaway, banasker <number>: the answer
+			// requests: who waits for our word to join, by number and how they came (/away: their connection dropped); letin, turnaway, banasker <number>: the answer
 			if (what == "requests") {
 				std::string out;
 				for (const auto& request : Session::Now().requests) {
-					out += std::format(" {}/{}", request.number, request.steam ? request.account.empty() ? "steam-unnamed" : request.steamFriend.value_or(false) ? "steam-friend" : "steam" : "address");
+					out += std::format(" {}/{}{}", request.number, request.steam ? request.account.empty() ? "steam-unnamed" : request.steamFriend.value_or(false) ? "steam-friend" : "steam" : "address", request.away ? "/away" : "");
 				}
 				return "requests" + (out.empty() ? " none" : out);
 			}

@@ -2,6 +2,7 @@
 #include "Test.h"
 
 #include "Text.h"
+#include "SourceTree.h"
 
 // The host is asked before a player is let in (kJoinRule, kJoinWait, kJoinRequests, kJoinAnswer): one who waits is told
 // nothing of the session, and nothing of it changes, until the host lets them in.
@@ -301,6 +302,26 @@ TEST("join approval: the time for an answer runs from the first asking, however 
 	CHECK(f.fake->WaitFor(3, Fixture::Type(MT::kReject), 400ms).has_value());
 }
 
+TEST("join approval: one away as the time runs out is asked about afresh when back, not told that nobody answered")
+{
+	auto options = Asking();
+	options.answerTimeout = 300ms;
+	options.rememberAsker = 60s;
+	Fixture f{ options };
+	(void)JoinHost(f);
+	Wait(f, 2, Fixture::MakeHello("Bob", BOB_GAME));
+	const auto list = List(f);
+	REQUIRE(list.size() == 1u);
+	f.fake->Drop(2);
+	CHECK(List(f).at(0).away);
+	CHECK(List(f).empty());  // the time ran out
+	Wait(f, 3, Fixture::MakeHello("Bob", BOB_GAME));
+	const auto next = List(f);
+	REQUIRE(next.size() == 1u);
+	CHECK(next[0].number != list[0].number);
+	CHECK(!next[0].away);
+}
+
 TEST("join approval: one who gives up leaves the list in the end, and an answer that comes too late does nothing")
 {
 	auto options = Asking();
@@ -311,6 +332,10 @@ TEST("join approval: one who gives up leaves the list in the end, and an answer 
 	const auto list = List(f);
 	REQUIRE(list.size() == 1u);
 	f.fake->Drop(2);
+	const auto away = List(f);
+	REQUIRE(away.size() == 1u);
+	CHECK(away[0].away);
+	CHECK(away[0].number == list[0].number);
 	CHECK(List(f).empty());
 	Wait(f, 3, Fixture::MakeHello("Carol", 0xCA));
 	const auto next = List(f);
@@ -351,7 +376,15 @@ TEST("join approval: one account coming and going again and again, under any nam
 			f.fake->Drop(peer);
 		}
 	}
-	CHECK(!f.fake->WaitFor(1, Fixture::Type(MT::kJoinRequests), 150ms));
+	// The host hears only that they are away or back: one request, with its number and name of the first time.
+	Protocol::JoinRequests last{ list };
+	while (const auto said = f.fake->WaitFor(1, Fixture::Type(MT::kJoinRequests), 500ms)) {
+		last = *Protocol::DecodeJoinRequests(*said);
+		REQUIRE(last.requests.size() == 1u);
+		CHECK(last.requests[0].number == list[0].number);
+		CHECK(last.requests[0].name == "Bob");
+	}
+	CHECK(!last.requests[0].away);
 	Answer(f, list[0].number, Verdict::kLetIn);
 	CHECK(Welcomed(f, 11));
 }
@@ -359,15 +392,17 @@ TEST("join approval: one account coming and going again and again, under any nam
 TEST("join approval: one back in time stays in the list; one known by nothing leaves it with their connection")
 {
 	auto options = Asking();
-	options.rememberAsker = 300ms;
+	options.rememberAsker = 3s;
 	Fixture f{ options };
 	(void)JoinHost(f);
 	Wait(f, 2, Fixture::MakeHello("Bob", BOB_GAME));
 	const auto list = List(f);
 	REQUIRE(list.size() == 1u);
 	f.fake->Drop(2);
+	CHECK(List(f).at(0).away);
 	Wait(f, 3, Fixture::MakeHello("Bob", BOB_GAME));
-	CHECK(!f.fake->WaitFor(1, Fixture::Type(MT::kJoinRequests), 600ms));
+	CHECK(!List(f).at(0).away);
+	CHECK(!f.fake->WaitFor(1, Fixture::Type(MT::kJoinRequests), 3500ms));
 	Answer(f, list[0].number, Verdict::kLetIn);
 	CHECK(Welcomed(f, 3, 5s));
 
@@ -392,6 +427,7 @@ TEST("join approval: the host's answer counts while the player's connection is d
 		REQUIRE(list.size() == 1u);
 		f.fake->Drop(2);
 		REQUIRE(f.fake->Settle());
+		CHECK(List(f).at(0).away);
 		Answer(f, list[0].number, verdict);
 		CHECK(List(f).empty());
 		f.fake->SetIdentity(3, BOB_STEAM);
@@ -439,6 +475,19 @@ TEST("join approval: those who wait have seats of their own, past the players'")
 {
 	CHECK(Protocol::Seats(Protocol::MAX_PLAYERS) == Protocol::MAX_PLAYERS + Protocol::MAX_JOIN_WAITING);
 	CHECK(Protocol::Seats(2) == 2 + Protocol::MAX_JOIN_WAITING);
+	// Every transport and lobby the plugin opens is given them: read in the code, which only runs in the game.
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	std::size_t opened = 0;
+	for (const auto& [file, text] : SourceTree::Code(*root, "src")) {
+		for (const std::string_view open : { "make_unique<SteamServerTransport>(", "Steam::StartHosting(" }) {
+			for (auto at = text.find(open); at != std::string::npos; at = text.find(open, at + 1)) {
+				++opened;
+				CHECK(std::string_view{ text }.substr(at + open.size()).starts_with("Protocol::Seats("));
+			}
+		}
+	}
+	CHECK(opened == 3u);
 }
 
 TEST("join approval: only so many wait at once")
@@ -559,9 +608,11 @@ TEST("protocol: the messages of joining come back as they went, and nothing cut 
 	for (const std::optional<bool> ours : { std::optional<bool>{}, std::optional{ true }, std::optional{ false } }) {
 		const Protocol::JoinRequests one{ { { 7, "Bob", "bob", true, ours } } };
 		CHECK(Protocol::DecodeJoinRequests(Protocol::Encode(one)) == one);
+		const Protocol::JoinRequests away{ { { 7, "Bob", "bob", true, ours, true } } };
+		CHECK(Protocol::DecodeJoinRequests(Protocol::Encode(away)) == away);
 	}
 	auto how = Protocol::Encode(Protocol::JoinRequests{ { { 7, "Bob", "", false } } });
-	how.back() = 4;
+	how.back() = 8;
 	CHECK(!Protocol::DecodeJoinRequests(how));
 	sent[1] = Protocol::MAX_JOIN_WAITING + 1;
 	CHECK(!Protocol::DecodeJoinRequests(sent));
