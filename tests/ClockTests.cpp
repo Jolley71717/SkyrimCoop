@@ -1307,3 +1307,38 @@ TEST("weather magic: only magic our player cast on itself opens the watch: never
 	CHECK(magic.Watching());
 	CHECK(magic.windows == 1u);
 }
+
+TEST("weather magic, the owner: what is forgotten of a sky that still stands is not let go or followed by us, so a refused load must not forget it")
+{
+	// What WorldClock::AfterLoad does to them, with our sky as it was: right for another world, wrong for the one we are still in
+	// (tests/LoadTests.cpp holds that it isn't called for a load the game refused).
+	const auto t0 = std::chrono::steady_clock::time_point{} + 1000s;
+	const Sky  storm = Held(0xCCCC, 0xCCCC);
+	const auto ends = [&](bool a_forgotten) {
+		AskKeeper keeper;
+		CHECK(keeper.Heard(WeatherAsk{ .playerId = 2, .worldspace = 0x3C, .weather = 0xCCCC, .held = true }, Plain(0xAAAA), t0).kind == AskMove::Kind::kSet);
+		if (a_forgotten) {
+			keeper.Forget();
+		}
+		return keeper.Heard(WeatherAsk{ .playerId = 2, .release = true }, storm, t0 + 30s).kind;
+	};
+	CHECK(ends(false) == AskMove::Kind::kRelease);
+	CHECK(ends(true) == AskMove::Kind::kNone);
+
+	// A game under the owner's sky: its pin forgotten while it stands is a script's weather to it, and the owner's next one is not followed.
+	const auto turns = [&](const Sky& a_here) {
+		WeatherFollower weather;
+		CHECK(weather.Decide(Outside(0xAAAA), a_here, t0) == WeatherMove::kNone);
+		return weather.Decide(Outside(0xBBBB), a_here, t0 + 1s);
+	};
+	CHECK(turns(Pinned(0xAAAA)) == WeatherMove::kEase);
+	CHECK(turns(Held(0xAAAA, 0xAAAA)) == WeatherMove::kHeld);
+
+	// And our own timescale: forgotten while the session's is set, the session's is taken for ours.
+	ClockRules::ScaleKeeper scale;
+	CHECK(scale.Follow(20.0f, 10.0f) == 20.0f);
+	CHECK(scale.Own(20.0f) == 10.0f);
+	scale.Forget();
+	CHECK(!scale.Follow(20.0f, 20.0f).has_value());
+	CHECK(!scale.Own(20.0f).has_value());
+}

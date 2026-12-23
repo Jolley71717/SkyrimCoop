@@ -38,5 +38,6 @@ expect reply 'objectives=.*110:[23]' -- the script that curses ran to its end he
 dev 'keeps spell 0200EAB5'
 expect reply 'has=0' -- and our player does not hold the curse (engine state)
 dev keeps
-expect reply 'spells=1 curses=1 ' -- it was asked for once, and refused
+expect reply ' curses=1 ' -- it was asked for once, and refused (spells= counts any quest's, our own too)
+expect game count 'Keeps: DLC1VQ04 .* puts? the spell' == 1 -- and it is the only one this quest asked for
 expect exit bot:ben 0

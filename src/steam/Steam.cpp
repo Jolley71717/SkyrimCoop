@@ -1,6 +1,7 @@
 #include "steam/Steam.h"
 
 #include "BugReport.h"
+#include "Config.h"
 
 #include "Redact.h"
 #include "steam/HostPresence.h"
@@ -466,6 +467,9 @@ namespace Steam
 		// later one never sets Steam up (no networking interface, no callbacks) and says why.
 		bool SecondGameHere()
 		{
+			if (!Config::Get().steam) {
+				return false;  // it uses no Steam: it doesn't keep another game of this PC from it either
+			}
 			static const bool second = [] {
 				::SetLastError(0);
 				const auto mutex = ::CreateMutexW(nullptr, FALSE, L"Local\\SkyrimCoop.SteamGame");  // held till the game ends
@@ -483,6 +487,9 @@ namespace Steam
 		{
 			if (setUp) {
 				return true;
+			}
+			if (!Config::Get().steam) {
+				return false;  // said once at the start (main.cpp)
 			}
 			if (SecondGameHere()) {
 				return false;
@@ -510,7 +517,7 @@ namespace Steam
 			api->RegisterCallback(&serversBackCallback, SteamApi::kSteamServersConnected);
 			api->InitRelayNetworkAccess(api->utils);
 			setUp = true;
-			BugReport::Note(PersonaName(), BugReport::Name::kOwn);  // taken out of a bug report as <you>
+			BugReport::Note(PersonaName(), BugReport::Name::kOwnSteam);  // taken out of a bug report as <you>
 			const auto overlay = Overlay();
 			logs::info("Steam: ready ({}); {} path, app {}, logged on {}, relay {}, overlay {}{}", Redact::Alias(LocalId()), SteamApi::PathSummary(),
 				api->steamUtils ? api->GetAppID(api->steamUtils) : 0, LoggedOn(), api->GetRelayNetworkStatus(api->utils, nullptr),

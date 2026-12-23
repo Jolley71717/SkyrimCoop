@@ -3,6 +3,7 @@
 #include "JoinProof.h"
 #include "KeyMaker.h"
 #include "Protocol.h"
+#include "RideBook.h"
 #include "Transport.h"
 
 #include <atomic>
@@ -81,6 +82,9 @@ public:
 
 		// Whose level the session's levelled NPCs are rolled at (SessionLevel.h; sNpcLevel, --npc-level).
 		Protocol::NpcLevelRule npcLevel = Protocol::NpcLevelRule::kAverage;
+
+		// How long the ride or sit of an NPC its game let go of waits to be said anew. Tests change it.
+		std::chrono::milliseconds rideWait = RideBook::LEFT_WAIT;
 
 		// How often the server logs the sizes of its books ("server: books players=... npcs=..."); 0: never. The soak
 		// (tools/fastlane/soak.ps1) reads them: a book that only grows is a leak.

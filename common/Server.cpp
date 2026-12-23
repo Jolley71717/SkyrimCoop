@@ -47,6 +47,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <random>
@@ -709,6 +710,32 @@ void Server::Run()
 			}
 		}
 	};
+	// A spawn's end: its spawner's game deleted it, or its maker says it is gone from its world. Everything kept under its
+	// key goes, in every book, for the key may be the spawner's next spawn's: the engine gives its run-time form ids out
+	// again. A book kept by NPC keys is cleared here. The ends of its ride, its sit and its other race are the caller's to
+	// send, after its word of who runs what: the games keep a race by key too, and the next one under the key says none.
+	// (Let go of, it only unloaded there: what is kept of it stays.)
+	const auto endNpc = [&](const Protocol::NpcKey& a_key, std::vector<Protocol::Ride>& a_ridesEnded, std::vector<Protocol::Sit>& a_sitsEnded, std::vector<Protocol::NpcKey>& a_racesEnded) {
+		npcGear.erase(a_key);
+		if (npcRaces.erase(a_key) != 0) {
+			a_racesEnded.push_back(a_key);
+		}
+		npcHovers.erase(a_key);
+		fates.Gone(a_key);
+		minds.Gone(a_key);
+		dragons.Gone(a_key);
+		made.Erase(a_key);
+		bodies.Forget(a_key);
+		loot.Ended(a_key);
+		endChange(a_key);  // something else in its place: not so of the next one
+		std::ranges::move(rides.Gone(a_key), std::back_inserter(a_ridesEnded));
+		std::ranges::move(sits.Gone(a_key), std::back_inserter(a_sitsEnded));
+	};
+	const auto sendRacesEnded = [&](const std::vector<Protocol::NpcKey>& a_npcs) {
+		for (const auto& npc : a_npcs) {
+			broadcast(Protocol::Encode(Protocol::NpcRace{ .key = npc, .race = 0 }), true, nullptr);
+		}
+	};
 	// The same for loose objects' rests (as many as one message holds: Protocol::ObjectRestsFit, by count and parts);
 	// sender 0 is the session's word.
 	const auto sendObjectRests = [&](const PeerKey* a_to, const PeerKey* a_except, const std::vector<Protocol::ObjectRest>& a_rests, bool a_full, std::uint32_t a_sender = 0) {
@@ -828,6 +855,8 @@ void Server::Run()
 				npcHovers.erase(key);
 				endChange(key);
 				fates.Released(key);
+				rides.Left(key, Clock::now());
+				sits.Left(key, Clock::now());
 			}
 			broadcast(Protocol::Encode(told), true, &a_key);
 			log(std::format("server: the {} NPC(s) player {} ran are nobody's now", released.size(), a_peer.playerId));
@@ -1061,6 +1090,8 @@ void Server::Run()
 				npcHovers.erase(merge.later);
 				fates.Released(merge.later);
 				fates.HandedOver(merge.later, maker, a_now);
+				rides.Left(merge.later, a_now);
+				sits.Left(merge.later, a_now);
 				broadcast(Protocol::Encode(Protocol::NpcOwners{ .owners = { { merge.later, 0 } } }), true, nullptr);
 			}
 			log(std::format("server: player {}'s made NPC {:08X} stands as the twin of player {}'s {:08X}: it shows that one now", maker, merge.later.id, merge.earlier.spawner,
@@ -2456,13 +2487,13 @@ void Server::Run()
 				case C::kGiveBack:
 					{
 						const bool ended = !drops.TakenBack(claim->dropId).empty();
-						if (const auto drop = drops.GiveBack(a_peer.playerId, claim->dropId)) {
-							broadcast(Protocol::Encode(*drop, MT::kDropPlaced), true, nullptr);
-							// It had come back to them and ended their loan of it, which stands again: their game let go of it.
-							if (ended) {
-								for (const auto& packet : Protocol::DropLists(drops.LentBy(a_peer.playerId), MT::kDropsLent)) {
-									send(a_key, packet, true);
-								}
+						for (const auto& drop : drops.GiveBack(a_peer.playerId, claim->dropId)) {
+							broadcast(Protocol::Encode(drop, MT::kDropPlaced), true, nullptr);
+						}
+						// It had come back to them and ended their loan of it, which stands again: their game let go of it.
+						if (ended) {
+							for (const auto& packet : Protocol::DropLists(drops.LentBy(a_peer.playerId), MT::kDropsLent)) {
+								send(a_key, packet, true);
 							}
 						}
 					}
@@ -2722,6 +2753,9 @@ void Server::Run()
 				const auto          now = Clock::now();
 				Protocol::NpcOwners changes;
 				Protocol::NpcOwners refused;
+				std::vector<Protocol::Ride> ridesEnded;  // of the spawns deleted, and their sits
+				std::vector<Protocol::Sit>  sitsEnded;
+				std::vector<Protocol::NpcKey> racesEnded;  // of those that were of another race
 				// Blows the last runner dealt with no health said since (NpcFates::TakeUnsaid), to the claimant by hitter.
 				std::map<std::uint32_t, Protocol::NpcHits> unsaid;
 				for (auto claim : msg->claims) {
@@ -2746,6 +2780,9 @@ void Server::Run()
 					case NpcBook::Outcome::kGranted:
 						changes.owners.push_back({ claim.key, a_peer.playerId });
 						npcGear.erase(claim.key);  // the new runner reports its own
+						loot.Born(claim.key);
+						rides.Granted(claim.key, now);
+						sits.Granted(claim.key, now);
 						if (was != a_peer.playerId) {
 							endChange(claim.key);  // in the last one's world it was
 						}
@@ -2766,6 +2803,8 @@ void Server::Run()
 						endChange(claim.key);
 						fates.Released(claim.key);
 						fates.HandedOver(claim.key, was, now);
+						rides.Left(claim.key, now);
+						sits.Left(claim.key, now);
 						made.Erase(claim.key);  // its maker let go of it: said again if it loads there again
 						break;
 					case NpcBook::Outcome::kGone:
@@ -2774,13 +2813,7 @@ void Server::Run()
 						if (changes.gone.size() < Protocol::MAX_NPC_CLAIMS) {
 							changes.gone.push_back(claim.key);
 						}
-						npcGear.erase(claim.key);
-						npcRaces.erase(claim.key);
-						npcHovers.erase(claim.key);
-						fates.Gone(claim.key);
-						minds.Gone(claim.key);
-						dragons.Gone(claim.key);
-						made.Erase(claim.key);
+						endNpc(claim.key, ridesEnded, sitsEnded, racesEnded);
 						break;
 					case NpcBook::Outcome::kRefused:
 						refused.owners.push_back({ claim.key, npcs.Owner(claim.key) });
@@ -2793,6 +2826,9 @@ void Server::Run()
 				if (!changes.owners.empty()) {
 					broadcast(Protocol::Encode(changes), true, nullptr);
 				}
+				sendRides(nullptr, nullptr, std::move(ridesEnded), false);
+				sendSits(nullptr, nullptr, std::move(sitsEnded), false);
+				sendRacesEnded(racesEnded);
 				// After the owners: the claimant deals them as the runner (TLA+ NpcBlow F6, F7).
 				for (const auto& [hitter, hits] : unsaid) {
 					send(a_key, Protocol::Encode(hits), true);
@@ -2830,18 +2866,27 @@ void Server::Run()
 				Protocol::NpcMades       shared{ .sender = a_peer.playerId };
 				Protocol::NpcMadeAnswers answers;
 				Protocol::NpcOwners      granted;
+				std::vector<Protocol::Ride> ridesEnded;  // of the ones gone, and their sits
+				std::vector<Protocol::Sit>  sitsEnded;
+				std::vector<Protocol::NpcKey> racesEnded;  // of those that were of another race
 				for (const auto& said : msg->mades) {
 					if (said.source.Gone()) {
 						// gone from its maker's world: the others' copies go with it (passed on), nothing to answer
 						if (made.Gone(a_peer.playerId, said)) {
 							shared.mades.push_back(said);
 						}
+						if (said.key.IsSpawn() && said.key.spawner == a_peer.playerId) {
+							endNpc(said.key, ridesEnded, sitsEnded, racesEnded);
+						}
 						continue;
 					}
 					const auto answer = made.Report(a_peer.playerId, said);
 					if (answer.verdict == Protocol::MadeVerdict::kShared) {
+						loot.Born(said.key);  // the claim below is no news while its maker still runs the one before
 						if (npcs.Claim(a_peer.playerId, Protocol::NpcClaim{ said.key, Protocol::ClaimWhy::kHave }, now) == NpcBook::Outcome::kGranted) {
 							granted.owners.push_back({ said.key, a_peer.playerId });
+							rides.Granted(said.key, now);
+							sits.Granted(said.key, now);
 						}
 						shared.mades.push_back(said);
 					} else if (answer.verdict == Protocol::MadeVerdict::kTwin) {
@@ -2855,6 +2900,9 @@ void Server::Run()
 				if (!shared.mades.empty()) {
 					broadcast(Protocol::Encode(shared), true, &a_key);
 				}
+				sendRides(nullptr, nullptr, std::move(ridesEnded), false);
+				sendSits(nullptr, nullptr, std::move(sitsEnded), false);
+				sendRacesEnded(racesEnded);
 				if (!answers.answers.empty()) {
 					send(a_key, Protocol::Encode(answers), true);
 				}
@@ -3946,10 +3994,10 @@ void Server::Run()
 		if (options.bookSizes.count() > 0 && Clock::now() >= nextBookSizes) {
 			nextBookSizes = Clock::now() + options.bookSizes;
 			log(std::format("server: books players={} connections={} identities={} refs={} npcs={} gear={} fates={} rides={} talks={} loot={} "
-							"drops={} offers={} dropsTaken={} quests={} questEntries={} questRuns={} objects={} moves={} bodies={} pickups={} traps={} triggers={} map={} made={} rolls={} zones={}",
+							"drops={} offers={} dropsTaken={} quests={} questEntries={} questRuns={} objects={} moves={} bodies={} pickups={} traps={} triggers={} map={} made={} rolls={} zones={} sits={}",
 				countPlayers(), peers.size(), knownIds.size(), refs.Size(), npcs.Size(), npcGear.size(), fates.Size(), rides.Count(), talks.Size(), loot.Size(),
 				drops.LyingCount(), drops.OfferCount(), drops.TakenCount(), quests.Quests(), quests.Entries(), questRuns.Quests(), objects.Places(), objects.Moves(),
-				bodies.Size(), pickups.Size(), traps.Size(), triggers.Size(), mapBook.Size(), made.Size(), rolls.Size(), zoneLevels.Size()));
+				bodies.Size(), pickups.Size(), traps.Size(), triggers.Size(), mapBook.Size(), made.Size(), rolls.Size(), zoneLevels.Size(), sits.Count()));
 		}
 		for (std::size_t index = 0; index < transports.size(); ++index) {
 			events.clear();
@@ -4019,6 +4067,9 @@ void Server::Run()
 		rests.Tick(clockOwner(), now);
 		sendRests(now);
 		tellDuels(duels.Tick(Clock::now()));
+		// The rides and sits of NPCs let go of that nobody said anew (RideBook.h).
+		sendRides(nullptr, nullptr, rides.Overdue(now, options.rideWait), false);
+		sendSits(nullptr, nullptr, sits.Overdue(now, options.rideWait), false);
 		for (auto& [key, peer] : peers) {
 			if (peer.joined && peer.looksOwed && peer.looks && peer.looksBudget.Take(now)) {
 				peer.looksOwed = false;

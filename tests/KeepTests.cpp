@@ -2,6 +2,7 @@
 
 #include "game/CharacterCalls.h"
 #include "game/KeepRules.h"
+#include "SourceTree.h"
 
 #include <algorithm>
 
@@ -278,4 +279,41 @@ TEST("keeps: a guard that waits a minute in the world is told of once and looked
 	watch.See(LOST);
 	CHECK(watch.TellPlayer());
 	CHECK(!watch.TellPlayer());
+}
+
+// A real achievement can't be taken back, and a player's own must never be kept from them: the block is a test's alone, sits at
+// the game's one way out, and says it is there only by what is in the game's table.
+TEST("achievements: kept out only by the test command, at the one way out, and said so by the game's table")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Keeps.cpp"));
+	const auto count = [&](std::string_view a_text) {
+		std::size_t found = 0;
+		for (auto at = code.find(a_text); at != std::string::npos; at = code.find(a_text, at + 1)) {
+			++found;
+		}
+		return found;
+	};
+	const auto command = code.find("if (a_args == \"awards off\") {");
+	REQUIRE(command != std::string::npos);
+	const auto body = code.substr(command, code.find("\n\t\t}\n", command) - command);
+	CHECK(body.contains("VtableHook::Slot<AwardFn>("));
+	CHECK(count("VtableHook::Slot<AwardFn>(") == 1);  // nowhere else
+	CHECK(count("&NoAward") == 2);                    // put there, and looked for there
+	const auto put = body.find("VtableHook::Slot<AwardFn>(");
+	CHECK(body.find("const bool blocked = AwardsBlocked();") > put);  // asked after, not taken for granted
+	CHECK(body.contains("blocked ? \"off\" : \"on\""));
+	CHECK(count("originalAward") == 2);  // its declaration and the hook's: never called
+	CHECK(code.contains("return *slot == reinterpret_cast<std::uintptr_t>(&NoAward);"));
+	const auto probe = code.find("if (a_args == \"awards probe\") {");
+	REQUIRE(probe != std::string::npos);
+	const auto refused = code.find("if (!AwardsBlocked() || !vm) {", probe);
+	const auto sent = code.find("\"AddAchievement\"", probe);
+	CHECK((refused != std::string::npos && refused < sent));
+	for (const auto& entry : std::filesystem::recursive_directory_iterator(*root / "src")) {
+		if (entry.is_regular_file() && entry.path().filename() != "Keeps.cpp" && SourceTree::Read(entry.path()).contains("BSWin32AwardsSystemUtility")) {
+			Test::Fail(__FILE__, __LINE__, entry.path().filename().string() + " touches the game's achievements too");
+		}
+	}
 }

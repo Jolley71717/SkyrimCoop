@@ -222,11 +222,12 @@ function Open-Dev {
 	$writer.AutoFlush = $true
 	$reader = New-Object IO.StreamReader($stream)
 	try {
-		$writer.WriteLine("auth $((Get-Content $tokenPath -Raw).Trim())")
+		$token = (Get-Content $tokenPath -Raw).Trim()
+		$writer.WriteLine("auth $token")
 		$answer = $reader.ReadLine()
 	} catch { $answer = $null }
 	if ($answer -ne 'ok') { $client.Close(); return 'the dev channel refused the token (an old token file from another run?)' }
-	$script:dev = [pscustomobject]@{ Client = $client; Writer = $writer; Reader = $reader }
+	$script:dev = [pscustomobject]@{ Client = $client; Writer = $writer; Reader = $reader; Token = $token }
 	$script:devUsed = [Diagnostics.Stopwatch]::StartNew()
 	return ''
 }
@@ -259,12 +260,25 @@ function Test-SameThing([string]$command, [string]$reply) {
 }
 # For an id a thing just made here has: what had it before is gone (a freed stand-in's id is the next one given out).
 function Forget-Thing([string]$id) { [void]$script:known.Remove($id.ToUpperInvariant()) }
+# A line of a log names an id: another line than the one that named it before tells of another thing (a copy placed under a
+# freed one's id). The same line read again names the same thing, and what is known of it stays.
+$script:namedBy = @{}
+function Set-ThingFromLog([string]$id, [string]$line) {
+	$id = $id.ToUpperInvariant()
+	if ($script:namedBy[$id] -cne $line) { Forget-Thing $id }
+	$script:namedBy[$id] = $line
+}
 function Ask-Dev([string]$command) {
 	if (-not $script:dev) { return 'error: no game' }
 	if (-not $script:devUsed -or $script:devUsed.Elapsed.TotalSeconds -ge 10) {
 		$script:dev.Client.Close(); $script:devUsed = $null
 		$reopen = Open-Dev
 		if ($reopen) { return "error: the dev channel, opening it again: $reopen" }
+		if ($script:guarded -and $script:guarded.Token -ne $script:dev.Token) {  # each start writes a token of its own: another game than the one asked
+			$script:guardLost = Get-GuardFault $script:guarded.Untouched
+			if ($script:guardLost) { $script:guardLost = "the game was started again: $script:guardLost"; $script:dev.Client.Close(); $script:devUsed = $null }
+		}
+		if ($script:guardLost) { return "error: $script:guardLost" }
 	}
 	try {
 		$script:dev.Writer.WriteLine($command)
@@ -278,6 +292,49 @@ function Ask-Dev([string]$command) {
 function Field([string]$text, [string]$name) {
 	if ($text -match "(^|\s)$([regex]::Escape($name))=([^\s]+)") { return $Matches[2] }
 	return ''
+}
+
+# ---- what no test may do to the user ----------------------------------------------------------------------------------------------------
+# Two things a test must never do, asked of the game itself before anything else is done with it, a lane's way there included:
+#   - open a session to the user's friends on Steam: this game's log says that Steam is left alone (src/main.cpp), and of no
+#     hosting but on this PC or over plain UDP (src/net/Session.cpp);
+#   - give the user an achievement, which stays with their account: `keeps awards off` answers that the game's one way to
+#     Steam's achievements is shut now (exit=1). It holds until that game ends. A build with no such command is taken only by a
+#     lane that says of itself that it touches nothing that gives one (`awards none -- why`).
+$script:guarded = $null  # the game that was asked: its token, and whether the lane says it touches nothing
+$script:guardLost = ''
+$STEAM_ON = 'Session: hosting \((?!direct UDP,|this PC alone,)[^\r\n]*|Steam: ready[^\r\n(]*'
+function Get-AwardsFault([bool]$untouched) {
+	$deadline = (Get-Date).AddSeconds(30)
+	do { $said = Dev 'keeps awards off'; if ($said -notmatch '^error: timed out') { break }; Start-Sleep -Milliseconds 500 } while ((Get-Date) -lt $deadline)
+	if ($said -match '^awards=off asked=1 exit=1\b') { return '' }
+	if ($said -match '^error: unknown command .?keeps') {
+		if ($untouched) { return '' }
+		return "this build cannot keep achievements from the user ($said), and the lane does not say that it touches nothing that gives one (awards none -- why)"
+	}
+	return "achievements are not kept from the user: keeps awards off said '$said', not 'awards=off asked=1 exit=1'"
+}
+function Get-SteamFault([int]$seconds) {
+	$log = Dev 'log path'
+	if ($log -like 'error*') { return "the game's log cannot be found ($log): whether it is open to the user's Steam friends is not known" }
+	$deadline = (Get-Date).AddSeconds($seconds)
+	while ($true) {
+		[void](Dev 'log flush')
+		$text = Read-Text $log  # this start's alone: the last one's is moved aside as the game starts (src/Log.cpp)
+		$on = [regex]::Match($text, $STEAM_ON)
+		if ($on.Success) { return "this game is on Steam, where the user's friends could see or enter what a lane hosts: its log says '$($on.Value)'" }
+		if ($text.Contains('Steam: left alone (bSteam = false)')) { return '' }
+		if ((Get-Date) -ge $deadline) { return "the game's log does not say 'Steam: left alone (bSteam = false)': the user's friends could see or enter what a lane hosts" }
+		Start-Sleep -Milliseconds 500
+	}
+}
+# Why nothing may be done with this game, or ''. At the first contact, and again when another game answers.
+function Get-GuardFault([bool]$untouched) {
+	$script:guarded = $null
+	$why = Get-SteamFault 15
+	if (-not $why) { $why = Get-AwardsFault $untouched }
+	if (-not $why) { $script:guarded = @{ Token = $script:dev.Token; Untouched = $untouched } }
+	return $why
 }
 
 # ---- a scene of the lane's own ----------------------------------------------------------------------------------------------------------

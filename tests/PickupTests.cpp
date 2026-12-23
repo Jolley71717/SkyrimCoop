@@ -3,6 +3,7 @@
 #include "FormTranslate.h"
 #include "PickupBook.h"
 #include "ServerFixture.h"
+#include "SourceTree.h"
 #include "game/PickupRules.h"
 
 #include <algorithm>
@@ -1149,4 +1150,160 @@ TEST("server and game: two take one thing at once; the session keeps and tells t
 	CHECK(onHeld == Verdict::kHeld);
 	CHECK(!PickupRules::KeepAfter(onDeleted, Pickup::kTaken, true, std::nullopt));  // nor watched for later
 	CHECK(!PickupRules::KeepAfter(onHeld, Pickup::kTaken, true, std::nullopt));
+}
+
+// ---- a lost connection ----
+
+TEST("pickups: what was told into a dying line, or taken while we were out, is told after the return, each once")
+{
+	const auto          T0 = Clock::now();
+	PickupRules::Outbox outbox;
+	(void)outbox.Book(77);
+	CHECK(outbox.Add(Taken(1)));
+	CHECK(outbox.Due(T0).value().size() == 1);  // long before the loss: the server has it
+	const auto lost = T0 + PickupRules::Outbox::TELL_AGAIN + 5s;
+	CHECK(outbox.Add(Taken(2)));
+	CHECK(outbox.Due(lost - 8s).value().size() == 1);  // the server had dropped us by then
+	CHECK(outbox.Add(Harvest(3)));
+	outbox.LinkLost(lost);
+	CHECK(outbox.Add(Taken(4)));   // while we are out
+	CHECK(!outbox.Add(Taken(2)));  // to be told already
+	outbox.Back();
+	(void)outbox.Book(77);
+	const auto told = outbox.Due(lost + 6s);
+	REQUIRE(told);
+	std::vector<std::uint32_t> refs;
+	for (const auto& entry : *told) {
+		refs.push_back(entry.ref);
+	}
+	CHECK((refs == std::vector<std::uint32_t>{ 2, 3, 4 }));
+	CHECK(outbox.Size() == 0);
+	outbox.LinkLost(lost + 7s);  // lost again at once: said once more, the server keeps one
+	CHECK(outbox.Size() == 3);
+	outbox.Clear();
+	outbox.LinkLost(lost + 8s);
+	CHECK(outbox.Size() == 0);  // another world: nothing of the one before
+}
+
+TEST("server: a pick told after a rejoin takes the item out of a friend's world; one the friend took too stays both players'")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada", 0xADA)));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo", 0xB0)));
+	f.fake->Drop(1);
+	REQUIRE(f.fake->Settle());
+	f.fake->Deliver(2, Batch({ Taken(0x00012345) }));  // Ada took this one as well, while she was out
+	REQUIRE(f.Join(3, Fixture::MakeHello("Ada", 0xADA)));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(2);
+	(void)f.fake->Take(3);
+	f.fake->Deliver(3, Batch({ Taken(0x00012345), Taken(0x00012346) }));
+	f.fake->Deliver(3, Batch({ Taken(0x00012346) }));  // said twice
+	REQUIRE(f.fake->Settle());
+	const auto heard = Heard(f.fake->Take(2));
+	REQUIRE(heard.size() == 1);
+	REQUIRE(heard[0].entries.size() == 1);
+	CHECK(heard[0].entries[0].ref == 0x00012346);
+	CHECK(Heard(f.fake->Take(3)).empty());
+}
+
+TEST("pickups, the game side: the sinks and the queue go on over a lost connection, and a first join starts empty")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Pickups.cpp"));
+	const auto body = [&](std::string_view a_head) {
+		const auto from = code.find(a_head);
+		const auto to = from == std::string::npos ? from : code.find("\n\t}\n", from);
+		return to == std::string::npos ? std::string{} : code.substr(from, to - from);
+	};
+	CHECK(body("	void LinkLost()").contains("outbox.LinkLost("));
+	CHECK(!body("	void LinkLost()").contains("active = false"));
+	CHECK(body("	void Idle()").contains("TendOurs("));
+	CHECK(body("	void Welcomed(").contains("if (!a_back)"));
+	CHECK(body("	void AfterLoad()").contains("outbox.Clear()"));
+}
+
+TEST("pickups: after a return nothing is told before the book's id; with the same one all is, with another only what was taken since")
+{
+	const auto                 T0 = Clock::now();
+	std::vector<std::uint32_t> refs;
+	const auto                 due = [&](PickupRules::Outbox& a_outbox, Clock::time_point a_now) {
+		refs.clear();
+		if (const auto batch = a_outbox.Due(a_now)) {
+			for (const auto& entry : *batch) {
+				refs.push_back(entry.ref);
+			}
+		}
+		return refs;
+	};
+	using Refs = std::vector<std::uint32_t>;
+	const auto out = [&] {
+		PickupRules::Outbox outbox;
+		outbox.Start();
+		CHECK(outbox.Book(77) == 0);  // a first join: nothing waits for it
+		CHECK(outbox.Add(Taken(1)));
+		CHECK((due(outbox, T0) == Refs{ 1 }));
+		outbox.LinkLost(T0 + 5s);
+		CHECK(outbox.Add(Taken(2)));  // while out
+		outbox.Back();
+		CHECK(outbox.Add(Taken(3)));  // in again
+		CHECK(due(outbox, T0 + 20s).empty());
+		return outbox;
+	};
+	{
+		auto same = out();
+		CHECK(same.Book(77) == 0);
+		CHECK((due(same, T0 + 21s) == Refs{ 1, 2, 3 }));
+	}
+	{
+		auto other = out();  // the host started a new game together meanwhile
+		CHECK(other.Book(78) == 2);
+		CHECK((due(other, T0 + 21s) == Refs{ 3 }));
+		other.LinkLost(T0 + 22s);  // lost once more: what is of the new game is told again, no more
+		other.Back();
+		CHECK(other.Book(78) == 0);
+		CHECK((due(other, T0 + 30s) == Refs{ 3 }));
+	}
+	{
+		auto twice = out();
+		twice.LinkLost(T0 + 21s);  // lost again before the id came
+		twice.LinkLost(T0 + 22s);  // ... and a try that failed
+		twice.Back();
+		CHECK(due(twice, T0 + 23s).empty());
+		CHECK(twice.Book(77) == 0);
+		CHECK((due(twice, T0 + 24s) == Refs{ 1, 2, 3 }));
+	}
+	{
+		auto loaded = out();
+		loaded.Clear();  // a load before the id came: what is taken after it is of this world
+		CHECK(loaded.Add(Taken(4)));
+		CHECK(due(loaded, T0 + 21s).empty());
+		CHECK(loaded.Book(78) == 0);
+		CHECK((due(loaded, T0 + 22s) == Refs{ 4 }));
+	}
+	{
+		PickupRules::Outbox in;  // a new game together while we are in: the old game's picks are not told to the new one at a loss
+		in.Start();
+		(void)in.Book(77);
+		CHECK(in.Add(Taken(5)));
+		CHECK((due(in, T0) == Refs{ 5 }));
+		(void)in.Book(78);
+		in.LinkLost(T0 + 5s);
+		CHECK(in.Size() == 0);
+	}
+}
+
+TEST("pickups, the game side: the outbox hears of the return and of the book's id")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/net/Session.cpp"));
+	const auto at = code.find("case Protocol::MessageType::kDropBook:");
+	REQUIRE(at != std::string::npos);
+	CHECK(code.substr(at, code.find("break;", at) - at).contains("Pickups::Book(msg->id)"));
+	const auto game = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Pickups.cpp"));
+	CHECK(game.contains("outbox.Back()"));
+	CHECK(game.contains("outbox.Book(a_id)"));
+	CHECK(game.contains("outbox.Start()"));
 }

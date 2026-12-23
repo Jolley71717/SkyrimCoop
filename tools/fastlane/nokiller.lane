@@ -1,0 +1,134 @@
+# A death with nobody behind it (a quest's or the console's kill) is nobody's in every game (docs/DESIGN.md, "NPC health and
+# deaths"). Named after the friend in whose game it came, it made their player a murderer there: the engine's kill given a
+# killer sets the victim's murder alarm, and its death tells who stands near (+6A9E50, +6A1170). First our game runs the NPC
+# and a friend's quest kills it (a hit of flags 40); then a friend's real blow, still theirs. Then the other side, the
+# harm itself: a friend runs the NPC, our console kills it here, and the friend's game answers as 0.3.1's does (the first step
+# shows it do so there), naming our player. The villagers beside them leave them alone. Last the same answer with no kill of
+# ours sent, a real murder, so that the check of who fights our player is seen to notice one. About three minutes.
+#   tools\fastlane\fastlane.ps1 nokiller
+# The player stands at the inn's door, and an NPC moved there whose day has it elsewhere can be out of it within ten seconds, run
+# by nobody: so it is nine in the evening, and these five have the inn in their own packages then. None is kept alive by a quest
+# (the trader is). A step called setup looks at who must be there, whose game runs them and that nobody fights yet, and waits for the
+# deaths the friend's game says: one that comes as the game looks over its NPCs goes another way ("is dead in the session"), and
+# shows nothing of this. What is not so there is no verdict on the mod, and ends the lane (exit 4): read the log, play it again.
+# Stand anywhere: the lane jumps to Riverwood's inn (set-up). It kills four of the village and ends in a fight: do not save,
+# load a save after it.
+title a quest's kill in a friend's game makes nobody a murderer
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+dev console set gamehour to 21.1 -- set-up: the evening, its guests are in
+expect engine 00013486 3d == 1 20 -- the innkeeper's man is here
+dev console 00013482.moveto player -- set-up: the smith, who stands up to a murderer, beside our player
+dev console tgm -- set-up: our player lives through the fight
+wait 3
+expect engine 14 combat == 0 -- nobody fights our player yet
+bot quester --radius 60 --seconds 30 --do '10:hit:13486:1;11:hit:13486:0:script'
+wait until bot:quester 'welcomed as player 2' 15
+wait 4
+dev npcs 00013486
+expect reply ' role=run .*dead=0 .* essential=0 ' -- no quest keeps him alive, and our game runs him, alive
+
+step quests
+need game
+wait until game 'NPCs: player 2.s hit 1 on 00013486 applied' 20 -- a real blow of the friend's first, which he outlives
+wait until game 'NPCs: player 2.s hit 2 on 00013486 applied: .* flags 40' 10 -- then a quest of theirs kills him, naming nobody
+expect engine 00013486 dead == 1 5 -- dead (engine state)
+wait until game 'NPCs: 00013486 died here \(killer: player [0-9]+' 5
+expect game has 'NPCs: 00013486 died here \(killer: player 0;' -- nobody's death
+wait until bot:quester 'npc 00013486 died killer [0-9]+' 5
+expect bot:quester has 'npc 00013486 died killer 0$' -- and said so to the others
+expect exit bot:quester 0
+wait until game 'Players: player 2 left' 10
+
+step setup
+need game
+dev console set gamehour to 21.1 -- set-up: still the evening
+dev console 0001348A.moveto player -- set-up: the sawmill's man
+wait 3
+expect engine 0001348A 3d == 1 10
+bot fighter --radius 60 --seconds 25 --do '10:hit:1348A:5000:power:killing'
+wait until bot:fighter 'welcomed as player 3' 15
+wait 4
+dev console 0001348A.moveto player -- set-up: back, had he gone to the door
+wait 2
+dev npcs 0001348A
+expect reply ' role=run .*dead=0 .* essential=0 ' -- no quest keeps him alive, he is here, and our game runs him
+
+step blow
+need game
+wait until game 'NPCs: 0001348A died here \(killer: player 3;' 20 -- a real blow of the friend's: theirs, as before
+wait until bot:fighter 'npc 0001348A died killer 3$' 5
+expect exit bot:fighter 0
+wait until game 'Players: player 3 left' 10
+
+step setup
+need game
+dev console set gamehour to 21.1 -- set-up: still the evening
+dev console 0003550C.moveto player -- set-up: the drunk of the village
+dev console 00013482.moveto player -- the witness, back beside our player
+wait 3
+expect engine 0003550C 3d == 1 10
+expect engine 00013482 3d == 1 10
+expect engine 00013482 combat == 0 20 -- nobody fights yet: what is seen after the death began with it
+expect engine 14 combat == 0
+bot runner --radius 60 --seconds 30 --do '7:claim:3550C;7.5:keep:3550C:3550B;14:died:3550C:1' -- the answer of a game on 0.3.1, within 5 s of the kill
+wait until bot:runner 'welcomed as player 4' 15
+wait until bot:runner 'owner 0003550C player 4 .ours.' 20 -- asked for after 7 s: the server passes on nobody our game took less than 5 s ago
+dev console 0003550C.moveto player -- set-up: both back, had they gone to the door
+dev console 00013482.moveto player
+wait 3
+expect engine 00013482 3d == 1 -- a witness stands by
+dev npcs 0003550C
+expect reply ' role=copy .*dead=0 .* essential=0 ' -- no quest keeps him alive, and the friend's game runs him: a copy here
+
+step ours
+need game
+dev console 0003550C.kill -- a quest's kill in our game, naming nobody
+wait until bot:runner 'player 1 hits 0003550C flags 40' 5 -- sent to his game as that
+
+step setup
+need game
+wait until game 'NPCs: copy 0003550C of 0003550C killed' 30 -- his game says he died, by our player
+wait 12 -- time for whoever saw a murder to come
+expect engine 00013482 3d == 1 -- the witness is still there
+
+step unblamed
+need game
+expect engine 0003550C dead == 1 -- dead here (engine state)
+expect engine 14 combat == 0 -- never our player's murder: nobody fights them
+expect engine 00013482 combat == 0
+dev peace -- the bounty, written down
+expect exit bot:runner 0
+wait until game 'Players: player 4 left' 10
+
+step setup
+need game
+dev console set gamehour to 21.1 -- set-up: still the evening
+dev console 00013491.moveto player -- set-up: the inn's bard
+dev console 00013482.moveto player -- the witness, back beside our player
+wait 3
+expect engine 00013491 3d == 1 10
+expect engine 00013482 3d == 1 10
+expect engine 00013482 combat == 0 20 -- nobody fights yet: what is seen after the death began with it
+expect engine 14 combat == 0
+bot old --radius 60 --seconds 30 --do '7:claim:13491;7.5:keep:13491:1347F;14:died:13491:1' -- his game says our player killed him
+wait until bot:old 'owner 00013491 player 5 .ours.' 20
+dev console 00013491.moveto player -- set-up: both back, had they gone to the door
+dev console 00013482.moveto player
+wait 3
+expect engine 00013482 3d == 1 -- a witness stands by
+dev npcs 00013491
+expect reply ' role=copy .*dead=0 .* essential=0 ' -- no quest keeps him alive, and a copy here, alive
+wait until game 'NPCs: copy 00013491 of 00013491 killed' 30
+
+step murder
+need game
+expect engine 00013491 dead == 1 5
+expect engine 14 combat == 1 20 -- a murder before witnesses is noticed: the checks above looked at something
+expect engine 00013482 combat == 1 20
+dev peace -- the bounty, written down
+expect exit bot:old 0

@@ -6,7 +6,8 @@
 #
 # -Bin   SkyrimCoop.dll (which must be the one installed), SkyrimCoopServer.exe and SkyrimCoopBot.exe, all of one build
 # -Old   a build from before protocol 49 (0.3.0): it has no `level` and no `rolls`, so what those say is not asked. Its checks
-#        of what stands in the cell are the same ones, and are to FAIL: that is the lane's proof
+#        of what stands in the cell are the same ones, and are to FAIL: that is the lane's proof. Such a build cannot keep
+#        achievements from the user either and this script sets our player's level, so it is stopped before anything is done
 #
 # What stands in the cell is read in a way every version has: each pick of the lane's own list carries as much gold as its
 # number (tools/fastlane/rollsplugin.cs, which writes the lane's two plugins from the game's own files).
@@ -16,7 +17,8 @@
 # for byte. It loads no save, writes none and deletes none: an autosave
 # the game makes of these worlds meanwhile is named at the end and left where it is.
 #
-# Exit code: 0 every check passed, 1 a FAIL, 2 the lane did not run to its end.
+# Exit code: 0 every check passed, 1 a FAIL, 2 the lane did not run to its end, or was NOT JUDGED: a game that does not say it
+# leaves Steam alone and keeps achievements from the user (lib.ps1, Get-GuardFault).
 param(
 	[Parameter(Mandatory = $true)][string]$Bin,
 	[string]$Game = 'C:\Program Files (x86)\Steam\steamapps\common\Skyrim Special Edition',
@@ -68,6 +70,8 @@ function Start-Game([string[]]$plugins) {
 	Start-Sleep -Seconds 8
 	$why = Open-Dev
 	if ($why) { throw $why }
+	$why = Get-GuardFault $false | Select-Object -Last 1  # each start is another game: asked before anything is done with it
+	if ($why) { throw "NOT JUDGED, nothing was done with this game: $why" }
 	foreach ($one in $plugins) { if ((Dev "forms place $one") -notmatch 'full:') { throw "$one is not loaded: $(Dev "forms place $one")" } }
 	$found = Dev 'forms find SCRolls.esp 900'
 	if ($found -notmatch '\b([0-9A-Fa-f]{2})000900\b') { throw "the lane's cell: $found" }

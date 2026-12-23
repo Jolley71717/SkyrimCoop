@@ -420,6 +420,18 @@ namespace DropRules
 			}
 		}
 
+		// The connection was lost: no offer of these comes any more. Those that lie there still, to be reported afresh.
+		[[nodiscard]] std::vector<Report> Lost()
+		{
+			std::vector<Report> there;
+			for (auto& [nonce, report] : std::exchange(out, {})) {
+				if (report.ref != 0) {
+					there.push_back(std::move(report));
+				}
+			}
+			return there;
+		}
+
 		[[nodiscard]] bool        Contains(std::uint64_t a_nonce) const { return out.contains(a_nonce); }
 		[[nodiscard]] std::size_t Size() const { return out.size(); }
 		void                      Clear() { out.clear(); }
@@ -427,6 +439,32 @@ namespace DropRules
 	private:
 		std::map<std::uint64_t, Report> out;
 	};
+
+	// What becomes of a drop of ours that is still to be reported. One of a lost connection (dropped while we were out, or its
+	// report unanswered as the line went) waits for the return, also while its cell is not loaded.
+	enum class Rest : std::uint8_t
+	{
+		kGone,    // picked up again, or no more: forgotten
+		kWait,
+		kReport,
+	};
+	struct RestFacts
+	{
+		bool there = false;     // it lies in our world
+		bool withCell = false;  // it went with its cell, and the game keeps it with that
+		bool settled = false;   // it came to rest (Settled)
+		bool shared = false;    // we are in, and the server knows what our world holds
+		bool linkLost = false;  // one of a lost connection
+		bool paced = true;      // ... whose turn it is: they go one by one (LOST_EVERY)
+	};
+	[[nodiscard]] constexpr Rest JudgeRest(const RestFacts& a_rest)
+	{
+		if (!a_rest.there) {
+			return a_rest.linkLost && a_rest.withCell ? Rest::kWait : Rest::kGone;
+		}
+		return a_rest.settled && a_rest.shared && (!a_rest.linkLost || a_rest.paced) ? Rest::kReport : Rest::kWait;
+	}
+	inline constexpr auto LOST_EVERY = std::chrono::milliseconds(300);  // the server takes four a second on end, and refuses more
 
 	// ---- our drops the server hasn't confirmed ------------------------------------------------------------------------
 

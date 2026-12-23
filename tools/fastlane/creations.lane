@@ -8,7 +8,7 @@ title a Creation's story is shared, and one that jails its player is that player
 step setup
 need game
 dev keeps awards off -- this PC's player gets no achievement for a test
-expect reply 'awards=off asked=1'
+need reply 'awards=off asked=1 exit=1 '
 dev console coc RiverwoodSleepingGiantInn -- set-up
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)

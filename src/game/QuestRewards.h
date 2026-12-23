@@ -43,7 +43,8 @@ namespace QuestRewards
 
 	// A save was loaded or a new game started: what our player got before is of another world. In the host's game the
 	// rewards heard and not given yet go too (its world is from before them); a friend's keep them.
-	void AfterLoad();
+	// A load that failed (a_worked false) changes nothing: the game refuses a save before it touches the world our player is in.
+	void AfterLoad(bool a_worked);
 	// From the session: the host's world is new (kQuestReset of another player): the rewards heard and not given yet are
 	// of the world before, and dropped.
 	void HostReset(std::uint32_t a_hostId);
