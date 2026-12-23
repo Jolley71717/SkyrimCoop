@@ -46,6 +46,7 @@ namespace WorldRecord
 		int                        worldsOut = 0;
 		bool                       sayAreas = false;  // the trigger areas set off are to be told, once the server has this game's reset
 		std::vector<std::uint32_t> toForget;  // for the server: what the game put back
+		std::uint64_t saidNumber = 0;  // the number the save loaded last says itself
 		Clock::time_point          nextOwedLook{};
 		struct Counts
 		{
@@ -353,6 +354,12 @@ namespace WorldRecord
 		});
 	}
 
+	std::uint64_t SaidNumber()
+	{
+		std::lock_guard guard{ lock };
+		return saidNumber;
+	}
+
 	bool OldWorld()
 	{
 		std::lock_guard guard{ lock };
@@ -526,6 +533,10 @@ namespace WorldRecord
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
 	{
 		kept.NewWorld(Fresh());  // what the old world still says is not this one's
+		{
+			std::lock_guard guard{ lock };
+			saidNumber = 0;
+		}
 		if (a_version == 0 || a_version > COSAVE_WORLD_VERSION || a_length > Record::MAX_BYTES) {
 			logs::warn("Co-save: a world's record that can't be read (version {}, {} bytes); skipped", a_version, a_length);
 			return;
@@ -550,11 +561,19 @@ namespace WorldRecord
 			loaded = Record{};
 			loaded->world = world;
 		}
+		{
+			std::lock_guard guard{ lock };
+			saidNumber = loaded->world;
+		}
 		kept.NewWorld(std::move(*loaded));
 	}
 
 	void RevertCoSave()
 	{
+		{
+			std::lock_guard guard{ lock };
+			saidNumber = 0;  // a save with no co-save is not read at all
+		}
 		NewGame();
 	}
 
