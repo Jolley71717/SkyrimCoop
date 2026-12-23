@@ -22,6 +22,7 @@ dev console coc RiverwoodSleepingGiantInn -- set-up
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
 dev console 0001C1B8.moveto player -- set-up: the Arch-Mage, essential by his own record
+dev console 0001C1B8.setav speedmult 1 -- set-up: he stays, and does not walk out of the door
 wait 4
 expect engine 0001C1B8 essential == 1 10
 bot mage --radius 60 --seconds 50 --do '8:claim:1C1B8;8.5:keep:1C1B8:1C19F'
@@ -29,6 +30,7 @@ wait until bot:mage 'welcomed as player 2' 15
 wait until bot:mage 'owner 0001C1B8 player 2 .ours.' 25
 dev console 0001C1B8.moveto player -- set-up: back beside us, had he gone to the door
 wait 3
+expect engine 0001C1B8 3d == 1 15 -- he is here
 dev npcs 0001C1B8
 expect reply ' role=copy .*dead=0 ' -- a copy here
 
