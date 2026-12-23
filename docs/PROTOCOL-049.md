@@ -42,7 +42,8 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 226 to 229 | free | |
 | 230 | Restoration experience for a heal | `kHealsRestored`; 231 kept for it |
 | 232 to 235 | Dropped items whole across saves | `kDropBook`, `kDropsSaved`, `kDropsLent`, `kDropYours` |
-| 236 to 255 | free | |
+| 236 | The password, proved | `kChallenge` (a salt and a nonce; the answer is in the hello, said again); 237 to 239 kept for joining |
+| 240 to 255 | free | |
 
 Every new type is either the session's or the world's: a player in their own opening hears only the session's. `common/ApartRules.h` lists those, and `tests/ApartTests.cpp` holds the same list; a type on neither is the world's.
 
@@ -61,6 +62,7 @@ Every new type is either the session's or the world's: a player in their own ope
 | `ClaimWhy` | 7 `kChange` | Changed targets |
 | `PlayerStatus` flags | `1 << 2` `kStatusOpening` | Catch-up XP |
 | `PlayerStatus` flags | `1 << 3` `kStatusInMenu` | NPCs of a player whose world a menu has stand still |
+| `Downed` | `sentMs` (4 bytes at its end): when it was so, on the sender's clock, as `Pair::sentMs` | Downed and helped up |
 | `NpcDeath` flags | `1 << 1` | Followers: a follower's death (`kDeathFollower`) |
 
 `CLAIM_WHY_COUNT` is 8. A guard in a scene of the game that runs it (`kScene`) is given up for a fight alone, not for a crime or a changed target.

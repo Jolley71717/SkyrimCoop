@@ -134,17 +134,13 @@ TEST("server: the password is asked of everyone when one is set")
 	options.password = "sweetroll";
 	Fixture f{ options };
 
-	auto wrong = Fixture::MakeHello("Guesser");
-	wrong.password = "sweetrol";
-	CHECK(f.Refused(1, wrong) == "Wrong password.");
+	CHECK(f.RefusedWith(1, Fixture::MakeHello("Guesser"), "sweetrol") == "Wrong password.");
 	CHECK(f.fake->WaitDisconnected(1));
 	CHECK(f.LoggedSoon("server: refused fake 1: wrong password"));
 
-	CHECK(f.Refused(2, Fixture::MakeHello("NoPassword")) == "Wrong password.");
+	CHECK(f.RefusedWith(2, Fixture::MakeHello("NoPassword"), "") == "Wrong password.");
 
-	auto right = Fixture::MakeHello("Friend");
-	right.password = "sweetroll";
-	const auto welcome = f.Join(3, right);
+	const auto welcome = f.JoinWith(3, Fixture::MakeHello("Friend"), "sweetroll");
 	REQUIRE(welcome);
 	CHECK(welcome->playerId == 1);
 
@@ -508,11 +504,8 @@ TEST("server: the host is the game on this machine with the host's identity, and
 	options.hostIdentity = 0x4057;
 	Fixture f{ options };
 
-	// The same identity from another machine is an ordinary player.
-	const auto remote = f.Join(1, Fixture::MakeHello("Copycat", 0x4057));
-	REQUIRE(remote);
-	CHECK(remote->hostId == 0);
-	f.fake->Drop(1);
+	// The same identity from another machine is no player at all: the host's own place is theirs (below).
+	CHECK(f.Refused(1, Fixture::MakeHello("Copycat", 0x4057)) == Text::GetEnglish("reject.host_identity"));
 	REQUIRE(f.fake->Settle());
 
 	// Another program on this machine (a bot) is an ordinary player too.
@@ -537,6 +530,51 @@ TEST("server: the host is the game on this machine with the host's identity, and
 	const auto late = f.Join(5, Fixture::MakeHello("Late", 0x3333));
 	REQUIRE(late);
 	CHECK(late->hostId == 0);
+}
+
+TEST("server: a copy of the host's identity never takes the host's place; the host back after a lost link does")
+{
+	Server::Options options;
+	options.hostIdentity = 0x4057;
+	options.hostToken.assign(Protocol::CHALLENGE_PROOF_SIZE, 0x5A);
+	options.password = "sweetroll";
+	Fixture    f{ options };
+	const auto copy = Fixture::MakeHello("Copycat", 0x4057);
+	auto       own = Fixture::MakeHello("Host", 0x4057);
+	own.proof = options.hostToken;
+	const auto why = std::string{ Text::GetEnglish("reject.host_identity") };
+
+	CHECK(f.Refused(1, copy) == why);  // before the host is in, too
+	f.fake->SetLocal(2);
+	const auto host = f.Join(2, own);  // the server's own game: no password asked of it
+	REQUIRE(host);
+	CHECK(host->hostId == host->playerId);
+
+	CHECK(f.Refused(3, copy) == why);
+	f.fake->SetLocal(4);  // a second game on this PC, with the same folder
+	CHECK(f.Refused(4, copy) == why);
+	auto guess = own;
+	guess.proof[31] ^= 1;
+	f.fake->SetLocal(5);
+	CHECK(f.Refused(5, guess) == why);
+	CHECK(f.Refused(6, own) == why);  // not from this machine, whatever it says
+	CHECK(f.server.Players() == 1);
+	CHECK(!f.fake->WaitDisconnected(2, std::chrono::milliseconds(50)));
+
+	f.fake->SetLocal(7);
+	const auto again = f.Join(7, own);
+	REQUIRE(again);
+	CHECK(again->playerId == host->playerId);
+	CHECK(again->hostId == again->playerId);
+	CHECK(f.fake->WaitDisconnected(2));
+
+	// The token opens nothing for anyone else.
+	auto other = Fixture::MakeHello("Bo", 0xB0);
+	other.proof = options.hostToken;
+	f.fake->SetLocal(8);
+	f.fake->Connect(8);
+	f.fake->Deliver(8, Protocol::Encode(other));
+	CHECK(f.Challenged(8));
 }
 
 TEST("server: a player's state is passed on to the others, unreliably, and not back to its sender")
@@ -942,10 +980,8 @@ TEST("server: a password set while the session runs is asked of the next to join
 	Fixture f;
 	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
 	f.server.SetPassword("sweetroll");
-	CHECK(!f.Refused(2, Fixture::MakeHello("Bo")).empty());
-	auto hello = Fixture::MakeHello("Cy");
-	hello.password = "sweetroll";
-	CHECK(f.Join(3, hello));
+	CHECK(f.RefusedWith(2, Fixture::MakeHello("Bo"), "") == "Wrong password.");
+	CHECK(f.JoinWith(3, Fixture::MakeHello("Cy"), "sweetroll"));
 	f.server.SetPassword("");
 	CHECK(f.Join(4, Fixture::MakeHello("Di")));
 	REQUIRE(f.fake->Settle());  // the count is the loop's, said after the welcome

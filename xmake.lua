@@ -75,7 +75,7 @@ target("SkyrimCoopCommon")
     analyze()
     add_packages("enet", { public = true })
     if is_plat("windows") then
-        add_syslinks("ws2_32", "winmm", { public = true })
+        add_syslinks("ws2_32", "winmm", "bcrypt", { public = true })
     end
 
 -- client plugin, loaded into the game by SKSE (Windows and MSVC only: it needs CommonLibSSE-NG and the game)

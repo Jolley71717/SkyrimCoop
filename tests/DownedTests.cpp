@@ -123,7 +123,7 @@ TEST("downed protocol: downs and helps read back as written, as messages 77 and 
 	static_assert(static_cast<std::uint8_t>(MT::kDowned) == 77);
 	static_assert(static_cast<std::uint8_t>(MT::kHelpUp) == 78);
 	static_assert(Protocol::DOWNED_STATES == DownRules::SAID_COUNT);
-	for (const auto& down : { Protocol::Downed{ 2, 1, 45 }, Protocol::Downed{ 0, 2, 0 }, Protocol::Downed{ 3, 0, 0 } }) {
+	for (const auto& down : { Protocol::Downed{ 2, 1, 45 }, Protocol::Downed{ 0, 2, 0 }, Protocol::Downed{ 3, 0, 0 }, Protocol::Downed{ 2, 1, 45, 0xFFFFFFF0u }, Protocol::Downed{ 2, 0, 0, 7 } }) {
 		CHECK(Protocol::DecodeDowned(Protocol::Encode(down)) == down);
 		CHECK(Protocol::PeekType(Protocol::Encode(down)) == MT::kDowned);
 	}
@@ -145,6 +145,21 @@ TEST("downed protocol: a state past the last, seconds left while not waiting, a 
 	auto help = Protocol::Encode(Protocol::HelpUp{ 1 });
 	help.pop_back();
 	CHECK(!Protocol::DecodeHelpUp(help));
+}
+
+TEST("downed protocol: a down says when it was so, on the clock its player's kill moves are said by")
+{
+	const auto t0 = std::chrono::steady_clock::time_point{} + std::chrono::milliseconds(5000);
+	const auto move = Protocol::Pair{ .sentMs = Protocol::SentMs(t0) };
+	const auto before = Protocol::Downed{ .state = 1, .secondsLeft = 45, .sentMs = Protocol::SentMs(t0 - std::chrono::milliseconds(1)) };
+	const auto after = Protocol::Downed{ .state = 0, .sentMs = Protocol::SentMs(t0 + std::chrono::milliseconds(1)) };
+	CHECK(!Protocol::SentAfter(before.sentMs, move.sentMs));
+	CHECK(Protocol::SentAfter(after.sentMs, move.sentMs));
+	CHECK(!Protocol::SentAfter(move.sentMs, move.sentMs));
+	CHECK(Protocol::SentAfter(5, 0xFFFFFFF0u));  // the clock started over between them
+	CHECK(!Protocol::SentAfter(0xFFFFFFF0u, 5));
+	CHECK(!Protocol::SentAfter(0, 5));  // not known
+	CHECK(!Protocol::SentAfter(5, 0));
 }
 
 // ---- the host's rule ----
@@ -180,11 +195,11 @@ TEST("downed server: a down goes to the others with the sender named, a waiting 
 {
 	Fixture f;
 	AllIn(f, 2);
-	f.fake->Deliver(2, Protocol::Encode(Protocol::Downed{ .player = 99, .state = 1, .secondsLeft = 45 }));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Downed{ .player = 99, .state = 1, .secondsLeft = 45, .sentMs = 1234 }));
 	REQUIRE(f.fake->Settle());
 	auto got = SentTo<Protocol::Downed>(f, 1, MT::kDowned, Protocol::DecodeDowned);
 	REQUIRE(got.size() == 1u);
-	CHECK((got[0] == Protocol::Downed{ 2, 1, 45 }));
+	CHECK((got[0] == Protocol::Downed{ 2, 1, 45, 1234 }));
 	CHECK(SentTo<Protocol::Downed>(f, 2, MT::kDowned, Protocol::DecodeDowned).empty());  // not back to its sender
 	CHECK(f.LoggedSoon("server: player 2 is down, waiting for help"));
 
@@ -194,6 +209,7 @@ TEST("downed server: a down goes to the others with the sender named, a waiting 
 	got = SentTo<Protocol::Downed>(f, 3, MT::kDowned, Protocol::DecodeDowned);
 	REQUIRE(got.size() == 1u);
 	CHECK(got[0].player == 2u);
+	CHECK(got[0].sentMs == 1234u);  // as Bo's game said it, not when the joiner came
 
 	// Bo is up: everyone hears, and the next joiner hears nothing.
 	f.fake->Deliver(2, Protocol::Encode(Protocol::Downed{ .state = 0 }));
