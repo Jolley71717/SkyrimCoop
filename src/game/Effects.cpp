@@ -53,6 +53,7 @@ namespace Effects
 			std::uint8_t  index = 0;
 			std::uint32_t source = 0;
 			float         magnitude = 0;
+			float         plain = 0;  // ... as the cast gave it, a level without our player's perks (LevelOf)
 			float         power = 1;
 			std::uint8_t  castingSource = 0;
 			std::uint8_t  flags = 0;
@@ -87,6 +88,7 @@ namespace Effects
 		constexpr std::size_t             MAX_MADE_SPELLS = 256;
 
 		EffectRules::Repeats<RE::FormID> repeats;  // main thread
+		MindRules::Levels                levels;   // main thread
 
 		struct Counts
 		{
@@ -315,6 +317,7 @@ namespace Effects
 			lookBook.Clear();
 		}
 		repeats.Clear();
+		levels.Clear();
 	}
 
 	bool Applying()
@@ -360,6 +363,7 @@ namespace Effects
 			.index = *index,
 			.source = a_data.source ? a_data.source->GetFormID() : 0,
 			.magnitude = magnitude,
+			.plain = a_data.magnitude,
 			.power = a_data.power,
 			.castingSource = static_cast<std::uint8_t>(std::to_underlying(a_data.castingSource)),
 			.flags = static_cast<std::uint8_t>(FlagsOf(a_data) | (judged == Judged::kMet ? Protocol::kEffectMet : 0)),
@@ -462,7 +466,7 @@ namespace Effects
 				++counts.notOthers;
 				return;
 			}
-			if (Apply(a_actor, player, item, one, a_one.source, a_one.magnitude, a_one.power, a_one.castingSource, a_one.flags)) {
+			if (Apply(a_actor, player, item, one, a_one.source, a_one.plain, a_one.power, a_one.castingSource, a_one.flags)) {
 				AppliedHere(a_actor, one);
 			} else {
 				++counts.refusedByGame;
@@ -552,6 +556,9 @@ namespace Effects
 			lastSent = std::format("{:08X} #{} (kind {}, {}{}) on {:08X} (runner player {})", one.madeOf != 0 ? one.madeOf : one.item, one.index, one.archetype,
 				EffectRules::RouteName(one.route), one.madeOf != 0 ? ", made" : "", key->id, runner);
 			if (one.madeOf != 0) {
+				if (MindRules::LevelCapped(one.archetype)) {
+					levels.Sent(*key, one.madeOf, MindRules::Levels::MADE, one.plain, now);
+				}
 				made.effects.push_back({ .key = *key,
 					.base = one.madeOf,
 					.source = FormIds::IsRuntime(one.source) ? 0 : one.source,
@@ -567,6 +574,9 @@ namespace Effects
 					flushMade();
 				}
 				continue;
+			}
+			if (MindRules::LevelCapped(one.archetype)) {
+				levels.Sent(*key, one.item, one.index, one.plain, now);
 			}
 			msg.effects.push_back({ .key = *key,
 				.item = one.item,
@@ -655,7 +665,8 @@ namespace Effects
 			if (a_msg.caster == ourId && TakenAlready(one->baseEffect)) {
 				continue;
 			}
-			if (Apply(actor.get(), standIn.get(), item, one, effect.source, effect.magnitude, effect.power, effect.castingSource, effect.flags)) {
+			const auto plain = a_msg.caster == ourId ? levels.Plain(effect.key, effect.base, MindRules::Levels::MADE, Clock::now()) : std::nullopt;
+			if (Apply(actor.get(), standIn.get(), item, one, effect.source, plain.value_or(effect.magnitude), effect.power, effect.castingSource, effect.flags)) {
 				++counts.applied;
 				++counts.madeApplied;
 				const auto kind = static_cast<std::int32_t>(std::to_underlying(one->baseEffect->GetArchetype()));
@@ -722,7 +733,9 @@ namespace Effects
 			if (a_msg.caster == ourId && TakenAlready(one->baseEffect)) {
 				continue;
 			}
-			if (Apply(actor.get(), standIn.get(), item, one, effect.source, effect.magnitude, effect.power, effect.castingSource, effect.flags)) {
+			// Our own come back: the engine asks our player's perks itself.
+			const auto plain = a_msg.caster == ourId ? levels.Plain(effect.key, effect.item, effect.index, Clock::now()) : std::nullopt;
+			if (Apply(actor.get(), standIn.get(), item, one, effect.source, plain.value_or(effect.magnitude), effect.power, effect.castingSource, effect.flags)) {
 				++counts.applied;
 				const auto kind = static_cast<std::int32_t>(std::to_underlying(one->baseEffect->GetArchetype()));
 				++appliedByKind[KindSlot(kind)];

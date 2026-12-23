@@ -6372,6 +6372,8 @@ namespace Protocol
 	{
 		NpcKey                  key;
 		std::vector<MindEffect> effects;
+		bool                    lacks = false;    // its runner's game was told of effects it does not have (a mod's): they may still hold
+		bool                    leftOut = false;  // such were left out here, for the reader (never from a game: FormTranslate sets it)
 		bool operator==(const NpcMind&) const = default;
 	};
 
@@ -6403,6 +6405,7 @@ namespace Protocol
 			const auto& npc = a_msg.npcs[i];
 			const auto  effects = (std::min)(npc.effects.size(), MAX_MINDS);
 			WriteKey(w, npc.key);
+			w.U8(static_cast<std::uint8_t>((npc.lacks ? 1 : 0) | (npc.leftOut ? 2 : 0)));
 			w.U8(static_cast<std::uint8_t>(effects));
 			for (std::size_t j = 0; j < effects; ++j) {
 				const auto& effect = npc.effects[j];
@@ -6439,10 +6442,13 @@ namespace Protocol
 		for (std::uint8_t i = 0; i < count; ++i) {
 			NpcMind npc;
 			npc.key = ReadKey(r);
+			const auto flags = r.U8();
 			const auto effects = r.U8();
-			if (!r.Ok() || npc.key.id == 0 || effects > MAX_MINDS) {
+			if (!r.Ok() || npc.key.id == 0 || flags > 3 || effects > MAX_MINDS) {
 				return std::nullopt;
 			}
+			npc.lacks = (flags & 1) != 0;
+			npc.leftOut = (flags & 2) != 0;
 			npc.effects.reserve(effects);
 			for (std::uint8_t j = 0; j < effects; ++j) {
 				MindEffect effect;
@@ -6471,7 +6477,7 @@ namespace Protocol
 	}
 
 	inline constexpr std::size_t MIND_EFFECT_BYTES = 4 + 1 + 4 + 4 + 4 + 1 + 1 + 1 + 4 + 4 + 4;
-	inline constexpr std::size_t MAX_NPC_MINDS_SIZE = 1 + 4 + 1 + 1 + MAX_MIND_NPCS * (8 + 1 + MAX_MINDS * MIND_EFFECT_BYTES);
+	inline constexpr std::size_t MAX_NPC_MINDS_SIZE = 1 + 4 + 1 + 1 + MAX_MIND_NPCS * (8 + 1 + 1 + MAX_MINDS * MIND_EFFECT_BYTES);
 	static_assert(MAX_NPC_MINDS_SIZE <= 1200, "a message of minds stays one datagram");
 
 	// a_npcs in as many messages as they take.

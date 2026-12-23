@@ -45,7 +45,7 @@ namespace Minds
 		struct Counts
 		{
 			std::uint64_t said = 0, lastSaid = 0, heard = 0, heardLast = 0;
-			std::uint64_t put = 0, putOurs = 0, refused = 0, noItem = 0, retimed = 0, ended = 0, takenOver = 0;
+			std::uint64_t put = 0, putOurs = 0, refused = 0, noItem = 0, notMind = 0, retimed = 0, ended = 0, takenOver = 0;
 		};
 		Counts counts;
 
@@ -179,6 +179,45 @@ namespace Minds
 		{
 			a_effect->duration = a_seconds;
 			a_effect->elapsedSeconds = (std::max)(0.0f, a_seconds - a_left);
+		}
+
+		// The effect as this game may hold it, by its own data (MindRules::Bounded); none with a_known false: no such item or
+		// magic effect here.
+		std::optional<Protocol::MindEffect> Bound(const Protocol::MindEffect& a_effect, bool& a_known)
+		{
+			MindRules::Own own;
+			const auto     base = BaseOf(a_effect.base);
+			a_known = base != nullptr;
+			if (!base) {
+				return std::nullopt;
+			}
+			if (a_effect.item != 0) {
+				const auto [item, part] = Effects::ItemOf(a_effect);
+				a_known = item && part && part->baseEffect == base;
+				if (!a_known) {
+					return std::nullopt;
+				}
+				own = { .always = item->GetCastingType() == RE::MagicSystem::CastingType::kConstantEffect,
+					.magnitude = part->effectItem.magnitude,
+					.seconds = static_cast<float>(part->effectItem.duration) };
+			} else {
+				own = { .always = a_effect.casting == std::to_underlying(RE::MagicSystem::CastingType::kConstantEffect), .magnitude = a_effect.magnitude, .seconds = (std::min)(a_effect.seconds, MindRules::MADE_SECONDS) };
+			}
+			own.archetype = KindOf(base);
+			own.value = ValueOf(base);
+			return MindRules::Bounded(a_effect, own);
+		}
+
+		std::vector<Protocol::MindEffect> Bound(const std::vector<Protocol::MindEffect>& a_effects)
+		{
+			std::vector<Protocol::MindEffect> out;
+			for (const auto& effect : a_effects) {
+				bool known = false;
+				if (auto bound = Bound(effect, known)) {
+					out.push_back(std::move(*bound));
+				}
+			}
+			return out;
 		}
 
 		enum class PutResult
@@ -330,6 +369,7 @@ namespace Minds
 		for (auto& [key, npc] : npcs) {
 			npc.ran = false;
 			npc.takeOver = false;
+			npc.ends = 0;
 			npc.tries = 0;
 			npc.nextTry = {};
 		}
@@ -343,10 +383,18 @@ namespace Minds
 		const auto now = Clock::now();
 		for (const auto& mind : a_msg.npcs) {
 			++(a_msg.last ? counts.heardLast : counts.heard);
-			if (!npcs.contains(mind.key) && (mind.effects.empty() || npcs.size() >= MindBook::MAX_KEPT)) {
+			if (!npcs.contains(mind.key) && ((mind.effects.empty() && !mind.leftOut) || npcs.size() >= MindBook::MAX_KEPT)) {
 				continue;
 			}
-			npcs[mind.key].Heard(mind.effects, NpcSync::RunnerOf(mind.key) == ourId, now);
+			auto theirs = mind;
+			for (const auto& effect : mind.effects) {
+				bool known = false;
+				if (!Bound(effect, known)) {
+					++(known ? counts.notMind : counts.noItem);
+					theirs.leftOut = theirs.leftOut || !known;
+				}
+			}
+			npcs[mind.key].Heard(theirs, a_msg.runner, a_msg.last, NpcSync::RunnerOf(mind.key) == ourId, now);
 		}
 		nextLook = {};  // done this tick
 	}
@@ -378,7 +426,7 @@ namespace Minds
 				npc.nextTry = {};
 			}
 			if (npc.takeOver) {
-				const auto word = npc.Word(now);
+				const auto word = Bound(npc.Word(now));
 				const auto plan = MindRules::PlanFor(word, npc.ended, has, true, Paralyses);
 				if (!plan.put.empty() && npc.tries < MindRules::MAX_TRIES && nextCheck) {
 					Do(actor.get(), npc, plan, true, now);
@@ -390,7 +438,7 @@ namespace Minds
 				has = Read(actor.get());
 			}
 			if (npc.Says(has, now)) {
-				said.push_back({ key, has });
+				said.push_back({ key, has, npc.lacks });
 			}
 		}
 		for (auto& [key, npc] : npcs) {
@@ -401,13 +449,14 @@ namespace Minds
 			// this game's last word of it.
 			npc.ran = false;
 			npc.takeOver = false;
+			npc.ends = 0;
 			const auto actor = NpcSync::ActorOf(key);
 			if (!Usable(actor.get())) {
 				continue;
 			}
 			if (auto has = Read(actor.get()); MindRules::Differs(npc.Word(now), has)) {
 				npc.Told(has, now);
-				said.push_back({ key, std::move(has) });
+				said.push_back({ key, std::move(has), npc.lacks });
 				++counts.lastSaid;
 			}
 		}
@@ -417,10 +466,8 @@ namespace Minds
 				continue;
 			}
 			auto& npc = it->second;
-			if (now - npc.endedAt > MindRules::ENDS_FOR) {
-				npc.ended.clear();
-			}
-			Do(actor.get(), npc, MindRules::PlanFor(npc.Word(now), npc.ended, Read(actor.get()), false, Paralyses), false, now);
+			npc.Looked(now);
+			Do(actor.get(), npc, MindRules::PlanFor(Bound(npc.Word(now)), npc.ended, Read(actor.get()), false, Paralyses), false, now);
 		}
 		counts.said += said.size();
 		for (auto& packet : Protocol::MindMessages(said)) {
@@ -466,8 +513,8 @@ namespace Minds
 			return std::format("id={:08X} runner={} here={} session={}", id, key ? NpcSync::RunnerOf(*key) : 0, text(Read(actor)),
 				it == npcs.end() ? std::string{ "none" } : text(it->second.Word(Clock::now())));
 		}
-		return std::format("active={} hooked={} kept={} said={} lastSaid={} heard={} heardLast={} takenOver={} putOurs={} put={} refused={} noItem={} retimed={} ended={}", active ? 1 : 0,
-			nextCheck ? 1 : 0, npcs.size(), counts.said, counts.lastSaid, counts.heard, counts.heardLast, counts.takenOver, counts.putOurs, counts.put, counts.refused, counts.noItem,
+		return std::format("active={} hooked={} kept={} said={} lastSaid={} heard={} heardLast={} takenOver={} putOurs={} put={} refused={} noItem={} notMind={} retimed={} ended={}", active ? 1 : 0,
+			nextCheck ? 1 : 0, npcs.size(), counts.said, counts.lastSaid, counts.heard, counts.heardLast, counts.takenOver, counts.putOurs, counts.put, counts.refused, counts.noItem, counts.notMind,
 			counts.retimed, counts.ended);
 	}
 }
