@@ -2318,3 +2318,78 @@ TEST("save watch: a save counts once its file is there and new, never by its co-
 	disk["other world.ess"] = 31;
 	CHECK(check(1s).empty());
 }
+
+// ---- the last rare ways of an item handed back ----
+
+TEST("server: a take back that could not be done lends the item again, and its owner's game hears it")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	const auto hand = [&](PeerId a_from, PeerId a_to, std::uint64_t a_nonce) {
+		f.fake->Deliver(a_from, Protocol::Encode(Item(a_nonce), MT::kReportDrop));
+		const auto id = PlacedIn(f.fake->TakeThrough(a_from, Type(MT::kDropPlaced))).at(0).dropId;
+		f.fake->Deliver(a_from, Claim(id, DropClaim::kPlaced));
+		f.fake->Deliver(a_to, Claim(id, DropClaim::kTake));
+		REQUIRE(f.fake->Settle());
+		return id;
+	};
+	const auto first = hand(1, 2, 71);
+	(void)f.fake->Take(2);
+	const auto back = hand(2, 1, 72);
+	(void)f.fake->Take(1);
+	(void)f.fake->Take(2);
+	f.fake->Deliver(1, Claim(back, DropClaim::kGiveBack));
+	REQUIRE(f.fake->Settle());
+	const auto told = OfType(f.fake->Take(1), MT::kDropsLent);
+	REQUIRE(told.size() == 1);
+	const auto lent = Protocol::DecodeDropList(told[0]);
+	REQUIRE(lent);
+	CHECK(lent->last);
+	CHECK((Ids(lent->drops) == IdList{ first }));
+	CHECK(OfType(f.fake->Take(2), MT::kDropsLent).empty());
+
+	// A give-back that ends no loan says nothing of any.
+	const auto other = hand(1, 2, 73);
+	(void)f.fake->Take(2);
+	f.fake->Deliver(2, Claim(other, DropClaim::kGiveBack));
+	REQUIRE(f.fake->Settle());
+	CHECK(OfType(f.fake->Take(1), MT::kDropsLent).empty());
+	CHECK(OfType(f.fake->Take(2), MT::kDropsLent).empty());
+}
+
+TEST("store: an item handed back is in its owner's world by the drop it came back with, whatever its first taker loads")
+{
+	DropStore  store;
+	const auto first = Given(store, 11);
+	const auto back = store.Add(2, Item(21)).drop->dropId;
+	(void)store.Confirm(2, back);
+	(void)store.Take(1, back);
+	// Bo loads a save from before the first take, then Ada one made after the take back.
+	CHECK(store.Reconcile(2, DropRecord{ BOOK, {}, {} }, BOOK).returned.empty());
+	auto older = store;
+	const auto told = store.Reconcile(1, DropRecord{ BOOK, { 11 }, { back } }, BOOK);
+	CHECK(told.returned.empty());
+	CHECK(told.lent.empty());
+	CHECK(store.LyingCount() == 0);
+	// One of hers from before the take back lacks it: it lies there once.
+	CHECK((Ids(older.Reconcile(1, DropRecord{ BOOK, { 11 }, {} }, BOOK).returned) == IdList{ first }));
+	CHECK(older.LyingCount() == 1);
+}
+
+TEST("store: an item handed back and put into its owner's world again, its last dropper gone, is not lent as well")
+{
+	DropStore  store;
+	const auto first = Given(store, 11);
+	const auto second = Given(store, 12);
+	const auto back = store.Add(2, Item(21)).drop->dropId;
+	(void)store.Confirm(2, back);
+	(void)store.Take(1, back);
+	(void)store.Saved(1, { back });
+	(void)store.Left(2);
+	const auto told = store.Reconcile(1, DropRecord{ BOOK, { 11, 12 }, {} }, BOOK);  // Ada's save from before the take back
+	CHECK((Ids(told.yours) == IdList{ back }));
+	CHECK((Ids(told.lent) == IdList{ first }));  // of the two alike, one came back
+	CHECK((Ids(store.Reconcile(1, DropRecord{ BOOK, { 11, 12 }, { back } }, BOOK).lent) == IdList{ first }));
+	(void)second;
+}
