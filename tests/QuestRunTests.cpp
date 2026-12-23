@@ -1214,7 +1214,9 @@ TEST("quest locations: the record's slot is the one every forced alias agrees on
 	// a location apart is not forced (given only at a start), and the run is not the same until it holds
 	const auto c = QuestRunRules::Against({ Loc(1, 0x60), Ref(0, 0x50) }, { Loc(1, 0x61), Ref(0, 0x50) });
 	CHECK(c.force.empty());
-	CHECK(c.locs == (std::vector<QuestRunRules::Force>{ { 1, 0x60 } }));
+	CHECK(c.locs == (std::vector<QuestRunRules::LocHere>{ { 1, 0x60, 0x61 } }));
+	CHECK(QuestRunRules::Against({ Loc(1, 0x60) }, { Empty(1) }).locs == (std::vector<QuestRunRules::LocHere>{ { 1, 0x60, 0 } }));  // ours empty: apart, and told as empty
+	CHECK(QuestRunRules::Against({ Loc(1, 0x60) }, {}).locs == (std::vector<QuestRunRules::LocHere>{ { 1, 0x60, 0 } }));
 	CHECK(!c.Same());
 	CHECK(!c.LocsSame());
 	CHECK(QuestRunRules::Against({ Loc(1, 0x60) }, { Loc(1, 0x60) }).Same());

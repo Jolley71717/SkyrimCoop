@@ -132,6 +132,13 @@ namespace
 
 int main(int a_argc, char** a_argv)
 {
+#ifdef _WIN32
+	// tests/ExitTests.cpp starts this program once more to load a DLL and end.
+	if (a_argc == 3 && std::strncmp(a_argv[1], "--exit-probe", 12) == 0) {
+		const auto dll = LoadLibraryA(a_argv[2]);
+		return dll && (std::strcmp(a_argv[1], "--exit-probe-unload") != 0 || FreeLibrary(dll)) ? 0 : 3;
+	}
+#endif
 	// Through a pipe or a redirect stdout is fully buffered, so a run that ended early lost the last few dozen test
 	// lines and the last line shown was not the last test that finished: every test's line and every failure's is
 	// flushed as it is printed, and so is a line a test prints itself with Test::Print (a bare printf in a test is not:

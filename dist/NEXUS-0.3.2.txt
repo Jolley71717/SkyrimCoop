@@ -1,0 +1,8 @@
+0.3.2 plays together with 0.3.0 and 0.3.1, but not with 0.2.0. Each fix works fully once everyone in the session has 0.3.2.
+Made and tested on Skyrim Special Edition 1.7.104. Older versions are experimental.
+Taking what a friend dropped in an inn, a shop or a home is no theft any more. What really was stolen stays stolen.
+Things lying in the world are shared: once one of you takes something, it's gone for the others too. Keys, books, quest items and some set pieces stay each player's own.
+Items you drop in a session and get back when you leave keep their number, improvements, enchantment and name in your saves.
+Dropping something, picking it up and quickly dropping it again no longer creates extra items.
+A crash of the game itself, when an NPC is told to travel just as they get on or off a horse, is prevented.
+All known issues are in the GitHub release notes.

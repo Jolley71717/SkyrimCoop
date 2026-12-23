@@ -262,5 +262,5 @@ void SteamClient::Run(std::string a_address, std::uint16_t)
 	if (connected && !hostClosed) {
 		SendTo(api, host, CHANNEL_CONTROL_TO_SERVER, link.Bye(), true);
 	}
-	Finish();
+	Finish(hostClosed);
 }
