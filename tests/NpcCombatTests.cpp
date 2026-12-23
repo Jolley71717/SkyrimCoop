@@ -1125,9 +1125,12 @@ TEST("copy health: a placed copy seen alive says nothing of the host's own body:
 {
 	Run h;
 	h.copy.Word(0.8f);
+	h.copy.ShownBy(0xFF000812);
 	CHECK(h.Look({ .share = 0.8f }, std::nullopt, false, true).what == Do::kNothing);  // the copy, alive
+	h.copy.ShownBy(0xFF000812);
 	CHECK(h.copy.SeenAlive());
-	h.copy.AnotherActor();  // our own is drawn here now, dead in the save
+	// Our own is drawn here, dead in the save, whether the copy stood till then or went long before (a door, a save).
+	h.copy.ShownBy(0x0001A693);
 	CHECK(!h.copy.SeenAlive());
 	const auto blow = h.Look({ .share = 0.0f, .dead = true }, std::nullopt, h.copy.SeenAlive(), true);
 	CHECK(blow.what == Do::kSend);
@@ -1138,8 +1141,9 @@ TEST("copy health: a placed copy seen alive says nothing of the host's own body:
 
 	// One the session raised is raised whichever actor shows it.
 	Run s;
+	s.copy.ShownBy(0xFF000812);
 	s.copy.SessionRaised();
-	s.copy.AnotherActor();
+	s.copy.ShownBy(0x0001A693);
 	CHECK(s.copy.SeenAlive());
 }
 

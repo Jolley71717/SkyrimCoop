@@ -1030,6 +1030,36 @@ namespace NpcSync
 				cell ? std::format("{:08X}", cell->GetFormID()) : std::string{});
 		}
 
+		// The ids the hooks on any thread know the copies by (under copyLock): those another game runs, and of them the ones
+		// placed for NPCs of the load order. (Such a one stays among them while nobody runs it a moment: nothing here kills it.)
+		void NoteCopyIds()
+		{
+			std::vector<std::uint32_t> others;
+			std::vector<std::uint32_t> placedOurs;
+			for (const auto& [key, copy] : copies) {
+				if (copy.actorId == 0) {
+					continue;
+				}
+				const bool placed = copy.spawned && !key.IsSpawn();
+				if (copy.othersRun || placed) {
+					others.push_back(copy.actorId);
+				}
+				if (placed) {
+					placedOurs.push_back(copy.actorId);
+				}
+			}
+			std::ranges::sort(placedOurs);
+			placedCopyIds.Assign(placedOurs);
+			std::ranges::sort(others);
+			if (others != othersCopyList) {
+				if (!othersCopyIds.Assign(others) && !saidCopyIdsFull) {
+					saidCopyIdsFull = true;
+					logs::warn("NPCs: more than {} copies: the effects of the rest are not judged (what they make here is still ended by the scan)", MAX_COPY_IDS);
+				}
+				othersCopyList = std::move(others);
+			}
+		}
+
 		// A copy blocked to activation: our player can neither talk to it, pickpocket it nor open it (TESObjectREFR::ActivateRef
 		// +2F11B0, ID 19796, refuses a reference whose ExtraFlags hold kBlockActivate), and the crosshair names nothing on it.
 		void BlockActivation(RE::Actor* a_actor)
@@ -2151,9 +2181,6 @@ namespace NpcSync
 							actor = found;
 							if (copy.spawned) {
 								TakeAwaySpawn(key, copy, "our own is here now");
-								if (const auto h = health.find(key); h != health.end()) {
-									h->second.AnotherActor();
-								}
 							}
 							copy.bodyAt.reset();
 						} else if (copy.spawned) {
@@ -2297,28 +2324,7 @@ namespace NpcSync
 					}
 				}
 				RemotePlayers::SetCopies(copyByActor.size());
-				// (A copy placed for a load-order NPC stays one of them while nobody runs it a moment: nothing here kills it.)
-				std::vector<std::uint32_t> others;
-				std::vector<std::uint32_t> placedOurs;
-				for (const auto& [key, copy] : copies) {
-					const bool placed = copy.spawned && !key.IsSpawn();
-					if ((copy.othersRun || placed) && copy.actorId != 0) {
-						others.push_back(copy.actorId);
-					}
-					if (placed && copy.actorId != 0) {
-						placedOurs.push_back(copy.actorId);
-					}
-				}
-				std::ranges::sort(placedOurs);
-				placedCopyIds.Assign(placedOurs);
-				std::ranges::sort(others);
-				if (others != othersCopyList) {
-					if (!othersCopyIds.Assign(others) && !saidCopyIdsFull) {
-						saidCopyIdsFull = true;
-						logs::warn("NPCs: more than {} copies: the effects of the rest are not judged (what they make here is still ended by the scan)", MAX_COPY_IDS);
-					}
-					othersCopyList = std::move(others);
-				}
+				NoteCopyIds();
 				if (a_now >= nextMagicka) {
 					nextMagicka = a_now + MAGICKA_EVERY;
 					for (const auto& [key, copy] : copies) {
@@ -2361,12 +2367,8 @@ namespace NpcSync
 						logs::info("NPCs: the body of {} placed again after the save", NameOf(job.key));
 					}
 					copy.bodyAt.reset();
-					if (!job.key.IsSpawn()) {
-						if (const auto h = health.find(job.key); h != health.end()) {
-							h->second.AnotherActor();
-						}
-					}
 					copyByActor[actor] = job.key;
+					NoteCopyIds();  // before its first kill, which may come this frame (a body back after a save)
 					RemotePlayers::SetCopies(copyByActor.size());
 					++counts.spawnsPlaced;
 					logs::info("NPCs: {} shown by a copy {:08X} of {:08X} at ({:.0f},{:.0f},{:.0f}){}", NameOf(job.key), copy.actorId, job.base, job.at.x, job.at.y, job.at.z,
@@ -2956,6 +2958,9 @@ namespace NpcSync
 					continue;
 				}
 				auto& copy = health[one.key];
+				if (!one.key.IsSpawn()) {
+					copy.ShownBy(one.id);
+				}
 				// A copy whose runner has it dead and that a spell here has up as a thrall or a zombie (Reanimated) is still
 				// the body: never killed again for it, the caster's summon until it ends.
 				const bool dead = actor->IsDead() || (copy.RunnerDead() && Reanimated(actor.get()));

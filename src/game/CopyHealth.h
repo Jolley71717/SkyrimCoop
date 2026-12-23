@@ -436,11 +436,16 @@ namespace CopyHealth
 
 		[[nodiscard]] bool SeenAlive() const { return seenAlive || raised; }
 
-		// Another actor shows it from now: a copy placed for it gave way to this game's own, or the other way (NpcRules::
-		// WhoShows). What was seen of the one says nothing of the other: our own, dead in our save, was not alive here because
-		// the copy was. Its runner's word and our hits on their way stay.
-		void AnotherActor()
+		// The actor that shows a load-order NPC at this look (its form id): this game's own, or a copy placed for it while ours
+		// is elsewhere (NpcRules::WhoShows). Another one than at the last look, however long ago and whatever took that one away
+		// (a door, a save, ours drawn here): what was seen of the one says nothing of the other. Our own, dead in our save, was
+		// not alive here because the copy was. Its runner's word and our hits on their way stay.
+		void ShownBy(std::uint32_t a_actor)
 		{
+			const auto was = std::exchange(shownBy, a_actor);
+			if (was == 0 || was == a_actor) {
+				return;
+			}
 			seenAlive = false;
 			killBooked = false;
 			deadSince.reset();
@@ -477,6 +482,7 @@ namespace CopyHealth
 		bool                             setOwed = false;
 		bool                             seenAlive = false;   // the actor that shows it now, alive here
 		bool                             raised = false;      // by the session (SessionRaised)
+		std::uint32_t                    shownBy = 0;         // the actor that showed it at the last look
 		bool                             killBooked = false;  // dead here: our killing blow went (once a death)
 		std::optional<std::uint32_t>     heldKill;  // alive here: our held killing blow on its way (its number)
 		std::optional<std::uint32_t>     scriptKill;  // of them, a held kill no blow explains (kHitScript)
