@@ -47,6 +47,7 @@ namespace WorldRecord
 			std::uint64_t forgotten = 0;  // entries gone with cells the game reset
 			std::uint64_t doorsTold = 0;
 			std::uint64_t trapsTold = 0;
+			std::uint64_t piecesTold = 0;
 			std::uint64_t owedHere = 0;   // told ones this world is still to be brought to
 		};
 		Counts counts;
@@ -255,6 +256,34 @@ namespace WorldRecord
 		kept.With([&](Record& a_record) { a_record.Note(a_trap); });
 	}
 
+	void Made(const Protocol::UseMark& a_mark)
+	{
+		if (hooked) {
+			kept.With([&](Record& a_record) { a_record.Note(a_mark); });
+		}
+	}
+
+	void Owe(const Protocol::UseMark& a_mark)
+	{
+		if (hooked && IsHost()) {
+			kept.With([&](Record& a_record) { a_record.Note(a_mark, true); });
+		}
+	}
+
+	void Drop(const Protocol::UseMark& a_parts)
+	{
+		kept.With([&](Record& a_record) { a_record.DropMark(a_parts); });
+	}
+
+	Protocol::UseMark Has(const Protocol::UseMark& a_mark)
+	{
+		auto has = kept.With([&](Record& a_record) { return a_record.Has(a_mark); });
+		if (!IsHost()) {
+			has.on = Protocol::UseMark::kUnknown;  // a friend's world follows the session's: seen to again when it is near
+		}
+		return has;
+	}
+
 	bool Owe(const Protocol::RefState& a_state)
 	{
 		return !hooked || !IsHost() || kept.With([&](Record& a_record) { return a_record.Note(a_state, true); });
@@ -375,12 +404,24 @@ namespace WorldRecord
 			*std::ranges::find(said.doors, now.refId, &Protocol::RefState::refId) = now;
 			Made(now);
 		}
+		// A piece in memory is told switched as it is, too; what it played last can't be read.
+		std::vector<Protocol::UseMark> pieces;
+		for (const auto& mark : said.marks) {
+			const auto owed = std::ranges::find(said.owedMarks, mark.ref, &Protocol::UseMark::ref);
+			pieces.push_back(owed != said.owedMarks.end() ? Protocol::WithoutUseMark(mark, *owed) : mark);
+		}
+		for (const auto& now : WorldObjects::AsTheyAre(pieces)) {
+			auto& mark = *std::ranges::find(said.marks, now.ref, &Protocol::UseMark::ref);
+			mark = Protocol::MergeUseMark(mark, now);
+			Made(now);
+		}
 		{
 			std::lock_guard guard{ lock };
 			told.insert(stand.begin(), stand.end());
 			counts.doorsTold += said.doors.size();
 			counts.trapsTold += said.traps.size();
-			counts.owedHere += said.owedDoors.size() + said.owedTraps.size();
+			counts.piecesTold += said.marks.size();
+			counts.owedHere += said.owedDoors.size() + said.owedTraps.size() + said.owedMarks.size();
 		}
 		for (auto& packet : Protocol::HostRefBatches(said.doors)) {
 			a_send(std::move(packet));
@@ -388,10 +429,14 @@ namespace WorldRecord
 		for (auto& packet : Protocol::TrapBatches(said.traps, Protocol::MessageType::kHostTraps)) {
 			a_send(std::move(packet));
 		}
+		for (auto& packet : Protocol::UseMarkBatches(said.marks, Protocol::MessageType::kHostMarks)) {
+			a_send(std::move(packet));
+		}
 		WorldObjects::Owed(said.owedDoors);
+		WorldObjects::HeardMarks({ said.owedMarks });
 		Traps::Owed(said.owedTraps);
-		logs::info("Record: told the session of {} door(s) and {} trap(s) of this world in {} cell(s); {} of them to be made here too", said.doors.size(),
-			said.traps.size(), stand.size(), said.owedDoors.size() + said.owedTraps.size());
+		logs::info("Record: told the session of {} door(s), {} trap(s) and {} piece(s) uses moved of this world in {} cell(s); {} of them to be made here too",
+			said.doors.size(), said.traps.size(), said.marks.size(), stand.size(), said.owedDoors.size() + said.owedTraps.size() + said.owedMarks.size());
 	}
 
 	void AfterLoad()
@@ -424,11 +469,11 @@ namespace WorldRecord
 
 	void WriteCoSave(SKSE::SerializationInterface* a_intf)
 	{
-		const auto [bytes, doors, traps] = kept.With([](Record& a_record) {
+		const auto [bytes, doors, traps, pieces] = kept.With([](Record& a_record) {
 			if (a_record.world == 0) {
 				a_record.world = NewWorldId();
 			}
-			return std::tuple{ a_record.Save(), a_record.Doors(), a_record.Traps() };
+			return std::tuple{ a_record.Save(), a_record.Doors(), a_record.Traps(), a_record.Marks() };
 		});
 		if (!a_intf->OpenRecord(COSAVE_WORLD, COSAVE_WORLD_VERSION)) {
 			logs::warn("Co-save: could not open the world's record");
@@ -438,13 +483,13 @@ namespace WorldRecord
 			logs::warn("Co-save: could not write the world's record");
 			return;
 		}
-		logs::info("Co-save: the world's record written ({} door(s), {} trap(s), {} bytes)", doors, traps, bytes.size());
+		logs::info("Co-save: the world's record written ({} door(s), {} trap(s), {} piece(s) uses moved, {} bytes)", doors, traps, pieces, bytes.size());
 	}
 
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
 	{
 		kept.NewWorld(Fresh());  // what the old world still says is not this one's
-		if (a_version != COSAVE_WORLD_VERSION || a_length > Record::MAX_BYTES) {
+		if (a_version == 0 || a_version > COSAVE_WORLD_VERSION || a_length > Record::MAX_BYTES) {
 			logs::warn("Co-save: a world's record that can't be read (version {}, {} bytes); skipped", a_version, a_length);
 			return;
 		}
@@ -456,12 +501,12 @@ namespace WorldRecord
 		auto loaded = Record::Load(bytes, [&](std::uint32_t a_id) -> std::optional<std::uint32_t> {
 			RE::FormID resolved = 0;
 			return a_intf->ResolveFormID(a_id, resolved) ? std::optional<std::uint32_t>{ resolved } : std::nullopt;
-		});
+		}, a_version);
 		if (!loaded) {
 			logs::warn("Co-save: the world's record makes no sense ({} bytes); skipped", a_length);
 			return;
 		}
-		logs::info("Co-save: the world's record read ({} door(s), {} trap(s))", loaded->Doors(), loaded->Traps());
+		logs::info("Co-save: the world's record read ({} door(s), {} trap(s), {} piece(s) uses moved)", loaded->Doors(), loaded->Traps(), loaded->Marks());
 		if (!hooked && !loaded->Empty()) {
 			logs::warn("Co-save: its entries are not kept: a cell's reset is not seen in this game");
 			const auto world = loaded->world;
@@ -480,15 +525,15 @@ namespace WorldRecord
 	{
 		const auto words = DevLine::Words(a_args);
 		if (words.empty()) {
-			const auto [cells, doors, traps, owed] = kept.With(
-				[](Record& a_record) { return std::tuple{ a_record.CellsNamed(), a_record.Doors(), a_record.Traps(), a_record.Owed() }; });
+			const auto [cells, doors, traps, pieces, owed] = kept.With(
+				[](Record& a_record) { return std::tuple{ a_record.CellsNamed(), a_record.Doors(), a_record.Traps(), a_record.Marks(), a_record.Owed() }; });
 			const auto  resetsSeen = kept.Seen();
 			std::string out;
 			{
 				std::lock_guard guard{ lock };
-				out = std::format("hooked={} host={} doors={} traps={} owed={} cells={} toldCells={} decided={} resets={} forgotten={} doorsTold={} trapsTold={} owedHere={}",
-					hooked ? 1 : 0, host ? 1 : 0, doors, traps, owed, cells.size(), told.size(), decided.load(), resetsSeen,
-					counts.forgotten, counts.doorsTold, counts.trapsTold, counts.owedHere);
+				out = std::format("hooked={} host={} doors={} traps={} pieces={} owed={} cells={} toldCells={} decided={} resets={} forgotten={} doorsTold={} trapsTold={} piecesTold={} owedHere={}",
+					hooked ? 1 : 0, host ? 1 : 0, doors, traps, pieces, owed, cells.size(), told.size(), decided.load(), resetsSeen,
+					counts.forgotten, counts.doorsTold, counts.trapsTold, counts.piecesTold, counts.owedHere);
 			}
 			std::size_t stands = 0;
 			std::size_t resets = 0;
@@ -504,7 +549,11 @@ namespace WorldRecord
 			return "error: usage: record | record ref <ref hex>";
 		}
 		std::uint32_t cell = 0;
+		std::string   piece;  // what uses did to a door or a trap, said last
 		const auto    out = kept.With([&](Record& a_record) -> std::string {
+			const auto moved = a_record.FindMark(*id);
+			const auto said = moved ? std::format("on={} event={} owed={}", moved->mark.on, moved->mark.event.empty() ? "-" : moved->mark.event, moved->owed) : std::string{};
+			piece = moved ? " piece " + said : std::string{};
 			if (const auto door = a_record.FindDoor(*id)) {
 				cell = door->state.cell;
 				return std::format("kept=door open={} locked={} level={} owed={}", door->state.open, door->state.locked, door->state.lockLevel, door->owed ? 1 : 0);
@@ -512,6 +561,11 @@ namespace WorldRecord
 			if (const auto trap = a_record.FindTrap(*id)) {
 				cell = trap->trap.cell;
 				return std::format("kept=trap base={:08X} kind={} phase={} owed={}", trap->trap.base, static_cast<int>(trap->trap.kind), trap->trap.phase, trap->owed ? 1 : 0);
+			}
+			if (moved) {
+				cell = moved->mark.cell;
+				piece.clear();
+				return "kept=piece " + said;
 			}
 			return "kept=none";
 		});
@@ -521,6 +575,7 @@ namespace WorldRecord
 		const auto facts = FactsOf(cell);
 		return out + std::format(" cell={:08X} here={} attached={} now={} left={} hours={}/{} cleared={} zone={} fate={}", cell, facts.here ? 1 : 0, facts.attached ? 1 : 0,
 					   facts.now, facts.detach, facts.hours, facts.hoursCleared, facts.cleared ? 1 : 0,
-					   facts.zone ? std::format("{}/{}/{}/{}", facts.zone->neverResets ? 1 : 0, facts.zone->detach, facts.zone->reset, facts.inZone ? "in" : "out") : "none", FateName(Judge(facts)));
+					   facts.zone ? std::format("{}/{}/{}/{}", facts.zone->neverResets ? 1 : 0, facts.zone->detach, facts.zone->reset, facts.inZone ? "in" : "out") : "none", FateName(Judge(facts))) +
+		       piece;
 	}
 }

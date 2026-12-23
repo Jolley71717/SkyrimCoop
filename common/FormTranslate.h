@@ -50,6 +50,8 @@
 // - a pickup (kPickups, kRemotePickups) whose reference or base has no ID on the other side is left out (a mod's item or
 //   plant some game lacks is that game's own), and a batch left with none is not sent (kDrop).
 // - a door's or a trap's cell (RefState::cell, Trap::cell) with no ID on the other side is none (0) there: the word stands.
+// - a use's effect's cell and a kept piece's (UseEffect::cell, UseMark::cell) with none is none there too; a kept piece
+//   (kHostMarks, kUseMarks) whose reference has none is left out, and a batch left with none is not sent.
 // - a door of the host's record (kHostRefs) whose reference has none is left out, and a batch left with none is not sent.
 // - a trap (kTraps, kRemoteTraps, kHostTraps) whose reference or base has no ID on the other side is left out (a mod's trap some game
 //   lacks is that game's own), and a batch left with none is not sent (kDrop).
@@ -161,6 +163,8 @@ namespace FormTranslate
 		case MT::kRemotePickups:
 		case MT::kTraps:
 		case MT::kRemoteTraps:
+		case MT::kHostMarks:
+		case MT::kUseMarks:
 		case MT::kHostRefs:
 		case MT::kHostTraps:
 		case MT::kHostForgot:
@@ -378,6 +382,28 @@ namespace FormTranslate
 			} else if (a_ctx.changed) {
 				a_ctx.out.kind = Result::Kind::kChanged;
 				a_ctx.out.packet = Protocol::Encode(*msg);
+			}
+		}
+
+		// The pieces uses switched or moved: those whose reference has an ID on the other side (none left is kDrop).
+		inline void ApplyUseMarks(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
+		{
+			auto msg = Protocol::DecodeUseMarks(a_packet);
+			if (!msg) {
+				return;
+			}
+			a_ctx.Entries(msg->marks, [&](Protocol::UseMark& a_mark) {
+				if (!a_ctx.Key(a_mark.ref)) {
+					return false;
+				}
+				a_ctx.Detail(a_mark.cell);
+				return true;
+			});
+			if (msg->marks.empty()) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+			} else if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg, a_type);
 			}
 		}
 
@@ -651,6 +677,7 @@ namespace FormTranslate
 			kept.reserve(msg->effects.size());
 			for (auto& effect : msg->effects) {
 				if (a_ctx.Key(effect.ref)) {
+					a_ctx.Detail(effect.cell);
 					kept.push_back(std::move(effect));
 				}
 			}
@@ -849,6 +876,10 @@ namespace FormTranslate
 			break;
 		case MT::kHostRefs:
 			detail::ApplyHostRefs(a_packet, ctx);
+			break;
+		case MT::kHostMarks:
+		case MT::kUseMarks:
+			detail::ApplyUseMarks(a_packet, ctx, *type);
 			break;
 		case MT::kHostForgot:
 			detail::ApplyHostForgot(a_packet, ctx);

@@ -411,7 +411,9 @@ namespace UseRules
 
 		// An effect of the use a_seq, which happened at a_at: false when that use is not watched then, or has said its
 		// most (counted as cut).
-		bool Add(std::uint32_t a_seq, std::uint32_t a_ref, std::uint8_t a_what, std::string_view a_event, Clock::time_point a_at)
+		// a_cell: where it stands. a_quest: a quest holds it, so no game keeps the word.
+		bool Add(std::uint32_t a_seq, std::uint32_t a_ref, std::uint8_t a_what, std::string_view a_event, Clock::time_point a_at, std::uint32_t a_cell = 0,
+			bool a_quest = false)
 		{
 			const auto it = std::ranges::find_if(watches, [&](const Watch& a_watch) { return a_watch.seq == a_seq && a_at < a_watch.until; });
 			if (it == watches.end() || a_ref == 0 || a_what > Protocol::USE_EFFECT_MAX || (a_what == UseEffect::kAnim) == a_event.empty()) {
@@ -425,6 +427,8 @@ namespace UseRules
 			UseEffect effect;
 			effect.ref = a_ref;
 			effect.what = a_what;
+			effect.cell = a_cell;
+			effect.quest = a_quest;
 			effect.atMs = static_cast<std::uint16_t>(std::clamp<long long>(ms, 0, 0xFFFF));
 			if (a_what == UseEffect::kAnim) {
 				effect.event = std::string{ a_event.substr(0, Protocol::MAX_ANIM_EVENT) };
@@ -672,6 +676,7 @@ namespace UseRules
 					if (match != own.end()) {
 						match->used = true;
 						++matched;
+						done.push_back(std::move(p.make.effect));
 						continue;
 					}
 				}
@@ -679,6 +684,15 @@ namespace UseRules
 				out.push_back(std::move(p.make));
 			}
 			return out;
+		}
+
+		// The effects found due and matched since the last call: this game's own run did them.
+		[[nodiscard]] std::vector<UseEffect> TakeMatched() { return std::exchange(done, {}); }
+
+		// Whether an effect on that reference waits: a kept word on it is older, or says the same, so it waits too.
+		[[nodiscard]] bool Awaits(std::uint32_t a_ref) const
+		{
+			return std::ranges::any_of(pending, [&](const Pending& a_p) { return a_p.make.effect.ref == a_ref; });
 		}
 
 		// We are playing this animation (a Make; said before it is sent, so a repeat racing it is caught): one this game
@@ -719,6 +733,7 @@ namespace UseRules
 			pending.clear();
 			own.clear();
 			madeEvents.clear();
+			done.clear();
 		}
 
 		std::uint64_t heard = 0;    // effects heard
@@ -752,6 +767,7 @@ namespace UseRules
 		std::vector<Pending> pending;
 		std::vector<Event>   own;
 		std::vector<Event>   madeEvents;
+		std::vector<UseEffect> done;  // matched, not taken yet
 	};
 
 	// The last animation events read here (the dev command `anims`), whoever played them: ours made for a friend marked.

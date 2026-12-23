@@ -8,9 +8,9 @@
 #include <string_view>
 #include <vector>
 
-// What this world remembers of its doors, locks, traps and claw doors (docs/DESIGN.md, "The world's record"; the rules,
+// What this world remembers of its doors, locks, traps, claw doors and the pieces uses switched or moved (docs/DESIGN.md, "The world's record"; the rules,
 // free of the game, are src/game/WorldRecordRules.h). Kept all the time, in a session or alone, and in SKSE's co-save.
-// When this game hosts, and after it loads, it tells the server (kHostRefs, kHostTraps), so a friend who joins later finds
+// When this game hosts, and after it loads, it tells the server (kHostRefs, kHostTraps, kHostMarks), so a friend who joins later finds
 // them as they are here, those changed before this session too. What stands in a cell the game puts back as it was made
 // goes from the record as it does (the game's own decision, watched as a cell comes in).
 //
@@ -30,13 +30,20 @@ namespace WorldRecord
 	// A door or trap reads so in this world now (a change made here, or a word of the session made here).
 	void Made(const Protocol::RefState& a_state);
 	void Made(const Protocol::Trap& a_trap);
+	void Made(const Protocol::UseMark& a_mark);
 	// The session's word on one this world does not have yet (not loaded here): kept for the next time it hosts, when this
 	// game is the host. A friend's world keeps only what was made in it. False: the host's world has it so already, and there
 	// is nothing to bring it to.
 	bool Owe(const Protocol::RefState& a_state);
 	bool Owe(const Protocol::Trap& a_trap);
+	void Owe(const Protocol::UseMark& a_mark);
 	// A trap's word can't be made here: no longer owed.
 	void CantMake(std::uint32_t a_trap);
+	// ... or those parts of a piece a use moved: can't be made here, or are a quest's now.
+	void Drop(const Protocol::UseMark& a_parts);
+	// The parts of a session's word on a piece that are so in this world already, by its record: an animation played last is
+	// not played again, and (the host's own world alone) one switched so is not switched again after a reset.
+	[[nodiscard]] Protocol::UseMark Has(const Protocol::UseMark& a_mark);
 
 	// The host's game, from its welcome or a load until the server has heard which world it is in now: the session's words on
 	// doors and traps are of the world before, and are not made.
@@ -59,11 +66,11 @@ namespace WorldRecord
 	void NewGame();
 
 	inline constexpr std::uint32_t COSAVE_WORLD = 0x44574B53;  // "SKWD"
-	inline constexpr std::uint32_t COSAVE_WORLD_VERSION = 1;
+	inline constexpr std::uint32_t COSAVE_WORLD_VERSION = 3;  // WorldRecordRules::Record::VERSION; versions 1 and 2 are read too
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();
 
-	// Developer channel: `record` (counts), `record ref <ref hex>` (what is kept of one door or trap and its cell).
+	// Developer channel: `record` (counts), `record ref <ref hex>` (what is kept of one door, trap or piece a use moved, and its cell).
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

@@ -216,7 +216,7 @@ TEST("world record: saved and loaded it is the same, by the load order as it is 
 	record.Note(Wire(0x01000020), true);
 	record.Note(Wire(0x02000021));
 	const auto bytes = record.Save();
-	CHECK(bytes.size() == 16 + 3 * Record::DOOR_BYTES + 2 * Record::TRAP_BYTES);
+	CHECK(bytes.size() == 24 + 3 * Record::DOOR_BYTES + 2 * Record::TRAP_BYTES);
 	const auto moved = Record::Load(bytes, [](std::uint32_t a_id) -> std::optional<std::uint32_t> {
 		switch (a_id >> 24) {
 		case 0:

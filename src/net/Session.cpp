@@ -418,8 +418,13 @@ namespace Session
 				}
 				break;
 			case Protocol::MessageType::kRemoteUseEffects:
-				if (const auto msg = Protocol::DecodeUseEffects(a_data); msg && welcomed && msg->playerId != playerId) {
+				if (const auto msg = Protocol::DecodeUseEffects(a_data); msg && welcomed && msg->playerId != playerId && !WorldRecord::OldWorld()) {
 					WorldObjects::HeardEffects(*msg);
+				}
+				break;
+			case Protocol::MessageType::kUseMarks:
+				if (const auto msg = Protocol::DecodeUseMarks(a_data); msg && welcomed && !WorldRecord::OldWorld()) {
+					WorldObjects::HeardMarks(*msg);
 				}
 				break;
 			case Protocol::MessageType::kRemoteQuests:

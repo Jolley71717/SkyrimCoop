@@ -9,6 +9,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -30,6 +31,7 @@ namespace WorldRecordRules
 	using Protocol::RefState;
 	using Protocol::Trap;
 	using Protocol::TrapKind;
+	using Protocol::UseMark;
 
 	// ---- whether a cell still is as it was left ----
 
@@ -176,6 +178,31 @@ namespace WorldRecordRules
 			bool          owed = false;
 			std::uint64_t order = 0;
 		};
+		struct Moved
+		{
+			static constexpr std::uint8_t OWES_ON = 1;
+			static constexpr std::uint8_t OWES_EVENT = 2;
+
+			UseMark       mark;
+			std::uint8_t  owed = 0;  // which of its parts
+			std::uint64_t order = 0;
+
+			[[nodiscard]] static std::uint8_t Parts(const UseMark& a_mark)
+			{
+				return static_cast<std::uint8_t>((a_mark.on != UseMark::kUnknown ? OWES_ON : 0) | (!a_mark.event.empty() ? OWES_EVENT : 0));
+			}
+			// Its parts that are owed (true), or this world's (false).
+			[[nodiscard]] UseMark Of(bool a_owed) const
+			{
+				auto       out = mark;
+				const auto parts = a_owed ? owed : static_cast<std::uint8_t>(~owed);
+				out.on = (parts & OWES_ON) != 0 ? out.on : static_cast<std::uint8_t>(UseMark::kUnknown);
+				if ((parts & OWES_EVENT) == 0) {
+					out.event.clear();
+				}
+				return out;
+			}
+		};
 
 		// A door's state in this world now, or (a_owed) one the session said that this world does not have yet. An owed word
 		// that changes nothing here (the server says the host's own back to it) leaves the entry this world's: false then,
@@ -220,6 +247,52 @@ namespace WorldRecordRules
 			return true;
 		}
 
+		// A piece a use switched or moved ("What a use did"), its parts merged, each owed or not on its own. What this world has
+		// already is not owed.
+		void Note(UseMark a_mark, bool a_owed = false)
+		{
+			if (a_mark.ref == 0 || FormIds::IsRuntime(a_mark.ref)) {
+				return;
+			}
+			if (a_owed) {
+				a_mark = Protocol::WithoutUseMark(a_mark, Has(a_mark));
+			}
+			if (!a_mark.Says()) {
+				return;
+			}
+			const auto parts = Moved::Parts(a_mark);
+			auto&      moved = Take(marks, a_mark.ref);
+			moved.mark = Protocol::MergeUseMark(std::move(moved.mark), a_mark);
+			moved.owed = static_cast<std::uint8_t>(a_owed ? moved.owed | parts : moved.owed & ~parts);
+			moved.order = ++last;
+		}
+
+		// The parts a_parts says of a piece are not this world's to remember (a quest's), or can't be made here.
+		void DropMark(const UseMark& a_parts)
+		{
+			if (const auto it = marks.find(a_parts.ref); it != marks.end()) {
+				it->second.mark = Protocol::WithoutUseMark(it->second.mark, a_parts);
+				it->second.owed &= Moved::Parts(it->second.mark);
+				if (!it->second.mark.Says()) {
+					marks.erase(it);
+				}
+			}
+		}
+
+		// The parts of a_mark this world's piece has already: a word that says no more of them is not made again.
+		[[nodiscard]] UseMark Has(UseMark a_mark) const
+		{
+			const auto it = marks.find(a_mark.ref);
+			const auto here = it != marks.end() ? it->second.Of(false) : UseMark{};
+			if (a_mark.on != here.on) {
+				a_mark.on = UseMark::kUnknown;
+			}
+			if (a_mark.event != here.event) {
+				a_mark.event.clear();
+			}
+			return a_mark;
+		}
+
 		// An owed trap this world can't have (another base here, tried and never took): forgotten. One made stays.
 		void DropOwedTrap(std::uint32_t a_ref)
 		{
@@ -235,6 +308,10 @@ namespace WorldRecordRules
 			std::vector<std::uint32_t> gone;
 			std::erase_if(doors, [&](const auto& a_e) { return !a_e.second.owed && a_e.second.state.cell == a_cell && (gone.push_back(a_e.first), true); });
 			std::erase_if(traps, [&](const auto& a_e) { return !a_e.second.owed && a_e.second.trap.cell == a_cell && (gone.push_back(a_e.first), true); });
+			for (const auto& mark : MarksOf(a_cell, false)) {
+				gone.push_back(mark.ref);
+				DropMark(mark);
+			}
 			return gone;
 		}
 
@@ -242,7 +319,11 @@ namespace WorldRecordRules
 		// this world is. How many.
 		std::size_t ForgetOwed(std::uint32_t a_cell)
 		{
-			return std::erase_if(doors, [&](const auto& a_e) { return a_e.second.owed && a_e.second.state.cell == a_cell; }) +
+			const auto owedMarks = MarksOf(a_cell, true);
+			for (const auto& mark : owedMarks) {
+				DropMark(mark);
+			}
+			return owedMarks.size() + std::erase_if(doors, [&](const auto& a_e) { return a_e.second.owed && a_e.second.state.cell == a_cell; }) +
 			       std::erase_if(traps, [&](const auto& a_e) { return a_e.second.owed && a_e.second.trap.cell == a_cell; });
 		}
 
@@ -259,6 +340,11 @@ namespace WorldRecordRules
 					cells.insert(spent.trap.cell);
 				}
 			}
+			for (const auto& [id, moved] : marks) {
+				if (moved.owed) {
+					cells.insert(moved.mark.cell);
+				}
+			}
 			cells.erase(0);
 			return { cells.begin(), cells.end() };
 		}
@@ -272,6 +358,9 @@ namespace WorldRecordRules
 			for (const auto& [id, spent] : traps) {
 				cells.insert(spent.trap.cell);
 			}
+			for (const auto& [id, moved] : marks) {
+				cells.insert(moved.mark.cell);
+			}
 			cells.erase(0);
 			return { cells.begin(), cells.end() };
 		}
@@ -284,6 +373,8 @@ namespace WorldRecordRules
 			std::vector<Trap>     traps;
 			std::vector<RefState> owedDoors;  // of them, those this world is still to be brought to
 			std::vector<Trap>     owedTraps;
+			std::vector<UseMark>  marks;
+			std::vector<UseMark>  owedMarks;  // the owed parts of them alone
 			std::size_t           kept = 0;   // not said
 		};
 		template <class Holds>
@@ -310,6 +401,16 @@ namespace WorldRecordRules
 					out.owedTraps.push_back(spent->trap);
 				}
 			}
+			for (const auto* moved : InOrder(marks)) {
+				if (moved->mark.cell == 0 || !a_holds(moved->mark.cell)) {
+					++out.kept;
+					continue;
+				}
+				out.marks.push_back(moved->mark);
+				if (moved->owed != 0) {
+					out.owedMarks.push_back(moved->Of(true));
+				}
+			}
 			return out;
 		}
 
@@ -323,28 +424,43 @@ namespace WorldRecordRules
 			const auto it = traps.find(a_ref);
 			return it != traps.end() ? &it->second : nullptr;
 		}
+		[[nodiscard]] const Moved* FindMark(std::uint32_t a_ref) const
+		{
+			const auto it = marks.find(a_ref);
+			return it != marks.end() ? &it->second : nullptr;
+		}
+		[[nodiscard]] std::size_t Marks() const { return marks.size(); }
 		[[nodiscard]] std::size_t Doors() const { return doors.size(); }
 		[[nodiscard]] std::size_t Traps() const { return traps.size(); }
 		[[nodiscard]] std::size_t Owed() const
 		{
 			return static_cast<std::size_t>(std::ranges::count_if(doors, [](const auto& a_e) { return a_e.second.owed; }) +
-											std::ranges::count_if(traps, [](const auto& a_e) { return a_e.second.owed; }));
+											std::ranges::count_if(traps, [](const auto& a_e) { return a_e.second.owed; }) +
+											std::ranges::count_if(marks, [](const auto& a_e) { return a_e.second.owed != 0; }));
 		}
-		[[nodiscard]] bool Empty() const { return doors.empty() && traps.empty(); }
+		[[nodiscard]] bool Empty() const { return doors.empty() && traps.empty() && marks.empty(); }
 
 		void Clear()
 		{
 			doors.clear();
 			traps.clear();
+			marks.clear();
+			areas.clear();
 			last = 0;
 		}
 
-		// ---- in the co-save (version 1) ----
+		// ---- in the co-save (version 3; version 1 ends with the traps, version 2 with the trigger areas) ----
 		// The world's number, then a count and the doors (ref, cell, open, locked, lock level, owed), then a count and the traps (ref, base, cell, kind,
-		// phase, owed), each oldest first; whole numbers of 4 bytes and bytes, little-endian.
+		// phase, owed), then a count and the trigger areas set off (ref, cell), kept as read: nothing here notes one yet, then a count and the pieces
+		// uses switched or moved (ref, cell, on, which parts are owed, the event's length and its bytes), each
+		// oldest first; whole numbers of 4 bytes and bytes, little-endian.
 		static constexpr std::size_t DOOR_BYTES = 12;
 		static constexpr std::size_t TRAP_BYTES = 15;
-		static constexpr std::size_t MAX_BYTES = 16 + MAX * (DOOR_BYTES + TRAP_BYTES);
+		static constexpr std::size_t MARK_BYTES = 11;  // and the event's
+		static constexpr std::size_t AREA_BYTES = 8;
+		static constexpr std::size_t MAX_AREAS = 8192;
+		static constexpr std::size_t MAX_BYTES = 24 + MAX * (DOOR_BYTES + TRAP_BYTES + MARK_BYTES + Protocol::MAX_ANIM_EVENT) + MAX_AREAS * AREA_BYTES;
+		static constexpr std::uint32_t VERSION = 3;
 
 		[[nodiscard]] std::vector<std::uint8_t> Save() const
 		{
@@ -365,6 +481,19 @@ namespace WorldRecordRules
 				Put(out, spent->trap.cell);
 				out.insert(out.end(), { static_cast<std::uint8_t>(spent->trap.kind), spent->trap.phase, static_cast<std::uint8_t>(spent->owed ? 1 : 0) });
 			}
+			Put(out, static_cast<std::uint32_t>(areas.size()));
+			for (const auto& [ref, cell] : areas) {
+				Put(out, ref);
+				Put(out, cell);
+			}
+			Put(out, static_cast<std::uint32_t>(marks.size()));
+			for (const auto* moved : InOrder(marks)) {
+				const auto length = (std::min)(moved->mark.event.size(), Protocol::MAX_ANIM_EVENT);
+				Put(out, moved->mark.ref);
+				Put(out, moved->mark.cell);
+				out.insert(out.end(), { moved->mark.on, moved->owed, static_cast<std::uint8_t>(length) });
+				out.insert(out.end(), moved->mark.event.begin(), moved->mark.event.begin() + static_cast<std::ptrdiff_t>(length));
+			}
 			return out;
 		}
 
@@ -372,8 +501,11 @@ namespace WorldRecordRules
 		// is gone, and its entry is left out; an entry whose cell alone is gone keeps no cell). Nothing when it can't be read
 		// whole: a record is never guessed at.
 		template <class Resolve>
-		[[nodiscard]] static std::optional<Record> Load(std::span<const std::uint8_t> a_bytes, Resolve a_resolve)
+		[[nodiscard]] static std::optional<Record> Load(std::span<const std::uint8_t> a_bytes, Resolve a_resolve, std::uint32_t a_version = VERSION)
 		{
+			if (a_version == 0 || a_version > VERSION) {
+				return std::nullopt;
+			}
 			Record      out;
 			std::size_t at = 0;
 			bool        ok = true;
@@ -431,10 +563,61 @@ namespace WorldRecordRules
 				}
 				out.Note(trap, owed == 1);
 			}
+			const auto areaCount = a_version >= 2 ? number() : 0;
+			if (!ok || areaCount > MAX_AREAS) {
+				return std::nullopt;
+			}
+			for (std::uint32_t i = 0; i < areaCount; ++i) {
+				const auto ref = form(number());
+				const auto cell = form(number());
+				if (!ok) {
+					return std::nullopt;
+				}
+				if (ref != 0) {
+					out.areas.emplace_back(ref, cell);
+				}
+			}
+			const auto markCount = a_version >= 3 ? number() : 0;
+			if (!ok || markCount > MAX) {
+				return std::nullopt;
+			}
+			for (std::uint32_t i = 0; i < markCount; ++i) {
+				UseMark mark;
+				mark.ref = form(number());
+				mark.cell = form(number());
+				mark.on = byte();
+				const auto owed = byte();
+				const auto length = byte();
+				if (!ok || mark.on > UseMark::kDisabled || length > Protocol::MAX_ANIM_EVENT) {
+					return std::nullopt;
+				}
+				for (std::uint8_t c = 0; c < length; ++c) {
+					mark.event += static_cast<char>(byte());
+				}
+				const auto parts = Moved::Parts(mark);
+				if (!ok || !mark.Says() || (owed & ~parts) != 0) {
+					return std::nullopt;
+				}
+				const Moved moved{ .mark = mark, .owed = owed };
+				out.Note(moved.Of(false));
+				out.Note(moved.Of(true), true);
+			}
 			return at == a_bytes.size() ? std::optional{ std::move(out) } : std::nullopt;
 		}
 
 	private:
+		// The pieces of a_cell with parts owed (or this world's), those parts alone.
+		[[nodiscard]] std::vector<UseMark> MarksOf(std::uint32_t a_cell, bool a_owed) const
+		{
+			std::vector<UseMark> out;
+			for (const auto& [id, moved] : marks) {
+				if (auto mark = moved.Of(a_owed); moved.mark.cell == a_cell && mark.Says()) {
+					out.push_back(std::move(mark));
+				}
+			}
+			return out;
+		}
+
 		static void Put(std::vector<std::uint8_t>& a_out, std::uint32_t a_value)
 		{
 			for (int shift = 0; shift < 32; shift += 8) {
@@ -469,6 +652,8 @@ namespace WorldRecordRules
 
 		std::unordered_map<std::uint32_t, Door>  doors;
 		std::unordered_map<std::uint32_t, Spent> traps;
+		std::unordered_map<std::uint32_t, Moved> marks;
+		std::vector<std::pair<std::uint32_t, std::uint32_t>> areas;  // the trigger areas of the save (ref, cell), for whoever knows them
 		std::uint64_t                            last = 0;
 	};
 
