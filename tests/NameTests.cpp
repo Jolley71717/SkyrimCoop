@@ -166,20 +166,46 @@ TEST("name: a name nothing is left of is shown as Player N")
 TEST("name: a game cleans the names it hears itself, whatever server sent them")
 {
 	CHECK(Name::Shown("<b>Na\nte</b>", 3) == "bNate/b");
-	// Where it hears them is the game's side, so the code is read: that place takes the name through Shown and no other way.
+	// Where it hears them is the game's side, so the code is read: each place that reads a message with names in it takes every
+	// one of them through Shown, and no other way.
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "net" / "Session.cpp"));
-	const auto from = code.find("case Protocol::MessageType::kPlayerJoined:");
-	const auto to = code.find("case Protocol::MessageType::kPlayerLeft:", from);
-	REQUIRE(from != std::string::npos);
-	REQUIRE(to != std::string::npos);
-	const auto        heard = code.substr(from, to - from);
-	const std::string raw = "msg->name";
-	const auto        first = heard.find(raw);
-	REQUIRE(first != std::string::npos);
-	CHECK(heard.find("Name::Shown(msg->name, msg->playerId)") != std::string::npos);
-	CHECK(heard.find(raw, first + raw.size()) == std::string::npos);
+	const auto count = [](const std::string& a_code, std::string_view a_what) {
+		std::size_t found = 0;
+		for (auto at = a_code.find(a_what); at != std::string::npos; at = a_code.find(a_what, at + a_what.size())) {
+			++found;
+		}
+		return found;
+	};
+	// A player who joins, and one whose name changed (kPlayerJoined, kName).
+	const auto players = count(code, "DecodePlayerJoined(");
+	CHECK(players >= 2u);
+	CHECK(count(code, "Name::Shown(msg->name, msg->playerId)") == players);
+	CHECK(count(code, "msg->name") == players);
+	// Lists of them (kRoom, kJoinRequests): cleaned in the list, ahead of any use.
+	const auto cleaned = [&](std::string_view a_decode, std::string_view a_clean, std::string_view a_name) {
+		CHECK(count(code, a_decode) == 1u);
+		const auto from = code.find(a_decode);
+		REQUIRE(from != std::string::npos);
+		const auto place = code.substr(from, code.find("case Protocol::MessageType::", from) - from);
+		const auto at = place.find(a_clean);
+		REQUIRE(at != std::string::npos);
+		CHECK(place.find(a_name) == at);  // its first use is this one
+	};
+	cleaned("DecodeRoom(", "member.name = Name::Shown(member.name, member.playerId)", "member.name");
+	cleaned("DecodeJoinRequests(", "request.name = Name::Shown(request.name, request.number)", "request.name");
+	// Nowhere else in the game's side is one read.
+	for (const auto& [file, other] : SourceTree::Code(*root, "src")) {
+		if (file != "src/net/Session.cpp") {
+			for (const auto decode : { "DecodePlayerJoined(", "DecodeRoom(", "DecodeJoinRequests(" }) {
+				Test::Checked();
+				if (count(other, decode) != 0) {
+					Test::Fail(file.c_str(), 0, (std::string{ decode } + " is read here: its names go through Name::Shown in Session.cpp").c_str());
+				}
+			}
+		}
+	}
 }
 
 TEST("name: what is allowed is decided per character")
