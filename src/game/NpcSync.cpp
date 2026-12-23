@@ -1555,6 +1555,7 @@ namespace NpcSync
 					}
 					++madeCounts.adoptedOut;
 					adopted.erase(adoptedIt);
+					KillsIdGone(it->first);
 					if (made.rules.phase == MadeRules::Phase::kShared && !made.rules.goneSaid) {
 						made.rules.goneSaid = true;
 						auto source = made.rules.source;
@@ -4204,6 +4205,10 @@ namespace NpcSync
 					// hook wrote cleared, its graph its AI's), shown again after the save. One we keep from a friend goes
 					// below, as a copy does.
 					if (adopted.contains(copy.actorId)) {
+						if (!copy.OldBody()) {
+							std::scoped_lock h{ heldLock };
+							held.Away(copy.actorId, { key.id, key.spawner });  // still their NPC: its next copy owes the kill
+						}
 						copyByActor.erase(copy.handle.get().get());
 						copy.twin = false;
 						copy.handle = {};
@@ -4239,6 +4244,7 @@ namespace NpcSync
 				RemotePlayers::TakeOut(actor.get(), now);
 				++out;
 			}
+			KillsIdGone(id);
 			if (const auto made = ourMade.find(id); made != ourMade.end()) {
 				if (MadeRules::SayGone(made->second.rules)) {
 					auto source = made->second.rules.source;

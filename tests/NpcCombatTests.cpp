@@ -3,6 +3,7 @@
 #include "FormTranslate.h"
 #include "NpcFates.h"
 #include "ServerFixture.h"
+#include "SourceTree.h"
 #include "game/CopyHealth.h"
 
 #include <algorithm>
@@ -2250,6 +2251,29 @@ TEST("copy health: the answer to a spawn's script's kill ends it while its copy 
 	essential.Answered(7, true);
 	essential.Back(0xFF000BBB, spawn);
 	CHECK(essential.Owes(0xFF000BBB));
+}
+
+// One kept from a friend is no copy we placed, so TakeAwaySpawn never sees it: the ways it leaves our world, in the source.
+TEST("copy health: an NPC kept from a friend leaves nothing noted of its kills under its id as it is taken out")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSync.cpp"));
+	const auto between = [](const std::string& a_code, std::string_view a_from, std::string_view a_to) {
+		const auto from = a_code.find(a_from);
+		REQUIRE(from != std::string::npos);
+		const auto to = a_code.find(a_to, from);
+		REQUIRE(to != std::string::npos);
+		return a_code.substr(from, to - from);
+	};
+	const auto save = between(code, "void BeforeSave()", "\n\t}\n");  // (a session's end clears all of it)
+	// Taken out for a save: what it owes is its next copy's, and is passed on before the copy forgets the id.
+	const auto twin = between(save, "if (adopted.contains(copy.actorId)) {", "copy.actorId = 0;");
+	CHECK(twin.contains("if (!copy.OldBody()) {"));
+	CHECK(twin.contains("held.Away(copy.actorId, { key.id, key.spawner });"));
+	CHECK(between(save, "for (const auto& [id, kept] : adopted) {", "adopted.clear();").contains("KillsIdGone(id);"));
+	// Left our loaded world.
+	CHECK(between(code, "adopted.erase(adoptedIt);", "it = ourMade.erase(it);").contains("KillsIdGone(it->first);"));
 }
 
 TEST("copy health: nothing noted of the kills of one that is gone is the next one's under its id")
