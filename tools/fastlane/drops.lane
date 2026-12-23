@@ -212,16 +212,18 @@ stop bot:stays -- its stand-in would go while the line is cut, and its number be
 wait 8
 dev drops list
 expect reply '^lying=0' -- nothing lies in the session
+set ME 'session status' 'player=([0-9]+)'
+wait until server 'player $ME joined' 5
 set FIVE 'drops drop 5ACE4 5' 'ref=([0-9A-F]{8})' -- five of them dropped
-wait 1
-line down
-wait 4.5
+wait 0.8
+line down -- for some 4 s: over 5 s the server may give our player up before the next try to send reaches it
+wait 2.2
 dev drops
 expect reply ' lying=0 .* reported=1 ' -- told to the server, which can't have heard it yet
 dev drops ref $FIVE
 expect reply 'found=1' -- it is there first
 dev use $FIVE -- taken up again
-wait 1.5
+wait 0.6
 dev drops ref $FIVE
 expect reply 'found=0' -- the game has let go of that number
 dev drops count 5ACE4
@@ -231,7 +233,15 @@ expect reply 'ref=$FIVE$' -- which the game gives the five's old number: the sce
 line up
 wait 12
 expect game none 'the connection to the host ended' -- the line was not down long enough to lose the session
+expect server none 'player $ME left' -- by the server's word too: our game hears of it seconds later
 dev drops list
 expect reply '^lying=1 .*base=0005ACE4 count=3 ' -- three lie in the session, not five
 dev drops count 5ACE4
 expect reply 'count=5$' -- and five are in the bag: eight in all
+dev session leave
+wait 4
+set THREE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE4' -- the three are back in our world
+dev use $THREE
+wait 2
+dev drops count 5ACE4
+expect reply 'count=8$' -- all eight
