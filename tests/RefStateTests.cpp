@@ -590,6 +590,128 @@ TEST("refs: a lever whose script flips its gate ends with the gate as the user's
 	CHECK((run(RefState::kNo, false) == std::pair{ std::uint8_t{ RefState::kNo }, true }));
 }
 
+namespace
+{
+	// A gate here, and the order in which the session's word on it and a death's script (which turns it over) come.
+	struct Gate
+	{
+		RefRules::Book       book;
+		RefRules::AfterDeath deaths;
+		Clock::time_point    t = Clock::now();
+		std::uint8_t         open = RefState::kNo;
+
+		void Word(std::uint8_t a_open)
+		{
+			book.Heard(Door(20, a_open, RefState::kUnknown, RefState::LEVEL_UNKNOWN, 1), 2);
+			Apply();
+		}
+		void Apply()
+		{
+			if (const auto change = RefRules::Plan(*book.Known(20), Door(20, open)); change.open) {
+				open = *change.open ? RefState::kYes : RefState::kNo;
+			}
+			deaths.Said(20);
+		}
+		void Kill()
+		{
+			const auto known = book.Known(20);
+			deaths.Dies(known && known->open == open ? std::vector<std::uint32_t>{ 20 } : std::vector<std::uint32_t>{}, t);
+		}
+		void Script() { open = open == RefState::kYes ? RefState::kNo : RefState::kYes; }
+		// The look after the death, due by now: whether there was one.
+		bool Look(std::chrono::milliseconds a_after)
+		{
+			t += a_after;
+			const auto due = deaths.Due(t);
+			for (const auto id : due.value_or(std::vector<std::uint32_t>{})) {
+				CHECK(id == 20);
+				Apply();
+			}
+			return due.has_value();
+		}
+	};
+}
+
+TEST("refs: a gate a friend's kill opened stays open after the same death's script ran here, whichever came first")
+{
+	using namespace std::chrono_literals;
+	Gate wordFirst;
+	wordFirst.Word(RefState::kYes);
+	wordFirst.Kill();
+	wordFirst.Script();
+	CHECK(wordFirst.open == RefState::kNo);  // the fault: the script found it open and closed it
+	CHECK(!wordFirst.Look(1s));              // its scripts may still run
+	CHECK(wordFirst.deaths.Active());        // and what they do here is not said
+	CHECK(wordFirst.Look(RefRules::SETTLE - 1s));
+	CHECK(wordFirst.open == RefState::kYes);
+	CHECK(!wordFirst.deaths.Active());
+
+	Gate killFirst;
+	killFirst.Kill();
+	killFirst.Script();
+	killFirst.Word(RefState::kYes);
+	CHECK(killFirst.Look(RefRules::SETTLE));
+	CHECK(killFirst.open == RefState::kYes);
+
+	Gate between;  // killed, then the word, then the script
+	between.Kill();
+	between.Word(RefState::kYes);
+	between.Script();
+	CHECK(between.open == RefState::kNo);
+	CHECK(between.Look(RefRules::SETTLE));
+	CHECK(between.open == RefState::kYes);
+}
+
+TEST("refs: a gate the session has closed stays closed after a death's script, and one that is this game's own is left alone")
+{
+	Gate closed;
+	closed.Word(RefState::kNo);
+	closed.Kill();
+	closed.Script();
+	CHECK(closed.open == RefState::kYes);
+	CHECK(closed.Look(RefRules::SETTLE));
+	CHECK(closed.open == RefState::kNo);
+
+	Gate own;  // the session has it closed, but it stood open here before the death: this game's own
+	own.book.Heard(Door(20, RefState::kNo, RefState::kUnknown, RefState::LEVEL_UNKNOWN, 1), 2);
+	own.open = RefState::kYes;
+	own.Kill();
+	CHECK(own.Look(RefRules::SETTLE));
+	CHECK(own.open == RefState::kYes);
+
+	Gate hand;  // our player closed it after the script: theirs, not the script's
+	hand.Word(RefState::kYes);
+	hand.Kill();
+	hand.open = RefState::kNo;
+	hand.deaths.OurHand(20);
+	CHECK(hand.Look(RefRules::SETTLE));
+	CHECK(hand.open == RefState::kNo);
+}
+
+TEST("refs: the look after a death waits for the last of them, and for a paused game")
+{
+	using namespace std::chrono_literals;
+	Gate gate;
+	gate.Word(RefState::kYes);
+	gate.Kill();
+	gate.t += 2s;
+	gate.Kill();  // a second one, whose script turns the gate over after the first look
+	CHECK(gate.Look(1s));
+	CHECK(gate.deaths.Active());
+	gate.Script();
+	CHECK(!gate.Look(1s));
+	CHECK(gate.Look(1s));
+	CHECK(gate.open == RefState::kYes);
+	CHECK(!gate.deaths.Active());
+
+	gate.Kill();
+	gate.deaths.Held(10s);  // a menu open: no script ran
+	gate.Script();
+	CHECK(!gate.Look(10s));
+	CHECK(gate.Look(3s));
+	CHECK(gate.open == RefState::kYes);
+}
+
 TEST("refs: an open state that changes with no event is found between two reads, and one first seen is no change")
 {
 	RefRules::OpenWatch watch;

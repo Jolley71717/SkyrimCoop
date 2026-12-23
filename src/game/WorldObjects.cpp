@@ -69,6 +69,9 @@ namespace WorldObjects
 		RefRules::Pending   pending;
 		RefRules::Again     again;     // reports the server answered busy, to send again
 		RefRules::Settle    settle;    // a friend's use made here: its script runs before the words it caused apply
+		RefRules::AfterDeath afterDeath;  // those killed here on the session's word: its word again after their scripts
+		RefRules::AfterDeath ourDeaths;   // those that died here as ours to run: what their scripts did is said
+		Clock::time_point    lastFrame{};
 		RefRules::OpenWatch watch;     // open states read near our player, for changes no event told of
 		bool                askAgain = false;
 		Clock::time_point   nextRetry{};
@@ -92,6 +95,8 @@ namespace WorldObjects
 			std::uint64_t notTaken = 0;  // our reports the server answered with a refusal (busy, full, refused)
 			std::uint64_t resent = 0;    // ... of them sent again (busy)
 			std::uint64_t settled = 0;   // words held, and changes here not reported, while a friend's use settled
+			std::uint64_t afterDeath = 0;  // references brought to the session's word again after a death's scripts
+			std::uint64_t deathSaid = 0;   // ... and said to it, moved by the scripts of one that died here
 			std::uint64_t scanned = 0;   // open-state changes found by the scan, not by an event
 			// game writes made off the game's main thread (the tick: GameThread.h); from SKSE's save message too
 		};
@@ -605,6 +610,9 @@ namespace WorldObjects
 			}
 			const auto shares = RefRules::Of(FactsOf(ref));
 			const auto change = RefRules::Plan(a_want, RefRules::Shared(Read(ref), shares));
+			if (a_want.open != RefState::kUnknown) {
+				afterDeath.Said(a_want.refId);
+			}
 			if (!change.Any()) {
 				++counts.same;
 				return true;
@@ -1237,14 +1245,52 @@ namespace WorldObjects
 			if (!within.open && !within.lock) {
 				return;
 			}
-			if (part == RefRules::Part::kOpen && !a_event.byOurPlayer && settle.Active(a_now)) {
-				++counts.settled;  // the replayed script's doing: the user's game reports what it did
+			if (part == RefRules::Part::kOpen && a_event.byOurPlayer) {
+				afterDeath.OurHand(a_event.ref);
+			}
+			if (part == RefRules::Part::kOpen && !a_event.byOurPlayer && (settle.Active(a_now) || (afterDeath.Active() && !ourDeaths.Active()))) {
+				++counts.settled;  // the replayed script's doing: the user's game (or the dead one's runner's) reports what it did
 				return;
 			}
 			if (!RefRules::Reports(a_event.byOurPlayer, Distance(Player(), ref))) {
 				return;
 			}
 			Offer(RefRules::Shared(Read(ref), within), a_send, a_now);
+		}
+
+		// The deaths whose scripts have run (RefRules::AfterDeath). Ours first: what they moved is the session's word then.
+		void LookAfterDeaths(const SendFn& a_send, Clock::time_point a_now)
+		{
+			if (ourDeaths.Due(a_now)) {
+				for (const auto& word : book.OpenWords()) {
+					const auto ref = Find(word.refId);
+					if (!ref || !ref->Is3DLoaded() || ref->IsDisabled() || Distance(Player(), ref) > RefRules::DEATH_REACH) {
+						continue;
+					}
+					const auto read = RefRules::Shared(Read(ref), RefRules::Within(RefRules::Of(FactsOf(ref)), RefRules::Part::kOpen));
+					if (book.News(read)) {
+						++counts.deathSaid;
+						logs::info("World: {:08X} ({}) {} here since an NPC of ours died: said", word.refId, RefRules::KindName(FactsOf(ref)),
+							read.open == RefState::kYes ? "opened" : "closed");
+						Offer(read, a_send, a_now);
+					}
+				}
+			}
+			for (const auto id : afterDeath.Due(a_now).value_or(std::vector<std::uint32_t>{})) {
+				const auto word = book.Known(id);
+				const auto ref = Find(id);
+				if (!word || word->open == RefState::kUnknown || !ref || !ref->Is3DLoaded()) {
+					continue;
+				}
+				const RefState want{ .refId = id, .open = word->open };  // its lock is not the scripts' doing
+				if (RefRules::Plan(want, Read(ref)).open) {
+					++counts.afterDeath;
+					logs::info("World: {:08X} ({}) {} here by the scripts of an NPC the session has dead: the session's word again", id,
+						RefRules::KindName(FactsOf(ref)), word->open == RefState::kYes ? "closed" : "opened");
+					pending.Add(want);
+					nextRetry = {};
+				}
+			}
 		}
 
 		// A held or refused report read again: the parts it was about, as the reference reads them now.
@@ -1512,6 +1558,8 @@ namespace WorldObjects
 			pending.Clear();
 			again.Clear();
 			settle.Clear();
+			afterDeath.Clear();
+			ourDeaths.Clear();
 			watch.Clear();
 			TakeQueue();  // what happened before is in the world as it is, not news
 			// What a use did, either way: of the world before. Items still lent stay with a stand-in that is gone by now
@@ -1559,6 +1607,12 @@ namespace WorldObjects
 	void Frame(const SendFn& a_send)
 	{
 		const auto now = Clock::now();
+		const auto ui = RE::UI::GetSingleton();
+		if (!LocalPlayer::InWorld() || (ui && ui->GameIsPaused())) {
+			afterDeath.Held(now - lastFrame);
+			ourDeaths.Held(now - lastFrame);
+		}
+		lastFrame = now;
 		if (!LocalPlayer::InWorld()) {
 			return;  // a loading screen, the main menu: the events wait in the queue (up to MAX_QUEUED)
 		}
@@ -1609,6 +1663,7 @@ namespace WorldObjects
 			++counts.resent;
 			LookAgain(parts, a_send, now);
 		}
+		LookAfterDeaths(a_send, now);
 		// The words that wait: for their reference to load, or for a friend's use made here to settle.
 		if (now >= nextRetry && pending.Size() != 0 && !settle.Active(now)) {
 			nextRetry = now + RefRules::RETRY_EVERY;
@@ -1617,6 +1672,29 @@ namespace WorldObjects
 					pending.Remove(want.refId);
 				}
 			}
+		}
+	}
+
+	void KillsOnWord()
+	{
+		const auto now = Clock::now();
+		if (!installed || afterDeath.Fresh(now)) {
+			return;
+		}
+		std::vector<std::uint32_t> same;
+		for (const auto& word : book.OpenWords()) {
+			const auto ref = Find(word.refId);
+			if (ref && ref->Is3DLoaded() && RefRules::OpenOf(static_cast<int>(RE::BGSOpenCloseForm::GetOpenState(ref))) == word.open) {
+				same.push_back(word.refId);
+			}
+		}
+		afterDeath.Dies(same, now);
+	}
+
+	void DiedAsOurs()
+	{
+		if (installed) {
+			ourDeaths.Dies({}, Clock::now());
 		}
 	}
 
@@ -1857,11 +1935,11 @@ namespace WorldObjects
 			}
 			const auto seen = mirror.Read();
 			return std::format("installed={} book={} outstanding={} pending={} held={} events={} sent={} paced={} heard={} applied={} same={} waited={} stale={} "
-							   "dropped={} uses={}/{}/{} lastRefused={} asks={} notTaken={} resent={} settled={} scanned={} watched={} eventsDropped={} offmain={}",
+							   "dropped={} uses={}/{}/{} lastRefused={} asks={} notTaken={} resent={} settled={} scanned={} afterDeath={}/{} watched={} eventsDropped={} offmain={}",
 				installed ? 1 : 0, book.Size(), book.Outstanding(), pending.Size(), outbox.Held(), Counted(counts.events), Counted(counts.sent), Counted(counts.paced),
 				Counted(counts.heard), Counted(counts.applied), Counted(counts.same), Counted(counts.waited), Counted(counts.stale), Counted(pending.Dropped()),
 				Counted(counts.usesSent), Counted(counts.usesMade), Counted(counts.usesRefused), lastRefused, Counted(counts.asks), Counted(counts.notTaken),
-				Counted(counts.resent), Counted(counts.settled), Counted(counts.scanned), watch.Size(), Counted(dropped), Counted(MainThread::OffThread())) +
+				Counted(counts.resent), Counted(counts.settled), Counted(counts.scanned), Counted(counts.afterDeath), Counted(counts.deathSaid), watch.Size(), Counted(dropped), Counted(MainThread::OffThread())) +
 			       // what uses did: lent=sent/kept/here/back/gone/out/moved/undone (items our uses lent; named, never lent;
 			       // lent here to stand-ins, taken back, not there to take back, still out, handed on by the stand-in's run,
 			       // of them taken back out of a holder the session shares), effects=captured/cut/batches/early (our uses';

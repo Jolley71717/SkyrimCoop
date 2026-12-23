@@ -32,6 +32,11 @@ namespace WorldObjects
 	// and asks for every kept word again after a load. a_send sends one packet on the reliable channel.
 	void Frame(const SendFn& a_send);
 
+	// An NPC is about to be killed here on the session's word, or died here as ours to run: its scripts may move a gate
+	// (RefRules::AfterDeath; docs/DESIGN.md, "Gates a death opens"). Main thread.
+	void KillsOnWord();
+	void DiedAsOurs();
+
 	// From the session: its word on a reference (kRemoteRefState), and a friend's use of a mechanism (kRemoteActivate).
 	void Heard(const Protocol::RefState& a_state);
 	void Used(const Protocol::Activation& a_use);

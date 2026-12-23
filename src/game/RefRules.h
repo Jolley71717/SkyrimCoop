@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 // Doors, locks and mechanisms as one class (docs/DESIGN.md, "Doors, locks and mechanisms"): which of a reference's
@@ -374,6 +375,18 @@ namespace RefRules
 			return it == known.end() ? std::nullopt : std::optional{ it->second };
 		}
 
+		// Every reference whose open state the session has said.
+		[[nodiscard]] std::vector<RefState> OpenWords() const
+		{
+			std::vector<RefState> out;
+			for (const auto& [id, state] : known) {
+				if (state.open != RefState::kUnknown) {
+					out.push_back(state);
+				}
+			}
+			return out;
+		}
+
 		[[nodiscard]] std::size_t Size() const { return known.size(); }
 		[[nodiscard]] std::size_t Outstanding() const { return outstanding.size(); }
 
@@ -573,6 +586,88 @@ namespace RefRules
 
 	private:
 		Clock::time_point until{};
+	};
+
+	// An NPC dies here and its death's scripts run a moment later (Papyrus): its own, its quest aliases'. Some of them
+	// activate a gate, and activating one turns it over (+1D9590, ID 14284 on 1.6 and later: an open one closes), so what they leave
+	// depends on how it stood.
+	//
+	// Killed on the session's word (dead before our player came, or a copy whose runner said it died), the same scripts
+	// ran in the game it died in, and the session's word on the gate is what came of them: a gate that friend's kill
+	// opened, found open here, would be closed again by the script, with nobody left to open it. So what read as the
+	// session says just before the death, or was brought to its word while the scripts ran, is brought to the session's
+	// word again SETTLE later, whichever word that is: one the session has closed stays closed. What read otherwise
+	// before is this game's own, as ever. Until then an open state that changes here without our player's hand is not
+	// reported (Settle's rule).
+	//
+	// Died here as ours to run: its scripts' doing here is the word the others are to hear, also from further off than
+	// REPORT_REACH (an archer's kill across a hall), up to DEATH_REACH: read SETTLE later, by its own AfterDeath.
+	inline constexpr float DEATH_REACH = 4096.0f;
+
+	class AfterDeath
+	{
+	public:
+		// One dies now; a_same: the references that read as the session says at this moment.
+		void Dies(const std::vector<std::uint32_t>& a_same, Clock::time_point a_now)
+		{
+			same.insert(a_same.begin(), a_same.end());
+			if (!active) {
+				active = true;
+				due = a_now + SETTLE;
+			}
+			last = a_now;
+		}
+
+		// Reads as the session says now: its word was put on it, or found so.
+		void Said(std::uint32_t a_refId)
+		{
+			if (active) {
+				same.insert(a_refId);
+			}
+		}
+
+		// Our player's own hand moved it since: not the scripts' doing.
+		void OurHand(std::uint32_t a_refId) { same.erase(a_refId); }
+
+		// From a death until the last look after it was taken (Due).
+		[[nodiscard]] bool Active() const { return active; }
+		// Whether one died here so lately that no script of its has run: what read as the session says is noted already.
+		[[nodiscard]] bool Fresh(Clock::time_point a_now) const { return active && a_now - last < std::chrono::milliseconds(10); }
+
+		// The references to look at again, once their scripts have run; none yet: nullopt. One that died meanwhile keeps
+		// them for another look, SETTLE after it.
+		std::optional<std::vector<std::uint32_t>> Due(Clock::time_point a_now)
+		{
+			if (!active || a_now < due) {
+				return std::nullopt;
+			}
+			std::vector<std::uint32_t> out(same.begin(), same.end());
+			if (last + SETTLE > a_now) {
+				due = last + SETTLE;
+			} else {
+				Clear();
+			}
+			return out;
+		}
+
+		// Time in which no script ran (a menu that pauses the game, a loading screen): it doesn't count.
+		void Held(Clock::duration a_for)
+		{
+			due += a_for;
+			last += a_for;
+		}
+
+		void Clear()
+		{
+			same.clear();
+			active = false;
+		}
+
+	private:
+		std::unordered_set<std::uint32_t> same;
+		Clock::time_point                 due{};
+		Clock::time_point                 last{};
+		bool                              active = false;
 	};
 
 	// Open states that change with no event: the engine is not known to send TESOpenCloseEvent for every kind (an

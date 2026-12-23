@@ -33,6 +33,7 @@
 #include "game/StateBuffer.h"
 #include "game/VtableHook.h"
 #include "game/Water.h"
+#include "game/WorldObjects.h"
 
 #include <array>
 #include <atomic>
@@ -1758,6 +1759,7 @@ namespace NpcSync
 								} else {
 									logs::warn("NPCs: {:08X} is dead in the session and still lives here: killed again (try {} of {})", key.id, tries, CopyHealth::KILL_TRIES);
 								}
+								WorldObjects::KillsOnWord();
 								OnWord word;  // the session's word (a copy's kill passes the kill hook as its runner's death does)
 								if (tries % 2 == 1) {
 									actor->KillImpl(by.get(), 0.0f, true, false);
@@ -2690,6 +2692,7 @@ namespace NpcSync
 						const bool killMove = npc.killMoveAt && a_now - *npc.killMoveAt <= 3s;
 						const Protocol::NpcDeath death{ .key = key, .killer = KillerOf(actor.get(), npc, a_now), .flags = static_cast<std::uint8_t>(killMove ? Protocol::kDeathKillMove : 0) };
 						deaths.deaths.push_back(death);
+						WorldObjects::DiedAsOurs();
 						sessionDead[key] = death;
 						ourDeaths.insert(key);
 						if (deathsSaid.size() < 256) {
@@ -2841,6 +2844,7 @@ namespace NpcSync
 						RE::NiPointer<RE::Actor> hold;
 						const auto               by = death != sessionDead.end() ? ActorOfPlayer(death->second.killer, hold) : nullptr;
 						logs::info("NPCs: copy {:08X} of {:08X} killed: its runner (player {}) said it died", one.id, one.key.id, one.runner);
+						WorldObjects::KillsOnWord();
 						OnWord word;
 						actor->KillImpl(by, 0.0f, true, false);
 					}
