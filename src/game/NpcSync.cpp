@@ -3337,10 +3337,6 @@ namespace NpcSync
 				run.killMoveAt = now;
 			}
 			if (script && scriptKill == CopyHealth::ScriptKill::kKillEssential) {
-				if (!theirs) {
-					// It asks the engine for no new killer: one kept of a kill refused before (+6779C0) would be named for this one.
-					actor->GetActorRuntimeData().myKiller.reset();
-				}
 				actor->KillImmediate();  // the kill that ignores the essential flag (a KillEssential's, there)
 			} else if (killing && (script || !actor->IsEssential())) {
 				const OnWord word;  // the friend's: with no stand-in of theirs here it names no killer, and is still theirs

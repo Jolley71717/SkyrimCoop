@@ -80,8 +80,11 @@ wait until game 'Players: player 4 left' 10
 step murder
 need game
 dev console 00013488.moveto player -- set-up: the trader's sister
+dev console 00013482.moveto player -- the two who stand up to a murderer, back beside our player
+dev console 00013489.moveto player
 wait 3
 expect engine 00013488 3d == 1 10
+expect engine 00013482 3d == 1 10
 bot old --radius 60 --seconds 45 --do '7:claim:13488;7.5:keep:13488:1347B;14:died:13488:1' -- her game says our player killed her
 wait until bot:old 'owner 00013488 player 5 .ours.' 20
 wait until game 'NPCs: copy 00013488 of 00013488 killed' 30
