@@ -38,7 +38,7 @@ public class FakeSkyrimGame
 	string token, logPath;
 	public string LogPath { get { return logPath; } }
 	public volatile bool crashed;  // from the next command on it answers nothing and takes no connection
-	bool joined, aim = true;
+	bool joined, aim = true, passing, looking;
 	int looks, onces;  // onces: how often `fake once` came
 	string smooth = "good";
 	int reads, goneIn;
@@ -189,13 +189,13 @@ public class FakeSkyrimGame
 			if (w.Length >= 3 && w[1] == "ground") { ground = c.Substring(c.IndexOf("ground ") + 7); return "ground"; }
 			if (w.Length == 3 && w[1] == "smooth") { smooth = w[2]; return "smooth " + smooth; }
 			if (w.Length == 3 && w[1] == "jump") { jump = w[2] == "off" ? null : w[2].Split(','); jumpAt = 0; return "jump"; }
-			if (w.Length == 3 && w[1] == "aim") { aim = w[2] == "on"; looks = 0; return "aim " + w[2]; }
+			if (w.Length == 3 && w[1] == "aim") { aim = w[2] != "off"; passing = w[2] == "passing"; looks = 0; return "aim " + w[2]; }
 			if (w.Length >= 3 && w[1] == "log") { Log(c.Substring(c.IndexOf("log ") + 4)); return "logged"; }
 			if (w.Length == 3 && w[1] == "gone") { goneIn = int.Parse(w[2]); gone = false; return "gone in " + w[2]; }
 			if (w.Length >= 3 && w[1] == "leads") { next = c.Substring(c.IndexOf("leads ") + 6); return "leads"; }
 			if (w.Length == 2 && w[1] == "crash") { crashed = true; return "crashing"; }
 			if (w.Length == 2 && w[1] == "onces") { return "onces=" + onces; }
-			return "error: fake set <field> <value> | fake smooth good|back|still | fake aim on|off | fake log <line>";
+			return "error: fake set <field> <value> | fake smooth good|back|still | fake aim on|off|passing | fake log <line>";
 		case "describe":
 			if (w.Length < 2) { return "error: usage"; }
 			var what = c.Substring(9).Trim().ToLowerInvariant();
@@ -205,12 +205,12 @@ public class FakeSkyrimGame
 			if (what == "name:horse" || what == "1abcd" || what == "0001abcd") { return "what=name found=1 id=0001ABCD 3d=1 rider=none mounted=0"; }
 			return "what=" + what + " found=0";
 		case "lookat":
-			if (w.Length >= 2 && w[1] == "stop") { return "stopped looking"; }  // the view stays where it turned to
-			if (w.Length >= 2 && (w[1] == "0001ABCD" || w[1] == "FF000801")) { looks++; return "looking at " + w[1]; }
+			if (w.Length >= 2 && w[1] == "stop") { looking = false; return "stopped looking"; }  // the view stays where it turned to
+			if (w.Length >= 2 && (w[1] == "0001ABCD" || w[1] == "FF000801")) { looks++; looking = true; return "looking at " + w[1]; }
 			return "error: no such reference";
 		case "pickinfo":
 			if (w.Length != 2) { return "error: usage: pickinfo <refHex>"; }
-			return "ref=" + w[1] + " loaded3D=1 player=150 pick: target=" + (aim && looks >= 2 ? w[1] : "none") + " targetActor=none grab=none hit=(0,0,0)";
+			return "ref=" + w[1] + " loaded3D=1 player=150 pick: target=" + (aim && looks >= 2 && (looking || !passing) ? w[1] : "none") + " targetActor=none grab=none hit=(0,0,0)";
 		case "console":
 			if (c == "console qqq" && process != null) { File.AppendAllText(skseLog, lastWords + "\n"); if (joined && goodbye != null) { Log("Session: ended, the game quits" + goodbye); } joined = false; crashed = true; File.WriteAllText(skseLog + ".end", ""); return "ran"; }
 			if (c == "console set WEEnabled to 0" && !stuckSwitch) { weOn = "0"; }
@@ -587,6 +587,20 @@ need game
 dev 'fake aim on' -- as it was, for the cases after this one
 "@
 	Test-Case 'an aim never on its reference: FAIL, exit 1, the rest of the step not run' @($aimFail) 1 @('FAIL.*never on') @('PASS.*not pressed')
+
+	# On the thing only while the view turns: the game takes what the crosshair is on as the button is let go.
+	$aimPassing = Write-Lane 'aim-passing' @"
+title a crosshair that only passes over the thing is no aim
+step one
+need game
+dev 'fake aim passing'
+aim name:horse 4 -- only passed over
+press name:horse dev where -- not pressed
+step two
+need game
+dev 'fake aim on' -- as it was, for the cases after this one
+"@
+	Test-Case 'a crosshair that only passes over the thing: FAIL, exit 1, nothing pressed' @($aimPassing) 1 @('FAIL.*only passed over') @('PASS.*not pressed')
 
 	$missing = Write-Lane 'missing' @"
 title a set that finds nothing is a FAIL and stops its step

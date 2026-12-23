@@ -164,6 +164,7 @@ dev console coc RiverwoodSleepingGiantInn -- set-up: back to the inn
 wait 6
 expect engine 14 3d == 1 60
 expect engine 00013486 3d == 1 20
+dev console player.removeallitems -- set-up: the bag holds the seven of before
 dev console player.additem 0005ACE4 1 -- set-up
 wait 1
 set THEFT 'drops drop 5ACE4 1' 'ref=([0-9A-F]{8})'
@@ -181,7 +182,10 @@ dev walkto $THEFT 0.6 70 6 -- up to it: the game takes nothing from further off
 wait 5
 aim $THEFT 10
 press $THEFT pad button a -- our player steals it before the people of the inn
-wait 5
+wait 2
+dev drops count 5ACE4
+expect reply 'count=1$' -- it is in the bag: without it there is no theft to see
+wait 3
 dev peace -- for the record only: it read bounty=0 5 s after a theft that was seen (it may be booked only once the witness has told of it), so no check here is made of it
 expect engine 14 combat == 1 20 -- and the fight: a theft seen is what starts it here
 expect engine 00013486 combat == 1 20
