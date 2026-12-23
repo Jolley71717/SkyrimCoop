@@ -540,7 +540,6 @@ namespace Followers
 			ShowAll();
 			Undo();
 		}
-		ForgetWorld();
 	}
 
 	void Clear()

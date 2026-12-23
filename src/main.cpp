@@ -26,6 +26,8 @@
 #include "game/Keeps.h"
 #include "game/FriendMarkers.h"
 #include "game/HostWorld.h"
+#include "game/LoadCall.h"
+#include "game/LoadRules.h"
 #include "game/LooseObjects.h"
 #include "game/GameThread.h"
 #include "game/LoadOrder.h"
@@ -183,6 +185,71 @@ namespace
 		}
 	}
 
+	LoadRules::Watch load;  // main thread: SKSE's messages, the game's load and the frame
+
+	// The world our player is in goes, for a save that is loading: called as the game empties it (LoadCall), so never for a load it
+	// refuses. Whatever a module must put back or let go of before a load goes here, not under kPreLoadGame.
+	void LeaveWorld()
+	{
+		if (!load.Died()) {
+			Session::WorldGone("another save is loaded");
+		}
+		NewGame::Loading();  // whether it is in the opening is read once it is up
+		HostWorld::Loading(load.Name());  // whose save it is
+		PathTo::ForgetWorld("a load");  // the player let go: never AI-driven into the loaded world
+		Riding::ForgetWorld();
+		Furniture::ForgetWorld();
+		Pairs::ForgetWorld();
+		Downed::ForgetWorld();
+		Duels::ForgetWorld(false);
+		ControlsBack::ForgetWorld();
+		WayBack::ForgetWorld();
+		Knocks::ForgetWorld();
+		Minds::ForgetWorld();
+		Dragons::ForgetWorld();
+		Changes::ForgetWorld();
+		LooseObjects::ForgetWorld();
+		Bodies::ForgetWorld();
+		Shots::ForgetWorld();
+		Party::ForgetWorld();
+		SkillXp::ForgetWorld();
+		PlayerHits::ForgetWorld();
+		Beasts::ForgetWorld();  // an NPC changed for a friend's game: its record is its own again before the load
+		Followers::BeforeLoad();  // undone in this world first
+		Followers::ForgetWorld();
+		NpcSync::ForgetWorld();
+		Crime::ForgetWorld();
+		RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
+		MapShare::AfterLoad();            // no read of our map across the load is news
+		WorldRecord::BeforeLoad();        // a load that fails even so leaves this world's record standing
+		SharedRolls::BeforeLoad();        // the levelled NPCs a load rolls are the game's
+		LootSync::BeforeLoad(load.Name());  // which of our moves were on their way as it was made is known by its name
+		QuestSync::BeforeLoad();          // no quest alias record is left rewritten for a run into the load
+		Conversations::BeforeLoad();      // friends' lines' sounds and subtitles go with the world
+	}
+
+	// Our player is in the save's world. a_worked false: the load failed with the old world given up (no such load is known), or
+	// the game's word of that is not heard: those that keep something of the old world are told.
+	void LoadedWorld(bool a_worked)
+	{
+		SharedRolls::AfterLoad();
+		RemotePlayers::AfterLoad();  // any stand-in the save brought back goes
+		const bool other = WorldRecord::AfterLoad(a_worked, HostWorld::Loaded(a_worked), Session::Active());  // we host and this is another world: the session's doors and traps are not its
+		NewGame::Loaded(a_worked);  // which world the save says it is: another one, or none said, is not the new game begun together
+		WorldObjects::AfterLoad(other);  // the loaded world's doors are the save's: the session's words are asked for again
+		Keeps::AfterLoad();          // the script engine's functions that take from our player are asked about again
+		QuestSync::AfterLoad(a_worked);  // ... and its quests: the host says them again, a friend asks for the session's
+		QuestRewards::AfterLoad(a_worked);  // ... and its quest rewards: what our player got before is of another world
+		WorldClock::AfterLoad();     // ... and its clock: the save's day count and timescale, lined up with the owner's again
+		Rest::AfterLoad();
+		Conversations::AfterLoad();  // ... and our conversation, read afresh
+		LootSync::AfterLoad(a_worked);  // ... and its loot: the save's ledger, the session's moves it lacks asked for
+		DropSync::AfterLoad(a_worked);  // ... and its dropped items: the save's record, told to the session
+		MapShare::AfterLoad();       // what the session found goes on the loaded save's map
+		Pickups::AfterLoad();        // ... and what players took from the world: the session's asked for again
+		Traps::AfterLoad(other);     // ... and its traps: the session's words asked for again
+	}
+
 	// A world started anew with no save loaded: SKSE's kNewGame, or a coc from the main menu after our player was in a world
 	// (a new game is started by the main menu's own StartNewGame callback, +958690, which only its button reaches; a coc
 	// from the main menu goes round it, and the rig, which reaches a host's new world so, heard no new world after one:
@@ -226,7 +293,7 @@ namespace
 		WorldClock::AfterLoad();
 		Rest::AfterLoad();
 		Conversations::AfterLoad();
-		LootSync::AfterLoad();
+		LootSync::AfterLoad(true);
 		DropSync::NewGame();
 		MapShare::AfterLoad();
 		Pickups::NewGame();
@@ -238,7 +305,6 @@ namespace
 	// world our player is in is a new one (main thread: the frame and SKSE's messages).
 	bool everInWorld = false;
 	bool mainMenuSince = false;
-	bool loadingSave = false;  // between kPreLoadGame and kPostLoadGame: the main menu up then is a load's, never a coc's
 	bool saving = false;       // from kSaveGame to the next frame: the hang watch's save (SKSE sends nothing after a save)
 
 	void WatchNewWorld()
@@ -246,7 +312,7 @@ namespace
 		const bool inWorld = LocalPlayer::InWorld();
 		if (!inWorld) {
 			const auto ui = RE::UI::GetSingleton();
-			if (everInWorld && !loadingSave && ui && ui->IsMenuOpen(RE::MainMenu::MENU_NAME)) {
+			if (everInWorld && !load.Loading() && ui && ui->IsMenuOpen(RE::MainMenu::MENU_NAME)) {
 				if (!std::exchange(mainMenuSince, true)) {
 					Session::WorldGone("back at the main menu");
 					SharedRolls::RevertCoSave();  // that world is gone, and no co-save is read for one a coc starts
@@ -259,7 +325,7 @@ namespace
 			mainMenuSince = false;
 			NewWorld("in a world from the main menu with no save loaded: a coc");
 		}
-		if (!loadingSave) {
+		if (!load.Loading()) {
 			HostWorld::Playing();
 		}
 	}
@@ -422,6 +488,11 @@ namespace
 		Bring::Install();  // the key that asks every friend to come to us (says why if not)
 		Rest::Install();  // the key that agrees to a friend's sleep or wait (says why if not)
 		SaveGuard::Install();  // a death loads only a save of the character playing (says why if not)
+		LoadCall::Install([] {
+			if (load.Leaves()) {
+				LeaveWorld();
+			}
+		});  // a load the game refuses undoes nothing of ours (says why if not)
 		SaveCall::Install(DropSync::AfterSave);  // our items lying in a session are in our saves (says why if not)
 		LocalPlayer::NoteDefaultName();
 		NoFirstRunPrompts();
@@ -460,75 +531,39 @@ namespace
 		case SKSE::MessagingInterface::kPreLoadGame:
 			HangWatch::SetSaveOrLoad(HangWatch::Phase::kLoad);
 			mainMenuSince = false;  // a load: its world is said by kPostLoadGame
-			loadingSave = true;
 			// Which save is loaded: the line a report of "an old save" is read by.
 			// A dead player's game loads its last save by itself: the line says so.
 			{
 				const auto player = RE::PlayerCharacter::GetSingleton();
 				const bool died = player && player->Is3DLoaded() && player->IsDead();
 				logs::info("Load: about to load \"{}\"{}", MessageText(a_msg), died ? " (our player is dead)" : "");
-				if (!died) {
-					Session::WorldGone("another save is loaded");
+				// Not here is anything let go: the game may refuse the save yet (LoadCall.h). Only when its own word is not heard.
+				if (load.Asked(MessageText(a_msg), died, LoadCall::Installed())) {
+					LeaveWorld();
 				}
 			}
-			NewGame::Loading();  // whether it is in the opening is read once it is up
-			HostWorld::Loading(MessageText(a_msg));  // whose save it is
-			PathTo::ForgetWorld("a load");  // the player let go: never AI-driven into the loaded world
-			Riding::ForgetWorld();
-			Furniture::ForgetWorld();
-			Pairs::ForgetWorld();
-			Downed::ForgetWorld();
-			Duels::ForgetWorld(false);
-			ControlsBack::ForgetWorld();
-			WayBack::ForgetWorld();
-			Knocks::ForgetWorld();
-			Minds::ForgetWorld();
-			Dragons::ForgetWorld();
-			Changes::ForgetWorld();
-			LooseObjects::ForgetWorld();
-			Bodies::ForgetWorld();
-			Shots::ForgetWorld();
-			Party::ForgetWorld();
-			SkillXp::ForgetWorld();
-			PlayerHits::ForgetWorld();
-			Beasts::ForgetWorld();  // an NPC changed for a friend's game: its record is its own again before the load
-			Followers::BeforeLoad();  // undone in this world first: a load that fails leaves it standing
-			NpcSync::ForgetWorld();
-			Crime::ForgetWorld();
-			RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
-			MapShare::AfterLoad();            // no read of our map across the load is news
-			WorldRecord::BeforeLoad();        // a load that fails leaves this world, and its record, standing
-			SharedRolls::BeforeLoad();        // the levelled NPCs a load rolls are the game's
-			LootSync::BeforeLoad(MessageText(a_msg));  // which of our moves were on their way as it was made is known by its name
-			QuestSync::BeforeLoad();          // no quest alias record is left rewritten for a run into the load
-			Conversations::BeforeLoad();      // friends' lines' sounds and subtitles go with the world
 			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
-		{
 			HangWatch::SetSaveOrLoad(HangWatch::Phase::kPlay);
 			mainMenuSince = false;
-			loadingSave = false;
 			// data is not a pointer here: it is whether the load worked.
 			logs::info("Load: {}", a_msg->data ? "done" : "failed");
-			SharedRolls::AfterLoad();
-			RemotePlayers::AfterLoad();  // any stand-in the save brought back goes
-			const bool other = WorldRecord::AfterLoad(a_msg->data != nullptr, HostWorld::Loaded(a_msg->data != nullptr), Session::Active());  // we host and this is another world: the session's doors and traps are not its
-			NewGame::Loaded(a_msg->data != nullptr);  // which world the save says it is: another one, or none said, is not the new game begun together
-			WorldObjects::AfterLoad(other);  // the loaded world's doors are the save's: the session's words are asked for again
-			Keeps::AfterLoad();          // the script engine's functions that take from our player are asked about again
-			QuestSync::AfterLoad(a_msg->data != nullptr);  // ... and its quests: the host says them again, a friend asks for the session's
-			QuestRewards::AfterLoad(a_msg->data != nullptr);  // ... and its quest rewards: what our player got before is of another world
-			WorldClock::AfterLoad();     // ... and its clock: the save's day count and timescale, lined up with the owner's again
-			Rest::AfterLoad();
-			Conversations::AfterLoad();  // ... and our conversation, read afresh
-			LootSync::AfterLoad(a_msg->data != nullptr);  // ... and its loot: the save's ledger, the session's moves it lacks asked for
-			DropSync::AfterLoad(a_msg->data != nullptr);  // ... and its dropped items: the save's record, told to the session
-			MapShare::AfterLoad();       // what the session found goes on the loaded save's map
-			Pickups::AfterLoad();        // ... and what players took from the world: the session's asked for again
-			Traps::AfterLoad(other);     // ... and its traps: the session's words asked for again
+			switch (load.End(a_msg->data != nullptr)) {
+			case LoadRules::Ended::kLoaded:
+				if (!load.Left()) {
+					logs::warn("Load: it worked, but the game was not seen to empty the world for it: what we keep of the old one was let go by SKSE's revert alone");
+				}
+				LoadedWorld(true);
+				break;
+			case LoadRules::Ended::kBroken:
+				LoadedWorld(false);
+				break;
+			case LoadRules::Ended::kKept:
+				logs::info("Load: refused before it took our player's world: all we know of that world stays");
+				break;
+			}
 			CheckSteam();
 			break;
-		}
 		case SKSE::MessagingInterface::kNewGame:
 			mainMenuSince = false;
 			NewGame::Began();  // in the opening from its first frame
@@ -712,8 +747,8 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 831 bytes today, 103 + 33 + 34 + 34 + 42
-	// + 28 + 28 + 42 + 14 + 14 + 28 + 70 + 134 + 43 + 114 + 14 + 42 + 14, by part in docs/PROTOCOL-049.md, "The trampoline"; the hooks of tables
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 845 bytes today, 103 + 33 + 34 + 34 + 42
+	// + 28 + 28 + 42 + 14 + 14 + 28 + 70 + 134 + 43 + 114 + 14 + 42 + 14 + 14, by part in docs/PROTOCOL-049.md, "The trampoline"; the hooks of tables
 	// need none. Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(1024);
