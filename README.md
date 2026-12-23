@@ -34,6 +34,7 @@ Found a bug or have an idea? Use the [bug form](https://github.com/Jolley71717/S
 ## For the curious
 
 - [docs/DESIGN.md](docs/DESIGN.md): how it is meant to work, and the decisions made so far.
+- [docs/PROTOCOL-049.md](docs/PROTOCOL-049.md): the numbers protocol 49 takes: messages, records of the co-save, room for hooks.
 - [docs/PORTING.md](docs/PORTING.md): what comes over from F4Multiplayer and what has to be written again for Skyrim.
 - [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md): setting up a game to develop against.
 - [CONTRIBUTING.md](CONTRIBUTING.md): building, testing and sending a change.

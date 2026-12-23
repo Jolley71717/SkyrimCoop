@@ -397,59 +397,59 @@ namespace Protocol
 		kMadeEffects = 100,  // client -> server -> the NPC's runner alone, reliable: our player's own enchantments' and poisons' effects on copies
 		kLooks = 101,        // both ways: an effect that took hold here on an NPC or our player, for its look; the server names the sender
 		kAllies = 102,       // both ways, reliable: the NPCs a game runs that follow its player, all of them; the server names the player
-		kTriggersDone = 160,  // server -> one game, reliable: the trigger areas the group has set off (to a joiner and an asker)
-		kAskTriggers = 161,   // client -> server, reliable: send me those again (after a load)
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
-		kRoomWord = 104,      // client -> server, reliable: our word on the waiting room of a new game together (the host opens it; anyone is ready)
-		kRoom = 105,          // server -> everyone, reliable: the waiting room: open, started, who is in it and who is ready
-		kRoomStart = 106,     // host -> server, reliable: start the new game; server -> everyone: start it now (the run named)
-		kApart = 107,         // client -> server, reliable: our game leaves the session's world for its own opening, or is back; server ->
-		                      // everyone: that player's game did (to itself: the world follows)
-		kName = 108,          // client -> server, reliable: our name is another now (the character made, or another save's); server -> the others: that player's
-		kBring = 109,        // reliable: an ask (to all the others) to come to the asker, or a friend's answer (to the asker alone); the server names the sender
+		// Protocol 49, from here on by number; what is taken and what is free: docs/PROTOCOL-049.md.
+		kRoomWord = 104,          // client -> server, reliable: our word on the waiting room of a new game together (the host opens it; anyone is ready)
+		kRoom = 105,              // server -> everyone, reliable: the waiting room: open, started, who is in it and who is ready
+		kRoomStart = 106,         // host -> server, reliable: start the new game; server -> everyone: start it now (the run named)
+		kApart = 107,             // client -> server, reliable: our game leaves the session's world for its own opening, or is back; server -> everyone: that player's game did (to itself: the world follows)
+		kName = 108,              // client -> server, reliable: our name is another now (the character made, or another save's); server -> the others: that player's
+		kBring = 109,             // reliable: an ask (to all the others) to come to the asker, or a friend's answer (to the asker alone); the server names the sender
+		kSkillShare = 110,        // both ways, reliable: what our player's use of combat skills earned (when the host shares it); the server names the player
+		kModLook = 111,           // both ways, reliable: a part of what looks mods add to our player (ModLooks.h); the server names the player
+		kMyLevel = 120,           // client -> server, reliable: our player's level, when it changes, and whether our game rolls the session's way
+		kSessionLevel = 121,      // server -> client, reliable: the level the session rolls its levelled NPCs at, and whose it is (at the welcome, then each change)
+		kZoneLevels = 122,        // client -> server, reliable: encounter zones' levels first met here, or locked in the host's save; server -> client: the session's
+		kRolls = 123,             // client -> server, reliable: what levelled NPCs were rolled as here
+		kSessionRolls = 124,      // server -> client, reliable: what the session has them as, and which are dead (to a joiner: all)
+		kQuestPlan = 130,         // both ways, reliable: what the quests of mods look like in a game; from the server, in the session (all of it, to a joiner, ahead of the quests)
+		kQuestRules = 131,        // host -> server -> the others, and a joiner ahead of the quests, reliable: what the host's co-op rules files say (docs/COOP-RULES.md)
+		kFriendRun = 132,         // a friend -> server -> the host, reliable: a quest their game started, with what its aliases hold: the host's is to start it so (or, stopped, that it is over there)
+		kFriendRunAnswer = 133,   // the host -> server -> that friend, reliable: whether its game did
+		kPlayerMods = 140,        // server -> the others (and each one there, to the one who joined), reliable: that player's plugins
+		kHostCommand = 141,       // the host's own game -> server: remove, ban or unban a player
+		kRemoved = 142,           // server -> a player the host removed: why; the connection closes after it
+		kHostInfo = 143,          // server -> the host's own game: the ban list, at its welcome and after each command
+		kRules = 144,             // the host's own game -> server -> every game, that one too: the host's rules
+		kBlowDamage = 145,        // both ways, reliable: what a blow of that player's does before it meets armor; the server names the player
 		// 150 to 154: minds
-		kNpcMinds = 150,     // both ways, reliable: what is on the minds of NPCs a game runs; the server names the runner (0: the session's, to a joiner)
+		kNpcMinds = 150,          // both ways, reliable: what is on the minds of NPCs a game runs; the server names the runner (0: the session's, to a joiner)
 		// 155 to 159: dragon attacks
-		kDragonAttacks = 155,    // both ways, reliable: attacks a game's Story Manager started, or that are over; all that go on to a joiner
-		kDragonStandDown = 156,  // server -> client, reliable: another player's attack is on where yours began: end yours
-		kDragonWait = 157,       // both ways, reliable: how long until the next dragon may come, in days of the game; the server names the sender
-		kDragonsUp = 158,        // both ways, reliable: dragons a game runs that fight now, held by no quest, or are held again, and ones a mound there raises; the server names the sender
-		kCrimeNews = 170,        // client -> server, reliable: our player's bounty in a hold changed, or they are in jail
-		kRemoteCrimeNews = 171,  // server -> the others: that player's (never kept: news)
-		kPlayerMods = 140,   // server -> the others (and each one there, to the one who joined), reliable: that player's plugins
-		kHostCommand = 141,  // the host's own game -> server: remove, ban or unban a player
-		kRemoved = 142,      // server -> a player the host removed: why; the connection closes after it
-		kHostInfo = 143,     // server -> the host's own game: the ban list, at its welcome and after each command
-		kRules = 144,        // the host's own game -> server -> every game, that one too: the host's rules
-		kBlowDamage = 145,   // both ways, reliable: what a blow of that player's does before it meets armor; the server names the player
-		kDuel = 175,      // client -> server, reliable: a duel asked for, answered or stopped
-		kDuelNews = 176,  // server -> who it is about, or everyone, reliable: what became of a duel
-		kJoinRule = 185,      // the host's own game -> server: whether the host is asked before a player is let in
-		kJoinWait = 186,      // server -> one who wants to join: the host is asked; a welcome or a refusal follows
-		kJoinRequests = 187,  // server -> the host's own game: who waits for the host's answer, all of them, on each change
-		kJoinAnswer = 188,    // the host's own game -> server: let one in, turn them away, or ban them
-		kMyLevel = 120,       // client -> server, reliable: our player's level, when it changes, and whether our game rolls the session's way
-		kSessionLevel = 121,  // server -> client, reliable: the level the session rolls its levelled NPCs at, and whose it is (at the welcome, then each change)
-		kZoneLevels = 122,    // client -> server, reliable: encounter zones' levels first met here, or locked in the host's save; server -> client: the session's
-		kRolls = 123,         // client -> server, reliable: what levelled NPCs were rolled as here
-		kSessionRolls = 124,  // server -> client, reliable: what the session has them as, and which are dead (to a joiner: all)
-		kModLook = 111,     // both ways, reliable: a part of what looks mods add to our player (ModLooks.h); the server names the player
-		kSkillShare = 110,   // both ways, reliable: what our player's use of combat skills earned (when the host shares it); the server names the player
-		kQuestPlan = 130,    // both ways, reliable: what the quests of mods look like in a game; from the server, in the session (all of it, to a joiner, ahead of the quests)
-		kQuestRules = 131,   // host -> server -> the others, and a joiner ahead of the quests, reliable: what the host's co-op rules files say (docs/COOP-RULES.md)
-		kFriendRun = 132,        // a friend -> server -> the host, reliable: a quest their game started, with what its aliases hold: the host's is to start it so (or, stopped, that it is over there)
-		kFriendRunAnswer = 133,  // the host -> server -> that friend, reliable: whether its game did
-		kHealsRestored = 230,  // client -> server -> the healer's game alone, reliable: how much of each of its player's heals restored (231 is free)
-		kChat = 210,         // client -> server, reliable: a line our player typed, to the whole session
-		kRemoteChat = 211,   // server -> everyone in the session, the sender too (that is how it knows): who said it; never kept
-		kChatRefused = 212,  // server -> its sender alone, reliable: a line that was not passed on, and why (213 and 214 are free)
-		kHover = 220,       // both ways, reliable: whether a player, or an NPC its game runs, hovers as a vampire lord does; the server names the player
-		kNpcRace = 221,     // both ways, reliable: a script changed an NPC's race in a game, or gave it its own back; the server names the sender
-		kNpcChanged = 225,   // both ways, reliable: a script has an NPC a game runs out of the world, something else in its place; the server names the runner
+		kDragonAttacks = 155,     // both ways, reliable: attacks a game's Story Manager started, or that are over; all that go on to a joiner
+		kDragonStandDown = 156,   // server -> client, reliable: another player's attack is on where yours began: end yours
+		kDragonWait = 157,        // both ways, reliable: how long until the next dragon may come, in days of the game; the server names the sender
+		kDragonsUp = 158,         // both ways, reliable: dragons a game runs that fight now, held by no quest, or are held again, and ones a mound there raises; the server names the sender
+		kTriggersDone = 160,      // server -> one game, reliable: the trigger areas the group has set off (to a joiner and an asker)
+		kAskTriggers = 161,       // client -> server, reliable: send me those again (after a load)
 		// 165 and 166: what an object's own script gives the player who uses it as it sets a quest's stage (docs/DESIGN.md
 		// "Gifts of a quest's objects"): Mehrunes' Razor from its altar, the Skull of Corruption from its pedestal.
 		kQuestGifts = 165,        // client -> server, reliable: our player got that; the host's game, with its world: every such gift it knows of
 		kRemoteQuestGifts = 166,  // server -> the others: new ones; to a joiner or a game that asks for the quests, all of the session's
+		kCrimeNews = 170,         // client -> server, reliable: our player's bounty in a hold changed, or they are in jail
+		kRemoteCrimeNews = 171,   // server -> the others: that player's (never kept: news)
+		kDuel = 175,              // client -> server, reliable: a duel asked for, answered or stopped
+		kDuelNews = 176,          // server -> who it is about, or everyone, reliable: what became of a duel
+		kJoinRule = 185,          // the host's own game -> server: whether the host is asked before a player is let in
+		kJoinWait = 186,          // server -> one who wants to join: the host is asked; a welcome or a refusal follows
+		kJoinRequests = 187,      // server -> the host's own game: who waits for the host's answer, all of them, on each change
+		kJoinAnswer = 188,        // the host's own game -> server: let one in, turn them away, or ban them
+		kChat = 210,              // client -> server, reliable: a line our player typed, to the whole session
+		kRemoteChat = 211,        // server -> everyone in the session, the sender too (that is how it knows): who said it; never kept
+		kChatRefused = 212,       // server -> its sender alone, reliable: a line that was not passed on, and why
+		kHover = 220,             // both ways, reliable: whether a player, or an NPC its game runs, hovers as a vampire lord does; the server names the player
+		kNpcRace = 221,           // both ways, reliable: a script changed an NPC's race in a game, or gave it its own back; the server names the sender
+		kNpcChanged = 225,        // both ways, reliable: a script has an NPC a game runs out of the world, something else in its place; the server names the runner
+		kHealsRestored = 230,     // client -> server -> the healer's game alone, reliable: how much of each of its player's heals restored
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
