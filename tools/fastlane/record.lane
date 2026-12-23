@@ -4,7 +4,8 @@
 # we come there in the session, and is dropped when we first come there after it. Then a piece a friend's use took away, and brought
 # back later with no use.
 # Our game hosts by itself here (its own port, 7780 unless the ini says another), so the friends go there, not to the lane's
-# server. About ten minutes. Not in it: another character loaded while hosting (tests/WorldRecordTests.cpp has the server's side).
+# server. About ten minutes. Not in it: another character loaded while hosting, or a save with
+# no number (lane othercharacter).
 #   tools\fastlane\fastlane.ps1 record
 # Stand anywhere: the lane jumps to Riverwood's inn and the game's own trap test cell (coc WarehouseTraps, set-up). It gives our
 # player health instead of god mode, which would outlive the lane if it stopped halfway: loading any save of yours ends it.

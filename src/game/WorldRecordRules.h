@@ -154,6 +154,67 @@ namespace WorldRecordRules
 		std::uint32_t      world = 0;
 	};
 
+	// ---- which world ----
+
+	// The number of the world our game is in, across loads. A save's own number says which world it is. One without (from
+	// before there was one, or whose record can't be read) goes on with the number running now, unless it is known to be
+	// another character's: a new number would take the session's words from it, a death's reload too.
+	class WorldNumber
+	{
+	public:
+		// A save was loaded. a_saved: its number (0: none); a_otherCharacter: both known, and different (OldWords::Character);
+		// a_fresh: one for a world with none. Whether this is another world than the one before.
+		bool Loaded(std::uint64_t a_saved, bool a_otherCharacter, std::uint64_t a_fresh)
+		{
+			const auto before = now;
+			now = a_saved != 0 ? a_saved : before != 0 && !a_otherCharacter ? before : a_fresh;
+			return before != 0 ? now != before : a_otherCharacter;
+		}
+		void New(std::uint64_t a_fresh) { now = a_fresh; }
+		// The number running, a_fresh from now on if there was none.
+		std::uint64_t Running(std::uint64_t a_fresh) { return now = now != 0 ? now : a_fresh; }
+
+	private:
+		std::uint64_t now = 0;
+	};
+
+	// The one hold on late words: the host's game says its world's number (kHostWorld) as it is let in and after each load, and
+	// until every one it said has come back the session's words on doors and traps are of the world before.
+	class WorldHold
+	{
+	public:
+		void Welcomed(bool a_host) { *this = {}, host = say = a_host; }
+		// A load or a new game. a_another: another world than the one before.
+		void Changed(bool a_another)
+		{
+			say = host;
+			another = host && (another || a_another);
+		}
+		// Whether the number is to be said now: then it is on its way.
+		bool Say()
+		{
+			const bool now = std::exchange(say, false);
+			out += now ? 1 : 0;
+			return now;
+		}
+		// One of ours is back.
+		void Back()
+		{
+			out -= out > 0 ? 1 : 0;
+			another = another && Old();
+		}
+		[[nodiscard]] bool Host() const { return host; }
+		[[nodiscard]] bool Old() const { return host && (say || out > 0); }
+		// ... and that world before was another one, not an older or later save of this.
+		[[nodiscard]] bool Another() const { return another; }
+
+	private:
+		bool host = false;
+		bool say = false;
+		bool another = false;
+		int  out = 0;
+	};
+
 	// ---- the record ----
 
 	// The record itself holds no lock; Kept does, and is what the game side uses.

@@ -347,8 +347,8 @@ namespace Session
 					if (playerId == hostId) {
 						// The server has not heard which world this is yet: what it sends with the welcome may be of another, so it
 						// is asked for again once it has (WorldRecord::OldWorld).
-						WorldObjects::AfterLoad();
-						Traps::AfterLoad();
+						WorldObjects::AfterLoad(false);
+						Traps::AfterLoad(false);
 					}
 					logs::info("Session: in the session as player {} (the host is player {}){}", playerId, hostId,
 						role == Role::kFriend ? std::format(", {} ms after asking", std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - joinedAt).count()) : "");
@@ -396,8 +396,8 @@ namespace Session
 				}
 				break;
 			case Protocol::MessageType::kRemoteRefState:
-				if (const auto msg = Protocol::DecodeRefState(a_data); msg && welcomed && !WorldRecord::OldWorld()) {
-					WorldObjects::Heard(*msg);
+				if (const auto msg = Protocol::DecodeRefState(a_data); msg && welcomed) {
+					WorldObjects::Heard(*msg);  // held back there while it is of the world before (WorldRecord::OldWorld)
 				}
 				break;
 			case Protocol::MessageType::kHostWorld:
@@ -673,8 +673,8 @@ namespace Session
 				}
 				break;
 			case Protocol::MessageType::kRemoteTraps:
-				if (const auto msg = Protocol::DecodeTrapBatch(a_data); msg && welcomed && !WorldRecord::OldWorld()) {
-					Traps::Heard(*msg);
+				if (const auto msg = Protocol::DecodeTrapBatch(a_data); msg && welcomed) {
+					Traps::Heard(*msg);  // held back there too
 				}
 				break;
 			case Protocol::MessageType::kHeartbeatAck:

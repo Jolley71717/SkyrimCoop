@@ -49,8 +49,10 @@ namespace WorldRecord
 	[[nodiscard]] std::vector<Protocol::UseMark> PiecesHere();
 
 	// The host's game, from its welcome or a load until the server has heard which world it is in now: the session's words on
-	// doors and traps are of the world before, and are not made.
+	// doors and traps are of the world before, and are not made (WorldRecordRules::WorldHold).
 	[[nodiscard]] bool OldWorld();
+	// ... and that was another world, not another save of this one: they are never made in it (OldWords.h).
+	[[nodiscard]] bool AnotherWorld();
 	// kHostWorld: the host's own come back, or (true) another player's game is told that the host is in another world.
 	[[nodiscard]] bool Heard(const Protocol::HostWorld& a_msg);
 
@@ -63,10 +65,11 @@ namespace WorldRecord
 	// Every tick, in a session or not, first of the world's: the resets seen on the loader's thread are taken.
 	void Tick();
 
-	// A save was loaded: its record is told afresh.
-	void AfterLoad();
-	// A new game with no save loaded: nothing is remembered.
-	void NewGame();
+	// A save was loaded: its record is told afresh. a_otherCharacter: it is known to be another character's (HostWorld.h), which
+	// counts only for a save that has no number. True: our game hosts and this is another world than the one before.
+	[[nodiscard]] bool AfterLoad(bool a_otherCharacter);
+	// A new game with no save loaded: nothing is remembered. True: our game hosts.
+	[[nodiscard]] bool NewGame();
 
 	inline constexpr std::uint32_t COSAVE_WORLD = 0x44574B53;  // "SKWD"
 	inline constexpr std::uint32_t COSAVE_WORLD_VERSION = 3;  // WorldRecordRules::Record::VERSION; versions 1 and 2 are read too
@@ -74,6 +77,8 @@ namespace WorldRecord
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();
 
-	// Developer channel: `record` (counts), `record ref <ref hex>` (what is kept of one door, trap or piece a use moved, and its cell).
+	// Developer channel: `record` (counts), `record ref <ref hex>` (what is kept of one door, trap or piece a use moved, and its cell),
+	// `record world [new | none]` (this world's number; a new one, for a lane's second world; none in the next save, as in one
+	// from before there was a number).
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

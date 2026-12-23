@@ -189,7 +189,12 @@ namespace DevCommands
 			if (what.empty() || what == "status") {
 				return Session::Describe() + " steamPath=" + std::string{ Steam::ApiPath() };
 			}
-			return "error: usage: session [host | join <host[:port]> | leave | status]";
+			// character: the id the game gives a character and writes in its saves' names, 0 for none (HostWorld.h)
+			if (what == "character" && words.size() == 1) {
+				const auto manager = RE::BGSSaveLoadManager::GetSingleton();
+				return std::format("character={:08X}", manager ? manager->currentCharacterID : 0u);
+			}
+			return "error: usage: session [host | join <host[:port]> | leave | status | character]";
 		}
 
 		// log [path | flush]: where this game's log is, and its lines written out now (the fast lane reads it as they come)

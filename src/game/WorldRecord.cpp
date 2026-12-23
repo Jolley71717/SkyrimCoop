@@ -31,16 +31,15 @@ namespace WorldRecord
 
 		WorldRecordRules::Kept            kept;  // the record and the resets seen: a lock of its own
 		std::mutex                        lock;  // over the rest here; never held while kept is asked
-		bool                              host = false;
 		bool                              joined = false;  // in a session
 		std::unordered_set<std::uint32_t> told;    // the cells told this session
 		Clock::time_point                 nextLook{};
 		bool                              hooked = false;
 		std::atomic<bool>                 hosting = false;  // as host, for the loader's thread
-		// The host's game: its world is to be said (a welcome, a load), and how many times it was said and not heard back yet.
-		// Until it is, the session's words on doors and traps are of the world before.
-		bool                       sayWorld = false;
-		int                        worldsOut = 0;
+		WorldRecordRules::WorldHold   hold;             // as host: its world is to be said, and heard back
+		WorldRecordRules::WorldNumber number;           // the world our game is in, across loads
+		std::uint64_t                 savedNumber = 0;  // the number of the save being loaded (0: none, or not read)
+		bool                          noNumber = false;  // the developer channel's: none in the next save
 		std::vector<std::uint32_t> toForget;  // for the server: what the game put back
 		Clock::time_point          nextOwedLook{};
 		struct Counts
@@ -63,21 +62,31 @@ namespace WorldRecord
 			return id;
 		}
 
-		Record Fresh()
+		// Another world (a_another), or the same loaded again: the server hears which. Whether our game hosts. Under lock.
+		bool WorldChanged(bool a_another)
 		{
-			Record record;
-			record.world = NewWorldId();
-			return record;
-		}
-
-		// Another world, or the same loaded again: the server hears which.
-		void WorldChanged()
-		{
-			std::lock_guard guard{ lock };
 			told.clear();
 			toForget.clear();
 			nextLook = {};
-			sayWorld = host;
+			hold.Changed(a_another);
+			if (a_another && hold.Host()) {
+				logs::info("Session: our game hosts and is in another world now: the doors and traps the session knows are the last world's and are not made in it");
+			}
+			return hold.Host();
+		}
+
+		// The record's world, its number given now if it had none.
+		std::uint64_t World()
+		{
+			if (const auto world = kept.With([](Record& a_record) { return a_record.world; }); world != 0) {
+				return world;
+			}
+			std::uint64_t running = 0;
+			{
+				std::lock_guard guard{ lock };
+				running = number.Running(NewWorldId());
+			}
+			return kept.With([&](Record& a_record) { return a_record.world = a_record.world != 0 ? a_record.world : running; });
 		}
 
 		RE::TESObjectCELL* CellForm(std::uint32_t a_cell)
@@ -180,7 +189,7 @@ namespace WorldRecord
 		bool IsHost()
 		{
 			std::lock_guard guard{ lock };
-			return host;
+			return hold.Host();
 		}
 
 		// What went with the cells the game reset, said (the tick).
@@ -190,7 +199,7 @@ namespace WorldRecord
 				{
 					std::lock_guard guard{ lock };
 					counts.forgotten += gone.made.size() + gone.owed;
-					if (host) {
+					if (hold.Host()) {
 						toForget.insert(toForget.end(), gone.made.begin(), gone.made.end());
 						told.erase(gone.reset.cell);
 					}
@@ -305,7 +314,7 @@ namespace WorldRecord
 		bool friendly = false;
 		{
 			std::lock_guard guard{ lock };
-			friendly = joined && !host;
+			friendly = joined && !hold.Host();
 		}
 		auto pieces = kept.With([](Record& a_record) {
 			return a_record.MarksHere([](std::uint32_t a_cell) {
@@ -322,15 +331,13 @@ namespace WorldRecord
 	void Welcomed(bool a_host)
 	{
 		std::lock_guard guard{ lock };
-		host = a_host;
+		hold.Welcomed(a_host);
 		joined = true;
 		hosting.store(a_host, std::memory_order_relaxed);
 		told.clear();
 		toForget.clear();
 		nextLook = {};
-		sayWorld = a_host;
-		worldsOut = 0;
-		if (host && !hooked) {
+		if (a_host && !hooked) {
 			logs::warn("Record: a cell's reset is not seen in this game: the doors and traps changed before this session are not told to it");
 		}
 	}
@@ -338,28 +345,30 @@ namespace WorldRecord
 	void Clear()
 	{
 		std::lock_guard guard{ lock };
-		host = false;
+		hold = {};
 		joined = false;
 		hosting.store(false, std::memory_order_relaxed);
 		told.clear();
 		toForget.clear();
-		sayWorld = false;
-		worldsOut = 0;
 	}
 
 	bool OldWorld()
 	{
 		std::lock_guard guard{ lock };
-		return host && (sayWorld || worldsOut > 0);
+		return hold.Old();
+	}
+
+	bool AnotherWorld()
+	{
+		std::lock_guard guard{ lock };
+		return hold.Another();
 	}
 
 	bool Heard(const Protocol::HostWorld&)
 	{
 		std::lock_guard guard{ lock };
-		if (host && worldsOut > 0) {
-			--worldsOut;
-		}
-		return !host;
+		hold.Back();
+		return !hold.Host();
 	}
 
 	void Frame(const SendFn& a_send)
@@ -367,18 +376,12 @@ namespace WorldRecord
 		if (!IsHost() || !LocalPlayer::InWorld()) {
 			return;
 		}
-		const auto world = kept.With([](Record& a_record) {
-			if (a_record.world == 0) {
-				a_record.world = NewWorldId();
-			}
-			return a_record.world;
-		});
+		const auto world = World();
 		bool                       say = false;
 		std::vector<std::uint32_t> gone;
 		{
 			std::lock_guard guard{ lock };
-			say = std::exchange(sayWorld, false);
-			worldsOut += say ? 1 : 0;
+			say = hold.Say();
 			gone = std::exchange(toForget, {});
 		}
 		if (say) {
@@ -470,6 +473,9 @@ namespace WorldRecord
 			}
 			a_send(Protocol::Encode(batch, Protocol::MessageType::kPieceChanges));
 		}
+		// This world's now, even where another world's word was the same: a later save's told, then an older one loaded.
+		WorldObjects::Said(said.doors);
+		Traps::Said(said.traps);
 		WorldObjects::Owed(said.owedDoors);
 		WorldObjects::HeardMarks({ said.owedMarks });
 		Traps::Owed(said.owedTraps);
@@ -477,9 +483,21 @@ namespace WorldRecord
 			said.doors.size(), said.traps.size(), said.marks.size(), stand.size(), said.owedDoors.size() + said.owedTraps.size() + said.owedMarks.size());
 	}
 
-	void AfterLoad()
+	bool AfterLoad(bool a_otherCharacter)
 	{
-		WorldChanged();
+		const auto    fresh = NewWorldId();
+		std::uint64_t running = 0;
+		bool          other = false;
+		{
+			std::lock_guard guard{ lock };
+			const auto      saved = std::exchange(savedNumber, 0);
+			const bool      another = number.Loaded(saved, a_otherCharacter, fresh);
+			running = number.Running(fresh);
+			logs::info("Record: the save {}: {}", saved != 0 ? "says its world's number" : "says no world's number", another ? "another world than the one before" : "the same world as before");
+			other = WorldChanged(another) && another;
+		}
+		kept.With([&](Record& a_record) { a_record.world = running; });
+		return other;
 	}
 
 	void Tick()
@@ -499,18 +517,29 @@ namespace WorldRecord
 		SayForgotten();
 	}
 
-	void NewGame()
+	bool NewGame()
 	{
-		kept.NewWorld(Fresh());
-		WorldChanged();
+		Record record;
+		record.world = NewWorldId();
+		const auto world = record.world;
+		kept.NewWorld(std::move(record));
+		std::lock_guard guard{ lock };
+		number.New(world);
+		savedNumber = 0;
+		return WorldChanged(true);
 	}
 
 	void WriteCoSave(SKSE::SerializationInterface* a_intf)
 	{
-		const auto [bytes, doors, traps, pieces] = kept.With([](Record& a_record) {
-			if (a_record.world == 0) {
-				a_record.world = NewWorldId();
+		{
+			std::lock_guard guard{ lock };
+			if (std::exchange(noNumber, false)) {
+				logs::info("Co-save: no world's record in this one, as the developer channel asked");
+				return;
 			}
+		}
+		World();
+		const auto [bytes, doors, traps, pieces] = kept.With([](Record& a_record) {
 			return std::tuple{ a_record.Save(), a_record.Doors(), a_record.Traps(), a_record.Marks() };
 		});
 		if (!a_intf->OpenRecord(COSAVE_WORLD, COSAVE_WORLD_VERSION)) {
@@ -526,7 +555,7 @@ namespace WorldRecord
 
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
 	{
-		kept.NewWorld(Fresh());  // what the old world still says is not this one's
+		RevertCoSave();  // what the old world still says is not this one's
 		if (a_version == 0 || a_version > COSAVE_WORLD_VERSION || a_length > Record::MAX_BYTES) {
 			logs::warn("Co-save: a world's record that can't be read (version {}, {} bytes); skipped", a_version, a_length);
 			return;
@@ -545,6 +574,10 @@ namespace WorldRecord
 			return;
 		}
 		logs::info("Co-save: the world's record read ({} door(s), {} trap(s), {} piece(s) uses moved)", loaded->Doors(), loaded->Traps(), loaded->Marks());
+		{
+			std::lock_guard guard{ lock };
+			savedNumber = loaded->world;
+		}
 		if (!hooked && !loaded->Empty()) {
 			logs::warn("Co-save: its entries are not kept: a cell's reset is not seen in this game");
 			const auto world = loaded->world;
@@ -556,7 +589,11 @@ namespace WorldRecord
 
 	void RevertCoSave()
 	{
-		NewGame();
+		// No number: whether the world that comes is another one is known once it is loaded (AfterLoad).
+		kept.NewWorld();
+		std::lock_guard guard{ lock };
+		savedNumber = 0;
+		WorldChanged(false);
 	}
 
 	std::string Command(std::string_view a_args)
@@ -570,7 +607,7 @@ namespace WorldRecord
 			{
 				std::lock_guard guard{ lock };
 				out = std::format("hooked={} host={} doors={} traps={} pieces={} owed={} cells={} toldCells={} decided={} resets={} forgotten={} doorsTold={} trapsTold={} piecesTold={} owedHere={}",
-					hooked ? 1 : 0, host ? 1 : 0, doors, traps, pieces, owed, cells.size(), told.size(), decided.load(), resetsSeen,
+					hooked ? 1 : 0, hold.Host() ? 1 : 0, doors, traps, pieces, owed, cells.size(), told.size(), decided.load(), resetsSeen,
 					counts.forgotten, counts.doorsTold, counts.trapsTold, counts.piecesTold, counts.owedHere);
 			}
 			std::size_t stands = 0;
@@ -582,9 +619,24 @@ namespace WorldRecord
 			}
 			return out + std::format(" fates={}/{}/{}", stands, resets, cells.size() - stands - resets);  // stands/resets/unknown
 		}
+		if (words[0] == "world" && (words.size() == 1 || (words.size() == 2 && (words[1] == "new" || words[1] == "none")))) {
+			if (words.size() == 2 && words[1] == "new") {
+				if (IsHost()) {
+					return "error: not while hosting: the session has this world's number";
+				}
+				const auto fresh = NewWorldId();
+				kept.With([&](Record& a_record) { a_record.world = fresh; });
+				std::lock_guard guard{ lock };
+				number.New(fresh);
+			} else if (words.size() == 2) {
+				std::lock_guard guard{ lock };
+				noNumber = true;
+			}
+			return std::format("world={:016X}", World());
+		}
 		const auto id = words.size() == 2 && words[0] == "ref" ? DevLine::Hex(words[1]) : std::nullopt;
 		if (!id) {
-			return "error: usage: record | record ref <ref hex>";
+			return "error: usage: record | record ref <ref hex> | record world [new | none]";
 		}
 		std::uint32_t cell = 0;
 		std::string   piece;  // what uses did to a door or a trap, said last

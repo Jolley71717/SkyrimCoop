@@ -1,3 +1,4 @@
+#include "game/OldWords.h"
 #include "game/WorldObjects.h"
 
 #include "MainThread.h"
@@ -71,6 +72,7 @@ namespace WorldObjects
 		RefRules::Outbox    outbox;
 		RefRules::Pending   pending;
 		RefRules::LateWords late;
+		OldWords::Doors     words;  // all the session said, and what of it is a last character's world's (kept across loads)
 		RefRules::Again     again;     // reports the server answered busy, to send again
 		RefRules::Settle    settle;    // a friend's use made here: its script runs before the words it caused apply
 		RefRules::OpenWatch watch;     // open states read near our player, for changes no event told of
@@ -84,6 +86,7 @@ namespace WorldObjects
 			std::uint64_t sent = 0;      // reports sent
 			std::uint64_t paced = 0;     // ... of them held a while first (RefRules::Outbox)
 			std::uint64_t heard = 0;     // words of the session
+			std::uint64_t oldWorld = 0;  // ... of a last character's world: not made
 			std::uint64_t applied = 0;   // ... brought a reference here to them
 			std::uint64_t same = 0;      // ... found it so already
 			std::uint64_t waited = 0;    // ... waited for the reference to load
@@ -1419,6 +1422,7 @@ namespace WorldObjects
 		void Report(const RefState& a_state, const SendFn& a_send)
 		{
 			book.Sent(a_state);
+			words.Sent(a_state);
 			a_send(Protocol::Encode(a_state));
 			++counts.sent;
 		}
@@ -1865,6 +1869,7 @@ namespace WorldObjects
 		ourId = a_playerId;
 		TakeAllBack();
 		Forget();
+		words.Clear();
 		askAgain = false;
 	}
 
@@ -2047,12 +2052,25 @@ namespace WorldObjects
 		askAgain = ourId != 0;
 	}
 
-	void Heard(const RefState& a_state)
+	void Said(const std::vector<RefState>& a_states)
 	{
-		if (!RefRules::Shareable(a_state.refId)) {
+		for (const auto& state : a_states) {
+			words.Sent(state);
+		}
+	}
+
+	void Heard(const RefState& a_word)
+	{
+		if (!RefRules::Shareable(a_word.refId)) {
 			return;  // a reference this game lacks (FormTranslate made it 0)
 		}
 		++counts.heard;
+		// Noted even while it is held back: it is the last world's, should this turn out to be another one.
+		const auto a_state = words.Heard(a_word, ourId, WorldRecord::AnotherWorld());
+		if (WorldRecord::OldWorld() || !a_state.Says()) {
+			++counts.oldWorld;
+			return;
+		}
 		if (!book.Heard(a_state, ourId)) {
 			++counts.stale;
 			return;
@@ -2290,10 +2308,13 @@ namespace WorldObjects
 		}
 	}
 
-	void AfterLoad()
+	void AfterLoad(bool a_other)
 	{
 		Forget();
-		askAgain = ourId != 0;
+		if (a_other) {
+			words.NewWorld();
+		}
+		askAgain = ourId != 0 && !a_other;
 	}
 
 	void Clear()
@@ -2301,6 +2322,7 @@ namespace WorldObjects
 		ourId = 0;
 		TakeAllBack();  // the session ended with something lent: our player keeps none of it
 		Forget();
+		words.Clear();
 		askAgain = false;
 	}
 
@@ -2337,7 +2359,7 @@ namespace WorldObjects
 			       // heard, made here with our player or their stand-in, not made; stand-ins' own trigger events not sent to
 			       // a shared trigger's scripts; the script machine's trigger sinks hooked, of 3; our player put into one by a load, not said), lastTrigger= the last
 			       // friend's set-off's verdict (spaces as _)
-			       std::format(" triggers={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} lastTrigger={}", Counted(triggerCounts.entered), Counted(triggerCounts.said),
+			       std::format(" oldWorld={} triggers={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} lastTrigger={}", Counted(counts.oldWorld), Counted(triggerCounts.entered), Counted(triggerCounts.said),
 					   Counted(triggerRecent.paced), Counted(triggerCounts.notShared), Counted(triggerCounts.heard), Counted(triggerCounts.ours),
 					   Counted(triggerCounts.standIn), Counted(triggerCounts.refused), Counted(triggerCounts.dropped), Counted(triggerCounts.hookedEvents), Counted(triggerCounts.byLoad),
 					   [] {
