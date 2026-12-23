@@ -661,6 +661,14 @@ TEST("pair rules: hold: a kill held while in it (at least MIN_HOLD, at most MAX_
 	CHECK(PairRules::HoldStep(since, since + PairRules::FEED_HOLD, false, false, false) == Hold::kEnded);
 }
 
+TEST("pair rules: a kill of a victim laid down in a kill move stays that move's for as long as the pair is held")
+{
+	CHECK(PairRules::StillItsMove(true, true, false));
+	CHECK(PairRules::StillItsMove(true, false, true));   // its flag is down since
+	CHECK(!PairRules::StillItsMove(true, false, false));  // out of it
+	CHECK(!PairRules::StillItsMove(false, true, true));   // no kill move
+}
+
 TEST("pair rules: the attacker of a kill move whose victim was laid down in it is not stopped short, as when the victim is dead")
 {
 	CHECK(PairRules::KeptFromAttacker("PairedStop", true));

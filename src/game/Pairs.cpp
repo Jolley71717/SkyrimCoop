@@ -965,7 +965,7 @@ namespace Pairs
 				}
 				pair.inNow = in;
 				pair.alone.Seen(inA, inV, victim->IsDead(), a_now);
-				if (inV && pair.kill) {
+				if (PairRules::StillItsMove(pair.kill, inV, pair.laidAt.has_value())) {
 					SeenKillMove(pair.victimId, pair.attackerId, pair.ours, a_now);
 				}
 			}

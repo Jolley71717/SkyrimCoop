@@ -80,7 +80,7 @@ namespace PairRules
 	inline constexpr auto  KILL_AFTER = 2s;      // the kill of a kill move comes at most this long after both are out of it
 	// ... or this long once its victim was laid down in it (Knocks::StayDown), its attacker still in it: that one plays the move
 	// out, half a second as a rule; one cut off in it is let go of.
-	inline constexpr auto  LAID_HOLD = 2s;
+	inline constexpr auto  LAID_HOLD = 4s;
 	inline constexpr auto  FEED_HOLD = 6s;       // a pair that kills no one has no flag to end by: held this long
 	inline constexpr float REACH = 400.0f;       // u: the attacker shown here is this near where it began
 	inline constexpr float PAIR_REACH = 300.0f;  // u: the victim shown here is this near the attacker,
@@ -638,6 +638,11 @@ namespace PairRules
 	// Whether the copy such a kill was held on stays down until its runner's word (Knocks::StayDown): a friend's alone. Ours
 	// on a friend's companion was no kill (friendly fire is off): it gets up.
 	[[nodiscard]] constexpr bool StaysDown(Whose a_whose) { return a_whose == Whose::kFriends; }
+
+	// Whether a kill of this pair's victim is still its move's: the victim is in it (its flag), or was laid down in it, its flag down
+	// since. Such a one's graph can ask for its kill once more as the pair is let go (KillMoveEnd, +6CC840, ID 38614): the friend's
+	// move's again, held here, never a script's that its runner would be told of.
+	[[nodiscard]] constexpr bool StillItsMove(bool a_kill, bool a_victimIn, bool a_victimLaid) { return a_kill && (a_victimIn || a_victimLaid); }
 
 	class KillMoves
 	{
