@@ -157,6 +157,7 @@ namespace
 		// of 16 then 4 a second (a use's go out every half second for 10 s, a few uses at once); past it dropped (said
 		// once, counted): the other games keep what their own stand-in's use did.
 		TokenBucket   useEffectBudget{ 16.0, 4.0 };
+		TokenBucket   pieceBudget{ 160.0, 2.0 };  // kept pieces that changed since; the host says up to the book's most after a load
 		std::uint64_t effectsDropped = 0;
 		// What a player took from the world (docs/DESIGN.md, "Taken from the world"): batches, a burst of 32 then 8 a second
 		// (a game sends at most four a second, each up to 64 entries: an auto-loot mod's sweep); past it dropped (said once,
@@ -1006,6 +1007,28 @@ void Server::Run()
 					}
 				}
 				broadcast(Protocol::Encode(*effects, MT::kRemoteUseEffects), true, &a_key);
+			}
+			break;
+		case MT::kPieceChanges:
+			// Kept pieces a game saw change since a use moved them: the last word follows them, for who joins or loads. The
+			// switching goes to the others as a late word; an animation doesn't: a game that has the piece runs its script itself.
+			if (const auto changes = Protocol::DecodeUseEffects(a_data)) {
+				if (!a_peer.pieceBudget.Take(Clock::now())) {
+					if (a_peer.effectsDropped++ == 0) {
+						log(std::format("server: player {} says what its uses did faster than the server passes it on; dropped (counted after this)", a_peer.playerId));
+					}
+					break;
+				}
+				std::vector<Protocol::UseMark> news;
+				for (const auto& change : changes->effects) {
+					Protocol::UseMark on;
+					if (marks.Follow(change, on); on.Says()) {
+						news.push_back(std::move(on));
+					}
+				}
+				for (const auto& packet : Protocol::UseMarkBatches(news, MT::kUseMarks)) {
+					broadcast(packet, true, &a_key);
+				}
 			}
 			break;
 		case MT::kPickups:

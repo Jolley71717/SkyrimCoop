@@ -315,6 +315,36 @@ namespace WorldRecordRules
 			return gone;
 		}
 
+		// The owed parts of those pieces: a reset forgets what this world had of a piece, not what the session said of it.
+		[[nodiscard]] std::vector<UseMark> OwedOf(std::span<const std::uint32_t> a_refs) const
+		{
+			std::vector<UseMark> out;
+			for (const auto ref : a_refs) {
+				if (const auto it = marks.find(ref); it != marks.end() && it->second.owed != 0) {
+					out.push_back(it->second.Of(true));
+				}
+			}
+			return out;
+		}
+
+		// The pieces of the cells a_here says, with the parts this world has (none, for one that is owed whole).
+		template <class Here>
+		[[nodiscard]] std::vector<UseMark> MarksHere(Here a_here) const
+		{
+			std::unordered_map<std::uint32_t, bool> cells;
+			std::vector<UseMark>                    out;
+			for (const auto& [id, moved] : marks) {
+				const auto [it, added] = cells.try_emplace(moved.mark.cell, false);
+				if (added) {
+					it->second = moved.mark.cell != 0 && a_here(moved.mark.cell);
+				}
+				if (it->second) {
+					out.push_back(moved.Of(false));
+				}
+			}
+			return out;
+		}
+
 		// What is owed in a_cell, forgotten: our player has the cell loaded with no session, so what they see there is what
 		// this world is. How many.
 		std::size_t ForgetOwed(std::uint32_t a_cell)

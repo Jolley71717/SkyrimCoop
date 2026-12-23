@@ -63,6 +63,22 @@ public:
 		return Add(mark);
 	}
 
+	// A kept piece changed since, whoever moved it: its last word follows it. One not kept is no use's, and stays so. a_on: the
+	// switching of it, when that is news (the other games are told so).
+	Take Follow(const Protocol::UseEffect& a_effect, Protocol::UseMark& a_on)
+	{
+		const auto it = known.find(a_effect.ref);
+		if (it == known.end()) {
+			return Take::kRefused;
+		}
+		const auto was = it->second.mark.on;
+		const auto take = Add(a_effect);
+		if (take == Take::kNews && a_effect.what != Protocol::UseEffect::kAnim && it->second.mark.on != was) {
+			a_on = { .ref = a_effect.ref, .cell = it->second.mark.cell, .on = it->second.mark.on, .event = {} };
+		}
+		return take;
+	}
+
 	// A word of the host's record: only the parts there is no word on yet. What was new, if anything.
 	Take Fill(const Protocol::UseMark& a_mark, Protocol::UseMark& a_new)
 	{

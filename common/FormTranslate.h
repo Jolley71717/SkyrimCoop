@@ -45,7 +45,7 @@
 //   number): the reader shows it by the speaker's name, as text; a talk with an NPC (kTalk) or its answer (kTalkAnswer)
 //   whose NPC has none is not sent (kDrop): that NPC is that game's own.
 // - an item lent with a mechanism's use (kActivate, kRemoteActivate) whose base has no ID is left out (the reader can't
-//   lend what it lacks); what a use did (kUseEffects, kRemoteUseEffects): an effect whose reference has none is left out,
+//   lend what it lacks); what a use did (kUseEffects, kRemoteUseEffects, kPieceChanges): an effect whose reference has none is left out,
 //   the mechanism becomes 0, and a batch left with no effect is not sent (kDrop).
 // - a pickup (kPickups, kRemotePickups) whose reference or base has no ID on the other side is left out (a mod's item or
 //   plant some game lacks is that game's own), and a batch left with none is not sent (kDrop).
@@ -159,6 +159,7 @@ namespace FormTranslate
 		case MT::kTalkAnswer:
 		case MT::kUseEffects:
 		case MT::kRemoteUseEffects:
+		case MT::kPieceChanges:
 		case MT::kPickups:
 		case MT::kRemotePickups:
 		case MT::kTraps:
@@ -1183,6 +1184,7 @@ namespace FormTranslate
 			break;
 		case MT::kUseEffects:
 		case MT::kRemoteUseEffects:
+		case MT::kPieceChanges:
 			detail::ApplyUseEffects(a_packet, ctx, *type);
 			break;
 		case MT::kPickups:

@@ -196,7 +196,8 @@ namespace Protocol
 	//    which world that is (kHostWorld: another one's doors and traps are not the session's any more) and what its game put
 	//    back since (kHostForgot). What a use switched or moved apart from doors is kept too, the last word on each piece
 	//    (UseMark): a use's effects say the cell and whether a quest's (kUseEffects), the host's world says its own
-	//    (kHostMarks), and one who joins or loads is told all of it (kUseMarks).
+	//    (kHostMarks), and one who joins or loads is told all of it (kUseMarks). A kept piece that changes later, whoever
+	//    moved it, is said by a game that sees it (kPieceChanges).
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -336,6 +337,7 @@ namespace Protocol
 		kHostForgot = 183,   // host -> server, reliable: doors and traps its game put back as they were made: no word on them any more
 		kHostMarks = 184,    // host -> server, reliable: its world's pieces that uses switched or moved (UseMark), from its record
 		kUseMarks = 195,     // server -> client, reliable: the pieces uses switched or moved, to one who joins or loads
+		kPieceChanges = 196, // client -> server, reliable: kept pieces that changed here since a use moved them (UseEffects of no use)
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
 	};
 
@@ -3191,7 +3193,7 @@ namespace Protocol
 	inline std::optional<UseEffects> DecodeUseEffects(std::span<const std::uint8_t> a_data)
 	{
 		const auto type = PeekType(a_data);
-		if (type != MessageType::kUseEffects && type != MessageType::kRemoteUseEffects) {
+		if (type != MessageType::kUseEffects && type != MessageType::kRemoteUseEffects && type != MessageType::kPieceChanges) {
 			return std::nullopt;
 		}
 		Reader r{ a_data };
@@ -3226,6 +3228,7 @@ namespace Protocol
 		return msg;
 	}
 
+	// kPieceChanges goes as kUseEffects, its use's number, mechanism and moments 0.
 	// kHostMarks, kUseMarks: a count (1 to MAX_USE_MARK_BATCH), then each mark: ref, cell, on, event (a string, "" for none).
 	// None for one of no reference, one that says nothing, or an `on` not known.
 	inline std::vector<std::uint8_t> Encode(const UseMarks& a_msg, MessageType a_type)

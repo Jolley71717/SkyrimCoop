@@ -4,6 +4,8 @@
 #include "SourceTree.h"
 #include "ServerFixture.h"
 #include "UseMarkBook.h"
+#include "game/RefRules.h"
+#include "game/UseRules.h"
 #include "game/WorldRecordRules.h"
 
 #include <algorithm>
@@ -64,6 +66,25 @@ namespace
 	}
 
 	std::optional<std::uint32_t> Same(std::uint32_t a_id) { return a_id; }
+
+	std::vector<std::uint8_t> Changes(std::vector<UseEffect> a_effects)
+	{
+		return Protocol::Encode(Protocol::UseEffects{ .playerId = 0, .seq = 0, .mechanism = 0, .effects = std::move(a_effects) }, MT::kPieceChanges);
+	}
+	// What a game says after reading that kept piece enabled or not at a time (src/game/WorldObjects.cpp, FollowPieces).
+	std::vector<std::vector<std::uint8_t>> Look(UseRules::PieceWatch& a_watch, UseRules::PieceSays& a_says, bool a_disabled, std::uint8_t a_kept, UseRules::Clock::time_point a_at)
+	{
+		a_watch.Begin();
+		if (a_watch.Read(WALL, a_disabled, a_kept, a_at)) {
+			a_says.Add(Switched(WALL, !a_disabled), a_at);
+		}
+		a_watch.End();
+		std::vector<std::vector<std::uint8_t>> out;
+		for (const auto& batch : a_says.Due(false, a_at)) {
+			out.push_back(Protocol::Encode(batch, MT::kPieceChanges));
+		}
+		return out;
+	}
 }
 
 TEST("use marks: the last word on each part of a piece stands, said oldest first")
@@ -382,6 +403,226 @@ TEST("use marks: named by their plugin on the wire, left out where the other sid
 	CHECK(used->effects[0].cell == 0u);
 }
 
+TEST("server: a piece used, then moved back by itself a minute later: who joins gets it as it is now")
+{
+	using namespace std::chrono_literals;
+	Fixture f{ Hosted() };
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada", HOST)));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostWorld{ 7 }));
+	f.fake->Deliver(1, Uses({ Switched(WALL, false), Played(GATE, "Open") }));
+	UseRules::PieceWatch watch;
+	UseRules::PieceSays  says;
+	const auto           start = UseRules::Clock::time_point{} + 1h;
+	CHECK(Look(watch, says, true, UseMark::kDisabled, start).empty());
+	CHECK(Look(watch, says, true, UseMark::kDisabled, start + 30s).empty());
+	CHECK(Look(watch, says, false, UseMark::kDisabled, start + 60s).empty());  // back: said in a moment
+	const auto said = Look(watch, says, false, UseMark::kEnabled, start + 62s);
+	REQUIRE(said.size() == 1);
+	f.fake->Deliver(1, said[0]);
+	f.fake->Deliver(1, Changes({ Played(GATE, "Close") }));
+	REQUIRE(f.fake->Settle());
+	CHECK((MarksIn(f.fake->Take(2)) == std::vector{ Mark(WALL, UseMark::kEnabled) }));  // the switching alone is told to those here
+	CHECK(MarksIn(f.fake->Take(1)).empty());
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
+	REQUIRE(f.fake->Settle());
+	CHECK((MarksIn(f.fake->Take(3)) == std::vector{ Mark(WALL, UseMark::kEnabled), Mark(GATE, UseMark::kUnknown, "Close") }));
+	// One no use ever moved is not kept, and a quest's is kept no more.
+	f.fake->Deliver(2, Changes({ Switched(PILLAR, false), Switched(WALL, false, true) }));
+	REQUIRE(f.fake->Settle());
+	REQUIRE(f.Join(4, Fixture::MakeHello("Di")));
+	REQUIRE(f.fake->Settle());
+	CHECK((MarksIn(f.fake->Take(4)) == std::vector{ Mark(GATE, UseMark::kUnknown, "Close") }));
+	CHECK(MarksIn(f.fake->Take(1)).empty());
+}
+
+TEST("server: a piece moved back unseen, and the host loads: what it reads replaces the session's word, in its own world too")
+{
+	Fixture f{ Hosted() };
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada", HOST)));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostWorld{ 7 }));
+	f.fake->Deliver(1, Uses({ Switched(WALL, false) }));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(1);
+	// The load: its record says disabled, the piece in memory is enabled (WorldRecord::Frame).
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostWorld{ 7 }));
+	f.fake->Deliver(1, HostMarks({ Mark(WALL, UseMark::kEnabled) }));
+	f.fake->Deliver(1, Changes({ Switched(WALL, true) }));
+	f.fake->Deliver(1, Protocol::Writer{ MT::kAskRefStates }.Data());
+	REQUIRE(f.fake->Settle());
+	CHECK((MarksIn(f.fake->Take(1)) == std::vector{ Mark(WALL, UseMark::kEnabled) }));  // no old word back that would switch it off
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	REQUIRE(f.fake->Settle());
+	CHECK((MarksIn(f.fake->Take(2)) == std::vector{ Mark(WALL, UseMark::kEnabled) }));
+}
+
+TEST("piece watch: a change is read against the last read, or first against this world's record when that may be trusted")
+{
+	using namespace std::chrono_literals;
+	const auto           now = UseRules::Clock::time_point{} + 1h;
+	UseRules::PieceWatch watch;
+	watch.Begin();
+	CHECK(watch.Read(WALL, false, UseMark::kDisabled, now));  // changed while nobody looked
+	CHECK(!watch.Read(GATE, true, UseMark::kDisabled, now));
+	CHECK(!watch.Read(PILLAR, true, UseMark::kUnknown, now));  // a friend's game: its own record may be old
+	watch.End();
+	CHECK(!watch.Settled(WALL, now + 4s));  // it is loading: its script may pose it
+	CHECK(watch.Settled(WALL, now + 5s));
+	CHECK(!watch.Settled(0x00020009, now + 5s));
+	watch.Set(Mark(GATE, UseMark::kEnabled));  // made so here
+	watch.Set(Mark(GATE, UseMark::kUnknown, "Open"));
+	watch.Begin();
+	CHECK(!watch.Read(GATE, false, UseMark::kEnabled, now + 1s));
+	CHECK(watch.Read(PILLAR, false, UseMark::kUnknown, now + 1s));
+	watch.End();  // the wall not read: unloaded
+	CHECK(!watch.Settled(WALL, now + 10s));
+	watch.Begin();
+	CHECK(!watch.Read(WALL, true, UseMark::kUnknown, now + 10s));
+	watch.End();
+}
+
+TEST("piece says: the newest of each part, together, and not while a friend's use is being made")
+{
+	using namespace std::chrono_literals;
+	const auto          now = UseRules::Clock::time_point{} + 1h;
+	UseRules::PieceSays says;
+	says.Add(Switched(WALL, false), now);
+	says.Add(Played(WALL, "Rise"), now);
+	says.Add(Switched(WALL, true), now + 1s);
+	CHECK(says.Without(Mark(WALL, UseMark::kDisabled, "Fall")) == Mark(WALL, UseMark::kUnknown));
+	CHECK(says.Without(Mark(GATE, UseMark::kDisabled)) == Mark(GATE, UseMark::kDisabled));
+	CHECK(says.Due(false, now + 1s).empty());
+	CHECK(says.Due(true, now + 29s).empty());
+	const auto due = says.Due(true, now + 30s);
+	REQUIRE(due.size() == 1);
+	CHECK((due[0].effects == std::vector{ Played(WALL, "Rise"), Switched(WALL, true) }));
+	CHECK(says.Due(false, now + 60s).empty());
+	says.Add(Switched(WALL, false), now + 60s);
+	says.Add(Played(WALL, "Fall"), now + 60s);
+	says.Drop(Mark(WALL, UseMark::kEnabled));  // a friend's use since
+	REQUIRE(says.Due(false, now + 62s).size() == 1);
+	for (std::uint32_t i = 0; i < Protocol::MAX_USE_EFFECTS + 1; ++i) {
+		says.Add(Switched(0x00030000 + i, false), now + 70s);
+	}
+	CHECK(says.Due(false, now + 72s).size() == 2);
+}
+
+TEST("own changes: a kept word sent before our own use of just now is not made over it")
+{
+	using namespace std::chrono_literals;
+	const auto           now = UseRules::Clock::time_point{} + 1h;
+	UseRules::OwnChanges own;
+	own.Note(Mark(WALL, UseMark::kEnabled), now);
+	CHECK(own.Without(Mark(WALL, UseMark::kDisabled, "Rise"), now + 1s) == Mark(WALL, UseMark::kUnknown, "Rise"));
+	CHECK(own.Without(Mark(GATE, UseMark::kDisabled), now + 1s) == Mark(GATE, UseMark::kDisabled));
+	CHECK(own.Without(Mark(WALL, UseMark::kDisabled), now + 5s) == Mark(WALL, UseMark::kDisabled));
+}
+
+TEST("refused plays: a few tries while the piece is loaded, then none until it loads again")
+{
+	using namespace std::chrono_literals;
+	auto                   now = UseRules::Clock::time_point{} + 1h;
+	UseRules::RefusedPlays plays;
+	int                    tries = 0;
+	for (int i = 0; i < 100; ++i, now += 500ms) {
+		if (plays.May(GATE, now)) {
+			CHECK(plays.Refused(GATE, now) == ++tries);
+		}
+	}
+	CHECK(tries == UseRules::RefusedPlays::TRIES);
+	CHECK(plays.May(WALL, now));
+	plays.Over(GATE);
+	CHECK(plays.May(GATE, now));
+	CHECK(plays.Refused(GATE, now) == 1);
+	CHECK(!plays.May(GATE, now + 1s));
+	CHECK(plays.May(GATE, now + 2s));
+}
+
+TEST("server: a cell's reset forgets what the host's world had of a piece, not what a friend said of it since")
+{
+	Record record;
+	record.world = 7;
+	record.Note(Mark(WALL, UseMark::kDisabled));
+	record.Note(Mark(WALL, UseMark::kUnknown, "Rise"), true);  // a friend's, not made here yet
+	record.Note(Mark(GATE, UseMark::kDisabled));
+	Fixture f{ Hosted() };
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada", HOST)));
+	f.fake->Deliver(1, HostMarks({ Mark(WALL, UseMark::kDisabled, "Rise"), Mark(GATE, UseMark::kDisabled) }));
+	const auto gone = record.ForgetMade(CELL);
+	CHECK(gone.size() == 2);
+	const auto owed = record.OwedOf(gone);
+	CHECK((owed == std::vector{ Mark(WALL, UseMark::kUnknown, "Rise") }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostForgot{ gone }));
+	f.fake->Deliver(1, HostMarks(owed));
+	REQUIRE(f.fake->Settle());
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	REQUIRE(f.fake->Settle());
+	CHECK((MarksIn(f.fake->Take(2)) == std::vector{ Mark(WALL, UseMark::kUnknown, "Rise") }));
+}
+
+TEST("world record: the pieces of the cells loaded here, with what this world has of them")
+{
+	Record record;
+	record.Note(Mark(WALL, UseMark::kDisabled, "Rise"));
+	record.Note(Mark(WALL, UseMark::kEnabled), true);
+	record.Note(Mark(GATE, UseMark::kDisabled, {}, OTHER));
+	record.Note(Mark(PILLAR, UseMark::kDisabled, {}, 0));
+	int asked = 0;
+	CHECK((record.MarksHere([&](std::uint32_t a_cell) { ++asked; return a_cell == CELL; }) == std::vector{ Mark(WALL, UseMark::kUnknown, "Rise") }));
+	CHECK(asked == 2);
+}
+
+TEST("world record: one that says more pieces than are ever kept is not read")
+{
+	Record record;
+	record.world = 7;
+	auto bytes = record.Save();
+	const auto count = [&](std::uint32_t a_count) {
+		auto out = bytes;
+		for (std::size_t i = 0; i < 4; ++i) {
+			out[out.size() - 4 + i] = static_cast<std::uint8_t>(a_count >> (8 * i));
+		}
+		for (std::uint32_t i = 0; i < a_count; ++i) {
+			const auto ref = 0x00030000 + i;
+			for (const auto value : { ref, CELL }) {
+				for (int shift = 0; shift < 32; shift += 8) {
+					out.push_back(static_cast<std::uint8_t>(value >> shift));
+				}
+			}
+			out.insert(out.end(), { UseMark::kDisabled, 0, 0 });
+		}
+		return out;
+	};
+	const auto most = Record::Load(count(Record::MAX), Same);
+	REQUIRE(most);
+	CHECK(most->Marks() == Record::MAX);
+	CHECK(!Record::Load(count(Record::MAX + 1), Same));
+}
+
+TEST("use marks: in the game, a late word waits while our player is in the cell, and a quest's takes the older one away")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto files = SourceTree::Code(*root, "src");
+	const auto has = [&](std::string_view a_text) { return std::ranges::any_of(files, [&](const auto& a_file) { return a_file.second.contains(a_text); }); };
+	CHECK(has("lateMarks.Heard(mark.ref,"));
+	CHECK(has("lateMarks.At(OurCell());"));
+	CHECK(has("else if (lateMarks.Holds(part.ref) && PlacedOf(ref) == UseRules::Placed::kFixed)"));
+	CHECK(has("if (a_effect.quest) {\n\t\t\t\twaitingMarks.Drop(mark);"));
+	RefRules::LateWords late;
+	late.Heard(WALL, CELL, CELL);
+	late.Heard(GATE, OTHER, CELL);
+	CHECK(late.Holds(WALL));
+	CHECK(!late.Holds(GATE));  // elsewhere: made whole as our player comes there
+	late.At(CELL);
+	CHECK(late.Holds(WALL));
+	late.At(OTHER);
+	CHECK(!late.Holds(WALL));
+}
+
 TEST("use marks: in the game, no word of the host's last world is made, what waits goes with its world, and a pillar is not turned twice")
 {
 	const auto root = SourceTree::Root();
@@ -391,8 +632,8 @@ TEST("use marks: in the game, no word of the host's last world is made, what wai
 	CHECK(has("DecodeUseMarks(a_data); msg && welcomed && !WorldRecord::OldWorld()"));
 	CHECK(has("msg->playerId != playerId && !WorldRecord::OldWorld()) {\n\t\t\t\t\tWorldObjects::HeardEffects"));
 	CHECK(has("mirror.Clear();\n\t\t\twaitingMarks.Clear();"));
-	CHECK(has("again.Clear();\n\t\twaitingMarks.Clear();\n\t\taskAgain"));
+	CHECK(has("again.Clear();\n\t\twaitingMarks.Clear();\n\t\tlateMarks.Clear();"));
 	CHECK(has("if (const auto has = WorldRecord::Has(mark); has.Says())"));
-	CHECK(has("!cell->IsAttached() || mirror.Awaits(a_mark.ref)"));
+	CHECK(has("if (mirror.Awaits(a_mark.ref)) {\n\t\t\t\treturn a_mark;"));
 	CHECK(has("if (Traps::IsTrap(ref) || QuestHolds(ref))"));
 }

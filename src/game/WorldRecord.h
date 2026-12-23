@@ -44,6 +44,9 @@ namespace WorldRecord
 	// The parts of a session's word on a piece that are so in this world already, by its record: an animation played last is
 	// not played again, and (the host's own world alone) one switched so is not switched again after a reset.
 	[[nodiscard]] Protocol::UseMark Has(const Protocol::UseMark& a_mark);
+	// The kept pieces of the cells loaded here, to be read again: their state in this world by its record. A friend's record
+	// may be older than the session, so in a friend's game it says no `on`.
+	[[nodiscard]] std::vector<Protocol::UseMark> PiecesHere();
 
 	// The host's game, from its welcome or a load until the server has heard which world it is in now: the session's words on
 	// doors and traps are of the world before, and are not made.

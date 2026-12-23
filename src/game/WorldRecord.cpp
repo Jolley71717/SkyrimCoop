@@ -32,6 +32,7 @@ namespace WorldRecord
 		WorldRecordRules::Kept            kept;  // the record and the resets seen: a lock of its own
 		std::mutex                        lock;  // over the rest here; never held while kept is asked
 		bool                              host = false;
+		bool                              joined = false;  // in a session
 		std::unordered_set<std::uint32_t> told;    // the cells told this session
 		Clock::time_point                 nextLook{};
 		bool                              hooked = false;
@@ -299,10 +300,30 @@ namespace WorldRecord
 		kept.With([&](Record& a_record) { a_record.DropOwedTrap(a_trap); });
 	}
 
+	std::vector<Protocol::UseMark> PiecesHere()
+	{
+		bool friendly = false;
+		{
+			std::lock_guard guard{ lock };
+			friendly = joined && !host;
+		}
+		auto pieces = kept.With([](Record& a_record) {
+			return a_record.MarksHere([](std::uint32_t a_cell) {
+				const auto cell = CellForm(a_cell);
+				return cell && cell->IsAttached();
+			});
+		});
+		for (auto& piece : pieces) {
+			piece.on = friendly ? static_cast<std::uint8_t>(Protocol::UseMark::kUnknown) : piece.on;
+		}
+		return pieces;
+	}
+
 	void Welcomed(bool a_host)
 	{
 		std::lock_guard guard{ lock };
 		host = a_host;
+		joined = true;
 		hosting.store(a_host, std::memory_order_relaxed);
 		told.clear();
 		toForget.clear();
@@ -318,6 +339,7 @@ namespace WorldRecord
 	{
 		std::lock_guard guard{ lock };
 		host = false;
+		joined = false;
 		hosting.store(false, std::memory_order_relaxed);
 		told.clear();
 		toForget.clear();
@@ -367,6 +389,10 @@ namespace WorldRecord
 			const auto end = (std::min)(gone.size(), at + Protocol::MAX_HOST_FORGOT);
 			a_send(Protocol::Encode(Protocol::HostForgot{ { gone.begin() + static_cast<std::ptrdiff_t>(at), gone.begin() + static_cast<std::ptrdiff_t>(end) } }));
 		}
+		// The server forgets such a piece whole: the part of it a session said and this world never got is said again.
+		for (auto& packet : Protocol::UseMarkBatches(kept.With([&](Record& a_record) { return a_record.OwedOf(gone); }), Protocol::MessageType::kHostMarks)) {
+			a_send(std::move(packet));
+		}
 		std::vector<std::uint32_t> cells;
 		{
 			std::lock_guard guard{ lock };
@@ -410,7 +436,10 @@ namespace WorldRecord
 			const auto owed = std::ranges::find(said.owedMarks, mark.ref, &Protocol::UseMark::ref);
 			pieces.push_back(owed != said.owedMarks.end() ? Protocol::WithoutUseMark(mark, *owed) : mark);
 		}
-		for (const auto& now : WorldObjects::AsTheyAre(pieces)) {
+		// What it reads otherwise than it was kept has changed since, unseen: said so, or the session's older word would be made
+		// in this world after a load.
+		const auto changed = WorldObjects::AsTheyAre(pieces);
+		for (const auto& now : changed) {
 			auto& mark = *std::ranges::find(said.marks, now.ref, &Protocol::UseMark::ref);
 			mark = Protocol::MergeUseMark(mark, now);
 			Made(now);
@@ -431,6 +460,15 @@ namespace WorldRecord
 		}
 		for (auto& packet : Protocol::UseMarkBatches(said.marks, Protocol::MessageType::kHostMarks)) {
 			a_send(std::move(packet));
+		}
+		for (std::size_t at = 0; at < changed.size(); at += Protocol::MAX_USE_EFFECTS) {
+			Protocol::UseEffects batch;
+			for (auto i = at; i < (std::min)(changed.size(), at + Protocol::MAX_USE_EFFECTS); ++i) {
+				batch.effects.push_back({ .ref = changed[i].ref,
+					.what = changed[i].on == Protocol::UseMark::kDisabled ? Protocol::UseEffect::kDisable : Protocol::UseEffect::kEnable,
+					.cell = changed[i].cell });
+			}
+			a_send(Protocol::Encode(batch, Protocol::MessageType::kPieceChanges));
 		}
 		WorldObjects::Owed(said.owedDoors);
 		WorldObjects::HeardMarks({ said.owedMarks });
