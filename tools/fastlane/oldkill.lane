@@ -75,10 +75,11 @@ wait until game 'Players: player 2 left' 15
 
 step setup
 need game
-bot second --radius 60 --seconds 60 --do '1:spawn:3550B;16:died:spawn:1'
+# Two spawns: the first has the id the friend before gave theirs, whose dead copy still lies here; the second is looked at.
+bot second --radius 60 --seconds 60 --do '1:spawn:3550B;2:spawn:3550B;16:died:spawn:1'
 wait until bot:second 'welcomed as player 3' 15
-wait until bot:second 'spawned [0-9A-F]{8}' 10
-log SEEN bot:second 'spawned ([0-9A-F]{8})'
+wait until bot:second 'spawned FF000801 ' 10
+log SEEN bot:second 'spawned (FF000801) '
 dev console 00013482.moveto player -- the witness, beside our player
 wait 5
 set LAST 'npcs $SEEN' 'local=(FF[0-9A-F]{6}) '
