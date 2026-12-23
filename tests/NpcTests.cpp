@@ -1624,6 +1624,20 @@ TEST("npc rules: a friend's NPC whose own reference is not drawn here is shown b
 	CHECK(WhoShows({ .dead = true }, true) == ShownBy::kPlaced);  // dead in some other cell: it shows nothing here
 }
 
+TEST("npc rules: a friend's NPC that is something else in the friend's game is shown by no placed copy, ours loaded or not")
+{
+	using namespace NpcRules;
+	// Ours, drawn, stands for it unseen.
+	CHECK(WhoShows({ .drawn = true }, false, true) == ShownBy::kOurs);
+	// Ours far away, or being drawn, or a follower's kept apart from the friend's (no longer "drawn" then): the copy goes at once.
+	CHECK(WhoShows({}, false, true) == ShownBy::kNobody);
+	CHECK(WhoShows({ .coming = true }, false, true) == ShownBy::kNobody);
+	// A body lies where it fell.
+	CHECK(WhoShows({}, true, true) == ShownBy::kPlaced);
+	// Itself again: a copy as before.
+	CHECK(WhoShows({}, false, false) == ShownBy::kPlaced);
+}
+
 TEST("npc rules: a placed copy's kill leaves the count of its base's dead as it was, so the one death counts once")
 {
 	using namespace NpcRules;

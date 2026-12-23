@@ -59,7 +59,7 @@ Every new type is either the session's or the world's: a player in their own ope
 | `ClaimWhy` | 5 `kCrime`, 6 `kScene` | Crime |
 | `ClaimWhy` | 7 `kChange` | Changed targets |
 | `PlayerStatus` flags | `1 << 2` `kStatusOpening` | Catch-up XP |
-| `NpcDeath` flags | `1 << 1` | Followers: kept, not merged yet |
+| `NpcDeath` flags | `1 << 1` | Followers: a follower's death (`kDeathFollower`) |
 
 `CLAIM_WHY_COUNT` is 8. A guard in a scene of the game that runs it (`kScene`) is given up for a fight alone, not for a crime or a changed target.
 

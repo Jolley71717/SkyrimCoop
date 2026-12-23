@@ -2193,6 +2193,7 @@ namespace NpcSync
 					// The actor that shows it here.
 					RE::Actor*     actor = nullptr;
 					NpcRules::Ours ours;  // a load-order NPC's own reference here
+					bool           changed = false;  // ... which is something else in its runner's game
 					if (key.IsSpawn()) {
 						const auto held = copy.handle.get();
 						actor = held && held->GetFormID() == copy.actorId && !held->IsDeleted() ? held.get() : nullptr;
@@ -2227,13 +2228,18 @@ namespace NpcSync
 							ours.coming = (ours.drawn || ours.coming) && !Followers::IsUnseen(key.id);  // placed once ours is out of sight
 							ours.drawn = false;
 						}
-						const auto by = NpcRules::WhoShows(ours, keepBody);
+						const auto by = NpcRules::WhoShows(ours, keepBody, othersRun && Changes::Told(key));
+						changed = by == NpcRules::ShownBy::kNobody;
 						if (by == NpcRules::ShownBy::kOurs) {
 							actor = found;
 							if (copy.spawned) {
 								TakeAwaySpawn(key, copy, "our own is here now");
 							}
 							copy.bodyAt.reset();
+						} else if (changed) {
+							if (copy.spawned) {
+								TakeAwaySpawn(key, copy, "something else in its runner's game");
+							}
 						} else if (copy.spawned) {
 							const auto held = copy.handle.get();
 							actor = held && held->GetFormID() == copy.actorId && !held->IsDeleted() ? held.get() : nullptr;
@@ -2280,7 +2286,7 @@ namespace NpcSync
 						if (!key.IsSpawn()) {
 							// One of the load order, ours not drawn here (NpcRules::WhoShows).
 							const bool made = want && !FormIds::IsRuntime(copy.base) && RE::TESForm::LookupByID<RE::TESNPC>(copy.base);
-							if (want && !actor && made && !ours.coming && a_now >= copy.placeAfter && placing < NpcRules::PLACED_A_TICK && OverLoadedCell(sample->state)) {
+							if (want && !actor && made && !changed && !ours.coming && a_now >= copy.placeAfter && placing < NpcRules::PLACED_A_TICK && OverLoadedCell(sample->state)) {
 								++placing;
 								work.push_back({ .key = key, .place = true, .base = copy.base, .at = sample->state });
 							}
@@ -2288,6 +2294,7 @@ namespace NpcSync
 							std::string why;
 							if (mode == NpcRules::Mode::kMirror && !actor) {
 								why = !made       ? std::format("its base {:08X} is no NPC of this game's", copy.base) :
+								      changed     ? "it is something else in its runner's game" :
 								      ours.coming ? "our own is being drawn" :
 								      !OverLoadedCell(sample->state) ? "the cell it is in is not loaded" :
 								                                       "";
@@ -2303,7 +2310,7 @@ namespace NpcSync
 						const bool waits = !copy.buffer.snapshots.empty() && NpcRules::PlacedWaits(key.IsSpawn(), mode, a_now - copy.buffer.snapshots.back().stamp);
 						if (placed) {
 							// placed below
-						} else if (!actor && !ours.coming && copy.bodyAt && copy.base != 0 && a_now >= copy.placeAfter) {
+						} else if (!actor && !changed && !ours.coming && copy.bodyAt && copy.base != 0 && a_now >= copy.placeAfter) {
 							// its body back after the save: placed alive, killed at once by its runner's word (TendCopyHealth's kKill)
 							work.push_back({ .key = key, .place = true, .base = copy.base, .at = *copy.bodyAt });
 						} else if (!want && actor && !keepBody && !body && !waits && NpcRules::SpawnLeaves(mode, a_now - copy.placedAt, copy.bodyBack)) {

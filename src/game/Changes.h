@@ -31,6 +31,8 @@ namespace Changes
 	void BeforeSave();
 	// Whether that NPC is unseen here. Any thread.
 	[[nodiscard]] bool Unseen(std::uint32_t a_id);
+	// Whether the game that runs it has it out of the world, whether ours is loaded or not.
+	[[nodiscard]] bool Told(const Protocol::NpcKey& a_key);
 	// A load or a new game, before it.
 	void ForgetWorld();
 

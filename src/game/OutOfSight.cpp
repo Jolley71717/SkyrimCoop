@@ -1,6 +1,7 @@
 #include "game/OutOfSight.h"
 
 #include "MainThread.h"
+#include "game/Changes.h"
 #include "game/EntryHook.h"
 #include "game/HookTarget.h"
 #include "game/PeaceRules.h"
@@ -178,8 +179,9 @@ namespace OutOfSight
 		const std::vector<std::uint32_t> now{ kept.begin(), kept.end() };
 		ids.Assign(now);
 		count.store(now.size(), std::memory_order_release);
+		// One that is something else in a friend's game stays unseen for that: Changes brings it back.
 		for (const auto id : before) {
-			if (const auto actor = kept.contains(id) ? nullptr : RE::TESForm::LookupByID<RE::Actor>(id)) {
+			if (const auto actor = kept.contains(id) || Changes::Unseen(id) ? nullptr : RE::TESForm::LookupByID<RE::Actor>(id)) {
 				Show(actor, true);
 			}
 		}

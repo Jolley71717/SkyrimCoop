@@ -360,15 +360,18 @@ namespace NpcRules
 		kOurs,
 		kWaits,  // for ours, coming: no copy is placed for that moment (one placed already stays for it)
 		kPlaced,
+		kNobody,  // it is something else in its runner's game, which is seen in its place: a copy placed for it goes, none is placed
 	};
+	// a_changed: its runner's game has it out of the world, something else in its place (Changes::Told). Ours, drawn, stands for
+	// it unseen (Changes); a placed copy would be seen beside what it became.
 	// a_bodyLies: the copy placed for it lies dead near our player (KeepsSpawnBody): it stays the one until it goes, or until
 	// ours, drawn here, is dead too (the session's death reached it): never two bodies of one.
-	[[nodiscard]] constexpr ShownBy WhoShows(Ours a_ours, bool a_bodyLies)
+	[[nodiscard]] constexpr ShownBy WhoShows(Ours a_ours, bool a_bodyLies, bool a_changed = false)
 	{
 		if (a_bodyLies && !(a_ours.drawn && a_ours.dead)) {
 			return ShownBy::kPlaced;
 		}
-		return a_ours.drawn ? ShownBy::kOurs : a_ours.coming ? ShownBy::kWaits : ShownBy::kPlaced;
+		return a_ours.drawn ? ShownBy::kOurs : a_changed ? ShownBy::kNobody : a_ours.coming ? ShownBy::kWaits : ShownBy::kPlaced;
 	}
 	// How many such copies are placed in one tick (a friend coming with a whole party places them over a few).
 	inline constexpr std::size_t PLACED_A_TICK = 2;

@@ -4,6 +4,7 @@
 #include "game/ChangeRules.h"
 #include "game/EffectRules.h"
 #include "game/NpcSync.h"
+#include "game/OutOfSight.h"
 #include "game/PeaceRules.h"
 
 #include <atomic>
@@ -93,9 +94,11 @@ namespace Changes
 			if (body && !body->GetAppCulled()) {
 				body->SetAppCulled(true);
 			}
-			if (const auto controller = a_actor->GetCharController(); controller && controller->flags.none(RE::CHARACTER_FLAGS::kNoCharacterCollisions)) {
-				controller->flags.set(RE::CHARACTER_FLAGS::kNoCharacterCollisions);  // engine-direct: the engine only reads this bit, +10976A0
-				a_hidden.passes = true;
+			if (const auto controller = a_actor->GetCharController()) {
+				if (controller->flags.none(RE::CHARACTER_FLAGS::kNoCharacterCollisions)) {
+					controller->flags.set(RE::CHARACTER_FLAGS::kNoCharacterCollisions);  // engine-direct: the engine only reads this bit, +10976A0
+				}
+				a_hidden.passes = true;  // also one OutOfSight set, which may let go of it first; nothing in the game sets it
 			}
 			if (!a_hidden.blocked) {
 				// One a quest of ours has blocked already keeps its own.
@@ -116,11 +119,16 @@ namespace Changes
 
 		void Show(const Key& a_key, RE::Actor* a_actor, Hidden& a_hidden)
 		{
+			// Ours of a friend's follower is out of sight for that as well: OutOfSight brings it back, not this, or it would be
+			// seen for a frame beside the friend's copy.
+			const bool stays = a_actor && OutOfSight::Has(a_key.id);
 			if (a_hidden.body) {
-				a_hidden.body->SetAppCulled(false);
+				if (!stays) {
+					a_hidden.body->SetAppCulled(false);
+				}
 				a_hidden.body.reset();
 				++counts.shown;
-				logs::info("Changes: {:08X} seen here again", a_key.id);
+				logs::info("Changes: {:08X} {}", a_key.id, stays ? "itself again, ours out of sight still" : "seen here again");
 			}
 			if (!a_actor) {
 				if (a_hidden.blocked) {
@@ -129,7 +137,7 @@ namespace Changes
 				a_hidden = {};
 				return;
 			}
-			if (const auto controller = a_actor->GetCharController(); controller && std::exchange(a_hidden.passes, false)) {
+			if (const auto controller = a_actor->GetCharController(); controller && std::exchange(a_hidden.passes, false) && !stays) {
 				controller->flags.reset(RE::CHARACTER_FLAGS::kNoCharacterCollisions);  // engine-direct: the engine only reads this bit, +10976A0
 			}
 			Unblock(a_actor, a_hidden);
@@ -409,6 +417,8 @@ namespace Changes
 	}
 
 	bool Unseen(std::uint32_t a_id) { return unseen.Contains(a_id); }
+
+	bool Told(const Protocol::NpcKey& a_key) { return active && words.contains(a_key); }
 
 	void ForgetWorld()
 	{

@@ -3,7 +3,7 @@
 # hired. Our player's own follower's body stays open to them. And a copy shows a friend's, while ours stays where he is.
 #   tools\fastlane\fastlane.ps1 followers
 # Stand anywhere, with no follower: the lane jumps to a test hall and to Riverwood. It writes and loads saves of its own,
-# SkyrimCoopLane and three beside it, and no other. Load a save after it. About eighteen minutes.
+# SkyrimCoopLane and three beside it, and no other. Load a save after it. About twenty minutes.
 # Not here, as the lanes keep the game's autosaves off: a fast travel with "save on travel" on (Followers: hooked a fast
 # travel's own save).
 # Without this feature the step `second` fails: the server names no owner, and ours goes along with our player.
@@ -137,6 +137,33 @@ expect engine 00013486 ghost == none
 expect engine 00013486 walkThrough == 0
 dev loot inv 00013486
 expect reply ' [|] $HAS$' -- with all he had
+
+step changed
+need game
+bot wabba --radius 60 --seconds 90 --do '2:follower:13486;7:claim:13486:follower;7.5:keep:13486:13479;30:changed:13486:on;50:changed:13486:off;75:dismiss:13486'
+wait until game 'Followers: our 00013486 is out of sight' 30
+wait 3
+dev npcs 00013486
+expect reply ' local=FF[0-9A-F]{6} .* role=copy ' -- a copy shows the friend's, ours loaded beside it
+wait until game 'taken away .something else in its runner.s game' 30 -- the friend's is a chicken now: the copy goes at once
+wait 2
+dev npcs 00013486
+expect reply ' 00013486 local=0[0-9A-F]{7} .* role=other ' -- and none is placed in its stead
+expect engine 00013486 culled == 1 -- ours is not seen for it either
+expect engine 00013486 walkThrough == 1
+wait until bot:wabba 'do changed 13486 off' 30
+wait 4
+dev npcs 00013486
+expect reply ' local=FF[0-9A-F]{6} .* role=copy ' -- itself again: the copy is back
+expect engine 00013486 culled == 1 -- and ours never came out
+expect engine 00013486 walkThrough == 1
+wait until bot:wabba 'do dismiss 13486' 40
+wait until game 'Followers: our 00013486 is back in sight' 15
+expect engine 00013486 culled == 0 5
+expect engine 00013486 walkThrough == 0
+dev changes 13486
+expect reply 'asked npc=00013486 disabled=0 drawn=1 passes=0 blocked=0' -- nothing of either is left on him
+expect exit bot:wabba 0
 
 step own-body
 need game
