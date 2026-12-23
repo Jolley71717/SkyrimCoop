@@ -94,7 +94,7 @@ TEST("menu: every text a row or a page asks for is there")
 	}
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	const std::regex quoted{ R"re("((?:menu|value|set|notice)\.[a-z0-9_.]+)")re" };
+	const std::regex quoted{ R"re("((?:menu|value|set|notice|chat|players)\.[a-z0-9_.]+)")re" };
 	std::size_t      found = 0;
 	for (const auto& [name, code] : SourceTree::Code(*root, "src")) {
 		if (name == "src/TextEnglish.h") {
@@ -209,7 +209,7 @@ TEST("menu: a friend who hosts is found and joined")
 	REQUIRE(join);
 	CHECK(join->kind == Command::Kind::kJoinFriend && join->lobby == 22u);
 	world.role = Role::kFriend;
-	model.SessionChanged();
+	(void)model.SessionChanged();
 	CHECK(model.At() == Page::kMain);
 	CHECK(model.Show(world).body == Text::Get("menu.joining"));
 	world.welcomed = true;
@@ -242,7 +242,7 @@ TEST("menu: stopping a game friends are in asks first, with No under the player'
 	REQUIRE(stop);
 	CHECK(stop->kind == Command::Kind::kLeave);
 	world.role = Role::kNone;
-	model.SessionChanged();
+	(void)model.SessionChanged();
 	CHECK(model.At() == Page::kMain);
 }
 
@@ -433,6 +433,8 @@ TEST("menu: each key setting waits for its own key and writes its own setting")
 	Model model;
 	auto  world = Playing();
 	(void)Select(model, world, "settings");
+	world.settings.chatKey = 20;
+	CHECK(MenuRows::Value("iChatKey", world.settings) == "20");
 	(void)Select(model, world, "set:iFollowKey");
 	CHECK(RowOf(model.Show(world), "set:iFollowKey")->value == "...");
 	CHECK(RowOf(model.Show(world), "set:iKeyMenu")->value == "59");

@@ -191,7 +191,9 @@ namespace Protocol
 	//    door opened are words the session keeps, so a friend without the claw passes it and a late joiner finds it open.
 	// 48: a player's own healing spell on a friend (docs/DESIGN.md "Healing a friend"): a target-actor effect of theirs that
 	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
-	inline constexpr std::uint16_t VERSION = 48;
+	// 49: text chat (docs/DESIGN.md "Text chat"): a line a player typed goes to the server (kChat), which passes it on to
+	//    every player in the session, the sender too (kRemoteChat), or tells the sender alone why not (kChatRefused).
+	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -325,6 +327,9 @@ namespace Protocol
 		kLooks = 101,        // both ways: an effect that took hold here on an NPC or our player, for its look; the server names the sender
 		kAllies = 102,       // both ways, reliable: the NPCs a game runs that follow its player, all of them; the server names the player
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
+		kChat = 210,         // client -> server, reliable: a line our player typed, to the whole session
+		kRemoteChat = 211,   // server -> everyone in the session, the sender too (that is how it knows): who said it; never kept
+		kChatRefused = 212,  // server -> its sender alone, reliable: a line that was not passed on, and why (213 and 214 are free)
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -828,6 +833,36 @@ namespace Protocol
 	inline constexpr std::size_t MAX_LINE_TEXT = 1024;
 	inline constexpr std::size_t MAX_SPEAKER_NAME = 128;
 	inline constexpr std::size_t MAX_VOICE_PATH = 260;
+
+	// Text chat (common/ChatText.h has the rules a text keeps; the server passes on nothing else).
+	inline constexpr std::size_t MAX_CHAT_TEXT = 800;  // bytes: ChatText::MAX_CHARACTERS of UTF-8, up to four each
+
+	// A line our player typed. `number` is the sender's own, from 1: a refusal names it.
+	struct ChatSay
+	{
+		std::uint32_t number = 0;
+		std::string   text;
+		bool operator==(const ChatSay&) const = default;
+	};
+
+	struct ChatLine
+	{
+		std::uint32_t playerId = 0;
+		std::string   text;
+		bool operator==(const ChatLine&) const = default;
+	};
+
+	struct ChatRefusal
+	{
+		enum Reason : std::uint8_t
+		{
+			kTooFast = 0,
+			kNotAllowed = 1,  // the text breaks the rules: only a game changed by hand sends one
+		};
+		std::uint32_t number = 0;
+		std::uint8_t  reason = kTooFast;
+		bool operator==(const ChatRefusal&) const = default;
+	};
 
 	// Our player talks with an NPC (on), said when the conversation starts and again every few seconds while it goes on,
 	// or no longer (off). The server keeps one talker for each NPC and answers each "on" with who that is (TalkAnswer).
@@ -3223,6 +3258,79 @@ namespace Protocol
 	// not known; a kSay with a blank text; a kEnd with a text, a recording or no line number; a line of the talker
 	// themselves naming a reference, an info, a response, a name or a recording (their own line is the topic's text alone);
 	// an end of a line said near (kNear); a response with no info; any text past its MAX_*.
+	inline std::vector<std::uint8_t> Encode(const ChatSay& a_msg)
+	{
+		Writer w{ MessageType::kChat };
+		w.U32(a_msg.number);
+		w.LongStr(a_msg.text, MAX_CHAT_TEXT);
+		return w.Data();
+	}
+
+	// What a text may hold is ChatText.h's: here only its size, and that there is one.
+	inline std::optional<ChatSay> DecodeChatSay(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kChat) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		ChatSay msg;
+		msg.number = r.U32();
+		msg.text = r.LongStr(MAX_CHAT_TEXT);
+		if (!r.AtEnd() || msg.number == 0 || msg.text.empty()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const ChatLine& a_msg)
+	{
+		Writer w{ MessageType::kRemoteChat };
+		w.U32(a_msg.playerId);
+		w.LongStr(a_msg.text, MAX_CHAT_TEXT);
+		return w.Data();
+	}
+
+	inline std::optional<ChatLine> DecodeChatLine(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kRemoteChat) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		ChatLine msg;
+		msg.playerId = r.U32();
+		msg.text = r.LongStr(MAX_CHAT_TEXT);
+		if (!r.AtEnd() || msg.playerId == 0 || msg.text.empty()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const ChatRefusal& a_msg)
+	{
+		Writer w{ MessageType::kChatRefused };
+		w.U32(a_msg.number);
+		w.U8(a_msg.reason);
+		return w.Data();
+	}
+
+	inline std::optional<ChatRefusal> DecodeChatRefusal(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kChatRefused) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		ChatRefusal msg;
+		msg.number = r.U32();
+		msg.reason = r.U8();
+		if (!r.AtEnd() || msg.number == 0 || msg.reason > ChatRefusal::kNotAllowed) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
 	inline std::vector<std::uint8_t> Encode(const Line& a_msg, MessageType a_type)
 	{
 		Writer w{ a_type };

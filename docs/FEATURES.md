@@ -365,6 +365,10 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* the sister mod's map marks, compass and ping, carried as rules; Skyrim's map and compass are their own menus.
 
+**Text chat.** Type to everyone in the session, see who said what for a while, look back over the last lines, and mute somebody for yourself.
+
+*How:* written, not run in a game yet: the menu's own page and text entry, the lines on the HUD, the rules in [DESIGN.md](DESIGN.md#text-chat).
+
 **Voice chat.** Steam voice, loud up close and fading with distance.
 
 *How:* the sister mod's voice code is mostly game-free; where the sound plays is new.
@@ -487,6 +491,7 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 | The menu in the game | shipped | v0.2 | L | ActionScript 2 from source. |
 | Friends on the map and compass | shipped | v0.2 | M | |
 | Pings | shipped | v0.2 | S | |
+| Text chat | no | later | S | Written, not run in a game yet. |
 | Voice chat | shipped | later | M | |
 | Languages | shipped | v0.1 | S | Texts carried; fonts to check. |
 | Logs fit for public bug reports | shipped | v0.1 | S | Carried. |

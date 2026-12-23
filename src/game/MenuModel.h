@@ -1,8 +1,10 @@
 #pragma once
 
+#include "game/ChatRules.h"
 #include "game/MenuRows.h"
 
 #include <cstdint>
+#include <format>
 #include <functional>
 #include <optional>
 #include <string>
@@ -31,6 +33,14 @@ namespace MenuModel
 		std::uint64_t lobby = 0;
 	};
 
+	// Another player in the session, as the chat has them.
+	struct Player
+	{
+		std::uint32_t id = 0;
+		std::string   name;
+		bool          muted = false;
+	};
+
 	// What the menu shows of the game and the session.
 	struct World
 	{
@@ -38,6 +48,8 @@ namespace MenuModel
 		bool                     welcomed = false;  // in the session (else still joining)
 		bool                     trying = false;    // the session was lost, and is tried again by itself
 		std::vector<std::string> others;            // the other players' names
+		std::vector<Player>          players;       // ... and for the page that mutes them
+		std::vector<ChatRules::Line> chat;          // the lines to look back over, oldest first
 		int                      pingMs = -1;
 		bool                     inWorld = false;  // a save is loaded
 		bool                     steam = false;    // Steam can be used
@@ -61,12 +73,16 @@ namespace MenuModel
 			kJoinAddress,  // value: written to the settings first, then joined
 			kLeave,
 			kWrite,  // key = value in the settings
+			kSay,    // value: a line for the chat; close: the chat was opened for it alone, and is done
+			kMute,   // player, or no longer
 			kClose,
 		};
 		Kind          kind = Kind::kClose;
 		std::string   key;
 		std::string   value;
 		std::uint64_t lobby = 0;
+		std::uint32_t player = 0;
+		bool          close = false;
 
 		friend bool operator==(const Command&, const Command&) = default;
 	};
@@ -94,6 +110,8 @@ namespace MenuModel
 		kStop,  // "stop hosting?", when friends are in the game
 		kSettings,
 		kOptions,  // one setting's, as a list
+		kChat,     // the last lines, and one being typed
+		kPlayers,  // the others, to mute
 	};
 
 	// One row as the screen has it.
@@ -110,6 +128,7 @@ namespace MenuModel
 	// What is drawn.
 	struct View
 	{
+		Page             page = Page::kMain;
 		std::string      title;
 		std::string      body;
 		std::string      notice;
@@ -119,16 +138,19 @@ namespace MenuModel
 		std::string      what;     // of the row the player is on
 		std::string      keys;     // the line at the bottom
 		bool             typing = false;
+		std::vector<ChatRules::Line> chat;  // kChat: the lines down to the last one shown, oldest first
 
 		friend bool operator==(const View& a_a, const View& a_b)
 		{
 			const auto same = [](const Row& a_x, const Row& a_y) { return a_x.label == a_y.label && a_x.value == a_y.value && a_x.enabled == a_y.enabled; };
-			return a_a.title == a_b.title && a_a.body == a_b.body && a_a.notice == a_b.notice && a_a.focus == a_b.focus && a_a.top == a_b.top &&
-			       a_a.what == a_b.what && a_a.keys == a_b.keys && std::ranges::equal(a_a.rows, a_b.rows, same);
+			return a_a.page == a_b.page && a_a.title == a_b.title && a_a.body == a_b.body && a_a.notice == a_b.notice && a_a.focus == a_b.focus && a_a.top == a_b.top &&
+			       a_a.what == a_b.what && a_a.keys == a_b.keys && a_a.chat == a_b.chat && std::ranges::equal(a_a.rows, a_b.rows, same);
 		}
 	};
 
 	inline constexpr std::size_t ROWS_SHOWN = 11;
+	inline constexpr std::size_t CHAT_PAGE = 5;    // lines a Page Up goes back
+	inline constexpr std::size_t CHAT_DRAWN = 20;  // more never fit
 
 	// Where things are on the menu's own 1280 by 720 stage, which the game fits in the middle of any screen.
 	namespace Layout
@@ -176,6 +198,14 @@ namespace MenuModel
 			waitingFor = {};
 		}
 
+		// The chat alone, with a line to type at once: from its key.
+		void OpenChat()
+		{
+			Open();
+			pages.assign(1, { Page::kChat });
+			editor = Editor{ .chat = true };
+		}
+
 		[[nodiscard]] Page At() const { return pages.back().page; }
 		[[nodiscard]] bool Typing() const { return editor.has_value(); }
 		[[nodiscard]] bool WaitingForKey() const { return !waitingFor.empty(); }
@@ -183,6 +213,7 @@ namespace MenuModel
 		[[nodiscard]] View Show(const World& a_world, bool a_gamepad = false)
 		{
 			View view;
+			view.page = At();
 			view.rows = Rows(a_world);
 			view.title = Title();
 			view.body = Body(a_world);
@@ -204,6 +235,13 @@ namespace MenuModel
 				view.what = view.rows[at.focus].what;
 			}
 			view.typing = Typing();
+			if (at.page == Page::kChat) {
+				const auto end = ChatEnd(a_world);
+				const auto first = end - (std::min)(end, CHAT_DRAWN);
+				view.chat.assign(a_world.chat.begin() + static_cast<std::ptrdiff_t>(first), a_world.chat.begin() + static_cast<std::ptrdiff_t>(end));
+				view.keys = Text::Get("chat.keys");
+				return view;
+			}
 			view.keys = Text::Get(WaitingForKey() ? "menu.keys_press" : Typing() ? "menu.keys_typing" : a_gamepad ? "menu.keys_pad" : "menu.keys");
 			return view;
 		}
@@ -218,6 +256,9 @@ namespace MenuModel
 					waitingFor = {};
 				}
 				return std::nullopt;
+			}
+			if (At() == Page::kChat) {
+				return PressChat(a_key, a_world);
 			}
 			if (editor) {
 				return PressTyping(a_key);
@@ -279,6 +320,10 @@ namespace MenuModel
 		// The wheel moves the list, and the row the player is on with it.
 		void Scroll(int a_rows, const World& a_world)
 		{
+			if (At() == Page::kChat) {
+				ScrollChat(a_rows, a_world);
+				return;
+			}
 			const auto count = Rows(a_world).size();
 			if (editor || WaitingForKey() || count <= ROWS_SHOWN) {
 				return;
@@ -293,6 +338,10 @@ namespace MenuModel
 		void Type(std::string_view a_text)
 		{
 			if (!editor) {
+				return;
+			}
+			if (editor->chat) {
+				editor->text = ChatText::Clean(editor->text + std::string{ a_text }, true);
 				return;
 			}
 			const auto* row = MenuRows::Find(editor->key);
@@ -317,13 +366,25 @@ namespace MenuModel
 			return Command{ .kind = Command::Kind::kWrite, .key = std::string{ std::exchange(waitingFor, {}) }, .value = std::to_string(a_code) };
 		}
 
-		// The player left the session, or got in one: the page that asked about it is over.
-		void SessionChanged()
+		// The chat's line is there and empty: a text the server refused can go back in it.
+		[[nodiscard]] bool WantsDraft() const { return editor && editor->chat && editor->text.empty(); }
+
+		// What is typed in the chat, for a menu that goes without its player's word (a load): "" for nothing.
+		[[nodiscard]] std::string Draft() const { return editor && editor->chat ? ChatText::Clean(editor->text) : std::string{}; }
+
+		// The player left the session, or got in one: the page that asked about it is over. The chat opened by its key goes
+		// with its menu.
+		[[nodiscard]] std::optional<Command> SessionChanged()
 		{
+			if (At() == Page::kChat || At() == Page::kPlayers) {
+				editor.reset();
+				return Back();
+			}
 			if (!editor && (At() == Page::kFriends || At() == Page::kStop)) {
 				pages.resize(1);
 				pages.back().focus = 0;
 			}
+			return std::nullopt;
 		}
 
 	private:
@@ -333,6 +394,7 @@ namespace MenuModel
 			std::size_t      focus = 0;
 			std::size_t      top = 0;
 			std::string_view key;  // kOptions: the setting's
+			std::uint64_t    line = 0;  // kChat: the last line shown, by its number; 0: the newest there is
 		};
 		struct Editor
 		{
@@ -340,6 +402,7 @@ namespace MenuModel
 			std::string text;
 			bool        wrong = false;  // Enter was pressed on what can't be the setting
 			bool        join = false;   // the address: join it
+			bool        chat = false;   // a line of the chat
 		};
 
 		void Go(Page a_page, std::string_view a_key = {}, std::size_t a_focus = 0) { pages.push_back({ a_page, a_focus, 0, a_key }); }
@@ -351,6 +414,61 @@ namespace MenuModel
 			}
 			pages.pop_back();
 			return std::nullopt;
+		}
+
+		// How many of the lines there are down to the last one shown.
+		[[nodiscard]] std::size_t ChatEnd(const World& a_world) const
+		{
+			const auto shown = pages.back().line;
+			if (shown == 0) {
+				return a_world.chat.size();
+			}
+			const auto after = std::ranges::upper_bound(a_world.chat, shown, {}, &ChatRules::Line::number);
+			return (std::max)(static_cast<std::size_t>(after - a_world.chat.begin()), (std::min)(a_world.chat.size(), std::size_t{ 1 }));
+		}
+
+		// Down to the newest line follows the lines as they come; anywhere else stays where it is.
+		void ScrollChat(int a_lines, const World& a_world)
+		{
+			if (a_world.chat.empty()) {
+				return;
+			}
+			const auto count = static_cast<int>(a_world.chat.size());
+			const auto end = std::clamp(static_cast<int>(ChatEnd(a_world)) + a_lines, 1, count);
+			pages.back().line = end == count ? 0 : a_world.chat[static_cast<std::size_t>(end - 1)].number;
+		}
+
+		std::optional<Command> PressChat(Key a_key, const World& a_world)
+		{
+			switch (a_key) {
+			case Key::kUp:
+				ScrollChat(-1, a_world);
+				return std::nullopt;
+			case Key::kDown:
+				ScrollChat(1, a_world);
+				return std::nullopt;
+			case Key::kPageUp:
+				ScrollChat(-static_cast<int>(CHAT_PAGE), a_world);
+				return std::nullopt;
+			case Key::kPageDown:
+				ScrollChat(static_cast<int>(CHAT_PAGE), a_world);
+				return std::nullopt;
+			case Key::kErase:
+				return editor ? PressTyping(a_key) : std::nullopt;
+			case Key::kBack:
+				editor.reset();
+				return Back();
+			case Key::kSelect:
+				if (const auto text = Draft(); !text.empty()) {
+					editor->text.clear();
+					pages.back().line = 0;  // to see it come
+					return Command{ .kind = Command::Kind::kSay, .value = text, .close = pages.size() == 1 };
+				}
+				editor.reset();
+				return Back();
+			default:
+				return std::nullopt;
+			}
 		}
 
 		std::optional<Command> PressTyping(Key a_key)
@@ -417,6 +535,18 @@ namespace MenuModel
 			}
 			if (a_id == "leave" || a_id == "yes") {
 				return Command{ Command::Kind::kLeave };
+			}
+			if (a_id == "chat") {
+				Go(Page::kChat);
+				editor = Editor{ .chat = true };
+				return std::nullopt;
+			}
+			if (a_id == "players") {
+				Go(Page::kPlayers);
+				return std::nullopt;
+			}
+			if (a_id.starts_with("player:")) {
+				return Command{ .kind = Command::Kind::kMute, .player = a_world.players.at(pages.back().focus).id };
 			}
 			if (a_id == "settings") {
 				Go(Page::kSettings);
@@ -521,6 +651,10 @@ namespace MenuModel
 						add("leave", "menu.leave", "menu.leave.what");
 					}
 				}
+				if (a_world.role != Role::kNone && a_world.welcomed && !a_world.trying) {
+					add("chat", "chat.title", "chat.what");
+					add("players", "players.title", "players.what", !a_world.players.empty());
+				}
 				add("settings", "menu.settings", "menu.settings.what");
 				add("close", "menu.close");
 				break;
@@ -529,6 +663,17 @@ namespace MenuModel
 					rows.push_back({ "friend:" + std::to_string(i), a_world.friends[i].name, {}, Text::Get("menu.friend.what"), true, true });
 				}
 				add("again", "menu.again");
+				add("back", "menu.back");
+				break;
+			case Page::kChat:
+				rows.push_back({ .id = "say", .label = Text::Get("chat.say"), .value = ChatText::Literal(editor ? editor->text : std::string{}) + "_",
+					.what = std::format("{}/{}", editor ? Name::Characters(editor->text) : 0, ChatText::MAX_CHARACTERS), .personal = true });
+				break;
+			case Page::kPlayers:
+				for (const auto& player : a_world.players) {
+					rows.push_back({ "player:" + std::to_string(player.id), ChatText::ShownName(player.name, player.id), player.muted ? Text::Get("players.muted") : std::string{},
+						Text::Get("players.mute.what"), true, true });
+				}
 				add("back", "menu.back");
 				break;
 			case Page::kStop:
@@ -581,6 +726,10 @@ namespace MenuModel
 				return Text::Get("menu.settings");
 			case Page::kOptions:
 				return Text::Get(MenuRows::Find(pages.back().key)->name);
+			case Page::kChat:
+				return Text::Get("chat.title");
+			case Page::kPlayers:
+				return Text::Get("players.title");
 			case Page::kMain:
 				break;
 			}
@@ -594,6 +743,10 @@ namespace MenuModel
 				return !a_world.friends.empty() ? std::string{} : Text::Get(a_world.looked ? "menu.no_friends" : "menu.looking");
 			case Page::kStop:
 				return Text::Get("menu.stop.what");
+			case Page::kChat:
+				return a_world.chat.empty() ? Text::Get("chat.none") : std::string{};
+			case Page::kPlayers:
+				return Text::Get("players.what");
 			case Page::kMain:
 				break;
 			default:

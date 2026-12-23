@@ -7,6 +7,7 @@
 #include "Redact.h"
 #include "Server.h"
 #include "Text.h"
+#include "game/Chat.h"
 #include "game/Conversations.h"
 #include "game/DropSync.h"
 #include "game/Face.h"
@@ -339,6 +340,7 @@ namespace Session
 					Reactions::Started(playerId);
 					Knocks::Started(playerId);
 					Party::Started();
+					Chat::Welcomed(playerId, msg->sessionId);
 					MapShare::Started();
 					Pickups::Welcomed(playerId);  // ... and what players took from the world: the server sends what it holds
 					Traps::Welcomed(playerId);    // ... and its traps: the server sends what it holds
@@ -445,6 +447,17 @@ namespace Session
 			case Protocol::MessageType::kRemoteLine:
 				if (const auto msg = Protocol::DecodeLine(a_data); msg && welcomed && msg->playerId != playerId) {
 					Conversations::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRemoteChat:
+				if (const auto msg = Protocol::DecodeChatLine(a_data); msg && welcomed) {
+					const auto name = names.find(msg->playerId);
+					Chat::Heard(*msg, msg->playerId == playerId ? Text::Get("chat.you") : name == names.end() ? std::string{} : name->second);
+				}
+				break;
+			case Protocol::MessageType::kChatRefused:
+				if (const auto msg = Protocol::DecodeChatRefusal(a_data); msg && welcomed) {
+					Chat::Refused(*msg);
 				}
 				break;
 			case Protocol::MessageType::kTalkAnswer:
@@ -810,6 +823,7 @@ namespace Session
 			QuestRewards::Clear();
 			WorldClock::Clear();
 			Conversations::Clear();
+			Chat::Clear();  // its lines and who is muted are kept for the same session
 			LootSync::Clear();
 			DropSync::Clear();  // our items lying there go back to our world
 			StandInPeace::Clear();
@@ -1044,6 +1058,8 @@ namespace Session
 			WorldClock::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("Conversations::Frame");
 			Conversations::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			GameThread::Stage("Chat::Frame");
+			Chat::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("LootSync::Frame");
 			LootSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("DropSync::Frame");
@@ -1103,6 +1119,7 @@ namespace Session
 		Status status{ .host = role == Role::kHost, .joining = role == Role::kFriend, .welcomed = welcomed, .trying = keeper.Trying() };
 		for (const auto& [id, name] : names) {
 			status.others.push_back(name);
+			status.players.emplace_back(id, name);
 		}
 		if (rttMs >= 0) {
 			status.pingMs = static_cast<int>(std::lround(rttMs));

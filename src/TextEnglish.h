@@ -110,6 +110,8 @@ namespace Text
 		{ "set.key.what", "The key that opens this menu." },
 		{ "set.followkey", "Follow key" },
 		{ "set.followkey.what", "The key that follows a friend who fast travels or takes a carriage near you." },
+		{ "set.chatkey", "Chat key" },
+		{ "set.chatkey.what", "The key that opens the chat, to type to everyone in the session." },
 		{ "set.steam", "Use Steam" },
 		{ "set.steam.what", "Off: no invites and no joining through Steam. Only for finding out whether a problem comes from Steam." },
 		{ "set.log", "Log" },
@@ -162,5 +164,21 @@ namespace Text
 		{ "talk.line", "{speaker}: {line}" },
 		{ "talk.busy", "{name} is talking with {player}." },
 		{ "talk.another", "another player" },
+
+		// --- Text chat (src/game/Chat.cpp, MenuModel.h): the menu's chat page (chat.say stands before the line being typed,
+		// chat.you before a line of our own), the notices when a line did not go out, and the page that mutes a player ---
+		{ "chat.title", "Chat" },
+		{ "chat.what", "Type to everyone in the session, and look back over the last lines." },
+		{ "chat.say", "Say:" },
+		{ "chat.keys", "Enter: send    Up/Down: older lines    Esc: close" },
+		{ "chat.none", "Nobody has said anything yet." },
+		{ "chat.you", "You" },
+		{ "chat.too_fast", "You are typing too fast. Your last line was not sent." },
+		{ "chat.refused", "Your line could not be sent." },
+		{ "chat.not_sent", "You are not in the session right now. Your line was not sent." },
+		{ "players.title", "Players" },
+		{ "players.what", "Mute a player to stop seeing what they type. It lasts until this session ends." },
+		{ "players.muted", "Muted" },
+		{ "players.mute.what", "Mute this player for yourself, or see what they type again. They are not told." },
 	};
 }

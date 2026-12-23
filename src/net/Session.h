@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The session as this game takes part in it (docs/DESIGN.md, "The session").
@@ -38,6 +39,7 @@ namespace Session
 		bool                     welcomed = false;  // let in
 		bool                     trying = false;    // the connection was lost, and it goes back in by itself (or tries)
 		std::vector<std::string> others;            // the other players' names: for the screen, never for the log
+		std::vector<std::pair<std::uint32_t, std::string>> players;  // ... with their numbers
 		int                      pingMs = -1;
 	};
 	[[nodiscard]] Status Now();

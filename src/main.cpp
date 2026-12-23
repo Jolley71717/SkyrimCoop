@@ -12,6 +12,7 @@
 #include "Text.h"
 #include "game/DropSync.h"
 #include "game/Bodies.h"
+#include "game/Chat.h"
 #include "game/Damage.h"
 #include "game/FaceHook.h"
 #include "game/Furniture.h"
@@ -348,6 +349,7 @@ namespace
 		Shots::Install();  // every projectile an actor launches, said and shown (says why if not)
 		Pairs::Install();  // the load order's paired idles, by their events (kill moves said and played)
 		PlayerActions::Install();  // our player's attacks, casts and shouts, for the others' stand-in of us (says why if not)
+		Chat::Install();           // the chat's lines on the HUD (says why if not)
 		FriendMarkers::Install();  // friends on the compass and the maps, their names over their heads (says why if not)
 		TravelTogether::Install();  // the key that follows a friend's fast travel (says why if not)
 		SaveGuard::Install();  // a death loads only a save of the character playing (says why if not)

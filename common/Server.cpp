@@ -13,6 +13,7 @@
 #include "TrapBook.h"
 #include "QuestBook.h"
 #include "BodyBook.h"
+#include "ChatText.h"
 #include "ObjectBook.h"
 #include "QuestRuns.h"
 #include "Redact.h"
@@ -151,6 +152,13 @@ namespace
 		std::uint64_t nearDropped = 0;
 		std::uint64_t nearNotRun = 0;
 		std::uint64_t talksDropped = 0;
+		// Text chat (docs/DESIGN.md, "Text chat"): lines typed by hand, a burst of 5, then one every 2 s. Past it, and one that
+		// breaks the rules (ChatText::Passes), a line is not passed on and its sender is told, on a budget of its own so that
+		// a flood is not answered with one.
+		TokenBucket   chatBudget{ 5.0, 0.5 };
+		TokenBucket   chatRefusalBudget{ 5.0, 0.5 };
+		std::uint64_t chatsTooFast = 0;
+		std::uint64_t chatsNotAllowed = 0;
 		// What a mechanism's use did (docs/DESIGN.md, "Doors, locks and mechanisms", "What a use did"): batches, a burst
 		// of 16 then 4 a second (a use's go out every half second for 10 s, a few uses at once); past it dropped (said
 		// once, counted): the other games keep what their own stand-in's use did.
@@ -2171,6 +2179,28 @@ void Server::Run()
 					log(std::format("server: player {} would talk with {:08X}, which player {} talks with: told it is busy", a_peer.playerId, talk->ref, claimed.holder));
 				}
 				send(a_key, Protocol::Encode(Protocol::TalkAnswer{ talk->ref, claimed.holder }), true);
+			}
+			break;
+		case MT::kChat:
+			// Never kept (a joiner hears what is said after it joined), and never in the log, not even its length. It goes to
+			// its sender too: all games have the lines in one order, and the sender sees that theirs was passed on.
+			if (const auto said = Protocol::DecodeChatSay(a_data)) {
+				const auto now = Clock::now();
+				const bool room = a_peer.chatBudget.Take(now);  // a line that breaks the rules costs as much
+				if (room && ChatText::Passes(said->text)) {
+					broadcast(Protocol::Encode(Protocol::ChatLine{ a_peer.playerId, said->text }), true, nullptr);
+					break;
+				}
+				if (!room && a_peer.chatsTooFast++ == 0) {
+					log(std::format("server: player {} sends chat lines faster than the server passes them on; refused (counted after this)", a_peer.playerId));
+				}
+				if (room && a_peer.chatsNotAllowed++ == 0) {
+					log(std::format("server: player {} sent a chat line that breaks the rules for one; refused (counted after this)", a_peer.playerId));
+				}
+				if (a_peer.chatRefusalBudget.Take(now)) {
+					const auto why = room ? Protocol::ChatRefusal::kNotAllowed : Protocol::ChatRefusal::kTooFast;
+					send(a_key, Protocol::Encode(Protocol::ChatRefusal{ said->number, why }), true);
+				}
 			}
 			break;
 		case MT::kLine:

@@ -53,6 +53,9 @@ namespace Settings
 		// The key that follows a friend's fast travel or carriage ride (src/game/TravelRules.h): a keyboard scan code, F7
 		// unless set; 0: none (no offers shown).
 		std::uint32_t followKey = 0x41;
+		// The key that opens the text chat's line (src/game/Chat.h): a keyboard scan code, Y unless set; 0: none (the menu
+		// opens it still).
+		std::uint32_t chatKey = 0x15;
 		// The game's own texture leak is fixed while this plugin is loaded (src/game/TextureRelease.h). Counts when the game
 		// starts.
 		bool fixTextureLeak = true;
@@ -168,6 +171,14 @@ namespace Settings
 				values.followKey = number;
 			} else {
 				note("iFollowKey = " + *key + " is not a key's scan code (0 to 255); it is " + std::to_string(values.followKey));
+			}
+		}
+		if (const auto key = IniFile::GetValue(a_text, "iChatKey")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*key, number) && number <= 255) {
+				values.chatKey = number;
+			} else {
+				note("iChatKey = " + *key + " is not a key's scan code (0 to 255); it is " + std::to_string(values.chatKey));
 			}
 		}
 		if (const auto fix = IniFile::GetValue(a_text, "bFixTextureLeak")) {

@@ -43,6 +43,7 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 		"bShareMap = false\n"
 		"bFixTextureLeak = false\n"
 		"iFollowKey = 34\n"
+		"iChatKey = 20\n"
 		"bDevChannel = true\n"
 		"iKeyMenu = 0\n"
 		"iDevChannelPort = 7795\n";
@@ -69,6 +70,10 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 	CHECK(Settings::Parse("").followKey == 0x41u);  // F7
 	CHECK(Settings::Parse("iFollowKey = 0").followKey == 0u);
 	CHECK(Settings::Parse("iFollowKey = 300").followKey == 0x41u);
+	CHECK(values.chatKey == 20u);
+	CHECK(Settings::Parse("").chatKey == 0x15u);  // Y
+	CHECK(Settings::Parse("iChatKey = 0").chatKey == 0u);
+	CHECK(Settings::Parse("iChatKey = 300").chatKey == 0x15u);
 	CHECK(!values.fixTextureLeak);
 	CHECK(Settings::Parse("").fixTextureLeak);  // on unless the player turns it off
 	CHECK(Settings::Parse("").shareMap);  // on unless the player turns it off
