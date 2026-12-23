@@ -41,6 +41,6 @@ namespace Changes
 	// A friend struck an NPC we run: one that stands for a changed NPC hears it as struck by our player.
 	void Struck(RE::Actor* a_actor);
 
-	// Developer channel `changes`.
-	[[nodiscard]] std::string Describe();
+	// Developer channel `changes [<form id>]`: those of now, and that one whether it is or not.
+	[[nodiscard]] std::string Describe(std::uint32_t a_npc);
 }

@@ -45,9 +45,11 @@ namespace Changes
 		std::mutex                                     namesLock;
 		std::unordered_map<RE::FormID, bool>           names;    // effects looked at
 		std::mutex                                     touchedLock;
-		std::unordered_map<RE::FormID, Clock::time_point> touched;  // until when
+		std::unordered_map<RE::FormID, Clock::duration> touched;  // until when, in play
+		std::atomic<Clock::duration::rep>               played{ 0 };  // play in this session: no time while the game is stopped
+		Clock::time_point                               lastFrame{};
 
-		std::set<Key>                         held;    // ours, out of the world by a script here
+		std::map<Key, ChangeRules::Taken>     held;    // ours, out of the world by a script here
 		std::set<Key>                         ended;   // to say
 		std::set<Key>                         words;   // the others'
 		// One of ours kept unseen, and what of it was as it is before.
@@ -58,6 +60,7 @@ namespace Changes
 			bool                          blocked = false;  // it can't be activated: ours
 		};
 		std::map<Key, Hidden>            hidden;
+		std::set<Key>                    owed;    // unloaded with our block still on: off again as soon as they are back
 		PeaceRules::IdSet<MAX_CHANGED>   unseen;  // their ids, for the hooks
 		struct Counts
 		{
@@ -120,6 +123,9 @@ namespace Changes
 				logs::info("Changes: {:08X} seen here again", a_key.id);
 			}
 			if (!a_actor) {
+				if (a_hidden.blocked) {
+					owed.insert(a_key);
+				}
 				a_hidden = {};
 				return;
 			}
@@ -234,8 +240,8 @@ namespace Changes
 			return false;
 		}
 
-		// Such an effect lately on one we run, it is out of the world and a creature remembers it: that effect's script did it.
-		void TendTouched(const SendFn& a_send, Clock::time_point a_now)
+		// Such an effect lately on one we run, and it is out of the world: held from now, told once a creature remembers it (Taken).
+		void TendTouched(Clock::duration a_now)
 		{
 			std::vector<RE::FormID> ids;
 			{
@@ -248,32 +254,51 @@ namespace Changes
 			for (const auto id : ids) {
 				const Key  key{ id, 0 };
 				const auto actor = Find(key);
-				if (!actor || actor->IsDeleted() || held.contains(key) || held.size() >= MAX_CHANGED || NpcSync::RunnerOf(key) != ourId ||
-					!ChangeRules::Changed(true, actor->IsDisabled(), actor->IsDead(), actor->IsDisabled() && Remembered(actor))) {
+				if (!actor || actor->IsDeleted() || !actor->IsDisabled() || actor->IsDead() || held.contains(key) || held.size() >= MAX_CHANGED || NpcSync::RunnerOf(key) != ourId) {
 					continue;
 				}
-				held.insert(key);
-				ended.erase(key);
+				held.emplace(key, ChangeRules::Taken{ a_now });
 				NpcSync::Hold(key, true);
-				a_send(Protocol::Encode(Protocol::NpcChanged{ .key = key, .changed = true }), true);
-				++counts.said;
-				logs::info("Changes: {:08X} is changed: a script took it out of our world after an effect on it", id);
+				std::scoped_lock l{ touchedLock };
+				touched.erase(id);  // it did its work: the next change is another effect's
 			}
 		}
 
-		void TendHeld()
+		void TendHeld(const SendFn& a_send, Clock::duration a_now)
 		{
+			using Do = ChangeRules::Taken::Do;
 			for (auto it = held.begin(); it != held.end();) {
-				const auto actor = Find(*it);
-				if (actor && actor->IsDisabled() && !actor->IsDeleted() && NpcSync::RunnerOf(*it) == ourId) {
-					++it;
-					continue;
+				const auto& key = it->first;
+				const auto  actor = Find(key);
+				const bool  disabled = actor && actor->IsDisabled();
+				const auto  what = it->second.Look({ .ours = actor && !actor->IsDeleted() && NpcSync::RunnerOf(key) == ourId,
+													   .disabled = disabled,
+													   .dead = actor && actor->IsDead(),
+													   .remembered = disabled && !it->second.Said() && Remembered(actor),
+													   .drawn = actor && actor->Is3DLoaded() },
+					a_now);
+				if (what == Do::kSay) {
+					ended.erase(key);
+					a_send(Protocol::Encode(Protocol::NpcChanged{ .key = key, .changed = true }), true);
+					++counts.said;
+					logs::info("Changes: {:08X} is changed: a script took it out of our world after an effect on it", key.id);
+				} else if (what == Do::kEnd || what == Do::kLost) {
+					logs::info("Changes: {:08X} is itself again", key.id);
+					ended.insert(key);
 				}
-				logs::info("Changes: {:08X} is itself again", it->id);
-				NpcSync::Hold(*it, false);
-				ended.insert(*it);
-				it = held.erase(it);
+				if (what == Do::kLeave || what == Do::kLost) {
+					NpcSync::Hold(key, false);
+					it = held.erase(it);
+				} else {
+					++it;
+				}
 			}
+		}
+
+		bool Attached(const RE::Actor* a_actor)
+		{
+			const auto cell = a_actor ? a_actor->GetParentCell() : nullptr;
+			return cell && cell->IsAttached();
 		}
 	}
 
@@ -289,10 +314,12 @@ namespace Changes
 		ShowAll();
 		active = false;
 		ourId = 0;
-		for (const auto& key : held) {
+		for (const auto& [key, one] : held) {
 			NpcSync::Hold(key, false);
 		}
 		held.clear();
+		owed.clear();
+		lastFrame = {};
 		ended.clear();
 		words.clear();
 		std::scoped_lock l{ touchedLock };
@@ -304,12 +331,26 @@ namespace Changes
 		if (!active) {
 			return;
 		}
-		TendHeld();
+		const auto now = Clock::now();
+		const auto ui = RE::UI::GetSingleton();
+		if (lastFrame != Clock::time_point{} && !(ui && ui->GameIsPaused())) {
+			played += (now - lastFrame).count();
+		}
+		lastFrame = now;
+		const Clock::duration play{ played.load() };
+		TendTouched(play);
+		TendHeld(a_send, play);
 		for (const auto& key : std::exchange(ended, {})) {
 			a_send(Protocol::Encode(Protocol::NpcChanged{ .key = key }), true);
 			++counts.ended;
 		}
-		TendTouched(a_send, Clock::now());
+		std::erase_if(owed, [](const Key& a_key) {
+			const auto actor = Find(a_key);
+			if (actor) {
+				actor->extraList.SetExtraFlags(BLOCKED, false);
+			}
+			return actor != nullptr;
+		});
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		RE::NiPointer<RE::Actor> mount;
 		if (player) {
@@ -320,7 +361,7 @@ namespace Changes
 			if (!actor || actor->IsPlayerRef()) {
 				continue;
 			}
-			if (ChangeRules::Unseen(true, actor->Is3DLoaded() && !actor->IsDeleted(), actor->IsDisabled(), mount.get() == actor)) {
+			if (ChangeRules::Unseen(true, actor->Is3DLoaded() && !actor->IsDeleted(), Attached(actor), actor->IsDisabled(), mount.get() == actor)) {
 				const auto [it, fresh] = hidden.try_emplace(key);
 				Hide(key, actor, it->second);
 				if (fresh) {
@@ -331,7 +372,7 @@ namespace Changes
 		std::vector<std::uint32_t> ids;
 		for (auto it = hidden.begin(); it != hidden.end();) {
 			const auto actor = Find(it->first);
-			if (ChangeRules::Unseen(words.contains(it->first), actor && actor->Is3DLoaded() && !actor->IsDeleted(), actor && actor->IsDisabled(), mount && mount.get() == actor)) {
+			if (ChangeRules::Unseen(words.contains(it->first), actor && actor->Is3DLoaded() && !actor->IsDeleted(), Attached(actor), actor && actor->IsDisabled(), mount && mount.get() == actor)) {
 				ids.push_back(it->first.id);
 				++it;
 				continue;
@@ -372,11 +413,14 @@ namespace Changes
 	void ForgetWorld()
 	{
 		ShowAll();
-		for (const auto& key : held) {
+		for (const auto& [key, one] : held) {
 			NpcSync::Hold(key, false);
-			ended.insert(key);
+			if (one.Said()) {
+				ended.insert(key);
+			}
 		}
 		held.clear();
+		owed.clear();
 		std::scoped_lock l{ touchedLock };
 		touched.clear();
 	}
@@ -410,7 +454,7 @@ namespace Changes
 		}
 		std::scoped_lock l{ touchedLock };
 		if (touched.size() < MAX_TOUCHED || touched.contains(ref->GetFormID())) {
-			touched[ref->GetFormID()] = Clock::now() + ChangeRules::TOUCH_LASTS;
+			touched[ref->GetFormID()] = Clock::duration{ played.load(std::memory_order_relaxed) } + ChangeRules::TOUCH_LASTS;
 		}
 	}
 
@@ -422,7 +466,7 @@ namespace Changes
 		if (!a_actor || !handles) {
 			return;
 		}
-		for (const auto& key : held) {
+		for (const auto& [key, taken] : held) {
 			const auto other = Find(key);
 			const auto script = other ? ScriptHolding(a_actor, other) : std::nullopt;
 			if (!script) {
@@ -439,7 +483,7 @@ namespace Changes
 		}
 	}
 
-	std::string Describe()
+	std::string Describe(std::uint32_t a_npc)
 	{
 		std::string out = std::format("active={} said={} ended={} heard={} hidden={} shown={} saves={} struck={}", active ? 1 : 0, counts.said, counts.ended, counts.heard, counts.hidden,
 			counts.shown, counts.unblocked, counts.struck);
@@ -452,11 +496,14 @@ namespace Changes
 				body && !body->GetAppCulled() ? 1 : 0, controller && controller->flags.any(RE::CHARACTER_FLAGS::kNoCharacterCollisions) ? 1 : 0,
 				flags && flags->flags.any(BLOCKED) ? 1 : 0);
 		};
-		for (const auto& key : held) {
-			one("ours", key);
+		for (const auto& [key, taken] : held) {
+			one(taken.Said() ? "ours" : "held", key);
 		}
 		for (const auto& key : words) {
 			one("theirs", key);
+		}
+		if (a_npc != 0) {
+			one("asked", { a_npc, 0 });
 		}
 		return out;
 	}

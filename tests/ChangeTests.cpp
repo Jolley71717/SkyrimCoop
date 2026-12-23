@@ -91,21 +91,44 @@ TEST("change rules: a script's property names a creature by its type, whatever i
 TEST("change rules: an NPC is unseen while the word holds and it is loaded; not one our own game has out of the world, nor our player's mount")
 {
 	using ChangeRules::Unseen;
-	CHECK(Unseen(true, true, false, false));
-	CHECK(!Unseen(false, true, false, false));
-	CHECK(!Unseen(true, false, false, false));  // its cell let go of: nothing of ours stays on it
-	CHECK(!Unseen(true, true, true, false));
-	CHECK(!Unseen(true, true, false, true));
+	CHECK(Unseen(true, true, true, false, false));
+	CHECK(!Unseen(false, true, true, false, false));
+	CHECK(!Unseen(true, false, true, false, false));
+	CHECK(!Unseen(true, true, false, false, false));  // its cell may be let go of any moment: nothing of ours goes with it
+	CHECK(!Unseen(true, true, true, true, false));
+	CHECK(!Unseen(true, true, true, false, true));
 }
 
-TEST("change rules: one out of the world is changed only after such an effect, alive, and remembered by a creature")
+TEST("change rules: one taken out of the world is held at once, told when a creature remembers it, and held till it is drawn again")
 {
-	using ChangeRules::Changed;
-	CHECK(Changed(true, true, false, true));
-	CHECK(!Changed(false, true, false, true));
-	CHECK(!Changed(true, false, false, true));
-	CHECK(!Changed(true, true, true, true));    // a body its script took away
-	CHECK(!Changed(true, true, false, false));  // a quest's own disable, a cloak's effect on it the while
+	using ChangeRules::Taken;
+	using Do = Taken::Do;
+	Taken one{ 100s };
+	CHECK(one.Look({ .disabled = true }, 100s) == Do::kNothing);  // held, and its creature not placed yet
+	CHECK(!one.Said());
+	CHECK(one.Look({ .disabled = true }, 101s) == Do::kNothing);
+	CHECK(one.Look({ .disabled = true, .remembered = true }, 102s) == Do::kSay);
+	CHECK(one.Said());
+	CHECK(one.Look({ .disabled = true }, 200s) == Do::kNothing);  // for as long as it lasts, and said once
+	CHECK(one.Look({ .drawn = false }, 201s) == Do::kEnd);
+	CHECK(!one.Said());
+	CHECK(one.Look({ .drawn = false }, 202s) == Do::kNothing);  // its 3D is on its way: not let go of
+	CHECK(one.Look({ .drawn = true }, 203s) == Do::kLeave);
+
+	Taken quest{ 0s };  // a quest's own disable: nobody remembers it
+	CHECK(quest.Look({ .disabled = true }, Taken::REMEMBERED_BY) == Do::kNothing);
+	CHECK(quest.Look({ .disabled = true }, Taken::REMEMBERED_BY + 1s) == Do::kLeave);
+	Taken back{ 0s };  // there again before anybody remembered it
+	CHECK(back.Look({ .drawn = true }, 1s) == Do::kLeave);
+	Taken body{ 0s };
+	CHECK(body.Look({ .disabled = true, .dead = true, .remembered = true }, 1s) == Do::kLeave);
+	Taken lost{ 0s };
+	CHECK(lost.Look({ .disabled = true, .remembered = true }, 1s) == Do::kSay);
+	CHECK(lost.Look({ .ours = false, .disabled = true }, 2s) == Do::kLost);
+	Taken never{ 0s };  // it comes back somewhere it is not drawn
+	CHECK(never.Look({ .disabled = true, .remembered = true }, 1s) == Do::kSay);
+	CHECK(never.Look({}, 2s) == Do::kEnd);
+	CHECK(never.Look({}, 2s + Taken::DRAWN_BY + 1s) == Do::kLeave);
 }
 
 TEST("change book: a claim for an effect that changes its target is granted over a fight, a follower and a hand-over just made; not of another's spawn")

@@ -48,12 +48,14 @@ dev console coc RiverwoodSleepingGiantInn
 wait 6
 expect engine 14 3d == 1 60
 expect engine 00013486 3d == 1 20 -- he is there (engine state)
-dev describe 00013486
-expect reply 'found=1 '
+dev changes 13486
+expect reply 'asked npc=00013486 disabled=0 drawn=1 passes=0 blocked=0' -- as he was: seen, solid, and to be talked to
 dev console load SkyrimCoopLaneChanges
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 expect engine 00013486 3d == 1 20 -- and in the save made meanwhile (engine state)
+dev changes 13486
+expect reply 'asked npc=00013486 disabled=0 drawn=1 passes=0 blocked=0'
 
 step ours
 need game

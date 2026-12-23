@@ -586,10 +586,12 @@ namespace DevCommands
 			return Minds::Command(a_args);
 		}
 
-		// changes: NPCs turned into something else, by a script here or in a friend's game (Changes::Describe).
-		std::string ChangesCommand(std::string_view)
+		// changes [<form id>]: NPCs turned into something else, by a script here or in a friend's game, and that one (Changes::Describe).
+		std::string ChangesCommand(std::string_view a_args)
 		{
-			return Changes::Describe();
+			std::uint32_t npc = 0;
+			(void)std::from_chars(a_args.data(), a_args.data() + a_args.size(), npc, 16);
+			return Changes::Describe(npc);
 		}
 
 		// damage [reset | on <form id> | ours]: every loss of health dealt here, who to whom and how, and what is counted of it
