@@ -104,6 +104,13 @@ namespace QuestSync
 	[[nodiscard]] std::optional<TwoStages> StagesHere(std::string_view a_editorId, std::uint16_t a_first, std::uint16_t a_second);
 	// Whether this game is the session's host (its world is the session's).
 	[[nodiscard]] bool HostsWorld();
+	// The host's game: its world is new (its welcome, a load) and the session does not know it yet: ResetDue until its reset is
+	// sent (this frame's or the next's QuestSync::Frame), AwaitsReset until that came back too. What others did, heard until
+	// then, they did in the world before.
+	[[nodiscard]] bool ResetDue();
+	[[nodiscard]] bool AwaitsReset();
+	// Whether a friend is near our player, or was a moment ago (as a stage that moves the player is judged).
+	[[nodiscard]] bool FriendNear(std::uint32_t a_playerId);
 
 	// A save is about to load: the alias records rewritten for a run's start are put back.
 	void BeforeLoad();

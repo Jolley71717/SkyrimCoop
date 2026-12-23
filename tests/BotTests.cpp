@@ -453,6 +453,18 @@ TEST("bot flags: each action flag is a script line at its time; the bot's own fl
 	CHECK(a.size() == 8);
 }
 
+TEST("bot script: a walk into a trigger area")
+{
+	using V = BotScript::Verb;
+	const auto p = BotScript::Parse("2 trigger 4E421\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 1);
+	CHECK(p.actions[0].verb == V::kTrigger);
+	CHECK(p.actions[0].ref == 0x4E421);
+	CHECK(!BotScript::Parse("2 trigger\n").error.empty());
+	CHECK(!BotScript::Parse("2 trigger 4E421 5\n").error.empty());
+}
+
 TEST("bot script and flags: a trap's word, a claw door's puzzle, a chest's moves and a use with what it lends")
 {
 	using R = BotScript::FlagResult;

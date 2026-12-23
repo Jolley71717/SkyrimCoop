@@ -171,6 +171,7 @@ namespace
 		case V::kTrap:
 		case V::kRollLevel:
 		case V::kRolled:
+		case V::kTrigger:
 		case V::kTake:
 		case V::kPut:
 		case V::kSit:
@@ -849,6 +850,9 @@ int main(int argc, char* argv[])
 			break;
 		case V::kUse:
 			Net::Send(peer, Protocol::Encode(Protocol::Activation{ .refId = a_action.ref, .seq = ++useSeq, .lent = a_action.lent }), true);
+			break;
+		case V::kTrigger:
+			Net::Send(peer, Protocol::Encode(Protocol::Activation{ .refId = a_action.ref, .seq = ++useSeq, .kind = Protocol::Activation::kTrigger }), true);
 			break;
 		case V::kTrap:
 			{
@@ -1629,7 +1633,6 @@ int main(int argc, char* argv[])
 							}
 						}
 						break;
-
 					case Protocol::MessageType::kRemoteChat:
 						// Counts only, as for an NPC's lines: a real player may be in the session. The bot's own come back too.
 						if (const auto msg = Protocol::DecodeChatLine(data)) {
@@ -1641,6 +1644,13 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kChatRefused:
 						if (const auto msg = Protocol::DecodeChatRefusal(data)) {
 							std::cout << std::format("chat refused line {}: {}", msg->number, msg->reason == Protocol::ChatRefusal::kTooFast ? "too fast" : "not allowed") << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kTriggersDone:
+						if (const auto msg = Protocol::DecodeTriggersDone(data)) {
+							for (const auto ref : msg->refs) {
+								std::cout << std::format("trigger {:08X} set off (kept)", ref) << std::endl;
+							}
 						}
 						break;
 					case Protocol::MessageType::kRemoteTraps:
@@ -1670,7 +1680,8 @@ int main(int argc, char* argv[])
 						break;
 					case Protocol::MessageType::kRemoteActivate:
 						if (const auto msg = Protocol::DecodeActivation(data)) {
-							std::cout << std::format("use {:08X} player {} lent {}", msg->refId, msg->playerId, msg->lent.size()) << std::endl;
+							std::cout << std::format("use {:08X} player {} lent {}{}", msg->refId, msg->playerId, msg->lent.size(),
+											 msg->kind == Protocol::Activation::kTrigger ? " trigger" : "") << std::endl;
 						}
 						break;
 					default:

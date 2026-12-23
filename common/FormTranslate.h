@@ -178,6 +178,7 @@ namespace FormTranslate
 		case MT::kRemotePickups:
 		case MT::kTraps:
 		case MT::kRemoteTraps:
+		case MT::kTriggersDone:
 		case MT::kQuestReward:
 		case MT::kRemoteQuestReward:
 		case MT::kCrimeNews:
@@ -230,6 +231,7 @@ namespace FormTranslate
 		case MT::kAskObjectRests:  // the type alone
 		case MT::kAskPickups:
 		case MT::kAskTraps:
+		case MT::kAskTriggers:
 		case MT::kQuestResetSeen:
 		case MT::kMyLevel:  // levels alone
 		case MT::kSessionLevel:
@@ -785,6 +787,31 @@ namespace FormTranslate
 			if (!a_ctx.Key(msg->questId)) {
 				a_ctx.out.kind = Result::Kind::kDrop;
 			} else if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg);
+			}
+		}
+
+		// The trigger areas set off: the ones that have an ID on the other side (none left is kDrop).
+		inline void ApplyTriggersDone(std::span<const std::uint8_t> a_packet, Context& a_ctx)
+		{
+			auto msg = Protocol::DecodeTriggersDone(a_packet);
+			if (!msg) {
+				return;
+			}
+			std::vector<std::uint32_t> kept;
+			kept.reserve(msg->refs.size());
+			for (auto ref : msg->refs) {
+				if (a_ctx.Key(ref)) {
+					kept.push_back(ref);
+				}
+			}
+			const auto left = msg->refs.size() - kept.size();
+			msg->refs = std::move(kept);
+			a_ctx.out.entries += static_cast<std::uint32_t>(left);
+			if (msg->refs.empty()) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+			} else if (a_ctx.changed || left != 0) {
 				a_ctx.out.kind = Result::Kind::kChanged;
 				a_ctx.out.packet = Protocol::Encode(*msg);
 			}
@@ -1368,6 +1395,9 @@ namespace FormTranslate
 		case MT::kTraps:
 		case MT::kRemoteTraps:
 			detail::ApplyTraps(a_packet, ctx, *type);
+			break;
+		case MT::kTriggersDone:
+			detail::ApplyTriggersDone(a_packet, ctx);
 			break;
 		case MT::kQuestReward:
 		case MT::kRemoteQuestReward:

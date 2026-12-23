@@ -72,8 +72,8 @@ namespace Settings
 		// have the same meshes, theirs shown. Off: neither.
 		bool shareBodyShapes = true;
 		// Trigger areas a friend walks into are set off in our game too, and ours in theirs (src/game/TriggerRules.h).
-		// Off until tested in a game: each game's triggers are its own player's, as before.
-		bool shareTriggers = false;
+		// Off: each game's triggers are its own player's.
+		bool shareTriggers = true;
 		// Levelled NPCs this game's save already holds are said to the session, and turned into the session's where they differ,
 		// as their cell comes in (src/game/RollRules.h, JudgeTurn). What was put on one before the session is lost then, and
 		// the save keeps the change, the host's too. Off until tested in a game: such an NPC stays as each save has it.

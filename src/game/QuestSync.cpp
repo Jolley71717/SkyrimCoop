@@ -2346,6 +2346,9 @@ namespace QuestSync
 	bool HearsOthers() { return resetsOut == 0; }
 
 	bool HostsWorld() { return host && ourId != 0; }
+	bool ResetDue() { return host && sayWorld; }
+	bool AwaitsReset() { return host && (sayWorld || resetsOut != 0); }
+	bool FriendNear(std::uint32_t a_playerId) { return NearLately(a_playerId); }
 
 	bool Install()
 	{
@@ -2967,7 +2970,7 @@ namespace QuestSync
 	{
 		const auto now = Clock::now();
 		const bool ours = a_batch.playerId != 0 && a_batch.playerId == ourId;
-		if (host && !ours && (resetsOut != 0 || sayWorld)) {
+		if (!ours && AwaitsReset()) {
 			// the host's game, between its new world (a load) and the server's answer to its reset: a word of the world
 			// before, passed on before the server had the reset; the new world is the session's, the word is not made
 			if (counts.beforeReset == 0) {

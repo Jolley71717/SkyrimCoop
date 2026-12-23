@@ -569,11 +569,31 @@ namespace RefRules
 	public:
 		void               Used(Clock::time_point a_now) { until = a_now + SETTLE; }
 		[[nodiscard]] bool Active(Clock::time_point a_now) const { return a_now < until; }
-		void               Clear() { until = {}; }
+		// Our player set something off here that the group set off before (a trigger area: TriggerRules::Walk::kLate). What it
+		// moves the group has moved already, and the session's word on it was made here: its script may flip the gate back.
+		// So nothing it moves is said, and each thing the session has a word on goes back to that word after (BackTo).
+		void               Late(Clock::time_point a_now) { until = back = a_now + SETTLE; }
+		[[nodiscard]] bool Restores(Clock::time_point a_now) const { return a_now < back; }
+		void               Clear() { until = back = {}; }
 
 	private:
 		Clock::time_point until{};
+		Clock::time_point back{};
 	};
+
+	// The word a reference that moved here by itself goes back to once things have settled (Pending): the session's, while
+	// what our player set off late runs. None otherwise, or where the session has said nothing of its open state.
+	[[nodiscard]] inline std::optional<RefState> BackTo(const Settle& a_settle, const Book& a_book, std::uint32_t a_refId, Clock::time_point a_now)
+	{
+		const auto word = a_settle.Restores(a_now) ? a_book.Known(a_refId) : std::nullopt;
+		if (!word || word->open == RefState::kUnknown) {
+			return std::nullopt;
+		}
+		RefState out;
+		out.refId = a_refId;
+		out.open = word->open;
+		return out;
+	}
 
 	// Open states that change with no event: the engine is not known to send TESOpenCloseEvent for every kind (an
 	// activator a script opens), so the open states of the references near our player are read every SCAN_EVERY and a

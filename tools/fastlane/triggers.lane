@@ -1,0 +1,127 @@
+# Trigger areas with a friend (docs/DESIGN.md, "Trigger areas"), in Bleak Falls Barrow and Riverwood's inn, the ones with doors
+# in High Gate Ruins and Folgunthur: an area the friend walks into starts here too, with our player across the dungeon;
+# walking in behind them does not start it again; one that only plays the walker music stays theirs; one of ours is told; one the group set off while we were away starts for us as
+# we walk in, and for nobody again; and a friend who joins later is told what was set off. What an area did is read from
+# the engine (`refs is`: a thing it enables or disables). A gate such an area opens stays open: the friend's word on it comes
+# with their walk, and our own script must not shut it again, nor when we walk in long after. About six minutes.
+#   tools\fastlane\fastlane.ps1 triggers
+# Load a save before it in which our player never was in Bleak Falls Barrow, High Gate Ruins or Folgunthur (a new
+# character will do), and load it again afterwards: do not save. God mode is on while it runs (one area wakes draugr) and off again at its end.
+title a trigger area starts for the whole group, once
+
+step setup
+need game
+dev console coc BleakFallsBarrow01 -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 5
+dev console tgm -- set-up: god mode on
+dev refs
+expect reply ' triggers=(?:[0-9]+/){9}3/' -- the script machine's three trigger sinks are hooked
+set BOX 'refs is 0004E421' 'ref=([0-9A-F]{8})' -- an area
+set INN 'refs is 0010FEDA' 'ref=([0-9A-F]{8})' -- and one in Riverwood's inn, not loaded now
+dev refs is $BOX
+expect reply 'here=1 enabled=1 class=shared .*does=shared' -- an area whose script switches a thing on, for the player alone
+dev refs is 000380BA
+expect reply 'enabled=0' -- the thing: off until someone walks in (engine state)
+dev refs is 0005AFC5
+expect reply 'class=own .*does=player' -- an area that plays the walker music
+dev refs is 000567F2
+expect reply 'class=(?:own|trap) ' -- a pressure plate is none of these
+dev refs is 0009B0DF
+expect reply 'class=own .*does=nothing' -- a pool of oil: nothing to share
+
+step friend
+need game
+bot friend --seconds 40 --do 4:trigger:4E421;12:trigger:5AFC5 -- walks into the area at 4 s, into the music at 12 s
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait until game 'World: player [0-9]+ walked into trigger 0004E421, use [0-9]+; set off here' 15
+wait 1
+dev refs is 000380BA
+expect reply 'enabled=1' -- it is on here too, our player far from the area (engine state)
+dev console player.moveto 0004E421 -- our player comes in right behind
+wait until game 'our player walked into trigger 0004E421, which the group has just set off' 8
+wait until game 'World: player [0-9]+ walked into trigger 0005AFC5; not set off here: not a shared trigger here' 15 -- their music is theirs
+expect game count 'walked into trigger 0004E421, use [0-9]+; set off here' == 1 -- once
+expect game none 'our player walked into trigger $BOX, use' -- and ours was not said
+expect bot:friend none 'use $BOX player' -- the friend heard of no second one
+expect exit bot:friend 0
+
+step ours
+need game
+bot listener --seconds 30
+wait until bot:listener 'welcomed as player ([0-9]+)' 15
+wait 2
+dev console player.moveto 000D232C -- our player walks into an ambush's area
+wait until game 'our player walked into trigger 000D232C, use [0-9]+; the others set it off too' 8
+wait until bot:listener 'use 000D232C player [0-9]+ lent 0 trigger' 5 -- the friend's game is told
+wait until bot:listener 'trigger 0004E421 set off \(kept\)' 5 -- and, as they joined, what the group had set off before
+expect bot:listener count 'use 000D232C' == 1 -- once
+expect exit bot:listener 0
+
+step away
+need game
+bot ahead --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --seconds 75 --do 3:trigger:10FEDA -- a friend in Riverwood's inn walks into an area there
+wait until bot:ahead 'welcomed as player ([0-9]+)' 15
+wait until game 'World: player [0-9]+ walked into trigger 0010FEDA; not set off here: not loaded here' 10
+dev console coc RiverwoodSleepingGiantInn -- our player comes there later
+wait 6
+expect engine 14 3d == 1 60
+wait 4
+dev refs is 0010FEDB
+expect reply 'enabled=1' -- the thing that area switches off is still on in our game (engine state)
+dev console player.moveto 0010FEDA
+wait until game 'our player walked into trigger 0010FEDA, which the group set off before: it starts here for us' 8
+wait 1
+dev refs is 0010FEDB
+expect reply 'enabled=0' -- it started for us (engine state)
+expect game none 'our player walked into trigger $INN, use' -- and was not said again
+expect bot:ahead none 'use $INN player'
+expect exit bot:ahead 0
+
+step gate
+need game
+dev console coc HighGateRuins03 -- an area there opens a door by flipping it
+wait 6
+expect engine 14 3d == 1 60
+wait 4
+dev refs is 000632C6
+expect reply 'here=1 enabled=1 class=shared '
+set OPENED 'refs is 00062B86' 'ref=([0-9A-F]{8})'
+dev refs is $OPENED
+expect reply 'enabled=1 .*open=0' -- its door is shut (engine state)
+bot opener --seconds 25 --do 4:trigger:632C6;4:door:62B86:open -- the friend walks in, and their game says the door open with it
+wait until bot:opener 'welcomed as player ([0-9]+)' 15
+wait until game 'World: player [0-9]+ walked into trigger 000632C6, use [0-9]+; set off here' 15
+wait 6 -- our own script has run, and the friend's word was made after it
+dev refs is 00062B86
+expect reply 'open=1' -- open here (engine state)
+expect bot:opener none 'door $OPENED open' -- and our game said nothing of it: it would shut it for the friend too
+expect exit bot:opener 0
+
+step late
+need game
+bot before --cell 00015280 --worldspace 0 --x 0 --y 0 --z 0 --seconds 75 --do 3:trigger:AD5FA;3:door:AD5FE:close -- in Folgunthur a friend walks into one that shuts a door
+wait until bot:before 'welcomed as player ([0-9]+)' 15
+wait until game 'World: player [0-9]+ walked into trigger 000AD5FA; not set off here: not loaded here' 10
+dev console coc Folgunthur01 -- our player comes there later
+wait 6
+expect engine 14 3d == 1 60
+wait 4
+set SHUT 'refs is 000AD5FE' 'ref=([0-9A-F]{8})'
+dev refs is $SHUT
+expect reply 'enabled=1 .*open=0' -- shut by the friend's word: the game has it open at first (engine state)
+dev console player.moveto 000AD5FA
+wait until game 'our player walked into trigger 000AD5FA, which the group set off before: it starts here for us' 8
+wait 6
+dev refs
+expect reply ' triggers=(?:[0-9]+/){16}[1-9]' -- our script did move the door, and it was put back on the session's word
+dev refs is 000AD5FE
+expect reply 'open=0' -- shut here still (engine state)
+expect bot:before none 'door $SHUT open' -- and nobody else heard of a door that moved
+expect exit bot:before 0
+
+step end
+need game
+dev console tgm -- god mode off again
+expect engine 14 3d == 1 -- our player plays on

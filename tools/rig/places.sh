@@ -36,6 +36,8 @@ Irkngthand02 0007614C - -
 Irkngthand04 000466CB - -
 SnowVeilSanctum02 00025E24 - -
 Avanchnzel03 0004C6DD - -
+HighGateRuins03 0002F83D - -
+Folgunthur01 00015280 - -
 HobsFallCave01 0001525F - -
 Valthume02 000336FB - -
 ccKRTSSE001QPInterior01 01002FD6 - -

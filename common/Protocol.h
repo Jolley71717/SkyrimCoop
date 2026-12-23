@@ -236,6 +236,8 @@ namespace Protocol
 	//    every player in the session, the sender too (kRemoteChat), or tells the sender alone why not (kChatRefused).
 	// 49: beast forms (kHover, kNpcRace; docs/DESIGN.md "Beast forms"): a vampire lord's hovering, and an NPC a script changed.
 	// 49: changed targets (kNpcChanged, ClaimWhy::kChange; docs/DESIGN.md "Changed targets"): an NPC turned into something else.
+	// 49: the trigger areas the group has set off (docs/DESIGN.md "Trigger areas", message types 160-164): the server keeps
+	//    them for whoever was not there, so a late walk into one starts it for that player and not for everyone again.
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -395,6 +397,8 @@ namespace Protocol
 		kMadeEffects = 100,  // client -> server -> the NPC's runner alone, reliable: our player's own enchantments' and poisons' effects on copies
 		kLooks = 101,        // both ways: an effect that took hold here on an NPC or our player, for its look; the server names the sender
 		kAllies = 102,       // both ways, reliable: the NPCs a game runs that follow its player, all of them; the server names the player
+		kTriggersDone = 160,  // server -> one game, reliable: the trigger areas the group has set off (to a joiner and an asker)
+		kAskTriggers = 161,   // client -> server, reliable: send me those again (after a load)
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
 		kRoomWord = 104,      // client -> server, reliable: our word on the waiting room of a new game together (the host opens it; anyone is ready)
 		kRoom = 105,          // server -> everyone, reliable: the waiting room: open, started, who is in it and who is ready
@@ -4130,7 +4134,6 @@ namespace Protocol
 		}
 		return msg;
 	}
-
 
 	// kQuestGifts (whether it is the world's past) or kRemoteQuestGifts (the player id first, 0 for the past): a count (1 to
 	// MAX_QUEST_GIFTS), then each gift. None for an entry with no quest or item, a count of 0 or past MAX_REWARD_COUNT, or
@@ -8456,6 +8459,65 @@ namespace Protocol
 			msg.dragons.push_back(up);
 		}
 		return r.AtEnd() ? std::optional{ msg } : std::nullopt;
+	}
+
+	// ---- trigger areas ---------------------------------------------------------------
+
+	// The trigger areas the group has set off (common/TriggerBook.h), in the session's numbering, a batch at a time.
+	struct TriggersDone
+	{
+		std::vector<std::uint32_t> refs;
+
+		bool operator==(const TriggersDone&) const = default;
+	};
+	inline constexpr std::size_t MAX_TRIGGER_BATCH = 250;
+	inline constexpr std::size_t MAX_TRIGGERS = 8192;  // the most a session keeps
+
+	// A count (1 to MAX_TRIGGER_BATCH), then each reference. None for no reference, one of 0, or a byte too many.
+	inline std::vector<std::uint8_t> Encode(const TriggersDone& a_msg)
+	{
+		Writer     w{ MessageType::kTriggersDone };
+		const auto count = (std::min)(a_msg.refs.size(), MAX_TRIGGER_BATCH);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.refs[i]);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<TriggersDone> DecodeTriggersDone(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kTriggersDone) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || count == 0 || count > MAX_TRIGGER_BATCH) {
+			return std::nullopt;
+		}
+		TriggersDone msg;
+		for (std::uint8_t i = 0; i < count; ++i) {
+			msg.refs.push_back(r.U32());
+			if (!r.Ok() || msg.refs.back() == 0) {
+				return std::nullopt;
+			}
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// a_refs in batches, each encoded; none for none.
+	inline std::vector<std::vector<std::uint8_t>> TriggerBatches(std::span<const std::uint32_t> a_refs)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		for (std::size_t at = 0; at < a_refs.size(); at += MAX_TRIGGER_BATCH) {
+			const auto part = a_refs.subspan(at, (std::min)(MAX_TRIGGER_BATCH, a_refs.size() - at));
+			out.push_back(Encode(TriggersDone{ .refs = { part.begin(), part.end() } }));
+		}
+		return out;
 	}
 
 	// ---- load orders ---------------------------------------------------------------
