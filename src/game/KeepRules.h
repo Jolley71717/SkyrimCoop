@@ -96,9 +96,11 @@ namespace KeepRules
 	}
 
 	inline constexpr auto GUARD_AGAIN = std::chrono::milliseconds{ 250 };  // a guard that waits is looked at again this often
+	inline constexpr auto GUARD_LONG = std::chrono::seconds{ 60 };          // ... until it has waited this long with the player in the world
+	inline constexpr auto GUARD_AGAIN_LONG = std::chrono::seconds{ 5 };     // ... and from then on this often
 
 	// The guard over a session: whether the quests other plugins add are shared here now (ModRules::ApartHere). A broken
-	// one stays broken until the session ends; one that waits settles either way.
+	// one stays broken until the session ends; one that waits settles either way, however late; the player is told of a broken one, or once it has waited GUARD_LONG.
 	class GuardWatch
 	{
 	public:
@@ -119,14 +121,27 @@ namespace KeepRules
 		// Whether to look the functions up again now: what was found last is not final.
 		bool AskNow(const Looked& a_looked, Clock::time_point a_now)
 		{
-			if (state == Guard::kBroken || GuardOf(a_looked) != Guard::kWaits || (asked && a_now - *asked < GUARD_AGAIN)) {
+			if (state == Guard::kBroken || GuardOf(a_looked) != Guard::kWaits || (asked && a_now - *asked < (Long() ? Clock::duration{ GUARD_AGAIN_LONG } : Clock::duration{ GUARD_AGAIN }))) {
 				return false;
 			}
 			asked = a_now;
 			return true;
 		}
 
-		// What it changed to since this was last asked, once each. Our player is told of kBroken only.
+		// Each frame of the session. a_inWorld: our player is in a world; a loading screen or the main menu is no part of the
+		// wait, as the engine may link nothing meanwhile.
+		void Tick(bool a_inWorld, Clock::time_point a_now)
+		{
+			if (state == Guard::kWaits && a_inWorld && ticked) {
+				waited += a_now - *ticked;
+			}
+			ticked = a_inWorld ? std::optional{ a_now } : std::nullopt;
+		}
+
+		// Whether to tell our player now that these quests are not shared: once a session.
+		bool TellPlayer() { return (state == Guard::kBroken || (state == Guard::kWaits && Long())) && !std::exchange(toldPlayer, true); }
+
+		// What it changed to since this was last asked, once each.
 		std::optional<Guard> News()
 		{
 			if (state == told) {
@@ -140,7 +155,12 @@ namespace KeepRules
 		void                             EndSession() { *this = {}; }
 
 	private:
+		[[nodiscard]] bool Long() const { return waited >= GUARD_LONG; }
+
 		std::optional<Guard>             state, told;
+		std::optional<Clock::time_point> ticked;  // the last frame in a world
+		Clock::duration                  waited{};
+		bool                             toldPlayer = false;
 		std::optional<Clock::time_point> asked;
 		std::string                      why;
 	};

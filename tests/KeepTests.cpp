@@ -232,3 +232,40 @@ TEST("keeps: a guard that waits shares nothing for the moment, is asked again, a
 	watch.See(WHOLE);
 	CHECK(watch.Shares());
 }
+
+TEST("keeps: a guard that waits a minute in the world is told of once and looked at less often; loading screens do not count, and a late find still shares")
+{
+	GuardWatch watch;
+	auto       now = T0;
+	const auto frames = [&](std::chrono::seconds a_for, bool a_inWorld) {
+		for (const auto end = now + a_for; now < end;) {
+			now += std::chrono::milliseconds{ 500 };
+			watch.Tick(a_inWorld, now);
+		}
+	};
+	watch.Tick(true, now);
+	watch.See(UNLINKED);
+	frames(std::chrono::seconds{ 40 }, true);
+	CHECK(!watch.TellPlayer());
+	frames(std::chrono::seconds{ 300 }, false);  // a loading screen, the main menu
+	CHECK(!watch.TellPlayer());
+	frames(std::chrono::seconds{ 19 }, true);
+	CHECK(!watch.TellPlayer());
+	CHECK(watch.AskNow(UNLINKED, now));
+	CHECK(watch.AskNow(UNLINKED, now + GUARD_AGAIN));
+	frames(std::chrono::seconds{ 3 }, true);
+	CHECK(watch.TellPlayer());
+	CHECK(!watch.TellPlayer());
+	CHECK(watch.AskNow(UNLINKED, now));
+	CHECK(!watch.AskNow(UNLINKED, now + GUARD_AGAIN_LONG / 2));
+	CHECK(watch.AskNow(UNLINKED, now + GUARD_AGAIN_LONG));
+	watch.See(WHOLE);
+	CHECK(watch.Shares());
+	CHECK(watch.News() == Guard::kWhole);
+	watch.See(LOST);
+	CHECK(!watch.TellPlayer());  // told already in this session
+	watch.EndSession();
+	watch.See(LOST);
+	CHECK(watch.TellPlayer());
+	CHECK(!watch.TellPlayer());
+}

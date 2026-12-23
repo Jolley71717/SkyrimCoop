@@ -2246,7 +2246,7 @@ namespace QuestSync
 
 		// A game that cannot keep a far friend's stage off our player shares no quest a mod adds: which of their stages move
 		// someone is not known, and not known is not harmless. Looked up anew as a session begins (a_first), and again while a
-		// script is not linked yet; only then is it said that they are not shared.
+		// script is not linked yet; our player is told once that is final, or has lasted.
 		void LookAtGuard(bool a_first, Clock::time_point a_now)
 		{
 			const auto act = [&] {
@@ -2268,8 +2268,6 @@ namespace QuestSync
 				case KeepRules::Guard::kBroken:
 					logs::warn("Quests: the quests mods add are each player's own here in this session, as a friend's stage of one could move our player ({})",
 						modsGuard.Why());
-					NoteThread();
-					RE::SendHUDMessage::ShowHUDMessage(Text::Get("quest.mods_apart").c_str(), nullptr, false);
 					break;
 				case KeepRules::Guard::kWhole:
 					std::erase_if(apartBefore, [](RE::TESQuest* a_quest) {
@@ -2289,6 +2287,11 @@ namespace QuestSync
 			}
 			modsGuard.See(Keeps::Looked());
 			act();
+			if (modsGuard.TellPlayer()) {
+				logs::warn("Quests: our player is told that the quests mods add are not shared ({})", modsGuard.Why());
+				NoteThread();
+				RE::SendHUDMessage::ShowHUDMessage(Text::Get("quest.mods_apart").c_str(), nullptr, false);
+			}
 		}
 
 		// The host's world, of the quests that became the session's while it was on: each one's run, then its stages.
@@ -2318,7 +2321,9 @@ namespace QuestSync
 	void Frame(const SendFn& a_send)
 	{
 		const auto now = Clock::now();
-		if (!LocalPlayer::InWorld()) {
+		const bool inWorld = LocalPlayer::InWorld();
+		modsGuard.Tick(inWorld, now);
+		if (!inWorld) {
 			return;  // a loading screen, the main menu: the events wait in the queue (up to MAX_QUEUED)
 		}
 		for (auto& [id, seen] : friends) {
