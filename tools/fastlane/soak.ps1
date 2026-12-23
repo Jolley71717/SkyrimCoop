@@ -858,6 +858,8 @@ Note "soak: seed $Seed, $Minutes minutes, actions $($names -join ' '); logs in $
 try {
 	$no = Open-Dev
 	if ($no) { Write-Host "soak: $no"; exit 2 }
+	$no = Get-GuardFault $false | Select-Object -Last 1
+	if ($no) { Write-Host "soak: NOT JUDGED, nothing was played: $no"; exit 2 }
 	$owner = @(Get-NetTCPConnection -LocalPort $devPort -State Listen -ErrorAction SilentlyContinue)
 	if (-not $owner.Count) { Write-Host "soak: no process on this PC holds the dev channel's port $devPort (run the soak on the game's own PC: it reads its memory)"; exit 2 }
 	$game = Get-Process -Id $owner[0].OwningProcess
