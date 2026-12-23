@@ -7,8 +7,9 @@
 #   tools\fastlane\fastlane.ps1 othercharacter
 # RUN IT ONLY IN A TEST FOLDER OF SAVES, never in a player's own: its two saves (moved aside at the end) are the newest while
 # it runs, so Continue and a death would load them, and what is saved after it goes under their ids. The game's autosaves are
-# off in its ini files before it starts (docs/FASTLANE.md, Saves): the lane looks, and stops when they are not. Stand anywhere:
-# it jumps to Riverwood's inn. Load a save after it. With Steam on, the game is open to the user's Steam friends while it hosts.
+# off in its ini files before it starts (docs/FASTLANE.md, Saves). The lane does not look: `need newest` would, but it stops a
+# lane at the load of any other save, and this one loads both. So who runs it looks at the switches first. Stand anywhere: it
+# jumps to Riverwood's inn. Load a save after it. With Steam on, the game is open to the user's Steam friends while it hosts.
 title a session's doors never reach another character's save
 
 step saves
@@ -26,7 +27,6 @@ wait 8
 dev console save Save1_0000AB02_1_4C616E65_SkyrimCoopLaneTwo_000001_20260101000001_1_1
 wait until game 'Save: saving .Save1_0000AB02_1_4C616E65_SkyrimCoopLaneTwo_000001_20260101000001_1_1' 10
 wait 8
-need newest Save1_0000AB02_1_4C616E65_SkyrimCoopLaneTwo_000001_20260101000001_1_1 -- and the autosaves are off
 dev console load Save1_0000AB02_1_4C616E65_SkyrimCoopLaneTwo_000001_20260101000001_1_1 -- now our game knows whose world it is in
 wait until game 'Load: done' 60
 wait until game 'Load: the save is of character 0000AB02' 5
