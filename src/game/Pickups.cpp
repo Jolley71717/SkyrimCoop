@@ -898,7 +898,7 @@ namespace Pickups
 		const auto      waited = outbox.Size();
 		const auto      forgotten = outbox.Book(a_id);
 		if (forgotten != 0) {
-			logs::info("Pickups: the session is in another world by now: {} thing(s) our player took in the one before are not told", forgotten);
+			logs::info("Pickups: the server has begun a new book of drops (a new game together, or everyone had dropped from it): {} thing(s) our player took before that are not told", forgotten);
 		}
 		if (waited > forgotten) {
 			logs::info("Pickups: {} thing(s) our player took are told to the session now", waited - forgotten);

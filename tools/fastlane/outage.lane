@@ -21,7 +21,7 @@ set ME 'session status' ' player=([0-9]+)' -- our player's number
 set X 'where' 'pos=\(([-0-9.]+),'
 set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
 set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
-bot host --identity 40571 --cell 0003B696 --worldspace 0 --x $X --y $Y --z $Z --seconds 300
+bot host --identity 40571 --cell 0003B696 --worldspace 0 --x $X --y $Y --z $Z --seconds 900
 wait until bot:host 'welcomed as player ([0-9]+)' 15 -- the friend is the session's host
 wait 3
 
@@ -51,6 +51,7 @@ wait 1
 dev pickups ref $OURS
 expect reply 'inworld=0' -- out of the world (engine state; the proof for the next check)
 wait until server 'server: player $ME left' 45 -- to the friend our player is gone
+wait until bot:host 'player $ME left' 10 -- the friend was told so, and still listens (the proof for the next check)
 expect bot:host none 'player $ME took $OURS' -- and nobody has heard of it
 line up
 
@@ -121,6 +122,8 @@ wait 3
 set ALONE 'pickups pick item 1500' 'ref=([0-9A-F]{8})' -- one more loose thing
 dev console player.moveto $ALONE -- set-up
 wait 2
+dev 'session status'
+expect reply 'role=friend ' -- in the session before the cut (the proof for role=none below)
 line down
 wait until game 'the connection to the host ended' 45
 dev pickups take $ALONE
