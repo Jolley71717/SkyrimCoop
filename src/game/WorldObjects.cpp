@@ -16,6 +16,7 @@
 #include "game/TriggerRules.h"
 #include "game/UseRules.h"
 #include "game/VtableHook.h"
+#include "game/WayBack.h"
 #include "net/FormsCommand.h"
 
 #include <atomic>
@@ -1032,6 +1033,9 @@ namespace WorldObjects
 				}
 				if (!UseRules::EnableSays(PlacedOf(change.ref), change.disabled)) {
 					continue;  // a carryable item gone: a pickup, loot's and drops'
+				}
+				if (WayBack::Opened(change.ref->GetFormID())) {
+					continue;  // our player let out by this game: not the use's doing, and a friend's own wall stands
 				}
 				if (Traps::IsTrap(change.ref)) {
 					continue;  // a trap disabled (a magic trap's gem, a breakaway floor): its own word's

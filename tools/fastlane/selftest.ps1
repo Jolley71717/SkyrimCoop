@@ -116,6 +116,8 @@ public class FakeSkyrimGame
 	string        weOn = "1", wiOn = "1";
 	public string Switches { get { return weOn + " " + wiOn; } }
 	bool   reused;        // FF000801 is a base form now
+	int    busy;          // so many answers to session status come too late (fake busy)
+	string missing = "";  // a reference the game does not hold (fake missing)
 
 	static string F(double v) { return v.ToString("0.0", CultureInfo.InvariantCulture); }
 
@@ -165,6 +167,7 @@ public class FakeSkyrimGame
 			if (oldBuild) { return "error: unknown command (encounters)"; }
 			return "switch=" + weOn + " running=" + Encounters() + " eventSwitch=" + wiOn + " events=none ofEvents=20 talk=" + talk;
 		case "session":
+			if (busy > 0 && w.Length == 2 && w[1] == "status") { busy--; return "error: timed out waiting for the game's main thread (fake)"; }
 			if (w.Length == 1 || w[1] == "status") { return "role=" + (joined ? "friend connection=up welcomed=1 player=1" : "none connection=down welcomed=0 player=0") + " steamPath=none"; }
 			if (w[1] == "leave") { joined = false; Log("Session: left"); return "left role=none"; }
 			if (w[1] == "join" && w.Length == 3) {
@@ -190,9 +193,13 @@ public class FakeSkyrimGame
 			if (w.Length == 3 && w[1] == "smooth") { smooth = w[2]; return "smooth " + smooth; }
 			if (w.Length == 3 && w[1] == "jump") { jump = w[2] == "off" ? null : w[2].Split(','); jumpAt = 0; return "jump"; }
 			if (w.Length == 3 && w[1] == "aim") { aim = w[2] == "on"; looks = 0; return "aim " + w[2]; }
+			if (w.Length == 3 && w[1] == "life") { life = w[2]; return "ok"; }
 			if (w.Length >= 3 && w[1] == "log") { Log(c.Substring(c.IndexOf("log ") + 4)); return "logged"; }
 			if (w.Length == 3 && w[1] == "gone") { goneIn = int.Parse(w[2]); gone = false; return "gone in " + w[2]; }
 			if (w.Length >= 3 && w[1] == "leads") { next = c.Substring(c.IndexOf("leads ") + 6); return "leads"; }
+			if (w.Length == 3 && w[1] == "busy") { busy = int.Parse(w[2]); return "busy"; }
+			if (w.Length == 2 && w[1] == "menu") { here = ""; return "menu"; }
+			if (w.Length == 3 && w[1] == "missing") { missing = w[2]; return "missing"; }
 			if (w.Length == 2 && w[1] == "crash") { crashed = true; return "crashing"; }
 			if (w.Length == 2 && w[1] == "onces") { return "onces=" + onces; }
 			return "error: fake set <field> <value> | fake smooth good|back|still | fake aim on|off | fake log <line>";
@@ -223,6 +230,9 @@ public class FakeSkyrimGame
 				if (w[1] == "cow" && weOn == "1") { encounter = "WERoad03"; }  // the road's trigger box rolls one
 			}
 			return "ran";  // to any name, as the game does
+		case "ref":
+			if (w.Length == 2 && w[1] != missing) { return "ref=" + w[1] + " base=00012345"; }
+			return "error: usage: ref <hex id of a reference loaded here>";  // the plugin's words (src/game/WorldObjects.cpp)
 		case "standins":
 			return "stand-ins moved by the engine";
 		case "swim":
@@ -733,26 +743,178 @@ wait 1
 title a lane whose player dies
 step one
 need game
-dev console save SkyrimCoopLane
-need newest SkyrimCoopLane -- safe to die
+dev console save Save1_00000000_1_4C616E65_SkyrimCoopLane_000001_20260101000000_1_1
+need newest Save1_00000000_1_4C616E65_SkyrimCoopLane_000001_20260101000000_1_1 -- safe to die
 dev console player.kill
-dev 'fake log Load: about to load "SkyrimCoopLane.ess" (our player is dead)'
+dev 'fake log Load: about to load "Save1_00000000_1_4C616E65_SkyrimCoopLane_000001_20260101000000_1_1.ess" (our player is dead)'
 expect engine 14 3d == 1 -- its own save came up
 dev console player.kill
 dev 'fake log Load: about to load "Mine.ess" (our player is dead)'
 expect engine 14 3d == 1 -- judged in another scene
 "@
 	Write-Inis 1 0
-	Test-Case 'a death that loads the lane''s save goes on; one that loads another stops it at once, exit 4' @($dies) 4 @('PASS +safe to die', 'PASS +its own save came up', 'loads another save than SkyrimCoopLane') @('judged in another scene')
+	Test-Case 'a death that loads the lane''s save goes on; one that loads another stops it at once, exit 4' @($dies) 4 @('PASS +safe to die', 'PASS +its own save came up', 'loads another save than Save1_00000000_1_4C616E65_SkyrimCoopLane_000001_20260101000000_1_1') @('judged in another scene')
 	foreach ($case in @(@('the autosaves on', 0, 0, 'bDisableAutoSave=0'), @('a save on waiting', 1, 1, 'bSaveOnWait=1'))) {
 		Write-Inis $case[1] $case[2]
 		Test-Case "$($case[0]): no death, exit 4" @($dies) 4 @('FAIL +safe to die', [regex]::Escape($case[3]), 'no death may come now') @('player\.kill', 'its own save came up')
 	}
 	Write-Inis 1 0
 	if (-not $ReadOnly) { (Get-Item (Join-Path $saveDir 'Mine.ess')).LastWriteTime = (Get-Date).AddHours(1) }
-	Test-Case 'another save is newer: no death, exit 4' @($dies) 4 @('the newest save is Mine\.ess, not SkyrimCoopLane') @('player\.kill', 'its own save came up')
+	Test-Case 'another save is newer: no death, exit 4' @($dies) 4 @('the newest save is Mine\.ess, not Save1_00000000_1_4C616E65_SkyrimCoopLane_000001_20260101000000_1_1') @('player\.kill', 'its own save came up')
 	if (-not $ReadOnly) { (Get-Item (Join-Path $saveDir 'Mine.ess')).LastWriteTime = (Get-Date).AddHours(-1); Remove-Item $inis }
 	Test-Case 'no ini to read back: no death, exit 4' @($dies) 4 @('ini files cannot be read') @('player\.kill')
+	$byName = Write-Lane 'death-name' (([IO.File]::ReadAllText($dies)) -replace 'Save1_00000000_1_4C616E65_SkyrimCoopLane_000001_20260101000000_1_1', 'SkyrimCoopLane')
+	Test-Case 'a death that is to load a save without the mods mark in its name does not read: exit 2' @($byName, '-Check') 2 @('a death asks before it loads any other name')
+	# A death no line meant: the lane stops by the log's word of it, and by the life state where the log has none.
+	$felled = Write-Lane 'felled' @"
+title a lane whose player is killed by someone
+step one
+need game
+dev 'fake log Death: the reload after a death: the last save "Mine" is this character''s (00000000): loaded as the game does'
+expect engine 14 3d == 1 -- judged with our player dead
+"@
+	Test-Case 'our player killed by someone, no load after it: stopped, exit 4' @($felled) 4 @('no line of the lane meant it: ') @('judged with our player dead')
+	if (-not $ReadOnly) { $game.life = '0' }
+	$quiet = Write-Lane 'felled-quietly' @"
+title a lane whose player is killed and the log has no word of it yet
+step one
+need game
+dev 'fake life 2'
+expect engine 14 3d == 7 -- fails as our player is dead
+expect engine 14 3d == 1 -- judged with our player dead
+"@
+	Test-Case 'our player dead at a FAIL: stopped, exit 4' @($quiet) 4 @('meant it \(life state 2\)', 'STOPPED') @('judged with our player dead')
+	if (-not $ReadOnly) { $game.life = '0' }
+	foreach ($rest in 'step two', '') {
+		$passing = Write-Lane 'felled-passing' @"
+title a lane that passes with a dead player
+step one
+need game
+dev 'fake life 2'
+expect engine 14 3d == 1 -- passes all the same
+$rest
+$(if ($rest) { "need game`nexpect engine 14 3d == 1 -- judged with our player dead" })
+"@
+		Test-Case "our player dead at $(if ($rest) { 'a step''s end' } else { 'the lane''s end' }): stopped, exit 4" @($passing) 4 @('PASS +passes all the same', 'meant it \(life state 2\)', 'STOPPED') @('judged with our player dead')
+		if (-not $ReadOnly) { $game.life = '0' }
+	}
+	# One death is meant by one line: the next one stops the lane.
+	foreach ($how in 'may die -- nobody helps', 'dev console player.kill') {
+		$meant = Write-Lane 'meant' @"
+title a lane that means one death
+step one
+need game
+$how
+dev 'fake life 2'
+dev 'fake log Death: the reload after a death: the last save "Mine" is this character''s (00000000): loaded as the game does'
+expect engine 14 3d == 1 -- judged with a death that was meant
+dev 'fake log Load: about to load "Mine.ess" (our player is dead)'
+dev 'fake life 0'
+dev 'fake log Load: done'
+step two
+need game
+expect engine 14 3d == 1 -- alive again
+dev 'fake log Death: the reload after a death: the last save "Mine" is this character''s (00000000): loaded as the game does'
+expect engine 14 3d == 1 -- judged after a second death
+"@
+		Test-Case "a death meant by '$how': goes on, and a second one stops it, exit 4" @($meant) 4 @('PASS +judged with a death that was meant', 'PASS +alive again', 'no line of the lane meant it: ') @('judged after a second death')
+		if (-not $ReadOnly) { $game.life = '0' }
+	}
+	# A death that was meant and that no load ends is over with its step: a FAIL there, and no leave for a later one.
+	$hangs = Write-Lane 'meant-hangs' @"
+title a lane whose player stays dead
+step one
+need game
+expect engine 14 3d == 1 -- up before it
+dev console player.kill
+dev 'fake life 2'
+step two
+need game
+expect engine 14 3d == 1 -- judged with our player dead
+"@
+	Test-Case 'a meant death that no load ends: a FAIL at the step''s end, exit 1' @($hangs) 1 @('FAIL +the death the lane meant ends in a load: .*life state 2', 'FASTLANE: FAIL') @('judged with our player dead', 'STOPPED')
+	if (-not $ReadOnly) { $game.life = '0' }
+	$unused = Write-Lane 'meant-unused' @"
+title a lane whose blow only fells our player
+step one
+need game
+dev console player.kill
+expect engine 14 3d == 1 -- up again
+step two
+need game
+dev 'fake life 2'
+expect engine 14 3d == 7 -- fails as our player is dead
+expect engine 14 3d == 1 -- judged with our player dead
+"@
+	Test-Case 'a death meant in one step and never come: none is meant in the next, exit 4' @($unused) 4 @('PASS +up again', 'meant it \(life state 2\)', 'STOPPED') @('judged with our player dead')
+	if (-not $ReadOnly) { $game.life = '0' }
+	$later = Write-Lane 'meant-load' @"
+title a lane whose death loads without the word of it
+step one
+need game
+dev console player.kill
+dev 'fake log Load: about to load "Save3.ess"'
+dev 'fake log Load: done'
+step two
+need game
+dev 'console load Save3'
+dev 'fake log Load: about to load "Save3.ess"'
+dev 'fake log Load: done'
+expect engine 14 3d == 1 -- it goes on
+"@
+	Test-Case 'a meant death whose load does not say our player is dead: a later load of the lane is still its own' @($later) 0 @('PASS +it goes on') @('STOPPED')
+	$loadFails = Write-Lane 'load-fails' @"
+title a lane whose load fails
+step one
+need game
+dev 'console load Save3'
+dev 'fake log Load: about to load "Save3.ess"'
+dev 'fake log Load: failed'
+dev 'fake life 2'
+expect engine 14 3d == 7 -- fails as our player is dead
+expect engine 14 3d == 1 -- judged with our player dead
+"@
+	Test-Case 'our player dead at a FAIL after a load that failed: stopped, exit 4' @($loadFails) 4 @('meant it \(life state 2\)', 'STOPPED') @('judged with our player dead')
+	if (-not $ReadOnly) { $game.life = '0' }
+	$noValue = Write-Lane 'felled-no-value' @"
+title a lane that fails for want of a value, our player dead
+step one
+need game
+set LOST 'where' 'nowhere=([0-9]+)'
+step two
+need game
+dev 'fake life 2'
+expect engine `$LOST 3d == 1 -- fails with no value
+expect engine 14 3d == 1 -- judged with our player dead
+"@
+	Test-Case 'our player dead at a FAIL for want of a value: stopped, exit 4' @($noValue) 4 @('FAIL +fails with no value', 'meant it \(life state 2\)', 'STOPPED') @('judged with our player dead')
+	if (-not $ReadOnly) { $game.life = '0' }
+	$noProof = Write-Lane 'felled-no-proof' @"
+title a lane that fails for want of proof, our player dead
+step one
+need game
+expect engine 14 mounted == 1 1 -- never seen mounted
+step two
+need game
+dev 'fake life 2'
+expect engine 14 mounted == 0 -- nothing to judge it by
+expect engine 14 3d == 1 -- judged with our player dead
+"@
+	Test-Case 'our player dead at a FAIL for want of proof: stopped, exit 4' @($noProof) 4 @('FAIL +nothing to judge it by: nothing to judge', 'meant it \(life state 2\)', 'STOPPED') @('judged with our player dead')
+	if (-not $ReadOnly) { $game.life = '0' }
+	$mayBad = Write-Lane 'may-bad' "title a may with no die`nstep one`nneed game`nmay fall"
+	Test-Case 'may with another word does not read: exit 2' @($mayBad, '-Check') 2 @('may wants die')
+	# The set-up step's failure is the lane's, never the mod's.
+	$noSetup = Write-Lane 'no-setup' @"
+title a lane whose set-up is not there
+step setup
+need game
+wait until game 'Load: about to load .Never' 1 -- the lane's own scene
+step one
+need game
+expect engine 14 3d == 1 -- judged without a set-up
+"@
+	Test-Case 'a set-up that is not there: stopped as that, no FAIL, exit 4' @($noSetup) 4 @('NO SET-UP +the lane''s own scene', 'menus then:', 'nothing of the mod was judged', 'STOPPED [0-9]+ PASS, 0 FAIL') @('judged without a set-up', '  FAIL  ')
 	$saveBad = Write-Lane 'save-bad' @"
 title a lane that saves over another name
 step one
@@ -923,7 +1085,7 @@ $upright
 	Test-Case 'expect rules with no game: SKIP, nothing checked, exit 2' @($rulesPass) 2 @('SKIP', 'NOTHING CHECKED') @('  FAIL  ', '  PASS  ') $nothing
 
 	foreach ($case in @(@('no such table', 'expect rules 14 soul 5', "no table 'soul' \(there is: body\)"), @('no such rule', "expect rules 14 body 5 skip 'placed on land' skip 'placed on sea'", "has no rule 'placed on sea'"),
-			@('samples with no such word', 'expect samples most charState == 0', 'expect samples wants'), @('a way of one word', 'need clear 300', 'need wants game, newest SkyrimCoopLane<name>, or clear'),
+			@('samples with no such word', 'expect samples most charState == 0', 'expect samples wants'), @('a way of one word', 'need clear 300', 'need wants game, newest Save1_00000000_1_4C616E65_SkyrimCoopLane<name>_'),
 			@('a skip with no rule', 'expect rules 14 body skip', 'expect rules wants'), @('no table', 'expect rules 14', 'expect rules wants'))) {
 		$bad = Write-Lane 'rules-unread' "title one that does not read`nstep one`n$($case[1])"
 		Test-Case "expect rules, $($case[0]): exit 2 in -Check" @($bad, '-Check') 2 @($case[2], 'does not read')
@@ -963,6 +1125,7 @@ need game
 dev console player.kill
 dev 'fake log Load: about to load "Save3.ess" (our player is dead)'
 expect engine 14 3d == 1 -- after its kill
+may die -- nobody helps
 dev 'fake log Downed: no help came: our player dies (1 kill(s) asked)'
 dev 'fake log Load: about to load "Save3.ess" (our player is dead)'
 expect engine 14 3d == 1 -- after the bleed-out
@@ -992,6 +1155,40 @@ expect engine 14 3d == 1 -- judged in another scene
 	}
 	Remove-Item Env:SKYRIMCOOP_LANE_ARRIVE
 
+	# A bot with no place of its own stands with our player, wherever they have gone since the join; the runner says what it gave.
+	$game.here = $game.GetType()::ROAD
+	foreach ($case in @(
+			@('into a cell since the join: with our player there', "dev 'fake leads cell=000133C6 world=00000000 pos=(1.0,2.0,3.0)'`ndev console coc RiverwoodSleepingGiantInn", '', '000133C6 --worldspace 0 --x 1\.0 --y 2\.0 --z 3\.0'),
+			@('far off outdoors since the join: with our player there', "dev 'fake leads cell=00000000 world=0000003C pos=(41984.0,512.0,-4300.0)'`ndev console cow Tamriel 10 0", '', '0 --worldspace 0000003C --x 41984\.0 --y 512\.0 --z -4300\.0'),
+			@('a step off since the join: at the join''s place still', "dev 'fake leads cell=00000000 world=0000003C pos=(1100.0,2100.0,-50.0)'`ndev console cow Tamriel 0 0", '', '0 --worldspace 0000003C --x 1000\.0 --y 2000\.0 --z -50\.0'),
+			@('elsewhere, and the bot has a place of its own: that one', "dev 'fake leads cell=000133C6 world=00000000 pos=(1.0,2.0,3.0)'`ndev console coc RiverwoodSleepingGiantInn", ' --cell 1A26F --worldspace 0', '--x 1000\.0 --y 2000\.0 --z -50\.0 --cell 1A26F --worldspace 0'))) {
+		$lane = Write-Lane 'bot-place' "title a bot with our player`nstep one`nneed game`n$($case[1])`nbot friend$($case[2]) --seconds 1`nexpect engine 14 3d == 1 -- it goes on"
+		Test-Case "our player went $($case[0])" @($lane) 0 @("bot friend: SkyrimCoopBot .*$($case[3])", 'PASS +it goes on')
+		if (-not $ReadOnly) { $game.here = $game.GetType()::ROAD }
+	}
+	$atMenu = Write-Lane 'bot-menu' "title a bot while our game is at its main menu`nstep one`nneed game`ndev 'fake menu'`nbot friend --seconds 1`nexpect engine 14 3d == 1 -- it goes on"
+	Test-Case 'a bot while our game is at its main menu: the place it had, no stop' @($atMenu) 0 @('in no world \(not in world menus=Main_Menu', 'bot friend: SkyrimCoopBot .*0 --worldspace 0000003C --x 1000\.0 --y 2000\.0', 'PASS +it goes on') @('STOPPED')
+	if (-not $ReadOnly) { $game.here = $game.GetType()::ROAD }
+	$slow = Write-Lane 'slow-load' "title a load nobody asked for that holds the game`nstep one`nneed game`nexpect engine 14 3d == 1 -- it runs`ndev 'fake busy 3'`ndev 'fake log Load: about to load `"Mine.ess`"'`nexpect engine 14 3d == 1 -- judged in another scene"
+	Test-Case 'a stopped lane whose game answers late, in a long load: exit 4, not a game that is gone' @($slow) 4 @('did not ask for', 'STOPPED') @('the game still answers', 'judged in another scene')
+	$stale = Write-Lane 'bot-stale' @"
+title a bot at a place our player has left
+step one
+need game
+set CELL 'where' 'cell=([0-9A-Fa-f]+)'
+set WS 'where' 'world=([0-9A-Fa-f]+)'
+dev 'fake leads cell=000133C6 world=00000000 pos=(1.0,2.0,3.0)'
+dev console coc RiverwoodSleepingGiantInn
+bot friend --seconds 1
+expect engine 14 3d == 1 -- judged with nobody there
+"@
+	Test-Case 'a bot at a place the lane set and our player has left: the lane''s fault with both places, exit 4' @($stale) 4 @('the lane''s own fault', 'worldspace 0000003C, at .* went on to cell 000133C6, worldspace 0', 'STOPPED') @('judged with nobody there', 'bot friend: SkyrimCoopBot')
+	if (-not $ReadOnly) { $game.here = $game.GetType()::ROAD }
+	foreach ($case in @(@('player.moveto 0005622B', '0005622B'), @('0001E7D6.moveto player', '0001E7D6'))) {
+		$lane = Write-Lane 'moveto-nothing' "title a moveto to nothing`nstep one`nneed game`ndev 'fake missing $($case[1])'`ndev console player.moveto 00013485 -- one that is there`ndev console $($case[0])`nexpect engine 14 3d == 1 -- judged where our player is not"
+		Test-Case "$($case[0]), and the game holds no such reference: the lane's fault, exit 4" @($lane) 4 @('player\.moveto 00013485: ran', "the lane's own fault.*no reference $($case[1])", 'STOPPED') @('judged where our player is not', "$([regex]::Escape($case[0])): ran")
+	}
+
 	# Last: the game ends under the lane. Nothing it did not write after that counts for it.
 	$crash = Write-Lane 'crash' @"
 title a game that went down wrote nothing bad
@@ -1006,9 +1203,15 @@ expect game none 'boom' -- nothing bad
 	$crashEnd = Write-Lane 'crash-end' "title a game that goes down on the last line`nstep one`nneed game`nexpect engine 14 3d == 1 -- it runs`ndev 'fake crash'"
 	Test-Case 'a game that went down on the last line: FAIL' @($crashEnd) 1 @('PASS.*it runs', 'FAIL.*the game still answers')
 
+	$game.crashed = $false
+	$crashSetup = Write-Lane 'crash-setup' "title a game that goes down in the set-up`nstep setup`nneed game`ndev 'fake crash'`nexpect engine 14 3d == 1 -- the lane's own scene`nstep one`nneed game`nexpect engine 14 3d == 1 -- judged without a game"
+	Test-Case 'a game that went down in a set-up: FAIL, exit 1, never only stopped' @($crashSetup) 1 @('NO SET-UP +the lane''s own scene', 'FAIL.*the game still answers', 'FASTLANE: FAIL') @('judged without a game', 'STOPPED')
+	$game.crashed = $false
+
 	# -Quit: the game is quit at the lane's end, and SKSE's log says whether it crashed.
 	$quitLane = Write-Lane 'quit' "title a game that is quit at the end`nstep one`nneed game`nexpect engine 14 3d == 1 -- it runs"
 	$leftLane = Write-Lane 'quit-left' "title a game that is quit with no session`nstep one`nneed game`nexpect engine 14 3d == 1 -- it runs`ndev session leave"
+	$deadLane = Write-Lane 'quit-dead' "title a lane that is stopped is not quit`nstep one`nneed game`nexpect engine 14 3d == 1 -- it runs`ndev 'fake life 2'"
 	$game.skseLog = Join-Path $work 'skse64.log'
 	$enders = @(
 			@{ Name = 'a game that ends well: PASS'; Log = 'minidumps enabled'; Words = 'clean'; Code = 0; Has = 'PASS.*the game ends well.*its session ended first' },
@@ -1017,7 +1220,8 @@ expect game none 'boom' -- nothing bad
 			@{ Name = 'a game that crashes as it is quit: FAIL'; Log = 'minidumps enabled'; Words = 'Skyrim has crashed. A minidump is being written'; Code = 1; Has = 'FAIL.*the game ends well: SKSE: Skyrim has crashed' },
 			@{ Name = 'a game started without SKSE.s minidumps: not judged, FAIL'; Log = 'no dumps'; Words = 'clean'; Code = 1; Has = 'FAIL.*the game ends well: not quit' },
 			@{ Name = 'a game that ends with an error code and no word of SKSE.s: FAIL'; Log = 'minidumps enabled'; Words = 'clean'; Exit = 5; Code = 1; Has = 'FAIL.*the game ends well: exit code 0x00000005' },
-			@{ Name = 'a game that leaves its friends without a goodbye: FAIL'; Log = 'minidumps enabled'; Words = 'clean'; Mute = $true; Code = 1; Has = 'FAIL.*the game ends well: its log does not say' })
+			@{ Name = 'a game that leaves its friends without a goodbye: FAIL'; Log = 'minidumps enabled'; Words = 'clean'; Mute = $true; Code = 1; Has = 'FAIL.*the game ends well: its log does not say' },
+			@{ Name = 'a lane that was stopped: not judged, exit 4'; Log = 'minidumps enabled'; Words = 'clean'; Dead = $true; Code = 4; Has = 'STOPPED'; Not = 'the game ends well' })
 	foreach ($end in $enders) {
 		$game.crashed = $false; $game.lastWords = $end.Words; if ($end.Mute) { $game.goodbye = [NullString]::Value } else { $game.goodbye = "$($end.Bye)" }
 		Set-Content $game.LogPath 'SkyrimCoop log (fake)'
@@ -1025,7 +1229,8 @@ expect game none 'boom' -- nothing bad
 		Set-Content $game.skseLog $end.Log
 		$game.process = [Diagnostics.Process]::Start((New-Object Diagnostics.ProcessStartInfo -Property @{ FileName = $shell; Arguments = "-NoProfile -Command `"for (`$i = 0; `$i -lt 600 -and -not (Test-Path '$gone'); `$i++) { Start-Sleep -Milliseconds 200 }; exit $([int]$end.Exit)`""; UseShellExecute = $false; CreateNoWindow = $true }))
 		$env:SKYRIMCOOP_LANE_GAME = $game.process.Id
-		Test-Case "quit: $($end.Name)" @($(if ($end.Left) { $leftLane } else { $quitLane }), '-Quit') $end.Code @($end.Has)
+		Test-Case "quit: $($end.Name)" @($(if ($end.Left) { $leftLane } elseif ($end.Dead) { $deadLane } else { $quitLane }), '-Quit') $end.Code @($end.Has) @($end.Not | Where-Object { $_ })
+		$game.life = '0'
 		if (-not $game.process.HasExited) { $game.process.Kill() }
 	}
 	Remove-Item Env:SKYRIMCOOP_LANE_GAME; $game.process = $null; $game.crashed = $false

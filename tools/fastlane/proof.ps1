@@ -39,6 +39,15 @@ function Get-Going([string]$command) {
 	if ($to -match '^([A-Za-z0-9_]+) (-?[0-9]+)[ ,]+(-?[0-9]+)$' -and $WORLDS.ContainsKey($Matches[1])) { return @{ Name = $to; Cell = ''; World = $WORLDS[$Matches[1]]; X = [int]$Matches[2]; Y = [int]$Matches[3] } }
 	return @{ Name = $to; Why = "cow '$to': wants a worldspace known here ($(($WORLDS.Keys | Sort-Object) -join ', ')) and the cell's x and y" }
 }
+# Where a `where` reply says our player is, as a bot is told it: outside its worldspace and cell 0, inside its cell and
+# worldspace 0. Empty when it says no place (the main menu, a load).
+function Get-Place([string]$where) {
+	if ($where -notmatch '\bcell=([0-9A-Fa-f]+) world=([0-9A-Fa-f]+) pos=\((-?[0-9.]+),(-?[0-9.]+),(-?[0-9.]+)\)') { return @{} }
+	$cell, $world, $x, $y, $z = $Matches[1..5]
+	if ($world -match '[1-9A-Fa-f]') { return @{ CELL = '0'; WS = $world; X = $x; Y = $y; Z = $z } }
+	return @{ CELL = $cell; WS = '0'; X = $x; Y = $y; Z = $z }
+}
+function Test-SameId([string]$a, [string]$b) { return $a.TrimStart('0') -eq $b.TrimStart('0') }
 # Whether a `where` reply is at that place: in that interior, or outside on that cell or one next to it (places.sh's is_at).
 function Test-Arrived($place, [string]$where) {
 	if ($where -notmatch '^cell=([0-9A-Fa-f]+) world=([0-9A-Fa-f]+) pos=\((-?[0-9.]+),(-?[0-9.]+),') { return $false }

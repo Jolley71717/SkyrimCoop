@@ -29,7 +29,8 @@
 # Exit code: 0 when every check passed (with -NoGame, the game's own SKIPs allowed: the last line then says PARTIAL), 1 on a
 # FAIL, 2 when the lane could not run or checked nothing (no build, a scenario that does not read or holds a check that
 # could pass on nothing (proof.ps1), a server that did not start), 3 when nothing failed but checks were SKIPped (no game), 4 when
-# the lane stopped half-way because its scene was gone (our player died, or a save was loaded that it did not ask for).
+# the lane stopped half-way because its scene was gone (our player died, a save was loaded that it did not ask for, or its
+# set-up was not there, or the lane itself is at fault: a bot at a place our player has left, a moveto to nothing) and the game still answers: one that is gone is a FAIL, 1, in every step.
 #
 # The scenario format is F4Multiplayer's rig plan's: one directive a line, '...' is one word ('' inside is one '),
 # "-- <label>" ends a line with its name, $NAME is a value set before. docs/FASTLANE.md lists them.
@@ -60,6 +61,12 @@ $path = $Scenario
 if (-not (Test-Path $path)) { $path = Join-Path $laneDir "$Scenario.lane" }
 if (-not (Test-Path $path)) { Write-Host "fastlane: no scenario $Scenario (looked for $path)"; exit 2 }
 if ($Quit -and $NoGame) { Write-Host 'fastlane: -Quit is the end of a game: not with -NoGame'; exit 2 }
+
+# A save the lane makes. One that a death is to load carries a name in the game's own shape (nine parts, the third the mark
+# of a game with mods): the reload after a death reads that mark from the name (+159BBC0), and with mods loaded and no mark it
+# asks "Do you wish to continue loading this save?" and waits (+627DE0). A console load does not ask.
+$deathSave = 'Save1_00000000_1_4C616E65_SkyrimCoopLane[A-Za-z0-9]*_000001_20260101000000_1_1'
+$laneSave = "(?:SkyrimCoopLane[A-Za-z0-9]*|$deathSave)"
 
 # ---- reading a scenario -----------------------------------------------------------------------------------------------------------------
 # Words split on blanks, '...' one word taken as it is ('' inside it is one '): tools/rig/runplan.sh's tok. A ' opens a
@@ -134,15 +141,16 @@ function Test-Line([string[]]$t) {
 		'server' { if ($n -lt 2) { return 'server wants the server''s extra arguments' } }
 		'step' { if ($n -ne 2 -or $t[1] -notmatch '^[A-Za-z0-9_.-]+$') { return 'step wants one name (letters, digits, . _ -)' } }
 		'line' { if ($n -ne 2 -or $t[1] -notin 'down', 'up') { return 'line wants down or up' } }
+		'may' { if ($n -ne 2 -or $t[1] -ne 'die') { return 'may wants die (our player''s death to come, one a line)' } }
 		'need' {
 			if ($n -ge 3 -and $t[1] -eq 'clear' -and @($t[2..($n - 1)] | Where-Object { $_ -notmatch '^-?[0-9]+(\.[0-9]+)?,-?[0-9]+(\.[0-9]+)?$' }).Count -eq 0) { return '' }
-			if ($n -eq 3 -and $t[1] -eq 'newest' -and $t[2] -match '^SkyrimCoopLane\w*$') { return '' }
-			if ($n -ne 2 -or $t[1] -ne 'game') { return 'need wants game, newest SkyrimCoopLane<name>, or clear <DX,DY> [DX,DY...]' }
+			if ($n -eq 3 -and $t[1] -eq 'newest' -and $t[2] -match "^$deathSave$") { return '' }
+			if ($n -ne 2 -or $t[1] -ne 'game') { return 'need wants game, newest Save1_00000000_1_4C616E65_SkyrimCoopLane<name>_000001_20260101000000_1_1 (a death asks before it loads any other name), or clear <DX,DY> [DX,DY...]' }
 		}
 		{ $_ -in 'dev', 'dc' } {
 			if ($n -lt 2) { return 'dev wants a dev command' }
 			# the save holds the encounters' switches as the lane set them (lib.ps1): only one of its own name, moved aside at the end
-			if (($t[1..($n - 1)] -join ' ') -match '^(console )?(save|savegame|saveandquit)\b' -and ($t[1..($n - 1)] -join ' ') -notmatch '^console save SkyrimCoopLane\w*$') { return 'a lane saves only as console save SkyrimCoopLane<name>: moved into the run''s folder at its end' }
+			if (($t[1..($n - 1)] -join ' ') -match '^(console )?(save|savegame|saveandquit)\b' -and ($t[1..($n - 1)] -join ' ') -notmatch "^console save $laneSave$") { return 'a lane saves only as console save SkyrimCoopLane<name>: moved into the run''s folder at its end' }
 		}
 		'set' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[3] -notmatch '\(') { return 'set wants <NAME> <dev command> <regex with a (group)>' } }
 		'log' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[2] -notmatch $SOURCE_RE -or $t[3] -notmatch '\(') { return 'log wants <NAME> <game|server|bot:name> <regex with a (group)>' } }
@@ -281,6 +289,12 @@ $counts = @{ PASS = 0; FAIL = 0; SKIP = 0 }
 $fails = New-Object System.Collections.ArrayList
 $step = ''
 function Say([string]$verdict, [string]$what, [string]$why) {
+	# A step called setup only shows that the lane's own scene works: what fails there is no verdict on the mod, and ends the lane.
+	if ($verdict -eq 'FAIL' -and $step -eq 'setup' -and $gameUp) {
+		Write-Host "  NO SET-UP  $what`: $why" -ForegroundColor Red
+		if (-not $script:unsafe) { $script:unsafe = "the set-up is not there, nothing of the mod was judged: $what" }
+		return
+	}
 	$counts[$verdict]++
 	$color = @{ PASS = 'Green'; FAIL = 'Red'; SKIP = 'Yellow' }[$verdict]
 	Write-Host ("  {0,-4}  {1}{2}" -f $verdict, $what, $(if ($why) { ": $why" } else { '' })) -ForegroundColor $color
@@ -307,7 +321,7 @@ $unsafe = ''     # why no death may come now (need newest)
 $saveDir = if ($env:SKYRIMCOOP_SAVES) { $env:SKYRIMCOOP_SAVES } else { Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\Skyrim Special Edition\Saves' }
 # A save is never deleted or written over: a lane that saves does not begin while a file of that name is there (.ess, .skse or
 # any other, whatever its capitals), nor when the folder cannot be looked at.
-$willSave = @($lines | ForEach-Object { if (($_.Words -join ' ') -match '^dc console save (SkyrimCoopLane\w*)$') { $Matches[1] } } | Select-Object -Unique)
+$willSave = @($lines | ForEach-Object { if (($_.Words -join ' ') -match "^dc console save ($laneSave)$") { $Matches[1] } } | Select-Object -Unique)
 if ($willSave.Count -and -not $NoGame) {
 	$there = ''
 	try { $there = (@(Get-ChildItem -LiteralPath $saveDir -Recurse -Force -ErrorAction Stop | Where-Object { $willSave -contains ($_.Name -split '\.')[0] }) | ForEach-Object Name) -join ', '; if ($there) { $there = "a save of the lane's own name is there already ($there): move it away first" } }
@@ -396,12 +410,8 @@ try {
 			$said = [regex]::Matches((Read-Text $gameLog $gameLogFrom), 'said hello \([0-9]+ plugins, load order ([0-9A-Fa-f]{8})\)')
 			$vars['HASH'] = if ($said.Count) { $said[$said.Count - 1].Groups[1].Value } else { '0' }
 			# where the player stands (`where`: cell=<hex> world=<hex> pos=(x,y,z)): outside, its worldspace; inside, its cell
-			$where = Dev 'where'
-			if ($where -match 'pos=\(([-0-9.]+),([-0-9.]+),([-0-9.]+)\)') { $vars['X'] = $Matches[1]; $vars['Y'] = $Matches[2]; $vars['Z'] = $Matches[3] }
-			$world = Field $where 'world'
-			$outside = $world -and $world -notmatch '^0+$'
-			$vars['CELL'] = if ($outside) { '0' } else { Field $where 'cell' }
-			$vars['WS'] = if ($outside) { $world } else { '0' }
+			$place = Get-Place (Dev 'where')
+			foreach ($k in $place.Keys) { $vars[$k] = $place[$k] }
 			Write-Host "  the game joined: content hash $($vars['HASH']), at $($vars['X']) $($vars['Y']) $($vars['Z']) (cell $($vars['CELL']), worldspace $($vars['WS']))"
 			if (-not $said.Count) { Write-Host "  (no hello line in the game's log: the bot says hash 0, which the server takes only while no one else is in)" -ForegroundColor Yellow }
 		}
@@ -430,7 +440,26 @@ try {
 	# What ends the lane's scene: our player died, or a save is loaded that no line of the lane asked for (a dead player's game
 	# loads its last one by itself). What comes after would be judged in another place, so nothing after it is run. The words
 	# are the plugin's (src/game/Downed.cpp, src/main.cpp).
-	$sceneRead = 0; $loadsAsked = 0; $loadsSeen = 0; $killAsked = $false
+	$sceneRead = 0; $loadsAsked = 0; $loadsSeen = 0
+	# The deaths the lane means (player.kill, or may die where something else is to kill) and those that ended in their load.
+	$deathsAsked = 0; $deathsOver = 0; $loading = $false
+	$deathHangs = $false  # a death the lane meant that no load ended: a FAIL, not a lost scene
+	# Our player dead (life state 1 or 2) with no line that meant it: the game may never load by itself (its question before a
+	# save with no mods mark), and it takes 6 s to ask for the load, so the log alone says it late or not at all.
+	# A death that was meant is over by its step's end: one that is not (no load came, or the blow only felled our player) gives
+	# no later death leave to come.
+	function Find-DeadPlayer([bool]$stepEnds) {
+		$open = $script:deathsAsked - $script:deathsOver
+		if ($open -gt 0 -and -not $stepEnds) { return '' }
+		if ($open -gt 0) { $script:loadsAsked = [Math]::Max($script:loadsSeen, $script:loadsAsked - $open); $script:deathsAsked = $script:deathsOver }
+		if ($script:unsafe -or $script:loading) { return '' }
+		$life = Field (Dev 'describe player') 'life'
+		if ($life -notin '1', '2') { return '' }
+		if ($open -le 0) { return "our player died and no line of the lane meant it (life state $life)" }
+		if ($step -ne 'setup') { $script:deathHangs = $true }
+		Say 'FAIL' 'the death the lane meant ends in a load' "our player is still dead as the step ends (life state $life)"
+		return 'our player lies dead, no load came'
+	}
 	function Scene-Lost {
 		if ($script:unsafe) { return $script:unsafe }
 		$ls = Lines-Of 'game'
@@ -438,12 +467,51 @@ try {
 		$new = @($ls | Select-Object -Skip $script:sceneRead)
 		$script:sceneRead = [Math]::Max(0, $ls.Count - 1)  # the last may be half a line: read again
 		foreach ($l in $new) {
-			if ($l -match 'Downed: no help came: our player dies' -and -not $script:killAsked) { return "our player died: $(Short-Line $l)" }
-			# a lane that killed our player itself is about dying: the load after a bleed-out is asked for too
-			if ($l -match 'Downed: no help came: our player dies \(1 kill') { $script:loadsAsked++ }
+			if ($l -match 'Downed: no help came: our player dies|Death: (the reload after a death|the death box)' -and $script:deathsAsked -le $script:deathsOver) { return "our player died and no line of the lane meant it: $(Short-Line $l)" }
+			if ($l -match 'Load: about to load') { $script:loading = $true; if ($l -match '\(our player is dead\)') { $script:deathsOver++ } }
+			if ($l -match 'Load: (done|failed)') { $script:loading = $false }
 			if ($script:onlySave -and $l -match 'Load: about to load "([^"]*)"' -and $Matches[1] -notmatch "^$($script:onlySave)(\.ess)?$") { return "the game loads another save than $($script:onlySave): $(Short-Line $l)" }
 			if ($l -match 'Load: about to load' -and ++$script:loadsSeen -gt $script:loadsAsked) { return "the game loads a save the lane did not ask for: $(Short-Line $l)" }
 		}
+		return ''
+	}
+	# What ends the lane here, said and named by its step, or nothing: after a line, after one that failed, at a step's end.
+	function Get-SceneEnd([string]$after) {
+		if (-not $gameUp) { return '' }
+		$why = Scene-Lost
+		if (-not $why -and $after -ne 'line') { $why = Find-DeadPlayer ($after -eq 'step') }
+		if (-not $why) { return '' }
+		Write-Host "  the scene is gone, nothing more is run: step $step`: $why" -ForegroundColor Red
+		return "step $step`: $why"
+	}
+
+	# Where a bot stands that is given no --cell and --worldspace: with our player. $CELL $WS $X $Y $Z are from the join, so when our
+	# player has gone elsewhere since they are read again. The lane's own (set CELL, ...) are never written over: when they name
+	# another cell or worldspace than our player's, the friend would stand where nobody sees them, and the lane is to say that it
+	# means that. The fault, or nothing.
+	$placeOwn = @{}  # those of the five the lane set itself
+	function Update-Place([string]$bot) {
+		$is = Dev 'where'; $now = Get-Place $is
+		if ($is -match '^not in world\b') { Write-Host "        our game is in no world ($is): the bot's place stays as it was"; return '' }  # its main menu, a load
+		if (-not $now.Count) { return "bot $bot would start while our player is nowhere: $is" }
+		$inside = $now.WS -eq '0'
+		$was = "cell $($vars['CELL']), worldspace $($vars['WS']), at $($vars['X']) $($vars['Y']) $($vars['Z'])"
+		$same = if ($inside) { (Test-SameId $now.CELL $vars['CELL']) -and (Test-SameId $vars['WS'] '0') } else { Test-SameId $now.WS $vars['WS'] }
+		if (-not $same -and ($placeOwn.ContainsKey('CELL') -or $placeOwn.ContainsKey('WS'))) {
+			return "bot $bot would start at $was, which the lane set before our player went on to cell $($now.CELL), worldspace $($now.WS), at $($now.X) $($now.Y) $($now.Z): set them again, or give the bot --cell and --worldspace if it is to be elsewhere"
+		}
+		$far = -not $inside -and ([Math]::Abs([double]$now.X - [double]$vars['X']) -gt 4096 -or [Math]::Abs([double]$now.Y - [double]$vars['Y']) -gt 4096)
+		if ($same -and -not $far) { return '' }
+		foreach ($k in $now.Keys) { if (-not $placeOwn.ContainsKey($k)) { $vars[$k] = $now[$k] } }
+		Write-Host "        our player has gone elsewhere since ($was): from here on it is cell $($vars['CELL']), worldspace $($vars['WS']), at $($vars['X']) $($vars['Y']) $($vars['Z'])"
+		return ''
+	}
+	# The console says ran to a moveto of a reference the game does not hold (one of a cell that is not loaded, not a persistent
+	# one) and moves nobody. It takes a word for an editor id, then as hex for an id in the map of all forms (+34BFD0 and +347AC0 by
+	# +347400, +1E5860), the map `ref` looks in too (LookupByID). The id not in it, or nothing.
+	function Get-LostRef([string]$command) {
+		if ($command -notmatch '^\s*console\s+(?:([0-9A-Za-z]+)\.)?moveto\s+([0-9A-Za-z]+)\b') { return '' }
+		foreach ($id in $Matches[1], $Matches[2]) { if ($id -match '^(?=.*[0-9])[0-9A-Fa-f]{5,8}$' -and (Dev "ref $id") -match '^error: usage: ref\b') { return $id } }
 		return ''
 	}
 
@@ -460,6 +528,7 @@ try {
 	foreach ($line in $lines) {
 		$t = [string[]]$line.Words.Clone()
 		if ($t[0] -eq 'step') {
+			if (-not $firstStep) { $sceneLost = Get-SceneEnd 'step'; if ($sceneLost) { break } }
 			$step = $t[1]; $stopped = ''; $recorded = @(); $shown = @{}
 			Write-Host "step $step"
 			foreach ($src in @('server', 'game') + @($bots.Keys | ForEach-Object { "bot:$_" })) {
@@ -471,6 +540,10 @@ try {
 			continue
 		}
 		if ($stopped) { continue }
+		if ($t[0] -eq 'bot' -and $gameUp -and ($t -notcontains '--cell' -or $t -notcontains '--worldspace')) {
+			$laneFault = Update-Place $t[1]
+			if ($laneFault) { $unsafe = "the lane's own fault, nothing after it was judged: $laneFault"; $sceneLost = Get-SceneEnd 'line'; break }
+		}
 		# $NAME: its value; ${NAME+80} a number with that added; ${NAME:} a path with ':' between its numbers (for --do).
 		# One with none (its set was skipped or failed) skips the line.
 		$missing = ''
@@ -486,7 +559,7 @@ try {
 			})
 		}
 		$text = $t -join ' '
-		if ($missing) { Say $(if ($gameUp) { 'FAIL' } else { 'SKIP' }) (Name-Of $line $text) "`$$missing has no value"; continue }
+		if ($missing) { Say $(if ($gameUp) { 'FAIL' } else { 'SKIP' }) (Name-Of $line $text) "`$$missing has no value"; $sceneLost = Get-SceneEnd 'failure'; if ($sceneLost) { break }; continue }
 		$proof = Get-LineProof ([string[]]$line.Words); $passes = $counts.PASS; $failures = $counts.FAIL
 		$needsGame = $t[0] -in 'need', 'dc', 'set', 'aim', 'press' -or ($t[0] -in 'waitfor', 'expect', 'log' -and $t[1] -eq 'game') -or ($t[0] -eq 'expect' -and $t[1] -eq 'reply' -and $null -eq $lastReply) -or ($t[0] -eq 'expect' -and $t[1] -in 'engine', 'smooth', 'passes')
 		if ($t[0] -eq 'expect' -and $t[1] -in 'rules', 'samples') { $needsGame = $true }
@@ -501,7 +574,7 @@ try {
 		$unseen = @($proof.Nothing | Where-Object { $wanted.ContainsKey($_) -and -not $fieldSeen.ContainsKey($_) })
 		if ($proof.Absent -and -not $shown.ContainsKey($proof.Absent)) { $unseen += $proof.Absent }
 		foreach ($k in $proof.Fields) { $wanted[$k] = $true }
-		if ($unseen.Count) { Say 'FAIL' (Name-Of $line $text) "nothing to judge: $(($unseen -replace '\|', ' ') -join ', ') was never seen to be there before it"; continue }
+		if ($unseen.Count) { Say 'FAIL' (Name-Of $line $text) "nothing to judge: $(($unseen -replace '\|', ' ') -join ', ') was never seen to be there before it"; $sceneLost = Get-SceneEnd 'failure'; if ($sceneLost) { break }; continue }
 		switch ($t[0]) {
 			'need' {
 				if ($t[1] -eq 'newest') {
@@ -526,8 +599,10 @@ try {
 			}
 			'dc' {
 				if ($text -match '^dc (console )?(load|loadgame|qql)\b') { $loadsAsked++ }
-				if ($text -match '^dc console (player|0*14)\.kill\b') { $killAsked = $true; $loadsAsked++ }
-				if ($text -match '^dc console save (SkyrimCoopLane\w*)$' -and $ownSaves -notcontains $Matches[1]) { $ownSaves += $Matches[1] }
+				if ($text -match '^dc console (player|0*14)\.kill\b') { $deathsAsked++; $loadsAsked++ }
+				if ($text -match "^dc console save ($laneSave)$" -and $ownSaves -notcontains $Matches[1]) { $ownSaves += $Matches[1] }
+				$lost = Get-LostRef ($t[1..($t.Count - 1)] -join ' ')
+				if ($lost) { $unsafe = "the lane's own fault, nothing after it was judged: '$($t[1..($t.Count - 1)] -join ' ')' moves nobody, the game holds no reference ${lost}: go to its cell first (coc)"; break }
 				$lastReply = Dev ($t[1..($t.Count - 1)] -join ' ')
 				Write-Host "        game> $($t[1..($t.Count - 1)] -join ' '): $(if ($lastReply.Length -gt 160) { $lastReply.Substring(0, 160) } else { $lastReply })"
 				# set-up the game refused is a scene that is not there; a lane that wants the error reads it with expect reply
@@ -547,6 +622,7 @@ try {
 				$got = Dev $t[2]; $lastReply = $got
 				if ($got -match $t[3] -and $Matches[1]) {
 					$vars[$t[1]] = $Matches[1]
+					if ($t[1] -in 'CELL', 'WS', 'X', 'Y', 'Z') { $placeOwn[$t[1]] = $true }
 					if ($t[2] -notmatch '^describe\s') { Forget-Thing $Matches[1] }  # named anew here: a thing just made often has a freed stand-in's id
 					Write-Host "        $($t[1]) = $($vars[$t[1]])"
 				}
@@ -592,6 +668,7 @@ try {
 				$b = $bots[$t[1].Substring(4)]
 				if ($b) { $b.Run.Close(); Write-Host "        $($t[1]) stopped (exit $($b.Run.Process.ExitCode))" } else { Say 'FAIL' (Name-Of $line $text) 'no such bot' }
 			}
+			'may' { $deathsAsked++; $loadsAsked++; Write-Host "        our player may die now$(if ($line.Label) { ": $($line.Label)" })" }
 			'line' { $wire.Down = $t[1] -eq 'down'; Write-Host "        the line to the server is $($t[1]) ($($wire.Passed) packets passed, $($wire.Lost) lost)" }
 			'wait' { Start-Sleep -Milliseconds ([int]([double]$t[1] * 1000)) }
 			'waitfor' {
@@ -602,7 +679,7 @@ try {
 					if ($null -eq $hit) { Start-Sleep -Milliseconds 500 }
 				} while ($null -eq $hit -and (Get-Date) -lt $deadline)
 				if ($null -ne $hit) { $cursor[$src] = $hit + 1; Say 'PASS' (Name-Of $line "waitfor $src /$($t[2])/") (Short-Line $ls[$hit]) }
-				else { Say 'FAIL' (Name-Of $line "waitfor $src /$($t[2])/") "no such line in $($t[3]) s"; $stopped = 'what it waited for never came' }
+				else { Say 'FAIL' (Name-Of $line "waitfor $src /$($t[2])/") "no such line in $($t[3]) s"; $stopped = 'what it waited for never came'; if ($src -eq 'game' -and $gameUp) { Write-Host "        menus then: $(Dev 'boxes')" } }
 			}
 			'aim' {
 				# F4's aim (aimat, then crosshair) in Skyrim's words: `lookat <ref> aim` turns the player's view onto the
@@ -836,18 +913,24 @@ try {
 			foreach ($k in $proof.Fields) { $fieldSeen[$k] = $true }
 		}
 		if ($stopped) { Write-Host "        (the rest of step $step is not run: $stopped)" }
-		if ($gameUp) {
-			$sceneLost = Scene-Lost
-			if ($sceneLost) { $sceneLost = "step $step`: $sceneLost"; Write-Host "  the scene is gone, nothing more is run: $sceneLost" -ForegroundColor Red; break }
-		}
+		$sceneLost = Get-SceneEnd $(if ($counts.FAIL -gt $failures) { 'failure' } else { 'line' })
+		if ($sceneLost) { break }
 	}
 	if ($gameUp) { foreach ($l in @((Lines-Of 'game') | Where-Object { $_ -match 'Talk: the Dialogue Menu is (up|gone)' })) { Write-Host "  a talk in this run: $($l.Trim())" -ForegroundColor Yellow } }
+	if (-not $sceneLost) { $sceneLost = Get-SceneEnd 'step' }
 	# Both programs must have lived to the end: one that crashed on the last line fails the lane.
-	$step = 'end'
-	if ($gameUp) { $f = Dev 'session status'; if (-not (Field $f 'role')) { Say 'FAIL' 'the game still answers' $f } }
+	# That is a FAIL in every step, a set-up too: a crash is never "play it again".
+	$step = 'end'; $gameDown = $false
+	if ($gameUp) {
+		$f = Dev 'session status'
+		# a load no line asked for can hold the game's main thread longer than the channel waits
+		$clock = [Diagnostics.Stopwatch]::StartNew()
+		while ($sceneLost -and $f -match '^error: timed out' -and $clock.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 500; $f = Dev 'session status' }
+		if (-not (Field $f 'role')) { $gameDown = $true; Say 'FAIL' 'the game still answers' $f }
+	}
 	# After what the lane itself saved is known, and with the bots still in: most players leave with their friends there.
 	if ($Quit -and -not $gameUp) { Say 'SKIP' 'the game ends well' 'no game' }
-	if ($Quit -and $gameUp -and -not $counts.FAIL) {
+	if ($Quit -and $gameUp -and -not $counts.FAIL -and -not $sceneLost) {
 		$why = Get-QuitFault $f
 		if ($why) { Say 'FAIL' 'the game ends well' $why } else { Say 'PASS' 'the game ends well' "gone, SKSE wrote of no crash, $(if ((Field $f 'role') -eq 'none') { 'NO SESSION was left to end: the goodbye is not tested' } else { 'and its session ended first' })" }
 		if ($script:gameGone) { $joined = $false; $script:switchesWere = $null }  # nothing left to put back
@@ -868,6 +951,7 @@ try {
 	if ($wire) { $wire.Close() }
 	if ($server) { $server.Close() }
 	if (-not $failedToRun) {
+		if ($gameDown -or $deathHangs) { $sceneLost = '' }  # said as the FAIL it is
 		$verdict = if ($sceneLost) { 'STOPPED' } elseif ($counts.FAIL) { 'FAIL' } elseif (-not $counts.PASS) { 'NOTHING CHECKED' } elseif ($counts.SKIP) { 'PARTIAL' } else { 'PASS' }
 		$skipped = if ($counts.SKIP) { ", $($counts.SKIP) SKIP$(if (-not $gameUp) { ' (no game: run it again with the game up for those)' })" } else { '' }
 		Write-Host ''
