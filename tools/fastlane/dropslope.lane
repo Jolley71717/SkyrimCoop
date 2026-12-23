@@ -130,14 +130,24 @@ step left
 need game
 dev session leave
 wait 2
-dev console coc RiverwoodBridge -- set-up
+dev console coc WarehouseBookshelves -- set-up
 wait 8
 expect engine 14 3d == 1 60
 dev console player.removeallitems -- set-up
+dev console player.additem 0005ACE4 2 -- set-up: two
 dev console player.additem 0005ACE3 2 -- set-up: two
 dev session join 127.0.0.1:$PORT
 wait until game 'Drops: told the session' 30
 wait 3
+set LEFTIN 'drops drop 5ACE4 2' 'ref=([0-9A-F]{8})'
+dev drops ref $LEFTIN
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $LEFTIN
+expect reply 'inworld=0' -- it lies in the session
+dev console coc RiverwoodBridge -- set-up
+wait 8
+expect engine 14 3d == 1 60
 dev ground 0,0 200,0 200,200 -200,200 -200,-200 200,-200
 expect reply ' steepest=[1-9][0-9] ' -- outdoors, on a slope of ten degrees or more
 set LEFT 'drops drop 5ACE3 2' 'ref=([0-9A-F]{8})'
@@ -168,6 +178,22 @@ wait 3
 dev use $BACK
 wait 3
 dev drops count 5ACE3
+expect reply 'count=2$' -- taken, all of it (engine inventory)
+dev console coc WarehouseBookshelves -- set-up
+wait 8
+expect engine 14 3d == 1 60
+set BACKIN 'pickups near 1500' 'ref=(FF[0-9A-F]{6}) base=0005ACE4' -- indoors, in a cell that was not loaded as it was put there
+set BACKIN_AT 'objects probe $BACKIN' '\b(at=\([^)]*\))' -- for the log: where
+dev where -- and our player
+dev drops ref $BACKIN
+expect reply 'inworld=1 disabled=0 deleted=0'
+dev drops made 5ACE4
+expect reply ' here=1 out=' -- once
+dev console player.moveto $BACKIN
+wait 3
+dev use $BACKIN
+wait 3
+dev drops count 5ACE4
 expect reply 'count=2$' -- taken, all of it (engine inventory)
 
 step places
