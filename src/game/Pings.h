@@ -11,7 +11,7 @@
 // Pings and shared waypoints (docs/DESIGN.md, "Pings and shared waypoints"): the ping key points out what our player looks
 // at to everyone in the session for some seconds, and the custom marker each player has on their own map is shown to the
 // others with its owner's name. Drawn by FriendMarkers. Nothing is placed in the world and nothing goes in a save; our
-// player's own custom marker is read, never written. The rules with no game in them are src/game/PingRules.h. Main thread.
+// player's own custom marker is read, never written in play (the developer command alone places one). The rules with no game in them are src/game/PingRules.h. Main thread.
 namespace Pings
 {
 	using SendFn = std::function<void(std::vector<std::uint8_t>, bool)>;
@@ -41,6 +41,7 @@ namespace Pings
 	};
 	[[nodiscard]] std::vector<Mark> Marks();
 
-	// Developer channel `pings [press]`: the counts, the marks and our own marker as the game has it; press is the key.
+	// Developer channel `pings [press | mark <x> <y> <z> | unmark]`: the counts, the marks and our own marker as the game
+	// has it; press is the key; mark places or moves our own marker by the game's own function, unmark takes it off.
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

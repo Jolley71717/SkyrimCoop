@@ -1,6 +1,7 @@
 #include "game/Pings.h"
 
 #include "Config.h"
+#include "MainThread.h"
 #include "Text.h"
 #include "game/FriendMarkers.h"
 #include "game/LocalPlayer.h"
@@ -248,8 +249,8 @@ namespace Pings
 			return ref && ref->Is3DLoaded() && !ref->IsDisabled() && !ref->IsDeleted() ? ref : nullptr;
 		}
 
-		// The custom marker our player has on the map (PingRules::IsOurMarker). The player's own handle of it is only ever
-		// read: the game clears it when the marker is taken off, and moves the same reference when it is moved.
+		// The custom marker our player has on the map (PingRules::IsOurMarker). In play the player's own handle
+		// of it is only ever read (`pings mark` alone writes it, below): the game clears it when the marker is taken off, and moves the same reference when it is moved.
 		RE::NiPointer<RE::TESObjectREFR> OurMarker(const RE::PlayerCharacter* a_player)
 		{
 			auto       ref = a_player->GetInfoRuntimeData().playerMapMarker.get();
@@ -266,6 +267,53 @@ namespace Pings
 			}
 			const auto at = ref->GetPosition();
 			return { .worldspace = world->GetFormID(), .x = at.x, .y = at.y, .z = at.z };
+		}
+
+		// What the player's own marker handle names, whatever we make of it. The raw handle tells a new marker from the one
+		// before it, which may have had the same form ID.
+		std::string MarkerNow(const RE::PlayerCharacter* a_player)
+		{
+			const auto handle = a_player ? a_player->GetInfoRuntimeData().playerMapMarker : RE::ObjectRefHandle{};
+			const auto ref = handle.get();
+			const auto base = ref ? ref->GetBaseObject() : nullptr;
+			const auto at = ref ? ref->GetPosition() : RE::NiPoint3{};
+			return std::format("marker=(handle={:08X} ref={:08X} base={:08X} at={:.0f},{:.0f},{:.0f} deleted={} disabled={})", handle.native_handle(), ref ? ref->GetFormID() : 0,
+				base ? base->GetFormID() : 0, at.x, at.y, at.z, ref && ref->IsDeleted() ? 1 : 0, ref && ref->IsDisabled() ? 1 : 0);
+		}
+
+		// `pings mark` and `pings unmark`: our player's own marker placed (or moved, when there is one) and taken off by the
+		// functions the map menu calls, so a lane can see what the others get of it. For the developer channel alone: this is
+		// the one place that writes the marker, and nothing in play may (tests/PingTests.cpp reads the code for it). Placing
+		// it runs a path search: once a command, never in a frame.
+		std::string SetMarker(RE::PlayerCharacter* a_player, const PingRules::Command& a_asked)
+		{
+			MainThread::Assert("Pings::SetMarker");
+			const auto            ui = RE::UI::GetSingleton();
+			const auto            cell = a_player ? a_player->GetParentCell() : nullptr;
+			const auto            outside = cell && !cell->IsInteriorCell() ? a_player->GetWorldspace() : nullptr;
+			const auto            world = RE::TESForm::LookupByID<RE::TESWorldSpace>(PingRules::MarkWorld(outside ? outside->GetFormID() : 0));
+			PingRules::MarkMoment now;
+			now.inWorld = a_player && ui && LocalPlayer::InWorld();
+			now.loading = ui && ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME);
+			now.cell = cell != nullptr;
+			now.mapOpen = ui && ui->IsMenuOpen(RE::MapMenu::MENU_NAME);
+			now.place = world != nullptr;
+			now.path = a_player && a_player->GetInfoRuntimeData().playerMarkerPath != nullptr;
+			if (const auto why = PingRules::WhyNotMark(a_asked.ask, now); !why.empty()) {
+				return std::format("error: {}", why);
+			}
+			if (a_asked.ask == PingRules::Ask::kMark) {
+				// (player, position, a cell or a worldspace): the position as given, no ground looked for.
+				using place_t = void (*)(RE::PlayerCharacter*, const RE::NiPoint3*, RE::TESForm*);
+				static REL::Relocation<place_t> placeMarker{ RELOCATION_ID(39458, 40535) };  // +74CC30; SE +6A59D0
+				const RE::NiPoint3              at{ a_asked.at.x, a_asked.at.y, a_asked.at.z };
+				placeMarker(a_player, &at, world);
+			} else {
+				using remove_t = void (*)(RE::PlayerCharacter*);
+				static REL::Relocation<remove_t> removeMarker{ RELOCATION_ID(39459, 40536) };  // +74CD90; SE +6A5B30
+				removeMarker(a_player);
+			}
+			return std::format("done {}", MarkerNow(a_player));
 		}
 	}
 
@@ -379,25 +427,23 @@ namespace Pings
 
 	std::string Command(std::string_view a_args)
 	{
-		if (a_args == "press") {
+		const auto asked = PingRules::ParseCommand(a_args);
+		if (!asked) {
+			return "error: usage: pings [press | mark <x> <y> <z> | unmark]";
+		}
+		if (asked->ask == PingRules::Ask::kPress) {
 			pressed = true;
 			return "ping pressed (taken next frame)";
 		}
-		if (!a_args.empty()) {
-			return "error: usage: pings [press]";
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (asked->ask != PingRules::Ask::kReport) {
+			return SetMarker(player, *asked);
 		}
-		const auto  player = RE::PlayerCharacter::GetSingleton();
-		const auto  handle = player ? player->GetInfoRuntimeData().playerMapMarker : RE::ObjectRefHandle{};
-		const auto  ref = handle.get();
-		const auto  base = ref ? ref->GetBaseObject() : nullptr;
 		const auto& said = ours.Said();
-		// marker: what the player's own handle names, whatever we make of it
 		std::string out = std::format(
-			"key={} installed={} sent={} heard={} elsewhere={} tooFar={} turnedAway={} pointsSent={} pointsHeard={} share={} said=({:08X} {:.0f},{:.0f},{:.0f}) "
-			"marker=(ref={:08X} base={:08X} deleted={} disabled={})",
-			Config::Get().pingKey, installed ? 1 : 0, sent, heard, elsewhere, tooFar, turnedAway, pointsSent, pointsHeard, Config::Get().shareWaypoint ? 1 : 0, said.worldspace, said.x, said.y, said.z,
-			ref ? ref->GetFormID() : 0, base ? base->GetFormID() : 0,
-			ref && ref->IsDeleted() ? 1 : 0, ref && ref->IsDisabled() ? 1 : 0);
+			"key={} installed={} sent={} heard={} elsewhere={} tooFar={} turnedAway={} pointsSent={} pointsHeard={} share={} said=({:08X} {:.0f},{:.0f},{:.0f}) {}",
+			Config::Get().pingKey, installed ? 1 : 0, sent, heard, elsewhere, tooFar, turnedAway, pointsSent, pointsHeard, Config::Get().shareWaypoint ? 1 : 0, said.worldspace, said.x,
+			said.y, said.z, MarkerNow(player));
 		const auto marks = Marks();
 		out += std::format(" marks={}", marks.size());
 		for (const auto& mark : marks) {

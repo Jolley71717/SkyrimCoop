@@ -1,17 +1,18 @@
 # Pings and shared waypoints (docs/DESIGN.md, "Pings and shared waypoints"): our player points out the friend and the
-# friend's game hears it; the friend's ping and the marker on their own map are on our compass, and go, with the friend
-# too; a ping from somewhere else is told and never drawn. About 100 s.
+# friend's game hears it, and our own map marker placed, moved, taken off and placed again; the friend's ping and the marker on their own map are on our compass, and go, with the friend
+# too; a ping from somewhere else is told and never drawn. About 2 minutes.
 #   tools\fastlane\fastlane.ps1 pings
 # Stand outdoors in Tamriel on open, flat ground with nobody near (cow Tamriel -4 -6), in no menu, friends' pings and
-# markers shown (both settings on, as they are by default).
-# Gaps, to be checked by eye: the key on a keyboard, our own marker put on the map by hand (no dev command does it the game's way; then `pings` says it as
-# said= and marker=, base=00000034, and the bot prints "waypoint of player"), the names on the maps, and how it all looks.
+# markers shown and ours shared (the three settings on, as they are by default), and no marker of our own on the map: the
+# lane puts one there by the game's own functions (`pings mark`) and takes it off again. Stopped half-way, take it off by
+# `pings unmark` before a save.
+# Gaps, to be checked by eye: the key on a keyboard, setting our own marker in the map menu itself, the names on the maps, and how it all looks.
 title pings and the markers friends put on their maps are shown, and go; one from elsewhere is told, not drawn
 
 step join
 need game
 set PATH 'ground 250,0 250,1' 'path=([-0-9,;]+)' -- where the friend stands
-bot friend --path $PATH --seconds 100 --do '30:ping;49:waypoint;59:nowaypoint;65:place:165A3:0:0:0:0;67:ping:14;80:place:0:3C:0:0:0;82:waypoint:0:0:0;90:leave' -- points out where they stand, places and removes a marker, pings from a house (Breezehome), and leaves with a marker up
+bot friend --path $PATH --seconds 125 --do '55:ping;74:waypoint;84:nowaypoint;90:place:165A3:0:0:0:0;92:ping:14;105:place:0:3C:0:0:0;107:waypoint:0:0:0;115:leave' -- points out where they stand, places and removes a marker, pings from a house (Breezehome), and leaves with a marker up
 wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
 log ME bot:friend 'welcomed as player ([0-9]+)' -- its number
 wait until game 'Players: player $ME.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
@@ -25,10 +26,37 @@ dev 'pings press'
 expect reply 'ping pressed' -- as the key does
 wait until bot:friend 'ping from player [0-9]+: player $ME ' 5 -- the friend's game hears that it is they who are pointed out
 
+step our-marker
+need game
+dev pings
+expect reply ' said=[(]00000000 0,0,0[)] marker=[(]handle=00000000 ' -- no marker of ours yet
+dev 'pings mark 1000 2000 300'
+expect reply 'done marker=[(]handle=(?!00000000)[0-9A-F]{8} ref=[0-9A-F]{8} base=00000034 at=1000,2000,300 ' -- the game made one, there
+wait until bot:friend 'waypoint of player [0-9]+: world 0000003C at 1000,2000,300' 5 -- the friend's game has it
+set MARK 'pings' 'marker=[(]handle=([0-9A-F]{8}) ' -- which one it is
+dev pings
+expect reply ' said=[(]0000003C 1000,2000,300[)] ' -- and it is what we last said
+dev 'pings mark -3000 4000 500'
+expect reply 'done marker=[(]handle=$MARK ref=[0-9A-F]{8} base=00000034 at=-3000,4000,500 ' -- the same marker, moved
+wait until bot:friend 'waypoint of player [0-9]+: world 0000003C at -3000,4000,500' 5 -- moved for the friend too
+wait 1
+dev 'pings unmark'
+expect reply 'done marker=[(]handle=00000000 ' -- taken off
+wait until bot:friend 'waypoint of player [0-9]+: none' 5 -- and gone for the friend
+wait 1
+dev 'pings mark 5000 -6000 700'
+expect reply 'done marker=[(]handle=(?!00000000|$MARK)[0-9A-F]{8} ref=[0-9A-F]{8} base=00000034 at=5000,-6000,700 ' -- a new one, whatever its id
+wait until bot:friend 'waypoint of player [0-9]+: world 0000003C at 5000,-6000,700' 5 -- heard again
+wait 1
+dev 'pings unmark'
+expect reply 'done marker=[(]handle=00000000 ' -- nothing of it is left for a save
+wait 3
+expect bot:friend count 'waypoint of player [0-9]+: none' == 2 -- gone for the friend again
+
 step friend-ping
 need game
 set HEARD 'pings' 'heard=([0-9]+)' -- the count before
-wait until bot:friend 'do ping' 30 -- the friend points out where they stand
+wait until bot:friend 'do ping' 45 -- the friend points out where they stand
 wait 1
 dev pings
 expect reply 'heard=(?!$HEARD\b)[0-9]+ .*ping player=$ME cell=00000000 world=0000003C ' -- our game has it, in our worldspace

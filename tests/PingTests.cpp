@@ -2,10 +2,12 @@
 
 #include "FormTranslate.h"
 #include "ServerFixture.h"
+#include "SourceTree.h"
 #include "game/PingRules.h"
 
 #include <chrono>
 #include <limits>
+#include <regex>
 #include <thread>
 #include <vector>
 
@@ -548,4 +550,90 @@ TEST("pings: the spot is the nearer of the surface and the water")
 	CHECK(Nearer(500.0f, std::nullopt) == std::optional{ 500.0f });
 	CHECK(Nearer(std::nullopt, 300.0f) == std::optional{ 300.0f });  // open water, its bed out of reach
 	CHECK(!Nearer(std::nullopt, std::nullopt));
+}
+
+TEST("pings command: a report, the key, our marker placed at a spot in the world, and taken off; nothing else")
+{
+	using PingRules::Ask;
+	using PingRules::Command;
+	using PingRules::ParseCommand;
+	CHECK(ParseCommand("") == std::optional{ Command{} });
+	CHECK((ParseCommand("press") == std::optional{ Command{ .ask = Ask::kPress } }));
+	CHECK((ParseCommand("unmark") == std::optional{ Command{ .ask = Ask::kUnmark } }));
+	CHECK((ParseCommand("mark 1000 -2000.5  300") == std::optional{ Command{ .ask = Ask::kMark, .at = { 1000, -2000.5f, 300 } } }));
+	for (const auto bad : { "mark", "mark 1 2", "mark 1 2 3 4", "mark x 2 3", "mark 1 2x 3", "mark 1 2 3x", "mark inf 2 3", "mark 1 nan 3", "mark 1 2 1e9", "unmark 1", "press 1",
+			 "place 1 2 3", "1 2 3 4" }) {
+		CHECK(!ParseCommand(bad));
+	}
+}
+
+TEST("pings command: our marker is placed or taken off only where the game's functions have what they need, and the reason is said")
+{
+	using PingRules::Ask;
+	using PingRules::MarkMoment;
+	using PingRules::WhyNotMark;
+	const MarkMoment ready{ .inWorld = true, .cell = true, .place = true, .path = true };
+	for (const auto ask : { Ask::kMark, Ask::kUnmark }) {
+		CHECK(WhyNotMark(ask, ready).empty());
+		auto now = ready;
+		now.inWorld = false;
+		CHECK(WhyNotMark(ask, now) == "no game loaded");
+		now = ready;
+		now.loading = true;
+		CHECK(WhyNotMark(ask, now) == "a loading screen is up");
+		now = ready;
+		now.cell = false;
+		CHECK(WhyNotMark(ask, now) == "the player is in no cell");
+		now = ready;
+		now.mapOpen = true;
+		CHECK(WhyNotMark(ask, now) == "the map is open");
+	}
+	auto now = ready;
+	now.place = false;
+	CHECK(WhyNotMark(Ask::kMark, now) == "no worldspace to put it in");
+	CHECK(WhyNotMark(Ask::kUnmark, now).empty());
+	now = ready;
+	now.path = false;
+	CHECK(WhyNotMark(Ask::kUnmark, now) == "the player has no marker path");
+	CHECK(WhyNotMark(Ask::kMark, now).empty());
+
+	CHECK(PingRules::MarkWorld(0x1691D) == 0x1691Du);
+	CHECK(PingRules::MarkWorld(0) == TAMRIEL);  // indoors
+}
+
+TEST("pings command: nothing but the command places or takes off our player's own marker")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto count = [](const std::string& a_code, std::string_view a_what) {
+		std::size_t found = 0;
+		for (auto at = a_code.find(a_what); at != std::string::npos; at = a_code.find(a_what, at + 1)) {
+			++found;
+		}
+		return found;
+	};
+	std::size_t files = 0;
+	for (const auto& [name, code] : SourceTree::Code(*root, "src")) {
+		const bool here = name == "src/game/Pings.cpp";
+		files += here ? 1 : 0;
+		CHECK(count(code, "Pings::Command(") == (name == "src/DevCommands.cpp" ? 1u : 0u));  // the developer channel's alone
+		// The game's two functions, by either version's number, are named once each, in SetMarker.
+		for (const auto id : { "40535", "39458", "40536", "39459" }) {
+			Test::Checked();
+			if (count(code, id) != (here ? 1u : 0u)) {
+				Test::Fail(name.c_str(), 0, (std::string{ id } + " is named where it may not be, or not where it should").c_str());
+			}
+		}
+		if (here) {
+			const auto mark = code.find("std::string SetMarker(");
+			const auto install = code.find("void Install()");
+			const auto command = code.find("std::string Command(");
+			REQUIRE(mark != std::string::npos && install != std::string::npos && command != std::string::npos);
+			CHECK(mark < code.find("40535") && code.find("40536") < install);
+			static const std::regex any{ R"(\bSetMarker\s*\()" };  // itself and its one caller
+			CHECK(std::distance(std::sregex_iterator(code.begin(), code.end(), any), std::sregex_iterator()) == 2);
+			CHECK(code.find("return SetMarker(player, *asked);") > command);
+		}
+	}
+	CHECK(files == 1u);
 }

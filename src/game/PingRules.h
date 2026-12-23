@@ -1,14 +1,17 @@
 #pragma once
 
+#include "DevLine.h"
 #include "Protocol.h"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <span>
+#include <string_view>
 
 // Pings and shared waypoints (docs/DESIGN.md, "Pings and shared waypoints") with no game in them: what the crosshair is
 // on, when the key counts, how long a ping is up and whose is shown, how a mark goes with what was pinged, and when our
@@ -274,6 +277,90 @@ namespace PingRules
 	[[nodiscard]] constexpr bool IsOurMarker(std::uint32_t a_base)
 	{
 		return a_base == 0x34;
+	}
+
+	// ---- the developer command (`pings`) ----------------------------------------------------------------------------
+
+	enum class Ask : std::uint8_t
+	{
+		kReport,
+		kPress,
+		kMark,    // our own marker placed, or moved, to `at`
+		kUnmark,  // and taken off
+	};
+	struct Command
+	{
+		Ask  ask = Ask::kReport;
+		Vec  at;
+		bool operator==(const Command&) const = default;
+	};
+
+	// What the command's arguments ask for; none for anything else, a number that is no place in a world included.
+	[[nodiscard]] inline std::optional<Command> ParseCommand(std::string_view a_args)
+	{
+		const auto words = DevLine::Words(a_args);
+		if (words.empty()) {
+			return Command{};
+		}
+		if (words.size() == 1 && words[0] == "press") {
+			return Command{ .ask = Ask::kPress };
+		}
+		if (words.size() == 1 && words[0] == "unmark") {
+			return Command{ .ask = Ask::kUnmark };
+		}
+		if (words.size() != 4 || words[0] != "mark") {
+			return std::nullopt;
+		}
+		Command    out{ .ask = Ask::kMark };
+		const auto number = [](std::string_view a_text, float& a_out) {
+			const auto [end, error] = std::from_chars(a_text.data(), a_text.data() + a_text.size(), a_out);
+			return error == std::errc{} && end == a_text.data() + a_text.size() && Protocol::InWorld(a_out);
+		};
+		if (!number(words[1], out.at.x) || !number(words[2], out.at.y) || !number(words[3], out.at.z)) {
+			return std::nullopt;
+		}
+		return out;
+	}
+
+	// What the game's own functions for the marker need, as it is now.
+	struct MarkMoment
+	{
+		bool inWorld = false;
+		bool loading = false;
+		bool cell = false;     // the player has a parent cell
+		bool mapOpen = false;  // the map menu has the marker in its own hands
+		bool place = false;    // the worldspace to put it in is there
+		bool path = false;     // the player's path to it (playerMarkerPath), which taking it off goes through
+	};
+
+	// Why the marker can't be placed (kMark) or taken off (kUnmark) now; empty: it can.
+	[[nodiscard]] constexpr std::string_view WhyNotMark(Ask a_ask, const MarkMoment& a_now)
+	{
+		if (!a_now.inWorld) {
+			return "no game loaded";
+		}
+		if (a_now.loading) {
+			return "a loading screen is up";
+		}
+		if (!a_now.cell) {
+			return "the player is in no cell";
+		}
+		if (a_now.mapOpen) {
+			return "the map is open";
+		}
+		if (a_ask == Ask::kMark && !a_now.place) {
+			return "no worldspace to put it in";
+		}
+		if (a_ask == Ask::kUnmark && !a_now.path) {
+			return "the player has no marker path";
+		}
+		return {};
+	}
+
+	// The worldspace a marker of ours is put in: the one the player is in, else (indoors) Tamriel; never an interior.
+	[[nodiscard]] constexpr std::uint32_t MarkWorld(std::uint32_t a_world)
+	{
+		return a_world != 0 ? a_world : 0x3C;
 	}
 
 	// Our own waypoint, said when it is news to the session.
