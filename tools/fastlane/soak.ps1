@@ -615,13 +615,36 @@ function Get-TalkState([string]$npc) {
 	$d = Look "describe $npc"
 	return ((@('combat', 'target', 'life', 'fade', 'scene', 'commandedBy', 'paralyzed', 'talking', 'sit') | ForEach-Object { "$_=$(if (Field $d $_) { Field $d $_ } else { '?' })" }) -join ' ')
 }
+# Who is there to talk with, without those who never answer.
+function Get-Talkers {
+	$first = Ask 'talk pick'; $of = [int](Number $first 'of')
+	for ($k = 0; $k -lt $of; $k++) {
+		$who = [regex]::Match($(if ($k) { Look "talk pick $k" } else { $first }), '\bref=([0-9A-F]{8})\b').Groups[1].Value
+		if ($who -and $SOAK_SILENT -notcontains $who) { $who }
+	}
+}
+$met = @{}; $seats = @{ Seen = 0 }; $noScene = @{ Seen = 0 }  # talks that came, by whom with, how many with one who was sitting down or getting up, and how many opened with one in no scene
+$excused = @{}  # refusals with a reason in the state, by person
 $refusals = New-Object System.Collections.Generic.List[string]  # uses the game refused, or took and did nothing with as the NPC was sitting down or getting up, each with its state then
 $DO.talk = { param($f, $rng)
 	if (-not (Enter-Inn)) { return 'missed' }
 	Set-Beside $f $false
 	[void](Pump 3)
-	$npc = [regex]::Match((Ask 'talk pick'), '\b[0-9A-F]{8}\b').Value
-	if (-not $npc) { Go-Home; Set-Beside $f; return 'skipped' }
+	# the one talked with least so far, so that it is not always the same
+	$who = @(Get-Talkers | Sort-Object { [int]$met[$_] }, { $_ })
+	if (-not $who.Count) { Go-Home; Set-Beside $f; return 'skipped' }
+	$npc = $who[0]
+	# Every other talk is with one in a seat, whom our game gets up at once (`sit off`), so that their own day sits them down
+	# again: a talk with one on the way into a seat is not left to luck. Until one was seen, up to 20 s are waited for a sitter.
+	$getUp = $false
+	if ($tally['talk'].Tried % 2 -eq 0) {
+		$till = $clock.Elapsed.TotalSeconds + $(if ($seats.Seen) { 0 } else { 20 })
+		do {
+			$sitter = @($who | Where-Object { (Field (Look "describe $_") 'sit') -eq '3' })[0]
+			if ($sitter) { $npc = $sitter; $getUp = $true } elseif ($clock.Elapsed.TotalSeconds -lt $till) { [void](Pump 1) }
+		} while (-not $getUp -and $clock.Elapsed.TotalSeconds -lt $till)
+		if (-not $getUp) { Note '  nobody to talk with is in a seat' }
+	}
 	$id = Get-Id $f
 	Tell $f "talk $npc"
 	$ok = Seen 'the friend talks with an NPC' (Pump 10 { (Read-Text $f.Log) -match "talk $npc holder $id \(ours\)" })
@@ -632,18 +655,32 @@ $DO.talk = { param($f, $rng)
 	# An NPC can be busy for a moment. In a fight, a scene, a fade the game says no; one on the way into a seat or out of it
 	# it says yes to and does nothing (Test-SeatMoving). A player asks again, and so does this, for 20 s: it uses the NPC only
 	# at rest, and again only when the state read just before or just after the use says why nothing came. Each such time is
-	# said with the state. A use of an NPC at rest that opens nothing is a miss, whatever a later one does.
-	$till = $clock.Elapsed.TotalSeconds + 20; $times = 0; $waits = 0; $talking = $false; $silent = ''
+	# said with the state. A use of an NPC at rest that opens nothing is a miss, whatever a later one does; so is a refusal
+	# with nothing in the state to show for it, and a second use in one talk that nothing came of as the NPC began to move.
+	$till = $clock.Elapsed.TotalSeconds + 20; $times = 0; $waits = 0; $slips = 0; $talking = $false; $silent = ''; $shut = Number (Look 'talk') 'busyClosed'
 	do {
-		[void](Ask "console player.moveto $npc"); [void](Pump 1.5)
+		if ($getUp) {
+			# once only, and only one who has sat for 5 s: out of the seat is instant, back into it is not
+			$getUp = $false
+			if (-not (Pump 5 { (Field (Look "describe $npc") 'sit') -ne '3' })) { [void](Ask "sit off $npc") }
+			$moved = Pump 20 { Test-SeatMoving (Field (Look "describe $npc") 'sit') }
+			Note "  $(if ($moved) { 'on the way into a seat or out of it' } else { 'not seen on the way into a seat in 20 s' }): $(Get-TalkState $npc)"
+			$till = $clock.Elapsed.TotalSeconds + 20
+			if ($moved) { $waits++; continue }
+		}
+		# our player goes there only once they are at rest: it is put right where they are, and could be in the way to the seat
 		$state = Get-TalkState $npc
+		if (-not (Test-SeatMoving (Field $state 'sit'))) { [void](Ask "console player.moveto $npc"); [void](Pump 1.5); $state = Get-TalkState $npc }
 		if (Test-SeatMoving (Field $state 'sit')) { $waits++; if ($waits -eq 1) { Note "  on the way into a seat or out of it, waited for: $state" }; [void](Pump 0.5); continue }
 		$reply = Ask "use $npc" $false; $times++; $after = Get-TalkState $npc
 		Note "  > use $npc"; Note "    $reply"; Note "    before: $state"; Note "    after:  $after"
-		if ($reply -match '^error: the game refused it') { $refusals.Add("$current, try $times`: $npc $after"); Note "  the game refused the talk (try $times): $after"; continue }
+		if ($reply -match '^error: the game refused it' -and -not (Test-TalkReason $state) -and -not (Test-TalkReason $after)) { Fault "the game refused a use of $npc with nothing in its state to show for it: before $state; after $after ($current)"; break }
+		if ($reply -match '^error: the game refused it') { $excused[$npc] = [int]$excused[$npc] + 1; $refusals.Add("$current, try $times`: $npc $after"); Note "  the game refused the talk (try $times): $after"; continue }
 		if ($reply -like 'error*') { Fault "the game refused a command during $current`: use $npc`: $reply"; break }
 		$talking = Pump $(if (Test-SeatMoving (Field $after 'sit')) { 3 } else { 12 }) { $n = Look 'talk'; (Number $n 'talks') -gt $talks -and (Field $n 'menu') -eq '1' }
 		if ($talking) { break }
+		if (Test-SeatMoving (Field $after 'sit')) { $slips++ }
+		if ($slips -gt 1) { Fault "a second use of $npc in one talk opened nothing, at rest before and on the way into a seat or out of it after: before $state; after $after ($current)"; break }
 		if (Test-SeatMoving (Field $after 'sit')) { $refusals.Add("$current, try $times`: nothing came, on the way into a seat or out of it: $npc $after"); Note "  nothing came of the use (try $times), the NPC was on the way into a seat or out of it"; continue }
 		$silent = "a use of $npc at rest opened nothing in 12 s: before $state; after $after; now $(Get-TalkState $npc)"
 		break
@@ -656,6 +693,12 @@ $DO.talk = { param($f, $rng)
 	}
 	$ok = (Seen "our player talks with it after$(if ($times -gt 1) { ", asked $times times" })$(if ($waits) { ", once it was at rest" })" $talking) -and $ok
 	[void](Pump 3)
+	if ($talking) {
+		$now = Number (Look 'talk') 'busyClosed'
+		$held = Seen "the talk is not shut as another player's (busyClosed $shut, now $now)" ($shut -ge 0 -and $now -eq $shut)
+		$ok = $held -and $ok
+		if ($held) { $met[$npc] = [int]$met[$npc] + 1; if ($waits -or $slips) { $seats.Seen++ }; if (Test-NoScene $state) { $noScene.Seen++ } }
+	}
 	$ok = (Seen 'and leaves the talk' (Pump 25 { if ((Field (Look 'talk') 'menu') -eq '0') { $true } else { [void](Look 'pad button b'); $false } })) -and $ok
 	Go-Home
 	Set-Beside $f
@@ -663,7 +706,32 @@ $DO.talk = { param($f, $rng)
 	Outcome $ok
 }
 $skies = @{ Ours = 0; Friends = 0 }  # weather changes that landed, by who kept the clock
+# Our game out of the session and in again, the friends staying: the clock is then the longest in friend's.
+function Invoke-SessionAgain {
+	[void](Ask-Deed 'session leave')
+	$ok = Seen 'our game left: no friend is left in its world' (Pump 20 { $s = Look 'standins'; (Field $s 'standins') -eq '0' -and (Get-Leaving $s).ToGo -eq '0' -and (Field (Look 'strays') 'strays') -eq '0' })
+	if ($ok) { Join-Session }
+	return ((Seen 'back in the session, all are here' (Pump 40 { Test-AllHere })) -and $ok)
+}
+# Every friend out and in again, our game staying: the clock is then ours.
+function Invoke-FriendsAgain {
+	$old = @($friends | ForEach-Object { Get-Id $_ }); $was = @{}
+	foreach ($a in $friends) { $was[$a.Name] = Count-In $a 'welcomed as player'; Tell $a 'leave' }
+	$ok = Seen 'every friend left: no copy of one is here' (Pump 20 { foreach ($o in $old) { if (-not (Test-Gone $o)) { return $false } }; $true })
+	foreach ($a in $friends) { Tell $a 'rejoin' }
+	$ok = (Seen 'and all are here again' (Pump 45 { foreach ($a in $friends) { if ((Count-In $a 'welcomed as player') -le $was[$a.Name]) { return $false } }; Test-AllHere })) -and $ok
+	foreach ($a in $friends) { Set-Beside $a }
+	return $ok
+}
 $DO.weather = { param($f, $rng)
+	# Seen with one side alone keeping the clock so far: the clock goes to the other side first, so that both come in every run.
+	if ($skies.Ours -and -not $skies.Friends) {
+		Note '  so far only our game kept the clock: it leaves and comes back, so that a friend keeps it'
+		if (-not (Invoke-SessionAgain)) { return 'missed' }
+	} elseif ($skies.Friends -and -not $skies.Ours -and -not $Residents -and -not $Server) {
+		Note '  so far only a friend kept the clock: the friends leave and come back, so that our game keeps it'
+		if (-not (Invoke-FriendsAgain)) { return 'missed' }
+	}
 	# not the weather that shows already: that one is not shared, and seeing it would say nothing
 	$kinds = @('rain', 'cloudy', 'clear', 'snow'); $first = $rng.Next(4); $shows = Field (Look 'clock') 'weather'; $want = ''
 	for ($i = 0; $i -lt 4 -and ($want -notmatch '^[0-9A-F]{8}$' -or $want -eq $shows); $i++) { $kind = $kinds[($first + $i) % 4]; $want = Field (Ask "clock pick $kind") 'weather' }
@@ -733,13 +801,7 @@ $DO.burst = { param($f, $rng)
 	foreach ($a in $friends) { Set-Beside $a }
 	Outcome $ok
 }
-$DO.session = { param($f, $rng)
-	[void](Ask-Deed 'session leave')
-	$ok = Seen 'our game left: no friend is left in its world' (Pump 20 { $s = Look 'standins'; (Field $s 'standins') -eq '0' -and (Get-Leaving $s).ToGo -eq '0' -and (Field (Look 'strays') 'strays') -eq '0' })
-	if ($ok) { Join-Session }
-	$ok = (Seen 'back in the session, all are here' (Pump 40 { Test-AllHere })) -and $ok
-	Outcome $ok
-}
+$DO.session = { param($f, $rng) Outcome (Invoke-SessionAgain) }
 # Leaving in the middle of something, where the copy is held by more than its walk: in a chair, down on its knees, while our
 # own game changes cells. (In the saddle, in a fight and in the water: in ride, fight and swim.)
 $DO.sit = { param($f, $rng)
@@ -1099,7 +1161,13 @@ foreach ($w in ($warnings.GetEnumerator() | Sort-Object Value -Descending | Sele
 if ($tally['talk'] -and $tally['talk'].Tried) {
 	Note "talks: $($tally['talk'].Landed) of $($tally['talk'].Tried) came; the game refused or passed over our player's use of the NPC $($refusals.Count) times first (asked again, as a player would)"
 	foreach ($r in $refusals) { Note "  not taken: $r" }
+	Note "talks seen: with $($met.Count) people ($(($met.Keys | Sort-Object | ForEach-Object { "$_ $($met[$_])" }) -join ', ')), $($seats.Seen) with one who was sitting down or getting up, $($noScene.Seen) that opened with one in no scene"
+	Note "refusals excused by the state, by person: $(if ($excused.Count) { ($excused.Keys | Sort-Object | ForEach-Object { "$_ $($excused[$_])" }) -join ', ' } else { 'none' })"
+	# said, not judged, until it is known how often a game lets one be met on the way
+	if (-not $seats.Seen) { Note "WARN  NOT COVERED: no talk was with one who was sitting down or getting up (0 of $($tally['talk'].Tried))" }
 }
+$few = Test-TalkSeen $met.Count $noScene.Seen
+if ($full -and -not $limit -and $few) { Fault $few }
 foreach ($k in $later.Keys) { Note "not judged until its fix is in: $k (seen $($later[$k].Seen), not seen $($later[$k].Not))" }
 if ($tally['weather'] -and $tally['weather'].Tried) {
 	Note "weather changes seen: $($skies.Ours) while our game kept the clock, $($skies.Friends) while a friend did; $($tally['weather'].Skipped) skipped, not counted"

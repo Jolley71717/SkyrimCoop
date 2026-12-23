@@ -156,6 +156,30 @@ function Get-ClockKeeper([string]$serverLog) {
 # bits; seen in a game at sit=2, and a second use once they sat opened the talk). What cannot be read is not such a state.
 function Test-SeatMoving([string]$sit) { return $sit -match '^[124568]$' }
 
+# Whether an NPC's state (the soak's Get-TalkState) shows why the game would refuse our player's use of it: a fight, a scene, a
+# fade, dead or dying, paralyzed, under another's command, talking already, or on the way into a seat or out of it. What the
+# state does not say ('?') is no reason.
+function Test-TalkReason([string]$state) {
+	foreach ($w in 'combat', 'life', 'fade', 'scene', 'commandedBy', 'paralyzed', 'talking') {
+		if ($state -match "(^| )$w=(\S+)" -and $Matches[2] -notmatch '^(\?|none|0+)$') { return $true }
+	}
+	return ($state -match '(^| )sit=(\S+)' -and (Test-SeatMoving $Matches[2]))
+}
+
+# People who never answer our player's use, whatever they do, in no session as in one: Embry in the Sleeping Giant Inn, used at
+# rest 17 times over eight visits. A talk with one shows nothing.
+$SOAK_SILENT = '0003550C'
+
+# Whether the state says the NPC is in no scene. Not read is not known, so no.
+function Test-NoScene([string]$state) { return $state -match '(^| )scene=(none|0+)( |$)' }
+
+# Whom a release soak's talks were with: two people at least, and one talk at least that opened with somebody in no scene, as a
+# scene excuses a refusal and some are in one most of the time. '' when that holds.
+function Test-TalkSeen([int]$people, [int]$noScene) {
+	if ($people -ge 2 -and $noScene -ge 1) { return '' }
+	return "too few kinds of talk were seen: with $people people, $noScene that opened with one in no scene (two people wanted, and one such talk)"
+}
+
 # A line in the shape the red lines and the warnings are looked for in. A log with none was not read, or is written another
 # way now: then finding nothing red in it means nothing.
 function Test-LogLine([string]$line) { return $line -match '^\[[^\]]*\] \[[^\]]*\] \[[A-Z]\] ' }

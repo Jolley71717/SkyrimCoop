@@ -41,7 +41,8 @@ public class FakeSoakGame
 	readonly HashSet<string> stuck = new HashSet<string>();
 	Process bot;
 	string us = "0", hour = "8.000", sky = "", place = "3C";
-	int talks, uses, looks, slip; bool talkOpen;  // the inn's one NPC, and our player's talk with it
+	int talks, uses, looks, slip, busyClosed; bool talkOpen; double shutAt;  // the inn's two who talk, and our player's talk with one
+	string upId = ""; int up;  // the one our game got out of its seat, and for how many more looks it is up and then sitting down again
 	int saveCount, joins;
 	double nextLeak;
 	bool planted;
@@ -186,15 +187,20 @@ public class FakeSoakGame
 		case "status": return "skyrimcoop protocol=46 ticks=" + (plant == "frozen" ? 5 : Ticks - tickLost) + " frameHook=on offThread=0 postedMost=1";
 		case "where": return (place == "inn" ? "cell=000133C6 world=00000000" : "cell=00009732 world=0000003C") + " pos=(1000,2000,-50) heading=0 menus=HUD_Menu";
 		case "talk":
-			if (w.Length > 1) return "ref=0001347A dist=300 of=1";
-			return "talks=" + talks + " menu=" + (talkOpen ? 1 : 0);
+			// the third never answers our player's use, as one in the game's inn
+			if (w.Length > 1) return "ref=" + new[] { "0001347A", "0001347B", "0003550C" }[w.Length > 2 ? int.Parse(w[2]) : 0] + " dist=300 of=3";
+			if (shutAt > 0 && clock.Elapsed.TotalSeconds > shutAt) { shutAt = 0; talkOpen = false; busyClosed++; }
+			return "talks=" + talks + " menu=" + (talkOpen ? 1 : 0) + " busyClosed=" + busyClosed;
+		case "sit": upId = w[2]; up = plant == "staysup" ? 1000 : 6; return "off: " + upId;
 		case "use":  // a busy NPC: refused twice, then not; a deaf one: always
 			uses++;
+			if (w[1] == "0003550C") return "used";
 			// as the game does with an NPC on the way into a seat: taken, and nothing comes of it
 			if ((plant == "sitting" && looks < 4) || plant == "restless") return "used";
-			if (plant == "slips" && uses == 1) { slip = 1; return "used"; }
+			if ((plant == "slips" && uses == 1) || (plant == "slipstwice" && uses < 3)) { slip = 1; return "used"; }
 			if (plant == "silent" && uses == 1) return "used";
-			if (plant == "never" || (plant == "busy" && uses < 3)) return "error: the game refused it";
+			if (plant == "never" || (plant == "busy" && uses < 3) || (plant == "noreason" && uses == 1)) return "error: the game refused it";
+			if (plant == "shut") shutAt = clock.Elapsed.TotalSeconds + 2;  // the server says another player talks with it
 			talks++; talkOpen = true; return "used";
 		case "pad": talkOpen = false; return "ok";
 		case "log": return w[1] == "path" ? logPath : "flushed";
@@ -226,9 +232,10 @@ public class FakeSoakGame
 		case "ride": return "ours on=0 mount=none | rides sent=0";
 		case "ground": return "path=1000,2200,-50;1200,2400,-50 points=2";
 		case "describe":
-			if (c == "describe 0001347A") looks++;
-			var sit = plant == "restless" || (plant == "sitting" && looks < 4) || slip-- > 0 ? 2 : 3;
-			if (c == "describe 0001347A") return "what=ref found=1 id=0001347A 3d=1 combat=0 target=none life=0 fade=0 scene=000F2D3C commandedBy=none paralyzed=0 talking=0 sit=" + sit;
+			var talker = c == "describe 0001347A" || c == "describe 0001347B";
+			if (talker) looks++;
+			var sit = talker && w[1] == upId && up-- > 0 ? (up > 2 || plant == "staysup" ? 0 : 2) : plant == "restless" || (plant == "sitting" && looks < 4) || slip-- > 0 ? 2 : 3;
+			if (talker) return "what=ref found=1 id=" + w[1] + " 3d=1 combat=0 target=none life=0 fade=0 scene=" + (plant == "noreason" || (w[1] == "0001347B" && plant != "scenes") ? "none" : "000F2D3C") + " commandedBy=none paralyzed=0 talking=0 sit=" + sit;
 			return isHere ? "what=standin found=1 id=FF000801 3d=1" : "what=standin found=0";
 		case "clock":
 			if (w.Length == 3) return "weather=" + (w[2] == "rain" ? "0010A7A8" : w[2] == "cloudy" ? "0010A7A7" : w[2] == "clear" ? "0010A7A6" : "0010A7A5") + " kind=" + w[2] + " of=4";
@@ -283,6 +290,12 @@ $came = { param([int[]]$ids) ($ids | ForEach-Object { "server: player $_ joined 
 $went = "`r`nserver: player 1 left (disconnected)`r`nserver: the 21 NPC(s) player 1 ran are nobody's now`r`n"
 $word = "`r`nserver: player 1 does not keep the session's clock (player 9 does): its clock is not passed on"
 Check 'an NPC is on the way into a seat or out of it, or at rest' (-not (@('1', '2', '4', '5', '6', '8') | Where-Object { -not (Test-SeatMoving $_) }) -and -not (@('0', '3', '7', '', 'none') | Where-Object { Test-SeatMoving $_ }))
+$rest = 'combat=0 target=none life=0 fade=0 scene=none commandedBy=none paralyzed=0 talking=0 sit=3'
+Check 'at rest with nothing going on, or not read, is no reason to refuse a talk' (-not (Test-TalkReason $rest) -and -not (Test-TalkReason ($rest -replace 'none', '00000000')) -and -not (Test-TalkReason ($rest -replace '=\S+', '=?')) -and -not (Test-TalkReason ''))
+Check 'a fight, a scene, a fade, a death, a command, paralysis, a talk, a seat: each is' (-not (@('combat=1', 'scene=000BCF05', 'fade=1', 'life=2', 'commandedBy=00000014', 'paralyzed=1', 'talking=1', 'sit=2') | Where-Object { $k = ($_ -split '=')[0]; -not (Test-TalkReason ($rest -replace "\b$k=\S+", $_)) }))
+Check 'no scene is said by none or an empty id, not by a scene, nor by one not read' ((Test-NoScene $rest) -and (Test-NoScene ($rest -replace 'scene=none', 'scene=00000000')) -and -not (Test-NoScene ($rest -replace 'scene=none', 'scene=000BCF05')) -and -not (Test-NoScene ($rest -replace 'scene=none', 'scene=?')) -and -not (Test-NoScene ''))
+Check 'two people talked with, one of them in no scene, are enough' (-not (Test-TalkSeen 2 1))
+Check 'one person is not, nor two with a scene each time' ((Test-TalkSeen 1 1) -and (Test-TalkSeen 2 0) -and (Test-TalkSeen 0 0))
 Check 'three weather changes seen, both ways, are enough' (-not (Test-WeatherSeen 2 1) -and -not (Test-WeatherSeen 1 2))
 Check 'two are not, nor three with one side alone keeping the clock' ((Test-WeatherSeen 1 1) -and (Test-WeatherSeen 3 0) -and (Test-WeatherSeen 0 3))
 Check 'the clock is ours while we are longest in' ((Get-ClockKeeper (& $came 1, 9, 10)) -eq 1)
@@ -384,13 +397,20 @@ if (-not $Quick) {
 		Test-Run 'the server gone: the run ends' 'none' 1 'rejoin' 1 @('FAIL  the server ended') 1 'server'
 		Test-Run 'a bot gone by itself: the run ends' 'none' 1 'rejoin' 1 @('FAIL  a friend.s bot ended by itself') 1 'bot'
 		Test-Run 'friends that do nothing: every action missed' 'none' 1.2 'rejoin,burst,crash,session' 1 @('rejoin was tried \d+ times and never', 'burst was tried \d+ times and never', 'crash was tried \d+ times and never', 'session was tried \d+ times and never') 4 'deaf'
-		Test-Run 'the clock kept by a friend after our game left and came back: PASS' 'none' 1.2 'session,weather' 0 @('soak: PASS', 'weather changes seen: \d+ while our game kept the clock, ([3-9]|[1-9]\d+) while a friend did; 0 skipped', 'keeps the clock \(player \d+, longest in\)', "seen: it is \d+ o.clock, as there") 6
-		Test-Run 'a busy NPC is asked again: PASS, each refusal said with its state' 'busy' 0.8 'talk' 0 @('soak: PASS', 'refused or passed over our player.s use of the NPC 2 times first', 'not taken: talk .*try 1: 0001347A combat=0 .*fade=0 scene=000F2D3C') 1
+		Test-Run 'the clock kept by a friend after our game left and came back: PASS' 'none' 1.2 'session,weather' 0 @('soak: PASS', 'weather changes seen: [1-9]\d* while our game kept the clock, ([3-9]|[1-9]\d+) while a friend did; 0 skipped', 'the friends leave and come back, so that our game keeps it', 'keeps the clock \(player \d+, longest in\)', "seen: it is \d+ o.clock, as there") 6
+		Test-Run 'a busy NPC is asked again: PASS, each refusal said with its state' 'busy' 0.8 'talk' 0 @('soak: PASS', 'refused or passed over our player.s use of the NPC 2 times first', 'not taken: talk .*try 1: 0001347A combat=0 .*fade=0 scene=000F2D3C', 'refusals excused by the state, by person: 0001347A 2') 1
 		Test-Run 'an NPC that never talks: FAIL' 'never' 0.8 'talk' 1 @('talk did not take effect', 'not taken: talk .*try 3') 1
 		Test-Run 'an NPC sitting down is waited for: PASS, said with its state' 'sitting' 0.8 'talk' 0 @('soak: PASS', 'waited for: combat=0 .*sit=2', 'talks with it after, once it was at rest') 1
 		Test-Run 'an NPC that began to sit as it was used is asked again: PASS' 'slips' 0.8 'talk' 0 @('soak: PASS', 'passed over our player.s use of the NPC 1 times first', 'not taken: talk .*try 1: nothing came, .*sit=2') 1
 		Test-Run 'an NPC at rest and no talk: FAIL, though the next use opens it' 'silent' 0.8 'talk' 1 @('FAIL  a use of 0001347A at rest opened nothing in 12 s: before combat=0 .*sit=3; after combat=0 .*sit=3', 'used once more: the talk came', 'talk did not take effect') 1
 		Test-Run 'an NPC that never comes to rest: FAIL' 'restless' 0.8 'talk' 1 @('talk did not take effect', 'waited for: ') 1
+		Test-Run 'a talk shut at once as another player''s: FAIL' 'shut' 0.8 'talk' 1 @('talk did not take effect', 'NOT SEEN: the talk is not shut as another player.s \(busyClosed 0, now 1\)') 1
+		Test-Run 'a refusal with nothing to show for it: FAIL, though the next use opens it' 'noreason' 0.8 'talk' 1 @('FAIL  the game refused a use of 0001347A with nothing in its state to show for it: before combat=0 .*scene=none .*sit=3; after combat=0', 'talk did not take effect') 1
+		Test-Run 'two uses in one talk lost to a seat: FAIL, though the third opens it' 'slipstwice' 0.8 'talk' 1 @('FAIL  a second use of 0001347A in one talk opened nothing', 'talk did not take effect') 1
+		Test-Run 'talks with two people, one got out of a seat first, never with the one who does not answer: PASS' 'none' 1.2 'talk' 0 @('soak: PASS', 'talks seen: with 2 people \(0001347A [1-9]\d*, 0001347B [1-9]\d*\), [1-9]\d* with one who was sitting down or getting up, [1-9]\d* that opened with one in no scene', 'by person: none', '> sit off 0001347[AB]', 'on the way into a seat or out of it: .*sit=[23]', 'talks with it after, once it was at rest') 3
+		Test-Run 'one who stays up after our game got them out of the seat: PASS, not counted as sitting down' 'staysup' 1 'talk' 0 @('soak: PASS', 'not seen on the way into a seat in 20 s', 'talks seen: with [12] people .*, 0 with one who was sitting down', 'WARN  NOT COVERED: no talk was with one who was sitting down or getting up \(0 of [1-9]') 3
+		Test-Run 'talks with people always in a scene: said as none in no scene' 'scenes' 0.8 'talk' 0 @('soak: PASS', 'talks seen: with .*, 0 that opened with one in no scene') 2
+		Test-Run 'weather and nothing that hands the clock over: PASS, seen both ways' 'none' 1.2 'weather' 0 @('soak: PASS', 'weather changes seen: [1-9]\d* while our game kept the clock, [1-9]\d* while a friend did', 'it leaves and comes back, so that a friend keeps it') 4
 		Test-Run 'a new horse killed for the death of the one whose id it got: FAIL' 'reborn' 0.8 'talk' 1 @('FAIL  a new NPC of our own was killed') 1
 		# The checks that look for something bad must have looked at something.
 		Test-Run 'a log in another shape: FAIL, not "no red lines"' 'mute' 1 'rejoin' 1 @('gained no line it could read') 1
