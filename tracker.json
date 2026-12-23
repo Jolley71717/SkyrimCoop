@@ -14,6 +14,8 @@
   "In A Dying Wish there can be no way out of the pit",
   "Leaving the peace council early can leave the other player without controls",
   "A dropped item can be missing from later saves or come back plain",
+  "Taking a friend's dropped item indoors can count as stealing",
+  "Things lying in the world aren't shared on game 1.7.104",
   "Two players can pickpocket the same item at the same moment",
   "The Respite perk's stamina reaches a healed friend only if both have the perk",
   "A weather spell isn't shared when it sets the weather already showing",
@@ -22,7 +24,7 @@
   "Skyrim can crash as it closes",
   "A Pickpocket or Search prompt shows on a friend's character"
  ],
- "updated": "2026-12-23T06:48:33+00:00",
+ "updated": "2026-12-23T06:50:32+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -97,7 +99,7 @@
    "id": "a-failed-quest-fails-for-everyone",
    "title": "A failed quest fails for everyone",
    "kind": "feature",
-   "stage": 2,
+   "stage": 7,
    "note": "",
    "issue": 96,
    "milestone": "0.3.0",
@@ -179,6 +181,7 @@
    "stage": 7,
    "note": "",
    "issue": 217,
+   "milestone": "0.3.1",
    "desc": "A friend who becomes a vampire can't be seen in the other games until they're cured. Werewolf and vampire lord forms are in #144.\n\n**How to get around it**\nNone known, except being cured.\n\nVersion 0.3.0."
   },
   {
@@ -251,7 +254,7 @@
    "id": "a-weather-spell-changes-everyone-s-sky",
    "title": "A weather spell changes everyone's sky",
    "kind": "feature",
-   "stage": 2,
+   "stage": 7,
    "note": "",
    "issue": 113,
    "milestone": "0.3.0",
@@ -340,7 +343,7 @@
    "id": "chests-and-other-containers-are-shared",
    "title": "Chests and other containers are shared",
    "kind": "feature",
-   "stage": 2,
+   "stage": 7,
    "note": "",
    "issue": 76,
    "milestone": "0.3.0",
@@ -577,7 +580,7 @@
    "id": "healing-a-friend-with-a-spell",
    "title": "Healing a friend with a spell",
    "kind": "feature",
-   "stage": 2,
+   "stage": 7,
    "note": "",
    "issue": 136,
    "milestone": "0.3.0",
@@ -736,6 +739,7 @@
    "stage": 7,
    "note": "",
    "issue": 209,
+   "milestone": "0.3.1",
    "desc": "If you load an older save in the middle of a session, what you took from chests and bodies since that save can be gone from the chest and from your bags. What you put into a chest since that save can end up in both. Quest items, keys, books and gear with improvements or enchantments of your own aren't lost this way.\n\n**How to get around it**\nSave after a good haul.\n\nVersion 0.3.0."
   },
   {
@@ -855,7 +859,7 @@
    "stage": 1,
    "note": "",
    "issue": 139,
-   "milestone": "0.3.1",
+   "milestone": "After 0.3.2",
    "desc": "A friend who is behind on a quest the host has running or has finished is caught up already, if they had started it. This is about the rest: joining a host who is far into the story with a new character, without missing what the group needs. Being looked into."
   },
   {
@@ -955,7 +959,7 @@
    "stage": 1,
    "note": "",
    "issue": 83,
-   "milestone": "0.3.1",
+   "milestone": "After 0.3.2",
    "desc": "Friends and NPCs show sitting in chairs, lying in beds, leaning, and working at forges and tables. In 0.2.0 they stand. Planned for 0.3.1."
   },
   {
@@ -965,6 +969,7 @@
    "stage": 7,
    "note": "",
    "issue": 219,
+   "milestone": "0.3.1",
    "desc": "Skyrim 1.7 itself loses graphics memory, with or without this mod. Each long trip leaves some of it used until you quit the game.\n\n**How to get around it**\nWe recommend the free mod [GOG and 1.7 Memory Leak Fix](https://www.nexusmods.com/skyrimspecialedition/mods/169302) by DwemerEngineer. It stopped the leak in our test on one PC, alone and with SkyrimCoop.\n\nVersion 0.3.0."
   },
   {
@@ -1029,10 +1034,10 @@
    "id": "start-a-new-game-together",
    "title": "Start a new game together",
    "kind": "feature",
-   "stage": 1,
+   "stage": 2,
    "note": "",
    "issue": 137,
-   "milestone": "0.3.1",
+   "milestone": "After 0.3.2",
    "desc": "A waiting room in the menu: gather your friends, start a new game together, and arrive in the world at the same time, with an invite or a password for the room. In the works; it still has to be proven with two real players."
   },
   {
@@ -1049,7 +1054,7 @@
    "id": "swimming-a-friend-swims-and-dives-in-your-game",
    "title": "Swimming: a friend swims and dives in your game",
    "kind": "feature",
-   "stage": 2,
+   "stage": 7,
    "note": "",
    "issue": 78,
    "milestone": "0.3.0",
@@ -1059,9 +1064,10 @@
    "id": "taking-a-friend-s-dropped-item-indoors-can-count-as-stealing",
    "title": "Taking a friend's dropped item indoors can count as stealing",
    "kind": "bug",
-   "stage": 7,
+   "stage": 5,
    "note": "",
    "issue": 208,
+   "milestone": "0.3.2",
    "desc": "In an inn, a shop or someone's home, taking what a friend dropped can count as stealing, and the people there may turn on you.\n\n**How to get around it**\nHand things over outdoors.\n\nVersion 0.3.0. A fix is planned for the next version."
   },
   {
@@ -1081,7 +1087,7 @@
    "stage": 1,
    "note": "",
    "issue": 152,
-   "milestone": "0.3.1",
+   "milestone": "After 0.3.2",
    "desc": "Tested in 0.2.0: 1.7.104, the current Steam version. Versions from 1.6.317 load with a warning and aren't tested. 1.5.97 is planned for 0.3.0. This issue is about testing the 1.6 versions people keep for their mods, and saying clearly which ones are supported. Which version do you play on? Tell us here."
   },
   {
@@ -1185,9 +1191,10 @@
    "id": "things-lying-in-the-world-aren-t-shared-on-game-1-7-104",
    "title": "Things lying in the world aren't shared on game 1.7.104",
    "kind": "bug",
-   "stage": 7,
+   "stage": 5,
    "note": "",
    "issue": 210,
+   "milestone": "0.3.2",
    "desc": "One player can take a thing that lies around, like a sword on a table, and it still lies there for the other, who can take it too. Plants you harvest, chests, bodies and what you drop yourselves are shared.\n\nVersion 0.3.0."
   },
   {
@@ -1204,7 +1211,7 @@
    "id": "traps-and-dragon-claw-doors-are-shared",
    "title": "Traps and dragon claw doors are shared",
    "kind": "feature",
-   "stage": 2,
+   "stage": 7,
    "note": "",
    "issue": 115,
    "milestone": "0.3.0",
@@ -1246,6 +1253,7 @@
    "stage": 7,
    "note": "",
    "issue": 218,
+   "milestone": "0.3.1",
    "desc": "War paint and make-up on a friend's face don't show in your game. The face has only its skin tone.\n\n**How to get around it**\nNone known.\n\nVersion 0.3.0."
   },
   {
@@ -1272,10 +1280,10 @@
    "id": "xp-catch-up-for-a-friend-who-is-behind",
    "title": "XP catch-up for a friend who is behind",
    "kind": "feature",
-   "stage": 1,
+   "stage": 2,
    "note": "",
    "issue": 138,
-   "milestone": "0.3.1",
+   "milestone": "After 0.3.2",
    "desc": "A player below the group's level levels up faster until they've caught up, as in our Fallout 4 mod. Skyrim levels through skills, so it is skill XP that grows. The host can turn it off. In design."
   },
   {
