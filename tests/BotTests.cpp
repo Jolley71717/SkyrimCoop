@@ -162,14 +162,23 @@ TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doo
 	CHECK(p.actions[12].ammo == 0x1397D);
 	CHECK(p.actions[12].count == 3);
 	CHECK(p.actions[13].verb == V::kSwing);
+	const auto fancy = BotScript::Parse("3 drop 1397E 1 1.6 45D58 800 Gift\n");
+	REQUIRE(fancy.actions.size() == 1);
+	CHECK(fancy.actions[0].ref == 0x1397E);
+	CHECK(fancy.actions[0].value == 1.6f);
+	CHECK(fancy.actions[0].item == 0x45D58);
+	CHECK(fancy.actions[0].ammo == 800);
+	CHECK(fancy.actions[0].said == "Gift");
+	CHECK(!BotScript::Parse("3 drop 1397E 1 1.6\n").error.empty());
+	CHECK(!BotScript::Parse("3 drop 1397E 1 0.5 45D58 800 Gift\n").error.empty());
 	CHECK(BotScript::Parse("0 place 0 0 1 2 3\n").error == "line 1: wants place CELL WORLD X Y Z (one of the two 0)");
+	CHECK(BotScript::Parse("0 drop F 0\n").error == "line 1: wants drop BASE COUNT (1 to 1000) [HEALTH (above 1) ENCH CHARGE NAME]");
 	const auto picked = BotScript::Parse("0 pickup A1C20 12FEC\n");
 	REQUIRE(picked.actions.size() == 1);
 	CHECK(picked.actions[0].verb == V::kPickUp);
 	CHECK(picked.actions[0].ref == 0xA1C20);
 	CHECK(picked.actions[0].item == 0x12FEC);
 	CHECK(BotScript::Parse("0 pickup A1C20\n").error == "line 1: wants pickup REF BASE");
-	CHECK(BotScript::Parse("0 drop F 0\n").error == "line 1: wants drop BASE COUNT (1 to 1000)");
 	CHECK(BotScript::Parse("0 door 1A6F4\n").error == "line 1: wants door HEX open|close");
 	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D 17\n").error == "line 1: wants shoot PROJECTILE WEAPON AMMO [N] (1 to 16)");
 }
@@ -251,6 +260,31 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	REQUIRE(died.actions.size() == 2);
 	CHECK(died.actions[1].verb == V::kDied);
 	CHECK(died.actions[1].ref == 0x1A66B);
+	CHECK(!died.actions[1].on);  // by the bot's own hand
+	const auto keep = BotScript::Parse("0 keep 35534 35533\n");
+	REQUIRE(keep.error.empty());
+	CHECK(keep.actions[0].verb == V::kKeep);
+	CHECK(keep.actions[0].ref == 0x35534);
+	CHECK(keep.actions[0].item == 0x35533);
+	CHECK(BotScript::Parse("0 keep 35534\n").error == "line 1: wants keep HEX BASE");
+	const auto named = BotScript::Parse("0 died 1A66B 0\n1 died 1A66B 3\n2 hit 1A66B 5 script killing\n");
+	REQUIRE(named.error.empty());
+	CHECK(named.actions[0].on);  // nobody's
+	CHECK(named.actions[0].item == 0u);
+	CHECK(named.actions[1].item == 3u);
+	CHECK(named.actions[2].flags == (Protocol::kHitScript | Protocol::kHitKilling));
+
+	const auto move = BotScript::Parse("1 killmove 1A66B 5570D pa_KillMoveM\n2 finish 1A66B\n3 killmove 1A66B 5570D pa_KillMoveM 35534\n");
+	REQUIRE(move.error.empty());
+	CHECK(move.actions[0].verb == V::kKillMove);
+	CHECK(move.actions[0].ref == 0x1A66B);
+	CHECK(move.actions[0].item == 0x5570D);
+	CHECK(move.actions[0].event == "pa_KillMoveM");
+	CHECK(move.actions[0].player == 0u);  // by the bot's own player
+	CHECK(move.actions[1].verb == V::kFinish);
+	CHECK(move.actions[2].player == 0x35534);
+	CHECK(BotScript::Parse("0 killmove 1A66B 5570D\n").error == "line 1: wants killmove HEX IDLE EVENT [BY]");
+	CHECK(BotScript::Parse("0 killmove 1A66B 5570D pa_KillMoveM 1A66B\n").error == "line 1: wants killmove HEX IDLE EVENT [BY]");  // not on itself
 
 	const auto stage = BotScript::Parse("5 queststage 36193 70\n");
 	REQUIRE(stage.error.empty());
@@ -287,8 +321,8 @@ TEST("bot script: a wrong line refuses the whole script, saying where and what i
 	CHECK(BotScript::Parse("0 at 1 2 1e30\n").error == "line 1: wants at X Y Z [HEADING]");  // not a place a game holds
 	CHECK(BotScript::Parse("0 sneak maybe\n").error == "line 1: wants sneak on|off");
 	CHECK(BotScript::Parse("0 talk 0\n").error == "line 1: wants talk HEX");  // no form is 0
-	CHECK(BotScript::Parse("0 hit 1A66B 5 kick\n").error == "line 1: wants hit HEX POINTS [power|sneak|bash|spell ...]");
-	CHECK(BotScript::Parse("0 died\n").error == "line 1: wants died HEX");
+	CHECK(BotScript::Parse("0 hit 1A66B 5 kick\n").error == "line 1: wants hit HEX POINTS [power|sneak|bash|spell|killing|script ...]");
+	CHECK(BotScript::Parse("0 died\n").error == "line 1: wants died HEX [PLAYER]");
 	CHECK(BotScript::Parse("0 claim 1A66B mine\n").error == "line 1: wants claim HEX [have|fight|follower]");
 	CHECK(BotScript::Parse("0 hitplayer 0 1A66B 12FCC 30\n").error == "line 1: wants hitplayer ID HEX ITEM MAGNITUDE [INDEX]");
 	CHECK(BotScript::Parse("0 leave now\n").error == "line 1: wants leave");

@@ -1,0 +1,582 @@
+# An item our player dropped that still lies in the session is in the saves made meanwhile (docs/DESIGN.md, "Our items in our
+# saves"): the save loaded outside the session has it, whole and once, also when it is saved and loaded again; loaded in the
+# session it is there once, and not at all when a friend took it since; left far behind, it is where it lay, not by our player. The game's
+# own quicksave and autosave hold it too. Fifty lying, and saved twenty times over, leave nothing behind in the world.
+# Up to 0.3.2 a save made beside it has no such item, loaded outside the session. About fourteen minutes.
+# God mode must be off before it, as in a game just started.
+#   tools\fastlane\fastlane.ps1 dropsaves
+# Then, in a game started anew, the lane `dropsaved` with this lane's saves put back in the Saves folder (this lane moves them
+# into its own folder at its end, and says which).
+# Stand anywhere: the lane jumps to the game's own warehouse of bookshelves (set-up). Our player's bag is emptied. It writes
+# and loads saves of its own (SkyrimCoopLaneLies...), and has the game write an autosave and a quicksave: not where there is one.
+title a dropped item that nobody took is in the saves made meanwhile
+
+step outside
+need game
+dev console coc WarehouseBookshelves -- set-up: a place nobody owns, with nobody in it
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+bot stays --radius 900 --seconds 1200 -- a friend who drops and takes nothing: the session lives on when our player leaves it
+wait until game 'Drops: told the session' 30 -- the first time, as the lane joined
+wait until bot:stays 'welcomed as player ([0-9]+)' 15
+dev console player.removeallitems -- set-up
+wait 1
+set CELL 'where' 'cell=([0-9A-Fa-f]+)'
+set WS 'where' 'world=([0-9A-Fa-f]+)'
+set X 'where' 'pos=\(([-0-9.]+),'
+set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
+set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+bot giver --relative 1 --seconds 40 --do 4.5:at:60:0:60 --do 5:drop:1397E:1:1.6:45D58:800:Gift -- a friend lets an iron dagger fall, tempered, enchanted and named
+wait until bot:giver 'drop [0-9]+ of 0001397E lies' 20
+wait 3
+set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 ench=00045D58 [^|]*copy=[0-9A-F]{8}'
+dev drops take $GIFT -- our player takes it
+wait 3
+dev drops count 1397E
+expect reply 'count=1$' -- it is in the bag (engine inventory)
+stop bot:giver
+wait 2
+set OURS 'drops drop 1397E 1' 'ref=([0-9A-F]{8})' -- our player drops it
+dev drops ref $OURS
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $OURS
+expect reply 'inworld=0' -- it left our world
+dev drops list
+expect reply '^lying=1 .*base=0001397E count=1 health=1\.60 ench=00045D58 charge=[1-9][0-9]* [^|]*named=1 copy=[0-9A-F]{8} blocked=1' -- and lies in the session, whole
+dev console save SkyrimCoopLaneLiesA
+wait until game 'Save: saving .SkyrimCoopLaneLiesA' 10
+wait 6
+dev drops list
+expect reply '^lying=1 .*base=0001397E [^|]*copy=[0-9A-F]{8} blocked=1' -- after the save it lies in the session as before
+dev session leave
+wait 3
+set BACK 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E' -- back in our world as we left
+dev drops ref $BACK
+expect reply 'found=1' -- it is there first
+dev use $BACK -- taken up: what lies there after the load is made from the save, not found in memory
+wait 4
+dev drops ref $BACK
+expect reply 'found=0'
+dev console load SkyrimCoopLaneLiesA
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+set KEPT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E' -- the save made while it lay in the session has it
+dev drops made 1397E
+expect reply ' here=1 out=' -- once
+dev drops count 1397E
+expect reply 'count=0$' -- and not in the bag
+dev console save SkyrimCoopLaneLiesB -- saved again
+wait until game 'Save: saving .SkyrimCoopLaneLiesB' 10
+wait 6
+dev drops ref $KEPT
+expect reply 'found=1'
+dev use $KEPT
+wait 4
+dev drops ref $KEPT
+expect reply 'found=0'
+dev console load SkyrimCoopLaneLiesB
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev drops made 1397E
+expect reply ' here=1 out=' -- and loaded again: still one
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 6
+dev drops list
+expect reply '^lying=0' -- back in the session it lay in: not laid down there a second time
+dev drops made 1397E
+expect reply ' here=1 out='
+set MINE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E'
+dev use $MINE
+wait 2
+dev drops count 1397E
+expect reply 'count=1$' -- it is our player's to take
+set AGAIN 'drops drop 1397E 1' 'ref=([0-9A-F]{8})'
+dev drops ref $AGAIN
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $AGAIN
+expect reply 'inworld=0'
+dev drops list
+expect reply '^lying=1 .*base=0001397E count=1 health=1\.60 ench=00045D58 charge=[1-9][0-9]* [^|]*named=1 copy=[0-9A-F]{8} blocked=1' -- read from the item itself after two saves: temper, enchantment, charge and name
+
+step inside
+need game
+bot taker --radius 900 --seconds 500 --do 75:takedrops:on -- in from the start (it knows only of drops made while it is in), and takes what our player dropped later on
+wait until bot:taker 'welcomed as player ([0-9]+)' 15
+dev console player.additem 0005ACE5 3 -- set-up
+wait 1
+set STEEL 'drops drop 5ACE5 3' 'ref=([0-9A-F]{8})'
+dev drops ref $STEEL
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $STEEL
+expect reply 'inworld=0'
+dev console save SkyrimCoopLaneLiesC
+wait until game 'Save: saving .SkyrimCoopLaneLiesC' 10
+wait 6
+dev console load SkyrimCoopLaneLiesC
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait until game 'Drops: told the session' 30
+wait 6
+dev drops list
+expect reply 'base=0005ACE5 count=3 [^|]*copy=[0-9A-F]{8} blocked=1' -- loaded in the same session: it lies there
+dev drops made 5ACE5
+expect reply ' here=1 out=' -- and is there once, as the session's copy
+wait until bot:taker 'gone to player [0-9]+ \(ours\)' 90 -- after the save, the friend takes it
+wait 3
+dev drops made 5ACE5
+expect reply ' here=0 out='
+dev console load SkyrimCoopLaneLiesC
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait until game 'Drops: told the session' 30
+wait until game 'item.s. lie in the session' 15 -- the session has answered
+wait 3
+dev drops list
+expect reply '^lying=1 (?!.*base=0005ACE5)' -- the friend has it; the dagger of the step before lies there still
+dev drops made 5ACE5
+expect reply ' here=0 out=' -- in the same session the friend has it, and nobody else
+dev drops count 5ACE5
+expect reply 'count=0$'
+dev session leave
+wait 3
+dev console load SkyrimCoopLaneLiesC
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev drops made 5ACE5
+expect reply ' here=1 out=' -- outside it, it is ours: nothing lost goes before never doubled
+stop bot:taker
+
+step far
+need game
+dev console player.removeallitems -- set-up
+dev console player.additem 0005ACE3 2
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 3
+set LEFT 'drops drop 5ACE3 2' 'ref=([0-9A-F]{8})'
+dev drops ref $LEFT
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $LEFT
+expect reply 'inworld=0'
+dev drops made 5ACE3
+expect reply ' here=1 out=' -- the session's copy
+dev console coc WarehouseTraps -- far from it
+wait 6
+expect engine 14 3d == 1 60
+dev console save SkyrimCoopLaneLiesD
+wait until game 'Save: saving .SkyrimCoopLaneLiesD' 10
+wait 6
+dev drops list
+expect reply 'base=0005ACE3 count=2 .*copy=none' -- it lies where it was dropped still, not here
+dev drops made 5ACE3
+expect reply ' here=0 out=' -- nothing of the save is left at our feet
+dev session leave
+wait 4
+dev console load SkyrimCoopLaneLiesD
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev pickups near 400
+expect reply '^near=[0-9]+(?!.*base=0005ACE3)' -- not by our player: the same question finds it where it lay
+dev console coc WarehouseBookshelves -- where it lay
+wait 6
+expect engine 14 3d == 1 60
+set THERE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE3' -- it lies where it lay
+dev drops made 5ACE3
+expect reply ' here=1 out=' -- once
+dev use $THERE
+wait 2
+dev drops count 5ACE3
+expect reply 'count=2$' -- both of them
+
+step lost
+need game
+dev console player.removeallitems -- set-up
+dev console player.additem 0005AD99 2 -- set-up: two
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 3
+set CUT 'drops drop 5AD99 2' 'ref=([0-9A-F]{8})'
+dev drops ref $CUT
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $CUT
+expect reply 'inworld=0' -- it lies in the session
+line down -- the connection is lost, nobody leaves
+wait until game 'item.s. of ours go back to our world' 60
+wait 3
+dev session leave -- no more tries to go back in
+dev drops made 5AD99
+expect reply ' here=1 out=' -- it is in our world again
+dev console save SkyrimCoopLaneLiesJ
+wait until game 'Save: saving .SkyrimCoopLaneLiesJ' 10
+wait 6
+set HOME 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005AD99'
+dev drops ref $HOME
+expect reply 'found=1'
+dev use $HOME
+wait 4
+dev drops ref $HOME
+expect reply 'found=0' -- out of memory: what comes is from the save
+line up
+dev console load SkyrimCoopLaneLiesJ
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+set OUT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005AD99'
+dev use $OUT
+wait 2
+dev drops count 5AD99
+expect reply 'count=2$' -- and is in the saves made after, both of them
+
+step scripted
+need game
+dev console player.removeallitems -- set-up
+dev console player.additem 0010AA19 1 -- set-up: a silver sword, which has a script on it
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 3
+set SWORD 'drops drop 10AA19 1' 'ref=([0-9A-F]{8})'
+dev script $SWORD
+expect reply 'SilverSwordScript' -- its script is on it as it is dropped
+dev drops ref $SWORD
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $SWORD
+expect reply 'inworld=0'
+dev console save SkyrimCoopLaneLiesS
+wait until game 'Save: 1 item.s. of ours lying in the session are in this save' 10
+wait 4
+dev session leave
+wait 4
+set BLADE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0010AA19'
+dev drops ref $BLADE
+expect reply 'found=1'
+dev use $BLADE
+wait 4
+dev drops ref $BLADE
+expect reply 'found=0' -- out of memory
+dev console load SkyrimCoopLaneLiesS
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev drops made 10AA19
+expect reply ' here=1 out='
+set EDGE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0010AA19'
+dev script $EDGE
+expect reply 'SilverSwordScript' -- made while the game's scripts stood still for the save, it has its script
+dev use $EDGE
+wait 2
+dev drops count 10AA19
+expect reply 'count=1$'
+
+step outdoors
+need game
+dev console tgm -- set-up: god mode on, till the end of the step alone (somebody there kills)
+dev console coc RiverwoodBridge -- set-up: out of doors
+wait 8
+expect engine 14 3d == 1 60
+dev console player.removeallitems -- set-up
+dev console player.additem 0005AD93 2
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 3
+set HX 'where' 'pos=\(([-0-9.]+),'
+set HZ 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+set OPEN 'drops drop 5AD93 2' 'ref=([0-9A-F]{8})'
+dev drops ref $OPEN
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $OPEN
+expect reply 'inworld=0'
+dev console player.setpos x ${HX+900} -- some way off, the item's place still loaded
+dev console player.setpos z ${HZ+300}
+wait 5
+dev console save SkyrimCoopLaneLiesK
+wait until game 'Save: 1 item.s. of ours lying in the session are in this save' 10
+wait 4
+dev session leave
+wait 4
+set WAS 'pickups near 3000' 'ref=([0-9A-F]{8}) base=0005AD93'
+dev drops ref $WAS
+expect reply 'found=1'
+dev use $WAS
+wait 4
+dev drops ref $WAS
+expect reply 'found=0' -- out of memory
+dev console load SkyrimCoopLaneLiesK
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev drops made 5AD93
+expect reply ' here=1 out='
+set SPOT 'pickups near 3000' 'ref=([0-9A-F]{8}) base=0005AD93 [^|]*dist=(?:[6-9][0-9]{2}|[12][0-9]{3})(?![0-9])' -- where it lay, not at our player's feet
+dev use $SPOT
+wait 2
+dev drops count 5AD93
+expect reply 'count=2$'
+
+step travel
+need game
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 3
+set TRIP 'drops drop 5AD93 2' 'ref=([0-9A-F]{8})'
+dev drops ref $TRIP
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $TRIP
+expect reply 'inworld=0'
+dev drops made 5AD93
+expect reply ' here=1 out=' -- the session's copy
+set BACK 'drops' 'cameBack=([0-9]+)'
+dev savenow on
+dev travel go 16232 -- a script's fast travel, far from it; savenow on has marked it for an autosave as one off the map is
+wait until game 'Save: saving .Autosave' 60 -- the game's own autosave as our player travels
+wait until game 'Save: 1 item.s. of ours lying in the session are in this save' 10
+dev savenow off
+wait 8
+expect engine 14 3d == 1 60
+expect engine 14 x < 9000 -- our player is far off
+dev drops
+expect reply ' away=[1-9]' -- the session's copy went with its cell, and is remembered
+dev drops list
+expect reply 'base=0005AD93 count=2 .*copy=none' -- it lies where it was dropped
+dev console save SkyrimCoopLaneLiesL
+wait until game 'Save: 1 item.s. of ours lying in the session are in this save' 10
+wait 4
+dev travel go 162A4 -- back
+wait 12
+dev console coc RiverwoodBridge
+wait 8
+expect engine 14 3d == 1 60
+wait until game 'of 0005AD93\) came back with its cell, enabled' 15 -- a whole one that anybody would have seen, not one already disabled
+dev drops
+expect reply ' cameBack=(?!$BACK$)[0-9]+$' -- it came back with its cell, and was taken out
+dev drops made 5AD93
+expect reply ' here=1 out=' -- the session's copy, and not the one from before beside it
+
+step alone
+need game
+dev session leave
+wait 4
+set MINE2 'pickups near 7000' 'ref=([0-9A-F]{8}) base=0005AD93'
+dev drops ref $MINE2
+expect reply 'found=1'
+dev use $MINE2
+wait 4
+dev drops ref $MINE2
+expect reply 'found=0' -- out of memory
+dev console load SkyrimCoopLaneLiesL
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev drops
+expect reply ' away=[1-9]' -- the save names the copy that went with its cell
+set BACK 'drops' 'cameBack=([0-9]+)'
+dev pickups near 400
+expect reply '^near=[0-9]+(?!.*base=0005AD93)' -- not by our player: the same question finds it where it lay
+dev travel go 162A4
+wait 12
+dev console coc RiverwoodBridge -- where it first lay
+wait 8
+expect engine 14 3d == 1 60
+wait until game 'of 0005AD93\) came back with its cell, enabled' 15 -- a whole one that anybody would have seen, not one already disabled
+dev drops
+expect reply ' cameBack=(?!$BACK$)[0-9]+$' -- it came back with its cell, and was taken out
+dev drops made 5AD93
+expect reply ' here=1 out=' -- ours, and not the old copy beside it
+set SPOT2 'pickups near 7000' 'ref=([0-9A-F]{8}) base=0005AD93' -- it lies where it lay
+dev use $SPOT2
+wait 4
+dev drops count 5AD93
+expect reply 'count=2$'
+dev drops made 5AD93
+expect reply ' here=0 out=' -- nothing of it stands there still
+dev console coc WarehouseBookshelves -- set-up for the next step
+wait 8
+expect engine 14 3d == 1 60
+dev console tgm -- god mode off again: it only toggles
+
+step many
+need game
+dev console coc WarehouseBookshelves
+wait 6
+expect engine 14 3d == 1 60
+dev console player.removeallitems -- set-up
+dev console player.additem 0005ACE4 10 -- set-up: ten, an iron ingot
+dev console player.additem 00012E49 10 -- set-up: ten, iron armor
+dev console player.additem 00012E4B 10 -- set-up: ten, iron boots
+dev console player.additem 00012E46 10 -- set-up: ten, iron gauntlets
+dev console player.additem 00012E4D 10 -- set-up: ten, an iron helmet
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 3
+dev drops drop 5ACE4 1
+dev drops drop 12E49 1
+dev drops drop 12E4B 1
+dev drops drop 12E46 1
+dev drops drop 12E4D 1
+wait 1.5
+dev drops drop 5ACE4 1
+dev drops drop 12E49 1
+dev drops drop 12E4B 1
+dev drops drop 12E46 1
+dev drops drop 12E4D 1
+wait 1.5
+dev drops drop 5ACE4 1
+dev drops drop 12E49 1
+dev drops drop 12E4B 1
+dev drops drop 12E46 1
+dev drops drop 12E4D 1
+wait 1.5
+dev drops drop 5ACE4 1
+dev drops drop 12E49 1
+dev drops drop 12E4B 1
+dev drops drop 12E46 1
+dev drops drop 12E4D 1
+wait 1.5
+dev drops drop 5ACE4 1
+dev drops drop 12E49 1
+dev drops drop 12E4B 1
+dev drops drop 12E46 1
+dev drops drop 12E4D 1
+wait 1.5
+dev drops drop 5ACE4 1
+dev drops drop 12E49 1
+dev drops drop 12E4B 1
+dev drops drop 12E46 1
+dev drops drop 12E4D 1
+wait 1.5
+dev drops drop 5ACE4 1
+dev drops drop 12E49 1
+dev drops drop 12E4B 1
+dev drops drop 12E46 1
+dev drops drop 12E4D 1
+wait 1.5
+dev drops drop 5ACE4 1
+dev drops drop 12E49 1
+dev drops drop 12E4B 1
+dev drops drop 12E46 1
+dev drops drop 12E4D 1
+wait 1.5
+dev drops drop 5ACE4 1
+dev drops drop 12E49 1
+dev drops drop 12E4B 1
+dev drops drop 12E46 1
+dev drops drop 12E4D 1
+wait 1.5
+dev drops drop 5ACE4 1
+dev drops drop 12E49 1
+dev drops drop 12E4B 1
+dev drops drop 12E46 1
+dev drops drop 12E4D 1
+wait 1.5
+wait 14
+dev drops
+expect reply ' lying=50 .*unconfirmed=0 ' -- fifty of ours lie in the session
+wait 6
+set MADE 'drops made' '^created=([0-9]+) ' -- what the game holds with nobody saving
+set DEAD 'drops made' ' deleted=([0-9]+) ' -- those the game itself keeps deleted (about 90 before the first save, without this fix too)
+dev collect
+dev console save SkyrimCoopLaneLiesE
+wait until game '50 item.s. of ours lying in the session are in this save' 10 -- all fifty, and the log says how long it took
+wait 3
+dev console save SkyrimCoopLaneLiesF
+wait until game '50 item.s. of ours lying in the session are in this save' 10
+wait 3
+dev console save SkyrimCoopLaneLiesF
+wait until game '50 item.s. of ours lying in the session are in this save' 10
+wait 3
+dev console save SkyrimCoopLaneLiesF
+wait until game '50 item.s. of ours lying in the session are in this save' 10
+wait 3
+dev console save SkyrimCoopLaneLiesF
+wait until game '50 item.s. of ours lying in the session are in this save' 10
+wait 3
+dev drops made
+dev console save SkyrimCoopLaneLiesF
+wait until game '50 item.s. of ours lying in the session are in this save' 10
+wait 3
+dev console save SkyrimCoopLaneLiesF
+wait until game '50 item.s. of ours lying in the session are in this save' 10
+wait 3
+dev console save SkyrimCoopLaneLiesF
+wait until game '50 item.s. of ours lying in the session are in this save' 10
+wait 3
+dev console save SkyrimCoopLaneLiesF
+wait until game '50 item.s. of ours lying in the session are in this save' 10
+wait 3
+dev console save SkyrimCoopLaneLiesF
+wait until game '50 item.s. of ours lying in the session are in this save' 10
+wait 3
+dev drops made
+dev console save SkyrimCoopLaneLiesF
+wait until game '50 item.s. of ours lying in the session are in this save' 10
+wait 3
+dev console save SkyrimCoopLaneLiesF
+wait until game '50 item.s. of ours lying in the session are in this save' 10
+wait 3
+dev console save SkyrimCoopLaneLiesF
+wait until game '50 item.s. of ours lying in the session are in this save' 10
+wait 3
+dev console save SkyrimCoopLaneLiesF
+wait until game '50 item.s. of ours lying in the session are in this save' 10
+wait 3
+dev console save SkyrimCoopLaneLiesF
+wait until game '50 item.s. of ours lying in the session are in this save' 10
+wait 3
+dev drops made
+dev console save SkyrimCoopLaneLiesF
+wait until game '50 item.s. of ours lying in the session are in this save' 10
+wait 3
+dev console save SkyrimCoopLaneLiesF
+wait until game '50 item.s. of ours lying in the session are in this save' 10
+wait 3
+dev console save SkyrimCoopLaneLiesF
+wait until game '50 item.s. of ours lying in the session are in this save' 10
+wait 3
+dev console save SkyrimCoopLaneLiesF
+wait until game '50 item.s. of ours lying in the session are in this save' 10
+wait 3
+dev console save SkyrimCoopLaneLiesG
+wait until game '50 item.s. of ours lying in the session are in this save' 10
+wait 3
+dev drops made
+wait 8
+dev drops made
+expect reply '^created=$MADE disabled=[0-9]+ deleted=$DEAD ' -- twenty saves later the game holds as many references as before
+dev collect
+expect reply 'items: given=[0-9]{3,} freed=[0-9]+ waiting=0 ' -- all that was placed for them was given back
+dev drops
+expect reply ' lying=50 copies=50 .* graveyard=0 .* inSaves=[0-9]{4} ' -- and fifty lie there still
+dev console save SkyrimCoopLaneLiesH
+wait 0.3
+dev console save SkyrimCoopLaneLiesI -- a save on the heels of another
+wait until game 'Save: saving .SkyrimCoopLaneLiesI' 10
+wait 6
+
+step owngame
+need game
+dev savenow quick -- as F5
+wait until game 'Save: saving .Quicksave' 15
+wait 3
+dev savenow auto -- as after a door
+wait until game 'Save: saving .Autosave' 15
+wait 5
+dev savenow off
+dev savenow menu -- as the pause menu's New Save
+wait until game 'Save: 50 item.s. of ours lying in the session are in this save' 15
+wait 4
+dev drops
+expect reply ' lying=50 .* graveyard=0 .* inSaves=12[0-9]{2} ' -- fifty in each of the twenty-five saves of these two steps
+dev session leave
+wait 3

@@ -319,7 +319,9 @@ TEST("pair rules: an event's part in a pair, in any case: the idle's own, the vi
 		{ "PA_KILLMOVEBEARMAUL", Role::kAttacker },
 		{ "pa_VampireFeedFront", Role::kAttacker },  // a feeding (kills no one)
 		{ "pa_DragonKillMoveBite", Role::kAttacker },
-		{ "KillMoveDualWieldXCross", Role::kAttacker },
+		{ "KillMove1HMDecap", Role::kVictim },  // what the engine sends the other one: the same, less its "pa_"
+		{ "KillMoveDualWieldXCross", Role::kVictim },
+		{ "Ground_KillMove_Bite_Grapple", Role::kAttacker },  // the one kill move idle of the game's data with no "pa_"
 		{ "PairedKillTarget", Role::kVictim },
 		{ "pairedkilltarget", Role::kVictim },
 		{ "PairedTargetStart", Role::kVictim },
@@ -603,6 +605,11 @@ TEST("pair rules: judge: a stand-in's or a copy's pair plays on a stand-in or a 
 	CHECK(with([](auto& f) { f.victim = Shown::kOurPlayer; }) == Verdict::kVictimOurPlayer);
 	CHECK(with([](auto& f) { f.victimAlive = false; }) == Verdict::kDead);
 	CHECK(with([](auto& f) { f.attackerAlive = false; }) == Verdict::kDead);
+	// An essential NPC we run is not killed by it; one the friend's game runs, and one kept from dying only there, plays.
+	CHECK(with([](auto& f) { f.victim = Shown::kRunHere; f.victimEssential = true; }) == Verdict::kEssential);
+	CHECK(with([](auto& f) { f.victim = Shown::kCopy; f.victimEssential = true; }) == Verdict::kPlay);
+	CHECK(with([](auto& f) { f.victim = Shown::kStandIn; f.victimEssential = true; }) == Verdict::kPlay);
+	CHECK(PairRules::NameOf(Verdict::kEssential) == "essential");
 	CHECK(with([](auto& f) { f.attackerBusy = true; }) == Verdict::kBusy);
 	CHECK(with([](auto& f) { f.victimBusy = true; }) == Verdict::kBusy);
 	CHECK(with([](auto& f) { f.apart = PairRules::PAIR_REACH + 1.0f; }) == Verdict::kFar);
@@ -637,10 +644,241 @@ TEST("pair rules: hold: a kill held while in it (at least MIN_HOLD, at most MAX_
 	CHECK(PairRules::HoldStep(since, since + 300ms, true, false, true) == Hold::kHold);
 	CHECK(PairRules::HoldStep(since, since + PairRules::MIN_HOLD, true, false, true) == Hold::kEnded);
 	CHECK(PairRules::HoldStep(since, since + 5s, true, true, true) == Hold::kHold);
+	// Longer than the engine lets a kill move with no end go on (fKillMoveMaxDuration, 10 s): its flag falls first.
+	CHECK(PairRules::HoldStep(since, since + 10s, true, true, true) == Hold::kHold);
 	CHECK(PairRules::HoldStep(since, since + PairRules::MAX_HOLD, true, true, true) == Hold::kGaveUp);
+	// One of ours with a copy, our kill camera slowing this game: held for as long as the engine has it in the move.
+	CHECK(PairRules::HoldStep(since, since + PairRules::MAX_HOLD, true, true, true, true) == Hold::kHold);
+	CHECK(PairRules::HoldStep(since, since + PairRules::MAX_HOLD, true, false, true, true) == Hold::kEnded);
+	CHECK(PairRules::HoldStep(since, since + PairRules::MAX_OWN_HOLD, true, true, true, true) == Hold::kGaveUp);
 	// One that kills no one (a feeding): no flag to end by.
 	CHECK(PairRules::HoldStep(since, since + 5s, false, false, false) == Hold::kHold);
 	CHECK(PairRules::HoldStep(since, since + PairRules::FEED_HOLD, false, false, false) == Hold::kEnded);
+}
+
+TEST("pair rules: a kill just after a kill move, its flag down, is that move's when its attacker deals it; any other kill is not")
+{
+	using PairRules::KillMoves;
+	using PairRules::Whose;
+	const auto t0 = Steady::now();
+	KillMoves  moves;
+	CHECK(moves.Of(0x111, 0x14, t0) == Whose::kNone);
+	moves.Seen(0x111, 0x14, true, t0);
+	moves.Seen(0x222, 0xFF000801, false, t0);
+	CHECK(moves.Of(0x111, 0x14, t0 + 1s) == Whose::kOurs);
+	CHECK(moves.Of(0x222, 0xFF000801, t0 + 1s) == Whose::kFriends);
+	CHECK(moves.Of(0x111, 0x333, t0) == Whose::kNone);  // another's blow meanwhile
+	CHECK(moves.Of(0x111, 0, t0) == Whose::kNone);      // nobody's: a script's
+	CHECK(moves.Of(0x111, 0x14, t0 + PairRules::KILL_AFTER + 1ms) == Whose::kNone);
+	// Seen again while it lasts; then forgotten.
+	moves.Seen(0x111, 0x14, true, t0 + 3s);
+	moves.Forget(t0 + 4s);
+	CHECK(moves.Size() == 1u);
+	CHECK(moves.Of(0x111, 0x14, t0 + 4s) == Whose::kOurs);
+	moves.Clear();
+	CHECK(moves.Of(0x111, 0x14, t0 + 4s) == Whose::kNone);
+}
+
+TEST("pair rules: a death in a kill move the engine names no killer for is by the one whose move it was")
+{
+	using PairRules::DeathBy;
+	CHECK(DeathBy(std::nullopt, 1u, 0) == 1u);  // our player's move: the engine named nobody at the kill
+	CHECK(DeathBy(std::nullopt, 1u, 3) == 1u);  // a friend's blow a moment before does not take it
+	CHECK(DeathBy(std::nullopt, 0u, 3) == 0u);  // an NPC's move: no player's
+	CHECK(DeathBy(2u, 1u, 3) == 2u);            // named by the engine: that one
+	CHECK(DeathBy(0u, std::nullopt, 3) == 3u);  // an NPC's stand-in blow after a friend's applied hit: the friend's, as before
+	CHECK(DeathBy(std::nullopt, std::nullopt, 3) == 3u);
+	CHECK(DeathBy(std::nullopt, std::nullopt, 0) == 0u);
+}
+
+TEST("pair rules: a kill move's victim is its attacker's for the kill that follows, and the next move is asked anew")
+{
+	const auto           t0 = PairRules::Clock::now();
+	PairRules::MoveOwner owner;
+	CHECK(!owner.Whose(t0));
+	owner.Seen(true, 2u, t0);
+	owner.Seen(true, std::nullopt, t0 + 1s);  // the engine names nobody later in it: still theirs
+	owner.Seen(false, std::nullopt, t0 + 2s);
+	CHECK(owner.Whose(t0 + 3s) == 2u);
+	CHECK(!owner.Whose(t0 + 5s));  // long over
+	// It outlived that one and begins its own, a moment later: an attacker, whom the engine names no killer.
+	owner.Seen(true, std::nullopt, t0 + 3s);
+	CHECK(!owner.Whose(t0 + 3s));
+}
+
+TEST("pair rules: a kill move of ours on a friend's NPC kills it, when its own end did not, and only once")
+{
+	const auto t0 = PairRules::Clock::now();
+	// Its victim cut off in it: the attacker is out, the victim stands there in it still.
+	PairRules::Alone cut;
+	cut.Seen(true, true, false, t0);
+	CHECK(cut.For() == 0ms);
+	cut.Seen(false, true, false, t0 + 1s);
+	cut.Seen(false, true, false, t0 + 1s + PairRules::LEFT_ALONE);
+	CHECK(cut.For() == PairRules::LEFT_ALONE);
+	cut.Seen(false, false, false, t0 + 9s);  // out too now: how long it was is kept
+	CHECK(cut.For() == PairRules::LEFT_ALONE);
+	// Broken off for both: the engine drops both flags after ten seconds, a tick apart. That victim lives, as alone.
+	PairRules::Alone broken;
+	broken.Seen(true, true, false, t0 + 10s);
+	broken.Seen(false, true, false, t0 + 10s + 16ms);
+	broken.Seen(false, true, false, t0 + 10s + 32ms);
+	broken.Seen(false, false, false, t0 + 10s + 48ms);
+	// Dead of it, as ever: nothing owed. Not in it yet: neither is it alone.
+	PairRules::Alone dead;
+	dead.Seen(true, true, false, t0);
+	dead.Seen(false, true, true, t0 + 3s);
+	CHECK(dead.For() == 0ms);
+	PairRules::Alone early;
+	early.Seen(false, true, false, t0);
+	early.Seen(false, true, false, t0 + 1s);
+	CHECK(early.For() == 0ms);
+	// ours, a kill, how long alone, its attacker dead, a friend's companion
+	CHECK(PairRules::OwesKill(true, true, cut.For(), false, false));
+	CHECK(!PairRules::OwesKill(true, true, broken.For(), false, false));
+	CHECK(!PairRules::OwesKill(false, true, cut.For(), false, false));  // a friend's: its runner's word kills it
+	CHECK(!PairRules::OwesKill(true, false, cut.For(), false, false));  // a feeding
+	CHECK(!PairRules::OwesKill(true, true, cut.For(), true, false));    // the attacker died in it
+	CHECK(!PairRules::OwesKill(true, true, cut.For(), false, true));
+	// Let go: the engine's own kill comes a moment after and is waited for; then ours, unless it is dead or essential.
+	const auto at = PairRules::LateKillAt(t0, true, t0);
+	CHECK(PairRules::LateKill(at, false, false, t0) == PairRules::Late::kWait);
+	CHECK(PairRules::LateKill(at, true, false, at) == PairRules::Late::kLetBe);
+	CHECK(PairRules::LateKill(at, false, true, at) == PairRules::Late::kLetBe);
+	CHECK(PairRules::LateKill(at, false, false, at) == PairRules::Late::kKill);
+	// That kill is known for our move's, whoever runs the victim by then: it dies here and its runner is told.
+	PairRules::KillMoves moves;
+	moves.Seen(0x13491, 0x14, true, at);
+	CHECK(PairRules::OnMoveKill(moves.Of(0x13491, 0x14, at), false, false) == PairRules::MoveKill::kDies);
+}
+
+TEST("pair rules: a friend's pair whose clip is not in memory waits for it, the file held for it once and given back once")
+{
+	const auto                       t0 = PairRules::Clock::now();
+	const PairRules::ClipHolds::File slam{ 1, 2, 3 };
+	const PairRules::ClipHolds::File stab{ 1, 2, 4 };
+	PairRules::ClipHolds             clips;
+	CHECK(clips.Hold(slam, t0));
+	CHECK(!clips.Hold(slam, t0 + 1s));  // asked again the next tick: the one count of it stays
+	CHECK(clips.Hold(stab, t0));
+	CHECK(clips.Take(t0 + PairRules::CLIP_HOLD - 1ms, false).empty());
+	CHECK(clips.Take(t0 + PairRules::CLIP_HOLD, false) == std::vector{ stab });  // the slam was asked for later
+	CHECK(clips.Take(t0 + 1s + PairRules::CLIP_HOLD, false) == std::vector{ slam });
+	CHECK(clips.Take(t0 + 1h, true).empty());
+	// The world left: all given back at once. A full book holds no more, and takes no count it would not give back.
+	for (std::uint32_t i = 0; i < PairRules::MAX_CLIPS; ++i) {
+		CHECK(clips.Hold({ 9, 9, i }, t0));
+	}
+	CHECK(!clips.Hold(slam, t0));
+	CHECK(clips.Take(t0, true).size() == PairRules::MAX_CLIPS);
+	CHECK(clips.Hold(slam, t0));
+	// Tried for longer than one refused for another reason, yet not for ever: the victim's death does not wait for it.
+	CHECK(PairRules::GivesUp(t0, false, t0 + PairRules::TRY_FOR));
+	CHECK(!PairRules::GivesUp(t0, true, t0 + PairRules::TRY_FOR));
+	CHECK(PairRules::GivesUp(t0, true, t0 + PairRules::COLD_FOR));
+}
+
+TEST("pair rules: how far apart two are in a pair is told at its begin, a second in and at its end")
+{
+	PairRules::Apart apart;
+	CHECK(apart.Text() == "-/-/-");
+	apart.Seen(102.0f, 0ms);
+	apart.Seen(60.0f, 500ms);
+	CHECK(apart.Text() == "102/-/60");
+	apart.Seen(41.0f, 1100ms);
+	apart.Seen(38.0f, 2000ms);
+	CHECK(apart.Text() == "102/41/38");
+}
+
+TEST("pair rules: why the engine would not play a pair is its first check that said no")
+{
+	using PairRules::WhyNot;
+	CHECK(WhyNot({}).starts_with("it did not begin"));
+	CHECK(WhyNot({ .turnedAway = "00000014 pa_KillMoveA" }) == "not taken as a pair, the graph's no to 00000014 pa_KillMoveA");
+	CHECK(WhyNot({ .began = true, .clips = 2, .noRoom = true }) == "no room there");
+	// The begin not hooked: only the room is known, and nothing is said of a begin nobody saw.
+	CHECK(WhyNot({ .heard = false, .noRoom = true }) == "no room there");
+	CHECK(WhyNot({ .heard = false }).starts_with("why is not known"));
+	CHECK(WhyNot({ .began = true, .clips = 1, .placed = true }) == "one of them has no clip of it, or is down or dead");
+	CHECK(WhyNot({ .began = true, .clips = 2, .cold = true }) == "a clip of it not loaded yet");
+	CHECK(WhyNot({ .began = true, .clips = 2 }) == "no place found for the one against the other");
+	// Its room given: not that; the victim's graph.
+	CHECK(WhyNot({ .began = true, .clips = 2, .placed = true, .noRoom = true, .turnedAway = "00013491 KillMoveA" }) == "the graph's no to 00013491 KillMoveA");
+	CHECK(WhyNot({ .began = true, .clips = 2, .placed = true }) == "after its place was found");
+}
+
+TEST("pair rules: a friend's pair is not refused for room: its two bodies are lent it, no other's, and not for long")
+{
+	const auto          t0 = Steady::now();
+	PairRules::RoomLent lent;
+	CHECK(!lent.Has(0x1000, t0));
+	lent.Lend(0x1000, t0);
+	lent.Lend(0x2000, t0);
+	lent.Lend(0, t0);  // an actor with no body
+	CHECK(lent.Has(0x1000, t0));
+	CHECK(lent.Has(0x2000, t0 + 1s));
+	CHECK(!lent.Has(0x3000, t0));
+	CHECK(!lent.Has(0, t0));
+	CHECK(!lent.Has(0x1000, t0 + PairRules::TAKE_WITHIN));
+	// Lent again: longer, and in the same place; a full book gives up the one that ends first.
+	lent.Lend(0x1000, t0 + 1s);
+	CHECK(lent.Has(0x1000, t0 + PairRules::TAKE_WITHIN));
+	for (std::uintptr_t i = 0; i + 1 < PairRules::MAX_HELD; ++i) {
+		lent.Lend(0x9000 + i, t0 + 1s);
+	}
+	CHECK(lent.Has(0x1000, t0 + 1s));
+	CHECK(!lent.Has(0x2000, t0 + 1s));
+	lent.Clear();
+	CHECK(!lent.Has(0x1000, t0 + 1s));
+}
+
+TEST("pair rules: a kill move's kill: ours kills its victim here, a friend's leaves a copy to its runner, none kills a stand-in")
+{
+	using PairRules::MoveKill;
+	using PairRules::OnMoveKill;
+	using PairRules::Whose;
+	CHECK(OnMoveKill(Whose::kNone, false, false) == MoveKill::kNotOne);
+	CHECK(OnMoveKill(Whose::kNone, true, false) == MoveKill::kNotOne);
+	CHECK(OnMoveKill(Whose::kOurs, false, false) == MoveKill::kDies);
+	CHECK(OnMoveKill(Whose::kOurs, false, true) == MoveKill::kHeld);  // a friend's companion: friendly fire is off
+	CHECK(OnMoveKill(Whose::kFriends, false, false) == MoveKill::kHeld);
+	CHECK(OnMoveKill(Whose::kOurs, true, false) == MoveKill::kStandIn);
+	CHECK(OnMoveKill(Whose::kFriends, true, false) == MoveKill::kStandIn);
+}
+
+TEST("pair rules: a friend's killing blow in the middle of their move waits for its end, and kills only one that outlived it")
+{
+	using PairRules::Late;
+	const auto t0 = Steady::now();
+	// Put off while it is held in the move; from the last tick it was held, LATE_KILL more.
+	auto at = PairRules::LateKillAt(t0, true, t0);
+	CHECK(at == t0 + PairRules::LATE_KILL);
+	at = PairRules::LateKillAt(at, true, t0 + 3s);
+	CHECK(at == t0 + 3s + PairRules::LATE_KILL);
+	CHECK(PairRules::LateKill(at, false, false, t0 + 3s) == Late::kWait);
+	CHECK(PairRules::LateKillAt(at, false, t0 + 3s + 100ms) == at);  // let go: the time stands
+	CHECK(PairRules::LateKill(at, false, false, at - 1ms) == Late::kWait);
+	CHECK(PairRules::LateKill(at, false, false, at) == Late::kKill);
+	CHECK(PairRules::LateKill(at, false, false, at + PairRules::LATE_FOR - 1ms) == Late::kKill);
+	CHECK(PairRules::LateKill(at, false, false, at + PairRules::LATE_FOR) == Late::kLetBe);  // another game ran it meanwhile
+	CHECK(PairRules::LateKill(at, true, false, t0 + 1s) == Late::kLetBe);                    // the move did it: its death is said at once
+	CHECK(PairRules::LateKill(at, false, true, at) == Late::kLetBe);                         // essential here: it lives
+	CHECK(PairRules::LateKill(at, false, true, at - 1ms) == Late::kWait);
+}
+
+TEST("pair rules: a big body's kill move reaches further: a dragon is no two people")
+{
+	CHECK(PairRules::MoreReach(40.0f, 40.0f) == 0.0f);
+	CHECK(PairRules::MoreReach(PairRules::BODY + 200.0f, 40.0f) == 200.0f);
+	CHECK(PairRules::MoreReach(5000.0f, 40.0f) == PairRules::MORE_REACH);
+	CHECK(PairRules::MoreReach(std::nanf(""), 40.0f) == 0.0f);
+	auto facts = Playable();
+	facts.apart = PairRules::PAIR_REACH + 150.0f;
+	CHECK(PairRules::Judge(facts) == Verdict::kFar);
+	facts.more = 200.0f;
+	CHECK(PairRules::Judge(facts) == Verdict::kPlay);
+	facts.apart = PairRules::PAIR_REACH + 201.0f;
+	CHECK(PairRules::Judge(facts) == Verdict::kFar);
 }
 
 TEST("pair rules: an attacker's event with no partner yet is asked again for PARTNER_WAIT (the engine marks the victim after the hook)")

@@ -843,7 +843,29 @@ TEST("copy health: a copy our player killed sends its killing blow once, as all 
 	CHECK(move.hit.flags == (Protocol::kHitKilling | Protocol::kHitKillMove));
 }
 
-TEST("copy health: a copy dies here only on its runner's word, or in our player's kill move with it")
+TEST("copy health: a copy an NPC of ours killed in a kill move goes to its runner once, as a death that names nobody, and stays dead")
+{
+	Run r;
+	r.Look({ .share = 1.0f });
+	// The move takes no health: all it stood at goes. It is no blow of our player's.
+	const auto kill = r.Look({ .share = 1.0f, .dead = true, .killedByOurNpc = true });
+	CHECK(kill.what == Do::kSend);
+	CHECK(kill.hit.flags == (Protocol::kHitScript | Protocol::kHitKillMove));
+	CHECK(Near(kill.hit.share, 1.0f));
+	CHECK(CopyHealth::DiesOf(kill.hit.flags, 100.0f, 0.0f));
+	const auto wire = Protocol::DecodeNpcHits(Protocol::Encode(Protocol::NpcHits{ .hitter = 1, .hits = { kill.hit } }));
+	REQUIRE(wire);
+	CHECK(wire->hits[0].flags == kill.hit.flags);
+	r.t += 16ms;
+	CHECK(r.Look({ .share = 1.0f, .dead = true }).what == Do::kNothing);  // once
+	// Its runner answers it is dying of it: never raised here.
+	r.copy.Answer(kill.hit.seq, Verdict::kApplied, 0.0f, r.counts);
+	r.t += 10s;
+	CHECK(r.Look({ .share = 0.0f, .dead = true }).what == Do::kNothing);
+	CHECK(r.counts.revived == 0u);
+}
+
+TEST("copy health: a copy dies here only on its runner's word, or in a kill move of ours with it")
 {
 	CHECK(CopyHealth::DiesHere(true, false));
 	CHECK(CopyHealth::DiesHere(false, true));

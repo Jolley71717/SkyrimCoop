@@ -39,7 +39,9 @@ player's place is Riverwood's bridge in Tamriel.
 
 Exit code: 0 every check passed (with `-NoGame`, but for the game's own), 1 a FAIL, 2 the lane did not run or checked
 nothing, 3 no FAIL but checks were SKIPped for want of a game. A 3 is no pass. 4: the lane
-stopped half-way (STOPPED) because its scene was gone: our player died, or the game loaded a save the lane did not ask for.
+stopped half-way (STOPPED) because its scene was gone: our player died, the game loaded a save the lane did not ask for, the
+set-up was not there, or the lane itself is at fault (a bot at a place our player has left, a `moveto` to nothing). A 4 is no verdict: the lane is played again. A game that is gone or no longer answers is a FAIL (1) in every
+step, a set-up too.
 
 ## Checks that cannot pass on nothing
 
@@ -89,10 +91,33 @@ ground is not clear" and what it is, and the rest of the step does not run, so a
 Someone standing there is given 30 s to move on. It looks once, before the walk: an animal can still run in later.
 When a copy was held somewhere, `dev 'ground around X,Y,Z'` with the place it stopped at names what stands about it.
 
-**Saves.** A lane saves only as `console save SkyrimCoopLane<name>`. It is not begun while a file of that name is there, whatever its
+**Saves.** A lane saves only as `console save SkyrimCoopLane<name>`, or has the game save by itself (`savenow quick`, `savenow auto`, `savenow on` for its autosave as our player travels, `savenow menu` as the pause menu's New Save; the runner puts the autosaves back with `savenow off`), which is not begun where a save of that kind lies. It is not begun while a file of that name is there, whatever its
 ending and capitals, or while the folder cannot be looked at; at the end its save is moved into the run's folder, never deleted.
-`need newest SkyrimCoopLane<name>` goes before anything that may kill our player: that save is the newest there and the game's
-autosaves read as off in both ini files, or the lane stops before the death. From then on a load of any other save stops it.
+`need newest <save>` goes before anything that may kill our player: that save is the newest there and the game's autosaves read
+as off in both ini files, or the lane stops before the death. From then on a load of any other save stops it. A save that a death
+is to load is named `Save1_00000000_1_4C616E65_SkyrimCoopLane<name>_000001_20260101000000_1_1`, the shape of the game's own names:
+the game reads the mark of a game with mods from the third part, and with mods loaded and no mark there it asks whether to go on
+loading and waits, our player dead behind the question. A death no line meant stops the lane.
+
+**Our player's death.** A lane whose player dies without a line that meant it is stopped (exit 4), whether or not the game then
+loads: what follows would be judged with a dead player. The runner reads the game's log after each line, and the life state after
+each FAIL, at each step's end and at the lane's end. `dev console player.kill` means one death. Where something else is to kill
+our player (a bleed-out nobody ends), `may die -- <why>` goes before it and means one too. A death that is meant ends in its load
+within its own step: our player still dead as the step ends is a FAIL and ends the lane, and one that never came gives no later
+death leave.
+
+**A step called `setup`** shows that the lane's own scene works before anything is judged. What fails in it is printed as
+`NO SET-UP`, never as a FAIL, and the lane stops there (exit 4). It says that nothing of the mod was judged, not that the mod is
+free of the fault: it runs in the set-up too.
+
+**Where a bot stands.** A bot given no `--cell` and `--worldspace` stands with our player. `$CELL` `$WS` `$X` `$Y` `$Z` are read
+at the join, and again before such a bot when our player is by then in another cell or worldspace, or more than a cell away
+outdoors; the runner says so. While our game is in no world (its main menu) they stay. Those a lane sets itself (`set CELL 'where' ...`) stay as it set them: when they name another cell
+or worldspace than our player's, the lane stops as its own fault (exit 4) with both places named. A friend who is to be
+elsewhere gets `--cell` and `--worldspace`.
+
+A `moveto` to a reference the game does not hold stops the lane the same way, the reference named: the console says "ran" and moves
+nobody. One that is not persistent is there only once its cell is loaded: go to the cell first.
 
 A ref is a form id in hex, a `$NAME`, or `name:<text>`: `describe name:<text>` names the nearest loaded actor whose
 name, in lower case, holds the text, and the runner reads its `id=`. A friend's stand-in has no fixed id: a lane takes
@@ -182,11 +207,15 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `traps` | anywhere (it jumps to `WarehouseTraps`) | a friend's tripwire and bear trap go off here by their own scripts, once; the stand-in's own walk snaps none; ours are told |
 | `claws` | anywhere (it jumps to `BleakFallsBarrow02`) | a claw door's ring a friend turned, and the door they opened, are so here (`script <ref>`: its state), with no claw in the bag |
 | `clawown` | anywhere, in a new game (the main menu first) | our player's rings and door, opened with the claw, are told; without it nothing opens |
+| `drops` | anywhere (it jumps to `WarehouseBookshelves`); load the save again after | seven ingots dropped in a session and back in our world as we leave it are seven after a save and a load, a tempered, enchanted and named dagger is whole, and stolen ingots are stolen still; five dropped, taken up again and three dropped in their place while the line to the server is cut are three in the session, not five |
+| `dropsaves` | anywhere (it jumps to `WarehouseBookshelves` and `RiverwoodBridge`), in a Saves folder with no save of the player's or the game's own making; load a save again after | an item our player dropped that still lies in the session is in the saves made meanwhile: whole and once outside the session, also after a second save and load, where it lay, however far our player is; in the session once, or not at all when a friend took it since; a scripted one with its script; after a fast travel no old copy of it is left at its place; after leaving and after a lost connection it is ours; in the game's own quicksave, travel autosave and pause menu save; fifty lying and twenty saves leave no reference behind, and the log says what each took |
+| `dropsaved` | in a game started anew, with the saves `dropsaves` moved aside put back (its first lines say how) | the same saves read with nothing of them in memory |
+| `dropslope` | anywhere (it jumps about and travels far off); load a save again after | an item our player dropped, back in our world while they are far away, lies where it lay (a slope, indoors, a village, a river) and is taken whole: from a save loaded outside the session and after leaving; loaded within the session there is one of it; where no place can be used it is in the pack |
 | `dropowner` | anywhere (it jumps to Riverwood's inn and a warehouse nobody owns); load a save again after | a dropped item taken in an inn is no theft, a friend's, our own or one back after the session: the game's own theft check and who fights our player (the bounty is written down only: it read 0 after a real theft too); a stolen one stays stolen; a real theft last, so that the checks are seen to notice one |
 | `lent` | anywhere (it jumps to `BleakFallsBarrow01`); a save you can load again | an item a friend's use lent our player leaves no copy when our player stores or drops it: not in a chest, its menu open or shut, and not in a save (it writes and loads its own, `SkyrimCoopLane`); an own item stored with it stays and is told once |
 | `opening` | outdoors, in a game that came by `coc` from the main menu; play it last and quit the game | the Helgen opening stopped part-way, never completed, holds our clock no more: `clock` says `opening=0`, and the hour goes from the opening's 7 to the session's 12 |
 | `chest` | anywhere (it jumps to Riverwood's inn) | a friend's take and put in a container, and ours told (`loot inv <ref>`) |
-| `pickup` | anywhere (it jumps to Esbern's vault in Riften and to Riverwood); load a save again after | a loose thing the friend takes is out of our world; one of ours is told to the friend, once; so is a plant we harvest; of a thing both take at once each has one; a weapon off a rack that our player put down stays when a friend takes theirs |
+| `pickup` | anywhere (it jumps to Esbern's vault in Riften and to Riverwood); load a save again after | a loose thing the friend takes is out of our world, one taken in a room our player is not in as they come there; one of ours is told to the friend, once; so is a plant we harvest; of a thing both take at once each has one; a weapon off a rack that our player put down stays when a friend takes theirs |
 | `stash` | anywhere (it jumps to Riverwood's inn); load the save again after | a script takes all our player carries and gives it back while a friend's game says the same of the same chest: every coin and dagger back, none of the friend's, neither told of the other's |
 | `say` | near an NPC, General Subtitles on | an NPC's lines a friend hears go up in the subtitle area one at a time, stay, and come down (`talk subs`) |
 | `talklines` | Riverwood's inn, by day, sound on, the game in English, the courier not met yet | a friend hears each line of our talks with three NPCs, the right words, in order, once each: greetings, an answer after a rejoin in the middle of the talk, and the courier's three in a row |
@@ -200,6 +229,9 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `leftbody` | the same place; it jumps to the plain east of Whiterun | a dead horse of ours a friend took from, deleted once our player is away: said gone, and the session keeps neither its death nor the take |
 | `restrained` | anywhere (it jumps to the pit's back room), with the Creation "A Dying Wish", its quest never begun; load the save again after | five fighters a friend killed, three of them restrained by their quest as they die here: all stay dead, the quest hears of it, and the session has none of them raised |
 | `restrainedown` | outdoors, flat, nobody near (`cow Tamriel -4 -6`) | a horse of ours killed, then restrained and made unconscious by the console: it stays dead, in the session too; a resurrect still raises it |
+| `pitout` | anywhere, with the Creation "A Dying Wish", its quest never begun; load the save again after | our player goes into its pit by the way out, as after a friend's play unlocked it, and walks out again by the door they came by (the virtual pad and the crosshair; the lever of the gate by `use`); a save made then loads with the way still open; its last step takes the wall away by hand, so a red before it is the wall and not the aim |
+| `pitstory` | the same | whose quest it is: the wall stands until the quest's own stage 80, also after a save and a load where the way out's door puts who comes in; passes on 0.3.0 as well |
+| `pitstuck` | the same | who went in that way, walked up to the wall and saved there, gets out after loading that save in a session |
 | `talkstate` | anywhere (it jumps to Riverwood's inn) | `describe`'s `scene`, `commandedBy`, `fade` and `talking` of an NPC at rest and in a talk with our player |
 | `ending` | Riverwood's inn (`-GoTo 'coc RiverwoodSleepingGiantInn'`: the friend stands where the lane begins), the main story not begun; load a save again after | the farewell in Sovngarde begun together and ended by a friend far away: it holds our player at first, and lets go by itself after two minutes |
 | `stuck` | anywhere (it jumps to Riverwood's inn and to Irkngthand), with the Creation "A Dying Wish"; load the save again after | a quest a friend is ahead in never leaves our player without controls: Mercer's room gives them back, saving and waiting too; controls taken by something else are left alone; "A Dying Wish" stays our own |
@@ -213,6 +245,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `stagger` | outdoors, flat, nobody near | a friend's stagger twice: `staggered` 1 then 0 by itself, its size and way; the same on an NPC, and its recoil |
 | `knock` | outdoors, flat, nobody near | a friend paralysed, then pushed: `paralyzed`, `knock`, `ragdoll`, lying, and up again; an NPC paralysed, down in the same call |
 | `downed` | outdoors, flat, nobody near; a save you can load again | a downed friend's stand-in kneels and gets up; one that fell here is replaced; one taken away is `wantsDelete`; our player goes down and is helped up |
+| `killmove` | anywhere (it jumps to Riverwood's inn); load a save again after | kill moves both ways, begun by the dev channel or the bot: said once, played on the right two, both seen in it by the engine's own flag and against each other, let go, one death by the right hand; on our player it ends in going down, nothing lost. Not whether the game chooses one by itself, nor how it looks |
 
 The bot's flags for `heal` and `weather`: `--heal-player SECONDS:ID:ITEM:MAGNITUDE[:INDEX]` (its own spell on a player; ID 0 is the
 first other one), `--clock WORLD:WEATHER[:HOUR]` (it says the session's clock, when it is the clock's owner: in the

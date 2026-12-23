@@ -1,0 +1,247 @@
+# What our player dropped neither doubles nor shrinks (docs/DESIGN.md, "Dropped items"). A stack that comes back to our world
+# as we leave a session is whole after a save and a load; and five dropped and taken up again, with three dropped in their place
+# before the server has answered, are three in the session, not five. One tempered, enchanted and named keeps all that through
+# such a save, and a stolen one is stolen still. The answer is held back by cutting the line to the
+# server for some seconds (docs/FASTLANE.md, `line`). Every count is the engine's own inventory. About eight minutes.
+#   tools\fastlane\fastlane.ps1 drops
+# Stand anywhere: the lane jumps to the game's own warehouse of bookshelves, which nobody owns (set-up). Our player's bag
+# is emptied. It writes and loads saves of its own (SkyrimCoopLaneDrops, W and S), and no other. Load a save after it.
+title a dropped stack comes back whole from a save, and one dropped in place of another does not double it
+
+step single
+need game
+dev console coc WarehouseBookshelves -- set-up: a place nobody owns, with nobody in it
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+bot stays --radius 900 --seconds 700 -- a friend who drops and takes nothing: the session lives on when our player leaves it
+wait until game 'Drops: told the session' 30 -- the first time, as the lane joined
+wait until bot:stays 'welcomed as player ([0-9]+)' 15
+dev console player.removeitem 0005ACE4 9999 -- set-up: no iron ingot in the bag
+dev console player.additem 0005ACE4 7 -- set-up: seven
+wait 1
+set FIRST 'drops drop 5ACE4 7' 'ref=([0-9A-F]{8})' -- our player drops them
+dev drops ref $FIRST
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $FIRST
+expect reply 'inworld=0' -- the session's copy stands for them now
+dev drops list
+expect reply 'lying=1 .*base=0005ACE4 count=7 .*copy=[0-9A-F]{8} blocked=1' -- seven lie in the session
+dev session leave -- we leave: they are back in our world
+wait 3
+set WHOLE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE4'
+dev use $WHOLE
+wait 2
+dev drops count 5ACE4
+expect reply 'count=7$' -- all seven, with no save in between: so the take below takes a whole stack
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 2
+set AGAIN 'drops drop 5ACE4 7' 'ref=([0-9A-F]{8})' -- the same once more
+wait 9
+dev drops ref $AGAIN
+expect reply 'inworld=0'
+dev session leave
+wait 3
+dev drops count 5ACE4
+expect reply 'count=0$' -- they lie there, not in the bag
+dev console save SkyrimCoopLaneDrops
+wait until game 'Save: saving .SkyrimCoopLaneDrops' 10
+wait 6
+set FIRSTLIFE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE4'
+dev drops ref $FIRSTLIFE
+expect reply 'found=1' -- it is there first
+dev use $FIRSTLIFE -- taken up after the save: a load finds an object of that number still in memory and leaves it extras the save lacks
+wait 4
+dev drops ref $FIRSTLIFE
+expect reply 'found=0' -- out of the game's memory: what lies there after the load is made from the save
+dev console load SkyrimCoopLaneDrops
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+set KEPT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE4' -- there after the load
+dev use $KEPT
+wait 2
+dev drops count 5ACE4
+expect reply 'count=7$' -- all seven after a save and a load, not one
+
+step whole
+need game
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 3
+dev console player.removeallitems -- set-up: nothing else in the inventory's list
+wait 1
+set CELL 'where' 'cell=([0-9A-Fa-f]+)'
+set WS 'where' 'world=([0-9A-Fa-f]+)'
+set X 'where' 'pos=\(([-0-9.]+),'
+set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
+set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+bot giver --relative 1 --seconds 40 --do 4.5:at:60:0:60 --do 5:drop:1397E:1:1.6:45D58:800:Gift -- a friend beside our player lets an iron dagger fall from the hand's height, tempered, enchanted and named
+wait until bot:giver 'drop [0-9]+ of 0001397E lies' 20
+wait 3
+set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 ench=00045D58 [^|]*copy=[0-9A-F]{8}' -- its copy lies here
+dev drops take $GIFT -- our player takes it
+wait 3
+dev drops count 1397E
+expect reply 'count=1$' -- it is in the bag (engine inventory)
+stop bot:giver
+dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
+wait 3
+dev drops menu open -- the inventory menu, as a player drops it
+wait 5
+dev pad button right -- into the list: the first press may come as the menu still opens, and a press more does nothing there
+wait 0.8
+dev pad button right
+wait 0.8
+dev pad button right
+wait 1
+dev drops menu 1397E
+expect reply 'inventory=1 selected=0001397E' -- the selection is on the dagger, all our player has
+dev pad button x -- Drop
+wait 2
+dev drops count 1397E
+expect reply 'count=0$' -- it left the bag (engine inventory)
+dev pad button b
+wait 2
+dev drops menu
+expect reply 'inventory=0' -- the menu is shut
+wait 9
+dev drops list
+expect reply 'base=0001397E count=1 health=1\.60 ench=00045D58 charge=[1-9][0-9]* [^|]*named=1 copy=[0-9A-F]{8} blocked=1' -- whole as it lies in the session
+dev session leave -- we leave: it is back in our world
+wait 3
+dev console save SkyrimCoopLaneDropsW
+wait until game 'Save: saving .SkyrimCoopLaneDropsW' 10
+wait 6
+set OLDBLADE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E'
+dev drops ref $OLDBLADE
+expect reply 'found=1' -- it is there first
+dev use $OLDBLADE -- taken up after the save: a load finds an object of that number still in memory and leaves it extras the save lacks
+wait 4
+dev drops ref $OLDBLADE
+expect reply 'found=0' -- out of the game's memory: what lies there after the load is made from the save
+dev console load SkyrimCoopLaneDropsW
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+set BLADE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E' -- there after the load
+dev use $BLADE
+wait 2
+dev drops count 1397E
+expect reply 'count=1$'
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 3
+dev pad stick l 0 0 100 -- a load unplugs the virtual pad
+wait 3
+dev drops menu open
+wait 5
+dev pad button right -- into the list: the first press may come as the menu still opens, and a press more does nothing there
+wait 0.8
+dev pad button right
+wait 0.8
+dev pad button right
+wait 1
+dev drops menu 1397E
+expect reply 'inventory=1 selected=0001397E'
+dev pad button x -- Drop
+wait 2
+dev drops count 1397E
+expect reply 'count=0$'
+dev pad button b
+wait 2
+dev drops menu
+expect reply 'inventory=0'
+wait 9
+dev drops list
+expect reply 'base=0001397E count=1 health=1\.60 ench=00045D58 charge=[1-9][0-9]* [^|]*named=1 copy=[0-9A-F]{8} blocked=1' -- read from the item itself after the save: temper, enchantment, charge and name
+
+step stolen
+need game
+dev session leave
+wait 3
+dev console player.removeallitems -- set-up
+dev console player.additem 0005ACE5 2 -- set-up: two steel ingots
+wait 1
+set THEIRS 'drops drop 5ACE5 2' 'ref=([0-9A-F]{8})'
+wait 3
+dev console $THEIRS.setownership 00035D44 -- set-up: they are the Sleeping Giant Inn's now (its faction)
+wait 1
+dev use $THEIRS -- our player steals them, with nobody there to see
+wait 2
+dev drops count 5ACE5
+expect reply 'count=2$'
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 3
+set LOOT 'drops drop 5ACE5 2' 'ref=([0-9A-F]{8})'
+wait 9
+dev drops ref $LOOT
+expect reply 'inworld=0' -- the session's copy stands for them
+dev session leave
+wait 3
+dev console save SkyrimCoopLaneDropsS
+wait until game 'Save: saving .SkyrimCoopLaneDropsS' 10
+wait 6
+set OLDLOOT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE5'
+dev drops ref $OLDLOOT
+expect reply 'found=1' -- it is there first
+dev use $OLDLOOT -- taken up after the save: a load finds an object of that number still in memory and leaves it extras the save lacks
+wait 4
+dev drops ref $OLDLOOT
+expect reply 'found=0' -- out of the game's memory: what lies there after the load is made from the save
+dev console load SkyrimCoopLaneDropsS
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+set HOT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE5 [^|]*crime=1 ' -- stolen still after a save and a load
+dev use $HOT
+wait 2
+dev drops count 5ACE5
+expect reply 'count=2$' -- and both of them
+
+step replaced
+need game
+dev console player.removeitem 0005ACE4 9999 -- set-up
+dev console player.additem 0005ACE4 8 -- set-up: eight
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 3
+stop bot:stays -- its stand-in would go while the line is cut, and its number be the next one given
+wait 8
+dev drops list
+expect reply '^lying=0' -- nothing lies in the session
+set ME 'session status' 'player=([0-9]+)'
+wait until server 'player $ME joined' 5
+set FIVE 'drops drop 5ACE4 5' 'ref=([0-9A-F]{8})' -- five of them dropped
+wait 0.8
+line down -- for some 4 s: over 5 s the server may give our player up before the next try to send reaches it
+wait 2.2
+dev drops
+expect reply ' lying=0 .* reported=1 ' -- told to the server, which can't have heard it yet
+dev drops ref $FIVE
+expect reply 'found=1' -- it is there first
+dev use $FIVE -- taken up again
+wait 0.6
+dev drops ref $FIVE
+expect reply 'found=0' -- the game has let go of that number
+dev drops count 5ACE4
+expect reply 'count=8$' -- all eight in the bag
+dev drops drop 5ACE4 3 -- and three dropped
+expect reply 'ref=$FIVE$' -- which the game gives the five's old number: the scene this step is about
+line up
+wait 12
+expect game none 'the connection to the host ended' -- the line was not down long enough to lose the session
+expect server none 'player $ME left' -- by the server's word too: our game hears of it seconds later
+dev drops list
+expect reply '^lying=1 .*base=0005ACE4 count=3 ' -- three lie in the session, not five
+dev drops count 5ACE4
+expect reply 'count=5$' -- and five are in the bag: eight in all
+dev session leave
+wait 4
+set THREE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE4' -- the three are back in our world
+dev use $THREE
+wait 2
+dev drops count 5ACE4
+expect reply 'count=8$' -- all eight

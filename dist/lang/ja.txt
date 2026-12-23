@@ -132,3 +132,4 @@ travel.refused_place = ここからはファストトラベルできません。
 talk.line = {speaker}「{line}」
 talk.busy = {name}は{player}と話しています。
 talk.another = 別のプレイヤー
+drops.pack = 元の場所に戻せないため、{item}は持ち物に戻りました。

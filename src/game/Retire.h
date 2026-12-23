@@ -111,6 +111,11 @@ namespace Retire
 	public:
 		static constexpr std::size_t MOST = 256;  // the oldest is forgotten past it (the co-save takes 1024 ids)
 
+		Lost() = default;
+		explicit Lost(std::size_t a_most) :
+			most(a_most)
+		{}
+
 		struct Body
 		{
 			std::uint32_t id = 0;
@@ -124,7 +129,7 @@ namespace Retire
 			if (a_id == 0 || std::ranges::find(bodies, a_id, &Body::id) != bodies.end()) {
 				return;
 			}
-			if (bodies.size() >= MOST) {
+			if (bodies.size() >= most) {
 				bodies.erase(bodies.begin());
 			}
 			bodies.push_back({ a_id, a_base });
@@ -187,6 +192,7 @@ namespace Retire
 		void Clear() { bodies.clear(); }
 
 	private:
+		std::size_t       most = MOST;
 		std::vector<Body> bodies;
 	};
 }
