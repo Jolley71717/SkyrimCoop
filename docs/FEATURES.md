@@ -271,7 +271,7 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* the sister mod's pickups and moved objects: pickups disable the reference elsewhere; physics objects settle in the game that moved them, and their resting place is sent.
 
-**Giving and dropping items.** Drop an item near a friend and they can pick it up, with its enchantment, tempering and name. Only one of you can take it.
+**Giving and dropping items.** Drop an item near a friend and they can pick it up, with its enchantment, tempering and name. Only one of you can take it. If the friend who dropped it leaves before you have saved, you may each have one.
 
 *How:* the sister mod's drops: the item is sent with its extra data and placed in the friend's game. Items a player made at run time (their own enchanted gear) are sent whole, since only their game has them.
 
