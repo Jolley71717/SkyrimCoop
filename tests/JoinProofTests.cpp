@@ -241,21 +241,48 @@ TEST("key maker: the newest key wanted is the one made, off this thread, and wan
 		}
 		return a_keys.Ready();
 	};
-	KeyMaker keys;
+	// A key's making lasts until the test lets it go on (20 s at most), not for as long as many rounds take on this machine.
+	struct Held
+	{
+		std::atomic<bool> goOn{ false };
+		std::atomic<int>  begun{ 0 };
+		std::atomic<int>  over{ 0 };
+	};
+	const auto held = std::make_shared<Held>();
+	const auto derive = [held](std::string_view a_password, std::span<const std::uint8_t> a_salt, std::uint32_t a_rounds) {
+		++held->begun;
+		const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		while (!held->goOn && std::chrono::steady_clock::now() < until) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		auto key = JoinProof::DeriveKey(a_password, a_salt, a_rounds);
+		++held->over;
+		return key;
+	};
+	KeyMaker keys{ derive };
 	CHECK(!keys.Ready());
-	keys.Want("first", salt, 200000);
+	keys.Want("first", salt, 1000);
 	CHECK(!keys.Ready());
 	keys.Want("second", salt, 1000);
 	keys.Want("third", salt, 1000);
+	CHECK(!keys.Ready());
+	CHECK(held->over == 0);
+	held->goOn = true;
 	REQUIRE(wait(keys));
+	CHECK(held->begun == 2);  // the second was never made
 	CHECK(keys.Get() == JoinProof::DeriveKey("third", salt, 1000));
 	keys.Want("third", salt, 1000);
 	CHECK(keys.Ready());
+	held->goOn = false;
 	keys.Want("third", salt, 1001);
 	CHECK(!keys.Ready());
+	held->goOn = true;
 	REQUIRE(wait(keys));
 	CHECK(keys.Get() == JoinProof::DeriveKey("third", salt, 1001));
-	KeyMaker{}.Want("dropped", salt, 200000);  // still being made as it goes
+	held->goOn = false;
+	KeyMaker{ derive }.Want("dropped", salt, 1000);  // still being made as it goes: nobody waits for it
+	CHECK(held->over == 3);
+	held->goOn = true;
 }
 
 TEST("guess pace: a few wrong ones are free, then each waits longer, to a limit; another source waits for none of it")
