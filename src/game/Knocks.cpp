@@ -761,7 +761,7 @@ namespace Knocks
 					logs::info("Knocks: copy {:08X}, killed in a friend's kill move, is down until its runner's word", a_laid.id);
 					return false;
 				case KnockRules::MoveHold::Act::kLetUp:
-					EndParalysis(actor.get());
+					TakeBack(a_laid);
 					++counts.moveLetUp;
 					logs::info("Knocks: copy {:08X} let up {} ms after a friend's kill move: {}", a_laid.id, ms, runner == 0 ? "nobody runs it" : "it lives in its runner's game, or no word came");
 					return false;

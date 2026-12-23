@@ -969,7 +969,6 @@ TEST("knock rules: a kill move's victim let up is held until it stands, UP_WAIT 
 {
 	MoveHold hold{ T0 };
 	CHECK(hold.Step({ .nobodys = true }, T0) == Act::kLetUp);  // its runner left
-	CHECK(!hold.Raised());
 	CHECK(hold.Step({}, T0 + 1s) == Act::kNone);
 	CHECK(hold.Step({ .standing = true }, T0 + 2s) == Act::kNone);
 	CHECK(hold.Step({ .standing = true }, T0 + 2s + KnockRules::STAND_GRACE) == Act::kEnd);
@@ -987,6 +986,71 @@ TEST("knock rules: a kill move's victim: its value is taken back once, for a sav
 	CHECK(!hold.TakeBack());  // once
 	CHECK(hold.Step({}, T0 + 1s) == Act::kLay);
 	CHECK(hold.Step({}, T0 + 2s) == Act::kNone);
+}
+
+namespace
+{
+	// Its Paralysis value, as Knocks.cpp raises and lowers it.
+	struct Body
+	{
+		MoveHold hold{ T0 };
+		int      value = 0;
+
+		void Lower() { value -= hold.TakeBack() ? 1 : 0; }
+		Act  Step(const MoveHold::Facts& a_facts, TimePoint a_now)
+		{
+			const auto act = hold.Step(a_facts, a_now);
+			if (act == Act::kLay) {
+				++value;
+			} else if (act != Act::kNone) {
+				Lower();
+			}
+			return act;
+		}
+		// Let up at a_now by a_facts, then let go of: nothing of ours left on it at either, and never less than nothing.
+		void Over(const MoveHold::Facts& a_facts, TimePoint a_now)
+		{
+			CHECK(Step(a_facts, a_now) == Act::kLetUp);
+			CHECK(value == 0);
+			CHECK(Step({}, a_now + KnockRules::UP_WAIT) == Act::kEnd);
+			CHECK(value == 0);
+		}
+	};
+
+	struct Ending
+	{
+		MoveHold::Facts facts;
+		TimePoint       at;
+	};
+	// The ways it is let up: nobody runs it any more; its runner shows it alive; no word at all.
+	const Ending LET_UP[]{ { { .nobodys = true }, T0 + 1s }, { { .aliveAt = T0 + KnockRules::ALIVE_FOR }, T0 + KnockRules::ALIVE_FOR }, { {}, T0 + KnockRules::MAX_DOWN } };
+}
+
+TEST("knock rules: a kill move's victim let up has the value taken back that laid it")
+{
+	for (const auto& [facts, at] : LET_UP) {
+		Body body;
+		CHECK(body.Step({}, T0) == Act::kLay);
+		CHECK(body.value == 1);
+		body.Over(facts, at);
+	}
+}
+
+TEST("knock rules: a kill move's victim whose runner left before it was laid: no value is taken off it")
+{
+	Body body;
+	body.Over({ .nobodys = true }, T0);
+}
+
+TEST("knock rules: a kill move's victim let up right after a save: its value was taken back for the save, and not again")
+{
+	for (const auto& [facts, at] : LET_UP) {
+		Body body;
+		CHECK(body.Step({}, T0) == Act::kLay);
+		body.Lower();
+		CHECK(body.value == 0);  // none of ours in the save
+		body.Over(facts, at);
+	}
 }
 
 TEST("knock rules: a kill move's victim is let go of when its cell unloads, its value owed back")

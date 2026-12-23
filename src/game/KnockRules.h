@@ -783,8 +783,8 @@ namespace KnockRules
 		{
 			kNone,
 			kLay,    // laid down, its value raised (first, and again after a save)
-			kLetUp,  // its value taken back: it gets up, held until it stands
-			kEnd,    // let go of: its value taken back if Raised
+			kLetUp,  // it gets up, held until it stands: TakeBack
+			kEnd,    // let go of: TakeBack
 		};
 
 		struct Facts
@@ -801,7 +801,8 @@ namespace KnockRules
 		explicit MoveHold(Clock::time_point a_now) :
 			since(a_now), moveEnd(a_now) {}
 
-		// Its tick. What it says is done by the caller, always.
+		// Its tick. What it says is done by the caller, always; its value is lowered only where TakeBack says so (it may have
+		// none: let up before it was laid, or since a save).
 		[[nodiscard]] Act Step(const Facts& a_facts, Clock::time_point a_now)
 		{
 			if (a_facts.dead || !a_facts.loaded || a_facts.ours) {
@@ -816,7 +817,6 @@ namespace KnockRules
 			}
 			if (a_facts.nobodys || (a_facts.aliveAt && *a_facts.aliveAt - moveEnd >= ALIVE_FOR) || a_now - since >= MAX_DOWN) {
 				letUpAt = a_now;
-				raised = false;
 				return Act::kLetUp;
 			}
 			if (!raised) {
@@ -826,7 +826,7 @@ namespace KnockRules
 			return Act::kNone;
 		}
 
-		// Its value is to be taken back now, for a save or for good: whether it is up. Down again at the next Step.
+		// Its value is to be taken back now, for a save or for good: whether it is up. Down again at the next Step, unless let up.
 		[[nodiscard]] bool TakeBack() { return std::exchange(raised, false); }
 
 		[[nodiscard]] bool Raised() const { return raised; }
