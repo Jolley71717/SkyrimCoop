@@ -527,3 +527,34 @@ TEST("rewards: a load that failed drops no reward that waits, and forgets nothin
 		CHECK(!body.substr(0, back).contains(word));
 	}
 }
+
+TEST("quests: a load that failed announces no new world to the friends and asks for nothing again; one that worked does, as ever")
+{
+	// A host's new world (kQuestReset) has every friend drop the rewards that wait there and start its jobs over. The code runs only
+	// in the game, so it is held where it is written.
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
+	CHECK(main.contains("QuestSync::AfterLoad(a_msg->data != nullptr);"));
+	CHECK(main.contains("QuestSync::AfterLoad(true);"));  // a new game
+	CHECK(!main.contains("QuestSync::AfterLoad();"));
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestSync.cpp"));
+	const auto from = code.find("void AfterLoad(bool a_worked)");
+	REQUIRE(from != std::string::npos);
+	const auto body = code.substr(from, code.find("\n\t}\n", from) - from);
+	const std::string_view failed = "if (!a_worked) {\n\t\t\treturn;\n\t\t}\n";
+	const auto             back = body.find(failed);
+	REQUIRE(back != std::string::npos);
+	const auto before = body.substr(0, back);
+	const auto after = body.substr(back + failed.size());
+	// What a load that worked does, all of it after that return and in this order; a failed one does none of it.
+	std::size_t at = 0;
+	for (const std::string_view does : { "Forget();", "seen.clear();", "TakeLoadedRuns();", "follower.Loaded(saved);", "if (ourId != 0) {", "view.Clear();", "rebase = true;",
+			 "if (host) {", "sayWorld = true;", "follower.Forsake();", "} else {", "askAgain = true;", "follower.Arm(Clock::now());", "NoteRan();" }) {
+		CHECK(!before.contains(does));
+		const auto found = after.find(does, at);
+		CHECK(found != std::string::npos);
+		at = found == std::string::npos ? at : found + does.size();
+	}
+	CHECK(!after.contains("a_worked"));  // nothing more hangs on it
+}
