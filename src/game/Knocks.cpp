@@ -756,6 +756,7 @@ namespace Knocks
 				case KnockRules::MoveHold::Act::kNone:
 					return false;
 				case KnockRules::MoveHold::Act::kLay:
+					Pairs::VictimLaid(actor.get());
 					Paralyse(actor.get());
 					++counts.moveLaid;
 					logs::info("Knocks: copy {:08X}, killed in a friend's kill move, is down until its runner's word", a_laid.id);
@@ -1171,6 +1172,8 @@ namespace Knocks
 			Publish();
 		}
 	}
+
+	bool LaidByMove(RE::FormID a_copy) { return std::ranges::find(laid, a_copy, &Laid::id) != laid.end(); }
 
 	void StayDown(RE::FormID a_copy)
 	{

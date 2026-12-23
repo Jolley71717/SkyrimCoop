@@ -1056,6 +1056,15 @@ TEST("copy health: our player's kill counts however late its hit event; a kill b
 	CHECK(other.counts.sent == 0u);
 }
 
+TEST("copy health: its runner's death kills a copy laid down by a friend's kill move at once, though that move never ended here")
+{
+	Run r;
+	r.Look({ .share = 1.0f });
+	CHECK(r.Look({ .share = 1.0f, .inKillMove = true, .laid = true }).what == Do::kNothing);  // no word yet
+	r.copy.Died();
+	CHECK(r.Look({ .share = 1.0f, .inKillMove = true, .laid = true }).what == Do::kKill);
+}
+
 TEST("copy health: its runner's death kills a copy, after any kill move it is in, and again if the game did not take it")
 {
 	Run r;

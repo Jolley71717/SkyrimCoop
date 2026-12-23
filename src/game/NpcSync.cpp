@@ -426,7 +426,8 @@ namespace NpcSync
 
 		bool NotifyHook(RE::IAnimationGraphManagerHolder* a_this, const RE::BSFixedString& a_event)
 		{
-			if (RemotePlayers::HoldsOffSheathe(static_cast<RE::TESObjectREFR*>(a_this), a_event.c_str()) ||
+			if (Pairs::KeptFromAttacker(static_cast<RE::TESObjectREFR*>(a_this)->GetFormID(), a_event.c_str()) ||
+				RemotePlayers::HoldsOffSheathe(static_cast<RE::TESObjectREFR*>(a_this), a_event.c_str()) ||
 				RemotePlayers::KeepsDriven(static_cast<RE::TESObjectREFR*>(a_this), a_event.c_str())) {
 				return false;
 			}
@@ -2866,6 +2867,7 @@ namespace NpcSync
 				const CopyHealth::Seen seen{ .share = CopyHealth::ShareOf(HealthOf(actor.get()), max),
 					.dead = dead,
 					.inKillMove = actor->IsInKillMove(),
+					.laid = Knocks::LaidByMove(one.id),
 					.crashing = one.crashing,
 					.floor = 1.0f / max,
 					.ourDamage = OursOn(actor.get(), max),

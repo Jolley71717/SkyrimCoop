@@ -72,6 +72,7 @@ namespace CopyHealth
 		float share = 1;
 		bool  dead = false;
 		bool  inKillMove = false;
+		bool  laid = false;      // laid down by a friend's kill move, its kill held (Knocks::StayDown): only its runner's word is wanting
 		bool  crashing = false;  // its runner's body still crashes (NpcRules::Crash): its death waits
 		float floor = 0;
 		std::optional<OurDamage> ourDamage;
@@ -301,7 +302,8 @@ namespace CopyHealth
 			if (runnerDead) {
 				// Its runner's NPC is dead: the copy dies too, once out of any kill move (the move kills it itself), and once its
 				// runner's body, shot down in flight, lies still (it is killed where that body came to rest).
-				if (a_seen.dead || a_seen.inKillMove || a_seen.crashing) {
+				// (One laid down has had the move's own kill, held here: the word waits for no end of the move.)
+				if (a_seen.dead || (a_seen.inKillMove && !a_seen.laid) || a_seen.crashing) {
 					return {};
 				}
 				if (killTried && a_now - *killTried < KILL_AGAIN) {
