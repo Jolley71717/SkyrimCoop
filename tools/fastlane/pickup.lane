@@ -3,7 +3,7 @@
 # minutes.
 #   tools\fastlane\fastlane.ps1 pickup
 # Stand anywhere: the lane jumps to Esbern's vault in Riften, then to Riverwood (coc and player.moveto, set-up). Load a
-# save after it: three loose things and a plant are gone. It writes and loads a save of its own, SkyrimCoopLaneHeld, and no
+# save after it: four loose things and a plant are gone. It writes and loads a save of its own, SkyrimCoopLaneHeld, and no
 # other.
 title a loose thing one player picks up goes out of the other's world, and a harvest is told
 
@@ -19,7 +19,10 @@ set THEIRS 'pickups pick item 1500' 'ref=([0-9A-F]{8})' -- the nearest loose thi
 set THEIRBASE 'pickups ref $THEIRS' 'base=([0-9A-F]{8})'
 dev pickups ref $THEIRS
 expect reply 'inworld=1' -- in our world until then (engine state)
-bot friend --do 5:pickup:$THEIRS:$THEIRBASE --seconds 300 -- the friend takes it
+set X 'where' 'pos=\(([-0-9.]+),' -- the friends stand here, by our player, unless said otherwise
+set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
+set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+bot friend --cell 0003B696 --worldspace 0 --x $X --y $Y --z $Z --do 5:pickup:$THEIRS:$THEIRBASE --seconds 300 -- the friend takes it
 wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
 wait 8
 need game
@@ -57,7 +60,7 @@ wait 2
 set BOTH 'pickups' ' bothTook=([0-9]+) '
 dev pickups late 10
 expect reply 'late=10'
-bot first --do 1:pickup:$TIE:$TIEBASE --seconds 25 -- another friend takes it
+bot first --cell 0003B696 --worldspace 0 --x $X --y $Y --z $Z --do 1:pickup:$TIE:$TIEBASE --seconds 25 -- another friend takes it
 wait until bot:friend 'player [0-9]+ took $TIE' 7 -- the session has it as theirs
 dev pickups ref $TIE
 expect reply 'inworld=1' -- our game has not heard of it
@@ -104,12 +107,40 @@ expect engine 14 3d == 1 60
 wait 6
 dev pickups ref $HELD
 expect reply 'inworld=1 .*persistent=0 carried=1' -- it lies there, no quest holds it, and the save knows it was taken
-bot third --do 1:pickup:$HELD:$HELDBASE --seconds 15 -- a friend takes theirs
+bot third --cell 0003B696 --worldspace 0 --x $X --y $Y --z $Z --do 1:pickup:$HELD:$HELDBASE --seconds 15 -- a friend takes theirs
 wait until bot:friend 'player [0-9]+ took $HELD' 10 -- the session has it
 wait 4
 dev pickups ref $HELD
 expect reply 'inworld=1' -- ours still lies where we put it (red without the rule)
 expect bot:friend count 'player $ME took $HELD' == 0 -- and our take of it was never told
+
+# A friend takes a thing in a room our player is not in and our game does not hold: nothing can be done to it here yet. It is
+# gone as our player comes there. The game keeps the rooms it has just left, where the thing would go at once, so they are let
+# go first (PurgeCellBuffers) and the reference is seen to be none.
+step away
+need game
+set AWAY 'pickups pick item 1500' 'ref=([0-9A-F]{8})' -- one more loose thing
+set AWAYBASE 'pickups ref $AWAY' 'base=([0-9A-F]{8})'
+dev pickups ref $AWAY
+expect reply 'found=1 .*inworld=1 ' -- in our world as our player leaves (engine state)
+dev console coc WarehousePrefabs -- set-up: our player elsewhere
+wait 6
+expect engine 14 3d == 1 60
+dev console PurgeCellBuffers -- set-up: the rooms left are let go
+wait 4
+dev pickups ref $AWAY
+expect reply 'found=0 ' -- our game does not hold it (engine state)
+bot taker --cell 0003B696 --worldspace 0 --x $X --y $Y --z $Z --do 1:pickup:$AWAY:$AWAYBASE --seconds 20 -- a friend takes it there
+wait until bot:friend 'player [0-9]+ took $AWAY' 10 -- the session has it
+wait 3
+dev pickups ref $AWAY
+expect reply 'found=0 ' -- still nothing here to take out
+dev console coc RiftenEsbernsVault -- our player comes there
+wait 6
+expect engine 14 3d == 1 60
+wait 4
+dev pickups ref $AWAY
+expect reply 'found=1 .*inworld=0 disabled=1 ' -- the thing is there no more (engine state)
 
 # A weapon off a rack is a persistent reference: the same one again when it is put down. What a friend takes of it in their
 # world must leave alone the one our player has taken and put down here (their shelf at home).
@@ -133,7 +164,7 @@ expect reply 'dropped ref=$KEPT' -- it is the same reference (engine state)
 wait 3
 dev pickups ref $KEPT
 expect reply 'inworld=1'
-bot second --do 1:pickup:$KEPT:$KEPTBASE --seconds 25 -- a friend takes theirs
+bot second --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --do 1:pickup:$KEPT:$KEPTBASE --seconds 25 -- a friend takes theirs
 wait until bot:friend 'player [0-9]+ took $KEPT' 10 -- the session has it, as from a game before 0.3.1
 wait 4
 dev pickups ref $KEPT
