@@ -566,6 +566,30 @@ TEST("ride server: a takeover with no release waits for nothing: the server ends
 	CHECK(JoinerHears(f, 3) == std::vector<Ride>({ NpcOn(SOLDIER, HORSE) }));
 }
 
+TEST("ride server: a made NPC its maker says gone rides no more, at once, and the next one under its id rides nothing")
+{
+	Fixture f(Waits(1h));
+	AllIn(f, 2);
+	Protocol::MadeSource source;
+	source.made = source.pick = 0x000E5F1C;
+	source.body = Protocol::BODY_PERSON;
+	source.worldspace = 0x3C;
+	source.flags = static_cast<std::uint8_t>(Protocol::kMadeByAlias);
+	source.quest = 0x00039F82;
+	source.alias = 3;
+	const Protocol::NpcKey adas{ 0xFF000801, 1 };
+	auto                   gone = source;
+	gone.flags = static_cast<std::uint8_t>(gone.flags | Protocol::kMadeGone);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { { adas, source } } }));
+	Says(f, 1, NpcOn(adas, HORSE));
+	REQUIRE(f.fake->Settle());
+	REQUIRE(RidesTo(f, 2) == std::vector<Ride>({ NpcOn(adas, HORSE) }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { { adas, gone }, { adas, source } } }));  // and another one under its id
+	REQUIRE(f.fake->Settle());
+	CHECK(RidesTo(f, 2) == std::vector<Ride>({ NpcOff(adas) }));
+	CHECK(JoinerHears(f, 3).empty());
+}
+
 TEST("ride server: a made NPC merged into its twin in the saddle rides no more")
 {
 	Fixture f(Waits(200ms));
@@ -1148,6 +1172,17 @@ TEST("ride dismount gate: why the engine's way off would refuse a rider, in the 
 	for (const auto block : { DB::kNone, DB::kNotOn, DB::kBusy, DB::kNoMount, DB::kMountInAir, DB::kJump }) {
 		CHECK(RideRules::DismountBlockName(block) != "?");
 	}
+}
+
+TEST("ride book: a spawn's end ends its ride, and only its own; a sit's book does the same")
+{
+	RideBook::Book          book;
+	const Protocol::NpcKey  rider{ 0xFF000900, 1 };
+	const auto              all = [](const Protocol::NpcKey&) { return true; };
+	REQUIRE(book.Take(1, { NpcOn(rider, HORSE), NpcOn(SOLDIER, OTHER_HORSE) }, all).size() == 2u);
+	CHECK(book.Gone(rider) == std::vector<Ride>({ NpcOff(rider) }));
+	CHECK(book.Gone(rider).empty());
+	CHECK(book.All() == std::vector<Ride>({ NpcOn(SOLDIER, OTHER_HORSE) }));
 }
 
 TEST("ride order: a carriage's horse is never picked, however near")

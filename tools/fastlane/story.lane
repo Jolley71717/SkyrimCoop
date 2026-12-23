@@ -9,7 +9,7 @@ title in Helgen a friend gets none of the session's quests; out of it, their sto
 step setup
 need game
 dev keeps awards off -- this PC's player gets no achievement for a test
-expect reply 'awards=off asked=1 exit=1 '
+need reply 'awards=off asked=1 exit=1 '
 dev session leave
 wait 3
 bot ben --radius 200 --script '$LANES\story.bot' --seconds 400 -- a session far into the story

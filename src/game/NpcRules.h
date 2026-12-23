@@ -11,8 +11,10 @@
 #include <deque>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // What each game decides about the NPCs near its player (docs/DESIGN.md, "NPCs"): which to ask to run and which to let
@@ -423,10 +425,116 @@ namespace NpcRules
 	// moved in their game, was seen by nobody else.
 	struct Ours
 	{
-		bool drawn = false;   // on, in a cell, its 3D loaded
-		bool coming = false;  // on and in an attached cell, its 3D not loaded yet: drawn in a moment
+		bool drawn = false;   // on, its 3D loaded, in a cell of the scene
+		bool coming = false;  // on, its 3D not loaded or its cell not in the scene yet: drawn in a moment
 		bool dead = false;
 	};
+	// What is read of ours for that. Its 3D alone says nothing: a cell our player left is only taken out of the scene
+	// (TESObjectCELL::Detach, +2C73B0, ID 19130; SE +26C5D0, ID 18655: its state from attached to unattached) and kept in the
+	// game's cell buffer with its actors and their 3D, seen by nobody. A friend's follower whose home we had just left, or who
+	// left it with both of us, was held to be shown by that one.
+	struct OursRead
+	{
+		bool on = false;  // in memory, in a cell, neither deleted nor switched off
+		bool has3D = false;
+		bool attached = false;   // its cell is in the scene
+		bool attaching = false;  // and is being put there
+		bool overHere = false;   // outside, over an attached cell of our player's worldspace: its own was let go under it as it was moved along (CellKeep)
+		bool dead = false;
+		Clock::duration waited{};  // how long it has been coming
+	};
+	// How long a copy waits for ours that is coming: one whose 3D never comes though its cell is here would hide the friend's.
+	inline constexpr auto OURS_WAITS = 5s;
+	[[nodiscard]] constexpr Ours OursHere(const OursRead& a_read)
+	{
+		const bool drawn = a_read.on && a_read.has3D && (a_read.attached || a_read.overHere);
+		return { .drawn = drawn, .coming = a_read.on && !drawn && (a_read.attached || a_read.attaching) && a_read.waited < OURS_WAITS, .dead = a_read.dead };
+	}
+	// Whether this game has an NPC of the load order to run (Scan). The same question from the other side: the engine keeps an
+	// actor that has its 3D in middle-high process though its cell was only let go into the buffer (Actor's process level,
+	// +688E40, ID 37503; SE +5E4380, ID 36503), so the process lists alone still held one whose home our player had just left. It
+	// stayed ours to run there, seen by nobody, and a friend's game that has it elsewhere was never asked for it.
+	// What keeps one there ours a while longer: it follows our player, or fought them just now, and may come after them through
+	// the door; or, run by us, it is in the middle of something that must end in one game.
+	struct Held
+	{
+		bool followsUs = false;
+		bool runHere = false;   // this game runs it; the rest counts only then
+		bool fighting = false;  // our player fought it within FIGHT_HOLD
+		bool ridden = false;    // by our player or an NPC we run: a mount goes with its rider
+		bool inPair = false;    // a kill move or another pair, or a kill of one still owed
+		bool crashing = false;  // a flyer's body still falls
+		bool deathOwed = false;  // it died there, and the session was not told (LeftBehind); whoever runs it
+	};
+	[[nodiscard]] constexpr bool HereToRun(const OursRead& a_read, const Held& a_held)
+	{
+		const auto ours = OursHere(a_read);
+		const bool held = a_held.followsUs || a_held.deathOwed || (a_held.runHere && (a_held.fighting || a_held.ridden || a_held.inPair || a_held.crashing));
+		return a_read.on && a_read.has3D && (ours.drawn || ours.coming || held);
+	}
+	// The NPCs of a cell our player left that the engine still keeps in its buffer. One that was alive as we left and dies there
+	// is this game's to say while nobody runs it, as it was when the NPC was still ours to run. Asked for as a fight until it is
+	// said, or for AWAY_DEATH_FOR (the server refuses it: a friend's follower, one a friend fights).
+	// A friend who runs it alive has the word on it, unless the kill is one only this game knows of (Kill). Any other death there
+	// gives way to them, and ours is raised as we come back: the engine goes on with the fights in that buffer (an actor not in high process
+	// fights by its "LowCombat" tree, +563850, ID 33271; SE +500080), where a chance is rolled and a hit dealt with no swing
+	// (+8B2D00, ID 49044; SE +808110, ID 48029), so the beasts of a plain kill each other while nobody looks. That is no word on
+	// the fight a friend standing there sees.
+	inline constexpr auto AWAY_DEATH_FOR = 30s;
+	// What the last kill of one here was, as the kill hook saw it.
+	struct Kill
+	{
+		bool noBlow = false;  // no blow explains it: a script's (a quest's that waits on it), the console's
+		bool ours = false;    // our player dealt it
+	};
+	class LeftBehind
+	{
+	public:
+		// At each scan, for one not here to run otherwise. a_aliveUnrun: this game last had it alive with no other game running
+		// it (Loaded::aliveUnrun). a_friendRuns: another game runs it now. a_said: the session has it dead.
+		// Whether its death is owed.
+		[[nodiscard]] bool Owes(std::uint32_t a_id, bool a_dead, bool a_aliveUnrun, Kill a_kill, bool a_friendRuns, bool a_said, Clock::time_point a_now)
+		{
+			seen.insert(a_id);
+			if (!a_dead) {
+				left[a_id].reset();
+				return false;
+			}
+			auto it = left.find(a_id);
+			const bool theirs = a_friendRuns && !a_kill.noBlow && !a_kill.ours;
+			if (a_said || theirs || (it == left.end() && !a_aliveUnrun)) {
+				left.erase(a_id);
+				return false;  // told, the word of the friend who has it alive, or dead before we left
+			}
+			if (it == left.end()) {
+				it = left.emplace(a_id, std::nullopt).first;
+			}
+			if (!it->second) {
+				it->second = a_now;
+			}
+			return a_now - *it->second < AWAY_DEATH_FOR;
+		}
+		// After each scan: one it did not ask of is here again, or out of the buffer.
+		void ScanDone()
+		{
+			std::erase_if(left, [&](const auto& a_one) { return !seen.contains(a_one.first); });
+			seen.clear();
+		}
+		void Clear()
+		{
+			left.clear();
+			seen.clear();
+		}
+
+	private:
+		std::map<std::uint32_t, std::optional<Clock::time_point>> left;  // since when it is dead there: none, alive
+		std::set<std::uint32_t>                                   seen;
+	};
+	// Whether a body another game does not have as ours is this game's to say (asked for as a fight, said once granted).
+	[[nodiscard]] constexpr bool SaysDeath(bool a_owned, bool a_aliveUnrun, bool a_sessionDead, bool a_deathOwed)
+	{
+		return !a_sessionDead && (a_deathOwed || (!a_owned && a_aliveUnrun));
+	}
 	enum class ShownBy
 	{
 		kOurs,
@@ -444,6 +552,14 @@ namespace NpcRules
 			return ShownBy::kPlaced;
 		}
 		return a_ours.drawn ? ShownBy::kOurs : a_changed ? ShownBy::kNobody : a_ours.coming ? ShownBy::kWaits : ShownBy::kPlaced;
+	}
+	// Whether the game may give an actor its base's own scripts as it is made or made ready again (TESInitScriptEvent, sent in
+	// the placing call itself). Not a copy of a load-order NPC, while it is placed (a_placing) or since (a_placed): its base is
+	// one of a kind, its scripts tell its story (a quest's stage at its death, a global, a rented room, a body cleaned away),
+	// and our own runs them once, when the session's word reaches it. Told by what the copy is, so any mod's scripts are covered.
+	[[nodiscard]] constexpr bool TakesScripts(bool a_placing, bool a_placed)
+	{
+		return !a_placing && !a_placed;
 	}
 	// How many such copies are placed in one tick (a friend coming with a whole party places them over a few).
 	inline constexpr std::size_t PLACED_A_TICK = 2;
@@ -797,6 +913,118 @@ namespace NpcRules
 	{
 		return (!a_nobody || !a_fresh || a_gone) && !a_keepBody;
 	}
+
+	// Whether a spawn's key is another NPC's now: the engine gives a run-time form id out again. The spawner says the old one
+	// gone and runs one under the key again, or its own word of the NPC's base changed (one it only let go of, deleted since).
+	// The spawner's word alone: another game that runs it reads the base off its own copy. The copy that shows the old one
+	// goes then, a body too, and a new one is placed. One of the same base with no word of the old one's end is not known here.
+	class KeyHolder
+	{
+	public:
+		// It is run (again); a_gone: it was said gone, and its copy still stands here.
+		[[nodiscard]] static constexpr bool Granted(bool a_gone, bool a_placedByUs) { return a_gone && a_placedByUs; }
+
+		// A state of it, from a_runner of a spawn of a_spawner's: true once when it is another NPC than the one before.
+		bool Said(std::uint32_t a_base, std::uint32_t a_runner, std::uint32_t a_spawner)
+		{
+			if (a_spawner == 0 || a_runner != a_spawner || a_base == 0) {
+				return false;
+			}
+			const auto was = std::exchange(base, a_base);
+			return was != 0 && was != a_base;
+		}
+
+	private:
+		std::uint32_t base = 0;  // as its spawner last said
+	};
+
+	// A spawn of ours this game let go of as it unloaded (ClaimWhy::kRelease), or ours of the world a load has replaced: it may
+	// be deleted while nobody looks, and its form id given to the next spawn, so its end is said then, before the next one is.
+	struct LeftSpawn
+	{
+		std::uint32_t base = 0;  // as it was let go of (0: one no other game knows)
+		bool          dead = false;
+
+		// a_there: its handle still finds it, not deleted. a_idHeld: the engine would not give its id out now (a form has it, or
+		// the save's records keep an unloaded one's). a_baseNow, a_deadNow: the NPC loaded under its id now (none: none is; 0: a base no other game knows).
+		// One of the same base, no less alive, is taken for the same one loaded again.
+		[[nodiscard]] constexpr bool Ended(bool a_there, bool a_idHeld, std::optional<std::uint32_t> a_baseNow, bool a_deadNow) const
+		{
+			if (a_there) {
+				return false;
+			}
+			if (!a_idHeld) {
+				return true;
+			}
+			return a_baseNow && ((*a_baseNow != 0 && base != 0 && *a_baseNow != base) || (dead && !a_deadNow));
+		}
+	};
+
+	// Those watched, by form id. An NPC found under such an id is judged as it is seen (Seen), shared or not, before anything is
+	// said of it: an end said later would end the new one in every book.
+	template <class Handle>
+	class LeftSpawns
+	{
+	public:
+		static constexpr std::size_t MOST = Protocol::MAX_NPCS;
+
+		void Leave(std::uint32_t a_id, Handle a_handle, LeftSpawn a_was)
+		{
+			if (watched.size() < MOST || watched.contains(a_id)) {
+				watched[a_id] = { a_handle, a_was };
+			}
+		}
+		// A load: every reference is another one now.
+		void WorldGone()
+		{
+			for (auto& [id, one] : watched) {
+				one.handle = {};
+			}
+		}
+		// The NPC a_handle is loaded under a_id. True: it is another one, and the old one's end is to be said first. The same one
+		// stays watched as it is now: it may not be shared again (a body is not), and end later all the same.
+		bool Seen(std::uint32_t a_id, Handle a_handle, std::uint32_t a_base, bool a_dead)
+		{
+			const auto it = watched.find(a_id);
+			if (it == watched.end()) {
+				return false;
+			}
+			auto& [handle, was] = it->second;
+			if (was.Ended(handle == a_handle, true, a_base, a_dead)) {
+				watched.erase(it);
+				return true;
+			}
+			handle = a_handle;
+			was = { a_base != 0 ? a_base : was.base, a_dead };
+			return false;
+		}
+		void Forget(std::uint32_t a_id) { watched.erase(a_id); }
+		// The ones not seen that are no more. a_waits(id): not to be judged yet; a_there(id, handle); a_held(id): see Ended.
+		std::vector<std::uint32_t> Ends(auto a_waits, auto a_there, auto a_held)
+		{
+			std::vector<std::uint32_t> out;
+			std::erase_if(watched, [&](const auto& a_entry) {
+				const auto& [id, one] = a_entry;
+				const bool there = a_there(id, one.handle);
+				if (a_waits(id) || !one.was.Ended(there, there || a_held(id), std::nullopt, false)) {
+					return false;
+				}
+				out.push_back(id);
+				return true;
+			});
+			return out;
+		}
+		void                      Clear() { watched.clear(); }
+		[[nodiscard]] std::size_t Size() const { return watched.size(); }
+
+	private:
+		struct One
+		{
+			Handle    handle{};
+			LeftSpawn was;
+		};
+		std::map<std::uint32_t, One> watched;
+	};
 
 	// A spawn's copy placed here blocked to activation (a living one is nothing to say to here) has the block lifted once it
 	// lies dead, to be searched. Should it live again (raised in its runner's game, then here: CopyHealth's kRevive), the

@@ -18,6 +18,7 @@
 #include <cmath>
 #include <format>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -40,7 +41,7 @@ namespace Knocks
 		std::atomic<std::uint32_t> ourId{ 0 };
 
 		// ---- actors held by knocks here: written by the tick, read by the update hooks with no lock ----
-		PeaceRules::IdSet<KnockRules::MAX_HELD> heldIds;
+		PeaceRules::IdSet<2 * KnockRules::MAX_HELD> heldIds;  // knocked, and laid down by a kill move
 		std::atomic<bool>                       anyHeld{ false };
 		std::atomic<std::uint64_t>              eventsKept{ 0 };
 
@@ -84,6 +85,19 @@ namespace Knocks
 		};
 		std::vector<Hold> holds;
 
+		// The copies killed in a friend's kill move, down until their runner's word (KnockRules::MoveHold).
+		struct Laid
+		{
+			RE::ActorHandle      handle;
+			RE::FormID           id = 0;
+			Protocol::NpcKey     npc;
+			KnockRules::MoveHold hold;
+			Clock::time_point    since;
+		};
+		std::vector<Laid>       laid;
+		std::mutex              toLayLock;
+		std::vector<RE::FormID> toLay;  // under toLayLock: asked by the kill hook (any thread), laid by the next tick
+
 		constexpr float KEPT = KnockRules::KEPT;  // what a kept actor's Paralysis value is raised by
 
 		KnockRules::Watch         ours;     // our player's and our NPCs' knocks
@@ -122,6 +136,7 @@ namespace Knocks
 			std::uint64_t keptDown = 0, letUp = 0, ended = 0, noTake = 0, gaveUp = 0, released = 0, died = 0, handedOver = 0, holdFull = 0;
 			std::uint64_t alliesSpared = 0, nativeCopies = 0, nativeStandIns = 0, asked = 0, askHeard = 0, askApplied = 0, savedBack = 0;
 			std::uint64_t askedParalysis = 0, askUpSent = 0, quietLetGo = 0;
+			std::uint64_t moveLaid = 0, moveLetUp = 0, moveDied = 0, moveEnded = 0;
 			std::uint64_t paraApplied = 0, paraMore = 0, askUpHeard = 0, askLetUp = 0, askGaveUp = 0, askLeft = 0;
 			float         restGapLast = -1.0f, restGapMax = -1.0f, speedLast = -1.0f, wantedLast = -1.0f;
 		};
@@ -224,20 +239,44 @@ namespace Knocks
 		void Publish()
 		{
 			std::vector<std::uint32_t> ids;
-			ids.reserve(holds.size());
+			ids.reserve(holds.size() + laid.size());
 			for (const auto& hold : holds) {
 				ids.push_back(hold.id);
 			}
-			if (!heldIds.Assign(ids)) {
-				logs::warn("Knocks: more actors held by knocks than {}: the rest are placed by their states", KnockRules::MAX_HELD);
+			for (const auto& one : laid) {
+				if (std::ranges::find(ids, one.id) == ids.end()) {
+					ids.push_back(one.id);
+				}
 			}
-			anyHeld.store(!holds.empty(), std::memory_order_release);
+			if (!heldIds.Assign(ids)) {
+				logs::warn("Knocks: more actors held by knocks than {}: the rest are placed by their states", 2 * KnockRules::MAX_HELD);
+			}
+			anyHeld.store(!ids.empty(), std::memory_order_release);
 		}
 
 		Hold* HoldOf(RE::FormID a_id)
 		{
 			const auto it = std::ranges::find(holds, a_id, &Hold::id);
 			return it != holds.end() ? &*it : nullptr;
+		}
+
+		// The value a copy laid down by a kill move has of ours taken back, when it has one (the actor still the one).
+		bool TakeBack(Laid& a_laid)
+		{
+			if (!a_laid.hold.TakeBack()) {
+				return false;
+			}
+			if (const auto actor = a_laid.handle.get(); actor && actor->GetFormID() == a_laid.id) {
+				EndParalysis(actor.get());
+			}
+			return true;
+		}
+
+		// What of an actor's Paralysis value is there because a kill move laid it down.
+		float LaidValue(RE::FormID a_id)
+		{
+			const auto it = std::ranges::find(laid, a_id, &Laid::id);
+			return it != laid.end() && it->hold.Raised() ? KEPT : 0.0f;
 		}
 
 		// Its paralysis of ours ended, when it has one (the actor still the one held).
@@ -334,6 +373,17 @@ namespace Knocks
 			}
 			counts.released += holds.size();
 			holds.clear();
+			for (auto& one : laid) {
+				if (a_giveBack) {
+					TakeBack(one);
+				}
+			}
+			counts.moveEnded += laid.size();
+			laid.clear();
+			{
+				std::scoped_lock l{ toLayLock };
+				toLay.clear();
+			}
 			quiet.Clear();
 			Publish();
 		}
@@ -402,8 +452,8 @@ namespace Knocks
 			for (const auto& one : shown) {
 				const auto id = one.actor->GetFormID();
 				auto*      hold = HoldOf(id);
-				if ((hold && hold->from != From::kNative) || one.actor->IsDead() || !one.actor->Is3DLoaded()) {
-					continue;  // a friend's knock played here (or joined): not this world's
+				if ((hold && hold->from != From::kNative) || one.actor->IsDead() || !one.actor->Is3DLoaded() || std::ranges::find(laid, id, &Laid::id) != laid.end()) {
+					continue;  // a friend's knock played here (or joined), or a kill move's end: not this world's
 				}
 				const auto phase = KnockRules::PhaseOf(KnockStateOf(one.actor.get()));
 				if (!hold && !quiet.Native(id, phase, a_now)) {
@@ -666,6 +716,75 @@ namespace Knocks
 			}
 		}
 
+		// The copies killed in a friend's kill move: laid down where the kill was held, and down until their runner's word.
+		void TendLaid(Clock::time_point a_now)
+		{
+			std::vector<RE::FormID> asked;
+			{
+				std::scoped_lock l{ toLayLock };
+				asked.swap(toLay);
+			}
+			bool changed = false;
+			for (const auto id : asked) {
+				const auto actor = RE::TESForm::LookupByID<RE::Actor>(id);
+				const auto npc = actor ? NpcSync::KeyOf(actor) : std::nullopt;
+				if (!npc || actor->IsDead() || laid.size() >= KnockRules::MAX_HELD || std::ranges::find(laid, id, &Laid::id) != laid.end()) {
+					continue;  // its runner's word came first, or it lies already (a clip can ask for the kill twice)
+				}
+				laid.push_back({ .handle = actor->GetHandle(), .id = id, .npc = *npc, .hold = KnockRules::MoveHold{ a_now }, .since = a_now });
+				changed = true;
+			}
+			std::erase_if(laid, [&](Laid& a_laid) {
+				const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(a_now - a_laid.since).count();
+				const auto actor = a_laid.handle.get();
+				if (!actor || actor->GetFormID() != a_laid.id) {
+					++counts.moveEnded;
+					changed = true;
+					return true;  // gone (its value went with it)
+				}
+				const auto phase = KnockRules::PhaseOf(KnockStateOf(actor.get()));
+				const auto runner = NpcSync::RunnerOf(a_laid.npc);
+				const auto act = a_laid.hold.Step({ .dead = actor->IsDead(),
+													  .loaded = actor->Is3DLoaded(),
+													  .ours = runner == ourId.load(),
+													  .nobodys = runner == 0,
+													  .inMove = Pairs::Held(actor.get()),
+													  .standing = phase == Phase::kStanding,
+													  .aliveAt = NpcSync::NewestStateAt(a_laid.npc) },
+					a_now);
+				switch (act) {
+				case KnockRules::MoveHold::Act::kNone:
+					return false;
+				case KnockRules::MoveHold::Act::kLay:
+					Pairs::VictimLaid(actor.get());
+					Paralyse(actor.get());
+					++counts.moveLaid;
+					logs::info("Knocks: copy {:08X}, killed in a friend's kill move, is down until its runner's word", a_laid.id);
+					return false;
+				case KnockRules::MoveHold::Act::kLetUp:
+					TakeBack(a_laid);
+					++counts.moveLetUp;
+					logs::info("Knocks: copy {:08X} let up {} ms after a friend's kill move: {}", a_laid.id, ms, runner == 0 ? "nobody runs it" : "it lives in its runner's game, or no word came");
+					return false;
+				case KnockRules::MoveHold::Act::kEnd:
+					break;
+				}
+				TakeBack(a_laid);
+				if (actor->IsDead()) {
+					++counts.moveDied;
+					logs::info("Knocks: copy {:08X} died where a friend's kill move laid it, {} ms after", a_laid.id, ms);
+				} else {
+					++counts.moveEnded;
+					quiet.LetGo(a_laid.id, phase != Phase::kStanding, a_now);  // still down: no knock of this world's
+				}
+				changed = true;
+				return true;
+			});
+			if (changed) {
+				Publish();
+			}
+		}
+
 		// The actors held here, each let go when its knock is over.
 		void Tend(Clock::time_point a_now)
 		{
@@ -693,7 +812,7 @@ namespace Knocks
 				}
 				// A paralysis asked of its runner: once the copy's own paralysis is over here, its runner lets its NPC up
 				// (which says it up, and the copy follows).
-				if (a_hold.askUpOwed && KnockRules::OwnParalysisOver(ParalysisOf(actor.get()), a_hold.kept)) {
+				if (a_hold.askUpOwed && KnockRules::OwnParalysisOver(ParalysisOf(actor.get()) - LaidValue(a_hold.id), a_hold.kept)) {
 					PayAskUp(a_hold, a_now);
 				}
 				const auto state = KnockStateOf(actor.get());
@@ -759,7 +878,8 @@ namespace Knocks
 				"holdFull={} upHeard={} upUnknown={} restGapLast={} restGapMax={} heldNow={} waiting={} late={} dropped={} | native copies={} standIns={} asked={} "
 				"alliesSpared={} askedParalysis={} askUpSent={} quiet={} quietLetGo={} quietSkipped={} "
 				"| asks askHeard={} applied={} askRefused={} paraApplied={} paraMore={} askUpHeard={} askLetUp={} askGaveUp={} askLeft={} askKeptNow={} "
-				"| scale perMagnitude={:.0f} learnt={} ignored={} speedLast={} wantedLast={} | savedBack={} eventsKept={}",
+				"| scale perMagnitude={:.0f} learnt={} ignored={} speedLast={} wantedLast={} | savedBack={} eventsKept={} "
+				"| moves laid={} letUp={} died={} ended={} now={}",
 				ours.Size(), counts.saidDown, counts.saidUp, counts.saidPush, counts.saidParalysis, counts.launchMax, counts.heard,
 				counts.playedPush + counts.playedParalysis, counts.playedPush, counts.playedParalysis, counts.inPlace, verdicts.Others(), counts.failed, counts.joined,
 				counts.took, counts.keptDown, counts.letUp, counts.ended, counts.noTake, counts.gaveUp, counts.released, counts.died,
@@ -770,7 +890,8 @@ namespace Knocks
 				counts.askHeard, counts.askApplied, askVerdicts.Others(), counts.paraApplied, counts.paraMore, counts.askUpHeard, counts.askLetUp, counts.askGaveUp,
 				counts.askLeft, raised.size(), scale.SpeedPerMagnitude(), scale.learnt,
 				scale.ignored, counts.speedLast < 0.0f ? std::string{ "none" } : std::format("{:.0f}", counts.speedLast),
-				counts.wantedLast < 0.0f ? std::string{ "none" } : std::format("{:.0f}", counts.wantedLast), counts.savedBack, eventsKept.load());
+				counts.wantedLast < 0.0f ? std::string{ "none" } : std::format("{:.0f}", counts.wantedLast), counts.savedBack, eventsKept.load(),
+				counts.moveLaid, counts.moveLetUp, counts.moveDied, counts.moveEnded, laid.size());
 		}
 
 		std::string List()
@@ -909,6 +1030,7 @@ namespace Knocks
 		}
 		ApplyAsks(now);
 		TendAsked(now);
+		TendLaid(now);
 		Tend(now);
 		SayOurs(now);
 		WatchNatives(now);
@@ -1000,6 +1122,9 @@ namespace Knocks
 				++counts.savedBack;  // kept down again by the next tick (WantKeptDown)
 			}
 		}
+		for (auto& one : laid) {
+			counts.savedBack += TakeBack(one) ? 1 : 0;  // laid down again by the next tick (TendLaid)
+		}
 		for (auto& [npc, one] : raised) {
 			if (!one.kept) {
 				continue;
@@ -1021,10 +1146,16 @@ namespace Knocks
 
 	void Release(RE::Actor* a_actor)
 	{
-		if (!a_actor || holds.empty()) {
+		if (!a_actor || (holds.empty() && laid.empty())) {
 			return;
 		}
 		const auto id = a_actor->GetFormID();
+		if (const auto it = std::ranges::find(laid, id, &Laid::id); it != laid.end()) {
+			TakeBack(*it);
+			++counts.moveEnded;
+			laid.erase(it);
+			Publish();
+		}
 		const auto before = holds.size();
 		const auto now = Clock::now();
 		quiet.Forget(id);
@@ -1039,6 +1170,16 @@ namespace Knocks
 		if (holds.size() != before) {
 			counts.released += before - holds.size();
 			Publish();
+		}
+	}
+
+	bool LaidByMove(RE::FormID a_copy) { return std::ranges::find(laid, a_copy, &Laid::id) != laid.end(); }
+
+	void StayDown(RE::FormID a_copy)
+	{
+		if (active.load(std::memory_order_relaxed)) {
+			std::scoped_lock l{ toLayLock };
+			toLay.push_back(a_copy);
 		}
 	}
 

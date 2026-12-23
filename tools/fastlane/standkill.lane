@@ -1,0 +1,92 @@
+# No kill move is picked on a friend's stand-in (docs/DESIGN.md, "Kill moves and paired animations"; PairRules::MayPickKill). An
+# enemy our game runs may fight one, and the game itself would have them end it with a kill move: the friend would hear nothing of
+# it, and their stand-in fall. First the idles' own conditions are asked for our player's dagger: on a weak man they give a kill
+# move, on a stand-in just as weak none, though the game says the next blow kills (the hook's line says it was asked and refused).
+# The one that fits the man is played on him, and he dies. Then an enemy fights the stand-in, the game's dice for kill moves set to always. About two minutes.
+#   tools\fastlane\fastlane.ps1 standkill
+# Stand anywhere: the lane jumps to a test hall and brings two men of Riverwood there. Do not save, load a save after it. A step
+# called setup is no verdict on the mod: what is not so there ends the lane (exit 4).
+title an enemy picks no kill move on a friend's stand-in
+
+step setup
+need game
+dev console coc WarehouseBookshelves -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+dev console set killmoverandom to 100 -- set-up: the game's dice always say yes
+dev console set killmove to 1
+dev console tgm
+dev console player.additem 0001397E 1 -- set-up: a dagger
+dev console player.equipitem 0001397E
+wait 1
+dev pad button x 100 -- set-up: drawn
+wait 3
+dev where
+expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- our player's dagger is out
+bot friend --radius 60 --seconds 140 --do '40:hit:1348A:1;52:hit:1348A:1;64:hit:1348A:1'
+wait until bot:friend 'welcomed as player [0-9]+' 15
+log FRIEND bot:friend 'welcomed as player ([0-9]+)'
+wait until game 'Players: player $FRIEND.s stand-in [0-9A-F]{8} placed' 15
+set COPY 'describe standin $FRIEND' 'id=([0-9A-F]{8})'
+expect engine $COPY 3d == 1 10
+dev console 0003550B.moveto player 0 100 0 -- set-up: a man of the village, an arm's length off
+wait 3
+expect engine 0003550B 3d == 1 10
+dev describe 0003550B
+expect reply ' dead=0( |$)'
+dev console 0003550B.setav health 1 -- set-up: the next blow would kill him
+dev console $COPY.setav health 1 -- and the stand-in, by its own numbers
+dev lookat 0003550B aim
+wait 1
+set IDLE 'pairs find kill 14 0003550B' 'idle id=([0-9A-F]{8})' -- a kill move fits our player's dagger on him: the choice works here
+dev lookat $COPY aim
+wait 1
+
+step asked
+need game
+dev pairs find kill 14 $COPY
+expect reply '^none of=[1-9]' -- on the stand-in none does
+wait until game 'Pairs: no kill move of 00000014 on the friend.s stand-in $COPY' 3 -- where the game itself said the blow kills
+dev lookat stop
+
+step man
+need game
+dev pairs play $IDLE 0003550B -- the one that fits the man beside them, on him
+wait 1
+dev pairs play $IDLE 0003550B -- again: the first asks for its clip when it is not in memory (refused, if the first did)
+wait 0.5
+expect engine 14 killMove == 1 2 -- our player is in it (engine state)
+dev describe 0003550B
+expect reply ' killMove=1( |$)' -- he is in it (engine state): what is read of the stand-in below can say yes
+wait until game 'NPCs: 0003550B died here' 10
+dev describe 0003550B
+expect reply ' dead=1( |$)'
+expect engine 14 killMove == 0 12 -- and our player is out of it
+
+step setup
+need game
+dev console 0001348A.moveto player 0 100 0
+wait 2
+expect engine 0001348A 3d == 1 10
+dev console 0001348A.additem 0001397E 1
+dev console 0001348A.equipitem 0001397E
+dev npcs 0001348A
+expect reply ' role=run .*dead=0 ' -- our game runs him
+dev console 0001348A.startcombat player -- an enemy of the players
+expect engine 0001348A combat == 1 10
+wait until bot:friend 'do hit' 45 -- the friend strikes him
+dev console $COPY.setav health 1
+wait until game 'NPCs: player $FRIEND.s hit [0-9]+ on 0001348A applied' 5 -- and he feels it
+
+step fight
+need game
+wait until game 'Pairs: no kill move of 0001348A on the friend.s stand-in $COPY' 40 -- he came at the friend, and the game would have had one
+wait 5
+dev describe $COPY
+expect reply ' dead=0( |$)' -- their stand-in stands (engine state)
+expect reply ' killMove=0( |$)' -- in no kill move
+dev describe 0001348A
+expect reply ' dead=0( |$)' -- and he lives
+expect reply ' killMove=0( |$)' -- in none either
+expect engine 0001348A combat == 1 -- his fight goes on
+stop bot:friend

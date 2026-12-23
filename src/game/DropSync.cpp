@@ -89,8 +89,9 @@ namespace DropSync
 			Clock::time_point dropped{};
 			Clock::time_point moved{};
 			RE::NiPoint3      last{};
+			bool              linkLost = false;  // of a lost connection (DropRules::JudgeRest)
 		};
-		constexpr std::size_t MAX_PENDING = 64;
+		constexpr std::size_t MAX_PENDING = 256;  // as many as one player may have lying
 
 		// A take the server granted us, being finished.
 		struct Grant
@@ -103,6 +104,7 @@ namespace DropSync
 			Clock::time_point                lastTry{};
 			std::optional<Clock::time_point> gone;
 			DroppedItem                      item;  // as it lay there
+			std::vector<DroppedItem>         ended;  // our loans it ended, being the item back: lent again if it can't be finished
 		};
 
 		// A reference on its way out: disabled first, deleted later (Retire.h).
@@ -127,6 +129,8 @@ namespace DropSync
 		bool          installed = false;
 		std::uint32_t ourId = 0;
 		std::uint64_t book = 0;  // the server's book of drops (kDropBook); 0: not named yet
+		bool          linkLost = false;  // out of a session we may come back to by ourselves: our drops wait for it
+		Clock::time_point nextLost{};
 		bool          recordDue = false;
 		bool          savedDue = false;  // our takes that a save holds are to be said (kDropsSaved)
 		// The number of this world: our loads and new games so far, from 1. Our claims carry it, and a grant counts only when
@@ -1066,23 +1070,35 @@ namespace DropSync
 				if (why != DropRules::Givable::kYes || pending.size() >= MAX_PENDING) {
 					continue;
 				}
-				pending.push_back({ .ref = event.ref, .base = event.base, .dropped = a_now, .moved = a_now, .last = ref->GetPosition() });
+				std::erase_if(pending, [&](const Pending& a_drop) { return a_drop.ref == event.ref; });  // picked up since: the ID is this one's
+				pending.push_back({ .ref = event.ref, .base = event.base, .dropped = a_now, .moved = a_now, .last = ref->GetPosition(), .linkLost = linkLost });
 			}
 			for (auto it = pending.begin(); it != pending.end();) {
 				const auto ref = Ref(it->ref, it->base);
-				if (!ref || !InWorld(ref)) {
+				const bool there = ref && InWorld(ref);
+				if (there) {
+					if (const auto at = ref->GetPosition(); at.GetDistance(it->last) > DropRules::STILL_UNITS) {
+						it->last = at;
+						it->moved = a_now;
+					}
+				}
+				const auto rest = DropRules::JudgeRest({ .there = there,
+					.withCell = !there && it->linkLost && !RE::TESForm::LookupByID(it->ref) && InChanges(it->ref),
+					.settled = DropRules::Settled(a_now - it->dropped, a_now - it->moved),
+					.shared = book != 0 && !recordDue,
+					.linkLost = it->linkLost,
+					.paced = a_now >= nextLost });
+				if (rest == DropRules::Rest::kGone) {
 					++counts.pickedUp;
 					it = pending.erase(it);
 					continue;
 				}
-				const auto at = ref->GetPosition();
-				if (at.GetDistance(it->last) > DropRules::STILL_UNITS) {
-					it->last = at;
-					it->moved = a_now;
-				}
-				if (!DropRules::Settled(a_now - it->dropped, a_now - it->moved)) {
+				if (rest == DropRules::Rest::kWait) {
 					++it;
 					continue;
+				}
+				if (it->linkLost) {
+					nextLost = a_now + DropRules::LOST_EVERY;
 				}
 				DropRules::ItemFacts facts;
 				auto                 item = Describe(ref, facts);
@@ -1129,8 +1145,12 @@ namespace DropSync
 
 		// A take granted us that can't be finished. One of our own is ours still while the server has not said it lies there again:
 		// in the saves made meanwhile, and back with us if we leave first (it was in neither, and lost with the session).
-		void GiveBack(const DroppedItem& a_item)
+		// So are the loans the take had ended.
+		void GiveBack(const DroppedItem& a_item, const std::vector<DroppedItem>& a_ended = {})
 		{
+			for (const auto& drop : a_ended) {
+				lent.Lent(drop);
+			}
 			Claim(a_item.dropId, Protocol::DropClaim::kGiveBack);
 			++counts.gaveBack;
 			if (a_item.ownerId == ourId) {
@@ -1184,7 +1204,7 @@ namespace DropSync
 						Bury(grant.copy, grant.base);
 					}
 					copies.erase(dropId);
-					GiveBack(grant.item);
+					GiveBack(grant.item, grant.ended);
 					break;
 				}
 				it = grants.erase(it);
@@ -1208,7 +1228,7 @@ namespace DropSync
 					logs::info("Drops: drop {} is picked up as {}; recorded taken", dropId, a_when);
 				} else {
 					Bury(grant.copy, grant.base);
-					GiveBack(grant.item);
+					GiveBack(grant.item, grant.ended);
 					logs::info("Drops: drop {} still lay there as {}; taken out of our world and given back to the session", dropId, a_when);
 				}
 				copies.erase(dropId);
@@ -1394,6 +1414,16 @@ namespace DropSync
 		};
 		bool hooked = false;
 
+		// Our player's drops that no session has heard of: ordinary items.
+		void ForgetDrops()
+		{
+			pending.clear();
+			naming.Clear();
+			std::lock_guard queueGuard{ queueLock };
+			dropQueue.clear();
+			callQueue.clear();
+		}
+
 		// The session's drops forgotten (the copies too: on their way out).
 		void ForgetSession()
 		{
@@ -1492,6 +1522,33 @@ namespace DropSync
 				logs::info("Drops: {} item(s) of ours go back to our world: they lie in the session no more", returns.size());
 			}
 		}
+
+		// Out of the session: what is ours goes back to our world, and what no session has heard of waits.
+		void LeaveSession()
+		{
+			FinishGrants("we leave the session");  // one picked up is ours: else a rejoin would lay it down beside it
+			GiveOursBack();
+			ForgetSession();
+			// No offer comes any more: what lies there unanswered is reported afresh once we are back, with what our player drops
+			// until then. Its old report counts for nothing: the server gives an unconfirmed offer back as we leave.
+			const auto now = Clock::now();
+			for (auto& drop : pending) {
+				drop.linkLost = true;
+			}
+			for (const auto& report : reported.Lost()) {
+				const auto ref = Ref(report.ref, report.item.base);
+				if (ref && pending.size() < MAX_PENDING && std::ranges::find(pending, report.ref, &Pending::ref) == pending.end()) {
+					pending.push_back({ .ref = report.ref, .base = report.item.base, .dropped = now, .moved = now, .last = ref->GetPosition(), .linkLost = true });
+				}
+			}
+			linkLost = linkLost || ourId != 0;
+			outbox.clear();
+			recordDue = false;
+			savedDue = false;
+			ourId = 0;
+			book = 0;
+			record.Bind(0);
+		}
 	}
 
 	bool Install()
@@ -1520,22 +1577,23 @@ namespace DropSync
 		return true;
 	}
 
-	void Welcomed(std::uint32_t a_playerId)
+	void Welcomed(std::uint32_t a_playerId, bool a_back)
 	{
 		std::lock_guard guard{ stateLock };
 		ourId = a_playerId;
 		book = 0;
 		ForgetSession();
 		record.Bind(0);
-		naming.Clear();
 		recordDue = false;
 		savedDue = false;
-		{
-			std::lock_guard queueGuard{ queueLock };
-			dropQueue.clear();  // dropped before we were in: ordinary items
-			callQueue.clear();
-			activateQueue.clear();
+		linkLost = false;
+		if (!a_back) {
+			ForgetDrops();  // dropped before we were in: ordinary items
+		} else if (!pending.empty()) {
+			logs::info("Drops: {} item(s) our player dropped as the connection was lost, or since, are offered to the session now", pending.size());
 		}
+		std::lock_guard queueGuard{ queueLock };
+		activateQueue.clear();
 	}
 
 	void Book(std::uint64_t a_id)
@@ -1606,6 +1664,9 @@ namespace DropSync
 			TendSaves(now);
 		}
 		TendGraveyard(now, false);
+		if (linkLost && LocalPlayer::InWorld()) {
+			TendPending(now);  // named and watched as in a session, and told once we are back
+		}
 		TendReturns();  // before a new welcome's record goes: it says these are back
 	}
 
@@ -1731,6 +1792,16 @@ namespace DropSync
 	{
 		std::lock_guard guard{ stateLock };
 		for (const auto id : a_saved.ids) {
+			// The server ends a loan as the take that brings the item back is granted: that take may fail yet.
+			if (const auto it = lent.All().find(id); it != lent.All().end()) {
+				const auto grant = std::ranges::find_if(grants, [&](const auto& a_entry) {
+					const auto& item = a_entry.second.item;
+					return item.ownerId != ourId && item.base == it->second.base && item.count >= it->second.count;
+				});
+				if (grant != grants.end()) {
+					grant->second.ended.push_back(it->second);
+				}
+			}
 			lent.Settled(id);
 		}
 	}
@@ -1961,21 +2032,27 @@ namespace DropSync
 		AfterLoad(true);
 	}
 
+	void LinkLost()
+	{
+		std::lock_guard guard{ stateLock };
+		LeaveSession();
+	}
+
+	void Forget()
+	{
+		std::lock_guard guard{ stateLock };
+		linkLost = false;
+		ForgetDrops();
+	}
+
 	void Clear()
 	{
 		std::lock_guard guard{ stateLock };
-		FinishGrants("we leave the session");  // one picked up is ours: else a rejoin would lay it down beside it
-		GiveOursBack();
-		ForgetSession();
-		pending.clear();
-		reported.Clear();
-		outbox.clear();
-		recordDue = false;
-		savedDue = false;
-		ourId = 0;
-		book = 0;
-		record.Bind(0);
+		LeaveSession();
+		linkLost = false;
+		ForgetDrops();
 	}
+
 
 	namespace
 	{

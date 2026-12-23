@@ -21,6 +21,8 @@
 #   quick         *Quick( calls (StopInteractingQuick, PutActorOnMountQuick, ...)
 #   quest-running TESQuest::IsRunning(), a read: CommonLib's is true of a quest that never started. QuestFlags::Runs asks
 #                 for the flag the engine reads (+3321D0)
+#   dead-killer   Actor::GetKiller(), a read: CommonLib's names nobody for anyone dead. NpcSync's KillerRef reads the field the
+#                 engine's kill sets (+6A9E50)
 #
 # Sites that existed before this check are listed in tools/engine-direct-baseline.txt (file|rule|line text), so only
 # new ones fail. A baselined line that is edited is a new line and needs its tag. Fixing a listed site: run
@@ -42,7 +44,7 @@
 set -u
 export LC_ALL=C
 
-RULE_NAMES=(actor-state engine-field form-flags engine-list placement graph raw-offset quick quest-running)
+RULE_NAMES=(actor-state engine-field form-flags engine-list placement graph raw-offset quick quest-running dead-killer)
 RULE_RES=(
 	'actorState[12]\.[A-Za-z_][A-Za-z0-9_]*[[:space:]]*[|&^]?=([^=]|$)|(boolFlags|boolBits)(\.(set|reset)\(|[[:space:]]*[|&^]?=([^=]|$))|(^|[{;(])[[:space:]]*auto[[:space:]]*&[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=[^;=]*(actorState[12]|boolFlags|boolBits)[[:space:]]*;'
 	'(->|\.)(wantState|fallStartHeight|sitSleepState|knockState|lifeState)[[:space:]]*=([^=]|$)'
@@ -53,6 +55,7 @@ RULE_RES=(
 	'reinterpret_cast<[^>]*\*>\([^;]*\+[[:space:]]*0x[0-9A-Fa-f]+\)[[:space:]]*[-+|&^]?=([^=]|$)|\*[[:space:]]*\([A-Za-z0-9_: ]+\*\)[[:space:]]*\([^;]*\+[[:space:]]*0x[0-9A-Fa-f]+\)[[:space:]]*[-+|&^]?=([^=]|$)|memcpy\([[:space:]]*(reinterpret_cast<[^c>][^>]*\*>|&?[A-Za-z_][A-Za-z0-9_]*->)'
 	'[A-Za-z]Quick\('
 	'(->|\.)IsRunning\(\)'
+	'(->|\.)GetKiller\(\)'
 )
 TAG_RE='//[[:space:]]*engine-direct:.*\+[0-9A-Fa-f]{5,7}([^0-9A-Fa-f]|$)'
 SRC_DIR=src/game
@@ -142,13 +145,15 @@ void New(RE::Actor* a, RE::TESQuest* q) {
 	cached->flags.set(RE::CachedValues::Flags::kActorIsGhost);
 	if (quest->IsRunning()) {}
 	if (QuestFlags::Runs(*quest)) {}
+	const auto by = a->GetKiller();
+	const auto field = KillerRef(a);
 }
 EOF
 	out=$(bash "$self" --baseline "$t/repo/base.txt" --base basebr 2>&1); rc=$?
 	for want in "New.cpp:2: [actor-state]" "New.cpp:3: [graph]" "New.cpp:4: [graph]" "New.cpp:5: [form-flags]" \
 		"New.cpp:6: [form-flags]" "New.cpp:7: [engine-field]" "New.cpp:8: [quick]" "New.cpp:9: [raw-offset]" \
 		"New.cpp:10: [raw-offset]" "New.cpp:11: [engine-list]" "New.cpp:12: [placement]" "New.cpp:13: [placement]" \
-		"New.cpp:22: [graph]" "New.cpp:23: [actor-state]" "New.cpp:27: [form-flags]" "New.cpp:28: [quest-running]" "16 new engine-direct site(s)"; do
+		"New.cpp:22: [graph]" "New.cpp:23: [actor-state]" "New.cpp:27: [form-flags]" "New.cpp:28: [quest-running]" "New.cpp:30: [dead-killer]" "17 new engine-direct site(s)"; do
 		grep -q -F -- "$want" <<< "$out" || { echo "selftest FAILED: diff mode did not say '$want'"; fails=$((fails + 1)); }
 	done
 	for nope in "New.cpp:14:" "New.cpp:15:" "New.cpp:16:" "New.cpp:17:" "New.cpp:18:" "New.cpp:20:" "New.cpp:24:" "New.cpp:25:" "New.cpp:26:" "New.cpp:29:"; do

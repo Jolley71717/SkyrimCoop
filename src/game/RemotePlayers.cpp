@@ -352,7 +352,7 @@ namespace RemotePlayers
 		std::atomic<int> traceLines{ 0 };
 		std::atomic<int>                heldOff{ 0 };
 		std::mutex                      drawnLock;
-		std::unordered_set<RE::FormID> drawnIds;  // stand-ins whose friend has the weapon, spells or fists out (HoldsOffSheathe)
+		StandInRules::DrawnOut          drawnIds;  // stand-ins whose friend has the weapon, spells or fists out (HoldsOffSheathe)
 		constexpr int    TRACE_MAX = 400;
 
 		// The middle-high process's hand model loads: pending (+0x1F8 right, +0x1FA left; 0xFFFF none) and last loaded
@@ -2022,11 +2022,7 @@ namespace RemotePlayers
 			if (sample) {
 				RemotePlayers::TraceState(a_this);
 				std::scoped_lock held{ drawnLock };
-				if ((sample->state.flags & Protocol::kWeaponDrawn) != 0) {
-					drawnIds.insert(a_this->GetFormID());
-				} else {
-					drawnIds.erase(a_this->GetFormID());
-				}
+				drawnIds.Shown(a_this->GetFormID(), (sample->state.flags & Protocol::kWeaponDrawn) != 0);
 			}
 		}
 
@@ -2347,6 +2343,10 @@ namespace RemotePlayers
 				logs::info("Players: player {}'s stand-in {:08X} taken away ({})", a_id, a_remote.standInId, a_why);
 			} else {
 				lost.Add(a_remote.standInId);
+			}
+			{
+				std::scoped_lock held{ drawnLock };
+				drawnIds.Gone(a_remote.standInId);
 			}
 			{
 				std::scoped_lock l{ lock };
@@ -3393,6 +3393,10 @@ namespace RemotePlayers
 		// The graveyard goes on (TendGraveyard, each tick, session or not).
 		drive.Clear();
 		ActorEngine::Clear();
+		{
+			std::scoped_lock held{ drawnLock };
+			drawnIds.Clear();
+		}
 		std::scoped_lock l{ lock };
 		players.clear();
 		byActor.clear();
@@ -3458,6 +3462,10 @@ namespace RemotePlayers
 		{
 			std::scoped_lock h{ heardLock };
 			heardBy.clear();
+		}
+		{
+			std::scoped_lock held{ drawnLock };
+			drawnIds.Clear();
 		}
 		lost.Clear();  // the loaded save's own are named by its co-save (AfterLoad)
 		CountWatched();
@@ -3901,7 +3909,7 @@ namespace RemotePlayers
 			return false;
 		}
 		std::scoped_lock l{ drawnLock };
-		if (!drawnIds.contains(a_ref->GetFormID())) {
+		if (!drawnIds.Has(a_ref->GetFormID())) {
 			return false;
 		}
 		if (heldOff.fetch_add(1, std::memory_order_relaxed) < 3) {

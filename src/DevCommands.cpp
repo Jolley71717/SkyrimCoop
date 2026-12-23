@@ -845,9 +845,10 @@ namespace DevCommands
 		// asks itself (+625850, ID 35769; SE +5897A0, 34859): an autosave (0xF0000040, as after a door) or a quicksave (0xF0000200, as
 		// F5), taken on its main update (+625B90), which may still refuse. menu is what the pause menu's New Save does (+991430: type 2,
 		// no name). on lets the game make its own autosaves as our player travels (bDisableAutoSave off, bSaveOnTravel on: a test's ini has them
-		// the other way), and marks our player for one at the end of the next trip: only the fast travel off the map does that (+284040),
-		// the script's, which `travel go` calls, does not. auto lets one through too; off puts all of it back. It writes over the oldest of the
-		// player's own auto or quick saves: a test's own Saves folder only (the lanes see to that).
+		// the other way), and marks our player for one at the end of the next trip, as a door does by itself (+284040). A fast travel is not
+		// marked so: off the map (`travel map`) it saves before it leaves (+744600), the script's (`travel go`) never saves by itself. auto lets one
+		// through too; off puts all of it back. It writes over the oldest of the player's own auto or quick saves: a test's own Saves folder
+		// only (the lanes see to that).
 		std::string SaveNow(std::string_view a_args)
 		{
 			const auto manager = RE::BGSSaveLoadManager::GetSingleton();
@@ -1791,6 +1792,30 @@ namespace DevCommands
 		//                   +5D0E30)
 		//   headUp          how far its head is above its place, in units: about 120 standing, half that on one knee, near 0
 		//                   lying; none without a head
+		//   scripts         how many scripts the script machine has bound to it
+		std::string ScriptsOn(RE::Actor* a_actor)
+		{
+			const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			if (!policy) {
+				return "none";
+			}
+			const auto          handle = policy->GetHandleForObject(a_actor->GetFormType(), a_actor);
+			RE::BSSpinLockGuard guard{ vm->attachedScriptsLock };
+			const auto          it = vm->attachedScripts.find(handle);
+			int                 count = 0;
+			if (it != vm->attachedScripts.end()) {
+				for (const auto& script : it->second) {
+					const auto object = script.get();
+					const auto type = object ? object->GetTypeInfo() : nullptr;
+					const std::string_view name = type ? type->GetName() : "";
+					// A script that only names the actor has the game make one of its own type for it: no script of the actor's.
+					count += !name.empty() && _stricmp(name.data(), "Actor") != 0 && _stricmp(name.data(), "ObjectReference") != 0 ? 1 : 0;
+				}
+			}
+			return std::to_string(count);
+		}
+
 		void AddBlow(std::vector<std::pair<std::string, std::string>>& a_fields, RE::Actor* a_actor)
 		{
 			const auto add = [&](std::string a_key, std::string a_value) { a_fields.emplace_back(std::move(a_key), std::move(a_value)); };
@@ -1815,6 +1840,7 @@ namespace DevCommands
 			const auto root = a_actor->Get3D(false);
 			const auto head = root ? root->GetObjectByName("NPC Head [Head]") : nullptr;
 			add("headUp", head ? std::format("{:.0f}", head->world.translate.z - a_actor->GetPositionZ()) : "none");
+			add("scripts", ScriptsOn(a_actor));
 		}
 
 		// The nearest loaded actor (our player, or one in high or middle-high process) whose name, in lower case, holds a_name:
@@ -1994,6 +2020,10 @@ namespace DevCommands
 			add("healthShare", std::format("{:.3f}", most > 0.0f ? std::clamp(health / most, 0.0f, 1.0f) : 0.0f));
 			add("dead", flag(actor->IsDead()));
 			add("combat", flag(actor->IsInCombat()));
+			// What it is about: its package, and whether it follows a path. The engine's own IsPathing (+6A6980, ID 37828; SE
+			// 36812) asks the actor's mover, a rider's its mount's (+6A5540), with no look whether there is one (+791C00).
+			add("package", Token(actor->GetCurrentPackage()));
+			add("pathing", actor->Is3DLoaded() && actor->GetActorRuntimeData().actorMover && !actor->IsOnMount() ? flag(actor->IsPathing()) : "none");
 			// how ready it is to fight and whether it flees, as the engine reckons them now, and the timed effects on its mind
 			const auto mind = [&](RE::ActorValue a_value) { return values ? std::format("{:.0f}", values->GetActorValue(a_value)) : std::string{ "none" }; };
 			add("aggression", mind(RE::ActorValue::kAggression));

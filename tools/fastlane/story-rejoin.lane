@@ -7,7 +7,7 @@ title a story quest left half way through its catch-up goes on after a second jo
 step setup
 need game
 dev keeps awards off -- this PC's player gets no achievement for a test
-expect reply 'awards=off asked=1 exit=1 '
+need reply 'awards=off asked=1 exit=1 '
 dev session leave
 wait 3
 bot ben --radius 200 --script '$LANES\story.bot' --seconds 240 -- a session far into the story

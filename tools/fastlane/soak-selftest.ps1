@@ -230,6 +230,13 @@ function Check([string]$name, [bool]$ok, [string]$why = '') {
 Check 'an id given out again is refused, until the new thing is named' ((Test-SameThing 'describe FF000801' 'what=ref id=FF000801 handle=00200801') -like 'error: FF000801 is another thing now*')
 Forget-Thing 'ff000801'
 Check 'a thing just made with a freed one''s id is judged as itself' ((Test-SameThing 'describe FF000801' 'what=ref id=FF000801 handle=00200801 3d=1') -like 'what=ref*3d=1')
+Set-ThingFromLog 'FF000B47' 'game [1] a copy FF000B47 of the horse'
+[void](Test-SameThing 'describe FF000B47' 'what=ref id=FF000B47 handle=00100B47')
+Set-ThingFromLog 'FF000B47' 'game [1] a copy FF000B47 of the horse'
+Check 'an id the same line of the log names again is still the first thing''s' ((Test-SameThing 'describe FF000B47' 'what=ref id=FF000B47 handle=00200B47') -like 'error: FF000B47 is another thing now*')
+Set-ThingFromLog 'ff000b47' 'game [2] a copy FF000B47 of the wolf'
+Check 'an id a later line of the log gives to a new thing is judged as that one' ((Test-SameThing 'describe FF000B47' 'what=ref id=FF000B47 handle=00200B47 3d=1') -like 'what=ref*3d=1')
+Check 'and that one is guarded in its turn' ((Test-SameThing 'describe FF000B47' 'what=ref id=FF000B47 handle=00300B47') -like 'error: FF000B47 is another thing now*')
 
 $all = 'a', 'b', 'c', 'd', 'e', 'f', 'g'
 $p1 = New-SoakPlan 7 $all 20 3 7; $p2 = New-SoakPlan 7 $all 20 3 7; $p3 = New-SoakPlan 8 $all 20 3 7

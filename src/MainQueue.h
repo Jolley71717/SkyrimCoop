@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -37,9 +38,17 @@ public:
 			std::scoped_lock lock{ mutex };
 			now.swap(work);
 		}
-		for (auto& each : now) {
-			if (each) {
-				each();
+		for (std::size_t i = 0; i < now.size(); ++i) {
+			if (!now[i]) {
+				continue;
+			}
+			try {
+				now[i]();
+			} catch (...) {
+				// What was not run yet goes first next time: one piece that throws loses only itself.
+				std::scoped_lock lock{ mutex };
+				work.insert(work.begin(), std::make_move_iterator(now.begin() + static_cast<std::ptrdiff_t>(i) + 1), std::make_move_iterator(now.end()));
+				throw;
 			}
 		}
 		return now.size();

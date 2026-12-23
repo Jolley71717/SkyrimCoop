@@ -34,8 +34,9 @@
 //   depth D                while swimming, its z is D below the bot's path (the water's surface, when the path is on it)
 //   mount HEX [PLAYER]     rides that horse (Rides, the bot's own player; kMounted); PLAYER: one that player's game made
 //   dismount               gets off
-//   hit HEX POINTS [power|sneak|bash|spell|killing|script ...]   hits that NPC (NpcHits): POINTS off its health in its
-//                          runner's game; script: a kill no blow explains (a quest's), the bot's own only with killing
+//   hit HEX POINTS [power|sneak|bash|spell|killing|script|lifted ...]   hits that NPC (NpcHits): POINTS off its health in its
+//                          runner's game; script: a kill no blow explains (a quest's), the bot's own only with killing;
+//                          lifted: one whose script took the NPC's protection off first (kHitLifted)
 //   hitplayer ID HEX ITEM MAGNITUDE [INDEX]       an NPC the bot runs (HEX: claim it first) puts effect INDEX of magic
 //                                                 item ITEM on that player, at MAGNITUDE (PlayerHits)
 //   healplayer ID ITEM MAGNITUDE [INDEX]          the bot's own spell ITEM helps that player: effect INDEX (PlayerHits, its
@@ -65,7 +66,7 @@
 //   crime bounty|cleared|jailed FACTION [GOLD]   its player's trouble with the law, told to the others (kCrimeNews)
 //   release HEX            lets go of it, for another game to run (a hand-over)
 //   died HEX [PLAYER]      that NPC, which the bot runs (claim it first), died in its game, by the bot's hand or that player's
-//                          (0: nobody's) (NpcDeaths)
+//                          (0: nobody's) (NpcDeaths); HEX spawn: the last NPC its game made (spawn)
 //   follower HEX           that NPC is its player's follower (kFollowers: whose each is comes back, printed), run or not
 //   dismiss HEX            and no longer
 //   talk HEX               talks with that NPC (Talk on, again every 2 s)
@@ -74,6 +75,8 @@
 //   spawn BASE             its game makes an NPC of that base (a summon), which stands (or swims) beside the bot until despawn or the
 //                          bot leaves; the other games show a copy
 //   despawn                its spawns are gone from its world (ClaimWhy::kGone)
+//   respawn BASE [silent]  its newest spawn is deleted and its game gives the id to a new NPC of BASE: said gone, then run
+//                          again; silent: with no word of it, as for one it had only let go of
 //   drop BASE COUNT [HEALTH ENCH CHARGE NAME]   drops that item where it stands, for the others to take: tempered to HEALTH
 //                          (1.6), with that enchantment (hex) and charge, called NAME (one word)
 //   pickup REF BASE        took that loose thing out of its world (kPickups)
@@ -93,8 +96,9 @@
 //   rolllevel N [own]      its player is level N (kMyLevel), which the session's enemies are rolled at with the others'; own:
 //                          its game can't roll the session's way
 //   rolled HEX BASE PICK [LIFE]   its game rolled that levelled NPC, placed as BASE, as PICK (kRolls), in its life LIFE (0)
-//   take HEX ITEM COUNT [FROM]   takes COUNT of ITEM out of that container (kLoot); FROM: they were stolen from that NPC or faction
-//   put HEX ITEM COUNT [FROM]    puts them in
+//   take HEX ITEM COUNT [FROM | of PLAYER]   takes COUNT of ITEM out of that container (kLoot); FROM: they were stolen from that
+//                          NPC or faction; of PLAYER: it is the body of a spawn of that player's game
+//   put HEX ITEM COUNT [FROM | of PLAYER]    puts them in
 //   ready [off]            is ready in the waiting room of a new game together, each time one is open (RoomWord)
 //   opening SECONDS        when that new game starts, it plays its own opening for SECONDS: apart from the world (Apart), then
 //                          back in it where it stands (without one it goes on in the world, as a bot has no opening)
@@ -227,6 +231,7 @@ namespace BotScript
 		kKeep,
 		kAlly,
 		kCrime,
+		kRespawn,
 		kDrop,
 		kPickUp,
 		kTakeDrops,
@@ -303,12 +308,12 @@ namespace BotScript
 		float              way = 0;     // act, react: a stagger's way, a share of a turn; blows: the left hand's
 		std::string        event;       // act, react: the graph event; killmove: the idle's (ref: the victim, item: the idle, player: BY)
 		bool               on = false;  // ready, apart, sneak, sprint, draw, swim, face (off: facing the way it goes); rolllevel: rolls the session's way; takedrops, helpall, door; level: in the opening; act, react: a size is given;
-		                                // askweather: held; knock: a paralysis; died: a player is named
+		                                // askweather: held; knock: a paralysis; respawn: said; died: a player is named
 		bool               under = false;  // swim under
 		// cast: ref the NPC, item, index, value the magnitude, on: met. mind: ref the NPC (0: its last spawn), on: an effect holds
 		// (item, index, ammo its magic effect, value its magnitude, count its seconds, way what is left)
-		std::uint32_t      ref = 0;     // mount, hit, claim, keep, ally, release, died, talk, untalk, use, sit, say, failquest, door, ping; hitplayer: the attacker; place: the cell; spawn, drop: the base; shoot: the projectile; rolled: the reference; clock, askweather: the worldspace
-		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim; help: who is helped; pingplayer: who is pointed out
+		std::uint32_t      ref = 0;     // mount, hit, claim, keep, ally, release, died, talk, untalk, use, sit, say, failquest, door, ping; hitplayer: the attacker; place: the cell; spawn, respawn, drop: the base; shoot: the projectile; rolled: the reference; clock, askweather: the worldspace
+		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim; help: who is helped; take, put: whose spawn's body; pingplayer: who is pointed out
 		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; drop: its enchantment; rolled: what it was placed as; sit: the furniture's base record;
 		                                // place: the worldspace; shoot: the weapon; mount: whose made one (0: a placed one); keep: the NPC's base; died: whose hand (0: nobody's)
 		std::uint32_t      ammo = 0;    // shoot; drop: the enchantment's charge; rolled: the pick
@@ -635,8 +640,9 @@ namespace BotScript
 		} else if (verb == "died") {
 			a.verb = Verb::kDied;
 			a.on = n == 2;  // a player is named (item; 0: nobody), else the bot's own
-			if (n < 1 || n > 2 || !Hex(a_words[1], a.ref) || (n == 2 && !Replay::detail::Number(a_words[2], a.item))) {
-				return bad("died HEX [PLAYER]");
+			// (ref 0: its last spawn)
+			if (n < 1 || n > 2 || (a_words[1] != "spawn" && (!Hex(a_words[1], a.ref) || a.ref == 0)) || (n == 2 && !Replay::detail::Number(a_words[2], a.item))) {
+				return bad("died HEX|spawn [PLAYER]");
 			}
 		} else if (verb == "queststage") {
 			a.verb = Verb::kQuestStage;
@@ -713,9 +719,10 @@ namespace BotScript
 			}
 		} else if (verb == "take" || verb == "put") {
 			a.verb = verb == "take" ? Verb::kTake : Verb::kPut;
-			if ((n != 3 && n != 4) || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Replay::detail::Number(a_words[3], a.count) || a.count == 0 ||
-				a.count > Protocol::MAX_LOOT_COUNT || (n == 4 && !Hex(a_words[4], a.ammo))) {
-				return bad(std::format("{} HEX ITEM COUNT [FROM]", verb));
+			const bool of = n == 5 && a_words[4] == "of";
+			if ((n != 3 && n != 4 && !of) || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Replay::detail::Number(a_words[3], a.count) || a.count == 0 ||
+				a.count > Protocol::MAX_LOOT_COUNT || (n == 4 && !Hex(a_words[4], a.ammo)) || (of && (!Replay::detail::Number(a_words[5], a.player) || a.player == 0))) {
+				return bad(std::format("{} HEX ITEM COUNT [FROM | of PLAYER]", verb));
 			}
 		} else if (verb == "sit") {
 			a.verb = Verb::kSit;
@@ -759,14 +766,14 @@ namespace BotScript
 		} else if (verb == "hit") {
 			a.verb = Verb::kHit;
 			if (n < 2 || !Hex(a_words[1], a.ref) || !Float(a_words[2], a.value) || a.value < 0.0f) {
-				return bad("hit HEX POINTS [power|sneak|bash|spell|killing|script ...]");
+				return bad("hit HEX POINTS [power|sneak|bash|spell|killing|script|lifted ...]");
 			}
 			for (std::size_t i = 3; i < a_words.size(); ++i) {
 				const auto w = a_words[i];
 				a.flags |= w == "power" ? Protocol::kHitPower : w == "sneak" ? Protocol::kHitSneak : w == "bash" ? Protocol::kHitBash : w == "spell" ? Protocol::kHitSpell :
-				           w == "killing" ? Protocol::kHitKilling : w == "script" ? Protocol::kHitScript : 0;
-				if (w != "power" && w != "sneak" && w != "bash" && w != "spell" && w != "killing" && w != "script") {
-					return bad("hit HEX POINTS [power|sneak|bash|spell|killing|script ...]");
+				           w == "killing" ? Protocol::kHitKilling : w == "script" ? Protocol::kHitScript : w == "lifted" ? Protocol::kHitLifted : w == "essential" ? Protocol::kHitEssential : 0;
+				if (w != "power" && w != "sneak" && w != "bash" && w != "spell" && w != "killing" && w != "script" && w != "lifted" && w != "essential") {
+					return bad("hit HEX POINTS [power|sneak|bash|spell|killing|script|lifted ...]");
 				}
 			}
 		} else if (verb == "hitplayer") {
@@ -831,6 +838,12 @@ namespace BotScript
 				(bounty && (!Replay::detail::Number(a_words[3], a.count) || a.count == 0))) {
 				return bad("crime bounty|cleared|jailed FACTION [GOLD]");
 			}
+		} else if (verb == "respawn") {
+			a.verb = Verb::kRespawn;
+			if ((n != 1 && n != 2) || !Hex(a_words[1], a.ref) || (n == 2 && a_words[2] != "silent")) {
+				return bad("respawn BASE [silent]");
+			}
+			a.on = n == 1;
 		} else if (verb == "pickup") {
 			a.verb = Verb::kPickUp;
 			if (n != 2 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item)) {

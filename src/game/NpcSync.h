@@ -129,4 +129,7 @@ namespace NpcSync
 	// thread: the projectile hook asks), and the moment on this game's clock its runner's a_sentMs was (none: not known).
 	[[nodiscard]] bool                                                             Mirrored(const RE::Actor* a_actor);
 	[[nodiscard]] std::optional<std::chrono::steady_clock::time_point>             SenderTime(const Protocol::NpcKey& a_key, std::uint32_t a_sentMs);
+	// When the newest state its runner sent of an NPC was sampled, on this game's clock (none: none held). A runner sends
+	// none of a body, so it was alive there then (knockdowns: src/game/Knocks.h).
+	[[nodiscard]] std::optional<std::chrono::steady_clock::time_point>             NewestStateAt(const Protocol::NpcKey& a_key);
 }

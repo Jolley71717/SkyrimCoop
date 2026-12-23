@@ -15,7 +15,6 @@ bot third --live 1 --relative 1 --at 0,-100,0 --face 0 --draw 1 --seconds 600 --
 wait until bot:third 'welcomed as player ([0-9]+)' 15
 need game
 wait until game 'Players: player $FOE.s stand-in [0-9A-F]{8} placed' 15
-wait until bot:third 'welcomed as player ([0-9]+)' 5
 log THIRD bot:third 'welcomed as player ([0-9]+)'
 wait until game 'Players: player $THIRD.s stand-in [0-9A-F]{8} placed' 15
 set ME 'session status' ' player=([0-9]+)'

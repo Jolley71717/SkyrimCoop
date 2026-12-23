@@ -60,6 +60,8 @@ namespace Pairs
 		// ---- actors held by pairs played here: written by the tick, read by the update hooks with no lock ----
 		PeaceRules::IdSet<PairRules::MAX_HELD> heldIds;
 		std::atomic<bool>                      anyHeld{ false };
+		PeaceRules::IdSet<PairRules::MAX_HELD> laidBy;  // attackers of friends' kill moves whose victim was laid down in it
+		std::atomic<std::uint64_t>             stopsKept{ 0 };
 
 		// ---- the tick's own ----
 		struct Played
@@ -83,6 +85,7 @@ namespace Pairs
 			PairRules::Alone               alone;  // the attacker out of it, the victim alive and still in it
 			std::optional<bool>            inNow;  // Tend: either actor in it now (none: an actor is gone)
 			Clock::time_point              since;
+			std::optional<Clock::time_point> laidAt;  // its victim laid down in it (VictimLaid)
 			std::string                    event;
 		};
 		std::vector<Played> played;
@@ -129,7 +132,7 @@ namespace Pairs
 		{
 			std::uint64_t byEvent = 0, byFlag = 0, ambiguous = 0, notPaired = 0, stale = 0, heldNotSaid = 0, noPartner = 0, victimStandIn = 0, alliesSpared = 0, unshared = 0, tooFar = 0, gone = 0;
 			std::uint64_t copyHolds = 0, copyHoldsEnded = 0, holdFull = 0;
-			std::uint64_t heard = 0, failed = 0, took = 0, ended = 0, noTake = 0, gaveUp = 0, released = 0, playedOnOurs = 0;
+			std::uint64_t heard = 0, failed = 0, took = 0, ended = 0, noTake = 0, gaveUp = 0, cut = 0, released = 0, playedOnOurs = 0;
 			PairRules::KindCounts    said;
 			PairRules::KindCounts    playedKinds;
 			PairRules::VerdictCounts verdicts;
@@ -156,8 +159,12 @@ namespace Pairs
 		void Publish()
 		{
 			std::vector<std::uint32_t> ids;
+			std::vector<std::uint32_t> attackers;
 			ids.reserve(played.size() * 2);
 			for (const auto& pair : played) {
+				if (pair.laidAt) {
+					attackers.push_back(pair.attackerId);
+				}
 				if (!pair.ours) {
 					ids.push_back(pair.attackerId);
 				}
@@ -167,6 +174,7 @@ namespace Pairs
 				// (never: a friend's pair is not played and a copy not held past MAX_HELD)
 				logs::warn("Pairs: more actors held by pairs than {}: the rest are placed by their states", PairRules::MAX_HELD);
 			}
+			static_cast<void>(laidBy.Assign(attackers));  // (never more than are held)
 			anyHeld.store(!played.empty(), std::memory_order_release);
 		}
 
@@ -361,7 +369,7 @@ namespace Pairs
 			if (partner.get() == player) {
 				victim.player = ourId.load();
 			} else if (RemotePlayers::PlayerOf(partner.get()) != 0) {
-				// A friend's stand-in: no actor here fights one (StandInPeace), so none begins a pair on one.
+				// A friend's stand-in. An NPC here may fight one (PeaceRules::Foe), but no kill move is picked on it (PickKillHook).
 				++counts.victimStandIn;
 				NotSaid(a_actor, a_event, a_how, "its partner is a friend's stand-in");
 				return;
@@ -753,6 +761,59 @@ namespace Pairs
 			}
 		}
 
+		// ---- no kill move is picked on a friend's stand-in ----
+		// Whether an actor's next blow would kill another, so that it may be a kill move: +6C9200 (ID 38559; SE +625000, 37606). It
+		// passes over one kept from dying (+674030), which a stand-in is not. Two of its three calls are hooked: the idles' condition
+		// ShouldAttackKill (+33E920, ID 21744; SE +2E2340, 21285), which every kill move of the game's own and its DLCs' under an attack
+		// asks, and the combat's own choice (+8AC6E0, ID 48846; SE +800810, 47745). The third (+8063A0; SE +7576D0) asks it only of our player.
+		using PickKillFn = bool (*)(RE::Actor*, RE::Actor*);
+		PickKillFn                originalPickKill = nullptr;
+		std::atomic<std::uint64_t> standInsSpared{ 0 };  // times the engine would have had a kill move on a stand-in
+		std::atomic<std::int64_t>  sparedSaid{ 0 };      // when that was last logged (ms)
+
+		// On any thread: the conditions are read by the combat's jobs too.
+		bool PickKillHook(RE::Actor* a_attacker, RE::Actor* a_victim)
+		{
+			const bool says = originalPickKill(a_attacker, a_victim);
+			if (!says || !a_victim) {
+				return says;
+			}
+			if (PairRules::MayPickKill(says, RemotePlayers::IsStandInId(a_victim->GetFormID()), asking)) {
+				return true;
+			}
+			standInsSpared.fetch_add(1, std::memory_order_relaxed);
+			const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+			if (auto last = sparedSaid.load(); now - last >= 1000 && sparedSaid.compare_exchange_strong(last, now)) {
+				logs::info("Pairs: no kill move of {:08X} on the friend's stand-in {:08X}", a_attacker ? a_attacker->GetFormID() : 0, a_victim->GetFormID());
+			}
+			return false;
+		}
+
+		void HookPickKill()
+		{
+			if (originalPickKill) {
+				return;
+			}
+			const auto pick = REL::RelocationID(37606, 38559).address();  // +6C9200; SE +625000
+			const std::array sites{
+				REL::RelocationID(21285, 21744).address() + 0x3B,                       // +33E920+3B; SE +2E2340+3B
+				REL::RelocationID(47745, 48846).address() + REL::Relocate(0x12C, 0xF6),  // +8AC6E0+F6; SE +800810+12C
+			};
+			for (const auto site : sites) {
+				std::uint8_t code[5]{};
+				std::memcpy(code, reinterpret_cast<const void*>(site), sizeof(code));
+				if (HookTarget::CallTarget(site, code) != pick) {
+					logs::warn("Pairs: the game does not ask for a kill move as it should: not hooked, an enemy may do one on a friend's stand-in");
+					return;
+				}
+			}
+			originalPickKill = reinterpret_cast<PickKillFn>(pick);
+			for (const auto site : sites) {
+				SKSE::GetTrampoline().write_call<5>(site, &PickKillHook);
+			}
+			logs::info("Pairs: hooked the choice of a kill move");
+		}
+
 		void LendRoom(RE::Actor* a_attacker, RE::Actor* a_victim)
 		{
 			const auto       now = Clock::now();
@@ -799,6 +860,14 @@ namespace Pairs
 			return PairRules::WhyNot(asked);
 		}
 
+		// a_actor's kill move flag dropped, as the engine drops it when the move's time is up (+728EC0, ID 40050) and as it kills one
+		// in a move (KillImpl, +6A9E50, ID 37896; SE +603B30).
+		void OutOfKillMove(RE::Actor* a_actor)
+		{
+			// engine-direct: the engine's own raw write of the same field, +728EC0
+			a_actor->GetActorRuntimeData().boolFlags.reset(RE::Actor::BOOL_FLAGS::kIsInKillMove);
+		}
+
 		// A pair that did not end by itself: both told so, in the engine's words for a pair whose clip is over (+54F110).
 		void EndPair(const Played& a_pair)
 		{
@@ -811,6 +880,10 @@ namespace Pairs
 				if (!actor->NotifyAnimationGraph("PairEnd")) {
 					// engine-direct: the same, +54F110
 					actor->NotifyAnimationGraph("PairedStop");
+				}
+				// A friend's: nothing here waits on its flag any more (a copy's death would: CopyHealth::Copy::Look).
+				if (!a_pair.ours && a_pair.kill) {
+					OutOfKillMove(actor.get());
 				}
 			}
 		}
@@ -945,7 +1018,7 @@ namespace Pairs
 				}
 				pair.inNow = in;
 				pair.alone.Seen(inA, inV, victim->IsDead(), a_now);
-				if (inV && pair.kill) {
+				if (PairRules::StillItsMove(pair.kill, inV, pair.laidAt.has_value())) {
 					SeenKillMove(pair.victimId, pair.attackerId, pair.ours, a_now);
 				}
 			}
@@ -983,7 +1056,7 @@ namespace Pairs
 					stuck.push_back(a_pair);
 					return true;
 				}
-				switch (PairRules::HoldStep(a_pair.since, a_now, a_pair.kill, *in, a_pair.took, a_pair.ours)) {
+				switch (PairRules::HoldStep(a_pair.since, a_now, a_pair.kill, *in, a_pair.took, a_pair.ours, a_pair.laidAt)) {
 				case PairRules::Hold::kHold:
 					return false;
 				case PairRules::Hold::kEnded:
@@ -1001,6 +1074,11 @@ namespace Pairs
 					summary(a_pair, "gaveUp");
 					logs::info("Pairs: {} on {:08X} and {:08X} still playing after {} s; ended and let go", a_pair.event, a_pair.attackerId, a_pair.victimId,
 						std::chrono::duration_cast<std::chrono::seconds>(a_now - a_pair.since).count());
+					stuck.push_back(a_pair);
+					return true;
+				case PairRules::Hold::kCut:
+					++counts.cut;
+					summary(a_pair, "cut");
 					stuck.push_back(a_pair);
 					return true;
 				}
@@ -1021,13 +1099,13 @@ namespace Pairs
 		{
 			return std::format(
 				"pairs ours attackerEvents={} victimEvents={} endEvents={} said={} byEvent={} byFlag={} saidKinds={} coalesced={} outboxDropped={} ambiguous={} notPaired={} "
-				"stale={} heldNotSaid={} noPartner={} victimStandIn={} alliesSpared={} unshared={} tooFar={} gone={} notedLost={} eventsKept={} copyHolds={} copyHoldsEnded={} holdFull={} | theirs heard={} "
-				"played={} playedKinds={} refused={} failed={} noRoom={} roomGiven={} clipsHeld={} took={} ended={} noTake={} gaveUp={} released={} playedOnOurs={} heldNow={} waiting={} late={} dropped={} "
+				"stale={} heldNotSaid={} noPartner={} victimStandIn={} standInsSpared={} alliesSpared={} unshared={} tooFar={} gone={} notedLost={} eventsKept={} copyHolds={} copyHoldsEnded={} holdFull={} | theirs heard={} "
+				"played={} playedKinds={} refused={} failed={} noRoom={} roomGiven={} clipsHeld={} took={} ended={} noTake={} gaveUp={} cut={} stopsKept={} released={} playedOnOurs={} heldNow={} waiting={} late={} dropped={} "
 				"| idles={} events={}",
 				heardByRole[1].load(), heardByRole[2].load(), heardByRole[3].load(), outbox.said, counts.byEvent, counts.byFlag, counts.said.Line(), outbox.coalesced,
-				outbox.dropped, counts.ambiguous, counts.notPaired, counts.stale, counts.heldNotSaid, counts.noPartner, counts.victimStandIn, counts.alliesSpared, counts.unshared, counts.tooFar, counts.gone,
+				outbox.dropped, counts.ambiguous, counts.notPaired, counts.stale, counts.heldNotSaid, counts.noPartner, counts.victimStandIn, standInsSpared.load(), counts.alliesSpared, counts.unshared, counts.tooFar, counts.gone,
 				notedLost.load(), eventsKept.load(), counts.copyHolds, counts.copyHoldsEnded, counts.holdFull, counts.heard, counts.playedKinds.Total(), counts.playedKinds.Line(), counts.verdicts.Refused(), counts.failed, roomNone.load(), roomGiven.load(), clipsHeld.load(), counts.took, counts.ended,
-				counts.noTake, counts.gaveUp, counts.released, counts.playedOnOurs, played.size(), inbox.Size(), inbox.late, inbox.dropped, idles.size(), index.Size());
+				counts.noTake, counts.gaveUp, counts.cut, stopsKept.load(), counts.released, counts.playedOnOurs, played.size(), inbox.Size(), inbox.late, inbox.dropped, idles.size(), index.Size());
 		}
 
 		std::string List()
@@ -1149,6 +1227,7 @@ namespace Pairs
 		HookPlace();
 		HookRoom();
 		HookClips();
+		HookPickKill();
 		idles.clear();
 		index.Clear();
 		// Every form of the game, not the data handler's array of idles: the game keeps its idles in a list of their own as it
@@ -1358,6 +1437,26 @@ namespace Pairs
 	bool Held(const RE::Actor* a_actor)
 	{
 		return a_actor && anyHeld.load(std::memory_order_acquire) && heldIds.Contains(a_actor->GetFormID());
+	}
+
+	void VictimLaid(RE::Actor* a_victim)
+	{
+		OutOfKillMove(a_victim);
+		for (auto& pair : played) {
+			if (pair.victimId == a_victim->GetFormID() && !pair.ours && pair.kill) {
+				pair.laidAt = pair.laidAt.value_or(Clock::now());
+			}
+		}
+		Publish();
+	}
+
+	bool KeptFromAttacker(RE::FormID a_actor, const char* a_event)
+	{
+		if (!a_event || !anyHeld.load(std::memory_order_acquire) || !PairRules::KeptFromAttacker(a_event, laidBy.Contains(a_actor))) {
+			return false;
+		}
+		stopsKept.fetch_add(1, std::memory_order_relaxed);
+		return true;
 	}
 
 	bool KillForMove(RE::Actor* a_victim, RE::Actor* a_attacker)

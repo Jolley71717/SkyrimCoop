@@ -409,7 +409,9 @@ namespace Followers
 		// With "save on travel" on, a fast travel (+744600, ID 40445; SE +69D9A0, ID 39373) writes an autosave first (its call of
 		// +623160, ID 35732; SE +587580, ID 34822) and then, in the same call, takes along each actor whose procedure follows our
 		// player (+781980, ID 41347, by +69FF80, ID 37715). BeforeSave has just let ours go for that save, and no frame of ours
-		// comes between: so they are told again as the save returns. A door's autosave comes after the arrival (+743090).
+		// comes between: so they are told again as the save returns. That only marks them to be thought about anew, which the same
+		// call does before it takes anyone along (+679D50). Only a trip off the world map saves there, not Game.FastTravel's, whose
+		// move isn't marked for it (+A240A0). A door's autosave comes after the arrival (+743090).
 		constexpr std::uintptr_t                 TRAVEL_SAVE_CALL = 0x6A;  // in both versions
 		using AutosaveFn = std::uint64_t (*)(void*);
 		AutosaveFn nextAutosave = nullptr;

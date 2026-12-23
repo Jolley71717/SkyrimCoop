@@ -1,5 +1,7 @@
 #include "steam/SteamApi.h"
 
+#include "Config.h"
+
 namespace SteamApi
 {
 	namespace
@@ -287,8 +289,12 @@ namespace SteamApi
 		std::array<bool, SteamPath::kCount> loggedNull{};
 	}
 
+	// The only door to Steam's library: shut here, it is shut for every caller, one that forgot to ask included.
 	const Api* Get()
 	{
+		if (!Config::Get().steam) {
+			return nullptr;
+		}
 		if (const auto table = loaded.load()) {
 			return table;
 		}
@@ -396,6 +402,9 @@ namespace SteamApi
 
 	std::string Unavailable()
 	{
+		if (!Config::Get().steam) {
+			return "turned off in this mod's settings (bSteam = false)";
+		}
 		if (loaded.load()) {
 			return {};
 		}

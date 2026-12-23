@@ -78,6 +78,9 @@ namespace PairRules
 	// ... or this long for one of ours with a copy: our kill camera slows this game's time, so those ten seconds take longer.
 	inline constexpr auto  MAX_OWN_HOLD = 45s;
 	inline constexpr auto  KILL_AFTER = 2s;      // the kill of a kill move comes at most this long after both are out of it
+	// ... or this long once its victim was laid down in it (Knocks::StayDown), its attacker still in it: that one plays the move
+	// out, half a second as a rule; one cut off in it is let go of.
+	inline constexpr auto  LAID_HOLD = 4s;
 	inline constexpr auto  FEED_HOLD = 6s;       // a pair that kills no one has no flag to end by: held this long
 	inline constexpr float REACH = 400.0f;       // u: the attacker shown here is this near where it began
 	inline constexpr float PAIR_REACH = 300.0f;  // u: the victim shown here is this near the attacker,
@@ -496,6 +499,13 @@ namespace PairRules
 		kRunHere,    // an NPC this game runs
 	};
 
+	// The engine's own yes to a kill move of one actor on another (+6C9200: the next blow would kill), kept or refused. On a friend's
+	// stand-in it is refused, whoever strikes: an NPC of ours may fight one (PeaceRules::Foe), and no blow here kills their player.
+	[[nodiscard]] constexpr bool MayPickKill(bool a_engineSays, bool a_victimStandIn, bool a_weAsk)
+	{
+		return a_engineSays && (!a_victimStandIn || a_weAsk);  // a_weAsk: a pair this mod plays itself, whose idle's conditions ask the same
+	}
+
 	struct Facts
 	{
 		Shown attacker = Shown::kNone;
@@ -610,7 +620,14 @@ namespace PairRules
 		kEnded,   // both out of it: placed by their states again
 		kNoTake,  // neither was ever in it: the play did not take
 		kGaveUp,  // MAX_HOLD (MAX_OWN_HOLD) passed
+		kCut,     // LAID_HOLD passed since its victim was laid down in it
 	};
+
+	// Whether a graph event the engine sends the attacker of a friend's kill move played here is kept from it: its victim is laid
+	// down in the move (Knocks::StayDown), which takes that one's graph out of its clip. The engine then ends the pair for the other
+	// (+54F110, ID 32797; SE +4EC870): "PairedStop", unless one of the two is dead. Ours is as good as dead, but alive to the engine:
+	// the attacker would be stopped short of the clip's KillMoveEnd, and stand there with its kill move flag up.
+	[[nodiscard]] inline bool KeptFromAttacker(std::string_view a_event, bool a_victimLaid) { return a_victimLaid && Lower(a_event) == "pairedstop"; }
 
 	// ---- whose kill move a kill is ----
 
@@ -624,6 +641,15 @@ namespace PairRules
 		kOurs,     // our player's, or that of an NPC this game runs
 		kFriends,  // a friend's pair played here
 	};
+
+	// Whether the copy such a kill was held on stays down until its runner's word (Knocks::StayDown): a friend's alone. Ours
+	// on a friend's companion was no kill (friendly fire is off): it gets up.
+	[[nodiscard]] constexpr bool StaysDown(Whose a_whose) { return a_whose == Whose::kFriends; }
+
+	// Whether a kill of this pair's victim is still its move's: the victim is in it (its flag), or was laid down in it, its flag down
+	// since. Such a one's graph can ask for its kill once more as the pair is let go (KillMoveEnd, +6CC840, ID 38614): the friend's
+	// move's again, held here, never a script's that its runner would be told of.
+	[[nodiscard]] constexpr bool StillItsMove(bool a_kill, bool a_victimIn, bool a_victimLaid) { return a_kill && (a_victimIn || a_victimLaid); }
 
 	class KillMoves
 	{
@@ -714,17 +740,6 @@ namespace PairRules
 			return units(first) + "/" + units(later) + "/" + units(last);
 		}
 	};
-
-	// Which player an NPC's death here is said to be by (0: none). a_engine: whom the engine names, by their player (0 inside: an
-	// NPC), none when it names nobody: a kill move's kill can come with no killer (seen for our player's, begun by the rig).
-	// a_move: whom the engine named while the victim was in that move (SetInKillMove). a_hit: the friend whose hit it took last.
-	[[nodiscard]] constexpr std::uint32_t DeathBy(std::optional<std::uint32_t> a_engine, std::optional<std::uint32_t> a_move, std::uint32_t a_hit)
-	{
-		if (a_engine && *a_engine != 0) {
-			return *a_engine;
-		}
-		return !a_engine && a_move ? *a_move : a_hit;
-	}
 
 	// What was heard of the engine while it was asked to play a pair (Pairs.cpp's hooks), and which of its checks said no.
 	struct Asked
@@ -933,8 +948,9 @@ namespace PairRules
 
 	// One pair played here, from its play: a_in, whether either actor is in it now (a kill move's flag; for a pair that
 	// kills no one there is none, and it is held FEED_HOLD); a_took, whether either was ever seen in it; a_ours: one of ours
-	// with a copy, which our own kill camera may slow (MAX_OWN_HOLD).
-	[[nodiscard]] inline Hold HoldStep(Clock::time_point a_since, Clock::time_point a_now, bool a_kill, bool a_in, bool a_took, bool a_ours = false)
+	// with a copy, which our own kill camera may slow (MAX_OWN_HOLD); a_laidAt: when its victim was laid down in it, if it was.
+	[[nodiscard]] inline Hold HoldStep(Clock::time_point a_since, Clock::time_point a_now, bool a_kill, bool a_in, bool a_took, bool a_ours = false,
+		std::optional<Clock::time_point> a_laidAt = std::nullopt)
 	{
 		const auto age = a_now - a_since;
 		if (!a_kill) {
@@ -942,6 +958,9 @@ namespace PairRules
 		}
 		if (age >= (a_ours ? MAX_OWN_HOLD : MAX_HOLD)) {
 			return Hold::kGaveUp;
+		}
+		if (a_in && a_laidAt && a_now - *a_laidAt >= LAID_HOLD) {
+			return Hold::kCut;
 		}
 		if (!a_took && !a_in) {
 			return age >= TAKE_WITHIN ? Hold::kNoTake : Hold::kHold;

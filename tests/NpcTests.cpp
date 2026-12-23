@@ -1912,6 +1912,157 @@ TEST("npc rules: a friend's NPC that is something else in the friend's game is s
 	CHECK(WhoShows({}, false, false) == ShownBy::kPlaced);
 }
 
+TEST("npc rules: our own NPC in a cell we left is not drawn here, though the game keeps its 3D: a friend's is shown by a copy")
+{
+	using namespace NpcRules;
+	const auto by = [](OursRead a_read) { return WhoShows(OursHere(a_read), false); };
+	// Its home just left (alone, or with the friend who brings it along): kept in the cell buffer, 3D and all.
+	CHECK(by({ .on = true, .has3D = true }) == ShownBy::kPlaced);
+	CHECK(by({ .on = true, .has3D = true, .attached = true }) == ShownBy::kOurs);
+	// Back into its home: no copy placed for the moment its cell needs, and one placed stays that long.
+	CHECK(by({ .on = true, .has3D = true, .attaching = true }) == ShownBy::kWaits);
+	CHECK(by({ .on = true, .attached = true }) == ShownBy::kWaits);
+	CHECK(by({ .on = true, .attached = true, .waited = OURS_WAITS - 1ms }) == ShownBy::kWaits);
+	CHECK(by({ .on = true, .attached = true, .waited = OURS_WAITS }) == ShownBy::kPlaced);  // its 3D never came
+	CHECK(by({ .on = true, .has3D = true, .attached = true, .waited = OURS_WAITS }) == ShownBy::kOurs);
+	// Moved along outside, its old cell let go under it a moment before CellKeep puts it in the next: still ours.
+	CHECK(by({ .on = true, .has3D = true, .overHere = true }) == ShownBy::kOurs);
+	// Switched off, its cell here or not, its 3D still there or gone; or not in memory.
+	CHECK(by({ .has3D = true, .attached = true }) == ShownBy::kPlaced);
+	CHECK(by({ .attached = true }) == ShownBy::kPlaced);
+	CHECK(by({}) == ShownBy::kPlaced);
+	CHECK(OursHere({ .on = true, .has3D = true, .dead = true }).dead);
+	CHECK(!OursHere({ .on = true, .has3D = true, .dead = true }).drawn);
+}
+
+TEST("npc rules: an NPC at home in a cell we left is not ours to run, so the friend whose game has it elsewhere gets it, and shows it here")
+{
+	using namespace NpcRules;
+	const OursRead home{ .on = true, .has3D = true, .attached = true };
+	const OursRead left{ .on = true, .has3D = true };  // the cell only let go into the buffer: middle-high process, its 3D kept
+	CHECK(HereToRun(home, {}));
+	CHECK(!HereToRun(left, {}));
+	// Were it still held here, nothing else would let go of it: no friend is in that cell, theirs stands beside us elsewhere.
+	Facts held;
+	held.owner = Owner::kUs;
+	CHECK(Decide(held, Clock::now()) == Ask::kNone);
+	// Let go of, the friend's game asks for it and runs it, and a copy shows it here: never both, never neither.
+	CHECK(WhoShows(OursHere(left), false) == ShownBy::kPlaced);
+	CHECK(WhoShows(OursHere(home), false) == ShownBy::kOurs);
+	// Our own follower, still in the room our player just walked out of, stays ours until it is through the door.
+	CHECK(HereToRun(left, { .followsUs = true }));
+	CHECK(!HereToRun({}, { .followsUs = true }));
+	// One we run that is in the middle of something stays until that is over: a fight that may follow us through the door, a
+	// mount under a rider of ours, a kill move, a body falling. One another game runs is never kept, or taken back, for it.
+	CHECK(HereToRun(left, { .runHere = true, .fighting = true }));
+	CHECK(HereToRun(left, { .runHere = true, .ridden = true }));
+	CHECK(HereToRun(left, { .runHere = true, .inPair = true }));
+	CHECK(HereToRun(left, { .runHere = true, .crashing = true }));
+	CHECK(!HereToRun(left, { .runHere = true }));
+	CHECK(!HereToRun(left, { .fighting = true, .ridden = true, .inPair = true, .crashing = true }));
+	// A cell being put in the scene, and an actor moved along outside over an attached one.
+	CHECK(HereToRun({ .on = true, .has3D = true, .attaching = true }, {}));
+	CHECK(HereToRun({ .on = true, .has3D = true, .overHere = true }, {}));
+	// Without 3D, or switched off, as before.
+	CHECK(!HereToRun({ .on = true, .attached = true }, {}));
+	CHECK(!HereToRun({ .has3D = true, .attached = true }, {}));
+}
+
+TEST("npc rules: an NPC that dies in a cell our player left is this game's to say, once, but a friend who runs it alive keeps it unless a script or our player killed it")
+{
+	using namespace NpcRules;
+	constexpr std::uint32_t BARD = 0x13491;
+	const auto              t = Steady::now();
+	const OursRead          left{ .on = true, .has3D = true };
+	const auto              keeps = [&](LeftBehind& a_left, bool a_dead, bool a_aliveUnrun, bool a_said, Clock::time_point a_at, Kill a_kill = {}, bool a_friendRuns = false) {
+		const bool owed = a_left.Owes(BARD, a_dead, a_aliveUnrun, a_kill, a_friendRuns, a_said, a_at);
+		a_left.ScanDone();
+		return HereToRun(left, { .deathOwed = owed });
+	};
+	// Left alive: not kept. Dead there: kept while nobody runs it, and asked for.
+	LeftBehind behind;
+	CHECK(!keeps(behind, false, true, false, t));
+	CHECK(keeps(behind, true, false, false, t + 20s));
+	CHECK(SaysDeath(true, false, false, true));
+	CHECK(SaysDeath(false, false, false, true));
+	CHECK(keeps(behind, true, false, false, t + 21s));  // until it is said
+	CHECK(!keeps(behind, true, false, true, t + 22s));
+	CHECK(!SaysDeath(true, false, true, true));
+	CHECK(!keeps(behind, true, false, false, t + 23s));  // once
+	// Never granted (it follows a friend): given up, and not begun again.
+	LeftBehind refused;
+	CHECK(!keeps(refused, false, true, false, t));
+	CHECK(keeps(refused, true, false, false, t + 1s));
+	CHECK(keeps(refused, true, false, false, t + 1s + AWAY_DEATH_FOR - 1ms));
+	CHECK(!keeps(refused, true, false, false, t + 1s + AWAY_DEATH_FOR));
+	CHECK(!keeps(refused, true, false, false, t + 5min));
+	// It died in the very moment we left, between two scans.
+	LeftBehind atTheDoor;
+	CHECK(keeps(atTheDoor, true, true, false, t));
+	// A body that lay there before is nobody's to say; nor one that was here again, or out of the buffer, in between.
+	LeftBehind before;
+	CHECK(!keeps(before, true, false, false, t));
+	LeftBehind back;
+	CHECK(!keeps(back, false, true, false, t));
+	back.ScanDone();
+	CHECK(!keeps(back, true, false, false, t + 1s));
+	// While a friend runs it: a fall's, or an NPC's blow's (the engine goes on with fights in that cell), is not owed, not even
+	// in the moment we left, nor once they let go of it; a script's is, and our player's.
+	constexpr Kill SCRIPTS{ .noBlow = true }, OURS{ .ours = true };
+	LeftBehind     fell;
+	CHECK(!keeps(fell, false, true, false, t));
+	CHECK(!keeps(fell, true, false, false, t + 2s, {}, true));
+	CHECK(!keeps(fell, true, false, false, t + 3s, {}, false));
+	LeftBehind fellAtTheDoor;
+	CHECK(!keeps(fellAtTheDoor, true, true, false, t, {}, true));
+	LeftBehind byScript;
+	CHECK(!keeps(byScript, false, true, false, t));
+	CHECK(keeps(byScript, true, false, false, t + 2s, SCRIPTS, true));
+	LeftBehind byUs;
+	CHECK(!keeps(byUs, false, true, false, t));
+	CHECK(keeps(byUs, true, false, false, t + 2s, OURS, true));
+	// Nobody's as it died, then taken by a friend before it was said: given up for good, unless a script or our player killed it.
+	LeftBehind taken;
+	CHECK(!keeps(taken, false, true, false, t));
+	CHECK(keeps(taken, true, false, false, t + 1s));
+	CHECK(!keeps(taken, true, false, false, t + 2s, {}, true));
+	CHECK(!keeps(taken, true, false, false, t + 3s));
+	for (const auto& kill : { SCRIPTS, OURS }) {
+		LeftBehind kept;
+		CHECK(!keeps(kept, false, true, false, t));
+		CHECK(keeps(kept, true, false, false, t + 1s, kill));
+		CHECK(keeps(kept, true, false, false, t + 2s, kill, true));
+	}
+	// As before for one here: said only when nobody ran it and we saw it alive.
+	CHECK(SaysDeath(false, true, false, false));
+	CHECK(!SaysDeath(true, true, false, false));
+	CHECK(!SaysDeath(false, false, false, false));
+	CHECK(!SaysDeath(false, true, true, false));
+}
+
+TEST("npc book: two games let go of an NPC at once, and whichever comes back first has it, however often")
+{
+	NpcBook::Book book;
+	const auto    t = Steady::now();
+	for (std::uint32_t i = 0; i < 6; ++i) {
+		const std::uint32_t first = 1 + i % 2, other = 3 - first;
+		const auto          at = t + i * 200ms;
+		CHECK(book.Claim(first, { GUARD, Why::kHave }, at) == NpcBook::Outcome::kGranted);  // no cooldown: nobody ran it
+		CHECK(book.Claim(first, { GUARD, Why::kRelease }, at + 100ms) == NpcBook::Outcome::kReleased);
+		CHECK(book.Claim(other, { GUARD, Why::kRelease }, at + 100ms) == NpcBook::Outcome::kIgnored);
+		CHECK(!book.Runs(first, GUARD));
+		CHECK(!book.Runs(other, GUARD));
+	}
+}
+
+TEST("npc rules: a copy of a load-order NPC gets none of its base's scripts, from the call that places it on; every other reference does")
+{
+	using namespace NpcRules;
+	CHECK(!TakesScripts(true, false));  // inside the placing call: its id is noted only after it
+	CHECK(!TakesScripts(false, true));  // made ready again later
+	CHECK(TakesScripts(false, false));  // our own NPCs, a spawn's copy, anything else
+}
+
 TEST("npc rules: a placed copy's kill leaves the count of its base's dead as it was, so the one death counts once")
 {
 	using namespace NpcRules;
@@ -1946,4 +2097,79 @@ TEST("npc rules: a spawn's body placed again after a save stays until it dies, o
 	CHECK(!SpawnLeaves(Mode::kFar, BODY_BACK_WAIT - 1ms, true));
 	CHECK(SpawnLeaves(Mode::kSilent, BODY_BACK_WAIT, true));        // the kill never came
 	CHECK(SpawnLeaves(Mode::kSilent, 48ms, false));
+}
+
+TEST("npc rules: a spawn's key run again after its end was said is another NPC's: the copy placed for the old one goes")
+{
+	using NpcRules::KeyHolder;
+	CHECK(KeyHolder::Granted(true, true));
+	CHECK(!KeyHolder::Granted(false, true));  // handed over, or run again after an unload: the same NPC
+	CHECK(!KeyHolder::Granted(true, false));  // our own NPC shows it (a twin), or nothing does: nothing placed to take away
+}
+
+TEST("npc rules: a spawn of ours let go of has ended once its id is free or another NPC's, not while it is only away")
+{
+	constexpr NpcRules::LeftSpawn body{ 0x23ABE, true };
+	constexpr NpcRules::LeftSpawn living{ 0x23ABE, false };
+	CHECK(!body.Ended(true, true, std::nullopt, false));   // unloaded, its handle still finds it
+	CHECK(!body.Ended(false, true, std::nullopt, false));  // its reference put away: the save's records keep its id
+	CHECK(body.Ended(false, false, std::nullopt, false));  // deleted: the engine may give its id out
+	CHECK(!body.Ended(false, true, 0x23ABE, true));        // the body loaded again
+	CHECK(body.Ended(false, true, 0x23ABE, false));        // the next one of its kind lives
+	CHECK(body.Ended(false, true, 0x133C6, true));         // another kind
+	CHECK(!body.Ended(false, true, 0u, true));             // a base no other game knows tells nothing
+	CHECK(body.Ended(false, true, 0u, false));
+	CHECK(!living.Ended(false, true, 0x23ABE, false));     // loaded again; one just like it can't be told from it
+	CHECK(!living.Ended(false, true, 0x23ABE, true));      // it died away from our player
+}
+
+TEST("npc rules: an NPC found under a watched id is judged as it is seen, once, and the end of one never seen again waits for its release")
+{
+	constexpr std::uint32_t             ID = 0xFF000D80;
+	constexpr std::uint32_t             OTHER = 0xFF000D81;
+	NpcRules::LeftSpawns<std::uint32_t> left;
+	bool                                runs = true, there = true, held = true;
+	const auto                          ends = [&] {
+		return left.Ends([&](std::uint32_t) { return runs; }, [&](std::uint32_t, std::uint32_t a_handle) { return a_handle != 0 && there; }, [&](std::uint32_t) { return held; });
+	};
+	left.Leave(ID, 7, { 0x23ABE, true });
+	CHECK(!left.Seen(OTHER, 8, 0x23ABE, false));
+	CHECK(!left.Seen(ID, 7, 0x23ABE, false));  // the same reference
+	CHECK(!left.Seen(ID, 9, 0x23ABE, true));   // loaded again, dead by now
+	CHECK(left.Size() == 1u);                  // watched on, as it is now
+	left.WorldGone();
+	// A save from before its death: said gone before it is said again, though the load gave its reference the handle it had.
+	CHECK(left.Seen(ID, 9, 0x23ABE, false));
+	CHECK(!left.Seen(ID, 9, 0x23ABE, false));  // and never after
+	held = false;
+	runs = false;
+	CHECK(ends().empty());
+
+	left.Leave(ID, 7, { 0x23ABE, true });
+	left.Leave(OTHER, 0, { 0x23ABE, true });
+	runs = true;
+	CHECK(ends().empty());  // still ours by the server's word
+	runs = false;
+	CHECK(ends() == std::vector<std::uint32_t>({ OTHER }));
+	there = false;
+	held = true;
+	CHECK(ends().empty());  // put away, its id kept for it
+	held = false;
+	CHECK(ends() == std::vector<std::uint32_t>({ ID }));
+	CHECK(ends().empty());
+}
+
+TEST("npc rules: another base said by a spawn's own spawner is another NPC, once; another runner's reading of its copy is not")
+{
+	NpcRules::KeyHolder holder;
+	CHECK(!holder.Said(0x23ABE, 1, 1));
+	CHECK(!holder.Said(0x23ABE, 1, 1));
+	CHECK(!holder.Said(0x133C6, 2, 1));  // player 2 runs it now
+	CHECK(!holder.Said(0x23ABE, 1, 1));  // and player 1 again
+	CHECK(!holder.Said(0, 1, 1));        // a base the reader lacks
+	CHECK(holder.Said(0x133C6, 1, 1));
+	CHECK(!holder.Said(0x133C6, 1, 1));
+	NpcRules::KeyHolder named;
+	CHECK(!named.Said(0x23ABE, 1, 0));  // a load-order NPC: its id is its own for good
+	CHECK(!named.Said(0x133C6, 1, 0));
 }

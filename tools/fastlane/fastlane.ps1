@@ -153,6 +153,7 @@ function Test-Line([string[]]$t) {
 		'quitsays' { if ($n -ne 2 -or -not $t[1].Trim()) { return 'quitsays wants one text in quotes: what the game''s log says at the quit' } }
 		'step' { if ($n -ne 2 -or $t[1] -notmatch '^[A-Za-z0-9_.-]+$') { return 'step wants one name (letters, digits, . _ -)' } }
 		'line' { if ($n -ne 2 -or $t[1] -notin 'down', 'up') { return 'line wants down or up' } }
+		'restart' { if ($n -ne 2 -or $t[1] -ne 'server') { return 'restart wants server' } }
 		'may' { if ($n -ne 2 -or $t[1] -ne 'die') { return 'may wants die (our player''s death to come, one a line)' } }
 		'need' {
 			if ($n -ge 3 -and $t[1] -eq 'clear' -and @($t[2..($n - 1)] | Where-Object { $_ -notmatch '^-?[0-9]+(\.[0-9]+)?,-?[0-9]+(\.[0-9]+)?$' }).Count -eq 0) { return '' }
@@ -738,7 +739,7 @@ try {
 			'log' {
 				$ls = Lines-Of $t[2]
 				$found = @($ls | Select-Object -Skip $windowFrom[$t[2]] | Where-Object { $_ -match $t[3] }) | Select-Object -Last 1
-				if ($found -and $found -match $t[3]) { $vars[$t[1]] = $Matches[1]; Write-Host "        $($t[1]) = $($Matches[1]) ($($t[2]))" }
+				if ($found -and $found -match $t[3]) { $vars[$t[1]] = $Matches[1]; Set-ThingFromLog $Matches[1] "$($t[2]) $found"; Write-Host "        $($t[1]) = $($Matches[1]) ($($t[2]))" }
 				else { Say 'FAIL' (Name-Of $line "log $($t[1])") "no line /$($t[3])/ in $($t[2])'s window"; $stopped = 'a value could not be read' }
 			}
 			'bot' {
@@ -761,7 +762,7 @@ try {
 				$realNames = Get-RealNames @($t | Select-Object -Skip 2)
 				$namesFile = New-NamesFile (Split-Path $gameLog) $realNames
 				$namesAt = Get-Date
-				Write-Host "        in a crash log beside the game's: $(Get-KindCounts $realNames) (deleted at the end)"
+				Write-Host "        in a hang report and a crash log beside the game's: $(Get-KindCounts $realNames) (deleted at the end)"
 			}
 			'tell' {
 				$said = $t[2..($t.Count - 1)] -join ' '
@@ -774,6 +775,17 @@ try {
 				if ($b) { $b.Run.Close(); Write-Host "        $($t[1]) stopped (exit $($b.Run.Process.ExitCode))" } else { Say 'FAIL' (Name-Of $line $text) 'no such bot' }
 			}
 			'may' { $deathsAsked++; $loadsAsked++; Write-Host "        our player may die now$(if ($line.Label) { ": $($line.Label)" })" }
+			'restart' {
+				# Killed, as a server that crashed: nobody hears a goodbye. The same port, the same arguments, the same log going on.
+				$listening = 'listening on UDP port'
+				$before = [regex]::Matches((Read-Text $serverLog), $listening).Count
+				$server.Close()
+				$server = [FastLaneChild]::Start($serverExe, $arguments, $serverLog)
+				$deadline = (Get-Date).AddSeconds(15)
+				while ((Get-Date) -lt $deadline -and -not $server.Process.HasExited -and [regex]::Matches((Read-Text $serverLog), $listening).Count -le $before) { Start-Sleep -Milliseconds 100 }
+				if ([regex]::Matches((Read-Text $serverLog), $listening).Count -gt $before) { Write-Host '        the server was killed and started anew' }
+				else { Say 'FAIL' (Name-Of $line $text) 'the server did not start again'; $stopped = 'the server did not start again' }
+			}
 			'line' { $wire.Down = $t[1] -eq 'down'; Write-Host "        the line to the server is $($t[1]) ($($wire.Passed) packets passed, $($wire.Lost) lost)" }
 			'wait' { Start-Sleep -Milliseconds ([int]([double]$t[1] * 1000)) }
 			'waitfor' {
@@ -1074,7 +1086,7 @@ try {
 	if ($server.Process.HasExited) { Say 'FAIL' 'the server still runs' "it ended (exit $($server.Process.ExitCode))" }
 } finally {
 	foreach ($b in $bots.Values) { $b.Run.Close() }
-	if ($namesFile -and (Test-Path $namesFile)) { Remove-Item -LiteralPath $namesFile -Force }
+	foreach ($f in @($namesFile)) { if ($f -and (Test-Path -LiteralPath $f)) { Remove-Item -LiteralPath $f -Force } }
 	if ($joined) { [void](Dev 'session leave'); [void](Dev 'session here off') }
 	if ($script:dev) { Remove-Marker; Restore-Encounters }
 	if ($gameSaves -and $gameUp) { [void](Dev 'savenow off') }  # whatever stopped the lane
