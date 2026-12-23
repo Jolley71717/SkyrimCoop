@@ -81,6 +81,9 @@
 //   act EVENT [MAGNITUDE [DIRECTION]]        its graph takes EVENT, as a player's does (PlayerActions: staggerStart, recoilStart,
 //                                            blockHitStart...); a stagger's size (0 to 2) and way (0 to 1 of a turn)
 //   react HEX EVENT [MAGNITUDE [DIRECTION]]  its blow gave that NPC, which another game runs, a hit reaction (NpcReactions)
+//   killmove HEX IDLE EVENT [BY]   it begins that kill move on that NPC (Pairs: the idle's record and its graph event), where it
+//                          stands; BY: an NPC the bot keeps begins it, not the bot's player
+//   finish HEX             that kill move's end in its game: the killing blow of the NPC's whole health (NpcHits)
 //   knock push|paralysis   it is knocked down where it is (Knocks, the bot's own player)
 //   getup                  gets up: from the furniture it sits in (Sits), from its knock (Knocks), from both when it is in
 //                          both; in neither it is refused, and the bot's exit code is 6 (Held)
@@ -172,6 +175,8 @@ namespace BotScript
 		kQuestStage,
 		kAct,
 		kReact,
+		kKillMove,
+		kFinish,
 		kKnock,
 		kGetUp,
 		kDown,
@@ -196,7 +201,7 @@ namespace BotScript
 		float              value = 0;   // at: heading degrees; circle: radius; speed; face: degrees; jump: height; jumpevery: seconds; depth;
 		                                // hit: points; hitplayer, healplayer: magnitude; clock: hour; act, react: a stagger's size; drop: how far it is tempered
 		float              way = 0;     // act, react: a stagger's way, a share of a turn
-		std::string        event;       // act, react: the graph event
+		std::string        event;       // act, react: the graph event; killmove: the idle's (ref: the victim, item: the idle, player: BY)
 		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes); takedrops, helpall, door; act, react: a size is given;
 		                                // askweather: held; knock: a paralysis; died: a player is named
 		bool               under = false;  // swim under
@@ -538,6 +543,18 @@ namespace BotScript
 				return bad("hitplayer ID HEX ITEM MAGNITUDE [INDEX]");
 			}
 			a.index = static_cast<std::uint8_t>(index);
+		} else if (verb == "killmove") {
+			a.verb = Verb::kKillMove;
+			if ((n != 3 && n != 4) || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || a_words[3].size() > Protocol::MAX_EVENT_NAME ||
+				(n == 4 && (!Hex(a_words[4], a.player) || a.player == a.ref))) {
+				return bad("killmove HEX IDLE EVENT [BY]");
+			}
+			a.event = std::string(a_words[3]);
+		} else if (verb == "finish") {
+			a.verb = Verb::kFinish;
+			if (n != 1 || !Hex(a_words[1], a.ref)) {
+				return bad("finish HEX");
+			}
 		} else if (verb == "despawn" || verb == "swing") {
 			a.verb = verb == "despawn" ? Verb::kDespawn : Verb::kSwing;
 			if (n != 0) {

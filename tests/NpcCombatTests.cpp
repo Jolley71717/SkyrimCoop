@@ -843,7 +843,29 @@ TEST("copy health: a copy our player killed sends its killing blow once, as all 
 	CHECK(move.hit.flags == (Protocol::kHitKilling | Protocol::kHitKillMove));
 }
 
-TEST("copy health: a copy dies here only on its runner's word, or in our player's kill move with it")
+TEST("copy health: a copy an NPC of ours killed in a kill move goes to its runner once, as a death that names nobody, and stays dead")
+{
+	Run r;
+	r.Look({ .share = 1.0f });
+	// The move takes no health: all it stood at goes. It is no blow of our player's.
+	const auto kill = r.Look({ .share = 1.0f, .dead = true, .killedByOurNpc = true });
+	CHECK(kill.what == Do::kSend);
+	CHECK(kill.hit.flags == (Protocol::kHitScript | Protocol::kHitKillMove));
+	CHECK(Near(kill.hit.share, 1.0f));
+	CHECK(CopyHealth::DiesOf(kill.hit.flags, 100.0f, 0.0f));
+	const auto wire = Protocol::DecodeNpcHits(Protocol::Encode(Protocol::NpcHits{ .hitter = 1, .hits = { kill.hit } }));
+	REQUIRE(wire);
+	CHECK(wire->hits[0].flags == kill.hit.flags);
+	r.t += 16ms;
+	CHECK(r.Look({ .share = 1.0f, .dead = true }).what == Do::kNothing);  // once
+	// Its runner answers it is dying of it: never raised here.
+	r.copy.Answer(kill.hit.seq, Verdict::kApplied, 0.0f, r.counts);
+	r.t += 10s;
+	CHECK(r.Look({ .share = 0.0f, .dead = true }).what == Do::kNothing);
+	CHECK(r.counts.revived == 0u);
+}
+
+TEST("copy health: a copy dies here only on its runner's word, or in a kill move of ours with it")
 {
 	CHECK(CopyHealth::DiesHere(true, false));
 	CHECK(CopyHealth::DiesHere(false, true));
@@ -946,6 +968,30 @@ TEST("copy health: a script's held kill of a copy goes to its runner as a death,
 	CHECK(down.hit.flags == (Protocol::kHitScript | Protocol::kHitKilling));  // Kill(player): our player its killer
 }
 
+TEST("copy health: a death's player: whom the engine names, else whose kill move it was, else nobody for a nobody's kill, else the last hit")
+{
+	using CopyHealth::Killer;
+	using CopyHealth::KILLER_HOLD;
+	constexpr auto          NOBODY = std::nullopt;
+	constexpr std::uint32_t FRIEND = 2, THIRD = 3;
+	// 1. A player the engine names, whatever else is known.
+	CHECK(Killer(1u, NOBODY, false, FRIEND, 1s) == 1u);  // our player's kill of an NPC a friend hit a moment before is ours
+	CHECK(Killer(1u, FRIEND, true, THIRD, 0s) == 1u);
+	CHECK(Killer(FRIEND, 1u, false, THIRD, 0s) == FRIEND);
+	// 2. Whose kill move it was, only when the engine names nobody: before a nobody's note (such a move's kill can leave one) and a hit.
+	CHECK(Killer(NOBODY, 1u, false, 0, 0s) == 1u);
+	CHECK(Killer(NOBODY, 1u, true, FRIEND, 0s) == 1u);
+	CHECK(Killer(NOBODY, 0u, false, FRIEND, 0s) == 0u);  // an NPC's move: no player's
+	CHECK(Killer(0u, 1u, false, 0, 0s) == 0u);           // the engine names an NPC: not the move's player
+	// 3. Nobody's.
+	CHECK(Killer(NOBODY, NOBODY, true, FRIEND, 0s) == 0u);
+	// 4. The last hit, a moment ago: also after an NPC's blow, as before.
+	CHECK(Killer(NOBODY, NOBODY, false, FRIEND, KILLER_HOLD) == FRIEND);
+	CHECK(Killer(NOBODY, NOBODY, false, FRIEND, KILLER_HOLD + 1ms) == 0u);
+	CHECK(Killer(0u, NOBODY, false, FRIEND, 0s) == FRIEND);
+	CHECK(Killer(NOBODY, NOBODY, false, 0, 0s) == 0u);
+}
+
 TEST("copy health: a death with nobody behind it is named after nobody, a friend's blow, burn or named kill after them")
 {
 	using namespace CopyHealth;
@@ -957,13 +1003,6 @@ TEST("copy health: a death with nobody behind it is named after nobody, a friend
 	CHECK(IsHittersOwn(Protocol::kHitKilling | Protocol::kHitPower));
 	CHECK(IsHittersOwn(Protocol::kHitSpell));
 	CHECK(IsHittersOwn(0));
-	// The engine's killer goes first; then nobody's kill; then the friend whose burn took it a moment ago.
-	CHECK(Killer(1, true, FRIEND, 0s) == 1u);
-	CHECK(Killer(1, false, FRIEND, 1s) == 1u);  // our player's kill of an NPC a friend hit a moment before is ours
-	CHECK(Killer(0, true, FRIEND, 0s) == 0u);
-	CHECK(Killer(0, false, FRIEND, KILLER_HOLD) == FRIEND);
-	CHECK(Killer(0, false, FRIEND, KILLER_HOLD + 1ms) == 0u);
-	CHECK(Killer(0, false, 0, 0s) == 0u);
 	// A copy dies by whom its runner says, but not by our player for a kill we sent as nobody's (an older runner's word).
 	CHECK(CopysKiller(FRIEND, FRIEND, true) == 0u);
 	CHECK(CopysKiller(FRIEND, FRIEND, false) == FRIEND);
