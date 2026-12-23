@@ -1005,7 +1005,7 @@ namespace NpcSync
 		}
 
 		// The NPC a copy shows, for the log.
-		std::string NameOf(const Key& a_key)
+		std::string KeyText(const Key& a_key)
 		{
 			return a_key.IsSpawn() ? std::format("player {}'s spawn {:08X}", a_key.spawner, a_key.id) : std::format("{:08X}", a_key.id);
 		}
@@ -1016,7 +1016,7 @@ namespace NpcSync
 			if (a_copy.spawned && actor && actor->GetFormID() == a_copy.actorId) {
 				RemotePlayers::TakeOut(actor.get(), a_copy.placedAt);
 				++counts.spawnsTaken;
-				logs::info("NPCs: the copy {:08X} of {} taken away ({})", a_copy.actorId, NameOf(a_key), a_why);
+				logs::info("NPCs: the copy {:08X} of {} taken away ({})", a_copy.actorId, KeyText(a_key), a_why);
 			} else if (actor) {
 				LetCopyGo(actor.get());
 			} else if (const auto there = a_copy.spawned && a_copy.actorId != 0 ? RE::TESForm::LookupByID<RE::Actor>(a_copy.actorId) : nullptr;
@@ -1025,10 +1025,10 @@ namespace NpcSync
 				// summon, dissolved and deleted as any dead summon is) before its runner's word came. Taken away all the
 				// same: it was counted nowhere, and the rig read spawnsTaken 0 -> 0 with the copy gone from the list.
 				++counts.spawnsTaken;
-				logs::info("NPCs: the copy {:08X} of {} was gone from our world already ({})", a_copy.actorId, NameOf(a_key), a_why);
+				logs::info("NPCs: the copy {:08X} of {} was gone from our world already ({})", a_copy.actorId, KeyText(a_key), a_why);
 			} else if (a_copy.spawned && a_copy.actorId != 0) {
 				RemotePlayers::PutBy(a_copy.actorId, a_copy.placedBase);
-				logs::info("NPCs: the copy {:08X} of {} left with its cell ({}): taken out if it comes back", a_copy.actorId, NameOf(a_key), a_why);
+				logs::info("NPCs: the copy {:08X} of {} left with its cell ({}): taken out if it comes back", a_copy.actorId, KeyText(a_key), a_why);
 			}
 			copyByActor.erase(actor.get());
 			a_copy.handle = {};
@@ -2388,7 +2388,7 @@ namespace NpcSync
 						RemotePlayers::TakeOut(actor, a_now);
 						if (empty) {
 							// Its base's leveled list gave nobody: made deleted (+1DCBA0), and no event is sent for such a one (+2E7400).
-							logs::warn("NPCs: the game made nobody for {} (base {:08X})", NameOf(job.key), job.base);
+							logs::warn("NPCs: the game made nobody for {} (base {:08X})", KeyText(job.key), job.base);
 							if (const auto it = copies.find(job.key); it != copies.end()) {
 								it->second.placeAfter = a_now + 10s;
 							}
@@ -2397,13 +2397,13 @@ namespace NpcSync
 						// The game took another way than the one read: its story's scripts may be on it. Out, and no more of them.
 						scriptsHooked = false;
 						logs::error("NPCs: the copy of {} was made without the scripts hook seeing it: taken out, and no friend's NPC whose own is elsewhere here is shown from now on",
-							NameOf(job.key));
+							KeyText(job.key));
 						continue;
 					}
 					std::scoped_lock l{ copyLock };
 					const auto       it = copies.find(job.key);
 					if (!actor) {
-						logs::warn("NPCs: the game placed no actor for {} (base {:08X})", NameOf(job.key), job.base);
+						logs::warn("NPCs: the game placed no actor for {} (base {:08X})", KeyText(job.key), job.base);
 						if (it != copies.end()) {
 							it->second.placeAfter = a_now + 10s;
 						}
@@ -2423,14 +2423,14 @@ namespace NpcSync
 					copy.mirror = !copy.bodyAt;
 					copy.bodyBack = copy.bodyAt.has_value();
 					if (copy.bodyAt) {
-						logs::info("NPCs: the body of {} placed again after the save", NameOf(job.key));
+						logs::info("NPCs: the body of {} placed again after the save", KeyText(job.key));
 					}
 					copy.bodyAt.reset();
 					copyByActor[actor] = job.key;
 					NoteCopyIds();  // before its first kill, which may come this frame (a body back after a save)
 					RemotePlayers::SetCopies(copyByActor.size());
 					++counts.spawnsPlaced;
-					logs::info("NPCs: {} shown by a copy {:08X} of {:08X} at ({:.0f},{:.0f},{:.0f}){}", NameOf(job.key), copy.actorId, job.base, job.at.x, job.at.y, job.at.z,
+					logs::info("NPCs: {} shown by a copy {:08X} of {:08X} at ({:.0f},{:.0f},{:.0f}){}", KeyText(job.key), copy.actorId, job.base, job.at.x, job.at.y, job.at.z,
 						job.key.IsSpawn() ? std::string{} : OursText(job.key.id));
 					continue;
 				}
