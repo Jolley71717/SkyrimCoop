@@ -39,6 +39,8 @@
 //                                                 item ITEM on that player, at MAGNITUDE (PlayerHits)
 //   healplayer ID ITEM MAGNITUDE [INDEX]          the bot's own spell ITEM helps that player: effect INDEX (PlayerHits, its
 //                                                 attacker none); ID 0: the first other player in the session
+//   healsback SHARE                   from now on says of each heal another player puts on the bot that it restored SHARE of it
+//                                     (HealsRestored: 0 to 1; 0: says nothing, as it begins)
 //   clock WORLD WEATHER [HOUR]        says the session's clock from now on, as the clock's owner does: under WORLD's sky the
 //                                     weather is WEATHER. A friend's weather magic asked of it is its sky until let go
 //                                     (what the owner's game does: ClockRules::AskKeeper), printed each time
@@ -138,6 +140,7 @@ namespace BotScript
 		kHit,
 		kHitPlayer,
 		kHealPlayer,
+		kHealsBack,
 		kClock,
 		kAskWeather,
 		kEndWeather,
@@ -188,7 +191,7 @@ namespace BotScript
 		Verb               verb = Verb::kStand;
 		std::vector<Point> points;      // at, goto (one); path, loop (two or more... or one)
 		float              value = 0;   // at: heading degrees; circle: radius; speed; face: degrees; jump: height; jumpevery: seconds; depth;
-		                                // hit: points; hitplayer, healplayer: magnitude; clock: hour; act, react: a stagger's size; drop: how far it is tempered
+		                                // hit: points; hitplayer, healplayer: magnitude; healsback: the share; clock: hour; act, react: a stagger's size; drop: how far it is tempered
 		float              way = 0;     // act, react: a stagger's way, a share of a turn
 		std::string        event;       // act, react: the graph event
 		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes); takedrops, helpall, door; act, react: a size is given;
@@ -578,6 +581,11 @@ namespace BotScript
 				return bad("healplayer ID ITEM MAGNITUDE [INDEX]");
 			}
 			a.index = static_cast<std::uint8_t>(index);
+		} else if (verb == "healsback") {
+			a.verb = Verb::kHealsBack;
+			if (n != 1 || !Float(a_words[1], a.value) || !(a.value >= 0.0f && a.value <= Protocol::MAX_HEAL_SHARE)) {
+				return bad("healsback SHARE (0 to 1)");
+			}
 		} else if (verb == "clock") {
 			a.verb = Verb::kClock;
 			a.value = 12.0f;

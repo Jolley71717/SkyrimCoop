@@ -214,6 +214,10 @@ namespace
 		// second (a few NPCs' target-actor spells at once). Past it dropped (said once): the NPC's next does it again.
 		TokenBucket playerHitBudget{ 32.0, 16.0 };
 		bool        toldPlayerHitsDropped = false;
+		// What friends' heals restored, passed to each healer's game (kHealsRestored), each heal: as many as the heals themselves
+		// may be (above). Past it dropped (said once): that heal gives no experience.
+		TokenBucket healsRestoredBudget{ 32.0, 16.0 };
+		bool        toldHealsRestoredDropped = false;
 		// Its player's down (kDowned): the last said, kept while it waits for help or gets up, for a joiner. Downs said
 		// pass a burst of 8, then 2 a second (a change now and then, a wait's seconds every 5 s); helps asked a burst of 4,
 		// then 1 a second (one per downed friend every 3 s). Past either, dropped (the next says it again), said once.
@@ -2007,6 +2011,27 @@ void Server::Run()
 				if (!msg->hits.empty()) {
 					msg->sender = a_peer.playerId;
 					if (const auto to = peerOf(msg->victim)) {
+						send(*to, Protocol::Encode(*msg), true);
+					}
+				}
+			}
+			break;
+		case MT::kHealsRestored:
+			// To the healer's game alone, the sender named: another player who is here. No share over the most a heal has. Each
+			// heal within the sender's budget (past it dropped, said once). Whether there was such a heal, the healer's game knows.
+			if (auto msg = Protocol::DecodeHealsRestored(a_data); msg && msg->healer != a_peer.playerId && peerOf(msg->healer)) {
+				const auto now = Clock::now();
+				const auto dropped = std::erase_if(msg->heals, [&](const Protocol::HealRestored&) { return !a_peer.healsRestoredBudget.Take(now); });
+				if (dropped != 0 && !a_peer.toldHealsRestoredDropped) {
+					a_peer.toldHealsRestoredDropped = true;
+					log(std::format("server: player {} says what heals restored faster than it is passed on: the rest is dropped (said once)", a_peer.playerId));
+				}
+				for (auto& heal : msg->heals) {
+					heal.share = (std::min)(heal.share, Protocol::MAX_HEAL_SHARE);
+				}
+				if (!msg->heals.empty()) {
+					msg->sender = a_peer.playerId;
+					if (const auto to = peerOf(msg->healer)) {
 						send(*to, Protocol::Encode(*msg), true);
 					}
 				}

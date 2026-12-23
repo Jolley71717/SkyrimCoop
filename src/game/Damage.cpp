@@ -5,6 +5,7 @@
 #include "game/DamageRules.h"
 #include "game/EffectRules.h"
 #include "game/NpcSync.h"
+#include "game/PlayerHits.h"
 #include "game/RemotePlayers.h"
 #include "game/VtableHook.h"
 
@@ -195,7 +196,12 @@ namespace Damage
 				.lasting = a_this && (a_this->duration > 0.0f || stream),
 				.recovers = base && base->data.flags.all(RE::EffectSetting::EffectSettingData::Flag::kRecover) };
 			if (!HoldHealth<I>(a_this, a_actor, a_value, a_which)) {
+				// A friend's heal on our player: what this one change of it restored (PlayerHits), read right before and after.
+				const auto missing = PlayerHits::BeforeHeal(a_this, a_actor, a_value);
 				originalModify[I](a_this, a_actor, a_value, a_which);
+				if (missing) {
+					PlayerHits::AfterHeal(a_this, a_actor, a_value, *missing);
+				}
 			}
 			now = before;
 		}

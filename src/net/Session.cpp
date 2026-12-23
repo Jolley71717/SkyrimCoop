@@ -612,6 +612,11 @@ namespace Session
 					PlayerHits::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kHealsRestored:
+				if (const auto msg = Protocol::DecodeHealsRestored(a_data); msg && msg->sender != playerId) {
+					PlayerHits::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kAllies:
 				if (const auto msg = Protocol::DecodeAllies(a_data); msg && msg->player != playerId) {
 					Allies::Heard(*msg);

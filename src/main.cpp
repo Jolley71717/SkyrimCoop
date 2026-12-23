@@ -180,6 +180,7 @@ namespace
 		Bodies::ForgetWorld();
 		Shots::ForgetWorld();
 		Party::ForgetWorld();
+		PlayerHits::ForgetWorld();
 		NpcSync::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
 		Conversations::BeforeLoad();
@@ -409,6 +410,7 @@ namespace
 			Bodies::ForgetWorld();
 			Shots::ForgetWorld();
 			Party::ForgetWorld();
+			PlayerHits::ForgetWorld();
 			NpcSync::ForgetWorld();
 			RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
 			MapShare::AfterLoad();            // no read of our map across the load is news
@@ -508,6 +510,7 @@ namespace
 		Bodies::ForgetWorld();
 		Shots::ForgetWorld();
 		Party::ForgetWorld();
+		PlayerHits::ForgetWorld();
 		NpcSync::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
 		LootSync::RevertCoSave();

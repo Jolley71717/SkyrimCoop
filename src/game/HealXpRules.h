@@ -2,113 +2,274 @@
 
 #include "game/EffectRules.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
+#include <tuple>
+#include <utility>
 #include <vector>
 
-// Which of our player's heals of a friend healed them, so that each can earn Restoration experience once (docs/DESIGN.md,
-// "Healing a friend"). The game's side is src/game/PlayerHits.cpp; no game here: tests/HealXpTests.cpp.
+// Restoration experience for healing a friend (docs/DESIGN.md). The game's side is src/game/PlayerHits.cpp; no game here:
+// tests/HealXpTests.cpp.
 //
-// The heal takes hold in the friend's game; ours refuses it on the stand-in, which is kept at full health besides, so the
-// game sees nothing healed here. What our game does hear is the friend's health in their status (Party, percent; said on a
-// change of 5 or onto 0 or 100). A heal sent to a friend who was hurt, and their health said higher soon after, is one that
-// did something.
+// The game pays a heal in the effect's own update on its target: the spell's skill use, times the share of the effect that
+// really restored something, times the seconds for a spell that is held. Our game refuses the heal on the friend's
+// stand-in, so nothing is paid here. The heal takes hold in the friend's game, which measures what it restored (Given) and
+// says it (kHealsRestored). Our game pays that, and never more than the spell could give (Earned).
 //
-// Nothing is given yet: how the game reckons the points of a heal is not read from its code (docs/DESIGN.md says what is
-// missing). These are the parts that hold whatever the answer is; PlayerHits counts what they find.
+// A heal is one numbered message of ours (PlayerHit::seq). What it restored is a share of the effect: 1 is all of a heal
+// cast once. A held spell's effect is reckoned by the second, so its share is the seconds that restored something in full.
 namespace HealXpRules
 {
 	using Clock = std::chrono::steady_clock;
 
-	// Whether an effect our player put on a friend is a heal by a spell of their own: health given for good (a Recover effect,
-	// Fortify Health, takes back what it gave), by a known spell and not a staff or a scroll. Followers' and NPCs' never come
-	// here (PlayerHits' `ours`).
-	[[nodiscard]] constexpr bool IsHeal(bool a_ownSpell, std::int32_t a_archetype, std::int32_t a_first, std::int32_t a_second, bool a_harmful, bool a_recovers)
+	// MagicSystem::CastingType, as the game numbers it.
+	inline constexpr std::uint8_t CAST_ONCE = 1;
+	inline constexpr std::uint8_t CAST_HELD = 2;
+
+	enum class Kind : std::uint8_t
 	{
-		if (!a_ownSpell || a_harmful || a_recovers) {
-			return false;
+		kNone,  // no heal that is paid
+		kOnce,  // fire and forget: paid once
+		kHeld,  // concentration: paid by the second
+	};
+
+	// What an effect of a spell is: health given for good (a Recover effect, Fortify Health, takes back what it gave), by a
+	// spell and not a staff or a scroll. Left out, as how the game pays them is not read from its code: health as a dual
+	// effect's second value, and health given over a time by a spell cast once.
+	[[nodiscard]] constexpr Kind KindOf(bool a_spell, std::int32_t a_archetype, std::int32_t a_value, bool a_harmful, bool a_recovers, std::uint8_t a_casting, std::uint32_t a_duration)
+	{
+		if (!a_spell || a_harmful || a_recovers || a_value != EffectRules::AV_HEALTH) {
+			return Kind::kNone;
 		}
-		switch (a_archetype) {
-		case EffectRules::kValueModifier:
-		case EffectRules::kValueAndParts:
-			return a_first == EffectRules::AV_HEALTH;
-		case EffectRules::kDualValueModifier:
-			return a_first == EffectRules::AV_HEALTH || a_second == EffectRules::AV_HEALTH;
-		default:
-			return false;
+		if (a_archetype != EffectRules::kValueModifier && a_archetype != EffectRules::kValueAndParts && a_archetype != EffectRules::kDualValueModifier) {
+			return Kind::kNone;
 		}
+		if (a_casting == CAST_HELD) {
+			return Kind::kHeld;
+		}
+		return a_casting == CAST_ONCE && a_duration == 0 ? Kind::kOnce : Kind::kNone;
 	}
 
-	// Heals sent and not yet seen to have healed, one entry a friend. A rise is one heal's, whatever number of heals was sent
-	// for it (a spell held on a friend is sent four times a second), and ends the wait: the next heal sent begins another, so
-	// no heal is found twice. Their own regeneration, or another's heal in the same time, is not told from ours.
-	class Book
+	// Whether a spell's skill use (MagicItem::GetSkillUsageData) is one the game pays by the effect's result: it says there is
+	// one (none for a power or a shout), and that it is the effect's to pay (custom).
+	[[nodiscard]] inline bool IsWorth(bool a_has, bool a_custom, std::int32_t a_skill, float a_points)
+	{
+		return a_has && a_custom && a_skill >= 0 && std::isfinite(a_points) && a_points > 0.0f;
+	}
+
+	// ---- the friend's game ----
+
+	// Health missing by less than this is full: what is left of a rounding is no wound.
+	inline constexpr float FULL_WITHIN = 0.01f;
+
+	// The share of an effect of a_magnitude that one change of it restored. a_missing and a_after: the health our player
+	// lacked right before and right after that change. a_asked: what the change was to give. Never more than was asked or
+	// was missing, so what heals our player besides is not counted with it.
+	[[nodiscard]] inline float ShareOf(float a_missing, float a_after, float a_asked, float a_magnitude)
+	{
+		if (!std::isfinite(a_missing) || !std::isfinite(a_after) || !std::isfinite(a_asked) || !std::isfinite(a_magnitude)) {
+			return 0.0f;
+		}
+		if (a_missing < FULL_WITHIN || a_magnitude <= 0.0f) {
+			return 0.0f;
+		}
+		const float restored = (std::min)({ a_missing - a_after, a_missing, a_asked });
+		return std::clamp(restored / a_magnitude, 0.0f, 1.0f);
+	}
+
+	// Friends' heals put on our player, until what each restored is said. A heal cast once is said after its first change.
+	// A held spell's messages renew one effect: its changes go to the newest, said when the next comes or its second is over.
+	class Given
 	{
 	public:
-		// From the heal's way to the friend to their status back: at most every 250 ms, and a slow line.
-		static constexpr auto        WAIT = std::chrono::seconds{ 3 };
-		static constexpr std::size_t MAX_FRIENDS = 64;
+		static constexpr auto        PIECE = std::chrono::seconds{ 1 };  // how long one message keeps a held spell's effect on
+		static constexpr auto        WAIT = std::chrono::seconds{ 3 };   // a heal cast once that changed nothing till then never will
+		static constexpr std::size_t MAX_OPEN = 64;
 
-		struct Healed
+		using Key = std::pair<std::uint32_t, std::uintptr_t>;  // the effect's caster here (its handle) and the spell's effect
+
+		struct Heal
 		{
-			std::uint32_t item = 0;     // the heal sent last before it
-			std::uint8_t  percent = 0;  // how far their health rose, as they said it
-			bool          operator==(const Healed&) const = default;
+			std::uint32_t healer = 0;
+			std::uint32_t run = 0;
+			std::uint32_t seq = 0;
+			bool          operator==(const Heal&) const = default;
 		};
 
-		// A heal sent to a_friend, whose health is a_health percent (none: not known). One at full health is not waited for.
-		// Said comes first with that same health, so a rise an earlier heal is waited for is found before this one begins its own.
-		void Sent(std::uint32_t a_friend, std::uint32_t a_item, std::optional<std::uint8_t> a_health, Clock::time_point a_now)
+		struct Said
 		{
-			if (!a_health || *a_health >= 100) {
-				return;
+			Heal  heal;
+			float share = 0;
+		};
+
+		void Took(const Key& a_key, const Heal& a_heal, Kind a_kind, Clock::time_point a_now)
+		{
+			if (a_kind == Kind::kHeld) {
+				for (auto& one : open) {
+					one.over = one.over || (one.kind == Kind::kHeld && one.key == a_key);
+				}
 			}
-			if (waits.contains(a_friend) || waits.size() < MAX_FRIENDS) {
-				waits.insert_or_assign(a_friend, Wait{ a_item, *a_health, a_now + WAIT });
+			if (open.size() < MAX_OPEN) {
+				open.push_back({ .key = a_key, .heal = a_heal, .kind = a_kind, .at = a_now });
 			}
 		}
 
-		// a_friend's health as it is now said. What a heal did, once; none while nothing is waited for or nothing rose.
-		[[nodiscard]] std::optional<Healed> Said(std::uint32_t a_friend, std::optional<std::uint8_t> a_health, Clock::time_point a_now)
+		// The game did not take it (resisted, absorbed).
+		void Refused(const Heal& a_heal)
 		{
-			const auto it = waits.find(a_friend);
-			if (it == waits.end()) {
-				return std::nullopt;
-			}
-			if (!a_health || a_now >= it->second.until) {
-				waits.erase(it);
-				return std::nullopt;
-			}
-			if (*a_health <= it->second.from) {
-				it->second.from = *a_health;  // hurt again before the heal came: it rises from there
-				return std::nullopt;
-			}
-			const Healed healed{ it->second.item, static_cast<std::uint8_t>(*a_health - it->second.from) };
-			waits.erase(it);
-			return healed;
+			std::erase_if(open, [&](const Open& a_one) { return a_one.heal == a_heal; });
 		}
 
-		[[nodiscard]] std::vector<std::uint32_t> Waiting() const
+		[[nodiscard]] bool Watches(const Key& a_key) const { return std::ranges::any_of(open, [&](const Open& a_one) { return !a_one.over && a_one.key == a_key; }); }
+
+		// A change of that effect restored a_share of it (ShareOf; 0: nothing).
+		void Restored(const Key& a_key, float a_share)
 		{
-			std::vector<std::uint32_t> out;
-			for (const auto& [id, wait] : waits) {
-				out.push_back(id);
+			const auto it = std::ranges::find_if(open, [&](const Open& a_one) { return !a_one.over && a_one.key == a_key; });
+			if (it != open.end()) {
+				it->share = (std::min)(it->share + a_share, 1.0f);
+				it->over = it->kind == Kind::kOnce;
 			}
+		}
+
+		// What is to be said now, each once. A heal that restored nothing is not said.
+		[[nodiscard]] std::vector<Said> Take(Clock::time_point a_now)
+		{
+			std::vector<Said> out;
+			std::erase_if(open, [&](const Open& a_one) {
+				if (!a_one.over && a_now - a_one.at < (a_one.kind == Kind::kHeld ? Clock::duration{ PIECE } : Clock::duration{ WAIT })) {
+					return false;
+				}
+				if (a_one.share > 0.0f) {
+					out.push_back({ a_one.heal, a_one.share });
+				}
+				return true;
+			});
 			return out;
 		}
 
-		void Clear() { waits.clear(); }
+		[[nodiscard]] bool Empty() const { return open.empty(); }
+		void               Clear() { open.clear(); }
 
 	private:
-		struct Wait
+		struct Open
 		{
-			std::uint32_t     item = 0;
-			std::uint8_t      from = 0;
-			Clock::time_point until{};
+			Key               key;
+			Heal              heal;
+			Kind              kind = Kind::kNone;
+			Clock::time_point at{};
+			float             share = 0;
+			bool              over = false;
 		};
-		std::map<std::uint32_t, Wait> waits;
+		std::vector<Open> open;  // the oldest first
+	};
+
+	// ---- the healer's game ----
+
+	// What all of an effect is worth: points of a skill, for each second of a held spell.
+	struct Worth
+	{
+		std::uint32_t item = 0;
+		std::int32_t  skill = -1;
+		float         points = 0;
+	};
+
+	// Our player's heals sent to friends, until the friend's game says what each restored. Each is paid once, by its own
+	// friend's word, within LATE. The held time is our game's own: from one moment the spell was put on the friend to the next
+	// (each only once, however many messages or hands), and all the answers of one hold together never pay for more of it.
+	class Earned
+	{
+	public:
+		static constexpr auto        GAP = std::chrono::milliseconds{ 500 };  // longer between two moments: let go of meanwhile
+		static constexpr auto        LATE = std::chrono::seconds{ 5 };        // Given says a heal within 3 s; the rest is the line's
+		static constexpr std::size_t MAX_SENT = 256;
+
+		// A held spell's effect is on a friend at a_now.
+		void Held(std::uint32_t a_friend, std::uint32_t a_item, std::uint8_t a_index, Clock::time_point a_now)
+		{
+			std::erase_if(holds, [&](const auto& a_one) { return a_now - a_one.second->last > GAP; });
+			auto& hold = holds[{ a_friend, a_item, a_index }];
+			if (!hold) {
+				hold = std::make_shared<Hold>();
+			} else {
+				hold->most += std::chrono::duration<double>(a_now - hold->last).count();
+			}
+			hold->last = a_now;
+		}
+
+		// A heal sent to a friend. A held spell's (after Held) is paid from its hold.
+		void Sent(std::uint32_t a_run, std::uint32_t a_seq, std::uint32_t a_friend, std::uint8_t a_index, Kind a_kind, const Worth& a_worth, Clock::time_point a_now)
+		{
+			std::erase_if(sent, [&](const auto& a_one) { return a_now - a_one.second.at >= LATE; });
+			if (a_kind == Kind::kNone || sent.size() >= MAX_SENT) {
+				return;
+			}
+			std::shared_ptr<Hold> hold;
+			if (a_kind == Kind::kOnce) {
+				hold = std::make_shared<Hold>();
+				hold->most = 1.0;
+			} else if (const auto it = holds.find({ a_friend, a_worth.item, a_index }); it != holds.end()) {
+				hold = it->second;
+			} else {
+				return;
+			}
+			sent.insert_or_assign({ a_run, a_seq }, One{ a_friend, a_worth, std::move(hold), a_now });
+		}
+
+		// A friend's word on a heal: what to pay our player (its points already by the share), or none.
+		[[nodiscard]] std::optional<Worth> Answered(std::uint32_t a_friend, std::uint32_t a_run, std::uint32_t a_seq, float a_share, Clock::time_point a_now)
+		{
+			const auto it = sent.find({ a_run, a_seq });
+			if (it == sent.end() || it->second.to != a_friend) {
+				return std::nullopt;
+			}
+			const auto one = std::move(it->second);
+			sent.erase(it);
+			if (a_now - one.at >= LATE || !std::isfinite(a_share) || a_share <= 0.0f) {
+				return std::nullopt;
+			}
+			auto& hold = *one.hold;
+			hold.said += (std::min)(a_share, 1.0f);
+			const double due = (std::min)(hold.said, hold.most) - hold.paid;
+			if (due <= 0.0) {
+				return std::nullopt;
+			}
+			hold.paid += due;
+			return Worth{ one.worth.item, one.worth.skill, static_cast<float>(one.worth.points * due) };
+		}
+
+		[[nodiscard]] std::size_t Waiting() const { return sent.size(); }
+
+		void Clear()
+		{
+			holds.clear();
+			sent.clear();
+		}
+
+	private:
+		// What can be paid at most, is said restored and is paid, in shares of the effect: 1 for a heal cast once, the seconds
+		// held for a held one.
+		struct Hold
+		{
+			Clock::time_point last{};
+			double            most = 0;
+			double            said = 0;
+			double            paid = 0;
+		};
+		struct One
+		{
+			std::uint32_t         to = 0;
+			Worth                 worth;
+			std::shared_ptr<Hold> hold;
+			Clock::time_point     at{};
+		};
+		std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint8_t>, std::shared_ptr<Hold>> holds;  // held now: friend, spell, effect
+		std::map<std::pair<std::uint32_t, std::uint32_t>, One>                                  sent;   // by run and number
 	};
 }

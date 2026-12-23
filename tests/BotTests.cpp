@@ -205,6 +205,13 @@ TEST("bot script: a heal on a player, the session's clock and weather magic")
 	CHECK(!p.actions[5].on);
 	CHECK(p.actions[6].verb == V::kEndWeather);
 	CHECK(BotScript::Parse("0 healplayer 1 0 75\n").error == "line 1: wants healplayer ID ITEM MAGNITUDE [INDEX]");
+	const auto back = BotScript::Parse("0 healsback 0.5\n1 healsback 0\n");
+	REQUIRE(back.actions.size() == 2);
+	CHECK(back.actions[0].verb == V::kHealsBack);
+	CHECK(back.actions[0].value == 0.5f);
+	CHECK(BotScript::Parse("0 healsback 1.5\n").error == "line 1: wants healsback SHARE (0 to 1)");
+	CHECK(BotScript::Parse("0 healsback -1\n").error == "line 1: wants healsback SHARE (0 to 1)");
+	CHECK(BotScript::Parse("0 healsback\n").error == "line 1: wants healsback SHARE (0 to 1)");
 	CHECK(BotScript::Parse("0 clock 3C 81A 24\n").error == "line 1: wants clock WORLD WEATHER [HOUR] (0 to under 24)");
 	CHECK(BotScript::Parse("0 askweather 3C 81A maybe\n").error == "line 1: wants askweather WORLD WEATHER [held|once]");
 

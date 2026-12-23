@@ -144,6 +144,7 @@ namespace
 		case V::kDrop:
 		case V::kPickUp:
 		case V::kHelpAll:
+		case V::kHealsBack:
 		case V::kDoor:
 		case V::kShoot:
 		case V::kSwing:
@@ -379,6 +380,7 @@ int main(int argc, char* argv[])
 	std::uint64_t           nextNonce = (std::uint64_t{ run } << 32) | 1;
 	bool                    takesDrops = false;
 	bool                    helps = false;
+	float                   healsBack = 0.0f;  // the share it says each heal on it restored; 0: it says nothing
 	bool                    isDown = false;
 	auto                    nextDown = started;
 	// --live: lines read on a thread of their own, run in the loop
@@ -704,6 +706,9 @@ int main(int argc, char* argv[])
 		case V::kHelpAll:
 			helps = a_action.on;
 			break;
+		case V::kHealsBack:
+			healsBack = a_action.value;
+			break;
 		case V::kDoor:
 			Net::Send(peer, Protocol::Encode(Protocol::RefState{ .refId = a_action.ref, .open = a_action.on ? Protocol::RefState::kYes : Protocol::RefState::kNo }), true);
 			break;
@@ -1002,12 +1007,24 @@ int main(int argc, char* argv[])
 						break;
 					case Protocol::MessageType::kPlayerHits:
 						if (const auto msg = Protocol::DecodePlayerHits(data)) {
+							Protocol::HealsRestored back{ .healer = msg->sender, .run = msg->run };
 							for (const auto& hit : msg->hits) {
 								if (Protocol::FromSender(hit)) {
+									back.heals.push_back({ hit.seq, healsBack });
 									std::cout << std::format("helped by player {} item {:08X} index {} magnitude {:.1f} power {:.2f}", msg->sender, hit.item, hit.index, hit.magnitude, hit.power) << std::endl;
 								} else {
 									std::cout << std::format("hit by player {} npc {:08X} item {:08X} magnitude {:.1f}", msg->sender, hit.attacker.id, hit.item, hit.magnitude) << std::endl;
 								}
+							}
+							if (healsBack > 0.0f && !back.heals.empty()) {
+								Net::Send(peer, Protocol::Encode(back), true);
+							}
+						}
+						break;
+					case Protocol::MessageType::kHealsRestored:
+						if (const auto msg = Protocol::DecodeHealsRestored(data)) {
+							for (const auto& heal : msg->heals) {
+								std::cout << std::format("heal {} restored {:.2f} of itself on player {}", heal.seq, heal.share, msg->sender) << std::endl;
 							}
 						}
 						break;

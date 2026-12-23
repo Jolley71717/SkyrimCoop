@@ -191,7 +191,10 @@ namespace Protocol
 	//    door opened are words the session keeps, so a friend without the claw passes it and a late joiner finds it open.
 	// 48: a player's own healing spell on a friend (docs/DESIGN.md "Healing a friend"): a target-actor effect of theirs that
 	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
-	inline constexpr std::uint16_t VERSION = 48;
+	// 49: what a friend's heal restored (docs/DESIGN.md "Restoration experience for healing a friend"; message type 230): the
+	//    game a heal took hold in (PlayerHits, its attacker none) says how much of it really healed its player
+	//    (kHealsRestored), and the healer's game gives its own player the skill use for that much.
+	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -325,6 +328,8 @@ namespace Protocol
 		kLooks = 101,        // both ways: an effect that took hold here on an NPC or our player, for its look; the server names the sender
 		kAllies = 102,       // both ways, reliable: the NPCs a game runs that follow its player, all of them; the server names the player
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
+		// 104-229: see the branches that take them.
+		kHealsRestored = 230,  // client -> server -> the healer's game alone, reliable: how much of each of its player's heals restored (231 is free)
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -5327,6 +5332,78 @@ namespace Protocol
 	inline constexpr std::size_t PLAYER_HIT_BYTES = 4 + 8 + 4 + 1 + 4 + 4 + 4 + 1 + 1;
 	inline constexpr std::size_t MAX_PLAYER_HITS_SIZE = 1 + 4 + 4 + 4 + 1 + MAX_PLAYER_HITS * PLAYER_HIT_BYTES;
 	static_assert(MAX_PLAYER_HITS <= 0xFF && MAX_PLAYER_HITS_SIZE <= 1200, "a message of players' hits stays one datagram");
+
+	// ---- what a friend's heals restored, said to the healer's game (protocol 49; docs/DESIGN.md "Healing a friend") ----
+	// Only the game a heal took hold in knows whether its player was hurt. It says each heal that restored something once, by
+	// the number the healer's game gave it (PlayerHit::seq, of its run). One that restored nothing is not said.
+
+	inline constexpr std::size_t MAX_HEALS_RESTORED = 16;
+	inline constexpr float       MAX_HEAL_SHARE = 1.0f;
+
+	// share: of what the effect gives, 1 for all of it; for a held spell, the seconds of it. A message of a held spell lasts a
+	// second at most, so MAX_HEAL_SHARE is the most of either (the server cuts what is over it).
+	struct HealRestored
+	{
+		std::uint32_t seq = 0;
+		float         share = 0;
+		bool operator==(const HealRestored&) const = default;
+	};
+
+	// sender: 0 from a game; the server names it. healer: the player whose heals they were. run: of the healer's game.
+	struct HealsRestored
+	{
+		std::uint32_t             sender = 0;
+		std::uint32_t             healer = 0;
+		std::uint32_t             run = 0;
+		std::vector<HealRestored> heals;
+		bool operator==(const HealsRestored&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const HealsRestored& a_msg)
+	{
+		Writer     w{ MessageType::kHealsRestored };
+		const auto count = (std::min)(a_msg.heals.size(), MAX_HEALS_RESTORED);
+		w.U32(a_msg.sender);
+		w.U32(a_msg.healer);
+		w.U32(a_msg.run);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.heals[i].seq);
+			w.F32(a_msg.heals[i].share);
+		}
+		return w.Data();
+	}
+
+	// None for no heal or more than MAX_HEALS_RESTORED, one with no number, a share that is none, or bytes left over.
+	inline std::optional<HealsRestored> DecodeHealsRestored(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		HealsRestored msg;
+		msg.sender = r.U32();
+		msg.healer = r.U32();
+		msg.run = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count == 0 || count > MAX_HEALS_RESTORED) {
+			return std::nullopt;
+		}
+		msg.heals.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			HealRestored heal;
+			heal.seq = r.U32();
+			heal.share = r.F32();
+			if (r.Ok() && (heal.seq == 0 || !std::isfinite(heal.share) || heal.share <= 0.0f)) {
+				return std::nullopt;
+			}
+			msg.heals.push_back(heal);
+		}
+		if (!r.Ok() || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t MAX_HEALS_RESTORED_SIZE = 1 + 4 + 4 + 4 + 1 + MAX_HEALS_RESTORED * 8;
 
 	// ---- run-time NPCs (kNpcMades, kNpcMadeAnswers; docs/DESIGN.md "Run-time NPCs") ----
 

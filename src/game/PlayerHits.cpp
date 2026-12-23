@@ -1,11 +1,11 @@
 #include "game/PlayerHits.h"
 
 #include "DevLine.h"
+#include "MainThread.h"
 #include "game/Allies.h"
 #include "game/EffectRules.h"
 #include "game/HealXpRules.h"
 #include "game/NpcSync.h"
-#include "game/Party.h"
 #include "game/PlayerHitRules.h"
 #include "game/RemotePlayers.h"
 #include "net/FormsCommand.h"
@@ -22,6 +22,8 @@
 // The rules' numbers are the game's.
 static_assert(static_cast<std::uint8_t>(PlayerHitRules::Delivery::kTargetActor) == std::to_underlying(RE::MagicSystem::Delivery::kTargetActor));
 static_assert(static_cast<std::uint8_t>(PlayerHitRules::Delivery::kNone) == std::to_underlying(RE::MagicSystem::Delivery::kNone));
+static_assert(HealXpRules::CAST_ONCE == std::to_underlying(RE::MagicSystem::CastingType::kFireAndForget));
+static_assert(HealXpRules::CAST_HELD == std::to_underlying(RE::MagicSystem::CastingType::kConcentration));
 
 namespace PlayerHits
 {
@@ -52,9 +54,17 @@ namespace PlayerHits
 		std::vector<Noted>    noted;
 
 		EffectRules::Repeats<RE::FormID> healRepeats;  // our player's, main thread
-		HealXpRules::Book                healBook;     // our player's heals waiting to be seen to have healed, main thread
-		std::uint64_t                    healsRose = 0;  // ... seen to have healed, each once
-		std::string                      lastRose;
+
+		// Restoration experience for heals between players (HealXpRules).
+		HealXpRules::Earned earned;  // our player's heals of friends, main thread
+		std::uint64_t       xpPaid = 0;    // friends' words on them that earned something (main thread, as the rest here)
+		std::uint64_t       xpUnpaid = 0;  // ... that did not: no such heal, said before, late, or for time paid already
+		double              xpPoints = 0;
+		std::string         lastXp;
+		std::uint64_t       healsSaid = 0;
+		std::mutex          givenLock;
+		HealXpRules::Given  given;  // friends' heals on our player, under givenLock
+		std::atomic<bool>   anyGiven{ false };  // whether there may be one: read by the hook with no lock
 
 		struct Counts
 		{
@@ -115,38 +125,91 @@ namespace PlayerHits
 			return PlayerHitRules::CasterPower(base, perked, dual);
 		}
 
-		std::optional<std::uint8_t> HealthOf(std::uint32_t a_player)
-		{
-			const auto status = Party::StatusOf(a_player);
-			return status ? std::optional{ status->health } : std::nullopt;
-		}
-
-		// Whether an effect of a_item is a heal by a spell our player knows (HealXpRules::IsHeal).
-		bool IsHeal(const RE::MagicItem* a_item, const RE::EffectSetting* a_base)
+		// What an effect of a_item is to the healer's experience (HealXpRules::KindOf): the same in both games.
+		HealXpRules::Kind HealKind(const RE::MagicItem* a_item, const RE::Effect* a_effect)
 		{
 			using Flag = RE::EffectSetting::EffectSettingData::Flag;
-			return a_item && a_base &&
-			       HealXpRules::IsHeal(a_item->GetFormType() == RE::FormType::Spell && a_item->GetSpellType() == RE::MagicSystem::SpellType::kSpell,
-				       static_cast<std::int32_t>(std::to_underlying(a_base->GetArchetype())), static_cast<std::int32_t>(std::to_underlying(a_base->data.primaryAV)),
-				       static_cast<std::int32_t>(std::to_underlying(a_base->data.secondaryAV)), Harmful(a_base), a_base->data.flags.any(Flag::kRecover));
+			const auto base = a_effect ? a_effect->baseEffect : nullptr;
+			if (!a_item || !base) {
+				return HealXpRules::Kind::kNone;
+			}
+			return HealXpRules::KindOf(a_item->GetFormType() == RE::FormType::Spell && a_item->GetSpellType() == RE::MagicSystem::SpellType::kSpell,
+				static_cast<std::int32_t>(std::to_underlying(base->GetArchetype())), static_cast<std::int32_t>(std::to_underlying(base->data.primaryAV)), Harmful(base),
+				base->data.flags.any(Flag::kRecover), static_cast<std::uint8_t>(std::to_underlying(a_item->GetCastingType())), a_effect->GetDuration());
 		}
 
-		// The friends we healed whose health rose. Counted, and no experience given: the points of a heal are the game's to
-		// reckon, and how it does is not read from its code yet (docs/DESIGN.md, "Healing a friend"). `playerhits skill` reads
-		// what the game's data says of a spell.
-		void WatchHeals(HealXpRules::Clock::time_point a_now)
+		// The skill use the game's data gives a spell for one of its effects (MagicItem::GetSkillUsageData, slot 60; AE 11495,
+		// SE 11357): its magnitude is the effect's base cost by its skill use multiplier, custom that the effect's result pays.
+		// The game names the effect by its EffectItem, which an Effect begins with.
+		bool SkillUse(const RE::MagicItem* a_item, RE::Effect* a_effect, RE::MagicItem::SkillUsageData& a_out)
 		{
-			for (const auto id : healBook.Waiting()) {
-				if (const auto healed = healBook.Said(id, HealthOf(id), a_now)) {
-					if (++healsRose == 1) {
-						logs::info("PlayerHits: our player's {:08X} healed player {}, the first (no Restoration experience is given for it yet)", healed->item, id);
-					}
-					lastRose = std::format("{:08X} player {} by {}%", healed->item, id, healed->percent);
+			static_assert(offsetof(RE::Effect, effectItem) == 0);
+			a_out = {};
+			a_out.effect = reinterpret_cast<RE::EffectItem*>(a_effect);
+			a_out.skill = RE::ActorValue::kNone;
+			return a_item->GetSkillUsageData(a_out);
+		}
+
+		std::optional<HealXpRules::Worth> WorthOf(const RE::MagicItem* a_item, RE::Effect* a_effect)
+		{
+			RE::MagicItem::SkillUsageData usage;
+			const bool                    has = SkillUse(a_item, a_effect, usage);
+			const auto                    skill = static_cast<std::int32_t>(std::to_underlying(usage.skill));
+			if (!HealXpRules::IsWorth(has, usage.custom, skill, usage.magnitude)) {
+				return std::nullopt;
+			}
+			return HealXpRules::Worth{ a_item->GetFormID(), skill, usage.magnitude };
+		}
+
+		// The health our player lacks (none: 0).
+		float MissingHealth(const RE::Actor* a_player)
+		{
+			return -a_player->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kDamage, RE::ActorValue::kHealth);
+		}
+
+		HealXpRules::Given::Key HealKey(const RE::ActorHandle& a_caster, const RE::Effect* a_effect)
+		{
+			return { a_caster.native_handle(), reinterpret_cast<std::uintptr_t>(a_effect) };
+		}
+
+		// What friends' heals restored here, said to each healer's game.
+		void SayHeals(const SendFn& a_send, HealXpRules::Clock::time_point a_now)
+		{
+			if (!anyGiven.load(std::memory_order_relaxed)) {
+				return;
+			}
+			std::vector<HealXpRules::Given::Said> said;
+			{
+				std::scoped_lock l{ givenLock };
+				said = given.Take(a_now);
+				anyGiven = !given.Empty();
+			}
+			std::map<std::pair<std::uint32_t, std::uint32_t>, Protocol::HealsRestored> byHealer;
+			for (const auto& one : said) {
+				auto& msg = byHealer[{ one.heal.healer, one.heal.run }];
+				msg.healer = one.heal.healer;
+				msg.run = one.heal.run;
+				if (msg.heals.size() < Protocol::MAX_HEALS_RESTORED) {
+					msg.heals.push_back({ one.heal.seq, one.share });
+					++healsSaid;
 				}
+			}
+			for (const auto& [healer, msg] : byHealer) {
+				a_send(Protocol::Encode(msg), true);
 			}
 		}
 
-		// `playerhits skill <spell hex>`: what the game says a use of the spell is worth (MagicItem::GetSkillUsageData, slot 60),
+		// Our player's use of a skill, as the game's own effect gives it: PlayerCharacter::UseSkill, of the skill, the points, the
+		// spell and a word of how it was used, 0 for a heal (CommonLib's Actor::UseSkill leaves the last out).
+		void Pay(RE::PlayerCharacter* a_player, const HealXpRules::Worth& a_pay)
+		{
+			using UseSkillFn = void (*)(RE::PlayerCharacter*, RE::ActorValue, float, RE::TESForm*, std::uint32_t);
+			static const REL::Relocation<UseSkillFn> useSkill{ REL::RelocationID(39413, 40488) };  // +7499E0; SE +6A2540
+			MainThread::Assert("PlayerHits: experience for a heal given");
+			useSkill(a_player, static_cast<RE::ActorValue>(a_pay.skill), a_pay.points, RE::TESForm::LookupByID(a_pay.item), 0);
+		}
+
+		// `playerhits skill <spell hex>`: what the game says a use of the spell's first effect is worth (SkillUse),
 		// beside its cost and our player's XP in that skill, so a heal of an NPC or of ourselves can be held against it.
 		std::string SkillOf(std::uint32_t a_id)
 		{
@@ -155,11 +218,10 @@ namespace PlayerHits
 			if (!player || !spell) {
 				return std::format("skill none ({:08X} is no spell here)", a_id);
 			}
-			RE::MagicItem::SkillUsageData usage{};
-			usage.skill = RE::ActorValue::kNone;
-			const bool has = spell->GetSkillUsageData(usage);
 			const auto effect = spell->effects.empty() ? nullptr : spell->effects[0];
 			const auto base = effect ? effect->baseEffect : nullptr;
+			RE::MagicItem::SkillUsageData usage;
+			const bool                    has = SkillUse(spell, effect, usage);
 			std::string out = std::format("skill spell={:08X} has={} skill={} magnitude={:.3f} custom={} cost={:.2f} costOurs={:.2f} mult={:.3f} effectMagnitude={:.1f}", a_id, has ? 1 : 0,
 				std::to_underlying(usage.skill), usage.magnitude, usage.custom ? 1 : 0, spell->CalculateMagickaCost(nullptr), spell->CalculateMagickaCost(player),
 				base ? base->data.skillUsageMult : 0.0f, effect ? effect->GetMagnitude() : 0.0f);
@@ -297,7 +359,15 @@ namespace PlayerHits
 		}
 		seqs.Clear();
 		healRepeats.Clear();
-		healBook.Clear();
+		ForgetWorld();
+	}
+
+	void ForgetWorld()
+	{
+		earned.Clear();
+		std::scoped_lock l{ givenLock };
+		given.Clear();
+		anyGiven = false;
 	}
 
 	bool Applying()
@@ -375,7 +445,7 @@ namespace PlayerHits
 			return;
 		}
 		const auto now = EffectRules::Clock::now();
-		WatchHeals(now);
+		SayHeals(a_send, now);
 		if (taken.empty()) {
 			return;
 		}
@@ -390,6 +460,8 @@ namespace PlayerHits
 				counts.unsent.fetch_add(1, std::memory_order_relaxed);
 				continue;
 			}
+			auto                              healKind = HealXpRules::Kind::kNone;
+			std::optional<HealXpRules::Worth> worth;
 			if (one.ours) {
 				const auto form = RE::TESForm::LookupByID(one.item);
 				const auto item = form ? form->As<RE::MagicItem>() : nullptr;
@@ -400,6 +472,10 @@ namespace PlayerHits
 				if (effect && effect->conditions.head && !effect->conditions.IsTrue(standIn.get(), caster.get())) {
 					counts.healsUnmet.fetch_add(1, std::memory_order_relaxed);
 					continue;
+				}
+				healKind = HealKind(item, effect);
+				if (healKind == HealXpRules::Kind::kHeld) {
+					earned.Held(victim, one.item, one.index, now);  // each time, sent or not: how long it is held
 				}
 				// A spell held on a friend is put on them again and again: said once in RESEND_AFTER, well within the effect's
 				// second, which the next renews in the friend's game (+5D30D0 sets the same effect's elapsed time back).
@@ -412,6 +488,9 @@ namespace PlayerHits
 				}
 				if (!Protocol::IsEffectAmount(one.power)) {
 					one.power = 1.0f;
+				}
+				if (healKind != HealXpRules::Kind::kNone) {
+					worth = WorthOf(item, effect);
 				}
 				counts.healsSent.fetch_add(1, std::memory_order_relaxed);
 			}
@@ -431,12 +510,8 @@ namespace PlayerHits
 				.power = one.power,
 				.castingSource = one.castingSource,
 				.flags = one.flags });
-			if (one.ours) {
-				const auto item = RE::TESForm::LookupByID<RE::MagicItem>(one.item);
-				const auto effect = item && one.index < item->effects.size() ? item->effects[one.index] : nullptr;
-				if (effect && IsHeal(item, effect->baseEffect)) {
-					healBook.Sent(victim, one.item, HealthOf(victim), now);
-				}
+			if (worth) {
+				earned.Sent(run, nextSeq - 1, victim, one.index, healKind, *worth, now);
 			}
 			lastSent = std::format("#{} {:08X}[{}] by {:08X} on player {} magnitude={:.1f} power={:.2f}", nextSeq - 1, one.item, one.index, caster->GetFormID(), victim,
 				one.magnitude, one.power);
@@ -503,11 +578,23 @@ namespace PlayerHits
 			data.castingSource = static_cast<RE::MagicSystem::CastingSource>(hit.castingSource);
 			data.areaTarget = (hit.flags & Protocol::kEffectArea) != 0;
 			data.dualCasted = (hit.flags & Protocol::kEffectDual) != 0;
+			// A friend's heal is waited for from before it is put on: the game may change our health within this call.
+			const HealXpRules::Given::Heal heal{ a_msg.sender, a_msg.run, hit.seq };
+			const auto                     healKind = fromPlayer ? HealKind(item, effect) : HealXpRules::Kind::kNone;
+			if (healKind != HealXpRules::Kind::kNone) {
+				std::scoped_lock l{ givenLock };
+				given.Took(HealKey(caster->GetHandle(), effect), heal, healKind, EffectRules::Clock::now());
+				anyGiven = true;
+			}
 			// MagicTarget::AddTarget (+6D7B90): the engine's own way on, with our player's resistances, wards and absorbs
 			// (+6D7F70) and the caster's hostility check; the hook lets it through while this runs.
 			applying = true;
 			const bool took = target->AddTarget(data);
 			applying = false;
+			if (!took && healKind != HealXpRules::Kind::kNone) {
+				std::scoped_lock l{ givenLock };
+				given.Refused(heal);
+			}
 			(took ? counts.applied : counts.notTaken).fetch_add(1, std::memory_order_relaxed);
 			if (took && fromPlayer && counts.healsTaken.fetch_add(1, std::memory_order_relaxed) == 0) {
 				logs::info("PlayerHits: player {}'s {:08X} helps our player, the first", a_msg.sender, hit.item);
@@ -515,6 +602,50 @@ namespace PlayerHits
 			lastApplied = std::format("#{} {:08X}[{}] from player {}'s {:08X} ({:08X} here): {}", hit.seq, hit.item, hit.index, a_msg.sender, hit.attacker.id,
 				caster->GetFormID(), took ? "applied" : "not taken");
 		}
+	}
+
+	void Heard(const Protocol::HealsRestored& a_msg)
+	{
+		if (!active || a_msg.sender == ourId || a_msg.healer != ourId) {
+			return;
+		}
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto now = HealXpRules::Clock::now();
+		for (const auto& heal : a_msg.heals) {
+			const auto pay = earned.Answered(a_msg.sender, a_msg.run, heal.seq, heal.share, now);
+			if (!pay || !Ready(player)) {
+				++xpUnpaid;
+				continue;
+			}
+			Pay(player, *pay);
+			xpPoints += pay->points;
+			lastXp = std::format("{:08X} player {} share={:.3f} skill={} points={:.3f}", pay->item, a_msg.sender, heal.share, pay->skill, pay->points);
+			if (++xpPaid == 1) {
+				logs::info("PlayerHits: our player's {:08X} healed player {}: {:.2f} points of skill {}, the first", pay->item, a_msg.sender, pay->points, pay->skill);
+			}
+		}
+	}
+
+	std::optional<float> BeforeHeal(const RE::ActiveEffect* a_effect, const RE::Actor* a_actor, float a_value)
+	{
+		if (!anyGiven.load(std::memory_order_relaxed) || !(a_value > 0.0f) || !a_effect || !a_actor || !a_actor->IsPlayerRef()) {
+			return std::nullopt;
+		}
+		{
+			std::scoped_lock l{ givenLock };
+			if (!given.Watches(HealKey(a_effect->caster, a_effect->effect))) {
+				return std::nullopt;
+			}
+		}
+		return MissingHealth(a_actor);
+	}
+
+	void AfterHeal(const RE::ActiveEffect* a_effect, const RE::Actor* a_actor, float a_value, float a_missing)
+	{
+		// The effect's magnitude is what it gives in all, or in each second of a held spell: a_value is its part for this change.
+		const float      share = HealXpRules::ShareOf(a_missing, MissingHealth(a_actor), a_value, a_effect->magnitude);
+		std::scoped_lock l{ givenLock };
+		given.Restored(HealKey(a_effect->caster, a_effect->effect), share);
 	}
 
 	std::string Command(std::string_view a_args)
@@ -554,10 +685,10 @@ namespace PlayerHits
 		const auto refused = counts.friendly.load() + counts.noPlayer.load() + counts.notTaken.load() + counts.noItem.load() + counts.noCaster.load();
 		return std::format(
 			"playerHits active={} run={:08X} sent={} spared={} unsent={} heard={} applied={} refused={} dupes={} notTaken={} noItem={} friendly={} noPlayer={} "
-			"noCaster={} fromCopyRefused={} standInHits={} copyBlowsRefused={} copyBlowsLet={} lastBlowRefused={:08X} healsNoted={} healsSent={} healsRepeated={} healsUnmet={} healsTaken={} healsRose={} lastRose={}",
+			"noCaster={} fromCopyRefused={} standInHits={} copyBlowsRefused={} copyBlowsLet={} lastBlowRefused={:08X} healsNoted={} healsSent={} healsRepeated={} healsUnmet={} healsTaken={} healsSaid={} xpWaiting={} xpPaid={} xpUnpaid={} xpPoints={:.3f} lastXp={}",
 			active ? 1 : 0, run, counts.sent.load(), counts.spared.load(), counts.unsent.load(), counts.heard.load(), counts.applied.load(), refused, counts.dupes.load(),
 			counts.notTaken.load(), counts.noItem.load(), counts.friendly.load(), counts.noPlayer.load(), counts.noCaster.load(), counts.fromCopyRefused.load(), counts.standInHits.load(),
 			copyBlowsRefused.load(), copyBlowsLet.load(), lastRefused.load(), counts.healsNoted.load(), counts.healsSent.load(), counts.healsRepeated.load(), counts.healsUnmet.load(), counts.healsTaken.load(),
-			healsRose, lastRose.empty() ? "none" : lastRose);
+			healsSaid, earned.Waiting(), xpPaid, xpUnpaid, xpPoints, lastXp.empty() ? "none" : lastXp);
 	}
 }

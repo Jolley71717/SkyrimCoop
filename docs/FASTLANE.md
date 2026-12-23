@@ -235,11 +235,15 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `skintone` | anywhere (it jumps to Riverwood's inn); load the save again after | our player's body colour, skin tone and head parts are sent as our own game draws them: the default character, a vampire, cured |
 | `prompt` | outdoors, flat and empty (`cow Tamriel -4 -6`); load the save again after | our player sneaks: a person of this game still has a prompt and opens to a pickpocket; a friend, standing and then lying, has none and opens to nothing; downed, they are still helped up by standing beside them |
 | `heal` | outdoors, flat and empty (`cow Tamriel -4 -6`) | a friend's Heal Other raises our player's health, their Flames is refused; our Heal Other and Healing Hands, cast at the stand-in through the pad, reach the friend, a perk's strength with them |
+| `healxp` | outdoors, flat and empty (`cow Tamriel -4 -6`); load the save again after | a friend's Heal Other is said to have restored all of itself on our wounded player and nothing at full health; ours on a friend gives Restoration experience only once their game says what it restored, and Healing Hands no more than the time they were held |
 | `textures` | anywhere, in a game just started | long trips between Whiterun and Solitude, alone and with three friends, leave the graphics card's memory within 300 MB of what it was ([TEXTURE-LEAK.md](TEXTURE-LEAK.md)) |
 | `weather` | outdoors under Tamriel's sky | a friend's storm is our sky until it ends; following a friend's sky, our Clear Skies and Storm Call are asked of its owner and a heal on ourselves asks nothing |
 | `stagger` | outdoors, flat, nobody near | a friend's stagger twice: `staggered` 1 then 0 by itself, its size and way; the same on an NPC, and its recoil |
 | `knock` | outdoors, flat, nobody near | a friend paralysed, then pushed: `paralyzed`, `knock`, `ragdoll`, lying, and up again; an NPC paralysed, down in the same call |
 | `downed` | outdoors, flat, nobody near; a save you can load again | a downed friend's stand-in kneels and gets up; one that fell here is replaced; one taken away is `wantsDelete`; our player goes down and is helped up |
+
+The bot's word for `healxp`, for `--do`: `healsback SHARE` (from then on it says each heal on it restored that share, 0 to 1; without
+it the bot says nothing).
 
 The bot's flags for `heal` and `weather`: `--heal-player SECONDS:ID:ITEM:MAGNITUDE[:INDEX]` (its own spell on a player; ID 0 is the
 first other one), `--clock WORLD:WEATHER[:HOUR]` (it says the session's clock, when it is the clock's owner: in the
