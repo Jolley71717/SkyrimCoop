@@ -423,6 +423,29 @@ TEST("mind rules: what a word asks is put on only as one of the mind by this gam
 	CHECK(MindRules::PlanFor(std::vector{ *bound }, {}, Effects{ Calm(28.0f) }, false, isParalysis).retime.size() == 1u);
 }
 
+TEST("mind rules: a paralysis taken over holds, though its item gives it no strength")
+{
+	using namespace EffectRules;
+	// Ice Form's: its item says 0, the engine makes it with 1, and a game that has it on says so.
+	const MindRules::Own iceForm{ .archetype = kParalysis, .value = MindRules::AV_PARALYSIS, .magnitude = 0.0f, .seconds = 60.0f, .strengthless = true };
+	auto                 asked = Calm(30.0f);
+	asked.seconds = 60.0f;
+	for (const float said : { 1.0f, 0.0f, 5000.0f }) {
+		asked.magnitude = said;
+		const auto bound = MindRules::Bounded(asked, iceForm);
+		REQUIRE(bound);
+		CHECK(bound->magnitude == 1.0f);
+		CHECK(bound->seconds == 60.0f && bound->left == 30.0f);
+	}
+	// One that has a strength keeps its item's as the most.
+	auto withStrength = iceForm;
+	withStrength.strengthless = false;
+	withStrength.magnitude = 3.0f;
+	const auto bound = MindRules::Bounded(asked, withStrength);
+	REQUIRE(bound);
+	CHECK(bound->magnitude == 3.0f);
+}
+
 TEST("mind rules: what ended while its copy was not loaded is taken off once it is, and said twice it is still taken off")
 {
 	MindRules::Npc npc;

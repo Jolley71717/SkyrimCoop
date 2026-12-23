@@ -113,6 +113,14 @@ TEST("npc wiring: a player who left takes what was on their spawns' minds along"
 	CHECK(Body(minds, "void SpawnGone(").contains("npcs.erase(a_key);"));
 }
 
+TEST("npc wiring: whether an effect of the mind takes a strength is told by this game's own data")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto minds = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "Minds.cpp"));
+	CHECK(Body(minds, "std::optional<Protocol::MindEffect> Bound(").contains("own.strengthless=base->data.flags.any(RE::EffectSetting::EffectSettingData::Flag::kNoMagnitude);returnMindRules::Bounded("));
+}
+
 TEST("npc wiring: a call that is gone, or stands in another function, is seen")
 {
 	constexpr std::string_view code = "void One();\nvoid One()\n{\n\tif (a) {\n\t\tcall (x);\n\t}\n}\nvoid Two()\n{\n\tother(x);\n}\n";

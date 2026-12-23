@@ -205,6 +205,7 @@ namespace Minds
 			}
 			own.archetype = KindOf(base);
 			own.value = ValueOf(base);
+			own.strengthless = base->data.flags.any(RE::EffectSetting::EffectSettingData::Flag::kNoMagnitude);
 			return MindRules::Bounded(a_effect, own);
 		}
 
