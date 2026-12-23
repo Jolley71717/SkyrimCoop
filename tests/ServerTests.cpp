@@ -240,6 +240,8 @@ TEST("server: another load order is let in, its other plugins added to the table
 	const auto host = HelloWith("Host", { "Skyrim.esm", "Update.esm", "Dawnguard.esm", "BigMod.esp" }, { "Small.esl" });
 	REQUIRE(f.Join(1, host));
 	CHECK(TablesSent(f, 1).size() == 1u);
+	REQUIRE(f.fake->Settle());
+	f.fake->Take(1);  // what follows a welcome (the session's level)
 
 	// The joiner lacks BigMod.esp and has two plugins the host lacks, in another order.
 	const auto joiner = HelloWith("Joiner", { "Skyrim.esm", "Mine.esp", "Update.esm", "Dawnguard.esm" }, { "MyLight.esl", "Small.esl" });
