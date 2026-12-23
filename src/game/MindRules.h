@@ -8,8 +8,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <span>
-#include <tuple>
 #include <vector>
 
 // What calms, frightens, enrages, heartens or paralyses an NPC, held in every game (kNpcMinds, protocol 49;
@@ -55,32 +55,37 @@ namespace MindRules
 
 	// ---- one effect ----
 
-	// Which effect it is, in any game: of which item, and which of its effects; one of an item the others lack by its
-	// magic effect.
-	using Id = std::tuple<std::uint32_t, std::uint8_t, std::uint32_t>;
+	using MindBook::Find;
+	using MindBook::Id;
+	using MindBook::IdOf;
+	using MindBook::Once;
 
-	[[nodiscard]] inline Id IdOf(const Protocol::MindEffect& a_effect)
+	// What this game's own data says of a word's effect: its kind, the value it changes, whether it is an ability's or a worn
+	// thing's, and how strong and long its item makes it.
+	struct Own
 	{
-		return a_effect.item != 0 ? Id{ a_effect.item, a_effect.index, 0 } : Id{ 0, 0, a_effect.base };
-	}
+		std::int32_t archetype = 0;
+		std::int32_t value = 0;
+		bool         always = false;
+		float        magnitude = 0.0f;
+		float        seconds = 0.0f;
+	};
 
-	[[nodiscard]] inline const Protocol::MindEffect* Find(std::span<const Protocol::MindEffect> a_in, const Id& a_id)
-	{
-		const auto it = std::ranges::find_if(a_in, [&](const Protocol::MindEffect& a_effect) { return IdOf(a_effect) == a_id; });
-		return it == a_in.end() ? nullptr : &*it;
-	}
+	// Of an effect no item here has (a player's own poison), at most this long at once: set anew while the word holds.
+	inline constexpr float MADE_SECONDS = 30.0f;
 
-	// Each effect once, the one with the most time left (two casters' of one spell), and at most as many as a message holds.
-	[[nodiscard]] inline std::vector<Protocol::MindEffect> Once(std::vector<Protocol::MindEffect> a_effects)
+	// The effect as this game may put it on: only one of the mind by this game's own data, whatever the word calls it, and
+	// never stronger or longer than its item makes it here. One that lasts longer where it was cast (both hands, a perk) is
+	// not cut short by that: its time is set anew as long as the word holds.
+	[[nodiscard]] inline std::optional<Protocol::MindEffect> Bounded(Protocol::MindEffect a_effect, const Own& a_own)
 	{
-		std::ranges::sort(a_effects, [](const auto& a_l, const auto& a_r) { return std::pair{ IdOf(a_l), -a_l.left } < std::pair{ IdOf(a_r), -a_r.left }; });
-		const auto same = std::ranges::unique(a_effects, [](const auto& a_l, const auto& a_r) { return IdOf(a_l) == IdOf(a_r); });
-		a_effects.erase(same.begin(), same.end());
-		if (a_effects.size() > Protocol::MAX_MINDS) {
-			std::ranges::stable_sort(a_effects, [](const auto& a_l, const auto& a_r) { return a_l.left > a_r.left; });
-			a_effects.resize(Protocol::MAX_MINDS);
+		if (!Carried(a_own.archetype, a_own.value, a_own.seconds, a_own.always)) {
+			return std::nullopt;
 		}
-		return a_effects;
+		a_effect.magnitude = (std::min)(a_effect.magnitude, std::fabs(a_own.magnitude));
+		a_effect.seconds = (std::min)(a_effect.seconds, a_own.seconds);
+		a_effect.left = (std::min)(a_effect.left, a_effect.seconds);
+		return a_effect;
 	}
 
 	// ---- what a runner says ----
@@ -90,6 +95,9 @@ namespace MindRules
 	// An NPC's is said at most this often, and what still holds is said again after AGAIN (a word dropped on the way).
 	inline constexpr auto SAY_EVERY = 500ms;
 	inline constexpr auto AGAIN = 10s;
+	// That nothing is on it any more is said again this many times, this far apart, for the same reason.
+	inline constexpr int  END_AGAIN = 2;
+	inline constexpr auto END_EVERY = 3s;
 
 	// Whether a_has (the NPC's now) differs from a_said (what the session was last told, aged to now): one more, one less,
 	// or one cast anew.
@@ -143,61 +151,80 @@ namespace MindRules
 	// ---- one NPC, as this game knows it ----
 
 	// A put that does not take is tried again this many times, this far apart, and an effect that ended is looked for this
-	// long.
+	// long on an actor that is loaded. One whose copy is not loaded is kept in mind till it is, for ENDED_KEPT at most.
 	inline constexpr int  MAX_TRIES = 3;
 	inline constexpr auto TRY_EVERY = 1s;
 	inline constexpr auto ENDS_FOR = 5s;
+	inline constexpr auto ENDED_KEPT = 10min;
 
 	struct Npc
 	{
-		std::vector<Protocol::MindEffect> word;   // the session's last, by its runner or by us
-		Clock::time_point                 at{};   // when
-		std::vector<Id>                   ended;  // what the word before had and this one has not
-		Clock::time_point                 endedAt{};
-		bool                              ran = false;      // this game ran it at the last look
-		bool                              takeOver = false;  // ours now, the word not yet made so here: nothing is said till then
-		int                               tries = 0;
-		Clock::time_point                 nextTry{};
-		Clock::time_point                 nextSay{};
+		MindBook::Word                   word;   // the session's last, by its runner or by us
+		bool                             lacks = false;  // effects this game does not have were left out of it
+		std::vector<Id>                  ended;  // what words before had and this one has not, till taken off here
+		Clock::time_point                endedAt{};
+		std::optional<Clock::time_point> endsFrom;  // when they were first looked for on a loaded actor
+		int                              ends = 0;  // times left to say that nothing is on it
+		bool                             ran = false;      // this game ran it at the last look
+		bool                             takeOver = false;  // ours now, the word not yet made so here: nothing is said till then
+		int                              tries = 0;
+		Clock::time_point                nextTry{};
+		Clock::time_point                nextSay{};
 
-		[[nodiscard]] std::vector<Protocol::MindEffect> Word(Clock::time_point a_now) const { return MindBook::Aged(word, a_now - at); }
+		[[nodiscard]] std::vector<Protocol::MindEffect> Word(Clock::time_point a_now) const { return word.Now(a_now); }
 
-		// A word heard: its runner's, or (a_ours: this game runs the NPC now) the last runner's, which only adds: what this
-		// game's NPC has by now is this game's to say.
-		void Heard(std::vector<Protocol::MindEffect> a_effects, bool a_ours, Clock::time_point a_now)
+		// A word heard of a_by: its runner's; or a_last: that of the game that ran it before, which only adds (what the new
+		// runner has not said is not over). a_ours: this game runs the NPC now, and what it has by now is this game's to say.
+		void Heard(const Protocol::NpcMind& a_mind, std::uint32_t a_by, bool a_last, bool a_ours, Clock::time_point a_now)
 		{
-			auto before = Word(a_now);
-			a_effects = Once(std::move(a_effects));
-			if (a_ours) {
-				for (const auto& effect : before) {
-					if (!Find(a_effects, IdOf(effect))) {
-						a_effects.push_back(effect);
+			if (a_ours || a_last) {
+				auto effects = Once(a_mind.effects);
+				for (const auto& effect : Word(a_now)) {
+					if (!a_ours || !Find(effects, IdOf(effect))) {
+						effects.push_back(effect);
 					}
 				}
-				takeOver = true;
+				word.effects = Once(std::move(effects));
+				word.at = a_now;
+				takeOver = takeOver || a_ours;
+				lacks = lacks || a_mind.leftOut;
 			} else {
-				ended.clear();
-				for (const auto& effect : before) {
-					if (!Find(a_effects, IdOf(effect))) {
-						ended.push_back(IdOf(effect));
-					}
+				const auto gone = word.Take(Once(a_mind.effects), a_by, a_mind.lacks, a_now);
+				if (!gone.empty()) {
+					ended.insert(ended.end(), gone.begin(), gone.end());
+					endedAt = a_now;
+					endsFrom.reset();
 				}
-				endedAt = a_now;
+				lacks = a_mind.leftOut || (lacks && a_mind.lacks);
 			}
-			word = Once(std::move(a_effects));
-			at = a_now;
+			std::erase_if(ended, [&](const Id& a_id) { return Find(word.effects, a_id) != nullptr; });
 			tries = 0;
 			nextTry = {};
 		}
 
-		// Whether this game says a_has now, which it does of an NPC it runs: it changed, or it still holds and was said long ago.
+		// Its copy here is loaded and was looked at: what ended is off it once that was so for ENDS_FOR.
+		void Looked(Clock::time_point a_now)
+		{
+			if (ended.empty()) {
+				return;
+			}
+			if (!endsFrom) {
+				endsFrom = a_now;
+			} else if (a_now - *endsFrom > ENDS_FOR) {
+				ended.clear();
+				endsFrom.reset();
+			}
+		}
+
+		// Whether this game says a_has now, which it does of an NPC it runs: it changed, or it still holds and was said long
+		// ago, or its end is due to be said again.
 		[[nodiscard]] bool Says(std::span<const Protocol::MindEffect> a_has, Clock::time_point a_now)
 		{
 			if (takeOver || a_now < nextSay) {
 				return false;
 			}
-			const auto said = Word(a_now);
-			if (!Differs(said, a_has) && (a_has.empty() || a_now - at < AGAIN)) {
+			const bool again = a_has.empty() ? ends > 0 && a_now - word.at >= END_EVERY : a_now - word.at >= AGAIN;
+			if (!again && !Differs(Word(a_now), a_has)) {
 				return false;
 			}
 			Told(a_has, a_now);
@@ -206,14 +233,64 @@ namespace MindRules
 
 		void Told(std::span<const Protocol::MindEffect> a_has, Clock::time_point a_now)
 		{
-			word.assign(a_has.begin(), a_has.end());
-			at = a_now;
+			ends = !a_has.empty() ? 0 : !word.effects.empty() ? END_AGAIN : (std::max)(0, ends - 1);
+			word = { .effects = { a_has.begin(), a_has.end() }, .at = a_now };
 			ended.clear();
+			endsFrom.reset();
 			nextSay = a_now + SAY_EVERY;
 		}
 
 		// Nothing is on it and nothing is to be ended: forgotten.
-		[[nodiscard]] bool Done(Clock::time_point a_now) const { return !takeOver && Word(a_now).empty() && a_now - (std::max)(at, endedAt) > ENDS_FOR; }
+		[[nodiscard]] bool Done(Clock::time_point a_now) const
+		{
+			return !takeOver && (!ran || ends == 0) && Word(a_now).empty() && a_now - (std::max)(word.at, endedAt) > (ended.empty() && !lacks ? Clock::duration{ ENDS_FOR } : Clock::duration{ ENDED_KEPT });
+		}
+	};
+
+	// ---- our own calm, fear or fury that comes back to us ----
+
+	// The highest level it works on goes out with our player's perks in it. When the NPC turns out to be our own game's, the
+	// engine here asks those perks again (its check, AE +5BA950, entry point 0x1D of the caster), so it is given the level
+	// without them. Remembered for the while a word takes to the server and back.
+	class Levels
+	{
+	public:
+		static constexpr std::size_t MAX = 128;
+		static constexpr auto        KEPT = 15s;
+		static constexpr std::uint8_t MADE = 0xFF;  // the index of one of an item our player made: a_item is its magic effect
+
+		void Sent(const Protocol::NpcKey& a_key, std::uint32_t a_item, std::uint8_t a_index, float a_plain, Clock::time_point a_now)
+		{
+			std::erase_if(sent, [&](const One& a_one) { return a_now - a_one.at > KEPT || (a_one.key == a_key && a_one.item == a_item && a_one.index == a_index); });
+			if (sent.size() >= MAX) {
+				sent.erase(sent.begin());
+			}
+			sent.push_back({ a_key, a_item, a_index, a_plain, a_now });
+		}
+
+		// The level without perks; none: not one of ours.
+		[[nodiscard]] std::optional<float> Plain(const Protocol::NpcKey& a_key, std::uint32_t a_item, std::uint8_t a_index, Clock::time_point a_now) const
+		{
+			for (const auto& one : sent) {
+				if (one.key == a_key && one.item == a_item && one.index == a_index && a_now - one.at <= KEPT) {
+					return one.plain;
+				}
+			}
+			return std::nullopt;
+		}
+
+		void Clear() { sent.clear(); }
+
+	private:
+		struct One
+		{
+			Protocol::NpcKey  key;
+			std::uint32_t     item = 0;
+			std::uint8_t      index = 0;
+			float             plain = 0.0f;
+			Clock::time_point at{};
+		};
+		std::vector<One> sent;
 	};
 
 	// ---- whose game judges an effect's conditions ----

@@ -52,6 +52,11 @@ namespace
 		return { .item = 0, .index = 0, .base = 0x00073F29, .magnitude = 4.0f, .type = 5, .casting = 1, .castingSource = 3, .seconds = 30.0f, .left = a_left, .caster = 2 };
 	}
 
+	void Hear(MindRules::Npc& a_npc, std::vector<Protocol::MindEffect> a_effects, bool a_ours, Clock::time_point a_now, std::uint32_t a_by = 1, bool a_lacks = false)
+	{
+		a_npc.Heard({ .key = BANDIT, .effects = std::move(a_effects), .lacks = a_lacks }, a_by, a_ours, a_ours, a_now);
+	}
+
 	const auto isParalysis = [](const Protocol::MindEffect& a_effect) { return a_effect.base == 0x0001EA6E; };
 
 	using Effects = std::vector<Protocol::MindEffect>;
@@ -175,6 +180,7 @@ TEST("mind translation: an NPC the other game lacks goes, and so does an effect 
 	REQUIRE(in.kind == FormTranslate::Result::Kind::kChanged);
 	const auto heard = Protocol::DecodeNpcMinds(in.packet);
 	REQUIRE(heard && heard->npcs.size() == 1u);
+	CHECK(heard->npcs[0].leftOut);  // and the reader is told that it does not hear of all
 	CHECK(heard->npcs[0].key == (Protocol::NpcKey{ 0x02000001, 0 }));
 	REQUIRE(heard->npcs[0].effects.size() == 2u);
 	CHECK(heard->npcs[0].effects[0].item == 0x02000AAAu);
@@ -190,7 +196,7 @@ TEST("mind server: the runner's word goes to the others, the runner named; nobod
 	AllIn(f, 3);
 	Claim(f, 1, BANDIT);
 	Forget(f, 3);
-	Say(f, 1, BANDIT, { Calm() });
+	Say(f, 1, BANDIT, { Calm(30.0f, 1) });
 	Say(f, 2, BANDIT, { Fury() });  // runs it not
 	Say(f, 2, ORC, { Fury() });     // nobody does
 	REQUIRE(f.fake->Settle());
@@ -198,9 +204,26 @@ TEST("mind server: the runner's word goes to the others, the runner named; nobod
 		const auto heard = SentTo(f, peer);
 		REQUIRE(heard.size() == 1u);
 		CHECK(heard[0].runner == 1u && !heard[0].last);
-		CHECK(heard[0].npcs == std::vector<Protocol::NpcMind>({ { BANDIT, { Calm() } } }));
+		CHECK(heard[0].npcs == std::vector<Protocol::NpcMind>({ { BANDIT, { Calm(30.0f, 1) } } }));
 	}
 	CHECK(SentTo(f, 1).empty());
+}
+
+TEST("mind server: a caster named on a game's word alone is taken out; one whose effect went there is kept, and what a runner lacks is said")
+{
+	Fixture f;
+	AllIn(f, 3);
+	Claim(f, 1, BANDIT);
+	Claim(f, 1, ORC);
+	f.fake->Deliver(2, Protocol::Encode(Protocol::NpcEffects{ .effects = { { .key = BANDIT, .item = 0x0004DEE9, .index = 1, .magnitude = 9.0f, .castingSource = 1 } } }));
+	Forget(f, 3);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMinds{ .npcs = { { BANDIT, { Calm(30.0f, 2) }, true, true }, { ORC, { Calm(30.0f, 2) } } } }));
+	REQUIRE(f.fake->Settle());
+	const auto heard = SentTo(f, 3);
+	REQUIRE(heard.size() == 1u);
+	REQUIRE(heard[0].npcs.size() == 2u);
+	CHECK(heard[0].npcs[0] == (Protocol::NpcMind{ BANDIT, { Calm(30.0f, 2) }, true }));  // leftOut: never from a game
+	CHECK(heard[0].npcs[1] == (Protocol::NpcMind{ ORC, { Calm(30.0f, 0) } }));
 }
 
 TEST("mind server: a joiner hears what still holds, with less left, though its runner is gone; not of the dead")
@@ -304,6 +327,40 @@ TEST("mind book: a last runner's word never undoes the new one's, and what is ov
 	CHECK(book.Size() == 0u);
 }
 
+TEST("mind book: a caster is named only by themselves, or once an effect of theirs went to that NPC")
+{
+	MindBook::Book    book;
+	Protocol::NpcMind mind{ BANDIT, { Calm(30.0f, 2), Paralysis(), OwnPoison() } };  // of players 2, 1 and 2
+	book.CheckCasters(1, mind);
+	CHECK(mind.effects[0].caster == 0u);
+	CHECK(mind.effects[1].caster == 1u);
+	CHECK(mind.effects[2].caster == 0u);
+	book.Cast(2, BANDIT);
+	mind = { BANDIT, { Calm(30.0f, 2), Paralysis() } };
+	book.CheckCasters(3, mind);  // the next runner goes on naming both
+	CHECK(mind.effects[0].caster == 2u);
+	CHECK(mind.effects[1].caster == 1u);
+	Protocol::NpcMind other{ ORC, { Calm(30.0f, 2) } };
+	book.CheckCasters(3, other);
+	CHECK(other.effects[0].caster == 0u);
+	CHECK(book.Said(1, 1, false, mind, T0) == MindBook::Taken::kSaid);
+	book.Leave(2);
+	CHECK(book.All(T0)[0].effects[0].caster == 0u);
+	book.CheckCasters(3, mind);
+	CHECK(mind.effects[0].caster == 0u);
+}
+
+TEST("mind book: what a runner's game lacks is kept for the next one and for a joiner")
+{
+	MindBook::Book book;
+	(void)book.Said(1, 1, false, { BANDIT, { Calm(30.0f), OwnPoison(20.0f) } }, T0);
+	(void)book.Said(2, 2, false, { BANDIT, { Calm(28.0f) }, true }, T0 + 2s);
+	REQUIRE(book.All(T0 + 2s).size() == 1u);
+	CHECK(book.All(T0 + 2s)[0].effects.size() == 2u);
+	(void)book.Said(2, 2, false, { BANDIT, { Calm(26.0f) } }, T0 + 4s);
+	CHECK(book.All(T0 + 4s)[0].effects == Effects{ Calm(26.0f) });
+}
+
 // ---- the rules ----
 
 TEST("mind rules: which effects are held is told by their kind, the value they change and their time")
@@ -339,14 +396,101 @@ TEST("mind rules: a runner says a change, a cast anew and an end, not the time g
 	CHECK(!npc.Says(Effects{ Calm(18.9f) }, T0 + 17s));
 	CHECK(npc.Says(Effects{ Calm(18.0f) }, T0 + 18s));   // still there: said again
 	CHECK(npc.Says(Effects{}, T0 + 19s));
+	CHECK(!npc.Says(Effects{}, T0 + 21s));
+	npc.ran = true;
+	CHECK(!npc.Done(T0 + 30s));  // an end still to be said again: the first word of it may have been dropped
+	CHECK(npc.Says(Effects{}, T0 + 22s));
+	CHECK(npc.Says(Effects{}, T0 + 25s));
 	CHECK(!npc.Says(Effects{}, T0 + 60s));
 	CHECK(npc.Done(T0 + 60s));
+}
+
+TEST("mind rules: what a word asks is put on only as one of the mind by this game's own data, no stronger or longer than its item")
+{
+	using namespace EffectRules;
+	auto asked = Calm(3000.0f);
+	asked.seconds = 3600.0f;
+	asked.magnitude = 5000.0f;
+	const auto bound = MindRules::Bounded(asked, { .archetype = kCalm, .magnitude = 9.0f, .seconds = 30.0f });
+	REQUIRE(bound);
+	CHECK(bound->seconds == 30.0f && bound->left == 30.0f && bound->magnitude == 9.0f);
+	CHECK(MindRules::Bounded(Calm(12.0f), { .archetype = kCalm, .magnitude = 9.0f, .seconds = 30.0f }) == std::optional{ Calm(12.0f) });
+	CHECK(!MindRules::Bounded(asked, { .archetype = kValueModifier, .value = AV_HEALTH, .magnitude = 9.0f, .seconds = 30.0f }));  // a poison named as a calm
+	CHECK(!MindRules::Bounded(asked, { .archetype = kScript, .magnitude = 9.0f, .seconds = 30.0f }));
+	CHECK(!MindRules::Bounded(asked, { .archetype = kCalm, .always = true, .magnitude = 9.0f, .seconds = 30.0f }));
+	CHECK(!MindRules::Bounded(asked, { .archetype = kCalm, .magnitude = 9.0f }));  // its item gives it no time here
+	// One that lasts longer where it was cast is set anew while the word holds.
+	CHECK(MindRules::PlanFor(std::vector{ *bound }, {}, Effects{ Calm(28.0f) }, false, isParalysis).retime.size() == 1u);
+}
+
+TEST("mind rules: what ended while its copy was not loaded is taken off once it is, and said twice it is still taken off")
+{
+	MindRules::Npc npc;
+	Hear(npc, { Calm() }, false, T0);
+	Hear(npc, {}, false, T0 + 2s);
+	Hear(npc, {}, false, T0 + 5s);  // the end, said again
+	CHECK(!npc.Done(T0 + 60s));
+	REQUIRE(npc.ended.size() == 1u);
+	npc.Looked(T0 + 60s);  // loaded only now
+	CHECK(MindRules::PlanFor(npc.Word(T0 + 60s), npc.ended, Effects{ Calm(20.0f) }, false, isParalysis).end.size() == 1u);
+	npc.Looked(T0 + 60s + MindRules::ENDS_FOR + 1ms);
+	CHECK(npc.ended.empty());
+	CHECK(npc.Done(T0 + 66s));
+	MindRules::Npc never;
+	Hear(never, { Calm() }, false, T0);
+	Hear(never, {}, false, T0 + 2s);
+	CHECK(never.Done(T0 + 2s + MindRules::ENDED_KEPT + 1s));
+}
+
+TEST("mind rules: the last runner's word only adds in a third game too")
+{
+	MindRules::Npc npc;
+	Hear(npc, { Calm(30.0f) }, false, T0, 1);
+	Hear(npc, { Calm(28.0f), Fury(60.0f) }, false, T0 + 2s, 2);  // the new runner's
+	npc.Heard({ .key = BANDIT, .effects = { Calm(28.0f), Paralysis(10.0f) } }, 1, true, false, T0 + 2s);
+	CHECK(npc.ended.empty());
+	CHECK(npc.Word(T0 + 2s).size() == 3u);
+	CHECK(!npc.takeOver);
+}
+
+TEST("mind rules: a runner whose game lacks an effect ends it for nobody, and does end what it has said itself")
+{
+	MindRules::Npc npc;
+	Hear(npc, { Calm(30.0f), OwnPoison(20.0f) }, false, T0, 1);
+	Hear(npc, { Calm(28.0f) }, false, T0 + 2s, 2, true);  // it lacks the other
+	CHECK(npc.ended.empty());
+	CHECK(npc.Word(T0 + 2s) == MindBook::Once({ Calm(28.0f), OwnPoison(18.0f) }));
+	Hear(npc, {}, false, T0 + 4s, 2, true);
+	CHECK(npc.ended == std::vector{ MindRules::IdOf(Calm()) });
+	CHECK(npc.Word(T0 + 4s) == Effects{ OwnPoison(16.0f) });
+	CHECK(npc.Word(T0 + 21s).empty());  // over in its own time
+	MindRules::Npc whole;
+	Hear(whole, { Calm(30.0f), OwnPoison(20.0f) }, false, T0, 1);
+	Hear(whole, { Calm(28.0f) }, false, T0 + 2s, 2);
+	CHECK(whole.ended == std::vector{ MindRules::IdOf(OwnPoison()) });
+	// A game told of effects it lacks says so when it runs the NPC.
+	MindRules::Npc lacking;
+	lacking.Heard({ .key = BANDIT, .leftOut = true }, 1, false, false, T0);
+	CHECK(lacking.lacks);
+	CHECK(!lacking.Done(T0 + 60s));
+}
+
+TEST("mind rules: a level that went out with our perks comes back without them, once and for a moment")
+{
+	MindRules::Levels levels;
+	levels.Sent(BANDIT, 0x0004DEE9, 1, 9.0f, T0);
+	CHECK(levels.Plain(BANDIT, 0x0004DEE9, 1, T0 + 1s) == std::optional{ 9.0f });
+	CHECK(!levels.Plain(ORC, 0x0004DEE9, 1, T0 + 1s));
+	CHECK(!levels.Plain(BANDIT, 0x0004DEE9, 0, T0 + 1s));
+	levels.Sent(BANDIT, 0x0004DEE9, 1, 18.0f, T0 + 2s);  // cast anew, with both hands
+	CHECK(levels.Plain(BANDIT, 0x0004DEE9, 1, T0 + 3s) == std::optional{ 18.0f });
+	CHECK(!levels.Plain(BANDIT, 0x0004DEE9, 1, T0 + 60s));
 }
 
 TEST("mind rules: a copy gets what its runner says and lacks, with what is left; a paralysis only where the NPC runs")
 {
 	MindRules::Npc npc;
-	npc.Heard({ Calm(30.0f), Paralysis(10.0f) }, false, T0);
+	Hear(npc, { Calm(30.0f), Paralysis(10.0f) }, false, T0);
 	auto plan = MindRules::PlanFor(npc.Word(T0 + 4s), npc.ended, {}, false, isParalysis);
 	REQUIRE(plan.put.size() == 1u);
 	CHECK(plan.put[0] == Calm(26.0f));
@@ -364,26 +508,26 @@ TEST("mind rules: a copy gets what its runner says and lacks, with what is left;
 TEST("mind rules: what its runner's word had and has no more is ended on a copy, and nothing else is")
 {
 	MindRules::Npc npc;
-	npc.Heard({ Calm(), Fury(), Paralysis() }, false, T0);
-	npc.Heard({ Calm(28.0f) }, false, T0 + 2s);
+	Hear(npc, { Calm(), Fury(), Paralysis() }, false, T0);
+	Hear(npc, { Calm(28.0f) }, false, T0 + 2s);
 	const Effects has{ Calm(28.0f), Fury(58.0f), Paralysis(8.0f), OwnPoison() };  // the poison: this game's own, never said
 	const auto    plan = MindRules::PlanFor(npc.Word(T0 + 2s), npc.ended, has, false, isParalysis);
 	CHECK(plan.put.empty());
 	CHECK(plan.end == std::vector<MindRules::Id>({ MindRules::IdOf(Fury()), MindRules::IdOf(Paralysis()) }));
-	npc.Heard({ Fury(60.0f) }, false, T0 + 3s);  // enraged again: not ended
+	Hear(npc, { Fury(60.0f) }, false, T0 + 3s);  // enraged again: not ended
 	CHECK(MindRules::PlanFor(npc.Word(T0 + 3s), npc.ended, Effects{ Fury(60.0f) }, false, isParalysis).Nothing());
 }
 
 TEST("mind rules: a new runner takes the last one's words on, says nothing before, and keeps what it has cast itself")
 {
 	MindRules::Npc npc;
-	npc.Heard({ Calm(30.0f) }, false, T0);
+	Hear(npc, { Calm(30.0f) }, false, T0);
 	npc.ran = npc.takeOver = true;
 	CHECK(!npc.Says(Effects{}, T0 + 1s));  // not "nothing is on it": it has not been put on yet
 	npc.takeOver = false;
 	CHECK(npc.Says(Effects{ Calm(28.0f), Fury(60.0f) }, T0 + 2s));  // and our player's own fury
 	// The last runner's word, crossing it: a paralysis that took hold there; it knows nothing of the fury.
-	npc.Heard({ Calm(28.0f), Paralysis(10.0f) }, true, T0 + 2s);
+	Hear(npc, { Calm(28.0f), Paralysis(10.0f) }, true, T0 + 2s);
 	CHECK(npc.takeOver);
 	const auto plan = MindRules::PlanFor(npc.Word(T0 + 2s), npc.ended, Effects{ Calm(28.0f), Fury(60.0f) }, true, isParalysis);
 	CHECK(plan.end.empty());

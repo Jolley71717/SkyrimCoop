@@ -205,7 +205,8 @@ namespace
 		bool        toldEffectsDropped = false;
 		// Words on NPCs' minds passed on (kNpcMinds), each NPC one: a burst of 96, then 48 a second (a game says an NPC's
 		// twice a second at most, and only as it changes or every MindRules::AGAIN; a mass calm or frenzy reaches a crowd at
-		// once). Past it dropped (said once): the next word of that NPC says all of it.
+		// once). Past it dropped (said once): the next word of that NPC says all of it, and an end is said again a few times
+		// (MindRules::END_AGAIN).
 		TokenBucket mindBudget{ 96.0, 48.0 };
 		bool        toldMindsDropped = false;
 		// Slow Times passed on (kSlowTimes): a burst of 4, then one a second (a shout's cooldown is longer).
@@ -1942,6 +1943,7 @@ void Server::Run()
 						dropped = true;
 						continue;
 					}
+					minds.Cast(a_peer.playerId, effect.key);
 					auto& out = toRunners[runner];
 					out.caster = a_peer.playerId;
 					out.effects.push_back(effect);
@@ -1967,6 +1969,7 @@ void Server::Run()
 					if (runner == 0 || !peerOf(runner) || !a_peer.effectBudget.Take(now)) {
 						continue;
 					}
+					minds.Cast(a_peer.playerId, effect.key);
 					auto& out = toRunners[runner];
 					out.caster = a_peer.playerId;
 					out.effects.push_back(effect);
@@ -1996,6 +1999,8 @@ void Server::Run()
 						dropped = true;
 						continue;
 					}
+					minds.CheckCasters(a_peer.playerId, npc);
+					npc.leftOut = false;  // the reader's own to say (FormTranslate)
 					const auto taken = minds.Said(a_peer.playerId, runner, lately, npc, now);
 					if (taken != MindBook::Taken::kRefused) {
 						(taken == MindBook::Taken::kSaid ? said : last).push_back(std::move(npc));
