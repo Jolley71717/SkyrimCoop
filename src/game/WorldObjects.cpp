@@ -1376,6 +1376,9 @@ namespace WorldObjects
 			if (walk == TriggerRules::Walk::kLate) {
 				settle.Late(a_now);  // the group has moved what it moves: that is not said, and goes back to the session's word
 			}
+			if (walk == TriggerRules::Walk::kLate || walk == TriggerRules::Walk::kSay) {
+				WorldRecord::SetOff(a_event.ref, WorldRecord::CellOf(Find(a_event.ref)));  // started here: the host's save remembers it
+			}
 			if (walk != TriggerRules::Walk::kSay) {
 				if (walk != TriggerRules::Walk::kPaced) {
 					logs::info("World: our player walked into trigger {:08X}, which the group {}; not said", a_event.ref,
@@ -1848,12 +1851,11 @@ namespace WorldObjects
 		if (std::exchange(askAgain, false)) {
 			a_send(Protocol::Writer{ Protocol::MessageType::kAskRefStates }.Data());
 			++counts.asks;
-			// Not the host's game: its load makes the session's world new, and its reset is still to come (QuestSync::Frame), so
-			// the list it would get is the old world's.
-			if (!QuestSync::HostsWorld()) {
+			const bool areas = TriggerRules::AsksAfterLoad(QuestSync::HostsWorld());
+			if (areas) {
 				a_send(Protocol::Writer{ Protocol::MessageType::kAskTriggers }.Data());
 			}
-			logs::info("World: asked the session for every door's state{} again (a load, or the host's new world)", QuestSync::HostsWorld() ? "" : " and the trigger areas set off");
+			logs::info("World: asked the session for every door's state{} again (a load, or the host's new world)", areas ? " and the trigger areas set off" : "");
 		}
 		newWorld = false;  // our player is in it: a walk from here on is one
 		for (auto& event : TakeQueue()) {
@@ -2045,8 +2047,9 @@ namespace WorldObjects
 
 	void HostReset()
 	{
+		const auto notHere = WorldRecord::AreasNotHere();  // the host's: its own save's; none in a friend's game
 		std::lock_guard guard{ walksLock };
-		walks.HostReset();
+		walks.HostReset(notHere);
 	}
 
 	void HeardTriggers(const Protocol::TriggersDone& a_done)
@@ -2078,14 +2081,9 @@ namespace WorldObjects
 			// walked in; its effects in their game are timed from now, made here or not.
 			const auto now = Clock::now();
 			++triggerCounts.heard;
-			if (!Sharing()) {  // bShareTriggers off: a friend's walk is not set off here
+			if (const auto why = TriggerRules::Refuses(Sharing(), QuestSync::AwaitsReset())) {
 				++triggerCounts.refused;
-				lastTrigger = "off (bShareTriggers)";
-				return;
-			}
-			if (QuestSync::AwaitsReset()) {  // said before the server heard that our world is a new one
-				++triggerCounts.refused;
-				lastTrigger = "of the world before our load";
+				lastTrigger = why;
 				logs::info("World: player {} walked into trigger {:08X}; not set off here: {}", a_use.playerId, a_use.refId, lastTrigger);
 				return;
 			}
@@ -2112,19 +2110,17 @@ namespace WorldObjects
 			listening.store(true, std::memory_order_relaxed);
 			NoteThread("a friend's trigger set off");
 			const bool sent = verdict == TriggerRules::Verdict::kSetOff && SetOff(ref, Player());
+			if (verdict == TriggerRules::Verdict::kSetOff) {
+				std::lock_guard guard{ walksLock };
+				TriggerRules::Sent(walks, settle, a_use.refId, now, sent);
+			}
+			WorldRecord::SetOff(a_use.refId, TriggerRules::StartedHere(verdict, sent) ? WorldRecord::CellOf(ref) : 0);
 			lastTrigger = verdict == TriggerRules::Verdict::kSetOff && !sent ? "the script machine took no event" : TriggerRules::VerdictName(verdict);
 			if (!sent) {
 				++triggerCounts.refused;
-				if (verdict == TriggerRules::Verdict::kSetOff) {
-					std::lock_guard guard{ walksLock };
-					walks.Unmade(a_use.refId);  // our player's own walk is no walk behind theirs
-				}
 				logs::info("World: player {} walked into trigger {:08X}; not set off here: {}", a_use.playerId, a_use.refId, lastTrigger);
 				return;
 			}
-			// Its scripts run a moment from now, as a lever's do: a gate they flip must not be found moved by the friend's word
-			// on it already, nor what they do be said back (RefRules::Settle).
-			settle.Used(now);
 			++triggerCounts.made;
 			mirror.MadeHere(a_use.playerId, a_use.seq);  // its own scripts do what it did, as a rule: its effects wait longer
 			logs::info("World: player {} walked into trigger {:08X}, use {}; {} here", a_use.playerId, a_use.refId, a_use.seq, lastTrigger);

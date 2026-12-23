@@ -4,6 +4,7 @@
 #include "FormIds.h"
 #include "game/EntryHook.h"
 #include "game/LocalPlayer.h"
+#include "game/QuestSync.h"
 #include "game/Traps.h"
 #include "game/WorldObjects.h"
 #include "game/WorldRecordRules.h"
@@ -16,10 +17,13 @@
 #include <mutex>
 #include <random>
 #include <tuple>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace WorldRecord
 {
+	static_assert(COSAVE_WORLD_VERSION == WorldRecordRules::Record::VERSION);
+
 	namespace
 	{
 		using Clock = std::chrono::steady_clock;
@@ -40,6 +44,7 @@ namespace WorldRecord
 		// Until it is, the session's words on doors and traps are of the world before.
 		bool                       sayWorld = false;
 		int                        worldsOut = 0;
+		bool                       sayAreas = false;  // the trigger areas set off are to be told, once the server has this game's reset
 		std::vector<std::uint32_t> toForget;  // for the server: what the game put back
 		Clock::time_point          nextOwedLook{};
 		struct Counts
@@ -47,6 +52,7 @@ namespace WorldRecord
 			std::uint64_t forgotten = 0;  // entries gone with cells the game reset
 			std::uint64_t doorsTold = 0;
 			std::uint64_t trapsTold = 0;
+			std::uint64_t areasTold = 0;
 			std::uint64_t owedHere = 0;   // told ones this world is still to be brought to
 		};
 		Counts counts;
@@ -76,6 +82,7 @@ namespace WorldRecord
 			toForget.clear();
 			nextLook = {};
 			sayWorld = host;
+			sayAreas = host;
 		}
 
 		RE::TESObjectCELL* CellForm(std::uint32_t a_cell)
@@ -193,7 +200,7 @@ namespace WorldRecord
 						told.erase(gone.reset.cell);
 					}
 				}
-				logs::info("Record: cell {:08X} {} at hour {}; {} door(s) and trap(s) of it forgotten, and {} a session said that this world never got", gone.reset.cell,
+				logs::info("Record: cell {:08X} {} at hour {}; {} door(s), trap(s) and trigger area(s) of it forgotten, and {} a session said that this world never got", gone.reset.cell,
 					gone.reset.reset ? "put back as it was made" : "came in with no session", gone.reset.hour, gone.made.size(), gone.owed);
 			}
 		}
@@ -269,6 +276,18 @@ namespace WorldRecord
 		}
 	}
 
+	void SetOff(std::uint32_t a_area, std::uint32_t a_cell)
+	{
+		if (kept.SetOff(hooked && IsHost(), a_area, a_cell) == Record::Noted::kFull) {
+			logs::warn("Record: this world remembers {} trigger areas set off, its most; {:08X} and any new one after it are not kept", Record::MAX_AREAS, a_area);
+		}
+	}
+
+	std::vector<std::uint32_t> AreasNotHere()
+	{
+		return kept.AreasNotHere(IsHost());
+	}
+
 	void CantMake(std::uint32_t a_trap)
 	{
 		kept.With([&](Record& a_record) { a_record.DropOwedTrap(a_trap); });
@@ -283,6 +302,7 @@ namespace WorldRecord
 		toForget.clear();
 		nextLook = {};
 		sayWorld = a_host;
+		sayAreas = a_host;
 		worldsOut = 0;
 		if (host && !hooked) {
 			logs::warn("Record: a cell's reset is not seen in this game: the doors and traps changed before this session are not told to it");
@@ -297,6 +317,7 @@ namespace WorldRecord
 		told.clear();
 		toForget.clear();
 		sayWorld = false;
+		sayAreas = false;
 		worldsOut = 0;
 	}
 
@@ -341,6 +362,36 @@ namespace WorldRecord
 		for (std::size_t at = 0; at < gone.size(); at += Protocol::MAX_HOST_FORGOT) {
 			const auto end = (std::min)(gone.size(), at + Protocol::MAX_HOST_FORGOT);
 			a_send(Protocol::Encode(Protocol::HostForgot{ { gone.begin() + static_cast<std::ptrdiff_t>(at), gone.begin() + static_cast<std::ptrdiff_t>(end) } }));
+		}
+		// The trigger areas set off before, once the server has heard that this world is new (QuestSync's reset, sent in its own
+		// frame after this one): the reset clears the session's list. Our player's walks are said after this, in WorldObjects'.
+		const bool resetDue = QuestSync::ResetDue();
+		bool       sayThem = false;
+		{
+			std::lock_guard guard{ lock };
+			sayThem = !resetDue && std::exchange(sayAreas, false);
+		}
+		if (sayThem) {
+			std::unordered_map<std::uint32_t, Fate> fates;
+			for (const auto& area : kept.With([](Record& a_record) { return a_record.AreasSetOff(); })) {
+				if (area.cell != 0 && !fates.contains(area.cell)) {
+					fates.emplace(area.cell, Judge(FactsOf(area.cell)));
+				}
+			}
+			const auto areas = kept.With([&](Record& a_record) {
+				return a_record.TellAreas([&](std::uint32_t a_cell) {
+					const auto it = fates.find(a_cell);
+					return it != fates.end() ? it->second : Fate::kUnknown;
+				});
+			});
+			for (auto& packet : Protocol::TriggerBatches(areas, Protocol::MessageType::kHostTriggers)) {
+				a_send(std::move(packet));
+			}
+			{
+				std::lock_guard guard{ lock };
+				counts.areasTold += areas.size();
+			}
+			logs::info("Record: the session heard of {} trigger area(s) a group set off in this world before", areas.size());
 		}
 		std::vector<std::uint32_t> cells;
 		{
@@ -428,11 +479,11 @@ namespace WorldRecord
 
 	void WriteCoSave(SKSE::SerializationInterface* a_intf)
 	{
-		const auto [bytes, doors, traps] = kept.With([](Record& a_record) {
+		const auto [bytes, doors, traps, areas] = kept.With([](Record& a_record) {
 			if (a_record.world == 0) {
 				a_record.world = NewWorldId();
 			}
-			return std::tuple{ a_record.Save(), a_record.Doors(), a_record.Traps() };
+			return std::tuple{ a_record.Save(), a_record.Doors(), a_record.Traps(), a_record.Areas() };
 		});
 		if (!a_intf->OpenRecord(COSAVE_WORLD, COSAVE_WORLD_VERSION)) {
 			logs::warn("Co-save: could not open the world's record");
@@ -442,13 +493,13 @@ namespace WorldRecord
 			logs::warn("Co-save: could not write the world's record");
 			return;
 		}
-		logs::info("Co-save: the world's record written ({} door(s), {} trap(s), {} bytes)", doors, traps, bytes.size());
+		logs::info("Co-save: the world's record written ({} door(s), {} trap(s), {} trigger area(s), {} bytes)", doors, traps, areas, bytes.size());
 	}
 
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
 	{
 		kept.NewWorld(Fresh());  // what the old world still says is not this one's
-		if (a_version != COSAVE_WORLD_VERSION || a_length > Record::MAX_BYTES) {
+		if (a_version == 0 || a_version > COSAVE_WORLD_VERSION || a_length > Record::MAX_BYTES) {
 			logs::warn("Co-save: a world's record that can't be read (version {}, {} bytes); skipped", a_version, a_length);
 			return;
 		}
@@ -460,12 +511,12 @@ namespace WorldRecord
 		auto loaded = Record::Load(bytes, [&](std::uint32_t a_id) -> std::optional<std::uint32_t> {
 			RE::FormID resolved = 0;
 			return a_intf->ResolveFormID(a_id, resolved) ? std::optional<std::uint32_t>{ resolved } : std::nullopt;
-		});
+		}, a_version);
 		if (!loaded) {
 			logs::warn("Co-save: the world's record makes no sense ({} bytes); skipped", a_length);
 			return;
 		}
-		logs::info("Co-save: the world's record read ({} door(s), {} trap(s))", loaded->Doors(), loaded->Traps());
+		logs::info("Co-save: the world's record read ({} door(s), {} trap(s), {} trigger area(s))", loaded->Doors(), loaded->Traps(), loaded->Areas());
 		if (!hooked && !loaded->Empty()) {
 			logs::warn("Co-save: its entries are not kept: a cell's reset is not seen in this game");
 			const auto world = loaded->world;
@@ -484,15 +535,15 @@ namespace WorldRecord
 	{
 		const auto words = DevLine::Words(a_args);
 		if (words.empty()) {
-			const auto [cells, doors, traps, owed] = kept.With(
-				[](Record& a_record) { return std::tuple{ a_record.CellsNamed(), a_record.Doors(), a_record.Traps(), a_record.Owed() }; });
+			const auto [cells, doors, traps, owed, areas] = kept.With(
+				[](Record& a_record) { return std::tuple{ a_record.CellsNamed(), a_record.Doors(), a_record.Traps(), a_record.Owed(), a_record.Areas() }; });
 			const auto  resetsSeen = kept.Seen();
 			std::string out;
 			{
 				std::lock_guard guard{ lock };
-				out = std::format("hooked={} host={} doors={} traps={} owed={} cells={} toldCells={} decided={} resets={} forgotten={} doorsTold={} trapsTold={} owedHere={}",
+				out = std::format("hooked={} host={} doors={} traps={} owed={} cells={} toldCells={} decided={} resets={} forgotten={} doorsTold={} trapsTold={} owedHere={} areas={} areasTold={}",
 					hooked ? 1 : 0, host ? 1 : 0, doors, traps, owed, cells.size(), told.size(), decided.load(), resetsSeen,
-					counts.forgotten, counts.doorsTold, counts.trapsTold, counts.owedHere);
+					counts.forgotten, counts.doorsTold, counts.trapsTold, counts.owedHere, areas, counts.areasTold);
 			}
 			std::size_t stands = 0;
 			std::size_t resets = 0;
@@ -516,6 +567,10 @@ namespace WorldRecord
 			if (const auto trap = a_record.FindTrap(*id)) {
 				cell = trap->trap.cell;
 				return std::format("kept=trap base={:08X} kind={} phase={} owed={}", trap->trap.base, static_cast<int>(trap->trap.kind), trap->trap.phase, trap->owed ? 1 : 0);
+			}
+			if (const auto area = a_record.FindArea(*id)) {
+				cell = area->cell;
+				return std::format("kept=area started={}", area->cell != 0 ? 1 : 0);
 			}
 			return "kept=none";
 		});

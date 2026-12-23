@@ -8,7 +8,7 @@
 #include <string_view>
 #include <vector>
 
-// What this world remembers of its doors, locks, traps and claw doors (docs/DESIGN.md, "The world's record"; the rules,
+// What this world remembers of its doors, locks, traps, claw doors and the trigger areas a group set off (docs/DESIGN.md, "The world's record"; the rules,
 // free of the game, are src/game/WorldRecordRules.h). Kept all the time, in a session or alone, and in SKSE's co-save.
 // When this game hosts, and after it loads, it tells the server (kHostRefs, kHostTraps), so a friend who joins later finds
 // them as they are here, those changed before this session too. What stands in a cell the game puts back as it was made
@@ -37,6 +37,12 @@ namespace WorldRecord
 	// A trap's word can't be made here: no longer owed.
 	void CantMake(std::uint32_t a_trap);
 
+	// A trigger area the group set off (docs/DESIGN.md, "Trigger areas"), kept when this game is the host: a_cell where it
+	// started here too, 0 when it has not yet. A save opened outside a session, or a friend's, is never changed by it.
+	void SetOff(std::uint32_t a_area, std::uint32_t a_cell);
+	// The host's: those its save remembers that this world has not had yet. None in any other game.
+	[[nodiscard]] std::vector<std::uint32_t> AreasNotHere();
+
 	// The host's game, from its welcome or a load until the server has heard which world it is in now: the session's words on
 	// doors and traps are of the world before, and are not made.
 	[[nodiscard]] bool OldWorld();
@@ -58,7 +64,7 @@ namespace WorldRecord
 	void NewGame();
 
 	inline constexpr std::uint32_t COSAVE_WORLD = 0x44574B53;  // "SKWD"
-	inline constexpr std::uint32_t COSAVE_WORLD_VERSION = 1;
+	inline constexpr std::uint32_t COSAVE_WORLD_VERSION = 2;  // WorldRecordRules::Record::VERSION; 1 is still read
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();

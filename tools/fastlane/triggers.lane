@@ -3,10 +3,15 @@
 # walking in behind them does not start it again; one that only plays the walker music stays theirs; one of ours is told; one the group set off while we were away starts for us as
 # we walk in, and for nobody again; and a friend who joins later is told what was set off. What an area did is read from
 # the engine (`refs is`: a thing it enables or disables). A gate such an area opens stays open: the friend's word on it comes
-# with their walk, and our own script must not shut it again, nor when we walk in long after. About six minutes.
+# with their walk, and our own script must not shut it again, nor when we walk in long after.
+# Then our own game hosts (its own port, 7780 unless the ini says another, so those friends go there): an area set off is in
+# the host's save, one set off after it is not. Friends set two off, one of them where our player is not; saved; a third set
+# off; that save loaded, still hosting: who joins now hears of the first two alone, and the third starts again. About ten minutes.
 #   tools\fastlane\fastlane.ps1 triggers
 # Load a save before it in which our player never was in Bleak Falls Barrow, High Gate Ruins or Folgunthur (a new
 # character will do), and load it again afterwards: do not save. God mode is on while it runs (one area wakes draugr) and off again at its end.
+# It writes and loads saves of its own (SkyrimCoopLaneTriggers and SkyrimCoopLaneTriggersTwo), and no other. With Steam on, the
+# game is open to the user's Steam friends while it hosts, as in any hosting.
 title a trigger area starts for the whole group, once
 
 step setup
@@ -15,6 +20,9 @@ dev console coc BleakFallsBarrow01 -- set-up
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
 wait 5
+dev console save SkyrimCoopLaneTriggers -- set-up: before anyone walked into anything
+wait until game 'Save: saving .SkyrimCoopLaneTriggers' 10
+wait 6
 dev console tgm -- set-up: god mode on
 dev refs
 expect reply ' triggers=(?:[0-9]+/){9}3/' -- the script machine's three trigger sinks are hooked
@@ -26,6 +34,8 @@ dev refs is 000380BA
 expect reply 'enabled=0' -- the thing: off until someone walks in (engine state)
 dev refs is 0005AFC5
 expect reply 'class=own .*does=player' -- an area that plays the walker music
+dev refs is 0004940D
+expect reply 'here=1 .*class=own enter=[^ ]*(?i:alias:defaultsetStageAliasScript)[^ ]* does=shared' -- its own script switches things for everyone, a quest alias it is in sets a stage: judged with it
 dev refs is 000567F2
 expect reply 'class=(?:own|trap) ' -- a pressure plate is none of these
 dev refs is 0009B0DF
@@ -120,6 +130,71 @@ dev refs is 000AD5FE
 expect reply 'open=0' -- shut here still (engine state)
 expect bot:before none 'door $SHUT open' -- and nobody else heard of a door that moved
 expect exit bot:before 0
+
+step saved
+need game
+dev session leave
+wait 3
+dev console load SkyrimCoopLaneTriggers -- set-up: back to before anyone walked into anything
+wait until game 'Co-save: the world.s record read' 60
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev refs is 000380BA
+expect reply 'enabled=0' -- the thing the first area switches on is off again (engine state)
+dev session host
+wait until game 'Record: the session heard of 0 trigger area' 30 -- the server hears what our save remembers: none yet
+bot group --server 127.0.0.1:7780 --seconds 60 --do 4:trigger:4E421;8:trigger:10FEDA -- walks into an area here, then into one in the inn
+wait until bot:group 'welcomed as player ([0-9]+)' 15
+wait until game 'World: player [0-9]+ walked into trigger 0004E421, use [0-9]+; set off here' 15
+wait until game 'World: player [0-9]+ walked into trigger 0010FEDA; not set off here: not loaded here' 15
+wait 2
+dev record ref 0004E421
+expect reply '^kept=area started=1 cell=000371DE ' -- our world remembers it, and where
+dev record ref 0010FEDA
+expect reply '^kept=area started=0 ' -- and one it has not had yet
+dev console save SkyrimCoopLaneTriggersTwo
+wait until game 'Co-save: the world.s record written .*, 2 trigger area' 15
+wait 6
+bot next --server 127.0.0.1:7780 --seconds 15 --do 3:trigger:D232C -- a third, after the save
+wait until game 'World: player [0-9]+ walked into trigger 000D232C, use [0-9]+; set off here' 20
+wait 1
+dev record ref 000D232C
+expect reply '^kept=area started=1 '
+expect exit bot:next 0
+expect exit bot:group 0
+
+step loaded
+need game
+dev console load SkyrimCoopLaneTriggersTwo -- the save from before the third, while hosting
+wait until game 'Co-save: the world.s record read .*, 2 trigger area' 60
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait until game 'World: asked the session for every door.s state again' 20 -- the doors alone: the session's areas were the world's before the load
+wait until game 'Record: the session heard of 2 trigger area' 20 -- our save says its own, after its reset
+dev record ref 000D232C
+expect reply '^kept=none' -- the third is not in it
+set THIRD 'refs is 000D232C' 'ref=([0-9A-F]{8})'
+bot later --server 127.0.0.1:7780 --seconds 60 --do 8:trigger:D232C -- a friend who joins now
+wait until bot:later 'trigger 0004E421 set off \(kept\)' 15 -- hears of the first ...
+wait until bot:later 'trigger 0010FEDA set off \(kept\)' 5 -- ... and the second
+expect bot:later none 'trigger $THIRD set off' -- and not of the third
+wait until game 'World: player [0-9]+ walked into trigger 000D232C, use [0-9]+; set off here' 20 -- which starts again, for everyone
+dev refs is 000380BA
+expect reply 'enabled=1' -- what the first did is in the save (engine state)
+dev console coc RiverwoodSleepingGiantInn -- our player comes to the second
+wait 6
+expect engine 14 3d == 1 60
+wait 4
+dev console player.moveto 0010FEDA
+wait until game 'our player walked into trigger 0010FEDA, which the group set off before: it starts here for us' 8 -- and is not the first to
+wait 1
+dev refs is 0010FEDB
+expect reply 'enabled=0' -- it started for us (engine state)
+dev record ref 0010FEDA
+expect reply '^kept=area started=1 ' -- and our world has it now
+expect exit bot:later 0
+dev session leave
 
 step end
 need game

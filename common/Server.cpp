@@ -1111,6 +1111,7 @@ void Server::Run()
 		case MT::kHostForgot:
 		case MT::kHostRefs:
 		case MT::kHostTraps:
+		case MT::kHostTriggers:
 			// What the host's world remembers from before this session (docs/DESIGN.md, "The world's record"): it fills in
 			// what the session has no word on yet, for the friends here and those who join later. Never said back: it is the
 			// host's own world. No budget: only the host's game says it, and the books hold their most.
@@ -1138,6 +1139,20 @@ void Server::Run()
 				for (const auto ref : gone->refs) {
 					refs.Forget(ref);
 					traps.Forget(ref);
+					triggers.Forget(ref);
+				}
+			} else if (const auto areas = Protocol::DecodeTriggersDone(a_data); areas && *type == MT::kHostTriggers) {
+				std::vector<std::uint32_t> fresh;
+				for (const auto ref : areas->refs) {
+					const auto take = triggers.Add(ref);
+					if (take == TriggerBook::Take::kNew) {
+						fresh.push_back(ref);
+					} else if (take == TriggerBook::Take::kFull && !std::exchange(triggersFullSaid, true)) {
+						log(std::format("server: the session keeps {} trigger areas set off, its most; one of the host's world is not kept", triggers.Size()));
+					}
+				}
+				for (const auto& packet : Protocol::TriggerBatches(fresh)) {
+					broadcast(packet, true, &a_key);
 				}
 			} else if (const auto batch = Protocol::DecodeHostRefs(a_data)) {
 				for (const auto& state : batch->states) {
@@ -1294,7 +1309,7 @@ void Server::Run()
 				questsFullSaid = false;
 				questRuns.Clear();
 				questRunsFullSaid = false;
-				triggers.Clear();  // that world's areas are there to walk into
+				triggers.Clear();  // that world's areas are there to walk into, but for those it remembers (kHostTriggers, next)
 				triggersFullSaid = false;
 				// The reset is a line no quest word crosses: each other game's reports are dropped until it says it heard
 				// the reset (kQuestResetSeen; the ones in flight were of the old world), and the host hears its reset back

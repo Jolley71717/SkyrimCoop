@@ -133,7 +133,9 @@ TEST("triggers: a walk behind a friend's counts when theirs moved nothing here, 
 	walks.Made(BOX + 1, t0);  // scripts of no state tell nothing
 	CHECK(walks.Ours(BOX + 1, t0 + seconds(5)) == Walk::kInGroup);
 	walks.Made(BOX + 2, t0);
-	walks.Unmade(BOX + 2);  // the script machine took no event
+	RefRules::Settle settle;
+	TriggerRules::Sent(walks, settle, BOX + 2, t0, false);  // the script machine took no event
+	CHECK(!settle.Active(t0));
 	CHECK(walks.Ours(BOX + 2, t0 + seconds(1)) == Walk::kSay);
 	walks.Unmade(BOX + 3);
 }
@@ -156,7 +158,9 @@ TEST("triggers: an area set off late ends with its gate as the session has it, a
 		if (a_late) {
 			settle.Late(t0);
 		} else {
-			settle.Used(t0);
+			Walks walks;
+			walks.Made(BOX, t0);
+			TriggerRules::Sent(walks, settle, BOX, t0, true);
 		}
 		here = Protocol::RefState::kNo;  // the script
 		const auto now = t0 + std::chrono::milliseconds(300);
@@ -179,6 +183,44 @@ TEST("triggers: an area set off late ends with its gate as the session has it, a
 	CHECK((run(false) == std::pair{ std::uint8_t{ Protocol::RefState::kNo }, false }));
 }
 
+TEST("triggers: a friend's walk made here settles before a word on what it moves is made, or what it did is said")
+{
+	// The friend opened a gate by walking in. Our own scripts flip it a moment from now: were their word made first, the
+	// script would find it open and shut it, here and then, said back, for everyone.
+	const auto run = [](bool a_sent) {
+		Walks            walks;
+		RefRules::Settle settle;
+		const auto       t0 = Clock::now();
+		walks.Made(BOX, t0);
+		TriggerRules::Sent(walks, settle, BOX, t0, a_sent);
+		const bool wordWaits = settle.Active(t0 + std::chrono::milliseconds(100));
+		CHECK(!settle.Restores(t0));  // no late walk: nothing goes back to an older word
+		CHECK(!settle.Active(t0 + RefRules::SETTLE));
+		return std::pair{ wordWaits, walks.Ours(BOX, t0 + seconds(1)) };
+	};
+	CHECK((run(true) == std::pair{ true, Walk::kInGroup }));
+	CHECK((run(false) == std::pair{ false, Walk::kSay }));
+}
+
+TEST("triggers: the host's game hears no walk of the world before its load, and asks for no list of it")
+{
+	CHECK(TriggerRules::Refuses(true, false) == nullptr);
+	CHECK(TriggerRules::Refuses(true, true) != nullptr);
+	CHECK(TriggerRules::Refuses(false, false) != nullptr);
+	CHECK(TriggerRules::AsksAfterLoad(false));
+	CHECK(!TriggerRules::AsksAfterLoad(true));
+}
+
+TEST("triggers: whether a friend's set-off has started in this world, for its save to remember")
+{
+	CHECK(TriggerRules::StartedHere(Verdict::kSetOff, true));
+	CHECK(TriggerRules::StartedHere(Verdict::kAlready, false));    // by our own walk
+	CHECK(TriggerRules::StartedHere(Verdict::kNotShared, false));  // nothing of it is owed to our player
+	CHECK(!TriggerRules::StartedHere(Verdict::kSetOff, false));
+	CHECK(!TriggerRules::StartedHere(Verdict::kNotLoaded, false));
+	CHECK(!TriggerRules::StartedHere(Verdict::kFar, false));
+}
+
 TEST("triggers: the host's new world has every area to walk into again, for everyone")
 {
 	Walks      walks;
@@ -190,6 +232,13 @@ TEST("triggers: the host's new world has every area to walk into again, for ever
 	CHECK(walks.Ours(BOX, t0) == Walk::kSay);
 	walks.Missed(BOX + 1);  // set off in the new world
 	CHECK(walks.Ours(BOX + 1, t0) == Walk::kLate);
+	// The host's own: those its save remembers that never started in it are waited for, and only those.
+	walks.Missed(BOX + 2);
+	const std::vector<std::uint32_t> notHere{ BOX + 3 };
+	walks.HostReset(notHere);
+	CHECK(walks.Waiting() == 1);
+	CHECK(walks.Ours(BOX + 3, t0) == Walk::kLate);
+	CHECK(walks.Ours(BOX + 2, t0) == Walk::kSay);
 }
 
 TEST("triggers: one the group set off without us starts for us as we walk in, and for nobody again")
@@ -252,6 +301,7 @@ TEST("triggers: the list of areas set off goes on the wire in batches, whole or 
 {
 	static_assert(static_cast<std::uint8_t>(MT::kTriggersDone) == 160);
 	static_assert(static_cast<std::uint8_t>(MT::kAskTriggers) == 161);
+	static_assert(static_cast<std::uint8_t>(MT::kHostTriggers) == 162);
 	static_assert(Protocol::VERSION >= 49);
 	std::vector<std::uint32_t> refs;
 	for (std::uint32_t i = 0; i < Protocol::MAX_TRIGGER_BATCH + 3; ++i) {
@@ -267,6 +317,10 @@ TEST("triggers: the list of areas set off goes on the wire in batches, whole or 
 	}
 	CHECK(back == refs);
 	CHECK(Protocol::TriggerBatches({}).empty());
+	const auto fromHost = Protocol::TriggerBatches(refs, MT::kHostTriggers);  // the host's own, the same but for its type
+	REQUIRE(fromHost.size() == 2);
+	CHECK(Protocol::PeekType(fromHost[1]) == MT::kHostTriggers);
+	CHECK(Protocol::DecodeTriggersDone(fromHost[1]) == Protocol::DecodeTriggersDone(packets[1]));
 	auto cut = packets[1];
 	cut.pop_back();
 	CHECK(!Protocol::DecodeTriggersDone(cut));
@@ -294,6 +348,12 @@ TEST("triggers: the list names each area by its plugin, and leaves out a mod's a
 	CHECK((out->refs == std::vector<std::uint32_t>{ BOX, 0x01000DEF }));
 	const auto none = FormTranslate::Translate(guestEdge, FormTranslate::Way::kToLocal, Protocol::Encode(Protocol::TriggersDone{ .refs = { 0x01000ABC } }));
 	CHECK(none.kind == FormTranslate::Result::Kind::kDrop);
+	// The host's goes to the session's numbering with its own type.
+	CHECK(FormTranslate::CarriesForms(MT::kHostTriggers));
+	const auto up = FormTranslate::Translate(guestEdge, FormTranslate::Way::kToSession, Protocol::Encode(Protocol::TriggersDone{ .refs = { 0x01000DEF } }, MT::kHostTriggers));
+	REQUIRE(up.kind == FormTranslate::Result::Kind::kChanged);
+	CHECK(Protocol::PeekType(up.packet) == MT::kHostTriggers);
+	CHECK((Protocol::DecodeTriggersDone(up.packet)->refs == std::vector<std::uint32_t>{ 0x02000DEF }));
 }
 
 TEST("triggers: the session's book keeps each area once, bounded, and none made as a game ran")
@@ -309,6 +369,10 @@ TEST("triggers: the session's book keeps each area once, bounded, and none made 
 	CHECK(book.Add(BOX + 3) == Take::kFull);  // it keeps what it has
 	CHECK(book.Add(BOX) == Take::kKnown);     // full or not
 	CHECK((book.All() == std::vector<std::uint32_t>{ BOX, BOX + 2, BOX + 1 }));
+	book.Forget(BOX + 2);  // the host's game put its cell back
+	book.Forget(BOX + 2);
+	CHECK((book.All() == std::vector<std::uint32_t>{ BOX, BOX + 1 }));
+	CHECK(book.Add(BOX + 2) == Take::kNew);
 	book.Clear();
 	CHECK(book.Size() == 0);
 	CHECK(book.Add(BOX) == Take::kNew);

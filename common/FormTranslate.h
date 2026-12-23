@@ -162,6 +162,7 @@ namespace FormTranslate
 		case MT::kTraps:
 		case MT::kRemoteTraps:
 		case MT::kTriggersDone:
+		case MT::kHostTriggers:
 		case MT::kHostRefs:
 		case MT::kHostTraps:
 		case MT::kHostForgot:
@@ -698,7 +699,7 @@ namespace FormTranslate
 		}
 
 		// The trigger areas set off: the ones that have an ID on the other side (none left is kDrop).
-		inline void ApplyTriggersDone(std::span<const std::uint8_t> a_packet, Context& a_ctx)
+		inline void ApplyTriggersDone(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
 		{
 			auto msg = Protocol::DecodeTriggersDone(a_packet);
 			if (!msg) {
@@ -718,7 +719,7 @@ namespace FormTranslate
 				a_ctx.out.kind = Result::Kind::kDrop;
 			} else if (a_ctx.changed || left != 0) {
 				a_ctx.out.kind = Result::Kind::kChanged;
-				a_ctx.out.packet = Protocol::Encode(*msg);
+				a_ctx.out.packet = Protocol::Encode(*msg, a_type);
 			}
 		}
 
@@ -1191,7 +1192,8 @@ namespace FormTranslate
 			detail::ApplyTraps(a_packet, ctx, *type);
 			break;
 		case MT::kTriggersDone:
-			detail::ApplyTriggersDone(a_packet, ctx);
+		case MT::kHostTriggers:
+			detail::ApplyTriggersDone(a_packet, ctx, *type);
 			break;
 		case MT::kQuestReward:
 		case MT::kRemoteQuestReward:

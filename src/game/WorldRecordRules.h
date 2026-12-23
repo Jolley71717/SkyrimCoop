@@ -14,7 +14,7 @@
 #include <utility>
 #include <vector>
 
-// What a world remembers of its own doors, locks, traps and claw doors (docs/DESIGN.md, "The world's record"): kept in
+// What a world remembers of its own doors, locks, traps, claw doors and trigger areas set off (docs/DESIGN.md, "The world's record"): kept in
 // SKSE's co-save, in a session or alone, and told to the server by the host's game when it hosts and after it loads, so a
 // friend who joins later finds them as the host left them. Free of the game: tests/WorldRecordTests.cpp; the game side is
 // src/game/WorldRecord.cpp.
@@ -23,6 +23,7 @@
 //   ago is forgotten.
 // - An entry is made (this world has it) or owed (the session said it while its reference was not loaded in the host's
 //   game): an owed one is brought to this world when it hosts again.
+// - The trigger areas the group set off while this world hosted (Area): past MAX_AREAS none is added.
 // - An entry holds only as long as its cell does: the game puts a cell back as it was made once it has been left long
 //   enough, and what is recorded there goes with it (WasReset). Judge says so beforehand, for one that is away.
 namespace WorldRecordRules
@@ -177,6 +178,84 @@ namespace WorldRecordRules
 			std::uint64_t order = 0;
 		};
 
+		// A trigger area the group set off while this world was the session's (docs/DESIGN.md, "Trigger areas").
+		struct Area
+		{
+			std::uint32_t ref = 0;
+			std::uint32_t cell = 0;  // where it started here; 0: the group set it off and this world has not had it yet
+			std::uint64_t order = 0;
+		};
+		static constexpr std::size_t MAX_AREAS = Protocol::MAX_TRIGGERS;
+
+		enum class Noted : std::uint8_t
+		{
+			kNew,
+			kKnown,
+			kRefused,    // no area of the load order
+			kFull,       // the first there was no room for: said in the log
+			kStillFull,  // ... and any after it
+		};
+
+		// The group set a_ref off: it started here too, in a_cell, or (0) not yet.
+		Noted NoteArea(std::uint32_t a_ref, std::uint32_t a_cell)
+		{
+			if (a_ref == 0 || FormIds::IsRuntime(a_ref)) {
+				return Noted::kRefused;
+			}
+			if (const auto it = areas.find(a_ref); it != areas.end()) {
+				it->second.cell = a_cell != 0 ? a_cell : it->second.cell;
+				return Noted::kKnown;
+			}
+			if (areas.size() >= MAX_AREAS) {
+				return std::exchange(areasFullSaid, true) ? Noted::kStillFull : Noted::kFull;
+			}
+			areas.emplace(a_ref, Area{ .ref = a_ref, .cell = a_cell, .order = ++last });
+			return Noted::kNew;
+		}
+
+		// Those set off, the oldest first.
+		[[nodiscard]] std::vector<Area> AreasSetOff() const
+		{
+			std::vector<Area> out;
+			for (const auto* area : InOrder(areas)) {
+				out.push_back(*area);
+			}
+			return out;
+		}
+
+		// What is told to a session of them, the oldest first: not one whose cell the game will put back as it is next entered
+		// (a_fate), for it may start again there.
+		template <class FateOf>
+		[[nodiscard]] std::vector<std::uint32_t> TellAreas(FateOf a_fate) const
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto* area : InOrder(areas)) {
+				if (area->cell == 0 || a_fate(area->cell) != Fate::kResets) {
+					out.push_back(area->ref);
+				}
+			}
+			return out;
+		}
+
+		// Those this world has not had yet: its player's own walk starts them here, and is not the group's first.
+		[[nodiscard]] std::vector<std::uint32_t> AreasNotHere() const
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto* area : InOrder(areas)) {
+				if (area->cell == 0) {
+					out.push_back(area->ref);
+				}
+			}
+			return out;
+		}
+
+		[[nodiscard]] const Area* FindArea(std::uint32_t a_ref) const
+		{
+			const auto it = areas.find(a_ref);
+			return it != areas.end() ? &it->second : nullptr;
+		}
+		[[nodiscard]] std::size_t Areas() const { return areas.size(); }
+
 		// A door's state in this world now, or (a_owed) one the session said that this world does not have yet.
 		void Note(const RefState& a_state, bool a_owed = false)
 		{
@@ -219,6 +298,7 @@ namespace WorldRecordRules
 			std::vector<std::uint32_t> gone;
 			std::erase_if(doors, [&](const auto& a_e) { return !a_e.second.owed && a_e.second.state.cell == a_cell && (gone.push_back(a_e.first), true); });
 			std::erase_if(traps, [&](const auto& a_e) { return !a_e.second.owed && a_e.second.trap.cell == a_cell && (gone.push_back(a_e.first), true); });
+			std::erase_if(areas, [&](const auto& a_e) { return a_e.second.cell == a_cell && a_cell != 0 && (gone.push_back(a_e.first), true); });
 			return gone;
 		}
 
@@ -314,26 +394,31 @@ namespace WorldRecordRules
 			return static_cast<std::size_t>(std::ranges::count_if(doors, [](const auto& a_e) { return a_e.second.owed; }) +
 											std::ranges::count_if(traps, [](const auto& a_e) { return a_e.second.owed; }));
 		}
-		[[nodiscard]] bool Empty() const { return doors.empty() && traps.empty(); }
+		[[nodiscard]] bool Empty() const { return doors.empty() && traps.empty() && areas.empty(); }
 
 		void Clear()
 		{
 			doors.clear();
 			traps.clear();
+			areas.clear();
+			areasFullSaid = false;
 			last = 0;
 		}
 
-		// ---- in the co-save (version 1) ----
+		// ---- in the co-save ----
 		// The world's number, then a count and the doors (ref, cell, open, locked, lock level, owed), then a count and the traps (ref, base, cell, kind,
-		// phase, owed), each oldest first; whole numbers of 4 bytes and bytes, little-endian.
+		// phase, owed), then (since version 2) a count and the trigger areas set off (ref, cell), each oldest first; whole numbers
+		// of 4 bytes and bytes, little-endian. One of version 1 knows of no area.
+		static constexpr std::uint32_t VERSION = 2;
 		static constexpr std::size_t DOOR_BYTES = 12;
 		static constexpr std::size_t TRAP_BYTES = 15;
-		static constexpr std::size_t MAX_BYTES = 16 + MAX * (DOOR_BYTES + TRAP_BYTES);
+		static constexpr std::size_t AREA_BYTES = 8;
+		static constexpr std::size_t MAX_BYTES = 20 + MAX * (DOOR_BYTES + TRAP_BYTES) + MAX_AREAS * AREA_BYTES;
 
 		[[nodiscard]] std::vector<std::uint8_t> Save() const
 		{
 			std::vector<std::uint8_t> out;
-			out.reserve(16 + doors.size() * DOOR_BYTES + traps.size() * TRAP_BYTES);
+			out.reserve(20 + doors.size() * DOOR_BYTES + traps.size() * TRAP_BYTES + areas.size() * AREA_BYTES);
 			Put(out, static_cast<std::uint32_t>(world));
 			Put(out, static_cast<std::uint32_t>(world >> 32));
 			Put(out, static_cast<std::uint32_t>(doors.size()));
@@ -349,6 +434,11 @@ namespace WorldRecordRules
 				Put(out, spent->trap.cell);
 				out.insert(out.end(), { static_cast<std::uint8_t>(spent->trap.kind), spent->trap.phase, static_cast<std::uint8_t>(spent->owed ? 1 : 0) });
 			}
+			Put(out, static_cast<std::uint32_t>(areas.size()));
+			for (const auto* area : InOrder(areas)) {
+				Put(out, area->ref);
+				Put(out, area->cell);
+			}
 			return out;
 		}
 
@@ -356,8 +446,11 @@ namespace WorldRecordRules
 		// is gone, and its entry is left out; an entry whose cell alone is gone keeps no cell). Nothing when it can't be read
 		// whole: a record is never guessed at.
 		template <class Resolve>
-		[[nodiscard]] static std::optional<Record> Load(std::span<const std::uint8_t> a_bytes, Resolve a_resolve)
+		[[nodiscard]] static std::optional<Record> Load(std::span<const std::uint8_t> a_bytes, Resolve a_resolve, std::uint32_t a_version = VERSION)
 		{
+			if (a_version == 0 || a_version > VERSION) {
+				return std::nullopt;
+			}
 			Record      out;
 			std::size_t at = 0;
 			bool        ok = true;
@@ -415,6 +508,20 @@ namespace WorldRecordRules
 				}
 				out.Note(trap, owed == 1);
 			}
+			if (a_version >= 2) {
+				const auto areaCount = number();
+				if (!ok || areaCount > MAX_AREAS) {
+					return std::nullopt;
+				}
+				for (std::uint32_t i = 0; i < areaCount; ++i) {
+					const auto ref = form(number());
+					const auto cell = form(number());
+					if (!ok) {
+						return std::nullopt;
+					}
+					out.NoteArea(ref, cell);  // none for one whose plugin is gone
+				}
+			}
 			return at == a_bytes.size() ? std::optional{ std::move(out) } : std::nullopt;
 		}
 
@@ -453,6 +560,8 @@ namespace WorldRecordRules
 
 		std::unordered_map<std::uint32_t, Door>  doors;
 		std::unordered_map<std::uint32_t, Spent> traps;
+		std::unordered_map<std::uint32_t, Area>  areas;
+		bool                                     areasFullSaid = false;
 		std::uint64_t                            last = 0;
 	};
 
@@ -489,6 +598,18 @@ namespace WorldRecordRules
 				}
 			}
 			return a_do(record);
+		}
+
+		// The group set a trigger area off (Record::NoteArea): kept by the game that hosts alone. A save opened outside a
+		// session, or a friend's, is never changed by the session's areas.
+		Record::Noted SetOff(bool a_hosting, std::uint32_t a_area, std::uint32_t a_cell)
+		{
+			return a_hosting ? With([&](Record& a_record) { return a_record.NoteArea(a_area, a_cell); }) : Record::Noted::kRefused;
+		}
+		// ... and those it is to wait for in its own world (Record::AreasNotHere): none in a game that does not host.
+		[[nodiscard]] std::vector<std::uint32_t> AreasNotHere(bool a_hosting)
+		{
+			return a_hosting ? With([](Record& a_record) { return a_record.AreasNotHere(); }) : std::vector<std::uint32_t>{};
 		}
 
 		// Another world's record (a load), or none (a revert, a new game).

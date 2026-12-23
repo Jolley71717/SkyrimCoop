@@ -1,11 +1,13 @@
 #pragma once
 
+#include "game/RefRules.h"
 #include "game/TriggerScripts.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -216,8 +218,16 @@ namespace TriggerRules
 		}
 
 		// The host's world is a new one (kQuestReset): what the group set off in the one before is there to walk into. The
-		// server's list, heard before its word of the reset, is of that world too.
-		void HostReset() { missed.clear(); }
+		// server's list, heard before its word of the reset, is of that world too. a_notHere: in the host's own game, those its
+		// save remembers the group set off that this world has not had yet (WorldRecord::AreasNotHere); no other game's save
+		// says any, and the server's list follows.
+		void HostReset(std::span<const std::uint32_t> a_notHere = {})
+		{
+			missed.clear();
+			for (const auto ref : a_notHere) {
+				Missed(ref);
+			}
+		}
 
 		void QuestMoved(Clock::time_point a_now) { questMoved = a_now; }
 
@@ -300,6 +310,34 @@ namespace TriggerRules
 
 	// Whether the group's set-off is kept for our player's own walk (Walks::Missed): it was not made here for where they are.
 	[[nodiscard]] constexpr bool Keeps(Verdict a_verdict) { return a_verdict == Verdict::kNotLoaded || a_verdict == Verdict::kFar; }
+
+	// Whether it has started in this world now (what the host's record keeps: WorldRecord::SetOff). a_sent: the script machine
+	// took the event.
+	[[nodiscard]] constexpr bool StartedHere(Verdict a_verdict, bool a_sent) { return !Keeps(a_verdict) && (a_verdict != Verdict::kSetOff || a_sent); }
+
+	// A friend's walk was to be set off here, and the script machine took the event or not. Its scripts run a moment from now,
+	// as a lever's do: a gate they flip must not be found moved by the friend's word on it already, nor what they do be said
+	// back (RefRules::Settle). When it took none, our player's own walk is no walk behind theirs.
+	inline void Sent(Walks& a_walks, RefRules::Settle& a_settle, std::uint32_t a_ref, Clock::time_point a_now, bool a_sent)
+	{
+		if (a_sent) {
+			a_settle.Used(a_now);
+		} else {
+			a_walks.Unmade(a_ref);
+		}
+	}
+
+	// Why a friend's walk is not even judged here; nullptr when it is.
+	[[nodiscard]] constexpr const char* Refuses(bool a_shareTriggers, bool a_awaitsReset)
+	{
+		return !a_shareTriggers ? "off (bShareTriggers)" :
+		       a_awaitsReset    ? "of the world before our load" :  // the host's: said before the server heard that its world is a new one
+		                          nullptr;
+	}
+
+	// Whether a game asks for the areas set off after a load. Not the host's: its load makes the session's world new, and its
+	// reset is still to come (QuestSync::Frame), so the list it would get is the old world's. Its own save says its own.
+	[[nodiscard]] constexpr bool AsksAfterLoad(bool a_hostsWorld) { return !a_hostsWorld; }
 
 	[[nodiscard]] constexpr const char* VerdictName(Verdict a_verdict)
 	{

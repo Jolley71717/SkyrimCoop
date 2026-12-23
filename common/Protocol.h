@@ -192,7 +192,8 @@ namespace Protocol
 	// 48: a player's own healing spell on a friend (docs/DESIGN.md "Healing a friend"): a target-actor effect of theirs that
 	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
 	// 49: the trigger areas the group has set off (docs/DESIGN.md "Trigger areas", message types 160-164): the server keeps
-	//    them for whoever was not there, so a late walk into one starts it for that player and not for everyone again.
+	//    them for whoever was not there, so a late walk into one starts it for that player and not for everyone again, and the
+	//    host's save remembers them (kHostTriggers).
 	// 49: a door's or a trap's word says the cell it stands in (RefState::cell, Trap::cell), and the host's game says what its
 	//    world remembers of both when it hosts and after a load (kHostRefs, kHostTraps; docs/DESIGN.md, "The world's record"),
 	//    which world that is (kHostWorld: another one's doors and traps are not the session's any more) and what its game put
@@ -332,10 +333,11 @@ namespace Protocol
 		kAllies = 102,       // both ways, reliable: the NPCs a game runs that follow its player, all of them; the server names the player
 		kTriggersDone = 160,  // server -> one game, reliable: the trigger areas the group has set off (to a joiner and an asker)
 		kAskTriggers = 161,   // client -> server, reliable: send me those again (after a load)
+		kHostTriggers = 162,  // host -> server, reliable: those its world remembers from before (its record), after its reset (kQuestReset)
 		kHostRefs = 180,     // host -> server, reliable: its world's doors and locks from before this session (its record)
 		kHostTraps = 181,    // host -> server, reliable: ... and its traps and claw doors
 		kHostWorld = 182,    // host -> server, reliable: which world its is (a welcome, a load); server -> the host, that heard, and the others when it is another
-		kHostForgot = 183,   // host -> server, reliable: doors and traps its game put back as they were made: no word on them any more
+		kHostForgot = 183,   // host -> server, reliable: doors, traps and trigger areas its game put back as they were made: no word on them any more
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
 	};
 
@@ -608,7 +610,7 @@ namespace Protocol
 		bool operator==(const HostWorld&) const = default;
 	};
 
-	// Doors and traps the host's game put back as they were made (kHostForgot).
+	// Doors, traps and trigger areas the host's game put back as they were made (kHostForgot).
 	inline constexpr std::size_t MAX_HOST_FORGOT = 128;
 	struct HostForgot
 	{
@@ -6485,7 +6487,8 @@ namespace Protocol
 
 	// ---- trigger areas ---------------------------------------------------------------
 
-	// The trigger areas the group has set off (common/TriggerBook.h), in the session's numbering, a batch at a time.
+	// The trigger areas the group has set off (common/TriggerBook.h), in the session's numbering, a batch at a time: the server's
+	// (kTriggersDone), and the host's own from before the session (kHostTriggers).
 	struct TriggersDone
 	{
 		std::vector<std::uint32_t> refs;
@@ -6496,9 +6499,9 @@ namespace Protocol
 	inline constexpr std::size_t MAX_TRIGGERS = 8192;  // the most a session keeps
 
 	// A count (1 to MAX_TRIGGER_BATCH), then each reference. None for no reference, one of 0, or a byte too many.
-	inline std::vector<std::uint8_t> Encode(const TriggersDone& a_msg)
+	inline std::vector<std::uint8_t> Encode(const TriggersDone& a_msg, MessageType a_type = MessageType::kTriggersDone)
 	{
-		Writer     w{ MessageType::kTriggersDone };
+		Writer     w{ a_type };
 		const auto count = (std::min)(a_msg.refs.size(), MAX_TRIGGER_BATCH);
 		w.U8(static_cast<std::uint8_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
@@ -6509,7 +6512,7 @@ namespace Protocol
 
 	inline std::optional<TriggersDone> DecodeTriggersDone(std::span<const std::uint8_t> a_data)
 	{
-		if (PeekType(a_data) != MessageType::kTriggersDone) {
+		if (const auto type = PeekType(a_data); type != MessageType::kTriggersDone && type != MessageType::kHostTriggers) {
 			return std::nullopt;
 		}
 		Reader r{ a_data };
@@ -6532,12 +6535,12 @@ namespace Protocol
 	}
 
 	// a_refs in batches, each encoded; none for none.
-	inline std::vector<std::vector<std::uint8_t>> TriggerBatches(std::span<const std::uint32_t> a_refs)
+	inline std::vector<std::vector<std::uint8_t>> TriggerBatches(std::span<const std::uint32_t> a_refs, MessageType a_type = MessageType::kTriggersDone)
 	{
 		std::vector<std::vector<std::uint8_t>> out;
 		for (std::size_t at = 0; at < a_refs.size(); at += MAX_TRIGGER_BATCH) {
 			const auto part = a_refs.subspan(at, (std::min)(MAX_TRIGGER_BATCH, a_refs.size() - at));
-			out.push_back(Encode(TriggersDone{ .refs = { part.begin(), part.end() } }));
+			out.push_back(Encode(TriggersDone{ .refs = { part.begin(), part.end() } }, a_type));
 		}
 		return out;
 	}
