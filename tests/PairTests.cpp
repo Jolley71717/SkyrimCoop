@@ -693,7 +693,7 @@ TEST("pair rules: a death in a kill move the engine names no killer for is by th
 
 TEST("pair rules: a kill move's victim is its attacker's for the kill that follows, and the next move is asked anew")
 {
-	const auto           t0 = Clock::now();
+	const auto           t0 = PairRules::Clock::now();
 	PairRules::MoveOwner owner;
 	CHECK(!owner.Whose(t0));
 	owner.Seen(true, 2u, t0);
