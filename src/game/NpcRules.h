@@ -321,6 +321,40 @@ namespace NpcRules
 		return a_mode != Mode::kElsewhere || a_placedFor >= SPAWN_LEAVE_AFTER;
 	}
 
+	// Which actor shows an NPC of the load order that another game runs near our player: this game's own reference when it
+	// is drawn here; else a copy placed for the time, as a spawn's is. Ours at home far away, in another cell, switched off
+	// or dead in our story is never fetched, switched on or raised for it: our save keeps it as it is, and a copy is in no
+	// save (NpcSync::BeforeSave). Only fetching what was drawn, a friend's follower, or an NPC a quest or an encounter had
+	// moved in their game, was seen by nobody else.
+	struct Ours
+	{
+		bool drawn = false;   // on, in a cell, its 3D loaded
+		bool coming = false;  // on and in an attached cell, its 3D not loaded yet: drawn in a moment
+	};
+	enum class ShownBy
+	{
+		kOurs,
+		kWaits,  // for ours, coming: no copy is placed for that moment (one placed already stays for it)
+		kPlaced,
+	};
+	// a_bodyLies: the copy placed for it lies dead near our player (KeepsSpawnBody): it stays the one until it goes.
+	[[nodiscard]] constexpr ShownBy WhoShows(Ours a_ours, bool a_bodyLies)
+	{
+		if (a_bodyLies) {
+			return ShownBy::kPlaced;
+		}
+		return a_ours.drawn ? ShownBy::kOurs : a_ours.coming ? ShownBy::kWaits : ShownBy::kPlaced;
+	}
+	// How many such copies are placed in one tick (a friend coming with a whole party places them over a few).
+	inline constexpr std::size_t PLACED_A_TICK = 2;
+
+	// Whether a placed copy of a load-order NPC stays though it is not mirrored now: its runner's states stopped a short
+	// while ago (a hand-over to another friend, a load, a bad line: a_fresh). A spawn's goes at once (SpawnLeaves).
+	[[nodiscard]] constexpr bool PlacedWaits(bool a_spawn, Mode a_mode, bool a_fresh)
+	{
+		return !a_spawn && a_mode == Mode::kSilent && a_fresh;
+	}
+
 	// A copy the furniture holds (Furniture::Held: not placed by its runner's states) only waiting by the furniture its
 	// runner is in, not in it (its sit state normal: ActorState's word at +8, bits 14-17, as SetSitSleepState +6C2CC0
 	// writes it), stays held only within WAIT_BY_MOST of where its runner is. Farther, it is placed where its runner is

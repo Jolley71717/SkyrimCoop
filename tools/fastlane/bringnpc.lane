@@ -1,0 +1,113 @@
+# A named NPC a friend's game runs beside our player, while this game has it at home far away (docs/DESIGN.md, "NPCs", "One of
+# ours that is elsewhere"): a follower, a quest's or a road encounter's. Published 0.3.2 showed nothing there: it only ever moved
+# this game's own reference, and only once that was drawn. Now a copy stands in: it moves, draws, dies as theirs does, goes when
+# it is let go of, is in no save, and this game's own NPC is still at home, alive and untouched.
+#   tools\fastlane\fastlane.ps1 bringnpc
+# Stand anywhere: the lane jumps to a test hall and to Riverwood's inn. It writes and loads a save of its own, SkyrimCoopLane, and
+# no other. Load a save after it. About four minutes.
+title a friend's NPC whose home is far from here is seen, and ours stays at home
+
+step shown
+need game
+dev console coc WarehouseBookshelves -- set-up: a hall with nobody in it
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+dev console set timescale to 1 -- set-up
+expect engine 00013486 3d == 0 -- the innkeeper's man is at home in Riverwood, not drawn here
+bot friend --radius 60 --seconds 110 --do '7:claim:13486;7.5:keep:13486:13479;22:draw:on;24:circle:400;90:release:13486'
+log FRIEND bot:friend 'welcomed as player ([0-9]+)'
+wait until bot:friend 'owner 00013486 player $FRIEND .ours.' 20
+wait 4
+dev npcs 00013486
+expect reply ' role=copy .*dead=0 ' -- shown here, moved by the friend's game
+set COPY 'npcs 00013486' 'local=(FF[0-9A-F]{6}) ' -- by a copy, not by our own
+expect engine $COPY 3d == 1 10 -- drawn
+expect engine $COPY life == 0 -- alive
+expect engine $COPY race ~ Nord -- him: a man of his race
+expect engine 00013486 3d == 0 -- and our own was not brought
+
+step lives
+need game
+set X0 'describe $COPY' ' x=(-?[0-9.]+)'
+wait until bot:friend 'do circle 400' 30
+dev npcs 00013486
+expect reply ' weapon=1 ' -- his weapon is out, as in the friend's game
+wait 3
+expect engine $COPY 3d == 1
+expect engine $COPY x != $X0 -- he walks with the friend
+
+step saved
+need game
+dev console save SkyrimCoopLane -- set-up
+wait until game 'Save: 1 copy.ies. of other players. NPCs taken out' 10 -- he is taken out before it is written
+wait 6
+dev npcs 00013486
+expect reply ' local=FF[0-9A-F]{6} .* role=copy ' -- and shown again after it
+dev console load SkyrimCoopLane -- that save, no other, with the friend still in the session
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 8
+dev npcs 00013486
+expect reply ' local=FF[0-9A-F]{6} .* role=copy ' -- shown again in the loaded world
+set AGAIN 'npcs 00013486' 'local=(FF[0-9A-F]{6}) '
+expect engine $AGAIN 3d == 1 10
+
+step let-go
+need game
+expect engine $AGAIN 3d == 1
+wait until bot:friend 'do release 13486' 60
+wait 2
+dev npcs 00013486
+expect reply ' owner=0 ' -- nobody runs him now, and our game, which has only a copy, does not ask to
+wait until game 'of 00013486 taken away' 40 -- nobody runs him: the copy goes
+expect exit bot:friend 0
+wait until game 'Players: player $FRIEND left' 10
+dev console set gamehour to 21.1
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60
+expect engine 00013486 3d == 1 20 -- our own is at home, drawn
+expect engine 00013486 life == 0 -- alive (0 is a living one)
+dev npcs 00013486
+expect reply ' local=00013486 .* role=run ' -- and run here, no copy left
+
+step ours-comes
+need game
+dev console coc WarehouseBookshelves -- set-up
+wait 6
+expect engine 14 3d == 1 60
+expect engine 00013491 3d == 0 -- the inn's bard is at home
+bot second --radius 60 --seconds 40 --do '7:claim:13491;7.5:keep:13491:1347F'
+log SECOND bot:second 'welcomed as player ([0-9]+)'
+wait until bot:second 'owner 00013491 player $SECOND .ours.' 20
+wait 4
+set FIRST 'npcs 00013491' 'local=(FF[0-9A-F]{6}) '
+expect engine $FIRST 3d == 1 10
+dev console 00013491.moveto player -- set-up: our own comes here, as a quest would bring him
+expect engine 00013491 3d == 1 10
+wait until game 'the copy $FIRST of 00013491 taken away .our own is here now' 5 -- never two of him
+wait 2
+dev npcs 00013491
+expect reply ' local=00013491 .* role=copy ' -- ours shows the friend's now
+dev describe $FIRST
+expect reply 'found=0|deleted=1|disabled=1' -- and the copy is gone (engine state)
+expect exit bot:second 0
+
+step dies
+need game
+expect engine 00013482 3d == 0 5 -- the smith is at home
+bot killer --radius 60 --seconds 40 --do '7:claim:13482;7.5:keep:13482:13475;20:died:13482'
+log KILLER bot:killer 'welcomed as player ([0-9]+)'
+wait until bot:killer 'owner 00013482 player $KILLER .ours.' 20
+wait 4
+set BODY 'npcs 00013482' 'local=(FF[0-9A-F]{6}) '
+expect engine $BODY 3d == 1 10
+expect engine $BODY dead == 0
+wait until bot:killer 'do died 13482' 20
+expect engine $BODY dead == 1 10 -- he dies as he does in the friend's game
+wait 3
+expect engine $BODY 3d == 1 -- and his body lies here
+expect exit bot:killer 0
+dev console 00013482.moveto player -- set-up: our own comes here after it
+expect engine 00013482 3d == 1 10
+expect engine 00013482 dead == 1 20 -- the session's death is his too, as always

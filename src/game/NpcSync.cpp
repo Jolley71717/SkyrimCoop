@@ -157,6 +157,7 @@ namespace NpcSync
 			bool                  gone = false;    // a spawn its runner's engine deleted (protocol 45): it goes at once, a body too
 			Clock::time_point     nextWearCheck{};
 			bool                  saidLook = false;
+			std::string           saidWhyNone;  // why it is not shown here, as last logged (a load-order NPC's)
 			Protocol::PlayerState lastDrawn;
 			bool                  hasDrawn = false;
 			std::uint64_t         waitPlaced = 0;  // frames placed while the furniture held it only waiting by, far off its runner (NpcRules::FurnitureHolds)
@@ -979,13 +980,19 @@ namespace NpcSync
 			}
 		}
 
+		// The NPC a copy shows, for the log.
+		std::string NameOf(const Key& a_key)
+		{
+			return a_key.IsSpawn() ? std::format("player {}'s spawn {:08X}", a_key.spawner, a_key.id) : std::format("{:08X}", a_key.id);
+		}
+
 		void TakeAwaySpawn(const Key& a_key, Copy& a_copy, std::string_view a_why)
 		{
 			const auto actor = a_copy.handle.get();
 			if (a_copy.spawned && actor && actor->GetFormID() == a_copy.actorId) {
 				RemotePlayers::TakeOut(actor.get(), a_copy.placedAt);
 				++counts.spawnsTaken;
-				logs::info("NPCs: the copy {:08X} of player {}'s spawn {:08X} taken away ({})", a_copy.actorId, a_key.spawner, a_key.id, a_why);
+				logs::info("NPCs: the copy {:08X} of {} taken away ({})", a_copy.actorId, NameOf(a_key), a_why);
 			} else if (actor) {
 				LetCopyGo(actor.get());
 			} else if (const auto there = a_copy.spawned && a_copy.actorId != 0 ? RE::TESForm::LookupByID<RE::Actor>(a_copy.actorId) : nullptr;
@@ -994,10 +1001,10 @@ namespace NpcSync
 				// summon, dissolved and deleted as any dead summon is) before its runner's word came. Taken away all the
 				// same: it was counted nowhere, and the rig read spawnsTaken 0 -> 0 with the copy gone from the list.
 				++counts.spawnsTaken;
-				logs::info("NPCs: the copy {:08X} of player {}'s spawn {:08X} was gone from our world already ({})", a_copy.actorId, a_key.spawner, a_key.id, a_why);
+				logs::info("NPCs: the copy {:08X} of {} was gone from our world already ({})", a_copy.actorId, NameOf(a_key), a_why);
 			} else if (a_copy.spawned && a_copy.actorId != 0) {
 				RemotePlayers::PutBy(a_copy.actorId, a_copy.placedBase);
-				logs::info("NPCs: the copy {:08X} of player {}'s spawn {:08X} left with its cell ({}): taken out if it comes back", a_copy.actorId, a_key.spawner, a_key.id, a_why);
+				logs::info("NPCs: the copy {:08X} of {} left with its cell ({}): taken out if it comes back", a_copy.actorId, NameOf(a_key), a_why);
 			}
 			copyByActor.erase(actor.get());
 			a_copy.handle = {};
@@ -1008,6 +1015,18 @@ namespace NpcSync
 			a_copy.mirror = false;
 			a_copy.geared = false;
 			a_copy.placeAfter = Clock::now() + RESPAWN_AFTER;
+		}
+
+		// Where this game's own of a load-order NPC is while a copy shows a friend's, for the log.
+		std::string OursText(RE::FormID a_id)
+		{
+			const auto own = RE::TESForm::LookupByID<RE::Actor>(a_id);
+			if (!own) {
+				return ", ours not in memory";
+			}
+			const auto cell = own->GetParentCell();
+			return std::format(", ours left as it is ({}{}{})", own->IsDisabled() ? "switched off" : own->IsDead() ? "dead" : "elsewhere", cell ? ", cell " : "",
+				cell ? std::format("{:08X}", cell->GetFormID()) : std::string{});
 		}
 
 		// A copy blocked to activation: our player can neither talk to it, pickpocket it nor open it (TESObjectREFR::ActivateRef
@@ -1991,6 +2010,7 @@ namespace NpcSync
 				Protocol::PlayerState at;
 			};
 			std::vector<Work> work;
+			std::size_t       placing = 0;  // copies of load-order NPCs placed this tick (NpcRules::PLACED_A_TICK)
 			// The speaker of our player's conversation (its Dialogue Menu open), or the actor our player just activated (its
 			// greeting begins on the activation, before the menu opens: Conversations::TalkTarget): a copy of it runs its own
 			// AI for the talk, so it says its lines here (NpcRules::CopyMode, kTalking).
@@ -2010,11 +2030,13 @@ namespace NpcSync
 					const auto sample = copy.buffer.Sample(a_now);
 					// A spawn's copy lying dead near our player is kept a while (NpcRules::KeepsSpawnBody): its death scripts run.
 					bool keepBody = false;
-					if (key.IsSpawn()) {
+					if (key.IsSpawn() || copy.spawned) {
 						const auto held = copy.handle.get();
 						const auto body = held && held->GetFormID() == copy.actorId && !held->IsDeleted() && held->IsDead() ? held.get() : nullptr;
 						if (body) {
-							if (!copy.opened && copy.spawned) {
+							// A load-order NPC's stays shut: the session has its things as that reference's, not this copy's, and
+							// what this copy carries is no one's to take.
+							if (!copy.opened && copy.spawned && key.IsSpawn()) {
 								// Placed blocked to activation (PlaceActor: a living copy is nothing to say to here). A body
 								// is searched by activating it (TESObjectREFR::ActivateRef +2F11B0, ID 19796, refuses a
 								// reference whose ExtraFlags hold kBlockActivate), and its loot is the session's
@@ -2097,7 +2119,8 @@ namespace NpcSync
 						}
 					}
 					// The actor that shows it here.
-					RE::Actor* actor = nullptr;
+					RE::Actor*     actor = nullptr;
+					NpcRules::Ours ours;  // a load-order NPC's own reference here
 					if (key.IsSpawn()) {
 						const auto held = copy.handle.get();
 						actor = held && held->GetFormID() == copy.actorId && !held->IsDeleted() ? held.get() : nullptr;
@@ -2119,8 +2142,25 @@ namespace NpcSync
 						}
 					} else {
 						const auto found = othersRun ? RE::TESForm::LookupByID<RE::Actor>(key.id) : nullptr;
-						actor = found && !found->IsDeleted() && !found->IsDisabled() && found->Is3DLoaded() && found->GetParentCell() && !found->IsPlayerRef() ? found : nullptr;
-						if (actor && copy.actorId != actor->GetFormID()) {
+						const auto cell = found ? found->GetParentCell() : nullptr;
+						const bool on = found && cell && !found->IsDeleted() && !found->IsDisabled() && !found->IsPlayerRef();
+						ours = { .drawn = on && found->Is3DLoaded(), .coming = on && !found->Is3DLoaded() && cell->IsAttached() };
+						const auto by = NpcRules::WhoShows(ours, keepBody);
+						if (by == NpcRules::ShownBy::kOurs) {
+							actor = found;
+							if (copy.spawned) {
+								TakeAwaySpawn(key, copy, "our own is here now");
+							}
+						} else if (copy.spawned) {
+							const auto held = copy.handle.get();
+							actor = held && held->GetFormID() == copy.actorId && !held->IsDeleted() ? held.get() : nullptr;
+							if (!actor) {
+								TakeAwaySpawn(key, copy, "gone from the world");
+							}
+						}
+						if (copy.spawned) {
+							// a copy placed for it: as a spawn's from here
+						} else if (actor && copy.actorId != actor->GetFormID()) {
 							copy.handle = actor->GetHandle();
 							copy.actorId = actor->GetFormID();
 							copy.geared = false;
@@ -2145,7 +2185,7 @@ namespace NpcSync
 						counts.fallbackTalking += mode == NpcRules::Mode::kTalking ? 1 : 0;
 					}
 					copy.mode = mode;
-					if (key.IsSpawn() && !copy.twin) {
+					if (key.IsSpawn() ? !copy.twin : copy.spawned || !actor) {
 						// A spawn's copy is there only while it is mirrored: left to its own AI, another game's summon
 						// would be nobody's here. A made NPC's body stays (its runner sends no states of a body) until its
 						// maker lets it go, then it is ours (MadeRules::OnLetGo).
@@ -2154,12 +2194,36 @@ namespace NpcSync
 						if (want) {
 							copy.bodyAt.reset();
 						}
-						if (want && !actor && a_now >= copy.placeAfter) {
+						if (!key.IsSpawn()) {
+							// One of the load order, ours not drawn here (NpcRules::WhoShows).
+							const bool made = want && !FormIds::IsRuntime(copy.base) && RE::TESForm::LookupByID<RE::TESNPC>(copy.base);
+							if (want && !actor && made && !ours.coming && a_now >= copy.placeAfter && placing < NpcRules::PLACED_A_TICK && OverLoadedCell(sample->state)) {
+								++placing;
+								work.push_back({ .key = key, .place = true, .base = copy.base, .at = sample->state });
+							}
+							// Why nothing shows it, said once for each reason.
+							std::string why;
+							if (mode == NpcRules::Mode::kMirror && !actor) {
+								why = !made       ? std::format("its base {:08X} is no NPC of this game's", copy.base) :
+								      ours.coming ? "our own is being drawn" :
+								      !OverLoadedCell(sample->state) ? "the cell it is in is not loaded" :
+								                                       "";
+							}
+							if (!why.empty() && why != copy.saidWhyNone) {
+								logs::info("NPCs: {:08X}, run by player {} {:.0f} u from us, is not shown here: {}", key.id, owner->second, fromUs.value_or(0.0f), why);
+							}
+							copy.saidWhyNone = std::move(why);
+						} else if (want && !actor && a_now >= copy.placeAfter) {
 							work.push_back({ .key = key, .place = true, .base = copy.base, .at = sample->state });
+						}
+						const bool placed = !work.empty() && work.back().place && work.back().key == key;
+						const bool waits = NpcRules::PlacedWaits(key.IsSpawn(), mode, !copy.buffer.snapshots.empty() && a_now - copy.buffer.snapshots.back().stamp < FORGET_COPY);
+						if (placed) {
+							// placed below
 						} else if (!actor && copy.bodyAt && copy.base != 0 && a_now >= copy.placeAfter) {
 							// its body back after the save: placed alive, killed at once by its runner's word (TendCopyHealth's kKill)
 							work.push_back({ .key = key, .place = true, .base = copy.base, .at = *copy.bodyAt });
-						} else if (!want && actor && !keepBody && !body && NpcRules::SpawnLeaves(mode, a_now - copy.placedAt, copy.bodyBack)) {
+						} else if (!want && actor && !keepBody && !body && !waits && NpcRules::SpawnLeaves(mode, a_now - copy.placedAt, copy.bodyBack)) {
 							TakeAwaySpawn(key, copy,
 								sample && a_here ? std::format("{}: its runner's at cell {:08X} world {:08X}, ours cell {:08X} world {:08X}", NpcRules::ModeName(mode), sample->state.cell,
 													   sample->state.worldspace, a_here->cell, a_here->worldspace) :
@@ -2261,7 +2325,7 @@ namespace NpcSync
 					std::scoped_lock l{ copyLock };
 					const auto       it = copies.find(job.key);
 					if (!actor) {
-						logs::warn("NPCs: the game placed no actor for player {}'s spawn {:08X} (base {:08X})", job.key.spawner, job.key.id, job.base);
+						logs::warn("NPCs: the game placed no actor for {} (base {:08X})", NameOf(job.key), job.base);
 						if (it != copies.end()) {
 							it->second.placeAfter = a_now + 10s;
 						}
@@ -2281,14 +2345,14 @@ namespace NpcSync
 					copy.mirror = !copy.bodyAt;
 					copy.bodyBack = copy.bodyAt.has_value();
 					if (copy.bodyAt) {
-						logs::info("NPCs: the body of player {}'s spawn {:08X} placed again after the save", job.key.spawner, job.key.id);
+						logs::info("NPCs: the body of {} placed again after the save", NameOf(job.key));
 					}
 					copy.bodyAt.reset();
 					copyByActor[actor] = job.key;
 					RemotePlayers::SetCopies(copyByActor.size());
 					++counts.spawnsPlaced;
-					logs::info("NPCs: player {}'s spawn {:08X} shown by a copy {:08X} of {:08X} at ({:.0f},{:.0f},{:.0f})", job.key.spawner, job.key.id, copy.actorId, job.base, job.at.x,
-						job.at.y, job.at.z);
+					logs::info("NPCs: {} shown by a copy {:08X} of {:08X} at ({:.0f},{:.0f},{:.0f}){}", NameOf(job.key), copy.actorId, job.base, job.at.x, job.at.y, job.at.z,
+						job.key.IsSpawn() ? std::string{} : OursText(job.key.id));
 					continue;
 				}
 				if (job.magicka) {
@@ -3203,6 +3267,9 @@ namespace NpcSync
 				health.erase(key);
 				std::scoped_lock l{ copyLock };
 				if (const auto copy = copies.find(key); copy != copies.end()) {
+					if (copy->second.spawned && !key.IsSpawn()) {
+						TakeAwaySpawn(key, copy->second, "run here now");  // our own is run, not the copy placed for a friend's
+					}
 					if (const auto actor = copy->second.handle.get()) {
 						copyByActor.erase(actor.get());
 						if (copy->second.spawned) {
@@ -3796,7 +3863,7 @@ namespace NpcSync
 			}
 			RemotePlayers::SetCopies(copyByActor.size());
 			if (taken > 0 || twins > 0) {
-				logs::info("Save: {} copy(ies) of other players' spawns taken out of the world before the save; placed again after; {} of our own NPCs that show "
+				logs::info("Save: {} copy(ies) of other players' NPCs taken out of the world before the save; placed again after; {} of our own NPCs that show "
 						   "friends' let go of for it",
 					taken, twins);
 			}
