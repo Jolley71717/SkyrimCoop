@@ -1722,18 +1722,18 @@ TEST("npc rules: an NPC at home in a cell we left is not ours to run, so the fri
 	CHECK(!HereToRun({ .has3D = true, .attached = true }, {}));
 }
 
-TEST("npc rules: an NPC that dies in a cell our player left is this game's to say, once, whoever runs it by then")
+TEST("npc rules: an NPC that dies in a cell our player left is this game's to say, once, but a friend who runs it alive keeps it unless a script or our player killed it")
 {
 	using namespace NpcRules;
 	constexpr std::uint32_t BARD = 0x13491;
 	const auto              t = Steady::now();
 	const OursRead          left{ .on = true, .has3D = true };
-	const auto              keeps = [&](LeftBehind& a_left, bool a_dead, bool a_aliveUnrun, bool a_said, Clock::time_point a_at) {
-		const bool owed = a_left.Owes(BARD, a_dead, a_aliveUnrun, a_said, a_at);
+	const auto              keeps = [&](LeftBehind& a_left, bool a_dead, bool a_aliveUnrun, bool a_said, Clock::time_point a_at, Kill a_kill = {}, bool a_friendRuns = false) {
+		const bool owed = a_left.Owes(BARD, a_dead, a_aliveUnrun, a_kill, a_friendRuns, a_said, a_at);
 		a_left.ScanDone();
 		return HereToRun(left, { .deathOwed = owed });
 	};
-	// Left alive: not kept. Killed there by a script: kept, and asked for even from the friend who runs it alive by now.
+	// Left alive: not kept. Dead there: kept while nobody runs it, and asked for.
 	LeftBehind behind;
 	CHECK(!keeps(behind, false, true, false, t));
 	CHECK(keeps(behind, true, false, false, t + 20s));
@@ -1760,6 +1760,33 @@ TEST("npc rules: an NPC that dies in a cell our player left is this game's to sa
 	CHECK(!keeps(back, false, true, false, t));
 	back.ScanDone();
 	CHECK(!keeps(back, true, false, false, t + 1s));
+	// While a friend runs it: a fall's, or an NPC's blow's (the engine goes on with fights in that cell), is not owed, not even
+	// in the moment we left, nor once they let go of it; a script's is, and our player's.
+	constexpr Kill SCRIPTS{ .noBlow = true }, OURS{ .ours = true };
+	LeftBehind     fell;
+	CHECK(!keeps(fell, false, true, false, t));
+	CHECK(!keeps(fell, true, false, false, t + 2s, {}, true));
+	CHECK(!keeps(fell, true, false, false, t + 3s, {}, false));
+	LeftBehind fellAtTheDoor;
+	CHECK(!keeps(fellAtTheDoor, true, true, false, t, {}, true));
+	LeftBehind byScript;
+	CHECK(!keeps(byScript, false, true, false, t));
+	CHECK(keeps(byScript, true, false, false, t + 2s, SCRIPTS, true));
+	LeftBehind byUs;
+	CHECK(!keeps(byUs, false, true, false, t));
+	CHECK(keeps(byUs, true, false, false, t + 2s, OURS, true));
+	// Nobody's as it died, then taken by a friend before it was said: given up for good, unless a script or our player killed it.
+	LeftBehind taken;
+	CHECK(!keeps(taken, false, true, false, t));
+	CHECK(keeps(taken, true, false, false, t + 1s));
+	CHECK(!keeps(taken, true, false, false, t + 2s, {}, true));
+	CHECK(!keeps(taken, true, false, false, t + 3s));
+	for (const auto& kill : { SCRIPTS, OURS }) {
+		LeftBehind kept;
+		CHECK(!keeps(kept, false, true, false, t));
+		CHECK(keeps(kept, true, false, false, t + 1s, kill));
+		CHECK(keeps(kept, true, false, false, t + 2s, kill, true));
+	}
 	// As before for one here: said only when nobody ran it and we saw it alive.
 	CHECK(SaysDeath(false, true, false, false));
 	CHECK(!SaysDeath(true, true, false, false));

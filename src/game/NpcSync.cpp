@@ -1614,6 +1614,8 @@ namespace NpcSync
 				.crashing = npc != loaded.end() && npc->second.crash.Active() };
 		}
 
+		NpcRules::Kill LastKill(RE::FormID a_id);  // the kill hook's, below
+
 		void Scan(Clock::time_point a_now)
 		{
 			const auto lists = RE::ProcessLists::GetSingleton();
@@ -1690,7 +1692,9 @@ namespace NpcSync
 						if (!NpcRules::HereToRun(read, holds)) {
 							const auto before = loaded.find(Key{ id, 0 });
 							const bool dead = actor->IsDead() && !Reanimated(actor.get());
-							holds.deathOwed = deathOwed = leftBehind.Owes(id, dead, before != loaded.end() && before->second.aliveUnrun, sessionDead.contains(Key{ id, 0 }), a_now);
+							const auto owner = owners.find(Key{ id, 0 });
+							const bool friendRuns = owner != owners.end() && owner->second != ourId;
+							holds.deathOwed = deathOwed = leftBehind.Owes(id, dead, before != loaded.end() && before->second.aliveUnrun, dead ? LastKill(id) : NpcRules::Kill{}, friendRuns, sessionDead.contains(Key{ id, 0 }), a_now);
 							if (!NpcRules::HereToRun(read, holds)) {
 								continue;  // in a cell our player left, which the engine only keeps in its buffer: let go of below
 							}
@@ -2692,6 +2696,7 @@ namespace NpcSync
 		std::atomic<std::uint64_t>  killsOutlived{ 0 };        // a friend's blow that killed their copy, less than the NPC's health here
 		std::mutex                  heldLock;
 		CopyHealth::HeldKills       held;  // under heldLock: what is owed of the kills held here
+		std::unordered_map<RE::FormID, NpcRules::Kill> lastKills;  // under heldLock: the load order's NPCs whose last kill here was a script's or our player's
 		std::unordered_map<RE::FormID, Clock::time_point> npcMoves;  // under heldLock: copies a kill move of an NPC we run killed here, not said yet
 		std::atomic<std::uint64_t>  standInMoves{ 0 };  // kill moves' kills of stand-ins, never dealt
 
@@ -2765,6 +2770,25 @@ namespace NpcSync
 			return originalScripts(a_this, a_event, a_source);
 		}
 
+		// A kill that goes through here of an NPC of the load order: whether no blow explains it, or it is our player's (both told
+		// as a copy's are, below: a blow brings the health to nothing before the kill, a script's or the console's leaves it).
+		// a_word: the session's word, or a pair's kill, which is said another way.
+		void NoteKill(RE::Actor* a_this, RE::Actor* a_attacker, bool a_word)
+		{
+			const auto  values = a_this->AsActorValueOwner();
+			const float health = values ? values->GetActorValue(RE::ActorValue::kHealth) : 0.0f;
+			const auto  player = RE::PlayerCharacter::GetSingleton();
+			NpcRules::Kill kill;
+			kill.noBlow = !a_word && std::isfinite(health) && health > 0.0f && !a_this->IsInKillMove();
+			kill.ours = !killingOnWord && player && (a_attacker == player || (!a_attacker && Damage::InOurEffect())) && !Allies::IsFriends(a_this->GetFormID());
+			std::scoped_lock l{ heldLock };
+			if (kill.noBlow || kill.ours) {
+				lastKills[a_this->GetFormID()] = kill;
+			} else {
+				lastKills.erase(a_this->GetFormID());
+			}
+		}
+
 		void KillHook(RE::Actor* a_this, RE::Actor* a_attacker, float a_damage, bool a_sendEvent, bool a_ragdollInstant)
 		{
 			const auto move = a_this && a_attacker && !killingOnWord ? Pairs::KillBy(a_this, a_attacker) : PairRules::Whose::kNone;
@@ -2834,6 +2858,9 @@ namespace NpcSync
 				KillPlaced(a_this, a_attacker, a_damage, a_ragdollInstant);
 				return;
 			}
+			if (a_this && !FormIds::IsRuntime(a_this->GetFormID()) && !a_this->IsDead()) {
+				NoteKill(a_this, a_attacker, killingOnWord || move != PairRules::Whose::kNone);
+			}
 			originalKill(a_this, a_attacker, a_damage, a_sendEvent, a_ragdollInstant);
 		}
 
@@ -2900,6 +2927,14 @@ namespace NpcSync
 				++owedKillsPut;
 			}
 			return owed;
+		}
+
+		// What the last kill here of an NPC of the load order was (NoteKill).
+		NpcRules::Kill LastKill(RE::FormID a_id)
+		{
+			std::scoped_lock l{ heldLock };
+			const auto       it = lastKills.find(a_id);
+			return it != lastKills.end() ? it->second : NpcRules::Kill{};
 		}
 
 		// Whom the engine names an actor's killer, by their player: ours, a friend's (their stand-in), 0 for an NPC; none: nobody.
@@ -3400,6 +3435,10 @@ namespace NpcSync
 		}
 		loaded.clear();
 		leftBehind.Clear();
+		{
+			std::scoped_lock l{ heldLock };
+			lastKills.clear();
+		}
 		sequences.Clear();
 		owners.clear();
 		active = false;
@@ -4036,6 +4075,7 @@ namespace NpcSync
 			std::scoped_lock r{ raiseLock, heldLock };
 			CopyHealth::WorldGone(raises, held);
 			npcMoves.clear();
+			lastKills.clear();
 		}
 		hitApplied.clear();
 		std::scoped_lock f{ fightLock };

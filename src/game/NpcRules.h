@@ -386,16 +386,27 @@ namespace NpcRules
 		return a_read.on && a_read.has3D && (ours.drawn || ours.coming || held);
 	}
 	// The NPCs of a cell our player left that the engine still keeps in its buffer. One that was alive as we left and dies there
-	// (a quest's script kills it) is a death only this game knows of: it is this game's to say, as it was when the NPC was
-	// still ours to run, or a friend who runs it alive has it raised here as we come back. Asked for as a fight until it is
+	// is this game's to say while nobody runs it, as it was when the NPC was still ours to run. Asked for as a fight until it is
 	// said, or for AWAY_DEATH_FOR (the server refuses it: a friend's follower, one a friend fights).
+	// A friend who runs it alive has the word on it, unless the kill is one only this game knows of (Kill). Any other death there
+	// gives way to them, and ours is raised as we come back: the engine goes on with the fights in that buffer (an actor not in high process
+	// fights by its "LowCombat" tree, +563850, ID 33271; SE +500080), where a chance is rolled and a hit dealt with no swing
+	// (+8B2D00, ID 49044; SE +808110, ID 48029), so the beasts of a plain kill each other while nobody looks. That is no word on
+	// the fight a friend standing there sees.
 	inline constexpr auto AWAY_DEATH_FOR = 30s;
+	// What the last kill of one here was, as the kill hook saw it.
+	struct Kill
+	{
+		bool noBlow = false;  // no blow explains it: a script's (a quest's that waits on it), the console's
+		bool ours = false;    // our player dealt it
+	};
 	class LeftBehind
 	{
 	public:
 		// At each scan, for one not here to run otherwise. a_aliveUnrun: this game last had it alive with no other game running
-		// it (Loaded::aliveUnrun). a_said: the session has it dead. Whether its death is owed.
-		[[nodiscard]] bool Owes(std::uint32_t a_id, bool a_dead, bool a_aliveUnrun, bool a_said, Clock::time_point a_now)
+		// it (Loaded::aliveUnrun). a_friendRuns: another game runs it now. a_said: the session has it dead.
+		// Whether its death is owed.
+		[[nodiscard]] bool Owes(std::uint32_t a_id, bool a_dead, bool a_aliveUnrun, Kill a_kill, bool a_friendRuns, bool a_said, Clock::time_point a_now)
 		{
 			seen.insert(a_id);
 			if (!a_dead) {
@@ -403,9 +414,10 @@ namespace NpcRules
 				return false;
 			}
 			auto it = left.find(a_id);
-			if (a_said || (it == left.end() && !a_aliveUnrun)) {
+			const bool theirs = a_friendRuns && !a_kill.noBlow && !a_kill.ours;
+			if (a_said || theirs || (it == left.end() && !a_aliveUnrun)) {
 				left.erase(a_id);
-				return false;  // told, or dead before we left
+				return false;  // told, the word of the friend who has it alive, or dead before we left
 			}
 			if (it == left.end()) {
 				it = left.emplace(a_id, std::nullopt).first;
