@@ -2,11 +2,13 @@
 
 #include "FormTranslate.h"
 #include "ServerFixture.h"
+#include "SourceTree.h"
 #include "game/RewardRules.h"
 
 #include <algorithm>
 #include <chrono>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // Quest rewards for everyone (docs/DESIGN.md, "Quests", "Rewards"): the messages (common/Protocol.h), their form IDs on
@@ -487,4 +489,41 @@ TEST("reward give: nothing is given while our own player talks (it would be take
 	const auto d = Judge(heard, quest, ledger, T0 + SETTLE, false);
 	CHECK(d.verdict == Verdict::kGive);
 	CHECK(d.give == 1);
+}
+
+TEST("rewards: a load that failed drops no reward that waits, and forgets nothing our player got: it is the same world")
+{
+	// Two of an item from the quest's stage, then a friend's reward of three of it: one more is given. With what our player got
+	// forgotten, all three would be.
+	const auto given = [](bool a_forgotten) {
+		Ledger     ledger;
+		const auto heard = Reward40(0x1234, 3, T0);
+		ledger.Add(0x1234, 2, T0 - 1s);
+		if (a_forgotten) {
+			ledger.Clear();
+		}
+		return Judge(heard, Ran(T0 - 1s), ledger, T0 + SETTLE).give;
+	};
+	CHECK(given(false) == 1);
+	CHECK(given(true) == 3);
+
+	// The code that is told of a load runs only in the game, so it is held where it is written: a failed one returns first.
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
+	CHECK(main.contains("QuestRewards::AfterLoad(a_msg->data != nullptr);"));
+	CHECK(main.contains("QuestRewards::AfterLoad(true);"));  // a new game
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestRewards.cpp"));
+	const auto from = code.find("void AfterLoad(bool a_worked)");
+	REQUIRE(from != std::string::npos);
+	const auto body = code.substr(from, code.find("\n\t}\n", from) - from);
+	const auto back = body.find("if (!a_worked) {\n\t\t\treturn;\n\t\t}");
+	REQUIRE(back != std::string::npos);
+	const auto forgets = body.find("Forget();");
+	const auto drops = body.find("DropWaiting(");
+	CHECK((forgets != std::string::npos && back < forgets));
+	CHECK((drops != std::string::npos && back < drops));
+	for (const std::string_view word : { "Forget", "Drop", "clear", "Clear", "erase", "exchange", "= {}" }) {
+		CHECK(!body.substr(0, back).contains(word));
+	}
 }
