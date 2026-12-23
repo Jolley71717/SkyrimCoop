@@ -160,10 +160,99 @@ namespace BodyRules
 		return ObjectRules::Distance(at, a_bone) <= a_reach && at.z - a_bone.z <= UNDER_FLOOR;
 	}
 
-	// Whether a copy that needs laying is laid now. a_seen: it, or where it would lie, is in our player's view.
-	[[nodiscard]] constexpr bool LaysNow(bool a_seen, bool a_reachedHere, bool a_reachedThere)
+	// The space round a body's bones, a_reach more on every side: a floor's piece wholly outside it is in reach of none of
+	// them, and is not looked at (a cell's navmesh has thousands).
+	struct Box
 	{
-		return !a_seen || (!a_reachedHere && a_reachedThere);
+		Vec low, high;
+	};
+	[[nodiscard]] inline Box BoxOf(const std::vector<Protocol::Bone>& a_bones, float a_reach)
+	{
+		constexpr float NOWHERE = 1.0e30f;
+		Box             box{ { NOWHERE, NOWHERE, NOWHERE }, { -NOWHERE, -NOWHERE, -NOWHERE } };
+		for (const auto& bone : a_bones) {
+			const auto at = At(bone);
+			box.low = { (std::min)(box.low.x, at.x - a_reach), (std::min)(box.low.y, at.y - a_reach), (std::min)(box.low.z, at.z - a_reach) };
+			box.high = { (std::max)(box.high.x, at.x + a_reach), (std::max)(box.high.y, at.y + a_reach), (std::max)(box.high.z, at.z + a_reach) };
+		}
+		return box;
+	}
+	[[nodiscard]] constexpr bool Outside(const Box& a_box, const Floor& a_floor)
+	{
+		const auto past = [](float a_a, float a_b, float a_c, float a_low, float a_high) {
+			return (a_a < a_low && a_b < a_low && a_c < a_low) || (a_a > a_high && a_b > a_high && a_c > a_high);
+		};
+		return past(a_floor.a.x, a_floor.b.x, a_floor.c.x, a_box.low.x, a_box.high.x) || past(a_floor.a.y, a_floor.b.y, a_floor.c.y, a_box.low.y, a_box.high.y) ||
+		       past(a_floor.a.z, a_floor.b.z, a_floor.c.z, a_box.low.z, a_box.high.z);
+	}
+
+	// Whether a player can swim to a bone at height a_bone: under the water's surface there and not under the ground (none:
+	// not known, inside). A lake's bed has no navmesh, and a body on it can be searched all the same.
+	[[nodiscard]] constexpr bool Swum(float a_bone, std::optional<float> a_water, std::optional<float> a_ground)
+	{
+		return a_water && a_bone < *a_water && (!a_ground || *a_ground - a_bone <= UNDER_FLOOR);
+	}
+
+	// A body waiting in view, looked at every so often: at rest once no bone moved MOVE_EPSILON for STILL_FOR (or after
+	// GIVE_UP of sliding), and from then on moved when a bone is CORPSE_SLACK from there: dragged, blasted or taken away by a
+	// quest here since. Its runner's place is old news then, and it is never pulled back to it.
+	class Lying
+	{
+	public:
+		enum class State : std::uint8_t
+		{
+			kFalling,
+			kAtRest,
+			kMoved,
+		};
+		[[nodiscard]] State Look(const std::vector<Protocol::Bone>& a_bones, Clock::time_point a_now)
+		{
+			if (atRest) {
+				return Farthest(bones, a_bones).value_or(0.0f) > CORPSE_SLACK ? State::kMoved : State::kAtRest;
+			}
+			if (!first) {
+				first = a_now;
+			}
+			if (bones.empty() || Farthest(bones, a_bones).value_or(0.0f) > MOVE_EPSILON) {
+				bones = a_bones;
+				since = a_now;
+			}
+			atRest = a_now - since >= STILL_FOR || a_now - *first >= GIVE_UP;
+			return atRest ? State::kAtRest : State::kFalling;
+		}
+
+	private:
+		std::vector<Protocol::Bone>      bones;  // as last seen moving; once at rest, where it came to rest
+		Clock::time_point                since{};
+		std::optional<Clock::time_point> first;
+		bool                             atRest = false;
+	};
+
+	// Whether a body lying still can be reached, asked again only once it moved MOVE_EPSILON from where it was asked.
+	class Asked
+	{
+	public:
+		template <class Fn>
+		[[nodiscard]] bool Of(const std::vector<Protocol::Bone>& a_bones, Fn&& a_ask)
+		{
+			if (!answer || Farthest(bones, a_bones).value_or(0.0f) > MOVE_EPSILON) {
+				bones = a_bones;
+				answer = a_ask();
+			}
+			return *answer;
+		}
+
+	private:
+		std::vector<Protocol::Bone> bones;
+		std::optional<bool>         answer;
+	};
+
+	// Whether a copy that needs laying is laid now. a_seen: it, or where it would lie, is in our player's view.
+	// a_reachedHere, a_reachedThere: asked only as far as needed (each goes through a cell's navmesh).
+	template <class Here, class There>
+	[[nodiscard]] constexpr bool LaysNow(bool a_seen, Here&& a_reachedHere, There&& a_reachedThere)
+	{
+		return !a_seen || (!a_reachedHere() && a_reachedThere());
 	}
 
 	// The runner's body, from its death to its rest.
