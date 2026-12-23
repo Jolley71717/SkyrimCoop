@@ -276,6 +276,18 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(BotScript::Parse("0 hit 1A66B 0 lifted\n").actions[0].flags == Protocol::kHitLifted);
 	CHECK(BotScript::Parse("0 hit 1A66B 0 script essential\n").actions[0].flags == (Protocol::kHitScript | Protocol::kHitEssential));
 
+	const auto move = BotScript::Parse("1 killmove 1A66B 5570D pa_KillMoveM\n2 finish 1A66B\n3 killmove 1A66B 5570D pa_KillMoveM 35534\n");
+	REQUIRE(move.error.empty());
+	CHECK(move.actions[0].verb == V::kKillMove);
+	CHECK(move.actions[0].ref == 0x1A66B);
+	CHECK(move.actions[0].item == 0x5570D);
+	CHECK(move.actions[0].event == "pa_KillMoveM");
+	CHECK(move.actions[0].player == 0u);  // by the bot's own player
+	CHECK(move.actions[1].verb == V::kFinish);
+	CHECK(move.actions[2].player == 0x35534);
+	CHECK(BotScript::Parse("0 killmove 1A66B 5570D\n").error == "line 1: wants killmove HEX IDLE EVENT [BY]");
+	CHECK(BotScript::Parse("0 killmove 1A66B 5570D pa_KillMoveM 1A66B\n").error == "line 1: wants killmove HEX IDLE EVENT [BY]");  // not on itself
+
 	const auto stage = BotScript::Parse("5 queststage 36193 70\n");
 	REQUIRE(stage.error.empty());
 	REQUIRE(stage.actions.size() == 1);

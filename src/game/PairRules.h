@@ -6,6 +6,7 @@
 #include <array>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -39,15 +40,20 @@
 //   says so: the attacker a friend's stand-in or a copy (never our player or an NPC this game runs: its own game says
 //   those), the victim a stand-in, a copy, or an NPC this game runs only when the pair kills it (the hit that kills it
 //   reaches this game too, as a friend's hit on an NPC it runs); never our player. Both alive, neither in a pair here,
-//   near each other and near where it began.
+//   near each other and near where it began. The game it began in has chosen it already, by the idle's conditions (what is
+//   in each hand, the race, and on most a throw of the dice, GetRandomPercent): they are not asked again here, where the
+//   dice would refuse every other one.
 // - Held: while the pair plays here its two actors are not placed by the update hooks and the engine's own update runs
 //   for them (its pairing places them), from the play until both are out of it (Hold), at least MIN_HOLD and at most
 //   MAX_HOLD; a pair that never took (neither in it by TAKE_WITHIN) is let go at once. The same for a pair the engine
 //   plays here on one of ours with a copy (the copy victim of our player's sneak kill, of our follower's kill move, or
 //   one handed over mid-move): the copy is held by the same rules, and its runner's actions meanwhile dropped. A friend's
 //   pair that would hold more than MAX_HELD actors is not played (Full).
-// Deaths are not this change's: the runner's word is the one death (a copy in a kill move is left to the move; one the
-// move killed while its runner's NPC lives is raised, CopyHealth.h).
+// - The death: the move kills its victim as it ends, and the engine deals that kill from its task queue, after the kill
+//   move's flag is down and with the victim's health untouched, so by itself it looks like a script's kill. KillMoves
+//   remembers whose move each victim was in: one of ours kills its victim here (a copy's runner is told so), a friend's
+//   played here on a copy leaves the death to the runner's word, on an NPC this game runs it is that NPC's death (NpcSync's
+//   kill hook).
 namespace PairRules
 {
 	using Clock = std::chrono::steady_clock;
@@ -64,10 +70,17 @@ namespace PairRules
 	inline constexpr auto  EVENT_HOLD = 4s;      // an actor whose graph took a paired event keeps its events this long
 	inline constexpr auto  MIN_HOLD = 500ms;     // a pair played here holds its actors at least this long
 	inline constexpr auto  TAKE_WITHIN = 1500ms;  // ... and lets them go when neither is in it by then
-	inline constexpr auto  MAX_HOLD = 8s;        // ... and at most this long (the longest kill moves take about five)
+	// ... and at most this long. The engine itself ends a kill move that found no end after fKillMoveMaxDuration (10 s in
+	// the game's data, counted in the game's time: +728EC0), so its flag falls first; the longest take about five.
+	inline constexpr auto  MAX_HOLD = 11s;
+	// ... or this long for one of ours with a copy: our kill camera slows this game's time, so those ten seconds take longer.
+	inline constexpr auto  MAX_OWN_HOLD = 45s;
+	inline constexpr auto  KILL_AFTER = 2s;      // the kill of a kill move comes at most this long after both are out of it
 	inline constexpr auto  FEED_HOLD = 6s;       // a pair that kills no one has no flag to end by: held this long
 	inline constexpr float REACH = 400.0f;       // u: the attacker shown here is this near where it began
-	inline constexpr float PAIR_REACH = 300.0f;  // u: the victim shown here is this near the attacker
+	inline constexpr float PAIR_REACH = 300.0f;  // u: the victim shown here is this near the attacker,
+	inline constexpr float BODY = 60.0f;         // u: ... two people being this far across; a bigger body (a dragon, a mammoth)
+	inline constexpr float MORE_REACH = 900.0f;  // u: ... reaches further by what it is more, at most this (MoreReach)
 	inline constexpr std::size_t MAX_HELD = 16;  // actors held by pairs at once (eight pairs)
 
 	// ---- which events are a pair's ----
@@ -75,8 +88,8 @@ namespace PairRules
 	enum class Role : std::uint8_t
 	{
 		kNone,      // no pair's event
-		kAttacker,  // the idle's own event, on the actor that begins it ("pa_KillMove1HMDecap", "KillMoveDualWieldXCross")
-		kVictim,    // the event the engine sends the other actor ("PairedKillTarget")
+		kAttacker,  // the idle's own event, on the actor that begins it ("pa_KillMove1HMDecap")
+		kVictim,    // the event the engine sends the other actor ("KillMove1HMDecap", "PairedKillTarget")
 		kEnd,       // the pair's end ("PairEnd", "PairedStop", "KillMoveEnd")
 	};
 
@@ -124,7 +137,9 @@ namespace PairRules
 		if (name == "pairend" || name == "pairedstop" || name == "killmoveend" || name == "pairedend") {
 			return Role::kEnd;
 		}
-		if (name == "pairedkilltarget" || name.starts_with("pairedtarget")) {
+		// The engine names the other actor's event itself: the attacker's without its "pa_" (+54F980), so the victim of
+		// "pa_KillMove1HMDecap" takes "KillMove1HMDecap". Every kill move idle of the game's data but one is a "pa_".
+		if (name == "pairedkilltarget" || name.starts_with("pairedtarget") || name.starts_with("killmove")) {
 			return Role::kVictim;
 		}
 		if (name.starts_with("pa_") || name.find("killmove") != std::string::npos || name.starts_with("paired")) {
@@ -487,7 +502,9 @@ namespace PairRules
 		bool  victimAlive = true;
 		bool  attackerBusy = false;  // already in a pair (a kill move, or held by one here), or in furniture or a saddle
 		bool  victimBusy = false;
+		bool  victimEssential = false;  // kept from dying: the engine never picks a kill move on one (+674030)
 		float apart = 0.0f;           // u: between the two actors here
+		float more = 0.0f;            // u: how much further their bodies reach than two people's (MoreReach)
 		float drift = 0.0f;           // u: the attacker here from where the pair began
 		bool  kill = false;           // the pair kills its victim (Protocol::kPairKill)
 		bool  idleFound = false;      // the idle, by its record or its event
@@ -507,15 +524,23 @@ namespace PairRules
 		kFar,
 		kNoIdle,
 		kFull,            // MAX_HELD actors held already: not played, rather than played unheld and pulled apart by its states
+		kEssential,       // an NPC we run that is essential here: a move that kills it would leave it lying in its pose, alive
 		kCount,
 	};
 	inline constexpr std::array<std::string_view, static_cast<std::size_t>(Verdict::kCount)> VERDICT_NAMES{ "play", "noAttacker", "noVictim", "attackerOurs",
-		"victimOurPlayer", "victimOurs", "dead", "busy", "far", "noIdle", "full" };
+		"victimOurPlayer", "victimOurs", "dead", "busy", "far", "noIdle", "full", "essential" };
 
 	[[nodiscard]] constexpr std::string_view NameOf(Verdict a_verdict)
 	{
 		const auto i = static_cast<std::size_t>(a_verdict);
 		return i < VERDICT_NAMES.size() ? VERDICT_NAMES[i] : "?";
+	}
+
+	// How much further than two people's two bodies reach, by the half width or length of each (the engine's bounds).
+	[[nodiscard]] inline float MoreReach(float a_attackerHalf, float a_victimHalf)
+	{
+		const auto more = [](float a_half) { return std::isfinite(a_half) ? (std::max)(a_half - BODY, 0.0f) : 0.0f; };
+		return (std::min)(more(a_attackerHalf) + more(a_victimHalf), MORE_REACH);
 	}
 
 	[[nodiscard]] inline Verdict Judge(const Facts& a_facts)
@@ -538,10 +563,13 @@ namespace PairRules
 		if (!a_facts.attackerAlive || !a_facts.victimAlive) {
 			return Verdict::kDead;
 		}
+		if (a_facts.victim == Shown::kRunHere && a_facts.victimEssential) {
+			return Verdict::kEssential;
+		}
 		if (a_facts.attackerBusy || a_facts.victimBusy) {
 			return Verdict::kBusy;
 		}
-		if (!(a_facts.apart <= PAIR_REACH) || !(a_facts.drift <= REACH)) {
+		if (!(a_facts.apart <= PAIR_REACH + a_facts.more) || !(a_facts.drift <= REACH)) {
 			return Verdict::kFar;
 		}
 		if (!a_facts.idleFound) {
@@ -579,18 +607,112 @@ namespace PairRules
 		kHold,    // still playing: not placed, the engine's update
 		kEnded,   // both out of it: placed by their states again
 		kNoTake,  // neither was ever in it: the play did not take
-		kGaveUp,  // MAX_HOLD (or FEED_HOLD for a pair that kills no one) passed
+		kGaveUp,  // MAX_HOLD (MAX_OWN_HOLD) passed
 	};
 
+	// ---- whose kill move a kill is ----
+
+	// The kill a kill move ends in comes after it: the move's end (KillMoveEnd, +7CE420 to +6CC840) asks for the victim's
+	// kill by the attacker the engine marked, clears the kill move flag at once, and the kill is dealt later from the
+	// engine's task queue (+6779C0, +668030), the victim's health as it was before the move. So whose move each victim was in
+	// is kept: seen while it is held for the pair or in it, and for KILL_AFTER more. Any thread asks: the caller locks.
+	enum class Whose : std::uint8_t
+	{
+		kNone,     // no kill move's kill
+		kOurs,     // our player's, or that of an NPC this game runs
+		kFriends,  // a friend's pair played here
+	};
+
+	class KillMoves
+	{
+	public:
+		void Seen(std::uint32_t a_victim, std::uint32_t a_attacker, bool a_ours, Clock::time_point a_now) { moves[a_victim] = { a_attacker, a_ours, a_now }; }
+
+		// Whose kill move a kill of a_victim by a_attacker is.
+		[[nodiscard]] Whose Of(std::uint32_t a_victim, std::uint32_t a_attacker, Clock::time_point a_now) const
+		{
+			const auto it = moves.find(a_victim);
+			if (it == moves.end() || a_attacker == 0 || it->second.attacker != a_attacker || a_now - it->second.at > KILL_AFTER) {
+				return Whose::kNone;
+			}
+			return it->second.ours ? Whose::kOurs : Whose::kFriends;
+		}
+
+		void Forget(Clock::time_point a_now)
+		{
+			std::erase_if(moves, [&](const auto& a_entry) { return a_now - a_entry.second.at > KILL_AFTER; });
+		}
+
+		void Clear() { moves.clear(); }
+		[[nodiscard]] std::size_t Size() const { return moves.size(); }
+
+	private:
+		struct Move
+		{
+			std::uint32_t     attacker = 0;
+			bool              ours = false;
+			Clock::time_point at{};
+		};
+		std::unordered_map<std::uint32_t, Move> moves;
+	};
+
+	// What becomes of a kill here of one that another game runs, or of a friend's stand-in, when it is a kill move's.
+	enum class MoveKill : std::uint8_t
+	{
+		kNotOne,     // no kill move's: judged as any other kill
+		kDies,       // ours on a copy: it dies in the move, and its runner is told
+		kHeld,       // a friend's on a copy: its runner's word kills it, and nothing is owed
+		kStandIn,    // a stand-in's, whoever's: never; their player's game says what became of them
+	};
+
+	[[nodiscard]] constexpr MoveKill OnMoveKill(Whose a_whose, bool a_standIn, bool a_friendsCompanion)
+	{
+		if (a_whose == Whose::kNone) {
+			return MoveKill::kNotOne;
+		}
+		if (a_standIn) {
+			return MoveKill::kStandIn;
+		}
+		return a_whose == Whose::kOurs && !a_friendsCompanion ? MoveKill::kDies : MoveKill::kHeld;
+	}
+
+	// A friend's killing blow on an NPC we run, come while their kill move still plays here on it: the move kills it at its
+	// end, and it is killed here only when the move did not, LATE_KILL after both were let go. Past LATE_FOR more it is let
+	// be: another game ran it meanwhile (this game answered the blow, so the server gave it that game).
+	inline constexpr auto LATE_KILL = 500ms;
+	inline constexpr auto LATE_FOR = 5s;
+
+	// When it is killed here if the move does not do it: put off for as long as it is held in the move.
+	[[nodiscard]] constexpr Clock::time_point LateKillAt(Clock::time_point a_at, bool a_held, Clock::time_point a_now) { return a_held ? a_now + LATE_KILL : a_at; }
+
+	enum class Late : std::uint8_t
+	{
+		kWait,   // the move may still do it: nothing is said of its health
+		kKill,   // it outlived the move: killed now
+		kLetBe,  // dead of it, essential here, or too late
+	};
+
+	[[nodiscard]] constexpr Late LateKill(Clock::time_point a_at, bool a_dead, bool a_essential, Clock::time_point a_now)
+	{
+		if (a_dead) {
+			return Late::kLetBe;
+		}
+		if (a_now < a_at) {
+			return Late::kWait;
+		}
+		return a_essential || a_now - a_at >= LATE_FOR ? Late::kLetBe : Late::kKill;
+	}
+
 	// One pair played here, from its play: a_in, whether either actor is in it now (a kill move's flag; for a pair that
-	// kills no one there is none, and it is held FEED_HOLD); a_took, whether either was ever seen in it.
-	[[nodiscard]] inline Hold HoldStep(Clock::time_point a_since, Clock::time_point a_now, bool a_kill, bool a_in, bool a_took)
+	// kills no one there is none, and it is held FEED_HOLD); a_took, whether either was ever seen in it; a_ours: one of ours
+	// with a copy, which our own kill camera may slow (MAX_OWN_HOLD).
+	[[nodiscard]] inline Hold HoldStep(Clock::time_point a_since, Clock::time_point a_now, bool a_kill, bool a_in, bool a_took, bool a_ours = false)
 	{
 		const auto age = a_now - a_since;
 		if (!a_kill) {
 			return age >= FEED_HOLD ? Hold::kEnded : Hold::kHold;
 		}
-		if (age >= MAX_HOLD) {
+		if (age >= (a_ours ? MAX_OWN_HOLD : MAX_HOLD)) {
 			return Hold::kGaveUp;
 		}
 		if (!a_took && !a_in) {
