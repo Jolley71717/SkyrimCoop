@@ -2493,7 +2493,7 @@ namespace NpcSync
 		std::atomic<std::uint64_t>  killsOutlived{ 0 };        // a friend's blow that killed their copy, less than the NPC's health here
 		std::mutex                  heldLock;
 		CopyHealth::HeldKills       held;  // under heldLock: what is owed of the kills held here
-		CopyHealth::NobodysKills    nobodys;  // under heldLock: kills of NPCs we run with nobody behind them
+		CopyHealth::NobodysKills    nobodys;  // under heldLock: kills with nobody behind them, of NPCs we run and of copies
 
 		void KillHook(RE::Actor* a_this, RE::Actor* a_attacker, float a_damage, bool a_sendEvent, bool a_ragdollInstant)
 		{
@@ -2565,6 +2565,12 @@ namespace NpcSync
 			nobodys.Add(a_id, a_now);
 		}
 
+		bool TakeNobodys(RE::FormID a_id, Clock::time_point a_now)
+		{
+			std::scoped_lock l{ heldLock };
+			return nobodys.Take(a_id, a_now);
+		}
+
 		// What is owed of the kills held of a living copy, at a look with (a_canSend) or without its runner's word;
 		// a_essential: it is essential here now (a kill of it soon after, not essential, is a KillEssential).
 		CopyHealth::HeldKills::Due LookHeld(RE::FormID a_id, bool a_canSend, bool a_essential, Clock::time_point a_now)
@@ -2631,12 +2637,7 @@ namespace NpcSync
 			if (const auto killer = a_actor->GetKiller()) {
 				engines = killer->IsPlayerRef() ? ourId : RemotePlayers::PlayerOf(killer);
 			}
-			bool ofNobody = false;
-			{
-				std::scoped_lock l{ heldLock };
-				ofNobody = nobodys.Take(a_npc.id, a_now);
-			}
-			return CopyHealth::Killer(engines, ofNobody, a_npc.lastHitter, a_now - a_npc.lastHitAt);
+			return CopyHealth::Killer(engines, TakeNobodys(a_npc.id, a_now), a_npc.lastHitter, a_now - a_npc.lastHitAt);
 		}
 
 		// The answers to friends' hits, then the health and deaths of the NPCs we run.
@@ -2845,6 +2846,9 @@ namespace NpcSync
 						logs::info("NPCs: our hit {} on copy {:08X} of {:08X} sent to its runner (player {}): {:.1f}% of its health, flags {:02X} ({} sent in all)", step.hit.seq,
 							one.id, one.key.id, one.runner, step.hit.share * 100.0f, step.hit.flags, healthCounts.sent);
 					}
+					if (!CopyHealth::IsHittersOwn(step.hit.flags)) {
+						NobodyKills(one.id, a_now);
+					}
 					hits.hits.push_back(step.hit);
 					if (hits.hits.size() >= Protocol::MAX_NPC_HITS) {
 						flush();
@@ -2858,8 +2862,11 @@ namespace NpcSync
 					{
 						const auto               death = sessionDead.find(one.key);
 						RE::NiPointer<RE::Actor> hold;
-						const auto               by = death != sessionDead.end() ? ActorOfPlayer(death->second.killer, hold) : nullptr;
-						logs::info("NPCs: copy {:08X} of {:08X} killed: its runner (player {}) said it died", one.id, one.key.id, one.runner);
+						const auto               said = death != sessionDead.end() ? death->second.killer : 0;
+						const auto               killer = CopyHealth::CopysKiller(said, ourId, TakeNobodys(one.id, a_now));
+						const auto               by = ActorOfPlayer(killer, hold);
+						logs::info("NPCs: copy {:08X} of {:08X} killed: its runner (player {}) said it died (killer said: player {}, here: player {})", one.id, one.key.id, one.runner,
+							said, killer);
 						OnWord word;
 						actor->KillImpl(by, 0.0f, true, false);
 					}

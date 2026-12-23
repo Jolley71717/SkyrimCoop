@@ -977,7 +977,7 @@ namespace CopyHealth
 	// the engine knows).
 	inline constexpr auto KILLER_HOLD = 5s;
 
-	// Kills with nobody behind them of NPCs this game runs, by form id: a kill no blow explains (a script's Kill, a scene's
+	// Kills with nobody behind them, of NPCs this game runs and of the copies here whose kill it sent, by form id: a kill no blow explains (a script's Kill, a scene's
 	// execution, the console's kill) that named no killer, dealt here or in a friend's game (kHitScript without
 	// kHitKilling). Such a death stays nobody's: named after the friend whose game it came from, their copy would die by
 	// their player's hand there: the engine's kill (+6A9E50; SE +603B30, ID 36872) given a killer sets the murder alarm of a
@@ -1035,6 +1035,13 @@ namespace CopyHealth
 			return a_engines;
 		}
 		return !a_nobodys && a_lastHitter != 0 && a_since <= KILLER_HOLD ? a_lastHitter : 0;
+	}
+
+	// The player a copy here dies by, as its runner said it (a_said; 0: nobody). A runner on 0.3.1 or 0.3.2 names whoever sent
+	// it the kill: our own player for a kill our game sent as nobody's (a_nobodys), which would be their murder.
+	[[nodiscard]] constexpr std::uint32_t CopysKiller(std::uint32_t a_said, std::uint32_t a_us, bool a_nobodys)
+	{
+		return a_nobodys && a_said == a_us ? 0 : a_said;
 	}
 
 	// Whether a friend's hit is their player's (their stand-in the attacker, the NPC turned on it, its death theirs): any but

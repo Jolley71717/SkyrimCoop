@@ -963,6 +963,11 @@ TEST("copy health: a death with nobody behind it is named after nobody, a friend
 	CHECK(Killer(0, false, FRIEND, KILLER_HOLD) == FRIEND);
 	CHECK(Killer(0, false, FRIEND, KILLER_HOLD + 1ms) == 0u);
 	CHECK(Killer(0, false, 0, 0s) == 0u);
+	// A copy dies by whom its runner says, but not by our player for a kill we sent as nobody's (an older runner's word).
+	CHECK(CopysKiller(FRIEND, FRIEND, true) == 0u);
+	CHECK(CopysKiller(FRIEND, FRIEND, false) == FRIEND);
+	CHECK(CopysKiller(3, FRIEND, true) == 3u);
+	CHECK(CopysKiller(0, FRIEND, false) == 0u);
 	// The kills of our own game: a quest's or the console's is nobody's; a burn or a fall (health at nothing), a named
 	// killer's and one of our player's effect are not.
 	CHECK(IsNobodysKill(true, false, false));
