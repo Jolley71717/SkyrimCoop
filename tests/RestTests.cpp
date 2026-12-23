@@ -513,6 +513,44 @@ TEST("rest book: another who said they rest too is waited for a moment only")
 	CHECK(b.Said()->phase == State::kPassed);  // quiet or not: the hours ran
 }
 
+TEST("rest book: one who comes back while hours run is not waited for, and as the clock's owner takes over the hours owed")
+{
+	Book b{ 3 };
+	b.book.Left(1, b.now);  // the host, in their own opening
+	b.owner = 2;
+	b.book.Ask(2, 8, b.now);
+	const auto asked = b.Said();
+	REQUIRE(asked);
+	b.book.Self(2, Block::kFree, b.now);
+	b.book.Self(3, Block::kFree, b.now);
+	b.book.Answer(3, asked->ask, Word::kYes, b.now);
+	const auto open = b.Said();
+	REQUIRE(open);
+	REQUIRE(open->phase == State::kOpen);
+	b.book.Begun(2, asked->ask, b.now);
+	b.book.Joined(1, b.now);  // back, with no word on the ask
+	const auto resting = b.Said();
+	REQUIRE(resting);
+	CHECK(resting->phase == State::kResting);
+	CHECK(resting->players.size() == 3u);
+	b.book.Done(2, asked->ask, 8.0f, b.now);
+	const auto passed = b.Said();
+	REQUIRE(passed);
+	CHECK(passed->phase == State::kPassed);
+	CHECK(passed->passed == 8.0f);
+	CHECK(passed->by == 2u);
+	b.owner = 1;  // the host's game keeps the clock again, before the hours were moved
+	const auto out = b.Take();
+	REQUIRE(out.size() == 1u);
+	CHECK(out[0].to == 1u);
+	CHECK(out[0].state.passed == 8.0f);
+	CHECK(out[0].state.by == 1u);
+	b.book.Passed(2, asked->ask);  // too late: no longer theirs to move
+	CHECK(b.book.Owes());
+	b.book.Passed(1, asked->ask);
+	CHECK(!b.book.Owes());
+}
+
 TEST("rest book: a second ask joins the first when its hours suffice, and never replaces it")
 {
 	Book b{ 3 };
