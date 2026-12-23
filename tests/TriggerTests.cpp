@@ -224,8 +224,11 @@ TEST("triggers: the session's book keeps each area once, bounded, and none made 
 
 TEST("server: who joins later, or loads a save, hears which areas the group set off; a new world has none")
 {
-	Fixture f;
-	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));  // the host
+	Server::Options options;
+	options.hostIdentity = 0x4057;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada", 0x4057)));  // the host
 	f.fake->Deliver(1, Protocol::Encode(Activation{ .refId = BOX, .seq = 1, .kind = Activation::kTrigger }));
 	f.fake->Deliver(1, Protocol::Encode(Activation{ .refId = BOX, .seq = 2, .kind = Activation::kTrigger }));
 	f.fake->Deliver(1, Protocol::Encode(Activation{ .refId = 0x50, .seq = 3 }));  // a lever is no area
@@ -240,6 +243,9 @@ TEST("server: who joins later, or loads a save, hears which areas the group set 
 	CHECK((Protocol::DecodeTriggersDone(*asked)->refs == std::vector<std::uint32_t>{ BOX, BOX + 1 }));  // their own too: their save is from before
 	// The host's world is a new one: nobody has walked into anything of it.
 	f.fake->Deliver(1, Protocol::Encode(Protocol::QuestReset{}, false));
+	REQUIRE(!f.fake->TakeThrough(2, Type(MT::kQuestReset)).empty());
+	f.fake->Deliver(2, Protocol::Encode(Activation{ .refId = BOX + 5, .seq = 2, .kind = Activation::kTrigger }));  // before Bo's game heard the reset
+	REQUIRE(f.fake->Settle());
 	f.fake->Deliver(1, Protocol::Encode(Activation{ .refId = BOX + 9, .seq = 4, .kind = Activation::kTrigger }));
 	f.fake->Deliver(1, Protocol::Writer{ MT::kAskTriggers }.Data());
 	const auto fresh = f.fake->WaitFor(1, Type(MT::kTriggersDone));

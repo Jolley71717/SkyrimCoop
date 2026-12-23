@@ -988,7 +988,7 @@ void Server::Run()
 				}
 				auto passed = *use;  // its number and the items it lends go with it
 				passed.playerId = a_peer.playerId;
-				if (passed.kind == Protocol::Activation::kTrigger) {
+				if (passed.kind == Protocol::Activation::kTrigger && a_peer.questResetsOwed == 0) {  // (not one of the world before the host's reset)
 					triggers.Add(passed.refId);  // but that the group set this area off is, for whoever was not there
 				}
 				broadcast(Protocol::Encode(passed, MT::kRemoteActivate), true, &a_key);
