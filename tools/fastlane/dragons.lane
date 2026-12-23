@@ -10,11 +10,14 @@
 # That the main quest's own scene raises the dragon in both games is watched between two games.
 title a dragon attack is one for the whole group
 
-step wait
+step setup
 need game
 dev console coc RiverwoodSleepingGiantInn -- set-up
 wait 8
 expect engine 14 3d == 1 60
+
+step wait
+need game
 dev dragons next 0.5 -- set-up: a wait of our own, half over
 bot friend --relative 1 --at 0,60,0 --seconds 75 --do 22:dragonwait:3;54:dragonwait:20;62:dragonwait:2
 wait until bot:friend 'welcomed as player ([0-9]+)' 15

@@ -8,13 +8,16 @@
 # changes our player. It writes a save of its own, SkyrimCoopLane, and no other. Load a save after it. About eight minutes.
 title what RaceMenu, body sliders and BodySlide make of a player is drawn on their friend's side too
 
-step dressed
+step setup
 need game
 dev console coc RiverwoodSleepingGiantInn -- set-up
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
 dev modlooks
 expect reply '^racemenu=.*BodyMorph:5.*Overlay:2.*Override:2.*NiTransform:3.*ItemData:3' -- RaceMenu is here, with the interfaces this mod knows
+
+step dressed
+need game
 dev modlooks slider Breasts 1.0 -- set-up: what a player sets
 expect reply '^slider=Breasts value=1\.000'
 dev modlooks slider Waist 0.8

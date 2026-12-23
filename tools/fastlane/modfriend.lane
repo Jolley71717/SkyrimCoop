@@ -7,11 +7,14 @@
 title what our player starts as a friend is the session's, with our picks; another version's quest is ours alone
 server --host C0FFEE
 
-step version
+step setup
 need game
 set STORY 'quest SCTestStory' 'id=([0-9A-F]{8})'
 set JOB 'quest SCTestJob' 'id=([0-9A-F]{8})'
 set CHOICE 'quest SCTestChoice' 'id=([0-9A-F]{8})'
+
+step version
+need game
 dev quest SCTestChoice
 expect reply 'quest=SCTestChoice .*class=shared '
 dev session leave
