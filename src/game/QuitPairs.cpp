@@ -35,8 +35,9 @@ namespace QuitPairs
 			}
 		}
 		for (const auto& actor : paired) {
-			// As the game does before it takes a deleted actor's process down (+2F2D70 > +721850; this slot ends in the same call,
-			// +6B60D0): the process names no manager any more when the old one ends, so nobody can take a reference to it.
+			// The call the game makes before it takes a deleted actor's process down (+2F2D70 > +721850; this slot ends in it,
+			// +6B60D0): the process names no manager any more when the old one ends, so nobody can take a reference to it. Unlike
+			// there, the 3D is still on, and our player is among them, whom that function leaves out.
 			RE::BSTSmartPointer<RE::BSAnimationGraphManager> none;
 			actor->SetAnimationGraphManagerImpl(none);
 		}
