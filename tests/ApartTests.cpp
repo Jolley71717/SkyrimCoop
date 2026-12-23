@@ -167,58 +167,153 @@ TEST("opening: a character made or changed in the shared world is alone while th
 	CHECK(!watch.SameWorld());
 }
 
-TEST("opening: a new game begun together is the others' world while its number is the same: a death's load keeps it, another save ends it")
+namespace
 {
-	auto                   now = OpeningRules::Clock::now();
-	OpeningRules::Watch    watch;
-	OpeningRules::Together together;
-	const auto             begin = [&](std::uint64_t a_world, bool a_room) {
-		together.Set(a_room);
-		watch.NewGame(now);
-		CHECK(watch.Step(World(true, false, 70, false), now += 5s));
-		CHECK(!together.Loaded(a_world));  // no load under way
+	// NewGame.cpp's own steps: its look each frame, and a load.
+	struct Begun
+	{
+		OpeningRules::Clock::time_point now = OpeningRules::Clock::now();
+		OpeningRules::Watch             watch;
+		OpeningRules::Together          together;
+		std::uint64_t                   world = 0;  // the number of the world our game is in
+
+		bool Look(const OpeningRules::Facts& a_facts, std::chrono::seconds a_after)
+		{
+			const bool in = watch.Step(a_facts, now += a_after);
+			if (a_facts.inWorld && together.WantsWorld()) {
+				together.World(world);
+			}
+			if (a_facts.inWorld && !in) {
+				together.Out();
+			}
+			return in;
+		}
+		void Begin(std::uint64_t a_world, bool a_room)
+		{
+			together.Set(a_room);
+			watch.NewGame(now);
+			world = a_world;
+			CHECK(Look(World(true, false, 70, false), 5s));
+		}
+		// A save made inside an opening. a_said: the number it says; a_runs: the one it goes on with. Whether the game begun
+		// together ended with it.
+		bool Load(std::uint64_t a_said, std::uint64_t a_runs)
+		{
+			watch.Loading();
+			world = a_runs;
+			const bool over = together.Loaded(true, a_said);
+			CHECK(Look(World(true, false, 80, false), 5s));
+			return over;
+		}
+		bool Load(std::uint64_t a_world) { return Load(a_world, a_world); }
+		// Out of the opening: whether what the session knows stands (NewGame::PlayedTogether).
+		bool Joins()
+		{
+			CHECK(!Look(World(false, true, 1000), 60s));
+			return OpeningRules::JoinsSession(watch, together);
+		}
+		// Back at the main menu: no opening any more, so the session asks (NewGame::PlayedTogether).
+		void Menu()
+		{
+			CHECK(!Look({ .mainMenu = true }, 60s));
+			CHECK(!OpeningRules::JoinsSession(watch, together));
+			CHECK(!OpeningRules::JoinsSession(watch, together));  // asked twice is no different
+		}
 	};
-	const auto load = [&](std::uint64_t a_from, std::uint64_t a_to) {
-		watch.Loading();
-		together.Loading(a_from);
-		const bool ended = together.Loaded(a_to);
-		CHECK(watch.Step(World(true, false, 80, false), now += 5s));  // made inside the opening
-		return ended;
-	};
-	const auto out = [&] {
-		CHECK(!watch.Step(World(false, true, 1000), now += 60s));
-		return together.On() && watch.PlayedOut();
-	};
-	begin(7, true);
-	CHECK(out());
-	begin(7, true);
-	CHECK(!load(7, 7));  // died in the opening: the same game
-	CHECK(!load(7, 7));
-	CHECK(out());
-	begin(7, true);
-	CHECK(load(7, 8));  // another character's save, made inside its own opening
-	CHECK(!out());      // the session is to be told anew: it holds the last world's quests and areas
-	begin(9, true);
-	CHECK(load(9, 8));
-	CHECK(!load(8, 9));  // back in the first: it went through another world, and the session with it
-	CHECK(!out());
-	begin(7, false);  // the main menu's own New
-	CHECK(!load(7, 8));
-	CHECK(!out());
-	// A second load asked for before the first is read: the world it all began in counts.
-	begin(7, true);
-	together.Loading(7);
-	together.Loading(8);
-	CHECK(together.Loaded(8));
-	begin(7, true);
-	together.Loading(7);
-	together.Loading(8);
-	CHECK(!together.Loaded(7));
-	CHECK(together.On());
-	// A load that failed, then a new game begun from the room.
-	together.Loading(8);
-	begin(9, true);
-	CHECK(out());
+}
+
+TEST("opening: a new game begun together is the others' world while its number is the same: a death's load keeps it, another save's doesn't")
+{
+	Begun game;
+	game.Begin(7, true);
+	CHECK(game.Joins());
+	game.Begin(7, true);
+	CHECK(!game.Load(7));  // died in the opening: the same game
+	CHECK(!game.Load(7));
+	CHECK(game.Joins());
+	game.Begin(7, true);
+	CHECK(game.Load(8));   // another character's save, made inside its own opening
+	CHECK(!game.Joins());  // the session is to be told anew: it holds the last world's quests and areas
+	game.Begin(7, false);  // the main menu's own New
+	CHECK(!game.Load(8));
+	CHECK(!game.Load(7));
+	CHECK(!game.Joins());
+}
+
+TEST("opening: the game begun together, loaded again from another save's opening, counts again, unless the session was told of the other")
+{
+	Begun game;
+	game.Begin(7, true);
+	CHECK(game.Load(8));
+	CHECK(!game.Load(9));
+	CHECK(!game.Load(7));  // nothing was said of the others: no reset may take the friends' quests
+	CHECK(game.Joins());
+	game.Begin(7, true);
+	CHECK(game.Load(8));
+	CHECK(!game.Joins());  // told of the other
+	CHECK(!game.Load(7));
+	CHECK(!game.Joins());
+	// By way of the main menu, where our player is out of the opening but in no world.
+	game.Begin(7, true);
+	CHECK(game.Load(8));
+	game.Menu();
+	CHECK(!game.Load(7));
+	CHECK(game.Joins());
+	game.Begin(7, true);
+	game.Menu();
+	CHECK(!game.Load(7));
+	CHECK(game.Joins());
+	game.Begin(7, true);
+	CHECK(game.Load(8));
+	game.Menu();
+	CHECK(!game.Load(8));
+	CHECK(!game.Joins());  // the other again, and out in it: told of it
+	CHECK(!game.Load(7));
+	CHECK(!game.Joins());
+	// A load that fails and drops to the menu.
+	game.Begin(7, true);
+	game.watch.Loading();
+	CHECK(game.together.Loaded(false, 8));
+	game.Menu();
+	CHECK(!game.Load(7));
+	CHECK(game.Joins());
+	// Out in the other world by a load of a save made after its opening: told too.
+	game.Begin(7, true);
+	game.watch.Loading();
+	CHECK(game.together.Loaded(true, 8));
+	CHECK(!game.Look(World(false, true, 1000), 5s));
+	CHECK(!game.Load(7));
+	CHECK(!game.Joins());
+	// A load that fails once the old world is gone, then the game's own save.
+	game.Begin(7, true);
+	game.watch.Loading();
+	CHECK(game.together.Loaded(false, 8));
+	CHECK(!game.together.On());
+	CHECK(!game.Load(7));
+	CHECK(game.Joins());
+	// One that fails and leaves the world as it was.
+	game.Begin(7, true);
+	game.watch.Loading();
+	CHECK(!game.together.Loaded(false, 7));
+	CHECK(game.together.On());
+	// A new game begun meanwhile is its own.
+	game.Begin(7, true);
+	CHECK(game.Load(8));
+	game.Begin(9, true);
+	CHECK(!game.Load(9));
+	CHECK(game.Joins());
+}
+
+TEST("opening: a save that says no number is not the game begun together, whatever number it goes on with")
+{
+	Begun game;
+	game.Begin(7, true);
+	CHECK(game.Load(0, 7));  // another character's old save, given the number running
+	CHECK(!game.Joins());
+	game.Begin(7, true);
+	CHECK(game.Load(0, 7));
+	CHECK(!game.Load(7));  // over for good
+	CHECK(!game.Joins());
 }
 
 TEST("opening: every way out of the race menu brings its player back to the others")
