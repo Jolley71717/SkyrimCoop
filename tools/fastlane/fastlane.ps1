@@ -915,7 +915,7 @@ try {
 	if ($Quit -and $gameUp -and -not $counts.FAIL -and -not $sceneLost) {
 		$why = Get-QuitFault $f
 		if ($why) { Say 'FAIL' 'the game ends well' $why } else { Say 'PASS' 'the game ends well' "gone, SKSE wrote of no crash, $(if ((Field $f 'role') -eq 'none') { 'NO SESSION was left to end: the goodbye is not tested' } else { 'and its session ended first' })" }
-		if ($script:gameGone) { $joined = $false; $script:switchesWere = $null }  # nothing left to put back
+		if ($script:gameGone) { $joined = $false; $script:switchesWere = $null; $script:scaleWas = '' }  # nothing left to put back
 	}
 	if ($server.Process.HasExited) { Say 'FAIL' 'the server still runs' "it ended (exit $($server.Process.ExitCode))" }
 } finally {

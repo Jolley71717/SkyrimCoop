@@ -303,9 +303,16 @@ TEST("rest rules: after our own rest the owner's clock is waited for, longer tha
 	auto passed = Asked(State::kPassed);
 	passed.passed = 8.0f;
 	passed.by = 2;
-	const auto rested = [](double a_hours = 8.0) {
+	const auto stopped = [] {
 		Hold hold;
-		hold.Rested(7, a_hours, T0);
+		hold.Rested(7, 8.0, T0);
+		return hold;
+	};
+	const auto rested = [&] {  // and the game has run on for STOP_SETTLES
+		auto hold = stopped();
+		for (auto at = Clock::duration::zero(); at <= STOP_SETTLES; at += SETTLE_STEP) {
+			hold.Tick(true, T0 + at);
+		}
 		return hold;
 	};
 	Hold hold;
@@ -330,11 +337,53 @@ TEST("rest rules: after our own rest the owner's clock is waited for, longer tha
 	CHECK(!hold.Holds(passed, US, 14.0, -8.0, T0 + 10s));  // the session's clock is ours
 
 	// Nothing moves it just after the stop, whatever is heard: the game still reckons with it.
-	hold = rested();
-	CHECK(hold.Settling(T0 + STOP_SETTLES - 1ms));
-	CHECK(hold.Holds(Ended(State::kUnused), US, 14.0, 5.0, T0 + STOP_SETTLES - 1ms));
-	CHECK(!hold.Holds(Ended(State::kUnused), US, 14.0, 5.0, T0 + STOP_SETTLES));
-	CHECK(!hold.Settling(T0));
+	hold = stopped();
+	CHECK(hold.Settling(T0));
+	CHECK(hold.Holds(Ended(State::kUnused), US, 14.0, 5.0, T0));
+	CHECK(!rested().Holds(Ended(State::kUnused), US, 14.0, 5.0, T0 + STOP_SETTLES));
+	CHECK(!Hold{}.Settling(T0));
+}
+
+TEST("rest rules: the time after a stop counts only while the game runs, and ends in any case")
+{
+	CHECK(SETTLES_MOST < RestBook::PASS_WITHIN);
+	// Ticks of 50 ms from a_from to a_to seconds after the stop, the game running or not.
+	const auto run = [](Hold& a_hold, int a_from, int a_to, bool a_runs) {
+		for (int at = a_from * 1000 + 50; at <= a_to * 1000; at += 50) {
+			a_hold.Tick(a_runs, T0 + std::chrono::milliseconds{ at });
+		}
+		return a_hold.Settling(T0 + std::chrono::seconds{ a_to });
+	};
+	Hold hold;
+	hold.Rested(7, 8.0, T0);
+	CHECK(run(hold, 0, 4, true));
+	CHECK(!run(hold, 4, 5, true));
+
+	hold = {};
+	hold.Rested(7, 8.0, T0);
+	CHECK(run(hold, 0, 1, true));
+	CHECK(run(hold, 1, 21, false));  // the inventory, opened right after waking
+	CHECK(hold.Holds(Ended(State::kUnused), US, 14.0, 5.0, T0 + 21s));
+	CHECK(run(hold, 21, 24, true));
+	CHECK(!run(hold, 24, 25, true));
+	CHECK(!hold.Holds(Ended(State::kUnused), US, 14.0, 5.0, T0 + 25s));
+
+	hold = {};
+	hold.Rested(7, 8.0, T0);  // a frame that hung for 20 seconds, as on a loading screen
+	hold.Tick(true, T0 + 20s);
+	CHECK(hold.Settling(T0 + 20s));
+
+	hold = {};
+	hold.Rested(7, 8.0, T0);  // a menu left open
+	const int most = static_cast<int>(SETTLES_MOST / 1s);
+	CHECK(run(hold, 0, most - 1, false));
+	CHECK(!run(hold, most - 1, most, false));
+
+	hold = {};
+	hold.Rested(7, 8.0, T0);
+	CHECK(!run(hold, 0, 6, true));
+	hold.Rested(7, 8.0, T0 + 6s);  // another stop: counted anew
+	CHECK(hold.Settling(T0 + 7s));
 }
 
 TEST("rest rules: a friend who slept past midnight is not thrown a day ahead by a host who sits in a menu")
@@ -355,6 +404,7 @@ TEST("rest rules: a friend who slept past midnight is not thrown a day ahead by 
 		hold.Rested(agreed ? 7 : 0, 8.0, T0);
 		double     moved = 0.0;
 		const auto tick = [&](int a_second, bool a_heard = true) {
+			hold.Tick(true, T0 + std::chrono::seconds{ a_second });
 			const auto ahead = a_heard ? std::optional{ friendOf.Ahead(host, hour, days, hold.Hours()) } : std::nullopt;
 			if (!hold.Holds(passed, US, hour, ahead, T0 + std::chrono::seconds{ a_second }) && a_heard) {
 				if (const auto set = friendOf.Follow(host, hour, days)) {

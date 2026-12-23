@@ -38,7 +38,7 @@ expect exit bot:sleeper 0
 
 step past-midnight
 need game
-dev console set timescale to 20 -- midnight is passed by the game itself: its last 36 seconds would take 36 at 1
+dev console set timescale to 5 -- midnight is passed by the game itself: its last 36 seconds take 7 at 5, time to be read there
 expect reply '^ran'
 dev console set gamehour to 22
 expect reply '^ran'
@@ -51,7 +51,9 @@ dev rest yes
 wait until bot:night 'rest ask [0-9]+ by player [0-9]+ hours 8 phase 1 ' 10
 wait until bot:night 'rest ask [0-9]+ by player [0-9]+ hours 8 phase 3 end 0 passed 8[.]00' 40
 wait until game 'Clock: forward to midnight 22[.][0-9]+ -> 23[.]' 10 -- up to midnight, which the game passes itself
-wait until game 'Clock: forward 0[.][0-9]+ -> [56][.]' 15 -- and the rest of the hours after it
+dev clock
+expect reply ' passLeft=[1-9]' -- the rest of the hours still to come
+wait until game 'Clock: forward 0[.][0-9]+ -> [56][.]' 20 -- and the rest of the hours after it
 dev clock
 expect reply ' hour=[56][.]' -- the game's own clock reads them
 expect reply ' midnights=(?!$DAY )[0-9]+ ' -- and its calendar the next day

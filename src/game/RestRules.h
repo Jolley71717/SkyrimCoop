@@ -41,8 +41,13 @@ namespace RestRules
 	// than the server waits for it (RestBook::PASS_WITHIN), as its player may sit in a menu or on a loading screen.
 	inline constexpr auto CATCH_UP = std::chrono::seconds{ 75 };
 	// Nothing moves our clock this long after our own sleep or wait: the game's stop scripts run a little after its stop
-	// event, and Survival Mode reckons what a sleep restored from the calendar as they find it.
+	// event, and Survival Mode reckons what a sleep restored from the calendar as they find it. Only time the game runs in
+	// counts (its scripts wait out a pausing menu or a loading screen), a frame for no more than SETTLE_STEP, as one that hung
+	// was no running game. Over after SETTLES_MOST whatever the game does: within the server's patience with the clock's owner
+	// (RestBook::PASS_WITHIN), whose agreed hours wait for this.
 	inline constexpr auto STOP_SETTLES = std::chrono::seconds{ 5 };
+	inline constexpr auto SETTLE_STEP = std::chrono::milliseconds{ 250 };
+	inline constexpr auto SETTLES_MOST = std::chrono::seconds{ 45 };
 	// The rest our player tried before all had agreed is opened again when they have: tried no longer than this before the
 	// ask, from where they stood then, and up within REOPEN_WITHIN or the player is told to do it themselves.
 	inline constexpr auto  TRIED_FOR = std::chrono::minutes{ 2 };
@@ -292,8 +297,18 @@ namespace RestRules
 			rested = true;
 			ask = a_ask;
 			hours = (std::min)(hours + a_hours, 24.0);
-			settled = a_now + STOP_SETTLES;
+			stopped = last = a_now;
+			ran = {};
 			until.reset();
+		}
+
+		// Each frame, before the rest: whether the game runs (no pausing menu, no loading screen).
+		void Tick(bool a_runs, Clock::time_point a_now)
+		{
+			if (a_runs) {
+				ran += (std::min)(a_now - last, Clock::duration{ SETTLE_STEP });
+			}
+			last = a_now;
 		}
 
 		// a_state: the ask as last heard; a_hour: our hour; a_ahead: hours the owner's clock is ahead of ours (below 0: behind),
@@ -327,7 +342,7 @@ namespace RestRules
 		}
 
 		// Our own sleep or wait has only just stopped: nothing moves our clock, not even agreed hours.
-		[[nodiscard]] bool Settling(Clock::time_point a_now) const { return rested && a_now < settled; }
+		[[nodiscard]] bool Settling(Clock::time_point a_now) const { return rested && ran < STOP_SETTLES && a_now - stopped < SETTLES_MOST; }
 
 		// The most our clock can be ahead by our own rests.
 		[[nodiscard]] double Hours() const { return hours; }
@@ -338,7 +353,9 @@ namespace RestRules
 		bool                             rested = false;
 		std::uint32_t                    ask = 0;
 		double                           hours = 0.0;
-		Clock::time_point                settled{};
+		Clock::time_point                stopped{};
+		Clock::time_point                last{};  // the last Tick
+		Clock::duration                  ran{};   // since the stop, of the game
 		std::optional<Clock::time_point> until;
 	};
 

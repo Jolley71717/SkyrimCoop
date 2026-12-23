@@ -170,6 +170,13 @@ namespace Rest
 			return RestRules::BlockOf(facts);
 		}
 
+		// Whether the game's scripts run: no pausing menu, no loading screen.
+		bool GameRuns()
+		{
+			const auto ui = RE::UI::GetSingleton();
+			return ui && LocalPlayer::InWorld() && !ui->GameIsPaused() && !ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME);
+		}
+
 		void Tell(RestRules::Notice a_notice)
 		{
 			if (notices.size() >= 4) {
@@ -231,9 +238,7 @@ namespace Rest
 				const auto ref = triedBed.get();
 				const auto player = RE::PlayerCharacter::GetSingleton();
 				if (what == RestRules::Tried::kWait) {
-					if (player->GetGameStatsData().byCharGenFlag.any(RE::PlayerCharacter::ByCharGenFlag::kDisableWaiting)) {
-						return;
-					}
+					// Asks the game itself whether waiting is allowed, and says why not; it would shut a menu that is up (free: none is).
 					RE::SleepWaitMenu::ToggleOpenMenu(false);
 				} else if (ref && ref->Is3DLoaded() && !ref->IsDisabled() && !ref->IsDeleted()) {
 					ref->ActivateRef(player, 0, nullptr, 0, false);
@@ -413,6 +418,7 @@ namespace Rest
 		const auto now = Clock::now();
 		others = a_others;
 		const auto block = ReadBlock();
+		hold.Tick(GameRuns(), now);
 		for (auto& packet : std::exchange(outbox, {})) {
 			a_send(std::move(packet));
 		}
