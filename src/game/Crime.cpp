@@ -126,8 +126,8 @@ namespace Crime
 			return out;
 		}
 
-		// How a_one's faction takes a_other's, by the faction's own record.
-		CrimeRules::Reaction ReactionOf(const RE::TESFaction* a_one, const RE::TESFaction* a_other)
+		// How a_one's faction takes a_other's, by the faction's own record. Not const: CommonLib's list has no walk of a const one.
+		CrimeRules::Reaction ReactionOf(RE::TESFaction* a_one, const RE::TESFaction* a_other)
 		{
 			for (const auto reaction : a_one->reactions) {
 				if (reaction && reaction->form == a_other) {
