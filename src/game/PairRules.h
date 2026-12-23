@@ -496,6 +496,13 @@ namespace PairRules
 		kRunHere,    // an NPC this game runs
 	};
 
+	// The engine's own yes to a kill move of one actor on another (+6C9200: the next blow would kill), kept or refused. On a friend's
+	// stand-in it is refused, whoever strikes: an NPC of ours may fight one (PeaceRules::Foe), and no blow here kills their player.
+	[[nodiscard]] constexpr bool MayPickKill(bool a_engineSays, bool a_victimStandIn, bool a_weAsk)
+	{
+		return a_engineSays && (!a_victimStandIn || a_weAsk);  // a_weAsk: a pair this mod plays itself, whose idle's conditions ask the same
+	}
+
 	struct Facts
 	{
 		Shown attacker = Shown::kNone;

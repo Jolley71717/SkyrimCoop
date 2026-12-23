@@ -889,3 +889,14 @@ TEST("pair rules: an attacker's event with no partner yet is asked again for PAR
 	CHECK(PartnerWaits(t0, t0 + PARTNER_WAIT - 1ms));
 	CHECK(!PartnerWaits(t0, t0 + PARTNER_WAIT));
 }
+
+TEST("pairs: the game's own kill move is never picked on a friend's stand-in, and on anybody else as the game says")
+{
+	using PairRules::MayPickKill;
+	CHECK(!MayPickKill(true, true, false));
+	CHECK(MayPickKill(true, false, false));
+	CHECK(!MayPickKill(false, false, false));
+	// A pair this mod plays on a stand-in is let through its idle's conditions, where the game itself says yes.
+	CHECK(MayPickKill(true, true, true));
+	CHECK(!MayPickKill(false, true, true));
+}
