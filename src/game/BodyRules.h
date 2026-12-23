@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <string_view>
@@ -77,8 +78,8 @@ namespace BodyRules
 	};
 
 	// Whether a body is of the ragdoll, judged beside all those found with it. What somebody wears or carries hangs below the
-	// root too, with a body named after the thing in the player's language and by its id in this game's load order ("Weapon
-	// Iron Dagger (0001397E)"): that name is not the race's, and need not be the same for one person in two games. A skeleton
+	// root too, with a body named by its id in this game's load order ("Weapon  (0001397E)"): that name is not the race's, and
+	// need not be the same for one person in two games (a mod's weapon, another one worn, one taken). A skeleton
 	// with plain bones of its own, or with no blended one (a mod's), keeps every plain body rather than be laid in part.
 	template <class T>
 	[[nodiscard]] auto OfRagdoll(const std::vector<T>& a_found)
@@ -88,7 +89,7 @@ namespace BodyRules
 		return [plainToo](const T& a_one) { return a_one.part == Part::kRagdoll || (plainToo && a_one.part != Part::kHung); };
 	}
 
-	// The ragdoll's own bodies: what a copy is compared by, pushed and laid with.
+	// The ragdoll's own bodies: what a copy is compared by.
 	template <class T>
 	void KeepRagdoll(std::vector<T>& a_found)
 	{
@@ -184,6 +185,36 @@ namespace BodyRules
 		}
 	}
 
+	// Where a copy's carried things are laid with it: a weapon lies loose by its dead owner, so one left behind as the body is
+	// laid would lie far from it. Each goes where the rest says the thing of its name lies; one the rest does not name takes
+	// the place of a thing the runner's carried and this copy does not (the same weapon named otherwise, or another), in their
+	// order. None: the rest has no more places, or it is farther than a report may move a thing; it stays where it is. Never a
+	// reason not to lay the body.
+	[[nodiscard]] inline std::vector<std::optional<Protocol::Bone>> PlacesOf(const std::vector<Protocol::Bone>& a_carried, const std::vector<Protocol::Bone>& a_ragdoll,
+		const std::vector<Protocol::Bone>& a_there)
+	{
+		std::vector<Protocol::Bone> free;
+		std::ranges::copy_if(a_there, std::back_inserter(free), [&](const Protocol::Bone& a_bone) {
+			return std::ranges::none_of(a_ragdoll, [&](const Protocol::Bone& a_own) { return a_own.name == a_bone.name; });
+		});
+		std::vector<std::optional<Protocol::Bone>> places(a_carried.size());
+		for (const bool byName : { true, false }) {
+			for (std::size_t i = 0; i < a_carried.size(); ++i) {
+				const auto it = std::ranges::find_if(free, [&](const Protocol::Bone& a_bone) { return !byName || a_bone.name == a_carried[i].name; });
+				if (!places[i] && it != free.end()) {
+					places[i] = *it;
+					free.erase(it);
+				}
+			}
+		}
+		for (std::size_t i = 0; i < places.size(); ++i) {
+			if (places[i] && !(ObjectRules::Distance(At(*places[i]), At(a_carried[i])) <= ObjectRules::WRITE_JUMP)) {
+				places[i].reset();
+			}
+		}
+		return places;
+	}
+
 	// The farthest any bone named in both lies from its other (none named in both: none).
 	[[nodiscard]] inline std::optional<float> Farthest(const std::vector<Protocol::Bone>& a_here, const std::vector<Protocol::Bone>& a_there)
 	{
@@ -205,6 +236,11 @@ namespace BodyRules
 	{
 		const auto farthest = Farthest(a_here, a_there);
 		return farthest && *farthest > CORPSE_SLACK;
+	}
+	// The same with what it carries: also when the body lies near enough, but a thing of a name in the rest does not.
+	[[nodiscard]] inline bool NeedsLaying(const std::vector<Protocol::Bone>& a_here, const std::vector<Protocol::Bone>& a_carried, const std::vector<Protocol::Bone>& a_there)
+	{
+		return NeedsLaying(a_here, a_there) || (Farthest(a_here, a_there) && NeedsLaying(a_carried, a_there));
 	}
 
 	// A floor's piece, from the navmesh: where somebody can stand.

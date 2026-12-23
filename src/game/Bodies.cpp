@@ -84,7 +84,7 @@ namespace Bodies
 		// ---- the engine ----
 
 		// Every rigid body below a_node, those of worn and carried things too: the engine hangs a weapon under the skeleton with
-		// its mesh's body and names its node "Weapon <its name> (<its form id>)" (+21A4B0; a quiver's the like, +21AD80). The mesh's
+		// its mesh's body and names its node "Weapon  (<its form id>)" (+21A4B0; a quiver's the like, +21AD80). The mesh's
 		// collision object is a plain one; hanging it, the engine moves the body to a new bhkAttachmentCollisionObject (+21F3B0
 		// calls +21F1D0; +6C7E50 does the same; 1.5.97: +1CD130 ID 15567, +623D00 ID 37585). That class is a blended one too, as a
 		// ragdoll's bones are, and alone answers AsBhkAttachmentCollisionObject (vtable slot 0x14; +107F9E0, 1.5.97 +DD9A80 ID 76700).
@@ -174,6 +174,23 @@ namespace Bodies
 			out.reserve(a_bones.size());
 			for (const auto& one : a_bones) {
 				out.push_back(one.bone);
+			}
+			return out;
+		}
+
+		// All of an actor's bodies parted: its ragdoll's, and what it carries.
+		struct Parted
+		{
+			std::vector<BoneBody> ragdoll;
+			std::vector<BoneBody> carried;
+		};
+		Parted PartedOf(RE::Actor* a_actor)
+		{
+			Parted     out;
+			const auto all = BonesOf(a_actor, Take::kAll);
+			const auto ofRagdoll = BodyRules::OfRagdoll(all);
+			for (const auto& one : all) {
+				(ofRagdoll(one) ? out.ragdoll : out.carried).push_back(one);
 			}
 			return out;
 		}
@@ -420,7 +437,7 @@ namespace Bodies
 
 		// ---- theirs ----
 
-		// A copy that died here: every bone given its runner's fall.
+		// A copy that died here: every bone given its runner's fall, and what it carries, loose from now on.
 		bool Push(const Protocol::Body& a_fall)
 		{
 			if (NpcSync::RunnerOf(a_fall.key) == ourId) {
@@ -430,7 +447,7 @@ namespace Bodies
 			if (!actor || !actor->Is3DLoaded() || !actor->IsDead()) {
 				return false;
 			}
-			const auto bones = BonesOf(actor.get());
+			const auto [bones, carried] = PartedOf(actor.get());
 			const auto pelvis = Pelvis(actor.get(), bones);
 			const auto hk = pelvis && pelvis->body ? pelvis->body->GetRigidBody() : nullptr;
 			if (!hk || !ObjectRules::Loose(static_cast<ObjectRules::Motion>(hk->motion.type.underlying()))) {
@@ -438,8 +455,10 @@ namespace Bodies
 			}
 			const auto velocity = ToHavok(BodyRules::Capped({ a_fall.vx, a_fall.vy, a_fall.vz }));
 			Locked(actor.get(), [&] {
-				for (const auto& one : bones) {
-					one.body->SetLinearVelocity(velocity);
+				for (const auto* list : { &bones, &carried }) {
+					for (const auto& one : *list) {
+						one.body->SetLinearVelocity(velocity);
+					}
 				}
 			});
 			++counts.fallsPushed;
@@ -470,12 +489,12 @@ namespace Bodies
 			if (a_now - since < BodyRules::DEAD_FOR) {
 				return false;  // its own fall here is not over
 			}
-			const auto bones = BonesOf(actor.get());
+			const auto [bones, carriedBefore] = PartedOf(actor.get());
 			if (bones.empty()) {
 				return false;
 			}
 			const auto here = JustBones(bones);
-			if (!BodyRules::NeedsLaying(here, a_rest.bones)) {
+			if (!BodyRules::NeedsLaying(here, JustBones(carriedBefore), a_rest.bones)) {
 				++counts.left;
 				return true;
 			}
@@ -493,8 +512,8 @@ namespace Bodies
 					return true;  // a report never pulls a body across the map
 				}
 			}
-			// Never seen to jump: it waits while it, or where it would lie, is in view.
-			const bool seen = Seen(here) || Seen(a_rest.bones);
+			// Never seen to jump: it waits while it, what it carries, or where they would lie, is in view.
+			const bool seen = Seen(here) || Seen(JustBones(carriedBefore)) || Seen(a_rest.bones);
 			auto       wait = inView.find(a_rest.key);
 			if (seen && wait == inView.end()) {
 				wait = inView.try_emplace(a_rest.key).first;
@@ -524,7 +543,7 @@ namespace Bodies
 			}
 			// Its bones found again: the move may have rebuilt its 3D (another cell), and the bodies found before it with
 			// it. Still whole, or left (the reference goes back).
-			const auto fresh = BonesOf(actor.get());
+			const auto [fresh, carried] = PartedOf(actor.get());
 			if (const auto fitting = BodyRules::FitOf(JustBones(fresh), a_rest.bones); fitting.fit != BodyRules::Fit::kWhole) {
 				if (ObjectRules::Distance(At(actor.get()), from) > BodyRules::REF_SLACK) {
 					actor->SetPosition(RE::NiPoint3{ from.x, from.y, from.z }, true);
@@ -534,28 +553,40 @@ namespace Bodies
 				logs::info("Bodies: {:08X}'s ragdoll changed as its reference moved, {}: left as it lies", a_rest.key.id, WhyNot(fitting, fresh));
 				return true;
 			}
-			// Each bone's pose by name from a_from (every one is there: LaysWhole), written with no velocity under the
-			// world's lock. Nothing between this write and the read-back below rebuilds the 3D, so the bodies hold.
-			const auto write = [&](const std::vector<Protocol::Bone>& a_from) {
+			// Each bone's pose by name from a_from (every one is there: LaysWhole), and each carried thing's (none: left where it
+			// is), written with no velocity under the world's lock. Nothing between this write and the read-back below rebuilds
+			// the 3D, so the bodies hold.
+			const auto put = [](RE::bhkRigidBody* a_body, const Protocol::Bone& a_to) {
+				auto             at = ToHavok(BodyRules::At(a_to));
+				RE::hkQuaternion rot;
+				rot.vec = RE::hkVector4{ a_to.rot.x, a_to.rot.y, a_to.rot.z, a_to.rot.w };
+				a_body->SetPositionAndRotation(at, rot);
+				a_body->SetLinearVelocity(RE::hkVector4{ 0.0f });
+				a_body->SetAngularVelocity(RE::hkVector4{ 0.0f });
+			};
+			const auto write = [&](const std::vector<Protocol::Bone>& a_from, const std::vector<std::optional<Protocol::Bone>>& a_carried) {
 				Locked(actor.get(), [&] {
 					for (const auto& one : fresh) {
-						const auto to = Named(a_from, one.bone.name);
-						if (!to) {
-							continue;  // only in putting back, for a bone the 3D did not have before the move
+						if (const auto to = Named(a_from, one.bone.name)) {  // none only in putting back, for a bone the 3D did not have before the move
+							put(one.body, *to);
 						}
-						auto             at = ToHavok(BodyRules::At(*to));
-						RE::hkQuaternion rot;
-						rot.vec = RE::hkVector4{ to->rot.x, to->rot.y, to->rot.z, to->rot.w };
-						one.body->SetPositionAndRotation(at, rot);
-						one.body->SetLinearVelocity(RE::hkVector4{ 0.0f });
-						one.body->SetAngularVelocity(RE::hkVector4{ 0.0f });
+					}
+					for (std::size_t i = 0; i < carried.size(); ++i) {
+						if (a_carried[i]) {
+							put(carried[i].body, *a_carried[i]);
+						}
 					}
 				});
 			};
-			write(a_rest.bones);
+			const auto places = BodyRules::PlacesOf(JustBones(carried), JustBones(fresh), a_rest.bones);
+			write(a_rest.bones, places);
 			// Read back: a bone that came out not finite (or is gone) puts every bone, and the reference, back where they lay.
-			if (BonesOf(actor.get()).size() != fresh.size()) {
-				write(here);
+			if (BonesOf(actor.get(), Take::kAll).size() != fresh.size() + carried.size()) {
+				std::vector<std::optional<Protocol::Bone>> back;
+				for (const auto& one : carried) {
+					back.emplace_back(one.bone);
+				}
+				write(here, back);
 				actor->SetPosition(RE::NiPoint3{ from.x, from.y, from.z }, true);
 				ActorEngine::NotePlaced(actor.get());
 				++counts.restored;
@@ -565,7 +596,8 @@ namespace Bodies
 			actor->AddChange(static_cast<std::uint32_t>(RE::TESObjectREFR::ChangeFlags::kHavokMoved));
 			++counts.laid;
 			counts.laidSeen += seen ? 1 : 0;
-			logs::info("Bodies: {:08X} laid where its runner's lies, {}", a_rest.key.id, seen ? "in view: our player could not reach it" : "out of view");
+			logs::info("Bodies: {:08X} laid where its runner's lies, {}; {} of {} carried with it", a_rest.key.id, seen ? "in view: our player could not reach it" : "out of view",
+				std::ranges::count_if(places, [](const auto& a_place) { return a_place.has_value(); }), places.size());
 			return true;
 		}
 
@@ -596,18 +628,49 @@ namespace Bodies
 			}
 			// What it wears and carries: each body below its root that is not its ragdoll's, the bone it hangs on, and how far
 			// from that bone its body (Havok) and its node (as drawn) are.
-			const auto all = BonesOf(actor, Take::kAll);
-			const auto ofRagdoll = BodyRules::OfRagdoll(all);
-			for (const auto& one : all) {
-				if (ofRagdoll(one)) {
-					continue;
-				}
+			for (const auto& one : PartedOf(actor).carried) {
 				const auto on = std::ranges::find_if(bones, [&](const BoneBody& a_bone) { return one.on && a_bone.at == one.on; });
 				out += std::format(" carried=\"{}\"", one.node.c_str() ? one.node.c_str() : "");
 				if (on != bones.end()) {
 					out += std::format(" on=\"{}\" bodyOff={:.1f} drawnOff={:.1f}", on->node.c_str() ? on->node.c_str() : "",
 						ObjectRules::Distance(BodyRules::At(one.bone), BodyRules::At(on->bone)), one.at->world.translate.GetDistance(on->at->world.translate));
 				}
+			}
+			return out;
+		}
+
+		// How two bodies lie to each other: over the ragdoll's bones named in both, the least and the most the first lies from
+		// the second along each axis (alike and only moved: the two are the same), and what they carry, in its order.
+		std::string Apart(std::string_view a_first, std::string_view a_second)
+		{
+			const auto first = FormsCommand::ParseHex(a_first);
+			const auto second = FormsCommand::ParseHex(a_second);
+			const auto one = first ? RE::TESForm::LookupByID<RE::Actor>(*first) : nullptr;
+			const auto other = second ? RE::TESForm::LookupByID<RE::Actor>(*second) : nullptr;
+			if (!one || !other) {
+				return "apart: no actor";
+			}
+			const auto a = PartedOf(one);
+			const auto b = PartedOf(other);
+			const auto there = JustBones(b.ragdoll);
+			int        both = 0;
+			Vec        least;
+			Vec        most;
+			for (const auto& bone : a.ragdoll) {
+				if (const auto to = Named(there, bone.bone.name)) {
+					const Vec d{ bone.bone.x - to->x, bone.bone.y - to->y, bone.bone.z - to->z };
+					least = both ? Vec{ (std::min)(least.x, d.x), (std::min)(least.y, d.y), (std::min)(least.z, d.z) } : d;
+					most = both ? Vec{ (std::max)(most.x, d.x), (std::max)(most.y, d.y), (std::max)(most.z, d.z) } : d;
+					++both;
+				}
+			}
+			std::string out = std::format("apart {} {} bones={} x={:.1f},{:.1f} y={:.1f},{:.1f} z={:.1f},{:.1f} carries={},{}", Hex(*first), Hex(*second), both, least.x,
+				most.x, least.y, most.y, least.z, most.z, a.carried.size(), b.carried.size());
+			for (std::size_t i = 0; i < (std::min)(a.carried.size(), b.carried.size()); ++i) {
+				const auto& mine = a.carried[i];
+				const auto& theirs = b.carried[i];
+				out += std::format(" carried={} at={:.1f},{:.1f},{:.1f}", mine.bone.name == theirs.bone.name ? "same" : "other", mine.bone.x - theirs.bone.x,
+					mine.bone.y - theirs.bone.y, mine.bone.z - theirs.bone.z);
 			}
 			return out;
 		}
@@ -702,11 +765,14 @@ namespace Bodies
 	std::string Command(std::string_view a_args)
 	{
 		const auto words = DevLine::Words(a_args);
+		if (!words.empty() && words[0] == "apart") {
+			return words.size() == 3 ? Apart(words[1], words[2]) : "usage: bodies apart <form id> <form id>";
+		}
 		if (!words.empty() && words[0] == "probe") {
 			return words.size() == 2 ? Probe(words[1]) : "usage: bodies probe <form id>";
 		}
 		if (!words.empty()) {
-			return "usage: bodies [probe <form id>]";
+			return "usage: bodies [probe <form id> | apart <form id> <form id>]";
 		}
 		const auto& c = counts;
 		return std::format(

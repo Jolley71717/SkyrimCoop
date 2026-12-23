@@ -442,22 +442,22 @@ namespace
 	}
 }
 
-TEST("body bones: what a body carries is not of its ragdoll: the same man is laid with a dagger named otherwise in each game")
+TEST("body bones: what a body carries is not of its ragdoll: the same man is laid with a weapon named otherwise in each game")
 {
 	const auto bodies = [](float a_x, std::string_view a_carried) {
 		return Ragdoll(FoundWith(a_x, a_carried.empty() ? std::vector<std::string_view>{} : std::vector{ a_carried }));
 	};
-	const auto runner = bodies(2000.0f, "Weapon Iron Dagger (0001397E)");
+	const auto runner = bodies(2000.0f, "Weapon  (0001397E)");
 	CHECK(runner == Skeleton(2000.0f));
-	CHECK(BodyRules::LaysWhole(bodies(1000.0f, "Weapon Eisendolch (0001397E)"), runner));   // another language
-	CHECK(BodyRules::LaysWhole(bodies(1000.0f, "Weapon Iron War Axe (00013790)"), runner));  // another weapon worn
-	CHECK(BodyRules::LaysWhole(bodies(1000.0f, "Weapon Iron Dagger (0001397E)"), bodies(2000.0f, "")));  // the runner's dropped his
-	CHECK(bodies(1000.0f, "Weapon Iron Dagger (0001397E)").size() == Skeleton().size());
+	CHECK(BodyRules::LaysWhole(bodies(1000.0f, "Weapon  (0500197E)"), runner));   // a mod's, elsewhere in the load order
+	CHECK(BodyRules::LaysWhole(bodies(1000.0f, "Weapon  (00013790)"), runner));  // another weapon worn
+	CHECK(BodyRules::LaysWhole(bodies(1000.0f, "Weapon  (0001397E)"), bodies(2000.0f, "")));  // the runner's dropped his
+	CHECK(bodies(1000.0f, "Weapon  (0001397E)").size() == Skeleton().size());
 }
 
 TEST("body bones: the runner says what a body carries too, so 0.3.2, which looks for its weapon in the rest, still lays it")
 {
-	const auto dagger = std::string_view{ "Weapon Iron Dagger (0001397E)" };
+	const auto dagger = std::string_view{ "Weapon  (0001397E)" };
 	const auto old = JustBones(FoundWith(1000.0f, { dagger }));  // what 0.3.2 finds there: every body
 	const auto said = Said(FoundWith(2000.0f, { dagger }));
 	CHECK(said == JustBones(FoundWith(2000.0f, { dagger })));
@@ -468,11 +468,11 @@ TEST("body bones: the runner says what a body carries too, so 0.3.2, which looks
 
 TEST("body bones: a carried thing never keeps a body from being said: one of a name with another, or too many, is left out")
 {
-	const auto dagger = std::string_view{ "Weapon Iron Dagger (0001397E)" };
+	const auto dagger = std::string_view{ "Weapon  (0001397E)" };
 	const auto twoAlike = Said(FoundWith(2000.0f, { dagger, dagger }));
 	CHECK(twoAlike == Skeleton(2000.0f));
 	CHECK(BodyRules::Whole(twoAlike));
-	const auto oneMore = Said(FoundWith(2000.0f, { dagger, "Quiver Iron Arrow (0001397D)", dagger }));
+	const auto oneMore = Said(FoundWith(2000.0f, { dagger, "Quiver  (0001397D)", dagger }));
 	CHECK(oneMore.size() == Skeleton().size() + 1);  // the quiver is still said
 	// A ragdoll of as many bones as a message holds, and a weapon.
 	std::vector<Found> many;
@@ -494,7 +494,7 @@ TEST("body bones: a skeleton with no blended body keeps every one; one all blend
 	twice.push_back(twice.front());
 	CHECK(Said(twice).size() == twice.size());  // not said in part: Whole refuses it
 	CHECK(!BodyRules::Whole(Said(twice)));
-	const auto armed = FoundWith(1000.0f, { "Weapon Iron Dagger (0001397E)" }, Part::kPlain);
+	const auto armed = FoundWith(1000.0f, { "Weapon  (0001397E)" }, Part::kPlain);
 	CHECK(Ragdoll(armed) == Skeleton());  // its weapon is known all the same
 	// The bone colossus of a Creation: its race's own skeleton, 21 bodies, every one blended.
 	std::vector<Found> colossus;
@@ -508,11 +508,11 @@ TEST("body bones: a skeleton with no blended body keeps every one; one all blend
 
 TEST("body bones: a skeleton with a plain bone above blended ones keeps its plain bones; a carried thing's second body is none")
 {
-	auto mixed = FoundWith(1000.0f, { "Weapon Iron Dagger (0001397E)" });
+	auto mixed = FoundWith(1000.0f, { "Weapon  (0001397E)" });
 	mixed.front().part = Part::kPlainBone;
 	mixed.back().part = Part::kPlain;  // another of its plain bones, with none below it
 	CHECK(Ragdoll(mixed) == Skeleton());
-	auto quiver = FoundWith(1000.0f, { "Quiver Iron Arrow (0001397D)" });
+	auto quiver = FoundWith(1000.0f, { "Quiver  (0001397D)" });
 	quiver.push_back({ BoneAt("ArrowQuiver", 1000.0f), Part::kPlain });  // the game's own: its mesh has two bodies, the engine changes the first
 	CHECK(Ragdoll(quiver) == Skeleton());
 	CHECK(Said(quiver).size() == quiver.size());
@@ -520,7 +520,7 @@ TEST("body bones: a skeleton with a plain bone above blended ones keeps its plai
 
 TEST("body bones: a carried thing outside the world is not said, and the body is; a bone out there keeps it from being said")
 {
-	auto found = FoundWith(2000.0f, { "Weapon Iron Dagger (0001397E)" });
+	auto found = FoundWith(2000.0f, { "Weapon  (0001397E)" });
 	const auto dagger = std::ranges::find_if(found, [](const Found& a_one) { return a_one.part == Part::kHung; });
 	for (const auto axis : { &Bone::x, &Bone::y, &Bone::z }) {
 		const auto was = dagger->bone;
@@ -532,6 +532,41 @@ TEST("body bones: a carried thing outside the world is not said, and the body is
 	CHECK(Said(found).size() == found.size());
 	found.front().bone.x = 2.0e7f;
 	CHECK(!BodyRules::Whole(Said(found)));
+}
+
+TEST("body bones: what a copy carries is laid with it: where the rest says the thing of its name lies, else where another does")
+{
+	const auto dagger = std::string_view{ "Weapon  (0001397E)" };
+	const auto quiver = std::string_view{ "Quiver  (0001397D)" };
+	const auto rest = [](std::vector<Bone> a_carried) {
+		auto bones = Skeleton(2000.0f);
+		bones.insert(bones.begin() + 1, a_carried.begin(), a_carried.end());
+		return bones;
+	};
+	const auto theirs = BoneAt(dagger, 2050.0f);
+	const auto theirQuiver = BoneAt(quiver, 2060.0f);
+	const auto here = Skeleton(1000.0f);
+	using Places = std::vector<std::optional<Bone>>;
+	// The same dagger in both games, as 0.3.2 lays it: at its own place in the rest, whatever the order.
+	CHECK((BodyRules::PlacesOf({ BoneAt(dagger, 1000.0f) }, here, rest({ theirs })) == Places{ theirs }));
+	CHECK((BodyRules::PlacesOf({ BoneAt(dagger, 1000.0f), BoneAt(quiver, 1000.0f) }, here, rest({ theirQuiver, theirs })) == Places{ theirs, theirQuiver }));
+	// Named otherwise, or another weapon: where the runner's lies; the one named keeps its own place.
+	CHECK((BodyRules::PlacesOf({ BoneAt("Weapon  (0500197E)", 1000.0f) }, here, rest({ theirs })) == Places{ theirs }));
+	CHECK((BodyRules::PlacesOf({ BoneAt("Weapon  (00013790)", 1000.0f), BoneAt(quiver, 1000.0f) }, here, rest({ theirQuiver, theirs })) == Places{ theirs, theirQuiver }));
+	// Nothing said of it: left where it is, never at a bone's place, and the body is laid all the same.
+	CHECK((BodyRules::PlacesOf({ BoneAt(dagger, 1000.0f) }, here, rest({})) == Places{ std::nullopt }));
+	CHECK((BodyRules::PlacesOf({ BoneAt(dagger, 1000.0f), BoneAt("Weapon  (00013790)", 1000.0f) }, here, rest({ theirs })) == Places{ theirs, std::nullopt }));
+	CHECK(BodyRules::LaysWhole(here, rest({})));
+	CHECK((BodyRules::PlacesOf({}, here, rest({ theirs })).empty()));
+	// A body that lies near enough is laid for its weapon that does not, as 0.3.2 does; not for one the rest does not name.
+	const auto near = Skeleton(2010.0f);
+	CHECK(!BodyRules::NeedsLaying(near, { BoneAt(dagger, 2060.0f) }, rest({ theirs })));
+	CHECK(BodyRules::NeedsLaying(near, { BoneAt(dagger, 2050.0f + 170.0f) }, rest({ theirs })));
+	CHECK(!BodyRules::NeedsLaying(near, { BoneAt("Weapon  (00013790)", 2050.0f + 170.0f) }, rest({ theirs })));
+	CHECK(BodyRules::NeedsLaying(here, {}, rest({ theirs })));
+	CHECK(!BodyRules::NeedsLaying({ BoneAt("Other", 2010.0f) }, { BoneAt(dagger, 2220.0f) }, rest({ theirs })));  // no bone in common
+	// Farther than a report may move a thing.
+	CHECK((BodyRules::PlacesOf({ BoneAt(dagger, 2050.0f + ObjectRules::WRITE_JUMP + 10.0f) }, here, rest({ theirs })) == Places{ std::nullopt }));
 }
 
 TEST("body bones: why a body is not laid whole names the case and the bone")
