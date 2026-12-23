@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstring>
+#include <mutex>
 
 namespace Crime
 {
@@ -195,8 +196,35 @@ namespace Crime
 				.attacksNear = ai.aggroRadius[RE::ACTOR_AGGRO_RADIUS::kWarnAndAttack] != 0 || ai.aggroRadius[RE::ACTOR_AGGRO_RADIUS::kAttack] != 0 });
 		}
 
-		// What the engine keeps of our player's crimes that a_npc would be angry for. Main thread, as the engine adds and
-		// takes crimes.
+		// The engine's own note that an NPC knows of a crime (+7B7210, ID 42506; SE +70C7E0, ID 41437): the crime and the
+		// NPC's handle. Every kind of crime comes to it, on whatever thread the blow or the theft was. Its lists of crimes
+		// (ProcessLists +B0) are not read: they are added to (+781C50) where a blow lands and taken from (+781D60, +7822B0) as
+		// actors update, neither on the main thread alone, and neither with a lock.
+		using KnowsFn = void (*)(RE::Crime*, const std::uint32_t*);
+		constexpr std::array<std::uint8_t, 9> KNOWS_START{ 0x40, 0x56, 0x57, 0x41, 0x56, 0x48, 0x83, 0xEC, 0x40 };  // push rsi, rdi, r14; sub rsp, 40h
+		constexpr std::array<std::uint8_t, 6> KNOWS_START_SE{ 0x40, 0x57, 0x48, 0x83, 0xEC, 0x30 };                 // push rdi; sub rsp, 30h
+		KnowsFn             originalKnows = nullptr;
+		std::mutex          grudgeLock;  // nothing of the game is called under it
+		CrimeRules::Grudges grudges;
+
+		void Knows(RE::Crime* a_crime, const std::uint32_t* a_who)
+		{
+			const auto player = Player();
+			if (a_crime && a_who && player && IsOurs(a_crime, player)) {
+				const auto now = Clock::now();
+				const auto victim = At<std::uint32_t>(a_crime, CRIME_VICTIM);
+				const auto us = player->GetHandle().native_handle();
+				std::scoped_lock l{ grudgeLock };
+				for (const auto npc : { victim, *a_who }) {
+					if (npc != us) {
+						grudges.Note(npc, now);
+					}
+				}
+			}
+			originalKnows(a_crime, a_who);
+		}
+
+		// What a_npc would be angry with our player for. Main thread.
 		CrimeRules::Signs SignsOf(RE::Actor* a_npc, RE::PlayerCharacter* a_player)
 		{
 			CrimeRules::Signs signs;
@@ -206,26 +234,9 @@ namespace Crime
 			signs.outlaw = faction && faction->IsPlayerEnemy();
 			const auto list = a_npc->extraList.GetByType<RE::ExtraPlayerCrimeList>();
 			signs.listed = list && list->crimes && !list->crimes->empty();
-			const auto lists = RE::ProcessLists::GetSingleton();
-			if (!lists) {
-				return signs;
-			}
-			const auto npc = a_npc->GetHandle();
-			for (const auto& kind : lists->globalCrimes) {
-				if (!kind) {
-					continue;
-				}
-				for (const auto crime : *kind) {
-					if (!IsOurs(crime, a_player)) {
-						continue;
-					}
-					signs.victim = signs.victim || At<std::uint32_t>(crime, CRIME_VICTIM) == npc.native_handle();
-					const RE::BSReadLockGuard guard{ crime->lock };  // as the engine reads it (+7B7180)
-					for (const auto& who : crime->actorsKnowOfCrime) {
-						signs.witness = signs.witness || who == npc;
-					}
-				}
-			}
+			const auto       npc = a_npc->GetHandle().native_handle();
+			std::scoped_lock l{ grudgeLock };
+			signs.knows = grudges.Has(npc);
 			return signs;
 		}
 
@@ -271,6 +282,13 @@ namespace Crime
 	{
 		EntryHook::Hook<AssaultFn>(REL::RelocationID(36430, 37425).address(),  // +682ED0; SE +5DE870
 			ASSAULT_START, &Assault, originalAssault, "Crime", "actor's assault alarm", "a stray blow on a friend's companion may book an assault on our player");
+		const auto knows = REL::RelocationID(41437, 42506).address();  // +7B7210; SE +70C7E0
+		constexpr auto LOST = "an NPC our player wronged may take it out on a friend";
+		if (REL::Module::IsSE()) {
+			EntryHook::Hook<KnowsFn>(knows, KNOWS_START_SE, &Knows, originalKnows, "Crime", "note of who knows of a crime", LOST);
+		} else {
+			EntryHook::Hook<KnowsFn>(knows, KNOWS_START, &Knows, originalKnows, "Crime", "note of who knows of a crime", LOST);
+		}
 	}
 
 	void Frame(const SendFn& a_send)
@@ -297,6 +315,13 @@ namespace Crime
 	bool Concerned(std::uint32_t a_id)
 	{
 		return concerns.Of(a_id, Clock::now()) != CrimeRules::Why::kNone;
+	}
+
+	void Calm(RE::Actor* a_npc)
+	{
+		const auto npc = a_npc ? a_npc->GetHandle().native_handle() : 0;
+		std::scoped_lock l{ grudgeLock };
+		grudges.Calm(npc, Clock::now());
 	}
 
 	bool OursAlone(RE::Actor* a_npc)
@@ -344,6 +369,8 @@ namespace Crime
 	void ForgetWorld()
 	{
 		Clear();
+		std::scoped_lock l{ grudgeLock };
+		grudges.Clear();
 	}
 
 	std::string Command(std::string_view a_args)
@@ -384,6 +411,7 @@ namespace Crime
 			total += gold;
 			holds += std::format("{}{:08X}:{}", holds.empty() ? "" : ",", id, gold);
 		}
+		// The engine's lists walked, for this reply alone (see Knows): a crime taken off them just then could spoil it.
 		std::size_t crimes = 0;
 		std::size_t reported = 0;
 		std::string list;

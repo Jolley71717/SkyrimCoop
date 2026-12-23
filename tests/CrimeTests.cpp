@@ -367,8 +367,8 @@ TEST("crime rules: a wolf our player struck, a giant whose mammoth they shot and
 	// Struck first, each has an assault of our player's on it, as a townsperson would.
 	for (const auto& beast : { WOLF, GIANT }) {
 		CHECK(HostileByNature(beast));
-		CHECK(!OursAlone(Wronged({ .victim = true }), HostileByNature(beast)));
-		CHECK(foe(OursAlone(Wronged({ .victim = true }), HostileByNature(beast))));
+		CHECK(!OursAlone(Wronged({ .knows = true }), HostileByNature(beast)));
+		CHECK(foe(OursAlone(Wronged({ .knows = true }), HostileByNature(beast))));
 	}
 	auto tame = WOLF;
 	tame.reaction = R::kFriend;
@@ -390,11 +390,37 @@ TEST("crime rules: a wolf our player struck, a giant whose mammoth they shot and
 	CHECK(foe(OursAlone(Wronged({}), HostileByNature(THUG))));
 	// Any one sign of a crime is enough for a townsperson.
 	CHECK(Wronged({ .reacting = true }));
-	CHECK(Wronged({ .victim = true }));
-	CHECK(Wronged({ .witness = true }));
+	CHECK(Wronged({ .knows = true }));
 	CHECK(Wronged({ .listed = true }));
 	CHECK(Wronged({ .outlaw = true }));
-	CHECK(!foe(OursAlone(Wronged({ .witness = true }), HostileByNature(THUG))));
+	CHECK(!foe(OursAlone(Wronged({ .knows = true }), HostileByNature(THUG))));
+}
+
+TEST("crime rules: who knows of our player's crime is kept while they are hostile, and a while before they are")
+{
+	using namespace CrimeRules;
+	const auto t0 = Grudges::Clock::now();
+	Grudges    grudges;
+	grudges.Note(0, t0);  // a crime with no victim (a trespass)
+	CHECK(grudges.Size() == 0);
+	grudges.Note(7, t0);
+	CHECK(grudges.Has(7));
+	CHECK(!grudges.Has(8));
+	grudges.Calm(7, t0 + CALM_AFTER - 1s);  // the crime is new: not hostile yet
+	CHECK(grudges.Has(7));
+	grudges.Calm(7, t0 + CALM_AFTER);  // calm again: a later quarrel is another matter
+	CHECK(!grudges.Has(7));
+	grudges.Note(7, t0);
+	CHECK(grudges.Has(7));  // hostile, however long: nobody calls it calm
+	// Never more than so many: the oldest goes.
+	for (std::uint32_t i = 0; i < MAX_GRUDGES; ++i) {
+		grudges.Note(100 + i, t0 + 1s);
+	}
+	CHECK(grudges.Size() == MAX_GRUDGES);
+	CHECK(!grudges.Has(7));
+	CHECK(grudges.Has(100));
+	grudges.Clear();
+	CHECK(grudges.Size() == 0);
 }
 
 TEST("crime rules: a stray blow on a friend's companion is one the assault alarm is not told of; on anyone else's it is")

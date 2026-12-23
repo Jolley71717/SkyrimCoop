@@ -3,7 +3,7 @@
 # call for it (`crime assault`: Actor's assault alarm, +682ED0), not a swing. About a minute.
 #   tools\fastlane\fastlane.ps1 comrade
 # Stand anywhere, the hold without a bounty: the lane jumps to Riverwood's inn (set-up). Load a save after it.
-# With the alarm not hooked (Crime::Install) the step `friends` fails: crimes=1.
+# With the alarm not hooked (Crime::Install) the step `friends` fails at its `spared=` line.
 title our stray blow on a friend's follower books no assault, and on a townsman it does
 
 step setup

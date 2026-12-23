@@ -214,16 +214,50 @@ namespace CrimeRules
 	struct Signs
 	{
 		bool reacting = false;  // the crime it is to react to (HighProcessData::crimeToReactTo) is our player's
-		bool victim = false;    // one of our player's crimes was done to it
-		bool witness = false;   // ... or it knows of one
+		bool knows = false;     // one of our player's crimes was done to it, or it knows of one (Grudges)
 		bool listed = false;    // its reference holds crimes of the player's (ExtraPlayerCrimeList)
 		bool outlaw = false;    // its crime faction holds our player for an enemy
 	};
 
 	[[nodiscard]] constexpr bool Wronged(const Signs& a_signs)
 	{
-		return a_signs.reacting || a_signs.victim || a_signs.witness || a_signs.listed || a_signs.outlaw;
+		return a_signs.reacting || a_signs.knows || a_signs.listed || a_signs.outlaw;
 	}
+
+	// Who a crime of our player's was done to or who knows of one, as the engine writes it in the crime (each by its
+	// handle), so its own lists of crimes are never walked: it adds to them and takes from them on any thread, with no lock.
+	// Kept while the NPC is hostile to our player: it is looked at no more once it is calm (Calm), but the hostility comes
+	// only after the crime, so a new one stays CALM_AFTER at the least.
+	inline constexpr auto        CALM_AFTER = std::chrono::seconds(60);
+	inline constexpr std::size_t MAX_GRUDGES = 512;
+	class Grudges
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+
+		void Note(std::uint32_t a_npc, Clock::time_point a_now)
+		{
+			if (a_npc == 0) {
+				return;
+			}
+			if (since.size() >= MAX_GRUDGES && !since.contains(a_npc)) {
+				since.erase(std::ranges::min_element(since, {}, [](const auto& a_one) { return a_one.second; }));
+			}
+			since[a_npc] = a_now;
+		}
+		[[nodiscard]] bool Has(std::uint32_t a_npc) const { return since.contains(a_npc); }
+		void               Calm(std::uint32_t a_npc, Clock::time_point a_now)
+		{
+			if (const auto it = since.find(a_npc); it != since.end() && a_now - it->second >= CALM_AFTER) {
+				since.erase(it);
+			}
+		}
+		[[nodiscard]] std::size_t Size() const { return since.size(); }
+		void                      Clear() { since.clear(); }
+
+	private:
+		std::map<std::uint32_t, Clock::time_point> since;
+	};
 
 	// Whether an NPC that is hostile to our player is so for our player's own crime, and no enemy of a friend's: a crime
 	// of theirs is behind it (Wronged), and nothing in its own data makes it an enemy of players. A bandit our player struck

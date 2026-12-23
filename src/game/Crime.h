@@ -29,6 +29,8 @@ namespace Crime
 	// Whether an NPC that is hostile to our player is so for our player's own crime (CrimeRules::OursAlone), so it leaves
 	// friends' stand-ins alone.
 	[[nodiscard]] bool OursAlone(RE::Actor* a_npc);
+	// It is not hostile to our player now: what it knew of their crimes is let go of.
+	void Calm(RE::Actor* a_npc);
 	// A friend's news (the server names them).
 	void Heard(const Protocol::CrimeNews& a_msg);
 	// The session ended.

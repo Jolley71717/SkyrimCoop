@@ -276,7 +276,14 @@ namespace StandInPeace
 		bool IsFoe(RE::Actor* a_npc)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
-			return a_npc && player && PeaceRules::Foe(!a_npc->IsDead(), a_npc->IsGuard(), a_npc->IsPlayerTeammate(), a_npc->IsHostileToActor(player), Crime::OursAlone(a_npc));
+			if (!a_npc || !player) {
+				return false;
+			}
+			const bool hostile = a_npc->IsHostileToActor(player);
+			if (!hostile) {
+				Crime::Calm(a_npc);
+			}
+			return PeaceRules::Foe(!a_npc->IsDead(), a_npc->IsGuard(), a_npc->IsPlayerTeammate(), hostile, hostile && Crime::OursAlone(a_npc));
 		}
 
 		struct Fighter
