@@ -83,9 +83,9 @@ namespace WorldRecord
 	// Every tick, in a session or not, first of the world's: the resets seen on the loader's thread are taken.
 	void Tick();
 
-	// A save was loaded: its record is told afresh. a_otherCharacter: it is known to be another character's (HostWorld.h), and
+	// A load is over: the record is told afresh. a_worked: a save is in, else the world's number stays. a_otherCharacter: it is known to be another character's (HostWorld.h), and
 	// a_session: a session is on; both count only for a save that has no number. True: our game hosts and this is another world than the one before.
-	[[nodiscard]] bool AfterLoad(bool a_otherCharacter, bool a_session);
+	[[nodiscard]] bool AfterLoad(bool a_worked, bool a_otherCharacter, bool a_session);
 	// A new game with no save loaded: nothing is remembered. True: our game hosts.
 	[[nodiscard]] bool NewGame();
 

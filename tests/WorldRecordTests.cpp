@@ -2,6 +2,7 @@
 
 #include "FormTranslate.h"
 #include "ServerFixture.h"
+#include "SourceTree.h"
 #include "game/OpeningRules.h"
 #include "game/TriggerRules.h"
 #include "game/WorldRecordRules.h"
@@ -1076,39 +1077,60 @@ TEST("server: a door's cell is kept with its word and goes to every game")
 TEST("record: a save's own number says which world it is, whoever's save it is")
 {
 	WorldRecordRules::WorldNumber number;
-	CHECK(!number.Loaded(7, false, true, 100));  // the first load: no world before
+	CHECK(!number.Loaded(true, 7, false, true, 100));  // the first load: no world before
 	CHECK(number.Running(101) == 7);
-	CHECK(!number.Loaded(7, true, true, 102));  // a character renamed since: the same world
-	CHECK(number.Loaded(8, false, true, 103));  // another world, though nobody knows whose
+	CHECK(!number.Loaded(true, 7, true, true, 102));  // a character renamed since: the same world
+	CHECK(number.Loaded(true, 8, false, true, 103));  // another world, though nobody knows whose
 	CHECK(number.Running(104) == 8);
-	CHECK(number.Loaded(7, false, true, 105));  // and back
+	CHECK(number.Loaded(true, 7, false, true, 105));  // and back
 }
 
 TEST("record: a save with no number goes on with the one running in a session, but for another character's or a new game")
 {
 	WorldRecordRules::WorldNumber number;
-	CHECK(!number.Loaded(0, false, true, 100));  // the first load
+	CHECK(!number.Loaded(true, 0, false, true, 100));  // the first load
 	CHECK(number.Running(101) == 100);
-	CHECK(!number.Loaded(0, false, true, 102));  // from before there was a number, or not read: a reload after a death
+	CHECK(!number.Loaded(true, 0, false, true, 102));  // from before there was a number, or not read: a reload after a death
 	CHECK(number.Running(103) == 100);
-	CHECK(number.Loaded(7, false, true, 104));
-	CHECK(!number.Loaded(0, false, true, 105));
+	CHECK(number.Loaded(true, 7, false, true, 104));
+	CHECK(!number.Loaded(true, 0, false, true, 105));
 	CHECK(number.Running(106) == 7);
-	CHECK(number.Loaded(0, true, true, 107));  // known to be another character's
+	CHECK(number.Loaded(true, 0, true, true, 107));  // known to be another character's
 	CHECK(number.Running(108) == 107);
 	number.New(109);
 	CHECK(number.Running(110) == 109);
-	CHECK(!number.Loaded(0, false, true, 111));
+	CHECK(!number.Loaded(true, 0, false, true, 111));
 	CHECK(number.Running(112) == 109);
 	// With no session: its own number from now on, or two characters played one after the other would share a world for good.
-	CHECK(number.Loaded(0, false, false, 113));
+	CHECK(number.Loaded(true, 0, false, false, 113));
 	CHECK(number.Running(114) == 113);
-	CHECK(number.Loaded(7, false, false, 115));
-	CHECK(!number.Loaded(7, true, false, 116));  // a save's own number stands, session or not
+	CHECK(number.Loaded(true, 7, false, false, 115));
+	CHECK(!number.Loaded(true, 7, true, false, 116));  // a save's own number stands, session or not
 	CHECK(number.Running(117) == 7);
 	WorldRecordRules::WorldNumber none;
 	CHECK(none.Running(5) == 5);
 	CHECK(none.Running(6) == 5);
+}
+
+TEST("record: a load that failed leaves the number as it was, session or not, whatever the save said")
+{
+	WorldRecordRules::WorldNumber number;
+	number.New(7);
+	CHECK(!number.Loaded(false, 0, false, false, 100));  // no session: our player may be in the old world still
+	CHECK(number.Running(101) == 7);
+	CHECK(!number.Loaded(false, 8, false, false, 102));  // its record was read before it failed
+	CHECK(number.Running(103) == 7);
+	CHECK(!number.Loaded(false, 8, true, true, 104));
+	CHECK(number.Running(105) == 7);
+	CHECK(number.Loaded(true, 0, false, false, 106));  // the next one that works is another world as ever
+	CHECK(number.Running(107) == 106);
+	WorldRecordRules::WorldNumber none;
+	CHECK(!none.Loaded(false, 0, false, false, 108));  // the first load failed: none yet
+	CHECK(none.Running(109) == 109);
+
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	CHECK(SourceTree::Read(*root / "src" / "main.cpp").contains("WorldRecord::AfterLoad(a_msg->data != nullptr, HostWorld::Loaded(a_msg->data != nullptr), Session::Active())"));
 }
 
 TEST("record: a save with no number goes on with the one running, but is not known to be the world begun together")
@@ -1117,7 +1139,7 @@ TEST("record: a save with no number goes on with the one running, but is not kno
 	OpeningRules::Together        together;
 	// NewGame::Loaded comes after the record's own AfterLoad and asks what the save says, not what the world goes on with.
 	const auto load = [&](std::uint64_t a_said, bool a_worked = true) {
-		number.Loaded(a_said, false, true, 102);  // in a session, and nobody knows whose save it is
+		number.Loaded(a_worked, a_said, false, true, 102);  // in a session, and nobody knows whose save it is
 		return together.Loaded(a_worked, a_worked ? a_said : number.Running(103));
 	};
 	const auto begin = [&] {

@@ -507,7 +507,7 @@ namespace
 			logs::info("Load: {}", a_msg->data ? "done" : "failed");
 			SharedRolls::AfterLoad();
 			RemotePlayers::AfterLoad();  // any stand-in the save brought back goes
-			const bool other = WorldRecord::AfterLoad(HostWorld::Loaded(a_msg->data != nullptr), Session::Active());  // we host and this is another world: the session's doors and traps are not its
+			const bool other = WorldRecord::AfterLoad(a_msg->data != nullptr, HostWorld::Loaded(a_msg->data != nullptr), Session::Active());  // we host and this is another world: the session's doors and traps are not its
 			NewGame::Loaded(a_msg->data != nullptr);  // which world the save says it is: another one, or none said, is not the new game begun together
 			WorldObjects::AfterLoad(other);  // the loaded world's doors are the save's: the session's words are asked for again
 			Keeps::AfterLoad();          // the script engine's functions that take from our player are asked about again
