@@ -550,7 +550,7 @@ TEST("saved picks: what our player gave to or took from one in the session is re
 	CHECK(!book.Touched(GUARD + 1));
 	book.ForgetWorld();  // a load: the save may hold the gift
 	CHECK(book.Touched(GUARD));
-	CHECK(book.Saved(GUARD, LIST_NPC, WEAK));
+	CHECK(!book.Saved(GUARD, LIST_NPC, WEAK));  // the session has it so by now
 	CHECK(book.Touched(GUARD));
 	book.Rolled(GUARD, LIST_NPC, STRONG, 1);  // brought back by its cell: another life, with its first things
 	CHECK(!book.Touched(GUARD));
@@ -561,6 +561,21 @@ TEST("saved picks: what our player gave to or took from one in the session is re
 	RollRules::Book none;
 	none.Touch(GUARD);
 	CHECK(!none.Touched(GUARD));  // no session
+}
+
+TEST("saved picks: a gift is remembered over a lost connection, and one made while the game tries to get back in; another session forgets both")
+{
+	auto book = GameIn(SESSION, 24);
+	book.Touch(GUARD);
+	book.Clear();  // the connection is lost
+	book.Touch(GUARD + 1);
+	book.Start(SESSION);  // back in
+	CHECK(book.Touched(GUARD));
+	CHECK(book.Touched(GUARD + 1));
+	book.Clear();
+	book.Start(SESSION + 1);
+	CHECK(!book.Touched(GUARD));
+	CHECK(!book.Touched(GUARD + 1));
 }
 
 TEST("settings: turning a save's own enemies is off until asked for")

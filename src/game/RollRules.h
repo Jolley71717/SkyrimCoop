@@ -54,6 +54,10 @@ namespace RollRules
 		void Start(std::uint64_t a_session)
 		{
 			Clear();
+			if (a_session != touchedIn) {
+				touched.clear();
+				touchedIn = a_session;
+			}
 			session = a_session;
 			on = true;
 		}
@@ -66,7 +70,7 @@ namespace RollRules
 			zones.clear();
 			rolls.clear();
 			lived.clear();
-			touched.clear();
+			// touched stays: a lost connection may be back in the same session (ReconnectRules)
 		}
 
 		void Level(const Protocol::SessionLevelIs& a_msg) { level = a_msg.level; }
@@ -193,11 +197,12 @@ namespace RollRules
 			return same || (said->second.flags & Protocol::kRollDead) != 0 ? 0 : said->second.pick;
 		}
 
-		// Our player moved items to or from a_ref in this session (a chest too: that costs nothing). An NPC is left as it is
+		// Our player moved items to or from a_ref in this session, or since its connection was lost (a chest too: that costs
+		// nothing). An NPC is left as it is
 		// then, after a load too, until it is rolled again.
 		void Touch(std::uint32_t a_ref)
 		{
-			if (On() && a_ref != 0 && touched.size() < MAX_KEPT) {
+			if (touchedIn != 0 && a_ref != 0 && touched.size() < MAX_KEPT) {
 				touched.insert(a_ref);
 			}
 		}
@@ -250,6 +255,7 @@ namespace RollRules
 		std::unordered_map<std::uint32_t, Protocol::Roll> rolls;
 		std::unordered_map<std::uint32_t, Here>           lived;  // the last life of each this game rolled, and as what it stands
 		std::unordered_set<std::uint32_t>                 touched;
+		std::uint64_t                                     touchedIn = 0;  // the session touched is of, which may be over
 	};
 
 	// ---- which hooks are in ----------------------------------------------------------------------------------------
