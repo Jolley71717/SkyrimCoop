@@ -28,6 +28,7 @@ dev console 0001348A.moveto player 0 100 0 -- set-up: the sawmill's man, an arm'
 wait 3
 expect engine 0001348A 3d == 1 10
 bot watcher --radius 300 --seconds 60
+wait until bot:watcher 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
 log WATCHER bot:watcher 'welcomed as player ([0-9]+)'
 wait until game 'Players: player $WATCHER.s stand-in [0-9A-F]{8} placed' 15
 dev console 0001348A.moveto player 0 100 0

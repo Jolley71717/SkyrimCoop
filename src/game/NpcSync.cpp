@@ -158,6 +158,7 @@ namespace NpcSync
 			Clock::time_point     nextWearCheck{};
 			bool                  saidLook = false;
 			std::string           saidWhyNone;  // why it is not shown here, as last logged (a load-order NPC's)
+			std::optional<Clock::time_point> comingSince;  // since when our own is about to be drawn (NpcRules::OURS_WAITS)
 			Protocol::PlayerState lastDrawn;
 			bool                  hasDrawn = false;
 			std::uint64_t         waitPlaced = 0;  // frames placed while the furniture held it only waiting by, far off its runner (NpcRules::FurnitureHolds)
@@ -625,6 +626,19 @@ namespace NpcSync
 			const auto tes = RE::TES::GetSingleton();
 			const auto cell = tes ? tes->GetCell(RE::NiPoint3{ a_state.x, a_state.y, a_state.z }) : nullptr;
 			return cell && cell->IsAttached();
+		}
+
+		// Whether an actor outside, in a cell let go under it, stands over an attached one of our player's worldspace.
+		bool OverHere(RE::Actor* a_actor, RE::TESObjectCELL* a_cell)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto tes = RE::TES::GetSingleton();
+			if (!player || !tes || a_cell->IsInteriorCell() || !player->GetParentCell() || player->GetParentCell()->IsInteriorCell() ||
+				a_actor->GetWorldspace() != player->GetWorldspace()) {
+				return false;
+			}
+			const auto under = tes->GetCell(a_actor->GetPosition());
+			return under && under->IsAttached();
 		}
 
 		std::optional<Protocol::PlayerState> Read(RE::Actor* a_actor)
@@ -2184,7 +2198,19 @@ namespace NpcSync
 						const auto found = othersRun ? RE::TESForm::LookupByID<RE::Actor>(key.id) : nullptr;
 						const auto cell = found ? found->GetParentCell() : nullptr;
 						const bool on = found && cell && !found->IsDeleted() && !found->IsDisabled() && !found->IsPlayerRef();
-						ours = { .drawn = on && found->Is3DLoaded(), .coming = on && !found->Is3DLoaded() && cell->IsAttached(), .dead = found && found->IsDead() };
+						NpcRules::OursRead read{ .on = on,
+							.has3D = on && found->Is3DLoaded(),
+							.attached = on && cell->IsAttached(),
+							.attaching = on && cell->cellState == RE::TESObjectCELL::CellState::kAttaching,
+							.overHere = on && !cell->IsAttached() && OverHere(found, cell),
+							.dead = found && found->IsDead() };
+						if (!NpcRules::OursHere(read).coming) {
+							copy.comingSince.reset();
+						} else if (!copy.comingSince) {
+							copy.comingSince = a_now;
+						}
+						read.waited = copy.comingSince ? a_now - *copy.comingSince : NpcRules::Clock::duration::zero();
+						ours = NpcRules::OursHere(read);
 						const auto by = NpcRules::WhoShows(ours, keepBody);
 						if (by == NpcRules::ShownBy::kOurs) {
 							actor = found;
@@ -2357,10 +2383,19 @@ namespace NpcSync
 					const bool kept = placingOurs.kept;
 					placingOurs = {};
 					if (actor && ours && !kept) {
+						std::scoped_lock l{ copyLock };
+						const bool       empty = actor->IsDeleted();
+						RemotePlayers::TakeOut(actor, a_now);
+						if (empty) {
+							// Its base's leveled list gave nobody: made deleted (+1DCBA0), and no event is sent for such a one (+2E7400).
+							logs::warn("NPCs: the game made nobody for {} (base {:08X})", NameOf(job.key), job.base);
+							if (const auto it = copies.find(job.key); it != copies.end()) {
+								it->second.placeAfter = a_now + 10s;
+							}
+							continue;
+						}
 						// The game took another way than the one read: its story's scripts may be on it. Out, and no more of them.
 						scriptsHooked = false;
-						std::scoped_lock l{ copyLock };
-						RemotePlayers::TakeOut(actor, a_now);
 						logs::error("NPCs: the copy of {} was made without the scripts hook seeing it: taken out, and no friend's NPC whose own is elsewhere here is shown from now on",
 							NameOf(job.key));
 						continue;

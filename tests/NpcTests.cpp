@@ -1624,6 +1624,29 @@ TEST("npc rules: a friend's NPC whose own reference is not drawn here is shown b
 	CHECK(WhoShows({ .dead = true }, true) == ShownBy::kPlaced);  // dead in some other cell: it shows nothing here
 }
 
+TEST("npc rules: our own NPC in a cell we left is not drawn here, though the game keeps its 3D: a friend's is shown by a copy")
+{
+	using namespace NpcRules;
+	const auto by = [](OursRead a_read) { return WhoShows(OursHere(a_read), false); };
+	// Its home just left (alone, or with the friend who brings it along): kept in the cell buffer, 3D and all.
+	CHECK(by({ .on = true, .has3D = true }) == ShownBy::kPlaced);
+	CHECK(by({ .on = true, .has3D = true, .attached = true }) == ShownBy::kOurs);
+	// Back into its home: no copy placed for the moment its cell needs, and one placed stays that long.
+	CHECK(by({ .on = true, .has3D = true, .attaching = true }) == ShownBy::kWaits);
+	CHECK(by({ .on = true, .attached = true }) == ShownBy::kWaits);
+	CHECK(by({ .on = true, .attached = true, .waited = OURS_WAITS - 1ms }) == ShownBy::kWaits);
+	CHECK(by({ .on = true, .attached = true, .waited = OURS_WAITS }) == ShownBy::kPlaced);  // its 3D never came
+	CHECK(by({ .on = true, .has3D = true, .attached = true, .waited = OURS_WAITS }) == ShownBy::kOurs);
+	// Moved along outside, its old cell let go under it a moment before CellKeep puts it in the next: still ours.
+	CHECK(by({ .on = true, .has3D = true, .overHere = true }) == ShownBy::kOurs);
+	// Switched off, its cell here or not, its 3D still there or gone; or not in memory.
+	CHECK(by({ .has3D = true, .attached = true }) == ShownBy::kPlaced);
+	CHECK(by({ .attached = true }) == ShownBy::kPlaced);
+	CHECK(by({}) == ShownBy::kPlaced);
+	CHECK(OursHere({ .on = true, .has3D = true, .dead = true }).dead);
+	CHECK(!OursHere({ .on = true, .has3D = true, .dead = true }).drawn);
+}
+
 TEST("npc rules: a copy of a load-order NPC gets none of its base's scripts, from the call that places it on; every other reference does")
 {
 	using namespace NpcRules;

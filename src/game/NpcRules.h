@@ -328,10 +328,31 @@ namespace NpcRules
 	// moved in their game, was seen by nobody else.
 	struct Ours
 	{
-		bool drawn = false;   // on, in a cell, its 3D loaded
-		bool coming = false;  // on and in an attached cell, its 3D not loaded yet: drawn in a moment
+		bool drawn = false;   // on, its 3D loaded, in a cell of the scene
+		bool coming = false;  // on, its 3D not loaded or its cell not in the scene yet: drawn in a moment
 		bool dead = false;
 	};
+	// What is read of ours for that. Its 3D alone says nothing: a cell our player left is only taken out of the scene
+	// (TESObjectCELL::Detach, +2C73B0, ID 19130; SE +26C5D0, ID 18655: its state from attached to unattached) and kept in the
+	// game's cell buffer with its actors and their 3D, seen by nobody. A friend's follower whose home we had just left, or who
+	// left it with both of us, was held to be shown by that one.
+	struct OursRead
+	{
+		bool on = false;  // in memory, in a cell, neither deleted nor switched off
+		bool has3D = false;
+		bool attached = false;   // its cell is in the scene
+		bool attaching = false;  // and is being put there
+		bool overHere = false;   // outside, over an attached cell of our player's worldspace: its own was let go under it as it was moved along (CellKeep)
+		bool dead = false;
+		Clock::duration waited{};  // how long it has been coming
+	};
+	// How long a copy waits for ours that is coming: one whose 3D never comes though its cell is here would hide the friend's.
+	inline constexpr auto OURS_WAITS = 5s;
+	[[nodiscard]] constexpr Ours OursHere(const OursRead& a_read)
+	{
+		const bool drawn = a_read.on && a_read.has3D && (a_read.attached || a_read.overHere);
+		return { .drawn = drawn, .coming = a_read.on && !drawn && (a_read.attached || a_read.attaching) && a_read.waited < OURS_WAITS, .dead = a_read.dead };
+	}
 	enum class ShownBy
 	{
 		kOurs,

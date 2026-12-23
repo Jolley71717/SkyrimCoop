@@ -31,6 +31,7 @@ dev where
 expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- our player's dagger is out
 set ME 'session status' 'player=([0-9]+)' -- our player's number in the session
 bot watcher --radius 1 --seconds 45 --do '34:help:$ME'
+wait until bot:watcher 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
 log WATCHER bot:watcher 'welcomed as player ([0-9]+)'
 wait until game 'Players: player $WATCHER.s stand-in [0-9A-F]{8} placed' 15
 expect engine 14 essential == 1 5 -- with a friend here a killing blow brings our player down, not dead
@@ -72,6 +73,7 @@ expect engine 0001348A 3d == 1 10
 set IDLE 'pairs find kill 14 0001348A' 'idle id=([0-9A-F]{8})' -- a kill move whose conditions hold for a one-handed blade on him
 set EVENT 'pairs find kill 14 0001348A' 'event=([A-Za-z0-9_]+)'
 bot slayer --radius 1 --draw 1 --seconds 40 --do '16:killmove:1348A:$IDLE:$EVENT;18:finish:1348A'
+wait until bot:slayer 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
 log SLAYER bot:slayer 'welcomed as player ([0-9]+)'
 wait until game 'Players: player $SLAYER.s stand-in [0-9A-F]{8} placed' 14
 set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the friend's stand-in
@@ -109,6 +111,7 @@ dev console 0003550C.moveto player -- set-up: the drunk of the village
 wait 3
 expect engine 0003550C 3d == 1 10
 bot second --radius 60 --seconds 35
+wait until bot:second 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
 log SECOND bot:second 'welcomed as player ([0-9]+)'
 wait until game 'Players: player $SECOND.s stand-in [0-9A-F]{8} placed' 14
 set OURS 'pairs find kill 14 0003550C' 'idle id=([0-9A-F]{8})'
@@ -142,6 +145,7 @@ wait 3
 expect engine 00013491 3d == 1 10
 set BARD 'describe 00013491' 'id=([0-9A-F]{8})'
 bot runner --radius 60 --seconds 45 --do '7:claim:13491;7.5:keep:13491:1347F;30:died:13491:$ME'
+wait until bot:runner 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
 log RUNNER bot:runner 'welcomed as player ([0-9]+)'
 wait until bot:runner 'owner 00013491 player $RUNNER .ours.' 20
 wait 3
@@ -179,6 +183,7 @@ wait 3
 expect engine 00013482 3d == 1 10
 expect engine 00013486 3d == 1 10
 bot both --radius 60 --draw 1 --seconds 45 --do '7:claim:13482;7:claim:13486;7.5:keep:13482:13475;7.5:keep:13486:13479;18:killmove:13482:D3649:pa_KillMoveH2HSlamA:13486;30:died:13482:0'
+wait until bot:both 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
 log BOTH bot:both 'welcomed as player ([0-9]+)'
 set SMITH 'describe 00013482' 'id=([0-9A-F]{8})'
 wait until bot:both 'owner 00013482 player $BOTH .ours.' 20
