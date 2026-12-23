@@ -1444,10 +1444,8 @@ TEST("drop naming: at most MAX_EVENTS wait; past MAX_CALLS the oldest call goes;
 	CHECK(naming.Calls() == 0);
 }
 
-// Our item placed away from where it lay (a save made far from it, a session left far from it) goes where the game's own
-// drop would lay it, not on our player's own position, which is inside their body. That code runs only in the game (the lane
-// dropslope sees it there), so here it is held where it is written: the one function both ways place with.
-TEST("drop placing: away from its spot an item goes where the game's own drop finds room, for a save and for leaving alike")
+// That code runs only in the game (the lane dropslope sees it there), so here it is held where it is written.
+TEST("drop placing: one function for a save, for leaving and for copies, and it never asks for our player's place")
 {
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
@@ -1459,13 +1457,15 @@ TEST("drop placing: away from its spot an item goes where the game's own drop fi
 	};
 	const auto place = body("RE::TESObjectREFR* PlaceItem(");
 	REQUIRE(!place.empty());
-	CHECK(place.contains("a_atSpot ? "));
-	CHECK(place.contains("FreeSpot(player, base)"));
-	CHECK(place.contains("SetPosition("));
+	CHECK(place.contains("CreateReferenceAtLocation(base, at,"));
+	CHECK(place.contains("DropRules::HomeOf("));
+	CHECK(!place.contains("PlaceObjectAtMe("));
+	CHECK(!place.contains("player->GetPosition()"));
 	const auto save = body("void PlaceForSave()");
 	const auto leave = body("void TendReturns()");
-	CHECK(save.contains("PlaceItem(item, nearby"));
-	CHECK(leave.contains("PlaceItem(back.item, nearby"));
-	CHECK(!save.contains("PlaceObjectAtMe("));
-	CHECK(!leave.contains("PlaceObjectAtMe("));
+	CHECK(save.contains("PlaceItem(item, "));
+	CHECK(save.contains("owed.push_back(item)"));
+	CHECK(!save.contains("GiveToPack("));  // a save never changes the pack
+	CHECK(leave.contains("PlaceItem(back.item)"));
+	CHECK(leave.contains("GiveToPack(back.item)"));
 }
