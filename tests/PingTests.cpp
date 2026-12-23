@@ -460,19 +460,32 @@ TEST("waypoints: each friend's newest is kept until they remove it or leave; our
 TEST("waypoints: ours is said when it is placed, moved or gone, and again in a new session")
 {
 	PingRules::Ours ours;
-	CHECK(!ours.News({}));  // none, as the session has it
-	CHECK(ours.News(Point(10, 10)) == std::optional{ Point(10, 10) });
-	CHECK(!ours.News(Point(10, 10)));
-	CHECK(!ours.News(Point(10.5f, 10)));
-	CHECK(ours.News(Point(12, 10)));
-	CHECK(ours.News(Point(12, 10, 0x1691D)));  // the same numbers in another worldspace
-	CHECK(ours.News(Point(std::numeric_limits<float>::infinity(), 0)) == std::optional{ Protocol::Waypoint{} });  // no place to say: gone
-	CHECK(!ours.News({}));
-	CHECK(ours.News(Point(12, 10)));
+	CHECK(!ours.News({}, true));  // none, as the session has it
+	CHECK(ours.News(Point(10, 10), true) == std::optional{ Point(10, 10) });
+	CHECK(!ours.News(Point(10, 10), true));
+	CHECK(!ours.News(Point(10.5f, 10), true));
+	CHECK(ours.News(Point(12, 10), true));
+	CHECK(ours.News(Point(12, 10, 0x1691D), true));  // the same numbers in another worldspace
+	CHECK(ours.News(Point(std::numeric_limits<float>::infinity(), 0), true) == std::optional{ Protocol::Waypoint{} });  // no place to say: gone
+	CHECK(!ours.News({}, true));
+	CHECK(ours.News(Point(12, 10), true));
 	ours.Started();
-	CHECK(ours.News(Point(12, 10)));
+	CHECK(ours.News(Point(12, 10), true));
 
 	CHECK(ours.Due(START));
 	CHECK(!ours.Due(START + PingRules::Ours::POLL_EVERY - 1ms));
 	CHECK(ours.Due(START + PingRules::Ours::POLL_EVERY));
+}
+
+TEST("waypoints: ours is not said while our player keeps it to themselves; switched off it goes for the others, on it is said again")
+{
+	PingRules::Ours ours;
+	CHECK(!ours.News(Point(10, 10), false));  // off from the start: nothing at all is sent
+	CHECK(ours.News(Point(10, 10), true) == std::optional{ Point(10, 10) });
+	CHECK(ours.News(Point(10, 10), false) == std::optional{ Protocol::Waypoint{} });  // taken away, once
+	CHECK(!ours.News(Point(10, 10), false));
+	CHECK(!ours.News(Point(50, 50), false));  // moved meanwhile: nobody hears where
+	CHECK(ours.News(Point(50, 50), true) == std::optional{ Point(50, 50) });
+	ours.Started();
+	CHECK(!ours.News(Point(50, 50), false));  // nor does a new session
 }

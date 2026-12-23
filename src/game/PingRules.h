@@ -257,10 +257,11 @@ namespace PingRules
 			return true;
 		}
 		// What to send for our marker as it is now (worldspace 0: none): nothing when the session has it so. One that can't
-		// be said (no place a game can hold) is none.
-		[[nodiscard]] std::optional<Protocol::Waypoint> News(Protocol::Waypoint a_now)
+		// be said (no place a game can hold) is none, and so is any while our player keeps theirs to themselves (a_shared
+		// off, bShareWaypoint): switched off it is taken away for the others, switched on it is said again.
+		[[nodiscard]] std::optional<Protocol::Waypoint> News(Protocol::Waypoint a_now, bool a_shared)
 		{
-			if (a_now.worldspace == 0 || !Protocol::WaypointHolds(a_now)) {
+			if (!a_shared || a_now.worldspace == 0 || !Protocol::WaypointHolds(a_now)) {
 				a_now = {};
 			}
 			const bool same = a_now.worldspace == said.worldspace && std::hypot(a_now.x - said.x, a_now.y - said.y, a_now.z - said.z) < MOVED;

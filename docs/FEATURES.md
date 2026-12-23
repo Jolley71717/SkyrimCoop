@@ -363,7 +363,7 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 **Friends on the map, compass and pings.** Friends show on the world map, the local map and the compass in their colour, with their name. A key pings a spot, an enemy or an item for everyone.
 
-*How:* the sister mod's map marks, compass and ping, carried as rules; Skyrim's map and compass are their own menus. The pings, and each other's own marker on the map, are written and not run in a game yet ([DESIGN.md](DESIGN.md#pings-and-shared-waypoints)).
+*How:* the sister mod's map marks, compass and ping, carried as rules; Skyrim's map and compass are their own menus. The pings, and each other's own marker on the map (shared unless its owner turns that off), are written and not run in a game yet ([DESIGN.md](DESIGN.md#pings-and-shared-waypoints)).
 
 **Voice chat.** Steam voice, loud up close and fading with distance.
 

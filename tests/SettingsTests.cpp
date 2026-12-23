@@ -46,6 +46,7 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 		"iPingKey = 48\n"
 		"bShowPings = false\n"
 		"bShowWaypoints = false\n"
+		"bShareWaypoint = false\n"
 		"bDevChannel = true\n"
 		"iKeyMenu = 0\n"
 		"iDevChannelPort = 7795\n";
@@ -78,6 +79,9 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 	CHECK(Settings::Parse("iPingKey = 300").pingKey == 0x2Fu);
 	CHECK(!values.showPings);
 	CHECK(!values.showWaypoints);
+	CHECK(!values.shareWaypoint);
+	CHECK(Settings::Parse("").shareWaypoint);  // on unless the player turns it off
+	CHECK(!Settings::Parse("bShareWaypoint = 0").shareWaypoint);
 	CHECK(Settings::Parse("").showPings);  // both on unless the player turns them off
 	CHECK(Settings::Parse("").showWaypoints);
 	CHECK(!values.fixTextureLeak);

@@ -294,10 +294,10 @@ namespace Pings
 			}
 		}
 		if (ours.Due(now)) {
-			if (const auto news = ours.News(ReadOurs(player))) {
+			if (const auto news = ours.News(ReadOurs(player), Config::Get().shareWaypoint)) {
 				a_send(Protocol::Encode(*news), true);
 				++pointsSent;
-				logs::info("Pings: our player's own map marker {}: said to the others", news->worldspace == 0 ? "is gone" : "was placed");
+				logs::info("Pings: our player's own map marker {}: said to the others", news->worldspace == 0 ? "is gone or kept private" : "was placed");
 			}
 		}
 	}
@@ -379,9 +379,9 @@ namespace Pings
 		const auto& said = ours.Said();
 		// marker: what the player's own handle names, whatever we make of it
 		std::string out = std::format(
-			"key={} installed={} sent={} heard={} elsewhere={} tooFar={} turnedAway={} pointsSent={} pointsHeard={} said=({:08X} {:.0f},{:.0f},{:.0f}) "
+			"key={} installed={} sent={} heard={} elsewhere={} tooFar={} turnedAway={} pointsSent={} pointsHeard={} share={} said=({:08X} {:.0f},{:.0f},{:.0f}) "
 			"marker=(ref={:08X} base={:08X} type={} deleted={} disabled={})",
-			Config::Get().pingKey, installed ? 1 : 0, sent, heard, elsewhere, tooFar, turnedAway, pointsSent, pointsHeard, said.worldspace, said.x, said.y, said.z,
+			Config::Get().pingKey, installed ? 1 : 0, sent, heard, elsewhere, tooFar, turnedAway, pointsSent, pointsHeard, Config::Get().shareWaypoint ? 1 : 0, said.worldspace, said.x, said.y, said.z,
 			ref ? ref->GetFormID() : 0, base ? base->GetFormID() : 0, extra && extra->mapData ? static_cast<int>(extra->mapData->type.underlying()) : -1,
 			ref && ref->IsDeleted() ? 1 : 0, ref && ref->IsDisabled() ? 1 : 0);
 		const auto marks = Marks();
