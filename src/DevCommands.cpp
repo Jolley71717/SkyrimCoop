@@ -1560,6 +1560,7 @@ namespace DevCommands
 			add("staggerMag", graph("staggerMagnitude"));
 			add("staggerDir", graph("staggerDirection"));
 			add("knock", state ? std::to_string(std::to_underlying(state->GetKnockState())) : "none");
+			add("killMove", flag(a_actor->IsInKillMove()));
 			add("ragdoll", flag(a_actor->IsInRagdollState()));
 			const auto values = a_actor->AsActorValueOwner();
 			add("paralysis", std::format("{:.0f}", values ? values->GetActorValue(RE::ActorValue::kParalysis) : 0.0f));
