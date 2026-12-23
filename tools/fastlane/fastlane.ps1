@@ -216,7 +216,7 @@ if ($bad) { Write-Host "fastlane: the scenario does not read ($bad above)"; exit
 # A check that could pass on nothing is refused before anything starts.
 . (Join-Path $laneDir 'proof.ps1')
 $ours = (Split-Path (Resolve-Path $path) -Parent) -eq $laneDir
-$unproven = Get-ProofFaults $lines $(if ($ours) { $root } else { '' }) @('PORT', 'HASH', 'X', 'Y', 'Z', 'CELL', 'WS', 'LANES', 'LINE')
+$unproven = Get-ProofFaults $lines $(if ($ours) { $root } else { '' }) (@('PORT', 'HASH', 'X', 'Y', 'Z', 'CELL', 'WS', 'LANES') + @($lines | Where-Object { $_.Words[0] -eq 'line' } | ForEach-Object { 'LINE' } | Select-Object -First 1))
 if ($unproven.Count) {
 	foreach ($u in $unproven) { Write-Host "  $u" }
 	Write-Host "fastlane: refused, $($unproven.Count) check(s) could pass on nothing (docs/FASTLANE.md, `"Checks that cannot pass on nothing`")"
@@ -930,7 +930,7 @@ try {
 	$savesKept = $false
 	if ($gameSaves -and $gameUp) { $ownSaves += @(Get-ChildItem $saveDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "^($gameSaves)" } | ForEach-Object BaseName | Select-Object -Unique) }
 	foreach ($own in $ownSaves) {
-		foreach ($f in @(Get-ChildItem $saveDir -File -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -eq $own })) {
+		foreach ($f in @(Get-ChildItem $saveDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "$own.*" })) {
 			try { Move-Item -LiteralPath $f.FullName -Destination (Join-Path $logDir $f.Name) -ErrorAction Stop; $savesKept = $true; Write-Host "  the lane's own save $($f.Name) moved to $logDir" }
 			catch { Say 'FAIL' "the lane's own save $($f.Name) moved aside" $_.Exception.Message }
 		}

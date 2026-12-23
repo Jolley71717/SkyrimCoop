@@ -225,7 +225,7 @@ public class FakeSkyrimGame
 			if (c == "console set WIEventsEnabled to 0") { wiOn = "0"; }
 			if (c == "console set WEEnabled to 1") { weOn = "1"; }
 			if (c == "console set WIEventsEnabled to 1") { wiOn = "1"; }
-			if (w.Length == 3 && w[1] == "save") { savedWith = weOn; File.WriteAllText(Path.Combine(saves, w[2] + ".ess"), "save"); File.WriteAllText(Path.Combine(saves, w[2] + ".skse"), ""); }
+			if (w.Length == 3 && w[1] == "save") { savedWith = weOn; File.WriteAllText(Path.Combine(saves, w[2] + ".ess"), "save"); File.WriteAllText(Path.Combine(saves, w[2] + ".skse"), ""); File.WriteAllText(Path.Combine(saves, w[2] + ".ess.bak"), "the one before"); }
 			if (w.Length > 1 && (w[1] == "coc" || w[1] == "cow")) {
 				here = next ?? (w[1] == "coc" ? INN : ROAD); next = null;
 				if (w[1] == "cow" && weOn == "1") { encounter = "WERoad03"; }  // the road's trigger box rolls one
@@ -314,6 +314,8 @@ frobnicate the game
 	Test-Case 'a dev line that ends in a blank is refused' @($blank, '-Check') 2 @('blank\.lane:4: a dev line ends in a blank')
 	$whole = Write-Lane 'whole' "title the same with its value, and a label after two blanks`nstep one`nneed game`ndev drops ref 12345678`nexpect reply 'found=1'`ndev drops  -- what it says"
 	Test-Case 'and one that does not is taken' @($whole, '-Check') 0
+	$noline = Write-Lane 'noline' "title joins through a line it never cuts`nstep one`nneed game`ndev session join 127.0.0.1:`$LINE`nwait until game 'Drops: told' 5"
+	Test-Case '$LINE in a lane with no line directive is refused' @($noline, '-Check') 2 @('\$LINE is set by no line before it')
 
 	# No game (nothing on the dev channel's port): the bot and server checks run, the game's are SKIP, exit 0.
 	$free = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $free.Start(); $nothing = $free.LocalEndpoint.Port; $free.Stop()
@@ -701,7 +703,7 @@ expect engine 14 3d == 1
 dev console save SkyrimCoopLane
 wait 1
 "@
-	Test-Case 'a lane that saves: its save moved aside, the encounters back on' @($saving) 0 @('own save SkyrimCoopLane\.ess moved to .*skyrimcoop-fastlane-', 'own save SkyrimCoopLane\.skse moved to', 'as they were \(WEEnabled 1, WIEventsEnabled 1\)')
+	Test-Case 'a lane that saves: its save moved aside, the encounters back on' @($saving) 0 @('own save SkyrimCoopLane\.ess moved to .*skyrimcoop-fastlane-', 'own save SkyrimCoopLane\.skse moved to', 'own save SkyrimCoopLane\.ess\.bak moved to', 'as they were \(WEEnabled 1, WIEventsEnabled 1\)')
 	if (-not $ReadOnly) {
 		$cases++
 		$left = (Get-ChildItem $saveDir | Sort-Object Name | ForEach-Object Name) -join ' '

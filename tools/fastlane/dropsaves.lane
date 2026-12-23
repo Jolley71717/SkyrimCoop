@@ -330,7 +330,7 @@ dev drops made 5AD93
 expect reply ' here=1 out=' -- the session's copy
 set BACK 'drops' 'cameBack=([0-9]+)'
 dev savenow on
-dev travel go 16232 -- the game's own fast travel, far from it
+dev travel go 16232 -- a script's fast travel, far from it; savenow on has marked it for an autosave as one off the map is
 wait until game 'Save: saving .Autosave' 60 -- the game's own autosave as our player travels
 wait until game 'Save: 1 item.s. of ours lying in the session are in this save' 10
 dev savenow off
@@ -471,6 +471,7 @@ dev drops
 expect reply ' lying=50 .*unconfirmed=0 ' -- fifty of ours lie in the session
 wait 6
 set MADE 'drops made' '^created=([0-9]+) ' -- what the game holds with nobody saving
+set DEAD 'drops made' ' deleted=([0-9]+) ' -- those the game itself keeps deleted (about 90 before the first save, without this fix too)
 dev collect
 dev console save SkyrimCoopLaneLiesE
 wait until game '50 item.s. of ours lying in the session are in this save' 10 -- all fifty, and the log says how long it took
@@ -538,11 +539,11 @@ wait 3
 dev drops made
 wait 8
 dev drops made
-expect reply '^created=$MADE disabled=[0-9]+ deleted=0 ' -- twenty saves later the game holds as many references as before
+expect reply '^created=$MADE disabled=[0-9]+ deleted=$DEAD ' -- twenty saves later the game holds as many references as before
 dev collect
 expect reply 'items: given=[0-9]{3,} freed=[0-9]+ waiting=0 ' -- all that was placed for them was given back
 dev drops
-expect reply ' lying=50 .* copies=50 .* graveyard=0 .* inSaves=[0-9]{4} ' -- and fifty lie there still
+expect reply ' lying=50 copies=50 .* graveyard=0 .* inSaves=[0-9]{4} ' -- and fifty lie there still
 dev console save SkyrimCoopLaneLiesH
 wait 0.3
 dev console save SkyrimCoopLaneLiesI -- a save on the heels of another

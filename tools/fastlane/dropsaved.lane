@@ -40,6 +40,7 @@ expect reply ' here=1 out=' -- the autosave of a fast travel
 
 step another
 need game
+line up -- the lane joins through its line: a session of its own, begun after the game was started anew
 dev session join 127.0.0.1:$LINE -- another session than the one they lay in
 wait until game 'Drops: told the session' 30
 dev console load SkyrimCoopLaneLiesC
