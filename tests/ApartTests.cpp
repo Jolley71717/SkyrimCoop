@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -167,58 +168,153 @@ TEST("opening: a character made or changed in the shared world is alone while th
 	CHECK(!watch.SameWorld());
 }
 
-TEST("opening: a new game begun together is the others' world while its number is the same: a death's load keeps it, another save ends it")
+namespace
 {
-	auto                   now = OpeningRules::Clock::now();
-	OpeningRules::Watch    watch;
-	OpeningRules::Together together;
-	const auto             begin = [&](std::uint64_t a_world, bool a_room) {
-		together.Set(a_room);
-		watch.NewGame(now);
-		CHECK(watch.Step(World(true, false, 70, false), now += 5s));
-		CHECK(!together.Loaded(a_world));  // no load under way
+	// NewGame.cpp's own steps: its look each frame, and a load.
+	struct Begun
+	{
+		OpeningRules::Clock::time_point now = OpeningRules::Clock::now();
+		OpeningRules::Watch             watch;
+		OpeningRules::Together          together;
+		std::uint64_t                   world = 0;  // the number of the world our game is in
+
+		bool Look(const OpeningRules::Facts& a_facts, std::chrono::seconds a_after)
+		{
+			const bool in = watch.Step(a_facts, now += a_after);
+			if (a_facts.inWorld && together.WantsWorld()) {
+				together.World(world);
+			}
+			if (a_facts.inWorld && !in) {
+				together.Out();
+			}
+			return in;
+		}
+		void Begin(std::uint64_t a_world, bool a_room)
+		{
+			together.Set(a_room);
+			watch.NewGame(now);
+			world = a_world;
+			CHECK(Look(World(true, false, 70, false), 5s));
+		}
+		// A save made inside an opening. a_said: the number it says; a_runs: the one it goes on with. Whether the game begun
+		// together ended with it.
+		bool Load(std::uint64_t a_said, std::uint64_t a_runs)
+		{
+			watch.Loading();
+			world = a_runs;
+			const bool over = together.Loaded(true, a_said);
+			CHECK(Look(World(true, false, 80, false), 5s));
+			return over;
+		}
+		bool Load(std::uint64_t a_world) { return Load(a_world, a_world); }
+		// Out of the opening: whether what the session knows stands (NewGame::PlayedTogether).
+		bool Joins()
+		{
+			CHECK(!Look(World(false, true, 1000), 60s));
+			return OpeningRules::JoinsSession(watch, together);
+		}
+		// Back at the main menu: no opening any more, so the session asks (NewGame::PlayedTogether).
+		void Menu()
+		{
+			CHECK(!Look({ .mainMenu = true }, 60s));
+			CHECK(!OpeningRules::JoinsSession(watch, together));
+			CHECK(!OpeningRules::JoinsSession(watch, together));  // asked twice is no different
+		}
 	};
-	const auto load = [&](std::uint64_t a_from, std::uint64_t a_to) {
-		watch.Loading();
-		together.Loading(a_from);
-		const bool ended = together.Loaded(a_to);
-		CHECK(watch.Step(World(true, false, 80, false), now += 5s));  // made inside the opening
-		return ended;
-	};
-	const auto out = [&] {
-		CHECK(!watch.Step(World(false, true, 1000), now += 60s));
-		return together.On() && watch.PlayedOut();
-	};
-	begin(7, true);
-	CHECK(out());
-	begin(7, true);
-	CHECK(!load(7, 7));  // died in the opening: the same game
-	CHECK(!load(7, 7));
-	CHECK(out());
-	begin(7, true);
-	CHECK(load(7, 8));  // another character's save, made inside its own opening
-	CHECK(!out());      // the session is to be told anew: it holds the last world's quests and areas
-	begin(9, true);
-	CHECK(load(9, 8));
-	CHECK(!load(8, 9));  // back in the first: it went through another world, and the session with it
-	CHECK(!out());
-	begin(7, false);  // the main menu's own New
-	CHECK(!load(7, 8));
-	CHECK(!out());
-	// A second load asked for before the first is read: the world it all began in counts.
-	begin(7, true);
-	together.Loading(7);
-	together.Loading(8);
-	CHECK(together.Loaded(8));
-	begin(7, true);
-	together.Loading(7);
-	together.Loading(8);
-	CHECK(!together.Loaded(7));
-	CHECK(together.On());
-	// A load that failed, then a new game begun from the room.
-	together.Loading(8);
-	begin(9, true);
-	CHECK(out());
+}
+
+TEST("opening: a new game begun together is the others' world while its number is the same: a death's load keeps it, another save's doesn't")
+{
+	Begun game;
+	game.Begin(7, true);
+	CHECK(game.Joins());
+	game.Begin(7, true);
+	CHECK(!game.Load(7));  // died in the opening: the same game
+	CHECK(!game.Load(7));
+	CHECK(game.Joins());
+	game.Begin(7, true);
+	CHECK(game.Load(8));   // another character's save, made inside its own opening
+	CHECK(!game.Joins());  // the session is to be told anew: it holds the last world's quests and areas
+	game.Begin(7, false);  // the main menu's own New
+	CHECK(!game.Load(8));
+	CHECK(!game.Load(7));
+	CHECK(!game.Joins());
+}
+
+TEST("opening: the game begun together, loaded again from another save's opening, counts again, unless the session was told of the other")
+{
+	Begun game;
+	game.Begin(7, true);
+	CHECK(game.Load(8));
+	CHECK(!game.Load(9));
+	CHECK(!game.Load(7));  // nothing was said of the others: no reset may take the friends' quests
+	CHECK(game.Joins());
+	game.Begin(7, true);
+	CHECK(game.Load(8));
+	CHECK(!game.Joins());  // told of the other
+	CHECK(!game.Load(7));
+	CHECK(!game.Joins());
+	// By way of the main menu, where our player is out of the opening but in no world.
+	game.Begin(7, true);
+	CHECK(game.Load(8));
+	game.Menu();
+	CHECK(!game.Load(7));
+	CHECK(game.Joins());
+	game.Begin(7, true);
+	game.Menu();
+	CHECK(!game.Load(7));
+	CHECK(game.Joins());
+	game.Begin(7, true);
+	CHECK(game.Load(8));
+	game.Menu();
+	CHECK(!game.Load(8));
+	CHECK(!game.Joins());  // the other again, and out in it: told of it
+	CHECK(!game.Load(7));
+	CHECK(!game.Joins());
+	// A load that fails and drops to the menu.
+	game.Begin(7, true);
+	game.watch.Loading();
+	CHECK(game.together.Loaded(false, 8));
+	game.Menu();
+	CHECK(!game.Load(7));
+	CHECK(game.Joins());
+	// Out in the other world by a load of a save made after its opening: told too.
+	game.Begin(7, true);
+	game.watch.Loading();
+	CHECK(game.together.Loaded(true, 8));
+	CHECK(!game.Look(World(false, true, 1000), 5s));
+	CHECK(!game.Load(7));
+	CHECK(!game.Joins());
+	// A load that fails once the old world is gone, then the game's own save.
+	game.Begin(7, true);
+	game.watch.Loading();
+	CHECK(game.together.Loaded(false, 8));
+	CHECK(!game.together.On());
+	CHECK(!game.Load(7));
+	CHECK(game.Joins());
+	// One that fails and leaves the world as it was.
+	game.Begin(7, true);
+	game.watch.Loading();
+	CHECK(!game.together.Loaded(false, 7));
+	CHECK(game.together.On());
+	// A new game begun meanwhile is its own.
+	game.Begin(7, true);
+	CHECK(game.Load(8));
+	game.Begin(9, true);
+	CHECK(!game.Load(9));
+	CHECK(game.Joins());
+}
+
+TEST("opening: a save that says no number is not the game begun together, whatever number it goes on with")
+{
+	Begun game;
+	game.Begin(7, true);
+	CHECK(game.Load(0, 7));  // another character's old save, given the number running
+	CHECK(!game.Joins());
+	game.Begin(7, true);
+	CHECK(game.Load(0, 7));
+	CHECK(!game.Load(7));  // over for good
+	CHECK(!game.Joins());
 }
 
 TEST("opening: every way out of the race menu brings its player back to the others")
@@ -452,7 +548,7 @@ TEST("apart server: the host's quest reset is not owed by a game in its opening;
 	CHECK(said->gameHour == 14.0f);
 }
 
-TEST("apart server: the host out last into the new game started together says its world, and the door and the area a friend got to first stay")
+TEST("apart server: the host out last into the new game started together says its world, and the door, the area and the lever's wall a friend got to first stay")
 {
 	Server::Options options;
 	options.hostIdentity = 0x4057;
@@ -463,8 +559,12 @@ TEST("apart server: the host out last into the new game started together says it
 	const auto walk = [&](std::uint32_t a_area) {
 		f.fake->Deliver(2, Protocol::Encode(Protocol::Activation{ .refId = a_area, .seq = 1, .kind = Protocol::Activation::kTrigger }));
 	};
+	const auto uses = [&](std::uint32_t a_wall) {
+		f.fake->Deliver(2, Protocol::Encode(Protocol::UseEffects{ .seq = 1, .mechanism = 0x50, .effects = { { .ref = a_wall, .what = Protocol::UseEffect::kDisable, .cell = 0x3C } } }));
+	};
 	f.fake->Deliver(1, Protocol::Encode(Protocol::HostWorld{ 7 }));  // the world before
 	walk(0x500);
+	uses(0x700);
 	REQUIRE(f.fake->Settle());
 	f.fake->Deliver(1, Protocol::Encode(Protocol::RoomWord{ true, false }));
 	f.fake->Deliver(2, Protocol::Encode(Protocol::RoomWord{ false, true }));
@@ -477,6 +577,7 @@ TEST("apart server: the host out last into the new game started together says it
 	Say(f, 2, false, 2);
 	f.fake->Deliver(2, Protocol::Encode(Gate(0x400)));
 	walk(0x600);
+	uses(0x701);
 	REQUIRE(f.fake->Settle());
 	(void)f.fake->Take(1);
 	Say(f, 1, false, 2);
@@ -491,13 +592,26 @@ TEST("apart server: the host out last into the new game started together says it
 		return out;
 	};
 	REQUIRE(f.fake->Settle());
-	CHECK((areasOf(f.fake->Take(1)) == std::vector<std::uint32_t>{ 0x600 }));  // with the world it comes into; it sends no reset
+	const auto toHost = f.fake->Take(1);
+	const auto wallsOf = [](const std::vector<std::vector<std::uint8_t>>& a_packets) {
+		std::vector<std::uint32_t> out;
+		for (const auto& packet : a_packets) {
+			if (Protocol::PeekType(packet) == MT::kUseMarks) {
+				const auto told = Protocol::DecodeUseMarks(packet);
+				std::ranges::transform(told->marks, std::back_inserter(out), &Protocol::UseMark::ref);
+			}
+		}
+		return out;
+	};
+	CHECK((areasOf(toHost) == std::vector<std::uint32_t>{ 0x600 }));  // with the world it comes into; it sends no reset
+	CHECK((wallsOf(toHost) == std::vector<std::uint32_t>{ 0x701 }));
 	f.fake->Deliver(1, Protocol::Encode(Protocol::HostWorld{ 8 }));
 	REQUIRE(f.fake->Settle());
 	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
 	REQUIRE(f.fake->Settle());
 	const auto toCy = f.fake->Take(3);
 	CHECK((areasOf(toCy) == std::vector<std::uint32_t>{ 0x600 }));
+	CHECK((wallsOf(toCy) == std::vector<std::uint32_t>{ 0x701 }));
 	CHECK(CountOf(toCy, MT::kRemoteRefState) == 1);
 }
 
@@ -544,6 +658,38 @@ TEST("apart server: an ask to sleep waits for nobody in their opening, asks them
 	const auto anew = heard(2, State::kAsking, 3);
 	REQUIRE(anew);
 	CHECK(anew->hours == 3);
+}
+
+TEST("apart server: whose each follower is comes with the way back from an opening, and is nobody's in a new world")
+{
+	Server::Options options;
+	options.hostIdentity = 0x4057;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	const auto host = f.Join(1, Fixture::MakeHello("Host", 0x4057));
+	REQUIRE(host);
+	REQUIRE(f.Join(2, Fixture::MakeHello("Friend", 0x2222)));
+	const auto owners = [&](PeerId a_to) -> std::optional<Protocol::FollowerOwners> {
+		const auto packet = f.fake->WaitFor(a_to, Fixture::Type(MT::kFollowerOwners));
+		return packet ? Protocol::DecodeFollowerOwners(*packet) : std::nullopt;
+	};
+	Say(f, 2, true, 1);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Followers{ .ids = { 0x000A2C94 } }));
+	REQUIRE(owners(1));
+	CHECK(!f.fake->WaitFor(2, Fixture::Type(MT::kFollowerOwners), 200ms));
+	Say(f, 2, false, 2);
+	const auto back = owners(2);
+	REQUIRE(back);
+	REQUIRE(back->owners.size() == 1u);
+	CHECK(back->owners[0].id == 0x000A2C94u);
+	CHECK(back->owners[0].player == host->playerId);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::RoomWord{ true, false }));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::RoomWord{ false, true }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::RoomStart{ 0 }));
+	const auto anew = owners(2);
+	REQUIRE(anew);
+	CHECK(anew->owners.empty());
+	REQUIRE(f.fake->WaitFor(2, Fixture::Type(MT::kRoomStart)));
 }
 
 TEST("apart server: a new game started together begins with nothing kept of the world before it")

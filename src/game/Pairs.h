@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/PairRules.h"
 
 #include <functional>
 #include <string>
@@ -17,8 +18,8 @@
 // - Kept here: while an actor is in a pair (its kill move flag, a pair's event lately, or held by one played here) its
 //   graph's events are not sent to the others as actions (EventsStay): every game plays the whole pair itself.
 // - Played: a friend's pair, at the moment its actors are drawn at, on the actors that show both here (a stand-in, a copy;
-//   an NPC this game runs only as the victim of a kill), with the engine's own paired idle (AIProcess::PlayIdle, with the
-//   other actor as its target), when PairRules::Judge says so. While it plays, both are held: the update hooks neither
+//   an NPC this game runs only as the victim of a kill), with the engine's own paired idle (AIProcess::SetupSpecialIdle, with
+//   the other actor as its target and the idle's own conditions not asked again), when PairRules::Judge says so. While it plays, both are held: the update hooks neither
 //   place them nor tell them their walk, and the engine's own update runs for them (Held), until both are out of it.
 // - Held too: a copy (an NPC another game runs) in a pair the engine plays here with one of ours (the victim of our
 //   player's sneak kill or our follower's kill move on an NPC the other game runs, or one handed over mid-move), from the
@@ -26,7 +27,7 @@
 // - Not said: an actor a pair played here holds (it is in a friend's pair), nor one whose kill move flag is up with an
 //   old pair's idle (PairRules::JudgeByFlag).
 //
-// Main thread, but Noted, EventsStay and Held (the graph notify and update hooks, on the game's job threads).
+// Main thread, but Noted, EventsStay, Held and KillBy (the graph notify, update and kill hooks, on the game's job threads).
 namespace Pairs
 {
 	using SendFn = std::function<void(std::vector<std::uint8_t>, bool)>;
@@ -58,6 +59,9 @@ namespace Pairs
 	void Noted(RE::Actor* a_actor, std::string_view a_event);
 	// Whether a_actor's graph events stay in this game now: it is in a pair (any thread; counted).
 	[[nodiscard]] bool EventsStay(RE::Actor* a_actor);
+	// Whose kill move a kill of a_victim by a_attacker is (PairRules::KillMoves: the engine deals it a moment after the
+	// move, its flag down by then). Any thread.
+	[[nodiscard]] PairRules::Whose KillBy(const RE::Actor* a_victim, const RE::Actor* a_attacker);
 	// Whether a_actor is held by a pair played here: not placed by the update hooks, its walk not told, the engine's own
 	// update run for it (any thread).
 	[[nodiscard]] bool Held(const RE::Actor* a_actor);

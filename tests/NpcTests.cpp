@@ -1810,6 +1810,55 @@ TEST("npc rules: a spawn's copy not mirrored is taken away at once, but one just
 	CHECK(SpawnLeaves(Mode::kElsewhere, SPAWN_LEAVE_AFTER));       // through a door for real
 }
 
+TEST("npc rules: a friend's NPC whose own reference is not drawn here is shown by a placed copy, and ours is the one as soon as it is drawn")
+{
+	using namespace NpcRules;
+	// At home far away, in another cell, switched off, dead unseen in our story, or not in memory: a copy, ours left alone.
+	CHECK(WhoShows({}, false) == ShownBy::kPlaced);
+	// Drawn here (we walked into its home, a quest brought it): ours, never two; the copy gives way.
+	CHECK(WhoShows({ .drawn = true }, false) == ShownBy::kOurs);
+	// Its cell is here and its 3D a moment away: no copy placed for that moment.
+	CHECK(WhoShows({ .coming = true }, false) == ShownBy::kWaits);
+	// The copy lies dead here: its body stays, whatever ours does.
+	CHECK(WhoShows({ .drawn = true }, true) == ShownBy::kPlaced);
+	CHECK(WhoShows({ .coming = true }, true) == ShownBy::kPlaced);
+	// Until ours is dead here too: never two bodies of one.
+	CHECK(WhoShows({ .drawn = true, .dead = true }, true) == ShownBy::kOurs);
+	CHECK(WhoShows({ .dead = true }, true) == ShownBy::kPlaced);  // dead in some other cell: it shows nothing here
+}
+
+TEST("npc rules: a friend's NPC that is something else in the friend's game is shown by no placed copy, ours loaded or not")
+{
+	using namespace NpcRules;
+	// Ours, drawn, stands for it unseen.
+	CHECK(WhoShows({ .drawn = true }, false, true) == ShownBy::kOurs);
+	// Ours far away, or being drawn, or a follower's kept apart from the friend's (no longer "drawn" then): the copy goes at once.
+	CHECK(WhoShows({}, false, true) == ShownBy::kNobody);
+	CHECK(WhoShows({ .coming = true }, false, true) == ShownBy::kNobody);
+	// A body lies where it fell.
+	CHECK(WhoShows({}, true, true) == ShownBy::kPlaced);
+	// Itself again: a copy as before.
+	CHECK(WhoShows({}, false, false) == ShownBy::kPlaced);
+}
+
+TEST("npc rules: a placed copy's kill leaves the count of its base's dead as it was, so the one death counts once")
+{
+	using namespace NpcRules;
+	CHECK(DeadCountKept(0, 1) == 0);
+	CHECK(DeadCountKept(4, 5) == 4);
+	CHECK(DeadCountKept(4, 4) == 4);  // the kill did not take, or counted another base
+}
+
+TEST("npc rules: a load-order NPC's placed copy waits through a hand-over, a spawn's does not, and neither stays for one gone far")
+{
+	using namespace NpcRules;
+	CHECK(PlacedWaits(false, Mode::kSilent, PLACED_WAITS - 1ms));
+	CHECK(!PlacedWaits(false, Mode::kSilent, PLACED_WAITS));  // nobody's for long: it goes
+	CHECK(!PlacedWaits(true, Mode::kSilent, 0ms));            // a summon left to itself would fight us
+	CHECK(!PlacedWaits(false, Mode::kFar, 0ms));              // its runner went far away with it
+	CHECK(!PlacedWaits(false, Mode::kElsewhere, 0ms));        // through a door
+}
+
 TEST("npc rules: a let-go copy's graph is reset only once our player has been in the world LOAD_SETTLE")
 {
 	using namespace NpcRules;

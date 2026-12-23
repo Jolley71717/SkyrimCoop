@@ -193,13 +193,14 @@ namespace NewGame
 	{
 		beginning = false;
 		watch.Loading();
-		together.Loading(WorldRecord::Number());
+		WorldRecord::ForgetSaid();
 	}
 
-	void Loaded()
+	void Loaded(bool a_worked)
 	{
-		if (together.Loaded(WorldRecord::Number())) {
-			logs::info("NewGame: the loaded save is of another world than the new game begun together: the session's world is not its own");
+		if (together.Loaded(a_worked, a_worked ? WorldRecord::SaidNumber() : WorldRecord::World())) {
+			logs::info("NewGame: {}: the session's world is not its own",
+				a_worked ? "the loaded save is of another world than the new game begun together" : "the load failed, and the new game begun together is gone");
 		}
 	}
 
@@ -217,6 +218,12 @@ namespace NewGame
 		facts.canMove = !controls || controls->IsMovementControlsEnabled();
 		const bool was = watch.In();
 		const bool now = watch.Step(facts, Clock::now());
+		if (facts.inWorld && together.WantsWorld()) {
+			together.World(WorldRecord::World());
+		}
+		if (facts.inWorld && !now) {
+			together.Out();
+		}
 		beginning = beginning && now && !facts.inWorld;
 		if (now && facts.inWorld && facts.stage != saidStage) {
 			saidStage = facts.stage;
@@ -237,7 +244,7 @@ namespace NewGame
 
 	bool PlayedTogether()
 	{
-		return (together.On() && watch.PlayedOut()) || watch.SameWorld();
+		return OpeningRules::JoinsSession(watch, together);
 	}
 
 	std::string Command(std::string_view a_args)

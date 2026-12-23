@@ -122,7 +122,9 @@ TEST("use: a use lending an item of no base or no count, past MAX_LENT, or cut s
 
 TEST("use: what a use did goes in batches, its player named on the way back; a bad batch is not read")
 {
-	const auto said = Batch(0, 4, { Anim(CLAW_DOOR, "Open", 120), Toggle(WALL, UseEffect::kDisable, 900), Toggle(RING, UseEffect::kEnable, 901) });
+	auto said = Batch(0, 4, { Anim(CLAW_DOOR, "Open", 120), Toggle(WALL, UseEffect::kDisable, 900), Toggle(RING, UseEffect::kEnable, 901) });
+	said.effects[0].cell = 0x00013A7C;
+	said.effects[1].quest = true;
 	const auto packet = Protocol::Encode(said);
 	CHECK(Protocol::PeekType(packet) == MT::kUseEffects);
 	const auto back = Protocol::DecodeUseEffects(packet);
@@ -530,13 +532,16 @@ TEST("use: what happens near a watched use is its effect, sent every SEND_EVERY 
 	REQUIRE(first[0].effects.size() == 1);
 	CHECK(first[0].effects[0] == Anim(RING, "Ring1Turn", 120));
 
-	CHECK(capture.Add(1, WALL, UseEffect::kDisable, "", t0 + milliseconds(900)));
+	CHECK(capture.Add(1, WALL, UseEffect::kDisable, "", t0 + milliseconds(900), 0x00013A7C, true));
 	CHECK(capture.Due(t0 + milliseconds(800)).empty());  // 300 ms after the last batch
 	CHECK(capture.Add(1, CLAW_DOOR, UseEffect::kAnim, std::string(100, 'o'), t0 + seconds(9)));
 	const auto last = capture.Due(t0 + UseRules::WATCH_FOR);  // the watch ended: all it holds, then it is forgotten
 	REQUIRE(last.size() == 1);
 	REQUIRE(last[0].effects.size() == 2);
-	CHECK(last[0].effects[0] == Toggle(WALL, UseEffect::kDisable, 900));
+	auto wall = Toggle(WALL, UseEffect::kDisable, 900);
+	wall.cell = 0x00013A7C;
+	wall.quest = true;
+	CHECK(last[0].effects[0] == wall);
 	CHECK(last[0].effects[1].event.size() == Protocol::MAX_ANIM_EVENT);
 	CHECK(last[0].effects[1].atMs == 9000);
 	CHECK(!capture.Active(t0 + UseRules::WATCH_FOR));
@@ -608,6 +613,8 @@ TEST("use: a friend's effect our own run of the use did too is matched, and not 
 	mirror.Heard(Batch(2, 7, { Anim(RING, "Ring1Turn", 100), Anim(CLAW_DOOR, "Open", 2000) }), t0 + milliseconds(600));
 	CHECK(mirror.heard == 2);
 	CHECK(mirror.Waiting() == 2);
+	CHECK(mirror.Awaits(RING));
+	CHECK(!mirror.Awaits(WALL));
 
 	mirror.Own(RING, "Ring1Turn", t0 + milliseconds(150));    // our stand-in's run turned the ring
 	mirror.Own(CLAW_DOOR, "Open", t0 + milliseconds(1900));   // and dropped the door
@@ -618,6 +625,8 @@ TEST("use: a friend's effect our own run of the use did too is matched, and not 
 	CHECK(mirror.matched == 1);
 	CHECK(mirror.Due(t0 + milliseconds(3500)).empty());
 	CHECK(mirror.matched == 2);
+	CHECK((mirror.TakeMatched() == std::vector{ Anim(RING, "Ring1Turn", 100), Anim(CLAW_DOOR, "Open", 2000) }));  // this world has them
+	CHECK(mirror.TakeMatched().empty());
 	CHECK(mirror.toMake == 0);
 	CHECK(mirror.Waiting() == 0);
 	CHECK(mirror.doubled == 0);

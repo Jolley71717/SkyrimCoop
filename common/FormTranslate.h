@@ -46,11 +46,13 @@
 //   number): the reader shows it by the speaker's name, as text; a talk with an NPC (kTalk) or its answer (kTalkAnswer)
 //   whose NPC has none is not sent (kDrop): that NPC is that game's own.
 // - an item lent with a mechanism's use (kActivate, kRemoteActivate) whose base has no ID is left out (the reader can't
-//   lend what it lacks); what a use did (kUseEffects, kRemoteUseEffects): an effect whose reference has none is left out,
+//   lend what it lacks); what a use did (kUseEffects, kRemoteUseEffects, kPieceChanges): an effect whose reference has none is left out,
 //   the mechanism becomes 0, and a batch left with no effect is not sent (kDrop).
 // - a pickup (kPickups, kRemotePickups) whose reference or base has no ID on the other side is left out (a mod's item or
 //   plant some game lacks is that game's own), and a batch left with none is not sent (kDrop).
 // - a door's or a trap's cell (RefState::cell, Trap::cell) with no ID on the other side is none (0) there: the word stands.
+// - a use's effect's cell and a kept piece's (UseEffect::cell, UseMark::cell) with none is none there too; a kept piece
+//   (kHostMarks, kUseMarks, kPieceMarks) whose reference has none is left out, and a batch left with none is not sent.
 // - a door of the host's record (kHostRefs) whose reference has none is left out, and a batch left with none is not sent.
 // - a trap (kTraps, kRemoteTraps, kHostTraps) whose reference or base has no ID on the other side is left out (a mod's trap some game
 //   lacks is that game's own), and a batch left with none is not sent (kDrop).
@@ -152,6 +154,8 @@ namespace FormTranslate
 		case MT::kHover:
 		case MT::kNpcRace:
 		case MT::kAllies:
+		case MT::kFollowers:
+		case MT::kFollowerOwners:
 		case MT::kPlayerHits:
 		case MT::kNpcMinds:
 		case MT::kDragonAttacks:
@@ -180,12 +184,16 @@ namespace FormTranslate
 		case MT::kTalkAnswer:
 		case MT::kUseEffects:
 		case MT::kRemoteUseEffects:
+		case MT::kPieceChanges:
 		case MT::kPickups:
 		case MT::kRemotePickups:
 		case MT::kTraps:
 		case MT::kRemoteTraps:
 		case MT::kTriggersDone:
 		case MT::kHostTriggers:
+		case MT::kHostMarks:
+		case MT::kUseMarks:
+		case MT::kPieceMarks:
 		case MT::kHostRefs:
 		case MT::kHostTraps:
 		case MT::kHostForgot:
@@ -458,6 +466,28 @@ namespace FormTranslate
 			} else if (a_ctx.changed) {
 				a_ctx.out.kind = Result::Kind::kChanged;
 				a_ctx.out.packet = Protocol::Encode(*msg);
+			}
+		}
+
+		// The pieces uses switched or moved: those whose reference has an ID on the other side (none left is kDrop).
+		inline void ApplyUseMarks(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
+		{
+			auto msg = Protocol::DecodeUseMarks(a_packet);
+			if (!msg) {
+				return;
+			}
+			a_ctx.Entries(msg->marks, [&](Protocol::UseMark& a_mark) {
+				if (!a_ctx.Key(a_mark.ref)) {
+					return false;
+				}
+				a_ctx.Detail(a_mark.cell);
+				return true;
+			});
+			if (msg->marks.empty()) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+			} else if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg, a_type);
 			}
 		}
 
@@ -748,6 +778,7 @@ namespace FormTranslate
 			kept.reserve(msg->effects.size());
 			for (auto& effect : msg->effects) {
 				if (a_ctx.Key(effect.ref)) {
+					a_ctx.Detail(effect.cell);
 					kept.push_back(std::move(effect));
 				}
 			}
@@ -1085,6 +1116,11 @@ namespace FormTranslate
 		case MT::kHostRefs:
 			detail::ApplyHostRefs(a_packet, ctx);
 			break;
+		case MT::kHostMarks:
+		case MT::kUseMarks:
+		case MT::kPieceMarks:
+			detail::ApplyUseMarks(a_packet, ctx, *type);
+			break;
 		case MT::kHostForgot:
 			detail::ApplyHostForgot(a_packet, ctx);
 			break;
@@ -1365,6 +1401,15 @@ namespace FormTranslate
 			detail::Apply<Protocol::DragonsUp>(a_packet, ctx, Protocol::DecodeDragonsUp,
 				[&](Protocol::DragonsUp& a_msg) { ctx.Entries(a_msg.dragons, [&](Protocol::DragonUp& a_up) { return ctx.Npc(a_up.key); }); });
 			break;
+		// Followers: one of a plugin the other side lacks is that game's own.
+		case MT::kFollowers:
+			detail::Apply<Protocol::Followers>(a_packet, ctx, Protocol::DecodeFollowers,
+				[&](Protocol::Followers& a_msg) { ctx.Entries(a_msg.ids, [&](std::uint32_t& a_id) { return ctx.Key(a_id); }); });
+			break;
+		case MT::kFollowerOwners:
+			detail::Apply<Protocol::FollowerOwners>(a_packet, ctx, Protocol::DecodeFollowerOwners,
+				[&](Protocol::FollowerOwners& a_msg) { ctx.Entries(a_msg.owners, [&](Protocol::FollowerOwner& a_one) { return ctx.Key(a_one.id); }); });
+			break;
 		// What an NPC did to a player, or the sender itself (no NPC to translate): one by an NPC the other side lacks, or of a magic item it lacks (a mod's spell), is left
 		// out; a source it lacks becomes none.
 		case MT::kPlayerHits:
@@ -1481,6 +1526,7 @@ namespace FormTranslate
 			break;
 		case MT::kUseEffects:
 		case MT::kRemoteUseEffects:
+		case MT::kPieceChanges:
 			detail::ApplyUseEffects(a_packet, ctx, *type);
 			break;
 		case MT::kPickups:

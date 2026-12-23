@@ -555,6 +555,11 @@ TEST("loot scope: every container and every dead actor's body shares its plain i
 		CHECK(Of(CHEST, Item{ .kind = kind }, false) == Scope::kShared);
 	}
 	CHECK(Of(LIVING, GOLD, false) == Scope::kLiving);
+	// A player's follower, or one that died as one: what they carry is their owner's, body and pockets.
+	CHECK(Of(Holder{ .kind = HolderKind::kActor, .follower = true }, GOLD, false, true) == Scope::kFollower);
+	CHECK(Of(Holder{ .kind = HolderKind::kActor, .dead = true, .follower = true }, SWORD, false) == Scope::kFollower);
+	CHECK(Judge(true, Holder{ .kind = HolderKind::kActor, .dead = true, .follower = true }, SWORD, false).verdict == Verdict::kSkip);
+	CHECK(!Countable(true, Holder{ .kind = HolderKind::kActor, .dead = true, .follower = true }));
 	CHECK(Of(Holder{ .kind = HolderKind::kContainer, .vendor = true }, GOLD, false) == Scope::kVendor);
 	CHECK(Of(CHEST, GOLD, true) == Scope::kBarter);
 	CHECK(Of(Holder{ .kind = HolderKind::kContainer, .runtime = true }, GOLD, false) == Scope::kRuntimeHolder);

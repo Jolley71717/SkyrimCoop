@@ -89,7 +89,6 @@ public:
 		Judge(a_now);
 	}
 
-	// A new session.
 	// The world is another: an ask that stands ends for all who heard it (nobody else would tell them), and nobody of the old one
 	// is in the book any more. What is said of it goes out with the next Take.
 	void NewWorld(Clock::time_point a_now)
@@ -103,6 +102,7 @@ public:
 		out = std::move(said);
 	}
 
+	// A new session.
 	void Clear()
 	{
 		players.clear();

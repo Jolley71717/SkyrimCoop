@@ -37,9 +37,13 @@ namespace WorldObjects
 
 	// The host's own record's words this world does not have yet (WorldRecord): applied once their references load.
 	void Owed(const std::vector<Protocol::RefState>& a_states);
+	// The host's own record's words, told to the session just now: this world's (OldWords.h).
+	void Said(const std::vector<Protocol::RefState>& a_states);
 	// Of the host's doors its record is about to tell: those that read otherwise now (a quest locked one while our player was
 	// elsewhere), as they read. The open state is read only of one with its 3D; one not in memory is left out.
 	[[nodiscard]] std::vector<Protocol::RefState> AsTheyAre(const std::vector<Protocol::RefState>& a_states);
+	// ... and of the pieces its record tells: those in memory that read switched otherwise, that part alone.
+	[[nodiscard]] std::vector<Protocol::UseMark> AsTheyAre(const std::vector<Protocol::UseMark>& a_marks);
 	// Doors our game put back as they were made, the server told: the session has no word on them, so the next change is news.
 	void Forgotten(const std::vector<std::uint32_t>& a_refs);
 	// The host is in another world: the session's words were the last one's, and are asked for afresh.
@@ -56,6 +60,10 @@ namespace WorldObjects
 	// ... and what a friend's use did in their game (kRemoteUseEffects): made here where our stand-in's use did not
 	// (docs/DESIGN.md, "What a use did"; the rules are src/game/UseRules.h).
 	void HeardEffects(const Protocol::UseEffects& a_effects);
+	// ... and the last word on pieces uses switched or moved (kUseMarks, or the host's own record's owed ones): made here
+	// quietly, now or once each is loaded, where this world does not have it already.
+	// a_followed: pieces that changed later in a friend's game (kPieceMarks); an animation of one loaded here is its own script's.
+	void HeardMarks(const Protocol::UseMarks& a_marks, bool a_followed = false);
 
 	// Whether our player holds a_base on loan for a friend's use now (UseRules::Loans): a script's move of it is the friend's
 	// own move, which their game says, and getting it is no reward. Any thread.
@@ -85,8 +93,9 @@ namespace WorldObjects
 	void Refused(const Protocol::RefRefusal& a_refusal);
 
 	// A save was loaded or a new game started: its doors are as that world has them, so every word of the session is
-	// asked for again and applied in full.
-	void AfterLoad();
+	// asked for again and applied in full. a_other: our game hosts and this is another world (WorldRecord.h):
+	// the session's words are the last world's, not asked for and never made in this one.
+	void AfterLoad(bool a_other);
 
 	// The session ended.
 	void Clear();

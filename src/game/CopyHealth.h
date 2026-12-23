@@ -36,9 +36,9 @@
 //   player's goes to the runner as a killing blow of all it stood at (Seen::heldByUs), and the copy dies when the
 //   runner's death comes. A copy that died here first would run its own death scripts at once (a dragon's soul given,
 //   its skin turned to bones; a kill counted; a quest's stage) for an NPC that may live on, and be raised after.
-//   Our player's kill move is the one kill a copy takes here first (the paired move needs its victim to die): its
-//   killing blow goes as at least all it stood at. A copy the runner's death reaches is killed here, after any kill move
-//   it is in.
+//   A kill move of ours is the one kill a copy takes here first (the paired move needs its victim to die): our player's
+//   killing blow goes as at least all it stood at; that of an NPC we run (Seen::killedByOurNpc) as a death that names
+//   nobody. A copy the runner's death reaches is killed here, after any kill move it is in.
 // No game here: tests/NpcCombatTests.cpp.
 namespace CopyHealth
 {
@@ -76,6 +76,7 @@ namespace CopyHealth
 		float floor = 0;
 		std::optional<OurDamage> ourDamage;
 		bool  killedByUs = false;
+		bool  killedByOurNpc = false;  // dead of the kill move of an NPC this game runs (PairRules::KillMoves)
 		bool  heldByUs = false;    // our player's blow would have killed it here since the last look, and it was held (DiesHere)
 		bool  heldScript = false;  // a kill of it here that no blow explains (a script's, the console's) is owed (HeldKills)
 		bool  heldEssential = false;  // that kill was a KillEssential: it was essential here until the kill (HeldKills)
@@ -109,7 +110,8 @@ namespace CopyHealth
 	}
 
 	// Whether a copy of an NPC another game runs may die here: on its runner's word (or the session's: it is dead in the
-	// session), or in our player's kill move with it (the paired move kills its victim; its killing blow is sent). Any
+	// session), or in a kill move of ours with it (our player's, or an NPC's this game runs: the paired move kills its
+	// victim, and its runner is told). Any
 	// other kill (a blow, a fall, a script's) is held: the copy is left at one point of health. A friend's companion dies
 	// of no kill move of ours either: friendly fire is off (DamageRules).
 	[[nodiscard]] constexpr bool DiesHere(bool a_onRunnersWord, bool a_inOurKillMove, bool a_friendsCompanion = false)
@@ -316,7 +318,13 @@ namespace CopyHealth
 				// death, is fresh): the killing blow goes as at least all it stood at, once, so it dies in its runner's game
 				// too. Killed by anything else: its runner's game deals that, or the copy is raised.
 				const auto left = Expected().value_or(a_seen.share);
-				const bool saveSays = a_hostsSave && !seenAlive && word.has_value();
+				if (!killBooked && a_seen.killedByOurNpc) {
+					// Our NPC's kill move: no blow of our player's, so its runner hears it as a death that names nobody.
+					killBooked = true;
+					++a_counts.scriptKills;
+					return book((std::max)(left, a_seen.floor), Protocol::kHitScript | Protocol::kHitKillMove);
+				}
+				const bool saveSays = a_hostsSave && !SeenAlive() && word.has_value();
 				const bool ourKill = ours || a_seen.killedByUs;
 				if (!killBooked && (ourKill || saveSays) && left > 0.0f) {
 					killBooked = true;
@@ -426,11 +434,29 @@ namespace CopyHealth
 			return { .what = Do::kSet, .share = expected };
 		}
 
-		[[nodiscard]] bool SeenAlive() const { return seenAlive; }
+		[[nodiscard]] bool SeenAlive() const { return seenAlive || raised; }
+
+		// The actor that shows a load-order NPC at this look (its form id): this game's own, or a copy placed for it while ours
+		// is elsewhere (NpcRules::WhoShows). Another one than at the last look, however long ago and whatever took that one away
+		// (a door, a save, ours drawn here): what was seen of the one says nothing of the other. Our own, dead in our save, was
+		// not alive here because the copy was. Its runner's word and our hits on their way stay.
+		void ShownBy(std::uint32_t a_actor)
+		{
+			const auto was = std::exchange(shownBy, a_actor);
+			if (was == 0 || was == a_actor) {
+				return;
+			}
+			seenAlive = false;
+			killBooked = false;
+			deadSince.reset();
+			killTried.reset();
+			changeSince.reset();
+			setOwed = true;
+		}
 
 		// The session raised it (its runner says it lives after the session had it dead): a body here is raised as any
 		// copy whose runner's NPC lives, in the host's game too (the save's death there was the session's, now ended).
-		void SessionRaised() { seenAlive = true; }
+		void SessionRaised() { raised = true; }
 
 	private:
 		struct Flying
@@ -454,7 +480,9 @@ namespace CopyHealth
 		std::vector<Flying>              inFlight;
 		bool                             runnerDead = false;
 		bool                             setOwed = false;
-		bool                             seenAlive = false;
+		bool                             seenAlive = false;   // the actor that shows it now, alive here
+		bool                             raised = false;      // by the session (SessionRaised)
+		std::uint32_t                    shownBy = 0;         // the actor that showed it at the last look
 		bool                             killBooked = false;  // dead here: our killing blow went (once a death)
 		std::optional<std::uint32_t>     heldKill;  // alive here: our held killing blow on its way (its number)
 		std::optional<std::uint32_t>     scriptKill;  // of them, a held kill no blow explains (kHitScript)

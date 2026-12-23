@@ -25,6 +25,7 @@
 #include "game/NpcSync.h"
 #include "game/Pairs.h"
 #include "game/Knocks.h"
+#include "game/OutOfSight.h"
 #include "game/Party.h"
 #include "game/RaceMenu.h"
 #include "game/PlayerHits.h"
@@ -1833,6 +1834,11 @@ namespace RemotePlayers
 			// A getting up asked for by the furniture tick is started here, in the actor's own update, on its thread (its
 			// sit state shares a word with states the update writes): every actor kind, stand-in or copy (Furniture.h).
 			Furniture::BeforeUpdate(a_this);
+			// One of ours out of sight does nothing while they are (OutOfSight.h).
+			if (OutOfSight::Has(a_this->GetFormID())) {
+				a_this->UpdateNoAI(a_delta);
+				return;
+			}
 			if (!Watching()) {
 				originalUpdate(a_this, a_delta);
 				return;

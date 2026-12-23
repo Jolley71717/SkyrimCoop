@@ -136,9 +136,9 @@ namespace OpeningRules
 	};
 
 	// Whether the new game we are in was started from the waiting room: its world is the others' too, so what the session
-	// knows stands when our player comes out of the opening. Of that world alone: a load of another one ends it, a load of the
-	// same (a death in the opening) does not. A world is told by its number (WorldRecord::Number), and a loaded save's is known
-	// only once the save has been read.
+	// knows stands when our player comes out of the opening. Of that world alone, told by its number (WorldRecord::World): a
+	// load of the same (a death in the opening) keeps it. In another world it doesn't count, and is over for good once our
+	// player is out in that one, for the session is told of it anew then; loaded back before that, it counts again.
 	class Together
 	{
 	public:
@@ -146,20 +146,40 @@ namespace OpeningRules
 		void Set(bool a_together)
 		{
 			on = a_together;
-			before.reset();  // a load that never came
+			away = false;
+			began.reset();
 		}
-		// A save is about to load over the world of that number, and is read.
-		void Loading(std::uint64_t a_world) { before = before.value_or(a_world); }
-		// Whether this ended it.
-		bool Loaded(std::uint64_t a_world)
+		// Whether its world's number is still to be taken, from the first look at our player in it.
+		[[nodiscard]] bool WantsWorld() const { return on && !away && !began; }
+		void               World(std::uint64_t a_world) { began = WantsWorld() ? a_world : began; }
+		// A load is over. a_worked: a save is in; a_world: the number that save itself says, or, when the load
+		// failed, the one our game is in still. A save that says none ends it: every save of the game begun together says its
+		// own, and what number it goes on with is no word on whose world it is. Whether it counted before and no more.
+		bool Loaded(bool a_worked, std::uint64_t a_world)
 		{
-			const auto was = std::exchange(before, std::nullopt);
-			return was && *was != a_world && std::exchange(on, false);
+			const bool was = On();
+			on = on && (!a_worked || a_world != 0);
+			away = on && a_world != began;
+			return was && !On();
 		}
-		[[nodiscard]] bool On() const { return on; }
+		// Our player is out of the opening and in a world (never at the main menu): another one ends it for good.
+		void Out()
+		{
+			on = On();
+			away = false;
+		}
+		[[nodiscard]] bool On() const { return on && !away; }
 
 	private:
 		bool                         on = false;
-		std::optional<std::uint64_t> before;  // the world a load under way began in
+		bool                         away = false;  // another world is loaded over it
+		std::optional<std::uint64_t> began;         // the number of the world it began
 	};
+
+	// Whether the world our player came into out of an opening is the others' too. Only asked, and it changes nothing: the
+	// main menu ends an opening as well, with no world to be out in (Together::Out).
+	[[nodiscard]] inline bool JoinsSession(const Watch& a_watch, const Together& a_together)
+	{
+		return a_watch.SameWorld() || (a_together.On() && a_watch.PlayedOut());
+	}
 }

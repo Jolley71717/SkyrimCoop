@@ -19,11 +19,13 @@
 #include "game/Chat.h"
 #include "game/Damage.h"
 #include "game/FaceHook.h"
+#include "game/Followers.h"
 #include "game/Furniture.h"
 #include "game/NewGame.h"
 #include "game/HelpBoxes.h"
 #include "game/Keeps.h"
 #include "game/FriendMarkers.h"
+#include "game/HostWorld.h"
 #include "game/LooseObjects.h"
 #include "game/GameThread.h"
 #include "game/LoadOrder.h"
@@ -208,13 +210,15 @@ namespace
 		SkillXp::ForgetWorld();
 		PlayerHits::ForgetWorld();
 		Beasts::ForgetWorld();
+		Followers::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
 		SharedRolls::AfterLoad();
 		Conversations::BeforeLoad();
-		WorldRecord::NewGame();
-		WorldObjects::AfterLoad();
+		HostWorld::New();
+		const bool other = WorldRecord::NewGame();
+		WorldObjects::AfterLoad(other);
 		QuestSync::AfterLoad();
 		QuestRewards::AfterLoad();
 		WorldClock::AfterLoad();
@@ -224,7 +228,7 @@ namespace
 		DropSync::NewGame();
 		MapShare::AfterLoad();
 		Pickups::NewGame();
-		Traps::NewGame();
+		Traps::AfterLoad(other);
 		CheckSteam();
 	}
 
@@ -252,6 +256,9 @@ namespace
 		if (mainMenuSince) {
 			mainMenuSince = false;
 			NewWorld("in a world from the main menu with no save loaded: a coc");
+		}
+		if (!loadingSave) {
+			HostWorld::Playing();
 		}
 	}
 
@@ -394,6 +401,7 @@ namespace
 			logs::warn("NPCs: copies of the NPCs this game runs show no actions in the others' games (the graph notify is not hooked)");
 		}
 		SharedRolls::Install();  // levelled NPCs rolled alike in every game of a session (says why if not)
+		Followers::Install();  // ours of a friend's follower out of sight while a copy shows them (says why if not)
 		Reactions::Install();  // our player's hits, for the copies' hit reactions they cause
 		PlayerHits::Install();  // a copy's melee blow lands only on a player it fights here (says why if not)
 		Minds::Install();  // the check of a magic effect that holds in another game already (says why if not)
@@ -460,6 +468,7 @@ namespace
 				}
 			}
 			NewGame::Loading();  // whether it is in the opening is read once it is up
+			HostWorld::Loading(MessageText(a_msg));  // whose save it is
 			PathTo::ForgetWorld("a load");  // the player let go: never AI-driven into the loaded world
 			Riding::ForgetWorld();
 			Furniture::ForgetWorld();
@@ -479,6 +488,7 @@ namespace
 			SkillXp::ForgetWorld();
 			PlayerHits::ForgetWorld();
 			Beasts::ForgetWorld();  // an NPC changed for a friend's game: its record is its own again before the load
+			Followers::BeforeLoad();  // undone in this world first: a load that fails leaves it standing
 			NpcSync::ForgetWorld();
 			Crime::ForgetWorld();
 			RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
@@ -489,6 +499,7 @@ namespace
 			Conversations::BeforeLoad();      // friends' lines' sounds and subtitles go with the world
 			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
+		{
 			HangWatch::SetSaveOrLoad(HangWatch::Phase::kPlay);
 			mainMenuSince = false;
 			loadingSave = false;
@@ -496,9 +507,9 @@ namespace
 			logs::info("Load: {}", a_msg->data ? "done" : "failed");
 			SharedRolls::AfterLoad();
 			RemotePlayers::AfterLoad();  // any stand-in the save brought back goes
-			WorldRecord::AfterLoad();    // the save's record of its doors and traps: the host's is told afresh
-			NewGame::Loaded();           // ... and which world it is: another one is not the new game begun together
-			WorldObjects::AfterLoad();   // the loaded world's doors are the save's: the session's words are asked for again
+			const bool other = WorldRecord::AfterLoad(HostWorld::Loaded(a_msg->data != nullptr), Session::Active());  // we host and this is another world: the session's doors and traps are not its
+			NewGame::Loaded(a_msg->data != nullptr);  // which world the save says it is: another one, or none said, is not the new game begun together
+			WorldObjects::AfterLoad(other);  // the loaded world's doors are the save's: the session's words are asked for again
 			Keeps::AfterLoad();          // the script engine's functions that take from our player are asked about again
 			QuestSync::AfterLoad();      // ... and its quests: the host says them again, a friend asks for the session's
 			QuestRewards::AfterLoad();   // ... and its quest rewards: what our player got before is of another world
@@ -509,9 +520,10 @@ namespace
 			DropSync::AfterLoad();       // ... and its dropped items: the save's record, told to the session
 			MapShare::AfterLoad();       // what the session found goes on the loaded save's map
 			Pickups::AfterLoad();        // ... and what players took from the world: the session's asked for again
-			Traps::AfterLoad();          // ... and its traps: the session's words asked for again
+			Traps::AfterLoad(other);     // ... and its traps: the session's words asked for again
 			CheckSteam();
 			break;
+		}
 		case SKSE::MessagingInterface::kNewGame:
 			mainMenuSince = false;
 			NewGame::Began();  // in the opening from its first frame
@@ -532,6 +544,7 @@ namespace
 			Beasts::BeforeSave();   // the records of NPCs changed for a friend's game are their own in every save
 			Changes::BeforeSave();  // nothing of ours on NPCs kept unseen for a friend's game
 			LootSync::BeforeSave(MessageText(a_msg));  // our takes since the frame read while the spawns' bodies they came from are here
+			Followers::BeforeSave();  // none told to wait or counted as hired for a friend is saved so
 			NpcSync::BeforeSave();  // copies of spawns first: the stand-ins' save guard names them
 			WorldObjects::BeforeSave();  // what was lent to a stand-in for a friend's use is taken back first
 			Duels::BeforeSave();  // what a duel's foe left burning on our player ends: none is in the save
@@ -624,6 +637,7 @@ namespace
 		SkillXp::ForgetWorld();
 		PlayerHits::ForgetWorld();
 		Beasts::ForgetWorld();
+		Followers::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
@@ -689,8 +703,8 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 647 bytes today, 103 + 33 + 34 + 34 + 42
-	// + 28 + 28 + 42 + 14 + 14 + 28 + 70 + 134 + 43, by part in docs/PROTOCOL-049.md, "The trampoline"; the hooks of tables
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 775 bytes today, 103 + 33 + 34 + 34 + 42
+	// + 28 + 28 + 42 + 14 + 14 + 28 + 70 + 134 + 43 + 114 + 14, by part in docs/PROTOCOL-049.md, "The trampoline"; the hooks of tables
 	// need none. Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(1024);

@@ -26,15 +26,15 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 175, 176 | Duels | `kDuel`, `kDuelNews` |
 | 177 to 179 | free | |
 | 180 to 183 | The host's world remembered, for who joins later | `kHostRefs`, `kHostTraps`, `kHostWorld`, `kHostForgot` |
-| 184 | Levers and pillars of the host's world | kept: `kHostMarks`, not merged yet |
+| 184 | Levers and pillars of the host's world | `kHostMarks` |
 | 185 to 188 | Asking before a player joins | `kJoinRule`, `kJoinWait`, `kJoinRequests`, `kJoinAnswer` |
 | 189 to 194 | free | |
-| 195, 196 | Levers and pillars moved by a use | kept: `kUseMarks`, `kPieceChanges`, not merged yet; 197 to 199 kept for them |
+| 195 to 197 | Levers and pillars moved by a use | `kUseMarks`, `kPieceChanges`, `kPieceMarks`; 198 and 199 kept for them |
 | 200 to 204 | Sleep and wait together | `kRestAsk`, `kRestAnswer`, `kRestSelf`, `kRestDo`, `kRestState` |
 | 205, 206 | Pings and shared waypoints | `kPing`, `kWaypoint` |
 | 207 to 209 | free | |
 | 210 to 212 | Text chat | `kChat`, `kRemoteChat`, `kChatRefused`; 213 and 214 kept for it |
-| 215, 216 | Followers | kept: not merged yet |
+| 215, 216 | Followers | `kFollowers`, `kFollowerOwners` |
 | 217 to 219 | free | |
 | 220, 221 | Beast forms | `kHover`, `kNpcRace` |
 | 222 to 224 | free | |
@@ -47,7 +47,7 @@ Every new type is either the session's or the world's: a player in their own ope
 
 ### What ends what the server keeps of a world
 
-- `kHostWorld` (182) says which world the host's game is in, at its welcome and after each load. Another number than the last one clears the doors, the traps and the trigger areas; the same number (an older save of the same world) keeps all three.
+- `kHostWorld` (182) says which world the host's game is in, at its welcome and after each load. Another number than the last one clears the doors, the traps, the trigger areas and the pieces uses moved (levers, pillars, walls); the same number (an older save of the same world) keeps them all. A save that says no number goes on with the one running, but ends a new game begun together.
 - `kQuestReset` clears the quests, their runs and the gifts of quests' objects. It no longer clears the trigger areas: they follow the doors. After each reset the server sends the host `kTriggersDone` with the session's list, and its game keeps those its save lacks as areas its player has not had yet. A reset that came with another world also drops the walks said between that number and the reset, and a friend's walks until their game has said it heard it (`kQuestResetSeen`).
 - A friend's game forgets the areas it missed at `kHostWorld`, not at `kQuestReset`.
 - `kRoomStart` (106) clears everything kept of the world, and which world it was. A host that comes out of the opening of that new game sends its number and its quests but no reset, so what friends did there before it stays.
@@ -60,7 +60,7 @@ Every new type is either the session's or the world's: a player in their own ope
 | `ClaimWhy` | 7 `kChange` | Changed targets |
 | `PlayerStatus` flags | `1 << 2` `kStatusOpening` | Catch-up XP |
 | `PlayerStatus` flags | `1 << 3` `kStatusInMenu` | NPCs of a player whose world a menu has stand still |
-| `NpcDeath` flags | `1 << 1` | Followers: kept, not merged yet |
+| `NpcDeath` flags | `1 << 1` | Followers: a follower's death (`kDeathFollower`) |
 
 `CLAIM_WHY_COUNT` is 8. A guard in a scene of the game that runs it (`kScene`) is given up for a fight alone, not for a crime or a changed target.
 
@@ -81,7 +81,7 @@ Each has a tag of its own (a test looks at that). All numbers are little-endian.
 | `SKGF` | 1 | `QuestGifts::COSAVE_GIFTS` | gifts of quests' objects our player had, and those that wait |
 | `SKRL` | 1 | `SharedRolls::COSAVE_HARDER` | NPCs rolled above our player's level, to be put back (docs/DESIGN.md, "Shared enemy rolls") |
 | `SKGV` | 1 | `SharedRolls::COSAVE_GIFTS` | levelled NPCs our player gave to or took from |
-| `SKWD` | 2 (1 is still read) | `WorldRecord::COSAVE_WORLD` | the host's doors and traps (version 1), and after them the areas set off (version 2): a count (4), then for each its reference (4) and its cell (4; 0: set off by the group, not started in this world), oldest first, at most 8192. Version 1 is still read and has no areas. This layout must not change |
+| `SKWD` | 3 (1 and 2 are still read) | `WorldRecord::COSAVE_WORLD` | the host's doors and traps (version 1), and after them the areas set off (version 2): a count (4), then for each its reference (4) and its cell (4; 0: set off by the group, not started in this world), oldest first, at most 8192; and last the pieces uses moved (version 3): a count (4), then for each its reference (4), its cell (4), enabled or not (1), which parts are owed (1), its last animation's length (1) and name, oldest first, at most 4096. Version 1 has neither areas nor pieces, version 2 no pieces. This layout must not change |
 
 ## The trampoline
 
@@ -103,6 +103,8 @@ Every hook put in the game's code takes room from one trampoline, made once (`sr
 | Crime | two entries: 5 and 9 bytes, and 28 each | 33 + 37 = 70 |
 | SharedRolls | seven calls, one entry: 8 + 28 | 98 + 36 = 134 |
 | WorldRecord | one entry: 15 + 28 | 43 |
-| **All** | | **647** |
+| OutOfSight | three entries: 5, 5 and 6 bytes, and 28 each; a call | 33 + 33 + 34 + 14 = 114 |
+| Followers | a call | 14 |
+| **All** | | **775** |
 
 Each is the most either version of the game takes.

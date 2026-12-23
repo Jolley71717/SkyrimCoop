@@ -414,5 +414,9 @@ namespace Text
 		{ "players.what", "Mute a player to stop seeing what they type. It lasts until this session ends or you restart your game." },
 		{ "players.muted", "Muted" },
 		{ "players.mute.what", "Mute this player for yourself, or see what they type again. They are not told." },
+		// --- Followers (src/game/Followers.cpp): a friend has the same follower as we do, so ours waits (the follower's name,
+		// then the friend's, or talk.another); and ours goes with us again ---
+		{ "follow.taken", "{name} already travels with {player}, and waits for you meanwhile." },
+		{ "follow.back", "{name} follows you again." },
 	};
 }

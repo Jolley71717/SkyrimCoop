@@ -159,12 +159,14 @@ namespace
 		case V::kClaim:
 		case V::kRelease:
 		case V::kDied:
+		case V::kKeep:
+		case V::kFollower:
+		case V::kDismiss:
 		case V::kTalk:
 		case V::kUntalk:
 		case V::kUse:
 		case V::kSpawn:
 		case V::kDespawn:
-		case V::kKeep:
 		case V::kAlly:
 		case V::kCrime:
 		case V::kDrop:
@@ -178,6 +180,7 @@ namespace
 		case V::kRollLevel:
 		case V::kRolled:
 		case V::kTrigger:
+		case V::kPiece:
 		case V::kTake:
 		case V::kPut:
 		case V::kSit:
@@ -197,6 +200,8 @@ namespace
 		case V::kHover:
 		case V::kNpcRace:
 		case V::kChanged:
+		case V::kKillMove:
+		case V::kFinish:
 		case V::kKnock:
 		case V::kGetUp:
 		case V::kDown:
@@ -490,6 +495,7 @@ int main(int argc, char* argv[])
 	std::map<std::uint32_t, std::uint32_t> kept;  // keep: the placed NPCs it runs as a game does, and their bases
 	std::set<std::uint32_t>                allies;  // ally: the NPCs that go with its player
 	std::map<std::uint32_t, std::uint32_t> makers;  // the others' spawns heard of, and whose game made each
+	std::set<std::uint32_t>                followers;  // follower: its player's
 	std::uint32_t                          nextSpawn = 0xFF000800;
 	std::uint32_t                          spawnSequence = 0;
 	// drop: the drops offered and not yet said to lie there, by nonce; takedrops, help
@@ -542,6 +548,10 @@ int main(int argc, char* argv[])
 			}
 		}
 		Net::Send(peer, Protocol::Encode(msg), true);
+	};
+
+	const auto sendFollowers = [&] {
+		Net::Send(peer, Protocol::Encode(Protocol::Followers{ .ids = { followers.begin(), followers.end() } }), true);
 	};
 
 	// A stand-in is only placed once its player's looks are known (SpaceRules::Judge), so the bot says some as
@@ -877,8 +887,18 @@ int main(int argc, char* argv[])
 				}
 			}
 			break;
+		case V::kFollower:
+		case V::kDismiss:
+			if (a_action.verb == V::kFollower) {
+				followers.insert(a_action.ref);
+			} else {
+				followers.erase(a_action.ref);
+			}
+			sendFollowers();
+			break;
 		case V::kDied:
-			Net::Send(peer, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { key(a_action.ref), playerId, 0 } } }), true);
+			kept.erase(a_action.ref);
+			Net::Send(peer, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { key(a_action.ref), a_action.on ? a_action.item : playerId, 0 } } }), true);
 			break;
 		case V::kTalk:
 			talking.insert(a_action.ref);
@@ -891,6 +911,21 @@ int main(int argc, char* argv[])
 			break;
 		case V::kUse:
 			Net::Send(peer, Protocol::Encode(Protocol::Activation{ .refId = a_action.ref, .seq = ++useSeq, .lent = a_action.lent }), true);
+			break;
+		case V::kPiece:
+			{
+				Protocol::UseEffect effect{ .ref = a_action.ref, .cell = a_action.item, .quest = a_action.on };
+				if (a_action.said == "on" || a_action.said == "off") {
+					effect.what = a_action.said == "on" ? Protocol::UseEffect::kEnable : Protocol::UseEffect::kDisable;
+				} else {
+					effect.event = a_action.said;
+				}
+				if (a_action.flags != 0) {
+					Net::Send(peer, Protocol::Encode(Protocol::UseEffects{ .effects = { effect } }, Protocol::MessageType::kPieceChanges), true);
+				} else {
+					Net::Send(peer, Protocol::Encode(Protocol::UseEffects{ .seq = ++useSeq, .mechanism = a_action.ref, .effects = { effect } }), true);
+				}
+			}
 			break;
 		case V::kTrigger:
 			Net::Send(peer, Protocol::Encode(Protocol::Activation{ .refId = a_action.ref, .seq = ++useSeq, .kind = Protocol::Activation::kTrigger }), true);
@@ -1160,6 +1195,34 @@ int main(int argc, char* argv[])
 		case V::kChanged:
 			Net::Send(peer, Protocol::Encode(Protocol::NpcChanged{ .key = key(a_action.ref), .changed = a_action.on }), true);
 			break;
+		case V::kKillMove:
+			{
+				Protocol::Pair pair;
+				if (a_action.player != 0) {
+					pair.attacker.npc = key(a_action.player);
+				} else {
+					pair.attacker.player = playerId;
+				}
+				pair.victim.npc = key(a_action.ref);
+				pair.sentMs = Protocol::SentMs(a_now);
+				pair.idle = a_action.item;
+				pair.event = a_action.event;
+				pair.flags = Protocol::kPairKill;
+				pair.x = walker.at.x;
+				pair.y = walker.at.y;
+				pair.z = walker.at.z;
+				pair.heading = facing ? *facing : walker.heading;
+				Net::Send(peer, Protocol::Encode(Protocol::Pairs{ .pairs = { pair } }), true);
+				watched.insert(a_action.ref);
+			}
+			break;
+		case V::kFinish:
+			{
+				Protocol::NpcHits hits;
+				hits.hits.push_back({ .key = key(a_action.ref), .seq = ++hitSeq, .share = 1.0f, .flags = Protocol::kHitKilling | Protocol::kHitKillMove, .points = 1.0f });
+				Net::Send(peer, Protocol::Encode(hits), true);
+			}
+			break;
 		case V::kKnock:
 			knockKind = a_action.on ? Protocol::KnockKind::kParalysis : Protocol::KnockKind::kPush;
 			sendKnock(Protocol::KnockPhase::kDown, knockKind, a_now);
@@ -1196,6 +1259,7 @@ int main(int argc, char* argv[])
 			break;
 		case V::kEarnXp:
 			Net::Send(peer, Protocol::Encode(Protocol::SkillShare{ 0, a_action.value }), true);
+			break;
 		case V::kRest:
 			Net::Send(peer, Protocol::Encode(Protocol::RestAsk{ static_cast<std::uint8_t>(a_action.value) }), true);
 			break;
@@ -1487,6 +1551,13 @@ int main(int argc, char* argv[])
 							}
 						}
 						break;
+					case Protocol::MessageType::kFollowerOwners:
+						if (const auto msg = Protocol::DecodeFollowerOwners(data)) {
+							for (const auto& owner : msg->owners) {
+								std::cout << std::format("follower {:08X} player {}{}", owner.id, owner.player, owner.player == playerId ? " (ours)" : "") << std::endl;
+							}
+						}
+						break;
 					case Protocol::MessageType::kTalkAnswer:
 						if (const auto msg = Protocol::DecodeTalkAnswer(data)) {
 							std::cout << std::format("talk {:08X} holder {} ({})", msg->ref, msg->holderId, msg->holderId == playerId ? "ours" : "busy") << std::endl;
@@ -1496,6 +1567,33 @@ int main(int argc, char* argv[])
 						if (const auto msg = Protocol::DecodeNpcHitAnswers(data)) {
 							for (const auto& answer : msg->answers) {
 								std::cout << std::format("hit {:08X} seq {} {} share {:.3f}", answer.key.id, answer.seq, VerdictName(answer.verdict), answer.share) << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kNpcHits:
+						if (const auto msg = Protocol::DecodeNpcHits(data)) {
+							for (const auto& hit : msg->hits) {
+								std::cout << std::format("player {} hits {:08X} flags {:02X}", msg->hitter, hit.key.id, hit.flags) << std::endl;
+								std::cout << std::format("npc {:08X} hit by player {} points {:.1f}", hit.key.id, msg->hitter, hit.points) << std::endl;  // the same, with how hard
+							}
+						}
+						break;
+					case Protocol::MessageType::kNpcDeaths:
+						if (const auto msg = Protocol::DecodeNpcDeaths(data)) {
+							for (const auto& death : msg->deaths) {
+								std::cout << std::format("npc {:08X} died killer {}", death.key.id, death.killer) << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kPairs:
+						if (const auto msg = Protocol::DecodePairs(data)) {
+							const auto side = [](const Protocol::PairSide& a_side) {
+								return a_side.player != 0 ? std::format("player:{}", a_side.player) : std::format("npc:{:08X}", a_side.npc.id);
+							};
+							for (const auto& pair : msg->pairs) {
+								std::cout << std::format("pair from player {} attacker {} victim {} event {} kill {}", msg->sender, side(pair.attacker), side(pair.victim), pair.event,
+											 (pair.flags & Protocol::kPairKill) != 0 ? 1 : 0)
+										  << std::endl;
 							}
 						}
 						break;
@@ -1626,13 +1724,6 @@ int main(int argc, char* argv[])
 								if (shot.player != 0) {
 									std::cout << std::format("shot of player {} projectile {:08X}", shot.player, shot.projectile) << std::endl;
 								}
-							}
-						}
-						break;
-					case Protocol::MessageType::kNpcHits:
-						if (const auto msg = Protocol::DecodeNpcHits(data)) {
-							for (const auto& hit : msg->hits) {
-								std::cout << std::format("npc {:08X} hit by player {} points {:.1f}", hit.key.id, msg->hitter, hit.points) << std::endl;
 							}
 						}
 						break;
@@ -1800,6 +1891,17 @@ int main(int argc, char* argv[])
 							for (const auto& e : msg->entries) {
 								std::cout << std::format("trap {:08X} base {:08X} kind {} phase {} player {}{}", e.ref, e.base, static_cast<int>(e.kind), e.phase, e.playerId,
 											 msg->catchUp ? " (kept)" : "")
+										  << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kUseMarks:
+					case Protocol::MessageType::kPieceMarks:
+						if (const auto msg = Protocol::DecodeUseMarks(data)) {
+							for (const auto& mark : msg->marks) {
+								std::cout << std::format("piece {:08X} {} event {} cell {:08X}", mark.ref,
+											 mark.on == Protocol::UseMark::kEnabled ? "on" : mark.on == Protocol::UseMark::kDisabled ? "off" : "-",
+											 mark.event.empty() ? "-" : mark.event, mark.cell)
 										  << std::endl;
 							}
 						}
@@ -1986,7 +2088,7 @@ int main(int argc, char* argv[])
 				const auto stand = [&](const Protocol::NpcKey& a_key, std::uint32_t a_base) {
 					auto at = state;
 					at.sequence = spawnSequence;
-					at.flags = state.flags & Protocol::kSwimming;
+					at.flags = state.flags & (Protocol::kSwimming | Protocol::kWeaponDrawn);  // draw on: theirs are out too
 					beside += 90.0f;
 					at.x += beside;
 					states.npcs.push_back({ .key = a_key, .base = a_base, .state = at });

@@ -1,9 +1,11 @@
 # What a world remembers of its doors and traps (docs/DESIGN.md, "The world's record"): a door opened, a door locked and a bear
 # trap set off alone, with no session, are in the save, and a friend who joins the session our game hosts after a load hears
 # of them. Then what a friend does in a cell our game has not loaded (owed): it outlives a load while hosting, is made here as
-# we come there in the session, and is dropped when we first come there after it.
+# we come there in the session, and is dropped when we first come there after it. Then a piece a friend's use took away, and brought
+# back later with no use.
 # Our game hosts by itself here (its own port, 7780 unless the ini says another), so the friends go there, not to the lane's
-# server. About six minutes. Not in it: another character loaded while hosting (tests/WorldRecordTests.cpp has the server's side).
+# server. About ten minutes. Not in it: another character loaded while hosting, or a save with
+# no number (lane othercharacter).
 #   tools\fastlane\fastlane.ps1 record
 # Stand anywhere: the lane jumps to Riverwood's inn and the game's own trap test cell (coc WarehouseTraps, set-up). It gives our
 # player health instead of god mode, which would outlive the lane if it stopped halfway: loading any save of yours ends it.
@@ -106,6 +108,71 @@ expect reply '^kept=door open=0 .* owed=0 ' -- made here now
 dev refs near 3000 door
 expect reply 'ref=$DOOR kind=door open=0 ' -- shut (engine state)
 expect exit bot:away 0
+
+step pieces
+need game
+bot mover --server 127.0.0.1:7780 --seconds 15 --do 3:piece:$LOCKED:off:$INN -- a friend's use takes a piece away (a door stands for a wall here)
+wait until bot:mover 'welcomed as player ([0-9]+)' 15
+wait until game 's use [0-9]+ disabled $LOCKED in their game; disabled here' 15
+dev record ref $LOCKED
+expect reply ' piece on=2 event=- owed=0' -- in our world's record
+expect exit bot:mover 0
+bot joiner --server 127.0.0.1:7780 --seconds 10
+wait until bot:joiner 'piece $LOCKED off event - cell $INN' 15 -- one who joins after hears of it
+expect exit bot:joiner 0
+dev console load SkyrimCoopLaneRecord -- the older save, where it still stands
+wait until game 'Co-save: the world.s record read' 60
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 8
+dev record ref $LOCKED
+expect reply ' piece on=2 event=- owed=1' -- the session's word waits for its cell
+dev console coc RiverwoodSleepingGiantInn
+wait 6
+expect engine 14 3d == 1 60
+wait 8
+dev record ref $LOCKED
+expect reply ' piece on=2 event=- owed=0' -- made here
+dev enables $DOOR 3000
+expect reply 'ids=.*$LOCKED' -- gone (engine state)
+
+step moved-back
+need game
+wait 20 -- well past the ten seconds a use is watched
+dev console $LOCKED.enable -- the piece comes back with no use, as a script's timer would bring it
+wait until game '$LOCKED, which a use moved before, is enabled now' 10
+wait 4
+bot after --server 127.0.0.1:7780 --seconds 10
+wait until bot:after 'piece $LOCKED on event - cell $INN' 15 -- one who joins now hears of it as it is
+expect exit bot:after 0
+dev console load SkyrimCoopLaneRecord -- and with a load of ours in between
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 8
+bot again --server 127.0.0.1:7780 --seconds 10
+wait until bot:again 'piece $LOCKED on event - cell $INN' 15
+expect exit bot:again 0
+dev console coc RiverwoodSleepingGiantInn
+wait 6
+expect engine 14 3d == 1 60
+wait 8
+dev refs near 3000 door
+expect reply 'ref=$LOCKED ' -- it stands in our world: the older word was not made again
+
+step closed-elsewhere
+need game
+dev console coc WarehouseTraps -- set-up: away from the inn
+wait 6
+expect engine 14 3d == 1 60
+bot user --server 127.0.0.1:7780 --seconds 25 --do 3:piece:$LOCKED:LaneOpen:$INN;10:piece:$LOCKED:LaneClose:$INN:later -- a friend's use plays an animation on a piece we don't have loaded, and its own script another one later
+wait until bot:user 'welcomed as player ([0-9]+)' 15
+wait 6
+dev record ref $LOCKED
+expect reply ' piece on=1 event=LaneOpen owed=2' -- the use's waits for its cell
+wait 8
+dev record ref $LOCKED
+expect reply ' piece on=1 event=LaneClose owed=2' -- the later one took its place: that is what we would walk into
+expect exit bot:user 0
 
 step owed-after
 need game
