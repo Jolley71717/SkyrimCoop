@@ -245,7 +245,9 @@ public:
 		}
 		for (auto it = taken.begin(); it != taken.end();) {
 			auto&      row = it->second;
-			const bool here = holds(row.drop);
+			// ... by the drop it came back to them with, too: then its first taker's world is not asked (Back).
+			const bool back = row.drop.ownerId == a_player && row.backBy != 0 && took.contains(row.backBy);
+			const bool here = holds(row.drop) || (back && row.drop.takerId == a_player);
 			// Not in the world of the player the book says has it: it lies there again for anyone, or see Undo.
 			if (row.drop.takerId == a_player && !here) {
 				if (Undo(row)) {
@@ -261,13 +263,34 @@ public:
 				}
 				if (row.drop.ownerId == a_player) {
 					row.ownerGone = false;
-					row.ownerHas = here || (row.backBy != 0 && took.contains(row.backBy));
+					row.ownerHas = here || back;
 					if (!row.ownerHas && !row.saved) {
 						out.lent.push_back(row.drop);
 					}
 				}
 			}
 			++it;
+		}
+		// One that had come back to them, and is put into their world again, is lent no more either.
+		for (const auto& drop : out.yours) {
+			for (auto& [id, row] : taken) {
+				if (row.backBy == drop.dropId && row.drop.ownerId == a_player) {
+					row.ownerHas = true;
+					std::erase_if(out.lent, [&](const auto& a_lent) { return a_lent.dropId == row.drop.dropId; });
+				}
+			}
+		}
+		return out;
+	}
+
+	// a_owner's items that others have and no save of theirs holds: every one, for their game to keep (Reconciled::lent).
+	[[nodiscard]] std::vector<Protocol::DroppedItem> LentBy(std::uint32_t a_owner) const
+	{
+		std::vector<Protocol::DroppedItem> out;
+		for (const auto& [id, row] : taken) {
+			if (row.drop.ownerId == a_owner && row.drop.takerId != a_owner && !row.ownerHas && !row.saved) {
+				out.push_back(row.drop);
+			}
 		}
 		return out;
 	}
@@ -375,11 +398,11 @@ private:
 	{
 		auto drop = std::move(a_taken->second.drop);
 		taken.erase(a_taken);
-		drop.takerId = 0;
+		const auto taker = std::exchange(drop.takerId, 0);
 		for (auto& [id, row] : taken) {
 			if (row.backBy == drop.dropId) {  // not back after all
 				row.backBy = 0;
-				row.ownerHas = false;
+				row.ownerHas = row.ownerHas && row.drop.ownerId != taker;
 			}
 		}
 		lying[drop.dropId] = drop;

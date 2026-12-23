@@ -1417,9 +1417,10 @@ namespace DropSync
 			const std::string name{ a_name.substr(0, a_name.find('\0')) };
 			const auto        utility = RE::BSWin32SaveDataSystemUtility::GetSingleton();  // ID 109278; SE 101884
 			char              path[0x104]{};
-			if (name.empty() || !utility || utility->PrepareFileSavePath(name.c_str(), path, false, false) != 0) {
+			if (name.empty() || !utility) {
 				return {};
 			}
+			(void)utility->PrepareFileSavePath(name.c_str(), path, false, false);  // its result is no promise: an empty path is the no
 			path[sizeof(path) - 1] = 0;
 			std::string file{ path };
 			if (file.empty()) {
