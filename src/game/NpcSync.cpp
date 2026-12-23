@@ -2495,7 +2495,8 @@ namespace NpcSync
 		// if this game comes to run it. A kill move of ours with it (our player's, an NPC's we run) is let through: the paired
 		// move kills its victim, and its runner is told (our player's killing blow as ever; our NPC's as a death that names
 		// nobody). The engine deals that kill after the move, its flag down and the victim's health untouched: Pairs::KillBy
-		// tells it from a script's. A friend's kill move played here kills no copy: its runner's word does. No kill move kills a
+		// tells it from a script's. A friend's kill move played here kills no copy: its runner's word does, and until it comes
+		// the copy is laid down where this kill would have dropped it (Knocks::StayDown). No kill move kills a
 		// stand-in, which is no NPC any game runs.
 		using KillFn = void (*)(RE::Actor*, RE::Actor*, float, bool, bool);
 		constexpr std::size_t       KILL_INDEX = 0x10E;  // Actor::KillImpl
@@ -2556,6 +2557,9 @@ namespace NpcSync
 							held.Blow(a_this->GetFormID(), Clock::now());
 							++deathsHeldOurs;
 						}
+					}
+					if (PairRules::StaysDown(move)) {
+						Knocks::StayDown(a_this->GetFormID());  // this kill is what would have dropped it
 					}
 					const auto n = deathsHeld.fetch_add(1);
 					if (refusedHere) {
@@ -4181,6 +4185,14 @@ namespace NpcSync
 		std::scoped_lock l{ copyLock };
 		const auto       it = copies.find(a_key);
 		return it != copies.end() ? it->second.buffer.sender.At(a_sentMs) : std::nullopt;
+	}
+
+	std::optional<Clock::time_point> NewestStateAt(const Protocol::NpcKey& a_key)
+	{
+		std::scoped_lock l{ copyLock };
+		const auto       it = copies.find(a_key);
+		// (One that died flying is followed as it falls: its states are a body's.)
+		return it != copies.end() && !it->second.crashAt && !it->second.buffer.snapshots.empty() ? std::optional{ it->second.buffer.snapshots.back().stamp } : std::nullopt;
 	}
 
 	std::vector<Protocol::NpcKey> TakeDeathsSaid()

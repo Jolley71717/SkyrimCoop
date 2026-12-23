@@ -4,6 +4,7 @@
 #include "Protocol.h"
 #include "ServerFixture.h"
 #include "game/KnockRules.h"
+#include "game/PairRules.h"
 
 #include <algorithm>
 #include <chrono>
@@ -916,4 +917,97 @@ TEST("knock rules: kept down: while its friend's actor is down and it lies here 
 	CHECK(!KnockRules::WantKeptDown(true, false, true, true, true));    // kept already
 	CHECK(!KnockRules::WantKeptDown(true, false, false, false, true));  // still flying
 	CHECK(!KnockRules::WantKeptDown(true, false, false, true, false));  // dead
+}
+
+// ---- the rules: a copy killed in a friend's kill move ----
+
+namespace
+{
+	using MoveHold = KnockRules::MoveHold;
+	using Act = MoveHold::Act;
+
+	// The move's kill held at T0, its clip over at END, looked at every 50 ms up to a_until; its runner's states show it alive
+	// up to a_alive (each LAG on its way). The moment it was let up, if it was.
+	constexpr auto LAG = 200ms;
+	const TimePoint END = T0 + 600ms;
+
+	std::optional<KnockRules::Clock::duration> LetUp(MoveHold& a_hold, TimePoint a_alive, TimePoint a_until)
+	{
+		for (auto now = T0; now <= a_until; now += 50ms) {
+			const auto act = a_hold.Step({ .inMove = now < END, .aliveAt = (std::min)(a_alive, now - LAG) }, now);
+			if (act == Act::kLetUp) {
+				return now - T0;
+			}
+			CHECK(act == (now == T0 ? Act::kLay : Act::kNone));
+		}
+		return std::nullopt;
+	}
+}
+
+TEST("knock rules: a kill move's victim is down until its runner's word, 1 s or 3 s after the move, and dies where it lies")
+{
+	for (const auto late : { 1s, 3s }) {
+		MoveHold hold{ T0 };
+		CHECK(!LetUp(hold, END + late, END + late));
+		CHECK(hold.Raised());
+		CHECK(hold.Step({ .dead = true }, END + late + LAG) == Act::kEnd);
+		CHECK(hold.TakeBack());  // no value of ours is left on the body
+	}
+}
+
+TEST("knock rules: a kill move's victim whose runner never says it died: up once shown alive 6 s after the move, else after MAX_DOWN")
+{
+	MoveHold lives{ T0 };
+	const auto up = LetUp(lives, T0 + 1h, END + 20s);
+	CHECK(up && *up >= 600ms + KnockRules::ALIVE_FOR && *up <= 600ms + KnockRules::ALIVE_FOR + LAG + 100ms);
+	// States from before that say nothing, however late they are looked at: no word at all.
+	MoveHold silent{ T0 };
+	CHECK(LetUp(silent, END + 5s, T0 + 60s) == KnockRules::MAX_DOWN);
+}
+
+TEST("knock rules: a kill move's victim let up is held until it stands, UP_WAIT at most, and not laid down again")
+{
+	MoveHold hold{ T0 };
+	CHECK(hold.Step({ .nobodys = true }, T0) == Act::kLetUp);  // its runner left
+	CHECK(!hold.Raised());
+	CHECK(hold.Step({}, T0 + 1s) == Act::kNone);
+	CHECK(hold.Step({ .standing = true }, T0 + 2s) == Act::kNone);
+	CHECK(hold.Step({ .standing = true }, T0 + 2s + KnockRules::STAND_GRACE) == Act::kEnd);
+	CHECK(!hold.TakeBack());
+	MoveHold stuck{ T0 };
+	CHECK(stuck.Step({ .nobodys = true }, T0) == Act::kLetUp);
+	CHECK(stuck.Step({}, T0 + KnockRules::UP_WAIT) == Act::kEnd);
+}
+
+TEST("knock rules: a kill move's victim: its value is taken back once, for a save or the session's end, and put on again after a save")
+{
+	MoveHold hold{ T0 };
+	CHECK(hold.Step({}, T0) == Act::kLay);
+	CHECK(hold.TakeBack());
+	CHECK(!hold.TakeBack());  // once
+	CHECK(hold.Step({}, T0 + 1s) == Act::kLay);
+	CHECK(hold.Step({}, T0 + 2s) == Act::kNone);
+}
+
+TEST("knock rules: a kill move's victim is let go of when its cell unloads, its value owed back")
+{
+	MoveHold hold{ T0 };
+	CHECK(hold.Step({}, T0) == Act::kLay);
+	CHECK(hold.Step({ .loaded = false }, T0 + 1s) == Act::kEnd);
+	CHECK(hold.TakeBack());
+}
+
+TEST("knock rules: a kill move's victim is let go of when we come to run it, its value owed back")
+{
+	MoveHold hold{ T0 };
+	CHECK(hold.Step({}, T0) == Act::kLay);
+	CHECK(hold.Step({ .ours = true }, T0 + 1s) == Act::kEnd);
+	CHECK(hold.TakeBack());
+}
+
+TEST("knock rules: only a friend's kill move leaves its victim down")
+{
+	CHECK(PairRules::StaysDown(PairRules::Whose::kFriends));
+	CHECK(!PairRules::StaysDown(PairRules::Whose::kOurs));  // on a friend's companion: no kill
+	CHECK(!PairRules::StaysDown(PairRules::Whose::kNone));  // a blow, a script, a pair that kills no one
 }

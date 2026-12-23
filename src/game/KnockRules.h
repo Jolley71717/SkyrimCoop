@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 // Knockdowns: a living actor knocked down or ragdolled (docs/DESIGN.md, "Knockdowns"): the rules, free of the game
@@ -760,4 +761,81 @@ namespace KnockRules
 	{
 		return a_heardDown && !a_upHeard && !a_kept && a_lyingOrParalysis && a_alive;
 	}
+
+	// ---- a copy killed in a friend's kill move stays down ----
+
+	// A friend's kill move played here ends in its victim's kill (the clip's KillActor, +7CD430; SE +7217B0), which is held
+	// on a copy: it dies on its runner's word alone. Alone, that kill is what drops the body, at that moment of the clip
+	// (KillImpl, +6A9E50, adds its ragdoll to the world); held, nothing does, and the victim got up as the clip ended until
+	// the word came. So it is laid down there as a paralysis lays one (Knocks.cpp), and:
+	// - its death comes, however late: it dies where it lies (KillImpl leaves the body of one knocked down as it is);
+	// - its runner shows it alive ALIVE_FOR after the move's end here (a state sampled then, not one that came then): it
+	//   lives there (essential, a blow it outlived), and is let up;
+	// - nobody runs it any more, or no word of any kind for MAX_DOWN: let up;
+	// - it is ours to run now, or its cell is gone: let go of at once.
+	// Its value is its own: a knock's or a real paralysis' coming or ending neither ends it nor is ended by it.
+	inline constexpr auto ALIVE_FOR = 6s;
+
+	class MoveHold
+	{
+	public:
+		enum class Act : std::uint8_t
+		{
+			kNone,
+			kLay,    // laid down, its value raised (first, and again after a save)
+			kLetUp,  // its value taken back: it gets up, held until it stands
+			kEnd,    // let go of: its value taken back if Raised
+		};
+
+		struct Facts
+		{
+			bool                             dead = false;
+			bool                             loaded = true;
+			bool                             ours = false;    // this game runs it now
+			bool                             nobodys = false;  // no game does
+			bool                             inMove = false;  // the pair still holds it here
+			bool                             standing = false;
+			std::optional<Clock::time_point> aliveAt;  // when its runner's newest state of it was sampled (it sends none of a body)
+		};
+
+		explicit MoveHold(Clock::time_point a_now) :
+			since(a_now), moveEnd(a_now) {}
+
+		// Its tick. What it says is done by the caller, always.
+		[[nodiscard]] Act Step(const Facts& a_facts, Clock::time_point a_now)
+		{
+			if (a_facts.dead || !a_facts.loaded || a_facts.ours) {
+				return Act::kEnd;
+			}
+			if (letUpAt) {
+				standingSince = a_facts.standing ? standingSince.value_or(a_now) : std::optional<Clock::time_point>{};
+				return (standingSince && a_now - *standingSince >= STAND_GRACE) || a_now - *letUpAt >= UP_WAIT ? Act::kEnd : Act::kNone;
+			}
+			if (a_facts.inMove) {
+				moveEnd = a_now;
+			}
+			if (a_facts.nobodys || (a_facts.aliveAt && *a_facts.aliveAt - moveEnd >= ALIVE_FOR) || a_now - since >= MAX_DOWN) {
+				letUpAt = a_now;
+				raised = false;
+				return Act::kLetUp;
+			}
+			if (!raised) {
+				raised = true;
+				return Act::kLay;
+			}
+			return Act::kNone;
+		}
+
+		// Its value is to be taken back now, for a save or for good: whether it is up. Down again at the next Step.
+		[[nodiscard]] bool TakeBack() { return std::exchange(raised, false); }
+
+		[[nodiscard]] bool Raised() const { return raised; }
+
+	private:
+		Clock::time_point                since;
+		Clock::time_point                moveEnd;
+		bool                             raised = false;
+		std::optional<Clock::time_point> letUpAt;
+		std::optional<Clock::time_point> standingSince;
+	};
 }

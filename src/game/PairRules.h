@@ -625,6 +625,10 @@ namespace PairRules
 		kFriends,  // a friend's pair played here
 	};
 
+	// Whether the copy such a kill was held on stays down until its runner's word (Knocks::StayDown): a friend's alone. Ours
+	// on a friend's companion was no kill (friendly fire is off): it gets up.
+	[[nodiscard]] constexpr bool StaysDown(Whose a_whose) { return a_whose == Whose::kFriends; }
+
 	class KillMoves
 	{
 	public:

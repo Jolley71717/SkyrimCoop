@@ -46,6 +46,10 @@ namespace Knocks
 	// An actor of ours on its way out of the world (a stand-in, a copy of a spawn): let go.
 	void Release(RE::Actor* a_actor);
 
+	// The kill a friend's kill move ends in was held on this copy: it is laid down, and stays down until its runner says it
+	// died, or shows it alive (KnockRules::MoveHold). Any thread; done by the next Frame.
+	void StayDown(RE::FormID a_copy);
+
 	// Whether a_actor is held by a knock here: not placed by the update hooks, its walk not told, the engine's own update
 	// run for it (any thread).
 	[[nodiscard]] bool Held(const RE::Actor* a_actor);
