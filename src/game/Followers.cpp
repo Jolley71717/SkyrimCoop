@@ -444,8 +444,8 @@ namespace Followers
 	{
 		REL::Relocation<std::uintptr_t> character{ RE::VTABLE_Character[0] };
 		VtableHook::Slot<DisableFn>(character.address(), DISABLE_INDEX, &DisableHook, originalDisable, "Followers", "Character's disable");
-		EntryHook::Hook<ScriptDisableFn>(REL::RelocationID(56037, 56491).address(), SCRIPT_DISABLE_START, &ScriptDisableHook, originalScriptDisable, "Followers",
-			"scripts' Disable", "a quest that switches a friend's follower off here while a copy shows them has them on again after");
+		EntryHook::Hook<ScriptDisableFn>(REL::RelocationID(56037, 56491).address(),  // +A56710; SE +9A93E0
+			SCRIPT_DISABLE_START, &ScriptDisableHook, originalScriptDisable, "Followers", "scripts' Disable", "a quest that switches a friend's follower off here while a copy shows them has them on again after");
 	}
 
 	void Started(std::uint32_t a_ourId)
