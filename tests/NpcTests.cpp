@@ -1689,6 +1689,31 @@ TEST("npc rules: our own NPC in a cell we left is not drawn here, though the gam
 	CHECK(!OursHere({ .on = true, .has3D = true, .dead = true }).drawn);
 }
 
+TEST("npc rules: an NPC at home in a cell we left is not ours to run, so the friend whose game has it elsewhere gets it, and shows it here")
+{
+	using namespace NpcRules;
+	const OursRead home{ .on = true, .has3D = true, .attached = true };
+	const OursRead left{ .on = true, .has3D = true };  // the cell only let go into the buffer: middle-high process, its 3D kept
+	CHECK(HereToRun(home, false));
+	CHECK(!HereToRun(left, false));
+	// Were it still held here, nothing else would let go of it: no friend is in that cell, theirs stands beside us elsewhere.
+	Facts held;
+	held.owner = Owner::kUs;
+	CHECK(Decide(held, Clock::now()) == Ask::kNone);
+	// Let go of, the friend's game asks for it and runs it, and a copy shows it here: never both, never neither.
+	CHECK(WhoShows(OursHere(left), false) == ShownBy::kPlaced);
+	CHECK(WhoShows(OursHere(home), false) == ShownBy::kOurs);
+	// Our own follower, still in the room our player just walked out of, stays ours until it is through the door.
+	CHECK(HereToRun(left, true));
+	CHECK(!HereToRun({}, true));
+	// A cell being put in the scene, and an actor moved along outside over an attached one.
+	CHECK(HereToRun({ .on = true, .has3D = true, .attaching = true }, false));
+	CHECK(HereToRun({ .on = true, .has3D = true, .overHere = true }, false));
+	// Without 3D, or switched off, as before.
+	CHECK(!HereToRun({ .on = true, .attached = true }, false));
+	CHECK(!HereToRun({ .has3D = true, .attached = true }, false));
+}
+
 TEST("npc rules: a copy of a load-order NPC gets none of its base's scripts, from the call that places it on; every other reference does")
 {
 	using namespace NpcRules;

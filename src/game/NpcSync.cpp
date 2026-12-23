@@ -643,6 +643,19 @@ namespace NpcSync
 			return under && under->IsAttached();
 		}
 
+		// What NpcRules::OursHere asks of this game's own reference (none: not in memory).
+		NpcRules::OursRead ReadOurs(RE::Actor* a_actor)
+		{
+			const auto cell = a_actor ? a_actor->GetParentCell() : nullptr;
+			const bool on = cell && !a_actor->IsDeleted() && !a_actor->IsDisabled() && !a_actor->IsPlayerRef();
+			return { .on = on,
+				.has3D = on && a_actor->Is3DLoaded(),
+				.attached = on && cell->IsAttached(),
+				.attaching = on && cell->cellState == RE::TESObjectCELL::CellState::kAttaching,
+				.overHere = on && !cell->IsAttached() && OverHere(a_actor, cell),
+				.dead = a_actor && a_actor->IsDead() };
+		}
+
 		std::optional<Protocol::PlayerState> Read(RE::Actor* a_actor)
 		{
 			auto state = Space(a_actor);
@@ -1654,6 +1667,9 @@ namespace NpcSync
 					if (spawnCopies.contains(id) || RemotePlayers::IsOurs(actor.get())) {
 						continue;  // our stand-ins and the copies we placed are no NPC of this game's
 					}
+					if (!FormIds::IsRuntime(id) && !NpcRules::HereToRun(ReadOurs(actor.get()), FollowsUs(actor.get(), player))) {
+						continue;  // in a cell our player left, which the engine only keeps in its buffer: let go of below
+					}
 					Key key{ id, 0 };
 					if (FormIds::IsRuntime(id)) {
 						// Another being under the form id of one of ours that the engine deleted since the last scan: not that one.
@@ -2204,14 +2220,7 @@ namespace NpcSync
 						}
 					} else {
 						const auto found = othersRun ? RE::TESForm::LookupByID<RE::Actor>(key.id) : nullptr;
-						const auto cell = found ? found->GetParentCell() : nullptr;
-						const bool on = found && cell && !found->IsDeleted() && !found->IsDisabled() && !found->IsPlayerRef();
-						NpcRules::OursRead read{ .on = on,
-							.has3D = on && found->Is3DLoaded(),
-							.attached = on && cell->IsAttached(),
-							.attaching = on && cell->cellState == RE::TESObjectCELL::CellState::kAttaching,
-							.overHere = on && !cell->IsAttached() && OverHere(found, cell),
-							.dead = found && found->IsDead() };
+						auto read = ReadOurs(found);
 						if (!NpcRules::OursHere(read).coming) {
 							copy.comingSince.reset();
 						} else if (!copy.comingSince) {
