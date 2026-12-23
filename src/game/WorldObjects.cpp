@@ -1225,8 +1225,12 @@ namespace WorldObjects
 			waitingMarks.Drop(a_mark);
 			pieceSays.Drop(a_mark);
 			pieceWatch.Set(a_mark);
+			if (!a_mark.event.empty()) {
+				pieceWatch.Live(a_mark.ref);
+			}
 			if (a_mark.on != Protocol::UseMark::kUnknown) {
 				lateMarks.Drop(a_mark.ref);
+				pieceFlips.Used(a_mark.ref);
 			}
 			if (a_quest) {
 				WorldRecord::Drop(a_mark);
@@ -1266,6 +1270,9 @@ namespace WorldObjects
 		void Later(const Protocol::UseEffect& a_effect)
 		{
 			const auto mark = Protocol::MarkOf(a_effect);
+			if (mark.on != Protocol::UseMark::kUnknown) {
+				pieceFlips.Used(mark.ref);
+			}
 			if (a_effect.quest) {
 				waitingMarks.Drop(mark);  // the quest's own to bring about: an older word on it is true no more
 				WorldRecord::Drop(mark);
@@ -1294,7 +1301,7 @@ namespace WorldObjects
 				return;
 			}
 			if (a_effect.what != Protocol::UseEffect::kAnim) {
-				if (!pieceFlips.Note(a_effect.ref, a_effect.what == Protocol::UseEffect::kDisable, a_now)) {
+				if (!pieceFlips.Note(a_effect.ref, a_effect.what == Protocol::UseEffect::kDisable, UseRules::PieceFlips::By::kSelf, mirror.Listening(a_now), a_now)) {
 					if (pieceFlips.Log(a_effect.ref)) {
 						logs::warn("World: {:08X} is switched back and forth, here and by the session's word; not said any more until it rests", a_effect.ref);
 					}
@@ -1350,7 +1357,9 @@ namespace WorldObjects
 				if (ofUse(note, ref) || !pieceWatch.Settled(note.ref, note.at) || !Plays(ref)) {
 					continue;
 				}
-				// A kept piece moved with no use of ours watched: by its own script, later.
+				// A kept piece moved with no use of ours watched: by its own script, later. That runs here, so the same said by
+				// another game is not made again, whether it is news to this world or not.
+				pieceWatch.Live(note.ref);
 				if (Protocol::UseEffect effect{ .ref = note.ref, .what = Protocol::UseEffect::kAnim, .event = note.event.substr(0, Protocol::MAX_ANIM_EVENT) };
 					!WorldRecord::Has(Protocol::MarkOf(effect)).Says()) {
 					PieceChanged(ref, std::move(effect), a_session, a_now);
@@ -1384,6 +1393,19 @@ namespace WorldObjects
 			}
 			pieceWatch.End();
 			followed.Set(std::move(here));
+			// Switched back and forth until it wasn't said any more, and at rest now: as it is in the host's world.
+			const auto waitsFor = [](std::uint32_t a_ref) {
+				const auto waits = waitingMarks.Find(a_ref);
+				return waits && waits->on != Protocol::UseMark::kUnknown;
+			};
+			for (const auto& [id, disabled] : pieceFlips.Rested(a_now, waitsFor)) {
+				if (!a_session || !WorldRecord::Hosts()) {
+					continue;
+				}
+				const auto ref = Find(id);
+				logs::info("World: {:08X}, switched back and forth before, rests {}; said so", id, disabled ? "disabled" : "enabled");
+				pieceSays.Add({ .ref = id, .what = disabled ? Protocol::UseEffect::kDisable : Protocol::UseEffect::kEnable, .cell = WorldRecord::CellOf(ref), .quest = QuestHolds(ref) }, a_now);
+			}
 		}
 
 		// The references near each watched use, enabled or not: a change since the last read (the sink's at the use, then
@@ -1539,7 +1561,7 @@ namespace WorldObjects
 				WorldRecord::Made(a_parts);
 				pieceWatch.Made(a_parts, a_now);
 				if (a_parts.on != Protocol::UseMark::kUnknown) {
-					(void)pieceFlips.Note(a_parts.ref, a_parts.on == Protocol::UseMark::kDisabled, a_now);
+					(void)pieceFlips.Note(a_parts.ref, a_parts.on == Protocol::UseMark::kDisabled, UseRules::PieceFlips::By::kWord, mirror.Listening(a_now), a_now);
 				}
 				a_mark = Protocol::WithoutUseMark(a_mark, a_parts);
 			};
@@ -2571,7 +2593,7 @@ namespace WorldObjects
 				const auto ref = Find(mark.ref);
 				const auto cell = ref ? ref->GetParentCell() : nullptr;
 				const auto waits = waitingMarks.Find(mark.ref);
-				if (!UseRules::TakesFollowed(ref && cell && cell->IsAttached() && ref->Is3DLoaded(), waits && !waits->event.empty())) {
+				if (!UseRules::TakesFollowed(ref && cell && cell->IsAttached() && ref->Is3DLoaded(), waits && !waits->event.empty(), pieceWatch.Lived(mark.ref))) {
 					mark.event.clear();
 				}
 			}
