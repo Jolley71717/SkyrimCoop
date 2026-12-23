@@ -992,6 +992,158 @@ TEST("copy health: a death's player: whom the engine names, else whose kill move
 	CHECK(Killer(NOBODY, NOBODY, false, 0, 0s) == 0u);
 }
 
+TEST("copy health: a copy its runner's death finds alive here dies as a copy, by whom its runner said; one that died while it was away does not")
+{
+	Run           r;
+	std::uint64_t look = 0;
+	const auto    lives = [&] {
+		r.copy.Lived(++look);
+		(void)r.Look({ .share = 1.0f });
+		r.t += 16ms;
+	};
+	CHECK(!r.copy.DiesAsCopy(0));  // never looked at
+	r.copy.Died();
+	CHECK(!r.copy.DiesAsCopy(0));  // the session had it dead before it was ever seen here
+	r.copy.Word(1.0f);
+	lives();
+	lives();
+	CHECK(!r.copy.DiesAsCopy(look));  // its runner's NPC lives
+
+	// The word of its death comes between two looks, whether the pass over the session's dead runs in that frame or not.
+	r.copy.Died();
+	CHECK(r.copy.DiesAsCopy(look));
+	// In a kill move, or its runner's body still falling: it waits, still the copy's own to die.
+	r.copy.Lived(++look);
+	CHECK(r.Look({ .share = 0.1f, .inKillMove = true }).what == Do::kNothing);
+	CHECK(r.copy.DiesAsCopy(look));
+	r.copy.Lived(++look);
+	CHECK(r.Look({ .share = 0.1f, .crashing = true }).what == Do::kNothing);
+	CHECK(r.copy.DiesAsCopy(look));
+	// Killed for it. Did that not take, the pass over the session's dead has it from here.
+	r.copy.Lived(++look);
+	CHECK(r.Look({ .share = 0.1f }).what == Do::kKill);
+	CHECK(!r.copy.DiesAsCopy(look));
+
+	// Raised in its runner's game and killed again: a death of its own.
+	r.copy.Word(1.0f);
+	r.t += 3s;
+	lives();
+	r.copy.Died();
+	CHECK(r.copy.DiesAsCopy(look));
+
+	// Gone from here before it died (our player walked off, a door, a load), and back later alive: an old death.
+	r.copy.Word(1.0f);
+	lives();
+	++look;  // a look without it
+	r.copy.Died();
+	CHECK(!r.copy.DiesAsCopy(look));
+	++look;
+	CHECK(!r.copy.DiesAsCopy(look));
+}
+
+TEST("copy health: our player is named for a copy's death once, as it comes, and never for an old one (a save, a load)")
+{
+	constexpr std::uint32_t US = 1;
+	// The frames of a game that shows a copy (NpcSync's order): the pass over whom the session has dead, in some frames only,
+	// then the look over the copies. dies: the player it dies by in this frame (none: it does not die); lives: as it stands.
+	struct Game
+	{
+		Run           r;
+		std::uint64_t looks = 0;
+		std::uint32_t killer = US;  // as its runner said it
+		bool          lives = true;
+
+		std::optional<std::uint32_t> Frame(bool a_scan)
+		{
+			r.t += 16ms;
+			std::optional<std::uint32_t> dies;
+			if (a_scan && r.copy.RunnerDead() && lives && !CopyHealth::LeftToCopy(lives, &r.copy, looks)) {
+				dies = killer == US ? 0 : killer;  // that pass knows our player for nobody (RemotePlayers::StandInOf)
+				lives = false;
+			}
+			++looks;
+			if (lives) {
+				r.copy.Lived(looks);
+			}
+			const auto step = r.Look({ .share = lives ? 1.0f : 0.0f, .dead = !lives });
+			if (step.what == Do::kKill) {
+				CHECK(!dies);
+				dies = CopyHealth::CopysKiller(killer, US, false, step.old);
+				lives = false;
+			}
+			return dies;
+		}
+	};
+	for (const bool scan : { false, true }) {
+		Game g;
+		g.r.copy.Word(1.0f);
+		CHECK(!g.Frame(true));
+		CHECK(!g.Frame(false));
+		// Our player's kill: theirs, whether the scan falls on the frame its death comes in or not.
+		g.r.copy.Died();
+		CHECK(g.Frame(scan) == US);
+		CHECK(!g.Frame(true));
+
+		// Three saves: its body is taken out and placed again alive each time. Killed again, by nobody.
+		for (int save = 0; save < 3; ++save) {
+			g.looks += 5;  // looks without it
+			g.r.t += 5s;
+			g.lives = true;
+			CHECK(g.Frame(scan) == 0u);
+			CHECK(!g.Frame(true));
+		}
+
+		// Raised in its runner's game, and killed by our player once more: theirs, a death of its own.
+		g.r.copy.Word(1.0f);
+		g.lives = true;
+		CHECK(!g.Frame(false));
+		CHECK(!g.Frame(true));
+		g.r.copy.Died();
+		CHECK(g.Frame(scan) == US);
+
+		// A save loaded in which it still lives, its runner's body lying since: an old death.
+		++g.looks;  // (NpcSync::ForgetWorld)
+		g.r.t += 5s;
+		g.lives = true;
+		CHECK(g.Frame(scan) == 0u);
+
+		// The session had it dead before it was ever seen here.
+		Game never;
+		never.r.copy.Died();
+		CHECK(never.Frame(scan) == 0u);
+
+		// It died in its runner's game while it was away from ours.
+		Game away;
+		away.r.copy.Word(1.0f);
+		CHECK(!away.Frame(false));
+		CHECK(!away.Frame(false));
+		away.looks += 5;
+		away.r.copy.Died();
+		CHECK(away.Frame(scan) == 0u);
+
+		// A friend's kill keeps their name, however old.
+		Game theirs;
+		theirs.killer = 3;
+		theirs.r.copy.Died();
+		CHECK(theirs.Frame(false) == 3u);
+	}
+	// Waiting for a kill move to end or a body to fall, seen alive all along: still ours.
+	Game wait;
+	wait.r.copy.Word(1.0f);
+	CHECK(!wait.Frame(false));
+	CHECK(!wait.Frame(false));
+	wait.r.copy.Died();
+	wait.r.copy.Lived(++wait.looks);
+	CHECK(wait.r.Look({ .share = 0.1f, .inKillMove = true }).what == Do::kNothing);
+	CHECK(wait.Frame(true) == US);
+	// That kill did not take (it lives on, looked at all along): tried again, not a second one of theirs.
+	wait.r.t += 5s;
+	wait.lives = true;
+	CHECK(wait.Frame(false) == 0u);
+
+	CHECK(!CopyHealth::LeftToCopy(true, nullptr, 3));  // no copy of it: the pass's own
+}
+
 TEST("copy health: a death with nobody behind it is named after nobody, a friend's blow, burn or named kill after them")
 {
 	using namespace CopyHealth;
@@ -1004,10 +1156,10 @@ TEST("copy health: a death with nobody behind it is named after nobody, a friend
 	CHECK(IsHittersOwn(Protocol::kHitSpell));
 	CHECK(IsHittersOwn(0));
 	// A copy dies by whom its runner says, but not by our player for a kill we sent as nobody's (an older runner's word).
-	CHECK(CopysKiller(FRIEND, FRIEND, true) == 0u);
-	CHECK(CopysKiller(FRIEND, FRIEND, false) == FRIEND);
-	CHECK(CopysKiller(3, FRIEND, true) == 3u);
-	CHECK(CopysKiller(0, FRIEND, false) == 0u);
+	CHECK(CopysKiller(FRIEND, FRIEND, true, false) == 0u);
+	CHECK(CopysKiller(FRIEND, FRIEND, false, false) == FRIEND);
+	CHECK(CopysKiller(3, FRIEND, true, false) == 3u);
+	CHECK(CopysKiller(0, FRIEND, false, false) == 0u);
 	// The kills of our own game: a quest's or the console's is nobody's; a burn or a fall (health at nothing), a named
 	// killer's and one of our player's effect are not.
 	CHECK(IsNobodysKill(true, false, false));

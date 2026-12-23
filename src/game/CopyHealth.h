@@ -242,6 +242,7 @@ namespace CopyHealth
 		Do               what = Do::kNothing;
 		Protocol::NpcHit hit;
 		float            share = 0;
+		bool             old = false;  // kKill: its death is an old one, not one that came as it lived here (Copy::Lived, CopysKiller)
 	};
 
 	struct Counts
@@ -282,6 +283,16 @@ namespace CopyHealth
 		}
 
 		[[nodiscard]] bool RunnerDead() const { return runnerDead; }
+
+		// It lived here at this look: a_look, the number of the look over every copy (1 the first).
+		void Lived(std::uint64_t a_look) { livedBefore = std::exchange(livedAt, a_look); }
+
+		// Its runner's death found it alive before our eyes (it lived here at the last look, a_lastLook), and it was not killed
+		// for it yet: this copy's own kill deals that death (Look), which knows whose it is (CopysKiller). The pass over whom
+		// the session has dead leaves it: that one kills an NPC that died while it was not here, long ago perhaps, and so names
+		// our player for none (their murder a second time, before whoever stands there now). It deals this one too if the
+		// copy's kill does not take, or if the copy is gone from here first.
+		[[nodiscard]] bool DiesAsCopy(std::uint64_t a_lastLook) const { return runnerDead && !killTried && livedAt != 0 && livedAt == a_lastLook; }
 		[[nodiscard]] std::optional<float> RunnersWord() const { return word; }
 		[[nodiscard]] std::size_t InFlight() const { return inFlight.size(); }
 
@@ -386,9 +397,12 @@ namespace CopyHealth
 				if (killTried && a_now - *killTried < KILL_AGAIN) {
 					return {};
 				}
+				// Old: killed for it before (a spawn's body taken out for a save and placed again alive, a kill that did not take),
+				// or not here, alive, at the look before (a save loaded in which it still lived, one just come to).
+				const bool old = killTried || livedBefore == 0 || livedBefore + 1 != livedAt;
 				killTried = a_now;
 				++a_counts.kills;
-				return { .what = Do::kKill };
+				return { .what = Do::kKill, .old = old };
 			}
 
 			if (a_seen.dead) {
@@ -539,6 +553,8 @@ namespace CopyHealth
 		bool                             runnerDead = false;
 		bool                             setOwed = false;
 		bool                             seenAlive = false;
+		std::uint64_t                    livedAt = 0;      // the last look it lived at (Lived; 0: none)
+		std::uint64_t                    livedBefore = 0;  // the one it lived at before that
 		bool                             killBooked = false;  // dead here: our killing blow went (once a death)
 		std::optional<std::uint32_t>     heldKill;  // alive here: our held killing blow on its way (its number)
 		std::optional<Clock::time_point> bookedHit;  // the hit event whose drop was booked last
@@ -1199,10 +1215,19 @@ namespace CopyHealth
 	}
 
 	// The player a copy here dies by, as its runner said it (a_said; 0: nobody). A runner on 0.3.1 or 0.3.2 names whoever sent
-	// it the kill: our own player for a kill our game sent as nobody's (a_nobodys), which would be their murder.
-	[[nodiscard]] constexpr std::uint32_t CopysKiller(std::uint32_t a_said, std::uint32_t a_us, bool a_nobodys)
+	// it the kill: our own player for a kill our game sent as nobody's (a_nobodys), which would be their murder. An old death
+	// (a_old, Step::old) is not named after our player either: they killed it once, and would be charged with it again at
+	// every save, before whoever stands there now.
+	[[nodiscard]] constexpr std::uint32_t CopysKiller(std::uint32_t a_said, std::uint32_t a_us, bool a_nobodys, bool a_old)
 	{
-		return a_nobodys && a_said == a_us ? 0 : a_said;
+		return (a_nobodys || a_old) && a_said == a_us ? 0 : a_said;
+	}
+
+	// Whether the pass over whom the session has dead (as this game asks to run NPCs) leaves one that lives here to its copy's
+	// own kill, the same frame's (Copy::DiesAsCopy). a_copy: none if no copy of it was looked at.
+	[[nodiscard]] inline bool LeftToCopy(bool a_alive, const Copy* a_copy, std::uint64_t a_lastLook)
+	{
+		return a_alive && a_copy && a_copy->DiesAsCopy(a_lastLook);
 	}
 
 	// Whether a friend's hit is their player's (their stand-in the attacker, the NPC turned on it, its death theirs): any but

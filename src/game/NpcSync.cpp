@@ -223,6 +223,7 @@ namespace NpcSync
 		// ---- health and deaths (docs/DESIGN.md, "NPC health and deaths"; main thread) ----
 		std::map<Key, CopyHealth::Copy>  health;  // each copy's (CopyHealth.h), by its NPC
 		CopyHealth::Counts               healthCounts;
+		std::uint64_t                    healthLooks = 0;  // looks over every copy so far (TendCopyHealth), a world's going counted as one
 		std::uint32_t                    hitSeq = 0;      // our hits on copies, numbered for the session
 		Protocol::NpcHitAnswers          answersOwed;     // to friends' hits on NPCs we run: sent next frame, before healths
 		std::set<Key>                    hitApplied;      // NPCs we run whose health goes out at once (a friend's hit applied)
@@ -1751,6 +1752,11 @@ namespace NpcSync
 				// (CopyHealth::LookOfDead)
 				if (theDead.Kills(key, looks, ourId == hostId)) {
 					const bool alive = looks == CopyHealth::DeadLooks::kRisen;
+					// A copy here its runner's death just found alive: TendCopyHealth kills it, this same frame, by whom its runner
+					// said (once out of a kill move or a crash). Killed here first it would die by nobody when it was our player's.
+					if (const auto copy = health.find(key); CopyHealth::LeftToCopy(alive, copy != health.end() ? &copy->second : nullptr, healthLooks)) {
+						continue;
+					}
 					// (one in a kill move or another pair is left to it, and a copy whose runner's body crashes is left to its
 					// crash, and either is killed after if it lives; meanwhile it stays here, never asked for, so nobody takes
 					// over a falling body)
@@ -2995,6 +3001,7 @@ namespace NpcSync
 				bool            crashing = false;  // NpcRules::HoldsDeath
 			};
 			std::vector<Shown> shown;
+			++healthLooks;
 			{
 				std::scoped_lock l{ copyLock };
 				for (const auto& [key, copy] : copies) {
@@ -3040,6 +3047,9 @@ namespace NpcSync
 				// its runner has just raised it: that needs a rule of its own. Our blows on a copy go by the kill hook, before it dies.
 				// engine-direct: not the killer's field, which the engine's kill sets (+6A9E50), for that reason
 				const auto killer = dead ? actor->GetKiller() : nullptr;
+				if (!dead) {
+					copy.Lived(healthLooks);
+				}
 				const bool npcMove = dead && TakeNpcMove(one.id);
 				// What is owed of a kill held here: sent once its runner's word is here, nothing once it is dead.
 				CopyHealth::HeldKills::Due owed;
@@ -3103,10 +3113,10 @@ namespace NpcSync
 						const auto               death = sessionDead.find(one.key);
 						RE::NiPointer<RE::Actor> hold;
 						const auto               said = death != sessionDead.end() ? death->second.killer : 0;
-						const auto               killer = CopyHealth::CopysKiller(said, ourId, TakeNobodys(one.id, a_now));
+						const auto               killer = CopyHealth::CopysKiller(said, ourId, TakeNobodys(one.id, a_now), step.old);
 						const auto               by = ActorOfPlayer(killer, hold);
-						logs::info("NPCs: copy {:08X} of {:08X} killed: its runner (player {}) said it died (killer said: player {}, here: player {})", one.id, one.key.id, one.runner,
-							said, killer);
+						logs::info("NPCs: copy {:08X} of {:08X} killed: its runner (player {}) said it died{} (killer said: player {}, here: player {})", one.id, one.key.id, one.runner,
+							step.old ? " before" : "", said, killer);
 						OnWord word;
 						actor->KillImpl(by, 0.0f, true, false);
 					}
@@ -3992,6 +4002,7 @@ namespace NpcSync
 		madeToSay.clear();
 		// The new world's actors are new ones: the session's dead are killed again as they load; our hits were on the old.
 		deadHere.Clear();
+		++healthLooks;  // no copy of the old world lived at the last look (Copy::DiesAsCopy)
 		{
 			std::scoped_lock r{ raiseLock, heldLock };
 			CopyHealth::WorldGone(raises, held);
