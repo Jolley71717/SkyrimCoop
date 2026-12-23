@@ -1495,6 +1495,29 @@ TEST("drop pack: only a playable thing of our player's own is picked up; a stole
 	CHECK(DropRules::PackWayOf(true, false) == PackWay::kAdd);
 }
 
+TEST("drop pack: what another mod takes out within the same call was given all the same, and is not given again")
+{
+	CHECK(DropRules::WasGiven(2, 3, false, false));
+	CHECK(!DropRules::WasGiven(2, 2, false, false));  // neither there nor gone from where it lay
+	CHECK(DropRules::WasGiven(2, 2, true, false));    // picked up
+	CHECK(DropRules::WasGiven(2, 2, false, true));    // added, and the game said so
+	CHECK(DropRules::WasGiven(2, 1, false, true));
+}
+
+TEST("drop kept: a form that could not be named is not taken for none: a stolen item whose owner nobody can name never comes back as ours")
+{
+	const auto      find = [](const DropRules::FormName& a_name) { return a_name.local; };
+	DropRules::Kept kept;
+	kept.item.base = 0x1397E;
+	kept.names = { DropRules::FormName{ "Skyrim.esm", 0x1397E }, {}, { "", 0x07000900 } };
+	CHECK(!DropRules::ComesBack(kept, find));
+	const auto back = DropRules::NamesFromBytes(DropRules::NamesToBytes({ kept }));
+	REQUIRE(back.size() == 1);
+	CHECK(back[0].names[2].local == 0x07000900);  // saved too
+	kept.names[2] = {};
+	CHECK(DropRules::ComesBack(kept, find));
+}
+
 TEST("drop kept: an item whose mod is gone waits in our saves, and comes back whole with the mod, whatever the load order is then")
 {
 	const std::string mod = "Inn.esp";
@@ -1543,7 +1566,7 @@ TEST("drop kept: an item whose mod is gone waits in our saves, and comes back wh
 	CHECK(old.item.base == 0x1397E);
 }
 
-TEST("drop kept: the names are saved and read back, byte for byte the same; bytes cut short or with more after them are none")
+TEST("drop kept: the names are saved and read back, byte for byte the same; of bytes cut short, those before the cut")
 {
 	DropRules::Kept one;
 	one.names = { DropRules::FormName{ "A.esp", 0x0102 }, {}, { "B", 0x80000003 } };
@@ -1554,20 +1577,20 @@ TEST("drop kept: the names are saved and read back, byte for byte the same; byte
 		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 	CHECK(bytes == pinned);
 	const auto back = DropRules::NamesFromBytes(bytes);
-	REQUIRE(back);
-	REQUIRE(back->size() == 2);
-	CHECK((*back)[0].names == one.names);
-	CHECK((*back)[0].waits);
-	CHECK(!(*back)[1].waits);
-	CHECK((*back)[1].names[0].plugin.empty());
+	REQUIRE(back.size() == 2);
+	CHECK(back[0].names == one.names);
+	CHECK(back[0].waits);
+	CHECK(!back[1].waits);
+	CHECK(back[1].names[0].plugin.empty());
+	// A damaged save: each item read whole keeps its names and its wait, whatever became of the ones after it.
+	constexpr std::size_t FIRST = 29;  // the count and the first item
 	for (std::size_t n = 0; n < bytes.size(); ++n) {
-		CHECK(!DropRules::NamesFromBytes(std::span{ bytes }.first(n)));
+		const auto some = DropRules::NamesFromBytes(std::span{ bytes }.first(n));
+		CHECK(some.size() == (n < FIRST ? 0u : 1u));
+		CHECK((some.empty() || (some[0].waits && some[0].names == one.names)));
 	}
-	auto more = bytes;
-	more.push_back(0);
-	CHECK(!DropRules::NamesFromBytes(more));
 	const std::vector<std::uint8_t> many{ 0xFF, 0xFF, 0xFF, 0xFF };
-	CHECK(!DropRules::NamesFromBytes(many));
+	CHECK(DropRules::NamesFromBytes(many).empty());
 }
 
 // The co-save keeps an item whole as the wire writes it, and a save outlives a protocol: whoever changes this layout has to
@@ -1658,9 +1681,21 @@ TEST("drop placing: one function for a save, for leaving and for copies, and it 
 	CHECK(give.contains("AddObjectToContainer("));
 	CHECK(give.contains("|| !owner"));                  // from someone this game lacks: never our player's own
 	CHECK(!give.contains("owner ? owner :"));
-	CHECK(give.contains("if (now <= before)"));  // not in the pack: not given
+	// Handed over, it is given whatever fails after: a count that throws would have it given again.
+	const auto handed = give.find("PickUpObject(ref");
+	REQUIRE(handed != std::string::npos);
+	const auto counted = give.find("CountOf(base)", handed);
+	REQUIRE(counted != std::string::npos);
+	CHECK(give.rfind("Quietly(", counted) > handed);
+	CHECK(give.rfind("Quietly(", counted) != std::string::npos);
+	CHECK(give.contains("DropRules::WasGiven("));
+	CHECK(code.contains("Keep KeepWhole(DroppedItem& a_item) noexcept"));
+	// Nothing in the loop can cost the others theirs: the room for all is there before the first is taken.
+	CHECK(leave.find("waiting.reserve(") < leave.find("std::exchange(returns"));
+	CHECK(leave.contains("Quietly([&] { logs::error("));
 	const auto write = code.substr(code.find("void WriteOwed("), code.find("void ReadOwed(") - code.find("void WriteOwed("));
 	CHECK(write.contains("auto items = waiting;"));       // in every save until it comes back
+	CHECK(write.contains(": returns)"));                  // ... and what is on its way back and not there yet
 	CHECK(write.contains("COSAVE_OWED, COSAVE_OWED_VERSION"));
 	CHECK(write.contains("COSAVE_NAMES, COSAVE_NAMES_VERSION"));
 	const auto load = code.substr(code.find("void AfterLoad()"), code.find("void NewGame()") - code.find("void AfterLoad()"));

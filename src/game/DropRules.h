@@ -877,7 +877,16 @@ namespace DropRules
 		return a_stolen || !a_playable ? PackWay::kAdd : PackWay::kPickUp;
 	}
 
-	// A form as its plugin names it, which holds whatever the load order is by then. No plugin: no form, or none that has a name.
+	// Whether what was handed to the pack is in it, or was: its count there rose, the reference picked up left the world, or the
+	// game told that our player gained it. Another mod may take it out again within the same call: then the count says nothing, and
+	// giving it again would double it.
+	[[nodiscard]] constexpr bool WasGiven(std::int64_t a_before, std::int64_t a_now, bool a_leftWorld, bool a_told)
+	{
+		return a_now > a_before || a_leftWorld || a_told;
+	}
+
+	// A form as its plugin names it, which holds whatever the load order is by then. No plugin: no form, or, with a
+	// number, one that could not be named: something was there, and what it was nobody can say any more.
 	struct FormName
 	{
 		std::string   plugin;
@@ -907,6 +916,8 @@ namespace DropRules
 			if (const auto& name = a_kept.names[i]; !name.plugin.empty()) {
 				*ids[i] = a_find(name);
 				whole = whole && *ids[i] != 0;
+			} else if (name.local != 0) {
+				whole = false;
 			}
 		}
 		return whole;
@@ -934,14 +945,14 @@ namespace DropRules
 		return out;
 	}
 
-	// Each item's names and whether it waits, its item empty. None for bytes that can't be read.
-	[[nodiscard]] inline std::optional<std::vector<Kept>> NamesFromBytes(std::span<const std::uint8_t> a_bytes)
+	// Each item's names and whether it waits, its item empty. Of bytes cut short (a damaged save), those read whole before the cut.
+	[[nodiscard]] inline std::vector<Kept> NamesFromBytes(std::span<const std::uint8_t> a_bytes)
 	{
 		std::size_t at = 0;
 		bool        good = true;
 		const auto number = [&](std::size_t a_size) {
 			std::uint32_t value = 0;
-			if (a_bytes.size() - at < a_size) {
+			if (!good || a_bytes.size() - at < a_size) {
 				good = false;
 				return value;
 			}
@@ -958,15 +969,17 @@ namespace DropRules
 			for (auto& name : kept.names) {
 				const auto size = number(2);
 				if (!good || a_bytes.size() - at < size) {
-					return std::nullopt;
+					return out;
 				}
 				name.plugin.assign(a_bytes.begin() + static_cast<std::ptrdiff_t>(at), a_bytes.begin() + static_cast<std::ptrdiff_t>(at + size));
 				at += size;
 				name.local = number(4);
 			}
-			out.push_back(std::move(kept));
+			if (good) {
+				out.push_back(std::move(kept));
+			}
 		}
-		return good && at == a_bytes.size() ? std::optional{ std::move(out) } : std::nullopt;
+		return out;
 	}
 
 	// What the co-save names, as pairs of a reference and its base: first the session's copies, then OURS_FROM_HERE if there are
