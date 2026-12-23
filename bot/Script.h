@@ -62,8 +62,9 @@
 //   shoot PROJECTILE WEAPON AMMO [N]   looses N arrows (1) the way it faces (kShots)
 //   swing                  swings its weapon (the graph event attackStart)
 //   use HEX [ITEM:COUNT ...]   uses that mechanism (kActivate), lending those items as a player who holds them does
-//   piece HEX on|off|EVENT CELL [quest]   says a use of its own enabled or disabled that wall or bridge, or played that
-//                          animation on that pillar or gate (kUseEffects), which stands in CELL; quest: a quest holds it
+//   piece HEX on|off|EVENT CELL [quest|later]   says a use of its own enabled or disabled that wall or bridge, or played that
+//                          animation on that pillar or gate (kUseEffects), which stands in CELL; quest: a quest holds it;
+//                          later: no use did, the piece changed by itself since (kPieceChanges)
 //   trap HEX BASE KIND PHASE   says what became of a trap or a claw door's puzzle (kTraps): KIND tripwire, hinge, rockfall,
 //                          breakaway, bear, soulgem, ring or clawdoor; PHASE fired, disarmed or armed, and for a ring
 //                          its position, 1 to 3
@@ -474,11 +475,12 @@ namespace BotScript
 		} else if (verb == "piece") {
 			a.verb = Verb::kPiece;
 			if (n < 3 || n > 4 || !Hex(a_words[1], a.ref) || !Hex(a_words[3], a.item) || a_words[2].empty() || a_words[2].size() > Protocol::MAX_ANIM_EVENT ||
-				(n == 4 && a_words[4] != "quest")) {
-				return bad("piece HEX on|off|EVENT CELL [quest]");
+				(n == 4 && a_words[4] != "quest" && a_words[4] != "later")) {
+				return bad("piece HEX on|off|EVENT CELL [quest|later]");
 			}
 			a.said = std::string{ a_words[2] };
-			a.on = n == 4;
+			a.on = n == 4 && a_words[4] == "quest";
+			a.flags = n == 4 && a_words[4] == "later" ? 1 : 0;
 		} else if (verb == "take" || verb == "put") {
 			a.verb = verb == "take" ? Verb::kTake : Verb::kPut;
 			if (n != 3 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Replay::detail::Number(a_words[3], a.count) || a.count == 0 || a.count > Protocol::MAX_LOOT_COUNT) {

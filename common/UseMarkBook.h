@@ -63,18 +63,20 @@ public:
 		return Add(mark);
 	}
 
-	// A kept piece changed since, whoever moved it: its last word follows it. One not kept is no use's, and stays so. a_on: the
-	// switching of it, when that is news (the other games are told so).
-	Take Follow(const Protocol::UseEffect& a_effect, Protocol::UseMark& a_on)
+	// A kept piece changed since, whoever moved it: its last word follows it. One not kept is no use's, and stays so. a_news: the
+	// part of it that is another now (the other games are told so).
+	Take Follow(const Protocol::UseEffect& a_effect, Protocol::UseMark& a_news)
 	{
 		const auto it = known.find(a_effect.ref);
 		if (it == known.end()) {
 			return Take::kRefused;
 		}
-		const auto was = it->second.mark.on;
+		auto       mark = Protocol::MarkOf(a_effect);
+		const auto was = it->second.mark;
 		const auto take = Add(a_effect);
-		if (take == Take::kNews && a_effect.what != Protocol::UseEffect::kAnim && it->second.mark.on != was) {
-			a_on = { .ref = a_effect.ref, .cell = it->second.mark.cell, .on = it->second.mark.on, .event = {} };
+		if (take == Take::kNews && (mark.on != Protocol::UseMark::kUnknown ? mark.on != was.on : mark.event != was.event)) {
+			mark.cell = it->second.mark.cell;
+			a_news = std::move(mark);
 		}
 		return take;
 	}

@@ -381,7 +381,7 @@ TEST("use marks: named by their plugin on the wire, left out where the other sid
 	FormIds::Extend(session, host);
 	const FormIds::Mapper hostEdge(host, session);
 	const FormIds::Mapper guestEdge(guest, session);
-	for (const auto type : { MT::kHostMarks, MT::kUseMarks }) {
+	for (const auto type : { MT::kHostMarks, MT::kUseMarks, MT::kPieceMarks }) {
 		CHECK(FormTranslate::CarriesForms(type));
 	}
 	const auto out = FormTranslate::Translate(hostEdge, Way::kToSession,
@@ -392,6 +392,9 @@ TEST("use marks: named by their plugin on the wire, left out where the other sid
 	const auto in = FormTranslate::Translate(guestEdge, Way::kToLocal,
 		Protocol::Encode(Protocol::UseMarks{ { Mark(0x02000010, UseMark::kDisabled), Mark(0x20, UseMark::kUnknown, "Fall", 0x02000099) } }, MT::kUseMarks));
 	CHECK((MarksIn({ in.packet }) == std::vector{ Mark(0x20, UseMark::kUnknown, "Fall", 0) }));
+	const auto followed = FormTranslate::Translate(hostEdge, Way::kToLocal, Protocol::Encode(Protocol::UseMarks{ { Mark(0x01000010, UseMark::kUnknown, "Close") } }, MT::kPieceMarks));
+	CHECK(Protocol::PeekType(followed.packet) == MT::kPieceMarks);
+	CHECK((MarksIn({ followed.packet }) == std::vector{ Mark(0x02000010, UseMark::kUnknown, "Close") }));
 	CHECK(FormTranslate::Translate(guestEdge, Way::kToLocal, Protocol::Encode(Protocol::UseMarks{ { Mark(0x02000010, UseMark::kDisabled) } }, MT::kUseMarks)).kind ==
 		  FormTranslate::Result::Kind::kDrop);
 	auto effect = Switched(0x20, false);
@@ -423,7 +426,12 @@ TEST("server: a piece used, then moved back by itself a minute later: who joins 
 	f.fake->Deliver(1, said[0]);
 	f.fake->Deliver(1, Changes({ Played(GATE, "Close") }));
 	REQUIRE(f.fake->Settle());
-	CHECK((MarksIn(f.fake->Take(2)) == std::vector{ Mark(WALL, UseMark::kEnabled) }));  // the switching alone is told to those here
+	const auto told = f.fake->Take(2);  // those here are told both: one who has the piece loaded leaves the animation to its script
+	CHECK((MarksIn(told) == std::vector{ Mark(WALL, UseMark::kEnabled), Mark(GATE, UseMark::kUnknown, "Close") }));
+	CHECK(std::ranges::count_if(told, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kPieceMarks; }) == 2);
+	CHECK(std::ranges::count_if(told, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kUseMarks; }) == 0);
+	f.fake->Deliver(2, Changes({ Switched(WALL, true), Played(GATE, "Close") }));  // seen in another game too: no news
+	REQUIRE(f.fake->Settle());
 	CHECK(MarksIn(f.fake->Take(1)).empty());
 	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
 	REQUIRE(f.fake->Settle());
@@ -456,6 +464,103 @@ TEST("server: a piece moved back unseen, and the host loads: what it reads repla
 	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
 	REQUIRE(f.fake->Settle());
 	CHECK((MarksIn(f.fake->Take(2)) == std::vector{ Mark(WALL, UseMark::kEnabled) }));
+}
+
+TEST("followed piece: a gate opened by a friend's use while the host is away, then closed by its script, is closed as the host comes")
+{
+	Fixture f{ Hosted() };
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada", HOST)));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::HostWorld{ 7 }));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(1);
+	f.fake->Deliver(2, Uses({ Played(GATE, "Open") }));
+	f.fake->Deliver(2, Changes({ Played(GATE, "Close") }));
+	REQUIRE(f.fake->Settle());
+	// The host's game, the gate not loaded: the use's animation waits and is owed (WorldObjects, Later), then the later one.
+	UseMarkBook waiting;
+	Record      record;
+	CHECK(waiting.Add(Mark(GATE, UseMark::kUnknown, "Open")) == UseMarkBook::Take::kNews);
+	record.Note(Mark(GATE, UseMark::kUnknown, "Open"), true);
+	const auto heard = MarksIn(f.fake->Take(1));
+	REQUIRE(heard.size() == 1);
+	CHECK(UseRules::TakesFollowed(false, true));
+	(void)waiting.Add(heard[0]);
+	record.Note(heard[0], true);
+	CHECK((waiting.All() == std::vector{ Mark(GATE, UseMark::kUnknown, "Close") }));
+	REQUIRE(record.FindMark(GATE));
+	CHECK(record.FindMark(GATE)->Of(true) == Mark(GATE, UseMark::kUnknown, "Close"));
+	// Loaded there, its own script closes it: not a second time. One whose older word waits still takes the newer.
+	CHECK(!UseRules::TakesFollowed(true, false));
+	CHECK(UseRules::TakesFollowed(true, true));
+	CHECK(UseRules::TakesFollowed(false, false));
+}
+
+TEST("piece watch: what a friend's own script switches as the piece loads or against the session's word is not said; the host's is")
+{
+	using namespace std::chrono_literals;
+	const auto           now = UseRules::Clock::time_point{} + 1h;
+	UseRules::PieceWatch watch;
+	watch.Begin();
+	(void)watch.Read(WALL, false, UseMark::kUnknown, now);
+	watch.End();
+	CHECK(!watch.MaySay(WALL, false, now + 4s));
+	CHECK(watch.MaySay(WALL, true, now));
+	CHECK(watch.MaySay(WALL, false, now + 5s));
+	watch.Made(Mark(WALL, UseMark::kDisabled), now + 60s);
+	CHECK(!watch.MaySay(WALL, false, now + 64s));
+	CHECK(watch.MaySay(WALL, true, now + 64s));
+	CHECK(watch.MaySay(WALL, false, now + 65s));
+	watch.Begin();
+	CHECK(watch.Read(WALL, false, UseMark::kUnknown, now + 61s));  // made disabled: enabled again is a change
+	watch.End();
+	watch.Made(Mark(WALL, UseMark::kUnknown, "Fall"), now + 70s);  // an animation holds no switching back
+	CHECK(watch.MaySay(WALL, false, now + 71s));
+	CHECK(!watch.MaySay(GATE, false, now + 71s));  // not loaded
+}
+
+TEST("piece flips: two games whose scripts want a piece otherwise stop saying it, and it is said again once it has rested")
+{
+	using namespace std::chrono_literals;
+	auto                 now = UseRules::Clock::time_point{} + 1h;
+	UseRules::PieceFlips on;   // its script enables the piece whenever it is disabled
+	UseRules::PieceFlips off;  // ... and the other's disables it
+	int                  said = 0;
+	bool                 going = off.Note(WALL, true, now);
+	while (going && said < 100) {
+		++said;
+		now += 3s;
+		(void)on.Note(WALL, true, now);
+		going = on.Note(WALL, false, now);
+		if (!going) {
+			break;
+		}
+		++said;
+		now += 3s;
+		(void)off.Note(WALL, false, now);
+		going = off.Note(WALL, true, now);
+	}
+	CHECK(said == 4);
+	CHECK(on.Log(WALL));
+	CHECK(!on.Log(WALL));
+	CHECK(on.Log(GATE));
+	CHECK(on.Note(GATE, true, now));  // each piece on its own
+	CHECK(on.Note(WALL, true, now + 61s));
+	CHECK(off.Note(WALL, true, now + 61s));
+	// At rest for a minute, the next switching is a first one again, not an opposite one.
+	UseRules::PieceFlips rested;
+	CHECK(rested.Note(WALL, true, now));
+	bool way = false;
+	for (int i = 0; i < 4; ++i, way = !way) {
+		CHECK(rested.Note(WALL, way, now + 61s + i * 1s));
+	}
+	CHECK(!rested.Note(WALL, way, now + 65s));
+	// The same way each time, as a use's gate that a timer shuts in every game: never stopped.
+	UseRules::PieceFlips timer;
+	for (int i = 0; i < 20; ++i) {
+		CHECK(timer.Note(GATE, true, now + i * 2s));
+	}
 }
 
 TEST("piece watch: a change is read against the last read, or first against this world's record when that may be trusted")
@@ -636,4 +741,7 @@ TEST("use marks: in the game, no word of the host's last world is made, what wai
 	CHECK(has("if (const auto has = WorldRecord::Has(mark); has.Says())"));
 	CHECK(has("if (mirror.Awaits(a_mark.ref)) {\n\t\t\t\treturn a_mark;"));
 	CHECK(has("if (Traps::IsTrap(ref) || QuestHolds(ref))"));
+	CHECK(has("WorldObjects::HeardMarks(*msg, true);"));
+	CHECK(has("if (!pieceWatch.MaySay(a_effect.ref, WorldRecord::Hosts(), a_now))"));
+	CHECK(has("pieceSays.Clear();\n\t\t\tpieceFlips.Clear();"));
 }

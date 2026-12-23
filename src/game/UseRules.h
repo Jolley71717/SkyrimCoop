@@ -8,9 +8,11 @@
 #include <cstdint>
 #include <initializer_list>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -776,6 +778,12 @@ namespace UseRules
 	inline constexpr auto PIECE_SAY_EVERY = std::chrono::seconds(2);
 	inline constexpr auto PIECE_SAY_MOST = std::chrono::seconds(30);  // a change waits no longer than this for friends' uses to settle
 	inline constexpr auto OWN_CHANGE = std::chrono::seconds(5);
+	inline constexpr auto PIECE_FLIP_SPAN = std::chrono::minutes(1);
+	inline constexpr std::size_t PIECE_FLIPS = 3;
+
+	// Whether an animation a kept piece played later in a friend's game is to be made here: not on a piece loaded here, whose
+	// script runs here too, unless an older one waits for it still.
+	[[nodiscard]] constexpr bool TakesFollowed(bool a_loaded, bool a_olderWaits) { return !a_loaded || a_olderWaits; }
 
 	// The pieces a use once switched or moved, while they are loaded here: whatever changes one later (a timer of its script, a
 	// quest, the console) is the last word on it too. Read again every scan; a piece not read in a scan is not loaded any more.
@@ -807,6 +815,24 @@ namespace UseRules
 			}
 		}
 
+		// The session's word on it made here just now (or found so): what its script does to that at once is no news in a
+		// friend's game (MaySay).
+		void Made(const Protocol::UseMark& a_mark, Clock::time_point a_now)
+		{
+			Set(a_mark);
+			if (const auto it = last.find(a_mark.ref); it != last.end() && a_mark.on != Protocol::UseMark::kUnknown) {
+				it->second.made = a_now;
+			}
+		}
+
+		// Whether a switching of it seen now is said to the session. In a friend's game a script may switch a piece by that
+		// player's own quests as it loads, or right after the session's word: that is their game's alone. The host's counts.
+		[[nodiscard]] bool MaySay(std::uint32_t a_ref, bool a_host, Clock::time_point a_now) const
+		{
+			const auto it = last.find(a_ref);
+			return a_host || (Settled(a_ref, a_now) && (!it->second.made || a_now - *it->second.made >= PIECE_SETTLE));
+		}
+
 		// Whether an animation it plays now is news: not while it is loading.
 		[[nodiscard]] bool Settled(std::uint32_t a_ref, Clock::time_point a_now) const
 		{
@@ -822,9 +848,48 @@ namespace UseRules
 			bool              disabled = false;
 			std::uint64_t     generation = 0;
 			Clock::time_point since{};
+			std::optional<Clock::time_point> made;
 		};
 		std::unordered_map<std::uint32_t, Entry> last;
 		std::uint64_t                            generation = 0;
+	};
+
+	// Two games whose scripts want a piece otherwise would switch it back and forth for ever: past PIECE_FLIPS opposite
+	// switchings within PIECE_FLIP_SPAN, the session's words and its own changes alike, a game says it no more until it has
+	// come to rest.
+	class PieceFlips
+	{
+	public:
+		// It was switched here now. Whether that may be said.
+		bool Note(std::uint32_t a_ref, bool a_disabled, Clock::time_point a_now)
+		{
+			std::erase_if(pieces, [&](const auto& a_e) { return a_now - a_e.second.last >= PIECE_FLIP_SPAN; });
+			const auto [it, added] = pieces.try_emplace(a_ref, Entry{ a_disabled, a_now, {} });
+			auto& piece = it->second;
+			std::erase_if(piece.flips, [&](Clock::time_point a_at) { return a_now - a_at >= PIECE_FLIP_SPAN; });
+			if (!added && std::exchange(piece.disabled, a_disabled) != a_disabled) {
+				piece.flips.push_back(a_now);
+			}
+			piece.last = a_now;
+			return piece.flips.size() <= PIECE_FLIPS;
+		}
+		// Whether to log that it isn't said: once for a piece.
+		bool Log(std::uint32_t a_ref) { return logged.insert(a_ref).second; }
+		void Clear()
+		{
+			pieces.clear();
+			logged.clear();
+		}
+
+	private:
+		struct Entry
+		{
+			bool                           disabled = false;
+			Clock::time_point              last{};
+			std::vector<Clock::time_point> flips;
+		};
+		std::unordered_map<std::uint32_t, Entry> pieces;
+		std::unordered_set<std::uint32_t>        logged;
 	};
 
 	// What followed pieces came to, to be said: the newest of each piece's parts, together every PIECE_SAY_EVERY, and not while

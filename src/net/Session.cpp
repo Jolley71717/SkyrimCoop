@@ -427,6 +427,11 @@ namespace Session
 					WorldObjects::HeardMarks(*msg);
 				}
 				break;
+			case Protocol::MessageType::kPieceMarks:
+				if (const auto msg = Protocol::DecodeUseMarks(a_data); msg && welcomed && !WorldRecord::OldWorld()) {
+					WorldObjects::HeardMarks(*msg, true);
+				}
+				break;
 			case Protocol::MessageType::kRemoteQuests:
 				if (const auto msg = Protocol::DecodeQuestBatch(a_data); msg && welcomed) {
 					QuestSync::Heard(*msg);

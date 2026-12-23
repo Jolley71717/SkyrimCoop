@@ -157,17 +157,18 @@ namespace WorldRecordRules
 	// ---- which world ----
 
 	// The number of the world our game is in, across loads. A save's own number says which world it is. One without (from
-	// before there was one, or whose record can't be read) goes on with the number running now, unless it is known to be
-	// another character's: a new number would take the session's words from it, a death's reload too.
+	// before there was one, or whose record can't be read) goes on with the number running now in a session, unless it is known
+	// to be another character's: a new number would take the session's words from it, a death's reload too. With no session
+	// it gets a new one: the number running may be another world's, and once saved the two would be one for good.
 	class WorldNumber
 	{
 	public:
 		// A save was loaded. a_saved: its number (0: none); a_otherCharacter: both known, and different (OldWords::Character);
-		// a_fresh: one for a world with none. Whether this is another world than the one before.
-		bool Loaded(std::uint64_t a_saved, bool a_otherCharacter, std::uint64_t a_fresh)
+		// a_session: one is on; a_fresh: one for a world with none. Whether this is another world than the one before.
+		bool Loaded(std::uint64_t a_saved, bool a_otherCharacter, bool a_session, std::uint64_t a_fresh)
 		{
 			const auto before = now;
-			now = a_saved != 0 ? a_saved : before != 0 && !a_otherCharacter ? before : a_fresh;
+			now = a_saved != 0 ? a_saved : before != 0 && a_session && !a_otherCharacter ? before : a_fresh;
 			return before != 0 ? now != before : a_otherCharacter;
 		}
 		void New(std::uint64_t a_fresh) { now = a_fresh; }

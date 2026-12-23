@@ -51,6 +51,8 @@ namespace WorldRecord
 	// The host's game, from its welcome or a load until the server has heard which world it is in now: the session's words on
 	// doors and traps are of the world before, and are not made (WorldRecordRules::WorldHold).
 	[[nodiscard]] bool OldWorld();
+	// Whether our game hosts the session.
+	[[nodiscard]] bool Hosts();
 	// ... and that was another world, not another save of this one: they are never made in it (OldWords.h).
 	[[nodiscard]] bool AnotherWorld();
 	// kHostWorld: the host's own come back, or (true) another player's game is told that the host is in another world.
@@ -65,9 +67,9 @@ namespace WorldRecord
 	// Every tick, in a session or not, first of the world's: the resets seen on the loader's thread are taken.
 	void Tick();
 
-	// A save was loaded: its record is told afresh. a_otherCharacter: it is known to be another character's (HostWorld.h), which
-	// counts only for a save that has no number. True: our game hosts and this is another world than the one before.
-	[[nodiscard]] bool AfterLoad(bool a_otherCharacter);
+	// A save was loaded: its record is told afresh. a_otherCharacter: it is known to be another character's (HostWorld.h), and
+	// a_session: a session is on; both count only for a save that has no number. True: our game hosts and this is another world than the one before.
+	[[nodiscard]] bool AfterLoad(bool a_otherCharacter, bool a_session);
 	// A new game with no save loaded: nothing is remembered. True: our game hosts.
 	[[nodiscard]] bool NewGame();
 

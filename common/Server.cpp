@@ -1010,8 +1010,8 @@ void Server::Run()
 			}
 			break;
 		case MT::kPieceChanges:
-			// Kept pieces a game saw change since a use moved them: the last word follows them, for who joins or loads. The
-			// switching goes to the others as a late word; an animation doesn't: a game that has the piece runs its script itself.
+			// Kept pieces a game saw change since a use moved them: the last word follows them, for who joins or loads. What
+			// is another now goes to the others: a game that has the piece loaded leaves an animation of it to its own script.
 			if (const auto changes = Protocol::DecodeUseEffects(a_data)) {
 				if (!a_peer.pieceBudget.Take(Clock::now())) {
 					if (a_peer.effectsDropped++ == 0) {
@@ -1021,12 +1021,12 @@ void Server::Run()
 				}
 				std::vector<Protocol::UseMark> news;
 				for (const auto& change : changes->effects) {
-					Protocol::UseMark on;
-					if (marks.Follow(change, on); on.Says()) {
-						news.push_back(std::move(on));
+					Protocol::UseMark now;
+					if (marks.Follow(change, now); now.Says()) {
+						news.push_back(std::move(now));
 					}
 				}
-				for (const auto& packet : Protocol::UseMarkBatches(news, MT::kUseMarks)) {
+				for (const auto& packet : Protocol::UseMarkBatches(news, MT::kPieceMarks)) {
 					broadcast(packet, true, &a_key);
 				}
 			}

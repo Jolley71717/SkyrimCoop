@@ -220,6 +220,7 @@ namespace WorldObjects
 		// The kept pieces loaded here (WorldRecord::PiecesHere), whose changes are followed whoever makes them.
 		UseRules::PieceWatch pieceWatch;
 		UseRules::PieceSays  pieceSays;
+		UseRules::PieceFlips pieceFlips;
 		Clock::time_point    nextPieceScan{};
 		// ... and for the animation hook, on any thread.
 		struct LockedRefs
@@ -1117,9 +1118,21 @@ namespace WorldObjects
 			Stands(Protocol::MarkOf(a_effect), a_effect.quest);
 			logs::info("World: {:08X}, which a use moved before, {} now", a_effect.ref,
 				a_effect.what == Protocol::UseEffect::kAnim ? std::format("played '{}'", a_effect.event) : a_effect.what == Protocol::UseEffect::kDisable ? "is disabled" : "is enabled");
-			if (a_session) {
-				pieceSays.Add(std::move(a_effect), a_now);
+			if (!a_session) {
+				return;
 			}
+			if (a_effect.what != Protocol::UseEffect::kAnim) {
+				if (!pieceFlips.Note(a_effect.ref, a_effect.what == Protocol::UseEffect::kDisable, a_now)) {
+					if (pieceFlips.Log(a_effect.ref)) {
+						logs::warn("World: {:08X} is switched back and forth, here and by the session's word; not said any more until it rests", a_effect.ref);
+					}
+					return;
+				}
+				if (!pieceWatch.MaySay(a_effect.ref, WorldRecord::Hosts(), a_now)) {
+					return;  // our own game's script as it loads, or against the session's word of just now
+				}
+			}
+			pieceSays.Add(std::move(a_effect), a_now);
 		}
 
 		// The animation events read since the last frame: each to the ring, and, while our player's use is watched, to the
@@ -1352,7 +1365,10 @@ namespace WorldObjects
 			};
 			const auto made = [&](const Protocol::UseMark& a_parts) {
 				WorldRecord::Made(a_parts);
-				pieceWatch.Set(a_parts);
+				pieceWatch.Made(a_parts, a_now);
+				if (a_parts.on != Protocol::UseMark::kUnknown) {
+					(void)pieceFlips.Note(a_parts.ref, a_parts.on == Protocol::UseMark::kDisabled, a_now);
+				}
 				a_mark = Protocol::WithoutUseMark(a_mark, a_parts);
 			};
 			if (Traps::IsTrap(ref) || QuestHolds(ref)) {
@@ -1834,6 +1850,7 @@ namespace WorldObjects
 			ownChanges.Clear();
 			pieceWatch.Clear();
 			pieceSays.Clear();
+			pieceFlips.Clear();
 			followed.Set({});
 			triggerRecent.Clear();
 			heldForRide.clear();
@@ -2227,11 +2244,19 @@ namespace WorldObjects
 		listening.store(true, std::memory_order_relaxed);
 	}
 
-	void HeardMarks(const Protocol::UseMarks& a_marks)
+	void HeardMarks(const Protocol::UseMarks& a_marks, bool a_followed)
 	{
 		for (auto mark : a_marks.marks) {
 			if (!RefRules::Shareable(mark.ref)) {
 				continue;  // a reference this game lacks
+			}
+			if (a_followed && !mark.event.empty()) {
+				const auto ref = Find(mark.ref);
+				const auto cell = ref ? ref->GetParentCell() : nullptr;
+				const auto waits = waitingMarks.Find(mark.ref);
+				if (!UseRules::TakesFollowed(ref && cell && cell->IsAttached() && ref->Is3DLoaded(), waits && !waits->event.empty())) {
+					mark.event.clear();
+				}
 			}
 			if (const auto has = WorldRecord::Has(mark); has.Says()) {
 				waitingMarks.Drop(has);  // it stands so in this world: a pillar is not turned twice

@@ -57,7 +57,8 @@ namespace WorldObjects
 	void HeardEffects(const Protocol::UseEffects& a_effects);
 	// ... and the last word on pieces uses switched or moved (kUseMarks, or the host's own record's owed ones): made here
 	// quietly, now or once each is loaded, where this world does not have it already.
-	void HeardMarks(const Protocol::UseMarks& a_marks);
+	// a_followed: pieces that changed later in a friend's game (kPieceMarks); an animation of one loaded here is its own script's.
+	void HeardMarks(const Protocol::UseMarks& a_marks, bool a_followed = false);
 
 	// Whether our player holds a_base on loan for a friend's use now (UseRules::Loans): a script's move of it is the friend's
 	// own move, which their game says, and getting it is no reward. Any thread.

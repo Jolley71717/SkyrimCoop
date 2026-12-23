@@ -159,6 +159,21 @@ wait 8
 dev refs near 3000 door
 expect reply 'ref=$LOCKED ' -- it stands in our world: the older word was not made again
 
+step closed-elsewhere
+need game
+dev console coc WarehouseTraps -- set-up: away from the inn
+wait 6
+expect engine 14 3d == 1 60
+bot user --server 127.0.0.1:7780 --seconds 25 --do 3:piece:$LOCKED:LaneOpen:$INN;10:piece:$LOCKED:LaneClose:$INN:later -- a friend's use plays an animation on a piece we don't have loaded, and its own script another one later
+wait until bot:user 'welcomed as player ([0-9]+)' 15
+wait 6
+dev record ref $LOCKED
+expect reply ' piece on=1 event=LaneOpen owed=2' -- the use's waits for its cell
+wait 8
+dev record ref $LOCKED
+expect reply ' piece on=1 event=LaneClose owed=2' -- the later one took its place: that is what we would walk into
+expect exit bot:user 0
+
 step owed-after
 need game
 dev console coc WarehouseTraps -- set-up: away from the inn again

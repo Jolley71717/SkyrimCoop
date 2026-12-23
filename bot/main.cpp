@@ -634,7 +634,11 @@ int main(int argc, char* argv[])
 				} else {
 					effect.event = a_action.said;
 				}
-				Net::Send(peer, Protocol::Encode(Protocol::UseEffects{ .seq = ++useSeq, .mechanism = a_action.ref, .effects = { effect } }), true);
+				if (a_action.flags != 0) {
+					Net::Send(peer, Protocol::Encode(Protocol::UseEffects{ .effects = { effect } }, Protocol::MessageType::kPieceChanges), true);
+				} else {
+					Net::Send(peer, Protocol::Encode(Protocol::UseEffects{ .seq = ++useSeq, .mechanism = a_action.ref, .effects = { effect } }), true);
+				}
 			}
 			break;
 		case V::kTrap:
@@ -1076,6 +1080,7 @@ int main(int argc, char* argv[])
 						}
 						break;
 					case Protocol::MessageType::kUseMarks:
+					case Protocol::MessageType::kPieceMarks:
 						if (const auto msg = Protocol::DecodeUseMarks(data)) {
 							for (const auto& mark : msg->marks) {
 								std::cout << std::format("piece {:08X} {} event {} cell {:08X}", mark.ref,

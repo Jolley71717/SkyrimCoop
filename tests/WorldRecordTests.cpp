@@ -644,30 +644,36 @@ TEST("server: a door's cell is kept with its word and goes to every game")
 TEST("record: a save's own number says which world it is, whoever's save it is")
 {
 	WorldRecordRules::WorldNumber number;
-	CHECK(!number.Loaded(7, false, 100));  // the first load: no world before
+	CHECK(!number.Loaded(7, false, true, 100));  // the first load: no world before
 	CHECK(number.Running(101) == 7);
-	CHECK(!number.Loaded(7, true, 102));  // a character renamed since: the same world
-	CHECK(number.Loaded(8, false, 103));  // another world, though nobody knows whose
+	CHECK(!number.Loaded(7, true, true, 102));  // a character renamed since: the same world
+	CHECK(number.Loaded(8, false, true, 103));  // another world, though nobody knows whose
 	CHECK(number.Running(104) == 8);
-	CHECK(number.Loaded(7, false, 105));  // and back
+	CHECK(number.Loaded(7, false, true, 105));  // and back
 }
 
-TEST("record: a save with no number goes on with the one running, but for another character's or a new game")
+TEST("record: a save with no number goes on with the one running in a session, but for another character's or a new game")
 {
 	WorldRecordRules::WorldNumber number;
-	CHECK(!number.Loaded(0, false, 100));  // the first load
+	CHECK(!number.Loaded(0, false, true, 100));  // the first load
 	CHECK(number.Running(101) == 100);
-	CHECK(!number.Loaded(0, false, 102));  // from before there was a number, or not read: a reload after a death
+	CHECK(!number.Loaded(0, false, true, 102));  // from before there was a number, or not read: a reload after a death
 	CHECK(number.Running(103) == 100);
-	CHECK(number.Loaded(7, false, 104));
-	CHECK(!number.Loaded(0, false, 105));
+	CHECK(number.Loaded(7, false, true, 104));
+	CHECK(!number.Loaded(0, false, true, 105));
 	CHECK(number.Running(106) == 7);
-	CHECK(number.Loaded(0, true, 107));  // known to be another character's
+	CHECK(number.Loaded(0, true, true, 107));  // known to be another character's
 	CHECK(number.Running(108) == 107);
 	number.New(109);
 	CHECK(number.Running(110) == 109);
-	CHECK(!number.Loaded(0, false, 111));
+	CHECK(!number.Loaded(0, false, true, 111));
 	CHECK(number.Running(112) == 109);
+	// With no session: its own number from now on, or two characters played one after the other would share a world for good.
+	CHECK(number.Loaded(0, false, false, 113));
+	CHECK(number.Running(114) == 113);
+	CHECK(number.Loaded(7, false, false, 115));
+	CHECK(!number.Loaded(7, true, false, 116));  // a save's own number stands, session or not
+	CHECK(number.Running(117) == 7);
 	WorldRecordRules::WorldNumber none;
 	CHECK(none.Running(5) == 5);
 	CHECK(none.Running(6) == 5);

@@ -51,7 +51,7 @@
 //   plant some game lacks is that game's own), and a batch left with none is not sent (kDrop).
 // - a door's or a trap's cell (RefState::cell, Trap::cell) with no ID on the other side is none (0) there: the word stands.
 // - a use's effect's cell and a kept piece's (UseEffect::cell, UseMark::cell) with none is none there too; a kept piece
-//   (kHostMarks, kUseMarks) whose reference has none is left out, and a batch left with none is not sent.
+//   (kHostMarks, kUseMarks, kPieceMarks) whose reference has none is left out, and a batch left with none is not sent.
 // - a door of the host's record (kHostRefs) whose reference has none is left out, and a batch left with none is not sent.
 // - a trap (kTraps, kRemoteTraps, kHostTraps) whose reference or base has no ID on the other side is left out (a mod's trap some game
 //   lacks is that game's own), and a batch left with none is not sent (kDrop).
@@ -166,6 +166,7 @@ namespace FormTranslate
 		case MT::kRemoteTraps:
 		case MT::kHostMarks:
 		case MT::kUseMarks:
+		case MT::kPieceMarks:
 		case MT::kHostRefs:
 		case MT::kHostTraps:
 		case MT::kHostForgot:
@@ -880,6 +881,7 @@ namespace FormTranslate
 			break;
 		case MT::kHostMarks:
 		case MT::kUseMarks:
+		case MT::kPieceMarks:
 			detail::ApplyUseMarks(a_packet, ctx, *type);
 			break;
 		case MT::kHostForgot:
