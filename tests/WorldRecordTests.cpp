@@ -1133,6 +1133,68 @@ TEST("record: a load that failed leaves the number as it was, session or not, wh
 	CHECK(SourceTree::Read(*root / "src" / "main.cpp").contains("WorldRecord::AfterLoad(a_msg->data != nullptr, HostWorld::Loaded(a_msg->data != nullptr), Session::Active())"));
 }
 
+TEST("record: a load that failed leaves the world's own doors, traps, areas and pieces, and none of the save's")
+{
+	const auto make = [](std::uint64_t a_world, std::uint32_t a_first) {
+		Record record;
+		record.world = a_world;
+		record.Note(Door(a_first, RefState::kYes));
+		record.NoteArea(a_first + 0x100, CELL);
+		return record;
+	};
+	const auto old = make(7, 0x10).Save();
+	const auto save = make(8, 0x20).Save();
+	const auto now = [](Kept& a_kept) { return a_kept.With([](Record& a_record) { return a_record.Save(); }); };
+	{
+		Kept kept;  // it failed after the save's record was read
+		kept.NewWorld(*Record::Load(old, Same));
+		kept.BeforeLoad();
+		kept.NewWorld();
+		kept.NewWorld(*Record::Load(save, Same));
+		kept.resets.Push({ .cell = CELL, .hour = 500 }, kept.resets.World());  // decided on for the save's world
+		CHECK(kept.AfterLoad(false));
+		CHECK(now(kept) == old);
+		CHECK(!kept.AfterLoad(false));  // once
+	}
+	{
+		Kept kept;  // after the revert alone
+		kept.NewWorld(*Record::Load(old, Same));
+		kept.BeforeLoad();
+		kept.NewWorld();
+		CHECK(kept.AfterLoad(false));
+		CHECK(now(kept) == old);
+	}
+	{
+		Kept kept;  // before anything was read: what was noted since stays
+		kept.NewWorld(*Record::Load(old, Same));
+		kept.BeforeLoad();
+		kept.With([](Record& a_record) { a_record.NoteArea(0x200, CELL); });
+		CHECK(!kept.AfterLoad(false));
+		CHECK(kept.With([](Record& a_record) { return a_record.Areas(); }) == 2);
+	}
+	{
+		Kept kept;  // it worked: the save's
+		kept.NewWorld(*Record::Load(old, Same));
+		kept.BeforeLoad();
+		kept.NewWorld();
+		kept.NewWorld(*Record::Load(save, Same));
+		CHECK(!kept.AfterLoad(true));
+		CHECK(now(kept) == save);
+		kept.NewWorld();  // and a new game or the main menu, with no load, still empties it
+		CHECK(!kept.AfterLoad(false));
+		CHECK(kept.With([](Record& a_record) { return a_record.Empty(); }));
+	}
+
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto main = SourceTree::Read(*root / "src" / "main.cpp");
+	const auto begins = main.find("case SKSE::MessagingInterface::kPreLoadGame:");
+	const auto aside = main.find("WorldRecord::BeforeLoad();");
+	CHECK(begins != std::string::npos);
+	CHECK((aside != std::string::npos && aside > begins && aside < main.find("case SKSE::MessagingInterface::kPostLoadGame:")));
+	CHECK(SourceTree::Read(*root / "src" / "game" / "WorldRecord.cpp").contains("kept.AfterLoad(a_worked)"));
+}
+
 TEST("record: a save with no number goes on with the one running, but is not known to be the world begun together")
 {
 	WorldRecordRules::WorldNumber number;

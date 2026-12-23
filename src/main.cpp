@@ -493,6 +493,7 @@ namespace
 			Crime::ForgetWorld();
 			RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
 			MapShare::AfterLoad();            // no read of our map across the load is news
+			WorldRecord::BeforeLoad();        // a load that fails leaves this world, and its record, standing
 			SharedRolls::BeforeLoad();        // the levelled NPCs a load rolls are the game's
 			LootSync::BeforeLoad(MessageText(a_msg));  // which of our moves were on their way as it was made is known by its name
 			QuestSync::BeforeLoad();          // no quest alias record is left rewritten for a run into the load

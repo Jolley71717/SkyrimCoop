@@ -574,8 +574,13 @@ namespace WorldRecord
 			said.doors.size(), said.traps.size(), said.marks.size(), stand.size(), said.owedDoors.size() + said.owedTraps.size() + said.owedMarks.size());
 	}
 
+	void BeforeLoad() { kept.BeforeLoad(); }
+
 	bool AfterLoad(bool a_worked, bool a_otherCharacter, bool a_session)
 	{
+		if (kept.AfterLoad(a_worked)) {
+			logs::info("Record: what the save said is let go of, and this world's own record is back");
+		}
 		const auto    fresh = NewWorldId();
 		std::uint64_t running = 0;
 		bool          other = false;

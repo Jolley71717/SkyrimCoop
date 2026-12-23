@@ -919,6 +919,31 @@ namespace WorldRecordRules
 			resets.NewWorld();
 			record = std::move(a_record);
 			forgotten.clear();
+			replaced = true;
+		}
+
+		// A load begins: the record of the world there is stays at hand, up to date, for the save's comes in its place (a revert,
+		// then NewWorld) before it is known whether the load works.
+		void BeforeLoad()
+		{
+			auto now = With([](Record& a_record) { return a_record; });
+			std::lock_guard guard{ lock };
+			before = std::move(now);
+			replaced = false;
+		}
+		// It is over. One that failed leaves our player in the world before, if in any: its record is back, and nothing of the
+		// save's stays. Whether it was put back.
+		bool AfterLoad(bool a_worked)
+		{
+			std::lock_guard guard{ lock };
+			auto            old = std::exchange(before, std::nullopt);
+			if (a_worked || !old || !replaced) {
+				return false;
+			}
+			resets.NewWorld();
+			record = std::move(*old);
+			forgotten.clear();
+			return true;
 		}
 
 		// Those that took something with them since last asked, for the log.
@@ -938,5 +963,7 @@ namespace WorldRecordRules
 		Record            record;
 		std::vector<Gone> forgotten;
 		std::uint64_t     seen = 0;
+		std::optional<Record> before;            // the world's before, while a load is on
+		bool                  replaced = false;  // ... and its record was replaced meanwhile
 	};
 }
