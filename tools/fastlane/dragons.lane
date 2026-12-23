@@ -1,0 +1,138 @@
+# A dragon attack is the group's (docs/DESIGN.md, "Dragon attacks"): the wait for the next one is one for all, of two attacks
+# in one place one stands, and a dragon in its burial mound rises here too once it is up in its runner's game. The bot is the
+# friend. What is judged is the engine's own state: the game's day for the next dragon, and whether the dragon is a ghost,
+# restrained and free to fly. Five minutes.
+#   tools\fastlane\fastlane.ps1 dragons
+# Anywhere: it goes to Riverwood's inn, then to a burial mound and to open ground. Load the save again after: the mound is left open.
+# Gaps: every quest that sends a random dragon takes a place from its story event (a road's trigger, the location reached),
+# and the console's startquest gives none, so none can be begun as set-up. In its place stands a quest of the same kind, begun
+# by a story event and with a shutdown stage, that does nothing else (dunKarthspireRedoubtQST), with a person for the dragon.
+# That the main quest's own scene raises the dragon in both games is watched between two games.
+title a dragon attack is one for the whole group
+
+step wait
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 8
+expect engine 14 3d == 1 60
+dev dragons next 0.5 -- set-up: a wait of our own, half over
+bot friend --relative 1 --at 0,60,0 --seconds 75 --do 22:dragonwait:3;54:dragonwait:20;62:dragonwait:2
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait until bot:friend 'dragon wait by player [0-9]+: 0\.(4[0-9]|50) days' 8 -- hears the host's as it joins
+dev dragons
+expect reply ' own=4\.00 ' -- what the game's own scripts would give at an attack
+set SAID 'dragons' ' waitSaid=([0-9]+)'
+dev dragons next 1 -- a day's peace, as Meridia gives her champion
+wait 3
+dev dragons
+expect reply ' days=(0\.9[0-9]|1\.00) .* waitSaid=$SAID ' -- is that player's own: not said
+wait until bot:friend 'do dragonwait 3' 25 -- a dragon came in the friend's game
+wait 2
+dev dragons
+expect reply ' days=(2\.9[0-9]|3\.00) ' -- ours is put off too
+bot late --relative 1 --at 60,0,0 --seconds 12 -- one who joins now
+wait until bot:late 'dragon wait by player [0-9]+: (2\.9[0-9]|3\.00) days' 12 -- hears how long it still is
+dev dragons next 4 -- as the game's scripts do at an attack
+wait until bot:friend 'dragon wait by player [0-9]+: (3\.9[0-9]|4\.00) days' 5 -- the friend's game hears of it
+dev dragons
+expect reply ' days=(3\.9[0-9]|4\.00) ' -- by the game's own global
+wait until bot:friend 'do dragonwait 20' 35 -- far more than ours would give
+wait 2
+dev dragons
+expect reply ' days=(3\.9[0-9]|4\.00) ' -- no more than our own scripts' four days is written here
+wait until bot:friend 'do dragonwait 2' 15 -- a shorter one
+wait 2
+dev dragons
+expect reply ' days=(3\.9[0-9]|4\.00) ' -- brings none nearer
+expect exit bot:late 0
+expect exit bot:friend 0
+wait until game 'Players: player [0-9]+ left' 10
+
+step mound
+need game
+dev console 000FDBAF.enable -- set-up: the dragon of that mound, as the main quest puts it there
+dev console cow Tamriel -13 -8
+wait 8
+expect engine 14 3d == 1 60
+expect engine 000FDBAF 3d == 1 20
+expect engine 000FDBAF ghost == 1 20 -- its mound's own script holds it
+expect engine 000FDBAF restrained == 1 5
+bot runner --relative 1 --at 0,300,0 --seconds 100 --do 10:claim:FDBAF:fight;20:dragonup:FDBAF:fly;56:dragonup:FDBAF:ground;64:dragonup:FDBAF:held;68:dragonup:FDBAF:ground;80:dragonup:FDBAF:fly
+wait until bot:runner 'welcomed as player ([0-9]+)' 15
+wait until bot:runner 'owner 000FDBAF player [0-9]+ \(ours\)' 20 -- the friend's game runs it
+wait 3
+expect engine 000FDBAF ghost == 1 -- still in its mound here
+wait until bot:runner 'do dragonup FDBAF fly' 15 -- it is up there
+expect engine 000FDBAF ghost == 0 14 -- let out here too: blows reach it
+expect engine 000FDBAF restrained == 0 2
+expect engine 000FDBAF mayFly == 1 14
+dev dragons
+expect reply ' rose=1 letGo=0' -- by its mound's own script, which shows it break out
+
+step no-mound
+need game
+dev dragons hold 000FDBAF -- set-up: held anew by our own game, with no mound waiting for it
+expect engine 000FDBAF ghost == 1 2
+expect engine 000FDBAF restrained == 1 2
+wait until bot:runner 'do dragonup FDBAF ground' 45 -- it fights there
+wait 3
+expect engine 000FDBAF ghost == 1 -- a hold that began here after it was up stays, as a trap must
+expect engine 000FDBAF restrained == 1
+wait until bot:runner 'do dragonup FDBAF held' 12 -- held there too
+wait until bot:runner 'do dragonup FDBAF ground' 8 -- and let go there, kept on the ground
+expect engine 000FDBAF ghost == 0 3 -- let go here at once
+expect engine 000FDBAF restrained == 0 2
+expect engine 000FDBAF mayFly == 0 3 -- and on the ground
+wait until bot:runner 'do dragonup FDBAF fly' 20
+expect engine 000FDBAF mayFly == 1 3
+dev dragons
+expect reply ' letGo=1' -- once by hand, after the mound's own way
+dev console 000FDBAF.disable -- out of the way before it is ours
+expect exit bot:runner 0
+wait until game 'Players: player [0-9]+ left' 10
+
+step one-stands
+need game
+dev console cow Tamriel -4 -6 -- set-up: open ground, away from the mound
+wait 8
+expect engine 14 3d == 1 60
+set X 'where' 'pos=\(([-0-9.]+),'
+set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
+dev 'console player.placeatme a2c8e 1' -- a person who is nobody's enemy, for the dragon
+wait 3
+set ONE 'describe name:lydia' 'id=([0-9A-F]{8})'
+expect engine $ONE 3d == 1 10
+dev console startquest dunKarthspireRedoubtQST -- set-up: our game's story event began a quest
+dev 'quest dunKarthspireRedoubtQST'
+expect reply 'quest=dunKarthspireRedoubtQST .*enabled=1 '
+bot other --relative 1 --at 0,300,0 --seconds 80 --do 8:spawn:68D6E;28:dragonattack:spawn:50AF1:3C:$X:$Y;46:dragonattack:spawn:50AF1:3C:$X:$Y
+wait until bot:other 'welcomed as player ([0-9]+)' 15
+wait 5
+dev dragons pretend 357E5 $ONE -- with its dragon
+expect reply 'said key='
+wait until bot:other 'dragon attack of player [0-9]+: [0-9A-F]{8} by quest 000357E5$' 5 -- the friend's game is told
+wait until bot:other 'dragon stand down: ours [0-9A-F]{8} by quest 00050AF1' 25 -- theirs, begun later, is the one to go
+expect engine $ONE disabled == 0 -- ours stays
+dev 'quest dunKarthspireRedoubtQST'
+expect reply 'quest=dunKarthspireRedoubtQST .*enabled=1 '
+dev console stopquest dunKarthspireRedoubtQST -- our attack's quest ends
+wait until bot:other 'dragon attack of player [0-9]+: [0-9A-F]{8} by quest 000357E5 over' 5 -- and the friend's game is told
+dev console $ONE.disable -- set-up: out of the way
+expect engine $ONE disabled == 1 3
+dev console startquest dunKarthspireRedoubtQST -- set-up: another begins
+dev 'quest dunKarthspireRedoubtQST'
+expect reply 'quest=dunKarthspireRedoubtQST .*enabled=1 '
+dev 'console player.placeatme a2c8f 1' -- another person, told from the first by name
+wait 3
+set TWO 'describe name:jordis' 'id=([0-9A-F]{8})'
+wait until bot:other 'do dragonattack spawn' 30 -- the friend's is first now
+wait 2
+expect engine $TWO disabled == 0
+dev dragons pretend 357E5 $TWO
+expect reply 'said key='
+expect engine $TWO disabled == 1 5 -- ours is taken back
+dev 'quest dunKarthspireRedoubtQST'
+expect reply 'quest=dunKarthspireRedoubtQST .*enabled=0 ' -- and its quest has ended
+dev dragons
+expect reply ' stoodDown=1 '
+expect exit bot:other 0

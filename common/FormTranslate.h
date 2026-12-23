@@ -137,6 +137,9 @@ namespace FormTranslate
 		case MT::kAllies:
 		case MT::kPlayerHits:
 		case MT::kNpcMinds:
+		case MT::kDragonAttacks:
+		case MT::kDragonStandDown:
+		case MT::kDragonsUp:
 		case MT::kNpcMades:
 		case MT::kKnocks:
 		case MT::kPlayerStatus:
@@ -1008,6 +1011,27 @@ namespace FormTranslate
 					npc.leftOut = npc.leftOut || npc.effects.size() != had;
 				}
 			});
+			break;
+		// Dragon attacks: one whose dragon is a placed one the other side lacks (a mod's) is left out; a quest or a land it
+		// lacks reads none (it holds no place there).
+		case MT::kDragonAttacks:
+			detail::Apply<Protocol::DragonAttacks>(a_packet, ctx, Protocol::DecodeDragonAttacks, [&](Protocol::DragonAttacks& a_msg) {
+				ctx.Entries(a_msg.attacks, [&](Protocol::DragonAttack& a_attack) {
+					ctx.Detail(a_attack.quest);
+					ctx.Detail(a_attack.world);
+					return ctx.Npc(a_attack.key);
+				});
+			});
+			break;
+		case MT::kDragonStandDown:
+			detail::Apply<Protocol::DragonStandDown>(a_packet, ctx, Protocol::DecodeDragonStandDown, [&](Protocol::DragonStandDown& a_msg) {
+				ctx.Detail(a_msg.quest);
+				(void)ctx.Npc(a_msg.key);  // the reader's own: its game has it
+			});
+			break;
+		case MT::kDragonsUp:
+			detail::Apply<Protocol::DragonsUp>(a_packet, ctx, Protocol::DecodeDragonsUp,
+				[&](Protocol::DragonsUp& a_msg) { ctx.Entries(a_msg.dragons, [&](Protocol::DragonUp& a_up) { return ctx.Npc(a_up.key); }); });
 			break;
 		// What an NPC did to a player, or the sender itself (no NPC to translate): one by an NPC the other side lacks, or of a magic item it lacks (a mod's spell), is left
 		// out; a source it lacks becomes none.

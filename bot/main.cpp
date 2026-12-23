@@ -627,6 +627,23 @@ int main(int argc, char* argv[])
 				}
 			}
 			break;
+		case V::kDragonAttack:
+			{
+				if (a_action.ref == 0 && spawns.empty()) {
+					std::cout << "refused: dragonattack of a spawn, and it has none" << std::endl;
+					break;
+				}
+				Protocol::DragonAttacks said;
+				said.attacks.push_back({ .quest = a_action.item, .key = a_action.ref != 0 ? key(a_action.ref) : Protocol::NpcKey{ spawns.rbegin()->first, playerId }, .world = a_action.ammo, .x = a_action.value, .y = a_action.way, .over = !a_action.on });
+				Net::Send(peer, Protocol::Encode(said), true);
+			}
+			break;
+		case V::kDragonWait:
+			Net::Send(peer, Protocol::Encode(Protocol::DragonWait{ .days = a_action.value }), true);
+			break;
+		case V::kDragonUp:
+			Net::Send(peer, Protocol::Encode(Protocol::DragonsUp{ .dragons = { { key(a_action.ref), a_action.on, a_action.index == 1, a_action.index == 2 } } }), true);
+			break;
 		case V::kClock:
 			ownWeather = a_action.item;
 			weatherAskedBy = 0;
@@ -987,6 +1004,30 @@ int main(int argc, char* argv[])
 									on += std::format(" {:08X}#{} of player {} left {:.0f}/{:.0f}", effect.item != 0 ? effect.item : effect.base, effect.index, effect.caster, effect.left, effect.seconds);
 								}
 								std::cout << std::format("mind {:08X} by player {}{}:{}", npc.key.id, msg->runner, msg->last ? " (last)" : "", on.empty() ? " none" : on) << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kDragonAttacks:
+						if (const auto msg = Protocol::DecodeDragonAttacks(data)) {
+							for (const auto& attack : msg->attacks) {
+								std::cout << std::format("dragon attack of player {}: {:08X} by quest {:08X}{}", attack.player, attack.key.id, attack.quest, attack.over ? " over" : "") << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kDragonStandDown:
+						if (const auto msg = Protocol::DecodeDragonStandDown(data)) {
+							std::cout << std::format("dragon stand down: ours {:08X} by quest {:08X}, for player {}'s", msg->key.id, msg->quest, msg->by) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kDragonWait:
+						if (const auto msg = Protocol::DecodeDragonWait(data)) {
+							std::cout << std::format("dragon wait by player {}: {:.2f} days", msg->player, msg->days) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kDragonsUp:
+						if (const auto msg = Protocol::DecodeDragonsUp(data)) {
+							for (const auto& up : msg->dragons) {
+								std::cout << std::format("dragon up {:08X} by player {} {}", up.key.id, msg->runner, up.held ? "held" : up.raised ? "raised" : up.mayFly ? "fly" : "ground") << std::endl;
 							}
 						}
 						break;

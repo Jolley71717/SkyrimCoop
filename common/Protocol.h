@@ -194,7 +194,9 @@ namespace Protocol
 	// 49: an NPC's mind in every game (kNpcMinds; docs/DESIGN.md "Magic on NPCs", "In every game"): what calms, frightens,
 	//    enrages, heartens or paralyses an NPC is said by its runner's game, kept by the session and held by its copies; the
 	//    next game to run it goes on with it, and one that joins hears it. A player's effect whose conditions ask of its
-	//    caster is judged in the caster's game (kEffectMet).
+	//    caster is judged in the caster's game (kEffectMet). A dragon attack is the group's (docs/DESIGN.md "Dragon attacks"):
+	//    the attacks each game's Story Manager starts (kDragonAttacks, kDragonStandDown), the wait for the next one
+	//    (kDragonWait), and a dragon its quest lets go of (kDragonsUp).
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -331,6 +333,11 @@ namespace Protocol
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
 		// 150 to 154: minds
 		kNpcMinds = 150,     // both ways, reliable: what is on the minds of NPCs a game runs; the server names the runner (0: the session's, to a joiner)
+		// 155 to 159: dragon attacks
+		kDragonAttacks = 155,    // both ways, reliable: attacks a game's Story Manager started, or that are over; all that go on to a joiner
+		kDragonStandDown = 156,  // server -> client, reliable: another player's attack is on where yours began: end yours
+		kDragonWait = 157,       // both ways, reliable: how long until the next dragon may come, in days of the game; the server names the sender
+		kDragonsUp = 158,        // both ways, reliable: dragons a game runs that fight now, held by no quest, or are held again, and ones a mound there raises; the server names the sender
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -6484,6 +6491,188 @@ namespace Protocol
 			out.push_back(Encode(msg));
 		}
 		return out;
+	}
+
+	// ---- dragon attacks (protocol 49) ----
+	// docs/DESIGN.md, "Dragon attacks"; the rules are src/game/DragonRules.h and common/DragonBook.h.
+
+	inline constexpr std::size_t MAX_DRAGON_ATTACKS = 16;  // in a message; a session's past it wait for the next joiner's
+	inline constexpr std::size_t MAX_DRAGONS_UP = 32;
+	inline constexpr float       MAX_DRAGON_WAIT = 60.0f;  // days: the game's own is at most 6; a mod's longer
+
+	// player: whose game started it (the server names them). quest: the quest that did (0: one the reader's game lacks);
+	// key: its dragon; world, x, y: where it began.
+	struct DragonAttack
+	{
+		std::uint32_t player = 0;
+		std::uint32_t quest = 0;
+		NpcKey        key;
+		std::uint32_t world = 0;
+		float         x = 0.0f;
+		float         y = 0.0f;
+		bool          over = false;
+		bool operator==(const DragonAttack&) const = default;
+	};
+	struct DragonAttacks
+	{
+		std::vector<DragonAttack> attacks;
+		bool operator==(const DragonAttacks&) const = default;
+	};
+	inline constexpr std::size_t DRAGON_ATTACK_BYTES = 4 + 4 + 8 + 4 + 4 + 4 + 1;
+	static_assert(2 + MAX_DRAGON_ATTACKS * DRAGON_ATTACK_BYTES <= 1200, "a message of attacks stays one datagram");
+
+	inline std::vector<std::uint8_t> Encode(const DragonAttacks& a_msg)
+	{
+		Writer     w{ MessageType::kDragonAttacks };
+		const auto count = (std::min)(a_msg.attacks.size(), MAX_DRAGON_ATTACKS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& attack = a_msg.attacks[i];
+			w.U32(attack.player);
+			w.U32(attack.quest);
+			WriteKey(w, attack.key);
+			w.U32(attack.world);
+			w.F32(attack.x);
+			w.F32(attack.y);
+			w.U8(attack.over ? 1 : 0);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<DragonAttacks> DecodeDragonAttacks(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_DRAGON_ATTACKS) {
+			return std::nullopt;
+		}
+		DragonAttacks msg;
+		for (std::uint8_t i = 0; i < count; ++i) {
+			DragonAttack attack;
+			attack.player = r.U32();
+			attack.quest = r.U32();
+			attack.key = ReadKey(r);
+			attack.world = r.U32();
+			attack.x = r.F32();
+			attack.y = r.F32();
+			const auto over = r.U8();
+			if (!r.Ok() || attack.key.id == 0 || over > 1 || !InWorld(attack.x) || !InWorld(attack.y)) {
+				return std::nullopt;
+			}
+			attack.over = over != 0;
+			msg.attacks.push_back(attack);
+		}
+		return r.AtEnd() ? std::optional{ msg } : std::nullopt;
+	}
+
+	// quest, key: the reader's own attack; by: whose stands there.
+	struct DragonStandDown
+	{
+		std::uint32_t by = 0;
+		std::uint32_t quest = 0;
+		NpcKey        key;
+		bool operator==(const DragonStandDown&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const DragonStandDown& a_msg)
+	{
+		Writer w{ MessageType::kDragonStandDown };
+		w.U32(a_msg.by);
+		w.U32(a_msg.quest);
+		WriteKey(w, a_msg.key);
+		return w.Data();
+	}
+
+	inline std::optional<DragonStandDown> DecodeDragonStandDown(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		DragonStandDown msg;
+		msg.by = r.U32();
+		msg.quest = r.U32();
+		msg.key = ReadKey(r);
+		return r.AtEnd() && msg.key.id != 0 ? std::optional{ msg } : std::nullopt;
+	}
+
+	struct DragonWait
+	{
+		std::uint32_t player = 0;
+		float         days = 0.0f;
+		bool operator==(const DragonWait&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const DragonWait& a_msg)
+	{
+		Writer w{ MessageType::kDragonWait };
+		w.U32(a_msg.player);
+		w.F32(a_msg.days);
+		return w.Data();
+	}
+
+	inline std::optional<DragonWait> DecodeDragonWait(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		DragonWait msg;
+		msg.player = r.U32();
+		msg.days = r.F32();
+		return r.AtEnd() && msg.days > 0.0f && msg.days <= MAX_DRAGON_WAIT ? std::optional{ msg } : std::nullopt;
+	}
+
+	// mayFly: its runner's game lets it fly (a quest can keep one on the ground through a fight). held: a quest there holds it
+	// again (a trap). raised: said by a game that does not run it, whose mound lets it out.
+	struct DragonUp
+	{
+		NpcKey key;
+		bool   mayFly = true;
+		bool   held = false;
+		bool   raised = false;
+		bool operator==(const DragonUp&) const = default;
+	};
+	struct DragonsUp
+	{
+		std::uint32_t         runner = 0;
+		std::vector<DragonUp> dragons;
+		bool operator==(const DragonsUp&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const DragonsUp& a_msg)
+	{
+		Writer     w{ MessageType::kDragonsUp };
+		const auto count = (std::min)(a_msg.dragons.size(), MAX_DRAGONS_UP);
+		w.U32(a_msg.runner);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			WriteKey(w, a_msg.dragons[i].key);
+			const auto& up = a_msg.dragons[i];
+			w.U8(static_cast<std::uint8_t>((up.mayFly ? 1 : 0) | (up.held ? 2 : 0) | (up.raised ? 4 : 0)));
+		}
+		return w.Data();
+	}
+
+	inline std::optional<DragonsUp> DecodeDragonsUp(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		DragonsUp msg;
+		msg.runner = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_DRAGONS_UP) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count; ++i) {
+			DragonUp   up{ .key = ReadKey(r) };
+			const auto flags = r.U8();
+			if (!r.Ok() || up.key.id == 0 || flags > 7 || (flags & 6) == 6) {
+				return std::nullopt;
+			}
+			up.mayFly = (flags & 1) != 0;
+			up.held = (flags & 2) != 0;
+			up.raised = (flags & 4) != 0;
+			msg.dragons.push_back(up);
+		}
+		return r.AtEnd() ? std::optional{ msg } : std::nullopt;
 	}
 
 	// ---- load orders ---------------------------------------------------------------
