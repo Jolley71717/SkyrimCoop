@@ -74,6 +74,8 @@
 //   failquest HEX          that quest failed in the bot's game (a quest's end, kFailed)
 //   endquest HEX           that quest was completed in the bot's game (a quest's end, kCompleted)
 //   queststage HEX STAGE   that quest's stage was set in the bot's game
+//   questgift HEX STAGE ITEM [REF [FROM]]   an object of that quest gave the bot's player that item as it set that stage
+//                          (kQuestGifts), or, with REF, put that reference in its world; FROM: the object
 //   queststart HEX [ALIAS=HEX ...]   that quest was started in the bot's game, those references in its aliases (kFriendRun)
 //   questlooks HEX HEX     what that quest looks like in the bot's game (kQuestPlan)
 //   act EVENT [MAGNITUDE [DIRECTION]]        its graph takes EVENT, as a player's does (PlayerActions: staggerStart, recoilStart,
@@ -168,6 +170,7 @@ namespace BotScript
 		kFailQuest,
 		kEndQuest,
 		kQuestStage,
+		kQuestGift,
 		kQuestStart,
 		kQuestLooks,
 		kAct,
@@ -205,7 +208,7 @@ namespace BotScript
 		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; drop: its enchantment; sit: the furniture's base record;
 		                                // place: the worldspace; shoot: the weapon; mount: whose made one (0: a placed one)
 		std::uint32_t      ammo = 0;    // shoot; drop: the enchantment's charge
-		std::uint32_t      count = 1;   // take, put, drop, shoot; queststage: the stage
+		std::uint32_t      count = 1;   // take, put, drop, shoot; queststage, questgift: the stage (questgift: item, ammo the reference, player who gave it)
 		std::uint8_t       index = 0;   // hitplayer, healplayer: its effect; trap: its kind (Protocol::TrapKind)
 		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state
 		std::vector<Protocol::LentItem> lent;  // use; wear: what it puts on
@@ -458,6 +461,12 @@ namespace BotScript
 			a.verb = Verb::kQuestStage;
 			if (n != 2 || !Hex(a_words[1], a.ref) || !Replay::detail::Number(a_words[2], a.count) || a.count > 0xFFFF) {
 				return bad("queststage HEX STAGE (0 to 65535)");
+			}
+		} else if (verb == "questgift") {
+			a.verb = Verb::kQuestGift;
+			if (n < 3 || n > 5 || !Hex(a_words[1], a.ref) || !Replay::detail::Number(a_words[2], a.count) || a.count > 0xFFFF || !Hex(a_words[3], a.item) ||
+				(n > 3 && !Hex(a_words[4], a.ammo)) || (n > 4 && !Hex(a_words[5], a.player))) {
+				return bad("questgift HEX STAGE ITEM [REF [FROM]]");
 			}
 		} else if (verb == "questlooks") {
 			a.verb = Verb::kQuestLooks;

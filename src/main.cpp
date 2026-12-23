@@ -50,6 +50,7 @@
 #include "game/WorldClock.h"
 #include "game/Conversations.h"
 #include "game/Pickups.h"
+#include "game/QuestGifts.h"
 #include "game/QuestRewards.h"
 #include "game/Traps.h"
 #include "game/WorldObjects.h"
@@ -472,13 +473,15 @@ namespace
 	// that the save brought back, and the loot ledger (LootSync): which of the session's moves of loot this world holds,
 	// and the ones still waiting for their holder; and the dropped items' record (DropSync): which of the session's drops
 	// left this world and which it took in, and the copies taken out for the save; and the radiant jobs that ran for the
-	// session's runs (QuestSync), so a load stops one no run claims. Nothing else of a session is kept.
+	// session's runs (QuestSync), so a load stops one no run claims; and what the quests' objects gave our player
+	// (QuestGifts), so nothing is given twice or lost. Nothing else of a session is kept.
 	void OnSave(SKSE::SerializationInterface* a_intf)
 	{
 		RemotePlayers::WriteCoSave(a_intf);
 		LootSync::WriteCoSave(a_intf);
 		DropSync::WriteCoSave(a_intf);
 		QuestSync::WriteCoSave(a_intf);
+		QuestGifts::WriteCoSave(a_intf);
 	}
 
 	void OnLoad(SKSE::SerializationInterface* a_intf)
@@ -495,6 +498,8 @@ namespace
 				DropSync::ReadCoSave(a_intf, version, length);
 			} else if (type == QuestSync::COSAVE_RUNS) {
 				QuestSync::ReadCoSave(a_intf, version, length);
+			} else if (type == QuestGifts::COSAVE_GIFTS) {
+				QuestGifts::ReadCoSave(a_intf, version, length);
 			} else {
 				logs::warn("Co-save: a record of a type this version does not know ({:08X}); skipped", type);
 			}
@@ -519,6 +524,7 @@ namespace
 		LootSync::RevertCoSave();
 		DropSync::RevertCoSave();
 		QuestSync::RevertCoSave();
+		QuestGifts::RevertCoSave();
 		Keeps::ForgetWorld();
 	}
 

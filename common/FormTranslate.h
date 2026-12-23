@@ -53,6 +53,8 @@
 //   lacks is that game's own), and a batch left with none is not sent (kDrop).
 // - a quest's reward (kQuestReward, kRemoteQuestReward) whose quest or item has none is not sent (kDrop): that game's
 //   players get nothing of it, never another item.
+// - a gift of a quest's object (kQuestGifts, kRemoteQuestGifts) whose quest, item or placed thing has none is left out, and
+//   a message left with none is not sent; the object that gave it is a detail;
 // - what a mod's quest looks like (kQuestPlan) whose quest has no ID on the other side is left out, and a message left with
 //   none is not sent (kDrop).
 // - a co-op rule (kQuestRules) whose quest has no ID on the other side is left out; a message left with none is not sent
@@ -165,6 +167,8 @@ namespace FormTranslate
 		case MT::kRemoteTraps:
 		case MT::kQuestReward:
 		case MT::kRemoteQuestReward:
+		case MT::kQuestGifts:
+		case MT::kRemoteQuestGifts:
 		case MT::kQuestPlan:
 		case MT::kQuestRules:
 		case MT::kFriendRun:
@@ -793,6 +797,33 @@ namespace FormTranslate
 			}
 		}
 
+		// Gifts: those whose quest and item the other side has, and the placed thing when there is one; who gave it is a detail.
+		inline void ApplyGifts(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
+		{
+			auto msg = Protocol::DecodeQuestGifts(a_packet);
+			if (!msg) {
+				return;
+			}
+			std::vector<Protocol::QuestGift> kept;
+			for (auto gift : msg->gifts) {
+				if (a_ctx.Key(gift.questId) && a_ctx.Key(gift.itemId) && a_ctx.Key(gift.placed)) {
+					a_ctx.Detail(gift.giver);
+					kept.push_back(gift);
+				}
+			}
+			const auto left = msg->gifts.size() - kept.size();
+			a_ctx.out.entries += static_cast<std::uint32_t>(left);
+			if (kept.empty()) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+				return;
+			}
+			if (a_ctx.changed || left != 0) {
+				msg->gifts = std::move(kept);
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg, a_type);
+			}
+		}
+
 		inline void MapLooks(Context& a_ctx, Protocol::PlayerLooks& a_looks)
 		{
 			a_ctx.Detail(a_looks.race);
@@ -1177,6 +1208,10 @@ namespace FormTranslate
 		case MT::kQuestReward:
 		case MT::kRemoteQuestReward:
 			detail::ApplyReward(a_packet, ctx, *type);
+			break;
+		case MT::kQuestGifts:
+		case MT::kRemoteQuestGifts:
+			detail::ApplyGifts(a_packet, ctx, *type);
 			break;
 		case MT::kQuestPlan:
 			detail::ApplyQuestPlan(a_packet, ctx);

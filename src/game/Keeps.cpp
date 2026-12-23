@@ -3,6 +3,9 @@
 #include "game/CharacterCalls.h"
 #include "game/KeepRules.h"
 #include "game/LootSync.h"
+#include "game/QuestGifts.h"
+#include "game/QuestRules.h"
+#include "game/RewardRules.h"
 #include "game/QuestSync.h"
 #include "game/StageMoves.h"
 #include "game/VtableHook.h"
@@ -62,14 +65,19 @@ namespace Keeps
 			std::uint32_t quest = 0;
 			std::uint32_t scene = 0;
 			std::string   function;
+			// a script of an object, or of a reference alias, at its own event (no quest above): what runs in one game only
+			bool          object = false;
+			std::uint32_t giver = 0;  // that object, when it is known
 		};
 
 		Origin OriginOf(const Stack& a_stack)
 		{
 			Origin      out;
 			const auto* frame = a_stack.top;
+			bool        called = false;  // a script's function calls this one: not our own call (HandOver)
 			while (frame && frame->previousFrame) {
 				frame = frame->previousFrame;
+				called = true;
 			}
 			const auto vm = VM::GetSingleton();
 			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
@@ -94,6 +102,14 @@ namespace Keeps
 				const auto scene = played->As<RE::BGSScene>();
 				out.quest = scene && scene->parentQuest ? scene->parentQuest->GetFormID() : 0;
 				out.scene = played->GetFormID();
+			} else if (const auto ref = called ? as(RE::FormType::Reference) : nullptr) {
+				out.object = true;
+				out.giver = ref->GetFormID();
+			} else if (called && policy->HandleIsType(RE::BGSRefAlias::VMTYPEID, handle)) {
+				const auto alias = static_cast<RE::BGSBaseAlias*>(policy->GetObjectForHandle(RE::BGSRefAlias::VMTYPEID, handle));
+				const auto held = alias ? static_cast<RE::BGSRefAlias*>(alias)->GetReference() : nullptr;
+				out.object = alias != nullptr;
+				out.giver = held ? held->GetFormID() : 0;
 			}
 			if (const auto name = frame->owningFunction->GetName().c_str()) {
 				out.function = name;
@@ -159,6 +175,7 @@ namespace Keeps
 			kStartScene,  // Scene.Start, Scene.ForceStart
 			kCharacter,   // a row of CharacterCalls.h
 			kHold,        // a row of StageMoves::HOLD_CALLS
+			kEnable,      // ObjectReference.Enable, EnableNoWait
 		};
 
 		using CallFn = CallResult (*)(IFunction*, const RE::BSTSmartPointer<Stack>&, ErrorLogger*, VM*, bool);
@@ -196,6 +213,8 @@ namespace Keeps
 				add("Game", "AddAchievement", Act::kAchievement);
 				add("Scene", "Start", Act::kStartScene);
 				add("Scene", "ForceStart", Act::kStartScene);
+				add("ObjectReference", "Enable", Act::kEnable);
+				add("ObjectReference", "EnableNoWait", Act::kEnable);
 				for (const auto& row : KeepRules::CHARACTER_CALLS) {
 					add(row.script, row.function, Act::kCharacter);
 				}
@@ -256,6 +275,45 @@ namespace Keeps
 			return made;
 		}
 
+		// Whether our player carries one of a_base.
+		bool Holds(RE::TESObjectREFR* a_player, const RE::TESBoundObject* a_base)
+		{
+			const auto changes = a_player->GetInventoryChanges();
+			if (!changes || !changes->entryList) {
+				return false;
+			}
+			for (const auto* entry : *changes->entryList) {
+				if (entry && entry->object == a_base && entry->countDelta > 0) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// An object's own script gives our player a thing (QuestGifts). False: it gave it already through a friend's use, and
+		// they carry it: a second one is not given.
+		bool ObjectGives(const Origin& a_origin, std::uint32_t a_stack, RE::TESObjectREFR* a_player, RE::TESForm* a_form, int a_count)
+		{
+			const auto ref = a_form ? a_form->As<RE::TESObjectREFR>() : nullptr;
+			const auto base = ref ? ref->GetBaseObject() : a_form ? a_form->As<RE::TESBoundObject>() : nullptr;
+			if (!base || a_count <= 0) {
+				return true;
+			}
+			if (QuestGifts::GaveFor(a_origin.giver, base->GetFormID()) && Holds(a_player, base)) {
+				QuestGifts::Refused();
+				logs::info("Keeps: the object {:08X} gave our player {} when a friend used it: no second one", a_origin.giver, base->GetName());
+				return false;
+			}
+			QuestGifts::Gave(a_stack, a_origin.giver, base->GetFormID(), static_cast<std::uint32_t>(a_count), ref ? ref->GetFormID() : 0);
+			return true;
+		}
+
+		// The quest's own thing that another quest's stage swaps for the real one (the Wabbajack): taken in every game.
+		bool Swapped(const RE::TESBoundObject* a_base)
+		{
+			return std::ranges::any_of(QuestRules::STAGE_OWED, [&](const auto& a_o) { return a_o.instead != 0 && a_o.instead == a_base->GetFormID(); });
+		}
+
 		// The game's own call, or none: the function answers nothing, as one that does nothing.
 		bool Judge(const Asked& a_asked, Stack& a_stack)
 		{
@@ -268,6 +326,16 @@ namespace Keeps
 				if (!moved || moved->GetFormID() != PLAYER_REF) {
 					return true;
 				}
+			}
+			if (a_asked.act == Act::kEnable) {  // the game enables many things; one a player takes is asked about, and always made
+				const auto ref = frame->self.IsObject() ? frame->self.Unpack<RE::TESObjectREFR*>() : nullptr;
+				const auto base = ref && ref->IsDisabled() ? ref->GetBaseObject() : nullptr;
+				if (base && RewardRules::KindShared(LootSync::KindOf(base))) {
+					if (const auto from = OriginOf(a_stack); from.object) {
+						QuestGifts::Placed(a_stack.stackID, from.giver, ref->GetFormID(), base->GetFormID());
+					}
+				}
+				return true;
 			}
 			const auto origin = OriginOf(a_stack);
 			const auto page = frame->GetPageForFrame();
@@ -282,6 +350,15 @@ namespace Keeps
 					logs::info("Keeps: {} is over here and its stage {} was left out: a script that sets it now would start the quest again, so it is not set", QuestName(quest->GetFormID()), stage);
 					return false;
 				}
+			}
+			if (origin.object && a_asked.act == Act::kSetStage && arg(0).IsInt()) {
+				if (const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr) {
+					QuestGifts::Set(a_stack.stackID, quest->GetFormID(), static_cast<std::uint16_t>(arg(0).GetSInt()));
+				}
+			}
+			if (origin.object && a_asked.act == Act::kGiveItem && arg(0).IsObject() && arg(1).IsInt()) {
+				const auto to = frame->self.IsObject() ? frame->self.Unpack<RE::TESObjectREFR*>() : nullptr;
+				return !to || to->GetFormID() != PLAYER_REF || ObjectGives(origin, a_stack.stackID, to, arg(0).Unpack<RE::TESForm*>(), arg(1).GetSInt());
 			}
 			if (a_asked.act == Act::kStartScene) {  // a trigger box's too: a scene the session started once is our player's then
 				if (const auto scene = frame->self.IsObject() ? frame->self.Unpack<RE::BGSScene*>() : nullptr) {
@@ -433,7 +510,7 @@ namespace Keeps
 						ledger.Give(origin.quest, KeepRules::Kind::kItem, base->GetFormID(), asked);
 						return true;
 					}
-					const bool thing = session && (ref || HeldFor(self, base, origin.quest));
+					const bool thing = session && (ref || HeldFor(self, base, origin.quest) || Swapped(base));
 					const int  may = KeepRules::MayTake(ledger, { session, base->GetFormID() == GOLD, thing, origin.quest, base->GetFormID(), asked });
 					if (may >= asked) {
 						counts.allowed += session ? 1 : 0;
@@ -699,6 +776,33 @@ namespace Keeps
 		}
 		// a reference: moved out of what holds it, one at most, nothing when our player has it already (+A415C0, +A564C0)
 		return vm->DispatchMethodCall1(object, "AddItem", RE::MakeFunctionArguments(static_cast<RE::TESForm*>(a_thing), std::int32_t{ 1 }, false), none);
+	}
+
+	bool Hand(RE::TESForm* a_thing, std::uint32_t a_count, RE::TESForm* a_instead)
+	{
+		const auto vm = VM::GetSingleton();
+		auto       object = ObjectOf(RE::PlayerCharacter::GetSingleton(), "Actor");
+		if (!vm || !a_thing || !object) {
+			return false;
+		}
+		RE::BSTSmartPointer<IStackCallbackFunctor> none;
+		// the script engine's own AddItem: it draws from a leveled list as a stage's fragment does
+		if (!vm->DispatchMethodCall1(object, "AddItem", RE::MakeFunctionArguments(static_cast<RE::TESForm*>(a_thing), static_cast<std::int32_t>(a_count), false), none)) {
+			return false;
+		}
+		if (a_instead) {  // nothing when they have none
+			vm->DispatchMethodCall1(object, "RemoveItem",
+				RE::MakeFunctionArguments(static_cast<RE::TESForm*>(a_instead), std::int32_t{ 1 }, true, static_cast<RE::TESObjectREFR*>(nullptr)), none);
+		}
+		return true;
+	}
+
+	bool Enable(RE::TESObjectREFR* a_thing)
+	{
+		const auto vm = VM::GetSingleton();
+		auto       thing = ObjectOf(a_thing, "ObjectReference");
+		RE::BSTSmartPointer<IStackCallbackFunctor> none;
+		return vm && thing && vm->DispatchMethodCall1(thing, "Enable", RE::MakeFunctionArguments(false), none);
 	}
 
 	void ForgetWorld()

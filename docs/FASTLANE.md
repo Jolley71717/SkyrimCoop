@@ -219,6 +219,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `questend` | anywhere; load the save again after | a quest that fails, and one that completes, and goes off within that stage has its end in the session's record |
 | `questfail` | anywhere; load the save again after | a quest a friend failed is failed here with the game's notice, and the session keeps it failed |
 | `questaway` | anywhere, in a save where the College and the Brotherhood have not begun; load it again after | stages a friend sets while our player is away: Dragonrend's words are taught, the next quests started, once, our player not moved |
+| `gifts` | anywhere (it jumps to Riverwood's inn and to Nightcaller Temple), a save in which "Pieces of the Past", "The Cursed Tribe", "The Break of Dawn", "The Mind of Madness" and "Waking Nightmare" are not begun; load it again after | not played yet: Mehrunes' Razor from a friend's altar comes to our player once, also after a second join; Volendrung lies in our world too; Dawnbreaker and the real Wabbajack come though their stages are left out here; the Skull our player takes is told to the friend |
 | `owncure` | anywhere (it jumps to Riverwood's inn); load the save again after | a friend is cured of vampirism: our vampire stays one, and their own quest for a cure stays where it was |
 | `seranagift` | a new character, or a save where Serana's quest never ran; load it again after | a friend who becomes a vampire makes nobody else one |
 | `curse` | anywhere, a save in which Dawnguard has not begun; load it again after | a friend lets Serana trap a part of their soul: her scene and its stage here put no curse on our player |
@@ -261,6 +262,7 @@ session before the game; and it takes a friend's weather magic as the owner's ga
 SECONDS:WORLD:WEATHER[:held|once]` and `--end-weather-at SECONDS`.
 
 `--quest-stage HEX:STAGE:SECONDS`: that quest's stage was set in the bot's game (`queststage` in a script).
+`questgift HEX STAGE ITEM [REF [FROM]]`: an object of that quest gave the bot's player that item as it set that stage; with REF, it put that reference in the bot's world.
 `queststart HEX [ALIAS=HEX ...]`: that quest was started in the bot's game, with those references in its aliases; `questlooks
 HEX HEX`: what a mod's quest looks like in the bot's game. `--take-starts HEX`: the bot, as the host, starts what a friend's
 game started and says it as its run (HEX: the quest that is a job, 0 for none). Who the host is, a lane's server is told:

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/GiftRules.h"
 #include "game/RewardRules.h"
 
 #include <cstdint>
@@ -77,6 +78,10 @@ namespace QuestSync
 	// world's).
 	[[nodiscard]] RewardRules::QuestHere QuestHere(std::uint32_t a_questId);
 	[[nodiscard]] bool SharesQuest(std::uint32_t a_questId);
+	// For the gifts of quests' objects (src/game/QuestGifts.h): whether a session shares that quest and it is no job that
+	// comes again; and what this game is with one of its stages.
+	[[nodiscard]] bool SharesOnce(std::uint32_t a_questId);
+	[[nodiscard]] GiftRules::StageHere StageHere(std::uint32_t a_questId, std::uint16_t a_stage);
 	[[nodiscard]] bool HearsOthers();
 	// Whether a stage is one the game sets when the quest starts, by its record.
 	[[nodiscard]] bool StartUpStage(const RE::TESQuest* a_quest, std::uint16_t a_stage);

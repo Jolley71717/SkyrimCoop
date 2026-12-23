@@ -157,6 +157,7 @@ namespace
 		case V::kFailQuest:
 		case V::kEndQuest:
 		case V::kQuestStage:
+		case V::kQuestGift:
 		case V::kQuestStart:
 		case V::kQuestLooks:
 		case V::kAct:
@@ -790,6 +791,12 @@ int main(int argc, char* argv[])
 				Net::Send(peer, packet, true);
 			}
 			break;
+		case V::kQuestGift:
+			for (const auto& packet : Protocol::GiftBatches({ { .questId = a_action.ref, .stage = static_cast<std::uint16_t>(a_action.count), .itemId = a_action.item, .giver = a_action.player, .placed = a_action.ammo } },
+					 Protocol::MessageType::kQuestGifts, 0, false)) {
+				Net::Send(peer, packet, true);
+			}
+			break;
 		case V::kQuestLooks:
 			Net::Send(peer, Protocol::Encode(Protocol::QuestPlan{ { { a_action.ref, a_action.print } } }), true);
 			break;
@@ -1043,6 +1050,13 @@ int main(int argc, char* argv[])
 						if (const auto msg = Protocol::DecodeQuestPlan(data)) {
 							for (const auto& one : msg->entries) {
 								std::cout << std::format("heard quest {:08X} looks like {:016X}", one.questId, one.print) << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteQuestGifts:
+						if (const auto msg = Protocol::DecodeQuestGifts(data)) {
+							for (const auto& g : msg->gifts) {
+								std::cout << std::format("heard gift of {:08X} stage {} item {:08X} x{} from {:08X} by player {}", g.questId, g.stage, g.itemId, g.count, g.giver, msg->playerId) << std::endl;
 							}
 						}
 						break;

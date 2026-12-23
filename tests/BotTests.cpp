@@ -283,6 +283,19 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(flags[0].count == 70);
 	CHECK(flags[0].ms == 4000);
 
+	const auto gift = BotScript::Parse("5 questgift 240B8 100 240D2\n6 questgift 3B681 200 2ACD2 2E526 2E528\n");
+	REQUIRE(gift.error.empty());
+	REQUIRE(gift.actions.size() == 2);
+	CHECK(gift.actions[0].verb == V::kQuestGift);
+	CHECK(gift.actions[0].ref == 0x240B8);
+	CHECK(gift.actions[0].count == 100);
+	CHECK(gift.actions[0].item == 0x240D2);
+	CHECK(gift.actions[0].ammo == 0);
+	CHECK(gift.actions[1].ammo == 0x2E526);
+	CHECK(gift.actions[1].player == 0x2E528);
+	CHECK(!BotScript::Parse("5 questgift 240B8 100\n").error.empty());
+	CHECK(!BotScript::Parse("5 questgift 240B8 65536 240D2\n").error.empty());
+
 	const auto start = BotScript::Parse("5 queststart FE001803 0=D7506 3=14\n");
 	REQUIRE(start.error.empty());
 	REQUIRE(start.actions.size() == 1);

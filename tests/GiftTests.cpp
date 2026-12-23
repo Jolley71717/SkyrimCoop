@@ -1,0 +1,353 @@
+#include "Test.h"
+
+#include "FormTranslate.h"
+#include "GiftBook.h"
+#include "ServerFixture.h"
+#include "game/GiftRules.h"
+#include "game/QuestRules.h"
+
+#include <chrono>
+#include <string>
+#include <vector>
+
+// Gifts of a quest's objects (docs/DESIGN.md, "Gifts of a quest's objects"): the messages, their form IDs on the wire, the
+// server's book, and each game's rules (src/game/GiftRules.h). What asks the script engine (src/game/Keeps.cpp) and gives
+// (src/game/QuestGifts.cpp) is tested in a game only.
+
+using Protocol::QuestGift;
+using Protocol::QuestGifts;
+using namespace GiftRules;
+
+namespace
+{
+	using MT = Protocol::MessageType;
+
+	constexpr std::uint8_t Type(MT a_type) { return static_cast<std::uint8_t>(a_type); }
+
+	const Clock::time_point T0 = Clock::time_point{} + 1h;
+
+	constexpr std::uint32_t RAZOR_QUEST = 0x240B8;
+	constexpr std::uint32_t RAZOR = 0x240D2;
+	constexpr std::uint32_t ALTAR = 0xBA14B;
+
+	QuestGift Razor() { return { .questId = RAZOR_QUEST, .stage = 100, .itemId = RAZOR, .giver = ALTAR }; }
+
+	std::vector<QuestGifts> GiftsTo(Fixture& a_f, std::uint64_t a_conn)
+	{
+		std::vector<QuestGifts> out;
+		for (const auto& packet : a_f.fake->Take(a_conn)) {
+			if (Protocol::PeekType(packet) == MT::kRemoteQuestGifts) {
+				out.push_back(Protocol::DecodeQuestGifts(packet).value());
+			}
+		}
+		return out;
+	}
+}
+
+// ---- which stage a thing came with ---------------------------------------------------------------------------------------
+
+TEST("quest gifts: a thing goes with the stage its script's run sets after it, or the last one it set before")
+{
+	Stacks stacks;
+	CHECK(!stacks.Gave(7, { .itemId = RAZOR, .giver = ALTAR }, T0));
+	auto took = stacks.Set(7, RAZOR_QUEST, 100, T0 + 1s);
+	REQUIRE(took.size() == 1);
+	CHECK(took[0] == Razor());
+	CHECK(stacks.Set(7, RAZOR_QUEST, 110, T0 + 2s).empty());  // it went with the first
+
+	CHECK(stacks.Set(8, 0x1EA57, 10, T0).empty());  // two stages, then two things: Cicero's trigger
+	const auto after = stacks.Gave(8, { .itemId = 0x59654 }, T0 + 1s);
+	REQUIRE(after);
+	CHECK(after->questId == 0x1EA57);
+	CHECK(after->stage == 10);
+	CHECK(stacks.Gave(8, { .itemId = 0xC0406 }, T0 + 1s));
+}
+
+TEST("quest gifts: another run's stage takes no thing along, nor one set long after")
+{
+	Stacks stacks;
+	CHECK(!stacks.Gave(7, { .itemId = RAZOR }, T0));
+	CHECK(stacks.Set(8, RAZOR_QUEST, 100, T0).empty());
+	CHECK(stacks.Set(7, RAZOR_QUEST, 100, T0 + STACK_KEEP + 1s).empty());
+	for (std::uint32_t i = 0; i < MAX_STACKS + 10; ++i) {
+		(void)stacks.Gave(100 + i, { .itemId = RAZOR }, T0 + 10min);
+	}
+	CHECK(stacks.Size() == MAX_STACKS);
+}
+
+// ---- never lost, never doubled -------------------------------------------------------------------------------------------
+
+TEST("quest gifts: a friend's is given once its stage was made here, and once only, however often it is heard")
+{
+	Book book;
+	CHECK(book.Heard(Razor()));
+	CHECK(!book.Heard(Razor()));
+	auto waiting = book.Waiting();
+	REQUIRE(waiting.size() == 1);
+	CHECK(Judge(waiting[0], { .shared = true }) == Next::kWait);  // its stage is held here
+	CHECK(Judge(waiting[0], {}) == Next::kWait);                   // not shared yet: known later
+	book.StageHad(RAZOR_QUEST, 90);
+	CHECK(!book.Waiting()[0].due);
+	book.StageHad(RAZOR_QUEST, 100);
+	waiting = book.Waiting();
+	REQUIRE(waiting.size() == 1);
+	CHECK(waiting[0].due);
+	CHECK(Judge(waiting[0], { .shared = true, .done = true }) == Next::kGive);
+	book.Given(Razor());
+	CHECK(book.Waiting().empty());
+	CHECK(!book.Heard(Razor()));  // a rejoin: the session says it again
+	CHECK(book.Waiting().empty());
+	CHECK(!book.Owe(Razor(), 0));
+}
+
+TEST("quest gifts: a stage our world did before, or a story finished before our player, gives nothing from the session")
+{
+	const Had heard{ .gift = Razor(), .from = From::kSession, .waits = true };
+	CHECK(Judge(heard, { .shared = true, .done = true }) == Next::kDrop);
+	auto due = heard;
+	due.due = true;
+	CHECK(Judge(due, { .shared = true, .withheld = true, .done = true }) == Next::kDrop);
+	CHECK(Judge(due, { .shared = true, .done = false }) == Next::kGive);  // left out here for good
+}
+
+TEST("quest gifts: our own from the object is said once, and stands for a friend's of the same moment")
+{
+	Book book;
+	CHECK(book.Ours(Razor()));
+	CHECK(!book.Heard(Razor()));  // a friend was at it too
+	CHECK(book.Waiting().empty());
+	CHECK(!book.Ours(Razor()));
+
+	Book other;
+	CHECK(other.Heard(Razor()));
+	CHECK(other.Ours(Razor()));       // the object gave it while the friend's was still on its way
+	CHECK(other.Waiting().empty());   // so it is not given again
+}
+
+TEST("quest gifts: an object that gave through a friend's use is known by itself and the thing, no other object or thing")
+{
+	Book book;
+	CHECK(book.Heard(Razor()));
+	CHECK(!book.GaveFor(ALTAR, RAZOR));  // not given yet: its own would be the first
+	book.StageHad(RAZOR_QUEST, 100);
+	book.Given(Razor());
+	CHECK(book.GaveFor(ALTAR, RAZOR));
+	CHECK(!book.GaveFor(ALTAR, 0xF));
+	CHECK(!book.GaveFor(0x9AE42, RAZOR));
+	CHECK(!book.GaveFor(0, RAZOR));
+	Book ours;
+	CHECK(ours.Ours(Razor()));
+	CHECK(!ours.GaveFor(ALTAR, RAZOR));  // what an object gives again and again to its own user is the game's
+}
+
+TEST("quest gifts: a leave forgets what waits for its stage, keeps what is due and what was had; a load brings back the save's")
+{
+	Book book;
+	const QuestGift skull{ .questId = 0x242AF, .stage = 200, .itemId = 0x35066 };
+	const QuestGift bow{ .questId = 0x02002B6E, .stage = 200, .itemId = 0x02000800 };
+	CHECK(book.Heard(Razor()));
+	CHECK(book.Heard(skull));
+	CHECK(book.Heard(bow));
+	book.StageHad(skull.questId, 200);
+	book.StageHad(bow.questId, 200);
+	book.Given(bow);
+	const auto saved = book.All();
+	book.LeaveSession();
+	CHECK(book.All().size() == 2);
+	REQUIRE(book.Waiting().size() == 1);
+	CHECK(book.Waiting()[0].gift == skull);
+	book.Clear();
+	CHECK(book.Heard(bow));  // another world, which never had it
+	book.Load(saved);
+	CHECK(book.All() == saved);
+	CHECK(!book.Heard(bow));
+}
+
+TEST("quest gifts: the host's world says what its objects gave, whoever used them, not what waits nor what a stage owed")
+{
+	Book book;
+	CHECK(book.Ours(Razor()));
+	const QuestGift skull{ .questId = 0x242AF, .stage = 200, .itemId = 0x35066 };
+	CHECK(book.Heard(skull));
+	CHECK(book.Owe({ .questId = 0x4E4E1, .stage = 450, .itemId = 0x4E4F3 }, 0));
+	CHECK(book.World() == std::vector<QuestGift>{ Razor() });
+	book.StageHad(skull.questId, 200);
+	book.Given(skull);
+	CHECK(book.World().size() == 2);
+}
+
+TEST("quest rules: a stage left out owes its thing: Dawnbreaker, and the real Wabbajack for the quest's own")
+{
+	using QuestRules::OwedKind;
+	const auto dawn = QuestRules::OwedOf(QuestRules::STAGE_OWED, "DA09", 450);
+	REQUIRE(dawn.size() == 1);
+	CHECK(dawn[0].kind == OwedKind::kItem);
+	CHECK(dawn[0].form == 0x4E4F3);
+	CHECK(dawn[0].count == 1);
+	CHECK(dawn[0].instead == 0);
+	const auto wabbajack = QuestRules::OwedOf(QuestRules::STAGE_OWED, "DA15", 200);
+	REQUIRE(wabbajack.size() == 1);
+	CHECK(wabbajack[0].form == 0x2AC6F);
+	CHECK(wabbajack[0].instead == 0x9B2B2);
+	for (const auto& row : QuestRules::STAGE_OWED) {  // Skyrim.esm's alone are the same ID in every game
+		CHECK((row.form >> 24) == 0);
+		CHECK((row.kind == OwedKind::kItem) == (row.count != 0));
+	}
+	CHECK(QuestRules::OwedOf(QuestRules::STAGE_OWED, "MG08", 1).empty());  // the Staff of Magnus from a jump ahead for testing
+
+	Book book;
+	CHECK(book.Owe({ .questId = 0x4E4E1, .stage = 450, .itemId = 0x4E4F3 }, 0));
+	CHECK(!book.Owe({ .questId = 0x4E4E1, .stage = 450, .itemId = 0x4E4F3 }, 0));  // the stage's word again, at the next join
+	REQUIRE(book.Waiting().size() == 1);
+	CHECK(Judge(book.Waiting()[0], { .shared = true }) == Next::kGive);  // never done here, and due all the same
+}
+
+// ---- the messages and the server -----------------------------------------------------------------------------------------
+
+TEST("quest gifts: the messages come back as they went, and no wrong one is read")
+{
+	static_assert(Type(MT::kQuestGifts) == 165);
+	static_assert(Type(MT::kRemoteQuestGifts) == 166);
+	QuestGifts mine{ 0, true, { Razor(), { .questId = 0x3B681, .stage = 200, .itemId = 0x2ACD2, .count = 1, .placed = 0x2E526 } } };
+	CHECK(Protocol::DecodeQuestGifts(Protocol::Encode(mine, MT::kQuestGifts)) == mine);
+	auto theirs = mine;
+	theirs.playerId = 3;
+	theirs.past = false;
+	theirs.gifts[0].flags = QuestGift::kFromAlias;
+	auto packet = Protocol::Encode(theirs, MT::kRemoteQuestGifts);
+	CHECK(Protocol::DecodeQuestGifts(packet) == theirs);
+	packet.push_back(0);
+	CHECK(!Protocol::DecodeQuestGifts(packet));
+	const auto refused = [](QuestGift a_gift) { return !Protocol::DecodeQuestGifts(Protocol::Encode(QuestGifts{ 0, false, { a_gift } }, MT::kQuestGifts)); };
+	CHECK(!refused(Razor()));
+	auto bad = Razor();
+	bad.questId = 0;
+	CHECK(refused(bad));
+	bad = Razor();
+	bad.itemId = 0;
+	CHECK(refused(bad));
+	bad = Razor();
+	bad.count = 0;
+	CHECK(refused(bad));
+	bad.count = Protocol::MAX_REWARD_COUNT + 1;
+	CHECK(refused(bad));
+	bad = Razor();
+	bad.flags = 0x80;
+	CHECK(refused(bad));
+	CHECK(!Protocol::DecodeQuestGifts(Protocol::Encode(QuestGifts{}, MT::kQuestGifts)));  // none
+
+	std::vector<QuestGift> many;
+	for (std::uint32_t i = 0; i < Protocol::MAX_QUEST_GIFTS + 1; ++i) {
+		many.push_back({ .questId = 0x40, .itemId = 0x100 + i });
+	}
+	const auto batches = Protocol::GiftBatches(many, MT::kRemoteQuestGifts, 0, true);
+	REQUIRE(batches.size() == 2);
+	CHECK(Protocol::DecodeQuestGifts(batches[1])->gifts.size() == 1);
+	CHECK(Protocol::GiftBatches({}, MT::kQuestGifts, 0, false).empty());
+}
+
+TEST("quest gifts: their form IDs go into the session's order; one whose item the other side lacks is left out")
+{
+	CHECK(FormTranslate::CarriesForms(MT::kQuestGifts));
+	CHECK(FormTranslate::CarriesForms(MT::kRemoteQuestGifts));
+	const std::vector<std::string> ours{ "Skyrim.esm", "Mod.esp", "Only.esp" };
+	const std::vector<std::string> session{ "Skyrim.esm", "Else.esp", "Mod.esp" };
+	const FormIds::Mapper          mapper{ ours, session };
+	const QuestGifts               mine{ 0, false,
+        { { .questId = 0x01000800, .stage = 5, .itemId = 0x01000801, .giver = 0x02000802, .placed = 0x01000803 }, { .questId = 0x01000800, .stage = 6, .itemId = 0x02000801 },
+			{ .questId = 0x01000800, .stage = 7, .itemId = 0x01000801, .placed = 0xFF000800 } } };
+	const auto out = FormTranslate::Translate(mapper, FormTranslate::Way::kToSession, Protocol::Encode(mine, MT::kQuestGifts));
+	REQUIRE(out.kind == FormTranslate::Result::Kind::kChanged);
+	const auto read = Protocol::DecodeQuestGifts(out.packet);
+	REQUIRE(read);
+	REQUIRE(read->gifts.size() == 1);
+	CHECK((read->gifts[0] == QuestGift{ .questId = 0x02000800, .stage = 5, .itemId = 0x02000801, .giver = 0, .placed = 0x02000803 }));
+	const QuestGifts none{ 0, false, { mine.gifts[1] } };
+	CHECK(FormTranslate::Translate(mapper, FormTranslate::Way::kToSession, Protocol::Encode(none, MT::kQuestGifts)).kind == FormTranslate::Result::Kind::kDrop);
+}
+
+TEST("quest gifts: the session's book keeps the first word on each, within its room")
+{
+	GiftBook book{ 2 };
+	auto     took = book.Report({ Razor(), Razor() });
+	CHECK(took.news.size() == 1);
+	auto again = Razor();
+	again.giver = 0;
+	CHECK(book.Report({ again }).news.empty());
+	CHECK(book.All()[0].giver == ALTAR);
+	CHECK(book.Report({ { .questId = 0x40, .itemId = 0xFF000001 } }).news.empty());  // a runtime form is no other game's
+	took = book.Report({ { .questId = 0x40, .itemId = 1 }, { .questId = 0x40, .itemId = 2 } });
+	CHECK(took.news.size() == 1);
+	CHECK(took.over == 1);
+	book.Clear();
+	CHECK(book.Size() == 0);
+	CHECK(book.Report({ Razor() }).news.size() == 1);
+}
+
+TEST("quest gifts: over the server a gift goes to the others once, and to who comes later, its getter's own game too, after the quests")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("ada")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("ben")));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(1);
+	(void)f.fake->Take(2);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::QuestBatch{ 0, { { RAZOR_QUEST, Protocol::QuestEntry::kStage, 100, 0 } } }));
+	f.fake->Deliver(1, Protocol::Encode(QuestGifts{ 0, false, { Razor() } }, MT::kQuestGifts));
+	f.fake->Deliver(2, Protocol::Encode(QuestGifts{ 0, false, { Razor() } }, MT::kQuestGifts));
+	REQUIRE(f.fake->Settle());
+	const auto ben = GiftsTo(f, 2);
+	REQUIRE(ben.size() == 1);
+	CHECK(ben[0].playerId != 0);
+	CHECK(ben[0].gifts == std::vector<QuestGift>{ Razor() });
+	CHECK(GiftsTo(f, 1).empty());
+
+	REQUIRE(f.Join(3, Fixture::MakeHello("cat")));
+	REQUIRE(f.fake->Settle());
+	bool quests = false;
+	bool gifts = false;
+	for (const auto& packet : f.fake->Take(3)) {
+		quests = quests || Protocol::PeekType(packet) == MT::kRemoteQuests;
+		if (const auto msg = Protocol::PeekType(packet) == MT::kRemoteQuestGifts ? Protocol::DecodeQuestGifts(packet) : std::nullopt) {
+			CHECK(quests);
+			CHECK(msg->past);
+			CHECK(msg->gifts == std::vector<QuestGift>{ Razor() });
+			gifts = true;
+		}
+	}
+	CHECK(gifts);
+
+	f.fake->Deliver(1, Protocol::Writer{ MT::kAskQuests }.Data());  // ada loaded a save from before it
+	REQUIRE(f.fake->WaitFor(1, Type(MT::kRemoteQuestGifts)));
+}
+
+TEST("quest gifts: the host's world alone says its past; its reset empties the book, and a friend's word from before it is dropped")
+{
+	Server::Options options;
+	options.hostIdentity = 0x4057;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("host", 0x4057)));
+	REQUIRE(f.Join(2, Fixture::MakeHello("ben", 0x2222)));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(1);
+	(void)f.fake->Take(2);
+	f.fake->Deliver(2, Protocol::Encode(QuestGifts{ 0, true, { Razor() } }, MT::kQuestGifts));
+	REQUIRE(f.fake->Settle());
+	CHECK(GiftsTo(f, 1).empty());
+
+	f.fake->Deliver(1, Protocol::Encode(QuestGifts{ 0, true, { Razor() } }, MT::kQuestGifts));
+	REQUIRE(f.fake->Settle());
+	const auto ben = GiftsTo(f, 2);
+	REQUIRE(ben.size() == 1);
+	CHECK(ben[0].past);
+
+	f.fake->Deliver(1, Protocol::Encode(Protocol::QuestReset{}, false));
+	f.fake->Deliver(2, Protocol::Encode(QuestGifts{ 0, false, { Razor() } }, MT::kQuestGifts));
+	REQUIRE(f.LoggedSoon("said a quest object's gift of the world before the host's reset"));
+	REQUIRE(f.fake->Settle());
+	CHECK(GiftsTo(f, 1).empty());
+	REQUIRE(f.Join(3, Fixture::MakeHello("cat", 0x3333)));
+	REQUIRE(f.fake->Settle());
+	CHECK(GiftsTo(f, 3).empty());
+}

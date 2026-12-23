@@ -12,6 +12,7 @@
 #include "game/ModRules.h"
 #include "game/ModRulesFiles.h"
 #include "game/PlanRules.h"
+#include "game/QuestGifts.h"
 #include "game/QuestRules.h"
 #include "game/QuestRunRules.h"
 #include "game/RemotePlayers.h"
@@ -1771,7 +1772,7 @@ namespace QuestSync
 		// A stage of the session's that was dropped here, or is below the one its quest is at here: what its fragment would
 		// have done for good is done without it. Asked again with every word of that stage (a join, a load): what the player
 		// has, and a quest that ran, are left as they are.
-		void PayOwed(const Entry& a_entry, Clock::time_point a_now)
+		void PayOwed(const Entry& a_entry, std::uint32_t a_reporter, Clock::time_point a_now)
 		{
 			const auto quest = QuestOf(a_entry.questId);
 			if (!quest) {
@@ -1782,6 +1783,12 @@ namespace QuestSync
 					const auto word = WordOf(owed.form);
 					if (word && !(word->GetKnown() && WordUnlocked(word)) && std::ranges::none_of(owedWords, [&](const OwedWord& a_w) { return a_w.form == owed.form; })) {
 						owedWords.push_back({ owed.form, std::string{ owed.what }, EditorId(quest), a_entry.index, a_now });
+					}
+					continue;
+				}
+				if (owed.kind == QuestRules::OwedKind::kItem) {
+					if (!Withholds(a_entry.questId, a_reporter)) {
+						QuestGifts::Owe(a_entry.questId, a_entry.index, owed.form, owed.count, owed.instead);  // once: known by its co-save
 					}
 					continue;
 				}
@@ -2252,6 +2259,21 @@ namespace QuestSync
 		return out;
 	}
 
+	bool SharesOnce(std::uint32_t a_questId)
+	{
+		const auto quest = QuestOf(a_questId);
+		return quest && ClassOf(quest) == Class::kShared;
+	}
+
+	GiftRules::StageHere StageHere(std::uint32_t a_questId, std::uint16_t a_stage)
+	{
+		const auto quest = QuestOf(a_questId);
+		if (!quest || ClassOf(quest) != Class::kShared) {
+			return {};
+		}
+		return { .shared = true, .withheld = Withholds(a_questId, 0), .done = StageDone(quest, a_stage) };
+	}
+
 	bool StartUpStage(const RE::TESQuest* a_quest, std::uint16_t a_stage)
 	{
 		return std::ranges::any_of(Stages(a_quest), [&](const StageRead& a_read) { return a_read.index == a_stage && a_read.startUp; });
@@ -2538,6 +2560,7 @@ namespace QuestSync
 			for (auto& packet : Protocol::Batches(world, Protocol::MessageType::kQuestWorld)) {
 				a_send(std::move(packet));
 			}
+			QuestGifts::SayWorld(a_send);  // ... and what their objects gave
 			++counts.snapshots;
 			counts.snapshotEntries += world.size();
 			counts.snapshotEnded = endedSaid;
@@ -2561,6 +2584,9 @@ namespace QuestSync
 		for (const auto& event : TakeQueue()) {
 			++counts.events;
 			const auto quest = QuestOf(event.quest);
+			if (event.kind == StageEvent::kStage) {
+				QuestGifts::StageHad(event.quest, event.stage);  // whoever set it here: a friend at the object as our player is, too
+			}
 			if (event.kind == StageEvent::kStart) {
 				// the host's game: a shared quest or a radiant job begun here is a run of the session's
 				if (host && quest && !FormIds::IsRuntime(event.quest)) {
@@ -2777,7 +2803,8 @@ namespace QuestSync
 				break;
 			}
 			if (step->want.entry.kind == Entry::kStage && QuestRules::LeavesOwed(step->verdict)) {
-				PayOwed(step->want.entry, now);
+				PayOwed(step->want.entry, step->want.reporter, now);
+				QuestGifts::StageHad(step->want.entry.questId, step->want.entry.index);
 			}
 			switch (step->verdict) {
 			case QuestRules::Verdict::kMake:
@@ -2789,6 +2816,9 @@ namespace QuestSync
 					HandOver(quest, step->want.entry, step->want.reporter, now);
 				}
 				Make(step->want.entry, step->want.reporter, step->want.nearAtStep);
+				if (step->want.entry.kind == Entry::kStage) {
+					QuestGifts::StageHad(step->want.entry.questId, step->want.entry.index);
+				}
 				break;
 			case QuestRules::Verdict::kHas:
 				++counts.has;
