@@ -5,6 +5,7 @@
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/DropRules.h"
+#include "game/SaveWatch.h"
 #include "game/EngineDelete.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
@@ -101,6 +102,7 @@ namespace DropSync
 			std::uint32_t                    tries = 1;
 			Clock::time_point                lastTry{};
 			std::optional<Clock::time_point> gone;
+			DroppedItem                      item;  // as it lay there
 		};
 
 		// A reference on its way out: disabled first, deleted later (Retire.h).
@@ -140,6 +142,8 @@ namespace DropSync
 		DropRules::Pledges                     lent;  // ours that friends took and no save of theirs holds
 		DropRules::Claims                      claims;
 		DropRules::Record                      record;
+		SaveWatch<DropRules::Record::Takes>    saves;  // written, and not seen on the disk yet: the takes each holds
+		Clock::time_point                      nextSaves{};
 		std::map<std::uint32_t, RE::FormID>    copies;  // drop ID -> our copy
 		std::map<std::uint32_t, Grant>         grants;
 		// The base of each copy placed: one whose cell unloaded is no form any more, and can't be asked.
@@ -1123,6 +1127,17 @@ namespace DropSync
 			a_copy->ActivateRef(Player(), 0, nullptr, static_cast<std::int32_t>(a_count), true);
 		}
 
+		// A take granted us that can't be finished. One of our own is ours still while the server has not said it lies there again:
+		// in the saves made meanwhile, and back with us if we leave first (it was in neither, and lost with the session).
+		void GiveBack(const DroppedItem& a_item)
+		{
+			Claim(a_item.dropId, Protocol::DropClaim::kGiveBack);
+			++counts.gaveBack;
+			if (a_item.ownerId == ourId) {
+				lent.GivenBack(a_item);
+			}
+		}
+
 		// The takes granted us: picked up, checked, given back when they can't be finished.
 		void TendGrants(Clock::time_point a_now)
 		{
@@ -1169,8 +1184,7 @@ namespace DropSync
 						Bury(grant.copy, grant.base);
 					}
 					copies.erase(dropId);
-					Claim(dropId, Protocol::DropClaim::kGiveBack);
-					++counts.gaveBack;
+					GiveBack(grant.item);
 					break;
 				}
 				it = grants.erase(it);
@@ -1194,8 +1208,7 @@ namespace DropSync
 					logs::info("Drops: drop {} is picked up as {}; recorded taken", dropId, a_when);
 				} else {
 					Bury(grant.copy, grant.base);
-					Claim(dropId, Protocol::DropClaim::kGiveBack);
-					++counts.gaveBack;
+					GiveBack(grant.item);
 					logs::info("Drops: drop {} still lay there as {}; taken out of our world and given back to the session", dropId, a_when);
 				}
 				copies.erase(dropId);
@@ -1398,6 +1411,54 @@ namespace DropSync
 			grants.clear();
 		}
 
+		// The file the game writes a save of that name to, by its own reckoning (the ini's folder too); empty: not known.
+		std::string SaveFile(std::string_view a_name)
+		{
+			const std::string name{ a_name.substr(0, a_name.find('\0')) };
+			const auto        utility = RE::BSWin32SaveDataSystemUtility::GetSingleton();  // ID 109278; SE 101884
+			char              path[0x104]{};
+			if (name.empty() || !utility || utility->PrepareFileSavePath(name.c_str(), path, false, false) != 0) {
+				return {};
+			}
+			path[sizeof(path) - 1] = 0;
+			std::string file{ path };
+			if (file.empty()) {
+				return {};
+			}
+			if (file.size() < 4 || _stricmp(file.c_str() + file.size() - 4, ".ess") != 0) {
+				file += ".ess";
+			}
+			return file;
+		}
+
+		std::optional<std::int64_t> WriteTime(const std::string& a_file)
+		{
+			if (a_file.empty()) {
+				return std::nullopt;
+			}
+			try {
+				std::error_code ec;
+				const auto      time = std::filesystem::last_write_time(std::filesystem::path{ a_file }, ec);
+				return ec ? std::nullopt : std::optional{ static_cast<std::int64_t>(time.time_since_epoch().count()) };
+			} catch (const std::exception&) {  // a name that is no path
+				return std::nullopt;
+			}
+		}
+
+		// The saves on the disk by now: the takes they hold are said to the session.
+		void TendSaves(Clock::time_point a_now)
+		{
+			const auto failed = saves.Failed();
+			for (const auto& takes : saves.Check(a_now, [](const std::string& a_file) { return WriteTime(a_file); })) {
+				record.MarkSaved(takes);
+				savedDue = book != 0;
+				logs::info("Drops: a save is on the disk ({} new take(s) in it)", takes.size());
+			}
+			if (saves.Failed() != failed) {
+				logs::warn("Drops: a save was not seen on the disk in {} s; what we took goes on being its owner's too", std::chrono::duration_cast<std::chrono::seconds>(saves.LIMIT).count());
+			}
+		}
+
 		// Ours lying in the session, ours the server had not confirmed, and ours friends have that no save of theirs holds: back
 		// to our world as this book ends for us (the server withdrew them, or emptied it), each unmade in its entry once it is
 		// back (TendReturns).
@@ -1539,6 +1600,10 @@ namespace DropSync
 			nextAway = now + COPIES_EVERY;
 			TendAway();
 		}
+		if (saves.Waiting() != 0 && now >= nextSaves) {
+			nextSaves = now + COPIES_EVERY;
+			TendSaves(now);
+		}
 		TendGraveyard(now, false);
 		TendReturns();  // before a new welcome's record goes: it says these are back
 	}
@@ -1614,6 +1679,9 @@ namespace DropSync
 			// Granted to us, but for no claim of this world (one made before a load, or the record's reconcile): not
 			// picked up, not given back; our copy goes, and the record this world sent settles it.
 			++staleGrants;
+			if (drop->ownerId == ourId && !record.HasTaken(a_gone.dropId)) {
+				lent.GivenBack(*drop);  // ours, and nowhere until the server has gone through that record
+			}
 			logs::info("Drops: drop {} granted to us for no claim of this world (nonce {}, ours {}): not picked up ({} so far)", a_gone.dropId, a_gone.nonce, worldNonce, staleGrants);
 		}
 		if (heard.toUs && drop && !grants.contains(a_gone.dropId) && DropRules::AnswersClaim(heard)) {
@@ -1622,14 +1690,13 @@ namespace DropSync
 			const auto copy = it != copies.end() ? Ref(it->second, drop->base) : nullptr;
 			if (!copy || !InWorld(copy)) {
 				// Granted, but our copy is gone (our player walked off, a load): it lies there again for anyone.
-				Claim(a_gone.dropId, Protocol::DropClaim::kGiveBack);
-				++counts.gaveBack;
+				GiveBack(*drop);
 				RemoveCopy(a_gone.dropId);
 				lying.Gone(a_gone.dropId);
 				return;
 			}
 			const auto base = RE::TESForm::LookupByID<RE::TESBoundObject>(drop->base);
-			grants[a_gone.dropId] = { .copy = copy->GetFormID(), .base = drop->base, .count = drop->count, .before = CountOf(base), .tries = 1, .lastTry = Clock::now() };
+			grants[a_gone.dropId] = { .copy = copy->GetFormID(), .base = drop->base, .count = drop->count, .before = CountOf(base), .tries = 1, .lastTry = Clock::now(), .item = *drop };
 			Pick(copy, drop->count);
 			lying.Gone(a_gone.dropId);
 			return;
@@ -1687,9 +1754,11 @@ namespace DropSync
 		logs::info("Drops: drop {} ({:08X} x {}), which we took and this world lacks, comes into it: whose it was has left", a_drop.dropId, a_drop.base, a_drop.count);
 	}
 
-	void BeforeSave()
+	void BeforeSave(std::string_view a_name)
 	{
 		std::lock_guard guard{ stateLock };
+		const auto      file = SaveFile(a_name);
+		saves.Begin(file, WriteTime(file));
 		savedOut.clear();
 		owed.clear();
 		TendReturns();  // ours on their way back after a session are in our world before it is saved
@@ -1777,6 +1846,8 @@ namespace DropSync
 		graveyard.clear();
 		away.Clear();
 		forSave.clear();
+		saves.Clear();   // their takes are of that world
+		lent.FromLoad();
 		grants.clear();  // the record decides: a take the save lacks lies there again
 		claims.Clear();
 		++worldNonce;  // a world of its own: a grant of a claim made before it is not ours
@@ -2025,8 +2096,7 @@ namespace DropSync
 		}
 		logs::info("Co-save: dropped items record written ({} bytes, {} cop(ies) named)", bytes.size(), savedOut.size());
 		savedOut.clear();
-		record.MarkSaved();
-		savedDue = true;
+		saves.Written(record.Unsaved(), Clock::now());  // said once the save itself is on the disk (TendSaves)
 	}
 
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)

@@ -3,8 +3,10 @@
 #include "Protocol.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <unordered_set>
@@ -28,7 +30,8 @@
 // loads a save from before dropping it: both have it then (counted, dupRisk).
 //
 // A take is its owner's too until a save of the taker's holds it (Saved; docs/DESIGN.md "Whole across saves"): their game keeps
-// it meanwhile (Reconciled::lent) and takes it back as they leave.
+// it meanwhile (Reconciled::lent) and takes it back as they leave. Handed back, by a drop of the taker's or round by
+// others, it is with its owner, and lent no more (Back).
 //
 // A player who leaves takes their drops still lying with them (Left): each is withdrawn for everyone, and their game
 // puts it back in its world as it leaves the session (the server has no file of its own to keep them in past the
@@ -144,6 +147,7 @@ public:
 		auto drop = std::move(it->second);
 		lying.erase(it);
 		drop.takerId = a_player;
+		Back(drop);
 		Remember(std::move(drop));
 		return Protocol::DropGone{ a_dropId, a_player };
 	}
@@ -257,8 +261,8 @@ public:
 				}
 				if (row.drop.ownerId == a_player) {
 					row.ownerGone = false;
-					row.ownerHas = here;
-					if (!here && !row.saved) {
+					row.ownerHas = here || (row.backBy != 0 && took.contains(row.backBy));
+					if (!row.ownerHas && !row.saved) {
 						out.lent.push_back(row.drop);
 					}
 				}
@@ -279,6 +283,19 @@ public:
 			}
 		}
 		return news;
+	}
+
+	// The drops of its taker's own that came back to them with a_dropId, which they just took: lent no more (Back).
+	[[nodiscard]] std::vector<std::uint32_t> TakenBack(std::uint32_t a_dropId) const
+	{
+		std::vector<std::uint32_t> ids;
+		const auto                 taker = TakerOf(a_dropId);
+		for (const auto& [id, row] : taken) {
+			if (taker != 0 && row.backBy == a_dropId && row.drop.ownerId == taker) {
+				ids.push_back(id);
+			}
+		}
+		return ids;
 	}
 
 	// What lies in the session now, in the order it was dropped.
@@ -335,6 +352,7 @@ private:
 		bool                  saved = false;      // a save of the taker's holds it
 		bool                  ownerGone = false;  // its owner left since (or is in again and has not said what their world holds)
 		bool                  ownerHas = false;   // its owner's world has it: they took it back as they left, or loaded an older save
+		std::uint32_t         backBy = 0;         // the drop it came back to its owner with, or was handed on with on that way
 	};
 
 	// The taker's world lacks it after all. True: it is to lie there again. False: its owner has it (the row is theirs now), or
@@ -358,14 +376,72 @@ private:
 		auto drop = std::move(a_taken->second.drop);
 		taken.erase(a_taken);
 		drop.takerId = 0;
+		for (auto& [id, row] : taken) {
+			if (row.backBy == drop.dropId) {  // not back after all
+				row.backBy = 0;
+				row.ownerHas = false;
+			}
+		}
 		lying[drop.dropId] = drop;
 		return drop;
+	}
+
+	// a_new is a_old again, all of it, as far as a drop can tell: a stack may have grown, and what use changes (a charge, a
+	// poison) may differ. Two alike can't be told apart, and need not be.
+	static bool Same(const Protocol::DroppedItem& a_old, const Protocol::DroppedItem& a_new)
+	{
+		return a_old.base == a_new.base && a_old.count <= a_new.count && std::abs(a_old.health - a_new.health) < 0.005f && a_old.enchantment == a_new.enchantment &&
+		       a_old.enchantmentMax == a_new.enchantmentMax && a_old.soul == a_new.soul && a_old.name == a_new.name;
+	}
+
+	// a_drop goes to its taker. Where its dropper had it from that same player, straight or by others in between, the item is
+	// back with its owner: what they lent of it, as much as came back, the newest first, is lent no more.
+	void Back(const Protocol::DroppedItem& a_drop)
+	{
+		if (a_drop.takerId == a_drop.ownerId) {
+			return;
+		}
+		std::unordered_set<std::uint32_t> seen;
+		// How a_who came by the item before a_before: the newest way that leads to the taker, marked; what it was of theirs.
+		const auto trace = [&](const auto& a_self, std::uint32_t a_who, std::uint32_t a_before, std::uint32_t a_left) -> std::uint32_t {
+			for (auto it = std::make_reverse_iterator(taken.lower_bound(a_before)); it != taken.rend(); ++it) {
+				auto& [id, row] = *it;
+				if (row.drop.takerId != a_who || row.drop.ownerId == a_who || row.backBy != 0 || !Same(row.drop, a_drop) || row.drop.count > a_left ||
+					!seen.insert(id).second) {
+					continue;
+				}
+				if (row.drop.ownerId != a_drop.takerId) {
+					if (const auto count = a_self(a_self, row.drop.ownerId, id, a_left)) {
+						row.backBy = a_drop.dropId;
+						return count;
+					}
+				} else if (!row.saved && !row.ownerHas) {
+					row.backBy = a_drop.dropId;
+					row.ownerHas = true;
+					return row.drop.count;
+				}
+			}
+			return 0;
+		};
+		for (auto left = a_drop.count; left != 0;) {
+			seen.clear();
+			const auto count = trace(trace, a_drop.ownerId, a_drop.dropId, left);
+			if (count == 0) {
+				break;
+			}
+			left -= count;
+		}
 	}
 
 	void Remember(Protocol::DroppedItem a_drop)
 	{
 		while (!taken.empty() && taken.size() >= limits.taken) {
-			taken.erase(taken.begin());  // the oldest: its taker's reload no longer brings it back
+			// The oldest its owner need not keep: its taker's reload no longer brings it back. Then the oldest.
+			const auto done = std::ranges::find_if(taken, [](const auto& a_entry) {
+				const auto& row = a_entry.second;
+				return row.saved || row.ownerHas || row.drop.ownerId == row.drop.takerId;
+			});
+			taken.erase(done != taken.end() ? done : taken.begin());
 		}
 		const auto id = a_drop.dropId;
 		taken[id] = Row{ .drop = std::move(a_drop) };

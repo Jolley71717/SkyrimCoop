@@ -210,6 +210,7 @@ namespace
 		TokenBucket                         dropBudget{ 32.0, 4.0 };
 		TokenBucket                         dropRecordBudget{ 4.0, 0.5 };
 		std::optional<Protocol::DropRecord> dropRecordOwed;
+		std::optional<Protocol::DropsSaved> dropsSavedOwed;  // said after that record: told once it has been gone through
 		std::uint64_t                       dropsRefused = 0;
 		// A friend's weather magic asked of the clock owner (kWeatherAsk): a burst of 4, then one every 2 s. A release is
 		// never dropped (one follows each held ask at most), so the owner is never left holding a friend's weather.
@@ -989,6 +990,14 @@ void Server::Run()
 		}
 		for (const auto& packet : Protocol::DropLists(result.lent, MT::kDropsLent)) {
 			send(a_key, packet, true);
+		}
+	};
+
+	const auto dropsSaved = [&](const Peer& a_peer, const Protocol::DropsSaved& a_saved) {
+		for (auto& [owner, ids] : drops.Saved(a_peer.playerId, a_saved.ids)) {
+			if (const auto to = peerOf(owner)) {
+				send(*to, Protocol::Encode(Protocol::DropsSaved{ std::move(ids) }), true);
+			}
 		}
 	};
 
@@ -2329,6 +2338,10 @@ void Server::Run()
 					if (auto gone = drops.Take(a_peer.playerId, claim->dropId)) {
 						gone->nonce = claim->nonce;
 						broadcast(Protocol::Encode(*gone), true, nullptr);
+						// Their own, back with them: no loan of theirs any more (their game keeps no second one of it).
+						if (auto back = drops.TakenBack(claim->dropId); !back.empty()) {
+							send(a_key, Protocol::Encode(Protocol::DropsSaved{ std::move(back) }), true);
+						}
 					} else {
 						// Taken already (or never lying): the claimer alone hears who has it, so it stops asking.
 						send(a_key, Protocol::Encode(Protocol::DropGone{ claim->dropId, drops.TakerOf(claim->dropId), claim->nonce }), true);
@@ -2347,19 +2360,21 @@ void Server::Run()
 			if (const auto record = Protocol::DecodeDropRecord(a_data)) {
 				if (a_peer.dropRecordBudget.Take(Clock::now())) {
 					a_peer.dropRecordOwed.reset();
+					a_peer.dropsSavedOwed.reset();
 					reconcileDrops(a_key, a_peer, *record);
 				} else {
+					a_peer.dropsSavedOwed.reset();
 					a_peer.dropRecordOwed = *record;  // the newest: its world is the one that counts
 				}
 			}
 			break;
 		case MT::kDropsSaved:
 			// A save of theirs holds what they took: each one's owner, if still in, need not keep it any longer.
-			if (const auto saved = Protocol::DecodeDropsSaved(a_data)) {
-				for (auto& [owner, ids] : drops.Saved(a_peer.playerId, saved->ids)) {
-					if (const auto to = peerOf(owner)) {
-						send(*to, Protocol::Encode(Protocol::DropsSaved{ std::move(ids) }), true);
-					}
+			if (auto saved = Protocol::DecodeDropsSaved(a_data)) {
+				if (a_peer.dropRecordOwed) {
+					a_peer.dropsSavedOwed = std::move(*saved);  // of the world that record is of; each says all of them
+				} else {
+					dropsSaved(a_peer, *saved);
 				}
 			}
 			break;
@@ -2517,6 +2532,7 @@ void Server::Run()
 						a_peer.asksOwed = a_peer.pickupAsksOwed = a_peer.trapAsksOwed = a_peer.triggerAsksOwed = a_peer.questAsksOwed = a_peer.clockOwed = false;
 						a_peer.lootAskOwed.reset();
 						a_peer.dropRecordOwed.reset();
+						a_peer.dropsSavedOwed.reset();
 						a_peer.questResetsOwed = a_peer.worldResetsOwed = 0;
 					}
 					send(a_key, said, true);
@@ -3896,6 +3912,9 @@ void Server::Run()
 			if (peer.joined && peer.dropRecordOwed && peer.dropRecordBudget.Take(now)) {
 				const auto record = *std::exchange(peer.dropRecordOwed, std::nullopt);
 				reconcileDrops(key, peer, record);
+				if (const auto saved = std::exchange(peer.dropsSavedOwed, std::nullopt)) {
+					dropsSaved(peer, *saved);
+				}
 			}
 			if (peer.joined && peer.faceOwed && peer.face && peer.faceBudget.Take(now)) {
 				peer.faceOwed = false;

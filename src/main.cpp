@@ -555,7 +555,7 @@ namespace
 			Duels::BeforeSave();  // what a duel's foe left burning on our player ends: none is in the save
 			RemotePlayers::BeforeSave();
 			WorldClock::BeforeSave();  // ... and our own timescale goes into it, not the session's
-			DropSync::BeforeSave();    // ... and no copy of a dropped item is in it, but our own items lying in the session are
+			DropSync::BeforeSave(MessageText(a_msg));    // ... and no copy of a dropped item is in it, but our own items lying in the session are
 			break;
 		case SKSE::MessagingInterface::kDeleteGame:
 			logs::debug("Save: \"{}\" was deleted", MessageText(a_msg));

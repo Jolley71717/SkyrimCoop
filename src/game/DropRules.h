@@ -574,7 +574,15 @@ namespace DropRules
 			}
 			return ids;
 		}
-		void MarkSaved() { unsaved.clear(); }
+		// A save's takes: those no save had held as it was written (Unsaved), and that one being on the disk (MarkSaved).
+		using Takes = std::set<std::pair<std::uint64_t, std::uint32_t>>;
+		[[nodiscard]] const Takes& Unsaved() const { return unsaved; }
+		void MarkSaved(const Takes& a_takes)
+		{
+			for (const auto& take : a_takes) {
+				unsaved.erase(take);
+			}
+		}
 
 		[[nodiscard]] bool HasMade(std::uint64_t a_nonce) const
 		{
@@ -757,7 +765,7 @@ namespace DropRules
 		std::uint64_t       current = 0;
 		Session             unbound;
 		// Takes (session, drop) no save holds yet. Not in the save itself: what a save has, it holds.
-		std::set<std::pair<std::uint64_t, std::uint32_t>> unsaved;
+		Takes unsaved;
 	};
 
 	// ---- what lies in the session, as this game heard it ------------------------------------------------------------
@@ -848,7 +856,25 @@ namespace DropRules
 	{
 	public:
 		void Lent(const Protocol::DroppedItem& a_drop) { items[a_drop.dropId] = a_drop; }
-		void Settled(std::uint32_t a_dropId) { items.erase(a_dropId); }  // the taker's save holds it, or it lies there again
+		// Our own, granted to us and given back: ours to keep until the server's word that it lies there again. The server lists
+		// it as ours, not as lent, so its list does not end this; a load does (FromLoad).
+		void GivenBack(const Protocol::DroppedItem& a_drop)
+		{
+			items[a_drop.dropId] = a_drop;
+			givenBack.insert(a_drop.dropId);
+		}
+		void FromLoad()
+		{
+			for (const auto id : std::exchange(givenBack, {})) {
+				items.erase(id);
+			}
+		}
+		// The taker's save holds it, it lies there again, or it was handed back to us.
+		void Settled(std::uint32_t a_dropId)
+		{
+			items.erase(a_dropId);
+			givenBack.erase(a_dropId);
+		}
 		// The server's word of all of them, in packets: in the place of what we had, once the last is here.
 		void Listed(const Protocol::DropList& a_list)
 		{
@@ -856,6 +882,9 @@ namespace DropRules
 				listed[drop.dropId] = drop;
 			}
 			if (a_list.last) {
+				for (const auto id : givenBack) {
+					listed.insert({ id, items.at(id) });
+				}
 				items = std::exchange(listed, {});
 			}
 		}
@@ -865,11 +894,13 @@ namespace DropRules
 		{
 			items.clear();
 			listed.clear();
+			givenBack.clear();
 		}
 
 	private:
 		std::map<std::uint32_t, Protocol::DroppedItem> items;
 		std::map<std::uint32_t, Protocol::DroppedItem> listed;
+		std::set<std::uint32_t>                        givenBack;  // of items
 	};
 
 	// ---- our items lying in the session, in a save ------------------------------------------------------------------------

@@ -5,6 +5,7 @@
 #include "ServerFixture.h"
 #include "SourceTree.h"
 #include "game/DropRules.h"
+#include "game/SaveWatch.h"
 #include "game/Retire.h"
 
 #include <algorithm>
@@ -1881,8 +1882,10 @@ TEST("record: the takes a save holds are those in it as it was written or loaded
 	record.Took(5);
 	CHECK(record.SavedTakes().empty());
 	const auto bytes = record.Save();
-	record.MarkSaved();
+	const auto written = record.Unsaved();
+	CHECK(record.SavedTakes().empty());  // the save is not on the disk yet
 	record.Took(6);
+	record.MarkSaved(written);
 	CHECK((record.SavedTakes() == IdList{ 5 }));
 	record.Bind(0);  // the connection broke: 6 is in no save still
 	CHECK(record.SavedTakes().empty());
@@ -2025,9 +2028,18 @@ TEST("drops whole, the game side: a take under way is settled as we leave, and o
 	const auto clear = body("	void Clear()");
 	CHECK(clear.find("FinishGrants(") < clear.find("record.Bind(0)"));
 	CHECK(clear.contains("GiveOursBack("));
-	CHECK(body("	void BeforeSave()").contains("FinishGrants("));
+	CHECK(body("	void BeforeSave(").contains("FinishGrants("));
 	CHECK(body("		void GiveOursBack()").contains("lent.All()"));
-	CHECK(body("	void WriteCoSave(").contains("record.MarkSaved()"));
+	CHECK(body("	void WriteCoSave(").contains("saves.Written(record.Unsaved()"));
+	CHECK(!body("	void WriteCoSave(").contains("savedDue"));
+	CHECK(body("		void TendSaves(").contains("record.MarkSaved("));
+	// Every give-back keeps an item of ours until it lies there again.
+	std::size_t claims = 0;
+	for (auto at = code.find("DropClaim::kGiveBack"); at != std::string::npos; at = code.find("DropClaim::kGiveBack", at + 1)) {
+		++claims;
+	}
+	CHECK(claims == 1);
+	CHECK(body("		void GiveBack(").contains("lent.GivenBack("));
 	CHECK(body("	void Yours(").contains("record.HasTaken("));
 	CHECK(body("	void Yours(").contains("returns.push_back("));  // the way that keeps one whole in our saves when it can't come back now
 }
@@ -2086,4 +2098,223 @@ TEST("drops: a load that failed leaves the record of the world our player is sti
 	CHECK(!before.contains("waiting"));  // what our saves keep whole goes on being kept
 	CHECK(!before.contains("exchange("));
 	CHECK(!before.contains("++worldNonce"));
+}
+
+// ---- handing back, a full book, and word of a save that comes before its world ----
+
+TEST("store: an item handed back to who dropped it is lent no more, straight or by way of a third")
+{
+	// Ada drops, Bo takes, Bo drops, Ada takes it back, and nobody has saved.
+	DropStore  store;
+	const auto first = Given(store, 11);
+	const auto back = store.Add(2, Item(21)).drop->dropId;
+	(void)store.Confirm(2, back);
+	(void)store.Take(1, back);
+	const DropRecord ada{ BOOK, { 11 }, { back } };
+	CHECK((store.Reconcile(1, ada, BOOK).lent.empty()));
+	CHECK((store.TakenBack(back) == IdList{ first }));
+	// Bo loads a save from before the take: it is with Ada, so it does not lie there again.
+	CHECK((store.Reconcile(2, DropRecord{ BOOK, {}, {} }, BOOK).returned.empty()));
+
+	DropStore  round;
+	const auto one = Given(round, 11);
+	const auto two = round.Add(2, Item(21)).drop->dropId;
+	(void)round.Confirm(2, two);
+	(void)round.Take(3, two);
+	const auto three = round.Add(3, Item(31)).drop->dropId;
+	(void)round.Confirm(3, three);
+	(void)round.Take(1, three);
+	CHECK((round.TakenBack(three) == IdList{ one }));
+	CHECK((round.Reconcile(1, DropRecord{ BOOK, { 11 }, { three } }, BOOK).lent.empty()));
+	CHECK((Ids(round.Reconcile(2, DropRecord{ BOOK, { 21 }, { one } }, BOOK).lent) == IdList{ two }));  // Bo's own word stands
+}
+
+TEST("store: what is handed back and given up again is lent again, and another item, or less of it, is not it")
+{
+	{
+		DropStore  store;
+		const auto first = Given(store, 11);
+		const auto back = store.Add(2, Item(21)).drop->dropId;
+		(void)store.Confirm(2, back);
+		(void)store.Take(1, back);
+		CHECK(store.GiveBack(1, back));  // Ada's game could not pick it up
+		CHECK(store.TakenBack(back).empty());
+		CHECK((Ids(store.Reconcile(1, DropRecord{ BOOK, { 11 }, {} }, BOOK).lent) == IdList{ first }));
+	}
+	{
+		// Ada's older save: Bo's drop lies there again, and hers is lent as before.
+		DropStore  store;
+		const auto first = Given(store, 11);
+		const auto back = store.Add(2, Item(21)).drop->dropId;
+		(void)store.Confirm(2, back);
+		(void)store.Take(1, back);
+		const auto told = store.Reconcile(1, DropRecord{ BOOK, { 11 }, {} }, BOOK);
+		CHECK((Ids(told.lent) == IdList{ first }));
+		CHECK((Ids(told.returned) == IdList{ back }));
+	}
+	const auto handed = [](auto a_change) {
+		DropStore store;
+		auto      mine = Item(11);
+		mine.count = 5;
+		const auto id = store.Add(1, mine).drop->dropId;
+		(void)store.Confirm(1, id);
+		(void)store.Take(2, id);
+		auto theirs = Item(21);
+		theirs.count = 5;
+		a_change(theirs);
+		const auto back = store.Add(2, theirs).drop->dropId;
+		(void)store.Confirm(2, back);
+		(void)store.Take(1, back);
+		return store.TakenBack(back).size();
+	};
+	CHECK(handed([](DroppedItem&) {}) == 1);
+	CHECK(handed([](DroppedItem& a_item) { a_item.count = 7; }) == 1);  // with some of Bo's own
+	CHECK(handed([](DroppedItem& a_item) { a_item.charge = 3.0f; }) == 1);  // used meanwhile
+	CHECK(handed([](DroppedItem& a_item) { a_item.count = 4; }) == 0);
+	CHECK(handed([](DroppedItem& a_item) { a_item.base += 1; }) == 0);
+	CHECK(handed([](DroppedItem& a_item) { a_item.health = 1.5f; }) == 0);
+	CHECK(handed([](DroppedItem& a_item) { a_item.name = "Dawn"; }) == 0);
+}
+
+TEST("store: each take back ends one loan: two given and one handed back leave one lent")
+{
+	DropStore  store;
+	const auto first = Given(store, 11);
+	const auto second = Given(store, 12);
+	const auto back = store.Add(2, Item(21)).drop->dropId;
+	(void)store.Confirm(2, back);
+	(void)store.Take(1, back);
+	CHECK((store.TakenBack(back) == IdList{ second }));
+	CHECK((Ids(store.Reconcile(1, DropRecord{ BOOK, { 11, 12 }, { back } }, BOOK).lent) == IdList{ first }));
+}
+
+TEST("store: a full book forgets takes that a save holds before one that is only lent")
+{
+	DropStore  store{ DropStore::Limits{ .lying = 8, .taken = 2, .perOwner = 8 } };
+	const auto lent = Given(store, 11);
+	const auto kept = Given(store, 12);
+	(void)store.Saved(2, { kept });
+	const auto third = Given(store, 13);
+	CHECK(store.TakerOf(kept) == 0);
+	CHECK((Ids(store.Reconcile(1, DropRecord{ BOOK, { 11, 12, 13 }, {} }, BOOK).lent) == IdList{ lent, third }));
+	const auto fourth = Given(store, 14);  // nothing but lent ones: the oldest
+	CHECK((Ids(store.Reconcile(1, DropRecord{ BOOK, { 11, 12, 13, 14 }, {} }, BOOK).lent) == IdList{ third, fourth }));
+}
+
+TEST("server: an item handed back ends the loan in its owner's game, at once")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	const auto hand = [&](PeerId a_from, PeerId a_to, std::uint64_t a_nonce) {
+		f.fake->Deliver(a_from, Protocol::Encode(Item(a_nonce), MT::kReportDrop));
+		const auto id = PlacedIn(f.fake->TakeThrough(a_from, Type(MT::kDropPlaced))).at(0).dropId;
+		f.fake->Deliver(a_from, Claim(id, DropClaim::kPlaced));
+		f.fake->Deliver(a_to, Claim(id, DropClaim::kTake));
+		REQUIRE(f.fake->Settle());
+		return id;
+	};
+	const auto first = hand(1, 2, 71);
+	(void)f.fake->Take(1);
+	(void)f.fake->Take(2);
+	(void)hand(2, 1, 72);
+	const auto told = OfType(f.fake->Take(1), MT::kDropsSaved);
+	REQUIRE(told.size() == 1);
+	CHECK((*Protocol::DecodeDropsSaved(told[0]) == Protocol::DropsSaved{ { first } }));
+}
+
+TEST("server: word of a save waits for the record sent before it, held back by its budget")
+{
+	Fixture    f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	const auto told = OfType(f.fake->TakeThrough(2, Type(MT::kDropBook)), MT::kDropBook);
+	REQUIRE(told.size() == 1);
+	const auto book = Protocol::DecodeDropBook(told[0])->id;
+	f.fake->Deliver(1, Protocol::Encode(Item(71), MT::kReportDrop));
+	const auto id = PlacedIn(f.fake->TakeThrough(1, Type(MT::kDropPlaced))).at(0).dropId;
+	f.fake->Deliver(1, Claim(id, DropClaim::kPlaced));
+	f.fake->Deliver(2, Claim(id, DropClaim::kTake));
+	(void)f.fake->TakeThrough(2, Type(MT::kDropGone));
+	for (int i = 0; i < 4; ++i) {  // Bo's budget for records
+		f.fake->Deliver(2, Protocol::Encode(DropRecord{ book, {}, { id } }));
+	}
+	(void)f.fake->Take(1);
+	f.fake->Deliver(2, Protocol::Encode(DropRecord{ book, {}, {} }));  // an older save of Bo's: held back
+	f.fake->Deliver(2, Protocol::Encode(Protocol::DropsSaved{ { id } }));
+	const auto packets = f.fake->TakeThrough(1, Type(MT::kDropPlaced));  // the record's turn: it lies there again
+	CHECK(OfType(packets, MT::kDropsSaved).empty());
+	CHECK((Ids(PlacedIn(packets)) == IdList{ id }));
+}
+
+TEST("lent: one of ours we could not pick up is in our saves until it lies there again, whatever the server lists; a load ends it")
+{
+	DropRules::Lying       lying;
+	DropRules::Unconfirmed unconfirmed;
+	DropRules::Pledges     lent;
+	Record                 record;
+	record.Bind(BOOK);
+	record.Made(11);
+	lent.GivenBack(Numbered(Item(11), 1, 5));
+	CHECK((Ids(DropRules::InSave(true, record, lying, unconfirmed, 5, lent)) == IdList{ 1 }));
+	lent.Listed(DropList{ true, { Numbered(Item(12), 2, 5) } });
+	CHECK(lent.Size() == 2);
+	auto loaded = lent;
+	loaded.FromLoad();
+	CHECK(loaded.Size() == 1);
+	CHECK(loaded.All().contains(2));
+	lent.Settled(1);
+	lent.Listed(DropList{ true, {} });
+	CHECK(lent.Size() == 0);
+}
+
+TEST("save watch: a save counts once its file is there and new, never by its co-save, and not at all after the limit")
+{
+	using Watch = SaveWatch<int>;
+	Watch                               watch;
+	const auto                          t0 = Watch::Clock::now();
+	std::map<std::string, std::int64_t> disk{ { "old.ess", 5 } };
+	const auto                          stamp = [&](const std::string& a_file) { return disk.contains(a_file) ? Watch::Stamp{ disk[a_file] } : std::nullopt; };
+	const auto                          save = [&](const std::string& a_file, int a_what) {
+        watch.Begin(a_file, stamp(a_file));
+        watch.Written(a_what, t0);
+	};
+	const auto check = [&](std::chrono::milliseconds a_after) { return watch.Check(t0 + a_after, stamp); };
+	using List = std::vector<int>;
+
+	save("new.ess", 1);
+	save("old.ess", 2);
+	CHECK(check(1s).empty());
+	disk["new.ess"] = 9;
+	CHECK((check(2s) == List{ 1 }));
+	CHECK(check(3s).empty());  // the old file under that name is not the save
+	disk["old.ess"] = 10;
+	CHECK((check(4s) == List{ 2 }));
+	CHECK(watch.Waiting() == 0);
+
+	save("disk full.ess", 3);
+	CHECK(check(29s).empty());
+	CHECK(check(30s).empty());
+	CHECK(watch.Failed() == 1);
+	disk["disk full.ess"] = 11;
+	CHECK(check(31s).empty());
+
+	// Two under one name, the second made before the first is written: each needs a file of its own.
+	save("quick.ess", 4);
+	save("quick.ess", 5);
+	disk["quick.ess"] = 20;
+	CHECK((check(1s) == List{ 4 }));
+	CHECK(check(2s).empty());
+	disk["quick.ess"] = 21;
+	CHECK((check(3s) == List{ 5 }));
+
+	watch.Begin("refused.ess", std::nullopt);  // the game said no after kSaveGame: no co-save
+	save("next.ess", 6);
+	disk["refused.ess"] = disk["next.ess"] = 30;
+	CHECK((check(1s) == List{ 6 }));
+
+	save("other world.ess", 7);
+	watch.Clear();
+	disk["other world.ess"] = 31;
+	CHECK(check(1s).empty());
 }
