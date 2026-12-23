@@ -134,4 +134,32 @@ namespace OpeningRules
 		std::optional<Clock::time_point> firstIn;      // ... and its world first seen
 		std::optional<Clock::time_point> completedAt;  // MQ101 completed, its last stages running
 	};
+
+	// Whether the new game we are in was started from the waiting room: its world is the others' too, so what the session
+	// knows stands when our player comes out of the opening. Of that world alone: a load of another one ends it, a load of the
+	// same (a death in the opening) does not. A world is told by its number (WorldRecord::Number), and a loaded save's is known
+	// only once the save has been read.
+	class Together
+	{
+	public:
+		// A new game began, from the room or not; or the session is left.
+		void Set(bool a_together)
+		{
+			on = a_together;
+			before.reset();  // a load that never came
+		}
+		// A save is about to load over the world of that number, and is read.
+		void Loading(std::uint64_t a_world) { before = before.value_or(a_world); }
+		// Whether this ended it.
+		bool Loaded(std::uint64_t a_world)
+		{
+			const auto was = std::exchange(before, std::nullopt);
+			return was && *was != a_world && std::exchange(on, false);
+		}
+		[[nodiscard]] bool On() const { return on; }
+
+	private:
+		bool                         on = false;
+		std::optional<std::uint64_t> before;  // the world a load under way began in
+	};
 }

@@ -5,6 +5,7 @@
 #include "game/OpeningRules.h"
 #include "game/QuestFlags.h"
 #include "game/RoomRules.h"
+#include "game/WorldRecord.h"
 #include "net/Session.h"
 
 #include <algorithm>
@@ -35,7 +36,7 @@ namespace NewGame
 		int                 saidStage = -1;   // the opening's stage the log last said
 		std::uint32_t       starts = 0;       // new games we had the game start
 		bool                beginning = false;  // one asked for and not in a world yet
-		bool                together = false;  // the new game we are in was started from the waiting room
+		OpeningRules::Together together;        // the new game we are in was started from the waiting room
 
 		RE::TESQuest* OpeningQuest()
 		{
@@ -71,7 +72,8 @@ namespace NewGame
 			}
 			logs::info("NewGame: {}: our game starts its new game (the main menu's StartNewGame)", a_why);
 			++starts;
-			beginning = together = true;
+			beginning = true;
+			together.Set(true);
 			watch.NewGame(Clock::now());  // in the opening from now: nothing of the new world is shared, nor of the old one heard
 			SKSE::GetTaskInterface()->AddUITask([] {
 				if (!AtMainMenu()) {
@@ -178,12 +180,12 @@ namespace NewGame
 		room = {};
 		wants.Clear();
 		wantStart = false;
-		together = beginning;
+		together.Set(beginning);
 	}
 
 	void Began()
 	{
-		together = std::exchange(beginning, false);  // else the main menu's own New
+		together.Set(std::exchange(beginning, false));  // else the main menu's own New
 		watch.NewGame(Clock::now());
 	}
 
@@ -191,6 +193,14 @@ namespace NewGame
 	{
 		beginning = false;
 		watch.Loading();
+		together.Loading(WorldRecord::Number());
+	}
+
+	void Loaded()
+	{
+		if (together.Loaded(WorldRecord::Number())) {
+			logs::info("NewGame: the loaded save is of another world than the new game begun together: the session's world is not its own");
+		}
 	}
 
 	bool Look()
@@ -227,7 +237,7 @@ namespace NewGame
 
 	bool PlayedTogether()
 	{
-		return (together && watch.PlayedOut()) || watch.SameWorld();
+		return (together.On() && watch.PlayedOut()) || watch.SameWorld();
 	}
 
 	std::string Command(std::string_view a_args)

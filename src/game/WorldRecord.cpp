@@ -343,6 +343,16 @@ namespace WorldRecord
 		worldsOut = 0;
 	}
 
+	std::uint64_t Number()
+	{
+		return kept.With([](Record& a_record) {
+			if (a_record.world == 0) {
+				a_record.world = NewWorldId();
+			}
+			return a_record.world;
+		});
+	}
+
 	bool OldWorld()
 	{
 		std::lock_guard guard{ lock };
@@ -363,12 +373,7 @@ namespace WorldRecord
 		if (!IsHost() || !LocalPlayer::InWorld()) {
 			return;
 		}
-		const auto world = kept.With([](Record& a_record) {
-			if (a_record.world == 0) {
-				a_record.world = NewWorldId();
-			}
-			return a_record.world;
-		});
+		const auto                 world = Number();
 		bool                       say = false;
 		std::vector<std::uint32_t> gone;
 		{

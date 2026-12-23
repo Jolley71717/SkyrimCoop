@@ -53,6 +53,9 @@ namespace WorldRecord
 	// kHostWorld: the host's own come back, or (true) another player's game is told that the host is in another world.
 	[[nodiscard]] bool Heard(const Protocol::HostWorld& a_msg);
 
+	// The number of the world our game is in, kept in every save of it. During a load it is right once the save has been read.
+	[[nodiscard]] std::uint64_t Number();
+
 	void Welcomed(bool a_host);
 	void Clear();
 	// Once a tick while in a session and let in, before WorldObjects and Traps: the host's record said, each cell of it once
