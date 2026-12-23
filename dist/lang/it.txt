@@ -111,6 +111,10 @@ notice.not_saved = Impossibile salvare l'impostazione. SkyrimCoop.ini è protett
 notice.no_answer = Steam non ti ha fatto entrare nella partita del tuo amico. Chiedi un invito o riprova.
 notice.no_menu = Impossibile caricare il menu di SkyrimCoop. Installa di nuovo la mod.
 
+crime.bounty = C'è una taglia di {n} monete d'oro su {player} ({place}).
+crime.cleared = Non c'è più una taglia su {player} ({place}).
+crime.jailed = {player} è in prigione ({place}).
+
 down.you = Sei a terra. Un amico che resta al tuo fianco può rialzarti. Hai {n} secondi.
 down.left = Restano {n} secondi perché un amico ti rialzi.
 down.friend = {player} è a terra. Resta al suo fianco per rialzarlo.

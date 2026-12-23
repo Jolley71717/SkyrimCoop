@@ -141,6 +141,8 @@ namespace
 		case V::kUse:
 		case V::kSpawn:
 		case V::kDespawn:
+		case V::kRun:
+		case V::kCrime:
 		case V::kDrop:
 		case V::kPickUp:
 		case V::kHelpAll:
@@ -372,6 +374,7 @@ int main(int argc, char* argv[])
 	bool                             replayToldDone = false;
 	// spawn: the NPCs its game made, each an id of its own (FF as a game's are, never used twice) and its base
 	std::map<std::uint32_t, std::uint32_t> spawns;
+	std::map<std::uint32_t, std::uint32_t> runs;  // run: the world's NPCs it runs, and their bases
 	std::uint32_t                          nextSpawn = 0xFF000800;
 	std::uint32_t                          spawnSequence = 0;
 	// drop: the drops offered and not yet said to lie there, by nonce; takedrops, help
@@ -608,6 +611,9 @@ int main(int argc, char* argv[])
 				claims.claims.push_back({ key(a_action.ref), a_action.verb == V::kRelease ? Protocol::ClaimWhy::kRelease : static_cast<Protocol::ClaimWhy>(a_action.flags) });
 				Net::Send(peer, Protocol::Encode(claims), true);
 				watched.insert(a_action.ref);
+				if (a_action.verb == V::kRelease) {
+					runs.erase(a_action.ref);
+				}
 			}
 			break;
 		case V::kDied:
@@ -641,6 +647,7 @@ int main(int argc, char* argv[])
 				move.holderId = a_action.ref;
 				move.itemId = a_action.item;
 				move.count = a_action.count;
+				move.stolenFrom = a_action.ammo;
 				for (const auto& packet : Protocol::LootBatches({ move }, Protocol::MessageType::kLoot)) {
 					Net::Send(peer, packet, true);
 				}
@@ -660,6 +667,13 @@ int main(int argc, char* argv[])
 				Net::Send(peer, Protocol::Encode(claims), true);
 				std::cout << std::format("spawned {:08X} of {:08X}", id, a_action.ref) << std::endl;
 			}
+			break;
+		case V::kRun:
+			runs[a_action.ref] = a_action.item;
+			watched.insert(a_action.ref);
+			break;
+		case V::kCrime:
+			Net::Send(peer, Protocol::Encode(Protocol::CrimeNews{ .kind = a_action.flags, .hold = a_action.ref, .gold = a_action.count }), true);
 			break;
 		case V::kDespawn:
 			{
@@ -934,6 +948,9 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kNpcOwners:
 						if (const auto msg = Protocol::DecodeNpcOwners(data)) {
 							for (const auto& owner : msg->owners) {
+								if (owner.key.spawner == 0 && owner.owner != 0 && owner.owner != playerId) {
+									runs.erase(owner.key.id);  // another game runs it now
+								}
 								if (watched.contains(owner.key.id) && owner.key.spawner == 0) {
 									std::cout << std::format("owner {:08X} player {}{}", owner.key.id, owner.owner, owner.owner == playerId ? " (ours)" : "") << std::endl;
 								}
@@ -1066,10 +1083,17 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kRemoteLoot:
 						if (const auto msg = Protocol::DecodeLootBatch(data)) {
 							for (const auto& e : msg->entries) {
-								std::cout << std::format("loot {:08X} {} {:08X} x{} player {}", e.holderId, e.Puts() ? "put" : e.kind == Protocol::LootEntry::kEmptied ? "emptied" : "take",
-											 e.itemId, e.count, e.playerId)
+								std::cout << std::format("loot {:08X} {} {:08X} x{} player {}{}", e.holderId, e.Puts() ? "put" : e.kind == Protocol::LootEntry::kEmptied ? "emptied" : "take",
+											 e.itemId, e.count, e.playerId, e.stolenFrom != 0 ? std::format(" from {:08X}", e.stolenFrom) : std::string{})
 										  << std::endl;
 							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteCrimeNews:
+						if (const auto msg = Protocol::DecodeCrimeNews(data)) {
+							std::cout << std::format("crime player {} {} {:08X} gold {}", msg->player,
+											 msg->kind == Protocol::CrimeNews::kBounty ? "bounty" : msg->kind == Protocol::CrimeNews::kCleared ? "cleared" : "jailed", msg->hold, msg->gold)
+									  << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kRemoteActivate:
@@ -1201,7 +1225,7 @@ int main(int argc, char* argv[])
 			}
 			Net::Send(peer, Protocol::Encode(state), false);
 			// Its spawns stand beside it, on foot, in a row; while it swims they do.
-			if (!spawns.empty()) {
+			if (!spawns.empty() || !runs.empty()) {
 				Protocol::NpcStates states;
 				++spawnSequence;
 				float beside = 0.0f;
@@ -1212,6 +1236,15 @@ int main(int argc, char* argv[])
 					beside += 90.0f;
 					at.x += beside;
 					states.npcs.push_back({ .key = { id, playerId }, .base = base, .state = at });
+				}
+				for (const auto& [id, base] : runs) {
+					auto at = state;
+					at.sequence = spawnSequence;
+					at.flags = 0;
+					at.speed = 0;
+					beside += 90.0f;
+					at.x += beside;
+					states.npcs.push_back({ .key = key(id), .base = base, .state = at });
 				}
 				Net::Send(peer, Protocol::Encode(states), false);
 			}

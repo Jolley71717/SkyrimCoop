@@ -15,6 +15,10 @@
 // - a game whose player fights or talks to it takes it over, so that player's blows land on the real NPC with no wait,
 //   unless it changed hands, or its runner's own player fought it, in the last TAKEOVER_COOLDOWN: two players fighting
 //   one NPC leave it with the first instead of trading it, and its AI starting over, every few seconds;
+// - an NPC that saw a player's crime, or a guard who is after them, goes to that player's game (kCrime): the engine books
+//   the bounty, warns and arrests in the NPC's own AI (docs/DESIGN.md, "Crime and bounty"), and the crime is known there
+//   alone. Its runner keeps it when its player fights it or it follows them, or while it is after its runner's player too
+//   (said in the last TAKEOVER_COOLDOWN); another player's fight still takes it;
 // - an NPC that follows a player goes to that player's game, unless it follows the runner's player too (two players
 //   who each hired the same follower: the first keeps it). Its runner says so (kFollower) when it starts following
 //   their player and every FOLLOWER_EVERY after, however the runner first got it. A runner that stops saying so, or
@@ -80,6 +84,7 @@ namespace NpcBook
 												 .since = a_now,
 												 .fought = a_claim.why == Why::kFight ? std::optional{ a_now } : std::nullopt,
 												 .follows = a_claim.why == Why::kFollower ? std::optional{ a_now } : std::nullopt,
+												 .sought = a_claim.why == Why::kCrime ? std::optional{ a_now } : std::nullopt,
 											 });
 				return Outcome::kGranted;
 			}
@@ -87,6 +92,9 @@ namespace NpcBook
 			if (entry.owner == a_player) {
 				if (a_claim.why == Why::kFight) {
 					entry.fought = a_now;
+				}
+				if (a_claim.why == Why::kCrime) {
+					entry.sought = a_now;
 				}
 				if (a_claim.why == Why::kFollower) {
 					entry.follows = a_now;
@@ -104,6 +112,12 @@ namespace NpcBook
 					return Outcome::kRefused;
 				}
 				break;
+			case Why::kCrime:
+				if (Follows(entry, a_now) || (entry.fought && a_now - *entry.fought < TAKEOVER_COOLDOWN) ||
+					(entry.sought && a_now - *entry.sought < TAKEOVER_COOLDOWN)) {
+					return Outcome::kRefused;
+				}
+				break;
 			case Why::kFollower:
 				if (Follows(entry, a_now)) {
 					return Outcome::kRefused;
@@ -117,6 +131,7 @@ namespace NpcBook
 				.since = a_now,
 				.fought = a_claim.why == Why::kFight ? std::optional{ a_now } : std::nullopt,
 				.follows = a_claim.why == Why::kFollower ? std::optional{ a_now } : std::nullopt,
+				.sought = a_claim.why == Why::kCrime ? std::optional{ a_now } : std::nullopt,
 			};
 			return Outcome::kGranted;
 		}
@@ -165,6 +180,7 @@ namespace NpcBook
 			Clock::time_point                since{};   // when it came to this owner
 			std::optional<Clock::time_point> fought;    // the owner's player last fought it (their game's kFight)
 			std::optional<Clock::time_point> follows;   // the owner last said it follows their player (their kFollower)
+			std::optional<Clock::time_point> sought;    // it was last after the owner's player for a crime (their kCrime)
 		};
 
 		[[nodiscard]] static bool Follows(const Entry& a_entry, Clock::time_point a_now)

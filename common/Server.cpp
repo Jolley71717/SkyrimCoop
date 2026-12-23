@@ -221,6 +221,9 @@ namespace
 		TokenBucket                     downBudget{ 8.0, 2.0 };
 		TokenBucket                     helpBudget{ 4.0, 1.0 };
 		bool                            toldDownsDropped = false;
+		// Its player's trouble with the law, passed on for a notice (kCrimeNews): a burst of 8, then one every 2 s (a game
+		// says a hold's bounty once in CrimeRules::BOUNTY_EVERY at most). Past it dropped, never kept.
+		TokenBucket crimeBudget{ 8.0, 0.5 };
 		// Copies' hit reactions sent on to their runners (kNpcReactions): a burst of 32, then 16 a second (a blow staggers one
 		// NPC once, a block makes one recoil; a fight with a few NPCs sends a few a second). Past it one is dropped, never
 		// kept: the moment is over by the time a budget would let it go.
@@ -2124,6 +2127,17 @@ void Server::Run()
 						send(*to, Protocol::Encode(knocks), true);
 					}
 				}
+			}
+			break;
+		case MT::kCrimeNews:
+			// A player's bounty or jail, to the others for a notice, whose it is named by the server. Never kept: it is news,
+			// and the bounty itself is in that player's own game alone.
+			if (auto msg = Protocol::DecodeCrimeNews(a_data)) {
+				if (!a_peer.crimeBudget.Take(Clock::now())) {
+					break;
+				}
+				msg->player = a_peer.playerId;
+				broadcast(Protocol::Encode(*msg, MT::kRemoteCrimeNews), true, &a_key);
 			}
 			break;
 		case MT::kWeatherAsk:

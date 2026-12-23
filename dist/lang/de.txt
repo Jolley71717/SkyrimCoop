@@ -111,6 +111,10 @@ notice.not_saved = Die Einstellung konnte nicht gespeichert werden. Ist SkyrimCo
 notice.no_answer = Steam hat dich nicht in das Spiel deines Freundes gelassen. Bitte um eine Einladung oder versuche es noch einmal.
 notice.no_menu = Das SkyrimCoop-Menü konnte nicht geladen werden. Installiere die Mod neu.
 
+crime.bounty = Auf {player} ist ein Kopfgeld von {n} Gold ausgesetzt ({place}).
+crime.cleared = Auf {player} ist kein Kopfgeld mehr ausgesetzt ({place}).
+crime.jailed = {player} sitzt im Gefängnis ({place}).
+
 down.you = Du bist am Boden. Ein Freund, der bei dir bleibt, kann dir aufhelfen. Du hast {n} Sekunden.
 down.left = Noch {n} Sekunden, bis dir ein Freund aufhelfen muss.
 down.friend = {player} ist am Boden. Bleib bei ihm, um ihm aufzuhelfen.

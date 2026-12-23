@@ -109,10 +109,12 @@ namespace PeaceRules
 	// it when the friend strikes it, and the friend's game lands its blows on the friend (PlayerHitRules::CopyBlowLands),
 	// while here they pass through the stand-in (the ghost flag). Alive, hostile to the players (to our player here, which
 	// is what its factions and aggression say of any player), and never a guard (a stand-in's deeds are no crime here) nor
-	// one of our player's teammates (a follower). Every other NPC still leaves stand-ins alone (Refused).
-	[[nodiscard]] constexpr bool Foe(bool a_alive, bool a_guard, bool a_teammate, bool a_hostileToPlayers)
+	// one of our player's teammates (a follower), nor one that is angry with our player for a crime of theirs and an enemy of
+	// no other player (CrimeRules::OursAlone: a friend is not blamed for it). Every other NPC still leaves stand-ins alone
+	// (Refused).
+	[[nodiscard]] constexpr bool Foe(bool a_alive, bool a_guard, bool a_teammate, bool a_hostileToPlayers, bool a_forOursAlone)
 	{
-		return a_alive && !a_guard && !a_teammate && a_hostileToPlayers;
+		return a_alive && !a_guard && !a_teammate && a_hostileToPlayers && !a_forOursAlone;
 	}
 
 	// ---- a foe turned on a friend's stand-in ----

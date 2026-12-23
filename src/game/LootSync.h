@@ -77,7 +77,7 @@ namespace LootSync
 	// The co-save: the ledger (the log's id and the first number this world lacks) and the moves still waiting for their
 	// holder. Read before kPostLoadGame; a load whose save has none starts this world with no ledger.
 	inline constexpr std::uint32_t COSAVE_LOOT = 0x544C4B53;  // "SKLT"
-	inline constexpr std::uint32_t COSAVE_LOOT_VERSION = 1;
+	inline constexpr std::uint32_t COSAVE_LOOT_VERSION = 2;  // 2: whom each waiting move's item was stolen from
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();

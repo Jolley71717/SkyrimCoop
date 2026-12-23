@@ -48,6 +48,7 @@
 #include "game/VirtualPad.h"
 #include "game/WorldClock.h"
 #include "game/Conversations.h"
+#include "game/Crime.h"
 #include "game/Pickups.h"
 #include "game/QuestRewards.h"
 #include "game/Traps.h"
@@ -181,6 +182,7 @@ namespace
 		Shots::ForgetWorld();
 		Party::ForgetWorld();
 		NpcSync::ForgetWorld();
+		Crime::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
 		Conversations::BeforeLoad();
 		WorldObjects::AfterLoad();
@@ -410,6 +412,7 @@ namespace
 			Shots::ForgetWorld();
 			Party::ForgetWorld();
 			NpcSync::ForgetWorld();
+			Crime::ForgetWorld();
 			RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
 			MapShare::AfterLoad();            // no read of our map across the load is news
 			LootSync::BeforeLoad(MessageText(a_msg));  // which of our moves were on their way as it was made is known by its name
@@ -509,6 +512,7 @@ namespace
 		Shots::ForgetWorld();
 		Party::ForgetWorld();
 		NpcSync::ForgetWorld();
+		Crime::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
 		LootSync::RevertCoSave();
 		DropSync::RevertCoSave();

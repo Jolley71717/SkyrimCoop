@@ -1,0 +1,75 @@
+# Our player's crime is our player's, also when the witness runs in a friend's game (docs/DESIGN.md, "Crime and bounty"):
+# a friend runs the innkeeper's man of Riverwood's inn, so that ours is a copy whose AI does nothing; our player steals
+# before him, he comes over to our game, tells of it, and the bounty is ours. He is angry with our player alone. The friend
+# hears of the bounty, and of its end once it is paid. First, what a friend's own news does here. Every Take is the pad's a
+# with the crosshair on the item. About three minutes.
+#   tools\fastlane\fastlane.ps1 crime
+# Stand anywhere, the hold without a bounty: the lane jumps to Riverwood's inn (set-up). Load a save after it.
+# On a build before protocol 49 the bot is not let in; with NpcSync's `facts.sought` left out the man stays the friend's and
+# no bounty comes: the step `seen` fails.
+title a theft seen by an NPC a friend runs makes our player's bounty, and the friend is not blamed
+
+step news
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up: an inn, which has an owner
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+dev console set gamehour to 14 -- set-up: its people are up
+dev console player.paycrimegold 0 0 000267EA -- set-up: no bounty in Whiterun's hold
+wait 3
+expect engine 00013486 3d == 1 20 -- the innkeeper's man is here
+set ME 'session status' 'player=([0-9]+)' -- our player's number in the session
+dev crime
+expect reply '^bounty=0 ' -- no bounty to begin with (engine)
+bot rogue --seconds 25 --do 3:crime:bounty:000267EA:40 --do 7:crime:jailed:000267EA --do 11:crime:cleared:000267EA -- a friend's own trouble with the law
+wait until game 'Crime: player [0-9]+ bounty in 000267EA \(40 gold\)$' 20 -- told here, the place known (its notice)
+wait until game 'Crime: player [0-9]+ jailed in 000267EA' 15
+wait until game 'Crime: player [0-9]+ cleared in 000267EA' 15
+dev crime
+expect reply '^bounty=0 ' -- none of it is our player's (engine)
+stop bot:rogue
+
+step seen
+need game
+dev session leave -- so that the item is ours alone to mark as the inn's
+wait 2
+dev console player.additem 0005ACE4 1 -- set-up: an iron ingot
+wait 1
+set THEFT 'drops drop 5ACE4 1' 'ref=([0-9A-F]{8})'
+wait 3
+dev console $THEFT.setownership 00035D44 -- set-up: the inn's
+wait 1
+dev pickups near 400
+expect reply 'ref=$THEFT base=0005ACE4 [^|]*crime=1 ' -- a theft to take (the game's own check)
+dev session join 127.0.0.1:$PORT
+wait until game 'Drops: told the session' 30
+wait 2
+dev console 00013486.moveto player -- set-up: the innkeeper's man right beside our player, to see it
+dev walkto $THEFT 0.6 70 6 -- up to it: the game takes nothing from further off
+wait 5
+set US 'session status' 'player=([0-9]+)'
+bot keeper --radius 0 --seconds 150 --do 2:claim:00013486:fight --do 3:run:00013486 -- the friend's game runs him now
+wait until bot:keeper 'owner 00013486 player [0-9]+ \(ours\)' 15
+wait 6 -- the fight the friend asked by is over
+dev crime 00013486
+expect reply 'copy=1 ' -- ours is a copy: its own AI does nothing
+aim $THEFT 10
+press $THEFT pad button a -- our player steals it before him
+wait until bot:keeper 'owner 00013486 player $US$' 20 -- he saw it, so he is our game's
+dev crime
+expect reply 'crimes=[1-9]' -- the engine holds the crime (engine)
+expect engine 14 combat == 1 40 -- a theft seen is what starts the fight in this inn, once his warning is over
+wait until game 'Crime: our player bounty in 000267EA' 20 -- it is booked by then
+dev crime
+expect reply '^bounty=[1-9]' -- our player's, in the engine's own book
+wait until bot:keeper 'crime player $US bounty 000267EA gold [1-9]' 10 -- and the friend is told
+dev crime 00013486
+expect reply 'copy=0 .*hostile=1 oursAlone=1' -- angry with our player, and with no friend of theirs
+
+step paid
+need game
+dev console player.paycrimegold 0 0 000267EA -- the fine paid, by the game's own call
+wait until bot:keeper 'crime player $US cleared 000267EA' 15 -- the friend hears of it
+dev crime
+expect reply '^bounty=0 '
+stop bot:keeper

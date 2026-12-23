@@ -1424,6 +1424,22 @@ TEST("loot and saves: out of a living person's pockets and into them, taken back
 	CHECK(s.Same());
 }
 
+TEST("loot and saves: stolen goods a load takes back out of the others' games go back as stolen from the same")
+{
+	constexpr std::uint32_t INN = 0x35D44;
+	Looting                 s{ 6, 3 };
+	const auto              save = s.Saves(s.us);
+	s.us.world.chest -= 2;
+	s.us.world.bags += 2;
+	s.Goes(s.us, { .holderId = Looting::CHEST, .itemId = Looting::ITEM, .count = 2, .stolenFrom = INN, .kind = LootEntry::kTake });
+	s.Loads(s.us, save);
+	REQUIRE(s.us.told.size() == 1);
+	CHECK(s.us.told[0].kind == LootEntry::kPut);
+	CHECK(s.us.told[0].count == 2);
+	CHECK(s.us.told[0].stolenFrom == INN);
+	CHECK(s.Same());
+}
+
 TEST("loot and saves: a taking back the session refuses is over: nothing moves in the ledger, and it is not told again")
 {
 	Looting s{ 10, 0 };

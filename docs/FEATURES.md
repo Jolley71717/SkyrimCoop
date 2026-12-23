@@ -317,7 +317,9 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 **Crime and bounty.** A crime is the criminal's own: their bounty, the guards' reaction to them, and their jail. A friend's crime doesn't put a bounty on you.
 
-*How:* the game that runs the witness and the guards judges the crime against the player who did it; bounties are per player; arrest moves only that player.
+Friends get a short notice when you have a bounty, when it is gone, and when you are in jail. Goods you stole stay stolen in a friend's hands.
+
+*How:* the witness and the guards are run by the game of the player who did it, so they report, warn and arrest that player; bounties are per player; arrest moves only that player.
 
 **Vendors and trainers.** Each game's merchants keep their own goods and gold; you trade and train in your own game.
 

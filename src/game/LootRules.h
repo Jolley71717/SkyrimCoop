@@ -213,6 +213,81 @@ namespace LootRules
 		return holder != Scope::kShared ? holder : ItemScope(a_item);
 	}
 
+	// ---- stolen goods -------------------------------------------------------------------------------------------------
+
+	// How many of an item a holder holds stolen, by whom from (its stacks' ExtraOwnership, but our player's own).
+	using Stolen = std::map<std::uint32_t, std::uint32_t>;
+
+	// A part of a move: `count` of its items, stolen from stolenFrom (0: from nobody).
+	struct Share
+	{
+		std::uint32_t stolenFrom = 0;
+		std::uint32_t count = 0;
+		bool operator==(const Share&) const = default;
+	};
+
+	// Whom the items of a move of our player's were stolen from. The engine's event of it (TESContainerChangedEvent) says
+	// the item and how many alone, so it is read off the holder's own stacks: what it holds stolen more of after a put than
+	// before, and less of after a take. a_before unknown (nullopt: the move was not made in the container menu): a put is
+	// told by what lies there stolen now, at most as much as was put; a take is not told. Never more than a_count in all; the
+	// rest was stolen from nobody, and goes last.
+	[[nodiscard]] inline std::vector<Share> SharesOf(const std::optional<Stolen>& a_before, const Stolen& a_after, std::uint32_t a_count, bool a_take)
+	{
+		std::vector<Share> out;
+		auto               left = a_count;
+		const Stolen       none;
+		const auto&        before = a_before ? *a_before : none;
+		const auto&        more = a_take ? before : a_after;
+		const auto&        less = a_take ? a_after : before;
+		for (const auto& [from, n] : more) {
+			const auto it = less.find(from);
+			const auto other = it != less.end() ? it->second : 0u;
+			const auto moved = (std::min)(n > other ? n - other : 0u, left);
+			if (from != 0 && moved != 0) {
+				out.push_back({ from, moved });
+				left -= moved;
+			}
+		}
+		if (left != 0) {
+			out.push_back({ 0, left });
+		}
+		return out;
+	}
+
+	// What the holder our container menu shows held stolen as the menu opened, kept up with our player's moves there. Our
+	// player alone moves things at it while it shows (LootSync's Make waits), so each move is told from the one before.
+	class StolenBook
+	{
+	public:
+		void Opened(std::uint32_t a_holder, std::map<std::uint32_t, Stolen> a_items)
+		{
+			holder = a_holder;
+			items = std::move(a_items);
+		}
+
+		// A move of our player's at a_holder, which holds a_after of a_item stolen now.
+		[[nodiscard]] std::vector<Share> Moved(std::uint32_t a_holder, std::uint32_t a_item, const Stolen& a_after, std::uint32_t a_count, bool a_take)
+		{
+			if (holder == 0 || a_holder != holder) {
+				return SharesOf(std::nullopt, a_after, a_count, a_take);
+			}
+			auto& known = items[a_item];
+			auto  shares = SharesOf(known, a_after, a_count, a_take);
+			known = a_after;
+			return shares;
+		}
+
+		void Clear()
+		{
+			holder = 0;
+			items.clear();
+		}
+
+	private:
+		std::uint32_t                   holder = 0;
+		std::map<std::uint32_t, Stolen> items;
+	};
+
 	// What a game does with a move of the session's (another player's, or its own from a catch-up), by its own facts: the
 	// sender judged it shared in its game; this game judges again, so what an older build or another game's mods report
 	// anyway stays out.
@@ -402,6 +477,7 @@ namespace LootRules
 				auto& sum = undone[KeyOf(a_move)];
 				sum.count += a_move.Puts() ? std::int64_t{ a_move.count } : -std::int64_t{ a_move.count };
 				sum.pocket = sum.pocket || a_move.Pocket();
+				sum.stolenFrom = a_move.stolenFrom != 0 ? a_move.stolenFrom : sum.stolenFrom;
 			}
 			return Heard::kUndone;
 		}
@@ -515,7 +591,7 @@ namespace LootRules
 			for (const auto& [key, sum] : undone) {
 				const auto kind = sum.count < 0 ? (sum.pocket ? LootEntry::kPlant : LootEntry::kPut) : (sum.pocket ? LootEntry::kPick : LootEntry::kTake);
 				for (auto left = sum.count < 0 ? -sum.count : sum.count; left > 0; left -= Protocol::MAX_LOOT_COUNT) {
-					moves.push_back({ .holderId = std::get<1>(key), .itemId = std::get<2>(key), .count = Most(left), .spawner = std::get<0>(key), .kind = kind });
+					moves.push_back({ .holderId = std::get<1>(key), .itemId = std::get<2>(key), .count = Most(left), .spawner = std::get<0>(key), .stolenFrom = sum.stolenFrom, .kind = kind });
 				}
 			}
 			undone.clear();
@@ -643,6 +719,9 @@ namespace LootRules
 		{
 			std::int64_t count = 0;
 			bool         pocket = false;  // a living person's pockets
+			// Whom any of them was stolen from (the last said): what goes back goes back as stolen from them, all of it (of
+			// clean ones among them too: goods never come clean by a load).
+			std::uint32_t stolenFrom = 0;
 		};
 		using Key = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>;  // spawner, holder, item
 

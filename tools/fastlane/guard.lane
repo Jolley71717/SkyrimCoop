@@ -1,0 +1,43 @@
+# A guard a friend's game runs comes for our player all the same (docs/DESIGN.md, "Crime and bounty"): the friend runs a
+# guard of Whiterun, ours is a copy; with a bounty on our player the guard goes over to our game, where its own AI stops
+# our player to talk. The one without a bounty stays the friend's. About a minute and a half.
+#   tools\fastlane\fastlane.ps1 guard
+# Stand anywhere, the hold without a bounty: the lane jumps to Whiterun by day (set-up). Load a save after it: the guard's talk is left open.
+# With NpcSync's `facts.sought` left out the guard stays the friend's: the step `wanted` fails.
+title a guard run by a friend's game comes for the player who has the bounty
+
+step setup
+need game
+dev console player.paycrimegold 0 0 000267EA -- no bounty in the hold
+dev console coc WhiterunOrigin
+wait 8
+expect engine 14 3d == 1 60 -- our player is there, drawn (engine state)
+dev console set gamehour to 12
+wait 3
+set US 'session status' 'player=([0-9]+)'
+set GUARD 'describe name:whiterun guard' ' id=(00[0-9A-F]{6}) ' -- a guard the game's data places
+dev console $GUARD.moveto player
+wait 3
+expect engine $GUARD 3d == 1 20
+dev crime
+expect reply '^bounty=0 '
+
+step free
+need game
+bot captain --radius 0 --seconds 120 --do 2:claim:$GUARD:fight --do 3:run:$GUARD -- the friend's game runs the guard
+wait until bot:captain 'owner $GUARD player [0-9]+ \(ours\)' 15
+wait 12 -- longer than any takeover takes
+dev crime $GUARD
+expect reply 'copy=1 why=none .*guard=1 wanted=0 ' -- no bounty: the friend's guard still, and ours a copy
+
+step wanted
+need game
+dev console player.setcrimegold 1100 0 000267EA -- set-up: a bounty past the one a guard stops anybody for
+wait until bot:captain 'owner $GUARD player $US$' 20 -- the guard is our game's
+dev crime
+expect reply '^bounty=1100 ' -- (engine)
+dev crime $GUARD
+expect reply 'copy=0 '
+wait until bot:captain 'crime player $US bounty 000267EA gold 1100' 10 -- the friend is told, once
+expect engine $GUARD talking == 1 45 -- and stops our player: the arrest's own talk (engine state)
+stop bot:captain
