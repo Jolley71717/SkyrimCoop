@@ -517,17 +517,26 @@ namespace DropSync
 				return false;
 			}
 			away.Forget(ref->GetFormID());
-			Dress(ref, a_item);
-			const auto owner = OwnerForm(a_item);
-			Own(ref, owner ? owner : player->GetActorBase());
+			try {
+				Dress(ref, a_item);
+				const auto owner = OwnerForm(a_item);
+				Own(ref, owner ? owner : player->GetActorBase());
+			} catch (...) {
+				BuryNow(ref, a_item.base, Clock::now());  // it is tried again: half an item stays nowhere
+				throw;
+			}
 			const auto before = CountOf(base);
 			player->PickUpObject(ref, static_cast<std::int32_t>(a_item.count), false, false);
-			const auto now = CountOf(base);
-			if (now < before + static_cast<std::int64_t>(a_item.count)) {
-				logs::warn("Drops: {:08X} x {} for our pack, but we have {} after {}; what was not taken lies by us", a_item.base, a_item.count, now, before);
+			try {
+				const auto now = CountOf(base);
+				if (now < before + static_cast<std::int64_t>(a_item.count)) {
+					logs::warn("Drops: {:08X} x {} for our pack, but we have {} after {}; what was not taken lies by us", a_item.base, a_item.count, now, before);
+				}
+				++counts.packed;
+				RE::SendHUDMessage::ShowHUDMessage(Text::Format("drops.pack", { { "item", a_item.name.empty() ? base->GetName() : a_item.name.c_str() } }).c_str());
+			} catch (const std::exception& e) {  // it is ours by now: only the telling failed
+				logs::error("Drops: {:08X} x {} is in our pack, but that could not be said: {}", a_item.base, a_item.count, e.what());
 			}
-			++counts.packed;
-			RE::SendHUDMessage::ShowHUDMessage(Text::Format("drops.pack", { { "item", a_item.name.empty() ? base->GetName() : a_item.name.c_str() } }).c_str());
 			return true;
 		}
 
@@ -707,32 +716,41 @@ namespace DropSync
 				}
 			}
 			std::vector<RE::FormID> given;  // the IDs of those placed here: no later one's copy
-			for (const auto& back : backs) try {
-				if (const auto copy = Ref(back.copy, back.item.base); copy && InWorld(copy) && std::ranges::find(given, back.copy) == given.end()) {
-					NoteThread("a copy made our own again");
-					copy->SetActivationBlocked(false);
-					logs::info("Drops: ours ({:08X} x {}) is back as {:08X}, by its copy here: {}", back.item.base, back.item.count, back.copy, SpotText(copy));
-				} else {
-					if (const auto ref = PlaceItem(back.item); ref) {
-						given.push_back(ref->GetFormID());
-						logs::info("Drops: ours ({:08X} x {}) is back as {:08X}, placed where it lay: {}", back.item.base, back.item.count, ref->GetFormID(), SpotText(ref));
-					} else if (GiveToPack(back.item)) {
-						logs::info("Drops: ours ({:08X} x {}) went to our pack: its place (cell {:08X}, world {:08X}) can't be used", back.item.base, back.item.count,
-							back.item.cell, back.item.worldspace);
+			for (const auto& back : backs) {
+				bool isBack = false;  // it is in our world or our pack: whatever fails after that, it never goes back a second time
+				try {
+					if (const auto copy = Ref(back.copy, back.item.base); copy && InWorld(copy) && std::ranges::find(given, back.copy) == given.end()) {
+						NoteThread("a copy made our own again");
+						copy->SetActivationBlocked(false);
+						isBack = true;
+						logs::info("Drops: ours ({:08X} x {}) is back as {:08X}, by its copy here: {}", back.item.base, back.item.count, back.copy, SpotText(copy));
 					} else {
-						logs::warn("Drops: an item of ours ({:08X} x {}) could not be given back to our world after the session (this game lacks it)", back.item.base,
-							back.item.count);
-						continue;
+						if (const auto ref = PlaceItem(back.item); ref) {
+							isBack = true;
+							given.push_back(ref->GetFormID());
+							logs::info("Drops: ours ({:08X} x {}) is back as {:08X}, placed where it lay: {}", back.item.base, back.item.count, ref->GetFormID(), SpotText(ref));
+						} else if (GiveToPack(back.item)) {
+							isBack = true;
+							logs::info("Drops: ours ({:08X} x {}) went to our pack: its place (cell {:08X}, world {:08X}) can't be used", back.item.base, back.item.count,
+								back.item.cell, back.item.worldspace);
+						} else {
+							logs::warn("Drops: an item of ours ({:08X} x {}) could not be given back to our world after the session (this game lacks it)", back.item.base,
+								back.item.count);
+							continue;
+						}
 					}
-				}
-				// Back in our world: the session it left our world in no longer has it out (a rejoin, or a save made now
-				// and loaded later in that session, sends this entry). One that could not be given back stays out.
-				record.Unmade(back.session, back.item.nonce);
-				++counts.returned;
-			} catch (const std::exception& e) {  // the others still go back, and this one is tried again at the next tick
-				logs::error("Drops: ours ({:08X} x {}) failed to go back ({} of 3): {}", back.item.base, back.item.count, back.tries + 1, e.what());
-				if (back.tries < 2) {
-					returns.push_back({ back.item, 0, back.session, back.tries + 1 });
+					// Back in our world: the session it left our world in no longer has it out (a rejoin, or a save made now
+					// and loaded later in that session, sends this entry). One that could not be given back stays out.
+					record.Unmade(back.session, back.item.nonce);
+					++counts.returned;
+				} catch (const std::exception& e) {  // the others still go back; this one is tried again at the next tick, if it is not back
+					if (isBack) {
+						record.Unmade(back.session, back.item.nonce);
+					} else if (back.tries < 2) {
+						returns.push_back({ back.item, 0, back.session, back.tries + 1 });
+					}
+					logs::error("Drops: ours ({:08X} x {}) failed as it went back (back={}, {} of 3): {}", back.item.base, back.item.count, isBack ? 1 : 0, back.tries + 1,
+						e.what());
 				}
 			}
 		}

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <string>
@@ -1494,9 +1495,15 @@ TEST("drop placing: the layout an item is kept in by a save has not changed")
 	item.enchantment = 0x45D58;
 	item.enchantmentMax = 800;
 	item.charge = 600.0f;
+	item.poison = 0x73F31;
+	item.poisonCount = 2;
 	item.name = "Gift";
+	item.cell = 0x165B5;
 	item.worldspace = 0x3C;
 	item.x = 1.0f;
+	item.y = 2.0f;
+	item.z = -8.0f;
+	item.angle = 3.0f;
 	const auto bytes = Protocol::Encode(item, Protocol::MessageType::kReportDrop);
 	REQUIRE(bytes.size() == 73);  // the message's number, 67 bytes of numbers, the name's length and the name
 	CHECK(bytes[9] == 0x08);    // the nonce
@@ -1504,7 +1511,21 @@ TEST("drop placing: the layout an item is kept in by a save has not changed")
 	CHECK(bytes[27] == 0x58);   // the enchantment
 	CHECK(bytes[31] == 0x20);   // the charge it holds at most
 	CHECK(bytes[44] == 4);      // the name's length
+	CHECK(bytes[37] == 0x31);   // the poison
+	CHECK(bytes[41] == 2);      // ... and its hits
+	CHECK(bytes[49] == 0xB5);   // the cell
 	CHECK(bytes[53] == 0x3C);   // the world
+	const auto number = [&](std::size_t a_at) {
+		float value = 0;
+		std::memcpy(&value, bytes.data() + a_at, sizeof(value));
+		return value;
+	};
+	CHECK(number(23) == 1.5f);    // the temper
+	CHECK(number(33) == 600.0f);  // the charge left
+	CHECK(number(57) == 1.0f);    // x
+	CHECK(number(61) == 2.0f);    // y
+	CHECK(number(65) == -8.0f);   // z
+	CHECK(number(69) == 3.0f);    // the heading
 	const auto back = Protocol::DecodeDroppedItem(bytes);
 	REQUIRE(back);
 	CHECK(*back == item);
