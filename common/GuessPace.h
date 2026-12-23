@@ -8,8 +8,11 @@
 
 // How fast one source (ServerTransport::Source: an address, or a Steam account) may try passwords. The first FREE wrong ones
 // cost nothing. From then on its answers are looked at one at a time, with a wait after each wrong one, twice as long each time
-// up to MOST waits. Nobody is ever refused for it: a friend from the same address (a house, a tunnel) waits their turn, in the
-// order the answers came, and the right one gets in. No wrong one for FORGET, and it starts again.
+// up to MOST waits. A friend from the same address (a house, a tunnel) waits their turn, in the order the answers came, and the
+// right one gets in, while there is room: only Server::Options::MAX_WAITING_ANSWERS answers wait from one source, and one more is
+// refused. So who goes on guessing can keep those places full, and everyone else at that address out, for as long as they go on.
+// Nothing a hello by address says would tell the friend from the guesser. Over Steam each account is a source of its own.
+// No wrong one for FORGET, and it starts again.
 // In memory only, on the server's thread only. Kept free of the server so it can be tested (tests/JoinProofTests.cpp).
 class GuessPace
 {

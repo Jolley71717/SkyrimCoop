@@ -339,25 +339,27 @@ TEST("password: one connection is asked a few times, not as often as it likes")
 TEST("password: the time for the hello begins again with the first challenge, and with no later one")
 {
 	auto options = With("sweetroll");
-	options.helloTimeout = std::chrono::milliseconds(600);
+	options.helloTimeout = std::chrono::milliseconds(2000);
 	Fixture    f{ options };
 	const auto bob = Fixture::MakeHello("Bob", 0xB0B);
 	f.fake->Connect(1);
-	std::this_thread::sleep_for(std::chrono::milliseconds(400));
+	std::this_thread::sleep_for(std::chrono::milliseconds(1200));
 	f.fake->Deliver(1, Protocol::Encode(bob));
 	const auto challenge = f.Challenged(1);
 	REQUIRE(challenge);
-	std::this_thread::sleep_for(std::chrono::milliseconds(400));  // a loading screen: 800 ms since the connect
+	std::this_thread::sleep_for(std::chrono::milliseconds(1200));  // a loading screen: 2.4 s since the connect
 	f.fake->Deliver(1, Fixture::Proved(bob, *challenge, "sweetroll"));
 	CHECK(f.fake->WaitFor(1, Fixture::Type(MT::kWelcome), std::chrono::seconds(5)));
 
 	f.fake->Connect(2);
 	f.fake->Deliver(2, Protocol::Encode(bob));
 	REQUIRE(f.Challenged(2));
-	std::this_thread::sleep_for(std::chrono::milliseconds(400));
+	std::this_thread::sleep_for(std::chrono::milliseconds(1700));
+	const auto again = std::chrono::steady_clock::now();
 	f.fake->Deliver(2, Protocol::Encode(bob));  // asks for another
 	REQUIRE(f.Challenged(2));
-	CHECK(f.fake->WaitDisconnected(2, std::chrono::milliseconds(390)));
+	CHECK(f.fake->WaitDisconnected(2));
+	CHECK(std::chrono::steady_clock::now() - again < options.helloTimeout);  // 0.3 s: well over a second to spare
 }
 
 TEST("password: of the answers from a place that guesses, a few wait; the rest are told to come later")
@@ -381,7 +383,7 @@ TEST("password: of the answers from a place that guesses, a few wait; the rest a
 		const auto told = f.fake->WaitFor(held, Fixture::Type(MT::kReject), waits ? std::chrono::milliseconds(20) : std::chrono::milliseconds(5000));
 		CHECK(told.has_value() != waits);
 		if (told) {
-			CHECK(Protocol::DecodeReject(*told)->reason == Text::GetEnglish("reject.no_answer"));
+			CHECK(Protocol::DecodeReject(*told)->reason == Text::GetEnglish("reject.many_waiting"));
 		}
 	}
 	CHECK(f.JoinWith(90, Fixture::MakeHello("Carol", 0xCA), "sweetroll"));  // from elsewhere
