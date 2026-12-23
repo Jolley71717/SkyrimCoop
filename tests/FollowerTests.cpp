@@ -354,20 +354,26 @@ TEST("followers: a fight holds ours in sight while blows fall, and no longer tha
 	const Unseen::Facts fight{ .copyNear = true, .apart = true, .drawn = true, .free = true, .fighting = true };
 	auto                blow = fight;
 	blow.blow = true;
-	Unseen unseen;
-	CHECK(!unseen.Tend(LYDIA, fight, t));
-	CHECK(!unseen.Tend(LYDIA, blow, t + 20s));
-	CHECK(!unseen.Tend(LYDIA, fight, t + 20s + Unseen::FIGHT_IDLE - 1ms));
-	CHECK(unseen.Tend(LYDIA, fight, t + 20s + Unseen::FIGHT_IDLE));  // the engine left the fight on: it is over
-	Unseen other;
-	CHECK(!other.Tend(LYDIA, fight, t));
 	auto talks = fight;
 	talks.fighting = false;
 	talks.free = false;
-	CHECK(!other.Tend(LYDIA, talks, t + 1min));  // the fight is over, but our player talks with them
-	CHECK(!other.Tend(LYDIA, fight, t + 2min));  // a new fight has its own time
-	talks.free = true;
-	CHECK(other.Tend(LYDIA, talks, t + 2min + 1s));
+	// Looked at every second, as a tick does and more.
+	const auto idle = [&](Unseen& a_unseen, Steady::time_point a_from) {
+		for (auto at = a_from; at < a_from + Unseen::FIGHT_IDLE; at += 1s) {
+			CHECK(!a_unseen.Tend(LYDIA, fight, at));
+		}
+	};
+	Unseen unseen;
+	idle(unseen, t);
+	CHECK(!unseen.Tend(LYDIA, blow, t + 30s));  // a blow: its time starts again
+	idle(unseen, t + 30s);
+	CHECK(unseen.Tend(LYDIA, fight, t + 60s));  // the engine left the fight on: it is over
+	Unseen other;
+	idle(other, t);
+	CHECK(!other.Tend(LYDIA, talks, t + 30s));  // the fight is over, but our player talks with them
+	idle(other, t + 31s);                       // a new fight has its own time
+	idle(other, t + 5min);                      // and so has one not looked at for a while: the copy was elsewhere
+	CHECK(other.Tend(LYDIA, fight, t + 5min + Unseen::FIGHT_IDLE));
 }
 
 TEST("followers: ours is back at once when a quest needs them, the friend lets go, they die, or their cell unloads")

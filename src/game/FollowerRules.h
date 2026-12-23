@@ -165,7 +165,8 @@ namespace FollowerRules
 		{
 			const auto it = all.find(a_id);
 			if (it == all.end()) {
-				if (a_facts.copyNear && a_facts.apart && a_facts.free && !Fights(a_id, a_facts, a_now)) {
+				const bool fights = Fights(a_id, a_facts, a_now);  // asked whatever else holds them: a fight that ended is forgotten
+				if (a_facts.copyNear && a_facts.apart && a_facts.free && !fights) {
 					blows.erase(a_id);
 					all.emplace(a_id, a_now);
 					return true;
@@ -205,20 +206,28 @@ namespace FollowerRules
 		}
 
 	private:
+		struct Fight
+		{
+			Clock::time_point blow;    // the last one
+			Clock::time_point looked;  // the last look at it
+		};
+
 		bool Fights(std::uint32_t a_id, const Facts& a_facts, Clock::time_point a_now)
 		{
 			if (!a_facts.fighting) {
 				blows.erase(a_id);
 				return false;
 			}
-			const auto [it, first] = blows.try_emplace(a_id, a_now);
-			if (a_facts.blow) {
-				it->second = a_now;
+			auto& one = blows.try_emplace(a_id, Fight{ a_now, a_now }).first->second;
+			// Not looked at for a while (the copy was elsewhere): no telling what fell meanwhile, so its time starts now.
+			if (a_facts.blow || a_now - one.looked >= SHOW_AFTER) {
+				one.blow = a_now;
 			}
-			return a_now - it->second < FIGHT_IDLE;
+			one.looked = a_now;
+			return a_now - one.blow < FIGHT_IDLE;
 		}
 
 		std::map<std::uint32_t, Clock::time_point> all;    // and when the copy was last near
-		std::map<std::uint32_t, Clock::time_point> blows;  // ones a fight keeps in sight, and its last blow
+		std::map<std::uint32_t, Fight>             blows;  // ones the engine has in a fight
 	};
 }
