@@ -1563,7 +1563,8 @@ namespace DropSync
 				}
 				if (const auto pick = list->GetSelectedItem(); pick && pick->data.objDesc && pick->data.objDesc->GetObject()) {
 					selected = std::format("{:08X}", pick->data.objDesc->GetObject()->GetFormID());
-					selCount = pick->data.GetCount();
+					RE::StandardItemData* const data = &pick->data;  // a pointer, so clang calls by the vtable: the function is the game's
+					selCount = data->GetCount();
 				}
 			}
 			return std::format("inventory={} selected={} selCount={} entries={} has={}", open ? 1 : 0, selected, selCount, entries, has ? 1 : 0);
