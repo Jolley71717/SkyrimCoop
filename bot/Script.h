@@ -258,6 +258,9 @@ namespace BotScript
 			return Replay::detail::Number(a_text, a_out, 16) && a_out != 0;
 		}
 
+		// What a hand holds: a form id, or 0 for nothing (Hex takes no 0).
+		inline bool Hand(std::string_view a_text, std::uint32_t& a_out) { return Replay::detail::Number(a_text, a_out, 16); }
+
 		inline bool Float(std::string_view a_text, float& a_out) { return Replay::detail::Number(a_text, a_out); }
 
 		// ITEM:COUNT, or ITEM alone for one.
@@ -403,7 +406,7 @@ namespace BotScript
 			}
 		} else if (verb == "hold") {
 			a.verb = Verb::kHold;
-			if ((n != 1 && n != 2) || !Hex(a_words[1], a.ref) || (n == 2 && !Hex(a_words[2], a.item))) {
+			if ((n != 1 && n != 2) || !Hand(a_words[1], a.ref) || (n == 2 && !Hand(a_words[2], a.item))) {
 				return bad("hold HEX [HEX]");
 			}
 		} else if (verb == "sneak" || verb == "sprint" || verb == "draw") {
