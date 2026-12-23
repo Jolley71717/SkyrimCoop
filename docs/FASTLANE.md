@@ -152,7 +152,7 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `placedThisFrame` `stepBy` `stepAge` `placedAge` | how the last frame moved it, and how long ago |
 | `life` | its life state (0 alive, 2 dead, 7 essential down, 8 bleeding out) |
 | `staggered` `staggerMag` `staggerDir` | the staggered bit the engine's stagger sets; the graph's size and way of it |
-| `knock` `ragdoll` `headUp` | its knock state (0 on its feet, 6 getting up); in the engine's ragdoll; how far its head is above its place, in units |
+| `knock` `ragdoll` `headUp` `scripts` | its knock state (0 on its feet, 6 getting up); in the engine's ragdoll; how far its head is above its place, in units; how many scripts the game has bound to it |
 | `paralysis` `paralyzed` | its Paralysis value; the engine's own bit for it |
 | `essential` | the actor's essential bit, as the engine worked it out last |
 | `deleted` `wantsDelete` | deleted; marked for the engine to end the form as its cell lets go of it |
