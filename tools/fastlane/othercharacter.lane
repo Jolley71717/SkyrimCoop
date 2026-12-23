@@ -51,7 +51,7 @@ step hosted
 need game
 dev session host
 wait 5
-bot friend --server 127.0.0.1:7780 --seconds 420 --do 3:door:$DOOR:open;150:door:$LATER:open -- opens a door in the second character's world, and another much later
+bot friend --live 1 --server 127.0.0.1:7780 --seconds 420 --do 3:door:$DOOR:open;150:door:$LATER:open -- opens a door in the second character's world, and another much later
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
 wait 8
 dev refs near 3000 door
@@ -110,5 +110,6 @@ expect engine 14 3d == 1 60
 wait 12
 dev refs near 3000 door
 expect reply 'ref=$LATER kind=door open=0 ' -- none of it here
+tell bot:friend quit
 expect exit bot:friend 0
 dev session leave

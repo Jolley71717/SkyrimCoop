@@ -87,7 +87,7 @@ expect exit bot:late 0
 
 step owed
 need game
-bot away --server 127.0.0.1:7780 --seconds 100 --do 3:door:$DOOR:close:$INN -- a friend in the inn shuts the door; our game has the inn not loaded
+bot away --live 1 --server 127.0.0.1:7780 --seconds 160 --do 3:door:$DOOR:close:$INN -- a friend in the inn shuts the door; our game has the inn not loaded
 wait until bot:away 'welcomed as player ([0-9]+)' 15
 wait 6
 dev record ref $DOOR
@@ -107,6 +107,7 @@ dev record ref $DOOR
 expect reply '^kept=door open=0 .* owed=0 ' -- made here now
 dev refs near 3000 door
 expect reply 'ref=$DOOR kind=door open=0 ' -- shut (engine state)
+tell bot:away quit
 expect exit bot:away 0
 
 step pieces

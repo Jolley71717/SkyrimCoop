@@ -194,6 +194,8 @@ Three words of this runner's own:
 
 - `tell bot:<name> <verb ...>`: a line of the bot's script (`bot/Script.h`, no time before it), said as the lane gets there.
   The bot is started with `--live 1`; with `--relative 1` its points are offsets from where the player stood.
+- `expect exit bot:<name> 0` waits a minute at most. A friend whose `--seconds` may run longer than that when the lane is quick
+  is started with `--live 1` and told `tell bot:<name> quit` first.
 - `plant names [a player's name ...]`: the real names and numbers of this PC (the Windows user and folder, the computer, the
   Steam ids and name, the addresses) go into two files beside the game's log, deleted at the end: a hang report
   (`SkyrimCoop-hang-<time>.txt`), without the Steam name, and a crash logger's log (`crash-fastlane-<time>.log`), with it.

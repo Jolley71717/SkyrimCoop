@@ -47,7 +47,7 @@ need reply ' combat=0 ' -- in a fight he would not go home
 
 step menu
 need game
-bot friend --live 1 --radius 0 --watch 0003550C --take-npcs 1 --seconds 90 -- a friend who stands by, and whose game runs him once ours lets him go
+bot friend --live 1 --radius 0 --watch 0003550C --take-npcs 1 --seconds 150 -- a friend who stands by, and whose game runs him once ours lets him go
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
 wait until bot:friend 'npc 0003550C run by player [0-9]+' 15 -- our game runs him
 wait until bot:friend 'npc 0003550C walks' 15 -- on his way home
@@ -86,4 +86,5 @@ set X2 'describe 0003550C' ' pos=(\([-0-9.,]+\))'
 wait until bot:friend 'npc 0003550C walks' 10 -- and he walks on here
 expect engine 0003550C pathing == 1 10 -- he still follows a path, 20 s and more after the hand-back
 expect engine 0003550C pos != $X1 10 -- and is not where he stood 5 s after it
+tell bot:friend quit -- the lane is done with them, however fast it was: the runner waits a minute for an end
 expect exit bot:friend 0

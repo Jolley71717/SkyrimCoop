@@ -121,6 +121,7 @@ dev followers
 expect reply ' unseen=none '
 dev console save SkyrimCoopLaneGone -- set-up
 wait 6
+wait until bot:keeper 'do dismiss 13486' 90 -- they part with him before they go
 expect exit bot:keeper 0
 dev console load SkyrimCoopLaneGone
 wait until game 'Load: done' 60
@@ -272,7 +273,7 @@ step travel
 need game
 dev console 00013482.moveto player -- set-up: the smith beside our player, who hires him
 expect engine 00013482 3d == 1 10
-bot rider --radius 60 --seconds 110 --do '2:follower:13482;7:claim:13482:follower;7.5:keep:13482:13475'
+bot rider --live 1 --radius 60 --seconds 170 --do '2:follower:13482;7:claim:13482:follower;7.5:keep:13482:13475'
 log RIDER bot:rider 'welcomed as player ([0-9]+)'
 wait until bot:rider 'owner 00013482 player $RIDER .ours.' 20
 dev console 00013482.setplayerteammate 1 -- set-up
@@ -296,6 +297,7 @@ expect engine 00013482 x > ${SX-3000}
 expect engine 00013482 x < ${SX+3000}
 dev followers
 expect reply ' waiting=00013482:1 '
+tell bot:rider quit
 expect exit bot:rider 0
 wait until game 'Followers: our 00013482 follows again' 15
 dev console coc Riverwood -- the same trip once more, now that he follows: he does come along

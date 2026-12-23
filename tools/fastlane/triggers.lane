@@ -73,7 +73,7 @@ expect exit bot:listener 0
 
 step away
 need game
-bot ahead --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --seconds 75 --do 3:trigger:10FEDA -- a friend in Riverwood's inn walks into an area there
+bot ahead --live 1 --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --seconds 135 --do 3:trigger:10FEDA -- a friend in Riverwood's inn walks into an area there
 wait until bot:ahead 'welcomed as player ([0-9]+)' 15
 wait until game 'World: player [0-9]+ walked into trigger 0010FEDA; not set off here: not loaded here' 10
 dev console coc RiverwoodSleepingGiantInn -- our player comes there later
@@ -89,6 +89,7 @@ dev refs is 0010FEDB
 expect reply 'enabled=0' -- it started for us (engine state)
 expect game none 'our player walked into trigger $INN, use' -- and was not said again
 expect bot:ahead none 'use $INN player'
+tell bot:ahead quit
 expect exit bot:ahead 0
 
 step gate

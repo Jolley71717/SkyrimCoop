@@ -113,7 +113,7 @@ expect exit bot:skinner 0 -- the bot ended well
 
 step ours
 need game
-bot hears --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --seconds 75
+bot hears --live 1 --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --seconds 135
 wait until bot:hears 'heard quest' 30 -- it is in the session
 dev console startquest DA16 -- set-up
 wait 3
@@ -127,6 +127,7 @@ wait 2
 dev drops count 35066
 expect reply 'count=1$' -- the game's own gift (engine state)
 wait until bot:hears 'heard gift of 000242AF stage 200 item 00035066 x1 from 0009AE42' 15 -- and the others hear of it
+tell bot:hears quit
 expect exit bot:hears 0 -- the bot ended well
 
 step older
