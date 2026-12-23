@@ -7,6 +7,7 @@ namespace QuitCrosshair
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto pick = RE::CrosshairPickData::GetSingleton();
 		if (!player || !pick) {
+			logs::info("Quit: the crosshair was not updated: no {}", player ? "crosshair data" : "player");
 			return;
 		}
 		// The flat game's three handles, one after the other: +04 target, +08 target actor, +0C grab. This build's struct is laid out
@@ -18,6 +19,6 @@ namespace QuitCrosshair
 		using UpdateFn = void (*)(RE::PlayerCharacter*);
 		static const REL::Relocation<UpdateFn> update{ REL::RelocationID(39535, 40621) };
 		update(player);
-		logs::info("Quit: the crosshair is on nobody any more, so SKSE lets go of whom it held");
+		logs::info("Quit: the crosshair was updated with nobody under it");
 	}
 }

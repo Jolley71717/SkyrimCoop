@@ -104,6 +104,7 @@ public class FakeSkyrimGame
 
 	public System.Diagnostics.Process process;  // what the lane takes for the game's process: qqq ends it
 	public string goodbye = "";  // what follows "ended, the game quits" as it goes; null: it says nothing of its session
+	public string quitLine = "";  // one more line its log has at the quit
 	public string skseLog, lastWords = "";      // SKSE's log, and what it says as the game ends
 	public string life = "0";    // our player's life state
 	public string encounter = "none", menus = "HUD_Menu", talk = "none";  // the encounter that runs, the menus open, the talk's NPC
@@ -219,7 +220,7 @@ public class FakeSkyrimGame
 			if (w.Length != 2) { return "error: usage: pickinfo <refHex>"; }
 			return "ref=" + w[1] + " loaded3D=1 player=150 pick: target=" + (aim && looks >= 2 ? w[1] : "none") + " targetActor=none grab=none hit=(0,0,0)";
 		case "console":
-			if (c == "console qqq" && process != null) { File.AppendAllText(skseLog, lastWords + "\n"); if (joined && goodbye != null) { Log("Session: ended, the game quits" + goodbye); } joined = false; crashed = true; File.WriteAllText(skseLog + ".end", ""); return "ran"; }
+			if (c == "console qqq" && process != null) { File.AppendAllText(skseLog, lastWords + "\n"); if (joined && goodbye != null) { Log("Session: ended, the game quits" + goodbye); } if (quitLine != "") { Log(quitLine); } joined = false; crashed = true; File.WriteAllText(skseLog + ".end", ""); return "ran"; }
 			if (c == "console set WEEnabled to 0" && !stuckSwitch) { weOn = "0"; }
 			if (c == "console set WIEventsEnabled to 0") { wiOn = "0"; }
 			if (c == "console set WEEnabled to 1") { weOn = "1"; }
@@ -1191,6 +1192,7 @@ expect game none 'boom' -- nothing bad
 	$quitLane = Write-Lane 'quit' "title a game that is quit at the end`nstep one`nneed game`nexpect engine 14 3d == 1 -- it runs"
 	$leftLane = Write-Lane 'quit-left' "title a game that is quit with no session`nstep one`nneed game`nexpect engine 14 3d == 1 -- it runs`ndev session leave"
 	$deadLane = Write-Lane 'quit-dead' "title a lane that is stopped is not quit`nstep one`nneed game`nexpect engine 14 3d == 1 -- it runs`ndev 'fake life 2'"
+	$saysLane = Write-Lane 'quit-says' "title a lane about the quit`nquitsays 'Quit: done with it'`nstep one`nneed game`nexpect engine 14 3d == 1 -- it runs"
 	$game.skseLog = Join-Path $work 'skse64.log'
 	$enders = @(
 			@{ Name = 'a game that ends well: PASS'; Log = 'minidumps enabled'; Words = 'clean'; Code = 0; Has = 'PASS.*the game ends well.*its session ended first' },
@@ -1200,19 +1202,25 @@ expect game none 'boom' -- nothing bad
 			@{ Name = 'a game started without SKSE.s minidumps: not judged, FAIL'; Log = 'no dumps'; Words = 'clean'; Code = 1; Has = 'FAIL.*the game ends well: not quit' },
 			@{ Name = 'a game that ends with an error code and no word of SKSE.s: FAIL'; Log = 'minidumps enabled'; Words = 'clean'; Exit = 5; Code = 1; Has = 'FAIL.*the game ends well: exit code 0x00000005' },
 			@{ Name = 'a game that leaves its friends without a goodbye: FAIL'; Log = 'minidumps enabled'; Words = 'clean'; Mute = $true; Code = 1; Has = 'FAIL.*the game ends well: its log does not say' },
-			@{ Name = 'a lane that was stopped: not judged, exit 4'; Log = 'minidumps enabled'; Words = 'clean'; Dead = $true; Code = 4; Has = 'STOPPED'; Not = 'the game ends well' })
+			@{ Name = 'a lane that was stopped: not judged, exit 4'; Log = 'minidumps enabled'; Words = 'clean'; Dead = $true; Code = 4; Has = 'STOPPED'; Not = 'the game ends well' },
+			@{ Name = 'the log says what the lane wants of the quit: PASS'; Log = 'minidumps enabled'; Words = 'clean'; Says = $true; Line = 'Quit: done with it (fake)'; Code = 0; Has = 'PASS.*the game ends well' },
+			@{ Name = 'the log does not say it: FAIL'; Log = 'minidumps enabled'; Words = 'clean'; Says = $true; Code = 1; Has = 'FAIL.*the game ends well: its log does not say at the quit: Quit: done with it' },
+			@{ Name = 'the log said it before the quit only: FAIL'; Log = 'minidumps enabled'; Words = 'clean'; Says = $true; Early = 'Quit: done with it'; Code = 1; Has = 'FAIL.*the game ends well: its log does not say at the quit' })
 	foreach ($end in $enders) {
 		$game.crashed = $false; $game.lastWords = $end.Words; if ($end.Mute) { $game.goodbye = [NullString]::Value } else { $game.goodbye = "$($end.Bye)" }
-		Set-Content $game.LogPath 'SkyrimCoop log (fake)'
+		$game.quitLine = "$($end.Line)"
+		Set-Content $game.LogPath "SkyrimCoop log (fake)`n$($end.Early)"
 		$gone = "$($game.skseLog).end"; Remove-Item $gone -ErrorAction SilentlyContinue
 		Set-Content $game.skseLog $end.Log
 		$game.process = [Diagnostics.Process]::Start((New-Object Diagnostics.ProcessStartInfo -Property @{ FileName = $shell; Arguments = "-NoProfile -Command `"for (`$i = 0; `$i -lt 600 -and -not (Test-Path '$gone'); `$i++) { Start-Sleep -Milliseconds 200 }; exit $([int]$end.Exit)`""; UseShellExecute = $false; CreateNoWindow = $true }))
 		$env:SKYRIMCOOP_LANE_GAME = $game.process.Id
-		Test-Case "quit: $($end.Name)" @($(if ($end.Left) { $leftLane } elseif ($end.Dead) { $deadLane } else { $quitLane }), '-Quit') $end.Code @($end.Has) @($end.Not | Where-Object { $_ })
+		Test-Case "quit: $($end.Name)" @($(if ($end.Left) { $leftLane } elseif ($end.Dead) { $deadLane } elseif ($end.Says) { $saysLane } else { $quitLane }), '-Quit') $end.Code @($end.Has) @($end.Not | Where-Object { $_ })
 		$game.life = '0'
 		if (-not $game.process.HasExited) { $game.process.Kill() }
 	}
-	Remove-Item Env:SKYRIMCOOP_LANE_GAME; $game.process = $null; $game.crashed = $false
+	Remove-Item Env:SKYRIMCOOP_LANE_GAME; $game.process = $null; $game.crashed = $false; $game.quitLine = ''
+	Test-Case 'quit: a lane about the quit played without -Quit: SKIP, never a silent pass' @($saysLane) 3 @('SKIP.*the game ends well.*play it with -Quit')
+	Test-Case 'quit: quitsays with no text, and after a step: refused' @((Write-Lane 'quit-nosay' "title no text`nquitsays`nstep one`nquitsays 'x'"), '-Check') 2 @('quitsays wants one text', 'quitsays belongs before the first step')
 	Test-Case 'quit: no game there: SKIP, never a silent pass' @($basic, '-Quit') 3 @('SKIP.*the game ends well') @() $nothing
 	Test-Case 'quit: not with -NoGame' @($quitLane, '-Quit', '-NoGame') 2 @('not with -NoGame')
 } finally {

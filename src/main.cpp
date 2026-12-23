@@ -227,9 +227,9 @@ namespace
 	void OnQuit()
 	{
 		Session::Quit();
-		QuitCrosshair::LetGo();  // while the game still has its data
 		RunInBackground();  // out of the session: the player's own setting back (with the developer channel on it stays on)
 		Log::Flush();  // info and up are written at once; a debug line would wait for the end, where nothing of ours runs (PluginEntry.cpp)
+		QuitCrosshair::LetGo();  // while the game still has its data. Last: SKSE tells every plugin that nobody is there
 	}
 
 	// About once a frame on the main thread (GameThread). Steam first, so a friend's first message is let in
