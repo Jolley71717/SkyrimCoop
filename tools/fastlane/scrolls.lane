@@ -5,7 +5,7 @@
 # A new character by `coc` from the main menu, with Dawnguard third in the load order. Quit the game after it: do not save.
 title a friend who joins late has the two Elder Scrolls their story still needs, one of each
 
-step join
+step setup
 need game
 dev keeps awards off -- this PC's player gets no achievement for a test
 expect reply 'awards=off asked=1'
@@ -14,6 +14,9 @@ wait 3
 dev loot inv 14
 expect reply 'ref=00000014 items=[1-9]' -- our player's things can be read
 expect reply '^(?!.*(0002D513|020118F9)).*ref=00000014 items=[1-9]' -- neither scroll among them
+
+step join
+need game
 bot ben --radius 200 --script '$LANES\scrolls.bot' --seconds 300 -- a session past both quests
 wait until bot:ben 'do queststage 2002852 20' 30 -- all of it said
 dev session join 127.0.0.1:$PORT

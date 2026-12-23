@@ -4,7 +4,7 @@
 # A new character by `coc` from the main menu. Load another save after it, or quit the game: do not save.
 title a story quest left half way through its catch-up goes on after a second join, once and without its gifts
 
-step join
+step setup
 need game
 dev keeps awards off -- this PC's player gets no achievement for a test
 expect reply 'awards=off asked=1'
@@ -14,6 +14,9 @@ bot ben --radius 200 --script '$LANES\story.bot' --seconds 240 -- a session far 
 wait until bot:ben 'do queststage 32926 10' 30 -- all of it said
 dev quest MQ102
 expect reply 'enabled=0 completed=0 .*current=0 ' -- never begun here
+
+step join
+need game
 dev session join 127.0.0.1:$PORT
 wait until game 'Quests: made MQ102 stage 30 here' 120 -- it is being caught up
 dev session leave -- half way

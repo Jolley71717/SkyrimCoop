@@ -7,7 +7,7 @@
 # save. Start it in Riverwood's inn (-GoTo 'coc RiverwoodSleepingGiantInn'): the bot stands where our player was then.
 title a stage left out here for a far friend does not keep our player's controls
 
-step leftout
+step setup
 need game
 dev console tgm -- set-up
 dev console coc RiverwoodSleepingGiantInn
@@ -24,6 +24,9 @@ dev 'quest DA01'
 expect reply 'quest=DA01 .*enabled=1 '
 dev downed
 expect reply 'movement=1 .*controls=' -- the controls are on before it
+
+step leftout
+need game
 bot ben --radius 60 --script '$LANES\leftout.bot' --seconds 300 -- stands by our player, begins it, goes away, goes on
 dev session join 127.0.0.1:$PORT
 wait until game 'Quests: made DA01 stage 75 here' 45 -- begun together

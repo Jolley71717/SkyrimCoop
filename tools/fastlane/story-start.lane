@@ -5,7 +5,7 @@
 # A new character by `coc` from the main menu. Load another save after it, or quit the game: do not save.
 title a character from another start gets the story the session has finished, up to where it is
 
-step join
+step setup
 need game
 dev keeps awards off -- this PC's player gets no achievement for a test
 expect reply 'awards=off asked=1'
@@ -17,6 +17,9 @@ dev quest MQ101
 expect reply 'enabled=0 ' -- the opening never started in this game
 dev quest MQ102
 expect reply 'enabled=0 completed=0 .*current=0 ' -- nor what follows it
+
+step join
+need game
 dev session join 127.0.0.1:$PORT
 wait until bot:ben 'player [0-9]+ is here' 30 -- our game joins it
 wait until game 'Quests: made MQ106 stage 10 here' 60 -- the quest the session is at

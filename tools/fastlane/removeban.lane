@@ -9,7 +9,7 @@ title the host removes, bans and lets in again, and sets the rules, in the menu
 step host
 need game
 dev session bans
-expect reply '^bans none$' -- a clean list to begin with
+need reply '^bans none$' -- a clean list to begin with
 dev session leave
 wait 2
 dev session host

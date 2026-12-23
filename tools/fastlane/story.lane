@@ -6,7 +6,7 @@
 # it starts the opening and ends it by the console, as the game does when the player leaves the cave with Hadvar.
 title in Helgen a friend gets none of the session's quests; out of it, their story is brought to where the session is
 
-step opening
+step setup
 need game
 dev keeps awards off -- this PC's player gets no achievement for a test
 expect reply 'awards=off asked=1'
@@ -20,6 +20,9 @@ dev console startquest MQ101 -- set-up: what the main menu's new game does
 wait 12
 dev quest MQ101
 expect reply 'enabled=1 .*current=[1-9]' -- the opening runs (engine state)
+
+step opening
+need game
 dev session join 127.0.0.1:$PORT
 wait until bot:ben 'player [0-9]+ is here' 30 -- our game joins it
 wait 35

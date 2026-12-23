@@ -5,7 +5,7 @@
 # housecarl is placed.
 title a friend's stand-in shows no prompt to a sneaking player, a person of this game does
 
-step person
+step setup
 need game
 dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
 wait 3
@@ -15,6 +15,9 @@ dev 'console player.placeatme a2c8e 1' -- a housecarl, a person who is nobody's 
 wait 3
 set NPC 'describe name:lydia' 'id=([0-9A-F]{8})' -- the person
 expect engine $NPC 3d == 1 10 -- drawn
+
+step person
+need game
 set ASKED 'peace' 'promptsAsked=([0-9]+)'
 aim $NPC 10 -- the crosshair on them
 wait 1

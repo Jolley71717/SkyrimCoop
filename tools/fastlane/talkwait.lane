@@ -5,16 +5,22 @@
 # Not in the lane: a scene, and the ends of the waits (unit tests, BusyTests.cpp).
 title a friend's quest step waits until our talk is over, and is made then
 
+step setup
+need game
+dev console set gamehour to 12 -- by day
+dev 'console player.moveto 00013485' -- set-up: beside the innkeeper
+wait 8
+expect engine 00013485 3d == 1 10 -- the innkeeper is there, drawn (engine state)
+expect engine 00013485 health > 0 -- and alive
+dev use 00013485 -- our player talks with the innkeeper, as the activate key does
+wait 5
+dev talk
+expect reply 'menu=1 partner=00013485' -- the talk is open
+
 step talking
 need game
 bot ben --radius 100 --quest-stage 1F257:200:32 --seconds 90 -- a friend, who ends a College quest while we talk
 wait until bot:ben 'welcomed as player ([0-9]+)' 15
-dev 'console player.moveto 00013485' -- set-up: beside the innkeeper
-wait 8
-dev use 00013485 -- our player talks with the innkeeper, as the activate key does
-wait 5
-dev talk
-expect reply 'menu=1 partner=00013485'
 wait until game 'Quests: our player is in a (talk|scene): what the session said \([1-9][0-9]* waiting\) is made after it' 40 -- the friend's step came
 wait 8
 dev talk

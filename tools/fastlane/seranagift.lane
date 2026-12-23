@@ -5,13 +5,16 @@
 # save. With Dawnguard third in the load order (its forms begin with 02), as it always is.
 title a friend who becomes a vampire makes nobody else one
 
-step gift
+step setup
 need game
 dev console coc RiverwoodSleepingGiantInn -- set-up
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
 wait 3
 set RACE 'keeps' 'race=([0-9A-F]+)'
+
+step gift
+need game
 bot ben --radius 100 --quest-stage 200284F:110:4 --seconds 60 -- a friend beside us
 wait until game 'Quests: made DLC1VQ04 stage 110 here' 30
 wait 35

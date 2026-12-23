@@ -6,7 +6,7 @@
 # Load a save before it in which that quest is not begun (a new character will do), and load it again afterwards: do not save.
 title a player who joins a session past a scene is not put into it
 
-step pastscene
+step setup
 need game
 dev console tgm -- set-up
 dev console coc RiverwoodSleepingGiantInn -- set-up
@@ -22,6 +22,9 @@ dev 'quest TG05'
 expect reply 'quest=TG05 .*enabled=1 .*current=20 '
 dev downed
 expect reply 'movement=1 .*controls=' -- the controls are on before it
+
+step pastscene
+need game
 bot ben --radius 200 --script '$LANES\pastscene.bot' --seconds 100
 wait until bot:ben 'do endquest 21551' 30 -- all of it said
 dev session join 127.0.0.1:$PORT
@@ -35,11 +38,17 @@ expect reply 'cell=000133C6' -- and is where they were, not in the ruin
 expect game none 'Quests: made (TG05 stage 50) here'
 dev 'quest TG05'
 expect reply 'quest=TG05 .*enabled=0 .*current=200 ' -- the quest is over here (engine state)
+
+step setup
+need game
 dev console coc SnowVeilSanctum02 -- set-up: to the room first, away from the box: the console knows the box only once its room is loaded
 wait 6
 expect engine 14 3d == 1 60
 dev where
 expect reply 'cell=00025E24' -- in the room
+
+step walked-in
+need game
 dev console 'player.moveto 0005622B' -- into the box (set-up)
 wait 25
 dev 'quest TG05'

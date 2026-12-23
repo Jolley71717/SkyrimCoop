@@ -8,13 +8,16 @@
 # values; it is watched between two games.
 title a calm, a fury and a paralysis on an NPC hold in every game
 
-step friend-calms-ours
+step setup
 need game
 dev console coc RiverwoodSleepingGiantInn -- set-up
 wait 8
 expect engine 14 3d == 1 60
 set NPC 'talk pick' 'ref=([0-9A-F]{8})' -- someone there
 set OWN 'describe $NPC' ' aggression=(-?[0-9]+)' -- how ready to fight they are by themselves
+
+step friend-calms-ours
+need game
 bot friend --relative 1 --at 0,60,0 --seconds 75 --do 12:cast:$NPC:4DEE9:1:99 -- the friend's Calm, 30 seconds
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
