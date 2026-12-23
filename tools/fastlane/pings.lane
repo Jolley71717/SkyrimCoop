@@ -4,8 +4,8 @@
 #   tools\fastlane\fastlane.ps1 pings
 # Stand outdoors in Tamriel on open, flat ground with nobody near (cow Tamriel -4 -6), in no menu, friends' pings and
 # markers shown and ours shared (the three settings on, as they are by default), and no marker of our own on the map: the
-# lane puts one there by the game's own functions (`pings mark`) and takes it off again. Stopped half-way, take it off by
-# `pings unmark` before a save.
+# lane puts one there by the game's own functions (`pings mark`) and takes it off again, also when it fails half-way. The
+# game's autosaves off while it runs: a marker goes into a save.
 # Gaps, to be checked by eye: the key on a keyboard, setting our own marker in the map menu itself, the names on the maps, and how it all looks.
 title pings and the markers friends put on their maps are shown, and go; one from elsewhere is told, not drawn
 
@@ -28,8 +28,8 @@ wait until bot:friend 'ping from player [0-9]+: player $ME ' 5 -- the friend's g
 
 step our-marker
 need game
-dev pings
-expect reply ' said=[(]00000000 0,0,0[)] marker=[(]handle=00000000 ' -- no marker of ours yet
+set NONE 'pings' 'marker=[(]handle=(0{8}) ' -- no marker of ours yet: one the player has is theirs, and the step ends here
+expect reply ' said=[(]00000000 0,0,0[)] ' -- and none said
 dev 'pings mark 1000 2000 300'
 expect reply 'done marker=[(]handle=(?!00000000)[0-9A-F]{8} ref=[0-9A-F]{8} base=00000034 at=1000,2000,300 ' -- the game made one, there
 wait until bot:friend 'waypoint of player [0-9]+: world 0000003C at 1000,2000,300' 5 -- the friend's game has it

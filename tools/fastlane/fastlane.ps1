@@ -921,7 +921,7 @@ try {
 } finally {
 	foreach ($b in $bots.Values) { $b.Run.Close() }
 	if ($joined) { [void](Dev 'session leave') }
-	if ($script:dev) { Restore-Encounters }
+	if ($script:dev) { Remove-Marker; Restore-Encounters }
 	$savesKept = $false
 	foreach ($own in $ownSaves) {
 		foreach ($f in @(Get-ChildItem $saveDir -File -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -eq $own })) {

@@ -235,6 +235,7 @@ function Open-Dev {
 # answer, and a second one of it (a press, a cast) is a scene the lane did not ask for. The next command gets a new one.
 function Dev([string]$command) {
 	$reply = Ask-Dev $command
+	if ($command -match '^\s*pings\s+(un)?mark\b') { Watch-Marker $command $reply }
 	if ($command -match '^describe\s') { return Test-SameThing $command $reply }
 	return $reply
 }
@@ -329,6 +330,19 @@ function Restore-Encounters {
 	$we, $wi = $script:switchesWere; $script:switchesWere = $null
 	[void](Dev "console set WEEnabled to $we"); [void](Dev "console set WIEventsEnabled to $wi")
 	Write-Host "  the game's random encounters as they were (WEEnabled $we, WIEventsEnabled $wi)"
+}
+# A map marker of our player's own that a lane put there (`pings mark`) goes into saves: it is taken off at the lane's end,
+# however that came. Kept as put there until the game says it is gone; a command that was not answered may have run.
+$script:markerPut = $false
+function Watch-Marker([string]$command, [string]$reply) {
+	if ($reply -match '^done marker=\(handle=0{8} ') { $script:markerPut = $false }
+	elseif ($command -match '^\s*pings\s+mark\b' -and $reply -match '^(done|error: (timed out|the dev channel))') { $script:markerPut = $true }
+}
+function Remove-Marker {
+	if (-not $script:markerPut) { return }
+	$reply = Dev 'pings unmark'
+	Write-Host "  the lane's own map marker taken off: $reply"
+	if ($script:markerPut) { Write-Host '  THE LANE''S MAP MARKER MAY STILL BE ON THE MAP: take it off (pings unmark, or on the map itself) before anything is saved' -ForegroundColor Red }
 }
 # Why the scene is not the lane's own, by name, or '': an encounter that runs, the switch still on, a menu over the game. A
 # load's own menus are given 10 s to go. A build from before the `encounters` command can only be asked for its menus.
