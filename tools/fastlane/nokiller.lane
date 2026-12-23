@@ -55,11 +55,14 @@ wait until game 'Players: player 3 left' 10
 step ours
 need game
 dev console 00035534.moveto player -- set-up: the old woman of the village
+dev console 00013482.moveto player -- the two who stand up to a murderer, back beside our player
+dev console 00013489.moveto player
 wait 3
 expect engine 00035534 3d == 1 10
-bot runner --radius 60 --seconds 45 --do '2:claim:35534;2.5:keep:35534:35533;9:died:35534:1' -- the answer of a game on 0.3.1, within 5 s of the kill
+expect engine 00013482 3d == 1 10
+bot runner --radius 60 --seconds 45 --do '7:claim:35534;7.5:keep:35534:35533;14:died:35534:1' -- the answer of a game on 0.3.1, within 5 s of the kill
 wait until bot:runner 'welcomed as player 4' 15
-wait until bot:runner 'owner 00035534 player 4 .ours.' 15
+wait until bot:runner 'owner 00035534 player 4 .ours.' 20 -- asked for after 7 s: the server passes on nobody our game took less than 5 s ago
 wait 3
 dev npcs 00035534
 expect reply ' role=copy .*dead=0 ' -- the friend's game runs her: a copy here
@@ -79,11 +82,11 @@ need game
 dev console 00013488.moveto player -- set-up: the trader's sister
 wait 3
 expect engine 00013488 3d == 1 10
-bot old --radius 60 --seconds 45 --do '2:claim:13488;4:keep:13488:1347B;14:died:13488:1' -- her game says our player killed her
+bot old --radius 60 --seconds 45 --do '7:claim:13488;7.5:keep:13488:1347B;14:died:13488:1' -- her game says our player killed her
 wait until bot:old 'owner 00013488 player 5 .ours.' 20
 wait until game 'NPCs: copy 00013488 of 00013488 killed' 30
 expect engine 00013488 dead == 1 5
 expect engine 14 combat == 1 20 -- a murder before witnesses is noticed: the checks above looked at something
-expect engine 00013482 combat == 1 10
+expect engine 00013482 combat == 1 20
 dev peace -- the bounty, written down
 expect exit bot:old 0

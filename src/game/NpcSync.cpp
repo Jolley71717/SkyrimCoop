@@ -2547,7 +2547,8 @@ namespace NpcSync
 				++deathsLetMoves;
 			}
 			// A kill no blow explains that names nobody (a quest's, the console's), of an NPC no other game runs: its death is
-			// nobody's, though a friend hit it a moment ago.
+			// nobody's, though a friend hit it a moment ago. (One with no health left, an essential one down, is not told from
+			// a burn's death: its death still names who hit it last.)
 			if (a_this && active && !killingOnWord && !a_attacker && !a_this->IsDead()) {
 				const auto  values = a_this->AsActorValueOwner();
 				const float health = values ? values->GetActorValue(RE::ActorValue::kHealth) : 0.0f;
@@ -3328,6 +3329,7 @@ namespace NpcSync
 			if (theirs) {
 				run.lastHitter = a_msg.hitter;
 				run.lastHitAt = now;
+				TakeNobodys(run.id, now);  // a kill of nobody's the engine refused a moment ago says nothing of this one's
 			} else {
 				NobodyKills(run.id, now);
 			}
@@ -3335,7 +3337,10 @@ namespace NpcSync
 				run.killMoveAt = now;
 			}
 			if (script && scriptKill == CopyHealth::ScriptKill::kKillEssential) {
-				const OnWord word;
+				if (!theirs) {
+					// It asks the engine for no new killer: one kept of a kill refused before (+6779C0) would be named for this one.
+					actor->GetActorRuntimeData().myKiller.reset();
+				}
 				actor->KillImmediate();  // the kill that ignores the essential flag (a KillEssential's, there)
 			} else if (killing && (script || !actor->IsEssential())) {
 				const OnWord word;  // the friend's: with no stand-in of theirs here it names no killer, and is still theirs
