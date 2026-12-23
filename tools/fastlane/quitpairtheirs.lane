@@ -1,12 +1,13 @@
 # Quitting in the middle of a friend's kill move (docs/DESIGN.md, "Leaving the game"): their stand-in and one of the game's own
 # people, both held by us while it plays. The lane brings the two into it, slowed down so that the quit after it still falls into the
-# move. What is judged is that quit: no crash, exit code 0, and the log's line that both gave up their animation graph (`quitsays`).
+# move. What is judged is that quit: no crash, exit code 0, and the log's line that two were in a pair and nobody
+# once the game had ended it (`quitsays`).
 #   tools\fastlane\fastlane.ps1 quitpairtheirs -Quit
 # The quit must come within 11 s of "Pairs: played": then we end a friend's pair ourselves, whatever the game's speed, and the quit
 # finds 0. The log says "still playing after" if so.
 # Stand anywhere: the lane jumps to Riverwood's inn at nine in the evening (as killmove.lane). It writes and loads no save.
 title a friend's stand-in is in the middle of a kill move, ready for the quit
-quitsays 'Quit: 2 in a running pair gave up the animation graph'
+quitsays 'Quit: 2 in a running pair, 0 after the game ended them all'
 
 step setup
 need game

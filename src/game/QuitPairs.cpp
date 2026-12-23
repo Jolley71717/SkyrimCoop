@@ -4,43 +4,46 @@ namespace QuitPairs
 {
 	namespace
 	{
-		// The game's own condition GetPairedAnimation (+3381B0): it asks the list of running pairs for this actor.
-		bool InPair(const RE::SCRIPT_FUNCTION& a_asks, RE::Actor* a_actor)
+		// The game's registry of running paired animations: its list and its lock (read in +5503F0; SE +4ED8E0).
+		struct Registry
 		{
-			double in = 0.0;
-			a_asks.conditionFunction(a_actor, nullptr, nullptr, in);
-			return in != 0.0;
+			std::uint64_t               unk00;    // 00
+			RE::BSTArray<std::uint8_t*> running;  // 08
+			mutable RE::BSReadWriteLock lock;     // 20
+		};
+		static_assert(offsetof(Registry, running) == 0x08 && offsetof(Registry, lock) == 0x20);
+
+		// How many are in a running pair. Each pair (BGSSynchronizedAnimationInstance) has its own lock at +10 and the
+		// number of those in it at +70, as the game's own question about one actor reads them (+54D4C0; SE +4EAE10).
+		std::uint32_t Count(const Registry& a_registry)
+		{
+			std::uint32_t         count = 0;
+			RE::BSReadLockGuard   list{ a_registry.lock };
+			for (const auto pair : a_registry.running) {
+				if (pair) {
+					RE::BSReadLockGuard one{ *reinterpret_cast<RE::BSReadWriteLock*>(pair + 0x10) };
+					count += *reinterpret_cast<const std::uint32_t*>(pair + 0x70);
+				}
+			}
+			return count;
 		}
 	}
 
 	void End()
 	{
-		const auto asks = RE::SCRIPT_FUNCTION::LocateScriptCommand("GetPairedAnimation");
-		const auto lists = RE::ProcessLists::GetSingleton();
-		const auto player = RE::PlayerCharacter::GetSingleton();
-		if (!asks || !asks->conditionFunction || !lists || !player) {
+		static REL::Relocation<Registry**> registry{ REL::RelocationID(514960, 401100) };  // +31DF410; SE +2EFF990
+		if (!*registry) {
 			logs::info("Quit: running pairs were not looked for");
 			return;
 		}
-		// All of them first: the first one's end takes the pair out of the list, and the other is no longer found by it.
-		std::vector<RE::NiPointer<RE::Actor>> paired;
-		if (InPair(*asks, player)) {
-			paired.emplace_back(player);
+		const auto before = Count(**registry);
+		if (before) {
+			// What the game calls itself to end every pair when it empties the world for a save (+61CFB0, number 3EC, from
+			// +61CE50). It asks nobody's process list, so somebody left behind in another place is found too.
+			using func_t = void (*)(Registry*);
+			static REL::Relocation<func_t> endAll{ REL::RelocationID(32060, 32814) };  // +550C40; SE +4EE0F0
+			endAll(*registry);
 		}
-		for (const auto* handles : { &lists->highActorHandles, &lists->middleHighActorHandles }) {
-			for (const auto& handle : *handles) {
-				if (auto actor = handle.get(); actor && actor.get() != player && InPair(*asks, actor.get())) {
-					paired.push_back(std::move(actor));
-				}
-			}
-		}
-		for (const auto& actor : paired) {
-			// The call the game makes before it takes a deleted actor's process down (+2F2D70 > +721850; this slot ends in it,
-			// +6B60D0): the process names no manager any more when the old one ends, so nobody can take a reference to it. Unlike
-			// there, the 3D is still on, and our player is among them, whom that function leaves out.
-			RE::BSTSmartPointer<RE::BSAnimationGraphManager> none;
-			actor->SetAnimationGraphManagerImpl(none);
-		}
-		logs::info("Quit: {} in a running pair gave up the animation graph", paired.size());
+		logs::info("Quit: {} in a running pair, {} after the game ended them all", before, before ? Count(**registry) : 0);
 	}
 }

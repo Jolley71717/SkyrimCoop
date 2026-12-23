@@ -1,11 +1,12 @@
 # Quitting after somebody's mounting was cut off (docs/DESIGN.md, "Leaving the game"): getting on a horse is one animation of the two
 # together, as a kill move is. Our player leaves for an inn in the middle of it; the game goes on holding both, and their pair with
-# them, until it is quit. What is judged is that quit: no crash, exit code 0, and the log's line that both gave up their animation
-# graph (`quitsays`): had the mounting ended, the line would say 0. 0.3.2 and 0.3.3 end it with C0000005. A quit after a finished mounting is clean without the mend.
+# them, until it is quit. What is judged is that quit: no crash, exit code 0, and the log's line that two were in a pair and
+# nobody once the game had ended it (`quitsays`): had the mounting ended by itself, the line would begin with 0. 0.3.2, 0.3.3 and plain
+# Skyrim end it with C0000005. A quit after a finished mounting is clean without the mend.
 #   tools\fastlane\fastlane.ps1 quitpairride -Quit
 # The horse and its rider are made beside our player with the console. It writes and loads no save; load one again after it.
 title a housecarl's mounting was cut off as our player left, ready for the quit
-quitsays 'Quit: 2 in a running pair gave up the animation graph'
+quitsays 'Quit: 2 in a running pair, 0 after the game ended them all'
 
 step setup
 need game
