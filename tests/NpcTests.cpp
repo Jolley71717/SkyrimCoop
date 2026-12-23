@@ -470,8 +470,11 @@ TEST("npc book: neither of a paired animation changes hands in it, and it does a
 	// Its runner may still let go of it (it left), and one nobody runs is anyone's.
 	CHECK(book.Claim(1, { GUARD, Why::kRelease }, move + 3s) == NpcBook::Outcome::kReleased);
 	CHECK(book.Claim(2, { GUARD, Why::kFight }, move + 3s) == NpcBook::Outcome::kGranted);
-	// It outlived a pair (a vampire's feeding): a fight takes it once that is over.
-	book.Paired(GUARD, move + 20s);
+	// It outlived a pair (a vampire's feeding): a fight takes it once that is over, however often pairs of it are said.
+	for (auto at = move + 20s; at < move + 20s + NpcBook::PAIR_KEEPS; at += 1s) {
+		book.Paired(GUARD, at);
+	}
+	CHECK(book.Claim(1, { GUARD, Why::kFight }, move + 20s + NpcBook::PAIR_KEEPS - 1ms) == NpcBook::Outcome::kRefused);
 	CHECK(book.Claim(1, { GUARD, Why::kFight }, move + 20s + NpcBook::PAIR_KEEPS) == NpcBook::Outcome::kGranted);
 }
 

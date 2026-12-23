@@ -69,6 +69,10 @@ namespace Pairs
 	// update run for it (any thread).
 	[[nodiscard]] bool Held(const RE::Actor* a_actor);
 
+	// A kill move's kill of a_victim by a_attacker that the move did not deal, dealt as the engine's own handler does (+7CD430; SE
+	// +7217B0): the hold on its death a kill move sets is lifted first, else the kill would only be counted. True: it is dead.
+	bool KillForMove(RE::Actor* a_victim, RE::Actor* a_attacker);
+
 	// Developer channel `pairs`: ours (pair events heard by role, said by event and by flag, by kind, coalesced, what was
 	// not said and why, events kept here) | theirs (heard, played by kind, refused by verdict, failed, took, ended, never
 	// took, given up, released, held now, late) | the load order's paired idles. `pairs last`: the last said and played.

@@ -51,7 +51,8 @@ step onplayer
 need game
 expect engine 14 life == 0 -- up
 dev pairs play 000D3649 14 00013486 -- the engine's own bare-handed kill move, his on our player
-expect reply 'played idle=000D3649'
+wait 1
+dev pairs play 000D3649 14 00013486 -- again: the first asks for its clip when it is not in memory, and this one plays it (refused, if the first did)
 expect engine 14 killMove == 1 4 -- our player is in it (engine state)
 wait until bot:watcher 'pair from player $ME attacker npc:00013486 victim player:$ME event pa_KillMoveH2HSlamA kill 1' 5 -- the friend is told, the right two
 wait until bot:third 'pair from player $ME attacker npc:00013486 victim player:$ME event [A-Za-z0-9_]+ kill 1' 5 -- and so is the one beside, neither host nor killer
@@ -96,7 +97,7 @@ expect engine 0001348A killMove == 1 4 -- he is in it (engine state)
 expect engine $COPY killMove == 1 4 -- with their stand-in
 wait until game 'NPCs: player $SLAYER.s kill move [0-9]+ on 0001348A plays here: it dies in it' 5 -- their killing blow, in the middle of the move
 wait until game 'NPCs: 0001348A died here \(killer: player $SLAYER, a kill move;' 8 -- by the friend's hand
-wait until game 'Pairs: let go theirs .* victim=0001348A .*sawA=1 sawV=1 apartMax=[0-9]+ apart=[0-9]+/[0-9]+/[0-9]+ .*end=ended' 15 -- both were in it, against each other, to its end
+wait until game 'Pairs: let go theirs .* victim=0001348A .*sawA=1 sawV=1 apartMax=[0-9]+ apart=[0-9]+/([1-6]?[0-9]|-)/[1-6]?[0-9] .*end=ended' 15 -- both were in it, against each other, to its end
 expect engine 0001348A dead == 1 5 -- dead (engine state)
 wait until bot:third 'pair from player $SLAYER attacker player:$SLAYER victim npc:0001348A event [A-Za-z0-9_]+ kill 1' 5 -- the one beside is told of it
 wait until bot:third 'npc 0001348A died killer $SLAYER$' 5
@@ -137,6 +138,7 @@ need game
 dev pairs play $OURS 0003550C -- our player's kill move, on an NPC our game runs
 expect reply 'played idle=$OURS'
 expect engine 0003550C killMove == 1 4 -- he is in it (engine state)
+expect engine 14 killMove == 1 2 -- and our player
 wait until bot:second 'pair from player $ME attacker player:$ME victim npc:0003550C event [A-Za-z0-9_]+ kill 1' 5 -- the friend is told, the right two
 wait until bot:third 'pair from player $ME attacker player:$ME victim npc:0003550C event [A-Za-z0-9_]+ kill 1' 5 -- and so is the one beside, neither host nor killer
 expect engine 0003550C dead == 1 15 -- dead (engine state)
@@ -178,7 +180,7 @@ expect engine 00013491 killMove == 1 4 -- the copy is in it (engine state)
 wait until bot:runner 'pair from player $ME attacker player:$ME victim npc:00013491 event [A-Za-z0-9_]+ kill 1' 5
 wait until bot:third 'pair from player $ME attacker player:$ME victim npc:00013491 event [A-Za-z0-9_]+ kill 1' 5 -- and so is the one beside, neither host nor killer
 expect engine 00013491 dead == 1 15 -- it dies in it: not held at one point as a script's kill is
-wait until game 'Pairs: let go ours .* victim=00013491 .*sawA=1 sawV=1 apartMax=[0-9]+ apart=[0-9]+/[0-9]+/[0-9]+ .*end=ended' 15 -- both were in it to its end, not pulled away by its runner's states
+wait until game 'Pairs: let go ours .* victim=00013491 .*sawA=1 sawV=1 apartMax=[0-9]+ apart=[0-9]+/([1-6]?[0-9]|-)/[1-6]?[0-9] .*end=ended' 15 -- both were in it to its end, not pulled away by its runner's states
 wait until bot:runner 'player $ME hits 00013491 flags 3[0-7]' 5 -- its runner is told: a killing blow (10) of a kill move (20)
 wait until bot:runner 'do died 13491' 25 -- and says he died
 wait 3
@@ -254,7 +256,7 @@ wait until game 'Pairs: played attacker=npc:00013486 victim=npc:00013482 ' 20 --
 wait until bot:third 'pair from player $BOTH attacker npc:00013486 victim npc:00013482 event [A-Za-z0-9_]+ kill 1' 5 -- and the one beside is told
 expect engine 00013482 killMove == 1 4 -- both in it (engine state)
 expect engine 00013486 killMove == 1 4
-wait until game 'Pairs: let go theirs .* attacker=00013486 victim=00013482 .*sawA=1 sawV=1 apartMax=[0-9]+ apart=[0-9]+/[0-9]+/[0-9]+ .*end=ended' 15
+wait until game 'Pairs: let go theirs .* attacker=00013486 victim=00013482 .*sawA=1 sawV=1 apartMax=[0-9]+ apart=[0-9]+/([0-9]{1,2}|-)/[0-9]{1,2} .*end=ended' 15
 wait until bot:both 'do died 13482' 20 -- only now does his runner say he died
 wait until game 'NPCs: copy 00013482 of 00013482 killed' 5 -- so he lived till then: the move's end alone does not kill a copy
 expect engine 00013482 dead == 1 5

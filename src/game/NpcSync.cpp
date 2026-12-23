@@ -928,7 +928,8 @@ namespace NpcSync
 		std::optional<Clock::time_point> inWorldSince;
 
 		// Main thread, outside copyLock (it calls the game: a graph's notify, which the graph event hook hears).
-		void ResetLetGo()
+		// a_ending: the session is over: no pair is waited for, nobody would look again.
+		void ResetLetGo(bool a_ending = false)
 		{
 			const auto now = Clock::now();
 			if (!LocalPlayer::InWorld()) {
@@ -955,7 +956,7 @@ namespace NpcSync
 						}
 					}
 				}
-				if (NpcRules::ResetWaitsForPair(!actor->IsDead(), actor->IsInKillMove(), Pairs::Held(actor.get()))) {
+				if (!a_ending && NpcRules::ResetWaitsForPair(!actor->IsDead(), actor->IsInKillMove(), Pairs::Held(actor.get()))) {
 					letGoPending.push_back(handle);  // no more than were pending
 					continue;
 				}
@@ -2743,8 +2744,8 @@ namespace NpcSync
 					if (late == PairRules::Late::kKill) {
 						const OnWord             word;  // the friend's kill: no script's, whoever is named
 						RE::NiPointer<RE::Actor> hold;
-						logs::info("NPCs: {:08X} outlived player {}'s kill move here: killed for it", key.id, kill.by);
-						actor->KillImpl(ActorOfPlayer(kill.by, hold), 0.0f, true, false);
+						const bool died = Pairs::KillForMove(actor.get(), ActorOfPlayer(kill.by, hold));
+						logs::info("NPCs: {:08X} outlived player {}'s kill move here: {}", key.id, kill.by, died ? "killed for it" : "its kill was refused");
 					}
 				}
 				if (actor->IsDead()) {
@@ -3121,7 +3122,7 @@ namespace NpcSync
 		ourMade.clear();
 		theirMade.clear();
 		madeToSay.clear();
-		ResetLetGo();
+		ResetLetGo(true);
 		{
 			std::scoped_lock l{ eventLock };
 			runIds.clear();

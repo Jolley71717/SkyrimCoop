@@ -710,16 +710,36 @@ TEST("pair rules: a kill move of ours on a friend's NPC kills it, when its own e
 {
 	const auto t0 = PairRules::Clock::now();
 	// Its victim cut off in it: the attacker is out, the victim stands there in it still.
-	CHECK(!PairRules::LeftAlone(std::nullopt, t0));
-	CHECK(!PairRules::LeftAlone(t0, t0 + 1s));
-	CHECK(PairRules::LeftAlone(t0, t0 + PairRules::LEFT_ALONE));
-	// ours, a kill, both seen in it, its attacker alive, no friend's companion
-	CHECK(PairRules::OwesKill(true, true, true, false, false));
-	CHECK(!PairRules::OwesKill(false, true, true, false, false));  // a friend's: its runner's word kills it
-	CHECK(!PairRules::OwesKill(true, false, true, false, false));  // a feeding
-	CHECK(!PairRules::OwesKill(true, true, false, false, false));  // never took
-	CHECK(!PairRules::OwesKill(true, true, true, true, false));    // the attacker died in it
-	CHECK(!PairRules::OwesKill(true, true, true, false, true));
+	PairRules::Alone cut;
+	cut.Seen(true, true, false, t0);
+	CHECK(cut.For() == 0ms);
+	cut.Seen(false, true, false, t0 + 1s);
+	cut.Seen(false, true, false, t0 + 1s + PairRules::LEFT_ALONE);
+	CHECK(cut.For() == PairRules::LEFT_ALONE);
+	cut.Seen(false, false, false, t0 + 9s);  // out too now: how long it was is kept
+	CHECK(cut.For() == PairRules::LEFT_ALONE);
+	// Broken off for both: the engine drops both flags after ten seconds, a tick apart. That victim lives, as alone.
+	PairRules::Alone broken;
+	broken.Seen(true, true, false, t0 + 10s);
+	broken.Seen(false, true, false, t0 + 10s + 16ms);
+	broken.Seen(false, true, false, t0 + 10s + 32ms);
+	broken.Seen(false, false, false, t0 + 10s + 48ms);
+	// Dead of it, as ever: nothing owed. Not in it yet: neither is it alone.
+	PairRules::Alone dead;
+	dead.Seen(true, true, false, t0);
+	dead.Seen(false, true, true, t0 + 3s);
+	CHECK(dead.For() == 0ms);
+	PairRules::Alone early;
+	early.Seen(false, true, false, t0);
+	early.Seen(false, true, false, t0 + 1s);
+	CHECK(early.For() == 0ms);
+	// ours, a kill, how long alone, its attacker dead, a friend's companion
+	CHECK(PairRules::OwesKill(true, true, cut.For(), false, false));
+	CHECK(!PairRules::OwesKill(true, true, broken.For(), false, false));
+	CHECK(!PairRules::OwesKill(false, true, cut.For(), false, false));  // a friend's: its runner's word kills it
+	CHECK(!PairRules::OwesKill(true, false, cut.For(), false, false));  // a feeding
+	CHECK(!PairRules::OwesKill(true, true, cut.For(), true, false));    // the attacker died in it
+	CHECK(!PairRules::OwesKill(true, true, cut.For(), false, true));
 	// Let go: the engine's own kill comes a moment after and is waited for; then ours, unless it is dead or essential.
 	const auto at = PairRules::LateKillAt(t0, true, t0);
 	CHECK(PairRules::LateKill(at, false, false, t0) == PairRules::Late::kWait);
@@ -730,6 +750,32 @@ TEST("pair rules: a kill move of ours on a friend's NPC kills it, when its own e
 	PairRules::KillMoves moves;
 	moves.Seen(0x13491, 0x14, true, at);
 	CHECK(PairRules::OnMoveKill(moves.Of(0x13491, 0x14, at), false, false) == PairRules::MoveKill::kDies);
+}
+
+TEST("pair rules: a friend's pair whose clip is not in memory waits for it, the file held for it once and given back once")
+{
+	const auto                       t0 = PairRules::Clock::now();
+	const PairRules::ClipHolds::File slam{ 1, 2, 3 };
+	const PairRules::ClipHolds::File stab{ 1, 2, 4 };
+	PairRules::ClipHolds             clips;
+	CHECK(clips.Hold(slam, t0));
+	CHECK(!clips.Hold(slam, t0 + 1s));  // asked again the next tick: the one count of it stays
+	CHECK(clips.Hold(stab, t0));
+	CHECK(clips.Take(t0 + PairRules::CLIP_HOLD - 1ms, false).empty());
+	CHECK(clips.Take(t0 + PairRules::CLIP_HOLD, false) == std::vector{ stab });  // the slam was asked for later
+	CHECK(clips.Take(t0 + 1s + PairRules::CLIP_HOLD, false) == std::vector{ slam });
+	CHECK(clips.Take(t0 + 1h, true).empty());
+	// The world left: all given back at once. A full book holds no more, and takes no count it would not give back.
+	for (std::uint32_t i = 0; i < PairRules::MAX_CLIPS; ++i) {
+		CHECK(clips.Hold({ 9, 9, i }, t0));
+	}
+	CHECK(!clips.Hold(slam, t0));
+	CHECK(clips.Take(t0, true).size() == PairRules::MAX_CLIPS);
+	CHECK(clips.Hold(slam, t0));
+	// Tried for longer than one refused for another reason, yet not for ever: the victim's death does not wait for it.
+	CHECK(PairRules::GivesUp(t0, false, t0 + PairRules::TRY_FOR));
+	CHECK(!PairRules::GivesUp(t0, true, t0 + PairRules::TRY_FOR));
+	CHECK(PairRules::GivesUp(t0, true, t0 + PairRules::COLD_FOR));
 }
 
 TEST("pair rules: how far apart two are in a pair is told at its begin, a second in and at its end")
@@ -754,7 +800,8 @@ TEST("pair rules: why the engine would not play a pair is its first check that s
 	CHECK(WhyNot({ .heard = false, .noRoom = true }) == "no room there");
 	CHECK(WhyNot({ .heard = false }).starts_with("why is not known"));
 	CHECK(WhyNot({ .began = true, .clips = 1, .placed = true }) == "one of them has no clip of it, or is down or dead");
-	CHECK(WhyNot({ .began = true, .clips = 2 }) == "a clip of it not loaded yet");
+	CHECK(WhyNot({ .began = true, .clips = 2, .cold = true }) == "a clip of it not loaded yet");
+	CHECK(WhyNot({ .began = true, .clips = 2 }) == "no place found for the one against the other");
 	// Its room given: not that; the victim's graph.
 	CHECK(WhyNot({ .began = true, .clips = 2, .placed = true, .noRoom = true, .turnedAway = "00013491 KillMoveA" }) == "the graph's no to 00013491 KillMoveA");
 	CHECK(WhyNot({ .began = true, .clips = 2, .placed = true }) == "after its place was found");

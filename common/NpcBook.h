@@ -124,10 +124,11 @@ namespace NpcBook
 			return Outcome::kGranted;
 		}
 
-		// It is in a paired animation just passed on, on either side: with its runner until that is over.
+		// It is in a paired animation just passed on, on either side: with its runner until that is over. Said again meanwhile, or
+		// soon after, it is held no longer: pairs without end would keep an NPC from everyone else.
 		void Paired(const Protocol::NpcKey& a_key, Clock::time_point a_now)
 		{
-			if (const auto it = entries.find(a_key); it != entries.end()) {
+			if (const auto it = entries.find(a_key); it != entries.end() && (!it->second.paired || a_now - *it->second.paired >= PAIR_KEEPS + TAKEOVER_COOLDOWN)) {
 				it->second.paired = a_now;
 			}
 		}

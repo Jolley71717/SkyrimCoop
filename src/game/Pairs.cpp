@@ -80,7 +80,7 @@ namespace Pairs
 			bool                           sawV = false;  // ... the victim side
 			float                          apartMax = -1.0f;  // u: the most the two were apart while both were in it (-1: never both)
 			PairRules::Apart               apart;             // ... and at its begin, a second in, at its end
-			std::optional<Clock::time_point> aloneSince;  // the attacker out of it, the victim alive and still in it
+			PairRules::Alone               alone;  // the attacker out of it, the victim alive and still in it
 			std::optional<bool>            inNow;  // Tend: either actor in it now (none: an actor is gone)
 			Clock::time_point              since;
 			std::string                    event;
@@ -174,7 +174,6 @@ namespace Pairs
 		{
 			counts.released += played.size();
 			played.clear();
-			owed.clear();
 			Publish();
 		}
 
@@ -680,6 +679,80 @@ namespace Pairs
 			SKSE::GetTrampoline().write_call<5>(site, &PlaceHook);
 		}
 
+		// ---- a clip not in memory ----
+		// The engine's loader of animation files counts who wants each. As a pair begins it is asked for the pair's clip (+BE8630,
+		// ID 63981; SE +B09FB0, 63069), which asks for the file by +BE8F30 (ID 63989; SE +B0A820, 63076: 1 it is there, -1 it cannot
+		// be, else it will come); the pair refused, the clip's end takes that back by +BE90E0 (ID 63990; SE +B0A9C0, 63077), and the
+		// file never comes. While we ask for a pair, one count more is taken, in the same call, and given back later the same way.
+		using WantFn = int (*)(RE::AnimationFileManagerSingleton*, std::uint32_t*);
+		using LeaveFn = void (*)(RE::AnimationFileManagerSingleton*, std::uint32_t*);
+		WantFn                             originalWant = nullptr;
+		RE::AnimationFileManagerSingleton* files = nullptr;  // under clipLock: the game's one loader, as it called
+		std::mutex                         clipLock;
+		PairRules::ClipHolds               clips;
+		std::atomic<std::uint64_t>         clipsHeld{ 0 };
+
+		int WantHook(RE::AnimationFileManagerSingleton* a_files, std::uint32_t* a_file)
+		{
+			const int there = originalWant(a_files, a_file);
+			if (!asking || there == 1 || there == -1) {
+				return there;
+			}
+			{
+				std::scoped_lock l{ askLock };
+				asked.cold = true;
+			}
+			bool take = false;
+			{
+				std::scoped_lock l{ clipLock };
+				files = a_files;
+				take = clips.Hold({ a_file[0], a_file[1], a_file[2] }, Clock::now());
+			}
+			if (take) {
+				clipsHeld.fetch_add(1, std::memory_order_relaxed);
+				(void)originalWant(a_files, a_file);  // under the loader's own lock, which the caller holds
+			}
+			return there;
+		}
+
+		void HookClips()
+		{
+			if (originalWant) {
+				return;
+			}
+			const auto site = REL::RelocationID(63069, 63981).address() + REL::Relocate(0xE3, 0xE5);  // +BE8630+E5; SE +B09FB0+E3
+			const auto want = REL::RelocationID(63076, 63989).address();  // +BE8F30; SE +B0A820
+			std::uint8_t code[5]{};
+			std::memcpy(code, reinterpret_cast<const void*>(site), sizeof(code));
+			if (HookTarget::CallTarget(site, code) != want) {
+				logs::warn("Pairs: the game's loader of animations does not ask for a file as it should: not hooked, a friend's kill move not seen before may not be shown");
+				return;
+			}
+			originalWant = reinterpret_cast<WantFn>(want);
+			SKSE::GetTrampoline().write_call<5>(site, &WantHook);
+		}
+
+		// The files held long enough (a_all: every one) given back, under the loader's lock as its own calls are (+BE8940).
+		void LeaveClips(Clock::time_point a_now, bool a_all)
+		{
+			RE::AnimationFileManagerSingleton*       from = nullptr;
+			std::vector<PairRules::ClipHolds::File>  over;
+			{
+				std::scoped_lock l{ clipLock };
+				over = clips.Take(a_now, a_all);
+				from = files;
+			}
+			if (over.empty() || !from) {
+				return;
+			}
+			static const REL::Relocation<LeaveFn> leave{ REL::RelocationID(63077, 63990) };  // +BE90E0; SE +B0A9C0
+			RE::BSSpinLockGuard l{ from->lockB };
+			for (auto& file : over) {
+				alignas(8) std::uint32_t name[4]{ file[0], file[1], file[2], 0 };  // read as eight bytes and four
+				leave(from, name);
+			}
+		}
+
 		void LendRoom(RE::Actor* a_attacker, RE::Actor* a_victim)
 		{
 			const auto       now = Clock::now();
@@ -713,6 +786,13 @@ namespace Pairs
 			return plays;
 		}
 
+		// Whether the pair just refused waits for a clip.
+		bool WasCold()
+		{
+			std::scoped_lock l{ askLock };
+			return asked.cold;
+		}
+
 		std::string WhyRefused()
 		{
 			std::scoped_lock l{ askLock };
@@ -740,7 +820,8 @@ namespace Pairs
 		{
 			std::uint32_t     sender = 0;
 			Protocol::Pair    pair;
-			Clock::time_point until{};
+			Clock::time_point since{};
+			bool              cold = false;  // it waits for its clip
 		};
 		std::vector<Again> again;
 
@@ -820,7 +901,7 @@ namespace Pairs
 			for (std::size_t i = 0; i < owed.size();) {
 				const auto attacker = owed[i].attacker.get();
 				const auto victim = owed[i].victim.get();
-				const auto late = victim && attacker ? PairRules::LateKill(owed[i].at, victim->IsDead(), victim->IsEssential(), a_now) : PairRules::Late::kLetBe;
+				const auto late = victim && attacker ? PairRules::LateKill(owed[i].at, victim->IsDead(), victim->IsEssential() || (victim->IsProtected() && !attacker->IsPlayerRef()), a_now) : PairRules::Late::kLetBe;
 				if (late == PairRules::Late::kWait) {
 					++i;
 					continue;
@@ -828,9 +909,9 @@ namespace Pairs
 				const auto event = std::move(owed[i].event);
 				owed.erase(owed.begin() + static_cast<std::ptrdiff_t>(i));
 				if (late == PairRules::Late::kKill) {
-					logs::info("Pairs: {:08X} outlived the kill move {} of {:08X}, ours: killed for it", victim->GetFormID(), event, attacker->GetFormID());
 					SeenKillMove(victim->GetFormID(), attacker->GetFormID(), true, a_now);
-					victim->KillImpl(attacker.get(), 0.0f, true, false);
+					const bool died = KillForMove(victim.get(), attacker.get());
+					logs::info("Pairs: {:08X} outlived the kill move {} of {:08X}, ours: {}", victim->GetFormID(), event, attacker->GetFormID(), died ? "killed for it" : "its kill was refused");
 				}
 			}
 		}
@@ -863,11 +944,7 @@ namespace Pairs
 					pair.apart.Seen(units, a_now - pair.since);
 				}
 				pair.inNow = in;
-				if (pair.sawA && !inA && inV && !victim->IsDead()) {
-					pair.aloneSince = pair.aloneSince.value_or(a_now);
-				} else {
-					pair.aloneSince.reset();
-				}
+				pair.alone.Seen(inA, inV, victim->IsDead(), a_now);
 				if (inV && pair.kill) {
 					SeenKillMove(pair.victimId, pair.attackerId, pair.ours, a_now);
 				}
@@ -888,7 +965,7 @@ namespace Pairs
 				const auto attacker = a_pair.attacker.get();
 				const auto victim = a_pair.victim.get();
 				if (attacker && victim && !victim->IsDead() && owed.size() < PairRules::MAX_HELD &&
-					PairRules::OwesKill(a_pair.ours, a_pair.kill, a_pair.sawA && a_pair.sawV, attacker->IsDead(), Allies::Between(attacker.get(), victim.get()))) {
+					PairRules::OwesKill(a_pair.ours, a_pair.kill, a_pair.alone.For(), attacker->IsDead(), Allies::Between(attacker.get(), victim.get()))) {
 					owed.push_back({ a_pair.attacker, a_pair.victim, PairRules::LateKillAt(a_now, true, a_now), a_pair.event });
 				}
 			};
@@ -900,7 +977,7 @@ namespace Pairs
 					summary(a_pair, "released");
 					return true;
 				}
-				if (a_pair.ours && a_pair.kill && PairRules::LeftAlone(a_pair.aloneSince, a_now)) {
+				if (a_pair.ours && a_pair.kill && a_pair.alone.For() >= PairRules::LEFT_ALONE) {
 					summary(a_pair, "leftAlone");
 					owe(a_pair);
 					stuck.push_back(a_pair);
@@ -922,7 +999,6 @@ namespace Pairs
 				case PairRules::Hold::kGaveUp:
 					counts.gaveUp += a_pair.ours ? 0 : 1;
 					summary(a_pair, "gaveUp");
-					owe(a_pair);
 					logs::info("Pairs: {} on {:08X} and {:08X} still playing after {} s; ended and let go", a_pair.event, a_pair.attackerId, a_pair.victimId,
 						std::chrono::duration_cast<std::chrono::seconds>(a_now - a_pair.since).count());
 					stuck.push_back(a_pair);
@@ -946,11 +1022,11 @@ namespace Pairs
 			return std::format(
 				"pairs ours attackerEvents={} victimEvents={} endEvents={} said={} byEvent={} byFlag={} saidKinds={} coalesced={} outboxDropped={} ambiguous={} notPaired={} "
 				"stale={} heldNotSaid={} noPartner={} victimStandIn={} alliesSpared={} unshared={} tooFar={} gone={} notedLost={} eventsKept={} copyHolds={} copyHoldsEnded={} holdFull={} | theirs heard={} "
-				"played={} playedKinds={} refused={} failed={} noRoom={} roomGiven={} took={} ended={} noTake={} gaveUp={} released={} playedOnOurs={} heldNow={} waiting={} late={} dropped={} "
+				"played={} playedKinds={} refused={} failed={} noRoom={} roomGiven={} clipsHeld={} took={} ended={} noTake={} gaveUp={} released={} playedOnOurs={} heldNow={} waiting={} late={} dropped={} "
 				"| idles={} events={}",
 				heardByRole[1].load(), heardByRole[2].load(), heardByRole[3].load(), outbox.said, counts.byEvent, counts.byFlag, counts.said.Line(), outbox.coalesced,
 				outbox.dropped, counts.ambiguous, counts.notPaired, counts.stale, counts.heldNotSaid, counts.noPartner, counts.victimStandIn, counts.alliesSpared, counts.unshared, counts.tooFar, counts.gone,
-				notedLost.load(), eventsKept.load(), counts.copyHolds, counts.copyHoldsEnded, counts.holdFull, counts.heard, counts.playedKinds.Total(), counts.playedKinds.Line(), counts.verdicts.Refused(), counts.failed, roomNone.load(), roomGiven.load(), counts.took, counts.ended,
+				notedLost.load(), eventsKept.load(), counts.copyHolds, counts.copyHoldsEnded, counts.holdFull, counts.heard, counts.playedKinds.Total(), counts.playedKinds.Line(), counts.verdicts.Refused(), counts.failed, roomNone.load(), roomGiven.load(), clipsHeld.load(), counts.took, counts.ended,
 				counts.noTake, counts.gaveUp, counts.released, counts.playedOnOurs, played.size(), inbox.Size(), inbox.late, inbox.dropped, idles.size(), index.Size());
 		}
 
@@ -1072,6 +1148,7 @@ namespace Pairs
 	{
 		HookPlace();
 		HookRoom();
+		HookClips();
 		idles.clear();
 		index.Clear();
 		// Every form of the game, not the data handler's array of idles: the game keeps its idles in a list of their own as it
@@ -1116,16 +1193,21 @@ namespace Pairs
 		}
 		const auto now = Clock::now();
 		SayOurs(a_send, now);
-		std::erase_if(again, [&](const Again& a_again) {
-			const bool last = now >= a_again.until;
-			return Play(a_again.sender, a_again.pair, last) || last;
+		std::erase_if(again, [&](Again& a_again) {
+			const bool last = PairRules::GivesUp(a_again.since, a_again.cold, now);
+			if (Play(a_again.sender, a_again.pair, last) || last) {
+				return true;
+			}
+			a_again.cold = a_again.cold || WasCold();
+			return false;
 		});
 		for (auto& due : inbox.Take(now - StateBuffer::Buffer::Delay())) {
 			if (!Play(due.sender, due.pair, false)) {
-				again.push_back({ due.sender, due.pair, now + PairRules::TRY_FOR });
+				again.push_back({ due.sender, due.pair, now, WasCold() });
 			}
 		}
 		Tend(now);
+		LeaveClips(now, false);
 	}
 
 	void Heard(const Protocol::Pairs& a_msg)
@@ -1156,6 +1238,8 @@ namespace Pairs
 	void Clear()
 	{
 		LetGoAll();
+		owed.clear();
+		LeaveClips(Clock::now(), true);
 		outbox.Clear();
 		inbox.Clear();
 		again.clear();
@@ -1179,6 +1263,8 @@ namespace Pairs
 	void ForgetWorld()
 	{
 		LetGoAll();
+		owed.clear();
+		LeaveClips(Clock::now(), true);
 		inbox.Clear();
 		again.clear();
 		TakeRoomBack();
@@ -1272,6 +1358,19 @@ namespace Pairs
 	bool Held(const RE::Actor* a_actor)
 	{
 		return a_actor && anyHeld.load(std::memory_order_acquire) && heldIds.Contains(a_actor->GetFormID());
+	}
+
+	bool KillForMove(RE::Actor* a_victim, RE::Actor* a_attacker)
+	{
+		using HeldFn = bool (*)(RE::Actor*);
+		using LiftFn = void (*)(RE::Actor*, bool);
+		static const REL::Relocation<HeldFn> held{ REL::RelocationID(37665, 38619) };  // +6CC970; SE +6282C0
+		static const REL::Relocation<LiftFn> lift{ REL::RelocationID(37664, 38618) };  // +6CC950; SE +6282A0
+		if (held(a_victim)) {
+			lift(a_victim, false);
+		}
+		a_victim->KillImpl(a_attacker, 0.0f, true, false);
+		return a_victim->IsDead();
 	}
 
 	PairRules::Whose KillBy(const RE::Actor* a_victim, const RE::Actor* a_attacker)
