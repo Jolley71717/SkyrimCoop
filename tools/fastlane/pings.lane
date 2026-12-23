@@ -1,0 +1,65 @@
+# Pings and shared waypoints (docs/DESIGN.md, "Pings and shared waypoints"): our player points out the friend and the
+# friend's game hears it; the friend's ping and the marker on their own map are on our compass, and go; a ping from
+# somewhere else is told and never drawn. About 70 s.
+#   tools\fastlane\fastlane.ps1 pings
+# Stand outdoors in Tamriel on open, flat ground with nobody near (cow Tamriel -4 -6), in no menu, friends' pings and
+# markers shown (both settings on, as they are by default).
+# Gaps, to be checked by eye: the key on a keyboard, our own marker put on the map by hand (then `pings` says it as said=
+# and marker=, and the bot prints "waypoint of player"), the names on the maps, and how it all looks.
+title pings and the markers friends put on their maps are shown, and go; one from elsewhere is told, not drawn
+
+step join
+need game
+set PATH 'ground 250,0 250,1' 'path=([-0-9,;]+)' -- where the friend stands
+bot friend --path $PATH --seconds 75 --do '30:ping;44:waypoint;54:nowaypoint;60:place:165A3:0:0:0:0;62:ping:14' -- points out where they stand, places and removes a marker, and pings from a house (Breezehome)
+wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+log ME bot:friend 'welcomed as player ([0-9]+)' -- its number
+wait until game 'Players: player $ME.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
+set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
+expect engine $COPY 3d == 1 8 -- drawn
+
+step us-to-friend
+need game
+aim $COPY -- our player looks at the friend
+dev 'pings press'
+expect reply 'ping pressed' -- as the key does
+wait until bot:friend 'ping from player [0-9]+: player $ME ' 5 -- the friend's game hears that it is they who are pointed out
+
+step friend-ping
+need game
+set HEARD 'pings' 'heard=([0-9]+)' -- the count before
+wait until bot:friend 'do ping' 30 -- the friend points out where they stand
+wait 1
+dev pings
+expect reply 'heard=(?!$HEARD\b)[0-9]+ .*ping player=$ME cell=00000000 world=0000003C ' -- our game has it, in our worldspace
+dev markers
+expect reply 'compass [^|]*ping:$ME x=' -- and on the compass
+wait 11
+dev pings
+expect reply 'marks=0' -- over after its ten seconds
+
+step friend-waypoint
+need game
+wait until bot:friend 'do waypoint' 20 -- the friend puts a marker on their map
+wait 1
+dev pings
+expect reply 'waypoint player=$ME cell=00000000 world=0000003C ' -- we have it
+dev markers
+expect reply 'compass [^|]*waypoint:$ME x=' -- and on the compass
+wait until bot:friend 'do nowaypoint' 15 -- they take it off
+wait 1
+dev pings
+expect reply 'marks=0' -- and it is gone here
+
+step elsewhere
+need game
+set FAR 'pings' 'elsewhere=([0-9]+)' -- the count before
+wait until bot:friend 'do ping 14' 20 -- the friend, in a house now, points something out
+wait 1
+dev pings
+expect reply 'elsewhere=(?!$FAR\b)[0-9]+ .*ping player=$ME cell=000165A3 world=00000000 ' -- heard, and told as elsewhere
+dev markers
+expect reply 'hooks hud=1 (?!.*ping:$ME ).*marks=1' -- it is among the marks, and drawn nowhere
+
+step out
+expect exit bot:friend 0 -- the bot ended well

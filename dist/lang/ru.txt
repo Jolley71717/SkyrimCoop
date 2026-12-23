@@ -83,12 +83,18 @@ set.background = Работать в фоне
 set.background.what = Во время сеанса игра идёт дальше, когда вы переходите в другое окно. Вас могут ранить.
 set.sharemap = Общие открытия на карте
 set.sharemap.what = Места, открытые друзьями, появляются на вашей карте и доступны для быстрого перемещения, а ваши — на их картах.
+set.showpings = Показывать метки друзей
+set.showpings.what = Видеть, на что указывают друзья: на экране, компасе и карте.
+set.showwaypoints = Показывать маркеры друзей на карте
+set.showwaypoints.what = Видеть маркер, который каждый друг поставил на своей карте, с его именем.
 set.language = Язык
 set.language.what = Язык текстов мода.
 set.key = Клавиша меню
 set.key.what = Клавиша, которая открывает это меню.
 set.followkey = Клавиша следования
 set.followkey.what = Клавиша, чтобы последовать за другом, который рядом с вами быстро перемещается или едет в повозке.
+set.pingkey = Клавиша метки
+set.pingkey.what = Клавиша, чтобы указать друзьям на то, на что вы смотрите.
 set.steam = Использовать Steam
 set.steam.what = Выкл.: без приглашений и входа через Steam. Только чтобы узнать, связана ли проблема со Steam.
 set.log = Журнал
@@ -121,6 +127,11 @@ down.helped_you = {player} поднял вас.
 party.tag_hurt = {name} ({health}%)
 
 map.found = {player}: открыто место «{place}»
+
+# --- Something a friend points out, and the marker they put on their own map (src/game/Pings.cpp) ---
+ping.you = Вы
+ping.elsewhere = {player} указывает на что-то, но не там, где вы находитесь.
+ping.too_far = Это слишком далеко, чтобы указать.
 
 travel.offer = {player}: путешествие в «{place}». Нажмите {key}, чтобы последовать.
 travel.offer_somewhere = {player}: путешествие. Нажмите {key}, чтобы последовать.

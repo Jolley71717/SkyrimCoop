@@ -83,12 +83,18 @@ set.background = バックグラウンドでも動かす
 set.background.what = セッション中は、ほかのウィンドウに切り替えてもゲームが進みます。その間に傷を負うこともあります。
 set.sharemap = 地図の発見を共有する
 set.sharemap.what = フレンドが発見した場所が自分の地図にも載り、ファストトラベルに使えます。自分の発見も相手の地図に載ります。
+set.showpings = フレンドの合図を表示
+set.showpings.what = フレンドが指し示したものを、画面、コンパス、地図に表示します。
+set.showwaypoints = フレンドの地図マーカーを表示
+set.showwaypoints.what = フレンドがそれぞれ自分の地図に置いたマーカーを、名前と一緒に表示します。
 set.language = 言語
 set.language.what = このMODの文章の言語です。
 set.key = メニューキー
 set.key.what = このメニューを開くキーです。
 set.followkey = 同行キー
 set.followkey.what = 近くでファストトラベルや馬車を使ったフレンドについて行くキーです。
+set.pingkey = 合図キー
+set.pingkey.what = 見ているものをフレンドに知らせるキーです。
 set.steam = Steamを使う
 set.steam.what = オフ：Steamでの招待と参加ができません。問題の原因がSteamかどうかを調べるとき専用です。
 set.log = ログ
@@ -121,6 +127,11 @@ down.helped_you = {player} があなたを助け起こしました。
 party.tag_hurt = {name}（{health}%）
 
 map.found = {player}が{place}を発見しました
+
+# --- Something a friend points out, and the marker they put on their own map (src/game/Pings.cpp) ---
+ping.you = 自分
+ping.elsewhere = {player} が何かを指し示しましたが、あなたのいる場所ではありません。
+ping.too_far = 遠すぎて指し示せません。
 
 travel.offer = {player}が{place}へ移動します。{key}で同行します。
 travel.offer_somewhere = {player}が移動します。{key}で同行します。

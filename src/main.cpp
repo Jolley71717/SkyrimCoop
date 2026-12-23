@@ -41,6 +41,7 @@
 #include "game/Reactions.h"
 #include "game/Knocks.h"
 #include "game/Party.h"
+#include "game/Pings.h"
 #include "game/SaveGuard.h"
 #include "game/Shots.h"
 #include "game/StandInPeace.h"
@@ -349,6 +350,7 @@ namespace
 		Pairs::Install();  // the load order's paired idles, by their events (kill moves said and played)
 		PlayerActions::Install();  // our player's attacks, casts and shouts, for the others' stand-in of us (says why if not)
 		FriendMarkers::Install();  // friends on the compass and the maps, their names over their heads (says why if not)
+		Pings::Install();  // the key that points something out (says why if not)
 		TravelTogether::Install();  // the key that follows a friend's fast travel (says why if not)
 		SaveGuard::Install();  // a death loads only a save of the character playing (says why if not)
 		LocalPlayer::NoteDefaultName();

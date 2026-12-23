@@ -363,7 +363,7 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 **Friends on the map, compass and pings.** Friends show on the world map, the local map and the compass in their colour, with their name. A key pings a spot, an enemy or an item for everyone.
 
-*How:* the sister mod's map marks, compass and ping, carried as rules; Skyrim's map and compass are their own menus.
+*How:* the sister mod's map marks, compass and ping, carried as rules; Skyrim's map and compass are their own menus. The pings, and each other's own marker on the map, are written and not run in a game yet ([DESIGN.md](DESIGN.md#pings-and-shared-waypoints)).
 
 **Voice chat.** Steam voice, loud up close and fading with distance.
 
@@ -486,7 +486,7 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 | The opening and alternate starts | partial | v0.1 | M | The sister mod's alternate-start support is untried. |
 | The menu in the game | shipped | v0.2 | L | ActionScript 2 from source. |
 | Friends on the map and compass | shipped | v0.2 | M | |
-| Pings | shipped | v0.2 | S | |
+| Pings | shipped | v0.2 | S | Written, with shared map waypoints; not run in a game yet. |
 | Voice chat | shipped | later | M | |
 | Languages | shipped | v0.1 | S | Texts carried; fonts to check. |
 | Logs fit for public bug reports | shipped | v0.1 | S | Carried. |

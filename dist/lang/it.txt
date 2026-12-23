@@ -83,12 +83,18 @@ set.background = Continua in background
 set.background.what = In una sessione il gioco va avanti quando passi a un'altra finestra. Intanto puoi essere ferito.
 set.sharemap = Condividi le scoperte sulla mappa
 set.sharemap.what = I luoghi scoperti dagli amici compaiono sulla tua mappa, pronti per il viaggio rapido, e i tuoi sulla loro.
+set.showpings = Mostra le segnalazioni degli amici
+set.showpings.what = Vedi ciò che gli amici indicano: sullo schermo, sulla bussola e sulla mappa.
+set.showwaypoints = Mostra gli indicatori degli amici
+set.showwaypoints.what = Vedi l'indicatore che ogni amico ha messo sulla propria mappa, con il suo nome.
 set.language = Lingua
 set.language.what = La lingua dei testi della mod.
 set.key = Tasto del menu
 set.key.what = Il tasto che apre questo menu.
 set.followkey = Tasto per seguire
 set.followkey.what = Il tasto per seguire un amico che fa un viaggio rapido o prende una carrozza vicino a te.
+set.pingkey = Tasto per segnalare
+set.pingkey.what = Il tasto che indica agli amici ciò che stai guardando.
 set.steam = Usa Steam
 set.steam.what = No: niente inviti né ingressi da Steam. Serve solo a capire se un problema viene da Steam.
 set.log = Registro
@@ -121,6 +127,11 @@ down.helped_you = {player} ti ha rialzato.
 party.tag_hurt = {name} ({health}%)
 
 map.found = {player} ha scoperto {place}
+
+# --- Something a friend points out, and the marker they put on their own map (src/game/Pings.cpp) ---
+ping.you = Tu
+ping.elsewhere = {player} ha indicato qualcosa, ma non è dove sei tu.
+ping.too_far = È troppo lontano per indicarlo.
 
 travel.offer = {player} viaggia verso {place}. Premi {key} per seguirlo.
 travel.offer_somewhere = {player} è in viaggio. Premi {key} per seguirlo.

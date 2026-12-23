@@ -53,6 +53,12 @@ namespace Settings
 		// The key that follows a friend's fast travel or carriage ride (src/game/TravelRules.h): a keyboard scan code, F7
 		// unless set; 0: none (no offers shown).
 		std::uint32_t followKey = 0x41;
+		// The key that points out what our player looks at to the others (src/game/Pings.h): a keyboard scan code, V unless set
+		// (the game itself binds nothing to it); 0: none.
+		std::uint32_t pingKey = 0x2F;
+		// Friends' pings, and the markers they put on their own maps, are shown here. Off: not to us; ours still go to them.
+		bool showPings = true;
+		bool showWaypoints = true;
 		// The game's own texture leak is fixed while this plugin is loaded (src/game/TextureRelease.h). Counts when the game
 		// starts.
 		bool fixTextureLeak = true;
@@ -169,6 +175,20 @@ namespace Settings
 			} else {
 				note("iFollowKey = " + *key + " is not a key's scan code (0 to 255); it is " + std::to_string(values.followKey));
 			}
+		}
+		if (const auto key = IniFile::GetValue(a_text, "iPingKey")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*key, number) && number <= 255) {
+				values.pingKey = number;
+			} else {
+				note("iPingKey = " + *key + " is not a key's scan code (0 to 255); it is " + std::to_string(values.pingKey));
+			}
+		}
+		if (const auto show = IniFile::GetValue(a_text, "bShowPings")) {
+			values.showPings = detail::ParseBool(*show, values.showPings);
+		}
+		if (const auto show = IniFile::GetValue(a_text, "bShowWaypoints")) {
+			values.showWaypoints = detail::ParseBool(*show, values.showWaypoints);
 		}
 		if (const auto fix = IniFile::GetValue(a_text, "bFixTextureLeak")) {
 			values.fixTextureLeak = detail::ParseBool(*fix, values.fixTextureLeak);

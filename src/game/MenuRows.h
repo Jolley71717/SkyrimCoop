@@ -53,9 +53,12 @@ namespace MenuRows
 		{ "iPort", "set.port", "set.port.what", Kind::kNumber, Applies::kNextSession },
 		{ "bRunInBackground", "set.background", "set.background.what", Kind::kChoice, Applies::kNow },
 		{ "bShareMap", "set.sharemap", "set.sharemap.what", Kind::kChoice, Applies::kNow },
+		{ "bShowPings", "set.showpings", "set.showpings.what", Kind::kChoice, Applies::kNow },
+		{ "bShowWaypoints", "set.showwaypoints", "set.showwaypoints.what", Kind::kChoice, Applies::kNow },
 		{ "sLanguage", "set.language", "set.language.what", Kind::kList, Applies::kNow },
 		{ "iKeyMenu", "set.key", "set.key.what", Kind::kKey, Applies::kNow },
 		{ "iFollowKey", "set.followkey", "set.followkey.what", Kind::kKey, Applies::kNow },
+		{ "iPingKey", "set.pingkey", "set.pingkey.what", Kind::kKey, Applies::kNow },
 		{ "bSteam", "set.steam", "set.steam.what", Kind::kChoice, Applies::kNextStart },
 		{ "sLogLevel", "set.log", "set.log.what", Kind::kChoice, Applies::kNow },
 	});
@@ -170,6 +173,15 @@ namespace MenuRows
 		}
 		if (a_key == "iFollowKey") {
 			return std::to_string(a_values.followKey);
+		}
+		if (a_key == "iPingKey") {
+			return std::to_string(a_values.pingKey);
+		}
+		if (a_key == "bShowPings") {
+			return yes(a_values.showPings);
+		}
+		if (a_key == "bShowWaypoints") {
+			return yes(a_values.showWaypoints);
 		}
 		if (a_key == "bSteam") {
 			return yes(a_values.steam);

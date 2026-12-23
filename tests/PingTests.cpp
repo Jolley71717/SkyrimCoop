@@ -1,0 +1,478 @@
+#include "Test.h"
+
+#include "FormTranslate.h"
+#include "ServerFixture.h"
+#include "game/PingRules.h"
+
+#include <chrono>
+#include <limits>
+#include <thread>
+#include <vector>
+
+// Pings and shared waypoints (docs/DESIGN.md, "Pings and shared waypoints"): both on the wire and through the server,
+// their forms between two load orders, and the rules free of the game (src/game/PingRules.h).
+
+using namespace std::chrono_literals;
+
+namespace
+{
+	using MT = Protocol::MessageType;
+	using Kind = Protocol::PingKind;
+	using PingRules::Vec;
+
+	constexpr std::uint32_t TAMRIEL = 0x0000003C;
+	constexpr std::uint32_t BREEZEHOME = 0x000165A3;
+	constexpr auto          START = PingRules::Clock::time_point{} + 100s;
+
+	Protocol::Ping Spot(float a_x, float a_y, float a_z = 0.0f)
+	{
+		return { .worldspace = TAMRIEL, .x = a_x, .y = a_y, .z = a_z };
+	}
+
+	Protocol::Waypoint Point(float a_x, float a_y, std::uint32_t a_world = TAMRIEL)
+	{
+		return { .worldspace = a_world, .x = a_x, .y = a_y };
+	}
+
+	// What the server sent a_peer of one type, read, with whether each went reliably.
+	template <class T, class F>
+	std::vector<std::pair<T, bool>> SentOf(Fixture& a_fixture, PeerId a_peer, MT a_type, F a_decode)
+	{
+		std::vector<std::pair<T, bool>> out;
+		for (const auto& sent : a_fixture.fake->TakeSent(a_peer)) {
+			if (Protocol::PeekType(sent.data) == a_type) {
+				if (const auto msg = a_decode(sent.data)) {
+					out.emplace_back(*msg, sent.reliable);
+				}
+			}
+		}
+		return out;
+	}
+	auto Pings(Fixture& a_fixture, PeerId a_peer) { return SentOf<Protocol::Ping>(a_fixture, a_peer, MT::kPing, Protocol::DecodePing); }
+	auto Points(Fixture& a_fixture, PeerId a_peer) { return SentOf<Protocol::Waypoint>(a_fixture, a_peer, MT::kWaypoint, Protocol::DecodeWaypoint); }
+
+	void JoinTwo(Fixture& a_fixture)
+	{
+		REQUIRE(a_fixture.Join(1, Fixture::MakeHello("Ada")));
+		REQUIRE(a_fixture.Join(2, Fixture::MakeHello("Bo")));
+		REQUIRE(a_fixture.fake->Settle());
+		for (const PeerId peer : { 1u, 2u }) {
+			(void)a_fixture.fake->Take(peer);
+		}
+	}
+
+	// The guest has no Mine.esp.
+	FormIds::Mapper GuestEdge()
+	{
+		const auto host = Protocol::ComparedLoadOrder({ "Skyrim.esm", "Mine.esp", "Shared.esp" }, {});
+		const auto guest = Protocol::ComparedLoadOrder({ "Skyrim.esm", "Shared.esp" }, {});
+		std::vector<std::string> session;
+		FormIds::Extend(session, host);
+		FormIds::Extend(session, guest);
+		return FormIds::Mapper(guest, session);
+	}
+
+	template <class T, class F>
+	T AtGuest(const T& a_msg, F a_decode)
+	{
+		const auto translated = FormTranslate::Translate(GuestEdge(), FormTranslate::Way::kToLocal, Protocol::Encode(a_msg));
+		REQUIRE(translated.kind == FormTranslate::Result::Kind::kChanged);
+		const auto in = a_decode(translated.packet);
+		REQUIRE(in);
+		return *in;
+	}
+}
+
+TEST("pings: protocol 49 has them as message 205 and waypoints as 206, both with forms")
+{
+	static_assert(Protocol::VERSION >= 49);
+	static_assert(static_cast<int>(MT::kPing) == 205);
+	static_assert(static_cast<int>(MT::kWaypoint) == 206);
+	CHECK(FormTranslate::CarriesForms(MT::kPing));
+	CHECK(FormTranslate::CarriesForms(MT::kWaypoint));
+}
+
+TEST("pings: a ping goes and comes back as it was; one that does not hold is not read")
+{
+	auto ping = Spot(100, -200, 30);
+	ping.playerId = 2;
+	CHECK(Protocol::DecodePing(Protocol::Encode(ping)) == std::optional{ ping });
+	auto thing = ping;
+	thing.kind = Kind::kThing;
+	thing.target = 0x13A73;
+	CHECK(Protocol::DecodePing(Protocol::Encode(thing)) == std::optional{ thing });
+	auto nowhere = ping;
+	nowhere.worldspace = 0;
+	CHECK(Protocol::DecodePing(Protocol::Encode(nowhere)));  // somewhere the reader lacks: still told
+
+	const auto refused = [](Protocol::Ping a_ping) { return !Protocol::DecodePing(Protocol::Encode(a_ping)); };
+	auto       bad = ping;
+	bad.target = 0x13A73;  // a spot is of nothing
+	CHECK(refused(bad));
+	bad = thing;
+	bad.target = 0;
+	CHECK(refused(bad));
+	bad = thing;
+	bad.kind = static_cast<Kind>(3);
+	CHECK(refused(bad));
+	bad = ping;
+	bad.cell = BREEZEHOME;  // in two places
+	CHECK(refused(bad));
+	for (const float v : { std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN(), 1e9f }) {
+		for (float Protocol::Ping::*axis : { &Protocol::Ping::x, &Protocol::Ping::y, &Protocol::Ping::z }) {
+			bad = ping;
+			bad.*axis = v;
+			CHECK(refused(bad));
+		}
+	}
+	auto cut = Protocol::Encode(ping);
+	cut.pop_back();
+	CHECK(!Protocol::DecodePing(cut));
+	auto longer = Protocol::Encode(ping);
+	longer.push_back(0);
+	CHECK(!Protocol::DecodePing(longer));
+}
+
+TEST("waypoints: one goes and comes back as it was, so does none; one that does not hold is not read")
+{
+	auto point = Point(100, -200);
+	point.playerId = 2;
+	point.z = 5;
+	CHECK(Protocol::DecodeWaypoint(Protocol::Encode(point)) == std::optional{ point });
+	const Protocol::Waypoint none{ .playerId = 2 };
+	CHECK(Protocol::DecodeWaypoint(Protocol::Encode(none)) == std::optional{ none });
+
+	CHECK(!Protocol::DecodeWaypoint(Protocol::Encode(Point(1, 0, 0))));  // a spot in no worldspace
+	for (const float v : { std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN(), 1e9f }) {
+		for (float Protocol::Waypoint::*axis : { &Protocol::Waypoint::x, &Protocol::Waypoint::y, &Protocol::Waypoint::z }) {
+			auto bad = point;
+			bad.*axis = v;
+			CHECK(!Protocol::DecodeWaypoint(Protocol::Encode(bad)));
+		}
+	}
+	auto cut = Protocol::Encode(point);
+	cut.pop_back();
+	CHECK(!Protocol::DecodeWaypoint(cut));
+	auto longer = Protocol::Encode(point);
+	longer.push_back(0);
+	CHECK(!Protocol::DecodeWaypoint(longer));
+}
+
+TEST("pings: what one names and where it is reach the other game as its own IDs; what it lacks is a spot, or nowhere")
+{
+	Protocol::Ping ping{ .playerId = 1, .kind = Kind::kThing, .target = 0x02000900, .worldspace = 0x02000901, .x = 1, .y = 2, .z = 3 };
+	auto           in = AtGuest(ping, Protocol::DecodePing);
+	CHECK(in.kind == Kind::kThing);
+	CHECK(in.target == 0x01000900u);
+	CHECK(in.worldspace == 0x01000901u);
+
+	auto inside = ping;
+	inside.worldspace = 0;
+	inside.cell = 0x02000902;
+	CHECK(AtGuest(inside, Protocol::DecodePing).cell == 0x01000902u);
+
+	ping.target = 0x01000900;  // Mine.esp's
+	in = AtGuest(ping, Protocol::DecodePing);
+	CHECK(in.kind == Kind::kSpot);
+	CHECK(in.target == 0u);
+	CHECK(in.x == 1.0f && in.worldspace == 0x01000901u);
+
+	inside.cell = 0x01000902;
+	in = AtGuest(inside, Protocol::DecodePing);
+	CHECK(in.cell == 0u && in.worldspace == 0u);
+
+	// A player's number is no form, even one that reads as Mine.esp's.
+	const Protocol::Ping player{ .playerId = 1, .kind = Kind::kPlayer, .target = 0x01000002, .worldspace = 0x02000901 };
+	in = AtGuest(player, Protocol::DecodePing);
+	CHECK(in.kind == Kind::kPlayer);
+	CHECK(in.target == 0x01000002u);
+}
+
+TEST("waypoints: the worldspace reaches the other game as its own; in one it lacks there is no waypoint")
+{
+	auto point = Point(1, 2, 0x02000901);
+	point.playerId = 3;
+	CHECK(AtGuest(point, Protocol::DecodeWaypoint).worldspace == 0x01000901u);
+	point.worldspace = 0x01000901;
+	CHECK(AtGuest(point, Protocol::DecodeWaypoint) == Protocol::Waypoint{ .playerId = 3 });
+}
+
+TEST("server: a ping goes to the others with the player named, reliably, not back and not to who joins later")
+{
+	Fixture f;
+	JoinTwo(f);
+	auto ping = Spot(1, 2);
+	ping.playerId = 7;  // a game's word on who pings is not taken
+	f.fake->Deliver(2, Protocol::Encode(ping));
+	REQUIRE(f.fake->Settle());
+	const auto toAda = Pings(f, 1);
+	REQUIRE(toAda.size() == 1);
+	CHECK(toAda[0].second);
+	CHECK(toAda[0].first.playerId == 2u);
+	CHECK(toAda[0].first.x == 1.0f);
+	CHECK(Pings(f, 2).empty());
+
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
+	REQUIRE(f.fake->Settle());
+	CHECK(Pings(f, 3).empty());
+}
+
+TEST("server: a ping that is nowhere or does not hold goes to nobody")
+{
+	Fixture f;
+	JoinTwo(f);
+	auto nowhere = Spot(1, 2);
+	nowhere.worldspace = 0;
+	f.fake->Deliver(2, Protocol::Encode(nowhere));
+	f.fake->Deliver(2, Protocol::Encode(Spot(std::numeric_limits<float>::infinity(), 2)));
+	f.fake->Deliver(2, Protocol::Encode(Spot(9, 9)));  // and the server still hears that player
+	REQUIRE(f.fake->Settle());
+	const auto sent = Pings(f, 1);
+	REQUIRE(sent.size() == 1);
+	CHECK(sent[0].first.x == 9.0f);
+}
+
+TEST("server: a flood of pings is cut to the burst, and said once; another player's pings still go")
+{
+	Fixture f;
+	JoinTwo(f);
+	for (int i = 0; i < 30; ++i) {
+		f.fake->Deliver(2, Protocol::Encode(Spot(static_cast<float>(i), 0)));
+	}
+	REQUIRE(f.fake->Settle());
+	const auto flood = Pings(f, 1);
+	CHECK(flood.size() >= static_cast<std::size_t>(Protocol::PING_BURST));
+	CHECK(flood.size() <= static_cast<std::size_t>(Protocol::PING_BURST) + 3);  // a slow machine may earn some more
+	CHECK(f.LoggedSoon("player 2 pings faster"));
+	const auto lines = f.LogLines();
+	CHECK(std::ranges::count_if(lines, [](const auto& a_line) { return a_line.find("pings faster") != std::string::npos; }) == 1);
+	f.fake->Deliver(1, Protocol::Encode(Spot(5, 5)));
+	REQUIRE(f.fake->Settle());
+	CHECK(Pings(f, 2).size() == 1u);
+}
+
+TEST("server: a waypoint goes to the others, the same again does not, and its removal does, once")
+{
+	Fixture f;
+	JoinTwo(f);
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Waypoint{}));  // none from who had none is no news
+	REQUIRE(f.fake->Settle());
+	CHECK(Points(f, 1).empty());
+	auto point = Point(10, 20);
+	point.playerId = 7;
+	f.fake->Deliver(2, Protocol::Encode(point));
+	f.fake->Deliver(2, Protocol::Encode(point));
+	REQUIRE(f.fake->Settle());
+	auto toAda = Points(f, 1);
+	REQUIRE(toAda.size() == 1);
+	CHECK(toAda[0].second);
+	CHECK(toAda[0].first.playerId == 2u);
+	CHECK(toAda[0].first.x == 10.0f);
+	CHECK(Points(f, 2).empty());
+
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Waypoint{}));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Waypoint{}));
+	REQUIRE(f.fake->Settle());
+	toAda = Points(f, 1);
+	REQUIRE(toAda.size() == 1);
+	CHECK(toAda[0].first == Protocol::Waypoint{ .playerId = 2 });
+}
+
+TEST("server: who joins later gets each waypoint there is now, and none of a player who removed theirs or left")
+{
+	Fixture f;
+	JoinTwo(f);
+	f.fake->Deliver(1, Protocol::Encode(Point(1, 1)));
+	f.fake->Deliver(1, Protocol::Encode(Point(2, 2)));
+	f.fake->Deliver(2, Protocol::Encode(Point(3, 3)));
+	REQUIRE(f.fake->Settle());
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
+	REQUIRE(f.fake->Settle());
+	auto toCy = Points(f, 3);
+	REQUIRE(toCy.size() == 2);
+	std::ranges::sort(toCy, {}, [](const auto& a_sent) { return a_sent.first.playerId; });
+	CHECK(toCy[0].first.playerId == 1u && toCy[0].first.x == 2.0f);
+	CHECK(toCy[1].first.playerId == 2u && toCy[1].first.x == 3.0f);
+
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Waypoint{}));
+	f.fake->Disconnect(2);
+	REQUIRE(f.fake->Settle());
+	REQUIRE(f.Join(4, Fixture::MakeHello("Di")));
+	REQUIRE(f.fake->Settle());
+	CHECK(Points(f, 4).empty());
+}
+
+TEST("server: a waypoint moved past the budget is owed: the newest reaches the others, not each step")
+{
+	Fixture f;
+	JoinTwo(f);
+	for (int i = 1; i <= 30; ++i) {
+		f.fake->Deliver(2, Protocol::Encode(Point(static_cast<float>(i), 0)));
+	}
+	std::vector<std::pair<Protocol::Waypoint, bool>> all;
+	const auto                                       until = std::chrono::steady_clock::now() + 20s;
+	while (std::chrono::steady_clock::now() < until && (all.empty() || all.back().first.x != 30.0f)) {
+		for (auto& sent : Points(f, 1)) {
+			all.push_back(sent);
+		}
+		std::this_thread::sleep_for(20ms);
+	}
+	REQUIRE(!all.empty());
+	CHECK(all.back().first.x == 30.0f);
+	CHECK(all.size() < 15u);
+}
+
+TEST("pings: the key counts in the world with nothing up that has the keys")
+{
+	PingRules::Moment now;
+	CHECK(!PingRules::KeyCounts(now));
+	now.inWorld = true;
+	CHECK(PingRules::KeyCounts(now));
+	for (bool PingRules::Moment::*up : { &PingRules::Moment::paused, &PingRules::Moment::textField, &PingRules::Moment::ownMenu, &PingRules::Moment::modal }) {
+		auto busy = now;
+		busy.*up = true;
+		CHECK(!PingRules::KeyCounts(busy));
+	}
+}
+
+TEST("pings: one of ours a second, a press sooner let go")
+{
+	PingRules::Limiter limiter;
+	CHECK(limiter.Try(START));
+	CHECK(!limiter.Try(START + PingRules::MIN_GAP - 1ms));
+	CHECK(limiter.Try(START + PingRules::MIN_GAP));  // from the last that went, not the last press
+	CHECK(!limiter.Try(START + PingRules::MIN_GAP + 1ms));
+	limiter.Reset();
+	CHECK(limiter.Try(START + PingRules::MIN_GAP + 1ms));
+}
+
+TEST("pings: the look for a surface starts past our own body, however far the camera is behind it")
+{
+	const PingRules::Ray ray{ { 0, 0, 0 }, { 1, 0, 0 } };
+	CHECK(PingRules::StartAlong(ray, { 200, 10, 0 }) == 200.0f + PingRules::OWN_BODY);
+	CHECK(PingRules::StartAlong(ray, { -5, 0, 0 }) == PingRules::OWN_BODY);  // in our own eyes
+	CHECK(PingRules::StartAlong(ray, { std::numeric_limits<float>::quiet_NaN(), 0, 0 }) == PingRules::OWN_BODY);
+}
+
+TEST("pings: the crosshair is on who it passes nearest the middle of, not on one behind a wall, us, or out of reach")
+{
+	using PingRules::Candidate;
+	const PingRules::Ray ray{ { 0, 0, 0 }, { 1, 0, 0 } };
+	const auto           choose = [&](std::vector<Candidate> a_who, std::optional<float> a_surface = std::nullopt, float a_from = 50.0f) {
+		return PingRules::ChooseTarget(ray, a_from, a_surface, a_who);
+	};
+	const std::optional<std::size_t> first{ 0 }, second{ 1 };
+	CHECK(!choose({}));
+	CHECK(choose({ { { 500, 20, 0 }, 45 } }) == first);
+	CHECK(!choose({ { { 500, 60, 0 }, 45 } }));                                    // beside it
+	CHECK(choose({ { { 5000, 100, 0 }, 45 } }) == first);                          // far: within two degrees
+	CHECK(!choose({ { { 5000, 200, 0 }, 45 } }));
+	CHECK(choose({ { { 500, 30, 0 }, 45 }, { { 900, 5, 0 }, 45 } }) == second);    // nearer the middle
+	CHECK(choose({ { { 900, 0, 0 }, 45 }, { { 500, 0, 0 }, 45 } }) == second);     // as near: the nearer to us
+	CHECK(!choose({ { { 40, 0, 0 }, 45 } }));                                      // before the look begins
+	CHECK(!choose({ { { PingRules::REACH + 1, 0, 0 }, 45 } }));
+	CHECK(choose({ { { 500, 0, 0 }, 45 } }, 470.0f) == first);                     // the surface is their own body
+	CHECK(!choose({ { { 500, 0, 0 }, 45 } }, 300.0f));                             // behind a wall
+	CHECK(!choose({ { { std::numeric_limits<float>::quiet_NaN(), 0, 0 }, 45 } }));
+	CHECK(!choose({ { { 500, 0, 0 }, 0 } }));
+}
+
+TEST("pings: one at something other games know by another number, or not at all, is one at its spot for them")
+{
+	auto ping = Spot(1, 2, 3);
+	ping.kind = Kind::kThing;
+	ping.target = 0x13A73;
+	CHECK(PingRules::ForOthers(ping) == ping);
+	for (const std::uint32_t own : { 0xFF000801u, 0x14u }) {
+		ping.target = own;
+		CHECK(PingRules::ForOthers(ping) == Spot(1, 2, 3));
+	}
+	ping.kind = Kind::kPlayer;
+	ping.target = 0x14;  // the twentieth player to join
+	CHECK(PingRules::ForOthers(ping) == ping);
+}
+
+TEST("pings: a mark goes with what was pinged, and stays when that is somewhere else here")
+{
+	auto mark = Spot(100, 0);
+	CHECK(PingRules::Follow(mark, 0, TAMRIEL, { 300, 50, 5 }));
+	CHECK(mark.x == 300.0f && mark.y == 50.0f && mark.z == 5.0f);
+	const auto kept = mark;
+	CHECK(!PingRules::Follow(mark, 0, TAMRIEL, { 300 + PingRules::FOLLOW_STEP + 10, 50, 5 }));
+	CHECK(!PingRules::Follow(mark, BREEZEHOME, 0, { 300, 50, 5 }));  // through a door
+	CHECK(!PingRules::Follow(mark, 0, 0x1691D, { 300, 50, 5 }));
+	CHECK(!PingRules::Follow(mark, 0, TAMRIEL, { std::numeric_limits<float>::quiet_NaN(), 50, 5 }));
+	CHECK(mark == kept);
+}
+
+TEST("pings: each is up ten seconds, a player's next one takes its place, and it goes with the player")
+{
+	PingRules::Board board;
+	auto             ping = Spot(1, 1);
+	ping.playerId = 2;
+	board.Add(ping, START);
+	ping.x = 5;
+	board.Add(ping, START + 4s);
+	ping.playerId = 3;
+	board.Add(ping, START + 4s);
+	board.Expire(START + 13s);
+	REQUIRE(board.Marks().size() == 2);
+	CHECK(board.Marks().at(2).ping.x == 5.0f);
+	board.Forget(3);
+	CHECK(board.Marks().size() == 1u);
+	board.Expire(START + 14s);
+	CHECK(board.Marks().empty());
+	board.Add(ping, START);
+	board.Clear();
+	CHECK(board.Marks().empty());
+}
+
+TEST("pings: our own is always shown to us, a friend's when our player wants them")
+{
+	CHECK(PingRules::ShowsPing(1, 1, false));
+	CHECK(PingRules::ShowsPing(2, 1, true));
+	CHECK(!PingRules::ShowsPing(2, 1, false));
+}
+
+TEST("waypoints: each friend's newest is kept until they remove it or leave; ours is never among them")
+{
+	PingRules::Waypoints points;
+	auto                 theirs = Point(1, 1);
+	theirs.playerId = 2;
+	points.Hear(theirs, 1);
+	theirs.x = 9;
+	points.Hear(theirs, 1);
+	auto mine = Point(4, 4);
+	mine.playerId = 1;
+	points.Hear(mine, 1);
+	REQUIRE(points.All().size() == 1);
+	CHECK(points.All().at(2).x == 9.0f);
+	points.Hear({ .playerId = 2 }, 1);
+	CHECK(points.All().empty());
+	points.Hear(theirs, 1);
+	points.Forget(2);
+	CHECK(points.All().empty());
+	points.Hear(theirs, 1);
+	points.Clear();
+	CHECK(points.All().empty());
+}
+
+TEST("waypoints: ours is said when it is placed, moved or gone, and again in a new session")
+{
+	PingRules::Ours ours;
+	CHECK(!ours.News({}));  // none, as the session has it
+	CHECK(ours.News(Point(10, 10)) == std::optional{ Point(10, 10) });
+	CHECK(!ours.News(Point(10, 10)));
+	CHECK(!ours.News(Point(10.5f, 10)));
+	CHECK(ours.News(Point(12, 10)));
+	CHECK(ours.News(Point(12, 10, 0x1691D)));  // the same numbers in another worldspace
+	CHECK(ours.News(Point(std::numeric_limits<float>::infinity(), 0)) == std::optional{ Protocol::Waypoint{} });  // no place to say: gone
+	CHECK(!ours.News({}));
+	CHECK(ours.News(Point(12, 10)));
+	ours.Started();
+	CHECK(ours.News(Point(12, 10)));
+
+	CHECK(ours.Due(START));
+	CHECK(!ours.Due(START + PingRules::Ours::POLL_EVERY - 1ms));
+	CHECK(ours.Due(START + PingRules::Ours::POLL_EVERY));
+}

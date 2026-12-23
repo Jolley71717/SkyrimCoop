@@ -83,12 +83,18 @@ set.background = Działaj w tle
 set.background.what = W sesji gra toczy się dalej, gdy przejdziesz do innego okna. Możesz w tym czasie zostać ranny.
 set.sharemap = Udostępniaj odkrycia na mapie
 set.sharemap.what = Miejsca odkryte przez znajomych pojawiają się na twojej mapie, gotowe do szybkiej podróży, a twoje na ich mapie.
+set.showpings = Pokazuj wskazania znajomych
+set.showpings.what = Zobacz, co wskazują znajomi: na ekranie, kompasie i mapie.
+set.showwaypoints = Pokazuj znaczniki znajomych na mapie
+set.showwaypoints.what = Zobacz znacznik, który każdy znajomy umieścił na własnej mapie, z jego imieniem.
 set.language = Język
 set.language.what = Język tekstów moda.
 set.key = Klawisz menu
 set.key.what = Klawisz, który otwiera to menu.
 set.followkey = Klawisz podążania
 set.followkey.what = Klawisz, którym podążasz za znajomym, który w pobliżu szybko podróżuje lub wsiada do powozu.
+set.pingkey = Klawisz wskazywania
+set.pingkey.what = Klawisz, którym wskazujesz znajomym to, na co patrzysz.
 set.steam = Używaj Steam
 set.steam.what = Wył.: bez zaproszeń i dołączania przez Steam. Tylko do sprawdzenia, czy problem pochodzi ze Steam.
 set.log = Dziennik
@@ -121,6 +127,11 @@ down.helped_you = {player} cię podniósł.
 party.tag_hurt = {name} ({health}%)
 
 map.found = {player} odkrywa: {place}
+
+# --- Something a friend points out, and the marker they put on their own map (src/game/Pings.cpp) ---
+ping.you = Ty
+ping.elsewhere = {player} wskazuje coś, ale nie tam, gdzie jesteś.
+ping.too_far = To za daleko, aby to wskazać.
 
 travel.offer = {player} – podróż do: {place}. Naciśnij {key}, aby podążyć.
 travel.offer_somewhere = {player} – podróż. Naciśnij {key}, aby podążyć.

@@ -191,7 +191,10 @@ namespace Protocol
 	//    door opened are words the session keeps, so a friend without the claw passes it and a late joiner finds it open.
 	// 48: a player's own healing spell on a friend (docs/DESIGN.md "Healing a friend"): a target-actor effect of theirs that
 	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
-	inline constexpr std::uint16_t VERSION = 48;
+	// 49: pings and shared waypoints (docs/DESIGN.md "Pings and shared waypoints"): the spot, the actor or the thing a player
+	//    points out (kPing), and the custom marker each player has on their own map (kWaypoint), which the server keeps for
+	//    whoever joins.
+	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -297,6 +300,9 @@ namespace Protocol
 		kRemoteStatus = 80,  // server -> the others (and to a joiner, each one there): that player's status
 		kMapMarkers = 83,  // both ways, reliable: map markers a player discovered; the server names the finder (0: the session's book)
 		kTrip = 84,        // both ways, reliable: a player's fast travel or carriage ride began; the server names the traveller
+		kPing = 205,       // both ways, reliable: a player points something out; the server names who (never kept)
+		kWaypoint = 206,   // both ways, reliable: a player's own custom map marker, placed, moved or gone; the server names whose
+		                   // (and to a joiner, each one there is; 207 to 209 are free)
 		kObjectHolds = 65,     // both ways, on the state channel: the loose object our player holds, in the holder's frame
 		kObjectRests = 66,     // both ways, reliable: let go of, came to rest, picked up (the server names the sender; 0: the session's)
 		kAskObjectRests = 67,  // client -> server, reliable: send me every kept place again (after a load), bodies' too
@@ -4812,6 +4818,121 @@ namespace Protocol
 	}
 
 	inline constexpr std::size_t TRIP_SIZE = 1 + 4 * 4 + 3 * 4;
+
+	// ---- pings and shared waypoints (protocol 49) -------------------------------------------------------------------
+
+	enum class PingKind : std::uint8_t
+	{
+		kSpot = 0,    // a point
+		kThing = 1,   // target: a reference (an actor, a door, an item), which the mark goes with
+		kPlayer = 2,  // target: a player's number
+	};
+
+	// What the server passes on of one player: a burst, then so many a second. A game's own gap between two pings
+	// (PingRules::MIN_GAP) keeps to it, with the burst for what the way there does to their spacing.
+	inline constexpr double PING_BURST = 2.0;
+	inline constexpr double PING_PER_SECOND = 1.0;
+	// Waypoints: past it the newest is owed, never dropped.
+	inline constexpr double WAYPOINT_BURST = 4.0;
+	inline constexpr double WAYPOINT_PER_SECOND = 1.0;
+
+	// Something a player points out: where it is (cell inside, worldspace outside; both 0: somewhere the reading game
+	// lacks) and what it is. Sent by a game with playerId 0; the server names the player. Not kept: it lasts seconds.
+	struct Ping
+	{
+		std::uint32_t playerId = 0;
+		PingKind      kind = PingKind::kSpot;
+		std::uint32_t target = 0;
+		std::uint32_t cell = 0;
+		std::uint32_t worldspace = 0;
+		float         x = 0, y = 0, z = 0;
+		bool operator==(const Ping&) const = default;
+	};
+
+	// A spot a game can hold, in one place at most, and a target when and only when the kind has one.
+	[[nodiscard]] inline bool PingHolds(const Ping& a_ping)
+	{
+		return a_ping.kind <= PingKind::kPlayer && (a_ping.kind == PingKind::kSpot) == (a_ping.target == 0) && (a_ping.cell == 0 || a_ping.worldspace == 0) &&
+		       InWorld(a_ping.x) && InWorld(a_ping.y) && InWorld(a_ping.z);
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Ping& a_msg)
+	{
+		Writer w{ MessageType::kPing };
+		w.U32(a_msg.playerId);
+		w.U8(static_cast<std::uint8_t>(a_msg.kind));
+		w.U32(a_msg.target);
+		w.U32(a_msg.cell);
+		w.U32(a_msg.worldspace);
+		for (const auto v : { a_msg.x, a_msg.y, a_msg.z }) {
+			w.F32(v);
+		}
+		return w.Data();
+	}
+
+	// None for a ping that does not hold (PingHolds).
+	inline std::optional<Ping> DecodePing(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Ping msg;
+		msg.playerId = r.U32();
+		msg.kind = static_cast<PingKind>(r.U8());
+		msg.target = r.U32();
+		msg.cell = r.U32();
+		msg.worldspace = r.U32();
+		for (auto* v : { &msg.x, &msg.y, &msg.z }) {
+			*v = r.F32();
+		}
+		if (!r.Ok() || !r.AtEnd() || !PingHolds(msg)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// A player's own custom map marker: the worldspace it is in and where, or none (worldspace 0 and nothing else: they
+	// have none, or it is somewhere the reading game lacks). Sent by a game with playerId 0; the server names the player.
+	struct Waypoint
+	{
+		std::uint32_t playerId = 0;
+		std::uint32_t worldspace = 0;
+		float         x = 0, y = 0, z = 0;
+		bool operator==(const Waypoint&) const = default;
+	};
+
+	[[nodiscard]] inline bool WaypointHolds(const Waypoint& a_point)
+	{
+		return InWorld(a_point.x) && InWorld(a_point.y) && InWorld(a_point.z) && (a_point.worldspace != 0 || (a_point.x == 0 && a_point.y == 0 && a_point.z == 0));
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Waypoint& a_msg)
+	{
+		Writer w{ MessageType::kWaypoint };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.worldspace);
+		for (const auto v : { a_msg.x, a_msg.y, a_msg.z }) {
+			w.F32(v);
+		}
+		return w.Data();
+	}
+
+	// None for a waypoint that does not hold (WaypointHolds).
+	inline std::optional<Waypoint> DecodeWaypoint(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Waypoint msg;
+		msg.playerId = r.U32();
+		msg.worldspace = r.U32();
+		for (auto* v : { &msg.x, &msg.y, &msg.z }) {
+			*v = r.F32();
+		}
+		if (!r.Ok() || !r.AtEnd() || !WaypointHolds(msg)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
 	static_assert(MAX_MARKERS <= 0xFFFF && MAX_MAP_MARKERS_SIZE <= 2048, "a message of map markers stays small");
 
 	inline constexpr std::size_t PAIR_BYTES = 2 * (4 + 8) + 4 + 4 + 1 + MAX_EVENT_NAME + 1 + 4 * 4;

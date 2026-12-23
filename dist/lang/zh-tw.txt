@@ -83,12 +83,18 @@ set.background = 在背景繼續執行
 set.background.what = 連線時，切換到其他視窗後遊戲會繼續進行，期間你可能會受傷。
 set.sharemap = 共享地圖發現
 set.sharemap.what = 好友發現的地點會出現在你的地圖上，可供快速旅行；你發現的也會出現在他們的地圖上。
+set.showpings = 顯示好友的標記
+set.showpings.what = 查看好友指出的東西：顯示在畫面、羅盤和地圖上。
+set.showwaypoints = 顯示好友的地圖標記
+set.showwaypoints.what = 查看每位好友在自己地圖上放置的標記及其名字。
 set.language = 語言
 set.language.what = 本模組文字的語言。
 set.key = 選單按鍵
 set.key.what = 開啟此選單的按鍵。
 set.followkey = 跟隨鍵
 set.followkey.what = 好友在你附近快速旅行或搭乘馬車時，按此鍵跟隨。
+set.pingkey = 標記鍵
+set.pingkey.what = 向好友指出你正在看的東西的按鍵。
 set.steam = 使用 Steam
 set.steam.what = 關：不能透過 Steam 邀請和加入。只用於查明問題是否與 Steam 有關。
 set.log = 記錄檔
@@ -121,6 +127,11 @@ down.helped_you = {player} 扶你起來了。
 party.tag_hurt = {name}（{health}%）
 
 map.found = {player}發現了{place}
+
+# --- Something a friend points out, and the marker they put on their own map (src/game/Pings.cpp) ---
+ping.you = 你
+ping.elsewhere = {player} 指出了某樣東西，但不在你所在的地方。
+ping.too_far = 太遠了，無法指出。
 
 travel.offer = {player}正在前往{place}。按 {key} 跟隨。
 travel.offer_somewhere = {player}正在旅行。按 {key} 跟隨。

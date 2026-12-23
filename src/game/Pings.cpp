@@ -1,0 +1,395 @@
+#include "game/Pings.h"
+
+#include "Config.h"
+#include "Text.h"
+#include "game/FriendMarkers.h"
+#include "game/LocalPlayer.h"
+#include "game/MapRules.h"
+#include "game/MarkerRules.h"
+#include "game/Menu.h"
+#include "game/PingRules.h"
+#include "game/RemotePlayers.h"
+#include "game/TravelRules.h"
+
+#include <algorithm>
+#include <atomic>
+#include <format>
+#include <optional>
+#include <utility>
+
+namespace Pings
+{
+	namespace
+	{
+		using Clock = std::chrono::steady_clock;
+
+		constexpr int PICK_TRIES = 10;  // frames a press waits while the engine turns our ray away
+
+		std::atomic<bool>    pressed{ false };  // the ping key, since the last frame
+		bool                 installed = false;
+		int                  tries = 0;  // frames a press has waited
+		std::uint32_t        us = 0;
+		PingRules::Limiter   limiter;
+		PingRules::Board     board;
+		PingRules::Waypoints waypoints;
+		PingRules::Ours      ours;
+		MapRules::Feed       notices;
+		std::uint64_t        sent = 0, heard = 0, elsewhere = 0, tooFar = 0, turnedAway = 0, pointsSent = 0, pointsHeard = 0;
+
+		class KeySink final : public RE::BSTEventSink<RE::InputEvent*>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* a_event, RE::BSTEventSource<RE::InputEvent*>*) override
+			{
+				const auto key = Config::Get().pingKey;
+				for (auto event = a_event ? *a_event : nullptr; key != 0 && event; event = event->next) {
+					if (event->GetEventType() != RE::INPUT_EVENT_TYPE::kButton || event->GetDevice() != RE::INPUT_DEVICE::kKeyboard) {
+						continue;
+					}
+					const auto button = event->AsButtonEvent();
+					if (button && button->GetIDCode() == key && button->IsDown()) {
+						pressed = true;
+					}
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+
+		PingRules::Moment Now()
+		{
+			const auto        ui = RE::UI::GetSingleton();
+			const auto        map = RE::ControlMap::GetSingleton();
+			PingRules::Moment now;
+			now.inWorld = ui && map && LocalPlayer::InWorld();
+			now.paused = ui && ui->GameIsPaused();
+			now.textField = map && map->GetRuntimeData().textEntryCount != 0;
+			now.ownMenu = Menu::IsOpen();
+			now.modal = ui && ui->modal;
+			return now;
+		}
+
+		PingRules::Vec ToVec(const RE::NiPoint3& a_p)
+		{
+			return { a_p.x, a_p.y, a_p.z };
+		}
+
+		// The middle of an actor or a thing: a mark points at it, not at its feet.
+		RE::NiPoint3 MiddleOf(const RE::TESObjectREFR* a_ref)
+		{
+			auto at = a_ref->GetPosition();
+			at.z += a_ref->As<RE::Actor>() ? a_ref->GetHeight() / 2.0f : (a_ref->GetBoundMin().z + a_ref->GetBoundMax().z) / 2.0f * a_ref->GetScale();
+			return at;
+		}
+
+		// Names what a ping is of: a player by the stand-in that shows them, anything else by its reference.
+		void Name(Protocol::Ping& a_ping, const RE::TESObjectREFR* a_ref)
+		{
+			const auto actor = a_ref->As<RE::Actor>();
+			const auto player = actor ? RemotePlayers::PlayerOf(actor) : 0;
+			a_ping.kind = player != 0 ? Protocol::PingKind::kPlayer : Protocol::PingKind::kThing;
+			a_ping.target = player != 0 ? player : a_ref->GetFormID();
+			const auto at = MiddleOf(a_ref);
+			a_ping.x = at.x;
+			a_ping.y = at.y;
+			a_ping.z = at.z;
+		}
+
+		// The actors the crosshair may be on: the game's own near ones and the friends' stand-ins.
+		std::vector<RE::NiPointer<RE::Actor>> ActorsNear(const RE::Actor* a_player)
+		{
+			std::vector<RE::NiPointer<RE::Actor>> out;
+			const auto                            add = [&](RE::NiPointer<RE::Actor> a_actor) {
+				if (a_actor && a_actor.get() != a_player && a_actor->Is3DLoaded() && !a_actor->IsDisabled() && std::ranges::find(out, a_actor) == out.end()) {
+					out.push_back(std::move(a_actor));
+				}
+			};
+			if (const auto lists = RE::ProcessLists::GetSingleton()) {
+				for (const auto& handle : lists->highActorHandles) {
+					add(handle.get());
+				}
+			}
+			for (const auto& [id, actor] : RemotePlayers::StandIns()) {
+				add(actor);
+			}
+			return out;
+		}
+
+		enum class Look
+		{
+			kFound,
+			kNothing,  // the sky, or past REACH
+			kLater,    // the engine turned the ray away: ask again next frame
+		};
+
+		// What our player looks at. What the game's own crosshair has comes first (what the activate key would take), then
+		// the actor nearest the middle of the view, then the surface there: the first a ray meets from past our own body, by
+		// the engine's own pick on the character controllers' layer (bhkWorld::PickObject, as DevCommands' `ground`).
+		Look LookedAt(RE::PlayerCharacter* a_player, RE::TESObjectCELL* a_cell, Protocol::Ping& a_ping)
+		{
+			const auto world = a_player->GetWorldspace();
+			a_ping.cell = a_cell->IsInteriorCell() ? a_cell->GetFormID() : 0;
+			a_ping.worldspace = a_ping.cell == 0 && world ? world->GetFormID() : 0;
+			if (const auto pick = RE::CrosshairPickData::GetSingleton()) {
+				if (const auto target = pick->GetActiveTarget().get(); target && target.get() != a_player && target->Is3DLoaded()) {
+					Name(a_ping, target.get());
+					return Look::kFound;
+				}
+			}
+			const auto camera = RE::Main::WorldRootCamera();
+			const auto physics = a_cell->GetbhkWorld();
+			if (!camera || !physics) {
+				return Look::kNothing;
+			}
+			const auto&          m = camera->world.rotate.entry;  // it looks along its own x
+			const PingRules::Ray ray{ ToVec(camera->world.translate), { m[0][0], m[1][0], m[2][0] } };
+			const float          from = PingRules::StartAlong(ray, ToVec(MiddleOf(a_player)));
+			const auto           a = PingRules::Along(ray, from);
+			const auto           b = PingRules::Along(ray, PingRules::REACH);
+			const float          scale = RE::bhkWorld::GetWorldScale();
+			RE::bhkPickData      cast;
+			cast.rayInput.from = RE::hkVector4{ a.x * scale, a.y * scale, a.z * scale, 0.0f };
+			cast.rayInput.to = RE::hkVector4{ b.x * scale, b.y * scale, b.z * scale, 0.0f };
+			cast.rayInput.filterInfo.SetCollisionLayer(RE::COL_LAYER::kCharController);
+			physics->PickObject(cast);
+			if (cast.pickFailed) {
+				return Look::kLater;
+			}
+			std::optional<float> surface;
+			if (cast.rayOutput.HasHit()) {
+				surface = from + (PingRules::REACH - from) * cast.rayOutput.hitFraction;
+			}
+			const auto                        actors = ActorsNear(a_player);
+			std::vector<PingRules::Candidate> candidates;
+			for (const auto& actor : actors) {
+				candidates.push_back({ ToVec(MiddleOf(actor.get())), (std::max)(actor->GetHeight() / 2.0f, 20.0f) });
+			}
+			if (const auto chosen = PingRules::ChooseTarget(ray, from, surface, candidates)) {
+				Name(a_ping, actors[*chosen].get());
+				return Look::kFound;
+			}
+			if (!surface) {
+				return Look::kNothing;
+			}
+			const auto at = PingRules::Along(ray, *surface);
+			a_ping.x = at.x;
+			a_ping.y = at.y;
+			a_ping.z = at.z;
+			return Look::kFound;
+		}
+
+		void Press(RE::PlayerCharacter* a_player, Clock::time_point a_now, const SendFn& a_send)
+		{
+			const auto cell = a_player->GetParentCell();
+			if (!cell || !PingRules::KeyCounts(Now())) {
+				tries = 0;
+				return;
+			}
+			Protocol::Ping ping;
+			const auto     look = LookedAt(a_player, cell, ping);
+			if (look == Look::kLater && ++tries < PICK_TRIES) {
+				pressed = true;
+				return;
+			}
+			tries = 0;
+			if (look == Look::kLater) {
+				++turnedAway;
+				logs::info("Pings: the engine turned our ray away {} frames long: no ping", PICK_TRIES);
+				return;
+			}
+			if (look == Look::kNothing) {
+				++tooFar;
+				RE::SendHUDMessage::ShowHUDMessage(Text::Get("ping.too_far").c_str());
+				return;
+			}
+			if (!Protocol::PingHolds(ping) || !limiter.Try(a_now)) {
+				return;
+			}
+			a_send(Protocol::Encode(PingRules::ForOthers(ping)), true);
+			++sent;
+			ping.playerId = us;
+			board.Add(ping, a_now);
+			logs::info("Pings: our player points out {}", ping.kind == Protocol::PingKind::kSpot ? "a spot" : ping.kind == Protocol::PingKind::kPlayer ? "a friend" : "a thing");
+		}
+
+		// What a ping names, as this game has it: loaded and there. None: the mark stays where it is.
+		RE::NiPointer<RE::TESObjectREFR> TargetOf(const Protocol::Ping& a_ping, RE::PlayerCharacter* a_player)
+		{
+			RE::NiPointer<RE::TESObjectREFR> ref;
+			if (a_ping.kind == Protocol::PingKind::kThing) {
+				ref.reset(RE::TESForm::LookupByID<RE::TESObjectREFR>(a_ping.target));
+			} else if (a_ping.kind == Protocol::PingKind::kPlayer && a_ping.target == us) {
+				ref.reset(a_player);
+			} else if (a_ping.kind == Protocol::PingKind::kPlayer) {
+				for (const auto& [id, actor] : RemotePlayers::StandIns()) {
+					if (id == a_ping.target) {
+						ref.reset(actor.get());
+					}
+				}
+			}
+			return ref && ref->Is3DLoaded() && !ref->IsDisabled() && !ref->IsDeleted() ? ref : nullptr;
+		}
+
+		// The custom marker our player has on the map. The player's own handle of it is only ever read. What it names must
+		// look like a map marker, so that a handle read wrong in some game version is no waypoint: a plain reference with
+		// map marker data, or made of the game's own marker static (MapMarker, 00000010).
+		RE::NiPointer<RE::TESObjectREFR> OurMarker(const RE::PlayerCharacter* a_player)
+		{
+			auto ref = a_player->GetInfoRuntimeData().playerMapMarker.get();
+			if (!ref || ref->GetFormType() != RE::FormType::Reference || ref->IsDeleted() || ref->IsDisabled()) {
+				return nullptr;
+			}
+			const auto base = ref->GetBaseObject();
+			return ref->extraList.HasType(RE::ExtraDataType::kMapMarker) || (base && base->GetFormID() == 0x10) ? ref : nullptr;
+		}
+
+		Protocol::Waypoint ReadOurs(const RE::PlayerCharacter* a_player)
+		{
+			const auto ref = OurMarker(a_player);
+			const auto world = ref ? ref->GetWorldspace() : nullptr;
+			if (!world) {
+				return {};
+			}
+			const auto at = ref->GetPosition();
+			return { .worldspace = world->GetFormID(), .x = at.x, .y = at.y, .z = at.z };
+		}
+	}
+
+	void Install()
+	{
+		const auto input = RE::BSInputDeviceManager::GetSingleton();
+		if (!input) {
+			logs::warn("Pings: no input manager: the ping key does nothing (friends' pings and waypoints are still shown)");
+			return;
+		}
+		static KeySink sink;
+		input->AddEventSink(&sink);
+		installed = true;
+		logs::info("Pings: the ping key is {}", Config::Get().pingKey == 0 ? std::string{ "off" } : TravelRules::KeyName(Config::Get().pingKey));
+	}
+
+	void Started(std::uint32_t a_us)
+	{
+		Clear();
+		us = a_us;
+	}
+
+	void Frame(const SendFn& a_send)
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto now = Clock::now();
+		board.Expire(now);
+		if (!player || !LocalPlayer::InWorld()) {
+			pressed = false;  // a key pressed on a loading screen is no ping
+			return;           // and our marker is not read: a world going away has none, and that is no news
+		}
+		if (pressed.exchange(false)) {
+			Press(player, now, a_send);
+		}
+		for (auto& [id, mark] : board.Marks()) {
+			if (const auto ref = TargetOf(mark.ping, player)) {
+				const auto cell = ref->GetParentCell();
+				const auto world = ref->GetWorldspace();
+				const bool inside = cell && cell->IsInteriorCell();
+				PingRules::Follow(mark.ping, inside ? cell->GetFormID() : 0, inside || !world ? 0 : world->GetFormID(), ToVec(MiddleOf(ref.get())));
+			}
+		}
+		if (ours.Due(now)) {
+			if (const auto news = ours.News(ReadOurs(player))) {
+				a_send(Protocol::Encode(*news), true);
+				++pointsSent;
+				logs::info("Pings: our player's own map marker {}: said to the others", news->worldspace == 0 ? "is gone" : "was placed");
+			}
+		}
+	}
+
+	void Heard(const Protocol::Ping& a_ping)
+	{
+		++heard;
+		board.Add(PingRules::ForOthers(a_ping), Clock::now());
+		logs::info("Pings: player {} points something out", a_ping.playerId);
+		if (!PingRules::ShowsPing(a_ping.playerId, us, Config::Get().showPings) || !LocalPlayer::InWorld()) {
+			return;
+		}
+		// One our player can't see from where they are is told, never drawn in a wrong place.
+		const MarkerRules::MarkPlace place{ a_ping.cell, FriendMarkers::MapWorldOf(a_ping.worldspace), a_ping.x, a_ping.y, a_ping.z };
+		if (!MarkerRules::Where(MarkerRules::View::kCompass, FriendMarkers::HereNow(), place)) {
+			++elsewhere;
+			if (const auto who = RemotePlayers::NameOf(a_ping.playerId); !who.empty() && notices.Take(Clock::now())) {
+				RE::SendHUDMessage::ShowHUDMessage(Text::Format("ping.elsewhere", { { "player", who } }).c_str());
+			}
+		}
+	}
+
+	void Heard(const Protocol::Waypoint& a_point)
+	{
+		++pointsHeard;
+		waypoints.Hear(a_point, us);
+		logs::info("Pings: player {}'s own map marker {}", a_point.playerId, a_point.worldspace == 0 ? "is gone" : "is on our map");
+	}
+
+	void Left(std::uint32_t a_playerId)
+	{
+		board.Forget(a_playerId);
+		waypoints.Forget(a_playerId);
+	}
+
+	void Clear()
+	{
+		board.Clear();
+		waypoints.Clear();
+		ours.Started();
+		limiter.Reset();
+		pressed = false;
+		tries = 0;
+		us = 0;
+	}
+
+	std::vector<Mark> Marks()
+	{
+		std::vector<Mark> out;
+		const auto&       wants = Config::Get();
+		for (const auto& [id, mark] : board.Marks()) {
+			if (PingRules::ShowsPing(id, us, wants.showPings)) {
+				const auto& p = mark.ping;
+				out.push_back({ id, false, id == us ? Text::Get("ping.you") : RemotePlayers::NameOf(id), p.cell, p.worldspace, p.x, p.y, p.z });
+			}
+		}
+		if (wants.showWaypoints) {
+			for (const auto& [id, p] : waypoints.All()) {
+				out.push_back({ id, true, RemotePlayers::NameOf(id), 0, p.worldspace, p.x, p.y, p.z });
+			}
+		}
+		return out;
+	}
+
+	std::string Command(std::string_view a_args)
+	{
+		if (a_args == "press") {
+			pressed = true;
+			return "ping pressed (taken next frame)";
+		}
+		if (!a_args.empty()) {
+			return "error: usage: pings [press]";
+		}
+		const auto  player = RE::PlayerCharacter::GetSingleton();
+		const auto  handle = player ? player->GetInfoRuntimeData().playerMapMarker : RE::ObjectRefHandle{};
+		const auto  ref = handle.get();
+		const auto  extra = ref ? ref->extraList.GetByType<RE::ExtraMapMarker>() : nullptr;
+		const auto  base = ref ? ref->GetBaseObject() : nullptr;
+		const auto& said = ours.Said();
+		// marker: what the player's own handle names, whatever we make of it
+		std::string out = std::format(
+			"key={} installed={} sent={} heard={} elsewhere={} tooFar={} turnedAway={} pointsSent={} pointsHeard={} said=({:08X} {:.0f},{:.0f},{:.0f}) "
+			"marker=(ref={:08X} base={:08X} type={} deleted={} disabled={})",
+			Config::Get().pingKey, installed ? 1 : 0, sent, heard, elsewhere, tooFar, turnedAway, pointsSent, pointsHeard, said.worldspace, said.x, said.y, said.z,
+			ref ? ref->GetFormID() : 0, base ? base->GetFormID() : 0, extra && extra->mapData ? static_cast<int>(extra->mapData->type.underlying()) : -1,
+			ref && ref->IsDeleted() ? 1 : 0, ref && ref->IsDisabled() ? 1 : 0);
+		const auto marks = Marks();
+		out += std::format(" marks={}", marks.size());
+		for (const auto& mark : marks) {
+			out += std::format(" | {} player={} cell={:08X} world={:08X} at=({:.0f},{:.0f},{:.0f})", mark.waypoint ? "waypoint" : "ping", mark.player, mark.cell, mark.worldspace,
+				mark.x, mark.y, mark.z);
+		}
+		return out;
+	}
+}

@@ -43,6 +43,9 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 		"bShareMap = false\n"
 		"bFixTextureLeak = false\n"
 		"iFollowKey = 34\n"
+		"iPingKey = 48\n"
+		"bShowPings = false\n"
+		"bShowWaypoints = false\n"
 		"bDevChannel = true\n"
 		"iKeyMenu = 0\n"
 		"iDevChannelPort = 7795\n";
@@ -69,6 +72,14 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 	CHECK(Settings::Parse("").followKey == 0x41u);  // F7
 	CHECK(Settings::Parse("iFollowKey = 0").followKey == 0u);
 	CHECK(Settings::Parse("iFollowKey = 300").followKey == 0x41u);
+	CHECK(values.pingKey == 48u);
+	CHECK(Settings::Parse("").pingKey == 0x2Fu);  // V
+	CHECK(Settings::Parse("iPingKey = 0").pingKey == 0u);
+	CHECK(Settings::Parse("iPingKey = 300").pingKey == 0x2Fu);
+	CHECK(!values.showPings);
+	CHECK(!values.showWaypoints);
+	CHECK(Settings::Parse("").showPings);  // both on unless the player turns them off
+	CHECK(Settings::Parse("").showWaypoints);
 	CHECK(!values.fixTextureLeak);
 	CHECK(Settings::Parse("").fixTextureLeak);  // on unless the player turns it off
 	CHECK(Settings::Parse("").shareMap);  // on unless the player turns it off

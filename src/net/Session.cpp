@@ -36,6 +36,7 @@
 #include "game/Reactions.h"
 #include "game/Knocks.h"
 #include "game/Party.h"
+#include "game/Pings.h"
 #include "game/PlayerHits.h"
 #include "game/Shots.h"
 #include "game/StandInPeace.h"
@@ -340,6 +341,7 @@ namespace Session
 					Knocks::Started(playerId);
 					Party::Started();
 					MapShare::Started();
+					Pings::Started(playerId);
 					Pickups::Welcomed(playerId);  // ... and what players took from the world: the server sends what it holds
 					Traps::Welcomed(playerId);    // ... and its traps: the server sends what it holds
 					logs::info("Session: in the session as player {} (the host is player {}){}", playerId, hostId,
@@ -371,6 +373,7 @@ namespace Session
 					Downed::Left(msg->playerId);
 					Knocks::Left(msg->playerId);
 					Party::Left(msg->playerId);
+					Pings::Left(msg->playerId);
 					LooseObjects::Left(msg->playerId);
 					Conversations::Left(msg->playerId);
 					QuestSync::PlayerLeft(msg->playerId);
@@ -500,6 +503,16 @@ namespace Session
 			case Protocol::MessageType::kTrip:
 				if (const auto msg = Protocol::DecodeTrip(a_data); msg && msg->traveller != playerId) {
 					TravelTogether::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kPing:
+				if (const auto msg = Protocol::DecodePing(a_data); msg && names.contains(msg->playerId)) {
+					Pings::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kWaypoint:
+				if (const auto msg = Protocol::DecodeWaypoint(a_data); msg && names.contains(msg->playerId)) {
+					Pings::Heard(*msg);
 				}
 				break;
 			case Protocol::MessageType::kRemoteActions:
@@ -817,6 +830,7 @@ namespace Session
 			FriendMarkers::Clear();
 			MapShare::Clear();
 			TravelTogether::Clear();
+			Pings::Clear();
 			Pickups::Clear();   // what was taken out of this world stays out: this world's now
 			Traps::Clear();     // what was made here stays made: this world's now
 			Reset();
@@ -1076,6 +1090,8 @@ namespace Session
 			MapShare::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("TravelTogether::Frame");
 			TravelTogether::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Pings::Frame");
+			Pings::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("LooseObjects::Frame");
 			LooseObjects::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Bodies::Frame");

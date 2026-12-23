@@ -152,6 +152,9 @@ namespace
 		case V::kPut:
 		case V::kSit:
 		case V::kSay:
+		case V::kPing:
+		case V::kWaypoint:
+		case V::kNoWaypoint:
 		case V::kFailQuest:
 		case V::kQuestStage:
 		case V::kAct:
@@ -770,6 +773,23 @@ int main(int argc, char* argv[])
 				Net::Send(peer, Protocol::Encode(line), true);
 			}
 			break;
+		case V::kPing:
+			{
+				Protocol::Ping ping{ .cell = cell, .worldspace = cell ? 0 : worldspace, .x = walker.at.x, .y = walker.at.y, .z = walker.at.z };
+				ping.target = a_action.player != 0 ? a_action.player : a_action.ref;
+				ping.kind = a_action.player != 0 ? Protocol::PingKind::kPlayer : a_action.ref != 0 ? Protocol::PingKind::kThing : Protocol::PingKind::kSpot;
+				Net::Send(peer, Protocol::Encode(ping), true);
+			}
+			break;
+		case V::kWaypoint:
+			{
+				const auto at = a_action.points.empty() ? BotScript::Point{ walker.at.x, walker.at.y, walker.at.z } : a_action.points.front();
+				Net::Send(peer, Protocol::Encode(Protocol::Waypoint{ .worldspace = worldspace, .x = at.x, .y = at.y, .z = at.z }), true);
+			}
+			break;
+		case V::kNoWaypoint:
+			Net::Send(peer, Protocol::Encode(Protocol::Waypoint{}), true);
+			break;
 		case V::kFailQuest:
 			for (const auto& packet : Protocol::Batches({ { a_action.ref, Protocol::QuestEntry::kFailed, 0, 0 } }, Protocol::MessageType::kQuests)) {
 				Net::Send(peer, packet, true);
@@ -1052,6 +1072,21 @@ int main(int argc, char* argv[])
 							auto& lines = heardLines[msg->speaker];
 							lines += std::format(" {:08X}", hash);
 							std::cout << std::format("heard {:08X} say {}:{}", msg->speaker, lines.size() / 9, lines) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kPing:
+						if (const auto msg = Protocol::DecodePing(data)) {
+							std::cout << std::format("ping from player {}: {} {:X} cell {:08X} world {:08X} at {:.0f},{:.0f},{:.0f}", msg->playerId,
+											 msg->kind == Protocol::PingKind::kSpot ? "spot" : msg->kind == Protocol::PingKind::kPlayer ? "player" : "thing", msg->target, msg->cell,
+											 msg->worldspace, msg->x, msg->y, msg->z)
+									  << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kWaypoint:
+						if (const auto msg = Protocol::DecodeWaypoint(data)) {
+							std::cout << (msg->worldspace == 0 ? std::format("waypoint of player {}: none", msg->playerId) :
+																 std::format("waypoint of player {}: world {:08X} at {:.0f},{:.0f},{:.0f}", msg->playerId, msg->worldspace, msg->x, msg->y, msg->z))
+									  << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kRemoteTraps:
