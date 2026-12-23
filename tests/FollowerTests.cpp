@@ -2,12 +2,14 @@
 
 #include "FollowerBook.h"
 #include "FormTranslate.h"
+#include "NpcBook.h"
 #include "ServerFixture.h"
 #include "game/FollowerRules.h"
 
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 // Followers (docs/DESIGN.md, "Followers"): one owner each (the server's book), a second player's waits instead of going
@@ -190,6 +192,7 @@ TEST("followers: only the owner's game takes a follower over as its own")
 	};
 	// Cid's game has her near, no more. Ben's has her as Ben's follower too: hers is Ada's, so it can't take her over.
 	CHECK(claim(3, Why::kHave) == 3u);
+	std::this_thread::sleep_for(NpcBook::TAKEOVER_COOLDOWN + 200ms);  // it just came to Cid's: nobody takes it over before
 	CHECK(claim(2, Why::kFollower) == 3u);
 	CHECK(claim(1, Why::kFollower) == 1u);
 }
