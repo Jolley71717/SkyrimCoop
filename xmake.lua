@@ -44,6 +44,9 @@ add_requires("enet v1.3.18")  -- pinned: a new enet release must not slip into a
 -- project directory, and the .pdb is referred to by name only
 if is_plat("windows") then
     add_cxxflags("/d1trimfile:" .. os.projectdir():gsub("/", "\\") .. "\\", { force = true })
+    -- common/Server.cpp has more template instances than an object file holds sections for (C1128). It changes the
+    -- object files' format alone, nothing in what is linked from them.
+    add_cxxflags("/bigobj", { force = true })
     add_ldflags("/PDBALTPATH:%_PDB%", { force = true })
     add_shflags("/PDBALTPATH:%_PDB%", { force = true })
 end
