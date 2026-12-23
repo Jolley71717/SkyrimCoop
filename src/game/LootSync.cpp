@@ -816,6 +816,7 @@ namespace LootSync
 				break;
 			case LootRules::Ledger::Heard::kOwn:
 				++counts.own;
+				ledger.Reached(a_heard);
 				// Our put, numbered: a friend's emptied marker as of before it keeps it.
 				if (move.Puts() && move.holderId != 0) {
 					taken.Put(move.holderId, move.itemId, move.count, move.number);
@@ -877,7 +878,7 @@ namespace LootSync
 			}
 			const auto ref = Find(move.holderId);
 			const auto item = RE::TESForm::LookupByID<RE::TESBoundObject>(move.itemId);
-			if (!ref || !item || !LootRules::Countable(Loaded(ref), HolderOf(ref))) {
+			if (!ref || !item || !LootRules::Countable(Loaded(ref), HolderOf(ref), move.Pocket())) {
 				return std::nullopt;
 			}
 			(void)ref->GetInventoryChanges();  // its roll, as in Make

@@ -977,13 +977,16 @@ namespace
 		static void Does(Game& a_game, const LootEntry& a_move, Ledger::Heard a_what)
 		{
 			auto& w = a_game.world;
+			if (a_what == Ledger::Heard::kOwn) {
+				a_game.ledger.Reached(a_move);
+			}
 			if (a_what == Ledger::Heard::kOwn && a_move.Puts()) {
 				a_game.taken.Put(CHEST, ITEM, a_move.count, a_move.number);
 			}
 			if (a_what != Ledger::Heard::kMake) {
 				return;
 			}
-			if (w.alive) {
+			if (w.alive && !a_move.Pocket()) {
 				w.waiting.push_back(a_move);
 				return;
 			}
@@ -1084,9 +1087,9 @@ namespace
 		{
 			const auto from = log.StartFor(a_ask.logId, a_ask.from);
 			const auto steps = a_game.ledger.CatchUp(log.From(from), { .ask = a_ask.ask, .logId = log.Id(), .from = from, .next = log.Next() }, a_game.id,
-				[&](const LootEntry&) {
+				[&](const LootEntry& a_move) {
 					const Holder holder{ .kind = a_game.world.alive ? HolderKind::kActor : HolderKind::kContainer };
-					return Countable(loaded, holder) ? std::optional<std::int64_t>{ a_game.world.chest } : std::nullopt;
+					return Countable(loaded, holder, a_move.Pocket()) ? std::optional<std::int64_t>{ a_game.world.chest } : std::nullopt;
 				});
 			REQUIRE(steps);
 			for (const auto& step : *steps) {
@@ -1637,6 +1640,10 @@ TEST("loot rules: what a holder has is counted where its place is loaded, never 
 	CHECK(Countable(true, chest));
 	CHECK(Countable(true, body));
 	CHECK(!Countable(true, living));
+	// ... but for what goes out of their pockets, or into them: that is made while they live.
+	CHECK(Countable(true, living, true));
+	CHECK(Countable(true, body, true));
+	CHECK(!Countable(false, living, true));
 	CHECK(!Countable(false, chest));
 	CHECK(!Countable(false, body));
 }
@@ -2048,4 +2055,154 @@ TEST("loot: our own first move at a friend's spawn's copy is not given to it aga
 	CHECK(book.Add(LootEntry{ .holderId = key.first, .itemId = 0x0F, .count = 1, .spawner = key.second, .kind = LootEntry::kTake }, 0xFF000D7Au));
 	CHECK(book.Sync(key, 0xFF000D7Au).empty());
 	CHECK(book.Sync(key, 0xFF000D91u).size() == 1u);
+}
+
+// ---- a save of a session that is over ----
+
+TEST("loot and saves: saved with a put on its way, and a new session since: what was there is counted with the put, at every load")
+{
+	for (const bool friends : { false, true }) {
+		Looting s{ 0, 5 };
+		s.lostOnTheWay = true;
+		s.Puts(s.us, 5);
+		const auto save = s.Saves(s.us);
+		s.lostOnTheWay = false;
+		s.log.Restart(78);
+		s.them.world.chest = 5;  // the friend's world has it: they heard it before the end
+		s.Joins(s.them);
+		s.Loads(s.us, save);
+		REQUIRE(s.us.world.chest == 5);
+		s.Takes(friends ? s.them : s.us, 3);
+		REQUIRE(s.Same());
+		s.Loads(s.us, save);
+		CHECK(s.us.told.size() == (friends ? 0u : 1u));
+		CHECK(s.us.world.chest == (friends ? 2 : 5));
+		CHECK(s.Same());
+		CHECK(s.All() == 10);
+	}
+}
+
+// ---- a friend's emptied marker, and a put of ours after it ----
+
+TEST("loot and saves: put into a chest a friend had just emptied, saved before we heard of it: still there once loaded in the same run")
+{
+	for (const bool arrived : { true, false }) {
+		Looting s{ 3, 5 };
+		auto&   us = s.us;
+		// They take all of it and say so; nobody has heard yet.
+		s.lostOnTheWay = true;
+		s.Takes(s.them, 3);
+		REQUIRE(s.SaysEmpty(s.them));
+		s.busy = !arrived;
+		s.Puts(us, 5);  // goes out before we hear, or not at all
+		const auto save = s.Saves(us);
+		CHECK(save.mark.next == 1);
+		s.lostOnTheWay = s.busy = false;
+		s.Joins(s.them);  // their echoes reach them before anything of ours does
+		s.Loads(us, save);
+		CHECK(us.world.chest == 5);
+		CHECK(us.world.bags == 0);
+		CHECK(us.told.empty());
+		CHECK(s.Same());
+		CHECK(s.All() == 13);  // 3, and 5 in each one's bags as it began
+	}
+}
+
+TEST("loot and saves: emptied twice before our put in the log, and once after it by one who had not heard of it: the put stays")
+{
+	Looting s{ 3, 5 };
+	s.lostOnTheWay = true;
+	s.Takes(s.them, 3);
+	REQUIRE(s.SaysEmpty(s.them));
+	s.them.world.chest = 2;  // some they put there and took out again, and said so once more
+	s.Takes(s.them, 2);
+	s.them.empty.Clear();
+	REQUIRE(s.SaysEmpty(s.them));
+	s.Puts(s.us, 5);
+	s.them.world.chest = 1;
+	s.Takes(s.them, 1);
+	s.them.empty.Clear();
+	REQUIRE(s.SaysEmpty(s.them));
+	const auto save = s.Saves(s.us);
+	s.lostOnTheWay = false;
+	s.Loads(s.us, save);
+	CHECK(s.us.world.chest >= 2);  // the three they took beyond what was there came out of it, never the marker
+	CHECK(s.us.world.bags == 0);
+	CHECK(s.us.ledger.PutsOut(Looting::CHEST, Looting::ITEM) == 0);  // all reached
+}
+
+TEST("loot and saves: put into a chest a friend had just emptied, and the connection lost before we heard of either: still there after the return")
+{
+	Looting s{ 3, 5 };
+	s.lostOnTheWay = true;
+	s.Takes(s.them, 3);
+	REQUIRE(s.SaysEmpty(s.them));
+	s.Puts(s.us, 5);
+	s.lostOnTheWay = false;
+	s.Joins(s.them);
+	s.Joins(s.us);
+	CHECK(s.us.world.chest == 5);
+	CHECK(s.us.world.bags == 0);
+	CHECK(s.Same());
+	CHECK(s.All() == 13);
+}
+
+TEST("loot and saves: a ledger that can't be read, and a put of ours the session never got: a friend's emptied marker leaves it")
+{
+	Looting s{ 3, 5 };
+	s.lostOnTheWay = true;
+	s.Takes(s.them, 3);
+	REQUIRE(s.SaysEmpty(s.them));
+	s.busy = true;
+	s.Puts(s.us, 5);
+	auto save = s.Saves(s.us);
+	s.lostOnTheWay = s.busy = false;
+	save.mark = {};
+	s.Joins(s.them);
+	Looting::Restarts(s.us);
+	s.Reads(s.us, save, false);
+	s.us.ledger.Begin();
+	s.CatchesUp(s.us);
+	CHECK(s.us.told.empty());
+	CHECK(s.us.world.chest == 5);
+	CHECK(s.All() == 13);
+}
+
+TEST("loot and saves: a friend and we robbed the same living person of the last of it: a load from before gives it back to nobody twice")
+{
+	Looting s{ 1, 0 };
+	s.us.world.alive = s.them.world.alive = true;
+	const auto save = s.Saves(s.us);
+	s.lostOnTheWay = true;
+	s.Takes(s.us, 1, LootEntry::kPick);
+	s.Takes(s.them, 1, LootEntry::kPick);
+	s.lostOnTheWay = false;
+	s.Joins(s.them);
+	s.Loads(s.us, save);
+	CHECK(s.us.told.empty());
+	CHECK(s.us.world.chest == 0);
+	CHECK(s.us.world.bags == 0);
+	CHECK(s.them.world.bags == 1);
+	CHECK(s.Same());
+	CHECK(s.All() == 1);
+}
+
+TEST("loot and saves: robbed by us, then killed and looted by a friend, and alive again in our save: their take waits whole for the death")
+{
+	Looting s{ 3, 0 };
+	s.us.world.alive = s.them.world.alive = true;
+	const auto save = s.Saves(s.us);
+	s.Takes(s.us, 1, LootEntry::kPick);
+	CHECK(s.them.world.chest == 2);
+	Looting::Dies(s.them, 5);  // what the death adds
+	s.Takes(s.them, 7);
+	s.Loads(s.us, save);
+	REQUIRE(s.us.world.waiting.size() == 1);
+	CHECK(s.us.world.waiting[0].count == 7);
+	CHECK(s.us.world.chest == 3);
+	REQUIRE(s.us.told.size() == 1);  // our one is back with them there too
+	CHECK(s.them.world.chest == 1);
+	Looting::Dies(s.us, 5);
+	CHECK(s.us.world.chest == 1);
+	CHECK(s.Same());
 }

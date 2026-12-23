@@ -12,6 +12,7 @@
 #include <list>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -252,10 +253,11 @@ namespace LootRules
 	}
 
 	// Whether what a holder holds here now says what it holds for the session (Ledger::CatchUp counts by it): not while its
-	// place is not loaded, and not an actor alive here, whose death adds to what it carries. Moves at both wait.
-	[[nodiscard]] constexpr bool Countable(bool a_loaded, const Holder& a_holder)
+	// place is not loaded, and not an actor alive here, whose death adds to what it carries. Moves at both wait. But what goes
+	// out of a living person's pockets or into them (a_pocket) is made while they live, out of what they have now.
+	[[nodiscard]] constexpr bool Countable(bool a_loaded, const Holder& a_holder, bool a_pocket = false)
 	{
-		return a_loaded && HolderScope(a_holder, false) != Scope::kLiving;
+		return a_loaded && HolderScope(a_holder, false, a_pocket) != Scope::kLiving;
 	}
 
 	// ---- the ledger ---------------------------------------------------------------------------------------------------
@@ -319,7 +321,8 @@ namespace LootRules
 		// A load (from its co-save; {0, 1} when it held none) or a new game: the world is that one now. A catch-up still
 		// coming was asked for the world before: void. Our moves still out were made in the world before: this world
 		// lacks them (kUndone), but for those that were out as this save was made (a_stillOut, SaveBook): it holds
-		// them. a_known false: the save's ledger could not be read, so which of our moves it holds is not known: none is undone.
+		// them. a_known false: the save's ledger could not be read, so which of our moves it holds is not known: none is undone,
+		// and a friend's emptied marker in the catch-up takes nothing.
 		void Loaded(Mark a_mark, const std::vector<LootEntry>& a_stillOut = {}, Clock::time_point a_now = {}, bool a_known = true)
 		{
 			mark = a_mark.next == 0 ? Mark{ a_mark.logId, 1 } : a_mark;
@@ -327,6 +330,7 @@ namespace LootRules
 			askDue = false;
 			known = a_known;
 			undone.clear();
+			coming.clear();
 			std::erase_if(out, [](const OutMove& a_out) { return a_out.unsent; });  // nobody was told: nothing to undo
 			for (auto& o : out) {
 				o.before = true;
@@ -393,7 +397,8 @@ namespace LootRules
 			}
 			mark.next = a_move.number + 1;
 			if (!ours) {
-				return Heard::kMake;
+				// What is left there may be a put of ours that the session never got: rather there twice than gone.
+				return !known && a_ask != 0 && a_move.kind == LootEntry::kEmptied ? Heard::kHad : Heard::kMake;
 			}
 			if (mine == Mine::kNow || (mine == Mine::kNone && (a_ask == 0 || !known))) {
 				return Heard::kOwn;
@@ -436,16 +441,19 @@ namespace LootRules
 				undone.clear();  // of a session that is over
 			}
 			mark.next = (std::min)(mark.next, a_msg.from);
-			// Our moves out were made here already, and come at their own place in the log, or after it.
+			// Our moves out were made here already, and come at their own place in the log, or after it. One sent to another
+			// session comes in this log nowhere: what it did is in what a holder has from the start.
 			std::map<Key, std::int64_t> ahead;
 			for (const auto& o : out) {
-				if (!o.before && o.move.itemId != 0) {
+				if (!o.before && (same || o.unsent) && o.move.itemId != 0) {
 					ahead[KeyOf(o.move)] += o.move.Puts() ? -std::int64_t{ o.move.count } : std::int64_t{ o.move.count };
 				}
 			}
 			std::map<Key, std::optional<std::int64_t>> held;
+			std::set<Key>                              pocketed;  // counted for moves through pockets alone
 			std::vector<Step>                          steps;
 			steps.reserve(a_moves.size());
+			coming.clear();
 			for (const auto& move : a_moves) {
 				Step step{ move, Take(move, a_msg.ask, a_ourId) };
 				if (move.kind != LootEntry::kEmptied && move.holderId != 0 && move.itemId != 0) {
@@ -457,8 +465,16 @@ namespace LootRules
 							*now += it->second;
 						}
 						have = held.emplace(key, now).first;
+						if (move.Pocket()) {
+							pocketed.insert(key);
+						}
+					} else if (!move.Pocket() && pocketed.erase(key) != 0 && !a_have(move)) {
+						have->second.reset();  // they died since, and are alive here: what the death adds is not in the count
 					}
 					Follow(step, have->second);
+				}
+				if (step.what == Heard::kOwn && move.Puts()) {
+					coming.push_back(move);
 				}
 				steps.push_back(step);
 			}
@@ -595,7 +611,15 @@ namespace LootRules
 			}
 		}
 
-		// How many of a_item our player put into a_holder in this world that the session has not numbered yet.
+		// A move of ours in a catch-up is reached, as its steps are made one after the other. Until then a put of ours counts as
+		// on its way (PutsOut): a friend's emptied marker before it in the log was said without it.
+		void Reached(const LootEntry& a_move)
+		{
+			std::erase_if(coming, [&](const LootEntry& a_put) { return a_put.number == a_move.number; });
+		}
+
+		// How many of a_item our player put into a_holder in this world that the session has not numbered yet, or that the
+		// catch-up being made has further on.
 		[[nodiscard]] std::uint32_t PutsOut(std::uint32_t a_holder, std::uint32_t a_item) const
 		{
 			std::int64_t n = 0;
@@ -603,6 +627,9 @@ namespace LootRules
 				if (!o.before && !o.lost && o.move.Puts() && o.move.holderId == a_holder && o.move.itemId == a_item) {
 					n += o.move.count;
 				}
+			}
+			for (const auto& put : coming) {
+				n += put.holderId == a_holder && put.itemId == a_item ? std::int64_t{ put.count } : 0;
 			}
 			return Most(n);
 		}
@@ -710,6 +737,7 @@ namespace LootRules
 		std::map<Key, Sum>  undone;
 		Mark                mark;
 		std::deque<OutMove> out;
+		std::vector<LootEntry> coming;       // our puts of the catch-up being made that are not reached yet
 		std::uint32_t       ask = 0;         // this world's newest ask (0: none yet)
 		bool                asking = false;  // ... its catch-up not done: moves passed on are held
 		bool                askDue = false;  // ... and not sent yet
