@@ -247,6 +247,9 @@ namespace Protocol
 	// 49: pings and shared waypoints (docs/DESIGN.md "Pings and shared waypoints"): the spot, the actor or the thing a player
 	//    points out (kPing), and the custom marker each player has on their own map (kWaypoint), which the server keeps for
 	//    whoever joins.
+	// 49: sleep and wait together (kRestAsk to kRestState, message types 200-204; docs/DESIGN.md "Sleep and wait together"):
+	//    a player who would sleep or wait asks the others for a number of hours; the hours pass, by the one session clock,
+	//    only once everyone has agreed, and the clock's owner is told how many passed.
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -458,6 +461,11 @@ namespace Protocol
 		kJoinWait = 186,          // server -> one who wants to join: the host is asked; a welcome or a refusal follows
 		kJoinRequests = 187,      // server -> the host's own game: who waits for the host's answer, all of them, on each change
 		kJoinAnswer = 188,        // the host's own game -> server: let one in, turn them away, or ban them
+		kRestAsk = 200,     // client -> server, reliable: our player would sleep or wait this many hours: ask the others
+		kRestAnswer = 201,  // client -> server, reliable: our player's yes or no to the ask that stands (the asker's no gives it up)
+		kRestSelf = 202,    // client -> server, reliable: what keeps our player from it now (a fight, a talk...), while an ask stands
+		kRestDo = 203,      // client -> server, reliable: our player's rest began or ended, or our game moved the session's clock by it
+		kRestState = 204,   // server -> each game, reliable: the ask as it stands, all of it, at every change (and to a joiner)
 		kPing = 205,       // both ways, reliable: a player points something out; the server names who (never kept)
 		kWaypoint = 206,   // both ways, reliable: a player's own custom map marker, placed, moved or gone; the server names whose
 		kChat = 210,              // client -> server, reliable: a line our player typed, to the whole session
@@ -8797,6 +8805,264 @@ namespace Protocol
 		}
 		return out;
 	}
+
+	// ---- sleep and wait together (protocol 49; docs/DESIGN.md, "Sleep and wait together") --------------------------
+
+	inline constexpr std::uint8_t MAX_REST_HOURS = 24;  // the most the game's own Sleep/Wait menu lets pass at once
+
+	// A player would sleep or wait `hours` hours. Whose ask it is the server knows by the connection.
+	struct RestAsk
+	{
+		std::uint8_t hours = 0;  // 1 to MAX_REST_HOURS
+		bool operator==(const RestAsk&) const = default;
+	};
+
+	// What a player says to an ask, and what an ask's entry for that player says.
+	enum class RestWord : std::uint8_t
+	{
+		kNone = 0,     // not answered yet (never sent by a game)
+		kNo = 1,       // refused; from the asker: given up
+		kYes = 2,      // the hours may pass
+		kYesRest = 3,  // the same, and this player sleeps or waits too (the asker's own entry always says so)
+	};
+	inline constexpr std::uint8_t REST_WORDS = 4;
+
+	struct RestAnswer
+	{
+		std::uint32_t ask = 0;  // the ask's number: an answer that comes late never answers the next one
+		RestWord      word = RestWord::kNone;
+		bool operator==(const RestAnswer&) const = default;
+	};
+
+	// What keeps a player from agreed hours passing now. The hours begin only while everyone's is kFree.
+	enum class RestBlock : std::uint8_t
+	{
+		kFree = 0,
+		kFight = 1,
+		kTalk = 2,
+		kMenu = 3,     // a menu that pauses, or a scene that took the controls
+		kLoading = 4,  // a loading screen, or no world at all
+		kDown = 5,     // brought down, or dead (the server knows a down by itself: kDowned)
+		kUnknown = 6,  // that game has not said (never sent by a game)
+	};
+	inline constexpr std::uint8_t REST_BLOCKS = 7;
+
+	struct RestSelf
+	{
+		RestBlock block = RestBlock::kFree;
+		bool operator==(const RestSelf&) const = default;
+	};
+
+	struct RestDo
+	{
+		enum What : std::uint8_t
+		{
+			kBegun = 0,   // our player's Sleep/Wait menu is up, by the ask everyone agreed to
+			kDone = 1,    // it shut: `hours` passed there (0: cancelled)
+			kPassed = 2,  // the clock's owner: the session's clock has moved by the hours of kRestState's kPassed
+		};
+		static constexpr std::uint8_t WHAT_MAX = kPassed;
+
+		std::uint32_t ask = 0;
+		std::uint8_t  what = kBegun;
+		float         hours = 0.0f;  // kDone only; the server takes no more than the hours agreed
+		bool operator==(const RestDo&) const = default;
+	};
+
+	// The ask as it stands.
+	struct RestState
+	{
+		enum Phase : std::uint8_t
+		{
+			kAsking = 0,   // not everyone has agreed, or someone who has is not free yet
+			kOpen = 1,     // everyone agreed and is free: who rests may begin
+			kResting = 2,  // someone sleeps or waits
+			kPassed = 3,   // over: `passed` hours went by, `by` moves the session's clock (its owner)
+			kEnded = 4,    // over, and no hours passed: `end` says why
+		};
+		static constexpr std::uint8_t PHASE_MAX = kEnded;
+
+		enum End : std::uint8_t
+		{
+			kNotEnded = 0,
+			kRefused = 1,   // `by` said no
+			kNoAnswer = 2,  // not everyone agreed (or was free) in time
+			kGivenUp = 3,   // by the asker
+			kLeft = 4,      // the asker left the session
+			kUnused = 5,    // everyone agreed, and nobody slept or waited
+			kTooSoon = 6,   // to the asker alone: this ask was not taken (ask 0); again in `seconds`
+		};
+		static constexpr std::uint8_t END_MAX = kTooSoon;
+
+		struct Entry
+		{
+			std::uint32_t player = 0;
+			RestWord      word = RestWord::kNone;
+			RestBlock     block = RestBlock::kFree;
+			bool operator==(const Entry&) const = default;
+		};
+
+		std::uint32_t      ask = 0;
+		std::uint32_t      asker = 0;
+		std::uint8_t       hours = 0;
+		std::uint8_t       phase = kAsking;
+		std::uint8_t       end = kNotEnded;
+		std::uint32_t      by = 0;
+		float              passed = 0.0f;   // kPassed only: above 0, at most `hours`
+		std::uint16_t      seconds = 0;     // what is left of the ask's time
+		std::vector<Entry> players;         // everyone in the session, the asker too; at most MAX_PLAYERS
+		bool operator==(const RestState&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const RestAsk& a_msg)
+	{
+		Writer w{ MessageType::kRestAsk };
+		w.U8(a_msg.hours);
+		return w.Data();
+	}
+
+	// None for no hours or more than the game lets pass at once.
+	inline std::optional<RestAsk> DecodeRestAsk(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const RestAsk msg{ r.U8() };
+		if (!r.AtEnd() || msg.hours == 0 || msg.hours > MAX_REST_HOURS) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const RestAnswer& a_msg)
+	{
+		Writer w{ MessageType::kRestAnswer };
+		w.U32(a_msg.ask);
+		w.U8(static_cast<std::uint8_t>(a_msg.word));
+		return w.Data();
+	}
+
+	// None for an answer to no ask, or one that says nothing.
+	inline std::optional<RestAnswer> DecodeRestAnswer(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		RestAnswer msg;
+		msg.ask = r.U32();
+		const auto word = r.U8();
+		if (!r.AtEnd() || msg.ask == 0 || word == 0 || word >= REST_WORDS) {
+			return std::nullopt;
+		}
+		msg.word = static_cast<RestWord>(word);
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const RestSelf& a_msg)
+	{
+		Writer w{ MessageType::kRestSelf };
+		w.U8(static_cast<std::uint8_t>(a_msg.block));
+		return w.Data();
+	}
+
+	// None for a block no game says (kUnknown is the server's).
+	inline std::optional<RestSelf> DecodeRestSelf(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto block = r.U8();
+		if (!r.AtEnd() || block >= static_cast<std::uint8_t>(RestBlock::kUnknown)) {
+			return std::nullopt;
+		}
+		return RestSelf{ static_cast<RestBlock>(block) };
+	}
+
+	inline std::vector<std::uint8_t> Encode(const RestDo& a_msg)
+	{
+		Writer w{ MessageType::kRestDo };
+		w.U32(a_msg.ask);
+		w.U8(a_msg.what);
+		w.F32(a_msg.hours);
+		return w.Data();
+	}
+
+	// None for no ask, an unknown word, hours that are no number or below 0, or hours with anything but kDone. Hours past
+	// the ones agreed are read: the server takes the agreed ones of them (a wait's clock runs on a little).
+	inline std::optional<RestDo> DecodeRestDo(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		RestDo msg;
+		msg.ask = r.U32();
+		msg.what = r.U8();
+		msg.hours = r.F32();
+		if (!r.AtEnd() || msg.ask == 0 || msg.what > RestDo::WHAT_MAX || !std::isfinite(msg.hours) || msg.hours < 0.0f || (msg.what != RestDo::kDone && msg.hours != 0.0f)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const RestState& a_msg)
+	{
+		Writer w{ MessageType::kRestState };
+		w.U32(a_msg.ask);
+		w.U32(a_msg.asker);
+		w.U8(a_msg.hours);
+		w.U8(a_msg.phase);
+		w.U8(a_msg.end);
+		w.U32(a_msg.by);
+		w.F32(a_msg.passed);
+		w.U16(a_msg.seconds);
+		const auto count = (std::min)(a_msg.players.size(), MAX_PLAYERS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.players[i].player);
+			w.U8(static_cast<std::uint8_t>(a_msg.players[i].word));
+			w.U8(static_cast<std::uint8_t>(a_msg.players[i].block));
+		}
+		return w.Data();
+	}
+
+	// None for a state that does not hold: no ask (but kTooSoon's), no asker, hours out of range, an end without its phase,
+	// passed hours without theirs or past the ones agreed: a changed server can move no game's clock by more than was asked.
+	inline std::optional<RestState> DecodeRestState(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		RestState msg;
+		msg.ask = r.U32();
+		msg.asker = r.U32();
+		msg.hours = r.U8();
+		msg.phase = r.U8();
+		msg.end = r.U8();
+		msg.by = r.U32();
+		msg.passed = r.F32();
+		msg.seconds = r.U16();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_PLAYERS) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count; ++i) {
+			RestState::Entry entry;
+			entry.player = r.U32();
+			const auto word = r.U8();
+			const auto block = r.U8();
+			if (!r.Ok() || entry.player == 0 || word >= REST_WORDS || block >= REST_BLOCKS) {
+				return std::nullopt;
+			}
+			entry.word = static_cast<RestWord>(word);
+			entry.block = static_cast<RestBlock>(block);
+			msg.players.push_back(entry);
+		}
+		if (!r.AtEnd() || msg.asker == 0 || msg.hours == 0 || msg.hours > MAX_REST_HOURS || msg.phase > RestState::PHASE_MAX || msg.end > RestState::END_MAX ||
+			(msg.phase == RestState::kEnded) != (msg.end != RestState::kNotEnded) || (msg.ask == 0) != (msg.end == RestState::kTooSoon)) {
+			return std::nullopt;
+		}
+		if (msg.phase == RestState::kPassed ? !(msg.passed > 0.0f && msg.passed <= static_cast<float>(msg.hours) && msg.by != 0) : msg.passed != 0.0f) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t MAX_REST_STATE_SIZE = 1 + 4 + 4 + 1 + 1 + 1 + 4 + 4 + 2 + 1 + MAX_PLAYERS * (4 + 1 + 1);
 
 	// ---- load orders ---------------------------------------------------------------
 

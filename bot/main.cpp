@@ -435,6 +435,12 @@ int main(int argc, char* argv[])
 	float                               clockFrom = 0;  // the hour it began at
 	Clock::time_point                   clockAt{};
 	auto                                nextClock = started;
+	// sleep and wait together: the ask last heard (its number), and what keeps its player
+	std::uint32_t       restAsk = 0;
+	bool                restStands = false;  // ... and nobody's hours have passed or been refused: restSelf is said every 2 s
+	Clock::time_point   nextRestSelf{};
+	Protocol::RestBlock restSelf = Protocol::RestBlock::kFree;
+	Protocol::RestWord  restAll = Protocol::RestWord::kNone;  // answers each ask so (none: by the script only)
 	std::set<std::uint32_t>          watched;  // NPCs it named: their owners are printed
 	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0, lootTag = 0;
 	const std::uint32_t              run = std::random_device{}() | 1;  // PlayerHits::run: this run's own number
@@ -1156,6 +1162,24 @@ int main(int argc, char* argv[])
 			break;
 		case V::kEarnXp:
 			Net::Send(peer, Protocol::Encode(Protocol::SkillShare{ 0, a_action.value }), true);
+		case V::kRest:
+			Net::Send(peer, Protocol::Encode(Protocol::RestAsk{ static_cast<std::uint8_t>(a_action.value) }), true);
+			break;
+		case V::kRestAnswer:
+			Net::Send(peer, Protocol::Encode(Protocol::RestAnswer{ restAsk, static_cast<Protocol::RestWord>(a_action.flags) }), true);
+			break;
+		case V::kRestAll:
+			restAll = static_cast<Protocol::RestWord>(a_action.flags);
+			break;
+		case V::kRestSelf:
+			restSelf = static_cast<Protocol::RestBlock>(a_action.flags);
+			Net::Send(peer, Protocol::Encode(Protocol::RestSelf{ restSelf }), true);
+			break;
+		case V::kRestBegin:
+			Net::Send(peer, Protocol::Encode(Protocol::RestDo{ .ask = restAsk, .what = Protocol::RestDo::kBegun }), true);
+			break;
+		case V::kRestDone:
+			Net::Send(peer, Protocol::Encode(Protocol::RestDo{ .ask = restAsk, .what = Protocol::RestDo::kDone, .hours = a_action.value }), true);
 			break;
 		case V::kLeave:
 			leaving = true;
@@ -1456,6 +1480,30 @@ int main(int argc, char* argv[])
 							std::cout << std::format("player {} is {}", msg->player, msg->state == 0 ? std::string{ "up" } : msg->state == 1 ? std::format("down, {} s left", msg->secondsLeft) : std::string{ "getting up" }) << std::endl;
 							if (helps && msg->state == 1 && msg->player != playerId) {
 								Net::Send(peer, Protocol::Encode(Protocol::HelpUp{ msg->player }), true);
+							}
+						}
+						break;
+					case Protocol::MessageType::kRestState:
+						if (const auto msg = Protocol::DecodeRestState(data)) {
+							std::cout << std::format("rest ask {} by player {} hours {} phase {} end {} passed {:.2f} by {}", msg->ask, msg->asker, msg->hours, msg->phase, msg->end, msg->passed, msg->by);
+							for (const auto& entry : msg->players) {
+								std::cout << std::format(" {}:{}/{}", entry.player, static_cast<int>(entry.word), static_cast<int>(entry.block));
+							}
+							std::cout << std::endl;
+							restStands = msg->ask != 0 ? msg->phase <= Protocol::RestState::kResting : restStands;
+							if (msg->ask != 0 && std::exchange(restAsk, msg->ask) != msg->ask) {
+								nextRestSelf = now + std::chrono::seconds(2);
+								Net::Send(peer, Protocol::Encode(Protocol::RestSelf{ restSelf }), true);
+								if (restAll != Protocol::RestWord::kNone && msg->asker != playerId) {
+									Net::Send(peer, Protocol::Encode(Protocol::RestAnswer{ msg->ask, restAll }), true);
+								}
+							}
+							if (msg->phase == Protocol::RestState::kPassed && msg->by == playerId) {
+								if (clock) {
+									clockFrom += msg->passed;
+									nextClock = now;
+								}
+								Net::Send(peer, Protocol::Encode(Protocol::RestDo{ .ask = msg->ask, .what = Protocol::RestDo::kPassed }), true);
 							}
 						}
 						break;
@@ -1891,6 +1939,10 @@ int main(int argc, char* argv[])
 			for (const auto ref : talking) {
 				Net::Send(peer, Protocol::Encode(Protocol::Talk{ ref, true }), true);
 			}
+		}
+		if (restStands && now >= nextRestSelf) {
+			nextRestSelf = now + std::chrono::seconds(2);
+			Net::Send(peer, Protocol::Encode(Protocol::RestSelf{ restSelf }), true);
 		}
 		// The session's clock, as its owner's game says it: every 5 s, and at once when its weather changes.
 		if (clock && now >= nextClock) {

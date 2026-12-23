@@ -130,6 +130,13 @@
 //   allies on|off          its spawns follow it, as summons do (Allies, again every 5 s)
 //   level N [opening]      its character is level N (PlayerStatus: catch-up XP; not said until then); opening: still in Helgen
 //   earnxp XP              its use of combat skills earned that much skill XP (SkillShare: shared when the host shares it)
+//   rest HOURS             asks to sleep or wait that many hours, 1 to 24 (RestAsk; docs/DESIGN.md, "Sleep and wait together")
+//   restanswer yes|too|no  answers the ask that stands (RestAnswer; no from its asker gives it up)
+//   restall yes|too|no|off   answers each ask of another's so as it comes
+//   restself free|fight|talk|menu|loading|down   what keeps its player from now on, said with every ask (free by default)
+//   restbegin              its Sleep/Wait menu is up (RestDo; once it heard "phase 1", as a game does)
+//   restdone HOURS         ... and shut, that many hours passed there; as the clock's owner (clock) it moves its own clock by
+//                          hours everyone agreed to, by itself
 //   leave                  leaves the session (a goodbye, as a player quitting does)
 //   rejoin                 joins again, with the same identity
 //   quit                   ends the bot now (its exit code as at --seconds)
@@ -253,6 +260,12 @@ namespace BotScript
 		kAllies,
 		kLevel,
 		kEarnXp,
+		kRest,
+		kRestAnswer,
+		kRestAll,
+		kRestSelf,
+		kRestBegin,
+		kRestDone,
 		kLeave,
 		kRejoin,
 		kQuit,
@@ -271,7 +284,7 @@ namespace BotScript
 		Verb               verb = Verb::kStand;
 		std::vector<Point> points;      // at, goto (one), waypoint (one or none); path, loop (two or more... or one)
 		float              value = 0;   // earnxp: the XP; at: heading degrees; circle: radius; speed; face: degrees; jump: height; jumpevery: seconds; depth;
-		                                // hit: points; hitplayer, healplayer: magnitude; healsback: the share; clock: hour; act, react: a stagger's size; blows: the right hand's; shoot: degrees up; drop: how far it is tempered
+		                                // hit: points; hitplayer, healplayer: magnitude; healsback: the share; clock: hour; rest, restdone: hours; act, react: a stagger's size; blows: the right hand's; shoot: degrees up; drop: how far it is tempered
 		float              way = 0;     // act, react: a stagger's way, a share of a turn; blows: the left hand's
 		std::string        event;       // act, react: the graph event
 		bool               on = false;  // ready, apart, sneak, sprint, draw, swim, face (off: facing the way it goes); rolllevel: rolls the session's way; takedrops, helpall, door; level: in the opening; act, react: a size is given;
@@ -286,7 +299,7 @@ namespace BotScript
 		std::uint32_t      ammo = 0;    // shoot; drop: the enchantment's charge; rolled: the pick
 		std::uint32_t      count = 1;   // take, put, drop, shoot; queststage, questgift: the stage (questgift: item, ammo the reference, player who gave it); rules: the seconds; level, rolllevel: the level; rolled: the life
 		std::uint8_t       index = 0;   // hitplayer, healplayer: its effect; trap: its kind (Protocol::TrapKind); rules: the difficulty
-		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state; questgift: Protocol::QuestGift's
+		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state; questgift: Protocol::QuestGift's; restanswer, restall: Protocol::RestWord; restself: Protocol::RestBlock
 		std::vector<Protocol::LentItem> lent;  // use; wear: what it puts on
 		std::uint32_t      lacks = 0;   // wear: the slots of pieces from a mod no game here has, a bit each from slot 30
 		std::vector<Protocol::AliasFill> fills;  // queststart
@@ -945,6 +958,40 @@ namespace BotScript
 				return bad("allies on|off");
 			}
 			a.on = *on;
+		} else if (verb == "rest" || verb == "restdone") {
+			a.verb = verb == "rest" ? Verb::kRest : Verb::kRestDone;
+			if (n != 1 || !Float(a_words[1], a.value) || a.value < 0.0f || a.value > Protocol::MAX_REST_HOURS || (verb == "rest" && (a.value < 1.0f || a.value != std::floor(a.value)))) {
+				return bad(verb == "rest" ? "rest HOURS (1 to 24)" : "restdone HOURS (0 to 24)");
+			}
+		} else if (verb == "restanswer") {
+			a.verb = Verb::kRestAnswer;
+			constexpr std::string_view words[] = { "no", "yes", "too" };  // Protocol::RestWord, from kNo
+			const auto it = std::ranges::find(words, n == 1 ? a_words[1] : std::string_view{});
+			if (it == std::end(words)) {
+				return bad("restanswer yes|too|no");
+			}
+			a.flags = static_cast<std::uint8_t>(1 + (it - std::begin(words)));
+		} else if (verb == "restall") {
+			a.verb = Verb::kRestAll;
+			constexpr std::string_view words[] = { "off", "no", "yes", "too" };  // Protocol::RestWord
+			const auto it = std::ranges::find(words, n == 1 ? a_words[1] : std::string_view{});
+			if (it == std::end(words)) {
+				return bad("restall yes|too|no|off");
+			}
+			a.flags = static_cast<std::uint8_t>(it - std::begin(words));
+		} else if (verb == "restself") {
+			a.verb = Verb::kRestSelf;
+			constexpr std::string_view words[] = { "free", "fight", "talk", "menu", "loading", "down" };  // Protocol::RestBlock
+			const auto it = std::ranges::find(words, n == 1 ? a_words[1] : std::string_view{});
+			if (it == std::end(words)) {
+				return bad("restself free|fight|talk|menu|loading|down");
+			}
+			a.flags = static_cast<std::uint8_t>(it - std::begin(words));
+		} else if (verb == "restbegin") {
+			a.verb = Verb::kRestBegin;
+			if (n != 0) {
+				return bad("restbegin");
+			}
 		} else {
 			a_why = std::format("no verb {}", verb);
 			return std::nullopt;

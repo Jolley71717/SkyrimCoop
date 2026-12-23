@@ -1,6 +1,7 @@
 #include "game/WorldClock.h"
 
 #include "DevLine.h"
+#include "Text.h"
 #include "game/ClockRules.h"
 #include "game/LocalPlayer.h"
 #include "game/QuestFlags.h"
@@ -51,6 +52,7 @@ namespace WorldClock
 		// What a save keeps (ClockRules::SaveDays): the day count when this game joined the session or loaded in it.
 		ClockRules::SaveDays                saveDays;
 		bool                                magicInstalled = false;
+		RestSays                            rest;  // what sleeping and waiting together asks of the clock now (Rest.cpp)
 
 		RE::Calendar* Calendar()
 		{
@@ -418,12 +420,17 @@ namespace WorldClock
 			if (const auto set = follower.Advance(a_calendar->gameHour->value)) {
 				Shift(a_calendar, *set, set->hour >= ClockRules::BEFORE_MIDNIGHT ? "forward to midnight" : "forward");
 			}
-			if (!heard) {
+			if (!heard || rest.hold) {
 				return;
 			}
 			if (fresh && !follower.Moving()) {
 				fresh = false;
+				const auto lineUps = follower.lineUps;
 				if (const auto set = follower.Follow(*heard, a_calendar->gameHour->value, a_calendar->gameDaysPassed->value)) {
+					const auto hours = set->days * 24.0 + follower.Left();
+					if (ClockRules::TellMove(hours, follower.lineUps != lineUps, rest.agreed)) {
+						RE::SendHUDMessage::ShowHUDMessage(Text::Format("rest.moved", { { "hours", std::lround(hours) } }).c_str());
+					}
 					Shift(a_calendar, *set, set->days < 0.0 ? "back" : set->hour >= ClockRules::BEFORE_MIDNIGHT ? "forward to midnight" : "forward");
 				}
 			}
@@ -531,7 +538,7 @@ namespace WorldClock
 				"override={} overrideWeather={:08X} default={:08X} owner={} heard={} heardAge={:.1f} ownerHour={} ownerWeather={:08X} offset={} moving={:.3f} reports={} lineUps={} hourSets={} "
 				"backSets={} midnightSteps={} forced={} eased={} held={} scaleSets={} scaleBacks={} place={:08X} waiting={} waits={} mq101={} canMove={} "
 				"pinned={} pins={} pinReleases={} saveUnpins={} magic={} magicWindows={} magicSkipped={} asks={} askReleases={} magicAsked={:08X} asked={:08X} askedBy={} askSets={} askIgnored={} "
-				"askLetGo={} joinedDays={} fading={:08X}",
+				"askLetGo={} joinedDays={} fading={:08X} passLeft={:.3f} restHold={} restQuiet={}",
 				Ready() ? 1 : 0, opening.holds ? 1 : 0, c->gameHour->value, c->gameDaysPassed->value, c->rawDaysPassed, c->midnightsPassed,
 				c->gameDay ? c->gameDay->value : 0.0f, c->gameMonth ? c->gameMonth->value + 1.0f : 0.0f, c->timeScale->value,
 				kept ? std::format("{:.2f}", *kept) : std::string{ "-" }, here.outside ? 1 : 0, here.worldspace, here.weather, here.overridden ? 1 : 0, here.overrideWeather, here.defaultWeather,
@@ -542,7 +549,7 @@ namespace WorldClock
 				opening.found ? std::format("{}/{}/{}", opening.running ? "running" : "stopped", opening.completed ? "completed" : "open", opening.stage) : std::string{ "-" },
 				opening.canMove ? 1 : 0, here.pinned ? 1 : 0, weather.pins, weather.releases, saveUnpins, magic.Watching() ? 1 : 0, magic.windows, castsSkipped.load(std::memory_order_relaxed), magic.asks, magic.releases, magic.Asked().value_or(0),
 				keeper.Weather(), keeper.By(), keeper.sets, keeper.ignored, keeper.releases,
-				saveDays.joined ? std::format("{:.3f}", *saveDays.joined) : std::string{ "-" }, Fading());
+				saveDays.joined ? std::format("{:.3f}", *saveDays.joined) : std::string{ "-" }, Fading(), follower.Agreed(), rest.hold ? 1 : 0, rest.quiet ? 1 : 0);
 		}
 	}
 
@@ -552,6 +559,8 @@ namespace WorldClock
 		heard.reset();
 		fresh = false;
 		follower.Rebaseline();
+		follower.Pass(0.0);
+		rest = {};
 		weather.Reset();
 		reporter.Reset();  // ours goes on the first tick in the world
 		waitGate.Reset();
@@ -618,7 +627,7 @@ namespace WorldClock
 		}
 		magic.Seen(HereSky());  // the sky as this tick leaves it: what a cast next tick is compared with
 		const auto ours = Ours(calendar);
-		if (reporter.Due(now, ours)) {
+		if (!rest.quiet && reporter.Due(now, ours)) {
 			reporter.Sent(now, ours);
 			++reports;
 			a_send(Protocol::Encode(ours));
@@ -636,6 +645,7 @@ namespace WorldClock
 			return;
 		}
 		heard = a_clock;
+		follower.Pass(0.0);  // another game's is the session's clock: agreed hours are that game's to move
 		heardAt = Clock::now();
 		fresh = true;
 		++heardCount;
@@ -775,9 +785,71 @@ namespace WorldClock
 		fresh = false;
 		ourId = 0;
 		follower.Rebaseline();
+		follower.Pass(0.0);
+		rest = {};
 		waitGate.Reset();
 		weather.Reset();
 		reporter.Reset();
+	}
+
+	std::optional<double> Days()
+	{
+		const auto calendar = LocalPlayer::InWorld() ? Calendar() : nullptr;
+		return calendar ? std::optional{ static_cast<double>(calendar->gameDaysPassed->value) } : std::nullopt;
+	}
+
+	void Rest(const RestSays& a_says)
+	{
+		if (rest.hold && !a_says.hold) {
+			fresh = heard.has_value();  // followed again from here
+		}
+		rest = a_says;
+	}
+
+	void Pass(double a_hours)
+	{
+		follower.Pass(a_hours);
+		logs::info("Clock: {:.2f} hours everyone agreed to pass: the session's clock, ours, moves by them", a_hours);
+	}
+
+	double PassLeft()
+	{
+		return follower.Agreed();
+	}
+
+	double Hour()
+	{
+		const auto calendar = LocalPlayer::InWorld() ? Calendar() : nullptr;
+		return calendar ? calendar->gameHour->value : 0.0;
+	}
+
+	bool Follows()
+	{
+		return heard.has_value();
+	}
+
+	std::optional<double> Ahead(double a_rested)
+	{
+		const auto calendar = LocalPlayer::InWorld() ? Calendar() : nullptr;
+		return heard && calendar ? std::optional{ follower.Ahead(*heard, calendar->gameHour->value, calendar->gameDaysPassed->value, a_rested) } : std::nullopt;
+	}
+
+	bool TakeBack(double a_hours)
+	{
+		const auto calendar = LocalPlayer::InWorld() ? Calendar() : nullptr;
+		if (!calendar) {
+			return false;
+		}
+		const auto set = ClockRules::TakeBack(calendar->gameHour->value, a_hours);
+		if (set && heard) {
+			return true;  // a follower's wait is undone by the following
+		}
+		if (!set) {
+			logs::warn("Clock: {:.2f} hours of our own sleep or wait nobody agreed to cannot be taken back across midnight: they stay", a_hours);
+			return false;
+		}
+		Shift(calendar, *set, "back, our own sleep or wait was not agreed to,");
+		return true;
 	}
 
 	bool Install()

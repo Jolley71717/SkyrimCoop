@@ -42,6 +42,7 @@
 #include "game/QuestSync.h"
 #include "game/RaceMenu.h"
 #include "game/RemotePlayers.h"
+#include "game/Rest.h"
 #include "game/Riding.h"
 #include "game/Changes.h"
 #include "game/ControlsBack.h"
@@ -217,6 +218,7 @@ namespace
 		QuestSync::AfterLoad();
 		QuestRewards::AfterLoad();
 		WorldClock::AfterLoad();
+		Rest::AfterLoad();
 		Conversations::AfterLoad();
 		LootSync::AfterLoad();
 		DropSync::NewGame();
@@ -407,6 +409,7 @@ namespace
 		Pings::Install();  // the key that points something out (says why if not)
 		TravelTogether::Install();  // the key that follows a friend's fast travel (says why if not)
 		Bring::Install();  // the key that asks every friend to come to us (says why if not)
+		Rest::Install();  // the key that agrees to a friend's sleep or wait (says why if not)
 		SaveGuard::Install();  // a death loads only a save of the character playing (says why if not)
 		LocalPlayer::NoteDefaultName();
 		NoFirstRunPrompts();
@@ -500,6 +503,7 @@ namespace
 			QuestSync::AfterLoad();      // ... and its quests: the host says them again, a friend asks for the session's
 			QuestRewards::AfterLoad();   // ... and its quest rewards: what our player got before is of another world
 			WorldClock::AfterLoad();     // ... and its clock: the save's day count and timescale, lined up with the owner's again
+			Rest::AfterLoad();
 			Conversations::AfterLoad();  // ... and our conversation, read afresh
 			LootSync::AfterLoad(a_msg->data != nullptr);  // ... and its loot: the save's ledger, the session's moves it lacks asked for
 			DropSync::AfterLoad();       // ... and its dropped items: the save's record, told to the session

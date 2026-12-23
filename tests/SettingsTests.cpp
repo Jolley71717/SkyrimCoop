@@ -53,6 +53,8 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 		"bShowPings = false\n"
 		"bShowWaypoints = false\n"
 		"bShareWaypoint = false\n"
+		"iRestKey = 0\n"
+		"bAgreeToRest = true\n"
 		"bDevChannel = true\n"
 		"iKeyMenu = 0\n"
 		"iDevChannelPort = 7795\n";
@@ -103,6 +105,11 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 	CHECK(!Settings::Parse("bShareWaypoint = 0").shareWaypoint);
 	CHECK(Settings::Parse("").showPings);  // both on unless the player turns them off
 	CHECK(Settings::Parse("").showWaypoints);
+	CHECK(values.restKey == 0u);
+	CHECK(Settings::Parse("").restKey == 0x40u);  // F6
+	CHECK(Settings::Parse("iRestKey = 300").restKey == 0x40u);
+	CHECK(values.agreeToRest);
+	CHECK(!Settings::Parse("").agreeToRest);  // always asked unless the player says otherwise
 	CHECK(!values.fixTextureLeak);
 	CHECK(Settings::Parse("").fixTextureLeak);  // on unless the player turns it off
 	CHECK(Settings::Parse("").shareMap);  // on unless the player turns it off

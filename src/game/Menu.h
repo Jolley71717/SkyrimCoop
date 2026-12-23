@@ -26,6 +26,8 @@ namespace Menu
 	bool OpenChat();
 	// The menu is up on the chat: its lines are there, not on the HUD.
 	[[nodiscard]] bool ShowsChat();
+	// Opened on the page that asks the others for hours (Rest.cpp). False while it cannot come up: another menu, a load.
+	bool OpenRest();
 
 	// For the developer channel's `menu`: "open", "close", "press <key> [...]", or nothing for what it shows: one line,
 	// key=value, never a name, a password or an address.

@@ -247,6 +247,11 @@ namespace FormTranslate
 		case MT::kSessionLevel:
 		case MT::kModLook:  // names, no forms (common/ModLooks.h)
 		case MT::kHealsRestored:  // heals by their numbers
+		case MT::kRestAsk:  // hours, players and words: no form
+		case MT::kRestAnswer:
+		case MT::kRestSelf:
+		case MT::kRestDo:
+		case MT::kRestState:
 			return false;
 		}
 		return false;  // a type this version does not know

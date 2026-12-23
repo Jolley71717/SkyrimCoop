@@ -104,7 +104,7 @@ TEST("menu: every text a row or a page asks for is there")
 	}
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	const std::regex quoted{ R"re("((?:menu|value|set|notice|chat|players)\.[a-z0-9_.]+)")re" };
+	const std::regex quoted{ R"re("((?:menu|value|set|notice|chat|players|rest)\.[a-z0-9_.]+)")re" };
 	std::size_t      found = 0;
 	for (const auto& [name, code] : SourceTree::Code(*root, "src")) {
 		if (name == "src/TextEnglish.h") {

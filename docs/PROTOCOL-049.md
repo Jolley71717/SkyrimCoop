@@ -30,7 +30,7 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 185 to 188 | Asking before a player joins | `kJoinRule`, `kJoinWait`, `kJoinRequests`, `kJoinAnswer` |
 | 189 to 194 | free | |
 | 195, 196 | Levers and pillars moved by a use | kept: `kUseMarks`, `kPieceChanges`, not merged yet; 197 to 199 kept for them |
-| 200 to 204 | free | |
+| 200 to 204 | Sleep and wait together | `kRestAsk`, `kRestAnswer`, `kRestSelf`, `kRestDo`, `kRestState` |
 | 205, 206 | Pings and shared waypoints | `kPing`, `kWaypoint` |
 | 207 to 209 | free | |
 | 210 to 212 | Text chat | `kChat`, `kRemoteChat`, `kChatRefused`; 213 and 214 kept for it |

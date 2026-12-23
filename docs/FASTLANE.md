@@ -108,6 +108,10 @@ is to load is named `Save1_00000000_1_4C616E65_SkyrimCoopLane<name>_000001_20260
 the game reads the mark of a game with mods from the third part, and with mods loaded and no mark there it asks whether to go on
 loading and waits, our player dead behind the question. A death no line meant stops the lane.
 
+**The game's timescale.** A lane may set it (`dev console set timescale to 1`: a clock that hardly runs by itself is one it can judge).
+The runner reads it before the first change and puts it back at the lane's end, however that comes; when the game does not say that it
+did, the runner says so in red.
+
 **Our player's death.** A lane whose player dies without a line that meant it is stopped (exit 4), whether or not the game then
 loads: what follows would be judged with a dead player. The runner reads the game's log after each line, and the life state after
 each FAIL, at each step's end and at the lane's end. `dev console player.kill` means one death. Where something else is to kill
@@ -297,6 +301,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `askjoin` | anywhere, the game in English; UDP 7780 free | this game hosts and is asked before a player is let in: the notice on the HUD, a friend let in in the menu who comes back without a question, one whose line drops and is let in meanwhile, a stranger turned away, one banned (and the ban lifted), one never answered; about five minutes; not run yet |
 | `healxp` | outdoors, flat and empty (`cow Tamriel -4 -6`); load the save again after | a friend's Heal Other is said to have restored all of itself on our wounded player and nothing at full health; ours on a friend gives Restoration experience only once their game says what it restored, and Healing Hands no more than the time they were held |
 | `textures` | anywhere, in a game just started | long trips between Whiterun and Solitude, alone and with three friends, leave the graphics card's memory within 300 MB of what it was ([TEXTURE-LEAK.md](TEXTURE-LEAK.md)) |
+| `rest` | somewhere quiet where waiting is allowed; load a save again after | a friend asks for 8 hours: nothing passes for the ask, nor for our yes, until they have rested, then our own clock moves by 8; the same from 22:00, through midnight to the next day; a refusal passes nothing; our Wait menu opened with nobody asked is shut and the mod's menu asks instead, and once agreed the Wait menu opens again by itself, the wait is made and told |
 | `weather` | outdoors under Tamriel's sky | a friend's storm is our sky until it ends; following a friend's sky, our Clear Skies and Storm Call are asked of its owner and a heal on ourselves asks nothing |
 | `catchup` | anywhere; load the save again after | the same use of One-Handed five levels behind the group gains half as much again (`xp gained`), a level given by the console is no use of it; a friend's combat XP gives us the host's half, less of it when we are ahead; a friend still in the opening is left out of the average |
 | `stagger` | outdoors, flat, nobody near | a friend's stagger twice: `staggered` 1 then 0 by itself, its size and way; the same on an NPC, and its recoil |

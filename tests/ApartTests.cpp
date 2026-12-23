@@ -501,6 +501,51 @@ TEST("apart server: the host out last into the new game started together says it
 	CHECK(CountOf(toCy, MT::kRemoteRefState) == 1);
 }
 
+TEST("apart server: an ask to sleep waits for nobody in their opening, asks them as they come back, and ends with the world")
+{
+	Server::Options options;
+	options.hostIdentity = 0x4057;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("Host", 0x4057)));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Friend", 0x2222)));
+	const auto cy = f.Join(3, Fixture::MakeHello("Cy", 0x3333));
+	REQUIRE(cy);
+	using State = Protocol::RestState;
+	const auto heard = [&](PeerId a_to, std::uint8_t a_phase, std::size_t a_players) {
+		while (const auto packet = f.fake->WaitFor(a_to, Fixture::Type(MT::kRestState))) {
+			if (auto state = Protocol::DecodeRestState(*packet); state && state->phase == a_phase && state->players.size() == a_players) {
+				return state;
+			}
+		}
+		return std::optional<State>{};
+	};
+	Say(f, 3, true, 1);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::RestAsk{ 8 }));
+	const auto asked = heard(2, State::kAsking, 2);
+	REQUIRE(asked);
+	CHECK(std::ranges::find(asked->players, cy->playerId, &State::Entry::player) == asked->players.end());
+	CHECK(!f.fake->WaitFor(3, Fixture::Type(MT::kRestState), 200ms));
+	Say(f, 3, false, 2);
+	const auto back = heard(3, State::kAsking, 3);
+	REQUIRE(back);
+	CHECK(back->ask == asked->ask);
+	// The room's new game: the ask was of the old world's hours. Every game is told that it is over, and may ask anew at once.
+	f.fake->Deliver(1, Protocol::Encode(Protocol::RoomWord{ true, false }));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::RoomWord{ false, true }));
+	f.fake->Deliver(3, Protocol::Encode(Protocol::RoomWord{ false, true }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::RoomStart{ 0 }));
+	for (const PeerId peer : { 1, 2, 3 }) {
+		const auto over = heard(peer, State::kEnded, 3);
+		REQUIRE(over);
+		CHECK(over->ask == asked->ask);
+	}
+	f.fake->Deliver(1, Protocol::Encode(Protocol::RestAsk{ 3 }));
+	const auto anew = heard(2, State::kAsking, 3);
+	REQUIRE(anew);
+	CHECK(anew->hours == 3);
+}
+
 TEST("apart server: a new game started together begins with nothing kept of the world before it")
 {
 	Server::Options options;

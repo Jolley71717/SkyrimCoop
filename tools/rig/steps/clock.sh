@@ -65,6 +65,10 @@
 #      worldspace on Tamriel's climate, the other outside; both read one sky (world=), and a weather the host changes to is
 #      the VM's. The player goes back to SMOKE_CELL (coc). Any weather override left is let go in both games (`clock
 #      release`), so nothing forced outlives the step.
+# Since protocol 49 the hours of a wait are asked of the others first (docs/DESIGN.md "Sleep and wait together"): before the
+# host's wait in its menu the step asks and agrees through the dev command `rest` (clock_agree). The VM's own wait in 4 is
+# made without asking, on purpose: its Wait menu is shut at once, so that leg goes on with the console's hour (a HEAL),
+# which is undone as before. A wait both agreed to is the fast lane's (`rest`), not this step's.
 # The host never saves and never loads; its hour stays where the step left it (its save is not written), its timescale
 # goes back to what it read at the start.
 
@@ -181,13 +185,25 @@ clock_status() {
 # menu shut itself after a; 1 when it never opened, or stayed open with the hour not running (the menu did not take the
 # pad: the rig's input), then shut with b; 2 when the wait ran (CLOCK_RAN hours or more) and the menu did not shut within
 # CLOCK_MENU_WAIT s (a player stuck in a wait: CLOCK_MENUS, the menus then), then shut with b.
+# clock_agree <who> <hours>: the other game agrees to that game's wait (`rest ask`, `rest yes`), until everyone has (phase=1).
+# Best effort: a plugin without the command (its reply is an error) waits unasked, as before protocol 49.
+_clock_open() { [ "$(field phase "$(dc "$1" rest)")" = 1 ]; }
+clock_agree() {
+	local other=vm; [ "$1" = vm ] && other=host
+	[[ $(dc "$1" "rest ask $2") == asking* ]] || return 0
+	sleep 2; dc "$other" 'rest yes' >/dev/null
+	wait_until 10 _clock_open "$1" || true
+}
 _clock_menu() { [[ $(field menus "$(dc "$1" where)") == *Sleep/Wait* ]]; }
 clock_menu_wait() {
 	local w=$1 n=$2 i h0 f
 	CLOCK_RAN_PEAK=0.000; CLOCK_MENUS=
 	h0=$(clock_key "$w" hour)
+	[ "$w" = host ] && clock_agree "$w" "$n"
 	dc "$w" 'pad button back' >/dev/null
-	wait_until 5 _clock_menu "$w" || return 1
+	wait_until 5 _clock_menu "$w" || { dc "$w" 'menu close' >/dev/null; return 1; }
+	sleep 1  # one nobody agreed to is shut again by now, and the mod's menu up in its place
+	_clock_menu "$w" || { dc "$w" 'menu close' >/dev/null; return 1; }
 	for ((i = 1; i < n; i++)); do dc "$w" 'pad button right' >/dev/null; sleep 0.4; done
 	dc "$w" 'pad button a' >/dev/null
 	for ((i = 0; i < CLOCK_MENU_WAIT; i++)); do

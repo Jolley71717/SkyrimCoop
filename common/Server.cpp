@@ -29,6 +29,7 @@
 #include "QuestRuns.h"
 #include "Redact.h"
 #include "RefBook.h"
+#include "RestBook.h"
 #include "RideBook.h"
 #include "RollBook.h"
 #include "SessionLevel.h"
@@ -212,6 +213,11 @@ namespace
 		// never dropped (one follows each held ask at most), so the owner is never left holding a friend's weather.
 		TokenBucket       weatherAskBudget{ 4.0, 0.5 };
 		bool              toldOwnAsk = false;
+		// Sleep and wait together (docs/DESIGN.md): every word of a player's about it, a burst of 16 then 4 a second (a game
+		// says what keeps its player from it at most twice a second, and only while an ask stands); past it dropped (said
+		// once, counted). How often a player may ask at all is the book's rule (common/RestBook.h).
+		TokenBucket   restBudget{ 16.0, 4.0 };
+		std::uint64_t restsDropped = 0;
 		// Conversations (docs/DESIGN.md, "Conversations"): lines, a burst of 16 then 4 a second (an NPC says a response
 		// every second or two; a player skipping through them says more); past it dropped (said once, counted): a line is
 		// of the moment, never owed. Talks, 8 then 2 a second (a game says its talk every 5 s); past it dropped: the game
@@ -511,6 +517,8 @@ void Server::Run()
 	bool     giftsFullSaid = false;
 	// The session's clock: the clock owner's last report, kept for whoever joins (a new session starts with none).
 	std::optional<Protocol::ClockState> sessionClock;
+	// Who asks for hours to pass, who agreed, and whose game moves the clock by them (common/RestBook.h).
+	RestBook rests;
 	// Who runs each NPC (common/NpcBook.h), and the last gear each runner reported of its NPCs, for whoever joins after.
 	// Only an NPC's runner's states, events and gear are passed on.
 	NpcBook::Book                                  npcs;
@@ -800,6 +808,7 @@ void Server::Run()
 		// What they held or threw is nobody's now (the others' games end a hold that stops coming).
 		objects.Leave(a_peer.playerId);
 		bodies.Leave(a_peer.playerId);
+		rests.Left(a_peer.playerId, Clock::now());  // their yes is not waited for any more, and their own ask ends
 		updateLevel(a_peer.playerId);
 	};
 	// A joined player is gone: the others hear it.
@@ -841,6 +850,27 @@ void Server::Run()
 			}
 		}
 		return longest ? longest->playerId : 0;
+	};
+
+	// What the rest book has to say: to one player, or to everyone (the asker too). An ask's turns are in the log by number.
+	const auto sendRests = [&](Clock::time_point a_now) {
+		using State = Protocol::RestState;
+		for (const auto& [to, state] : rests.Take(a_now)) {
+			const auto packet = Protocol::Encode(state);
+			if (to != 0) {
+				if (const auto key = peerOf(to)) {
+					send(*key, packet, true);
+				}
+			} else {
+				broadcast(packet, true, nullptr);
+			}
+			if (state.phase == State::kPassed) {
+				log(std::format("server: rest {}: {:.2f} hours passed, player {}'s of {} agreed; player {} moves the session's clock", state.ask, state.passed, state.asker,
+					state.hours, state.by));
+			} else if (state.phase == State::kEnded && state.end != State::kTooSoon) {
+				log(std::format("server: rest {}: player {}'s ask for {} hours ended with none passed (why {}, by player {})", state.ask, state.asker, state.hours, state.end, state.by));
+			}
+		}
 	};
 
 	// Every kept door state to one game, the session's word (player id 0), in the order first reported.
@@ -1001,6 +1031,12 @@ void Server::Run()
 		triggersFullSaid = false;
 		hostWorld.reset();     // nor which world the host was in
 		otherWorld = false;
+		rests.NewWorld(Clock::now());  // nor who would sleep in it: an ask ends for all, and who is in the new one may ask at once
+		for (const auto& [key, peer] : peers) {
+			if (peer.joined && !peer.apart) {
+				rests.Joined(peer.playerId, Clock::now());
+			}
+		}
 		mapBook = {};          // nor the places found in it
 		sessionLevel = 0;      // nor its enemies: their level, and what they were rolled as
 		rolls.Clear();
@@ -1137,6 +1173,7 @@ void Server::Run()
 		if (auto all = deadBodies(); !all.empty()) {
 			sendBodies(a_key, std::move(all), true);
 		}
+		rests.Joined(a_peer.playerId, Clock::now());  // an ask that stands is theirs to answer too: said to them with the loop's next word
 	};
 
 	// The host's bans for the host's own game: its menu lists them, the newest first.
@@ -3353,6 +3390,7 @@ void Server::Run()
 				if (was != a_peer.downed.has_value()) {
 					log(std::format("server: player {} is {}", a_peer.playerId, up ? "up again" : msg->state == 1 ? "down, waiting for help" : "down, getting up"));
 				}
+				rests.Down(a_peer.playerId, !up, Clock::now());
 				broadcast(Protocol::Encode(*msg), true, &a_key);
 				if (!up) {
 					tellDuels(duels.Down(a_peer.playerId));
@@ -3447,6 +3485,47 @@ void Server::Run()
 				for (const auto& [key, peer] : peers) {
 					if (peer.joined && peer.playerId == owner) {
 						send(key, Protocol::Encode(*ask, MT::kRemoteWeatherAsk), true);
+						break;
+					}
+				}
+			}
+			break;
+		case MT::kRestAsk:
+		case MT::kRestAnswer:
+		case MT::kRestSelf:
+		case MT::kRestDo:
+			// Sleep and wait together: into the book, as this connection's player whatever the message holds; what comes of it
+			// goes out from the loop (sendRests).
+			{
+				const auto now = Clock::now();
+				if (!a_peer.restBudget.Take(now)) {
+					if (a_peer.restsDropped++ == 0) {
+						log(std::format("server: player {} speaks of rests faster than the server takes it; dropped (counted after this)", a_peer.playerId));
+					}
+					break;
+				}
+				if (*type == MT::kRestAsk) {
+					if (const auto msg = Protocol::DecodeRestAsk(a_data)) {
+						rests.Ask(a_peer.playerId, msg->hours, now);
+					}
+				} else if (*type == MT::kRestAnswer) {
+					if (const auto msg = Protocol::DecodeRestAnswer(a_data)) {
+						rests.Answer(a_peer.playerId, msg->ask, msg->word, now);
+					}
+				} else if (*type == MT::kRestSelf) {
+					if (const auto msg = Protocol::DecodeRestSelf(a_data)) {
+						rests.Self(a_peer.playerId, msg->block, now);
+					}
+				} else if (const auto msg = Protocol::DecodeRestDo(a_data)) {
+					switch (msg->what) {
+					case Protocol::RestDo::kBegun:
+						rests.Begun(a_peer.playerId, msg->ask, now);
+						break;
+					case Protocol::RestDo::kDone:
+						rests.Done(a_peer.playerId, msg->ask, msg->hours, now);
+						break;
+					default:
+						rests.Passed(a_peer.playerId, msg->ask);
 						break;
 					}
 				}
@@ -3660,6 +3739,8 @@ void Server::Run()
 		// event removes it; until then it is not asked again. And looks and faces held back by the budget go once it has
 		// room.
 		const auto now = Clock::now();
+		rests.Tick(clockOwner(), now);
+		sendRests(now);
 		tellDuels(duels.Tick(Clock::now()));
 		for (auto& [key, peer] : peers) {
 			if (peer.joined && peer.looksOwed && peer.looks && peer.looksBudget.Take(now)) {

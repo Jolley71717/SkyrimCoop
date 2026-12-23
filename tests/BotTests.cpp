@@ -673,6 +673,30 @@ TEST("bot flags: --do takes a vampire lord's rise and landing, and an NPC a scri
 	CHECK(a.size() == 4);
 }
 
+TEST("bot flags: --do asks for hours, answers and rests")
+{
+	std::vector<BotScript::Action> a;
+	using R = BotScript::FlagResult;
+	using V = BotScript::Verb;
+	CHECK(BotScript::FromFlag("--do", "2:rest:8;3:restanswer:too;4:restself:fight;5:restbegin;6:restdone:7.5;7:restall:yes;8:restall:off", a) == R::kAdded);
+	REQUIRE(a.size() == 7);
+	CHECK(a[5].verb == V::kRestAll);
+	CHECK(a[5].flags == static_cast<std::uint8_t>(Protocol::RestWord::kYes));
+	CHECK(a[6].flags == 0);
+	CHECK(a[0].verb == V::kRest);
+	CHECK(a[0].value == 8.0f);
+	CHECK(a[1].verb == V::kRestAnswer);
+	CHECK(a[1].flags == static_cast<std::uint8_t>(Protocol::RestWord::kYesRest));
+	CHECK(a[2].verb == V::kRestSelf);
+	CHECK(a[2].flags == static_cast<std::uint8_t>(Protocol::RestBlock::kFight));
+	CHECK(a[3].verb == V::kRestBegin);
+	CHECK(a[4].verb == V::kRestDone);
+	CHECK(a[4].value == 7.5f);
+	for (const auto wrong : { "2:rest:0", "2:rest:25", "2:rest:1.5", "2:rest", "2:restanswer:maybe", "2:restall:maybe", "2:restself:unknown", "2:restbegin:1", "2:restdone:25" }) {
+		CHECK(BotScript::FromFlag("--do", wrong, a) == R::kBad);
+	}
+}
+
 TEST("bot flags: --do takes a script's lines: a graph event, a hit reaction, a knock, a down")
 {
 	std::vector<BotScript::Action> a;

@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -55,6 +56,35 @@ namespace WorldClock
 
 	// The session ended: our own timescale back, nothing followed.
 	void Clear();
+
+	// --- Sleep and wait together (src/game/Rest.h), which decides; this is the one place that moves the clock ---
+
+	// Our hour count: the day count now. None while there is no world.
+	[[nodiscard]] std::optional<double> Days();
+
+	// What rest rules ask of the next Frame. hold: the owner's clock is not followed (our own agreed rest is ahead of it).
+	// quiet: ours is not said (our menu passes hours nobody agreed to). agreed: a move forward is one the player knows of.
+	struct RestSays
+	{
+		bool hold = false;
+		bool quiet = false;
+		bool agreed = false;
+	};
+	void Rest(const RestSays& a_says);
+
+	// As the clock's owner: our clock forward by hours everyone agreed to, over the next ticks. PassLeft: of them, still to go.
+	void                 Pass(double a_hours);
+	[[nodiscard]] double PassLeft();
+
+	// Our hour (0 with no world), whether another game's clock is followed, and the hours that one is ahead of ours (below 0:
+	// behind; none when none is followed). a_rested: how far ahead our own rests can have brought us.
+	[[nodiscard]] double                Hour();
+	[[nodiscard]] bool                  Follows();
+	[[nodiscard]] std::optional<double> Ahead(double a_rested);
+
+	// Hours of our own menu nobody agreed to, taken back at once, when ours is the session's clock (a follower's are undone
+	// by the following itself). False when they could not be (across midnight).
+	bool TakeBack(double a_hours);
 
 	// Developer channel: `clock` (one line: the hour, the day count, the timescale, the sky, the counts) and `clock pick
 	// <clear|cloudy|rain|snow> [n]` (the n-th weather of the base game of that kind that is not the current one, for the

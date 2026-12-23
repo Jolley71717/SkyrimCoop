@@ -70,6 +70,8 @@ namespace MenuRows
 		{ "iBringKey", "set.bringkey", "set.bringkey.what", Kind::kKey, Applies::kNow },
 		{ "iChatKey", "set.chatkey", "set.chatkey.what", Kind::kKey, Applies::kNow },
 		{ "iPingKey", "set.pingkey", "set.pingkey.what", Kind::kKey, Applies::kNow },
+		{ "iRestKey", "set.restkey", "set.restkey.what", Kind::kKey, Applies::kNow },
+		{ "bAgreeToRest", "set.agreerest", "set.agreerest.what", Kind::kChoice, Applies::kNow },
 		{ "bSteam", "set.steam", "set.steam.what", Kind::kChoice, Applies::kNextStart },
 		{ "sLogLevel", "set.log", "set.log.what", Kind::kChoice, Applies::kNow },
 	});
@@ -251,6 +253,12 @@ namespace MenuRows
 		}
 		if (a_key == "bShareWaypoint") {
 			return yes(a_values.shareWaypoint);
+		}
+		if (a_key == "iRestKey") {
+			return std::to_string(a_values.restKey);
+		}
+		if (a_key == "bAgreeToRest") {
+			return yes(a_values.agreeToRest);
 		}
 		if (a_key == "bSteam") {
 			return yes(a_values.steam);
