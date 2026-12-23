@@ -83,9 +83,13 @@ namespace LootSync
 	void RevertCoSave();
 
 	// A script puts everything our player carries in a_holder (Keeps hears the script engine's RemoveAllItems, before it
-	// runs): a container is each player's own from then on (LootRules::KeptBook), until a load.
+	// runs): a container is each player's own from then on (LootRules::KeptBook), kept in a co-save record of its own.
 	// Any thread.
 	void TookAll(RE::TESObjectREFR* a_holder);
+	inline constexpr std::uint32_t COSAVE_KEPT = 0x434B4B53;  // "SKKC"
+	inline constexpr std::uint32_t COSAVE_KEPT_VERSION = 1;
+	void WriteKept(SKSE::SerializationInterface* a_intf);
+	void ReadKept(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 
 	// The kind of an item as the loot rules judge it (kOther: nothing a player carries), and its name in the dev lines.
 	// Quest rewards (QuestRewards.cpp) judge items by it too.

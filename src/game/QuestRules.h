@@ -1596,8 +1596,8 @@ namespace QuestRules
 
 	// The quests the session had finished before our player ever began them, caught up here since: what the session's past
 	// makes in them gives only what the story needs (KeepRules). Theirs for good: a session left half way through one and
-	// joined again finds it started here, and it is no quest our player began for that. So it is kept over a leave,
-	// until a load.
+	// joined again finds it started here, and it is no quest our player began for that. So it is kept over a leave, and in
+	// the co-save; a load has its own.
 	class CaughtUp
 	{
 	public:
@@ -1612,7 +1612,8 @@ namespace QuestRules
 		}
 		[[nodiscard]] bool Withholds(std::uint32_t a_quest, std::uint32_t a_reporter) const { return a_reporter == 0 && quests.contains(a_quest); }
 
-		void Clear() { quests.clear(); }
+		[[nodiscard]] std::vector<std::uint32_t> Rows() const { return { quests.begin(), quests.end() }; }
+		void                                     Load(const std::vector<std::uint32_t>& a_rows) { quests = { a_rows.begin(), a_rows.end() }; }
 
 	private:
 		std::set<std::uint32_t> quests;

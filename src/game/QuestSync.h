@@ -114,6 +114,12 @@ namespace QuestSync
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();
 
+	// ... and the quests caught up here that our player never began (QuestRules::CaughtUp), taken out by the same revert.
+	inline constexpr std::uint32_t COSAVE_CAUGHT_UP = 0x55434B53;  // "SKCU"
+	inline constexpr std::uint32_t COSAVE_CAUGHT_UP_VERSION = 1;
+	void WriteCaughtUp(SKSE::SerializationInterface* a_intf);
+	void ReadCaughtUp(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+
 	// The session ended.
 	void Clear();
 
