@@ -8,8 +8,10 @@
 #include "game/Retire.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstring>
+#include <format>
 #include <limits>
 #include <optional>
 #include <string>
@@ -1601,20 +1603,26 @@ TEST("drops: nobody who holds the state's lock takes it again, nor calls one who
 	}
 	CHECK(holders.size() > 10);
 	CHECK(seen == count(code));  // every place that takes it was looked at
+	std::size_t named = 0;
+	for (auto at = code.find("stateLock"); at != std::string::npos; at = code.find("stateLock", at + 1)) {
+		++named;
+	}
+	CHECK(named == seen + 1);  // its declaration, and no other way of taking it that this does not know
 	for (const auto& holder : holders) {
-		if (!holder.body.contains("\n\t\tstd::lock_guard guard{ stateLock }")) {
-			continue;  // in a block of its own: let go before the end
-		}
 		if (count(holder.body) != 1) {
 			Test::Fail(__FILE__, __LINE__, holder.name + " takes it twice");
 		}
-		for (const auto& other : holders) {
-			for (auto at = holder.body.find(other.name + "("); at != std::string::npos; at = holder.body.find(other.name + "(", at + 1)) {
-				const auto before = holder.body[at - 1];
-				if (before == '\t' || before == ' ' || before == '(' || before == '!') {
-					Test::Fail(__FILE__, __LINE__, holder.name + " calls " + other.name);
-				}
-			}
+		// Named anywhere else in the file it is called by us: by a holder, or by a helper that a holder may call.
+		std::size_t calls = 0;
+		for (auto at = code.find(holder.name + "("); at != std::string::npos; at = code.find(holder.name + "(", at + 1)) {
+			const auto before = code[at - 1];
+			const bool another = std::isalnum(static_cast<unsigned char>(before)) || before == '_' || before == '.' || before == '>' ||
+			                     (before == ':' && !code.substr(0, at).ends_with("DropSync::"));  // of something else
+			calls += another ? 0 : 1;
+		}
+		// NewGame lets go before it calls AfterLoad.
+		if (calls != (holder.name == "AfterLoad" ? 2u : 1u)) {
+			Test::Fail(__FILE__, __LINE__, std::format("{} takes it, and is named {} times", holder.name, calls));
 		}
 	}
 }
