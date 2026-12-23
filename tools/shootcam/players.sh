@@ -155,7 +155,7 @@ play() {  # play <file> [who]
 }
 # hold <list>: until the camera PC's player was at its place in that scene and is away again (5 minutes at most)
 bram() {  # bram <x> <y> <z>: here | away
-	send host standins | grep -oE ' at=\([-0-9.]+,[-0-9.]+,[-0-9.]+\)' | tr -d ' at=()' | awk -F, -v x="$1" -v y="$2" -v z="$3" '($1-x)^2 + ($2-y)^2 + ($3-z)^2 < 22500 { h = 1 } END { print h ? "here" : "away" }'
+	send host standins | tr '|' '\n' | grep '^ player 1 ' | grep -oE ' at=\([-0-9.]+,[-0-9.]+,[-0-9.]+\)' | tr -d ' at=()' | awk -F, -v x="$1" -v y="$2" -v z="$3" '($1-x)^2 + ($2-y)^2 + ($3-z)^2 < 22500 { h = 1 } END { print h ? "here" : "away" }'
 }
 hold() {
 	local x y z i seen=0 gone=0 r
