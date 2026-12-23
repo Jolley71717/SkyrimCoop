@@ -2005,7 +2005,7 @@ TEST("copy health: an essential one's kill goes with kHitLifted, a plain one nev
 	const auto sure = [](std::uint8_t a_flags) { return (a_flags & Protocol::kHitLifted) == Protocol::kHitLifted; };
 	CHECK(sure(Protocol::kHitLifted));
 	CHECK(sure(Protocol::kHitLifted | Protocol::kHitKilling));                       // KillEssential(player)
-	CHECK(!sure(Protocol::kHitScript | Protocol::kHitEssential));                    // 0.3.1 and 0.3.2
+	CHECK(!sure(Protocol::kHitScript | Protocol::kHitEssential));                    // 0.3.1 to 0.3.3
 	CHECK(!sure(Protocol::kHitScript | Protocol::kHitEssential | Protocol::kHitKilling));
 	CHECK(!sure(Protocol::kHitBash | Protocol::kHitKilling | Protocol::kHitPower));  // a blow
 }
@@ -2061,7 +2061,7 @@ TEST("copy health: a refusal that crosses a take-over still ends a script's kill
 		CHECK(!EndsKill(answer(Verdict::kNotHere, 0.0f, 0), weRun));
 		CHECK(!EndsKill(answer(Verdict::kYours, 0.0f, 0), weRun));
 	}
-	// A runner of 0.3.1 or 0.3.2 with the NPC alive, essential: no health, the hit's flags. It is sent no more, and a take-over
+	// A runner of 0.3.1 to 0.3.3 with the NPC alive, essential: no health, the hit's flags. It is sent no more, and a take-over
 	// later does not put it on. The same answer to a game that runs the NPC by now: it may have died there unsaid, so it is.
 	const auto old = answer(Verdict::kApplied, 0.0f, Protocol::kHitLifted);
 	CopyHealth::Counts counts;

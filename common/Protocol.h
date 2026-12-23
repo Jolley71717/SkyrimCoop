@@ -1361,7 +1361,7 @@ namespace Protocol
 		kHitEssential = 1 << 7, // with kHitScript only: a KillEssential; it dies where it is essential too only when it is sure
 		                        // (kHitLifted)
 		kHitLifted = kHitScript | kHitEssential | kHitBash, // the essential kill known for certain: one run of a script there
-		                        // took the NPC's protection off and killed it. Before 0.3.3 kHitEssential alone was said, a guess
+		                        // took the NPC's protection off and killed it. Before 0.3.4 kHitEssential alone was said, a guess
 		                        // by time (a kill soon after the protection ended): no reason to kill one essential here. No
 		                        // script's kill is a bash, so an older game reads it as the kHitEssential it knows
 		kHitAllFlags = kHitPower | kHitSneak | kHitBash | kHitSpell | kHitKilling | kHitKillMove | kHitScript | kHitEssential,
