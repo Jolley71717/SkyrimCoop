@@ -679,6 +679,56 @@ TEST("pair rules: a kill just after a kill move, its flag down, is that move's w
 	CHECK(moves.Of(0x111, 0x14, t0 + 4s) == Whose::kNone);
 }
 
+TEST("pair rules: a death in a kill move the engine names no killer for is by the one whose move it was")
+{
+	using PairRules::DeathBy;
+	CHECK(DeathBy(std::nullopt, 1u, 0) == 1u);  // our player's move: the engine named nobody at the kill
+	CHECK(DeathBy(std::nullopt, 1u, 3) == 1u);  // a friend's blow a moment before does not take it
+	CHECK(DeathBy(std::nullopt, 0u, 3) == 0u);  // an NPC's move: no player's
+	CHECK(DeathBy(2u, 1u, 3) == 2u);            // named by the engine: that one
+	CHECK(DeathBy(0u, std::nullopt, 3) == 3u);  // an NPC's stand-in blow after a friend's applied hit: the friend's, as before
+	CHECK(DeathBy(std::nullopt, std::nullopt, 3) == 3u);
+	CHECK(DeathBy(std::nullopt, std::nullopt, 0) == 0u);
+}
+
+TEST("pair rules: why the engine would not play a pair is its first check that said no")
+{
+	using PairRules::WhyNot;
+	CHECK(WhyNot({}).starts_with("it did not begin"));
+	CHECK(WhyNot({ .turnedAway = "00000014 pa_KillMoveA" }) == "not taken as a pair, the graph's no to 00000014 pa_KillMoveA");
+	CHECK(WhyNot({ .began = true, .clips = 2, .noRoom = true }) == "no room there");
+	CHECK(WhyNot({ .began = true, .clips = 1, .placed = true }) == "one of them has no clip of it, or is down or dead");
+	CHECK(WhyNot({ .began = true, .clips = 2 }) == "a clip of it not loaded yet");
+	// Its room given: not that; the victim's graph.
+	CHECK(WhyNot({ .began = true, .clips = 2, .placed = true, .noRoom = true, .turnedAway = "00013491 KillMoveA" }) == "the graph's no to 00013491 KillMoveA");
+	CHECK(WhyNot({ .began = true, .clips = 2, .placed = true }) == "after its place was found");
+}
+
+TEST("pair rules: a friend's pair is not refused for room: its two bodies are lent it, no other's, and not for long")
+{
+	const auto          t0 = Steady::now();
+	PairRules::RoomLent lent;
+	CHECK(!lent.Has(0x1000, t0));
+	lent.Lend(0x1000, t0);
+	lent.Lend(0x2000, t0);
+	lent.Lend(0, t0);  // an actor with no body
+	CHECK(lent.Has(0x1000, t0));
+	CHECK(lent.Has(0x2000, t0 + 1s));
+	CHECK(!lent.Has(0x3000, t0));
+	CHECK(!lent.Has(0, t0));
+	CHECK(!lent.Has(0x1000, t0 + PairRules::TAKE_WITHIN));
+	// Lent again: longer, and in the same place; a full book gives up the one that ends first.
+	lent.Lend(0x1000, t0 + 1s);
+	CHECK(lent.Has(0x1000, t0 + PairRules::TAKE_WITHIN));
+	for (std::uintptr_t i = 0; i + 1 < PairRules::MAX_HELD; ++i) {
+		lent.Lend(0x9000 + i, t0 + 1s);
+	}
+	CHECK(lent.Has(0x1000, t0 + 1s));
+	CHECK(!lent.Has(0x2000, t0 + 1s));
+	lent.Clear();
+	CHECK(!lent.Has(0x1000, t0 + 1s));
+}
+
 TEST("pair rules: a kill move's kill: ours kills its victim here, a friend's leaves a copy to its runner, none kills a stand-in")
 {
 	using PairRules::MoveKill;

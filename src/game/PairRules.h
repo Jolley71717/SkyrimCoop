@@ -69,6 +69,7 @@ namespace PairRules
 	inline constexpr auto  PARTNER_WAIT = 1s;
 	inline constexpr auto  EVENT_HOLD = 4s;      // an actor whose graph took a paired event keeps its events this long
 	inline constexpr auto  MIN_HOLD = 500ms;     // a pair played here holds its actors at least this long
+	inline constexpr auto  TRY_FOR = 1s;          // a friend's pair the engine would not play is tried again each tick this long
 	inline constexpr auto  TAKE_WITHIN = 1500ms;  // ... and lets them go when neither is in it by then
 	// ... and at most this long. The engine itself ends a kill move that found no end after fKillMoveMaxDuration (10 s in
 	// the game's data, counted in the game's time: +728EC0), so its flag falls first; the longest take about five.
@@ -654,6 +655,78 @@ namespace PairRules
 			Clock::time_point at{};
 		};
 		std::unordered_map<std::uint32_t, Move> moves;
+	};
+
+	// Which player an NPC's death here is said to be by (0: none). a_engine: whom the engine names, by their player (0 inside: an
+	// NPC), none when it names nobody: a kill move's kill can come with no killer (seen for our player's, begun by the rig).
+	// a_move: whom the engine named while the victim was in that move (SetInKillMove). a_hit: the friend whose hit it took last.
+	[[nodiscard]] constexpr std::uint32_t DeathBy(std::optional<std::uint32_t> a_engine, std::optional<std::uint32_t> a_move, std::uint32_t a_hit)
+	{
+		if (a_engine && *a_engine != 0) {
+			return *a_engine;
+		}
+		return !a_engine && a_move ? *a_move : a_hit;
+	}
+
+	// What was heard of the engine while it was asked to play a pair (Pairs.cpp's hooks), and which of its checks said no.
+	struct Asked
+	{
+		bool          began = false;   // the pair's begin came to its check of place (+54E170)
+		std::uint32_t clips = 0;       // ... with this many clips in it: one an actor, in the actor's own graph
+		bool          placed = false;  // ... and that check said yes
+		bool          noRoom = false;  // ... or no, for want of room
+		std::string   turnedAway;      // "<who> <event>": an event of it an actor's graph did not take
+	};
+
+	[[nodiscard]] inline std::string WhyNot(const Asked& a_asked)
+	{
+		if (!a_asked.began) {
+			return a_asked.turnedAway.empty() ? "it did not begin: refused of the attacker, or one of them is in a pair already" : "not taken as a pair, the graph's no to " + a_asked.turnedAway;
+		}
+		if (a_asked.noRoom && !a_asked.placed) {
+			return "no room there";
+		}
+		if (a_asked.clips < 2) {
+			return "one of them has no clip of it, or is down or dead";
+		}
+		if (!a_asked.placed) {
+			return "a clip of it not loaded yet";
+		}
+		return a_asked.turnedAway.empty() ? "after its place was found" : "the graph's no to " + a_asked.turnedAway;
+	}
+
+	// The two actors of a friend's pair being played here, whose place in it the engine is not to refuse for a wall or a table:
+	// the game the pair began in found the room, and here a body can stand a little elsewhere (RoomHook, Pairs.cpp). By the
+	// address of their body in the physics world, only compared, never read; for as long as a pair may take to begin.
+	class RoomLent
+	{
+	public:
+		void Lend(std::uintptr_t a_body, Clock::time_point a_now)
+		{
+			if (a_body == 0) {
+				return;
+			}
+			auto at = std::ranges::find(lent, a_body, &Entry::body);
+			if (at == lent.end()) {
+				at = std::ranges::min_element(lent, {}, &Entry::until);  // a free one, else the one that ends first
+			}
+			*at = { a_body, a_now + TAKE_WITHIN };
+		}
+
+		[[nodiscard]] bool Has(std::uintptr_t a_body, Clock::time_point a_now) const
+		{
+			return a_body != 0 && std::ranges::any_of(lent, [&](const Entry& a_entry) { return a_entry.body == a_body && a_now < a_entry.until; });
+		}
+
+		void Clear() { lent = {}; }
+
+	private:
+		struct Entry
+		{
+			std::uintptr_t    body = 0;
+			Clock::time_point until{};
+		};
+		std::array<Entry, MAX_HELD> lent{};
 	};
 
 	// What becomes of a kill here of one that another game runs, or of a friend's stand-in, when it is a kill move's.

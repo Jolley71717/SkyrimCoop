@@ -97,6 +97,7 @@ namespace NpcSync
 			std::uint32_t                    lastHitter = 0;  // the friend whose hit we applied last, and when
 			Clock::time_point                lastHitAt{};
 			std::optional<Clock::time_point> killMoveAt;  // last seen in a kill move
+			std::optional<std::uint32_t>     killMoveBy;  // ... and whose it is (NamedKiller)
 			struct MoveKill
 			{
 				std::uint32_t     by = 0;  // the player whose kill it is (0: nobody's)
@@ -430,6 +431,7 @@ namespace NpcSync
 				return false;
 			}
 			const bool taken = originalNotify(a_this, a_event);
+			Pairs::Answered(static_cast<RE::TESObjectREFR*>(a_this)->GetFormID(), a_event.c_str(), taken);
 			RemotePlayers::TraceEvent(static_cast<RE::TESObjectREFR*>(a_this), a_event.c_str(), taken);
 			// A copy's hit reaction our player may have caused, kept for its runner (Reactions; it filters the rest).
 			if (taken) {
@@ -2639,19 +2641,23 @@ namespace NpcSync
 			return owed;
 		}
 
-		// Who killed an NPC we ran: the player its killer shows (our player, or a friend's stand-in), else the friend
-		// whose hit we applied to it last, a moment ago; 0: no player.
+		// Whom the engine names an actor's killer, by their player: ours, a friend's (their stand-in), 0 for an NPC; none: nobody.
+		std::optional<std::uint32_t> NamedKiller(RE::Actor* a_actor)
+		{
+			const auto killer = a_actor->GetKiller();
+			if (!killer) {
+				return std::nullopt;
+			}
+			return killer->IsPlayerRef() ? ourId : RemotePlayers::PlayerOf(killer);
+		}
+
+		// Who killed an NPC we ran: the player its killer shows, else the one whose kill move it died in, else the friend whose hit
+		// we applied to it last, a moment ago; 0: no player.
 		std::uint32_t KillerOf(RE::Actor* a_actor, const Loaded& a_npc, Clock::time_point a_now)
 		{
-			if (const auto killer = a_actor->GetKiller()) {
-				if (killer->IsPlayerRef()) {
-					return ourId;
-				}
-				if (const auto player = RemotePlayers::PlayerOf(killer)) {
-					return player;
-				}
-			}
-			return a_npc.lastHitter != 0 && a_now - a_npc.lastHitAt <= KILLER_HOLD ? a_npc.lastHitter : 0;
+			const bool inMove = a_npc.killMoveAt && a_now - *a_npc.killMoveAt <= 3s;
+			return PairRules::DeathBy(NamedKiller(a_actor), inMove ? a_npc.killMoveBy : std::nullopt,
+				a_npc.lastHitter != 0 && a_now - a_npc.lastHitAt <= KILLER_HOLD ? a_npc.lastHitter : 0);
 		}
 
 		// The answers to friends' hits, then the health and deaths of the NPCs we run.
@@ -2717,6 +2723,12 @@ namespace NpcSync
 				}
 				if (actor->IsInKillMove()) {
 					npc.killMoveAt = a_now;
+					// Its killer now is the move's attacker (SetInKillMove, +6CC740, ID 37659 +6280D0); the kill itself can name none.
+					if (const auto by = actor->IsDead() ? std::nullopt : NamedKiller(actor.get())) {
+						npc.killMoveBy = by;
+					}
+				} else if (npc.killMoveAt && a_now - *npc.killMoveAt > 3s) {
+					npc.killMoveBy.reset();
 				}
 				// A friend's kill move on it, whose killing blow came while the move still plays here: the move kills it at its end
 				// (their stand-in its killer), and it is killed here only when it did not. Nothing is said of its health meanwhile.

@@ -3,6 +3,7 @@
 #include "DevLine.h"
 #include "game/Allies.h"
 #include "game/Furniture.h"
+#include "game/HookTarget.h"
 #include "game/NpcSync.h"
 #include "game/PairRules.h"
 #include "game/PeaceRules.h"
@@ -15,6 +16,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <format>
 #include <map>
 #include <mutex>
@@ -567,8 +569,112 @@ namespace Pairs
 		std::string StateText(RE::Actor* a_actor)
 		{
 			const auto state = a_actor->AsActorState();
-			return std::format("{:08X} (sit {}, knock {}, life {})", a_actor->GetFormID(), state ? static_cast<int>(state->GetSitSleepState()) : -1,
-				state ? static_cast<int>(state->GetKnockState()) : -1, state ? static_cast<int>(state->GetLifeState()) : -1);
+			const auto process = a_actor->GetActorRuntimeData().currentProcess;
+			const auto package = a_actor->GetCurrentPackage();
+			const auto idle = LastIdle(a_actor);
+			return std::format("{:08X} (sit {}, knock {}, life {}, weapon {}, process {}, package {:08X}, last idle {:08X})", a_actor->GetFormID(),
+				state ? static_cast<int>(state->GetSitSleepState()) : -1, state ? static_cast<int>(state->GetKnockState()) : -1,
+				state ? static_cast<int>(state->GetLifeState()) : -1, state ? static_cast<int>(state->GetWeaponState()) : -1,
+				process ? static_cast<int>(process->processLevel.underlying()) : -1, package ? package->GetFormID() : 0, idle ? idle->GetFormID() : 0);
+		}
+
+		// ---- the room for a pair ----
+		// Before a pair plays, the engine asks whether the one placed against the other has a clear way to its place there and room
+		// in it: +54E170 (ID 32792; SE +4EBAD0, 32039), called by the pair's begin (+54FAC0), asks that body's controller
+		// (+1063E80, ID 78260; SE +DBE770, 76421) for walls, furniture and ground (+10669F0: other bodies do not count), and a no
+		// refuses the whole pair. The one call there is hooked. A pair can begin on another thread, once its clip is loaded
+		// (+703360), so the two bodies are remembered, not the call.
+		using RoomFn = bool (*)(void*, const float*, const std::uint8_t*, bool);
+		RoomFn                     originalRoom = nullptr;
+		std::mutex                 roomLock;
+		PairRules::RoomLent        roomLent;
+		std::atomic<std::uint64_t> roomNone{ 0 };    // times the engine found no room for a pair's body
+		std::atomic<std::uint64_t> roomGiven{ 0 };   // ... and the pair was a friend's: played all the same
+
+		// ---- which of the engine's checks said no ----
+		// While it is asked to play a pair (PlayPaired): what the begin's check of place answered (+54E170, one call of it, in
+		// +54FAC0, ID 32803; SE +4ED090, 32049), with how many clips the pair had (its list's count, +0x70 in both), whether room
+		// was wanting, and which event a graph did not take (Answered, from the graph notify hooks).
+		using PlaceFn = bool (*)(std::uint8_t*);
+		PlaceFn           originalPlace = nullptr;
+		std::mutex        askLock;
+		std::atomic<bool> asking{ false };
+		PairRules::Asked  asked;
+
+		bool PlaceHook(std::uint8_t* a_pair)
+		{
+			const bool placed = originalPlace(a_pair);
+			if (asking.load(std::memory_order_acquire)) {
+				std::uint32_t clips = 0;
+				std::memcpy(&clips, a_pair + 0x70, sizeof(clips));
+				std::scoped_lock l{ askLock };
+				asked.began = true;
+				asked.clips = (std::max)(asked.clips, clips);
+				asked.placed = asked.placed || placed;
+			}
+			return placed;
+		}
+
+		bool RoomHook(void* a_body, const float* a_place, const std::uint8_t* a_layers, bool a_way)
+		{
+			if (originalRoom(a_body, a_place, a_layers, a_way)) {
+				return true;
+			}
+			roomNone.fetch_add(1, std::memory_order_relaxed);
+			if (asking.load(std::memory_order_acquire)) {
+				std::scoped_lock l{ askLock };
+				asked.noRoom = true;
+			}
+			std::scoped_lock l{ roomLock };
+			if (!active.load(std::memory_order_relaxed) || !roomLent.Has(reinterpret_cast<std::uintptr_t>(a_body), Clock::now())) {
+				return false;
+			}
+			roomGiven.fetch_add(1, std::memory_order_relaxed);
+			return true;
+		}
+
+		void HookRoom()
+		{
+			if (originalRoom) {
+				return;
+			}
+			const auto site = REL::RelocationID(32039, 32792).address() + REL::Relocate(0x5C7, 0x5E9);  // +54E170+5E9; SE +4EBAD0+5C7
+			const auto room = REL::RelocationID(76421, 78260).address();  // +1063E80; SE +DBE770
+			std::uint8_t code[5]{};
+			std::memcpy(code, reinterpret_cast<const void*>(site), sizeof(code));
+			if (HookTarget::CallTarget(site, code) != room) {
+				logs::warn("Pairs: the game's begin of a pair does not ask for room as it should: not hooked, a friend's kill move beside a wall or a table may not be shown");
+				return;
+			}
+			originalRoom = reinterpret_cast<RoomFn>(room);
+			SKSE::GetTrampoline().write_call<5>(site, &RoomHook);
+			logs::info("Pairs: hooked the room asked for a pair");
+		}
+
+		void HookPlace()
+		{
+			if (originalPlace) {
+				return;
+			}
+			const auto site = REL::RelocationID(32049, 32803).address() + REL::Relocate(0x122, 0x118);  // +54FAC0+118; SE +4ED090+122
+			const auto place = REL::RelocationID(32039, 32792).address();  // +54E170; SE +4EBAD0
+			std::uint8_t code[5]{};
+			std::memcpy(code, reinterpret_cast<const void*>(site), sizeof(code));
+			if (HookTarget::CallTarget(site, code) != place) {
+				logs::warn("Pairs: the game's begin of a pair does not check its place as it should: not hooked, why the engine refuses one is not said in full");
+				return;
+			}
+			originalPlace = reinterpret_cast<PlaceFn>(place);
+			SKSE::GetTrampoline().write_call<5>(site, &PlaceHook);
+		}
+
+		void LendRoom(RE::Actor* a_attacker, RE::Actor* a_victim)
+		{
+			const auto       now = Clock::now();
+			std::scoped_lock l{ roomLock };
+			for (const auto actor : { a_attacker, a_victim }) {
+				roomLent.Lend(reinterpret_cast<std::uintptr_t>(actor->GetCharController()), now);
+			}
 		}
 
 		// The engine plays a_idle on the two. Its own conditions are not asked (the fifth argument of SetupSpecialIdle, +6F0A20,
@@ -577,9 +683,22 @@ namespace Pairs
 		bool PlayPaired(RE::Actor* a_attacker, RE::TESIdleForm* a_idle, RE::Actor* a_victim)
 		{
 			const auto process = a_attacker->GetActorRuntimeData().currentProcess;
+			{
+				std::scoped_lock l{ askLock };
+				asked = {};
+			}
+			asking.store(true, std::memory_order_release);
 			// as the game plays one first, and only when that is refused, over what the attacker is doing (the sixth argument)
-			return process && (process->SetupSpecialIdle(a_attacker, RE::DEFAULT_OBJECT::kActionIdle, a_idle, false, false, a_victim) ||
-								  process->SetupSpecialIdle(a_attacker, RE::DEFAULT_OBJECT::kActionIdle, a_idle, false, true, a_victim));
+			const bool plays = process && (process->SetupSpecialIdle(a_attacker, RE::DEFAULT_OBJECT::kActionIdle, a_idle, false, false, a_victim) ||
+											  process->SetupSpecialIdle(a_attacker, RE::DEFAULT_OBJECT::kActionIdle, a_idle, false, true, a_victim));
+			asking.store(false, std::memory_order_release);
+			return plays;
+		}
+
+		std::string WhyRefused()
+		{
+			std::scoped_lock l{ askLock };
+			return PairRules::WhyNot(asked);
 		}
 
 		// A pair that did not end by itself: both told so, in the engine's words for a pair whose clip is over (+54F110).
@@ -598,7 +717,17 @@ namespace Pairs
 			}
 		}
 
-		void Play(std::uint32_t a_sender, const Protocol::Pair& a_pair)
+		// A friend's pair the engine would not play, tried again each tick (a clip not loaded yet, a step or a turn in the way).
+		struct Again
+		{
+			std::uint32_t     sender = 0;
+			Protocol::Pair    pair;
+			Clock::time_point until{};
+		};
+		std::vector<Again> again;
+
+		// False when the engine would not play it; a_last: this is its last try, said in the log.
+		bool Play(std::uint32_t a_sender, const Protocol::Pair& a_pair, bool a_last)
 		{
 			const auto attacker = HereOf(a_pair.attacker);
 			const auto victim = HereOf(a_pair.victim);
@@ -633,13 +762,16 @@ namespace Pairs
 				const auto from = player && (attacker.actor || victim.actor) ? std::format("our player {:.0f} u from it", player->GetPosition().GetDistance({ a_pair.x, a_pair.y, a_pair.z })) :
 				                                                               std::string{ "our player's distance not known" };
 				logs::info("Pairs: not played ({}): {} from player {} ({}; {})", why, PairText(a_pair), a_sender, how, from);
-				return;
+				return true;
 			}
+			LendRoom(attacker.actor.get(), victim.actor.get());
 			if (!PlayPaired(attacker.actor.get(), idle, victim.actor.get())) {
-				++counts.failed;
-				logs::info("Pairs: the engine would not play {} from player {}: attacker {}, victim {}", PairText(a_pair), a_sender, StateText(attacker.actor.get()),
-					StateText(victim.actor.get()));
-				return;
+				if (a_last) {
+					++counts.failed;
+					logs::info("Pairs: the engine would not play {} from player {} ({}): attacker {}, victim {}", PairText(a_pair), a_sender, WhyRefused(),
+						StateText(attacker.actor.get()), StateText(victim.actor.get()));
+				}
+				return false;
 			}
 			const auto now = Clock::now();
 			if (facts.kill) {
@@ -660,6 +792,7 @@ namespace Pairs
 			Publish();
 			lastPlayed = std::format("{} on {:08X} and {:08X}", PairText(a_pair), attacker.actor->GetFormID(), victim.actor->GetFormID());
 			logs::info("Pairs: played {} from player {}", lastPlayed, a_sender);
+			return true;
 		}
 
 		// The pairs played here, each let go when it is over.
@@ -749,11 +882,11 @@ namespace Pairs
 			return std::format(
 				"pairs ours attackerEvents={} victimEvents={} endEvents={} said={} byEvent={} byFlag={} saidKinds={} coalesced={} outboxDropped={} ambiguous={} notPaired={} "
 				"stale={} heldNotSaid={} noPartner={} victimStandIn={} alliesSpared={} unshared={} tooFar={} gone={} notedLost={} eventsKept={} copyHolds={} copyHoldsEnded={} holdFull={} | theirs heard={} "
-				"played={} playedKinds={} refused={} failed={} took={} ended={} noTake={} gaveUp={} released={} playedOnOurs={} heldNow={} waiting={} late={} dropped={} "
+				"played={} playedKinds={} refused={} failed={} noRoom={} roomGiven={} took={} ended={} noTake={} gaveUp={} released={} playedOnOurs={} heldNow={} waiting={} late={} dropped={} "
 				"| idles={} events={}",
 				heardByRole[1].load(), heardByRole[2].load(), heardByRole[3].load(), outbox.said, counts.byEvent, counts.byFlag, counts.said.Line(), outbox.coalesced,
 				outbox.dropped, counts.ambiguous, counts.notPaired, counts.stale, counts.heldNotSaid, counts.noPartner, counts.victimStandIn, counts.alliesSpared, counts.unshared, counts.tooFar, counts.gone,
-				notedLost.load(), eventsKept.load(), counts.copyHolds, counts.copyHoldsEnded, counts.holdFull, counts.heard, counts.playedKinds.Total(), counts.playedKinds.Line(), counts.verdicts.Refused(), counts.failed, counts.took, counts.ended,
+				notedLost.load(), eventsKept.load(), counts.copyHolds, counts.copyHoldsEnded, counts.holdFull, counts.heard, counts.playedKinds.Total(), counts.playedKinds.Line(), counts.verdicts.Refused(), counts.failed, roomNone.load(), roomGiven.load(), counts.took, counts.ended,
 				counts.noTake, counts.gaveUp, counts.released, counts.playedOnOurs, played.size(), inbox.Size(), inbox.late, inbox.dropped, idles.size(), index.Size());
 		}
 
@@ -863,15 +996,18 @@ namespace Pairs
 				return std::format("refused: {:.0f} u apart, past {:.0f}: bring them together first", apart, reach);
 			}
 			const bool ok = PlayPaired(attacker, idle, victim);
+			const auto why = ok ? std::string{} : std::format("{}; attacker {}, victim {}", WhyRefused(), StateText(attacker), StateText(victim));
 			logs::info("Pairs: the developer channel played {:08X} ({}) on {:08X} with {:08X}: {}", idle->GetFormID(), EventOf(idle), attacker->GetFormID(), victim->GetFormID(),
-				ok ? "played" : "refused by the engine");
+				ok ? std::string{ "played" } : "refused by the engine: " + why);
 			return ok ? std::format("played idle={:08X} event={} attacker={:08X} victim={:08X}", idle->GetFormID(), EventOf(idle), attacker->GetFormID(), victim->GetFormID()) :
-			            "refused: the engine would not play it";
+			            "refused: the engine would not play it: " + why;
 		}
 	}
 
 	bool Install()
 	{
+		HookPlace();
+		HookRoom();
 		idles.clear();
 		index.Clear();
 		// Every form of the game, not the data handler's array of idles: the game keeps its idles in a list of their own as it
@@ -916,8 +1052,14 @@ namespace Pairs
 		}
 		const auto now = Clock::now();
 		SayOurs(a_send, now);
+		std::erase_if(again, [&](const Again& a_again) {
+			const bool last = now >= a_again.until;
+			return Play(a_again.sender, a_again.pair, last) || last;
+		});
 		for (auto& due : inbox.Take(now - StateBuffer::Buffer::Delay())) {
-			Play(due.sender, due.pair);
+			if (!Play(due.sender, due.pair, false)) {
+				again.push_back({ due.sender, due.pair, now + PairRules::TRY_FOR });
+			}
 		}
 		Tend(now);
 	}
@@ -938,6 +1080,7 @@ namespace Pairs
 	void Left(std::uint32_t a_playerId)
 	{
 		inbox.Forget(a_playerId);
+		std::erase_if(again, [&](const Again& a_again) { return a_again.sender == a_playerId; });
 		const auto before = played.size();
 		std::erase_if(played, [&](const Played& a_pair) { return a_pair.sender == a_playerId || a_pair.attackerPlayer == a_playerId || a_pair.victimPlayer == a_playerId; });
 		if (played.size() != before) {
@@ -951,6 +1094,7 @@ namespace Pairs
 		LetGoAll();
 		outbox.Clear();
 		inbox.Clear();
+		again.clear();
 		flagSince.clear();
 		flagTried.clear();
 		partnerHeld.clear();
@@ -971,6 +1115,7 @@ namespace Pairs
 	{
 		LetGoAll();
 		inbox.Clear();
+		again.clear();
 		flagSince.clear();
 		flagTried.clear();
 		partnerHeld.clear();
@@ -1043,6 +1188,19 @@ namespace Pairs
 			return true;
 		}
 		return false;
+	}
+
+	void Answered(RE::FormID a_id, const char* a_event, bool a_taken)
+	{
+		if (a_taken || !a_event || !asking.load(std::memory_order_acquire)) {
+			return;
+		}
+		const auto name = PairRules::Lower(a_event);
+		if (name.find("killmove") == std::string::npos && name.find("feed") == std::string::npos && !name.starts_with("pa")) {
+			return;
+		}
+		std::scoped_lock l{ askLock };
+		asked.turnedAway = std::format("{:08X} {}", a_id, a_event);
 	}
 
 	bool Held(const RE::Actor* a_actor)

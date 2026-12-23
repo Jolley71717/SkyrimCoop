@@ -57,6 +57,9 @@ namespace Pairs
 	// From the graph notify hooks (any thread), for our player and the NPCs this game runs: an event a_actor's graph
 	// took; a pair's is kept (the attacker's said by the next tick).
 	void Noted(RE::Actor* a_actor, std::string_view a_event);
+	// From the same hooks, for every actor: what the graph of a_id said to an event. Kept only while the engine is asked to play
+	// a pair here, to say why it would not.
+	void Answered(std::uint32_t a_id, const char* a_event, bool a_taken);
 	// Whether a_actor's graph events stay in this game now: it is in a pair (any thread; counted).
 	[[nodiscard]] bool EventsStay(RE::Actor* a_actor);
 	// Whose kill move a kill of a_victim by a_attacker is (PairRules::KillMoves: the engine deals it a moment after the
