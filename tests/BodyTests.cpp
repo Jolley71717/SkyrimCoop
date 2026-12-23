@@ -693,14 +693,14 @@ TEST("body bones: a broken thing a copy carries is left alone and its body is la
 {
 	const auto there = Skeleton(2000.0f);
 	for (const auto& broken : BrokenWays(BoneAt("Weapon Iron Dagger (0001397E)", 0.0f))) {
-		auto found = FoundWith(0.0f, { "Weapon Iron Dagger (0001397E)", "QUIVER (0001397D)" });
+		auto found = FoundWith(0.0f, { "QUIVER (0001397D)", "Weapon Iron Dagger (0001397E)" });  // the dagger is found first
 		std::ranges::find_if(found, [](const Found& a_one) { return a_one.part == Part::kHung; })->bone = broken;
 		const auto parted = BodyRules::PartedOf(found);
-		CHECK(JustBones(parted.ragdoll) == Skeleton());
+		CHECK(JustBones(parted.ragdoll) == Skeleton(0.0f));
 		REQUIRE(parted.carried.size() == 1u);  // the whole one is still laid
 		CHECK(parted.carried.front().bone.name != broken.name);
 		CHECK(BodyRules::LaysWhole(JustBones(parted.ragdoll), there));
-		CHECK(!BodyRules::NeedsLaying(JustBones(parted.ragdoll), JustBones(parted.carried), Skeleton()));  // a body that lies well is not laid for it
+		CHECK(!BodyRules::NeedsLaying(JustBones(parted.ragdoll), JustBones(parted.carried), Skeleton(0.0f)));  // a body that lies well is not laid for it
 	}
 	for (const auto& broken : BrokenWays(Skeleton().front())) {
 		auto found = FoundWith(0.0f, { "Weapon Iron Dagger (0001397E)" });
