@@ -275,6 +275,59 @@ TEST("duels: a down is a duel's from the yes to a moment after the end")
 	CHECK(!ours.Fighting(T0 + 603s));
 }
 
+TEST("duels: one lost already, by a down or a load, leaves no moment after its end")
+{
+	Ours ours;
+	ours.Heard({ What::kAsked, ANN, BOB }, BOB, T0);
+	ours.Heard({ What::kBegan, ANN, BOB }, BOB, T0);
+	ours.ForgetWorld();
+	ours.Heard({ What::kOver, ANN, BOB }, BOB, T0 + 4s);  // the server's word on the last world's
+	CHECK(!ours.Fighting(T0 + 4s));
+	ours.Heard({ What::kAsked, ANN, BOB }, BOB, T0 + 60s);
+	ours.Heard({ What::kBegan, ANN, BOB }, BOB, T0 + 60s);
+	CHECK(ours.Fighting(T0 + 60s));
+	CHECK(ours.Lost());
+	ours.Heard({ What::kWon, ANN, BOB }, BOB, T0 + 64s);
+	CHECK(!ours.Fighting(T0 + 64s));
+}
+
+TEST("duels: a down is the duel's only when its foe hurt our player lately")
+{
+	CHECK(DuelRules::DownCounts(true, 0s));
+	CHECK(DuelRules::DownCounts(true, 9999ms));
+	CHECK(!DuelRules::DownCounts(true, 10s));           // a dragon's, with a duel agreed to before it
+	CHECK(!DuelRules::DownCounts(true, std::nullopt));  // the foe never touched them
+	CHECK(!DuelRules::DownCounts(false, 0s));
+}
+
+TEST("duels: a save ends the harm of the foe's stand-in, and of the one just over")
+{
+	constexpr std::uint32_t FOE = 0xFF000801, AGAIN = 0xFF000802;
+	DuelRules::Aftermath    after;
+	CHECK((after.Now() == std::array<std::uint32_t, 2>{ 0, 0 }));
+	(void)after.Frame(FOE, false, T0);
+	CHECK((after.Now() == std::array<std::uint32_t, 2>{ FOE, 0 }));
+	(void)after.Frame(AGAIN, false, T0 + 1s);
+	CHECK((after.Now() == std::array<std::uint32_t, 2>{ AGAIN, FOE }));
+}
+
+TEST("duels: the save ends the foe's harm before the stand-ins are seen to, and the counted losses say who hurt us")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	std::size_t saves = 0, hurts = 0;
+	for (const auto& [file, text] : SourceTree::Code(*root, "src")) {
+		if (const auto ends = text.find("Duels::BeforeSave();"); ends != std::string::npos) {
+			++saves;
+			CHECK(text.find("RemotePlayers::BeforeSave();") != std::string::npos);
+			CHECK(ends < text.find("RemotePlayers::BeforeSave();"));
+		}
+		hurts += text.find("Duels::HurtUs(dealer->GetFormID());") != std::string::npos ? 1 : 0;
+	}
+	CHECK(saves == 1u);
+	CHECK(hurts == 1u);
+}
+
 TEST("duels: what still burns of the foe's is taken off at the end, for a moment, and never with friendly fire on")
 {
 	constexpr std::uint32_t FOE = 0xFF000801, AGAIN = 0xFF000802;

@@ -28,6 +28,11 @@ namespace Duels
 	// That stand-in is about to be taken away: what the foe's left on our player goes with it. Main thread, while it is there.
 	void StandInGoes(std::uint32_t a_standIn);
 
+	// Before the game writes a save: what the foe's stand-in left on our player ends, so none of it is saved. The duel goes on.
+	void BeforeSave();
+	// Our player lost health to a_dealer (Damage, any thread).
+	void HurtUs(std::uint32_t a_dealer);
+
 	// Any thread, with no lock: whether harm between our player and that stand-in counts (the host's friendly fire, or our duel).
 	[[nodiscard]] bool Harms(std::uint32_t a_standIn);
 	// ... and that stand-in's effect of that kind (EffectRules::Archetype) on our player: in a duel, all but a Disarm.
@@ -37,7 +42,7 @@ namespace Duels
 
 	// Main thread.
 	[[nodiscard]] const DuelRules::Ours& Ours();
-	// Whether our player, going down now, goes down in a duel.
+	// Whether our player, going down now, goes down in a duel, by its foe (DuelRules::DownCounts).
 	[[nodiscard]] bool Fighting();
 
 	// Developer channel `duel [ask N | yes | no | stop]`.

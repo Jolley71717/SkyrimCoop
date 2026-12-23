@@ -11,6 +11,8 @@
 
 #include <atomic>
 #include <format>
+#include <limits>
+#include <optional>
 
 namespace Duels
 {
@@ -27,6 +29,8 @@ namespace Duels
 		std::uint32_t                  begun = 0, won = 0, lost = 0, ended = 0;  // ended: effects of a foe's taken off our player
 		std::atomic<std::uint32_t>     foe{ 0 };  // the stand-in whose harm counts
 		std::atomic<bool>              fighting{ false };
+		constexpr Clock::rep           NEVER = (std::numeric_limits<Clock::rep>::min)();
+		std::atomic<Clock::rep>        foeHurtUs{ NEVER };  // when this duel's foe last took health from our player
 
 		void Show(const std::string& a_text)
 		{
@@ -125,6 +129,7 @@ namespace Duels
 		}
 		if (a_news.what == What::kBegan && ours.With() != 0) {
 			++begun;
+			foeHurtUs.store(NEVER, std::memory_order_relaxed);
 			toldOn = false;
 		} else if (a_news.what == What::kWon && before != 0 && ours.With() == 0) {
 			++(a_news.first == a_us ? won : lost);
@@ -201,6 +206,22 @@ namespace Duels
 		EndHarmOf(after.Gone(a_standIn, HostRules::FriendlyFire()));
 	}
 
+	void BeforeSave()
+	{
+		if (!HostRules::FriendlyFire()) {
+			for (const auto standIn : after.Now()) {
+				EndHarmOf(standIn);
+			}
+		}
+	}
+
+	void HurtUs(std::uint32_t a_dealer)
+	{
+		if (a_dealer != 0 && a_dealer == foe.load(std::memory_order_relaxed)) {
+			foeHurtUs.store(Clock::now().time_since_epoch().count(), std::memory_order_relaxed);
+		}
+	}
+
 	void Clear()
 	{
 		foe.store(0, std::memory_order_relaxed);
@@ -233,7 +254,9 @@ namespace Duels
 
 	bool Fighting()
 	{
-		return ours.Fighting(Clock::now());
+		const auto now = Clock::now();
+		const auto at = foeHurtUs.load(std::memory_order_relaxed);
+		return DuelRules::DownCounts(ours.Fighting(now), at == NEVER ? std::nullopt : std::optional{ now - Clock::time_point{ Clock::duration{ at } } });
 	}
 
 	std::string Command(std::string_view a_args)

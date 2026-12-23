@@ -236,6 +236,9 @@ namespace Damage
 					after = values->GetActorValue(RE::ActorValue::kHealth);
 				}
 			}
+			if (on == On::kOurPlayer && dealer && !recovers) {
+				Duels::HurtUs(dealer->GetFormID());
+			}
 			std::scoped_lock l{ lock };
 			if (on == On::kOurPlayer) {
 				const auto spell = now.effect ? now.effect->spell : nullptr;

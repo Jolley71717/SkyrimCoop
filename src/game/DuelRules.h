@@ -3,6 +3,7 @@
 #include "Protocol.h"
 #include "game/EffectRules.h"
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -21,6 +22,8 @@ namespace DuelRules
 	inline constexpr std::chrono::seconds STILL{ 3 };
 	// After the end the foe's harm is looked for on our player this long: a spell may land as it ends.
 	inline constexpr std::chrono::seconds SETTLE{ 2 };
+	// A down is the duel's only when the foe took health from our player this lately.
+	inline constexpr std::chrono::seconds HURT{ 10 };
 
 	class Ours
 	{
@@ -63,7 +66,9 @@ namespace DuelRules
 			case What::kOver:
 				if (with == other) {
 					with = 0;
-					ended = a_now;
+					if (!lost) {
+						ended = a_now;  // one our player went down in, or left by a load, was over for them already
+					}
 				}
 				break;
 			}
@@ -103,6 +108,13 @@ namespace DuelRules
 		std::optional<Clock::time_point> ended;
 	};
 
+	// Whether a down now is a duel's, up by themselves and no save lost: one is on (Ours::Fighting) and its foe hurt our player
+	// lately. Else two friends could agree to a duel before a fight and each have a free down in it.
+	[[nodiscard]] constexpr bool DownCounts(bool a_fighting, std::optional<Clock::duration> a_sinceFoeHurtUs)
+	{
+		return a_fighting && a_sinceFoeHurtUs && *a_sinceFoeHurtUs < HURT;
+	}
+
 	// Whose harm is taken off our player: a poison, a fire or a paralysis of the foe's must not go on once the duel is over, or
 	// once the stand-in it came from is gone.
 	class Aftermath
@@ -131,6 +143,9 @@ namespace DuelRules
 			const auto was = std::exchange(hurts, 0);
 			return a_friendlyFire ? 0 : was;
 		}
+
+		// Whose harm our player may carry now, on or just over: none of it goes in a save.
+		[[nodiscard]] std::array<std::uint32_t, 2> Now() const { return { hurts, ending }; }
 
 		void Clear() { *this = {}; }
 

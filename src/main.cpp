@@ -474,6 +474,7 @@ namespace
 			LootSync::BeforeSave(MessageText(a_msg));  // our takes since the frame read while the spawns' bodies they came from are here
 			NpcSync::BeforeSave();  // copies of spawns first: the stand-ins' save guard names them
 			WorldObjects::BeforeSave();  // what was lent to a stand-in for a friend's use is taken back first
+			Duels::BeforeSave();  // what a duel's foe left burning on our player ends: none is in the save
 			RemotePlayers::BeforeSave();
 			WorldClock::BeforeSave();  // ... and our own timescale goes into it, not the session's
 			DropSync::BeforeSave();    // ... and no copy of a dropped item is in it
