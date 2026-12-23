@@ -35,6 +35,7 @@
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
 #include "game/ControlsBack.h"
+#include "game/WayBack.h"
 #include "game/Downed.h"
 #include "game/Pairs.h"
 #include "game/Reactions.h"
@@ -174,6 +175,7 @@ namespace
 		Pairs::ForgetWorld();
 		Downed::ForgetWorld();
 		ControlsBack::ForgetWorld();
+		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		LooseObjects::ForgetWorld();
 		Bodies::ForgetWorld();
@@ -258,6 +260,8 @@ namespace
 		Session::Frame();
 		GameThread::Stage("ControlsBack::Frame");
 		ControlsBack::Frame();  // in a session or not
+		GameThread::Stage("WayBack::Frame");
+		WayBack::Frame();
 		GameThread::Stage("RemotePlayers::TendGraveyard");
 		RemotePlayers::TendGraveyard();  // after the session's frame: a stand-in it took away is disabled in this tick
 		GameThread::Stage("RunInBackground");
@@ -401,6 +405,7 @@ namespace
 			Pairs::ForgetWorld();
 			Downed::ForgetWorld();
 			ControlsBack::ForgetWorld();
+			WayBack::ForgetWorld();
 			Knocks::ForgetWorld();
 			LooseObjects::ForgetWorld();
 			Bodies::ForgetWorld();
@@ -499,6 +504,7 @@ namespace
 		Pairs::ForgetWorld();
 		Downed::ForgetWorld();
 		ControlsBack::ForgetWorld();
+		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		LooseObjects::ForgetWorld();
 		Bodies::ForgetWorld();
