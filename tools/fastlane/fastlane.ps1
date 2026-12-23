@@ -146,6 +146,7 @@ function Test-Line([string[]]$t) {
 		'quitsays' { if ($n -ne 2 -or -not $t[1].Trim()) { return 'quitsays wants one text in quotes: what the game''s log says at the quit' } }
 		'step' { if ($n -ne 2 -or $t[1] -notmatch '^[A-Za-z0-9_.-]+$') { return 'step wants one name (letters, digits, . _ -)' } }
 		'line' { if ($n -ne 2 -or $t[1] -notin 'down', 'up') { return 'line wants down or up' } }
+		'restart' { if ($n -ne 2 -or $t[1] -ne 'server') { return 'restart wants server' } }
 		'may' { if ($n -ne 2 -or $t[1] -ne 'die') { return 'may wants die (our player''s death to come, one a line)' } }
 		'need' {
 			if ($n -ge 3 -and $t[1] -eq 'clear' -and @($t[2..($n - 1)] | Where-Object { $_ -notmatch '^-?[0-9]+(\.[0-9]+)?,-?[0-9]+(\.[0-9]+)?$' }).Count -eq 0) { return '' }
@@ -702,6 +703,17 @@ try {
 				if ($b) { $b.Run.Close(); Write-Host "        $($t[1]) stopped (exit $($b.Run.Process.ExitCode))" } else { Say 'FAIL' (Name-Of $line $text) 'no such bot' }
 			}
 			'may' { $deathsAsked++; $loadsAsked++; Write-Host "        our player may die now$(if ($line.Label) { ": $($line.Label)" })" }
+			'restart' {
+				# Killed, as a server that crashed: nobody hears a goodbye. The same port, the same arguments, the same log going on.
+				$listening = 'listening on UDP port'
+				$before = [regex]::Matches((Read-Text $serverLog), $listening).Count
+				$server.Close()
+				$server = [FastLaneChild]::Start($serverExe, $arguments, $serverLog)
+				$deadline = (Get-Date).AddSeconds(15)
+				while ((Get-Date) -lt $deadline -and -not $server.Process.HasExited -and [regex]::Matches((Read-Text $serverLog), $listening).Count -le $before) { Start-Sleep -Milliseconds 100 }
+				if ([regex]::Matches((Read-Text $serverLog), $listening).Count -gt $before) { Write-Host '        the server was killed and started anew' }
+				else { Say 'FAIL' (Name-Of $line $text) 'the server did not start again'; $stopped = 'the server did not start again' }
+			}
 			'line' { $wire.Down = $t[1] -eq 'down'; Write-Host "        the line to the server is $($t[1]) ($($wire.Passed) packets passed, $($wire.Lost) lost)" }
 			'wait' { Start-Sleep -Milliseconds ([int]([double]$t[1] * 1000)) }
 			'waitfor' {

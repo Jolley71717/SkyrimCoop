@@ -424,6 +424,17 @@ bot again --server 127.0.0.1:`$LINE --radius 0 --seconds 10
 wait until server 'server: player [0-9]+ joined' 15 -- in once more
 "@
 	Test-Case 'line down cuts the game off, line up lets it in' @($cut, '-NoGame') 0 @('PASS.*in, through the line', 'PASS.*cut off', 'PASS.*in once more', 'packets passed') @('  FAIL  ')
+	$anew = Write-Lane 'restart' @"
+title the server is started anew
+step one
+bot friend --radius 0 --seconds 60
+wait until server 'server: player [0-9]+ joined' 15 -- in the first one
+stop bot:friend
+restart server
+bot again --radius 0 --seconds 10
+wait until server 'server: player [0-9]+ joined' 15 -- in the second one
+"@
+	Test-Case 'restart server: another server at the same place' @($anew, '-NoGame') 0 @('PASS.*in the first one', 'killed and started anew', 'PASS.*in the second one') @('  FAIL  ')
 	$badLine = Write-Lane 'line-unread' "title a line that is neither`nstep one`nline sideways"
 	Test-Case 'line wants down or up' @($badLine, '-Check') 2 @('line wants down or up')
 
