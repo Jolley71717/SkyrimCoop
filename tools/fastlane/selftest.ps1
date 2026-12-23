@@ -410,6 +410,16 @@ wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
 	Test-Case 'a lane from the main menu: it joins the game itself' @($menu) 0 @('at its main menu', 'HASH = 1234ABCD', 'PASS.*the bot is welcomed') @('  FAIL  ', 'the game joined:')
 	$game.menu = $false
 
+	# Every script here that opens the developer channel itself asks the game first (lib.ps1, Get-GuardFault).
+	foreach ($script in Get-ChildItem (Split-Path $PSScriptRoot) -Recurse -Filter *.ps1 | Where-Object { $_.Name -notin 'lib.ps1', 'selftest.ps1', 'soak-selftest.ps1' }) {
+		$text = [IO.File]::ReadAllLines($script.FullName)
+		$opens = @(0..($text.Count - 1) | Where-Object { $text[$_] -match '^[^#]*=\s*Open-Dev\b|^[^#]*\{\s*\$why = Open-Dev\b' })
+		if (-not $opens.Count) { continue }
+		$cases++
+		$bare = @($opens | Where-Object { -not (($text[$_..([Math]::Min($_ + 4, $text.Count - 1))] -join "`n") -match '(?m)^[^#]*= Get-GuardFault ') })
+		if ($bare.Count) { $failed++; Write-Host "FAIL  $($script.Name) opens the developer channel at line $($bare[0] + 1) and does not ask Get-GuardFault next" -ForegroundColor Red } else { Write-Host "ok    $($script.Name) asks what no test may do to the user, at each of its $($opens.Count) opening(s)" }
+	}
+
 	# What no test may do to the user: a game that is on Steam or gives achievements is not played, not even the way to the lane's place.
 	if (-not $ReadOnly) {
 		$mark = 'awards none -- it only looks at our player'
