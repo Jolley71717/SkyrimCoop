@@ -1829,6 +1829,7 @@ namespace NpcSync
 				}
 				facts.fighting = sayDeath || FoughtLately(npc.id, a_now);
 				facts.sought = Crime::Concerned(npc.id);
+				facts.staged = facts.owner == NpcRules::Owner::kUs && actor->IsGuard() && actor->GetCurrentScene() != nullptr;
 				const auto ridden = RiddenByOf(actor.get(), player);
 				facts.ridden = ridden == RiddenBy::kOurs;
 				facts.riddenThere = ridden == RiddenBy::kTheirs;

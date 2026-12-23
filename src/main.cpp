@@ -332,6 +332,7 @@ namespace
 		if (!Conversations::Install()) {
 			logs::warn("Talk: conversations are not shared in this game; a session still runs");
 		}
+		Crime::Install();  // a stray blow on a friend's companion books no assault (says why if not)
 		Damage::Install();  // every loss of health, who dealt it and how (says why if not); before the others' hooks of the same call
 		FaceHook::Install();  // a friend's face drawn by the game itself (says why if not); before any copy is made
 		if (!RemotePlayers::Install()) {
@@ -572,7 +573,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 322 bytes today: RemotePlayers' 33 and 34 bytes, NpcSync's 33, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, FaceHook's two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame, update and shutdown calls 14 each, TextureRelease's branch 14, PathGuard's call 14; the hooks of tables
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 355 bytes today: Crime's 33, RemotePlayers' 33 and 34 bytes, NpcSync's 33, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, FaceHook's two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame, update and shutdown calls 14 each, TextureRelease's branch 14, PathGuard's call 14; the hooks of tables
 	// need none). Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(512);

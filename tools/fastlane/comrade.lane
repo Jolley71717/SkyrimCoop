@@ -1,0 +1,47 @@
+# A stray blow of ours on a friend's follower is no assault (docs/DESIGN.md, "Crime and bounty"): friendly fire is off, so
+# the engine books none. The same blow on the same man once he is nobody's follower is one. The blow is the engine's own
+# call for it (`crime assault`: Actor's assault alarm, +682ED0), not a swing. About a minute.
+#   tools\fastlane\fastlane.ps1 comrade
+# Stand anywhere, the hold without a bounty: the lane jumps to Riverwood's inn (set-up). Load a save after it.
+# With the alarm not hooked (Crime::Install) the step `friends` fails: crimes=1.
+title our stray blow on a friend's follower books no assault, and on a townsman it does
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn
+wait 6
+expect engine 14 3d == 1 60
+dev console set gamehour to 14 -- its people are up
+dev console player.paycrimegold 0 0 000267EA
+wait 3
+expect engine 00013486 3d == 1 20 -- the innkeeper's man
+dev console 00013486.moveto player
+wait 2
+dev crime 00013486
+set BASE 'crime 00013486' 'base=([0-9A-F]{8})'
+dev crime
+expect reply ' crimes=0 '
+
+step friends
+bot leader --radius 0 --seconds 60 --do 2:claim:00013486:follower --do 3:keep:00013486:$BASE --do 4:ally:00013486 --do 30:release:00013486 -- he follows the friend, till 30 s
+wait until bot:leader 'owner 00013486 player [0-9]+ \(ours\)' 15
+need game
+wait 5
+dev allies
+expect reply 'friends=[^ ]*00013486' -- our game knows him for the friend's
+dev crime assault 00013486
+expect reply ' spared=[1-9]' -- the alarm was not raised
+dev crime
+expect reply ' crimes=0 ' -- no crime in the engine's own list
+
+step townsman
+wait until bot:leader 'do release 00013486' 40
+need game
+wait 4
+dev allies
+expect reply 'friends=none'
+dev crime assault 00013486
+dev crime
+expect reply ' crimes=[1-9]' -- the same blow is an assault now (engine)
+stop bot:leader
+dev console player.paycrimegold 0 0 000267EA

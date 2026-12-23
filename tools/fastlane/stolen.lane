@@ -1,5 +1,6 @@
 # Stolen goods stay stolen for whoever holds them (docs/DESIGN.md, "Crime and bounty"): what a friend stole and puts into a
-# container is stolen in our copy of it, and in our player's hands; what our player puts back is told as stolen. The marks
+# container is stolen in our copy of it, and in our player's hands; what our player puts back is told as stolen, and what the
+# friend then takes as stolen is the stolen ones, with the clean one left. The marks
 # are read off the stacks in the game (`loot inv`: from<owner>x<count>). About a minute.
 #   tools\fastlane\fastlane.ps1 stolen
 # Stand anywhere: the lane jumps to Riverwood's inn (coc, set-up). Load a save after it.
@@ -22,7 +23,7 @@ dev loot inv $CHEST
 expect reply '0001397E:1:[a-z]+:[a-z]+( |$)' -- one, stolen from nobody
 
 step friend
-bot thief --seconds 60 --do 3:put:$CHEST:1397E:3:35D44 -- three daggers stolen from the inn's faction
+bot thief --seconds 60 --do 3:put:$CHEST:1397E:3:35D44 --do 45:take:$CHEST:1397E:2:35D44 -- three daggers stolen from the inn's faction
 wait until bot:thief 'loot $CHEST put 0001397E x3 .* from 00035D44' 15 -- the session took it, with whom from
 need game
 wait 2
@@ -37,4 +38,13 @@ dev loot inv 14
 expect reply '0001397E:4:[a-z]+:[a-z]+:from00035D44x3( |$)' -- stolen in our player's hands too (engine inventory)
 dev loot put $CHEST 1397E 4 -- and puts them back
 wait until bot:thief 'loot $CHEST put 0001397E x3 player [0-9]+ from 00035D44' 10 -- the friend hears which are stolen
+dev loot inv $CHEST
+expect reply '0001397E:4:[a-z]+:[a-z]+:from00035D44x3( |$)' -- as they were
+
+step taken
+wait until bot:thief 'do take' 50 -- the friend takes two of the stolen ones
+need game
+wait 3
+dev loot inv $CHEST
+expect reply '0001397E:2:[a-z]+:[a-z]+:from00035D44x1( |$)' -- one stolen and the clean one are left (engine inventory)
 expect exit bot:thief 0

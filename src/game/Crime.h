@@ -20,6 +20,8 @@ namespace Crime
 {
 	using SendFn = std::function<void(std::vector<std::uint8_t>, bool)>;
 
+	// Our player's blow on a friend's companion is no assault (friendly fire is off). After the trampoline's room is made.
+	void Install();
 	// Each tick in a session, after NpcSync's.
 	void Frame(const SendFn& a_send);
 	// Whether an NPC (its form here) concerns our player's crimes now.
@@ -35,6 +37,7 @@ namespace Crime
 	void ForgetWorld();
 
 	// Developer channel `crime`: our player's bounties by crime faction, the crimes the engine keeps, the sentence, the
-	// NPCs that concern them, the news said and heard; `crime <hex id of an NPC>`: that one's reading. For the lanes.
+	// NPCs that concern them, the news said and heard; `crime <hex id of an NPC>`: that one's reading; `crime assault
+	// <hex id>`: the engine's alarm for a blow of our player's on it. For the lanes.
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

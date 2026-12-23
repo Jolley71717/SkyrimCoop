@@ -44,9 +44,10 @@
 //                                     (what the owner's game does: ClockRules::AskKeeper), printed each time
 //   askweather WORLD WEATHER [held|once]   its own weather magic, asked of the clock's owner (WeatherAsk; held by default)
 //   endweather                        its held weather magic ended
-//   claim HEX [have|fight|follower|crime]   asks to run that NPC (NpcClaims; fight by default: as a player fighting or talking)
-//   run HEX [BASE]         that NPC (HEX: claim it first; BASE: its base, 0 when not known) stands beside the bot, its states sent as the game that runs it
-//                          does, so the other games hold a copy of it; until another player gets it, or release
+//   claim HEX [have|fight|follower|crime|scene]   asks to run that NPC (NpcClaims; fight by default: as a player fighting or talking)
+//   keep HEX BASE          runs that NPC (claim it first), made of BASE, as its game does: it stands beside the bot, whole (its
+//                          states and its health), until it was released or another player got it
+//   ally HEX               that NPC goes with the bot's player, as a follower (kAllies, again every 5 s), until it was released
 //   crime bounty|cleared|jailed FACTION [GOLD]   its player's trouble with the law, told to the others (kCrimeNews)
 //   release HEX            lets go of it, for another game to run (a hand-over)
 //   died HEX               that NPC, which the bot runs (claim it first), died in its game, by the bot's hand (NpcDeaths)
@@ -153,7 +154,8 @@ namespace BotScript
 		kPlace,
 		kSpawn,
 		kDespawn,
-		kRun,
+		kKeep,
+		kAlly,
 		kCrime,
 		kDrop,
 		kPickUp,
@@ -199,7 +201,7 @@ namespace BotScript
 		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes); takedrops, helpall, door; act, react: a size is given;
 		                                // askweather: held; knock: a paralysis
 		bool               under = false;  // swim under
-		std::uint32_t      ref = 0;     // mount, hit, claim, release, died, talk, untalk, use, sit, say, failquest, door; hitplayer: the attacker; place: the cell; spawn, drop: the base; shoot: the projectile; clock, askweather: the worldspace
+		std::uint32_t      ref = 0;     // mount, hit, claim, keep, ally, release, died, talk, untalk, use, sit, say, failquest, door; hitplayer: the attacker; place: the cell; spawn, drop: the base; shoot: the projectile; clock, askweather: the worldspace
 		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim; help: who is helped
 		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; drop: its enchantment; sit: the furniture's base record;
 		                                // place: the worldspace; shoot: the weapon; mount: whose made one (0: a placed one)
@@ -494,7 +496,7 @@ namespace BotScript
 			a.verb = Verb::kClaim;
 			a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kFight);
 			if (n < 1 || n > 2 || !Hex(a_words[1], a.ref)) {
-				return bad("claim HEX [have|fight|follower|crime]");
+				return bad("claim HEX [have|fight|follower|crime|scene]");
 			}
 			if (n == 2) {
 				const auto why = a_words[2];
@@ -504,8 +506,10 @@ namespace BotScript
 					a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kFollower);
 				} else if (why == "crime") {
 					a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kCrime);
+				} else if (why == "scene") {
+					a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kScene);
 				} else if (why != "fight") {
-					return bad("claim HEX [have|fight|follower|crime]");
+					return bad("claim HEX [have|fight|follower|crime|scene]");
 				}
 			}
 		} else if (verb == "hit") {
@@ -551,10 +555,15 @@ namespace BotScript
 			if (n != 1 || !Hex(a_words[1], a.ref)) {
 				return bad("spawn BASE");
 			}
-		} else if (verb == "run") {
-			a.verb = Verb::kRun;
-			if (n < 1 || n > 2 || !Hex(a_words[1], a.ref) || (n == 2 && !Hex(a_words[2], a.item))) {
-				return bad("run HEX [BASE]");
+		} else if (verb == "keep") {
+			a.verb = Verb::kKeep;
+			if (n != 2 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item)) {
+				return bad("keep HEX BASE");
+			}
+		} else if (verb == "ally") {
+			a.verb = Verb::kAlly;
+			if (n != 1 || !Hex(a_words[1], a.ref)) {
+				return bad("ally HEX");
 			}
 		} else if (verb == "crime") {
 			a.verb = Verb::kCrime;

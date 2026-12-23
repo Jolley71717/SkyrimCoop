@@ -6,8 +6,10 @@
 #include "Protocol.h"
 #include "ServerFixture.h"
 #include "game/CrimeRules.h"
+#include "game/DamageRules.h"
 #include "game/LootRules.h"
 #include "game/NpcRules.h"
+#include "game/PeaceRules.h"
 
 #include "../bot/Script.h"
 
@@ -182,6 +184,22 @@ TEST("crime npc book: a witness goes to the doer's game at once, but not out of 
 	}
 }
 
+TEST("crime npc book: a guard in a scene of its runner's stays there while the scene lasts, but for another player's fight")
+{
+	const auto    t = Steady::now();
+	NpcBook::Book book;
+	REQUIRE(book.Claim(1, { WITNESS, Why::kHave }, t) == NpcBook::Outcome::kGranted);
+	CHECK(book.Claim(1, { WITNESS, Why::kScene }, t + 10s) == NpcBook::Outcome::kKept);
+	CHECK(book.Claim(2, { WITNESS, Why::kCrime }, t + 12s) == NpcBook::Outcome::kRefused);
+	CHECK(book.Claim(2, { WITNESS, Why::kCrime }, t + 16s) == NpcBook::Outcome::kGranted);  // the scene is over
+	CHECK(book.Claim(1, { WITNESS, Why::kScene }, t + 30s) == NpcBook::Outcome::kRefused);  // it takes nothing from anyone
+
+	NpcBook::Book fought;
+	REQUIRE(fought.Claim(1, { WITNESS, Why::kScene }, t) == NpcBook::Outcome::kGranted);  // nobody's before
+	CHECK(fought.Claim(1, { WITNESS, Why::kScene }, t + 10s) == NpcBook::Outcome::kKept);
+	CHECK(fought.Claim(2, { WITNESS, Why::kFight }, t + 11s) == NpcBook::Outcome::kGranted);
+}
+
 // ---- which game runs them ----
 
 TEST("crime npc rules: one our player's crime concerns is asked for, kept however far, and weighs less than a fight or a follower")
@@ -208,6 +226,20 @@ TEST("crime npc rules: one our player's crime concerns is asked for, kept howeve
 	Facts nobodys{ .owner = Owner::kNobody, .ours = 500.0f, .nearestFriend = 100.0f, .sought = true };
 	CHECK(Decide(nobodys, t) == Ask::kCrime);
 	CHECK(WhyOf(Ask::kCrime) == Why::kCrime);
+	// A guard of ours in a scene: said while a friend is near, and let go of as ever when a friend is much nearer.
+	Facts staged{ .owner = Owner::kUs, .ours = 200.0f, .nearestFriend = 300.0f };
+	CHECK(Decide(staged, t) == Ask::kNone);
+	staged.staged = true;
+	CHECK(Decide(staged, t) == Ask::kScene);
+	CHECK(WhyOf(Ask::kScene) == Why::kScene);
+	staged.lastClaim = t;
+	CHECK(Decide(staged, t + 1s) == Ask::kNone);
+	CHECK(Decide(staged, t + FIGHT_EVERY) == Ask::kScene);
+	staged.nearestFriend.reset();
+	CHECK(Decide(staged, t + FIGHT_EVERY) == Ask::kNone);  // nobody to call it away
+	staged.nearestFriend = 200.0f;
+	staged.ours = HANDOFF_FAR + 1.0f;
+	CHECK(Decide(staged, t + CLAIM_EVERY) == Ask::kRelease);
 	// Said often enough that a friend it is after too does not take it in between.
 	static_assert(FIGHT_EVERY < NpcBook::TAKEOVER_COOLDOWN);
 }
@@ -245,14 +277,39 @@ TEST("crime rules: who saw it, who warns, whose place it is and the hold's guard
 	guard.serving = true;
 	CHECK(Judge(guard) == W::kNone);
 	guard.serving = false;
+	guard.staged = true;  // in a scene: left there, whatever it saw
+	CHECK(Judge(guard) == W::kNone);
+	guard.saw = true;
+	CHECK(Judge(guard) == W::kNone);
+	guard.saw = false;
+	guard.staged = false;
 	guard.sees = false;
 	CHECK(Judge(guard) == W::kNone);
+	auto staged = saw;  // no guard: a witness in a scene still tells of it
+	staged.alive = true;
+	staged.staged = true;
+	CHECK(Judge(staged) == W::kSaw);
 
 	auto host = bystander;
 	host.trespassing = true;
 	CHECK(Judge(host) == W::kTrespass);
 	host.distance = CrimeRules::LOOK_RANGE + 1.0f;
 	CHECK(Judge(host) == W::kNone);
+}
+
+TEST("crime rules: a guard stops a player for any bounty of a faction that is after them, else past the game's own minimum")
+{
+	using CrimeRules::Wanted;
+	constexpr CrimeRules::ArrestAt AT{ .violent = 999, .nonViolent = 1000 };  // the game's own
+	CHECK(Wanted({ .gold = 40, .nonViolent = 40, .enemy = true }, AT));
+	CHECK(!Wanted({ .gold = 0, .enemy = true }, AT));  // paid
+	CHECK(!Wanted({ .gold = 40, .nonViolent = 40 }, AT));
+	CHECK(!Wanted({ .gold = 1000, .nonViolent = 1000 }, AT));
+	CHECK(Wanted({ .gold = 1001, .nonViolent = 1001 }, AT));
+	CHECK(!Wanted({ .gold = 999, .violent = 999 }, AT));
+	CHECK(Wanted({ .gold = 1000, .violent = 1000 }, AT));
+	CHECK(!Wanted({ .gold = 1500, .violent = 800, .nonViolent = 700 }, AT));  // each kind on its own
+	CHECK(!Wanted({ .gold = 90000, .violent = 45000, .nonViolent = 45000 }, {}));  // a mod's 0: never on sight
 }
 
 TEST("crime rules: a concern is held five seconds after it was last read, longer than an ask and its answer take")
@@ -277,13 +334,13 @@ TEST("crime rules: a shopkeeper our player stole from is angry with them alone; 
 	using CrimeRules::OursAlone;
 	using R = CrimeRules::Reaction;
 	// By aggression: nobody, enemies, all but friends, everyone.
-	CHECK(!HostileByNature(0, R::kEnemy));
-	CHECK(HostileByNature(1, R::kEnemy));
-	CHECK(!HostileByNature(1, R::kNeutral));
-	CHECK(HostileByNature(2, R::kNeutral));
-	CHECK(!HostileByNature(2, R::kFriend));
-	CHECK(!HostileByNature(2, R::kAlly));
-	CHECK(HostileByNature(3, R::kAlly));
+	CHECK(!HostileByNature({ 0, R::kEnemy }));
+	CHECK(HostileByNature({ 1, R::kEnemy }));
+	CHECK(!HostileByNature({ 1, R::kNeutral }));
+	CHECK(HostileByNature({ 2, R::kNeutral }));
+	CHECK(!HostileByNature({ 2, R::kFriend }));
+	CHECK(!HostileByNature({ 2, R::kAlly }));
+	CHECK(HostileByNature({ 3, R::kAlly }));
 	// Its factions together: ally, friend, enemy, neutral, whatever their order.
 	CHECK(Combine(R::kNeutral, R::kEnemy) == R::kEnemy);
 	CHECK(Combine(R::kEnemy, R::kFriend) == R::kFriend);
@@ -291,9 +348,63 @@ TEST("crime rules: a shopkeeper our player stole from is angry with them alone; 
 	CHECK(Combine(R::kAlly, R::kFriend) == R::kAlly);
 	CHECK(Combine(R::kEnemy, R::kNeutral) == R::kEnemy);
 
-	CHECK(OursAlone(true, HostileByNature(1, R::kNeutral)));
-	CHECK(!OursAlone(true, HostileByNature(1, R::kEnemy)));  // a bandit our player struck first
-	CHECK(!OursAlone(false, false));                         // hostile for another reason than a crime: as before
+	CHECK(OursAlone(true, HostileByNature({ 1, R::kNeutral })));
+	CHECK(!OursAlone(true, HostileByNature({ 1, R::kEnemy })));  // a bandit our player struck first
+	CHECK(!OursAlone(false, false));                             // hostile for another reason than a crime: as before
+}
+
+TEST("crime rules: a wolf our player struck, a giant whose mammoth they shot and a thug sent after them are a friend's enemies too")
+{
+	using CrimeRules::HostileByNature;
+	using CrimeRules::Nature;
+	using CrimeRules::OursAlone;
+	using CrimeRules::Wronged;
+	using R = CrimeRules::Reaction;
+	const auto foe = [](bool a_forOursAlone) { return PeaceRules::Foe(true, false, false, true, a_forOursAlone); };
+	// Unaggressive (a wolf, a bear) or neutral (a giant, a mammoth), and attacking whoever comes too near.
+	constexpr Nature WOLF{ .aggression = 0, .reaction = R::kNeutral, .keepsOff = true, .attacksNear = true };
+	constexpr Nature GIANT{ .aggression = 1, .reaction = R::kNeutral, .keepsOff = true, .attacksNear = true };
+	// Struck first, each has an assault of our player's on it, as a townsperson would.
+	for (const auto& beast : { WOLF, GIANT }) {
+		CHECK(HostileByNature(beast));
+		CHECK(!OursAlone(Wronged({ .victim = true }), HostileByNature(beast)));
+		CHECK(foe(OursAlone(Wronged({ .victim = true }), HostileByNature(beast))));
+	}
+	auto tame = WOLF;
+	tame.reaction = R::kFriend;
+	CHECK(!HostileByNature(tame));
+	auto warns = WOLF;
+	warns.attacksNear = false;  // warns and no more
+	CHECK(!HostileByNature(warns));
+	auto off = WOLF;
+	off.keepsOff = false;  // the radii are there, the behavior is off
+	CHECK(!HostileByNature(off));
+	auto none = WOLF;
+	none.aggression = -1;
+	CHECK(!HostileByNature(none));
+
+	// A thug a quest sends: neutral factions, no radius. In a fight before our player's first blow, so no crime is on it.
+	constexpr Nature THUG{ .aggression = 1, .reaction = R::kNeutral };
+	CHECK(!HostileByNature(THUG));
+	CHECK(!Wronged({}));
+	CHECK(foe(OursAlone(Wronged({}), HostileByNature(THUG))));
+	// Any one sign of a crime is enough for a townsperson.
+	CHECK(Wronged({ .reacting = true }));
+	CHECK(Wronged({ .victim = true }));
+	CHECK(Wronged({ .witness = true }));
+	CHECK(Wronged({ .listed = true }));
+	CHECK(Wronged({ .outlaw = true }));
+	CHECK(!foe(OursAlone(Wronged({ .witness = true }), HostileByNature(THUG))));
+}
+
+TEST("crime rules: a stray blow on a friend's companion is one the assault alarm is not told of; on anyone else's it is")
+{
+	using DamageRules::BetweenFriends;
+	using DamageRules::Dealer;
+	using DamageRules::On;
+	CHECK(BetweenFriends(Dealer::kOurPlayer, On::kFriendAlly));
+	CHECK(!BetweenFriends(Dealer::kOurPlayer, On::kCopy));  // a townsperson a friend's game runs: an assault
+	CHECK(!BetweenFriends(Dealer::kOurPlayer, On::kRunHere));
 }
 
 // ---- what the others are told ----
@@ -367,8 +478,8 @@ TEST("crime loot: a move's items are told as stolen from whom the container's st
 	// Taken: less.
 	CHECK(same(SharesOf(Stolen{ { INN, 3 } }, Stolen{ { INN, 1 } }, 3, true), { { INN, 2 }, { 0, 1 } }));
 	CHECK(same(SharesOf(Stolen{ { INN, 3 } }, Stolen{ { INN, 3 } }, 1, true), { { 0, 1 } }));
-	// Not known before (moved outside the menu): a put by what lies there, at most as much as was put; a take is not told.
-	CHECK(same(SharesOf(std::nullopt, Stolen{ { INN, 9 } }, 2, false), { { INN, 2 } }));
+	// Not known before (moved outside the menu): clean, never a mark that may be wrong.
+	CHECK(same(SharesOf(std::nullopt, Stolen{ { INN, 9 } }, 2, false), { { 0, 2 } }));
 	CHECK(same(SharesOf(std::nullopt, Stolen{ { INN, 9 } }, 2, true), { { 0, 2 } }));
 	CHECK(SharesOf(Stolen{}, Stolen{}, 0, false).empty());
 }
@@ -392,16 +503,77 @@ TEST("crime loot: moves one after another in one open container are each told fr
 	CHECK((book.Moved(CHEST, DAGGER, {}, 1, true) == std::vector<Share>{ { 0, 1 } }));
 }
 
+TEST("crime loot: once the menu shut its reading is gone, so clean goods put there after a friend's stolen ones stay clean")
+{
+	using LootRules::Share;
+	constexpr std::uint32_t CHEST = 0x1A332;
+	constexpr std::uint32_t DAGGER = 0x1397E;
+	LootRules::StolenBook   book;
+	book.Opened(CHEST, {});
+	// It shut; a friend put in three stolen ones; a script then has our player put in a clean one.
+	book.Clear();
+	CHECK((book.Moved(CHEST, DAGGER, { { INN, 3 } }, 1, false) == std::vector<Share>{ { 0, 1 } }));
+	// The same in the moment between the menu's end and the tick that hears of it: the move was not the menu's.
+	book.Opened(CHEST, {});
+	CHECK((book.Moved(CHEST, DAGGER, { { INN, 3 } }, 1, false, false) == std::vector<Share>{ { 0, 1 } }));
+}
+
+TEST("crime loot: a move of several stacks, all read after the last, tells each stolen one once")
+{
+	using LootRules::Share;
+	constexpr std::uint32_t CHEST = 0x1A332;
+	constexpr std::uint32_t DAGGER = 0x1397E;
+	LootRules::StolenBook   book;
+	book.Opened(CHEST, {});
+	// One clean and three stolen, a move each, told in one tick: three in all, whichever move says so.
+	CHECK((book.Moved(CHEST, DAGGER, { { INN, 3 } }, 1, false) == std::vector<Share>{ { INN, 1 } }));
+	CHECK((book.Moved(CHEST, DAGGER, { { INN, 3 } }, 3, false) == std::vector<Share>{ { INN, 2 }, { 0, 1 } }));
+	book.Settle();
+	// Two of them marked by something else in between: known by the next tick, and no part of a clean put.
+	CHECK((book.Moved(CHEST, DAGGER, { { INN, 5 } }, 1, false) == std::vector<Share>{ { INN, 1 } }));
+	book.Settle();
+	CHECK((book.Moved(CHEST, DAGGER, { { INN, 5 } }, 1, false) == std::vector<Share>{ { 0, 1 } }));
+}
+
+TEST("crime loot: a marked take takes the stacks marked so, one after another, and never an instance or a quest's")
+{
+	using LootRules::NextStack;
+	using LootRules::Pick;
+	using LootRules::Stack;
+	// Takes as LootSync does: a stack at a time, read anew, the rest left to the engine.
+	const auto take = [](std::vector<Stack>& a_stacks, std::uint32_t a_count, std::uint32_t a_from) {
+		while (const auto pick = NextStack(a_stacks, a_count, a_from)) {
+			a_stacks[pick->stack].count -= pick->count;
+			a_count -= pick->count;
+			if (a_stacks[pick->stack].count == 0) {
+				a_stacks.erase(a_stacks.begin() + static_cast<std::ptrdiff_t>(pick->stack));
+			}
+		}
+		return a_count;
+	};
+	std::vector<Stack> stacks{ { 0, 4 }, { ORGNAR, 2 }, { INN, 1, true }, { INN, 2 }, { INN, 3 } };
+	CHECK((NextStack(stacks, 4, INN) == Pick{ 3, 2 }));
+	CHECK(take(stacks, 4, INN) == 0u);
+	REQUIRE(stacks.size() == 4u);
+	CHECK(stacks[0].count == 4u);  // the clean ones and another's are left
+	CHECK(stacks[1].count == 2u);
+	CHECK(stacks[2].count == 1u);  // the instance
+	CHECK(stacks[3].count == 1u);
+	CHECK(take(stacks, 3, INN) == 2u);  // one marked was left: the engine takes the other two
+	CHECK(!NextStack(stacks, 1, 0));    // of clean goods: the engine's own way
+	CHECK(!NextStack(stacks, 0, ORGNAR));
+}
+
 // ---- the bot ----
 
 TEST("crime bot: it asks for a witness, runs it, tells its own news and puts stolen goods")
 {
 	using V = BotScript::Verb;
-	const auto p = BotScript::Parse("0 claim 13486 crime\n1 run 13486 1347F\n2 crime bounty 267EA 40\n3 crime jailed 267EA\n4 put 1A332 1397E 3 35D44\n5 put 1A332 1397E 3\n");
+	const auto p = BotScript::Parse("0 claim 13486 crime\n1 keep 13486 1347F\n2 crime bounty 267EA 40\n3 crime jailed 267EA\n4 put 1A332 1397E 3 35D44\n5 put 1A332 1397E 3\n");
 	REQUIRE(p.error.empty());
 	REQUIRE(p.actions.size() == 6u);
 	CHECK(p.actions[0].flags == static_cast<std::uint8_t>(Why::kCrime));
-	CHECK(p.actions[1].verb == V::kRun);
+	CHECK(p.actions[1].verb == V::kKeep);
 	CHECK(p.actions[1].item == 0x1347Fu);
 	CHECK(p.actions[2].verb == V::kCrime);
 	CHECK(p.actions[2].flags == News::kBounty);
@@ -409,7 +581,12 @@ TEST("crime bot: it asks for a witness, runs it, tells its own news and puts sto
 	CHECK(p.actions[3].flags == News::kJailed);
 	CHECK(p.actions[4].ammo == INN);
 	CHECK(p.actions[5].ammo == 0u);
-	CHECK(BotScript::Parse("0 run 13486\n").error.empty());  // its base not known
+	CHECK(!BotScript::Parse("0 keep 13486\n").error.empty());
+	const auto more = BotScript::Parse("0 claim 13486 scene\n1 ally 13486\n");
+	REQUIRE(more.error.empty());
+	CHECK(more.actions[0].flags == static_cast<std::uint8_t>(Why::kScene));
+	CHECK(more.actions[1].verb == V::kAlly);
+	CHECK(more.actions[1].ref == ORGNAR);
 	CHECK(!BotScript::Parse("0 crime bounty 267EA\n").error.empty());
 	CHECK(!BotScript::Parse("0 crime jailed 267EA 5\n").error.empty());
 	CHECK(!BotScript::Parse("0 crime fled 267EA\n").error.empty());

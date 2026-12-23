@@ -18,7 +18,8 @@
 // - an NPC that saw a player's crime, or a guard who is after them, goes to that player's game (kCrime): the engine books
 //   the bounty, warns and arrests in the NPC's own AI (docs/DESIGN.md, "Crime and bounty"), and the crime is known there
 //   alone. Its runner keeps it when its player fights it or it follows them, or while it is after its runner's player too
-//   (said in the last TAKEOVER_COOLDOWN); another player's fight still takes it;
+//   (said in the last TAKEOVER_COOLDOWN), or, a guard, while it plays a part in a scene there (kScene, said as often):
+//   the scene would stand still without it; another player's fight still takes it;
 // - an NPC that follows a player goes to that player's game, unless it follows the runner's player too (two players
 //   who each hired the same follower: the first keeps it). Its runner says so (kFollower) when it starts following
 //   their player and every FOLLOWER_EVERY after, however the runner first got it. A runner that stops saying so, or
@@ -96,6 +97,9 @@ namespace NpcBook
 				if (a_claim.why == Why::kCrime) {
 					entry.sought = a_now;
 				}
+				if (a_claim.why == Why::kScene) {
+					entry.staged = a_now;
+				}
 				if (a_claim.why == Why::kFollower) {
 					entry.follows = a_now;
 				} else if (a_claim.why == Why::kHave) {
@@ -114,7 +118,7 @@ namespace NpcBook
 				break;
 			case Why::kCrime:
 				if (Follows(entry, a_now) || (entry.fought && a_now - *entry.fought < TAKEOVER_COOLDOWN) ||
-					(entry.sought && a_now - *entry.sought < TAKEOVER_COOLDOWN)) {
+					(entry.sought && a_now - *entry.sought < TAKEOVER_COOLDOWN) || (entry.staged && a_now - *entry.staged < TAKEOVER_COOLDOWN)) {
 					return Outcome::kRefused;
 				}
 				break;
@@ -181,6 +185,7 @@ namespace NpcBook
 			std::optional<Clock::time_point> fought;    // the owner's player last fought it (their game's kFight)
 			std::optional<Clock::time_point> follows;   // the owner last said it follows their player (their kFollower)
 			std::optional<Clock::time_point> sought;    // it was last after the owner's player for a crime (their kCrime)
+			std::optional<Clock::time_point> staged;    // the owner last said it is in a scene there (their kScene)
 		};
 
 		[[nodiscard]] static bool Follows(const Entry& a_entry, Clock::time_point a_now)

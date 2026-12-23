@@ -63,6 +63,7 @@ namespace NpcRules
 		kRelease,
 		kFollower,
 		kCrime,
+		kScene,
 	};
 
 	struct Facts
@@ -76,6 +77,7 @@ namespace NpcRules
 		// does about it (the bounty, the warning, the arrest) runs in its own AI, so in the game that runs it, and only our
 		// game knows of the crime.
 		bool                             sought = false;
+		bool                             staged = false;      // a guard we run in a scene here: said, so no friend's crime calls it away
 		bool                             followsUs = false;   // it follows our player (a follower, a summon, a mount)
 		bool                             spawn = false;       // made as this game ran (a summon): no other game has it to run
 		// A mount ridden here (docs/DESIGN.md, "Riding"): by our player or an NPC we run (ridden: it goes with its rider
@@ -138,7 +140,10 @@ namespace NpcRules
 				return since(FIGHT_EVERY) ? Ask::kCrime : Ask::kNone;
 			}
 			// With no friend near, nobody needs it run elsewhere more than here.
-			return BetterThere(a_facts) ? Ask::kRelease : Ask::kNone;
+			if (BetterThere(a_facts)) {
+				return Ask::kRelease;
+			}
+			return a_facts.staged && a_facts.nearestFriend && since(FIGHT_EVERY) ? Ask::kScene : Ask::kNone;
 		case Owner::kOther:
 			if (a_facts.fighting) {
 				return since(FIGHT_EVERY) ? Ask::kFight : Ask::kNone;
@@ -182,6 +187,8 @@ namespace NpcRules
 			return Protocol::ClaimWhy::kFollower;
 		case Ask::kCrime:
 			return Protocol::ClaimWhy::kCrime;
+		case Ask::kScene:
+			return Protocol::ClaimWhy::kScene;
 		default:
 			return Protocol::ClaimWhy::kHave;
 		}

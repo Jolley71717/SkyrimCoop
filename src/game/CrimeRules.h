@@ -46,7 +46,8 @@ namespace CrimeRules
 		bool  trespassing = false;  // our player is where they may not be
 		bool  sees = false;       // it detects our player now
 		bool  guard = false;
-		bool  wanted = false;     // its crime faction has a bounty on our player
+		bool  wanted = false;     // its crime faction has a bounty on our player it would stop them for (Wanted)
+		bool  staged = false;     // it plays a part in a scene here
 		bool  serving = false;    // our player serves a sentence: no guard is after them
 	};
 
@@ -75,11 +76,38 @@ namespace CrimeRules
 		}
 	}
 
-	// Why an NPC concerns our player's crimes now. A guard arrests in its own AI when it sees a player its crime faction
-	// has gold on (+71D610, ID 39748): every guard this game would send is asked for.
+	// What a crime faction holds against our player.
+	struct Bounty
+	{
+		std::uint32_t gold = 0;
+		std::uint32_t violent = 0;
+		std::uint32_t nonViolent = 0;
+		bool          enemy = false;  // it holds our player for an enemy (a crime was reported to it; arrest resisted)
+	};
+
+	// The game's own settings: past how much a guard stops a player on sight, the crime reported or not. 0: never for that.
+	struct ArrestAt
+	{
+		std::int32_t violent = 0;     // iArrestOnSightViolent (+20A07D8): 999
+		std::int32_t nonViolent = 0;  // iArrestOnSightNonViolent (+20A07C0): 1000
+	};
+
+	// Whether a guard of that crime faction would stop our player when it sees them, as the guard's own check has it
+	// (+71D610, ID 39748): any bounty of a faction that is after them, else one past the settings.
+	[[nodiscard]] constexpr bool Wanted(const Bounty& a_bounty, const ArrestAt& a_at)
+	{
+		const auto past = [](std::uint32_t a_gold, std::int32_t a_limit) { return a_limit > 0 && a_gold > static_cast<std::uint32_t>(a_limit); };
+		return (a_bounty.enemy && a_bounty.gold != 0) || past(a_bounty.nonViolent, a_at.nonViolent) || past(a_bounty.violent, a_at.violent);
+	}
+
+	// Why an NPC concerns our player's crimes now. A guard is asked for only when its own AI would stop our player, and
+	// never out of a scene it plays in: the scene would stand still without it.
 	[[nodiscard]] constexpr Why Judge(const Facts& a_facts)
 	{
 		if (!a_facts.alive || a_facts.distance > KEEP_RANGE) {
+			return Why::kNone;
+		}
+		if (a_facts.guard && a_facts.staged) {
 			return Why::kNone;
 		}
 		if (a_facts.saw) {
@@ -144,26 +172,62 @@ namespace CrimeRules
 		return rank(a_next) > rank(a_so) ? a_next : a_so;
 	}
 
-	// Whether an NPC attacks any player on sight, by its own data: its aggression against how its factions take the
-	// players' (+68C170, ID 37534; SE 36534 +5E7610): frenzied, everyone; very aggressive, all but friends; aggressive,
-	// enemies; unaggressive, nobody.
-	[[nodiscard]] constexpr bool HostileByNature(int a_aggression, Reaction a_reaction)
+	// What an NPC's own data says of players.
+	struct Nature
 	{
-		switch (a_aggression) {
+		int      aggression = 0;
+		Reaction reaction = Reaction::kNeutral;
+		bool     keepsOff = false;      // its record has the aggro radius behavior: it warns or attacks who comes near
+		bool     attacksNear = false;  // ... and a radius it attacks within (warn and attack, or attack) that is not 0
+	};
+
+	// Whether an NPC attacks any player, by its own data, as the engine's own answer to whether it is hostile has it
+	// (+68C9D0). First its aggression against how its factions take the players' (+68C170, ID 37534; SE 36534 +5E7610):
+	// frenzied, everyone; very aggressive, all but friends; aggressive, enemies; unaggressive, nobody. Then the aggro radius:
+	// a wolf or a bear is unaggressive and a giant is neutral, and each attacks whoever comes too near and is no friend. How
+	// near anybody is now, and what it does now, are left out: this is what it is, not whom it fights.
+	[[nodiscard]] constexpr bool HostileByNature(const Nature& a_npc)
+	{
+		const bool stranger = a_npc.reaction == Reaction::kNeutral || a_npc.reaction == Reaction::kEnemy;
+		switch (a_npc.aggression) {
 		case 3:
 			return true;
 		case 2:
-			return a_reaction == Reaction::kNeutral || a_reaction == Reaction::kEnemy;
+			if (stranger) {
+				return true;
+			}
+			break;
 		case 1:
-			return a_reaction == Reaction::kEnemy;
+			if (a_npc.reaction == Reaction::kEnemy) {
+				return true;
+			}
+			break;
 		default:
-			return false;
+			break;
 		}
+		return a_npc.keepsOff && a_npc.attacksNear && a_npc.aggression != -1 && stranger;
 	}
 
-	// Whether an NPC that is hostile to our player is so for our player's own crime, and no enemy of a friend's: it is
-	// angry with them, a crime of theirs is on it, or its crime faction holds them for an enemy; and nothing in its own
-	// data makes it an enemy of players. A bandit our player struck stays every player's foe.
+	// What the engine keeps of our player's crimes that an NPC would be angry for. Its flag for an NPC angry with the player
+	// is none of it: the engine sets that for any NPC its aggro radius sends into a fight too (+6F5520, +716530), a wolf's or
+	// a hired thug's, where there was no crime.
+	struct Signs
+	{
+		bool reacting = false;  // the crime it is to react to (HighProcessData::crimeToReactTo) is our player's
+		bool victim = false;    // one of our player's crimes was done to it
+		bool witness = false;   // ... or it knows of one
+		bool listed = false;    // its reference holds crimes of the player's (ExtraPlayerCrimeList)
+		bool outlaw = false;    // its crime faction holds our player for an enemy
+	};
+
+	[[nodiscard]] constexpr bool Wronged(const Signs& a_signs)
+	{
+		return a_signs.reacting || a_signs.victim || a_signs.witness || a_signs.listed || a_signs.outlaw;
+	}
+
+	// Whether an NPC that is hostile to our player is so for our player's own crime, and no enemy of a friend's: a crime
+	// of theirs is behind it (Wronged), and nothing in its own data makes it an enemy of players. A bandit our player struck
+	// stays every player's foe, and so does a wolf.
 	[[nodiscard]] constexpr bool OursAlone(bool a_wronged, bool a_hostileByNature)
 	{
 		return a_wronged && !a_hostileByNature;

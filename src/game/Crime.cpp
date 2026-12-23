@@ -3,11 +3,15 @@
 #include "DevLine.h"
 #include "FormIds.h"
 #include "Text.h"
+#include "game/Allies.h"
 #include "game/CrimeRules.h"
+#include "game/EntryHook.h"
 #include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
 #include "net/FormsCommand.h"
 
+#include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstring>
 
@@ -31,8 +35,9 @@ namespace Crime
 			return RE::PlayerCharacter::GetSingleton();
 		}
 
-		// A field of the engine's crime CommonLib has not named. The type and the criminal are at +4 and +0xC on both
-		// runtimes (the alarms write them as they make one: theft +681DE0, ID 37422; SE 36427 +5DD770).
+		// A field of the engine's crime CommonLib has not named, at the same place on both runtimes: the type, the victim and
+		// the criminal as its constructor has them (SE +70C310, ID 41434), the gold as it is booked (+69D730, ID 37679; SE
+		// +5F7D20).
 		template <class T>
 		T At(const RE::Crime* a_crime, std::size_t a_offset)
 		{
@@ -41,6 +46,7 @@ namespace Crime
 			return out;
 		}
 		constexpr std::size_t CRIME_TYPE = 0x04;
+		constexpr std::size_t CRIME_VICTIM = 0x08;
 		constexpr std::size_t CRIME_CRIMINAL = 0x0C;
 		constexpr std::size_t CRIME_REPORTED = 0x4C;
 		constexpr std::size_t CRIME_GOLD = 0x58;
@@ -60,6 +66,27 @@ namespace Crime
 		bool IsOurs(const RE::Crime* a_crime, RE::PlayerCharacter* a_player)
 		{
 			return a_crime && At<std::uint32_t>(a_crime, CRIME_CRIMINAL) == a_player->GetHandle().native_handle();
+		}
+
+		std::int32_t Setting(const char* a_name)
+		{
+			const auto settings = RE::GameSettingCollection::GetSingleton();
+			const auto setting = settings ? settings->GetSetting(a_name) : nullptr;
+			return setting ? setting->GetInteger() : 0;
+		}
+
+		// Whether a guard's crime faction has our player stopped on sight (CrimeRules::Wanted).
+		bool Wanted(const RE::TESFaction* a_faction)
+		{
+			if (!a_faction) {
+				return false;
+			}
+			const auto gold = [](std::int32_t a_gold) { return a_gold > 0 ? static_cast<std::uint32_t>(a_gold) : 0u; };
+			return CrimeRules::Wanted({ .gold = Bounty(a_faction),
+										  .violent = gold(a_faction->GetCrimeGoldViolent()),
+										  .nonViolent = gold(a_faction->GetCrimeGoldNonViolent()),
+										  .enemy = a_faction->IsPlayerEnemy() },
+				{ .violent = Setting("iArrestOnSightViolent"), .nonViolent = Setting("iArrestOnSightNonViolent") });
 		}
 
 		CrimeRules::Facts Read(RE::Actor* a_npc, RE::PlayerCharacter* a_player, bool a_look)
@@ -88,7 +115,8 @@ namespace Crime
 			}
 			facts.trespassing = a_player->IsTrespassing();
 			facts.guard = a_npc->IsGuard();
-			facts.wanted = facts.guard && Bounty(a_npc->GetCrimeFaction()) != 0;
+			facts.wanted = facts.guard && Wanted(a_npc->GetCrimeFaction());
+			facts.staged = a_npc->GetCurrentScene() != nullptr;
 			facts.serving = Jail(a_player) != 0;
 			if (a_look && facts.distance <= CrimeRules::LOOK_RANGE) {
 				facts.sees = a_npc->RequestDetectionLevel(a_player) > 0;
@@ -159,7 +187,64 @@ namespace Crime
 				}
 				return false;
 			});
-			return CrimeRules::HostileByNature(aggression, reaction);
+			const auto base = a_npc->GetActorBase();
+			const auto ai = base ? base->aiData : RE::AIDATA_GAME{};
+			return CrimeRules::HostileByNature({ .aggression = aggression,
+				.reaction = reaction,
+				.keepsOff = ai.aggroRadiusBehaviour,
+				.attacksNear = ai.aggroRadius[RE::ACTOR_AGGRO_RADIUS::kWarnAndAttack] != 0 || ai.aggroRadius[RE::ACTOR_AGGRO_RADIUS::kAttack] != 0 });
+		}
+
+		// What the engine keeps of our player's crimes that a_npc would be angry for. Main thread, as the engine adds and
+		// takes crimes.
+		CrimeRules::Signs SignsOf(RE::Actor* a_npc, RE::PlayerCharacter* a_player)
+		{
+			CrimeRules::Signs signs;
+			const auto        process = a_npc->GetActorRuntimeData().currentProcess;
+			signs.reacting = process && process->high && IsOurs(process->high->crimeToReactTo, a_player);
+			const auto faction = a_npc->GetCrimeFaction();
+			signs.outlaw = faction && faction->IsPlayerEnemy();
+			const auto list = a_npc->extraList.GetByType<RE::ExtraPlayerCrimeList>();
+			signs.listed = list && list->crimes && !list->crimes->empty();
+			const auto lists = RE::ProcessLists::GetSingleton();
+			if (!lists) {
+				return signs;
+			}
+			const auto npc = a_npc->GetHandle();
+			for (const auto& kind : lists->globalCrimes) {
+				if (!kind) {
+					continue;
+				}
+				for (const auto crime : *kind) {
+					if (!IsOurs(crime, a_player)) {
+						continue;
+					}
+					signs.victim = signs.victim || At<std::uint32_t>(crime, CRIME_VICTIM) == npc.native_handle();
+					const RE::BSReadLockGuard guard{ crime->lock };  // as the engine reads it (+7B7180)
+					for (const auto& who : crime->actorsKnowOfCrime) {
+						signs.witness = signs.witness || who == npc;
+					}
+				}
+			}
+			return signs;
+		}
+
+		// Actor's assault alarm (+682ED0, ID 37425; SE +5DE870, ID 36430): the victim, the attacker, how it came to it and the
+		// victim's aggression. Every blow that lands on an NPC not fighting yet comes to it (+6CCC50), whatever harm it does:
+		// a friend's companion is no teammate of ours to it, so a stray blow, which friendly fire takes the harm out of, booked
+		// an assault on our player.
+		using AssaultFn = void (*)(RE::Actor*, RE::Actor*, bool, std::int32_t);
+		constexpr std::array<std::uint8_t, 5> ASSAULT_START{ 0x44, 0x88, 0x44, 0x24, 0x18 };  // mov [rsp+18h], r8b (both runtimes)
+		AssaultFn                  originalAssault = nullptr;
+		std::atomic<std::uint64_t> spared{ 0 };
+
+		void Assault(RE::Actor* a_victim, RE::Actor* a_attacker, bool a_first, std::int32_t a_aggression)
+		{
+			if (a_victim && a_attacker && Allies::Between(a_attacker, a_victim)) {
+				spared.fetch_add(1, std::memory_order_relaxed);
+				return;
+			}
+			originalAssault(a_victim, a_attacker, a_first, a_aggression);
 		}
 
 		std::string Hold(RE::FormID a_id)
@@ -180,6 +265,12 @@ namespace Crime
 				return "bounty";
 			}
 		}
+	}
+
+	void Install()
+	{
+		EntryHook::Hook<AssaultFn>(REL::RelocationID(36430, 37425).address(),  // +682ED0; SE +5DE870
+			ASSAULT_START, &Assault, originalAssault, "Crime", "actor's assault alarm", "a stray blow on a friend's companion may book an assault on our player");
 	}
 
 	void Frame(const SendFn& a_send)
@@ -214,9 +305,7 @@ namespace Crime
 		if (!a_npc || !player) {
 			return false;
 		}
-		const auto faction = a_npc->GetCrimeFaction();
-		const auto list = a_npc->extraList.GetByType<RE::ExtraPlayerCrimeList>();
-		const bool wronged = a_npc->IsAngryWithPlayer() || (list && list->crimes && !list->crimes->empty()) || (faction && faction->IsPlayerEnemy());
+		const bool wronged = CrimeRules::Wronged(SignsOf(a_npc, player));
 		return CrimeRules::OursAlone(wronged, wronged && HostileByNature(a_npc, player));
 	}
 
@@ -265,16 +354,29 @@ namespace Crime
 			return "error: no player";
 		}
 		const auto now = Clock::now();
+		if (words.size() == 2 && words[0] == "assault") {
+			// What a blow of our player's on that NPC has the engine book, without the blow (for the lanes).
+			const auto id = FormsCommand::ParseHex(words[1]);
+			const auto npc = id ? RE::TESForm::LookupByID<RE::Actor>(*id) : nullptr;
+			if (!npc || !npc->Is3DLoaded() || npc->IsDead()) {
+				return "error: usage: crime assault <hex id of an NPC loaded here>";
+			}
+			const auto values = npc->AsActorValueOwner();
+			static REL::Relocation<AssaultFn> alarm{ REL::RelocationID(36430, 37425) };  // +682ED0; SE +5DE870
+			alarm(npc, player, false, values ? static_cast<std::int32_t>(values->GetActorValue(RE::ActorValue::kAggression)) : 0);
+			return std::format("assaulted={:08X} spared={}", npc->GetFormID(), spared.load(std::memory_order_relaxed));
+		}
 		if (!words.empty()) {
 			const auto id = FormsCommand::ParseHex(words[0]);
 			const auto npc = id ? RE::TESForm::LookupByID<RE::Actor>(*id) : nullptr;
 			if (!npc || words.size() != 1) {
-				return "error: usage: crime [hex id of an NPC loaded here]";
+				return "error: usage: crime [hex id of an NPC loaded here | assault <hex id>]";
 			}
 			const auto facts = Read(npc, player, true);
-			return std::format("ref={:08X} copy={} why={} held={} saw={} warns={} sees={} guard={} wanted={} dist={:.0f} hostile={} oursAlone={}", npc->GetFormID(),
+			return std::format("ref={:08X} base={:08X} copy={} why={} held={} saw={} warns={} sees={} guard={} wanted={} scene={} dist={:.0f} hostile={} angry={} wronged={} byNature={} oursAlone={}", npc->GetFormID(), npc->GetActorBase() ? npc->GetActorBase()->GetFormID() : 0,
 				NpcSync::OthersCopy(npc) ? 1 : 0, CrimeRules::WhyName(CrimeRules::Judge(facts)), CrimeRules::WhyName(concerns.Of(npc->GetFormID(), now)), facts.saw ? 1 : 0,
-				facts.warns ? 1 : 0, facts.sees ? 1 : 0, facts.guard ? 1 : 0, facts.wanted ? 1 : 0, facts.distance, npc->IsHostileToActor(player) ? 1 : 0, OursAlone(npc) ? 1 : 0);
+				facts.warns ? 1 : 0, facts.sees ? 1 : 0, facts.guard ? 1 : 0, facts.wanted ? 1 : 0, facts.staged ? 1 : 0, facts.distance, npc->IsHostileToActor(player) ? 1 : 0, npc->IsAngryWithPlayer() ? 1 : 0,
+				CrimeRules::Wronged(SignsOf(npc, player)) ? 1 : 0, HostileByNature(npc, player) ? 1 : 0, OursAlone(npc) ? 1 : 0);
 		}
 		std::uint64_t total = 0;
 		std::string   holds;
@@ -311,8 +413,8 @@ namespace Crime
 				who += std::format("{}{:08X}:{}", who.empty() ? "" : ",", id, CrimeRules::WhyName(one.first));
 			}
 		}
-		return std::format("bounty={} holds={} crimes={} reported={} list={} trespassing={} jail={:08X} sentence={} eyed={} concerned={} who={} said={} heard={} last={}", total,
+		return std::format("bounty={} holds={} crimes={} reported={} list={} trespassing={} jail={:08X} sentence={} eyed={} concerned={} who={} said={} heard={} spared={} last={}", total,
 			holds.empty() ? "-" : holds, crimes, reported, list.empty() ? "-" : list, player->IsTrespassing() ? 1 : 0, Jail(player), player->GetPlayerRuntimeData().jailSentence, eyed, concerned,
-			who.empty() ? "-" : who, said, heard, lastHeard.empty() ? "-" : lastHeard);
+			who.empty() ? "-" : who, said, heard, spared.load(std::memory_order_relaxed), lastHeard.empty() ? "-" : lastHeard);
 	}
 }

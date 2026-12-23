@@ -141,7 +141,8 @@ namespace
 		case V::kUse:
 		case V::kSpawn:
 		case V::kDespawn:
-		case V::kRun:
+		case V::kKeep:
+		case V::kAlly:
 		case V::kCrime:
 		case V::kDrop:
 		case V::kPickUp:
@@ -329,6 +330,7 @@ int main(int argc, char* argv[])
 	auto          nextState = started;
 	auto          nextBeat = started;
 	auto          nextTalk = started;
+	auto          nextAllies = started;
 	auto          lastStep = started;
 	bool          welcomed = false;
 	bool          everWelcomed = false;
@@ -374,7 +376,9 @@ int main(int argc, char* argv[])
 	bool                             replayToldDone = false;
 	// spawn: the NPCs its game made, each an id of its own (FF as a game's are, never used twice) and its base
 	std::map<std::uint32_t, std::uint32_t> spawns;
-	std::map<std::uint32_t, std::uint32_t> runs;  // run: the world's NPCs it runs, and their bases
+	std::map<std::uint32_t, std::uint32_t> kept;  // keep: the placed NPCs it runs as a game does, and their bases
+	std::set<std::uint32_t>                allies;  // ally: the NPCs that go with its player
+	std::map<std::uint32_t, std::uint32_t> makers;  // the others' spawns heard of, and whose game made each
 	std::uint32_t                          nextSpawn = 0xFF000800;
 	std::uint32_t                          spawnSequence = 0;
 	// drop: the drops offered and not yet said to lie there, by nonce; takedrops, help
@@ -407,7 +411,18 @@ int main(int argc, char* argv[])
 	const auto sinceScript = [&](Clock::time_point a_now) {
 		return scriptFrom ? std::chrono::duration<double>(a_now - *scriptFrom).count() : 0.0;
 	};
-	const auto key = [](std::uint32_t a_ref) { return Protocol::NpcKey{ a_ref, 0 }; };
+	// An NPC by its id: a placed one, or a spawn of another player's (an id of a game's own making, heard of in the owners).
+	const auto key = [&](std::uint32_t a_ref) {
+		const auto it = makers.find(a_ref);
+		return Protocol::NpcKey{ a_ref, it != makers.end() ? it->second : 0u };
+	};
+	const auto sendAllies = [&] {
+		Protocol::Allies msg;
+		for (const auto ref : allies) {
+			msg.npcs.push_back(key(ref));
+		}
+		Net::Send(peer, Protocol::Encode(msg), true);
+	};
 
 	const auto sendKnock = [&](Protocol::KnockPhase a_phase, Protocol::KnockKind a_kind, Clock::time_point a_now) {
 		Protocol::Knocks knocks;
@@ -612,7 +627,10 @@ int main(int argc, char* argv[])
 				Net::Send(peer, Protocol::Encode(claims), true);
 				watched.insert(a_action.ref);
 				if (a_action.verb == V::kRelease) {
-					runs.erase(a_action.ref);
+					kept.erase(a_action.ref);
+					if (allies.erase(a_action.ref) != 0) {
+						sendAllies();
+					}
 				}
 			}
 			break;
@@ -668,9 +686,13 @@ int main(int argc, char* argv[])
 				std::cout << std::format("spawned {:08X} of {:08X}", id, a_action.ref) << std::endl;
 			}
 			break;
-		case V::kRun:
-			runs[a_action.ref] = a_action.item;
-			watched.insert(a_action.ref);
+		case V::kKeep:
+			kept[a_action.ref] = a_action.item;
+			Net::Send(peer, Protocol::Encode(Protocol::NpcHealths{ .npcs = { { key(a_action.ref), 1.0f } } }), true);
+			break;
+		case V::kAlly:
+			allies.insert(a_action.ref);
+			sendAllies();
 			break;
 		case V::kCrime:
 			Net::Send(peer, Protocol::Encode(Protocol::CrimeNews{ .kind = a_action.flags, .hold = a_action.ref, .gold = a_action.count }), true);
@@ -949,7 +971,10 @@ int main(int argc, char* argv[])
 						if (const auto msg = Protocol::DecodeNpcOwners(data)) {
 							for (const auto& owner : msg->owners) {
 								if (owner.key.spawner == 0 && owner.owner != 0 && owner.owner != playerId) {
-									runs.erase(owner.key.id);  // another game runs it now
+									kept.erase(owner.key.id);  // another game runs it now
+								}
+								if (owner.key.spawner != 0 && owner.key.spawner != playerId) {
+									makers[owner.key.id] = owner.key.spawner;
 								}
 								if (watched.contains(owner.key.id) && owner.key.spawner == 0) {
 									std::cout << std::format("owner {:08X} player {}{}", owner.key.id, owner.owner, owner.owner == playerId ? " (ours)" : "") << std::endl;
@@ -1115,6 +1140,9 @@ int main(int argc, char* argv[])
 					left = true;
 					peer = nullptr;
 					talking.clear();
+					kept.clear();
+					allies.clear();
+					makers.clear();
 					mount = 0;
 					spawns.clear();
 					offeredDrops.clear();
@@ -1224,27 +1252,24 @@ int main(int argc, char* argv[])
 				state.flags = flags;
 			}
 			Net::Send(peer, Protocol::Encode(state), false);
-			// Its spawns stand beside it, on foot, in a row; while it swims they do.
-			if (!spawns.empty() || !runs.empty()) {
+			// Its spawns and the NPCs it keeps stand beside it, on foot, in a row; while it swims they do.
+			if (!spawns.empty() || !kept.empty()) {
 				Protocol::NpcStates states;
 				++spawnSequence;
 				float beside = 0.0f;
-				for (const auto& [id, base] : spawns) {
+				const auto stand = [&](const Protocol::NpcKey& a_key, std::uint32_t a_base) {
 					auto at = state;
 					at.sequence = spawnSequence;
 					at.flags = state.flags & Protocol::kSwimming;
 					beside += 90.0f;
 					at.x += beside;
-					states.npcs.push_back({ .key = { id, playerId }, .base = base, .state = at });
+					states.npcs.push_back({ .key = a_key, .base = a_base, .state = at });
+				};
+				for (const auto& [id, base] : spawns) {
+					stand({ id, playerId }, base);
 				}
-				for (const auto& [id, base] : runs) {
-					auto at = state;
-					at.sequence = spawnSequence;
-					at.flags = 0;
-					at.speed = 0;
-					beside += 90.0f;
-					at.x += beside;
-					states.npcs.push_back({ .key = key(id), .base = base, .state = at });
+				for (const auto& [id, base] : kept) {
+					stand({ id, 0 }, base);
 				}
 				Net::Send(peer, Protocol::Encode(states), false);
 			}
@@ -1253,6 +1278,11 @@ int main(int argc, char* argv[])
 		if (isDown && now >= nextDown) {
 			nextDown = now + std::chrono::seconds(5);
 			Net::Send(peer, Protocol::Encode(Protocol::Downed{ .state = 1, .secondsLeft = 30 }), true);
+		}
+		// Who goes with its player: said again every 5 s, as a game does.
+		if (!allies.empty() && now >= nextAllies) {
+			nextAllies = now + std::chrono::seconds(5);
+			sendAllies();
 		}
 		// Talk goes on: said again every 2 s, as a game does while the conversation lasts.
 		if (now >= nextTalk) {

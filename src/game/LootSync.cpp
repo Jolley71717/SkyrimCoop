@@ -29,6 +29,7 @@ namespace LootSync
 			std::uint16_t uniqueID = 0;  // the moved stack's own id, when it has extras (0: a plain stack)
 			bool          take = true;   // from the holder to our player; false: from our player into the holder
 			bool          pocket = false;  // through the pickpocket menu: the holder is a living person
+			bool          shown = false;   // made while our container menu showed the holder: the stolen ones are known (StolenBook)
 		};
 
 		std::mutex         queueLock;
@@ -302,6 +303,20 @@ namespace LootSync
 			return out;
 		}
 
+		// What a_holder holds stolen now, into the book: before our player moves anything there.
+		void ReadStolen(RE::FormID a_holder)
+		{
+			std::map<std::uint32_t, LootRules::Stolen> stolen;
+			if (const auto ref = Find(a_holder)) {
+				for (const auto& [object, value] : ref->GetInventory()) {
+					if (LootRules::Stolen of; object && (CountStolen(value.second.get(), of), !of.empty())) {
+						stolen.emplace(object->GetFormID(), std::move(of));
+					}
+				}
+			}
+			stolenBook.Opened(a_holder, std::move(stolen));
+		}
+
 		// n of a_item stolen from a_from into a_ref, marked so. The engine's own way with a stack that carries something: a
 		// list from its heap, its constructor's (+157420, ID 11583; SE ID 11437, both CommonLib's), given to AddObjectToContainer,
 		// which keeps it (+362610, ID 22507: 0x20 bytes, the same two calls); a stack of more than one says its count on it
@@ -340,26 +355,26 @@ namespace LootSync
 			auto left = a_count;
 			// Read anew for each stack: taking one whole frees its list.
 			for (int tries = 0; a_from != 0 && left != 0 && tries < 64; ++tries) {
-				RE::ExtraDataList* stack = nullptr;
-				std::uint32_t      has = 0;
-				auto               inventory = a_ref->GetInventory([&](RE::TESBoundObject& a_object) { return &a_object == a_item; });
+				std::vector<RE::ExtraDataList*> lists;
+				std::vector<LootRules::Stack>   stacks;
+				auto                            inventory = a_ref->GetInventory([&](RE::TESBoundObject& a_object) { return &a_object == a_item; });
 				for (const auto& [object, value] : inventory) {
 					if (!value.second || !value.second->extraLists) {
 						continue;
 					}
 					for (const auto list : *value.second->extraLists) {
-						if (!stack && StolenFrom(list) == a_from && !IsInstance(list) && !IsQuestList(list)) {
-							stack = list;
-							has = static_cast<std::uint32_t>((std::max)(list->GetCount(), 1));
+						if (list) {
+							lists.push_back(list);
+							stacks.push_back({ StolenFrom(list), static_cast<std::uint32_t>((std::max)(list->GetCount(), 1)), IsInstance(list) || IsQuestList(list) });
 						}
 					}
 				}
-				if (!stack) {
+				const auto pick = LootRules::NextStack(stacks, left, a_from);
+				if (!pick) {
 					break;
 				}
-				const auto n = (std::min)(left, has);
-				a_ref->RemoveItem(a_item, static_cast<std::int32_t>(n), RE::ITEM_REMOVE_REASON::kRemove, stack, nullptr);
-				left -= n;
+				a_ref->RemoveItem(a_item, static_cast<std::int32_t>(pick->count), RE::ITEM_REMOVE_REASON::kRemove, lists[pick->stack], nullptr);
+				left -= pick->count;
 			}
 			if (left != 0) {
 				a_ref->RemoveItem(a_item, static_cast<std::int32_t>(left), RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
@@ -638,7 +653,7 @@ namespace LootSync
 			++counts.kept[static_cast<std::size_t>(scope)];
 			if (scope == LootRules::Scope::kShared) {
 				const auto kind = a_event.pocket ? (a_event.take ? LootEntry::kPick : LootEntry::kPlant) : (a_event.take ? LootEntry::kTake : LootEntry::kPut);
-				for (const auto& share : stolenBook.Moved(a_event.holder, a_event.item, StolenAt(ref, item), (std::min)(a_event.count, Protocol::MAX_LOOT_COUNT), a_event.take)) {
+				for (const auto& share : stolenBook.Moved(a_event.holder, a_event.item, StolenAt(ref, item), (std::min)(a_event.count, Protocol::MAX_LOOT_COUNT), a_event.take, a_event.shown)) {
 					Queue(LootEntry{ .holderId = a_event.holder, .itemId = a_event.item, .count = share.count, .stolenFrom = share.stolenFrom, .kind = kind });
 					if (share.stolenFrom != 0) {
 						++counts.stolenSaid;
@@ -747,7 +762,7 @@ namespace LootSync
 						return RE::BSEventNotifyControl::kContinue;
 					}
 					Push({ .holder = a_event->oldContainer, .item = a_event->baseObj, .count = count, .uniqueID = a_event->uniqueID, .take = true,
-						.pocket = menuPocket && menuHolder == a_event->oldContainer });
+						.pocket = menuPocket && menuHolder == a_event->oldContainer, .shown = devMoving || menuHolder == a_event->oldContainer });
 				} else if (a_event->oldContainer == PLAYER_REF && a_event->newContainer != 0 && a_event->newContainer != PLAYER_REF) {
 					const bool byHand = devMoving || menuHolder == a_event->newContainer;  // else a script put it there
 					count = WorldObjects::PutByUs(a_event->newContainer, a_event->baseObj, count, byHand);
@@ -755,7 +770,7 @@ namespace LootSync
 						return RE::BSEventNotifyControl::kContinue;
 					}
 					Push({ .holder = a_event->newContainer, .item = a_event->baseObj, .count = count, .uniqueID = a_event->uniqueID, .take = false,
-						.pocket = menuPocket && menuHolder == a_event->newContainer });
+						.pocket = menuPocket && menuHolder == a_event->newContainer, .shown = byHand });
 				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
@@ -876,22 +891,16 @@ namespace LootSync
 				++counts.events;
 				Look(event, now, takenFrom);
 			}
+			stolenBook.Settle();
 			for (const auto holder : takenFrom) {
 				AfterTakes(holder);
 			}
 			// The menu opened since the last frame: what its holder holds stolen now, before our player moves anything there.
 			// After the queue, which may hold the last moves of the menu before.
 			if (menuOpened.exchange(false)) {
-				std::map<std::uint32_t, LootRules::Stolen> stolen;
-				const auto                                 shown = menuHolder.load();
-				if (const auto ref = Find(shown)) {
-					for (const auto& [object, value] : ref->GetInventory()) {
-						if (LootRules::Stolen of; object && (CountStolen(value.second.get(), of), !of.empty())) {
-							stolen.emplace(object->GetFormID(), std::move(of));
-						}
-					}
-				}
-				stolenBook.Opened(shown, std::move(stolen));
+				ReadStolen(menuHolder.load());
+			} else if (menuHolder.load() == 0) {
+				stolenBook.Clear();  // it shut, and its last moves are read: others move things there from now on
 			}
 			for (const auto& key : spawnBook.Keys()) {
 				const auto copy = NpcSync::ActorOf(Protocol::NpcKey{ .id = key.first, .spawner = key.second });
@@ -1389,6 +1398,9 @@ namespace LootSync
 			}
 			logs::info("Loot: the developer channel has our player {} {} x {:08X} {} {:08X}", take ? "take" : "put", *n, item->GetFormID(), take ? "from" : "into",
 				holder->GetFormID());
+			if (menuHolder.load() == 0) {
+				ReadStolen(holder->GetFormID());  // as the menu's opening does; a tick later it is dropped, once the move is read
+			}
 			devMoving = true;
 			from->RemoveItem(item, static_cast<std::int32_t>(*n), RE::ITEM_REMOVE_REASON::kStoreInContainer, nullptr, to);
 			devMoving = false;

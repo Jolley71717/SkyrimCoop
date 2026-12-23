@@ -192,7 +192,7 @@ namespace Protocol
 	// 48: a player's own healing spell on a friend (docs/DESIGN.md "Healing a friend"): a target-actor effect of theirs that
 	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
 	// 49: crime (docs/DESIGN.md "Crime and bounty"): a game asks for the NPC that saw its player's crime, or the guard who
-	//    comes for them (ClaimWhy::kCrime); a player's bounty and jail are told to the others for a notice (CrimeNews,
+	//    comes for them (ClaimWhy::kCrime), but a guard in a scene of its runner's stays there (kScene); a player's bounty and jail are told to the others for a notice (CrimeNews,
 	//    message types 170-171); a move of loot says whom the item was stolen from (LootEntry::stolenFrom), so stolen goods
 	//    put into a chest or a pocket are stolen in every game's copy of it.
 	inline constexpr std::uint16_t VERSION = 49;
@@ -1198,8 +1198,9 @@ namespace Protocol
 		kGone = 4,      // our spawn our engine deleted (a summon's end): let go of, and the others' copies go at once
 		kCrime = 5,     // it saw our player's crime, warns them, or is a guard who is after them: ours, unless its runner's
 		                // player fights it or it follows them, or it is after its runner's player as well
+		kScene = 6,     // a guard we run plays a part in a scene here: as kHave, and kept from a kCrime while it does
 	};
-	inline constexpr std::uint8_t CLAIM_WHY_COUNT = 6;
+	inline constexpr std::uint8_t CLAIM_WHY_COUNT = 7;
 
 	struct NpcClaim
 	{

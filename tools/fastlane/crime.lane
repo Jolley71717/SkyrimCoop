@@ -1,8 +1,8 @@
 # Our player's crime is our player's, also when the witness runs in a friend's game (docs/DESIGN.md, "Crime and bounty"):
 # a friend runs the innkeeper's man of Riverwood's inn, so that ours is a copy whose AI does nothing; our player steals
 # before him, he comes over to our game, tells of it, and the bounty is ours. He is angry with our player alone. The friend
-# hears of the bounty, and of its end once it is paid. First, what a friend's own news does here. Every Take is the pad's a
-# with the crosshair on the item. About three minutes.
+# hears of the bounty, and of its end once it is paid; when the friend hits the man, he stays on our player. First, what a friend's own news does here. Every Take is the pad's a
+# with the crosshair on the item. About three and a half minutes.
 #   tools\fastlane\fastlane.ps1 crime
 # Stand anywhere, the hold without a bounty: the lane jumps to Riverwood's inn (set-up). Load a save after it.
 # On a build before protocol 49 the bot is not let in; with NpcSync's `facts.sought` left out the man stays the friend's and
@@ -48,7 +48,8 @@ dev console 00013486.moveto player -- set-up: the innkeeper's man right beside o
 dev walkto $THEFT 0.6 70 6 -- up to it: the game takes nothing from further off
 wait 5
 set US 'session status' 'player=([0-9]+)'
-bot keeper --radius 0 --seconds 150 --do 2:claim:00013486:fight --do 3:run:00013486 -- the friend's game runs him now
+set BASE 'crime 00013486' 'base=([0-9A-F]{8})'
+bot keeper --radius 0 --seconds 150 --do 2:claim:00013486:fight --do 3:keep:00013486:$BASE -- the friend's game runs him now
 wait until bot:keeper 'owner 00013486 player [0-9]+ \(ours\)' 15
 wait 6 -- the fight the friend asked by is over
 dev crime 00013486
@@ -64,7 +65,20 @@ dev crime
 expect reply '^bounty=[1-9]' -- our player's, in the engine's own book
 wait until bot:keeper 'crime player $US bounty 000267EA gold [1-9]' 10 -- and the friend is told
 dev crime 00013486
-expect reply 'copy=0 .*hostile=1 oursAlone=1' -- angry with our player, and with no friend of theirs
+expect reply 'copy=0 .*hostile=1 .*wronged=1 byNature=0 oursAlone=1' -- angry with our player, and with no friend of theirs
+
+step alone
+bot bystander --radius 0 --seconds 30 --do 5:hit:00013486:1 -- a friend beside our player, who hits him as well
+wait until game 'NPCs: player [0-9]+.s hit [0-9]+ on 00013486 applied' 20
+need game
+expect engine 00013486 target == player 5 -- he is on our player (engine state)
+wait 3
+expect engine 00013486 target == player 5 -- still
+wait 3
+expect engine 00013486 target == player 5 -- and never turned on the friend
+dev peace
+expect reply ' turnNoFoe=[1-9]' -- asked, and refused: a friend is not blamed
+stop bot:bystander
 
 step paid
 need game
