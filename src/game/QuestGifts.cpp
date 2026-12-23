@@ -291,10 +291,10 @@ namespace QuestGifts
 		a_intf->WriteRecordData(&count, sizeof(count));
 		for (const auto& h : had) {
 			const std::array<std::uint32_t, 6> forms{ h.gift.questId, h.gift.itemId, h.gift.count, h.gift.giver, h.gift.placed, h.instead };
-			const std::array<std::uint16_t, 2> small{ h.gift.stage,
+			const std::array<std::uint16_t, 2> narrow{ h.gift.stage,
 				static_cast<std::uint16_t>(h.gift.flags | (static_cast<std::uint32_t>(h.from) << 8) | (h.waits ? 1u << 12 : 0u) | (h.due ? 1u << 13 : 0u)) };
 			a_intf->WriteRecordData(forms.data(), sizeof(forms));
-			a_intf->WriteRecordData(small.data(), sizeof(small));
+			a_intf->WriteRecordData(narrow.data(), sizeof(narrow));
 		}
 		logs::info("Co-save: quest gifts record written ({} gifts)", had.size());
 	}
@@ -311,8 +311,8 @@ namespace QuestGifts
 		std::vector<Had> had;
 		for (std::uint32_t i = 0; i < count; ++i) {
 			std::array<std::uint32_t, 6> forms{};
-			std::array<std::uint16_t, 2> small{};
-			if (a_intf->ReadRecordData(forms.data(), sizeof(forms)) != sizeof(forms) || a_intf->ReadRecordData(small.data(), sizeof(small)) != sizeof(small)) {
+			std::array<std::uint16_t, 2> narrow{};
+			if (a_intf->ReadRecordData(forms.data(), sizeof(forms)) != sizeof(forms) || a_intf->ReadRecordData(narrow.data(), sizeof(narrow)) != sizeof(narrow)) {
 				logs::warn("Co-save: the quest gifts record ended early");
 				break;
 			}
@@ -321,16 +321,16 @@ namespace QuestGifts
 				return a_id != 0 && a_intf->ResolveFormID(a_id, resolved) ? resolved : 0u;
 			};
 			Had h;
-			h.gift = { .questId = now(forms[0]), .stage = small[0], .itemId = now(forms[1]), .count = forms[2], .giver = now(forms[3]), .placed = now(forms[4]),
-				.flags = static_cast<std::uint8_t>(small[1] & QuestGift::kKnownFlags) };
+			h.gift = { .questId = now(forms[0]), .stage = narrow[0], .itemId = now(forms[1]), .count = forms[2], .giver = now(forms[3]), .placed = now(forms[4]),
+				.flags = static_cast<std::uint8_t>(narrow[1] & QuestGift::kKnownFlags) };
 			h.instead = now(forms[5]);
-			const auto from = (small[1] >> 8) & 0xF;
+			const auto from = (narrow[1] >> 8) & 0xF;
 			if (h.gift.questId == 0 || h.gift.itemId == 0 || h.gift.count == 0 || h.gift.count > Protocol::MAX_REWARD_COUNT || from > GiftRules::FROM_MAX) {
 				continue;  // of a plugin this load order lacks
 			}
 			h.from = static_cast<From>(from);
-			h.waits = (small[1] & (1u << 12)) != 0;
-			h.due = (small[1] & (1u << 13)) != 0;
+			h.waits = (narrow[1] & (1u << 12)) != 0;
+			h.due = (narrow[1] & (1u << 13)) != 0;
 			had.push_back(h);
 		}
 		logs::info("Co-save: quest gifts record read ({} gifts)", had.size());
