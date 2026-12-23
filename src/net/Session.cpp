@@ -6,11 +6,13 @@
 #include "CrashWatch.h"
 #include "FormIds.h"
 #include "FormTranslate.h"
+#include "ModLooks.h"
 #include "Protocol.h"
 #include "Redact.h"
 #include "Server.h"
 #include "SessionLevel.h"
 #include "Text.h"
+#include "TokenBucket.h"
 #include "game/Conversations.h"
 #include "game/Crime.h"
 #include "game/DropSync.h"
@@ -18,6 +20,7 @@
 #include "game/Bodies.h"
 #include "game/LooseObjects.h"
 #include "game/FaceRules.h"
+#include "game/HeadShape.h"
 #include "game/Furniture.h"
 #include "game/FriendMarkers.h"
 #include "game/LoadOrder.h"
@@ -28,6 +31,7 @@
 #include "game/NpcSync.h"
 #include "game/PlayerActions.h"
 #include "game/Pickups.h"
+#include "game/RaceMenu.h"
 #include "game/Traps.h"
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
@@ -54,6 +58,7 @@
 #include "game/Water.h"
 #include "game/WorldClock.h"
 #include "game/WorldObjects.h"
+#include "game/WornShapes.h"
 #include "net/FormsCommand.h"
 #include "net/Identity.h"
 #include "net/LaunchArgs.h"
@@ -63,6 +68,9 @@
 #include "steam/Steam.h"
 #include "steam/SteamTransport.h"
 
+#include <array>
+#include <memory>
+#include <set>
 #include <Windows.h>
 #include <future>
 
@@ -110,6 +118,18 @@ namespace Session
 		std::optional<Protocol::PlayerFace> sentFace;
 		FaceRules::Settle                   faceSettle;
 		std::uint64_t                       facesSent = 0;
+		// What looks mods add to our player (common/ModLooks.h), read and sent the same way, but in parts: 32 a second at
+		// most, half of what the server takes, behind everything else this game says.
+		std::array<ModLooks::Settle, Protocol::MOD_LOOK_KINDS> modLooksSettle;
+		ModLooks::Outbox                                       modLooksOut;
+		TokenBucket                                            modLooksPace{ 2.0, 32.0 };
+		std::uint64_t                                          modLooksSent = 0;
+		std::size_t                                            modLooksLeft = 0;
+		std::size_t                                            overlaysLeft = 0;
+		std::size_t                                            headLeft = 0;
+		std::size_t                                            bonesLeft = 0;
+		std::size_t                                            skinsLeft = 0;
+		std::size_t                                            dyesLeft = 0;
 		std::unordered_map<std::uint32_t, Clock::time_point> beats;  // heartbeat token -> when it went
 		std::uint32_t                     beatToken = 0;
 		float                             rttMs = -1.0f;
@@ -136,6 +156,7 @@ namespace Session
 		FormIds::Mapper                   forms;
 		std::size_t                       tableSize = 0;
 		FormTranslate::SkipLog            skippedPlugins;
+		std::set<std::uint32_t>           toldMissing;  // friends whose mods this game lacks were named on screen
 		std::uint64_t                     formsTranslated = 0;  // packets that went or came with other IDs
 		std::uint64_t                     formsSkipped = 0;     // packets with a form left out, set to none or nowhere
 		std::uint64_t                     formsPlaceless = 0;   // states of a friend somewhere this game lacks
@@ -151,6 +172,69 @@ namespace Session
 		bool                              otherSession = false;  // let into another session than the one lost: out again
 		bool                              launchChecked = false;
 		bool                              autoHosted = false;
+
+		// A new connection: the server knows nothing of ours yet.
+		void ForgetModLooks()
+		{
+			for (auto& settle : modLooksSettle) {
+				settle.Reset();
+			}
+			modLooksOut.Clear();
+			WornShapes::Forget();
+		}
+
+		// Our player's looks from mods, as read now: a kind that changed and holds still goes into the outbox.
+		void ReadModLooks(bool a_editing)
+		{
+			const auto put = [&](Protocol::ModLookKind a_kind, const ModLooks::Bytes& a_bytes) {
+				if (auto bytes = modLooksSettle[static_cast<std::size_t>(a_kind)].Next(a_bytes, a_editing)) {
+					logs::info("Session: sending our looks from mods, kind {}, {} bytes", static_cast<std::uint32_t>(a_kind), bytes->size());
+					modLooksOut.Put(0, a_kind, std::make_shared<const ModLooks::Bytes>(std::move(*bytes)));
+					++modLooksSent;
+				}
+			};
+			if (auto read = RaceMenu::ReadSliders(RE::PlayerCharacter::GetSingleton())) {
+				std::size_t left = 0;
+				const auto  sliders = ModLooks::Sendable(std::move(*read), left);
+				if (left != std::exchange(modLooksLeft, left) && left > 0) {
+					logs::info("Session: {} of our body sliders can't be sent (a name or a value out of range)", left);
+				}
+				put(Protocol::ModLookKind::kSliders, ModLooks::EncodeSliders(sliders));
+			}
+			std::size_t left = 0;
+			if (const auto read = RaceMenu::ReadOverlays(RE::PlayerCharacter::GetSingleton(), left)) {
+				if (left != std::exchange(overlaysLeft, left) && left > 0) {
+					logs::info("Session: {} pictures on our skin can't be sent (a texture's path no other game could use)", left);
+				}
+				put(Protocol::ModLookKind::kOverlays, ModLooks::EncodeOverlays(*read));
+			}
+			if (const auto read = HeadShape::Read(RE::PlayerCharacter::GetSingleton(), left)) {
+				if (left != std::exchange(headLeft, left) && left > 0) {
+					logs::info("Session: the shape of {} parts of our head can't be sent (too far from its mesh, or too large)", left);
+				}
+				put(Protocol::ModLookKind::kHead, ModLooks::EncodeHead(*read));
+			}
+			if (auto read = RaceMenu::ReadBones(RE::PlayerCharacter::GetSingleton())) {
+				const auto bones = ModLooks::Sendable(std::move(*read), left);
+				if (left != std::exchange(bonesLeft, left) && left > 0) {
+					logs::info("Session: {} changes of our bones can't be sent (a name or a value out of range)", left);
+				}
+				put(Protocol::ModLookKind::kBones, ModLooks::EncodeBones(bones));
+			}
+			if (const auto read = RaceMenu::ReadSkins(RE::PlayerCharacter::GetSingleton(), left)) {
+				if (left != std::exchange(skinsLeft, left) && left > 0) {
+					logs::info("Session: what our skin is drawn with can't be sent for {} sets of slots", left);
+				}
+				put(Protocol::ModLookKind::kSkin, ModLooks::EncodeSkins(*read));
+			}
+			if (const auto read = RaceMenu::ReadDyes(RE::PlayerCharacter::GetSingleton(), left)) {
+				if (left != std::exchange(dyesLeft, left) && left > 0) {
+					logs::info("Session: {} layers of dye can't be sent (a texture's path no other game could use)", left);
+				}
+				put(Protocol::ModLookKind::kDyes, ModLooks::EncodeDyes(*read));
+			}
+			put(Protocol::ModLookKind::kShapes, BodyShapes::EncodePrints(WornShapes::Ours()));
+		}
 
 		void Reset()
 		{
@@ -169,12 +253,14 @@ namespace Session
 			sentBlows.reset();
 			sentFace.reset();
 			faceSettle.Reset();
+			ForgetModLooks();
 			PlayerActions::Recording(false);
 			beats.clear();
 			rttMs = -1.0f;
 			forms = {};
 			tableSize = 0;
 			skippedPlugins.Clear();
+			toldMissing.clear();
 			formsTranslated = formsSkipped = formsPlaceless = 0;
 		}
 
@@ -317,6 +403,31 @@ namespace Session
 			logs::info("Session: joining the host {} through Steam", Redact::Alias(a_host));
 		}
 
+		// What a friend is dressed in or holds is from a mod this game lacks: said on screen once for each friend, with the
+		// mods' names. The log has every such mod (Note).
+		void SayMissing(std::uint32_t a_player, const FormTranslate::Result& a_result)
+		{
+			constexpr std::size_t    MOST = 3;
+			std::vector<std::string> mods;
+			for (const auto id : a_result.unmapped) {
+				const auto plugin = FormIds::IsRuntime(id) ? std::string{} : forms.SessionPlugin(id);
+				if (!plugin.empty() && std::ranges::find(mods, plugin) == mods.end()) {
+					mods.push_back(plugin);
+				}
+			}
+			if (mods.empty() || !toldMissing.insert(a_player).second) {
+				return;
+			}
+			std::string names;
+			for (std::size_t i = 0; i < (std::min)(mods.size(), MOST); ++i) {
+				names += (i == 0 ? "" : ", ") + FormsCommand::Shown(mods[i]);
+			}
+			if (mods.size() > MOST) {
+				names += " ...";
+			}
+			RE::SendHUDMessage::ShowHUDMessage(Text::Format("looks.missing", { { "player", RemotePlayers::NameOf(a_player) }, { "mods", names } }).c_str());
+		}
+
 		void Handle(std::span<const std::uint8_t> a_data)
 		{
 			// Every packet is read in this game's numbering of forms.
@@ -359,6 +470,7 @@ namespace Session
 					sentBlows.reset();
 					sentFace.reset();
 					faceSettle.Reset();
+					ForgetModLooks();
 					nextState = nextLooks = nextHands = nextFace = nextBeat = Clock::now();
 					PlayerActions::Recording(true);
 					SharedRolls::Started(playerId, hostId, msg->sessionId);  // the session's enemies: its level, zones and rolls follow the welcome
@@ -491,6 +603,7 @@ namespace Session
 			case Protocol::MessageType::kRemoteLooks:
 				if (const auto msg = Protocol::DecodeRemoteLooks(a_data); msg && msg->playerId != playerId) {
 					RemotePlayers::Looked(msg->playerId, msg->looks);
+					SayMissing(msg->playerId, translated);
 				}
 				break;
 			case Protocol::MessageType::kRemoteRefState:
@@ -591,6 +704,11 @@ namespace Session
 			case Protocol::MessageType::kRemoteFace:
 				if (const auto msg = Protocol::DecodeRemoteFace(a_data); msg && msg->playerId != playerId) {
 					RemotePlayers::Faced(msg->playerId, msg->face);
+				}
+				break;
+			case Protocol::MessageType::kModLook:
+				if (const auto msg = Protocol::DecodeModLookPart(a_data); msg && msg->player != playerId) {
+					RemotePlayers::ModLooked(*msg);
 				}
 				break;
 			case Protocol::MessageType::kRemoteStatus:
@@ -880,6 +998,7 @@ namespace Session
 					if (editing && !faceSettle.Editing()) {
 						logs::info("Session: {}: our face is sent when it closes", Face::FaceEditorOpen() ? "a face editor is open" : "a menu that pauses the game is open");
 					}
+					ReadModLooks(editing);
 					if (const auto face = faceSettle.Next(*read, sentFace, editing)) {
 						Send(Protocol::Encode(*face), true);
 						sentFace = face;
@@ -887,6 +1006,12 @@ namespace Session
 						Face::Sent(*face);  // which says it in the log
 					}
 				}
+			}
+			for (auto& out : WornShapes::TakeOut()) {
+				modLooksOut.Put(out.player, out.kind, std::move(out.bytes));
+			}
+			while (!modLooksOut.Empty() && modLooksPace.Take(a_now)) {
+				Send(Protocol::Encode(*modLooksOut.Next()), true);
 			}
 			// What our player did since the last tick: reliable, in order, so a swing is never played without its end.
 			for (auto actions = PlayerActions::Take(); !actions.empty(); actions = PlayerActions::Take()) {

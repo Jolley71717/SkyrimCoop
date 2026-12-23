@@ -66,6 +66,9 @@ namespace Settings
 		bool          duels = false;
 		std::uint32_t downSeconds = 45;
 		std::string   difficulty = "own";
+		// The shapes a player gave body and clothes with a tool like BodySlide (src/game/WornShapes.h): ours sent to friends who
+		// have the same meshes, theirs shown. Off: neither.
+		bool shareBodyShapes = true;
 		// Trigger areas a friend walks into are set off in our game too, and ours in theirs (src/game/TriggerRules.h).
 		// Off until tested in a game: each game's triggers are its own player's, as before.
 		bool shareTriggers = false;
@@ -221,6 +224,9 @@ namespace Settings
 			} else {
 				note("sDifficulty = " + *difficulty + " is not own, novice, apprentice, adept, expert, master or legendary; it is own");
 			}
+		}
+		if (const auto share = IniFile::GetValue(a_text, "bShareBodyShapes")) {
+			values.shareBodyShapes = detail::ParseBool(*share, values.shareBodyShapes);
 		}
 		if (const auto share = IniFile::GetValue(a_text, "bShareTriggers")) {
 			values.shareTriggers = detail::ParseBool(*share, values.shareTriggers);

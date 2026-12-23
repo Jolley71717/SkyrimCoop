@@ -23,8 +23,9 @@
 // was in still goes, for every message carrying forms today:
 // - a place (a player state's cell and worldspace, as a pair) becomes "nowhere this game has" (both 0), so the reader
 //   shows no one there rather than someone in the wrong cell;
-// - an entry of a list is left out: a worn item, a head part of a face;
-// - a detail becomes 0, which the message reads as none: a race (the stand-in falls back to a race every game has), a
+// - an entry of a list is left out: an NPC's worn item, a head part of a face; a player's worn item becomes 0 with the
+//   slots it covers kept, so the stand-in wears something there (StandInRules::InsteadOf);
+// - a detail becomes 0, which the message reads as none: a race (the stand-in takes the race that one has its face from, if this game has it, or one every game has), a
 //   face's hair colour, complexion or skin (the stand-in keeps its preset's); a clock's worldspace and weather (a weather of a worldspace with none goes with it: nothing is forced from it);
 // - the reference a door's state or a mechanism's use is about becomes 0, which no game applies and the server keeps
 //   nothing of: a door of a plugin some game lacks is that game's own;
@@ -211,6 +212,7 @@ namespace FormTranslate
 		case MT::kQuestResetSeen:
 		case MT::kMyLevel:  // levels alone
 		case MT::kSessionLevel:
+		case MT::kModLook:  // names, no forms (common/ModLooks.h)
 			return false;
 		}
 		return false;  // a type this version does not know
@@ -780,8 +782,26 @@ namespace FormTranslate
 
 		inline void MapLooks(Context& a_ctx, Protocol::PlayerLooks& a_looks)
 		{
+			const bool raced = a_looks.race != 0;
 			a_ctx.Detail(a_looks.race);
-			a_ctx.Ids(a_looks.worn);
+			if (!a_ctx.Key(a_looks.faceRace)) {
+				a_looks.faceRace = 0;
+				a_ctx.changed = true;
+			}
+			if (raced && a_looks.race == 0) {
+				a_looks.race = a_looks.faceRace;
+			}
+			a_ctx.Entries(a_looks.worn, [&](Protocol::Worn& a_piece) {
+				if (a_piece.id != 0 && !a_ctx.Key(a_piece.id)) {
+					if (a_piece.slots == 0) {
+						return false;
+					}
+					a_piece.id = 0;
+					++a_ctx.out.entries;
+					a_ctx.changed = true;
+				}
+				return a_piece.id != 0 || a_piece.slots != 0;
+			});
 			const auto held = [&](std::uint32_t& a_id, std::uint8_t a_bit) {
 				const bool had = a_id != 0;
 				a_ctx.Detail(a_id);

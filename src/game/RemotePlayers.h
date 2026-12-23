@@ -53,6 +53,10 @@ namespace RemotePlayers
 	// when it is for that preset's race and sex (src/game/FaceRules.h, Fits).
 	void Faced(std::uint32_t a_playerId, const Protocol::PlayerFace& a_face);
 
+	// A part of what looks mods add to a player's character (common/ModLooks.h): kept once it is whole, and put on their
+	// stand-in when this game has the mod it is for (src/game/RaceMenu.h).
+	void ModLooked(const Protocol::ModLookPart& a_part);
+
 	// Once a tick: places, dresses and takes away stand-ins as the players and this game's world say.
 	void Frame();
 
@@ -171,6 +175,8 @@ namespace RemotePlayers
 	// stand-ins (ours,) and those on their way out held for their detached cells (held=, held,):
 	// 0 outside a session means nothing of a session was saved), `graph <player> [event <name> | vars | weapon | equip | active]`.
 	[[nodiscard]] std::string Describe();
+	// Developer channel `modlooks`: each stand-in's head against the shape its friend sent.
+	[[nodiscard]] std::string DescribeHeads();
 	// Developer channel `actions` (the stand-ins' part): per player, the actions that came and were played or turned
 	// away by kind, the weapon drawn against its friend's, what each hand holds against the looks, and what it did here
 	// (its spells' effects refused, blows, casts, health taken and given back).

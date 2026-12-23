@@ -210,6 +210,10 @@ namespace Protocol
 	//    the server keeps one level for the session (kSessionLevel) and each encounter zone's (kZoneLevels), every game
 	//    rolls its levelled NPCs from them with the session's own dice, and the server settles what still differs
 	//    (kRolls, kSessionRolls): message types 120-124.
+	// 49: a face carries the paints a face editor laid on from textures of its own (PlayerFace::paints). What looks mods
+	//    add beyond the face goes in a message of its own, in parts (kModLook, common/ModLooks.h): the body's sliders, the pictures
+	//    laid over its skin, the shape of its head,
+	//    its bones' changes, what its skin is drawn with, the dyes of what it wears, the shapes of what it wears.
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -370,6 +374,7 @@ namespace Protocol
 		kZoneLevels = 122,    // client -> server, reliable: encounter zones' levels first met here, or locked in the host's save; server -> client: the session's
 		kRolls = 123,         // client -> server, reliable: what levelled NPCs were rolled as here
 		kSessionRolls = 124,  // server -> client, reliable: what the session has them as, and which are dead (to a joiner: all)
+		kModLook = 111,     // both ways, reliable: a part of what looks mods add to our player (ModLooks.h); the server names the player
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -714,16 +719,41 @@ namespace Protocol
 		kAllLooksUnnamed = kAllUnnamed | kVoiceUnnamed,
 	};
 
+	// A piece of armor or clothing a player wears: its base form, the body slots it covers (BGSBipedObjectForm's mask; 0: not
+	// said) and what it is made as. A game that lacks the piece reads id 0 with the rest kept (FormTranslate.h), and so puts
+	// something of the base game there (StandInRules::InsteadOf). A form id alone is one whose slots are not said.
+	struct Worn
+	{
+		enum Kind : std::uint8_t
+		{
+			kLight,
+			kHeavy,
+			kClothing,
+			kKinds,
+		};
+		std::uint32_t id = 0;
+		std::uint32_t slots = 0;
+		std::uint8_t  kind = kClothing;
+
+		Worn() = default;
+		Worn(std::uint32_t a_id, std::uint32_t a_slots = 0, std::uint8_t a_kind = kClothing) :
+			id(a_id), slots(a_slots), kind(a_kind) {}
+		bool operator==(const Worn&) const = default;
+		auto operator<=>(const Worn&) const = default;
+	};
+
 	// What a player's character looks like, as the others' stand-in of them shows it. Form ids in the session's numbering
-	// (PluginTable): a race the reading game lacks reads 0, worn items it lacks are left out, a held one it lacks reads 0
+	// (PluginTable): a race the reading game lacks reads 0, worn items it lacks keep only their slots, a held one it lacks reads 0
 	// with its unnamed bit set (FormTranslate.h).
 	struct PlayerLooks
 	{
 		std::uint32_t race = 0;  // TESRace form id; 0: not known
+		// The race it takes its face from, where that is another (the record's NAM8): what a game that lacks a mod's race shows.
+		std::uint32_t faceRace = 0;
 		bool          female = false;
 		float         weight = 0.0f;  // the body's weight, 0 to 100
-		// The armor (and clothing) worn, as base form ids, at most MAX_WORN.
-		std::vector<std::uint32_t> worn;
+		// The armor (and clothing) worn, at most MAX_WORN: more than a body has slots.
+		std::vector<Worn> worn;
 		// What each hand holds (a weapon, a staff, a spell, a scroll, a torch; a shield is worn armor, and the left hand
 		// names it too), the ammunition, and the voice (the shout or power the player has ready); 0: none. A two-handed
 		// object (a greatsword, a bow, a ritual spell) is the right hand's alone.
@@ -1325,6 +1355,8 @@ namespace Protocol
 
 	inline constexpr std::size_t MAX_FACE_HEAD_PARTS = 32;  // a character has about seven (TESNPC's numHeadParts is a byte)
 	inline constexpr std::size_t MAX_FACE_TINTS = 64;       // a race has about forty tint masks
+	inline constexpr std::size_t MAX_FACE_PAINTS = 16;      // the engine lays at most 16 layers on a face
+	inline constexpr std::size_t MAX_TEXTURE_PATH = 255;    // a texture's path on the wire (TexturePathOk)
 	inline constexpr std::size_t FACE_MORPHS = 19;          // TESNPC::FaceData::Morphs::kTotal
 	inline constexpr std::size_t FACE_PRESETS = 4;          // TESNPC::FaceData::Parts::kTotal (nose, unknown, eyes, mouth)
 	inline constexpr std::uint8_t HEAD_PART_TYPES = 7;      // BGSHeadPart::HeadPartType: misc, face, eyes, hair, facial hair, scar, brows
@@ -1351,6 +1383,46 @@ namespace Protocol
 		bool operator==(const FaceTint&) const = default;
 	};
 
+	// Whether a texture's path from another player may be used: relative to Data\\textures, as the engine names a tint's
+	// texture, in the one form it travels in (lower case, backslashes, no "textures\\" in front), plain ASCII, a .dds, and
+	// nothing that leaves that folder (no drive, no "..", no empty part). It says nothing of whether the file is there.
+	[[nodiscard]] constexpr bool TexturePathOk(std::string_view a_path)
+	{
+		if (a_path.size() > MAX_TEXTURE_PATH || !a_path.ends_with(".dds") || a_path.starts_with("textures\\")) {
+			return false;
+		}
+		std::size_t part = 0;  // the characters of the folder or file name being read
+		bool        dots = true;
+		for (const char c : a_path) {
+			if (c == '\\') {
+				if (part == 0 || dots) {
+					return false;
+				}
+				part = 0;
+				dots = true;
+				continue;
+			}
+			if (c < 0x20 || c > 0x7E || (c >= 'A' && c <= 'Z') || std::string_view{ "/:*?\"<>|" }.contains(c)) {
+				return false;
+			}
+			dots = dots && c == '.';
+			++part;
+		}
+		return part > 4;  // a name before ".dds"
+	}
+
+	// One layer a face editor (RaceMenu) laid on from a texture the race does not list: war paint, makeup, a scar. The
+	// texture's own path goes, since no other game could find it by the race's masks.
+	struct FacePaint
+	{
+		std::string   path;       // TexturePathOk
+		std::uint32_t color = 0;  // PackColor
+		std::uint8_t  value = 0;  // 0 to 100, as FaceTint's
+		std::uint8_t  type = 0;   // TintMask::Type, below TINT_TYPES
+		std::uint8_t  order = 0;  // how many of the face's tints, as sent, lie under it (0: under all of them)
+		bool operator==(const FacePaint&) const = default;
+	};
+
 	struct PlayerFace
 	{
 		std::uint32_t              race = 0;  // the race the face is for: applied only to a stand-in of that race and sex
@@ -1366,6 +1438,7 @@ namespace Protocol
 		std::array<std::uint32_t, FACE_PRESETS> presets{};  // FaceData's preset parts (signed; FACE_UNSET: not set)
 		std::vector<FaceTint>      tints;         // at most MAX_FACE_TINTS
 		std::uint32_t              bodyTint = 0;  // the skin tone (PackColor)
+		std::vector<FacePaint>     paints;        // drawn layers only, the lowest first, at most MAX_FACE_PAINTS
 
 		bool operator==(const PlayerFace&) const = default;
 	};
@@ -2410,12 +2483,14 @@ namespace Protocol
 	{
 	public:
 		explicit Writer(MessageType a_type) { U8(static_cast<std::uint8_t>(a_type)); }
+		Writer() = default;  // bytes inside a message (ModLooks.h): no type in front
 
 		void U8(std::uint8_t a_value) { buffer.push_back(a_value); }
 		void U16(std::uint16_t a_value) { Raw(&a_value, sizeof(a_value)); }
 		void U32(std::uint32_t a_value) { Raw(&a_value, sizeof(a_value)); }
 		void U64(std::uint64_t a_value) { Raw(&a_value, sizeof(a_value)); }
 		void F32(float a_value) { Raw(&a_value, sizeof(a_value)); }
+		void Bytes(std::span<const std::uint8_t> a_bytes) { Raw(a_bytes.data(), a_bytes.size()); }
 
 		// Cut short at a whole character (Utf8Prefix).
 		void Str(std::string_view a_value, std::size_t a_maxLength)
@@ -2459,6 +2534,17 @@ namespace Protocol
 		std::uint32_t U32() { return Read<std::uint32_t>(); }
 		std::uint64_t U64() { return Read<std::uint64_t>(); }
 		float         F32() { return Read<float>(); }
+
+		std::vector<std::uint8_t> Bytes(std::size_t a_size)
+		{
+			if (failed || a_size > data.size() - offset) {
+				failed = true;
+				return {};
+			}
+			const auto part = data.subspan(offset, a_size);
+			offset += a_size;
+			return { part.begin(), part.end() };
+		}
 
 		std::string Str(std::size_t a_maxLength)
 		{
@@ -2815,8 +2901,11 @@ namespace Protocol
 		const auto count = (std::min)(a_looks.worn.size(), MAX_WORN);
 		a_writer.U8(static_cast<std::uint8_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
-			a_writer.U32(a_looks.worn[i]);
+			a_writer.U32(a_looks.worn[i].id);
+			a_writer.U32(a_looks.worn[i].slots);
+			a_writer.U8(a_looks.worn[i].kind);
 		}
+		a_writer.U32(a_looks.faceRace);
 		a_writer.U32(a_looks.right);
 		a_writer.U32(a_looks.left);
 		a_writer.U32(a_looks.ammo);
@@ -2824,7 +2913,7 @@ namespace Protocol
 		a_writer.U8(a_looks.unnamed);
 	}
 
-	// None for more than MAX_WORN items, a sex byte other than 0 or 1, a weight that is not 0 to 100 (another player's
+	// None for more than MAX_WORN items or one of no known kind, a sex byte other than 0 or 1, a weight that is not 0 to 100 (another player's
 	// game sent it: it would go onto a stand-in's body as it is), or an unnamed bit this version does not know.
 	inline std::optional<PlayerLooks> ReadLooks(Reader& a_reader)
 	{
@@ -2839,8 +2928,16 @@ namespace Protocol
 		looks.female = female == 1;
 		looks.worn.reserve(count);
 		for (std::uint8_t i = 0; i < count; ++i) {
-			looks.worn.push_back(a_reader.U32());
+			Worn piece;
+			piece.id = a_reader.U32();
+			piece.slots = a_reader.U32();
+			piece.kind = a_reader.U8();
+			if (piece.kind >= Worn::kKinds) {
+				return std::nullopt;
+			}
+			looks.worn.push_back(piece);
 		}
+		looks.faceRace = a_reader.U32();
 		looks.right = a_reader.U32();
 		looks.left = a_reader.U32();
 		looks.ammo = a_reader.U32();
@@ -2924,11 +3021,27 @@ namespace Protocol
 			a_writer.U8(t.type);
 		}
 		a_writer.U32(a_face.bodyTint);
+		// A path that can't travel leaves its paint out: a cut one would be another texture, and the reader refuses the face.
+		std::vector<const FacePaint*> paints;
+		for (const auto& p : a_face.paints) {
+			if (paints.size() < MAX_FACE_PAINTS && TexturePathOk(p.path)) {
+				paints.push_back(&p);
+			}
+		}
+		a_writer.U8(static_cast<std::uint8_t>(paints.size()));
+		for (const auto p : paints) {
+			a_writer.Str(p->path, MAX_TEXTURE_PATH);
+			a_writer.U32(p->color);
+			a_writer.U8(p->value);
+			a_writer.U8(p->type);
+			a_writer.U8(static_cast<std::uint8_t>((std::min<std::size_t>)(p->order, tints)));
+		}
 	}
 
 	// A face no game could have is not read: a part count or a tint count past the limit, a kind of head part or tint no
 	// game knows, a slider or the height not a finite number (or a height no race has), a preset part the engine could
-	// not index, a tint laid on over 100.
+	// not index, a tint laid on over 100, more paints than a face can hold, a paint of a path that is no texture's or above
+	// more tints than there are.
 	inline std::optional<PlayerFace> ReadFace(Reader& a_reader)
 	{
 		PlayerFace face;
@@ -2975,8 +3088,22 @@ namespace Protocol
 			face.tints.push_back(t);
 		}
 		face.bodyTint = a_reader.U32();
-		if (!a_reader.Ok()) {
+		const auto paints = a_reader.U8();
+		if (!a_reader.Ok() || paints > MAX_FACE_PAINTS) {
 			return std::nullopt;
+		}
+		face.paints.reserve(paints);
+		for (std::size_t i = 0; i < paints; ++i) {
+			FacePaint p;
+			p.path = a_reader.Str(MAX_TEXTURE_PATH);
+			p.color = a_reader.U32();
+			p.value = a_reader.U8();
+			p.type = a_reader.U8();
+			p.order = a_reader.U8();
+			if (!a_reader.Ok() || !TexturePathOk(p.path) || p.value > 100 || p.type >= TINT_TYPES || p.order > face.tints.size()) {
+				return std::nullopt;
+			}
+			face.paints.push_back(std::move(p));
 		}
 		return face;
 	}
@@ -3023,9 +3150,9 @@ namespace Protocol
 
 	// The most bytes a face can be, every list at its longest (the tests encode one); a kRemoteFace is 4 more.
 	inline constexpr std::size_t MAX_FACE_SIZE = 1 + 4 + 1 + 1 + MAX_FACE_HEAD_PARTS * 4 + 1 + 4 * 4 + 4 + FACE_MORPHS * 4 + FACE_PRESETS * 4 + 1 +
-	                                             MAX_FACE_TINTS * (2 + 4 + 4 + 1 + 1) + 4;
-	static_assert(MAX_FACE_SIZE + 4 <= 2048, "a face stays small");
-	static_assert(MAX_FACE_HEAD_PARTS <= 0xFF && MAX_FACE_TINTS <= 0xFF && HEAD_PART_TYPES <= 8);
+	                                             MAX_FACE_TINTS * (2 + 4 + 4 + 1 + 1) + 4 + 1 + MAX_FACE_PAINTS * (1 + MAX_TEXTURE_PATH + 4 + 1 + 1 + 1);
+	static_assert(MAX_FACE_SIZE + 4 <= 8192, "a face stays small");
+	static_assert(MAX_FACE_HEAD_PARTS <= 0xFF && MAX_FACE_TINTS <= 0xFF && MAX_FACE_PAINTS <= 0xFF && MAX_TEXTURE_PATH <= 0xFF && HEAD_PART_TYPES <= 8);
 
 	inline std::vector<std::uint8_t> Encode(const PluginTable& a_msg)
 	{
@@ -6073,6 +6200,76 @@ namespace Protocol
 			return std::nullopt;
 		}
 		return msg;
+	}
+
+	// ---- what looks mods add to a character (common/ModLooks.h) ---------------------
+
+	// The kinds, in the order they are sent: small and seen at once first.
+	enum class ModLookKind : std::uint8_t
+	{
+		kSliders = 0,   // the body's sliders
+		kOverlays = 1,  // pictures laid over the skin (tattoos, paint)
+		kHead = 2,      // the shape of the head
+		kBones = 3,     // its bones moved, turned or made larger
+		kSkin = 4,      // what its skin is drawn with, by the slots of the body
+		kDyes = 5,      // the colours of the pieces it wears
+		kShapes = 6,    // which meshes it wears, and a fingerprint of their shape (common/BodyShapes.h)
+		// From one game to another, through the server, which keeps neither:
+		kShapeWanted = 7,  // the shape of a mesh asked for
+		kShapePlaces = 8,  // its vertices' places, to who asked
+	};
+	inline constexpr std::uint8_t MOD_LOOK_KINDS = 9;
+
+	// One part's most bytes: small, so that what else a game says goes between them.
+	inline constexpr std::size_t MAX_MOD_LOOK_PART = 4096;
+
+	// kModLook: one part of a kind's run of bytes. A game sends it with player 0; the server puts the whole run together,
+	// reads it, keeps it and sends it on, the player named, at a pace of its own to each game. The two kinds
+	// from one game to another name the player they are for instead, and go to that game alone.
+	struct ModLookPart
+	{
+		std::uint32_t             player = 0;
+		ModLookKind               kind = ModLookKind::kSliders;
+		std::uint16_t             index = 0;  // 0 starts the run
+		std::uint16_t             count = 1;  // of the whole run
+		std::vector<std::uint8_t> bytes;      // at most MAX_MOD_LOOK_PART
+
+		bool operator==(const ModLookPart&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const ModLookPart& a_part)
+	{
+		Writer     w{ MessageType::kModLook };
+		const auto size = (std::min)(a_part.bytes.size(), MAX_MOD_LOOK_PART);
+		w.U32(a_part.player);
+		w.U8(static_cast<std::uint8_t>(a_part.kind));
+		w.U16(a_part.index);
+		w.U16(a_part.count);
+		w.U16(static_cast<std::uint16_t>(size));
+		w.Bytes(std::span{ a_part.bytes }.first(size));
+		return w.Data();
+	}
+
+	// None for an unknown kind, an index past the count, more bytes than a part holds, or bytes left over.
+	inline std::optional<ModLookPart> DecodeModLookPart(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		ModLookPart part;
+		part.player = r.U32();
+		const auto kind = r.U8();
+		part.index = r.U16();
+		part.count = r.U16();
+		const auto size = r.U16();
+		if (!r.Ok() || kind >= MOD_LOOK_KINDS || part.index >= part.count || size > MAX_MOD_LOOK_PART) {
+			return std::nullopt;
+		}
+		part.kind = static_cast<ModLookKind>(kind);
+		part.bytes = r.Bytes(size);
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return part;
 	}
 
 	inline constexpr std::size_t PLAYER_HIT_BYTES = 4 + 8 + 4 + 1 + 4 + 4 + 4 + 1 + 1;

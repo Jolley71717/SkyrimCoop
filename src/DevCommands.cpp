@@ -24,6 +24,7 @@
 #include "game/FriendMarkers.h"
 #include "game/Bodies.h"
 #include "game/Furniture.h"
+#include "game/LooksTry.h"
 #include "game/LooseObjects.h"
 #include "game/GameThread.h"
 #include "game/HelpBoxes.h"
@@ -39,6 +40,8 @@
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
 #include "game/Traps.h"
+#include "game/HeadShape.h"
+#include "game/RaceMenu.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
 #include "game/Allies.h"
@@ -67,6 +70,7 @@
 #include "game/Water.h"
 #include "game/WorldClock.h"
 #include "game/WorldObjects.h"
+#include "game/WornShapes.h"
 #include "net/Session.h"
 #include "steam/Steam.h"
 #include "steam/SteamProbe.h"
@@ -343,6 +347,15 @@ namespace DevCommands
 				return "error: usage: faces [nudge [undo] | distinct [1 | 2 | 3 | 4 | undo] | picture | keep <name> | whose | menu [<paint> <colour> | done] | rebuild [first]]";
 			}
 			return Face::Describe(Session::SessionFaceHash) + " | " + RemotePlayers::Faces(Session::SessionFaceHash);
+		}
+
+		// modlooks: what looks mods keep of our player and of each stand-in here (RaceMenu::Describe); with words, LooksTry's.
+		std::string ModLooksCommand(std::string_view a_args)
+		{
+			if (const auto words = DevLine::Words(a_args); !words.empty()) {
+				return LooksTry::Command(words);
+			}
+			return RaceMenu::Describe() + " | " + HeadShape::Describe() + RemotePlayers::DescribeHeads() + " | " + WornShapes::Describe();
 		}
 
 		std::string Npcs(std::string_view a_args)
@@ -1988,6 +2001,7 @@ namespace DevCommands
 			{ "standins", StandIns },
 			{ "actions", ActionsCommand },
 			{ "faces", FacesCommand },
+			{ "modlooks", ModLooksCommand },
 			{ "swim", SwimCommand },
 			{ "ground", GroundCommand },
 			{ "ride", RideCommand },

@@ -123,7 +123,7 @@ TEST("form translate: a state's place, a look's race and worn items reach the ot
 	const auto looksIn = Protocol::DecodeRemoteLooks(Through(g.guestEdge, Way::kToLocal, Relayed(Through(g.hostEdge, Way::kToSession, Protocol::Encode(hostLooks)))));
 	REQUIRE(looksIn);
 	CHECK(looksIn->looks.race == 0x01000D62u);
-	CHECK(looksIn->looks.worn == std::vector<std::uint32_t>({ 0x00012E46, 0xFE001801, 0x01000900 }));
+	CHECK(looksIn->looks.worn == std::vector<Protocol::Worn>({ 0x00012E46, 0xFE001801, 0x01000900 }));
 	CHECK(looksIn->looks.female);
 	CHECK(looksIn->looks.weight == 50.0f);
 
@@ -168,7 +168,7 @@ TEST("form translate: a runtime form (FF) is skipped both ways in every message,
 			const auto sent = Protocol::PlayerLooks{ .race = 0x00013746, .worn = { 0x00012E46, 0xFF000D2A, 0xFF000801 } };
 			const auto looks = Protocol::DecodePlayerLooks(Through(*edge, way, Protocol::Encode(sent), &result));
 			REQUIRE(looks);
-			CHECK(looks->worn == std::vector<std::uint32_t>({ 0x00012E46 }));
+			CHECK(looks->worn == std::vector<Protocol::Worn>{ 0x00012E46 });
 			CHECK(looks->race == 0x00013746u);
 			CHECK(result.kind == Result::Kind::kChanged);
 			CHECK(result.entries == 2u);
@@ -223,7 +223,15 @@ TEST("form translate: a form of a plugin the other game lacks is skipped, never 
 	const auto lookIn = Protocol::DecodeRemoteLooks(Through(guestEdge, Way::kToLocal, Protocol::Encode(Protocol::RemoteLooks{ 4, looks }), &lookResult));
 	REQUIRE(lookIn);
 	CHECK(lookIn->looks.race == 0u);
-	CHECK(lookIn->looks.worn == std::vector<std::uint32_t>({ 0x01000901, 0x00012E46 }));
+	CHECK(lookIn->looks.worn == std::vector<Protocol::Worn>({ 0x01000901, 0x00012E46 }));
+
+	// With their slots said, the pieces it lacks stay as slots to cover; and its race reads as the one its face is from.
+	using W = Protocol::Worn;
+	const Protocol::PlayerLooks said{ .race = 0x01000D62, .faceRace = 0x00013741, .worn = { { 0x01000900, 4, W::kHeavy }, { 0xFE000801, 8, W::kLight }, { 0x00012E46, 8, W::kHeavy }, { 0, 128, W::kClothing } } };
+	const auto saidIn = Protocol::DecodeRemoteLooks(Through(guestEdge, Way::kToLocal, Protocol::Encode(Protocol::RemoteLooks{ 1, said })));
+	REQUIRE(saidIn);
+	CHECK(saidIn->looks.race == 0x00013741u);
+	CHECK(saidIn->looks.worn == std::vector<W>({ { 0, 4, W::kHeavy }, { 0, 8, W::kLight }, { 0x00012E46, 8, W::kHeavy }, { 0, 128, W::kClothing } }));
 	CHECK(lookIn->looks.weight == 20.0f);
 	CHECK(lookResult.fields == 1u);
 	CHECK(lookResult.entries == 2u);
@@ -234,7 +242,7 @@ TEST("form translate: a form of a plugin the other game lacks is skipped, never 
 	const Mapper hostEdge(host, Order({ "Skyrim.esm", "Shared.esp" }));
 	const auto   out = Protocol::DecodePlayerLooks(Through(hostEdge, Way::kToSession, Protocol::Encode(Protocol::PlayerLooks{ .worn = { 0x01000900, 0x02000901 } })));
 	REQUIRE(out);
-	CHECK(out->worn == std::vector<std::uint32_t>({ 0x01000901 }));
+	CHECK(out->worn == std::vector<Protocol::Worn>{ 0x01000901 });
 }
 
 TEST("form translate: a plugin full in one game and light in the other, and a form no light plugin can number")
@@ -245,12 +253,12 @@ TEST("form translate: a plugin full in one game and light in the other, and a fo
 	const Protocol::PlayerLooks looks{ .worn = { 0xFE000801 } };
 	const auto   out = Protocol::DecodePlayerLooks(Through(m, Way::kToSession, Protocol::Encode(looks)));
 	REQUIRE(out);
-	CHECK(out->worn == std::vector<std::uint32_t>({ 0x01000801 }));
+	CHECK(out->worn == std::vector<Protocol::Worn>{ 0x01000801 });
 	// Coming in: Both.esp's form 1000 (full there) has no ID in a game that loads it light.
 	Result     result;
 	const auto in = Protocol::DecodePlayerLooks(Through(m, Way::kToLocal, Protocol::Encode(Protocol::PlayerLooks{ .worn = { 0x01001000, 0x01000801 } }), &result));
 	REQUIRE(in);
-	CHECK(in->worn == std::vector<std::uint32_t>({ 0xFE000801 }));
+	CHECK(in->worn == std::vector<Protocol::Worn>{ 0xFE000801 });
 	CHECK(result.entries == 1u);
 }
 
@@ -377,7 +385,7 @@ TEST("form translate: two games with their plugins in other orders, through the 
 	const auto guestReads = Protocol::DecodeRemoteLooks(Through(guestEdge, Way::kToLocal, *toGuest));
 	REQUIRE(guestReads);
 	CHECK(guestReads->playerId == hostWelcome->playerId);
-	CHECK(guestReads->looks.worn == std::vector<std::uint32_t>({ 0x01000900 }));
+	CHECK(guestReads->looks.worn == std::vector<Protocol::Worn>{ 0x01000900 });
 
 	// The guest walks into GuestOnly.esp's worldspace (04 there; the host has none), then into A.esp's (03 there, 02 here).
 	f.fake->Deliver(2, Through(guestEdge, Way::kToSession, Protocol::Encode(StateIn(0, 0x0400003C))));

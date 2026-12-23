@@ -35,6 +35,7 @@
 #include "game/PlayerActions.h"
 #include "game/PlayerHits.h"
 #include "game/QuestSync.h"
+#include "game/RaceMenu.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
 #include "game/ControlsBack.h"
@@ -407,6 +408,7 @@ namespace
 			break;
 		case SKSE::MessagingInterface::kPostPostLoad:
 			logs::debug("SKSE: every plugin has seen the others");
+			RaceMenu::Connect();  // it listens from kPostLoad on
 			break;
 		case SKSE::MessagingInterface::kInputLoaded:
 			logs::debug("SKSE: the game's input is ready");

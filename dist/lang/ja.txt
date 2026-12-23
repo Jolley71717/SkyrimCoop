@@ -242,3 +242,4 @@ travel.refused_place = ここからはファストトラベルできません。
 talk.line = {speaker}「{line}」
 talk.busy = {name}は{player}と話しています。
 talk.another = 別のプレイヤー
+looks.missing = {player}は、あなたが導入していないMOD（{mods}）の装備を使っています。代わりの装備で表示されます。

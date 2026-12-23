@@ -11,6 +11,7 @@
 #include "game/Face.h"
 #include "game/FaceHook.h"
 #include "game/FaceRules.h"
+#include "game/HeadShape.h"
 #include "game/Furniture.h"
 #include "game/Gait.h"
 #include "game/EngineDelete.h"
@@ -18,12 +19,14 @@
 #include "game/GameThread.h"
 #include "game/Duels.h"
 #include "game/Gear.h"
+#include "game/HeelRules.h"
 #include "game/LocalPlayer.h"
 #include "game/MoveActions.h"
 #include "game/NpcSync.h"
 #include "game/Pairs.h"
 #include "game/Knocks.h"
 #include "game/Party.h"
+#include "game/RaceMenu.h"
 #include "game/PlayerHits.h"
 #include "game/PeaceRules.h"
 #include "game/Reactions.h"
@@ -38,7 +41,9 @@
 #include "game/ThroughSave.h"
 #include "game/VtableHook.h"
 #include "game/Water.h"
+#include "game/WornShapes.h"
 
+#include <array>
 #include <cmath>
 #include <deque>
 #include <numbers>
@@ -160,6 +165,7 @@ namespace RemotePlayers
 			RE::TESNPC*       base = nullptr;
 			bool              dressed = false;
 			std::size_t       wornShown = 0;  // of looks->worn, the items the stand-in was dressed in
+			std::size_t       wornInstead = 0;  // and those of the base game it wears for some this game lacks
 			Clock::time_point placeAfter{};
 			Clock::time_point placedAt{};
 			std::uint32_t     placed = 0;
@@ -237,7 +243,7 @@ namespace RemotePlayers
 			std::uint32_t           baseShouts = 0;       // the shouts its base kept when it was placed (Gear::BaseShouts: never changed)
 			std::uint64_t           redressed = 0;
 			std::uint64_t           ammoGiven = 0;
-			std::vector<std::uint32_t> wornLogged;  // the worn list last said in the log
+			std::vector<Protocol::Worn> wornLogged;  // the worn list last said in the log
 			Clock::time_point       nextCheck{};
 			Clock::time_point       redressAfter{};
 			// Its stand-ins that fell here (died, bled out, were knocked out: StandInRules::Falls), each taken away and a
@@ -265,6 +271,24 @@ namespace RemotePlayers
 			Clock::time_point                   tintAt{};
 			std::uint64_t                       tintsSet = 0;
 			bool                                tintSaid = false;
+			// What looks mods add to it (common/ModLooks.h; main thread): the runs still coming in, its friend's sliders once a
+			// whole one came, and whether the stand-in has them (RaceMenu). Looked at again every MOD_LOOKS_EVERY: another
+			// mod here may give it a body of its own, and is not fought for ever.
+			std::array<ModLooks::Assembler, Protocol::MOD_LOOK_KINDS> modLooksIn;
+			std::optional<std::vector<ModLooks::Slider>>              sliders;
+			bool                                                      slidersShown = false;
+			std::optional<std::vector<ModLooks::Overlay>>             overlays;
+			bool                                                      overlaysShown = false;
+			std::optional<HeadShape::Shape>                           head;
+			bool                                                      headShown = false;
+			std::optional<std::vector<ModLooks::Bone>>                bones;
+			bool                                                      bonesShown = false;
+			std::optional<std::vector<ModLooks::Skin>>                skins;
+			bool                                                      skinsShown = false;
+			std::vector<ModLooks::Dye>                                dyes;
+			std::vector<BodyShapes::Print>                            shapes;
+			std::uint32_t                                             slidersAgain = 0;
+			Clock::time_point                                         modLooksAt{};
 			StandInRules::DrawFix   drawFix;  // its weapon drawn or put away as its friend's is (the game's own way)
 			StandInRules::EquipNudge equipNudge;  // an equip whose model load stays pending, finished the game's own way
 			// Frames (not asks) that told it again, as the game's own update would: one slow draw counts dozens (under lock).
@@ -345,6 +369,42 @@ namespace RemotePlayers
 				return std::nullopt;
 			}
 			return EquipLoad{ data->unk1F8, data->unk1FA, data->unk304, data->unk306 };
+		}
+
+		// The largest heel offset among the models in a 3D: a model's float extra data HH_OFFSET, the one RaceMenu lifts its
+		// wearer's "NPC" node by (HeelRules.h). A 3D is walked whole, capped only against one gone wrong.
+		void FindHeel(RE::NiAVObject* a_node, float& a_max, std::size_t& a_seen, int a_depth)
+		{
+			if (!a_node || a_depth > 96 || ++a_seen > 8192) {
+				return;
+			}
+			static const RE::BSFixedString key{ "HH_OFFSET" };
+			if (const auto data = a_node->GetExtraData<RE::NiFloatExtraData>(key); data && std::isfinite(data->value)) {
+				a_max = (std::max)(a_max, data->value);
+			}
+			if (const auto node = a_node->AsNode()) {
+				for (const auto& child : node->GetChildren()) {
+					FindHeel(child.get(), a_max, a_seen, a_depth + 1);
+				}
+			}
+		}
+
+		// What a stand-in shows of its heels (HeelRules::Read): none, noRaceMenu, lifted or flat, then the offset worn and
+		// its "NPC" node's height (main thread).
+		std::string HeelsOf(RE::Actor* a_actor)
+		{
+			const auto root = a_actor ? a_actor->Get3D(false) : nullptr;
+			if (!root) {
+				return "none";
+			}
+			float       offset = 0.0f;
+			std::size_t seen = 0;
+			FindHeel(root, offset, seen, 0);
+			static const RE::BSFixedString npcName{ "NPC" };
+			const auto npc = root->GetObjectByName(npcName);
+			const float z = npc ? npc->local.translate.z : 0.0f;
+			const bool  raceMenu = GetModuleHandleW(L"skee64.dll") != nullptr;
+			return std::format("{}:{:.2f}/{:.2f}", HeelRules::Name(HeelRules::Read(raceMenu, offset, z)), offset, z);
 		}
 
 		std::mutex                                lock;  // players' buffers and graph state, byActor and retiring
@@ -2225,6 +2285,8 @@ namespace RemotePlayers
 				drive.Erase(actor.get());
 				ActorEngine::Forget(actor.get());
 				a_remote.body = {};
+				RaceMenu::Forget(actor.get());
+				WornShapes::Gone(actor.get());
 				SendOut(actor.get(), a_remote.placedAt);
 				logs::info("Players: player {}'s stand-in {:08X} taken away ({})", a_id, a_remote.standInId, a_why);
 			} else {
@@ -2254,6 +2316,7 @@ namespace RemotePlayers
 			a_remote.watch = {};
 			a_remote.equipNudge.Reset();
 			a_remote.drawnWatch.Reset();
+			a_remote.slidersShown = a_remote.overlaysShown = a_remote.headShown = a_remote.bonesShown = a_remote.skinsShown = false;
 			a_remote.placeAfter = Clock::now() + RESPAWN_AFTER;
 		}
 
@@ -2389,6 +2452,9 @@ namespace RemotePlayers
 			}
 			a_remote.fit = fit;
 			a_remote.faceTried = WantedFace(a_remote, preset);
+			if (base != preset) {
+				HeadShape::Give(base, a_remote.head.value_or(HeadShape::Shape{}));  // for its head from the first; none: a copy used again keeps no other's
+			}
 			const auto placed = player->PlaceObjectAtMe(base, false);
 			const auto actor = placed ? placed->As<RE::Actor>() : nullptr;
 			if (!actor) {
@@ -2480,6 +2546,66 @@ namespace RemotePlayers
 			}
 		}
 
+		// What looks mods add to a placed stand-in, given once and looked at again now and then.
+		constexpr auto          MOD_LOOKS_EVERY = 2s;
+		constexpr std::uint32_t MOD_LOOKS_AGAIN = 5;
+		void ModLooksStep(std::uint32_t a_id, Remote& a_remote, RE::Actor* a_actor, Clock::time_point a_now)
+		{
+			if (a_now < a_remote.modLooksAt) {
+				return;
+			}
+			a_remote.modLooksAt = a_now + MOD_LOOKS_EVERY;
+			if (a_remote.overlays && !a_remote.overlaysShown) {
+				a_remote.overlaysShown = true;
+				if (const auto on = RaceMenu::ShowOverlays(a_actor, *a_remote.overlays)) {
+					logs::info("RaceMenu: player {}'s stand-in {:08X} given {} of the {} pictures on their skin (the others' textures or slots are not here)", a_id, a_remote.standInId, *on,
+						a_remote.overlays->size());
+				}
+			}
+			if (a_remote.bones && !a_remote.bonesShown) {
+				a_remote.bonesShown = true;
+				if (RaceMenu::ShowBones(a_actor, *a_remote.bones)) {
+					logs::info("RaceMenu: player {}'s stand-in {:08X} given their {} changes of bones", a_id, a_remote.standInId, a_remote.bones->size());
+				}
+			}
+			if (a_remote.skins && !a_remote.skinsShown) {
+				a_remote.skinsShown = true;
+				if (const auto again = RaceMenu::ShowSkins(a_actor, *a_remote.skins)) {
+					logs::info("RaceMenu: player {}'s stand-in {:08X} given what their skin is drawn with, on {} sets of slots", a_id, a_remote.standInId, a_remote.skins->size());
+					if (*again) {
+						Face::Rebuild(a_actor);
+					}
+				}
+			}
+			if (RaceMenu::ShowDyes(a_actor, a_remote.dyes)) {
+				logs::info("RaceMenu: the dyes of what player {}'s stand-in {:08X} wears changed: built again with them", a_id, a_remote.standInId);
+				Face::Rebuild(a_actor);
+			}
+			// A head built from now on has it (the hook on the game's head building); one it has already is given it here.
+			if (a_remote.head && !a_remote.headShown && a_remote.copy) {
+				HeadShape::Give(a_remote.copy, *a_remote.head);
+				if (const auto on = HeadShape::Show(a_actor, *a_remote.head)) {
+					a_remote.headShown = true;
+					logs::info("Face: player {}'s stand-in {:08X} has the shape of {} of their head's {} parts (the others' meshes are not here)", a_id, a_remote.standInId, *on,
+						a_remote.head->size());
+				}
+			}
+			if (!a_remote.sliders) {
+				return;
+			}
+			if (!a_remote.slidersShown) {
+				a_remote.slidersShown = true;
+				if (RaceMenu::ShowSliders(a_actor, *a_remote.sliders)) {
+					logs::info("RaceMenu: player {}'s stand-in {:08X} given their {} body sliders", a_id, a_remote.standInId, a_remote.sliders->size());
+				}
+			} else if (a_remote.slidersAgain < MOD_LOOKS_AGAIN && !RaceMenu::SlidersHold(a_actor)) {
+				++a_remote.slidersAgain;
+				logs::info("RaceMenu: something here changed the body of player {}'s stand-in {:08X}: given theirs again ({} of {})", a_id, a_remote.standInId, a_remote.slidersAgain,
+					MOD_LOOKS_AGAIN);
+				(void)RaceMenu::ShowSliders(a_actor, *a_remote.sliders);
+			}
+		}
+
 		// A placed stand-in's face: placed again (no sooner than FACE_REMAKE_COOL after the last time) when the face it
 		// should show is not the one it was placed for (a face came, changed, or was given up), and its head watched while
 		// it stands on a copy (FaceRules::Watch): built again once, then its friend's face given up for the session when
@@ -2556,13 +2682,14 @@ namespace RemotePlayers
 
 		// ---- what a stand-in wears and holds ----
 		// Another player's game named it: kept only where a player could have it (StandInRules::KeptInHand, KeptInQuiver,
-		// KeptAsVoice; worn: armor a player can wear, no creature skins, no non-playable pieces). Never a runtime form
+		// KeptAsVoice; worn: playable armor, or a piece no player picks but a mod puts on them, if it is made for the
+		// friend's race: no creature's skin is). Never a runtime form
 		// (FF): that ID is another game's, and here names something else or nothing (FormTranslate drops them; this holds
 		// for any that get through). What is not is left out (worn) or read as nothing held, and counted.
-		bool WearableArmor(const RE::TESForm* a_form)
+		const RE::TESObjectARMO* WearableArmor(RE::TESForm* a_form, RE::TESRace* a_race)
 		{
 			const auto armor = a_form ? a_form->As<RE::TESObjectARMO>() : nullptr;
-			return armor && armor->GetPlayable();
+			return armor && (armor->GetPlayable() || (a_race && armor->GetArmorAddon(a_race))) ? armor : nullptr;
 		}
 
 		// What a form is, as StandInRules' rules for hands, the quiver and the voice take it.
@@ -2602,13 +2729,30 @@ namespace RemotePlayers
 			return out;
 		}
 
-		Protocol::PlayerLooks Allowed(const Protocol::PlayerLooks& a_looks, std::size_t& a_refused)
+		// a_instead: the pieces of the base game put in for ones this game lacks (StandInRules::InsteadOf).
+		Protocol::PlayerLooks Allowed(const Protocol::PlayerLooks& a_looks, std::size_t& a_refused, std::size_t& a_instead)
 		{
 			const auto lookup = [](std::uint32_t a_id) { return a_id != 0 && !FormIds::IsRuntime(a_id) ? RE::TESForm::LookupByID(a_id) : nullptr; };
 			auto       out = a_looks;
-			const auto before = out.worn.size();
-			std::erase_if(out.worn, [&](std::uint32_t a_id) { return !WearableArmor(lookup(a_id)); });
-			a_refused += before - out.worn.size();
+			const auto race = lookup(out.race);
+			a_refused += std::erase_if(out.worn, [&](Protocol::Worn& a_piece) {
+				if (a_piece.id == 0) {
+					return false;
+				}
+				const auto armor = WearableArmor(lookup(a_piece.id), race ? race->As<RE::TESRace>() : nullptr);
+				if (armor) {
+					a_piece.slots = armor->GetSlotMask().underlying();  // as this game's own record says
+				}
+				return !armor;
+			});
+			const auto instead = StandInRules::InsteadOf(out.worn);
+			std::erase_if(out.worn, [](const Protocol::Worn& a_piece) { return a_piece.id == 0; });
+			for (const auto id : instead) {
+				if (WearableArmor(lookup(id), nullptr)) {
+					out.worn.emplace_back(id);
+					++a_instead;
+				}
+			}
 			const auto keep = [&](std::uint32_t& a_id, bool a_ok) {
 				if (a_id != 0 && !FormIds::IsRuntime(a_id) && !a_ok) {
 					a_id = 0;
@@ -2647,7 +2791,9 @@ namespace RemotePlayers
 				return;
 			}
 			std::size_t refused = 0;
-			const auto  looks = Allowed(*a_remote.looks, refused);
+			std::size_t instead = 0;
+			const auto  looks = Allowed(*a_remote.looks, refused, instead);
+			a_remote.wornInstead = instead;
 			a_remote.refusedForms = refused;
 			a_remote.gear = StandInRules::GearFor(looks);
 			const auto dressed = Gear::Dress(a_remote.gear, true, a_actor);
@@ -2665,8 +2811,8 @@ namespace RemotePlayers
 			// Said when what it wears changed (a hand's change, many a fight, is counted only: dev `actions`).
 			if (a_remote.wornLogged != a_remote.looks->worn || refused + dressed.skipped > 0) {
 				a_remote.wornLogged = a_remote.looks->worn;
-				logs::info("Players: player {}'s stand-in {:08X} dressed: {} put on, {} taken off, {} worn items named; {} unknown here, {} no player could have there", a_id,
-					a_remote.standInId, dressed.equipped, dressed.unequipped, a_remote.looks->worn.size(), dressed.skipped, refused);
+				logs::info("Players: player {}'s stand-in {:08X} dressed: {} put on, {} taken off, {} worn items named; {} unknown here, {} no player could have there, {} of the base game for ones of mods not here", a_id,
+					a_remote.standInId, dressed.equipped, dressed.unequipped, a_remote.looks->worn.size(), dressed.skipped, refused, instead);
 			}
 		}
 
@@ -2677,7 +2823,7 @@ namespace RemotePlayers
 		{
 			a_remote.nextCheck = a_now + CHECK_EVERY;
 			a_remote.held = Gear::Check(a_remote.gear, a_actor);
-			a_remote.wornShown = a_remote.held.matched;
+			a_remote.wornShown = a_remote.held.matched - (std::min)(a_remote.held.matched, a_remote.wornInstead);
 			a_remote.checked = true;
 			const auto voice = Gear::VoiceOf(a_actor);
 			a_remote.voiceShown = voice ? voice->GetFormID() : 0;
@@ -2898,6 +3044,84 @@ namespace RemotePlayers
 		// A stand-in already there is placed again with it in the next frame (FaceStep), when it is one that goes on.
 	}
 
+	void ModLooked(const Protocol::ModLookPart& a_part)
+	{
+		const auto it = players.find(a_part.player);
+		if (it == players.end()) {
+			return;
+		}
+		auto&      remote = it->second;
+		const auto whole = remote.modLooksIn[static_cast<std::size_t>(a_part.kind)].Add(a_part);
+		if (!whole) {
+			return;
+		}
+		switch (a_part.kind) {
+		case Protocol::ModLookKind::kSliders:
+			if (auto sliders = ModLooks::DecodeSliders(*whole)) {
+				logs::info("RaceMenu: player {}'s body has {} sliders", a_part.player, sliders->size());
+				remote.sliders = std::move(*sliders);
+				remote.slidersShown = false;
+				remote.slidersAgain = 0;
+				remote.modLooksAt = {};
+			}
+			break;
+		case Protocol::ModLookKind::kOverlays:
+			if (auto overlays = ModLooks::DecodeOverlays(*whole)) {
+				logs::info("RaceMenu: player {}'s skin has {} pictures laid over it", a_part.player, overlays->size());
+				remote.overlays = std::move(*overlays);
+				remote.overlaysShown = false;
+				remote.modLooksAt = {};
+			}
+			break;
+		case Protocol::ModLookKind::kHead:
+			if (auto head = ModLooks::DecodeHead(*whole)) {
+				logs::info("Face: player {}'s head has the shape of {} parts, {} bytes", a_part.player, head->size(), whole->size());
+				remote.head = std::move(*head);
+				remote.headShown = false;
+				remote.modLooksAt = {};
+			}
+			break;
+		case Protocol::ModLookKind::kBones:
+			if (auto bones = ModLooks::DecodeBones(*whole)) {
+				logs::info("RaceMenu: player {} has {} changes of bones", a_part.player, bones->size());
+				remote.bones = std::move(*bones);
+				remote.bonesShown = false;
+				remote.modLooksAt = {};
+			}
+			break;
+		case Protocol::ModLookKind::kSkin:
+			if (auto skins = ModLooks::DecodeSkins(*whole)) {
+				logs::info("RaceMenu: player {}'s skin is drawn with something else on {} sets of slots", a_part.player, skins->size());
+				remote.skins = std::move(*skins);
+				remote.skinsShown = false;
+				remote.modLooksAt = {};
+			}
+			break;
+		case Protocol::ModLookKind::kDyes:
+			if (auto dyes = ModLooks::DecodeDyes(*whole)) {
+				logs::info("RaceMenu: player {} wears {} dyed pieces", a_part.player, dyes->size());
+				remote.dyes = std::move(*dyes);
+				remote.modLooksAt = {};
+			}
+			break;
+		case Protocol::ModLookKind::kShapes:
+			if (auto shapes = BodyShapes::DecodePrints(*whole)) {
+				remote.shapes = std::move(*shapes);
+			}
+			break;
+		case Protocol::ModLookKind::kShapeWanted:
+			if (const auto wanted = BodyShapes::DecodeWanted(*whole)) {
+				WornShapes::Asked(a_part.player, *wanted);
+			}
+			break;
+		case Protocol::ModLookKind::kShapePlaces:
+			if (auto places = BodyShapes::DecodePlaces(*whole)) {
+				WornShapes::Came(a_part.player, std::move(*places));
+			}
+			break;
+		}
+	}
+
 	void Acted(std::uint32_t a_playerId, const std::vector<Protocol::PlayerAction>& a_actions)
 	{
 		const auto     now = Clock::now();
@@ -3010,6 +3234,8 @@ namespace RemotePlayers
 				remote.nextCellCheck = now + SpaceRules::CELL_CHECK_EVERY;
 				KeepInCell(id, actor.get());
 			}
+			ModLooksStep(id, remote, actor.get(), now);
+			WornShapes::Step(id, actor.get(), remote.shapes);
 			if (!remote.dressed) {
 				Dress(id, remote, actor.get());
 			} else if (now >= remote.nextCheck && actor->Is3DLoaded()) {
@@ -3071,6 +3297,7 @@ namespace RemotePlayers
 	void TendGraveyard()
 	{
 		TakeFlagsOff();  // the save is written by the next frame: what stayed through it loses the temporary flag first
+		RaceMenu::AfterSave();  // ... and has its looks from mods with RaceMenu again
 		KeepDetachedOut(false);
 		EngineDelete::Tick();
 		Tend(false);
@@ -3091,6 +3318,7 @@ namespace RemotePlayers
 		KeepDetachedOut(true);
 		drive.Clear();
 		ActorEngine::Clear();
+		RaceMenu::ForgetAll();
 		Face::ForgetCopies();  // a load may free the copies made before it: new ones are made
 		std::scoped_lock l{ lock };
 		for (auto& [id, remote] : players) {
@@ -3101,6 +3329,7 @@ namespace RemotePlayers
 			remote.faceShown = 0;
 			remote.faceTried = 0;
 			remote.watch = {};
+			remote.slidersShown = remote.overlaysShown = remote.headShown = remote.bonesShown = remote.skinsShown = false;
 			remote.dressed = false;
 			remote.shown = {};
 			remote.buffer.Clear();  // the states before the load are of another moment
@@ -3166,6 +3395,7 @@ namespace RemotePlayers
 				++taken;
 			}
 		}
+		RaceMenu::BeforeSave();  // those that stay: RaceMenu writes what it holds of any actor into its own co-save
 		// Each taken out is disabled now, and kept out of the save while it goes; none is deleted in the same frame
 		// (Retire.h: that crashed both games). Those disabled a while ago are deleted now; the others a second after the
 		// save, and the co-save names them all, so a load of this save removes any it kept.
@@ -3593,6 +3823,19 @@ namespace RemotePlayers
 		lost.Forget(a_id);
 	}
 
+	std::string DescribeHeads()
+	{
+		std::string out;
+		for (const auto& [id, remote] : players) {
+			const auto actor = remote.standIn.get();
+			out += std::format(" | player={} headSent={} headShown={}", id, remote.head ? remote.head->size() : 0, remote.headShown ? 1 : 0);
+			if (actor && remote.head) {
+				out += " " + HeadShape::Compare(actor.get(), *remote.head);
+			}
+		}
+		return out;
+	}
+
 	std::string Describe()
 	{
 		strideUntil = Clock::now() + 30s;
@@ -3691,7 +3934,7 @@ namespace RemotePlayers
 			// the looks named them (wornIds), and the armor the stand-in really has on (equippedIds: what the rig checks).
 			std::string wornIds;
 			if (remote.looks) {
-				for (const auto item : remote.looks->worn) {
+				for (const auto& [item, slots, kind] : remote.looks->worn) {
 					wornIds += std::format("{}{:08X}", wornIds.empty() ? "" : ",", item);
 				}
 			}
@@ -3717,6 +3960,7 @@ namespace RemotePlayers
 			std::string process = "none";   // its process: high, low (no middle-high data), none
 			int         responses = -1;     // its process has the animation event handlers (1) or not (0)
 			std::string equipLoad = "none";  // its hands' model loads, pending and loaded (EquipLoad)
+			std::string heels = "none";      // its heels shown, the offset worn and its "NPC" node's height (HeelsOf)
 		};
 		std::unordered_map<std::uint32_t, Read> reads;
 		for (const auto& [id, remote] : players) {
@@ -3731,6 +3975,7 @@ namespace RemotePlayers
 				if (const auto load = EquipLoadOf(actor.get())) {
 					read.equipLoad = load->Line();
 				}
+				read.heels = HeelsOf(actor.get());
 				reads[id] = read;
 			}
 		}
@@ -3740,14 +3985,14 @@ namespace RemotePlayers
 			const auto wanted = remote.hasDrawn ? ((remote.lastDrawn.flags & Protocol::kWeaponDrawn) != 0 ? 1 : 0) : -1;
 			const auto handOk = [&](bool a_ok) { return remote.checked ? (a_ok ? "1" : "0") : "?"; };
 			out += std::format(" | player {} standin={:08X} in={} unplaced={} waiting={} lost={} played={} byKind={} refused={} refusedKinds={}{} drawn={} wanted={} drawFixes={} weaponState={} drawAsks={} drawsFinished={} process={} responses={} equipLoad={} equipNudges={}"
-							   " aim={:.2f} angleX={:.2f} right={:08X}:{} left={:08X}:{} ammo={:08X}:{} voice={:08X}/{:08X} gearOk={} missing={} refusedForms={} redressed={} baseShouts={}/{}"
+							   " aim={:.2f} angleX={:.2f} right={:08X}:{} left={:08X}:{} ammo={:08X}:{} voice={:08X}/{:08X} gearOk={} missing={} refusedForms={} redressed={} heels={} baseShouts={}/{}"
 							   " ammoGiven={} magicRefused={} magicKept={} blows={} casts={} damaged={} dealt={:.1f} undone={:.1f}",
 				id, remote.standInId, remote.actionsIn, remote.actionsUnplaced, remote.actions.Size(), remote.actions.Dropped(), remote.played.Total(),
 				remote.played.Line(), remote.refused.Total(), remote.refused.Line(), remote.lastActionRefused.empty() ? "" : " lastRefused=" + remote.lastActionRefused,
 				read.drawnNow, wanted, remote.drawFix.fixes, read.weaponState, remote.drawFix.asks, remote.drawsFinished, read.process, read.responses, read.equipLoad, remote.equipNudge.nudges, remote.aim, read.angleX, remote.gear.right, handOk(remote.held.right), remote.gear.left,
 				handOk(remote.held.left), remote.gear.ammo, handOk(remote.held.ammo), remote.looks ? remote.looks->voice : 0u, remote.voiceShown,
 				remote.checked ? (remote.held.Complete(remote.gearMissing) && !StandInRules::VoiceDrifted(remote.voiceWanted, !remote.voiceJudged, remote.voiceShown) ? "1" : "0") : "?",
-				remote.gearMissing, remote.refusedForms, remote.redressed, read.baseShouts, remote.baseShouts,
+				remote.gearMissing, remote.refusedForms, remote.redressed, read.heels, read.baseShouts, remote.baseShouts,
 				remote.ammoGiven, remote.magicRefused, remote.magicKept, remote.blows, remote.casts, remote.damaged, remote.dealt, remote.undone);
 		}
 		return out;
@@ -3761,8 +4006,8 @@ namespace RemotePlayers
 			const auto actor = remote.standIn.get();
 			const bool here = actor && actor->GetFormID() == remote.standInId;
 			const auto on = here ? actor->GetActorBase() : nullptr;
-			out += std::format(" | player {} face={} sessionFace={:08X} in={} fit={} standin={:08X} base={:08X} preset={:08X} copy={:08X} shown={:08X} ownBase={} head={} watch={} givenUp={} remakes={}", id,
-				remote.face ? std::format("{:08X}", FaceRules::Hash(*remote.face)) : std::string{ "none" }, remote.face && a_sessionHash ? a_sessionHash(*remote.face) : 0u, remote.facesIn, FaceRules::FitName(remote.fit), remote.standInId,
+			out += std::format(" | player {} face={} paints={} sessionFace={:08X} in={} fit={} standin={:08X} base={:08X} preset={:08X} copy={:08X} shown={:08X} ownBase={} head={} watch={} givenUp={} remakes={}", id,
+				remote.face ? std::format("{:08X}", FaceRules::Hash(*remote.face)) : std::string{ "none" }, remote.face ? remote.face->paints.size() : 0u, remote.face && a_sessionHash ? a_sessionHash(*remote.face) : 0u, remote.facesIn, FaceRules::FitName(remote.fit), remote.standInId,
 				on ? on->GetFormID() : 0u, remote.base ? remote.base->GetFormID() : 0u, remote.copy ? remote.copy->GetFormID() : 0u, remote.faceShown,
 				here && remote.copy && on == remote.copy ? 1 : 0, here && Face::HasHead(actor.get()) ? 1 : 0, remote.watch.State(), remote.faceGivenUp ? 1 : 0, remote.faceRemakes);
 			// Its face tint as its 3D has it now: the face materials with ours of the colour it was given, of all of them, and

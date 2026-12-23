@@ -242,3 +242,4 @@ travel.refused_place = Stąd nie można szybko podróżować.
 talk.line = {speaker}: „{line}”
 talk.busy = {name} rozmawia teraz z: {player}.
 talk.another = inny gracz
+looks.missing = {player} nosi lub trzyma rzeczy z modów, których nie masz ({mods}). Zamiast nich widzisz inne.

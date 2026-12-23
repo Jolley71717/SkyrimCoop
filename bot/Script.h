@@ -23,7 +23,7 @@
 //   race HEX               it is of that race from now on (a vampire's, a werewolf's), and says so as a game does: its
 //                          looks, and a plain face for that race (its preset's head parts, no tints, a body of A7867A)
 //   mirror                 with --mirror: looks from now on as the player it mirrors does now
-//   wear HEX... | none     its clothes from now on are those items (its looks said again)
+//   wear HEX|-SLOT... | none | theirs     its clothes from now on are those items (its looks said again)
 //   sneak on|off           sneaking          (PlayerState kSneaking)
 //   sprint on|off          sprinting         (kSprinting)
 //   draw on|off            weapon drawn      (kWeaponDrawn)
@@ -242,6 +242,7 @@ namespace BotScript
 		std::uint8_t       index = 0;   // hitplayer, healplayer: its effect; trap: its kind (Protocol::TrapKind); rules: the difficulty
 		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state
 		std::vector<Protocol::LentItem> lent;  // use; wear: what it puts on
+		std::uint32_t      lacks = 0;   // wear: the slots of pieces from a mod no game here has, a bit each from slot 30
 		std::string        said;        // say: the line; drop: the item's name
 		std::string        text;        // the line as written (the verb and its words), for the bot's log
 
@@ -430,13 +431,22 @@ namespace BotScript
 		} else if (verb == "wear") {
 			a.verb = Verb::kWear;
 			bool read = n >= 1;
-			for (std::size_t i = 1; read && !(n == 1 && a_words[1] == "none") && i <= n; ++i) {
+			a.on = n == 1 && a_words[1] == "theirs";
+			for (std::size_t i = 1; read && !a.on && !(n == 1 && a_words[1] == "none") && i <= n; ++i) {
+				if (a_words[i].starts_with('-')) {
+					std::uint32_t slot = 0;
+					const auto    digits = a_words[i].substr(1);
+					const auto    [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), slot);
+					read = error == std::errc{} && end == digits.data() + digits.size() && slot >= 30 && slot <= 61;
+					a.lacks |= read ? 1u << (slot - 30) : 0;
+					continue;
+				}
 				Protocol::LentItem item{ .count = 1 };
 				read = Hex(a_words[i], item.base);
 				a.lent.push_back(item);
 			}
 			if (!read) {
-				return bad("wear HEX... | none");
+				return bad("wear HEX|-SLOT... | none | theirs");
 			}
 		} else if (verb == "sneak" || verb == "sprint" || verb == "draw") {
 			a.verb = verb == "sneak" ? Verb::kSneak : verb == "sprint" ? Verb::kSprint : Verb::kDraw;

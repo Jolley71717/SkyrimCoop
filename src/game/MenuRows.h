@@ -73,7 +73,7 @@ namespace MenuRows
 	// asked to; the defaults are right for players.
 	// sNpcLevel and bTurnEnemies: the same, until shared enemy rolls are tested in a game.
 	// bFixTextureLeak: for finding out whether a problem is the fix's; it needs a restart.
-	inline constexpr std::array INI_ONLY = std::to_array<std::string_view>({ "bDevChannel", "iDevChannelPort", "bShareTriggers", "iHangSeconds", "bHangDump", "bCrashReport", "sNpcLevel", "bTurnEnemies", "bFixTextureLeak" });
+	inline constexpr std::array INI_ONLY = std::to_array<std::string_view>({ "bDevChannel", "iDevChannelPort", "bShareTriggers", "iHangSeconds", "bHangDump", "bCrashReport", "sNpcLevel", "bTurnEnemies", "bShareBodyShapes", "bFixTextureLeak" });
 
 	inline const Row* Find(std::string_view a_key)
 	{
