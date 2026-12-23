@@ -19,6 +19,7 @@ namespace Downed
 		{
 			DownRules::Said         said = DownRules::Said::kUp;
 			std::uint16_t           secondsLeft = 0;
+			std::uint32_t           sentMs = 0;  // when their game last said it, on its clock
 			DownRules::Helper       helper;
 			DownRules::StandInKneel kneel;
 			bool                    toldDown = false;     // our player was told they are down
@@ -370,7 +371,7 @@ namespace Downed
 		Apply(player, step, now);
 		if (a_send && (step.say || self.Says() != lastSaid)) {
 			lastSaid = self.Says();
-			a_send(Protocol::Encode(Protocol::Downed{ .state = static_cast<std::uint8_t>(lastSaid), .secondsLeft = static_cast<std::uint16_t>(self.SecondsLeft(now)) }), true);
+			a_send(Protocol::Encode(Protocol::Downed{ .state = static_cast<std::uint8_t>(lastSaid), .secondsLeft = static_cast<std::uint16_t>(self.SecondsLeft(now)), .sentMs = Protocol::SentMs(now) }), true);
 		}
 		Friends(player, facts, a_send, now);
 	}
@@ -381,6 +382,10 @@ namespace Downed
 			return;
 		}
 		auto&      f = friends[a_msg.player];
+		if (Protocol::SentAfter(f.sentMs, a_msg.sentMs)) {
+			return;  // older than what we know
+		}
+		f.sentMs = a_msg.sentMs;
 		const auto said = static_cast<DownRules::Said>(a_msg.state);
 		if (said != f.said) {
 			++downsHeard;

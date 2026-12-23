@@ -569,6 +569,13 @@ namespace Protocol
 		return ms ? ms : 1;
 	}
 
+	// Whether a_ms is a later moment than a_than, both SentMs of one sender's clock, which starts over about every 49 days.
+	// False when either is not known (0).
+	[[nodiscard]] constexpr bool SentAfter(std::uint32_t a_ms, std::uint32_t a_than)
+	{
+		return a_ms != 0 && a_than != 0 && static_cast<std::int32_t>(a_ms - a_than) > 0;
+	}
+
 	struct Hello
 	{
 		std::uint32_t magic = MAGIC;
@@ -7820,12 +7827,14 @@ namespace Protocol
 	// does nothing).
 
 	// state: DownRules::Said (0 up, 1 waiting for help, 2 getting up). secondsLeft: of the wait, while waiting (else 0).
-	// player: 0 from a game; the server names the sender.
+	// player: 0 from a game; the server names the sender. sentMs: when it was so (SentMs, on the sender's clock, which their
+	// Pair::sentMs is by too; 0: not known), so it can be told from a kill move of theirs whether it came after (SentAfter).
 	struct Downed
 	{
 		std::uint32_t player = 0;
 		std::uint8_t  state = 0;
 		std::uint16_t secondsLeft = 0;
+		std::uint32_t sentMs = 0;
 		bool operator==(const Downed&) const = default;
 	};
 	inline constexpr std::uint8_t DOWNED_STATES = 3;
@@ -7843,6 +7852,7 @@ namespace Protocol
 		w.U32(a_msg.player);
 		w.U8(a_msg.state);
 		w.U16(a_msg.secondsLeft);
+		w.U32(a_msg.sentMs);
 		return w.Data();
 	}
 
@@ -7855,6 +7865,7 @@ namespace Protocol
 		msg.player = r.U32();
 		msg.state = r.U8();
 		msg.secondsLeft = r.U16();
+		msg.sentMs = r.U32();
 		if (!r.Ok() || !r.AtEnd() || msg.state >= DOWNED_STATES || (msg.state != 1 && msg.secondsLeft != 0)) {
 			return std::nullopt;
 		}

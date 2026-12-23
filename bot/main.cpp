@@ -1236,7 +1236,7 @@ int main(int argc, char* argv[])
 		case V::kDown:
 			isDown = a_action.flags == 1;  // said again as it goes on, below
 			nextDown = a_now + std::chrono::seconds(5);
-			Net::Send(peer, Protocol::Encode(Protocol::Downed{ .state = a_action.flags, .secondsLeft = static_cast<std::uint16_t>(a_action.flags == 1 ? 45 : 0) }), true);
+			Net::Send(peer, Protocol::Encode(Protocol::Downed{ .state = a_action.flags, .secondsLeft = static_cast<std::uint16_t>(a_action.flags == 1 ? 45 : 0), .sentMs = Protocol::SentMs(Clock::now()) }), true);
 			break;
 		case V::kHelp:
 			Net::Send(peer, Protocol::Encode(Protocol::HelpUp{ a_action.player }), true);
@@ -2126,7 +2126,7 @@ int main(int argc, char* argv[])
 		// A down goes on: said again every 5 s while it waits, as a game does.
 		if (isDown && now >= nextDown) {
 			nextDown = now + std::chrono::seconds(5);
-			Net::Send(peer, Protocol::Encode(Protocol::Downed{ .state = 1, .secondsLeft = 30 }), true);
+			Net::Send(peer, Protocol::Encode(Protocol::Downed{ .state = 1, .secondsLeft = 30, .sentMs = Protocol::SentMs(now) }), true);
 		}
 		// Who goes with its player (ally, allies on): said again every 5 s, as a game does.
 		if ((!allies.empty() || itsAllies) && now >= nextAllies) {
