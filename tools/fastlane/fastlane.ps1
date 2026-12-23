@@ -29,6 +29,10 @@
 # Before the first step the game's random encounters are switched off, and a lane is refused by name (exit 2) when one runs
 # already or a menu is open (lib.ps1, Get-SceneFault). Before that, the game's archives must be whole (tools/archives.ps1).
 #
+# Before anything of the lane, the way to its place included, the game must say that it leaves Steam alone and that it keeps
+# achievements from the user (lib.ps1, Get-GuardFault): otherwise NOT JUDGED, exit 4, and nothing was played. A lane that touches
+# nothing that gives an achievement says so (`awards none -- why`) and is then played on a build that has no such command.
+#
 # Exit code: 0 when every check passed (with -NoGame, the game's own SKIPs allowed: the last line then says PARTIAL), 1 on a
 # FAIL, 2 when the lane could not run or checked nothing (no build, a scenario that does not read or holds a check that
 # could pass on nothing (proof.ps1), a server that did not start) or the save is not one for it (NOT JUDGED, need reply), 3 when nothing failed but checks were SKIPped (no game), 4 when
@@ -142,6 +146,7 @@ function Test-Line([string[]]$t) {
 	switch ($t[0]) {
 		'title' { if ($n -lt 2) { return 'title wants text' } }
 		'menu' { if ($n -ne 1) { return 'menu wants nothing after it' } }
+		'awards' { if ($n -ne 2 -or $t[1] -ne 'none') { return 'awards wants none, and after -- why nothing in the lane can give our player an achievement' } }
 		'server' { if ($n -lt 2) { return 'server wants the server''s extra arguments' } }
 		'quitsays' { if ($n -ne 2 -or -not $t[1].Trim()) { return 'quitsays wants one text in quotes: what the game''s log says at the quit' } }
 		'step' { if ($n -ne 2 -or $t[1] -notmatch '^[A-Za-z0-9_.-]+$') { return 'step wants one name (letters, digits, . _ -)' } }
@@ -198,7 +203,7 @@ function Test-Line([string[]]$t) {
 }
 
 $lines = New-Object System.Collections.ArrayList
-$title = ''; $quitSays = ''; $serverArgs = @(); $bad = 0; $steps = 0; $ln = 0; $fromMenu = $false
+$title = ''; $awardsNone = $false; $quitSays = ''; $serverArgs = @(); $bad = 0; $steps = 0; $ln = 0; $fromMenu = $false
 foreach ($raw in [IO.File]::ReadAllLines((Resolve-Path $path))) {
 	$ln++
 	if ($raw -match '^\s*(#|$)') { continue }
@@ -208,9 +213,10 @@ foreach ($raw in [IO.File]::ReadAllLines((Resolve-Path $path))) {
 	if ($t[0] -eq 'dev' -and $label -eq '' -and $raw -match '\s$') { Write-Host "$path`:$ln`: a dev line ends in a blank: a value that went missing (a `$NAME swallowed as the lane was written)?"; $bad++; continue }
 	$why = Test-Line $t
 	if ($why) { Write-Host "$path`:$ln`: $why"; $bad++; continue }
-	if ($t[0] -in 'title', 'server', 'menu', 'quitsays') {
+	if ($t[0] -eq 'awards' -and -not $label) { Write-Host "$path`:$ln`: awards none wants its reason after --"; $bad++; continue }
+	if ($t[0] -in 'title', 'server', 'menu', 'quitsays', 'awards') {
 		if ($steps -gt 0) { Write-Host "$path`:$ln`: $($t[0]) belongs before the first step"; $bad++; continue }
-		if ($t[0] -eq 'menu') { $fromMenu = $true } elseif ($t[0] -eq 'title') { $title = ($t[1..($t.Count - 1)] -join ' ') } elseif ($t[0] -eq 'quitsays') { $quitSays = $t[1] } else { $serverArgs += $t[1..($t.Count - 1)] }
+		if ($t[0] -eq 'menu') { $fromMenu = $true } elseif ($t[0] -eq 'awards') { $awardsNone = $true } elseif ($t[0] -eq 'title') { $title = ($t[1..($t.Count - 1)] -join ' ') } elseif ($t[0] -eq 'quitsays') { $quitSays = $t[1] } else { $serverArgs += $t[1..($t.Count - 1)] }
 		continue
 	}
 	if ($t[0] -eq 'step') { $steps++ } elseif ($steps -eq 0) { Write-Host "$path`:$ln`: '$($t[0])' before any step"; $bad++; continue }
@@ -221,6 +227,12 @@ foreach ($raw in [IO.File]::ReadAllLines((Resolve-Path $path))) {
 	[void]$lines.Add([pscustomobject]@{ Words = $t; Label = $label; At = "$(Split-Path $path -Leaf):$ln" })
 }
 if ($steps -eq 0) { Write-Host "$path`: no steps"; $bad++ }
+# What gives achievements, in this game: quests' scripts, a level, a skill, what a new game does at Helgen.
+if ($awardsNone) {
+	$gives = '^(dc|press \S+) (console )?(\S+\.)?(setstage|startquest|completequest|completeallobjectives|caqs|setlevel|advlevel|advskill|incpcs|addachievement|award|load|loadgame|qql|newgame)\b'
+	foreach ($l in @($lines | Where-Object { ($_.Words -join ' ') -match $gives })) { Write-Host "$($l.At): awards none, but this can give one: $($l.Words -join ' ')"; $bad++ }
+	if ($fromMenu) { Write-Host "$path`: awards none, but a lane from the main menu begins or loads a game"; $bad++ }
+}
 if ($bad) { Write-Host "fastlane: the scenario does not read ($bad above)"; exit 2 }
 # A check that could pass on nothing is refused before anything starts.
 . (Join-Path $laneDir 'proof.ps1')
@@ -379,6 +391,9 @@ try {
 	$why = 'not looked for (-NoGame)'
 	if (-not $NoGame) { $why = Open-Dev }
 	if (-not $why) {
+		$fault = Get-GuardFault $awardsNone | Select-Object -Last 1
+		if ($fault) { Write-Host "fastlane: NOT JUDGED, nothing was played: $fault" -ForegroundColor Yellow; $failedToRun = $true; exit 4 }
+		Write-Host "  this game leaves Steam alone, and $(if ($awardsNone) { 'the lane touches nothing that gives an achievement' } else { 'keeps achievements from the user' })"
 		$fault = Get-ArchiveFault | Select-Object -Last 1
 		if ($fault) { Write-Host "fastlane: $fault"; $failedToRun = $true; exit 2 }
 	}
@@ -492,13 +507,15 @@ try {
 	function Scene-Lost {
 		if ($script:unsafe) { return $script:unsafe }
 		$ls = Lines-Of 'game'
+		if ($script:guardLost) { return "nothing more may be done with this game: $script:guardLost" }
 		if (-not $ls) { return '' }
 		$new = @($ls | Select-Object -Skip $script:sceneRead)
 		$script:sceneRead = [Math]::Max(0, $ls.Count - 1)  # the last may be half a line: read again
 		foreach ($l in $new) {
 			if ($l -match 'Downed: no help came: our player dies|Death: (the reload after a death|the death box)' -and $script:deathsAsked -le $script:deathsOver) { return "our player died and no line of the lane meant it: $(Short-Line $l)" }
 			if ($l -match 'Load: about to load') { $script:loading = $true; if ($l -match '\(our player is dead\)') { $script:deathsOver++ } }
-			if ($l -match 'Load: (done|failed)') { $script:loading = $false }
+			if ($l -match $STEAM_ON) { [void](Dev 'session leave'); return "the game went on Steam, where the user's friends could enter: out of the session at once: $(Short-Line $l)" }
+			if ($l -match 'Load: (done|failed)') { $script:loading = $false; $fault = Get-AwardsFault $awardsNone; if ($fault) { return "after a load, $fault" } }
 			if ($script:onlySave -and $l -match 'Load: about to load "([^"]*)"' -and $Matches[1] -notmatch "^$($script:onlySave)(\.ess)?$") { return "the game loads another save than $($script:onlySave): $(Short-Line $l)" }
 			if ($l -match 'Load: about to load' -and ++$script:loadsSeen -gt $script:loadsAsked) { return "the game loads a save the lane did not ask for: $(Short-Line $l)" }
 		}
@@ -965,7 +982,7 @@ try {
 	# Both programs must have lived to the end: one that crashed on the last line fails the lane.
 	# That is a FAIL in every step, a set-up too: a crash is never "play it again".
 	$step = 'end'; $gameDown = $false
-	if ($gameUp) {
+	if ($gameUp -and -not $script:guardLost) {
 		$f = Dev 'session status'
 		# a load no line asked for can hold the game's main thread longer than the channel waits
 		$clock = [Diagnostics.Stopwatch]::StartNew()

@@ -51,7 +51,7 @@ public class FakeSoakGame
 		token = File.ReadAllText(Path.Combine(work, "dev.token")).Trim();
 		logPath = Path.Combine(work, "SkyrimCoop.log");
 		saves = Path.Combine(work, "saves");
-		File.WriteAllText(logPath, "");
+		File.WriteAllText(logPath, plant == "steam" ? "" : "[13:00:00.000] [1    ] [I] Steam: left alone (bSteam = false)\n");
 	}
 
 	void Log(string level, string line) { File.AppendAllText(logPath, (plant == "mute" ? level + ": " : "[13:00:00.000] [1    ] [" + level + "] ") + line + "\n"); }
@@ -177,6 +177,7 @@ public class FakeSoakGame
 			Log("I", "Session: said hello (3 plugins, load order 1234ABCD)");
 			return "joining role=friend connection=connecting";
 		case "standins": return "players=" + count + " standins=" + count + " " + leaving + " lost=0 detachedNow=0 detachedBack=0";
+		case "keeps": return plant == "awards" ? "awards=on asked=0 exit=0 stopped=0" : "awards=off asked=1 exit=1 stopped=0";
 		case "collect": return plant == "keeps" ? "error: unknown command collect" : "actors: given=" + (plant == "ungiven" ? 0 : joins) + " freed=0 waiting=0 | items: given=0 freed=0 waiting=0 | markers: given=0 freed=0 waiting=0";
 		case "strays": return "strays=0 standins=" + count + " held=0 presetActors=" + count;
 		case "refs": return "installed=1 book=0 outstanding=0 pending=0 held=0";
@@ -294,6 +295,8 @@ function Test-Run([string]$name, [string]$plant, [double]$minutes, [string]$only
 if (-not $Quick) {
 	try {
 		Test-Run 'nothing planted: PASS, every action seen' 'none' 3.5 'rejoin,burst,crash,session,save,weather' 0 @('soak: PASS', 'looked at: [1-9]\d* lines of the game.s log, [1-9]\d* frames, [1-9]\d* quiet points', 'back at 0 after having been above it: .*actors not freed.*stand-ins not freed', 'back at 0 after having been above it: .*server players, stand-ins', 'memory in use \(MB\).*\(at most', 'coverage: rejoin [1-9]', 'saves the run made, removed \([1-9]') 3
+		Test-Run 'a game that does not say it leaves Steam alone: not begun' 'steam' 1 'rejoin' 2 @('soak: NOT JUDGED, nothing was played: the game.s log does not say .Steam: left alone')
+		Test-Run 'a game that does not keep achievements from the user: not begun' 'awards' 1 'rejoin' 2 @('soak: NOT JUDGED, nothing was played: achievements are not kept from the user')
 		Test-Run 'a planted leak of memory: FAIL' 'leak' 3.5 'rejoin,weather' 1 @('FAIL  memory in use')
 		Test-Run 'more asked for at each load than the plain game does: FAIL' 'loadleak' 3 'save' 1 @('FAIL  memory asked for') 1
 		Test-Run 'nearly nothing left for the game to ask for: the run ends' 'none' 1 'rejoin' 2 @('soak: NOT JUDGED, this PC.s limit', 'Windows has only 1000 MB left') 1 'commit'
