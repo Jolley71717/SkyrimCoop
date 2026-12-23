@@ -39,13 +39,13 @@ namespace Bodies
 		std::uint32_t ourId = 0;
 		bool          active = false;
 
-		// A body below an actor's root: its name and pose, its body here, and whether it is the ragdoll's (KeepRagdoll).
+		// A body below an actor's root: its name and pose, its body here, and what it is (BodyRules::OfRagdoll).
 		struct BoneBody
 		{
 			Protocol::Bone    bone;
 			RE::bhkRigidBody* body = nullptr;
 			RE::BSFixedString node;
-			bool              blended = false;
+			BodyRules::Part   part = BodyRules::Part::kPlain;
 			RE::NiAVObject*   at = nullptr;  // its node, and the nearest one above it with a body of the ragdoll: for the probe,
 			RE::NiAVObject*   on = nullptr;  // good only while the 3D is
 		};
@@ -84,8 +84,10 @@ namespace Bodies
 		// ---- the engine ----
 
 		// Every rigid body below a_node, those of worn and carried things too: the engine hangs a weapon under the skeleton with
-		// its mesh's body and names its node "Weapon <its name> (<its form id>)" (+21A4B0; a quiver's the like, +21AD80). In the
-		// game's meshes every bone of a ragdoll has a bhkBlendCollisionObject, no weapon, quiver or shield has one.
+		// its mesh's body and names its node "Weapon <its name> (<its form id>)" (+21A4B0; a quiver's the like, +21AD80). The mesh's
+		// collision object is a plain one; hanging it, the engine moves the body to a new bhkAttachmentCollisionObject (+21F3B0
+		// calls +21F1D0; +6C7E50 does the same; 1.5.97: +1CD130 ID 15567, +623D00 ID 37585). That class is a blended one too, as a
+		// ragdoll's bones are, and alone answers AsBhkAttachmentCollisionObject (vtable slot 0x14; +107F9E0, 1.5.97 +DD9A80 ID 76700).
 		void FindBones(RE::NiAVObject* a_node, std::vector<BoneBody>& a_out, std::size_t& a_seen, int a_depth, RE::NiAVObject* a_on = nullptr)
 		{
 			if (!a_node || a_depth > MAX_DEPTH || ++a_seen > MAX_NODES) {
@@ -98,20 +100,27 @@ namespace Bodies
 						one.bone.name = BodyRules::NameHash(std::string_view{ a_node->name.c_str() ? a_node->name.c_str() : "" });
 						one.body = body;
 						one.node = a_node->name;
-						one.blended = netimmerse_cast<RE::bhkBlendCollisionObject*>(collision) != nullptr;
+						one.part = collision->AsBhkAttachmentCollisionObject() ? BodyRules::Part::kHung :
+						           collision->AsBhkBlendCollisionObject()      ? BodyRules::Part::kRagdoll :
+						                                                         BodyRules::Part::kPlain;
 						one.at = a_node;
 						one.on = a_on;
-						if (one.blended) {
+						if (one.part == BodyRules::Part::kRagdoll) {
 							a_on = a_node;
 						}
 						a_out.push_back(one);
 					}
 				}
 			}
+			const auto below = a_out.size();
 			if (const auto node = a_node->AsNode()) {
 				for (const auto& child : node->GetChildren()) {
 					FindBones(child.get(), a_out, a_seen, a_depth + 1, a_on);
 				}
+			}
+			if (below > 0 && a_out[below - 1].at == a_node && a_out[below - 1].part == BodyRules::Part::kPlain &&
+				std::any_of(a_out.begin() + static_cast<std::ptrdiff_t>(below), a_out.end(), [](const BoneBody& a_one) { return a_one.part == BodyRules::Part::kRagdoll; })) {
+				a_out[below - 1].part = BodyRules::Part::kPlainBone;
 			}
 		}
 
@@ -136,14 +145,7 @@ namespace Bodies
 			std::vector<BoneBody> found;
 			std::size_t           seen = 0;
 			FindBones(a_actor ? a_actor->Get3D() : nullptr, found, seen, 0);
-			if (a_take == Take::kRagdoll) {
-				BodyRules::KeepRagdoll(found);
-			} else if (a_take == Take::kSaid) {
-				BodyRules::KeepSaid(found);
-			}
 			const auto inverse = RE::bhkWorld::GetWorldScaleInverse();
-			std::vector<BoneBody> out;
-			out.reserve(found.size());
 			for (auto& one : found) {
 				RE::hkVector4    at;
 				RE::hkQuaternion rot;
@@ -156,13 +158,14 @@ namespace Bodies
 				one.bone.y = p.y;
 				one.bone.z = p.z;
 				one.bone.rot = ObjectRules::Normalized({ q[0], q[1], q[2], q[3] });
-				if (!ObjectRules::Finite(p) || !Protocol::QuatHolds(one.bone.rot)) {
-					++counts.badPoses;
-					continue;
-				}
-				out.push_back(one);
 			}
-			return out;
+			if (a_take == Take::kRagdoll) {
+				BodyRules::KeepRagdoll(found);
+			} else if (a_take == Take::kSaid) {
+				BodyRules::KeepSaid(found);
+			}
+			counts.badPoses += std::erase_if(found, [](const BoneBody& a_one) { return !ObjectRules::Finite(BodyRules::At(a_one.bone)) || !Protocol::QuatHolds(a_one.bone.rot); });
+			return found;
 		}
 
 		std::vector<Protocol::Bone> JustBones(const std::vector<BoneBody>& a_bones)
@@ -593,8 +596,10 @@ namespace Bodies
 			}
 			// What it wears and carries: each body below its root that is not its ragdoll's, the bone it hangs on, and how far
 			// from that bone its body (Havok) and its node (as drawn) are.
-			for (const auto& one : BonesOf(actor, Take::kAll)) {
-				if (one.blended) {
+			const auto all = BonesOf(actor, Take::kAll);
+			const auto ofRagdoll = BodyRules::OfRagdoll(all);
+			for (const auto& one : all) {
+				if (ofRagdoll(one)) {
 					continue;
 				}
 				const auto on = std::ranges::find_if(bones, [&](const BoneBody& a_bone) { return one.on && a_bone.at == one.on; });

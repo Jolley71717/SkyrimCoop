@@ -405,19 +405,20 @@ TEST("body bones: a copy is laid only when every ragdoll bone it has is named on
 namespace
 {
 	// The bodies found below an actor's root: a skeleton's, and what it carries among them.
+	using BodyRules::Part;
 	struct Found
 	{
 		Bone bone;
-		bool blended = true;
+		Part part = Part::kRagdoll;
 	};
-	std::vector<Found> FoundWith(float a_x, const std::vector<std::string_view>& a_carried, bool a_blended = true)
+	std::vector<Found> FoundWith(float a_x, const std::vector<std::string_view>& a_carried, Part a_bones = Part::kRagdoll)
 	{
 		std::vector<Found> found;
 		for (const auto& bone : Skeleton(a_x)) {
-			found.push_back({ bone, a_blended });
+			found.push_back({ bone, a_bones });
 		}
 		for (const auto carried : a_carried) {
-			found.insert(found.begin() + 2, { BoneAt(carried, a_x), false });
+			found.insert(found.begin() + 2, { BoneAt(carried, a_x), Part::kHung });
 		}
 		return found;
 	}
@@ -479,20 +480,22 @@ TEST("body bones: a carried thing never keeps a body from being said: one of a n
 		many.push_back({ BoneAt("Bone" + std::to_string(i), 1000.0f) });
 	}
 	const auto ragdoll = JustBones(many);
-	many.push_back({ BoneAt(dagger, 1000.0f), false });
+	many.push_back({ BoneAt(dagger, 1000.0f), Part::kHung });
 	CHECK(Said(many) == ragdoll);
 	CHECK(BodyRules::Whole(Said(many)));
 }
 
 TEST("body bones: a skeleton with no blended body keeps every one; one all blended loses none")
 {
-	const auto plain = FoundWith(1000.0f, {}, false);
+	const auto plain = FoundWith(1000.0f, {}, Part::kPlain);
 	CHECK(Ragdoll(plain) == Skeleton());
 	CHECK(Said(plain) == Skeleton());
 	auto twice = plain;
 	twice.push_back(twice.front());
 	CHECK(Said(twice).size() == twice.size());  // not said in part: Whole refuses it
 	CHECK(!BodyRules::Whole(Said(twice)));
+	const auto armed = FoundWith(1000.0f, { "Weapon Iron Dagger (0001397E)" }, Part::kPlain);
+	CHECK(Ragdoll(armed) == Skeleton());  // its weapon is known all the same
 	// The bone colossus of a Creation: its race's own skeleton, 21 bodies, every one blended.
 	std::vector<Found> colossus;
 	for (int i = 0; i < 21; ++i) {
@@ -501,6 +504,34 @@ TEST("body bones: a skeleton with no blended body keeps every one; one all blend
 	CHECK(Ragdoll(colossus) == JustBones(colossus));
 	CHECK(Ragdoll({}).empty());
 	CHECK(Said({}).empty());
+}
+
+TEST("body bones: a skeleton with a plain bone above blended ones keeps its plain bones; a carried thing's second body is none")
+{
+	auto mixed = FoundWith(1000.0f, { "Weapon Iron Dagger (0001397E)" });
+	mixed.front().part = Part::kPlainBone;
+	mixed.back().part = Part::kPlain;  // another of its plain bones, with none below it
+	CHECK(Ragdoll(mixed) == Skeleton());
+	auto quiver = FoundWith(1000.0f, { "Quiver Iron Arrow (0001397D)" });
+	quiver.push_back({ BoneAt("ArrowQuiver", 1000.0f), Part::kPlain });  // the game's own: its mesh has two bodies, the engine changes the first
+	CHECK(Ragdoll(quiver) == Skeleton());
+	CHECK(Said(quiver).size() == quiver.size());
+}
+
+TEST("body bones: a carried thing outside the world is not said, and the body is; a bone out there keeps it from being said")
+{
+	auto found = FoundWith(2000.0f, { "Weapon Iron Dagger (0001397E)" });
+	const auto dagger = std::ranges::find_if(found, [](const Found& a_one) { return a_one.part == Part::kHung; });
+	for (const auto axis : { &Bone::x, &Bone::y, &Bone::z }) {
+		const auto was = dagger->bone;
+		dagger->bone.*axis = 2.0e7f;
+		CHECK(Said(found) == Skeleton(2000.0f));
+		CHECK(BodyRules::Whole(Said(found)));
+		dagger->bone = was;
+	}
+	CHECK(Said(found).size() == found.size());
+	found.front().bone.x = 2.0e7f;
+	CHECK(!BodyRules::Whole(Said(found)));
 }
 
 TEST("body bones: why a body is not laid whole names the case and the bone")

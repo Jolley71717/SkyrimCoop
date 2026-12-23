@@ -7,6 +7,7 @@
 #include <cmath>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string_view>
@@ -66,34 +67,49 @@ namespace BodyRules
 		return true;
 	}
 
-	// The ragdoll's own bodies of all those found below an actor's root. What it wears or carries hangs there too with a body
-	// of its own, named after the thing in the player's language and by its id in this game's load order ("Weapon Iron
-	// Dagger (0001397E)"): that name is not the race's, and need not be the same for one person in two games. A ragdoll's
-	// bone is known by its blended collision object (T::blended), as in the skeleton of every race of the game, its DLCs and
-	// its Creations; a weapon's, a quiver's or a shield's is a plain one. A skeleton with none blended (a mod's) keeps all.
-	// What a copy is compared by, pushed and laid with.
+	// What a body found below an actor's root is, by its collision object.
+	enum class Part : std::uint8_t
+	{
+		kRagdoll,  // a blended one: a bone of the ragdoll, as every bone in the skeletons of the game's, its DLCs' and its Creations' races
+		kHung,     // an attachment's: the engine gives it to a thing it hangs on somebody (a weapon, a quiver, a shield)
+		kPlain,    // neither: a second body of such a thing, or a bone of a mod's skeleton
+		kPlainBone // a plain one with a bone of the ragdoll below it: the skeleton's, not a thing hung on it
+	};
+
+	// Whether a body is of the ragdoll, judged beside all those found with it. What somebody wears or carries hangs below the
+	// root too, with a body named after the thing in the player's language and by its id in this game's load order ("Weapon
+	// Iron Dagger (0001397E)"): that name is not the race's, and need not be the same for one person in two games. A skeleton
+	// with plain bones of its own, or with no blended one (a mod's), keeps every plain body rather than be laid in part.
+	template <class T>
+	[[nodiscard]] auto OfRagdoll(const std::vector<T>& a_found)
+	{
+		const bool plainToo = std::ranges::any_of(a_found, [](const T& a_one) { return a_one.part == Part::kPlainBone; }) ||
+		                      std::ranges::none_of(a_found, [](const T& a_one) { return a_one.part == Part::kRagdoll; });
+		return [plainToo](const T& a_one) { return a_one.part == Part::kRagdoll || (plainToo && a_one.part != Part::kHung); };
+	}
+
+	// The ragdoll's own bodies: what a copy is compared by, pushed and laid with.
 	template <class T>
 	void KeepRagdoll(std::vector<T>& a_found)
 	{
-		if (std::ranges::any_of(a_found, [](const T& a_one) { return a_one.blended; })) {
-			std::erase_if(a_found, [](const T& a_one) { return !a_one.blended; });
-		}
+		std::erase_if(a_found, std::not_fn(OfRagdoll(a_found)));
 	}
 
 	// What the runner says of them: the ragdoll, and what it carries too, since 0.3.2 lays a body only if every body it finds
 	// there, the weapon's too, is named in the rest. Not a carried thing that would keep the whole body from being said: one
-	// whose name another body has (a dagger in each hand), or any where all are more than MAX_BONES.
+	// whose name another body has (a dagger in each hand), one outside the world, or any where all are more than MAX_BONES.
 	template <class T>
 	void KeepSaid(std::vector<T>& a_found)
 	{
-		auto ragdoll = a_found;
-		KeepRagdoll(ragdoll);
+		const auto ofRagdoll = OfRagdoll(a_found);
 		const auto all = a_found;
 		std::erase_if(a_found, [&](const T& a_one) {
-			return !a_one.blended && std::ranges::count_if(all, [&](const T& a_other) { return a_other.bone.name == a_one.bone.name; }) > 1;
+			const auto& bone = a_one.bone;
+			return !ofRagdoll(a_one) && (!Protocol::InWorld(bone.x) || !Protocol::InWorld(bone.y) || !Protocol::InWorld(bone.z) ||
+											std::ranges::count_if(all, [&](const T& a_other) { return a_other.bone.name == bone.name; }) > 1);
 		});
-		if (a_found.size() > Protocol::MAX_BONES || a_found.size() < ragdoll.size()) {
-			a_found = std::move(ragdoll);
+		if (a_found.size() > Protocol::MAX_BONES) {
+			std::erase_if(a_found, std::not_fn(ofRagdoll));
 		}
 	}
 
