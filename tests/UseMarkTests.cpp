@@ -825,8 +825,8 @@ TEST("use marks: in the game, no word of the host's last world is made, what wai
 	const auto has = [&](std::string_view a_text) { return std::ranges::any_of(files, [&](const auto& a_file) { return a_file.second.contains(a_text); }); };
 	CHECK(has("DecodeUseMarks(a_data); msg && welcomed && !WorldRecord::OldWorld()"));
 	CHECK(has("msg->playerId != playerId && !WorldRecord::OldWorld()) {\n\t\t\t\t\tWorldObjects::HeardEffects"));
-	CHECK(has("mirror.Clear();\n\t\t\twaitingMarks.Clear();"));
-	CHECK(has("again.Clear();\n\t\twaitingMarks.Clear();\n\t\tlateMarks.Clear();"));
+	CHECK(has("walks.Clear();\n\t\t\t}\n\t\t\twaitingMarks.Clear();"));
+	CHECK(has("walks.NewWorld();\n\t\t}\n\t\twaitingMarks.Clear();\n\t\tlateMarks.Clear();"));
 	CHECK(has("if (const auto has = WorldRecord::Has(mark); has.Says())"));
 	CHECK(has("if (mirror.Awaits(a_mark.ref)) {\n\t\t\t\treturn a_mark;"));
 	CHECK(has("if (Traps::IsTrap(ref) || QuestHolds(ref))"));
