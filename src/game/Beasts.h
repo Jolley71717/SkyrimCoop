@@ -10,8 +10,8 @@
 // Beast forms (docs/DESIGN.md, "Beast forms"; rules: src/game/BeastRules.h). A friend's own body is their stand-in's
 // (RemotePlayers, by their looks). Here:
 // - whether a player, or an NPC, hovers as a vampire lord does (kHover): said by its game, and set right on its stand-in or copy;
-// - an NPC whose race a script changed (kNpcRace: Aela, Harkon): the others change theirs by the engine's own switch, the one
-//   the script's SetRace makes. That switch writes the NPC's record, which a save keeps, so one made on a friend's word is
+// - an NPC whose race a script changed (kNpcRace: Aela, Harkon), said by the game that runs it: the others change theirs by
+//   the engine's own switch, the one the script's SetRace makes, unless a script of their own may change it. That switch writes the NPC's record, which a save keeps, so one made on a friend's word is
 //   taken back for every save, at a load, and as the session ends: a player's own NPC never stays a beast for a friend's.
 // Our player is only read: nothing here touches their race, gear or spells.
 //
@@ -20,7 +20,7 @@ namespace Beasts
 {
 	using SendFn = std::function<void(std::vector<std::uint8_t>, bool)>;
 
-	void Started(std::uint32_t a_ourId, std::uint32_t a_hostId);
+	void Started(std::uint32_t a_ourId);
 	// Once a tick in a session after the welcome, after NpcSync's and RemotePlayers'.
 	void Frame(const SendFn& a_send);
 	void Heard(const Protocol::Hover& a_msg);

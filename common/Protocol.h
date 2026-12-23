@@ -5325,7 +5325,7 @@ namespace Protocol
 		return r.AtEnd() && hovers <= 1 && (msg.player == 0 || msg.key.id == 0) ? std::optional{ msg } : std::nullopt;
 	}
 
-	// race: 0 is its own again.
+	// From the game that runs the NPC. race: 0 is its own again. player 0: from nobody in the session now.
 	struct NpcRace
 	{
 		std::uint32_t player = 0;

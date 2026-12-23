@@ -54,6 +54,11 @@ namespace
 		REQUIRE(a_f.Join(a_peer, Fixture::MakeHello("Player " + std::to_string(a_peer))));
 	}
 
+	void Run(Fixture& a_f, PeerId a_peer, Protocol::NpcKey a_key)
+	{
+		a_f.fake->Deliver(a_peer, Protocol::Encode(Protocol::NpcClaims{ .claims = { { a_key, Why::kHave } } }));
+	}
+
 	void Quiet(Fixture& a_f, std::initializer_list<PeerId> a_peers)
 	{
 		REQUIRE(a_f.fake->Settle());
@@ -86,70 +91,128 @@ TEST("beast rules: a stand-in the wrong way round in the air is toggled, but its
 TEST("beast rules: a change by a script here is said once, and its end as its own race again")
 {
 	Form form;
-	auto step = form.Look(NORD, NORD, std::nullopt, false);
+	auto step = form.Look(NORD, NORD, 0, true, false);
 	CHECK((!step.say && step.give == 0));
-	step = form.Look(WEREWOLF, NORD, std::nullopt, false);
+	step = form.Look(WEREWOLF, NORD, 0, true, false);
 	REQUIRE(step.say);
 	CHECK(*step.say == WEREWOLF);
 	CHECK(step.give == 0);
-	step = form.Look(WEREWOLF, NORD, WEREWOLF, false);
+	step = form.Look(WEREWOLF, NORD, WEREWOLF, true, false);
 	CHECK((!step.say && step.give == 0));
-	step = form.Look(NORD, NORD, WEREWOLF, false);
+	step = form.Look(NORD, NORD, WEREWOLF, true, false);
 	REQUIRE(step.say);
 	CHECK(*step.say == 0);
 	CHECK(step.give == 0);  // never put back to the old word
-	step = form.Look(NORD, NORD, 0, false);
+	step = form.Look(NORD, NORD, 0, true, false);
 	CHECK((!step.say && step.give == 0));
 }
 
-TEST("beast rules: an NPC that is a beast already is the host's to say, and a friend's own is not sent out as news")
+TEST("beast rules: an NPC that is a beast already is its runner's to say, where the session has no word, and no other game's news")
 {
-	Form host;
-	const auto said = host.Look(LORD, NORD, std::nullopt, true);
+	Form runner;
+	const auto said = runner.Look(LORD, NORD, 0, true, false);
 	REQUIRE(said.say);
 	CHECK(*said.say == LORD);
 	Form guest;
-	CHECK(!guest.Look(LORD, NORD, std::nullopt, false).say);
+	CHECK(!guest.Look(LORD, NORD, 0, false, false).say);
+	Form late;  // the session has a word: a save's says nothing against it
+	CHECK(!late.Look(LORD, NORD, WEREWOLF, true, false).say);
 	Form plain;  // a beast by its own record is no change
-	CHECK(!plain.Look(WEREWOLF, WEREWOLF, std::nullopt, true).say);
+	CHECK(!plain.Look(WEREWOLF, WEREWOLF, 0, true, false).say);
 }
 
 TEST("beast rules: a friend's word is given here and never said again; what is ours to take back is known until its own race is back")
 {
 	Form form;
-	auto step = form.Look(NORD, NORD, WEREWOLF, false);
+	auto step = form.Look(NORD, NORD, WEREWOLF, false, false);
 	CHECK((!step.say && step.give == WEREWOLF));
 	CHECK(form.ours == 0);
-	step = form.Look(NORD, NORD, WEREWOLF, false);  // refused in a paired animation: asked again
+	step = form.Look(NORD, NORD, WEREWOLF, false, false);  // refused in a paired animation: asked again
 	CHECK(step.give == WEREWOLF);
 	form.Given(WEREWOLF, NORD);
 	CHECK(form.ours == WEREWOLF);
 	CHECK(form.was == NORD);
-	step = form.Look(WEREWOLF, NORD, WEREWOLF, true);
+	step = form.Look(WEREWOLF, NORD, WEREWOLF, true, false);  // nor when we come to run it
 	CHECK((!step.say && step.give == 0));
 
-	step = form.Look(WEREWOLF, NORD, LORD, false);  // one form to the next: what it was before ours stays known
+	step = form.Look(WEREWOLF, NORD, LORD, false, false);  // one form to the next: what it was before ours stays known
 	CHECK(step.give == LORD);
 	form.Given(LORD, NORD);
 	CHECK((form.ours == LORD && form.was == NORD));
 
-	step = form.Look(LORD, NORD, 0, false);
+	step = form.Look(LORD, NORD, 0, false, false);
 	CHECK((!step.say && step.give == NORD));
 	form.Given(NORD, NORD);
 	CHECK(form.ours == 0);
-	step = form.Look(NORD, NORD, 0, false);
+	step = form.Look(NORD, NORD, 0, false, false);
 	CHECK((!step.say && step.give == 0));
 }
 
 TEST("beast rules: our own scripts changing one we changed make it theirs, never taken back")
 {
 	Form form;
-	(void)form.Look(NORD, NORD, WEREWOLF, false);
+	(void)form.Look(NORD, NORD, WEREWOLF, true, false);
 	form.Given(WEREWOLF, NORD);
-	const auto step = form.Look(LORD, NORD, WEREWOLF, false);
+	const auto step = form.Look(LORD, NORD, WEREWOLF, true, false);
 	REQUIRE(step.say);
 	CHECK(*step.say == LORD);
 	CHECK(form.ours == 0);
+}
+
+TEST("beast rules: a friend's 'its own again' never undoes what our own script or save made of it")
+{
+	Form script;
+	(void)script.Look(NORD, NORD, 0, false, false);
+	(void)script.Look(WEREWOLF, NORD, 0, false, false);  // our quest's
+	CHECK(script.Look(WEREWOLF, NORD, WEREWOLF, false, false).give == 0);
+	CHECK(script.Look(WEREWOLF, NORD, 0, false, false).give == 0);  // theirs is over first
+	CHECK(script.Look(WEREWOLF, NORD, LORD, false, false).give == 0);
+	CHECK(script.Look(WEREWOLF, NORD, 0, false, true).give == 0);
+	CHECK(script.ours == 0);
+	Form save;
+	CHECK(save.Look(WEREWOLF, NORD, WEREWOLF, false, false).give == 0);
+	CHECK(save.Look(WEREWOLF, NORD, 0, false, false).give == 0);
+}
+
+TEST("beast rules: one a script here may change is never given a friend's word, and one given before is put back at once")
+{
+	Form form;
+	CHECK(form.Look(NORD, NORD, WEREWOLF, false, true).give == 0);
+	CHECK(form.Look(NORD, NORD, WEREWOLF, false, false).give == WEREWOLF);
+	form.Given(WEREWOLF, NORD);
+	CHECK(form.Look(WEREWOLF, NORD, WEREWOLF, false, true).give == NORD);  // our quest begins
+	form.Given(NORD, NORD);
+	CHECK(form.ours == 0);
+	CHECK(form.Look(NORD, NORD, WEREWOLF, false, true).give == 0);
+
+	auto step = form.Look(WEREWOLF, NORD, WEREWOLF, false, true);  // our script, the same race as the friend's word
+	CHECK((!step.say && step.give == 0));
+	CHECK(form.ours == 0);                                           // ours to keep, in every save
+	CHECK(form.Look(WEREWOLF, NORD, 0, false, false).give == 0);     // ... after the hold too
+}
+
+TEST("beast rules: what our script changed back stays so until a word that came after")
+{
+	Form form;
+	(void)form.Look(NORD, NORD, 0, false, false);
+	(void)form.Look(WEREWOLF, NORD, WEREWOLF, false, false);
+	CHECK(form.Look(NORD, NORD, WEREWOLF, false, false).give == 0);  // the friend's is not over yet
+	CHECK(form.Look(NORD, NORD, WEREWOLF, false, false).give == 0);
+	CHECK(form.Look(NORD, NORD, 0, false, false).give == 0);
+	CHECK(form.Look(NORD, NORD, WEREWOLF, false, false).give == WEREWOLF);  // the next one
+}
+
+TEST("beast rules: a change by our script on an NPC another game runs is said once ours runs it; a look that differs for no script's doing is not")
+{
+	Form form;
+	(void)form.Look(NORD, NORD, 0, false, false);
+	CHECK(!form.Look(WEREWOLF, NORD, 0, false, false).say);
+	const auto step = form.Look(WEREWOLF, NORD, 0, true, false);
+	REQUIRE(step.say);
+	CHECK(*step.say == WEREWOLF);
+	Form held;  // never given the beast: its own race is no word against it
+	CHECK(!held.Look(NORD, NORD, WEREWOLF, false, true).say);
+	CHECK(!held.Look(NORD, NORD, WEREWOLF, true, true).say);
 }
 
 TEST("beast messages: numbers, round trips, and what is refused")
@@ -225,36 +288,40 @@ TEST("beast server: a player's hovering and an NPC's by its runner alone go to t
 	CHECK(Hovers(f, 4).empty());
 }
 
-TEST("beast server: any game's script changes an NPC for all, the same word twice goes nowhere, and whoever joins hears the last")
+TEST("beast server: an NPC's race is its runner's to say, the same word twice goes nowhere, and whoever joins hears the last")
 {
 	Fixture f;
 	Join(f, 1);
 	Join(f, 2);
-	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { AELA, Why::kHave } } }));
+	Run(f, 1, AELA);
 	Quiet(f, { 1, 2 });
 
-	f.fake->Deliver(2, Protocol::Encode(NpcRace{ .player = 9, .key = AELA, .race = WEREWOLF }));  // its quest runs there
+	f.fake->Deliver(2, Protocol::Encode(NpcRace{ .key = AELA, .race = LORD }));  // not its runner
+	f.fake->Deliver(2, Protocol::Encode(NpcRace{ .key = HARKON, .race = LORD }));  // nobody's
+	f.fake->Deliver(1, Protocol::Encode(NpcRace{ .player = 9, .key = AELA, .race = WEREWOLF }));
 	f.fake->Deliver(1, Protocol::Encode(NpcRace{ .key = AELA, .race = WEREWOLF }));
 	REQUIRE(f.fake->Settle());
-	CHECK((Races(f, 1) == std::vector<NpcRace>{ { .player = 2, .key = AELA, .race = WEREWOLF } }));
-	CHECK(Races(f, 2).empty());
+	CHECK((Races(f, 2) == std::vector<NpcRace>{ { .player = 1, .key = AELA, .race = WEREWOLF } }));
+	CHECK(Races(f, 1).empty());
 
 	Join(f, 3);
 	REQUIRE(f.fake->Settle());
 	CHECK((Races(f, 3) == std::vector<NpcRace>{ { .key = AELA, .race = WEREWOLF } }));
 
 	f.fake->Deliver(1, Protocol::Encode(NpcRace{ .key = AELA }));
+	f.fake->Deliver(1, Protocol::Encode(NpcRace{ .key = AELA }));
 	REQUIRE(f.fake->Settle());
 	CHECK((Races(f, 2) == std::vector<NpcRace>{ { .player = 1, .key = AELA } }));
-	Join(f, 4);  // its own again is said too: this game's save may have it changed
+	Join(f, 4);  // its own again is no word to keep
 	REQUIRE(f.fake->Settle());
-	CHECK((Races(f, 4) == std::vector<NpcRace>{ { .key = AELA } }));
+	CHECK(Races(f, 4).empty());
 }
 
 TEST("beast server: a new session has no word of the last one's NPCs")
 {
 	Fixture f;
 	Join(f, 1);
+	Run(f, 1, AELA);
 	f.fake->Deliver(1, Protocol::Encode(NpcRace{ .key = AELA, .race = WEREWOLF }));
 	REQUIRE(f.fake->Settle());
 	Join(f, 2);
@@ -268,18 +335,32 @@ TEST("beast server: a new session has no word of the last one's NPCs")
 	CHECK(Races(f, 3).empty());
 }
 
-TEST("beast server: a leaver's spawns are forgotten, and a flood is dropped")
+TEST("beast server: what a leaver said of NPCs is over for all, their hovering ones too, and a flood is dropped")
 {
 	Fixture f;
 	Join(f, 1);
 	Join(f, 2);
+	Run(f, 1, WOLF_OF_1);
+	Run(f, 1, AELA);
+	Run(f, 1, HARKON);
 	f.fake->Deliver(1, Protocol::Encode(NpcRace{ .key = WOLF_OF_1, .race = WEREWOLF }));
-	Quiet(f, { 1, 2 });
+	f.fake->Deliver(1, Protocol::Encode(NpcRace{ .key = AELA, .race = WEREWOLF }));
+	f.fake->Deliver(1, Protocol::Encode(Hover{ .key = HARKON, .hovers = true }));
+	REQUIRE(f.fake->Settle());
+	CHECK(Races(f, 2).size() == 2u);
 	f.fake->Drop(1);
+	REQUIRE(f.fake->Settle());
+	CHECK((Races(f, 2) == std::vector<NpcRace>{ { .key = AELA }, { .key = WOLF_OF_1 } }));
+	Run(f, 2, HARKON);
 	REQUIRE(f.fake->Settle());
 	Join(f, 3);
 	REQUIRE(f.fake->Settle());
-	CHECK(Races(f, 3).empty());
+	const auto sent = f.fake->TakeSent(3);
+	CHECK(!sent.empty());
+	for (const auto& one : sent) {
+		CHECK(Protocol::PeekType(one.data) != MT::kNpcRace);
+		CHECK(Protocol::PeekType(one.data) != MT::kHover);
+	}
 
 	(void)f.fake->Take(2);
 	for (int i = 0; i < 60; ++i) {

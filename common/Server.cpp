@@ -377,9 +377,14 @@ void Server::Run()
 	// Only an NPC's runner's states, events and gear are passed on.
 	NpcBook::Book                                  npcs;
 	std::map<Protocol::NpcKey, Protocol::NpcGear> npcGear;
-	// NPCs a script changed (kNpcRace; 0: changed back), and those that hover (kHover), for whoever joins after.
+	// NPCs a script changed (kNpcRace) and who said so, and those that hover (kHover), for whoever joins after.
 	constexpr std::size_t                     MAX_NPC_FORMS = 256;
-	std::map<Protocol::NpcKey, std::uint32_t> npcRaces;
+	struct NpcForm
+	{
+		std::uint32_t race = 0;
+		std::uint32_t by = 0;
+	};
+	std::map<Protocol::NpcKey, NpcForm>       npcRaces;
 	std::set<Protocol::NpcKey>                npcHovers;
 	// The health of the NPCs run and those dead (common/NpcFates.h), for whoever joins after, and where each hit on a copy goes.
 	NpcFates::Book fates;
@@ -565,6 +570,7 @@ void Server::Run()
 			for (const auto& key : released) {
 				told.owners.push_back({ key, 0 });
 				npcGear.erase(key);
+				npcHovers.erase(key);
 				fates.Released(key);
 			}
 			broadcast(Protocol::Encode(told), true, &a_key);
@@ -576,7 +582,14 @@ void Server::Run()
 			log(std::format("server: the {} NPC(s) player {}'s game made are no longer shared from it", gone.size(), a_peer.playerId));
 		}
 		fates.Left(a_peer.playerId);
-		std::erase_if(npcRaces, [&](const auto& a_npc) { return a_npc.first.spawner == a_peer.playerId; });
+		// What their scripts made of NPCs is over with their world; a game whose own scripts did the same says it again.
+		std::erase_if(npcRaces, [&](const auto& a_npc) {
+			if (a_npc.first.spawner != a_peer.playerId && a_npc.second.by != a_peer.playerId) {
+				return false;
+			}
+			broadcast(Protocol::Encode(Protocol::NpcRace{ .key = a_npc.first }), true, &a_key);
+			return true;
+		});
 		std::erase_if(npcHovers, [&](const auto& a_npc) { return a_npc.spawner == a_peer.playerId; });
 		// Their ride, and those of the NPCs their game ran, end: the others get the riders off.
 		if (auto ended = rides.Leave(a_peer.playerId); !ended.empty()) {
@@ -880,8 +893,8 @@ void Server::Run()
 		for (const auto& [npc, gear] : npcGear) {
 			send(a_key, Protocol::Encode(gear), true);
 		}
-		for (const auto& [npc, race] : npcRaces) {
-			send(a_key, Protocol::Encode(Protocol::NpcRace{ .key = npc, .race = race }), true);
+		for (const auto& [npc, form] : npcRaces) {
+			send(a_key, Protocol::Encode(Protocol::NpcRace{ .key = npc, .race = form.race }), true);
 		}
 		for (const auto& npc : npcHovers) {
 			if (npcs.Owner(npc) != 0) {
@@ -2074,14 +2087,17 @@ void Server::Run()
 			}
 			break;
 		case MT::kNpcRace:
-			// To the others, from any game: a quest's script may run in one that does not run the NPC. The last word is the
-			// session's; the same again (the same script in each game) goes nowhere.
-			if (auto msg = Protocol::DecodeNpcRace(a_data); msg && a_peer.beastBudget.Take(Clock::now())) {
+			// To the others, from the game that runs the NPC. The last word is the session's; the same again goes nowhere.
+			if (auto msg = Protocol::DecodeNpcRace(a_data); msg && a_peer.beastBudget.Take(Clock::now()) && npcs.Runs(a_peer.playerId, msg->key)) {
 				const auto known = npcRaces.find(msg->key);
-				if (known != npcRaces.end() ? known->second == msg->race : npcRaces.size() >= MAX_NPC_FORMS) {
+				if ((known != npcRaces.end() ? known->second.race : 0) == msg->race || (known == npcRaces.end() && npcRaces.size() >= MAX_NPC_FORMS)) {
 					break;
 				}
-				npcRaces[msg->key] = msg->race;
+				if (msg->race == 0) {
+					npcRaces.erase(known);
+				} else {
+					npcRaces[msg->key] = { msg->race, a_peer.playerId };
+				}
 				msg->player = a_peer.playerId;
 				broadcast(Protocol::Encode(*msg), true, &a_key);
 			}

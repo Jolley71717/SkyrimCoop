@@ -447,7 +447,7 @@ namespace Session
 					Pairs::Started(playerId);
 					Effects::Started(playerId);
 					Allies::Started(playerId);
-					Beasts::Started(playerId, hostId);
+					Beasts::Started(playerId);
 					PlayerHits::Started(playerId);
 					Downed::Started(playerId);
 					Reactions::Started(playerId);

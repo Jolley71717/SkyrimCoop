@@ -47,14 +47,20 @@ namespace BeastRules
 
 	// ---- an NPC that changes (Aela, Harkon, a mod's) ----
 
-	// An NPC's race is changed by scripts (SetRace), and which game's run differs: the one that runs the NPC, the host's, or
-	// each. So the last change any game's own scripts make is the session's, whoever runs the NPC; one made here on a
-	// friend's word is never said again, and never stays in this player's save (Beasts.h).
+	// An NPC's race is changed by scripts (SetRace), and the same script may run in each game, one after the other. The game
+	// that runs the NPC says what its scripts made of it; the others show that. But a script asks for the race before it acts
+	// ("a beast already?", "still a beast?") and skips the rest, gear and all, when the answer is not what it left. So a
+	// friend's word never undoes what our own scripts did, and never touches an NPC a script here may still change (a_held):
+	// one given before is put back at once. A race given on a friend's word is never said again, and never stays in this
+	// player's save (Beasts.h).
 	struct Form
 	{
-		std::uint32_t race = 0;  // at the last look (0: not looked at yet)
-		std::uint32_t was = 0;   // its race before ours
-		std::uint32_t ours = 0;  // the race we gave it on a friend's word (0: none)
+		std::uint32_t race = 0;      // at the last look (0: not looked at yet)
+		std::uint32_t was = 0;       // its race before ours
+		std::uint32_t ours = 0;      // the race we gave it on a friend's word (0: none)
+		bool          scripted = false;  // as our own scripts, or our save, made it
+		bool          fromSave = false;  // ... the save: said only where the session has no word
+		std::uint32_t past = 0;      // the word as they did: spent
 
 		struct Step
 		{
@@ -62,24 +68,32 @@ namespace BeastRules
 			std::uint32_t                give = 0;  // the race to give it here
 		};
 
-		// a_now: its race; a_own: its record's own, which the engine keeps while another is on. a_word: the session's last (none:
-		// never said; 0: its own). a_speaks: ours is the host's game, whose NPCs are the session's from the start.
-		[[nodiscard]] Step Look(std::uint32_t a_now, std::uint32_t a_own, std::optional<std::uint32_t> a_word, bool a_speaks)
+		// a_now: its race; a_own: its record's own, which the engine keeps while another is on. a_word: the session's (0: its own).
+		// a_runs: this game runs the NPC. a_held: a script here may change it.
+		[[nodiscard]] Step Look(std::uint32_t a_now, std::uint32_t a_own, std::uint32_t a_word, bool a_runs, bool a_held)
 		{
 			if (race == 0) {
 				race = a_now;
-				if (!a_word && a_speaks && a_now != a_own) {
-					return { .say = a_now };
-				}
+				scripted = fromSave = a_now != a_own;
+				past = a_word;
 			} else if (a_now != race) {
 				race = a_now;
 				ours = 0;
-				return { .say = a_now == a_own ? 0 : a_now };
+				scripted = true;
+				fromSave = false;
+				past = a_word;
 			}
-			if (!a_word) {
-				return {};
+			if (scripted) {
+				const auto here = a_now == a_own ? 0 : a_now;
+				if (a_runs && here != a_word && (!fromSave || a_word == 0)) {
+					return { .say = here };
+				}
+				if (here != 0 || a_word == past) {
+					return {};
+				}
+				scripted = false;  // its own again, and a word that came after
 			}
-			const auto wanted = *a_word != 0 ? *a_word : a_own;
+			const auto wanted = a_word != 0 && !a_held ? a_word : a_own;
 			return wanted != a_now ? Step{ .give = wanted } : Step{};
 		}
 

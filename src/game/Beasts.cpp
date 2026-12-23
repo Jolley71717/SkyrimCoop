@@ -4,12 +4,15 @@
 #include "game/BeastRules.h"
 #include "game/MoveActions.h"
 #include "game/NpcSync.h"
+#include "game/QuestFlags.h"
 #include "game/RemotePlayers.h"
 
 #include <algorithm>
 #include <format>
 #include <map>
 #include <set>
+
+#undef GetObject  // Windows' macro; a script variable's member is meant
 
 namespace Beasts
 {
@@ -24,7 +27,6 @@ namespace Beasts
 		constexpr std::size_t MAX_LISTED = 16;
 
 		std::uint32_t                          ourId = 0;
-		std::uint32_t                          hostId = 0;
 		bool                                   active = false;
 		Clock::time_point                      nextLook{};
 		bool                                   ourHover = false;  // as last said
@@ -40,12 +42,14 @@ namespace Beasts
 			RE::FormID       actor = 0;
 			RE::FormID       base = 0;
 			bool             hidden = false;  // its record is its own for a save just written
+			bool             held = false;    // at the last look
 		};
 		std::map<Key, Npc>           npcs;
-		std::map<Key, std::uint32_t> words;  // the session's last word on each NPC's race
+		std::map<Key, std::uint32_t> words;  // the session's: the NPCs that are of another race
+		std::map<std::string, bool>  raceTypes;  // scripts looked at: whether one has a Race among its properties
 		struct Counts
 		{
-			std::uint64_t said = 0, heard = 0, given = 0, refused = 0, hidden = 0, toggles = 0;
+			std::uint64_t said = 0, heard = 0, given = 0, refused = 0, noBody = 0, held = 0, hidden = 0, toggles = 0;
 		};
 		Counts counts;
 
@@ -81,6 +85,171 @@ namespace Beasts
 			a_npc.hidden = false;
 		}
 
+		// ---- whether a script of ours may change it ----
+
+		constexpr std::size_t MAX_DEPTH = 16;
+
+		bool HasRace(const RE::BSScript::ObjectTypeInfo* a_type)
+		{
+			if (!a_type || !a_type->GetName() || !a_type->IsLinkedValid()) {
+				return false;
+			}
+			const auto [it, fresh] = raceTypes.try_emplace(a_type->GetName(), false);
+			if (!fresh) {
+				return it->second;
+			}
+			std::size_t depth = 0;
+			for (const auto* link = a_type; link && depth < MAX_DEPTH; link = link->GetParent(), ++depth) {
+				const auto properties = link->GetPropertyIter();
+				for (std::uint32_t i = 0; properties && i < link->GetNumProperties(); ++i) {
+					const auto& kind = properties[i].info.type;
+					const auto  of = kind.IsObject() ? kind.GetTypeInfo() : nullptr;
+					if (of && of->GetName() && _stricmp(of->GetName(), "Race") == 0) {
+						return it->second = true;
+					}
+				}
+			}
+			return false;
+		}
+
+		RE::VMTypeID TypeOf(const RE::TESForm* a_form) { return static_cast<RE::VMTypeID>(a_form->GetFormType()); }
+
+		// The scripts on a form or an alias, asked one by one until one says yes.
+		template <class Ask>
+		bool AnyScript(RE::VMTypeID a_type, const void* a_of, Ask a_ask)
+		{
+			const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			const auto handles = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			const auto handle = handles && a_of ? handles->GetHandleForObject(a_type, a_of) : 0;
+			if (!handles || handle == handles->EmptyHandle()) {
+				return false;
+			}
+			RE::BSSpinLockGuard guard{ vm->attachedScriptsLock };
+			const auto          it = vm->attachedScripts.find(handle);
+			if (it == vm->attachedScripts.end()) {
+				return false;
+			}
+			for (const auto& script : it->second) {
+				if (const auto object = script.get(); object && a_ask(*object)) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// The scripts a record carries that nothing has taken on yet (a scene's before it plays), as the engine keeps them: in its
+		// bind policy's map at +20, by the record's handle (+148A0C0 ID 104189 reads them, +148D460 ID 104232 finds them; in 1.5.97
+		// +122C060 ID 97369). Each is counted, then its script's name.
+		struct BoundScript
+		{
+			std::uint32_t     refCount;  // 00
+			std::uint32_t     pad04;     // 04
+			RE::BSFixedString name;      // 08
+		};
+		using BoundScripts = RE::BSTHashMap<RE::VMHandle, RE::BSTSmallSharedArray<BoundScript*>>;
+		static_assert(sizeof(BoundScripts) == sizeof(RE::BSScript::ObjectBindPolicy::attachedScripts));
+		static_assert(offsetof(RE::BSScript::ObjectBindPolicy, attachedScripts) == 0x20);
+
+		bool RaceBound(RE::VMTypeID a_type, const void* a_of)
+		{
+			const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			const auto handles = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			const auto policy = vm ? vm->GetObjectBindPolicy() : nullptr;
+			const auto handle = handles && policy && a_of ? handles->GetHandleForObject(a_type, a_of) : 0;
+			if (!handles || !policy || handle == handles->EmptyHandle()) {
+				return false;
+			}
+			std::vector<RE::BSFixedString> scripts;
+			{
+				RE::BSSpinLockGuard guard{ policy->attachedScriptsLock };
+				const auto&         bound = reinterpret_cast<const BoundScripts&>(policy->attachedScripts);
+				if (const auto it = bound.find(handle); it != bound.end()) {
+					for (const auto one : it->second) {
+						if (one) {
+							scripts.push_back(one->name);
+						}
+					}
+				}
+			}
+			return std::ranges::any_of(scripts, [&](const RE::BSFixedString& a_name) {
+				if (const auto it = raceTypes.find(a_name.c_str()); it != raceTypes.end()) {
+					return it->second;
+				}
+				RE::BSTSmartPointer<RE::BSScript::ObjectTypeInfo> type;
+				return vm->GetScriptObjectType1(a_name, type) && HasRace(type.get());
+			});
+		}
+
+		bool RaceOn(RE::VMTypeID a_type, const void* a_of)
+		{
+			return AnyScript(a_type, a_of, [](const RE::BSScript::Object& a_script) { return HasRace(a_script.GetTypeInfo()); }) || RaceBound(a_type, a_of);
+		}
+
+		// A script with a Race among its properties, on the NPC itself, on a quest under way whose alias holds it (the quest's, an
+		// alias's or a scene's: Sinding's is in a scene), or on one that names it in a property (Harkon). Read from the scripts,
+		// no list. A quest that holds an NPC only to have it talk has none, or most named NPCs would be held for good.
+		bool Held(RE::Actor* a_actor)
+		{
+			if (RaceOn(TypeOf(a_actor), a_actor)) {
+				return true;
+			}
+			std::set<RE::TESQuest*> quests;
+			if (const auto held = a_actor->extraList.GetByType<RE::ExtraAliasInstanceArray>()) {
+				RE::BSReadLockGuard guard{ held->lock };
+				for (const auto* one : held->aliases) {
+					if (one && one->quest && QuestFlags::Runs(*one->quest)) {
+						quests.insert(one->quest);
+					}
+				}
+			}
+			for (const auto quest : quests) {
+				if (RaceOn(TypeOf(quest), quest)) {
+					return true;
+				}
+				{
+					RE::BSReadLockGuard guard{ quest->aliasAccessLock };
+					for (const auto* alias : quest->aliases) {
+						if (alias && RaceOn(alias->GetVMTypeID(), alias)) {
+							return true;
+						}
+					}
+				}
+				for (const auto scene : quest->scenes) {
+					if (scene && RaceOn(TypeOf(scene), scene)) {
+						return true;
+					}
+				}
+			}
+			const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			const auto handles = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			const auto data = RE::TESDataHandler::GetSingleton();
+			if (!handles || !data) {
+				return false;
+			}
+			const auto mine = handles->GetHandleForObject(a_actor->GetFormType(), a_actor);
+			for (const auto quest : data->GetFormArray<RE::TESQuest>()) {
+				if (!quest || !QuestFlags::Runs(*quest) || quests.contains(quest)) {
+					continue;
+				}
+				if (AnyScript(TypeOf(quest), quest, [&](const RE::BSScript::Object& a_script) {
+						const auto type = a_script.GetTypeInfo();
+						if (!HasRace(type) || !a_script.IsInitialized()) {
+							return false;
+						}
+						for (std::uint32_t i = 0; i < type->GetTotalNumVariables(); ++i) {
+							const auto& variable = a_script.variables[i];
+							if (const auto value = variable.IsObject() ? variable.GetObject() : nullptr; value && value->GetHandle() == mine) {
+								return true;
+							}
+						}
+						return false;
+					})) {
+					return true;
+				}
+			}
+			return false;
+		}
+
 		std::map<Key, RE::NiPointer<RE::Actor>> Here()
 		{
 			std::map<Key, RE::NiPointer<RE::Actor>> out;
@@ -108,13 +277,32 @@ namespace Beasts
 					it = npcs.insert_or_assign(key, Npc{ .actor = actor->GetFormID(), .base = base->GetFormID() }).first;
 				}
 				auto&      npc = it->second;
-				const auto step = npc.form.Look(race->GetFormID(), own, word != words.end() ? std::optional{ word->second } : std::nullopt, ourId == hostId);
-				if (step.say && !FormIds::IsRuntime(*step.say) && (word != words.end() || words.size() < MAX_FORMS)) {
-					words[key] = *step.say;
+				const bool runs = NpcSync::RunnerOf(key) == ourId;
+				const auto of = word != words.end() ? word->second : 0u;
+				const bool held = (of != 0 || npc.form.ours != 0) && Held(actor.get());
+				if (held && npc.form.ours != 0) {
+					++counts.held;
+					logs::info("Beasts: {:08X} is its own again here: a script of our game may change it itself", key.id);
+				}
+				npc.held = held;
+				const auto step = npc.form.Look(race->GetFormID(), own, of, runs, held);
+				if (step.say) {
+					if (FormIds::IsRuntime(*step.say) || (*step.say != 0 && word == words.end() && words.size() >= MAX_FORMS)) {
+						continue;
+					}
+					if (*step.say != 0) {
+						words[key] = *step.say;
+					} else {
+						words.erase(key);
+					}
 					a_send(Protocol::Encode(Protocol::NpcRace{ .key = key, .race = *step.say }), true);
 					++counts.said;
 					logs::info("Beasts: {:08X} is of race {:08X} here by a script: told to the others", key.id, race->GetFormID());
 				} else if (const auto give = RaceOf(step.give)) {
+					if (step.give != own && !RemotePlayers::HasBody(give, base->IsFemale())) {
+						++counts.noBody;  // a race nothing can be shown of, whoever says it
+						continue;
+					}
 					actor->SwitchRace(give, false);  // what the script's SetRace calls; refused in a paired animation, and asked again
 					if (const auto now = actor->GetRace(); now == give) {
 						npc.form.Given(step.give, own);
@@ -170,11 +358,10 @@ namespace Beasts
 		}
 	}
 
-	void Started(std::uint32_t a_ourId, std::uint32_t a_hostId)
+	void Started(std::uint32_t a_ourId)
 	{
 		Clear();
 		ourId = a_ourId;
-		hostId = a_hostId;
 		active = true;
 	}
 
@@ -184,7 +371,7 @@ namespace Beasts
 			TakeBack(npc, true);
 		}
 		active = ourHover = false;
-		ourId = hostId = 0;
+		ourId = 0;
 		friendsHover.clear();
 		npcsHover.clear();
 		saidHover.clear();
@@ -205,7 +392,12 @@ namespace Beasts
 				SetRecordRace(RecordOf(npc), RaceOf(npc.form.ours));  // the save is written
 			}
 		}
-		if (now < nextLook) {
+		// One we changed that a script of ours comes to hold is put back before the script asks for its race.
+		const bool taken = std::ranges::any_of(npcs, [](const auto& a_npc) {
+			const auto actor = a_npc.second.form.ours != 0 && !a_npc.second.held ? RE::TESForm::LookupByID<RE::Actor>(a_npc.second.actor) : nullptr;
+			return actor && Held(actor);
+		});
+		if (now < nextLook && !taken) {
 			return;
 		}
 		nextLook = now + LOOK_EVERY;
@@ -230,11 +422,15 @@ namespace Beasts
 
 	void Heard(const Protocol::NpcRace& a_msg)
 	{
-		if (!active || (!words.contains(a_msg.key) && words.size() >= MAX_FORMS)) {
+		if (!active) {
 			return;
 		}
 		++counts.heard;
-		words[a_msg.key] = a_msg.race;
+		if (a_msg.race == 0) {
+			words.erase(a_msg.key);
+		} else if (words.contains(a_msg.key) || words.size() < MAX_FORMS) {
+			words[a_msg.key] = a_msg.race;
+		}
 		nextLook = {};
 	}
 
@@ -268,23 +464,30 @@ namespace Beasts
 
 	std::string Describe()
 	{
-		std::string out = std::format("active={} hover={} said={} heard={} given={} refused={} hidden={} toggles={}", active ? 1 : 0, ourHover ? 1 : 0, counts.said, counts.heard,
-			counts.given, counts.refused, counts.hidden, counts.toggles);
+		std::string out = std::format("active={} hover={} said={} heard={} given={} refused={} noBody={} held={} hidden={} toggles={}", active ? 1 : 0, ourHover ? 1 : 0, counts.said, counts.heard,
+			counts.given, counts.refused, counts.noBody, counts.held, counts.hidden, counts.toggles);
 		for (const auto& [id, wanted] : friendsHover) {
 			const auto standIn = RemotePlayers::StandInOf(id);
 			const auto shown = standIn && standIn->Is3DLoaded() ? MoveActions::Hovers(standIn.get()) : std::nullopt;
 			out += std::format(" | friend player={} hover={} shown={}", id, wanted ? 1 : 0, shown ? (*shown ? "1" : "0") : "none");
 		}
 		std::size_t listed = 0;
-		for (const auto& [key, word] : words) {
+		auto        shownNpcs = words;
+		for (const auto& [key, npc] : npcs) {
+			if (npc.form.ours != 0 || npc.form.scripted) {
+				shownNpcs.try_emplace(key, 0);
+			}
+		}
+		for (const auto& [key, word] : shownNpcs) {
 			if (++listed > MAX_LISTED) {
 				break;
 			}
 			const auto it = npcs.find(key);
 			const auto actor = it != npcs.end() ? RE::TESForm::LookupByID<RE::Actor>(it->second.actor) : nullptr;
 			const auto base = it != npcs.end() ? RecordOf(it->second) : nullptr;
-			out += std::format(" | npc={:08X} word={:08X} race={:08X} ours={:08X} record={:08X}", key.id, word, actor && actor->GetRace() ? actor->GetRace()->GetFormID() : 0u,
-				it != npcs.end() ? it->second.form.ours : 0u, base && base->race ? base->race->GetFormID() : 0u);
+			out += std::format(" | npc={:08X} word={:08X} race={:08X} ours={:08X} record={:08X} scripted={} heldBy={}", key.id, word, actor && actor->GetRace() ? actor->GetRace()->GetFormID() : 0u,
+				it != npcs.end() ? it->second.form.ours : 0u, base && base->race ? base->race->GetFormID() : 0u,
+				it != npcs.end() && it->second.form.scripted ? 1 : 0, it != npcs.end() && it->second.held ? "script" : "none");
 		}
 		return out;
 	}

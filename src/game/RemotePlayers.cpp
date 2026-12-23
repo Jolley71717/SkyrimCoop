@@ -1991,13 +1991,6 @@ namespace RemotePlayers
 			return best;
 		}
 
-		bool HasBody(const RE::TESRace* a_race, bool a_female)
-		{
-			const auto sex = a_female ? RE::SEXES::kFemale : RE::SEXES::kMale;
-			const auto named = [](const char* a_path) { return a_path && *a_path; };
-			return a_race->skin && named(a_race->skeletonModels[sex].GetModel()) && named(a_race->behaviorGraphs[sex].GetModel());
-		}
-
 		StandInRules::RaceFacts RaceFactsOf(RE::FormID a_race, bool a_female)
 		{
 			const auto race = a_race != 0 && !FormIds::IsRuntime(a_race) ? RE::TESForm::LookupByID<RE::TESRace>(a_race) : nullptr;
