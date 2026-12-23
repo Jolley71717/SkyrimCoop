@@ -1,0 +1,33 @@
+# A friend who leaves the session while their story is being brought to where it is, and joins again: the quest left half way
+# is still one the others did without them, so its gifts stay out, and no stage of it is made twice. About two minutes.
+#   tools\fastlane\fastlane.ps1 story-rejoin
+# A new character by `coc` from the main menu. Load another save after it, or quit the game: do not save.
+title a story quest left half way through its catch-up goes on after a second join, once and without its gifts
+
+step join
+need game
+dev keeps awards off -- this PC's player gets no achievement for a test
+expect reply 'awards=off asked=1'
+dev session leave
+wait 3
+bot ben --radius 200 --script '$LANES\story.bot' --seconds 240 -- a session far into the story
+wait until bot:ben 'do queststage 32926 10' 30 -- all of it said
+dev quest MQ102
+expect reply 'enabled=0 completed=0 .*current=0 ' -- never begun here
+dev session join 127.0.0.1:$PORT
+wait until game 'Quests: made MQ102 stage 30 here' 120 -- it is being caught up
+dev session leave -- half way
+wait 3
+dev quest MQ102
+expect reply 'enabled=1 completed=0 .*current=(30|50|75|80|100|110|150) ' -- before the Jarl's gift (stage 160)
+
+step again
+need game
+dev session join 127.0.0.1:$PORT
+wait until game 'Quests: made MQ102 stage 160 here' 60 -- its script goes on to 200, the end, by itself
+wait 3
+expect game has 'Keeps: MQ102 .* would give .*: not given' -- the Jarl's gift, as without the leave
+expect game count 'Quests: made MQ102 stage 30 here' == 1 -- what was made is not made again
+expect game count 'Quests: made MQ102 stage 160 here' == 1
+dev quest MQ102
+expect reply 'completed=1 ' -- done in our game too (engine state)

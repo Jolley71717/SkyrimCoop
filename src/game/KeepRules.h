@@ -36,8 +36,9 @@ namespace KeepRules
 	// What a story quest made here long after its players finished it gives our player (QuestRules::StoryStarter, and the ones
 	// its end starts): what the story needs later, nothing they would have earned by playing. Shouts, perks, factions and
 	// friendships are given by other functions and always are; every item a script adds is kept out but the ones here, and so
-	// is every achievement: those stay for good. Nothing left out is asked for by a later quest or talk (the scan's -Rewards
-	// and every dialogue condition on an item).
+	// is every achievement: those stay for good. What a later quest needs of the things an object gives, not a stage, is given by
+	// QuestRules::HANDED_THINGS (the Blood scroll). Nothing else left out is asked for by a later quest or talk (the scan's
+	// -Handed and -Rewards, and every dialogue condition on an item).
 	struct PastGift
 	{
 		std::uint32_t    item;
@@ -338,6 +339,9 @@ namespace KeepRules
 		void Stage(std::uint32_t a_quest, std::uint16_t a_stage, Clock::time_point a_now, By a_by = Whose::kSession) { stages[{ a_quest, a_stage }] = { a_now, a_by }; }
 		void Start(std::uint32_t a_quest, Clock::time_point a_now, By a_by = Whose::kSession) { starts[a_quest] = { a_now, a_by }; }
 
+		// Our player's own script starts it, not the session's past: an older mark no longer says whose it is.
+		void OurStart(std::uint32_t a_quest) { starts.erase(a_quest); }
+
 		// The game says a stage was set: whether for the session's word. a_startUp: one of the quest's start-up stages, set
 		// by its start.
 		[[nodiscard]] By WhoseStage(std::uint32_t a_quest, std::uint16_t a_stage, bool a_startUp, Clock::time_point a_now)
@@ -349,6 +353,13 @@ namespace KeepRules
 			}
 			const auto it = a_startUp ? starts.find(a_quest) : starts.end();
 			return it != starts.end() ? it->second.second : By{};
+		}
+
+		// Whether a quest was started last for a finished story quest our player is brought through (within MADE_FOR).
+		[[nodiscard]] bool StartedByPast(std::uint32_t a_quest, Clock::time_point a_now) const
+		{
+			const auto it = starts.find(a_quest);
+			return it != starts.end() && it->second.second == Whose::kPast && a_now - it->second.first <= MADE_FOR;
 		}
 
 		[[nodiscard]] bool OfSession(std::uint32_t a_quest, std::uint16_t a_stage, bool a_startUp, Clock::time_point a_now) { return WhoseStage(a_quest, a_stage, a_startUp, a_now) != Whose::kOurs; }

@@ -23,7 +23,7 @@ namespace Keeps
 		constexpr RE::FormID PLAYER_REF = 0x14;
 		constexpr RE::FormID GOLD = 0xF;  // Gold001
 
-		std::mutex        lock;  // over marks, ledger, screens, counts and last
+		std::mutex        lock;  // over marks, ledger, screens, counts, last and spellsSaid
 		KeepRules::Marks  marks;
 		KeepRules::Ledger ledger;
 		StageMoves::Screens screens;
@@ -43,6 +43,7 @@ namespace Keeps
 			std::uint64_t pastItems = 0;   // items of a story quest finished before us, not given
 			std::uint64_t pastAwards = 0;  // ... achievements
 			std::uint64_t testAwards = 0;  // ... of any other script, while a test keeps them all out (keeps awards off)
+			std::uint64_t again = 0;      // stages that would start a quest that is over again, not set
 			std::uint64_t allowed = 0;    // takes a friend's stage made: the quest's own things
 			std::uint64_t moves = 0;      // a far friend's stage that would move or hold our player: that call not made
 		};
@@ -50,6 +51,7 @@ namespace Keeps
 		std::string last;
 		std::string lastMove;
 		KeepRules::Looked looked;  // Looked()
+		std::set<std::pair<std::uint32_t, RE::FormID>> spellsSaid;  // the spells let through, by quest: each logged once
 
 		// ---- whose stage a script runs for ----
 
@@ -270,6 +272,33 @@ namespace Keeps
 			const auto origin = OriginOf(a_stack);
 			const auto page = frame->GetPageForFrame();
 			const auto arg = [&](std::uint32_t a_index) -> Variable& { return frame->GetStackFrameVariable(a_index, page); };
+			if (a_asked.act == Act::kSetStage && arg(0).IsInt()) {  // whoever's script it is: a trigger box's too
+				const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr;
+				const auto stage = static_cast<std::uint16_t>(arg(0).GetSInt());
+				if (QuestSync::SetsOffAgain(quest, stage)) {
+					std::lock_guard guard{ lock };
+					++counts.again;
+					last = std::format("{}: stage {} not set, the quest is over", QuestName(quest->GetFormID()), stage);
+					logs::info("Keeps: {} is over here and its stage {} was left out: a script that sets it now would start the quest again, so it is not set", QuestName(quest->GetFormID()), stage);
+					return false;
+				}
+			}
+			if (a_asked.act == Act::kStartScene) {  // a trigger box's too: a scene the session started once is our player's then
+				if (const auto scene = frame->self.IsObject() ? frame->self.Unpack<RE::BGSScene*>() : nullptr) {
+					std::lock_guard guard{ lock };
+					marks.Scene(scene->GetFormID(), WhoseIs(origin));
+				}
+				return true;
+			}
+			if (a_asked.act == Act::kSetStage || a_asked.act == Act::kStartQuest) {
+				const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr;
+				if (quest && !quest->IsEnabled()) {  // a stage set on a quest that does not run starts it
+					std::lock_guard guard{ lock };
+					if (origin.quest == 0 || WhoseIs(origin) == KeepRules::Whose::kOurs) {
+						marks.OurStart(quest->GetFormID());
+					}
+				}
+			}
 			if (origin.quest == 0) {
 				if (a_asked.act == Act::kTakeAll) {
 					KeptIn(*frame, arg(0));  // a trigger's script, a mod's: nobody's stage, so it takes
@@ -279,13 +308,6 @@ namespace Keeps
 
 			if (a_asked.act == Act::kHold) {
 				return JudgeHold(*a_asked.hold, *frame, origin, arg);
-			}
-			if (a_asked.act == Act::kStartScene) {
-				if (const auto scene = frame->self.IsObject() ? frame->self.Unpack<RE::BGSScene*>() : nullptr) {
-					std::lock_guard guard{ lock };
-					marks.Scene(scene->GetFormID(), WhoseIs(origin));
-				}
-				return true;
 			}
 			if (a_asked.act == Act::kSetStage || a_asked.act == Act::kStartQuest) {
 				const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr;
@@ -362,6 +384,9 @@ namespace Keeps
 						harmful += effect && effect->baseEffect && effect->baseEffect->IsDetrimental() ? 1 : 0;
 					}
 					if (KeepRules::MayAddSpell(session, constant, harmful, spell->effects.size())) {
+						if (spellsSaid.emplace(origin.quest, spell->GetFormID()).second) {
+							logs::info("Keeps: {} ({}, {}) puts the spell {:08X} on them: let through", QuestName(origin.quest), origin.function, session ? "a stage another player set" : "our own", spell->GetFormID());
+						}
 						return true;
 					}
 					denied(counts.curses, std::format("put the spell {:08X} on them, which only harms", spell->GetFormID()));
@@ -518,6 +543,26 @@ namespace Keeps
 			return KeepRules::GuardOf(looked) == KeepRules::Guard::kWhole;
 		}
 
+		// The script engine's object of a reference, as a script class of the game's own.
+		RE::BSTSmartPointer<Object> ObjectOf(RE::TESObjectREFR* a_ref, const char* a_class)
+		{
+			const auto vm = VM::GetSingleton();
+			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			RE::BSTSmartPointer<Object> object;
+			if (!a_ref || !policy) {
+				return object;
+			}
+			const auto handle = policy->GetHandleForObject(a_ref->GetFormType(), a_ref);
+			if (!vm->FindBoundObject(handle, a_class, object) || !object) {
+				if (!vm->CreateObject2(a_class, object) || !object) {
+					object.reset();
+					return object;
+				}
+				vm->GetObjectBindPolicy()->BindObject(object, handle);
+			}
+			return object;
+		}
+
 		// ---- which fragment the game runs for a stage ----
 
 		struct Setting
@@ -626,59 +671,37 @@ namespace Keeps
 		return whole;
 	}
 
+	bool StartedByPast(std::uint32_t a_quest)
+	{
+		std::lock_guard guard{ lock };
+		return marks.StartedByPast(a_quest, Clock::now());
+	}
+
 	void Given(std::uint32_t a_quest, std::uint32_t a_item, std::uint32_t a_count)
 	{
 		std::lock_guard guard{ lock };
 		ledger.Give(a_quest, KeepRules::Kind::kItem, a_item, static_cast<int>((std::min<std::uint32_t>)(a_count, KeepRules::MAX_COUNT)));
 	}
 
-	void WriteCoSave(SKSE::SerializationInterface* a_intf)
+	bool HandOver(RE::TESObjectREFR* a_thing)
 	{
-		std::vector<KeepRules::Ledger::Row> rows;
-		{
-			std::lock_guard guard{ lock };
-			rows = ledger.Rows();
+		const auto vm = VM::GetSingleton();
+		auto object = ObjectOf(RE::PlayerCharacter::GetSingleton(), "Actor");
+		if (!vm || !a_thing || !object) {
+			return false;
 		}
-		// a thing made as the game ran has no name a load can find again
-		std::erase_if(rows, [](const auto& a_row) { return a_row.quest >= 0xFF000000 || (a_row.kind == KeepRules::Kind::kItem && a_row.id >= 0xFF000000); });
-		if (rows.empty()) {
-			return;
-		}
-		if (!a_intf->OpenRecord(COSAVE_KEEPS, COSAVE_KEEPS_VERSION)) {
-			logs::warn("Co-save: could not open the record of what quests gave");
-			return;
-		}
-		const auto count = static_cast<std::uint32_t>(rows.size());
-		a_intf->WriteRecordData(&count, sizeof(count));
-		a_intf->WriteRecordData(rows.data(), static_cast<std::uint32_t>(rows.size() * sizeof(rows[0])));
-	}
-
-	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
-	{
-		using Row = KeepRules::Ledger::Row;
-		std::uint32_t count = 0;
-		if (a_version != COSAVE_KEEPS_VERSION || a_length < sizeof(count) || a_intf->ReadRecordData(&count, sizeof(count)) != sizeof(count) ||
-			count > KeepRules::MAX_LEDGER || a_length != sizeof(count) + count * sizeof(Row)) {
-			logs::warn("Co-save: a record of what quests gave that can't be read (version {}, {} bytes)", a_version, a_length);
-			return;
-		}
-		std::vector<Row> rows;
-		for (std::uint32_t i = 0; i < count; ++i) {
-			Row row;
-			if (a_intf->ReadRecordData(&row, sizeof(row)) != sizeof(row)) {
-				logs::warn("Co-save: the record of what quests gave ended early");
-				break;
-			}
-			// a quest or an item of a plugin this load order lacks is gone
-			if (a_intf->ResolveFormID(row.quest, row.quest) && (row.kind != KeepRules::Kind::kItem || a_intf->ResolveFormID(row.id, row.id))) {
-				rows.push_back(row);
+		RE::BSTSmartPointer<IStackCallbackFunctor> none;
+		if (a_thing->IsDisabled()) {
+			auto thing = ObjectOf(a_thing, "ObjectReference");
+			if (!thing || !vm->DispatchMethodCall1(thing, "Enable", RE::MakeFunctionArguments(false), none)) {
+				return false;
 			}
 		}
-		std::lock_guard guard{ lock };
-		ledger.Load(rows);
+		// a reference: moved out of what holds it, one at most, nothing when our player has it already (+A415C0, +A564C0)
+		return vm->DispatchMethodCall1(object, "AddItem", RE::MakeFunctionArguments(static_cast<RE::TESForm*>(a_thing), std::int32_t{ 1 }, false), none);
 	}
 
-	void RevertCoSave()
+	void ForgetWorld()
 	{
 		std::lock_guard guard{ lock };
 		ledger.Load({});
@@ -710,17 +733,12 @@ namespace Keeps
 			const auto to = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto vm = VM::GetSingleton();
-			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
-			if (!to || !player || !policy) {
+			if (!to || !player || !vm) {
 				return "keeps: no such container";
 			}
-			const auto handle = policy->GetHandleForObject(RE::PlayerCharacter::FORMTYPE, player);
-			RE::BSTSmartPointer<Object> object;
-			if (!vm->FindBoundObject(handle, "Actor", object) || !object) {
-				if (!vm->CreateObject2("Actor", object) || !object) {
-					return "keeps: the script engine made no object for our player";
-				}
-				vm->GetObjectBindPolicy()->BindObject(object, handle);
+			auto object = ObjectOf(player, "Actor");
+			if (!object) {
+				return "keeps: the script engine made no object for our player";
 			}
 			RE::BSTSmartPointer<IStackCallbackFunctor> none;
 			const auto args = RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(to), false, false);
@@ -735,8 +753,8 @@ namespace Keeps
 			asked += one->original != 0 ? 1 : 0;
 		}
 		std::lock_guard guard{ lock };
-		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} spells={} curses={} calls={} allowed={} pastItems={} pastAwards={} testAwards={} moves={} lastMove=\"{}\" ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
+		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} spells={} curses={} calls={} allowed={} pastItems={} pastAwards={} testAwards={} again={} moves={} lastMove=\"{}\" ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
 			values ? values->GetActorValue(RE::ActorValue::kDragonSouls) : 0.0f, installed ? 1 : 0, asked,
-			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.spells, counts.curses, counts.calls, counts.allowed, counts.pastItems, counts.pastAwards, counts.testAwards, counts.moves, lastMove, ledger.Size(), last);
+			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.spells, counts.curses, counts.calls, counts.allowed, counts.pastItems, counts.pastAwards, counts.testAwards, counts.again, counts.moves, lastMove, ledger.Size(), last);
 	}
 }

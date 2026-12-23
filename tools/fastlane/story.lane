@@ -22,13 +22,13 @@ dev quest MQ101
 expect reply 'enabled=1 .*current=[1-9]' -- the opening runs (engine state)
 dev session join 127.0.0.1:$PORT
 wait until bot:ben 'player [0-9]+ is here' 30 -- our game joins it
-wait until game 'Quests: our player is in the Helgen opening' 15
-wait 20
-dev quests
-expect reply 'opening=1 inOpening=[1-9]' -- the session's quests came, and were let go
+wait 35
+expect game has 'Quests: our player is in the Helgen opening'
 dev quest MQ106
-expect reply 'enabled=0 .*current=0 ' -- none was made (engine state)
+expect reply 'enabled=0 .*current=0 ' -- none of the session's quests was made (engine state)
 expect game count 'Quests: made .* stage .* here' == 0
+dev quests
+expect reply 'session=0/0 .*heard=[1-9][0-9]* made=0 .*opening=1 ' -- they came, and were let go
 
 step out
 need game
@@ -36,15 +36,13 @@ dev console setstage MQ102A 5 -- set-up: out of the cave with Hadvar: the first 
 wait 3
 dev console setstage MQ102 10 -- which ends the opening (MQ101 900, 1000)
 wait until game 'Quests: our player is out of the Helgen opening' 40
-dev console coc RiverwoodSleepingGiantInn -- set-up
-wait 10
-expect engine 14 3d == 1 60 -- our player is there, drawn (engine state)
 
 step story
 need game
 wait until game 'Quests: made MQ106 stage 10 here' 60 -- the quest the session is at
 wait until game 'Quests: made MQ105 stage 290 here' 240 -- the last of the four it has finished
-wait 15
+expect game has 'Quests: made MQ102 stage 160 here' -- and the one that begins with Helgen, which came first (its script goes on to 200, the end, by itself)
+wait 5
 dev quest MQ102
 expect reply 'completed=1 ' -- done in our game too (engine state)
 dev quest MQ103

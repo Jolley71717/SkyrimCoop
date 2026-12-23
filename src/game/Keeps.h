@@ -8,6 +8,7 @@
 
 namespace RE
 {
+	class TESObjectREFR;
 	class TESQuest;
 }
 
@@ -40,15 +41,18 @@ namespace Keeps
 	[[nodiscard]] bool BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_past, bool a_near);
 	[[nodiscard]] bool BeforeStart(const RE::TESQuest* a_quest, bool a_near);
 
+	// Whether a stage of such a quest started this one just now.
+	[[nodiscard]] bool StartedByPast(std::uint32_t a_quest);
+
 	// A reward of a quest given to our player by us (QuestRewards): the quest may take it back.
 	void Given(std::uint32_t a_quest, std::uint32_t a_item, std::uint32_t a_count);
 
-	// The co-save: what each quest gave our player (KeepRules::Ledger).
-	inline constexpr std::uint32_t COSAVE_KEEPS = 0x504B4B53;  // "SKKP"
-	inline constexpr std::uint32_t COSAVE_KEEPS_VERSION = 1;
-	void WriteCoSave(SKSE::SerializationInterface* a_intf);
-	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
-	void RevertCoSave();
+	// Gives our player a reference as an object's own script does: ObjectReference.Enable, when it is not there yet, and
+	// AddItem, through the script engine. False: it took no call. Main thread.
+	bool HandOver(RE::TESObjectREFR* a_thing);
+
+	// What each quest gave our player (KeepRules::Ledger) is known until a load: it is in no save.
+	void ForgetWorld();
 
 	// Developer channel: `keeps` (our player's race and dragon souls, and the counts, in one line), `keeps spell <spell>` (whether they hold it), `keeps strip <container>` (a script's RemoveAllItems of all our player
 	// carries into it, through the script engine as a quest's or a mod's own).

@@ -1178,43 +1178,6 @@ namespace LootSync
 		}
 	}
 
-	void WriteKept(SKSE::SerializationInterface* a_intf)
-	{
-		std::vector<RE::FormID> all;
-		{
-			std::lock_guard guard{ keptLock };
-			all.assign(kept.All().begin(), kept.All().end());
-		}
-		if (all.empty()) {
-			return;
-		}
-		if (!a_intf->OpenRecord(COSAVE_KEPT, COSAVE_KEPT_VERSION)) {
-			logs::warn("Co-save: could not open the record of the containers that keep our player's things");
-			return;
-		}
-		a_intf->WriteRecordData(all.data(), static_cast<std::uint32_t>(all.size() * sizeof(RE::FormID)));
-	}
-
-	void ReadKept(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
-	{
-		if (a_version != COSAVE_KEPT_VERSION || a_length % sizeof(RE::FormID) != 0 || a_length / sizeof(RE::FormID) > LootRules::KeptBook::MAX_KEPT) {
-			logs::warn("Co-save: a record of the containers that keep our player's things that can't be read (version {}, {} bytes)", a_version, a_length);
-			return;
-		}
-		std::vector<RE::FormID> all(a_length / sizeof(RE::FormID));
-		if (a_intf->ReadRecordData(all.data(), a_length) != a_length) {
-			logs::warn("Co-save: the record of the containers that keep our player's things ended early");
-			return;
-		}
-		std::lock_guard guard{ keptLock };
-		for (const auto saved : all) {
-			RE::FormID now = 0;
-			if (a_intf->ResolveFormID(saved, now)) {  // a plugin no longer loaded took its container with it
-				(void)kept.Took(now, true, false);
-			}
-		}
-	}
-
 	bool SharesPut(std::uint32_t a_holder, std::uint32_t a_item)
 	{
 		std::lock_guard guard{ stateLock };

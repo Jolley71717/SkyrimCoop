@@ -85,6 +85,17 @@ namespace QuestRules
 		std::uint32_t    form = 0;  // of Skyrim.esm, whose IDs are the same in every game
 	};
 
+	// A thing an object's own script puts on the player who uses it, out of an alias of its quest, that a later quest cannot
+	// go on without: written by the scan (HandedRows.h; questscan -Handed lists every candidate).
+	struct HandedThing
+	{
+		std::string_view editorId;    // the quest whose object gives it
+		std::uint16_t    ends = 0;    // its first stage that completes or fails it: past that the object gives nothing for good
+		std::uint32_t    alias = 0;   // the alias that holds the thing
+		std::string_view needs;       // the quest that cannot go on without it
+		std::uint16_t    until = 0;   // ... until this stage of it, which using the thing sets
+	};
+
 	// The rows' order: editor ID in any case (compared upper-cased, as the scan sorts them: C#'s OrdinalIgnoreCase), then
 	// stage.
 	[[nodiscard]] constexpr char Upper(char a_c) { return a_c >= 'a' && a_c <= 'z' ? static_cast<char>(a_c - 'a' + 'A') : a_c; }
