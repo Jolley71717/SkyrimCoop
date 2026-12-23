@@ -1,0 +1,61 @@
+# A body is never seen to jump (docs/DESIGN.md, "Bodies"). Two men of Riverwood die here: one our game runs, whose rest the
+# friend's game hears; the other the friend's game runs, a copy here, whose rest it says is the first one's pose 250 units
+# away. While our player looks at the copy's body it stays where it fell; once they look away it is laid. The places are the
+# ragdoll's own, read from the engine. That a body out of reach is laid in view is only in the unit tests. About a minute.
+#   tools\fastlane\fastlane.ps1 bodylay
+# Stand outdoors on flat open ground with nobody near (cow Tamriel -4 -6). It kills two of a village: do not save, load a
+# save after it.
+title a body in view is not moved, and is laid once our player looks away
+
+step setup
+need game
+set FARX 'ground 700,0 700,1' 'path=(-?[0-9.]+),' -- where our player stands to look at them
+set FARY 'ground 700,0 700,1' 'path=-?[0-9.]+,(-?[0-9.]+)'
+set FARZ 'ground 700,0 700,1' 'path=-?[0-9.]+,-?[0-9.]+,(-?[0-9.]+)'
+set AWAYX 'ground 1500,0 1500,1' 'path=(-?[0-9.]+),' -- straight on from there: their back to the bodies
+set AWAYY 'ground 1500,0 1500,1' 'path=-?[0-9.]+,(-?[0-9.]+)'
+dev console 0001348A.moveto player -- set-up: the sawmill's man
+dev console 00013491.moveto player -- set-up: the bard
+wait 3
+expect engine 0001348A 3d == 1 10
+expect engine 00013491 3d == 1 10
+bot friend --radius 60 --seconds 65 --do '7:claim:13491;16:died:13491;32:layas:13491:1348A:0:250:0'
+log FRIEND bot:friend 'welcomed as player ([0-9]+)'
+wait until bot:friend 'owner 00013491 player $FRIEND .ours.' 20
+set BARD 'describe 00013491' 'id=([0-9A-F]{8})'
+dev npcs 00013491
+expect reply ' role=copy .*dead=0 ' -- the friend's game runs him: a copy here, alive
+dev npcs 0001348A
+expect reply ' role=run .*dead=0 ' -- and ours the other
+dev console 0001348A.kill
+wait until bot:friend 'body 0001348A at rest, [1-9][0-9]* bones' 15 -- how he lies, for the friend to say of the other
+
+step inview
+need game
+expect engine 00013491 dead == 1 20 -- the copy died as its runner said (engine state)
+dev console player.setpos x $FARX -- set-up: our player away from them
+dev console player.setpos y $FARY
+dev console player.setpos z $FARZ
+wait 1
+dev 'lookat 00013491 aim' -- his body in view
+wait 4 -- its fall is over
+set HEREX 'bodies probe 00013491' 'pelvis=\((-?[0-9]+)\.' -- where it lies (engine state)
+set HEREY 'bodies probe 00013491' 'pelvis=\(-?[0-9.]+,(-?[0-9]+)\.'
+wait until bot:friend 'do layas 13491' 25 -- the friend's game says it lies elsewhere
+wait until game 'Bodies: 00013491 lies [0-9]+ u from where its runner.s does, in our player.s view: laid once out of it' 5
+wait 6
+dev bodies probe 00013491
+expect reply 'dead=1 .*pelvis=\($HEREX\.[0-9],$HEREY\..* restWaiting=1' -- not moved while looked at
+expect game none 'Bodies: $BARD laid where its runner.s lies'
+
+step away
+need game
+dev 'lookat $AWAYX $AWAYY' -- our player looks away
+wait until game 'Bodies: 00013491 laid where its runner.s lies, out of view' 5
+set THEREX 'bodies probe 0001348A' 'pelvis=\((-?[0-9]+)[0-9]\.' -- the other's, as far east
+wait 1
+dev bodies probe 00013491
+expect reply 'dead=1 .*pelvis=\($THEREX[0-9]\.' -- it lies as the friend's game says (engine state)
+expect reply 'dead=1 .* restWaiting=0' -- and is done with
+dev 'lookat stop'
+expect exit bot:friend 0

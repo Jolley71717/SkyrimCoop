@@ -415,6 +415,32 @@ TEST("body laying: a copy more than CORPSE_SLACK off is laid; a closer one, or o
 	CHECK(*BodyRules::Farthest(Skeleton(1010.0f), there) == 10.0f);
 }
 
+TEST("body laying: never seen to jump: it waits while in view, but for one nobody can reach whose runner's can be")
+{
+	CHECK(BodyRules::LaysNow(false, true, true));
+	CHECK(BodyRules::LaysNow(false, false, false));
+	CHECK(!BodyRules::LaysNow(true, true, true));
+	CHECK(!BodyRules::LaysNow(true, false, false));  // out of reach either way: nothing gained by a jump
+	CHECK(!BodyRules::LaysNow(true, true, false));
+	CHECK(BodyRules::LaysNow(true, false, true));
+}
+
+TEST("body laying: a body is reached from the floor within the activation reach, not from over it when it fell through")
+{
+	const auto near = [](const BodyRules::Vec& a_a, const BodyRules::Vec& a_b) { return ObjectRules::Distance(a_a, a_b) < 0.01f; };
+	const BodyRules::Floor floor{ { 0.0f, 0.0f, 100.0f }, { 1000.0f, 0.0f, 100.0f }, { 0.0f, 1000.0f, 100.0f } };
+	CHECK(near(BodyRules::Nearest(floor, { 200.0f, 200.0f, 130.0f }), { 200.0f, 200.0f, 100.0f }));  // in the middle of it, far from every corner
+	CHECK(near(BodyRules::Nearest(floor, { 300.0f, -50.0f, 100.0f }), { 300.0f, 0.0f, 100.0f }));    // beside a side
+	CHECK(near(BodyRules::Nearest(floor, { 1200.0f, -10.0f, 100.0f }), { 1000.0f, 0.0f, 100.0f }));  // past a corner
+	CHECK(BodyRules::Reached(floor, { 200.0f, 200.0f, 110.0f }, 180.0f));
+	CHECK(BodyRules::Reached(floor, { 300.0f, -170.0f, 90.0f }, 180.0f));
+	CHECK(!BodyRules::Reached(floor, { 300.0f, -190.0f, 100.0f }, 180.0f));
+	CHECK(BodyRules::Reached(floor, { 200.0f, 200.0f, 100.0f - BodyRules::UNDER_FLOOR }, 180.0f));
+	CHECK(!BodyRules::Reached(floor, { 200.0f, 200.0f, 99.0f - BodyRules::UNDER_FLOOR }, 180.0f));
+	// a piece with no area has sides still
+	CHECK(near(BodyRules::Nearest({ { 0.0f, 0.0f, 0.0f }, { 10.0f, 0.0f, 0.0f }, { 20.0f, 0.0f, 0.0f } }, { 5.0f, 5.0f, 0.0f }), { 5.0f, 0.0f, 0.0f }));
+}
+
 TEST("body settle: at rest once no bone moved MOVE_EPSILON for STILL_FOR, never before MIN_FALL; a body that slides for ever is given up on")
 {
 	const auto        t = Steady::now();

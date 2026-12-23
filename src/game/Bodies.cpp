@@ -3,6 +3,8 @@
 #include "DevLine.h"
 #include "game/ActorEngine.h"
 #include "game/BodyRules.h"
+#include "game/CameraView.h"
+#include "game/MarkerRules.h"
 #include "game/NpcSync.h"
 #include "net/FormsCommand.h"
 
@@ -11,6 +13,7 @@
 #include <format>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <xmmintrin.h>
 
@@ -51,6 +54,7 @@ namespace Bodies
 		std::map<Key, Clock::time_point>  dying;      // deaths this game said, their fall not read yet: since when
 		std::map<Key, Watch>              watches;    // our NPCs' bodies settling
 		std::map<Key, Clock::time_point>  deadSince;  // copies with a rest waiting: when first seen dead here
+		std::set<Key>                     inView;     // copies whose laying waited for our player to look away
 		BodyRules::Waiting                waiting;
 		std::vector<Protocol::Body>       outbox;
 		std::optional<Clock::time_point>  nextWatch;
@@ -60,7 +64,7 @@ namespace Bodies
 		{
 			std::uint64_t deaths = 0, fallsSent = 0, fallsEarly = 0, restsSent = 0, gaveUp = 0, notWhole = 0, lost = 0, unwatched = 0, handedOver = 0;
 			std::uint64_t fallsHeard = 0, restsHeard = 0, catchUps = 0, fallsPushed = 0, laid = 0, left = 0, ours = 0, tooFar = 0, partial = 0, moved = 0;
-			std::uint64_t restored = 0, badPoses = 0;
+			std::uint64_t restored = 0, badPoses = 0, waitedSeen = 0, laidSeen = 0;
 		};
 		Counts counts;
 
@@ -177,6 +181,65 @@ namespace Bodies
 		{
 			const auto p = a_ref->GetPosition();
 			return { p.x, p.y, p.z };
+		}
+
+		// Whether any of these bones is in our player's view: inside its edges and a little past them, a wall before it or not.
+		// With no camera nothing can be said: taken as seen.
+		bool Seen(const std::vector<Protocol::Bone>& a_bones)
+		{
+			const auto camera = RE::Main::WorldRootCamera();
+			return !camera || std::ranges::any_of(a_bones, [&](const Protocol::Bone& a_bone) {
+				const auto at = CameraView::Project(camera, { a_bone.x, a_bone.y, a_bone.z });
+				return at && MarkerRules::InView(at->x, at->y, BodyRules::VIEW_EDGE);
+			});
+		}
+
+		// How far the game lets a player activate (iActivatePickLength, 180 in its own ini).
+		float ActivateReach()
+		{
+			const auto ini = RE::INISettingCollection::GetSingleton();
+			const auto setting = ini ? ini->GetSetting("iActivatePickLength:Interface") : nullptr;
+			return setting && setting->GetInteger() > 0 ? static_cast<float>(setting->GetInteger()) : 180.0f;
+		}
+
+		// Whether somebody can stand near enough to one of these bones to search the body, by the navmesh of the cell it lies in
+		// (TESObjectCELL::navMeshes, +2BCD60 reads it; a mesh's vertices 12 bytes each, its triangles 16, as +11DF890 (SE
+		// +10CC730, ID 88646) takes a triangle's corners). A cell with none says nothing: reached.
+		bool Reached(const RE::TESObjectREFR* a_ref, const std::vector<Protocol::Bone>& a_bones)
+		{
+			auto cell = a_ref->GetParentCell();
+			if (const auto tes = RE::TES::GetSingleton(); tes && cell && !cell->IsInteriorCell() && !a_bones.empty()) {
+				const auto& first = a_bones.front();
+				if (const auto at = tes->GetCell({ first.x, first.y, first.z })) {
+					cell = at;
+				}
+			}
+			const auto meshes = cell ? cell->GetRuntimeData().navMeshes : nullptr;
+			if (!meshes || meshes->navMeshes.empty()) {
+				return true;
+			}
+			const auto reach = ActivateReach();
+			const auto corner = [](const RE::BSNavmesh& a_mesh, std::uint16_t a_i) {
+				const auto& p = a_mesh.vertices[a_i].location;
+				return Vec{ p.x, p.y, p.z };
+			};
+			for (const auto& mesh : meshes->navMeshes) {
+				if (!mesh) {
+					continue;
+				}
+				for (const auto& triangle : mesh->triangles) {
+					const auto& v = triangle.vertices;
+					if (triangle.triangleFlags.any(RE::BSNavmeshTriangle::TriangleFlag::kDeleted) || v[0] >= mesh->vertices.size() || v[1] >= mesh->vertices.size() ||
+						v[2] >= mesh->vertices.size()) {
+						continue;
+					}
+					const BodyRules::Floor floor{ corner(*mesh, v[0]), corner(*mesh, v[1]), corner(*mesh, v[2]) };
+					if (std::ranges::any_of(a_bones, [&](const Protocol::Bone& a_bone) { return BodyRules::Reached(floor, BodyRules::At(a_bone), reach); })) {
+						return true;
+					}
+				}
+			}
+			return false;
 		}
 
 		// Writes each bone's pose (and a velocity) under its world's lock.
@@ -343,7 +406,6 @@ namespace Bodies
 			if (bones.empty()) {
 				return false;
 			}
-			deadSince.erase(a_rest.key);
 			const auto here = JustBones(bones);
 			if (!BodyRules::NeedsLaying(here, a_rest.bones)) {
 				++counts.left;
@@ -362,6 +424,16 @@ namespace Bodies
 					++counts.tooFar;
 					return true;  // a report never pulls a body across the map
 				}
+			}
+			// Never seen to jump: it waits while it, or where it would lie, is in view.
+			const bool seen = Seen(here) || Seen(a_rest.bones);
+			if (seen && !BodyRules::LaysNow(true, Reached(actor.get(), here), Reached(actor.get(), a_rest.bones))) {
+				if (inView.insert(a_rest.key).second) {
+					++counts.waitedSeen;
+					logs::info("Bodies: {:08X} lies {:.0f} u from where its runner's does, in our player's view: laid once out of it", a_rest.key.id,
+						BodyRules::Farthest(here, a_rest.bones).value_or(0.0f));
+				}
+				return false;
 			}
 			// The reference first, to where the runner's lies: loot, activation, a cell's reload and the save follow it, not
 			// its bones.
@@ -413,6 +485,8 @@ namespace Bodies
 			}
 			actor->AddChange(static_cast<std::uint32_t>(RE::TESObjectREFR::ChangeFlags::kHavokMoved));
 			++counts.laid;
+			counts.laidSeen += seen ? 1 : 0;
+			logs::info("Bodies: {:08X} laid where its runner's lies, {}", a_rest.key.id, seen ? "in view: our player could not reach it" : "out of view");
 			return true;
 		}
 
@@ -471,6 +545,9 @@ namespace Bodies
 		if (!nextLay || now >= *nextLay) {
 			nextLay = now + LAY_EVERY;
 			waiting.TryRests([&](const Protocol::Body& a_rest) { return Lay(a_rest, player, now); });
+			// done with (laid, left as it lies, ours, forgotten): the next death starts anew
+			std::erase_if(deadSince, [](const auto& a_entry) { return !waiting.HasRest(a_entry.first); });
+			std::erase_if(inView, [](const Key& a_key) { return !waiting.HasRest(a_key); });
 			if (deadSince.size() > 2 * BodyRules::MAX_WAITING) {
 				deadSince.clear();
 			}
@@ -538,9 +615,9 @@ namespace Bodies
 		return std::format(
 			"bodies active={} | ours deaths={} fallsSent={} fallsEarly={} restsSent={} gaveUp={} notWhole={} lost={} unwatched={} handedOver={} dying={} watched={} | "
 			"theirs fallsHeard={} restsHeard={} catchUps={} fallsPushed={} fallsLate={} laid={} moved={} left={} partial={} restored={} ours={} far={} waitingRests={} "
-			"waitingFalls={} waitingRefused={} | badPoses={}",
+			"waitingFalls={} waitingRefused={} waitedSeen={} laidSeen={} | badPoses={}",
 			active ? 1 : 0, c.deaths, c.fallsSent, c.fallsEarly, c.restsSent, c.gaveUp, c.notWhole, c.lost, c.unwatched, c.handedOver, dying.size(), watches.size(),
 			c.fallsHeard, c.restsHeard, c.catchUps, c.fallsPushed, waiting.late, c.laid, c.moved, c.left, c.partial, c.restored, c.ours, c.tooFar, waiting.Rests(),
-			waiting.Falls(), waiting.refused, c.badPoses);
+			waiting.Falls(), waiting.refused, c.waitedSeen, c.laidSeen, c.badPoses);
 	}
 }

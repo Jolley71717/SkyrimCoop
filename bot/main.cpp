@@ -136,6 +136,7 @@ namespace
 		case V::kClaim:
 		case V::kRelease:
 		case V::kDied:
+		case V::kLayAs:
 		case V::kTalk:
 		case V::kUntalk:
 		case V::kUse:
@@ -370,6 +371,7 @@ int main(int argc, char* argv[])
 	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0, lootTag = 0;
 	const std::uint32_t              run = std::random_device{}() | 1;  // PlayerHits::run: this run's own number
 	bool                             replayToldDone = false;
+	std::map<std::uint32_t, Protocol::Body> heardRests;  // the last rest heard of each body (layas)
 	// spawn: the NPCs its game made, each an id of its own (FF as a game's are, never used twice) and its base
 	std::map<std::uint32_t, std::uint32_t> spawns;
 	std::uint32_t                          nextSpawn = 0xFF000800;
@@ -612,6 +614,25 @@ int main(int argc, char* argv[])
 			break;
 		case V::kDied:
 			Net::Send(peer, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { key(a_action.ref), playerId, 0 } } }), true);
+			break;
+		case V::kLayAs:
+			if (const auto it = heardRests.find(a_action.item); it != heardRests.end()) {
+				auto        body = it->second;
+				const auto& by = a_action.points.front();
+				body.key = key(a_action.ref);
+				body.x += by.x;
+				body.y += by.y;
+				body.z += by.z;
+				for (auto& bone : body.bones) {
+					bone.x += by.x;
+					bone.y += by.y;
+					bone.z += by.z;
+				}
+				Net::Send(peer, Protocol::Encode(Protocol::Bodies{ .bodies = { body } }), true);
+			} else {
+				std::cout << std::format("no rest of {:08X} heard to lay {:08X} by", a_action.item, a_action.ref) << std::endl;
+				refused = true;
+			}
 			break;
 		case V::kTalk:
 			talking.insert(a_action.ref);
@@ -949,6 +970,16 @@ int main(int argc, char* argv[])
 						if (const auto msg = Protocol::DecodeNpcHitAnswers(data)) {
 							for (const auto& answer : msg->answers) {
 								std::cout << std::format("hit {:08X} seq {} {} share {:.3f}", answer.key.id, answer.seq, VerdictName(answer.verdict), answer.share) << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kBodies:
+						if (const auto msg = Protocol::DecodeBodies(data)) {
+							for (const auto& body : msg->bodies) {
+								if (body.kind == Protocol::BodyKind::kRest) {
+									heardRests[body.key.id] = body;
+									std::cout << std::format("body {:08X} at rest, {} bones", body.key.id, body.bones.size()) << std::endl;
+								}
 							}
 						}
 						break;

@@ -47,6 +47,7 @@
 //   claim HEX [have|fight|follower]   asks to run that NPC (NpcClaims; fight by default: as a player fighting or talking)
 //   release HEX            lets go of it, for another game to run (a hand-over)
 //   died HEX               that NPC, which the bot runs (claim it first), died in its game, by the bot's hand (NpcDeaths)
+//   layas HEX OTHER DX DY DZ   that NPC's body lies in its game as OTHER's last heard at rest, that far from it (Bodies)
 //   talk HEX               talks with that NPC (Talk on, again every 2 s)
 //   untalk HEX             no longer (Talk off)
 //   place CELL WORLD X Y Z stands in that cell, or outside in that worldspace (hex, the other 0), now: as after a journey
@@ -144,6 +145,7 @@ namespace BotScript
 		kClaim,
 		kRelease,
 		kDied,
+		kLayAs,
 		kTalk,
 		kUntalk,
 		kUse,
@@ -445,6 +447,11 @@ namespace BotScript
 			a.verb = verb == "failquest" ? Verb::kFailQuest : verb == "release" ? Verb::kRelease : verb == "died" ? Verb::kDied : verb == "talk" ? Verb::kTalk : Verb::kUntalk;
 			if (n != 1 || !Hex(a_words[1], a.ref)) {
 				return bad(std::format("{} HEX", verb));
+			}
+		} else if (verb == "layas") {
+			a.verb = Verb::kLayAs;
+			if (n != 5 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || a.ref == a.item || !Points(a_words, 3, a.points)) {
+				return bad("layas HEX OTHER DX DY DZ");
 			}
 		} else if (verb == "queststage") {
 			a.verb = Verb::kQuestStage;

@@ -255,6 +255,16 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(flags[2].said == "Hello there, friend.");
 	CHECK(flags[3].ms == 4000);
 
+	const auto lay = BotScript::Parse("3 layas 13491 1348A 0 250 -5\n");
+	REQUIRE(lay.error.empty());
+	CHECK(lay.actions[0].verb == V::kLayAs);
+	CHECK(lay.actions[0].ref == 0x13491);
+	CHECK(lay.actions[0].item == 0x1348A);
+	REQUIRE(lay.actions[0].points.size() == 1);
+	CHECK(lay.actions[0].points[0].y == 250.0f);
+	CHECK(lay.actions[0].points[0].z == -5.0f);
+	CHECK(BotScript::Parse("0 layas 13491 1348A 0 250\n").error == "line 1: wants layas HEX OTHER DX DY DZ");
+
 	const auto died = BotScript::Parse("0 claim 1A66B\n2 died 1A66B\n");
 	REQUIRE(died.error.empty());
 	REQUIRE(died.actions.size() == 2);
