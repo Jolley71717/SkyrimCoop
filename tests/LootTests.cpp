@@ -2421,6 +2421,27 @@ TEST("loot and saves: a record that can't be used, of another ledger or cut shor
 	}
 }
 
+TEST("loot and saves: a ledger that can't be read, and a put of ours the session never got: a friend's emptied marker leaves it")
+{
+	Looting s{ 3, 5 };
+	s.lostOnTheWay = true;
+	s.Takes(s.them, 3);
+	REQUIRE(s.SaysEmpty(s.them));
+	s.busy = true;
+	s.Puts(s.us, 5);
+	auto save = s.Saves(s.us);
+	s.lostOnTheWay = s.busy = false;
+	save.mark = {};
+	s.Joins(s.them);
+	Looting::Restarts(s.us);
+	s.Reads(s.us, save, false);
+	s.us.ledger.Begin();
+	s.CatchesUp(s.us);
+	CHECK(s.us.told.empty());
+	CHECK(s.us.world.chest == 5);
+	CHECK(s.All() == 13);
+}
+
 TEST("loot and saves: a friend and we robbed the same living person of the last of it: a load from before gives it back to nobody twice")
 {
 	Looting s{ 1, 0 };
