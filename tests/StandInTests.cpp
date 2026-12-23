@@ -611,6 +611,22 @@ TEST("stand-in rules: a draw or a sheathe a graph's reset swallows is wanted aga
 		CHECK(!StandInRules::AskAgain(state).has_value());                          // left there, it is never asked
 		CHECK(StandInRules::AskAgain(*StandInRules::AfterReset(state)).has_value());
 	}
+	// Half away as its friend draws again: a draw its graph is asked for, not the engine's turn of a wanted sheathe into drawn.
+	CHECK(StandInRules::AfterReset(W::kSheathing, true) == std::optional<W>{ W::kWantToDraw });
+	CHECK(StandInRules::AfterReset(W::kSheathing, false) == std::optional<W>{ W::kWantToSheathe });
+	CHECK(StandInRules::AfterReset(W::kDrawing, false) == std::optional<W>{ W::kWantToDraw });
+}
+
+TEST("stand-in rules: a weapon counted as drawn that a reset took from the graph is drawn again; a ready, swinging or put away one is left")
+{
+	using W = StandInRules::Weapon;
+	CHECK(StandInRules::LostDraw(W::kDrawn, true, false, false));
+	CHECK(!StandInRules::LostDraw(W::kDrawn, true, true, false));
+	CHECK(!StandInRules::LostDraw(W::kDrawn, true, false, true));   // in a swing
+	CHECK(!StandInRules::LostDraw(W::kDrawn, false, false, false));  // its friend put it away
+	for (const auto state : { W::kSheathed, W::kWantToDraw, W::kDrawing, W::kWantToSheathe, W::kSheathing }) {
+		CHECK(!StandInRules::LostDraw(state, true, false, false));
+	}
 }
 
 TEST("stand-in rules: a stand-in still wanting is told its friend's wish, which can undo the want (a sheathe wanted while its friend draws)")

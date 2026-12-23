@@ -27,7 +27,6 @@ set HORSE 'npcs list' '([0-9A-F]{8}) spawner=[0-9]+ local=[0-9A-F]{8} owner=[0-9
 set MAKER 'npcs list' '$HORSE spawner=([0-9]+)' -- whose made one it is
 set LOCAL 'npcs list' '$HORSE spawner=[0-9]+ local=([0-9A-F]{8})' -- the horse here
 expect engine $LOCAL 3d == 1 10 -- drawn
-set FAR 'ground 500,0 500,1' 'path=(-?[0-9]+,-?[0-9]+,-?[0-9]+)' -- where the friend goes down: past a help's reach
 
 step joins
 need game

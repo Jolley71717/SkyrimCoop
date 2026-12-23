@@ -39,6 +39,7 @@ namespace Riding
 			std::uint32_t                    sender = 0;  // the game that said it (0: the server's list for a joiner)
 			RideRules::Seat                  seat;
 			RideRules::SaddleWatch           saddle;
+			RideRules::Climb                 climb;
 			std::optional<Clock::time_point> readySince;  // rider and mount both here with their 3D
 			RE::FormID                       riderActor = 0;  // the actors that show them here, last looked (for `ride`)
 			RE::FormID                       mountActor = 0;
@@ -58,8 +59,9 @@ namespace Riding
 		// A rider whose ride the engine ended a moment ago, and its graph since (RideRules::GraphLeft).
 		struct GotOff
 		{
-			RE::FormID           actor = 0;
-			RideRules::GraphLeft graph;
+			RE::FormID                       actor = 0;
+			RideRules::GraphLeft             graph;
+			std::optional<Clock::time_point> resetAt;  // its graph reset, and its weapon not looked at since (StandInRules::LostDraw)
 		};
 		std::map<Rider, GotOff> gotOff;
 		RideRules::Said         said;
@@ -420,7 +422,7 @@ namespace Riding
 				break;
 			}
 			const bool nowSeated = a_wanted.seat.Seated();
-			SetSeated(rider->GetFormID(), nowSeated, a_wanted.seat.Boarding(), GettingOnOrOff(rider.get()));
+			SetSeated(rider->GetFormID(), nowSeated, a_wanted.seat.Boarding(), a_wanted.climb.Step(nowSeated, GettingOnOrOff(rider.get()), a_now));
 			a_wanted.gap = -1.0f;
 			if (mount) {
 				const auto mountAt = mount->GetPosition();
@@ -466,6 +468,19 @@ namespace Riding
 					.sits = state->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal,
 					.riding = actor->GetGraphVariableBool("bIsRiding", riding) && riding,
 				};
+				const auto weapon = static_cast<StandInRules::Weapon>(std::to_underlying(state->GetWeaponState()));
+				const auto friendDrawn = RemotePlayers::FriendDrawn(actor->GetFormID());
+				if (it->second.resetAt && !facts.onMount && !facts.busy && a_now - *it->second.resetAt >= StandInRules::LOST_DRAW_AFTER) {
+					it->second.resetAt.reset();
+					bool ready = false, attacking = false;
+					// Values its graph does not have say nothing.
+					if (actor->GetGraphVariableBool("IsAttackReady", ready) && actor->GetGraphVariableBool("IsAttacking", attacking) &&
+						StandInRules::LostDraw(weapon, friendDrawn.value_or(false), ready, attacking)) {
+						// engine-direct: the engine's own write of a draw its graph did not play, +675930; no call of its sets it from kDrawn
+						state->actorState2.weaponState = RE::WEAPON_STATE::kWantToDraw;
+						logs::info("Riding: {} ({:08X}) counts as drawn but its graph is not since the reset: asked again", RiderText(it->first), actor->GetFormID());
+					}
+				}
 				const auto what = it->second.graph.Step(facts, a_now);
 				if (what == RideRules::GraphLeft::Do::kDone) {
 					it = gotOff.erase(it);
@@ -474,8 +489,10 @@ namespace Riding
 				if (what == RideRules::GraphLeft::Do::kReset) {
 					const bool taken = EngineAction::Do(actor.get(), RE::DEFAULT_OBJECT::kActionResetAnimationGraph, RE::ActionInput::Priority::kImperative);
 					++(taken ? counts.graphsReset : counts.graphsNotReset);
-					const auto weapon = static_cast<StandInRules::Weapon>(std::to_underlying(state->GetWeaponState()));
-					if (const auto again = taken ? StandInRules::AfterReset(weapon) : std::nullopt) {
+					if (taken) {
+						it->second.resetAt = a_now;
+					}
+					if (const auto again = taken ? StandInRules::AfterReset(weapon, friendDrawn) : std::nullopt) {
 						// engine-direct: the engine's own write of an action its graph did not play, +675930; no call of its sets it from kDrawing
 						state->actorState2.weaponState = static_cast<RE::WEAPON_STATE>(std::to_underlying(*again));
 						logs::info("Riding: {} ({:08X}) had its weapon half {}: asked again after the reset", RiderText(it->first), actor->GetFormID(),

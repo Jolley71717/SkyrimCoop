@@ -3483,7 +3483,7 @@ namespace NpcSync
 				copy.shown = step.shown;
 			}
 			events = copy.actions.DueEvents(now - StateBuffer::Buffer::Delay());
-			runnerDrawn = RideRules::ShowsDrawn((sample->state.flags & Protocol::kWeaponDrawn) != 0, Riding::GettingOn(a_actor));
+			runnerDrawn = (sample->state.flags & Protocol::kWeaponDrawn) != 0;
 			logLeft = NpcRules::RefusalsToLog(copy.refusalsLogged, refusalsLoggedAll, NpcRules::REFUSALS_LOGGED);
 			// A flyer in the air: its graph's flight values are its runner's latest (they come with the states, and change
 			// slowly next to the delay a copy is drawn at).

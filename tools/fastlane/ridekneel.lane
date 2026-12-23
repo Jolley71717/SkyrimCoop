@@ -143,6 +143,7 @@ wait 6
 dev 'graph $ID bool bIsRiding'
 expect reply 'bIsRiding=0' -- its graph is on foot
 expect game has 'player=$ID .*on no mount but its graph still rides: reset, taken' -- by the reset
+expect game has 'player=$ID .*had its weapon half drawn: asked again after the reset' -- which came in the middle of the draw
 dev 'graph $ID weapon'
 expect reply 'weaponState=3 .*IsAttackReady=1' -- its sword is out after it
 tell bot:drawn swing

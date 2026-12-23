@@ -407,6 +407,18 @@ TEST("ride seat: a rider whose friend has a weapon out has it away until it sits
 	CHECK(fix.Due(RideRules::ShowsDrawn(true, false), W::kSheathed, true, t + 4s) == Ask::kFirst);     // in the saddle: drawn
 }
 
+TEST("ride climb: on while the engine still gets a seated rider on, CLIMB_MAX at most, and afresh for the next")
+{
+	RideRules::Climb climb;
+	const auto       t = Steady::now();
+	CHECK(!climb.Step(false, true, t));  // not on it yet: boarding, not this
+	CHECK(climb.Step(true, true, t + 1s));
+	CHECK(climb.Step(true, true, t + 1s + RideRules::CLIMB_MAX - 1ms));
+	CHECK(!climb.Step(true, true, t + 1s + RideRules::CLIMB_MAX));  // a flag never cleared
+	CHECK(!climb.Step(true, false, t + 20s));
+	CHECK(climb.Step(true, true, t + 21s));
+}
+
 TEST("ride seat: readiness lost in a round after its activate: not boarding, nothing tried, the round still ends; the next round and the give-up come")
 {
 	RideRules::Seat      seat;

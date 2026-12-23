@@ -649,16 +649,28 @@ namespace StandInRules
 	// swallowed with its animation, whose end alone would set the next state, and the engine asks nothing of an actor it has
 	// drawing (DrawWeaponMagicHands, +675930, ID 37279, returns at kDrawing). Seen on 0.3.1: a friend drew as they got off a
 	// horse, and the stand-in stood at kDrawing for good, with no swing. So it wants to again, the state the engine gives one
-	// whose graph turned the action away, and is asked again (AskAgain). Nothing for a state no animation is owed to.
-	[[nodiscard]] constexpr std::optional<Weapon> AfterReset(Weapon a_state)
+	// whose graph turned the action away, and is asked again (AskAgain). One half away whose friend has it out by now
+	// (a_friendDrawn; none: not known) wants to draw: told to draw while it wants to sheathe, the engine calls it drawn
+	// without asking its graph. Nothing for a state no animation is owed to; one drawn is looked at later (LostDraw).
+	[[nodiscard]] constexpr std::optional<Weapon> AfterReset(Weapon a_state, std::optional<bool> a_friendDrawn = std::nullopt)
 	{
 		if (a_state == Weapon::kDrawing) {
 			return Weapon::kWantToDraw;
 		}
 		if (a_state == Weapon::kSheathing) {
-			return Weapon::kWantToSheathe;
+			return a_friendDrawn.value_or(false) ? Weapon::kWantToDraw : Weapon::kWantToSheathe;
 		}
 		return std::nullopt;
+	}
+
+	// How long after a reset its graph is looked at for LostDraw: past the draw's own animation.
+	inline constexpr auto LOST_DRAW_AFTER = 1500ms;
+
+	// Whether a reset took a weapon its actor still counts as drawn: its friend has it out, the state says drawn, and its
+	// graph is neither ready to attack nor attacking. It wants to draw again then. Written, not seen in a game.
+	[[nodiscard]] constexpr bool LostDraw(Weapon a_state, bool a_friendDrawn, bool a_attackReady, bool a_attacking)
+	{
+		return a_state == Weapon::kDrawn && a_friendDrawn && !a_attackReady && !a_attacking;
 	}
 
 	// What a stand-in still wanting to draw or put away is told on its update: its friend's wish when known (a draw

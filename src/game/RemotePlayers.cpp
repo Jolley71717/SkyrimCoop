@@ -3486,6 +3486,15 @@ namespace RemotePlayers
 		return true;
 	}
 
+	std::optional<bool> FriendDrawn(RE::FormID a_id)
+	{
+		if (!IsStandInId(a_id)) {
+			return std::nullopt;
+		}
+		std::scoped_lock l{ drawnLock };
+		return drawnIds.contains(a_id);
+	}
+
 	void TraceEvent(RE::TESObjectREFR* a_ref, const char* a_event, bool a_taken)
 	{
 		if (a_event && a_ref && IsStandInId(a_ref->GetFormID())) {
