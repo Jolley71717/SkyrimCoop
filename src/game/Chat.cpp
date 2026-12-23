@@ -21,13 +21,7 @@ namespace Chat
 		constexpr const char*  LAYER = "skcChat";
 		constexpr std::int32_t LAYER_DEPTH = 1040001;  // beside the friends' names (FriendMarkers), which no menu of the game uses
 
-		// On the HUD's stage, from its left edge and its bottom one: over the bars, under the middle of the screen, where
-		// neither the game's notices (upper left) nor its subtitles (lower middle) are.
-		constexpr float LEFT = 34.0f;
-		constexpr float ABOVE_BOTTOM = 120.0f;
-		constexpr float WIDTH = 400.0f;
-		constexpr float HIGHEST = 300.0f;  // of all the lines together
-		constexpr int   SIZE = 16;
+		constexpr int SIZE = 16;
 
 		// --- The state, main thread only ---
 
@@ -72,12 +66,13 @@ namespace Chat
 				return 0;
 			}
 			const auto [x, y] = Corner(a_movie, canvas.Clip());
-			const auto  left = x + LEFT;
-			const auto  lowest = y - ABOVE_BOTTOM;
+			const auto  left = x + ChatRules::LEFT;
+			const auto  lowest = y - ChatRules::ABOVE_BOTTOM;
 			auto        bottom = lowest;
 			std::size_t count = 0;
 			for (auto line = a_lines.rbegin(); line != a_lines.rend(); ++line) {
-				const auto top = canvas.Entry(line->name, NAME_COLOR, ChatText::Literal(line->text), left, bottom, WIDTH, lowest - HIGHEST, SIZE, 0xFFFFFF);
+				const auto top = canvas.Entry(line->name, ChatRules::NameColor(line->own), ChatText::Literal(line->text), left, bottom, ChatRules::WIDTH,
+					lowest - ChatRules::TALLEST, SIZE, 0xFFFFFF, line == a_lines.rbegin());
 				if (!top) {
 					break;
 				}
@@ -85,7 +80,7 @@ namespace Chat
 				++count;
 			}
 			if (count > 0) {
-				canvas.Box(left - 6, bottom - 2, left + WIDTH + 6, lowest + 2, 0x000000, 45);
+				canvas.Box(left - 6, bottom - 2, left + ChatRules::WIDTH + 6, lowest + ChatRules::MARGIN, 0x000000, 45);
 			}
 			return count;
 		}

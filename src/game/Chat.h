@@ -10,14 +10,12 @@
 #include <vector>
 
 // Text chat (docs/DESIGN.md, "Text chat"): a player types a line, and everyone in the session sees who said it for a
-// while, at the lower left of the HUD. The mod's menu (Menu.h) has the page it is typed on, with the last lines, and the
+// while, at the left of the HUD. The mod's menu (Menu.h) has the page it is typed on, with the last lines, and the
 // one that mutes a player. The rules are ChatRules.h's and common/ChatText.h's. No text and no player's name ever goes in
 // the log or to the developer channel. Main thread only, but for the drawing, which has a copy of its own.
 namespace Chat
 {
 	using SendFn = std::function<void(std::vector<std::uint8_t>, bool)>;  // a packet, reliably
-
-	inline constexpr std::uint32_t NAME_COLOR = 0xE8C070;
 
 	// Once the game's data is loaded: the HUD's lines.
 	void Install();

@@ -145,6 +145,6 @@ chat.too_fast = Piszesz za szybko. Ostatnia wiadomość nie została wysłana.
 chat.refused = Nie udało się wysłać wiadomości.
 chat.not_sent = Nie jesteś teraz w sesji. Wiadomość nie została wysłana.
 players.title = Gracze
-players.what = Wycisz gracza, aby nie widzieć, co pisze. Działa do końca tej sesji.
+players.what = Wycisz gracza, aby nie widzieć, co pisze. Działa do końca tej sesji lub do ponownego uruchomienia gry.
 players.muted = Wyciszony
 players.mute.what = Wycisza tego gracza tylko u ciebie albo znów pokazuje, co pisze. Gracz się o tym nie dowie.

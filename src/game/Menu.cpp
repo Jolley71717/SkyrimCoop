@@ -49,6 +49,7 @@ namespace Menu
 		std::mutex         lock;
 		std::vector<Input> inputs;         // lock
 		MenuModel::View    view;           // lock
+		ChatRules::HeldAttack heldAttack;  // lock
 		bool               dirty = false;  // lock: the movie has not drawn the view yet
 		std::atomic<bool>  open = false;
 		std::atomic<bool>  movieFailed = false;
@@ -91,11 +92,12 @@ namespace Menu
 				// The line being typed at the bottom, as many rows as it takes, and the others' above it up to the title.
 				const auto& say = a_view.rows.front();
 				canvas.Write(say.what, IN_LEFT, BOTTOM - 32, 120, 26, 16, GREY);
-				const auto entry = canvas.Entry(say.label, GREY, say.value, IN_LEFT, BOTTOM - 42, IN_WIDTH, TOP + 200, 18, WHITE).value_or(TOP + 200);
+				const auto entry = canvas.Entry(say.label, GREY, say.value, IN_LEFT, BOTTOM - 42, IN_WIDTH, TOP + 200, 18, WHITE, true).value_or(TOP + 200);
 				canvas.Box(IN_LEFT, entry - 6, IN_RIGHT, entry - 6 + LINE, GREY, 60);
 				auto bottom = entry - 12;
 				for (auto line = a_view.chat.rbegin(); line != a_view.chat.rend(); ++line) {
-					const auto top = canvas.Entry(line->name, line->own ? GREY : Chat::NAME_COLOR, ChatText::Literal(line->text), IN_LEFT, bottom, IN_WIDTH, TOP + 72, 18, WHITE);
+					const auto top = canvas.Entry(line->name, ChatRules::NameColor(line->own), ChatText::Literal(line->text), IN_LEFT, bottom, IN_WIDTH, TOP + 72, 18, WHITE,
+						line == a_view.chat.rbegin());
 					if (!top) {
 						break;
 					}
@@ -181,6 +183,7 @@ namespace Menu
 					if (const auto button = event->AsButtonEvent()) {
 						const auto kind = button->IsDown() ? Input::Kind::kDown : button->IsUp() ? Input::Kind::kUp : Input::Kind::kHeld;
 						const auto code = button->GetIDCode();
+						Attack(*button, kind != Input::Kind::kUp);
 						const auto& config = Config::Get();
 						if (all || (device == RE::INPUT_DEVICE::kKeyboard && kind != Input::Kind::kHeld && code != 0 && (code == config.menuKey || code == config.chatKey))) {
 							Push({ kind, device, code });
@@ -195,6 +198,19 @@ namespace Menu
 			}
 
 		private:
+			static void Attack(const RE::ButtonEvent& a_button, bool a_down)
+			{
+				const auto events = RE::UserEvents::GetSingleton();
+				if (!events) {
+					return;
+				}
+				const auto& what = a_button.QUserEvent();
+				if (what == events->leftAttack || what == events->rightAttack || what == events->dualAttack || what == events->shout) {
+					const std::scoped_lock held{ lock };
+					a_down ? heldAttack.Down(Clock::now()) : heldAttack.Up();
+				}
+			}
+
 			static void Push(Input a_input)
 			{
 				const std::scoped_lock held{ lock };
@@ -350,7 +366,14 @@ namespace Menu
 				return false;
 			}
 			const auto  session = Session::Now();
+			// The gameplay context is always at the bottom of the stack, and alone in it while the player walks about (AE ID
+			// 68543, SE ID 67243); a menu's or a conversation's stands on it.
 			const auto& contexts = map->GetRuntimeData().contextPriorityStack;
+			bool        attacking = false;
+			{
+				const std::scoped_lock held{ lock };
+				attacking = heldAttack.Held(Clock::now());
+			}
 			return ChatRules::CanOpen({
 				.inSession = session.welcomed && !session.trying,
 				.inWorld = LocalPlayer::InWorld(),
@@ -359,6 +382,7 @@ namespace Menu
 				.paused = ui->numPausesGame != 0,
 				.loading = ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME),
 				.gameplay = !contexts.empty() && contexts.back() == RE::UserEvents::INPUT_CONTEXT_ID::kGameplay,
+				.attacking = attacking,
 			});
 		}
 
@@ -407,7 +431,7 @@ namespace Menu
 			SetTextInput(false);
 			HoldControls(false);
 			if (auto draft = model.Draft(); !draft.empty()) {
-				Chat::KeepDraft(std::move(draft));  // a load took the menu in the middle of a line
+				Chat::KeepDraft(std::move(draft));  // a load or a message box took the menu in the middle of a line
 			}
 			model.Open();
 			{
@@ -738,7 +762,7 @@ namespace Menu
 			Closed("no movie");
 			return;
 		}
-		if (ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME)) {
+		if (model.GoesFor(ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME), ui->IsMenuOpen(RE::MessageBoxMenu::MENU_NAME))) {
 			Hide();
 			return;
 		}

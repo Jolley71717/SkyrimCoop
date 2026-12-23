@@ -145,6 +145,6 @@ chat.too_fast = 你输入得太快了。上一条发言没有发送。
 chat.refused = 你的发言无法发送。
 chat.not_sent = 你现在不在联机中。发言没有发送。
 players.title = 玩家
-players.what = 屏蔽一名玩家后，就不会再看到对方的发言，直到本次联机结束。
+players.what = 屏蔽一名玩家后，就不会再看到对方的发言，直到本次联机结束或你重新启动游戏。
 players.muted = 已屏蔽
 players.mute.what = 只为自己屏蔽这名玩家，或重新显示对方的发言。对方不会收到通知。

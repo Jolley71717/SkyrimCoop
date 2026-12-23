@@ -120,7 +120,8 @@ namespace ChatText
 	}
 
 	// A text as one of the game's text fields takes it word for word: one that starts with $ is a key of the game's own
-	// translation there ("$Continue" shows as "Continue", in the reader's language), so a space goes before it.
+	// translation there ("$Continue" shows as "Continue", in the reader's language), so a space goes before it
+	// (the translator, AE ID 84658, SE ID 82544, looks at the first character alone).
 	[[nodiscard]] inline std::string Literal(std::string_view a_text)
 	{
 		return a_text.starts_with('$') ? " " + std::string{ a_text } : std::string{ a_text };

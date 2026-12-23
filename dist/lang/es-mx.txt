@@ -145,6 +145,6 @@ chat.too_fast = Estás escribiendo demasiado rápido. Tu última línea no se en
 chat.refused = No se pudo enviar tu línea.
 chat.not_sent = En este momento no estás en la sesión. Tu línea no se envió.
 players.title = Jugadores
-players.what = Silencia a un jugador para dejar de ver lo que escribe. Dura hasta que termine esta sesión.
+players.what = Silencia a un jugador para dejar de ver lo que escribe. Dura hasta que termine esta sesión o reinicies el juego.
 players.muted = Silenciado
 players.mute.what = Silencia a este jugador solo para ti, o vuelve a ver lo que escribe. No se le avisa.

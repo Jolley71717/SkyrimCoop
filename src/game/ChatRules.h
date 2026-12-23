@@ -24,6 +24,29 @@ namespace ChatRules
 	inline constexpr auto        SHOWN_FOR = std::chrono::seconds{ 12 };
 	inline constexpr std::size_t SENT_KEPT = 8;    // our lines whose answer may still come
 
+	// A line's name, in the menu and on the HUD: ours in a color of its own, so a friend who is named "You" is not us.
+	inline constexpr std::uint32_t THEIR_COLOR = 0xE8C070;
+	inline constexpr std::uint32_t OUR_COLOR = 0x8FC4E8;
+	[[nodiscard]] constexpr std::uint32_t NameColor(bool a_own) { return a_own ? OUR_COLOR : THEIR_COLOR; }
+
+	// Where the HUD's lines stand, on its stage of 1280 by 720: at the left, over the subtitles. Those take 240 to 1040
+	// across and 534 to 597 down, and nothing else is there. a_bottom is the stage's own.
+	inline constexpr float LEFT = 34.0f;
+	inline constexpr float WIDTH = 400.0f;
+	inline constexpr float MARGIN = 2.0f;           // of the box behind them, below the lowest
+	inline constexpr float ABOVE_BOTTOM = 190.0f;   // the lowest line's foot
+	inline constexpr float TALLEST = 300.0f;        // all of them together
+
+	// How high a line that needs a_needed is drawn where a_room is left: nothing when it does not fit. The newest is
+	// always there, cut to the room if it must be.
+	[[nodiscard]] constexpr std::optional<float> Height(float a_needed, float a_room, bool a_newest)
+	{
+		if (a_needed <= a_room) {
+			return a_needed;
+		}
+		return a_newest ? std::optional{ a_room } : std::nullopt;
+	}
+
 	struct Line
 	{
 		std::uint64_t     number = 0;  // from 1, in the order heard
@@ -168,6 +191,22 @@ namespace ChatRules
 		bool waiting = false;
 	};
 
+	// Whether the player holds an attack, a block or a shout. The chat holds the game's controls as it opens, and a button
+	// let go after that never tells them: the block would stay up. A held button is told every frame, so one not told of for
+	// STALE is up, its release missed (it was let go under another menu, where it has another name).
+	class HeldAttack
+	{
+	public:
+		static constexpr auto STALE = std::chrono::milliseconds{ 500 };
+
+		void Down(Clock::time_point a_now) { seen = a_now; }  // pressed, or still held
+		void Up() { seen.reset(); }
+		[[nodiscard]] bool Held(Clock::time_point a_now) const { return seen && a_now - *seen < STALE; }
+
+	private:
+		std::optional<Clock::time_point> seen;
+	};
+
 	// Where the player is, for the key.
 	struct Place
 	{
@@ -178,10 +217,11 @@ namespace ChatRules
 		bool paused = false;     // a menu that stops the game
 		bool loading = false;
 		bool gameplay = false;   // the keys are the player's: no menu has them, a conversation or a lock included
+		bool attacking = false;  // an attack or a block is held (HeldAttack)
 	};
 
 	[[nodiscard]] constexpr bool CanOpen(const Place& a_place)
 	{
-		return a_place.inSession && a_place.inWorld && !a_place.modal && !a_place.textField && !a_place.paused && !a_place.loading && a_place.gameplay;
+		return a_place.inSession && a_place.inWorld && !a_place.modal && !a_place.textField && !a_place.paused && !a_place.loading && a_place.gameplay && !a_place.attacking;
 	}
 }

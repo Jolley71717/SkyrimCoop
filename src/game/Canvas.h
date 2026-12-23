@@ -1,5 +1,7 @@
 #pragma once
 
+#include "game/ChatRules.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <format>
@@ -45,21 +47,23 @@ public:
 	}
 
 	// What a_who says: their name, and beside it the text in a column of its own, so no row of the text starts where names
-	// do. It stands on a_bottom and takes the rows it needs. Returns its top, or nothing (and draws nothing) when that is
-	// above a_limit.
+	// do. It stands on a_bottom and takes the rows it needs, up to a_limit. Returns its top, or nothing (and draws nothing)
+	// when it needs more; a_newest is cut there instead (ChatRules::Height).
 	std::optional<float> Entry(const std::string& a_who, std::uint32_t a_whoColor, const std::string& a_text, float a_left, float a_bottom, float a_width, float a_limit,
-		int a_size, std::uint32_t a_color)
+		int a_size, std::uint32_t a_color, bool a_newest)
 	{
 		constexpr float MARGIN = 5;  // a field's own, above and below its text
-		constexpr float TALLEST = 400;
 		const auto      row = static_cast<float>(a_size) * 1.4f;
 		auto            who = Field(a_who, a_left, 0, a_width * 0.4f, row + MARGIN, a_size, a_whoColor, "left", false);
 		const auto      wide = static_cast<float>(Number(who, "textWidth"));
 		const auto      indent = (std::min)(wide > 0 ? wide + 10 : a_width * 0.4f, a_width * 0.4f);
-		auto            text = Field(a_text, a_left + indent, 0, a_width - indent, TALLEST, a_size, a_color, "left", true);
+		const auto      room = a_bottom - a_limit;
+		// As high as the room is: the field itself shows no more. textHeight is all of the text's, laid out again when asked for
+		// (GFx's TextField, AE ID 85653, SE ID 83733), whatever the field shows.
+		auto            text = Field(a_text, a_left + indent, 0, a_width - indent, (std::max)(room, 1.0f), a_size, a_color, "left", true);
 		const auto      high = static_cast<float>(Number(text, "textHeight"));
-		const auto      top = a_bottom - (std::max)(high, row) - MARGIN;
-		if (top < a_limit) {
+		const auto      height = ChatRules::Height((std::max)(high, row) + MARGIN, room, a_newest);
+		if (!height) {
 			for (auto* field : { &who, &text }) {
 				if (field->IsObject()) {
 					field->Invoke("removeTextField");
@@ -67,6 +71,7 @@ public:
 			}
 			return std::nullopt;
 		}
+		const auto top = a_bottom - *height;
 		for (auto* field : { &who, &text }) {
 			if (field->IsObject()) {
 				field->SetMember("_y", RE::GFxValue(static_cast<double>(top)));

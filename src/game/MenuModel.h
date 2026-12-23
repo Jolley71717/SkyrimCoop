@@ -372,6 +372,10 @@ namespace MenuModel
 		// What is typed in the chat, for a menu that goes without its player's word (a load): "" for nothing.
 		[[nodiscard]] std::string Draft() const { return editor && editor->chat ? ChatText::Clean(editor->text) : std::string{}; }
 
+		// Whether the menu goes for what has come up over it: a load, and on the chat's page a message box, which would take
+		// the Enter that sends a line for its answer. What was typed is kept (Draft).
+		[[nodiscard]] bool GoesFor(bool a_loading, bool a_messageBox) const { return a_loading || (a_messageBox && At() == Page::kChat); }
+
 		// The player left the session, or got in one: the page that asked about it is over. The chat opened by its key goes
 		// with its menu.
 		[[nodiscard]] std::optional<Command> SessionChanged()

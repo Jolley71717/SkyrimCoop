@@ -10,14 +10,14 @@ F1 (`iKeyMenu`) opens the mod's menu, in the game or on the main menu. It follow
 | Join a friend | The Steam friends who are hosting now. |
 | Stop hosting | Asks first, only when friends are in the game. |
 | Chat | In a session: the last lines typed, and one to type. `iChatKey` (Y) opens this page alone, in the world only. |
-| Players | In a session: the others, each to mute for yourself until the session ends, or to hear again. |
+| Players | In a session: the others, each to mute for yourself until the session ends or your own game restarts, or to hear again. |
 | Settings | Every setting of `SkyrimCoop.ini` a player has a use for. |
 
 A setting is written to the ini as it is changed; the rest of the file stays as it was. Each row says when a change counts: at once, from the next session, or after a restart. The two developer channel keys are the only ones left out.
 
 Keys: arrows, Page Up and Down, Home, End, Enter, Esc or Tab to go back, F1 to close. Mouse: point, click, wheel, right button to go back. Controller: D-pad or left stick, A, B. Text is typed on a keyboard; Ctrl+V pastes.
 
-On the chat page Enter sends the line, Up, Down, Page Up, Page Down and the wheel go through the older ones, and Esc closes. Opened by its key, the page closes once a line is sent; opened from the menu, it stays.
+On the chat page Enter sends the line, Up, Down, Page Up, Page Down and the wheel go through the older ones, and Esc closes. Opened by its key, the page closes once a line is sent; opened from the menu, it stays. A message box that comes up closes it, so that one Enter does not answer the box and send the line; what was typed is there the next time.
 
 The game does not pause while the menu is open, because the other players' games go on. The player's own controls are held until it closes.
 

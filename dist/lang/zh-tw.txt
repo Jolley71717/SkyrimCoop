@@ -145,6 +145,6 @@ chat.too_fast = 你輸入得太快了。上一則發言沒有送出。
 chat.refused = 你的發言無法送出。
 chat.not_sent = 你現在不在連線中。發言沒有送出。
 players.title = 玩家
-players.what = 將一名玩家靜音後，就不會再看到對方的發言，直到這次連線結束。
+players.what = 將一名玩家靜音後，就不會再看到對方的發言，直到這次連線結束或你重新啟動遊戲。
 players.muted = 已靜音
 players.mute.what = 只為自己將這名玩家靜音，或重新顯示對方的發言。對方不會收到通知。

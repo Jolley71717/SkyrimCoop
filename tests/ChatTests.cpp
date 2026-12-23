@@ -490,6 +490,35 @@ TEST("chat: a line the server refused waits to be sent again, once, and never ov
 	CHECK(!log.Refused(lost));
 }
 
+TEST("chat: our own lines are of another color than a friend's, whatever the friend is named")
+{
+	ChatRules::Log log;
+	log.Welcomed(2, 77);
+	CHECK(log.Heard(1, "You", "not you", START));
+	CHECK(log.Heard(2, "You", "me", START));
+	const auto lines = log.Lines();
+	REQUIRE(lines.size() == 2u);
+	CHECK(lines[0].name == lines[1].name);
+	CHECK(ChatRules::NameColor(lines[0].own) != ChatRules::NameColor(lines[1].own));
+}
+
+TEST("chat: the HUD's lines are clear of the subtitles and of the middle of the screen")
+{
+	constexpr float STAGE_HEIGHT = 720, STAGE_MIDDLE = 640, SUBTITLES_TOP = 534;
+	CHECK(STAGE_HEIGHT - ChatRules::ABOVE_BOTTOM + ChatRules::MARGIN < SUBTITLES_TOP);
+	CHECK(ChatRules::LEFT + ChatRules::WIDTH < STAGE_MIDDLE);
+	CHECK(STAGE_HEIGHT - ChatRules::ABOVE_BOTTOM - ChatRules::TALLEST > 0);
+}
+
+TEST("chat: a line that does not fit is not drawn, but the newest is, cut to the room")
+{
+	CHECK(ChatRules::Height(40, 300, false) == 40.0f);
+	CHECK(ChatRules::Height(300, 300, false) == 300.0f);
+	CHECK(!ChatRules::Height(301, 300, false));
+	CHECK(ChatRules::Height(40, 300, true) == 40.0f);
+	CHECK(ChatRules::Height(420, 300, true) == 300.0f);
+}
+
 // ---- the key ---------------------------------------------------------------------------------------------------------
 
 TEST("chat: its key opens it only where the keys are the player's")
@@ -508,6 +537,22 @@ TEST("chat: its key opens it only where the keys are the player's")
 	CHECK(without([](ChatRules::Place& a_p) { a_p.paused = true; }));
 	CHECK(without([](ChatRules::Place& a_p) { a_p.loading = true; }));
 	CHECK(without([](ChatRules::Place& a_p) { a_p.gameplay = false; }));
+	CHECK(without([](ChatRules::Place& a_p) { a_p.attacking = true; }));
+}
+
+TEST("chat: an attack is held until it is let go, or is told of no more")
+{
+	ChatRules::HeldAttack attack;
+	CHECK(!attack.Held(START));
+	attack.Down(START);
+	CHECK(attack.Held(START));
+	CHECK(attack.Held(START + 400ms));
+	attack.Down(START + 400ms);
+	CHECK(attack.Held(START + 800ms));
+	CHECK(!attack.Held(START + 900ms));  // its release was missed
+	attack.Down(START + 1s);
+	attack.Up();
+	CHECK(!attack.Held(START + 1s));
 }
 
 TEST("chat: the key that opened it types nothing until it is let go or another goes down")
@@ -668,6 +713,19 @@ TEST("players page: one row each, which mutes that player or lets them speak aga
 	(void)model.Press(Key::kDown, world);
 	CHECK(model.Press(Key::kSelect, world) == (Command{ .kind = Command::Kind::kMute, .player = 3 }));
 	CHECK(model.At() == Page::kPlayers);
+}
+
+TEST("chat page: a message box or a load closes it, the text kept; the rest of the menu stays under a box")
+{
+	Model model;
+	CHECK(!model.GoesFor(false, true));
+	CHECK(model.GoesFor(true, false));
+	model.OpenChat();
+	model.Type("half a line");
+	CHECK(!model.GoesFor(false, false));
+	CHECK(model.GoesFor(true, false));
+	CHECK(model.GoesFor(false, true));
+	CHECK(model.Draft() == "half a line");
 }
 
 TEST("chat page: what is typed for a setting is no line of the chat")

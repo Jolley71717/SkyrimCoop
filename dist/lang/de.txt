@@ -145,6 +145,6 @@ chat.too_fast = Du schreibst zu schnell. Deine letzte Zeile wurde nicht gesendet
 chat.refused = Deine Zeile konnte nicht gesendet werden.
 chat.not_sent = Du bist gerade nicht in der Sitzung. Deine Zeile wurde nicht gesendet.
 players.title = Spieler
-players.what = Schalte einen Spieler stumm, um nicht mehr zu sehen, was er schreibt. Das gilt, bis diese Sitzung endet.
+players.what = Schalte einen Spieler stumm, um nicht mehr zu sehen, was er schreibt. Das gilt, bis diese Sitzung endet oder du dein Spiel neu startest.
 players.muted = Stumm
 players.mute.what = Schaltet diesen Spieler für dich stumm oder zeigt wieder, was er schreibt. Er erfährt es nicht.

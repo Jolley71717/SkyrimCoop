@@ -3253,11 +3253,6 @@ namespace Protocol
 		return std::ranges::all_of(a_text, [](char a_c) { return a_c == ' ' || static_cast<unsigned char>(a_c) < 0x20; });
 	}
 
-	// kLine (no player id: the server knows whose it is) or kRemoteLine (the talker's player id first): kind, speakerKind,
-	// speaker, info, response, seq, then the name (Str), the text and the voice (LongStr). None for a kind or speaker kind
-	// not known; a kSay with a blank text; a kEnd with a text, a recording or no line number; a line of the talker
-	// themselves naming a reference, an info, a response, a name or a recording (their own line is the topic's text alone);
-	// an end of a line said near (kNear); a response with no info; any text past its MAX_*.
 	inline std::vector<std::uint8_t> Encode(const ChatSay& a_msg)
 	{
 		Writer w{ MessageType::kChat };
@@ -3331,6 +3326,11 @@ namespace Protocol
 		return msg;
 	}
 
+	// kLine (no player id: the server knows whose it is) or kRemoteLine (the talker's player id first): kind, speakerKind,
+	// speaker, info, response, seq, then the name (Str), the text and the voice (LongStr). None for a kind or speaker kind
+	// not known; a kSay with a blank text; a kEnd with a text, a recording or no line number; a line of the talker
+	// themselves naming a reference, an info, a response, a name or a recording (their own line is the topic's text alone);
+	// an end of a line said near (kNear); a response with no info; any text past its MAX_*.
 	inline std::vector<std::uint8_t> Encode(const Line& a_msg, MessageType a_type)
 	{
 		Writer w{ a_type };

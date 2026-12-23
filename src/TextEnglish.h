@@ -177,7 +177,7 @@ namespace Text
 		{ "chat.refused", "Your line could not be sent." },
 		{ "chat.not_sent", "You are not in the session right now. Your line was not sent." },
 		{ "players.title", "Players" },
-		{ "players.what", "Mute a player to stop seeing what they type. It lasts until this session ends." },
+		{ "players.what", "Mute a player to stop seeing what they type. It lasts until this session ends or you restart your game." },
 		{ "players.muted", "Muted" },
 		{ "players.mute.what", "Mute this player for yourself, or see what they type again. They are not told." },
 	};

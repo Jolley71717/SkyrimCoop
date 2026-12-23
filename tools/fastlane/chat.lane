@@ -1,13 +1,14 @@
 # Text chat (docs/DESIGN.md, "Text chat"): a friend's line reaches our game and is on its HUD, ours reaches the friend, a line
 # with markup and a flood are refused, a muted friend's line is not shown, and the chat's page comes up with its line
-# taking text. About 80 s.
+# taking text. About 90 s.
 #   tools\fastlane\fastlane.ps1 chat
 # In a save, our player standing about, in no menu and no conversation. `chat` says counts only, never a text or a name.
-# A gap: that a key pressed on a keyboard opens it, what its letters type, and how it all looks are to be checked by eye.
+# The keys go through the game's own input queue (`keys`), not a real keyboard: that one, a message box coming up over the
+# page, and how it all looks are to be checked by eye. iChatKey is Y, and no controller is in use.
 title a friend's chat line is shown, ours reaches them, markup and floods are refused, a muted friend is not heard
 
 step join
-bot friend --radius 100 --chat '12:Hello from the friend' --chat '16:<b>big</b>' --do '30:chat:a;30:chat:b;30:chat:c;30:chat:d;30:chat:e;30:chat:f;30:chat:g;30:chat:h;60:chat:muted' --seconds 80 -- says a line, one with markup, a flood, and one while muted
+bot friend --radius 100 --chat '12:Hello from the friend' --chat '16:<b>big</b>' --do '30:chat:a;30:chat:b;30:chat:c;30:chat:d;30:chat:e;30:chat:f;30:chat:g;30:chat:h;60:chat:muted' --seconds 90 -- says a line, one with markup, a flood, and one while muted
 wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
 log ME bot:friend 'welcomed as player ([0-9]+)' -- its number
 need game
@@ -42,6 +43,37 @@ dev 'menu close'
 wait 1
 dev menu
 expect reply 'open=0 .* held=0 ' -- and gone, the controls given back
+
+step typing
+need game
+dev 'keys press y 3000'
+expect reply 'press y .*ignored=0 ' -- the chat's key goes down and stays down a while
+wait 1
+dev menu
+expect reply 'open=1 page=chat .* typing=1 ' -- it opened the page
+dev 'keys type yyy'
+expect reply 'type 3 characters' -- what a held key types: no part of the line
+wait 3
+dev 'keys type Hello'
+expect reply 'type 5 characters'
+wait 1
+dev 'keys press enter'
+wait until bot:friend 'chat from player [0-9]+: line 2, 5 characters' 5 -- the five letters, without the held key's three
+wait 1
+dev menu
+expect reply 'open=0 .* held=0 ' -- sent, and the page is gone
+
+step held
+need game
+dev 'keys press rmb 3000' -- an attack (or a block, or the hands coming out) held
+wait 1
+dev 'chat open'
+expect reply 'not now' -- its release would be lost
+wait 3
+dev 'chat open'
+expect reply 'opening' -- let go, it opens
+wait 1
+dev 'menu close'
 
 step flood
 wait until bot:friend 'chat refused line [0-9]+: too fast' 25 -- eight lines at once: some are refused
