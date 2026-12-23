@@ -590,6 +590,24 @@ namespace RideRules
 	// character controller's state 2), the rider's graph not in a jump (bInJumpState). kNone: none of those; for the player
 	// the engine then asks only for room beside the mount (+725C00, +1063E80), which is not read here. A refusal of the
 	// button and of the console's DismountActor (+36A6D0, the same call) both come from one of these. For `ride`'s line.
+	// `ride order` (the rig's and the lanes' set-up): which horse of the load order is picked. Only one the engine lets
+	// anybody mount: a horse in a carriage's harness is a horse by its race, but no mount by its flag (kIsAMount), so no
+	// rider ever gets on it. Of the others the nearest with its 3D, else the nearest the game holds.
+	struct HorseSeen
+	{
+		bool  mount = false;
+		bool  loaded = false;
+		float distance = 0.0f;
+	};
+
+	[[nodiscard]] inline bool BetterHorse(const HorseSeen& a_horse, const HorseSeen* a_best)
+	{
+		if (!a_horse.mount) {
+			return false;
+		}
+		return !a_best || (a_horse.loaded != a_best->loaded ? a_horse.loaded : a_horse.distance < a_best->distance);
+	}
+
 	inline constexpr int CHARACTER_IN_AIR = 2;  // hkpCharacterStateType's in the air, as +6747F0 compares it
 
 	struct DismountFacts

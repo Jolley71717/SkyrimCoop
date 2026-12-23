@@ -136,12 +136,13 @@ function Test-Line([string[]]$t) {
 		'line' { if ($n -ne 2 -or $t[1] -notin 'down', 'up') { return 'line wants down or up' } }
 		'need' {
 			if ($n -ge 3 -and $t[1] -eq 'clear' -and @($t[2..($n - 1)] | Where-Object { $_ -notmatch '^-?[0-9]+(\.[0-9]+)?,-?[0-9]+(\.[0-9]+)?$' }).Count -eq 0) { return '' }
-			if ($n -ne 2 -or $t[1] -ne 'game') { return 'need wants game, or clear <DX,DY> [DX,DY...]' }
+			if ($n -eq 3 -and $t[1] -eq 'newest' -and $t[2] -match '^SkyrimCoopLane\w*$') { return '' }
+			if ($n -ne 2 -or $t[1] -ne 'game') { return 'need wants game, newest SkyrimCoopLane<name>, or clear <DX,DY> [DX,DY...]' }
 		}
 		{ $_ -in 'dev', 'dc' } {
 			if ($n -lt 2) { return 'dev wants a dev command' }
-			# the save holds the encounters' switches as the lane set them (lib.ps1): only one of its own name, deleted at the end
-			if (($t[1..($n - 1)] -join ' ') -match '^(console )?(save|savegame|saveandquit)\b' -and ($t[1..($n - 1)] -join ' ') -notmatch '^console save SkyrimCoopLane\w*$') { return 'a lane saves only as console save SkyrimCoopLane<name>: deleted at its end' }
+			# the save holds the encounters' switches as the lane set them (lib.ps1): only one of its own name, moved aside at the end
+			if (($t[1..($n - 1)] -join ' ') -match '^(console )?(save|savegame|saveandquit)\b' -and ($t[1..($n - 1)] -join ' ') -notmatch '^console save SkyrimCoopLane\w*$') { return 'a lane saves only as console save SkyrimCoopLane<name>: moved into the run''s folder at its end' }
 		}
 		'set' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[3] -notmatch '\(') { return 'set wants <NAME> <dev command> <regex with a (group)>' } }
 		'log' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[2] -notmatch $SOURCE_RE -or $t[3] -notmatch '\(') { return 'log wants <NAME> <game|server|bot:name> <regex with a (group)>' } }
@@ -296,8 +297,38 @@ $vars = @{ PORT = "$Port"; LANES = $PSScriptRoot }  # LANES: a bot's --script be
 $failedToRun = $false
 $sceneLost = ''
 $samplings = 0  # expect rules' files
-$ownSaves = @(); $began = Get-Date  # the saves this lane makes
+$ownSaves = @()  # the saves this lane makes
+$onlySave = ''   # the one save the game may load by itself (need newest)
+$unsafe = ''     # why no death may come now (need newest)
 $saveDir = if ($env:SKYRIMCOOP_SAVES) { $env:SKYRIMCOOP_SAVES } else { Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\Skyrim Special Edition\Saves' }
+# A save is never deleted or written over: a lane that saves does not begin while a file of that name is there (.ess, .skse or
+# any other, whatever its capitals), nor when the folder cannot be looked at.
+$willSave = @($lines | ForEach-Object { if (($_.Words -join ' ') -match '^dc console save (SkyrimCoopLane\w*)$') { $Matches[1] } } | Select-Object -Unique)
+if ($willSave.Count -and -not $NoGame) {
+	$there = ''
+	try { $there = (@(Get-ChildItem -LiteralPath $saveDir -Recurse -Force -ErrorAction Stop | Where-Object { $willSave -contains ($_.Name -split '\.')[0] }) | ForEach-Object Name) -join ', '; if ($there) { $there = "a save of the lane's own name is there already ($there): move it away first" } }
+	catch { $there = "the saves cannot be looked at ($($_.Exception.Message))" }
+	if ($there) { Write-Host "fastlane: $there. Nothing was started"; Remove-Item -Recurse -Force $logDir -ErrorAction SilentlyContinue; exit 2 }
+}
+# Why the game could load another save than $name by itself, or write one, or ''. The engine loads the last one it saved or
+# loaded (+625B90 for +625850's 0xD0000100); the newest in the folder is asked for as well, and the autosaves off.
+function Get-SaveFault([string]$name) {
+	try {
+		$newest = @(Get-ChildItem -LiteralPath $saveDir -Filter '*.ess' -File -Force -ErrorAction Stop | Sort-Object LastWriteTimeUtc -Descending)
+		if (-not $newest.Count) { return 'no save is there' }
+		if ($newest[0].BaseName -ne $name) { return "the newest save is $($newest[0].Name), not $name" }
+		if ($newest.Count -gt 1 -and $newest[1].LastWriteTimeUtc -ge $newest[0].LastWriteTimeUtc) { return "$($newest[1].Name) is as new as $name" }
+		foreach ($e in @(@('Skyrim.ini', 'SaveGame', 'bDisableAutoSave', '1'), @('SkyrimPrefs.ini', 'MAIN', 'bSaveOnPause', '0'), @('SkyrimPrefs.ini', 'MAIN', 'bSaveOnTravel', '0'),
+				@('SkyrimPrefs.ini', 'MAIN', 'bSaveOnWait', '0'), @('SkyrimPrefs.ini', 'MAIN', 'bSaveOnRest', '0'))) {
+			$in = $false; $have = $null
+			foreach ($l in [IO.File]::ReadAllLines((Join-Path (Split-Path $saveDir) $e[0]))) {
+				if ($l -match '^\s*\[(.+?)\]') { $in = $Matches[1] -eq $e[1] } elseif ($in -and $null -eq $have -and $l -match "^\s*$($e[2])\s*=\s*(.*?)\s*$") { $have = $Matches[1] }
+			}
+			if ($have -ne $e[3]) { return "the autosaves are not off: $($e[0]) has $($e[2])=$have, not $($e[3])" }
+		}
+	} catch { return "the saves or the game's ini files cannot be read ($($_.Exception.Message))" }
+	return ''
+}
 try {
 	$serverLog = Join-Path $logDir 'server.log'
 	$arguments = (@('--port', "$Port", '--max-players', '8', '--loopback-only') + $serverArgs) -join ' '
@@ -397,12 +428,16 @@ try {
 	# are the plugin's (src/game/Downed.cpp, src/main.cpp).
 	$sceneRead = 0; $loadsAsked = 0; $loadsSeen = 0; $killAsked = $false
 	function Scene-Lost {
+		if ($script:unsafe) { return $script:unsafe }
 		$ls = Lines-Of 'game'
 		if (-not $ls) { return '' }
 		$new = @($ls | Select-Object -Skip $script:sceneRead)
 		$script:sceneRead = [Math]::Max(0, $ls.Count - 1)  # the last may be half a line: read again
 		foreach ($l in $new) {
 			if ($l -match 'Downed: no help came: our player dies' -and -not $script:killAsked) { return "our player died: $(Short-Line $l)" }
+			# a lane that killed our player itself is about dying: the load after a bleed-out is asked for too
+			if ($l -match 'Downed: no help came: our player dies \(1 kill') { $script:loadsAsked++ }
+			if ($script:onlySave -and $l -match 'Load: about to load "([^"]*)"' -and $Matches[1] -notmatch "^$($script:onlySave)(\.ess)?$") { return "the game loads another save than $($script:onlySave): $(Short-Line $l)" }
 			if ($l -match 'Load: about to load' -and ++$script:loadsSeen -gt $script:loadsAsked) { return "the game loads a save the lane did not ask for: $(Short-Line $l)" }
 		}
 		return ''
@@ -465,6 +500,11 @@ try {
 		if ($unseen.Count) { Say 'FAIL' (Name-Of $line $text) "nothing to judge: $(($unseen -replace '\|', ' ') -join ', ') was never seen to be there before it"; continue }
 		switch ($t[0]) {
 			'need' {
+				if ($t[1] -eq 'newest') {
+					$fault = Get-SaveFault $t[2]
+					if ($fault) { Say 'FAIL' (Name-Of $line $text) $fault; $unsafe = "no death may come now: $fault" }
+					else { $onlySave = $t[2]; Say 'PASS' (Name-Of $line $text) "$($t[2]) is the newest save, the autosaves are off" }
+				}
 				# A walk that meets something solid is the place's fault, not the movement's: said as that, and the step ends.
 				if ($t[1] -eq 'clear') {
 					# Someone standing on the way (an animal, a traveller) is given a while to move on.
@@ -555,7 +595,18 @@ try {
 				$ref = Resolve-Ref $t[1]
 				$got = "error: no reference $($t[1]) ($ref)"
 				for ($n = 0; $ref -match '^[0-9A-F]{8}$' -and $n -lt $tries; $n++) {
-					$got = Dev "lookat $ref aim"
+					# A thing that lies on the floor has no chest: after the first try the floor at it is looked at, and a little
+					# past it, so that the crosshair's line crosses it (the rig's drops step does the same).
+					$look = "lookat $ref aim"
+					if ($n -gt 0 -and $got -notmatch ' dead=') {
+						$at = [regex]::Match((Dev "ref $ref"), ' at=\(?(-?[0-9.]+)[, ]+(-?[0-9.]+)'); $me = [regex]::Match((Dev 'where'), 'pos=\((-?[0-9.]+),(-?[0-9.]+)')
+						if ($at.Success -and $me.Success) {
+							$x = [double]$at.Groups[1].Value; $y = [double]$at.Groups[2].Value; $dx = $x - [double]$me.Groups[1].Value; $dy = $y - [double]$me.Groups[2].Value
+							$far = [Math]::Max(1, [Math]::Sqrt($dx * $dx + $dy * $dy)); $past = 8 * (($n - 1) % 5)
+							$look = "lookat $([Math]::Round($x + $dx / $far * $past)) $([Math]::Round($y + $dy / $far * $past)) ground"
+						}
+					}
+					$got = Dev $look
 					if ($got -like 'error*') { break }
 					Start-Sleep -Seconds 1
 					$got = Dev "pickinfo $ref"; $lastReply = $got
@@ -788,8 +839,12 @@ try {
 	foreach ($b in $bots.Values) { $b.Run.Close() }
 	if ($joined) { [void](Dev 'session leave') }
 	if ($script:dev) { Restore-Encounters }
+	$savesKept = $false
 	foreach ($own in $ownSaves) {
-		foreach ($f in @(Get-ChildItem $saveDir -File -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -eq $own -and $_.LastWriteTime -ge $began })) { Remove-Item -LiteralPath $f.FullName -Force; Write-Host "  the lane's own save $($f.Name) deleted" }
+		foreach ($f in @(Get-ChildItem $saveDir -File -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -eq $own })) {
+			try { Move-Item -LiteralPath $f.FullName -Destination (Join-Path $logDir $f.Name) -ErrorAction Stop; $savesKept = $true; Write-Host "  the lane's own save $($f.Name) moved to $logDir" }
+			catch { Say 'FAIL' "the lane's own save $($f.Name) moved aside" $_.Exception.Message }
+		}
 	}
 	if ($script:dev) { $script:dev.Client.Close() }
 	if ($wire) { $wire.Close() }
@@ -801,7 +856,7 @@ try {
 		foreach ($f in $fails) { Write-Host "  failed: $f" -ForegroundColor Red }
 		if ($sceneLost) { Write-Host "  stopped: $sceneLost" -ForegroundColor Red }
 		Write-Host "FASTLANE: $verdict $($counts.PASS) PASS, $($counts.FAIL) FAIL$skipped" -ForegroundColor $(if ($counts.FAIL -or $sceneLost) { 'Red' } else { 'Green' })
-		if ($counts.FAIL -or $sceneLost -or $KeepLogs) { Write-Host "  logs: $logDir" } else { Remove-Item -Recurse -Force $logDir -ErrorAction SilentlyContinue }
+		if ($counts.FAIL -or $sceneLost -or $KeepLogs -or $savesKept) { Write-Host "  logs: $logDir" } else { Remove-Item -Recurse -Force $logDir -ErrorAction SilentlyContinue }
 	}
 }
 if ($sceneLost) { exit 4 }

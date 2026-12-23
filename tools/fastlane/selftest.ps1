@@ -674,7 +674,7 @@ expect reply 'pos=' -- where it stands
 	if (-not $ReadOnly) { Write-Archive }
 	Test-Case 'whole again: the lane runs' @($pass) 0 @('archives: 1 whole', 'FASTLANE: PASS')
 
-	# What a lane switched off is as it was at its end, and its own save, made meanwhile, is gone; another's is not touched.
+	# What a lane switched off is as it was at its end, and its own save, made meanwhile, is moved aside; another's is not touched.
 	$saveDir = Join-Path $work 'saves'; New-Item -ItemType Directory -Path $saveDir | Out-Null
 	Set-Content -Path (Join-Path $saveDir 'SkyrimCoopLane2.ess') -Value 'another one'; Set-Content -Path (Join-Path $saveDir 'Mine.ess') -Value 'the user''s'
 	$game.saves = $saveDir; $env:SKYRIMCOOP_SAVES = $saveDir
@@ -686,12 +686,52 @@ expect engine 14 3d == 1
 dev console save SkyrimCoopLane
 wait 1
 "@
-	Test-Case 'a lane that saves: its save deleted, the encounters back on' @($saving) 0 @('own save SkyrimCoopLane\.ess deleted', 'own save SkyrimCoopLane\.skse deleted', 'as they were \(WEEnabled 1, WIEventsEnabled 1\)')
+	Test-Case 'a lane that saves: its save moved aside, the encounters back on' @($saving) 0 @('own save SkyrimCoopLane\.ess moved to .*skyrimcoop-fastlane-', 'own save SkyrimCoopLane\.skse moved to', 'as they were \(WEEnabled 1, WIEventsEnabled 1\)')
 	if (-not $ReadOnly) {
 		$cases++
 		$left = (Get-ChildItem $saveDir | Sort-Object Name | ForEach-Object Name) -join ' '
 		if ($left -eq 'Mine.ess SkyrimCoopLane2.ess' -and $game.Switches -eq '1 1' -and $game.savedWith -eq '0') { Write-Host 'ok    the other saves are there, the faked game''s switches are back at 1' } else { $failed++; Write-Host "FAIL  after a lane that saves: saves '$left', switches '$($game.Switches)'" -ForegroundColor Red }
 	}
+	# Never over a save that is there, whatever file of that name and whatever its capitals; nor without having looked.
+	foreach ($name in 'SkyrimCoopLane.ess', 'skyrimcooplane.SKSE', 'SKYRIMCOOPLANE.ess.bak') {
+		if (-not $ReadOnly) { Set-Content -Path (Join-Path $saveDir $name) -Value 'there before' }
+		Test-Case "a lane that saves, $name there already: refused, exit 2" @($saving) 2 @("own name is there already \($([regex]::Escape($name))\)") @('  PASS  ', 'server on')
+		if (-not $ReadOnly) { if ((Get-Content (Join-Path $saveDir $name)) -ne 'there before') { $failed++; Write-Host "FAIL  $name was touched" -ForegroundColor Red }; Remove-Item (Join-Path $saveDir $name) }
+	}
+	$env:SKYRIMCOOP_SAVES = Join-Path $work 'no-such-folder'
+	Test-Case 'a lane that saves, the saves cannot be looked at: refused, exit 2' @($saving) 2 @('the saves cannot be looked at') @('  PASS  ', 'server on')
+	$env:SKYRIMCOOP_SAVES = $saveDir
+
+	# The game loads by itself after a death: only the lane's own save, the newest there, with the autosaves off.
+	$inis = @((Join-Path $work 'Skyrim.ini'), (Join-Path $work 'SkyrimPrefs.ini'))
+	function Write-Inis([string]$auto, [string]$wait) {
+		if ($ReadOnly) { return }
+		Set-Content $inis[0] "[SaveGame]`r`nbDisableAutoSave=$auto"; Set-Content $inis[1] "[MAIN]`r`nbSaveOnPause=0`r`nbSaveOnTravel=0`r`nbSaveOnWait=$wait`r`nbSaveOnRest=0"
+	}
+	$dies = Write-Lane 'dies' @"
+title a lane whose player dies
+step one
+need game
+dev console save SkyrimCoopLane
+need newest SkyrimCoopLane -- safe to die
+dev console player.kill
+dev 'fake log Load: about to load "SkyrimCoopLane.ess" (our player is dead)'
+expect engine 14 3d == 1 -- its own save came up
+dev console player.kill
+dev 'fake log Load: about to load "Mine.ess" (our player is dead)'
+expect engine 14 3d == 1 -- judged in another scene
+"@
+	Write-Inis 1 0
+	Test-Case 'a death that loads the lane''s save goes on; one that loads another stops it at once, exit 4' @($dies) 4 @('PASS +safe to die', 'PASS +its own save came up', 'loads another save than SkyrimCoopLane') @('judged in another scene')
+	foreach ($case in @(@('the autosaves on', 0, 0, 'bDisableAutoSave=0'), @('a save on waiting', 1, 1, 'bSaveOnWait=1'))) {
+		Write-Inis $case[1] $case[2]
+		Test-Case "$($case[0]): no death, exit 4" @($dies) 4 @('FAIL +safe to die', [regex]::Escape($case[3]), 'no death may come now') @('player\.kill', 'its own save came up')
+	}
+	Write-Inis 1 0
+	if (-not $ReadOnly) { (Get-Item (Join-Path $saveDir 'Mine.ess')).LastWriteTime = (Get-Date).AddHours(1) }
+	Test-Case 'another save is newer: no death, exit 4' @($dies) 4 @('the newest save is Mine\.ess, not SkyrimCoopLane') @('player\.kill', 'its own save came up')
+	if (-not $ReadOnly) { (Get-Item (Join-Path $saveDir 'Mine.ess')).LastWriteTime = (Get-Date).AddHours(-1); Remove-Item $inis }
+	Test-Case 'no ini to read back: no death, exit 4' @($dies) 4 @('ini files cannot be read') @('player\.kill')
 	$saveBad = Write-Lane 'save-bad' @"
 title a lane that saves over another name
 step one
@@ -862,7 +902,7 @@ $upright
 	Test-Case 'expect rules with no game: SKIP, nothing checked, exit 2' @($rulesPass) 2 @('SKIP', 'NOTHING CHECKED') @('  FAIL  ', '  PASS  ') $nothing
 
 	foreach ($case in @(@('no such table', 'expect rules 14 soul 5', "no table 'soul' \(there is: body\)"), @('no such rule', "expect rules 14 body 5 skip 'placed on land' skip 'placed on sea'", "has no rule 'placed on sea'"),
-			@('samples with no such word', 'expect samples most charState == 0', 'expect samples wants'), @('a way of one word', 'need clear 300', 'need wants game, or clear'),
+			@('samples with no such word', 'expect samples most charState == 0', 'expect samples wants'), @('a way of one word', 'need clear 300', 'need wants game, newest SkyrimCoopLane<name>, or clear'),
 			@('a skip with no rule', 'expect rules 14 body skip', 'expect rules wants'), @('no table', 'expect rules 14', 'expect rules wants'))) {
 		$bad = Write-Lane 'rules-unread' "title one that does not read`nstep one`n$($case[1])"
 		Test-Case "expect rules, $($case[0]): exit 2 in -Check" @($bad, '-Check') 2 @($case[2], 'does not read')
@@ -894,6 +934,21 @@ dev 'fake log Load: about to load "Save3.ess"'
 expect engine 14 3d == 1 -- it goes on
 "@
 	Test-Case 'a load the lane asks for: it goes on' @($asked) 0 @('PASS.*it goes on') @('STOPPED')
+
+	$dying = Write-Lane 'death-asked' @"
+title a lane about dying
+step one
+need game
+dev console player.kill
+dev 'fake log Load: about to load "Save3.ess" (our player is dead)'
+expect engine 14 3d == 1 -- after its kill
+dev 'fake log Downed: no help came: our player dies (1 kill(s) asked)'
+dev 'fake log Load: about to load "Save3.ess" (our player is dead)'
+expect engine 14 3d == 1 -- after the bleed-out
+dev 'fake log Load: about to load "Save3.ess"'
+expect engine 14 3d == 1 -- judged in another scene
+"@
+	Test-Case 'a lane that kills our player: the load after a bleed-out is asked for, one more is not, exit 4' @($dying) 4 @('PASS.*after its kill', 'PASS.*after the bleed-out', 'FASTLANE: STOPPED') @('judged in another scene')
 
 	# A lane that goes somewhere: a name that is no cell is refused before anything starts, and one the game did not take us
 	# to is a FAIL, though the console said ran.

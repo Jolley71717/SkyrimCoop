@@ -542,9 +542,10 @@ namespace Riding
 		}
 
 		// `ride order`: a horse of the load order (a reference of Skyrim.esm's, never one made as the game ran), alive,
-		// enabled and ridden by no one, in our player's worldspace: the nearest of those with their 3D, else the nearest
-		// the game holds. For the rig to bring over with the console's moveto (set-up): its NPC rider leg needs a mount
-		// the session keys by its own reference.
+		// enabled, ridden by no one and a mount to the engine (RideRules::BetterHorse: a carriage's horse is none), in our
+		// player's worldspace: the nearest of those with their 3D, else the nearest the game holds. For the
+		// rig to bring over with the console's moveto (set-up): its NPC rider leg needs a mount the session keys by its own
+		// reference.
 		std::string Order()
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
@@ -552,12 +553,11 @@ namespace Riding
 			if (!player || !map) {
 				return "horse none";
 			}
-			const auto   at = player->GetPosition();
-			const auto   world = player->GetWorldspace();
-			RE::Actor*   best = nullptr;
-			bool         bestLoaded = false;
-			float        bestDistance = 0.0f;
-			std::size_t  seen = 0;
+			const auto           at = player->GetPosition();
+			const auto           world = player->GetWorldspace();
+			RE::Actor*           best = nullptr;
+			RideRules::HorseSeen bestSeen;
+			std::size_t          seen = 0;
 			RE::BSReadLockGuard guard{ mapLock };
 			for (const auto& [id, form] : *map) {
 				if (!form || (id >> 24) != 0 || form->GetFormType() != RE::FormType::ActorCharacter) {
@@ -574,12 +574,10 @@ namespace Riding
 					continue;
 				}
 				++seen;
-				const bool  loaded = actor->Is3DLoaded();
-				const float d = Distance(actor->GetPosition(), at);
-				if (!best || (loaded && !bestLoaded) || (loaded == bestLoaded && d < bestDistance)) {
+				const RideRules::HorseSeen horse{ .mount = actor->IsAMount(), .loaded = actor->Is3DLoaded(), .distance = Distance(actor->GetPosition(), at) };
+				if (RideRules::BetterHorse(horse, best ? &bestSeen : nullptr)) {
 					best = actor;
-					bestLoaded = loaded;
-					bestDistance = d;
+					bestSeen = horse;
 				}
 			}
 			if (!best) {
@@ -592,7 +590,7 @@ namespace Riding
 			const auto state = best->AsActorState();
 			const auto process = best->GetActorRuntimeData().currentProcess;
 			return std::format("horse id={:08X} base={:08X} loaded={} dist={:.0f} seen={} isMount={} interaction={} fly={} gettingOn={} high={} copy={}", best->GetFormID(),
-				base ? base->GetFormID() : 0, bestLoaded ? 1 : 0, bestDistance, seen, best->IsAMount() ? 1 : 0, best->extraList.HasType(RE::ExtraDataType::kInteraction) ? 1 : 0,
+				base ? base->GetFormID() : 0, bestSeen.loaded ? 1 : 0, bestSeen.distance, seen, best->IsAMount() ? 1 : 0, best->extraList.HasType(RE::ExtraDataType::kInteraction) ? 1 : 0,
 				state ? static_cast<int>(std::to_underlying(state->GetFlyState())) : -1,
 				best->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kGettingOnOffMount) ? 1 : 0, process && process->InHighProcess() ? 1 : 0,
 				NpcSync::OthersCopy(best) ? 1 : 0);

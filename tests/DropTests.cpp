@@ -278,6 +278,21 @@ TEST("drops: the item, its enchantment, its poison and its place are named by th
 	CHECK(atHost->cell == 0x03000D62);
 	CHECK(atHost->dropId == 4);
 
+	// Whom it was stolen from is named by its plugin too: someone of B.esp.
+	auto stolen = Item(16, 0x01000800);
+	stolen.poison = 0x01000900;
+	const auto stolenOut = through(guestEdge, Way::kToSession, Protocol::Encode(stolen, MT::kReportDrop));
+	REQUIRE(stolenOut);
+	const auto stolenAtHost = through(hostEdge, Way::kToLocal, Protocol::Encode(Numbered(*stolenOut, 7, 2), MT::kDropPlaced));
+	REQUIRE(stolenAtHost);
+	CHECK(Protocol::StolenFrom(*stolenAtHost) == 0x03000900);
+	stolen.poison = 0x04000900;  // someone of Extra.esp, which the host lacks: no copy there
+	const auto lacked = through(guestEdge, Way::kToSession, Protocol::Encode(stolen, MT::kReportDrop));
+	REQUIRE(lacked);
+	const auto lackedAtHost = through(hostEdge, Way::kToLocal, Protocol::Encode(Numbered(*lacked, 8, 2), MT::kDropPlaced));
+	REQUIRE(lackedAtHost);
+	CHECK(lackedAtHost->base == 0);
+
 	// An item of Extra.esp, or one enchanted by it: the host lacks it, so its base is 0 there (no copy), the drop still
 	// known (it hears who takes it).
 	const auto extra = through(guestEdge, Way::kToSession, Protocol::Encode(Item(12, 0x04000800), MT::kReportDrop));
@@ -663,6 +678,11 @@ TEST("drop judge: a dropped item made at run time is given; no reference, a plug
 	CHECK(with([](ItemFacts& a_f) { a_f.runtimeBase = true; }) == Givable::kRuntime);
 	CHECK(with([](ItemFacts& a_f) { a_f.runtimeEnchantment = true; }) == Givable::kRuntime);
 	CHECK(with([](ItemFacts& a_f) { a_f.runtimePoison = true; }) == Givable::kRuntime);
+	// Stolen: given, unless whom from can't be said to the others.
+	CHECK(with([](ItemFacts& a_f) { a_f.stolen = true; }) == Givable::kYes);
+	CHECK(with([](ItemFacts& a_f) { a_f.poisoned = true; }) == Givable::kYes);
+	CHECK(with([](ItemFacts& a_f) { a_f.stolen = true; a_f.ownerUntold = true; }) == Givable::kOwner);
+	CHECK(with([](ItemFacts& a_f) { a_f.stolen = true; a_f.poisoned = true; }) == Givable::kOwner);
 	CHECK(with([](ItemFacts& a_f) { a_f.count = 0; }) == Givable::kCount);
 	CHECK(with([](ItemFacts& a_f) { a_f.count = Protocol::MAX_DROP_COUNT + 1; }) == Givable::kCount);
 	// Every kind a player carries, judged by its type, a mod's as the game's.
@@ -673,6 +693,51 @@ TEST("drop judge: a dropped item made at run time is given; no reference, a plug
 	for (std::size_t i = 0; i < GIVABLE_COUNT; ++i) {
 		CHECK(std::string{ GivableName(static_cast<Givable>(i)) } != "?");
 	}
+}
+
+TEST("drop owner: a copy is its own game's player's, or whoever's it was stolen from, over the wire; from someone this game lacks it is nobody's to place")
+{
+	constexpr std::uint32_t INN = 0x35D44;
+	DroppedItem             item;
+	item.nonce = 1;
+	item.base = 0x1397E;
+	CHECK(Protocol::StolenFrom(item) == 0);
+	CHECK(OwnerOf(item, FormIs::kNone) == Whose::kOurs);  // never none: that is the place's owner
+	item.poison = 0x3A5A4;
+	item.poisonCount = 2;
+	CHECK(Protocol::StolenFrom(item) == 0);
+	CHECK(OwnerOf(item, FormIs::kNone) == Whose::kOurs);
+	item.poison = INN;  // as DropSync's Describe says it
+	item.poisonCount = 0;
+	const auto read = Protocol::DecodeDroppedItem(Protocol::Encode(item, MT::kReportDrop));
+	REQUIRE(read.has_value());
+	CHECK(Protocol::StolenFrom(*read) == INN);
+	CHECK(OwnerOf(*read, FormIs::kSomeone) == Whose::kTheirs);
+	CHECK(OwnerOf(*read, FormIs::kNone) == Whose::kUnknown);
+	CHECK(OwnerOf(*read, FormIs::kOther) == Whose::kUnknown);
+	CHECK(OwnerOf(*read, FormIs::kPotion) == Whose::kOurs);  // 0.3.0's poison with no hits left
+}
+
+TEST("drop owner: the bytes of a stolen item are pinned: 0.3.0 and 0.3.1 read them as a poison with no hits, whose form is no potion there")
+{
+	// kReportDrop, a stolen iron dagger, as v0.3.0's own code reads it: base 0001397E, count 1, poison 0001414D (an NPC), 0 hits.
+	const std::vector<std::uint8_t> bytes{ 0x31, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x7E, 0x39, 0x01, 0x00, 0x01, 0x00,
+		0x00, 0x00, 0x80, 0xBF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xBF, 0x4D, 0x41, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7E,
+		0x3A, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x3F, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x40, 0x40, 0x00, 0x00, 0x00, 0x00 };
+	DroppedItem item;
+	item.nonce = 0x1122334455667788;
+	item.base = 0x1397E;
+	item.poison = 0x1414D;
+	item.cell = 0x13A7E;
+	item.x = 1;
+	item.y = 2;
+	item.z = 3;
+	CHECK(Protocol::Encode(item, MT::kReportDrop) == bytes);
+	const auto read = Protocol::DecodeDroppedItem(bytes);
+	REQUIRE(read.has_value());
+	CHECK(*read == item);
+	CHECK(read->poisonCount == 0);  // never 1 or more: an old game would look for a potion with hits
+	CHECK(Protocol::StolenFrom(*read) == 0x1414D);
 }
 
 TEST("drop rest: an item is at rest once still for STILL_FOR, no sooner than MIN_WAIT, and at MAX_WAIT wherever it is")
@@ -913,6 +978,95 @@ TEST("drop offer: ours waiting is swapped while it lies where it came to rest, k
 	CHECK(HearPlaced(5, true, false, true) == Offer::kLies);  // ours, confirmed: as everyone hears it
 	CHECK(HearPlaced(5, false, false, false) == Offer::kLies);
 	CHECK(HearPlaced(0, false, false, false) == Offer::kRefused);
+}
+
+TEST("drop offer: 5 dropped and picked up before their offer, 3 dropped that get the same ID: the offer of the 5 takes none of the 3")
+{
+	constexpr std::uint32_t REF = 0xFF000DF5;
+	const auto              five = Item(1, 0x0000000F, 5);
+	const auto              three = Item(0, 0x0000000F, 3);  // as the reference is read when the offer comes
+	const auto              offer = [](const Reports& a_reports, std::uint64_t a_nonce, const std::optional<DroppedItem>& a_there) {
+		const auto mine = a_reports.Find(a_nonce);
+		return HearPlaced(7, mine != nullptr, mine != nullptr, mine && Reports::StillThere(*mine, a_there));
+	};
+	// all of it between two ticks: only what lies there tells
+	Reports reports;
+	CHECK(reports.Sent(REF, five, T0));
+	CHECK(offer(reports, 1, five) == Offer::kSwap);  // still the 5, wherever they rolled
+	CHECK(offer(reports, 1, three) == Offer::kKept);
+	CHECK(offer(reports, 1, std::nullopt) == Offer::kKept);
+	// an own five and a stolen five (whom from travels in the poison's field, with no hits left) are not the same thing
+	auto stolen = five;
+	stolen.poison = 0x0001414D;
+	CHECK(Protocol::StolenFrom(stolen) == 0x0001414D);
+	CHECK(offer(reports, 1, stolen) == Offer::kKept);
+	auto fromAnother = stolen;
+	fromAnother.poison = 0x00035D44;
+	CHECK(!SameItem(stolen, fromAnother));
+	CHECK(SameItem(stolen, stolen));
+	// the 3 named first, and another 5 (which nothing else tells from the first)
+	reports.Named(REF + 1);
+	CHECK(offer(reports, 1, five) == Offer::kSwap);
+	reports.Named(REF);
+	CHECK(offer(reports, 1, three) == Offer::kKept);
+	CHECK(offer(reports, 1, five) == Offer::kKept);
+	// the new drop's own report under the same ID is swapped by its own offer
+	auto again = five;
+	again.nonce = 2;
+	CHECK(reports.Sent(REF, again, T0 + 2s));
+	CHECK(offer(reports, 1, five) == Offer::kKept);
+	CHECK(offer(reports, 2, five) == Offer::kSwap);
+	// a tick saw the ID free: whatever has it later is not ours
+	reports.ForgetGone([](std::uint32_t) { return true; });
+	CHECK(offer(reports, 2, five) == Offer::kSwap);
+	reports.ForgetGone([](std::uint32_t) { return false; });
+	CHECK(offer(reports, 2, five) == Offer::kKept);
+}
+
+TEST("drop reports: the same thing is every part of the item but its place and its drop; at most MAX wait, and none past FORGET")
+{
+	const auto fancy = Fancy(1);
+	auto       moved = fancy;
+	moved.nonce = 9;
+	moved.dropId = 4;
+	moved.ownerId = 2;
+	moved.cell = 0x1234;
+	moved.worldspace = 0;
+	moved.x += 50.0f;
+	moved.angle = 0.0f;
+	CHECK(SameItem(fancy, moved));
+	const auto other = [&](auto a_change) {
+		auto item = fancy;
+		a_change(item);
+		return !SameItem(fancy, item);
+	};
+	CHECK(other([](DroppedItem& a_i) { ++a_i.base; }));
+	CHECK(other([](DroppedItem& a_i) { ++a_i.count; }));
+	CHECK(other([](DroppedItem& a_i) { a_i.health = 1.1f; }));
+	CHECK(other([](DroppedItem& a_i) { ++a_i.enchantment; }));
+	CHECK(other([](DroppedItem& a_i) { ++a_i.enchantmentMax; }));
+	CHECK(other([](DroppedItem& a_i) { a_i.charge = 1.0f; }));
+	CHECK(other([](DroppedItem& a_i) { ++a_i.poison; }));
+	CHECK(other([](DroppedItem& a_i) { ++a_i.poisonCount; }));
+	CHECK(other([](DroppedItem& a_i) { ++a_i.soul; }));
+	CHECK(other([](DroppedItem& a_i) { a_i.name += "x"; }));
+
+	Reports reports;
+	for (std::uint32_t i = 0; i < Reports::MAX; ++i) {
+		CHECK(reports.Sent(0xFF000100 + i, Item(100 + i), T0 + std::chrono::seconds(i < 2 ? 0 : 1)));
+	}
+	CHECK(!reports.Sent(0xFF000999, Item(999), T0));
+	CHECK(!reports.Contains(999));
+	reports.Named(0xFF000102);
+	std::unordered_set<std::uint32_t> known;
+	reports.AddTo(known);
+	CHECK(known.size() == Reports::MAX - 1);
+	CHECK(!known.contains(0xFF000102));
+	CHECK(reports.Expire(T0 + Reports::FORGET) == 2);
+	CHECK(reports.Size() == Reports::MAX - 2);
+	reports.Answered(102);
+	CHECK(reports.Find(102) == nullptr);
+	CHECK(reports.Find(103) != nullptr);
 }
 
 namespace
