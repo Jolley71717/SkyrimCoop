@@ -403,8 +403,26 @@ namespace DropSync
 			return nullptr;
 		}
 
-		// Places a reference of the item: at its own spot (a_atSpot) or at our player's feet. Null when it can't be. a_made: told of
-		// the reference as soon as there is one, before anything is put on it.
+		// Where the game lays an item our player drops: its own drop (+230E10) asks this of the player for the item. A ray goes
+		// from the eyes as far as the player's width and the item's size, the way they look and then around them (ten more), and
+		// the item must fit there touching nothing. No room anywhere: our player's position raised by the item's size, never the
+		// bare position, inside their body. The last argument turns the first way on with each item, as with the game's own drops,
+		// so many do not share one spot. It reads the physics of our player's cell unchecked: without one, the bare position.
+		RE::NiPoint3 FreeSpot(RE::PlayerCharacter* a_player, RE::TESBoundObject* a_base)
+		{
+			const auto at = a_player->GetPosition();
+			const auto cell = a_player->GetParentCell();
+			if (!cell || !cell->GetbhkWorld() || !a_player->Is3DLoaded()) {
+				return at;
+			}
+			using FreeSpotFn = bool (*)(RE::PlayerCharacter*, RE::TESBoundObject*, RE::NiPoint3*, bool, bool);
+			static REL::Relocation<FreeSpotFn> find{ REL::RelocationID(39477, 40554) };  // +751A50; SE +6AA410
+			auto found = at;
+			return find(a_player, a_base, &found, true, true) ? found : at;
+		}
+
+		// Places a reference of the item: at its own spot (a_atSpot), or where the game's own drop finds room by our player. Null
+		// when it can't be. a_made: told of the reference as soon as there is one, before anything is put on it.
 		RE::TESObjectREFR* PlaceItem(const DroppedItem& a_item, bool a_atSpot, const std::function<void(RE::TESObjectREFR*)>& a_made = {})
 		{
 			const auto player = Player();
@@ -414,6 +432,7 @@ namespace DropSync
 				return nullptr;
 			}
 			NoteThread("a dropped item's copy placed");
+			const auto at = a_atSpot ? RE::NiPoint3{ a_item.x, a_item.y, a_item.z } : FreeSpot(player, base);
 			const auto placed = player->PlaceObjectAtMe(base, false);
 			const auto ref = placed.get();
 			if (!ref) {
@@ -430,8 +449,9 @@ namespace DropSync
 			// As the engine's own setter does (+300740: the extra, then the change flag, without which a save forgets it).
 			ref->extraList.SetOwner(owner);
 			ref->AddChange(RE::TESObjectREFR::ChangeFlags::kOwnershipExtra);
+			// engine-direct: the game's own maker of references is told the place, but PlaceObjectAtMe tells it our player's, +1BC1C0
+			ref->SetPosition(at);
 			if (a_atSpot) {
-				ref->SetPosition(RE::NiPoint3{ a_item.x, a_item.y, a_item.z });
 				ref->SetAngle(RE::NiPoint3{ 0.0f, 0.0f, a_item.angle });
 			}
 			return ref;
