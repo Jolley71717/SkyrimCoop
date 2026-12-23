@@ -205,6 +205,7 @@ namespace Minds
 			}
 			own.archetype = KindOf(base);
 			own.value = ValueOf(base);
+			own.strengthless = base->data.flags.any(RE::EffectSetting::EffectSettingData::Flag::kNoMagnitude);
 			return MindRules::Bounded(a_effect, own);
 		}
 
@@ -362,6 +363,13 @@ namespace Minds
 		ourId = 0;
 		npcs.clear();
 		nextLook = {};
+	}
+
+	void SpawnGone(const Protocol::NpcKey& a_key) { npcs.erase(a_key); }
+
+	void Left(std::uint32_t a_player)
+	{
+		std::erase_if(npcs, [&](const auto& a_entry) { return a_entry.first.IsSpawn() && a_entry.first.spawner == a_player; });
 	}
 
 	void ForgetWorld()

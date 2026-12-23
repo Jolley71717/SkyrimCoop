@@ -69,7 +69,12 @@ namespace MindRules
 		bool         always = false;
 		float        magnitude = 0.0f;
 		float        seconds = 0.0f;
+		bool         strengthless = false;  // its magic effect takes no strength (EffectSetting's flag kNoMagnitude)
 	};
+
+	// What the engine gives an effect that takes no strength as it makes it, whatever its item says: such an item says 0, as
+	// each paralysis of the game's own does (ValueModifierEffect's constructor, AE +5E6DD0, SE +5671F0).
+	inline constexpr float STRENGTHLESS = 1.0f;
 
 	// Of an effect no item here has (a player's own poison), at most this long at once: set anew while the word holds.
 	inline constexpr float MADE_SECONDS = 30.0f;
@@ -82,7 +87,7 @@ namespace MindRules
 		if (!Carried(a_own.archetype, a_own.value, a_own.seconds, a_own.always)) {
 			return std::nullopt;
 		}
-		a_effect.magnitude = (std::min)(a_effect.magnitude, std::fabs(a_own.magnitude));
+		a_effect.magnitude = a_own.strengthless ? STRENGTHLESS : (std::min)(a_effect.magnitude, std::fabs(a_own.magnitude));
 		a_effect.seconds = (std::min)(a_effect.seconds, a_own.seconds);
 		a_effect.left = (std::min)(a_effect.left, a_effect.seconds);
 		return a_effect;

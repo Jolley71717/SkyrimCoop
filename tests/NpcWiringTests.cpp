@@ -79,6 +79,13 @@ namespace
 		{ "void KillHook(", "KillPlaced(a_this,a_attacker," },
 		{ "void KillPlaced(", "NpcRules::DeadCountKept(before[i],*count)" },
 		{ "RE::BSEventNotifyControl ScriptsHook(", "if(made&&!NpcRules::TakesScripts(placing,placedCopyIds.Contains(made->GetFormID()))){" },
+		// A spawn's end, ours and a friend's: what was on its mind is not the next one's under its key.
+		{ "void OurIdGone(", "Minds::SpawnGone({a_id,ourId});" },
+		{ "void EndedSince(", "OurIdGone(a_key.id);" },
+		{ "void TendOurMade(", "if(gone){theDead.Ended(Key{it->first,ourId});OurIdGone(it->first);}" },
+		{ "void Scan(", "deletedSpawns.insert(it->first);theDead.Ended(it->first);OurIdGone(it->second.id);" },
+		{ "void Owners(", "for(constauto&key:a_msg.gone){if(key.spawner==ourId){continue;}health.erase(key);Minds::SpawnGone(key);" },
+		{ "void Mades(", "Minds::SpawnGone(made.key);LootSync::SpawnGone(made.key);" },
 		{ "bool Install()", "scriptsHooked=VtableHook::Slot<ScriptsFn>(RE::VTABLE_SkyrimVM[SCRIPTS_SINK].address(),1,&ScriptsHook," },
 	};
 }
@@ -94,6 +101,25 @@ TEST("npc wiring: the game's side asks the rules of a friend's NPC whose own is 
 			Test::Fail(__FILE__, __LINE__, std::string{ call.in } + " has no " + std::string{ call.what });
 		}
 	}
+}
+
+TEST("npc wiring: a player who left takes what was on their spawns' minds along")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / a_file)); };
+	CHECK(Body(read("net/Session.cpp"), "void OtherGone(").contains("Minds::Left(a_id);"));
+	const auto minds = read("game/Minds.cpp");
+	CHECK(Body(minds, "void Left(").contains("a_entry.first.IsSpawn()&&a_entry.first.spawner==a_player"));
+	CHECK(Body(minds, "void SpawnGone(").contains("npcs.erase(a_key);"));
+}
+
+TEST("npc wiring: whether an effect of the mind takes a strength is told by this game's own data")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto minds = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "Minds.cpp"));
+	CHECK(Body(minds, "std::optional<Protocol::MindEffect> Bound(").contains("own.strengthless=base->data.flags.any(RE::EffectSetting::EffectSettingData::Flag::kNoMagnitude);returnMindRules::Bounded("));
 }
 
 TEST("npc wiring: a call that is gone, or stands in another function, is seen")
