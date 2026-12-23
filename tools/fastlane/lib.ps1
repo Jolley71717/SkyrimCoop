@@ -257,6 +257,14 @@ function Test-SameThing([string]$command, [string]$reply) {
 }
 # For an id a thing just made here has: what had it before is gone (a freed stand-in's id is the next one given out).
 function Forget-Thing([string]$id) { [void]$script:known.Remove($id.ToUpperInvariant()) }
+# A line of a log names an id: another line than the one that named it before tells of another thing (a copy placed under a
+# freed one's id). The same line read again names the same thing, and what is known of it stays.
+$script:namedBy = @{}
+function Set-ThingFromLog([string]$id, [string]$line) {
+	$id = $id.ToUpperInvariant()
+	if ($script:namedBy[$id] -cne $line) { Forget-Thing $id }
+	$script:namedBy[$id] = $line
+}
 function Ask-Dev([string]$command) {
 	if (-not $script:dev) { return 'error: no game' }
 	if (-not $script:devUsed -or $script:devUsed.Elapsed.TotalSeconds -ge 10) {

@@ -632,7 +632,7 @@ try {
 			'log' {
 				$ls = Lines-Of $t[2]
 				$found = @($ls | Select-Object -Skip $windowFrom[$t[2]] | Where-Object { $_ -match $t[3] }) | Select-Object -Last 1
-				if ($found -and $found -match $t[3]) { $vars[$t[1]] = $Matches[1]; Write-Host "        $($t[1]) = $($Matches[1]) ($($t[2]))" }
+				if ($found -and $found -match $t[3]) { $vars[$t[1]] = $Matches[1]; Set-ThingFromLog $Matches[1] "$($t[2]) $found"; Write-Host "        $($t[1]) = $($Matches[1]) ($($t[2]))" }
 				else { Say 'FAIL' (Name-Of $line "log $($t[1])") "no line /$($t[3])/ in $($t[2])'s window"; $stopped = 'a value could not be read' }
 			}
 			'bot' {

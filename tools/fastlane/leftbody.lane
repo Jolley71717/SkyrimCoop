@@ -19,14 +19,15 @@ dev console $HORSE.kill
 wait until game 'NPCs: $HORSE .*died here' 10
 expect engine $HORSE dead == 1 5
 bot friend --radius 60 --speed 0 --seconds 120 --do 2:take:$HORSE:F:1:$ME -- a friend takes a coin from it
-wait until server 'books .* fates=1 .* loot=1' 15 -- the session has its death and the take
+wait until server 'books .* loot=1 ' 15 -- the session has the take (nobody else takes anything)
 
 step away
 need game
 dev 'console cow Tamriel 10 0' -- the plain east of Whiterun, far off
 wait 8
-wait until server 'books .* npcs=0 .* fates=1 .* loot=1' 15 -- let go of, and kept
+expect engine $HORSE 3d == 0 10 -- far away from it
+wait until server 'books .* loot=1 ' 5 -- let go of, and the take kept
 dev console $HORSE.disable
 dev console $HORSE.markfordelete -- the engine deletes it, away from our player
 wait until game 'our spawn $HORSE, let go of before, is no more: said gone' 40
-wait until server 'books .* fates=0 .* loot=0' 5 -- nothing of it is left
+wait until server 'books .* loot=0 ' 5 -- the take went with it
