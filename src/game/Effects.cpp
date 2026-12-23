@@ -340,7 +340,7 @@ namespace Effects
 		if (route == EffectRules::Route::kHere) {
 			return false;
 		}
-		if (EffectRules::TakesNpc(a_archetype, a_data.magnitude, Changes::NamesCreature(base), FormIds::IsRuntime(a_target->GetFormID()))) {
+		if (EffectRules::TakesNpc(a_archetype, a_data.magnitude, Changes::NamesCreature(base), FormIds::IsRuntime(a_target->GetFormID()), a_target->GetCurrentScene() != nullptr)) {
 			route = EffectRules::Route::kTake;
 		}
 		// Of a spell, enchantment or poison our player made (a run-time form): no other game has it, so it goes as what it is

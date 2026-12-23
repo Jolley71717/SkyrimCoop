@@ -4,6 +4,7 @@
 #include "game/ChangeRules.h"
 #include "game/EffectRules.h"
 #include "game/NpcSync.h"
+#include "game/PeaceRules.h"
 
 #include <atomic>
 #include <format>
@@ -20,7 +21,6 @@ namespace Changes
 	{
 		using Clock = ChangeRules::Clock;
 		using Key = Protocol::NpcKey;
-		using Do = ChangeRules::Hidden::Do;
 
 		constexpr std::size_t MAX_TOUCHED = 64;
 		constexpr std::size_t MAX_CHANGED = Protocol::MAX_CHANGED;
@@ -50,48 +50,93 @@ namespace Changes
 		std::set<Key>                         held;    // ours, out of the world by a script here
 		std::set<Key>                         ended;   // to say
 		std::set<Key>                         words;   // the others'
-		std::map<Key, ChangeRules::Hidden>    hidden;  // ours to show again
+		// One of ours kept unseen, and what of it was as it is before.
+		struct Hidden
+		{
+			RE::NiPointer<RE::NiAVObject> body;             // the 3D we culled
+			bool                          passes = false;   // nobody bumps into it: ours
+			bool                          blocked = false;  // it can't be activated: ours
+		};
+		std::map<Key, Hidden>            hidden;
+		PeaceRules::IdSet<MAX_CHANGED>   unseen;  // their ids, for the hooks
 		struct Counts
 		{
-			std::uint64_t said = 0, ended = 0, heard = 0, hidden = 0, shown = 0, struck = 0;
+			std::uint64_t said = 0, ended = 0, heard = 0, hidden = 0, shown = 0, unblocked = 0, struck = 0;
 		};
 		Counts counts;
-
-		// We hid it ourselves for a friend's game: no script of ours did.
-		bool HiddenByUs(const Key& a_key)
-		{
-			const auto it = hidden.find(a_key);
-			return it != hidden.end() && it->second.Ours();
-		}
 
 		RE::Actor* Find(const Key& a_key)
 		{
 			return a_key.IsSpawn() ? nullptr : RE::TESForm::LookupByID<RE::Actor>(a_key.id);
 		}
 
-		// The engine's own way out of the world and back, as a script's Disable and Enable: Actor's Disable (+6754E0 ID 37267,
-		// over +2F2D70 ID 19801) and Enable (+2F2840 ID 19800), which mark the change for a save themselves (+1E6480 ID 14646):
-		// after the Enable the form is saved as in the world.
-		void Make(const Key& a_key, RE::Actor* a_actor, Do a_do)
+		constexpr auto BLOCKED = static_cast<RE::ExtraFlags::Flag>(std::to_underlying(RE::ExtraFlags::Flag::kBlockActivate) |
+			std::to_underlying(RE::ExtraFlags::Flag::kBlockPlayerActivate) | std::to_underlying(RE::ExtraFlags::Flag::kBlockActivateText));
+
+		// Not drawn, not bumped into, not activated: all on what is loaded, and none of it asks for a change record (a script's
+		// BlockActivation asks for one itself, +A450A0, before it sets the flag, +1726C0). The cull bit is the 3D's own; a character
+		// touched by another one's passes it when its controller's flags hold bit 27 (+10976A0 reads it for the layer of characters,
+		// 0x1E, and takes the contact away). A 3D built anew comes without the first two: put on again each frame.
+		void Hide(const Key& a_key, RE::Actor* a_actor, Hidden& a_hidden)
 		{
-			if (a_do == Do::kHide) {
-				a_actor->Disable();
-				++counts.hidden;
-				logs::info("Changes: {:08X} out of our world while it is something else in a friend's game", a_key.id);
-			} else if (a_do == Do::kShow) {
-				a_actor->Enable(false);
-				++counts.shown;
-				logs::info("Changes: {:08X} back in our world", a_key.id);
+			const auto body = a_actor->Get3D();
+			if (body && a_hidden.body.get() != body) {
+				if (!a_hidden.body) {
+					++counts.hidden;
+					logs::info("Changes: {:08X} unseen here while it is something else in a friend's game", a_key.id);
+				}
+				a_hidden.body.reset(body);
 			}
+			if (body && !body->GetAppCulled()) {
+				body->SetAppCulled(true);
+			}
+			if (const auto controller = a_actor->GetCharController(); controller && controller->flags.none(RE::CHARACTER_FLAGS::kNoCharacterCollisions)) {
+				controller->flags.set(RE::CHARACTER_FLAGS::kNoCharacterCollisions);  // engine-direct: the engine only reads this bit, +10976A0
+				a_hidden.passes = true;
+			}
+			if (!a_hidden.blocked) {
+				// One a quest of ours has blocked already keeps its own.
+				const auto flags = a_actor->extraList.GetByType<RE::ExtraFlags>();
+				if (!flags || flags->flags.none(BLOCKED)) {
+					a_actor->extraList.SetExtraFlags(BLOCKED, true);
+					a_hidden.blocked = true;
+				}
+			}
+		}
+
+		void Unblock(RE::Actor* a_actor, Hidden& a_hidden)
+		{
+			if (std::exchange(a_hidden.blocked, false)) {
+				a_actor->extraList.SetExtraFlags(BLOCKED, false);
+			}
+		}
+
+		void Show(const Key& a_key, RE::Actor* a_actor, Hidden& a_hidden)
+		{
+			if (a_hidden.body) {
+				a_hidden.body->SetAppCulled(false);
+				a_hidden.body.reset();
+				++counts.shown;
+				logs::info("Changes: {:08X} seen here again", a_key.id);
+			}
+			if (!a_actor) {
+				a_hidden = {};
+				return;
+			}
+			if (const auto controller = a_actor->GetCharController(); controller && std::exchange(a_hidden.passes, false)) {
+				controller->flags.reset(RE::CHARACTER_FLAGS::kNoCharacterCollisions);  // engine-direct: the engine only reads this bit, +10976A0
+			}
+			Unblock(a_actor, a_hidden);
 		}
 
 		void ShowAll()
 		{
 			for (auto& [key, one] : hidden) {
-				if (const auto actor = Find(key)) {
-					Make(key, actor, one.Out(actor->IsDisabled()));
-				}
+				Show(key, Find(key), one);
+				NpcSync::Stand(key, false);
 			}
+			hidden.clear();
+			(void)unseen.Assign({});
 		}
 
 		bool ReadNames(const RE::EffectSetting* a_base)
@@ -173,7 +218,23 @@ namespace Changes
 			return std::nullopt;
 		}
 
-		// An effect lately on one we run, and it is out of the world: that effect's script did it.
+		// Whether a creature here remembers a_other (one placed as the game runs, beside our player).
+		bool Remembered(RE::Actor* a_other)
+		{
+			const auto lists = RE::ProcessLists::GetSingleton();
+			if (!lists) {
+				return false;
+			}
+			for (const auto& handle : lists->highActorHandles) {
+				const auto actor = handle.get();
+				if (actor && actor.get() != a_other && FormIds::IsRuntime(actor->GetFormID()) && ScriptHolding(actor.get(), a_other)) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		// Such an effect lately on one we run, it is out of the world and a creature remembers it: that effect's script did it.
 		void TendTouched(const SendFn& a_send, Clock::time_point a_now)
 		{
 			std::vector<RE::FormID> ids;
@@ -187,7 +248,8 @@ namespace Changes
 			for (const auto id : ids) {
 				const Key  key{ id, 0 };
 				const auto actor = Find(key);
-				if (!actor || !actor->IsDisabled() || actor->IsDeleted() || held.contains(key) || held.size() >= MAX_CHANGED || HiddenByUs(key) || NpcSync::RunnerOf(key) != ourId) {
+				if (!actor || actor->IsDeleted() || held.contains(key) || held.size() >= MAX_CHANGED || NpcSync::RunnerOf(key) != ourId ||
+					!ChangeRules::Changed(true, actor->IsDisabled(), actor->IsDead(), actor->IsDisabled() && Remembered(actor))) {
 					continue;
 				}
 				held.insert(key);
@@ -233,7 +295,6 @@ namespace Changes
 		held.clear();
 		ended.clear();
 		words.clear();
-		hidden.clear();
 		std::scoped_lock l{ touchedLock };
 		touched.clear();
 	}
@@ -249,22 +310,43 @@ namespace Changes
 			++counts.ended;
 		}
 		TendTouched(a_send, Clock::now());
-		for (const auto& key : words) {
-			hidden.try_emplace(key);
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		RE::NiPointer<RE::Actor> mount;
+		if (player) {
+			(void)player->GetMount(mount);
 		}
+		for (const auto& key : words) {
+			const auto actor = Find(key);
+			if (!actor || actor->IsPlayerRef()) {
+				continue;
+			}
+			if (ChangeRules::Unseen(true, actor->Is3DLoaded() && !actor->IsDeleted(), actor->IsDisabled(), mount.get() == actor)) {
+				const auto [it, fresh] = hidden.try_emplace(key);
+				Hide(key, actor, it->second);
+				if (fresh) {
+					NpcSync::Stand(key, true);
+				}
+			}
+		}
+		std::vector<std::uint32_t> ids;
 		for (auto it = hidden.begin(); it != hidden.end();) {
 			const auto actor = Find(it->first);
-			const bool word = words.contains(it->first);
-			if (actor && !actor->IsPlayerRef()) {
-				Make(it->first, actor, it->second.Look(word, actor->Is3DLoaded() && !actor->IsDeleted(), actor->IsDisabled()));
+			if (ChangeRules::Unseen(words.contains(it->first), actor && actor->Is3DLoaded() && !actor->IsDeleted(), actor && actor->IsDisabled(), mount && mount.get() == actor)) {
+				ids.push_back(it->first.id);
+				++it;
+				continue;
 			}
-			it = word ? std::next(it) : hidden.erase(it);
+			// Itself again, or its cell is let go of: nothing of ours goes with it. Hidden anew if it comes back meanwhile.
+			Show(it->first, actor, it->second);
+			NpcSync::Stand(it->first, false);
+			it = hidden.erase(it);
 		}
+		(void)unseen.Assign(ids);
 	}
 
 	void Heard(const Protocol::NpcChanged& a_msg)
 	{
-		if (!active || a_msg.key.IsSpawn()) {
+		if (!active || a_msg.key.IsSpawn() || FormIds::IsRuntime(a_msg.key.id)) {
 			return;
 		}
 		++counts.heard;
@@ -275,12 +357,21 @@ namespace Changes
 		}
 	}
 
-	void BeforeSave() { ShowAll(); }
+	void BeforeSave()
+	{
+		for (auto& [key, one] : hidden) {
+			if (const auto actor = Find(key)) {
+				Unblock(actor, one);  // the one thing of ours on what a save may write; the rest is on what is drawn alone
+				++counts.unblocked;
+			}
+		}
+	}
+
+	bool Unseen(std::uint32_t a_id) { return unseen.Contains(a_id); }
 
 	void ForgetWorld()
 	{
 		ShowAll();
-		hidden.clear();
 		for (const auto& key : held) {
 			NpcSync::Hold(key, false);
 			ended.insert(key);
@@ -314,7 +405,7 @@ namespace Changes
 			return;
 		}
 		const auto ref = a_target->GetTargetStatsObject();
-		if (!ref || ref->IsPlayerRef() || FormIds::IsRuntime(ref->GetFormID()) || (base->GetArchetype() != RE::EffectSetting::Archetype::kScript && !NamesCreature(base))) {
+		if (!ref || ref->IsPlayerRef() || FormIds::IsRuntime(ref->GetFormID()) || !NamesCreature(base)) {
 			return;
 		}
 		std::scoped_lock l{ touchedLock };
@@ -350,11 +441,16 @@ namespace Changes
 
 	std::string Describe()
 	{
-		std::string out = std::format("active={} said={} ended={} heard={} hidden={} shown={} struck={}", active ? 1 : 0, counts.said, counts.ended, counts.heard, counts.hidden,
-			counts.shown, counts.struck);
+		std::string out = std::format("active={} said={} ended={} heard={} hidden={} shown={} saves={} struck={}", active ? 1 : 0, counts.said, counts.ended, counts.heard, counts.hidden,
+			counts.shown, counts.unblocked, counts.struck);
 		const auto one = [&](std::string_view a_whose, const Key& a_key) {
 			const auto actor = Find(a_key);
-			out += std::format(" | {} npc={:08X} disabled={} byUs={}", a_whose, a_key.id, actor && actor->IsDisabled() ? 1 : 0, HiddenByUs(a_key) ? 1 : 0);
+			const auto body = actor ? actor->Get3D() : nullptr;
+			const auto controller = actor ? actor->GetCharController() : nullptr;
+			const auto flags = actor ? actor->extraList.GetByType<RE::ExtraFlags>() : nullptr;
+			out += std::format(" | {} npc={:08X} disabled={} drawn={} passes={} blocked={}", a_whose, a_key.id, actor && actor->IsDisabled() ? 1 : 0,
+				body && !body->GetAppCulled() ? 1 : 0, controller && controller->flags.any(RE::CHARACTER_FLAGS::kNoCharacterCollisions) ? 1 : 0,
+				flags && flags->flags.any(BLOCKED) ? 1 : 0);
 		};
 		for (const auto& key : held) {
 			one("ours", key);

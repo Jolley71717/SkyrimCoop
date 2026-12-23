@@ -74,6 +74,9 @@ namespace
 		// then, and no player fast travels that often.
 		TokenBucket tripBudget{ 4.0, 0.5 };
 		std::uint64_t tripsDropped = 0;
+		// NPCs taken from another game for our player's effect (ClaimWhy::kChange): a burst of 6, then one every 2 s (a staff is
+		// not cast faster at new ones for long). Past it refused: the effect is lost.
+		TokenBucket changeBudget{ 6.0, 0.5 };
 		// Heartbeats answered: a burst of twenty, then ten a second (the game sends a few a second at most).
 		TokenBucket heartbeats{ 20.0, 10.0 };
 		// Doors and mechanisms (docs/DESIGN.md, "Doors, locks and mechanisms"): reports of a reference's state, a burst of
@@ -1510,6 +1513,15 @@ void Server::Run()
 				for (const auto& claim : msg->claims) {
 					// Who ran it: a death in that game a moment after it lost the NPC still counts (NpcFates::DEATH_GRACE).
 					const auto was = npcs.Owner(claim.key);
+					if (!claim.key.IsSpawn() && FormIds::IsRuntime(claim.key.id)) {
+						continue;  // a number one game made as it ran, with no game named: in another it is somebody else
+					}
+					// One that is something else in its runner's game is that game's until it is itself again, whoever wants it.
+					if (was != a_peer.playerId && claim.why != Protocol::ClaimWhy::kRelease && claim.why != Protocol::ClaimWhy::kGone &&
+						(npcsChanged.contains(claim.key) || (claim.why == Protocol::ClaimWhy::kChange && !a_peer.changeBudget.Take(now)))) {
+						refused.owners.push_back({ claim.key, was });
+						continue;
+					}
 					switch (npcs.Claim(a_peer.playerId, claim, now)) {
 					case NpcBook::Outcome::kGranted:
 						changes.owners.push_back({ claim.key, a_peer.playerId });
@@ -1653,7 +1665,7 @@ void Server::Run()
 				std::map<std::uint32_t, Protocol::NpcHits> toRunners;
 				for (const auto& hit : msg->hits) {
 					auto route = fates.RouteHit(a_peer.playerId, npcs.Owner(hit.key), hit);
-					if (!route.refused && !peerOf(route.runner)) {
+					if (!route.refused && (npcsChanged.contains(hit.key) || !peerOf(route.runner))) {  // nobody is there to be hit
 						route.refused = Protocol::HitVerdict::kNobody;
 					}
 					if (!route.refused && !a_peer.hitBudget.Take(now)) {

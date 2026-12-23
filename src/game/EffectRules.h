@@ -183,11 +183,12 @@ namespace EffectRules
 	// An effect that is all its script's doing, and whose script turns its target into something else (a_namesCreature:
 	// Changes::NamesCreature): the Wabbajack takes one point of health by itself and does the rest only for its own game's
 	// player as the caster, so on a copy it is nothing and in the runner's game no more. A breath or a drain whose script calls
-	// up a creature besides goes as what it is. One made as its game ran (a_spawn) can't change hands: as before.
+	// up a creature besides goes as what it is. One made as its game ran (a_spawn) can't change hands, and one in a scene under
+	// way (a_scene) is not taken out of it: as before.
 	inline constexpr float SCRIPT_ALONE = 1.0f;
-	[[nodiscard]] constexpr bool TakesNpc(std::int32_t a_archetype, float a_magnitude, bool a_namesCreature, bool a_spawn)
+	[[nodiscard]] constexpr bool TakesNpc(std::int32_t a_archetype, float a_magnitude, bool a_namesCreature, bool a_spawn, bool a_scene)
 	{
-		return a_namesCreature && !a_spawn && (a_archetype == kScript || a_magnitude <= SCRIPT_ALONE);
+		return a_namesCreature && !a_spawn && !a_scene && (a_archetype == kScript || a_magnitude <= SCRIPT_ALONE);
 	}
 
 	[[nodiscard]] constexpr std::string_view RouteName(Route a_route)

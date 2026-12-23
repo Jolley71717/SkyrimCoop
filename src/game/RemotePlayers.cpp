@@ -1431,6 +1431,9 @@ namespace RemotePlayers
 			if (caster && !casterWatched && SpellRules::Judged(archetype) && NpcSync::RefusesCopyMagic(caster, archetype)) {
 				return false;
 			}
+			if (target && Changes::Unseen(target->GetFormID())) {
+				return false;  // it is something else in its runner's game: nobody is there
+			}
 			const bool harmful = base && base->data.flags.any(RE::EffectSetting::EffectSettingData::Flag::kHostile, RE::EffectSetting::EffectSettingData::Flag::kDetrimental);
 			// Friendly fire is off: our player's or their companions' spell, its blast, its burn and the hazard it leaves do
 			// nothing to a friend's companion, nor a friend's companion's to ours.

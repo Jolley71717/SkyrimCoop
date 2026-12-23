@@ -1195,9 +1195,10 @@ namespace Protocol
 		kRelease = 2,   // we let go of it (unloaded here, or our player went far): someone else's to claim
 		kFollower = 3,  // it follows our player: ours, unless it also follows its runner's player
 		kGone = 4,      // our spawn our engine deleted (a summon's end): let go of, and the others' copies go at once
-		kChange = 5,    // our player's effect turns it into something else, which its script does for its caster alone: ours at once
+		// 5 and 6 are another branch's
+		kChange = 7,    // our player's effect turns it into something else, which its script does for its caster alone: ours at once
 	};
-	inline constexpr std::uint8_t CLAIM_WHY_COUNT = 6;
+	inline constexpr std::uint8_t CLAIM_WHY_COUNT = 8;
 
 	struct NpcClaim
 	{

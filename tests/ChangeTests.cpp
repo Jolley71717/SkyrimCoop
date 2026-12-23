@@ -22,8 +22,6 @@ namespace
 	using MT = Protocol::MessageType;
 	using Why = Protocol::ClaimWhy;
 	using Protocol::NpcChanged;
-	using ChangeRules::Hidden;
-	using Do = Hidden::Do;
 
 	constexpr Protocol::NpcKey BANDIT{ 0x00012345, 0 };
 	constexpr Protocol::NpcKey WOLF_OF_1{ 0xFF000801, 1 };
@@ -69,13 +67,14 @@ namespace
 TEST("change rules: an effect that is all its script's, which names a creature, needs its NPC in the caster's game; a breath or a drain does not")
 {
 	using EffectRules::TakesNpc;
-	CHECK(TakesNpc(EffectRules::kValueModifier, 1.0f, true, false));  // the Wabbajack
-	CHECK(TakesNpc(EffectRules::kValueModifier, 0.0f, true, false));
-	CHECK(TakesNpc(EffectRules::kScript, 40.0f, true, false));
-	CHECK(!TakesNpc(EffectRules::kValueModifier, 50.0f, true, false));  // Fire Breath, whose script calls a wyrm up
-	CHECK(!TakesNpc(EffectRules::kValueModifier, 1.0f, false, false));
-	CHECK(!TakesNpc(EffectRules::kScript, 0.0f, false, false));  // Dragonrend: its runner's, as before
-	CHECK(!TakesNpc(EffectRules::kScript, 0.0f, true, true));    // another game's spawn can't change hands
+	CHECK(TakesNpc(EffectRules::kValueModifier, 1.0f, true, false, false));  // the Wabbajack
+	CHECK(TakesNpc(EffectRules::kValueModifier, 0.0f, true, false, false));
+	CHECK(TakesNpc(EffectRules::kScript, 40.0f, true, false, false));
+	CHECK(!TakesNpc(EffectRules::kValueModifier, 50.0f, true, false, false));  // Fire Breath, whose script calls a wyrm up
+	CHECK(!TakesNpc(EffectRules::kValueModifier, 1.0f, false, false, false));
+	CHECK(!TakesNpc(EffectRules::kScript, 0.0f, false, false, false));  // Dragonrend: its runner's, as before
+	CHECK(!TakesNpc(EffectRules::kScript, 0.0f, true, true, false));    // another game's spawn can't change hands
+	CHECK(!TakesNpc(EffectRules::kScript, 0.0f, true, false, true));  // in a scene under way
 	CHECK(EffectRules::RouteName(EffectRules::Route::kTake) == "take");
 }
 
@@ -83,38 +82,30 @@ TEST("change rules: a script's property names a creature by its type, whatever i
 {
 	CHECK(ChangeRules::NamesCreature("ActorBase"));
 	CHECK(ChangeRules::NamesCreature("actorbase"));
-	CHECK(ChangeRules::NamesCreature("Race"));
 	CHECK(ChangeRules::NamesCreature("LeveledActor"));
-	for (const auto other : { "", "Actor", "ObjectReference", "ActorBas", "ActorBases", "Spell", "Explosion" }) {
+	for (const auto other : { "", "Race", "Actor", "ObjectReference", "ActorBas", "ActorBases", "Spell", "Explosion" }) {
 		CHECK(!ChangeRules::NamesCreature(other));
 	}
 }
 
-TEST("change rules: an NPC is hidden once while the word holds and shown as it ends, in a save, and never when it was not we who hid it")
+TEST("change rules: an NPC is unseen while the word holds and it is loaded; not one our own game has out of the world, nor our player's mount")
 {
-	Hidden one;
-	CHECK(one.Look(true, false, false) == Do::kNothing);  // not in our loaded world: when it comes
-	CHECK(one.Look(true, true, false) == Do::kHide);
-	CHECK(one.Ours());
-	CHECK(one.Look(true, false, true) == Do::kNothing);
-	CHECK(one.Out(true) == Do::kShow);  // a save
-	CHECK(!one.Ours());
-	CHECK(one.Look(true, true, false) == Do::kHide);  // and hidden again after it
-	CHECK(one.Look(false, false, true) == Do::kShow);
-	CHECK(one.Look(false, false, true) == Do::kNothing);
-	CHECK(one.Out(true) == Do::kNothing);
+	using ChangeRules::Unseen;
+	CHECK(Unseen(true, true, false, false));
+	CHECK(!Unseen(false, true, false, false));
+	CHECK(!Unseen(true, false, false, false));  // its cell let go of: nothing of ours stays on it
+	CHECK(!Unseen(true, true, true, false));
+	CHECK(!Unseen(true, true, false, true));
+}
 
-	Hidden theirs;  // our own game's quest has it disabled
-	CHECK(theirs.Look(true, false, true) == Do::kNothing);
-	CHECK(theirs.Look(false, false, true) == Do::kNothing);
-	CHECK(theirs.Out(true) == Do::kNothing);
-
-	Hidden shown;  // our own game's script enables it meanwhile: left so
-	CHECK(shown.Look(true, true, false) == Do::kHide);
-	CHECK(shown.Look(true, true, false) == Do::kNothing);
-	CHECK(shown.Look(true, true, false) == Do::kNothing);
-	CHECK(shown.Look(false, true, false) == Do::kNothing);
-	CHECK(shown.Look(true, true, false) == Do::kHide);  // the next change is one more
+TEST("change rules: one out of the world is changed only after such an effect, alive, and remembered by a creature")
+{
+	using ChangeRules::Changed;
+	CHECK(Changed(true, true, false, true));
+	CHECK(!Changed(false, true, false, true));
+	CHECK(!Changed(true, false, false, true));
+	CHECK(!Changed(true, true, true, true));    // a body its script took away
+	CHECK(!Changed(true, true, false, false));  // a quest's own disable, a cloak's effect on it the while
 }
 
 TEST("change book: a claim for an effect that changes its target is granted over a fight, a follower and a hand-over just made; not of another's spawn")
@@ -135,7 +126,7 @@ TEST("change book: a claim for an effect that changes its target is granted over
 TEST("change messages: number, round trip, what is refused, and another load order's")
 {
 	static_assert(static_cast<std::uint8_t>(MT::kNpcChanged) == 225);
-	static_assert(static_cast<std::uint8_t>(Why::kChange) == 5);
+	static_assert(static_cast<std::uint8_t>(Why::kChange) == 7);
 	const NpcChanged msg{ .runner = 2, .key = BANDIT, .changed = true };
 	auto             bytes = Protocol::Encode(msg);
 	CHECK(Protocol::DecodeNpcChanged(bytes) == msg);
@@ -187,9 +178,9 @@ TEST("change server: the runner's word alone goes to the others and to a joiner,
 	CHECK(Changed(f, 4).empty());
 }
 
-TEST("change server: the NPC is back in every world as its runner leaves, lets go of it, or loses it")
+TEST("change server: the NPC is back in every world as its runner leaves or lets go of it")
 {
-	for (const int how : { 0, 1, 2 }) {
+	for (const int how : { 0, 1 }) {
 		Fixture f;
 		Join(f, 1);
 		Join(f, 2);
@@ -200,7 +191,7 @@ TEST("change server: the NPC is back in every world as its runner leaves, lets g
 		if (how == 0) {
 			f.fake->Drop(1);
 		} else {
-			Claim(f, how == 1 ? 1 : 2, how == 1 ? Why::kRelease : Why::kChange);
+			Claim(f, 1, Why::kRelease);
 		}
 		REQUIRE(f.fake->Settle());
 		CHECK((Changed(f, 2) == std::vector<NpcChanged>{ { .key = BANDIT } }));
@@ -208,6 +199,88 @@ TEST("change server: the NPC is back in every world as its runner leaves, lets g
 		REQUIRE(f.fake->Settle());
 		CHECK(Changed(f, 3).empty());
 	}
+}
+
+TEST("change server: one that is something else stays its runner's whoever asks, is not struck, and is anyone's again after")
+{
+	Fixture f;
+	Join(f, 1);
+	Join(f, 2);
+	Claim(f, 1, Why::kChange);
+	Say(f, 1, true);
+	Quiet(f, { 1, 2 });
+	const auto owner = [&](PeerId a_peer) {
+		std::optional<std::uint32_t> out;
+		for (const auto& sent : f.fake->TakeSent(a_peer)) {
+			if (Protocol::PeekType(sent.data) == MT::kNpcOwners) {
+				const auto msg = Protocol::DecodeNpcOwners(sent.data);
+				REQUIRE(msg);
+				for (const auto& one : msg->owners) {
+					if (one.key == BANDIT) {
+						out = one.owner;
+					}
+				}
+			}
+		}
+		return out;
+	};
+	for (const auto why : { Why::kChange, Why::kFollower, Why::kFight }) {
+		Claim(f, 2, why);
+		REQUIRE(f.fake->Settle());
+		CHECK(owner(2) == 1u);
+	}
+	f.fake->Deliver(2, Protocol::Encode(Protocol::NpcHits{ .hits = { { .key = BANDIT, .seq = 1, .points = 5.0f } } }));
+	REQUIRE(f.fake->Settle());
+	for (const auto& sent : f.fake->TakeSent(1)) {
+		CHECK(Protocol::PeekType(sent.data) != MT::kNpcHits);
+	}
+	Say(f, 1, false);
+	Claim(f, 2, Why::kChange);
+	REQUIRE(f.fake->Settle());
+	CHECK(owner(2) == 2u);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcHits{ .hits = { { .key = BANDIT, .seq = 1, .points = 5.0f } } }));
+	REQUIRE(f.fake->Settle());
+	bool struck = false;
+	for (const auto& sent : f.fake->TakeSent(2)) {
+		struck = struck || Protocol::PeekType(sent.data) == MT::kNpcHits;
+	}
+	CHECK(struck);
+}
+
+TEST("change server: claims for changes past their budget are refused, and a run-time number with no game named is nobody's")
+{
+	Fixture f;
+	Join(f, 1);
+	Join(f, 2);
+	Protocol::NpcClaims have, change;
+	for (std::uint32_t i = 0; i < 12; ++i) {
+		have.claims.push_back({ { 0x00020000 + i, 0 }, Why::kHave });
+		change.claims.push_back({ { 0x00020000 + i, 0 }, Why::kChange });
+	}
+	have.claims.push_back({ { 0xFF000801, 0 }, Why::kHave });
+	f.fake->Deliver(1, Protocol::Encode(have));
+	REQUIRE(f.fake->Settle());
+	const auto owned = [&](PeerId a_peer, std::uint32_t a_owner) {
+		std::size_t out = 0;
+		for (const auto& sent : f.fake->TakeSent(a_peer)) {
+			if (Protocol::PeekType(sent.data) == MT::kNpcOwners) {
+				const auto msg = Protocol::DecodeNpcOwners(sent.data);
+				REQUIRE(msg);
+				for (const auto& one : msg->owners) {
+					CHECK(one.key.id != 0xFF000801);
+					out += one.owner == a_owner ? 1 : 0;
+				}
+			}
+		}
+		return out;
+	};
+	CHECK(owned(1, 1) == 12u);
+	(void)f.fake->Take(2);
+	f.fake->Deliver(2, Protocol::Encode(change));
+	REQUIRE(f.fake->Settle());
+	const auto taken = owned(2, 2);
+	CHECK(taken >= 6u);
+	CHECK(taken < 10u);
 }
 
 TEST("bot flags: --do takes an NPC changed, and a claim for it")

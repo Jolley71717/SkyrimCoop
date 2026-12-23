@@ -12,8 +12,9 @@
 // that remembers it, and brings the NPC back where that creature is when its time is up or the caster strikes it.
 // - The caster's game runs the NPC for it (Effects: Route::kTake), so the script runs on the real one, for its own player.
 // - While the NPC is out of the world there, that game goes on running it (NpcSync::Hold) and says so (kNpcChanged); the others
-//   take theirs out of the world too, by the engine's own Disable, and put it back by its Enable: as the word ends or its game
-//   leaves, before every save and load, and as the session ends. The creature is shared as any NPC a script places.
+//   keep theirs in the world but unseen: not drawn, not in anybody's way, not to be activated, struck or cast on, and standing
+//   where it is, until the word ends or that game leaves. It is never disabled: a disable is a change the save keeps, and an NPC
+//   whose cell is let go of meanwhile would be gone for good. The creature is shared as any NPC a script places.
 // - A friend's blow on the creature brings the NPC back as the caster's would (Struck).
 //
 // Main thread, but where said.
@@ -26,12 +27,14 @@ namespace Changes
 	void Frame(const SendFn& a_send);
 	void Heard(const Protocol::NpcChanged& a_msg);
 	void Clear();
-	// SKSE's kSaveGame: every NPC we took out of the world is back in it for the save; the next frames take them out again.
+	// SKSE's kSaveGame: nothing of ours is on an unseen NPC for the save; the next frame puts it on again.
 	void BeforeSave();
+	// Whether that NPC is unseen here. Any thread.
+	[[nodiscard]] bool Unseen(std::uint32_t a_id);
 	// A load or a new game, before it.
 	void ForgetWorld();
 
-	// Whether an effect's script names a creature or a race. Any thread.
+	// Whether an effect's script names a creature. Any thread.
 	[[nodiscard]] bool NamesCreature(const RE::EffectSetting* a_base);
 	// An effect took hold on an actor here (the magic target hook). Any thread.
 	void Touched(RE::MagicTarget* a_target, const RE::MagicTarget::AddTargetData& a_data);

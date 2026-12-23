@@ -18,10 +18,11 @@ namespace ChangeRules
 	// How long our player's effect waits for its target to be ours.
 	inline constexpr auto TAKE_WAIT = 3s;
 
-	// A script's property that names a creature or a kind of body: its effect makes its target into one.
+	// A script's property that names a creature: its effect makes its target into one. A race is no sign: many scripts have one
+	// only to leave that race out.
 	[[nodiscard]] constexpr bool NamesCreature(std::string_view a_type)
 	{
-		constexpr std::string_view NAMES[] = { "actorbase", "leveledactor", "race" };
+		constexpr std::string_view NAMES[] = { "actorbase", "leveledactor" };
 		const auto                 same = [](std::string_view a_one, std::string_view a_lower) {
 			if (a_one.size() != a_lower.size()) {
 				return false;
@@ -42,43 +43,18 @@ namespace ChangeRules
 		return false;
 	}
 
-	// A real NPC of ours out of the world while another game's script has it changed: disabled by us and enabled again by us,
-	// and only then. One our own game disabled is not ours to show, and one our own game showed again is not hidden twice.
-	class Hidden
+	// Whether an NPC of ours that another game has changed is kept unseen here. It stays in our world all the while: never
+	// disabled, so nothing of this is in a save, and a cell let go of takes no more with it than any other. a_disabled: our own
+	// game has it out of the world. a_ridden: our player sits on it, and would sit on nothing.
+	[[nodiscard]] constexpr bool Unseen(bool a_word, bool a_loaded, bool a_disabled, bool a_ridden)
 	{
-	public:
-		enum class Do : std::uint8_t
-		{
-			kNothing,
-			kHide,
-			kShow,
-		};
+		return a_word && a_loaded && !a_disabled && !a_ridden;
+	}
 
-		// a_word: the session has it changed; a_here: it stands in our loaded world; a_disabled: as the engine has it.
-		[[nodiscard]] Do Look(bool a_word, bool a_here, bool a_disabled)
-		{
-			if (!a_word) {
-				left = false;
-				return Out(a_disabled);
-			}
-			if (ours && !a_disabled) {
-				ours = false;
-				left = true;
-			}
-			if (ours || left || !a_here || a_disabled) {
-				return Do::kNothing;
-			}
-			ours = true;
-			return Do::kHide;
-		}
-
-		// Before a save, a load, and as the session ends: back in the world, to be hidden anew by the next Look, if any.
-		[[nodiscard]] Do Out(bool a_disabled) { return std::exchange(ours, false) && a_disabled ? Do::kShow : Do::kNothing; }
-
-		[[nodiscard]] bool Ours() const { return ours; }
-
-	private:
-		bool ours = false;
-		bool left = false;
-	};
+	// Whether an NPC of ours is one changed by a script here: an effect that makes its target into something was on it just now
+	// (a_touched), it is out of the world and not dead, and a creature's script remembers it, to bring it back.
+	[[nodiscard]] constexpr bool Changed(bool a_touched, bool a_disabled, bool a_dead, bool a_remembered)
+	{
+		return a_touched && a_disabled && !a_dead && a_remembered;
+	}
 }
