@@ -10,6 +10,8 @@
 #                                                                  the trial picture (the picture is taken by your own means); 0: back
 #   RIG_TOOLS=... bash players.sh <scene> [host|vm]                both (or one) to their places, dressed and posed; the
 #                                                                  host sets hour, weather and creature; then says READY
+#   RIG_TOOLS=... bash players.sh run <scene> <scene> ...          the whole shoot in one command: at each scene both hold still
+#                                                                  until the camera PC's player has come and left again
 #   RIG_TOOLS=... bash players.sh out [host|vm]                    last of all, that game closed: its ShootCam.token removed, and said so
 #   RIG_TOOLS=... bash players.sh rest                             pads let go, hour and weather given back
 # It reads out/players-<scene>.txt beside it (shoot.js write makes them). NO SAVE IS LOADED OR MADE: a console line that saves,
@@ -32,6 +34,7 @@ lists() {
 		$2 == "tgm" || ($2 == "set" && ($3 == "timescale" || $3 == "gamehour")) { next }
 		$2 ~ /^player\.(additem|equipitem|addspell|equipspell|cast)$/ { id($3); next }
 		$2 ~ /^player\.(setpos|setangle|removeallitems)$/ { next }
+		$2 ~ /^[0-9A-Fa-f]+\.disable$/ { sub(/\.disable$/, "", $2); id($2); next }  # people or triggers that stand there, in this unsaved game only
 		{ print "unknown console line: " $0 }' | sort -u)
 	[ -z "$bad" ] || { echo "STOP: the lists hold what not every player has, or a line this script does not know:"; echo "$bad"; return 1; }
 	echo "the lists hold only the base game's own ($(grep -c . "$HERE/ids.txt") ids known)"
@@ -149,7 +152,21 @@ play() {  # play <file> [who]
 		one "$who" "$what"; [ "$wait" = 0 ] || sleep "$wait"
 	done 3<"$1"
 }
-case ${1:-} in new | check | look | [1-9] | 1[0-9]) case "${2:-}${3:-}" in host*) ;; *) open_way ;; esac ;; esac
+# hold <list>: until the camera PC's player was at its place in that scene and is away again (5 minutes at most)
+bram() {  # bram <x> <y> <z>: here | away
+	send host standins | grep -oE ' at=\([-0-9.]+,[-0-9.]+,[-0-9.]+\)' | tr -d ' at=()' | awk -F, -v x="$1" -v y="$2" -v z="$3" '($1-x)^2 + ($2-y)^2 + ($3-z)^2 < 22500 { h = 1 } END { print h ? "here" : "away" }'
+}
+hold() {
+	local x y z i seen=0 gone=0 r
+	read -r x y z < <(tr -d '\r' <"$1" | awk -F'\t' '$1 == "expect" && $2 == "amd" { print $3 }')
+	for i in $(seq 1 "${HOLD:-300}"); do
+		r=$(bram "$x" "$y" "$z")
+		if [ "$r" = here ]; then seen=1; gone=0; elif [ $seen = 1 ]; then gone=$((gone + 1)); [ $gone -ge 2 ] && return; fi
+		sleep 1
+	done
+	say "the camera PC's player $([ $seen = 1 ] && echo 'did not leave' || echo 'never came'): going on"
+}
+case ${1:-} in new | check | look | run | [1-9] | [123][0-9]) case "$1${2:-}${3:-}" in run*) open_way ;; ${1}host*) ;; *) open_way ;; esac ;; esac
 case ${1:-} in
 ports)
 	heard 7795 && stop "port 7795 is taken on this PC"
@@ -173,6 +190,15 @@ out)
 		else r=$(vmssh "if (Get-Process SkyrimSE -ErrorAction SilentlyContinue) { 'game runs' } else { Remove-Item -LiteralPath '$VM_SKSE/ShootCam.token' -ErrorAction SilentlyContinue; if (Test-Path -LiteralPath '$VM_SKSE/ShootCam.token') { 'there' } else { 'gone' } }" | tr -d '\r'); fi
 		say "$w: ShootCam.token $r"; [ "$r" = gone ] || exit 3
 	done ;;
-[1-9] | 1[0-9]) f="$HERE/out/players-$1.txt"; [ -f "$f" ] || { say "no $f"; exit 2; }; for w in ${2:-host vm}; do fit "$w"; done; play "$f" "${2:-}"; for w in ${2:-host vm}; do fit "$w"; done; say "READY scene $1" ;;
+run)  # the whole shoot: each scene's places, then nobody moves until the camera PC's player has come and gone
+	shift; [ $# -gt 0 ] || { say 'run <scene> ...'; exit 2; }
+	for n in "$@"; do [ -f "$HERE/out/players-$n.txt" ] || { say "no list for $n"; exit 2; }; done
+	for w in host vm; do fit "$w"; done
+	for n in "$@"; do
+		f="$HERE/out/players-$n.txt"; play "$f" host & a=$!; play "$f" vm & b=$!; wait "$a" "$b"
+		for w in host vm; do fit "$w"; done
+		say "READY scene $n"; hold "$f"
+	done; say "ALL SCENES DONE" ;;
+[1-9] | [123][0-9]) f="$HERE/out/players-$1.txt"; [ -f "$f" ] || { say "no $f"; exit 2; }; for w in ${2:-host vm}; do fit "$w"; done; play "$f" "${2:-}"; for w in ${2:-host vm}; do fit "$w"; done; say "READY scene $1" ;;
 *) sed -n '2,24p' "$0"; exit 2 ;;
 esac
