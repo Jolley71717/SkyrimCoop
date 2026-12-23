@@ -395,7 +395,9 @@ them out again, `Plugins.txt` byte for byte:
 | 3 | a second game in the same session, a new world, level 30: the same enemies as the first met, of the plugin's list and of the list that game alone has changed |
 
 Each pick of the plugin's list carries as much gold as its number, so `loot inv` says what was rolled in a build that has
-no `rolls` command: `-Old` runs it against 0.3.0, where parts 1 and 3 are to fail. Before it: no game running, Steam up,
+no `rolls` command: `-Old` runs it against 0.3.0, where parts 1 and 3 are to fail. It asks the same two questions of
+each game it starts (above, "Before a run"), so 0.3.0, which cannot keep achievements from the user, is stopped there now.
+Before it: no game running, Steam up,
 `bDevChannel = true`, `bSteam = false`, no `sPassword`, and the build of `-Bin` installed. It loads, writes and deletes no save;
 an autosave the game made of the lane's worlds is named at the end.
 
