@@ -418,6 +418,7 @@ namespace Bodies
 			const auto actor = NpcSync::ActorOf(a_rest.key);
 			if (!actor || !actor->Is3DLoaded() || !actor->IsDead()) {
 				deadSince.erase(a_rest.key);
+				inView.erase(a_rest.key);
 				return false;
 			}
 			const auto [cell, worldspace] = SpaceOf(actor.get());
