@@ -188,6 +188,7 @@ foreach ($raw in [IO.File]::ReadAllLines((Resolve-Path $path))) {
 	$body, $label = Split-Label $raw
 	$t = Split-Words $body
 	if ($null -eq $t) { Write-Host "$path`:$ln`: a quote is not closed"; $bad++; continue }
+	if ($t[0] -eq 'dev' -and $label -eq '' -and $raw -match '\s$') { Write-Host "$path`:$ln`: a dev line ends in a blank: a value that went missing (a `$NAME swallowed as the lane was written)?"; $bad++; continue }
 	$why = Test-Line $t
 	if ($why) { Write-Host "$path`:$ln`: $why"; $bad++; continue }
 	if ($t[0] -eq 'title' -or $t[0] -eq 'server') {

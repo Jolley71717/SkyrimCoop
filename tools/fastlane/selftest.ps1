@@ -300,6 +300,10 @@ expect engine 14 3d ==
 frobnicate the game
 "@
 	Test-Case 'a lane that does not read is exit 2' @($bad, '-Check') 2 @('does not read')
+	$blank = Write-Lane 'blank' "title a value swallowed as the lane was written`nstep one`nneed game`ndev drops ref "
+	Test-Case 'a dev line that ends in a blank is refused' @($blank, '-Check') 2 @('blank\.lane:4: a dev line ends in a blank')
+	$whole = Write-Lane 'whole' "title the same with its value, and a label after two blanks`nstep one`nneed game`ndev drops ref 12345678`ndev drops  -- what it says"
+	Test-Case 'and one that does not is taken' @($whole, '-Check') 0
 
 	# No game (nothing on the dev channel's port): the bot and server checks run, the game's are SKIP, exit 0.
 	$free = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $free.Start(); $nothing = $free.LocalEndpoint.Port; $free.Stop()

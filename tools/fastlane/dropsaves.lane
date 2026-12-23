@@ -104,6 +104,8 @@ expect reply '^lying=1 .*base=0001397E count=1 health=1\.60 ench=00045D58 charge
 
 step inside
 need game
+bot taker --radius 900 --seconds 500 --do 75:takedrops:on -- in from the start (it knows only of drops made while it is in), and takes what our player dropped later on
+wait until bot:taker 'welcomed as player ([0-9]+)' 15
 dev console player.additem 0005ACE5 3 -- set-up
 wait 1
 set STEEL 'drops drop 5ACE5 3' 'ref=([0-9A-F]{8})'
@@ -124,8 +126,7 @@ dev drops list
 expect reply 'base=0005ACE5 count=3 [^|]*copy=[0-9A-F]{8} blocked=1' -- loaded in the same session: it lies there
 dev drops made 5ACE5
 expect reply ' here=1 out=' -- and is there once, as the session's copy
-bot taker --radius 900 --seconds 500 --do 5:takedrops:on -- a friend comes in after the save, and takes what our player dropped
-wait until bot:taker 'gone to player [0-9]+ \(ours\)' 60
+wait until bot:taker 'gone to player [0-9]+ \(ours\)' 90 -- after the save, the friend takes it
 wait 3
 dev drops made 5ACE5
 expect reply ' here=0 out='
@@ -327,6 +328,7 @@ dev drops ref $TRIP
 expect reply 'inworld=0'
 dev drops made 5AD93
 expect reply ' here=1 out=' -- the session's copy
+set BACK 'drops' 'cameBack=([0-9]+)'
 dev savenow on
 dev travel go 16232 -- the game's own fast travel, far from it
 wait until game 'Save: saving .Autosave' 60 -- the game's own autosave as our player travels
@@ -335,6 +337,8 @@ dev savenow off
 wait 8
 expect engine 14 3d == 1 60
 expect engine 14 x < 9000 -- our player is far off
+dev drops
+expect reply ' away=[1-9]' -- the session's copy went with its cell, and is remembered
 dev drops list
 expect reply 'base=0005AD93 count=2 .*copy=none' -- it lies where it was dropped
 dev console save SkyrimCoopLaneLiesL
@@ -346,6 +350,7 @@ dev console coc RiverwoodBridge
 wait 8
 expect engine 14 3d == 1 60
 dev drops
+expect reply ' cameBack=(?!$BACK$)[0-9]+$' -- it came back with its cell, and was taken out
 dev drops made 5AD93
 expect reply ' here=1 out=' -- the session's copy, and not the one from before beside it
 
@@ -364,6 +369,9 @@ dev console load SkyrimCoopLaneLiesL
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 5
+dev drops
+expect reply ' away=[1-9]' -- the save names the copy that went with its cell
+set BACK 'drops' 'cameBack=([0-9]+)'
 set NEAR 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005AD93' -- at our player's feet
 dev use $NEAR
 wait 3
@@ -375,6 +383,7 @@ dev console coc RiverwoodBridge -- where it first lay
 wait 8
 expect engine 14 3d == 1 60
 dev drops
+expect reply ' cameBack=(?!$BACK$)[0-9]+$' -- it came back with its cell, and was taken out
 dev drops made 5AD93
 expect reply ' here=0 out=' -- nothing of it stands there still
 dev console coc WarehouseBookshelves -- set-up for the next step

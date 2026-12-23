@@ -419,6 +419,7 @@ namespace DropSync
 			if (!ref) {
 				return nullptr;
 			}
+			away.Forget(ref->GetFormID());  // an ID freed and given anew: this one is no copy that went
 			if (a_made) {
 				a_made(ref);
 			}
@@ -503,6 +504,15 @@ namespace DropSync
 			return changes && changes->IsFormIDInUse(a_id);  // +618130
 		}
 
+		// A copy no longer in our world: looked for from now on, for it comes back when its cell loads. One freed altogether never
+		// does, and its ID may be the next one the game gives, to an item of our player's too: never taken for it.
+		void WentAway(RE::FormID a_id, RE::FormID a_base)
+		{
+			if (a_id != 0 && (Ref(a_id, a_base) || (!RE::TESForm::LookupByID(a_id) && InChanges(a_id)))) {
+				away.Add(a_id, a_base);
+			}
+		}
+
 		// What a copy that went with its cell is now.
 		Retire::Lost::Look LookAtAway(const Retire::Lost::Body& a_body)
 		{
@@ -539,7 +549,7 @@ namespace DropSync
 			for (auto it = graveyard.begin(); it != graveyard.end();) {
 				const auto ref = Ref(it->id, it->base);
 				if (!ref) {
-					away.Add(it->id, it->base);  // its cell unloaded first (one freed altogether is forgotten at the next look)
+					WentAway(it->id, it->base);  // its cell unloaded first
 					it = graveyard.erase(it);
 					continue;
 				}
@@ -593,15 +603,25 @@ namespace DropSync
 			if (returns.empty() || !LocalPlayer::InWorld()) {
 				return;
 			}
-			for (auto& back : std::exchange(returns, {})) {
-				if (const auto copy = Ref(back.copy, back.item.base); copy && InWorld(copy)) {
+			const auto backs = std::exchange(returns, {});
+			// Those gone with their cell, not to stand beside ours when that loads: all of them before the first is placed, as a
+			// placed one may get an ID a later one had.
+			for (const auto& back : backs) {
+				if (const auto copy = Ref(back.copy, back.item.base); !copy || !InWorld(copy)) {
+					WentAway(back.copy, back.item.base);
+				}
+			}
+			std::vector<RE::FormID> given;  // the IDs of those placed here: no later one's copy
+			for (const auto& back : backs) {
+				if (const auto copy = Ref(back.copy, back.item.base); copy && InWorld(copy) && std::ranges::find(given, back.copy) == given.end()) {
 					NoteThread("a copy made our own again");
 					copy->SetActivationBlocked(false);
 				} else {
-					away.Add(back.copy, back.item.base);  // gone with its cell: not to stand beside ours when that loads
 					float      distance = 0;
 					const bool nearby = SameSpace(back.item, distance) && distance <= DropRules::PLACE_WITHIN;
-					if (!PlaceItem(back.item, nearby)) {
+					if (const auto ref = PlaceItem(back.item, nearby); ref) {
+						given.push_back(ref->GetFormID());
+					} else {
 						logs::warn("Drops: an item of ours ({:08X} x {}) could not be given back to our world after the session (this game lacks it)", back.item.base,
 							back.item.count);
 						continue;
@@ -635,7 +655,6 @@ namespace DropSync
 			savedOut.push_back(DropRules::OURS_FROM_HERE);
 			const auto made = [&](RE::TESObjectREFR* a_ref) {
 				const auto base = a_ref->GetBaseObject();
-				away.Forget(a_ref->GetFormID());
 				std::erase_if(savedOut, [&](const auto& a_named) { return a_named.first == a_ref->GetFormID(); });  // an ID freed and given anew is ours now
 				forSave.emplace_back(a_ref->GetFormID(), base ? base->GetFormID() : 0);
 				savedOut.push_back(forSave.back());
@@ -758,6 +777,7 @@ namespace DropSync
 				++counts.namedBy[static_cast<std::size_t>(by)];
 				if (event.ref != 0) {
 					reported.Named(event.ref);  // one reported under this ID was picked up since: its offer takes nothing here
+					away.Forget(event.ref);      // and it is our player's, whatever had the ID before
 				}
 				const auto ref = event.ref != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(event.ref) : nullptr;
 				if (event.lent != 0 && ref && FormIds::IsRuntime(event.ref)) {
@@ -923,7 +943,7 @@ namespace DropSync
 				}
 				if (const auto copy = Ref(it->second, drop->base); !copy || !InWorld(copy)) {
 					++counts.lost;  // its cell unloaded with it, or something took it out: placed again when wanted
-					away.Add(it->second, drop->base);
+					WentAway(it->second, drop->base);
 					it = copies.erase(it);
 					continue;
 				}
@@ -945,7 +965,6 @@ namespace DropSync
 						ref->SetActivationBlocked(true);
 						copies[id] = ref->GetFormID();
 						copyBases[ref->GetFormID()] = drop.base;
-						away.Forget(ref->GetFormID());
 						++counts.placed;
 					} else {
 						++counts.unplaceable;
