@@ -241,21 +241,48 @@ TEST("key maker: the newest key wanted is the one made, off this thread, and wan
 		}
 		return a_keys.Ready();
 	};
-	KeyMaker keys;
+	// A key's making lasts until the test lets it go on (20 s at most), not for as long as many rounds take on this machine.
+	struct Held
+	{
+		std::atomic<bool> goOn{ false };
+		std::atomic<int>  begun{ 0 };
+		std::atomic<int>  over{ 0 };
+	};
+	const auto held = std::make_shared<Held>();
+	const auto derive = [held](std::string_view a_password, std::span<const std::uint8_t> a_salt, std::uint32_t a_rounds) {
+		++held->begun;
+		const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		while (!held->goOn && std::chrono::steady_clock::now() < until) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		auto key = JoinProof::DeriveKey(a_password, a_salt, a_rounds);
+		++held->over;
+		return key;
+	};
+	KeyMaker keys{ derive };
 	CHECK(!keys.Ready());
-	keys.Want("first", salt, 200000);
+	keys.Want("first", salt, 1000);
 	CHECK(!keys.Ready());
 	keys.Want("second", salt, 1000);
 	keys.Want("third", salt, 1000);
+	CHECK(!keys.Ready());
+	CHECK(held->over == 0);
+	held->goOn = true;
 	REQUIRE(wait(keys));
+	CHECK(held->begun == 2);  // the second was never made
 	CHECK(keys.Get() == JoinProof::DeriveKey("third", salt, 1000));
 	keys.Want("third", salt, 1000);
 	CHECK(keys.Ready());
+	held->goOn = false;
 	keys.Want("third", salt, 1001);
 	CHECK(!keys.Ready());
+	held->goOn = true;
 	REQUIRE(wait(keys));
 	CHECK(keys.Get() == JoinProof::DeriveKey("third", salt, 1001));
-	KeyMaker{}.Want("dropped", salt, 200000);  // still being made as it goes
+	held->goOn = false;
+	KeyMaker{ derive }.Want("dropped", salt, 1000);  // still being made as it goes: nobody waits for it
+	CHECK(held->over == 3);
+	held->goOn = true;
 }
 
 TEST("guess pace: a few wrong ones are free, then each waits longer, to a limit; another source waits for none of it")
@@ -288,23 +315,37 @@ TEST("guess pace: a few wrong ones are free, then each waits longer, to a limit;
 
 TEST("password: its key is made beside the server's loop, and who answers meanwhile waits and gets in")
 {
+	// The making lasts until the test lets it go on (20 s at most), whatever the machine: millions of rounds instead can take
+	// longer than the job has in the coverage build, which optimizes nothing.
 	auto options = With("sweetroll");
-	options.passwordRounds = 8000000;  // seconds of work
+	auto goOn = std::make_shared<std::atomic<bool>>(false);
+	auto over = std::make_shared<std::atomic<bool>>(false);
+	options.deriveKey = [goOn, over](std::string_view a_password, std::span<const std::uint8_t> a_salt, std::uint32_t a_rounds) {
+		const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		while (!*goOn && std::chrono::steady_clock::now() < until) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		*over = true;
+		return JoinProof::DeriveKey(a_password, a_salt, a_rounds);
+	};
 	Fixture    f{ options };
 	const auto bob = Fixture::MakeHello("Bob", 0xB0B);
 	f.fake->Connect(1);
 	f.fake->Deliver(1, Protocol::Encode(bob));
-	const auto challenge = f.Challenged(1, std::chrono::milliseconds(700));
+	const auto challenge = f.Challenged(1, std::chrono::seconds(10));
 	REQUIRE(challenge);
-	CHECK(challenge->rounds == 8000000);
 	f.fake->Deliver(1, Fixture::Proved(bob, *challenge, "sweetroll"));
+	CHECK(f.fake->Settle(std::chrono::seconds(5)));
+	CHECK(!*over);  // challenged, and the answer heard, with the key still being made
+	CHECK(Welcomes(f, 1) == 0u);
+	*goOn = true;
 	CHECK(f.fake->WaitFor(1, Fixture::Type(MT::kWelcome)));
 }
 
 TEST("password: after a few wrong ones a place's answers wait their turn, and a friend from there gets in all the same")
 {
 	auto options = With("sweetroll");
-	options.guessWait = std::chrono::milliseconds(400);
+	options.guessWait = std::chrono::milliseconds(1500);  // well over what the three knocks below take
 	Fixture          f{ options };
 	constexpr PeerId FRIEND = 50;
 	constexpr PeerId ELSEWHERE = 51;
@@ -339,25 +380,27 @@ TEST("password: one connection is asked a few times, not as often as it likes")
 TEST("password: the time for the hello begins again with the first challenge, and with no later one")
 {
 	auto options = With("sweetroll");
-	options.helloTimeout = std::chrono::milliseconds(600);
+	options.helloTimeout = std::chrono::milliseconds(2000);
 	Fixture    f{ options };
 	const auto bob = Fixture::MakeHello("Bob", 0xB0B);
 	f.fake->Connect(1);
-	std::this_thread::sleep_for(std::chrono::milliseconds(400));
+	std::this_thread::sleep_for(std::chrono::milliseconds(1200));
 	f.fake->Deliver(1, Protocol::Encode(bob));
 	const auto challenge = f.Challenged(1);
 	REQUIRE(challenge);
-	std::this_thread::sleep_for(std::chrono::milliseconds(400));  // a loading screen: 800 ms since the connect
+	std::this_thread::sleep_for(std::chrono::milliseconds(1200));  // a loading screen: 2.4 s since the connect
 	f.fake->Deliver(1, Fixture::Proved(bob, *challenge, "sweetroll"));
 	CHECK(f.fake->WaitFor(1, Fixture::Type(MT::kWelcome), std::chrono::seconds(5)));
 
 	f.fake->Connect(2);
 	f.fake->Deliver(2, Protocol::Encode(bob));
 	REQUIRE(f.Challenged(2));
-	std::this_thread::sleep_for(std::chrono::milliseconds(400));
+	std::this_thread::sleep_for(std::chrono::milliseconds(1700));
+	const auto again = std::chrono::steady_clock::now();
 	f.fake->Deliver(2, Protocol::Encode(bob));  // asks for another
 	REQUIRE(f.Challenged(2));
-	CHECK(f.fake->WaitDisconnected(2, std::chrono::milliseconds(390)));
+	CHECK(f.fake->WaitDisconnected(2));
+	CHECK(std::chrono::steady_clock::now() - again < options.helloTimeout);  // 0.3 s: well over a second to spare
 }
 
 TEST("password: of the answers from a place that guesses, a few wait; the rest are told to come later")
@@ -381,7 +424,7 @@ TEST("password: of the answers from a place that guesses, a few wait; the rest a
 		const auto told = f.fake->WaitFor(held, Fixture::Type(MT::kReject), waits ? std::chrono::milliseconds(20) : std::chrono::milliseconds(5000));
 		CHECK(told.has_value() != waits);
 		if (told) {
-			CHECK(Protocol::DecodeReject(*told)->reason == Text::GetEnglish("reject.no_answer"));
+			CHECK(Protocol::DecodeReject(*told)->reason == Text::GetEnglish("reject.many_waiting"));
 		}
 	}
 	CHECK(f.JoinWith(90, Fixture::MakeHello("Carol", 0xCA), "sweetroll"));  // from elsewhere

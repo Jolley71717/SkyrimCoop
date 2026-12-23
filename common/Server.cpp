@@ -1399,7 +1399,7 @@ void Server::Run()
 			}
 			const bool answers = a_peer.nonce && !hello->proof.empty();
 			if (salted && !answers && !a_approved) {
-				// Said nothing of it yet, or an answer to no nonce of ours: asked (the time for a hello goes on running).
+				// Said nothing of it yet, or an answer to no nonce of ours: asked (the time for a hello begins again with the first challenge only).
 				if (a_peer.challenges >= Server::Options::MAX_CHALLENGES) {
 					refuse(a_key, Text::GetEnglish("reject.unreadable"), "it asks for one challenge after another");
 					return;
@@ -1413,6 +1413,9 @@ void Server::Run()
 					send(a_key, Protocol::Encode(Protocol::Challenge{ options.passwordRounds, { joinSalt.begin(), joinSalt.end() }, { fresh.begin(), fresh.end() } }), true);
 					return;
 				}
+				log("server: the system gave no random numbers for the password's challenge");
+				refuse(a_key, Text::GetEnglish("reject.no_answer"), "the password can't be asked for");
+				return;
 			}
 			// Looked at from the loop, in turn, once the key is there.
 			if (salted && (!a_look || !joinKey.Ready())) {
@@ -1421,7 +1424,8 @@ void Server::Run()
 			}
 			const auto& key = joinKey.Get();
 			if (!key) {
-				log("server: the password's key could not be made; nobody can join until it is, and it is tried again with the next to ask");
+				log(salted ? "server: the password's key could not be made; nobody can join until it is, and it is tried again with the next to ask" :
+				             "server: the system gave no random numbers for the password's salt as this server started: nobody can join with a password until it is started anew");
 				refuse(a_key, Text::GetEnglish("reject.no_answer"), "the password can't be checked");
 				joinKey.Failed();
 				return;
@@ -3999,7 +4003,7 @@ void Server::Run()
 					// A few wait; more would hold every free connection for one who guesses.
 					if (++waits[source] > Server::Options::MAX_WAITING_ANSWERS) {
 						it->second.held.reset();
-						refuse(key, Text::GetEnglish("reject.no_answer"), "too many answers from there wait for their turn");
+						refuse(key, Text::GetEnglish("reject.many_waiting"), "too many answers from there wait for their turn");
 					}
 				} else {
 					const auto held = *std::exchange(it->second.held, std::nullopt);
