@@ -1,0 +1,38 @@
+# Quitting after somebody's mounting was cut off (docs/DESIGN.md, "Leaving the game"): getting on a horse is one animation of the two
+# together, as a kill move is. Our player leaves for an inn in the middle of it; the game goes on holding both, and their pair with
+# them, until it is quit. What is judged is that quit: no crash, exit code 0, and the log's line that both gave up their animation
+# graph (`quitsays`): had the mounting ended, the line would say 0. 0.3.2 and 0.3.3 end it with C0000005. A quit after a finished mounting is clean without the mend.
+#   tools\fastlane\fastlane.ps1 quitpairride -Quit
+# The horse and its rider are made beside our player with the console. It writes and loads no save; load one again after it.
+title a housecarl's mounting was cut off as our player left, ready for the quit
+quitsays 'Quit: 2 in a running pair gave up the animation graph'
+
+step setup
+need game
+dev console cow Tamriel 10 0 -- the plain east of Whiterun
+wait 5
+expect engine 14 3d == 1 60
+dev console 000DC583.disable -- two enemies who live near and would kill our player
+dev console 000DC584.disable
+expect engine 000DC583 disabled == 1 5
+expect engine 000DC584 disabled == 1 5
+dev console player.setpos x 41984
+dev console player.setpos y 512
+dev console player.setpos z -4300
+wait 2
+set BASE 'ride base' 'base=([0-9A-F]{8})' -- a plain horse of the game's own
+dev console player.placeatme $BASE 1
+dev console player.placeatme a2c8e 1 -- a housecarl, nobody's enemy
+wait 4
+set HORSE 'npcs list' 'FF[0-9A-F]{6} spawner=[0-9]+ local=([0-9A-F]{8}) owner=[0-9]+ role=run kind=horse'
+set MAN 'npcs list' 'FF[0-9A-F]{6} spawner=[0-9]+ local=([0-9A-F]{8}) owner=[0-9]+ role=run kind=human'
+dev console $MAN.moveto $HORSE 80 0 0
+wait 2
+
+step cutoff
+need game
+dev console $MAN.mountactor $HORSE
+expect engine $HORSE rider != none 5 -- the mounting has begun (engine state)
+dev console coc RiverwoodSleepingGiantInn -- away in the middle of it
+expect engine 14 3d == 1 60
+wait 60 -- as long as in the game that showed it
