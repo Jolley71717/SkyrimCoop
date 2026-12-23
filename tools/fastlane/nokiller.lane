@@ -6,10 +6,10 @@
 # shows it do so there), naming our player. The villagers beside them leave them alone. Last the same answer with no kill of
 # ours sent, a real murder, so that the check of who fights our player is seen to notice one. About three minutes.
 #   tools\fastlane\fastlane.ps1 nokiller
-# The player stands at the inn's door, and an NPC moved there whose day has it elsewhere is out of it within ten seconds, run by
-# nobody: so it is nine in the evening, when these five are at the inn by their own packages, and in the last two steps who
-# matters is brought back. A step called setup looks at who must be there and whose game runs them just before each death: one
-# that is not is no verdict on the mod, and ends the lane (exit 4).
+# The player stands at the inn's door, and an NPC moved there whose day has it elsewhere can be out of it within ten seconds, run
+# by nobody: so it is nine in the evening, when most of these have the inn in their own packages, and whoever is to die is
+# brought back a few seconds before. A step called setup looks at who must be there and whose game runs them, and that nobody
+# fights yet: what is not so is no verdict on the mod, and ends the lane (exit 4).
 # Stand anywhere: the lane jumps to Riverwood's inn (set-up). It kills four of the village and ends in a fight: do not save,
 # load a save after it.
 title a quest's kill in a friend's game makes nobody a murderer
@@ -50,9 +50,11 @@ dev console set gamehour to 21.1 -- set-up: still the evening
 dev console 00013487.moveto player -- set-up: the trader
 wait 3
 expect engine 00013487 3d == 1 10
-bot fighter --radius 60 --seconds 25 --do '8:hit:13487:5000:power:killing'
+bot fighter --radius 60 --seconds 25 --do '10:hit:13487:5000:power:killing'
 wait until bot:fighter 'welcomed as player 3' 15
 wait 4
+dev console 00013487.moveto player -- set-up: back, had he gone to the door
+wait 2
 dev npcs 00013487
 expect reply ' role=run .*dead=0 ' -- here, alive, and our game runs him
 
@@ -72,6 +74,8 @@ dev console 0001348A.moveto player
 wait 3
 expect engine 0003550C 3d == 1 10
 expect engine 00013482 3d == 1 10
+expect engine 00013482 combat == 0 20 -- nobody fights yet: what is seen after the death began with it
+expect engine 14 combat == 0
 bot runner --radius 60 --seconds 30 --do '7:claim:3550C;7.5:keep:3550C:3550B;14:died:3550C:1' -- the answer of a game on 0.3.1, within 5 s of the kill
 wait until bot:runner 'welcomed as player 4' 15
 wait until bot:runner 'owner 0003550C player 4 .ours.' 20 -- asked for after 7 s: the server passes on nobody our game took less than 5 s ago
@@ -111,6 +115,8 @@ dev console 0001348A.moveto player
 wait 3
 expect engine 00013488 3d == 1 10
 expect engine 00013482 3d == 1 10
+expect engine 00013482 combat == 0 20 -- nobody fights yet: what is seen after the death began with it
+expect engine 14 combat == 0
 bot old --radius 60 --seconds 30 --do '7:claim:13488;7.5:keep:13488:1347B;14:died:13488:1' -- her game says our player killed her
 wait until bot:old 'owner 00013488 player 5 .ours.' 20
 dev console 00013488.moveto player -- set-up: both back, had they gone to the door
