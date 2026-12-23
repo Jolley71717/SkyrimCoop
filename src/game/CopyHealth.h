@@ -1116,7 +1116,7 @@ namespace CopyHealth
 	};
 
 	// Whether an answer to a script's kill ends it, so it is owed no more. Taken by its runner, always: it died there, and that
-	// death is said to all, or it lives there, and it was refused. A runner older than 0.3.3 never makes an essential one's
+	// death is said to all, or it lives there, and it was refused. A runner older than 0.3.4 never makes an essential one's
 	// kill, yet may answer as if it died (no health left, the hit's flags): it says nothing more of it, so nothing more is sent.
 	// a_weRun: this game has taken the NPC over meanwhile. Then no death of it may come, as its last runner may have lost it
 	// first, so an answer that says it died there leaves the kill owed, to be put on here. (That older runner's answer is not
@@ -1214,7 +1214,7 @@ namespace CopyHealth
 		return !a_nobodys && a_lastHitter != 0 && a_since <= KILLER_HOLD ? a_lastHitter : 0;
 	}
 
-	// The player a copy here dies by, as its runner said it (a_said; 0: nobody). A runner on 0.3.1 or 0.3.2 names whoever sent
+	// The player a copy here dies by, as its runner said it (a_said; 0: nobody). A runner on 0.3.1 to 0.3.3 names whoever sent
 	// it the kill: our own player for a kill our game sent as nobody's (a_nobodys), which would be their murder. An old death
 	// (a_old, Step::old) is not named after our player either: they killed it once, and would be charged with it again at
 	// every save, before whoever stands there now.
