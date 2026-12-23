@@ -4,6 +4,7 @@
 #include "game/LootRules.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -11,6 +12,7 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -860,6 +862,111 @@ namespace DropRules
 	[[nodiscard]] constexpr bool OwedAtLoad(std::uint64_t a_session, std::uint64_t a_saved)
 	{
 		return a_session == 0 || a_session != a_saved;
+	}
+
+	// The way into the pack. A pick-up is what the game does with a thing of our player's own. It is a theft for one stolen from
+	// somebody: whoever sees it raises the alarm a second time (+681DE0, from +74C560). And it takes nothing the game calls
+	// unplayable, but leaves it lying. Those two are added to the pack as they are, with nobody's hand on them.
+	enum class PackWay : std::uint8_t
+	{
+		kPickUp,
+		kAdd,
+	};
+	[[nodiscard]] constexpr PackWay PackWayOf(bool a_stolen, bool a_playable)
+	{
+		return a_stolen || !a_playable ? PackWay::kAdd : PackWay::kPickUp;
+	}
+
+	// A form as its plugin names it, which holds whatever the load order is by then. No plugin: no form, or none that has a name.
+	struct FormName
+	{
+		std::string   plugin;
+		std::uint32_t local = 0;
+
+		bool operator==(const FormName&) const = default;
+	};
+
+	// An item the co-save keeps whole, with the names of what makes it that item: its base, its enchantment, and its poison or whom
+	// it was stolen from. waits: it lies in no session, but waits in our saves until it can come back as it was.
+	struct Kept
+	{
+		Protocol::DroppedItem   item;
+		std::array<FormName, 3> names;
+		bool                    waits = false;
+	};
+
+	// At a load: each named form's ID as it is now (a_find: 0 for one this game lacks), and whether the item can come back. One that
+	// lacks a mod would come back as less than it was, a stolen one as our player's own, so it goes on waiting for that mod.
+	// Without names (a save of 0.3.3) the IDs are as the save's own load order gave them.
+	template <class Find>
+	[[nodiscard]] bool ComesBack(Kept& a_kept, Find&& a_find)
+	{
+		bool whole = true;
+		const std::array ids{ &a_kept.item.base, &a_kept.item.enchantment, &a_kept.item.poison };
+		for (std::size_t i = 0; i < ids.size(); ++i) {
+			if (const auto& name = a_kept.names[i]; !name.plugin.empty()) {
+				*ids[i] = a_find(name);
+				whole = whole && *ids[i] != 0;
+			}
+		}
+		return whole;
+	}
+
+	// The names, in a record of their own beside the items' (in the same order): that one stays as 0.3.3 writes and reads it.
+	[[nodiscard]] inline std::vector<std::uint8_t> NamesToBytes(const std::vector<Kept>& a_kept)
+	{
+		std::vector<std::uint8_t> out;
+		const auto number = [&](std::uint32_t a_value, int a_bytes) {
+			for (int i = 0; i < a_bytes; ++i) {
+				out.push_back(static_cast<std::uint8_t>(a_value >> (8 * i)));
+			}
+		};
+		number(static_cast<std::uint32_t>(a_kept.size()), 4);
+		for (const auto& kept : a_kept) {
+			number(kept.waits ? 1 : 0, 1);
+			for (const auto& name : kept.names) {
+				const auto size = (std::min<std::size_t>)(name.plugin.size(), 0xFFFF);
+				number(static_cast<std::uint32_t>(size), 2);
+				out.insert(out.end(), name.plugin.begin(), name.plugin.begin() + static_cast<std::ptrdiff_t>(size));
+				number(name.local, 4);
+			}
+		}
+		return out;
+	}
+
+	// Each item's names and whether it waits, its item empty. None for bytes that can't be read.
+	[[nodiscard]] inline std::optional<std::vector<Kept>> NamesFromBytes(std::span<const std::uint8_t> a_bytes)
+	{
+		std::size_t at = 0;
+		bool        good = true;
+		const auto number = [&](std::size_t a_size) {
+			std::uint32_t value = 0;
+			if (a_bytes.size() - at < a_size) {
+				good = false;
+				return value;
+			}
+			for (std::size_t i = 0; i < a_size; ++i) {
+				value |= static_cast<std::uint32_t>(a_bytes[at++]) << (8 * i);
+			}
+			return value;
+		};
+		std::vector<Kept> out;
+		const auto        n = number(4);
+		for (std::uint32_t i = 0; good && i < n; ++i) {
+			Kept kept;
+			kept.waits = number(1) != 0;
+			for (auto& name : kept.names) {
+				const auto size = number(2);
+				if (!good || a_bytes.size() - at < size) {
+					return std::nullopt;
+				}
+				name.plugin.assign(a_bytes.begin() + static_cast<std::ptrdiff_t>(at), a_bytes.begin() + static_cast<std::ptrdiff_t>(at + size));
+				at += size;
+				name.local = number(4);
+			}
+			out.push_back(std::move(kept));
+		}
+		return good && at == a_bytes.size() ? std::optional{ std::move(out) } : std::nullopt;
 	}
 
 	// What the co-save names, as pairs of a reference and its base: first the session's copies, then OURS_FROM_HERE if there are

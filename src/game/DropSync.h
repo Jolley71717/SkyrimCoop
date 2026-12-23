@@ -80,6 +80,10 @@ namespace DropSync
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	// ... and the items it keeps whole for our player's pack (a record of its own, COSAVE_OWED).
 	void ReadOwed(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+	// ... and the names of those items' forms (DropRules::NamesToBytes), since 0.3.4: written with that record alone, in its order.
+	inline constexpr std::uint32_t COSAVE_NAMES = 0x4E444B53;  // "SKDN"
+	inline constexpr std::uint32_t COSAVE_NAMES_VERSION = 1;
+	void ReadNames(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();
 
 	// Developer channel: `drops` (one line of counts), `drops list` (what lies in the session, each with its copy here),
