@@ -1375,12 +1375,8 @@ void Server::Run()
 				if (said->past && (a_peer.playerId != hostId || hostId == 0)) {
 					break;  // a friend's world is never the session's
 				}
-				if (!a_peer.rewardBudget.Take(Clock::now())) {
-					if (a_peer.rewardsDropped++ == 0) {
-						log(std::format("server: player {} says quest rewards faster than a conversation gives them; the rest are dropped", a_peer.playerId));
-					}
-					break;
-				}
+				// no budget as a talk's rewards have: one dropped here would never be said again. Each is kept and passed on
+				// once, and the book has its most.
 				const auto took = gifts.Report(said->gifts);
 				if (took.over != 0 && !std::exchange(giftsFullSaid, true)) {
 					log(std::format("server: the session keeps {} gifts of quests' objects, its most; a new one is not kept or passed on", gifts.Size()));

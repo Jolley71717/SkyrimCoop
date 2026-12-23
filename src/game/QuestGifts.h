@@ -23,12 +23,19 @@ namespace QuestGifts
 	void Gave(std::uint32_t a_stack, std::uint32_t a_giver, std::uint32_t a_item, std::uint32_t a_count, std::uint32_t a_ref);
 	void Placed(std::uint32_t a_stack, std::uint32_t a_giver, std::uint32_t a_placed, std::uint32_t a_item);
 	void Set(std::uint32_t a_stack, std::uint32_t a_quest, std::uint16_t a_stage);
+	// ... or took a_placed out of the world again.
+	void TookAway(std::uint32_t a_stack, std::uint32_t a_placed);
 	// Whether that object gave our player that already, through a friend's use of it.
 	[[nodiscard]] bool GaveFor(std::uint32_t a_giver, std::uint32_t a_item);
 	void               Refused();
 
 	// From QuestSync, the tick: a stage was done here, or the session's word on it was left out for good.
 	void StageHad(std::uint32_t a_quest, std::uint16_t a_stage);
+	// ... or our world went past it another way (GiftRules::Word::kPassed).
+	void StagePassed(std::uint32_t a_quest, std::uint16_t a_stage);
+	// ... or is about to be made here: a thing an alias of the quest holds is given now, as the stage may end the quest and
+	// empty its aliases.
+	void BeforeStage(std::uint32_t a_quest, std::uint16_t a_stage);
 	// ... and that one owes our player a thing (QuestRules::OwedKind::kItem).
 	void Owe(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_item, std::uint32_t a_count, std::uint32_t a_instead);
 	// ... the host's game says its world: every gift of an object in it, after its stages.

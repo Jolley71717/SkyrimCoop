@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/QuestRules.h"
 
 #include <algorithm>
 #include <chrono>
@@ -29,22 +30,42 @@ namespace GiftRules
 	inline constexpr auto        STACK_KEEP = 2min;  // a script's run that waited longer between the two is not one gesture
 	inline constexpr std::size_t MAX_STACKS = 64;
 
+	// More of the same thing in one run (three soaked taproots, one call each) is one gift of so many. A reference with an ID
+	// of a plugin's is a thing of its own.
+	[[nodiscard]] constexpr bool SameKind(const QuestGift& a_a, const QuestGift& a_b)
+	{
+		return a_a.placed == 0 && a_b.placed == 0 && a_a.itemId == a_b.itemId && a_a.giver == a_b.giver && a_a.flags == a_b.flags;
+	}
+
 	// The things and stages of the script runs under way. A thing goes with the last stage its run set before it, or with
 	// the first one it sets after it.
 	class Stacks
 	{
 	public:
-		// What an object's script gave our player (a_gift without quest and stage).
+		// What an object's script gave our player (a_gift without quest and stage). With a stage set before it: the gift, its
+		// count that of the whole run so far.
 		std::optional<QuestGift> Gave(std::uint32_t a_stack, QuestGift a_gift, Clock::time_point a_now)
 		{
 			auto& run = Run(a_stack, a_now);
-			if (run.quest != 0) {
-				a_gift.questId = run.quest;
-				a_gift.stage = run.stage;
-				return a_gift;
+			auto& things = run.quest != 0 ? run.given : run.things;
+			a_gift.questId = run.quest;
+			a_gift.stage = run.stage;
+			const auto it = std::ranges::find_if(things, [&](const QuestGift& a_g) { return SameKind(a_g, a_gift); });
+			if (it != things.end()) {
+				it->count = (std::min)(it->count + a_gift.count, Protocol::MAX_REWARD_COUNT);
+				a_gift = *it;
+			} else {
+				things.push_back(a_gift);
 			}
-			run.things.push_back(a_gift);
-			return std::nullopt;
+			return run.quest != 0 ? std::optional{ a_gift } : std::nullopt;
+		}
+
+		// A thing the run put in the world was taken out of it again before its stage: only shown (the hammer laid on the
+		// altar of "The Cursed Tribe" before Volendrung). True: it was one of the run's.
+		bool TookAway(std::uint32_t a_stack, std::uint32_t a_placed)
+		{
+			const auto it = std::ranges::find(runs, a_stack, &One::stack);
+			return a_placed != 0 && it != runs.end() && std::erase_if(it->things, [&](const QuestGift& a_g) { return a_g.placed == a_placed; }) != 0;
 		}
 
 		// A stage an object's script set: what its run gave before it.
@@ -58,6 +79,7 @@ namespace GiftRules
 				gift.questId = a_quest;
 				gift.stage = a_stage;
 			}
+			run.given = out;
 			return out;
 		}
 
@@ -71,6 +93,7 @@ namespace GiftRules
 			std::uint32_t          quest = 0;  // the last stage it set
 			std::uint16_t          stage = 0;
 			std::vector<QuestGift> things;     // given, no stage set yet
+			std::vector<QuestGift> given;      // ... with the last stage it set
 			Clock::time_point      last;
 		};
 
@@ -90,6 +113,25 @@ namespace GiftRules
 		}
 
 		std::deque<One> runs;
+	};
+
+	// Our player's own, on their way to the session. One given after its run's stage waits a moment, as more of it may come.
+	inline constexpr auto        MORE_WAIT = 1s;
+	inline constexpr std::size_t MAX_TO_SAY = 256;
+	class ToSay
+	{
+	public:
+		void Add(const QuestGift& a_gift, Clock::time_point a_at);
+		std::vector<QuestGift> Take(Clock::time_point a_now)
+		{
+			std::vector<QuestGift> out;
+			std::erase_if(waits, [&](const auto& a_w) { return a_w.second <= a_now && (out.push_back(a_w.first), true); });
+			return out;
+		}
+		void Clear() { waits.clear(); }
+
+	private:
+		std::vector<std::pair<QuestGift, Clock::time_point>> waits;
 	};
 
 	// ---- every game: what our player has had --------------------------------------------------------------------------
@@ -114,10 +156,41 @@ namespace GiftRules
 
 	[[nodiscard]] constexpr bool SameGift(const QuestGift& a_a, const QuestGift& a_b)
 	{
-		return a_a.questId == a_b.questId && a_a.stage == a_b.stage && a_a.itemId == a_b.itemId;
+		return a_a.questId == a_b.questId && a_a.stage == a_b.stage && a_a.itemId == a_b.itemId && a_a.placed == a_b.placed;
+	}
+
+	inline void ToSay::Add(const QuestGift& a_gift, Clock::time_point a_at)
+	{
+		if (const auto it = std::ranges::find_if(waits, [&](const auto& a_w) { return SameGift(a_w.first, a_gift); }); it != waits.end()) {
+			*it = { a_gift, a_at };
+		} else if (waits.size() < MAX_TO_SAY) {
+			waits.push_back({ a_gift, a_at });
+		}
+	}
+
+	// What the judgement of the session's word on a stage (QuestRules::Judge) means for the gifts that wait for it.
+	enum class Word : std::uint8_t
+	{
+		kNothing,  // still to come, or not this game's: they wait (done here before: Judge below drops them)
+		kHad,      // made here, or left out for good as our player was far away: theirs now
+		kPassed,   // our world went past it another way (Silus spared, the ring kept): never theirs
+	};
+	[[nodiscard]] constexpr Word WordOf(QuestRules::Verdict a_verdict)
+	{
+		return a_verdict == QuestRules::Verdict::kMake || a_verdict == QuestRules::Verdict::kFarPast ? Word::kHad :
+		       a_verdict == QuestRules::Verdict::kPassed                                            ? Word::kPassed :
+		                                                                                              Word::kNothing;
 	}
 
 	inline constexpr std::size_t MAX_HAD = 4096;
+
+	enum class Owing : std::uint8_t
+	{
+		kOwed,
+		kKnown,  // owed before, given or not
+		kHas,    // our player carries one
+		kLost,   // nobody knows whether they had it
+	};
 
 	// What becomes of a gift that waits, by what this game is with its stage.
 	struct StageHere
@@ -158,8 +231,13 @@ namespace GiftRules
 		{
 			if (const auto it = Find(a_gift); it != had.end()) {
 				if (!it->waits) {
-					return false;
+					if (it->from != From::kOurs || a_gift.count <= it->gift.count) {
+						return false;
+					}
+					it->gift.count = a_gift.count;  // more of it from the same run
+					return true;
 				}
+				it->gift.count = (std::max)(it->gift.count, a_gift.count);
 				it->waits = false;  // they were at it as a friend was: this one is theirs
 				it->from = From::kOurs;
 				return true;
@@ -169,9 +247,18 @@ namespace GiftRules
 
 		// From the session, or owed. False: known already (or no room).
 		bool Heard(const QuestGift& a_gift) { return Find(a_gift) == had.end() && Add({ .gift = a_gift, .from = From::kSession, .waits = true, .due = false }); }
-		bool Owe(const QuestGift& a_gift, std::uint32_t a_instead)
+		// a_has: our player carries one, so an earlier version gave it, or a record that is gone knew of it. a_lost: this
+		// save's record could not be read, so nobody knows: rather none than a second artifact.
+		Owing Owe(const QuestGift& a_gift, std::uint32_t a_instead, bool a_has, bool a_lost)
 		{
-			return Find(a_gift) == had.end() && Add({ .gift = a_gift, .from = From::kOwed, .instead = a_instead, .waits = true, .due = true });
+			if (Find(a_gift) != had.end()) {
+				return Owing::kKnown;
+			}
+			const bool settled = a_has || a_lost;
+			if (!Add({ .gift = a_gift, .from = From::kOwed, .instead = a_instead, .waits = !settled, .due = true })) {
+				return Owing::kKnown;
+			}
+			return a_has ? Owing::kHas : a_lost ? Owing::kLost : Owing::kOwed;
 		}
 
 		// The session's word on a stage was made, or left out for good, here: what waits for it is due.
@@ -182,6 +269,13 @@ namespace GiftRules
 					one.due = true;
 				}
 			}
+		}
+
+		// Our world went past the stage another way: what waits for it is never theirs. What is due stays: its stage was made
+		// or left out here before.
+		std::size_t StagePassed(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			return std::erase_if(had, [&](const Had& a_h) { return a_h.waits && !a_h.due && a_h.gift.questId == a_quest && a_h.gift.stage == a_stage; });
 		}
 
 		void Given(const QuestGift& a_gift)
@@ -210,12 +304,13 @@ namespace GiftRules
 			return out;
 		}
 
-		// What the host's game says of its world: every gift of an object in it, whoever's.
+		// What the host's game says of its world: every gift of an object in it, whoever's, one still on its way to our
+		// player too (due as they talk, say): its stage is in that world.
 		[[nodiscard]] std::vector<QuestGift> World() const
 		{
 			std::vector<QuestGift> out;
 			for (const auto& one : had) {
-				if (one.from != From::kOwed && !one.waits) {
+				if (one.from != From::kOwed && (!one.waits || one.due)) {
 					out.push_back(one.gift);
 				}
 			}

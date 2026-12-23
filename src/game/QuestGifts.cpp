@@ -23,8 +23,10 @@ namespace QuestGifts
 		std::mutex                                       lock;  // over everything below
 		GiftRules::Stacks                                stacks;
 		GiftRules::Book                                  book;
-		std::vector<QuestGift>                           toSay;   // our player's own, not said yet
+		GiftRules::ToSay                                 toSay;   // our player's own, not said yet
 		std::set<std::pair<std::uint32_t, std::uint16_t>> stages;  // done, or left out for good, here since the world was loaded
+		std::set<std::pair<std::uint32_t, std::uint16_t>> passed;  // ... and those our world went past another way
+		bool                                             recordLost = false;  // the save's record of all this could not be read
 
 		struct Counts
 		{
@@ -41,13 +43,11 @@ namespace QuestGifts
 		Counts      counts;
 		std::string last = "none";
 
-		constexpr std::size_t MAX_TO_SAY = 256;
-
 		// Put in the world for them to take, not given.
 		bool InWorld(const QuestGift& a_gift) { return a_gift.placed != 0 && (a_gift.flags & QuestGift::kItself) == 0; }
 
 		// Under the lock.
-		void Took(const QuestGift& a_gift)
+		void Took(const QuestGift& a_gift, Clock::time_point a_sayAt)
 		{
 			if (!book.Ours(a_gift)) {
 				return;
@@ -56,9 +56,7 @@ namespace QuestGifts
 			last = std::format("ours {:08X} {} {:08X}", a_gift.questId, a_gift.stage, a_gift.itemId);
 			logs::info("Gifts: an object ({:08X}) {} {:08X} x{} {} our player as it set stage {} of quest {:08X}", a_gift.giver, InWorld(a_gift) ? "put" : "gave", a_gift.itemId,
 				a_gift.count, InWorld(a_gift) ? "in the world for" : "to", a_gift.stage, a_gift.questId);
-			if (toSay.size() < MAX_TO_SAY) {
-				toSay.push_back(a_gift);
-			}
+			toSay.Add(a_gift, a_sayAt);
 		}
 
 		std::uint32_t Named(std::uint32_t a_id) { return FormIds::IsRuntime(a_id) ? 0 : a_id; }
@@ -70,12 +68,13 @@ namespace QuestGifts
 			       (a_form->GetFormType() == RE::FormType::LeveledItem || RewardRules::KindShared(LootSync::KindOf(a_form)));
 		}
 
-		// The reference one of the quest's aliases holds, of that base: this game's own.
-		RE::TESObjectREFR* AliasThing(std::uint32_t a_quest, const RE::TESForm* a_base)
+		// The references of that base the quest's aliases hold, this game's own, a_most at most.
+		std::vector<RE::NiPointer<RE::TESObjectREFR>> AliasThings(std::uint32_t a_quest, const RE::TESForm* a_base, std::size_t a_most)
 		{
-			const auto quest = RE::TESForm::LookupByID<RE::TESQuest>(a_quest);
+			std::vector<RE::NiPointer<RE::TESObjectREFR>> out;
+			const auto                                    quest = RE::TESForm::LookupByID<RE::TESQuest>(a_quest);
 			if (!quest) {
-				return nullptr;
+				return out;
 			}
 			std::vector<std::uint32_t> ids;
 			{
@@ -88,11 +87,36 @@ namespace QuestGifts
 			}
 			for (const auto id : ids) {
 				const auto ref = quest->GetAliasedRef(id).get();
-				if (ref && ref->GetBaseObject() == a_base && !ref->IsDeleted() && (ref->GetFormFlags() & RE::TESForm::RecordFlags::kTemporary) == 0) {
-					return ref.get();
+				if (ref && ref->GetBaseObject() == a_base && !ref->IsDeleted() && (ref->GetFormFlags() & RE::TESForm::RecordFlags::kTemporary) == 0 && out.size() < a_most &&
+					std::ranges::find(out, ref) == out.end()) {
+					out.push_back(ref);
 				}
 			}
-			return nullptr;
+			return out;
+		}
+
+		// Whether our player carries a_form, or one of what a list draws from.
+		bool Carries(const RE::TESForm* a_form)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!player || !a_form) {
+				return false;
+			}
+			std::set<const RE::TESForm*> wanted{ a_form };
+			std::vector<const RE::TESForm*> open{ a_form };
+			while (!open.empty()) {
+				const auto form = open.back();
+				open.pop_back();
+				if (const auto list = form->As<RE::TESLevItem>()) {
+					for (const auto& entry : list->entries) {
+						if (entry.form && wanted.size() < 256 && wanted.insert(entry.form).second) {
+							open.push_back(entry.form);
+						}
+					}
+				}
+			}
+			const auto held = player->GetInventoryCounts([&](RE::TESBoundObject& a_object) { return wanted.contains(&a_object); });
+			return std::ranges::any_of(held, [](const auto& a_one) { return a_one.second > 0; });
 		}
 
 		// False: the script engine took no call; asked again next tick.
@@ -108,12 +132,20 @@ namespace QuestGifts
 					return !InWorld(gift) ? Keeps::HandOver(ref) : !ref->IsDisabled() || Keeps::Enable(ref);
 				}
 			}
+			std::uint32_t handed = 0;
 			if ((gift.flags & QuestGift::kFromAlias) != 0) {
-				if (const auto ref = AliasThing(gift.questId, base)) {
-					return Keeps::HandOver(ref);
+				for (const auto& ref : AliasThings(gift.questId, base, gift.count)) {
+					if (!Keeps::HandOver(ref.get())) {
+						break;
+					}
+					++handed;
+				}
+				if (handed == gift.count) {
+					return true;
 				}
 			}
-			return Keeps::Hand(base, gift.count, a_had.instead ? RE::TESForm::LookupByID(a_had.instead) : nullptr);
+			// what is left of it as one of the kind; once a part was given the rest is not asked for again
+			return Keeps::Hand(base, gift.count - handed, a_had.instead ? RE::TESForm::LookupByID(a_had.instead) : nullptr) || handed != 0;
 		}
 
 		bool CanGive()
@@ -133,8 +165,9 @@ namespace QuestGifts
 			.placed = Named(a_ref),
 			.flags = a_ref == 0 ? std::uint8_t{ 0 } : Named(a_ref) == 0 ? std::uint8_t{ QuestGift::kFromAlias } : std::uint8_t{ QuestGift::kItself } };
 		std::lock_guard guard{ lock };
-		if (const auto whole = stacks.Gave(a_stack, gift, Clock::now())) {
-			Took(*whole);
+		const auto      now = Clock::now();
+		if (const auto whole = stacks.Gave(a_stack, gift, now)) {
+			Took(*whole, now + GiftRules::MORE_WAIT);
 		}
 	}
 
@@ -144,16 +177,26 @@ namespace QuestGifts
 			return;
 		}
 		std::lock_guard guard{ lock };
-		if (const auto whole = stacks.Gave(a_stack, { .itemId = a_item, .giver = Named(a_giver), .placed = a_placed }, Clock::now())) {
-			Took(*whole);
+		const auto      now = Clock::now();
+		if (const auto whole = stacks.Gave(a_stack, { .itemId = a_item, .giver = Named(a_giver), .placed = a_placed }, now)) {
+			Took(*whole, now);
+		}
+	}
+
+	void TookAway(std::uint32_t a_stack, std::uint32_t a_placed)
+	{
+		std::lock_guard guard{ lock };
+		if (stacks.TookAway(a_stack, a_placed)) {
+			logs::info("Gifts: {:08X} was put in the world and taken out again before its stage: only shown, no gift", a_placed);
 		}
 	}
 
 	void Set(std::uint32_t a_stack, std::uint32_t a_quest, std::uint16_t a_stage)
 	{
 		std::lock_guard guard{ lock };
-		for (const auto& gift : stacks.Set(a_stack, a_quest, a_stage, Clock::now())) {
-			Took(gift);
+		const auto      now = Clock::now();
+		for (const auto& gift : stacks.Set(a_stack, a_quest, a_stage, now)) {
+			Took(gift, now);
 		}
 	}
 
@@ -173,14 +216,69 @@ namespace QuestGifts
 	{
 		std::lock_guard guard{ lock };
 		stages.emplace(a_quest, a_stage);
+		passed.erase({ a_quest, a_stage });
 		book.StageHad(a_quest, a_stage);
+	}
+
+	void StagePassed(std::uint32_t a_quest, std::uint16_t a_stage)
+	{
+		std::lock_guard guard{ lock };
+		if (stages.contains({ a_quest, a_stage })) {
+			return;  // done or left out here before our world went on
+		}
+		passed.emplace(a_quest, a_stage);
+		if (const auto n = book.StagePassed(a_quest, a_stage); n != 0) {
+			counts.dropped += n;
+			logs::info("Gifts: {} of stage {} of quest {:08X} not given here: our world went past that stage another way", n, a_stage, a_quest);
+		}
+	}
+
+	void BeforeStage(std::uint32_t a_quest, std::uint16_t a_stage)
+	{
+		std::vector<Had> waiting;
+		{
+			std::lock_guard guard{ lock };
+			waiting = book.Waiting();
+		}
+		std::erase_if(waiting, [&](const Had& a_h) { return a_h.gift.questId != a_quest || a_h.gift.stage != a_stage || (a_h.gift.flags & QuestGift::kFromAlias) == 0; });
+		if (waiting.empty() || !CanGive()) {
+			return;
+		}
+		const auto here = QuestSync::StageHere(a_quest, a_stage);
+		if (!here.shared || here.withheld || here.done) {
+			return;
+		}
+		for (const auto& had : waiting) {
+			const auto base = RE::TESForm::LookupByID(had.gift.itemId);
+			if (!base || AliasThings(a_quest, base, 1).empty() || !Give(had)) {
+				continue;  // given once the stage is made, one of its kind
+			}
+			std::lock_guard guard{ lock };
+			book.Given(had.gift);
+			++counts.given;
+			last = std::format("given {:08X} {} {:08X}", a_quest, a_stage, had.gift.itemId);
+			logs::info("Gifts: {:08X} x{} given to our player for stage {} of quest {:08X}, which a friend set at the object that gives it: the quest's own, before the stage is made here", had.gift.itemId,
+				had.gift.count, a_stage, a_quest);
+		}
 	}
 
 	void Owe(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_item, std::uint32_t a_count, std::uint32_t a_instead)
 	{
+		const bool      has = Carries(RE::TESForm::LookupByID(a_item));
 		std::lock_guard guard{ lock };
-		if (book.Owe({ .questId = a_quest, .stage = a_stage, .itemId = a_item, .count = a_count }, a_instead)) {
+		switch (book.Owe({ .questId = a_quest, .stage = a_stage, .itemId = a_item, .count = a_count }, a_instead, has, recordLost)) {
+		case GiftRules::Owing::kOwed:
 			logs::info("Gifts: stage {} of quest {:08X} was left out here and gives {:08X} x{}: owed to our player", a_stage, a_quest, a_item, a_count);
+			break;
+		case GiftRules::Owing::kHas:
+			logs::info("Gifts: stage {} of quest {:08X} was left out here and gives {:08X} x{}: our player carries one, so nothing is owed", a_stage, a_quest, a_item, a_count);
+			break;
+		case GiftRules::Owing::kLost:
+			logs::warn("Gifts: stage {} of quest {:08X} was left out here and gives {:08X} x{}: not given, as this save's record of what our player had could not be read and it could be their second",
+				a_stage, a_quest, a_item, a_count);
+			break;
+		case GiftRules::Owing::kKnown:
+			break;
 		}
 	}
 
@@ -190,7 +288,7 @@ namespace QuestGifts
 		{
 			std::lock_guard guard{ lock };
 			world = book.World();
-			toSay.clear();  // in it
+			toSay.Clear();  // in it
 		}
 		std::erase_if(world, [](const QuestGift& a_g) { return !QuestSync::SharesOnce(a_g.questId); });
 		for (auto& packet : Protocol::GiftBatches(world, Protocol::MessageType::kQuestGifts, 0, true)) {
@@ -205,7 +303,7 @@ namespace QuestGifts
 		std::vector<Had>       waiting;
 		{
 			std::lock_guard guard{ lock };
-			say = std::exchange(toSay, {});
+			say = toSay.Take(Clock::now());
 			waiting = book.Waiting();
 		}
 		std::erase_if(say, [](const QuestGift& a_g) { return !QuestSync::SharesOnce(a_g.questId); });  // a radiant job's thing is whoever's found it
@@ -254,6 +352,11 @@ namespace QuestGifts
 		std::lock_guard guard{ lock };
 		for (const auto& gift : kept) {
 			++counts.heard;
+			if (passed.contains({ gift.questId, gift.stage })) {
+				++counts.dropped;  // the stage's own word came first
+				logs::info("Gifts: 1 of stage {} of quest {:08X} not given here: our world went past that stage another way", gift.stage, gift.questId);
+				continue;
+			}
 			if (book.Heard(gift)) {
 				if (stages.contains({ gift.questId, gift.stage })) {
 					book.StageHad(gift.questId, gift.stage);
@@ -268,7 +371,7 @@ namespace QuestGifts
 	{
 		std::lock_guard guard{ lock };
 		book.LeaveSession();
-		toSay.clear();
+		toSay.Clear();
 	}
 
 	// Each entry field by field: quest, item, count, giver, placed, instead (each a form but the count), then the stage, the
@@ -306,14 +409,18 @@ namespace QuestGifts
 		if (a_version != COSAVE_GIFTS_VERSION || a_length < sizeof(count) || a_intf->ReadRecordData(&count, sizeof(count)) != sizeof(count) || count > GiftRules::MAX_HAD ||
 			a_length != sizeof(count) + count * ENTRY) {
 			logs::warn("Co-save: a quest gifts record that can't be read (version {}, {} bytes)", a_version, a_length);
+			std::lock_guard guard{ lock };
+			recordLost = true;
 			return;
 		}
 		std::vector<Had> had;
+		bool             whole = true;
 		for (std::uint32_t i = 0; i < count; ++i) {
 			std::array<std::uint32_t, 6> forms{};
 			std::array<std::uint16_t, 2> narrow{};
 			if (a_intf->ReadRecordData(forms.data(), sizeof(forms)) != sizeof(forms) || a_intf->ReadRecordData(narrow.data(), sizeof(narrow)) != sizeof(narrow)) {
 				logs::warn("Co-save: the quest gifts record ended early");
+				whole = false;
 				break;
 			}
 			const auto now = [&](std::uint32_t a_id) {
@@ -336,6 +443,7 @@ namespace QuestGifts
 		logs::info("Co-save: quest gifts record read ({} gifts)", had.size());
 		std::lock_guard guard{ lock };
 		book.Load(std::move(had));
+		recordLost = !whole;
 	}
 
 	void RevertCoSave()
@@ -344,7 +452,9 @@ namespace QuestGifts
 		book.Clear();
 		stacks.Clear();
 		stages.clear();
-		toSay.clear();
+		passed.clear();
+		recordLost = false;
+		toSay.Clear();
 	}
 
 	std::string Command(std::string_view a_args)

@@ -917,6 +917,7 @@ namespace QuestRules
 		const StageEnding*          scene = nullptr;       // our player may be in this scene of the quest's, and this is past its end (SceneOn)
 		bool                        notBegun = false;      // the stage ends what was never begun here (StageEnding::onlyBegun)
 		bool                        canMove = true;        // our player's movement controls are on
+		bool                        otherEnd = false;      // the stage ends the quest, which this game's world ended another way (EndsAnotherWay)
 		// The quest's run is heard and this game has not started the quest for it yet (QuestRunRules::Follower::Hold):
 		// everything of it waits, so its stages are made in the quest started with the host's references.
 		bool                        hold = false;
@@ -964,7 +965,7 @@ namespace QuestRules
 		kFarPast,     // ... said as the session's word (a join, a load: no friend did it now), or given up: dropped, not made
 		kPassed,      // a stage below the current one of a quest that ran here (Here::Ran: stopped part way too): this game
 		              // went past it (done, or a branch it did not take), so it is never set again (its fragment would run
-		              // twice): dropped
+		              // twice), or another end than the one it came to (Here::otherEnd): dropped
 		kNotStarted,  // an objective or end of a quest not started here (its stages bring it, or were not made): dropped
 		kHold,        // the quest's run is heard and not started here yet (its fills, its start): held, its later wants too
 		kParked,      // the session's past (a join, a load) on a quest it has ended that this game never started: put aside,
@@ -1004,6 +1005,24 @@ namespace QuestRules
 		return "?";
 	}
 
+	// A stage that completes or fails its quest (by its log entry), as it is here and in the session's word.
+	struct EndStage
+	{
+		std::uint16_t index = 0;
+		bool          done = false;     // done in this game's world
+		bool          session = false;  // the session's word has it
+	};
+
+	// Whether a_stage is another end than the one this game's world came to, in a quest that is over here (a_over): one of
+	// its ends is done here and the session knows of none of those. A quest that ends twice over (a second such stage after
+	// the first) has the first in the session's word too, and goes on.
+	[[nodiscard]] inline bool EndsAnotherWay(std::span<const EndStage> a_ends, std::uint16_t a_stage, bool a_over)
+	{
+		const auto end = std::ranges::find(a_ends, a_stage, &EndStage::index);
+		return a_over && end != a_ends.end() && !end->done && std::ranges::any_of(a_ends, &EndStage::done) &&
+		       std::ranges::none_of(a_ends, [](const EndStage& a_e) { return a_e.done && a_e.session; });
+	}
+
 	// One thing the session said, to be made here; a_reporter 0 is the session's word sent again (a join, a load).
 	[[nodiscard]] inline Verdict Judge(const Entry& a_entry, std::uint32_t a_reporter, const Here& a_here)
 	{
@@ -1018,6 +1037,9 @@ namespace QuestRules
 		}
 		if (a_here.has) {
 			return Verdict::kHas;
+		}
+		if (a_entry.kind == Entry::kStage && a_here.otherEnd) {
+			return Verdict::kPassed;  // the Black Star is not for who has Azura's: made, it would give it, and start the quest again
 		}
 		// A quest the host's world finished that this game never started (the host played it before the session, or the
 		// friend's save is from before it): the friend's world is not walked through every quest the host ever ended, one

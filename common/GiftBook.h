@@ -10,7 +10,7 @@
 #include <vector>
 
 // What the objects of a session's quests gave the players who used them (docs/DESIGN.md, "Gifts of a quest's objects"): one
-// thing for one stage of one quest, once, whoever got it first. Kept in the order said, so a joiner, or a game that loaded a
+// thing (or placed reference) for one stage of one quest, once, whoever got it first. Kept in the order said, so a joiner, or a game that loaded a
 // save, hears of each with the quests. Free of the game and of the transports: tests/GiftTests.cpp.
 class GiftBook
 {
@@ -34,7 +34,7 @@ public:
 			if (gift.questId == 0 || gift.itemId == 0 || FormIds::IsRuntime(gift.questId) || FormIds::IsRuntime(gift.itemId) || FormIds::IsRuntime(gift.placed)) {
 				continue;
 			}
-			const Key key{ gift.questId, gift.stage, gift.itemId };
+			const Key key{ gift.questId, gift.stage, gift.itemId, gift.placed };
 			if (known.contains(key)) {
 				continue;
 			}
@@ -59,7 +59,7 @@ public:
 	}
 
 private:
-	using Key = std::tuple<std::uint32_t, std::uint16_t, std::uint32_t>;
+	using Key = std::tuple<std::uint32_t, std::uint16_t, std::uint32_t, std::uint32_t>;
 
 	std::size_t                      max;
 	std::vector<Protocol::QuestGift> gifts;

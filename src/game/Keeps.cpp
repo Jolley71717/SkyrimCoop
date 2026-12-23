@@ -176,6 +176,7 @@ namespace Keeps
 			kCharacter,   // a row of CharacterCalls.h
 			kHold,        // a row of StageMoves::HOLD_CALLS
 			kEnable,      // ObjectReference.Enable, EnableNoWait
+			kDisable,     // ObjectReference.Disable, DisableNoWait
 		};
 
 		using CallFn = CallResult (*)(IFunction*, const RE::BSTSmartPointer<Stack>&, ErrorLogger*, VM*, bool);
@@ -215,6 +216,9 @@ namespace Keeps
 				add("Scene", "ForceStart", Act::kStartScene);
 				add("ObjectReference", "Enable", Act::kEnable);
 				add("ObjectReference", "EnableNoWait", Act::kEnable);
+				// both natives of ObjectReference, put there by +A4A610 (SE +998840)
+				add("ObjectReference", "Disable", Act::kDisable);
+				add("ObjectReference", "DisableNoWait", Act::kDisable);
 				for (const auto& row : KeepRules::CHARACTER_CALLS) {
 					add(row.script, row.function, Act::kCharacter);
 				}
@@ -334,6 +338,14 @@ namespace Keeps
 					if (const auto from = OriginOf(a_stack); from.object) {
 						QuestGifts::Placed(a_stack.stackID, from.giver, ref->GetFormID(), base->GetFormID());
 					}
+				}
+				return true;
+			}
+			if (a_asked.act == Act::kDisable) {  // one the same run put there: only shown (always made too)
+				const auto ref = frame->self.IsObject() ? frame->self.Unpack<RE::TESObjectREFR*>() : nullptr;
+				const auto base = ref ? ref->GetBaseObject() : nullptr;
+				if (base && RewardRules::KindShared(LootSync::KindOf(base))) {
+					QuestGifts::TookAway(a_stack.stackID, ref->GetFormID());
 				}
 				return true;
 			}
