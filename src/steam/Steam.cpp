@@ -230,6 +230,21 @@ namespace Steam
 		bool serversLost = false;  // a ServersLost came and no ServersBack since
 		bool askedAgain = false;   // TakeAskedAgain
 
+		std::optional<LobbyRefusal> lobbyRefusal;  // TakeLobbyRefusal
+		AccountNames                accounts;      // AccountOf
+
+		void ReadAccounts()
+		{
+			const auto now = Clock::now();
+			for (const auto id : accounts.Due(now)) {
+				const char* const name = api->GetFriendPersonaName(api->friends, id);
+				const bool        ours = api->GetFriendRelationship(api->friends, id) == SteamApi::FRIEND_RELATIONSHIP_FRIEND;
+				if (accounts.Read(id, { name ? name : "", ours }, now) && api->RequestUserInformation) {
+					api->RequestUserInformation(api->friends, id, true);  // the name alone; there at a later read
+				}
+			}
+		}
+
 		void Handle(const LobbyEntered& a_event)
 		{
 			if (a_event.response != 1) {
@@ -239,6 +254,10 @@ namespace Steam
 					nextLobbyAttempt = Clock::now() + LOBBY_RETRY;
 				}
 				if (!LinkDown()) {
+					// Going back to a host whose connection was lost, it is tried without the lobby too: not said.
+					if (joiningLobby && a_event.lobby == joiningLobby && !rejoining) {
+						lobbyRefusal = a_event.response == SteamApi::LOBBY_ENTER_FULL ? LobbyRefusal::kFull : LobbyRefusal::kOther;
+					}
 					joiningLobby = 0;  // else it is asked for again once the link is back
 				}
 				return;
@@ -488,6 +507,7 @@ namespace Steam
 			std::visit([](const auto& a_event) { Handle(a_event); }, event);
 		}
 		RecheckUndecided();
+		ReadAccounts();
 
 		if (creatingLobby && Clock::now() - lobbyAskedAt >= LOBBY_ANSWER_WAIT) {
 			creatingLobby = false;
@@ -533,10 +553,20 @@ namespace Steam
 		return name ? name : "";
 	}
 
-	void StartHosting(std::size_t a_maxPlayers)
+	AccountNames::Account AccountOf(SteamApi::SteamId a_id)
+	{
+		return accounts.Of(a_id, Clock::now());
+	}
+
+	std::optional<LobbyRefusal> TakeLobbyRefusal()
+	{
+		return std::exchange(lobbyRefusal, std::nullopt);
+	}
+
+	void StartHosting(std::size_t a_seats)
 	{
 		hosting = true;
-		maxMembers = static_cast<int>(std::clamp<std::size_t>(a_maxPlayers, 2, 250));
+		maxMembers = static_cast<int>(std::clamp<std::size_t>(a_seats, 2, 250));
 		nextLobbyAttempt = {};
 		if (Available() && lobby) {
 			// We were in someone else's lobby.

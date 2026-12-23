@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 #include "Redact.h"
+#include "steam/Steam.h"
 
 namespace SteamTransport
 {
@@ -165,6 +166,12 @@ std::string SteamServerTransport::Describe(PeerId a_peer) const
 std::uint64_t SteamServerTransport::Identity(PeerId a_peer) const
 {
 	return link.SteamIdOf(a_peer);
+}
+
+ServerTransport::AccountInfo SteamServerTransport::Account(PeerId a_peer) const
+{
+	auto account = Steam::AccountOf(link.SteamIdOf(a_peer));  // read on the main thread: this is the server's
+	return { std::move(account.name), account.steamFriend };
 }
 
 void SteamClient::Run(std::string a_address, std::uint16_t)

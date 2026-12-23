@@ -204,7 +204,8 @@ namespace Protocol
 	// 49: a player's plugin list goes to the others (kPlayerMods), so each game can say which mods they do not share. The host
 	//    removes and bans players (kHostCommand) and sets rules for everyone (kRules); how hard a player's blows are goes to the
 	//    others (kBlowDamage), whose games reckon a friend's blow on their player by it. Two players can agree to a duel (kDuel,
-	//    kDuelNews): then those two can hurt each other, if the host's rules allow duels.
+	//    kDuelNews): then those two can hurt each other, if the host's rules allow duels. The host may be asked about each
+	//    player who wants to join (kJoinRule to kJoinAnswer).
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -356,6 +357,10 @@ namespace Protocol
 		kBlowDamage = 145,   // both ways, reliable: what a blow of that player's does before it meets armor; the server names the player
 		kDuel = 175,      // client -> server, reliable: a duel asked for, answered or stopped
 		kDuelNews = 176,  // server -> who it is about, or everyone, reliable: what became of a duel
+		kJoinRule = 185,      // the host's own game -> server: whether the host is asked before a player is let in
+		kJoinWait = 186,      // server -> one who wants to join: the host is asked; a welcome or a refusal follows
+		kJoinRequests = 187,  // server -> the host's own game: who waits for the host's answer, all of them, on each change
+		kJoinAnswer = 188,    // the host's own game -> server: let one in, turn them away, or ban them
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -577,6 +582,53 @@ namespace Protocol
 		kRefused,   // no such player or ban, or the host themself
 		kNotSaved,  // done, but the ban list could not be written: it holds until the server stops
 		kNotBanned, // removed, but there is nothing to ban them by, or the list is full
+	};
+
+	// Whether the host is asked before a player is let in (kJoinRule).
+	struct JoinRule
+	{
+		bool ask = false;
+
+		bool operator==(const JoinRule&) const = default;
+	};
+
+	// Those who wait for the host's answer (kJoinRequests), the first to ask first.
+	inline constexpr std::size_t MAX_JOIN_WAITING = 8;
+	// How many a host's transport and its Steam lobby hold: one who waits has a connection and is in the lobby, and takes none
+	// of the players' own places.
+	[[nodiscard]] constexpr std::size_t Seats(std::size_t a_players) { return a_players + MAX_JOIN_WAITING; }
+
+	struct JoinRequests
+	{
+		struct Request
+		{
+			std::uint32_t number = 0;     // the request's own, never a player's
+			std::string   name;           // as their game says it: anybody can call themselves anything
+			std::string   account;        // their Steam account's name as this PC's Steam knows it ("": not known); never their Steam ID
+			bool          steam = false;  // they come through Steam, which vouches for the account; by address nothing does
+			std::optional<bool> steamFriend;  // the account is on the host's Steam friends list; none: by address, or not known yet
+			bool away = false;  // their connection dropped a moment ago: an answer counts once they are back
+
+			bool operator==(const Request&) const = default;
+		};
+		std::vector<Request> requests;
+
+		bool operator==(const JoinRequests&) const = default;
+	};
+
+	enum class JoinVerdict : std::uint8_t
+	{
+		kLetIn = 1,
+		kTurnAway = 2,
+		kBan = 3,
+	};
+
+	struct JoinAnswer
+	{
+		std::uint32_t number = 0;  // JoinRequests::Request::number
+		JoinVerdict   verdict = JoinVerdict::kTurnAway;
+
+		bool operator==(const JoinAnswer&) const = default;
 	};
 
 	// Bans a kHostInfo carries, the newest first (the file may hold more: common/BanList.h).
@@ -3177,6 +3229,97 @@ namespace Protocol
 		if (!r.AtEnd()) {
 			return std::nullopt;
 		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const JoinRule& a_msg)
+	{
+		Writer w{ MessageType::kJoinRule };
+		w.U8(a_msg.ask ? 1 : 0);
+		return w.Data();
+	}
+
+	inline std::optional<JoinRule> DecodeJoinRule(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto ask = r.U8();
+		if (!r.AtEnd() || ask > 1) {
+			return std::nullopt;
+		}
+		return JoinRule{ ask != 0 };
+	}
+
+	// kJoinWait: the type alone.
+	inline std::vector<std::uint8_t> EncodeJoinWait() { return Writer{ MessageType::kJoinWait }.Data(); }
+
+	inline std::vector<std::uint8_t> Encode(const JoinRequests& a_msg)
+	{
+		Writer     w{ MessageType::kJoinRequests };
+		const auto count = (std::min)(a_msg.requests.size(), MAX_JOIN_WAITING);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.requests[i].number);
+			w.Str(a_msg.requests[i].name, MAX_NAME_LENGTH);
+			w.Str(a_msg.requests[i].account, MAX_NAME_LENGTH);
+			// How they come: 0 by address; through Steam 1, on the host's friends list 2, not on it 3; 4 more when they are away.
+			const auto& request = a_msg.requests[i];
+			w.U8(static_cast<std::uint8_t>((!request.steam ? 0 : !request.steamFriend ? 1 : *request.steamFriend ? 2 : 3) + (request.away ? 4 : 0)));
+		}
+		return w.Data();
+	}
+
+	inline std::optional<JoinRequests> DecodeJoinRequests(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto count = r.U8();
+		if (count > MAX_JOIN_WAITING) {
+			return std::nullopt;
+		}
+		JoinRequests msg;
+		for (std::size_t i = 0; i < count; ++i) {
+			JoinRequests::Request request;
+			request.number = r.U32();
+			request.name = r.Str(MAX_NAME_LENGTH);
+			request.account = r.Str(MAX_NAME_LENGTH);
+			const auto said = r.U8();
+			if (said > 7) {
+				return std::nullopt;
+			}
+			request.away = said > 3;
+			const auto how = said % 4;
+			request.steam = how != 0;
+			if (how > 1) {
+				request.steamFriend = how == 2;
+			}
+			msg.requests.push_back(std::move(request));
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const JoinAnswer& a_msg)
+	{
+		Writer w{ MessageType::kJoinAnswer };
+		w.U32(a_msg.number);
+		w.U8(static_cast<std::uint8_t>(a_msg.verdict));
+		return w.Data();
+	}
+
+	inline std::optional<JoinAnswer> DecodeJoinAnswer(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		JoinAnswer msg;
+		msg.number = r.U32();
+		const auto verdict = r.U8();
+		if (!r.AtEnd() || verdict < static_cast<std::uint8_t>(JoinVerdict::kLetIn) || verdict > static_cast<std::uint8_t>(JoinVerdict::kBan)) {
+			return std::nullopt;
+		}
+		msg.verdict = static_cast<JoinVerdict>(verdict);
 		return msg;
 	}
 

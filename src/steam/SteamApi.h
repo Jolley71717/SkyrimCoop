@@ -134,6 +134,7 @@ namespace SteamApi
 	constexpr int SEND_AUTO_RESTART_BROKEN_SESSION = 32;
 
 	constexpr int LOBBY_FRIENDS_ONLY = 1;
+	constexpr int LOBBY_ENTER_FULL = 4;  // LobbyEnter::response, EChatRoomEnterResponse
 	constexpr int FRIEND_RELATIONSHIP_FRIEND = 3;
 	constexpr int FRIEND_FLAG_IMMEDIATE = 4;  // "regular" friends, for GetFriendCount/GetFriendByIndex
 	constexpr int RELAY_AVAILABLE = 100;
@@ -153,6 +154,9 @@ namespace SteamApi
 		bool (*SetRichPresence)(void*, const char*, const char*) = nullptr;
 		void (*ClearRichPresence)(void*) = nullptr;
 		void (*ActivateGameOverlayInviteDialog)(void*, SteamId) = nullptr;
+
+		// Asks Steam for the name of somebody it does not know (optional: nullptr if this Steam library lacks it).
+		bool (*RequestUserInformation)(void*, SteamId, bool) = nullptr;
 
 		std::uint64_t (*CreateLobby)(void*, int, int) = nullptr;
 		std::uint64_t (*JoinLobby)(void*, SteamId) = nullptr;

@@ -185,6 +185,10 @@ namespace FormTranslate
 		case MT::kHostCommand:
 		case MT::kRemoved:
 		case MT::kHostInfo:
+		case MT::kJoinRule:
+		case MT::kJoinWait:
+		case MT::kJoinRequests:
+		case MT::kJoinAnswer:
 		case MT::kRules:
 		case MT::kBlowDamage:
 		case MT::kAskRefStates:

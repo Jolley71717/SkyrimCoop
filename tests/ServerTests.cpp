@@ -239,6 +239,7 @@ TEST("server: another load order is let in, its other plugins added to the table
 	Fixture    f;
 	const auto host = HelloWith("Host", { "Skyrim.esm", "Update.esm", "Dawnguard.esm", "BigMod.esp" }, { "Small.esl" });
 	REQUIRE(f.Join(1, host));
+	REQUIRE(f.fake->Settle());  // the rules come after the welcome: all of it taken here, not counted as news below
 	CHECK(TablesSent(f, 1).size() == 1u);
 
 	// The joiner lacks BigMod.esp and has two plugins the host lacks, in another order.

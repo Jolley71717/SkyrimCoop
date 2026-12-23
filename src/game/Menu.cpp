@@ -327,6 +327,10 @@ namespace Menu
 			world.duelWith = Duels::Ours().With();
 			world.duelAsks = Duels::Ours().Asks();
 			world.duelAsked = Duels::Ours().Asked();
+			for (const auto& request : session.requests) {
+				world.requests.push_back({ request.number, request.name, request.account, request.steam, request.steamFriend, request.away });
+			}
+			world.waiting = session.waiting;
 			world.pingMs = session.pingMs;
 			world.inWorld = LocalPlayer::InWorld();
 			world.steam = Config::Get().steam && Steam::Available();
@@ -498,6 +502,15 @@ namespace Menu
 				break;
 			case Kind::kDuelStop:
 				Duels::Say(Protocol::DuelWord::kStop);
+				break;
+			case Kind::kLetIn:
+				Session::Answer(static_cast<std::uint32_t>(a_command.id), Protocol::JoinVerdict::kLetIn);
+				break;
+			case Kind::kTurnAway:
+				Session::Answer(static_cast<std::uint32_t>(a_command.id), Protocol::JoinVerdict::kTurnAway);
+				break;
+			case Kind::kBanAsker:
+				Session::Answer(static_cast<std::uint32_t>(a_command.id), Protocol::JoinVerdict::kBan);
 				break;
 			case Kind::kReport:
 				BugReport::WriteSoon(BugReport::Why::kAsked);  // off the main thread: the HUD says when it is written
@@ -701,6 +714,11 @@ namespace Menu
 		installed = true;
 		const auto key = Config::Get().menuKey;
 		logs::info("Menu: {}", key == 0 ? "ready, with no key to open it (iKeyMenu = 0)"s : std::format("ready, key {} opens it", key));
+	}
+
+	void SteamAnswered()
+	{
+		steamBy = {};
 	}
 
 	void Frame()

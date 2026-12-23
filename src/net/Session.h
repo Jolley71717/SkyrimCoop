@@ -48,6 +48,9 @@ namespace Session
 		std::string   since;  // the day, YYYY-MM-DD
 	};
 
+	// Hosting: one who waits for our word (Protocol::JoinRequests).
+	using Request = Protocol::JoinRequests::Request;
+
 	struct Status
 	{
 		bool                     host = false;
@@ -56,6 +59,8 @@ namespace Session
 		bool                     trying = false;    // the connection was lost, and it goes back in by itself (or tries)
 		std::vector<Other>       others;
 		std::vector<Ban>         bans;  // hosting: the newest first
+		bool                     waiting = false;  // joining: the host is asked to let us in
+		std::vector<Request>     requests;         // hosting: who waits for our answer, the first to ask first
 		int                      pingMs = -1;
 	};
 	[[nodiscard]] Status Now();
@@ -63,6 +68,13 @@ namespace Session
 	// Hosting: removes or bans a player by number, or lifts a ban by its id. The server answers with the ban list (Status), and what
 	// went wrong is told (Tell). False when we do not host.
 	bool Command(Protocol::HostAction a_action, std::uint32_t a_player, std::uint64_t a_ban = 0);
+
+	// Hosting: the answer to one who wants to join. False when we do not host.
+	bool Answer(std::uint32_t a_request, Protocol::JoinVerdict a_verdict);
+
+	// The developer channel: be asked, or not, whatever the setting says, until this session ends. Nothing is written to the
+	// ini, so a test that stops halfway leaves the setting as it was. False when we do not host.
+	bool AskBeforeJoin(bool a_ask);
 
 	// The last thing that went wrong, in the player's language ("" for nothing): turned away and why, not reached, the
 	// connection lost, hosting failed. It stays until the next try.

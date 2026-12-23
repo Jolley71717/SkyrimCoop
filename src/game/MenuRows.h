@@ -55,6 +55,7 @@ namespace MenuRows
 		{ "bDuels", "set.duels", "set.duels.what", Kind::kChoice, Applies::kNow },
 		{ "iDownSeconds", "set.downtime", "set.downtime.what", Kind::kChoice, Applies::kNow },
 		{ "sDifficulty", "set.difficulty", "set.difficulty.what", Kind::kChoice, Applies::kNow },
+		{ "bAskBeforeJoin", "set.askjoin", "set.askjoin.what", Kind::kChoice, Applies::kNow },
 		{ "bRunInBackground", "set.background", "set.background.what", Kind::kChoice, Applies::kNow },
 		{ "bShareMap", "set.sharemap", "set.sharemap.what", Kind::kChoice, Applies::kNow },
 		{ "sLanguage", "set.language", "set.language.what", Kind::kList, Applies::kNow },
@@ -181,6 +182,9 @@ namespace MenuRows
 		}
 		if (a_key == "iKeyMenu") {
 			return std::to_string(a_values.menuKey);
+		}
+		if (a_key == "bAskBeforeJoin") {
+			return yes(a_values.askBeforeJoin);
 		}
 		if (a_key == "bFriendlyFire") {
 			return yes(a_values.friendlyFire);

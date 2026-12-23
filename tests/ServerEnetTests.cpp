@@ -219,6 +219,22 @@ TEST("server over UDP: a client that leaves is told to the others")
 	CHECK(f.LoggedSoon("server: player 2 left (disconnected)"));
 }
 
+TEST("server over UDP: one that stops says goodbye to a player who waits for the host's answer too")
+{
+	Server::Options options;
+	options.hostIdentity = 0x4057;
+	options.askToJoin = true;
+	Fixture f{ options };
+	Client  client{ f.udpPort };
+	REQUIRE(client.Until([&] { return client.connected; }));
+	client.Send(Protocol::Encode(Fixture::MakeHello("Bob", 0xB0B)), true);
+	REQUIRE(client.Until([&] { return client.Has(MT::kJoinWait); }));
+	f.server.Stop();
+	REQUIRE(client.Until([&] { return client.gone; }));
+	CHECK(client.goodbye);
+	CHECK(!client.Has(MT::kReject));
+}
+
 TEST("server over UDP: one that stops says goodbye, and one that turns a player away does not: they were told why")
 {
 	Fixture f;

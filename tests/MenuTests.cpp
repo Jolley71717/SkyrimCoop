@@ -645,6 +645,72 @@ TEST("menu: the host's Players page removes, bans and unbans; a friend has none"
 	CHECK(model.At() == Page::kMain);
 }
 
+TEST("menu: the host answers each player who wants to join, and sees who vouches for them")
+{
+	Model model;
+	auto  world = Playing();
+	world.role = Role::kHost;
+	world.welcomed = true;
+	CHECK(!RowOf(model.Show(world), "requests"));
+	world.requests = { { 5, "Lydia", "skyrim_fan", true }, { 6, "Serana", "", false }, { 9, "Farkas", "", true } };
+	const auto row = *RowOf(model.Show(world), "requests");
+	CHECK(row.value == "3");
+	CHECK(!Select(model, world, "requests"));
+	REQUIRE(model.At() == Page::kRequests);
+	const auto list = model.Show(world);
+	CHECK(RowOf(list, "request:5")->value == "skyrim_fan");
+	CHECK(RowOf(list, "request:6")->value == Text::Get("menu.request.by_address"));
+	CHECK(RowOf(list, "request:5")->personal);
+	const auto body = [&](std::string_view a_row) {
+		(void)Select(model, world, a_row);
+		REQUIRE(model.At() == Page::kRequest);
+		const auto text = model.Show(world).body;
+		(void)Select(model, world, "back");
+		return text;
+	};
+	CHECK(body("request:5") == "Lydia\n" + Text::Format("menu.request.steam", { { "name", "skyrim_fan" } }));
+	CHECK(body("request:6") == "Serana\n" + Text::Get("menu.request.address"));
+	CHECK(body("request:9") == "Farkas\n" + Text::Get("menu.request.steam_unnamed"));
+	world.requests[0].steamFriend = true;
+	CHECK(body("request:5") == "Lydia\n" + Text::Format("menu.request.steam", { { "name", "skyrim_fan" } }) + "\n" + Text::Get("menu.request.friend"));
+	world.requests[0].steamFriend = false;
+	CHECK(body("request:5").ends_with("\n" + Text::Get("menu.request.not_friend")));
+	world.requests[0].away = true;
+	CHECK(RowOf(model.Show(world), "request:5")->value == Text::Get("menu.request.away"));
+	CHECK(body("request:5").ends_with("\n" + Text::Get("menu.request.not_friend") + "\n" + Text::Get("menu.request.away.what")));
+	world.requests[0].away = false;
+
+	for (const auto& [id, kind] : { std::pair{ "letin", Command::Kind::kLetIn }, { "turnaway", Command::Kind::kTurnAway }, { "banasker", Command::Kind::kBanAsker } }) {
+		(void)Select(model, world, "request:6");
+		const auto answer = Select(model, world, id);
+		REQUIRE(answer);
+		CHECK(answer->kind == kind);
+		CHECK(answer->id == 6u);
+		CHECK(model.At() == Page::kRequests);
+	}
+	(void)Select(model, world, "request:6");
+	world.requests.erase(world.requests.begin());  // another one gave up: it is still Serana's page
+	CHECK(model.Show(world).body.starts_with("Serana"));
+	world.requests.clear();
+	CHECK(model.Show(world).rows.size() == 1u);  // she gave up too: nothing but the way back
+	CHECK(model.Show(world).body.empty());
+	model.SessionChanged();
+	CHECK(model.At() == Page::kMain);
+}
+
+TEST("menu: one who joins is told that the host is asked")
+{
+	Model model;
+	auto  world = Playing();
+	world.role = Role::kFriend;
+	CHECK(model.Show(world).body == Text::Get("menu.joining"));
+	world.waiting = true;
+	CHECK(model.Show(world).body == Text::Get("menu.waiting"));
+	CHECK(RowOf(model.Show(world), "leave"));
+	world.welcomed = true;
+	CHECK(model.Show(world).body != Text::Get("menu.waiting"));
+}
+
 TEST("menu: every page has a name for the developer channel")
 {
 	std::set<std::string_view> names;

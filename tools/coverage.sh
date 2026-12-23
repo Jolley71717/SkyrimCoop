@@ -66,6 +66,8 @@ set +e
 "$tests" ${filter:+"$filter"} > "$out/tests.log" 2>&1
 failed=$?
 set -e
+# Each failed test's name (or the one it crashed in), with the checks that failed in it on the lines before: a job's log holds nothing else of tests.log.
+grep -E '^(  )?FAILED |^(CRASHED|EXITED) in |^FIXED[?] ' "$out/tests.log" | head -n 200 || true
 tail -n 3 "$out/tests.log"
 
 echo "== gcovr"

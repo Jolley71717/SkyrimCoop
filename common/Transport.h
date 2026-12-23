@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -49,4 +50,13 @@ public:
 	// Who the peer is, as the transport itself knows them (a Steam ID), or 0 when it can't say (UDP). A
 	// client can't choose it, so the server keeps each player's budgets under it across reconnects.
 	[[nodiscard]] virtual std::uint64_t Identity(PeerId) const { return 0; }
+
+	// That identity's account as the transport knows it so far, for the host's own eyes: never logged. It can come late, so it
+	// is asked for again.
+	struct AccountInfo
+	{
+		std::string         name;         // a Steam name; "": not known
+		std::optional<bool> steamFriend;  // on the host's friends list; none: not known
+	};
+	[[nodiscard]] virtual AccountInfo Account(PeerId) const { return {}; }
 };

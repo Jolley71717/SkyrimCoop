@@ -1,0 +1,116 @@
+# This game hosts and is asked before a player is let in: a friend waits, is let in in the menu and comes back without a
+# question; one whose connection drops is let in meanwhile; a stranger is turned away; one is banned; one is never answered.
+# The bots join this game's own server on this PC (UDP 7780), not the lane's. About five minutes, the game in English.
+#   tools\fastlane\fastlane.ps1 askjoin
+# bAskBeforeJoin is not touched: `session ask` holds for the hosted session alone, so a lane that stops halfway leaves the
+# setting as it was. Its one ban is lifted in the same step. With Steam on, the game is open to the user's Steam friends for
+# that long, as in any hosting.
+title the host is asked before a player is let in, and answers in the menu
+
+step host
+need game
+dev session leave
+wait 2
+dev session host
+expect reply '^hosting '
+wait 4
+dev session ask off -- as this session starts it is the setting's: off first, so that turning it on is said
+dev session ask on
+expect reply '^asked$'
+wait until game 'the host is asked before a player is let in' 5
+dev session requests
+expect reply '^requests none$'
+
+step let-in
+need game
+bot friend --server 127.0.0.1:7780 --identity B0C1 --seconds 25
+wait until bot:friend 'waiting for the host.s answer' 15
+wait 2
+dev hudtext
+expect reply 'wants to join' -- the notice
+dev session requests
+expect reply '^requests [0-9]+/address$'
+expect bot:friend none 'welcomed as player'
+dev menu open
+wait 1
+dev menu press home down down down select
+expect reply 'page=requests .*rows=request:[0-9]+,back'
+dev menu press select
+expect reply 'page=request focus=letin .*rows=letin,turnaway,banasker,back'
+dev menu press select
+wait until bot:friend 'welcomed as player ([0-9]+)' 5
+dev menu close
+wait until game 'Players: player [0-9]+ left' 40 -- their time is up
+bot again --server 127.0.0.1:7780 --identity B0C1 --seconds 5
+wait until bot:again 'welcomed as player ([0-9]+)' 15 -- let in before: no question
+expect bot:again none 'waiting for the host'
+wait 8
+
+step let-in-while-away
+need game
+bot dropped --server 127.0.0.1:7780 --identity B0C5 --seconds 3
+wait until bot:dropped 'waiting for the host.s answer' 15
+wait 1 -- the list comes a moment after the friend hears that they wait
+set AWAY 'session requests' '^requests ([0-9]+)/address$'
+wait 6 -- their time is up, and nobody has answered
+dev session requests
+expect reply '^requests $AWAY/address/away$' -- still in the list, said to be away
+dev session letin $AWAY
+wait 2
+bot back --server 127.0.0.1:7780 --identity B0C5 --seconds 5
+wait until bot:back 'welcomed as player ([0-9]+)' 15
+expect bot:back none 'waiting for the host'
+wait 8
+
+step turn-away
+need game
+bot stranger --server 127.0.0.1:7780 --identity B0C2 --seconds 30
+wait until bot:stranger 'waiting for the host.s answer' 15
+wait 2
+dev menu open
+wait 1
+dev menu press home down down down select select down
+expect reply 'page=request focus=turnaway '
+dev menu press select
+wait until bot:stranger 'rejected: ' 5
+expect exit bot:stranger 3
+expect bot:stranger none 'welcomed as player'
+dev menu close
+
+step ban
+need game
+dev session bans
+expect reply '^bans none$' -- or the code read below could be another player's
+bot banned --server 127.0.0.1:7780 --identity B0C4 --seconds 30
+wait until bot:banned 'waiting for the host.s answer' 15
+wait 2
+dev menu open
+wait 1
+dev menu press home down down down select select down down
+expect reply 'page=request focus=banasker '
+dev menu press select
+wait until bot:banned 'rejected: .*banned' 5
+dev menu close
+wait 1
+set BAN 'session bans' '^bans ([^/ ]+)/'
+dev session unban $BAN
+wait 1
+dev session bans
+expect reply '^bans none$'
+
+step no-answer
+need game
+bot ignored --server 127.0.0.1:7780 --identity B0C6 --seconds 140
+wait until bot:ignored 'waiting for the host.s answer' 15
+wait until bot:ignored 'rejected: .*did not answer in time' 130
+expect exit bot:ignored 3
+dev session requests
+expect reply '^requests none$'
+
+step off
+need game
+dev session ask off
+wait until game 'players are let in without asking the host' 5
+bot anyone --server 127.0.0.1:7780 --identity B0C3 --seconds 5
+wait until bot:anyone 'welcomed as player ([0-9]+)' 15
+dev session leave

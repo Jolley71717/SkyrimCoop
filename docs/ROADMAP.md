@@ -86,7 +86,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | RaceMenu body changes and overlays on friends | [#168](https://github.com/Jolley71717/SkyrimCoop/issues/168) |
 | Places that reset | [#169](https://github.com/Jolley71717/SkyrimCoop/issues/169) |
 | The host loads an older save, or crashes | [#170](https://github.com/Jolley71717/SkyrimCoop/issues/170) |
-| Approve who joins (bans are written, above) | [#171](https://github.com/Jolley71717/SkyrimCoop/issues/171) |
+| Approve who joins (written, not tested in a game yet) | [#171](https://github.com/Jolley71717/SkyrimCoop/issues/171) |
 | Anniversary Edition content tested | [#172](https://github.com/Jolley71717/SkyrimCoop/issues/172) |
 | Linux and the Steam Deck | [#173](https://github.com/Jolley71717/SkyrimCoop/issues/173) |
 
