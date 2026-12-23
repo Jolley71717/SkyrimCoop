@@ -221,8 +221,8 @@ namespace
 		HostWorld::New();
 		const bool other = WorldRecord::NewGame();
 		WorldObjects::AfterLoad(other);
-		QuestSync::AfterLoad();
-		QuestRewards::AfterLoad();
+		QuestSync::AfterLoad(true);
+		QuestRewards::AfterLoad(true);
 		WorldClock::AfterLoad();
 		Rest::AfterLoad();
 		Conversations::AfterLoad();
@@ -516,8 +516,8 @@ namespace
 			NewGame::Loaded(a_msg->data != nullptr);  // which world the save says it is: another one, or none said, is not the new game begun together
 			WorldObjects::AfterLoad(other);  // the loaded world's doors are the save's: the session's words are asked for again
 			Keeps::AfterLoad();          // the script engine's functions that take from our player are asked about again
-			QuestSync::AfterLoad();      // ... and its quests: the host says them again, a friend asks for the session's
-			QuestRewards::AfterLoad();   // ... and its quest rewards: what our player got before is of another world
+			QuestSync::AfterLoad(a_msg->data != nullptr);  // ... and its quests: the host says them again, a friend asks for the session's
+			QuestRewards::AfterLoad(a_msg->data != nullptr);  // ... and its quest rewards: what our player got before is of another world
 			WorldClock::AfterLoad();     // ... and its clock: the save's day count and timescale, lined up with the owner's again
 			Rest::AfterLoad();
 			Conversations::AfterLoad();  // ... and our conversation, read afresh

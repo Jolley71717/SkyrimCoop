@@ -9,6 +9,7 @@ Everyone in a session needs the same version of the mod, and the same mods other
 - **The Elder Scrolls V: Skyrim Special Edition on Steam** (the Anniversary Edition is the same game with more content; only the Special Edition has been tested). Not the 2011 game ("Legendary Edition"), not Skyrim VR, not the GOG or Microsoft Store versions.
 - Windows.
 - **SKSE64**, the build made for your game version (2.3.1 for game 1.7.104, 2.0.20 for game 1.5.97), from [skse.silverlock.org](https://skse.silverlock.org/) or [its Nexus page](https://www.nexusmods.com/skyrimspecialedition/mods/30379). The game's version is in the properties of `SkyrimSE.exe`. Copy `skse64_loader.exe` and the `skse64_*.dll` next to `SkyrimSE.exe`, and the archive's `Data` folder into the game's `Data` folder.
+- The **latest Microsoft Visual C++ v14 Redistributable (X64)**, from [Microsoft's own page](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). Many PCs already have it.
 - **Address Library for SKSE Plugins**, the file made for your game version, from [its page on Nexus Mods](https://www.nexusmods.com/skyrimspecialedition/mods/32444?tab=files): "All in One (1.7.104.0)" for the current game, or the Special Edition file `version-1-5-97-0.bin` for game 1.5.97. Without it the plugin does not load, and its log says why.
 - This mod: install the zip with a mod manager, or extract it into `Skyrim Special Edition\Data`.
 
