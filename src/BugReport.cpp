@@ -1,5 +1,6 @@
 #include "BugReport.h"
 
+#include "Config.h"
 #include "Log.h"
 #include "ReportBundle.h"
 #include "ReportScrub.h"
@@ -312,8 +313,8 @@ namespace BugReport
 		if (startupChecked || !dataReadyAt) {
 			return;
 		}
-		// Our own Steam name goes into the report's scrub: wait for Steam a little (Steam.cpp notes it once it is up).
-		if (!Steam::Available() && std::chrono::steady_clock::now() - *dataReadyAt < STEAM_WAIT) {
+		// Our own Steam name goes into the report's scrub: wait for Steam a little (Steam.cpp notes it once it is up), unless it is turned off.
+		if (Config::Get().steam && !Steam::Available() && std::chrono::steady_clock::now() - *dataReadyAt < STEAM_WAIT) {
 			return;
 		}
 		startupChecked = true;

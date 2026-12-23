@@ -1,3 +1,4 @@
+#include "SourceTree.h"
 #include "Test.h"
 
 #include "steam/SteamPath.h"
@@ -175,4 +176,88 @@ TEST("steam path: a vtable call reaches the slot, passes floats and many argumen
 		   &written, true, nullptr, 4);
 	CHECK(sum == 1 + 2 + 100 + 1000 + 3 + 10000 + 100000 + 4);
 	CHECK(written == 99);
+}
+
+namespace
+{
+	// The body of each function of SteamApi.cpp's outer namespace: from its line (one tab, no more) to its closing brace.
+	std::string BodyOf(const std::string& a_code, std::string_view a_head)
+	{
+		const auto at = a_code.find("\n\t" + std::string{ a_head } + "\n\t{\n");
+		if (at == std::string::npos) {
+			return {};
+		}
+		const auto from = at + 1 + 1 + a_head.size() + 1 + 3;
+		const auto to = a_code.find("\n\t}\n", from);
+		return to == std::string::npos ? std::string{} : a_code.substr(from, to - from);
+	}
+}
+
+// bSteam = false means that nothing of Steam is touched. The bug report asked for Steam every tick without a look at the
+// setting, and the game was on Steam 6 s after it had said "Steam: left alone". No caller is trusted to ask first: the
+// library is reached in one file, and what reaches it there is shut before anything else.
+TEST("steam off: the library has one door, and it is shut with bSteam = false whoever asks")
+{
+	const auto root = SourceTree::Root();
+	CHECK(root.has_value());
+	if (!root) {
+		return;
+	}
+	constexpr std::string_view DOOR = "src/steam/SteamApi.cpp";
+	constexpr std::string_view SWITCH = "\t\tif (!Config::Get().steam) {\n\t\t\treturn ";
+	std::string                door;
+	int                        asked = 0;
+	for (const auto& [name, code] : SourceTree::Code(*root, "src")) {
+		if (name == DOOR) {
+			door = code;
+			continue;
+		}
+		// The names of Steam's functions stand in SteamPath.h too, as data for the door; nobody else has them.
+		for (const std::string_view way : { "\"steam_api", "\"SteamInternal_", "\"SteamAPI_", "\"steamclient" }) {
+			if (name != "src/steam/SteamPath.h" && code.find(way) != std::string::npos) {
+				CHECK(name + " reaches Steam's library past the door" == "");
+			}
+		}
+		for (auto at = code.find("SteamApi::Get("); at != std::string::npos; at = code.find("SteamApi::Get(", at + 1)) {
+			++asked;
+			if (name != "src/steam/Steam.cpp") {
+				CHECK(name + " opens Steam itself, not through Steam::Available" == "");
+			}
+		}
+	}
+	CHECK(asked == 1);  // Steam.cpp's SetUp
+	CHECK(BodyOf(door, "const Api* Get()").starts_with(SWITCH));
+	CHECK(BodyOf(door, "std::string Unavailable()").starts_with(SWITCH));  // it asks the library whether Steam runs
+
+	// The library's handle is asked for behind the switch only, and so is each function in it outside the resolving.
+	const auto count = [](const std::string& a_in, std::string_view a_what) {
+		int n = 0;
+		for (auto at = a_in.find(a_what); at != std::string::npos; at = a_in.find(a_what, at + 1)) {
+			++n;
+		}
+		return n;
+	};
+	CHECK(count(door, "GetModuleHandle") == 1);
+	CHECK(count(BodyOf(door, "const Api* Get()"), "GetModuleHandle") == 1);
+	CHECK(count(door, "LoadLibrary") == 0);
+	CHECK(count(door, "loaded = &api;") == 1);  // what Loaded() gives away comes from there alone
+	CHECK(count(BodyOf(door, "const Api* Get()"), "loaded = &api;") == 1);
+}
+
+// The mark "a game of this PC uses Steam" is taken by the first that asks. One with Steam off uses none, so it must not
+// take it: the next game, with Steam on, would be turned away from it.
+TEST("steam off: a game that leaves Steam alone doesn't lock another game of this PC out of it")
+{
+	const auto root = SourceTree::Root();
+	CHECK(root.has_value());
+	if (!root) {
+		return;
+	}
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/steam/Steam.cpp"));
+	const auto at = code.find("bool SecondGameHere()");
+	const auto off = code.find("if (!Config::Get().steam) {", at);
+	const auto mark = code.find("CreateMutexW", at);
+	CHECK(at != std::string::npos);
+	CHECK(mark != std::string::npos);
+	CHECK(off < mark);
 }
