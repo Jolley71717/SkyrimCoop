@@ -1,0 +1,20 @@
+# Quitting with somebody under the crosshair (docs/DESIGN.md, "Leaving the game"). The lane only sets the scene: one of the game's
+# own people stands before our player and the crosshair is on him. What is judged is the quit after it: no crash, exit code 0, and the
+# log's line that the crosshair's update was run with nobody (`quitsays`). Published 0.3.2 could end that quit with C0000005.
+#   tools\fastlane\fastlane.ps1 quitaim -Quit
+# Stand anywhere: the lane jumps to a test hall. It writes and loads no save.
+title somebody is under the crosshair, ready for the quit
+quitsays 'Quit: the crosshair was updated with nobody under it'
+
+step aimed
+need game
+dev console coc WarehouseBookshelves -- set-up: a hall with nobody in it
+wait 6
+expect engine 14 3d == 1 60
+dev console 00013486.moveto player 0 120 0 -- set-up: the innkeeper's man of Riverwood, before our player
+dev console 00013486.setrestrained 1 -- set-up: he stays there
+expect engine 00013486 3d == 1 10
+dev lookat 00013486
+wait 4
+dev lookat
+expect reply ' on=00013486' -- the game's own crosshair is on him
