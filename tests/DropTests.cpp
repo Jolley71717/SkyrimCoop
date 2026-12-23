@@ -1626,3 +1626,58 @@ TEST("drops: nobody who holds the state's lock takes it again, nor calls one who
 		}
 	}
 }
+
+// A load can fail and leave our player in the world they were in: the save needs a mod this game lacks, and they answer No
+// (+618970 says so before it touches that world, or SKSE's revert is called). What the drops keep is still that world's.
+TEST("drops: a load that failed leaves the record of the world our player is still in, or items would be lost and doubled")
+{
+	constexpr std::uint64_t S = 77;
+	// Ours (nonce 10) lies in the session, and we took a friend's (nonce 20): what each record brings about.
+	const auto told = [](bool a_wiped) {
+		DropStore         store;
+		DropRules::Record record;
+		record.Bind(S);
+		const auto ours = store.Add(1, Item(10)).drop->dropId;
+		record.Made(10);
+		CHECK(store.Confirm(1, ours));
+		const auto theirs = store.Add(2, Item(20)).drop->dropId;
+		CHECK(store.Confirm(2, theirs));
+		CHECK(store.Take(1, theirs));
+		record.Took(theirs);
+		if (a_wiped) {
+			record.Clear();
+			record.Bind(S);
+		}
+		const auto result = store.Reconcile(1, record.ForSession(), S);
+		return std::pair{ result.withdrawn.size(), result.returned.size() };
+	};
+	CHECK((told(false) == std::pair<std::size_t, std::size_t>{ 0, 0 }));
+	CHECK((told(true) == std::pair<std::size_t, std::size_t>{ 1, 1 }));  // ours gone for everyone, and the friend's lying there beside the one we have
+
+	// That code runs only in the game, so here it is held where it is written.
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
+	CHECK(main.contains("DropSync::AfterLoad(a_msg->data != nullptr);"));
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/DropSync.cpp"));
+	const auto from = code.find("void AfterLoad(");
+	REQUIRE(from != std::string::npos);
+	const auto body = code.substr(from, code.find("\n\t}\n", from) - from);
+	const auto failed = body.find("if (!a_worked) {");
+	const auto back = body.find("return;", failed == std::string::npos ? 0 : failed);
+	const auto close = body.find("\n\t\t}\n", failed == std::string::npos ? 0 : failed);
+	CHECK((failed != std::string::npos && back != std::string::npos && back < close));
+	// Before that return nothing goes but what was read for the save.
+	const auto before = body.substr(0, back == std::string::npos ? 0 : back);
+	std::size_t emptied = 0;
+	for (const std::string_view word : { ".clear()", ".Clear()", ".reset()" }) {
+		for (auto at = before.find(word); at != std::string::npos; at = before.find(word, at + 1)) {
+			const auto name = before.find_last_of(" \t\n", at) + 1;
+			++emptied;
+			CHECK(before.substr(name, at - name).starts_with("loaded"));
+		}
+	}
+	CHECK(emptied == 3);
+	CHECK(!before.contains("exchange("));
+	CHECK(!before.contains("++worldNonce"));
+}

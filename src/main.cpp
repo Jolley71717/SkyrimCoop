@@ -186,8 +186,8 @@ namespace
 		RemotePlayers::ForgetStandIns();
 		Conversations::BeforeLoad();
 		WorldObjects::AfterLoad();
-		QuestSync::AfterLoad();
-		QuestRewards::AfterLoad();
+		QuestSync::AfterLoad(true);
+		QuestRewards::AfterLoad(true);
 		WorldClock::AfterLoad();
 		Conversations::AfterLoad();
 		LootSync::AfterLoad();
@@ -427,12 +427,12 @@ namespace
 			logs::info("Load: {}", a_msg->data ? "done" : "failed");
 			RemotePlayers::AfterLoad();  // any stand-in the save brought back goes
 			WorldObjects::AfterLoad();   // the loaded world's doors are the save's: the session's words are asked for again
-			QuestSync::AfterLoad();      // ... and its quests: the host says them again, a friend asks for the session's
-			QuestRewards::AfterLoad();   // ... and its quest rewards: what our player got before is of another world
+			QuestSync::AfterLoad(a_msg->data != nullptr);  // ... and its quests: the host says them again, a friend asks for the session's
+			QuestRewards::AfterLoad(a_msg->data != nullptr);  // ... and its quest rewards: what our player got before is of another world
 			WorldClock::AfterLoad();     // ... and its clock: the save's day count and timescale, lined up with the owner's again
 			Conversations::AfterLoad();  // ... and our conversation, read afresh
 			LootSync::AfterLoad(a_msg->data != nullptr);  // ... and its loot: the save's ledger, the session's moves it lacks asked for
-			DropSync::AfterLoad();       // ... and its dropped items: the save's record, told to the session
+			DropSync::AfterLoad(a_msg->data != nullptr);  // ... and its dropped items: the save's record, told to the session
 			MapShare::AfterLoad();       // what the session found goes on the loaded save's map
 			Pickups::AfterLoad();        // ... and what players took from the world: the session's asked for again
 			Traps::AfterLoad();          // ... and its traps: the session's words asked for again
