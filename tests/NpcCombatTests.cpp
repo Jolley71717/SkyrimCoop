@@ -989,6 +989,7 @@ TEST("copy health: a death's player: whom the engine names, else whose kill move
 	CHECK(Killer(NOBODY, NOBODY, false, FRIEND, KILLER_HOLD) == FRIEND);
 	CHECK(Killer(NOBODY, NOBODY, false, FRIEND, KILLER_HOLD + 1ms) == 0u);
 	CHECK(Killer(0u, NOBODY, false, FRIEND, 0s) == FRIEND);
+	CHECK(Killer(0u, 0u, false, FRIEND, 0s) == FRIEND);  // in that NPC's kill move too
 	CHECK(Killer(NOBODY, NOBODY, false, 0, 0s) == 0u);
 }
 
