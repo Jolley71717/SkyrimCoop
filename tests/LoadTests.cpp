@@ -1,12 +1,10 @@
 #include "Test.h"
 
 #include "SourceTree.h"
+#include "game/LoadRules.h"
 
-#include <algorithm>
-#include <cctype>
 #include <format>
 #include <regex>
-#include <set>
 
 // A load can be refused with our player still in their world: the save needs a mod this game lacks, and they answer No.
 // SKSE says "about to load" before the game has decided. What a load undoes must wait until the game takes the world.
@@ -85,4 +83,61 @@ TEST("load: every module with something to do at a load is told of it")
 		told("void ForgetStandIns(", leaves, "ForgetStandIns");
 	}
 	CHECK(seen >= 25);
+}
+
+TEST("load: one the game refuses leaves the world, and nothing is done after it")
+{
+	LoadRules::Watch load;
+	CHECK(!load.Asked("Save1", false, true));  // about to load: the game may refuse yet
+	CHECK(load.Loading());
+	CHECK(load.End(false) == LoadRules::Ended::kKept);
+	CHECK(!load.Loading());
+}
+
+TEST("load: one that works leaves the world once, as the game empties it, and the refused one before it changes nothing of that")
+{
+	LoadRules::Watch load;
+	(void)load.Asked("Refused", true, true);
+	(void)load.End(false);
+	CHECK(!load.Asked("Save2", false, true));
+	CHECK(load.Leaves());
+	CHECK(!load.Leaves());
+	CHECK(load.Name() == "Save2");
+	CHECK(!load.Died());
+	CHECK(load.End(true) == LoadRules::Ended::kLoaded);
+	(void)load.Asked("Save3", false, true);
+	CHECK(load.End(false) == LoadRules::Ended::kKept);  // the world left for Save2 is not Save3's doing
+}
+
+TEST("load: with the game's own word of it not heard, the world is left at SKSE's, and a failed load says so")
+{
+	LoadRules::Watch load;
+	CHECK(load.Asked("Save1", true, false));
+	CHECK(load.Died());
+	CHECK(!load.Leaves());
+	CHECK(load.End(false) == LoadRules::Ended::kBroken);
+	CHECK(load.Asked("Save2", false, false));
+	CHECK(load.End(true) == LoadRules::Ended::kLoaded);
+}
+
+TEST("load: main leaves the world as the game empties it, and tells nobody of a load that was refused")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
+	CHECK(main.contains("LoadCall::Install([] {\n\t\t\tif (load.Leaves()) {\n\t\t\t\tLeaveWorld();\n\t\t\t}\n\t\t});"));
+	const auto messages = Body(main, "void OnSKSEMessage(");
+	CHECK(messages.contains("if (load.Asked(MessageText(a_msg), died, LoadCall::Installed())) {\n\t\t\t\t\tLeaveWorld();\n\t\t\t\t}"));
+	CHECK(messages.contains("switch (load.End(a_msg->data != nullptr)) {"));
+	CHECK(messages.contains("case LoadRules::Ended::kLoaded:\n\t\t\t\tLoadedWorld(true);\n\t\t\t\tbreak;"));
+	CHECK(messages.contains("case LoadRules::Ended::kBroken:\n\t\t\t\tLoadedWorld(false);\n\t\t\t\tbreak;"));
+	const auto count = [&](std::string_view a_call) {
+		std::size_t found = 0;
+		for (auto at = main.find(a_call); at != std::string::npos; at = main.find(a_call, at + 1)) {
+			++found;
+		}
+		return found;
+	};
+	CHECK(count("LeaveWorld()") == 3);   // itself and the two above
+	CHECK(count("LoadedWorld(") == 3);
 }

@@ -511,7 +511,7 @@ TEST("rewards: a load that failed drops no reward that waits, and forgets nothin
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
-	CHECK(main.contains("QuestRewards::AfterLoad(a_msg->data != nullptr);"));
+	CHECK(main.contains("QuestRewards::AfterLoad(a_worked);"));
 	CHECK(main.contains("QuestRewards::AfterLoad(true);"));  // a new game
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestRewards.cpp"));
 	const auto from = code.find("void AfterLoad(bool a_worked)");
@@ -535,7 +535,7 @@ TEST("quests: a load that failed announces no new world to the friends and asks 
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
 	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
-	CHECK(main.contains("QuestSync::AfterLoad(a_msg->data != nullptr);"));
+	CHECK(main.contains("QuestSync::AfterLoad(a_worked);"));
 	CHECK(main.contains("QuestSync::AfterLoad(true);"));  // a new game
 	CHECK(!main.contains("QuestSync::AfterLoad();"));
 	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestSync.cpp"));
