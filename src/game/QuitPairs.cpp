@@ -38,7 +38,7 @@ namespace QuitPairs
 		}
 		const auto before = Count(**registry);
 		if (before) {
-			// What the game calls itself to end every pair when it empties the world for a save (+61CFB0, number 3EC, from
+			// What the game calls itself to end every pair when it empties the world before it loads a save (+61CFB0, number 3EC, from
 			// +61CE50). It asks nobody's process list, so somebody left behind in another place is found too.
 			using func_t = void (*)(Registry*);
 			static REL::Relocation<func_t> endAll{ REL::RelocationID(32060, 32814) };  // +550C40; SE +4EE0F0
