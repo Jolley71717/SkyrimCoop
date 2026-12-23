@@ -28,6 +28,7 @@
 #include "game/Conversations.h"
 #include "game/LootSync.h"
 #include "game/MapShare.h"
+#include "game/TextureRelease.h"
 #include "game/TravelTogether.h"
 #include "game/NpcSync.h"
 #include "game/PlayerActions.h"
@@ -42,6 +43,7 @@
 #include "game/Damage.h"
 #include "game/Effects.h"
 #include "game/ControlsBack.h"
+#include "game/WayBack.h"
 #include "game/Downed.h"
 #include "game/Encounters.h"
 #include "game/Pairs.h"
@@ -552,7 +554,7 @@ namespace DevCommands
 		// downed: our player's down (phase, essential flag, seconds left, counts) and each friend's (Downed::Describe).
 		std::string DownedCommand(std::string_view)
 		{
-			return Downed::Describe() + " | quests: " + ControlsBack::Describe();
+			return Downed::Describe() + " | quests: " + ControlsBack::Describe() + " | wayback: " + WayBack::Describe();
 		}
 
 		// reactions: copies' hit reactions our player caused, sent to their runners, and a friend's played on the NPCs we run
@@ -1437,9 +1439,9 @@ namespace DevCommands
 		//                   ccZ, ccVelZ: where its controller's body has it (GetPositionImpl, less its centre's offset) and how fast
 		//                   that goes up, units. So a frame that takes it off its height says which part did
 		//   bodyRise        how far its body rises from pelvis to head as drawn, in degrees (Water::BodyRise): about 85 upright,
-		//                   far less swimming on; none with no 3D or no such bones. As last drawn: the
-		//                   engine poses no bones of a body that is culled and was not drawn in the last frames (+6B6300 sets
-		//                   the update's flag, +BCC2C0 picks the bone count by it), so look at it to read it
+		//                   far less swimming on; none with no 3D or no such bones, unseen while it is
+		//                   out of view: the engine poses no bones of a body (no flyer's) that is culled and was not drawn in the last
+		//                   frames (+6B6300 sets the update's flag, +BCC2C0 picks the bone count by it), so look at it
 		void AddMotion(std::vector<std::pair<std::string, std::string>>& a_fields, RE::Actor* a_actor)
 		{
 			const auto add = [&](std::string a_key, std::string a_value) { a_fields.emplace_back(std::move(a_key), std::move(a_value)); };
@@ -1516,6 +1518,7 @@ namespace DevCommands
 			const auto swims = RemotePlayers::SwimAnswersOf(a_actor);
 			add("swimTaken", swims ? std::to_string(swims->taken) : "none");
 			add("swimRefused", swims ? std::to_string(swims->refused) : "none");
+			add("swimNone", swims ? std::to_string(swims->none) : "none");
 			const auto heightAge = age(driven.heightTick);
 			add("zSteps", heightAge && *heightAge <= 2 ? std::format("{:.1f}/{:.1f}/{:.1f}", driven.heights[0], driven.heights[1], driven.heights[2]) : "none");
 			if (const auto controller = loaded ? a_actor->GetCharController() : nullptr) {
@@ -1530,8 +1533,7 @@ namespace DevCommands
 				add("ccZ", "none");
 				add("ccVelZ", "none");
 			}
-			const auto rise = loaded ? Water::BodyRise(a_actor) : std::nullopt;
-			add("bodyRise", rise ? std::format("{:.0f}", *rise) : "none");
+			add("bodyRise", loaded ? Water::BodyRiseText(a_actor) : "none");
 		}
 
 		// How an actor stands up to a blow, as its engine has it (describe's words after how it moves; the stagger, knock and
@@ -1799,6 +1801,12 @@ namespace DevCommands
 			return DevLine::Fields(f);
 		}
 
+		// textures: whether the game's texture leak is fixed here, what the fix has done, and the graphics memory used, since the last `textures mark` too (game/TextureRelease.h)
+		std::string TexturesCommand(std::string_view a_args)
+		{
+			return TextureRelease::Command(a_args);
+		}
+
 		struct Entry
 		{
 			std::string_view name;
@@ -1812,6 +1820,7 @@ namespace DevCommands
 			{ "log", LogCommand },
 			{ "forms", Forms },
 			{ "where", Where },
+			{ "textures", TexturesCommand },
 			{ "menu", MenuCommand },
 			{ "boxes", BoxesCommand },
 			{ "standins", StandIns },

@@ -26,6 +26,7 @@ namespace GameThread
 		std::atomic<std::uint32_t> stageForm{ 0 };
 		std::atomic<std::int64_t>  stageSince{ 0 };
 		std::atomic<std::int64_t>  lastEnded{ 0 };  // when the last tick ended (the frame hook's stall watch)
+		std::atomic<bool>          over{ false };   // the game quits: no tick any more, and the stall watch ends
 
 		// ---- the frame hook ----
 
@@ -65,6 +66,78 @@ namespace GameThread
 				GuardedTick();
 			}
 			return nextScrap(a_manager, a_name);
+		}
+
+		// ---- the quit ----
+
+		// The game's loop (+651300, ID 36544; SE +5AF3D0, 35551): Windows' messages, a frame (Main::Update), then the look at
+		// the quit flag, which every way of quitting sets and which ends it. After it comes the one call of the shutdown
+		// (+654610, ID 36551; SE +5AF560, 35552): in the loop's own function, on SE in the one around it (+5ACBD0, 35545). Up
+		// to that call the engine, the sockets and Steam are all still there.
+		constexpr std::uintptr_t UPDATE_CALL = 0x160;  // in the loop
+		constexpr std::uintptr_t UPDATE_CALL_SE = 0x11F;
+		constexpr std::uintptr_t SHUTDOWN_CALL = 0x1AE;   // in the loop
+		constexpr std::uintptr_t SHUTDOWN_CALL_SE = 0x35;  // in the function around it
+		using UpdateFn = void (*)(RE::Main*);
+		using ShutdownFn = void (*)();
+		UpdateFn          update = nullptr;  // each set before its call is written: the game's function, or the hook we chain to
+		ShutdownFn        shutdown = nullptr;
+		std::atomic<Tick> atQuit{ nullptr };
+
+		// Closing the window destroys it and sets the quit flag (+65F270), and with bAlwaysActive on the loop draws one more
+		// frame without a window: Direct3D has no back buffer to give (E_INVALIDARG), and +1012480 uses the one it did not get,
+		// a crash at +1012512. With bAlwaysActive off the loop does not draw then, as the window is not the active one. We are
+		// who turns it on in a session (Background.h), so that frame is left out: the same way out of the loop as the game's own.
+		// Not covered: a window closed while a frame waits for a load and answers Windows' messages itself (+743090, +659EA0):
+		// that frame is begun already.
+		void UpdateCall(RE::Main* a_main)
+		{
+			if (a_main->GetRuntimeData().quitGame) {
+				logs::info("Game thread: the window was closed: no frame is drawn after it");
+				return;
+			}
+			update(a_main);
+		}
+
+		void ShutdownCall()
+		{
+			tick.store(nullptr, std::memory_order_release);
+			over = true;  // the stall watch asks the renderer's device, which the shutdown takes down
+			try {
+				if (const auto fn = atQuit.load(std::memory_order_acquire)) {
+					fn();
+				}
+			} catch (const std::exception& e) {
+				logs::error("Game thread: our end of the session failed: {}", e.what());
+			} catch (...) {
+				logs::error("Game thread: our end of the session failed");
+			}
+			shutdown();
+		}
+
+		// What the game's code at a_site calls now, against the function it should call there.
+		struct Site
+		{
+			HookTarget::CallVerdict verdict;
+			std::uintptr_t          target;
+			std::uint8_t            first;  // the byte there: E8 is a call
+		};
+
+		Site Read(std::uintptr_t a_site, std::uintptr_t a_expected)
+		{
+			std::uint8_t code[5]{};
+			std::memcpy(code, reinterpret_cast<const void*>(a_site), sizeof(code));
+			const auto target = HookTarget::CallTarget(a_site, code);
+			const auto image = reinterpret_cast<std::uintptr_t>(::GetModuleHandleW(nullptr));
+			MEMORY_BASIC_INFORMATION info{};
+			const bool queried = target != 0 && ::VirtualQuery(reinterpret_cast<void*>(target), &info, sizeof(info)) != 0;
+			const bool inGame = queried && reinterpret_cast<std::uintptr_t>(info.AllocationBase) == image;
+			return { HookTarget::JudgeCall(target, a_expected, queried, queried ? info.State : 0, queried ? info.Protect : 0, inGame), target, code[0] };
+		}
+
+		std::string_view Chained(const Site& a_site)
+		{
+			return a_site.verdict == HookTarget::CallVerdict::kChained ? ", chained to another plugin's hook of the same call"sv : ""sv;
 		}
 
 		// ---- the stall watch ----
@@ -122,6 +195,9 @@ namespace GameThread
 			bool told = false;
 			for (;;) {
 				std::this_thread::sleep_for(WATCH_EVERY);
+				if (over) {
+					return;
+				}
 				const auto running = runningSince.load();
 				const auto ended = lastEnded.load();
 				const auto now = NowTicks();
@@ -153,29 +229,50 @@ namespace GameThread
 		const bool se = REL::Module::IsSE();
 		const auto site = REL::RelocationID(35565, 36564).address() + (se ? FRAME_CALL_SE : FRAME_CALL);  // +658870 + C26; SE +5B2FF0 + 731
 		const auto expected = REL::RelocationID(66841, 68088).address();                                // +CDD7E0; SE +C01800
-		std::uint8_t code[5]{};
-		std::memcpy(code, reinterpret_cast<const void*>(site), sizeof(code));
-		const auto target = HookTarget::CallTarget(site, code);
-		const auto image = reinterpret_cast<std::uintptr_t>(::GetModuleHandleW(nullptr));
-		MEMORY_BASIC_INFORMATION info{};
-		const bool queried = target != 0 && ::VirtualQuery(reinterpret_cast<void*>(target), &info, sizeof(info)) != 0;
-		const bool inGame = queried && reinterpret_cast<std::uintptr_t>(info.AllocationBase) == image;
-		const auto verdict = HookTarget::JudgeCall(target, expected, queried, queried ? info.State : 0, queried ? info.Protect : 0, inGame);
-		if (verdict == HookTarget::CallVerdict::kNotTheCall) {
+		const auto image = REL::Module::get().base();
+		const auto found = Read(site, expected);
+		if (found.verdict == HookTarget::CallVerdict::kNotTheCall) {
 			logs::error("Game thread: the game's main update does not make the call the frame hook takes (game+{:X}: {:02X} to {:#x}): not hooked; multiplayer is off this run",
-				site - image, code[0], target);
+				site - image, found.first, found.target);
 			hookFailed = true;
 			return false;
 		}
-		nextScrap = reinterpret_cast<ScrapFn>(target);
+		nextScrap = reinterpret_cast<ScrapFn>(found.target);
 		SKSE::GetTrampoline().write_call<5>(site, &FrameCall);
 		fromFrame = true;
-		logs::info("Game thread: hooked the game's main update (game+{:X}){}", site - image,
-			verdict == HookTarget::CallVerdict::kChained ? ", chained to another plugin's hook of the same call" : "");
+		logs::info("Game thread: hooked the game's main update (game+{:X}){}", site - image, Chained(found));
 		return true;
 	}
 
-	bool Install(Tick a_tick)
+	void HookQuit()
+	{
+		const bool se = REL::Module::IsSE();
+		const auto image = REL::Module::get().base();
+		const auto loop = REL::RelocationID(35551, 36544).address();      // +651300; SE +5AF3D0
+		const auto frame = loop + (se ? UPDATE_CALL_SE : UPDATE_CALL);    // +651460; SE +5AF4EF
+		const auto drawn = Read(frame, REL::RelocationID(35565, 36564).address());  // +658870; SE +5B2FF0
+		if (drawn.verdict == HookTarget::CallVerdict::kNotTheCall) {
+			logs::warn("Game thread: the game's loop does not call its update as read (game+{:X}: {:02X} to {:#x}): left alone; closing the window in a session can crash",
+				frame - image, drawn.first, drawn.target);
+		} else {
+			update = reinterpret_cast<UpdateFn>(drawn.target);
+			SKSE::GetTrampoline().write_call<5>(frame, &UpdateCall);
+			logs::info("Game thread: no frame is drawn once the window is closed (game+{:X}){}", frame - image, Chained(drawn));
+		}
+
+		const auto end = REL::RelocationID(35545, 36544).address() + (se ? SHUTDOWN_CALL_SE : SHUTDOWN_CALL);  // +6514AE; SE +5ACC05
+		const auto ended = Read(end, REL::RelocationID(35552, 36551).address());                                 // +654610; SE +5AF560
+		if (ended.verdict == HookTarget::CallVerdict::kNotTheCall) {
+			logs::warn("Game thread: the game does not call its shutdown as read (game+{:X}: {:02X} to {:#x}): left alone; the friends of a player who quits wait for the time-out",
+				end - image, ended.first, ended.target);
+			return;
+		}
+		shutdown = reinterpret_cast<ShutdownFn>(ended.target);
+		SKSE::GetTrampoline().write_call<5>(end, &ShutdownCall);
+		logs::info("Game thread: the session ends before the game's shutdown (game+{:X}){}", end - image, Chained(ended));
+	}
+
+	bool Install(Tick a_tick, Tick a_quit)
 	{
 		if (tick.load()) {
 			return true;  // once is enough: a second kDataLoaded (none is expected) changes nothing
@@ -183,6 +280,7 @@ namespace GameThread
 		installedAt = Clock::now();
 		if (fromFrame) {
 			lastEnded = NowTicks();
+			atQuit.store(a_quit, std::memory_order_release);
 			tick.store(a_tick, std::memory_order_release);
 			std::thread(Watch).detach();
 			logs::info("Game thread: ticking once a frame from the game's main update, on its main thread (the frame hook)");

@@ -666,9 +666,9 @@ dm_heal() {
 	fi
 	# The NPCs of the deeds before go on hitting a player whose shield is taken back: 100 points, less the wound of 60, less a
 	# blow of 23, downed the host's player and ended the run (2026-12-22, 05:09:37). DAMAGE_HEAL_GUARD more for this leg.
-	dc "$b" "console player.modav health $DAMAGE_HEAL_GUARD" >/dev/null
+	shield_on "$b" "$DAMAGE_HEAL_GUARD" >/dev/null
 	_dm_healed "$a" "$b" "$label"
-	dc "$b" "console player.restoreav health 10000" >/dev/null; dc "$b" "console player.modav health -$DAMAGE_HEAL_GUARD" >/dev/null
+	shield_off "$b" "$DAMAGE_HEAL_GUARD"
 }
 # _dm_healed <healer> <healed> <label>: dm_heal's wound and its healing
 _dm_healed() {

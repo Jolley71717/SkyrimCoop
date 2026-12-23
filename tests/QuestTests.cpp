@@ -2328,6 +2328,48 @@ TEST("quest audit: the hand list of each player's own quests and the stage rows 
 	CHECK(mq206->nearStages > 0);
 }
 
+TEST("quests: one that ends and goes off between two polls is read for its end, one off before the base is not")
+{
+	const std::vector<std::uint32_t> none;
+	QuestRules::WentOff              off;
+	CHECK(off.Poll({ 0x300, 0x100 }).empty());
+	// it ran at the last poll and does not now: read, for as long as its report may be held
+	static_assert(std::chrono::seconds{ QuestRules::ENDED_POLLS } > QuestRules::APART_WAIT);
+	for (int poll = 0; poll < QuestRules::ENDED_POLLS; ++poll) {
+		CHECK((off.Poll({ 0x300 }) == std::vector<std::uint32_t>{ 0x100 }));
+	}
+	CHECK(off.Poll({ 0x300 }).empty());
+	// it started, ended and went off with no poll between: its stage says so (however long a loading screen comes first)
+	off.Touched(0x200);
+	CHECK((off.Poll({ 0x300 }) == std::vector<std::uint32_t>{ 0x200 }));
+	// it runs again: the poll of the running ones reads it
+	CHECK(off.Poll({ 0x200, 0x300 }).empty());
+	// it is touched, still runs at many polls, then goes off: looked at anew from there
+	off.Touched(0x300);
+	for (int poll = 1; poll < QuestRules::ENDED_POLLS; ++poll) {
+		CHECK(off.Poll({ 0x200, 0x300 }).empty());
+	}
+	for (int poll = 0; poll < QuestRules::ENDED_POLLS; ++poll) {
+		CHECK((off.Poll({ 0x200 }) == std::vector<std::uint32_t>{ 0x300 }));
+	}
+	// a new base: what went off before it is no news
+	off.Touched(0x400);
+	off.Clear();
+	CHECK(off.Poll(none).empty());
+}
+
+TEST("quests: the end of a quest that went off is said once, and a base's own end never")
+{
+	const auto ended = QuestRules::ObjectivesAndEnd({ .questId = 0x100, .current = 255, .completed = true, .failed = true });
+	REQUIRE(ended.size() == 1);
+	QuestRules::View view;
+	CHECK(view.Offer(ended[0]));
+	CHECK(!view.Offer(ended[0]));
+	QuestRules::View based;
+	based.Rebase(ended);
+	CHECK(!based.Offer(ended[0]));
+}
+
 TEST("quest audit: a game's own judgement against the audit is the same, apart, missing, or not the base game's")
 {
 	using QuestRules::AuditCheck;

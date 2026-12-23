@@ -41,6 +41,7 @@ void NetClient::Run(std::string a_address, std::uint16_t a_defaultPort)
 	enet_peer_timeout(peer, 0, 10000, 20000);
 
 	bool connected = false;
+	bool hostClosed = false;
 	while (!stopRequested) {
 		auto pending = TakeOutgoing();
 		if (connected) {
@@ -62,6 +63,7 @@ void NetClient::Run(std::string a_address, std::uint16_t a_defaultPort)
 				enet_packet_destroy(event.packet);
 				break;
 			case ENET_EVENT_TYPE_DISCONNECT:
+				hostClosed = event.data == Net::GOODBYE;
 				connected = false;
 				stopRequested = true;
 				break;
@@ -87,5 +89,5 @@ void NetClient::Run(std::string a_address, std::uint16_t a_defaultPort)
 	enet_host_destroy(host);
 	Net::Shutdown();
 
-	Finish();
+	Finish(hostClosed);
 }

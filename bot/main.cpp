@@ -137,12 +137,14 @@ namespace
 		case V::kEndWeather:
 		case V::kClaim:
 		case V::kRelease:
+		case V::kDied:
 		case V::kTalk:
 		case V::kUntalk:
 		case V::kUse:
 		case V::kSpawn:
 		case V::kDespawn:
 		case V::kDrop:
+		case V::kPickUp:
 		case V::kHelpAll:
 		case V::kDoor:
 		case V::kShoot:
@@ -617,6 +619,9 @@ int main(int argc, char* argv[])
 				watched.insert(a_action.ref);
 			}
 			break;
+		case V::kDied:
+			Net::Send(peer, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { key(a_action.ref), playerId, 0 } } }), true);
+			break;
 		case V::kTalk:
 			talking.insert(a_action.ref);
 			watched.insert(a_action.ref);
@@ -677,12 +682,22 @@ int main(int argc, char* argv[])
 				spawns.clear();
 			}
 			break;
+		case V::kPickUp:
+			Net::Send(peer, Protocol::Encode(Protocol::PickupBatch{ .entries = { { .ref = a_action.ref, .base = a_action.item } } }), true);
+			break;
 		case V::kDrop:
 			{
 				Protocol::DroppedItem drop;
 				drop.nonce = nextNonce++;
 				drop.base = a_action.ref;
 				drop.count = a_action.count;
+				if (!a_action.said.empty()) {
+					drop.health = a_action.value;
+					drop.enchantment = a_action.item;
+					drop.enchantmentMax = static_cast<std::uint16_t>(a_action.ammo);
+					drop.charge = static_cast<float>(a_action.ammo);
+					drop.name = a_action.said;
+				}
 				drop.cell = cell;
 				drop.worldspace = cell ? 0 : worldspace;
 				drop.x = walker.at.x;
@@ -983,6 +998,13 @@ int main(int argc, char* argv[])
 							}
 						}
 						break;
+					case Protocol::MessageType::kRemotePickups:
+						if (const auto msg = Protocol::DecodePickupBatch(data)) {
+							for (const auto& entry : msg->entries) {
+								std::cout << std::format("player {} {} {:08X}", entry.playerId, entry.kind == Protocol::Pickup::kHarvested ? "harvested" : "took", entry.ref) << std::endl;
+							}
+						}
+						break;
 					case Protocol::MessageType::kDropGone:
 						if (const auto msg = Protocol::DecodeDropGone(data)) {
 							std::cout << std::format("drop {} gone to player {}{}", msg->dropId, msg->takerId, msg->takerId == playerId ? " (ours)" : "") << std::endl;
@@ -1244,7 +1266,7 @@ int main(int argc, char* argv[])
 				state.flags = flags;
 			}
 			Net::Send(peer, Protocol::Encode(state), false);
-			// Its spawns stand beside it, on foot, in a row.
+			// Its spawns stand beside it, on foot, in a row; while it swims they do.
 			if (!spawns.empty()) {
 				Protocol::NpcStates states;
 				++spawnSequence;
@@ -1252,7 +1274,7 @@ int main(int argc, char* argv[])
 				for (const auto& [id, base] : spawns) {
 					auto at = state;
 					at.sequence = spawnSequence;
-					at.flags = Protocol::kNone;
+					at.flags = state.flags & Protocol::kSwimming;
 					beside += 90.0f;
 					at.x += beside;
 					states.npcs.push_back({ .key = { id, playerId }, .base = base, .state = at });

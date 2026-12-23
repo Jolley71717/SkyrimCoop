@@ -1389,10 +1389,19 @@ namespace QuestRunRules
 
 	// How the session's fills of a quest stand against this game's (a_ours: what its aliases hold here, in this game's
 	// numbering, as kEmpty, kRef, kLoc, kRuntime or kUnknown).
+	// A location alias apart from the session's.
+	struct LocHere
+	{
+		std::uint32_t aliasId = 0;
+		std::uint32_t refId = 0;  // the location the session's alias holds
+		std::uint32_t ours = 0;   // the one ours holds; 0: ours is empty
+		bool operator==(const LocHere&) const = default;
+	};
+
 	struct Compare
 	{
-		std::vector<Force> force;      // a reference of the load order the session's alias holds and ours does not
-		std::vector<Force> locs;       // a location the session's alias holds and ours does not (given only at a start)
+		std::vector<Force>   force;    // a reference of the load order the session's alias holds and ours does not
+		std::vector<LocHere> locs;     // a location the session's alias holds and ours does not (given only at a start)
 		std::size_t        same = 0;     // the session's references and locations our aliases hold already
 		std::size_t        runtime = 0;  // the host's alias holds a reference its game made as it ran: ours stays our own
 		std::size_t        unknown = 0;  // ... a form of a plugin this game lacks (or not read): ours stays our own
@@ -1426,7 +1435,7 @@ namespace QuestRunRules
 				} else if (fill.kind == Fill::kRef) {
 					out.force.push_back({ fill.aliasId, fill.refId });
 				} else {
-					out.locs.push_back({ fill.aliasId, fill.refId });
+					out.locs.push_back({ fill.aliasId, fill.refId, here && here->kind == Fill::kLoc ? here->refId : 0 });
 				}
 				break;
 			case Fill::kRuntime:

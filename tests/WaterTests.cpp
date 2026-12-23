@@ -575,24 +575,24 @@ TEST("water: a swim action the graph did not take is asked again until it is, an
 	told.See(7, &first, false);
 	CHECK(!told.Due(false, t));
 	// refused: due again after a moment, not each frame, and done once taken
-	told.Asked(true, false, t);
+	told.Asked(true, WaterRules::SwimAnswer::kRefused, t);
 	CHECK(!told.Due(true, t + 10ms));
 	CHECK(told.Due(true, t + WaterRules::SWIM_AGAIN));
-	told.Asked(true, true, t + WaterRules::SWIM_AGAIN);
+	told.Asked(true, WaterRules::SwimAnswer::kTaken, t + WaterRules::SWIM_AGAIN);
 	CHECK(told.Shown());
 	CHECK(!told.Due(true, t + 1h));
 	// a stop not taken is owed the same way
-	told.Asked(false, false, t + 2s);
+	told.Asked(false, WaterRules::SwimAnswer::kRefused, t + 2s);
 	CHECK(told.Due(false, t + 3s));
-	told.Asked(false, true, t + 3s);
+	told.Asked(false, WaterRules::SwimAnswer::kTaken, t + 3s);
 
 	// a start refused, then out of the water (the stop refused too): nothing is owed, no swim comes late
-	told.Asked(true, false, t + 4s);
-	told.Asked(false, false, t + 5s);
+	told.Asked(true, WaterRules::SwimAnswer::kRefused, t + 4s);
+	told.Asked(false, WaterRules::SwimAnswer::kRefused, t + 5s);
 	CHECK(!told.Due(false, t + 1h));
 
 	// its 3D loaded again while it swims: the new graph has heard nothing, and is told at once
-	told.Asked(true, true, t + 6s);
+	told.Asked(true, WaterRules::SwimAnswer::kTaken, t + 6s);
 	told.See(7, &second, true);
 	CHECK(told.Due(true, t + 6s));
 	told.See(7, &second, true);
@@ -611,15 +611,54 @@ TEST("water: a graph that never takes the swim is asked seldom, not given up")
 	int                  graph = 0;
 	auto                 t = WaterRules::Clock::time_point{} + 1h;
 	told.See(7, &graph, false);
-	told.Asked(true, false, t);
+	told.Asked(true, WaterRules::SwimAnswer::kRefused, t);
 	std::size_t asks = 0;
 	for (int i = 0; i < 600; ++i) {  // a minute, ten looks a second
 		t += 100ms;
 		if (told.Due(true, t)) {
-			told.Asked(true, false, t);
+			told.Asked(true, WaterRules::SwimAnswer::kRefused, t);
 			++asks;
 		}
 	}
 	CHECK(asks >= WaterRules::SWIM_AGAIN_SOON);
 	CHECK(asks <= WaterRules::SWIM_AGAIN_SOON + 12);
+}
+
+TEST("water: a creature the game's data gives no swim start is owed none, one whose graph is busy still is")
+{
+	using enum WaterRules::SwimAnswer;
+	using WaterRules::SwimAnswerFor;
+	CHECK(SwimAnswerFor(true, true, true, true) == kTaken);
+	// swimming was asked about on the way to the idle, a start or a stop, and the graph turned it away: owed
+	CHECK(SwimAnswerFor(false, true, true, true) == kRefused);
+	// it has idles for it and none held just then: owed too
+	CHECK(SwimAnswerFor(false, true, false, false) == kRefused);
+	// a chicken: none in the data at all
+	CHECK(SwimAnswerFor(false, false, false, false) == kNoSwim);
+	// a cow: its stop is picked whether it swims or not
+	CHECK(SwimAnswerFor(false, true, true, false) == kNoSwim);
+	// a start that asks nothing and is taken is a swim (another mod's creature)
+	CHECK(SwimAnswerFor(true, true, true, false) == kTaken);
+
+	const auto           t = WaterRules::Clock::time_point{} + 1h;
+	int                  graph = 0;
+	int                  loadedAgain = 0;
+	WaterRules::SwimTold told;
+	told.See(7, &graph, false);
+	told.Asked(true, kNoSwim, t);
+	CHECK(!told.Due(true, t + 1h));
+	told.Asked(false, kNoSwim, t + 1h);
+	CHECK(!told.Due(false, t + 2h));
+	// its 3D loaded again in the water: asked once of the new graph, and settled again
+	told.Asked(true, kNoSwim, t + 2h);
+	told.See(7, &loadedAgain, true);
+	CHECK(told.Due(true, t + 2h));
+	told.Asked(true, kNoSwim, t + 2h);
+	CHECK(!told.Due(true, t + 3h));
+
+	// a cow met while it swims already: its stop is not in the data either, and is not asked for as long as it walks
+	WaterRules::SwimTold met;
+	met.See(8, &graph, true);
+	met.Asked(false, SwimAnswerFor(false, true, true, false), t);
+	CHECK(!met.Due(false, t + 1h));
 }

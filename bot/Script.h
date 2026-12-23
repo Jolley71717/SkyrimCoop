@@ -46,13 +46,16 @@
 //   endweather                        its held weather magic ended
 //   claim HEX [have|fight|follower]   asks to run that NPC (NpcClaims; fight by default: as a player fighting or talking)
 //   release HEX            lets go of it, for another game to run (a hand-over)
+//   died HEX               that NPC, which the bot runs (claim it first), died in its game, by the bot's hand (NpcDeaths)
 //   talk HEX               talks with that NPC (Talk on, again every 2 s)
 //   untalk HEX             no longer (Talk off)
 //   place CELL WORLD X Y Z stands in that cell, or outside in that worldspace (hex, the other 0), now: as after a journey
-//   spawn BASE             its game makes an NPC of that base (a summon), which stands beside the bot until despawn or the
+//   spawn BASE             its game makes an NPC of that base (a summon), which stands (or swims) beside the bot until despawn or the
 //                          bot leaves; the other games show a copy
 //   despawn                its spawns are gone from its world (ClaimWhy::kGone)
-//   drop BASE COUNT        drops that item where it stands, for the others to take
+//   drop BASE COUNT [HEALTH ENCH CHARGE NAME]   drops that item where it stands, for the others to take: tempered to HEALTH
+//                          (1.6), with that enchantment (hex) and charge, called NAME (one word)
+//   pickup REF BASE        took that loose thing out of its world (kPickups)
 //   takedrops on|off       takes each item another player drops
 //   helpall on|off         helps up each player that says it is down
 //   door HEX open|close    opened or closed that door (kRefState)
@@ -143,6 +146,7 @@ namespace BotScript
 		kEndWeather,
 		kClaim,
 		kRelease,
+		kDied,
 		kTalk,
 		kUntalk,
 		kUse,
@@ -150,6 +154,7 @@ namespace BotScript
 		kSpawn,
 		kDespawn,
 		kDrop,
+		kPickUp,
 		kTakeDrops,
 		kHelpAll,
 		kDoor,
@@ -189,24 +194,24 @@ namespace BotScript
 		Verb               verb = Verb::kStand;
 		std::vector<Point> points;      // at, goto (one); path, loop (two or more... or one)
 		float              value = 0;   // at: heading degrees; circle: radius; speed; face: degrees; jump: height; jumpevery: seconds; depth;
-		                                // hit: points; hitplayer, healplayer: magnitude; clock: hour; act, react: a stagger's size
+		                                // hit: points; hitplayer, healplayer: magnitude; clock: hour; act, react: a stagger's size; drop: how far it is tempered
 		float              way = 0;     // act, react: a stagger's way, a share of a turn
 		std::string        event;       // act, react: the graph event
 		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes); takedrops, helpall, door; act, react: a size is given;
 		                                // askweather: held; knock: a paralysis
 		bool               under = false;  // swim under
-		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use, sit, say, failquest, door; hitplayer: the attacker; place: the cell; spawn, drop: the base; shoot: the projectile; clock, askweather: the worldspace
+		std::uint32_t      ref = 0;     // mount, hit, claim, release, died, talk, untalk, use, sit, say, failquest, door; hitplayer: the attacker; place: the cell; spawn, drop: the base; shoot: the projectile; clock, askweather: the worldspace
 		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim; help: who is helped
-		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; sit: the furniture's base record;
+		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; drop: its enchantment; sit: the furniture's base record;
 		                                // place: the worldspace; shoot: the weapon; mount: whose made one (0: a placed one)
-		std::uint32_t      ammo = 0;    // shoot
+		std::uint32_t      ammo = 0;    // shoot; drop: the enchantment's charge
 		std::uint32_t      count = 1;   // take, put, drop, shoot; queststage: the stage
 		std::uint8_t       index = 0;   // hitplayer, healplayer: its effect; trap: its kind (Protocol::TrapKind)
 		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state
 		std::vector<Protocol::LentItem> lent;  // use; wear: what it puts on
 		std::vector<Protocol::AliasFill> fills;  // queststart
 		std::uint64_t      print = 0;   // questlooks
-		std::string        said;        // say: the line
+		std::string        said;        // say: the line; drop: the item's name
 		std::string        text;        // the line as written (the verb and its words), for the bot's log
 
 		bool operator==(const Action&) const = default;
@@ -444,8 +449,8 @@ namespace BotScript
 			if (n < 1 || n > 2 || !Hex(a_words[1], a.ref) || (n == 2 && (!Replay::detail::Number(a_words[2], a.item) || a.item == 0))) {
 				return bad("mount HEX [PLAYER]");
 			}
-		} else if (verb == "release" || verb == "talk" || verb == "untalk" || verb == "failquest" || verb == "endquest") {
-			a.verb = verb == "failquest" ? Verb::kFailQuest : verb == "endquest" ? Verb::kEndQuest : verb == "release" ? Verb::kRelease : verb == "talk" ? Verb::kTalk : Verb::kUntalk;
+		} else if (verb == "release" || verb == "died" || verb == "talk" || verb == "untalk" || verb == "failquest" || verb == "endquest") {
+			a.verb = verb == "failquest" ? Verb::kFailQuest : verb == "endquest" ? Verb::kEndQuest : verb == "release" ? Verb::kRelease : verb == "died" ? Verb::kDied : verb == "talk" ? Verb::kTalk : Verb::kUntalk;
 			if (n != 1 || !Hex(a_words[1], a.ref)) {
 				return bad(std::format("{} HEX", verb));
 			}
@@ -564,10 +569,20 @@ namespace BotScript
 			if (n != 1 || !Hex(a_words[1], a.ref)) {
 				return bad("spawn BASE");
 			}
+		} else if (verb == "pickup") {
+			a.verb = Verb::kPickUp;
+			if (n != 2 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item)) {
+				return bad("pickup REF BASE");
+			}
 		} else if (verb == "drop") {
 			a.verb = Verb::kDrop;
-			if (n != 2 || !Hex(a_words[1], a.ref) || !Replay::detail::Number(a_words[2], a.count) || a.count == 0 || a.count > 1000) {
-				return bad("drop BASE COUNT (1 to 1000)");
+			if ((n != 2 && n != 6) || !Hex(a_words[1], a.ref) || !Replay::detail::Number(a_words[2], a.count) || a.count == 0 || a.count > 1000 ||
+				(n == 6 && (!Replay::detail::Number(a_words[3], a.value) || !(a.value > 1.0f && a.value < 100.0f) || !Hex(a_words[4], a.item) ||
+							   !Replay::detail::Number(a_words[5], a.ammo) || a.ammo == 0 || a.ammo > 0xFFFF))) {
+				return bad("drop BASE COUNT (1 to 1000) [HEALTH (above 1) ENCH CHARGE NAME]");
+			}
+			if (n == 6) {
+				a.said = a_words[6];
 			}
 		} else if (verb == "door") {
 			a.verb = Verb::kDoor;
