@@ -452,8 +452,7 @@ namespace Riding
 			}
 		}
 
-		// The graphs of the riders that got off a moment ago (RideRules::GraphLeft). Main thread.
-		// Its weapon since a reset of its graph (StandInRules::LostDraw): drawn again when the reset took it. a_reading: what
+		// A rider's weapon since a reset of its graph (StandInRules::LostDraw): drawn again when the reset took it. a_reading: what
 		// is known without its graph. Every reading that differs from the last is logged.
 		void WatchDrawn(const std::string& a_rider, GotOff& a_off, RE::Actor* a_actor, StandInRules::DrawnReading a_reading, Clock::time_point a_now)
 		{
@@ -494,6 +493,7 @@ namespace Riding
 			}
 		}
 
+		// The graphs of the riders that got off a moment ago (RideRules::GraphLeft). Main thread.
 		void TendGotOff(Clock::time_point a_now)
 		{
 			for (auto it = gotOff.begin(); it != gotOff.end();) {
