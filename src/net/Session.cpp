@@ -6,6 +6,7 @@
 #include "CrashWatch.h"
 #include "FormIds.h"
 #include "FormTranslate.h"
+#include "JoinProof.h"
 #include "ModLooks.h"
 #include "Name.h"
 #include "Protocol.h"
@@ -156,6 +157,7 @@ namespace Session
 		std::string                       lastEnd = "none";
 		std::string                       saidName;  // our name as last said (the hello's, or kName's)
 		Clock::time_point                 nextName{};
+		Protocol::Hello                   saidHello;               // to this connection's server: said again with the password's answer (kChallenge)
 		bool                              wrongPassword = false;  // the last host turned us away for the password; until one lets us in
 		std::map<std::uint32_t, std::string> names;  // the other players, by number; on the screen only
 		std::optional<Protocol::Rules>       saidRules;  // hosting: our settings as the server last heard them
@@ -386,7 +388,6 @@ namespace Session
 			Protocol::Hello hello{
 				.contentHash = Protocol::LoadOrderHash(order),
 				.name = NameChoice::Choose(Config::Get().playerName, LocalPlayer::CharacterName(), steamName),
-				.password = Config::Get().password,
 				.identity = Identity::Get(),
 			};
 			BugReport::Note(hello.name, BugReport::Name::kOwn);  // the name the others see us by: taken out of a bug report as <you>
@@ -401,6 +402,7 @@ namespace Session
 					order.size());
 			}
 			Send(Protocol::Encode(hello), true);
+			saidHello = hello;
 			logs::info("Session: said hello ({} plugins, load order {:08X})", plugins.full.size() + plugins.light.size(), hello.contentHash);
 		}
 
@@ -727,6 +729,21 @@ namespace Session
 					wrongPassword = false;
 					logs::info("Session: in the session as player {} (the host is player {}){}", playerId, hostId,
 						role == Role::kFriend ? std::format(", {} ms after asking", std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - joinedAt).count()) : "");
+				}
+				break;
+			case Protocol::MessageType::kChallenge:
+				// The password itself is never sent (common/JoinProof.h), and nothing of this is logged.
+				if (const auto msg = Protocol::DecodeChallenge(a_data); msg && playerId == 0) {
+					const auto key = JoinProof::DeriveKey(Config::Get().password, msg->salt);
+					const auto answer = key ? JoinProof::Answer(*key, msg->nonce) : std::nullopt;
+					if (answer) {
+						auto hello = saidHello;
+						hello.proof.assign(answer->begin(), answer->end());
+						Send(Protocol::Encode(hello), true);
+						logs::info("Session: the host asks for the password: answered");
+					} else {
+						logs::error("Session: the host asks for the password, and this PC could not work out the answer");
+					}
 				}
 				break;
 			case Protocol::MessageType::kReject:

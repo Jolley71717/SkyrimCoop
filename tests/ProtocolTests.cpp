@@ -36,8 +36,8 @@ namespace
 		Protocol::Hello hello;
 		hello.contentHash = 0xCAFEF00D;
 		hello.name = "Lydia";
-		hello.password = "secret";
 		hello.identity = 0x0123456789ABCDEFull;
+		hello.proof.assign(Protocol::CHALLENGE_PROOF_SIZE, 0x5A);
 		hello.plugins = Protocol::ComparedLoadOrder({ "Skyrim.esm", "Update.esm", "Dawnguard.esm" }, { "ccBGSSSE001-Fish.esm" });
 		return hello;
 	}
@@ -273,8 +273,8 @@ namespace
 		writer.U16(Protocol::VERSION);
 		writer.U32(0);
 		writer.Str("name", Protocol::MAX_NAME_LENGTH);
-		writer.Str("", Protocol::MAX_PASSWORD_LENGTH);
 		writer.U64(0);
+		writer.U8(0);  // no answer
 		writer.U16(static_cast<std::uint16_t>(a_count));
 		for (const auto& name : a_names) {
 			writer.LongStr(name, 0xFFFF);
@@ -333,7 +333,7 @@ TEST("protocol: the longest hello fits in one message on every transport, its li
 	Protocol::Hello hello;
 	hello.contentHash = 0xFFFFFFFF;
 	hello.name = std::string(Protocol::MAX_NAME_LENGTH + 10, 'n');
-	hello.password = std::string(Protocol::MAX_PASSWORD_LENGTH + 10, 'p');
+	hello.proof.assign(Protocol::CHALLENGE_PROOF_SIZE, 0xFF);
 	hello.identity = ~std::uint64_t{ 0 };
 	hello.plugins = std::vector<std::string>(Protocol::MAX_PLUGINS, std::string(Protocol::MAX_PLUGIN_NAME_LENGTH + 10, 'x'));
 	CHECK(!Protocol::PluginsFit(hello.plugins));
@@ -367,8 +367,8 @@ TEST("protocol: a plugin's name longer than a file name may be is not read")
 	writer.U16(Protocol::VERSION);
 	writer.U32(0);
 	writer.Str("name", Protocol::MAX_NAME_LENGTH);
-	writer.Str("", Protocol::MAX_PASSWORD_LENGTH);
 	writer.U64(0);
+	writer.U8(0);  // no answer
 	writer.U16(1);
 	writer.LongStr(std::string(Protocol::MAX_PLUGIN_NAME_LENGTH + 1, 'p'), 0xFFFF);
 	CHECK(!Protocol::DecodeHello(writer.Data()).has_value());

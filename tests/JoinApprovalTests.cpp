@@ -25,12 +25,11 @@ namespace
 		return options;
 	}
 
-	std::uint32_t JoinHost(Fixture& a_f, std::string a_password = {})
+	std::uint32_t JoinHost(Fixture& a_f, std::string_view a_password = {})
 	{
 		a_f.fake->SetLocal(1);
-		auto hello = Fixture::MakeHello("Host", HOST_GAME);
-		hello.password = std::move(a_password);
-		const auto welcome = a_f.Join(1, hello);
+		const auto hello = Fixture::MakeHello("Host", HOST_GAME);
+		const auto welcome = a_password.empty() ? a_f.Join(1, hello) : a_f.JoinWith(1, hello, a_password);
 		REQUIRE(welcome);
 		REQUIRE(welcome->hostId == welcome->playerId);
 		return welcome->playerId;
@@ -250,15 +249,14 @@ TEST("join approval: a ban, a wrong password and a full game are said at once, a
 	options.maxPlayers = 2;
 	Fixture f{ options };
 	(void)JoinHost(f, "mead");
-	auto bob = Fixture::MakeHello("Bob", BOB_GAME);
-	CHECK(f.Refused(2, bob) == Text::GetEnglish("reject.password"));
+	const auto bob = Fixture::MakeHello("Bob", BOB_GAME);
+	CHECK(f.RefusedWith(2, bob, "ale") == Text::GetEnglish("reject.password"));
 	CHECK(!f.fake->WaitFor(1, Fixture::Type(MT::kJoinRequests), SOON));
-	bob.password = "mead";
-	auto carol = Fixture::MakeHello("Carol", 0xCA);
-	carol.password = "mead";
-	Wait(f, 3, bob);
+	f.KnockWith(3, bob, "mead");
+	REQUIRE(f.fake->WaitFor(3, Fixture::Type(MT::kJoinWait)));
 	const auto one = List(f);
-	Wait(f, 4, carol);
+	f.KnockWith(4, Fixture::MakeHello("Carol", 0xCA), "mead");
+	REQUIRE(f.fake->WaitFor(4, Fixture::Type(MT::kJoinWait)));
 	const auto two = List(f);
 	REQUIRE(two.size() == 2u);
 	CHECK(two[0] == one.at(0));  // the first to ask first
@@ -266,9 +264,7 @@ TEST("join approval: a ban, a wrong password and a full game are said at once, a
 	REQUIRE(Welcomed(f, 3));
 	Answer(f, two[1].number, Verdict::kLetIn);  // the last place went meanwhile
 	CHECK(Reason(f, 4) == Text::FormatEnglish("reject.full", { { "n", 2 } }));
-	auto dave = Fixture::MakeHello("Dave", 0xDA);
-	dave.password = "mead";
-	CHECK(f.Refused(5, dave) == Text::FormatEnglish("reject.full", { { "n", 2 } }));
+	CHECK(f.RefusedWith(5, Fixture::MakeHello("Dave", 0xDA), "mead") == Text::FormatEnglish("reject.full", { { "n", 2 } }));
 }
 
 TEST("join approval: no answer in time ends the wait, and the wait outlasts the time for a hello")

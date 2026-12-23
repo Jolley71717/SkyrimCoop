@@ -138,16 +138,12 @@ TEST("host controls: a banned player with the wrong password hears of the ban, n
 	options.password = "mead";
 	Fixture f{ options };
 	f.fake->SetLocal(1);
-	auto host = Fixture::MakeHello("Host", HOST_GAME);
-	host.password = "mead";
-	REQUIRE(f.Join(1, host));
+	REQUIRE(f.JoinWith(1, Fixture::MakeHello("Host", HOST_GAME), "mead"));
 	REQUIRE(f.fake->WaitFor(1, Fixture::Type(MT::kHostInfo)));
-	auto bob = Fixture::MakeHello("Bob", BOB_GAME);
-	bob.password = "mead";
-	const auto welcome = f.Join(2, bob);
+	const auto bob = Fixture::MakeHello("Bob", BOB_GAME);
+	const auto welcome = f.JoinWith(2, bob, "mead");
 	REQUIRE(welcome);
 	(void)Ask(f, { Action::kBan, welcome->playerId });
-	bob.password = "ale";
 	CHECK(f.Refused(3, bob) == Text::GetEnglish("reject.banned"));
 }
 

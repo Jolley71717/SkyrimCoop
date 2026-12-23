@@ -134,17 +134,13 @@ TEST("server: the password is asked of everyone when one is set")
 	options.password = "sweetroll";
 	Fixture f{ options };
 
-	auto wrong = Fixture::MakeHello("Guesser");
-	wrong.password = "sweetrol";
-	CHECK(f.Refused(1, wrong) == "Wrong password.");
+	CHECK(f.RefusedWith(1, Fixture::MakeHello("Guesser"), "sweetrol") == "Wrong password.");
 	CHECK(f.fake->WaitDisconnected(1));
 	CHECK(f.LoggedSoon("server: refused fake 1: wrong password"));
 
-	CHECK(f.Refused(2, Fixture::MakeHello("NoPassword")) == "Wrong password.");
+	CHECK(f.RefusedWith(2, Fixture::MakeHello("NoPassword"), "") == "Wrong password.");
 
-	auto right = Fixture::MakeHello("Friend");
-	right.password = "sweetroll";
-	const auto welcome = f.Join(3, right);
+	const auto welcome = f.JoinWith(3, Fixture::MakeHello("Friend"), "sweetroll");
 	REQUIRE(welcome);
 	CHECK(welcome->playerId == 1);
 
@@ -942,10 +938,8 @@ TEST("server: a password set while the session runs is asked of the next to join
 	Fixture f;
 	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
 	f.server.SetPassword("sweetroll");
-	CHECK(!f.Refused(2, Fixture::MakeHello("Bo")).empty());
-	auto hello = Fixture::MakeHello("Cy");
-	hello.password = "sweetroll";
-	CHECK(f.Join(3, hello));
+	CHECK(f.RefusedWith(2, Fixture::MakeHello("Bo"), "") == "Wrong password.");
+	CHECK(f.JoinWith(3, Fixture::MakeHello("Cy"), "sweetroll"));
 	f.server.SetPassword("");
 	CHECK(f.Join(4, Fixture::MakeHello("Di")));
 	REQUIRE(f.fake->Settle());  // the count is the loop's, said after the welcome

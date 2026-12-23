@@ -21,6 +21,7 @@ namespace ApartRules
 		case MT::kHello:
 		case MT::kWelcome:
 		case MT::kReject:
+		case MT::kChallenge:
 		case MT::kPluginTable:
 		case MT::kPlayerJoined:
 		case MT::kPlayerLeft:

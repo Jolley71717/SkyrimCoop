@@ -191,6 +191,8 @@ TEST("server over UDP: a refused client is told why, then disconnected")
 	Client client{ f.udpPort };
 	REQUIRE(client.Until([&] { return client.connected; }));
 	client.Send(Protocol::Encode(Fixture::MakeHello("Guesser")), true);
+	REQUIRE(client.Until([&] { return client.Has(MT::kChallenge); }));
+	client.Send(Fixture::Proved(Fixture::MakeHello("Guesser"), *Protocol::DecodeChallenge(*client.Take(MT::kChallenge)), "ale"), true);
 	REQUIRE(client.Until([&] { return client.gone; }));
 	const auto packet = client.Take(MT::kReject);
 	REQUIRE(packet);
@@ -253,6 +255,8 @@ TEST("server over UDP: one that stops says goodbye, and one that turns a player 
 	Client  guesser{ locked.udpPort };
 	REQUIRE(guesser.Until([&] { return guesser.connected; }));
 	guesser.Send(Protocol::Encode(Fixture::MakeHello("Guesser")), true);
+	REQUIRE(guesser.Until([&] { return guesser.Has(MT::kChallenge); }));
+	guesser.Send(Fixture::Proved(Fixture::MakeHello("Guesser"), *Protocol::DecodeChallenge(*guesser.Take(MT::kChallenge)), "ale"), true);
 	REQUIRE(guesser.Until([&] { return guesser.gone; }));
 	CHECK(guesser.Has(MT::kReject));
 	CHECK(!guesser.goodbye);

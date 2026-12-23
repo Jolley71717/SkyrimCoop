@@ -232,6 +232,8 @@ namespace Protocol
 	// 49: what a friend's heal restored (docs/DESIGN.md "Restoration experience for healing a friend"; message type 230): the
 	//    game a heal took hold in (PlayerHits, its attacker none) says how much of it really healed its player
 	//    (kHealsRestored), and the healer's game gives its own player the skill use for that much.
+	// 49: a session's password is proved, never sent (docs/DESIGN.md "The password"; message type 236): the server asks for an
+	//    answer to a nonce (kChallenge), given in the hello said again (Hello::proof); a hello has no password any more.
 	// 49: text chat (docs/DESIGN.md "Text chat"): a line a player typed goes to the server (kChat), which passes it on to
 	//    every player in the session, the sender too (kRemoteChat), or tells the sender alone why not (kChatRefused).
 	// 49: beast forms (kHover, kNpcRace; docs/DESIGN.md "Beast forms"): a vampire lord's hovering, and an NPC a script changed.
@@ -277,7 +279,10 @@ namespace Protocol
 	// average up to 110 bytes; real plugin names are a few tens. A longer list is cut at a whole name (WritePlugins),
 	// and a game checks PluginsFit before it joins, to say why rather than send a cut list.
 	inline constexpr std::size_t MAX_PLUGIN_LIST_BYTES = 480 * 1024;
-	inline constexpr std::size_t MAX_PASSWORD_LENGTH = 64;
+	inline constexpr std::size_t MAX_PASSWORD_LENGTH = 64;  // as the settings take it; it is in no message
+	inline constexpr std::size_t CHALLENGE_SALT_SIZE = 16;   // JoinProof::SALT_SIZE, NONCE_SIZE and PROOF_SIZE
+	inline constexpr std::size_t CHALLENGE_NONCE_SIZE = 32;
+	inline constexpr std::size_t CHALLENGE_PROOF_SIZE = 32;
 	// The most players a server takes, whatever it is asked for, and why it is that many: bandwidth. Every player's
 	// states (STATES_PER_SECOND; a kRemoteState is 44 bytes, about 80 on the wire with the IP, UDP and transport
 	// headers) go to every other player, and in a hosted session the host's own game is the server, so its upload
@@ -488,6 +493,7 @@ namespace Protocol
 		kNpcRace = 221,           // both ways, reliable: a script changed an NPC's race in a game, or gave it its own back; the server names the sender
 		kNpcChanged = 225,        // both ways, reliable: a script has an NPC a game runs out of the world, something else in its place; the server names the runner
 		kHealsRestored = 230,     // client -> server -> the healer's game alone, reliable: how much of each of its player's heals restored
+		kChallenge = 236,         // server -> one who says hello to a session with a password: a salt and a nonce to answer (JoinProof.h)
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -569,7 +575,6 @@ namespace Protocol
 		std::uint16_t version = VERSION;
 		std::uint32_t contentHash = 0;  // LoadOrderHash of the client's load order; a hello without plugins must match the session's
 		std::string   name;
-		std::string   password;
 		// Random, kept on the player's PC: the server gives a player who comes back the same player
 		// ID, so their own changes to the world are still known as theirs. 0 = none.
 		std::uint64_t identity = 0;
@@ -577,6 +582,9 @@ namespace Protocol
 		// At most MAX_PLUGINS names in MAX_PLUGIN_LIST_BYTES (WritePlugins leaves the rest off); contentHash is over the
 		// whole list all the same.
 		std::vector<std::string> plugins;
+		// The answer to the server's kChallenge, CHALLENGE_PROOF_SIZE bytes; empty in a hello that answers none. The password
+		// itself is in no message.
+		std::vector<std::uint8_t> proof;
 
 		bool operator==(const Hello&) const = default;
 	};
@@ -3067,8 +3075,12 @@ namespace Protocol
 		w.U16(a_msg.version);
 		w.U32(a_msg.contentHash);
 		w.Str(a_msg.name, MAX_NAME_LENGTH);
-		w.Str(a_msg.password, MAX_PASSWORD_LENGTH);
 		w.U64(a_msg.identity);
+		const bool proof = a_msg.proof.size() == CHALLENGE_PROOF_SIZE;
+		w.U8(proof ? 1 : 0);
+		if (proof) {
+			w.Bytes(a_msg.proof);
+		}
 		WritePlugins(w, a_msg.plugins);
 		return w.Data();
 	}
@@ -3076,7 +3088,7 @@ namespace Protocol
 	// The most bytes Encode(Hello) writes: the fields before the list at their longest, then the longest list. The tests
 	// encode that hello too, so a field added above without a change here is caught.
 	inline constexpr std::size_t MAX_HELLO_SIZE = sizeof(std::uint8_t) + sizeof(std::uint32_t) + sizeof(std::uint16_t) + sizeof(std::uint32_t) +
-	                                              (1 + MAX_NAME_LENGTH) + (1 + MAX_PASSWORD_LENGTH) + sizeof(std::uint64_t) + MAX_PLUGIN_LIST_BYTES;
+	                                              (1 + MAX_NAME_LENGTH) + sizeof(std::uint64_t) + (1 + CHALLENGE_PROOF_SIZE) + MAX_PLUGIN_LIST_BYTES;
 	static_assert(MAX_HELLO_SIZE <= MAX_MESSAGE_SIZE, "a hello goes in one message on every transport");
 	static_assert(MAX_PLUGINS <= 0xFFFF, "a plugin list's count is a U16");
 
@@ -3097,13 +3109,49 @@ namespace Protocol
 		}
 		msg.contentHash = r.U32();
 		msg.name = r.Str(MAX_NAME_LENGTH);
-		msg.password = r.Str(MAX_PASSWORD_LENGTH);
 		msg.identity = r.U64();
+		const auto proof = r.U8();
+		if (proof > 1) {
+			return std::nullopt;
+		}
+		if (proof == 1) {
+			msg.proof = r.Bytes(CHALLENGE_PROOF_SIZE);
+		}
 		auto plugins = ReadPlugins(r);
 		if (!plugins || !r.AtEnd()) {
 			return std::nullopt;
 		}
 		msg.plugins = std::move(*plugins);
+		return msg;
+	}
+
+	// kChallenge: asks for HMAC-SHA256 of the nonce under PBKDF2-HMAC-SHA256(password, salt) (common/JoinProof.h), in the
+	// same hello said again. The salt is the server's for its run; the nonce is new for each ask and good for one answer.
+	struct Challenge
+	{
+		std::vector<std::uint8_t> salt;   // CHALLENGE_SALT_SIZE bytes
+		std::vector<std::uint8_t> nonce;  // CHALLENGE_NONCE_SIZE bytes
+		bool operator==(const Challenge&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const Challenge& a_msg)
+	{
+		Writer w{ MessageType::kChallenge };
+		w.Bytes(a_msg.salt);
+		w.Bytes(a_msg.nonce);
+		return w.Data();
+	}
+
+	inline std::optional<Challenge> DecodeChallenge(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Challenge msg;
+		msg.salt = r.Bytes(CHALLENGE_SALT_SIZE);
+		msg.nonce = r.Bytes(CHALLENGE_NONCE_SIZE);
+		if (!r.Ok() || !r.AtEnd() || msg.salt.size() != CHALLENGE_SALT_SIZE || msg.nonce.size() != CHALLENGE_NONCE_SIZE) {
+			return std::nullopt;
+		}
 		return msg;
 	}
 

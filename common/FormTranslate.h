@@ -233,6 +233,7 @@ namespace FormTranslate
 		case MT::kHostInfo:
 		case MT::kJoinRule:
 		case MT::kJoinWait:
+		case MT::kChallenge:
 		case MT::kJoinRequests:
 		case MT::kJoinAnswer:
 		case MT::kRules:

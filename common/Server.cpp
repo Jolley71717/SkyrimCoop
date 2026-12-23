@@ -7,6 +7,7 @@
 #include "EnetTransport.h"
 #include "FormIds.h"
 #include "JoinBook.h"
+#include "JoinProof.h"
 #include "LootLog.h"
 #include "MapBook.h"
 #include "Name.h"
@@ -76,6 +77,9 @@ namespace
 		// Waiting for the host's answer (JoinBook): the request's number (0: not waiting), and the hello, which is gone through
 		// again once the host lets them in.
 		std::uint32_t             request = 0;
+		// The password challenge (kChallenge): the nonce they were sent, good for one answer, and the key their answer proved.
+		std::optional<JoinProof::Nonce> nonce;
+		std::optional<JoinProof::Key>   proved;
 		std::vector<std::uint8_t> hello;
 		bool                      refused = false;  // told no, and its connection is closing: nothing more is heard from it
 		bool              anyState = false;
@@ -497,6 +501,11 @@ void Server::Run()
 	// translates its form IDs by plugin name. Without a list (a tool's hello, or one too long to carry) nothing can
 	// translate theirs, so they must have the session's load order.
 	std::optional<std::uint32_t> sessionHash;
+	// The password's key under this run's salt, made when the first challenge needs it and again once the password is another.
+	JoinProof::Salt              joinSalt{};
+	const bool                   salted = JoinProof::Random(joinSalt);
+	std::string                  joinKeyOf;
+	std::optional<JoinProof::Key> joinKey;
 	std::vector<std::string>     sessionTable;
 	// The session's word on each door's open state and lock (common/RefBook.h), in the table's numbering: a new session
 	// (its first player in) starts it again with the table.
@@ -1324,9 +1333,29 @@ void Server::Run()
 			std::scoped_lock l{ passwordLock };
 			return options.password;
 		}();
-		if (!password.empty() && hello->password != password) {
-			refuse(a_key, Text::GetEnglish("reject.password"), "wrong password");
-			return;
+		if (!password.empty()) {
+			if (!joinKey || joinKeyOf != password) {
+				joinKey = salted ? JoinProof::DeriveKey(password, joinSalt) : std::nullopt;
+				joinKeyOf = password;
+			}
+			// One nonce, one answer.
+			if (const auto nonce = std::exchange(a_peer.nonce, std::nullopt); joinKey && nonce && !hello->proof.empty()) {
+				if (const auto right = JoinProof::Answer(*joinKey, *nonce); right && JoinProof::Equal(*right, hello->proof)) {
+					a_peer.proved = joinKey;
+				}
+			} else if (joinKey && !a_approved) {
+				// Said nothing of it yet, or an answer to no nonce of ours: asked (the time for a hello goes on running).
+				if (JoinProof::Nonce fresh{}; JoinProof::Random(fresh)) {
+					a_peer.nonce = fresh;
+					send(a_key, Protocol::Encode(Protocol::Challenge{ { joinSalt.begin(), joinSalt.end() }, { fresh.begin(), fresh.end() } }), true);
+					return;
+				}
+			}
+			// One the host let in proved the password as they asked: it may be another by now.
+			if (!joinKey || !a_peer.proved || !JoinProof::Equal(*a_peer.proved, *joinKey)) {
+				refuse(a_key, Text::GetEnglish("reject.password"), "wrong password");
+				return;
+			}
 		}
 		// Someone coming back while their old connection still stands (it has not timed out yet) takes its place.
 		std::optional<PeerKey> replaced;

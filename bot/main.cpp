@@ -60,6 +60,7 @@
 // Exit codes: 0 ok, 1 no network, 2 bad arguments, 3 rejected, 4 disconnected by the server, 5 never welcomed
 // before --seconds ran out, 6 an action of the script was refused (a getup with nothing to get up from).
 
+#include "JoinProof.h"
 #include "ModLooks.h"
 #include "Motion.h"
 #include "Name.h"
@@ -1303,6 +1304,7 @@ int main(int argc, char* argv[])
 		return true;
 	};
 
+	const Protocol::Hello hello{ .contentHash = contentHash, .name = name, .identity = identity, .plugins = plugins };
 	while (!done) {
 		const auto now = Clock::now();
 		if (seconds > 0 && now - started >= std::chrono::seconds(seconds)) {
@@ -1313,7 +1315,7 @@ int main(int argc, char* argv[])
 		while (!done && enet_host_service(host, &event, 5) > 0) {
 			switch (event.type) {
 			case ENET_EVENT_TYPE_CONNECT:
-				Net::Send(peer, Protocol::Encode(Protocol::Hello{ .contentHash = contentHash, .name = name, .password = password, .identity = identity, .plugins = plugins }), true);
+				Net::Send(peer, Protocol::Encode(hello), true);
 				break;
 			case ENET_EVENT_TYPE_RECEIVE:
 				{
@@ -1338,6 +1340,16 @@ int main(int argc, char* argv[])
 								if (mirrorMods) {
 									modsOut.Put(0, kind, bytes);  // back in: the server keeps nothing of who left
 								}
+							}
+						}
+						break;
+					case Protocol::MessageType::kChallenge:
+						if (const auto msg = Protocol::DecodeChallenge(data)) {
+							const auto key = JoinProof::DeriveKey(password, msg->salt);
+							if (const auto answer = key ? JoinProof::Answer(*key, msg->nonce) : std::nullopt) {
+								auto again = hello;
+								again.proof.assign(answer->begin(), answer->end());
+								Net::Send(peer, Protocol::Encode(again), true);
 							}
 						}
 						break;
