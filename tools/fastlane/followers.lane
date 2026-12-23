@@ -4,8 +4,7 @@
 #   tools\fastlane\fastlane.ps1 followers
 # Stand anywhere, with no follower: the lane jumps to a test hall and to Riverwood. It writes and loads saves of its own,
 # SkyrimCoopLane and three beside it, and no other. Load a save after it. About twenty minutes.
-# Not here, as the lanes keep the game's autosaves off: a fast travel with "save on travel" on (Followers: hooked a fast
-# travel's own save).
+# The fast travel is one off the world map with "save on travel" on: an Autosave of the game's own, so none may lie there.
 # Without this feature the step `second` fails: the server names no owner, and ours goes along with our player.
 title a follower has one owner, a second player's waits, a copy shows a friend's and ours stays where he is
 
@@ -285,9 +284,12 @@ set SX 'describe 00013482' ' x=(-?[0-9.]+)'
 set MARK 'mapshare near 45000' 'ref=([0-9A-F]{8}) [^|]*dist=[2-4][0-9]{4}[^0-9]'
 dev mapshare add $MARK -- set-up: a place far off our player can travel to
 wait 2
-dev console save SkyrimCoopLane -- the save lets him go for its moment
-dev travel go $MARK
+dev savenow on -- "save on travel", as a player may have it
+dev travel map $MARK -- as off the world map: the game saves first, which lets him go, and takes along who follows in the same call
+wait until game 'Save: saving .Autosave' 30
+wait until game 'Followers: our 00013482 waits again: a fast travel saved the game' 10
 wait 15
+dev savenow off
 expect engine 14 3d == 1 60
 expect engine 00013482 3d == 0 -- he, who waits, was not taken along
 expect engine 00013482 x > ${SX-3000}

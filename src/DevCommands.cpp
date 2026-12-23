@@ -845,9 +845,10 @@ namespace DevCommands
 		// asks itself (+625850, ID 35769; SE +5897A0, 34859): an autosave (0xF0000040, as after a door) or a quicksave (0xF0000200, as
 		// F5), taken on its main update (+625B90), which may still refuse. menu is what the pause menu's New Save does (+991430: type 2,
 		// no name). on lets the game make its own autosaves as our player travels (bDisableAutoSave off, bSaveOnTravel on: a test's ini has them
-		// the other way), and marks our player for one at the end of the next trip: only the fast travel off the map does that (+284040),
-		// the script's, which `travel go` calls, does not. auto lets one through too; off puts all of it back. It writes over the oldest of the
-		// player's own auto or quick saves: a test's own Saves folder only (the lanes see to that).
+		// the other way), and marks our player for one at the end of the next trip, as a door does by itself (+284040). A fast travel is not
+		// marked so: off the map (`travel map`) it saves before it leaves (+744600), the script's (`travel go`) never saves. auto lets one
+		// through too; off puts all of it back. It writes over the oldest of the player's own auto or quick saves: a test's own Saves folder
+		// only (the lanes see to that).
 		std::string SaveNow(std::string_view a_args)
 		{
 			const auto manager = RE::BGSSaveLoadManager::GetSingleton();
