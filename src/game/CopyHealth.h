@@ -424,7 +424,7 @@ namespace CopyHealth
 					++a_counts.scriptKills;
 					return book((std::max)(left, a_seen.floor), Protocol::kHitScript | Protocol::kHitKillMove);
 				}
-				const bool saveSays = a_hostsSave && !seenAlive && word.has_value();
+				const bool saveSays = a_hostsSave && !SeenAlive() && word.has_value();
 				const bool ourKill = ours || a_seen.killedByUs;
 				if (!killBooked && (ourKill || saveSays) && left > 0.0f) {
 					killBooked = true;
@@ -531,11 +531,31 @@ namespace CopyHealth
 			return { .what = Do::kSet, .share = expected };
 		}
 
-		[[nodiscard]] bool SeenAlive() const { return seenAlive; }
+		[[nodiscard]] bool SeenAlive() const { return seenAlive || raised; }
+
+		// The actor that shows a load-order NPC at this look (its form id): this game's own, or a copy placed for it while ours
+		// is elsewhere (NpcRules::WhoShows). Another one than at the last look, however long ago and whatever took that one away
+		// (a door, a save, ours drawn here): what was seen of the one says nothing of the other. Our own, dead in our save, was
+		// not alive here because the copy was. Its runner's word and our hits on their way stay.
+		void ShownBy(std::uint32_t a_actor)
+		{
+			const auto was = std::exchange(shownBy, a_actor);
+			if (was == 0 || was == a_actor) {
+				return;
+			}
+			seenAlive = false;
+			livedAt = 0;
+			livedBefore = 0;
+			killBooked = false;
+			deadSince.reset();
+			killTried.reset();
+			changeSince.reset();
+			setOwed = true;
+		}
 
 		// The session raised it (its runner says it lives after the session had it dead): a body here is raised as any
 		// copy whose runner's NPC lives, in the host's game too (the save's death there was the session's, now ended).
-		void SessionRaised() { seenAlive = true; }
+		void SessionRaised() { raised = true; }
 
 	private:
 		struct Flying
@@ -559,9 +579,11 @@ namespace CopyHealth
 		std::vector<Flying>              inFlight;
 		bool                             runnerDead = false;
 		bool                             setOwed = false;
-		bool                             seenAlive = false;
-		std::uint64_t                    livedAt = 0;      // the last look it lived at (Lived; 0: none)
-		std::uint64_t                    livedBefore = 0;  // the one it lived at before that
+		bool                             seenAlive = false;   // the actor that shows it now, alive here
+		std::uint64_t                    livedAt = 0;         // the last look it lived at (Lived; 0: none)
+		std::uint64_t                    livedBefore = 0;     // the one it lived at before that
+		bool                             raised = false;      // by the session (SessionRaised)
+		std::uint32_t                    shownBy = 0;         // the actor that showed it at the last look
 		bool                             killBooked = false;  // dead here: our killing blow went (once a death)
 		std::optional<std::uint32_t>     heldKill;  // alive here: our held killing blow on its way (its number)
 		std::optional<Clock::time_point> bookedHit;  // the hit event whose drop was booked last
@@ -1057,13 +1079,18 @@ namespace CopyHealth
 
 		// A spawn is told apart by its key (its id in its spawner's game, the spawner): the copy that shows it is taken away
 		// around a save and placed again under another id, and the engine gives the old id to anything.
+		// An NPC of the load order (no spawner) may be shown by a copy placed for it and by our own reference in turn
+		// (NpcRules::WhoShows). While no placed copy shows it, what it owes is held under its own id, which is never another's:
+		// our own owes it as it is drawn (Look) or run here (Run), and the next copy placed takes it over (Back).
 		using Spawn = std::pair<std::uint32_t, std::uint32_t>;
 
 		// The copy a_id of a_spawn is taken out of the world: a script's kill still owed waits for its next copy, and nothing is
 		// owed under that id.
 		void Away(std::uint32_t a_id, const Spawn& a_spawn)
 		{
-			if (const auto it = entries.find(a_id); it != entries.end()) {
+			if (InLoadOrder(a_spawn)) {
+				Hand(a_id, a_spawn.first);
+			} else if (const auto it = entries.find(a_id); it != entries.end()) {
 				if (it->second.script && (away.size() < MOST || away.contains(a_spawn))) {
 					away[a_spawn] = it->second;
 				}
@@ -1074,6 +1101,13 @@ namespace CopyHealth
 		// a_spawn is shown by a new copy, a_id: what it owes is that copy's, and what was held under the id is not.
 		void Back(std::uint32_t a_id, const Spawn& a_spawn)
 		{
+			if (InLoadOrder(a_spawn)) {
+				if (a_id != a_spawn.first) {
+					Dead(a_id);
+					Hand(a_spawn.first, a_id);
+				}
+				return;
+			}
 			Dead(a_id);
 			if (const auto it = away.find(a_spawn); it != away.end()) {
 				if (auto* entry = Entry(a_id)) {
@@ -1131,6 +1165,23 @@ namespace CopyHealth
 			std::optional<Clock::time_point> ranAt;  // this game came to run the NPC with one of them on its way
 		};
 
+		[[nodiscard]] static bool InLoadOrder(const Spawn& a_spawn) { return a_spawn.second == 0; }
+
+		// A script's kill owed under a_from is owed under a_to; our player's blow there is not handed on.
+		void Hand(std::uint32_t a_from, std::uint32_t a_to)
+		{
+			const auto it = entries.find(a_from);
+			if (a_from == a_to || it == entries.end()) {
+				return;
+			}
+			auto owed = std::move(it->second);
+			entries.erase(it);
+			if (owed.script) {
+				owed.blowAt.reset();
+				entries[a_to] = std::move(owed);
+			}
+		}
+
 		// Whether the hit a_seq carried one of a_owed's kills.
 		template <class Map>
 		static bool AnsweredIn(Map& a_owed, std::uint32_t a_seq, bool a_ends)
@@ -1167,7 +1218,7 @@ namespace CopyHealth
 	};
 
 	// Whether an answer to a script's kill ends it, so it is owed no more. Taken by its runner, always: it died there, and that
-	// death is said to all, or it lives there, and it was refused. A runner older than 0.3.4 never makes an essential one's
+	// death is said to all, or it lives there, and it was refused. A runner older than 0.4.0 never makes an essential one's
 	// kill, yet may answer as if it died (no health left, the hit's flags): it says nothing more of it, so nothing more is sent.
 	// a_weRun: this game has taken the NPC over meanwhile. Then no death of it may come, as its last runner may have lost it
 	// first, so an answer that says it died there leaves the kill owed, to be put on here. (That older runner's answer is not

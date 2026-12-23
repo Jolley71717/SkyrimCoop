@@ -1341,6 +1341,44 @@ TEST("copy health: a copy dead here while its runner's NPC lives is raised after
 	CHECK(down.Look({ .share = 0.0f, .dead = true }).what == Do::kNothing);
 }
 
+TEST("copy health: a placed copy seen alive says nothing of the host's own body: the host's save still has it dead")
+{
+	Run h;
+	h.copy.Word(0.8f);
+	h.copy.ShownBy(0xFF000812);
+	CHECK(h.Look({ .share = 0.8f }, std::nullopt, false, true).what == Do::kNothing);  // the copy, alive
+	h.copy.ShownBy(0xFF000812);
+	CHECK(h.copy.SeenAlive());
+	// Our own is drawn here, dead in the save, whether the copy stood till then or went long before (a door, a save).
+	h.copy.ShownBy(0x0001A693);
+	CHECK(!h.copy.SeenAlive());
+	const auto blow = h.Look({ .share = 0.0f, .dead = true }, std::nullopt, h.copy.SeenAlive(), true);
+	CHECK(blow.what == Do::kSend);
+	CHECK(blow.hit.flags == Protocol::kHitKilling);
+	h.t += 10s;
+	CHECK(h.Look({ .share = 0.0f, .dead = true }, std::nullopt, h.copy.SeenAlive(), true).what == Do::kNothing);
+	CHECK(h.counts.revived == 0u);
+
+	// The copy lived at the last look and its runner says it died as ours is drawn: ours, dead in the save, is an old death.
+	std::uint64_t look = 0;
+	Run           d;
+	d.copy.Word(0.8f);
+	d.copy.ShownBy(0xFF000812);
+	d.copy.Lived(++look);
+	d.copy.Lived(++look);
+	d.copy.Died();
+	CHECK(d.copy.DiesAsCopy(look));  // still the copy's own to die
+	d.copy.ShownBy(0x0001A693);
+	CHECK(!d.copy.DiesAsCopy(look));
+
+	// One the session raised is raised whichever actor shows it.
+	Run s;
+	s.copy.ShownBy(0xFF000812);
+	s.copy.SessionRaised();
+	s.copy.ShownBy(0x0001A693);
+	CHECK(s.copy.SeenAlive());
+}
+
 TEST("copy health: in the host's game a body of its save never alive this session is killed in its runner's game, not raised")
 {
 	Run h;  // never seen alive here
@@ -2222,6 +2260,60 @@ TEST("copy health: a spawn's owed kill goes with the spawn, not with its copy's 
 	held.Clear();
 	held.Back(0xFF000BBB, spawn);
 	CHECK(!held.Owes(0xFF000BBB));
+}
+
+TEST("copy health: a script's kill owed by an NPC of the load order goes from a copy placed for it to our own reference, and back")
+{
+	using Held = CopyHealth::HeldKills;
+	constexpr std::uint32_t  OURS = 0x0001A693u, PLACED = 0xFF000812u, NEXT = 0xFF000813u;
+	const Steady::time_point t0{ 100s };
+	const Held::Spawn        npc{ OURS, 0u };
+	// Placed, then ours is drawn: ours owes it, and is sent as such.
+	Held held;
+	held.Script(PLACED, true, true);
+	REQUIRE(held.Look(PLACED, true, t0).script);
+	held.Sent(PLACED, 7, true);
+	held.Away(PLACED, npc);
+	CHECK(!held.Owes(PLACED));
+	REQUIRE(held.Owes(OURS));
+	const auto due = held.Look(OURS, true, t0 + 3s);
+	CHECK(due.script);
+	CHECK(due.essential);
+	CHECK(due.byUs);
+	// Ours goes elsewhere and a copy is placed: the copy owes it, ours no more.
+	held.Back(NEXT, npc);
+	CHECK(!held.Owes(OURS));
+	REQUIRE(held.Owes(NEXT));
+	// The answer to the hit sent from the first copy still ends it.
+	held.Answered(7, true);
+	CHECK(!held.Owes(NEXT));
+
+	// Placed, and this game comes to run it: put on our own at once.
+	Held run;
+	run.Script(PLACED, true, false);
+	run.Away(PLACED, npc);
+	CHECK(run.Run(OURS, false, t0) == std::optional{ true });
+	// Said dead in between: owed by none.
+	Held died;
+	died.Script(PLACED, false, false);
+	died.Away(PLACED, npc);
+	died.Dead(OURS);
+	died.Back(NEXT, npc);
+	CHECK(!died.Owes(NEXT));
+	// Our own shown again under its own id keeps what it owes; what an id was held for before is not the copy's.
+	Held again;
+	again.Script(OURS, false, false);
+	again.Back(OURS, npc);
+	CHECK(again.Owes(OURS));
+	Held old;
+	old.Script(NEXT, false, false);
+	old.Back(NEXT, npc);
+	CHECK(!old.Owes(NEXT));
+	// Our player's blow is owed only by the actor it hit.
+	Held blow;
+	blow.Blow(PLACED, t0);
+	blow.Away(PLACED, npc);
+	CHECK(blow.Size() == 0u);
 }
 
 TEST("copy health: the answer to a spawn's script's kill ends it while its copy is away for a save too")

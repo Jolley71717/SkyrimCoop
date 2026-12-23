@@ -152,7 +152,7 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `placedThisFrame` `stepBy` `stepAge` `placedAge` | how the last frame moved it, and how long ago |
 | `life` | its life state (0 alive, 2 dead, 7 essential down, 8 bleeding out) |
 | `staggered` `staggerMag` `staggerDir` | the staggered bit the engine's stagger sets; the graph's size and way of it |
-| `knock` `ragdoll` `headUp` | its knock state (0 on its feet, 6 getting up); in the engine's ragdoll; how far its head is above its place, in units |
+| `knock` `ragdoll` `headUp` `scripts` | its knock state (0 on its feet, 6 getting up); in the engine's ragdoll; how far its head is above its place, in units; how many scripts the game has bound to it |
 | `paralysis` `paralyzed` | its Paralysis value; the engine's own bit for it |
 | `essential` | the actor's essential bit, as the engine worked it out last |
 | `deleted` `wantsDelete` | deleted; marked for the engine to end the form as its cell lets go of it |
@@ -251,6 +251,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `knock` | outdoors, flat, nobody near | a friend paralysed, then pushed: `paralyzed`, `knock`, `ragdoll`, lying, and up again; an NPC paralysed, down in the same call |
 | `downed` | outdoors, flat, nobody near; a save you can load again | a downed friend's stand-in kneels and gets up; one that fell here is replaced; one taken away is `wantsDelete`; our player goes down and is helped up |
 | `killmove` | anywhere (it jumps to Riverwood's inn); load a save again after | kill moves both ways, begun by the dev channel or the bot: said once, played on the right two, both seen in it by the engine's own flag and against each other, let go, one death by the right hand; on our player it ends in going down, nothing lost. Not whether the game chooses one by itself, nor how it looks |
+| `bringnpc` | anywhere (it jumps to a test hall and to Riverwood's inn); it writes and loads a save of its own, load yours after | a friend's NPC whose own reference is far from here: a copy shows him, walks, draws, is in no save and back after it, goes when nobody runs him, gives way when ours comes, dies as his runner says; ours stays at home alive, and dies of the same death, counted once. A kill in a cell our player just left is told, whoever runs the NPC. Not how the change from one to the other looks, nor a real follower with a real friend |
 
 The bot's flags for `heal` and `weather`: `--heal-player SECONDS:ID:ITEM:MAGNITUDE[:INDEX]` (its own spell on a player; ID 0 is the
 first other one), `--clock WORLD:WEATHER[:HOUR]` (it says the session's clock, when it is the clock's owner: in the
