@@ -2073,7 +2073,6 @@ namespace DropSync
 			return CountCommand(words);
 		}
 		if (words[0] == "refuse" && words.size() == 2) {
-			std::lock_guard guard{ stateLock };
 			refuseSpots = words[1] == "on";  // a lane's: no place can be used, so ours go to the pack
 			return std::format("refuse={} packed={}", refuseSpots ? 1 : 0, counts.packed);
 		}
