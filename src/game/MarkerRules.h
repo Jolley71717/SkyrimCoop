@@ -37,10 +37,14 @@ namespace MarkerRules
 
 	inline constexpr std::uint32_t COLOURS[] = { 0x3AA0FF, 0xFF9A1F, 0xFF5FC8, 0xA56CFF };  // blue, orange, pink, purple
 
+	// The first four ids have a shape and a colour each; each next four take the four shapes again with the colours
+	// turned one further, so sixteen ids in a row (Protocol::MAX_PLAYERS) are sixteen different looks, each told from
+	// the others by its shape or its colour, and two of the same colour always differ in shape.
 	[[nodiscard]] inline Look LookOf(std::uint32_t a_playerId)
 	{
-		const auto slot = (a_playerId == 0 ? 0u : a_playerId - 1) % 4;
-		return { static_cast<Shape>(slot), COLOURS[slot] };
+		const auto slot = (a_playerId == 0 ? 0u : a_playerId - 1) % 16;
+		const auto shape = slot % 4;
+		return { static_cast<Shape>(shape), COLOURS[(shape + slot / 4) % 4] };
 	}
 
 	struct Point

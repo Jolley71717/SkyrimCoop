@@ -84,6 +84,12 @@
 //   rolled HEX BASE PICK [LIFE]   its game rolled that levelled NPC, placed as BASE, as PICK (kRolls), in its life LIFE (0)
 //   take HEX ITEM COUNT [FROM]   takes COUNT of ITEM out of that container (kLoot); FROM: they were stolen from that NPC or faction
 //   put HEX ITEM COUNT [FROM]    puts them in
+//   ready [off]            is ready in the waiting room of a new game together, each time one is open (RoomWord)
+//   opening SECONDS        when that new game starts, it plays its own opening for SECONDS: apart from the world (Apart), then
+//                          back in it where it stands (without one it goes on in the world, as a bot has no opening)
+//   apart on|off           apart from the world now, or back
+//   room                   opens the waiting room (the server takes it only from the host: --host-identity, --identity)
+//   start                  starts the new game once everyone in the room is ready (the host's)
 //   sit HEX BASE           sits in that furniture (Sits, the bot's own player), of base record BASE, which is where the bot
 //                          is: put it at the furniture's place first (at)
 //   say HEX TEXT...        a line of the NPC the bot talks with (Line kRef; talk HEX first: the session passes no other's)
@@ -198,6 +204,11 @@ namespace BotScript
 		kRolled,
 		kTake,
 		kPut,
+		kReady,
+		kOpening,
+		kApart,
+		kRoom,
+		kStart,
 		kSit,
 		kSay,
 		kFailQuest,
@@ -238,7 +249,7 @@ namespace BotScript
 		                                // hit: points; hitplayer, healplayer: magnitude; clock: hour; act, react: a stagger's size; blows: the right hand's; shoot: degrees up; drop: how far it is tempered
 		float              way = 0;     // act, react: a stagger's way, a share of a turn; blows: the left hand's
 		std::string        event;       // act, react: the graph event
-		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes); rolllevel: rolls the session's way; takedrops, helpall, door; level: in the opening; act, react: a size is given;
+		bool               on = false;  // ready, apart, sneak, sprint, draw, swim, face (off: facing the way it goes); rolllevel: rolls the session's way; takedrops, helpall, door; level: in the opening; act, react: a size is given;
 		                                // askweather: held; knock: a paralysis
 		bool               under = false;  // swim under
 		// cast: ref the NPC, item, index, value the magnitude, on: met. mind: ref the NPC (0: its last spawn), on: an effect holds
@@ -424,6 +435,31 @@ namespace BotScript
 			a.verb = Verb::kEarnXp;
 			if (n != 1 || !Float(a_words[1], a.value) || !std::isfinite(a.value) || a.value <= 0.0f) {
 				return bad("earnxp XP (above 0)");
+			}
+
+		} else if (verb == "ready") {
+			a.verb = Verb::kReady;
+			const auto on = n == 0 ? std::optional{ true } : n == 1 ? OnOff(a_words[1]) : std::nullopt;
+			if (!on) {
+				return bad("ready [on|off]");
+			}
+			a.on = *on;
+		} else if (verb == "opening") {
+			a.verb = Verb::kOpening;
+			if (n != 1 || !Float(a_words[1], a.value) || a.value < 0.0f || a.value > 86400.0f) {
+				return bad("opening SECONDS");
+			}
+		} else if (verb == "apart") {
+			a.verb = Verb::kApart;
+			const auto on = n == 1 ? OnOff(a_words[1]) : std::nullopt;
+			if (!on) {
+				return bad("apart on|off");
+			}
+			a.on = *on;
+		} else if (verb == "room" || verb == "start") {
+			a.verb = verb == "room" ? Verb::kRoom : Verb::kStart;
+			if (n != 0) {
+				return bad(std::string(verb));
 			}
 		} else if (verb == "speed") {
 			a.verb = Verb::kSpeed;
@@ -920,6 +956,7 @@ namespace BotScript
 	//   --take HEX:ITEM:COUNT[:SECONDS]  --put HEX:ITEM:COUNT[:SECONDS]
 	//   --sit HEX:BASE  --getup-at SECONDS  --say HEX:SECONDS:TEXT  --fail-quest HEX:SECONDS
 	//   --quest-stage HEX:STAGE:SECONDS
+	//   --ready 1  --opening SECONDS
 	//   --do SECONDS:VERB[:WORD...][;SECONDS:VERB...]   any lines of a script, ':' for a blank and ';' for a new line
 	inline FlagResult FromFlag(std::string_view a_key, std::string_view a_value, std::vector<Action>& a_out)
 	{
@@ -1064,6 +1101,10 @@ namespace BotScript
 			}
 			words.insert(words.end(), f.begin(), f.begin() + static_cast<std::ptrdiff_t>(takes));
 			return add(words, *ms);
+		} else if (a_key == "--ready") {
+			return onOff("ready");
+		} else if (a_key == "--opening") {
+			return add({ "opening", a_value });
 		} else if (a_key == "--sit") {
 			return fields("sit");
 		} else if (a_key == "--getup-at") {

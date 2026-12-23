@@ -4,6 +4,7 @@
 #include "Text.h"
 
 #include <algorithm>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -182,6 +183,48 @@ TEST("server: more players than the protocol allows are never let in, whatever t
 		REQUIRE(f.Join(peer, Fixture::MakeHello(std::format("P{}", peer))));
 	}
 	CHECK(f.Refused(100, Fixture::MakeHello("Late")) == std::format("The game is full ({} players).", Protocol::MAX_PLAYERS));
+}
+
+TEST("server: ten and sixteen players: each one's state reaches every other, once, and one more is refused")
+{
+	static_assert(Protocol::MAX_PLAYERS >= 16);
+	for (const std::size_t players : { std::size_t{ 10 }, std::size_t{ 16 } }) {
+		Server::Options options;
+		options.maxPlayers = players;
+		Fixture f{ options };
+		for (PeerId peer = 1; peer <= players; ++peer) {
+			REQUIRE(f.Join(peer, Fixture::MakeHello(std::format("P{}", peer))));
+		}
+		REQUIRE(f.fake->Settle());
+		for (PeerId peer = 1; peer <= players; ++peer) {
+			(void)f.fake->Take(peer);
+		}
+		for (PeerId peer = 1; peer <= players; ++peer) {
+			f.fake->Deliver(peer, Protocol::Encode(StateAt(1, static_cast<float>(peer))));
+		}
+		REQUIRE(f.fake->Settle());
+		for (PeerId peer = 1; peer <= players; ++peer) {
+			std::set<std::uint32_t> from;
+			for (const auto& remote : RemoteStates(f, peer)) {
+				CHECK(remote.playerId != peer);  // player ids are handed out in join order: peer n is player n
+				CHECK(remote.state.x == static_cast<float>(remote.playerId));
+				from.insert(remote.playerId);
+			}
+			CHECK(from.size() == players - 1);
+		}
+		CHECK(f.Refused(100, Fixture::MakeHello("Late")) == std::format("The game is full ({} players).", players));
+	}
+}
+
+TEST("server: the host's upload of states grows as the square of the players, and the limit is the most its budget carries")
+{
+	CHECK(Protocol::HostStateBytesPerSecond(1) == 0u);
+	CHECK(Protocol::HostStateBytesPerSecond(2) == 20u * 80u);
+	CHECK(Protocol::HostStateBytesPerSecond(10) == 81u * 20u * 80u);    // 130 KB/s
+	CHECK(Protocol::HostStateBytesPerSecond(16) == 225u * 20u * 80u);   // 360 KB/s, about 2.9 Mbit/s
+	CHECK(Protocol::HostStateBytesPerSecond(Protocol::MAX_PLAYERS) <= Protocol::HOST_STATE_BUDGET);
+	CHECK(Protocol::HostStateBytesPerSecond(Protocol::MAX_PLAYERS + 1) > Protocol::HOST_STATE_BUDGET);
+	CHECK(Protocol::Encode(Protocol::RemoteState{}).size() <= Protocol::STATE_WIRE_BYTES - 28);  // with IPv4 and UDP's 28
 }
 
 namespace
@@ -892,4 +935,20 @@ TEST("server: the same looks sent again and again spend none of the budget")
 	const auto sent = SentLooks(f, 1);
 	REQUIRE(sent.size() == 2);
 	CHECK(sent[1].first.looks == changed);  // at once: the repeats used up nothing
+}
+
+TEST("server: a password set while the session runs is asked of the next to join, and those in stay in")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
+	f.server.SetPassword("sweetroll");
+	CHECK(!f.Refused(2, Fixture::MakeHello("Bo")).empty());
+	auto hello = Fixture::MakeHello("Cy");
+	hello.password = "sweetroll";
+	CHECK(f.Join(3, hello));
+	f.server.SetPassword("");
+	CHECK(f.Join(4, Fixture::MakeHello("Di")));
+	REQUIRE(f.fake->Settle());  // the count is the loop's, said after the welcome
+	CHECK(f.server.Players() == 3);
+	CHECK(!f.Logged("sweetroll"));
 }

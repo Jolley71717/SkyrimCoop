@@ -17,6 +17,9 @@
 #   P7  a lane with no check at all.
 #   P8  a console coc to a name that is no cell of tools/rig/places.sh, or a cow with no worldspace and grid known here: the
 #       game answers "ran" and leaves the player standing, and the lane goes on where it was.
+# A lane that starts from the main menu (`menu`) is run on a game the runner read `mainMenu=1` of, so a later reply
+# /mainMenu=0/ says something (P2). It shows no more than that: no line of the game's log (P1), and no load order, as the
+# runner joined nothing. There $HASH is a name the lane sets itself (P5), and a bot with no --content-hash uses it too.
 $NOTHING_RE = '^(0+(\.0+)?|none|false)$'
 $STATE_FIELDS = 'charState', 'wantState', 'life', 'heading', 'x', 'y', 'z', 'rz', '3dx', '3dy', '3dz'  # 0 is a place or a state there, not "nothing"
 $SOURCE_DIRS = @{ game = 'src', 'common'; server = 'server', 'common'; bot = 'bot', 'common' }
@@ -157,12 +160,13 @@ function Get-SourceText([string]$repo, [string]$kind) {
 }
 
 # Every line that could pass on nothing: "<At>: why". $lines are fastlane.ps1's (Words, Label, At). $repo: the checkout
-# whose sources P6 reads, or '' to leave P6 out. $known: the names set before the lane runs.
-function Get-ProofFaults($lines, [string]$repo, [string[]]$known) {
+# whose sources P6 reads, or '' to leave P6 out. $known: the names set before the lane runs. $fromMenu: a `menu` lane.
+function Get-ProofFaults($lines, [string]$repo, [string[]]$known, [bool]$fromMenu = $false) {
 	$faults = New-Object System.Collections.ArrayList
 	$proofs = @($lines | ForEach-Object { Get-LineProof ([string[]]$_.Words) })
 	$somethings = @{}; foreach ($p in $proofs) { foreach ($k in $p.Fields) { $somethings[$k] = $true } }
 	$names = @{}; foreach ($n in $known) { $names[$n] = $true }
+	if ($fromMenu) { $somethings['reply|mainMenu'] = $true; $names.Remove('HASH') }
 	$shown = @{}; $checks = 0
 	for ($i = 0; $i -lt $proofs.Count; $i++) {
 		$t = [string[]]$lines[$i].Words; $p = $proofs[$i]; $at = $lines[$i].At
@@ -176,6 +180,7 @@ function Get-ProofFaults($lines, [string]$repo, [string[]]$known) {
 			if (($t[0] -eq 'set' -or $t[0] -eq 'log') -and $w -eq 1) { continue }
 			foreach ($m in [regex]::Matches($t[$w], '\$\{?([A-Z][A-Z0-9_]*)\}?')) { if (-not $names.ContainsKey($m.Groups[1].Value)) { [void]$faults.Add("$at`: `$$($m.Groups[1].Value) is set by no line before it"); $names[$m.Groups[1].Value] = $true } }
 		}
+		if ($fromMenu -and $t[0] -eq 'bot' -and $t -notcontains '--content-hash' -and -not $names.ContainsKey('HASH')) { [void]$faults.Add("$at`: a bot says `$HASH unless given --content-hash, and in a menu lane `$HASH is set by no line before it: log it from the game's hello first") }
 		if ($t[0] -eq 'set' -or $t[0] -eq 'log') { $names[$t[1]] = $true }
 		foreach ($re in Get-Regexes $t) { if ('' -match ($re -replace '\$\{?[A-Z][A-Z0-9_]*\}?', 'X')) { [void]$faults.Add("$at`: /$re/ matches an empty line too, so it judges nothing") } }
 		if ($p.Absent) {

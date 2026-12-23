@@ -151,6 +151,7 @@ namespace QuestSync
 		bool                 busyHolds = false;    // ... now, with something waiting (said once)
 		QuestRules::OpeningGate opening;  // a friend's game in the Helgen opening: nothing of the session's quests is made
 		bool                 sayWorld = false;  // the host's game: kQuestReset and its snapshot are due
+		bool                 addsWorld = false;  // ... the snapshot alone: the session's quests so far are of this same new world (Welcomed)
 		// The host's game: its resets the server has not come back with yet (kQuestReset with our id); no other player's word
 		// heard before then is made (it is of the world before the reset). A friend's game: the host's reset heard, to say so
 		// (kQuestResetSeen) before any report of the new world.
@@ -2310,7 +2311,7 @@ namespace QuestSync
 		return true;
 	}
 
-	void Welcomed(std::uint32_t a_playerId, bool a_host)
+	void Welcomed(std::uint32_t a_playerId, bool a_host, bool a_joins)
 	{
 		ourId = a_playerId;
 		host = a_host;
@@ -2328,6 +2329,7 @@ namespace QuestSync
 		opening.Clear();
 		askAgain = false;
 		sayWorld = a_host;
+		addsWorld = a_joins;
 		resetsOut = 0;
 		resetsHeard = 0;
 		rebase = true;
@@ -2522,9 +2524,11 @@ namespace QuestSync
 			logs::info("Quests: asked the session for its quests again (a load, or what mods add is shared here now)");
 		}
 		if (std::exchange(sayWorld, false)) {
-			a_send(Protocol::Encode(Protocol::QuestReset{}, false));
-			++resetsOut;
-			resetSentAt = now;
+			if (!addsWorld) {
+				a_send(Protocol::Encode(Protocol::QuestReset{}, false));
+				++resetsOut;
+				resetSentAt = now;
+			}
 			// the runs first (each shared quest and radiant job that runs, with its aliases' references), then the stages
 			std::vector<Entry> none;
 			std::size_t        runs = 0;
@@ -3115,6 +3119,7 @@ namespace QuestSync
 			rebase = true;
 			if (host) {
 				sayWorld = true;
+				addsWorld = false;
 				follower.Forsake();  // the host's world is the session's: its jobs are its own
 			} else {
 				askAgain = true;

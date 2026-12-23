@@ -22,6 +22,9 @@
 #      is the bot's. Not found, every line that needs the game is SKIP and says so;
 #   3. runs the scenario's steps, printing PASS, FAIL or SKIP for each check;
 #   4. stops the bots and the server, and takes the game out of the session (`session leave`).
+# The game is never started by this script: start it, load a save, then run the lane. A lane with `menu` before its first
+# step wants the game at its main menu instead, in no session, and says itself what the game joins or hosts (`dev`), and
+# the bot's --content-hash and --server (`log`): what is tested is the way from there into a new game.
 # The game is never started by this script: start it, load a save (or give -GoTo), then run the lane.
 # Before the first step the game's random encounters are switched off, and a lane is refused by name (exit 2) when one runs
 # already or a menu is open (lib.ps1, Get-SceneFault). Before that, the game's archives must be whole (tools/archives.ps1).
@@ -138,6 +141,7 @@ function Test-Line([string[]]$t) {
 	$n = $t.Count
 	switch ($t[0]) {
 		'title' { if ($n -lt 2) { return 'title wants text' } }
+		'menu' { if ($n -ne 1) { return 'menu wants nothing after it' } }
 		'server' { if ($n -lt 2) { return 'server wants the server''s extra arguments' } }
 		'step' { if ($n -ne 2 -or $t[1] -notmatch '^[A-Za-z0-9_.-]+$') { return 'step wants one name (letters, digits, . _ -)' } }
 		'line' { if ($n -ne 2 -or $t[1] -notin 'down', 'up') { return 'line wants down or up' } }
@@ -192,7 +196,7 @@ function Test-Line([string[]]$t) {
 }
 
 $lines = New-Object System.Collections.ArrayList
-$title = ''; $serverArgs = @(); $bad = 0; $steps = 0; $ln = 0
+$title = ''; $serverArgs = @(); $bad = 0; $steps = 0; $ln = 0; $fromMenu = $false
 foreach ($raw in [IO.File]::ReadAllLines((Resolve-Path $path))) {
 	$ln++
 	if ($raw -match '^\s*(#|$)') { continue }
@@ -201,9 +205,9 @@ foreach ($raw in [IO.File]::ReadAllLines((Resolve-Path $path))) {
 	if ($null -eq $t) { Write-Host "$path`:$ln`: a quote is not closed"; $bad++; continue }
 	$why = Test-Line $t
 	if ($why) { Write-Host "$path`:$ln`: $why"; $bad++; continue }
-	if ($t[0] -eq 'title' -or $t[0] -eq 'server') {
+	if ($t[0] -in 'title', 'server', 'menu') {
 		if ($steps -gt 0) { Write-Host "$path`:$ln`: $($t[0]) belongs before the first step"; $bad++; continue }
-		if ($t[0] -eq 'title') { $title = ($t[1..($t.Count - 1)] -join ' ') } else { $serverArgs += $t[1..($t.Count - 1)] }
+		if ($t[0] -eq 'menu') { $fromMenu = $true } elseif ($t[0] -eq 'title') { $title = ($t[1..($t.Count - 1)] -join ' ') } else { $serverArgs += $t[1..($t.Count - 1)] }
 		continue
 	}
 	if ($t[0] -eq 'step') { $steps++ } elseif ($steps -eq 0) { Write-Host "$path`:$ln`: '$($t[0])' before any step"; $bad++; continue }
@@ -218,7 +222,7 @@ if ($bad) { Write-Host "fastlane: the scenario does not read ($bad above)"; exit
 # A check that could pass on nothing is refused before anything starts.
 . (Join-Path $laneDir 'proof.ps1')
 $ours = (Split-Path (Resolve-Path $path) -Parent) -eq $laneDir
-$unproven = Get-ProofFaults $lines $(if ($ours) { $root } else { '' }) @('PORT', 'HASH', 'X', 'Y', 'Z', 'CELL', 'WS', 'LANES', 'LINE')
+$unproven = Get-ProofFaults $lines $(if ($ours) { $root } else { '' }) @('PORT', 'HASH', 'X', 'Y', 'Z', 'CELL', 'WS', 'LANES', 'LINE') $fromMenu
 if ($unproven.Count) {
 	foreach ($u in $unproven) { Write-Host "  $u" }
 	Write-Host "fastlane: refused, $($unproven.Count) check(s) could pass on nothing (docs/FASTLANE.md, `"Checks that cannot pass on nothing`")"
@@ -371,11 +375,14 @@ try {
 		$fault = Get-ArchiveFault | Select-Object -Last 1
 		if ($fault) { Write-Host "fastlane: $fault"; $failedToRun = $true; exit 2 }
 	}
-	if (-not $why -and $GoTo) {
+	if (-not $why -and $GoTo -and -not $fromMenu) {
 		$gone = Enter-Scene $GoTo
 		if ($gone) { Write-Host "fastlane: $gone"; $failedToRun = $true; exit 2 }
 	}
-	if (-not $why) {
+	if (-not $why -and $fromMenu) {
+		$at = Dev 'newgame'
+		if ((Field $at 'mainMenu') -ne '1') { $why = "the game is not at its main menu ($at)"; $script:dev.Client.Close(); $script:dev = $null }
+	} elseif (-not $why) {
 		$where = Dev 'where'
 		if ($where -like 'error*' -or $where -like 'not in world*' -or $where -notmatch 'pos=\(') { $why = "the game is not in the world yet ($where)"; $script:dev.Client.Close(); $script:dev = $null }
 	}
@@ -385,6 +392,13 @@ try {
 		$gameLog = Dev 'log path'
 		[void](Dev 'log flush')
 		$gameLogFrom = if ($gameLog -notlike 'error*' -and (Test-Path $gameLog)) { (Get-Item $gameLog).Length } else { 0 }
+		if ($fromMenu) {
+			$joined = $gameUp = $true  # out of whatever session the lane puts it in, at the end
+			$vars['CELL'] = '0'; $vars['WS'] = '0000003C'; $vars['X'] = '22583'; $vars['Y'] = '-37847'; $vars['Z'] = '-200'  # by Riverwood's bridge
+			Write-Host '  the game is at its main menu'
+		}
+	}
+	if (-not $why -and -not $fromMenu) {
 		$asked = Dev "session join 127.0.0.1:$gamePort"
 		$deadline = (Get-Date).AddSeconds(30)
 		do { Start-Sleep -Milliseconds 500; $net = Dev 'session status' } while ((Get-Date) -lt $deadline -and (Field $net 'welcomed') -ne '1')
@@ -524,6 +538,7 @@ try {
 	$stopped = ''
 	$shown = @{}      # what this step's passed checks have shown to be there, and the fields the lane has seen be something
 	$fieldSeen = @{}
+	if ($fromMenu -and $gameUp) { $fieldSeen['reply|mainMenu'] = $true }  # read as 1 before the first step
 	$wanted = @{}     # the fields a line above this one wanted to be something
 	$firstStep = $true  # its window opens at the run's start, so what the game wrote while it joined is seen
 	foreach ($line in $lines) {

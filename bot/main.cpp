@@ -31,6 +31,8 @@
 //                 [--clock WORLDHEX:WEATHERHEX[:HOUR]]  (the session's clock and sky are its own, a friend's weather magic taken)
 //                 [--ask-weather SECONDS:WORLDHEX:WEATHERHEX[:held|once]] [--end-weather-at SECONDS]  (its own weather magic)
 //                 [--claim HEX[:have|fight|follower]] [--release HEX:SECONDS]  (runs that NPC; hands it over at SECONDS)
+//                 [--ready 1] [--opening SECONDS]    (ready in the waiting room of a new game together, and how long it
+//                                    plays its own opening once that starts)
 //                 [--talk HEX] [--use HEX] [--leave-at SECONDS] [--rejoin-at SECONDS]
 //                 [--sit HEX:BASE] [--getup-at SECONDS]  (sits in that furniture, where the bot is: --at)
 //                 [--say HEX:SECONDS:TEXT]  (a line of the NPC it talks with)  [--fail-quest HEX:SECONDS]  [--quest-stage HEX:STAGE:SECONDS]
@@ -186,6 +188,10 @@ namespace
 		case V::kBlows:
 		case V::kAllies:
 		case V::kLeave:
+		case V::kReady:
+		case V::kApart:
+		case V::kRoom:
+		case V::kStart:
 			return true;
 		default:
 			return false;
@@ -419,6 +425,14 @@ int main(int argc, char* argv[])
 	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0, lootTag = 0;
 	const std::uint32_t              run = std::random_device{}() | 1;  // PlayerHits::run: this run's own number
 	bool                             replayToldDone = false;
+	// A new game together (common/RoomBook.h) and its own opening (common/ApartRules.h)
+	Protocol::Room                   room;
+	bool                             wantReady = false, wantStart = false;
+	std::optional<bool>              saidReady;
+	std::optional<float>             openingFor;
+	std::optional<Clock::time_point> openingEnds;
+	bool                             apart = false;
+	std::uint32_t                    apartTurn = 0;
 	// spawn: the NPCs its game made, each an id of its own (FF as a game's are, never used twice) and its base
 	std::map<std::uint32_t, std::uint32_t> spawns;
 	std::map<std::uint32_t, std::uint32_t> kept;  // keep: the placed NPCs it runs as a game does, and their bases
@@ -477,6 +491,25 @@ int main(int argc, char* argv[])
 		Net::Send(peer, Protocol::Encode(msg), true);
 	};
 
+	// A stand-in is only placed once its player's looks are known (SpaceRules::Judge), so the bot says some as
+	// a game does: a Nord man in iron with an iron sword, all of Skyrim.esm (index 00 in any load order).
+	// The waiting room, as it is and as the bot was told to act in it.
+	const auto minds = [&] {
+		if (!room.open) {
+			saidReady.reset();
+			return;
+		}
+		const auto us = std::ranges::find(room.members, playerId, &Protocol::RoomMember::playerId);
+		if (us != room.members.end() && us->ready != wantReady && saidReady != wantReady && !us->host) {
+			saidReady = wantReady;
+			Net::Send(peer, Protocol::Encode(Protocol::RoomWord{ false, wantReady }), true);
+		}
+		if (wantStart && us != room.members.end() && us->host && room.members.size() > 1 &&
+			std::ranges::all_of(room.members, [](const Protocol::RoomMember& a_member) { return a_member.host || a_member.ready; })) {
+			wantStart = false;
+			Net::Send(peer, Protocol::Encode(Protocol::RoomStart{ 0 }), true);
+		}
+	};
 	const auto sendKnock = [&](Protocol::KnockPhase a_phase, Protocol::KnockKind a_kind, Clock::time_point a_now) {
 		Protocol::Knocks knocks;
 		knocks.knocks.push_back({ .actor = { .player = playerId }, .sentMs = Protocol::SentMs(a_now), .phase = a_phase, .kind = a_kind, .x = walker.at.x, .y = walker.at.y, .z = walker.at.z });
@@ -519,6 +552,14 @@ int main(int argc, char* argv[])
 			face.presets.fill(Protocol::FACE_UNSET);
 			face.bodyTint = Protocol::PackColor(0xA7, 0x86, 0x7A, 0xFF);
 			Net::Send(peer, Protocol::Encode(face), true);
+		}
+	};
+	const auto goApart = [&](bool a_on) {
+		apart = a_on;
+		Net::Send(peer, Protocol::Encode(Protocol::Apart{ 0, a_on, ++apartTurn }), true);
+		std::cout << (a_on ? "apart: in its own opening" : "back in the world") << std::endl;
+		if (!a_on) {
+			sendLooks();  // the server forgot them as we went
 		}
 	};
 
@@ -827,6 +868,24 @@ int main(int argc, char* argv[])
 				}
 			}
 			break;
+		case V::kReady:
+			wantReady = a_action.on;
+			minds();
+			break;
+		case V::kOpening:
+			openingFor = a_action.value;
+			break;
+		case V::kApart:
+			openingEnds.reset();
+			goApart(a_action.on);
+			break;
+		case V::kRoom:
+			Net::Send(peer, Protocol::Encode(Protocol::RoomWord{ true, false }), true);
+			break;
+		case V::kStart:
+			wantStart = true;
+			minds();
+			break;
 		case V::kPlace:
 			cell = a_action.ref;
 			worldspace = a_action.item;
@@ -1088,6 +1147,9 @@ int main(int argc, char* argv[])
 							}
 							std::cout << "welcomed as player " << msg->playerId << (msg->hostId ? " (a host is in the session)" : "") << std::endl;
 							std::cout << std::format("rules: catch-up XP {} % a level, combat XP shared {} %", msg->rules.catchUpXp, msg->rules.shareCombatXp) << std::endl;
+							apart = false;  // a new connection is in the world until it says otherwise
+							room = {};
+							saidReady.reset();
 							sendLooks();
 							modsOut.Clear();
 							for (const auto& [kind, bytes] : heardMods) {
@@ -1118,6 +1180,11 @@ int main(int argc, char* argv[])
 						if (const auto msg = Protocol::DecodePlayerJoined(data)) {
 							others.insert(msg->playerId);
 							std::cout << "player " << msg->playerId << " is here" << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kName:
+						if (const auto msg = Protocol::DecodePlayerJoined(data)) {
+							std::cout << "player " << msg->playerId << " has another name" << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kPlayerLeft:
@@ -1178,6 +1245,28 @@ int main(int argc, char* argv[])
 								record.flush();  // a bot stopped by the runner keeps what it heard
 								++recorded;
 							}
+						}
+						break;
+					case Protocol::MessageType::kRoom:
+						if (const auto msg = Protocol::DecodeRoom(data)) {
+							room = *msg;
+							const auto ready = std::ranges::count_if(room.members, [](const Protocol::RoomMember& a_member) { return a_member.ready; });
+							std::cout << std::format("room {}: {} in it, {} ready", room.open ? "open" : room.started ? "started" : "closed", room.members.size(), ready) << std::endl;
+							minds();
+						}
+						break;
+					case Protocol::MessageType::kRoomStart:
+						if (const auto msg = Protocol::DecodeRoomStart(data)) {
+							std::cout << "new game " << msg->run << " starts" << std::endl;
+							if (openingFor) {
+								goApart(true);
+								openingEnds = Clock::now() + std::chrono::milliseconds(static_cast<std::int64_t>(*openingFor * 1000.0f));
+							}
+						}
+						break;
+					case Protocol::MessageType::kApart:
+						if (const auto msg = Protocol::DecodeApart(data); msg && msg->playerId != playerId) {
+							std::cout << std::format("player {} is {}", msg->playerId, msg->on ? "in their own opening" : "out of their own opening") << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kHeartbeatAck:
@@ -1587,9 +1676,13 @@ int main(int argc, char* argv[])
 		if (!welcomed) {
 			continue;
 		}
+		if (openingEnds && now >= *openingEnds) {
+			openingEnds.reset();
+			goApart(false);
+		}
 
-		// Twenty states a second: where the walker is (or the recording's sample), and how it moves.
-		if (now >= nextState) {
+		// Twenty states a second (none while in its own opening): where the walker is (or the recording's sample), and how it moves.
+		if (now >= nextState && !apart) {
 			nextState = now + std::chrono::milliseconds(50);
 			Protocol::PlayerState state;
 			state.sequence = ++sequence;
@@ -1664,7 +1757,7 @@ int main(int argc, char* argv[])
 			sendAllies();
 		}
 		// Talk goes on: said again every 2 s, as a game does while the conversation lasts.
-		if (now >= nextTalk) {
+		if (now >= nextTalk && !apart) {
 			nextTalk = now + std::chrono::seconds(2);
 			for (const auto ref : talking) {
 				Net::Send(peer, Protocol::Encode(Protocol::Talk{ ref, true }), true);

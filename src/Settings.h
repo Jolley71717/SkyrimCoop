@@ -1,6 +1,7 @@
 #pragma once
 
 #include "IniFile.h"
+#include "PasswordStore.h"
 #include "Protocol.h"
 #include "SessionLevel.h"
 
@@ -40,6 +41,7 @@ namespace Settings
 		// When hosting: players in the session at once, the host included.
 		std::uint32_t maxPlayers = 4;
 		std::string   password;
+		bool          passwordLost = false;  // the file has one, protected, that can't be opened here (PasswordStore.h)
 		// When hosting: we are asked before a player is let in (Protocol::JoinRule).
 		bool askBeforeJoin = false;
 		// When hosting: whose level the session's levelled enemies are rolled at (common/SessionLevel.h): "average",
@@ -91,6 +93,9 @@ namespace Settings
 		// they are behind the players' average (0: off), and percent of the others' combat skill XP each player gets too (0: off).
 		std::uint8_t catchUpXp = Protocol::SessionRules{}.catchUpXp;
 		std::uint8_t shareCombatXp = Protocol::SessionRules{}.shareCombatXp;
+		// The key that asks every other player in the session to come to ours (src/game/BringRules.h): a keyboard scan
+		// code, F8 unless set; 0: none (the menu's row still asks).
+		std::uint32_t bringKey = 0x42;
 		// The game's own texture leak is fixed while this plugin is loaded (src/game/TextureRelease.h). Counts when the game
 		// starts.
 		bool fixTextureLeak = true;
@@ -128,8 +133,9 @@ namespace Settings
 	}
 
 	// The settings a_text holds; a key that is missing, or whose value can't be used, keeps its default. What could
-	// not be used is said in a_notes, one line each, for the log (never a password's value).
-	[[nodiscard]] inline Values Parse(std::string_view a_text, std::vector<std::string>* a_notes = nullptr)
+	// not be used is said in a_notes, one line each, for the log (never a password's value). a_vault: what opens a protected
+	// password; without one it can't be read.
+	[[nodiscard]] inline Values Parse(std::string_view a_text, std::vector<std::string>* a_notes = nullptr, const PasswordStore::Vault* a_vault = nullptr)
 	{
 		Values     values;
 		const auto note = [&](std::string a_line) {
@@ -170,8 +176,12 @@ namespace Settings
 				note("iMaxPlayers = " + *players + " is not 2 to " + std::to_string(Protocol::MAX_PLAYERS) + "; it is " + std::to_string(values.maxPlayers));
 			}
 		}
-		if (const auto password = IniFile::GetValue(a_text, "sPassword")) {
-			if (password->size() <= Protocol::MAX_PASSWORD_LENGTH) {
+		if (const auto written = IniFile::GetValue(a_text, "sPassword")) {
+			const auto password = a_vault || !PasswordStore::IsProtected(*written) ? PasswordStore::Read(*written, a_vault ? *a_vault : PasswordStore::Vault{}) : std::nullopt;
+			if (!password) {
+				values.passwordLost = true;
+				note("sPassword was protected on another PC or by another Windows user and can't be read here; it has to be entered again");
+			} else if (password->size() <= Protocol::MAX_PASSWORD_LENGTH) {
 				values.password = *password;
 			} else {
 				note("sPassword is longer than " + std::to_string(Protocol::MAX_PASSWORD_LENGTH) + " characters; no password is used");
@@ -274,6 +284,15 @@ namespace Settings
 				values.shareCombatXp = static_cast<std::uint8_t>(number);
 			} else {
 				note("iShareCombatXp = " + *percent + " is not 0 to " + std::to_string(Protocol::MAX_SHARE_COMBAT_XP) + "; it is " + std::to_string(values.shareCombatXp));
+			}
+		}
+
+		if (const auto key = IniFile::GetValue(a_text, "iBringKey")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*key, number) && number <= 255) {
+				values.bringKey = number;
+			} else {
+				note("iBringKey = " + *key + " is not a key's scan code (0 to 255); it is " + std::to_string(values.bringKey));
 			}
 		}
 		if (const auto fix = IniFile::GetValue(a_text, "bFixTextureLeak")) {

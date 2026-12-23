@@ -5,8 +5,10 @@
 #include "BugReport.h"
 #include "Config.h"
 #include "Text.h"
+#include "game/Bring.h"
 #include "game/LocalPlayer.h"
 #include "game/MenuModel.h"
+#include "game/NewGame.h"
 #include "net/Session.h"
 #include "steam/Steam.h"
 
@@ -331,6 +333,8 @@ namespace Menu
 				world.requests.push_back({ request.number, request.name, request.account, request.steam, request.steamFriend, request.away });
 			}
 			world.waiting = session.waiting;
+			world.apart = session.apart;
+			world.opening = session.opening;
 			world.pingMs = session.pingMs;
 			world.inWorld = LocalPlayer::InWorld();
 			world.steam = Config::Get().steam && Steam::Available();
@@ -338,6 +342,7 @@ namespace Menu
 			world.friends = friends;
 			world.looked = !friends.empty() || a_now - lookedAt > 3s;
 			world.asking = steamBy != Clock::time_point{};
+			world.wrongPassword = Session::WrongPassword();
 			world.notice = Session::Problem();
 			world.settings = Config::Saved();
 			world.version = BugReport::Version();
@@ -345,6 +350,7 @@ namespace Menu
 				world.report = report->written ? report->file : std::string{};  // the folder is in the HUD notice and the log
 				world.reportFailed = !report->written;
 			}
+			world.room = NewGame::Room();
 			return world;
 		}
 
@@ -453,6 +459,18 @@ namespace Menu
 					logs::warn("Menu: hosting failed: {}", why);
 				}
 				break;
+			case Kind::kTogether:
+				NewGame::Together();
+				break;
+			case Kind::kReady:
+				NewGame::Ready(a_command.value == "true");
+				break;
+			case Kind::kStartTogether:
+				NewGame::StartTogether();
+				break;
+			case Kind::kBegin:
+				NewGame::Begin();
+				break;
 			case Kind::kInvite:
 				if (!Steam::OpenInviteDialog()) {
 					logs::warn("Menu: Steam's invite window did not open");
@@ -476,10 +494,21 @@ namespace Menu
 				Session::Leave("from the menu");
 				break;
 			case Kind::kWrite:
-				if (!Config::Write(a_command.key, a_command.value)) {
+				switch (Config::Write(a_command.key, a_command.value)) {
+				case Config::Wrote::kNo:
 					Session::Tell(Text::Get("notice.not_saved"));
-				} else if (a_command.key == "sLanguage") {
-					Text::Load();
+					break;
+				case Config::Wrote::kForNow:
+					Session::PasswordChanged();
+					Session::Tell(Text::Get("notice.password_for_now"));
+					break;
+				case Config::Wrote::kYes:
+					if (a_command.key == "sLanguage") {
+						Text::Load();
+					} else if (a_command.key == PasswordStore::KEY) {
+						Session::PasswordChanged();
+					}
+					break;
 				}
 				break;
 			case Kind::kKick:
@@ -514,6 +543,12 @@ namespace Menu
 				break;
 			case Kind::kReport:
 				BugReport::WriteSoon(BugReport::Why::kAsked);  // off the main thread: the HUD says when it is written
+				break;
+
+			case Kind::kBring:
+				Bring::Ask();  // the next frame of the session sends it (and says how many, or why not)
+				closing = true;
+				closeBy = a_now + CLOSE_WITHIN;
 				break;
 			case Kind::kClose:
 				// The game's own handlers take a key as it comes up: with the menu gone by then, the Esc that closed it

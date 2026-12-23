@@ -17,6 +17,9 @@
 // a steam://joinlobby address, or the lobby on the command line Steam starts the game with (LaunchArgs); Steam puts
 // them in the host's lobby and this connects to its owner.
 //
+// While our player is in the game's own opening, our game is in the session but apart from its world: nothing of either
+// reaches the other (common/ApartRules.h).
+//
 // Once let in, the game sends where its player is 20 times a second and what they look like when it changes, and
 // hands what the others send to RemotePlayers. Every packet goes through FormTranslate on its way out and in, so the
 // forms it names are the session's on the wire (by plugin file name) and this game's everywhere else. Main thread only.
@@ -62,6 +65,8 @@ namespace Session
 		bool                     waiting = false;  // joining: the host is asked to let us in
 		std::vector<Request>     requests;         // hosting: who waits for our answer, the first to ask first
 		int                      pingMs = -1;
+		bool                     apart = false;     // our player is in their own opening, apart from the others' world
+		std::string              opening;           // the others who are in theirs, by name
 	};
 	[[nodiscard]] Status Now();
 
@@ -79,11 +84,16 @@ namespace Session
 	// The last thing that went wrong, in the player's language ("" for nothing): turned away and why, not reached, the
 	// connection lost, hosting failed. It stays until the next try.
 	[[nodiscard]] const std::string& Problem();
+	// The last host we asked turned us away for the password, and none has let us in since.
+	[[nodiscard]] bool WrongPassword();
 	// Something went wrong: kept as the Problem, and shown as a notice on the screen.
 	void Tell(std::string a_text);
 
 	// Hosting, joining or joined to someone's, or trying to get back into it.
 	[[nodiscard]] bool Active();
+
+	// The password setting was changed: a session we host asks for it from now on (those in stay in).
+	void PasswordChanged();
 
 	// Ends this game's part: the connection, the server when hosting, the lobby, every stand-in, and the tries to get back in.
 	void Leave(std::string_view a_why);

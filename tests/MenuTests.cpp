@@ -120,6 +120,19 @@ TEST("menu: every text a row or a page asks for is there")
 	CHECK(found > 60u);
 }
 
+TEST("menu: the most players runs from 2 to the protocol's sixteen, ten and sixteen among them")
+{
+	const auto row = MenuRows::Find("iMaxPlayers");
+	REQUIRE(row != nullptr);
+	const auto options = MenuRows::Options(*row);
+	REQUIRE(options.size() == Protocol::MAX_PLAYERS - 1);
+	static_assert(Protocol::MAX_PLAYERS >= 16);
+	CHECK(options.front().value == "2");
+	CHECK(options.back().value == std::to_string(Protocol::MAX_PLAYERS));
+	CHECK(std::ranges::any_of(options, [](const auto& a_option) { return a_option.value == "10"; }));
+	CHECK(std::ranges::any_of(options, [](const auto& a_option) { return a_option.value == "16"; }));
+}
+
 TEST("menu: each choice goes round all its options both ways, and each is a value the ini takes")
 {
 	for (const auto& row : MenuRows::ROWS) {
@@ -811,4 +824,25 @@ TEST("menu: About shows the version and writes a bug report, and says how the la
 
 	CHECK(!Select(model, world, "back"));
 	CHECK(model.At() == Page::kMain);
+}
+
+
+TEST("menu: a friend turned away for the password finds it on the first page, and types it there")
+{
+	CHECK(Text::IsWrongPassword("Wrong password."));
+	CHECK(!Text::IsWrongPassword("The game is full (4 players)."));
+	MenuModel::World world;
+	world.steam = true;
+	Model model;
+	const auto has = [&](std::string_view a_id) { const auto view = model.Show(world); return std::ranges::find(view.rows, a_id, &MenuModel::Row::id) != view.rows.end(); };
+	CHECK(!has("set:sPassword"));
+	world.wrongPassword = true;
+	REQUIRE(has("set:sPassword"));
+	(void)Select(model, world, "set:sPassword");
+	REQUIRE(model.Typing());
+	model.Type("sweetroll");
+	CHECK(*model.Press(Key::kSelect, world) == Asks(Command::Kind::kWrite, "sPassword", "sweetroll"));
+	CHECK(has("friends") && has("address"));  // to join again
+	world.role = MenuModel::Role::kFriend;    // joining: not there
+	CHECK(!has("set:sPassword"));
 }

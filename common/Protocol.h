@@ -221,6 +221,12 @@ namespace Protocol
 	//    session's, another version of the mod, does not share it (docs/DESIGN.md "The same quest in every game"); and the
 	//    host's co-op rules files count for everyone (kQuestRules, docs/COOP-RULES.md); and a quest a friend's game starts is
 	//    asked of the host's with what its aliases hold (kFriendRun), so whoever starts a quest picks who and where it is about.
+	// 49: start new with friends (docs/DESIGN.md; message types 104-106): a waiting room the host opens from the main menu
+	//    (kRoomWord, kRoom) and its start in every game at once (kRoomStart); a game apart from the session's world while
+	//    its player plays their own opening (kApart, 107; common/ApartRules.h); and bring my friends (kBring, 109): a player
+	//    asks every other player to come to them, with where they stand; each friend's own game moves its player there (as
+	//    the console's moveto) or refuses and says why, and the answer goes back to the asker alone. A player's name said
+	//    again when it changes (kName, 108): one who joins from the main menu has no character yet.
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -242,8 +248,26 @@ namespace Protocol
 	// and a game checks PluginsFit before it joins, to say why rather than send a cut list.
 	inline constexpr std::size_t MAX_PLUGIN_LIST_BYTES = 480 * 1024;
 	inline constexpr std::size_t MAX_PASSWORD_LENGTH = 64;
-	// The most players a server takes, whatever it is asked for.
-	inline constexpr std::size_t MAX_PLAYERS = 8;
+	// The most players a server takes, whatever it is asked for, and why it is that many: bandwidth. Every player's
+	// states (STATES_PER_SECOND; a kRemoteState is 44 bytes, about 80 on the wire with the IP, UDP and transport
+	// headers) go to every other player, and in a hosted session the host's own game is the server, so its upload
+	// carries (N-1) x (N-1) of them: 16 players are 225 x 20 x 80 = 360 KB/s (about 2.9 Mbit/s) of states alone, what a
+	// home upload carries beside the rest; 17 pass the budget below, 24 would need 6.8 Mbit/s. No limit of the game's is
+	// nearer: each friend is one placed actor (src/game/RemotePlayers.cpp), and the compass takes 48 markers (the store's
+	// add, +93C540, refuses past 0x30); a Steam lobby takes 250 members, ENet 4095 peers. More players need far players'
+	// states sent less often (interest management), a redesign rather than a bigger number here. Everything else sized by
+	// players is sized at run time (the server's tables are maps, the menu's lists scroll, the co-save names actors, not
+	// players), so this constant, with its budget, is the limit (tests/ServerTests.cpp: ten and sixteen players).
+	inline constexpr std::size_t STATES_PER_SECOND = 20;           // each game's own player's (src/net/Session.cpp)
+	inline constexpr std::size_t STATE_WIRE_BYTES = 80;            // a kRemoteState with its headers
+	inline constexpr std::size_t HOST_STATE_BUDGET = 384 * 1024;  // bytes a second, about 3 Mbit/s
+	[[nodiscard]] constexpr std::size_t HostStateBytesPerSecond(std::size_t a_players)
+	{
+		return a_players < 2 ? 0 : (a_players - 1) * (a_players - 1) * STATES_PER_SECOND * STATE_WIRE_BYTES;
+	}
+	inline constexpr std::size_t MAX_PLAYERS = 16;
+	static_assert(HostStateBytesPerSecond(MAX_PLAYERS) <= HOST_STATE_BUDGET && HostStateBytesPerSecond(MAX_PLAYERS + 1) > HOST_STATE_BUDGET,
+		"MAX_PLAYERS is the most players the host's upload budget carries");
 	// Catch-up XP (common/CatchUpXp.h): the most extra XP a level behind can be set to give, the most of a friend's combat
 	// skill XP a player can be given, both in percent, and what is read of another game's word on it. A level past
 	// MAX_LEVEL and an amount past MAX_SHARED_XP are read as that much: a game that says more is wrong or changed. Levels
@@ -363,6 +387,13 @@ namespace Protocol
 		kLooks = 101,        // both ways: an effect that took hold here on an NPC or our player, for its look; the server names the sender
 		kAllies = 102,       // both ways, reliable: the NPCs a game runs that follow its player, all of them; the server names the player
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
+		kRoomWord = 104,      // client -> server, reliable: our word on the waiting room of a new game together (the host opens it; anyone is ready)
+		kRoom = 105,          // server -> everyone, reliable: the waiting room: open, started, who is in it and who is ready
+		kRoomStart = 106,     // host -> server, reliable: start the new game; server -> everyone: start it now (the run named)
+		kApart = 107,         // client -> server, reliable: our game leaves the session's world for its own opening, or is back; server ->
+		                      // everyone: that player's game did (to itself: the world follows)
+		kName = 108,          // client -> server, reliable: our name is another now (the character made, or another save's); server -> the others: that player's
+		kBring = 109,        // reliable: an ask (to all the others) to come to the asker, or a friend's answer (to the asker alone); the server names the sender
 		// 150 to 154: minds
 		kNpcMinds = 150,     // both ways, reliable: what is on the minds of NPCs a game runs; the server names the runner (0: the session's, to a joiner)
 		// 155 to 159: dragon attacks
@@ -2900,6 +2931,15 @@ namespace Protocol
 	inline std::vector<std::uint8_t> Encode(const PlayerJoined& a_msg)
 	{
 		Writer w{ MessageType::kPlayerJoined };
+		w.U32(a_msg.playerId);
+		w.Str(a_msg.name, MAX_NAME_LENGTH);
+		return w.Data();
+	}
+
+	// A player's new name (kName), with what a PlayerJoined has: from a game playerId 0, from the server the player named.
+	inline std::vector<std::uint8_t> EncodeName(const PlayerJoined& a_msg)
+	{
+		Writer w{ MessageType::kName };
 		w.U32(a_msg.playerId);
 		w.Str(a_msg.name, MAX_NAME_LENGTH);
 		return w.Data();
@@ -5752,6 +5792,75 @@ namespace Protocol
 	}
 
 	inline constexpr std::size_t TRIP_SIZE = 1 + 4 * 4 + 3 * 4;
+
+	// ---- bring my friends (protocol 45) ----------------------------------------------------------------------------
+
+	// A player asks every other player to come to them (kAsk, with where the asker stands: an interior cell, or a
+	// worldspace, and the spot), or a friend answers an ask (kAnswer, to the asker alone: came, or why not, as
+	// BringRules::Answer). Sent with from 0; the server names the sender. Not kept.
+	struct Bring
+	{
+		enum Kind : std::uint8_t
+		{
+			kAsk = 0,
+			kAnswer = 1,
+		};
+		std::uint8_t  kind = kAsk;
+		std::uint32_t from = 0;    // the sender (the server's word)
+		std::uint32_t to = 0;      // an answer's asker; 0 in an ask (every other player)
+		std::uint8_t  answer = 0;  // an answer's BringRules::Answer
+		std::uint32_t cell = 0;    // an ask's interior cell, or 0 outside
+		std::uint32_t world = 0;   // an ask's worldspace, or 0 inside
+		float         x = 0, y = 0, z = 0;
+		float         heading = 0;
+		bool operator==(const Bring&) const = default;
+	};
+
+	inline constexpr std::uint8_t BRING_ANSWERS = 16;  // answers a reader takes (BringRules::Answer's are fewer)
+
+	[[nodiscard]] inline bool BringHolds(const Bring& a_msg)
+	{
+		if (a_msg.kind == Bring::kAsk) {
+			return InWorld(a_msg.x) && InWorld(a_msg.y) && InWorld(a_msg.z) && std::isfinite(a_msg.heading);
+		}
+		return a_msg.kind == Bring::kAnswer && a_msg.to != 0 && a_msg.answer < BRING_ANSWERS;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Bring& a_msg)
+	{
+		Writer w{ MessageType::kBring };
+		w.U8(a_msg.kind);
+		w.U32(a_msg.from);
+		w.U32(a_msg.to);
+		w.U8(a_msg.answer);
+		w.U32(a_msg.cell);
+		w.U32(a_msg.world);
+		for (const auto v : { a_msg.x, a_msg.y, a_msg.z, a_msg.heading }) {
+			w.F32(v);
+		}
+		return w.Data();
+	}
+
+	// None for one that does not hold (BringHolds).
+	inline std::optional<Bring> DecodeBring(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Bring msg;
+		msg.kind = r.U8();
+		msg.from = r.U32();
+		msg.to = r.U32();
+		msg.answer = r.U8();
+		msg.cell = r.U32();
+		msg.world = r.U32();
+		for (auto* v : { &msg.x, &msg.y, &msg.z, &msg.heading }) {
+			*v = r.F32();
+		}
+		if (!r.Ok() || !r.AtEnd() || !BringHolds(msg)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
 	static_assert(MAX_MARKERS <= 0xFFFF && MAX_MAP_MARKERS_SIZE <= 2048, "a message of map markers stays small");
 
 	inline constexpr std::size_t PAIR_BYTES = 2 * (4 + 8) + 4 + 4 + 1 + MAX_EVENT_NAME + 1 + 4 * 4;
@@ -7997,5 +8106,161 @@ namespace Protocol
 			hash *= 16777619u;
 		}
 		return hash;
+	}
+
+	// ---- a new game together (docs/DESIGN.md, "Start new with friends"; common/RoomBook.h) ----------------------------
+
+	// The most players a waiting room lists (the server takes at most MAX_PLAYERS; room to spare should interest management raise it).
+	inline constexpr std::size_t MAX_ROOM_MEMBERS = 64;
+
+	// A game's word on the waiting room (kRoomWord): the host's game opens it (or closes it); every game says whether its
+	// player is ready. The server takes open only from the host.
+	struct RoomWord
+	{
+		bool open = false;
+		bool ready = false;
+		bool operator==(const RoomWord&) const = default;
+	};
+
+	struct RoomMember
+	{
+		std::uint32_t playerId = 0;
+		bool          ready = false;
+		bool          host = false;
+		std::string   name;
+		bool operator==(const RoomMember&) const = default;
+	};
+
+	// The waiting room as the server keeps it (kRoom): to everyone at each change, and to a joiner.
+	struct Room
+	{
+		bool                    open = false;
+		bool                    started = false;
+		std::uint32_t           run = 0;  // the started run's number (0: none)
+		std::vector<RoomMember> members;
+		bool operator==(const Room&) const = default;
+	};
+
+	// Start the new game (kRoomStart): from the host's game with run 0; from the server with the run's number.
+	struct RoomStart
+	{
+		std::uint32_t run = 0;
+		bool operator==(const RoomStart&) const = default;
+	};
+
+	// A game apart from the session's world (kApart; common/ApartRules.h): its player plays their own opening. From a game:
+	// playerId 0, on or off, and turn, its own count of such words. From the server: the player named, the same turn back.
+	struct Apart
+	{
+		std::uint32_t playerId = 0;
+		bool          on = false;
+		std::uint32_t turn = 0;
+		bool operator==(const Apart&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const RoomWord& a_msg)
+	{
+		Writer w{ MessageType::kRoomWord };
+		w.U8(static_cast<std::uint8_t>((a_msg.open ? 1 : 0) | (a_msg.ready ? 2 : 0)));
+		return w.Data();
+	}
+
+	inline std::optional<RoomWord> DecodeRoomWord(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto bits = r.U8();
+		if (!r.AtEnd() || (bits & ~3) != 0) {
+			return std::nullopt;
+		}
+		return RoomWord{ (bits & 1) != 0, (bits & 2) != 0 };
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Room& a_msg)
+	{
+		Writer w{ MessageType::kRoom };
+		w.U8(static_cast<std::uint8_t>((a_msg.open ? 1 : 0) | (a_msg.started ? 2 : 0)));
+		w.U32(a_msg.run);
+		const auto count = (std::min)(a_msg.members.size(), MAX_ROOM_MEMBERS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& member = a_msg.members[i];
+			w.U32(member.playerId);
+			w.U8(static_cast<std::uint8_t>((member.ready ? 1 : 0) | (member.host ? 2 : 0)));
+			w.Str(member.name, MAX_NAME_LENGTH);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<Room> DecodeRoom(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Room       msg;
+		const auto bits = r.U8();
+		msg.open = (bits & 1) != 0;
+		msg.started = (bits & 2) != 0;
+		msg.run = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || (bits & ~3) != 0 || count > MAX_ROOM_MEMBERS) {
+			return std::nullopt;
+		}
+		for (std::size_t i = 0; i < count && r.Ok(); ++i) {
+			RoomMember member;
+			member.playerId = r.U32();
+			const auto flags = r.U8();
+			member.ready = (flags & 1) != 0;
+			member.host = (flags & 2) != 0;
+			member.name = r.Str(MAX_NAME_LENGTH);
+			if ((flags & ~3) != 0 || member.playerId == 0) {
+				return std::nullopt;
+			}
+			msg.members.push_back(std::move(member));
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const RoomStart& a_msg)
+	{
+		Writer w{ MessageType::kRoomStart };
+		w.U32(a_msg.run);
+		return w.Data();
+	}
+
+	inline std::optional<RoomStart> DecodeRoomStart(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		RoomStart msg{ r.U32() };
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Apart& a_msg)
+	{
+		Writer w{ MessageType::kApart };
+		w.U32(a_msg.playerId);
+		w.U8(a_msg.on ? 1 : 0);
+		w.U32(a_msg.turn);
+		return w.Data();
+	}
+
+	inline std::optional<Apart> DecodeApart(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Apart      msg{ .playerId = r.U32() };
+		const auto on = r.U8();
+		msg.on = on == 1;
+		msg.turn = r.U32();
+		if (!r.AtEnd() || on > 1) {
+			return std::nullopt;
+		}
+		return msg;
 	}
 }

@@ -39,6 +39,7 @@ public class FakeSkyrimGame
 	public string LogPath { get { return logPath; } }
 	public volatile bool crashed;  // from the next command on it answers nothing and takes no connection
 	bool joined, aim = true;
+	public bool menu;
 	int looks, onces;  // onces: how often `fake once` came
 	string smooth = "good";
 	int reads, goneIn;
@@ -179,6 +180,8 @@ public class FakeSkyrimGame
 				return "joining role=friend connection=connecting";
 			}
 			return "error: usage: session [host | join <host[:port]> | leave | status]";
+		case "newgame":
+			return "room=closed members=0 opening=0 inWorld=" + (menu ? "0 mainMenu=1" : "1 mainMenu=0");
 		case "log":
 			if (w.Length == 2 && w[1] == "path") { return logPath; }
 			if (w.Length == 2 && w[1] == "flush") { return "flushed"; }
@@ -370,6 +373,22 @@ expect exit bot:friend 0 -- the bot ended well
 	if ($ReadOnly) { } elseif (-not ($game.heard -contains 'session leave')) { $failed++; Write-Host 'FAIL  the runner took the game out of the session at the end: no session leave heard' -ForegroundColor Red } else { Write-Host 'ok    the runner took the faked game out of the session at the end' }
 	$cases++
 
+	# A lane from the main menu: the runner joins the game to nothing, the lane does; in a world it is not run.
+	$menu = Write-Lane 'menu' @"
+title from the main menu
+menu
+step one
+need game
+dev 'session join 127.0.0.1:`$PORT'
+log HASH game 'load order ([0-9A-F]{8})' -- what the game said hello with
+bot friend --content-hash `$HASH --seconds 3
+wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+"@
+	Test-Case 'a lane from the main menu, the game in a world: its lines SKIP, and that is no pass' @($menu) 2 @('not at its main menu', 'SKIP', 'NOTHING CHECKED') @('  FAIL  ')
+	$game.menu = $true
+	Test-Case 'a lane from the main menu: it joins the game itself' @($menu) 0 @('at its main menu', 'HASH = 1234ABCD', 'PASS.*the bot is welcomed') @('  FAIL  ', 'the game joined:')
+	$game.menu = $false
+
 	# The line to the server: a bot through it is cut off for good while it is down, and one through it once it is up joins.
 	$cut = Write-Lane 'line' @"
 title the line to the server is cut and made again
@@ -450,6 +469,18 @@ expect game none 'Late: ' -- none sees it
 	}
 
 	# A none on words no source writes any more (judged for this repository's own lanes only).
+	# What `menu` shows, and what it does not: each refused, and its twin that reads.
+	$hello = "log HASH game 'load order ([0-9A-F]{8})'"
+	$menuRefusals = @(
+		@('menu: $HASH, which no line read', "menu`nstep one`nbot b --content-hash `$HASH`nwait until bot:b 'welcomed' 9", 'HASH is set by no line before it', "menu`nstep one`n$hello`nbot b --content-hash `$HASH`nwait until bot:b 'welcomed' 9"),
+		@('menu: a bot that would say no load order', "menu`nstep one`nbot b --seconds 3`nwait until bot:b 'welcomed' 9", 'in a menu lane $HASH is set by no line before it', "menu`nstep one`n$hello`nbot b --seconds 3`nwait until bot:b 'welcomed' 9"),
+		@('menu: the menu is no line of the game''s log', "menu`nstep one`nexpect game none 'boom'", 'shows game at work', "menu`nstep one`nexpect game has 'fine'`nexpect game none 'boom'"),
+		@('out of the main menu, in a lane that never was in it', "step one`ndev 'newgame'`nexpect reply 'mainMenu=0'", 'mainMenu to be anything but nothing', "menu`nstep one`ndev 'newgame'`nexpect reply 'mainMenu=0'"))
+	foreach ($r in $menuRefusals) {
+		$n = $menuRefusals.IndexOf($r)
+		Test-Case "refused: $($r[0])" @((Write-Lane "menurefuse$n" "title $($r[0])`n$($r[1])"), '-Check') 2 @([regex]::Escape($r[2]), 'fastlane: refused, 1 check')
+		Test-Case "... and with its proof it reads" @((Write-Lane "menuproven$n" "title $($r[0])`n$($r[3])"), '-Check') 0 @('steps') @('refused')
+	}
 	. (Join-Path $PSScriptRoot 'proof.ps1')
 	$repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 	foreach ($w in @(@('server: the message nobody writes', 1), @('server: player [0-9]+ joined', 0))) {

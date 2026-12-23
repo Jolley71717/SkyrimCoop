@@ -103,7 +103,11 @@ namespace QuestRules
 	};
 	inline constexpr std::array OWN_QUESTS{
 		OwnQuest{ "MQ101", "the Helgen opening: each player plays it alone, and joins after it" },
-		OwnQuest{ "MQ101DragonAttack", "the dragon's attack on Helgen: the opening's, and its stages set MQ101's" },
+		// MQ101's fragments start and move these three, and its own stages by them (MQ101DragonAttack 190 sets MQ101 180; MQ101
+		// 700 and 800 set MQ102A's and MQ102B's): each game has them from its own opening.
+		OwnQuest{ "MQ101DragonAttack", "the dragon over Helgen: a part of each player's own opening" },
+		OwnQuest{ "MQ102A", "the way to Riverwood with whom the player fled Helgen with: the choice is each player's own" },
+		OwnQuest{ "MQ102B", "the way to Riverwood with whom the player fled Helgen with: the choice is each player's own" },
 		OwnQuest{ "RelationshipMarriage", "marriage is a character's own" },
 		OwnQuest{ "BYOHRelationshipAdoption", "adoption is a character's own" },
 		OwnQuest{ "VC01", "the cure for vampirism is a character's own: shared, one player's cure would cure every vampire" },

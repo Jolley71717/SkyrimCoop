@@ -7,9 +7,9 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | limited | hostRun | 126 |
 | limited | nearStages | 52 |
 | notShared | misc | 104 |
-| notShared | ownList | 34 |
+| notShared | ownList | 36 |
 | notShared | untyped | 1595 |
-| shared | whole | 363 |
+| shared | whole | 361 |
 | | all | 2274 |
 
 ## Shared
@@ -36,8 +36,6 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | dunPinewatchQST | 000786B9 | main | every stage as it is |
 | MG02MonkSceneQuest | 000FBFDD | main | every stage as it is |
 | MQ102 | 0004E50D | main | every stage as it is |
-| MQ102A | 0002BF9C | main | every stage as it is |
-| MQ102B | 0002610A | main | every stage as it is |
 | MQ103 | 000D0800 | main | every stage as it is |
 | MQ104 | 0002610C | main | every stage as it is |
 | MQ105Ustengrav | 000713DC | main | every stage as it is |
@@ -574,6 +572,8 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | TG03SP | 000549F3 | none | it has an objective, but no journal entry and no line for the player |
 | MQ101 | 0003372B | main | each player plays it for themselves |
 | MQ101DragonAttack | 000D0593 | main | each player plays it for themselves |
+| MQ102A | 0002BF9C | main | each player plays it for themselves |
+| MQ102B | 0002610A | main | each player plays it for themselves |
 | AchievementsQuest | 000FC85D | misc | the misc tab, and no objective |
 | BYOHHouseBanditAttack2 | 030008A8 | misc | each player plays it for themselves |
 | BYOHHouseBuilding | 0300305D | misc | each player plays it for themselves |

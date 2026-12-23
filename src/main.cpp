@@ -18,6 +18,7 @@
 #include "game/Damage.h"
 #include "game/FaceHook.h"
 #include "game/Furniture.h"
+#include "game/NewGame.h"
 #include "game/HelpBoxes.h"
 #include "game/Keeps.h"
 #include "game/FriendMarkers.h"
@@ -28,6 +29,7 @@
 #include "game/LootSync.h"
 #include "game/Menu.h"
 #include "game/MapShare.h"
+#include "game/Bring.h"
 #include "game/TextureRelease.h"
 #include "game/TravelTogether.h"
 #include "game/NpcSync.h"
@@ -390,6 +392,7 @@ namespace
 		SkillXp::Install();  // our player's use of skills, for catch-up XP and shared combat XP (says why if not)
 		FriendMarkers::Install();  // friends on the compass and the maps, their names over their heads (says why if not)
 		TravelTogether::Install();  // the key that follows a friend's fast travel (says why if not)
+		Bring::Install();  // the key that asks every friend to come to us (says why if not)
 		SaveGuard::Install();  // a death loads only a save of the character playing (says why if not)
 		LocalPlayer::NoteDefaultName();
 		NoFirstRunPrompts();
@@ -439,6 +442,7 @@ namespace
 					Session::WorldGone("another save is loaded");
 				}
 			}
+			NewGame::Loading();  // whether it is in the opening is read once it is up
 			PathTo::ForgetWorld("a load");  // the player let go: never AI-driven into the loaded world
 			Riding::ForgetWorld();
 			Furniture::ForgetWorld();
@@ -487,13 +491,15 @@ namespace
 			break;
 		case SKSE::MessagingInterface::kNewGame:
 			mainMenuSince = false;
+			NewGame::Began();  // in the opening from its first frame
 			NewWorld("SKSE's new game");
 			break;
 		case SKSE::MessagingInterface::kSaveGame:
 			saving = true;
 			HangWatch::SetSaveOrLoad(HangWatch::Phase::kSave);
 			// Sent before the game writes the save: no stand-in is in it (kept out by the engine's temporary flag, or taken out of the world).
-			logs::info("Save: saving \"{}\"", MessageText(a_msg));
+			// The opening saves by itself (its own RequestSave and RequestAutoSave): said apart from a player's.
+			logs::info("Save: {} \"{}\"", NewGame::InOpening() ? "saving in the opening" : "saving", MessageText(a_msg));
 			PathTo::BeforeSave();  // the player let go: no save holds it AI-driven (driven again after)
 			Knocks::BeforeSave();   // Paralysis values raised to keep actors down taken back: none is in the save
 			Pairs::BeforeSave();    // actors held by a pair let go: placed by their states again

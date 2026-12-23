@@ -126,7 +126,7 @@ Decided by the maintainer: these come straight after the first big merge.
 - The hostile hold: a stage that turns a faction hostile waits until no one of that faction is near a friend.
 - A player-facing page of the campaign: every journal quest by its in-game name, grouped as the journal groups it, with its status (shared, shared with limits, each their own, not shared yet), written from the same scan.
 
-**Start new with friends.** From the main menu, the host picks a new game with friends: a waiting room shows who joined and who is ready, and the host's start starts a new game in every game at once. Each game plays its own Helgen opening, never set from another game (setting another game's opening soft-locks in the sister project), held in step at a few gathering points: waking in the cart (friends seen as fellow prisoners), making a character at the gate (the others wait), the execution. From the dragon's attack (`MQ101DragonAttack`, already shared) it is a normal session. To read in the game first: the cart scene's seats, holding an opening scene without breaking its timers, hosting from the main menu.
+**Start new with friends.** From the main menu, the host picks a new game with friends: a waiting room shows who joined and who is ready, and the host's start starts a new game in every game at once. Each game plays its own Helgen opening apart from the session's world, and comes into it as a joiner does once the opening is over ([DESIGN.md](DESIGN.md), "Start new with friends").
 
 ## After that
 

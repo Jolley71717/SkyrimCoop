@@ -3,7 +3,10 @@
 #include "BugReport.h"
 
 #include "Redact.h"
+#include "steam/HostPresence.h"
 #include "Text.h"
+
+#include <Windows.h>  // CreateMutexW: only one game of this PC's Steam account uses Steam's networking
 
 namespace Steam
 {
@@ -194,6 +197,8 @@ namespace Steam
 			api->SetRichPresence(api->friends, "connect", connect.c_str());
 			const auto status = Text::Get(hosting ? "steam.status_hosting" : "steam.status_playing");
 			api->SetRichPresence(api->friends, "status", status.c_str());
+			// Only a host says it hosts (HostPresence.h): a joiner advertises the lobby it is in as well.
+			api->SetRichPresence(api->friends, HostPresence::KEY, std::string{ HostPresence::ValueFor(hosting) }.c_str());
 		}
 
 		bool IsLobbyMember(SteamId a_user)
@@ -454,10 +459,33 @@ namespace Steam
 			});
 		}
 
+		// Two games on one PC are two games on one Steam account, and Steam's networking may hand a friend's connection to
+		// that account to either of them (2026-12-19: the host's game was started twice at once; a friend's OPEN and hello
+		// reached the hosting game, then Steam moved the friend's session to the other game, which turned it away, and
+		// the friend heard nothing more, not even a keepalive). So only the first game of this PC asks anything of Steam: a
+		// later one never sets Steam up (no networking interface, no callbacks) and says why.
+		bool SecondGameHere()
+		{
+			static const bool second = [] {
+				::SetLastError(0);
+				const auto mutex = ::CreateMutexW(nullptr, FALSE, L"Local\\SkyrimCoop.SteamGame");  // held till the game ends
+				const bool held = mutex && ::GetLastError() == ERROR_ALREADY_EXISTS;
+				if (held) {
+					logs::error("Steam: another Skyrim with this mod already runs on this PC (this Steam account): this game does not use Steam, "
+								"so friends' connections go to that one. Close one of the two games");
+				}
+				return held;
+			}();
+			return second;
+		}
+
 		bool SetUp()
 		{
 			if (setUp) {
 				return true;
+			}
+			if (SecondGameHere()) {
+				return false;
 			}
 			api = SteamApi::Get();
 			if (!api) {
@@ -528,7 +556,15 @@ namespace Steam
 
 	std::string Unavailable()
 	{
-		return Available() ? std::string{} : SteamApi::Unavailable();
+		if (Available()) {
+			return {};
+		}
+		return SecondGameHere() ? "another Skyrim with this mod runs on this PC and uses Steam"s : SteamApi::Unavailable();
+	}
+
+	bool SecondGame()
+	{
+		return SecondGameHere();
 	}
 
 	bool TakeRefusedJoin()
@@ -646,6 +682,7 @@ namespace Steam
 			std::uint64_t gameId = 0;  // 0 = not in a game (or not shared with us)
 			SteamId       gameLobby = 0;
 			std::string   connect;     // their "connect" rich presence
+			std::string   hostKey;     // their HostPresence::KEY: "1" while they host
 			SteamId       lobby = 0;   // the lobby they host, from either source
 		};
 
@@ -675,6 +712,8 @@ namespace Steam
 				// hasn't reached us (yet).
 				const char* const connect = api->GetFriendRichPresence(api->friends, info.id, "connect");
 				info.connect = connect ? connect : "";
+				const char* const hostKey = api->GetFriendRichPresence(api->friends, info.id, HostPresence::KEY);
+				info.hostKey = hostKey ? hostKey : "";
 				if (const auto fromPresence = LobbyFromConnect(info.connect)) {
 					info.lobby = *fromPresence;
 				} else if (info.gameId == SKYRIM_SE_APP_ID && IsLobbyId(info.gameLobby)) {
@@ -717,7 +756,8 @@ namespace Steam
 			++scan.friends;
 			scan.online += a_friend.state != 0;
 			scan.inGame += a_friend.gameId == SKYRIM_SE_APP_ID;
-			if (a_friend.lobby != 0 && scan.hosting.size() < MAX_LISTED) {
+			// Only a friend hosting a room (HostPresence.h): one who joined a room advertises its lobby too.
+			if (HostPresence::Hosts(a_friend.hostKey, a_friend.lobby) && scan.hosting.size() < MAX_LISTED) {
 				scan.hosting.push_back({ a_friend.id, a_friend.lobby, a_friend.name });
 				BugReport::Note(a_friend.name, BugReport::Name::kFriend);  // the menu shows it: a bug report never does
 			}

@@ -363,9 +363,13 @@ Friends get a short notice when you have a bounty, when it is gone, and when you
 
 *How:* the save guard (written: stand-ins disabled before a save, swept after a load, the co-save lists them). Copies of NPCs, spawns and placed items are added to it system by system. What a friend's save keeps of quests done together is an open question.
 
-**The opening and alternate starts.** A new character plays the Helgen opening alone and can host or join once out of Helgen. With an alternate-start mod, the start counts as the opening until the player leaves the start's room.
+**The opening and alternate starts.** A new character plays the Helgen opening alone and can host or join once out of Helgen. With an alternate-start mod, a new game counts as the opening until its character is made and for 20 seconds after; no such mod has been tried yet. Whoever has the race menu open, at any time, is out of the shared world until they close it, so nobody can hurt them meanwhile.
 
 *How:* the sister mod's opening rule (its Vault 111), with Skyrim's Helgen quest and the start room of the alternate-start mods most players use.
+
+**Starting together.** Friends can also start a new game together from the main menu: a waiting room, and the host's start in every game at once. Each player then plays the Helgen opening in their own game, as the game plays it alone, and everyone meets once they are out of Helgen. The menu says who is still inside. One who joins late, or whose game fell over, can begin their own opening from the same room.
+
+*How:* [DESIGN.md](DESIGN.md), "Start new with friends": gathering points as data, each game's scene phase held by the engine's own end check, never another game's stage set. Written for the room, the cart and the gate; not seen in a game yet.
 
 **The menu.** A menu in the game: host, invite, join a friend, who is here, the host's rules, compare mods. Until it exists, hosting and inviting are an ini setting and the console.
 

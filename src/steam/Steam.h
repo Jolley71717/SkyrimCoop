@@ -16,6 +16,9 @@ namespace Steam
 	// Why not, for the log ("" when it is).
 	[[nodiscard]] std::string Unavailable();
 
+	// Another game of this PC (this Steam account) runs the mod and uses Steam: this one never does (Steam.cpp).
+	[[nodiscard]] bool SecondGame();
+
 	// A friend's invite or Join Game came while we host, and was turned down (we can't be in two sessions). Once.
 	[[nodiscard]] bool TakeRefusedJoin();
 

@@ -98,7 +98,7 @@ target("SkyrimCoop")
     add_headerfiles("src/**.h")
     add_includedirs("src")
     set_pcxxheader("src/pch.h")
-    add_syslinks("ws2_32", "bcrypt", "shell32", "ole32", "user32")
+    add_syslinks("ws2_32", "bcrypt", "crypt32", "shell32", "ole32", "user32")
     -- our own entry point: no static of ours is destroyed once the game is gone (src/PluginEntry.cpp)
     add_shflags("/ENTRY:SkyrimCoopEntry", { force = true })
 

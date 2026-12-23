@@ -39,6 +39,8 @@ namespace RemotePlayers
 	bool Install();
 
 	void Joined(std::uint32_t a_playerId, std::string_view a_name);
+	// Their name is another now (nothing when they are not in our world).
+	void Named(std::uint32_t a_playerId, std::string_view a_name);
 	void Left(std::uint32_t a_playerId);
 
 	// A state of a player who has joined, as it came; one of a player who has not is dropped.
@@ -96,7 +98,7 @@ namespace RemotePlayers
 	// thread.
 	[[nodiscard]] RE::NiPointer<RE::Actor> StandInOf(std::uint32_t a_playerId);
 	[[nodiscard]] std::uint32_t            PlayerOf(const RE::Actor* a_actor);
-	// A friend's name as their hello gave it (empty: no such friend).
+	// A friend's name as they last said it (empty: no such friend).
 	[[nodiscard]] std::string NameOf(std::uint32_t a_playerId);
 	// Every stand-in placed here, with the player it shows (knockdowns: src/game/Knocks.h). Main thread.
 	[[nodiscard]] std::vector<std::pair<std::uint32_t, RE::NiPointer<RE::Actor>>> StandIns();

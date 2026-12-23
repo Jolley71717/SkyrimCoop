@@ -39,8 +39,10 @@ namespace QuestSync
 	bool Install();
 
 	// The session let us in as a_playerId (the host's game when a_host): what this game knew of the session's quests
-	// is forgotten; the host's game says its world's quests next.
-	void Welcomed(std::uint32_t a_playerId, bool a_host);
+	// is forgotten; the host's game says its world's quests next,
+	// in the place of the session's; or added to them when a_joins: it comes into a new game it started together with the
+	// others, whose games have said what they did in it already.
+	void Welcomed(std::uint32_t a_playerId, bool a_host, bool a_joins = false);
 
 	// Once a tick while in a session and let in: reports what is new here, makes the session's word where this game is
 	// behind, and says the host's world or asks for the session's word again after a load.

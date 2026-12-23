@@ -154,6 +154,7 @@ namespace FormTranslate
 		case MT::kRemoteStatus:
 		case MT::kMapMarkers:
 		case MT::kTrip:
+		case MT::kBring:
 		case MT::kObjectHolds:
 		case MT::kObjectRests:
 		case MT::kBodies:
@@ -1243,6 +1244,10 @@ namespace FormTranslate
 				ctx.Detail(a_trip.destination);
 				ctx.Place(a_trip.fromCell, a_trip.fromWorld);
 			});
+			break;
+		// Bring my friends: an asker's place the reader lacks reads nowhere (both 0), which the friend refuses.
+		case MT::kBring:
+			detail::Apply<Protocol::Bring>(a_packet, ctx, Protocol::DecodeBring, [&](Protocol::Bring& a_msg) { ctx.Place(a_msg.cell, a_msg.world); });
 			break;
 		// Loose objects: an object the other side lacks (a mod's it does not have; a runtime reference never maps) is left
 		// out, and so is a rest in a cell or worldspace it lacks. A drop's id is the session's own, never a form.

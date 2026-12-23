@@ -22,6 +22,8 @@
 #include "game/FaceRules.h"
 #include "game/HeadShape.h"
 #include "game/Furniture.h"
+#include "ApartRules.h"
+#include "game/NewGame.h"
 #include "game/FriendMarkers.h"
 #include "game/LoadOrder.h"
 #include "game/LocalPlayer.h"
@@ -55,6 +57,7 @@
 #include "game/Shots.h"
 #include "game/SkillXp.h"
 #include "game/StandInPeace.h"
+#include "game/Bring.h"
 #include "game/TravelTogether.h"
 #include "game/Water.h"
 #include "game/WorldClock.h"
@@ -74,6 +77,7 @@
 #include <set>
 #include <Windows.h>
 #include <future>
+#include <set>
 
 namespace Session
 {
@@ -81,7 +85,7 @@ namespace Session
 	{
 		using Clock = std::chrono::steady_clock;
 
-		constexpr auto STATE_EVERY = 50ms;  // 20 states a second (StateBuffer's delay holds two of them)
+		constexpr auto STATE_EVERY = std::chrono::milliseconds{ 1000 / Protocol::STATES_PER_SECOND };  // 50 ms (StateBuffer's delay holds two of them)
 		constexpr auto LOOKS_EVERY = 1s;    // looks are read this often and sent when they changed
 		// What the hands hold is read this often alone, and the looks go at once when it changed: a sword taken out, a
 		// spell readied or a bow put away is on the others' stand-in before the swing, cast or shot that follows it.
@@ -139,6 +143,9 @@ namespace Session
 		std::uint64_t                     looksSent = 0;
 		std::uint64_t                     actionsSent = 0;  // our player's graph events sent (PlayerActions)
 		std::string                       lastEnd = "none";
+		std::string                       saidName;  // our name as last said (the hello's, or kName's)
+		Clock::time_point                 nextName{};
+		bool                              wrongPassword = false;  // the last host turned us away for the password; until one lets us in
 		std::map<std::uint32_t, std::string> names;  // the other players, by number; on the screen only
 		std::optional<Protocol::Rules>       saidRules;  // hosting: our settings as the server last heard them
 		std::vector<Protocol::HostInfo::Ban> bans;  // hosting: the server's list (kHostInfo)
@@ -148,8 +155,15 @@ namespace Session
 		bool                                 waiting = false;  // joining: the host is asked (kJoinWait)
 		// Our mods against each other player's (kPlayerMods), for the menu's Compare mods page.
 		std::map<std::uint32_t, std::shared_ptr<const ModDiff::Difference>> mods;
+		// Apart from the session's world while our player is in their own opening (common/ApartRules.h, NewGame::InOpening), and
+		// the others who are.
+		ApartRules::Door                  door;
+		std::set<std::uint32_t>           othersApart;
+		std::uint64_t                     sessionId = 0;
+		Protocol::SessionRules            sessionRules;  // the host's, from the welcome: for catch-up XP
 		std::string                       problem;
 		bool                              turnedAway = false;  // the host said why, so the end of the connection says nothing more
+		bool                              helloSaid = false;   // the connection opened and our hello went: no welcome after it is the host not answering
 		// This game's edge to the session's form IDs (common/FormTranslate.h): our load order as the hello sent it, and
 		// the session's plugin table once the server sends it (before the welcome, and again whenever it grows). Until
 		// then the mapper is the identity, and nothing that carries a form is sent or read before the welcome.
@@ -241,6 +255,7 @@ namespace Session
 		{
 			welcomed = false;
 			turnedAway = false;
+			helloSaid = false;
 			names.clear();
 			mods.clear();
 			bans.clear();
@@ -248,6 +263,8 @@ namespace Session
 			waiting = false;
 			saidRules.reset();
 			saidAsk.reset();
+			othersApart.clear();
+			door = {};
 			playerId = 0;
 			hostId = 0;
 			sentLooks.reset();
@@ -291,6 +308,9 @@ namespace Session
 		{
 			if (!client) {
 				return;
+			}
+			if (const auto type = Protocol::PeekType(a_data); type && !door.Passes(*type)) {
+				return;  // of our own opening
 			}
 			auto result = FormTranslate::Translate(forms, FormTranslate::Way::kToSession, a_data);
 			Note(result, FormTranslate::Way::kToSession);
@@ -359,6 +379,7 @@ namespace Session
 				.identity = Identity::Get(),
 			};
 			BugReport::Note(hello.name, BugReport::Name::kOwn);  // the name the others see us by: taken out of a bug report as <you>
+			saidName = hello.name;
 			// The list only says which plugin differs (the host compares the hash); one that would go on the wire cut
 			// (too many names, or more than MAX_PLUGIN_LIST_BYTES) is left off whole, so the host never names a
 			// difference that is only where the list was cut.
@@ -429,6 +450,199 @@ namespace Session
 			RE::SendHUDMessage::ShowHUDMessage(Text::Format("looks.missing", { { "player", RemotePlayers::NameOf(a_player) }, { "mods", names } }).c_str());
 		}
 
+		// Into the session's world: after the welcome, or once our own opening is over; what the server keeps of it follows.
+		// a_joins: the host's game comes into the world of the new game it started together with the others, who may be ahead:
+		// its quests are added to the session's, not put in their place (QuestSync::Welcomed).
+		void EnterWorld(bool a_joins)
+		{
+			Bring::Clear();  // a press of the key while apart is no ask now
+			sentLooks.reset();
+			sentBlows.reset();
+			sentFace.reset();
+			faceSettle.Reset();
+			ForgetModLooks();
+			nextState = nextLooks = nextHands = nextFace = nextBeat = Clock::now();
+			PlayerActions::Recording(true);
+			SharedRolls::Started(playerId, hostId, sessionId);  // the session's enemies: its level, zones and rolls follow
+			NpcSync::Started(playerId, hostId);
+			Riding::Started(playerId);
+			Furniture::Started(playerId);
+			LooseObjects::Started(playerId);
+			Bodies::Started(playerId);
+			Shots::Started(playerId);
+			WorldObjects::Welcomed(playerId);  // the session's doors follow the welcome
+			QuestSync::Welcomed(playerId, playerId == hostId, a_joins);  // ... and its quests (the host's game says its own)
+			QuestRewards::Welcomed(playerId);  // ... and its quest rewards: none from before is said or given
+			WorldClock::Welcomed(playerId);  // ... and its clock: lined up afresh with the owner's
+			Conversations::Welcomed(playerId);  // ... and its conversations: a talk under way is said again
+			LootSync::Welcomed(playerId);    // ... and its loot: the moves this world lacks asked for
+			DropSync::Welcomed(playerId, sessionId);  // ... and its dropped items: this world's record told
+			Pairs::Started(playerId);
+			Effects::Started(playerId);
+			Minds::Started(playerId);
+			Dragons::Started(playerId, playerId == hostId);
+			Allies::Started(playerId);
+			PlayerHits::Started(playerId);
+			Downed::Started(playerId);
+			Reactions::Started(playerId);
+			Knocks::Started(playerId);
+			Party::Started();
+			SkillXp::Started(playerId, sessionRules);  // the host's rules for catch-up XP
+			MapShare::Started();
+			Pickups::Welcomed(playerId);  // ... and what players took from the world: the server sends what it holds
+			Traps::Welcomed(playerId);    // ... and its traps: the server sends what it holds
+			for (const auto& [id, name] : names) {
+				if (!othersApart.contains(id)) {
+					RemotePlayers::Joined(id, name);
+					QuestSync::PlayerJoined(id);
+					Dragons::Joined();
+				}
+			}
+		}
+
+		// Out of the session's world: the session ended, or our own opening began.
+		void LeaveWorld()
+		{
+			PlayerActions::Recording(false);
+			Knocks::Clear();  // actors held by a knock let go (their Paralysis values taken back)
+			Pairs::Clear();   // actors held by a pair let go first
+			Effects::Clear();
+			Minds::Clear();
+			Dragons::Clear();
+			Allies::Clear();
+			PlayerHits::Clear();
+			Damage::Clear();
+			Duels::Clear();
+			Downed::Clear();  // friends' downs forgotten; ours goes on (its clock ends it)
+			Crime::Clear();
+			Reactions::Clear();
+			Shots::Clear();   // our launches ended while the stand-ins and copies that shot them are still there
+			Riding::Clear();  // riders off their mounts before the stand-ins and copies go
+			Furniture::Clear();  // and sitters out of their furniture
+			LooseObjects::Clear();  // what friends held falls
+			Bodies::Clear();
+			SharedRolls::Clear();
+			NpcSync::Clear();
+			RemotePlayers::Clear();
+			WorldObjects::Clear();
+			QuestSync::Clear();
+			QuestRewards::Clear();
+			WorldClock::Clear();
+			Conversations::Clear();
+			LootSync::Clear();
+			DropSync::Clear();  // our items lying there go back to our world
+			StandInPeace::Clear();
+			Party::Clear();
+			SkillXp::Clear();  // our skills earn what the game gives again
+			FriendMarkers::Clear();
+			MapShare::Clear();
+			TravelTogether::Clear();
+			Bring::Clear();
+			Pickups::Clear();   // what was taken out of this world stays out: this world's now
+			Traps::Clear();     // what was made here stays made: this world's now
+		}
+
+		// Another player is out of the world we share: they left, or their own opening began.
+		void OtherGone(std::uint32_t a_id)
+		{
+			RemotePlayers::Left(a_id);
+			WorldClock::Left(a_id);
+			Riding::Left(a_id);
+			Furniture::Left(a_id);
+			Pairs::Left(a_id);
+			Downed::Left(a_id);
+			PlayerHits::Left(a_id);
+			Knocks::Left(a_id);
+			Party::Left(a_id);
+			LooseObjects::Left(a_id);
+			Conversations::Left(a_id);
+			QuestSync::PlayerLeft(a_id);
+			Dragons::Left(a_id);
+		}
+
+		std::string NamesApart()
+		{
+			std::string out;
+			for (const auto& [id, name] : names) {
+				if (othersApart.contains(id)) {
+					out += (out.empty() ? "" : ", ") + name;
+				}
+			}
+			return out;
+		}
+
+		void Notice(const std::string& a_text)
+		{
+			RE::SendHUDMessage::ShowHUDMessage(a_text.c_str());
+		}
+
+		// A game is apart, or back in the world (kApart): ours (the server's answer to our word), or another player's.
+		void HeardApart(const Protocol::Apart& a_word)
+		{
+			if (a_word.playerId == playerId) {
+				if (door.Answered(a_word)) {
+					const bool joins = NewGame::PlayedTogether();
+					logs::info("Session: our own opening is over: in the session's world{} ({} other player(s) still in theirs)", joins ? ", which began with ours" : "", othersApart.size());
+					EnterWorld(joins);
+					if (const auto still = NamesApart(); !still.empty()) {
+						Notice(Text::Format("apart.still", { { "names", still } }));
+					}
+				}
+				return;
+			}
+			const auto name = names.find(a_word.playerId);
+			if (name == names.end() || a_word.on == othersApart.contains(a_word.playerId)) {
+				return;
+			}
+			logs::info("Session: player {} is {}", a_word.playerId, a_word.on ? "in their own opening, apart from the world" : "out of their own opening");
+			if (a_word.on) {
+				othersApart.insert(a_word.playerId);
+				if (!door.Shut()) {
+					OtherGone(a_word.playerId);
+				}
+				return;
+			}
+			othersApart.erase(a_word.playerId);
+			if (!door.Shut()) {
+				RemotePlayers::Joined(a_word.playerId, name->second);
+				QuestSync::PlayerJoined(a_word.playerId);
+				Dragons::Joined();
+			}
+			Notice(Text::Format("apart.out", { { "name", name->second } }));
+		}
+
+		// The character made since we joined, or another one's save loaded: our name with it. Not while the race menu is up:
+		// the name is typed there last.
+		void SayName(Clock::time_point a_now)
+		{
+			const auto ui = RE::UI::GetSingleton();
+			if (a_now < nextName || !LocalPlayer::InWorld() || !ui || ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME)) {
+				return;
+			}
+			nextName = a_now + std::chrono::seconds{ 5 };
+			if (auto name = NameChoice::Renamed(saidName, Config::Get().playerName, LocalPlayer::CharacterName())) {
+				Send(Protocol::EncodeName({ 0, *name }), true);
+				saidName = std::move(*name);
+				logs::info("Session: our character has another name than the one we joined with: said to the others");
+			}
+		}
+
+		// Our own opening began or ended since the last frame.
+		void WatchOpening(bool a_opening)
+		{
+			switch (door.Step(a_opening)) {
+			case ApartRules::Door::Do::kNothing:
+				return;
+			case ApartRules::Door::Do::kLeave:
+				logs::info("Session: our player is in their own opening: apart from the session's world until it is over");
+				LeaveWorld();
+				break;
+			case ApartRules::Door::Do::kAsk:
+				break;
+			}
+			Send(Protocol::Encode(door.Word()), true);
+		}
+
 		void Handle(std::span<const std::uint8_t> a_data)
 		{
 			// Every packet is read in this game's numbering of forms.
@@ -441,8 +655,8 @@ namespace Session
 				a_data = translated.packet;
 			}
 			const auto type = Protocol::PeekType(a_data);
-			if (!type) {
-				return;
+			if (!type || !door.Passes(*type)) {
+				return;  // (the world's, while our own opening runs)
 			}
 			switch (*type) {
 			case Protocol::MessageType::kPluginTable:
@@ -467,41 +681,17 @@ namespace Session
 					waiting = false;
 					playerId = msg->playerId;
 					hostId = msg->hostId;
-					sentLooks.reset();
-					sentBlows.reset();
-					sentFace.reset();
-					faceSettle.Reset();
-					ForgetModLooks();
-					nextState = nextLooks = nextHands = nextFace = nextBeat = Clock::now();
-					PlayerActions::Recording(true);
-					SharedRolls::Started(playerId, hostId, msg->sessionId);  // the session's enemies: its level, zones and rolls follow the welcome
-					NpcSync::Started(playerId, hostId);
-					Riding::Started(playerId);
-					Furniture::Started(playerId);
-					LooseObjects::Started(playerId);
-					Bodies::Started(playerId);
-					Shots::Started(playerId);
-					WorldObjects::Welcomed(playerId);  // the session's doors follow the welcome
-					QuestSync::Welcomed(playerId, playerId == hostId);  // ... and its quests (the host's game says its own)
-					QuestRewards::Welcomed(playerId);  // ... and its quest rewards: none from before is said or given
-					WorldClock::Welcomed(playerId);  // ... and its clock: lined up afresh with the owner's
-					Conversations::Welcomed(playerId);  // ... and its conversations: a talk under way is said again
-					LootSync::Welcomed(playerId);    // ... and its loot: the moves this world lacks asked for
-					DropSync::Welcomed(playerId, msg->sessionId);  // ... and its dropped items: this world's record told
-					Pairs::Started(playerId);
-					Effects::Started(playerId);
-					Minds::Started(playerId);
-					Dragons::Started(playerId, playerId == hostId);
-					Allies::Started(playerId);
-					PlayerHits::Started(playerId);
-					Downed::Started(playerId);
-					Reactions::Started(playerId);
-					Knocks::Started(playerId);
-					Party::Started();
-					SkillXp::Started(playerId, msg->rules);  // the host's rules for catch-up XP
-					MapShare::Started();
-					Pickups::Welcomed(playerId);  // ... and what players took from the world: the server sends what it holds
-					Traps::Welcomed(playerId);    // ... and its traps: the server sends what it holds
+					sessionId = msg->sessionId;
+					sessionRules = msg->rules;
+					NewGame::Welcomed(playerId);  // the waiting room the server sends next
+					nextBeat = Clock::now();
+					if (door.Welcomed(NewGame::InOpening())) {
+						EnterWorld(false);
+					} else {
+						logs::info("Session: our player is in their own opening: apart from the session's world until it is over");
+						Send(Protocol::Encode(door.Word()), true);
+					}
+					wrongPassword = false;
 					logs::info("Session: in the session as player {} (the host is player {}){}", playerId, hostId,
 						role == Role::kFriend ? std::format(", {} ms after asking", std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - joinedAt).count()) : "");
 				}
@@ -510,6 +700,7 @@ namespace Session
 				if (const auto msg = Protocol::DecodeReject(a_data)) {
 					logs::warn("Session: the host turned us away: {}", Redact::OneLine(msg->reason));
 					turnedAway = true;
+					wrongPassword = Text::IsWrongPassword(msg->reason);
 					Tell(Text::Reject(msg->reason));
 				}
 				break;
@@ -517,9 +708,20 @@ namespace Session
 				if (const auto msg = Protocol::DecodePlayerJoined(a_data); msg && msg->playerId != playerId) {
 					names[msg->playerId] = msg->name;
 					BugReport::Note(msg->name, BugReport::Name::kPlayer);  // the HUD names them: a bug report never does
-					RemotePlayers::Joined(msg->playerId, msg->name);
-					QuestSync::PlayerJoined(msg->playerId);
-					Dragons::Joined();
+					othersApart.erase(msg->playerId);  // said next when they are
+					if (!door.Shut()) {
+						RemotePlayers::Joined(msg->playerId, msg->name);
+						QuestSync::PlayerJoined(msg->playerId);
+						Dragons::Joined();
+					}
+				}
+				break;
+			case Protocol::MessageType::kName:
+				if (const auto msg = Protocol::DecodePlayerJoined(a_data); msg && names.contains(msg->playerId)) {
+					BugReport::Note(msg->name, BugReport::Name::kPlayer);
+					names[msg->playerId] = msg->name;
+					RemotePlayers::Named(msg->playerId, msg->name);
+					logs::info("Session: player {} has another name now", msg->playerId);
 				}
 				break;
 			case Protocol::MessageType::kRemoved:
@@ -581,19 +783,9 @@ namespace Session
 				if (const auto msg = Protocol::DecodePlayerLeft(a_data)) {
 					names.erase(msg->playerId);
 					mods.erase(msg->playerId);
-					RemotePlayers::Left(msg->playerId);
-					WorldClock::Left(msg->playerId);
-					Riding::Left(msg->playerId);
-					Furniture::Left(msg->playerId);
-					Pairs::Left(msg->playerId);
-					Downed::Left(msg->playerId);
-					PlayerHits::Left(msg->playerId);
-					Knocks::Left(msg->playerId);
-					Party::Left(msg->playerId);
-					LooseObjects::Left(msg->playerId);
-					Conversations::Left(msg->playerId);
-					QuestSync::PlayerLeft(msg->playerId);
-					Dragons::Left(msg->playerId);
+					if (othersApart.erase(msg->playerId) == 0 && !door.Shut()) {
+						OtherGone(msg->playerId);
+					}
 				}
 				break;
 			case Protocol::MessageType::kRemoteState:
@@ -748,6 +940,11 @@ namespace Session
 					TravelTogether::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kBring:
+				if (const auto msg = Protocol::DecodeBring(a_data); msg && msg->from != playerId) {
+					Bring::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kRemoteActions:
 				if (const auto msg = Protocol::DecodeRemoteActions(a_data); msg && msg->playerId != playerId) {
 					RemotePlayers::Acted(msg->playerId, msg->actions);
@@ -878,6 +1075,21 @@ namespace Session
 					Effects::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kRoom:
+				if (const auto msg = Protocol::DecodeRoom(a_data)) {
+					NewGame::HeardRoom(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRoomStart:
+				if (const auto msg = Protocol::DecodeRoomStart(a_data)) {
+					NewGame::HeardStart(*msg);
+				}
+				break;
+			case Protocol::MessageType::kApart:
+				if (const auto msg = Protocol::DecodeApart(a_data)) {
+					HeardApart(*msg);
+				}
+				break;
 			case Protocol::MessageType::kPlayerHits:
 				if (const auto msg = Protocol::DecodePlayerHits(a_data); msg && msg->sender != playerId) {
 					PlayerHits::Heard(*msg);
@@ -966,7 +1178,8 @@ namespace Session
 			}
 		}
 
-		void SendOurs(Clock::time_point a_now)
+		// Whether or not we are apart: they are the session's, and who joins the waiting room is asked about too.
+		void SayRules()
 		{
 			// Hosting: the rules, at the welcome and as the host changes them in the menu.
 			if (role == Role::kHost) {
@@ -979,6 +1192,10 @@ namespace Session
 					Send(Protocol::Encode(Protocol::JoinRule{ ask }), true);
 				}
 			}
+		}
+
+		void SendOurs(Clock::time_point a_now)
+		{
 			if (a_now >= nextState) {
 				// From the time the last was due, not when the tick came (about every 16 ms): 20 a second, not 15. One
 				// that fell far behind (a stall) starts over from now rather than sending a burst.
@@ -1045,6 +1262,10 @@ namespace Session
 				actionsSent += actions.size();
 				Send(Protocol::Encode(Protocol::PlayerActions{ std::move(actions) }), true);
 			}
+		}
+
+		void Beat(Clock::time_point a_now)
+		{
 			if (a_now >= nextBeat) {
 				nextBeat = a_now + BEAT_EVERY;
 				const auto token = ++beatToken;
@@ -1113,43 +1334,12 @@ namespace Session
 					Steam::Leave();
 				}
 			}
-			Knocks::Clear();  // actors held by a knock let go (their Paralysis values taken back)
-			Pairs::Clear();   // actors held by a pair let go first
-			Effects::Clear();
-			Minds::Clear();
-			Dragons::Clear();
-			Allies::Clear();
-			PlayerHits::Clear();
-			Damage::Clear();
+			if (!door.Shut()) {
+				LeaveWorld();
+			}
+			NewGame::Clear();  // the waiting room forgotten; an opening goes on
 			HostRules::Clear();
-			Duels::Clear();
-			Downed::Clear();  // friends' downs forgotten; ours goes on (its clock ends it)
-			Crime::Clear();
-			Reactions::Clear();
-			Shots::Clear();   // our launches ended while the stand-ins and copies that shot them are still there
-			Riding::Clear();  // riders off their mounts before the stand-ins and copies go
-			Furniture::Clear();  // and sitters out of their furniture
-			LooseObjects::Clear();  // what friends held falls
-			Bodies::Clear();
-			SharedRolls::Clear();
 			SharedRolls::Busy(false);
-			NpcSync::Clear();
-			RemotePlayers::Clear();
-			WorldObjects::Clear();
-			QuestSync::Clear();
-			QuestRewards::Clear();
-			WorldClock::Clear();
-			Conversations::Clear();
-			LootSync::Clear();
-			DropSync::Clear();  // our items lying there go back to our world
-			StandInPeace::Clear();
-			Party::Clear();
-			SkillXp::Clear();  // our skills earn what the game gives again
-			FriendMarkers::Clear();
-			MapShare::Clear();
-			TravelTogether::Clear();
-			Pickups::Clear();   // what was taken out of this world stays out: this world's now
-			Traps::Clear();     // what was made here stays made: this world's now
 			Reset();
 			askOverride.reset();
 			role = Role::kNone;
@@ -1166,6 +1356,13 @@ namespace Session
 			const bool wasIn = welcomed;
 			const bool asked = waiting;
 			const bool trying = keeper.Trying();
+			// Connected and said hello, and no word back (no welcome, no refusal): the host took the connection and never
+			// answered, which is not "could not be reached".
+			const bool silent = helloSaid && !wasIn && !told;
+			const auto ownGame = wasIn ? NewGame::LostText() : std::string{};  // before EndNow forgets the room
+			if (silent) {
+				logs::warn("Session: the host took our connection and our hello, and never answered (no welcome, no refusal)");
+			}
 			KeepLobby();
 			EndNow(told ? "turned away" : wasIn ? "the connection ended" : "could not get in");
 			const auto end = ReconnectRules::HowEnded(hosted, told, a_hostClosed, wasIn, asked);
@@ -1175,7 +1372,8 @@ namespace Session
 					Tell(Text::Get(wasIn ? "notice.lost_trying" : "notice.not_in_trying"));
 				}
 			} else if (!told) {
-				Tell(Text::Get(end == End::kHostClosed ? "notice.host_closed" : wasIn ? "notice.lost" : "notice.not_in"));
+				Tell(!ownGame.empty() ? ownGame :
+				                        Text::Get(end == End::kHostClosed ? "notice.host_closed" : wasIn ? "notice.lost" : silent ? "notice.no_welcome" : "notice.not_in"));
 			}
 		}
 
@@ -1221,7 +1419,12 @@ namespace Session
 		const bool  steam = config.steam && config.transport != "enet";
 		if (steam && !Steam::Available()) {
 			a_why = "Steam is not available: " + Steam::Unavailable();
-			Tell(Text::Get("menu.no_steam"));
+			Tell(Text::Get(Steam::SecondGame() ? "notice.second_game" : "menu.no_steam"));
+			return false;
+		}
+		if (config.passwordLost) {  // never open to everyone in its place
+			a_why = "the saved password can't be read on this PC";
+			Tell(Text::Get("notice.password_lost"));
 			return false;
 		}
 		Server::Options options{
@@ -1275,6 +1478,13 @@ namespace Session
 		Connect();
 		logs::info("Session: joining an address over UDP");
 		return true;
+	}
+
+	void PasswordChanged()
+	{
+		if (server) {
+			server->SetPassword(Config::Saved().password);
+		}
 	}
 
 	void Leave(std::string_view a_why)
@@ -1346,16 +1556,22 @@ namespace Session
 				logs::warn("Session: bHost is set but hosting failed: {}", why);
 			}
 		}
+		const bool opening = NewGame::Look();  // in a session or not
 		if (!client) {
 			GameThread::Stage("Downed::Frame");
 			Downed::Frame(0, {});  // no friends: our flag off, or a down that began in a session goes on its clock
 			return;
+		}
+		if (welcomed) {
+			GameThread::Stage("Session::WatchOpening");
+			WatchOpening(opening);  // before anything of this frame is said or heard
 		}
 		GameThread::Stage("Session::Poll");
 		for (auto& event : client->Poll()) {
 			switch (event.type) {
 			case ClientConnection::Event::Type::kConnected:
 				SayHello();
+				helloSaid = true;
 				break;
 			case ClientConnection::Event::Type::kPacket:
 				Handle(event.data);
@@ -1372,6 +1588,13 @@ namespace Session
 			}
 		}
 		if (welcomed) {
+			Beat(Clock::now());
+			SayRules();
+			GameThread::Stage("NewGame::Frame");
+			SayName(Clock::now());
+			NewGame::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+		}
+		if (welcomed && !door.Shut()) {
 			GameThread::Stage("PlayerActions::Sample");
 			PlayerActions::Sample();  // what the game shows our player doing, for the rig (dev `actions` seen=)
 			GameThread::Stage("Water::Sample");
@@ -1434,6 +1657,8 @@ namespace Session
 			MapShare::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("TravelTogether::Frame");
 			TravelTogether::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Bring::Frame");
+			Bring::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("LooseObjects::Frame");
 			LooseObjects::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Bodies::Frame");
@@ -1450,7 +1675,7 @@ namespace Session
 		RemotePlayers::Frame();
 		GameThread::Stage("StandInPeace::Frame");
 		StandInPeace::Frame();  // after the stand-ins are placed: actors fighting one told to stop
-		if (welcomed) {
+		if (welcomed && !door.Shut()) {
 			GameThread::Stage("FriendMarkers::Frame");
 			FriendMarkers::Frame();  // after the stand-ins are placed: the compass, the maps and the names drawn from them
 		}
@@ -1458,7 +1683,7 @@ namespace Session
 
 	Status Now()
 	{
-		Status status{ .host = role == Role::kHost, .joining = role == Role::kFriend, .welcomed = welcomed, .trying = keeper.Trying() };
+		Status status{ .host = role == Role::kHost, .joining = role == Role::kFriend, .welcomed = welcomed, .trying = keeper.Trying(), .apart = door.Shut(), .opening = NamesApart() };
 		status.waiting = waiting;
 		status.requests = requests;
 		for (const auto& [id, name] : names) {
@@ -1500,6 +1725,11 @@ namespace Session
 		}
 		askOverride = a_ask;
 		return true;
+	}
+
+	bool WrongPassword()
+	{
+		return wrongPassword;
 	}
 
 	const std::string& Problem()
@@ -1591,10 +1821,10 @@ namespace Session
 		for (const auto& [id, difference] : mods) {
 			differ += difference->Count();
 		}
-		return std::format("role={} connection={} welcomed={} player={} host={} players={} sent={} received={} looksSent={} facesSent={} actionsSent={} rtt={} serverPlayers={} modsKnown={} modsDiffer={} trying={} waiting={} requests={} lastEnd={}",
+		return std::format("role={} connection={} welcomed={} player={} host={} players={} sent={} received={} looksSent={} facesSent={} actionsSent={} rtt={} serverPlayers={} modsKnown={} modsDiffer={} trying={} apart={} othersApart={} waiting={} requests={} lastEnd={}",
 			role == Role::kHost ? "host" : role == Role::kFriend ? "friend" : "none",
 			status == ClientConnection::Status::kConnected ? "up" : status == ClientConnection::Status::kConnecting ? "connecting" : "down",
 			welcomed ? 1 : 0, playerId, hostId, RemotePlayers::Count(), statesSent, statesIn, looksSent, facesSent, actionsSent, rttMs < 0 ? std::string{ "?" } : std::format("{:.0f}", rttMs),
-			server ? std::to_string(server->Players()) : std::string{ "-" }, mods.size(), differ, keeper.Trying() ? 1 : 0, waiting ? 1 : 0, requests.size(), lastEnd);
+			server ? std::to_string(server->Players()) : std::string{ "-" }, mods.size(), differ, keeper.Trying() ? 1 : 0, door.Shut() ? 1 : 0, othersApart.size(), waiting ? 1 : 0, requests.size(), lastEnd);
 	}
 }
