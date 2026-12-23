@@ -139,6 +139,7 @@ function Test-Line([string[]]$t) {
 	switch ($t[0]) {
 		'title' { if ($n -lt 2) { return 'title wants text' } }
 		'server' { if ($n -lt 2) { return 'server wants the server''s extra arguments' } }
+		'quitsays' { if ($n -ne 2 -or -not $t[1].Trim()) { return 'quitsays wants one text in quotes: what the game''s log says at the quit' } }
 		'step' { if ($n -ne 2 -or $t[1] -notmatch '^[A-Za-z0-9_.-]+$') { return 'step wants one name (letters, digits, . _ -)' } }
 		'line' { if ($n -ne 2 -or $t[1] -notin 'down', 'up') { return 'line wants down or up' } }
 		'may' { if ($n -ne 2 -or $t[1] -ne 'die') { return 'may wants die (our player''s death to come, one a line)' } }
@@ -189,7 +190,7 @@ function Test-Line([string[]]$t) {
 }
 
 $lines = New-Object System.Collections.ArrayList
-$title = ''; $serverArgs = @(); $bad = 0; $steps = 0; $ln = 0
+$title = ''; $quitSays = ''; $serverArgs = @(); $bad = 0; $steps = 0; $ln = 0
 foreach ($raw in [IO.File]::ReadAllLines((Resolve-Path $path))) {
 	$ln++
 	if ($raw -match '^\s*(#|$)') { continue }
@@ -199,9 +200,9 @@ foreach ($raw in [IO.File]::ReadAllLines((Resolve-Path $path))) {
 	if ($t[0] -eq 'dev' -and $label -eq '' -and $raw -match '\s$') { Write-Host "$path`:$ln`: a dev line ends in a blank: a value that went missing (a `$NAME swallowed as the lane was written)?"; $bad++; continue }
 	$why = Test-Line $t
 	if ($why) { Write-Host "$path`:$ln`: $why"; $bad++; continue }
-	if ($t[0] -eq 'title' -or $t[0] -eq 'server') {
+	if ($t[0] -in 'title', 'server', 'quitsays') {
 		if ($steps -gt 0) { Write-Host "$path`:$ln`: $($t[0]) belongs before the first step"; $bad++; continue }
-		if ($t[0] -eq 'title') { $title = ($t[1..($t.Count - 1)] -join ' ') } else { $serverArgs += $t[1..($t.Count - 1)] }
+		if ($t[0] -eq 'title') { $title = ($t[1..($t.Count - 1)] -join ' ') } elseif ($t[0] -eq 'quitsays') { $quitSays = $t[1] } else { $serverArgs += $t[1..($t.Count - 1)] }
 		continue
 	}
 	if ($t[0] -eq 'step') { $steps++ } elseif ($steps -eq 0) { Write-Host "$path`:$ln`: '$($t[0])' before any step"; $bad++; continue }
@@ -915,9 +916,10 @@ try {
 		if (-not (Field $f 'role')) { $gameDown = $true; Say 'FAIL' 'the game still answers' $f }
 	}
 	# After what the lane itself saved is known, and with the bots still in: most players leave with their friends there.
+	if ($quitSays -and -not $Quit) { Say 'SKIP' 'the game ends well' 'this lane is about the quit: play it with -Quit' }
 	if ($Quit -and -not $gameUp) { Say 'SKIP' 'the game ends well' 'no game' }
 	if ($Quit -and $gameUp -and -not $counts.FAIL -and -not $sceneLost) {
-		$why = Get-QuitFault $f
+		$why = Get-QuitFault $f $quitSays
 		if ($why) { Say 'FAIL' 'the game ends well' $why } else { Say 'PASS' 'the game ends well' "gone, SKSE wrote of no crash, $(if ((Field $f 'role') -eq 'none') { 'NO SESSION was left to end: the goodbye is not tested' } else { 'and its session ended first' })" }
 		if ($script:gameGone) { $joined = $false; $script:switchesWere = $null }  # nothing left to put back
 	}
