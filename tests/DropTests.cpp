@@ -3,6 +3,7 @@
 #include "DropStore.h"
 #include "FormTranslate.h"
 #include "ServerFixture.h"
+#include "SourceTree.h"
 #include "game/DropRules.h"
 #include "game/Retire.h"
 
@@ -11,6 +12,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -1440,4 +1442,30 @@ TEST("drop naming: at most MAX_EVENTS wait; past MAX_CALLS the oldest call goes;
 	CHECK(naming.Calls() == 0);
 	naming.AddCall(0xFF002000, GOLD, 1, T0);
 	CHECK(naming.Calls() == 0);
+}
+
+// Our item placed away from where it lay (a save made far from it, a session left far from it) goes where the game's own
+// drop would lay it, not on our player's own position, which is inside their body. That code runs only in the game (the lane
+// dropslope sees it there), so here it is held where it is written: the one function both ways place with.
+TEST("drop placing: away from its spot an item goes where the game's own drop finds room, for a save and for leaving alike")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/DropSync.cpp"));
+	const auto body = [&](std::string_view a_head) {
+		const auto from = code.find(a_head);
+		const auto to = from == std::string::npos ? from : code.find("\n\t\t}\n", from);
+		return to == std::string::npos ? std::string{} : code.substr(from, to - from);
+	};
+	const auto place = body("RE::TESObjectREFR* PlaceItem(");
+	REQUIRE(!place.empty());
+	CHECK(place.contains("a_atSpot ? "));
+	CHECK(place.contains("FreeSpot(player, base)"));
+	CHECK(place.contains("SetPosition("));
+	const auto save = body("void PlaceForSave()");
+	const auto leave = body("void TendReturns()");
+	CHECK(save.contains("PlaceItem(item, nearby"));
+	CHECK(leave.contains("PlaceItem(back.item, nearby"));
+	CHECK(!save.contains("PlaceObjectAtMe("));
+	CHECK(!leave.contains("PlaceObjectAtMe("));
 }

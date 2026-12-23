@@ -1,0 +1,84 @@
+# An item our player dropped, given back to our world far from where it lay, outdoors on a slope: it lies where our player
+# sees it and can take it, once the ground has carried it as far as it will. Both ways it comes back: in a save made in the
+# session and loaded outside it, and by leaving the session (docs/DESIGN.md, "Our items in our saves" and "Leaving").
+# About three minutes.
+#   tools\fastlane\fastlane.ps1 dropslope
+# Stand anywhere: the lane jumps to RiverwoodBridge (set-up). Our player's bag is emptied. It writes and loads one save of its
+# own (SkyrimCoopLaneSlope).
+title a dropped item back in our world far away, outdoors on a slope
+
+step saved
+need game
+dev session leave
+wait 2
+dev console coc RiverwoodBridge -- set-up
+wait 8
+expect engine 14 3d == 1 60
+dev console player.removeallitems -- set-up
+dev console player.additem 0005AD93 2 -- set-up: two
+dev session join 127.0.0.1:$PORT
+wait until game 'Drops: told the session' 30
+wait 3
+set SAVED 'drops drop 5AD93 2' 'ref=([0-9A-F]{8})'
+dev drops ref $SAVED
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $SAVED
+expect reply 'inworld=0' -- it lies in the session
+dev travel go 16232 -- far from it
+wait 12
+expect engine 14 3d == 1 60
+expect engine 14 x < 9000 -- our player is far off
+dev ground 0,0 200,0 200,200 -200,200 -200,-200 200,-200
+expect reply ' steepest=[1-9][0-9] ' -- outdoors, on a slope of ten degrees or more
+dev console save SkyrimCoopLaneSlope
+wait until game 'Save: 1 item.s. of ours lying in the session are in this save' 10
+wait 4
+dev session leave -- gives it back here too, so the load is what the next lines read
+wait 2
+dev console load SkyrimCoopLaneSlope
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 20 -- for it to come to rest
+set LIES 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005AD93' -- by our player
+dev drops ref $LIES
+expect reply 'inworld=1 disabled=0 deleted=0'
+dev use $LIES
+wait 3
+dev drops count 5AD93
+expect reply 'count=2$' -- taken, both of them (engine inventory)
+
+step left
+need game
+dev session leave
+wait 2
+dev console coc RiverwoodBridge -- set-up
+wait 8
+expect engine 14 3d == 1 60
+dev console player.removeallitems -- set-up
+dev console player.additem 0005ACE3 2 -- set-up: two
+dev session join 127.0.0.1:$PORT
+wait until game 'Drops: told the session' 30
+wait 3
+set LEFT 'drops drop 5ACE3 2' 'ref=([0-9A-F]{8})'
+dev drops ref $LEFT
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $LEFT
+expect reply 'inworld=0' -- it lies in the session
+dev travel go 16232 -- far from it
+wait 12
+expect engine 14 3d == 1 60
+expect engine 14 x < 9000 -- our player is far off
+dev ground 0,0 200,0 200,200 -200,200 -200,-200 200,-200
+expect reply ' steepest=[1-9][0-9] ' -- outdoors, on a slope of ten degrees or more
+dev session leave
+wait until game 'item.s. of ours go back to our world' 10
+wait 20 -- for it to come to rest
+set BACK 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE3' -- by our player
+dev drops ref $BACK
+expect reply 'inworld=1 disabled=0 deleted=0'
+dev use $BACK
+wait 3
+dev drops count 5ACE3
+expect reply 'count=2$' -- taken, both of them (engine inventory)
