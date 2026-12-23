@@ -700,7 +700,7 @@ namespace DevCommands
 			return Minds::Command(a_args);
 		}
 
-		// dragons [next <days> | hold <id> | fly <id> 0|1 | pretend <quest> <id>]: dragon attacks that are the group's (Dragons::Command).
+		// dragons [next <days> | hold <id> | home <mound> | fly <id> 0|1 | pretend <quest> <id>]: dragon attacks that are the group's (Dragons::Command).
 		std::string DragonsCommand(std::string_view a_args)
 		{
 			return Dragons::Command(a_args);
