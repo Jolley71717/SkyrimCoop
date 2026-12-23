@@ -47,7 +47,7 @@ need reply ' combat=0 ' -- in a fight he would not go home
 
 step menu
 need game
-bot friend --live 1 --radius 0 --watch 0003550C --take-npcs 1 --seconds 60 -- a friend who stands by, and whose game runs him once ours lets him go
+bot friend --live 1 --radius 0 --watch 0003550C --take-npcs 1 --seconds 65 -- a friend who stands by, and whose game runs him once ours lets him go
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
 wait until bot:friend 'npc 0003550C run by player [0-9]+' 15 -- our game runs him
 wait until bot:friend 'npc 0003550C walks' 15 -- on his way home
@@ -75,6 +75,11 @@ need reply ' combat=0 ' -- a fight came to him: whether he walks on would say no
 set PACKAGE 'describe 0003550C' ' package=([^ ]+)' -- what he is about, and whether he follows a path, as the engine has it: for the reader of a red
 set PATHING 'describe 0003550C' ' pathing=([01])'
 set X1 'describe 0003550C' ' pos=(\([-0-9.,]+\))'
-wait until bot:friend 'npc 0003550C walks' 15 -- and he walks on here
-set X2 'describe 0003550C' ' pos=(\([-0-9.,]+\))'
+wait 15 -- the game picks a package again every 15 s by itself (+70D050, ID 39645): by now it has
+dev describe 0003550C
+need reply ' combat=0 ' -- in a fight the engine does not let him go home (+6EB500, ID 39199)
+set PACKAGE2 'describe 0003550C' ' package=([^ ]+)'
+set PATHING2 'describe 0003550C' ' pathing=([01])'
+set X2 'describe 0003550C' ' pos=(\([-0-9.,]+\))' -- the same place as before: he stood for those 15 s
+wait until bot:friend 'npc 0003550C walks' 10 -- and he walks on here
 expect exit bot:friend 0
