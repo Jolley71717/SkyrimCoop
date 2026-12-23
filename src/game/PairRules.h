@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <format>
 #include <map>
 #include <optional>
 #include <string>
@@ -684,6 +685,34 @@ namespace PairRules
 		std::optional<std::uint32_t> whose;
 		Clock::time_point            at{};
 		bool                         in = false;
+	};
+
+	// How far apart the two of a pair are while both are in it: at its first sight, a second in, and at its last. The first is only
+	// where they stood; the engine draws them together from there, so the later two say whether the move is played body to body.
+	struct Apart
+	{
+		static constexpr auto LATER = 1s;
+
+		float first = -1.0f;
+		float later = -1.0f;
+		float last = -1.0f;
+
+		void Seen(float a_units, Clock::duration a_since)
+		{
+			if (first < 0.0f) {
+				first = a_units;
+			}
+			if (later < 0.0f && a_since >= LATER) {
+				later = a_units;
+			}
+			last = a_units;
+		}
+
+		[[nodiscard]] std::string Text() const
+		{
+			const auto units = [](float a_units) { return a_units < 0.0f ? std::string{ "-" } : std::format("{:.0f}", a_units); };
+			return units(first) + "/" + units(later) + "/" + units(last);
+		}
 	};
 
 	// Which player an NPC's death here is said to be by (0: none). a_engine: whom the engine names, by their player (0 inside: an

@@ -706,6 +706,18 @@ TEST("pair rules: a kill move's victim is its attacker's for the kill that follo
 	CHECK(!owner.Whose(t0 + 3s));
 }
 
+TEST("pair rules: how far apart two are in a pair is told at its begin, a second in and at its end")
+{
+	PairRules::Apart apart;
+	CHECK(apart.Text() == "-/-/-");
+	apart.Seen(102.0f, 0ms);
+	apart.Seen(60.0f, 500ms);
+	CHECK(apart.Text() == "102/-/60");
+	apart.Seen(41.0f, 1100ms);
+	apart.Seen(38.0f, 2000ms);
+	CHECK(apart.Text() == "102/41/38");
+}
+
 TEST("pair rules: why the engine would not play a pair is its first check that said no")
 {
 	using PairRules::WhyNot;

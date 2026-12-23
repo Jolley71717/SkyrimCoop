@@ -79,6 +79,7 @@ namespace Pairs
 			bool                           sawA = false;  // the attacker side was seen in it (its kill move flag)
 			bool                           sawV = false;  // ... the victim side
 			float                          apartMax = -1.0f;  // u: the most the two were apart while both were in it (-1: never both)
+			PairRules::Apart               apart;             // ... and at its begin, a second in, at its end
 			std::optional<bool>            inNow;  // Tend: either actor in it now (none: an actor is gone)
 			Clock::time_point              since;
 			std::string                    event;
@@ -824,7 +825,9 @@ namespace Pairs
 				pair.sawV = pair.sawV || inV;
 				// Both in it: the pairing places the second against the first (the rig reads the most they were apart).
 				if (inA && inV) {
-					pair.apartMax = (std::max)(pair.apartMax, attacker->GetPosition().GetDistance(victim->GetPosition()));
+					const auto units = attacker->GetPosition().GetDistance(victim->GetPosition());
+					pair.apartMax = (std::max)(pair.apartMax, units);
+					pair.apart.Seen(units, a_now - pair.since);
 				}
 				pair.inNow = in;
 				if (inV && pair.kill) {
@@ -834,9 +837,9 @@ namespace Pairs
 			// What each pair let go was, for `pairs holds`.
 			const auto summary = [&](const Played& a_pair, std::string_view a_end) {
 				auto& last = a_pair.ours ? lastHoldOurs : lastHoldTheirs;
-				last = std::format("event={} attacker={:08X} victim={:08X} kill={} took={} sawA={} sawV={} apartMax={} ms={} end={}", a_pair.event.empty() ? "-" : a_pair.event,
+				last = std::format("event={} attacker={:08X} victim={:08X} kill={} took={} sawA={} sawV={} apartMax={} apart={} ms={} end={}", a_pair.event.empty() ? "-" : a_pair.event,
 					a_pair.attackerId, a_pair.victimId, a_pair.kill ? 1 : 0, a_pair.took ? 1 : 0, a_pair.sawA ? 1 : 0, a_pair.sawV ? 1 : 0,
-					a_pair.apartMax < 0.0f ? std::string{ "none" } : std::format("{:.0f}", a_pair.apartMax),
+					a_pair.apartMax < 0.0f ? std::string{ "none" } : std::format("{:.0f}", a_pair.apartMax), a_pair.apart.Text(),
 					std::chrono::duration_cast<std::chrono::milliseconds>(a_now - a_pair.since).count(), a_end);
 				if (a_pair.ours) {
 					++counts.copyHoldsEnded;
