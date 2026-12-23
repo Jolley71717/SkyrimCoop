@@ -1158,6 +1158,7 @@ TEST("pickups: what was told into a dying line, or taken while we were out, is t
 {
 	const auto          T0 = Clock::now();
 	PickupRules::Outbox outbox;
+	(void)outbox.Book(77);
 	CHECK(outbox.Add(Taken(1)));
 	CHECK(outbox.Due(T0).value().size() == 1);  // long before the loss: the server has it
 	const auto lost = T0 + PickupRules::Outbox::TELL_AGAIN + 5s;
@@ -1167,6 +1168,8 @@ TEST("pickups: what was told into a dying line, or taken while we were out, is t
 	outbox.LinkLost(lost);
 	CHECK(outbox.Add(Taken(4)));   // while we are out
 	CHECK(!outbox.Add(Taken(2)));  // to be told already
+	outbox.Back();
+	(void)outbox.Book(77);
 	const auto told = outbox.Due(lost + 6s);
 	REQUIRE(told);
 	std::vector<std::uint32_t> refs;
@@ -1219,4 +1222,88 @@ TEST("pickups, the game side: the sinks and the queue go on over a lost connecti
 	CHECK(body("	void Idle()").contains("TendOurs("));
 	CHECK(body("	void Welcomed(").contains("if (!a_back)"));
 	CHECK(body("	void AfterLoad()").contains("outbox.Clear()"));
+}
+
+TEST("pickups: after a return nothing is told before the book's id; with the same one all is, with another only what was taken since")
+{
+	const auto                 T0 = Clock::now();
+	std::vector<std::uint32_t> refs;
+	const auto                 due = [&](PickupRules::Outbox& a_outbox, Clock::time_point a_now) {
+		refs.clear();
+		if (const auto batch = a_outbox.Due(a_now)) {
+			for (const auto& entry : *batch) {
+				refs.push_back(entry.ref);
+			}
+		}
+		return refs;
+	};
+	using Refs = std::vector<std::uint32_t>;
+	const auto out = [&] {
+		PickupRules::Outbox outbox;
+		outbox.Start();
+		CHECK(outbox.Book(77) == 0);  // a first join: nothing waits for it
+		CHECK(outbox.Add(Taken(1)));
+		CHECK((due(outbox, T0) == Refs{ 1 }));
+		outbox.LinkLost(T0 + 5s);
+		CHECK(outbox.Add(Taken(2)));  // while out
+		outbox.Back();
+		CHECK(outbox.Add(Taken(3)));  // in again
+		CHECK(due(outbox, T0 + 20s).empty());
+		return outbox;
+	};
+	{
+		auto same = out();
+		CHECK(same.Book(77) == 0);
+		CHECK((due(same, T0 + 21s) == Refs{ 1, 2, 3 }));
+	}
+	{
+		auto other = out();  // the host started a new game together meanwhile
+		CHECK(other.Book(78) == 2);
+		CHECK((due(other, T0 + 21s) == Refs{ 3 }));
+		other.LinkLost(T0 + 22s);  // lost once more: what is of the new game is told again, no more
+		other.Back();
+		CHECK(other.Book(78) == 0);
+		CHECK((due(other, T0 + 30s) == Refs{ 3 }));
+	}
+	{
+		auto twice = out();
+		twice.LinkLost(T0 + 21s);  // lost again before the id came
+		twice.LinkLost(T0 + 22s);  // ... and a try that failed
+		twice.Back();
+		CHECK(due(twice, T0 + 23s).empty());
+		CHECK(twice.Book(77) == 0);
+		CHECK((due(twice, T0 + 24s) == Refs{ 1, 2, 3 }));
+	}
+	{
+		auto loaded = out();
+		loaded.Clear();  // a load before the id came: what is taken after it is of this world
+		CHECK(loaded.Add(Taken(4)));
+		CHECK(due(loaded, T0 + 21s).empty());
+		CHECK(loaded.Book(78) == 0);
+		CHECK((due(loaded, T0 + 22s) == Refs{ 4 }));
+	}
+	{
+		PickupRules::Outbox in;  // a new game together while we are in: the old game's picks are not told to the new one at a loss
+		in.Start();
+		(void)in.Book(77);
+		CHECK(in.Add(Taken(5)));
+		CHECK((due(in, T0) == Refs{ 5 }));
+		(void)in.Book(78);
+		in.LinkLost(T0 + 5s);
+		CHECK(in.Size() == 0);
+	}
+}
+
+TEST("pickups, the game side: the outbox hears of the return and of the book's id")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/net/Session.cpp"));
+	const auto at = code.find("case Protocol::MessageType::kDropBook:");
+	REQUIRE(at != std::string::npos);
+	CHECK(code.substr(at, code.find("break;", at) - at).contains("Pickups::Book(msg->id)"));
+	const auto game = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/Pickups.cpp"));
+	CHECK(game.contains("outbox.Back()"));
+	CHECK(game.contains("outbox.Book(a_id)"));
+	CHECK(game.contains("outbox.Start()"));
 }

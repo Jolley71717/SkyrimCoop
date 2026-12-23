@@ -1017,6 +1017,7 @@ namespace Session
 			case Protocol::MessageType::kDropBook:
 				if (const auto msg = Protocol::DecodeDropBook(a_data); msg && welcomed) {
 					DropSync::Book(msg->id);
+					Pickups::Book(msg->id);
 				}
 				break;
 			case Protocol::MessageType::kDropsSaved:

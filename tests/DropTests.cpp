@@ -373,10 +373,10 @@ TEST("drop store: a drop is an offer to its dropper until they confirm it; then 
 	CHECK(!store.Take(1, id));          // too late
 	CHECK(store.TakerOf(id) == 2);
 	CHECK(store.Lying().empty());
-	CHECK(!store.GiveBack(1, id));      // not theirs to give back
+	CHECK(store.GiveBack(1, id).empty());  // not theirs to give back
 	const auto again = store.GiveBack(2, id);
-	REQUIRE(again);
-	CHECK(again->takerId == 0);
+	REQUIRE(again.size() == 1);
+	CHECK(again[0].takerId == 0);
 	CHECK(store.Find(id));
 	CHECK((store.Take(1, id) == DropGone{ id, 1 }));
 }
@@ -1870,7 +1870,7 @@ TEST("store: a take undone lies there again while its owner is in; once they lef
 		DropStore  store;
 		const auto id = Given(store, 11);
 		(void)store.Left(1);
-		CHECK(!store.GiveBack(2, id));  // the owner took it back with them
+		CHECK(store.GiveBack(2, id).empty());  // the owner took it back with them
 		CHECK(store.LyingCount() == 0);
 	}
 }
@@ -2138,7 +2138,7 @@ TEST("store: what is handed back and given up again is lent again, and another i
 		const auto back = store.Add(2, Item(21)).drop->dropId;
 		(void)store.Confirm(2, back);
 		(void)store.Take(1, back);
-		CHECK(store.GiveBack(1, back));  // Ada's game could not pick it up
+		CHECK((Ids(store.GiveBack(1, back)) == IdList{ back }));  // Ada's game could not pick it up
 		CHECK(store.TakenBack(back).empty());
 		CHECK((Ids(store.Reconcile(1, DropRecord{ BOOK, { 11 }, {} }, BOOK).lent) == IdList{ first }));
 	}
@@ -2428,7 +2428,7 @@ TEST("server: a take back that fails after the friend has left is lent again, an
 	(void)store.Confirm(2, two);
 	(void)store.Take(1, two);
 	(void)store.Left(2);
-	CHECK(!store.GiveBack(1, two));
+	CHECK(store.GiveBack(1, two).empty());
 	CHECK((Ids(store.LentBy(1)) == IdList{ one }));
 	(void)store.Left(1);  // Ada's game takes it back into her world
 	CHECK(store.LentBy(1).empty());
@@ -2536,5 +2536,72 @@ TEST("drops, the game side: over a lost connection our drops wait, and a first j
 	CHECK(body("	void Saved(").contains(".ended"));
 	for (const auto* part : { "DropSync::LinkLost()", "Pickups::LinkLost()", "DropSync::Forget()", "Pickups::Forget()", "Pickups::Idle()" }) {
 		CHECK(session.contains(part));
+	}
+}
+
+TEST("store: a take back that fails after the friend loaded an older save lays the owner's own drop down again, once")
+{
+	const auto start = [](DropStore& a_store) {
+		const auto one = Given(a_store, 11);  // Ada's, taken by Bo
+		const auto two = a_store.Add(2, Item(21)).drop->dropId;  // dropped again by Bo
+		(void)a_store.Confirm(2, two);
+		(void)a_store.Take(1, two);  // granted to Ada
+		(void)a_store.Reconcile(2, DropRecord{ BOOK, {}, {} }, BOOK);  // Bo loads a save from before it all
+		return std::pair{ one, two };
+	};
+	{
+		DropStore store;
+		const auto [one, two] = start(store);
+		const auto laid = store.GiveBack(1, two);
+		CHECK((Ids(laid) == IdList{ one }));
+		CHECK((Ids(store.Lying()) == IdList{ one }));
+		CHECK(store.LentBy(1).empty());
+	}
+	{
+		DropStore store;  // ... then a newer one, from after his drop: his drop lies there again, and Ada's does not beside it
+		const auto [one, two] = start(store);
+		(void)store.Reconcile(2, DropRecord{ BOOK, { 21 }, { one } }, BOOK);
+		CHECK((Ids(store.GiveBack(1, two)) == IdList{ two }));
+		CHECK((Ids(store.Lying()) == IdList{ two }));
+	}
+	{
+		DropStore  store;  // he left instead: lent, and nothing lies there
+		const auto one = Given(store, 11);
+		const auto two = store.Add(2, Item(21)).drop->dropId;
+		(void)store.Confirm(2, two);
+		(void)store.Take(1, two);
+		(void)store.Left(2);
+		CHECK(store.GiveBack(1, two).empty());
+		CHECK(store.Lying().empty());
+		CHECK((Ids(store.LentBy(1)) == IdList{ one }));
+	}
+}
+
+TEST("server: both games hear that the owner's drop lies there again after a failed take back and a friend's load")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada", 0xADA)));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo", 0xB0)));
+	const auto hand = [&](PeerId a_from, PeerId a_to, std::uint64_t a_nonce) {
+		f.fake->Deliver(a_from, Protocol::Encode(Item(a_nonce), MT::kReportDrop));
+		const auto id = PlacedIn(f.fake->TakeThrough(a_from, Type(MT::kDropPlaced))).at(0).dropId;
+		f.fake->Deliver(a_from, Claim(id, DropClaim::kPlaced));
+		f.fake->Deliver(a_to, Claim(id, DropClaim::kTake));
+		REQUIRE(f.fake->Settle());
+		return id;
+	};
+	const auto book = Protocol::DecodeDropBook(OfType(f.fake->TakeThrough(2, Type(MT::kDropBook)), MT::kDropBook).at(0));
+	REQUIRE(book);
+	const auto first = hand(1, 2, 71);
+	(void)f.fake->Take(2);
+	const auto back = hand(2, 1, 72);
+	f.fake->Deliver(2, Protocol::Encode(DropRecord{ book->id, {}, {} }));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(1);
+	(void)f.fake->Take(2);
+	f.fake->Deliver(1, Claim(back, DropClaim::kGiveBack));
+	REQUIRE(f.fake->Settle());
+	for (const PeerId peer : { PeerId{ 1 }, PeerId{ 2 } }) {
+		CHECK((Ids(PlacedIn(f.fake->Take(peer))) == IdList{ first }));
 	}
 }

@@ -806,10 +806,10 @@ namespace Pickups
 		ForgetHeard();
 		if (!a_back) {
 			ForgetWorld();
-			outbox.Clear();
+			outbox.Start();
 			ClearQueues();  // taken before we were in: this world's own
-		} else if (outbox.Size() != 0) {
-			logs::info("Pickups: {} thing(s) our player took as the connection was lost, or since, are told to the session now", outbox.Size());
+		} else {
+			outbox.Back();  // what waits there goes out once the server has said which world it is in: Book
 		}
 		linkLost = false;
 		askDue = false;  // the server sends what it holds with the welcome
@@ -892,6 +892,19 @@ namespace Pickups
 		}
 	}
 
+	void Book(std::uint64_t a_id)
+	{
+		std::lock_guard guard{ stateLock };
+		const auto      waited = outbox.Size();
+		const auto      forgotten = outbox.Book(a_id);
+		if (forgotten != 0) {
+			logs::info("Pickups: the session is in another world by now: {} thing(s) our player took in the one before are not told", forgotten);
+		}
+		if (waited > forgotten) {
+			logs::info("Pickups: {} thing(s) our player took are told to the session now", waited - forgotten);
+		}
+	}
+
 	void AfterLoad()
 	{
 		std::lock_guard guard{ stateLock };
@@ -934,7 +947,7 @@ namespace Pickups
 		active = false;
 		linkLost = false;
 		ForgetWorld();
-		outbox.Clear();
+		outbox.Start();
 		askDue = false;
 		ourId = 0;
 		ClearQueues();

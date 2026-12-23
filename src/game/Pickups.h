@@ -29,8 +29,11 @@ namespace Pickups
 	bool Install();
 
 	// The session let us in as a_playerId: the server sends what it holds, so nothing is asked.
-	// a_back: into the session we lost, by ourselves: what our player took since is told to it.
+	// a_back: into the session we lost, by ourselves: what our player took since is told to it, after Book.
 	void Welcomed(std::uint32_t a_playerId, bool a_back = false);
+
+	// The id of the server's book of drops (kDropBook): another once the session's world is another.
+	void Book(std::uint64_t a_id);
 
 	// Once a tick while in a session and let in: tells the session our pickups and harvests, makes what it told us.
 	void Frame(const SendFn& a_send);

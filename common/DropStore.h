@@ -152,20 +152,34 @@ public:
 		return Protocol::DropGone{ a_dropId, a_player };
 	}
 
-	// a_player's game could not finish a take granted to it: the item lies there again. None: it is with its owner, who left.
+	// a_player's game could not finish a take granted to it: what lies there again by it. None: it is with its owner, who left.
 	// Loans of a_player's that the take ended stand again either way (LentBy): an owner whose game fell over unsaved has nothing
 	// of it, and one who left properly has it too, a double that is the lesser evil.
-	std::optional<Protocol::DroppedItem> GiveBack(std::uint32_t a_player, std::uint32_t a_dropId)
+	std::vector<Protocol::DroppedItem> GiveBack(std::uint32_t a_player, std::uint32_t a_dropId)
 	{
 		const auto it = taken.find(a_dropId);
 		if (it == taken.end() || it->second.drop.takerId != a_player) {
-			return std::nullopt;
+			return {};
 		}
 		if (!Undo(it->second)) {
+			// Their own drop that this one was, theirs again by it alone (the friend loaded a save from before they took it): with
+			// this take back undone no world has it, so it lies there again. Not in NotBack: as Lay calls it, this one lies.
+			std::vector<std::uint32_t> theirs;
+			for (const auto& [id, row] : taken) {
+				if (row.backBy == a_dropId && row.drop.ownerId == a_player && row.drop.takerId == a_player) {
+					theirs.push_back(id);
+				}
+			}
 			NotBack(a_dropId, a_player);
-			return std::nullopt;
+			std::vector<Protocol::DroppedItem> laid;
+			for (const auto id : theirs) {
+				if (const auto own = taken.find(id); own != taken.end()) {
+					laid.push_back(*Lay(own));
+				}
+			}
+			return laid;
 		}
-		return Lay(it);
+		return { *Lay(it) };
 	}
 
 	// a_owner left the session: their offers go (their game gives those items back to its world as it leaves), and so do

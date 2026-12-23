@@ -333,33 +333,35 @@ namespace PickupRules
 		// False when it was queued already (the same reference and kind).
 		bool Add(const Pickup& a_entry)
 		{
-			if (std::ranges::any_of(queue, [&](const Pickup& a_queued) { return a_queued.ref == a_entry.ref && a_queued.kind == a_entry.kind; })) {
+			if (const auto it = std::ranges::find_if(queue, [&](const Queued& a_queued) { return a_queued.entry.ref == a_entry.ref && a_queued.entry.kind == a_entry.kind; });
+				it != queue.end()) {
+				it->before = it->before && out;  // taken again since we are back: of the world we are in now
 				return false;
 			}
 			if (queue.size() >= MAX) {
 				queue.pop_front();
 				++overflow;
 			}
-			Pickup out{ .ref = a_entry.ref, .base = a_entry.base, .kind = a_entry.kind };
-			queue.push_back(out);
+			queue.push_back({ .entry = { .ref = a_entry.ref, .base = a_entry.base, .kind = a_entry.kind }, .before = out });
 			return true;
 		}
 
 		// The next batch, when one is due.
 		std::optional<std::vector<Pickup>> Due(Clock::time_point a_now)
 		{
-			if (queue.empty() || a_now < next) {
+			if (unsure || queue.empty() || a_now < next) {
 				return std::nullopt;
 			}
 			next = a_now + PACE;
 			ForgetSent(a_now);
-			const auto           count = (std::min)(queue.size(), Protocol::MAX_PICKUP_BATCH);
-			std::vector<Pickup>  out(queue.begin(), queue.begin() + static_cast<std::ptrdiff_t>(count));
-			queue.erase(queue.begin(), queue.begin() + static_cast<std::ptrdiff_t>(count));
-			for (const auto& entry : out) {
-				sent.emplace_back(entry, a_now);
+			const auto          count = (std::min)(queue.size(), Protocol::MAX_PICKUP_BATCH);
+			std::vector<Pickup> batch;
+			for (std::size_t i = 0; i < count; ++i) {
+				batch.push_back(queue.front().entry);
+				sent.emplace_back(queue.front().entry, a_now);
+				queue.pop_front();
 			}
-			return out;
+			return batch;
 		}
 
 		// The connection was lost: what went into it in its last TELL_AGAIN may not have come through (it is noticed 10 to 20
@@ -368,19 +370,52 @@ namespace PickupRules
 		void LinkLost(Clock::time_point a_now)
 		{
 			ForgetSent(a_now);
-			auto later = std::exchange(queue, {});
+			out = unsure = true;
+			const auto later = std::exchange(queue, {});
 			for (const auto& [entry, at] : std::exchange(sent, {})) {
 				(void)Add(entry);
 			}
-			for (const auto& entry : later) {
-				(void)Add(entry);
+			for (const auto& queued : later) {
+				(void)Add(queued.entry);
 			}
 			next = {};
+		}
+
+		// In the same session again. Its world may be another by now: the host can start a new game together, and the session's
+		// id stays. So nothing is told before the server says the id of its book of drops, another for each world (kDropBook).
+		void Back() { out = false; }
+
+		// That id. Another than we knew: what our player took in the world before is forgotten (told, it would go out of a world
+		// where nobody has it). How many were.
+		std::size_t Book(std::uint64_t a_id)
+		{
+			std::size_t forgotten = 0;
+			if (a_id != book && unsure) {
+				forgotten = std::erase_if(queue, [](const Queued& a_queued) { return a_queued.before; });
+			} else if (a_id != book && book != 0) {
+				forgotten = queue.size();
+				Clear();
+			}
+			for (auto& queued : queue) {
+				queued.before = false;
+			}
+			book = a_id;
+			out = unsure = false;
+			return forgotten;
+		}
+
+		// Another session, or none.
+		void Start()
+		{
+			Clear();
+			book = 0;
+			out = unsure = false;
 		}
 
 		[[nodiscard]] std::size_t   Size() const { return queue.size(); }
 		[[nodiscard]] std::uint64_t Overflow() const { return overflow; }
 
+		// A load: what was taken may be of no world any more. Which book we knew stays.
 		void Clear()
 		{
 			queue.clear();
@@ -389,6 +424,12 @@ namespace PickupRules
 		}
 
 	private:
+		struct Queued
+		{
+			Pickup entry;
+			bool   before = false;  // taken before we were back
+		};
+
 		void ForgetSent(Clock::time_point a_now)
 		{
 			while (!sent.empty() && a_now - sent.front().second > TELL_AGAIN) {
@@ -396,7 +437,10 @@ namespace PickupRules
 			}
 		}
 
-		std::deque<Pickup> queue;
+		std::deque<Queued> queue;
+		std::uint64_t      book = 0;        // the id of the server's book as we last heard it; 0: not yet
+		bool               out = false;     // the connection is lost
+		bool               unsure = false;  // ... or we are back and have not heard the id
 		std::deque<std::pair<Pickup, Clock::time_point>> sent;  // ... and when: those of the last TELL_AGAIN
 		Clock::time_point  next{};
 		std::uint64_t      overflow = 0;
