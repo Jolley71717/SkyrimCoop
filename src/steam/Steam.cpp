@@ -1,7 +1,12 @@
 #include "steam/Steam.h"
 
+#include "BugReport.h"
+
 #include "Redact.h"
+#include "steam/HostPresence.h"
 #include "Text.h"
+
+#include <Windows.h>  // CreateMutexW: only one game of this PC's Steam account uses Steam's networking
 
 namespace Steam
 {
@@ -158,6 +163,10 @@ namespace Steam
 		Clock::time_point nextLobbyAttempt{};
 		SteamId           lobby = 0;  // the lobby we're in (ours when hosting)
 		SteamId           joiningLobby = 0;
+		Clock::time_point joiningAskedAt{};
+		SteamId           rejoining = 0;  // the host whose lobby joiningLobby is, when we only go back to it (Rejoin)
+		// A lobby asked for as our Steam's link went is asked for again when that is back, if it was not long ago.
+		constexpr auto JOIN_AGAIN_WITHIN = 120s;
 
 		std::optional<SteamId> joinTarget;
 		std::string            lastEvent;
@@ -188,6 +197,8 @@ namespace Steam
 			api->SetRichPresence(api->friends, "connect", connect.c_str());
 			const auto status = Text::Get(hosting ? "steam.status_hosting" : "steam.status_playing");
 			api->SetRichPresence(api->friends, "status", status.c_str());
+			// Only a host says it hosts (HostPresence.h): a joiner advertises the lobby it is in as well.
+			api->SetRichPresence(api->friends, HostPresence::KEY, std::string{ HostPresence::ValueFor(hosting) }.c_str());
 		}
 
 		bool IsLobbyMember(SteamId a_user)
@@ -214,9 +225,29 @@ namespace Steam
 				refusedWhileHosting = true;  // the player is told (Session), not only the log
 				return;
 			}
+			rejoining = 0;
 			joiningLobby = a_lobby;
+			joiningAskedAt = Clock::now();
 			api->JoinLobby(api->matchmaking, a_lobby);
 			Note(std::format("joining lobby {}", a_lobby));
+		}
+
+		bool serversLost = false;  // a ServersLost came and no ServersBack since
+		bool askedAgain = false;   // TakeAskedAgain
+
+		std::optional<LobbyRefusal> lobbyRefusal;  // TakeLobbyRefusal
+		AccountNames                accounts;      // AccountOf
+
+		void ReadAccounts()
+		{
+			const auto now = Clock::now();
+			for (const auto id : accounts.Due(now)) {
+				const char* const name = api->GetFriendPersonaName(api->friends, id);
+				const bool        ours = api->GetFriendRelationship(api->friends, id) == SteamApi::FRIEND_RELATIONSHIP_FRIEND;
+				if (accounts.Read(id, { name ? name : "", ours }, now) && api->RequestUserInformation) {
+					api->RequestUserInformation(api->friends, id, true);  // the name alone; there at a later read
+				}
+			}
 		}
 
 		void Handle(const LobbyEntered& a_event)
@@ -227,7 +258,13 @@ namespace Steam
 					creatingLobby = false;
 					nextLobbyAttempt = Clock::now() + LOBBY_RETRY;
 				}
-				joiningLobby = 0;
+				if (!LinkDown()) {
+					// Going back to a host whose connection was lost, it is tried without the lobby too: not said.
+					if (joiningLobby && a_event.lobby == joiningLobby && !rejoining) {
+						lobbyRefusal = a_event.response == SteamApi::LOBBY_ENTER_FULL ? LobbyRefusal::kFull : LobbyRefusal::kOther;
+					}
+					joiningLobby = 0;  // else it is asked for again once the link is back
+				}
 				return;
 			}
 
@@ -262,6 +299,9 @@ namespace Steam
 				if (a_event.lobby != lobby && api->GetLobbyOwner(api->matchmaking, a_event.lobby) == LocalId()) {
 					api->LeaveLobby(api->matchmaking, a_event.lobby);
 					Note(std::format("left lobby {}: it was made after we had stopped waiting for it", a_event.lobby));
+				} else if (a_event.lobby != lobby && !hosting) {
+					api->LeaveLobby(api->matchmaking, a_event.lobby);  // a host's, asked for and then called off (Leave)
+					Note(std::format("left lobby {}: it is not wanted any more", a_event.lobby));
 				}
 				return;
 			}
@@ -269,6 +309,12 @@ namespace Steam
 
 			const auto owner = api->GetLobbyOwner(api->matchmaking, a_event.lobby);
 			const auto tag = api->GetLobbyData(api->matchmaking, a_event.lobby, LOBBY_KEY);
+			const auto back = std::exchange(rejoining, 0);
+			if (back && owner != back) {
+				Note(std::format("left lobby {}: the host we go back to is not its owner any more", a_event.lobby));
+				api->LeaveLobby(api->matchmaking, a_event.lobby);
+				return;
+			}
 			if (!tag || !*tag || owner == 0 || owner == LocalId()) {
 				Note(std::format("lobby {} is not a Skyrim co-op game", a_event.lobby));
 				api->LeaveLobby(api->matchmaking, a_event.lobby);
@@ -280,7 +326,9 @@ namespace Steam
 			}
 			lobby = a_event.lobby;
 			AdvertiseLobby();
-			joinTarget = owner;
+			if (!back) {
+				joinTarget = owner;
+			}
 			Note(std::format("joined lobby {}; host is {}", lobby, Redact::Alias(owner)));
 		}
 
@@ -298,8 +346,6 @@ namespace Steam
 				logs::info("Steam: rich presence from {} arrived", Redact::Alias(a_event.user));
 			}
 		}
-
-		bool serversLost = false;  // a ServersLost came and no ServersBack since
 
 		void Handle(const ServersLost& a_event)
 		{
@@ -320,6 +366,14 @@ namespace Steam
 				// Asked for around the loss: its answer may never come. Asked for again now (a late one is let go of).
 				creatingLobby = false;
 				nextLobbyAttempt = {};
+			}
+			if (hosting || Clock::now() - joiningAskedAt >= JOIN_AGAIN_WITHIN) {
+				joiningLobby = 0;
+				rejoining = 0;
+			} else if (joiningLobby) {
+				askedAgain = !rejoining;
+				api->JoinLobby(api->matchmaking, joiningLobby);
+				Note(std::format("our Steam is back on Steam's servers: asking for lobby {} again", joiningLobby));
 			}
 			if (!lobby) {
 				Note("our Steam is back on Steam's servers");
@@ -405,10 +459,33 @@ namespace Steam
 			});
 		}
 
+		// Two games on one PC are two games on one Steam account, and Steam's networking may hand a friend's connection to
+		// that account to either of them (2026-12-19: the host's game was started twice at once; a friend's OPEN and hello
+		// reached the hosting game, then Steam moved the friend's session to the other game, which turned it away, and
+		// the friend heard nothing more, not even a keepalive). So only the first game of this PC asks anything of Steam: a
+		// later one never sets Steam up (no networking interface, no callbacks) and says why.
+		bool SecondGameHere()
+		{
+			static const bool second = [] {
+				::SetLastError(0);
+				const auto mutex = ::CreateMutexW(nullptr, FALSE, L"Local\\SkyrimCoop.SteamGame");  // held till the game ends
+				const bool held = mutex && ::GetLastError() == ERROR_ALREADY_EXISTS;
+				if (held) {
+					logs::error("Steam: another Skyrim with this mod already runs on this PC (this Steam account): this game does not use Steam, "
+								"so friends' connections go to that one. Close one of the two games");
+				}
+				return held;
+			}();
+			return second;
+		}
+
 		bool SetUp()
 		{
 			if (setUp) {
 				return true;
+			}
+			if (SecondGameHere()) {
+				return false;
 			}
 			api = SteamApi::Get();
 			if (!api) {
@@ -433,6 +510,7 @@ namespace Steam
 			api->RegisterCallback(&serversBackCallback, SteamApi::kSteamServersConnected);
 			api->InitRelayNetworkAccess(api->utils);
 			setUp = true;
+			BugReport::Note(PersonaName(), BugReport::Name::kOwn);  // taken out of a bug report as <you>
 			const auto overlay = Overlay();
 			logs::info("Steam: ready ({}); {} path, app {}, logged on {}, relay {}, overlay {}{}", Redact::Alias(LocalId()), SteamApi::PathSummary(),
 				api->steamUtils ? api->GetAppID(api->steamUtils) : 0, LoggedOn(), api->GetRelayNetworkStatus(api->utils, nullptr),
@@ -457,6 +535,7 @@ namespace Steam
 			std::visit([](const auto& a_event) { Handle(a_event); }, event);
 		}
 		RecheckUndecided();
+		ReadAccounts();
 
 		if (creatingLobby && Clock::now() - lobbyAskedAt >= LOBBY_ANSWER_WAIT) {
 			creatingLobby = false;
@@ -477,7 +556,15 @@ namespace Steam
 
 	std::string Unavailable()
 	{
-		return Available() ? std::string{} : SteamApi::Unavailable();
+		if (Available()) {
+			return {};
+		}
+		return SecondGameHere() ? "another Skyrim with this mod runs on this PC and uses Steam"s : SteamApi::Unavailable();
+	}
+
+	bool SecondGame()
+	{
+		return SecondGameHere();
 	}
 
 	bool TakeRefusedJoin()
@@ -502,10 +589,20 @@ namespace Steam
 		return name ? name : "";
 	}
 
-	void StartHosting(std::size_t a_maxPlayers)
+	AccountNames::Account AccountOf(SteamApi::SteamId a_id)
+	{
+		return accounts.Of(a_id, Clock::now());
+	}
+
+	std::optional<LobbyRefusal> TakeLobbyRefusal()
+	{
+		return std::exchange(lobbyRefusal, std::nullopt);
+	}
+
+	void StartHosting(std::size_t a_seats)
 	{
 		hosting = true;
-		maxMembers = static_cast<int>(std::clamp<std::size_t>(a_maxPlayers, 2, 250));
+		maxMembers = static_cast<int>(std::clamp<std::size_t>(a_seats, 2, 250));
 		nextLobbyAttempt = {};
 		if (Available() && lobby) {
 			// We were in someone else's lobby.
@@ -553,6 +650,20 @@ namespace Steam
 		if (Available() && !hosting) {
 			LeaveLobby();
 		}
+		if (std::exchange(rejoining, 0)) {
+			joiningLobby = 0;  // not one the player asked for since
+		}
+	}
+
+	bool TakeAskedAgain()
+	{
+		return std::exchange(askedAgain, false);
+	}
+
+	bool LinkDown()
+	{
+		const auto on = LoggedOn();
+		return on == "no" || (on == "unknown" && serversLost);
 	}
 
 	bool LobbyOpen()
@@ -571,6 +682,7 @@ namespace Steam
 			std::uint64_t gameId = 0;  // 0 = not in a game (or not shared with us)
 			SteamId       gameLobby = 0;
 			std::string   connect;     // their "connect" rich presence
+			std::string   hostKey;     // their HostPresence::KEY: "1" while they host
 			SteamId       lobby = 0;   // the lobby they host, from either source
 		};
 
@@ -600,6 +712,8 @@ namespace Steam
 				// hasn't reached us (yet).
 				const char* const connect = api->GetFriendRichPresence(api->friends, info.id, "connect");
 				info.connect = connect ? connect : "";
+				const char* const hostKey = api->GetFriendRichPresence(api->friends, info.id, HostPresence::KEY);
+				info.hostKey = hostKey ? hostKey : "";
 				if (const auto fromPresence = LobbyFromConnect(info.connect)) {
 					info.lobby = *fromPresence;
 				} else if (info.gameId == SKYRIM_SE_APP_ID && IsLobbyId(info.gameLobby)) {
@@ -612,6 +726,28 @@ namespace Steam
 		}
 	}
 
+	void Rejoin(SteamApi::SteamId a_host, SteamApi::SteamId a_lobby)
+	{
+		if (!Available() || hosting || (joiningLobby && !rejoining)) {
+			return;  // a lobby the player asked for comes first
+		}
+		auto at = a_lobby;
+		ForEachFriend([&](const FriendInfo& a_friend) {
+			if (a_friend.id == a_host && a_friend.lobby != 0) {
+				at = a_friend.lobby;
+			}
+			return a_friend.id != a_host;
+		});
+		if (!IsLobbyId(at) || at == lobby) {
+			return;
+		}
+		rejoining = a_host;
+		joiningLobby = at;
+		joiningAskedAt = Clock::now();
+		api->JoinLobby(api->matchmaking, at);
+		Note(std::format("going back into {} lobby {}", at == a_lobby ? "the host's" : "the host's new", at));
+	}
+
 	FriendScan ScanFriends()
 	{
 		constexpr std::size_t MAX_LISTED = 12;  // enough for a menu page or two
@@ -620,8 +756,10 @@ namespace Steam
 			++scan.friends;
 			scan.online += a_friend.state != 0;
 			scan.inGame += a_friend.gameId == SKYRIM_SE_APP_ID;
-			if (a_friend.lobby != 0 && scan.hosting.size() < MAX_LISTED) {
+			// Only a friend hosting a room (HostPresence.h): one who joined a room advertises its lobby too.
+			if (HostPresence::Hosts(a_friend.hostKey, a_friend.lobby) && scan.hosting.size() < MAX_LISTED) {
 				scan.hosting.push_back({ a_friend.id, a_friend.lobby, a_friend.name });
+				BugReport::Note(a_friend.name, BugReport::Name::kFriend);  // the menu shows it: a bug report never does
 			}
 			// Online friends only, and only with sLogLevel = debug: the join page is the one place this runs.
 			// By alias, never by name, and not what else they play: inSkyrim is what the join page's advice is about.

@@ -15,9 +15,48 @@
 #   P6  a none (or a count of 0) whose words are in no text the program writes: the message was reworded or removed, so it
 #       can never fail. Only for the lanes of this folder.
 #   P7  a lane with no check at all.
+#   P8  a console coc to a name that is no cell of tools/rig/places.sh, or a cow with no worldspace and grid known here: the
+#       game answers "ran" and leaves the player standing, and the lane goes on where it was.
+# A lane that starts from the main menu (`menu`) is run on a game the runner read `mainMenu=1` of, so a later reply
+# /mainMenu=0/ says something (P2). It shows no more than that: no line of the game's log (P1), and no load order, as the
+# runner joined nothing. There $HASH is a name the lane sets itself (P5), and a bot with no --content-hash uses it too.
 $NOTHING_RE = '^(0+(\.0+)?|none|false)$'
 $STATE_FIELDS = 'charState', 'wantState', 'life', 'heading', 'x', 'y', 'z', 'rz', '3dx', '3dy', '3dz'  # 0 is a place or a state there, not "nothing"
 $SOURCE_DIRS = @{ game = 'src', 'common'; server = 'server', 'common'; bot = 'bot', 'common' }
+
+# The places a lane may go to: tools/rig/places.sh's table, each row taken from the game's data.
+$PLACES = @{}
+foreach ($row in [IO.File]::ReadAllLines((Join-Path $PSScriptRoot '..\rig\places.sh'))) {
+	if ($row -match '^([A-Za-z0-9_]+) ([0-9A-F]{8}) (?:- -|([0-9A-F]{8}) (-?[0-9]+),(-?[0-9]+))$') { $PLACES[$Matches[1]] = @{ Name = $Matches[1]; Cell = $Matches[2]; World = $Matches[3]; X = [int]$Matches[4]; Y = [int]$Matches[5] } }
+}
+$WORLDS = @{ Tamriel = '0000003C' }
+# Where a dev command sends our player: $null for one that sends it nowhere, else @{ Name; Cell; World; X; Y; Why }, Why the
+# reason the place is not known.
+function Get-Going([string]$command) {
+	if ($command -notmatch '^\s*console\s+(coc|centeroncell|cow|centeronworld)\b\s*(.*?)\s*$') { return $null }
+	$verb, $to = $Matches[1], $Matches[2]
+	if ($verb -in 'coc', 'centeroncell') {
+		if ($to -and $PLACES.ContainsKey($to)) { return $PLACES[$to] }
+		return @{ Name = $to; Why = "coc '$to': no cell of that name in tools/rig/places.sh. The game says ran to any name and stays where it is: look the cell up in the game's data and add its row" }
+	}
+	if ($to -match '^([A-Za-z0-9_]+) (-?[0-9]+)[ ,]+(-?[0-9]+)$' -and $WORLDS.ContainsKey($Matches[1])) { return @{ Name = $to; Cell = ''; World = $WORLDS[$Matches[1]]; X = [int]$Matches[2]; Y = [int]$Matches[3] } }
+	return @{ Name = $to; Why = "cow '$to': wants a worldspace known here ($(($WORLDS.Keys | Sort-Object) -join ', ')) and the cell's x and y" }
+}
+# Where a `where` reply says our player is, as a bot is told it: outside its worldspace and cell 0, inside its cell and
+# worldspace 0. Empty when it says no place (the main menu, a load).
+function Get-Place([string]$where) {
+	if ($where -notmatch '\bcell=([0-9A-Fa-f]+) world=([0-9A-Fa-f]+) pos=\((-?[0-9.]+),(-?[0-9.]+),(-?[0-9.]+)\)') { return @{} }
+	$cell, $world, $x, $y, $z = $Matches[1..5]
+	if ($world -match '[1-9A-Fa-f]') { return @{ CELL = '0'; WS = $world; X = $x; Y = $y; Z = $z } }
+	return @{ CELL = $cell; WS = '0'; X = $x; Y = $y; Z = $z }
+}
+function Test-SameId([string]$a, [string]$b) { return $a.TrimStart('0') -eq $b.TrimStart('0') }
+# Whether a `where` reply is at that place: in that interior, or outside on that cell or one next to it (places.sh's is_at).
+function Test-Arrived($place, [string]$where) {
+	if ($where -notmatch '^cell=([0-9A-Fa-f]+) world=([0-9A-Fa-f]+) pos=\((-?[0-9.]+),(-?[0-9.]+),') { return $false }
+	if (-not $place.World) { return $Matches[1] -eq $place.Cell }
+	return $Matches[2] -eq $place.World -and [Math]::Abs([Math]::Floor([double]$Matches[3] / 4096) - $place.X) -le 1 -and [Math]::Abs([Math]::Floor([double]$Matches[4] / 4096) - $place.Y) -le 1
+}
 
 # Would a count check hold with no line at all?
 function Test-CountHoldsAtZero([string]$op, [int]$n) {
@@ -48,6 +87,7 @@ function Get-LineProof([string[]]$t) {
 			$p.Check = $true
 			switch ($t[1]) {
 				'reply' { $reply = $t[2] }
+				'report' { $p.Shows = @('game') }  # it judges only a report that holds the planted file's own lines
 				'exit' { }
 				'engine' {
 					$key = "$($t[2])|$($t[3])"
@@ -120,21 +160,27 @@ function Get-SourceText([string]$repo, [string]$kind) {
 }
 
 # Every line that could pass on nothing: "<At>: why". $lines are fastlane.ps1's (Words, Label, At). $repo: the checkout
-# whose sources P6 reads, or '' to leave P6 out. $known: the names set before the lane runs.
-function Get-ProofFaults($lines, [string]$repo, [string[]]$known) {
+# whose sources P6 reads, or '' to leave P6 out. $known: the names set before the lane runs. $fromMenu: a `menu` lane.
+function Get-ProofFaults($lines, [string]$repo, [string[]]$known, [bool]$fromMenu = $false) {
 	$faults = New-Object System.Collections.ArrayList
 	$proofs = @($lines | ForEach-Object { Get-LineProof ([string[]]$_.Words) })
 	$somethings = @{}; foreach ($p in $proofs) { foreach ($k in $p.Fields) { $somethings[$k] = $true } }
 	$names = @{}; foreach ($n in $known) { $names[$n] = $true }
+	if ($fromMenu) { $somethings['reply|mainMenu'] = $true; $names.Remove('HASH') }
 	$shown = @{}; $checks = 0
 	for ($i = 0; $i -lt $proofs.Count; $i++) {
 		$t = [string[]]$lines[$i].Words; $p = $proofs[$i]; $at = $lines[$i].At
 		if ($t[0] -eq 'step') { $shown = @{}; continue }
 		if ($p.Check) { $checks++ }
+		$command = switch ($t[0]) { 'dc' { $t[1..($t.Count - 1)] -join ' ' } 'set' { $t[2] } 'press' { $t[2..($t.Count - 1)] -join ' ' } default { '' } }
+		$going = Get-Going $command
+		if ($going -and $going.Why) { [void]$faults.Add("$at`: $($going.Why)") }
+		elseif ($going -and $t[0] -ne 'dc') { [void]$faults.Add("$at`: a coc or cow goes on a dev line of its own: only there is the arrival checked") }
 		for ($w = 1; $w -lt $t.Count; $w++) {
 			if (($t[0] -eq 'set' -or $t[0] -eq 'log') -and $w -eq 1) { continue }
 			foreach ($m in [regex]::Matches($t[$w], '\$\{?([A-Z][A-Z0-9_]*)\}?')) { if (-not $names.ContainsKey($m.Groups[1].Value)) { [void]$faults.Add("$at`: `$$($m.Groups[1].Value) is set by no line before it"); $names[$m.Groups[1].Value] = $true } }
 		}
+		if ($fromMenu -and $t[0] -eq 'bot' -and $t -notcontains '--content-hash' -and -not $names.ContainsKey('HASH')) { [void]$faults.Add("$at`: a bot says `$HASH unless given --content-hash, and in a menu lane `$HASH is set by no line before it: log it from the game's hello first") }
 		if ($t[0] -eq 'set' -or $t[0] -eq 'log') { $names[$t[1]] = $true }
 		foreach ($re in Get-Regexes $t) { if ('' -match ($re -replace '\$\{?[A-Z][A-Z0-9_]*\}?', 'X')) { [void]$faults.Add("$at`: /$re/ matches an empty line too, so it judges nothing") } }
 		if ($p.Absent) {

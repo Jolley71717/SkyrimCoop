@@ -56,6 +56,9 @@ namespace NpcRules
 	// - one our player fights: let go of, its fight would go on against whoever is there, or end. Our game stops saying it
 	//   fights it, though, so a friend whose player fights it too has it as soon as the book's own wait is over
 	//   (NpcBook::TAKEOVER_COOLDOWN).
+	// - one that saw our player's crime or is after them, and a guard in a scene here: only our game knows of the crime, and
+	//   the scene is ours. Both go on being said, so a friend's crime takes neither.
+	// - one in a scene of ours at all (held): its lines and walks are made here, and wait with our world.
 	// And a game that stands still asks for no NPC a friend could run. Once it goes on, the usual rules hold again: an NPC
 	// handed over stays with the friend until they leave it behind, so it never trades back and forth.
 	inline constexpr auto  STOPPED_AFTER = 5s;
@@ -82,6 +85,8 @@ namespace NpcRules
 		kFight,
 		kRelease,
 		kFollower,
+		kCrime,
+		kScene,
 	};
 
 	struct Facts
@@ -91,6 +96,11 @@ namespace NpcRules
 		std::optional<float>             ours;          // our player's distance from it; none in another space
 		std::optional<float>             nearestFriend;  // the nearest friend's distance from it, in its space, one whose own world stands still left out; none: no friend there
 		bool                             fighting = false;    // our player fought or talked to it within FIGHT_HOLD
+		// It saw our player's crime, warns them, or is a guard who is after them (src/game/CrimeRules.h, Concerned): what it
+		// does about it (the bounty, the warning, the arrest) runs in its own AI, so in the game that runs it, and only our
+		// game knows of the crime.
+		bool                             sought = false;
+		bool                             staged = false;      // a guard we run in a scene here: said, so no friend's crime calls it away
 		bool                             followsUs = false;   // it follows our player (a follower, a summon, a mount)
 		bool                             spawn = false;       // made as this game ran (a summon): no other game has it to run
 		// A mount ridden here (docs/DESIGN.md, "Riding"): by our player or an NPC we run (ridden: it goes with its rider
@@ -171,11 +181,18 @@ namespace NpcRules
 			if (a_facts.followsUs) {
 				return Ask::kNone;
 			}
+			if (a_facts.sought) {
+				// Kept however far our player gets, and said, so a friend it is after as well does not take it meanwhile.
+				return since(FIGHT_EVERY) ? Ask::kCrime : Ask::kNone;
+			}
 			if (theirs && *a_facts.stopped >= STOPPED_AFTER) {
 				return since(CLAIM_EVERY) ? Ask::kRelease : Ask::kNone;
 			}
 			// With no friend near, nobody needs it run elsewhere more than here.
-			return BetterThere(a_facts) ? Ask::kRelease : Ask::kNone;
+			if (BetterThere(a_facts)) {
+				return Ask::kRelease;
+			}
+			return a_facts.staged && a_facts.nearestFriend && since(FIGHT_EVERY) ? Ask::kScene : Ask::kNone;
 		case Owner::kOther:
 			if (a_facts.fighting && !stands) {
 				return since(FIGHT_EVERY) ? Ask::kFight : Ask::kNone;
@@ -184,7 +201,7 @@ namespace NpcRules
 				// A mount our rider sits on is asked for at the claim rate: rider and mount move in one game.
 				return since(a_facts.ridden ? CLAIM_EVERY : FOLLOWER_EVERY) ? Ask::kFollower : Ask::kNone;
 			}
-			return Ask::kNone;
+			return a_facts.sought && !stands && since(FIGHT_EVERY) ? Ask::kCrime : Ask::kNone;
 		case Owner::kNobody:
 			break;
 		}
@@ -199,6 +216,9 @@ namespace NpcRules
 		}
 		if (a_facts.fighting) {
 			return Ask::kFight;
+		}
+		if (a_facts.sought) {
+			return Ask::kCrime;
 		}
 		const bool nearest = !a_facts.nearestFriend || (a_facts.ours && *a_facts.ours <= *a_facts.nearestFriend + CLAIM_MARGIN);
 		// After the wait, any game that has it asks (the nearest friend's game may not list it: disabled in that save, or
@@ -217,6 +237,10 @@ namespace NpcRules
 			return Protocol::ClaimWhy::kRelease;
 		case Ask::kFollower:
 			return Protocol::ClaimWhy::kFollower;
+		case Ask::kCrime:
+			return Protocol::ClaimWhy::kCrime;
+		case Ask::kScene:
+			return Protocol::ClaimWhy::kScene;
 		default:
 			return Protocol::ClaimWhy::kHave;
 		}
@@ -1045,6 +1069,10 @@ namespace NpcRules
 	{
 		return a_commander == Commander::kOurPlayer || a_commander == Commander::kOurNpc;
 	}
+
+	// Whether the actor found now under a run-time form id is another than the one known under it (a_held: what its handle
+	// finds, nullptr once the engine freed it): the engine gives a deleted one's id to the next it makes.
+	[[nodiscard]] constexpr bool Reborn(const void* a_held, const void* a_now) { return a_held != a_now; }
 
 	// The same, and a mount of ours (docs/DESIGN.md, "Riding"): one our player or an NPC this game runs rides, or our
 	// player's last ridden horse (a horse bought or placed as the game ran is a runtime reference), so the others have a

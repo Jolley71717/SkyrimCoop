@@ -139,11 +139,12 @@ TEST("peace asks: may-it-attack (a creature's way to a fight) refuses a stand-in
 TEST("peace foes: an enemy of the players we run may pick a stand-in as its target and attack it; no one else, and only those asks")
 {
 	// A bandit or a wolf we run, alive: our player's enemy here is the friend's too.
-	CHECK(PeaceRules::Foe(true, false, false, true));
-	CHECK(!PeaceRules::Foe(false, false, false, true));  // dead
-	CHECK(!PeaceRules::Foe(true, true, false, true));    // a guard: a stand-in's deeds are no crime here
-	CHECK(!PeaceRules::Foe(true, false, true, true));    // our player's follower
-	CHECK(!PeaceRules::Foe(true, false, false, false));  // a townsperson, a friendly NPC: leaves stand-ins alone
+	CHECK(PeaceRules::Foe(true, false, false, true, false));
+	CHECK(!PeaceRules::Foe(false, false, false, true, false));  // dead
+	CHECK(!PeaceRules::Foe(true, true, false, true, false));    // a guard: a stand-in's deeds are no crime here
+	CHECK(!PeaceRules::Foe(true, false, true, true, false));    // our player's follower
+	CHECK(!PeaceRules::Foe(true, false, false, false, false));  // a townsperson, a friendly NPC: leaves stand-ins alone
+	CHECK(!PeaceRules::Foe(true, false, false, true, true));     // a shopkeeper our player stole from: angry with them alone
 	// Its asking about a stand-in is let through; a stand-in's asking still is not, nor one stand-in's about another.
 	CHECK(!PeaceRules::Refused(false, true, false, true));
 	CHECK(PeaceRules::Refused(true, false, false, true));
@@ -321,6 +322,14 @@ TEST("peace calm: a stand-in found in a fight is taken out by the same book as t
 	CHECK(book.Seen(HOSTS, t0 + 8s) == Calm::kGiveUp);
 	CHECK(book.Seen(HOSTS, t0 + 10s) == Calm::kWait);
 	CHECK(book.Seen(HOSTS, t0 + 8s + PeaceRules::CALM_REST) == Calm::kStop);
+}
+
+TEST("peace prompt: none over a stand-in, whatever the game would show; anyone else's is the game's")
+{
+	CHECK(!PeaceRules::ShowsPrompt(true, true));   // Pickpocket, Search, Talk: all one
+	CHECK(!PeaceRules::ShowsPrompt(true, false));
+	CHECK(PeaceRules::ShowsPrompt(false, true));   // a townsperson can still be talked to and robbed, a body searched
+	CHECK(!PeaceRules::ShowsPrompt(false, false));  // none is made up
 }
 
 TEST("peace line: whoever stands on the line through the stand-in, out past it, is on it; beside, behind the caster or far is not")

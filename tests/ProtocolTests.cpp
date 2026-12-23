@@ -405,6 +405,21 @@ TEST("protocol: the load order's hash is the same in any case, and differs with 
 	CHECK(!Protocol::SamePluginName("Skyrim.esm", "Skyrim.es"));
 }
 
+TEST("protocol: a player's plugins come back as they went, the longest list too, and nothing cut short is read")
+{
+	const Protocol::PlayerMods mods{ 3, { "Skyrim.esm", std::string{ Protocol::LIGHT_PLUGINS }, "A.esl" } };
+	auto                       packet = Protocol::Encode(mods);
+	CHECK(Protocol::PeekType(packet) == Protocol::MessageType::kPlayerMods);
+	CHECK(Protocol::DecodePlayerMods(packet) == mods);
+	for (std::size_t size = 1; size < packet.size(); ++size) {
+		CHECK(!Protocol::DecodePlayerMods(std::span{ packet }.first(size)));
+	}
+	packet.push_back(0);
+	CHECK(!Protocol::DecodePlayerMods(packet));
+	const Protocol::PlayerMods most{ 8, std::vector<std::string>(Protocol::MAX_PLUGINS, std::string(Protocol::MAX_PLUGIN_NAME_LENGTH, 'x')) };
+	CHECK(Protocol::Encode(most).size() <= Protocol::MAX_MESSAGE_SIZE);
+}
+
 TEST("protocol: direction and pitch pack into a byte each")
 {
 	CHECK(Protocol::PackDirection(0.0f) == 0);
@@ -490,8 +505,27 @@ TEST("protocol: looks are sent with at most MAX_WORN items, and read with no mor
 	writer.U8(static_cast<std::uint8_t>(Protocol::MAX_WORN + 1));
 	for (std::size_t i = 0; i <= Protocol::MAX_WORN; ++i) {
 		writer.U32(0x00012E49);
+		writer.U32(0);
+		writer.U8(0);
 	}
 	CHECK(!Protocol::DecodePlayerLooks(writer.Data()).has_value());
+
+	auto odd = SampleLooks();
+	odd.worn = { { 0x00012E49, 4, Protocol::Worn::kKinds } };
+	CHECK(!Protocol::DecodePlayerLooks(Protocol::Encode(odd)).has_value());
+}
+
+TEST("protocol: a character may wear a piece on every slot of its body, and each is read with its slot and kind")
+{
+	auto looks = SampleLooks();
+	looks.faceRace = 0x00013746;
+	looks.worn.clear();
+	for (std::uint32_t bit = 0; bit < 32; ++bit) {
+		looks.worn.emplace_back(0x05000800 + bit, 1u << bit, static_cast<std::uint8_t>(bit % Protocol::Worn::kKinds));
+	}
+	const auto back = Protocol::DecodePlayerLooks(Protocol::Encode(looks));
+	REQUIRE(back);
+	CHECK(*back == looks);
 }
 
 TEST("protocol: looks with a sex that is neither, or a weight that is no number, are not read")

@@ -1,6 +1,75 @@
 # What fastlane.ps1 and soak.ps1 share (dot-sourced by each): a child process whose output goes to a log file and which ends
 # with this PowerShell, reading a log while it is written, and the game's dev channel.
 
+# The line between the game and the lane's server, for a lane that cuts it (`line down`, `line up`): the game joins at this
+# one's port, and what it and the server send goes through here, or nowhere while it is down. Neither side is told, as when a
+# cable is pulled. Each address that sends gets a socket of its own to the server, so a new connection is a new one there.
+if (-not ('FastLaneLine' -as [type])) {
+	Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
+
+public class FastLaneLine
+{
+	readonly Socket front;
+	readonly IPEndPoint server;
+	readonly Dictionary<string, Socket> ways = new Dictionary<string, Socket>();
+	volatile bool down, closed;
+	int passed, lost;
+	public int Port { get { return ((IPEndPoint)front.LocalEndPoint).Port; } }
+	public bool Down { get { return down; } set { down = value; } }
+	public int Passed { get { return passed; } }
+	public int Lost { get { return lost; } }
+
+	public FastLaneLine(int serverPort)
+	{
+		server = new IPEndPoint(IPAddress.Loopback, serverPort);
+		front = Make();
+		Run(() => Pump(front, null));
+	}
+
+	static Socket Make()
+	{
+		var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+		s.IOControl(-1744830452, new byte[] { 0, 0, 0, 0 }, null);  // SIO_UDP_CONNRESET off: a closed port at the other end is silence
+		s.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+		return s;
+	}
+
+	static void Run(ThreadStart what) { var t = new Thread(what); t.IsBackground = true; t.Start(); }
+
+	// back: the game's address the server's answers on this socket go to; null for the game's side
+	void Pump(Socket from, EndPoint back)
+	{
+		var data = new byte[65536];
+		while (!closed) {
+			try {
+				EndPoint who = new IPEndPoint(IPAddress.Any, 0);
+				var n = from.ReceiveFrom(data, ref who);
+				if (down) { Interlocked.Increment(ref lost); continue; }
+				Interlocked.Increment(ref passed);
+				if (back != null) { front.SendTo(data, n, SocketFlags.None, back); continue; }
+				Socket way;
+				if (!ways.TryGetValue(who.ToString(), out way)) {
+					way = Make();
+					ways[who.ToString()] = way;
+					var game = who;
+					var mine = way;
+					Run(() => Pump(mine, game));
+				}
+				way.SendTo(data, n, SocketFlags.None, server);
+			} catch (ObjectDisposedException) { return; } catch (SocketException) { if (closed) { return; } }
+		}
+	}
+
+	public void Close() { closed = true; front.Close(); foreach (var w in new List<Socket>(ways.Values)) { w.Close(); } }
+}
+'@
+}
+
 # A process with no window, its output going to a log file as it comes, in a job that kills it when this PowerShell ends
 # (even killed before the finally below runs). As tools/botsoak.ps1's.
 if (-not ('FastLaneChild' -as [type])) {
@@ -103,6 +172,21 @@ public class FastLaneChild
 '@
 }
 
+# Why the running game's own archives can't be trusted, or '': one cut off by a broken download is opened all the same, and the
+# game crashes on what it reads past its end, far from any fault of ours (tools/archives.ps1).
+function Get-ArchiveFault {
+	$data = $env:SKYRIMCOOP_DATA
+	if (-not $data) {
+		$exe = Get-Process SkyrimSE -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path
+		if (-not $exe) { return 'archives not looked at: no SkyrimSE runs, so its folder is not known' }
+		$data = Join-Path (Split-Path $exe) 'Data'
+	}
+	$said = (& (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path (Split-Path $PSScriptRoot) 'archives.ps1') $data) -join ' '
+	if ($LASTEXITCODE -eq 0 -and $said -match '^archives: [1-9][0-9]* whole$') { Write-Host "  $said"; return '' }
+	if ($said) { return $said }
+	return 'archives not looked at: no answer from archives.ps1'
+}
+
 # From a byte offset when given (a log's length taken earlier), so the text before it is skipped by bytes, not by
 # characters: a cut by characters went past the lines written while the game joined whenever the log held any
 # non-ASCII text before. A file shorter than the offset (started again) is read whole.
@@ -150,7 +234,9 @@ function Open-Dev {
 # a connection idle for 10 s is opened again before the command. Never after it: the game may have run a command it did not
 # answer, and a second one of it (a press, a cast) is a scene the lane did not ask for. The next command gets a new one.
 function Dev([string]$command) {
+	if ($command -match '^\s*(console\s+)?set\s+timescale\s+to\b') { Save-TimeScale }
 	$reply = Ask-Dev $command
+	if ($command -match '^\s*pings\s+(un)?mark\b') { Watch-Marker $command $reply }
 	if ($command -match '^describe\s') { return Test-SameThing $command $reply }
 	return $reply
 }
@@ -213,11 +299,65 @@ function Stop-Encounters {
 	Write-Host "  the game's random encounters switched off (WEEnabled, WIEventsEnabled): $now"
 	return $now
 }
+# Quits the game (qqq) and says what was wrong with its end, or ''. SKSE's own log is the judge: Windows gives a game that
+# crashed as it ended the exit code 0 as often as not. SKSE writes of a crash only with its minidumps on, so with them off
+# nothing is known and that is said. $status: `session status` before it. A game in a session must have ended it first (the
+# log's "Session: ended, the game quits"), or its friends wait for the time-out. $script:gameGone: whether it has ended.
+function Get-QuitFault([string]$status) {
+	$script:gameGone = $false
+	$owner = if ($env:SKYRIMCOOP_LANE_GAME) { [int]$env:SKYRIMCOOP_LANE_GAME } else { (Get-NetTCPConnection -LocalPort $devPort -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess }
+	$ours = Dev 'log path'
+	$skse = Join-Path (Split-Path $ours -Parent) 'skse64.log'
+	$process = if ($owner) { Get-Process -Id $owner -ErrorAction SilentlyContinue }
+	if (-not $process) { return "no process on this PC holds the dev channel's port" }
+	[void]$process.Handle  # keeps the exit code readable once it has ended
+	if ((Read-Text $skse) -notmatch 'minidumps enabled') { return 'not quit: SKSE writes of a crash only with WriteMinidumps=1 under [Debug] in Data\SKSE\SKSE.ini, and this game was started without it' }
+	[void](Dev 'console qqq')
+	if (-not $process.WaitForExit(60000)) { return 'it still runs 60 s after qqq' }
+	$script:gameGone = $true
+	Start-Sleep -Milliseconds 700
+	$line = [regex]::Match((Read-Text $skse), '(?m)^.*has crashed[^\r\n]*').Value.Trim()
+	if ($line) { return "SKSE: $line (exit code 0x$($process.ExitCode.ToString('X8')))" }
+	if ($process.ExitCode) { return "exit code 0x$($process.ExitCode.ToString('X8'))" }
+	if ((Field $status 'role') -ne 'none') {
+		$said = [regex]::Match((Read-Text $ours), '(?m)Session: ended, the game quits(.*?)\s*$')
+		if (-not $said.Success) { return 'its log does not say that it ended the session before the shutdown' }
+		if ($said.Groups[1].Value) { return "its session ended,$($said.Groups[1].Value)" }
+	}
+	return ''
+}
 function Restore-Encounters {
 	if (-not $script:switchesWere) { return }
 	$we, $wi = $script:switchesWere; $script:switchesWere = $null
 	[void](Dev "console set WEEnabled to $we"); [void](Dev "console set WIEventsEnabled to $wi")
 	Write-Host "  the game's random encounters as they were (WEEnabled $we, WIEventsEnabled $wi)"
+}
+# A map marker of our player's own that a lane put there (`pings mark`) goes into saves: it is taken off at the lane's end,
+# however that came. Kept as put there until the game says it is gone; a command that was not answered may have run.
+$script:markerPut = $false
+function Watch-Marker([string]$command, [string]$reply) {
+	if ($reply -match '^done marker=\(handle=0{8} ') { $script:markerPut = $false }
+	elseif ($command -match '^\s*pings\s+mark\b' -and $reply -match '^(done|error: (timed out|the dev channel))') { $script:markerPut = $true }
+}
+function Remove-Marker {
+	if (-not $script:markerPut) { return }
+	$reply = Dev 'pings unmark'
+	Write-Host "  the lane's own map marker taken off: $reply"
+	if ($script:markerPut) { Write-Host '  THE LANE''S MAP MARKER MAY STILL BE ON THE MAP: take it off (pings unmark, or on the map itself) before anything is saved' -ForegroundColor Red }
+}
+# A lane that sets the game's timescale (a clock that hardly runs is one it can judge) has it put back at its end, however
+# that came: a save holds it. What it was is asked of the game before the first change; not told, it is the game's own 20.
+$script:scaleWas = ''
+function Save-TimeScale {
+	if ($script:scaleWas) { return }
+	$was = Field (Ask-Dev 'clock') 'scale'
+	$script:scaleWas = if ($was -match '^\d+(\.\d+)?$' -and [double]::Parse($was, [cultureinfo]::InvariantCulture) -gt 0) { $was } else { '20' }
+}
+function Restore-TimeScale {
+	if (-not $script:scaleWas) { return }
+	$reply = Dev "console set timescale to $script:scaleWas"
+	if ($reply -match '^ran') { Write-Host "  the game's timescale as it was ($script:scaleWas)"; $script:scaleWas = '' }
+	else { Write-Host "  THE GAME'S TIMESCALE MAY STILL BE THE LANE'S ($reply): set timescale to $script:scaleWas before anything is saved" -ForegroundColor Red }
 }
 # Why the scene is not the lane's own, by name, or '': an encounter that runs, the switch still on, a menu over the game. A
 # load's own menus are given 10 s to go. A build from before the `encounters` command can only be asked for its menus.

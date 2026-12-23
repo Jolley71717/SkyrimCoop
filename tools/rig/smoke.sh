@@ -1,5 +1,6 @@
 #!/bin/bash
 # smoke.sh [--only step,...] [--skip step,...] [--build <folder>] [--cell <cell>] [--join url|dev|url-first] [--keep]
+#          [--no-encounter-watch]
 # smoke.sh --list | --restore <run folder> | --selftest
 #
 # The functional test of two games of Skyrim with a verdict: named steps (steps.sh), each a set of asserting checks read
@@ -38,6 +39,8 @@
 # first join (menu's, or join's when menu is not run), dev for every rejoin after it: one invite's path a run, short rejoins. --keep leaves both games
 # running and in the world after the run; the rest of the restore (the ini files, --build's install undone and both DLLs
 # checked, the game tasks, the Saves listings) is then done by --restore <run folder>, once both games are closed.
+# --no-encounter-watch lets a build without the developer channel's `encounters` be tested: without the switch the preflight
+# stops there, as the run could not see a random encounter walk into a step. The summary says it was given.
 # CHECK_DLL=<md5> fails the run unless both machines run that build.
 #
 # Hold the rig: bash $STAGE/rigq.sh take <name>, then SKYRIMCOOP_RIG_OWNER=<name>. Fallout 4 must not be running.
@@ -59,7 +62,8 @@ while [ $# -gt 0 ]; do
 	--list) mode=list ;;
 	--restore) mode=restore; restore_from=$2; shift ;;
 	--selftest) mode=selftest ;;
-	*) sed -n '2,3p' "$0"; exit 2 ;;
+	--no-encounter-watch) NO_ENCOUNTER_WATCH=1 ;;
+	*) sed -n '2,4p' "$0"; exit 2 ;;
 	esac
 	shift
 done
@@ -68,6 +72,7 @@ for s in $only $skip; do case " $STEPS " in *" $s "*) ;; *) echo "no step '$s' (
 case " $only " in *" menu "*) [ -n "$join_asked" ] || { JOIN=url; echo "--only names menu: --join url (an invite's path)"; } ;; esac
 case $JOIN in url|dev|url-first) ;; *) echo "--join url, dev or url-first"; exit 2 ;; esac
 [[ $SMOKE_CELL =~ ^[A-Za-z0-9_]+$ ]] || { echo "--cell takes a cell's editor id (letters, digits and _ only)"; exit 2; }
+[ -n "$(place_row "$SMOKE_CELL")" ] || { echo "--cell $SMOKE_CELL: no such row in tools/rig/places.sh, so nobody could tell whether a player got there: add it"; exit 2; }
 [ -z "$build" ] || { [ -f "$build/SkyrimCoop.dll" ] && [ -f "$build/SkyrimCoop.pdb" ]; } || { echo "--build: no SkyrimCoop.dll and SkyrimCoop.pdb in '$build'"; exit 2; }
 # a step runs unless --skip names it; with --only, only those named; a step of OPTIN_STEPS (steps.sh) only when --only names it
 selected() { case " $skip " in *" $1 "*) return 1 ;; esac; if [ -z "$only" ]; then case " $OPTIN_STEPS " in *" $1 "*) return 1 ;; esac; return 0; fi; case " $only " in *" $1 "*) return 0 ;; esac; return 1; }
@@ -196,9 +201,10 @@ smoke_restore() {
 	section "restore"
 	if [ -z "${BACKUP_OK:-}" ]; then warn "restore: nothing to put back" "the run stopped before its backup was whole: it changed nothing on either machine, and leaves them as they are"; return; fi
 	stall_check "as the run ends, after ${STEP_BEFORE:-the start}"   # steps/ready.sh: a game that stopped is dumped before anything closes it
+	for w in host vm; do life_end $w "the end of the run"; done
 	mirror_apart_undo   # steps/mirror.sh: the faces the run set apart put back, in memory
 	forms_restore   # steps/forms.sh: the VM's load order put back if that step left it changed (it closes the VM's game then)
-	for w in host vm; do still $w; done
+	for w in host vm; do still $w; encounters_back $w; done   # a soak on these games (--keep) has them, as real play does
 	dc vm 'session leave' >/dev/null; dc host 'session leave' >/dev/null; dc host 'steam stophost' >/dev/null
 	stamp=$(date +%Y%m%d-%H%M%S)
 	# the VM's test save: moved aside into the project's folder on the VM, never deleted
@@ -333,6 +339,8 @@ if [ $mode = run ]; then
 	no_host_load "set-up: "
 	vm_token_fetch && tunnel || rig_broken ssh "set-up: the VM's dev channel is reachable" "no token read, or no tunnel made"
 	log_mark host; log_mark vm; crash_mark
+	for w in host vm; do life_begin $w; done   # steps/card.sh: each game's memory, and the card both share
+	card_watch $$ &
 	down_watch $$ "$DOWN_FLAG" &
 
 	# run <step>: one step behind the state guard; a rig fault in a step that can run again runs it once more
@@ -343,9 +351,12 @@ if [ $mode = run ]; then
 		[ -n "$A_RIG_STOPPED" ] && return 0
 		lock_keepalive
 		stall_check "before $s, after ${STEP_BEFORE:-the start}" || { _rig_stop "a game stopped" "$STALL_SEEN's main thread does not answer"; return 0; }
+		if [ "$s" != final ]; then card_room "$s" "" "$(case " $CARD_LONG " in *" $s "*) echo fresh ;; esac)" || return 0; fi
+		CARD_SINCE=$(date +%s)
 		case " world join preflight final " in *" $s "*) ;; *) guard_world "$s" || return 0 ;; esac
 		case " $SESSION_STEPS " in *" $s "*) guard_session "$s" || return 0 ;; esac
-		a_attempt_mark; first=$A_ATTEMPT_LINE; "step_$s"; down_resume   # a pause of the watch (steps/downed.sh) ends with its step
+		a_attempt_mark; first=$A_ATTEMPT_LINE; "step_$s"; down_resume; shields_settle "$s"   # a pause of the watch (steps/downed.sh) ends with its step
+		life_step "$s"; for w in host vm; do [ -n "${LIFE_FROM[$w]}" ] || life_begin $w; done   # a step that started a game itself
 		STEP_BEFORE=$s
 		case " $RERUN_STEPS " in *" $s "*) ;; *) return 0 ;; esac
 		if [ -z "$A_RIG_STOPPED" ] && sig=$(a_attempt_rig); then
@@ -353,7 +364,7 @@ if [ $mode = run ]; then
 			healed "$s: run again after a rig fault" "$sig"
 			# the second attempt starts from a checked state too (a walk that stuck is stopped, both in the world)
 			guard_world "$s" || return 0
-			A_AGAIN=1; a_attempt_mark; "step_$s"; down_resume; A_AGAIN=""
+			A_AGAIN=1; a_attempt_mark; "step_$s"; down_resume; shields_settle "$s"; A_AGAIN=""
 			if [ -z "$A_RIG_STOPPED" ] && sig=$(a_attempt_rig); then
 				a_attempt_void "$first"
 				rig_unhealed walk "$s: a rig fault in both attempts" "$sig"
@@ -368,7 +379,7 @@ if [ $mode = run ]; then
 			[ "$(dc $w ping)" = pong ] || { rig_broken game "state before $1: $w answers" "its dev channel gives no answer"; return 1; }
 			[[ $(dc $w walkto) == walking* ]] && { still $w; healed "state before $1" "$w: a walk left going was stopped"; }
 			dc $w 'pad off' >/dev/null
-			if in_world $w || wait_until 20 in_world $w; then clear_menus $w "$1" || return 1; continue; fi
+			if in_world $w || wait_until 20 in_world $w; then clear_menus $w "$1" || return 1; encounters_off $w "$1"; continue; fi
 			if [[ $(dc $w where) == "not in world"* ]]; then place $w "state before $1: $w in the world" || return 1
 			elif close_boxes $w "state before $1: $w in the world"; then continue
 			else rig_unhealed state "state before $1: $w in the world" "a box stays open: $(dc $w where | grep -o 'menus=.*')"; return 1; fi
@@ -408,6 +419,7 @@ if [ $mode = selftest ]; then
 	t "--join url-first: url for the first join, dev once a session is made" "$(cat "${TMPDIR:-/tmp}/uf.$$")" "url dev"; rm -f "${TMPDIR:-/tmp}/uf.$$"
 	t "--join url and dev keep their way" "$(JOIN=url join_way) $(JOIN=dev join_way)" "url dev"
 	bash "$me" --cell 'Riverwood;x' >/dev/null 2>&1; t "--cell with other characters is refused" "$?" 2
+	bash "$me" --cell RiftenExterior01 >/dev/null 2>&1; t "--cell that is no cell of places.sh is refused" "$?" 2
 	bash "$me" --build /nonexistent >/dev/null 2>&1; t "--build without a DLL is refused" "$?" 2
 	rd=$(mktemp -d); bash "$me" --restore "$rd" >/dev/null 2>&1; t "--restore of a folder with no backup is refused" "$?" 2
 	mkdir -p "$rd/backup"; : > "$rd/backup/host.md5"; echo "2026-11-22 10:00:00" > "$rd/restored"
@@ -478,6 +490,7 @@ if [ $mode = selftest ]; then
 	o=$(env -u SKYRIMCOOP_SKIP_LOCK_CHECK SKYRIMCOOP_RIG_OWNER=someone bash "$me" --only see 2>&1); r=$?   # never a real run
 	t "a run without the rig's lock is refused" "$r" 2; case "$o" in *"nobody holds the rig"*) echo "ok   ... saying why";; *) echo "FAIL ... saying why: [$o]"; bad=1;; esac
 	t "run() ends any pause of the watch after each step it runs" "$(sed -n '/^	run() {/,/^	}/p' "$me" | grep -c '"step_$s"; down_resume')" 2
+	t "run() takes back what a step left of its shields" "$(sed -n '/^	run() {/,/^	}/p' "$me" | grep -c 'shields_settle "$s"')" 2
 	for s in $STEPS; do grep -q "\`$s\`" "$RIG/README.md" || { echo "FAIL README.md does not describe step $s"; bad=1; }; done
 	echo "ok   README.md names every step"
 	only=""; skip="see"; selected see && { echo "FAIL selected: a skipped step"; bad=1; } || echo "ok   selected: a skipped step is not run"

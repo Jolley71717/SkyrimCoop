@@ -1,0 +1,3 @@
+# The one who joins after the start (startnew.lane): in their own opening from the first, out of it 15 s later.
+0 apart on
+15 apart off

@@ -17,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <span>
 #include <vector>
 
 // What a friend's stand-in does, holds and is let do in this game (docs/DESIGN.md, "Players"): which of a player's graph
@@ -470,8 +471,8 @@ namespace StandInRules
 	[[nodiscard]] inline Protocol::NpcGear GearFor(const Protocol::PlayerLooks& a_looks)
 	{
 		Protocol::NpcGear gear;
-		for (const auto id : a_looks.worn) {
-			if (std::ranges::none_of(gear.worn, [&](const Protocol::WornItem& a_w) { return a_w.id == id; })) {
+		for (const auto& [id, slots, kind] : a_looks.worn) {
+			if (id != 0 && std::ranges::none_of(gear.worn, [&](const Protocol::WornItem& a_w) { return a_w.id == id; })) {
 				gear.worn.push_back({ id, 0 });
 			}
 		}
@@ -480,6 +481,65 @@ namespace StandInRules
 		gear.ammo = a_looks.ammo;
 		gear.unnamed = static_cast<std::uint8_t>(a_looks.unnamed & Protocol::kAllUnnamed);
 		return gear;
+	}
+
+	// ---- a worn piece this game lacks ----
+	// The body slots, as the game's record numbers them: bit n is slot 30 + n.
+	[[nodiscard]] constexpr std::uint32_t SlotBit(int a_slot) { return 1u << (a_slot - 30); }
+
+	inline constexpr std::uint32_t BODY_SLOT = SlotBit(32);
+	inline constexpr std::uint32_t HANDS_SLOT = SlotBit(33);
+	inline constexpr std::uint32_t FEET_SLOT = SlotBit(37);
+
+	// The slots of what is worn on a head, a neck, a finger, an arm (a shield) or a back: a body without one isn't bare.
+	inline constexpr std::uint32_t ADORNMENT = SlotBit(30) | SlotBit(31) | SlotBit(35) | SlotBit(36) | SlotBit(39) | SlotBit(40) | SlotBit(41) | SlotBit(42) | SlotBit(43) |
+	                                           SlotBit(44) | SlotBit(45) | SlotBit(47) | SlotBit(50) | SlotBit(51) | SlotBit(55) | SlotBit(61);
+
+	// What a stand-in wears for the pieces its friend wears and this game lacks (id 0, their slots said): the base game's own
+	// plain clothes, leather or iron, of the kind the friend's piece is, for the body, the hands and the feet, where nothing
+	// this game does have covers them. An outfit in pieces may leave the body's own slot empty and cover it with several
+	// others (44 to 60): any of those missing with that slot free asks for a body piece, so nobody is shown bare who isn't. A
+	// missing hat, jewel or cloak is left out. Each of these pieces covers its one slot alone (Skyrim.esm), so it takes no
+	// other piece's place.
+	[[nodiscard]] inline std::vector<std::uint32_t> InsteadOf(std::span<const Protocol::Worn> a_worn)
+	{
+		struct Plain
+		{
+			std::uint32_t slot;
+			std::uint32_t of[Protocol::Worn::kKinds];  // light, heavy, clothing
+		};
+		static constexpr Plain PLAIN[] = {
+			{ BODY_SLOT, { 0x0003619E, 0x00012E49, 0x0001BE1A } },   // ArmorLeatherCuirass, ArmorIronCuirass, ClothesFarmClothes01
+			{ HANDS_SLOT, { 0x00013921, 0x00012E46, 0x000261C1 } },  // ArmorLeatherGauntlets, ArmorIronGauntlets, ClothesFarmGloves03
+			{ FEET_SLOT, { 0x00013920, 0x00012E4B, 0x0001BE1B } },   // ArmorLeatherBoots, ArmorIronBoots, ClothesFarmBoots01
+		};
+		std::uint32_t covered = 0;
+		for (const auto& piece : a_worn) {
+			covered |= piece.id != 0 ? piece.slots : 0;
+		}
+		std::vector<std::uint32_t> out;
+		for (const auto& plain : PLAIN) {
+			if ((covered & plain.slot) != 0) {
+				continue;
+			}
+			const Protocol::Worn* missing = nullptr;
+			for (const auto& piece : a_worn) {
+				if (piece.id != 0 || piece.kind >= Protocol::Worn::kKinds) {
+					continue;
+				}
+				if ((piece.slots & plain.slot) != 0) {
+					missing = &piece;
+					break;  // the very piece
+				}
+				if (!missing && plain.slot == BODY_SLOT && (piece.slots & ~(ADORNMENT | HANDS_SLOT | FEET_SLOT)) != 0) {
+					missing = &piece;
+				}
+			}
+			if (missing) {
+				out.push_back(plain.of[missing->kind]);
+			}
+		}
+		return out;
 	}
 
 	// What a change of a friend's looks takes: a new stand-in for another body (race, sex, weight: its base, a preset of
@@ -497,6 +557,53 @@ namespace StandInRules
 			return Change::kRemake;
 		}
 		return a_was == a_now ? Change::kSame : Change::kRedress;
+	}
+
+	// The body a race is shown with: the race its stand-in is of, and the race whose character-creation preset it is made
+	// from. Only the races of the character menu have presets. A race without one is made from the preset of the race it
+	// takes its face from (the race record's NAM8: every vampire race names its own ordinary race there), or a Nord's, and
+	// is given its own race on the copy: the engine takes an actor's race from its base (base +158), as it does for the
+	// game's own vampires. A race whose head is no face of the menu's (a werewolf, a vampire lord, a mod's beast) goes on a
+	// Nord's preset too, given its race and nothing of a face: the engine builds its body from the race's own skin and
+	// skeleton. One that lacks those, or that this game lacks, has no body here: none, and its friend stays as they were
+	// (docs/DESIGN.md, "Beast forms").
+	struct Body
+	{
+		std::uint32_t race = 0;
+		std::uint32_t preset = 0;
+		bool          beast = false;  // no face, and nothing of the looks that go on a person's body
+
+		bool operator==(const Body&) const = default;
+	};
+
+	struct RaceFacts
+	{
+		std::uint32_t race = 0;             // 0: none, or one this game lacks
+		bool          preset = false;       // it has a preset of the friend's sex
+		bool          faceHead = false;     // its head is built from face parts, as a menu character's is
+		std::uint32_t faceRace = 0;         // the race it takes its face from (0: none)
+		bool          faceRacePreset = false;
+		bool          ownBody = false;  // a skin, a skeleton and a behavior graph of its own: an actor of it can stand
+	};
+
+	[[nodiscard]] constexpr std::optional<Body> BodyOf(const RaceFacts& a_race, std::uint32_t a_nord)
+	{
+		if (a_race.race == 0) {
+			return std::nullopt;
+		}
+		if (a_race.preset) {
+			return Body{ a_race.race, a_race.race };
+		}
+		if (!a_race.faceHead) {
+			return a_race.ownBody ? std::optional{ Body{ a_race.race, a_nord, true } } : std::nullopt;
+		}
+		return Body{ a_race.race, a_race.faceRace != 0 && a_race.faceRacePreset ? a_race.faceRace : a_nord };
+	}
+
+	// The body a friend is shown with, whatever their race: never none, or they would be gone from the others' games.
+	[[nodiscard]] constexpr Body BodyFor(const RaceFacts& a_race, const std::optional<Body>& a_was, std::uint32_t a_nord)
+	{
+		return BodyOf(a_race, a_nord).value_or(a_was.value_or(Body{ a_nord, a_nord }));
 	}
 
 	// A stand-in's ammunition: its friend's game counts their arrows, this one only shows them; a stand-in whose friend

@@ -498,6 +498,19 @@ TEST("quest follower: a run whose start-up stage moves the player waits for the 
 	CHECK(f.HeldFar() == 1);
 }
 
+TEST("quest follower: a minute in a menu does not give up a start held for a far host")
+{
+	using QuestRunRules::Act;
+	QuestRunRules::Follower f;
+	auto                    far = RunsHere();
+	far.startUpMoves = true;
+	f.Hear(Filled(0x10, 1, { Ref(0, 0x50) }), far, T0);
+	CHECK(f.Due(0x10, far, T0) == Act::kHeldFar);
+	f.NotPlayed(90s, T0 + 90s);
+	CHECK(f.Due(0x10, far, T0 + 90s + QuestRunRules::START_FAR_WAIT - 1s) == Act::kNothing);
+	CHECK(f.Due(0x10, far, T0 + 90s + QuestRunRules::START_FAR_WAIT) == Act::kFarGiveUp);
+}
+
 TEST("quest follower: a start held for a far host is given up after START_FAR_WAIT, and made still if the host comes near while the run is on")
 {
 	using QuestRunRules::Act;
@@ -1214,7 +1227,9 @@ TEST("quest locations: the record's slot is the one every forced alias agrees on
 	// a location apart is not forced (given only at a start), and the run is not the same until it holds
 	const auto c = QuestRunRules::Against({ Loc(1, 0x60), Ref(0, 0x50) }, { Loc(1, 0x61), Ref(0, 0x50) });
 	CHECK(c.force.empty());
-	CHECK(c.locs == (std::vector<QuestRunRules::Force>{ { 1, 0x60 } }));
+	CHECK(c.locs == (std::vector<QuestRunRules::LocHere>{ { 1, 0x60, 0x61 } }));
+	CHECK(QuestRunRules::Against({ Loc(1, 0x60) }, { Empty(1) }).locs == (std::vector<QuestRunRules::LocHere>{ { 1, 0x60, 0 } }));  // ours empty: apart, and told as empty
+	CHECK(QuestRunRules::Against({ Loc(1, 0x60) }, {}).locs == (std::vector<QuestRunRules::LocHere>{ { 1, 0x60, 0 } }));
 	CHECK(!c.Same());
 	CHECK(!c.LocsSame());
 	CHECK(QuestRunRules::Against({ Loc(1, 0x60) }, { Loc(1, 0x60) }).Same());
@@ -1464,4 +1479,25 @@ TEST("server: a radiant job's stop goes to the others and its run's stages are r
 	toFriend = f.fake->Take(2);
 	CHECK(RunsIn(toFriend).empty());
 	CHECK(EntriesIn(toFriend).empty());
+}
+
+TEST("quest follower: a run heard while its quest was each player's own is taken up when it is the session's again, no other phase touched")
+{
+	using QuestRunRules::Act;
+	using QuestRunRules::Phase;
+	QuestRunRules::Follower f;
+	auto                    own = RunsHere();
+	own.shared = false;
+	own.radiant = false;
+	f.Hear(Filled(0x10, 1, { Ref(0, 0x50) }), own, T0);
+	CHECK(f.Due(0x10, own, T0) == Act::kNothing);
+	CHECK(f.PhaseOf(0x10) == Phase::kNotHere);
+	const auto here = RunsHere();
+	CHECK(f.Due(0x10, here, T0 + 1s) == Act::kNothing);
+	f.SharedAgain(0x10, T0 + 1s);
+	CHECK(f.Due(0x10, here, T0 + 1s) == Act::kStart);
+	f.SharedAgain(0x10, T0 + 2s);
+	CHECK(f.PhaseOf(0x10) == Phase::kStarting);
+	f.SharedAgain(0x11, T0 + 2s);  // none heard
+	CHECK(!f.PhaseOf(0x11));
 }

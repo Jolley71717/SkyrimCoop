@@ -18,7 +18,9 @@
 //   included (that copy is this game's only fighter for its NPC);
 // - what anyone else does to a copy is dealt in its runner's game, by the dealer's copy there: given back here;
 // - a stand-in deals nothing and takes nothing: its friend's game does both;
-// - players and their companions do not harm one another: friendly fire is off.
+// - players and their companions do not harm one another, unless the host turns friendly fire on (HostRules.h): then a
+//   friend's stand-in's deeds count on our player, here, in the one game that has our player's armor and health. Companions
+//   are spared either way.
 namespace DamageRules
 {
 	enum class Dealer : std::uint8_t
@@ -68,8 +70,11 @@ namespace DamageRules
 		return (ours && a_on == On::kFriendAlly) || (a_dealer == Dealer::kFriendAlly && onOurs);
 	}
 
-	[[nodiscard]] constexpr Counted Judge(Dealer a_dealer, On a_on)
+	[[nodiscard]] constexpr Counted Judge(Dealer a_dealer, On a_on, bool a_friendlyFire = false)
 	{
+		if (a_friendlyFire && a_dealer == Dealer::kStandIn && a_on == On::kOurPlayer) {
+			return Counted::kStands;
+		}
 		if (a_dealer == Dealer::kStandIn || a_on == On::kStandIn || BetweenFriends(a_dealer, a_on)) {
 			return Counted::kBack;
 		}

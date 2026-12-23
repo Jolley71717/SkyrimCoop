@@ -67,6 +67,7 @@ namespace
 						break;
 					case ENET_EVENT_TYPE_DISCONNECT:
 						gone = true;
+						goodbye = event.data == Net::GOODBYE;
 						break;
 					default:
 						break;
@@ -101,6 +102,7 @@ namespace
 
 		bool                                   connected = false;
 		bool                                   gone = false;
+		bool                                   goodbye = false;  // ... and the server meant it (it stopped)
 		std::vector<std::vector<std::uint8_t>> received;
 
 	private:
@@ -215,4 +217,43 @@ TEST("server over UDP: a client that leaves is told to the others")
 	REQUIRE(left);
 	CHECK(left->playerId == 2);
 	CHECK(f.LoggedSoon("server: player 2 left (disconnected)"));
+}
+
+TEST("server over UDP: one that stops says goodbye to a player who waits for the host's answer too")
+{
+	Server::Options options;
+	options.hostIdentity = 0x4057;
+	options.askToJoin = true;
+	Fixture f{ options };
+	Client  client{ f.udpPort };
+	REQUIRE(client.Until([&] { return client.connected; }));
+	client.Send(Protocol::Encode(Fixture::MakeHello("Bob", 0xB0B)), true);
+	REQUIRE(client.Until([&] { return client.Has(MT::kJoinWait); }));
+	f.server.Stop();
+	REQUIRE(client.Until([&] { return client.gone; }));
+	CHECK(client.goodbye);
+	CHECK(!client.Has(MT::kReject));
+}
+
+TEST("server over UDP: one that stops says goodbye, and one that turns a player away does not: they were told why")
+{
+	Fixture f;
+	Client  client{ f.udpPort };
+	REQUIRE(client.Until([&] { return client.connected; }));
+	client.Send(Protocol::Encode(Fixture::MakeHello("Stays")), true);
+	REQUIRE(client.Until([&] { return client.Has(MT::kWelcome); }));
+	CHECK(!client.goodbye);
+	f.server.Stop();
+	REQUIRE(client.Until([&] { return client.gone; }));
+	CHECK(client.goodbye);
+
+	Server::Options options;
+	options.password = "sweetroll";
+	Fixture locked{ options };
+	Client  guesser{ locked.udpPort };
+	REQUIRE(guesser.Until([&] { return guesser.connected; }));
+	guesser.Send(Protocol::Encode(Fixture::MakeHello("Guesser")), true);
+	REQUIRE(guesser.Until([&] { return guesser.gone; }));
+	CHECK(guesser.Has(MT::kReject));
+	CHECK(!guesser.goodbye);
 }

@@ -20,7 +20,8 @@ namespace SKSE
 // if it is the session's (kLoot). The server numbers every move it takes and passes it to every game; each game makes
 // the others' moves in its own copy of the holder (at once when it is loaded, once it loads otherwise; a body's once it
 // is dead here too), and keeps a ledger of the numbers its world holds, in its co-save, so a game that loads a save or
-// joins again asks for the moves from there (kAskLoot) and makes the ones its world lacks.
+// joins again asks for the moves from there (kAskLoot) and makes the ones its world lacks. Its own made in a world a load
+// has replaced are not made again: the save's chests and bags stand, and the others are told to take them back.
 //
 // From the tick (GameThread) and from SKSE's messages and co-save callbacks, all on the main thread: every entry point takes one lock over LootSync's state. The event sinks never take it:
 // the container event's only queues, and the container menu's (on the UI's thread) only says which holder the menu
@@ -50,14 +51,16 @@ namespace LootSync
 
 	// A save was loaded (its co-save read first) or a new game started: the world's ledger is the save's (none for a new
 	// game), and the moves it lacks are asked for again; in a session, moves passed on are held from now (the loading
-	// screen still up), not from when the ask can go out.
-
-	void AfterLoad();
+	// screen still up), not from when the ask can go out. BeforeLoad names the save (SKSE's kPreLoadGame).
+	// a_worked false: the load failed, so there is no new world, and nothing changes.
+	void BeforeLoad(std::string_view a_name);
+	void AfterLoad(bool a_worked = true);
 
 	// A save is about to be written (SKSE's kSaveGame, between frames), before NpcSync::BeforeSave takes the copies of
 	// spawns out of it: our player's takes since the last frame are read now, so a take from a spawn's body is named by
-	// the spawn while the copy is still here (the TLA+ spec KillLoot, finding F4). They go out with the next frame.
-	void BeforeSave();
+	// the spawn while the copy is still here (the TLA+ spec KillLoot, finding F4). They go out with the next frame, and are
+	// remembered by the save's name (LootRules::SaveBook), as the save holds them.
+	void BeforeSave(std::string_view a_name);
 
 	// Whether our container menu shows a_holder now (its open event, or the UI asked): NpcSync keeps a spawn's body that
 	// shows there (NpcRules::KeepsSpawnBody). Main thread.
@@ -74,10 +77,19 @@ namespace LootSync
 	// The co-save: the ledger (the log's id and the first number this world lacks) and the moves still waiting for their
 	// holder. Read before kPostLoadGame; a load whose save has none starts this world with no ledger.
 	inline constexpr std::uint32_t COSAVE_LOOT = 0x544C4B53;  // "SKLT"
-	inline constexpr std::uint32_t COSAVE_LOOT_VERSION = 1;
+	inline constexpr std::uint32_t COSAVE_LOOT_VERSION = 2;  // 2: whom each waiting move's item was stolen from
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();
+
+	// A script puts everything our player carries in a_holder (Keeps hears the script engine's RemoveAllItems, before it
+	// runs): a container is each player's own from then on (LootRules::KeptBook), kept in a co-save record of its own.
+	// Any thread.
+	void TookAll(RE::TESObjectREFR* a_holder);
+	inline constexpr std::uint32_t COSAVE_KEPT = 0x434B4B53;  // "SKKC"
+	inline constexpr std::uint32_t COSAVE_KEPT_VERSION = 1;
+	void WriteKept(SKSE::SerializationInterface* a_intf);
+	void ReadKept(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 
 	// The kind of an item as the loot rules judge it (kOther: nothing a player carries), and its name in the dev lines.
 	// Quest rewards (QuestRewards.cpp) judge items by it too.

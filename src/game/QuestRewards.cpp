@@ -6,8 +6,11 @@
 #include "FormIds.h"
 #include "game/Console.h"
 #include "game/GameThread.h"
+#include "game/Keeps.h"
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
+#include "game/ContainerEvent.h"
+#include "game/Pickups.h"
 #include "game/QuestSync.h"
 #include "game/WorldObjects.h"
 #include "game/RewardRules.h"
@@ -129,7 +132,7 @@ namespace QuestRewards
 			{
 				// Only an item to our player from nothing: no container gave it and no reference in the world was taken.
 				if (a_event && a_event->itemCount > 0 && a_event->baseObj != 0 && a_event->newContainer == PLAYER_REF && a_event->oldContainer == 0 &&
-					a_event->reference.native_handle() == 0 && !WorldObjects::LentToUs(a_event->baseObj)) {
+					ContainerEvent::NamedReference(*a_event) == 0 && !Pickups::PickingUp(a_event->baseObj) && !WorldObjects::LentToUs(a_event->baseObj)) {
 					PushGot({ a_event->baseObj, static_cast<std::uint32_t>(a_event->itemCount), Clock::now() });
 				} else if (a_event && a_event->itemCount > 0 && a_event->baseObj == GOLD && a_event->oldContainer == PLAYER_REF) {
 					// gold our player paid: what comes from nothing near it in a talk is bought (RewardRules::Why::kBought)
@@ -291,6 +294,7 @@ namespace QuestRewards
 				++counts.noRun;
 				return false;
 			}
+			Keeps::Given(a_heard.reward.quest, a_heard.reward.item, a_count);
 			return true;
 		}
 

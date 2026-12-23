@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <format>
 #include <map>
+#include <set>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -585,7 +587,7 @@ namespace
 		Carried                               carried, held;
 		LootRules::TakenBook                  taken;
 
-		Holder Facts() const { return { .kind = HolderKind::kContainer, .stash = LootRules::IsStash(chest, jails) }; }
+		Holder Facts() const { return { .kind = HolderKind::kContainer, .stash = LootRules::IsStash(chest, jails, std::set<std::uint32_t>{}) }; }
 
 		std::vector<LootEntry> MoveAll(Carried& a_from, Carried& a_to, bool a_take)
 		{
@@ -690,18 +692,36 @@ TEST("loot stash: the scan's containers and the jails' are each player's own, ta
 {
 	const std::unordered_set<std::uint32_t> none;
 	for (const std::uint32_t ref : { 0x000D0754u, 0x000539EFu, 0x00039CF1u, 0x0002AC73u }) {  // the Augur's, Delphine's, the embassy's, Sheogorath's
-		CHECK(LootRules::IsStash(ref, none));
+		CHECK(LootRules::IsStash(ref, none, none));
 	}
-	CHECK(LootRules::IsStash(JAIL_CHEST, JAILS));
-	CHECK(!LootRules::IsStash(JAIL_CHEST, none));  // known only by the crime data
-	CHECK(!LootRules::IsStash(0x000D9A2C, JAILS));
-	CHECK(!LootRules::IsStash(0, JAILS));
+	CHECK(LootRules::IsStash(JAIL_CHEST, JAILS, none));
+	CHECK(!LootRules::IsStash(JAIL_CHEST, none, none));  // known only by the crime data
+	CHECK(!LootRules::IsStash(0x000D9A2C, JAILS, none));
+	CHECK(!LootRules::IsStash(0, JAILS, none));
 	const Holder stash{ .kind = HolderKind::kContainer, .stash = true };
 	CHECK(Of(stash, GOLD, false) == Scope::kStash);
 	CHECK(LootRules::HolderScope(stash, false) == Scope::kStash);  // never said empty
 	CHECK(Judge(true, stash, GOLD, false).verdict == Verdict::kSkip);
 	CHECK(Judge(true, stash, Item{}, true).verdict == Verdict::kSkip);
 	CHECK(Judge(false, stash, GOLD, false).verdict == Verdict::kSkip);  // not kept waiting for its place to load
+}
+
+TEST("loot stash: a container a script once put all our player carried in is theirs alone from then on; a person, a body and a runtime one are not marked")
+{
+	const std::set<std::uint32_t> none;
+	LootRules::KeptBook           kept;
+	constexpr std::uint32_t       MOD_CHEST = 0x05000D62;
+	CHECK(!LootRules::IsStash(MOD_CHEST, JAILS, kept));
+	CHECK(kept.Took(MOD_CHEST, true, false));
+	CHECK(!kept.Took(MOD_CHEST, true, false));  // said once
+	CHECK(LootRules::IsStash(MOD_CHEST, JAILS, kept));
+	CHECK(!LootRules::IsStash(MOD_CHEST + 1, JAILS, kept));
+	CHECK(!kept.Took(0x14, false, false));
+	CHECK(!kept.Took(0xFF000D62, true, true));
+	CHECK(!kept.Took(0, true, false));
+	CHECK(kept.All().size() == std::size_t{ 1 });
+	kept.Clear();
+	CHECK(!LootRules::IsStash(MOD_CHEST, JAILS, kept));
 }
 
 TEST("loot scope: keys, books, quest items, instances and runtime forms stay each player's own")
@@ -753,7 +773,7 @@ TEST("loot ledger: a world in no session asks from 1; moves heard while it asks 
 	CHECK(ledger.Asking());
 	CHECK(ledger.Take(Numbered(Take(0x1A332, 0xF, 1), 3, 2), 0, 1) == Ledger::Heard::kHeld);
 	CHECK(ledger.Take(Numbered(Take(0x1A332, 0xF, 1), 1, 2), 1, 1) == Ledger::Heard::kMake);
-	CHECK(ledger.Take(Numbered(Take(0x1A332, 0xF, 1), 2, 1), 1, 1) == Ledger::Heard::kMake);  // our own too: not out, the world lacks it
+	CHECK(ledger.Take(Numbered(Take(0x1A332, 0xF, 1), 2, 1), 1, 1) == Ledger::Heard::kUndone);  // our own: not out, a world replaced made it
 	CHECK(ledger.Take(Numbered(Take(0x1A332, 0xF, 1), 3, 2), 1, 1) == Ledger::Heard::kMake);
 	CHECK(ledger.CaughtUp(LootCaughtUp{ .ask = 1, .logId = 77, .from = 1, .next = 4 }));
 	CHECK(!ledger.Asking());
@@ -811,12 +831,16 @@ TEST("loot ledger: our own move comes back as ours by its tag, in any order, wha
 	answered.answer = LootEntry::kBusy;
 	LootEntry sent;
 	CHECK(ledger.Answered(answered, sent) == Ledger::Mine::kNow);
-	CHECK(sent == b);  // as we sent it, to send again
-	CHECK(ledger.PutsOut(0x1A332, 0x12EB7) == 0);
+	CHECK(sent == b);  // as we sent it
+	CHECK(ledger.Unsent() == 1);  // to go again
+	CHECK(ledger.PutsOut(0x1A332, 0x12EB7) == 1);
 	auto theirs = Numbered(a, 1, 4);  // another player's take of the same, even with our tag on it
 	CHECK(ledger.Take(theirs, 0, 3) == Ledger::Heard::kMake);
-	CHECK(ledger.Out() == 1);
+	CHECK(ledger.Out() == 2);
 	CHECK(ledger.Take(Numbered(a, 2, 3), 0, 3) == Ledger::Heard::kOwn);
+	CHECK(ledger.Out() == 1);
+	answered.answer = LootEntry::kFull;
+	CHECK(ledger.Answered(answered, sent) == Ledger::Mine::kNow);
 	CHECK(ledger.Out() == 0);
 	CHECK(ledger.Answered(answered, sent) == Ledger::Mine::kNone);  // given once
 	CHECK(ledger.Saved().next == 3);
@@ -869,7 +893,7 @@ TEST("loot ledger: each ask has its number; an older ask's catch-up is void, and
 	CHECK((ledger.Saved() == Ledger::Mark{ .logId = 6, .next = 1 }));
 }
 
-TEST("loot ledger: our move made after a load while its ask is owed is matched in the catch-up, never made twice; one of a world the load replaced is made")
+TEST("loot ledger: our move made after a load while its ask is owed is matched in the catch-up, never made twice; one of a world the load replaced is undone")
 {
 	Ledger ledger;
 	const auto before = ledger.Sent(Put(0x1A332, 0xF, 4), T0);  // made in the world the load replaces, still out
@@ -884,7 +908,7 @@ TEST("loot ledger: our move made after a load while its ask is owed is matched i
 	CHECK(ledger.Take(Numbered(now, 12, 1), 0, 1) == Ledger::Heard::kHeld);
 	CHECK(ledger.Out() == 2);
 	CHECK(ledger.Take(Numbered(Take(0x1A332, 0xF, 1), 10, 2), ask->ask, 1) == Ledger::Heard::kMake);
-	CHECK(ledger.Take(Numbered(before, 11, 1), ask->ask, 1) == Ledger::Heard::kMake);  // this world lacks it
+	CHECK(ledger.Take(Numbered(before, 11, 1), ask->ask, 1) == Ledger::Heard::kUndone);  // this world lacks it
 	CHECK(ledger.Take(Numbered(now, 12, 1), ask->ask, 1) == Ledger::Heard::kOwn);      // made here already
 	CHECK(ledger.Out() == 0);
 	CHECK(ledger.CaughtUp(LootCaughtUp{ .ask = ask->ask, .logId = 5, .from = 10, .next = 13 }));
@@ -911,6 +935,980 @@ TEST("loot ledger: a move out too long is lost; our puts out count for the marke
 	CHECK(ledger.Out() == 3);
 	CHECK(ledger.Lost() == 1);
 	CHECK(ledger.PutsOut(0x1A332, 0xF) == 5);
+}
+
+// ---- a save from before moves of ours -------------------------------------------------------------------------------
+
+namespace
+{
+	// Two games and the server's log, each game's chest and bags moved as LootSync moves them, so what a load leaves in
+	// all of them can be counted. One item, one chest (or one person's pockets), its place loaded in both games.
+	struct Looting
+	{
+		static constexpr std::uint32_t CHEST = 0x1A332;
+		static constexpr std::uint32_t ITEM = 0xF;
+
+		struct World
+		{
+			int                    chest = 0;
+			int                    bags = 0;
+			Ledger::Mark           mark;
+			std::string            name;
+			bool                   alive = false;  // the holder is an enemy, alive in this world
+			std::vector<LootEntry> waiting;        // the moves at it that wait for its death here
+		};
+		struct Game
+		{
+			std::uint32_t          id = 0;
+			World                  world;
+			Ledger                 ledger;
+			TakenBook              taken;
+			EmptyWatch             empty;
+			SaveBook               saves;
+			std::vector<LootEntry> outbox;
+			std::vector<LootEntry> told;  // what it told the session to take back since its last catch-up began
+		};
+
+		LootLog           log;
+		Game              us;
+		Game              them;
+		Clock::time_point now = T0;
+		int               saved = 0;
+		bool              lostOnTheWay = false;  // the session hears our moves, and nobody hears it
+		bool              busy = false;          // the server answers busy
+		bool              loaded = true;         // the chest's place is loaded as a catch-up ends
+
+		Looting(int a_chest, int a_bags)
+		{
+			log.Restart(77);
+			us.id = 1;
+			them.id = 2;
+			us.ledger.FirstTag(100);
+			them.ledger.FirstTag(9000);
+			for (auto* game : { &us, &them }) {
+				game->world.chest = a_chest;
+				game->world.bags = a_bags;
+				Joins(*game);
+			}
+		}
+
+		// LootSync's Do and Make.
+		static void Does(Game& a_game, const LootEntry& a_move, Ledger::Heard a_what)
+		{
+			auto& w = a_game.world;
+			if (a_what == Ledger::Heard::kOwn && a_move.Puts()) {
+				a_game.taken.Put(CHEST, ITEM, a_move.count, a_move.number);
+			}
+			if (a_what != Ledger::Heard::kMake) {
+				return;
+			}
+			if (w.alive) {
+				w.waiting.push_back(a_move);
+				return;
+			}
+			if (a_move.kind == LootEntry::kEmptied) {
+				const auto keeps = [&](std::uint32_t a_item) { return a_game.ledger.PutsOut(CHEST, a_item) + a_game.ledger.TakesUndone(CHEST, 0, a_item); };
+				for (const auto& [item, keep] : a_game.taken.Emptied(CHEST, a_move.count, keeps)) {
+					w.chest -= static_cast<int>(EmptyHere(w.chest, keep));
+				}
+			} else if (a_move.Puts()) {
+				w.chest += static_cast<int>(a_move.count);
+				a_game.taken.Put(CHEST, ITEM, a_move.count, a_move.number);
+				a_game.empty.AfterPut(CHEST);
+			} else {
+				w.chest -= static_cast<int>(TakeHere(a_move.count, w.chest));
+				a_game.taken.Took(CHEST, ITEM, true);
+			}
+		}
+		static void Hears(Game& a_game, const LootEntry& a_move) { Does(a_game, a_move, a_game.ledger.Take(a_move, 0, a_game.id)); }
+
+		// LootSync's Flush, and the server.
+		void Flushes(Game& a_from)
+		{
+			std::vector<LootEntry> tagged;
+			for (const auto& move : a_from.ledger.TakeBack()) {
+				a_from.told.push_back(move);
+				tagged.push_back(a_from.ledger.Sent(move, now, false, true));
+			}
+			for (const auto& move : std::exchange(a_from.outbox, {})) {
+				(void)a_from.ledger.Sent(move, now, true);
+			}
+			for (const auto& move : a_from.ledger.Due(now)) {
+				tagged.push_back(move);
+			}
+			for (auto move : tagged) {
+				LootEntry numbered;
+				if (busy) {
+					move.answer = LootEntry::kBusy;
+					CHECK(a_from.ledger.Answered(move, numbered, now) == Ledger::Mine::kNow);
+				} else if (log.Report(move, a_from.id, numbered) == LootLog::Take::kNews && !lostOnTheWay) {
+					Hears(us, numbered);
+					Hears(them, numbered);
+				}
+			}
+		}
+		void Goes(Game& a_from, const LootEntry& a_move)
+		{
+			a_from.outbox.push_back(a_move);
+			Flushes(a_from);
+		}
+		void Takes(Game& a_game, int a_count, LootEntry::Kind a_kind = LootEntry::kTake)
+		{
+			a_game.world.chest -= a_count;
+			a_game.world.bags += a_count;
+			Goes(a_game, { .holderId = CHEST, .itemId = ITEM, .count = static_cast<std::uint32_t>(a_count), .kind = a_kind });
+		}
+		void Puts(Game& a_game, int a_count, LootEntry::Kind a_kind = LootEntry::kPut)
+		{
+			a_game.world.chest += a_count;
+			a_game.world.bags -= a_count;
+			a_game.empty.AfterPut(CHEST);
+			Goes(a_game, { .holderId = CHEST, .itemId = ITEM, .count = static_cast<std::uint32_t>(a_count), .kind = a_kind });
+		}
+		// Our player's take was the last of it: whether the marker went out.
+		bool SaysEmpty(Game& a_game)
+		{
+			CHECK(a_game.world.chest == 0);
+			if (!a_game.empty.AfterTake(CHEST, a_game.world.chest > 0)) {
+				return false;
+			}
+			Goes(a_game, { .holderId = CHEST, .itemId = 0, .count = a_game.ledger.Saved().next, .kind = LootEntry::kEmptied });
+			return true;
+		}
+
+		// LootSync's BeforeSave and the co-save.
+		World Saves(Game& a_game)
+		{
+			for (const auto& move : a_game.ledger.TakeBack()) {
+				(void)a_game.ledger.Sent(move, now, true, true);
+			}
+			for (const auto& move : std::exchange(a_game.outbox, {})) {
+				(void)a_game.ledger.Sent(move, now, true);
+			}
+			auto save = a_game.world;
+			save.mark = a_game.ledger.Saved();
+			save.name = std::format("Save{}", ++saved);
+			a_game.saves.Note(save.name, save.mark, a_game.ledger.StillOut());
+			return save;
+		}
+		LootAsk Asks(Game& a_game)
+		{
+			const auto ask = a_game.ledger.AskDue();
+			REQUIRE(ask);
+			a_game.told.clear();
+			CHECK(a_game.ledger.TakeBack().empty());  // not while more may come
+			return *ask;
+		}
+		void Answers(Game& a_game, const LootAsk& a_ask)
+		{
+			const auto from = log.StartFor(a_ask.logId, a_ask.from);
+			const auto steps = a_game.ledger.CatchUp(log.From(from), { .ask = a_ask.ask, .logId = log.Id(), .from = from, .next = log.Next() }, a_game.id,
+				[&](const LootEntry&) {
+					const Holder holder{ .kind = a_game.world.alive ? HolderKind::kActor : HolderKind::kContainer };
+					return Countable(loaded, holder) ? std::optional<std::int64_t>{ a_game.world.chest } : std::nullopt;
+				});
+			REQUIRE(steps);
+			for (const auto& step : *steps) {
+				Does(a_game, step.move, step.what);
+			}
+		}
+		void CatchesUp(Game& a_game)
+		{
+			Answers(a_game, Asks(a_game));
+			Flushes(a_game);
+			CHECK(a_game.ledger.TakeBack().empty());  // once
+		}
+		void Joins(Game& a_game)
+		{
+			a_game.ledger.Disconnected();
+			a_game.outbox.clear();
+			a_game.ledger.Begin();
+			CatchesUp(a_game);
+		}
+		void Reads(Game& a_game, const World& a_save, bool a_known = true)
+		{
+			a_game.world = a_save;
+			a_game.taken.Clear();
+			a_game.empty.Clear();
+			a_game.outbox.clear();
+			a_game.ledger.Loaded(a_save.mark, a_game.saves.Of(a_save.name + ".ess", a_save.mark).value_or(std::vector<LootEntry>{}), now, a_known);
+		}
+		void Loads(Game& a_game, const World& a_save)
+		{
+			Reads(a_game, a_save);
+			a_game.ledger.Begin();
+			CatchesUp(a_game);
+		}
+		// The enemy dies in this game's world, and has what its death gives it; then the moves that waited are made.
+		static void Dies(Game& a_game, int a_has)
+		{
+			a_game.world.alive = false;
+			a_game.world.chest += a_has;
+			for (const auto& move : std::exchange(a_game.world.waiting, {})) {
+				Does(a_game, move, Ledger::Heard::kMake);
+			}
+		}
+		// The game started anew: it knows nothing of its moves but the number in the save.
+		static void Restarts(Game& a_game)
+		{
+			a_game.ledger = Ledger{};
+			a_game.ledger.FirstTag(500'000);
+			a_game.saves = SaveBook{};
+		}
+		// All there is: the chest is one, whichever game it is looked at in.
+		int  All() const { return us.world.chest + us.world.bags + them.world.bags; }
+		bool Same() const { return us.world.chest == them.world.chest; }
+	};
+}
+
+TEST("loot and saves: what we took after the save is in the chest again when it is loaded, in every game, and not in our bags")
+{
+	Looting s{ 10, 0 };
+	const auto save = s.Saves(s.us);
+	s.Takes(s.us, 10);
+	s.SaysEmpty(s.us);
+	CHECK(s.them.world.chest == 0);
+	s.Loads(s.us, save);  // we died: the last save
+	CHECK(s.us.world.chest == 10);
+	CHECK(s.us.world.bags == 0);
+	CHECK(s.them.world.chest == 10);
+	REQUIRE(s.us.told.size() == 1);
+	CHECK(s.us.told[0].kind == LootEntry::kPut);
+	CHECK(s.us.told[0].count == 10);
+	s.Takes(s.us, 4);  // and taken again, by us and by them
+	s.Takes(s.them, 6);
+	CHECK(s.Same());
+	CHECK(s.All() == 10);
+}
+
+TEST("loot and saves: what we put there after the save is in our bags again, and in no game's chest")
+{
+	Looting s{ 3, 8 };
+	const auto save = s.Saves(s.us);
+	s.Puts(s.us, 5);
+	s.Puts(s.us, 2);
+	s.Takes(s.us, 1);  // the sum is told, not each move
+	CHECK(s.them.world.chest == 9);
+	s.Loads(s.us, save);
+	CHECK(s.us.world.bags == 8);
+	CHECK(s.us.world.chest == 3);
+	CHECK(s.them.world.chest == 3);
+	REQUIRE(s.us.told.size() == 1);
+	CHECK(s.us.told[0].kind == LootEntry::kTake);
+	CHECK(s.us.told[0].count == 6);
+}
+
+TEST("loot and saves: what a friend took or put since the save stays theirs; what we put and they took, both have")
+{
+	Looting s{ 10, 5 };
+	auto       save = s.Saves(s.us);
+	s.Takes(s.us, 3);
+	s.Takes(s.them, 4);
+	s.Puts(s.them, 1);
+	s.Loads(s.us, save);
+	CHECK(s.us.world.chest == 7);  // 10 less their 4, and their 1
+	CHECK(s.Same());
+	CHECK(s.All() == 20);
+	// Our put, taken by them before the load: ours again from the save, theirs by their hand (as with dropped items).
+	Looting t{ 0, 5 };
+	save = t.Saves(t.us);
+	t.Puts(t.us, 5);
+	t.Takes(t.them, 5);
+	t.Loads(t.us, save);
+	CHECK(t.us.world.bags == 5);
+	CHECK(t.them.world.bags == 10);
+	CHECK(t.us.world.chest == 0);
+	CHECK(t.Same());
+}
+
+TEST("loot and saves: a friend who emptied the chest after our take did not empty it of what the save gives back")
+{
+	Looting s{ 10, 0 };
+	const auto save = s.Saves(s.us);
+	s.Takes(s.us, 6);
+	s.Takes(s.them, 4);
+	s.SaysEmpty(s.them);
+	s.Loads(s.us, save);
+	CHECK(s.us.world.chest == 6);
+	CHECK(s.Same());
+	CHECK(s.All() == 10);
+	s.Takes(s.them, 6);  // theirs now: this time it is empty here too
+	CHECK(s.SaysEmpty(s.them));  // said once more: it held something again
+	CHECK(s.us.world.chest == 0);
+	CHECK(s.All() == 10);
+}
+
+TEST("loot and saves: loaded again and again, an older save and a newer one, nothing is told twice")
+{
+	Looting s{ 10, 0 };
+	const auto older = s.Saves(s.us);
+	s.Takes(s.us, 4);
+	const auto newer = s.Saves(s.us);
+	for (int i = 0; i < 3; ++i) {
+		s.Loads(s.us, older);
+		CHECK(s.us.told.size() == (i == 0 ? 1u : 0u));  // the opposite is in the log: the sum from there is nothing
+		CHECK(s.us.world.chest == 10);
+		CHECK(s.us.world.bags == 0);
+		CHECK(s.Same());
+	}
+	s.Loads(s.us, newer);  // it holds the take, and lacks what was told since: that is taken back in turn
+	CHECK(s.us.world.bags == 4);
+	CHECK(s.us.world.chest == 6);
+	CHECK(s.Same());
+	s.Loads(s.us, older);
+	CHECK(s.us.world.chest == 10);
+	CHECK(s.Same());
+	// Two loads in a row, the second before what the first had undone was told.
+	s.Takes(s.us, 1);
+	s.Reads(s.us, older);
+	s.us.ledger.Begin();
+	s.Answers(s.us, s.Asks(s.us));
+	s.Loads(s.us, older);
+	CHECK(s.us.world.chest == 10);
+	CHECK(s.Same());
+	// ... and before the first one's catch-up came.
+	s.Takes(s.us, 2);
+	s.Reads(s.us, older);
+	s.us.ledger.Begin();
+	REQUIRE(s.us.ledger.AskDue());
+	s.Loads(s.us, older);
+	CHECK(s.us.world.chest == 10);
+	CHECK(s.Same());
+	CHECK(s.All() == 10);
+}
+
+TEST("loot and saves: joined again with an older save, and with none of this session")
+{
+	Looting s{ 10, 0 };
+	const auto save = s.Saves(s.us);
+	s.Takes(s.us, 4);
+	s.us.ledger.Disconnected();
+	s.Reads(s.us, save);  // played alone from it
+	s.Joins(s.us);
+	CHECK(s.us.world.chest == 10);
+	CHECK(s.Same());
+	// The game started anew in between: no move is out by its tag.
+	s.Takes(s.us, 3);
+	Looting::Restarts(s.us);
+	s.Reads(s.us, save);
+	s.Joins(s.us);
+	CHECK(s.us.world.chest == 10);
+	CHECK(s.Same());
+	// A world that never was in a session, or was in another one: every move of ours is one it lacks.
+	s.Takes(s.us, 5);
+	s.Loads(s.us, { .chest = 10, .bags = 1, .mark = { .logId = 3, .next = 40 } });
+	CHECK(s.us.world.chest == 10);
+	CHECK(s.us.world.bags == 1);
+	CHECK(s.Same());
+	s.Takes(s.them, 2);  // that session's number is none of this one's: a friend's low number is news here
+	s.Takes(s.us, 5);
+	s.Loads(s.us, { .chest = 10, .bags = 1, .mark = { .logId = 3, .next = 40 } });
+	CHECK(s.us.world.chest == 8);
+	CHECK(s.us.world.bags == 1);
+	CHECK(s.Same());
+	CHECK(s.us.ledger.Saved().next == s.log.Next());
+}
+
+TEST("loot and saves: in a new session the log has none of ours, and nothing is told")
+{
+	Looting s{ 10, 0 };
+	s.Takes(s.us, 4);
+	const auto save = s.Saves(s.us);
+	s.log.Restart(78);
+	s.Reads(s.us, save);
+	s.Joins(s.us);
+	CHECK(s.us.told.empty());
+	CHECK(s.us.world.chest == 6);
+	CHECK(s.us.world.bags == 4);
+}
+
+TEST("loot and saves: a save made while our move was on its way holds it; so does our world when its echo was lost")
+{
+	Looting s{ 10, 0 };
+	s.lostOnTheWay = true;
+	s.Takes(s.us, 4);
+	const auto save = s.Saves(s.us);
+	CHECK(s.us.ledger.StillOut().size() == 1);
+	CHECK(save.mark.next == 1);
+	s.lostOnTheWay = false;
+	s.Joins(s.them);
+	CHECK(s.them.world.chest == 6);
+	for (int i = 0; i < 2; ++i) {  // each time that save is loaded in this run of the game
+		s.Loads(s.us, save);
+		CHECK(s.us.told.empty());
+		CHECK(s.us.world.chest == 6);
+		CHECK(s.us.world.bags == 4);
+		CHECK(s.Same());
+	}
+	// The connection lost with the echo, joined again long after: the world holds the move still.
+	s.lostOnTheWay = true;
+	s.Takes(s.us, 1);
+	s.lostOnTheWay = false;
+	s.us.ledger.Disconnected();
+	s.Joins(s.them);
+	s.us.ledger.Begin();
+	s.us.ledger.Expire(T0 + 10min);
+	CHECK(s.us.ledger.Out() == 0);
+	CHECK(s.us.ledger.Lost() == 1);
+	s.CatchesUp(s.us);
+	CHECK(s.us.told.empty());
+	CHECK(s.us.world.chest == 5);
+	CHECK(s.Same());
+	CHECK(s.All() == 10);
+}
+
+TEST("loot and saves: a save with our move on its way, loaded once the game was started anew: nothing is lost, though it may be there twice")
+{
+	for (const bool arrived : { true, false }) {
+		// A take: in the save's bags.
+		Looting s{ 10, 0 };
+		s.lostOnTheWay = true;
+		s.busy = !arrived;
+		s.Takes(s.us, 4);
+		auto save = s.Saves(s.us);
+		s.lostOnTheWay = s.busy = false;
+		s.Joins(s.them);
+		Looting::Restarts(s.us);
+		s.Loads(s.us, save);
+		CHECK(s.us.world.bags == 4);
+		CHECK(s.us.world.chest == 6);
+		CHECK(s.them.world.chest == 10);
+		// All of it taken: our copy has none, so there is nothing to give back, and it is there once.
+		Looting all{ 10, 0 };
+		all.lostOnTheWay = true;
+		all.busy = !arrived;
+		all.Takes(all.us, 10);
+		save = all.Saves(all.us);
+		all.lostOnTheWay = all.busy = false;
+		all.Joins(all.them);
+		Looting::Restarts(all.us);
+		all.Loads(all.us, save);
+		CHECK(all.us.world.bags == 10);
+		CHECK(all.them.world.chest == (arrived ? 0 : 10));
+		// A put: in the save's chest, and it stays there.
+		Looting t{ 0, 5 };
+		t.lostOnTheWay = true;
+		t.busy = !arrived;
+		t.Puts(t.us, 5);
+		save = t.Saves(t.us);
+		t.lostOnTheWay = t.busy = false;
+		t.Joins(t.them);
+		Looting::Restarts(t.us);
+		t.Loads(t.us, save);
+		CHECK(t.us.world.bags == 0);
+		CHECK(t.us.world.chest == 5);
+	}
+}
+
+TEST("loot saves: a save's page is found by its name with folder, .ess and any case, is the newest of that name, and only for the ledger it had")
+{
+	SaveBook           book;
+	const Ledger::Mark mark{ .logId = 5, .next = 9 };
+	CHECK(!book.Of("Quicksave0", mark));
+	book.Note("Quicksave0", mark, { Take(0xA, 0xF, 3) });
+	REQUIRE(book.Of("C:\\Saves\\quicksave0.ESS", mark));
+	CHECK(book.Of("Quicksave0", mark)->size() == 1);
+	CHECK(!book.Of("Quicksave0", { .logId = 5, .next = 10 }));  // another file has that name now
+	CHECK(!book.Of("Quicksave", mark));
+	book.Note("QUICKSAVE0", mark, {});
+	REQUIRE(book.Of("Quicksave0", mark));
+	CHECK(book.Of("Quicksave0", mark)->empty());
+	CHECK(book.Size() == 1);
+	book.Note("", mark, { Take(0xA, 0xF, 3) });  // no name: nothing to find it by
+	CHECK(!book.Of("", mark));
+	for (std::size_t i = 0; i < SaveBook::MAX_SAVES; ++i) {
+		book.Note(std::format("Save{}", i), mark, {});
+	}
+	CHECK(book.Size() == SaveBook::MAX_SAVES);
+	CHECK(!book.Of("Quicksave0", mark));  // the oldest goes
+	CHECK(book.Of("Save0", mark));
+}
+
+TEST("loot and saves: out of a living person's pockets and into them, taken back by the same kinds")
+{
+	Looting s{ 6, 3 };
+	const auto save = s.Saves(s.us);
+	s.Takes(s.us, 2, LootEntry::kPick);
+	s.Loads(s.us, save);
+	REQUIRE(s.us.told.size() == 1);
+	CHECK(s.us.told[0].kind == LootEntry::kPlant);
+	CHECK(s.us.told[0].count == 2);
+	CHECK(s.Same());
+	s.Puts(s.us, 3, LootEntry::kPlant);
+	s.Loads(s.us, save);
+	REQUIRE(s.us.told.size() == 1);
+	CHECK(s.us.told[0].kind == LootEntry::kPick);
+	CHECK(s.us.told[0].count == 3);
+	CHECK(s.us.world.chest == 6);
+	CHECK(s.Same());
+}
+
+TEST("loot and saves: stolen goods a load takes back out of the others' games go back as stolen from the same")
+{
+	constexpr std::uint32_t INN = 0x35D44;
+	Looting                 s{ 6, 3 };
+	const auto              save = s.Saves(s.us);
+	s.us.world.chest -= 2;
+	s.us.world.bags += 2;
+	s.Goes(s.us, { .holderId = Looting::CHEST, .itemId = Looting::ITEM, .count = 2, .stolenFrom = INN, .kind = LootEntry::kTake });
+	s.Loads(s.us, save);
+	REQUIRE(s.us.told.size() == 1);
+	CHECK(s.us.told[0].kind == LootEntry::kPut);
+	CHECK(s.us.told[0].count == 2);
+	CHECK(s.us.told[0].stolenFrom == INN);
+	CHECK(s.Same());
+}
+
+TEST("loot and saves: of one stolen arrow and nine clean ones a load takes back, one comes back stolen")
+{
+	constexpr std::uint32_t INN = 0x35D44;
+	constexpr std::uint32_t SMITH = 0x13475;
+	const auto take = [](Looting& a_s, std::uint32_t a_count, std::uint32_t a_from) {
+		a_s.us.world.chest -= static_cast<int>(a_count);
+		a_s.us.world.bags += static_cast<int>(a_count);
+		a_s.Goes(a_s.us, { .holderId = Looting::CHEST, .itemId = Looting::ITEM, .count = a_count, .stolenFrom = a_from, .kind = LootEntry::kTake });
+	};
+	{
+		Looting    s{ 12, 0 };
+		const auto save = s.Saves(s.us);
+		take(s, 1, INN);
+		take(s, 9, 0);
+		s.Loads(s.us, save);
+		REQUIRE(s.us.told.size() == 2);
+		CHECK(s.us.told[0].kind == LootEntry::kPut);
+		CHECK(s.us.told[0].count == 9);
+		CHECK(s.us.told[0].stolenFrom == 0);
+		CHECK(s.us.told[1].kind == LootEntry::kPut);
+		CHECK(s.us.told[1].count == 1);
+		CHECK(s.us.told[1].stolenFrom == INN);
+		CHECK(s.Same());
+	}
+	{
+		// Two owners' goods go back to each.
+		Looting    s{ 12, 0 };
+		const auto save = s.Saves(s.us);
+		take(s, 2, INN);
+		take(s, 3, SMITH);
+		s.Loads(s.us, save);
+		REQUIRE(s.us.told.size() == 2);
+		CHECK(s.us.told[0].count == 3);
+		CHECK(s.us.told[0].stolenFrom == SMITH);
+		CHECK(s.us.told[1].count == 2);
+		CHECK(s.us.told[1].stolenFrom == INN);
+		CHECK(s.Same());
+	}
+	{
+		// Stolen ones taken, clean ones put in their place: as many as before, and not the same.
+		Looting    s{ 6, 4 };
+		const auto save = s.Saves(s.us);
+		take(s, 4, INN);
+		s.Puts(s.us, 4);
+		s.Loads(s.us, save);
+		REQUIRE(s.us.told.size() == 2);
+		CHECK(s.us.told[0].kind == LootEntry::kPut);
+		CHECK(s.us.told[0].stolenFrom == INN);
+		CHECK(s.us.told[1].kind == LootEntry::kTake);
+		CHECK(s.us.told[1].stolenFrom == 0);
+		CHECK(s.Same());
+	}
+}
+
+TEST("loot and saves: a friend who takes the stolen goods we had put in leaves the clean ones to be taken back")
+{
+	constexpr std::uint32_t INN = 0x35D44;
+	Looting                 s{ 0, 8 };
+	const auto              save = s.Saves(s.us);
+	for (const auto from : { INN, 0u }) {
+		s.us.world.chest += 3;
+		s.us.world.bags -= 3;
+		s.Goes(s.us, { .holderId = Looting::CHEST, .itemId = Looting::ITEM, .count = 3, .stolenFrom = from, .kind = LootEntry::kPut });
+	}
+	s.them.world.chest -= 3;
+	s.them.world.bags += 3;
+	s.Goes(s.them, { .holderId = Looting::CHEST, .itemId = Looting::ITEM, .count = 3, .stolenFrom = INN, .kind = LootEntry::kTake });
+	s.Loads(s.us, save);
+	REQUIRE(s.us.told.size() == 1);
+	CHECK(s.us.told[0].kind == LootEntry::kTake);
+	CHECK(s.us.told[0].count == 3);
+	CHECK(s.us.told[0].stolenFrom == 0);
+	CHECK(s.Same());
+}
+
+TEST("loot and saves: a taking back the session refuses is over: nothing moves in the ledger, and it is not told again")
+{
+	Looting s{ 10, 0 };
+	const auto save = s.Saves(s.us);
+	s.Takes(s.us, 4);
+	s.Reads(s.us, save);
+	s.us.ledger.Begin();
+	s.Answers(s.us, s.Asks(s.us));
+	const auto told = s.us.ledger.TakeBack();
+	REQUIRE(told.size() == 1);
+	const auto mark = s.us.ledger.Saved();
+	auto       refused = s.us.ledger.Sent(told[0], T0);
+	CHECK(s.us.ledger.Out() == 1);
+	refused.answer = LootEntry::kRefused;
+	LootEntry sent;
+	CHECK(s.us.ledger.Answered(refused, sent) == Ledger::Mine::kNow);
+	CHECK(s.us.ledger.Out() == 0);
+	CHECK(s.us.ledger.Saved() == mark);
+	CHECK(s.us.ledger.TakeBack().empty());
+	CHECK(s.us.world.chest == 10);
+}
+
+TEST("loot and saves: what a friend puts into the chest after taking what we had put there stays")
+{
+	Looting s{ 0, 5 };
+	const auto save = s.Saves(s.us);
+	s.Puts(s.us, 5);
+	s.Takes(s.them, 5);
+	s.Puts(s.them, 2);
+	s.Loads(s.us, save);
+	CHECK(s.us.told.empty());
+	CHECK(s.us.world.chest == 2);
+	CHECK(s.Same());
+	CHECK(s.us.world.bags == 5);
+}
+
+TEST("loot and saves: what we take before the catch-up is done is told after what the load undid")
+{
+	enum class Then
+	{
+		kSent,
+		kBusy,   // answered busy, and sent again
+		kSaved,  // a save between, and that loaded
+	};
+	for (const auto then : { Then::kSent, Then::kBusy, Then::kSaved }) {
+		Looting    s{ 10, 0 };
+		const auto save = s.Saves(s.us);
+		s.Takes(s.us, 4);
+		s.Reads(s.us, save);
+		s.us.ledger.Begin();
+		const auto ask = s.Asks(s.us);
+		s.Takes(s.us, 10);
+		s.Flushes(s.us);
+		CHECK(s.them.world.chest == 6);  // not told yet
+		s.Answers(s.us, ask);
+		if (then == Then::kBusy) {
+			s.busy = true;
+			s.Flushes(s.us);
+			s.busy = false;
+			CHECK(s.them.world.chest == 6);
+			s.now += Ledger::AGAIN_AFTER;
+		} else if (then == Then::kSaved) {
+			const auto between = s.Saves(s.us);
+			s.Loads(s.us, between);
+		}
+		s.Flushes(s.us);
+		CHECK(s.us.world.chest == 0);
+		CHECK(s.Same());
+		CHECK(s.All() == 10);
+	}
+}
+
+TEST("loot and saves: a save made while a load's catch-up is coming, or before what it undid was told, loses none of it")
+{
+	for (const bool done : { false, true }) {
+		for (const bool atOnce : { false, true }) {
+			Looting s{ 10, 0 };
+			const auto save = s.Saves(s.us);
+			s.Takes(s.us, 4);
+			s.Reads(s.us, save);
+			s.us.ledger.Begin();
+			const auto ask = s.Asks(s.us);
+			if (done) {
+				s.Answers(s.us, ask);
+			}
+			const auto between = s.Saves(s.us);
+			if (!atOnce) {
+				if (!done) {
+					s.Answers(s.us, ask);
+				}
+				s.Flushes(s.us);
+				CHECK(s.Same());
+			}
+			s.Loads(s.us, between);
+			CHECK(s.us.world.chest == 10);
+			CHECK(s.us.world.bags == 0);
+			CHECK(s.Same());
+		}
+	}
+}
+
+TEST("loot and saves: a friend emptied the chest before our take, and our game heard it only with the load: what we took is still there")
+{
+	Looting s{ 10, 0 };
+	s.them.world.chest = 4;  // their game's roll
+	const auto save = s.Saves(s.us);
+	s.lostOnTheWay = true;
+	s.Takes(s.them, 4);
+	CHECK(s.SaysEmpty(s.them));
+	s.Takes(s.us, 10);
+	s.lostOnTheWay = false;
+	s.Loads(s.us, save);
+	CHECK(s.us.world.chest == 6);
+	CHECK(s.us.world.bags == 0);
+	CHECK(s.Same());
+	CHECK(s.All() == 10);
+}
+
+TEST("loot and saves: a friend and we took the last of it before either heard the other: a load gives nothing back that they have")
+{
+	for (const int ours : { 10, 4 }) {
+		Looting    s{ 10, 0 };
+		const auto save = s.Saves(s.us);
+		s.lostOnTheWay = true;
+		s.Takes(s.them, 10);
+		s.Takes(s.us, ours);
+		s.lostOnTheWay = false;
+		s.Loads(s.us, save);
+		CHECK(s.us.told.empty());
+		CHECK(s.us.world.chest == 0);
+		CHECK(s.Same());
+		CHECK(s.All() == 10);
+	}
+	// They took a part, so our take found the rest.
+	Looting    s{ 10, 0 };
+	const auto save = s.Saves(s.us);
+	s.lostOnTheWay = true;
+	s.Takes(s.them, 7);
+	s.Takes(s.us, 10);
+	s.them.world.chest = 0;  // what the session made of ours in their copy
+	s.lostOnTheWay = false;
+	s.Reads(s.us, save);
+	s.us.ledger.Begin();
+	const auto ask = s.Asks(s.us);
+	s.Takes(s.us, 2);  // and two again before the catch-up is done
+	s.Answers(s.us, ask);
+	s.Flushes(s.us);
+	CHECK(s.us.told.size() == 1);
+	CHECK(s.us.world.chest == 1);
+	CHECK(s.Same());
+	CHECK(s.All() == 10);
+}
+
+TEST("loot and saves: the games' rolls differ, and a friend took more after our take than our copy had: no more is told back than there is here")
+{
+	Looting s{ 4, 0 };
+	s.them.world.chest = 10;
+	const auto save = s.Saves(s.us);
+	s.Takes(s.us, 4);
+	s.Takes(s.them, 6);
+	CHECK(s.them.world.chest == 0);
+	s.Loads(s.us, save);
+	CHECK(s.us.told.empty());
+	CHECK(s.us.world.chest == 0);
+	CHECK(s.Same());
+}
+
+TEST("loot and saves: a friend took the last of our put just before our taking back came: loaded once more, nothing is told")
+{
+	Looting    s{ 0, 5 };
+	const auto save = s.Saves(s.us);
+	s.Puts(s.us, 5);
+	s.Takes(s.them, 3);
+	s.Reads(s.us, save);
+	s.us.ledger.Begin();
+	s.Answers(s.us, s.Asks(s.us));
+	s.Takes(s.them, 2);
+	s.Flushes(s.us);
+	CHECK(s.us.told.size() == 1);
+	CHECK(s.Same());
+	s.Loads(s.us, save);
+	CHECK(s.us.told.empty());
+	CHECK(s.us.world.chest == 0);
+	CHECK(s.Same());
+}
+
+TEST("loot and saves: an enemy we killed after the save is alive again: what a friend took from its body is gone from it once it dies again")
+{
+	Looting s{ 0, 0 };
+	s.us.world.alive = s.them.world.alive = true;
+	const auto save = s.Saves(s.us);
+	Looting::Dies(s.us, 3);
+	Looting::Dies(s.them, 3);
+	s.Takes(s.them, 1);
+	s.Takes(s.us, 2);
+	CHECK(s.them.world.chest == 0);
+	s.Loads(s.us, save);  // we died in that fight
+	CHECK(s.us.world.waiting.size() == 1);
+	CHECK(s.them.world.chest == 2);  // ours, back in their body of it
+	Looting::Dies(s.us, 3);
+	CHECK(s.us.world.chest == 2);
+	CHECK(s.Same());
+	CHECK(s.All() == 3);
+}
+
+TEST("loot rules: what a holder has is counted where its place is loaded, never on an actor alive here")
+{
+	const Holder chest{ .kind = HolderKind::kContainer };
+	const Holder living{ .kind = HolderKind::kActor };
+	const Holder body{ .kind = HolderKind::kActor, .dead = true };
+	CHECK(Countable(true, chest));
+	CHECK(Countable(true, body));
+	CHECK(!Countable(true, living));
+	CHECK(!Countable(false, chest));
+	CHECK(!Countable(false, body));
+}
+
+TEST("loot and saves: a chest whose place is not loaded as the catch-up ends: our whole take is told")
+{
+	Looting    s{ 10, 0 };
+	const auto save = s.Saves(s.us);
+	s.Takes(s.us, 4);
+	s.loaded = false;
+	s.Loads(s.us, save);
+	CHECK(s.us.told.size() == 1);
+	CHECK(s.us.world.chest == 10);
+	CHECK(s.Same());
+}
+
+TEST("loot and saves: what we put there while the catch-up is coming stays, whatever a friend emptied before")
+{
+	Looting    s{ 10, 5 };
+	const auto save = s.Saves(s.us);
+	s.lostOnTheWay = true;
+	s.Takes(s.them, 10);
+	CHECK(s.SaysEmpty(s.them));
+	s.lostOnTheWay = false;
+	s.Reads(s.us, save);
+	s.us.ledger.Begin();
+	const auto ask = s.Asks(s.us);
+	s.Puts(s.us, 5);
+	s.Answers(s.us, ask);
+	s.Flushes(s.us);
+	CHECK(s.us.world.chest == 5);
+	CHECK(s.us.world.bags == 0);
+	CHECK(s.Same());
+	CHECK(s.All() == 20);
+	// Their game's roll was more than ours, and they took it all: not out of what we put in.
+	Looting t{ 4, 5 };
+	t.them.world.chest = 10;
+	t.lostOnTheWay = true;
+	t.Takes(t.them, 10);
+	t.lostOnTheWay = false;
+	t.us.ledger.Begin();
+	const auto again = t.Asks(t.us);
+	t.Puts(t.us, 5);
+	t.Answers(t.us, again);
+	t.Flushes(t.us);
+	CHECK(t.us.world.chest == 5);
+	CHECK(t.Same());
+}
+
+TEST("loot and saves: the connection lost with a move waiting, or with what a load undid not told yet: told once we are back in that session")
+{
+	Looting    s{ 10, 0 };
+	const auto save = s.Saves(s.us);
+	s.us.ledger.Begin();
+	(void)s.Asks(s.us);
+	s.Takes(s.us, 4);  // waits for the catch-up, which never comes
+	CHECK(s.them.world.chest == 10);
+	s.Joins(s.us);
+	CHECK(s.us.world.chest == 6);
+	CHECK(s.Same());
+	s.Reads(s.us, save);
+	s.us.ledger.Begin();
+	s.Answers(s.us, s.Asks(s.us));
+	s.Joins(s.us);  // back before a frame told it
+	CHECK(s.us.world.chest == 10);
+	CHECK(s.Same());
+	CHECK(s.All() == 10);
+}
+
+TEST("loot and saves: a move answered busy is the save's, whether it was answered before the save or after")
+{
+	for (const bool before : { false, true }) {
+		for (const bool resent : { false, true }) {
+			Looting s{ 10, 0 };
+			auto    save = s.Saves(s.us);
+			if (before) {
+				s.busy = true;
+				s.Takes(s.us, 4);
+				s.busy = false;
+				save = s.Saves(s.us);
+			} else {
+				// Out at the save, answered after it.
+				s.us.world.chest -= 4;
+				s.us.world.bags += 4;
+				auto move = s.us.ledger.Sent({ .holderId = Looting::CHEST, .itemId = Looting::ITEM, .count = 4, .kind = LootEntry::kTake }, s.now);
+				save = s.Saves(s.us);
+				move.answer = LootEntry::kBusy;
+				LootEntry sent;
+				CHECK(s.us.ledger.Answered(move, sent, s.now) == Ledger::Mine::kNow);
+			}
+			CHECK(s.us.ledger.StillOut().size() == 1);
+			CHECK(s.them.world.chest == 10);
+			if (resent) {
+				s.now += Ledger::AGAIN_AFTER;
+				s.Flushes(s.us);
+				CHECK(s.them.world.chest == 6);
+			}  // else loaded before it went again: the save's page has it sent
+			s.Loads(s.us, save);
+			CHECK(s.us.told.empty());
+			CHECK(s.us.world.chest == 6);
+			CHECK(s.us.world.bags == 4);
+			CHECK(s.Same());
+		}
+	}
+}
+
+TEST("loot and saves: a save whose ledger can't be read undoes none of our moves; a session's end forgets what was not told yet")
+{
+	Looting s{ 10, 0 };
+	s.Takes(s.us, 4);
+	const auto save = s.Saves(s.us);
+	Looting::Restarts(s.us);
+	s.Reads(s.us, { .chest = save.chest, .bags = save.bags }, false);
+	s.us.ledger.Begin();
+	s.CatchesUp(s.us);
+	CHECK(s.us.told.empty());
+	CHECK(s.us.world.bags == 4);
+	CHECK(s.Same());
+	// The connection lost between a catch-up and the telling, and then another session.
+	Looting    t{ 10, 0 };
+	const auto older = t.Saves(t.us);
+	t.Takes(t.us, 4);
+	t.Reads(t.us, older);
+	t.us.ledger.Begin();
+	t.Answers(t.us, t.Asks(t.us));
+	CHECK(t.us.ledger.TakesUndone(Looting::CHEST, 0));
+	t.log.Restart(78);
+	t.Joins(t.us);
+	CHECK(t.us.told.empty());
+	CHECK(t.log.Next() == 1);
+}
+
+TEST("loot and saves: a spawn's body keeps its spawner's name, holders and items apart, and a sum past what one move carries goes in several")
+{
+	Ledger ledger;
+	ledger.Loaded({ .logId = 5, .next = 1 });
+	ledger.Begin();
+	const auto ask = ledger.AskDue();
+	REQUIRE(ask);
+	auto body = Take(0xFF000801, 0xF, 7);
+	body.spawner = 2;
+	auto own = body;
+	own.spawner = 1;
+	std::uint32_t n = 0;
+	for (const auto& move : { body, own, Take(0x1A332, 0x12EB7, 1), Put(0x1A333, 0xF, Protocol::MAX_LOOT_COUNT), Put(0x1A333, 0xF, 5), Emptied(0x1A332, 1) }) {
+		CHECK(ledger.Take(Numbered(move, ++n, 1), ask->ask, 1) == Ledger::Heard::kUndone);
+	}
+	CHECK(ledger.TakesUndone(0xFF000801, 2));
+	CHECK(!ledger.TakesUndone(0xFF000801, 3));
+	CHECK(!ledger.TakesUndone(0x1A333, 0));  // a put undone: nothing more is there
+	CHECK(ledger.CaughtUp({ .ask = ask->ask, .logId = 5, .from = 1, .next = n + 1 }));
+	const auto told = ledger.TakeBack();
+	REQUIRE(told.size() == 5);
+	CHECK(told[0] == Put(0x1A332, 0x12EB7, 1));
+	CHECK(told[1] == Take(0x1A333, 0xF, Protocol::MAX_LOOT_COUNT));
+	CHECK(told[2] == Take(0x1A333, 0xF, 5));
+	auto back = Put(0xFF000801, 0xF, 7);
+	back.spawner = 1;
+	CHECK(told[3] == back);
+	back.spawner = 2;
+	CHECK(told[4] == back);
+	CHECK(!ledger.TakesUndone(0xFF000801, 2));
 }
 
 // ---- moves that wait ----------------------------------------------------------------------------------------------
@@ -1025,17 +2023,28 @@ TEST("loot marker: said once each time our take leaves the holder holding nothin
 	CHECK(watch.AfterTake(0xB, false));
 }
 
-TEST("loot again: a move answered busy goes again AGAIN_AFTER later, as it was, without the answer")
+TEST("loot again: a move answered busy goes again AGAIN_AFTER later, as it was with its tag, and the moves after it wait behind it")
 {
-	Again again;
-	auto  busy = Take(0xA, 0xF, 3);
+	Ledger     ledger;
+	const auto first = ledger.Sent(Take(0xA, 0xF, 3), T0);
+	const auto second = ledger.Sent(Put(0xA, 0xF, 1), T0);
+	CHECK(ledger.Unsent() == 0);
+	CHECK(ledger.Due(T0 + 1h).empty());
+	auto busy = first;
 	busy.answer = LootEntry::kBusy;
-	again.Add(busy, T0);
-	CHECK(again.Due(T0).empty());
-	const auto due = again.Due(T0 + Again::AGAIN_AFTER);
-	REQUIRE(due.size() == 1);
-	CHECK(due[0] == Take(0xA, 0xF, 3));
-	CHECK(again.Size() == 0);
+	LootEntry sent;
+	CHECK(ledger.Answered(busy, sent, T0) == Ledger::Mine::kNow);
+	(void)ledger.Sent(Take(0xB, 0xF, 2), T0, true);  // read at a save meanwhile
+	CHECK(ledger.Due(T0).empty());
+	CHECK(ledger.Unsent() == 2);
+	const auto due = ledger.Due(T0 + Ledger::AGAIN_AFTER);
+	REQUIRE(due.size() == 2);
+	CHECK(due[0] == first);
+	CHECK(due[1].holderId == 0xB);
+	CHECK(due[1].tag != 0);
+	CHECK(ledger.Unsent() == 0);
+	CHECK(ledger.Out() == 3);
+	CHECK(ledger.Take(Numbered(second, 1, 1), 0, 1) == Ledger::Heard::kOwn);
 }
 
 TEST("loot: what is picked from a living person's pockets is the session's, and made while they live")

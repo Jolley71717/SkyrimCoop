@@ -23,14 +23,15 @@
 // was in still goes, for every message carrying forms today:
 // - a place (a player state's cell and worldspace, as a pair) becomes "nowhere this game has" (both 0), so the reader
 //   shows no one there rather than someone in the wrong cell;
-// - an entry of a list is left out: a worn item, a head part of a face;
-// - a detail becomes 0, which the message reads as none: a race (the stand-in falls back to a race every game has), a
+// - an entry of a list is left out: an NPC's worn item, a head part of a face; a player's worn item becomes 0 with the
+//   slots it covers kept, so the stand-in wears something there (StandInRules::InsteadOf);
+// - a detail becomes 0, which the message reads as none: a race (the stand-in takes the race that one has its face from, if this game has it, or one every game has), a
 //   face's hair colour, complexion or skin (the stand-in keeps its preset's); a clock's worldspace and weather (a weather of a worldspace with none goes with it: nothing is forced from it);
 // - the reference a door's state or a mechanism's use is about becomes 0, which no game applies and the server keeps
 //   nothing of: a door of a plugin some game lacks is that game's own;
 // - an entry of a quest batch whose quest has no ID is left out (a mod's quest some game lacks is that game's own); a
 //   batch left with no entry is not sent at all (kDrop), as it could not be read;
-// - a quest's run (kQuestRun, kRemoteQuestRun) whose quest has no ID is not sent (kDrop); a reference or a location one
+// - a quest's run (kQuestRun, kRemoteQuestRun, a friend's kFriendRun; its answer too) whose quest has no ID is not sent (kDrop); a reference or a location one
 //   of its aliases holds that has none becomes kUnknown (no form: that game keeps its own pick in that alias);
 // - a move of loot the session passes on (kRemoteLoot) whose holder or item has no ID is left out (a mod's chest or
 //   item some game lacks is that game's own), a batch left with none dropped; in a game's own moves going out (kLoot) and
@@ -49,10 +50,24 @@
 //   the mechanism becomes 0, and a batch left with no effect is not sent (kDrop).
 // - a pickup (kPickups, kRemotePickups) whose reference or base has no ID on the other side is left out (a mod's item or
 //   plant some game lacks is that game's own), and a batch left with none is not sent (kDrop).
-// - a trap (kTraps, kRemoteTraps) whose reference or base has no ID on the other side is left out (a mod's trap some game
+// - a door's or a trap's cell (RefState::cell, Trap::cell) with no ID on the other side is none (0) there: the word stands.
+// - a door of the host's record (kHostRefs) whose reference has none is left out, and a batch left with none is not sent.
+// - a trap (kTraps, kRemoteTraps, kHostTraps) whose reference or base has no ID on the other side is left out (a mod's trap some game
 //   lacks is that game's own), and a batch left with none is not sent (kDrop).
+// - a ping (kPing) at a thing with no ID on the other side is one at the spot it was at; a waypoint (kWaypoint) in a
+//   worldspace with none is no waypoint there;
 // - a quest's reward (kQuestReward, kRemoteQuestReward) whose quest or item has none is not sent (kDrop): that game's
 //   players get nothing of it, never another item.
+// - an encounter zone's level (kZoneLevels) or a levelled NPC's roll (kRolls, kSessionRolls) whose zone or reference has no
+//   ID on the other side is left out; a roll whose pick or original has none keeps the reference with 0 there (that game
+//   lacks the enemy the others met: its own roll stands).
+// - a gift of a quest's object (kQuestGifts, kRemoteQuestGifts) whose quest, item or placed thing has none is left out, and
+//   a message left with none is not sent; the object that gave it is a detail;
+// - what a mod's quest looks like (kQuestPlan) whose quest has no ID on the other side is left out, and a message left with
+//   none is not sent (kDrop).
+// - a co-op rule (kQuestRules) whose quest has no ID on the other side is left out; a message left with none is not sent
+//   (kDrop) unless it begins the set.
+// - an NPC's form or hover (kNpcRace, kHover) whose NPC or new race has none is not sent (kDrop): it stays as it is there.
 // A runtime form (FF, FormIds::IsRuntime: made by one game as it ran) has no ID in any other game, so it is skipped the
 // same way, both ways, whatever the two load orders; the sender sends the plugin form it was made from instead where it
 // has one (FormIds::Shareable), and a receiver never looks one up.
@@ -134,14 +149,24 @@ namespace FormTranslate
 		case MT::kSlowTimes:
 		case MT::kMadeEffects:
 		case MT::kLooks:
+		case MT::kHover:
+		case MT::kNpcRace:
 		case MT::kAllies:
 		case MT::kPlayerHits:
+		case MT::kNpcMinds:
+		case MT::kDragonAttacks:
+		case MT::kDragonStandDown:
+		case MT::kDragonsUp:
+		case MT::kNpcChanged:
 		case MT::kNpcMades:
 		case MT::kKnocks:
 		case MT::kPlayerStatus:
 		case MT::kRemoteStatus:
 		case MT::kMapMarkers:
 		case MT::kTrip:
+		case MT::kBring:
+		case MT::kPing:
+		case MT::kWaypoint:
 		case MT::kObjectHolds:
 		case MT::kObjectRests:
 		case MT::kBodies:
@@ -159,10 +184,29 @@ namespace FormTranslate
 		case MT::kRemotePickups:
 		case MT::kTraps:
 		case MT::kRemoteTraps:
+		case MT::kTriggersDone:
+		case MT::kHostTriggers:
+		case MT::kHostRefs:
+		case MT::kHostTraps:
+		case MT::kHostForgot:
 		case MT::kQuestReward:
 		case MT::kRemoteQuestReward:
+		case MT::kCrimeNews:
+		case MT::kRemoteCrimeNews:
+		case MT::kZoneLevels:
+		case MT::kRolls:
+		case MT::kSessionRolls:
+		case MT::kQuestGifts:
+		case MT::kRemoteQuestGifts:
+		case MT::kQuestPlan:
+		case MT::kQuestRules:
+		case MT::kFriendRun:
+		case MT::kFriendRunAnswer:
 			return true;
 		case MT::kClaimDrop:  // drop numbers, no forms
+		case MT::kChat:  // a player's words, and numbers
+		case MT::kRemoteChat:
+		case MT::kChatRefused:
 		case MT::kDropGone:
 		case MT::kDropRecord:
 		case MT::kAskLoot:  // a ledger: numbers, no forms
@@ -175,6 +219,16 @@ namespace FormTranslate
 		case MT::kHeartbeat:
 		case MT::kHeartbeatAck:
 		case MT::kPluginTable:
+		case MT::kPlayerMods:
+		case MT::kHostCommand:
+		case MT::kRemoved:
+		case MT::kHostInfo:
+		case MT::kJoinRule:
+		case MT::kJoinWait:
+		case MT::kJoinRequests:
+		case MT::kJoinAnswer:
+		case MT::kRules:
+		case MT::kBlowDamage:
 		case MT::kAskRefStates:
 		case MT::kAskQuests:
 		case MT::kQuestReset:
@@ -183,10 +237,21 @@ namespace FormTranslate
 		case MT::kNpcMadeAnswers:  // spawns alone (a maker's own ids, never translated) and a verdict
 		case MT::kDowned:  // a player's down: a player id and a state
 		case MT::kHelpUp:
+		case MT::kSkillShare:  // an amount of XP
 		case MT::kAskObjectRests:  // the type alone
 		case MT::kAskPickups:
 		case MT::kAskTraps:
+		case MT::kAskTriggers:
 		case MT::kQuestResetSeen:
+		case MT::kMyLevel:  // levels alone
+		case MT::kSessionLevel:
+		case MT::kModLook:  // names, no forms (common/ModLooks.h)
+		case MT::kHealsRestored:  // heals by their numbers
+		case MT::kRestAsk:  // hours, players and words: no form
+		case MT::kRestAnswer:
+		case MT::kRestSelf:
+		case MT::kRestDo:
+		case MT::kRestState:
 			return false;
 		}
 		return false;  // a type this version does not know
@@ -323,6 +388,26 @@ namespace FormTranslate
 			}
 		}
 
+		// Levelled NPCs' rolls: one the other side lacks (a mod's NPC) is left out; a pick or an original it lacks (a mod adds
+		// an enemy to a list in one game alone) reads none: coming in, that game keeps its own roll, still hearing of the
+		// life; going out, the server refuses it.
+		inline void ApplyRolls(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
+		{
+			auto msg = Protocol::DecodeRolls(a_packet);
+			if (!msg) {
+				return;
+			}
+			a_ctx.Entries(msg->rolls, [&](Protocol::Roll& a_roll) { return a_ctx.Key(a_roll.ref); });
+			for (auto& roll : msg->rolls) {
+				a_ctx.Detail(roll.original);
+				a_ctx.Detail(roll.pick);
+			}
+			if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg, a_type);
+			}
+		}
+
 		// A message about one reference, written back with its own type (kRefState or kRemoteRefState, kActivate or
 		// kRemoteActivate, kRefRefused): the reference, or 0 when it has none on the other side.
 		template <class T, class Decode>
@@ -336,6 +421,59 @@ namespace FormTranslate
 			if (a_ctx.changed) {
 				a_ctx.out.kind = Result::Kind::kChanged;
 				a_ctx.out.packet = Protocol::Encode(static_cast<const T&>(*msg), a_type);
+			}
+		}
+
+		// A door's word: its reference as ApplyRef has it, and its cell, none when that has no ID on the other side.
+		inline void ApplyRefState(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
+		{
+			auto msg = Protocol::DecodeRefState(a_packet);
+			if (!msg) {
+				return;
+			}
+			a_ctx.Detail(msg->refId);
+			a_ctx.Detail(msg->cell);
+			if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg, a_type);
+			}
+		}
+
+		// The doors of the host's record: those whose reference has an ID on the other side (none left is kDrop).
+		inline void ApplyHostRefs(std::span<const std::uint8_t> a_packet, Context& a_ctx)
+		{
+			auto msg = Protocol::DecodeHostRefs(a_packet);
+			if (!msg) {
+				return;
+			}
+			a_ctx.Entries(msg->states, [&](Protocol::RefState& a_state) {
+				if (!a_ctx.Key(a_state.refId)) {
+					return false;
+				}
+				a_ctx.Detail(a_state.cell);
+				return true;
+			});
+			if (msg->states.empty()) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+			} else if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg);
+			}
+		}
+
+		// What the host's game put back: the references with an ID on the other side (none left is kDrop).
+		inline void ApplyHostForgot(std::span<const std::uint8_t> a_packet, Context& a_ctx)
+		{
+			auto msg = Protocol::DecodeHostForgot(a_packet);
+			if (!msg) {
+				return;
+			}
+			a_ctx.Entries(msg->refs, [&](std::uint32_t& a_ref) { return a_ctx.Key(a_ref); });
+			if (msg->refs.empty()) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+			} else if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg);
 			}
 		}
 
@@ -420,6 +558,21 @@ namespace FormTranslate
 			}
 		}
 
+		// A player's trouble with the law, written back with its own type: its hold, or none (0) when it has no ID on the
+		// other side (the notice leaves the place out).
+		inline void ApplyCrimeNews(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
+		{
+			auto msg = Protocol::DecodeCrimeNews(a_packet);
+			if (!msg) {
+				return;
+			}
+			a_ctx.Detail(msg->hold);
+			if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg, a_type);
+			}
+		}
+
 		// A batch of loot moves, written back with its own type. kRemoteLoot: the moves whose holder and item (an emptied
 		// marker has none) have IDs on the other side; none left is kDrop. kLoot and kLootAnswer: every move kept, a form
 		// with no ID made 0, so each of a game's moves is answered once.
@@ -435,6 +588,7 @@ namespace FormTranslate
 				for (auto entry : msg->entries) {
 					// a spawn's body: its spawner's own id, never translated (as a spawn key's)
 					if ((entry.spawner != 0 || a_ctx.Key(entry.holderId)) && a_ctx.Key(entry.itemId)) {
+						a_ctx.Detail(entry.stolenFrom);  // someone this game lacks: the item comes all the same, unmarked
 						kept.push_back(entry);
 					}
 				}
@@ -456,6 +610,7 @@ namespace FormTranslate
 					a_ctx.Detail(entry.holderId);
 				}
 				a_ctx.Detail(entry.itemId);
+				a_ctx.Detail(entry.stolenFrom);
 			}
 			if (a_ctx.changed) {
 				a_ctx.out.kind = Result::Kind::kChanged;
@@ -637,6 +792,99 @@ namespace FormTranslate
 			}
 		}
 
+		// What quests look like: those the other side has.
+		inline void ApplyQuestPlan(std::span<const std::uint8_t> a_packet, Context& a_ctx)
+		{
+			auto msg = Protocol::DecodeQuestPlan(a_packet);
+			if (!msg) {
+				return;
+			}
+			std::vector<Protocol::QuestPrint> kept;
+			kept.reserve(msg->entries.size());
+			for (auto entry : msg->entries) {
+				if (a_ctx.Key(entry.questId)) {
+					kept.push_back(entry);
+				}
+			}
+			const auto left = msg->entries.size() - kept.size();
+			a_ctx.out.entries += static_cast<std::uint32_t>(left);
+			if (kept.empty()) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+				return;
+			}
+			if (a_ctx.changed || left != 0) {
+				msg->entries = std::move(kept);
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg);
+			}
+		}
+
+		// Co-op rules: those whose quest the other side has.
+		inline void ApplyQuestRules(std::span<const std::uint8_t> a_packet, Context& a_ctx)
+		{
+			auto msg = Protocol::DecodeQuestRules(a_packet);
+			if (!msg) {
+				return;
+			}
+			std::vector<Protocol::QuestRule> kept;
+			kept.reserve(msg->rules.size());
+			for (auto rule : msg->rules) {
+				if (a_ctx.Key(rule.questId)) {
+					kept.push_back(rule);
+				}
+			}
+			const auto left = msg->rules.size() - kept.size();
+			a_ctx.out.entries += static_cast<std::uint32_t>(left);
+			if (kept.empty() && !msg->first) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+				return;
+			}
+			if (a_ctx.changed || left != 0) {
+				msg->rules = std::move(kept);
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg);
+			}
+		}
+
+		inline void ApplyFriendRunAnswer(std::span<const std::uint8_t> a_packet, Context& a_ctx)
+		{
+			auto msg = Protocol::DecodeFriendRunAnswer(a_packet);
+			if (!msg) {
+				return;
+			}
+			if (!a_ctx.Key(msg->questId)) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+			} else if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg);
+			}
+		}
+
+		// The trigger areas set off: the ones that have an ID on the other side (none left is kDrop).
+		inline void ApplyTriggersDone(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
+		{
+			auto msg = Protocol::DecodeTriggersDone(a_packet);
+			if (!msg) {
+				return;
+			}
+			std::vector<std::uint32_t> kept;
+			kept.reserve(msg->refs.size());
+			for (auto ref : msg->refs) {
+				if (a_ctx.Key(ref)) {
+					kept.push_back(ref);
+				}
+			}
+			const auto left = msg->refs.size() - kept.size();
+			msg->refs = std::move(kept);
+			a_ctx.out.entries += static_cast<std::uint32_t>(left);
+			if (msg->refs.empty()) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+			} else if (a_ctx.changed || left != 0) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg, a_type);
+			}
+		}
+
 		// Traps, written back with their own type: the entries whose reference and base both have an ID on the other side
 		// (none left is kDrop: a batch with no entry can't be read).
 		inline void ApplyTraps(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
@@ -649,6 +897,7 @@ namespace FormTranslate
 			kept.reserve(msg->entries.size());
 			for (auto entry : msg->entries) {
 				if (a_ctx.Key(entry.ref) && a_ctx.Key(entry.base)) {
+					a_ctx.Detail(entry.cell);
 					kept.push_back(entry);
 				}
 			}
@@ -717,10 +966,55 @@ namespace FormTranslate
 			}
 		}
 
+		// Gifts: those whose quest and item the other side has, and the placed thing when there is one; who gave it is a detail.
+		inline void ApplyGifts(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
+		{
+			auto msg = Protocol::DecodeQuestGifts(a_packet);
+			if (!msg) {
+				return;
+			}
+			std::vector<Protocol::QuestGift> kept;
+			for (auto gift : msg->gifts) {
+				if (a_ctx.Key(gift.questId) && a_ctx.Key(gift.itemId) && a_ctx.Key(gift.placed)) {
+					a_ctx.Detail(gift.giver);
+					kept.push_back(gift);
+				}
+			}
+			const auto left = msg->gifts.size() - kept.size();
+			a_ctx.out.entries += static_cast<std::uint32_t>(left);
+			if (kept.empty()) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+				return;
+			}
+			if (a_ctx.changed || left != 0) {
+				msg->gifts = std::move(kept);
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg, a_type);
+			}
+		}
+
 		inline void MapLooks(Context& a_ctx, Protocol::PlayerLooks& a_looks)
 		{
+			const bool raced = a_looks.race != 0;
 			a_ctx.Detail(a_looks.race);
-			a_ctx.Ids(a_looks.worn);
+			if (!a_ctx.Key(a_looks.faceRace)) {
+				a_looks.faceRace = 0;
+				a_ctx.changed = true;
+			}
+			if (raced && a_looks.race == 0) {
+				a_looks.race = a_looks.faceRace;
+			}
+			a_ctx.Entries(a_looks.worn, [&](Protocol::Worn& a_piece) {
+				if (a_piece.id != 0 && !a_ctx.Key(a_piece.id)) {
+					if (a_piece.slots == 0) {
+						return false;
+					}
+					a_piece.id = 0;
+					++a_ctx.out.entries;
+					a_ctx.changed = true;
+				}
+				return a_piece.id != 0 || a_piece.slots != 0;
+			});
 			const auto held = [&](std::uint32_t& a_id, std::uint8_t a_bit) {
 				const bool had = a_id != 0;
 				a_ctx.Detail(a_id);
@@ -786,7 +1080,13 @@ namespace FormTranslate
 			break;
 		case MT::kRefState:
 		case MT::kRemoteRefState:
-			detail::ApplyRef<Protocol::RefState>(a_packet, ctx, *type, Protocol::DecodeRefState);
+			detail::ApplyRefState(a_packet, ctx, *type);
+			break;
+		case MT::kHostRefs:
+			detail::ApplyHostRefs(a_packet, ctx);
+			break;
+		case MT::kHostForgot:
+			detail::ApplyHostForgot(a_packet, ctx);
 			break;
 		case MT::kActivate:
 		case MT::kRemoteActivate:
@@ -809,6 +1109,10 @@ namespace FormTranslate
 		case MT::kRemoteLoot:
 		case MT::kLootAnswer:
 			detail::ApplyLoot(a_packet, ctx, *type);
+			break;
+		case MT::kCrimeNews:
+		case MT::kRemoteCrimeNews:
+			detail::ApplyCrimeNews(a_packet, ctx, *type);
 			break;
 		case MT::kReportDrop:
 		case MT::kDropPlaced:
@@ -991,10 +1295,75 @@ namespace FormTranslate
 				ctx.Entries(a_msg.looks, [&](Protocol::Look& a_look) { return (a_look.player != 0 || ctx.Npc(a_look.key)) && ctx.Key(a_look.base); });
 			});
 			break;
+		// Beast forms: dropped whole for an NPC the other side lacks (none would read as the sender's player), or a new race it
+		// lacks (0 would be its own again): that NPC stays as it is there.
+		case MT::kHover:
+		case MT::kNpcRace:
+			{
+				bool       had = true;
+				const auto mine = [&](auto& a_msg) {
+					had = a_msg.key.id == 0 || ctx.Npc(a_msg.key);
+					if constexpr (requires { a_msg.race; }) {
+						had = had && ctx.Key(a_msg.race);
+					}
+				};
+				if (Protocol::PeekType(a_packet) == MT::kHover) {
+					detail::Apply<Protocol::Hover>(a_packet, ctx, Protocol::DecodeHover, mine);
+				} else {
+					detail::Apply<Protocol::NpcRace>(a_packet, ctx, Protocol::DecodeNpcRace, mine);
+				}
+				if (!had) {
+					ctx.out.kind = Result::Kind::kDrop;
+				}
+			}
+			break;
+		// A changed NPC the other side lacks is that game's own: not sent (kDrop).
+		case MT::kNpcChanged:
+			{
+				bool had = true;
+				detail::Apply<Protocol::NpcChanged>(a_packet, ctx, Protocol::DecodeNpcChanged, [&](Protocol::NpcChanged& a_msg) { had = ctx.Npc(a_msg.key); });
+				if (!had) {
+					ctx.out.kind = Result::Kind::kDrop;
+				}
+			}
+			break;
 		// Friends' companions: one the other side lacks is not there to be spared.
 		case MT::kAllies:
 			detail::Apply<Protocol::Allies>(a_packet, ctx, Protocol::DecodeAllies,
 				[&](Protocol::Allies& a_msg) { ctx.Entries(a_msg.npcs, [&](Protocol::NpcKey& a_npc) { return ctx.Npc(a_npc); }); });
+			break;
+		// What is on NPCs' minds: an NPC the other side lacks is left out, and so is an effect of a magic item or a magic
+		// effect it lacks (a mod's; its NPC goes on without that one, marked so: the reader's silence on it is no end of it).
+		case MT::kNpcMinds:
+			detail::Apply<Protocol::NpcMinds>(a_packet, ctx, Protocol::DecodeNpcMinds, [&](Protocol::NpcMinds& a_msg) {
+				ctx.Entries(a_msg.npcs, [&](Protocol::NpcMind& a_npc) { return ctx.Npc(a_npc.key); });
+				for (auto& npc : a_msg.npcs) {
+					const auto had = npc.effects.size();
+					ctx.Entries(npc.effects, [&](Protocol::MindEffect& a_effect) { return (a_effect.item == 0 || ctx.Key(a_effect.item)) && ctx.Key(a_effect.base); });
+					npc.leftOut = npc.leftOut || npc.effects.size() != had;
+				}
+			});
+			break;
+		// Dragon attacks: one whose dragon is a placed one the other side lacks (a mod's) is left out; a quest or a land it
+		// lacks reads none (it holds no place there).
+		case MT::kDragonAttacks:
+			detail::Apply<Protocol::DragonAttacks>(a_packet, ctx, Protocol::DecodeDragonAttacks, [&](Protocol::DragonAttacks& a_msg) {
+				ctx.Entries(a_msg.attacks, [&](Protocol::DragonAttack& a_attack) {
+					ctx.Detail(a_attack.quest);
+					ctx.Detail(a_attack.world);
+					return ctx.Npc(a_attack.key);
+				});
+			});
+			break;
+		case MT::kDragonStandDown:
+			detail::Apply<Protocol::DragonStandDown>(a_packet, ctx, Protocol::DecodeDragonStandDown, [&](Protocol::DragonStandDown& a_msg) {
+				ctx.Detail(a_msg.quest);
+				(void)ctx.Npc(a_msg.key);  // the reader's own: its game has it
+			});
+			break;
+		case MT::kDragonsUp:
+			detail::Apply<Protocol::DragonsUp>(a_packet, ctx, Protocol::DecodeDragonsUp,
+				[&](Protocol::DragonsUp& a_msg) { ctx.Entries(a_msg.dragons, [&](Protocol::DragonUp& a_up) { return ctx.Npc(a_up.key); }); });
 			break;
 		// What an NPC did to a player, or the sender itself (no NPC to translate): one by an NPC the other side lacks, or of a magic item it lacks (a mod's spell), is left
 		// out; a source it lacks becomes none.
@@ -1049,6 +1418,30 @@ namespace FormTranslate
 				ctx.Place(a_trip.fromCell, a_trip.fromWorld);
 			});
 			break;
+		// Bring my friends: an asker's place the reader lacks reads nowhere (both 0), which the friend refuses.
+		case MT::kBring:
+			detail::Apply<Protocol::Bring>(a_packet, ctx, Protocol::DecodeBring, [&](Protocol::Bring& a_msg) { ctx.Place(a_msg.cell, a_msg.world); });
+			break;
+		// A ping: a thing the other side lacks (a mod's, one made as the game ran) is the spot it was at; a place it lacks reads
+		// nowhere (told, never drawn). A player's number is no form.
+		case MT::kPing:
+			detail::Apply<Protocol::Ping>(a_packet, ctx, Protocol::DecodePing, [&](Protocol::Ping& a_ping) {
+				if (a_ping.kind == Protocol::PingKind::kThing) {
+					ctx.Detail(a_ping.target);
+					a_ping.kind = a_ping.target == 0 ? Protocol::PingKind::kSpot : a_ping.kind;
+				}
+				ctx.Place(a_ping.cell, a_ping.worldspace);
+			});
+			break;
+		// A waypoint in a worldspace the other side lacks is none there; it still goes, as the one before it is gone too.
+		case MT::kWaypoint:
+			detail::Apply<Protocol::Waypoint>(a_packet, ctx, Protocol::DecodeWaypoint, [&](Protocol::Waypoint& a_point) {
+				ctx.Detail(a_point.worldspace);
+				if (a_point.worldspace == 0) {
+					a_point = { .playerId = a_point.playerId };
+				}
+			});
+			break;
 		// Loose objects: an object the other side lacks (a mod's it does not have; a runtime reference never maps) is left
 		// out, and so is a rest in a cell or worldspace it lacks. A drop's id is the session's own, never a form.
 		case MT::kObjectHolds:
@@ -1075,6 +1468,7 @@ namespace FormTranslate
 			break;
 		case MT::kQuestRun:
 		case MT::kRemoteQuestRun:
+		case MT::kFriendRun:
 			detail::ApplyQuestRun(a_packet, ctx, *type);
 			break;
 		case MT::kLine:
@@ -1095,11 +1489,40 @@ namespace FormTranslate
 			break;
 		case MT::kTraps:
 		case MT::kRemoteTraps:
+		case MT::kHostTraps:
 			detail::ApplyTraps(a_packet, ctx, *type);
+			break;
+		case MT::kTriggersDone:
+		case MT::kHostTriggers:
+			detail::ApplyTriggersDone(a_packet, ctx, *type);
 			break;
 		case MT::kQuestReward:
 		case MT::kRemoteQuestReward:
 			detail::ApplyReward(a_packet, ctx, *type);
+			break;
+		// Encounter zones' levels: one the other side lacks (a mod's) is left out.
+		case MT::kZoneLevels:
+			detail::Apply<Protocol::ZoneLevels>(a_packet, ctx, Protocol::DecodeZoneLevels, [&](Protocol::ZoneLevels& a_msg) {
+				ctx.Entries(a_msg.zones, [&](Protocol::ZoneLevel& a_zone) { return ctx.Key(a_zone.zone); });
+			});
+			break;
+		case MT::kRolls:
+		case MT::kSessionRolls:
+			detail::ApplyRolls(a_packet, ctx, *type);
+			break;
+
+		case MT::kQuestGifts:
+		case MT::kRemoteQuestGifts:
+			detail::ApplyGifts(a_packet, ctx, *type);
+			break;
+		case MT::kQuestPlan:
+			detail::ApplyQuestPlan(a_packet, ctx);
+			break;
+		case MT::kQuestRules:
+			detail::ApplyQuestRules(a_packet, ctx);
+			break;
+		case MT::kFriendRunAnswer:
+			detail::ApplyFriendRunAnswer(a_packet, ctx);
 			break;
 		default:
 			break;

@@ -1,5 +1,7 @@
 #include "Test.h"
 
+#include "SourceTree.h"
+
 #include "FormTranslate.h"
 #include "NpcBook.h"
 #include "ServerFixture.h"
@@ -647,6 +649,52 @@ TEST("npc rules: while a menu has our world stand still, the NPCs near a friend 
 	dead.stopped = 10s;
 	dead.fighting = dead.held = true;
 	CHECK(Decide(dead, t) == Ask::kFight);  // its death is ours to say
+}
+
+TEST("npc rules: a menu gives away no witness of our player's crime and no one in a scene of ours, and seeks none of a friend's")
+{
+	using namespace NpcRules;
+	const auto t = Steady::time_point{} + 1h;
+	Facts      witness{ .owner = Owner::kUs, .ours = 200.0f, .nearestFriend = 300.0f, .sought = true };
+	witness.stopped = 1min;
+	CHECK(Decide(witness, t) == Ask::kCrime);  // and it is still said, so a friend's crime does not take it
+	witness.lastClaim = t;
+	CHECK(Decide(witness, t + 1s) == Ask::kNone);
+	auto theirs = witness;
+	theirs.owner = Owner::kOther;
+	CHECK(Decide(theirs, t + FIGHT_EVERY) == Ask::kNone);  // nothing it would do here happens while our world stands still
+	theirs.stopped.reset();
+	CHECK(Decide(theirs, t + FIGHT_EVERY) == Ask::kCrime);
+
+	Facts guard{ .owner = Owner::kUs, .ours = 200.0f, .nearestFriend = 300.0f, .staged = true };
+	guard.stopped = 1min;
+	guard.held = true;  // in a scene here (NpcSync)
+	CHECK(Decide(guard, t) == Ask::kScene);
+	guard.staged = false;  // anyone else in one
+	CHECK(Decide(guard, t) == Ask::kNone);
+	guard.held = false;
+	CHECK(Decide(guard, t) == Ask::kRelease);
+
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto sync = SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp");
+	CHECK(sync.contains("(a_stopped && facts.owner == NpcRules::Owner::kUs && actor->GetCurrentScene() != nullptr)"));
+}
+
+TEST("protocol: being in a menu and in the opening are two things a status says, beside each other")
+{
+	using namespace Protocol;
+	constexpr std::array flags{ kStatusTravelling, kStatusInside, kStatusOpening, kStatusInMenu };
+	unsigned             all = 0;
+	for (const auto flag : flags) {
+		CHECK((all & flag) == 0);
+		all |= flag;
+	}
+	CHECK(all == kStatusAllFlags);
+	const PlayerStatus both{ .flags = static_cast<std::uint8_t>(kStatusOpening | kStatusInMenu), .level = 3 };
+	const auto         read = DecodePlayerStatus(Encode(both));
+	REQUIRE(read);
+	CHECK(*read == both);
 }
 
 TEST("npc rules: a fight is not lost to a menu: ours is kept but no longer said, and a friend who fights it too has it")
@@ -1540,7 +1588,7 @@ TEST("npc server: a runner lets go, and everyone hears the NPC is nobody's; anot
 TEST("npc protocol 45: a spawn's end (kGone) and the owners' gone list read back; a gone NPC of no spawn, or a list past its limit, is refused")
 {
 	static_assert(Protocol::VERSION >= 45);
-	static_assert(static_cast<std::uint8_t>(Why::kGone) == 4 && Protocol::CLAIM_WHY_COUNT == 5);
+	static_assert(static_cast<std::uint8_t>(Why::kGone) == 4 && static_cast<std::uint8_t>(Why::kCrime) == 5 && static_cast<std::uint8_t>(Why::kScene) == 6 && Protocol::CLAIM_WHY_COUNT == 8);
 	const auto claims = Claims({ { ATRONACH_OF_1, Why::kGone } });
 	CHECK(Protocol::DecodeNpcClaims(Protocol::Encode(claims)) == claims);
 	auto unknown = Protocol::Encode(claims);
@@ -1567,6 +1615,14 @@ TEST("npc protocol 45: a spawn's end (kGone) and the owners' gone list read back
 	auto forged = manyBytes;
 	forged[4] = static_cast<std::uint8_t>(Protocol::MAX_NPC_CLAIMS + 1);
 	CHECK(!Protocol::DecodeNpcOwners(forged));
+}
+
+TEST("npc rules: another actor under a known run-time form id is a new one, as is any once the engine freed the old one")
+{
+	const int one = 0, other = 0;
+	CHECK(!NpcRules::Reborn(&one, &one));
+	CHECK(NpcRules::Reborn(&one, &other));
+	CHECK(NpcRules::Reborn(nullptr, &one));
 }
 
 TEST("npc book: a spawn's end (kGone) is its spawner's alone to say; it lets the spawn go and is told even when let go of already")

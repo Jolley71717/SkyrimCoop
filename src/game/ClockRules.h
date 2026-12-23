@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -139,6 +140,35 @@ namespace ClockRules
 		[[nodiscard]] std::optional<Set> Advance(float a_hour)
 		{
 			if (advanceLeft <= 0.0) {
+				advanceLeft = agreed;
+			}
+			const auto set = Step(a_hour);
+			agreed = (std::min)(agreed, (std::max)(advanceLeft, 0.0));
+			return set;
+		}
+
+		// The clock's owner moves its own clock forward by hours everyone agreed to (src/game/Rest.h), as a move forward of
+		// the owner's is followed: through each midnight, and past a wait or a load in the middle (Drop, Rebaseline).
+		void Pass(double a_hours) { agreed = (std::max)(a_hours, 0.0); }
+
+		// Agreed hours still to move by.
+		[[nodiscard]] double Agreed() const { return agreed; }
+
+		// The owner's clock against ours, by the day offset kept: hours it is ahead (below 0: behind). Of an owner not lined up
+		// with yet (the last one left) only the hour is known: it is behind when a rest of ours of a_rested hours can be why.
+		[[nodiscard]] double Ahead(const Protocol::ClockState& a_owner, float a_hour, double a_days, double a_rested) const
+		{
+			if (dayOffset && a_owner.playerId == owner) {
+				return (a_owner.daysPassed + *dayOffset - a_days) * 24.0;
+			}
+			const double behind = std::fmod(a_hour - a_owner.gameHour + 24.0, 24.0);
+			return behind <= a_rested + MAX_HOUR_DRIFT ? -behind : 24.0 - behind;
+		}
+
+	private:
+		[[nodiscard]] std::optional<Set> Step(float a_hour)
+		{
+			if (advanceLeft <= 0.0) {
 				return std::nullopt;
 			}
 			if (atMidnight) {
@@ -163,6 +193,7 @@ namespace ClockRules
 			return Set{ BEFORE_MIDNIGHT, (BEFORE_MIDNIGHT - a_hour) / 24.0 };
 		}
 
+	public:
 		// A save was loaded, or a new session: our day count no longer lines up with the owner's the way it did.
 		void Rebaseline()
 		{
@@ -193,8 +224,25 @@ namespace ClockRules
 		std::optional<double> dayOffset;
 		std::uint32_t         owner = 0;
 		double                advanceLeft = 0.0;  // hours still to move forward
+		double                agreed = 0.0;       // of them, or yet to begin: hours everyone agreed to (Pass)
 		bool                  atMidnight = false;
 	};
+
+	// Hours that passed in our own Sleep/Wait without the others' yes, taken back: within the day only, as nothing here ever
+	// goes back across midnight (none then: they stay, and are said).
+	[[nodiscard]] inline std::optional<Set> TakeBack(float a_hour, double a_hours)
+	{
+		if (!(a_hours > 0.0) || a_hour - a_hours < 0.0) {
+			return std::nullopt;
+		}
+		return Set{ static_cast<float>(a_hour - a_hours), -a_hours / 24.0 };
+	}
+
+	// A move forward of this game's clock the player is told of: an hour or more that nobody asked them about (the owner's
+	// fast travel, a jail). Not the first lining up, which is how a session begins.
+	inline constexpr double TOLD_HOURS = 1.0;
+
+	[[nodiscard]] constexpr bool TellMove(double a_hours, bool a_linedUp, bool a_agreed) { return a_hours >= TOLD_HOURS && !a_linedUp && !a_agreed; }
 
 	// This game's own Sleep/Wait: the engine passes the hours itself while its menu stays open (a sleep in a bed, a wait
 	// anywhere), and ends the wait by the clock it reads. Nothing of ours moves the clock under it: while the menu is open

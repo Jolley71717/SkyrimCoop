@@ -65,6 +65,10 @@
 #      worldspace on Tamriel's climate, the other outside; both read one sky (world=), and a weather the host changes to is
 #      the VM's. The player goes back to SMOKE_CELL (coc). Any weather override left is let go in both games (`clock
 #      release`), so nothing forced outlives the step.
+# Since protocol 49 the hours of a wait are asked of the others first (docs/DESIGN.md "Sleep and wait together"): before the
+# host's wait in its menu the step asks and agrees through the dev command `rest` (clock_agree). The VM's own wait in 4 is
+# made without asking, on purpose: its Wait menu is shut at once, so that leg goes on with the console's hour (a HEAL),
+# which is undone as before. A wait both agreed to is the fast lane's (`rest`), not this step's.
 # The host never saves and never loads; its hour stays where the step left it (its save is not written), its timescale
 # goes back to what it read at the start.
 
@@ -181,13 +185,25 @@ clock_status() {
 # menu shut itself after a; 1 when it never opened, or stayed open with the hour not running (the menu did not take the
 # pad: the rig's input), then shut with b; 2 when the wait ran (CLOCK_RAN hours or more) and the menu did not shut within
 # CLOCK_MENU_WAIT s (a player stuck in a wait: CLOCK_MENUS, the menus then), then shut with b.
+# clock_agree <who> <hours>: the other game agrees to that game's wait (`rest ask`, `rest yes`), until everyone has (phase=1).
+# Best effort: a plugin without the command (its reply is an error) waits unasked, as before protocol 49.
+_clock_open() { [ "$(field phase "$(dc "$1" rest)")" = 1 ]; }
+clock_agree() {
+	local other=vm; [ "$1" = vm ] && other=host
+	[[ $(dc "$1" "rest ask $2") == asking* ]] || return 0
+	sleep 2; dc "$other" 'rest yes' >/dev/null
+	wait_until 10 _clock_open "$1" || true
+}
 _clock_menu() { [[ $(field menus "$(dc "$1" where)") == *Sleep/Wait* ]]; }
 clock_menu_wait() {
 	local w=$1 n=$2 i h0 f
 	CLOCK_RAN_PEAK=0.000; CLOCK_MENUS=
 	h0=$(clock_key "$w" hour)
+	[ "$w" = host ] && clock_agree "$w" "$n"
 	dc "$w" 'pad button back' >/dev/null
-	wait_until 5 _clock_menu "$w" || return 1
+	wait_until 5 _clock_menu "$w" || { dc "$w" 'menu close' >/dev/null; return 1; }
+	sleep 1  # one nobody agreed to is shut again by now, and the mod's menu up in its place
+	_clock_menu "$w" || { dc "$w" 'menu close' >/dev/null; return 1; }
 	for ((i = 1; i < n; i++)); do dc "$w" 'pad button right' >/dev/null; sleep 0.4; done
 	dc "$w" 'pad button a' >/dev/null
 	for ((i = 0; i < CLOCK_MENU_WAIT; i++)); do
@@ -433,8 +449,8 @@ _clock_both_show() { _clock_weather_is host "$1" && _clock_weather_is vm "$1"; }
 
 # clock_back <who>: that player back in SMOKE_CELL (console coc: the scene, said)
 clock_back() {
-	if [ "$(dc "$1" "console coc $SMOKE_CELL")" = ran ] && wait_until 90 in_world "$1"; then pass "$1: back in $SMOKE_CELL (console coc: the scene)" "$(dc "$1" where | cut -c1-80)"; return 0; fi
-	rig_unhealed state "$1: back in $SMOKE_CELL (console coc)" "$(dc "$1" where | cut -c1-120)"; return 1
+	if coc_to "$1" "$SMOKE_CELL"; then pass "$1: back in $SMOKE_CELL (console coc: the scene)" "$(dc "$1" where | cut -c1-80)"; return 0; fi
+	rig_unhealed state "$1: back in $SMOKE_CELL (console coc)" "$ARRIVE_WHY"; return 1
 }
 
 # clock_city_leg <who inside> <who outside>: one player inside CLOCK_CITY's walls (a child worldspace on Tamriel's climate),
@@ -444,7 +460,7 @@ clock_city_leg() {
 	local in=$1 out=$2 c o place wx where
 	clock_console "$in: inside $CLOCK_CITY's walls, the scene (console coc)" "$in" "coc $CLOCK_CITY" || return 1
 	sleep 3
-	wait_until 90 in_world "$in" || { rig_unhealed state "$in: in the world inside $CLOCK_CITY's walls" "$(dc "$in" where | cut -c1-120)"; return 1; }
+	arrive "$in" "$CLOCK_CITY" || { rig_unhealed state "$in: in the world inside $CLOCK_CITY's walls" "$ARRIVE_WHY"; return 1; }
 	wait_until "$CLOCK_CITY_WAIT" _clock_apart "$in" "$out"   # the game may still read as the old place after the coc's load
 	c=$(clock_of "$in"); o=$(clock_of "$out")
 	place=$(clock_hex "$c" place)
@@ -651,7 +667,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"clock release") echo "released=0 override=0" ;;
 			"quest MQ101") echo "quest=MQ101 id=0003372B type=1 class=own enabled=0 completed=1 failed=0 current=1000" ;;
 			"session status") echo "role=x connection=up welcomed=1 player=$([ $w = host ] && echo 1 || echo 2) host=1" ;;
-			where) echo "cell=00000000 world=$(g $w place) pos=(1,2,3) heading=0 speed=0 menus=HUD_Menu$([ "$(g $w menu)" = 1 ] && echo ,Sleep/Wait_Menu) modal=0" ;;
+			where) echo "cell=00000000 world=$(g $w place) $(place_where "$([ "$(g $w place)" = 0001A26F ] && echo "$CLOCK_CITY" || echo Riverwood)" | grep -oE "pos=[^ ]*") heading=0 speed=0 menus=HUD_Menu$([ "$(g $w menu)" = 1 ] && echo ,Sleep/Wait_Menu) modal=0" ;;
 			"pad button back") [ "$MENU" != 0 ] && s $w menu 1; echo "button back" ;;
 			"pad button right") [ "$MENU" != noright ] && inc $w rights; echo "button right" ;;
 			"pad button a") fwait $w; echo "button a" ;;
@@ -773,7 +789,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	dc() { case "$2" in "console coc $CLOCK_CITY") echo ran ;; *) _dc_fake "$@" ;; esac; }
 	eval "_dc_fake ${dcfake#dc }"
 	o=$(CLOCK_CITY_WAIT=1 run 21 clock_city_leg host vm)
-	t "city: a coc that did not leave the player in another worldspace is the rig's (RIG), not a FAIL" "$(count "$o" "^RIG +host: inside $CLOCK_CITY"),$(count "$o" '^FAIL ')" 1,0
+	t "city: a coc that did not leave the player in another worldspace is the rig's (RIG), not a FAIL" "$(count "$o" "^RIGFAULT +host: in the world inside $CLOCK_CITY.*not in $CLOCK_CITY"),$(count "$o" '^FAIL ')" 1,0
 	eval "$dcfake"
 
 	gather() { :; }

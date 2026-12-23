@@ -8,6 +8,13 @@ body:
       value: |
         Thanks for the report. One bug per issue, please.
 
+        **Attach the bug report file.** In the game: F1 > About > Write a bug report. It writes
+        `SkyrimCoop-report-<date>_<time>.txt` next to `SkyrimCoop.log`, with the logs, crash logs,
+        `skse64.log` and the load order in one file, and Windows user and PC names, user folders,
+        Steam names, Steam ids and IP addresses taken out. After a crash the mod writes one on its
+        own at the next start. If the game won't start, run `SkyrimCoop-report.ps1` from the
+        download's `SkyrimCoop` folder (right-click > Run with PowerShell) for the same file.
+
         **Before you attach anything:** the plugin log is written to name other players only as
         `player N`, Steam accounts as short aliases like `~3fa2c1`, and to mask IP addresses.
         Crash logs from other tools, screenshots and anything else you attach can still contain
@@ -86,17 +93,24 @@ body:
     validations:
       required: true
   - type: textarea
+    id: report_file
+    attributes:
+      label: Bug report file
+      description: Drag `SkyrimCoop-report-<date>_<time>.txt` from `Documents\My Games\Skyrim Special Edition\SKSE` into this box (the newest one, from both games if you can). The menu (F1 > About > Write a bug report) writes it; for a game that won't start, `SkyrimCoop-report.ps1` does. Read it first; attach the file itself, not a link.
+    validations:
+      required: true
+  - type: textarea
     id: plugin_log
     attributes:
       label: Plugin log
-      description: Drag `Documents\My Games\Skyrim Special Edition\SKSE\SkyrimCoop.log` from the game where it went wrong into this box (from both games if you can; `SkyrimCoop.1.log` if the game was restarted since). Attach the file itself; links to download, file-sharing or paste sites won't be opened.
+      description: Only if you could not attach a bug report file: drag `Documents\My Games\Skyrim Special Edition\SKSE\SkyrimCoop.log` from the game where it went wrong into this box (from both games if you can; `SkyrimCoop.1.log` if the game was restarted since). Attach the file itself; links to download, file-sharing or paste sites won't be opened.
     validations:
-      required: true
+      required: false
   - type: textarea
     id: crash_log
     attributes:
       label: Crash log
-      description: If the game crashed and you have a crash logger installed, drag in its crash log too. Attach the file itself, not a link, and check it for your Windows user name first.
+      description: The bug report file already holds a crash logger's newest crash log. Only without one, if the game crashed and you have a crash logger installed, drag in its crash log. Attach the file itself, not a link, and check it for your Windows user name first.
   - type: checkboxes
     id: privacy
     attributes:

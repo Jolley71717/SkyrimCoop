@@ -1,7 +1,10 @@
 #include "Test.h"
 
 #include "ServerFixture.h"
+#include "Text.h"
 
+#include <algorithm>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -182,6 +185,48 @@ TEST("server: more players than the protocol allows are never let in, whatever t
 	CHECK(f.Refused(100, Fixture::MakeHello("Late")) == std::format("The game is full ({} players).", Protocol::MAX_PLAYERS));
 }
 
+TEST("server: ten and sixteen players: each one's state reaches every other, once, and one more is refused")
+{
+	static_assert(Protocol::MAX_PLAYERS >= 16);
+	for (const std::size_t players : { std::size_t{ 10 }, std::size_t{ 16 } }) {
+		Server::Options options;
+		options.maxPlayers = players;
+		Fixture f{ options };
+		for (PeerId peer = 1; peer <= players; ++peer) {
+			REQUIRE(f.Join(peer, Fixture::MakeHello(std::format("P{}", peer))));
+		}
+		REQUIRE(f.fake->Settle());
+		for (PeerId peer = 1; peer <= players; ++peer) {
+			(void)f.fake->Take(peer);
+		}
+		for (PeerId peer = 1; peer <= players; ++peer) {
+			f.fake->Deliver(peer, Protocol::Encode(StateAt(1, static_cast<float>(peer))));
+		}
+		REQUIRE(f.fake->Settle());
+		for (PeerId peer = 1; peer <= players; ++peer) {
+			std::set<std::uint32_t> from;
+			for (const auto& remote : RemoteStates(f, peer)) {
+				CHECK(remote.playerId != peer);  // player ids are handed out in join order: peer n is player n
+				CHECK(remote.state.x == static_cast<float>(remote.playerId));
+				from.insert(remote.playerId);
+			}
+			CHECK(from.size() == players - 1);
+		}
+		CHECK(f.Refused(100, Fixture::MakeHello("Late")) == std::format("The game is full ({} players).", players));
+	}
+}
+
+TEST("server: the host's upload of states grows as the square of the players, and the limit is the most its budget carries")
+{
+	CHECK(Protocol::HostStateBytesPerSecond(1) == 0u);
+	CHECK(Protocol::HostStateBytesPerSecond(2) == 20u * 80u);
+	CHECK(Protocol::HostStateBytesPerSecond(10) == 81u * 20u * 80u);    // 130 KB/s
+	CHECK(Protocol::HostStateBytesPerSecond(16) == 225u * 20u * 80u);   // 360 KB/s, about 2.9 Mbit/s
+	CHECK(Protocol::HostStateBytesPerSecond(Protocol::MAX_PLAYERS) <= Protocol::HOST_STATE_BUDGET);
+	CHECK(Protocol::HostStateBytesPerSecond(Protocol::MAX_PLAYERS + 1) > Protocol::HOST_STATE_BUDGET);
+	CHECK(Protocol::Encode(Protocol::RemoteState{}).size() <= Protocol::STATE_WIRE_BYTES - 28);  // with IPv4 and UDP's 28
+}
+
 namespace
 {
 	// The plugin tables the server sent a_peer so far (everything else it sent is forgotten).
@@ -237,7 +282,10 @@ TEST("server: another load order is let in, its other plugins added to the table
 	Fixture    f;
 	const auto host = HelloWith("Host", { "Skyrim.esm", "Update.esm", "Dawnguard.esm", "BigMod.esp" }, { "Small.esl" });
 	REQUIRE(f.Join(1, host));
+	REQUIRE(f.fake->Settle());  // the rules come after the welcome: all of it taken here, not counted as news below
 	CHECK(TablesSent(f, 1).size() == 1u);
+	REQUIRE(f.fake->Settle());
+	f.fake->Take(1);  // what follows a welcome (the session's level)
 
 	// The joiner lacks BigMod.esp and has two plugins the host lacks, in another order.
 	const auto joiner = HelloWith("Joiner", { "Skyrim.esm", "Mine.esp", "Update.esm", "Dawnguard.esm" }, { "MyLight.esl", "Small.esl" });
@@ -335,6 +383,34 @@ TEST("server: a whole Skyrim load order is let in, and one that differs from it 
 	CHECK(f.LoggedSoon("server: fake 3 has another load order (1 plugins the session has not, 1 of the session's it lacks)"));
 }
 
+TEST("server: each player hears the plugins of every other, after their join, and none of a hello without a list")
+{
+	Fixture f;
+	const auto wait = std::chrono::seconds(30);
+	auto       first = Fixture::MakeHello("First");
+	first.plugins = { "Skyrim.esm", "One.esp" };
+	auto second = Fixture::MakeHello("Second");
+	second.plugins = { "Skyrim.esm", "Two.esp" };
+	REQUIRE(f.Join(1, first));
+	const auto two = f.Join(2, second);
+	REQUIRE(two);
+	const auto toFirst = f.fake->WaitFor(1, Fixture::Type(MT::kPlayerMods), wait);
+	REQUIRE(toFirst);
+	CHECK((Protocol::DecodePlayerMods(*toFirst) == Protocol::PlayerMods{ two->playerId, second.plugins }));
+	const auto toSecond = f.fake->WaitFor(2, Fixture::Type(MT::kPlayerMods), wait);
+	REQUIRE(toSecond);
+	CHECK(Protocol::DecodePlayerMods(*toSecond)->plugins == first.plugins);
+	(void)f.fake->Take(1);
+	REQUIRE(f.Join(3, Fixture::MakeHello("None")));
+	REQUIRE(f.fake->Settle());
+	bool joined = false;
+	for (const auto& packet : f.fake->Take(1)) {
+		joined = joined || Protocol::PeekType(packet) == MT::kPlayerJoined;
+		CHECK(Protocol::PeekType(packet) != MT::kPlayerMods);
+	}
+	CHECK(joined);
+}
+
 TEST("server: an empty session takes the next player's load order and plugin table")
 {
 	Fixture    f;
@@ -408,6 +484,13 @@ TEST("server: a player who joins again while their old connection stands takes i
 	CHECK(again->playerId == 2);
 	CHECK(f.fake->WaitDisconnected(2));
 	CHECK(f.LoggedSoon("server: player 2 left (joined again on a new connection)"));
+	// Told why: another game with Bo's identity, still there to hear it, does not come back to do the same to this one.
+	const auto told = f.fake->Take(2);
+	const auto why = std::ranges::find_if(told, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kReject; });
+	REQUIRE(why != told.end());
+	const auto reject = Protocol::DecodeReject(*why);
+	REQUIRE(reject);
+	CHECK(reject->reason == Text::GetEnglish("reject.elsewhere"));
 
 	// The other player hears them leave, then join.
 	const auto packets = f.fake->TakeThrough(1, Type(MT::kPlayerJoined));
@@ -852,4 +935,20 @@ TEST("server: the same looks sent again and again spend none of the budget")
 	const auto sent = SentLooks(f, 1);
 	REQUIRE(sent.size() == 2);
 	CHECK(sent[1].first.looks == changed);  // at once: the repeats used up nothing
+}
+
+TEST("server: a password set while the session runs is asked of the next to join, and those in stay in")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
+	f.server.SetPassword("sweetroll");
+	CHECK(!f.Refused(2, Fixture::MakeHello("Bo")).empty());
+	auto hello = Fixture::MakeHello("Cy");
+	hello.password = "sweetroll";
+	CHECK(f.Join(3, hello));
+	f.server.SetPassword("");
+	CHECK(f.Join(4, Fixture::MakeHello("Di")));
+	REQUIRE(f.fake->Settle());  // the count is the loop's, said after the welcome
+	CHECK(f.server.Players() == 3);
+	CHECK(!f.Logged("sweetroll"));
 }

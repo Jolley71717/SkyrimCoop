@@ -1,0 +1,4 @@
+# The host of startnew-friend.lane: opens the room, starts once the friend is ready, and is 7 minutes in its opening.
+0 opening 420
+1 room
+2 start

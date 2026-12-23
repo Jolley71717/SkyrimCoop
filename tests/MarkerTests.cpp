@@ -290,7 +290,7 @@ TEST("server: a burst of statuses is held back past a few, and the newest still 
 
 // ---- how each friend looks ----
 
-TEST("markers: the first four players each have their own shape and colour, the fifth the first's again")
+TEST("markers: the first four players each have their own shape and colour, the fifth the first's shape in another colour")
 {
 	for (std::uint32_t a = 1; a <= 4; ++a) {
 		for (std::uint32_t b = a + 1; b <= 4; ++b) {
@@ -299,8 +299,26 @@ TEST("markers: the first four players each have their own shape and colour, the 
 		}
 	}
 	CHECK(MarkerRules::LookOf(5).shape == MarkerRules::LookOf(1).shape);
-	CHECK(MarkerRules::LookOf(5).colour == MarkerRules::LookOf(1).colour);
+	CHECK(MarkerRules::LookOf(5).colour != MarkerRules::LookOf(1).colour);
 	CHECK(MarkerRules::LookOf(0).shape == MarkerRules::LookOf(1).shape);  // no id: the first's
+}
+
+TEST("markers: ten and sixteen players in a row each look their own, and the same colour is never the same shape")
+{
+	for (const std::uint32_t players : { 10u, 16u }) {
+		for (std::uint32_t first : { 1u, 7u }) {  // ids need not start at 1: a session hands them out in turn
+			for (std::uint32_t a = first; a < first + players; ++a) {
+				for (std::uint32_t b = a + 1; b < first + players; ++b) {
+					const auto la = MarkerRules::LookOf(a);
+					const auto lb = MarkerRules::LookOf(b);
+					CHECK(la.shape != lb.shape || la.colour != lb.colour);
+				}
+			}
+		}
+	}
+	CHECK(MarkerRules::LookOf(17).shape == MarkerRules::LookOf(1).shape);  // the seventeenth: the first's again
+	CHECK(MarkerRules::LookOf(17).colour == MarkerRules::LookOf(1).colour);
+	static_assert(Protocol::MAX_PLAYERS <= 16, "LookOf has sixteen looks");
 }
 
 TEST("markers: each shape is a closed outline of its own number of corners, about its size across")
@@ -572,4 +590,57 @@ TEST("markers: inside, the way in is where we were last outside; after a load, t
 	Protocol::PlayerStatus forgot;
 	wayIn.Fill(forgot);
 	CHECK(forgot.mapWorld == 0u);
+}
+
+TEST("markers: a mark is drawn in our own interior or on the map we are on or look at, never from another place")
+{
+	using MarkerRules::View;
+	const MarkerRules::Here      outside{ .mapWorld = TAMRIEL };
+	const MarkerRules::Here      inside{ .cell = 0x165A3 };
+	const MarkerRules::MarkPlace spot{ .mapWorld = TAMRIEL, .x = 1, .y = 2, .z = 3 };
+	const MarkerRules::MarkPlace room{ .cell = 0x165A3, .x = 4, .y = 5, .z = 6 };
+	for (const auto view : { View::kCompass, View::kLocalMap, View::kWorldMap }) {
+		const auto at = MarkerRules::Where(view, outside, spot);
+		REQUIRE(at);
+		CHECK(at->x == 1.0f && at->y == 2.0f && at->z == 3.0f && !at->inside);
+		CHECK(!MarkerRules::Where(view, outside, room));
+		CHECK((!MarkerRules::Where(view, outside, MarkerRules::MarkPlace{ .cell = 0x165A3, .mapWorld = TAMRIEL })));  // a room's, whatever map it is on
+		CHECK((!MarkerRules::Where(view, { .mapWorld = 0x1691D }, spot)));             // another worldspace
+		CHECK((!MarkerRules::Where(view, outside, MarkerRules::MarkPlace{})));          // nowhere this game has
+		CHECK((!MarkerRules::Where(view, MarkerRules::Here{}, MarkerRules::MarkPlace{})));  // and we are nowhere
+	}
+	const auto here = MarkerRules::Where(View::kCompass, inside, room);
+	REQUIRE(here);
+	CHECK(here->x == 4.0f);
+	CHECK(!MarkerRules::Where(View::kCompass, inside, spot));
+	CHECK((!MarkerRules::Where(View::kCompass, { .cell = 0x165A7 }, room)));  // another interior
+	CHECK((!MarkerRules::Where(View::kWorldMap, { .cell = 0x165A3, .mapWorld = TAMRIEL }, room)));  // a room's coordinates mean nothing on the world map
+	CHECK((MarkerRules::Where(View::kWorldMap, { .cell = 0x165A3, .mapWorld = TAMRIEL }, spot)));
+}
+
+TEST("markers: a ping and a waypoint stand on their spot, and look like no friend's shape nor each other")
+{
+	const auto arrow = MarkerRules::Arrow(10);
+	const auto flag = MarkerRules::Flag(10);
+	for (const auto& shape : { arrow, flag }) {
+		REQUIRE(shape.size() >= 3);
+		CHECK((shape.front() == MarkerRules::Point{ 0, 0 }));
+		for (const auto& p : shape) {
+			CHECK(p.y <= 0.0f && p.y >= -10.0f);
+		}
+	}
+	CHECK(arrow != flag);
+	for (std::uint32_t id = 1; id <= 8; ++id) {
+		CHECK(MarkerRules::Outline(MarkerRules::LookOf(id).shape, 10) != arrow);
+		CHECK(MarkerRules::Outline(MarkerRules::LookOf(id).shape, 10) != flag);
+	}
+}
+
+TEST("markers: the compass names the mark nearest its middle, and none that is off to the side")
+{
+	const float edge = MarkerRules::COMPASS_NAMED;
+	CHECK((!MarkerRules::NamedOnCompass({})));
+	CHECK((!MarkerRules::NamedOnCompass({ edge + 0.01f, -edge - 0.01f })));
+	CHECK((MarkerRules::NamedOnCompass({ 1.0f, edge - 0.01f }) == std::optional<std::size_t>{ 1 }));
+	CHECK((MarkerRules::NamedOnCompass({ 0.10f, -0.05f, 0.08f }) == std::optional<std::size_t>{ 1 }));
 }

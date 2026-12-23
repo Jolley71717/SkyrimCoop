@@ -5,6 +5,15 @@
 //                 --x 0 --y 0 --z 0 [--radius 300] [--speed 150] [--content-hash HEX] [--password X]
 //                 [--identity HEX]  (sent in the hello; the server gives the same identity the same player id again. A bot
 //                                    that leaves and rejoins makes one up when none is given)
+//                 [--plugins A.esm,B.esp]  (its load order in the hello, for Compare mods)
+//                 [--race HEX]      (joins as one of that race, with a plain face for it: a vampire, say; else a Nord)
+//                 [--mirror 1]      (the first other player's body and face sent back as its own, whenever they change: their
+//                                    game then shows them themselves. It joins with no looks, so no stand-in, till it has them)
+//                 [--mirror once]   (their body and face as they are when it first hears them, kept; the verb mirror takes them anew)
+//                                    What looks mods add to them (ModLooks.h) is sent back with it. A shape another game asks
+//                                    the bot for is asked of the player it mirrors and passed on: the bot has no meshes.
+//                                    --mirror-mods 0: not sent back till the verb mirror
+//                 [--mirror-player ID]  (that player, not the first other one heard: with several friends in the session)
 //                 [--seconds N]     (leaves after N seconds; without it, runs until killed or a script's quit)
 //
 //   What it does (each flag is a line of a script at its time, bot/Script.h; times from its first welcome):
@@ -13,7 +22,7 @@
 //                                    points once or round and round; at --speed, or --run 1)
 //                 [--sneak 1] [--sneak-until SECONDS] [--sprint 1] [--draw 1] [--jump-every SECONDS] [--jump-at SECONDS] [--fall HEIGHT]
 //                 [--face DEGREES|off]  (keeps facing there whichever way it goes: sideways is a strafe, back a backpedal)
-//                 [--relative 1]    (the points above are offsets from --x --y --z)
+//                 [--relative 1]    (the points above, and those of live lines, are offsets from --x --y --z)
 //                 [--swim on|under] [--depth D]      (swimming, its head under; its z D below its path)
 //                 [--mount HEX] [--dismount-at SECONDS]
 //                 [--hit-npc HEX:POINTS[:power|sneak|bash|spell...]]   (hits that NPC: POINTS off its health in its runner's game)
@@ -27,9 +36,15 @@
 //                 [--take-npcs 1]   (asks for a watched NPC once nobody runs it, as a friend's game near it does, and has it
 //                                    walk on the way it faced from where it was last heard of, until --release)
 //                 [--menu FROM:TO]  (a menu that pauses its game is up between those seconds: kStatusInMenu)
+//                 [--ready 1] [--opening SECONDS]    (ready in the waiting room of a new game together, and how long it
+//                                    plays its own opening once that starts)
 //                 [--talk HEX] [--use HEX] [--leave-at SECONDS] [--rejoin-at SECONDS]
 //                 [--sit HEX:BASE] [--getup-at SECONDS]  (sits in that furniture, where the bot is: --at)
 //                 [--say HEX:SECONDS:TEXT]  (a line of the NPC it talks with)  [--fail-quest HEX:SECONDS]  [--quest-stage HEX:STAGE:SECONDS]
+//                 [--level N]       (its character's level, for catch-up XP)
+//                 [--take-starts HEX]  (as the host: it starts what a friend's game started, and says it as its run; HEX: the
+//                 quest that is a job, begun afresh each time, 0 for none)
+//                 [--chat SECONDS:TEXT]  (types that line in the text chat)
 //                 [--do SECONDS:VERB[:WORD...][;SECONDS:VERB...]]  (any lines of a script: a stagger, a knock, a down...)
 //
 //                 [--live 1]        (takes script lines from its standard input as they come, "<verb> [args...]"; its end is
@@ -45,7 +60,9 @@
 // Exit codes: 0 ok, 1 no network, 2 bad arguments, 3 rejected, 4 disconnected by the server, 5 never welcomed
 // before --seconds ran out, 6 an action of the script was refused (a getup with nothing to get up from).
 
+#include "ModLooks.h"
 #include "Motion.h"
+#include "Name.h"
 #include "Net.h"
 #include "NpcWatch.h"
 #include "Protocol.h"
@@ -70,6 +87,7 @@
 #include <string_view>
 #include <thread>
 #include <type_traits>
+#include <utility>
 
 namespace
 {
@@ -124,39 +142,74 @@ namespace
 	{
 		using V = BotScript::Verb;
 		switch (a_verb) {
+		case V::kLevel:
+		case V::kEarnXp:
+		case V::kRace:
+		case V::kMirror:
+		case V::kWear:
 		case V::kMount:
 		case V::kDismount:
 		case V::kHit:
 		case V::kHitPlayer:
 		case V::kHealPlayer:
+		case V::kCast:
+		case V::kMind:
 		case V::kAskWeather:
 		case V::kEndWeather:
 		case V::kClaim:
 		case V::kRelease:
+		case V::kDied:
 		case V::kTalk:
 		case V::kUntalk:
 		case V::kUse:
 		case V::kSpawn:
 		case V::kDespawn:
+		case V::kKeep:
+		case V::kAlly:
+		case V::kCrime:
 		case V::kDrop:
+		case V::kPickUp:
 		case V::kHelpAll:
+		case V::kHealsBack:
 		case V::kDoor:
 		case V::kShoot:
 		case V::kSwing:
 		case V::kTrap:
+		case V::kRollLevel:
+		case V::kRolled:
+		case V::kTrigger:
 		case V::kTake:
 		case V::kPut:
 		case V::kSit:
 		case V::kSay:
+		case V::kChat:
+		case V::kPing:
+		case V::kWaypoint:
+		case V::kNoWaypoint:
 		case V::kFailQuest:
+		case V::kEndQuest:
 		case V::kQuestStage:
+		case V::kQuestGift:
+		case V::kQuestStart:
+		case V::kQuestLooks:
 		case V::kAct:
 		case V::kReact:
+		case V::kHover:
+		case V::kNpcRace:
+		case V::kChanged:
 		case V::kKnock:
 		case V::kGetUp:
 		case V::kDown:
 		case V::kHelp:
+		case V::kRules:
+		case V::kDuel:
+		case V::kBlows:
+		case V::kAllies:
 		case V::kLeave:
+		case V::kReady:
+		case V::kApart:
+		case V::kRoom:
+		case V::kStart:
 			return true;
 		default:
 			return false;
@@ -169,10 +222,29 @@ int main(int argc, char* argv[])
 	std::string   server = "127.0.0.1";
 	std::string   name = "Bot";
 	std::string   password;
+	std::uint32_t race = 0x00013746;  // a Nord
+	bool          faceSaid = false;   // it says a face for its race too: only one given a race does
+	bool          mirror = false;     // it looks as another player does (--mirror 1, once)
+	bool          mirrorMods = true;  // --mirror-mods 0: what looks mods add is heard and not sent back
+	bool          mirrorOnce = false; // as they were when first heard, till the verb mirror
+	std::uint32_t mirrored = 0;       // that player's id (0: the first other one heard)
+	std::optional<Protocol::PlayerLooks> heardLooks;  // theirs now
+	std::optional<Protocol::PlayerFace>  heardFace;
+	std::optional<std::vector<Protocol::Worn>> worn;   // wear: what it has on instead of what it came in
+	bool                                      wearsTheirs = false;  // wear theirs: what the player it mirrors wears
+	std::map<ModLooks::Kind, ModLooks::Shared>     heardMods;       // what looks mods add to them, by its kind, whole
+	std::map<std::pair<std::uint32_t, ModLooks::Kind>, ModLooks::Assembler> modsIn;  // as it comes, by whom from
+	ModLooks::Outbox                          modsOut;
+	std::map<std::uint64_t, std::set<std::uint32_t>> shapeAsked;  // a shape's fingerprint: who asked the bot for it
+	std::optional<Protocol::PlayerLooks> mirrorLooks;
+	std::optional<Protocol::PlayerFace>  mirrorFace;
 	std::uint32_t cell = 0;
 	std::uint32_t worldspace = 0x3C;  // Tamriel
 	std::uint32_t contentHash = 0;
 	std::uint64_t identity = 0;
+	std::vector<std::string> plugins;
+	std::optional<std::uint32_t> takeStarts;  // the job
+	std::uint32_t runNumber = 0;
 	float         cx = 0, cy = 0, cz = 0, radius = 300, walkSpeed = 150;
 	int           seconds = 0;  // 0 = run until killed
 
@@ -203,14 +275,35 @@ int main(int argc, char* argv[])
 			name = value;
 		} else if (key == "--password") {
 			password = value;
+		} else if (key == "--race") {
+			ok = ParseNumber(value, race, 16) && race != 0;
+			faceSaid = true;
+		} else if (key == "--mirror") {
+			mirror = value == "1" || value == "once";
+			mirrorOnce = value == "once";
+			ok = mirror || value == "0";
+		} else if (key == "--mirror-mods") {
+			ok = value == "0" || value == "1";
+			mirrorMods = value == "1";
+		} else if (key == "--mirror-player") {
+			ok = ParseNumber(value, mirrored) && mirrored != 0;
 		} else if (key == "--cell") {
 			ok = ParseNumber(value, cell, 16);
 		} else if (key == "--worldspace") {
 			ok = ParseNumber(value, worldspace, 16);
 		} else if (key == "--content-hash") {
 			ok = ParseNumber(value, contentHash, 16);
+		} else if (key == "--plugins") {
+			// its load order, "A.esm,B.esp": a list of its own is let in beside any content hash
+			for (std::string_view rest = value; !rest.empty();) {
+				const auto comma = rest.find(',');
+				plugins.emplace_back(rest.substr(0, comma));
+				rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
+			}
 		} else if (key == "--identity") {
 			ok = ParseNumber(value, identity, 16);
+		} else if (key == "--take-starts") {
+			ok = ParseNumber(value, takeStarts.emplace(), 16);
 		} else if (key == "--x") {
 			ok = ParseNumber(value, cx);
 		} else if (key == "--y") {
@@ -318,7 +411,9 @@ int main(int argc, char* argv[])
 	const auto    started = Clock::now();
 	auto          nextState = started;
 	auto          nextBeat = started;
+	auto          nextMod = started;
 	auto          nextTalk = started;
+	auto          nextAllies = started;
 	auto          lastStep = started;
 	bool          welcomed = false;
 	bool          everWelcomed = false;
@@ -341,6 +436,7 @@ int main(int argc, char* argv[])
 	bool                             sneaking = false, sprinting = false, drawn = false, swimming = false, under = false;
 	std::optional<float>             facing;  // face: the heading it keeps (radians); none: the way it goes
 	std::map<std::uint32_t, std::string> heardLines;    // each NPC's lines heard, their texts' hashes
+	std::map<std::uint32_t, int>         chatsHeard;    // each player's chat lines so far
 	std::uint32_t                    heardWeather = 0;  // the session's weather last heard
 	float                            depth = 0;
 	std::uint32_t                    mount = 0;
@@ -349,8 +445,10 @@ int main(int argc, char* argv[])
 	Protocol::KnockKind              knockKind = Protocol::KnockKind::kPush;
 	bool                             refused = false;  // an action was: exit code 6
 	std::uint32_t                    lineSeq = 0;  // Line::seq
+	std::uint32_t                    chatNumber = 0;  // ChatSay::number
 	std::set<std::uint32_t>          talking;
 	std::set<std::uint32_t>          others;   // the other players here
+	std::map<std::uint32_t, std::uint16_t> levels;  // ... and their characters' levels, as they said them last
 	// clock: what it says as the session's clock owner; its own weather, and a friend's held weather magic over it
 	std::optional<Protocol::ClockState> clock;
 	std::uint32_t                       ownWeather = 0;
@@ -359,6 +457,7 @@ int main(int argc, char* argv[])
 	Clock::time_point                   clockAt{};
 	auto                                nextClock = started;
 	bool                                        inMenu = false;  // --menu: said last
+	Protocol::PlayerStatus                      itsStatus;       // as last said (level, --menu)
 	std::map<std::uint32_t, Protocol::NpcState> lastHeard;  // the watched NPCs' last states
 	const auto sayWatched = [](NpcWatch::Watch& a_watch, const Protocol::NpcState& a_npc, std::uint32_t a_runner, Clock::time_point a_now) {
 		const auto& s = a_npc.state;
@@ -368,12 +467,29 @@ int main(int argc, char* argv[])
 	};
 	std::set<std::uint32_t>          runs;     // --take-npcs: those it was given
 	std::set<std::uint32_t>          taken;    // ... and those it asked for
+	// sleep and wait together: the ask last heard (its number), and what keeps its player
+	std::uint32_t       restAsk = 0;
+	bool                restStands = false;  // ... and nobody's hours have passed or been refused: restSelf is said every 2 s
+	Clock::time_point   nextRestSelf{};
+	Protocol::RestBlock restSelf = Protocol::RestBlock::kFree;
+	Protocol::RestWord  restAll = Protocol::RestWord::kNone;  // answers each ask so (none: by the script only)
 	std::set<std::uint32_t>          watched;  // NPCs it named: their owners are printed
 	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0, lootTag = 0;
 	const std::uint32_t              run = std::random_device{}() | 1;  // PlayerHits::run: this run's own number
 	bool                             replayToldDone = false;
+	// A new game together (common/RoomBook.h) and its own opening (common/ApartRules.h)
+	Protocol::Room                   room;
+	bool                             wantReady = false, wantStart = false;
+	std::optional<bool>              saidReady;
+	std::optional<float>             openingFor;
+	std::optional<Clock::time_point> openingEnds;
+	bool                             apart = false;
+	std::uint32_t                    apartTurn = 0;
 	// spawn: the NPCs its game made, each an id of its own (FF as a game's are, never used twice) and its base
 	std::map<std::uint32_t, std::uint32_t> spawns;
+	std::map<std::uint32_t, std::uint32_t> kept;  // keep: the placed NPCs it runs as a game does, and their bases
+	std::set<std::uint32_t>                allies;  // ally: the NPCs that go with its player
+	std::map<std::uint32_t, std::uint32_t> makers;  // the others' spawns heard of, and whose game made each
 	std::uint32_t                          nextSpawn = 0xFF000800;
 	std::uint32_t                          spawnSequence = 0;
 	// drop: the drops offered and not yet said to lie there, by nonce; takedrops, help
@@ -381,6 +497,8 @@ int main(int argc, char* argv[])
 	std::uint64_t           nextNonce = (std::uint64_t{ run } << 32) | 1;
 	bool                    takesDrops = false;
 	bool                    helps = false;
+	bool                    itsAllies = false;  // allies: its spawns follow it, besides those of ally
+	float                   healsBack = 0.0f;  // the share it says each heal on it restored; 0: it says nothing
 	bool                    isDown = false;
 	auto                    nextDown = started;
 	// --live: lines read on a thread of their own, run in the loop
@@ -406,12 +524,136 @@ int main(int argc, char* argv[])
 	const auto sinceScript = [&](Clock::time_point a_now) {
 		return scriptFrom ? std::chrono::duration<double>(a_now - *scriptFrom).count() : 0.0;
 	};
-	const auto key = [](std::uint32_t a_ref) { return Protocol::NpcKey{ a_ref, 0 }; };
+	// An NPC by its id: a placed one, or a spawn of another player's (an id of a game's own making, heard of in the owners).
+	const auto key = [&](std::uint32_t a_ref) {
+		const auto it = makers.find(a_ref);
+		return Protocol::NpcKey{ a_ref, it != makers.end() ? it->second : 0u };
+	};
+	const auto sendAllies = [&] {
+		Protocol::Allies msg;
+		for (const auto ref : allies) {
+			msg.npcs.push_back(key(ref));
+		}
+		if (itsAllies) {
+			for (const auto& [id, base] : spawns) {
+				if (!allies.contains(id)) {
+					msg.npcs.push_back({ id, playerId });
+				}
+			}
+		}
+		Net::Send(peer, Protocol::Encode(msg), true);
+	};
 
+	// A stand-in is only placed once its player's looks are known (SpaceRules::Judge), so the bot says some as
+	// a game does: a Nord man in iron with an iron sword, all of Skyrim.esm (index 00 in any load order).
+	// The waiting room, as it is and as the bot was told to act in it.
+	const auto minds = [&] {
+		if (!room.open) {
+			saidReady.reset();
+			return;
+		}
+		const auto us = std::ranges::find(room.members, playerId, &Protocol::RoomMember::playerId);
+		if (us != room.members.end() && us->ready != wantReady && saidReady != wantReady && !us->host) {
+			saidReady = wantReady;
+			Net::Send(peer, Protocol::Encode(Protocol::RoomWord{ false, wantReady }), true);
+		}
+		if (wantStart && us != room.members.end() && us->host && room.members.size() > 1 &&
+			std::ranges::all_of(room.members, [](const Protocol::RoomMember& a_member) { return a_member.host || a_member.ready; })) {
+			wantStart = false;
+			Net::Send(peer, Protocol::Encode(Protocol::RoomStart{ 0 }), true);
+		}
+	};
 	const auto sendKnock = [&](Protocol::KnockPhase a_phase, Protocol::KnockKind a_kind, Clock::time_point a_now) {
 		Protocol::Knocks knocks;
 		knocks.knocks.push_back({ .actor = { .player = playerId }, .sentMs = Protocol::SentMs(a_now), .phase = a_phase, .kind = a_kind, .x = walker.at.x, .y = walker.at.y, .z = walker.at.z });
 		Net::Send(peer, Protocol::Encode(knocks), true);
+	};
+
+	// Its looks, as a game says them (a stand-in is only placed once its player's looks are known: SpaceRules::Judge): a man
+	// in iron with an iron sword, all of Skyrim.esm (index 00 in any load order), of his race; and a face for it when he was given one:
+	// the preset's own head parts, no tints, a body of A7867A.
+	const auto sendLooks = [&] {
+		if (mirror && (!mirrorLooks || !mirrorFace)) {
+			return;  // whom it looks like has not been heard yet
+		}
+		Protocol::PlayerLooks looks;
+		looks.race = race;
+		looks.weight = 50.0f;
+		looks.worn = { 0x00012E46, 0x00012E49, 0x00012E4B };
+		looks.right = 0x00012EB7;
+		if (mirror) {
+			looks.race = mirrorLooks->race;
+			looks.female = mirrorLooks->female;
+			looks.weight = mirrorLooks->weight;
+			looks.worn = { 0x00012E49, 0x00012E4B };  // no helmet: the face is what is looked at
+		}
+		if (wearsTheirs && heardLooks) {
+			looks.worn = heardLooks->worn;
+		} else if (worn) {
+			looks.worn = *worn;
+		}
+		Net::Send(peer, Protocol::Encode(looks), true);
+		if (mirror) {
+			Net::Send(peer, Protocol::Encode(*mirrorFace), true);
+			std::cout << "mirrors player " << mirrored << ": race " << std::format("{:08X}", mirrorFace->race) << ", " << mirrorFace->tints.size() << " tints" << std::endl;
+			return;
+		}
+		if (faceSaid) {
+			Protocol::PlayerFace face;
+			face.race = race;
+			face.morphs.fill(std::bit_cast<float>(Protocol::FACE_UNSET));
+			face.presets.fill(Protocol::FACE_UNSET);
+			face.bodyTint = Protocol::PackColor(0xA7, 0x86, 0x7A, 0xFF);
+			Net::Send(peer, Protocol::Encode(face), true);
+		}
+	};
+	const auto goApart = [&](bool a_on) {
+		apart = a_on;
+		Net::Send(peer, Protocol::Encode(Protocol::Apart{ 0, a_on, ++apartTurn }), true);
+		std::cout << (a_on ? "apart: in its own opening" : "back in the world") << std::endl;
+		if (!a_on) {
+			sendLooks();  // the server forgot them as we went
+		}
+	};
+
+	// The player it mirrors was heard: as they are now, at once, or only the first time (--mirror once).
+	const auto heardMirrored = [&] {
+		if (!heardLooks || !heardFace || (mirrorOnce && mirrorLooks && mirrorFace)) {
+			return;
+		}
+		mirrorLooks = heardLooks;
+		mirrorFace = heardFace;
+		sendLooks();
+	};
+
+	// A whole run of what looks mods add, from another player's game: the mirrored one's is the bot's own from now on; what
+	// is about shapes goes between who asks and who has them.
+	const auto heardMod = [&](std::uint32_t a_from, ModLooks::Kind a_kind, ModLooks::Bytes&& a_bytes) {
+		auto bytes = std::make_shared<const ModLooks::Bytes>(std::move(a_bytes));
+		if (a_kind == ModLooks::Kind::kShapeWanted) {
+			if (const auto wanted = BodyShapes::DecodeWanted(*bytes); wanted && mirrored != 0) {
+				shapeAsked[wanted->shape].insert(a_from);
+				modsOut.Put(mirrored, a_kind, bytes);
+			}
+			return;
+		}
+		if (a_kind == ModLooks::Kind::kShapePlaces) {
+			if (const auto places = BodyShapes::DecodePlaces(*bytes)) {
+				for (const auto to : std::exchange(shapeAsked[places->shape], {})) {
+					modsOut.Put(to, a_kind, bytes);
+				}
+				std::cout << "passes on the places of " << places->points.size() << " points" << std::endl;
+			}
+			return;
+		}
+		if (a_from != mirrored) {
+			return;
+		}
+		const bool first = heardMods.insert_or_assign(a_kind, bytes).second;
+		if (mirrorMods && (first || !mirrorOnce)) {
+			modsOut.Put(0, a_kind, bytes);
+			std::cout << "mirrors mod looks " << static_cast<int>(a_kind) << ": " << bytes->size() << " bytes" << std::endl;
+		}
 	};
 
 	// One action, now. False: not yet (it needs the session, and the bot is not in it).
@@ -450,6 +692,38 @@ int main(int argc, char* argv[])
 			break;
 		case V::kFace:
 			facing = a_action.on ? std::optional{ a_action.value * std::numbers::pi_v<float> / 180.0f } : std::nullopt;
+			break;
+		case V::kRace:
+			race = a_action.ref;
+			faceSaid = true;
+			sendLooks();
+			break;
+		case V::kMirror:
+			if (!mirror || !heardLooks || !heardFace) {
+				std::cout << "refused: nobody to mirror" << std::endl;
+				refused = true;
+				break;
+			}
+			mirrorLooks = heardLooks;
+			mirrorFace = heardFace;
+			sendLooks();
+			for (const auto& [kind, bytes] : heardMods) {
+				mirrorMods = true;
+				modsOut.Put(0, kind, bytes);
+			}
+			break;
+		case V::kWear:
+			wearsTheirs = a_action.on;
+			worn.emplace();
+			for (const auto& item : a_action.lent) {
+				worn->push_back(item.base);
+			}
+			for (std::uint32_t bit = 0; bit < 32; ++bit) {
+				if (a_action.lacks & (1u << bit)) {
+					worn->push_back({ 0, 1u << bit });  // as a game reads a piece it lacks (FormTranslate.h)
+				}
+			}
+			sendLooks();
 			break;
 		case V::kSneak:
 			sneaking = a_action.on;
@@ -521,6 +795,60 @@ int main(int argc, char* argv[])
 				Net::Send(peer, Protocol::Encode(hits), true);
 			}
 			break;
+		case V::kCast:
+			{
+				Protocol::NpcEffects cast;
+				cast.effects.push_back({ .key = key(a_action.ref),
+					.item = a_action.item,
+					.index = a_action.index,
+					.magnitude = a_action.value,
+					.castingSource = 1,
+					.flags = static_cast<std::uint8_t>(a_action.on ? Protocol::kEffectMet : 0) });
+				Net::Send(peer, Protocol::Encode(cast), true);
+				watched.insert(a_action.ref);
+			}
+			break;
+		case V::kMind:
+			{
+				if (a_action.ref == 0 && spawns.empty()) {
+					std::cout << "refused: mind of a spawn, and it has none" << std::endl;
+					refused = true;
+					break;
+				}
+				Protocol::NpcMind mind{ .key = a_action.ref != 0 ? key(a_action.ref) : Protocol::NpcKey{ spawns.rbegin()->first, playerId } };
+				if (a_action.on) {
+					mind.effects.push_back({ .item = a_action.item,
+						.index = a_action.index,
+						.base = a_action.ammo,
+						.magnitude = a_action.value,
+						.casting = 1,
+						.castingSource = 1,
+						.seconds = static_cast<float>(a_action.count),
+						.left = a_action.way,
+						.caster = playerId });
+				}
+				for (const auto& packet : Protocol::MindMessages({ mind })) {
+					Net::Send(peer, packet, true);
+				}
+			}
+			break;
+		case V::kDragonAttack:
+			{
+				if (a_action.ref == 0 && spawns.empty()) {
+					std::cout << "refused: dragonattack of a spawn, and it has none" << std::endl;
+					break;
+				}
+				Protocol::DragonAttacks said;
+				said.attacks.push_back({ .quest = a_action.item, .key = a_action.ref != 0 ? key(a_action.ref) : Protocol::NpcKey{ spawns.rbegin()->first, playerId }, .world = a_action.ammo, .x = a_action.value, .y = a_action.way, .over = !a_action.on });
+				Net::Send(peer, Protocol::Encode(said), true);
+			}
+			break;
+		case V::kDragonWait:
+			Net::Send(peer, Protocol::Encode(Protocol::DragonWait{ .days = a_action.value }), true);
+			break;
+		case V::kDragonUp:
+			Net::Send(peer, Protocol::Encode(Protocol::DragonsUp{ .dragons = { { key(a_action.ref), a_action.on, a_action.index == 1, a_action.index == 2 } } }), true);
+			break;
 		case V::kClock:
 			ownWeather = a_action.item;
 			weatherAskedBy = 0;
@@ -541,7 +869,16 @@ int main(int argc, char* argv[])
 				claims.claims.push_back({ key(a_action.ref), a_action.verb == V::kRelease ? Protocol::ClaimWhy::kRelease : static_cast<Protocol::ClaimWhy>(a_action.flags) });
 				Net::Send(peer, Protocol::Encode(claims), true);
 				watched.insert(a_action.ref);
+				if (a_action.verb == V::kRelease) {
+					kept.erase(a_action.ref);
+					if (allies.erase(a_action.ref) != 0) {
+						sendAllies();
+					}
+				}
 			}
+			break;
+		case V::kDied:
+			Net::Send(peer, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { key(a_action.ref), playerId, 0 } } }), true);
 			break;
 		case V::kTalk:
 			talking.insert(a_action.ref);
@@ -555,12 +892,22 @@ int main(int argc, char* argv[])
 		case V::kUse:
 			Net::Send(peer, Protocol::Encode(Protocol::Activation{ .refId = a_action.ref, .seq = ++useSeq, .lent = a_action.lent }), true);
 			break;
+		case V::kTrigger:
+			Net::Send(peer, Protocol::Encode(Protocol::Activation{ .refId = a_action.ref, .seq = ++useSeq, .kind = Protocol::Activation::kTrigger }), true);
+			break;
 		case V::kTrap:
 			{
 				Protocol::TrapBatch batch;
 				batch.entries.push_back({ .ref = a_action.ref, .base = a_action.item, .kind = static_cast<Protocol::TrapKind>(a_action.index), .phase = a_action.flags });
 				Net::Send(peer, Protocol::Encode(batch), true);
 			}
+			break;
+		case V::kRollLevel:
+			Net::Send(peer, Protocol::Encode(Protocol::MyLevel{ static_cast<std::uint16_t>(a_action.count), a_action.on }), true);
+			break;
+		case V::kRolled:
+			Net::Send(peer, Protocol::Encode(Protocol::Rolls{ { { .ref = a_action.ref, .original = a_action.item, .pick = a_action.ammo, .life = a_action.count, .flags = Protocol::kRollOurWay } } },
+								Protocol::MessageType::kRolls), true);
 			break;
 		case V::kTake:
 		case V::kPut:
@@ -571,10 +918,29 @@ int main(int argc, char* argv[])
 				move.holderId = a_action.ref;
 				move.itemId = a_action.item;
 				move.count = a_action.count;
+				move.stolenFrom = a_action.ammo;
 				for (const auto& packet : Protocol::LootBatches({ move }, Protocol::MessageType::kLoot)) {
 					Net::Send(peer, packet, true);
 				}
 			}
+			break;
+		case V::kReady:
+			wantReady = a_action.on;
+			minds();
+			break;
+		case V::kOpening:
+			openingFor = a_action.value;
+			break;
+		case V::kApart:
+			openingEnds.reset();
+			goApart(a_action.on);
+			break;
+		case V::kRoom:
+			Net::Send(peer, Protocol::Encode(Protocol::RoomWord{ true, false }), true);
+			break;
+		case V::kStart:
+			wantStart = true;
+			minds();
 			break;
 		case V::kPlace:
 			cell = a_action.ref;
@@ -591,6 +957,17 @@ int main(int argc, char* argv[])
 				std::cout << std::format("spawned {:08X} of {:08X}", id, a_action.ref) << std::endl;
 			}
 			break;
+		case V::kKeep:
+			kept[a_action.ref] = a_action.item;
+			Net::Send(peer, Protocol::Encode(Protocol::NpcHealths{ .npcs = { { key(a_action.ref), 1.0f } } }), true);
+			break;
+		case V::kAlly:
+			allies.insert(a_action.ref);
+			sendAllies();
+			break;
+		case V::kCrime:
+			Net::Send(peer, Protocol::Encode(Protocol::CrimeNews{ .kind = a_action.flags, .hold = a_action.ref, .gold = a_action.count }), true);
+			break;
 		case V::kDespawn:
 			{
 				Protocol::NpcClaims claims;
@@ -603,12 +980,22 @@ int main(int argc, char* argv[])
 				spawns.clear();
 			}
 			break;
+		case V::kPickUp:
+			Net::Send(peer, Protocol::Encode(Protocol::PickupBatch{ .entries = { { .ref = a_action.ref, .base = a_action.item } } }), true);
+			break;
 		case V::kDrop:
 			{
 				Protocol::DroppedItem drop;
 				drop.nonce = nextNonce++;
 				drop.base = a_action.ref;
 				drop.count = a_action.count;
+				if (!a_action.said.empty()) {
+					drop.health = a_action.value;
+					drop.enchantment = a_action.item;
+					drop.enchantmentMax = static_cast<std::uint16_t>(a_action.ammo);
+					drop.charge = static_cast<float>(a_action.ammo);
+					drop.name = a_action.said;
+				}
 				drop.cell = cell;
 				drop.worldspace = cell ? 0 : worldspace;
 				drop.x = walker.at.x;
@@ -624,8 +1011,11 @@ int main(int argc, char* argv[])
 		case V::kHelpAll:
 			helps = a_action.on;
 			break;
+		case V::kHealsBack:
+			healsBack = a_action.value;
+			break;
 		case V::kDoor:
-			Net::Send(peer, Protocol::Encode(Protocol::RefState{ .refId = a_action.ref, .open = a_action.on ? Protocol::RefState::kYes : Protocol::RefState::kNo }), true);
+			Net::Send(peer, Protocol::Encode(Protocol::RefState{ .refId = a_action.ref, .open = a_action.on ? Protocol::RefState::kYes : Protocol::RefState::kNo, .cell = a_action.item }), true);
 			break;
 		case V::kShoot:
 			{
@@ -642,7 +1032,7 @@ int main(int argc, char* argv[])
 						.x = walker.at.x + 40.0f * std::sin(way),
 						.y = walker.at.y + 40.0f * std::cos(way),
 						.z = walker.at.z + 110.0f,
-						.pitch = -0.15f,
+						.pitch = -a_action.value * std::numbers::pi_v<float> / 180.0f,
 						.heading = way });
 				}
 				Net::Send(peer, Protocol::Encode(shots), true);
@@ -690,14 +1080,54 @@ int main(int argc, char* argv[])
 				Net::Send(peer, Protocol::Encode(line), true);
 			}
 			break;
+		case V::kChat:
+			Net::Send(peer, Protocol::Encode(Protocol::ChatSay{ ++chatNumber, a_action.said }), true);
+			break;
+		case V::kPing:
+			{
+				Protocol::Ping ping{ .cell = cell, .worldspace = cell ? 0 : worldspace, .x = walker.at.x, .y = walker.at.y, .z = walker.at.z };
+				ping.target = a_action.player != 0 ? a_action.player : a_action.ref;
+				ping.kind = a_action.player != 0 ? Protocol::PingKind::kPlayer : a_action.ref != 0 ? Protocol::PingKind::kThing : Protocol::PingKind::kSpot;
+				Net::Send(peer, Protocol::Encode(ping), true);
+			}
+			break;
+		case V::kWaypoint:
+			{
+				const auto at = a_action.points.empty() ? BotScript::Point{ walker.at.x, walker.at.y, walker.at.z } : a_action.points.front();
+				Net::Send(peer, Protocol::Encode(Protocol::Waypoint{ .worldspace = worldspace, .x = at.x, .y = at.y, .z = at.z }), true);
+			}
+			break;
+		case V::kNoWaypoint:
+			Net::Send(peer, Protocol::Encode(Protocol::Waypoint{}), true);
+			break;
 		case V::kFailQuest:
-			for (const auto& packet : Protocol::Batches({ { a_action.ref, Protocol::QuestEntry::kFailed, 0, 0 } }, Protocol::MessageType::kQuests)) {
+		case V::kEndQuest:
+			for (const auto& packet : Protocol::Batches({ { a_action.ref, a_action.verb == V::kEndQuest ? Protocol::QuestEntry::kCompleted : Protocol::QuestEntry::kFailed, 0, 0 } }, Protocol::MessageType::kQuests)) {
 				Net::Send(peer, packet, true);
 			}
 			break;
 		case V::kQuestStage:
 			for (const auto& packet : Protocol::Batches({ { a_action.ref, Protocol::QuestEntry::kStage, static_cast<std::uint16_t>(a_action.count), 0 } }, Protocol::MessageType::kQuests)) {
 				Net::Send(peer, packet, true);
+			}
+			break;
+		case V::kQuestGift:
+			for (const auto& packet : Protocol::GiftBatches({ { .questId = a_action.ref, .stage = static_cast<std::uint16_t>(a_action.count), .itemId = a_action.item, .giver = a_action.player, .placed = a_action.ammo, .flags = a_action.flags } },
+					 Protocol::MessageType::kQuestGifts, 0, false)) {
+				Net::Send(peer, packet, true);
+			}
+			break;
+		case V::kQuestLooks:
+			Net::Send(peer, Protocol::Encode(Protocol::QuestPlan{ { { a_action.ref, a_action.print } } }), true);
+			break;
+		case V::kQuestStart:
+			{
+				Protocol::QuestRun run;
+				run.questId = a_action.ref;
+				run.run = ++runNumber;
+				run.flags = Protocol::QuestRun::kFilled;
+				run.fills = a_action.fills;
+				Net::Send(peer, Protocol::Encode(run, Protocol::MessageType::kFriendRun), true);
 			}
 			break;
 		case V::kAct:
@@ -721,6 +1151,15 @@ int main(int argc, char* argv[])
 				}
 			}
 			break;
+		case V::kHover:
+			Net::Send(peer, Protocol::Encode(Protocol::Hover{ .hovers = a_action.on }), true);
+			break;
+		case V::kNpcRace:
+			Net::Send(peer, Protocol::Encode(Protocol::NpcRace{ .key = key(a_action.ref), .race = a_action.item }), true);
+			break;
+		case V::kChanged:
+			Net::Send(peer, Protocol::Encode(Protocol::NpcChanged{ .key = key(a_action.ref), .changed = a_action.on }), true);
+			break;
 		case V::kKnock:
 			knockKind = a_action.on ? Protocol::KnockKind::kParalysis : Protocol::KnockKind::kPush;
 			sendKnock(Protocol::KnockPhase::kDown, knockKind, a_now);
@@ -733,6 +1172,48 @@ int main(int argc, char* argv[])
 			break;
 		case V::kHelp:
 			Net::Send(peer, Protocol::Encode(Protocol::HelpUp{ a_action.player }), true);
+			break;
+		case V::kRules:
+			Net::Send(peer, Protocol::Encode(Protocol::Rules{ .friendlyFire = a_action.on, .duels = a_action.flags != 0, .downSeconds = static_cast<std::uint16_t>(a_action.count), .difficulty = a_action.index }), true);
+			break;
+		case V::kDuel:
+			Net::Send(peer, Protocol::Encode(Protocol::DuelSay{ static_cast<Protocol::DuelWord>(a_action.index), a_action.player }), true);
+			break;
+		case V::kBlows:
+			Net::Send(peer, Protocol::Encode(Protocol::BlowDamage{ .right = a_action.value, .left = a_action.way }), true);
+			break;
+		case V::kAllies:
+			itsAllies = a_action.on;
+			nextAllies = a_now;
+			if (!itsAllies) {
+				sendAllies();
+			}
+			break;
+		case V::kLevel:
+			itsStatus.flags = static_cast<std::uint8_t>((itsStatus.flags & ~Protocol::kStatusOpening) | (a_action.on ? Protocol::kStatusOpening : 0));
+			itsStatus.level = static_cast<std::uint16_t>(a_action.count);
+			Net::Send(peer, Protocol::Encode(itsStatus), true);
+			break;
+		case V::kEarnXp:
+			Net::Send(peer, Protocol::Encode(Protocol::SkillShare{ 0, a_action.value }), true);
+		case V::kRest:
+			Net::Send(peer, Protocol::Encode(Protocol::RestAsk{ static_cast<std::uint8_t>(a_action.value) }), true);
+			break;
+		case V::kRestAnswer:
+			Net::Send(peer, Protocol::Encode(Protocol::RestAnswer{ restAsk, static_cast<Protocol::RestWord>(a_action.flags) }), true);
+			break;
+		case V::kRestAll:
+			restAll = static_cast<Protocol::RestWord>(a_action.flags);
+			break;
+		case V::kRestSelf:
+			restSelf = static_cast<Protocol::RestBlock>(a_action.flags);
+			Net::Send(peer, Protocol::Encode(Protocol::RestSelf{ restSelf }), true);
+			break;
+		case V::kRestBegin:
+			Net::Send(peer, Protocol::Encode(Protocol::RestDo{ .ask = restAsk, .what = Protocol::RestDo::kBegun }), true);
+			break;
+		case V::kRestDone:
+			Net::Send(peer, Protocol::Encode(Protocol::RestDo{ .ask = restAsk, .what = Protocol::RestDo::kDone, .hours = a_action.value }), true);
 			break;
 		case V::kLeave:
 			leaving = true;
@@ -764,7 +1245,7 @@ int main(int argc, char* argv[])
 		while (!done && enet_host_service(host, &event, 5) > 0) {
 			switch (event.type) {
 			case ENET_EVENT_TYPE_CONNECT:
-				Net::Send(peer, Protocol::Encode(Protocol::Hello{ .contentHash = contentHash, .name = name, .password = password, .identity = identity }), true);
+				Net::Send(peer, Protocol::Encode(Protocol::Hello{ .contentHash = contentHash, .name = name, .password = password, .identity = identity, .plugins = plugins }), true);
 				break;
 			case ENET_EVENT_TYPE_RECEIVE:
 				{
@@ -779,19 +1260,32 @@ int main(int argc, char* argv[])
 								scriptFrom = Clock::now();
 							}
 							std::cout << "welcomed as player " << msg->playerId << (msg->hostId ? " (a host is in the session)" : "") << std::endl;
-							// A stand-in is only placed once its player's looks are known (SpaceRules::Judge), so the bot says some as
-							// a game does: a Nord man in iron with an iron sword, all of Skyrim.esm (index 00 in any load order).
-							Protocol::PlayerLooks looks;
-							looks.race = 0x00013746;
-							looks.weight = 50.0f;
-							looks.worn = { 0x00012E46, 0x00012E49, 0x00012E4B };
-							looks.right = 0x00012EB7;
-							Net::Send(peer, Protocol::Encode(looks), true);
+							std::cout << std::format("rules: catch-up XP {} % a level, combat XP shared {} %", msg->rules.catchUpXp, msg->rules.shareCombatXp) << std::endl;
+							apart = false;  // a new connection is in the world until it says otherwise
+							room = {};
+							saidReady.reset();
+							sendLooks();
+							modsOut.Clear();
+							for (const auto& [kind, bytes] : heardMods) {
+								if (mirrorMods) {
+									modsOut.Put(0, kind, bytes);  // back in: the server keeps nothing of who left
+								}
+							}
 						}
 						break;
 					case Protocol::MessageType::kReject:
 						if (const auto msg = Protocol::DecodeReject(data)) {
 							std::cout << "rejected: " << msg->reason << std::endl;
+						}
+						result = 3;
+						done = true;
+						break;
+					case Protocol::MessageType::kJoinWait:
+						std::cout << "waiting for the host's answer" << std::endl;
+						break;
+					case Protocol::MessageType::kRemoved:
+						if (const auto msg = Protocol::DecodeRemoved(data)) {
+							std::cout << (msg->banned ? "banned by the host" : "removed by the host") << std::endl;
 						}
 						result = 3;
 						done = true;
@@ -802,10 +1296,54 @@ int main(int argc, char* argv[])
 							std::cout << "player " << msg->playerId << " is here" << std::endl;
 						}
 						break;
+					case Protocol::MessageType::kName:
+						if (const auto msg = Protocol::DecodePlayerJoined(data)) {
+							std::cout << "player " << msg->playerId << " has another name" << std::endl;
+						}
+						break;
 					case Protocol::MessageType::kPlayerLeft:
 						if (const auto msg = Protocol::DecodePlayerLeft(data)) {
 							others.erase(msg->playerId);
 							std::cout << "player " << msg->playerId << " left" << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kHover:
+						if (const auto msg = Protocol::DecodeHover(data)) {
+							std::cout << std::format("hover by {} {:08X}: {}", msg->player != 0 ? "player" : "npc", msg->player != 0 ? msg->player : msg->key.id, msg->hovers ? "up" : "down") << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kNpcRace:
+						if (const auto msg = Protocol::DecodeNpcRace(data)) {
+							std::cout << std::format("npc {:08X} is of race {:08X} in player {}'s game", msg->key.id, msg->race, msg->player) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kNpcChanged:
+						if (const auto msg = Protocol::DecodeNpcChanged(data)) {
+							std::cout << std::format("npc {:08X} is {} (player {})", msg->key.id, msg->changed ? "changed" : "itself again", msg->runner) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kRemoteLooks:
+						if (const auto msg = Protocol::DecodeRemoteLooks(data)) {
+							std::cout << std::format("looks of player {}: race {:08X}, {} worn", msg->playerId, msg->looks.race, msg->looks.worn.size()) << std::endl;
+						}
+						if (const auto msg = mirror ? Protocol::DecodeRemoteLooks(data) : std::nullopt; msg && (mirrored == 0 || mirrored == msg->playerId)) {
+							mirrored = msg->playerId;
+							heardLooks = msg->looks;
+							heardMirrored();
+						}
+						break;
+					case Protocol::MessageType::kRemoteFace:
+						if (const auto msg = mirror ? Protocol::DecodeRemoteFace(data) : std::nullopt; msg && (mirrored == 0 || mirrored == msg->playerId)) {
+							mirrored = msg->playerId;
+							heardFace = msg->face;
+							heardMirrored();
+						}
+						break;
+					case Protocol::MessageType::kModLook:
+						if (const auto part = mirror ? Protocol::DecodeModLookPart(data) : std::nullopt) {
+							if (auto whole = modsIn[{ part->player, part->kind }].Add(*part)) {
+								heardMod(part->player, part->kind, std::move(*whole));
+							}
 						}
 						break;
 					case Protocol::MessageType::kRemoteState:
@@ -841,12 +1379,40 @@ int main(int argc, char* argv[])
 							}
 						}
 						break;
+					case Protocol::MessageType::kRoom:
+						if (const auto msg = Protocol::DecodeRoom(data)) {
+							room = *msg;
+							const auto ready = std::ranges::count_if(room.members, [](const Protocol::RoomMember& a_member) { return a_member.ready; });
+							std::cout << std::format("room {}: {} in it, {} ready", room.open ? "open" : room.started ? "started" : "closed", room.members.size(), ready) << std::endl;
+							minds();
+						}
+						break;
+					case Protocol::MessageType::kRoomStart:
+						if (const auto msg = Protocol::DecodeRoomStart(data)) {
+							std::cout << "new game " << msg->run << " starts" << std::endl;
+							if (openingFor) {
+								goApart(true);
+								openingEnds = Clock::now() + std::chrono::milliseconds(static_cast<std::int64_t>(*openingFor * 1000.0f));
+							}
+						}
+						break;
+					case Protocol::MessageType::kApart:
+						if (const auto msg = Protocol::DecodeApart(data); msg && msg->playerId != playerId) {
+							std::cout << std::format("player {} is {}", msg->playerId, msg->on ? "in their own opening" : "out of their own opening") << std::endl;
+						}
+						break;
 					case Protocol::MessageType::kHeartbeatAck:
 						acks += Protocol::DecodeHeartbeat(data).has_value();
 						break;
 					case Protocol::MessageType::kNpcOwners:
 						if (const auto msg = Protocol::DecodeNpcOwners(data)) {
 							for (const auto& owner : msg->owners) {
+								if (owner.key.spawner == 0 && owner.owner != 0 && owner.owner != playerId) {
+									kept.erase(owner.key.id);  // another game runs it now
+								}
+								if (owner.key.spawner != 0 && owner.key.spawner != playerId) {
+									makers[owner.key.id] = owner.key.spawner;
+								}
 								if ((watched.contains(owner.key.id) || watches.contains(owner.key.id)) && owner.key.spawner == 0) {
 									std::cout << std::format("owner {:08X} player {}{}", owner.key.id, owner.owner, owner.owner == playerId ? " (ours)" : "") << std::endl;
 								}
@@ -875,6 +1441,49 @@ int main(int argc, char* argv[])
 										sayWatched(it->second, npc, msg->runner, now);
 									}
 								}
+							}
+						}
+						break;
+					case Protocol::MessageType::kNpcMinds:
+						if (const auto msg = Protocol::DecodeNpcMinds(data)) {
+							for (const auto& npc : msg->npcs) {
+								std::string on;
+								for (const auto& effect : npc.effects) {
+									on += std::format(" {:08X}#{} of player {} left {:.0f}/{:.0f}", effect.item != 0 ? effect.item : effect.base, effect.index, effect.caster, effect.left, effect.seconds);
+								}
+								std::cout << std::format("mind {:08X} by player {}{}:{}", npc.key.id, msg->runner, msg->last ? " (last)" : "", on.empty() ? " none" : on) << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kDragonAttacks:
+						if (const auto msg = Protocol::DecodeDragonAttacks(data)) {
+							for (const auto& attack : msg->attacks) {
+								std::cout << std::format("dragon attack of player {}: {:08X} by quest {:08X}{}", attack.player, attack.key.id, attack.quest, attack.over ? " over" : "") << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kDragonStandDown:
+						if (const auto msg = Protocol::DecodeDragonStandDown(data)) {
+							std::cout << std::format("dragon stand down: ours {:08X} by quest {:08X}, for player {}'s", msg->key.id, msg->quest, msg->by) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kDragonWait:
+						if (const auto msg = Protocol::DecodeDragonWait(data)) {
+							std::cout << std::format("dragon wait by player {}: {:.2f} days", msg->player, msg->days) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kDragonsUp:
+						if (const auto msg = Protocol::DecodeDragonsUp(data)) {
+							for (const auto& up : msg->dragons) {
+								std::cout << std::format("dragon up {:08X} by player {} {}", up.key.id, msg->runner, up.held ? "held" : up.raised ? "raised" : up.mayFly ? "fly" : "ground") << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kNpcEffects:
+						if (const auto msg = Protocol::DecodeNpcEffects(data)) {
+							for (const auto& effect : msg->effects) {
+								std::cout << std::format("effect on {:08X} by player {} item {:08X} index {}{}", effect.key.id, msg->caster, effect.item, effect.index,
+									(effect.flags & Protocol::kEffectMet) != 0 ? " met" : "") << std::endl;
 							}
 						}
 						break;
@@ -913,6 +1522,13 @@ int main(int argc, char* argv[])
 							}
 						}
 						break;
+					case Protocol::MessageType::kRemotePickups:
+						if (const auto msg = Protocol::DecodePickupBatch(data)) {
+							for (const auto& entry : msg->entries) {
+								std::cout << std::format("player {} {} {:08X}", entry.playerId, entry.kind == Protocol::Pickup::kHarvested ? "harvested" : "took", entry.ref) << std::endl;
+							}
+						}
+						break;
 					case Protocol::MessageType::kDropGone:
 						if (const auto msg = Protocol::DecodeDropGone(data)) {
 							std::cout << std::format("drop {} gone to player {}{}", msg->dropId, msg->takerId, msg->takerId == playerId ? " (ours)" : "") << std::endl;
@@ -920,24 +1536,162 @@ int main(int argc, char* argv[])
 						break;
 					case Protocol::MessageType::kDowned:
 						if (const auto msg = Protocol::DecodeDowned(data)) {
-							std::cout << std::format("player {} is {}", msg->player, msg->state == 0 ? "up" : msg->state == 1 ? "down" : "getting up") << std::endl;
+							std::cout << std::format("player {} is {}", msg->player, msg->state == 0 ? std::string{ "up" } : msg->state == 1 ? std::format("down, {} s left", msg->secondsLeft) : std::string{ "getting up" }) << std::endl;
 							if (helps && msg->state == 1 && msg->player != playerId) {
 								Net::Send(peer, Protocol::Encode(Protocol::HelpUp{ msg->player }), true);
 							}
 						}
 						break;
+					case Protocol::MessageType::kRestState:
+						if (const auto msg = Protocol::DecodeRestState(data)) {
+							std::cout << std::format("rest ask {} by player {} hours {} phase {} end {} passed {:.2f} by {}", msg->ask, msg->asker, msg->hours, msg->phase, msg->end, msg->passed, msg->by);
+							for (const auto& entry : msg->players) {
+								std::cout << std::format(" {}:{}/{}", entry.player, static_cast<int>(entry.word), static_cast<int>(entry.block));
+							}
+							std::cout << std::endl;
+							restStands = msg->ask != 0 ? msg->phase <= Protocol::RestState::kResting : restStands;
+							if (msg->ask != 0 && std::exchange(restAsk, msg->ask) != msg->ask) {
+								nextRestSelf = now + std::chrono::seconds(2);
+								Net::Send(peer, Protocol::Encode(Protocol::RestSelf{ restSelf }), true);
+								if (restAll != Protocol::RestWord::kNone && msg->asker != playerId) {
+									Net::Send(peer, Protocol::Encode(Protocol::RestAnswer{ msg->ask, restAll }), true);
+								}
+							}
+							if (msg->phase == Protocol::RestState::kPassed && msg->by == playerId) {
+								if (clock) {
+									clockFrom += msg->passed;
+									nextClock = now;
+								}
+								Net::Send(peer, Protocol::Encode(Protocol::RestDo{ .ask = msg->ask, .what = Protocol::RestDo::kPassed }), true);
+							}
+						}
+						break;
 					case Protocol::MessageType::kRemoteRefState:
 						if (const auto msg = Protocol::DecodeRefState(data)) {
-							std::cout << std::format("door {:08X} open {} by player {}", msg->refId, msg->open, msg->playerId) << std::endl;
+							std::cout << std::format("door {:08X} open {} by player {} locked {}", msg->refId, msg->open, msg->playerId, msg->locked) << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kPlayerHits:
 						if (const auto msg = Protocol::DecodePlayerHits(data)) {
+							Protocol::HealsRestored back{ .healer = msg->sender, .run = msg->run };
 							for (const auto& hit : msg->hits) {
 								if (Protocol::FromSender(hit)) {
+									back.heals.push_back({ hit.seq, healsBack });
 									std::cout << std::format("helped by player {} item {:08X} index {} magnitude {:.1f} power {:.2f}", msg->sender, hit.item, hit.index, hit.magnitude, hit.power) << std::endl;
 								} else {
 									std::cout << std::format("hit by player {} npc {:08X} item {:08X} magnitude {:.1f}", msg->sender, hit.attacker.id, hit.item, hit.magnitude) << std::endl;
+								}
+							}
+							if (healsBack > 0.0f && !back.heals.empty()) {
+								Net::Send(peer, Protocol::Encode(back), true);
+							}
+						}
+						break;
+					case Protocol::MessageType::kHealsRestored:
+						if (const auto msg = Protocol::DecodeHealsRestored(data)) {
+							for (const auto& heal : msg->heals) {
+								std::cout << std::format("heal {} restored {:.2f} of itself on player {}", heal.seq, heal.share, msg->sender) << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kRules:
+						if (const auto msg = Protocol::DecodeRules(data)) {
+							std::cout << std::format("rules friendly fire {} down {} s difficulty {}", msg->friendlyFire ? "on" : "off", msg->downSeconds,
+											 msg->difficulty == Protocol::Rules::OWN_DIFFICULTY ? std::string{ "own" } : std::to_string(msg->difficulty))
+									  << (msg->duels ? " duels" : "") << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kDuelNews:
+						if (const auto msg = Protocol::DecodeDuelNews(data)) {
+							std::cout << std::format("duel {} {} {}", Protocol::Name(msg->what), msg->first, msg->second) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kBlowDamage:
+						if (const auto msg = Protocol::DecodeBlowDamage(data)) {
+							std::cout << std::format("blows of player {} right {:.1f} left {:.1f}", msg->player, msg->right, msg->left) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kRemoteActions:
+						if (const auto msg = Protocol::DecodeRemoteActions(data)) {
+							for (const auto& action : msg->actions) {
+								if (action.event.contains("ttack")) {  // attackStart, attackPowerStart...: its swings and shots
+									std::cout << std::format("player {} does {}", msg->playerId, action.event) << std::endl;
+								}
+							}
+						}
+						break;
+					case Protocol::MessageType::kShots:
+						if (const auto msg = Protocol::DecodeShots(data)) {
+							for (const auto& shot : msg->shots) {
+								if (shot.player != 0) {
+									std::cout << std::format("shot of player {} projectile {:08X}", shot.player, shot.projectile) << std::endl;
+								}
+							}
+						}
+						break;
+					case Protocol::MessageType::kNpcHits:
+						if (const auto msg = Protocol::DecodeNpcHits(data)) {
+							for (const auto& hit : msg->hits) {
+								std::cout << std::format("npc {:08X} hit by player {} points {:.1f}", hit.key.id, msg->hitter, hit.points) << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteStatus:
+						if (const auto msg = Protocol::DecodeRemoteStatus(data); msg && std::exchange(levels[msg->playerId], msg->status.level) != msg->status.level) {
+							std::cout << std::format("player {} is level {}", msg->playerId, msg->status.level) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kSkillShare:
+						if (const auto msg = Protocol::DecodeSkillShare(data)) {
+							std::cout << std::format("player {} earned {:.2f} XP of combat skills", msg->player, msg->xp) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kQuestRules:
+						if (const auto msg = Protocol::DecodeQuestRules(data)) {
+							std::cout << std::format("heard {} rule(s) of the host's files", msg->rules.size()) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kQuestPlan:
+						if (const auto msg = Protocol::DecodeQuestPlan(data)) {
+							for (const auto& one : msg->entries) {
+								std::cout << std::format("heard quest {:08X} looks like {:016X}", one.questId, one.print) << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteQuestGifts:
+						if (const auto msg = Protocol::DecodeQuestGifts(data)) {
+							for (const auto& g : msg->gifts) {
+								std::cout << std::format("heard gift of {:08X} stage {} item {:08X} x{} from {:08X} by player {}", g.questId, g.stage, g.itemId, g.count, g.giver, msg->playerId) << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kFriendRunAnswer:
+						if (const auto msg = Protocol::DecodeFriendRunAnswer(data)) {
+							std::cout << std::format("heard answer {} on {:08X}", msg->answer, msg->questId) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kRemoteQuestRun:
+					case Protocol::MessageType::kFriendRun:
+						if (auto msg = Protocol::DecodeQuestRun(data)) {
+							const bool  asked = Protocol::PeekType(data) == Protocol::MessageType::kFriendRun;
+							std::string fills;
+							for (const auto& f : msg->fills) {
+								fills += std::format(" {}={:08X}", f.aliasId, f.refId);
+							}
+							std::cout << std::format("heard {} of {:08X} flags {}{}", asked ? "start" : "run", msg->questId, msg->flags, fills) << std::endl;
+							if (asked && takeStarts && (msg->flags & Protocol::QuestRun::kFilled) != 0) {
+								Net::Send(peer, Protocol::Encode(Protocol::FriendRunAnswer{ msg->playerId, msg->questId, msg->run, Protocol::FriendRunAnswer::kTaken }), true);
+								msg->run = ++runNumber;
+								msg->flags = static_cast<std::uint8_t>(Protocol::QuestRun::kFilled | (msg->questId == *takeStarts ? Protocol::QuestRun::kFresh : 0));
+								Net::Send(peer, Protocol::Encode(*msg, Protocol::MessageType::kQuestRun), true);
+							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteQuests:
+						if (const auto msg = Protocol::DecodeQuestBatch(data)) {
+							for (const auto& e : msg->entries) {
+								if (e.kind == Protocol::QuestEntry::kStage) {
+									std::cout << std::format("heard quest {:08X} stage {}", e.questId, e.index) << std::endl;
 								}
 							}
 						}
@@ -985,6 +1739,62 @@ int main(int argc, char* argv[])
 							std::cout << std::format("heard {:08X} say {}:{}", msg->speaker, lines.size() / 9, lines) << std::endl;
 						}
 						break;
+					case Protocol::MessageType::kSessionLevel:
+						if (const auto msg = Protocol::DecodeSessionLevel(data)) {
+							std::cout << std::format("sessionlevel {} rule {}", msg->level, static_cast<int>(msg->rule)) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kZoneLevels:
+						if (const auto msg = Protocol::DecodeZoneLevels(data)) {
+							for (const auto& zone : msg->zones) {
+								std::cout << std::format("zone {:08X} level {}", zone.zone, zone.level) << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kSessionRolls:
+						if (const auto msg = Protocol::DecodeRolls(data)) {
+							for (const auto& roll : msg->rolls) {
+								std::cout << std::format("roll {:08X} base {:08X} pick {:08X} life {}{}", roll.ref, roll.original, roll.pick, roll.life,
+											 (roll.flags & Protocol::kRollDead) != 0 ? " dead" : "")
+										  << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteChat:
+						// Counts only, as for an NPC's lines: a real player may be in the session. The bot's own come back too.
+						if (const auto msg = Protocol::DecodeChatLine(data)) {
+							std::cout << std::format("chat {} player {}: line {}, {} characters", msg->playerId == playerId ? "own" : "from", msg->playerId, ++chatsHeard[msg->playerId],
+											 Name::Characters(msg->text))
+									  << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kChatRefused:
+						if (const auto msg = Protocol::DecodeChatRefusal(data)) {
+							std::cout << std::format("chat refused line {}: {}", msg->number, msg->reason == Protocol::ChatRefusal::kTooFast ? "too fast" : "not allowed") << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kTriggersDone:
+						if (const auto msg = Protocol::DecodeTriggersDone(data)) {
+							for (const auto ref : msg->refs) {
+								std::cout << std::format("trigger {:08X} set off (kept)", ref) << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kPing:
+						if (const auto msg = Protocol::DecodePing(data)) {
+							std::cout << std::format("ping from player {}: {} {:X} cell {:08X} world {:08X} at {:.0f},{:.0f},{:.0f}", msg->playerId,
+											 msg->kind == Protocol::PingKind::kSpot ? "spot" : msg->kind == Protocol::PingKind::kPlayer ? "player" : "thing", msg->target, msg->cell,
+											 msg->worldspace, msg->x, msg->y, msg->z)
+									  << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kWaypoint:
+						if (const auto msg = Protocol::DecodeWaypoint(data)) {
+							std::cout << (msg->worldspace == 0 ? std::format("waypoint of player {}: none", msg->playerId) :
+																 std::format("waypoint of player {}: world {:08X} at {:.0f},{:.0f},{:.0f}", msg->playerId, msg->worldspace, msg->x, msg->y, msg->z))
+									  << std::endl;
+						}
+						break;
 					case Protocol::MessageType::kRemoteTraps:
 						if (const auto msg = Protocol::DecodeTrapBatch(data)) {
 							for (const auto& e : msg->entries) {
@@ -997,15 +1807,23 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kRemoteLoot:
 						if (const auto msg = Protocol::DecodeLootBatch(data)) {
 							for (const auto& e : msg->entries) {
-								std::cout << std::format("loot {:08X} {} {:08X} x{} player {}", e.holderId, e.Puts() ? "put" : e.kind == Protocol::LootEntry::kEmptied ? "emptied" : "take",
-											 e.itemId, e.count, e.playerId)
+								std::cout << std::format("loot {:08X} {} {:08X} x{} player {}{}", e.holderId, e.Puts() ? "put" : e.kind == Protocol::LootEntry::kEmptied ? "emptied" : "take",
+											 e.itemId, e.count, e.playerId, e.stolenFrom != 0 ? std::format(" from {:08X}", e.stolenFrom) : std::string{})
 										  << std::endl;
 							}
 						}
 						break;
+					case Protocol::MessageType::kRemoteCrimeNews:
+						if (const auto msg = Protocol::DecodeCrimeNews(data)) {
+							std::cout << std::format("crime player {} {} {:08X} gold {}", msg->player,
+											 msg->kind == Protocol::CrimeNews::kBounty ? "bounty" : msg->kind == Protocol::CrimeNews::kCleared ? "cleared" : "jailed", msg->hold, msg->gold)
+									  << std::endl;
+						}
+						break;
 					case Protocol::MessageType::kRemoteActivate:
 						if (const auto msg = Protocol::DecodeActivation(data)) {
-							std::cout << std::format("use {:08X} player {} lent {}", msg->refId, msg->playerId, msg->lent.size()) << std::endl;
+							std::cout << std::format("use {:08X} player {} lent {}{}", msg->refId, msg->playerId, msg->lent.size(),
+											 msg->kind == Protocol::Activation::kTrigger ? " trigger" : "") << std::endl;
 						}
 						break;
 					default:
@@ -1022,8 +1840,12 @@ int main(int argc, char* argv[])
 					left = true;
 					peer = nullptr;
 					talking.clear();
+					kept.clear();
+					allies.clear();
+					makers.clear();
 					mount = 0;
 					spawns.clear();
+					itsAllies = false;
 					offeredDrops.clear();
 					isDown = false;
 					held.Left();
@@ -1065,9 +1887,12 @@ int main(int argc, char* argv[])
 				}
 				std::string why;
 				const auto  words = Replay::detail::Words(line);
-				const auto  action = words.empty() ? std::nullopt : BotScript::ParseAction(words, why);
+				auto        action = words.empty() ? std::nullopt : BotScript::ParseAction(words, why);
 				if (!action && !words.empty()) {
 					std::cout << "refused '" << line << "': " << why << std::endl;
+				}
+				if (action && relative) {
+					BotScript::Offset(*action, { cx, cy, cz });
 				}
 				if (action && !perform(*action, now)) {
 					break;
@@ -1087,9 +1912,13 @@ int main(int argc, char* argv[])
 		if (!welcomed) {
 			continue;
 		}
+		if (openingEnds && now >= *openingEnds) {
+			openingEnds.reset();
+			goApart(false);
+		}
 
-		// Twenty states a second: where the walker is (or the recording's sample), and how it moves.
-		if (now >= nextState) {
+		// Twenty states a second (none while in its own opening): where the walker is (or the recording's sample), and how it moves.
+		if (now >= nextState && !apart) {
 			nextState = now + std::chrono::milliseconds(50);
 			Protocol::PlayerState state;
 			state.sequence = ++sequence;
@@ -1149,18 +1978,24 @@ int main(int argc, char* argv[])
 				}
 				Net::Send(peer, Protocol::Encode(states), false);
 			}
-			// Its spawns stand beside it, on foot, in a row.
-			if (!spawns.empty()) {
+			// Its spawns and the NPCs it keeps stand beside it, on foot, in a row; while it swims they do.
+			if (!spawns.empty() || !kept.empty()) {
 				Protocol::NpcStates states;
 				++spawnSequence;
 				float beside = 0.0f;
-				for (const auto& [id, base] : spawns) {
+				const auto stand = [&](const Protocol::NpcKey& a_key, std::uint32_t a_base) {
 					auto at = state;
 					at.sequence = spawnSequence;
-					at.flags = Protocol::kNone;
+					at.flags = state.flags & Protocol::kSwimming;
 					beside += 90.0f;
 					at.x += beside;
-					states.npcs.push_back({ .key = { id, playerId }, .base = base, .state = at });
+					states.npcs.push_back({ .key = a_key, .base = a_base, .state = at });
+				};
+				for (const auto& [id, base] : spawns) {
+					stand({ id, playerId }, base);
+				}
+				for (const auto& [id, base] : kept) {
+					stand({ id, 0 }, base);
 				}
 				Net::Send(peer, Protocol::Encode(states), false);
 			}
@@ -1170,12 +2005,21 @@ int main(int argc, char* argv[])
 			nextDown = now + std::chrono::seconds(5);
 			Net::Send(peer, Protocol::Encode(Protocol::Downed{ .state = 1, .secondsLeft = 30 }), true);
 		}
+		// Who goes with its player (ally, allies on): said again every 5 s, as a game does.
+		if ((!allies.empty() || itsAllies) && now >= nextAllies) {
+			nextAllies = now + std::chrono::seconds(5);
+			sendAllies();
+		}
 		// Talk goes on: said again every 2 s, as a game does while the conversation lasts.
-		if (now >= nextTalk) {
+		if (now >= nextTalk && !apart) {
 			nextTalk = now + std::chrono::seconds(2);
 			for (const auto ref : talking) {
 				Net::Send(peer, Protocol::Encode(Protocol::Talk{ ref, true }), true);
 			}
+		}
+		if (restStands && now >= nextRestSelf) {
+			nextRestSelf = now + std::chrono::seconds(2);
+			Net::Send(peer, Protocol::Encode(Protocol::RestSelf{ restSelf }), true);
 		}
 		// The session's clock, as its owner's game says it: every 5 s, and at once when its weather changes.
 		if (clock && now >= nextClock) {
@@ -1190,15 +2034,21 @@ int main(int argc, char* argv[])
 			const auto at = std::chrono::duration<double>(now - *scriptFrom).count();
 			if (const bool menu = at >= menuFrom && at < menuTo; menu != inMenu) {
 				inMenu = menu;
-				Protocol::PlayerStatus status;
-				status.flags = menu ? Protocol::kStatusInMenu : std::uint8_t{ 0 };
-				Net::Send(peer, Protocol::Encode(status), true);
+				itsStatus.flags ^= Protocol::kStatusInMenu;
+				Net::Send(peer, Protocol::Encode(itsStatus), true);
 				std::cout << (menu ? "in a menu" : "out of the menu") << std::endl;
 			}
 		}
 		for (auto& [id, watch] : watches) {
 			if (const auto what = watch.Tick(now)) {
 				std::cout << std::format("npc {:08X} {}", id, *what) << std::endl;
+			}
+		}
+		// as a game does: 32 parts a second (Session.cpp), here one each 30 ms
+		if (now >= nextMod && welcomed) {
+			if (const auto part = modsOut.Next()) {
+				nextMod = now + std::chrono::milliseconds(30);
+				Net::Send(peer, Protocol::Encode(*part), true);
 			}
 		}
 		if (now >= nextBeat) {

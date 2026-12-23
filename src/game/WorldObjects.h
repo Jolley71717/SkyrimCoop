@@ -32,9 +32,27 @@ namespace WorldObjects
 	// and asks for every kept word again after a load. a_send sends one packet on the reliable channel.
 	void Frame(const SendFn& a_send);
 
+	// Once a tick outside a session: the doors and locks that change here go into the world's record (WorldRecord), nothing else.
+	void Alone();
+
+	// The host's own record's words this world does not have yet (WorldRecord): applied once their references load.
+	void Owed(const std::vector<Protocol::RefState>& a_states);
+	// Of the host's doors its record is about to tell: those that read otherwise now (a quest locked one while our player was
+	// elsewhere), as they read. The open state is read only of one with its 3D; one not in memory is left out.
+	[[nodiscard]] std::vector<Protocol::RefState> AsTheyAre(const std::vector<Protocol::RefState>& a_states);
+	// Doors our game put back as they were made, the server told: the session has no word on them, so the next change is news.
+	void Forgotten(const std::vector<std::uint32_t>& a_refs);
+	// The host is in another world: the session's words were the last one's, and are asked for afresh.
+	void HostWorldNew();
+
 	// From the session: its word on a reference (kRemoteRefState), and a friend's use of a mechanism (kRemoteActivate).
 	void Heard(const Protocol::RefState& a_state);
 	void Used(const Protocol::Activation& a_use);
+	// The trigger areas the group set off while this game was not there (kTriggersDone: at the join, after a load; the host's own
+	// game hears the session's after its reset, and waits for those its save lacks).
+	void HeardTriggers(const Protocol::TriggersDone& a_done);
+	// The host's own game: its reset came back (kQuestReset). What it heard of trigger areas before is of its world before.
+	void HostReset();
 	// ... and what a friend's use did in their game (kRemoteUseEffects): made here where our stand-in's use did not
 	// (docs/DESIGN.md, "What a use did"; the rules are src/game/UseRules.h).
 	void HeardEffects(const Protocol::UseEffects& a_effects);

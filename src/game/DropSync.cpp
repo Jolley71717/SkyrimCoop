@@ -30,13 +30,12 @@ namespace DropSync
 
 		constexpr RE::FormID PLAYER_REF = 0x14;
 
-		// An item our player dropped, as the container event named it, read on the next frame. On SE 1.7.104 the event
-		// names no reference (ref 0): its handle is kept to read again on the tick, and the reference is otherwise found
-		// by our player's drop call or a search near our player (DropRules::Naming).
+		// An item our player dropped, as the container event named it, read on the next frame. One the event names
+		// none for (ref 0) is found by our player's drop call or a search near our player (DropRules::Naming).
 		struct DropEvent
 		{
 			RE::FormID          ref = 0;
-			RE::ObjectRefHandle handle;
+			bool                late = false;  // ... and no reference had that ID yet as the event came
 			RE::FormID          base = 0;
 			std::uint32_t       count = 0;
 			bool                byPlayer = false;  // a drop menu was open (the inventory, the console), or the dev channel dropped it
@@ -89,16 +88,6 @@ namespace DropSync
 		};
 		constexpr std::size_t MAX_PENDING = 64;
 
-		// Our drop reported, waiting for its offer (by our nonce).
-		struct Reported
-		{
-			RE::FormID        ref = 0;
-			RE::FormID        base = 0;
-			Clock::time_point sent{};
-		};
-		constexpr std::size_t MAX_REPORTED = 64;
-		constexpr auto        REPORT_FORGET = std::chrono::seconds(60);  // no answer (a lost session): it stays ours
-
 		// A take the server granted us, being finished.
 		struct Grant
 		{
@@ -140,7 +129,7 @@ namespace DropSync
 
 		std::vector<Pending>                   pending;
 		DropRules::Naming                      naming;  // which reference each of our drops became
-		std::map<std::uint64_t, Reported>      reported;
+		DropRules::Reports                     reported;
 		DropRules::Unconfirmed                 unconfirmed;
 		DropRules::Lying                       lying;
 		DropRules::Claims                      claims;
@@ -308,10 +297,19 @@ namespace DropSync
 			if (const auto charge = extra.GetByType<RE::ExtraCharge>(); charge && item.enchantment != 0) {
 				item.charge = charge->charge;
 			}
-			if (const auto poison = extra.GetByType<RE::ExtraPoison>(); poison && poison->poison) {
+			if (const auto poison = extra.GetByType<RE::ExtraPoison>(); poison && poison->poison && poison->count > 0) {
 				item.poison = poison->poison->GetFormID();
 				item.poisonCount = (std::min<std::uint32_t>)(poison->count, 65535);
 				a_facts.runtimePoison = FormIds::IsRuntime(item.poison);
+				a_facts.poisoned = true;
+			}
+			const auto us = Player() ? Player()->GetActorBase() : nullptr;
+			if (const auto owner = extra.GetOwner(); owner && owner != us) {
+				a_facts.stolen = true;
+				a_facts.ownerUntold = FormIds::IsRuntime(owner->GetFormID()) || !owner->Is(RE::FormType::NPC, RE::FormType::Faction);  // OwnerForm places no other
+				if (!a_facts.poisoned) {
+					item.poison = owner->GetFormID();  // Protocol::StolenFrom
+				}
 			}
 			if (const auto soul = static_cast<std::int32_t>(extra.GetSoulLevel()); soul > 0 && soul <= Protocol::MAX_SOUL) {
 				item.soul = static_cast<std::uint8_t>(soul);
@@ -357,7 +355,7 @@ namespace DropSync
 					}
 				}
 			}
-			if (a_item.poison != 0 && !extra.HasType<RE::ExtraPoison>()) {
+			if (a_item.poison != 0 && a_item.poisonCount != 0 && !extra.HasType<RE::ExtraPoison>()) {
 				if (const auto poison = RE::TESForm::LookupByID<RE::AlchemyItem>(a_item.poison)) {
 					extra.Add(new RE::ExtraPoison(poison, static_cast<std::int32_t>(a_item.poisonCount)));
 				}
@@ -370,12 +368,33 @@ namespace DropSync
 			}
 		}
 
+		// The owner a reference of the item gets here. Null: it was stolen from someone this game lacks.
+		RE::TESForm* OwnerForm(const DroppedItem& a_item)
+		{
+			using DropRules::FormIs;
+			const auto from = Protocol::StolenFrom(a_item) != 0 ? RE::TESForm::LookupByID(Protocol::StolenFrom(a_item)) : nullptr;
+			const auto is = !from                                            ? FormIs::kNone :
+			                from->Is(RE::FormType::NPC, RE::FormType::Faction) ? FormIs::kSomeone :
+			                from->Is(RE::FormType::AlchemyItem)              ? FormIs::kPotion :
+			                                                                   FormIs::kOther;
+			switch (DropRules::OwnerOf(a_item, is)) {
+			case DropRules::Whose::kTheirs:
+				return from;
+			case DropRules::Whose::kOurs:
+				return Player() ? Player()->GetActorBase() : nullptr;
+			case DropRules::Whose::kUnknown:
+				break;
+			}
+			return nullptr;
+		}
+
 		// Places a reference of the item: at its own spot (a_atSpot) or at our player's feet. Null when it can't be.
 		RE::TESObjectREFR* PlaceItem(const DroppedItem& a_item, bool a_atSpot)
 		{
 			const auto player = Player();
 			const auto base = a_item.base != 0 ? RE::TESForm::LookupByID<RE::TESBoundObject>(a_item.base) : nullptr;
-			if (!player || !base) {
+			const auto owner = OwnerForm(a_item);
+			if (!player || !base || !owner) {
 				return nullptr;
 			}
 			NoteThread("a dropped item's copy placed");
@@ -385,6 +404,12 @@ namespace DropSync
 				return nullptr;
 			}
 			Dress(ref, a_item);
+			// As the engine's own drop does (+230E10): without the flag a save keeps none of what Dress put on, not even the count
+			// (+2E0B10 writes the extras only for one of the flags in its mask, this one among them).
+			ref->AddChange(RE::TESObjectREFR::ChangeFlags::kItemExtraData);
+			// As the engine's own setter does (+300740: the extra, then the change flag, without which a save forgets it).
+			ref->extraList.SetOwner(owner);
+			ref->AddChange(RE::TESObjectREFR::ChangeFlags::kOwnershipExtra);
 			if (a_atSpot) {
 				ref->SetPosition(RE::NiPoint3{ a_item.x, a_item.y, a_item.z });
 				ref->SetAngle(RE::NiPoint3{ 0.0f, 0.0f, a_item.angle });
@@ -552,9 +577,7 @@ namespace DropSync
 			for (const auto& drop : pending) {
 				known.insert(drop.ref);
 			}
-			for (const auto& [nonce, drop] : reported) {
-				known.insert(drop.ref);
-			}
+			reported.AddTo(known);
 			for (const auto& [id, copy] : copies) {
 				known.insert(copy);
 			}
@@ -592,18 +615,22 @@ namespace DropSync
 				events = std::exchange(dropQueue, {});
 				calls = std::exchange(callQueue, {});
 			}
+			// An item named and gone since (swapped for the session's copy, picked up) leaves its run-time ID to the game, which
+			// gives it to the next item: that one is a new drop.
+			const auto exists = [](RE::FormID a_id) {
+				const auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_id);
+				return ref && !ref->IsDeleted();
+			};
+			naming.ForgetGone(exists);
+			reported.ForgetGone(exists);
 			for (const auto& call : calls) {
 				naming.AddCall(call.ref, call.base, call.count, call.at);
 			}
 			for (const auto& event : events) {
 				++counts.events;
-				DropRules::Naming::Event named{ .ref = event.ref, .base = event.base, .count = event.count, .byPlayer = event.byPlayer, .at = a_now, .lent = event.lent };
-				if (named.ref == 0) {
-					// The event's handle, read again now: the reference may have been made after the event was sent.
-					if (const auto late = event.handle.get()) {
-						named.ref = late->GetFormID();
-						named.late = true;
-					}
+				DropRules::Naming::Event named{ .ref = event.ref, .base = event.base, .count = event.count, .byPlayer = event.byPlayer, .late = event.late, .at = a_now, .lent = event.lent };
+				if (!Ref(named.ref, named.base)) {
+					named.ref = 0;  // gone already, or no reference of that item: the call or the search says
 				}
 				if (!naming.AddEvent(named)) {
 					++counts.namingFull;
@@ -619,6 +646,9 @@ namespace DropSync
 					}
 				}
 				++counts.namedBy[static_cast<std::size_t>(by)];
+				if (event.ref != 0) {
+					reported.Named(event.ref);  // one reported under this ID was picked up since: its offer takes nothing here
+				}
 				const auto ref = event.ref != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(event.ref) : nullptr;
 				if (event.lent != 0 && ref && FormIds::IsRuntime(event.ref)) {
 					// Lent our player for a friend's use, and dropped by hand: the friend still has theirs, so none of it stays
@@ -665,25 +695,17 @@ namespace DropSync
 				DropRules::ItemFacts facts;
 				auto                 item = Describe(ref, facts);
 				std::uint64_t        nonce = 0;
-				while (nonce == 0 || reported.contains(nonce)) {
+				while (nonce == 0 || reported.Contains(nonce)) {
 					nonce = nonces();
 				}
 				item.nonce = nonce;
-				if (reported.size() < MAX_REPORTED) {
-					reported[nonce] = { .ref = it->ref, .base = it->base, .sent = a_now };
+				if (reported.Sent(it->ref, item, a_now)) {
 					Send(Protocol::Encode(item, Protocol::MessageType::kReportDrop));
 					++counts.reports;
 				}
 				it = pending.erase(it);
 			}
-			for (auto it = reported.begin(); it != reported.end();) {
-				if (a_now - it->second.sent >= REPORT_FORGET) {
-					++counts.forgotten;
-					it = reported.erase(it);
-				} else {
-					++it;
-				}
-			}
+			counts.forgotten += reported.Expire(a_now);
 		}
 
 		// Our player's Take on a copy: a claim.
@@ -801,7 +823,7 @@ namespace DropSync
 					continue;
 				}
 				const bool placed = copies.contains(id);
-				const bool placeable = drop.base != 0 && RE::TESForm::LookupByID<RE::TESBoundObject>(drop.base) && (drop.cell != 0 || drop.worldspace != 0);
+				const bool placeable = drop.base != 0 && RE::TESForm::LookupByID<RE::TESBoundObject>(drop.base) && OwnerForm(drop) && (drop.cell != 0 || drop.worldspace != 0);
 				float      distance = -1.0f;
 				const bool same = SameSpace(drop, distance);
 				switch (DropRules::Want(placeable, same, distance, placed)) {
@@ -823,6 +845,14 @@ namespace DropSync
 			}
 		}
 
+		// The reference the event names, by its form ID; 0: none. The engine writes the ID there, not a handle as CommonLib
+		// declares the field (the senders +2310F0 and, for an item gained, +23F640; SE's +1ECE20 the same): read as a handle it
+		// found nothing, and could have found some other reference.
+		RE::FormID NamedBy(const RE::TESContainerChangedEvent& a_event)
+		{
+			return static_cast<RE::FormID>(a_event.reference.native_handle());
+		}
+
 		class Sinks :
 			public RE::BSTEventSink<RE::TESContainerChangedEvent>,
 			public RE::BSTEventSink<RE::TESActivateEvent>
@@ -834,14 +864,14 @@ namespace DropSync
 				if (!a_event || a_event->oldContainer != PLAYER_REF || a_event->newContainer != 0 || a_event->itemCount <= 0 || a_event->baseObj == 0 || WorldObjects::TakingBack()) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
-				const auto ref = a_event->reference.get();
+				const auto named = NamedBy(*a_event);
 				// Our player's own drop (a drop menu open, or the dev channel's call), else a script's.
 				const bool      byPlayer = devDropping.exchange(false) || DropMenuOpen();
 				const auto      left = WorldObjects::LeftByUs(a_event->baseObj, static_cast<std::uint32_t>(a_event->itemCount), byPlayer);
 				std::lock_guard guard{ queueLock };
 				if (dropQueue.size() < MAX_QUEUED) {
-					dropQueue.push_back({ .ref = ref ? ref->GetFormID() : 0,
-						.handle = a_event->reference,
+					dropQueue.push_back({ .ref = named,
+						.late = named != 0 && !RE::TESForm::LookupByID<RE::TESObjectREFR>(named),
 						.base = a_event->baseObj,
 						.count = static_cast<std::uint32_t>(a_event->itemCount),
 						.byPlayer = byPlayer,
@@ -964,7 +994,7 @@ namespace DropSync
 		installed = true;
 		logs::info("Drops: watching our player's drops and takes");
 		if (!hooked) {
-			// The reference each of our player's drop calls made: the container event names none on SE 1.7.104.
+			// The reference each of our player's drop calls made: for an event whose own names nothing (DropRules::Naming).
 			REL::Relocation<std::uintptr_t> vtable{ RE::VTABLE_PlayerCharacter[0] };
 			RemoveItemHook::Original = vtable.write_vfunc(0x56, RemoveItemHook::Thunk);
 			DropObjectHook::Original = vtable.write_vfunc(0xCB, DropObjectHook::Thunk);
@@ -1030,24 +1060,30 @@ namespace DropSync
 	void Placed(const Protocol::DroppedItem& a_drop)
 	{
 		std::lock_guard guard{ stateLock };
-		const auto      mine = a_drop.ownerId == ourId && ourId != 0 ? reported.find(a_drop.nonce) : reported.end();
-		const bool      waiting = mine != reported.end();
-		const RE::FormID   ourBase = waiting ? mine->second.base : 0;
-		RE::TESObjectREFR* ours = waiting ? Ref(mine->second.ref, ourBase) : nullptr;
-		switch (DropRules::HearPlaced(a_drop.dropId, waiting, waiting, ours && InWorld(ours))) {
+		const auto      mine = a_drop.ownerId == ourId && ourId != 0 ? reported.Find(a_drop.nonce) : nullptr;
+		const bool      waiting = mine != nullptr;
+		const RE::FormID   ourBase = waiting ? mine->item.base : 0;
+		RE::TESObjectREFR* ours = waiting ? Ref(mine->ref, ourBase) : nullptr;
+		// What lies there now may be another drop, under the ID of ours picked up since (DropRules::Reports).
+		std::optional<DroppedItem> there;
+		if (ours && InWorld(ours)) {
+			DropRules::ItemFacts facts;
+			there = Describe(ours, facts);
+		}
+		switch (DropRules::HearPlaced(a_drop.dropId, waiting, waiting, waiting && DropRules::Reports::StillThere(*mine, there))) {
 		case DropRules::Offer::kRefused:
 			if (waiting) {
 				++counts.refused;
-				reported.erase(mine);
+				reported.Answered(a_drop.nonce);
 			}
 			return;
 		case DropRules::Offer::kKept:
 			++counts.kept;
-			reported.erase(mine);
+			reported.Answered(a_drop.nonce);
 			Claim(a_drop.dropId, Protocol::DropClaim::kKept);
 			return;
 		case DropRules::Offer::kSwap:
-			reported.erase(mine);
+			reported.Answered(a_drop.nonce);
 			if (!unconfirmed.Swapped(a_drop)) {
 				++counts.kept;
 				Claim(a_drop.dropId, Protocol::DropClaim::kKept);  // too many waiting: it stays ours
@@ -1199,7 +1235,7 @@ namespace DropSync
 			worldNonce = 1;
 		}
 		pending.clear();
-		reported.clear();
+		reported.Clear();
 		unconfirmed.Clear();
 		returns.clear();
 		devDrops.clear();
@@ -1269,7 +1305,7 @@ namespace DropSync
 		// A take not finished: its copy goes with the others (ForgetSession).
 		ForgetSession();
 		pending.clear();
-		reported.clear();
+		reported.Clear();
 		outbox.clear();
 		recordDue = false;
 		ourId = 0;
@@ -1379,12 +1415,30 @@ namespace DropSync
 				if (player) {
 					(void)SameSpace(drop, distance);
 				}
-				out += std::format(" | id={} owner={} base={:08X} count={} health={:.2f} ench={:08X} charge={:.0f} poison={:08X} poisonCount={} soul={} named={} copy={} blocked={} aimed={} dist={:.0f}",
+				out += std::format(" | id={} owner={} base={:08X} count={} health={:.2f} ench={:08X} charge={:.0f} poison={:08X} poisonCount={} soul={} named={} copy={} blocked={} aimed={} dist={:.0f} stolenFrom={:08X}",
 					id, drop.ownerId, drop.base, drop.count, drop.health, drop.enchantment, drop.charge, drop.poison, drop.poisonCount, drop.soul,
 					drop.name.empty() ? 0 : 1, copy ? std::format("{:08X}", copy->GetFormID()) : "none", copy && copy->IsActivationBlocked() ? 1 : 0,
-					copy && aimedAt.get() == copy ? 1 : 0, distance);
+					copy && aimedAt.get() == copy ? 1 : 0, distance, Protocol::StolenFrom(drop));
 			}
 			return out;
+		}
+
+		// The extras of a stack of exactly this many that our player has: the inventory's Drop hands them to DropObject. Null:
+		// a plain stack, or no one stack of that many.
+		RE::ExtraDataList* StackOf(RE::TESBoundObject* a_item, std::uint32_t a_count)
+		{
+			const auto inventory = Player()->GetInventory([&](RE::TESBoundObject& a_object) { return &a_object == a_item; });
+			for (const auto& [object, held] : inventory) {
+				if (!held.second || !held.second->extraLists) {
+					continue;
+				}
+				for (const auto list : *held.second->extraLists) {
+					if (list && static_cast<std::uint32_t>((std::max<std::int32_t>)(list->GetCount(), 1)) == a_count) {
+						return list;
+					}
+				}
+			}
+			return nullptr;
 		}
 
 		std::string DropCommand(const std::vector<std::string_view>& a_words)
@@ -1406,8 +1460,19 @@ namespace DropSync
 			logs::info("Drops: the developer channel has our player drop {} x {:08X}", *n, item->GetFormID());
 			// A script's DropObject, which is ours here: the event it makes is our player's drop (devDropping when it is
 			// sent from inside the call, devDrops when later); any other script's stays an ordinary local item.
+			// The one with a reference of its own first (a persistent item's): by its own extra list, which the drop reads the
+			// reference from (+22DA70). Never for more than that list counts, as the menu never does.
+			RE::ExtraDataList* kept = nullptr;
+			for (const auto& [object, stack] : player->GetInventory([&](RE::TESBoundObject& a_object) { return &a_object == item; })) {
+				if (const auto lists = stack.second ? stack.second->extraLists : nullptr) {
+					for (const auto list : *lists) {
+						kept = !kept && list && list->HasType(RE::ExtraDataType::kReferenceHandle) && static_cast<std::int64_t>(*n) <= list->GetCount() ? list : kept;
+					}
+				}
+			}
 			devDropping = true;
-			const auto handle = player->DropObject(item, nullptr, static_cast<std::int32_t>(*n), nullptr, nullptr);
+			// ... else the one stack of exactly this many, with all it carries (whose it was, a temper).
+			const auto handle = player->DropObject(item, kept ? kept : StackOf(item, static_cast<std::uint32_t>(*n)), static_cast<std::int32_t>(*n), nullptr, nullptr);
 			devDropping = false;
 			const auto ref = handle.get();
 			if (ref) {
@@ -1498,7 +1563,8 @@ namespace DropSync
 				}
 				if (const auto pick = list->GetSelectedItem(); pick && pick->data.objDesc && pick->data.objDesc->GetObject()) {
 					selected = std::format("{:08X}", pick->data.objDesc->GetObject()->GetFormID());
-					selCount = pick->data.GetCount();
+					RE::StandardItemData* const data = &pick->data;  // a pointer, so clang calls by the vtable: the function is the game's
+					selCount = data->GetCount();
 				}
 			}
 			return std::format("inventory={} selected={} selCount={} entries={} has={}", open ? 1 : 0, selected, selCount, entries, has ? 1 : 0);
@@ -1549,7 +1615,7 @@ namespace DropSync
 							   "made={} taken={} events={} reports={} pickedUp={} refused={} swapped={} kept={} forgotten={} heard={} gone={} placed={} removed={} "
 							   "lost={} unplaceable={} claimsSent={} granted={} took={} unsure={} gaveBack={} returned={} swept={} eventsDropped={} judged={} offmain={} "
 							   "hooked={} named={} naming={} calls={} callsForgotten={} namingFull={} world={} staleGrants={}",
-				installed ? 1 : 0, ourId, sessionId != 0 ? 1 : 0, lying.Size(), copies.size(), pending.size(), reported.size(), unconfirmed.Size(), claims.Size(),
+				installed ? 1 : 0, ourId, sessionId != 0 ? 1 : 0, lying.Size(), copies.size(), pending.size(), reported.Size(), unconfirmed.Size(), claims.Size(),
 				grants.size(), graveyard.size(), returns.size(), mine.made.size(), mine.taken.size(), Counted(counts.events), Counted(counts.reports),
 				Counted(counts.pickedUp), Counted(counts.refused), Counted(counts.swapped), Counted(counts.kept), Counted(counts.forgotten), Counted(counts.heard),
 				Counted(counts.gone), Counted(counts.placed), Counted(counts.removed), Counted(counts.lost), Counted(counts.unplaceable), Counted(counts.claimsSent),

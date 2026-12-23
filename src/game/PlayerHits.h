@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,12 +29,23 @@ namespace PlayerHits
 	// (PlayerHitRules::CopyBlowLands). False (said in the log) when the game's code is not as it should be.
 	bool Install();
 
+	// What a blow of our player's does now, by the game's own reckoning, for the friends' games (Protocol::BlowDamage; the
+	// player is the server's to name). Main thread.
+	[[nodiscard]] std::optional<Protocol::BlowDamage> OurBlows();
+	// ... and a friend's.
+	void Heard(const Protocol::BlowDamage& a_blows);
+	void Left(std::uint32_t a_player);
+
 	void Started(std::uint32_t a_ourId);
 	// Once a tick in a session after the welcome: what the hook noted, sent to each friend's game.
 	void Frame(const SendFn& a_send);
 	// Hits a friend's game sent: put on our player once each.
 	void Heard(const Protocol::PlayerHits& a_msg);
+	// What our player's heals restored, as a friend's game says it: our player gets the skill use for it (HealXpRules).
+	void Heard(const Protocol::HealsRestored& a_msg);
 	void Clear();
+	// A load or a new game: a heal cast before it earns nothing after it.
+	void ForgetWorld();
 
 	// For the effect hook (any thread): an effect a_caster (an NPC, or our player) puts on a friend's stand-in. True: it is that friend's game's to
 	// take (noted, to be sent); the hook refuses it on the stand-in either way.
@@ -47,8 +59,17 @@ namespace PlayerHits
 	// Whether this thread is putting a friend's game's hit on our player (the effect hook lets it through).
 	[[nodiscard]] bool Applying();
 
+	// For the hook of an effect's change of a value (Damage, any thread), around the game's own function. Before: the health
+	// our player lacks, when a_effect is a friend's heal on them that is waited for and a_value is to be given; else none.
+	// After: what came back is noted, for the healer's game.
+	[[nodiscard]] std::optional<float> BeforeHeal(const RE::ActiveEffect* a_effect, const RE::Actor* a_actor, float a_value);
+	void                               AfterHeal(const RE::ActiveEffect* a_effect, const RE::Actor* a_actor, float a_value, float a_missing);
+
 	// Developer channel `playerhits`: sent (by NPCs we run to friends' stand-ins), spared (friendly fire), heard, applied,
 	// refused (and why), dupes, a copy's refused here, hits reported on stand-ins here; `playerhits last`; `playerhits find`:
-	// the lowest-id spell of the load order that is delivered to a target actor and takes health (the rig's).
+	// the lowest-id spell of the load order that is delivered to a target actor and takes health (the rig's); `playerhits
+	// skill <spell hex>`: the skill use the game's data gives a spell, and our player's Restoration XP. healsSaid=: friends'
+	// heals that restored something here, said to them; xpWaiting=, xpPaid=, xpUnpaid=, xpPoints=, lastXp=: our heals of friends
+	// that wait for their word, the words that earned something, those that did not, and the points.
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

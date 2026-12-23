@@ -131,10 +131,13 @@ if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force (Join-Path $stage 'SKSE\Plugins') | Out-Null
 New-Item -ItemType Directory -Force (Join-Path $stage 'SkyrimCoop') | Out-Null
 
+& (Join-Path $PSScriptRoot 'check-entry.ps1') -Dll (Join-Path $build 'SkyrimCoop.dll')
+if ($LASTEXITCODE) { throw 'SkyrimCoop.dll is not linked with its own entry point (above)' }
 Copy-Item (Join-Path $build 'SkyrimCoop.dll') (Join-Path $stage 'SKSE\Plugins')
 Copy-Item (Join-Path $root 'dist\SkyrimCoop.ini') (Join-Path $stage 'SKSE\Plugins')
 if (-not $Nexus) { Copy-Item (Join-Path $build 'SkyrimCoopServer.exe') (Join-Path $stage 'SkyrimCoop') }
 Copy-Item (Join-Path $root 'dist\INSTALL.md') (Join-Path $stage 'SkyrimCoop')
+Copy-Item (Join-Path $root 'dist\SkyrimCoop-report.ps1') (Join-Path $stage 'SkyrimCoop')
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'SkyrimCoop')
 Copy-Item (Join-Path $root 'EXCEPTIONS') (Join-Path $stage 'SkyrimCoop')
 

@@ -1,6 +1,10 @@
 #include "DevCommands.h"
 
+#include "BanList.h"
+#include "BugReport.h"
 #include "Config.h"
+#include "CrashWatch.h"
+#include "game/HostRules.h"
 #include "game/Menu.h"
 #include "DevLine.h"
 #include "MainThread.h"
@@ -11,40 +15,63 @@
 #include "Redact.h"
 #include "RuntimeFeatures.h"
 #include "game/ActorEngine.h"
+#include "game/Changes.h"
+#include "game/Chat.h"
 #include "game/Console.h"
 #include "game/DropSync.h"
 #include "game/EngineDelete.h"
 #include "game/Face.h"
+#include "game/FacePictureRead.h"
+#include "game/FaceRules.h"
 #include "game/FriendMarkers.h"
+#include "game/Beasts.h"
 #include "game/Bodies.h"
 #include "game/Furniture.h"
+#include "game/LooksTry.h"
+#include "game/NewGame.h"
 #include "game/LooseObjects.h"
 #include "game/GameThread.h"
 #include "game/HelpBoxes.h"
+#include "game/Keeps.h"
 #include "game/LocalPlayer.h"
 #include "game/Conversations.h"
 #include "game/LootSync.h"
 #include "game/MapShare.h"
+#include "game/Bring.h"
+#include "game/TextureRelease.h"
 #include "game/TravelTogether.h"
 #include "game/NpcSync.h"
 #include "game/PlayerActions.h"
 #include "game/Pickups.h"
+#include "game/QuestGifts.h"
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
 #include "game/Traps.h"
+#include "game/HeadShape.h"
+#include "game/RaceMenu.h"
 #include "game/RemotePlayers.h"
+#include "game/Rest.h"
 #include "game/Riding.h"
 #include "game/Allies.h"
 #include "game/PlayerHits.h"
 #include "game/Damage.h"
 #include "game/Effects.h"
+#include "game/ControlsBack.h"
+#include "game/Crime.h"
+#include "game/WayBack.h"
 #include "game/Downed.h"
+#include "game/Duels.h"
 #include "game/Encounters.h"
 #include "game/Pairs.h"
 #include "game/Reactions.h"
 #include "game/Knocks.h"
+#include "game/Dragons.h"
+#include "game/Minds.h"
 #include "game/Party.h"
+#include "game/Pings.h"
+#include "game/SkillXp.h"
 #include "game/SaveCheck.h"
+#include "game/SharedRolls.h"
 #include "game/Shots.h"
 #include "game/StandInPeace.h"
 #include "game/VirtualKeys.h"
@@ -53,6 +80,8 @@
 #include "game/Water.h"
 #include "game/WorldClock.h"
 #include "game/WorldObjects.h"
+#include "game/WorldRecord.h"
+#include "game/WornShapes.h"
 #include "net/Session.h"
 #include "steam/Steam.h"
 #include "steam/SteamProbe.h"
@@ -98,7 +127,7 @@ namespace DevCommands
 			}
 			if (what == "host") {
 				firstTest.AskedToHost(Clock::now());
-				Steam::StartHosting(Config::Get().maxPlayers);
+				Steam::StartHosting(Protocol::Seats(Config::Get().maxPlayers));
 				logs::info("First test: asked Steam for a friends-only lobby");
 				return "hosting";
 			}
@@ -180,10 +209,49 @@ namespace DevCommands
 				}
 				return Session::JoinAddress(std::string{ words[1] }) ? "joining " + Session::Describe() : "error: in a session already: session leave first";
 			}
+			// kick <player>, ban <player>, unban <code>: the host's, as the menu's Players page; bans: the list, by code and day
+			if ((what == "kick" || what == "ban") && words.size() == 2) {
+				std::uint32_t player = 0;
+				if (const auto [end, error] = std::from_chars(words[1].data(), words[1].data() + words[1].size(), player); error != std::errc{} || end != words[1].data() + words[1].size()) {
+					return "error: a player is a number";
+				}
+				return Session::Command(what == "kick" ? Protocol::HostAction::kKick : Protocol::HostAction::kBan, player) ? "asked" : "error: not hosting";
+			}
+			if (what == "bans" || (what == "unban" && words.size() == 2)) {
+				std::string out;
+				for (const auto& ban : Session::Now().bans) {
+					const auto code = BanList::AliasOf(ban.id);
+					if (what == "unban" && code == words[1]) {
+						return Session::Command(Protocol::HostAction::kUnban, 0, ban.id) ? "asked" : "error: not hosting";
+					}
+					out += " " + code + "/" + ban.since;
+				}
+				return what == "unban" ? "error: no such ban" : "bans" + (out.empty() ? " none" : out);
+			}
+			// requests: who waits for our word to join, by number and how they came (/away: their connection dropped); letin, turnaway, banasker <number>: the answer
+			if (what == "requests") {
+				std::string out;
+				for (const auto& request : Session::Now().requests) {
+					out += std::format(" {}/{}{}", request.number, request.steam ? request.account.empty() ? "steam-unnamed" : request.steamFriend.value_or(false) ? "steam-friend" : "steam" : "address", request.away ? "/away" : "");
+				}
+				return "requests" + (out.empty() ? " none" : out);
+			}
+			// ask on, ask off: whether we are asked, for this session alone (the setting stays)
+			if (what == "ask" && words.size() == 2 && (words[1] == "on" || words[1] == "off")) {
+				return Session::AskBeforeJoin(words[1] == "on") ? "asked" : "error: not hosting";
+			}
+			if ((what == "letin" || what == "turnaway" || what == "banasker") && words.size() == 2) {
+				const auto number = DevLine::Number(words[1]);
+				if (!number || *number > 0xFFFFFFFF) {
+					return "error: a request is a number";
+				}
+				const auto verdict = what == "letin" ? Protocol::JoinVerdict::kLetIn : what == "turnaway" ? Protocol::JoinVerdict::kTurnAway : Protocol::JoinVerdict::kBan;
+				return Session::Answer(static_cast<std::uint32_t>(*number), verdict) ? "asked" : "error: not hosting";
+			}
 			if (what.empty() || what == "status") {
 				return Session::Describe() + " steamPath=" + std::string{ Steam::ApiPath() };
 			}
-			return "error: usage: session [host | join <host[:port]> | leave | status]";
+			return "error: usage: session [host | join <host[:port]> | leave | status | kick <player> | ban <player> | unban <code> | bans | requests | ask on|off | letin <number> | turnaway <number> | banasker <number>]";
 		}
 
 		// log [path | flush]: where this game's log is, and its lines written out now (the fast lane reads it as they come)
@@ -210,6 +278,13 @@ namespace DevCommands
 		std::string MenuCommand(std::string_view a_args)
 		{
 			return Menu::Command(a_args);
+		}
+
+		// chat [open | say <characters> | mute <player id> <on|off>]: the text chat (Chat.h), counts only: no text, no name.
+		// say sends a line of that many letters of its own.
+		std::string ChatCommand(std::string_view a_args)
+		{
+			return Chat::Command(a_args);
 		}
 
 		// boxes [close]: the menus up that hold input, and close: a tutorial box closed the way the game closes it
@@ -258,6 +333,8 @@ namespace DevCommands
 		// (RemotePlayers::Faces); nudge: the rig changes our face (a slider and the hair colour), undo puts it back.
 		std::string Distinct(std::string_view a_args);
 
+		std::string FaceMenu(const std::vector<std::string_view>& a_words);
+
 		std::string FacesCommand(std::string_view a_args)
 		{
 			const auto words = DevLine::Words(a_args);
@@ -267,10 +344,36 @@ namespace DevCommands
 			if (!words.empty() && words[0] == "distinct") {
 				return Distinct(words.size() > 1 ? words[1] : std::string_view{});
 			}
+			if (words.size() == 1 && words[0] == "picture") {
+				// the one friend's here: what their face is drawn with against what ours is (game/FacePicture.h)
+				const auto all = RemotePlayers::StandIns();
+				return all.size() == 1 ? FacePicture::Command(all.front().second.get()) : std::format("error: {} friends' stand-ins here, it wants one", all.size());
+			}
+			if (words.size() == 2 && words[0] == "keep") {
+				return FacePicture::Keep(words[1]);
+			}
+			if (words.size() == 1 && words[0] == "whose") {
+				return FacePicture::Whose(RemotePlayers::StandIns());
+			}
+			if (!words.empty() && words[0] == "menu") {
+				return FaceMenu(words);
+			}
+			if (!words.empty() && words[0] == "rebuild" && (words.size() == 1 || words[1] == "first")) {
+				return RemotePlayers::RebuildFace(words.size() > 1);
+			}
 			if (!words.empty()) {
-				return "error: usage: faces [nudge [undo] | distinct [1 | 2 | undo]]";
+				return "error: usage: faces [nudge [undo] | distinct [1 | 2 | 3 | 4 | undo] | picture | keep <name> | whose | menu [<paint> <colour> | done] | rebuild [first]]";
 			}
 			return Face::Describe(Session::SessionFaceHash) + " | " + RemotePlayers::Faces(Session::SessionFaceHash);
+		}
+
+		// modlooks: what looks mods keep of our player and of each stand-in here (RaceMenu::Describe); with words, LooksTry's.
+		std::string ModLooksCommand(std::string_view a_args)
+		{
+			if (const auto words = DevLine::Words(a_args); !words.empty()) {
+				return LooksTry::Command(words);
+			}
+			return RaceMenu::Describe() + " | " + HeadShape::Describe() + RemotePlayers::DescribeHeads() + " | " + WornShapes::Describe();
 		}
 
 		std::string Npcs(std::string_view a_args)
@@ -492,12 +595,39 @@ namespace DevCommands
 			return MapShare::Command(a_args);
 		}
 
+		// pings [press | mark <x> <y> <z> | unmark]: the pings and waypoints sent, heard and up, and our own map marker as the
+		// game has it; `press` is the ping key, `mark` puts our own marker there (or moves it) by the game's own function and
+		// `unmark` takes it off (Pings::Command).
+		std::string PingsCommand(std::string_view a_args)
+		{
+			return Pings::Command(a_args);
+		}
+
 		// travel [follow | go <marker hex> | topics]: trips said and heard, the offer standing, follows and refusals; `follow`
 		// presses the follow key, `go` fast travels our player by the game's own call, `topics` lists an open talk's topics
 		// (TravelTogether::Command).
 		std::string TravelCommand(std::string_view a_args)
 		{
 			return TravelTogether::Command(a_args);
+		}
+
+		// newgame [together | ready [off] | start | begin | racemenu close]: the waiting room, our own new game and the opening
+		// (NewGame::Command).
+		std::string NewGameCommand(std::string_view a_args)
+		{
+			return NewGame::Command(a_args);
+		}
+		// bring [status]: `bring` asks every other player to come to ours, as the bring key does; `bring status` says asks
+		// sent, friends' answers (came, refused by reason), asks heard and what we answered (Bring::Command).
+		std::string BringCommand(std::string_view a_args)
+		{
+			return Bring::Command(a_args);
+		}
+		// rest [ask <hours> | yes | too | no | key]: sleep and wait together: the ask that stands and what our game does about
+		// it; `ask` to `no` answer as the menu does, `key` presses the rest key (Rest::Command).
+		std::string RestCommand(std::string_view a_args)
+		{
+			return Rest::Command(a_args);
 		}
 
 		// sit [find <kind> [radius] | off <id>]: who sits in what, ours and each actor another game says is in furniture
@@ -529,7 +659,7 @@ namespace DevCommands
 		// downed: our player's down (phase, essential flag, seconds left, counts) and each friend's (Downed::Describe).
 		std::string DownedCommand(std::string_view)
 		{
-			return Downed::Describe();
+			return Downed::Describe() + " | quests: " + ControlsBack::Describe() + " | wayback: " + WayBack::Describe();
 		}
 
 		// reactions: copies' hit reactions our player caused, sent to their runners, and a friend's played on the NPCs we run
@@ -554,6 +684,26 @@ namespace DevCommands
 			return Effects::Command(a_args);
 		}
 
+		// minds [<form id>]: what calms, frightens, enrages or paralyses NPCs, held in every game (Minds::Command).
+		std::string MindsCommand(std::string_view a_args)
+		{
+			return Minds::Command(a_args);
+		}
+
+		// dragons [next <days> | hold <id> | fly <id> 0|1 | pretend <quest> <id>]: dragon attacks that are the group's (Dragons::Command).
+		std::string DragonsCommand(std::string_view a_args)
+		{
+			return Dragons::Command(a_args);
+		}
+
+		// changes [<form id>]: NPCs turned into something else, by a script here or in a friend's game, and that one (Changes::Describe).
+		std::string ChangesCommand(std::string_view a_args)
+		{
+			std::uint32_t npc = 0;
+			(void)std::from_chars(a_args.data(), a_args.data() + a_args.size(), npc, 16);
+			return Changes::Describe(npc);
+		}
+
 		// damage [reset | on <form id> | ours]: every loss of health dealt here, who to whom and how, and what is counted of it
 		// (Damage::Command).
 		std::string DamageCommand(std::string_view a_args)
@@ -567,10 +717,28 @@ namespace DevCommands
 			return Allies::Command(a_args);
 		}
 
-		// playerhits [last | find]: what NPCs did to players by the one pipe (PlayerHits::Command).
+		// beasts: who hovers as a vampire lord does, and the NPCs changed as in a friend's game (Beasts::Describe).
+		std::string BeastsCommand(std::string_view)
+		{
+			return Beasts::Describe();
+		}
+
+		// playerhits [last | find | skill <spell hex>]: what NPCs did to players by the one pipe (PlayerHits::Command).
 		std::string PlayerHitsCommand(std::string_view a_args)
 		{
 			return PlayerHits::Command(a_args);
+		}
+
+		// rolls [list | ref <id>]: levelled NPCs rolled for the session and put back after it; those of our cell; what one is here (SharedRolls::Command).
+		std::string RollsCommand(std::string_view a_args)
+		{
+			return SharedRolls::Command(a_args);
+		}
+
+		// xp [mark <skill> | gained [xp]]: catch-up XP and shared combat skill XP (SkillXp::Command).
+		std::string XpCommand(std::string_view a_args)
+		{
+			return SkillXp::Command(a_args);
 		}
 
 		// knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>]: knockdowns said and
@@ -727,10 +895,28 @@ namespace DevCommands
 			return QuestRewards::Command(a_args);
 		}
 
+		// gifts [list]: what quests' objects gave our player, and what waits (QuestGifts)
+		std::string GiftsCommand(std::string_view a_args)
+		{
+			return QuestGifts::Command(a_args);
+		}
+
+		// keeps [strip <container>]: what a friend's stages would have taken from our player, and did not (Keeps)
+		std::string KeepsCommand(std::string_view a_args)
+		{
+			return Keeps::Command(a_args);
+		}
+
 		// clock [status] | clock pick <clear|cloudy|rain|snow> [n] | clock weather <hex> | clock release: the session's time and weather (WorldClock)
 		std::string ClockCommand(std::string_view a_args)
 		{
 			return WorldClock::Command(a_args);
+		}
+
+		// crime [hex id of an NPC]: our player's bounties and crimes, the NPCs that concern them, the news (Crime)
+		std::string CrimeCommand(std::string_view a_args)
+		{
+			return Crime::Command(a_args);
 		}
 
 		// loot [near [radius] | inv <hex> | take|put <holder> <item> <n> | find <kind>]: shared containers and loot (LootSync)
@@ -749,6 +935,12 @@ namespace DevCommands
 		std::string PickupsCommand(std::string_view a_args)
 		{
 			return Pickups::Command(a_args);
+		}
+
+		// record | record ref <ref>: what this world remembers of its doors and traps (WorldRecord)
+		std::string RecordCommand(std::string_view a_args)
+		{
+			return WorldRecord::Command(a_args);
 		}
 
 		// traps [near [radius] | pick <kind> [armed|spent] [radius] | ref <ref> | use <ref>]: world traps (Traps)
@@ -1003,7 +1195,7 @@ namespace DevCommands
 				// (kAE1799ShiftBytes); the runtime data accessor accounts for the shift. Same choice as +73F650 makes:
 				// the overlay masks when set, else the player's own.
 				auto&      runtime = a_player->GetPlayerRuntimeData();
-				const auto masks   = runtime.overlayTintMasks ? runtime.overlayTintMasks : &runtime.tintMasks;
+				const auto masks   = FaceRules::DrawnTints(&runtime.tintMasks, runtime.overlayTintMasks);
 				for (std::uint32_t i = 0; masks && i < masks->size(); ++i) {
 					const auto mask = (*masks)[i];
 					if (!mask || !mask->texture || !std::isfinite(mask->alpha) || std::lround(mask->alpha * 100.0f) <= 0) {
@@ -1042,7 +1234,73 @@ namespace DevCommands
 			a_fields.emplace_back("weight", print.weight);
 		}
 
-		// ---- faces distinct [1 | 2 | undo]: the rig's two characters given faces of their own (tools/rig/steps/mirror.sh) ----
+		// ---- faces menu: our player's war paint chosen in the race menu itself ----
+		//
+		// The menu open (console showracemenu), what its war paint sliders do is asked of it as its own movie asks: the
+		// callbacks ChangeMask and ChangeMaskColor (registered in +968C50; +96A320 and +96A390 take the value and the slider's
+		// place), which change our player's layer and draw the face again (+96BE70). done: the name entered at its end
+		// (ChangeName, +969430), the one our player has.
+		std::string FaceMenu(const std::vector<std::string_view>& a_words)
+		{
+			const auto ui = RE::UI::GetSingleton();
+			const auto menu = ui ? ui->GetMenu<RE::RaceSexMenu>() : nullptr;
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto base = player ? player->GetActorBase() : nullptr;
+			if (!menu || !menu->uiMovie || !menu->fxDelegate || !base) {
+				return "open=0";
+			}
+			const auto call = [&](const char* a_name, std::initializer_list<RE::GFxValue> a_values) {
+				std::vector<RE::GFxValue> args{ RE::GFxValue{ 0.0 } };  // the answer's number first; the callback gets the rest
+				args.insert(args.end(), a_values);
+				menu->fxDelegate->Callback(menu->uiMovie.get(), a_name, args.data(), static_cast<std::uint32_t>(args.size()));
+			};
+			if (a_words.size() == 2 && a_words[1] == "done") {
+				const std::string name = base->GetFullName();
+				call("ChangeName", { RE::GFxValue{ name.c_str() } });
+				return "open=1 done=asked";
+			}
+			auto&      data = menu->GetRuntimeData();
+			const auto sex = std::to_underlying(data.sex.get());
+			if (sex > 1 || data.raceIndex >= data.sliderData[sex].size()) {
+				return "error: the race menu has no sliders yet";
+			}
+			auto&                        sliders = data.sliderData[sex][data.raceIndex].sliders;
+			std::optional<std::uint32_t> paint, color;
+			for (std::uint32_t i = 0; i < sliders.size(); ++i) {
+				if (sliders[i].type == RE::RaceMenuSlider::kTypeMask && sliders[i].index == std::to_underlying(RE::TintMask::Type::kWarPaint) && !paint) {
+					paint = i;
+				}
+			}
+			for (std::uint32_t i = 0; paint && i < sliders.size(); ++i) {
+				if (sliders[i].type == RE::RaceMenuSlider::kTypeMaskColor && sliders[i].unk12C == *paint && !color) {
+					color = i;
+				}
+			}
+			if (!paint || !color) {
+				return std::format("error: no war paint among the race menu's {} sliders", sliders.size());
+			}
+			int paintAt = 0, colorAt = 0;
+			if (a_words.size() == 3) {
+				const auto number = [](std::string_view a_text, int& a_out) {
+					return std::from_chars(a_text.data(), a_text.data() + a_text.size(), a_out).ec == std::errc{} && a_out >= 0;
+				};
+				if (!number(a_words[1], paintAt) || !number(a_words[2], colorAt)) {
+					return "error: usage: faces menu [<paint> <colour> | done]";
+				}
+				call("ChangeMask", { RE::GFxValue{ static_cast<double>(paintAt) }, RE::GFxValue{ static_cast<double>(*paint) } });
+				call("ChangeMaskColor", { RE::GFxValue{ static_cast<double>(colorAt) }, RE::GFxValue{ static_cast<double>(*color) } });
+			}
+			std::string worn;
+			const auto& runtime = player->GetPlayerRuntimeData();
+			for (const auto mask : runtime.overlayTintMasks ? *runtime.overlayTintMasks : runtime.tintMasks) {
+				if (mask && mask->type == RE::TintMask::Type::kWarPaint && mask->alpha > 0.0f) {
+					worn += std::format("{}{:06X}@{:.2f}", worn.empty() ? "" : ",", Rgb(mask->color), mask->alpha);
+				}
+			}
+			return std::format("open=1 paintSlider={} colourSlider={} paints={} colours={} worn={}", *paint, *color, sliders[*paint].max, sliders[*color].max, worn.empty() ? "none" : worn);
+		}
+
+		// ---- faces distinct [1 | 2 | 3 | 4 | undo]: the rig's two characters given faces of their own (tools/rig/steps/mirror.sh) ----
 		//
 		// A run starts both games from the main menu with coc: both players are the game's default new character, one face,
 		// and a stand-in that shows "its friend's face" proves nothing. In memory only (never saved: the host never saves,
@@ -1078,6 +1336,9 @@ namespace DevCommands
 			decltype(RE::TintMask::type) oldType{};
 			RE::Color                 oldColor{};
 			float                     oldAlpha = 0.0f;
+			RE::TintMask*             skin = nullptr;  // the skin tone changed (a load frees it: put back only where it still is)
+			RE::Color                 skinColor{};
+			float                     skinAlpha = 0.0f;
 			int                       set = 0;
 		};
 		std::optional<DistinctWas> distinct;
@@ -1124,6 +1385,10 @@ namespace DevCommands
 						}
 					}
 				}
+				if (was.skin && std::ranges::find(masks, was.skin) != masks.end()) {
+					was.skin->color = was.skinColor;
+					was.skin->alpha = was.skinAlpha;
+				}
 				if (was.newFace && base->faceData == was.newFace) {
 					base->faceData = was.oldFace;
 					RE::free(was.newFace);
@@ -1140,9 +1405,9 @@ namespace DevCommands
 				distinct.reset();
 				return done("put back");
 			}
-			const int set = a_args.empty() ? 1 : a_args == "1" ? 1 : a_args == "2" ? 2 : 0;
+			const int set = a_args.empty() ? 1 : a_args == "1" ? 1 : a_args == "2" ? 2 : a_args == "3" ? 3 : a_args == "4" ? 4 : 0;
 			if (set == 0) {
-				return "error: usage: faces distinct [1 | 2 | undo]";
+				return "error: usage: faces distinct [1 | 2 | 3 | 4 | undo]";
 			}
 			if (distinct) {
 				return "error: already distinct (faces distinct undo first)";
@@ -1203,7 +1468,8 @@ namespace DevCommands
 				const auto asset = (*data->tintMasks)[at];
 				const auto size = static_cast<std::uint32_t>(masks.size());
 				const auto place = FaceRules::PlaceTint(size, at, at < size && masks[at] != nullptr);
-				const auto color = set == 1 ? RE::Color{ 150, 30, 30, 255 } : RE::Color{ 30, 60, 150, 255 };
+				constexpr std::array COLORS{ RE::Color{ 150, 30, 30, 255 }, RE::Color{ 30, 60, 150, 255 }, RE::Color{ 30, 130, 40, 255 }, RE::Color{ 180, 150, 20, 255 } };
+				const auto color = COLORS[set - 1];
 				if (place.put && place.replace) {
 					const auto mask = masks[at];
 					was.maskReplaced = true;
@@ -1245,6 +1511,19 @@ namespace DevCommands
 					was.maskRgb = Rgb(masks[at]->color);
 					was.maskAt = at;
 					was.masksWere = size;
+				}
+			}
+			// the fourth also has a skin tone of its own; the others share the player's
+			if (set == 4) {
+				for (const auto mask : masks) {
+					if (mask && mask->type == RE::TintMask::Type::kSkinTone) {
+						was.skin = mask;
+						was.skinColor = mask->color;
+						was.skinAlpha = mask->alpha;
+						mask->color = RE::Color{ 110, 80, 60, 255 };
+						mask->alpha = 1.0f;
+						break;
+					}
 				}
 			}
 			// two sliders on a FaceData of its own
@@ -1321,9 +1600,9 @@ namespace DevCommands
 		//                   ccZ, ccVelZ: where its controller's body has it (GetPositionImpl, less its centre's offset) and how fast
 		//                   that goes up, units. So a frame that takes it off its height says which part did
 		//   bodyRise        how far its body rises from pelvis to head as drawn, in degrees (Water::BodyRise): about 85 upright,
-		//                   far less swimming on; none with no 3D or no such bones. As last drawn: the
-		//                   engine poses no bones of a body that is culled and was not drawn in the last frames (+6B6300 sets
-		//                   the update's flag, +BCC2C0 picks the bone count by it), so look at it to read it
+		//                   far less swimming on; none with no 3D or no such bones, unseen while it is
+		//                   out of view: the engine poses no bones of a body (no flyer's) that is culled and was not drawn in the last
+		//                   frames (+6B6300 sets the update's flag, +BCC2C0 picks the bone count by it), so look at it
 		void AddMotion(std::vector<std::pair<std::string, std::string>>& a_fields, RE::Actor* a_actor)
 		{
 			const auto add = [&](std::string a_key, std::string a_value) { a_fields.emplace_back(std::move(a_key), std::move(a_value)); };
@@ -1400,6 +1679,7 @@ namespace DevCommands
 			const auto swims = RemotePlayers::SwimAnswersOf(a_actor);
 			add("swimTaken", swims ? std::to_string(swims->taken) : "none");
 			add("swimRefused", swims ? std::to_string(swims->refused) : "none");
+			add("swimNone", swims ? std::to_string(swims->none) : "none");
 			const auto heightAge = age(driven.heightTick);
 			add("zSteps", heightAge && *heightAge <= 2 ? std::format("{:.1f}/{:.1f}/{:.1f}", driven.heights[0], driven.heights[1], driven.heights[2]) : "none");
 			if (const auto controller = loaded ? a_actor->GetCharController() : nullptr) {
@@ -1408,14 +1688,14 @@ namespace DevCommands
 				RE::hkVector4 speed;
 				controller->GetPositionImpl(place, true);
 				controller->GetLinearVelocityImpl(speed);
-				add("ccZ", std::format("{:.1f}", place.quad.m128_f32[2] * units));
-				add("ccVelZ", std::format("{:.0f}", speed.quad.m128_f32[2] * units));
+				// The third float, z: not quad.m128_f32[2], which only MSVC has (clang-cl builds this too, docs/MAC.md).
+				add("ccZ", std::format("{:.1f}", _mm_cvtss_f32(_mm_movehl_ps(place.quad, place.quad)) * units));
+				add("ccVelZ", std::format("{:.0f}", _mm_cvtss_f32(_mm_movehl_ps(speed.quad, speed.quad)) * units));
 			} else {
 				add("ccZ", "none");
 				add("ccVelZ", "none");
 			}
-			const auto rise = loaded ? Water::BodyRise(a_actor) : std::nullopt;
-			add("bodyRise", rise ? std::format("{:.0f}", *rise) : "none");
+			add("bodyRise", loaded ? Water::BodyRiseText(a_actor) : "none");
 		}
 
 		// How an actor stands up to a blow, as its engine has it (describe's words after how it moves; the stagger, knock and
@@ -1564,8 +1844,9 @@ namespace DevCommands
 			const auto base = actor->GetActorBase();
 			add("race", Token(actor->GetRace()));
 			add("sex", base ? (base->GetSex() == RE::SEX::kFemale ? "f" : "m") : "none");
-			// head parts and face tints: what the engine builds the head from (the player's tints are its own masks)
-			add("headparts", std::to_string(base ? std::max<int>(base->numHeadParts, 0) : 0));
+			// head parts and face tints: what the engine builds the head from (the player's tints are its own masks; a vampire's
+			// head parts are the second list its race laid over its own)
+			add("headparts", std::to_string(!base ? 0u : base->HasOverlays() ? base->GetNumBaseOverlays() : static_cast<std::uint32_t>(std::max<int>(base->numHeadParts, 0))));
 			std::size_t tints = 0;
 			if (actor->IsPlayerRef()) {
 				tints = static_cast<RE::PlayerCharacter*>(actor)->GetPlayerRuntimeData().tintMasks.size();
@@ -1635,8 +1916,32 @@ namespace DevCommands
 			add("healthShare", std::format("{:.3f}", most > 0.0f ? std::clamp(health / most, 0.0f, 1.0f) : 0.0f));
 			add("dead", flag(actor->IsDead()));
 			add("combat", flag(actor->IsInCombat()));
+			// how ready it is to fight and whether it flees, as the engine reckons them now, and the timed effects on its mind
+			const auto mind = [&](RE::ActorValue a_value) { return values ? std::format("{:.0f}", values->GetActorValue(a_value)) : std::string{ "none" }; };
+			add("aggression", mind(RE::ActorValue::kAggression));
+			add("confidence", mind(RE::ActorValue::kConfidence));
+			const auto onMind = Minds::HeldBy(actor);
+			add("minds", std::to_string(onMind.count));
+			add("mindLeft", std::format("{:.0f}", onMind.left));
+			// what a quest can hold it by (a dragon in its mound): the engine's own answer to whether blows pass through it, its
+			// life state restrained, and whether it may fly
+			add("ghost", flag(actor->IsGhost()));
+			if (const auto state = actor->AsActorState()) {
+				add("restrained", flag(state->GetLifeState() == RE::ACTOR_LIFE_STATE::kRestrained));
+				add("mayFly", flag(state->actorState2.allowFlying != 0));
+			}
 			const auto foe = actor->GetActorRuntimeData().currentCombatTarget.get();
 			add("target", Person(foe.get()));
+			// what the game's own answer to an activation goes by, beside the fight and the life state (TESNPC::Activate,
+			// AE +3C05C0): the scene it is in, who commands it, its fade (HighProcessData::FADE_STATE; none: no high
+			// process), and whether it talks with our player now
+			const auto scene = actor->GetCurrentScene();
+			add("scene", scene ? std::format("{:08X}", scene->GetFormID()) : "none");
+			const auto process = actor->GetActorRuntimeData().currentProcess;
+			const auto commander = process && process->middleHigh ? process->middleHigh->commandingActor.get() : nullptr;
+			add("commandedBy", Person(commander.get()));
+			add("fade", process && process->high ? std::to_string(std::to_underlying(process->high->fadeState.get())) : "none");
+			add("talking", process && process->high ? flag(process->high->talkingToPC) : "none");
 			// whether a save would keep it: made as the game ran (FF), taken out of the save's change records (the
 			// temporary flag 0x4000, which SE 1.7.104 +1E6260 sets as it drops the form's change flags), deleted, disabled
 			const auto formFlags = actor->GetFormFlags();
@@ -1672,6 +1977,94 @@ namespace DevCommands
 			return DevLine::Fields(f);
 		}
 
+		// hudtext: the lines in the corner of the HUD, as its movie shows them (HUDMovieBaseInstance's MessagesBlock: those
+		// drawn, then those that wait). Read on the UI's own turn, so an answer is the last read's and asks for the next:
+		// `n=` counts the reads. For a lane that checks a notice the player is to see; never logged, as it may name players.
+		std::mutex    hudTextLock;
+		std::string   hudText;
+		std::uint64_t hudTextReads = 0;
+
+		std::string HudTextCommand(std::string_view)
+		{
+			if (const auto tasks = SKSE::GetTaskInterface()) {
+				tasks->AddUITask([] {
+					const auto   ui = RE::UI::GetSingleton();
+					const auto   hud = ui ? ui->GetMenu<RE::HUDMenu>() : RE::GPtr<RE::HUDMenu>{};
+					std::string  out;
+					const auto   list = [&](const char* a_path, std::string_view a_state, auto a_text) {
+						RE::GFxValue lines;
+						if (!hud || !hud->uiMovie || !hud->uiMovie->GetVariable(&lines, a_path) || !lines.IsArray()) {
+							out += std::format(" {}=unread", a_state);
+							return;
+						}
+						for (std::uint32_t i = 0; i < lines.GetArraySize(); ++i) {
+							RE::GFxValue line;
+							if (lines.GetElement(i, &line)) {
+								out += std::format(" {}=\"{}\"", a_state, a_text(line));
+							}
+						}
+					};
+					const auto text = [](const RE::GFxValue& a_value) { return a_value.IsString() ? std::string{ a_value.GetString() } : std::string{ "?" }; };
+					list("_root.HUDMovieBaseInstance.MessagesBlock.ShownMessageArray", "shown", [&](RE::GFxValue& a_line) {
+						RE::GFxValue clip;
+						RE::GFxValue field;
+						RE::GFxValue value;
+						return a_line.GetMember("TextFieldClip", &clip) && clip.GetMember("tf1", &field) && field.GetMember("text", &value) ? text(value) : std::string{ "?" };
+					});
+					list("_root.HUDMovieBaseInstance.MessagesBlock.MessageArray", "waiting", [&](RE::GFxValue& a_line) { return text(a_line); });
+					std::scoped_lock l{ hudTextLock };
+					hudText = std::move(out);
+					++hudTextReads;
+				});
+			}
+			std::scoped_lock l{ hudTextLock };
+			return std::format("n={}{}", hudTextReads, hudText);
+		}
+
+		// report: writes the bug report now, as the menu's About page does (BugReport.h), and says where (the user's folder
+		// as %USERPROFILE%). For the rig: the report's file can then be read back and checked for what it must not hold.
+		std::string BugReportCommand(std::string_view)
+		{
+			const auto result = BugReport::Write(BugReport::Why::kDev);
+			return result.written ? "report=" + result.shown : "error: " + result.error;
+		}
+
+		// crashtest <read|write|cpp|stack|abort|terminate> [thread]: crashes the game on purpose, for the crash report's rig
+		// test (CrashReport.h). On the main thread (this handler runs there; the channel then times out waiting for it), or
+		// with `thread` on a plain thread made for it. cpp always takes a thread of its own: the channel's guards would catch
+		// a throw here. Dev channel only, as every command here.
+		std::string CrashTest(std::string_view a_args)
+		{
+			constexpr std::pair<std::string_view, CrashWatch::Kind> KINDS[] = {
+				{ "read", CrashWatch::Kind::kRead },
+				{ "write", CrashWatch::Kind::kWrite },
+				{ "cpp", CrashWatch::Kind::kCpp },
+				{ "stack", CrashWatch::Kind::kStack },
+				{ "abort", CrashWatch::Kind::kAbort },
+				{ "terminate", CrashWatch::Kind::kTerminate },
+			};
+			const auto space = a_args.find(' ');
+			const auto name = a_args.substr(0, space);
+			const bool ownThread = space != std::string_view::npos && a_args.substr(space + 1) == "thread";
+			for (const auto& [text, kind] : KINDS) {
+				if (text != name) {
+					continue;
+				}
+				if (kind == CrashWatch::Kind::kCpp || ownThread) {
+					CrashWatch::CrashOnNewThread(kind);
+					return "ok: crashing on a thread of its own";
+				}
+				CrashWatch::CrashNow(kind);
+			}
+			return "error: crashtest <read|write|cpp|stack|abort|terminate> [thread]";
+		}
+
+		// textures: whether the game's texture leak is fixed here, what the fix has done, and the graphics memory used, since the last `textures mark` too (game/TextureRelease.h)
+		std::string TexturesCommand(std::string_view a_args)
+		{
+			return TextureRelease::Command(a_args);
+		}
+
 		struct Entry
 		{
 			std::string_view name;
@@ -1685,11 +2078,14 @@ namespace DevCommands
 			{ "log", LogCommand },
 			{ "forms", Forms },
 			{ "where", Where },
+			{ "textures", TexturesCommand },
 			{ "menu", MenuCommand },
+			{ "chat", ChatCommand },
 			{ "boxes", BoxesCommand },
 			{ "standins", StandIns },
 			{ "actions", ActionsCommand },
 			{ "faces", FacesCommand },
+			{ "modlooks", ModLooksCommand },
 			{ "swim", SwimCommand },
 			{ "ground", GroundCommand },
 			{ "ride", RideCommand },
@@ -1697,19 +2093,31 @@ namespace DevCommands
 			{ "party", PartyCommand },
 			{ "markers", MarkersCommand },
 			{ "mapshare", MapShareCommand },
+			{ "pings", PingsCommand },
 			{ "travel", TravelCommand },
+			{ "newgame", NewGameCommand },
+			{ "bring", BringCommand },
+			{ "rest", RestCommand },
 			{ "peace", PeaceCommand },
 			{ "objects", ObjectsCommand },
 			{ "bodies", BodiesCommand },
 			{ "shots", ShotsCommand },
 			{ "pairs", PairsCommand },
 			{ "effects", EffectsCommand },
+			{ "minds", MindsCommand },
+			{ "dragons", DragonsCommand },
+			{ "changes", ChangesCommand },
 			{ "damage", DamageCommand },
 			{ "allies", AlliesCommand },
+			{ "rules", [](std::string_view) { return HostRules::Describe(); } },
+			{ "duel", Duels::Command },
+			{ "beasts", BeastsCommand },
 			{ "playerhits", PlayerHitsCommand },
+			{ "xp", XpCommand },
 			{ "downed", DownedCommand },
 			{ "reactions", ReactionsCommand },
 			{ "knocks", KnocksCommand },
+			{ "rolls", RollsCommand },
 			{ "strays", Strays },
 			{ "collect", Collected },
 			{ "npcs", Npcs },
@@ -1732,15 +2140,22 @@ namespace DevCommands
 			{ "quests", Quests },
 			{ "quest", Quest },
 			{ "rewards", RewardsCommand },
+			{ "gifts", GiftsCommand },
+			{ "keeps", KeepsCommand },
 			{ "clock", ClockCommand },
+			{ "crime", CrimeCommand },
 			{ "loot", LootCommand },
 			{ "drops", DropsCommand },
 			{ "pickups", PickupsCommand },
 			{ "traps", TrapsCommand },
+			{ "record", RecordCommand },
 			{ "talk", TalkCommand },
 			{ "lines", LinesCommand },
 			{ "encounters", EncountersCommand },
 			{ "describe", Describe },
+			{ "report", BugReportCommand },
+			{ "hudtext", HudTextCommand },
+			{ "crashtest", CrashTest },
 		};
 	}
 
@@ -1756,7 +2171,7 @@ namespace DevCommands
 
 	std::string Help()
 	{
-		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | boxes [close] | standins [move on|off] | party | markers [span <deg>] | mapshare [ref <hex> | near [radius] [lacking] | add <hex>] | travel [follow | go <marker hex> | topics] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ground [clear] <DX,DY> [DX,DY...] | ride [find [radius] | base] | shots [find <kind> | last] | effects [last | poison <poison hex> | poison made <magic effect hex> <magnitude> <seconds>] | damage [reset | on <form id> | ours] | allies | downed | reactions [play <hex> <event> [<magnitude> [<direction>]]] | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | pickinfo <hex> | keys ... | console <command> | cansave | mainmenu | refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex> | anims <hex> | enables <hex> [radius] | quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]] | pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref hex> | take <ref hex>] | traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>] | talk [pick [n] | subs] | describe <player | standin [player id] | hex form id>";
+		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | boxes [close] | standins [move on|off] | party | markers [span <deg>] | mapshare [ref <hex> | near [radius] [lacking] | add <hex>] | pings [press | mark <x> <y> <z> | unmark] | travel [follow | go <marker hex> | topics] | actions [equip <hand> <id>] | faces [nudge [undo] | distinct [1 | 2 | undo] | picture | rebuild [first]] | swim [find [radius]] | ground [clear] <DX,DY> [DX,DY...] | ride [find [radius] | base] | shots [find <kind> | last] | effects [last | poison <poison hex> | poison made <magic effect hex> <magnitude> <seconds>] | damage [reset | on <form id> | ours] | allies | xp [mark <skill> | gained [xp]] | downed | reactions [play <hex> <event> [<magnitude> [<direction>]]] | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | rolls [list | ref <hex>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | pickinfo <hex> | keys ... | console <command> | cansave | mainmenu | refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex> | anims <hex> | enables <hex> [radius] | quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | crime [hex id of an NPC | assault <hex id> [<attacker>]] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]] | pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref hex> | take <ref hex>] | traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>] | chat [open | say <characters> | mute <player id> <on|off>] | talk [pick [n] | subs] | keeps [strip <container hex>] | describe <player | standin [player id] | hex form id> | hudtext | report | newgame [together | ready [off] | start | begin | racemenu close] | bring";
 	}
 
 	void NoteStart(std::string a_game, std::string a_addressLibrary)

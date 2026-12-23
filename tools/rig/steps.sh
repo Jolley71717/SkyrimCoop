@@ -58,6 +58,7 @@ declare -A STEP_INFO=(
 	[gaits]="runs, walks and sneaks left, right, back and at an angle, each way: the stand-in goes the same way, legs moving, facing as its friend does; its friend looks up and down (right stick) and its graph Pitch follows (steps/gaits.sh)"
 	[jumps]="each way, on plain land (console placement): the mover walks and jumps with its virtual pad, walks up and down a steep slope, runs off a ledge and falls JUMPS_FALL units; the watcher's stand-in leaves the ground, flies and lands by its own controller, moved by the engine all the while and out of its graph's jump after, keeps to its friend's path on the slope, and is never put back on it (steps/jumps.sh)"
 	[menu]="the F1 menu in both games: every page and setting (each put back), keyboard and controller; the host hosts and the VM joins its Steam friend through the menu, leaves and stops through it (steps/menu.sh)"
+	[jail]="both players jailed in one hold (console player.gotojail, the arrest's own call) and let out one after the other, either first, then each alone with the other free: each gets back exactly what it was taken in with, and nobody's things change for the other (steps/jail.sh)"
 	[pickpocket]="what one player picks from a living person's pockets is gone from them in the other's game while they live, which never stops, both ways (steps/pickpocket.sh)"
 	[save_rejoin]="the VM saves mid-session (no stand-in in the save; each friend's stand-in stays in the world through it, exactly one in each game), leaves, rejoins, loads that save; the host ends the session and hosts again"
 	[npcs]="every NPC near both players has one runner both games agree on; copies stand where their runners have them and wear their gear; a fighting NPC's copy plays its actions, a summon cast with the pad is shared, both ways; walking the road away hands NPCs over, both ways (steps/npcs.sh)"
@@ -81,6 +82,7 @@ declare -A STEP_INFO=(
 	[quests]="a shared quest neither game has started: a stage, an objective and an end one game does (completed; failed by its own failing stage) is made in the other by the session's word (its made= count and its log say so), both ways; one failed before the VM joined is failed there once it has; after the VM loads a save, joins again and the host hosts anew (its snapshot) the VM makes the session's stages; MQ101 is each player's own; no stage made moved a player (steps/quests.sh)"
 	[clock]="the host's clock is the session's: its wait through midnight (as long as asked) is the VM's too (the date rolled over, the day count moved with the hours); the VM's own wait runs untouched, its menu shuts by itself, and it is undone once after it, the host's clock never moving; the host's timescale is the VM's, the VM's own goes into its save (read back after a load) and comes back when it leaves; a rejoin and a load line it up again; outside, the host's weather is the VM's (held against its climate), inside a walled city's walls or outside them, the VM's weather spell is the host's sky until it is dispelled and the host's is the VM's, and no weather override is left (steps/clock.sh)"
 	[jobs]="a radiant job and a shared quest the host's game starts run in the VM's as the host's run, their aliases holding the host's references (given by the start there for the run, not forced after, its log says so); jobs with a location, by conditions or by the Story Manager's event, run there at the host's location; their stages go both ways; the host's stop of the job stops it in the VM, begun again it is a new run there too, and a VM that joins again takes it; a job its last stage ends in the host has that stage made in the VM before it stops there; a job a VM's load brings back for a run now over is stopped there; a radiant job the VM starts stays its own (steps/jobs.sh)"
+	[newgame]="(only when named: the opening saves by itself) both games at the main menu; the host opens a new game together through the F1 menu, the VM joins and says ready through its menu, the host starts; each game starts its own new game for one run and plays its own opening apart from the session's world; the VM out first (MQ101 900, set-up) leaves the host's opening alone; both out, one world; the mirror check after; both coc'd back (steps/newgame.sh)"
 	[jobsreset]="the host's world new mid-job (its game to the main menu (the dev command mainmenu), then coc; no save loaded): the VM stops the radiant job it ran for the host's run, which that world does not have; last before final (steps/jobs.sh)"
 	[loot]="gold and a dagger one player puts into or takes from a container are so in the other's copy, both ways; a book stays its player's own; after the VM loads a save and joins again its copy is the session's; a Take All empties the other's copy of what was taken; a living creature's inventory is its own, a put into a body waits in the other game until it dies there too; the body of an NPC the host's game made as it ran (a spawn) can be searched in the VM's copy, and what is put in or taken out is so in both (steps/loot.sh)"
 	[drops]="gold and a dagger one player drops lie in the other's world as a copy blocked from activation, the dropper's own item swapped out of its world; the player who takes it (once with the pad, its crosshair on the copy) has it and it lies in neither, both ways; two taking at once give it to one; the dropper leaving takes what still lies there back to their world, and it does not lie there again once they are back; a save from before a drop, loaded, takes it back from the session; one from before a take gives it back (steps/drops.sh)"
@@ -91,18 +93,20 @@ declare -A STEP_INFO=(
 	[pickups]="a loose item one player takes (walked up to, activated) goes out of the other's world (disabled), both ways; a book stays each player's own, both ways; (the VM saves, loads and rejoins) a save from before the other's take, loaded, has it out again; one from before our own take has it back, ours to take again (never sent our own); a player who joins again hears what was taken while away; a flora and a tree one player harvests read harvested in the other's and show what the harvester's 3D shows, both ways, and in a save loaded out of the session (steps/pickups.sh)"
 	[traps]="a one-shot trap (a tripwire, a breakaway floor) one player walks through (real movement, god mode on) is spent in the other's world, both ways; (the VM saves, loads and rejoins) a save from before the other set one off, loaded, has it spent again; one from before our own has it armed again, never sent its own; a player who joins again hears what went off while it was away; a bear trap one player snaps shut and sets open (an activation) is so in the other's, both ways, never sent as a mechanism's use; a magic trap's soul gem one player takes is disarmed in the other's (its trap stops), both ways; the other's game hears and makes each word and never tells a friend's stand-in's set-off as its own (steps/traps.sh)"
 	[away]="each player goes far away and comes back: its friend stands there once, the old stand-in sent out (steps/away.sh)"
+	[reconnect]="each game in turn stands still past the time after which the other takes it for gone: the friend comes back into the session by itself as the same player, once, and states flow again; one who left stays out (steps/reconnect.sh)"
 	[swimprobe]="a probe of swimming as a player swims, opt-in: each way, both at the river by Riverwood's bridge, the swimmer's console gives it a companion (Lydia placed, a teammate, its follower); the swimmer walks into the river, swims about 20 s and walks out, both games read each second; the watcher's stand-in of the swimmer and copy of the companion swim within 2 s of their own, within 300 u of them, and leave the swim on the bank (steps/swimprobe.sh)"
-	[loadprobe]="a probe: the host loads (coc to big exteriors, fast travels away, each followed by a coc back) while the VM idles joined; then LOADPROBE_TRIPS trips both games make together; with LOADPROBE_APART=1 the first again with the VM out of the session; the VM's main thread watched after each load for a stall (steps/loadprobe.sh)"
+	[loadprobe]="a probe: LOADPROBE_TRIPS trips both games make together; before them, with LOADPROBE_IDLE=1, the host loads (coc to big exteriors, fast travels away, each followed by a coc back) while the VM idles joined; after them, with LOADPROBE_APART=1, the same with the VM out of the session; the VM's main thread watched after each load for a stall (steps/loadprobe.sh)"
+	[bring]="the host brings the VM with Bring my friends (dev bring, as the key): from far outside, into an interior and out of one, the VM arriving within 2048 u; a second ask inside the cooldown waits; with the VM's menu open it is refused as busy, the reason reaches the host and the VM stays put (steps/bring.sh)"
 	[travel]="one player fast travels (the game's own Game.FastTravel) to a marker both maps have and the other, near, is offered the trip and takes it with the follow key (pressed on its keyboard): both arrive there with their stand-ins, both ways; one player rides Whiterun's carriage (talks with the driver, picks the topic and a destination with the pad) and the other follows it the same way (steps/travel.sh)"
 	[maps]="a place one player discovers (the VM by walking to it, the host by the game's AddToMap) is discovered and fast-travelable on the other's map, both ways; each friend is drawn on the other's compass at their bearing, named over their head with the crosshair on them, on the world map (m) and the local map (l), and at the way in once inside (steps/maps.sh)"
-	[final]="both games still up, no stray stand-ins, the plugin logs (errors, privacy), the host never saved or loaded, no crash"
+	[final]="both games still up, no stray stand-ins, the plugin logs (errors, privacy), a bug report each (dev report: the plugin log in it, no Windows user or computer name, Steam id or address), the host never saved or loaded, no crash"
 )
-STEPS="preflight world menu join see mirror move_vm move_host loadprobe travel gait gaits jumps save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away maps swimprobe jobsreset final"
+STEPS="preflight world menu join see mirror move_vm move_host loadprobe travel gait gaits jumps save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket jail drops engine talk rewards claws pickups traps away reconnect bring maps swimprobe jobsreset final"
 # Steps that need the two games in one session; the state guard puts them back in one first (smoke.sh run()).
-SESSION_STEPS="see mirror move_vm move_host gait gaits jumps save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away travel maps loadprobe swimprobe jobsreset"
+SESSION_STEPS="see mirror move_vm move_host gait gaits jumps save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket jail drops engine talk rewards claws pickups traps away reconnect travel bring maps loadprobe swimprobe jobsreset"
 # Steps a run makes only when --only names them: they change a game's files for a while (each puts them back, and the
 # set-up heals what a run that died left), which the maintainer agrees to before they run by default.
-OPTIN_STEPS="forms swimprobe"
+OPTIN_STEPS="forms swimprobe newgame"
 
 # --- small readers ---------------------------------------------------------------------------------------------
 # wait_until <seconds> <command...>: until the command succeeds, every second. Bounded by the clock too, at twice the
@@ -134,7 +138,11 @@ expect_no_strays() {
 	elif is_num "$n" && [[ $r == *"handle="* ]] && [ "$(strays_in_world "$r")" = 0 ]; then warn "$1" "out of the world, not freed yet: $r"
 	else fail "$1" "$r"; fi
 }
-in_world() { local w; w=$(dc "$1" where); [[ $w == cell=* ]] && [[ $w == *" modal=0"* ]]; }
+in_world() {
+	local w; w=$(dc "$1" where); [[ $w == cell=* ]] && [[ $w == *" modal=0"* ]] || return 1
+	[ ! -e "${A_OUT:-}/encounters-again-$1" ] || { rm -f "$A_OUT/encounters-again-$1"; encounters_off "$1" "its load"; }
+	return 0
+}
 # Menus a player works in, that the pad's B shuts (names as `where` lists them, spaces as _). B with none of them up is
 # not "nothing": in the world it opens the Tween Menu (skills, items, map, magic), and a press of another button then
 # goes to that menu, not to the player (the pickpocket step's "stands up again": B after the pockets had shut).
@@ -203,6 +211,22 @@ gone_in() {
 # space_in <where reply>: the space a player is in, "world <id>" outside, "cell <id>" inside (every interior reads
 # world=00000000, so two interiors are told apart by their cell); empty when not in the world
 space_in() { local w; [[ $1 == cell=* ]] || return 0; w=$(field world "$1"); if [ "$w" = 00000000 ]; then echo "cell $(field cell "$1")"; else echo "world $w"; fi; }
+# coc_to <who> <cell> [<s>]: that player put in that cell (console placement, the caller says it) and read there with no box open
+# (places.sh), <s> given to the load to begin; arrive: the reading alone, once a coc was sent. 1 when not, ARRIVE_WHY saying why
+# (a variable, not a print: in_world may stop the run, which a $( ) would hide). A coc to no cell answers "ran" too.
+ARRIVE_WHY=""
+_there() { in_world "$1" && is_at "$2" "$(dc "$1" where)"; }
+arrive() {
+	ARRIVE_WHY=""
+	[ -n "$(place_row "$2")" ] || { ARRIVE_WHY="$2 has no row in places.sh: whether the $1 got there can't be told"; return 1; }
+	wait_until 90 _there "$1" "$2" && return 0
+	ARRIVE_WHY="the $1 is not in $2 with no box open: $(dc "$1" where | cut -c1-120)"; return 1
+}
+coc_to() {
+	local r; r=$(dc "$1" "console coc $2")
+	coc_may_run "$r" || { ARRIVE_WHY="the $1's console refused coc $2 ('$r')"; return 1; }
+	sleep "${3:-3}"; arrive "$1" "$2"
+}
 # angle_diff <a> <b>: the angle between two headings in radians (0 to pi), 3 decimals; empty when either is not a number
 angle_diff() { is_num "$1" && is_num "$2" || return 0; awk -v a="$1" -v b="$2" 'BEGIN{pi = atan2(0, -1); d = a - b; d -= 2 * pi * int(d / (2 * pi)); if (d < 0) d += 2 * pi; if (d > pi) d = 2 * pi - d; printf "%.3f\n", d}'; }
 # facing <check> <watcher>: at rest, the watcher's stand-in faces the way its friend faces (both read now)
@@ -370,25 +394,51 @@ DOWN_WATCH_EVERY=${DOWN_WATCH_EVERY:-2}   # s: how often the watch reads the hos
 # shield_on/shield_off are counted per game (SHIELD_GIVEN): shield_off takes back only a shield this run gave and has
 # not taken back. In f13 a leg that gave one game its shield took back both games' at its put-back, and the host lost
 # 5000 it was never given (100 -> -4900, downed by the rig's own set-up).
+# Every health a step gives a player goes through here (2026-12-22: npcs and npccombat gave 5000 of their own, nothing took
+# it back, and the host's player grew to about 60,000). Never call shield_on inside $(...): the count would be the
+# subshell's. Its reply is in SHIELD_SAID as well: `shield_on "$w" >/dev/null; [ "$SHIELD_SAID" = ran ]`. One the console
+# refused ("error...") gave nothing and is not counted.
 declare -A SHIELD_GIVEN=()
-shield_on() { SHIELD_GIVEN[$1]=$(( ${SHIELD_GIVEN[$1]:-0} + 1 )); dc "$1" "console player.modav health ${2:-$PLAYER_SHIELD}"; }
+SHIELD_SAID=""
+shield_on() {
+	SHIELD_SAID=$(dc "$1" "console player.modav health ${2:-$PLAYER_SHIELD}")
+	[[ $SHIELD_SAID == error* ]] || { SHIELD_GIVEN[$1]=$(( ${SHIELD_GIVEN[$1]:-0} + 1 )); SHIELD_POINTS[$1]="${2:-$PLAYER_SHIELD} ${SHIELD_POINTS[$1]:-}"; }
+	echo "$SHIELD_SAID"
+}
+declare -A SHIELD_POINTS=()   # each player's shields still on, the last given first
 # shield_off <who> [<points>]: given back, its wounds healed first: current health is base + modifier - damage, so taking
 # the modifier back from a hurt player could leave it at 0 or below, downed (peace.sh's pc_health_back). restoreav heals
-# no more than the damage there is.
+# no more than the damage there is. Without <points>: as many as the last one given had.
 shield_off() {
+	local n=${2:-} p=${SHIELD_POINTS[$1]:-}
 	if [ "${SHIELD_GIVEN[$1]:-0}" -le 0 ]; then say "shield: the $1's player has no shield of ours to take back (none given, or taken back already)"; return 0; fi
 	SHIELD_GIVEN[$1]=$(( SHIELD_GIVEN[$1] - 1 ))
-	dc "$1" "console player.restoreav health $((${2:-$PLAYER_SHIELD} * 2))" >/dev/null
+	[ -n "$n" ] || n=${p%% *}; [ -n "$n" ] || n=$PLAYER_SHIELD
+	# off the list: the first of that size
+	p=" $p"; SHIELD_POINTS[$1]=${p/ $n / }; SHIELD_POINTS[$1]=${SHIELD_POINTS[$1]# }
+	dc "$1" "console player.restoreav health $((n * 2))" >/dev/null
 	# a load since shield_on (shots_save's VM loads its save alone) can leave a player without the shield: its maximum is
 	# then the base, and taking the shield back from it left the player at base - shield, downed by the rig itself
 	# (0.3.0 rc run, 01:37:45: "5000.0 by 00000000 (nobody blow), health -4900.0 after"). Its `actions` hp=<now>/<max>.
 	local m; m=$(dc "$1" actions | grep -o 'hp=[0-9.]*/[0-9.]*' | head -1 | cut -d/ -f2 | cut -d. -f1)
-	if is_num "$m" && [ "$m" -le "${2:-$PLAYER_SHIELD}" ]; then
-		say "shield: the $1's player's most health is $m, without our ${2:-$PLAYER_SHIELD} (a load since it was given): not taken back"; return 0
+	if is_num "$m" && [ "$m" -le "$n" ]; then
+		say "shield: the $1's player's most health is $m, without our $n (a load since it was given): not taken back"; return 0
 	fi
 	is_num "$m" || warn "shield: the $1's player's most health, read before its shield is taken back" "its \`actions\` gave no hp=<now>/<max>: taken back unchecked (a load since it was given would leave it downed)"
-	dc "$1" "console player.modav health -${2:-$PLAYER_SHIELD}" >/dev/null
+	dc "$1" "console player.modav health -$n" >/dev/null
 }
+# shields_settle <step>: after a step, both games: a shield it left on (it stopped early) is taken back, and said
+shields_settle() {
+	local w
+	for w in host vm; do
+		[ "${SHIELD_GIVEN[$w]:-0}" -gt 0 ] || continue
+		say "shield: $1 ended with ${SHIELD_GIVEN[$w]} still on the $w's player: taken back"
+		while [ "${SHIELD_GIVEN[$w]:-0}" -gt 0 ]; do shield_off "$w"; done
+	done
+}
+# shield_sum <file>: for the self-tests, whose dc writes "<who> <command>" lines: what was given in all, and what is left on
+# each player: "given=<points> host=<left> vm=<left>"
+shield_sum() { awk '$2 == "console" && $3 == "player.modav" && $4 == "health" { s[$1] += $5; if ($5 > 0) g += $5 } END { printf "given=%d host=%d vm=%d\n", g, s["host"], s["vm"] }' "$1"; }
 # foes_off <who>: no NPC that game runs is left fighting its player. Each one in combat (`npcs list`: role=run combat=1)
 # whose combat target is that game's player (`npcs <local>`: targetsUs=1) is taken out of the fight (`stopcombat`,
 # set-up) and said; FOES_OFF is how many. A step that set one NPC on a player (startcombat) and stopped only that one
@@ -586,6 +636,9 @@ step_preflight() {
 	if [ -n "$a" ] && [ "$a" = "$b" ]; then pass "the same SkyrimCoop.dll on both" "md5 $a"; else fail "the same SkyrimCoop.dll on both" "host '${a:-none}', vm '${b:-none}'"; fi
 	if [ -n "${CHECK_DLL:-}" ]; then expect_eq "the DLL is the build asked for (CHECK_DLL)" "$a" "$CHECK_DLL"; fi
 	no_host_load ""
+	card_ready || return
+	for w in host vm; do archives_ready "$w" || return; done
+	for w in host vm; do encounters_watch "$w" || return; done
 }
 # sound_line <who>: what the plugin's log says of its game's sound as it started: on, off or unknown; empty: not said
 sound_line() { mkdir -p "$A_OUT"; _log_fetch "$1" "$A_OUT/logsound-$1"; sed -n "s/.*Config: the game's sound is \([a-z]*\) .*/\1/p" "$A_OUT/logsound-$1/0.log" 2>/dev/null | tail -1; }
@@ -636,6 +689,7 @@ step_world() {
 		close_boxes $w "$w: in the world with no box open" && continue
 		place $w "$w: in the world with no box open"
 	done
+	for w in host vm; do encounters_off $w "the steps"; done
 	a=$(pos_of host); b=$(pos_of vm); d=$(dist2 "$a" "$b")
 	if same_space && [ -n "$d" ] && [ "$d" -le "$NEAR" ]; then
 		pass "the two players are near each other" "$d u apart in one $(space_in "$(dc host where)" | cut -d' ' -f1)"
@@ -652,11 +706,10 @@ same_space() { local a; a=$(space_in "$(dc host where)"); [ -n "$a" ] && [ "$a" 
 # place <who> <check>: coc $SMOKE_CELL (from the main menu, or to bring the players together), then up to 90 s for that
 # player in the world with no box open. A HEAL when it works (console placement, said); not healed otherwise.
 place() {
-	local r
-	r=$(dc "$1" "console coc $SMOKE_CELL")
-	if [ "$r" = ran ] && wait_until 90 in_world "$1"; then healed "$2" "$1: put in $SMOKE_CELL with coc (console placement): $(dc "$1" where | cut -c1-80)"; return 0; fi
-	close_boxes "$1" "$2" && { healed "$2" "$1: put in $SMOKE_CELL with coc (console placement): $(dc "$1" where | cut -c1-80)"; return 0; }
-	rig_unhealed state "$2" "$1: coc $SMOKE_CELL ('$r') did not leave the player in the world with no box open: $(dc "$1" where | cut -c1-120)"
+	encounters_inn "$1"
+	if coc_to "$1" "$SMOKE_CELL"; then healed "$2" "$1: put in $SMOKE_CELL with coc (console placement): $(dc "$1" where | cut -c1-80)"; return 0; fi
+	close_boxes "$1" "$2" && _there "$1" "$SMOKE_CELL" && { healed "$2" "$1: put in $SMOKE_CELL with coc (console placement): $(dc "$1" where | cut -c1-80)"; return 0; }
+	rig_unhealed state "$2" "$ARRIVE_WHY"
 	return 1
 }
 # close_boxes <who> <check>: the player is in the world but a box holds its input (`where`: modal=1), e.g. the tutorial
@@ -705,6 +758,8 @@ step_see() {
 		# Nothing to talk to: the game offers it no talk (no "Talk" prompt, talk=0) and its activation is blocked (blocked=1)
 		expect_eq "$w: the game offers no talk with the stand-in (no Talk prompt)" "$(field talk "$s")" 0
 		expect_eq "$w: the stand-in's activation is blocked" "$(field blocked "$s")" 1
+		# Nothing said of itself: the engine makes it no line (no Hello, chatter or bark: silent=1)
+		expect_eq "$w: the stand-in never speaks of itself (no Hello or chatter)" "$(field silent "$s")" 1
 	done
 	sleep 2
 	for w in host vm; do
@@ -1001,6 +1056,33 @@ final_vm_deaths() {
 	else expect_eq "vm: its player died only where the downed step let it bleed out ($want, each after a save of its own)" "$1" "$want"; fi
 }
 
+# The bug report (src/BugReport.h): the dev `report` writes one now, as the menu's About page does. The file must hold the
+# plugin log and none of the game's Windows user or computer names, the rig's private patterns, Steam ids or addresses
+# (counts only, as the log's scan).
+report_name() { local r=${1#report=}; [[ $1 == report=* ]] || return 0; r=${r##*[\\/]}; [[ $r == SkyrimCoop-report-*.txt ]] && echo "$r"; return 0; }
+report_judge() {  # report_judge <file> <label> [name...]: names the scrub takes out (a %...% one is a shell that did not expand it)
+	local f=$1 label=$2 n=0 x
+	shift 2
+	if [ ! -s "$f" ]; then fail "$label bug report: read back" "the file is empty or was not fetched"; return; fi
+	if head -1 "$f" | grep -q '^SkyrimCoop .* bug report, ' && grep -q '^It holds:' "$f" && grep -q '^===== SkyrimCoop\.log: ' "$f"; then
+		pass "$label bug report: holds the plugin log" "$(wc -c < "$f") bytes"
+	else fail "$label bug report: holds the plugin log" "its header or the log's part is missing"; fi
+	_privacy_judge "$f" "$label bug report"
+	for x in "$@"; do
+		case ${x,,} in '' | %* | user | users | admin | administrator | owner | pc | steamuser | default | public | guest | player | windows) continue ;; esac
+		n=$((n + $(grep -caiF -- "$x" "$f")))
+	done
+	expect_zero "$label bug report: the game's Windows user and computer names" "$n"
+}
+report_check() {  # report_check <who>
+	local r name f=$A_OUT/report-$1.txt
+	r=$(dc "$1" report); name=$(report_name "$r")
+	if [ -z "$name" ]; then fail "$1 bug report: the dev report writes one" "$(cut -c1-120 <<<"$r")"; return; fi
+	rm -f "$f"
+	if [ "$1" = host ]; then cp "$HOST_SKSE/$name" "$f" 2>/dev/null; report_judge "$f" "$1" "${USERNAME:-}" "${COMPUTERNAME:-}"
+	else vmscp "$VM_SSH:$VM_SKSE/$name" "$f" 2>/dev/null; report_judge "$f" "$1" "$(vmssh 'echo %USERNAME%')" "$(vmssh 'echo %COMPUTERNAME%')"; fi
+}
+
 step_final() {
 	section "final: both games, the logs, no crash"
 	local w
@@ -1009,6 +1091,7 @@ step_final() {
 		expect_no_strays "$w: no stray stand-ins" $w
 		log_check $w "$w"
 		log_privacy $w "$w"
+		report_check $w
 	done
 	_none_in "host: never saved in the run" 'Save: saving' < "$A_OUT/logdelta-host.txt"
 	_none_in "host: never loaded in the run" 'Load: about to load' < "$A_OUT/logdelta-host.txt"
@@ -1027,13 +1110,16 @@ declare -F step_loot >/dev/null || . "$RIG/steps/loot.sh"
 declare -F step_drops >/dev/null || . "$RIG/steps/drops.sh"
 declare -F step_engine >/dev/null || . "$RIG/steps/engine.sh"
 declare -F step_away >/dev/null || . "$RIG/steps/away.sh"
+declare -F step_reconnect >/dev/null || . "$RIG/steps/reconnect.sh"
 declare -F step_mirror >/dev/null || . "$RIG/steps/mirror.sh"
 declare -F leg >/dev/null || . "$RIG/steps/ready.sh"
+declare -F card_room >/dev/null || . "$RIG/steps/card.sh"
 declare -F step_loadprobe >/dev/null || . "$RIG/steps/loadprobe.sh"
 declare -F step_swimprobe >/dev/null || . "$RIG/steps/swimprobe.sh"
 declare -F gait_stats >/dev/null || . "$RIG/steps/gait-stats.sh"
 declare -F step_gaits >/dev/null || . "$RIG/steps/gaits.sh"
 declare -F step_pickpocket >/dev/null || . "$RIG/steps/pickpocket.sh"
+declare -F step_jail >/dev/null || . "$RIG/steps/jail.sh"
 declare -F menu_ids >/dev/null || . "$RIG/steps/menu-read.sh"
 declare -F step_menu >/dev/null || . "$RIG/steps/menu.sh"
 declare -F step_npcs >/dev/null || . "$RIG/steps/npcs.sh"
@@ -1059,7 +1145,9 @@ declare -F step_pickups >/dev/null || . "$RIG/steps/pickups.sh"
 declare -F step_traps >/dev/null || . "$RIG/steps/traps.sh"
 declare -F step_jumps >/dev/null || . "$RIG/steps/jumps.sh"
 declare -F step_travel >/dev/null || . "$RIG/steps/travel.sh"
+declare -F step_bring >/dev/null || . "$RIG/steps/bring.sh"
 declare -F step_maps >/dev/null || . "$RIG/steps/maps.sh"
+declare -F step_newgame >/dev/null || . "$RIG/steps/newgame.sh"
 
 # --- self-test: the steps' reading of the games, both games faked ------------------------------------------------
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
@@ -1068,7 +1156,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	sleep() { :; }; lock_keepalive() { :; }
 	# replies in the formats the plugin writes (LocalPlayer::Describe, RemotePlayers::Describe, Session::Describe, Strays)
 	WHERE='cell=00000000 world=0000003C pos=(17225,-47204,-128) heading=1.000 speed=0 graphSpeed=0 dir=0 pitch=0 flags=0x00 graphSprint=0 graphSneak=0 menus=HUD_Menu modal=0'
-	STANDINS='players=1 standins=1 leaving=0 (disabled=0 deleted=0) driven speed=10 direction=10 channels=2 from=hook | player 2 standin=FF0008AE placed=1 dressed=1 at=(17230,-47200,-128) heading=1.000 target=(17230,-47200,-128) speed=0 dir=0.000 flags=0x00 graphSpeed=0 graphDir=0.000 graphSampled=0 shown=---- drawn=10 refused=0 taken=1 states=5 newest=(17230,-47200,-128) in 0000003C dist=6 named=friend aimed=0 talk=0 blocked=1'
+	STANDINS='players=1 standins=1 leaving=0 (disabled=0 deleted=0) driven speed=10 direction=10 channels=2 from=hook | player 2 standin=FF0008AE placed=1 dressed=1 at=(17230,-47200,-128) heading=1.000 target=(17230,-47200,-128) speed=0 dir=0.000 flags=0x00 graphSpeed=0 graphDir=0.000 graphSampled=0 shown=---- drawn=10 refused=0 taken=1 states=5 newest=(17230,-47200,-128) in 0000003C dist=6 named=friend aimed=0 talk=0 blocked=1 silent=1 hushed=0'
 	# a stand-in taken away (a save, out of range): its id 0, no place, its count of placements unchanged
 	TAKEN='players=1 standins=0 leaving=1 (disabled=1 deleted=0) driven speed=10 direction=10 channels=2 from=hook | player 2 standin=00000000 placed=1 dressed=0 at=none target=(17230,-47200,-128) speed=0 dir=0.000 flags=0x00 graphSpeed=none graphDir=none graphSampled=none shown=---- drawn=10 refused=0 taken=1 states=5 newest=(17230,-47200,-128) in 0000003C dist=6 named=none aimed=0'
 	NEVER='players=1 standins=0 leaving=0 (disabled=0 deleted=0) driven speed=0 direction=0 channels=2 from=hook | player 2 standin=00000000 placed=0 dressed=0 at=none target=none graphSpeed=none graphDir=none graphSampled=none shown=---- drawn=0 refused=0 taken=0 states=0 newest=none dist=? named=none aimed=0'
@@ -1253,6 +1341,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	sd=$d/see4; mkdir -p "$sd"; o=$( ( A_OUT=$sd; a_init see >/dev/null; fake "${STANDINS/talk=0 blocked=1/talk=1 blocked=0}" 'strays=0 standins=1 presetActors=1'; step_see; a_summary ) 2>&1 )
 	t "step_see: a stand-in the game offers talk with fails" "$(grep -c '^FAIL .*offers no talk with the stand-in' <<<"$o")" 2
 	t "step_see: ... and one whose activation is open" "$(grep -c '^FAIL .*activation is blocked' <<<"$o")" 2
+	sd=$d/see5; mkdir -p "$sd"; o=$( ( A_OUT=$sd; a_init see >/dev/null; fake "${STANDINS/silent=1/silent=0}" 'strays=0 standins=1 presetActors=1'; step_see; a_summary ) 2>&1 )
+	t "step_see: a stand-in that may speak of itself fails" "$(grep -c '^FAIL .*never speaks of itself' <<<"$o")" 2
 	OUT='FF000AB3(handle=0,cell=00000000,attached=0,3d=0,refs=1)' OURS='FF000993(ours,handle=1,cell=00009C4D,attached=1,3d=1,refs=9)'
 	t "strays: an object out of the world is not in it" "$(strays_in_world "strays=1 standins=1 presetActors=2 $OUT $OURS")" 0
 	t "strays: one with a cell is" "$(strays_in_world "strays=1 standins=1 presetActors=2 ${OUT/cell=00000000/cell=00009C4D} $OURS")" 1
@@ -1308,6 +1398,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "shield: not taken back from a player without it (a load since)" "$(dc() { case $2 in actions) echo "actions hooked=1 hp=100.0/100.0 | player 2";; *) echo "$2" >> "$DN/order2";; esac; }; say() { :; }; SHIELD_GIVEN[vm]=1; shield_off vm; tr '\n' ';' < "$DN/order2")" "console player.restoreav health 10000;"
 	t "shield: taken back from a player with it" "$(dc() { case $2 in actions) echo "actions hooked=1 hp=5100.0/5100.0 | player 2";; *) echo "$2" >> "$DN/order3";; esac; }; SHIELD_GIVEN[vm]=1; shield_off vm; tr '\n' ';' < "$DN/order3")" "console player.restoreav health 10000;console player.modav health -5000;"
 	t "shield: a WARN when its actions give no hp, taken back unchecked" "$(dc() { echo "$2"; }; SHIELD_GIVEN[vm]=1; shield_off vm | grep -c "^WARN shield: the vm.s player.s most health")" "1"
+	t "shield: one the console refused is not counted, nor taken back" "$(dc() { echo "$1 $2" >> "$DN/ref"; echo "error: not in the world"; }; shield_on vm >/dev/null; shield_off vm >/dev/null; echo "$SHIELD_SAID,${SHIELD_GIVEN[vm]:-0},$(shield_sum "$DN/ref")")" "error: not in the world,0,given=5000 host=0 vm=5000"
+	t "shield: two of different size, each taken back whole" "$(dc() { echo "$1 $2" >> "$DN/two"; [ "$2" = actions ] && echo "hp=20000.0/20000.0" || echo ran; }; shield_on vm 300 >/dev/null; shield_on vm >/dev/null; shield_off vm; shield_off vm; shield_sum "$DN/two")" "given=5300 host=0 vm=0"
+	t "shield: the first given taken back first, by its size" "$(dc() { echo "$1 $2" >> "$DN/size"; [ "$2" = actions ] && echo "hp=20000.0/20000.0" || echo ran; }; shield_on vm 300 >/dev/null; shield_on vm >/dev/null; shield_off vm 300; shield_off vm; shield_sum "$DN/size")" "given=5300 host=0 vm=0"
+	t "shield: what a step left on is taken back after it, and said" "$(dc() { echo "$1 $2" >> "$DN/left"; [ "$2" = actions ] && echo "hp=20000.0/20000.0" || echo ran; }; say() { echo "$*"; }; shield_on vm 300 >/dev/null; shield_on vm >/dev/null; shield_on host >/dev/null; shields_settle npcs | grep -c 'npcs ended with'; shield_sum "$DN/left")" "2
+given=10300 host=0 vm=0"
+	# no step gives a player health of its own: what shield_on does not know of is never taken back
+	t "shield: every health a step gives a player goes through shield_on" "$(grep -nE '^[^#]*player\.modav health' "$RIG"/steps/*.sh | grep -vE '\)\s+echo |\) echo|^[^:]*:[0-9]+:\s+(t|"rc=)' | cut -c1-200)" ""
+	t "shield: shield_on is never called in a subshell" "$(grep -nE '^[^#]*[$][(]shield_on' "$RIG"/steps/*.sh)" ""
 	DOWNED_UP='phase=up said=up secondsLeft=0 oursOn=1 essential=1 noRecovery=0 lifeState=0 downs=0'
 	t "down_now: up is not" "$(down_now "$DOWNED_UP" || echo no)" no
 	t "down_now: down" "$(down_now "${DOWNED_UP/phase=up/phase=down}" && echo yes)" yes
@@ -1408,6 +1506,19 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "path_to: a point x y: z where the player stands" "$(pt_run arrived arrived "100 -200" | cut -d'|' -f4)" "where;pathto 100 -200 -128 0.6 80 20;"
 	t "walk_up: six arguments under set -u (f17: radius=$7 unbound ended the run)" "$(VM_SSH=$VM_SSH bash -uc '. tools/rig/steps.sh >/dev/null 2>&1; d() { echo 10; }; walk_up vm 00000001 50 d 5 3 >/dev/null 2>&1; echo rc=$?' 2>&1 | tail -1)" "rc=0"
 	t "env.sh: the dev channel's exec is braced, so its 2>/dev/null does not stay on for the run" "$(grep -cE '^[[:space:]]*if exec 3<>.* 2>/dev/null' tools/rig/env.sh)" 0
+
+	# the bug report's check: the dev reply's file name, and the file read back (counts only, never what it found)
+	t "report_name: the file of the dev reply" "$(report_name 'report=%USERPROFILE%\Documents\My Games\Skyrim Special Edition\SKSE\SkyrimCoop-report-2026-11-29_10-15-00.txt')" "SkyrimCoop-report-2026-11-29_10-15-00.txt"
+	t "report_name: an error is none" "$(report_name 'error: no log folder')" ""
+	RP=$d/report.txt
+	printf 'SkyrimCoop 0.4.0 bug report, 2026-11-29 10:15:00 (asked for by the dev channel)\nIt holds:\n\n===== SkyrimCoop.log: this launch%ss plugin log =====\nat %%USERPROFILE%%\\Documents, player 2 ~3fa2c1\n' "'" > "$RP"
+	n() { grep -c "^$1" <<<"$o"; }
+	o=$(PRIVATE_PATTERNS=$d/none; report_judge "$RP" host Testuser TESTPC); t "report_judge: a clean report passes (no patterns file: a WARN)" "$(n PASS) $(n FAIL) $(n WARN)" "4 0 1"
+	o=$(PRIVATE_PATTERNS=$d/none; report_judge "$RP" vm '%USERNAME%' user); t "report_judge: an unexpanded or common name is not looked for" "$(n FAIL)" 0
+	echo 'C:\Users\testuser\x from TESTPC 76561190000000001' >> "$RP"
+	o=$(PRIVATE_PATTERNS=$d/none; report_judge "$RP" host Testuser TESTPC); t "report_judge: a user name, a computer name and a Steam id fail" "$(n FAIL)" 2
+	case "$o" in *estuser*|*TESTPC*|*76561190000000001*) echo "FAIL report_judge: printed what it found"; bad=1 ;; *) echo "ok   report_judge: counts only" ;; esac
+	o=$(report_judge "$d/missing.txt" host); t "report_judge: no file fails" "$(n FAIL)" 1
 
 	# the step list: every step has its function and its line
 	for s in $STEPS; do

@@ -45,6 +45,9 @@ namespace Downed
 	// of the down is gone.
 	void ForgetWorld();
 
+	// Our player is down, or getting up.
+	[[nodiscard]] bool OursIsDown();
+
 	// Developer channel `downed`: ours (phase, flag, life state, seconds left, counts) and each friend's (said, kneel,
 	// help). For the rig.
 	[[nodiscard]] std::string Describe();

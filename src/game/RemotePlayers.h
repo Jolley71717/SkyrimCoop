@@ -39,6 +39,8 @@ namespace RemotePlayers
 	bool Install();
 
 	void Joined(std::uint32_t a_playerId, std::string_view a_name);
+	// Their name is another now (nothing when they are not in our world).
+	void Named(std::uint32_t a_playerId, std::string_view a_name);
 	void Left(std::uint32_t a_playerId);
 
 	// A state of a player who has joined, as it came; one of a player who has not is dropped.
@@ -52,6 +54,10 @@ namespace RemotePlayers
 	// A player's face (head parts, sliders, tint layers): their stand-in is placed again on a copy of its preset with it,
 	// when it is for that preset's race and sex (src/game/FaceRules.h, Fits).
 	void Faced(std::uint32_t a_playerId, const Protocol::PlayerFace& a_face);
+
+	// A part of what looks mods add to a player's character (common/ModLooks.h): kept once it is whole, and put on their
+	// stand-in when this game has the mod it is for (src/game/RaceMenu.h).
+	void ModLooked(const Protocol::ModLookPart& a_part);
 
 	// Once a tick: places, dresses and takes away stand-ins as the players and this game's world say.
 	void Frame();
@@ -91,11 +97,16 @@ namespace RemotePlayers
 	// The stand-in that shows a_playerId here (none: not placed), and the player a stand-in shows (0: it is none). Main
 	// thread.
 	[[nodiscard]] RE::NiPointer<RE::Actor> StandInOf(std::uint32_t a_playerId);
+	// Whether a race can be shown: a skin, a skeleton and a graph for that sex in its record.
+	[[nodiscard]] bool HasBody(const RE::TESRace* a_race, bool a_female);
 	[[nodiscard]] std::uint32_t            PlayerOf(const RE::Actor* a_actor);
-	// A friend's name as their hello gave it (empty: no such friend).
+	// A friend's name as they last said it (empty: no such friend).
 	[[nodiscard]] std::string NameOf(std::uint32_t a_playerId);
 	// Every stand-in placed here, with the player it shows (knockdowns: src/game/Knocks.h). Main thread.
 	[[nodiscard]] std::vector<std::pair<std::uint32_t, RE::NiPointer<RE::Actor>>> StandIns();
+	// Developer channel `faces rebuild [first]`: every stand-in's 3D built again now, or the next one's on the first frame
+	// its head is there (when its face may still be waiting to be drawn).
+	[[nodiscard]] std::string RebuildFace(bool a_first);
 	// The moment on this game's clock a friend's a_sentMs was (none: not known yet), for their shots (src/game/Shots.h).
 	[[nodiscard]] std::optional<std::chrono::steady_clock::time_point> SenderTime(std::uint32_t a_playerId, std::uint32_t a_sentMs);
 	// Each friend's newest state, as it came (their place, for who is nearest an NPC).
@@ -168,6 +179,8 @@ namespace RemotePlayers
 	// stand-ins (ours,) and those on their way out held for their detached cells (held=, held,):
 	// 0 outside a session means nothing of a session was saved), `graph <player> [event <name> | vars | weapon | equip | active]`.
 	[[nodiscard]] std::string Describe();
+	// Developer channel `modlooks`: each stand-in's head against the shape its friend sent.
+	[[nodiscard]] std::string DescribeHeads();
 	// Developer channel `actions` (the stand-ins' part): per player, the actions that came and were played or turned
 	// away by kind, the weapon drawn against its friend's, what each hand holds against the looks, and what it did here
 	// (its spells' effects refused, blows, casts, health taken and given back).
@@ -194,6 +207,7 @@ namespace RemotePlayers
 	{
 		std::uint64_t taken = 0;
 		std::uint64_t refused = 0;
+		std::uint64_t none = 0;  // the game's data has none for it (WaterRules::SwimAnswer::kNoSwim): wrong for a person
 	};
 	[[nodiscard]] std::optional<SwimAnswers> SwimAnswersOf(const RE::Actor* a_actor);
 

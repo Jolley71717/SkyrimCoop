@@ -148,6 +148,7 @@ namespace SteamApi
 			if (!Resolve(a_module, "SteamAPI_ISteamFriends_SetInGameVoiceSpeaking", api.SetInGameVoiceSpeaking)) {
 				api.StartVoiceRecording = nullptr;  // voice chat needs it too
 			}
+			Resolve(a_module, "SteamAPI_ISteamFriends_RequestUserInformation", api.RequestUserInformation);
 			const bool friendList = Resolve(a_module, "SteamAPI_ISteamFriends_GetFriendCount", api.GetFriendCount) &&
 			                        Resolve(a_module, "SteamAPI_ISteamFriends_GetFriendByIndex", api.GetFriendByIndex) &&
 			                        Resolve(a_module, "SteamAPI_ISteamFriends_GetFriendPersonaState", api.GetFriendPersonaState) &&
@@ -169,6 +170,7 @@ namespace SteamApi
 			api.ClearRichPresence = &Virtual<Slot::FRIENDS_CLEAR_RICH_PRESENCE, void>;
 			api.ActivateGameOverlayInviteDialog = &Virtual<Slot::FRIENDS_ACTIVATE_GAME_OVERLAY_INVITE_DIALOG, void, SteamId>;
 			api.SetInGameVoiceSpeaking = &Virtual<Slot::FRIENDS_SET_IN_GAME_VOICE_SPEAKING, void, SteamId, bool>;
+			api.RequestUserInformation = &Virtual<Slot::FRIENDS_REQUEST_USER_INFORMATION, bool, SteamId, bool>;
 			api.GetFriendCount = &Virtual<Slot::FRIENDS_GET_FRIEND_COUNT, int, int>;
 			api.GetFriendByIndex = &VirtualId<Slot::FRIENDS_GET_FRIEND_BY_INDEX, int, int>;
 			api.GetFriendPersonaState = &Virtual<Slot::FRIENDS_GET_FRIEND_PERSONA_STATE, int, SteamId>;

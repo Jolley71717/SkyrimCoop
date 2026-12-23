@@ -6,8 +6,10 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -28,6 +30,9 @@ public:
 		std::size_t   maxPlayers = 4;  // at most Protocol::MAX_PLAYERS
 		std::string   password;        // empty = no password
 
+		// What the host set for everyone in the session (catch-up XP, shared combat XP): every welcome says it.
+		Protocol::SessionRules rules;
+
 		// Accept UDP connections only from this machine (the host's own game), e.g. when friends
 		// connect through Steam instead.
 		bool udpLoopbackOnly = false;
@@ -36,9 +41,30 @@ public:
 		// connecting from this machine, is the host: every welcome names it. Any other connection from this
 		// machine (a bot, a tunnel to another PC) is an ordinary player.
 		std::uint64_t hostIdentity = 0;
+		// ... or the first game that joins from this machine, and it again when it comes back (the fast lane's: its game
+		// connects to a server of its own, whose host nobody would be).
+		bool hostFirst = false;
+
+		// Where the host's bans are kept (common/BanList.h); empty: they hold only until the server stops.
+		std::filesystem::path banFile;
+
+		// The host is asked before a player is let in (kJoinRule changes it while the server runs). A dedicated server has no
+		// host to ask, and lets in as ever.
+		bool askToJoin = false;
+		// One who waits for the host's answer this long is turned away, told that none came. Tests shorten it.
+		std::chrono::milliseconds answerTimeout{ 120000 };
+		// One the host turned away, or never answered, is told no again for this long without the host being asked. Tests shorten it.
+		std::chrono::milliseconds askAgainAfter{ 60000 };
+		// One who waits and drops out keeps their place in the host's list this long. Tests shorten it.
+		std::chrono::milliseconds rememberAsker{ 60000 };
+		// The host's game hears of a change in who waits no more often than this. Tests shorten it.
+		std::chrono::milliseconds requestsEvery{ 1000 };
 
 		// A connection that has not said hello after this long is dropped. Tests shorten it.
 		std::chrono::milliseconds helloTimeout{ 10000 };
+
+		// Whose level the session's levelled NPCs are rolled at (SessionLevel.h; sNpcLevel, --npc-level).
+		Protocol::NpcLevelRule npcLevel = Protocol::NpcLevelRule::kAverage;
 
 		// How often the server logs the sizes of its books ("server: books players=... npcs=..."); 0: never. The soak
 		// (tools/fastlane/soak.ps1) reads them: a book that only grows is a leak.
@@ -64,12 +90,15 @@ public:
 	[[nodiscard]] bool Running() const { return running; }
 	// Players in the session right now. Any thread.
 	[[nodiscard]] std::size_t Players() const { return players; }
+	// The password asked of whoever joins from now on (empty: none). Those in stay in. Any thread.
+	void SetPassword(std::string a_password);
 
 private:
 	void Run();
 
 	LogFn                                         log;
 	Options                                       options;
+	std::mutex                                    passwordLock;  // options.password, which the host may change while it runs
 	std::vector<std::unique_ptr<ServerTransport>> transports;
 	std::thread                                   thread;
 	std::atomic<bool>                             running{ false };

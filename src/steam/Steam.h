@@ -1,5 +1,6 @@
 #pragma once
 
+#include "steam/AccountNames.h"
 #include "steam/SteamApi.h"
 
 // Steam lobbies, invites and "Join Game", on top of the game's own Steam connection.
@@ -15,6 +16,9 @@ namespace Steam
 	// Why not, for the log ("" when it is).
 	[[nodiscard]] std::string Unavailable();
 
+	// Another game of this PC (this Steam account) runs the mod and uses Steam: this one never does (Steam.cpp).
+	[[nodiscard]] bool SecondGame();
+
 	// A friend's invite or Join Game came while we host, and was turned down (we can't be in two sessions). Once.
 	[[nodiscard]] bool TakeRefusedJoin();
 
@@ -23,9 +27,13 @@ namespace Steam
 	// A friend's Steam name ("" when Steam doesn't know them).
 	[[nodiscard]] std::string NameOf(SteamApi::SteamId a_id);
 
+	// What Steam says of an account so far. Any thread: Frame reads it, and asks Steam for a name it does not know.
+	[[nodiscard]] AccountNames::Account AccountOf(SteamApi::SteamId a_id);
+
 	// Hosting keeps a friends-only lobby open, so friends can join from the Steam overlay or friends
 	// list, and accepts connections from its members and from Steam friends.
-	void StartHosting(std::size_t a_maxPlayers);
+	// a_seats: how many the lobby holds, us and those who wait for our answer among them (Protocol::Seats).
+	void StartHosting(std::size_t a_seats);
 	void StopHosting();
 
 	// The host the player chose to join (accepted an invite or clicked "Join Game"). Returned once.
@@ -40,6 +48,25 @@ namespace Steam
 	// Leaves the lobby we joined (not our own: StopHosting does that), when the player leaves a
 	// friend's session from the menu.
 	void Leave();
+
+	// Back to a host whose connection was lost, by its Steam id (Session): into its lobby again, for a host that lets in only
+	// its Steam friends and its lobby's members. The lobby it advertises now, when it is a friend of ours: its Steam may have
+	// lost the old one and made a new one. Else a_lobby, the one we were in. TakeJoinTarget says nothing of it.
+	void Rejoin(SteamApi::SteamId a_host, SteamApi::SteamId a_lobby);
+
+	// A lobby the player asked for was asked for again, as our Steam's connection to its servers came back. Says it once.
+	bool TakeAskedAgain();
+
+	// A lobby the player asked for did not let us in. Says it once.
+	enum class LobbyRefusal : std::uint8_t
+	{
+		kFull,
+		kOther,
+	};
+	[[nodiscard]] std::optional<LobbyRefusal> TakeLobbyRefusal();
+
+	// Our Steam has no connection to Steam's servers now.
+	[[nodiscard]] bool LinkDown();
 
 	// We are hosting and our friends-only lobby is open (so "Join Game" and invites work).
 	[[nodiscard]] bool LobbyOpen();

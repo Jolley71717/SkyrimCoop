@@ -18,6 +18,10 @@ namespace Net
 	// Sends a packet on the reliable channel or the unreliable state channel.
 	void Send(ENetPeer* a_peer, std::span<const std::uint8_t> a_data, bool a_reliable);
 
+	// Said with a disconnect that is meant (the host stops): a joined game then knows that its
+	// connection was not lost. One that comes of silence carries 0, as every disconnect of a version before 0.3.1 did.
+	inline constexpr std::uint32_t GOODBYE = 1;
+
 	// Resolves "host" or "host:port". Returns false if the host can't be resolved.
 	bool ResolveAddress(const std::string& a_hostAndPort, std::uint16_t a_defaultPort, ENetAddress& a_out);
 }
