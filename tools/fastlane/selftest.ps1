@@ -218,13 +218,14 @@ public class FakeSkyrimGame
 		case "pickinfo":
 			if (w.Length != 2) { return "error: usage: pickinfo <refHex>"; }
 			return "ref=" + w[1] + " loaded3D=1 player=150 pick: target=" + (aim && looks >= 2 ? w[1] : "none") + " targetActor=none grab=none hit=(0,0,0)";
+		case "savenow": if (c == "savenow off") { File.WriteAllText(Path.Combine(saves, "..", "savenow-off"), ""); return "autosaves as they were"; } File.WriteAllText(Path.Combine(saves, c == "savenow menu" ? "Save7_0A.ess" : "Quicksave0.ess"), "save"); return "asked";
 		case "console":
 			if (c == "console qqq" && process != null) { File.AppendAllText(skseLog, lastWords + "\n"); if (joined && goodbye != null) { Log("Session: ended, the game quits" + goodbye); } joined = false; crashed = true; File.WriteAllText(skseLog + ".end", ""); return "ran"; }
 			if (c == "console set WEEnabled to 0" && !stuckSwitch) { weOn = "0"; }
 			if (c == "console set WIEventsEnabled to 0") { wiOn = "0"; }
 			if (c == "console set WEEnabled to 1") { weOn = "1"; }
 			if (c == "console set WIEventsEnabled to 1") { wiOn = "1"; }
-			if (w.Length == 3 && w[1] == "save") { savedWith = weOn; File.WriteAllText(Path.Combine(saves, w[2] + ".ess"), "save"); File.WriteAllText(Path.Combine(saves, w[2] + ".skse"), ""); }
+			if (w.Length == 3 && w[1] == "save") { savedWith = weOn; File.WriteAllText(Path.Combine(saves, w[2] + ".ess"), "save"); File.WriteAllText(Path.Combine(saves, w[2] + ".skse"), ""); File.WriteAllText(Path.Combine(saves, w[2] + ".ess.bak"), "the one before"); }
 			if (w.Length > 1 && (w[1] == "coc" || w[1] == "cow")) {
 				here = next ?? (w[1] == "coc" ? INN : ROAD); next = null;
 				if (w[1] == "cow" && weOn == "1") { encounter = "WERoad03"; }  // the road's trigger box rolls one
@@ -309,6 +310,12 @@ expect engine 14 3d ==
 frobnicate the game
 "@
 	Test-Case 'a lane that does not read is exit 2' @($bad, '-Check') 2 @('does not read')
+	$blank = Write-Lane 'blank' "title a value swallowed as the lane was written`nstep one`nneed game`ndev drops ref "
+	Test-Case 'a dev line that ends in a blank is refused' @($blank, '-Check') 2 @('blank\.lane:4: a dev line ends in a blank')
+	$whole = Write-Lane 'whole' "title the same with its value, and a label after two blanks`nstep one`nneed game`ndev drops ref 12345678`nexpect reply 'found=1'`ndev drops  -- what it says"
+	Test-Case 'and one that does not is taken' @($whole, '-Check') 0
+	$noline = Write-Lane 'noline' "title joins through a line it never cuts`nstep one`nneed game`ndev session join 127.0.0.1:`$LINE`nwait until game 'Drops: told' 5"
+	Test-Case '$LINE in a lane with no line directive is refused' @($noline, '-Check') 2 @('\$LINE is set by no line before it')
 
 	# No game (nothing on the dev channel's port): the bot and server checks run, the game's are SKIP, exit 0.
 	$free = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0); $free.Start(); $nothing = $free.LocalEndpoint.Port; $free.Stop()
@@ -696,7 +703,7 @@ expect engine 14 3d == 1
 dev console save SkyrimCoopLane
 wait 1
 "@
-	Test-Case 'a lane that saves: its save moved aside, the encounters back on' @($saving) 0 @('own save SkyrimCoopLane\.ess moved to .*skyrimcoop-fastlane-', 'own save SkyrimCoopLane\.skse moved to', 'as they were \(WEEnabled 1, WIEventsEnabled 1\)')
+	Test-Case 'a lane that saves: its save moved aside, the encounters back on' @($saving) 0 @('own save SkyrimCoopLane\.ess moved to .*skyrimcoop-fastlane-', 'own save SkyrimCoopLane\.skse moved to', 'own save SkyrimCoopLane\.ess\.bak moved to', 'as they were \(WEEnabled 1, WIEventsEnabled 1\)')
 	if (-not $ReadOnly) {
 		$cases++
 		$left = (Get-ChildItem $saveDir | Sort-Object Name | ForEach-Object Name) -join ' '
@@ -708,6 +715,30 @@ wait 1
 		Test-Case "a lane that saves, $name there already: refused, exit 2" @($saving) 2 @("own name is there already \($([regex]::Escape($name))\)") @('  PASS  ', 'server on')
 		if (-not $ReadOnly) { if ((Get-Content (Join-Path $saveDir $name)) -ne 'there before') { $failed++; Write-Host "FAIL  $name was touched" -ForegroundColor Red }; Remove-Item (Join-Path $saveDir $name) }
 	}
+	# The game's own quicksave goes over the player's: only in a folder that has none, and moved aside like the lane's own.
+	$quick = Write-Lane 'quick' @"
+title a lane that has the game quicksave
+step one
+need game
+expect engine 14 3d == 1
+dev savenow quick
+wait 1
+"@
+	Test-Case 'a lane that quicksaves: the save moved aside' @($quick) 0 @('own save Quicksave0\.ess moved to .*skyrimcoop-fastlane-')
+	$off = Join-Path $saveDir '..\savenow-off'
+	if (-not $ReadOnly) { if (-not (Test-Path $off)) { $failed++; Write-Host 'FAIL  the autosaves were not put back at the end' -ForegroundColor Red } else { Remove-Item $off } }
+	$menu = Write-Lane 'menusave' @"
+title a lane that saves as the pause menu does
+step one
+need game
+expect engine 14 3d == 1
+dev savenow menu
+wait 1
+"@
+	Test-Case 'a lane that saves as the pause menu does: the save moved aside' @($menu) 0 @('own save Save7_0A\.ess moved to .*skyrimcoop-fastlane-')
+	if (-not $ReadOnly) { Set-Content -Path (Join-Path $saveDir 'Quicksave3.ess') -Value 'the user''s' }
+	Test-Case 'a lane that quicksaves, a quicksave there already: refused, exit 2' @($quick) 2 @('own name is there already \(Quicksave3\.ess\)') @('  PASS  ', 'server on')
+	if (-not $ReadOnly) { Remove-Item (Join-Path $saveDir 'Quicksave3.ess') }
 	$env:SKYRIMCOOP_SAVES = Join-Path $work 'no-such-folder'
 	Test-Case 'a lane that saves, the saves cannot be looked at: refused, exit 2' @($saving) 2 @('the saves cannot be looked at') @('  PASS  ', 'server on')
 	$env:SKYRIMCOOP_SAVES = $saveDir

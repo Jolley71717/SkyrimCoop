@@ -60,7 +60,7 @@
 //   drop BASE COUNT [HEALTH ENCH CHARGE NAME]   drops that item where it stands, for the others to take: tempered to HEALTH
 //                          (1.6), with that enchantment (hex) and charge, called NAME (one word)
 //   pickup REF BASE        took that loose thing out of its world (kPickups)
-//   takedrops on|off       takes each item another player drops
+//   takedrops on|off       takes each item another player drops, and those they dropped since it joined that still lie there
 //   helpall on|off         helps up each player that says it is down
 //   door HEX open|close    opened or closed that door (kRefState)
 //   shoot PROJECTILE WEAPON AMMO [N]   looses N arrows (1) the way it faces (kShots)
