@@ -345,7 +345,7 @@ TEST("password: its key is made beside the server's loop, and who answers meanwh
 TEST("password: after a few wrong ones a place's answers wait their turn, and a friend from there gets in all the same")
 {
 	auto options = With("sweetroll");
-	options.guessWait = std::chrono::milliseconds(400);
+	options.guessWait = std::chrono::milliseconds(1500);  // well over what the three knocks below take
 	Fixture          f{ options };
 	constexpr PeerId FRIEND = 50;
 	constexpr PeerId ELSEWHERE = 51;

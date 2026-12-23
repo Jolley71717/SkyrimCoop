@@ -34,7 +34,7 @@ struct Fixture
 	{
 		a_options.udpLoopbackOnly = true;
 		if (a_options.passwordRounds == JoinProof::ROUNDS) {
-			a_options.passwordRounds = 1000;  // the real number is for guessers; a test with a password would take a second
+			a_options.passwordRounds = 50;  // the real number is for guessers; in the coverage build, which optimizes nothing, even 1000 take a good part of a second
 		}
 		// Another program (or another run of the tests) may hold the port picked: try others.
 		std::random_device random;
