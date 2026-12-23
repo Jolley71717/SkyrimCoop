@@ -41,7 +41,8 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 225 | Changed targets | `kNpcChanged` |
 | 226 to 229 | free | |
 | 230 | Restoration experience for a heal | `kHealsRestored`; 231 kept for it |
-| 232 to 255 | free | |
+| 232 to 235 | Dropped items whole across saves | `kDropBook`, `kDropsSaved`, `kDropsLent`, `kDropYours` |
+| 236 to 255 | free | |
 
 Every new type is either the session's or the world's: a player in their own opening hears only the session's. `common/ApartRules.h` lists those, and `tests/ApartTests.cpp` holds the same list; a type on neither is the world's.
 
@@ -73,6 +74,7 @@ Each has a tag of its own (a test looks at that). All numbers are little-endian.
 | `SKCO` | | `COSAVE_ID` in `src/main.cpp` | no record: the mark of the whole block, as in 0.3.3 |
 | `SKDR` | 1, as in 0.3.3 | `DropSync::COSAVE_DROPS` | dropped items |
 | `SKDO` | 1, as in 0.3.3 | `DropSync::COSAVE_OWED` | our own items lying in the session that had no place in the save's world: a count (4), then for each its size (4) and the item as `kDropPlaced` says it |
+| `SKDN` | 1 | `DropSync::COSAVE_NAMES` | the names of the forms of the items in `SKDO`, in its order (`DropRules::NamesToBytes`); written with that record alone, and passed over by 0.3.3 |
 | `SKST` | 2, as in 0.3.3 | `RemotePlayers::COSAVE_STANDINS` | stand-ins and copies |
 | `SKQR` | 1, as in 0.3.3 | `QuestSync::COSAVE_RUNS` | radiant jobs run for the session |
 | `SKLT` | **2** (1 in 0.3.3, still read) | `LootSync::COSAVE_LOOT` | the loot ledger; new: whom each waiting move's item was stolen from |

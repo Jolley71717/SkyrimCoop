@@ -594,7 +594,7 @@ TEST("server: a record is answered with what lies there; a world that has its dr
 	(void)f.fake->TakeThrough(1, Type(MT::kDropPlaced));
 	(void)f.fake->TakeThrough(2, Type(MT::kDropPlaced));
 
-	f.fake->Deliver(2, Protocol::Encode(DropRecord{ bo->sessionId, {}, {} }));
+	f.fake->Deliver(2, Protocol::Encode(DropRecord{}));
 	const auto lists = ListsIn(f.fake->TakeThrough(2, Type(MT::kDropList)));
 	REQUIRE(lists.size() == 1);
 	CHECK(lists[0].last);
@@ -602,7 +602,7 @@ TEST("server: a record is answered with what lies there; a world that has its dr
 	CHECK(lists[0].drops[0].dropId == id);
 
 	// Ada loads a save from before the drop.
-	f.fake->Deliver(1, Protocol::Encode(DropRecord{ ada->sessionId, {}, {} }));
+	f.fake->Deliver(1, Protocol::Encode(DropRecord{}));
 	const auto packets = f.fake->TakeThrough(1, Type(MT::kDropList));
 	CHECK((GoneIn(packets) == std::vector<DropGone>{ DropGone{ id, 0 } }));
 	REQUIRE(ListsIn(packets).size() == 1);
@@ -652,7 +652,7 @@ TEST("server: a new session starts with nothing lying there, its drops numbered 
 	REQUIRE(f.fake->Settle());
 	const auto bo = f.Join(2, Fixture::MakeHello("Bo"));  // the first player in again: a new session
 	REQUIRE(bo);
-	f.fake->Deliver(2, Protocol::Encode(DropRecord{ bo->sessionId, {}, {} }));
+	f.fake->Deliver(2, Protocol::Encode(DropRecord{}));
 	const auto lists = ListsIn(f.fake->TakeThrough(2, Type(MT::kDropList)));
 	REQUIRE(lists.size() == 1);
 	CHECK(lists[0].drops.empty());
@@ -1157,6 +1157,9 @@ TEST("drop offer: ours waiting is swapped while it lies where it came to rest, k
 	CHECK(HearPlaced(5, true, false, true) == Offer::kLies);  // ours, confirmed: as everyone hears it
 	CHECK(HearPlaced(5, false, false, false) == Offer::kLies);
 	CHECK(HearPlaced(0, false, false, false) == Offer::kRefused);
+	// Ours, reported so long ago that we wait for it no more, and it never left our world: it must not lie there as well.
+	CHECK(HearPlaced(5, false, false, false, true) == Offer::kKept);
+	CHECK(HearPlaced(0, false, false, false, true) == Offer::kRefused);
 }
 
 TEST("drop offer: 5 dropped and picked up before their offer, 3 dropped that get the same ID: the offer of the 5 takes none of the 3")
@@ -1486,6 +1489,113 @@ TEST("drop placing: one the co-save keeps whole comes back anywhere but in the s
 	}
 }
 
+TEST("drop pack: only a playable thing of our player's own is picked up; a stolen or an unplayable one is added")
+{
+	using DropRules::PackWay;
+	CHECK(DropRules::PackWayOf(false, true) == PackWay::kPickUp);
+	CHECK(DropRules::PackWayOf(true, true) == PackWay::kAdd);    // a pick-up would be a second theft
+	CHECK(DropRules::PackWayOf(false, false) == PackWay::kAdd);  // a pick-up would leave it lying
+	CHECK(DropRules::PackWayOf(true, false) == PackWay::kAdd);
+}
+
+TEST("drop pack: what another mod takes out within the same call was given all the same, and is not given again")
+{
+	CHECK(DropRules::WasGiven(2, 3, false, false));
+	CHECK(!DropRules::WasGiven(2, 2, false, false));  // neither there nor gone from where it lay
+	CHECK(DropRules::WasGiven(2, 2, true, false));    // picked up
+	CHECK(DropRules::WasGiven(2, 2, false, true));    // added, and the game said so
+	CHECK(DropRules::WasGiven(2, 1, false, true));
+}
+
+TEST("drop kept: a form that could not be named is not taken for none: a stolen item whose owner nobody can name never comes back as ours")
+{
+	const auto      find = [](const DropRules::FormName& a_name) { return a_name.local; };
+	DropRules::Kept kept;
+	kept.item.base = 0x1397E;
+	kept.names = { DropRules::FormName{ "Skyrim.esm", 0x1397E }, {}, { "", 0x07000900 } };
+	CHECK(!DropRules::ComesBack(kept, find));
+	const auto back = DropRules::NamesFromBytes(DropRules::NamesToBytes({ kept }));
+	REQUIRE(back.size() == 1);
+	CHECK(back[0].names[2].local == 0x07000900);  // saved too
+	kept.names[2] = {};
+	CHECK(DropRules::ComesBack(kept, find));
+}
+
+TEST("drop kept: an item whose mod is gone waits in our saves, and comes back whole with the mod, whatever the load order is then")
+{
+	const std::string mod = "Inn.esp";
+	bool              there = true;
+	std::uint32_t     index = 0x02000000;
+	const auto        find = [&](const DropRules::FormName& a_name) {
+        return a_name.plugin == "Skyrim.esm" ? a_name.local : there && a_name.plugin == mod ? index | a_name.local : 0u;
+	};
+	// Stolen from someone of the mod.
+	DropRules::Kept stolen;
+	stolen.item.nonce = 9;
+	stolen.item.base = 0x1397E;
+	stolen.item.poison = 0x02000900;
+	stolen.names = { DropRules::FormName{ "Skyrim.esm", 0x1397E }, {}, { mod, 0x900 } };
+	CHECK(DropRules::ComesBack(stolen, find));
+	CHECK(Protocol::StolenFrom(stolen.item) == 0x02000900);
+	there = false;
+	stolen.item.poison = 0;  // what SKSE makes of it
+	CHECK(!DropRules::ComesBack(stolen, find));  // not as our player's own
+	CHECK(stolen.item.base == 0x1397E);
+	CHECK(stolen.names[2].plugin == mod);
+	CHECK(stolen.names[2].local == 0x900);
+	there = true;
+	index = 0x05000000;
+	CHECK(DropRules::ComesBack(stolen, find));
+	CHECK(Protocol::StolenFrom(stolen.item) == 0x05000900);
+	CHECK(OwnerOf(stolen.item, FormIs::kSomeone) == Whose::kTheirs);
+	// Of the mod itself, or enchanted by it.
+	for (const std::size_t which : { 0, 1 }) {
+		DropRules::Kept made;
+		made.item.nonce = 10;
+		made.item.base = 0x1397E;
+		made.names[0] = { "Skyrim.esm", 0x1397E };
+		made.names[which] = { mod, 0x800 };
+		there = false;
+		CHECK(!DropRules::ComesBack(made, find));
+		there = true;
+		CHECK(DropRules::ComesBack(made, find));
+		CHECK((which == 0 ? made.item.base : made.item.enchantment) == 0x05000800);
+	}
+	// A save of 0.3.3 has no names: as it was read.
+	DropRules::Kept old;
+	old.item.base = 0x1397E;
+	there = false;
+	CHECK(DropRules::ComesBack(old, find));
+	CHECK(old.item.base == 0x1397E);
+}
+
+TEST("drop kept: the names are saved and read back, byte for byte the same; of bytes cut short, those before the cut")
+{
+	DropRules::Kept one;
+	one.names = { DropRules::FormName{ "A.esp", 0x0102 }, {}, { "B", 0x80000003 } };
+	one.waits = true;
+	const auto bytes = DropRules::NamesToBytes({ one, {} });
+	// A save outlives a version: whoever changes this raises DropSync::COSAVE_NAMES_VERSION.
+	const std::vector<std::uint8_t> pinned{ 2, 0, 0, 0, 1, 5, 0, 'A', '.', 'e', 's', 'p', 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'B', 3, 0, 0, 0x80,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+	CHECK(bytes == pinned);
+	const auto back = DropRules::NamesFromBytes(bytes);
+	REQUIRE(back.size() == 2);
+	CHECK(back[0].names == one.names);
+	CHECK(back[0].waits);
+	CHECK(!back[1].waits);
+	CHECK(back[1].names[0].plugin.empty());
+	// A damaged save: each item read whole keeps its names and its wait, whatever became of the ones after it.
+	constexpr std::size_t FIRST = 29;  // the count and the first item
+	for (std::size_t n = 0; n < bytes.size(); ++n) {
+		const auto some = DropRules::NamesFromBytes(std::span{ bytes }.first(n));
+		CHECK(some.size() == (n < FIRST ? 0u : 1u));
+		CHECK((some.empty() || (some[0].waits && some[0].names == one.names)));
+	}
+	const std::vector<std::uint8_t> many{ 0xFF, 0xFF, 0xFF, 0xFF };
+	CHECK(DropRules::NamesFromBytes(many).empty());
+}
+
 // The co-save keeps an item whole as the wire writes it, and a save outlives a protocol: whoever changes this layout has to
 // raise DropSync::COSAVE_OWED_VERSION and go on reading the old one.
 TEST("drop placing: the layout an item is kept in by a save has not changed")
@@ -1563,6 +1673,38 @@ TEST("drop placing: one function for a save, for leaving and for copies, and it 
 	CHECK(!save.contains("GiveToPack("));  // a save never changes the pack
 	CHECK(leave.contains("PlaceItem(back.item)"));
 	CHECK(leave.contains("GiveToPack(back.item)"));
+	// What comes back in neither way is kept in our saves, and so is one that failed three times.
+	const auto pack = leave.find("GiveToPack(back.item)");
+	const auto keep = leave.find("KeepWhole(back.item)");
+	REQUIRE(keep != std::string::npos);
+	CHECK(pack < keep);
+	CHECK(leave.find("KeepWhole(back.item)", leave.find("catch (")) != std::string::npos);
+	const auto give = body("bool GiveToPack(");
+	CHECK(give.contains("DropRules::PackWayOf("));
+	CHECK(give.contains("AddObjectToContainer("));
+	CHECK(give.contains("|| !owner"));                  // from someone this game lacks: never our player's own
+	CHECK(!give.contains("owner ? owner :"));
+	// Handed over, it is given whatever fails after: a count that throws would have it given again.
+	const auto handed = give.find("PickUpObject(ref");
+	REQUIRE(handed != std::string::npos);
+	const auto counted = give.find("CountOf(base)", handed);
+	REQUIRE(counted != std::string::npos);
+	CHECK(give.rfind("Quietly(", counted) > handed);
+	CHECK(give.rfind("Quietly(", counted) != std::string::npos);
+	CHECK(give.contains("DropRules::WasGiven("));
+	CHECK(code.contains("Keep KeepWhole(DroppedItem& a_item) noexcept"));
+	// Nothing in the loop can cost the others theirs: the room for all is there before the first is taken.
+	CHECK(leave.find("waiting.reserve(") < leave.find("std::exchange(returns"));
+	CHECK(leave.contains("Quietly([&] { logs::error("));
+	const auto write = code.substr(code.find("void WriteOwed("), code.find("void ReadOwed(") - code.find("void WriteOwed("));
+	CHECK(write.contains("auto items = waiting;"));       // in every save until it comes back
+	CHECK(write.contains(": returns)"));                  // ... and what is on its way back and not there yet
+	CHECK(write.contains("COSAVE_OWED, COSAVE_OWED_VERSION"));
+	CHECK(write.contains("COSAVE_NAMES, COSAVE_NAMES_VERSION"));
+	const auto load = code.substr(code.find("void AfterLoad("), code.find("void NewGame()") - code.find("void AfterLoad("));
+	CHECK(load.contains("waiting.clear()"));  // another save's
+	CHECK(load.contains("DropRules::ComesBack("));
+	CHECK(code.substr(revert, code.find("\n\t}\n", revert) - revert).contains("loadedNames.clear()"));
 }
 
 // The state's lock is a plain mutex: taken again by the thread that holds it, it throws, and what asked is left undone. Seen in
@@ -1625,4 +1767,323 @@ TEST("drops: nobody who holds the state's lock takes it again, nor calls one who
 			Test::Fail(__FILE__, __LINE__, std::format("{} takes it, and is named {} times", holder.name, calls));
 		}
 	}
+}
+
+// ---- whole across saves (docs/DESIGN.md "Whole across saves"): until a save of the taker's holds an item, its owner has it ----
+
+namespace
+{
+	constexpr std::uint64_t BOOK = 77;
+
+	// Player 1's item of a_nonce, lying there, taken by player 2.
+	std::uint32_t Given(DropStore& a_store, std::uint64_t a_nonce)
+	{
+		const auto id = a_store.Add(1, Item(a_nonce)).drop->dropId;
+		(void)a_store.Confirm(1, id);
+		(void)a_store.Take(2, id);
+		return id;
+	}
+
+	std::vector<std::uint32_t> Ids(const std::vector<DroppedItem>& a_drops)
+	{
+		std::vector<std::uint32_t> ids;
+		for (const auto& drop : a_drops) {
+			ids.push_back(drop.dropId);
+		}
+		return ids;
+	}
+	using IdList = std::vector<std::uint32_t>;
+
+	std::vector<std::vector<std::uint8_t>> OfType(const std::vector<std::vector<std::uint8_t>>& a_packets, MT a_type)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		for (const auto& packet : a_packets) {
+			if (Protocol::PeekType(packet) == a_type) {
+				out.push_back(packet);
+			}
+		}
+		return out;
+	}
+}
+
+TEST("store: an owner is lent what others took and no save of theirs holds; one saved is lent no more, and its owner is told once")
+{
+	DropStore  store;
+	const auto a = Given(store, 11);
+	const auto b = Given(store, 12);
+	CHECK((Ids(store.Reconcile(1, DropRecord{ BOOK, { 11, 12 }, {} }, BOOK).lent) == IdList{ a, b }));
+	CHECK((store.Saved(3, { a }).empty()));  // not theirs to say
+	CHECK((store.Saved(2, { a, 999 }) == std::map<std::uint32_t, IdList>{ { 1, { a } } }));
+	CHECK((store.Saved(2, { a }).empty()));
+	CHECK((Ids(store.Reconcile(1, DropRecord{ BOOK, { 11, 12 }, {} }, BOOK).lent) == IdList{ b }));
+	// Its owner's world has b again: nothing to lend.
+	CHECK((store.Reconcile(1, DropRecord{ BOOK, { 11 }, {} }, BOOK).lent.empty()));
+}
+
+TEST("store: a take undone lies there again while its owner is in; once they left with it, it is theirs; once a save held it, the taker's")
+{
+	{
+		DropStore  store;
+		const auto id = Given(store, 11);
+		(void)store.Saved(2, { id });
+		const auto back = store.Reconcile(2, DropRecord{ BOOK, {}, {} }, BOOK);  // an older save
+		CHECK((Ids(back.returned) == IdList{ id }));
+		CHECK(back.yours.empty());
+	}
+	{
+		DropStore  store;
+		const auto id = Given(store, 11);
+		CHECK(store.Left(1).empty());  // lent: their game took it back with them
+		const auto back = store.Reconcile(2, DropRecord{ BOOK, {}, {} }, BOOK);
+		CHECK(back.returned.empty());
+		CHECK(back.yours.empty());
+		CHECK(store.TakerOf(id) == 1);
+		// Their world lacks it after all (a game that crashed, a save made while it was out): it lies there again.
+		CHECK((Ids(store.Reconcile(1, DropRecord{ BOOK, { 11 }, {} }, BOOK).returned) == IdList{ id }));
+	}
+	{
+		DropStore  store;
+		const auto id = Given(store, 11);
+		(void)store.Saved(2, { id });
+		(void)store.Left(1);
+		const auto back = store.Reconcile(2, DropRecord{ BOOK, {}, {} }, BOOK);
+		CHECK(back.returned.empty());  // it would lie there with nobody to have it as the session ends
+		CHECK((Ids(back.yours) == IdList{ id }));
+		CHECK(store.TakerOf(id) == 2);
+		CHECK((Ids(store.Reconcile(2, DropRecord{ BOOK, {}, {} }, BOOK).yours) == IdList{ id }));  // loaded again before it heard
+		CHECK((store.Reconcile(2, DropRecord{ BOOK, {}, { id } }, BOOK).yours.empty()));
+		// Its owner is in again, their world without it: a take undone now lies there.
+		(void)store.Reconcile(1, DropRecord{ BOOK, { 11 }, {} }, BOOK);
+		CHECK((Ids(store.Reconcile(2, DropRecord{ BOOK, {}, {} }, BOOK).returned) == IdList{ id }));
+	}
+	{
+		DropStore  store;
+		const auto id = Given(store, 11);
+		CHECK((store.Reconcile(1, DropRecord{ BOOK, {}, {} }, BOOK).dupRisk == 1));  // its owner loaded a save from before the drop
+		const auto back = store.Reconcile(2, DropRecord{ BOOK, {}, {} }, BOOK);
+		CHECK(back.returned.empty());  // they have it already
+		CHECK(back.yours.empty());
+		CHECK(store.TakerOf(id) == 1);
+	}
+	{
+		DropStore  store;
+		const auto id = Given(store, 11);
+		(void)store.Left(1);
+		CHECK(!store.GiveBack(2, id));  // the owner took it back with them
+		CHECK(store.LyingCount() == 0);
+	}
+}
+
+TEST("record: the takes a save holds are those in it as it was written or loaded, whatever was taken since")
+{
+	Record record;
+	record.Bind(BOOK);
+	record.Took(5);
+	CHECK(record.SavedTakes().empty());
+	const auto bytes = record.Save();
+	record.MarkSaved();
+	record.Took(6);
+	CHECK((record.SavedTakes() == IdList{ 5 }));
+	record.Bind(0);  // the connection broke: 6 is in no save still
+	CHECK(record.SavedTakes().empty());
+	record.Bind(BOOK);
+	CHECK((record.SavedTakes() == IdList{ 5 }));
+	record.Untook(6);
+	record.Took(6);
+	CHECK((record.SavedTakes() == IdList{ 5 }));
+	REQUIRE(record.Load(bytes));
+	record.Bind(BOOK);
+	CHECK((record.SavedTakes() == IdList{ 5 }));
+}
+
+TEST("lent: a save of ours holds what friends took of ours until theirs does; the server's list replaces what we had")
+{
+	DropRules::Lying       lying;
+	DropRules::Unconfirmed unconfirmed;
+	DropRules::Pledges     lent;
+	Record                 record;
+	record.Bind(BOOK);
+	record.Made(11);
+	record.Made(12);
+	lent.Lent(Numbered(Item(11), 1, 5));
+	lent.Lent(Numbered(Item(12), 2, 5));
+	lent.Lent(Numbered(Item(13), 3, 5));  // a load gave it back to our world: the save has it as it is
+	CHECK((Ids(DropRules::InSave(true, record, lying, unconfirmed, 5, lent)) == IdList{ 1, 2 }));
+	CHECK(DropRules::InSave(false, record, lying, unconfirmed, 5, lent).empty());
+	lent.Settled(1);
+	CHECK((Ids(DropRules::InSave(true, record, lying, unconfirmed, 5, lent)) == IdList{ 2 }));
+	lying.Placed(Numbered(Item(12), 2, 5));  // heard lying there again: once
+	CHECK((Ids(DropRules::InSave(true, record, lying, unconfirmed, 5, lent)) == IdList{ 2 }));
+	lent.Listed(DropList{ false, { Numbered(Item(11), 1, 5) } });
+	CHECK(lent.All().contains(2));  // until the last packet
+	lent.Listed(DropList{ true, { Numbered(Item(14), 4, 5) } });
+	CHECK(lent.Size() == 2);
+	CHECK(lent.All().contains(1));
+	CHECK(lent.All().contains(4));
+}
+
+TEST("server: a taker's save lets the owner go of it; a load from before the take puts it into the taker's world once the owner has left")
+{
+	Fixture    f;
+	const auto ada = f.Join(1, Fixture::MakeHello("Ada"));
+	const auto bo = f.Join(2, Fixture::MakeHello("Bo"));
+	REQUIRE(ada);
+	REQUIRE(bo);
+	const auto told = OfType(f.fake->TakeThrough(2, Type(MT::kDropBook)), MT::kDropBook);
+	REQUIRE(told.size() == 1);
+	const auto book = Protocol::DecodeDropBook(told[0]);
+	REQUIRE(book);
+	f.fake->Deliver(1, Protocol::Encode(Item(71), MT::kReportDrop));
+	const auto id = PlacedIn(f.fake->TakeThrough(1, Type(MT::kDropPlaced))).at(0).dropId;
+	f.fake->Deliver(1, Claim(id, DropClaim::kPlaced));
+	f.fake->Deliver(2, Claim(id, DropClaim::kTake));
+	(void)f.fake->TakeThrough(2, Type(MT::kDropGone));
+
+	f.fake->Deliver(1, Protocol::Encode(DropRecord{ book->id, { 71 }, {} }));
+	auto lent = OfType(f.fake->TakeThrough(1, Type(MT::kDropsLent)), MT::kDropsLent);
+	REQUIRE(lent.size() == 1);
+	CHECK((Ids(Protocol::DecodeDropList(lent[0])->drops) == IdList{ id }));
+
+	f.fake->Deliver(2, Protocol::Encode(Protocol::DropsSaved{ { id } }));
+	const auto saved = OfType(f.fake->TakeThrough(1, Type(MT::kDropsSaved)), MT::kDropsSaved);
+	REQUIRE(saved.size() == 1);
+	CHECK((*Protocol::DecodeDropsSaved(saved[0]) == Protocol::DropsSaved{ { id } }));
+
+	f.fake->Drop(1);
+	REQUIRE(f.fake->Settle());
+	f.fake->Deliver(2, Protocol::Encode(DropRecord{ book->id, {}, {} }));
+	const auto packets = f.fake->TakeThrough(2, Type(MT::kDropList));
+	CHECK(PlacedIn(packets).empty());
+	const auto yours = OfType(packets, MT::kDropYours);
+	REQUIRE(yours.size() == 1);
+	CHECK(Protocol::DecodeDroppedItem(yours[0])->dropId == id);
+}
+
+TEST("server: the drops' book is another each time it is emptied, though the server runs on: a record of the one before says nothing")
+{
+	Fixture    f;
+	const auto bookOf = [&](std::uint8_t a_peer) {
+		const auto told = OfType(f.fake->TakeThrough(a_peer, Type(MT::kDropBook)), MT::kDropBook);
+		const auto book = told.empty() ? std::nullopt : Protocol::DecodeDropBook(told.back());
+		return book ? book->id : 0;
+	};
+	const auto ada = f.Join(1, Fixture::MakeHello("Ada"));
+	REQUIRE(ada);
+	const auto first = bookOf(1);
+	CHECK(first != 0);
+	const auto bo = f.Join(2, Fixture::MakeHello("Bo"));
+	REQUIRE(bo);
+	CHECK(bookOf(2) == first);
+	f.fake->Drop(1);
+	f.fake->Drop(2);
+	REQUIRE(f.fake->Settle());
+	const auto again = f.Join(3, Fixture::MakeHello("Ada"));
+	REQUIRE(again);
+	CHECK(again->sessionId == ada->sessionId);
+	const auto second = bookOf(3);
+	CHECK(second != 0);
+	CHECK(second != first);
+}
+
+TEST("drop wire: the four messages of items whole across saves read back, cut short they don't, and they are the world's")
+{
+	static_assert(Type(MT::kDropBook) == 232 && Type(MT::kDropsSaved) == 233 && Type(MT::kDropsLent) == 234 && Type(MT::kDropYours) == 235);
+	const Protocol::DropBook   book{ 0x1122334455667788ull };
+	const Protocol::DropsSaved saved{ { 1, 7, 0xFFFFFFFF } };
+	CHECK(Protocol::DecodeDropBook(Protocol::Encode(book)) == book);
+	CHECK((!Protocol::DecodeDropBook(Protocol::Encode(Protocol::DropBook{}))));
+	CHECK(Protocol::DecodeDropsSaved(Protocol::Encode(saved)) == saved);
+	const auto lent = Protocol::DropLists({ Numbered(Fancy(5), 3, 1) }, MT::kDropsLent);
+	REQUIRE(lent.size() == 1);
+	CHECK(Protocol::PeekType(lent[0]) == MT::kDropsLent);
+	REQUIRE(Protocol::DecodeDropList(lent[0]));
+	const auto yours = Protocol::Encode(Numbered(Fancy(5), 3, 1), MT::kDropYours);
+	REQUIRE(Protocol::DecodeDroppedItem(yours));
+	for (const auto& packet : { Protocol::Encode(book), Protocol::Encode(saved), lent[0], yours }) {
+		for (std::size_t n = 0; n < packet.size(); ++n) {
+			const std::span part{ packet.data(), n };
+			CHECK((!Protocol::DecodeDropBook(part) && !Protocol::DecodeDropsSaved(part) && !Protocol::DecodeDropList(part) && !Protocol::DecodeDroppedItem(part)));
+		}
+	}
+	CHECK(FormTranslate::CarriesForms(MT::kDropsLent));
+	CHECK(FormTranslate::CarriesForms(MT::kDropYours));
+	CHECK(!FormTranslate::CarriesForms(MT::kDropBook));
+	CHECK(!FormTranslate::CarriesForms(MT::kDropsSaved));
+}
+
+TEST("drops whole, the game side: a take under way is settled as we leave, and ours with others goes back with us")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/DropSync.cpp"));
+	const auto body = [&](std::string_view a_head) {
+		const auto from = code.find(a_head);
+		const auto tabs = a_head.substr(0, a_head.find_first_not_of('\t'));
+		const auto to = from == std::string::npos ? from : code.find(std::format("\n{}}}\n", tabs), from);
+		return to == std::string::npos ? std::string{} : code.substr(from, to - from);
+	};
+	const auto clear = body("	void Clear()");
+	CHECK(clear.find("FinishGrants(") < clear.find("record.Bind(0)"));
+	CHECK(clear.contains("GiveOursBack("));
+	CHECK(body("	void BeforeSave()").contains("FinishGrants("));
+	CHECK(body("		void GiveOursBack()").contains("lent.All()"));
+	CHECK(body("	void WriteCoSave(").contains("record.MarkSaved()"));
+	CHECK(body("	void Yours(").contains("record.HasTaken("));
+	CHECK(body("	void Yours(").contains("returns.push_back("));  // the way that keeps one whole in our saves when it can't come back now
+}
+
+// A load can fail and leave our player in the world they were in: the save needs a mod this game lacks, and they answer No
+// (+618970 says so before it touches that world, or SKSE's revert is called). What the drops keep is still that world's.
+TEST("drops: a load that failed leaves the record of the world our player is still in, or items would be lost and doubled")
+{
+	constexpr std::uint64_t S = 77;
+	// Ours (nonce 10) lies in the session, and we took a friend's (nonce 20): what each record brings about.
+	const auto told = [](bool a_wiped) {
+		DropStore         store;
+		DropRules::Record record;
+		record.Bind(S);
+		const auto ours = store.Add(1, Item(10)).drop->dropId;
+		record.Made(10);
+		CHECK(store.Confirm(1, ours));
+		const auto theirs = store.Add(2, Item(20)).drop->dropId;
+		CHECK(store.Confirm(2, theirs));
+		CHECK(store.Take(1, theirs));
+		record.Took(theirs);
+		if (a_wiped) {
+			record.Clear();
+			record.Bind(S);
+		}
+		const auto result = store.Reconcile(1, record.ForSession(), S);
+		return std::pair{ result.withdrawn.size(), result.returned.size() };
+	};
+	CHECK((told(false) == std::pair<std::size_t, std::size_t>{ 0, 0 }));
+	CHECK((told(true) == std::pair<std::size_t, std::size_t>{ 1, 1 }));  // ours gone for everyone, and the friend's lying there beside the one we have
+
+	// That code runs only in the game, so here it is held where it is written.
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
+	CHECK(main.contains("DropSync::AfterLoad(a_msg->data != nullptr);"));
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/DropSync.cpp"));
+	const auto from = code.find("void AfterLoad(");
+	REQUIRE(from != std::string::npos);
+	const auto body = code.substr(from, code.find("\n\t}\n", from) - from);
+	const auto failed = body.find("if (!a_worked) {");
+	const auto back = body.find("return;", failed == std::string::npos ? 0 : failed);
+	const auto close = body.find("\n\t\t}\n", failed == std::string::npos ? 0 : failed);
+	CHECK((failed != std::string::npos && back != std::string::npos && back < close));
+	// Before that return nothing goes but what was read for the save.
+	const auto before = body.substr(0, back == std::string::npos ? 0 : back);
+	std::size_t emptied = 0;
+	for (const std::string_view word : { ".clear()", ".Clear()", ".reset()" }) {
+		for (auto at = before.find(word); at != std::string::npos; at = before.find(word, at + 1)) {
+			const auto name = before.find_last_of(" \t\n", at) + 1;
+			++emptied;
+			CHECK(before.substr(name, at - name).starts_with("loaded"));
+		}
+	}
+	CHECK(emptied == 4);
+	CHECK(!before.contains("waiting"));  // what our saves keep whole goes on being kept
+	CHECK(!before.contains("exchange("));
+	CHECK(!before.contains("++worldNonce"));
 }

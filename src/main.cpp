@@ -522,7 +522,7 @@ namespace
 			Rest::AfterLoad();
 			Conversations::AfterLoad();  // ... and our conversation, read afresh
 			LootSync::AfterLoad(a_msg->data != nullptr);  // ... and its loot: the save's ledger, the session's moves it lacks asked for
-			DropSync::AfterLoad();       // ... and its dropped items: the save's record, told to the session
+			DropSync::AfterLoad(a_msg->data != nullptr);  // ... and its dropped items: the save's record, told to the session
 			MapShare::AfterLoad();       // what the session found goes on the loaded save's map
 			Pickups::AfterLoad();        // ... and what players took from the world: the session's asked for again
 			Traps::AfterLoad(other);     // ... and its traps: the session's words asked for again
@@ -602,6 +602,8 @@ namespace
 				DropSync::ReadCoSave(a_intf, version, length);
 			} else if (type == DropSync::COSAVE_OWED) {
 				DropSync::ReadOwed(a_intf, version, length);
+			} else if (type == DropSync::COSAVE_NAMES) {
+				DropSync::ReadNames(a_intf, version, length);
 			} else if (type == QuestSync::COSAVE_RUNS) {
 				QuestSync::ReadCoSave(a_intf, version, length);
 			} else if (type == SharedRolls::COSAVE_HARDER) {
