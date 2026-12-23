@@ -739,6 +739,32 @@ TEST("npc rules: a fight is not over because our player read their bag for a min
 	CHECK(!FoughtLately(t, t + FIGHT_HOLD, std::nullopt));
 	CHECK(FoughtLately(t, t + 1min, 1min - 3s));   // the last blow three seconds before the menu
 	CHECK(!FoughtLately(t, t + 1min, 1min - 11s));  // over before it
+
+	// And the menu shut: the first look after it has the whole menu between the last blow and now.
+	StoppedClock clock;
+	const auto   opened = t + 3s;
+	clock.See(false, opened - 1s);
+	CHECK(clock.Over() == Steady::duration{ 0 });
+	clock.See(true, opened);
+	clock.See(true, opened + 30s);
+	CHECK(clock.Over() == Steady::duration{ 0 });
+	const auto shut = opened + 1min;
+	REQUIRE(!clock.See(false, shut));
+	CHECK(clock.Over() == Steady::duration{ 1min });
+	const auto last = FightGoesOn(t, shut, clock.Over());
+	CHECK(FoughtLately(last, shut, std::nullopt));
+	CHECK(FoughtLately(last, shut + FIGHT_HOLD - 4s, std::nullopt));
+	CHECK(!FoughtLately(last, shut + FIGHT_HOLD - 3s, std::nullopt));  // three of its seconds had passed before the menu
+	CHECK(FightGoesOn(shut - 1s, shut, clock.Over()) == shut);  // a blow while it was up is never of the time to come
+	clock.See(false, shut + 1s);
+	CHECK(clock.Over() == Steady::duration{ 0 });  // once
+
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto sync = SourceTree::Read(*root / "src" / "game" / "NpcSync.cpp");
+	const auto goes = sync.find("FightsGoOn(now, stood);");
+	CHECK((goes != std::string::npos && goes < sync.find("ForgetOldFights(now, stopped);")));
+	CHECK(sync.contains("(a_stopped && facts.owner == NpcRules::Owner::kUs && OurMount(actor.get(), player))"));
 }
 
 TEST("npc rules: a menu shut as an NPC is handed over, a friend who leaves with it, and both in a menu: one game runs it, never two or none for good")

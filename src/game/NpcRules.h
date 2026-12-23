@@ -70,6 +70,12 @@ namespace NpcRules
 	{
 		return a_now - a_stopped.value_or(Clock::duration::zero()) - a_last < FIGHT_HOLD;
 	}
+	// ... and once it goes on, after a_stood: that time is no part of the fight's ten seconds then either. The moment its last
+	// blow counts from.
+	[[nodiscard]] inline Clock::time_point FightGoesOn(Clock::time_point a_last, Clock::time_point a_now, Clock::duration a_stood)
+	{
+		return std::min(a_last + a_stood, a_now);
+	}
 
 	enum class Owner
 	{
@@ -125,15 +131,20 @@ namespace NpcRules
 		std::optional<Clock::duration> See(bool a_stopped, Clock::time_point a_now)
 		{
 			if (!a_stopped) {
+				over = since ? a_now - *since : Clock::duration::zero();
 				since.reset();
 				return std::nullopt;
 			}
+			over = Clock::duration::zero();
 			since = since.value_or(a_now);
 			return a_now - *since;
 		}
+		// How long it stood still, at the one look that finds it going on again; else nothing.
+		[[nodiscard]] Clock::duration Over() const { return over; }
 
 	private:
 		std::optional<Clock::time_point> since;
+		Clock::duration                  over{ 0 };
 	};
 
 	// A friend's game is the better place for it: our player is in another space than it (it walked through a door our

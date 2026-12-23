@@ -48,7 +48,7 @@ namespace BringRules
 		bool down = false;
 		bool combat = false;
 		bool mounted = false;
-		bool menu = false;      // a menu that pauses the game, or the dialogue menu
+		bool menu = false;      // a menu that pauses the game, or the dialogue or crafting menu
 		bool seating = false;   // getting into or out of furniture (a sit-state change under way)
 		bool controlsOff = false;
 		bool placeKnown = true;  // the asker's stand-in is here, or their cell or worldspace is one this game has

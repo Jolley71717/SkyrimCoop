@@ -66,16 +66,15 @@ namespace Bring
 		};
 
 		// A menu our player is in: one that pauses the game (the inventory, the map, the journal, a container, barter,
-		// crafting, the console, a message box: UI's numPausesGame), or one that does not but holds the player (a
-		// conversation, the favorites, lockpicking).
+		// the favorites, lockpicking, the console, a message box: UI's numPausesGame), or one that does not but holds the player:
+		// a conversation, and crafting (a forge, an alchemy table: its menu has no pause flag, +916040).
 		bool InMenu()
 		{
 			const auto ui = RE::UI::GetSingleton();
 			if (!ui) {
 				return false;
 			}
-			return ui->GameIsPaused() || ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME) || ui->IsMenuOpen(RE::FavoritesMenu::MENU_NAME) ||
-			       ui->IsMenuOpen(RE::LockpickingMenu::MENU_NAME);
+			return ui->GameIsPaused() || ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME) || ui->IsMenuOpen(RE::CraftingMenu::MENU_NAME);
 		}
 
 		// The engine's move of a reference into a cell or worldspace at a spot (SE 1.7.104 +A5D370, what the console's and

@@ -538,12 +538,23 @@ namespace NpcSync
 		std::set<Key> kept;      // Hold
 		std::set<Key> standing;  // Stand
 
+		// Our world goes on after a menu that had it stand still for a_stood.
+		void FightsGoOn(Clock::time_point a_now, Clock::duration a_stood)
+		{
+			std::scoped_lock l{ fightLock };
+			for (auto* const one : { &fights, &struck }) {
+				for (auto& [id, last] : *one) {
+					last = NpcRules::FightGoesOn(last, a_now, a_stood);
+				}
+			}
+		}
+
 		void ForgetOldFights(Clock::time_point a_now, std::optional<Clock::duration> a_stopped)
 		{
 			std::scoped_lock l{ fightLock };
 			std::erase_if(fights, [&](const auto& a_entry) { return !NpcRules::FoughtLately(a_entry.second, a_now, a_stopped); });
 			std::erase_if(ourHits, [&](const auto& a_entry) { return a_now - a_entry.second.at > CopyHealth::HIT_REACH; });
-			std::erase_if(struck, [&](const auto& a_entry) { return a_now - a_entry.second >= NpcRules::FIGHT_HOLD; });
+			std::erase_if(struck, [&](const auto& a_entry) { return !NpcRules::FoughtLately(a_entry.second, a_now, a_stopped); });
 		}
 
 		std::optional<CopyHealth::OurHit> OurHitOn(RE::FormID a_id)
@@ -1965,6 +1976,8 @@ namespace NpcSync
 				facts.crashing = npc.crash.Active();
 				facts.stopped = a_stopped;
 				facts.held = sayDeath || held.contains(npc.id) || (a_stopped && facts.owner == NpcRules::Owner::kUs && actor->GetCurrentScene() != nullptr);
+				// Our horse too, got off or not: a friend's game would have it on its own feet, and it would be gone from beside us.
+				facts.held = facts.held || (a_stopped && facts.owner == NpcRules::Owner::kUs && OurMount(actor.get(), player));
 				const auto ask = NpcRules::Decide(facts, a_now);
 				if (ask == NpcRules::Ask::kNone) {
 					continue;
@@ -3258,6 +3271,9 @@ namespace NpcSync
 		}
 		const auto friends = RemotePlayers::FriendStates();
 		const auto stopped = stoppedClock.See(Party::Stopped(), now);
+		if (const auto stood = stoppedClock.Over(); stood > Clock::duration::zero()) {
+			FightsGoOn(now, stood);  // before anything asks whether one is on
+		}
 		// The answers to friends' hits and the deaths of the NPCs we run go first, before this frame's releases and claims:
 		// a death the server reads after we let go of its NPC is taken only for a moment (NpcFates::DEATH_GRACE).
 		SendFates(a_send, now);

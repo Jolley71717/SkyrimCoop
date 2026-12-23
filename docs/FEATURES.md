@@ -73,9 +73,9 @@ The friend you see is a stand-in: a character in your game that looks like your 
 
 *How:* the stand-in is made anew with its friend's race; the beast forms' own attacks and howls are replayed events like any others, and whether a vampire lord is in the air is said besides. An NPC a script changes in one game is changed in the others. Not tested in a game yet.
 
-**Menus.** A friend in their inventory, map, crafting, lockpicking or a book stands still with "[in a menu]" by their name. A menu pauses only your own game: friends play on.
+**Menus.** A friend in their inventory, map, lockpicking or a book stands still with "[in a menu]" by their name. A menu pauses only your own game: friends play on. Crafting pauses nothing, so a friend at a forge has no such tag.
 
-*How:* menu open and close events become a state flag. NPCs that a paused game runs pass to a nearby friend's game after 5 seconds, as in the Fallout 4 mod; not followers, not whoever the menu is about, not one in a scene or after the player for a crime, and not one in a fight with the player.
+*How:* the game's own count of open menus that pause it becomes a state flag. NPCs that a paused game runs pass to a nearby friend's game after 5 seconds, as in the Fallout 4 mod; not followers, not whoever the menu is about, not one in a scene or after the player for a crime, and not one in a fight with the player.
 
 ## 2. Combat
 
