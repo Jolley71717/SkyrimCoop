@@ -10,11 +10,12 @@
 # save. The Jarl of Whiterun, whom a running quest of this game holds essential, stays alive after the marked kill too, and
 # the log names that quest. About five minutes.
 #   tools\fastlane\fastlane.ps1 killess
+# A step called setup looks at who must be there and whose game runs them: one that is not is no verdict on the mod (exit 4).
 # Stand anywhere: the lane jumps to Riverwood's inn and to Dragonsreach (set-up). It writes and loads a save of its own,
 # SkyrimCoopLaneKill, and no other. Load a save after it.
 title a quest's kill of an essential NPC in a friend's game kills it here, and nothing less does
 
-step theirs
+step setup
 need game
 dev console coc RiverwoodSleepingGiantInn -- set-up
 wait 6
@@ -29,6 +30,9 @@ dev console 0001C1B8.moveto player -- set-up: back beside us, had he gone to the
 wait 3
 dev npcs 0001C1B8
 expect reply ' role=copy .*dead=0 ' -- a copy here
+
+step theirs
+need game
 dev console 0001C1B8.kill -- the console's kill, his protection on
 wait until game 'NPCs: copy 0001C1B8 is essential here: a kill no blow explains' 10 -- refused, as alone
 dev console startquest MG06 -- set-up
@@ -40,7 +44,7 @@ expect game has 'NPCs: script QF_MG06_[0-9A-Fa-f]+ took 0001C1B8.s protection of
 expect exit bot:mage 0
 wait until game 'Players: player 2 left' 10
 
-step cleared
+step setup
 need game
 dev console 0001A68F.moveto player -- set-up: the Harbinger, essential by a quest's alias, not by his record
 wait 4
@@ -52,6 +56,9 @@ dev console 0001A68F.moveto player -- set-up: back beside us, had he gone to the
 wait 3
 dev npcs 0001A68F
 expect reply ' role=copy .*dead=0 ' -- a copy here
+
+step cleared
+need game
 dev console startquest C04 -- set-up
 wait 2
 dev console setstage C04 30 -- the quest's own script: the alias cleared, Kill, then Disable
@@ -61,7 +68,7 @@ expect bot:harb has 'player 1 hits 0001A68F flags C4'
 expect exit bot:harb 0
 wait until game 'Players: player 3 left' 10
 
-step less
+step setup
 need game
 expect engine 00013485 3d == 1 20 -- the inn's keeper
 expect engine 00013485 essential == 1
@@ -70,6 +77,9 @@ wait until bot:blows 'welcomed as player 4' 15
 wait 4
 dev npcs 00013485
 expect reply ' role=run .*dead=0 ' -- our game runs her
+
+step less
+need game
 wait until game 'NPCs: player 4.s killing blow 1 on 00013485 left it alive here' 25 -- a real blow: she goes down
 wait until game 'NPCs: player 4.s script kill of 00013485 refused' 20 -- a plain script's kill
 expect exit bot:blows 0 -- (the third, an older game's guess, came at 22 s)
@@ -99,7 +109,7 @@ expect engine 14 3d == 1 60 -- our player is back in it, drawn
 wait 10
 expect engine 00013485 dead == 1 20 -- dead in the save too
 
-step held
+step setup
 need game
 dev console coc WhiterunDragonsreach -- set-up
 wait 6
@@ -108,6 +118,12 @@ expect engine 0001A677 3d == 1 20 -- the Jarl
 expect engine 0001A677 essential == 1 -- his record does not say so: a quest's alias does
 bot jarl --radius 60 --seconds 30 --do '12:hit:1A677:0:lifted'
 wait until bot:jarl 'welcomed as player 6' 15
+wait 4
+dev npcs 0001A677
+expect reply ' role=run .*dead=0 ' -- our game runs him
+
+step held
+need game
 wait until game 'NPCs: player 6.s quest.s kill of 0001A677, essential here, refused: a running quest here needs it alive: alias [0-9]+ of quest' 25
 expect exit bot:jarl 0
 dev npcs 0001A677
