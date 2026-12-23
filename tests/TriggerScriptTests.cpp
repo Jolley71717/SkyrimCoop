@@ -228,7 +228,7 @@ TEST("trigger scripts: a script answers a walk in only with code for it, its own
 {
 	World w;
 	w.Add({ .name = "PlainPot", .parent = "ObjectReference", .functions = { { .name = "OnActivate", .code = { Method("Activate", "self", "::t") } } } });
-	w.Add({ .name = "BaseBox", .parent = "ObjectReference", .functions = { Enter({ Method("Enable", "::Gate_var", "::t") }, "waiting") } });
+	w.Add({ .name = "BaseBox", .parent = "ObjectReference", .variables = { { "::Gate_var", "ObjectReference" } }, .functions = { Enter({ Method("Enable", "::Gate_var", "::t") }, "waiting") } });
 	w.Add({ .name = "ModBox", .parent = "BaseBox" });
 	// ObjectReference declares every event: every scripted thing in the world answered by that.
 	CHECK(!TriggerScripts::AnswersEnter("PlainPot", w.Lookup()));
