@@ -224,6 +224,17 @@ namespace PeaceRules
 		return a_ask == Ask::kTarget || a_ask == Ask::kAttack;
 	}
 
+	// ---- the crosshair's prompt over a stand-in ----
+
+	// Whether the game's prompt for a person is shown ("Talk"; "Pickpocket" while our player sneaks; "Search" over one that
+	// lies dead or as if dead). Never over a stand-in, whichever it is: it can't be activated, so the prompt would promise
+	// what never happens. The mod asks for no prompt there itself (a downed friend is helped up by standing beside them,
+	// DownRules::Helper), and a stand-in's name is not one. Every other person's is the game's. a_games: the game has one.
+	[[nodiscard]] constexpr bool ShowsPrompt(bool a_standIn, bool a_games)
+	{
+		return a_games && !a_standIn;
+	}
+
 	// ---- an actor seen fighting a stand-in all the same ----
 
 	// The sweep looks at every actor in high process this often: one whose combat target is a stand-in (a console's

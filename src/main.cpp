@@ -198,6 +198,7 @@ namespace
 		Shots::ForgetWorld();
 		Party::ForgetWorld();
 		SkillXp::ForgetWorld();
+		PlayerHits::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
@@ -459,6 +460,7 @@ namespace
 			Shots::ForgetWorld();
 			Party::ForgetWorld();
 			SkillXp::ForgetWorld();
+			PlayerHits::ForgetWorld();
 			NpcSync::ForgetWorld();
 			Crime::ForgetWorld();
 			RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
@@ -589,6 +591,7 @@ namespace
 		Shots::ForgetWorld();
 		Party::ForgetWorld();
 		SkillXp::ForgetWorld();
+		PlayerHits::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
 		RemotePlayers::ForgetStandIns();

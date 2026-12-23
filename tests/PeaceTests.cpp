@@ -324,6 +324,14 @@ TEST("peace calm: a stand-in found in a fight is taken out by the same book as t
 	CHECK(book.Seen(HOSTS, t0 + 8s + PeaceRules::CALM_REST) == Calm::kStop);
 }
 
+TEST("peace prompt: none over a stand-in, whatever the game would show; anyone else's is the game's")
+{
+	CHECK(!PeaceRules::ShowsPrompt(true, true));   // Pickpocket, Search, Talk: all one
+	CHECK(!PeaceRules::ShowsPrompt(true, false));
+	CHECK(PeaceRules::ShowsPrompt(false, true));   // a townsperson can still be talked to and robbed, a body searched
+	CHECK(!PeaceRules::ShowsPrompt(false, false));  // none is made up
+}
+
 TEST("peace line: whoever stands on the line through the stand-in, out past it, is on it; beside, behind the caster or far is not")
 {
 	using PeaceRules::Flat;

@@ -167,6 +167,30 @@ namespace StandInPeace
 			return a_ref && RemotePlayers::IsStandInId(a_ref->GetFormID());
 		}
 
+		// TESNPC::GetActivateText (+3C1000, AE ID 24716; a virtual, CommonLib's slot 4C): the crosshair's prompt (+757A70, AE ID
+		// 40621) shows what it gives. Its reference is the person looked at: it reads that actor's own word on talking to the
+		// player. It asks none of the reference's activation blocks, so it gave "Pickpocket" to a sneaking player and "Search"
+		// over a friend who lay. A stand-in is given none: no, and the text left as it came, the game not asked. The crosshair's
+		// pick is made elsewhere and still names the stand-in: our heals and the name over its head go by it.
+		constexpr std::size_t ACTIVATE_TEXT_INDEX = 0x4C;
+		using ActivateTextFn = bool (*)(RE::TESNPC*, RE::TESObjectREFR*, RE::BSString&);
+		ActivateTextFn             originalActivateText = nullptr;
+		bool                       promptHooked = false;
+		std::atomic<std::uint64_t> promptsAsked{ 0 };   // of anyone
+		std::atomic<std::uint64_t> promptsHidden{ 0 };  // of a stand-in
+
+		bool ActivateText(RE::TESNPC* a_base, RE::TESObjectREFR* a_ref, RE::BSString& a_text)
+		{
+			promptsAsked.fetch_add(1, std::memory_order_relaxed);
+			if (!PeaceRules::ShowsPrompt(IsStandIn(a_ref), true)) {
+				if (promptsHidden.fetch_add(1, std::memory_order_relaxed) == 0) {
+					logs::info("Peace: no prompt shown over stand-in {:08X}, the first", a_ref->GetFormID());
+				}
+				return false;
+			}
+			return originalActivateText(a_base, a_ref, a_text);
+		}
+
 		// Whether the engine's asking a_asker about a_other is turned away (PeaceRules::Refused); counted. Any thread.
 		bool Turned(Ask a_ask, const RE::Actor* a_asker, const RE::TESObjectREFR* a_other, bool a_friendsDeed = false)
 		{
@@ -373,6 +397,11 @@ namespace StandInPeace
 			originalCanAttack, "Peace", "actor's may-it-attack check", "a creature may still make a friend's stand-in its combat target; the sweep tells it to stop");
 		if (!hooked[static_cast<std::size_t>(Ask::kTarget)]) {
 			logs::warn("Peace: NPCs here may pick a friend's stand-in as a combat target; the sweep tells them to stop");
+		}
+		REL::Relocation<std::uintptr_t> person{ RE::VTABLE_TESNPC[0] };
+		promptHooked = HookSlot<ActivateTextFn>(person.address(), ACTIVATE_TEXT_INDEX, &ActivateText, originalActivateText, "person's activation prompt");
+		if (!promptHooked) {
+			logs::warn("Peace: a Pickpocket or Search prompt may show over a friend's stand-in (it does nothing)");
 		}
 	}
 
@@ -670,11 +699,12 @@ namespace StandInPeace
 		const auto last = lastAsk.load(std::memory_order_relaxed);
 		return std::format("peace hooks={}{} sweeps={} calmed={} givenUp={} targeting={} standInsFighting={} standInsStopped={} lastStandInStopped={:08X} book={} bookGivenUp={} "
 						   "foes={} foeAsksLet={} turnedOn={} lastTurnedOn={:08X} turnAsked={} turnNoStandIn={} turnNoFoe={} turnAlready={} turnsHeld={} turnsReplaced={} turnsReleased={} turnsFull={} turnNoFight={} "
-						   "lastAsker={:08X} lastAsk={} lastStandIn={:08X} lastCalmed={:08X} lastCalmedFrom={:08X} ghostSet={} noProcess={} bounty={}{}",
+						   "lastAsker={:08X} lastAsk={} lastStandIn={:08X} lastCalmed={:08X} lastCalmedFrom={:08X} ghostSet={} noProcess={} promptHooked={} promptsAsked={} promptsHidden={} bounty={}{}",
 			hooks, asks, sweeps, calmed, givenUp, targeting, standInsFighting, standInsStopped, lastStandInStopped, book.Size(), book.GivenUp(), foesNow,
 			foeAsksLet.load(std::memory_order_relaxed), turnedOn, lastTurnedOn, turnAsked, turnNoStandIn, turnNoFoe, turnAlready, turns.size(), turnsReplaced, turnsReleased, turnsFull, turnNoFight,
 			lastAsker.load(std::memory_order_relaxed),
 			last < ASKS ? PeaceRules::Name(static_cast<Ask>(last)) : std::string_view{ "none" }, lastStandIn.load(std::memory_order_relaxed), lastCalmed, lastCalmedFrom,
-			ghostSet.load(std::memory_order_relaxed), noProcess.load(std::memory_order_relaxed), Bounty(), RemotePlayers::Peace());
+			ghostSet.load(std::memory_order_relaxed), noProcess.load(std::memory_order_relaxed), promptHooked ? 1 : 0,
+			promptsAsked.load(std::memory_order_relaxed), promptsHidden.load(std::memory_order_relaxed), Bounty(), RemotePlayers::Peace());
 	}
 }

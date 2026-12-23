@@ -2435,8 +2435,8 @@ namespace RemotePlayers
 		// actor can talk to the player (+686770, AE 37469: its ExtraCanTalkToPlayer, else its race's allow-PC-dialogue
 		// flag, which every playable race has). So that is turned off on the stand-in itself, as Papyrus' AllowPCDialogue
 		// does (the engine's setter +1701C0, AE 11981; SE 11841; CommonLib's Actor::AllowPCDialogue writes the same extra): with
-		// it off and our player not sneaking, the game gives no prompt at all. Sneaking still shows "Pickpocket" (the
-		// race's flag, unless a teammate), which does nothing: the activation is blocked.
+		// it off and our player not sneaking, the game gives no prompt at all. Sneaking gives "Pickpocket" (the race's flag,
+		// unless a teammate) and a body "Search": StandInPeace's hook of GetActivateText gives none over a stand-in.
 		void BlockActivation(RE::Actor* a_actor)
 		{
 			a_actor->extraList.SetExtraFlags(static_cast<RE::ExtraFlags::Flag>(

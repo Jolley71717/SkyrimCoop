@@ -681,7 +681,7 @@ namespace DevCommands
 			return Allies::Command(a_args);
 		}
 
-		// playerhits [last | find]: what NPCs did to players by the one pipe (PlayerHits::Command).
+		// playerhits [last | find | skill <spell hex>]: what NPCs did to players by the one pipe (PlayerHits::Command).
 		std::string PlayerHitsCommand(std::string_view a_args)
 		{
 			return PlayerHits::Command(a_args);

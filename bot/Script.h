@@ -49,6 +49,8 @@
 //   dragonwait DAYS                   the next dragon may come in its game in DAYS days (DragonWait)
 //   dragonup HEX fly|ground|held|raised  the dragon HEX, which the bot runs (claim it first), is up and fights, or is held
 //                                     again; or one it does not run is let out by a mound there (DragonsUp)
+//   healsback SHARE                   from now on says of each heal another player puts on the bot that it restored SHARE of it
+//                                     (HealsRestored: 0 to 1; 0: says nothing, as it begins)
 //   clock WORLD WEATHER [HOUR]        says the session's clock from now on, as the clock's owner does: under WORLD's sky the
 //                                     weather is WEATHER. A friend's weather magic asked of it is its sky until let go
 //                                     (what the owner's game does: ClockRules::AskKeeper), printed each time
@@ -177,6 +179,7 @@ namespace BotScript
 		kDragonAttack,
 		kDragonWait,
 		kDragonUp,
+		kHealsBack,
 		kClock,
 		kAskWeather,
 		kEndWeather,
@@ -246,7 +249,7 @@ namespace BotScript
 		Verb               verb = Verb::kStand;
 		std::vector<Point> points;      // at, goto (one); path, loop (two or more... or one)
 		float              value = 0;   // earnxp: the XP; at: heading degrees; circle: radius; speed; face: degrees; jump: height; jumpevery: seconds; depth;
-		                                // hit: points; hitplayer, healplayer: magnitude; clock: hour; act, react: a stagger's size; blows: the right hand's; shoot: degrees up; drop: how far it is tempered
+		                                // hit: points; hitplayer, healplayer: magnitude; healsback: the share; clock: hour; act, react: a stagger's size; blows: the right hand's; shoot: degrees up; drop: how far it is tempered
 		float              way = 0;     // act, react: a stagger's way, a share of a turn; blows: the left hand's
 		std::string        event;       // act, react: the graph event
 		bool               on = false;  // ready, apart, sneak, sprint, draw, swim, face (off: facing the way it goes); rolllevel: rolls the session's way; takedrops, helpall, door; level: in the opening; act, react: a size is given;
@@ -782,6 +785,11 @@ namespace BotScript
 			}
 			a.on = a_words[2] == "fly";
 			a.index = a_words[2] == "held" ? 1 : a_words[2] == "raised" ? 2 : 0;
+		} else if (verb == "healsback") {
+			a.verb = Verb::kHealsBack;
+			if (n != 1 || !Float(a_words[1], a.value) || !(a.value >= 0.0f && a.value <= Protocol::MAX_HEAL_SHARE)) {
+				return bad("healsback SHARE (0 to 1)");
+			}
 		} else if (verb == "clock") {
 			a.verb = Verb::kClock;
 			a.value = 12.0f;

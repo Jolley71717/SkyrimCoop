@@ -223,6 +223,7 @@ namespace FormTranslate
 		case MT::kMyLevel:  // levels alone
 		case MT::kSessionLevel:
 		case MT::kModLook:  // names, no forms (common/ModLooks.h)
+		case MT::kHealsRestored:  // heals by their numbers
 			return false;
 		}
 		return false;  // a type this version does not know
