@@ -49,6 +49,8 @@ namespace PlayerHits
 
 	// Developer channel `playerhits`: sent (by NPCs we run to friends' stand-ins), spared (friendly fire), heard, applied,
 	// refused (and why), dupes, a copy's refused here, hits reported on stand-ins here; `playerhits last`; `playerhits find`:
-	// the lowest-id spell of the load order that is delivered to a target actor and takes health (the rig's).
+	// the lowest-id spell of the load order that is delivered to a target actor and takes health (the rig's); `playerhits
+	// skill <spell hex>`: the skill use the game's data gives a spell, and our player's Restoration XP. healsRose=, lastRose=:
+	// our heals of a friend whose health then rose (HealXpRules).
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }
