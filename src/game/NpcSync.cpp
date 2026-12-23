@@ -1000,12 +1000,14 @@ namespace NpcSync
 
 		std::mutex            heldLock;  // taken after copyLock, never before it
 		CopyHealth::HeldKills held;      // under heldLock: what is owed of the kills held here (KillHook)
+		std::unordered_map<RE::FormID, Clock::time_point> npcMoves;  // under heldLock: copies a kill move of an NPC we run killed here, not said yet
 
 		void TakeAwaySpawn(const Key& a_key, Copy& a_copy, std::string_view a_why)
 		{
 			if (a_copy.spawned && a_copy.actorId != 0) {
 				std::scoped_lock l{ heldLock };
 				held.Away(a_copy.actorId, { a_key.id, a_key.spawner });
+				npcMoves.erase(a_copy.actorId);  // its id may be the next copy's
 			}
 			const auto actor = a_copy.handle.get();
 			if (a_copy.spawned && actor && actor->GetFormID() == a_copy.actorId) {
@@ -2599,7 +2601,6 @@ namespace NpcSync
 		std::atomic<std::uint64_t>  scriptKillsRefused{ 0 };   // a friend's such kill of an NPC we run, essential here, refused
 		std::atomic<std::uint64_t>  killsLeftAlive{ 0 };       // a friend's killing blow on an NPC we run that left it alive here
 		std::atomic<std::uint64_t>  killsOutlived{ 0 };        // a friend's blow that killed their copy, less than the NPC's health here
-		std::unordered_map<RE::FormID, Clock::time_point> npcMoves;  // under heldLock: copies a kill move of an NPC we run killed here, not said yet
 		std::atomic<std::uint64_t>  standInMoves{ 0 };  // kill moves' kills of stand-ins, never dealt
 
 		void KillHook(RE::Actor* a_this, RE::Actor* a_attacker, float a_damage, bool a_sendEvent, bool a_ragdollInstant)
