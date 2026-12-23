@@ -1129,6 +1129,41 @@ TEST("copy health: our player is named for a copy's death once, as it comes, and
 		theirs.r.copy.Died();
 		CHECK(theirs.Frame(false) == 3u);
 	}
+	// Back in the session with a save in which it lives: who runs it comes first, and it is seen alive here before the list of
+	// the session's dead comes (NpcDeaths::full), some frames later.
+	for (const bool scan : { false, true }) {
+		for (const int frames : { 0, 1, 2, 5 }) {
+			Game back;
+			for (int i = 0; i < frames; ++i) {
+				CHECK(!back.Frame(i % 2 == 0));
+			}
+			back.r.copy.Died(true);
+			CHECK(back.Frame(scan) == 0u);
+			CHECK(!back.Frame(true));
+			// Raised in its runner's game since, and killed by our player there: theirs.
+			back.r.copy.Word(1.0f);
+			back.lives = true;
+			CHECK(!back.Frame(false));
+			CHECK(!back.Frame(true));
+			back.r.copy.Died();
+			CHECK(back.Frame(scan) == US);
+		}
+		// It waits for a kill move to end first: old all the same.
+		Game held;
+		CHECK(!held.Frame(false));
+		CHECK(!held.Frame(false));
+		held.r.copy.Died(true);
+		held.r.copy.Lived(++held.looks);
+		CHECK(held.r.Look({ .share = 0.1f, .inKillMove = true }).what == Do::kNothing);
+		CHECK(held.Frame(scan) == 0u);
+		// A friend's keeps their name.
+		Game theirs;
+		theirs.killer = 3;
+		CHECK(!theirs.Frame(false));
+		CHECK(!theirs.Frame(false));
+		theirs.r.copy.Died(true);
+		CHECK(theirs.Frame(false) == 3u);
+	}
 	// Waiting for a kill move to end or a body to fall, seen alive all along: still ours.
 	Game wait;
 	wait.r.copy.Word(1.0f);
@@ -2409,4 +2444,13 @@ TEST("copy health: nothing noted of the kills of one that is gone is the next on
 	CHECK(lifts.Kill(LATER, OTHER, std::span{ &OTHER, 1 }, t0));
 	CHECK(nobodys.Take(OTHER, t0));
 	CHECK(moves.contains(OTHER));
+}
+
+TEST("copy health: in the game, a death in the list of the session's dead a joiner gets is an old one")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto files = SourceTree::Code(*root, "src");
+	const auto has = [&](std::string_view a_text) { return std::ranges::any_of(files, [&](const auto& a_file) { return a_file.second.contains(a_text); }); };
+	CHECK(has("health[death.key].Died(a_msg.full);"));
 }
