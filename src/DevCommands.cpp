@@ -680,33 +680,52 @@ namespace DevCommands
 			return a_args.empty() ? SaveCheck::Command() : "error: usage: cansave";
 		}
 
-		// savenow <auto | quick | off>: asks the game for a save of its own making, by the queue it asks itself (+625850, ID 35769; SE
-		// +5897A0, 34859): an autosave (0xF0000040, as after a door) or a quicksave (0xF0000200, as F5). The game takes the queue
-		// on its main update (+625B90) and may still refuse. An autosave comes only while the game's bDisableAutoSave is off:
-		// auto turns it off, `savenow off` on again. It writes over the oldest of the player's own auto or quick saves: a test's
-		// own Saves folder only (the lanes see to that).
+		// savenow <auto | quick | menu | on | off>: asks the game for a save of its own making. auto and quick go by the queue the game
+		// asks itself (+625850, ID 35769; SE +5897A0, 34859): an autosave (0xF0000040, as after a door) or a quicksave (0xF0000200, as
+		// F5), taken on its main update (+625B90), which may still refuse. menu is what the pause menu's New Save does (+991430: type 2,
+		// no name). on lets the game make its own autosaves as our player travels (bDisableAutoSave off, bSaveOnTravel on: a test's ini has them
+		// the other way); auto lets one through too; off puts both back as they were. It writes over the oldest of the player's own auto
+		// or quick saves: a test's own Saves folder only (the lanes see to that).
 		std::string SaveNow(std::string_view a_args)
 		{
 			const auto manager = RE::BGSSaveLoadManager::GetSingleton();
 			const auto ini = RE::INISettingCollection::GetSingleton();
+			const auto prefs = RE::INIPrefSettingCollection::GetSingleton();
 			const auto disable = ini ? ini->GetSetting("bDisableAutoSave:SaveGame") : nullptr;
-			if (!manager || !disable) {
+			const auto travel = prefs ? prefs->GetSetting("bSaveOnTravel:MAIN") : nullptr;
+			if (!manager || !disable || !travel) {
 				return "error: the game's save manager or its settings are not there";
 			}
+			static std::optional<std::pair<bool, bool>> were;  // the two as they were before the first auto or on
 			if (a_args == "off") {
-				disable->data.b = true;
-				return "autosaves off";
+				if (were) {
+					disable->data.b = were->first;
+					travel->data.b = were->second;
+					were.reset();
+				}
+				return std::format("autosaves as they were: disabled={} travel={}", disable->data.b ? 1 : 0, travel->data.b ? 1 : 0);
 			}
-			if (a_args != "auto" && a_args != "quick") {
-				return "error: usage: savenow <auto | quick | off>";
+			if (a_args != "auto" && a_args != "quick" && a_args != "menu" && a_args != "on") {
+				return "error: usage: savenow <auto | quick | menu | on | off>";
 			}
 			if (!LocalPlayer::InWorld()) {
 				return "error: not in the world";
 			}
-			if (a_args == "auto") {
+			if (a_args == "auto" || a_args == "on") {
+				if (!were) {
+					were.emplace(disable->data.b, travel->data.b);
+				}
 				disable->data.b = false;
+				if (a_args == "on") {
+					travel->data.b = true;
+					return "autosaves on";
+				}
 			}
-			logs::info("Dev: {} asked of the game", a_args == "auto" ? "an autosave" : "a quicksave");
+			logs::info("Dev: a save of the game's own making asked for ({})", a_args);
+			if (a_args == "menu") {
+				using SaveFn = bool (*)(RE::BGSSaveLoadManager*, std::int32_t, std::uint32_t, const char*);
+				return reinterpret_cast<SaveFn>(REL::RelocationID(34818, 35727).address())(manager, 2, 0, nullptr) ? "saved" : "error: the game refused the save";  // +6227F0; SE +586DE0
+			}
 			using QueueFn = void (*)(RE::BGSSaveLoadManager*, std::uint32_t, void*, void*);
 			reinterpret_cast<QueueFn>(REL::RelocationID(34859, 35769).address())(manager, a_args == "auto" ? 0xF0000040 : 0xF0000200, nullptr, nullptr);  // +625850; SE +5897A0
 			return "asked";

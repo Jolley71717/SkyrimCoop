@@ -30,13 +30,19 @@ namespace SaveCall
 
 		std::uintptr_t Write(void* a_game, void* a_file)
 		{
-			++depth;
-			const auto result = next(a_game, a_file);
-			if (depth.load() == 1) {
-				After();
-			}
-			--depth;
-			return result;
+			// Whatever way the call ends: what was placed for it goes, and the next save starts as this one did.
+			struct Inner
+			{
+				Inner() { ++depth; }
+				~Inner()
+				{
+					if (depth.load() == 1) {
+						After();
+					}
+					--depth;
+				}
+			} inner;
+			return next(a_game, a_file);
 		}
 	}
 

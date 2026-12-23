@@ -211,7 +211,7 @@ public class FakeSkyrimGame
 		case "pickinfo":
 			if (w.Length != 2) { return "error: usage: pickinfo <refHex>"; }
 			return "ref=" + w[1] + " loaded3D=1 player=150 pick: target=" + (aim && looks >= 2 ? w[1] : "none") + " targetActor=none grab=none hit=(0,0,0)";
-		case "savenow": File.WriteAllText(Path.Combine(saves, "Quicksave0.ess"), "save"); return "asked";
+		case "savenow": if (c == "savenow off") { File.WriteAllText(Path.Combine(saves, "..", "savenow-off"), ""); return "autosaves as they were"; } File.WriteAllText(Path.Combine(saves, c == "savenow menu" ? "Save7_0A.ess" : "Quicksave0.ess"), "save"); return "asked";
 		case "console":
 			if (c == "console qqq" && process != null) { File.AppendAllText(skseLog, lastWords + "\n"); if (joined && goodbye != null) { Log("Session: ended, the game quits" + goodbye); } joined = false; crashed = true; File.WriteAllText(skseLog + ".end", ""); return "ran"; }
 			if (c == "console set WEEnabled to 0" && !stuckSwitch) { weOn = "0"; }
@@ -709,6 +709,17 @@ dev savenow quick
 wait 1
 "@
 	Test-Case 'a lane that quicksaves: the save moved aside' @($quick) 0 @('own save Quicksave0\.ess moved to .*skyrimcoop-fastlane-')
+	$off = Join-Path $saveDir '..\savenow-off'
+	if (-not $ReadOnly) { if (-not (Test-Path $off)) { $failed++; Write-Host 'FAIL  the autosaves were not put back at the end' -ForegroundColor Red } else { Remove-Item $off } }
+	$menu = Write-Lane 'menusave' @"
+title a lane that saves as the pause menu does
+step one
+need game
+expect engine 14 3d == 1
+dev savenow menu
+wait 1
+"@
+	Test-Case 'a lane that saves as the pause menu does: the save moved aside' @($menu) 0 @('own save Save7_0A\.ess moved to .*skyrimcoop-fastlane-')
 	if (-not $ReadOnly) { Set-Content -Path (Join-Path $saveDir 'Quicksave3.ess') -Value 'the user''s' }
 	Test-Case 'a lane that quicksaves, a quicksave there already: refused, exit 2' @($quick) 2 @('own name is there already \(Quicksave3\.ess\)') @('  PASS  ', 'server on')
 	if (-not $ReadOnly) { Remove-Item (Join-Path $saveDir 'Quicksave3.ess') }

@@ -4,6 +4,7 @@
 #include "FormTranslate.h"
 #include "ServerFixture.h"
 #include "game/DropRules.h"
+#include "game/Retire.h"
 
 #include <algorithm>
 #include <chrono>
@@ -439,6 +440,7 @@ TEST("drop store: a player who leaves takes their offers and their drops lying w
 	CHECK((gone[0] == DropGone{ mine, 0 }));
 	CHECK(store.OfferCount() == 0);
 	CHECK(!store.Find(offer));
+	CHECK(store.TakerOf(offer) == 1);  // its confirm may have been on its way
 	CHECK(store.Find(theirs));
 	CHECK(store.TakerOf(taken) == 1);
 	CHECK(store.TakerOf(mine) == 1);  // back with them: their record says so when they come back
@@ -932,15 +934,76 @@ TEST("a save holds our items lying in the session: only ours, only those out of 
 	CHECK(DropRules::InSave(true, record, lying, unconfirmed, 0).empty());  // in no session
 }
 
-TEST("a load keeps our items a save held anywhere but in the session they lie in, and never a copy")
+TEST("a load keeps our items a save held anywhere but in the session they lie in, and never a copy, enabled or not")
 {
 	using DropRules::AtLoad;
 	using DropRules::JudgeAtLoad;
-	CHECK(JudgeAtLoad(true, 0, 10) == AtLoad::kKeep);     // in no session
-	CHECK(JudgeAtLoad(true, 11, 10) == AtLoad::kKeep);    // in another
-	CHECK(JudgeAtLoad(true, 10, 10) == AtLoad::kRemove);  // in the same: the server knows who has it
-	CHECK(JudgeAtLoad(false, 0, 10) == AtLoad::kRemove);  // a copy, disabled before the save was written
-	CHECK(JudgeAtLoad(false, 10, 10) == AtLoad::kRemove);
+	CHECK(JudgeAtLoad(true, true, false, 0, 10) == AtLoad::kKeep);     // in no session
+	CHECK(JudgeAtLoad(true, true, false, 11, 10) == AtLoad::kKeep);    // in another
+	CHECK(JudgeAtLoad(true, true, false, 10, 10) == AtLoad::kRemove);  // in the same: the server knows who has it
+	CHECK(JudgeAtLoad(true, true, true, 0, 10) == AtLoad::kRemove);    // disabled: not as it was put into the save
+	CHECK(JudgeAtLoad(false, true, true, 0, 10) == AtLoad::kRemove);   // a copy
+	CHECK(JudgeAtLoad(false, true, false, 0, 10) == AtLoad::kRemove);  // a copy that went with its cell: enabled in the save
+	CHECK(JudgeAtLoad(false, true, false, 11, 10) == AtLoad::kRemove);
+	CHECK(JudgeAtLoad(true, false, false, 0, 10) == AtLoad::kNothing);
+	CHECK(JudgeAtLoad(false, false, false, 0, 10) == AtLoad::kNothing);
+}
+
+TEST("what the co-save names: ours are those after the entry that names nothing; a list without it, as 0.3.2 writes, has none")
+{
+	using DropRules::FirstOurs;
+	using DropRules::Named;
+	CHECK(FirstOurs({}) == 0);
+	const std::vector<Named> old{ { 0xFF000800, 0x1397E }, { 0xFF000801, 0xF } };
+	CHECK(FirstOurs(old) == old.size());
+	const std::vector<Named> both{ { 0xFF000800, 0x1397E }, { 0xFF000802, 0 }, DropRules::OURS_FROM_HERE, { 0xFF000801, 0xF } };  // the second's mod is gone
+	CHECK(FirstOurs(both) == 3);
+	CHECK(FirstOurs({ DropRules::OURS_FROM_HERE, { 0xFF000801, 0xF } }) == 1);
+}
+
+TEST("a copy gone with its cell is waited for while the game keeps its number, sent out when it is back, and never mistaken for what got its number since")
+{
+	Retire::Lost away{ 2 };
+	away.Add(0xFF000801, 0x5ACE4);
+	Retire::Lost::Facts now{ .idInUse = true };
+	const auto          look = [&](const Retire::Lost::Body&) { return Retire::Lost::Judge(now); };
+	CHECK(away.Returned(look).empty());
+	CHECK(away.All().size() == 1);  // named in each save made meanwhile
+	now = { .form = true, .idInUse = true, .ours = true };
+	CHECK(away.Returned(look).empty());  // made again, not in its cell yet
+	now.here = true;
+	CHECK(away.Returned(look) == std::vector<std::uint32_t>{ 0xFF000801 });
+	CHECK(away.All().empty());
+	away.Add(0xFF000801, 0x5ACE4);
+	now = { .form = true, .idInUse = true, .ours = false, .here = true };  // another thing's number now
+	CHECK(away.Returned(look).empty());
+	CHECK(away.All().empty());
+	away.Add(0xFF000801, 0x5ACE4);
+	now = {};  // the game let go of it
+	CHECK(away.Returned(look).empty());
+	CHECK(away.All().empty());
+	for (std::uint32_t id = 1; id <= 3; ++id) {
+		away.Add(0xFF000800 + id, 0x5ACE4);
+	}
+	CHECK(away.All().size() == 2);  // the bound it was made with
+	away.Forget(0xFF000803);
+	CHECK((away.All() == std::vector<Retire::Lost::Body>{ { 0xFF000802, 0x5ACE4 } }));
+}
+
+TEST("drop store: a drop whose confirm was on its way as its owner was cut off is remembered, and lies there again if their world lacks it")
+{
+	constexpr std::uint64_t S = 77;
+	DropStore               store;
+	const auto              id = store.Add(1, Item(10)).drop->dropId;
+	CHECK(store.Left(1).empty());  // it lay nowhere: nobody is told
+	CHECK(store.LyingCount() == 0);
+	// Their game gave it back to its world: theirs, and not laid down.
+	CHECK(store.Reconcile(1, DropRecord{ S, {}, {} }, S).returned.empty());
+	CHECK(store.LyingCount() == 0);
+	// They load the save made after their game took it out, in the same session: it is in no world, so it lies there.
+	const auto back = store.Reconcile(1, DropRecord{ S, { 10 }, {} }, S);
+	REQUIRE(back.returned.size() == 1);
+	CHECK(back.returned[0].dropId == id);
 }
 
 TEST("drop record: the items a save held are told from those a friend had taken, by their places, and come back alone")

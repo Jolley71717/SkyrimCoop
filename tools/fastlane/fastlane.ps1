@@ -305,7 +305,8 @@ $saveDir = if ($env:SKYRIMCOOP_SAVES) { $env:SKYRIMCOOP_SAVES } else { Join-Path
 # any other, whatever its capitals), nor when the folder cannot be looked at.
 $willSave = @($lines | ForEach-Object { if (($_.Words -join ' ') -match '^dc console save (SkyrimCoopLane\w*)$') { $Matches[1] } } | Select-Object -Unique)
 # `dev savenow auto|quick` has the game write its own Autosave or Quicksave over the oldest: only where there is none yet.
-$gameSaves = @($lines | ForEach-Object { if (($_.Words -join ' ') -match '^dc savenow (auto|quick)$') { "$($Matches[1])save" } } | Select-Object -Unique) -join '|'
+# `savenow on` has it autosave as our player travels, `savenow menu` write a save as the pause menu's New Save does.
+$gameSaves = @($lines | ForEach-Object { if (($_.Words -join ' ') -match '^dc savenow (auto|quick|on|menu)$') { switch ($Matches[1]) { 'on' { 'autosave' } 'menu' { 'save\d+_' } default { "$($_)save" } } } } | Select-Object -Unique) -join '|'
 if (($willSave.Count -or $gameSaves) -and -not $NoGame) {
 	$there = ''
 	try { $there = (@(Get-ChildItem -LiteralPath $saveDir -Recurse -Force -ErrorAction Stop | Where-Object { $willSave -contains ($_.Name -split '\.')[0] -or ($gameSaves -and $_.Name -match "^($gameSaves)") }) | ForEach-Object Name) -join ', '; if ($there) { $there = "a save of the lane's own name is there already ($there): move it away first" } }
@@ -841,6 +842,7 @@ try {
 	foreach ($b in $bots.Values) { $b.Run.Close() }
 	if ($joined) { [void](Dev 'session leave') }
 	if ($script:dev) { Restore-Encounters }
+	if ($gameSaves -and $gameUp) { [void](Dev 'savenow off') }  # whatever stopped the lane
 	$savesKept = $false
 	if ($gameSaves -and $gameUp) { $ownSaves += @(Get-ChildItem $saveDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "^($gameSaves)" } | ForEach-Object BaseName | Select-Object -Unique) }
 	foreach ($own in $ownSaves) {

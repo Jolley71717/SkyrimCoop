@@ -104,8 +104,6 @@ expect reply '^lying=1 .*base=0001397E count=1 health=1\.60 ench=00045D58 charge
 
 step inside
 need game
-bot taker --radius 900 --seconds 500 --do 100:takedrops:on -- a friend who takes what our player dropped, but only later
-wait until bot:taker 'welcomed as player ([0-9]+)' 15
 dev console player.additem 0005ACE5 3 -- set-up
 wait 1
 set STEEL 'drops drop 5ACE5 3' 'ref=([0-9A-F]{8})'
@@ -126,16 +124,19 @@ dev drops list
 expect reply 'base=0005ACE5 count=3 [^|]*copy=[0-9A-F]{8} blocked=1' -- loaded in the same session: it lies there
 dev drops made 5ACE5
 expect reply ' here=1 out=' -- and is there once, as the session's copy
-wait until bot:taker 'gone to player [0-9]+ \(ours\)' 120 -- the friend takes it, after the save
+bot taker --radius 900 --seconds 500 --do 5:takedrops:on -- a friend comes in after the save, and takes what our player dropped
+wait until bot:taker 'gone to player [0-9]+ \(ours\)' 60
 wait 3
 dev drops made 5ACE5
 expect reply ' here=0 out='
 dev console load SkyrimCoopLaneLiesC
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
-wait 10
+wait until game 'Drops: told the session' 30
+wait until game 'item.s. lie in the session' 15 -- the session has answered
+wait 3
 dev drops list
-expect reply '^lying=[0-9]+' -- the session has answered
+expect reply '^lying=0' -- the friend has it
 dev drops made 5ACE5
 expect reply ' here=0 out=' -- in the same session the friend has it, and nobody else
 dev drops count 5ACE5
@@ -226,6 +227,159 @@ dev use $OUT
 wait 2
 dev drops count 5AD99
 expect reply 'count=2$' -- and is in the saves made after, both of them
+
+step scripted
+need game
+dev console player.removeallitems -- set-up
+dev console player.additem 0010AA19 1 -- set-up: a silver sword, which has a script on it
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 3
+set SWORD 'drops drop 10AA19 1' 'ref=([0-9A-F]{8})'
+dev script $SWORD
+expect reply 'SilverSwordScript' -- its script is on it as it is dropped
+dev drops ref $SWORD
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $SWORD
+expect reply 'inworld=0'
+dev console save SkyrimCoopLaneLiesS
+wait until game 'Save: 1 item.s. of ours lying in the session are in this save' 10
+wait 4
+dev session leave
+wait 4
+set BLADE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0010AA19'
+dev drops ref $BLADE
+expect reply 'found=1'
+dev use $BLADE
+wait 4
+dev drops ref $BLADE
+expect reply 'found=0' -- out of memory
+dev console load SkyrimCoopLaneLiesS
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev drops made 10AA19
+expect reply ' here=1 out='
+set EDGE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0010AA19'
+dev script $EDGE
+expect reply 'SilverSwordScript' -- made while the game's scripts stood still for the save, it has its script
+dev use $EDGE
+wait 2
+dev drops count 10AA19
+expect reply 'count=1$'
+
+step outdoors
+need game
+dev console coc RiverwoodBridge -- set-up: out of doors
+wait 8
+expect engine 14 3d == 1 60
+dev console player.removeallitems -- set-up
+dev console player.additem 0005AD93 2
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 3
+set HX 'where' 'pos=\(([-0-9.]+),'
+set HZ 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+set OPEN 'drops drop 5AD93 2' 'ref=([0-9A-F]{8})'
+dev drops ref $OPEN
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $OPEN
+expect reply 'inworld=0'
+dev console player.setpos x ${HX+900} -- some way off, the item's place still loaded
+dev console player.setpos z ${HZ+300}
+wait 5
+dev console save SkyrimCoopLaneLiesK
+wait until game 'Save: 1 item.s. of ours lying in the session are in this save' 10
+wait 4
+dev session leave
+wait 4
+set WAS 'pickups near 3000' 'ref=([0-9A-F]{8}) base=0005AD93'
+dev drops ref $WAS
+expect reply 'found=1'
+dev use $WAS
+wait 4
+dev drops ref $WAS
+expect reply 'found=0' -- out of memory
+dev console load SkyrimCoopLaneLiesK
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev drops made 5AD93
+expect reply ' here=1 out='
+set SPOT 'pickups near 3000' 'ref=([0-9A-F]{8}) base=0005AD93 [^|]*dist=(?:[6-9][0-9]{2}|[12][0-9]{3})(?![0-9])' -- where it lay, not at our player's feet
+dev use $SPOT
+wait 2
+dev drops count 5AD93
+expect reply 'count=2$'
+
+step travel
+need game
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 3
+set TRIP 'drops drop 5AD93 2' 'ref=([0-9A-F]{8})'
+dev drops ref $TRIP
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $TRIP
+expect reply 'inworld=0'
+dev drops made 5AD93
+expect reply ' here=1 out=' -- the session's copy
+dev savenow on
+dev travel go 16232 -- the game's own fast travel, far from it
+wait until game 'Save: saving .Autosave' 60 -- the game's own autosave as our player travels
+wait until game 'Save: 1 item.s. of ours lying in the session are in this save' 10
+dev savenow off
+wait 8
+expect engine 14 3d == 1 60
+expect engine 14 x < 9000 -- our player is far off
+dev drops list
+expect reply 'base=0005AD93 count=2 .*copy=none' -- it lies where it was dropped
+dev console save SkyrimCoopLaneLiesL
+wait until game 'Save: 1 item.s. of ours lying in the session are in this save' 10
+wait 4
+dev travel go 162A4 -- back
+wait 12
+dev console coc RiverwoodBridge
+wait 8
+expect engine 14 3d == 1 60
+dev drops
+dev drops made 5AD93
+expect reply ' here=1 out=' -- the session's copy, and not the one from before beside it
+
+step alone
+need game
+dev session leave
+wait 4
+set MINE2 'pickups near 7000' 'ref=([0-9A-F]{8}) base=0005AD93'
+dev drops ref $MINE2
+expect reply 'found=1'
+dev use $MINE2
+wait 4
+dev drops ref $MINE2
+expect reply 'found=0' -- out of memory
+dev console load SkyrimCoopLaneLiesL
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+set NEAR 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005AD93' -- at our player's feet
+dev use $NEAR
+wait 3
+dev drops count 5AD93
+expect reply 'count=2$'
+dev travel go 162A4
+wait 12
+dev console coc RiverwoodBridge -- where it first lay
+wait 8
+expect engine 14 3d == 1 60
+dev drops
+dev drops made 5AD93
+expect reply ' here=0 out=' -- nothing of it stands there still
+dev console coc WarehouseBookshelves -- set-up for the next step
+wait 8
+expect engine 14 3d == 1 60
 
 step many
 need game
@@ -393,7 +547,10 @@ dev savenow auto -- as after a door
 wait until game 'Save: saving .Autosave' 15
 wait 5
 dev savenow off
+dev savenow menu -- as the pause menu's New Save
+wait until game 'Save: 50 item.s. of ours lying in the session are in this save' 15
+wait 4
 dev drops
-expect reply ' lying=50 .* graveyard=0 .* inSaves=12[0-9]{2} ' -- fifty in each of the twenty-four saves of these two steps
+expect reply ' lying=50 .* graveyard=0 .* inSaves=12[0-9]{2} ' -- fifty in each of the twenty-five saves of these two steps
 dev session leave
 wait 3

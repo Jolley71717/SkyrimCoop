@@ -839,19 +839,36 @@ namespace DropRules
 		return items;
 	}
 
-	// What a load does with a reference its co-save names. The list has two kinds: the session's copies, disabled before the
-	// save was written, and our own items lying in the session (InSave), in the world as it was written. A game of 0.3.2 or
-	// older removes both.
+	// What the co-save names, as pairs of a reference and its base: first the session's copies, then OURS_FROM_HERE if there are
+	// any of ours, then our own items put into the save (InSave). That entry names no reference (none has ID 0), so a game of 0.3.2
+	// or older passes over it, and removes both kinds. A copy can't be told by being disabled: one that went with its cell when
+	// it unloaded (Retire::Lost) is in the save as it was, enabled.
+	using Named = std::pair<std::uint32_t, std::uint32_t>;
+	inline constexpr Named OURS_FROM_HERE{ 0, 0 };
+
+	// Where ours begin in the list; its size: none are ours (a save of 0.3.2 or older too).
+	[[nodiscard]] inline std::size_t FirstOurs(const std::vector<Named>& a_named)
+	{
+		const auto it = std::ranges::find(a_named, OURS_FROM_HERE);
+		return it == a_named.end() ? a_named.size() : static_cast<std::size_t>(it - a_named.begin()) + 1;
+	}
+
+	// What a load does with one the list names.
 	enum class AtLoad : std::uint8_t
 	{
-		kRemove,  // a copy; or our item, loaded in the very session it lies in: the server knows who has it now
-		kKeep,    // our item, loaded anywhere else: ours again, whoever took it since (nothing lost goes before never doubled)
+		kNothing,  // not in this world
+		kRemove,   // a copy; or our item, loaded in the very session it lies in: the server knows who has it now
+		kKeep,     // our item, loaded anywhere else: ours again, whoever took it since (nothing lost goes before never doubled)
 	};
 
-	// a_inWorld: the reference is enabled. a_session: the session we are in (0: none). a_saved: Record::Newest of the save.
-	[[nodiscard]] constexpr AtLoad JudgeAtLoad(bool a_inWorld, std::uint64_t a_session, std::uint64_t a_saved)
+	// a_ours: it is named after OURS_FROM_HERE. a_there: the world has it (or keeps it for a cell not loaded). a_disabled: it is there
+	// and disabled. a_session: the session we are in (0: none). a_saved: Record::Newest of the save.
+	[[nodiscard]] constexpr AtLoad JudgeAtLoad(bool a_ours, bool a_there, bool a_disabled, std::uint64_t a_session, std::uint64_t a_saved)
 	{
-		return a_inWorld && (a_session == 0 || a_session != a_saved) ? AtLoad::kKeep : AtLoad::kRemove;
+		if (!a_there) {
+			return AtLoad::kNothing;
+		}
+		return a_ours && !a_disabled && (a_session == 0 || a_session != a_saved) ? AtLoad::kKeep : AtLoad::kRemove;
 	}
 
 	// ---- an offer heard ---------------------------------------------------------------------------------------------------

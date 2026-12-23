@@ -3,7 +3,10 @@
 #include <cstdint>
 
 // The game's own call that writes the world into a save: BGSSaveLoadManager's Save (+6227F0, ID 35727; SE +586DE0,
-// 34818) calls BGSSaveLoadGame's (+618260, ID 35599; SE +57CCC0, 34676) at +622AA3 (SE +586F6B), and nowhere else. By
+// 34818) calls BGSSaveLoadGame's (+618260, ID 35599; SE +57CCC0, 34676) at +622AA3 (SE +586F6B), and nowhere else on
+// 1.7.104; 1.5.97 has a second caller, +5875F0 (ID 34823, at +587728), for the queue's 0xF0000080 and 0xF0000800, a script's
+// save among them by the look of it. No kSaveGame is known to come from there, so nothing is placed for it: a save made that way is
+// as in 0.3.2. By
 // then the save is certain (the refusals, "You cannot save right now", come first and return), and scripts, pathing and the job
 // threads are paused; the world is read and written there, on the main thread, with no frame drawn in between. What it
 // wrote is in memory as it returns: a quick or an autosave goes to the disk after it. SKSE hooks the same call to send its
