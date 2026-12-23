@@ -36,7 +36,9 @@ Irkngthand04 000466CB - -
 Avanchnzel03 0004C6DD - -
 HobsFallCave01 0001525F - -
 Valthume02 000336FB - -
+ccKRTSSE001QPInterior01 01002FD6 - -
 ccKRTSSE001QPInterior03 01002FD4 - -
+FalkreathWatchtowerExterior 00009BFD 0000003C -9,-18
 '
 place_row() { awk -v n="$1" 'NF == 4 && tolower($1) == tolower(n) { print $2, $3, $4; exit }' <<<"$PLACES"; }
 # is_at <cell> <where reply>: 0 when that player is there: in that interior, or outside in its worldspace on the cell or one next

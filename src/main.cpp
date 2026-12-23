@@ -31,15 +31,18 @@
 #include "game/PathTo.h"
 #include "game/PlayerActions.h"
 #include "game/PlayerHits.h"
+#include "game/QuitCrosshair.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
 #include "game/ControlsBack.h"
+#include "game/WayBack.h"
 #include "game/Downed.h"
 #include "game/Pairs.h"
 #include "game/Reactions.h"
 #include "game/Knocks.h"
 #include "game/Party.h"
+#include "game/SaveCall.h"
 #include "game/SaveGuard.h"
 #include "game/Shots.h"
 #include "game/StandInPeace.h"
@@ -173,6 +176,7 @@ namespace
 		Pairs::ForgetWorld();
 		Downed::ForgetWorld();
 		ControlsBack::ForgetWorld();
+		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		LooseObjects::ForgetWorld();
 		Bodies::ForgetWorld();
@@ -182,8 +186,8 @@ namespace
 		RemotePlayers::ForgetStandIns();
 		Conversations::BeforeLoad();
 		WorldObjects::AfterLoad();
-		QuestSync::AfterLoad();
-		QuestRewards::AfterLoad();
+		QuestSync::AfterLoad(true);
+		QuestRewards::AfterLoad(true);
 		WorldClock::AfterLoad();
 		Conversations::AfterLoad();
 		LootSync::AfterLoad();
@@ -226,6 +230,7 @@ namespace
 		Session::Quit();
 		RunInBackground();  // out of the session: the player's own setting back (with the developer channel on it stays on)
 		Log::Flush();  // info and up are written at once; a debug line would wait for the end, where nothing of ours runs (PluginEntry.cpp)
+		QuitCrosshair::LetGo();  // while the game still has its data. Last: SKSE tells every plugin that nobody is there
 	}
 
 	// About once a frame on the main thread (GameThread). Steam first, so a friend's first message is let in
@@ -257,6 +262,8 @@ namespace
 		Session::Frame();
 		GameThread::Stage("ControlsBack::Frame");
 		ControlsBack::Frame();  // in a session or not
+		GameThread::Stage("WayBack::Frame");
+		WayBack::Frame();
 		GameThread::Stage("RemotePlayers::TendGraveyard");
 		RemotePlayers::TendGraveyard();  // after the session's frame: a stand-in it took away is disabled in this tick
 		GameThread::Stage("RunInBackground");
@@ -347,6 +354,7 @@ namespace
 		FriendMarkers::Install();  // friends on the compass and the maps, their names over their heads (says why if not)
 		TravelTogether::Install();  // the key that follows a friend's fast travel (says why if not)
 		SaveGuard::Install();  // a death loads only a save of the character playing (says why if not)
+		SaveCall::Install(DropSync::AfterSave);  // our items lying in a session are in our saves (says why if not)
 		LocalPlayer::NoteDefaultName();
 		NoFirstRunPrompts();
 		HelpBoxes::Frame();  // the rig only: no tutorial box
@@ -399,6 +407,7 @@ namespace
 			Pairs::ForgetWorld();
 			Downed::ForgetWorld();
 			ControlsBack::ForgetWorld();
+			WayBack::ForgetWorld();
 			Knocks::ForgetWorld();
 			LooseObjects::ForgetWorld();
 			Bodies::ForgetWorld();
@@ -418,12 +427,12 @@ namespace
 			logs::info("Load: {}", a_msg->data ? "done" : "failed");
 			RemotePlayers::AfterLoad();  // any stand-in the save brought back goes
 			WorldObjects::AfterLoad();   // the loaded world's doors are the save's: the session's words are asked for again
-			QuestSync::AfterLoad();      // ... and its quests: the host says them again, a friend asks for the session's
-			QuestRewards::AfterLoad();   // ... and its quest rewards: what our player got before is of another world
+			QuestSync::AfterLoad(a_msg->data != nullptr);  // ... and its quests: the host says them again, a friend asks for the session's
+			QuestRewards::AfterLoad(a_msg->data != nullptr);  // ... and its quest rewards: what our player got before is of another world
 			WorldClock::AfterLoad();     // ... and its clock: the save's day count and timescale, lined up with the owner's again
 			Conversations::AfterLoad();  // ... and our conversation, read afresh
 			LootSync::AfterLoad(a_msg->data != nullptr);  // ... and its loot: the save's ledger, the session's moves it lacks asked for
-			DropSync::AfterLoad();       // ... and its dropped items: the save's record, told to the session
+			DropSync::AfterLoad(a_msg->data != nullptr);  // ... and its dropped items: the save's record, told to the session
 			MapShare::AfterLoad();       // what the session found goes on the loaded save's map
 			Pickups::AfterLoad();        // ... and what players took from the world: the session's asked for again
 			Traps::AfterLoad();          // ... and its traps: the session's words asked for again
@@ -447,7 +456,7 @@ namespace
 			WorldObjects::BeforeSave();  // what was lent to a stand-in for a friend's use is taken back first
 			RemotePlayers::BeforeSave();
 			WorldClock::BeforeSave();  // ... and our own timescale goes into it, not the session's
-			DropSync::BeforeSave();    // ... and no copy of a dropped item is in it
+			DropSync::BeforeSave();    // ... and no copy of a dropped item is in it, but our own items lying in the session are
 			break;
 		case SKSE::MessagingInterface::kDeleteGame:
 			logs::debug("Save: \"{}\" was deleted", MessageText(a_msg));
@@ -482,6 +491,8 @@ namespace
 				LootSync::ReadCoSave(a_intf, version, length);
 			} else if (type == DropSync::COSAVE_DROPS) {
 				DropSync::ReadCoSave(a_intf, version, length);
+			} else if (type == DropSync::COSAVE_OWED) {
+				DropSync::ReadOwed(a_intf, version, length);
 			} else if (type == QuestSync::COSAVE_RUNS) {
 				QuestSync::ReadCoSave(a_intf, version, length);
 			} else {
@@ -497,6 +508,7 @@ namespace
 		Pairs::ForgetWorld();
 		Downed::ForgetWorld();
 		ControlsBack::ForgetWorld();
+		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		LooseObjects::ForgetWorld();
 		Bodies::ForgetWorld();
@@ -562,7 +574,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 322 bytes today: RemotePlayers' 33 and 34 bytes, NpcSync's 33, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, FaceHook's two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame, update and shutdown calls 14 each, TextureRelease's branch 14, PathGuard's call 14; the hooks of tables
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 378 bytes today: Pairs' three calls of 14, RemotePlayers' 33 and 34 bytes, NpcSync's 33, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, FaceHook's two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame, update and shutdown calls 14 each, TextureRelease's branch 14, PathGuard's call 14, SaveCall's call 14; the hooks of tables
 	// need none). Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(512);

@@ -3,13 +3,19 @@
 #include "DropStore.h"
 #include "FormTranslate.h"
 #include "ServerFixture.h"
+#include "SourceTree.h"
 #include "game/DropRules.h"
+#include "game/Retire.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <cstring>
+#include <format>
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -439,6 +445,7 @@ TEST("drop store: a player who leaves takes their offers and their drops lying w
 	CHECK((gone[0] == DropGone{ mine, 0 }));
 	CHECK(store.OfferCount() == 0);
 	CHECK(!store.Find(offer));
+	CHECK(store.TakerOf(offer) == 1);  // its confirm may have been on its way
 	CHECK(store.Find(theirs));
 	CHECK(store.TakerOf(taken) == 1);
 	CHECK(store.TakerOf(mine) == 1);  // back with them: their record says so when they come back
@@ -901,6 +908,178 @@ TEST("drop record: kept per session, the newest last; nothing kept outside a ses
 	CHECK((many.ForSession() == DropRecord{ 1, {}, {} }));
 }
 
+TEST("a save holds our items lying in the session: only ours, only those out of our world, the unconfirmed too, and none when they could not be taken out after")
+{
+	DropRules::Lying       lying;
+	DropRules::Unconfirmed unconfirmed;
+	Record                 record;
+	const auto             item = [](std::uint32_t a_id, std::uint32_t a_owner, std::uint64_t a_nonce) {
+        DroppedItem drop;
+        drop.dropId = a_id;
+        drop.ownerId = a_owner;
+        drop.nonce = a_nonce;
+        drop.base = 0x1397E;
+        drop.count = 1;
+        return drop;
+	};
+	record.Bind(10);
+	lying.Placed(item(1, 5, 100));
+	record.Made(100);
+	lying.Placed(item(2, 6, 200));  // a friend's
+	lying.Placed(item(3, 5, 300));  // ours by the server's book, but it never left this world (a load before the drop)
+	CHECK(unconfirmed.Swapped(item(4, 5, 400)));
+	record.Made(400);
+	CHECK(unconfirmed.Swapped(item(1, 5, 100)));  // heard lying already: once
+	const auto held = DropRules::InSave(true, record, lying, unconfirmed, 5);
+	CHECK(held.size() == 2);
+	CHECK(held.front().dropId == 1);
+	CHECK(held.back().dropId == 4);
+	// The game's call was not found where it was read, or another plugin's hook is around ours: the save as it was before.
+	CHECK(DropRules::InSave(false, record, lying, unconfirmed, 5).empty());
+	CHECK(DropRules::InSave(true, record, lying, unconfirmed, 0).empty());  // in no session
+}
+
+TEST("a load keeps our items a save held anywhere but in the session they lie in, and never a copy, enabled or not")
+{
+	using DropRules::AtLoad;
+	using DropRules::JudgeAtLoad;
+	CHECK(JudgeAtLoad(true, true, false, 0, 10) == AtLoad::kKeep);     // in no session
+	CHECK(JudgeAtLoad(true, true, false, 11, 10) == AtLoad::kKeep);    // in another
+	CHECK(JudgeAtLoad(true, true, false, 10, 10) == AtLoad::kRemove);  // in the same: the server knows who has it
+	CHECK(JudgeAtLoad(true, true, true, 0, 10) == AtLoad::kRemove);    // disabled: not as it was put into the save
+	CHECK(JudgeAtLoad(false, true, true, 0, 10) == AtLoad::kRemove);   // a copy
+	CHECK(JudgeAtLoad(false, true, false, 0, 10) == AtLoad::kRemove);  // a copy that went with its cell: enabled in the save
+	CHECK(JudgeAtLoad(false, true, false, 11, 10) == AtLoad::kRemove);
+	CHECK(JudgeAtLoad(true, false, false, 0, 10) == AtLoad::kNothing);
+	CHECK(JudgeAtLoad(false, false, false, 0, 10) == AtLoad::kNothing);
+}
+
+TEST("what the co-save names: ours are those after the entry that names nothing; a list without it, as 0.3.2 writes, has none")
+{
+	using DropRules::FirstOurs;
+	using DropRules::Named;
+	CHECK(FirstOurs({}) == 0);
+	const std::vector<Named> old{ { 0xFF000800, 0x1397E }, { 0xFF000801, 0xF } };
+	CHECK(FirstOurs(old) == old.size());
+	const std::vector<Named> both{ { 0xFF000800, 0x1397E }, { 0xFF000802, 0 }, DropRules::OURS_FROM_HERE, { 0xFF000801, 0xF } };  // the second's mod is gone
+	CHECK(FirstOurs(both) == 3);
+	CHECK(FirstOurs({ DropRules::OURS_FROM_HERE, { 0xFF000801, 0xF } }) == 1);
+}
+
+TEST("a copy gone with its cell is waited for while the game keeps its number, sent out when it is back, and never mistaken for what got its number since")
+{
+	Retire::Lost away{ 2 };
+	away.Add(0xFF000801, 0x5ACE4);
+	Retire::Lost::Facts now{ .idInUse = true };
+	const auto          look = [&](const Retire::Lost::Body&) { return Retire::Lost::Judge(now); };
+	CHECK(away.Returned(look).empty());
+	CHECK(away.All().size() == 1);  // named in each save made meanwhile
+	now = { .form = true, .idInUse = true, .ours = true };
+	CHECK(away.Returned(look).empty());  // made again, not in its cell yet
+	now.here = true;
+	CHECK(away.Returned(look) == std::vector<std::uint32_t>{ 0xFF000801 });
+	CHECK(away.All().empty());
+	away.Add(0xFF000801, 0x5ACE4);
+	now = { .form = true, .idInUse = true, .ours = false, .here = true };  // another thing's number now
+	CHECK(away.Returned(look).empty());
+	CHECK(away.All().empty());
+	away.Add(0xFF000801, 0x5ACE4);
+	now = {};  // the game let go of it
+	CHECK(away.Returned(look).empty());
+	CHECK(away.All().empty());
+	for (std::uint32_t id = 1; id <= 3; ++id) {
+		away.Add(0xFF000800 + id, 0x5ACE4);
+	}
+	CHECK(away.All().size() == 2);  // the bound it was made with
+	away.Forget(0xFF000803);
+	CHECK((away.All() == std::vector<Retire::Lost::Body>{ { 0xFF000802, 0x5ACE4 } }));
+}
+
+TEST("drop store: a drop whose confirm was on its way as its owner was cut off is remembered, and lies there again if their world lacks it")
+{
+	constexpr std::uint64_t S = 77;
+	DropStore               store;
+	const auto              id = store.Add(1, Item(10)).drop->dropId;
+	CHECK(store.Left(1).empty());  // it lay nowhere: nobody is told
+	CHECK(store.LyingCount() == 0);
+	// Their game gave it back to its world: theirs, and not laid down.
+	CHECK(store.Reconcile(1, DropRecord{ S, {}, {} }, S).returned.empty());
+	CHECK(store.LyingCount() == 0);
+	// They load the save made after their game took it out, in the same session: it is in no world, so it lies there.
+	const auto back = store.Reconcile(1, DropRecord{ S, { 10 }, {} }, S);
+	REQUIRE(back.returned.size() == 1);
+	CHECK(back.returned[0].dropId == id);
+}
+
+TEST("drop record: the items a save held are told from those a friend had taken, by their places, and come back alone")
+{
+	Record record;
+	record.Bind(9);
+	record.Made(1);
+	record.Bind(10);
+	for (std::uint64_t nonce = 100; nonce < 105; ++nonce) {
+		record.Made(nonce);
+	}
+	CHECK(record.Newest() == 10);
+	record.HeldBySave({ 103, 101, 999 });  // 100, 102 and 104 a friend had; 999 is no drop of ours
+	CHECK((record.ForSession() == DropRecord{ 10, { 100, 102, 104, 103, 101 }, {} }));
+	Record loaded;
+	CHECK(loaded.Load(record.Save()));
+	CHECK(loaded.Newest() == 10);
+	Record one;
+	CHECK(one.Load(record.Save()));
+	loaded.NewestBack({ 1, 0, 77 });  // both are in the loaded world; a place the record lacks is nothing
+	loaded.Bind(10);
+	CHECK((loaded.ForSession() == DropRecord{ 10, { 100, 102, 104 }, {} }));
+	loaded.Bind(9);
+	CHECK((loaded.ForSession() == DropRecord{ 9, { 1 }, {} }));  // the session before is left as it was
+	one.NewestBack({ 1 });  // 103 alone came back
+	one.Bind(10);
+	CHECK((one.ForSession() == DropRecord{ 10, { 100, 102, 104, 101 }, {} }));
+	Record none;
+	none.NewestBack({ 0 });
+	CHECK(none.Newest() == 0);
+}
+
+TEST("an item a save held, loaded outside its session and joined again, is ours alone; one a friend had before the save is still theirs")
+{
+	constexpr std::uint64_t S = 77;
+	DropStore               store;
+	Record                  world;
+	world.Bind(S);
+	const auto kept = store.Add(1, Item(10)).drop->dropId;
+	const auto given = store.Add(1, Item(11)).drop->dropId;
+	(void)store.Confirm(1, kept);
+	(void)store.Confirm(1, given);
+	world.Made(10);
+	world.Made(11);
+	(void)store.Take(2, given);  // a friend has the second before the save
+	world.HeldBySave({ 10 });
+	const auto save = world.Save();
+	(void)store.Left(1);
+	Record loaded;
+	CHECK(loaded.Load(save));
+	loaded.NewestBack({ 0 });  // the first is in our world by the load
+	loaded.Bind(S);
+	auto result = store.Reconcile(1, loaded.ForSession(), S);
+	CHECK(result.returned.empty());  // not laid down again beside ours
+	CHECK(result.dupRisk == 0);      // and the second is known to be out of our world
+	CHECK(store.LyingCount() == 0);
+	// The friend loads a save from before they took the second: it lies there again, and our world does not claim it.
+	result = store.Reconcile(2, DropRecord{ S, {}, {} }, S);
+	REQUIRE(result.returned.size() == 1);
+	result = store.Reconcile(1, loaded.ForSession(), S);
+	CHECK(result.withdrawn.empty());
+	CHECK(store.Find(given));
+	// The same save loaded in the session itself: our game removes its own, and the server lays the first down again.
+	Record inside;
+	CHECK(inside.Load(save));
+	inside.Bind(S);
+	result = store.Reconcile(1, inside.ForSession(), S);
+	REQUIRE(result.returned.size() == 1);
+	CHECK(result.returned[0].dropId == kept);
+}
+
 TEST("drop record: an item given back after we left is unmade in the session it left in, so a rejoin or a later save does not lay it down again")
 {
 	constexpr std::uint64_t S = 0x5E55;
@@ -1266,4 +1445,239 @@ TEST("drop naming: at most MAX_EVENTS wait; past MAX_CALLS the oldest call goes;
 	CHECK(naming.Calls() == 0);
 	naming.AddCall(0xFF002000, GOLD, 1, T0);
 	CHECK(naming.Calls() == 0);
+}
+
+// An item of ours put back into our world (a save, or leaving) goes where it lay. The way before put it by our player when that
+// was far: inside their body, from where the physics threw it down the slope, once 2,278 units off.
+TEST("drop placing: ours go where they lay, however far: a slope, a wall, an edge, water; else the pack")
+{
+	Protocol::DroppedItem item;
+	item.worldspace = 0x3C;
+	struct Spot
+	{
+		float x, y, z;
+	};
+	for (const auto& at : { Spot{ 3121.9f, -40630.7f, 4206.2f }, Spot{ 0.0f, 0.0f, 0.0f }, Spot{ -64427.9f, 103443.2f, -8311.7f }, Spot{ 22545.2f, -37896.3f, -79.3f } }) {
+		item.x = at.x;
+		item.y = at.y;
+		item.z = at.z;
+		CHECK(DropRules::HomeOf(item, false, true) == DropRules::Home::kSpot);
+		CHECK(DropRules::HomeOf(item, false, false) == DropRules::Home::kPack);  // a world this game lacks
+	}
+	item.cell = 0x165B5;
+	item.worldspace = 0;
+	CHECK(DropRules::HomeOf(item, true, false) == DropRules::Home::kSpot);
+	CHECK(DropRules::HomeOf(item, false, false) == DropRules::Home::kPack);  // no such interior
+	item.cell = 0;
+	CHECK(DropRules::HomeOf(item, false, true) == DropRules::Home::kPack);  // it names no place
+	item.worldspace = 0x3C;
+	item.z = std::numeric_limits<float>::quiet_NaN();
+	CHECK(DropRules::HomeOf(item, false, true) == DropRules::Home::kPack);
+}
+
+TEST("drop placing: one the co-save keeps whole comes back anywhere but in the session it lies in")
+{
+	CHECK(DropRules::OwedAtLoad(0, 7));
+	CHECK(DropRules::OwedAtLoad(8, 7));
+	CHECK(!DropRules::OwedAtLoad(7, 7));
+	// The same answer as for those that lie in the save's world, so neither way loses or doubles one.
+	for (const std::uint64_t session : { 0, 7, 8 }) {
+		CHECK(DropRules::OwedAtLoad(session, 7) == (DropRules::JudgeAtLoad(true, true, false, session, 7) == DropRules::AtLoad::kKeep));
+	}
+}
+
+// The co-save keeps an item whole as the wire writes it, and a save outlives a protocol: whoever changes this layout has to
+// raise DropSync::COSAVE_OWED_VERSION and go on reading the old one.
+TEST("drop placing: the layout an item is kept in by a save has not changed")
+{
+	Protocol::DroppedItem item;
+	item.nonce = 0x0102030405060708;
+	item.base = 0x1397E;
+	item.health = 1.5f;
+	item.enchantment = 0x45D58;
+	item.enchantmentMax = 800;
+	item.charge = 600.0f;
+	item.poison = 0x73F31;
+	item.poisonCount = 2;
+	item.name = "Gift";
+	item.cell = 0x165B5;
+	item.worldspace = 0x3C;
+	item.x = 1.0f;
+	item.y = 2.0f;
+	item.z = -8.0f;
+	item.angle = 3.0f;
+	const auto bytes = Protocol::Encode(item, Protocol::MessageType::kReportDrop);
+	REQUIRE(bytes.size() == 73);  // the message's number, 67 bytes of numbers, the name's length and the name
+	CHECK(bytes[9] == 0x08);    // the nonce
+	CHECK(bytes[17] == 0x7E);   // the base
+	CHECK(bytes[27] == 0x58);   // the enchantment
+	CHECK(bytes[31] == 0x20);   // the charge it holds at most
+	CHECK(bytes[44] == 4);      // the name's length
+	CHECK(bytes[37] == 0x31);   // the poison
+	CHECK(bytes[41] == 2);      // ... and its hits
+	CHECK(bytes[49] == 0xB5);   // the cell
+	CHECK(bytes[53] == 0x3C);   // the world
+	const auto number = [&](std::size_t a_at) {
+		float value = 0;
+		std::memcpy(&value, bytes.data() + a_at, sizeof(value));
+		return value;
+	};
+	CHECK(number(23) == 1.5f);    // the temper
+	CHECK(number(33) == 600.0f);  // the charge left
+	CHECK(number(57) == 1.0f);    // x
+	CHECK(number(61) == 2.0f);    // y
+	CHECK(number(65) == -8.0f);   // z
+	CHECK(number(69) == 3.0f);    // the heading
+	const auto back = Protocol::DecodeDroppedItem(bytes);
+	REQUIRE(back);
+	CHECK(*back == item);
+}
+
+// That code runs only in the game (the lane dropslope sees it there), so here it is held where it is written.
+TEST("drop placing: one function for a save, for leaving and for copies, and it never asks for our player's place")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/DropSync.cpp"));
+	const auto body = [&](std::string_view a_head) {
+		const auto from = code.find(a_head);
+		const auto to = from == std::string::npos ? from : code.find("\n\t\t}\n", from);
+		return to == std::string::npos ? std::string{} : code.substr(from, to - from);
+	};
+	const auto place = body("RE::TESObjectREFR* PlaceItem(");
+	REQUIRE(!place.empty());
+	CHECK(place.contains("CreateReferenceAtLocation(base, at,"));
+	CHECK(place.contains("DropRules::HomeOf("));
+	CHECK(!place.contains("PlaceObjectAtMe("));
+	CHECK(!place.contains("player->GetPosition()"));
+	const auto revert = code.find("void RevertCoSave()");
+	REQUIRE(revert != std::string::npos);
+	CHECK(code.substr(revert, code.find("\n\t}\n", revert) - revert).contains("loadedOwed.clear()"));  // one save's items never come with another
+	const auto tend = body("void TendGraveyard(");
+	CHECK(tend.contains("LetGoOfWorld(ref)"));  // else each save far away leaves one more in every later save
+	CHECK(tend.find("LetGoOfWorld(ref)") < tend.find("EngineDelete::Delete("));
+	const auto save = body("void PlaceForSave()");
+	const auto leave = body("void TendReturns()");
+	CHECK(save.contains("PlaceItem(item, "));
+	CHECK(save.contains("owed.push_back(item)"));
+	CHECK(!save.contains("GiveToPack("));  // a save never changes the pack
+	CHECK(leave.contains("PlaceItem(back.item)"));
+	CHECK(leave.contains("GiveToPack(back.item)"));
+}
+
+// The state's lock is a plain mutex: taken again by the thread that holds it, it throws, and what asked is left undone. Seen in
+// the game with a lane's own command; a player's way would lose what it was doing the same.
+TEST("drops: nobody who holds the state's lock takes it again, nor calls one who does")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/DropSync.cpp"));
+	constexpr std::string_view LOCK = "guard{ stateLock }";
+	const auto count = [&](std::string_view a_text) {
+		std::size_t n = 0;
+		for (auto at = a_text.find(LOCK); at != std::string_view::npos; at = a_text.find(LOCK, at + 1)) {
+			++n;
+		}
+		return n;
+	};
+	struct Holder
+	{
+		std::string name, body;
+	};
+	std::vector<Holder> holders;
+	std::size_t         seen = 0;
+	for (auto at = code.find("\n\t{\n"); at != std::string::npos; at = code.find("\n\t{\n", at + 1)) {
+		const auto line = code.rfind('\n', at - 1) + 1;
+		const auto head = code.substr(line, at - line);
+		const auto open = head.find('(');
+		const auto end = code.find("\n\t}\n", at);
+		if (open == std::string::npos || end == std::string::npos) {
+			continue;  // a namespace, not a function
+		}
+		const auto name = head.find_last_of(" \t*&", open) + 1;
+		const auto body = code.substr(at + 3, end - at - 3);
+		if (const auto n = count(body)) {
+			seen += n;
+			holders.push_back({ head.substr(name, open - name), body });
+		}
+	}
+	CHECK(holders.size() > 10);
+	CHECK(seen == count(code));  // every place that takes it was looked at
+	std::size_t named = 0;
+	for (auto at = code.find("stateLock"); at != std::string::npos; at = code.find("stateLock", at + 1)) {
+		++named;
+	}
+	CHECK(named == seen + 1);  // its declaration, and no other way of taking it that this does not know
+	for (const auto& holder : holders) {
+		if (count(holder.body) != 1) {
+			Test::Fail(__FILE__, __LINE__, holder.name + " takes it twice");
+		}
+		// Named anywhere else in the file it is called by us: by a holder, or by a helper that a holder may call.
+		std::size_t calls = 0;
+		for (auto at = code.find(holder.name + "("); at != std::string::npos; at = code.find(holder.name + "(", at + 1)) {
+			const auto before = code[at - 1];
+			const bool another = std::isalnum(static_cast<unsigned char>(before)) || before == '_' || before == '.' || before == '>' ||
+			                     (before == ':' && !code.substr(0, at).ends_with("DropSync::"));  // of something else
+			calls += another ? 0 : 1;
+		}
+		// NewGame lets go before it calls AfterLoad.
+		if (calls != (holder.name == "AfterLoad" ? 2u : 1u)) {
+			Test::Fail(__FILE__, __LINE__, std::format("{} takes it, and is named {} times", holder.name, calls));
+		}
+	}
+}
+
+// A load can fail and leave our player in the world they were in: the save needs a mod this game lacks, and they answer No
+// (+618970 says so before it touches that world, or SKSE's revert is called). What the drops keep is still that world's.
+TEST("drops: a load that failed leaves the record of the world our player is still in, or items would be lost and doubled")
+{
+	constexpr std::uint64_t S = 77;
+	// Ours (nonce 10) lies in the session, and we took a friend's (nonce 20): what each record brings about.
+	const auto told = [](bool a_wiped) {
+		DropStore         store;
+		DropRules::Record record;
+		record.Bind(S);
+		const auto ours = store.Add(1, Item(10)).drop->dropId;
+		record.Made(10);
+		CHECK(store.Confirm(1, ours));
+		const auto theirs = store.Add(2, Item(20)).drop->dropId;
+		CHECK(store.Confirm(2, theirs));
+		CHECK(store.Take(1, theirs));
+		record.Took(theirs);
+		if (a_wiped) {
+			record.Clear();
+			record.Bind(S);
+		}
+		const auto result = store.Reconcile(1, record.ForSession(), S);
+		return std::pair{ result.withdrawn.size(), result.returned.size() };
+	};
+	CHECK((told(false) == std::pair<std::size_t, std::size_t>{ 0, 0 }));
+	CHECK((told(true) == std::pair<std::size_t, std::size_t>{ 1, 1 }));  // ours gone for everyone, and the friend's lying there beside the one we have
+
+	// That code runs only in the game, so here it is held where it is written.
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src/main.cpp"));
+	CHECK(main.contains("DropSync::AfterLoad(a_msg->data != nullptr);"));
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/DropSync.cpp"));
+	const auto from = code.find("void AfterLoad(");
+	REQUIRE(from != std::string::npos);
+	const auto body = code.substr(from, code.find("\n\t}\n", from) - from);
+	const auto failed = body.find("if (!a_worked) {");
+	const auto back = body.find("return;", failed == std::string::npos ? 0 : failed);
+	const auto close = body.find("\n\t\t}\n", failed == std::string::npos ? 0 : failed);
+	CHECK((failed != std::string::npos && back != std::string::npos && back < close));
+	// Before that return nothing goes but what was read for the save.
+	const auto before = body.substr(0, back == std::string::npos ? 0 : back);
+	std::size_t emptied = 0;
+	for (const std::string_view word : { ".clear()", ".Clear()", ".reset()" }) {
+		for (auto at = before.find(word); at != std::string::npos; at = before.find(word, at + 1)) {
+			const auto name = before.find_last_of(" \t\n", at) + 1;
+			++emptied;
+			CHECK(before.substr(name, at - name).starts_with("loaded"));
+		}
+	}
+	CHECK(emptied == 3);
+	CHECK(!before.contains("exchange("));
+	CHECK(!before.contains("++worldNonce"));
 }

@@ -4,7 +4,7 @@ SkyrimCoop is for playing Skyrim Special Edition through with a few friends: one
 
 [ROADMAP.md](ROADMAP.md) says what is released, what comes next and what is wanted. This page is the feature plan. For each feature it says what players get, how it is meant to be built, what the Fallout 4 sister mod ([F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer)) already does, and in which release it is meant to arrive. It is a draft for the maintainer to review: nothing here is a promise or a date. [PLAN.md](PLAN.md) has the phases and what each must prove; [DESIGN.md](DESIGN.md) has the decisions made so far.
 
-**Where it is today.** The newest version is 0.3.1; [ROADMAP.md](ROADMAP.md) says what is in it. Much of this page is written in the plugin by now and checked by unit tests: movement, actions, faces, riding, furniture, projectiles, NPCs and their fights, doors, quests, conversations, loot, drops, traps, the clock and weather, map markers, fast travel together. Little of it has been seen in a running game. [DESIGN.md](DESIGN.md) says of each part what is written and what has been tested; the *How* lines below are the plan as it was drafted before most of it was written, so where the two differ, DESIGN.md is right.
+**Where it is today.** The newest version is 0.3.3; [ROADMAP.md](ROADMAP.md) says what is in it. Much of this page is written in the plugin by now and checked by unit tests: movement, actions, faces, riding, furniture, projectiles, NPCs and their fights, doors, quests, conversations, loot, drops, traps, the clock and weather, map markers, fast travel together. Little of it has been seen in a running game. [DESIGN.md](DESIGN.md) says of each part what is written and what has been tested; the *How* lines below are the plan as it was drafted before most of it was written, so where the two differ, DESIGN.md is right.
 
 ## How to read this page
 
@@ -115,7 +115,7 @@ The rule from the Fallout 4 mod carries: every NPC is run by exactly one game, e
 
 **Kill moves.** A finishing blow can play its kill move, and friends see it.
 
-*How:* a kill move is a paired animation between the killer and the victim. It is played only when the killer's game runs the victim (a hit makes it so); the others replay both sides from the events. An NPC's kill move on a player becomes that player going down (below). Hard to keep in step: v0.1 can turn kill moves off in a session.
+*How:* a kill move is a paired animation between the killer and the victim. The killer's game plays it, whoever runs the victim, and says it once; every other game plays the same pair on the two actors that show them ([DESIGN.md](DESIGN.md), "Kill moves and paired animations"). The game picks no kill move on a player who can go down (below); one a mod begins ends in going down. Written, and on in every session. Since 0.3.3 a friend's kill move plays in your game too, seen on 1.7.104 with bots as the friends, not yet with two people; one on a friend's character isn't shown yet ([#99](https://github.com/Jolley71717/SkyrimCoop/issues/99)).
 
 **Ragdoll and bodies.** The dead fall where they fall and stay there for everyone, so you loot the same body in the same place.
 
@@ -267,7 +267,7 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* the sister mod's pickups and moved objects: pickups disable the reference elsewhere; physics objects settle in the game that moved them, and their resting place is sent.
 
-**Giving and dropping items.** Drop an item near a friend and they can pick it up, with its enchantment, tempering and name. Only one of you can take it.
+**Giving and dropping items.** Drop an item near a friend and they can pick it up, with its enchantment, tempering and name. Only one of you can take it. Since 0.3.3, one that nobody took is in your own saves, where it lay.
 
 *How:* the sister mod's drops: the item is sent with its extra data and placed in the friend's game. Items a player made at run time (their own enchanted gear) are sent whole, since only their game has them.
 
@@ -411,7 +411,7 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 | Conjured creatures and raised dead | partial | v0.2 | L | Like the sister mod's spawns. |
 | Bound weapons | no | v0.2 | S | Gear in a hand. |
 | Shouts | no | v0.2 | L | Slow Time is an open question. |
-| Kill moves | no | later | XL | Off in a session in v0.1. |
+| Kill moves | no | v0.3 | XL | Said and played as one pair; since 0.3.3 seen in the game, with bots as the friends. |
 | Ragdoll and bodies | partial | v0.1 | M | Deaths are shared there; moving bodies to the runner's resting place is new. |
 | Damage and health agreement | shipped | v0.1 | L | The sister mod's numbered damage and answers. |
 | Enemies fight every player | partial | v0.1 | M | Your own armor and perks count here, unlike the sister mod. |
@@ -498,7 +498,7 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 
 **v0.2, the full first game.** Faces, horses, furniture, staggers, the rest of the magic (dual casting, wards, cloaks, runes, conjuring, bound weapons), shouts, leveled enemies and group difficulty, scenes, paired quest enemies, Story Manager starts and shared radiant quests, more quests, the follow offer and exclusive choices, the compare-mods page, mod races, leveled picks across mods, followers, owned horses, houses, crime, fast travel together, the menu, the map and pings.
 
-**Later.** The Civil War, kill moves, werewolves and vampire lords, mounted combat, mannequins and displays, Hearthfire building, voice chat, a warning for differing mod versions.
+**Later.** The Civil War, werewolves and vampire lords, mounted combat, mannequins and displays, Hearthfire building, voice chat, a warning for differing mod versions.
 
 **Not planned.** Skyrim VR, the 2011 game, the GOG and Microsoft Store versions (DESIGN.md). Large public servers: this is a mod for a group of friends.
 
@@ -509,7 +509,7 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 3. **What does a friend's own save keep of quests done in the host's world?** Recommended: the stages they reached together, as in the sister mod: credit for what they did. Their world (dead NPCs, emptied chests) is their own game's as it last was, and stand-ins and copies are never kept.
 4. **Who may make an exclusive choice (a Civil War side, the Dawnguard or the vampires, the Dark Brotherhood's fate)?** Recommended: anyone, as with every other step, with a notice to everyone naming the choice and who made it; a host rule "only the host makes faction choices" for groups who want it.
 5. **What does Slow Time do in a session?** Recommended: by default it slows everyone's game together for its length (as the sister mod's host option for VATS); the host can switch it to doing nothing in a session.
-6. **Kill moves in v0.1?** Recommended: off in a session until v0.2 or later; a finishing blow kills as it would without one. NPCs' kill moves on players become going down.
+6. **Kill moves in v0.1?** Settled: they are on in a session, and friends are to see them. NPCs' kill moves on players become going down.
 7. **A friend's character of a mod's race, when you lack that mod: which race do you see?** Recommended: Nord of the same sex, with their real name, and a line in the log; the compare-mods page says why.
 8. **Warn when two players have different versions of the same mod?** Recommended: yes, a warning in the compare page, never a refusal; it costs a checksum of each plugin at start.
 9. **Whose level do leveled enemies use?** Recommended: the group's average, as the sister mod, with the host able to choose the host's level or the highest.
