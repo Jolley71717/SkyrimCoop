@@ -58,7 +58,10 @@ namespace MapShare
 		std::string PlaceOf(std::uint32_t a_ref)
 		{
 			const auto data = DataOf(a_ref);
-			const auto name = data ? data->locationName.GetFullName() : nullptr;
+			// Through a pointer, so the call goes by the vtable: the function is the game's, and clang calls a member held by
+			// value directly, which does not link.
+			const RE::TESFullName* const place = data ? &data->locationName : nullptr;
+			const auto name = place ? place->GetFullName() : nullptr;
 			return name ? name : "";
 		}
 
