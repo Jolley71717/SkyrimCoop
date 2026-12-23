@@ -93,7 +93,8 @@ TEST("load: every module with something to do at a load is told of it")
 				return;
 			}
 			++seen;
-			if (!a_in.contains(std::format("\t{}::{}(", module, a_name))) {
+			const auto call = std::format("{}::{}(", module, a_name);
+			if (!a_in.contains("\t" + call) && !a_in.contains(" " + call)) {  // a line of its own, or its answer kept (WorldRecord)
 				Test::Fail(__FILE__, __LINE__, std::format("{}::{} is not called where a load is told", module, a_name));
 			}
 		};
