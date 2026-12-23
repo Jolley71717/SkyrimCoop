@@ -57,6 +57,8 @@ namespace WorldRecord
 	[[nodiscard]] std::uint64_t Number();
 	// ... and the one the save loaded last says itself: 0 when it says none, or its record can't be read.
 	[[nodiscard]] std::uint64_t SaidNumber();
+	// A save is about to load: none said yet, whether or not a revert comes or its co-save is there.
+	void ForgetSaid();
 
 	void Welcomed(bool a_host);
 	void Clear();

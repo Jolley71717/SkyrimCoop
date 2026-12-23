@@ -193,6 +193,7 @@ namespace NewGame
 	{
 		beginning = false;
 		watch.Loading();
+		WorldRecord::ForgetSaid();
 	}
 
 	void Loaded(bool a_worked)
@@ -221,7 +222,7 @@ namespace NewGame
 			together.World(WorldRecord::Number());
 		}
 		if (facts.inWorld && !now) {
-			(void)together.Out();
+			together.Out();
 		}
 		beginning = beginning && now && !facts.inWorld;
 		if (now && facts.inWorld && facts.stage != saidStage) {
@@ -243,7 +244,7 @@ namespace NewGame
 
 	bool PlayedTogether()
 	{
-		return watch.SameWorld() || (together.Out() && watch.PlayedOut());
+		return OpeningRules::JoinsSession(watch, together);
 	}
 
 	std::string Command(std::string_view a_args)

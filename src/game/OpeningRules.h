@@ -162,12 +162,11 @@ namespace OpeningRules
 			away = on && a_world != began;
 			return was && !On();
 		}
-		// Our player is out of the opening, in the world they are in now. Whether that is the one begun together.
-		bool Out()
+		// Our player is out of the opening and in a world (never at the main menu): another one ends it for good.
+		void Out()
 		{
 			on = On();
 			away = false;
-			return on;
 		}
 		[[nodiscard]] bool On() const { return on && !away; }
 
@@ -176,4 +175,11 @@ namespace OpeningRules
 		bool                         away = false;  // another world is loaded over it
 		std::optional<std::uint64_t> began;         // the number of the world it began
 	};
+
+	// Whether the world our player came into out of an opening is the others' too. Only asked, and it changes nothing: the
+	// main menu ends an opening as well, with no world to be out in (Together::Out).
+	[[nodiscard]] inline bool JoinsSession(const Watch& a_watch, const Together& a_together)
+	{
+		return a_watch.SameWorld() || (a_together.On() && a_watch.PlayedOut());
+	}
 }

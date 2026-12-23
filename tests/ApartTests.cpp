@@ -184,7 +184,7 @@ namespace
 				together.World(world);
 			}
 			if (a_facts.inWorld && !in) {
-				(void)together.Out();
+				together.Out();
 			}
 			return in;
 		}
@@ -210,7 +210,14 @@ namespace
 		bool Joins()
 		{
 			CHECK(!Look(World(false, true, 1000), 60s));
-			return watch.SameWorld() || (together.Out() && watch.PlayedOut());
+			return OpeningRules::JoinsSession(watch, together);
+		}
+		// Back at the main menu: no opening any more, so the session asks (NewGame::PlayedTogether).
+		void Menu()
+		{
+			CHECK(!Look({ .mainMenu = true }, 60s));
+			CHECK(!OpeningRules::JoinsSession(watch, together));
+			CHECK(!OpeningRules::JoinsSession(watch, together));  // asked twice is no different
 		}
 	};
 }
@@ -246,6 +253,30 @@ TEST("opening: the game begun together, loaded again from another save's opening
 	CHECK(!game.Joins());  // told of the other
 	CHECK(!game.Load(7));
 	CHECK(!game.Joins());
+	// By way of the main menu, where our player is out of the opening but in no world.
+	game.Begin(7, true);
+	CHECK(game.Load(8));
+	game.Menu();
+	CHECK(!game.Load(7));
+	CHECK(game.Joins());
+	game.Begin(7, true);
+	game.Menu();
+	CHECK(!game.Load(7));
+	CHECK(game.Joins());
+	game.Begin(7, true);
+	CHECK(game.Load(8));
+	game.Menu();
+	CHECK(!game.Load(8));
+	CHECK(!game.Joins());  // the other again, and out in it: told of it
+	CHECK(!game.Load(7));
+	CHECK(!game.Joins());
+	// A load that fails and drops to the menu.
+	game.Begin(7, true);
+	game.watch.Loading();
+	CHECK(game.together.Loaded(false, 8));
+	game.Menu();
+	CHECK(!game.Load(7));
+	CHECK(game.Joins());
 	// Out in the other world by a load of a save made after its opening: told too.
 	game.Begin(7, true);
 	game.watch.Loading();

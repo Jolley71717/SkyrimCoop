@@ -360,6 +360,12 @@ namespace WorldRecord
 		return saidNumber;
 	}
 
+	void ForgetSaid()
+	{
+		std::lock_guard guard{ lock };
+		saidNumber = 0;
+	}
+
 	bool OldWorld()
 	{
 		std::lock_guard guard{ lock };
@@ -570,10 +576,6 @@ namespace WorldRecord
 
 	void RevertCoSave()
 	{
-		{
-			std::lock_guard guard{ lock };
-			saidNumber = 0;  // a save with no co-save is not read at all
-		}
 		NewGame();
 	}
 
