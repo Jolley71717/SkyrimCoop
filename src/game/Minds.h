@@ -28,6 +28,8 @@ namespace Minds
 	// Once a tick in a session after the welcome, after NpcSync's and Knocks': ours said, friends' put on, set and ended.
 	void Frame(const SendFn& a_send);
 	void Heard(const Protocol::NpcMinds& a_msg);
+	// A spawn is no more, and its key may be the next one's: nothing the session said of its mind is that one's.
+	void SpawnGone(const Protocol::NpcKey& a_key);
 	void Clear();
 	// A load or a new game took the world: the session's words stand, and are made so again as each NPC loads.
 	void ForgetWorld();

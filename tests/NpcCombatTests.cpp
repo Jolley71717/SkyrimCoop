@@ -2363,9 +2363,9 @@ TEST("copy health: an NPC kept from a friend leaves nothing noted of its kills u
 	const auto twin = between(save, "if (adopted.contains(copy.actorId)) {", "copy.actorId = 0;");
 	CHECK(twin.contains("if (!copy.OldBody()) {"));
 	CHECK(twin.contains("held.Away(copy.actorId, { key.id, key.spawner });"));
-	CHECK(between(save, "for (const auto& [id, kept] : adopted) {", "adopted.clear();").contains("KillsIdGone(id);"));
+	CHECK(between(save, "for (const auto& [id, kept] : adopted) {", "adopted.clear();").contains("OurIdGone(id);"));
 	// Left our loaded world.
-	CHECK(between(code, "adopted.erase(adoptedIt);", "it = ourMade.erase(it);").contains("KillsIdGone(it->first);"));
+	CHECK(between(code, "adopted.erase(adoptedIt);", "it = ourMade.erase(it);").contains("OurIdGone(it->first);"));
 }
 
 TEST("copy health: nothing noted of the kills of one that is gone is the next one's under its id")

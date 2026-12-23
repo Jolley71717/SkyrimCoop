@@ -78,6 +78,13 @@ namespace
 		{ "void KillHook(", "KillPlaced(a_this,a_attacker," },
 		{ "void KillPlaced(", "NpcRules::DeadCountKept(before[i],*count)" },
 		{ "RE::BSEventNotifyControl ScriptsHook(", "if(made&&!NpcRules::TakesScripts(placing,placedCopyIds.Contains(made->GetFormID()))){" },
+		// A spawn's end, ours and a friend's: what was on its mind is not the next one's under its key.
+		{ "void OurIdGone(", "Minds::SpawnGone({a_id,ourId});" },
+		{ "void EndedSince(", "OurIdGone(a_key.id);" },
+		{ "void TendOurMade(", "if(gone){theDead.Ended(Key{it->first,ourId});OurIdGone(it->first);}" },
+		{ "void Scan(", "deletedSpawns.insert(it->first);theDead.Ended(it->first);OurIdGone(it->second.id);" },
+		{ "void Owners(", "for(constauto&key:a_msg.gone){if(key.spawner==ourId){continue;}health.erase(key);Minds::SpawnGone(key);" },
+		{ "void Mades(", "Minds::SpawnGone(made.key);LootSync::SpawnGone(made.key);" },
 		{ "bool Install()", "scriptsHooked=VtableHook::Slot<ScriptsFn>(RE::VTABLE_SkyrimVM[SCRIPTS_SINK].address(),1,&ScriptsHook," },
 	};
 }

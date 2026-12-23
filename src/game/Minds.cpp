@@ -364,6 +364,8 @@ namespace Minds
 		nextLook = {};
 	}
 
+	void SpawnGone(const Protocol::NpcKey& a_key) { npcs.erase(a_key); }
+
 	void ForgetWorld()
 	{
 		for (auto& [key, npc] : npcs) {

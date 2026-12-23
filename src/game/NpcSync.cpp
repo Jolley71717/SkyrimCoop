@@ -23,6 +23,7 @@
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
 #include "game/MadeRules.h"
+#include "game/Minds.h"
 #include "game/MoveActions.h"
 #include "game/NpcRules.h"
 #include "game/Party.h"
@@ -1062,9 +1063,10 @@ namespace NpcSync
 		CopyHealth::NobodysKills nobodys;  // under heldLock: kills with nobody behind them, of NPCs we run and of copies
 		std::unordered_map<RE::FormID, Clock::time_point> npcMoves;  // under heldLock: copies a kill move of an NPC we run killed here, not said yet
 
-		// An actor made as this game ran is no more: its id may be the next one's.
-		void KillsIdGone(RE::FormID a_id)
+		// A spawn of ours is no more: its id may be the next one's.
+		void OurIdGone(RE::FormID a_id)
 		{
+			Minds::SpawnGone({ a_id, ourId });
 			std::scoped_lock l{ heldLock };
 			CopyHealth::IdGone(a_id, held, lifts, nobodys, npcMoves);
 		}
@@ -1559,7 +1561,7 @@ namespace NpcSync
 		{
 			endedSpawns.insert(a_key);
 			theDead.Ended(a_key);
-			KillsIdGone(a_key.id);
+			OurIdGone(a_key.id);
 			if (const auto made = ourMade.find(a_key.id); made != ourMade.end() && made->second.rules.phase == MadeRules::Phase::kShared) {
 				MadeRules::Again(made->second.rules);  // the server forgets what made it with the end: said again if it stands
 			}
@@ -1673,7 +1675,7 @@ namespace NpcSync
 				const bool gone = !actor || actor->GetFormID() != it->first || actor->IsDeleted() || actor->IsDisabled();
 				if (gone) {
 					theDead.Ended(Key{ it->first, ourId });  // (one not loaded any more too: a body left behind)
-					KillsIdGone(it->first);
+					OurIdGone(it->first);
 				}
 				if (gone && MadeRules::SayGone(made.rules)) {
 					made.rules.goneSaid = true;
@@ -1693,7 +1695,7 @@ namespace NpcSync
 					}
 					++madeCounts.adoptedOut;
 					adopted.erase(adoptedIt);
-					KillsIdGone(it->first);
+					OurIdGone(it->first);
 					if (made.rules.phase == MadeRules::Phase::kShared && !made.rules.goneSaid) {
 						made.rules.goneSaid = true;
 						auto source = made.rules.source;
@@ -1908,7 +1910,7 @@ namespace NpcSync
 							if (Runs(it->first)) {
 								deletedSpawns.insert(it->first);  // said with its release
 								theDead.Ended(it->first);
-								KillsIdGone(it->second.id);
+								OurIdGone(it->second.id);
 							} else {
 								EndedSince(it->first);  // let go of, come back to and not run again (a dead horse of ours)
 							}
@@ -4036,6 +4038,7 @@ namespace NpcSync
 				continue;
 			}
 			health.erase(key);
+			Minds::SpawnGone(key);
 			LootSync::SpawnGone(key);
 			HeldDeadKey(key);
 			++counts.spawnsGone;
@@ -4494,6 +4497,7 @@ namespace NpcSync
 					it->second.source.flags = static_cast<std::uint8_t>(it->second.source.flags | Protocol::kMadeGone);
 					++madeCounts.theirsGone;
 				}
+				Minds::SpawnGone(made.key);
 				LootSync::SpawnGone(made.key);
 				HeldDeadKey(made.key);
 				continue;
@@ -4707,7 +4711,7 @@ namespace NpcSync
 				RemotePlayers::TakeOut(actor.get(), now);
 				++out;
 			}
-			KillsIdGone(id);
+			OurIdGone(id);
 			if (const auto made = ourMade.find(id); made != ourMade.end()) {
 				if (MadeRules::SayGone(made->second.rules)) {
 					auto source = made->second.rules.source;
