@@ -7,6 +7,7 @@
 #include "MapBook.h"
 #include "Name.h"
 #include "MadeBook.h"
+#include "MindBook.h"
 #include "NpcBook.h"
 #include "NpcFates.h"
 #include "PickupBook.h"
@@ -202,6 +203,11 @@ namespace
 		// one is dropped (said once): a spell cast again is the player's to do, and its health went as a hit.
 		TokenBucket effectBudget{ 96.0, 64.0 };
 		bool        toldEffectsDropped = false;
+		// Words on NPCs' minds passed on (kNpcMinds), each NPC one: a burst of 96, then 48 a second (a game says an NPC's
+		// twice a second at most, and only as it changes or every MindRules::AGAIN; a mass calm or frenzy reaches a crowd at
+		// once). Past it dropped (said once): the next word of that NPC says all of it.
+		TokenBucket mindBudget{ 96.0, 48.0 };
+		bool        toldMindsDropped = false;
 		// Slow Times passed on (kSlowTimes): a burst of 4, then one a second (a shout's cooldown is longer).
 		TokenBucket slowTimeBudget{ 4.0, 1.0 };
 		// Looks of effects passed on (kLooks), each one: a burst of 64, then 32 a second (each is said about once a second
@@ -367,6 +373,7 @@ void Server::Run()
 	// The NPCs the games made as they ran (common/MadeBook.h): what made each, for pairing a later game's own with it and
 	// for whoever joins after; two of one alias are looked at for a merge every MERGE_EVERY.
 	MadeBook::Book    made;
+	MindBook::Book    minds;  // what calms, frightens or enrages the session's NPCs (MindBook.h)
 	Clock::time_point nextMerge{};
 	// The map markers the session's players discovered (common/MapBook.h), for whoever joins after.
 	MapBook::Book mapBook;
@@ -550,6 +557,7 @@ void Server::Run()
 			log(std::format("server: the {} NPC(s) player {}'s game made are no longer shared from it", gone.size(), a_peer.playerId));
 		}
 		fates.Left(a_peer.playerId);
+		minds.Leave(a_peer.playerId);
 		// Their ride, and those of the NPCs their game ran, end: the others get the riders off.
 		if (auto ended = rides.Leave(a_peer.playerId); !ended.empty()) {
 			sendRides(nullptr, &a_key, std::move(ended), false);
@@ -849,6 +857,10 @@ void Server::Run()
 		}
 		if (auto dead = fates.Dead(); !dead.empty()) {
 			send(a_key, Protocol::Encode(Protocol::NpcDeaths{ .full = true, .deaths = std::move(dead) }), true);
+		}
+		// What is on the NPCs' minds, with what is left of each (after the owners: who runs an NPC goes on with it).
+		for (const auto& packet : Protocol::MindMessages(minds.All(Clock::now()))) {
+			send(a_key, packet, true);
 		}
 		// Who rides what (after the owners: an NPC rider's ride is read against its runner).
 		if (auto all = rides.All(); !all.empty()) {
@@ -1515,6 +1527,7 @@ void Server::Run()
 						}
 						npcGear.erase(claim.key);
 						fates.Gone(claim.key);
+						minds.Gone(claim.key);
 						made.Erase(claim.key);
 						break;
 					case NpcBook::Outcome::kRefused:
@@ -1766,6 +1779,9 @@ void Server::Run()
 					if (taken != NpcFates::Death::kRefused && a_death.key.IsSpawn()) {
 						made.Erase(a_death.key);  // a dead one is no twin of a later one made of the same
 					}
+					if (taken != NpcFates::Death::kRefused) {
+						minds.Gone(a_death.key);
+					}
 					return taken != NpcFates::Death::kNew;
 				});
 				if (!msg->deaths.empty()) {
@@ -1910,15 +1926,16 @@ void Server::Run()
 			break;
 		case MT::kNpcEffects:
 			// Each effect to its NPC's runner alone, by the server's own book, the caster named: one on an NPC nobody runs, or
-			// the caster's own game does (its own copy of it was stale), or whose runner is gone, goes nowhere. Each within the
-			// caster's budget (past it dropped, said once).
+			// whose runner is gone, goes nowhere. One on an NPC the caster's own game runs by now (the hand-over crossed it on
+			// its way) goes back to that game, which held it back from its copy. Each within the caster's budget (past it
+			// dropped, said once).
 			if (const auto msg = Protocol::DecodeNpcEffects(a_data)) {
 				const auto                                     now = Clock::now();
 				std::map<std::uint32_t, Protocol::NpcEffects> toRunners;
 				bool                                           dropped = false;
 				for (const auto& effect : msg->effects) {
 					const auto runner = npcs.Owner(effect.key);
-					if (runner == 0 || runner == a_peer.playerId || !peerOf(runner)) {
+					if (runner == 0 || !peerOf(runner)) {
 						continue;
 					}
 					if (!a_peer.effectBudget.Take(now)) {
@@ -1947,7 +1964,7 @@ void Server::Run()
 				std::map<std::uint32_t, Protocol::MadeEffects> toRunners;
 				for (const auto& effect : msg->effects) {
 					const auto runner = npcs.Owner(effect.key);
-					if (runner == 0 || runner == a_peer.playerId || !peerOf(runner) || !a_peer.effectBudget.Take(now)) {
+					if (runner == 0 || !peerOf(runner) || !a_peer.effectBudget.Take(now)) {
 						continue;
 					}
 					auto& out = toRunners[runner];
@@ -1957,6 +1974,40 @@ void Server::Run()
 				for (const auto& [runner, effects] : toRunners) {
 					if (const auto to = peerOf(runner)) {
 						send(*to, Protocol::Encode(effects), true);
+					}
+				}
+			}
+			break;
+		case MT::kNpcMinds:
+			// Each NPC's, from its runner or the game that ran it until a moment ago (MindBook::Book::Said), to the others, the
+			// sender named; kept for the next runner and for joiners.
+			if (auto msg = Protocol::DecodeNpcMinds(a_data)) {
+				const auto                     now = Clock::now();
+				std::vector<Protocol::NpcMind> said;
+				std::vector<Protocol::NpcMind> last;
+				bool                           dropped = false;
+				for (auto& npc : msg->npcs) {
+					const auto runner = npcs.Owner(npc.key);
+					const bool lately = fates.RanLately(npc.key, a_peer.playerId, now);
+					if (fates.IsDead(npc.key) || (runner != a_peer.playerId && !lately)) {
+						continue;
+					}
+					if (!a_peer.mindBudget.Take(now)) {
+						dropped = true;
+						continue;
+					}
+					const auto taken = minds.Said(a_peer.playerId, runner, lately, npc, now);
+					if (taken != MindBook::Taken::kRefused) {
+						(taken == MindBook::Taken::kSaid ? said : last).push_back(std::move(npc));
+					}
+				}
+				if (dropped && !a_peer.toldMindsDropped) {
+					a_peer.toldMindsDropped = true;
+					log(std::format("server: player {} says what is on NPCs' minds faster than it is passed on: the rest is dropped (said once)", a_peer.playerId));
+				}
+				for (const bool isLast : { false, true }) {
+					for (const auto& packet : Protocol::MindMessages(isLast ? last : said, a_peer.playerId, isLast)) {
+						broadcast(packet, true, &a_key);
 					}
 				}
 			}

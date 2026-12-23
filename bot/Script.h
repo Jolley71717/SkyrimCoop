@@ -39,6 +39,11 @@
 //                                                 item ITEM on that player, at MAGNITUDE (PlayerHits)
 //   healplayer ID ITEM MAGNITUDE [INDEX]          the bot's own spell ITEM helps that player: effect INDEX (PlayerHits, its
 //                                                 attacker none); ID 0: the first other player in the session
+//   cast HEX ITEM INDEX MAGNITUDE [met]           its player's spell on that NPC, which another game runs (NpcEffects):
+//                                                 effect INDEX of magic item ITEM; met: its conditions were met in the bot's game
+//   mind HEX|spawn none                           nothing is on that NPC's mind any more (NpcMinds), an NPC the bot runs, or
+//                                                 ran until a moment ago; spawn: the last its game made
+//   mind HEX|spawn ITEM INDEX BASE MAGNITUDE SECONDS LEFT   that effect (its magic effect BASE) holds on it, LEFT of SECONDS left
 //   clock WORLD WEATHER [HOUR]        says the session's clock from now on, as the clock's owner does: under WORLD's sky the
 //                                     weather is WEATHER. A friend's weather magic asked of it is its sky until let go
 //                                     (what the owner's game does: ClockRules::AskKeeper), printed each time
@@ -138,6 +143,8 @@ namespace BotScript
 		kHit,
 		kHitPlayer,
 		kHealPlayer,
+		kCast,
+		kMind,
 		kClock,
 		kAskWeather,
 		kEndWeather,
@@ -194,6 +201,8 @@ namespace BotScript
 		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes); takedrops, helpall, door; act, react: a size is given;
 		                                // askweather: held; knock: a paralysis
 		bool               under = false;  // swim under
+		// cast: ref the NPC, item, index, value the magnitude, on: met. mind: ref the NPC (0: its last spawn), on: an effect holds
+		// (item, index, ammo its magic effect, value its magnitude, count its seconds, way what is left)
 		std::uint32_t      ref = 0;     // mount, hit, claim, release, died, talk, untalk, use, sit, say, failquest, door; hitplayer: the attacker; place: the cell; spawn, drop: the base; shoot: the projectile; clock, askweather: the worldspace
 		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim; help: who is helped
 		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; drop: its enchantment; sit: the furniture's base record;
@@ -576,6 +585,27 @@ namespace BotScript
 			if ((n != 3 && n != 4) || !Replay::detail::Number(a_words[1], a.player) || !Hex(a_words[2], a.item) || !Float(a_words[3], a.value) ||
 				!Protocol::IsEffectAmount(a.value) || (n == 4 && (!Replay::detail::Number(a_words[4], index) || index > 0xFF))) {
 				return bad("healplayer ID ITEM MAGNITUDE [INDEX]");
+			}
+			a.index = static_cast<std::uint8_t>(index);
+		} else if (verb == "cast") {
+			a.verb = Verb::kCast;
+			std::uint32_t index = 0;
+			a.on = n == 5 && a_words[5] == "met";
+			if ((n != 4 && !a.on) || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Replay::detail::Number(a_words[3], index) || index > 0xFF ||
+				!Float(a_words[4], a.value) || !Protocol::IsEffectAmount(a.value)) {
+				return bad("cast HEX ITEM INDEX MAGNITUDE [met]");
+			}
+			a.index = static_cast<std::uint8_t>(index);
+		} else if (verb == "mind") {
+			a.verb = Verb::kMind;
+			std::uint32_t index = 0;
+			const bool    npc = n >= 2 && (a_words[1] == "spawn" || Hex(a_words[1], a.ref));
+			a.on = n == 7;
+			if (!npc || (n == 2 ? a_words[2] != "none" : n != 7) ||
+				(a.on && (!Hex(a_words[2], a.item) || !Replay::detail::Number(a_words[3], index) || index > 0xFF || !Hex(a_words[4], a.ammo) || !Float(a_words[5], a.value) ||
+							 !Protocol::IsEffectAmount(a.value) || !Replay::detail::Number(a_words[6], a.count) || a.count == 0 || a.count > Protocol::MAX_EFFECT_SECONDS ||
+							 !Float(a_words[7], a.way) || a.way < 0.0f || a.way > static_cast<float>(a.count)))) {
+				return bad("mind HEX|spawn none, or mind HEX|spawn ITEM INDEX BASE MAGNITUDE SECONDS LEFT (at most SECONDS)");
 			}
 			a.index = static_cast<std::uint8_t>(index);
 		} else if (verb == "clock") {

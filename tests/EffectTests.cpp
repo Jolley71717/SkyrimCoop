@@ -230,10 +230,14 @@ TEST("effect server: each effect goes to its NPC's runner alone, the caster name
 	CHECK(toCy[0].first.effects == std::vector<Protocol::NpcEffect>({ Push(DRAGON) }));
 	CHECK(f.fake->Take(2).empty());
 
-	// The runner's own on its NPC (a copy it held a moment ago): nowhere.
+	// The runner's own on its NPC (a copy it held a moment ago, its game refused it there): back to it, and to nobody else.
 	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcEffects{ .effects = { Push(BANDIT) } }));
 	REQUIRE(f.fake->Settle());
-	for (PeerId peer = 1; peer <= 3; ++peer) {
+	const auto back = SentOf<Protocol::NpcEffects>(f, 1, MT::kNpcEffects, Protocol::DecodeNpcEffects);
+	REQUIRE(back.size() == 1u);
+	CHECK(back[0].first.caster == 1u);
+	CHECK(back[0].first.effects == std::vector<Protocol::NpcEffect>({ Push(BANDIT) }));
+	for (PeerId peer = 2; peer <= 3; ++peer) {
 		CHECK(SentOf<Protocol::NpcEffects>(f, peer, MT::kNpcEffects, Protocol::DecodeNpcEffects).empty());
 	}
 }

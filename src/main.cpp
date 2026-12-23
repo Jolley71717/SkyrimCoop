@@ -40,6 +40,7 @@
 #include "game/Pairs.h"
 #include "game/Reactions.h"
 #include "game/Knocks.h"
+#include "game/Minds.h"
 #include "game/Party.h"
 #include "game/SaveGuard.h"
 #include "game/Shots.h"
@@ -176,6 +177,7 @@ namespace
 		ControlsBack::ForgetWorld();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
+		Minds::ForgetWorld();
 		LooseObjects::ForgetWorld();
 		Bodies::ForgetWorld();
 		Shots::ForgetWorld();
@@ -343,6 +345,7 @@ namespace
 		}
 		Reactions::Install();  // our player's hits, for the copies' hit reactions they cause
 		PlayerHits::Install();  // a copy's melee blow lands only on a player it fights here (says why if not)
+		Minds::Install();  // the check of a magic effect that holds in another game already (says why if not)
 		PathGuard::Install();  // the game's own fault with a rider who has no path (says why if not)
 		LooseObjects::Install();  // what explosions, hits and pickups do to loose objects (says why if not)
 		Shots::Install();  // every projectile an actor launches, said and shown (says why if not)
@@ -405,6 +408,7 @@ namespace
 			ControlsBack::ForgetWorld();
 			WayBack::ForgetWorld();
 			Knocks::ForgetWorld();
+			Minds::ForgetWorld();
 			LooseObjects::ForgetWorld();
 			Bodies::ForgetWorld();
 			Shots::ForgetWorld();
@@ -504,6 +508,7 @@ namespace
 		ControlsBack::ForgetWorld();
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
+		Minds::ForgetWorld();
 		LooseObjects::ForgetWorld();
 		Bodies::ForgetWorld();
 		Shots::ForgetWorld();
@@ -568,7 +573,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 322 bytes today: RemotePlayers' 33 and 34 bytes, NpcSync's 33, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, FaceHook's two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame, update and shutdown calls 14 each, TextureRelease's branch 14, PathGuard's call 14; the hooks of tables
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 350 bytes today: RemotePlayers' 33 and 34 bytes, NpcSync's 33, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, FaceHook's two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame, update and shutdown calls 14 each, TextureRelease's branch 14, PathGuard's call 14, Minds' two calls 14 each; the hooks of tables
 	// need none). Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(512);

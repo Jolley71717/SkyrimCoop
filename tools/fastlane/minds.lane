@@ -1,0 +1,102 @@
+# What calms, enrages or paralyses an NPC holds in every game (docs/DESIGN.md, "Magic on NPCs", "In every game"). The bot is
+# the friend: it casts on an NPC our game runs, takes one over and gives it back, runs one of its own, and joins late. All
+# that is judged is the engine's own state: the NPC's aggression, its paralysis, and the effects in force on it. Four and a
+# half minutes.
+#   tools\fastlane\fastlane.ps1 minds
+# Anywhere: it goes to Riverwood's inn, and for the copies and our own cast outdoors to open ground. Load the save again after.
+# A gap: that an NPC of ours leaves a calmed copy alone, or turns on an enraged one, is the engine's own answer to these
+# values; it is watched between two games.
+title a calm, a fury and a paralysis on an NPC hold in every game
+
+step friend-calms-ours
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 8
+expect engine 14 3d == 1 60
+set NPC 'talk pick' 'ref=([0-9A-F]{8})' -- someone there
+set OWN 'describe $NPC' ' aggression=(-?[0-9]+)' -- how ready to fight they are by themselves
+bot friend --relative 1 --at 0,60,0 --seconds 75 --do 12:cast:$NPC:4DEE9:1:99 -- the friend's Calm, 30 seconds
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
+expect engine $NPC minds == 0 -- nothing on their mind before
+expect engine $NPC aggression == -1 20 -- calmed (the engine's own value)
+expect engine $NPC minds == 1 2 -- one effect of it in force
+expect engine $NPC mindLeft > 20 2 -- for the spell's 30 seconds
+wait until bot:friend 'mind $NPC by player [0-9]+: 0004DEE9#1 of player [0-9]+ left (2[0-9]|30)/30' 5 -- and our game says so
+bot late --relative 1 --at 60,0,0 --seconds 15 -- one who joins now
+wait until bot:late 'mind $NPC by player 0: 0004DEE9#1 of player [0-9]+ left (1[0-9]|2[0-9])/30' 15 -- hears of it, with what is left
+expect engine $NPC minds == 0 40 -- over
+expect engine $NPC aggression == $OWN 3 -- as they were
+wait until bot:friend 'mind $NPC by player [0-9]+: none' 5 -- and that is said too
+expect exit bot:late 0
+expect exit bot:friend 0
+wait until game 'Players: player [0-9]+ left' 10
+
+step taken-over
+need game
+bot runner --relative 1 --at 0,60,0 --seconds 75 --do 12:claim:$NPC:fight;15:mind:$NPC:5AD5F:0:1EA6E:0:40:30;17:release:$NPC -- a friend whose game runs them, paralysed there with 30 s left, lets go
+wait until bot:runner 'welcomed as player ([0-9]+)' 15
+wait until bot:runner 'owner $NPC player [0-9]+ \(ours\)' 20 -- theirs to run
+expect engine $NPC paralyzed == 0 -- not paralysed here
+wait until bot:runner 'do release $NPC' 10
+expect engine $NPC paralyzed == 1 12 -- our game took them back: its own NPC is paralysed now (the engine's own bit)
+expect engine $NPC knock != 0 2 -- and down
+expect engine $NPC mindLeft < 30 1 -- for what is left, not from the start
+expect engine $NPC mindLeft > 15 1
+wait until bot:runner 'mind $NPC by player [0-9]+: 0005AD5F#0 of player [0-9]+ left (1[0-9]|2[0-9])/40' 14 -- our game says it from now on
+expect engine $NPC paralyzed == 0 35 -- let go when its time is over
+expect engine $NPC knock == 0 12 -- the engine got them up
+expect exit bot:runner 0
+wait until game 'Players: player [0-9]+ left' 10
+
+step perk
+need game
+bot frost --relative 1 --at 0,60,0 --seconds 34 --do 12:cast:$NPC:2B96C:3:0;18:cast:$NPC:2B96C:3:0:met -- Ice Spike's Deep Freeze: a perk of its caster's
+wait until bot:frost 'welcomed as player ([0-9]+)' 15
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
+wait until bot:frost 'do cast $NPC 2B96C 3 0$' 20 -- cast by one whose game has not said the perk is there
+wait 2
+dev effects
+expect reply 'refusedByGame=[1-9]' -- refused: the stand-in has no perks
+expect engine $NPC paralyzed == 0
+expect engine $NPC paralyzed == 1 8 -- said to be met: it takes hold
+expect engine $NPC paralyzed == 0 8
+expect exit bot:frost 0
+wait until game 'Players: player [0-9]+ left' 10
+
+step copy
+need game
+dev console cow Tamriel -4 -6 -- open ground, for the copies and our own cast (set-up)
+wait 8
+expect engine 14 3d == 1 60
+bot maker --relative 1 --at 0,300,0 --seconds 90 --do 8:spawn:A2C8E;18:mind:spawn:4DEEB:0:4DEE6:99:60:60;26:mind:spawn:none -- a friend with an NPC of its own game, enraged there for 8 s
+wait until bot:maker 'welcomed as player ([0-9]+)' 15
+wait until bot:maker 'spawned ([0-9A-F]{8}) of 000A2C8E' 15
+wait until bot:maker 'do mind spawn 4DEEB' 20
+set COPY 'npcs list' 'spawner=[0-9]+ local=([0-9A-F]{8}) owner=[0-9]+ role=copy' -- its copy here
+expect engine $COPY 3d == 1 5
+expect engine $COPY aggression == 3 4 -- enraged here too (the engine's own value)
+expect engine $COPY minds == 1 1
+expect engine $COPY minds == 0 12 -- ended there, ended here, long before its own minute
+expect engine $COPY aggression != 3 2
+
+step we-calm
+need game
+dev console player.setav magicka 2000
+dev console player.restoreav magicka 2000
+dev console player.addspell 0004DEE9
+dev actions equip right 0004DEE9
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+wait 3
+dev pad button x 100
+wait 3
+dev where
+expect reply 'flags=0x[0-9A-Fa-f]*[4-7C-Fc-f]( |$)' -- our hands are out
+aim $COPY 10 -- the crosshair on the friend's NPC
+dev pad trigger r 1 1500
+wait until bot:maker 'effect on FF[0-9A-F]{6} by player [0-9]+ item 0004DEE9 index 1' 8 -- our Calm goes to the game that runs it
+expect bot:maker count 'effect on [0-9A-F]{8} by player [0-9]+ item [0-9A-F]{8} index 0' == 0 -- not the half of it that wants Master of the Mind, which our player lacks
+dev effects
+expect reply 'notMet=[1-9]' -- which our game judged itself
+dev pad button x 100
+expect exit bot:maker 0

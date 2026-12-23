@@ -131,6 +131,8 @@ namespace
 		case V::kHit:
 		case V::kHitPlayer:
 		case V::kHealPlayer:
+		case V::kCast:
+		case V::kMind:
 		case V::kAskWeather:
 		case V::kEndWeather:
 		case V::kClaim:
@@ -588,6 +590,43 @@ int main(int argc, char* argv[])
 				Net::Send(peer, Protocol::Encode(hits), true);
 			}
 			break;
+		case V::kCast:
+			{
+				Protocol::NpcEffects cast;
+				cast.effects.push_back({ .key = key(a_action.ref),
+					.item = a_action.item,
+					.index = a_action.index,
+					.magnitude = a_action.value,
+					.castingSource = 1,
+					.flags = static_cast<std::uint8_t>(a_action.on ? Protocol::kEffectMet : 0) });
+				Net::Send(peer, Protocol::Encode(cast), true);
+				watched.insert(a_action.ref);
+			}
+			break;
+		case V::kMind:
+			{
+				if (a_action.ref == 0 && spawns.empty()) {
+					std::cout << "refused: mind of a spawn, and it has none" << std::endl;
+					refused = true;
+					break;
+				}
+				Protocol::NpcMind mind{ .key = a_action.ref != 0 ? key(a_action.ref) : Protocol::NpcKey{ spawns.rbegin()->first, playerId } };
+				if (a_action.on) {
+					mind.effects.push_back({ .item = a_action.item,
+						.index = a_action.index,
+						.base = a_action.ammo,
+						.magnitude = a_action.value,
+						.casting = 1,
+						.castingSource = 1,
+						.seconds = static_cast<float>(a_action.count),
+						.left = a_action.way,
+						.caster = playerId });
+				}
+				for (const auto& packet : Protocol::MindMessages({ mind })) {
+					Net::Send(peer, packet, true);
+				}
+			}
+			break;
 		case V::kClock:
 			ownWeather = a_action.item;
 			weatherAskedBy = 0;
@@ -937,6 +976,25 @@ int main(int argc, char* argv[])
 								if (watched.contains(owner.key.id) && owner.key.spawner == 0) {
 									std::cout << std::format("owner {:08X} player {}{}", owner.key.id, owner.owner, owner.owner == playerId ? " (ours)" : "") << std::endl;
 								}
+							}
+						}
+						break;
+					case Protocol::MessageType::kNpcMinds:
+						if (const auto msg = Protocol::DecodeNpcMinds(data)) {
+							for (const auto& npc : msg->npcs) {
+								std::string on;
+								for (const auto& effect : npc.effects) {
+									on += std::format(" {:08X}#{} of player {} left {:.0f}/{:.0f}", effect.item != 0 ? effect.item : effect.base, effect.index, effect.caster, effect.left, effect.seconds);
+								}
+								std::cout << std::format("mind {:08X} by player {}{}:{}", npc.key.id, msg->runner, msg->last ? " (last)" : "", on.empty() ? " none" : on) << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kNpcEffects:
+						if (const auto msg = Protocol::DecodeNpcEffects(data)) {
+							for (const auto& effect : msg->effects) {
+								std::cout << std::format("effect on {:08X} by player {} item {:08X} index {}{}", effect.key.id, msg->caster, effect.item, effect.index,
+									(effect.flags & Protocol::kEffectMet) != 0 ? " met" : "") << std::endl;
 							}
 						}
 						break;

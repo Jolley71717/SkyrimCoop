@@ -35,6 +35,7 @@
 #include "game/Effects.h"
 #include "game/Reactions.h"
 #include "game/Knocks.h"
+#include "game/Minds.h"
 #include "game/Party.h"
 #include "game/PlayerHits.h"
 #include "game/Shots.h"
@@ -333,6 +334,7 @@ namespace Session
 					DropSync::Welcomed(playerId, msg->sessionId);  // ... and its dropped items: this world's record told
 					Pairs::Started(playerId);
 					Effects::Started(playerId);
+					Minds::Started(playerId);
 					Allies::Started(playerId);
 					PlayerHits::Started(playerId);
 					Downed::Started(playerId);
@@ -602,6 +604,11 @@ namespace Session
 					Effects::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kNpcMinds:
+				if (const auto msg = Protocol::DecodeNpcMinds(a_data)) {
+					Minds::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kLooks:
 				if (const auto msg = Protocol::DecodeLooks(a_data); msg && msg->sender != playerId) {
 					Effects::Heard(*msg);
@@ -793,6 +800,7 @@ namespace Session
 			Knocks::Clear();  // actors held by a knock let go (their Paralysis values taken back)
 			Pairs::Clear();   // actors held by a pair let go first
 			Effects::Clear();
+			Minds::Clear();
 			Allies::Clear();
 			PlayerHits::Clear();
 			Damage::Clear();
@@ -1070,6 +1078,8 @@ namespace Session
 			Downed::Frame(RemotePlayers::Count(), [](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Knocks::Frame");
 			Knocks::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Minds::Frame");  // after the NPCs that changed hands and the knocks let go of them
+			Minds::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Party::Frame");
 			Party::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("MapShare::Frame");
