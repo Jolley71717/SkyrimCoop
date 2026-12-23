@@ -1000,16 +1000,16 @@ TEST("copy health: a held kill no blow explains is owed until the NPC dies: sent
 	const Steady::time_point t0{ 100s };
 	Held held;
 	// Held before any word of its runner: waits for it.
-	held.Script(0x1234, false, t0);
-	CHECK(!held.Look(0x1234, false, false, t0).script);
+	held.Script(0x1234, false, false);
+	CHECK(!held.Look(0x1234, false, t0).script);
 	CHECK(held.Owes(0x1234));
-	const auto first = held.Look(0x1234, true, false, t0);
+	const auto first = held.Look(0x1234, true, t0);
 	CHECK(first.script);
 	CHECK(!first.blow);
 	CHECK(!first.byUs);
 	// Due again only SCRIPT_RESEND later (a runner that could not apply it: not loaded there, handed on).
-	CHECK(!held.Look(0x1234, true, false, t0 + 100ms).script);
-	CHECK(held.Look(0x1234, true, false, t0 + Held::SCRIPT_RESEND).script);
+	CHECK(!held.Look(0x1234, true, t0 + 100ms).script);
+	CHECK(held.Look(0x1234, true, t0 + Held::SCRIPT_RESEND).script);
 	// Never forgotten while it lives, however long.
 	held.Forget(t0 + 1h);
 	CHECK(held.Owes(0x1234));
@@ -1018,8 +1018,8 @@ TEST("copy health: a held kill no blow explains is owed until the NPC dies: sent
 	CHECK(!held.Owes(0x1234));
 	CHECK(!held.Run(0x1234));
 	// A Kill(player) on another: our player its killer; it died: owed no more.
-	held.Script(0x5678, true, t0);
-	CHECK(held.Look(0x5678, true, false, t0).byUs);
+	held.Script(0x5678, true, false);
+	CHECK(held.Look(0x5678, true, t0).byUs);
 	held.Dead(0x5678);
 	CHECK(!held.Owes(0x5678));
 	CHECK(held.Size() == 0u);
@@ -1031,7 +1031,7 @@ TEST("copy health: our player's held blow is owed only a moment: one never looke
 	const Steady::time_point t0{ 100s };
 	Held held;
 	held.Blow(0x1234, t0);
-	const auto due = held.Look(0x1234, true, false, t0 + 16ms);
+	const auto due = held.Look(0x1234, true, t0 + 16ms);
 	CHECK(due.blow);
 	CHECK(due.byUs);
 	CHECK(!due.script);
@@ -1041,11 +1041,11 @@ TEST("copy health: our player's held blow is owed only a moment: one never looke
 	held.Forget(t0 + Held::OUR_BLOW_FRESH);
 	CHECK(!held.Owes(0x2345));
 	held.Blow(0x3456, t0);
-	CHECK(!held.Look(0x3456, true, false, t0 + Held::OUR_BLOW_FRESH).blow);
+	CHECK(!held.Look(0x3456, true, t0 + Held::OUR_BLOW_FRESH).blow);
 	// Held before the word: waits for it, a moment only.
 	held.Blow(0x4567, t0);
-	CHECK(!held.Look(0x4567, false, false, t0 + 100ms).blow);
-	CHECK(held.Look(0x4567, true, false, t0 + 200ms).blow);
+	CHECK(!held.Look(0x4567, false, t0 + 100ms).blow);
+	CHECK(held.Look(0x4567, true, t0 + 200ms).blow);
 	// A blow is never put on here when this game comes to run it (only a script's kill is).
 	held.Blow(0x5678, t0);
 	CHECK(!held.Run(0x5678));
@@ -1724,38 +1724,89 @@ TEST("copy health: a kill no blow explains on an essential NPC: owed nothing her
 	CHECK(CopyHealth::OnScriptKill(false, true) == SK::kKill);
 	CHECK(CopyHealth::OnScriptKill(true, true) == SK::kKillEssential);
 	CHECK(CopyHealth::OnScriptKill(true, false) == SK::kRefuse);
+	// Its essential flags, lifted for a KillEssential, stay off while it is dying (the engine asks again each frame, and
+	// would stand it up), and go back once it is dead, lives, is gone, or never ends dying.
+	CHECK(!CopyHealth::PutsEssentialBack(false, CopyHealth::LIFE_DYING, 0s));
+	CHECK(!CopyHealth::PutsEssentialBack(false, CopyHealth::LIFE_DYING, CopyHealth::LIFTED_MOST));
+	CHECK(CopyHealth::PutsEssentialBack(false, CopyHealth::LIFE_DYING, CopyHealth::LIFTED_MOST + 1ms));
+	CHECK(CopyHealth::PutsEssentialBack(false, CopyHealth::LIFE_DEAD, 0s));
+	CHECK(CopyHealth::PutsEssentialBack(false, 0, 0s));
+	CHECK(CopyHealth::PutsEssentialBack(true, CopyHealth::LIFE_DYING, 0s));
 }
 
-TEST("copy health: a KillEssential is a kill of a copy seen essential a moment before, and goes with kHitEssential")
+TEST("copy health: only a script's run that took an NPC's protection off and then killed it is an essential one's kill")
+{
+	using CopyHealth::ScriptLifts;
+	constexpr std::uint32_t  NPC = 0x1A677, BASE = 0x13BBD, OTHER = 0x1A68F, RUN = 41, ANOTHER = 42;
+	const std::array         ids{ NPC, BASE };
+	const Steady::time_point t0{ 100s };
+	// The game's KillEssential, and a quest's by hand: the flag off the base record, or the alias that holds the actor
+	// cleared, then the kill, in one run; however long the script waits between.
+	for (const auto id : { NPC, BASE }) {
+		ScriptLifts lifts;
+		lifts.Lifted(RUN, id);
+		CHECK(lifts.Kill(RUN, NPC, ids, t0 + 1h));
+		CHECK(!lifts.Take(OTHER, t0 + 1h));
+		CHECK(lifts.Take(NPC, t0 + 1h + 16ms));   // the engine comes to it
+		CHECK(!lifts.Take(NPC, t0 + 1h + 32ms));  // one kill
+	}
+	// A plain Kill the very same moment, from another script's run: not one, whatever was lifted.
+	ScriptLifts lifts;
+	lifts.Lifted(RUN, NPC);
+	lifts.Lifted(RUN, BASE);
+	CHECK(!lifts.Kill(ANOTHER, NPC, ids, t0));
+	CHECK(!lifts.Take(NPC, t0));
+	// The same run kills somebody else, whose protection it never touched.
+	CHECK(!lifts.Kill(RUN, OTHER, std::array{ OTHER, 0x1A68Eu }, t0));
+	CHECK(!lifts.Take(OTHER, t0));
+	// A friend's blow or the console's kill asks nothing of a script: nothing to take.
+	CHECK(!lifts.Take(NPC, t0));
+	// A kill the engine never came to says nothing of a later one; another world knows none.
+	CHECK(lifts.Kill(RUN, NPC, ids, t0));
+	CHECK(!lifts.Take(NPC, t0 + ScriptLifts::KILL_FRESH + 1ms));
+	CHECK(lifts.Kill(RUN, NPC, ids, t0));
+	lifts.Clear();
+	CHECK(!lifts.Take(NPC, t0));
+	CHECK(!lifts.Kill(RUN, NPC, ids, t0));
+}
+
+TEST("copy health: an essential one's kill goes with kHitLifted, a plain one never, and an older game's guess kills nobody essential")
 {
 	using Held = CopyHealth::HeldKills;
 	const Steady::time_point t0{ 100s };
 	Held held;
-	// Seen essential, then the script takes the flag off (a frame later the copy is no longer essential) and kills it.
-	CHECK(!held.Look(0x1234, true, true, t0).script);
-	CHECK(!held.Look(0x1234, true, false, t0 + 16ms).script);
-	REQUIRE(held.Script(0x1234, false, t0 + 50ms));
-	const auto due = held.Look(0x1234, true, false, t0 + 66ms);
+	REQUIRE(held.Script(0x2345, false, false));
+	CHECK(!held.Look(0x2345, true, t0).essential);
+	held.Answered(0x2345);  // refused there: essential
+	CHECK(!held.Look(0x2345, true, t0 + Held::SCRIPT_RESEND).script);
+	// Its quest then takes the protection off and kills it: sent, though the plain one was answered.
+	REQUIRE(held.Script(0x2345, false, true));
+	const auto due = held.Look(0x2345, true, t0 + Held::SCRIPT_RESEND + 16ms);
 	CHECK(due.script);
 	CHECK(due.essential);
-	// Never essential here: a plain kill.
-	REQUIRE(held.Script(0x2345, false, t0));
-	CHECK(!held.Look(0x2345, true, false, t0).essential);
-	// Essential long ago (forgotten): a plain kill.
-	CHECK(!held.Look(0x3456, true, true, t0).script);
-	held.Forget(t0 + Held::ESSENTIAL_FRESH + 1s);
-	REQUIRE(held.Script(0x3456, false, t0 + Held::ESSENTIAL_FRESH + 1s));
-	CHECK(!held.Look(0x3456, true, false, t0 + Held::ESSENTIAL_FRESH + 1s).essential);
+	// Our player's blow on one just lifted is a blow.
+	held.Blow(0x3456, t0);
+	const auto blow = held.Look(0x3456, true, t0);
+	CHECK(blow.blow);
+	CHECK(!blow.script);
+	CHECK(!blow.essential);
 
-	// The copy's look sends it with kHitEssential (no killer named here).
-	Run r;
-	const float floor = 0.01f;
-	r.Look({ .share = 1.0f, .floor = floor });
-	r.copy.Word(1.0f);
-	r.Look({ .share = 1.0f, .floor = floor });
-	const auto kill = r.Look({ .share = 1.0f, .floor = floor, .heldScript = true, .heldEssential = true });
-	CHECK(kill.what == Do::kSend);
-	CHECK(kill.hit.flags == (Protocol::kHitScript | Protocol::kHitEssential));
+	const auto sent = [](bool a_lifted) {
+		Run         r;
+		const float floor = 0.01f;
+		r.Look({ .share = 1.0f, .floor = floor });
+		r.copy.Word(1.0f);
+		r.Look({ .share = 1.0f, .floor = floor });
+		return r.Look({ .share = 1.0f, .floor = floor, .heldScript = true, .heldEssential = a_lifted }).hit.flags;
+	};
+	CHECK(sent(true) == Protocol::kHitLifted);
+	CHECK(sent(false) == Protocol::kHitScript);
+	const auto sure = [](std::uint8_t a_flags) { return (a_flags & Protocol::kHitLifted) == Protocol::kHitLifted; };
+	CHECK(sure(Protocol::kHitLifted));
+	CHECK(sure(Protocol::kHitLifted | Protocol::kHitKilling));                       // KillEssential(player)
+	CHECK(!sure(Protocol::kHitScript | Protocol::kHitEssential));                    // 0.3.1 and 0.3.2
+	CHECK(!sure(Protocol::kHitScript | Protocol::kHitEssential | Protocol::kHitKilling));
+	CHECK(!sure(Protocol::kHitBash | Protocol::kHitKilling | Protocol::kHitPower));  // a blow
 }
 
 TEST("copy health: a script that restrains a dying or dead NPC does not stand it up")
@@ -1784,18 +1835,18 @@ TEST("copy health: a kill owed in the world before a load is not made in the one
 	Held               held;
 	CopyHealth::Raises raises;
 	raises.Look(0x1234, true, false, t0);                 // a body seen there
-	CHECK(!held.Look(0x2345, true, true, t0).script);     // one essential there
-	REQUIRE(held.Script(0x1234, true, t0));               // a quest's kill, refused where the NPC is run: owed for a take-over
+	CHECK(!held.Look(0x2345, true, t0).script);     // one essential there
+	REQUIRE(held.Script(0x1234, true, false));               // a quest's kill, refused where the NPC is run: owed for a take-over
 	held.Answered(0x1234);
 	REQUIRE(held.Owes(0x1234));
 	CopyHealth::WorldGone(raises, held);
-	CHECK(!held.Look(0x1234, true, false, t0 + 1s).script);
+	CHECK(!held.Look(0x1234, true, t0 + 1s).script);
 	CHECK(!held.Run(0x1234));                             // this game comes to run it: it lives
 	CHECK(held.Size() == 0u);
 	CHECK(!raises.Look(0x1234, false, false, t0 + 1s));   // alive in the loaded world: no raise
 	// The loaded world's own: owed as ever, and the essential one of before is no reason for a KillEssential.
-	REQUIRE(held.Script(0x2345, false, t0 + 1s));
-	const auto due = held.Look(0x2345, true, false, t0 + 1s);
+	REQUIRE(held.Script(0x2345, false, false));
+	const auto due = held.Look(0x2345, true, t0 + 1s);
 	CHECK(due.script);
 	CHECK(!due.essential);
 	CHECK(held.Run(0x2345) == std::optional<bool>{ false });
@@ -1829,17 +1880,17 @@ TEST("copy health: a script's kill its runner answered is sent no more, but stay
 
 	// The book: settled, it is due no more, however long, and is still put on at a take-over.
 	Held held;
-	REQUIRE(held.Script(0x1234, true, t0));
-	CHECK(held.Look(0x1234, true, false, t0).script);
+	REQUIRE(held.Script(0x1234, true, false));
+	CHECK(held.Look(0x1234, true, t0).script);
 	held.Answered(0x1234);
-	CHECK(!held.Look(0x1234, true, false, t0 + 1h).script);
+	CHECK(!held.Look(0x1234, true, t0 + 1h).script);
 	CHECK(held.Owes(0x1234));
 	CHECK(held.Run(0x1234) == std::optional<bool>{ true });
 	// Never answered (a runner that never has it loaded): sent SCRIPT_SENDS_MOST times, then no more; still owed.
-	REQUIRE(held.Script(0x2345, false, t0));
+	REQUIRE(held.Script(0x2345, false, false));
 	int sends = 0;
 	for (int i = 0; i < 3 * Held::SCRIPT_SENDS_MOST; ++i) {
-		sends += held.Look(0x2345, true, false, t0 + i * Held::SCRIPT_RESEND).script ? 1 : 0;
+		sends += held.Look(0x2345, true, t0 + i * Held::SCRIPT_RESEND).script ? 1 : 0;
 	}
 	CHECK(sends == Held::SCRIPT_SENDS_MOST);
 	CHECK(held.Owes(0x2345));
@@ -1849,8 +1900,8 @@ TEST("copy health: a script's kill its runner answered is sent no more, but stay
 	// Too many owed: a new one is dropped, and says so.
 	Held full;
 	for (std::uint32_t i = 0; i < Held::MOST; ++i) {
-		REQUIRE(full.Script(0x10000 + i, false, t0));
+		REQUIRE(full.Script(0x10000 + i, false, false));
 	}
-	CHECK(!full.Script(0x90000, false, t0));
-	CHECK(full.Script(0x10000, true, t0));  // one owed already is no more
+	CHECK(!full.Script(0x90000, false, false));
+	CHECK(full.Script(0x10000, true, false));  // one owed already is no more
 }

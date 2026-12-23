@@ -78,7 +78,7 @@ namespace CopyHealth
 		bool  killedByUs = false;
 		bool  heldByUs = false;    // our player's blow would have killed it here since the last look, and it was held (DiesHere)
 		bool  heldScript = false;  // a kill of it here that no blow explains (a script's, the console's) is owed (HeldKills)
-		bool  heldEssential = false;  // that kill was a KillEssential: it was essential here until the kill (HeldKills)
+		bool  heldEssential = false;  // that kill was an essential one's: the script that killed it took its protection off (ScriptLifts)
 	};
 
 	// A kill here no blow explains (a script's Kill, the console's kill) of a copy that is essential here is the engine's
@@ -91,8 +91,8 @@ namespace CopyHealth
 
 	// What the game that runs an NPC does with a friend's kill of its copy that no blow explains (kHitScript): one not
 	// essential here dies of it (the kill that keeps to the essential flag); one essential here dies only of a
-	// KillEssential (kHitEssential: the kill that ignores the flag), and refuses any other, as Skyrim alone would only
-	// knock it down; refused, it is left as it is and the answer says it lives, so the friend sends it no more.
+	// kill whose script took its protection off there (kHitLifted; done here as the game's own KillEssential does it:
+	// PutsEssentialBack), and refuses any other, as Skyrim alone would only knock it down; refused, it is left as it is and the answer says it lives, so the friend sends it no more.
 	enum class ScriptKill
 	{
 		kKill,
@@ -124,6 +124,84 @@ namespace CopyHealth
 	inline constexpr std::uint32_t LIFE_UNCONSCIOUS = 3;
 	inline constexpr std::uint32_t LIFE_RESTRAINED = 6;
 	inline constexpr std::uint32_t LIFE_DONT_MOVE = 9;
+
+	// An NPC essential here whose essential flags are lifted for a friend's quest's kill. The engine's kill works them out
+	// anew as it starts, from its base record and the quest aliases that hold it (+673F30, called by +6A9E50), and again
+	// each frame, and an essential one's death is turned into going down (+693200). So they stay lifted while it is dying;
+	// then the aliases', which another NPC may fill, are put back, and at once when the kill did not take. A death that never
+	// ends is waited for LIFTED_MOST.
+	inline constexpr auto LIFTED_MOST = 15s;
+
+	[[nodiscard]] constexpr bool PutsEssentialBack(bool a_gone, std::uint32_t a_lifeState, Clock::duration a_since)
+	{
+		return a_gone || a_lifeState != LIFE_DYING || a_since > LIFTED_MOST;
+	}
+
+	// The scripts' kills that end an essential NPC's protection, known for certain. The game's KillEssential is a script: it
+	// takes the essential flag off the NPC's base record (a unique one's) and calls the ordinary Kill; quests do the same by
+	// hand, or clear the alias that protects it. All of it is one run of a script, one stack of the virtual machine, whose
+	// id every native call is given (NativeFunctionBase's call, +14A9C10; SE +12507F0). So a Kill is such a one when the same
+	// stack took that NPC's protection off before, however long ago, and never by time. The engine kills later, from its task
+	// queue (+668030), where no script is seen any more: the kill is marked as it is asked for, and the kill hook takes the
+	// mark. On any thread: the caller locks.
+	class ScriptLifts
+	{
+	public:
+		static constexpr std::size_t MOST = 256;
+		static constexpr auto        KILL_FRESH = 5s;  // a kill asked for that the engine never came to
+
+		// The stack took the essential flag of base record a_id off, or cleared the alias that made actor a_id essential.
+		void Lifted(std::uint32_t a_stack, std::uint32_t a_id)
+		{
+			if (lifts.size() >= MOST) {
+				lifts.erase(lifts.begin());
+			}
+			lifts.push_back({ a_stack, a_id });
+		}
+
+		// The stack asks for actor a_actor's kill; a_ids: the actor and its base records. Whether it is an essential one's.
+		bool Kill(std::uint32_t a_stack, std::uint32_t a_actor, std::span<const std::uint32_t> a_ids, Clock::time_point a_now)
+		{
+			const bool lifted = std::ranges::any_of(lifts, [&](const Lift& a_lift) { return a_lift.stack == a_stack && std::ranges::find(a_ids, a_lift.id) != a_ids.end(); });
+			if (lifted && (kills.size() < MOST || kills.contains(a_actor))) {
+				kills[a_actor] = a_now;
+			}
+			return lifted;
+		}
+
+		// The engine kills a_actor, no blow behind it: whether that kill was asked for so. The mark is taken.
+		bool Take(std::uint32_t a_actor, Clock::time_point a_now)
+		{
+			const auto it = kills.find(a_actor);
+			if (it == kills.end()) {
+				return false;
+			}
+			const bool fresh = a_now - it->second <= KILL_FRESH;
+			kills.erase(it);
+			return fresh;
+		}
+
+		void Forget(Clock::time_point a_now)
+		{
+			std::erase_if(kills, [&](const auto& a_kill) { return a_now - a_kill.second > KILL_FRESH; });
+		}
+
+		// Another world, other stacks.
+		void Clear()
+		{
+			lifts.clear();
+			kills.clear();
+		}
+
+	private:
+		struct Lift
+		{
+			std::uint32_t stack = 0;
+			std::uint32_t id = 0;
+		};
+		std::vector<Lift>                                    lifts;
+		std::unordered_map<std::uint32_t, Clock::time_point> kills;
+	};
 
 	// Whether a new life state would stand a dying or dead one up by one of those three calls, none of which means to: it
 	// is left as it is, so it goes on dying and its quest hears of it. A raise (alive, or a thrall's or a zombie's state),
@@ -358,7 +436,7 @@ namespace CopyHealth
 					if (ours) {
 						bookedHit = ours->at;  // its drop is this blow's: not booked again
 					}
-					const auto flags = a_seen.heldScript ? static_cast<std::uint8_t>(Protocol::kHitScript | (a_seen.heldEssential ? Protocol::kHitEssential : 0) |
+					const auto flags = a_seen.heldScript ? static_cast<std::uint8_t>(Protocol::kHitScript | (a_seen.heldEssential ? Protocol::kHitLifted : 0) |
 					                                                                 (a_seen.heldByUs ? Protocol::kHitKilling : 0)) :
 					                                       static_cast<std::uint8_t>((ours ? ours->flags : 0) | Protocol::kHitKilling);
 					auto step = book(a_seen.heldScript ? (std::max)(left, a_seen.floor) : left, flags);
@@ -824,8 +902,8 @@ namespace CopyHealth
 	//   lives (a runner that could not apply it: not loaded there, handed on), and put on here at once if this game comes to
 	//   run the NPC (Run). A quest here waiting on that death never waits for ever.
 	//   A kill of a copy essential here is the engine's refusal and owes nothing (OwesScriptKill: the caller does not add
-	//   it). One is a KillEssential when the copy was seen essential here a moment before (Look's a_essential; the
-	//   script takes the flag off just before its kill): sent with kHitEssential, so its runner kills it essential or not.
+	//   it). One whose script took its protection off here first (ScriptLifts) is sent with kHitLifted, so its runner kills
+	//   it essential or not.
 	//   Its runner's answer settles it (Answered: it died there, or it lives there, essential, and refused it), and it is
 	//   sent SCRIPT_SENDS_MOST times at most in any case; settled or not, it stays owed for a take-over here until the NPC
 	//   dies, and a death of it said anywhere (Dead) ends it, so it never kills an NPC raised after.
@@ -835,7 +913,6 @@ namespace CopyHealth
 		static constexpr auto        OUR_BLOW_FRESH = 2s;
 		static constexpr auto        SCRIPT_RESEND = 2s;
 		static constexpr int         SCRIPT_SENDS_MOST = 10;
-		static constexpr auto        ESSENTIAL_FRESH = 5s;  // seen essential this long before a kill: a KillEssential
 		static constexpr std::size_t MOST = 256;
 
 		void Blow(std::uint32_t a_id, Clock::time_point a_now)
@@ -845,8 +922,8 @@ namespace CopyHealth
 			}
 		}
 
-		// False: too many owed already, dropped.
-		bool Script(std::uint32_t a_id, bool a_byUs, Clock::time_point a_now)
+		// a_lifted: its script took its protection off first. False: too many owed already, dropped.
+		bool Script(std::uint32_t a_id, bool a_byUs, bool a_lifted)
 		{
 			auto* entry = Entry(a_id);
 			if (!entry) {
@@ -854,8 +931,11 @@ namespace CopyHealth
 			}
 			entry->script = true;
 			entry->scriptByUs = entry->scriptByUs || a_byUs;
-			if (const auto it = essentialAt.find(a_id); it != essentialAt.end() && a_now - it->second <= ESSENTIAL_FRESH) {
-				entry->essential = true;
+			if (a_lifted && !entry->essential) {
+				entry->essential = true;  // a plain kill its runner refused is no answer to this one
+				entry->settled = false;
+				entry->sends = 0;
+				entry->sentAt.reset();
 			}
 			return true;
 		}
@@ -864,18 +944,14 @@ namespace CopyHealth
 		{
 			bool blow = false;       // our player's held blow: send a killing blow
 			bool script = false;     // a held kill no blow explains: send it as a death
-			bool essential = false;  // that kill was a KillEssential
+			bool essential = false;  // that kill was an essential one's
 			bool byUs = false;       // our player is its killer
 		};
 
-		// A look at a living copy. a_canSend: its runner's word is here (what is owed waits for it otherwise); a_essential:
-		// it is essential here now. The blow is taken; the script's kill stays owed, due again SCRIPT_RESEND after until
+		// A look at a living copy. a_canSend: its runner's word is here (what is owed waits for it otherwise). The blow is taken; the script's kill stays owed, due again SCRIPT_RESEND after until
 		// its runner settles it or it went SCRIPT_SENDS_MOST times.
-		Due Look(std::uint32_t a_id, bool a_canSend, bool a_essential, Clock::time_point a_now)
+		Due Look(std::uint32_t a_id, bool a_canSend, Clock::time_point a_now)
 		{
-			if (a_essential && (essentialAt.size() < MOST || essentialAt.contains(a_id))) {
-				essentialAt[a_id] = a_now;
-			}
 			const auto it = entries.find(a_id);
 			if (it == entries.end() || !a_canSend) {
 				return {};
@@ -925,10 +1001,9 @@ namespace CopyHealth
 		void Dead(std::uint32_t a_id)
 		{
 			entries.erase(a_id);
-			essentialAt.erase(a_id);
 		}
 
-		// Our blows that were not looked at in time are owed no more; essential copies not seen so lately are forgotten.
+		// Our blows that were not looked at in time are owed no more.
 		void Forget(Clock::time_point a_now)
 		{
 			std::erase_if(entries, [&](auto& a_entry) {
@@ -938,13 +1013,11 @@ namespace CopyHealth
 				}
 				return !entry.blowAt && !entry.script;
 			});
-			std::erase_if(essentialAt, [&](const auto& a_seen) { return a_now - a_seen.second > ESSENTIAL_FRESH; });
 		}
 
 		void Clear()
 		{
 			entries.clear();
-			essentialAt.clear();
 		}
 		[[nodiscard]] bool        Owes(std::uint32_t a_id) const { return entries.contains(a_id); }
 		[[nodiscard]] std::size_t Size() const { return entries.size(); }
@@ -970,7 +1043,6 @@ namespace CopyHealth
 		}
 
 		std::unordered_map<std::uint32_t, Owed>              entries;
-		std::unordered_map<std::uint32_t, Clock::time_point> essentialAt;  // copies seen essential here, when last
 	};
 
 	// A friend's hit on an NPC we run counts as theirs at its death for this long (their burn or poison kills with no killer

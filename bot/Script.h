@@ -34,8 +34,9 @@
 //   depth D                while swimming, its z is D below the bot's path (the water's surface, when the path is on it)
 //   mount HEX [PLAYER]     rides that horse (Rides, the bot's own player; kMounted); PLAYER: one that player's game made
 //   dismount               gets off
-//   hit HEX POINTS [power|sneak|bash|spell|killing|script ...]   hits that NPC (NpcHits): POINTS off its health in its
-//                          runner's game; script: a kill no blow explains (a quest's), the bot's own only with killing
+//   hit HEX POINTS [power|sneak|bash|spell|killing|script|lifted ...]   hits that NPC (NpcHits): POINTS off its health in its
+//                          runner's game; script: a kill no blow explains (a quest's), the bot's own only with killing;
+//                          lifted: one whose script took the NPC's protection off first (kHitLifted)
 //   hitplayer ID HEX ITEM MAGNITUDE [INDEX]       an NPC the bot runs (HEX: claim it first) puts effect INDEX of magic
 //                                                 item ITEM on that player, at MAGNITUDE (PlayerHits)
 //   healplayer ID ITEM MAGNITUDE [INDEX]          the bot's own spell ITEM helps that player: effect INDEX (PlayerHits, its
@@ -519,14 +520,14 @@ namespace BotScript
 		} else if (verb == "hit") {
 			a.verb = Verb::kHit;
 			if (n < 2 || !Hex(a_words[1], a.ref) || !Float(a_words[2], a.value) || a.value < 0.0f) {
-				return bad("hit HEX POINTS [power|sneak|bash|spell|killing|script ...]");
+				return bad("hit HEX POINTS [power|sneak|bash|spell|killing|script|lifted ...]");
 			}
 			for (std::size_t i = 3; i < a_words.size(); ++i) {
 				const auto w = a_words[i];
 				a.flags |= w == "power" ? Protocol::kHitPower : w == "sneak" ? Protocol::kHitSneak : w == "bash" ? Protocol::kHitBash : w == "spell" ? Protocol::kHitSpell :
-				           w == "killing" ? Protocol::kHitKilling : w == "script" ? Protocol::kHitScript : 0;
-				if (w != "power" && w != "sneak" && w != "bash" && w != "spell" && w != "killing" && w != "script") {
-					return bad("hit HEX POINTS [power|sneak|bash|spell|killing|script ...]");
+				           w == "killing" ? Protocol::kHitKilling : w == "script" ? Protocol::kHitScript : w == "lifted" ? Protocol::kHitLifted : w == "essential" ? Protocol::kHitEssential : 0;
+				if (w != "power" && w != "sneak" && w != "bash" && w != "spell" && w != "killing" && w != "script" && w != "lifted" && w != "essential") {
+					return bad("hit HEX POINTS [power|sneak|bash|spell|killing|script|lifted ...]");
 				}
 			}
 		} else if (verb == "hitplayer") {
