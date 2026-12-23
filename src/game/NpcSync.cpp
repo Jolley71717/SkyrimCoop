@@ -2503,6 +2503,12 @@ namespace NpcSync
 			return leveled && leveled->originalBase ? leveled->originalBase : a_actor->GetActorBase();
 		}
 
+		// Whether the scripts' Kill refuses it before any kill is asked for (+A0E5A0, SE +95D0E0): invulnerable, and no ghost.
+		bool NativeRefusesKill(RE::Actor* a_actor)
+		{
+			return a_actor->AsMagicTarget()->IsInvulnerable() && !a_actor->IsGhost();
+		}
+
 		// Whether it is essential by what the engine's kill reads as it starts (+673F30, called by +6A9E50). Actor::IsEssential
 		// is what it read last, a frame ago or longer for one far away: too old just after a script took the protection off.
 		bool EssentialNow(RE::Actor* a_actor)
@@ -2631,8 +2637,7 @@ namespace NpcSync
 			RE::VMStackID a_stack, RE::BSScript::Variable& a_result, const RE::BSScript::StackFrame& a_frame)
 		{
 			if (active && (a_this->GetName() == "Kill" || a_this->GetName() == "KillSilent")) {
-				// (One invulnerable is refused by the native itself, +A0E5A0: no kill comes, and none is marked.)
-				if (const auto actor = a_self.Unpack<RE::Actor*>(); actor && !actor->AsMagicTarget()->IsInvulnerable()) {
+				if (const auto actor = a_self.Unpack<RE::Actor*>(); actor && !NativeRefusesKill(actor)) {
 					std::array<std::uint32_t, 4> ids{ actor->GetFormID() };
 					std::size_t                  count = 1;
 					const auto                   add = [&](const RE::TESActorBase* a_base) {
@@ -2730,13 +2735,13 @@ namespace NpcSync
 		}
 
 		// Kills an NPC essential here as the game's own KillEssential does, whose script takes the flag off a unique NPC's base
-		// record and calls the ordinary kill (CopyHealth::OnLiftedKill). Empty: it took; else why not, and everything is as it
-		// was. The flag is written as it is because the engine's setter (+1DD2C0) records the change for the save at once, and
+		// record and calls the ordinary kill (CopyHealth::OnLiftedKill). Empty: it took; else why not, and its flag
+		// and health are as they were (one only our player may kill the engine itself has put down). The flag is written as it is because the engine's setter (+1DD2C0) records the change for the save at once, and
 		// this one is recorded only once the kill took.
 		std::string KillEssential(RE::Actor* a_actor, RE::Actor* a_killer, float a_damage)
 		{
-			if (a_actor->AsMagicTarget()->IsInvulnerable()) {
-				return "it is invulnerable";  // as the scripts' Kill (+A0E5A0)
+			if (NativeRefusesKill(a_actor)) {
+				return "it is invulnerable";
 			}
 			const auto  base = EssentialBase(a_actor);
 			const bool  ofBase = base && base->IsEssential();
@@ -2775,7 +2780,7 @@ namespace NpcSync
 				if (down) {
 					a_actor->SetLifeState(RE::ACTOR_LIFE_STATE::kEssentialDown);
 				}
-				return "the engine did not let it die (protected, or a kill it defers)";
+				return "the engine did not let it die (a child, one only our player may kill, or a kill it defers)";
 			}
 			if (ofBase) {
 				base->AddChange(RE::TESNPC::ChangeFlags::kBaseData);
@@ -3555,7 +3560,7 @@ namespace NpcSync
 			}
 			const auto refusedBefore = healthCounts.refused;
 			if (it->second.Answer(answer.seq, answer.verdict, answer.share, healthCounts)) {
-				HeldAnswered(answer.key, it->second.ScriptLifted());  // a script's kill its runner settled: sent no more (still owed for a take-over)
+				HeldAnswered(answer.key, it->second.ScriptLifted());  // a script's kill its runner settled: owed no more, not for a take-over either
 			}
 			// The first refusals, then one in a hundred: a refused hit is given back, which a player sees.
 			if (healthCounts.refused != refusedBefore && (healthCounts.refused <= 20 || healthCounts.refused % 100 == 0)) {

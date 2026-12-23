@@ -3,7 +3,8 @@
 # the game that ran the NPC only answered that it lived, and a quest of the friend's could wait for that death for ever.
 # First the friend's side, by a real quest script: the College's stage 99 takes the Arch-Mage's protection off and kills him
 # while a friend's game runs him; he goes out marked as that (flags C4), and the console's kill of him before does not go out
-# at all. The Companions' quest does it by clearing the alias that protects their Harbinger, and he goes out so too. Then
+# at all. The Companions' quest (C04, stage 30) does it by clearing the alias that protects their Harbinger, and he goes out so too;
+# it stands for every quest that clears an alias first, and is begun there by the console, not played up to it. Then
 # the side that runs the NPC, by the bot's word, which stands in for a friend's quest: a real killing blow, a plain script's
 # kill and an older game's guess leave the inn's essential keeper alive, the marked kill does not, and she is still dead in a
 # save. The Jarl of Whiterun, whom a running quest of this game holds essential, stays alive after the marked kill too, and
@@ -49,7 +50,10 @@ wait until bot:harb 'owner 0001A68F player 3 .ours.' 25
 wait 3
 dev npcs 0001A68F
 expect reply ' role=copy .*dead=0 ' -- a copy here
-dev console startquest C05 -- its first stage's script clears the alias, then kills him
+dev console startquest C04 -- set-up
+wait 2
+dev console setstage C04 30 -- the quest's own script: the alias cleared, Kill, then Disable
+wait until game 'NPCs: script .* took 0001A68F.s protection off and kills it' 10 -- (none: the save did not fill the quest's aliases)
 wait until bot:harb 'player 1 hits 0001A68F flags' 15
 expect bot:harb has 'player 1 hits 0001A68F flags C4'
 expect exit bot:harb 0

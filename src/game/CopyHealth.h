@@ -92,7 +92,7 @@ namespace CopyHealth
 	// What the game that runs an NPC does with a friend's kill of its copy that no blow explains (kHitScript): one not
 	// essential here dies of it (the kill that keeps to the essential flag); one essential here dies only of a
 	// kill whose script took its protection off there (kHitLifted; done here as the game's own KillEssential does it:
-	// PutsEssentialBack), and refuses any other, as Skyrim alone would only knock it down; refused, it is left as it is and the answer says it lives, so the friend sends it no more.
+	// OnLiftedKill), and refuses any other, as Skyrim alone would only knock it down; refused, it is left as it is and the answer says it lives, so the friend sends it no more.
 	enum class ScriptKill
 	{
 		kKill,
@@ -302,7 +302,7 @@ namespace CopyHealth
 		// The answer to one of our hits on it. Applied: the runner's health after it is its word. Refused: the drop goes
 		// back (the next Look sets it). kYours: our game runs the NPC now, and what the copy took stands. True: it was a
 		// held kill no blow explains (kHitScript) and its runner settled it (applied: it died there, or it lives there,
-		// essential, and refused it), so it is sent no more (HeldKills::Answered).
+		// essential, and refused it), so it is owed no more (HeldKills::Answered).
 		bool Answer(std::uint32_t a_seq, Protocol::HitVerdict a_verdict, float a_share, Counts& a_counts)
 		{
 			const auto it = std::ranges::find_if(inFlight, [&](const Flying& a_f) { return a_f.seq == a_seq; });
@@ -917,9 +917,11 @@ namespace CopyHealth
 	//   A kill of a copy essential here is the engine's refusal and owes nothing (OwesScriptKill: the caller does not add
 	//   it). One whose script took its protection off here first (ScriptLifts) is sent with kHitLifted, so its runner kills
 	//   it essential or not.
-	//   Its runner's answer settles it (Answered: it died there, or it lives there, essential, and refused it), and it is
-	//   sent SCRIPT_SENDS_MOST times at most in any case; settled or not, it stays owed for a take-over here until the NPC
-	//   dies, and a death of it said anywhere (Dead) ends it, so it never kills an NPC raised after.
+	//   Its runner's answer ends it for good (Answered: it died there, and the death is said to all; or it lives there,
+	//   essential, and refused it): a kill refused is never put on here later, when this game comes to run the NPC, as the
+	//   runner's quest may need it alive still. The quest here may ask again. Unanswered, it is sent SCRIPT_SENDS_MOST times
+	//   at most and stays owed for a take-over, and a death of it said anywhere (Dead) ends it, so it never kills an NPC
+	//   raised after.
 	class HeldKills
 	{
 	public:
@@ -945,8 +947,7 @@ namespace CopyHealth
 			entry->script = true;
 			entry->scriptByUs = entry->scriptByUs || a_byUs;
 			if (a_lifted) {
-				entry->essential = true;  // no answer to a kill before it settles this one
-				entry->settled = false;
+				entry->essential = true;  // no answer to a kill before it ends this one
 				entry->sends = 0;
 				entry->sentAt.reset();
 			}
@@ -976,7 +977,7 @@ namespace CopyHealth
 				due.blow = a_now - *entry.blowAt < OUR_BLOW_FRESH;
 				entry.blowAt.reset();
 			}
-			if (entry.script && !entry.settled && entry.sends < SCRIPT_SENDS_MOST && (!entry.sentAt || a_now - *entry.sentAt >= SCRIPT_RESEND)) {
+			if (entry.script && entry.sends < SCRIPT_SENDS_MOST && (!entry.sentAt || a_now - *entry.sentAt >= SCRIPT_RESEND)) {
 				entry.sentAt = a_now;
 				++entry.sends;
 				due.script = true;
@@ -990,12 +991,15 @@ namespace CopyHealth
 		}
 
 		// Its runner answered the kill no blow explains (applied: it died there; or it lives there, essential, and refused
-		// it): it is sent no more, and stays owed for a take-over here. a_lifted: the kill it answered was an essential one's
-		// (kHitLifted): the answer to a plain one, sent before, settles no such kill.
+		// it): it is owed no more, not for a take-over here either. a_lifted: the kill it answered was an essential one's
+		// (kHitLifted): the answer to a plain one, sent before, ends no such kill.
 		void Answered(std::uint32_t a_id, bool a_lifted)
 		{
 			if (const auto it = entries.find(a_id); it != entries.end() && (a_lifted || !it->second.essential)) {
-				it->second.settled = true;
+				it->second = Owed{ .blowAt = it->second.blowAt };  // (our player's blow is not the script's)
+				if (!it->second.blowAt) {
+					entries.erase(it);
+				}
 			}
 		}
 
@@ -1044,7 +1048,6 @@ namespace CopyHealth
 			bool                             script = false;
 			bool                             scriptByUs = false;
 			bool                             essential = false;  // a KillEssential
-			bool                             settled = false;    // its runner answered it
 			int                              sends = 0;
 			std::optional<Clock::time_point> sentAt;
 		};
