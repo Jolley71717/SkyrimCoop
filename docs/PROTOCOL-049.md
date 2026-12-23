@@ -112,6 +112,7 @@ Every hook put in the game's code takes room from one trampoline, made once (`sr
 | Followers | a call | 14 |
 | Pairs | three calls | 42 |
 | SaveCall | a call | 14 |
-| **All** | | **831** |
+| LoadCall | a call | 14 |
+| **All** | | **845** |
 
 Each is the most either version of the game takes.

@@ -359,6 +359,13 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(died.actions[1].verb == V::kDied);
 	CHECK(died.actions[1].ref == 0x1A66B);
 	CHECK(!died.actions[1].on);  // by the bot's own hand
+	const auto spawnDied = BotScript::Parse("0 spawn 3550B\n2 died spawn 1\n");  // the last it made, by player 1's hand
+	REQUIRE(spawnDied.error.empty());
+	CHECK(spawnDied.actions[1].verb == V::kDied);
+	CHECK(spawnDied.actions[1].ref == 0u);
+	CHECK(spawnDied.actions[1].on);
+	CHECK(spawnDied.actions[1].item == 1u);
+	CHECK(!BotScript::Parse("0 died 0\n").error.empty());
 	const auto keep = BotScript::Parse("0 keep 35534 35533\n");
 	REQUIRE(keep.error.empty());
 	CHECK(keep.actions[0].verb == V::kKeep);
@@ -376,6 +383,8 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(named.actions[0].item == 0u);
 	CHECK(named.actions[1].item == 3u);
 	CHECK(named.actions[2].flags == (Protocol::kHitScript | Protocol::kHitKilling));
+	CHECK(BotScript::Parse("0 hit 1A66B 0 lifted\n").actions[0].flags == Protocol::kHitLifted);
+	CHECK(BotScript::Parse("0 hit 1A66B 0 script essential\n").actions[0].flags == (Protocol::kHitScript | Protocol::kHitEssential));
 
 	const auto move = BotScript::Parse("1 killmove 1A66B 5570D pa_KillMoveM\n2 finish 1A66B\n3 killmove 1A66B 5570D pa_KillMoveM 35534\n");
 	REQUIRE(move.error.empty());
@@ -466,8 +475,8 @@ TEST("bot script: a wrong line refuses the whole script, saying where and what i
 	CHECK(BotScript::Parse("0 at 1 2 1e30\n").error == "line 1: wants at X Y Z [HEADING]");  // not a place a game holds
 	CHECK(BotScript::Parse("0 sneak maybe\n").error == "line 1: wants sneak on|off");
 	CHECK(BotScript::Parse("0 talk 0\n").error == "line 1: wants talk HEX");  // no form is 0
-	CHECK(BotScript::Parse("0 hit 1A66B 5 kick\n").error == "line 1: wants hit HEX POINTS [power|sneak|bash|spell|killing|script ...]");
-	CHECK(BotScript::Parse("0 died\n").error == "line 1: wants died HEX [PLAYER]");
+	CHECK(BotScript::Parse("0 hit 1A66B 5 kick\n").error == "line 1: wants hit HEX POINTS [power|sneak|bash|spell|killing|script|lifted ...]");
+	CHECK(BotScript::Parse("0 died\n").error == "line 1: wants died HEX|spawn [PLAYER]");
 	CHECK(BotScript::Parse("0 claim 1A66B mine\n").error == "line 1: wants claim HEX [have|fight|follower|crime|scene|change]");
 	CHECK(BotScript::Parse("0 hitplayer 0 1A66B 12FCC 30\n").error == "line 1: wants hitplayer ID HEX ITEM MAGNITUDE [INDEX]");
 	CHECK(BotScript::Parse("0 leave now\n").error == "line 1: wants leave");
@@ -556,6 +565,10 @@ TEST("bot script and flags: a trap's word, a claw door's puzzle, a chest's moves
 	CHECK(!BotScript::Parse("0 trap 247B7 22F54 ring 4\n").error.empty());
 	CHECK(!BotScript::Parse("0 trap 247B7 22F54 clawdoor disarmed\n").error.empty());
 	CHECK(!BotScript::Parse("0 take 1A66B F 0\n").error.empty());
+	CHECK(!BotScript::Parse("0 take 1A66B F 1 of 0\n").error.empty());
+	const auto body = BotScript::Parse("0 take FF000D80 F 1 of 2\n");
+	REQUIRE(body.actions.size() == 1u);
+	CHECK(body.actions[0].player == 2u);
 
 	std::vector<BotScript::Action> a;
 	CHECK(BotScript::FromFlag("--trap", "4E2B9:4E2A9:clawdoor:fired:6", a) == R::kAdded);
@@ -937,4 +950,18 @@ TEST("bot script: the waiting room of a new game together, and its own opening")
 	CHECK(BotScript::FromFlag("--opening", "x", flags) == BotScript::FlagResult::kBad);
 	REQUIRE(flags.size() == 2);
 	CHECK(flags[0].verb == V::kReady && flags[1].value == 30.0f);
+}
+
+TEST("bot script: a spawn's id given again, said or silent")
+{
+	const auto p = BotScript::Parse("0 respawn 23ABE\n1 respawn 68D6E silent\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 2);
+	CHECK(p.actions[0].verb == BotScript::Verb::kRespawn);
+	CHECK(p.actions[0].ref == 0x23ABE);
+	CHECK(p.actions[0].on);
+	CHECK(p.actions[1].ref == 0x68D6E);
+	CHECK(!p.actions[1].on);
+	CHECK(!BotScript::Parse("0 respawn\n").error.empty());
+	CHECK(!BotScript::Parse("0 respawn 23ABE loud\n").error.empty());
 }

@@ -9,6 +9,7 @@ Everyone in a session needs the same version of the mod, and the same mods other
 - **The Elder Scrolls V: Skyrim Special Edition on Steam** (the Anniversary Edition is the same game with more content; only the Special Edition has been tested). Not the 2011 game ("Legendary Edition"), not Skyrim VR, not the GOG or Microsoft Store versions.
 - Windows.
 - **SKSE64**, the build made for your game version (2.3.1 for game 1.7.104, 2.0.20 for game 1.5.97), from [skse.silverlock.org](https://skse.silverlock.org/) or [its Nexus page](https://www.nexusmods.com/skyrimspecialedition/mods/30379). The game's version is in the properties of `SkyrimSE.exe`. Copy `skse64_loader.exe` and the `skse64_*.dll` next to `SkyrimSE.exe`, and the archive's `Data` folder into the game's `Data` folder.
+- The **latest Microsoft Visual C++ v14 Redistributable (X64)**, from [Microsoft's own page](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). Many PCs already have it.
 - **Address Library for SKSE Plugins**, the file made for your game version, from [its page on Nexus Mods](https://www.nexusmods.com/skyrimspecialedition/mods/32444?tab=files): "All in One (1.7.104.0)" for the current game, or the Special Edition file `version-1-5-97-0.bin` for game 1.5.97. Without it the plugin does not load, and its log says why.
 - This mod: install the zip with a mod manager, or extract it into `Skyrim Special Edition\Data`.
 
@@ -82,8 +83,8 @@ and no update touches the file. Corrections are welcome on the mod's GitHub page
 
 Use the bug form at <https://github.com/Jolley71717/SkyrimCoop/issues/new/choose> and attach the bug report file:
 
-- In the game: press **F1** > **About** > **Write a bug report**. The mod writes `SkyrimCoop-report-<date>_<time>.txt` next to `SkyrimCoop.log` and says so on the screen. It holds the mod's logs, its crash and hang reports, a crash logger's newest crash log, `skse64.log`, the load order and the game's version, with your Windows user name, PC name, user folder, Steam names, Steam ids and IP addresses taken out. After a crash the mod writes one on its own at the next start, and after a freeze it saw, right away.
-- If the game won't start: right-click `SkyrimCoop-report.ps1` (in the `SkyrimCoop` folder of the download) > **Run with PowerShell**. It writes the same file from what is on disk and shows it in Explorer. It can't know the Steam names your game saw, so look the file over for them. If Windows says the file is blocked, right-click it > Properties > tick Unblock > OK, and run it again.
+- In the game: press **F1** > **About** > **Write a bug report**. The mod writes `SkyrimCoop-report-<date>_<time>.txt` next to `SkyrimCoop.log` and says so on the screen. It holds the mod's logs, its crash and hang reports, a crash logger's newest crash log, `skse64.log`, the load order and the game's version, with your Windows user name, PC name, user folder, Steam names, Steam ids and IP addresses taken out. If Steam is off in the mod's settings, the crash logger's log is left out: it may hold your Steam name, which the mod doesn't know then. After a crash the mod writes one on its own at the next start, and after a freeze it saw, right away.
+- If the game won't start: right-click `SkyrimCoop-report.ps1` (in the `SkyrimCoop` folder of the download) > **Run with PowerShell**. It writes the same file from what is on disk and shows it in Explorer. It can't know the Steam names your game saw, so look the file over for them, and it leaves a crash logger's log out for the same reason (the file says where it is). If Windows says the file is blocked, right-click it > Properties > tick Unblock > OK, and run it again.
 
 The file is plain text: read it before you post it, and check anything else you attach.
 

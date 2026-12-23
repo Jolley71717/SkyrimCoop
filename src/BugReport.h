@@ -27,6 +27,7 @@ namespace BugReport
 	enum class Name
 	{
 		kOwn,
+		kOwnSteam,  // ours at Steam: shown as <you> too. Until it is said, a crash logger's log stays out of the report (ReportBundle::Facts)
 		kPlayer,
 		kFriend,
 	};

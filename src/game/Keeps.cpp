@@ -11,6 +11,7 @@
 #include "game/VtableHook.h"
 
 #include <array>
+#include <atomic>
 
 #undef GetObject  // the Windows headers' macro: Variable has a member of that name
 
@@ -45,7 +46,6 @@ namespace Keeps
 			std::uint64_t calls = 0;      // a script that changes the character not run
 			std::uint64_t pastItems = 0;   // items of a story quest finished before us, not given
 			std::uint64_t pastAwards = 0;  // ... achievements
-			std::uint64_t testAwards = 0;  // ... of any other script, while a test keeps them all out (keeps awards off)
 			std::uint64_t again = 0;      // stages that would start a quest that is over again, not set
 			std::uint64_t allowed = 0;    // takes a friend's stage made: the quest's own things
 			std::uint64_t moves = 0;      // a far friend's stage that would move or hold our player: that call not made
@@ -117,7 +117,28 @@ namespace Keeps
 			return out;
 		}
 
-		bool awardsOff = false;  // `keeps awards off`: a test gives this PC's player no achievement for good. Under the lock
+		// `keeps awards off`, a test's: this PC's player is given no achievement, from the asking until the game closes. The game
+		// gives every one through BSWin32AwardsSystemUtility's Award (slot 5: +159F2A0, SE +1343200), whose only callers are the script
+		// function Game.AddAchievement (+A23DD0; SE +972270, 54818) and a debug text's "award" (+381250). Blocked there and not at the
+		// script's call: a load may make the script's function anew, and at the main menu it may not be there yet.
+		constexpr std::size_t   AWARD_SLOT = 5;
+		constexpr std::int32_t  NO_SUCH_AWARD = 9999;  // `keeps awards probe`: Steam knows none of this number, so even unblocked it gives nothing
+		using AwardFn = void (*)(void*, std::uint32_t);
+		AwardFn                    originalAward = nullptr;  // never called again
+		std::atomic<std::uint64_t> awardsStopped{ 0 };
+
+		void NoAward(void*, std::uint32_t a_award)
+		{
+			++awardsStopped;
+			logs::info("Keeps: achievement {} not given: a test keeps them all out", a_award);
+		}
+
+		// Read from the game's own table each time, never from a note of ours.
+		bool AwardsBlocked()
+		{
+			const auto slot = reinterpret_cast<const std::uintptr_t*>(RE::VTABLE_BSWin32AwardsSystemUtility[0].address()) + AWARD_SLOT;
+			return *slot == reinterpret_cast<std::uintptr_t>(&NoAward);
+		}
 
 		// Whose stage a stack runs for. Under the lock.
 		KeepRules::By WhoseIs(const Origin& a_origin)
@@ -415,8 +436,7 @@ namespace Keeps
 			if (a_asked.act == Act::kAchievement) {
 				std::lock_guard guard{ lock };
 				if (WhoseIs(origin) != KeepRules::Whose::kPast) {
-					counts.testAwards += awardsOff ? 1 : 0;
-					return !awardsOff;
+					return true;
 				}
 				++counts.pastAwards;
 				logs::info("Keeps: {} (finished before our player came to it) would give an achievement: not given", QuestName(origin.quest));
@@ -882,11 +902,19 @@ namespace Keeps
 			return spell && player ? std::format("spell={:08X} has={}", id, player->HasSpell(spell) ? 1 : 0) : "keeps: no such spell";
 		}
 		if (a_args == "awards off") {
-			AskAll();
-			const bool asked = std::ranges::any_of(AllAsked(), [](const auto& a_one) { return a_one->act == Act::kAchievement && a_one->original != 0; });
-			std::lock_guard guard{ lock };
-			awardsOff = true;
-			return std::format("awards=off asked={}", asked ? 1 : 0);
+			if (!AwardsBlocked()) {
+				VtableHook::Slot<AwardFn>(RE::VTABLE_BSWin32AwardsSystemUtility[0].address(), AWARD_SLOT, &NoAward, originalAward, "Keeps", "giving of achievements (a test asked)");
+			}
+			const bool blocked = AwardsBlocked();
+			return std::format("awards={} asked={} exit={} stopped={}", blocked ? "off" : "on", blocked ? 1 : 0, blocked ? 1 : 0, awardsStopped.load());
+		}
+		if (a_args == "awards probe") {  // a script's call of one that does not exist, down the whole way: `stopped` counts it
+			const auto vm = VM::GetSingleton();
+			if (!AwardsBlocked() || !vm) {
+				return "keeps: achievements are not blocked: nothing tried";
+			}
+			RE::BSTSmartPointer<IStackCallbackFunctor> none;
+			return vm->DispatchStaticCall("Game", "AddAchievement", RE::MakeFunctionArguments(static_cast<std::int32_t>(NO_SUCH_AWARD)), none) ? "keeps: sent" : "keeps: the script engine took no call";
 		}
 		if (a_args.starts_with("strip ")) {
 			std::uint32_t id = 0;
@@ -917,6 +945,6 @@ namespace Keeps
 		std::lock_guard guard{ lock };
 		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} spells={} curses={} calls={} allowed={} pastItems={} pastAwards={} testAwards={} again={} moves={} lastMove=\"{}\" ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
 			values ? values->GetActorValue(RE::ActorValue::kDragonSouls) : 0.0f, installed ? 1 : 0, asked,
-			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.spells, counts.curses, counts.calls, counts.allowed, counts.pastItems, counts.pastAwards, counts.testAwards, counts.again, counts.moves, lastMove, ledger.Size(), last);
+			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.spells, counts.curses, counts.calls, counts.allowed, counts.pastItems, counts.pastAwards, awardsStopped.load(), counts.again, counts.moves, lastMove, ledger.Size(), last);
 	}
 }

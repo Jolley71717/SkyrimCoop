@@ -71,6 +71,7 @@ namespace Pickups
 		bool                    installed = false;
 		std::uint32_t           ourId = 0;
 		bool                    askDue = false;
+		bool                    linkLost = false;  // out of a session we may come back to by ourselves: what we take waits for it
 		PickupRules::Harvests   harvests;
 		PickupRules::Outbox     outbox;
 		PickupRules::Waiting    waiting;
@@ -673,68 +674,30 @@ namespace Pickups
 			plantQueue.clear();
 		}
 
-		// What this world was told is forgotten: a load or a new game made it the save's.
-		void ForgetWorld()
+		// The session's word, made here or not yet, is forgotten: it says it again as we join.
+		void ForgetHeard()
 		{
-			harvests.Clear();
 			waiting.Clear();
-			known.Clear();
-			plants.Clear();
 			heard.clear();
 			heardNews.clear();
 			heardLate = {};
 			anyWaiting = false;
 			loggedCatchUp = 0;
 		}
-	}
 
-	bool Install()
-	{
-		std::lock_guard guard{ stateLock };
-		if (installed) {
-			return true;
-		}
-		const auto events = RE::ScriptEventSourceHolder::GetSingleton();
-		if (!events) {
-			logs::warn("Pickups: the game's event source is not there; what players take from the world is not shared");
-			return false;
-		}
-		events->AddEventSink<RE::TESContainerChangedEvent>(&sinks);
-		events->AddEventSink<RE::TESActivateEvent>(&sinks);
-		events->AddEventSink<RE::TESCellAttachDetachEvent>(&sinks);
-		if (const auto harvested = RE::TESHarvestedEvent::GetEventSource()) {
-			harvested->AddEventSink(&sinks);
-		} else {
-			logs::warn("Pickups: the engine's harvest events are not there; a harvest is read from our player's activations only");
-		}
-		installed = true;
-		if (!std::exchange(hooked, true)) {
-			REL::Relocation<std::uintptr_t> vtable{ RE::VTABLE_PlayerCharacter[0] };
-			PickUpHook::Original = vtable.write_vfunc(0xCC, PickUpHook::Thunk);
-		}
-		logs::info("Pickups: watching what our player takes from the world");
-		return true;
-	}
-
-	bool PickingUp(std::uint32_t a_base) { return gains.Gained(a_base, 0) == PickupRules::Gains::Heard::kInCall; }
-
-	void Welcomed(std::uint32_t a_playerId)
-	{
-		std::lock_guard guard{ stateLock };
-		ourId = a_playerId;
-		ForgetWorld();
-		outbox.Clear();
-		askDue = false;  // the server sends what it holds with the welcome
-		ClearQueues();   // taken before we were in: this world's own
-		active = true;
-	}
-
-	void Frame(const SendFn& a_send)
-	{
-		std::vector<std::vector<std::uint8_t>> packets;
+		// What this world was told is forgotten: a load or a new game made it the save's.
+		void ForgetWorld()
 		{
-			std::lock_guard            guard{ stateLock };
-			const auto                 now = Clock::now();
+			harvests.Clear();
+			known.Clear();
+			plants.Clear();
+			ForgetHeard();
+		}
+
+		// What our player took and harvested since the last tick, for the outbox: in a session, and while we may come back to one.
+		// Gives back the references whose cell attached.
+		std::vector<RE::FormID> TendOurs(Clock::time_point now)
+		{
 			std::vector<TakeEvent>     takes;
 			std::vector<ActivateEvent> activations;
 			std::vector<RE::FormID>    harvestEvents;
@@ -802,6 +765,64 @@ namespace Pickups
 					Census();
 				}
 			}
+			return attaches;
+		}
+	}
+
+	bool Install()
+	{
+		std::lock_guard guard{ stateLock };
+		if (installed) {
+			return true;
+		}
+		const auto events = RE::ScriptEventSourceHolder::GetSingleton();
+		if (!events) {
+			logs::warn("Pickups: the game's event source is not there; what players take from the world is not shared");
+			return false;
+		}
+		events->AddEventSink<RE::TESContainerChangedEvent>(&sinks);
+		events->AddEventSink<RE::TESActivateEvent>(&sinks);
+		events->AddEventSink<RE::TESCellAttachDetachEvent>(&sinks);
+		if (const auto harvested = RE::TESHarvestedEvent::GetEventSource()) {
+			harvested->AddEventSink(&sinks);
+		} else {
+			logs::warn("Pickups: the engine's harvest events are not there; a harvest is read from our player's activations only");
+		}
+		installed = true;
+		if (!std::exchange(hooked, true)) {
+			REL::Relocation<std::uintptr_t> vtable{ RE::VTABLE_PlayerCharacter[0] };
+			PickUpHook::Original = vtable.write_vfunc(0xCC, PickUpHook::Thunk);
+		}
+		logs::info("Pickups: watching what our player takes from the world");
+		return true;
+	}
+
+	bool PickingUp(std::uint32_t a_base) { return gains.Gained(a_base, 0) == PickupRules::Gains::Heard::kInCall; }
+
+	void Welcomed(std::uint32_t a_playerId, bool a_back)
+	{
+		std::lock_guard guard{ stateLock };
+		ourId = a_playerId;
+		ForgetHeard();
+		if (!a_back) {
+			ForgetWorld();
+			outbox.Start();
+			ClearQueues();  // taken before we were in: this world's own
+		} else {
+			outbox.Back();  // what waits there goes out once the server has said which world it is in: Book
+		}
+		linkLost = false;
+		askDue = false;  // the server sends what it holds with the welcome
+		active = true;
+	}
+
+	void Frame(const SendFn& a_send)
+	{
+		std::vector<std::vector<std::uint8_t>> packets;
+		{
+			std::lock_guard guard{ stateLock };
+			const auto      now = Clock::now();
+			const auto      attaches = TendOurs(now);
 
 			// The session's word, made here.
 			if (LocalPlayer::InWorld()) {
@@ -871,12 +892,26 @@ namespace Pickups
 		}
 	}
 
+	void Book(std::uint64_t a_id)
+	{
+		std::lock_guard guard{ stateLock };
+		const auto      waited = outbox.Size();
+		const auto      forgotten = outbox.Book(a_id);
+		if (forgotten != 0) {
+			logs::info("Pickups: the server has begun a new book of drops (a new game together, or everyone had dropped from it): {} thing(s) our player took before that are not told", forgotten);
+		}
+		if (waited > forgotten) {
+			logs::info("Pickups: {} thing(s) our player took are told to the session now", waited - forgotten);
+		}
+	}
+
 	void AfterLoad()
 	{
 		std::lock_guard guard{ stateLock };
 		ForgetWorld();
 		ClearQueues();   // taken in the world before the load
-		askDue = active;  // in a session: the session's word again (our own pickups come back with the save: ours again)
+		outbox.Clear();  // ... which this world may lack: nobody would have it
+		askDue = active && !linkLost;  // in a session: the session's word again (our own pickups come back with the save: ours again)
 	}
 
 	void NewGame()
@@ -884,16 +919,41 @@ namespace Pickups
 		AfterLoad();
 	}
 
-	void Clear()
+	void LinkLost()
+	{
+		std::lock_guard guard{ stateLock };
+		if (!active || linkLost) {
+			return;
+		}
+		(void)TendOurs(Clock::now());
+		outbox.LinkLost(Clock::now());
+		ForgetHeard();
+		askDue = false;
+		ourId = 0;
+		linkLost = true;  // the sinks go on
+	}
+
+	void Idle()
+	{
+		std::lock_guard guard{ stateLock };
+		if (linkLost) {
+			(void)TendOurs(Clock::now());
+		}
+	}
+
+	void Forget()
 	{
 		std::lock_guard guard{ stateLock };
 		active = false;
+		linkLost = false;
 		ForgetWorld();
-		outbox.Clear();
+		outbox.Start();
 		askDue = false;
 		ourId = 0;
 		ClearQueues();
 	}
+
+	void Clear() { Forget(); }
 
 	namespace
 	{

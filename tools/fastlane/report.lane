@@ -1,6 +1,7 @@
 # The bug report holds none of the real names and numbers of this PC: the Windows user and folder, the computer's name, the
 # Steam ids and name, the addresses, the players of the session. They are read as the lane runs, put into a file the report
-# gathers, and looked for in it; the lane prints how many, never which. The dev channel's report, then the menu's own row.
+# gathers, and looked for in it; the lane prints how many, never which. A lane's game is off Steam, so the Steam name is not
+# known to the mod: a crash logger's log, which may hold it, must be left out, and the report must say so. The dev channel's report, then the menu's own row.
 # A quarter of a minute. The report files are deleted, the player's own older ones kept.
 #   tools\fastlane\fastlane.ps1 report
 title the bug report gives away nobody

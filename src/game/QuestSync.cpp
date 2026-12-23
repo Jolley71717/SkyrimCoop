@@ -3347,8 +3347,13 @@ namespace QuestSync
 		RestoreRecords();  // a record is never left rewritten into a load
 	}
 
-	void AfterLoad()
+	void AfterLoad(bool a_worked)
 	{
+		// A load that failed: the world our player is in, its quests and what the session has of them are as they were. Said again as a new
+		// world, every friend would drop the rewards that wait there and stop the jobs it runs.
+		if (!a_worked) {
+			return;
+		}
 		Forget();
 		seen.clear();  // the loaded world's stages are its own
 		// the jobs that ran for the session's runs in the loaded world (its co-save; none for a new game): stopped here

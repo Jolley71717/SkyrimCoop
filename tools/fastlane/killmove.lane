@@ -238,7 +238,7 @@ dev console 00013486.moveto player
 wait 3
 expect engine 00013482 3d == 1 10
 expect engine 00013486 3d == 1 10
-bot both --radius 60 --draw 1 --seconds 45 --do '7:claim:13482;7:claim:13486;7.5:keep:13482:13475;7.5:keep:13486:13479;18:killmove:13482:D3649:pa_KillMoveH2HSlamA:13486;30:died:13482:0'
+bot both --radius 60 --draw 1 --seconds 45 --do '7:claim:13482;7:claim:13486;7.5:keep:13482:13475;7.5:keep:13486:13479;18:killmove:13482:D3649:pa_KillMoveH2HSlamA:13486;23:died:13482:0'
 wait until bot:both 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
 log BOTH bot:both 'welcomed as player ([0-9]+)'
 set SMITH 'describe 00013482' 'id=([0-9A-F]{8})'
@@ -257,6 +257,11 @@ wait until bot:third 'pair from player $BOTH attacker npc:00013486 victim npc:00
 expect engine 00013482 killMove == 1 4 -- both in it (engine state)
 expect engine 00013486 killMove == 1 4
 wait until game 'Pairs: let go theirs .* attacker=00013486 victim=00013482 .*sawA=1 sawV=1 apartMax=[0-9]+ apart=[0-9]+/([0-9]{1,2}|-)/[0-9]{1,2} .*end=ended' 15
+# The slam lasts 3.2 s here, and his runner's word is said 5 s after it began: about a second and a half late, as on a bad line.
+expect engine 00013482 knock != 0 1 -- the move over, he lies: his kill was held, and he does not get up
+wait 1
+expect engine 00013482 dead == 0 -- no word yet
+expect engine 00013482 knock != 0 -- and still he lies (engine state)
 wait until bot:both 'do died 13482' 20 -- only now does his runner say he died
 wait until game 'NPCs: copy 00013482 of 00013482 killed' 5 -- so he lived till then: the move's end alone does not kill a copy
 expect engine 00013482 dead == 1 5

@@ -225,6 +225,7 @@ namespace SteamApi
 	// Resolves everything once Steam is running in the game. Returns nullptr until then (or if this
 	// game's Steam library lacks something we need). Call from the main thread; the returned table
 	// never changes afterwards, and the networking functions may then be used from any thread.
+	// Always nullptr with bSteam = false: then nothing of Steam is touched, whoever asks.
 	const Api* Get();
 
 	// The resolved table, or nullptr if Get() hasn't succeeded yet. Safe from any thread.

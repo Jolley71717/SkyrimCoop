@@ -1,7 +1,8 @@
 # The real names and numbers of this PC and its user, for the lane that checks the bug report (report.lane): a report
 # scrubbed of made-up ones proves nothing about these. They are read here as the lane runs, put into a file the report
-# gathers (a crash logger's log, which is what names them in earnest), looked for in the report, and never printed: a line
-# of the lane's output says kinds and counts alone. fastlane.ps1 reads this file.
+# gathers, looked for in the report, and never printed: a line of the lane's output says kinds and counts alone. The game is
+# off Steam in a lane, so the mod doesn't know the user's Steam name: that one is only in a crash logger's log, which the
+# report must leave out for that very reason, and say so. fastlane.ps1 reads this file.
 
 # Every name, as @{ Kind; Text; Word }. Word: matched as a whole word. $players: the players' names of this session.
 function Get-RealNames([string[]]$players) {
@@ -38,18 +39,26 @@ function Get-NameRegex($name) {
 function Get-KindCounts($names) { return (@($names | Group-Object Kind | ForEach-Object { "$($_.Count) $($_.Name)" }) -join ', ') }
 
 $NAMES_LINE = 'fastlane: this line has no name in it and stays'
-# The file with all of them, in the log's folder $folder, named as a crash logger's; its path.
+$LOGGER_LINE = 'fastlane: a crash logger wrote this'
+# The two files, in the log's folder $folder; their paths. One named as the mod's own hang report: all the names a game off
+# Steam can know. One named as a crash logger's: every one.
 function New-NamesFile([string]$folder, $names) {
-	$path = Join-Path $folder "crash-fastlane-$(Get-Date -Format 'yyyy-MM-dd-HH-mm-ss').log"
-	$lines = @($NAMES_LINE) + @($names | ForEach-Object { "  a line of a crash log with $($_.Text) in it"; "path=`"$($_.Text)`"" }) + @($NAMES_LINE)
-	[IO.File]::WriteAllLines($path, $lines, (New-Object Text.UTF8Encoding $false))
-	return $path
+	$now = Get-Date; $utf8 = New-Object Text.UTF8Encoding $false
+	$linesOf = { param($some) $some | ForEach-Object { "  a line of a crash log with $($_.Text) in it"; "path=`"$($_.Text)`"" } }
+	$hang = Join-Path $folder "SkyrimCoop-hang-$($now.ToString('yyyy-MM-dd_HH-mm-ss')).txt"
+	[IO.File]::WriteAllLines($hang, [string[]](@($NAMES_LINE) + @(& $linesOf @($names | Where-Object { $_.Kind -ne 'Steam name' })) + @($NAMES_LINE)), $utf8)
+	$logger = Join-Path $folder "crash-fastlane-$($now.ToString('yyyy-MM-dd-HH-mm-ss')).log"
+	[IO.File]::WriteAllLines($logger, [string[]](@($LOGGER_LINE) + @(& $linesOf $names) + @($LOGGER_LINE)), $utf8)
+	return $hang, $logger
 }
-# What is wrong with the report $text, or ''. $names: what it must not hold; the planted file must be in it.
+# What is wrong with the report $text, or ''. $names: what it must not hold; the first planted file must be in it, and of the
+# crash logger's its name alone, with the reason.
 function Get-ReportFault([string]$text, $names) {
 	$kept = [regex]::Matches($text, [regex]::Escape($NAMES_LINE)).Count
 	if ($kept -ne 2) { return "the file with the names is not in it whole ($kept of its 2 plain lines): nothing was looked at" }
-	if ([regex]::Matches($text, 'a line of a crash log with ').Count -ne $names.Count) { return 'the lines with the names are not all in it: nothing to judge' }
+	if ($text.Contains($LOGGER_LINE)) { return "a crash logger's log is in it, with the user's Steam name not known" }
+	if ($text -notmatch "a crash logger's newest crash log: crash-fastlane-[-0-9]+\.log is left out: ") { return "it doesn't say that a crash logger's log is left out" }
+	if ([regex]::Matches($text, 'a line of a crash log with ').Count -ne @($names | Where-Object { $_.Kind -ne 'Steam name' }).Count) { return 'the lines with the names are not all in it: nothing to judge' }
 	$left = @($names | Where-Object { (Get-NameRegex $_).IsMatch($text) })
 	if ($left.Count) {
 		$times = 0; foreach ($n in $left) { $times += (Get-NameRegex $n).Matches($text).Count }

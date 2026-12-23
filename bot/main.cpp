@@ -170,6 +170,7 @@ namespace
 		case V::kDespawn:
 		case V::kAlly:
 		case V::kCrime:
+		case V::kRespawn:
 		case V::kDrop:
 		case V::kPickUp:
 		case V::kHelpAll:
@@ -492,7 +493,7 @@ int main(int argc, char* argv[])
 	std::optional<Clock::time_point> openingEnds;
 	bool                             apart = false;
 	std::uint32_t                    apartTurn = 0;
-	// spawn: the NPCs its game made, each an id of its own (FF as a game's are, never used twice) and its base
+	// spawn: the NPCs its game made, each an id of its own (FF as a game's are, used again by respawn alone) and its base
 	std::map<std::uint32_t, std::uint32_t> spawns;
 	std::map<std::uint32_t, std::uint32_t> kept;  // keep: the placed NPCs it runs as a game does, and their bases
 	std::set<std::uint32_t>                allies;  // ally: the NPCs that go with its player
@@ -900,8 +901,19 @@ int main(int argc, char* argv[])
 			sendFollowers();
 			break;
 		case V::kDied:
-			kept.erase(a_action.ref);
-			Net::Send(peer, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { key(a_action.ref), a_action.on ? a_action.item : playerId, 0 } } }), true);
+			{
+				auto who = key(a_action.ref);
+				if (a_action.ref == 0) {
+					if (spawns.empty()) {
+						std::cout << "error: died spawn: it made none" << std::endl;
+						break;
+					}
+					who = { spawns.rbegin()->first, playerId };
+					spawns.erase(who.id);  // a body: no more states of it
+				}
+				kept.erase(a_action.ref);
+				Net::Send(peer, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { who, a_action.on ? a_action.item : playerId, 0 } } }), true);
+			}
 			break;
 		case V::kTalk:
 			talking.insert(a_action.ref);
@@ -954,6 +966,7 @@ int main(int argc, char* argv[])
 				move.tag = ++lootTag;
 				move.kind = a_action.verb == V::kTake ? Protocol::LootEntry::kTake : Protocol::LootEntry::kPut;
 				move.holderId = a_action.ref;
+				move.spawner = a_action.player;
 				move.itemId = a_action.item;
 				move.count = a_action.count;
 				move.stolenFrom = a_action.ammo;
@@ -1016,6 +1029,24 @@ int main(int argc, char* argv[])
 					Net::Send(peer, Protocol::Encode(claims), true);
 				}
 				spawns.clear();
+			}
+			break;
+		case V::kRespawn:
+			if (spawns.empty()) {
+				std::cout << "respawn: no spawn stands" << std::endl;
+				break;
+			}
+			{
+				auto& [id, base] = *spawns.rbegin();
+				base = a_action.ref;
+				if (a_action.on) {
+					for (const auto why : { Protocol::ClaimWhy::kGone, Protocol::ClaimWhy::kHave }) {  // two messages, as a game says them
+						Protocol::NpcClaims claims;
+						claims.claims.push_back({ { id, playerId }, why });
+						Net::Send(peer, Protocol::Encode(claims), true);
+					}
+				}
+				std::cout << std::format("spawned {:08X} of {:08X} again{}", id, base, a_action.on ? "" : ", its old one's end not said") << std::endl;
 			}
 			break;
 		case V::kPickUp:

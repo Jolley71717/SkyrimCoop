@@ -26,7 +26,7 @@ namespace Followers
 	void Heard(const Protocol::FollowerOwners& a_msg);
 	// The session ended: ours that waited follow again, and what was shut or turned down is as before.
 	void Clear();
-	// Another save is about to be loaded: undone in this world first, which stays if the load fails.
+	// The world goes for a save (main.cpp, LeaveWorld): undone in it first. ForgetWorld follows.
 	void BeforeLoad();
 	// A load or a new game: nothing done to the old world is undone in the new one.
 	void ForgetWorld();
