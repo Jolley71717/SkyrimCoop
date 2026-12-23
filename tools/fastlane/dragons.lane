@@ -7,6 +7,7 @@
 # Gaps: every quest that sends a random dragon takes a place from its story event (a road's trigger, the location reached),
 # and the console's startquest gives none, so none can be begun as set-up. In its place stands a quest that can be begun
 # anywhere and does nothing at all (dunSnaplegQST, 9DA94), with a person for the dragon.
+# It has no shutdown stage: that a real attack's own then runs (the road's trigger readied, the dragon deleted) is not seen here.
 # That the main quest's own scene raises the dragon in both games is watched between two games.
 title a dragon attack is one for the whole group
 server --host first -- our game says the wait for the next one only as the host
