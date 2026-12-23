@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -51,18 +52,98 @@ namespace KeepRules
 		return std::ranges::any_of(PAST_GIFTS, [&](const PastGift& a_gift) { return a_gift.item == a_item; });
 	}
 
-	// Why the rules here cannot be asked in this game; empty: they can. a_lost: the functions not asked about ("Actor.SetRace").
-	[[nodiscard]] inline std::string GapOf(bool a_installed, const std::vector<std::string>& a_lost)
+	// What was found when the functions the rules here are asked by were last looked up in the script engine.
+	struct Looked
 	{
-		if (!a_installed) {
+		bool                     installed = false;  // the engine's hooks are in
+		bool                     looked = false;     // the functions were looked up since
+		std::vector<std::string> unlinked;           // the function's script is not there or not linked yet: asked again
+		std::vector<std::string> lost;               // the script is linked, the function is not in it or is of another kind
+	};
+
+	// Whether a far friend's stage is kept off our player. kWaits is not final: a game that starts or loads links its
+	// scripts one after another. kBroken is: a linked script gets no function more.
+	enum class Guard : std::uint8_t
+	{
+		kWhole,
+		kWaits,
+		kBroken,
+	};
+
+	[[nodiscard]] inline Guard GuardOf(const Looked& a_looked)
+	{
+		if (!a_looked.installed || !a_looked.lost.empty()) {
+			return Guard::kBroken;
+		}
+		return a_looked.looked && a_looked.unlinked.empty() ? Guard::kWhole : Guard::kWaits;
+	}
+
+	// ... and why not, for the log: every function of the kind that decides it. Empty: it is.
+	[[nodiscard]] inline std::string WhyNot(const Looked& a_looked)
+	{
+		if (!a_looked.installed) {
 			return "the script engine's hooks are not in";
 		}
+		if (GuardOf(a_looked) == Guard::kWaits && a_looked.unlinked.empty()) {
+			return "the script engine was not looked at yet";
+		}
+		const bool  broken = !a_looked.lost.empty();
 		std::string out;
-		for (const auto& one : a_lost) {
-			out += (out.empty() ? "not asked about: " : ", ") + one;
+		for (const auto& one : broken ? a_looked.lost : a_looked.unlinked) {
+			out += (!out.empty() ? ", " : broken ? "not asked about: " : "not linked yet: ") + one;
 		}
 		return out;
 	}
+
+	inline constexpr auto GUARD_AGAIN = std::chrono::milliseconds{ 250 };  // a guard that waits is looked at again this often
+
+	// The guard over a session: whether the quests other plugins add are shared here now (ModRules::ApartHere). A broken
+	// one stays broken until the session ends; one that waits settles either way.
+	class GuardWatch
+	{
+	public:
+		void See(const Looked& a_looked)
+		{
+			if (state == Guard::kBroken) {
+				return;
+			}
+			state = GuardOf(a_looked);
+			if (state != Guard::kWhole) {
+				why = WhyNot(a_looked);
+			}
+		}
+
+		// Before the session's first look nothing of it is made: the quests are as their records have them.
+		[[nodiscard]] bool Shares() const { return !state || state == Guard::kWhole; }
+
+		// Whether to look the functions up again now: what was found last is not final.
+		bool AskNow(const Looked& a_looked, Clock::time_point a_now)
+		{
+			if (state == Guard::kBroken || GuardOf(a_looked) != Guard::kWaits || (asked && a_now - *asked < GUARD_AGAIN)) {
+				return false;
+			}
+			asked = a_now;
+			return true;
+		}
+
+		// What it changed to since this was last asked, once each. Our player is told of kBroken only.
+		std::optional<Guard> News()
+		{
+			if (state == told) {
+				return std::nullopt;
+			}
+			told = state;
+			return state;
+		}
+
+		[[nodiscard]] const std::string& Why() const { return why; }  // of the last look that was not whole
+		void                             EndSession() { *this = {}; }
+
+	private:
+		std::optional<Guard>             state, told;
+		std::optional<Clock::time_point> asked;
+		std::string                      why;
+	};
 
 	// Whose doing a fragment is: our own player's, a stage of the session's word, or one of its past our player missed.
 	enum class Whose : std::uint8_t

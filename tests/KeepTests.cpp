@@ -170,13 +170,65 @@ TEST("keep calls: the scan's list holds both gifts of vampire blood and the scri
 	CHECK(!has("PlayerVampireQuestScript", "VampireFeed"));
 }
 
-TEST("keeps: hooks that are not in, or one function not asked about, is a gap, and says which")
+namespace
 {
-	CHECK(KeepRules::GapOf(true, {}).empty());
-	CHECK(!KeepRules::GapOf(false, {}).empty());
-	const auto one = KeepRules::GapOf(true, { "Actor.SetRace" });
-	CHECK(one.find("Actor.SetRace") != std::string::npos);
-	const auto two = KeepRules::GapOf(true, { "Actor.SetRace", "Game.FastTravel" });
-	CHECK(two.find("Actor.SetRace") != std::string::npos);
-	CHECK(two.find("Game.FastTravel") != std::string::npos);
+	const Looked WHOLE{ .installed = true, .looked = true };
+	const Looked UNLINKED{ .installed = true, .looked = true, .unlinked = { "Actor.SetRace", "Game.FastTravel" } };
+	const Looked LOST{ .installed = true, .looked = true, .lost = { "Debug.CenterOnCell", "Game.FastTravel" } };
+}
+
+TEST("keeps: a script not linked yet is waited for; a linked one that lacks the function, or hooks not in, is final, and each says which")
+{
+	CHECK(GuardOf(WHOLE) == Guard::kWhole);
+	CHECK(WhyNot(WHOLE).empty());
+	CHECK(GuardOf(Looked{ .installed = true }) == Guard::kWaits);  // not looked at yet
+	CHECK(!WhyNot(Looked{ .installed = true }).empty());
+	CHECK(GuardOf(UNLINKED) == Guard::kWaits);
+	CHECK(GuardOf(LOST) == Guard::kBroken);
+	CHECK(GuardOf(Looked{}) == Guard::kBroken);
+	CHECK(!WhyNot(Looked{}).empty());
+	auto both = LOST;
+	both.unlinked = { "Actor.SetRace" };
+	CHECK(GuardOf(both) == Guard::kBroken);
+	for (const auto name : { "Debug.CenterOnCell", "Game.FastTravel" }) {
+		CHECK(WhyNot(LOST).find(name) != std::string::npos);
+	}
+	for (const auto name : { "Actor.SetRace", "Game.FastTravel" }) {
+		CHECK(WhyNot(UNLINKED).find(name) != std::string::npos);
+	}
+}
+
+TEST("keeps: a guard that waits shares nothing for the moment, is asked again, and settles; only a broken one lasts the session")
+{
+	GuardWatch watch;
+	CHECK(watch.Shares());
+	CHECK(!watch.News());
+	watch.See(UNLINKED);
+	CHECK(!watch.Shares());
+	CHECK(watch.News() == Guard::kWaits);
+	CHECK(!watch.News());
+	CHECK(watch.AskNow(UNLINKED, T0));
+	CHECK(!watch.AskNow(UNLINKED, T0 + GUARD_AGAIN / 2));
+	CHECK(watch.AskNow(UNLINKED, T0 + GUARD_AGAIN));
+	watch.See(UNLINKED);
+	CHECK(!watch.News());  // nothing new
+	watch.See(WHOLE);
+	CHECK(watch.Shares());
+	CHECK(watch.News() == Guard::kWhole);
+	CHECK(!watch.AskNow(WHOLE, T0 + 10 * GUARD_AGAIN));
+
+	CHECK(watch.AskNow(UNLINKED, T0 + 10 * GUARD_AGAIN));  // a load makes the scripts anew
+	watch.See(UNLINKED);
+	CHECK(watch.News() == Guard::kWaits);
+	watch.See(LOST);
+	CHECK(watch.News() == Guard::kBroken);
+	CHECK(watch.Why().find("Debug.CenterOnCell") != std::string::npos);
+	watch.See(WHOLE);
+	CHECK(!watch.Shares());
+	CHECK(!watch.News());
+	CHECK(!watch.AskNow(UNLINKED, T0 + 20 * GUARD_AGAIN));
+	watch.EndSession();
+	CHECK(watch.Shares());
+	watch.See(WHOLE);
+	CHECK(watch.Shares());
 }

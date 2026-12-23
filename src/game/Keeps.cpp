@@ -49,7 +49,7 @@ namespace Keeps
 		Counts      counts;
 		std::string last;
 		std::string lastMove;
-		std::string gap = "the script engine was not looked at yet";  // Gap()
+		KeepRules::Looked looked;  // Looked()
 
 		// ---- whose stage a script runs for ----
 
@@ -439,10 +439,13 @@ namespace Keeps
 			return asked->call(a_function, a_stack, a_logger, a_vm, a_tasklet);
 		}
 
-		IFunction* FunctionOf(VM& a_vm, std::string_view a_type, std::string_view a_name)
+		IFunction* FunctionOf(VM& a_vm, std::string_view a_type, std::string_view a_name, bool* a_unlinked = nullptr)
 		{
 			RE::BSTSmartPointer<ObjectTypeInfo> type;
 			if (!a_vm.GetScriptObjectType1(RE::BSFixedString{ std::string{ a_type }.c_str() }, type) || !type || !type->IsLinkedValid()) {
+				if (a_unlinked) {  // one whose link failed is as it will be
+					*a_unlinked = !type || type->linkedValid != ObjectTypeInfo::LinkValidState::kLinkedInvalid;
+				}
 				return nullptr;
 			}
 			const auto functions = type->GetMemberFuncIter();
@@ -470,9 +473,15 @@ namespace Keeps
 			if (!vm) {
 				return;
 			}
-			std::vector<std::string> lost;
+			KeepRules::Looked now{ .installed = true, .looked = true };
+			auto&             lost = now.lost;
 			for (const auto& asked : AllAsked()) {
-				const auto function = FunctionOf(*vm, asked->type, asked->function);
+				bool       unlinked = false;
+				const auto function = FunctionOf(*vm, asked->type, asked->function, &unlinked);
+				if (!function && unlinked) {
+					now.unlinked.push_back(std::format("{}.{}", asked->type, asked->function));
+					continue;
+				}
 				if (!function) {
 					lost.push_back(std::format("{}.{}", asked->type, asked->function));
 					static std::set<std::string> said;
@@ -500,13 +509,13 @@ namespace Keeps
 				std::atomic_ref{ held }.store(ours, std::memory_order_release);
 			}
 			std::lock_guard guard{ lock };
-			gap = KeepRules::GapOf(true, lost);
+			looked = std::move(now);
 		}
 
 		bool Whole()
 		{
 			std::lock_guard guard{ lock };
-			return gap.empty();
+			return KeepRules::GuardOf(looked) == KeepRules::Guard::kWhole;
 		}
 
 		// ---- which fragment the game runs for a stage ----
@@ -572,13 +581,15 @@ namespace Keeps
 		return true;
 	}
 
-	std::string Gap()
+	KeepRules::Looked Looked()
 	{
 		if (!installed) {
-			return KeepRules::GapOf(false, {});
+			return {};
 		}
 		std::lock_guard guard{ lock };
-		return gap;
+		auto            out = looked;
+		out.installed = true;
+		return out;
 	}
 
 	void AfterLoad()

@@ -727,6 +727,16 @@ namespace QuestRunRules
 			return true;
 		}
 
+		// a_questId was each player's own here and is the session's again: a run of it heard meanwhile is taken up now.
+		void SharedAgain(std::uint32_t a_questId, Clock::time_point a_now)
+		{
+			const auto it = quests.find(a_questId);
+			if (it != quests.end() && it->second.live && it->second.phase == Phase::kNotHere) {
+				it->second.phase = Phase::kWaiting;
+				it->second.since = a_now;
+			}
+		}
+
 		// Whether a_questId came to run as the run after it was given up (its stages dropped meanwhile are to be made
 		// again from the session's word): true once.
 		bool TakeLate(std::uint32_t a_questId)

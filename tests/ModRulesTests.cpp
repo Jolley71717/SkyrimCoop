@@ -272,3 +272,14 @@ TEST("mod rules: without the guard on a far friend's stage, what mods add is eac
 	CHECK(ModRules::ClassHere(C::kRadiant, std::nullopt, ModRules::ApartHere(MOD, false, false)) == C::kOwn);
 	CHECK(ModRules::ClassHere(C::kShared, std::nullopt, ModRules::ApartHere(BASE, false, false)) == C::kShared);
 }
+
+TEST("mod rules: a guard that is not whole stops no stage and no start of the base game's, and every one of what mods add")
+{
+	for (const auto& audited : QuestRules::QUEST_AUDIT) {
+		CHECK(ModRules::MayTouch(audited.formId, false));
+	}
+	for (const std::uint32_t quest : { 0x05000800u, 0x2A000D62u, 0xFD000800u, 0xFE001800u }) {
+		CHECK(!ModRules::MayTouch(quest, false));
+		CHECK(ModRules::MayTouch(quest, true));
+	}
+}

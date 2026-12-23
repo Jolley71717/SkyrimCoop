@@ -2460,3 +2460,24 @@ TEST("quest opening: held from the first look in it, out only after five seconds
 	gate.Clear();
 	CHECK(!gate.Holds());
 }
+
+TEST("quests: a quest that becomes the session's while it is on has its own past, and the others keep theirs")
+{
+	QuestRules::View  view;
+	QuestRules::Apart apart;
+	const auto        old = Objective(0x40, 10, 3, 20);
+	const auto        late = Objective(0x50, 10, 1, 5);
+	view.Rebase(std::vector<QuestEntry>{ old });
+	apart.Rebase(std::vector<std::pair<std::uint32_t, std::uint16_t>>{ { 0x40, 20 } }, T0);
+	view.AddBase(std::vector<QuestEntry>{ late });
+	apart.Add(std::vector<std::pair<std::uint32_t, std::uint16_t>>{ { 0x50, 5 }, { 0x51, 0 } }, T0 + 1min);
+	CHECK(!view.Offer(late));
+	CHECK(!view.Offer(old));
+	CHECK(view.Offer(Objective(0x50, 10, 3, 6)));  // what moves on from it
+	CHECK(apart.StageOf(0x40) == 20);
+	CHECK(apart.StageOf(0x50) == 5);
+	CHECK(apart.StageOf(0x51) == 0);
+	CHECK(apart.Judge(0x50, view, T0 + 1min + 1s) == QuestRules::Apart::Say::kWait);  // the session's word on it comes yet
+	view.Heard(Stage(0x50, 5), false);
+	CHECK(apart.Judge(0x50, view, T0 + 1min + 1s) == QuestRules::Apart::Say::kReport);
+}

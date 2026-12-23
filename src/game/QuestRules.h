@@ -553,6 +553,15 @@ namespace QuestRules
 			}
 		}
 
+		// ... of a few quests alone, the others' base as it was (they became the session's while it was on).
+		void AddBase(std::span<const Entry> a_held)
+		{
+			Entry merged;
+			for (const auto& e : a_held) {
+				base.Report(e, merged);
+			}
+		}
+
 		[[nodiscard]] const Entry* Known(const Entry& a_what) const { return session.Find(a_what); }
 		[[nodiscard]] bool         Reached(std::uint32_t a_questId, std::uint16_t a_stage) const { return session.Reached(a_questId, a_stage); }
 		[[nodiscard]] std::size_t  Quests() const { return session.Quests(); }
@@ -630,6 +639,17 @@ namespace QuestRules
 		void Rebase(std::span<const std::pair<std::uint32_t, std::uint16_t>> a_at, Clock::time_point a_now)
 		{
 			at.clear();
+			for (const auto& [quest, stage] : a_at) {
+				if (stage != 0) {
+					at[quest] = Quest{ stage, false };
+				}
+			}
+			since = a_now;
+		}
+
+		// ... of a few quests alone, which became the session's while it was on.
+		void Add(std::span<const std::pair<std::uint32_t, std::uint16_t>> a_at, Clock::time_point a_now)
+		{
 			for (const auto& [quest, stage] : a_at) {
 				if (stage != 0) {
 					at[quest] = Quest{ stage, false };
