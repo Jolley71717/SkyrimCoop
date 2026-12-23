@@ -413,7 +413,7 @@ namespace CopyHealth
 					++a_counts.scriptKills;
 					return book((std::max)(left, a_seen.floor), Protocol::kHitScript | Protocol::kHitKillMove);
 				}
-				const bool saveSays = a_hostsSave && !seenAlive && word.has_value();
+				const bool saveSays = a_hostsSave && !SeenAlive() && word.has_value();
 				const bool ourKill = ours || a_seen.killedByUs;
 				if (!killBooked && (ourKill || saveSays) && left > 0.0f) {
 					killBooked = true;
@@ -520,11 +520,30 @@ namespace CopyHealth
 			return { .what = Do::kSet, .share = expected };
 		}
 
-		[[nodiscard]] bool SeenAlive() const { return seenAlive; }
+		[[nodiscard]] bool SeenAlive() const { return seenAlive || raised; }
+
+		// The actor that shows a load-order NPC at this look (its form id): this game's own, or a copy placed for it while ours
+		// is elsewhere (NpcRules::WhoShows). Another one than at the last look, however long ago and whatever took that one away
+		// (a door, a save, ours drawn here): what was seen of the one says nothing of the other. Our own, dead in our save, was
+		// not alive here because the copy was. Its runner's word and our hits on their way stay.
+		void ShownBy(std::uint32_t a_actor)
+		{
+			const auto was = std::exchange(shownBy, a_actor);
+			if (was == 0 || was == a_actor) {
+				return;
+			}
+			seenAlive = false;
+			livedAt = 0;
+			killBooked = false;
+			deadSince.reset();
+			killTried.reset();
+			changeSince.reset();
+			setOwed = true;
+		}
 
 		// The session raised it (its runner says it lives after the session had it dead): a body here is raised as any
 		// copy whose runner's NPC lives, in the host's game too (the save's death there was the session's, now ended).
-		void SessionRaised() { seenAlive = true; }
+		void SessionRaised() { raised = true; }
 
 	private:
 		struct Flying
@@ -548,8 +567,10 @@ namespace CopyHealth
 		std::vector<Flying>              inFlight;
 		bool                             runnerDead = false;
 		bool                             setOwed = false;
-		bool                             seenAlive = false;
 		std::uint64_t                    livedAt = 0;  // the last look it lived at (Lived; 0: none)
+		bool                             seenAlive = false;   // the actor that shows it now, alive here
+		bool                             raised = false;      // by the session (SessionRaised)
+		std::uint32_t                    shownBy = 0;         // the actor that showed it at the last look
 		bool                             killBooked = false;  // dead here: our killing blow went (once a death)
 		std::optional<std::uint32_t>     heldKill;  // alive here: our held killing blow on its way (its number)
 		std::optional<Clock::time_point> bookedHit;  // the hit event whose drop was booked last
