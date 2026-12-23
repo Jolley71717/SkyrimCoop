@@ -70,6 +70,7 @@ public class FakeSkyrimGame
 		thread.Start();
 	}
 
+	public void Calm() { walks = 0; strolls = false; }
 	public void Stop() { try { listener.Stop(); } catch { } }
 
 	void Log(string line) { lock (this) { File.AppendAllText(logPath, line + "\n"); } }
@@ -119,6 +120,10 @@ public class FakeSkyrimGame
 	public string Switches { get { return weOn + " " + wiOn; } }
 	bool   reused;        // FF000801 is a base form now
 	int    busy;          // so many answers to session status come too late (fake busy)
+	// somebody who can be put at a place (fake walks <n>: after each of the next n movetos it stands elsewhere; -1 always)
+	double hx = 5000, hy = 5000, hz = 0, ha = 0;
+	int    walks;
+	bool   strolls;  // it walks home, 84 units a look, until what it can carry has changed (fake strolls)
 	string missing = "";  // a reference the game does not hold (fake missing)
 
 	static string F(double v) { return v.ToString("0.0", CultureInfo.InvariantCulture); }
@@ -204,6 +209,8 @@ public class FakeSkyrimGame
 			if (w.Length >= 3 && w[1] == "leads") { next = c.Substring(c.IndexOf("leads ") + 6); return "leads"; }
 			if (w.Length == 3 && w[1] == "busy") { busy = int.Parse(w[2]); return "busy"; }
 			if (w.Length == 2 && w[1] == "menu") { here = ""; return "menu"; }
+			if (w.Length == 2 && w[1] == "strolls") { strolls = true; return "strolls"; }
+			if (w.Length == 3 && w[1] == "walks") { walks = int.Parse(w[2]); return "walks"; }
 			if (w.Length == 3 && w[1] == "missing") { missing = w[2]; return "missing"; }
 			if (w.Length == 2 && w[1] == "crash") { crashed = true; return "crashing"; }
 			if (w.Length == 2 && w[1] == "onces") { return "onces=" + onces; }
@@ -212,6 +219,7 @@ public class FakeSkyrimGame
 			if (w.Length < 2) { return "error: usage"; }
 			var what = c.Substring(9).Trim().ToLowerInvariant();
 			if (what == "player" || what == "14" || what == "00000014") { return "what=player found=1 id=00000014 3d=1 x=1000.0 y=2000.0 z=-50.0 charState=0 driver=engine life=" + life; }
+			if (what == "0001348a") { if (strolls) { hx -= 84; } return "what=ref found=1 id=0001348A x=" + F(hx) + " y=" + F(hy) + " z=" + F(hz) + " rz=" + F(ha) + " 3d=1"; }
 			if (what == "ff000801" && reused) { return "what=base found=1 id=FF000801 face=58E81D07 charState=0"; }
 			if (what == "standin" || what == "standin 2" || what == "ff000801") { return StandIn(); }
 			if (what == "name:horse" || what == "1abcd" || what == "0001abcd") { return "what=name found=1 id=0001ABCD 3d=1 rider=none mounted=0"; }
@@ -230,6 +238,12 @@ public class FakeSkyrimGame
 			if (c == "console set WIEventsEnabled to 0") { wiOn = "0"; }
 			if (c == "console set WEEnabled to 1") { weOn = "1"; }
 			if (c == "console set WIEventsEnabled to 1") { wiOn = "1"; }
+			if (c.StartsWith("console 0001348A.moveto player ") && w.Length == 6) {
+				hx = 1000 + double.Parse(w[3], CultureInfo.InvariantCulture); hy = 2000 + double.Parse(w[4], CultureInfo.InvariantCulture); hz = -50 + double.Parse(w[5], CultureInfo.InvariantCulture);
+				if (walks != 0) { if (walks > 0) { walks--; } hx -= 225; hy -= 38; }
+			}
+			if (c == "console 0001348A.modav carryweight -1") { strolls = false; }
+			if (c.StartsWith("console 0001348A.setangle z ")) { ha = double.Parse(w[3], CultureInfo.InvariantCulture) - 360; }  // the same way, as the engine may say it
 			if (w.Length == 3 && w[1] == "save") { savedWith = weOn; File.WriteAllText(Path.Combine(saves, w[2] + ".ess"), "save"); File.WriteAllText(Path.Combine(saves, w[2] + ".skse"), ""); File.WriteAllText(Path.Combine(saves, w[2] + ".ess.bak"), "the one before"); }
 			if (w.Length > 1 && (w[1] == "coc" || w[1] == "cow")) {
 				here = next ?? (w[1] == "coc" ? INN : ROAD); next = null;
@@ -960,6 +974,41 @@ expect engine 14 3d == 1 -- judged with our player dead
 	if (-not $ReadOnly) { $game.life = '0' }
 	$mayBad = Write-Lane 'may-bad' "title a may with no die`nstep one`nneed game`nmay fall"
 	Test-Case 'may with another word does not read: exit 2' @($mayBad, '-Check') 2 @('may wants die')
+	# place: somebody put where the scene wants them, once more when they are not there, else the lane says where they stood.
+	$put = Write-Lane 'place' @"
+title somebody is put at a place
+step setup
+need game
+place 0001348A 1000 2270 -45 270 -- he stands right
+placed 0001348A 1005 2265 -40 280 -- and is seen there
+dev 'fake walks 1'
+place 0001348A 1000 2270 -45 270 -- he walked off the first time
+step after
+need game
+expect engine 14 3d == 1 -- judged with him in place
+"@
+	Test-Case 'place: right at once, and right after a second move: PASS, and says so' @($put) 0 @('PASS +he stands right: x=1000.0 y=2270.0 z=-45.0 rz=-90.0 3d=1, twice\r?\n', 'PASS +and is seen there', 'PASS +he walked off the first time: .*twice; after move 1: 228 units off, x=775.0 y=2232.0', 'judged with him in place') @('NO SET-UP')
+	$putBad = Write-Lane 'place-bad' @"
+title somebody who never stands there
+step setup
+need game
+dev 'fake walks -1'
+place 0001348A 1000 2270 -45 270 -- he keeps walking off
+step after
+need game
+expect engine 14 3d == 1 -- judged without him
+"@
+	Test-Case 'place: wrong after both moves: stopped, with both places read, exit 4' @($putBad) 4 @('NO SET-UP +he keeps walking off: wanted x=1000 y=2270 z=-45 rz=270; after move 1: 228 units off, x=775.0 .*; after move 2: 228 units off, x=775.0', 'STOPPED') @('judged without him', '  FAIL  ')
+	if (-not $ReadOnly) { $game.Calm() }
+	$putHome = Write-Lane 'place-home' "title somebody on his way home`nstep setup`nneed game`ndev 'fake strolls'`nplace 0001348A 1000 2270 -45 270 -- he is made to stay`nstep after`nneed game`nexpect engine 14 3d == 1 -- judged with him in place"
+	Test-Case 'place: one who walks off is said to walk, slowed, and moved again: PASS' @($putHome) 0 @('PASS +he is made to stay: x=1000.0 .*twice; after move 1: .*\(it walks: 84 units in a second\)') @('NO SET-UP')
+	foreach ($off in @{ At = '1000 2300 -45 270'; Why = '30 units off' }, @{ At = '1000 2270 -10 270'; Why = '35 up or down' }, @{ At = '1000 2270 -45 180'; Why = '90 degrees turned away' }) {
+		$look = Write-Lane 'placed-bad' "title somebody who stands wrong`nstep setup`nneed game`nplace 0001348A 1000 2270 -45 270`nplaced 0001348A $($off.At) -- where he should be"
+		Test-Case "placed: $($off.Why) is not there: exit 4" @($look) 4 @("NO SET-UP +where he should be: .*as it stands: $($off.Why)") @('  FAIL  ')
+	}
+	$putWords = Write-Lane 'place-words' "title a place with no facing`nstep one`nneed game`nplace 0001348A 1000 2270 -45"
+	Test-Case 'place without its four numbers does not read: exit 2' @($putWords, '-Check') 2 @('place wants')
+
 	# The set-up step's failure is the lane's, never the mod's.
 	$noSetup = Write-Lane 'no-setup' @"
 title a lane whose set-up is not there
