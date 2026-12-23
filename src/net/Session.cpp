@@ -35,6 +35,7 @@
 #include "game/Effects.h"
 #include "game/Reactions.h"
 #include "game/Knocks.h"
+#include "game/Dragons.h"
 #include "game/Minds.h"
 #include "game/Party.h"
 #include "game/PlayerHits.h"
@@ -335,6 +336,7 @@ namespace Session
 					Pairs::Started(playerId);
 					Effects::Started(playerId);
 					Minds::Started(playerId);
+					Dragons::Started(playerId);
 					Allies::Started(playerId);
 					PlayerHits::Started(playerId);
 					Downed::Started(playerId);
@@ -360,6 +362,7 @@ namespace Session
 					names[msg->playerId] = msg->name;
 					RemotePlayers::Joined(msg->playerId, msg->name);
 					QuestSync::PlayerJoined(msg->playerId);
+					Dragons::Joined();
 				}
 				break;
 			case Protocol::MessageType::kPlayerLeft:
@@ -376,6 +379,7 @@ namespace Session
 					LooseObjects::Left(msg->playerId);
 					Conversations::Left(msg->playerId);
 					QuestSync::PlayerLeft(msg->playerId);
+					Dragons::Left(msg->playerId);
 				}
 				break;
 			case Protocol::MessageType::kRemoteState:
@@ -609,6 +613,26 @@ namespace Session
 					Minds::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kDragonAttacks:
+				if (const auto msg = Protocol::DecodeDragonAttacks(a_data)) {
+					Dragons::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kDragonStandDown:
+				if (const auto msg = Protocol::DecodeDragonStandDown(a_data)) {
+					Dragons::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kDragonWait:
+				if (const auto msg = Protocol::DecodeDragonWait(a_data)) {
+					Dragons::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kDragonsUp:
+				if (const auto msg = Protocol::DecodeDragonsUp(a_data)) {
+					Dragons::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kLooks:
 				if (const auto msg = Protocol::DecodeLooks(a_data); msg && msg->sender != playerId) {
 					Effects::Heard(*msg);
@@ -801,6 +825,7 @@ namespace Session
 			Pairs::Clear();   // actors held by a pair let go first
 			Effects::Clear();
 			Minds::Clear();
+			Dragons::Clear();
 			Allies::Clear();
 			PlayerHits::Clear();
 			Damage::Clear();
@@ -1080,6 +1105,8 @@ namespace Session
 			Knocks::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Minds::Frame");  // after the NPCs that changed hands and the knocks let go of them
 			Minds::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Dragons::Frame");
+			Dragons::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Party::Frame");
 			Party::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("MapShare::Frame");

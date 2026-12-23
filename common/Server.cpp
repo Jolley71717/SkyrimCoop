@@ -7,6 +7,7 @@
 #include "MapBook.h"
 #include "Name.h"
 #include "MadeBook.h"
+#include "DragonBook.h"
 #include "MindBook.h"
 #include "NpcBook.h"
 #include "NpcFates.h"
@@ -208,6 +209,9 @@ namespace
 		// once). Past it dropped (said once): the next word of that NPC says all of it.
 		TokenBucket mindBudget{ 96.0, 48.0 };
 		bool        toldMindsDropped = false;
+		// Words on dragon attacks, each message one: a burst of 16, then 2 a second (days lie between two attacks; a fight's
+		// dragons are said every few seconds). Past it dropped.
+		TokenBucket dragonBudget{ 16.0, 2.0 };
 		// Slow Times passed on (kSlowTimes): a burst of 4, then one a second (a shout's cooldown is longer).
 		TokenBucket slowTimeBudget{ 4.0, 1.0 };
 		// Looks of effects passed on (kLooks), each one: a burst of 64, then 32 a second (each is said about once a second
@@ -373,6 +377,7 @@ void Server::Run()
 	// The NPCs the games made as they ran (common/MadeBook.h): what made each, for pairing a later game's own with it and
 	// for whoever joins after; two of one alias are looked at for a merge every MERGE_EVERY.
 	MadeBook::Book    made;
+	DragonBook::Book  dragons;  // the dragon attacks the games' own quests started (DragonBook.h)
 	MindBook::Book    minds;  // what calms, frightens or enrages the session's NPCs (MindBook.h)
 	Clock::time_point nextMerge{};
 	// The map markers the session's players discovered (common/MapBook.h), for whoever joins after.
@@ -558,6 +563,7 @@ void Server::Run()
 		}
 		fates.Left(a_peer.playerId);
 		minds.Leave(a_peer.playerId);
+		dragons.Leave(a_peer.playerId);
 		// Their ride, and those of the NPCs their game ran, end: the others get the riders off.
 		if (auto ended = rides.Leave(a_peer.playerId); !ended.empty()) {
 			sendRides(nullptr, &a_key, std::move(ended), false);
@@ -861,6 +867,11 @@ void Server::Run()
 		// What is on the NPCs' minds, with what is left of each (after the owners: who runs an NPC goes on with it).
 		for (const auto& packet : Protocol::MindMessages(minds.All(Clock::now()))) {
 			send(a_key, packet, true);
+		}
+		for (std::size_t at = 0; at < dragons.All().size(); at += Protocol::MAX_DRAGON_ATTACKS) {
+			const auto begin = dragons.All().begin() + static_cast<std::ptrdiff_t>(at);
+			const auto count = (std::min)(dragons.All().size() - at, Protocol::MAX_DRAGON_ATTACKS);
+			send(a_key, Protocol::Encode(Protocol::DragonAttacks{ .attacks = { begin, begin + static_cast<std::ptrdiff_t>(count) } }), true);
 		}
 		// Who rides what (after the owners: an NPC rider's ride is read against its runner).
 		if (auto all = rides.All(); !all.empty()) {
@@ -1528,6 +1539,7 @@ void Server::Run()
 						npcGear.erase(claim.key);
 						fates.Gone(claim.key);
 						minds.Gone(claim.key);
+						dragons.Gone(claim.key);
 						made.Erase(claim.key);
 						break;
 					case NpcBook::Outcome::kRefused:
@@ -1781,6 +1793,7 @@ void Server::Run()
 					}
 					if (taken != NpcFates::Death::kRefused) {
 						minds.Gone(a_death.key);
+						dragons.Gone(a_death.key);
 					}
 					return taken != NpcFates::Death::kNew;
 				});
@@ -2009,6 +2022,53 @@ void Server::Run()
 					for (const auto& packet : Protocol::MindMessages(isLast ? last : said, a_peer.playerId, isLast)) {
 						broadcast(packet, true, &a_key);
 					}
+				}
+			}
+			break;
+		case MT::kDragonAttacks:
+			// By the server's book: one that stands goes to the others, the player named; the game of one that began where
+			// another player's is on is told to end it.
+			if (const auto msg = Protocol::DecodeDragonAttacks(a_data); msg && a_peer.dragonBudget.Take(Clock::now())) {
+				Protocol::DragonAttacks passed;
+				for (auto attack : msg->attacks) {
+					attack.player = a_peer.playerId;
+					std::uint32_t by = 0;
+					if (attack.over) {
+						dragons.Ended(a_peer.playerId, attack);  // forgotten already when its dragon died: said all the same
+						passed.attacks.push_back(attack);
+						continue;
+					}
+					switch (dragons.Began(a_peer.playerId, attack, by)) {
+					case DragonBook::Verdict::kStands:
+						passed.attacks.push_back(attack);
+						break;
+					case DragonBook::Verdict::kStandDown:
+						log(std::format("server: player {}'s dragon attack began where player {}'s is on: it is told to end its own", a_peer.playerId, by));
+						send(a_key, Protocol::Encode(Protocol::DragonStandDown{ .by = by, .quest = attack.quest, .key = attack.key }), true);
+						break;
+					case DragonBook::Verdict::kRefused:
+					case DragonBook::Verdict::kKnown:
+						break;
+					}
+				}
+				if (!passed.attacks.empty()) {
+					broadcast(Protocol::Encode(passed), true, &a_key);
+				}
+			}
+			break;
+		case MT::kDragonWait:
+			if (auto msg = Protocol::DecodeDragonWait(a_data); msg && a_peer.dragonBudget.Take(Clock::now())) {
+				msg->player = a_peer.playerId;
+				broadcast(Protocol::Encode(*msg), true, &a_key);
+			}
+			break;
+		case MT::kDragonsUp:
+			// Each from its runner alone, by the server's own book.
+			if (auto msg = Protocol::DecodeDragonsUp(a_data); msg && a_peer.dragonBudget.Take(Clock::now())) {
+				msg->runner = a_peer.playerId;
+				std::erase_if(msg->dragons, [&](const auto& a_up) { return npcs.Owner(a_up.key) != a_peer.playerId || fates.IsDead(a_up.key); });
+				if (!msg->dragons.empty()) {
+					broadcast(Protocol::Encode(*msg), true, &a_key);
 				}
 			}
 			break;

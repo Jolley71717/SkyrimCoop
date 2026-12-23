@@ -40,6 +40,7 @@
 #include "game/Pairs.h"
 #include "game/Reactions.h"
 #include "game/Knocks.h"
+#include "game/Dragons.h"
 #include "game/Minds.h"
 #include "game/Party.h"
 #include "game/SaveGuard.h"
@@ -178,6 +179,7 @@ namespace
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
+		Dragons::ForgetWorld();
 		LooseObjects::ForgetWorld();
 		Bodies::ForgetWorld();
 		Shots::ForgetWorld();
@@ -409,6 +411,7 @@ namespace
 			WayBack::ForgetWorld();
 			Knocks::ForgetWorld();
 			Minds::ForgetWorld();
+			Dragons::ForgetWorld();
 			LooseObjects::ForgetWorld();
 			Bodies::ForgetWorld();
 			Shots::ForgetWorld();
@@ -509,6 +512,7 @@ namespace
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
+		Dragons::ForgetWorld();
 		LooseObjects::ForgetWorld();
 		Bodies::ForgetWorld();
 		Shots::ForgetWorld();

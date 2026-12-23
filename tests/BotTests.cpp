@@ -213,6 +213,16 @@ TEST("bot script: a heal on a player, the session's clock and weather magic")
 	for (const auto* wrong : { "0 cast 1A2B 4DEEB 0\n", "0 cast 1A2B 4DEEB 0 9 maybe\n", "0 mind 1A2B\n", "0 mind 1A2B some\n", "0 mind spawn 4DEEB 0 4DEEC 9 60 61\n" }) {
 		CHECK(!BotScript::Parse(wrong).error.empty());
 	}
+	const auto dragons = BotScript::Parse("0 dragonattack FDBAF 9C1B8 3C -50010 -30385.5\n1 dragonover FDBAF 9C1B8\n2 dragonwait 2.5\n3 dragonup FDBAF fly\n4 dragonup FDBAF ground\n");
+	REQUIRE(dragons.error.empty() && dragons.actions.size() == 5u);
+	CHECK(dragons.actions[0].verb == V::kDragonAttack && dragons.actions[0].on && dragons.actions[0].ref == 0xFDBAFu && dragons.actions[0].item == 0x9C1B8u);
+	CHECK(dragons.actions[0].ammo == 0x3Cu && dragons.actions[0].value == -50010.0f && dragons.actions[0].way == -30385.5f);
+	CHECK(dragons.actions[1].verb == V::kDragonAttack && !dragons.actions[1].on);
+	CHECK(dragons.actions[2].verb == V::kDragonWait && dragons.actions[2].value == 2.5f);
+	CHECK(dragons.actions[3].verb == V::kDragonUp && dragons.actions[3].on && !dragons.actions[4].on);
+	for (const auto* wrong : { "0 dragonattack FDBAF 9C1B8 3C 1\n", "0 dragonover FDBAF\n", "0 dragonwait 0\n", "0 dragonwait 61\n", "0 dragonup FDBAF\n", "0 dragonup FDBAF swim\n" }) {
+		CHECK(!BotScript::Parse(wrong).error.empty());
+	}
 	CHECK(BotScript::Parse("0 healplayer 1 0 75\n").error == "line 1: wants healplayer ID ITEM MAGNITUDE [INDEX]");
 	CHECK(BotScript::Parse("0 clock 3C 81A 24\n").error == "line 1: wants clock WORLD WEATHER [HOUR] (0 to under 24)");
 	CHECK(BotScript::Parse("0 askweather 3C 81A maybe\n").error == "line 1: wants askweather WORLD WEATHER [held|once]");

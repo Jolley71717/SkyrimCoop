@@ -156,6 +156,7 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `paralysis` `paralyzed` | its Paralysis value; the engine's own bit for it |
 | `aggression` `confidence` | how ready it is to fight (0 to 3; below 0 calmed) and how soon it flees (0 to 4), as the engine reckons them now, effects included |
 | `minds` `mindLeft` | how many timed effects on its mind (calm, fear, fury, courage, turn undead, paralysis) are in force on it, and the longest's seconds left |
+| `ghost` `restrained` `mayFly` | whether blows and spells pass through it, whether its life state is restrained, and whether it may fly: what a quest can hold a dragon by |
 | `essential` | the actor's essential bit, as the engine worked it out last |
 | `deleted` `wantsDelete` | deleted; marked for the engine to end the form as its cell lets go of it |
 | `health` `healthMax` `dead` `combat` `target` | as named |
@@ -240,6 +241,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `weather` | outdoors under Tamriel's sky | a friend's storm is our sky until it ends; following a friend's sky, our Clear Skies and Storm Call are asked of its owner and a heal on ourselves asks nothing |
 | `stagger` | outdoors, flat, nobody near | a friend's stagger twice: `staggered` 1 then 0 by itself, its size and way; the same on an NPC, and its recoil |
 | `knock` | outdoors, flat, nobody near | a friend paralysed, then pushed: `paralyzed`, `knock`, `ragdoll`, lying, and up again; an NPC paralysed, down in the same call |
+| `dragons` | anywhere (it jumps to Riverwood's inn, to a burial mound and to open ground); load the save again after | the wait for the next dragon, put off by either game, is one for both and for one who joins, and never brought nearer; a dragon its burial mound holds is let out here by the mound's script once a friend's game that runs it says it is up; one with no mound is let go at once, on the ground or free to fly as there; of two attacks in one place the one begun later is ended, theirs or ours. About four and a half minutes. Not played yet |
 | `minds` | anywhere (it jumps to Riverwood's inn, then to open ground); load the save again after | a friend's Calm on our NPC, and one who joins hears of it; an NPC paralysed in a friend's game is paralysed here once ours; Ice Spike's Deep Freeze with and without its perk; a fury in a friend's game shown and ended on our copy; our own Calm sent to the game that runs the NPC. Not played yet |
 | `downed` | outdoors, flat, nobody near; a save you can load again | a downed friend's stand-in kneels and gets up; one that fell here is replaced; one taken away is `wantsDelete`; our player goes down and is helped up |
 

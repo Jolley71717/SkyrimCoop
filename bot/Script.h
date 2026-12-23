@@ -44,6 +44,10 @@
 //   mind HEX|spawn none                           nothing is on that NPC's mind any more (NpcMinds), an NPC the bot runs, or
 //                                                 ran until a moment ago; spawn: the last its game made
 //   mind HEX|spawn ITEM INDEX BASE MAGNITUDE SECONDS LEFT   that effect (its magic effect BASE) holds on it, LEFT of SECONDS left
+//   dragonattack HEX QUEST WORLD X Y  its game's QUEST sent the dragon HEX there (DragonAttacks)
+//   dragonover HEX QUEST              and that is over
+//   dragonwait DAYS                   the next dragon may come in its game in DAYS days (DragonWait)
+//   dragonup HEX fly|ground           the dragon HEX, which the bot runs (claim it first), is up and fights (DragonsUp)
 //   clock WORLD WEATHER [HOUR]        says the session's clock from now on, as the clock's owner does: under WORLD's sky the
 //                                     weather is WEATHER. A friend's weather magic asked of it is its sky until let go
 //                                     (what the owner's game does: ClockRules::AskKeeper), printed each time
@@ -145,6 +149,9 @@ namespace BotScript
 		kHealPlayer,
 		kCast,
 		kMind,
+		kDragonAttack,
+		kDragonWait,
+		kDragonUp,
 		kClock,
 		kAskWeather,
 		kEndWeather,
@@ -608,6 +615,24 @@ namespace BotScript
 				return bad("mind HEX|spawn none, or mind HEX|spawn ITEM INDEX BASE MAGNITUDE SECONDS LEFT (at most SECONDS)");
 			}
 			a.index = static_cast<std::uint8_t>(index);
+		} else if (verb == "dragonattack" || verb == "dragonover") {
+			a.verb = Verb::kDragonAttack;
+			a.on = verb == "dragonattack";
+			if (n != (a.on ? 5u : 2u) || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) ||
+				(a.on && (!Hex(a_words[3], a.ammo) || !Float(a_words[4], a.value) || !Float(a_words[5], a.way) || !Protocol::InWorld(a.value) || !Protocol::InWorld(a.way)))) {
+				return bad(a.on ? "dragonattack HEX QUEST WORLD X Y" : "dragonover HEX QUEST");
+			}
+		} else if (verb == "dragonwait") {
+			a.verb = Verb::kDragonWait;
+			if (n != 1 || !Float(a_words[1], a.value) || a.value <= 0.0f || a.value > Protocol::MAX_DRAGON_WAIT) {
+				return bad("dragonwait DAYS (above 0, 60 at most)");
+			}
+		} else if (verb == "dragonup") {
+			a.verb = Verb::kDragonUp;
+			if (n != 2 || !Hex(a_words[1], a.ref) || (a_words[2] != "fly" && a_words[2] != "ground")) {
+				return bad("dragonup HEX fly|ground");
+			}
+			a.on = a_words[2] == "fly";
 		} else if (verb == "clock") {
 			a.verb = Verb::kClock;
 			a.value = 12.0f;

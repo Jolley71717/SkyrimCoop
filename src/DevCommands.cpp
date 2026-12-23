@@ -48,6 +48,7 @@
 #include "game/Pairs.h"
 #include "game/Reactions.h"
 #include "game/Knocks.h"
+#include "game/Dragons.h"
 #include "game/Minds.h"
 #include "game/Party.h"
 #include "game/SaveCheck.h"
@@ -583,6 +584,12 @@ namespace DevCommands
 		std::string MindsCommand(std::string_view a_args)
 		{
 			return Minds::Command(a_args);
+		}
+
+		// dragons [next <days> | hold <id> | fly <id> 0|1 | pretend <quest> <id>]: dragon attacks that are the group's (Dragons::Command).
+		std::string DragonsCommand(std::string_view a_args)
+		{
+			return Dragons::Command(a_args);
 		}
 
 		// damage [reset | on <form id> | ours]: every loss of health dealt here, who to whom and how, and what is counted of it
@@ -1762,6 +1769,13 @@ namespace DevCommands
 			const auto onMind = Minds::HeldBy(actor);
 			add("minds", std::to_string(onMind.count));
 			add("mindLeft", std::format("{:.0f}", onMind.left));
+			// what a quest can hold it by (a dragon in its mound): the engine's own answer to whether blows pass through it, its
+			// life state restrained, and whether it may fly
+			add("ghost", flag(actor->IsGhost()));
+			if (const auto state = actor->AsActorState()) {
+				add("restrained", flag(state->GetLifeState() == RE::ACTOR_LIFE_STATE::kRestrained));
+				add("mayFly", flag(state->actorState2.allowFlying != 0));
+			}
 			const auto foe = actor->GetActorRuntimeData().currentCombatTarget.get();
 			add("target", Person(foe.get()));
 			// what the game's own answer to an activation goes by, beside the fight and the life state (TESNPC::Activate,
@@ -1849,6 +1863,7 @@ namespace DevCommands
 			{ "pairs", PairsCommand },
 			{ "effects", EffectsCommand },
 			{ "minds", MindsCommand },
+			{ "dragons", DragonsCommand },
 			{ "damage", DamageCommand },
 			{ "allies", AlliesCommand },
 			{ "playerhits", PlayerHitsCommand },

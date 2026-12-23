@@ -179,9 +179,9 @@ The rule from the Fallout 4 mod carries: every NPC is run by exactly one game, e
 
 *How:* the war is a chain of quests whose stages change the holds through scripts; shared stages run those scripts in every game. The fort battles pick their fort at random (forced aliases, as radiants) and put many soldiers on the field at once, which tests the NPC budget. The side is an exclusive choice (open questions).
 
-**Dragons and word walls.** Dragon attacks of the main quest happen for everyone. Every player near a dragon when it dies absorbs its soul. Word walls teach their word to each player who walks up to them, so each player learns words for themselves.
+**Dragons and word walls.** Dragon attacks happen for everyone, the main quest's and the random ones: one dragon for the group, and one wait until the next. Every player near a dragon when it dies absorbs its soul. Word walls teach their word to each player who walks up to them, so each player learns words for themselves.
 
-*How:* a dragon's death is shared like any death, and each game's own death script lets its player absorb the soul if near. Word walls are triggers each game runs for its own player; nothing is sent. A word a quest teaches (the Greybeards') reaches each player with the stage.
+*How:* the day the next random dragon may come is kept the same in every game, a second attack begun in the same place is ended, and a dragon that rises from its mound in one game rises in all (written, not tested in a game). A dragon's death is shared like any death, and each game's own death script lets its player absorb the soul if near. Word walls are triggers each game runs for its own player; nothing is sent. A word a quest teaches (the Greybeards') reaches each player with the stage.
 
 **Guilds, ranks and titles.** When the group joins a guild, rises in it or becomes Thane, every player who was part of it gets the membership, the rank and the title.
 
@@ -431,7 +431,7 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 | Radiant quests (bounties, guild jobs, contracts) | partial | v0.2 | XL | Each player's own in v0.1. |
 | Misc quests and favors ("more quests") | partial | v0.2 | L | Needs the scan of Skyrim's quests. |
 | The Civil War | no | later | XL | Many scripts, many soldiers, an exclusive choice. |
-| Dragon attacks and dragon souls | no | v0.1 | M | Souls follow from shared deaths. |
+| Dragon attacks and dragon souls | partial | v0.1 | M | Souls follow from shared deaths. |
 | Word walls (each player's own) | no | v0.1 | S | Nothing to send. |
 | Guilds, ranks and titles | shipped | v0.1 | M | Follows from shared stages. |
 | Quest items | partial | v0.1 | M | Given in each game. |
