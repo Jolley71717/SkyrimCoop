@@ -40,9 +40,9 @@ namespace HealXpRules
 	};
 
 	// What an effect of a spell is: health given for good (a Recover effect, Fortify Health, takes back what it gave), by a
-	// spell and not a staff or a scroll. Left out, as how the game pays them is not read from its code: health as a dual
-	// effect's second value, and health given over a time by a spell cast once.
-	[[nodiscard]] constexpr Kind KindOf(bool a_spell, std::int32_t a_archetype, std::int32_t a_value, bool a_harmful, bool a_recovers, std::uint8_t a_casting, std::uint32_t a_duration)
+	// spell and not a staff or a scroll. Health as a dual effect's second value is left out: the game pays by the first
+	// value alone (AE ID 35086, 35088; SE ID 34286, 34288).
+	[[nodiscard]] constexpr Kind KindOf(bool a_spell, std::int32_t a_archetype, std::int32_t a_value, bool a_harmful, bool a_recovers, std::uint8_t a_casting)
 	{
 		if (!a_spell || a_harmful || a_recovers || a_value != EffectRules::AV_HEALTH) {
 			return Kind::kNone;
@@ -53,7 +53,7 @@ namespace HealXpRules
 		if (a_casting == CAST_HELD) {
 			return Kind::kHeld;
 		}
-		return a_casting == CAST_ONCE && a_duration == 0 ? Kind::kOnce : Kind::kNone;
+		return a_casting == CAST_ONCE ? Kind::kOnce : Kind::kNone;
 	}
 
 	// Whether a spell's skill use (MagicItem::GetSkillUsageData) is one the game pays by the effect's result: it says there is
@@ -128,7 +128,18 @@ namespace HealXpRules
 
 		[[nodiscard]] bool Watches(const Key& a_key) const { return std::ranges::any_of(open, [&](const Open& a_one) { return !a_one.over && a_one.key == a_key; }); }
 
-		// A change of that effect restored a_share of it (ShareOf; 0: nothing).
+		// A change of that effect, by what ShareOf takes. A heal cast once is paid by its first change alone, whether it gives
+		// all at once or over a time: the share is of what that change was to give, and none stays none (the game's own rule:
+		// AE ID 35082, 34100; SE ID 34282, 33321). A held spell's is of what it gives in a second.
+		void Changed(const Key& a_key, float a_missing, float a_after, float a_asked, float a_magnitude)
+		{
+			const auto it = std::ranges::find_if(open, [&](const Open& a_one) { return !a_one.over && a_one.key == a_key; });
+			if (it != open.end()) {
+				Restored(a_key, ShareOf(a_missing, a_after, a_asked, it->kind == Kind::kOnce ? a_asked : a_magnitude));
+			}
+		}
+
+		// ... which restored a_share of it (0: nothing).
 		void Restored(const Key& a_key, float a_share)
 		{
 			const auto it = std::ranges::find_if(open, [&](const Open& a_one) { return !a_one.over && a_one.key == a_key; });
@@ -178,6 +189,8 @@ namespace HealXpRules
 		std::uint32_t item = 0;
 		std::int32_t  skill = -1;
 		float         points = 0;
+		float         share = 0;  // of an answer: what is paid for, of the effect (once) or in seconds (held)
+		bool          held = false;
 	};
 
 	// Our player's heals sent to friends, until the friend's game says what each restored. Each is paid once, by its own
@@ -186,7 +199,7 @@ namespace HealXpRules
 	class Earned
 	{
 	public:
-		static constexpr auto        GAP = std::chrono::milliseconds{ 500 };  // longer between two moments: let go of meanwhile
+		static constexpr auto        GAP = std::chrono::milliseconds{ 1000 };  // longer between two moments: let go of meanwhile. The game's are 250 ms apart, more while time is slowed
 		static constexpr auto        LATE = std::chrono::seconds{ 5 };        // Given says a heal within 3 s; the rest is the line's
 		static constexpr std::size_t MAX_SENT = 256;
 
@@ -219,7 +232,9 @@ namespace HealXpRules
 			} else {
 				return;
 			}
-			sent.insert_or_assign({ a_run, a_seq }, One{ a_friend, a_worth, std::move(hold), a_now });
+			auto worth = a_worth;
+			worth.held = a_kind == Kind::kHeld;
+			sent.insert_or_assign({ a_run, a_seq }, One{ a_friend, worth, std::move(hold), a_now });
 		}
 
 		// A friend's word on a heal: what to pay our player (its points already by the share), or none.
@@ -241,7 +256,7 @@ namespace HealXpRules
 				return std::nullopt;
 			}
 			hold.paid += due;
-			return Worth{ one.worth.item, one.worth.skill, static_cast<float>(one.worth.points * due) };
+			return Worth{ one.worth.item, one.worth.skill, static_cast<float>(one.worth.points * due), static_cast<float>(due), one.worth.held };
 		}
 
 		[[nodiscard]] std::size_t Waiting() const { return sent.size(); }

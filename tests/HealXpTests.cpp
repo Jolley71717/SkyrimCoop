@@ -84,23 +84,22 @@ namespace
 TEST("heal xp: only health given for good by our own spell is a heal, cast once or held")
 {
 	const auto kind = [](std::int32_t a_archetype, std::int32_t a_first, bool a_harmful = false, bool a_recovers = false, bool a_own = true) {
-		return KindOf(a_own, a_archetype, a_first, a_harmful, a_recovers, CAST_ONCE, 0);
+		return KindOf(a_own, a_archetype, a_first, a_harmful, a_recovers, CAST_ONCE);
 	};
 	CHECK(kind(EffectRules::kValueModifier, HEALTH) == Kind::kOnce);
 	CHECK(kind(EffectRules::kValueAndParts, HEALTH) == Kind::kOnce);
 	CHECK(kind(EffectRules::kDualValueModifier, HEALTH) == Kind::kOnce);
-	CHECK(kind(EffectRules::kDualValueModifier, STAMINA) == Kind::kNone);          // health second: how the game shares it is not read
+	CHECK(kind(EffectRules::kDualValueModifier, STAMINA) == Kind::kNone);          // health second: the game pays by the first
 	CHECK(kind(EffectRules::kValueModifier, STAMINA) == Kind::kNone);              // Respite's stamina
 	CHECK(kind(EffectRules::kValueModifier, HEALTH, false, false, false) == Kind::kNone);  // a staff, a scroll
 	CHECK(kind(EffectRules::kValueModifier, HEALTH, true) == Kind::kNone);         // it harms
 	CHECK(kind(EffectRules::kValueModifier, HEALTH, false, true) == Kind::kNone);  // Fortify Health: taken back at its end
 	CHECK(kind(EffectRules::kRally, HEALTH) == Kind::kNone);                       // Courage
 
-	const auto cast = [](std::uint8_t a_casting, std::uint32_t a_duration) { return KindOf(true, EffectRules::kValueModifier, HEALTH, false, false, a_casting, a_duration); };
-	CHECK(cast(CAST_HELD, 0) == Kind::kHeld);
-	CHECK(cast(CAST_HELD, 1) == Kind::kHeld);
-	CHECK(cast(CAST_ONCE, 10) == Kind::kNone);  // health over ten seconds: when the game pays it is not read
-	CHECK(cast(0, 0) == Kind::kNone);           // an ability
+	const auto cast = [](std::uint8_t a_casting) { return KindOf(true, EffectRules::kValueModifier, HEALTH, false, false, a_casting); };
+	CHECK(cast(CAST_HELD) == Kind::kHeld);
+	CHECK(cast(CAST_ONCE) == Kind::kOnce);  // at once or over a time
+	CHECK(cast(0) == Kind::kNone);          // an ability
 }
 
 TEST("heal xp: a spell is worth its skill use only when the game says one, paid by its result")
@@ -577,4 +576,45 @@ TEST("heal xp server: a sender's answers past its budget are dropped, and anothe
 	CHECK(first >= 32u);
 	CHECK(first < 20u * Protocol::MAX_HEALS_RESTORED);
 	CHECK(other == 1u);
+}
+
+TEST("heal xp: what is paid says what it was paid for, a held spell's in seconds, never more than it was held")
+{
+	Earned earned;
+	earned.Sent(RUN, 1, 2, 0, Kind::kOnce, ONCE, T0);
+	const auto once = earned.Answered(2, RUN, 1, 0.5f, T0 + 1s);
+	REQUIRE(once);
+	CHECK(!once->held);
+	CHECK(Near(once->share, 0.5));
+	double seconds = 0;
+	for (std::uint32_t i = 0; i <= 12; ++i) {  // three seconds, four times a second, each said to have restored a whole one
+		earned.Held(2, ONCE.item, 0, T0 + i * 250ms);
+		earned.Sent(RUN, 10 + i, 2, 0, Kind::kHeld, ONCE, T0 + i * 250ms);
+		if (const auto pay = earned.Answered(2, RUN, 10 + i, 1.0f, T0 + i * 250ms)) {
+			CHECK(pay->held);
+			seconds += pay->share;
+		}
+	}
+	CHECK(Near(seconds, 3.0));
+}
+
+TEST("heal xp: a heal over time cast once is paid by its first change alone, at full health too; a held one by the second")
+{
+	Given given;
+	given.Took(KEY, First(1), Kind::kOnce, T0);
+	given.Changed(KEY, 50.0f, 49.8f, 0.2f, 10.0f);  // 10 a second, a fiftieth of one: all of that change restored
+	given.Changed(KEY, 49.8f, 49.6f, 0.2f, 10.0f);
+	const auto said = given.Take(T0 + 20ms);
+	REQUIRE(said.size() == 1u);
+	CHECK(Near(said[0].share, 1.0));
+	given.Took(KEY, First(2), Kind::kOnce, T0 + 1s);
+	given.Changed(KEY, 0.0f, 0.0f, 0.2f, 10.0f);  // begun at full health
+	given.Changed(KEY, 50.0f, 49.8f, 0.2f, 10.0f);
+	CHECK(given.Take(T0 + 10s).empty());
+	given.Took(KEY, First(3), Kind::kHeld, T0 + 20s);
+	given.Changed(KEY, 50.0f, 49.0f, 1.0f, 10.0f);
+	given.Changed(KEY, 49.0f, 48.0f, 1.0f, 10.0f);
+	const auto held = given.Take(T0 + 30s);
+	REQUIRE(held.size() == 1u);
+	CHECK(Near(held[0].share, 0.2));
 }

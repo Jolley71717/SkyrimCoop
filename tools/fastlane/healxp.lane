@@ -95,4 +95,6 @@ wait until bot:friend 'helped by player [0-9]+ item 0004D3F2 index 0 magnitude' 
 wait 5
 dev playerhits
 expect reply 'lastXp=0004D3F2 player [0-9]+ share=1\.000 skill=[0-9]+ points=(?!$SECOND\b)[0-9]' -- a message said to restore a whole second is paid for the time to the next
+dev playerhits
+expect reply 'xpHeldSeconds=(?!0\.000)[0-3]\.' -- and all of them for no more than the three seconds held, or little over
 dev pad button x 100
