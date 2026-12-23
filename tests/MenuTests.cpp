@@ -151,6 +151,35 @@ TEST("menu: each choice goes round all its options both ways, and each is a valu
 	}
 }
 
+TEST("menu: a percent the ini has and the menu does not offer is shown as one, and a press goes to the next offered")
+{
+	struct Case
+	{
+		const char* ini;
+		const char* row;
+		const char* shown;
+		const char* right;
+		const char* left;
+	};
+	for (const auto& at : { Case{ "iCatchUpXp = 25", "set:iCatchUpXp", "25 %", "30", "20" }, Case{ "iCatchUpXp = 3", "set:iCatchUpXp", "3 %", "5", "0" },
+			 Case{ "iCatchUpXp = 80", "set:iCatchUpXp", "80 %", "0", "50" },  // above them all: round to the first
+			 Case{ "iShareCombatXp = 60", "set:iShareCombatXp", "60 %", "75", "50" }, Case{ "iCatchUpXp = 30", "set:iCatchUpXp", "30 %", "50", "20" },
+			 Case{ "iCatchUpXp = 0", "set:iCatchUpXp", "", "5", "50" } }) {
+		World world;
+		world.settings = Settings::Parse(at.ini);
+		for (const auto way : { Key::kRight, Key::kLeft }) {
+			Model model;
+			(void)Select(model, world, "settings");
+			REQUIRE(RowOf(model.Show(world), at.row));
+			CHECK(RowOf(model.Show(world), at.row)->value == (*at.shown ? std::string{ at.shown } : Text::Get("value.off")));
+			REQUIRE(GoTo(model, world, at.row));
+			const auto command = model.Press(way, world);
+			REQUIRE(command);
+			CHECK(command->value == (way == Key::kRight ? at.right : at.left));
+		}
+	}
+}
+
 TEST("menu: hosting needs a save, joining a friend needs Steam")
 {
 	Model model;

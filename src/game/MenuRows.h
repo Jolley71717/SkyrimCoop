@@ -101,6 +101,12 @@ namespace MenuRows
 		{ "zh-tw", "繁體中文" },
 	} };
 
+	// A row whose value is a percent. The ini takes any from 0 to 100, the menu offers a few.
+	inline bool IsPercent(std::string_view a_key)
+	{
+		return a_key == "iCatchUpXp" || a_key == "iShareCombatXp";
+	}
+
 	// A choice's or a list's options, in their order on the screen; none for what is typed or pressed.
 	inline std::vector<Option> Options(const Row& a_row)
 	{
@@ -117,7 +123,7 @@ namespace MenuRows
 			}
 			return out;
 		}
-		if (a_row.key == "iCatchUpXp" || a_row.key == "iShareCombatXp") {
+		if (IsPercent(a_row.key)) {
 			std::vector<Option> out{ { "0", Text::Get("value.off") } };
 			for (const auto percent : a_row.key == "iCatchUpXp" ? std::vector{ 5, 10, 15, 20, 30, 50 } : std::vector{ 10, 25, 50, 75, 100 }) {
 				out.push_back({ std::to_string(percent), std::format("{} %", percent) });
@@ -208,6 +214,24 @@ namespace MenuRows
 			}
 		}
 		return -1;
+	}
+
+	// The option a press goes to from a_value, round the ends: the next one, or with a_back the one before. From a percent that
+	// is not offered, the next offered above it or below it; from any other value that is not, as from the first option.
+	inline std::size_t Step(const Row& a_row, const std::vector<Option>& a_options, std::string_view a_value, bool a_back)
+	{
+		const auto count = a_options.size();
+		const auto found = OptionOf(a_options, a_value);
+		auto       at = static_cast<std::size_t>(found < 0 ? 0 : found);
+		if (found < 0 && IsPercent(a_row.key)) {
+			// Percents are written without leading zeros and go up, so the longer is the greater.
+			const auto above = std::ranges::find_if(a_options, [&](const Option& a_option) {
+				return a_option.value.size() != a_value.size() ? a_option.value.size() > a_value.size() : a_option.value > a_value;
+			});
+			at = static_cast<std::size_t>(above - a_options.begin());
+			return (a_back ? at + count - 1 : at) % count;
+		}
+		return (a_back ? at + count - 1 : at + 1) % count;
 	}
 
 	// The most bytes a typed value has.

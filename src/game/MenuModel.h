@@ -446,10 +446,8 @@ namespace MenuModel
 			const auto now = MenuRows::Value(a_row.key, a_world.settings);
 			const auto options = MenuRows::Options(a_row);
 			if (a_row.kind == MenuRows::Kind::kChoice) {
-				const auto count = static_cast<int>(options.size());
-				const auto at = (std::max)(0, MenuRows::OptionOf(options, now));
-				const auto next = (at + (a_key == Key::kLeft ? count - 1 : 1)) % count;
-				return Command{ .kind = Command::Kind::kWrite, .key = std::string{ a_row.key }, .value = options[static_cast<std::size_t>(next)].value };
+				const auto next = MenuRows::Step(a_row, options, now, a_key == Key::kLeft);
+				return Command{ .kind = Command::Kind::kWrite, .key = std::string{ a_row.key }, .value = options[next].value };
 			}
 			if (a_key != Key::kSelect) {
 				return std::nullopt;
@@ -482,7 +480,10 @@ namespace MenuModel
 			}
 			const auto options = MenuRows::Options(a_row);
 			const auto at = MenuRows::OptionOf(options, now);
-			return at < 0 ? now : options[static_cast<std::size_t>(at)].label;
+			if (at < 0) {
+				return MenuRows::IsPercent(a_row.key) ? now + " %" : now;
+			}
+			return options[static_cast<std::size_t>(at)].label;
 		}
 
 		[[nodiscard]] std::string NameOfKey(std::uint32_t a_code) const
