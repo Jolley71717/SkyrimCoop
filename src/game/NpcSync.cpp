@@ -1653,7 +1653,7 @@ namespace NpcSync
 			return it != owners.end() && it->second == ourId;
 		}
 
-		std::optional<bool> OwedKill(RE::FormID a_id);  // the kill hook's, below
+		std::optional<bool> OwedKill(RE::FormID a_id, Clock::time_point a_now);  // the kill hook's, below
 		void NobodyKills(RE::FormID a_id, Clock::time_point a_now);
 
 		// Our copy of a_key follows its runner's crashing body (NpcRules::HoldsDeath): the session's death waits for the crash.
@@ -1781,7 +1781,7 @@ namespace NpcSync
 				// A kill held here while another game ran it, which no blow explains (a script's: a quest here waits on that
 				// death), and its runner never dealt: this game runs it now, so it is put on here.
 				if (ours && !actor->IsDead()) {
-					if (const auto owed = OwedKill(npc.id)) {
+					if (const auto owed = OwedKill(npc.id, a_now)) {
 						logs::info("NPCs: {:08X} is ours now, and a script's kill held here while another game ran it is still owed: killed", key.id);
 						if (!*owed) {
 							NobodyKills(npc.id, a_now);
@@ -2712,22 +2712,11 @@ namespace NpcSync
 			}
 		}
 
-		void HeldAnswered(const Key& a_key, bool a_lifted)
-		{
-			const auto       ids = CopyIdsOf(a_key);
-			std::scoped_lock l{ heldLock };
-			for (const auto id : ids) {
-				if (id != 0) {
-					held.Answered(id, a_lifted);
-				}
-			}
-		}
-
 		// This game runs the NPC now: a kill held here no blow explained, still owed (true: our player its killer).
-		std::optional<bool> OwedKill(RE::FormID a_id)
+		std::optional<bool> OwedKill(RE::FormID a_id, Clock::time_point a_now)
 		{
 			std::scoped_lock l{ heldLock };
-			const auto       owed = held.Run(a_id);
+			const auto       owed = held.Run(a_id, a_now);
 			if (owed) {
 				++owedKillsPut;
 			}
@@ -2826,7 +2815,7 @@ namespace NpcSync
 					.hitter = ourId,
 					.seq = hitSeq,
 					.verdict = Protocol::HitVerdict::kApplied,
-					.share = (std::max)(CopyHealth::ShareOf(HealthOf(actor.get()), max), 0.001f),
+					.share = CopyHealth::LivingShare(CopyHealth::ShareOf(HealthOf(actor.get()), max)),
 					.blow = (std::min)(points / max, 1.0f) });
 				hitApplied.insert(key);  // its health goes out with it (Reporter::Due)
 				++counts.ownBlowsSaid;
@@ -2900,7 +2889,7 @@ namespace NpcSync
 				}
 				const auto max = actor->GetActorValueMax(RE::ActorValue::kHealth);
 				// A living NPC's share is never said as 0 (that is a death): one down at none (an essential one) is at least this.
-				const auto share = (std::max)(CopyHealth::ShareOf(HealthOf(actor.get()), max), 0.001f);
+				const auto share = CopyHealth::LivingShare(CopyHealth::ShareOf(HealthOf(actor.get()), max));
 				if (npc.reporter.Due(share, hitApplied.contains(key), a_now)) {
 					npc.reporter.Sent(share, a_now);
 					healths.npcs.push_back({ key, share });
@@ -3008,6 +2997,10 @@ namespace NpcSync
 					}
 					if (!CopyHealth::IsHittersOwn(step.hit.flags)) {
 						NobodyKills(one.id, a_now);
+					}
+					if (owed.script && (step.hit.flags & Protocol::kHitScript) != 0) {
+						std::scoped_lock l{ heldLock };
+						held.Sent(one.id, step.hit.seq, owed.essential);
 					}
 					hits.hits.push_back(step.hit);
 					if (hits.hits.size() >= Protocol::MAX_NPC_HITS) {
@@ -3483,7 +3476,7 @@ namespace NpcSync
 					logs::info("NPCs: player {}'s script kill of {:08X} refused: it is essential here, and no script there is known to have taken its protection off", a_msg.hitter, hit.key.id);
 				}
 				answer.verdict = Protocol::HitVerdict::kApplied;
-				answer.share = CopyHealth::ShareOf(HealthOf(actor.get()), max);
+				answer.share = CopyHealth::LivingShare(CopyHealth::ShareOf(HealthOf(actor.get()), max));
 				answersOwed.answers.push_back(answer);
 				continue;
 			}
@@ -3510,7 +3503,7 @@ namespace NpcSync
 					TakeNobodys(run.id, now);
 					logs::warn("NPCs: player {}'s quest's kill of {:08X}, essential here, refused: {}", a_msg.hitter, hit.key.id, why);
 					answer.verdict = Protocol::HitVerdict::kApplied;  // it lives, and nothing was taken
-					answer.share = CopyHealth::ShareOf(HealthOf(actor.get()), max);
+					answer.share = CopyHealth::LivingShare(CopyHealth::ShareOf(HealthOf(actor.get()), max));
 					answersOwed.answers.push_back(answer);
 					continue;
 				}
@@ -3534,7 +3527,7 @@ namespace NpcSync
 				StandInPeace::TurnOn(actor.get(), by);
 			}
 			answer.verdict = Protocol::HitVerdict::kApplied;
-			answer.share = actor->IsDead() ? 0.0f : CopyHealth::ShareOf(HealthOf(actor.get()), max);
+			answer.share = actor->IsDead() ? 0.0f : CopyHealth::LivingShare(CopyHealth::ShareOf(HealthOf(actor.get()), max));
 			// What was dealt for it, for the server to pass on should this game have lost the NPC meanwhile (NpcFates::
 			// RouteAnswer, protocol 44).
 			answer.blow = max > 0.0f && std::isfinite(max) ? std::clamp(damage / max, 0.0f, 1.0f) : hit.share;
@@ -3554,14 +3547,16 @@ namespace NpcSync
 			return;
 		}
 		for (const auto& answer : a_msg.answers) {
+			if (answer.hitter == ourId) {  // before the copy's book, gone if this game took the NPC over meanwhile
+				std::scoped_lock l{ heldLock };
+				held.Answered(answer.seq, CopyHealth::IsRefusedKill(answer));
+			}
 			const auto it = answer.hitter == ourId ? health.find(answer.key) : health.end();
 			if (it == health.end()) {
 				continue;  // ours now (what the copy took stands), or not our hit
 			}
 			const auto refusedBefore = healthCounts.refused;
-			if (it->second.Answer(answer.seq, answer.verdict, answer.share, healthCounts)) {
-				HeldAnswered(answer.key, it->second.ScriptLifted());  // a script's kill its runner settled: owed no more, not for a take-over either
-			}
+			it->second.Answer(answer.seq, answer.verdict, answer.share, healthCounts);
 			// The first refusals, then one in a hundred: a refused hit is given back, which a player sees.
 			if (healthCounts.refused != refusedBefore && (healthCounts.refused <= 20 || healthCounts.refused % 100 == 0)) {
 				logs::info("NPCs: our hit {} on {:08X} was refused ({}): given back ({} refused in all)", answer.seq, answer.key.id, static_cast<int>(answer.verdict), healthCounts.refused);

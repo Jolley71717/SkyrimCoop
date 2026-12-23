@@ -296,22 +296,14 @@ namespace CopyHealth
 			return (std::max)(share, 0.0f);
 		}
 
-		// Whether the script's kill last sent was an essential one's: read with Answer's true.
-		[[nodiscard]] bool ScriptLifted() const { return scriptLifted; }
-
 		// The answer to one of our hits on it. Applied: the runner's health after it is its word. Refused: the drop goes
-		// back (the next Look sets it). kYours: our game runs the NPC now, and what the copy took stands. True: it was a
-		// held kill no blow explains (kHitScript) and its runner settled it (applied: it died there, or it lives there,
-		// essential, and refused it), so it is owed no more (HeldKills::Answered).
-		bool Answer(std::uint32_t a_seq, Protocol::HitVerdict a_verdict, float a_share, Counts& a_counts)
+		// back (the next Look sets it). kYours: our game runs the NPC now, and what the copy took stands. (What an
+		// answer to a script's kill says of what is owed: HeldKills::Answered.)
+		void Answer(std::uint32_t a_seq, Protocol::HitVerdict a_verdict, float a_share, Counts& a_counts)
 		{
 			const auto it = std::ranges::find_if(inFlight, [&](const Flying& a_f) { return a_f.seq == a_seq; });
 			if (it == inFlight.end()) {
-				return false;  // given up on already, or not ours
-			}
-			const bool script = scriptKill == a_seq;
-			if (script) {
-				scriptKill.reset();
+				return;  // given up on already, or not ours
 			}
 			const auto taken = it->share;
 			const bool counted = it->counted;
@@ -321,7 +313,7 @@ namespace CopyHealth
 				++a_counts.again;
 				pendingEffect += taken;
 				holdTicks = true;
-				return false;
+				return;
 			}
 			switch (a_verdict) {
 			case Protocol::HitVerdict::kApplied:
@@ -336,7 +328,6 @@ namespace CopyHealth
 				break;
 			}
 			setOwed = true;
-			return script && a_verdict == Protocol::HitVerdict::kApplied;
 		}
 
 		// Looked at once a frame or so: what to do about what the copy shows. a_ourHit: our player's last hit on it, if
@@ -357,7 +348,6 @@ namespace CopyHealth
 			}
 			if (heldKill && std::ranges::none_of(inFlight, [&](const Flying& a_f) { return a_f.seq == *heldKill; })) {
 				heldKill.reset();  // answered or given up on: a later held blow of ours is sent again
-				scriptKill.reset();
 			}
 			std::optional<OurHit> ours;
 			if (a_ourHit && a_now - a_ourHit->at <= HIT_REACH) {
@@ -452,10 +442,6 @@ namespace CopyHealth
 					                                       static_cast<std::uint8_t>((ours ? ours->flags : 0) | Protocol::kHitKilling);
 					auto step = book(a_seen.heldScript ? (std::max)(left, a_seen.floor) : left, flags);
 					heldKill = step.hit.seq;
-					if (a_seen.heldScript) {
-						scriptKill = step.hit.seq;
-						scriptLifted = a_seen.heldEssential;
-					}
 					++(a_seen.heldScript ? a_counts.scriptKills : a_counts.heldKills);
 					return step;
 				}
@@ -547,8 +533,6 @@ namespace CopyHealth
 		bool                             seenAlive = false;
 		bool                             killBooked = false;  // dead here: our killing blow went (once a death)
 		std::optional<std::uint32_t>     heldKill;  // alive here: our held killing blow on its way (its number)
-		bool                             scriptLifted = false;  // that one is an essential one's (kHitLifted)
-		std::optional<std::uint32_t>     scriptKill;  // of them, a held kill no blow explains (kHitScript)
 		std::optional<Clock::time_point> bookedHit;  // the hit event whose drop was booked last
 		float                            pendingBlow = 0;    // what our player took of it, not sent yet (shares): by blows,
 		float                            pendingEffect = 0;  // and by effects
@@ -917,17 +901,17 @@ namespace CopyHealth
 	//   A kill of a copy essential here is the engine's refusal and owes nothing (OwesScriptKill: the caller does not add
 	//   it). One whose script took its protection off here first (ScriptLifts) is sent with kHitLifted, so its runner kills
 	//   it essential or not.
-	//   Its runner's answer ends it for good (Answered: it died there, and the death is said to all; or it lives there,
-	//   essential, and refused it): a kill refused is never put on here later, when this game comes to run the NPC, as the
-	//   runner's quest may need it alive still. The quest here may ask again. Unanswered, it is sent SCRIPT_SENDS_MOST times
-	//   at most and stays owed for a take-over, and a death of it said anywhere (Dead) ends it, so it never kills an NPC
-	//   raised after.
+	//   Its runner's refusal ends it for good (Answered: it lives there, essential): it is never put on here later, when this
+	//   game comes to run the NPC, as the runner's quest may need it alive still. The quest here may ask again. Not refused,
+	//   it is sent SCRIPT_SENDS_MOST times at most and stays owed for a take-over (one on its way then waits for its answer:
+	//   Run), and a death of it said anywhere (Dead) ends it, so it never kills an NPC raised after.
 	class HeldKills
 	{
 	public:
 		static constexpr auto        OUR_BLOW_FRESH = 2s;
 		static constexpr auto        SCRIPT_RESEND = 2s;
 		static constexpr int         SCRIPT_SENDS_MOST = 10;
+		static constexpr auto        ANSWER_WAIT = 3s;  // at a take-over (the server passes no later answer on: DEATH_GRACE)
 		static constexpr std::size_t MOST = 256;
 
 		void Blow(std::uint32_t a_id, Clock::time_point a_now)
@@ -973,6 +957,7 @@ namespace CopyHealth
 			}
 			Due   due;
 			auto& entry = it->second;
+			entry.ranAt.reset();  // a copy here
 			if (entry.blowAt) {
 				due.blow = a_now - *entry.blowAt < OUR_BLOW_FRESH;
 				entry.blowAt.reset();
@@ -990,28 +975,59 @@ namespace CopyHealth
 			return due;
 		}
 
-		// Its runner answered the kill no blow explains (applied: it died there; or it lives there, essential, and refused
-		// it): it is owed no more, not for a take-over here either. a_lifted: the kill it answered was an essential one's
-		// (kHitLifted): the answer to a plain one, sent before, ends no such kill.
-		void Answered(std::uint32_t a_id, bool a_lifted)
+		// The kill due went out as our hit a_seq, an essential one's (a_lifted: kHitLifted) or a plain one.
+		void Sent(std::uint32_t a_id, std::uint32_t a_seq, bool a_lifted)
 		{
-			if (const auto it = entries.find(a_id); it != entries.end() && (a_lifted || !it->second.essential)) {
-				it->second = Owed{ .blowAt = it->second.blowAt };  // (our player's blow is not the script's)
-				if (!it->second.blowAt) {
-					entries.erase(it);
+			if (const auto it = entries.find(a_id); it != entries.end() && it->second.script) {
+				auto& sent = it->second.sent;
+				if (sent.size() >= static_cast<std::size_t>(SCRIPT_SENDS_MOST)) {
+					sent.erase(sent.begin());
 				}
+				sent.push_back({ a_seq, a_lifted });
+			}
+		}
+
+		// The answer to one of our hits, found by its number alone: this game may run the NPC by now, and its copy's book be gone.
+		// a_lives: the runner took the kill and its NPC lives (IsRefusedKill): refused, so it is owed no more, not for a
+		// take-over here either; but the answer to a plain kill, sent before, ends no essential one's. Any other answer (it
+		// died there, whose death is still to be said; not loaded there; handed on) leaves it owed.
+		void Answered(std::uint32_t a_seq, bool a_lives)
+		{
+			for (auto it = entries.begin(); it != entries.end(); ++it) {
+				auto&      entry = it->second;
+				const auto one = std::ranges::find(entry.sent, a_seq, &Way::seq);
+				if (one == entry.sent.end()) {
+					continue;
+				}
+				const bool lifted = one->lifted;
+				entry.sent.erase(one);
+				if (a_lives && (lifted || !entry.essential)) {
+					entry = Owed{ .blowAt = entry.blowAt };  // (our player's blow is not the script's)
+					if (!entry.blowAt) {
+						entries.erase(it);
+					}
+				}
+				return;
 			}
 		}
 
 		// This game runs the NPC now: a kill no blow explains that is still owed is put on here (true: our player its
-		// killer). Whatever else was held of it is owed no more.
-		std::optional<bool> Run(std::uint32_t a_id)
+		// killer). One on its way as this game took the NPC over waits for its answer, ANSWER_WAIT at most: it may be a refusal
+		// that crossed the take-over. Asked again each scan. Whatever else was held of it is owed no more.
+		std::optional<bool> Run(std::uint32_t a_id, Clock::time_point a_now)
 		{
 			const auto it = entries.find(a_id);
 			if (it == entries.end()) {
 				return std::nullopt;
 			}
-			const auto owed = it->second.script ? std::optional<bool>{ it->second.scriptByUs } : std::nullopt;
+			auto& entry = it->second;
+			if (entry.script && !entry.sent.empty()) {
+				entry.ranAt = entry.ranAt.value_or(a_now);
+				if (a_now - *entry.ranAt < ANSWER_WAIT) {
+					return std::nullopt;
+				}
+			}
+			const auto owed = entry.script ? std::optional<bool>{ entry.scriptByUs } : std::nullopt;
 			entries.erase(it);
 			return owed;
 		}
@@ -1042,6 +1058,12 @@ namespace CopyHealth
 		[[nodiscard]] std::size_t Size() const { return entries.size(); }
 
 	private:
+		struct Way
+		{
+			std::uint32_t seq = 0;
+			bool          lifted = false;
+		};
+
 		struct Owed
 		{
 			std::optional<Clock::time_point> blowAt;
@@ -1050,6 +1072,8 @@ namespace CopyHealth
 			bool                             essential = false;  // a KillEssential
 			int                              sends = 0;
 			std::optional<Clock::time_point> sentAt;
+			std::vector<Way>                 sent;   // our hits that carried it, not answered yet
+			std::optional<Clock::time_point> ranAt;  // this game came to run the NPC with one of them on its way
 		};
 
 		Owed* Entry(std::uint32_t a_id)
@@ -1062,6 +1086,20 @@ namespace CopyHealth
 
 		std::unordered_map<std::uint32_t, Owed> entries;
 	};
+
+	// Whether an answer to a script's kill says the runner refused it: it took the hit and its NPC lives. A refusal carries
+	// none of the hit's flags (an older runner's too, whose NPC, down, may stand at no health); an NPC that lives after a kill
+	// dealt has some health left (LivingShare).
+	[[nodiscard]] constexpr bool IsRefusedKill(const Protocol::NpcHitAnswer& a_answer)
+	{
+		return a_answer.verdict == Protocol::HitVerdict::kApplied && (a_answer.share > 0.0f || (a_answer.flags & Protocol::kHitScript) == 0);
+	}
+
+	// The share said of an NPC that lives: never none, which would say it died (one down stands at no health).
+	[[nodiscard]] constexpr float LivingShare(float a_share)
+	{
+		return (std::max)(a_share, 0.001f);
+	}
 
 	// A friend's hit on an NPC we run counts as theirs at its death for this long (their burn or poison kills with no killer
 	// the engine knows).
