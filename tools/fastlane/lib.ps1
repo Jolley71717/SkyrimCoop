@@ -301,7 +301,8 @@ function Stop-Encounters {
 # crashed as it ended the exit code 0 as often as not. SKSE writes of a crash only with its minidumps on, so with them off
 # nothing is known and that is said. $status: `session status` before it. A game in a session must have ended it first (the
 # log's "Session: ended, the game quits"), or its friends wait for the time-out. $script:gameGone: whether it has ended.
-function Get-QuitFault([string]$status) {
+# $says: what the game's log must say from the quit on (a lane's `quitsays`), or ''.
+function Get-QuitFault([string]$status, [string]$says = '') {
 	$script:gameGone = $false
 	$owner = if ($env:SKYRIMCOOP_LANE_GAME) { [int]$env:SKYRIMCOOP_LANE_GAME } else { (Get-NetTCPConnection -LocalPort $devPort -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess }
 	$ours = Dev 'log path'
@@ -310,6 +311,7 @@ function Get-QuitFault([string]$status) {
 	if (-not $process) { return "no process on this PC holds the dev channel's port" }
 	[void]$process.Handle  # keeps the exit code readable once it has ended
 	if ((Read-Text $skse) -notmatch 'minidumps enabled') { return 'not quit: SKSE writes of a crash only with WriteMinidumps=1 under [Debug] in Data\SKSE\SKSE.ini, and this game was started without it' }
+	$before = (Read-Text $ours).Length
 	[void](Dev 'console qqq')
 	if (-not $process.WaitForExit(60000)) { return 'it still runs 60 s after qqq' }
 	$script:gameGone = $true
@@ -321,6 +323,10 @@ function Get-QuitFault([string]$status) {
 		$said = [regex]::Match((Read-Text $ours), '(?m)Session: ended, the game quits(.*?)\s*$')
 		if (-not $said.Success) { return 'its log does not say that it ended the session before the shutdown' }
 		if ($said.Groups[1].Value) { return "its session ended,$($said.Groups[1].Value)" }
+	}
+	if ($says) {
+		$log = Read-Text $ours
+		if (-not $log.Substring([Math]::Min($before, $log.Length)).Contains($says)) { return "its log does not say at the quit: $says" }
 	}
 	return ''
 }

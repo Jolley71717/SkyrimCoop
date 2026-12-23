@@ -34,8 +34,9 @@
 //   depth D                while swimming, its z is D below the bot's path (the water's surface, when the path is on it)
 //   mount HEX [PLAYER]     rides that horse (Rides, the bot's own player; kMounted); PLAYER: one that player's game made
 //   dismount               gets off
-//   hit HEX POINTS [power|sneak|bash|spell|killing|script ...]   hits that NPC (NpcHits): POINTS off its health in its
-//                          runner's game; script: a kill no blow explains (a quest's), the bot's own only with killing
+//   hit HEX POINTS [power|sneak|bash|spell|killing|script|lifted ...]   hits that NPC (NpcHits): POINTS off its health in its
+//                          runner's game; script: a kill no blow explains (a quest's), the bot's own only with killing;
+//                          lifted: one whose script took the NPC's protection off first (kHitLifted)
 //   hitplayer ID HEX ITEM MAGNITUDE [INDEX]       an NPC the bot runs (HEX: claim it first) puts effect INDEX of magic
 //                                                 item ITEM on that player, at MAGNITUDE (PlayerHits)
 //   healplayer ID ITEM MAGNITUDE [INDEX]          the bot's own spell ITEM helps that player: effect INDEX (PlayerHits, its
@@ -50,7 +51,7 @@
 //                          states and its health), until it died or was released
 //   release HEX            lets go of it, for another game to run (a hand-over)
 //   died HEX [PLAYER]      that NPC, which the bot runs (claim it first), died in its game, by the bot's hand or that player's
-//                          (0: nobody's) (NpcDeaths)
+//                          (0: nobody's) (NpcDeaths); HEX spawn: the last NPC its game made (spawn)
 //   talk HEX               talks with that NPC (Talk on, again every 2 s)
 //   untalk HEX             no longer (Talk off)
 //   place CELL WORLD X Y Z stands in that cell, or outside in that worldspace (hex, the other 0), now: as after a journey
@@ -468,8 +469,9 @@ namespace BotScript
 		} else if (verb == "died") {
 			a.verb = Verb::kDied;
 			a.on = n == 2;  // a player is named (item; 0: nobody), else the bot's own
-			if (n < 1 || n > 2 || !Hex(a_words[1], a.ref) || (n == 2 && !Replay::detail::Number(a_words[2], a.item))) {
-				return bad("died HEX [PLAYER]");
+			// (ref 0: its last spawn)
+			if (n < 1 || n > 2 || (a_words[1] != "spawn" && (!Hex(a_words[1], a.ref) || a.ref == 0)) || (n == 2 && !Replay::detail::Number(a_words[2], a.item))) {
+				return bad("died HEX|spawn [PLAYER]");
 			}
 		} else if (verb == "queststage") {
 			a.verb = Verb::kQuestStage;
@@ -529,14 +531,14 @@ namespace BotScript
 		} else if (verb == "hit") {
 			a.verb = Verb::kHit;
 			if (n < 2 || !Hex(a_words[1], a.ref) || !Float(a_words[2], a.value) || a.value < 0.0f) {
-				return bad("hit HEX POINTS [power|sneak|bash|spell|killing|script ...]");
+				return bad("hit HEX POINTS [power|sneak|bash|spell|killing|script|lifted ...]");
 			}
 			for (std::size_t i = 3; i < a_words.size(); ++i) {
 				const auto w = a_words[i];
 				a.flags |= w == "power" ? Protocol::kHitPower : w == "sneak" ? Protocol::kHitSneak : w == "bash" ? Protocol::kHitBash : w == "spell" ? Protocol::kHitSpell :
-				           w == "killing" ? Protocol::kHitKilling : w == "script" ? Protocol::kHitScript : 0;
-				if (w != "power" && w != "sneak" && w != "bash" && w != "spell" && w != "killing" && w != "script") {
-					return bad("hit HEX POINTS [power|sneak|bash|spell|killing|script ...]");
+				           w == "killing" ? Protocol::kHitKilling : w == "script" ? Protocol::kHitScript : w == "lifted" ? Protocol::kHitLifted : w == "essential" ? Protocol::kHitEssential : 0;
+				if (w != "power" && w != "sneak" && w != "bash" && w != "spell" && w != "killing" && w != "script" && w != "lifted" && w != "essential") {
+					return bad("hit HEX POINTS [power|sneak|bash|spell|killing|script|lifted ...]");
 				}
 			}
 		} else if (verb == "hitplayer") {

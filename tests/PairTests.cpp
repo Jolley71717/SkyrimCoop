@@ -679,18 +679,6 @@ TEST("pair rules: a kill just after a kill move, its flag down, is that move's w
 	CHECK(moves.Of(0x111, 0x14, t0 + 4s) == Whose::kNone);
 }
 
-TEST("pair rules: a death in a kill move the engine names no killer for is by the one whose move it was")
-{
-	using PairRules::DeathBy;
-	CHECK(DeathBy(std::nullopt, 1u, 0) == 1u);  // our player's move: the engine named nobody at the kill
-	CHECK(DeathBy(std::nullopt, 1u, 3) == 1u);  // a friend's blow a moment before does not take it
-	CHECK(DeathBy(std::nullopt, 0u, 3) == 0u);  // an NPC's move: no player's
-	CHECK(DeathBy(2u, 1u, 3) == 2u);            // named by the engine: that one
-	CHECK(DeathBy(0u, std::nullopt, 3) == 3u);  // an NPC's stand-in blow after a friend's applied hit: the friend's, as before
-	CHECK(DeathBy(std::nullopt, std::nullopt, 3) == 3u);
-	CHECK(DeathBy(std::nullopt, std::nullopt, 0) == 0u);
-}
-
 TEST("pair rules: a kill move's victim is its attacker's for the kill that follows, and the next move is asked anew")
 {
 	const auto           t0 = PairRules::Clock::now();
