@@ -13,6 +13,7 @@
 #include <format>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 
 #undef GetObject  // the Windows headers' macro, over a script variable's own
@@ -27,6 +28,9 @@ namespace Dragons
 		// The day the next dragon may come at the earliest, against GameDaysPassed: the game's own global WINextDragon, which
 		// its Story Manager's node of random dragon quests asks and WIFunctionsScript.updateWIDragonTimer moves.
 		constexpr RE::FormID WI_NEXT_DRAGON = 0x000E518E;
+		// What that timer puts it off by: the global WIWaitDragon, and more once the quest MQ305 is completed.
+		constexpr RE::FormID WI_WAIT_DRAGON = 0x000E518F;
+		constexpr RE::FormID MQ305 = 0x00046EF2;
 		// Our quests and dragons are looked at this often.
 		constexpr auto LOOK_EVERY = 500ms;
 		// How far from its dragon a mound is looked for: the dragon lies in it.
@@ -51,10 +55,14 @@ namespace Dragons
 		std::vector<Protocol::DragonAttack>              pretended;  // a lane's, to be said at the next look
 		std::vector<Protocol::DragonStandDown>           standDowns;
 		std::map<Protocol::NpcKey, DragonRules::Up>      ups;
-		std::map<Protocol::NpcKey, Clock::time_point>    saidUp;
+		std::map<Protocol::NpcKey, DragonRules::Told>    told;        // of the dragons our game runs
+		std::map<Protocol::NpcKey, Clock::time_point>    saidRaised;  // of others', out of a mound here
+		std::set<RE::FormID>                             before;      // quests that ran already as the world was taken
 		DragonRules::Wait                                wait;
 		DragonRules::Word                                word;
+		std::optional<float>                             heardWait;  // a friend's word, for the next look
 		bool                                             settled = false;  // the quests have been looked at since the world was taken
+		bool                                             host = false;     // the group's wait starts with the host's
 		bool                                             sayWait = false;
 		Clock::time_point                                nextLook{};
 
@@ -94,11 +102,12 @@ namespace Dragons
 			}
 		}
 
-		// The living flyer a quest holds in an alias.
+		// The living flyer a quest made for itself (an alias that creates its reference). One it only holds is somebody already: a
+		// called Odahviing (MQCallDragon), a lair's or a friend's dragon in a quest of a crime or a kill.
 		RE::NiPointer<RE::Actor> DragonOf(RE::TESQuest* a_quest)
 		{
 			for (const auto alias : a_quest->aliases) {
-				if (!alias || alias->GetVMTypeID() != RE::BGSRefAlias::VMTYPEID) {
+				if (!alias || alias->GetVMTypeID() != RE::BGSRefAlias::VMTYPEID || alias->fillType != RE::BGSBaseAlias::FILL_TYPE::kCreated) {
 					continue;
 				}
 				const auto ref = a_quest->GetAliasedRef(alias->aliasID).get();
@@ -225,16 +234,24 @@ namespace Dragons
 				return !on;
 			});
 			for (const auto quest : senders) {
-				if (!QuestFlags::Runs(*quest) || std::ranges::any_of(ours, [&](const auto& a_ours) { return a_ours.attack.quest == quest->GetFormID(); })) {
+				// One already on as the world was taken is not new, however late its dragon is known: it is said, and never ended
+				// for another's.
+				if (!QuestFlags::Runs(*quest)) {
+					before.erase(quest->GetFormID());
+					continue;
+				}
+				if (!settled) {
+					before.insert(quest->GetFormID());
+				}
+				if (std::ranges::any_of(ours, [&](const auto& a_ours) { return a_ours.attack.quest == quest->GetFormID(); })) {
 					continue;
 				}
 				const auto dragon = DragonOf(quest);
 				const auto attack = dragon ? AttackOf(quest->GetFormID(), dragon.get()) : std::nullopt;
-				if (!attack || (attack->key.IsSpawn() && attack->key.spawner != ourId)) {
-					continue;  // a friend's of the same quest: ours is a copy of theirs
+				if (!attack || !attack->key.IsSpawn() || attack->key.spawner != ourId || std::ranges::any_of(ours, [&](const auto& a_ours) { return a_ours.attack.key == attack->key; })) {
+					continue;  // a friend's of the same quest: ours is a copy of theirs; or said already, of another quest
 				}
-				// One already on as the world was taken is not new: it is said, and never ended for another's.
-				ours.push_back({ .attack = *attack, .dragon = dragon->GetHandle(), .began = settled ? a_now : a_now - 1h });
+				ours.push_back({ .attack = *attack, .dragon = dragon->GetHandle(), .began = before.contains(quest->GetFormID()) ? a_now - 1h : a_now });
 				said.attacks.push_back(*attack);
 				++counts.said;
 				logs::info("Dragons: quest {:08X} of our game sent {:08X}", attack->quest, attack->key.id);
@@ -275,17 +292,32 @@ namespace Dragons
 			logs::info("Dragons: {:08X} of quest {:08X} is taken back: player {}'s attack is on here", a_word.key.id, a_word.quest, a_word.by);
 		}
 
+		// What our own scripts would make the wait now (DragonRules::OwnDays).
+		float OwnDays()
+		{
+			const auto each = RE::TESForm::LookupByID<RE::TESGlobal>(WI_WAIT_DRAGON);
+			const auto last = RE::TESForm::LookupByID<RE::TESQuest>(MQ305);
+			return DragonRules::OwnDays(each ? each->value : 0.0f, last && last->IsCompleted());
+		}
+
 		void KeepWait(const SendFn& a_send, Clock::time_point a_now)
 		{
 			const auto next = NextDragon();
+			const auto each = RE::TESForm::LookupByID<RE::TESGlobal>(WI_WAIT_DRAGON);
 			const auto calendar = RE::Calendar::GetSingleton();
-			if (!next || !calendar || !calendar->gameDaysPassed || !calendar->timeScale) {
+			if (!next || !each || !calendar || !calendar->gameDaysPassed) {
 				return;
 			}
 			const float today = calendar->gameDaysPassed->value;
-			const bool  moved = wait.Moved(next->value);
+			const float own = OwnDays();
+			const bool  moved = wait.Moved(next->value) && DragonRules::OfAttack(next->value - today, each->value);
+			const auto  saves = RE::BGSSaveLoadManager::GetSingleton();
+			word.Look(today, saves ? saves->currentCharacterID : 0, a_now);
+			if (const auto days = std::exchange(heardWait, std::nullopt)) {
+				word.Set(*days, own, today, a_now);
+			}
 			// Papyrus's GlobalVariable.SetValue is this write (+A39EC0).
-			if (const auto due = word.Due(next->value, today, calendar->timeScale->value, a_now)) {
+			if (const auto due = word.Due(next->value, today, own, a_now)) {
 				next->value = *due;
 				wait.Seen(*due);
 				++counts.waitPut;
@@ -296,7 +328,7 @@ namespace Dragons
 			}
 			sayWait = false;
 			if (const auto left = DragonRules::DaysLeft(next->value, today)) {
-				word.Set(*left, a_now);
+				word.Set(*left, own, today, a_now);
 				a_send(Protocol::Encode(Protocol::DragonWait{ .player = ourId, .days = *left }), true);
 				++counts.waitSaid;
 			}
@@ -304,26 +336,39 @@ namespace Dragons
 
 		void SayUps(const SendFn& a_send, Clock::time_point a_now)
 		{
-			Protocol::DragonsUp said{ .runner = ourId };
+			Protocol::DragonsUp                  said{ .runner = ourId };
+			std::set<Protocol::NpcKey>           run;
+			const auto full = [&] { return said.dragons.size() >= Protocol::MAX_DRAGONS_UP; };
 			for (const auto& [key, held] : NpcSync::RunActors()) {
 				const auto actor = held.get();
 				if (!Usable(actor) || actor->IsDead() || !Flies(actor)) {
 					continue;
 				}
+				run.insert(key);
 				const auto by = HeldBy(actor);
 				const bool rising = by.Any() && MoundOf(actor).raising;
-				if (!DragonRules::SaysUp(actor->IsInCombat(), false, by, rising)) {
+				const bool up = DragonRules::SaysUp(actor->IsInCombat(), false, by, rising);
+				if (full() || (!up && !told.contains(key))) {
 					continue;
 				}
-				auto& last = saidUp[key];
-				if (a_now - last < DragonRules::SAY_EVERY || said.dragons.size() >= Protocol::MAX_DRAGONS_UP) {
-					continue;
-				}
-				last = a_now;
 				const auto state = actor->AsActorState();
-				said.dragons.push_back({ key, rising || !state || state->actorState2.allowFlying != 0 });
+				if (const auto due = told[key].Due(key, up, by.Any(), rising || !state || state->actorState2.allowFlying != 0, a_now)) {
+					said.dragons.push_back(*due);
+				}
 			}
-			std::erase_if(saidUp, [&](const auto& a_entry) { return a_now - a_entry.second > 60s; });
+			std::erase_if(told, [&](const auto& a_entry) { return !run.contains(a_entry.first); });
+			// The scene that raises a mound's dragon can play here while another game runs the dragon.
+			for (const auto& [key, held] : NpcSync::CopyActors()) {
+				const auto actor = held.get();
+				if (full() || !Usable(actor) || actor->IsDead() || !Flies(actor) || !HeldBy(actor).Any() || !MoundOf(actor).raising) {
+					continue;
+				}
+				if (auto& last = saidRaised[key]; a_now - last >= DragonRules::SAY_EVERY) {
+					last = a_now;
+					said.dragons.push_back({ .key = key, .raised = true });
+				}
+			}
+			std::erase_if(saidRaised, [&](const auto& a_entry) { return a_now - a_entry.second > 60s; });
 			if (!said.dragons.empty()) {
 				a_send(Protocol::Encode(said), true);
 				counts.upSaid += said.dragons.size();
@@ -337,26 +382,27 @@ namespace Dragons
 				if (!Usable(dragon.get()) || dragon->IsDead() || !dragon->Is3DLoaded()) {
 					continue;
 				}
+				if (NpcSync::RunnerOf(key) == ourId) {
+					up.Ours();
+				}
 				const auto held = HeldBy(dragon.get());
-				const auto mound = held.Any() && !up.rising ? MoundOf(dragon.get()) : Mound{};
-				switch (up.Next(held, mound.waiting, a_now)) {
+				const auto mound = held.Any() && up.Asked(a_now) ? MoundOf(dragon.get()) : Mound{};
+				switch (up.Next(held, mound.waiting, mound.raising, a_now)) {
 				case DragonRules::Wake::kNothing:
-					if (!held.Any() && NpcSync::RunnerOf(key) != ourId) {  // one that is ours by now flies as our game has it
-						MayFly(dragon.get(), up.mayFly);
+					if (const auto may = up.Flight(held, a_now)) {
+						MayFly(dragon.get(), *may);
 					}
 					break;
 				case DragonRules::Wake::kRise:
 					if (Raise(mound.ref)) {
 						++counts.rose;
-						logs::info("Dragons: {:08X} is up in its runner's game: the mound {:08X} lets it out here", key.id, mound.ref->GetFormID());
+						logs::info("Dragons: {:08X} is up in a friend's game: the mound {:08X} lets it out here", key.id, mound.ref->GetFormID());
 					}
 					break;
 				case DragonRules::Wake::kLetGo:
-					if (!mound.raising) {  // one our own game's scene is letting out is left to it
-						LetGo(dragon.get(), held);
-						++counts.letGo;
-						logs::info("Dragons: {:08X} is up in its runner's game: let go here (ghost {}, restrained {})", key.id, held.ghost, held.restrained);
-					}
+					LetGo(dragon.get(), held);
+					++counts.letGo;
+					logs::info("Dragons: {:08X} is up in its runner's game: let go here (ghost {}, restrained {})", key.id, held.ghost, held.restrained);
 					break;
 				}
 			}
@@ -371,12 +417,12 @@ namespace Dragons
 		}
 	}
 
-	void Started(std::uint32_t a_ourId)
+	void Started(std::uint32_t a_ourId, bool a_host)
 	{
 		Clear();
 		active = true;
 		ourId = a_ourId;
-		sayWait = true;
+		host = sayWait = a_host;
 		FindSenders();
 	}
 
@@ -417,21 +463,27 @@ namespace Dragons
 
 	void Heard(const Protocol::DragonWait& a_msg)
 	{
-		word.Set(a_msg.days, Clock::now());
+		heardWait = a_msg.days;
 		++counts.waitHeard;
 	}
 
 	void Heard(const Protocol::DragonsUp& a_msg)
 	{
 		for (const auto& up : a_msg.dragons) {
+			if (!ups.contains(up.key) && ups.size() >= DragonRules::MAX_UPS) {
+				continue;
+			}
 			auto& on = ups[up.key];
-			on.heard = Clock::now();
-			on.mayFly = up.mayFly;
+			if (up.raised) {
+				on.Raised(Clock::now());
+			} else {
+				on.Heard(up, Clock::now());
+			}
 			++counts.upHeard;
 		}
 	}
 
-	void Joined() { sayWait = true; }
+	void Joined() { sayWait = sayWait || host; }
 
 	void Left(std::uint32_t a_playerId)
 	{
@@ -445,13 +497,18 @@ namespace Dragons
 		senders.clear();
 		theirs.clear();
 		counts = {};
-		sayWait = false;
-		word.Forget();
+		host = sayWait = false;
+		word = {};
+		heardWait.reset();
 		ForgetWorld();
 	}
 
-	void ForgetWorld()
+	void ForgetWorld(bool a_newGame)
 	{
+		if (a_newGame) {
+			heardWait.reset();
+			word.Forget();
+		}
 		// Ours are over in the session as their dragons are gone from this world: SayAttacks says so by their handles.
 		if (!active) {
 			ours.clear();
@@ -459,7 +516,9 @@ namespace Dragons
 		}
 		standDowns.clear();
 		ups.clear();
-		saidUp.clear();
+		told.clear();
+		saidRaised.clear();
+		before.clear();
 		settled = false;
 		wait.Forget();
 		word.Loaded(Clock::now());
@@ -495,7 +554,8 @@ namespace Dragons
 				if (!attack) {
 					return "error: no session, or the session does not know that dragon yet";
 				}
-				ours.push_back({ .attack = *attack, .dragon = of(2)->GetHandle(), .began = Clock::now(), .pretended = true });
+				const auto quest = RE::TESForm::LookupByID<RE::TESQuest>(attack->quest);
+				ours.push_back({ .attack = *attack, .dragon = of(2)->GetHandle(), .began = Clock::now(), .pretended = !quest || !QuestFlags::Runs(*quest) });
 				pretended.push_back(*attack);
 				return std::format("said key={:08X}", attack->key.id);
 			}
@@ -504,8 +564,8 @@ namespace Dragons
 		const auto  next = NextDragon();
 		const auto  calendar = RE::Calendar::GetSingleton();
 		const float today = calendar && calendar->gameDaysPassed ? calendar->gameDaysPassed->value : 0.0f;
-		std::string out = std::format("active={} quests={} days={:.2f} ours={} theirs={} said={} over={} heard={} stoodDown={} stayed={} waitSaid={} waitHeard={} waitPut={} upSaid={} upHeard={} rose={} letGo={}",
-			active ? 1 : 0, senders.size(), next ? next->value - today : 0.0f, ours.size(), theirs.size(), counts.said, counts.over, counts.heard, counts.stoodDown, counts.stayed,
+		std::string out = std::format("active={} quests={} days={:.2f} own={:.2f} ours={} theirs={} said={} over={} heard={} stoodDown={} stayed={} waitSaid={} waitHeard={} waitPut={} upSaid={} upHeard={} rose={} letGo={}",
+			active ? 1 : 0, senders.size(), next ? next->value - today : 0.0f, OwnDays(), ours.size(), theirs.size(), counts.said, counts.over, counts.heard, counts.stoodDown, counts.stayed,
 			counts.waitSaid, counts.waitHeard, counts.waitPut, counts.upSaid, counts.upHeard, counts.rose, counts.letGo);
 		for (const auto& on : ours) {
 			out += std::format(" | ours {:08X} quest={:08X}", on.attack.key.id, on.attack.quest);

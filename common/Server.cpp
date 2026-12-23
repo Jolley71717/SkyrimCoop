@@ -2068,10 +2068,14 @@ void Server::Run()
 			}
 			break;
 		case MT::kDragonsUp:
-			// Each from its runner alone, by the server's own book.
+			// Each from its runner alone, by the server's own book; that its mound raises one, from any game it does so in.
 			if (auto msg = Protocol::DecodeDragonsUp(a_data); msg && a_peer.dragonBudget.Take(Clock::now())) {
 				msg->runner = a_peer.playerId;
-				std::erase_if(msg->dragons, [&](const auto& a_up) { return npcs.Owner(a_up.key) != a_peer.playerId || fates.IsDead(a_up.key); });
+				std::erase_if(msg->dragons, [&](auto& a_up) {
+					const bool theirs = npcs.Owner(a_up.key) == a_peer.playerId;
+					const bool raised = std::exchange(a_up.raised, a_up.raised && !theirs);
+					return (!theirs && !raised) || fates.IsDead(a_up.key);
+				});
 				if (!msg->dragons.empty()) {
 					broadcast(Protocol::Encode(*msg), true, &a_key);
 				}

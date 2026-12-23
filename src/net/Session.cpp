@@ -336,7 +336,7 @@ namespace Session
 					Pairs::Started(playerId);
 					Effects::Started(playerId);
 					Minds::Started(playerId);
-					Dragons::Started(playerId);
+					Dragons::Started(playerId, playerId == hostId);
 					Allies::Started(playerId);
 					PlayerHits::Started(playerId);
 					Downed::Started(playerId);

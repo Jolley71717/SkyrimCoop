@@ -31,6 +31,7 @@ namespace
 	constexpr Protocol::NpcKey OF_1{ 0xFF000801, 1 };
 	constexpr Protocol::NpcKey OF_2{ 0xFF000901, 2 };
 	constexpr Protocol::NpcKey PLACED{ 0x000FDBAF, 0 };
+	constexpr float            OWN = 4.0f;  // the days this game's own scripts would give
 	const Clock::time_point    T0 = Clock::time_point{} + 1000s;
 
 	Protocol::DragonAttack Attack(std::uint32_t a_quest, Protocol::NpcKey a_key, float a_x = 0.0f, float a_y = 0.0f, std::uint32_t a_world = TAMRIEL)
@@ -93,7 +94,7 @@ TEST("dragon protocol: the four messages read back as written, as 155 to 158 of 
 	CHECK(Protocol::DecodeDragonStandDown(Protocol::Encode(stand)) == stand);
 	const Protocol::DragonWait wait{ .player = 3, .days = 2.25f };
 	CHECK(Protocol::DecodeDragonWait(Protocol::Encode(wait)) == wait);
-	const Protocol::DragonsUp ups{ .runner = 1, .dragons = { { OF_1, true }, { PLACED, false } } };
+	const Protocol::DragonsUp ups{ .runner = 1, .dragons = { { OF_1, true }, { PLACED, false }, { OF_2, false, true }, { PLACED, true, false, true } } };
 	CHECK(Protocol::DecodeDragonsUp(Protocol::Encode(ups)) == ups);
 	CHECK(FormTranslate::CarriesForms(MT::kDragonAttacks));
 	CHECK(FormTranslate::CarriesForms(MT::kDragonStandDown));
@@ -115,8 +116,9 @@ TEST("dragon protocol: a message no game could mean is refused whole")
 	CHECK(!wait(std::numeric_limits<float>::quiet_NaN()));
 	CHECK(!Protocol::DecodeDragonStandDown(Protocol::Encode(Protocol::DragonStandDown{ .by = 1 })));
 	CHECK(!Protocol::DecodeDragonsUp(Protocol::Encode(Protocol::DragonsUp{ .dragons = { {} } })));
+	CHECK(!Protocol::DecodeDragonsUp(Protocol::Encode(Protocol::DragonsUp{ .dragons = { { OF_1, true, true, true } } })));  // held and let out
 	for (auto packet : { Protocol::Encode(Protocol::DragonAttacks{ .attacks = { Attack(1, OF_1) } }), Protocol::Encode(Protocol::DragonsUp{ .dragons = { { OF_1, true } } }) }) {
-		packet.back() = 2;  // neither yes nor no
+		packet.back() = 8;  // no such answer
 		CHECK(!Protocol::DecodeDragonAttacks(packet) && !Protocol::DecodeDragonsUp(packet));
 		packet.back() = 1;
 		packet.push_back(0);
@@ -176,6 +178,20 @@ TEST("dragon book: of two attacks of two games in one place the first stands; el
 	CHECK(twins.Began(2, Attack(ON_THE_ROAD, OF_2, near), by) == Verdict::kStands);  // one dragon already, by the quest's alias
 }
 
+TEST("dragon book: one dragon under two quests is one attack, and is never ended for its own sake")
+{
+	std::uint32_t    by = 0;
+	DragonBook::Book book;
+	CHECK(book.Began(1, Attack(ON_THE_ROAD, OF_1), by) == Verdict::kStands);
+	CHECK(book.Began(1, Attack(AT_A_TOWN, OF_1), by) == Verdict::kKnown);
+	CHECK(by == 0u);
+	CHECK(book.All().size() == 1u);
+	// Nor is it, held by a second quest, taken for one that began where another's is.
+	CHECK(book.Began(2, Attack(AT_A_TOWN, OF_2, DragonBook::ONE_PLACE + 1.0f), by) == Verdict::kStands);
+	CHECK(book.Began(2, Attack(0x000E8929, OF_2), by) == Verdict::kKnown);
+	CHECK(by == 0u);
+}
+
 TEST("dragon book: a place is free again once the attack is over, its dragon dead or its player gone")
 {
 	std::uint32_t by = 0;
@@ -204,6 +220,7 @@ TEST("dragon book: a game says its own dragons, once each, and no more than a pl
 	std::uint32_t    by = 0;
 	DragonBook::Book book;
 	CHECK(book.Began(2, Attack(ON_THE_ROAD, OF_1), by) == Verdict::kRefused);  // player 1's
+	CHECK(book.Began(1, Attack(ON_THE_ROAD, PLACED), by) == Verdict::kRefused);  // a placed dragon is no attack: Odahviing, called
 	auto over = Attack(ON_THE_ROAD, OF_1);
 	over.over = true;
 	CHECK(book.Began(1, over, by) == Verdict::kRefused);
@@ -310,6 +327,19 @@ TEST("dragon server: a dragon is said to be up by the game that runs it alone, a
 	const auto heard = upsTo(f, 2);
 	REQUIRE(heard.size() == 1u);
 	CHECK(heard[0] == (Protocol::DragonsUp{ .runner = 1, .dragons = { { PLACED, false } } }));
+	(void)f.fake->Take(1);
+	// A mound that raises it is told by any game it does so in; that it is held, by its runner alone.
+	f.fake->Deliver(2, Protocol::Encode(Protocol::DragonsUp{ .dragons = { { PLACED, true, false, true }, { PLACED, true, true } } }));
+	REQUIRE(f.fake->Settle());
+	const auto raised = upsTo(f, 1);
+	REQUIRE(raised.size() == 1u);
+	CHECK(raised[0] == (Protocol::DragonsUp{ .runner = 2, .dragons = { { PLACED, true, false, true } } }));
+	(void)f.fake->Take(2);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::DragonsUp{ .dragons = { { PLACED, false, true }, { PLACED, true, false, true } } }));
+	REQUIRE(f.fake->Settle());
+	const auto held = upsTo(f, 2);
+	REQUIRE(held.size() == 1u);
+	CHECK(held[0] == (Protocol::DragonsUp{ .runner = 1, .dragons = { { PLACED, false, true }, { PLACED, true } } }));
 	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { PLACED, 1, 0 } } }));
 	f.fake->Deliver(1, up);
 	REQUIRE(f.fake->Settle());
@@ -324,9 +354,33 @@ TEST("dragon rules: what is left of the wait goes, and only ever puts the other 
 	CHECK(!DragonRules::DaysLeft(10.0f, 12.0f));
 	CHECK(!DragonRules::DaysLeft(10.0f, 10.0f));
 	CHECK(!DragonRules::DaysLeft(99999.0f, 10.0f));  // a mod that wants none: its own game's business
-	CHECK(DragonRules::PutOff(3.0f, 40.0f, 2.0f) == std::optional{ 42.0f });  // by its own calendar
-	CHECK(!DragonRules::PutOff(43.0f, 40.0f, 2.0f));
-	CHECK(!DragonRules::PutOff(42.0f, 40.0f, 2.0f));
+	CHECK(DragonRules::PutOff(3.0f, 40.0f, 2.0f, OWN) == std::optional{ 42.0f });  // by its own calendar
+	CHECK(!DragonRules::PutOff(43.0f, 40.0f, 2.0f, OWN));
+	CHECK(!DragonRules::PutOff(42.0f, 40.0f, 2.0f, OWN));
+}
+
+TEST("dragon rules: a player's save never gets a longer wait than their own game's scripts would give")
+{
+	CHECK(DragonRules::OwnDays(4.0f, false) == 4.0f);
+	CHECK(DragonRules::OwnDays(4.0f, true) == 7.0f);
+	CHECK(DragonRules::OwnDays(-1.0f, false) == 0.0f);
+	CHECK(DragonRules::PutOff(3.0f, 40.0f, 60.0f, OWN) == std::optional{ 44.0f });
+	CHECK(!DragonRules::PutOff(44.0f, 40.0f, 60.0f, OWN));
+	DragonRules::Word word;
+	word.Set(60.0f, OWN, 40.0f, T0);
+	CHECK(word.Due(3.0f, 40.0f, OWN, T0) == std::optional{ 44.0f });
+	word.Look(41.0f, 7, T0 + 90s);  // a day on, it is a day less, not four anew
+	word.Loaded(T0 + 90s);
+	word.Look(41.0f, 7, T0 + 90s);
+	CHECK(word.Due(3.0f, 41.0f, OWN, T0 + 90s) == std::optional{ 44.0f });
+}
+
+TEST("dragon rules: an attack's change is told, another script's shorter peace is its player's own")
+{
+	CHECK(DragonRules::OfAttack(4.0f, 4.0f));
+	CHECK(DragonRules::OfAttack(3.99f, 4.0f));  // looked at a moment later
+	CHECK(DragonRules::OfAttack(7.0f, 4.0f));   // after the main quest
+	CHECK(!DragonRules::OfAttack(1.0f, 4.0f));  // Meridia's day
 }
 
 TEST("dragon rules: our game's own change is told, not a load's and not a friend's word made here")
@@ -343,24 +397,47 @@ TEST("dragon rules: our game's own change is told, not a load's and not a friend
 	CHECK(!wait.Moved(20.0f));
 }
 
-TEST("dragon rules: a word is put again while a session settles and after a load, less the time gone by, and not for good")
+TEST("dragon rules: a word is put again while a session settles and after a load, less the days gone by, and not for good")
 {
 	DragonRules::Word word;
-	CHECK(!word.Due(0.0f, 10.0f, 20.0f, T0));
-	word.Set(2.0f, T0);
-	CHECK(word.Due(0.0f, 10.0f, 20.0f, T0) == std::optional{ 12.0f });
-	CHECK(!word.Due(12.0f, 10.0f, 20.0f, T0 + 10s));
-	CHECK(word.Due(12.0f, 30.0f, 20.0f, T0 + 10s));   // the clock lined up: days went by at once
-	CHECK(!word.Due(12.0f, 30.0f, 20.0f, T0 + 61s));  // later on it is a sleep: the wait is over
-	word.Loaded(T0 + 3600s);                          // an older save
-	const auto due = word.Due(0.0f, 10.0f, 20.0f, T0 + 3600s);
-	REQUIRE(due);
-	CHECK(std::fabs(*due - (12.0f - 20.0f / 24.0f)) < 0.01f);  // an hour of play, twenty of the game's
-	word.Loaded(T0 + 3h);
-	CHECK(!word.Due(0.0f, 10.0f, 20.0f, T0 + 3h));  // 60 hours gone: over
-	word.Set(2.0f, T0);
+	CHECK(!word.Due(0.0f, 10.0f, OWN, T0));
+	word.Loaded(T0);
+	word.Set(2.0f, OWN, 10.0f, T0);
+	CHECK(word.Due(0.0f, 10.0f, OWN, T0) == std::optional{ 12.0f });
+	CHECK(!word.Due(12.0f, 10.0f, OWN, T0 + 10s));
+	word.Look(30.0f, 7, T0 + 10s);
+	CHECK(word.Due(12.0f, 30.0f, OWN, T0 + 10s) == std::optional{ 32.0f });  // the clock lined up: days went by at once
+	CHECK(!word.Due(12.0f, 30.0f, OWN, T0 + 61s));
+	word.Look(30.5f, 7, T0 + 1h);  // half a day of play and rest
+	word.Loaded(T0 + 1h);          // an older save
+	word.Look(10.0f, 7, T0 + 1h);
+	CHECK(word.Due(0.0f, 10.0f, OWN, T0 + 1h) == std::optional{ 11.5f });
 	word.Forget();
-	CHECK(!word.Due(0.0f, 10.0f, 20.0f, T0));
+	CHECK(!word.Due(0.0f, 10.0f, OWN, T0 + 1h));
+}
+
+TEST("dragon rules: a wait slept through does not come back with a load, and another character owes none")
+{
+	const auto told = [] {
+		DragonRules::Word word;
+		word.Set(2.0f, OWN, 10.0f, T0);
+		word.Look(10.0f, 7, T0);
+		return word;
+	};
+	auto word = told();
+	word.Look(13.0f, 7, T0 + 90s);  // three days in bed, a minute and a half of ours
+	word.Loaded(T0 + 100s);
+	word.Look(10.0f, 7, T0 + 100s);
+	CHECK(!word.Due(0.0f, 10.0f, OWN, T0 + 100s));
+	word = told();
+	word.Loaded(T0 + 100s);  // the same load without the sleep
+	word.Look(10.0f, 7, T0 + 100s);
+	CHECK(word.Due(0.0f, 10.0f, OWN, T0 + 100s) == std::optional{ 12.0f });
+	word.Look(10.0f, 0, T0 + 100s);  // not known: as before
+	CHECK(word.Due(0.0f, 10.0f, OWN, T0 + 100s));
+	word.Loaded(T0 + 110s);
+	word.Look(10.0f, 8, T0 + 110s);
+	CHECK(!word.Due(0.0f, 10.0f, OWN, T0 + 110s));
 }
 
 TEST("dragon rules: an attack is ended for another's only while it is new and nobody fights its dragon")
@@ -386,19 +463,104 @@ TEST("dragon rules: a runner says a dragon up as its mound raises it and while i
 	CHECK(!SaysUp(true, true, free, true));
 }
 
-TEST("dragon rules: a held dragon is let out by its mound, by hand when the mound does not, and a free one is left alone")
+TEST("dragon rules: a runner says a dragon up again and again, a change at once, and once that it is held again")
+{
+	using Protocol::DragonUp;
+	DragonRules::Told told;
+	CHECK(!told.Due(PLACED, false, true, true, T0));  // held, and never said up: nobody asked
+	CHECK(told.Due(PLACED, true, false, true, T0) == std::optional(DragonUp{ PLACED, true }));
+	CHECK(!told.Due(PLACED, true, false, true, T0 + 1s));
+	CHECK(told.Due(PLACED, true, false, false, T0 + 2s) == std::optional(DragonUp{ PLACED, false }));
+	CHECK(told.Due(PLACED, true, false, false, T0 + 2s + DragonRules::SAY_EVERY) == std::optional(DragonUp{ PLACED, false }));
+	CHECK(!told.Due(PLACED, false, false, true, T0 + 20s));  // it fights no more
+	CHECK(told.Due(PLACED, false, true, false, T0 + 21s) == std::optional(DragonUp{ PLACED, false, true }));
+	CHECK(!told.Due(PLACED, false, true, false, T0 + 60s));
+	CHECK(told.Due(PLACED, true, false, true, T0 + 61s) == std::optional(DragonUp{ PLACED, true }));
+}
+
+namespace
 {
 	using DragonRules::Wake;
-	const DragonRules::Held held{ .ghost = true, .restrained = true };
-	DragonRules::Up         up{ .heard = T0 };
-	CHECK(up.Next({}, true, T0) == Wake::kNothing);
-	CHECK(up.Next(held, true, T0) == Wake::kRise);
-	CHECK(up.Next(held, true, T0 + 5s) == Wake::kNothing);  // its script is at it
-	CHECK(!up.Over(T0 + 60s));                               // seen through
-	CHECK(up.Next(held, true, T0 + DragonRules::RISING) == Wake::kLetGo);
-	CHECK(up.Next({}, false, T0 + 20s) == Wake::kNothing);
-	CHECK(up.Over(T0 + 20s));
-	CHECK(!up.Over(T0 + DragonRules::UP_FOR));
-	DragonRules::Up placed{ .heard = T0 };
-	CHECK(placed.Next({ .restrained = true }, false, T0) == Wake::kLetGo);  // no mound: at once
+	constexpr DragonRules::Held FREE{};
+	constexpr DragonRules::Held HELD{ .ghost = true, .restrained = true };
+	constexpr Protocol::DragonUp FLIES{ PLACED, true };
+	constexpr Protocol::DragonUp GROUNDED{ PLACED, false };
+	constexpr Protocol::DragonUp HELD_THERE{ PLACED, true, true };
+}
+
+TEST("dragon rules: a held dragon is let out by its mound, by hand when the mound does not, and a free one is left alone")
+{
+	DragonRules::Up up;
+	up.Heard(FLIES, T0);
+	CHECK(up.Asked(T0));
+	CHECK(up.Next(HELD, true, false, T0) == Wake::kRise);
+	CHECK(up.Next(HELD, false, true, T0 + 5s) == Wake::kNothing);  // its script is at it
+	CHECK(up.Next(HELD, false, true, T0 + DragonRules::RISING + 5s) == Wake::kNothing);  // still, on a slow machine
+	CHECK(up.Next(HELD, false, false, T0 + DragonRules::RISING + 5s) == Wake::kLetGo);
+	CHECK(up.Next(FREE, false, false, T0 + 25s) == Wake::kNothing);
+	DragonRules::Up stuck;
+	stuck.Heard(FLIES, T0);
+	CHECK(stuck.Next(HELD, true, false, T0) == Wake::kRise);
+	CHECK(stuck.Next(HELD, false, true, T0 + DragonRules::RISING_AT_MOST) == Wake::kLetGo);
+	DragonRules::Up placed;
+	placed.Heard(FLIES, T0);
+	CHECK(placed.Next({ .restrained = true }, false, false, T0) == Wake::kLetGo);  // no mound: at once
+	DragonRules::Up own;
+	own.Heard(FLIES, T0);
+	CHECK(own.Next(HELD, false, true, T0) == Wake::kNothing);  // our own scene is letting it out
+	DragonRules::Up old;
+	old.Heard(FLIES, T0);
+	CHECK(old.Next(HELD, false, false, T0 + DragonRules::UP_FOR + 1ms) == Wake::kNothing);
+	CHECK(!old.Over(T0 + DragonRules::UP_FOR + 1ms));  // what was seen is remembered a while
+	CHECK(old.Over(T0 + DragonRules::UP_KEPT + 1ms));
+}
+
+TEST("dragon rules: a hold that begins after its runner said it up stays, till the runner's own was held and ended too")
+{
+	DragonRules::Up up;
+	up.Heard(FLIES, T0);
+	CHECK(up.Next(FREE, false, false, T0) == Wake::kNothing);
+	CHECK(up.Next(HELD, false, false, T0 + 1s) == Wake::kNothing);  // the trap at Dragonsreach
+	up.Heard(FLIES, T0 + 5s);                                       // its runner's is not in it yet
+	CHECK(up.Next(HELD, true, false, T0 + 5s) == Wake::kNothing);
+	up.Heard(FLIES, T0 + 10min);  // a fight later
+	CHECK(up.Next(HELD, false, false, T0 + 10min) == Wake::kNothing);
+	up.Heard(HELD_THERE, T0 + 11min);
+	CHECK(up.Next(HELD, false, false, T0 + 11min) == Wake::kNothing);
+	up.Heard(FLIES, T0 + 12min);  // let out there: here too
+	CHECK(up.Next(HELD, false, false, T0 + 12min) == Wake::kLetGo);
+	CHECK(up.Next(FREE, false, false, T0 + 12min) == Wake::kNothing);
+	CHECK(up.Next(HELD, false, false, T0 + 12min + 1s) == Wake::kNothing);  // and one after that stays again
+	DragonRules::Up ours;
+	ours.Heard(FLIES, T0);
+	ours.Ours();
+	CHECK(ours.Next(HELD, true, false, T0) == Wake::kNothing);  // our game runs it: its holds are ours
+}
+
+TEST("dragon rules: whether it may fly is made so once for each change its runner says")
+{
+	DragonRules::Up up;
+	up.Heard(GROUNDED, T0);
+	CHECK(!up.Flight(HELD, T0));
+	CHECK(up.Flight(FREE, T0) == std::optional{ false });
+	up.Heard(GROUNDED, T0 + 5s);
+	CHECK(!up.Flight(FREE, T0 + 5s));  // our own quest may have changed it since
+	up.Heard(FLIES, T0 + 6s);
+	CHECK(!up.Flight(FREE, T0 + 6s + DragonRules::UP_FOR + 1ms));  // too old to be made so
+	up.Heard(GROUNDED, T0 + 60s);
+	CHECK(up.Flight(FREE, T0 + 60s) == std::optional{ false });
+}
+
+TEST("dragon rules: a mound raised in a game that does not run the dragon raises ours, and lets go of nothing by hand")
+{
+	DragonRules::Up up;
+	up.Raised(T0);
+	CHECK(up.Asked(T0));
+	CHECK(up.Next(HELD, false, false, T0) == Wake::kNothing);
+	CHECK(up.Next(HELD, true, false, T0 + 1s) == Wake::kRise);
+	CHECK(up.Next(HELD, false, false, T0 + 1s + DragonRules::RISING) == Wake::kNothing);
+	DragonRules::Up runner;  // its runner hears it as well
+	runner.Ours();
+	runner.Raised(T0);
+	CHECK(runner.Next(HELD, true, false, T0) == Wake::kRise);
 }

@@ -44,10 +44,11 @@
 //   mind HEX|spawn none                           nothing is on that NPC's mind any more (NpcMinds), an NPC the bot runs, or
 //                                                 ran until a moment ago; spawn: the last its game made
 //   mind HEX|spawn ITEM INDEX BASE MAGNITUDE SECONDS LEFT   that effect (its magic effect BASE) holds on it, LEFT of SECONDS left
-//   dragonattack HEX QUEST WORLD X Y  its game's QUEST sent the dragon HEX there (DragonAttacks)
+//   dragonattack HEX|spawn QUEST WORLD X Y  its game's QUEST sent the dragon HEX there (DragonAttacks)
 //   dragonover HEX QUEST              and that is over
 //   dragonwait DAYS                   the next dragon may come in its game in DAYS days (DragonWait)
-//   dragonup HEX fly|ground           the dragon HEX, which the bot runs (claim it first), is up and fights (DragonsUp)
+//   dragonup HEX fly|ground|held|raised  the dragon HEX, which the bot runs (claim it first), is up and fights, or is held
+//                                     again; or one it does not run is let out by a mound there (DragonsUp)
 //   clock WORLD WEATHER [HOUR]        says the session's clock from now on, as the clock's owner does: under WORLD's sky the
 //                                     weather is WEATHER. A friend's weather magic asked of it is its sky until let go
 //                                     (what the owner's game does: ClockRules::AskKeeper), printed each time
@@ -618,9 +619,9 @@ namespace BotScript
 		} else if (verb == "dragonattack" || verb == "dragonover") {
 			a.verb = Verb::kDragonAttack;
 			a.on = verb == "dragonattack";
-			if (n != (a.on ? 5u : 2u) || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) ||
+			if (n != (a.on ? 5u : 2u) || !(a_words[1] == "spawn" || Hex(a_words[1], a.ref)) || !Hex(a_words[2], a.item) ||
 				(a.on && (!Hex(a_words[3], a.ammo) || !Float(a_words[4], a.value) || !Float(a_words[5], a.way) || !Protocol::InWorld(a.value) || !Protocol::InWorld(a.way)))) {
-				return bad(a.on ? "dragonattack HEX QUEST WORLD X Y" : "dragonover HEX QUEST");
+				return bad(a.on ? "dragonattack HEX|spawn QUEST WORLD X Y" : "dragonover HEX|spawn QUEST");
 			}
 		} else if (verb == "dragonwait") {
 			a.verb = Verb::kDragonWait;
@@ -629,10 +630,11 @@ namespace BotScript
 			}
 		} else if (verb == "dragonup") {
 			a.verb = Verb::kDragonUp;
-			if (n != 2 || !Hex(a_words[1], a.ref) || (a_words[2] != "fly" && a_words[2] != "ground")) {
-				return bad("dragonup HEX fly|ground");
+			if (n != 2 || !Hex(a_words[1], a.ref) || (a_words[2] != "fly" && a_words[2] != "ground" && a_words[2] != "held" && a_words[2] != "raised")) {
+				return bad("dragonup HEX fly|ground|held|raised");
 			}
 			a.on = a_words[2] == "fly";
+			a.index = a_words[2] == "held" ? 1 : a_words[2] == "raised" ? 2 : 0;
 		} else if (verb == "clock") {
 			a.verb = Verb::kClock;
 			a.value = 12.0f;

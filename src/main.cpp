@@ -179,7 +179,7 @@ namespace
 		WayBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
-		Dragons::ForgetWorld();
+		Dragons::ForgetWorld(true);
 		LooseObjects::ForgetWorld();
 		Bodies::ForgetWorld();
 		Shots::ForgetWorld();

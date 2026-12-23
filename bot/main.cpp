@@ -629,8 +629,12 @@ int main(int argc, char* argv[])
 			break;
 		case V::kDragonAttack:
 			{
+				if (a_action.ref == 0 && spawns.empty()) {
+					std::cout << "refused: dragonattack of a spawn, and it has none" << std::endl;
+					break;
+				}
 				Protocol::DragonAttacks said;
-				said.attacks.push_back({ .quest = a_action.item, .key = key(a_action.ref), .world = a_action.ammo, .x = a_action.value, .y = a_action.way, .over = !a_action.on });
+				said.attacks.push_back({ .quest = a_action.item, .key = a_action.ref != 0 ? key(a_action.ref) : Protocol::NpcKey{ spawns.rbegin()->first, playerId }, .world = a_action.ammo, .x = a_action.value, .y = a_action.way, .over = !a_action.on });
 				Net::Send(peer, Protocol::Encode(said), true);
 			}
 			break;
@@ -638,7 +642,7 @@ int main(int argc, char* argv[])
 			Net::Send(peer, Protocol::Encode(Protocol::DragonWait{ .days = a_action.value }), true);
 			break;
 		case V::kDragonUp:
-			Net::Send(peer, Protocol::Encode(Protocol::DragonsUp{ .dragons = { { key(a_action.ref), a_action.on } } }), true);
+			Net::Send(peer, Protocol::Encode(Protocol::DragonsUp{ .dragons = { { key(a_action.ref), a_action.on, a_action.index == 1, a_action.index == 2 } } }), true);
 			break;
 		case V::kClock:
 			ownWeather = a_action.item;
@@ -1023,7 +1027,7 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kDragonsUp:
 						if (const auto msg = Protocol::DecodeDragonsUp(data)) {
 							for (const auto& up : msg->dragons) {
-								std::cout << std::format("dragon up {:08X} by player {} {}", up.key.id, msg->runner, up.mayFly ? "fly" : "ground") << std::endl;
+								std::cout << std::format("dragon up {:08X} by player {} {}", up.key.id, msg->runner, up.held ? "held" : up.raised ? "raised" : up.mayFly ? "fly" : "ground") << std::endl;
 							}
 						}
 						break;

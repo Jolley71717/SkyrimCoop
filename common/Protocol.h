@@ -337,7 +337,7 @@ namespace Protocol
 		kDragonAttacks = 155,    // both ways, reliable: attacks a game's Story Manager started, or that are over; all that go on to a joiner
 		kDragonStandDown = 156,  // server -> client, reliable: another player's attack is on where yours began: end yours
 		kDragonWait = 157,       // both ways, reliable: how long until the next dragon may come, in days of the game; the server names the sender
-		kDragonsUp = 158,        // both ways, reliable: dragons a game runs that fight now, held by no quest; the server names the runner
+		kDragonsUp = 158,        // both ways, reliable: dragons a game runs that fight now, held by no quest, or are held again, and ones a mound there raises; the server names the sender
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -6620,11 +6620,14 @@ namespace Protocol
 		return r.AtEnd() && msg.days > 0.0f && msg.days <= MAX_DRAGON_WAIT ? std::optional{ msg } : std::nullopt;
 	}
 
-	// mayFly: its runner's game lets it fly (a quest can keep one on the ground through a fight).
+	// mayFly: its runner's game lets it fly (a quest can keep one on the ground through a fight). held: a quest there holds it
+	// again (a trap). raised: said by a game that does not run it, whose mound lets it out.
 	struct DragonUp
 	{
 		NpcKey key;
 		bool   mayFly = true;
+		bool   held = false;
+		bool   raised = false;
 		bool operator==(const DragonUp&) const = default;
 	};
 	struct DragonsUp
@@ -6642,7 +6645,8 @@ namespace Protocol
 		w.U8(static_cast<std::uint8_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
 			WriteKey(w, a_msg.dragons[i].key);
-			w.U8(a_msg.dragons[i].mayFly ? 1 : 0);
+			const auto& up = a_msg.dragons[i];
+			w.U8(static_cast<std::uint8_t>((up.mayFly ? 1 : 0) | (up.held ? 2 : 0) | (up.raised ? 4 : 0)));
 		}
 		return w.Data();
 	}
@@ -6659,11 +6663,13 @@ namespace Protocol
 		}
 		for (std::uint8_t i = 0; i < count; ++i) {
 			DragonUp   up{ .key = ReadKey(r) };
-			const auto fly = r.U8();
-			if (!r.Ok() || up.key.id == 0 || fly > 1) {
+			const auto flags = r.U8();
+			if (!r.Ok() || up.key.id == 0 || flags > 7 || (flags & 6) == 6) {
 				return std::nullopt;
 			}
-			up.mayFly = fly != 0;
+			up.mayFly = (flags & 1) != 0;
+			up.held = (flags & 2) != 0;
+			up.raised = (flags & 4) != 0;
 			msg.dragons.push_back(up);
 		}
 		return r.AtEnd() ? std::optional{ msg } : std::nullopt;

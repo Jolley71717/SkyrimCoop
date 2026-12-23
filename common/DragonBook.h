@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -41,15 +42,17 @@ namespace DragonBook
 		{
 			a_attack.player = a_player;
 			a_by = 0;
-			if (a_attack.over || (a_attack.key.IsSpawn() && a_attack.key.spawner != a_player)) {
+			// Only a dragon that game made: a placed one (a called friend, a lair's) is somebody's by itself and no attack.
+			if (a_attack.over || !a_attack.key.IsSpawn() || a_attack.key.spawner != a_player) {
 				return Verdict::kRefused;
+			}
+			// One dragon is one attack, whatever quests hold it: never ended for its own sake.
+			if (std::ranges::any_of(attacks, [&](const auto& a_on) { return a_on.key == a_attack.key; })) {
+				return Verdict::kKnown;
 			}
 			std::size_t theirs = 0;
 			for (const auto& on : attacks) {
 				if (on.player == a_player) {
-					if (on.quest == a_attack.quest && on.key == a_attack.key) {
-						return Verdict::kKnown;
-					}
 					++theirs;
 				} else if (OnePlace(on, a_attack) && (on.quest != a_attack.quest || a_attack.quest == 0)) {
 					a_by = on.player;
