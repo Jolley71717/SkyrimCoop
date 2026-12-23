@@ -275,9 +275,12 @@ namespace CopyHealth
 			setOwed = true;
 		}
 
-		// The runner's NPC died (its runner said so, or the session had it dead).
-		void Died()
+		// The runner's NPC died (its runner said so, or the session had it dead). a_before: before we came, by the list of the
+		// session's dead a joiner gets (NpcDeaths::full). It comes after who runs whom, some frames later perhaps: a copy seen
+		// alive here meanwhile (our save has it so) did not see that death.
+		void Died(bool a_before = false)
 		{
+			diedBefore = a_before;
 			runnerDead = true;
 			killTried.reset();
 		}
@@ -398,8 +401,9 @@ namespace CopyHealth
 					return {};
 				}
 				// Old: killed for it before (a spawn's body taken out for a save and placed again alive, a kill that did not take),
-				// or not here, alive, at the look before (a save loaded in which it still lived, one just come to).
-				const bool old = killTried || livedBefore == 0 || livedBefore + 1 != livedAt;
+				// not here, alive, at the look before (a save loaded in which it still lived, one just come to), or dead before
+				// we came (Died).
+				const bool old = diedBefore || killTried || livedBefore == 0 || livedBefore + 1 != livedAt;
 				killTried = a_now;
 				++a_counts.kills;
 				return { .what = Do::kKill, .old = old };
@@ -551,6 +555,7 @@ namespace CopyHealth
 		std::optional<float>             word;
 		std::vector<Flying>              inFlight;
 		bool                             runnerDead = false;
+		bool                             diedBefore = false;  // ... since before we came (Died)
 		bool                             setOwed = false;
 		bool                             seenAlive = false;
 		std::uint64_t                    livedAt = 0;      // the last look it lived at (Lived; 0: none)
@@ -1116,7 +1121,7 @@ namespace CopyHealth
 	};
 
 	// Whether an answer to a script's kill ends it, so it is owed no more. Taken by its runner, always: it died there, and that
-	// death is said to all, or it lives there, and it was refused. A runner older than 0.3.4 never makes an essential one's
+	// death is said to all, or it lives there, and it was refused. A runner older than 0.4.0 never makes an essential one's
 	// kill, yet may answer as if it died (no health left, the hit's flags): it says nothing more of it, so nothing more is sent.
 	// a_weRun: this game has taken the NPC over meanwhile. Then no death of it may come, as its last runner may have lost it
 	// first, so an answer that says it died there leaves the kill owed, to be put on here. (That older runner's answer is not

@@ -3710,7 +3710,7 @@ namespace NpcSync
 			// A copy here dies with it (CopyHealth::Copy::Look); one we run and have alive is killed as SendClaims finds it
 			// (our game ran it after its death was said: a hand-over on its way).
 			if (!Runs(death.key) && (health.size() < Protocol::MAX_NPCS || health.contains(death.key))) {
-				health[death.key].Died();
+				health[death.key].Died(a_msg.full);
 			}
 			// Whatever kill of it was held here is owed no more, loaded or not: one left over would kill it again if it is
 			// raised and this game comes to run it.
