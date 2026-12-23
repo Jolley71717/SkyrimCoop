@@ -43,6 +43,7 @@
 #include "game/RaceMenu.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
+#include "game/Changes.h"
 #include "game/ControlsBack.h"
 #include "game/WayBack.h"
 #include "game/Downed.h"
@@ -195,6 +196,7 @@ namespace
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
 		Dragons::ForgetWorld(true);
+		Changes::ForgetWorld();
 		LooseObjects::ForgetWorld();
 		Bodies::ForgetWorld();
 		Shots::ForgetWorld();
@@ -460,6 +462,7 @@ namespace
 			Knocks::ForgetWorld();
 			Minds::ForgetWorld();
 			Dragons::ForgetWorld();
+			Changes::ForgetWorld();
 			LooseObjects::ForgetWorld();
 			Bodies::ForgetWorld();
 			Shots::ForgetWorld();
@@ -515,6 +518,7 @@ namespace
 			Shots::BeforeSave();    // our launches ended first: none is in the save
 			LooseObjects::BeforeSave();  // what a friend holds falls: no copy is saved keyframed
 			Beasts::BeforeSave();   // the records of NPCs changed for a friend's game are their own in every save
+			Changes::BeforeSave();  // nothing of ours on NPCs kept unseen for a friend's game
 			LootSync::BeforeSave(MessageText(a_msg));  // our takes since the frame read while the spawns' bodies they came from are here
 			NpcSync::BeforeSave();  // copies of spawns first: the stand-ins' save guard names them
 			WorldObjects::BeforeSave();  // what was lent to a stand-in for a friend's use is taken back first
@@ -593,6 +597,7 @@ namespace
 		Knocks::ForgetWorld();
 		Minds::ForgetWorld();
 		Dragons::ForgetWorld();
+		Changes::ForgetWorld();
 		LooseObjects::ForgetWorld();
 		Bodies::ForgetWorld();
 		Shots::ForgetWorld();

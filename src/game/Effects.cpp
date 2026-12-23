@@ -2,6 +2,8 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "game/ChangeRules.h"
+#include "game/Changes.h"
 #include "game/Damage.h"
 #include "game/EffectRules.h"
 #include "game/MindRules.h"
@@ -66,6 +68,8 @@ namespace Effects
 			std::uint8_t  type = 0;
 			std::uint8_t  casting = 0;
 		};
+		std::vector<std::pair<Noted, Clock::time_point>> taking;  // main thread: until when
+
 		// A look the hook noted.
 		struct NotedLook
 		{
@@ -314,6 +318,7 @@ namespace Effects
 			noted.clear();
 			slowNoted.reset();
 			looksNoted.clear();
+			taking.clear();
 			lookBook.Clear();
 		}
 		repeats.Clear();
@@ -331,9 +336,12 @@ namespace Effects
 			return false;
 		}
 		const auto base = a_data.effect ? a_data.effect->baseEffect : nullptr;
-		const auto route = RouteOf(base, a_archetype);
+		auto route = RouteOf(base, a_archetype);
 		if (route == EffectRules::Route::kHere) {
 			return false;
+		}
+		if (EffectRules::TakesNpc(a_archetype, a_data.magnitude, Changes::NamesCreature(base), FormIds::IsRuntime(a_target->GetFormID()), a_target->GetCurrentScene() != nullptr)) {
+			route = EffectRules::Route::kTake;
 		}
 		// Of a spell, enchantment or poison our player made (a run-time form): no other game has it, so it goes as what it is
 		// made of. A magic effect made as the game ran (none of the game's own) can't be named at all: taken here.
@@ -347,7 +355,7 @@ namespace Effects
 		std::scoped_lock l{ notedLock };
 		if (judged == Judged::kNotMet) {
 			++counts.notMet;  // nowhere: here the game's own check says the same
-			return route == EffectRules::Route::kRunner;
+			return route != EffectRules::Route::kBoth;
 		}
 		counts.met += judged == Judged::kMet ? 1 : 0;
 		if (!index) {
@@ -377,7 +385,7 @@ namespace Effects
 			one.type = static_cast<std::uint8_t>(std::to_underlying(a_data.magicItem->GetSpellType()));
 			one.casting = static_cast<std::uint8_t>(std::to_underlying(a_data.magicItem->GetCastingType()));
 		}
-		if (route == EffectRules::Route::kRunner) {
+		if (route != EffectRules::Route::kBoth) {
 			heldByKind[KindSlot(a_archetype)].fetch_add(1, std::memory_order_relaxed);
 			++counts.heldBack;
 			return true;
@@ -462,7 +470,7 @@ namespace Effects
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto [item, one] = EffectOf(a_one.item, a_one.index);
-			if (a_one.route != EffectRules::Route::kRunner || !player || !item || a_actor->IsDead()) {
+			if (a_one.route == EffectRules::Route::kBoth || !player || !item || a_actor->IsDead()) {
 				++counts.notOthers;
 				return;
 			}
@@ -533,6 +541,19 @@ namespace Effects
 				msg.effects.clear();
 			}
 		};
+		// Those that waited for their NPC to be ours.
+		std::erase_if(taking, [&](const auto& a_one) {
+			const auto actor = RE::TESForm::LookupByID<RE::Actor>(a_one.first.target);
+			if (actor && NpcSync::RunnerOf({ a_one.first.target, 0 }) == ourId) {
+				Crossed(actor, a_one.first);
+				return true;
+			}
+			if (now >= a_one.second) {
+				logs::info("Effects: {:08X} #{} on {:08X} is lost: the NPC did not become ours", a_one.first.item, a_one.first.index, a_one.first.target);
+				return true;
+			}
+			return false;
+		});
 		for (const auto& one : ours) {
 			const auto actor = RE::TESForm::LookupByID<RE::Actor>(one.target);
 			const auto key = actor ? NpcSync::KeyOf(actor) : std::nullopt;
@@ -541,6 +562,15 @@ namespace Effects
 				continue;
 			}
 			const auto runner = NpcSync::RunnerOf(*key);
+			if (one.route == EffectRules::Route::kTake && runner != ourId) {
+				if (taking.size() < MAX_NOTED) {
+					Protocol::NpcClaims claim;
+					claim.claims.push_back({ *key, Protocol::ClaimWhy::kChange });
+					a_send(Protocol::Encode(claim), true);
+					taking.emplace_back(one, now + ChangeRules::TAKE_WAIT);
+				}
+				continue;
+			}
 			if (runner == 0) {
 				++counts.notOthers;  // nobody's since the hook asked: what was refused here is lost (said in the counts)
 				continue;

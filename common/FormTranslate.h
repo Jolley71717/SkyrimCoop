@@ -151,6 +151,7 @@ namespace FormTranslate
 		case MT::kDragonAttacks:
 		case MT::kDragonStandDown:
 		case MT::kDragonsUp:
+		case MT::kNpcChanged:
 		case MT::kNpcMades:
 		case MT::kKnocks:
 		case MT::kPlayerStatus:
@@ -1178,6 +1179,16 @@ namespace FormTranslate
 				} else {
 					detail::Apply<Protocol::NpcRace>(a_packet, ctx, Protocol::DecodeNpcRace, mine);
 				}
+				if (!had) {
+					ctx.out.kind = Result::Kind::kDrop;
+				}
+			}
+			break;
+		// A changed NPC the other side lacks is that game's own: not sent (kDrop).
+		case MT::kNpcChanged:
+			{
+				bool had = true;
+				detail::Apply<Protocol::NpcChanged>(a_packet, ctx, Protocol::DecodeNpcChanged, [&](Protocol::NpcChanged& a_msg) { had = ctx.Npc(a_msg.key); });
 				if (!had) {
 					ctx.out.kind = Result::Kind::kDrop;
 				}

@@ -32,6 +32,7 @@
 #include "game/Reactions.h"
 #include "game/Retire.h"
 #include "game/CellKeep.h"
+#include "game/Changes.h"
 #include "game/SpaceRules.h"
 #include "game/Riding.h"
 #include "game/SpellRules.h"
@@ -1536,6 +1537,9 @@ namespace RemotePlayers
 			if (caster && !casterWatched && SpellRules::Judged(archetype) && NpcSync::RefusesCopyMagic(caster, archetype)) {
 				return false;
 			}
+			if (target && Changes::Unseen(target->GetFormID())) {
+				return false;  // it is something else in its runner's game: nobody is there
+			}
 			const bool harmful = base && base->data.flags.any(RE::EffectSetting::EffectSettingData::Flag::kHostile, RE::EffectSetting::EffectSettingData::Flag::kDetrimental);
 			// Friendly fire is off: our player's or their companions' spell, its blast, its burn and the hazard it leaves do
 			// nothing to a friend's companion, nor a friend's companion's to ours.
@@ -1614,6 +1618,7 @@ namespace RemotePlayers
 			if (!LetMagic(a_this, a_data) || !originalCharacterAddTarget(a_this, a_data)) {
 				return false;
 			}
+			Changes::Touched(a_this, a_data);
 			Effects::NoteLook(a_this, a_data);
 			return true;
 		}

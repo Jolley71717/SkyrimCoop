@@ -125,6 +125,9 @@ namespace
 		TokenBucket bringAskBudget{ 3.0, 0.2 };
 		TokenBucket bringAnswerBudget{ 8.0, 2.0 };
 		std::uint64_t bringsDropped = 0;
+		// NPCs taken from another game for our player's effect (ClaimWhy::kChange): a burst of 6, then one every 2 s (a staff is
+		// not cast faster at new ones for long). Past it refused: the effect is lost.
+		TokenBucket changeBudget{ 6.0, 0.5 };
 		// Heartbeats answered: a burst of twenty, then ten a second (the game sends a few a second at most).
 		TokenBucket heartbeats{ 20.0, 10.0 };
 		// Doors and mechanisms (docs/DESIGN.md, "Doors, locks and mechanisms"): reports of a reference's state, a burst of
@@ -500,6 +503,8 @@ void Server::Run()
 	};
 	std::map<Protocol::NpcKey, NpcForm>       npcRaces;
 	std::set<Protocol::NpcKey>                npcHovers;
+	// NPCs out of the world in their runners' games, something else in their place (kNpcChanged): so while that game runs them.
+	std::set<Protocol::NpcKey> npcsChanged;
 	// The health of the NPCs run and those dead (common/NpcFates.h), for whoever joins after, and where each hit on a copy goes.
 	NpcFates::Book fates;
 	// The session's levelled NPCs (docs/DESIGN.md, "Shared enemy rolls"): the level they are rolled at (0: none), what each
@@ -557,6 +562,11 @@ void Server::Run()
 			if (peer.joined && (everyone || !peer.apart) && (!a_except || key != *a_except)) {
 				send(key, a_packet, a_reliable);
 			}
+		}
+	};
+	const auto endChange = [&](const Protocol::NpcKey& a_key) {
+		if (npcsChanged.erase(a_key) != 0) {
+			broadcast(Protocol::Encode(Protocol::NpcChanged{ .key = a_key }), true, nullptr);
 		}
 	};
 	// The connection of a player in the session (none: not in it).
@@ -730,6 +740,7 @@ void Server::Run()
 				told.owners.push_back({ key, 0 });
 				npcGear.erase(key);
 				npcHovers.erase(key);
+				endChange(key);
 				fates.Released(key);
 			}
 			broadcast(Protocol::Encode(told), true, &a_key);
@@ -935,6 +946,7 @@ void Server::Run()
 		drops.Clear();         // what lay about in it (its numbers go on)
 		npcRaces.clear();      // what its NPCs had become
 		npcHovers.clear();
+		npcsChanged.clear();   // nor which of them were something else
 		fates.Clear();         // the deaths and wounds of the last one are not this one's
 		rides.Clear();         // nor its rides
 		sits.Clear();          // nor who sat where
@@ -1026,6 +1038,9 @@ void Server::Run()
 			if (npcs.Owner(npc) != 0) {
 				send(a_key, Protocol::Encode(Protocol::Hover{ .key = npc, .hovers = true }), true);
 			}
+		}
+		for (const auto& npc : npcsChanged) {
+			send(a_key, Protocol::Encode(Protocol::NpcChanged{ .key = npc, .changed = true }), true);
 		}
 		// The health of the NPCs run now and those the session has dead (NpcFates.h): a joiner's copies show them so (one
 		// its save has dead is raised), and its game kills the dead ones it has alive. Nothing when there are none.
@@ -2238,10 +2253,22 @@ void Server::Run()
 				for (const auto& claim : msg->claims) {
 					// Who ran it: a death in that game a moment after it lost the NPC still counts (NpcFates::DEATH_GRACE).
 					const auto was = npcs.Owner(claim.key);
+					if (!claim.key.IsSpawn() && FormIds::IsRuntime(claim.key.id)) {
+						continue;  // a number one game made as it ran, with no game named: in another it is somebody else
+					}
+					// One that is something else in its runner's game is that game's until it is itself again, whoever wants it.
+					if (was != a_peer.playerId && claim.why != Protocol::ClaimWhy::kRelease && claim.why != Protocol::ClaimWhy::kGone &&
+						(npcsChanged.contains(claim.key) || (claim.why == Protocol::ClaimWhy::kChange && !a_peer.changeBudget.Take(now)))) {
+						refused.owners.push_back({ claim.key, was });
+						continue;
+					}
 					switch (npcs.Claim(a_peer.playerId, claim, now)) {
 					case NpcBook::Outcome::kGranted:
 						changes.owners.push_back({ claim.key, a_peer.playerId });
 						npcGear.erase(claim.key);  // the new runner reports its own
+						if (was != a_peer.playerId) {
+							endChange(claim.key);  // in the last one's world it was
+						}
 						if (was != a_peer.playerId) {
 							fates.HandedOver(claim.key, was, now);
 							for (const auto& blow : fates.TakeUnsaid(claim.key, a_peer.playerId)) {
@@ -2256,6 +2283,7 @@ void Server::Run()
 					case NpcBook::Outcome::kReleased:
 						changes.owners.push_back({ claim.key, 0 });
 						npcGear.erase(claim.key);
+						endChange(claim.key);
 						fates.Released(claim.key);
 						fates.HandedOver(claim.key, was, now);
 						made.Erase(claim.key);  // its maker let go of it: said again if it loads there again
@@ -2380,7 +2408,7 @@ void Server::Run()
 				std::map<std::uint32_t, Protocol::NpcHits> toRunners;
 				for (const auto& hit : msg->hits) {
 					auto route = fates.RouteHit(a_peer.playerId, npcs.Owner(hit.key), hit);
-					if (!route.refused && !peerOf(route.runner)) {
+					if (!route.refused && (npcsChanged.contains(hit.key) || !peerOf(route.runner))) {  // nobody is there to be hit
 						route.refused = Protocol::HitVerdict::kNobody;
 					}
 					if (!route.refused && !a_peer.hitBudget.Take(now)) {
@@ -2834,6 +2862,16 @@ void Server::Run()
 						send(*to, Protocol::Encode(effects), true);
 					}
 				}
+			}
+			break;
+		case MT::kNpcChanged:
+			// From its runner, of an NPC every game has (a spawn that goes is its runner's to say gone), to the others.
+			if (auto msg = Protocol::DecodeNpcChanged(a_data); msg && !msg->key.IsSpawn() && npcs.Runs(a_peer.playerId, msg->key)) {
+				if (msg->changed ? npcsChanged.size() >= Protocol::MAX_CHANGED || !npcsChanged.insert(msg->key).second : npcsChanged.erase(msg->key) == 0) {
+					break;
+				}
+				msg->runner = a_peer.playerId;
+				broadcast(Protocol::Encode(*msg), true, &a_key);
 			}
 			break;
 		case MT::kNpcMinds:

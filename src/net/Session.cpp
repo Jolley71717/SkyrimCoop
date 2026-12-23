@@ -12,6 +12,7 @@
 #include "Server.h"
 #include "SessionLevel.h"
 #include "Text.h"
+#include "game/Changes.h"
 #include "game/Chat.h"
 #include "TokenBucket.h"
 #include "game/Conversations.h"
@@ -482,6 +483,7 @@ namespace Session
 			Pairs::Started(playerId);
 			Effects::Started(playerId);
 			Minds::Started(playerId);
+			Changes::Started(playerId);
 			Dragons::Started(playerId, playerId == hostId);
 			Allies::Started(playerId);
 			Beasts::Started(playerId);
@@ -511,6 +513,7 @@ namespace Session
 			Pairs::Clear();   // actors held by a pair let go first
 			Effects::Clear();
 			Minds::Clear();
+			Changes::Clear();
 			Dragons::Clear();
 			Allies::Clear();
 			Beasts::Clear();
@@ -1060,6 +1063,11 @@ namespace Session
 			case Protocol::MessageType::kMadeEffects:
 				if (const auto msg = Protocol::DecodeMadeEffects(a_data)) {
 					Effects::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kNpcChanged:
+				if (const auto msg = Protocol::DecodeNpcChanged(a_data)) {
+					Changes::Heard(*msg);
 				}
 				break;
 			case Protocol::MessageType::kNpcMinds:
@@ -1655,6 +1663,8 @@ namespace Session
 			DropSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("SharedRolls::Frame");
 			SharedRolls::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			GameThread::Stage("Changes::Frame");
+			Changes::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("NpcSync::Frame");
 			NpcSync::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Crime::Frame");

@@ -233,6 +233,7 @@ namespace Protocol
 	// 49: text chat (docs/DESIGN.md "Text chat"): a line a player typed goes to the server (kChat), which passes it on to
 	//    every player in the session, the sender too (kRemoteChat), or tells the sender alone why not (kChatRefused).
 	// 49: beast forms (kHover, kNpcRace; docs/DESIGN.md "Beast forms"): a vampire lord's hovering, and an NPC a script changed.
+	// 49: changed targets (kNpcChanged, ClaimWhy::kChange; docs/DESIGN.md "Changed targets"): an NPC turned into something else.
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -438,6 +439,7 @@ namespace Protocol
 		kChatRefused = 212,  // server -> its sender alone, reliable: a line that was not passed on, and why (213 and 214 are free)
 		kHover = 220,       // both ways, reliable: whether a player, or an NPC its game runs, hovers as a vampire lord does; the server names the player
 		kNpcRace = 221,     // both ways, reliable: a script changed an NPC's race in a game, or gave it its own back; the server names the sender
+		kNpcChanged = 225,   // both ways, reliable: a script has an NPC a game runs out of the world, something else in its place; the server names the runner
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -1667,8 +1669,9 @@ namespace Protocol
 		kCrime = 5,     // it saw our player's crime, warns them, or is a guard who is after them: ours, unless its runner's
 		                // player fights it or it follows them, or it is after its runner's player as well
 		kScene = 6,     // a guard we run plays a part in a scene here: as kHave, and kept from a kCrime while it does
+		kChange = 7,    // our player's effect turns it into something else, which its script does for its caster alone: ours at once
 	};
-	inline constexpr std::uint8_t CLAIM_WHY_COUNT = 7;
+	inline constexpr std::uint8_t CLAIM_WHY_COUNT = 8;
 
 	struct NpcClaim
 	{
@@ -8008,6 +8011,38 @@ namespace Protocol
 		bool                    leftOut = false;  // such were left out here, for the reader (never from a game: FormTranslate sets it)
 		bool operator==(const NpcMind&) const = default;
 	};
+
+	inline constexpr std::size_t MAX_CHANGED = 64;
+
+	// runner: 0 from a game, and when the word is the session's.
+	struct NpcChanged
+	{
+		std::uint32_t runner = 0;
+		NpcKey        key;
+		bool          changed = false;
+		bool operator==(const NpcChanged&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const NpcChanged& a_msg)
+	{
+		Writer w{ MessageType::kNpcChanged };
+		w.U32(a_msg.runner);
+		WriteKey(w, a_msg.key);
+		w.U8(a_msg.changed ? 1 : 0);
+		return w.Data();
+	}
+
+	inline std::optional<NpcChanged> DecodeNpcChanged(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		NpcChanged msg;
+		msg.runner = r.U32();
+		msg.key = ReadKey(r);
+		const auto changed = r.U8();
+		msg.changed = changed == 1;
+		return r.AtEnd() && changed <= 1 && msg.key.id != 0 ? std::optional{ msg } : std::nullopt;
+	}
 
 	// runner: 0 from a game; the server names the game that said it (0 to a joiner: the session's word). last: the word of
 	// the game that ran the NPC until a moment ago, set by the server.

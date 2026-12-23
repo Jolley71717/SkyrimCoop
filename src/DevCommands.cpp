@@ -15,6 +15,7 @@
 #include "Redact.h"
 #include "RuntimeFeatures.h"
 #include "game/ActorEngine.h"
+#include "game/Changes.h"
 #include "game/Chat.h"
 #include "game/Console.h"
 #include "game/DropSync.h"
@@ -675,6 +676,14 @@ namespace DevCommands
 		std::string DragonsCommand(std::string_view a_args)
 		{
 			return Dragons::Command(a_args);
+		}
+
+		// changes [<form id>]: NPCs turned into something else, by a script here or in a friend's game, and that one (Changes::Describe).
+		std::string ChangesCommand(std::string_view a_args)
+		{
+			std::uint32_t npc = 0;
+			(void)std::from_chars(a_args.data(), a_args.data() + a_args.size(), npc, 16);
+			return Changes::Describe(npc);
 		}
 
 		// damage [reset | on <form id> | ours]: every loss of health dealt here, who to whom and how, and what is counted of it
@@ -2065,6 +2074,7 @@ namespace DevCommands
 			{ "effects", EffectsCommand },
 			{ "minds", MindsCommand },
 			{ "dragons", DragonsCommand },
+			{ "changes", ChangesCommand },
 			{ "damage", DamageCommand },
 			{ "allies", AlliesCommand },
 			{ "rules", [](std::string_view) { return HostRules::Describe(); } },

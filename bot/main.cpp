@@ -185,6 +185,7 @@ namespace
 		case V::kReact:
 		case V::kHover:
 		case V::kNpcRace:
+		case V::kChanged:
 		case V::kKnock:
 		case V::kGetUp:
 		case V::kDown:
@@ -1087,6 +1088,9 @@ int main(int argc, char* argv[])
 		case V::kNpcRace:
 			Net::Send(peer, Protocol::Encode(Protocol::NpcRace{ .key = key(a_action.ref), .race = a_action.item }), true);
 			break;
+		case V::kChanged:
+			Net::Send(peer, Protocol::Encode(Protocol::NpcChanged{ .key = key(a_action.ref), .changed = a_action.on }), true);
+			break;
 		case V::kKnock:
 			knockKind = a_action.on ? Protocol::KnockKind::kParalysis : Protocol::KnockKind::kPush;
 			sendKnock(Protocol::KnockPhase::kDown, knockKind, a_now);
@@ -1222,6 +1226,11 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kNpcRace:
 						if (const auto msg = Protocol::DecodeNpcRace(data)) {
 							std::cout << std::format("npc {:08X} is of race {:08X} in player {}'s game", msg->key.id, msg->race, msg->player) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kNpcChanged:
+						if (const auto msg = Protocol::DecodeNpcChanged(data)) {
+							std::cout << std::format("npc {:08X} is {} (player {})", msg->key.id, msg->changed ? "changed" : "itself again", msg->runner) << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kRemoteLooks:

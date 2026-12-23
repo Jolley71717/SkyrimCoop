@@ -20,6 +20,8 @@
 //   alone. Its runner keeps it when its player fights it or it follows them, or while it is after its runner's player too
 //   (said in the last TAKEOVER_COOLDOWN), or, a guard, while it plays a part in a scene there (kScene, said as often):
 //   the scene would stand still without it; another player's fight still takes it;
+// - an NPC a player's effect turns into something else goes to that player's game at once (kChange), whoever fights it or is
+//   followed by it, but for such a guard in a scene;
 // - an NPC that follows a player goes to that player's game, unless it follows the runner's player too (two players
 //   who each hired the same follower: the first keeps it). Its runner says so (kFollower) when it starts following
 //   their player and every FOLLOWER_EVERY after, however the runner first got it. A runner that stops saying so, or
@@ -106,6 +108,15 @@ namespace NpcBook
 					entry.follows.reset();  // its runner has it, no more than that: dismissed, or it never followed
 				}
 				return Outcome::kKept;
+			}
+			// Its player's effect is on it and waits for this: once, and no fight or follower is worth its being lost. A guard in
+			// a scene of its runner's is: the scene would stand still for good.
+			if (a_claim.why == Why::kChange && !a_claim.key.IsSpawn()) {
+				if (entry.staged && a_now - *entry.staged < TAKEOVER_COOLDOWN) {
+					return Outcome::kRefused;
+				}
+				entry = Entry{ .owner = a_player, .since = a_now, .fought = a_now, .follows = std::nullopt };
+				return Outcome::kGranted;
 			}
 			if (a_claim.key.IsSpawn() || a_now - entry.since < TAKEOVER_COOLDOWN) {
 				return Outcome::kRefused;

@@ -4,6 +4,7 @@
 #include "FormIds.h"
 #include "game/ActorEngine.h"
 #include "game/CellKeep.h"
+#include "game/Changes.h"
 #include "game/Conversations.h"
 #include "game/Crime.h"
 #include "game/CopyHealth.h"
@@ -126,6 +127,7 @@ namespace NpcSync
 			NpcRules::ActionQueue actions;
 			NpcRules::Mode        mode = NpcRules::Mode::kSilent;
 			bool                  mirror = false;  // the hook moves it now
+			std::optional<Protocol::PlayerState> still;  // where it stands while it is something else in its runner's game (Stand)
 			Clock::time_point     nextCellCheck{};  // when a mirrored copy is next checked to be in the cell under it (CellKeep.h)
 			Clock::time_point     nextFarSnap{};    // when a far copy loaded here may next be placed at its runner's (NpcRules::FarSnaps)
 			RE::FormID            actorId = 0;     // the actor that shows it here (0: none)
@@ -521,6 +523,9 @@ namespace NpcSync
 			std::scoped_lock l{ fightLock };
 			fights[a_id] = a_now;
 		}
+
+		std::set<Key> kept;      // Hold
+		std::set<Key> standing;  // Stand
 
 		void ForgetOldFights(Clock::time_point a_now)
 		{
@@ -1003,6 +1008,36 @@ namespace NpcSync
 			a_copy.mirror = false;
 			a_copy.geared = false;
 			a_copy.placeAfter = Clock::now() + RESPAWN_AFTER;
+		}
+
+		// Under copyLock: each of them is mirrored at one place, its own when it began, as if its runner said so all the time.
+		void TendStanding(Clock::time_point a_now)
+		{
+			for (const auto& key : standing) {
+				const auto owner = owners.find(key);
+				if (owner != owners.end() && owner->second != ourId) {
+					copies.try_emplace(key);  // its game may never have sent a state of it
+				}
+			}
+			for (auto& [key, copy] : copies) {
+				const auto actor = standing.contains(key) ? RE::TESForm::LookupByID<RE::Actor>(key.id) : nullptr;
+				if (!actor || !actor->Is3DLoaded() || actor->IsDisabled()) {
+					if (copy.still) {
+						copy.still.reset();
+						copy.buffer.Clear();
+					}
+					continue;
+				}
+				if (!copy.still) {
+					const auto at = Read(actor);
+					if (!at) {
+						continue;
+					}
+					copy.still = Protocol::PlayerState{ .cell = at->cell, .worldspace = at->worldspace, .x = at->x, .y = at->y, .z = at->z, .heading = at->heading };
+				}
+				copy.buffer.Clear();
+				copy.buffer.snapshots.push_back({ a_now, *copy.still });
+			}
 		}
 
 		// A copy blocked to activation: our player can neither talk to it, pickpocket it nor open it (TESObjectREFR::ActivateRef
@@ -1997,6 +2032,7 @@ namespace NpcSync
 			}
 			{
 				std::scoped_lock l{ copyLock };
+				TendStanding(a_now);
 				for (auto it = copies.begin(); it != copies.end();) {
 					auto& [key, copy] = *it;
 					const auto owner = owners.find(key);
@@ -2992,7 +3028,7 @@ namespace NpcSync
 				if (made != ourMade.end() && made->second.rules.phase == MadeRules::Phase::kAsked) {
 					continue;  // granted as it was said (kNpcOwners came before its answer): the answer comes next
 				}
-				if (!loaded.contains(key) && releases.claims.size() < Protocol::MAX_NPC_CLAIMS) {
+				if (!loaded.contains(key) && !kept.contains(key) && releases.claims.size() < Protocol::MAX_NPC_CLAIMS) {
 					// Our spawn our engine deleted (not one of our made NPCs: those end by their kMadeGone): said gone.
 					const bool deleted = made == ourMade.end() && deletedSpawns.contains(key);
 					releases.claims.push_back({ key, deleted ? Protocol::ClaimWhy::kGone : Protocol::ClaimWhy::kRelease });
@@ -3319,6 +3355,7 @@ namespace NpcSync
 			// An enemy of the players struck by the friend turns on them here, as it would on our player (StandInPeace::
 			// TurnOn: the friend's stand-in made its combat target); its blows pass through the stand-in here, and the
 			// friend's game lands them on the friend, once. Counted in `peace` (turnedOn=).
+			Changes::Struck(actor.get());
 			if (!actor->IsDead()) {  // no stand-in of the hitter here: counted in `peace` (turnNoStandIn=)
 				StandInPeace::TurnOn(actor.get(), by);
 			}
@@ -3654,6 +3691,24 @@ namespace NpcSync
 			}
 		}
 		ResetLetGo();
+	}
+
+	void Hold(const Key& a_key, bool a_on)
+	{
+		if (a_on) {
+			kept.insert(a_key);
+		} else {
+			kept.erase(a_key);
+		}
+	}
+
+	void Stand(const Key& a_key, bool a_on)
+	{
+		if (a_on) {
+			standing.insert(a_key);
+		} else {
+			standing.erase(a_key);
+		}
 	}
 
 	void ForgetWorld()

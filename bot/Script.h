@@ -56,7 +56,8 @@
 //                                     (what the owner's game does: ClockRules::AskKeeper), printed each time
 //   askweather WORLD WEATHER [held|once]   its own weather magic, asked of the clock's owner (WeatherAsk; held by default)
 //   endweather                        its held weather magic ended
-//   claim HEX [have|fight|follower|crime|scene]   asks to run that NPC (NpcClaims; fight by default: as a player fighting or talking)
+//   changed HEX on|off     that NPC, which the bot runs, is out of its world, something else in its place (NpcChanged)
+//   claim HEX [have|fight|follower|crime|scene|change]   asks to run that NPC (NpcClaims; fight by default: as a player fighting or talking)
 //   keep HEX BASE          runs that NPC (claim it first), made of BASE, as its game does: it stands beside the bot, whole (its
 //                          states and its health), until it was released or another player got it
 //   ally HEX               that NPC goes with the bot's player, as a follower (kAllies, again every 5 s), until it was released
@@ -229,6 +230,7 @@ namespace BotScript
 		kKnock,
 		kHover,
 		kNpcRace,
+		kChanged,
 		kGetUp,
 		kDown,
 		kHelp,
@@ -655,8 +657,10 @@ namespace BotScript
 					a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kCrime);
 				} else if (why == "scene") {
 					a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kScene);
+				} else if (why == "change") {
+					a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kChange);
 				} else if (why != "fight") {
-					return bad("claim HEX [have|fight|follower|crime|scene]");
+					return bad("claim HEX [have|fight|follower|crime|scene|change]");
 				}
 			}
 		} else if (verb == "hit") {
@@ -838,6 +842,12 @@ namespace BotScript
 			if (n != 2 || !Hex(a_words[1], a.ref) || a.ref == 0 || !Hex(a_words[2], a.item)) {
 				return bad("npcrace HEX RACEHEX|0");
 			}
+		} else if (verb == "changed") {
+			a.verb = Verb::kChanged;
+			if (n != 2 || !Hex(a_words[1], a.ref) || a.ref == 0 || (a_words[2] != "on" && a_words[2] != "off")) {
+				return bad("changed HEX on|off");
+			}
+			a.on = a_words[2] == "on";
 		} else if (verb == "knock") {
 			a.verb = Verb::kKnock;
 			if (n != 1 || (a_words[1] != "push" && a_words[1] != "paralysis")) {
