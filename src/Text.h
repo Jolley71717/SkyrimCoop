@@ -329,6 +329,13 @@ namespace Text
 		return it != english.end() ? std::string{ it->second } : std::string{ a_key };
 	}
 
+	// The English a server sends for a refusal (SENT_TABLE), for the others the same as GetEnglish.
+	[[nodiscard]] inline std::string GetSent(std::string_view a_key)
+	{
+		const auto it = std::ranges::find(SENT_TABLE, a_key, &Entry::key);
+		return it != std::end(SENT_TABLE) ? std::string{ it->text } : GetEnglish(a_key);
+	}
+
 	// The text of a key in the current language: the file's, else the English.
 	[[nodiscard]] inline std::string Get(std::string_view a_key)
 	{
@@ -349,6 +356,11 @@ namespace Text
 	[[nodiscard]] inline std::string FormatEnglish(std::string_view a_key, std::initializer_list<Arg> a_args)
 	{
 		return Expand(GetEnglish(a_key), a_args);
+	}
+
+	[[nodiscard]] inline std::string FormatSent(std::string_view a_key, std::initializer_list<Arg> a_args)
+	{
+		return Expand(GetSent(a_key), a_args);
 	}
 
 	// The placeholders' values when a_text is a_template filled in, or nothing when it is not. Each placeholder takes
@@ -403,7 +415,7 @@ namespace Text
 	}
 
 	// A server's refusal as the joining player reads it. The server's texts are English on the wire (it builds them
-	// from the reject.* keys with FormatEnglish, so any version of the server, or a dedicated one, sends the same);
+	// from the reject.* keys with FormatEnglish or FormatSent, so any version of the server, or a dedicated one, sends the same);
 	// the ones this game knows are shown in its language, and any other text (a changed server's) as it came.
 	[[nodiscard]] inline std::string Reject(std::string_view a_reason)
 	{
@@ -411,7 +423,7 @@ namespace Text
 			if (!entry.key.starts_with("reject.")) {
 				continue;
 			}
-			if (const auto values = Match(entry.text, a_reason)) {
+			if (const auto values = Match(GetSent(entry.key), a_reason)) {
 				return Expand(Get(entry.key), std::span<const Arg>{ *values });
 			}
 		}

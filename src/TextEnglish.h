@@ -22,10 +22,10 @@ namespace Text
 		// joining game shows it in its own language with Text::Reject) ---
 		{ "reject.unreadable", "The join request could not be read." },
 		{ "reject.not_this_mod", "This is not a SkyrimCoop game." },
-		{ "reject.version", "This game runs another version of the mod (protocol {you}, the host has {host}). Both players need the same version." },
+		{ "reject.version", "The mod's versions differ (yours: protocol {you}, the host's: {host}). Both players need the same version." },
 		{ "reject.password", "Wrong password." },
 		{ "reject.banned", "The host has banned you from their games." },
-		{ "reject.host_identity", "Your game has a copy of the host's player file. Close Skyrim, delete SkyrimCoop_player.id from the SKSE folder in Documents/My Games, then start again." },
+		{ "reject.host_identity", "You use a copy of the host's player file. Quit Skyrim and delete SkyrimCoop_player.id (Documents/My Games, SKSE folder)." },
 		{ "reject.full", "The game is full ({n} players)." },
 		{ "reject.mods", "Your mods differ from the host's." },
 		{ "reject.elsewhere", "You joined this game from another running Skyrim." },
@@ -156,7 +156,7 @@ namespace Text
 		{ "menu.apart", "You are in the game's opening, on your own. You meet the others once you are out of Helgen." },
 		{ "apart.still", "Still in the opening: {names}" },
 		{ "apart.out", "{name} is in the shared world now." },
-		{ "room.not_at_menu", "The new game started, but your game was not at its main menu. Go there and choose \"Start my new game\"." },
+		{ "room.not_at_menu", "The new game started without you. Go to the main menu and choose \"Start my new game\"." },
 		{ "value.ready", "Ready" },
 		{ "value.waiting", "Not ready" },
 		{ "value.host", "Host" },
@@ -240,7 +240,7 @@ namespace Text
 
 		// --- What went wrong: shown on the screen and in the menu ---
 		{ "notice.lost", "The connection to the session was lost." },
-		{ "notice.lost_opening", "The host's game has ended, but yours goes on. Keep playing. When the host is back, open the SkyrimCoop menu and choose \"{join}\"." },
+		{ "notice.lost_opening", "The host's game has ended; yours goes on. When the host is back, choose \"{join}\" in the SkyrimCoop menu." },
 		{ "notice.lost_room", "The host has closed the waiting room. When they open it again, choose \"{join}\"." },
 		{ "notice.not_in", "The host could not be reached." },
 		{ "notice.mods", "{player} has other mods than you (different: {n}). The menu's Compare mods page lists them." },
@@ -268,17 +268,17 @@ namespace Text
 		{ "duel.over", "The duel with {player} is over." },
 		{ "duel.others_begin", "{player} and {other} fight a duel." },
 		{ "duel.others_won", "{player} won the duel with {other}." },
-		{ "notice.lost_trying", "The connection to the session was lost. Trying to get back in. You can stop this in the SkyrimCoop menu." },
+		{ "notice.lost_trying", "The connection was lost. Trying to get back in. You can stop this in the SkyrimCoop menu." },
 		{ "notice.not_in_trying", "The host did not answer. Trying again. You can stop this in the SkyrimCoop menu." },
 		{ "notice.steam_down", "Your Steam has lost its connection to Steam's servers. You go back in once Steam is connected again." },
 		{ "notice.steam_back", "Steam is connected again. Trying to get back in." },
-		{ "notice.gave_up", "The session could not be reached again. Join your friend from the SkyrimCoop menu to try once more." },
+		{ "notice.gave_up", "The session could not be reached. To try again, join your friend from the SkyrimCoop menu." },
 		{ "notice.host_closed", "The host has ended the session." },
 		{ "notice.lobby_full", "There is no room left in your friend's game." },
-		{ "notice.world_gone", "You are in another world now, so the lost session is not joined again. Join your friend from the SkyrimCoop menu if you want to." },
+		{ "notice.world_gone", "You are in another world now, so the lost session is not rejoined. You can join from the SkyrimCoop menu." },
 		{ "notice.other_session", "Your friend has started a new session. Join it from the SkyrimCoop menu if you want to." },
 		{ "notice.back", "You are back in the session." },
-		{ "notice.no_welcome", "The host took the connection but never answered. Ask the host to run Skyrim only once, then join again." },
+		{ "notice.no_welcome", "The host's game does not answer. Ask the host to run Skyrim only once, then join again." },
 		{ "notice.second_game", "Skyrim runs twice on this PC: only the first one can use Steam. Close the other." },
 		{ "notice.port", "Hosting failed: is UDP port {port} in use by another program?" },
 		{ "notice.not_saved", "The setting could not be saved. Is SkyrimCoop.ini write-protected?" },
@@ -376,7 +376,7 @@ namespace Text
 		{ "rest.passed", "Time has passed, as everyone agreed (hours: {hours})." },
 		{ "rest.moved", "The time of the session has moved on (hours: {hours})." },
 		{ "rest.taken_back", "Your friends had not agreed. The hours you slept or waited are taken back." },
-		{ "rest.kept", "Not everyone had agreed to the hours you slept or waited. They went past midnight and cannot be taken back." },
+		{ "rest.kept", "Not everyone had agreed to sleep or wait, but the hours went past midnight and cannot be taken back." },
 		{ "rest.line", "{player} asks to sleep or wait. Hours: {hours}. Seconds left: {seconds}." },
 		{ "rest.line_us", "You ask to sleep or wait. Hours: {hours}. Seconds left: {seconds}." },
 		{ "rest.waiting", "Waiting for: {players}" },
@@ -396,9 +396,9 @@ namespace Text
 		{ "talk.another", "another player" },
 
 		// --- Looks (src/net/Session.cpp): what a friend wears or holds is from mods this game doesn't have ---
-		{ "looks.missing", "{player} wears or holds things from mods you don't have ({mods}). You see other things instead." },
+		{ "looks.missing", "{player} uses items from mods you don't have ({mods}). You see other ones." },
 		// --- Quests (src/game/QuestSync.cpp): a notice, a mod's plugin of another version than the session's ---
-		{ "quest.other_version", "Your version of {plugin} differs from the session's. The quests that differ are yours alone." },
+		{ "quest.other_version", "Your {plugin} is another version. Quests that differ are yours alone." },
 		{ "quest.mods_apart", "Quests added by mods are not shared in this session. The log says why." },
 		{ "quest.everyone_moves", "The story takes you along with your friends in {seconds} seconds." },
 		// --- Text chat (src/game/Chat.cpp, MenuModel.h): the menu's chat page (chat.say stands before the line being typed,
@@ -421,5 +421,13 @@ namespace Text
 		{ "follow.back", "{name} follows you again." },
 		// --- an item of ours lying in a session whose place in our own world can't be used ({item}: its name) ---
 		{ "drops.pack", "No place left where it lay: {item} is back in your pack." },
+	};
+
+	// Refusals whose words on the wire are longer than what players read now. A server goes on sending these: a game knows a
+	// refusal by its English, so one with an older version would no longer have it in its player's language. Never change these
+	// words, not even a comma: games already out there look for exactly them.
+	inline constexpr Entry SENT_TABLE[] = {
+		{ "reject.version", "This game runs another version of the mod (protocol {you}, the host has {host}). Both players need the same version." },
+		{ "reject.host_identity", "Your game has a copy of the host's player file. Close Skyrim, delete SkyrimCoop_player.id from the SKSE folder in Documents/My Games, then start again." },
 	};
 }

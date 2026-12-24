@@ -6,7 +6,7 @@ reject.not_this_mod = 这不是 SkyrimCoop 游戏。
 reject.version = 这个游戏使用的是另一个版本的 MOD（协议 {you}，房主为 {host}）。双方需要相同的版本。
 reject.password = 密码错误。
 reject.banned = 主机已禁止你加入其游戏。
-reject.host_identity = 你的游戏里有主机玩家文件的副本。请关闭 Skyrim，删除“文档/My Games”中 SKSE 文件夹里的 SkyrimCoop_player.id，然后重新启动。
+reject.host_identity = 你用的是主机玩家文件的副本。请关闭 Skyrim，删除 SkyrimCoop_player.id（文档/My Games 的 SKSE 文件夹）。
 reject.full = 游戏已满（{n} 名玩家）。
 reject.mods = 你的 MOD 与房主的不同。
 reject.elsewhere = 你已从另一个正在运行的 Skyrim 加入了此游戏。
@@ -217,7 +217,7 @@ set.log.what = 只有在错误报告要求时才选择“详细”。
 
 # --- What went wrong: shown on the screen and in the menu ---
 notice.lost = 与联机的连接已断开。
-notice.lost_opening = 主机的游戏已结束，但你的游戏仍在继续。请继续玩。主机回来后，打开 SkyrimCoop 菜单并选择“{join}”。
+notice.lost_opening = 主机的游戏已结束，你的游戏仍在继续。主机回来后，在 SkyrimCoop 菜单中选择“{join}”。
 notice.lost_room = 主机关闭了等候室。重新打开后，请选择“{join}”。
 notice.not_in = 无法连接到主机。
 notice.mods = {player} 的模组与你不同（不同：{n}）。菜单的“比较模组”页面会列出它们。

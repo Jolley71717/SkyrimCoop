@@ -172,7 +172,7 @@ TEST("password: another version of the mod is told so first, and is asked nothin
 		auto hello = Fixture::MakeHello("Old");
 		hello.version = version;
 		const PeerId peer = version;
-		CHECK(f.Refused(peer, hello) == Text::FormatEnglish("reject.version", { { "you", version }, { "host", Protocol::VERSION } }));
+		CHECK(f.Refused(peer, hello) == Text::FormatSent("reject.version", { { "you", version }, { "host", Protocol::VERSION } }));
 		CHECK(!f.Challenged(peer, std::chrono::milliseconds(50)));
 	}
 }
