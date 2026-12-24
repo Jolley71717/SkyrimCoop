@@ -4,7 +4,7 @@ Scripts that drive two games of Skyrim on the rig: a host PC and a virtual machi
 
 | Script | What it does |
 |---|---|
-| `install.sh` | puts SKSE64, the Address Library, Crash Logger and a build of the plugin into both games (`install.sh undo` takes it out again; `--record <name>` keeps an install's record apart) |
+| `install.sh` | puts SKSE64, the Address Library, Crash Logger and a build of the plugin into both games (`install.sh undo` takes it out again, and refuses, before touching either machine, while a later install with a file in common is still in: the newest is undone first; `--record <name>` keeps an install's record apart) |
 | `firststart.sh` | the ini files the launcher would write on a first run, a window instead of the full screen (`check`, `undo`) |
 | `start.sh` | starts both games through SKSE and waits for the plugin; `--cell <cell>` puts each player there with `coc`; `start.sh stop` closes them: typed by hand it closes ANY Skyrim on both machines, your own too, with what it has not saved (scripts use `stop --ours`, which on the host closes only the game `start.sh` started) |
 | `awards.sh` | no test gives a player an achievement: both games told to keep them out (`keeps awards off`) and asked to say so, at every start, around every step, after every load; a game that does not say it is closed and the run stops |
