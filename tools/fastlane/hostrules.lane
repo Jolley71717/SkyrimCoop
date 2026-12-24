@@ -2,8 +2,9 @@
 # arrow and spell our player takes. Friendly fire off and on, a blow as hard as the friend's game says, the difficulty read
 # from what the same blow then takes, how long a player who is down waits, what of ours reaches the friend, and followers
 # and summons of both, which no rule lets a friend hurt. About five minutes. docs/DESIGN.md, "Host rules" and "Combat".
-#   tools\fastlane\fastlane.ps1 hostrules -GoTo 'cow Tamriel -4 -6'
-# Stand outdoors on flat open ground, nobody near. Our player goes down twice and learns a perk: load the save again after.
+#   tools\fastlane\fastlane.ps1 hostrules
+# Stand anywhere: it jumps to level ground on the plain east of Whiterun (on a slope the friend's places, counted from our
+# player's height, are in the air or the ground, and an arrow from a step away flies past). Our player goes down twice and learns a perk: load the save again after.
 # The friend stands a step north of our player and faces it. Its blow is said to do 20: at difficulty 2 (Adept) the engine
 # takes that as it is from a player with no armor on, at 0 half, at 5 three times (fDiffMultHPToPC...).
 # Gaps: the bot has no health, so that our blow takes it off a real friend is the friend's blow here, seen from their side.
@@ -11,6 +12,16 @@ title the host's rules: friendly fire both ways, companions spared, difficulty, 
 server --host-identity B075
 
 step join
+need game
+dev console cow Tamriel 10 0 -- set-up: walk.lane's clear ground, the plain east of Whiterun, level for a bowshot round
+wait 5
+expect engine 14 3d == 1 60
+dev console 000DC583.disable -- set-up: two enemies who live near
+dev console 000DC584.disable
+place 14 41984 512 -4300 0 -- set-up: our player on it, facing the friend
+set X where 'pos=\((4198[0-9]),' -- where the friend's places are counted from
+set Y where 'pos=\([-0-9.]+,(5[01][0-9]),'
+set Z where 'pos=\([-0-9.]+,[-0-9.]+,(-43[0-9][0-9])\)'
 bot friend --identity B075 --live 1 --relative 1 --at 0,100,0 --face 180 --draw 1 --seconds 900 -- a friend a step away, who hosts
 wait until bot:friend 'welcomed as player ([0-9]+) .a host is in the session' 15 -- the bot is the host
 need game
@@ -100,7 +111,7 @@ need game
 tell bot:friend blows 20 20
 tell bot:friend rules on 45 0
 wait until game 'HostRules: friendlyFire=1 downSeconds=45 difficulty=0 ' 5
-wait 3 -- the flames are out
+wait 3 -- the flames are out, and the friend's hands done with the bow
 dev console player.restoreav health 1000
 tell bot:friend swing
 wait 2
@@ -159,10 +170,17 @@ wait 3
 dev where
 expect reply 'flags=0x[0-9A-Fa-f]*[4-7C-Fc-f]( |$)' -- our hands are out
 set BEFORE 'actions' 'magickaSpent=([0-9.]+)'
+dev drops made 640B5
+expect reply ' here=0 out=' -- no familiar in the world yet
+dev lookat $COPY aim -- set-up: the ground before us, where the friend stands: the spell wants a place to put it
+wait 2
+dev lookat stop
 dev pad trigger r 1 2000
 wait 4
 dev actions
 expect reply 'magickaSpent=(?!$BEFORE\b)[0-9]' -- the spell was cast
+dev drops made 640B5
+expect reply ' here=1 out=' -- and the game itself made the familiar. Red: none came, no word on the mod. Green, and none in the next line: the mod does not know it
 set SUM 'allies' 'ours=(?:$FOL,)?((?!$FOL)[0-9A-F]{8})' -- our summon, as our game has it
 dev console $SUM.setrestrained 1
 dev console $SUM.setav healrate 0
@@ -211,12 +229,12 @@ tell bot:friend rules off 45 2
 wait until bot:friend 'rules friendly fire off down 45 s difficulty 2' 5
 dev console player.restoreav magicka 2000
 wait 3 -- our hands are done with the spell before
-set SPENT 'actions' 'magickaSpent=([0-9.]+)'
+set CASTS 'actions' 'byKind=[^ ]*cast:([0-9]+)' -- its magicka is not asked for: one held on a friend's stand-in takes none
 aim $COPY 10
 dev pad trigger r 1 2500
 wait 4
 dev actions
-expect reply 'magickaSpent=(?!$SPENT\b)[0-9]' -- cast again
+expect reply 'byKind=[^ ]*cast:(?!$CASTS\b)[0-9]' -- cast again
 expect bot:friend none 'helped by player' -- with friendly fire off it is not sent
 
 step friends-summon

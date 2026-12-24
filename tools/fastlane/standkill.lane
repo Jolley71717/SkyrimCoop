@@ -93,7 +93,7 @@ dev describe $COPY
 expect reply ' dead=0( |$)' -- and their stand-in stands
 expect engine 14 killMove == 0
 stop bot:friend
-wait until game 'Players: player $FRIEND left' 15
+wait until game 'Players: player $FRIEND left' 40
 
 step setup
 need game

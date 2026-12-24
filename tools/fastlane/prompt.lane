@@ -1,12 +1,21 @@
 # No Pickpocket or Search prompt over a friend's stand-in, and nothing opened by pressing at it; a person of this game keeps
 # theirs. Two minutes. What the screen shows is not read: the lane reads the game asking for the prompt and being given none.
 #   tools\fastlane\fastlane.ps1 prompt
-# Stand outdoors on flat open ground (`cow Tamriel -4 -6`), no one about, the hands down. Load the save again after: a
+# Stand anywhere, the hands down: it jumps to level ground on the plain east of Whiterun (on a slope a paralysed body rolls off). Load the save again after: a
 # housecarl is placed.
 title a friend's stand-in shows no prompt to a sneaking player, a person of this game does
 
 step setup
 need game
+dev console cow Tamriel 10 0 -- set-up: walk.lane's clear ground, the plain east of Whiterun, level for a bowshot round
+wait 5
+expect engine 14 3d == 1 60
+dev console 000DC583.disable -- set-up: two enemies who live near
+dev console 000DC584.disable
+place 14 41984 512 -4300 0 -- set-up: our player on it, facing the friend
+set X where 'pos=\((4198[0-9]),' -- where the friend's places are counted from
+set Y where 'pos=\([-0-9.]+,(5[01][0-9]),'
+set Z where 'pos=\([-0-9.]+,[-0-9.]+,(-43[0-9][0-9])\)'
 dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
 wait 3
 dev pad button ls 100 -- sneaks
@@ -49,7 +58,10 @@ wait 1
 dev loot
 expect reply 'menu=0{8}' -- nothing opened
 expect engine $COPY knock != 0 30 -- the friend is paralysed and falls
-wait 2
+dev describe $COPY -- for the reader: where the body is as it falls
+wait 3
+dev describe $COPY
+expect reply ' pos=[(]4(1[89]|2[01])[0-9]{2},([4-7][0-9]{2}|8[01][0-9]),-4[0-9]{3}[)]' -- three seconds later it lies within 200 units of its friend (41984, 612). Red: a body that rolls off or falls on level ground, the mod's
 set LYING 'peace' 'promptsHidden=([0-9]+)'
 aim $COPY 10 -- the crosshair on them, lying
 wait 1
