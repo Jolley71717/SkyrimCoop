@@ -80,7 +80,7 @@ It replaces a 90-minute run. Time alone finds little; what goes wrong over hours
 
 An action counts only when the game's own state, its log or the server shows it happened. One that never took effect fails the soak, so a thing that silently stops working is seen. After each cycle everyone leaves, and everything of theirs must be gone from the game's and the server's counters within 30 s. Memory, handles, frame time, save size and the server's memory are then compared from one such moment to the next: they may not keep growing (what the game asks for at each load may, as it does without a session, but no faster). A crash, a hang, an error in the plugin's log or a frame over the limit ends the run at once. The limits, and where each comes from, are in `tools/fastlane/soak-rules.ps1`; how to run and read it is in [FASTLANE.md](FASTLANE.md).
 
-What it does not cover, and what the gate on two real games is for: a second real game's side of things (what the host's world does to a friend's, NPCs handed over between two games, quests), Steam's own network, real key presses, and long play in many places of the world. Growth slower than its limits, or a fault that needs more than 30 minutes or a much older save, can still get past it. A release that changes how the session, saves or stand-ins are kept may be given a longer run (`-Minutes 90`); it is the same soak, with more cycles.
+What it does not cover, and what the gate on two real games is for: a second real game's side of things (what the host's world does to a friend's, NPCs handed over between two games, quests), Steam's own network, real key presses, and long play in many places of the world. Growth slower than its limits, or a fault that needs more than 30 minutes or a much older save, can still get past it. A longer run (`-Minutes 90`) is the same soak with more cycles, and only with the maintainer's yes.
 
 With `-Candidate` it runs only on the candidate's own DLL, and a full pass writes the verdict file, `dist/out/soak-verdict.txt`:
 
@@ -94,17 +94,17 @@ Any failure is fixed on `main`, and a new candidate (`rcN+1`) starts again from 
 
 A bug that crashes the game, harms a save or leaves a player stuck is never shipped as a known issue (S0 in [PLAN.md](PLAN.md)).
 
-## Which number to raise, and which releases soak
+## Which number to raise, and the soak of each release
 
 - A change to the wire protocol (`Protocol::VERSION` in `common/Protocol.h`) or to the session file's layout is always
   a **minor** (or major) version. Players join each other only when their major.minor is the same, so a patch release
   (`X.Y.Z` with Z above 0) must never change either: if `main` holds such a change, the next release is X.Y.0, and a
   fix that can't wait goes out from a short-lived branch off the last tag. The release bumps `set_version` in
   `xmake.lua`.
-- A **patch release** (fixes only, the same protocol and session layout as the release before it) is promoted on its
-  gate alone. A **minor or major release** (new features, a new protocol or session layout) gets the soak as well. The
-  sister project's record is why: its soak caught real bugs only in releases with new features or a new protocol.
-  The maintainer may still decide either way for a given release.
+- **Every release gets one soak**, a patch release (fixes only, the same protocol and session layout as the release
+  before it) as much as a minor or major one: one run of about 30 minutes with real actions, on the candidate's own
+  files. It is not repeated once it has passed. A longer run, a second one or none at all only with the maintainer's
+  yes.
 
 ## Promotion
 
