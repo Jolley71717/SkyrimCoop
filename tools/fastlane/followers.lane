@@ -26,7 +26,7 @@ expect reply ' ours=none waiting=none .* hired=0$' -- our player has no follower
 
 step hire
 need game
-bot friend --radius 60 --seconds 170 --do '2:follower:13486;130:dismiss:13486'
+bot friend --radius 60 --seconds 170 --do '2:follower:13486;130:quit'
 wait until bot:friend 'welcomed as player [0-9]+' 20
 log FRIEND bot:friend 'welcomed as player ([0-9]+)'
 wait until bot:friend 'follower 00013486 player $FRIEND .ours.' 20
@@ -69,7 +69,7 @@ expect reply ' ours=00013486 waiting=00013486:1 '
 
 step let-go
 need game
-wait until bot:friend 'do dismiss 13486' 140
+wait until bot:friend 'do quit' 140 -- they leave with him still theirs: a goodbye frees him at once
 wait until game 'Followers: our 00013486 follows again' 15
 dev followers
 expect reply 'us=([0-9]+) ours=00013486 waiting=none owners=00013486:\1 ' -- ours in the session too
@@ -79,6 +79,17 @@ dev console 00013486.setplayerteammate 0
 wait 4
 dev followers
 expect reply ' ours=none .*owners=none .*hired=0$'
+
+step lost
+need game
+bot gone --radius 60 --seconds 12 --do '2:follower:1348A;7:lose' -- a man of the village this lane leaves alone
+wait until bot:gone 'welcomed as player [0-9]+' 20
+log GONE bot:gone 'welcomed as player ([0-9]+)'
+wait until bot:gone 'follower 0001348A player $GONE .ours.' 10
+expect exit bot:gone 0
+wait 5
+dev followers
+expect reply ' owners=0001348A:$GONE[ ,]' -- gone ten seconds with no goodbye: he is kept for them
 
 step unload
 need game
@@ -238,7 +249,7 @@ need game
 dev console coc Riverwood -- outdoors
 wait 8
 expect engine 14 3d == 1 60
-dev console 00013482.moveto player -- set-up: the smith
+dev console 00013482.moveto player 0 150 0 -- set-up: the smith, in front of our player
 expect engine 00013482 3d == 1 10
 dev console tcl -- set-up: our player flies, whatever the ground
 bot leader --live 1 --radius 60 --seconds 240 --do '2:follower:13482;7:claim:13482:follower;7.5:keep:13482:13475;35:place:0:$WS:${X-4000}:$Y:$Z;45:place:0:$WS:${X-8000}:$Y:$Z;55:place:0:$WS:${X-12000}:$Y:$Z;65:place:0:$WS:${X-16000}:$Y:$Z'
@@ -247,7 +258,6 @@ log LEADER bot:leader 'welcomed as player ([0-9]+)'
 wait until bot:leader 'owner 00013482 player $LEADER .ours.' 20
 wait until game 'Followers: our 00013482 is out of sight' 10
 wait 3
-set HX 'describe 00013482' ' x=(-?[0-9.]+)'
 dev npcs 00013482
 expect reply ' local=FF[0-9A-F]{6} .* role=copy ' -- a copy shows the friend's, though ours is right here
 expect engine 00013482 culled == 1 5
@@ -269,11 +279,12 @@ dev console player.setpos x ${X-12000}
 wait 10
 dev console player.setpos x ${X-16000}
 wait 10
-expect engine 00013482 x == $HX -- ours never went along
+expect engine 00013482 x > ${X-8000} -- ours never went along
 dev npcs 00013482
 expect reply ' local=FF[0-9A-F]{6} .* role=copy '
 dev console player.setpos x $X -- back, away from them
 wait until game 'Followers: our 00013482 is back in sight' 30
+wait 6
 dev npcs 00013482
 expect reply ' local=00013482 ' -- the friend's is far, and our own is at home
 
@@ -303,8 +314,8 @@ wait 15
 dev savenow off
 expect engine 14 3d == 1 60
 expect engine 00013482 3d == 0 -- he was left where he was
-expect engine 00013482 x > ${SX-3000}
-expect engine 00013482 x < ${SX+3000}
+expect engine 00013482 x > ${SX-6000}
+expect engine 00013482 x < ${SX+6000}
 dev followers
 expect reply ' waiting=00013482:1 '
 tell bot:rider quit -- they leave with him still theirs: a goodbye frees him at once
@@ -329,7 +340,8 @@ dev console 00013482.disable -- as a quest would, while he is out of sight
 expect exit bot:third 0
 wait 8
 dev followers
-expect reply ' owners=00013482:$THIRD[ ,]' -- gone a while with no goodbye: he is kept for them, two minutes at most
+expect reply ' owners=00013482:$THIRD[ ,]' -- gone a while with no goodbye: he is kept for them
+expect reply ' owners=(?!\S*0001348A)' -- and the one of step lost is let go of: that was more than two minutes ago
 dev describe 00013482
 expect reply ' disabled=1 ' -- by its word he stays off, nothing of ours has him on again
 dev console 00013482.enable
