@@ -442,10 +442,11 @@ removed at the end, autosaves that were there are put back, and no other save is
 meanwhile: frame times are judged.
 
 Steam is off (`bSteam = false`), except in a release soak: `-Candidate` with the full 30 minutes of everything. That one is
-played with Steam on, as players have it (`bSteam = true`, `bHost = false`). In every run the game must host nothing and be in
-no lobby, looked at as it starts, all the while and at the end; if it ever does, it is closed at once and the run is not judged.
-Achievements are kept from the user in every run (`keeps awards off`), asked again after each load; a game that does not say so
-is not judged.
+played with Steam on, as players have it (`bSteam = true`, `bHost = false`), and with one real game and its own server only (no
+`-Residents`, no `-Server`). In every run the game must host nothing and be in no lobby, looked at as it starts, all the while
+and at the end. If it ever does, it is closed at once and the run is not judged; another run than a release soak is not begun
+with a game that does so already. Achievements are kept from the user in every run (`keeps awards off`), asked again after each
+load and at the end; a game that does not say so is not judged.
 
 Each cycle: two to seven friends join (seven in the first, a full server), six actions are dealt from a shuffled deck of all
 of them, everyone leaves (now and then one with no goodbye), and at the quiet point nothing of theirs may be left.
@@ -456,7 +457,7 @@ of them, everyone leaves (now and then one with no goodbye), and at the quiet po
 | `ride` `swim` `fight` | `mounted`, `swimming`, wolves in combat, with a leave and a rejoin in the middle; the horse without a rider, the wolves dead and gone |
 | `sit` `downleave` `loadleave` | a friend who leaves in a chair (whether it really sits and gets up is said, not judged: its fix comes after 0.3.0), on its knees and on the way down, and as our game goes in and out of the inn; back each time |
 | `spawn` | a friend's spawns copied here, and gone when it takes them away or leaves |
-| `cells` `travel` `door` `talk` | in the inn and back, fast travel and back, those who came along there and those who stayed not; a door moved by each side; a talk by each side (ours asked again for 15 s when the game refuses it: the NPC is busy; the summary counts those refusals and says what the NPC was doing) |
+| `cells` `travel` `door` `talk` | in the inn and back, fast travel and back, those who came along there and those who stayed not; a door moved by each side; a talk by each side (ours asked again for 20 s when the game refuses it: the NPC is busy; the summary counts those refusals and says what the NPC was doing) |
 | `save` | a save (sometimes with a friend in the saddle) and its load: still in the session, all back, no copy out of the save |
 | `down` | our player down and helped up by a friend, a friend down and up |
 | `drops` `loot` | gold dropped and taken both ways, gold into a chest and out |

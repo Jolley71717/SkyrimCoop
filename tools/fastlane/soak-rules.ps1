@@ -156,10 +156,22 @@ function Get-ClockKeeper([string]$serverLog) {
 # bits; seen in a game at sit=2, and a second use once they sat opened the talk). What cannot be read is not such a state.
 function Test-SeatMoving([string]$sit) { return $sit -match '^[124568]$' }
 
-# Whether a run is a release soak: 30 minutes of everything on a candidate, nothing planted, nothing let off. Only this one is
+# People who never answer our player's use, whatever they do, in no session as in one: Embry in the Sleeping Giant Inn, used at
+# rest 17 times over eight visits. A talk with one shows nothing, so the first of the others is taken; '' when there is none.
+$SOAK_SILENT = '0003550C'
+function Select-Talker([string[]]$picks) {
+	foreach ($p in $picks) { $id = [regex]::Match($p, '\bref=([0-9A-F]{8})\b').Groups[1].Value; if ($id -and $SOAK_SILENT -notcontains $id) { return $id } }
+	return ''
+}
+
+# The dev channel's own words for no answer (lib.ps1, Ask-Dev; the game's, when its main thread does not take a command).
+$SOAK_NO_ANSWER = 'error: timed out|the dev channel closed|the dev channel did not answer|error: the dev channel, opening'
+
+# Whether a run is a release soak: 30 minutes of everything on a candidate, with one real game (another one's Steam and
+# achievements would be asked by nobody) and a server of its own, nothing planted, nothing let off. Only this one is
 # played with Steam on, as players have it; every other run of soak.ps1 is with a game that leaves Steam alone.
-function Test-ReleaseSoak([string]$candidate, [double]$minutes, $only, [string]$plant, [bool]$countUnfreed) {
-	return ([bool]$candidate -and $minutes -ge 30 -and -not $only -and -not $plant -and -not $countUnfreed)
+function Test-ReleaseSoak([string]$candidate, [double]$minutes, $only, [string]$plant, [bool]$countUnfreed, [int]$residents = 0, [string]$server = '') {
+	return (-not $residents -and -not $server -and [bool]$candidate -and $minutes -ge 30 -and -not $only -and -not $plant -and -not $countUnfreed)
 }
 
 # What in the game's log, or in its `status`, says that the user's friends could see or enter it: hosting of any kind, a lobby

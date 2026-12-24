@@ -107,7 +107,7 @@ function Stop-Soak([string]$what) {
 $limit = ''; $limitIs = ''
 function Stop-Limit([string]$what, [string]$is = "this PC's limit") { $script:limit = $what; $script:limitIs = $is; Note "NOT JUDGED  $what"; throw 'soak: stopped' }
 # What no test may do to the user (lib.ps1): the game open to their Steam friends, or an achievement.
-$release = Test-ReleaseSoak $Candidate $Minutes $Only $Plant $CountUnfreed
+$release = Test-ReleaseSoak $Candidate $Minutes $Only $Plant $CountUnfreed $Residents $Server
 $steam = @{ On = $release; Looks = 0; Ended = $false }; $awards = @{ Read = 0; Last = 'not asked' }
 # Closes a game that is open to friends, at once: no goodbye, nothing more is asked of it.
 function Close-Open([string]$why) {
@@ -121,10 +121,14 @@ function Test-Open([string]$log, $status) {
 	$why = Get-SteamOpen $log $status; $steam.Looks++
 	if ($why) { Close-Open $why; throw 'soak: stopped' }
 }
+# A game that is gone or hangs is the mod's fault, not an answer about achievements: `status` judges that (Ask), and one more
+# time when the question itself got no answer.
 function Test-Awards {
+	[void](Look 'status')
 	$no = Get-AwardsFault $false | Select-Object -Last 1
+	if ($no -match $SOAK_NO_ANSWER) { [void](Look 'status'); $no = Get-AwardsFault $false | Select-Object -Last 1 }
 	if ($no) { Stop-Limit $no 'achievements were not kept from the user' }
-	$awards.Read++
+	$awards.Read++; $awards.Last = 'kept'
 }
 # Why a release soak may not begin with this game, or '': Steam is on, nothing is hosted, no lobby, and achievements are kept off.
 # The one exception to Get-GuardFault, which every other run asks instead.
@@ -133,7 +137,9 @@ function Get-ReleaseFault {
 	if ($gameLog -like 'error*') { return "the game's log cannot be found ($gameLog)" }
 	$status = Dev 'status'; $till = (Get-Date).AddSeconds(15)
 	do { [void](Dev 'log flush'); $text = Read-Text $gameLog; if ($text -match 'Steam: ready \(') { break }; Start-Sleep -Milliseconds 500 } while ((Get-Date) -lt $till)
-	$current = 'the first look'
+	$current = 'the first look'; $till = (Get-Date).AddSeconds(15)
+	while ($status -like 'error*' -and (Get-Date) -lt $till) { Start-Sleep -Milliseconds 500; $status = Dev 'status' }
+	if ($status -like 'error*') { return "the game does not say its status, so whether it is open to the user's Steam friends is not known: $status" }
 	$open = Get-SteamOpen $text $status; $steam.Looks++
 	if ($open) { Close-Open $open; return $limit }
 	if ($text -notmatch 'Steam: ready \(') { return "a release soak is played with Steam on, and the game's log does not say 'Steam: ready'" }
@@ -199,6 +205,7 @@ function Ask-Deed([string]$command) { if ($Plant -eq 'deaf') { Note "  not done 
 # frame; many ticks between them is this script having been busy, not the game.
 function Read-Frame {
 	$status = Look 'status'
+	if ($status -like 'error*') { Stop-Soak "the game did not say its status during $current`: $status" }
 	Test-Open '' $status
 	$ticks = Field $status 'ticks'
 	$now = $clock.Elapsed.TotalMilliseconds
@@ -668,7 +675,8 @@ $DO.talk = { param($f, $rng)
 	if (-not (Enter-Inn)) { return 'missed' }
 	Set-Beside $f $false
 	[void](Pump 3)
-	$npc = [regex]::Match((Ask 'talk pick'), '\b[0-9A-F]{8}\b').Value
+	$first = Ask 'talk pick'
+	$npc = Select-Talker @($first; for ($k = 1; $k -lt [int](Number $first 'of'); $k++) { Look "talk pick $k" })
 	if (-not $npc) { Go-Home; Set-Beside $f; return 'skipped' }
 	$id = Get-Id $f
 	Tell $f "talk $npc"
@@ -1093,8 +1101,19 @@ try {
 		if (-not $game.HasExited) {
 			$current = 'the end'; $status = Dev 'status'
 			if ($status -like 'error*') { $status = $null }  # a game that does not answer: its log alone, and the end is not looked at
-			$open = Get-SteamOpen (Read-Text $gameLog $gameLogAt) $status; $steam.Looks++
-			if ($open) { Close-Open $open } else { $steam.Ended = $null -ne $status; $awards.Last = Dev 'keeps awards off' }
+			# a release soak's log from its first line: what came between the first look and the run's own reading counts too
+			$open = Get-SteamOpen (Read-Text $gameLog $(if ($steam.On) { 0 } else { $gameLogAt })) $status; $steam.Looks++
+			if ($open) { Close-Open $open } elseif ($null -ne $status) {
+				$steam.Ended = $true
+				# a load after the last look at the log (a death's) is judged by this one too
+				$no = Get-AwardsFault $false | Select-Object -Last 1
+				if (-not $no) { $awards.Read++; $awards.Last = 'kept' }
+				elseif ($no -match $SOAK_NO_ANSWER) { $awards.Last = 'no answer'; Start-Sleep -Milliseconds 1500; if (-not $game.HasExited) { Fault "the game no longer answers at the end: $no" } }
+				else {
+					$awards.Last = 'not kept'
+					if (-not $limit) { $limit = "$no, during the end"; $limitIs = 'achievements were not kept from the user'; Note "NOT JUDGED  $limit" 'Red' }
+				}
+			}
 		}
 		if ($game.HasExited -and -not $limit -and "$faults" -notmatch 'the game (ended|no longer)') { Fault "the game was down at the end (exit code $($game.ExitCode))" }
 		if ($serverUp -and $serverChild.Process.HasExited -and "$faults" -notmatch 'the server ended') { Fault "the server was down at the end (exit code $($serverChild.Process.ExitCode))" }
@@ -1122,8 +1141,9 @@ try {
 
 # ---- the verdict ----------------------------------------------------------------------------------------------------------------------
 $full = $Minutes -ge 30 -and -not $Only -and -not $Plant -and -not $CountUnfreed
-Note "Steam: $(if ($steam.On) { 'on' } else { 'left alone' }); looked at $($steam.Looks) times$(if ($steam.Ended) { ', the end among them: hosted nothing, in no lobby' }); achievements kept from the user, asked $($awards.Read) times, after each load too; the last answer: $($awards.Last)"
+Note "Steam: $(if ($steam.On) { 'on' } else { 'left alone' }); looked at $($steam.Looks) times$(if ($steam.Ended) { ', the end among them: hosted nothing, in no lobby' }); achievements kept from the user, asked $($awards.Read) times, after each load and at the end; the last answer: $($awards.Last)"
 if (-not $steam.Ended -and -not $limit -and -not $faults.Count) { Fault 'whether the game was open to Steam friends was not looked at as the run ended' }
+if ($awards.Last -ne 'kept' -and -not $limit -and -not $faults.Count) { Fault 'whether achievements were kept from the user was not said as the run ended' }
 if (-not $CountUnfreed) { $shouldCount['stand-ins not freed'] = $true; if ($tally['drops'] -and $tally['drops'].Landed) { $shouldCount['items not freed'] = $true } }
 Note "looked at: $($looked.LogLines) lines of the game's log, $($looked.Frames) frames, $($quiet.Count) quiet points"
 if (-not $limit -and ($looked.LogLines -eq 0 -or $looked.Frames -eq 0 -or $quiet.Count -eq 0)) { Fault 'a check had nothing to look at (above): the run proves nothing' }
@@ -1186,7 +1206,8 @@ if ($limit) {
 	exit 2
 }
 Write-Host "soak: PASS$(if (-not $full) { ' (a short or partial run: not a release soak)' }), seed $Seed, logs in $logDir" -ForegroundColor Green
-if ($Candidate -and $full) {
+if ($Candidate -and $full -and -not $release) { Write-Host 'no verdict written: a release soak is one real game with a server of its own (no -Residents, no -Server)' }
+if ($release) {
 	$verdict = Join-Path (Split-Path (Resolve-Path $Candidate) -Parent) 'soak-verdict.txt'
 	Set-Content $verdict "commit=$($manifest['commit'])", "dll_sha256=$($manifest['dll_sha256'])", 'verdict=PASS', "seed=$Seed", "minutes=$Minutes" -Encoding ascii
 	Write-Host "verdict written: $verdict"

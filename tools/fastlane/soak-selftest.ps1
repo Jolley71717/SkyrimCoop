@@ -44,7 +44,7 @@ public class FakeSoakGame
 	int talks, uses, looks, slip; bool talkOpen;  // the inn's one NPC, and our player's talk with it
 	int saveCount, joins, loads;
 	double nextLeak;
-	bool planted, left;
+	bool planted, left; int said, seen;  // said: how often it was asked its status since the first friend came
 
 	public FakeSoakGame(string plant, string work, string botExe)
 	{
@@ -184,8 +184,12 @@ public class FakeSoakGame
 		if (plant != "unfreed" && plant != "keeps") freed = joins;
 		leaving = (plant == "renamed" ? "going=" : "leaving=") + graves + " (disabled=0 deleted=" + graves + " held=0)";
 		switch (w[0]) {
-		case "status": return "skyrimcoop protocol=46 ticks=" + (plant == "frozen" ? 5 : Ticks - tickLost) + " frameHook=on offThread=0 postedMost=1 hosting=0 lobby=" + ((plant == "lobby" || plant == "onlobby") && joins > 0 || plant == "onendlobby" && left ? "1" : "0") + " members=0";
-		case "where": return (place == "inn" ? "cell=000133C6 world=00000000" : "cell=00009732 world=0000003C") + " pos=(1000,2000,-50) heading=0 menus=HUD_Menu";
+		case "status":
+			if (plant == "onstatus" && joins > 0 && ++said < 4 && said != 2) return "error: timed out waiting for the main thread";
+			return "skyrimcoop protocol=46 ticks=" + (plant == "frozen" ? 5 : Ticks - tickLost) + " frameHook=on offThread=0 postedMost=1 hosting=0 lobby=" + ((plant == "lobby" || plant == "onlobby") && joins > 0 || plant == "onendlobby" && left ? "1" : "0") + " members=0";
+		case "where":
+			if (plant == "onearly" && ++seen == 1) Log("I", "Steam: hosting lobby 5");  // after the first look, before the run reads the log
+			return (place == "inn" ? "cell=000133C6 world=00000000" : "cell=00009732 world=0000003C") + " pos=(1000,2000,-50) heading=0 menus=HUD_Menu";
 		case "talk":
 			if (w.Length > 1) return "ref=0001347A dist=300 of=1";
 			return "talks=" + talks + " menu=" + (talkOpen ? 1 : 0);
@@ -218,7 +222,9 @@ public class FakeSoakGame
 			Log("I", "Session: said hello (3 plugins, load order 1234ABCD)");
 			return "joining role=friend connection=connecting";
 		case "standins": return "players=" + count + " standins=" + count + " " + leaving + " lost=0 detachedNow=0 detachedBack=0";
-		case "keeps": return plant == "awards" || (plant == "awardsload" && loads > 0) ? "awards=on asked=0 exit=0 stopped=0" : "awards=off asked=1 exit=1 stopped=0";
+		case "keeps":
+			if (plant == "loaddies" && loads > 0) { bot.Kill(); Environment.Exit(3); }
+			return plant == "awards" || plant == "onendawards" && left || (plant == "awardsload" && loads > 0) ? "awards=on asked=0 exit=0 stopped=0" : "awards=off asked=1 exit=1 stopped=0";
 		case "collect": return plant == "keeps" ? "error: unknown command collect" : "actors: given=" + (plant == "ungiven" ? 0 : joins) + " freed=0 waiting=0 | items: given=0 freed=0 waiting=0 | markers: given=0 freed=0 waiting=0";
 		case "strays": return "strays=0 standins=" + count + " held=0 presetActors=" + count;
 		case "refs": return "installed=1 book=0 outstanding=0 pending=0 held=0";
@@ -294,6 +300,8 @@ $went = "`r`nserver: player 1 left (disconnected)`r`nserver: the 21 NPC(s) playe
 $word = "`r`nserver: player 1 does not keep the session's clock (player 9 does): its clock is not passed on"
 Check 'an NPC is on the way into a seat or out of it, or at rest' (-not (@('1', '2', '4', '5', '6', '8') | Where-Object { -not (Test-SeatMoving $_) }) -and -not (@('0', '3', '7', '', 'none') | Where-Object { Test-SeatMoving $_ }))
 Check 'only the full run on a candidate is a release soak' ((Test-ReleaseSoak 'x.txt' 30 @() '' $false) -and -not (Test-ReleaseSoak '' 30 @() '' $false) -and -not (Test-ReleaseSoak 'x.txt' 29 @() '' $false) -and -not (Test-ReleaseSoak 'x.txt' 30 @('talk') '' $false) -and -not (Test-ReleaseSoak 'x.txt' 30 @() 'deaf' $false) -and -not (Test-ReleaseSoak 'x.txt' 30 @() '' $true))
+Check 'a run with another real game, or on a server of another PC, is not' (-not (Test-ReleaseSoak 'x.txt' 30 @() '' $false 1) -and -not (Test-ReleaseSoak 'x.txt' 30 @() '' $false 0 'host:7777') -and (Test-ReleaseSoak 'x.txt' 30 @() '' $false 0 ''))
+Check 'one who never answers is not talked with: the next is, or nobody' ((Select-Talker @('ref=0003550C dist=90 of=2', 'ref=0001347A dist=300 of=2')) -eq '0001347A' -and (Select-Talker @('ref=0003550C dist=90 of=1')) -eq '' -and (Select-Talker @('none', '')) -eq '')
 $ours = "[1] [1] [I] Steam: ready (someone); flat path`n[1] [1] [I] Session: joining an address over UDP`n[1] [1] [I] Steam: left alone (bSteam = false)"
 Check 'Steam ready, or left alone, and a session over UDP are not open to friends' (-not (Get-SteamOpen $ours 'ticks=1 hosting=0 lobby=0 members=0') -and -not (Get-SteamOpen $ours))
 Check 'hosting, a lobby, an invite, and a status that does not say are' (-not (@('Session: hosting (this PC alone, up to 8 players)', 'Session: joining the host X through Steam', 'Steam: asking for a lobby', 'Steam: joined lobby 1', 'First test: asked Steam for a friends-only lobby') | Where-Object { -not (Get-SteamOpen "$ours`n[1] [1] [I] $_") }) -and -not (@('hosting=1 lobby=0', 'hosting=0 lobby=5', 'ticks=1', '') | Where-Object { -not (Get-SteamOpen $ours $_) }))
@@ -379,11 +387,15 @@ if (-not $Quick) {
 		$wasOpen = 'soak: NOT JUDGED, the game was open to Steam friends', 'was closed at once'
 		Test-Run 'Steam on as in a release soak, nothing hosted: PASS, looked at to the end and after each load' 'on' 1 'rejoin,save' 0 @('soak: PASS', 'a release soak: Steam is on; the game hosts nothing', 'Steam: on; looked at \d{2,} times, the end among them: hosted nothing, in no lobby; achievements kept from the user, asked ([3-9]|\d{2,}) times') 2
 		Test-Run 'Steam on and hosting as it starts: the game is closed, nothing played' 'onhosts' 1 'rejoin' 2 @('soak: NOT JUDGED, nothing was played: the game was open to the user.s Steam friends during the first look, and was closed at once')
-		Test-Run 'Steam on and a lobby in the middle: the game is closed, not judged' 'onlobby' 1 'rejoin' 2 ($wasOpen + 'hosting=0 lobby=1')
+		Test-Run 'Steam on and a lobby in the middle: the game is closed, not judged' 'onlobby' 1 'rejoin' 2 ($wasOpen + 'hosting=0 lobby=1', 'Steam friends during (?!the end)')
 		Test-Run 'Steam on and a lobby only at the end: the game is closed, not judged' 'onendlobby' 0.3 'rejoin' 2 ($wasOpen + 'during the end') 1
-		Test-Run 'Steam left alone and a lobby all the same: the game is closed, not judged' 'lobby' 1 'rejoin' 2 ($wasOpen + 'hosting=0 lobby=1')
+		Test-Run 'Steam left alone and a lobby all the same: the game is closed, not judged' 'lobby' 1 'rejoin' 2 ($wasOpen + 'hosting=0 lobby=1', 'Steam friends during (?!the end)')
 		Test-Run 'the log says hosting though the status does not: the game is closed, not judged' 'hosts' 1 'session' 2 ($wasOpen + 'its log says .*Session: hosting') 1
-		Test-Run 'achievements open again after a load: not judged' 'awardsload' 1 'save' 2 @('soak: NOT JUDGED, achievements were not kept from the user', 'awards=on asked=0 exit=0') 1
+		Test-Run 'Steam on and a lobby made and left before the run reads the log: the game is closed at the end, not judged' 'onearly' 0.3 'rejoin' 2 ($wasOpen + 'during the end', 'hosting lobby 5') 1
+		Test-Run 'a status that is not said: FAIL, and nobody says the game was open' 'onstatus' 0.3 'rejoin' 1 @('the game did not say its status during') 1
+		Test-Run 'achievements open only at the end: not judged' 'onendawards' 0.3 'rejoin' 2 @('soak: NOT JUDGED, achievements were not kept from the user', 'awards=on asked=0 exit=0', 'during the end') 1
+		Test-Run 'a game that dies as its achievements are asked after a load: FAIL, not "not judged"' 'loaddies' 1 'save' 1 @('the game ended by itself') 1
+		Test-Run 'achievements open again after a load: not judged' 'awardsload' 1 'save' 2 @('soak: NOT JUDGED, achievements were not kept from the user', "awards=on asked=0 exit=0.*exit=1'\s*[\r\n]") 1
 		Test-Run 'a planted leak of memory: FAIL' 'leak' 3.5 'rejoin,weather' 1 @('FAIL  memory in use')
 		Test-Run 'more asked for at each load than the plain game does: FAIL' 'loadleak' 3 'save' 1 @('FAIL  memory asked for') 1
 		Test-Run 'nearly nothing left for the game to ask for: the run ends' 'none' 1 'rejoin' 2 @('soak: NOT JUDGED, this PC.s limit', 'Windows has only 1000 MB left') 1 'commit'
