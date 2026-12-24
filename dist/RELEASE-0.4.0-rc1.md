@@ -90,6 +90,6 @@ Known issues:
 
 How it was tested: TO BE WRITTEN FROM THE LAST TURNS, before this is committed for the candidate.
 
-Some things rest on automatic tests alone and haven't been seen in a game: that a friend's blows spare your follower and your summoned creature, the mod's own rule against a kill move on a friend's character (the game tried none in our tests), and that a friend who lies or kneels shows no "Pickpocket" prompt. Hiring a follower by talking to them and travelling with them hasn't been played either.
+Some things rest on automatic tests alone and haven't been seen in a game: that a friend's blows spare your follower and your summoned creature, the mod's own rule against a kill move on a friend's character (the game tried none in our tests), that a friend who lies or kneels shows no "Pickpocket" prompt, and that a character your friend's game runs is gone from their game too when you change them with a staff like the Wabbajack. Hiring a follower by talking to them and travelling with them hasn't been played either.
 
 Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach the bug report file (F1 > About > Write a bug report). Read it before you post it.
