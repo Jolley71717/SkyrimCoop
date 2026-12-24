@@ -308,8 +308,8 @@ namespace NpcSync
 		// written by TendCopies when the copies change). Far above any scene's; past it, the rest are not judged (said once).
 		constexpr std::size_t                                                                           MAX_COPY_IDS = 512;
 		PeaceRules::IdSet<MAX_COPY_IDS>                                                                 othersCopyIds;
-		PeaceRules::IdSet<MAX_COPY_IDS>                                                                 placedCopyIds;  // of them, the copies placed for NPCs of the load order (NpcRules::WhoShows)
-		// This thread places a copy for an NPC of the load order: its base, and whether the scripts of that base were kept off
+		PeaceRules::IdSet<MAX_COPY_IDS>                                                                 placedCopyIds;  // of them, the copies placed for NPCs of the load order (NpcRules::WhoShows) and the bodies placed again (Copy::asBody)
+		// This thread places a copy for an NPC of the load order, or a body again: its base, and whether the scripts of that base were kept off
 		// it yet (ScriptsHook).
 		struct Placing
 		{
@@ -2405,7 +2405,11 @@ namespace NpcSync
 							copy.bodyLies.reset();
 						} else {
 							copy.bodyLies.reset();
-							copy.asBody = copy.asBody && copy.bodyBack;  // it lives: its next death is one
+							// It lives, raised before it was killed here or after: its next death is one, and counts.
+							if (const auto told = health.find(key); told != health.end() && !told->second.RunnerDead()) {
+								copy.bodyBack = false;
+							}
+							copy.asBody = copy.asBody && copy.bodyBack;
 							// Raised (TendCopyHealth's kRevive blocks it at once; this catches any other way back to life).
 							if (held && held->GetFormID() == copy.actorId && !held->IsDeleted() && NpcRules::BlocksAgain(copy.opened, held->IsDead())) {
 								BlockActivation(held.get());
@@ -2708,7 +2712,7 @@ namespace NpcSync
 						}
 						// The game took another way than the one read: its story's scripts may be on it. Out, and no more of them.
 						scriptsHooked = false;
-						logs::error("NPCs: the copy of {} was made without the scripts hook seeing it: taken out, and no friend's NPC whose own is elsewhere here is shown from now on",
+						logs::error("NPCs: the copy of {} was made without the scripts hook seeing it: taken out, and no friend's NPC whose own is elsewhere here is shown from now on, nor any body placed again",
 							KeyText(job.key));
 						continue;
 					}
@@ -3009,7 +3013,8 @@ namespace NpcSync
 			return nullptr;
 		}
 
-		// The kill of a copy placed for an NPC of the load order (NpcRules::WhoShows): our own dies of the same death when it
+		// The kill of a body placed again (Copy::asBody), which died and counted before; or of a copy placed for an NPC of the load
+		// order (NpcRules::WhoShows): our own dies of the same death when it
 		// loads, and that is the one that counts, for the dead of its base (+1A4A30, KillImpl's last step but the scripts', of
 		// the leveled creature's base or its own) and for the Story Manager's kill event (a_sendEvent), as without a copy.
 		void KillPlaced(RE::Actor* a_this, RE::Actor* a_attacker, float a_damage, bool a_ragdollInstant)

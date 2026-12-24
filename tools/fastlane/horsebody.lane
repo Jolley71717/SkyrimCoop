@@ -47,13 +47,16 @@ need game
 wait until game 'the copy $AGAIN of player .* (taken away|was gone from our world already) \(deleted in its runner.s game' 130 -- its friend's game deleted it
 stop bot:friend
 
-step load
+step save
 need game
 bot second --relative 1 --at 0,200,0 --speed 0 --seconds 120 --do 2:spawn:68D6E;10:died:spawn
 wait until game 'the copy [0-9A-F]{8} of player [0-9]+.s spawn [0-9A-F]{8} lies dead here' 30
 dev console save SkyrimCoopLaneHorse
 wait until game 'the body of player [0-9]+.s spawn [0-9A-F]{8} placed again where it lay' 20
 wait 3
+
+step load
+need game
 dev console load SkyrimCoopLaneHorse
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60

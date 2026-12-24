@@ -2238,11 +2238,89 @@ TEST("loot spawn book: a spawn some move of which is not held is known, till it 
 TEST("loot waiting: what waited for a copy that is no more is forgotten, another holder's not")
 {
 	Waiting waiting;
-	waiting.Add(Numbered(Take(0xA, 0xF, 1), 1, 2), T0);
-	waiting.Add(Numbered(Take(0xB, 0xF, 1), 2, 2), T0);
-	waiting.Forget(0xA);
-	CHECK(!waiting.Has(0xA));
-	CHECK(waiting.Has(0xB));
+	const std::pair<std::uint32_t, std::uint32_t> spawn{ 0xFF000D80u, 1u };
+	waiting.Add(Numbered(Take(0xA, 0xF, 1), 1, 2), T0, { spawn, 0x100 });
+	waiting.Add(Numbered(Take(0xA, 0xF, 1), 2, 2), T0, { { 0xFF000D81u, 1u }, 0x200 });  // another spawn's copy, under the same id
+	waiting.Add(Numbered(Take(0xB, 0xF, 1), 3, 2), T0);
+	waiting.Forget(spawn);
+	CHECK(waiting.Size() == 2u);
+	std::vector<std::uint32_t> saved;
+	waiting.ForEach([&](const LootEntry& a_move) { saved.push_back(a_move.number); });
+	CHECK((saved == std::vector<std::uint32_t>{ 3 }));  // a copy is in no save, nor what waits for it
+}
+
+TEST("loot waiting: two friends' spawns whose copies swap ids while their moves wait: each body gets its own, once, whichever is placed first")
+{
+	using Key = LootRules::SpawnBook::Key;
+	using Copy = LootRules::SpawnBook::Copy;
+	constexpr std::uint32_t X = 0xFF000D01, Z = 0xFF000D02;
+	const Key               a{ 0xFF000A00u, 1u };
+	const Key               b{ 0xFF000B00u, 1u };
+	for (const bool aFirst : { false, true }) {
+		LootRules::SpawnBook                              book;
+		Waiting                                           waiting;
+		std::map<std::uint32_t, std::uint32_t>            handles;  // id -> handle, of the copies there are
+		std::map<std::uint32_t, std::vector<std::uint32_t>> made;  // handle -> the moves made on it
+		bool                                              dead = false;
+		const auto                                        shown = [&](const Key& a_key, const Copy& a_copy) {
+			const auto before = book.placedAgain;
+			const auto moves = book.Sync(a_key, a_copy);
+			if (book.placedAgain != before) {
+				waiting.Forget(a_key);
+			}
+			for (auto move : moves) {
+				move.holderId = a_copy.id;
+				waiting.Add(move, T0, { a_key, a_copy.handle });
+			}
+		};
+		const auto retry = [&] {
+			waiting.Retry(
+				T0, [&](const LootEntry& a_move) {
+					if (!handles.contains(a_move.holderId)) {
+						return Verdict::kSkip;  // (as the game's side: no such reference)
+					}
+					if (!dead) {
+						return Verdict::kDead;
+					}
+					made[handles[a_move.holderId]].push_back(a_move.number);
+					return Verdict::kMake; },
+				[&](std::uint32_t a_id) { return handles.contains(a_id) ? handles[a_id] : 0u; });
+		};
+		const auto move = [](const Key& a_key, std::uint32_t a_number) {
+			return LootEntry{ .number = a_number, .playerId = 2, .holderId = a_key.first, .itemId = 0xF, .count = 1, .spawner = a_key.second, .kind = LootEntry::kTake };
+		};
+		handles = { { X, 0x10 }, { Z, 0x20 } };
+		REQUIRE(book.Add(move(a, 1), {}));
+		REQUIRE(book.Add(move(a, 2), {}));
+		REQUIRE(book.Add(move(b, 3), {}));
+		shown(a, { X, 0x10 });
+		shown(b, { Z, 0x20 });
+		retry();
+		CHECK(waiting.Size() == 3u);
+		// The save took both out. One is placed, under the other's old id; a few ticks later the other.
+		handles.clear();
+		if (aFirst) {
+			handles[Z] = 0x30;
+			shown(a, { Z, 0x30 });
+			retry();
+			handles[X] = 0x40;
+			shown(b, { X, 0x40 });
+		} else {
+			handles[X] = 0x40;
+			shown(b, { X, 0x40 });
+			retry();
+			handles[Z] = 0x30;
+			shown(a, { Z, 0x30 });
+		}
+		retry();
+		CHECK(made.empty());
+		dead = true;
+		retry();
+		CHECK((made[0x30] == std::vector<std::uint32_t>{ 1, 2 }));
+		CHECK((made[0x40] == std::vector<std::uint32_t>{ 3 }));
+		CHECK(made.size() == 2u);
+		CHECK(waiting.Size() == 0u);
+	}
 }
 
 // ---- our moves on their way, in the save itself ----

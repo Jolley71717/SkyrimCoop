@@ -587,17 +587,17 @@ namespace LootSync
 		}
 
 		// A move to make: now, or after the ones for its holder that wait already.
-		void MakeOrWait(const LootEntry& a_move, Clock::time_point a_now)
+		void MakeOrWait(const LootEntry& a_move, Clock::time_point a_now, const LootRules::Waiting::For& a_for = {})
 		{
 			if (waiting.Has(a_move.holderId) || !LocalPlayer::InWorld()) {
-				waiting.Add(a_move, a_now);
+				waiting.Add(a_move, a_now, a_for);
 				++counts.waited;
 				return;
 			}
 			switch (Make(a_move)) {
 			case LootRules::Verdict::kWait:
 			case LootRules::Verdict::kDead:
-				waiting.Add(a_move, a_now);
+				waiting.Add(a_move, a_now, a_for);
 				++counts.waited;
 				break;
 			default:
@@ -618,15 +618,14 @@ namespace LootSync
 			const auto again0 = spawnBook.placedAgain;
 			const auto copy = AsCopy(a_actor);
 			const auto a_copy = copy.id;
-			const auto before = spawnBook.On(a_key);
 			const auto moves = spawnBook.Sync(a_key, copy);
 			if (spawnBook.placedAgain != again0) {
-				waiting.Forget(before.id);  // what waited for the copy before is among the moves given now: never made twice, nor on whoever has its id next
+				waiting.Forget(a_key);  // what waited for the copy before is among the moves given now: never made twice
 			}
 			for (auto move : moves) {
 				move.holderId = a_copy;
 				move.spawner = 0;
-				MakeOrWait(move, a_now);
+				MakeOrWait(move, a_now, { .spawn = a_key, .handle = copy.handle });
 			}
 			if (spawnBook.placedAgain != again0) {
 				logs::info("Loot: our copy {:08X} of player {}'s spawn {:08X} is placed anew: its {} move(s) made on it again", a_copy, a_key.second, a_key.first, moves.size());
@@ -951,7 +950,10 @@ namespace LootSync
 			const bool shut = menuShut.exchange(false);
 			if (waiting.Size() != 0 && (now >= nextRetry || shut)) {
 				nextRetry = now + RETRY_EVERY;
-				waiting.Retry(now, [](const LootEntry& a_move) { return Make(a_move); });
+				waiting.Retry(now, [](const LootEntry& a_move) { return Make(a_move); }, [](std::uint32_t a_id) {
+					const auto ref = Find(a_id);
+					return ref ? ref->GetHandle().native_handle() : 0u;
+				});
 			}
 		}
 		for (auto& packet : packets) {
@@ -978,10 +980,12 @@ namespace LootSync
 					taken.Took(move.holderId, move.itemId, true);
 				} else if (friendsSpawn) {
 					// With no copy of the spawn shown now: made on the one placed next.
+					const LootRules::SpawnBook::Key spawn{ a_heard.holderId, a_heard.spawner };
+					const auto                      actor = move.holderId != 0 ? RE::TESForm::LookupByID<RE::Actor>(move.holderId) : nullptr;
 					if (spawnBook.Add(a_heard, {})) {
-						SyncSpawn({ a_heard.holderId, a_heard.spawner }, move.holderId != 0 ? RE::TESForm::LookupByID<RE::Actor>(move.holderId) : nullptr, a_now);
+						SyncSpawn(spawn, actor, a_now);
 					} else if (move.holderId != 0) {
-						MakeOrWait(move, a_now);
+						MakeOrWait(move, a_now, { .spawn = spawn, .handle = AsCopy(actor).handle });
 					}
 				} else if (move.holderId != 0) {  // 0: a holder this game lacks
 					MakeOrWait(move, a_now);

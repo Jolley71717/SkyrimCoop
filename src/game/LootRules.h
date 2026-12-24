@@ -1064,13 +1064,21 @@ namespace LootRules
 		static constexpr std::size_t MAX_WAITING = 4096;
 		static constexpr auto        LIVING_WAIT = std::chrono::minutes(10);
 
-		void Add(const LootEntry& a_move, Clock::time_point a_now)
+		// Whose copy a move waits for: a friend's spawn (its id, its spawner) and the very reference, as another spawn's copy may
+		// have the id of this one next. None: a holder that keeps its id.
+		struct For
+		{
+			std::pair<std::uint32_t, std::uint32_t> spawn{};
+			std::uint32_t                           handle = 0;
+		};
+
+		void Add(const LootEntry& a_move, Clock::time_point a_now, const For& a_for = {})
 		{
 			if (held.size() >= MAX_WAITING) {
 				held.pop_front();
 				++dropped;
 			}
-			held.push_back({ a_move, a_now, {} });
+			held.push_back({ a_move, a_now, {}, a_for });
 		}
 
 		// Whether a move for a_holder waits already: a new one for it waits behind it.
@@ -1084,8 +1092,22 @@ namespace LootRules
 		template <class Try>
 		void Retry(Clock::time_point a_now, Try a_try)
 		{
+			Retry(a_now, a_try, [](std::uint32_t) { return 0u; });
+		}
+
+		// a_handleOf(id): the handle of the reference that has it now (0: none). A move for a copy whose id is another
+		// reference's is dropped: its spawn's next copy is given it again (SpawnBook).
+		template <class Try, class HandleOf>
+		void Retry(Clock::time_point a_now, Try a_try, HandleOf a_handleOf)
+		{
 			std::unordered_set<std::uint32_t> blocked;
 			for (auto it = held.begin(); it != held.end();) {
+				if (it->whose.handle != 0) {
+					if (const std::uint32_t now = a_handleOf(it->move.holderId); now != 0 && now != it->whose.handle) {
+						it = held.erase(it);
+						continue;
+					}
+				}
 				if (blocked.contains(it->move.holderId)) {
 					++it;
 					continue;
@@ -1114,18 +1136,22 @@ namespace LootRules
 			}
 		}
 
-		// The moves for a holder that is no more: another reference may get its id.
-		void Forget(std::uint32_t a_holder)
+		// The moves for a friend's spawn whose copy is another now, which is given them all (SpawnBook). By the spawn, never by the
+		// old copy's id: that may be another spawn's copy already.
+		void Forget(const std::pair<std::uint32_t, std::uint32_t>& a_spawn)
 		{
-			std::erase_if(held, [&](const Held& a_held) { return a_held.move.holderId == a_holder; });
+			std::erase_if(held, [&](const Held& a_held) { return a_held.whose.handle != 0 && a_held.whose.spawn == a_spawn; });
 		}
 
-		// Each move that waits, in order (for the co-save).
+		// Each move that waits, in order (for the co-save): not those for a friend's spawn's copy, which is in no save, and whose id
+		// is anybody's in the world loaded.
 		template <class Fn>
 		void ForEach(Fn a_fn) const
 		{
 			for (const auto& h : held) {
-				a_fn(h.move);
+				if (h.whose.handle == 0) {
+					a_fn(h.move);
+				}
 			}
 		}
 
@@ -1140,6 +1166,7 @@ namespace LootRules
 			LootEntry                        move;
 			Clock::time_point                since;
 			std::optional<Clock::time_point> livingSince;  // waiting for a death since
+			For                              whose;
 		};
 		std::list<Held> held;
 		std::uint64_t   dropped = 0;
