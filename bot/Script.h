@@ -141,7 +141,8 @@
 //   knock push|paralysis   it is knocked down where it is (Knocks, the bot's own player)
 //   getup                  gets up: from the furniture it sits in (Sits), from its knock (Knocks), from both when it is in
 //                          both; in neither it is refused, and the bot's exit code is 6 (Held)
-//   down waiting|gettingup|up   it is downed and waits for help, gets up, is up (Downed)
+//   down waiting|gettingup|up   it is downed and waits for help, gets up, is up (Downed); with everybody down it starts again where
+//                          the server says (GroupDown), and is up
 //   help ID                helps that downed player up (HelpUp)
 //   duel ask|yes|no ID     asks that player for a duel, or answers theirs; duel stop: takes it back, or ends it (kDuel)
 //   rules on|off SECONDS DIFFICULTY|own [duels]   the host's rules (Rules: friendly fire, how long one who is down waits, the

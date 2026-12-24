@@ -80,7 +80,7 @@ namespace
 
 TEST("dragon protocol: the four messages read back as written, as 155 to 158 of protocol 49, and carry forms")
 {
-	CHECK(Protocol::VERSION == 49);
+	CHECK(Protocol::VERSION >= 49);
 	CHECK(static_cast<int>(MT::kDragonAttacks) == 155);
 	CHECK(static_cast<int>(MT::kDragonStandDown) == 156);
 	CHECK(static_cast<int>(MT::kDragonWait) == 157);

@@ -1,6 +1,7 @@
 #include "game/Downed.h"
 
 #include "Text.h"
+#include "game/Bring.h"
 #include "game/Damage.h"
 #include "game/DownRules.h"
 #include "game/Duels.h"
@@ -9,6 +10,7 @@
 #include "game/KnockRules.h"
 #include "game/LocalPlayer.h"
 #include "game/RemotePlayers.h"
+#include "game/SafeSpots.h"
 
 namespace Downed
 {
@@ -43,6 +45,10 @@ namespace Downed
 		std::uint64_t                            helpsSent = 0;
 		std::uint64_t                            kneels = 0;
 		std::uint64_t                            kneelsTurnedAway = 0;
+		SafeSpot::Starts                         starts;       // new starts of the group in a row
+		std::optional<Protocol::GroupDown>       offered;      // this down's word on where to start again, as last said
+		Clock::time_point                        lookedAt{};   // when its spot was last looked for
+		std::uint64_t                            offersSent = 0;
 		DownRules::Said                          lastSaid = DownRules::Said::kUp;
 
 		void Show(const std::string& a_text)
@@ -130,6 +136,7 @@ namespace Downed
 			facts.bleedCamera = camera && camera->IsInBleedoutMode();
 			// In a knock (its state off normal, or its ragdoll still on): the bleedout view is the knock's (DownRules::Facts).
 			facts.knocked = (state && state->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal) || a_player->IsInRagdollState();
+			facts.landed = !SafeSpots::MoveWaits(a_player);
 			facts.offGround = state && KnockRules::PhaseOf(std::to_underlying(state->GetKnockState())) == KnockRules::Phase::kGettingUp && !a_player->IsInRagdollState();
 			return facts;
 		}
@@ -271,6 +278,37 @@ namespace Downed
 			return body;
 		}
 
+		// Down and waiting: where we lie, and the last safe spot there, for the server's book of the whole group (GroupBook.h). Looked
+		// for again every LOOK_AGAIN, as a gate may open or a beast walk off meanwhile. Nothing is said once there have been too many
+		// new starts in a row, nor in a duel: the wait for help then goes on as it is.
+		constexpr auto LOOK_AGAIN = std::chrono::seconds(2);
+		void OfferStart(RE::PlayerCharacter* a_player, const SendFn& a_send, Clock::time_point a_now)
+		{
+			if (!self.WaitsForHelp()) {
+				offered.reset();
+				lookedAt = {};
+				return;
+			}
+			if (!a_send || self.InDuel() || !HostRules::GroupUp() || !starts.Left(a_now) || a_now - lookedAt < LOOK_AGAIN) {
+				return;
+			}
+			const auto word = SafeSpots::Offer(a_player);
+			if (!word) {
+				return;  // the engine turned a ray away: on with it next frame
+			}
+			lookedAt = a_now;
+			if (offered && *offered == *word) {
+				return;
+			}
+			if (!offered || offered->spot != word->spot || offered->shut != word->shut) {
+				logs::info("Downed: with everybody down our player would start again {}{}", word->spot ? std::format("at ({:.0f},{:.0f},{:.0f})", word->at.x, word->at.y, word->at.z) : std::string{ "where they lie" },
+					word->shut ? ", on this side of what shut behind them" : "");
+			}
+			offered = word;
+			++offersSent;
+			a_send(Protocol::Encode(*word), true);
+		}
+
 		// A friend who waits: our player near them helps them up (DownRules::Helper); their stand-in kneels while they are on
 		// the ground (DownRules::StandInKneel).
 		void Friends(RE::PlayerCharacter* a_player, const DownRules::Facts& a_ours, const SendFn& a_send, Clock::time_point a_now)
@@ -389,7 +427,35 @@ namespace Downed
 			lastSaid = self.Says();
 			a_send(Protocol::Encode(Protocol::Downed{ .state = static_cast<std::uint8_t>(lastSaid), .secondsLeft = static_cast<std::uint16_t>(self.SecondsLeft(now)), .sentMs = Protocol::SentMs(now) }), true);
 		}
+		if (self.Now() == DownRules::Phase::kUp && a_friends > 0 && HostRules::GroupUp()) {
+			SafeSpots::Walk(player, now);
+		}
+		OfferStart(player, a_send, now);  // after the down is said: the server takes none from one who is up
 		Friends(player, facts, a_send, now);
+	}
+
+	void StartAgain(const Protocol::GroupDown& a_msg)
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto now = Clock::now();
+		if (!player || !LocalPlayer::InWorld()) {
+			return;
+		}
+		const auto place = SafeSpots::PlaceOf(player);
+		const bool moves = a_msg.spot && place && place->cell == a_msg.cell && place->world == a_msg.world;
+		if (!self.StartAgain(moves, now)) {
+			logs::info("Downed: the group starts again, but our player is {}: nothing to do", DownRules::PhaseName(self.Now()));
+			return;
+		}
+		starts.Began(now);
+		if (moves) {
+			logs::info("Downed: everybody is down: our player starts again at ({:.0f},{:.0f},{:.0f}) ({} in a row)", a_msg.at.x, a_msg.at.y, a_msg.at.z, starts.Row());
+			Bring::MoveOurs(player, place->cell != 0 ? player->GetParentCell() : nullptr, place->cell != 0 ? nullptr : player->GetWorldspace(), { a_msg.at.x, a_msg.at.y, a_msg.at.z }, a_msg.heading);
+			Show(Text::Get("down.group"));
+		} else {
+			logs::info("Downed: everybody is down: our player gets up where they lie ({} in a row)", starts.Row());
+			Show(Text::Get("down.group_here"));
+		}
 	}
 
 	void Heard(const Protocol::Downed& a_msg)
@@ -434,6 +500,8 @@ namespace Downed
 	void Clear()
 	{
 		friends.clear();
+		offered.reset();
+		starts.Clear();
 		ourId = 0;
 		lastSaid = DownRules::Said::kUp;
 	}
@@ -463,6 +531,9 @@ namespace Downed
 			}
 		}
 		self.Forget();
+		SafeSpots::Clear();
+		offered.reset();
+		starts.Clear();
 		for (auto& [id, f] : friends) {
 			f.kneel = {};
 			f.helper = {};
@@ -481,6 +552,7 @@ namespace Downed
 			player && player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kEssential) ? 1 : 0, player && player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kNoBleedoutRecovery) ? 1 : 0, state ? std::to_underlying(state->GetLifeState()) : 0u,
 			c.downs, c.helped, c.helpsRefused, c.ownUps, c.gotUp, c.upElsewise, c.flagless, c.standUps, c.bledOut, c.neverUp, c.kills, c.cameraFixes, c.camerasStuck, c.knocksEnded, c.knocksStuck, helpsIn, helpsSent, downsHeard, kneels,
 			kneelsTurnedAway);
+		out += std::format(" together={} moveLost={} offersSent={} inARow={} way={}", c.together, c.moveLost, offersSent, starts.Row(), SafeSpots::Kept());
 		// Our player's health now, and its most: a down read beside what took it (`damage ours`).
 		if (const auto values = player ? player->AsActorValueOwner() : nullptr) {
 			out += std::format(" health={:.1f} max={:.1f}", values->GetActorValue(RE::ActorValue::kHealth), player->GetActorValueMax(RE::ActorValue::kHealth));

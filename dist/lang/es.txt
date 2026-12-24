@@ -189,6 +189,8 @@ set.duels = Duelos
 set.duels.what = Dos jugadores pueden acordar un duelo, en el menú, en Jugadores. Solo ellos dos pueden herirse. Decide el anfitrión para todos.
 set.downtime = Tiempo para ser ayudado
 set.downtime.what = Cuántos segundos espera ayuda un jugador caído antes de morir. Decide el anfitrión para todos.
+set.grouprestart = Reinicio cuando todos caen
+set.grouprestart.what = Si caen todos los jugadores, nadie muere. Empezáis de nuevo juntos en el último lugar seguro. Decide el anfitrión para todos.
 set.difficulty = Dificultad
 set.difficulty.what = Una dificultad para todos mientras eres anfitrión, o la de cada jugador. Después vuelve tu ajuste.
 set.showpings = Mostrar las señales de los amigos
@@ -276,6 +278,8 @@ crime.jailed = {player} está en la cárcel ({place}).
 
 down.you = Has caído. Un amigo que se quede a tu lado puede levantarte. Tienes {n} segundos.
 down.duel = Has caído. Te levantarás por tu cuenta en un momento.
+down.group = Todos han caído. Empezáis de nuevo juntos en el último lugar seguro.
+down.group_here = Todos han caído. Te levantas donde caíste.
 down.left = Quedan {n} segundos para que un amigo te levante.
 down.friend = {player} ha caído. Quédate a su lado para levantarlo.
 down.helping = Levantando a {player}...

@@ -42,6 +42,8 @@ namespace DownRules
 	inline constexpr auto  GET_UP_WAIT = 1500ms;      // the engine's own get-up is waited for this long (play time)
 	inline constexpr auto  GET_UP_RETRY = 1s;         // then it is done by hand, again this often
 	inline constexpr auto  GET_UP_MAX = 20s;          // of play: a get-up that never happens ends in the bleed-out's death
+	inline constexpr auto  MOVE_MAX = 10s;            // of play: the move to the group's new start is waited for this long, then up it is
+	inline constexpr auto  MOVE_FRAME = 1s;           // of that, what one frame counts for at most (a loading screen lies between two)
 	inline constexpr auto  KILL_RETRY = 2s;           // a kill the game did not take is tried again
 	inline constexpr auto  CAMERA_STRAY = 1s;         // a bleedout camera with nobody down this long is ended
 	inline constexpr auto  CAMERA_RETRY = 2s;
@@ -78,6 +80,7 @@ namespace DownRules
 	{
 		kUp,         // standing (or down by an essential flag not ours: the engine's own bleedout)
 		kDown,       // down by ours: waiting for help
+		kMoving,     // everybody was down: taken to where the group starts again, then up
 		kGettingUp,  // helped: getting up
 		kBledOut,    // no help in time (or a get-up that never came): our flag off, dying
 	};
@@ -89,6 +92,8 @@ namespace DownRules
 			return "up";
 		case Phase::kDown:
 			return "down";
+		case Phase::kMoving:
+			return "moving";
 		case Phase::kGettingUp:
 			return "gettingUp";
 		case Phase::kBledOut:
@@ -111,6 +116,7 @@ namespace DownRules
 		bool paused = false;         // a menu stops the game
 		bool bleedCamera = false;    // the camera is in its bleedout state
 		bool knocked = false;        // in a knock (thrown, lying, getting up): the engine's knock has the bleedout view too
+		bool landed = true;          // no move of our player is on its way
 		bool offGround = false;      // that knock is at its last state, getting up (6), the ragdoll let go
 	};
 
@@ -140,6 +146,8 @@ namespace DownRules
 		std::uint64_t downs = 0;
 		std::uint64_t helped = 0;       // helps taken
 		std::uint64_t helpsRefused = 0; // helps that came while not waiting
+		std::uint64_t together = 0;     // new starts with the whole group down
+		std::uint64_t moveLost = 0;     // ... whose move did not come in time: got up all the same
 		std::uint64_t ownUps = 0;       // got up with nobody's help: a duel's down
 		std::uint64_t gotUp = 0;
 		std::uint64_t flagless = 0;     // downs no flag held (a save made while down, loaded): stood up
@@ -234,6 +242,30 @@ namespace DownRules
 				if (a_now - saidAt >= SAY_EVERY) {
 					saidAt = a_now;
 					step.say = true;
+				}
+				break;
+			case Phase::kMoving:
+				if (a_facts.dead) {
+					phase = Phase::kBledOut;
+					step.say = true;
+					break;
+				}
+				if (!a_facts.down) {
+					phase = Phase::kUp;
+					++counts.gotUp;
+					step.gotUp = step.recovery = step.say = true;
+					break;
+				}
+				keepOurs(a_facts, step);
+				if (!a_facts.noRecovery) {
+					step.noRecovery = true;
+				}
+				moving += (std::min)(played, Clock::duration{ MOVE_FRAME });
+				if (a_facts.landed || moving >= MOVE_MAX) {
+					counts.moveLost += a_facts.landed ? 0 : 1;
+					StartUp(a_now);
+					step.noRecovery = false;
+					step.health = step.recovery = true;
 				}
 				break;
 			case Phase::kGettingUp:
@@ -350,6 +382,24 @@ namespace DownRules
 			return true;
 		}
 
+		// Everybody is down: the group starts again. Taken only while we wait for help, and never in a duel. a_moved: a move of
+		// our player was asked for just now, and they get up once it is done; else at once, where they lie.
+		bool StartAgain(bool a_moved, Clock::time_point a_now)
+		{
+			if (phase != Phase::kDown || duel) {
+				return false;
+			}
+			++counts.together;
+			if (a_moved) {
+				phase = Phase::kMoving;
+				moving = Clock::duration::zero();
+			} else {
+				StartUp(a_now);
+				helpPending = true;
+			}
+			return true;
+		}
+
 		// What the frame after a help does first: the health given and the engine let stand us up (its own get-up).
 		[[nodiscard]] bool TakeHelpPending()
 		{
@@ -374,7 +424,7 @@ namespace DownRules
 		[[nodiscard]] Phase Now() const { return phase; }
 		[[nodiscard]] Said Says() const
 		{
-			return phase == Phase::kDown ? Said::kWaiting : phase == Phase::kGettingUp ? Said::kGettingUp : Said::kUp;
+			return phase == Phase::kDown ? Said::kWaiting : phase == Phase::kGettingUp || phase == Phase::kMoving ? Said::kGettingUp : Said::kUp;
 		}
 		[[nodiscard]] bool InDuel() const { return phase == Phase::kDown && duel; }
 		[[nodiscard]] bool WaitsForHelp() const { return phase == Phase::kDown; }
@@ -422,6 +472,7 @@ namespace DownRules
 		Clock::time_point                saidAt{};
 		Clock::time_point                helpedAt{};
 		Clock::duration                  gettingUp{};
+		Clock::duration                  moving{};
 		Clock::duration                  flagless{};  // play time down with no flag, while up
 		bool                             fromGround = false;  // up from a down, the ground's knock still on
 		Clock::duration                  risingFor{};  // play time its last state has lasted

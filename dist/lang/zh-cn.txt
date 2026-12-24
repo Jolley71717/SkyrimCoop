@@ -189,6 +189,8 @@ set.duels = 决斗
 set.duels.what = 两名玩家可以在菜单的“玩家”中约定决斗。只有这两人能互相伤害。由主机为所有人决定。
 set.downtime = 等待救援的时间
 set.downtime.what = 倒地玩家在死亡前等待救援的秒数。由主机为所有人决定。
+set.grouprestart = 全员倒地时重新开始
+set.grouprestart.what = 所有玩家都倒地时，没有人会死亡。你们会一起从最后的安全地点重新开始。由主机为所有人决定。
 set.difficulty = 难度
 set.difficulty.what = 你主持时所有人使用同一难度，或各用各的。会话结束后恢复你自己的设置。
 set.showpings = 显示好友的标记
@@ -276,6 +278,8 @@ crime.jailed = {player} 在{place}入狱了。
 
 down.you = 你倒下了。留在你身边的朋友可以扶你起来。你还有 {n} 秒。
 down.duel = 你倒下了。片刻后你会自己站起来。
+down.group = 所有人都倒下了。你们一起从最后的安全地点重新开始。
+down.group_here = 所有人都倒下了。你在倒下的地方重新站起来。
 down.left = 还剩 {n} 秒让朋友扶你起来。
 down.friend = {player} 倒下了。留在其身边即可扶其起来。
 down.helping = 正在扶起 {player}...

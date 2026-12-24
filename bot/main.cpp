@@ -1351,6 +1351,10 @@ int main(int argc, char* argv[])
 			isDown = a_action.flags == 1;  // said again as it goes on, below
 			nextDown = a_now + std::chrono::seconds(5);
 			Net::Send(peer, Protocol::Encode(Protocol::Downed{ .state = a_action.flags, .secondsLeft = static_cast<std::uint16_t>(a_action.flags == 1 ? 45 : 0), .sentMs = Protocol::SentMs(Clock::now()) }), true);
+			if (isDown) {
+				// where it lies, with no safe spot of its own: a new start with everybody down is a friend's spot, or here
+				Net::Send(peer, Protocol::Encode(Protocol::GroupDown{ .cell = cell, .world = cell ? 0 : worldspace, .lies = { walker.at.x, walker.at.y, walker.at.z } }), true);
+			}
 			break;
 		case V::kHelp:
 			Net::Send(peer, Protocol::Encode(Protocol::HelpUp{ a_action.player }), true);
@@ -1785,6 +1789,16 @@ int main(int argc, char* argv[])
 							}
 						}
 						break;
+					case Protocol::MessageType::kGroupDown:
+						if (const auto msg = Protocol::DecodeGroupDown(data); msg && msg->kind == Protocol::GroupDown::kStart) {
+							std::cout << (msg->spot ? std::format("everybody is down: starts again at {:.0f} {:.0f} {:.0f}", msg->at.x, msg->at.y, msg->at.z) : std::string{ "everybody is down: gets up where it lies" }) << std::endl;
+							if (msg->spot) {
+								walker.Put({ msg->at.x, msg->at.y, msg->at.z }, 0);
+							}
+							isDown = false;
+							Net::Send(peer, Protocol::Encode(Protocol::Downed{ .state = 0, .sentMs = Protocol::SentMs(now) }), true);
+						}
+						break;
 					case Protocol::MessageType::kRestState:
 						if (const auto msg = Protocol::DecodeRestState(data)) {
 							std::cout << std::format("rest ask {} by player {} hours {} phase {} end {} passed {:.2f} by {}", msg->ask, msg->asker, msg->hours, msg->phase, msg->end, msg->passed, msg->by);
@@ -1841,7 +1855,7 @@ int main(int argc, char* argv[])
 						if (const auto msg = Protocol::DecodeRules(data)) {
 							std::cout << std::format("rules friendly fire {} down {} s difficulty {}", msg->friendlyFire ? "on" : "off", msg->downSeconds,
 											 msg->difficulty == Protocol::Rules::OWN_DIFFICULTY ? std::string{ "own" } : std::to_string(msg->difficulty))
-									  << (msg->duels ? " duels" : "") << std::endl;
+									  << (msg->duels ? " duels" : "") << (msg->groupUp ? "" : " no new start") << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kDuelNews:

@@ -189,6 +189,8 @@ set.duels = Duels autorisés
 set.duels.what = Deux joueurs peuvent convenir d'un duel, dans le menu, sous Joueurs. Eux seuls peuvent se blesser. L'hôte décide pour tous.
 set.downtime = Temps pour être relevé
 set.downtime.what = Combien de secondes un joueur à terre attend de l'aide avant de mourir. L'hôte décide pour tous.
+set.grouprestart = Nouveau départ si tous sont à terre
+set.grouprestart.what = Quand tous les joueurs sont à terre, personne ne meurt. Vous repartez ensemble du dernier endroit sûr. L'hôte décide pour tous.
 set.difficulty = Difficulté
 set.difficulty.what = Une difficulté pour tous tant que vous hébergez, ou celle de chacun. Votre réglage revient après la session.
 set.showpings = Afficher les signalements des amis
@@ -276,6 +278,8 @@ crime.jailed = {player} est en prison ({place}).
 
 down.you = Vous êtes à terre. Un ami qui reste à vos côtés peut vous relever. Il vous reste {n} secondes.
 down.duel = Vous êtes à terre. Vous vous relèverez tout seul dans un instant.
+down.group = Tout le monde est à terre. Vous repartez ensemble du dernier endroit sûr.
+down.group_here = Tout le monde est à terre. Vous vous relevez là où vous êtes tombé.
 down.left = Plus que {n} secondes pour qu'un ami vous relève.
 down.friend = {player} est à terre. Restez à ses côtés pour le relever.
 down.helping = Vous relevez {player}...

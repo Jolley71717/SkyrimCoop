@@ -263,7 +263,10 @@ namespace Protocol
 	//    whose each is (kFollowerOwners); a follower's death says so (kDeathFollower), so nothing their body holds is shared.
 	// 49: a player whose world stands still (kStatusInMenu: a menu that pauses the game): their name says so, and no NPC is
 	//    let go of for them (docs/DESIGN.md, "NPCs").
-	inline constexpr std::uint16_t VERSION = 49;
+	// 50: the whole group down (docs/DESIGN.md "The whole group down"; message type 228): a downed player's game says where
+	//    they lie and the last safe spot it knows, and once nobody is left to help the server tells each of them where to start
+	//    again (kGroupDown); the host's rules say whether that is on (Rules::groupUp).
+	inline constexpr std::uint16_t VERSION = 50;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -436,6 +439,7 @@ namespace Protocol
 		kBring = 109,             // reliable: an ask (to all the others) to come to the asker, or a friend's answer (to the asker alone); the server names the sender
 		kSkillShare = 110,        // both ways, reliable: what our player's use of combat skills earned (when the host shares it); the server names the player
 		kModLook = 111,           // both ways, reliable: a part of what looks mods add to our player (ModLooks.h); the server names the player
+		kGroupDown = 228,         // client -> server, reliable: where our downed player lies, and the safe spot our game knows; server -> that player alone: everyone is down, start again there
 		kMyLevel = 120,           // client -> server, reliable: our player's level, when it changes, and whether our game rolls the session's way
 		kSessionLevel = 121,      // server -> client, reliable: the level the session rolls its levelled NPCs at, and whose it is (at the welcome, then each change)
 		kZoneLevels = 122,        // client -> server, reliable: encounter zones' levels first met here, or locked in the host's save; server -> client: the session's
@@ -636,6 +640,7 @@ namespace Protocol
 		bool          friendlyFire = false;
 		bool          duels = false;  // two players may agree to a duel
 		std::uint16_t downSeconds = 45;  // how long a player who is down waits for help
+		bool          groupUp = true;    // with everybody down, they start again together at the last safe spot
 		std::uint8_t  difficulty = OWN_DIFFICULTY;
 
 		bool operator==(const Rules&) const = default;
@@ -3655,7 +3660,7 @@ namespace Protocol
 	inline std::vector<std::uint8_t> Encode(const Rules& a_msg)
 	{
 		Writer w{ MessageType::kRules };
-		w.U8(static_cast<std::uint8_t>((a_msg.friendlyFire ? 1 : 0) | (a_msg.duels ? 2 : 0)));
+		w.U8(static_cast<std::uint8_t>((a_msg.friendlyFire ? 1 : 0) | (a_msg.duels ? 2 : 0) | (a_msg.groupUp ? 4 : 0)));
 		w.U16(a_msg.downSeconds);
 		w.U8(a_msg.difficulty);
 		return w.Data();
@@ -3669,9 +3674,10 @@ namespace Protocol
 		Rules      msg;
 		msg.friendlyFire = (fire & 1) != 0;
 		msg.duels = (fire & 2) != 0;
+		msg.groupUp = (fire & 4) != 0;
 		msg.downSeconds = r.U16();
 		msg.difficulty = r.U8();
-		if (!r.AtEnd() || fire > 3 || msg.downSeconds < Rules::MIN_DOWN || msg.downSeconds > Rules::MAX_DOWN ||
+		if (!r.AtEnd() || fire > 7 || msg.downSeconds < Rules::MIN_DOWN || msg.downSeconds > Rules::MAX_DOWN ||
 			(msg.difficulty > Rules::MAX_DIFFICULTY && msg.difficulty != Rules::OWN_DIFFICULTY)) {
 			return std::nullopt;
 		}
@@ -8010,6 +8016,76 @@ namespace Protocol
 		HelpUp msg;
 		msg.player = r.U32();
 		if (!r.Ok() || !r.AtEnd() || msg.player == 0) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// ---- the whole group down (protocol 50; docs/DESIGN.md, "The whole group down"; the server's book: common/GroupBook.h) ----
+
+	struct GroupPoint
+	{
+		float x = 0, y = 0, z = 0;
+		bool operator==(const GroupPoint&) const = default;
+	};
+
+	// kOffer, from a game whose player is down: the interior cell or the worldspace they lie in (as Bring's), where in it,
+	// and the last safe spot there its game knows (spot; at and heading), which may be on this side of something that shut
+	// behind them (shut). Said again when it changes. kStart, from the server to one player: start again at that spot, or,
+	// with none, get up where you lie; the place is theirs. A place the reader lacks reads 0 and 0.
+	struct GroupDown
+	{
+		enum Kind : std::uint8_t
+		{
+			kOffer = 0,
+			kStart = 1,
+		};
+		std::uint8_t  kind = kOffer;
+		std::uint32_t cell = 0;
+		std::uint32_t world = 0;
+		GroupPoint    lies;
+		bool          spot = false;
+		bool          shut = false;
+		GroupPoint    at;
+		float         heading = 0;
+		bool operator==(const GroupDown&) const = default;
+	};
+
+	[[nodiscard]] inline bool GroupDownHolds(const GroupDown& a_msg)
+	{
+		const auto in = [](const GroupPoint& a_at) { return InWorld(a_at.x) && InWorld(a_at.y) && InWorld(a_at.z); };
+		return a_msg.kind <= GroupDown::kStart && in(a_msg.lies) && in(a_msg.at) && std::isfinite(a_msg.heading);
+	}
+
+	inline std::vector<std::uint8_t> Encode(const GroupDown& a_msg)
+	{
+		Writer w{ MessageType::kGroupDown };
+		w.U8(a_msg.kind);
+		w.U32(a_msg.cell);
+		w.U32(a_msg.world);
+		w.U8(static_cast<std::uint8_t>((a_msg.spot ? 1 : 0) | (a_msg.shut ? 2 : 0)));
+		for (const auto v : { a_msg.lies.x, a_msg.lies.y, a_msg.lies.z, a_msg.at.x, a_msg.at.y, a_msg.at.z, a_msg.heading }) {
+			w.F32(v);
+		}
+		return w.Data();
+	}
+
+	// None for one that does not hold (GroupDownHolds), or a byte too many.
+	inline std::optional<GroupDown> DecodeGroupDown(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		GroupDown msg;
+		msg.kind = r.U8();
+		msg.cell = r.U32();
+		msg.world = r.U32();
+		const auto flags = r.U8();
+		msg.spot = (flags & 1) != 0;
+		msg.shut = (flags & 2) != 0;
+		for (auto* v : { &msg.lies.x, &msg.lies.y, &msg.lies.z, &msg.at.x, &msg.at.y, &msg.at.z, &msg.heading }) {
+			*v = r.F32();
+		}
+		if (!r.Ok() || !r.AtEnd() || flags > 3 || !GroupDownHolds(msg)) {
 			return std::nullopt;
 		}
 		return msg;

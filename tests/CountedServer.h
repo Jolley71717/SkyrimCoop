@@ -112,6 +112,7 @@ namespace CountedProtocol
 	COUNTED(DecodeHealsRestored)
 	COUNTED(DecodeHeartbeat)
 	COUNTED(DecodeHello)
+	COUNTED(DecodeGroupDown)
 	COUNTED(DecodeHelpUp)
 	COUNTED(DecodeHostCommand)
 	COUNTED(DecodeHostForgot)

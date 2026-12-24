@@ -171,6 +171,7 @@ namespace FormTranslate
 		case MT::kMapMarkers:
 		case MT::kTrip:
 		case MT::kBring:
+		case MT::kGroupDown:
 		case MT::kPing:
 		case MT::kWaypoint:
 		case MT::kObjectHolds:
@@ -1474,6 +1475,11 @@ namespace FormTranslate
 		// Bring my friends: an asker's place the reader lacks reads nowhere (both 0), which the friend refuses.
 		case MT::kBring:
 			detail::Apply<Protocol::Bring>(a_packet, ctx, Protocol::DecodeBring, [&](Protocol::Bring& a_msg) { ctx.Place(a_msg.cell, a_msg.world); });
+			break;
+		// The whole group down: a place the reader lacks reads nowhere: nobody else is there, and one told so gets up where
+		// they lie.
+		case MT::kGroupDown:
+			detail::Apply<Protocol::GroupDown>(a_packet, ctx, Protocol::DecodeGroupDown, [&](Protocol::GroupDown& a_msg) { ctx.Place(a_msg.cell, a_msg.world); });
 			break;
 		// A ping: a thing the other side lacks (a mod's, one made as the game ran) is the spot it was at; a place it lacks reads
 		// nowhere (told, never drawn). A player's number is no form.

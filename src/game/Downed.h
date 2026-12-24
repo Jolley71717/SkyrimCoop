@@ -34,6 +34,8 @@ namespace Downed
 	void Heard(const Protocol::Downed& a_msg);
 	// A friend helped our player up (the server names them).
 	void HelpedBy(std::uint32_t a_helper);
+	// Everybody is down, by the server's book: our player starts again at the spot it names, or gets up where they lie.
+	void StartAgain(const Protocol::GroupDown& a_msg);
 	// A friend left: their down is forgotten (their stand-in goes with them).
 	void Left(std::uint32_t a_playerId);
 	// The session ended: friends' downs are forgotten. Ours goes on (its clock ends it; a friend may come back).

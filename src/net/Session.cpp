@@ -1333,6 +1333,11 @@ namespace Session
 					Downed::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kGroupDown:
+				if (const auto msg = Protocol::DecodeGroupDown(a_data); msg && msg->kind == Protocol::GroupDown::kStart) {
+					Downed::StartAgain(*msg);
+				}
+				break;
 			case Protocol::MessageType::kRemoteCrimeNews:
 				if (const auto msg = Protocol::DecodeCrimeNews(a_data); msg && msg->player != playerId) {
 					Crime::Heard(*msg);
