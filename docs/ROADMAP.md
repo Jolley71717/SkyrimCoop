@@ -2,7 +2,7 @@
 
 What SkyrimCoop does today, what is coming next, and what is wanted after that. Every line that isn't released yet links to its issue: vote with a thumbs up there, or add what matters to you. The [tracker](https://jolley71717.github.io/SkyrimCoop/) shows how far along each one is. There are no dates.
 
-## In the newest version (0.3.3)
+## In the newest version (0.4.0)
 
 This is an alpha: these are in the released version and still have bugs. The [release notes](https://github.com/Jolley71717/SkyrimCoop/releases) say how each version was tested, what has not been seen in a game yet, and the known issues.
 
@@ -37,67 +37,60 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Dropped items in your saves (new in 0.3.3) | An item you drop in a session is no longer lost or doubled when you save, load or leave: it comes back where it lay, or in your pack if that place is gone. If a friend picks it up after you saved and you load that save outside the session, you each have one. Tried on 1.7.104 with a bot as the friend. Saves from older versions aren't repaired |
 | The pit in A Dying Wish (new in 0.3.3) | If a friend had opened its exit door and you went in that way, you can walk out again by that door while you are in a session. Tried on 1.7.104 with a bot as the friend |
 | Quitting in a fight (new in 0.3.3) | The most common crash when you quit in a fight, with the enemy under your crosshair, is fixed. Quitting during a session in a fight can still crash Skyrim as it closes. Tried on 1.7.104 |
+| Start a new game together (new in 0.4.0) | From the main menu, friends meet in a waiting room and begin at the same moment. Each of you plays the Helgen opening in your own game |
+| Quest catch-up (new in 0.4.0) | A friend who joins later catches up with the quests the group has done |
+| The world as it is, for a late friend (new in 0.4.0) | Doors, levers and bridges you have used are moved for them too |
+| Catch-up XP (new in 0.4.0) | A player below the average level earns more from using skills until they catch up. The host sets how much |
+| Letting players in (new in 0.4.0) | The host can be asked before anyone joins, can remove or ban a player, and can change the password in the menu |
+| Followers (new in 0.4.0) | A follower belongs to the player who hired them and goes along in every game |
+| Crime (new in 0.4.0) | A crime counts for the player who did it alone |
+| Random dragons (new in 0.4.0) | One comes for the whole group, not one for each of you |
+| The same enemies (new in 0.4.0) | Everyone meets the same enemies, at a level the host chooses |
+| Small favours and quests from mods (new in 0.4.0) | Shared when they can be |
+| Things that start when you walk in (new in 0.4.0) | An ambush or scene starts once for the whole group |
+| Magic on NPCs (new in 0.4.0) | Calm, fear, fury, paralysis and the Wabbajack show in every game |
+| Werewolves and vampire lords (new in 0.4.0) | Friends see them |
+| Looks from RaceMenu (new in 0.4.0) | Body sliders, tattoos, sculpted faces and dyes show on your character in a friend's game, if you both have the same mods |
+| Sleeping and waiting (new in 0.4.0) | The hours pass once everyone has agreed |
+| Text chat, pointing something out, map markers (new in 0.4.0) | Y to write, V to point, and each other's marker on the map |
+| Bring friends to me (new in 0.4.0) | F8 asks every free friend to come to you |
+| Friendly fire, duels and one difficulty (new in 0.4.0) | Rules the host sets |
+| A bug report file (new in 0.4.0) | From the menu, and after a crash or a hang, with names, Steam ids and addresses taken out |
 
 ## Next
 
 | Feature | Issue |
 |---|---|
-| Start a new game together | [#137](https://github.com/Jolley71717/SkyrimCoop/issues/137) |
-| XP catch-up for a friend who is behind | [#138](https://github.com/Jolley71717/SkyrimCoop/issues/138) |
-| Quest catch-up for a friend who joins later | [#139](https://github.com/Jolley71717/SkyrimCoop/issues/139) |
 | Sitting, sleeping and working at crafting stations | [#83](https://github.com/Jolley71717/SkyrimCoop/issues/83) |
 | More Skyrim versions tested | [#152](https://github.com/Jolley71717/SkyrimCoop/issues/152) |
-
-## Written for the version after, not yet tested in a game
-
-| Feature | Issue |
-|---|---|
-| A bug report file from the menu, and after a crash or a hang | |
-| A page that compares the players' mods | |
-| The host can remove or ban a player | [#171](https://github.com/Jolley71717/SkyrimCoop/issues/171) |
-| Host rules: friendly fire, time to be helped up, difficulty | [#149](https://github.com/Jolley71717/SkyrimCoop/issues/149) |
 
 ## Wanted after that, in no fixed order
 
 | Feature | Issue |
 |---|---|
 | Teleport to a friend | [#140](https://github.com/Jolley71717/SkyrimCoop/issues/140) |
-| Pings and shared map waypoints (written, not run in a game yet: [DESIGN.md](DESIGN.md#pings-and-shared-waypoints)) | [#141](https://github.com/Jolley71717/SkyrimCoop/issues/141) |
-| Text chat (written, not run in a game yet: [DESIGN.md](DESIGN.md#text-chat)) | [#142](https://github.com/Jolley71717/SkyrimCoop/issues/142) |
 | Voice chat | [#143](https://github.com/Jolley71717/SkyrimCoop/issues/143) |
-| Werewolf and vampire lord forms shown to friends | [#144](https://github.com/Jolley71717/SkyrimCoop/issues/144) |
-| Followers that stay with their player | [#145](https://github.com/Jolley71717/SkyrimCoop/issues/145) |
-| Sleep and wait together | [#146](https://github.com/Jolley71717/SkyrimCoop/issues/146) |
 | Shared combat skill XP (host setting) | [#147](https://github.com/Jolley71717/SkyrimCoop/issues/147) |
 | Player homes, shared or your own (host setting) | [#148](https://github.com/Jolley71717/SkyrimCoop/issues/148) |
-| Duels (friendly fire is written, above) | [#149](https://github.com/Jolley71717/SkyrimCoop/issues/149) |
-| Wabbajack and other effects that change a target | [#150](https://github.com/Jolley71717/SkyrimCoop/issues/150) |
-| Crime and bounty | [#151](https://github.com/Jolley71717/SkyrimCoop/issues/151) |
 | Kill moves on a friend's character | [#99](https://github.com/Jolley71717/SkyrimCoop/issues/99) |
 | Three and more players | [#153](https://github.com/Jolley71717/SkyrimCoop/issues/153) |
 | Dawnguard and Dragonborn stories together | [#155](https://github.com/Jolley71717/SkyrimCoop/issues/155) |
 | Guild questlines together | [#156](https://github.com/Jolley71717/SkyrimCoop/issues/156) |
 | Daedric quests and artifacts | [#157](https://github.com/Jolley71717/SkyrimCoop/issues/157) |
 | The Civil War as a group | [#158](https://github.com/Jolley71717/SkyrimCoop/issues/158) |
-| Misc quests shared | [#159](https://github.com/Jolley71717/SkyrimCoop/issues/159) |
 | Scenes written for one player | [#160](https://github.com/Jolley71717/SkyrimCoop/issues/160) |
-| Areas that start something when you walk in | [#161](https://github.com/Jolley71717/SkyrimCoop/issues/161) |
 | Riding dragons (Dragonborn) | [#162](https://github.com/Jolley71717/SkyrimCoop/issues/162) |
-| Leveled enemies when friends are at different levels | [#163](https://github.com/Jolley71717/SkyrimCoop/issues/163) |
 | Leveled NPCs look the same | [#164](https://github.com/Jolley71717/SkyrimCoop/issues/164) |
-| Calm, fear, paralysis and other mind spells in both games | [#165](https://github.com/Jolley71717/SkyrimCoop/issues/165) |
 | Sneaking and sneak attacks with two players | [#166](https://github.com/Jolley71717/SkyrimCoop/issues/166) |
 | Glow of enchanted weapons and armor on friends | [#167](https://github.com/Jolley71717/SkyrimCoop/issues/167) |
-| RaceMenu body changes and overlays on friends | [#168](https://github.com/Jolley71717/SkyrimCoop/issues/168) |
 | Places that reset | [#169](https://github.com/Jolley71717/SkyrimCoop/issues/169) |
 | The host loads an older save, or crashes | [#170](https://github.com/Jolley71717/SkyrimCoop/issues/170) |
-| Approve who joins (written, not tested in a game yet) | [#171](https://github.com/Jolley71717/SkyrimCoop/issues/171) |
 | Anniversary Edition content tested | [#172](https://github.com/Jolley71717/SkyrimCoop/issues/172) |
 | Linux and the Steam Deck | [#173](https://github.com/Jolley71717/SkyrimCoop/issues/173) |
 
 ## Skyrim versions
 
-| Version | Newest version (0.3.3) |
+| Version | Newest version (0.4.0) |
 |---|---|
 | 1.7.104, the current Steam version | made and tested on this version |
 | 1.6.317 to 1.7.103, such as 1.6.640 and 1.6.1170 | experimental |
