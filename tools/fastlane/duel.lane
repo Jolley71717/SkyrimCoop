@@ -1,6 +1,6 @@
-# A duel, all the way into this game: the bot hosts and allows duels, asks our player, and only from the yes on do its blows
-# and its spell take health, a third player's never. Our player goes down in it, which ends it: the next blow of the bot's
-# takes nothing. A poison of the bot's ends with the next one. Then one of ours that is refused, and one that is stopped. About six minutes. docs/DESIGN.md, "Duels".
+# A duel, all the way into this game: the bot hosts and allows duels, asks our player, and only from the yes on do its blows,
+# its spell and its blasts take health, a third player's never. Our player goes down in it, which ends it: the next blow of
+# the bot's takes nothing. A poison of the bot's ends with the next one. Then one of ours that is refused, and one that is stopped. About seven minutes. docs/DESIGN.md, "Duels".
 #   tools\fastlane\fastlane.ps1 duel -GoTo 'cow Tamriel -4 -6'
 # Stand outdoors on flat open ground, nobody near. Our player goes down twice, and gets up by themselves.
 # Gaps: the bot has no health, so what our blow does to a real friend is not seen; no guard is near.
@@ -59,6 +59,34 @@ wait 2
 tell bot:third healplayer 0 00012FCD 50
 wait 2
 expect engine 14 health >= 999 -- a third player's blow and spell take nothing
+
+# What bursts beside our player harms them by its blast alone: the friend looks at the ground before their own feet, a step from
+# our player, so nothing flies into them. A Fireball's harm is its spell's own, dealt in the area; an exploding bolt's is its
+# explosion's (Dawnguard), the way of any explosion that has harm of its own.
+step blast
+need game
+wait 6 -- the last burn is over
+dev console player.restoreav health 1000
+expect engine 14 health >= 999 3
+set SHOTS 'playerhits' 'standInShots=([0-9]+)'
+tell bot:third castat 10FBED 1C789 -80
+tell bot:third shoot 0200F1B0 02000801 0200F1B1 1 -80
+wait 3
+expect engine 14 health >= 999 -- a third player's fireball and exploding bolt take nothing
+tell bot:foe castat 10FBED 1C789 -80
+expect engine 14 health <= 985 3 -- the foe's fireball burst beside us, and burned
+expect engine 14 health >= 900 -- once: it does 40
+wait 6
+dev console player.restoreav health 1000
+expect engine 14 health >= 999 3
+tell bot:foe shoot 0200F1B0 02000801 0200F1B1 1 -80 -- a Dwarven bolt of fire, off a crossbow
+expect engine 14 health <= 995 3 -- and so did the bolt's blast
+expect engine 14 health >= 900 -- once: it does 15
+dev playerhits
+expect reply 'standInShots=$SHOTS ' -- no shot struck our player itself
+wait 6
+dev console player.restoreav health 1000
+expect engine 14 health >= 999 3
 
 step down
 need game

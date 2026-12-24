@@ -206,6 +206,13 @@ TEST("bot script: a heal on a player, the session's clock and weather magic")
 	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D 1 -5\n").actions.at(0).value == -5.0f);
 	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D\n").actions.at(0).value == 8.6f);
 	CHECK(!BotScript::Parse("0 shoot 3BE11 13985 1397D 1 91\n").error.empty());
+	const auto ball = BotScript::Parse("0 castat 10FBED 1C789 -80\n1 castat 10FBED 1C789\n");
+	REQUIRE((ball.error.empty() && ball.actions.size() == 2u));
+	CHECK((ball.actions[0].verb == BotScript::Verb::kCastAt && ball.actions[0].ref == 0x10FBEDu && ball.actions[0].item == 0x1C789u && ball.actions[0].value == -80.0f));
+	CHECK(ball.actions[1].value == 0.0f);
+	for (const auto* wrong : { "0 castat 10FBED\n", "0 castat 10FBED 1C789 91\n", "0 castat 10FBED 1C789 1 2\n" }) {
+		CHECK(!BotScript::Parse(wrong).error.empty());
+	}
 	CHECK(!BotScript::Parse("0 rules on 90 6\n").error.empty());
 	CHECK(!BotScript::Parse("0 blows -1 0\n").error.empty());
 	const auto p = BotScript::Parse("0 healplayer 0 12FD2 75\n1 healplayer 2 4D3F2 10 1\n2 clock 3C 81A\n3 clock 3C C8220 6.5\n4 askweather 3C 81A\n5 askweather 3C 81A once\n6 endweather\n");
