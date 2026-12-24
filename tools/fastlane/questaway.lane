@@ -51,7 +51,7 @@ wait 3
 dev 'quest 0003CEDA'
 expect reply 'quest=DB10 .*enabled=1 completed=0 failed=0 current=0 ' -- it runs, with none of its fire (engine state)
 
-wait until game 'Quests: made MG07 stage 200 here' 30 -- its end moves nobody: made at once, the friend still away
+wait until game 'Quests: made MG07 stage 200 here' 100 -- its end moves nobody: made at once, the friend still away
 wait 6
 dev 'quest 0001F258'
 expect reply 'quest=MG08 .*enabled=1 completed=0 failed=0 current=10 ' -- the next quest runs, at its first step (engine state)

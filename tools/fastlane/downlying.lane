@@ -1,0 +1,82 @@
+# Our player goes down while they lie paralysed, and gets up: do they stand, walk and turn as before? A friend beside them hosts
+# and allows duels; the duel's end takes the paralysis off as they go down, five seconds later they get up by themselves. The
+# engine's own knock state is read over fifteen seconds (6 is getting up, 0 is standing), then the pad walks. First the same
+# paralysis with nobody going down, for comparison. About two minutes.
+#   tools\fastlane\fastlane.ps1 downlying -GoTo 'cow Tamriel -4 -6'
+# Stand outdoors on flat open ground, nobody near.
+title one who went down lying paralysed gets up, and walks
+server --host-identity B075
+
+step join
+bot foe --identity B075 --live 1 --relative 1 --at 0,100,0 --face 180 --seconds 300 -- a friend a step away, who hosts
+wait until bot:foe 'welcomed as player ([0-9]+) .a host is in the session' 15
+log FOE bot:foe 'welcomed as player ([0-9]+)'
+need game
+wait until game 'Players: player $FOE.s stand-in [0-9A-F]{8} placed' 15
+set ME 'session status' ' player=([0-9]+)'
+dev console player.setav healrate 0
+dev console player.setav health 1000
+dev console player.restoreav health 1000
+expect engine 14 health >= 999 5 -- the set-up
+tell bot:foe rules on 45 2 duels
+wait until game 'HostRules: friendlyFire=1 .*duels=1' 5
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+wait 3
+set P0 'describe 14' ' pos=(\([-0-9.,]+\))'
+dev pad stick l 0 1 1500
+wait 3
+dev where
+expect engine 14 pos != $P0 2 -- our player walks before it all
+
+step paralysed-only
+need game
+tell bot:foe healplayer 0 0005AD5F 1 -- the Paralyze spell, 10 s
+expect engine 14 paralyzed == 1 3
+expect engine 14 knock > 0 3 -- down on the ground
+expect engine 14 paralyzed == 0 20 -- it wears off
+expect engine 14 knock == 0 20 -- and up, by the engine alone
+set P1 'describe 14' ' pos=(\([-0-9.,]+\))'
+dev pad stick l 0 1 1500
+wait 3
+dev where
+expect engine 14 pos != $P1 2 -- and walks
+
+step down-lying
+need game
+tell bot:foe rules off 45 2 duels
+wait until game 'HostRules: friendlyFire=0 .*duels=1' 5
+tell bot:foe duel ask $ME
+wait until game 'Duels: asked .players $FOE and $ME.' 5
+dev duel yes
+wait until game 'Duels: on, with player $FOE ' 10
+dev console player.damageav health 996
+expect engine 14 health <= 5 3
+tell bot:foe healplayer 0 0005AD5F 1
+expect engine 14 paralyzed == 1 3
+expect engine 14 knock > 0 3
+tell bot:foe healplayer 0 00012FCD 50
+wait until game 'Downed: our player is down in a duel' 5
+wait until game 'Downed: our player is up again' 15
+dev downed
+wait 2
+dev downed
+wait 2
+dev downed
+wait 2
+dev downed
+wait 4
+dev downed
+wait 5
+dev downed -- for the reader: knock= and ragdoll= over fifteen seconds
+set P2 'describe 14' ' pos=(\([-0-9.,]+\))'
+set TURN where 'heading=([-0-9.]+)'
+dev pad stick l 0 1 1500
+wait 3
+dev where
+expect engine 14 pos != $P2 2 -- they walk
+dev pad stick r 1 0 800
+wait 2
+dev where
+expect reply 'heading=(?!$TURN\b)[-0-9.]+' -- and turn
+dev downed
+expect engine 14 knock == 0 5 -- and are up for the engine too
