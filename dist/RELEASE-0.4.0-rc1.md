@@ -1,0 +1,87 @@
+## 0.4.0-rc1 (Alpha, release candidate)
+
+**SkyrimCoop 0.4.0 lets you start a new game together, shares followers, crime, dragons and far more quests, helps a friend who joins late or is behind to catch up, and gives the host rules to set.**
+
+This is a release candidate, an early test build. It has bugs and can crash. Back up your saves before you play with it, and do not use your only save.
+
+**0.4.0 can't play with 0.3.0, 0.3.1, 0.3.2 or 0.3.3.** Everyone in a session needs 0.4.0: update together.
+
+It is made and tested on Skyrim Special Edition 1.7.104 (the current Steam version). Older versions are experimental.
+
+What you need: SKSE64 (2.3.1 for game 1.7.104), Address Library for SKSE Plugins (All in One), the latest Microsoft Visual C++ v14 Redistributable (X64; many PCs already have it), and this zip. The steps are in `SkyrimCoop\INSTALL.md` inside the zip. Updating: install it over your older version. If you changed settings in `SkyrimCoop.ini`, keep a copy first, because the zip brings its own.
+
+How to play: press **F1**, in the game or on the main menu, to open the mod's menu. Host a game there, invite a friend, or join a friend who is hosting.
+
+New in 0.4.0, starting and joining:
+
+- **Start a new game together.** From the main menu, friends meet in a waiting room and begin at the same moment. Each of you plays the Helgen opening in your own game, and you meet once you're out.
+- **Joining a group that is further on.** Your game catches up with the quests your friends have already done, also the ones you had never started. A finished story brings the two Elder Scrolls you still need for your own.
+- **A friend who joins later finds the world as it is.** Doors, levers and bridges you have used are opened and moved for them too.
+- **Catch-up XP.** A player below the group's average level earns more from using skills until they catch up. The host sets how much, or turns it off. Nobody earns less.
+- **Let players in yourself.** The host can be asked before anyone joins, remove or ban a player, and change the password in the menu. The password itself is never sent.
+- **Up to 16 players** can join (4 by default).
+
+New in 0.4.0, playing together:
+
+- **Followers.** A follower belongs to the player who hired them and goes along in every game. If a friend has hired the same one, yours waits, still hired, until your friend lets them go or leaves.
+- **Crime.** A crime is yours alone: the witness and the guards go after the player who did it, and friends hear when you have a bounty or sit in jail. Stolen goods stay stolen in a friend's hands.
+- **Dragons.** A random dragon comes for the whole group, not one for each of you, and a dragon that rises from its mound rises for everyone.
+- **The same enemies.** Everyone meets the same enemies, at a level the host chooses: the group's average, the highest player's or the host's.
+- **More quests.** Small favours and quests that mods add are shared when they can be, and gifts of the Daedric and add-on quests reach every player.
+- **Things that start when you walk in.** An ambush or scene that begins where someone walks starts once for the whole group (`bShareTriggers`, now on).
+- **Magic on NPCs.** Calm, fear, fury and paralysis hold in every game, and an NPC changed by a staff like the Wabbajack is gone from every game until it's itself again.
+- **Werewolves and vampire lords** are seen by their friends.
+- **Healing a friend** now trains your Restoration.
+- **Sleeping and waiting.** Anyone may ask for some hours. They pass once everyone has agreed, and nobody is moved or put to sleep.
+- **Menus.** While you're in a menu that stops your game, a friend's game takes over the people near you, so they don't freeze for your friends.
+- **Looks from mods.** Body sliders, tattoos, sculpted faces and dyes made with RaceMenu show on your character in a friend's game, if you both have the same mods.
+- **Text chat (Y), pointing something out (V)** and each other's map marker. **Bring friends to me (F8)** asks every free friend to come to you.
+
+New in 0.4.0, the host's rules:
+
+- **Friendly fire** (off by default), **duels** between two players who both agree, how long a downed player waits for help, and one difficulty for everyone.
+
+Fixed in 0.4.0:
+
+- **Quests no longer take your things because of a friend.** When a friend's quest step takes gold or items, yours stay yours.
+- **Losing the connection.** What you do while the line is gone is told to your friends when you're back.
+- **A load you refuse or that fails** no longer changes anything in your session.
+- **Whose kill it was.** A kill counts for the player who made it, and a death you had already caused isn't counted again after a load.
+- **Kill moves on a friend.** An enemy picks no kill move on a friend's character, and the victim of a friend's kill move stays down.
+- **Doors.** A door that a quest unlocked isn't locked again because a friend opens it, and an older word doesn't shut or lock a door after the host loads.
+- **Quitting** while a kill move is playing or someone is getting on a horse no longer runs into the crash we knew.
+- **Chests.** Something you put into a chest just after a friend emptied it isn't lost.
+- **No "Pickpocket" or "Search" prompt** on a friend's character.
+
+Also new: **a bug report file.** F1 > About > Write a bug report puts the logs into one text file to attach to an issue, with names, Steam ids and addresses taken out. The mod writes one by itself after a crash or a hang. Read it before you post it.
+
+Known issues:
+
+- **Not seen with two real players yet.** Most of what is new was played on one PC with scripted friends, and some of it not in a game at all: see "How it was tested".
+- **The Helgen opening** is each player's own: you don't see each other in the carts, and the menu says who is still inside.
+- **Followers.** If a friend loses the connection, their follower is kept for them for two minutes. Until then yours goes on waiting.
+- **Friendly fire and duels.** An explosion with an enchantment that seeks its target does nothing to a friend.
+- **Enemies from an older save.** Enemies your save already holds stay as they are. `bTurnEnemies` can turn them into the session's, but what they carried is lost, so it is off by default and hasn't been tried in a game.
+- **Loading in a session.** After the host loads an older save, a door that a quest had locked since can be open for the others too early. Nobody is locked out by it.
+- If the host's connection goes in the moment after a load, a friend's reward from just then can be missing.
+- If the friend who dropped an item leaves before you have saved, you may each have one.
+- **Sitting, sleeping, leaning and working at crafting stations** aren't reliable yet: in the other game your friend or an NPC may stand beside the seat, or stand up again.
+- If someone doesn't answer when you talk to them while they sit down or get up, press again. The game itself does that.
+- A dead body can lie in a different place or pose in your friend's game, mostly when it carries certain weapons.
+- A swimming friend can jump a little to one side for a moment. Now and then a diving friend's body looks level instead of pointing down.
+- Hinged traps, falling rocks and breakaway floors are meant to be shared too, but haven't been tried in the game.
+- In a few story scenes that take your controls away (in Diplomatic Immunity and The Black Star), stay close to your friend until the scene is over. If your controls don't come back, load a save from before the scene.
+- If you've started Speaking With Silence but not finished it, finish it before you join a friend who's already past it. Otherwise you may be left without controls; loading a save from before you joined gets you out.
+- At the peace council in High Hrothgar, stay until the talks are over. If the player who started them leaves the session early, the other can be left without controls. Loading a save from before the council, outside the session, gets you out.
+- The Creation "A Dying Wish" isn't shared: each player plays it for themselves. Don't go into its pit through the exit door while you play alone, if a friend opened it in an earlier session. If you're stuck, join or host a session.
+- When two players take or pickpocket the same thing at the same moment, both can keep it.
+- If a friend leaves while riding a horse made by a mod or the console, that horse stays in your game. Get off before you leave.
+- Closing the window in the middle of a loading screen can still crash the game. Let the loading end first.
+- Skyrim itself can crash as it closes if you quit with the character menu open. We saw it without this mod too. Close that menu first.
+- Other mods that change the world, the quests or the player are mostly untested. Looks from mods were not tried with outfits, hair or races made by others, or with other skeletons.
+- The mod is made and tested on Skyrim Special Edition 1.7.104 (the current Steam version). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there.
+- Skyrim VR and the GOG and Microsoft Store versions are not supported.
+
+How it was tested: TO BE WRITTEN FROM THE LAST TURNS, before this is committed for the candidate.
+
+Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach the bug report file (F1 > About > Write a bug report). Read it before you post it.
