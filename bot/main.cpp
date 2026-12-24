@@ -206,6 +206,8 @@ namespace
 		case V::kReact:
 		case V::kHover:
 		case V::kNpcRace:
+		case V::kRaise:
+		case V::kFell:
 		case V::kChanged:
 		case V::kKillMove:
 		case V::kFinish:
@@ -1304,6 +1306,13 @@ int main(int argc, char* argv[])
 		case V::kHover:
 			Net::Send(peer, Protocol::Encode(Protocol::Hover{ .hovers = a_action.on }), true);
 			break;
+		case V::kRaise:
+			Net::Send(peer, Protocol::Encode(Protocol::NpcUp{ .key = key(a_action.ref), .what = Protocol::UpWhat::kUp, .share = a_action.value }), true);
+			break;
+		case V::kFell:
+			kept.erase(a_action.ref);
+			Net::Send(peer, Protocol::Encode(Protocol::NpcUp{ .key = key(a_action.ref), .what = Protocol::UpWhat::kDown }), true);
+			break;
 		case V::kNpcRace:
 			Net::Send(peer, Protocol::Encode(Protocol::NpcRace{ .key = key(a_action.ref), .race = a_action.item }), true);
 			break;
@@ -1446,6 +1455,7 @@ int main(int argc, char* argv[])
 							room = {};
 							saidReady.reset();
 							sendLooks();
+							Net::Send(peer, Protocol::Encode(Protocol::NpcUp{}), true);  // reads raised dead, as a game does
 							modsOut.Clear();
 							for (const auto& [kind, bytes] : heardMods) {
 								if (mirrorMods) {
@@ -1501,6 +1511,15 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kHover:
 						if (const auto msg = Protocol::DecodeHover(data)) {
 							std::cout << std::format("hover by {} {:08X}: {}", msg->player != 0 ? "player" : "npc", msg->player != 0 ? msg->player : msg->key.id, msg->hovers ? "up" : "down") << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kNpcUp:
+						if (const auto msg = Protocol::DecodeNpcUp(data); msg && msg->what != Protocol::UpWhat::kReads) {
+							using What = Protocol::UpWhat;
+							std::cout << (msg->what == What::kUp   ? std::format("body {:08X} is up by player {}, share {:.2f}", msg->key.id, msg->player, msg->share) :
+										  msg->what == What::kDown ? std::format("body {:08X} of player {} is down", msg->key.id, msg->player) :
+																	 std::format("body {:08X} is not ours: player {} has it {}", msg->key.id, msg->player, msg->what == What::kTaken ? "up" : "alive"))
+									  << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kNpcRace:

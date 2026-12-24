@@ -20,6 +20,7 @@
 #include "ModLooks.h"
 #include "NpcBook.h"
 #include "NpcFates.h"
+#include "NpcUps.h"
 #include "PickupBook.h"
 #include "GiftBook.h"
 #include "PrintBook.h"
@@ -150,6 +151,10 @@ namespace
 		// NPCs taken from another game for our player's effect (ClaimWhy::kChange): a burst of 6, then one every 2 s (a staff is
 		// not cast faster at new ones for long). Past it refused: the effect is lost.
 		TokenBucket changeBudget{ 6.0, 0.5 };
+		// Raised dead (kNpcUp): whether this game reads them, and its words that one is up or of its health: a burst of 64, then
+		// 32 a second (four a second of each at most). Past it dropped; that one fell is always taken.
+		bool        readsUps = false;
+		TokenBucket upBudget{ 64.0, 32.0 };
 		// Pings passed on (kPing): of the moment, so past the budget dropped (said once).
 		TokenBucket   pingBudget{ Protocol::PING_BURST, Protocol::PING_PER_SECOND };
 		std::uint64_t pingsDropped = 0;
@@ -588,6 +593,8 @@ void Server::Run()
 	std::set<Protocol::NpcKey> npcsChanged;
 	// The health of the NPCs run and those dead (common/NpcFates.h), for whoever joins after, and where each hit on a copy goes.
 	NpcFates::Book fates;
+	// Of those dead, the ones a player's spell has up again, and whose each is (common/NpcUps.h), for whoever joins after.
+	NpcUps::Book ups;
 	// The session's levelled NPCs (docs/DESIGN.md, "Shared enemy rolls"): the level they are rolled at (0: none), what each
 	// was rolled as and each zone's level (common/RollBook.h), for the games that meet them later.
 	std::uint16_t   sessionLevel = 0;
@@ -697,6 +704,12 @@ void Server::Run()
 			}
 		}
 	};
+	// Raised dead that are down: said to all in the session, a_except aside.
+	const auto sendDowns = [&](const std::vector<Protocol::NpcKey>& a_npcs, std::uint32_t a_player, Protocol::UpEnd a_end, const PeerKey* a_except) {
+		for (const auto& npc : a_npcs) {
+			broadcast(Protocol::Encode(Protocol::NpcUp{ .player = a_player, .key = npc, .what = Protocol::UpWhat::kDown, .end = a_end }), true, a_except);
+		}
+	};
 	// The same for who is in what furniture (MAX_SITS each).
 	const auto sendSits = [&](const PeerKey* a_to, const PeerKey* a_except, std::vector<Protocol::Sit> a_sits, bool a_full, std::uint32_t a_sender = 0) {
 		for (std::size_t first = 0; first < a_sits.size(); first += Protocol::MAX_SITS) {
@@ -722,6 +735,7 @@ void Server::Run()
 		}
 		npcHovers.erase(a_key);
 		fates.Gone(a_key);
+		ups.Gone(a_key);
 		minds.Gone(a_key);
 		dragons.Gone(a_key);
 		made.Erase(a_key);
@@ -852,6 +866,8 @@ void Server::Run()
 		if (!withdrawn.empty()) {
 			log(std::format("server: {} item(s) player {} dropped went with them", withdrawn.size(), a_peer.playerId));
 		}
+		// The dead their spells had up lie again, before they are nobody's.
+		sendDowns(ups.Left(a_peer.playerId), a_peer.playerId, Protocol::UpEnd::kLeft, &a_key);
 		// The NPCs their game ran are nobody's now: the games that have them loaded claim them again. Their spawns go.
 		if (const auto released = npcs.Leave(a_peer.playerId); !released.empty()) {
 			Protocol::NpcOwners told;
@@ -1132,6 +1148,10 @@ void Server::Run()
 		npcRaces.clear();      // what its NPCs had become
 		npcHovers.clear();
 		npcsChanged.clear();   // nor which of them were something else
+		for (const auto& up : ups.All()) {
+			sendDowns({ up.key }, up.player, Protocol::UpEnd::kLeft, nullptr);
+		}
+		ups.Clear();           // nor whom a spell had up in it
 		fates.Clear();         // the deaths and wounds of the last one are not this one's
 		rides.Clear();         // nor its rides
 		sits.Clear();          // nor who sat where
@@ -1258,6 +1278,12 @@ void Server::Run()
 		}
 		if (auto dead = fates.Dead(); !dead.empty()) {
 			send(a_key, Protocol::Encode(Protocol::NpcDeaths{ .full = true, .deaths = std::move(dead) }), true);
+		}
+		// Of those dead, the ones a spell has up: to one that said so already (it was apart); a joiner's game asks (kReads).
+		if (a_peer.readsUps) {
+			for (const auto& up : ups.All()) {
+				send(a_key, Protocol::Encode(up), true);
+			}
 		}
 		// What is on the NPCs' minds, with what is left of each (after the owners: who runs an NPC goes on with it).
 		for (const auto& packet : Protocol::MindMessages(minds.All(Clock::now()))) {
@@ -2784,6 +2810,13 @@ void Server::Run()
 						refused.owners.push_back({ claim.key, was });
 						continue;
 					}
+					// A body a player's spell has up is their game's until it falls, loaded there or on its way through a door.
+					if (ups.Has(claim.key) && claim.why != Protocol::ClaimWhy::kGone) {
+						if (was != a_peer.playerId && claim.why != Protocol::ClaimWhy::kRelease) {
+							refused.owners.push_back({ claim.key, was });
+						}
+						continue;
+					}
 					switch (npcs.Claim(a_peer.playerId, claim, now)) {
 					case NpcBook::Outcome::kGranted:
 						changes.owners.push_back({ claim.key, a_peer.playerId });
@@ -2860,7 +2893,20 @@ void Server::Run()
 						}
 					}
 					msg->runner = a_peer.playerId;
-					broadcast(Protocol::Encode(*msg), false, &a_key);
+					if (std::ranges::none_of(msg->npcs, [&](const Protocol::NpcState& a_npc) { return ups.Has(a_npc.key); })) {
+						broadcast(Protocol::Encode(*msg), false, &a_key);
+					} else {
+						// Of a raised body only to the games that read of those: another would show it alive where it has no body.
+						auto less = *msg;
+						std::erase_if(less.npcs, [&](const Protocol::NpcState& a_npc) { return ups.Has(a_npc.key); });
+						const auto whole = Protocol::Encode(*msg);
+						const auto rest = Protocol::Encode(less);
+						for (const auto& [key, peer] : peers) {
+							if (peer.joined && !peer.apart && key != a_key && (peer.readsUps || !less.npcs.empty())) {
+								send(key, peer.readsUps ? whole : rest, false);
+							}
+						}
+					}
 				}
 				mergeMade(Clock::now());
 			}
@@ -2943,7 +2989,7 @@ void Server::Run()
 				Protocol::NpcHitAnswers                     answers;
 				std::map<std::uint32_t, Protocol::NpcHits> toRunners;
 				for (const auto& hit : msg->hits) {
-					auto route = fates.RouteHit(a_peer.playerId, npcs.Owner(hit.key), hit);
+					auto route = fates.RouteHit(a_peer.playerId, npcs.Owner(hit.key), hit, ups.Has(hit.key));
 					if (!route.refused && (npcsChanged.contains(hit.key) || !peerOf(route.runner))) {  // nobody is there to be hit
 						route.refused = Protocol::HitVerdict::kNobody;
 					}
@@ -2976,7 +3022,7 @@ void Server::Run()
 				std::map<std::uint32_t, Protocol::NpcReactions> toRunners;
 				for (const auto& reaction : msg->reactions) {
 					const auto runner = npcs.Owner(reaction.key);
-					if (runner == 0 || runner == a_peer.playerId || fates.IsDead(reaction.key) || !peerOf(runner)) {
+					if (runner == 0 || runner == a_peer.playerId || (fates.IsDead(reaction.key) && !ups.Has(reaction.key)) || !peerOf(runner)) {
 						continue;
 					}
 					if (!a_peer.reactionBudget.Take(now)) {
@@ -3059,6 +3105,9 @@ void Server::Run()
 				const auto  now = Clock::now();
 				std::size_t revived = 0;
 				std::erase_if(msg->npcs, [&](const Protocol::NpcHealth& a_npc) {
+					if (ups.Has(a_npc.key)) {
+						return true;  // up by a spell is not alive: its health goes by kNpcUp
+					}
 					const auto taken = fates.Said(a_peer.playerId, npcs.Owner(a_npc.key), a_npc, now);
 					revived += taken == NpcFates::Health::kRevived ? 1 : 0;
 					return taken == NpcFates::Health::kRefused || taken == NpcFates::Health::kStale;
@@ -3085,6 +3134,9 @@ void Server::Run()
 					death.flags = static_cast<std::uint8_t>((death.flags & ~Protocol::kDeathFollower) | (follower ? Protocol::kDeathFollower : 0));
 				}
 				std::erase_if(msg->deaths, [&](const Protocol::NpcDeath& a_death) {
+					if (ups.Has(a_death.key)) {
+						return true;  // it died before it was raised: its fall is no death
+					}
 					const auto taken = fates.Died(a_peer.playerId, npcs.Owner(a_death.key), a_death, now);
 					if (taken == NpcFates::Death::kLate) {
 						late.deaths.push_back(a_death);
@@ -3401,6 +3453,72 @@ void Server::Run()
 					if (const auto to = peerOf(runner)) {
 						send(*to, Protocol::Encode(effects), true);
 					}
+				}
+			}
+			break;
+		case MT::kNpcUp:
+			// A dead NPC a player's spell has up again (common/NpcUps.h), from its caster's game: that game runs it from then, and
+			// everyone hears it, its health and its fall. The first to say it has it; whoever else raised the same body hears so.
+			if (auto msg = Protocol::DecodeNpcUp(a_data)) {
+				using What = Protocol::UpWhat;
+				if (msg->what == What::kReads) {
+					if (!std::exchange(a_peer.readsUps, true)) {
+						send(a_key, Protocol::Encode(Protocol::NpcUp{}), true);
+						for (const auto& up : ups.All()) {
+							send(a_key, Protocol::Encode(up), true);
+						}
+					}
+					break;
+				}
+				msg->player = a_peer.playerId;
+				if (msg->what == What::kDown) {
+					if (ups.Down(a_peer.playerId, msg->key)) {
+						broadcast(Protocol::Encode(*msg), true, &a_key);
+						log(std::format("server: the raised body {:08X} of player {} is down", msg->key.id, a_peer.playerId));
+						// Dead in that player's world alone: whoever has it alive may run it again.
+						if (!fates.IsDead(msg->key) && npcs.Runs(a_peer.playerId, msg->key)) {
+							(void)npcs.Claim(a_peer.playerId, Protocol::NpcClaim{ msg->key, Protocol::ClaimWhy::kRelease }, Clock::now());
+							npcGear.erase(msg->key);
+							broadcast(Protocol::Encode(Protocol::NpcOwners{ .owners = { { msg->key, 0 } } }), true, nullptr);
+						}
+					}
+					break;
+				}
+				const auto now = Clock::now();
+				if (msg->what != What::kUp || !a_peer.upBudget.Take(now)) {
+					break;
+				}
+				const auto was = npcs.Owner(msg->key);
+				if (npcsChanged.contains(msg->key)) {
+					break;
+				}
+				switch (ups.Up(a_peer.playerId, *msg, was, fates.IsDead(msg->key))) {
+				case NpcUps::Took::kUp:
+					if (was != a_peer.playerId) {
+						if (!npcs.Give(a_peer.playerId, msg->key, now)) {
+							(void)ups.Down(a_peer.playerId, msg->key);
+							break;
+						}
+						npcGear.erase(msg->key);  // the new runner reports its own
+						rides.Granted(msg->key, now);
+						sits.Granted(msg->key, now);
+						broadcast(Protocol::Encode(Protocol::NpcOwners{ .owners = { { msg->key, a_peer.playerId } } }), true, nullptr);
+					}
+					log(std::format("server: the body {:08X} is up again by a spell of player {}, whose game runs it", msg->key.id, a_peer.playerId));
+					broadcast(Protocol::Encode(*msg), true, &a_key);
+					break;
+				case NpcUps::Took::kHealth:
+					broadcast(Protocol::Encode(*msg), true, &a_key);
+					break;
+				case NpcUps::Took::kTaken:
+					send(a_key, Protocol::Encode(Protocol::NpcUp{ .player = ups.Whose(msg->key), .key = msg->key, .what = What::kTaken }), true);
+					log(std::format("server: player {} raised the body {:08X} too, which player {} has up", a_peer.playerId, msg->key.id, ups.Whose(msg->key)));
+					break;
+				case NpcUps::Took::kLives:
+					send(a_key, Protocol::Encode(Protocol::NpcUp{ .player = was, .key = msg->key, .what = What::kLives }), true);
+					break;
+				case NpcUps::Took::kRefused:
+					break;
 				}
 			}
 			break;

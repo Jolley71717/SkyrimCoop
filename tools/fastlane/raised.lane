@@ -1,0 +1,90 @@
+# A body a spell has up is up for everyone, and falls as the body it was (docs/DESIGN.md, "Raised dead"). First a friend's:
+# our own dead villager stands as their zombie, takes a blow of ours, and is saved meanwhile; loaded without the session he lies
+# there dead with all he carries. Then it falls with the friend there. Last one our own player raises, which the friend hears of,
+# strikes, and hears the fall of. About five minutes.
+#   tools\fastlane\fastlane.ps1 raised
+# It goes to its own cell (WarehouseBookshelves), kills two of a village and writes a save of its own (SkyrimCoopLaneRaised), and
+# no other. Load a save after it. Not here: two casters at once and a caster who leaves (tests/RaisedTests.cpp), and how it looks
+# in a friend's real game.
+title a raised body stands, is struck and falls in every game, and a save has it as a body
+
+step setup
+need game
+dev session leave -- alone: he dies before the session
+dev console coc WarehouseBookshelves
+wait 6
+expect engine 14 3d == 1 60
+dev console tgm
+dev console 00013486.moveto player
+dev console 00013483.moveto player
+wait 3
+expect engine 00013486 3d == 1 10
+expect engine 00013483 3d == 1 10
+dev console 00013486.additem 3ADA4 77 -- set-up: something to know his bag by
+dev console 00013483.additem 3ADA4 55
+dev console 00013486.kill
+dev console 00013483.kill
+expect engine 00013486 life == 2 10
+expect engine 00013483 life == 2 10
+dev loot inv 00013486
+expect reply ' 0003ADA4:77:' -- set-up: it is in his bag
+dev session host
+
+step friends
+need game
+bot friend --relative 1 --at 0,150,0 --speed 0 --seconds 150 --do '4:raise:13486;4.1:keep:13486:13480;70:fell:13486'
+wait until bot:friend 'welcomed as player [0-9]+' 15
+wait until game 'NPCs: 00013486, which player [0-9]+.s spell raised, stands here' 15
+expect engine 00013486 life == 4 5 -- up as the engine has a raised body (engine state)
+expect engine 00013486 headUp > 60 15 -- on its feet
+dev console 00013486.kill player -- our player's blow
+wait until bot:friend 'player [0-9]+ hits 00013486 ' 10 -- counted in its caster's game
+expect engine 00013486 life == 4 5 -- and it falls there, not here
+
+step saved
+need game
+dev console save SkyrimCoopLaneRaised
+wait until game 'Save: 00013486, which a friend.s spell has up, is written as the body it is' 15
+expect engine 00013486 life == 4 5 -- up again once it is written
+
+step falls
+need game
+wait until game 'NPCs: 00013486, raised by a friend, lies again here' 80
+expect engine 00013486 life == 2 5
+dev loot inv 00013486
+expect reply ' 0003ADA4:77:' -- nothing he carried is gone, nor twice there
+wait 5
+expect engine 00013486 life == 2 -- and he stays down
+stop bot:friend
+
+step alone
+need game
+dev session leave
+dev console load SkyrimCoopLaneRaised
+wait 8
+expect engine 14 3d == 1 60
+expect engine 00013486 3d == 1 10
+expect engine 00013486 life == 2 10 -- the save has him dead (engine state)
+wait 10
+expect engine 00013486 life == 2 -- and nothing raises him
+dev loot inv 00013486
+expect reply ' 0003ADA4:77:'
+
+step ours
+need game
+dev session host
+bot other --relative 1 --at 0,150,0 --speed 0 --seconds 100 --do '25:hit:13483:20'
+wait until bot:other 'welcomed as player [0-9]+' 15
+dev console player.setav conjuration 100
+dev console player.addspell 0007E8DF -- Dead Thrall
+dev console player.cast 0007E8DF 00013483 right
+wait until game 'NPCs: 00013483 is up by a spell here: said to the session' 20
+expect engine 00013483 life == 4 5
+wait until bot:other 'body 00013483 is up by player [0-9]+, share' 5
+wait until bot:other 'body 00013483 is up by player [0-9]+, share 0' 30 -- its blow took health here, once
+dev console 00013483.kill
+wait until bot:other 'body 00013483 of player [0-9]+ is down' 10
+expect engine 00013483 life == 2 5
+expect bot:other none 'npc 0001348[3] died killer ' -- it died once, before the session: never a death again
+dev loot inv 00013483
+expect reply ' 0003ADA4:55:'

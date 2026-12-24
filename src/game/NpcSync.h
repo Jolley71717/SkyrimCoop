@@ -60,6 +60,9 @@ namespace NpcSync
 	void HitAnswers(const Protocol::NpcHitAnswers& a_msg);
 	void Healths(const Protocol::NpcHealths& a_msg);
 	void Deaths(const Protocol::NpcDeaths& a_msg);
+	// Raised dead (docs/DESIGN.md, "Raised dead"): a body a friend's spell has up again, its health, that it fell; or what the
+	// server says of one of ours.
+	void Raised(const Protocol::NpcUp& a_msg);
 	// Run-time NPCs (docs/DESIGN.md, "Run-time NPCs"): what made the NPCs a friend's game made as it ran (kept, so a
 	// copy of one is kept as ours when its maker lets go of it here), and the server's answers to ours: shared as our
 	// spawn, the twin of a friend's (ours shows theirs), or no room yet.

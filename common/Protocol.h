@@ -240,6 +240,8 @@ namespace Protocol
 	// 49: dropped items whole across saves (kDropBook, kDropsSaved, kDropsLent, kDropYours; docs/DESIGN.md "Dropped items"): a
 	//    record of drops (kDropRecord) names the book it is of, no longer the welcome's session.
 	// 49: changed targets (kNpcChanged, ClaimWhy::kChange; docs/DESIGN.md "Changed targets"): an NPC turned into something else.
+	// 49: raised dead (kNpcUp, 208; docs/DESIGN.md "Raised dead"): a body a player's spell has up again for a while. Added
+	//    after the first 49s: a game says that it reads it and a server that it passes it on; one that does not know it passes over it.
 	// 49: the trigger areas the group has set off (docs/DESIGN.md "Trigger areas", message types 160-164): the server keeps
 	//    them for whoever was not there, so a late walk into one starts it for that player and not for everyone again, and the
 	//    host's save remembers them (kHostTriggers). The host's load of an older save of the same world leaves the session's
@@ -486,6 +488,7 @@ namespace Protocol
 		kRestState = 204,   // server -> each game, reliable: the ask as it stands, all of it, at every change (and to a joiner)
 		kPing = 205,       // both ways, reliable: a player points something out; the server names who (never kept)
 		kWaypoint = 206,   // both ways, reliable: a player's own custom map marker, placed, moved or gone; the server names whose
+		kNpcUp = 208,      // both ways, reliable: a dead NPC a spell has up again in a game (its caster's), its health, and that it fell
 		kChat = 210,              // client -> server, reliable: a line our player typed, to the whole session
 		kRemoteChat = 211,        // server -> everyone in the session, the sender too (that is how it knows): who said it; never kept
 		kChatRefused = 212,       // server -> its sender alone, reliable: a line that was not passed on, and why
@@ -8816,6 +8819,61 @@ namespace Protocol
 		const auto changed = r.U8();
 		msg.changed = changed == 1;
 		return r.AtEnd() && changed <= 1 && msg.key.id != 0 ? std::optional{ msg } : std::nullopt;
+	}
+
+	enum class UpWhat : std::uint8_t
+	{
+		kReads,  // of no NPC: a game reads these words; the server passes them on (its answer, before those up now)
+		kUp,     // it is up, or its health while it is
+		kDown,   // it fell, or lies again
+		kTaken,  // server -> the game that said it is up: another player's is up already
+		kLives,  // server -> the game that said it is up: it lives in another game, so the sender's is theirs alone
+	};
+	enum class UpEnd : std::uint8_t
+	{
+		kFell,  // its time ran out or it was killed
+		kLeft,  // its caster left, or their world went (a load)
+		kLast = kLeft,
+	};
+
+	// player: 0 from a game; the server names whose it is. share: of its most health, more than 0 while it is up. end: of kDown.
+	struct NpcUp
+	{
+		std::uint32_t player = 0;
+		NpcKey        key;
+		UpWhat        what = UpWhat::kReads;
+		float         share = 1;
+		UpEnd         end = UpEnd::kFell;
+		bool operator==(const NpcUp&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const NpcUp& a_msg)
+	{
+		Writer w{ MessageType::kNpcUp };
+		w.U32(a_msg.player);
+		WriteKey(w, a_msg.key);
+		w.U8(static_cast<std::uint8_t>(a_msg.what));
+		w.F32(a_msg.share);
+		w.U8(static_cast<std::uint8_t>(a_msg.end));
+		return w.Data();
+	}
+
+	inline std::optional<NpcUp> DecodeNpcUp(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		NpcUp msg;
+		msg.player = r.U32();
+		msg.key = ReadKey(r);
+		const auto what = r.U8();
+		msg.share = r.F32();
+		const auto end = r.U8();
+		if (!r.AtEnd() || what > static_cast<std::uint8_t>(UpWhat::kLives) || end > static_cast<std::uint8_t>(UpEnd::kLast) || !(msg.share > 0.0f && msg.share <= 1.0f)) {
+			return std::nullopt;
+		}
+		msg.what = static_cast<UpWhat>(what);
+		msg.end = static_cast<UpEnd>(end);
+		return (msg.key.id == 0) == (msg.what == UpWhat::kReads) ? std::optional{ msg } : std::nullopt;
 	}
 
 	// runner: 0 from a game; the server names the game that said it (0 to a joiner: the session's word). last: the word of

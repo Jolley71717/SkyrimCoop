@@ -325,6 +325,7 @@ namespace ProtocolSamples
 		add("npc mades", Encode(NpcMades{ 2, false, { made } }), D(DecodeNpcMades));
 		add("npc made answers", Encode(NpcMadeAnswers{ { { SPAWN, MadeVerdict::kTwin, { 0xFF000901, 3 } }, { { 0xFF000802, 2 }, MadeVerdict::kShared, {} } } }), D(DecodeNpcMadeAnswers));
 		add("npc race", Encode(NpcRace{ 2, NPC, RACE }), D(DecodeNpcRace));
+		add("npc up", Encode(NpcUp{ 2, NPC, UpWhat::kUp, 0.5f, UpEnd::kFell }), D(DecodeNpcUp));
 		add("npc changed", Encode(NpcChanged{ 2, NPC, true }), D(DecodeNpcChanged));
 		add("npc minds", Encode(NpcMinds{ 2, true, { { NPC, { { MAGIC_ITEM, 0, EFFECT, 10.0f, 0, 1, 1, 1, 60.0f, 30.0f, 2 } }, false, false } } }), D(DecodeNpcMinds));
 		add("allies", Encode(Allies{ 2, { NPC, SPAWN } }), D(DecodeAllies));
