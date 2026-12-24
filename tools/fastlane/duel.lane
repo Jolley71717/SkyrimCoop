@@ -132,17 +132,18 @@ tell bot:foe duel ask $ME
 wait until game 'Duels: asked .players $FOE and $ME.' 5
 dev duel yes
 wait until game 'Duels: on, with player $FOE ' 10
-dev console player.damageav health 990
-expect engine 14 health <= 11 3
+dev console player.damageav health 996 -- set-up: Flames takes 8 of what is left
+expect engine 14 health <= 5 3
+expect engine 14 paralyzed == 0
 tell bot:foe healplayer 0 0005AD5F 1 -- the Paralyze spell
-wait 1
-dev playerhits
-expect reply '0005AD5F.0. from player $FOE.*: applied' -- it lands
+expect engine 14 paralyzed == 1 3 -- it lands (engine state)
 tell bot:foe healplayer 0 00012FCD 50 -- Flames: a swing may miss one who lies there
 wait until game 'Downed: our player is down in a duel' 5
 wait until game 'Duels: [1-9][0-9]* effect.s. of stand-in [0-9A-F]{8} on our player ended' 3 -- the paralysis goes with the duel
 wait until game 'Downed: our player gets up by themselves' 8
-wait until game 'Downed: our player is up again' 15 -- on their feet, paralysed or not before
+wait until game 'Downed: our player is up again' 15 -- on their feet
+expect engine 14 paralyzed == 0 2 -- not paralysed any more (engine state)
+expect engine 14 knock == 0 10 -- and up off the ground
 dev console player.restoreav health 1000
 expect engine 14 health >= 999 3
 

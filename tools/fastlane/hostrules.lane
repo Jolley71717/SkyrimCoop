@@ -79,7 +79,7 @@ tell bot:friend healplayer 0 00012FCD 50
 wait 2
 dev playerhits
 expect reply 'applied=(?!$TAKEN )[0-9]' -- their Flames took hold
-expect engine 14 health <= 990 -- and burned
+expect engine 14 health <= 996 -- and burned: it does 8
 
 step difficulty
 need game
