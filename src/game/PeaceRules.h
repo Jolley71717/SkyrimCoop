@@ -195,9 +195,10 @@ namespace PeaceRules
 	// Effects is putting an effect of theirs on an NPC; a_shotsHit: a shot of theirs is hitting; both below. a_onOurPlayer
 	// and a_mayHarm: it is about our player, whom that stand-in may harm now (Duels::Harms: a duel, friendly fire on).
 	// Nothing but harm asks this: the three who do are AddTarget (+6D7B90), a shot's hit (+802F40) and a blast going through
-	// whom it reached (+7E5A70); the AI's choice of a target goes by CanAttackActor (+68C060). So every hostile effect of
-	// theirs is let through, one their game sent (PlayerHits) and a hazard's too, and a blast, which has an update of its own
-	// that no shot's hit runs in: refused there, an exploding bolt's blast passed our player by.
+	// whom it reached (+7E5A70: all but our player, whom it takes unasked); the AI's choice of a target goes by
+	// CanAttackActor (+68C060). So every hostile effect of theirs is let through: one their game sent (PlayerHits), a
+	// hazard's, and an explosion's own enchantment (an exploding bolt's), which no shot's hit runs in and was refused. A
+	// spell's area is dealt inside its shot's hit, and an explosion's own damage asks nobody: both came through before.
 	[[nodiscard]] constexpr bool FriendsDeed(bool a_effectPutOn, bool a_shotsHit, bool a_onOurPlayer, bool a_mayHarm)
 	{
 		return a_effectPutOn || a_shotsHit || (a_onOurPlayer && a_mayHarm);
