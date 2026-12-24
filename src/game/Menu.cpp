@@ -519,7 +519,6 @@ namespace Menu
 			case Kind::kJoinFriend:
 				Steam::Join(a_command.lobby);
 				steamBy = a_now + STEAM_WITHIN;
-				model.Open();
 				break;
 			case Kind::kJoinAddress:
 				Config::Write(a_command.key, a_command.value);  // for the next time; it is joined now either way
@@ -1004,6 +1003,7 @@ namespace Menu
 					return "no such key";
 				}
 				last = {};
+				model.Unhurried();
 				Press(it->second, Clock::now());
 			}
 			return Describe();

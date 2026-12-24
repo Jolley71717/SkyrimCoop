@@ -580,6 +580,7 @@ TEST("menu: asking for hours, answering an ask, and giving one's own up")
 		for (int i = 0; i < 40; ++i) {
 			const auto view = model.Show(world);
 			if (view.rows[view.focus].id == a_id) {
+				model.Unhurried();
 				return model.Press(Key::kSelect, world);
 			}
 			(void)model.Press(Key::kDown, world);

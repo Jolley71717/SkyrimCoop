@@ -203,6 +203,7 @@ namespace MenuModel
 		kModsOf,   // the mods that differ from one player's
 		kPlayers,  // the other players, and for the host the banned ones' page
 		kPlayer,   // one player: to mute, ask for a duel, and for the host to remove or ban
+		kSure,     // hosting: "remove them?" or "ban them?"
 		kBans,     // hosting: the banned players, to unban
 		kRequests,  // hosting: who wants to join
 		kRequest,   // hosting: one of them, to let in, turn away or ban
@@ -236,6 +237,8 @@ namespace MenuModel
 			return "players";
 		case Page::kPlayer:
 			return "player";
+		case Page::kSure:
+			return "sure";
 		case Page::kBans:
 			return "bans";
 		case Page::kRequests:
@@ -375,6 +378,7 @@ namespace MenuModel
 			drawn.clear();
 			editor.reset();
 			waitingFor = {};
+			came.reset();
 		}
 
 		// The chat alone, with a line to type at once: from its key.
@@ -402,14 +406,21 @@ namespace MenuModel
 			return std::ranges::find(ROW_IDS, a_id) != ROW_IDS.end() || std::ranges::any_of(LISTS, [&](auto a_list) { return a_id.starts_with(a_list); });
 		}
 
-		// The rows that end something, or send somebody away: a click on one does nothing for half a second after a click brought
-		// its page. (tests/MenuTests.cpp names every row there is, those that aren't here too.)
+		// The rows that end something, or send somebody away. (tests/MenuTests.cpp names every row there is, those that aren't
+		// here too.)
 		[[nodiscard]] static bool Ends(std::string_view a_id)
 		{
 			using namespace std::string_view_literals;
-			constexpr std::array ROW_IDS{ "leave"sv, "yes"sv, "kick"sv, "ban"sv, "banasker"sv, "turnaway"sv, "duel:stop"sv, "duel:no"sv, "rest_no"sv };
+			constexpr std::array ROW_IDS{ "leave"sv, "yes"sv, "yes:kick"sv, "yes:ban"sv, "kick"sv, "ban"sv, "banasker"sv, "turnaway"sv, "duel:stop"sv, "duel:no"sv, "rest_no"sv };
 			return std::ranges::find(ROW_IDS, a_id) != ROW_IDS.end() || a_id.starts_with("unban:");
 		}
+
+		// The rows on which neither a click nor Enter does anything for half a second after one brought their page: those that
+		// Ends, and the one that lets somebody in.
+		[[nodiscard]] static bool Waits(std::string_view a_id) { return Ends(a_id) || a_id == "letin"; }
+
+		// The next key comes from no hand that could have pressed twice by mistake (the developer channel's).
+		void Unhurried() { came.reset(); }
 
 		[[nodiscard]] Page At() const { return pages.back().page; }
 		[[nodiscard]] bool Typing() const { return editor.has_value(); }
@@ -463,6 +474,9 @@ namespace MenuModel
 			auto       command = PressOn(a_key, a_world);
 			if (pages.size() != depth) {
 				drawn.clear();  // they went to this page themselves: nothing moved under them
+				if (a_key == Key::kSelect) {
+					came = Came{ a_world.now, command && command->kind == Command::Kind::kJoinFriend };
+				}
 			}
 			return command;
 		}
@@ -491,18 +505,12 @@ namespace MenuModel
 			if (!Aimed(a_shown, a_world.now)) {
 				return std::nullopt;
 			}
-			// The second click of a double click lands on the page the first one brought, on whatever is in the same place.
-			if (clicked && a_world.now < *clicked + SETTLE && Ends(rows[at.top + a_shown].id)) {
+			if (TooSoon(rows[at.top + a_shown].id, a_world.now)) {
 				return std::nullopt;
 			}
 			at.focus = at.top + a_shown;
 			at.quiet = {};
-			const auto depth = pages.size();
-			auto       command = Press(Key::kSelect, a_world);
-			if (pages.size() != depth) {
-				clicked = a_world.now;
-			}
-			return command;
+			return Press(Key::kSelect, a_world);
 		}
 
 		// The wheel moves the list, and the row the player is on with it.
@@ -586,6 +594,7 @@ namespace MenuModel
 			case Page::kModsOf:
 			case Page::kPlayers:
 			case Page::kPlayer:
+			case Page::kSure:
 			case Page::kBans:
 			case Page::kRequests:
 			case Page::kRequest:
@@ -623,8 +632,8 @@ namespace MenuModel
 			Page             page = Page::kMain;
 			std::size_t      focus = 0;
 			std::size_t      top = 0;
-			std::string_view key;         // kOptions: the setting's
-			std::uint32_t    player = 0;  // kModsOf, kPlayer: whose; kRequest: which
+			std::string_view key;         // kOptions: the setting's; kSure: "kick" or "ban"
+			std::uint32_t    player = 0;  // kModsOf, kPlayer, kSure: whose; kRequest: which
 			std::uint64_t    line = 0;    // kChat: the last line shown, by its number; 0: the newest there is
 			std::vector<Mark> seen{};     // the rows focus and top are about
 			std::chrono::steady_clock::time_point quiet{};    // Enter does nothing until then: they are on another row than before
@@ -636,6 +645,12 @@ namespace MenuModel
 			std::chrono::steady_clock::time_point since{};
 			std::vector<Mark>                     rows;
 			std::size_t                           top = 0;
+		};
+		// When a click or Enter last brought another page.
+		struct Came
+		{
+			std::chrono::steady_clock::time_point at{};
+			bool                                  joined = false;  // it was a friend picked from the list
 		};
 		struct Editor
 		{
@@ -701,13 +716,20 @@ namespace MenuModel
 			case Key::kSelect:
 			case Key::kLeft:
 			case Key::kRight:
-				if (at.focus < rows.size() && rows[at.focus].enabled && a_world.now >= at.quiet) {
+				if (at.focus < rows.size() && rows[at.focus].enabled && a_world.now >= at.quiet && !TooSoon(rows[at.focus].id, a_world.now)) {
 					return Choose(rows[at.focus].id, a_key, a_world);
 				}
 				return std::nullopt;
 			default:
 				return std::nullopt;
 			}
+		}
+
+		// The second click of a double click, or an Enter pressed twice, lands on the page the first one brought, on whatever is
+		// there. After a friend was picked to join that is the first page, where each row would start something else.
+		[[nodiscard]] bool TooSoon(std::string_view a_id, std::chrono::steady_clock::time_point a_now) const
+		{
+			return came && a_now < came->at + SETTLE && (came->joined || Waits(a_id));
 		}
 
 		// Whether the row at this place on the screen now is the one that was drawn there all through the last half second: a hand
@@ -905,7 +927,9 @@ namespace MenuModel
 				return Command{ Command::Kind::kLookForFriends };
 			}
 			if (a_id.starts_with("friend:")) {
-				return Command{ .kind = Command::Kind::kJoinFriend, .lobby = a_world.friends.at(pages.back().focus).lobby };
+				const auto lobby = a_world.friends.at(pages.back().focus).lobby;
+				pages.assign(1, { Page::kMain });  // which says how the joining goes
+				return Command{ .kind = Command::Kind::kJoinFriend, .lobby = lobby };
 			}
 			if (a_id == "address") {
 				editor = Editor{ .key = "sServerAddress", .text = a_world.settings.serverAddress, .join = true };
@@ -955,8 +979,14 @@ namespace MenuModel
 			}
 			if (a_id == "kick" || a_id == "ban") {
 				const auto id = pages.back().player;
-				pages.pop_back();
-				return Command{ .kind = a_id == "kick" ? Command::Kind::kKick : Command::Kind::kBan, .id = id };
+				Go(Page::kSure, a_id == "kick" ? "kick" : "ban", 1);  // on "no"
+				pages.back().player = id;
+				return std::nullopt;
+			}
+			if (a_id == "yes:kick" || a_id == "yes:ban") {
+				const auto id = pages.back().player;
+				pages.resize(pages.size() - 2);  // back to the list: their own page goes with them
+				return Command{ .kind = a_id == "yes:kick" ? Command::Kind::kKick : Command::Kind::kBan, .id = id };
 			}
 			if (a_id == "duelasked") {
 				Go(Page::kPlayer);
@@ -1236,6 +1266,16 @@ namespace MenuModel
 				}
 				add("back", "menu.back");
 				break;
+			case Page::kSure:
+				if (std::ranges::find(a_world.others, at.player, &Player::id) == a_world.others.end()) {
+					// they left meanwhile
+				} else if (at.key == "kick") {
+					add("yes:kick", "menu.kick");
+				} else {
+					add("yes:ban", "menu.ban");
+				}
+				add("back", "menu.back");
+				break;
 			case Page::kBans:
 				for (std::size_t i = 0; i < a_world.bans.size(); ++i) {
 					rows.push_back({ "unban:" + std::to_string(i), a_world.bans[i].name, a_world.bans[i].since, Text::Get("menu.unban.what"), true, true, a_world.bans[i].id });
@@ -1359,6 +1399,8 @@ namespace MenuModel
 			case Page::kPlayers:
 			case Page::kPlayer:
 				return Text::Get("menu.players");
+			case Page::kSure:
+				return Text::Get(pages.back().key == "kick" ? "menu.kick" : "menu.ban");
 			case Page::kBans:
 				return Text::Get("menu.bans");
 			case Page::kRequests:
@@ -1416,6 +1458,16 @@ namespace MenuModel
 					const auto who = std::ranges::find(a_world.others, pages.back().player, &Player::id);
 					return who != a_world.others.end() ? who->name : std::string{};
 				}
+			case Page::kSure:
+				{
+					const auto who = std::ranges::find(a_world.others, pages.back().player, &Player::id);
+					if (who == a_world.others.end()) {
+						return {};
+					}
+					const auto name = ChatText::ShownName(who->name, who->id);
+					return pages.back().key == "kick" ? Text::Format("menu.kick.ask", { { "name", name } }) :
+					                                    Text::Format("menu.ban.ask", { { "name", name }, { "bans", Text::Get("menu.bans") } });
+				}
 			case Page::kRoom:
 				if (a_world.role == Role::kNone || !a_world.welcomed) {
 					return Text::Get(a_world.role == Role::kHost ? "menu.starting" : "menu.joining");
@@ -1469,7 +1521,7 @@ namespace MenuModel
 		KeyName               keyName;
 		std::vector<Place>    pages{ { Page::kMain } };
 		std::vector<Drawn>    drawn;  // what was on the screen in the last half second, oldest first
-		std::optional<std::chrono::steady_clock::time_point> clicked;  // when a click last brought another page
+		std::optional<Came>   came;
 		std::optional<Editor> editor;
 		std::string_view      waitingFor;  // the key of the setting whose new key is waited for (empty: none)
 	};
