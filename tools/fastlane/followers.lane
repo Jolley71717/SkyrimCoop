@@ -271,8 +271,7 @@ expect reply ' local=00013482 ' -- the friend's is far, and our own is at home
 
 step travel
 need game
-tell bot:leader dismiss 13482 -- set-up: the server keeps a follower for a player who left for two minutes
-tell bot:leader quit
+tell bot:leader quit -- set-up: they leave with him still theirs, which frees him at once
 wait 2
 dev console 00013482.moveto player -- set-up: the smith beside our player, who hires him
 expect engine 00013482 3d == 1 10
@@ -300,8 +299,7 @@ expect engine 00013482 x > ${SX-3000}
 expect engine 00013482 x < ${SX+3000}
 dev followers
 expect reply ' waiting=00013482:1 '
-tell bot:rider dismiss 13482 -- they part with him, and so he is not kept for them
-tell bot:rider quit
+tell bot:rider quit -- they leave with him still theirs: a goodbye frees him at once
 expect exit bot:rider 0
 wait until game 'Followers: our 00013482 follows again' 15
 dev console coc Riverwood -- the same trip once more, now that he follows: he does come along
@@ -323,12 +321,15 @@ expect engine 14 3d == 1 60
 step quest-off
 need game
 dev console 00013482.moveto player -- set-up
-bot third --radius 60 --seconds 45 --do '2:follower:13482;7:claim:13482:follower;7.5:keep:13482:13475'
+bot third --radius 60 --seconds 45 --do '2:follower:13482;7:claim:13482:follower;7.5:keep:13482:13475;35:lose'
+log THIRD bot:third 'welcomed as player ([0-9]+)'
 wait until game 'Followers: our 00013482 is out of sight' 40
 wait 2
 dev console 00013482.disable -- as a quest would, while he is out of sight
 expect exit bot:third 0
 wait 8
+dev followers
+expect reply ' owners=00013482:$THIRD[ ,]' -- gone a while with no goodbye: he is kept for them, two minutes at most
 dev describe 00013482
 expect reply ' disabled=1 ' -- by its word he stays off, nothing of ours has him on again
 dev console 00013482.enable

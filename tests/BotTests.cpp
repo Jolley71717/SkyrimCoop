@@ -80,9 +80,10 @@ TEST("bot script: lines read in time order, + after the line before, each with i
 		"6 hitplayer 2 1A66B 12FCC 30 1\n"
 		"7 swim under\n"
 		"8 leave\n"
-		"9 rejoin\n");
+		"9 rejoin\n"
+		"10 lose\n");
 	CHECK(p.error.empty());
-	REQUIRE(p.actions.size() == 11);
+	REQUIRE(p.actions.size() == 12);
 	using V = BotScript::Verb;
 	CHECK(p.actions[0].verb == V::kGoto);
 	CHECK((p.actions[0].points == std::vector<BotScript::Point>{ { 10, 20, 30 } }));
@@ -110,6 +111,7 @@ TEST("bot script: lines read in time order, + after the line before, each with i
 	CHECK(p.actions[8].under);
 	CHECK(p.actions[9].verb == V::kLeave);
 	CHECK(p.actions[10].verb == V::kRejoin);
+	CHECK(p.actions[11].verb == V::kLose);
 }
 
 TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doors, shots)")

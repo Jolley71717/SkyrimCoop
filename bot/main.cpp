@@ -213,6 +213,7 @@ namespace
 		case V::kBlows:
 		case V::kAllies:
 		case V::kLeave:
+		case V::kLose:
 		case V::kReady:
 		case V::kApart:
 		case V::kRoom:
@@ -1316,8 +1317,9 @@ int main(int argc, char* argv[])
 			Net::Send(peer, Protocol::Encode(Protocol::RestDo{ .ask = restAsk, .what = Protocol::RestDo::kDone, .hours = a_action.value }), true);
 			break;
 		case V::kLeave:
+		case V::kLose:
 			leaving = true;
-			enet_peer_disconnect(peer, 0);
+			enet_peer_disconnect(peer, a_action.verb == V::kLeave ? Net::GOODBYE : 0);
 			break;
 		case V::kRejoin:
 			left = false;
@@ -2212,8 +2214,17 @@ int main(int argc, char* argv[])
 	}
 
 	if (peer && result == 0) {
-		enet_peer_disconnect(peer, 0);
-		enet_host_flush(host);
+		// Said again until the server answers, as the game does (NetClient): one lost on the way would read as a lost connection.
+		enet_peer_disconnect(peer, Net::GOODBYE);
+		ENetEvent  event;
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+		while (std::chrono::steady_clock::now() < deadline && enet_host_service(host, &event, 50) >= 0) {
+			if (event.type == ENET_EVENT_TYPE_RECEIVE) {
+				enet_packet_destroy(event.packet);
+			} else if (event.type == ENET_EVENT_TYPE_DISCONNECT) {
+				break;
+			}
+		}
 	}
 	enet_host_destroy(host);
 	Net::Shutdown();

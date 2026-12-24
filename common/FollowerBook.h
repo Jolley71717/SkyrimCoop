@@ -15,8 +15,8 @@
 // hire the same NPC, each in its own story. The session has one of each, so the first game to say it has the follower keeps
 // them; the next to say so waits in line and has them once the first lets go. Each game says all of its player's followers,
 // loaded near them or not, at each change and again now and then, so one it leaves out was dismissed, died, or is no
-// follower in the save it loaded. A player who leaves keeps theirs for HOLD: a game that lost its connection finds them
-// still its own (the server gives a player who comes back the same id).
+// follower in the save it loaded. A player whose game says goodbye lets go of theirs at once. One who is gone without it keeps
+// them for HOLD: a game that lost its connection finds them still its own (the server gives a player who comes back the same id).
 // No game and no network here: tests/FollowerTests.cpp.
 namespace FollowerBook
 {
@@ -54,7 +54,15 @@ namespace FollowerBook
 			return All() != before;
 		}
 
-		void Left(std::uint32_t a_player, Clock::time_point a_now) { gone[a_player] = a_now; }
+		// A player is gone. a_goodbye: by their own word, so theirs are let go of now. Whether an owner changed.
+		bool Left(std::uint32_t a_player, Clock::time_point a_now, bool a_goodbye)
+		{
+			if (a_goodbye) {
+				return Say(a_player, {});
+			}
+			gone[a_player] = a_now;
+			return false;
+		}
 
 		// Lets go of what a player who left held for long enough. Whether an owner changed.
 		bool Lapse(Clock::time_point a_now)

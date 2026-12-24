@@ -152,6 +152,7 @@
 //   restdone HOURS         ... and shut, that many hours passed there; as the clock's owner (clock) it moves its own clock by
 //                          hours everyone agreed to, by itself
 //   leave                  leaves the session (a goodbye, as a player quitting does)
+//   lose                   ends its connection with no goodbye, as one that is lost; the server hears of it at once
 //   rejoin                 joins again, with the same identity
 //   quit                   ends the bot now (its exit code as at --seconds)
 //
@@ -287,6 +288,7 @@ namespace BotScript
 		kRestBegin,
 		kRestDone,
 		kLeave,
+		kLose,
 		kRejoin,
 		kQuit,
 	};
@@ -478,8 +480,8 @@ namespace BotScript
 			if (n != 1 || !Float(a_words[1], a.value) || a.value <= 0.0f) {
 				return bad("circle RADIUS (above 0)");
 			}
-		} else if (verb == "stand" || verb == "dismount" || verb == "getup" || verb == "endweather" || verb == "leave" || verb == "rejoin" || verb == "quit") {
-			a.verb = verb == "stand" ? Verb::kStand : verb == "dismount" ? Verb::kDismount : verb == "getup" ? Verb::kGetUp : verb == "endweather" ? Verb::kEndWeather : verb == "leave" ? Verb::kLeave : verb == "rejoin" ? Verb::kRejoin : Verb::kQuit;
+		} else if (verb == "stand" || verb == "dismount" || verb == "getup" || verb == "endweather" || verb == "leave" || verb == "lose" || verb == "rejoin" || verb == "quit") {
+			a.verb = verb == "stand" ? Verb::kStand : verb == "dismount" ? Verb::kDismount : verb == "getup" ? Verb::kGetUp : verb == "endweather" ? Verb::kEndWeather : verb == "leave" ? Verb::kLeave : verb == "lose" ? Verb::kLose : verb == "rejoin" ? Verb::kRejoin : Verb::kQuit;
 			if (n != 0) {
 				return bad(std::string(verb));
 			}

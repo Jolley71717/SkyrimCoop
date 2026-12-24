@@ -24,7 +24,7 @@
 // connection never opens or ends this one, the hello goes only once the host holds this connection, and an OPEN from a
 // player the host still holds (its old connection not ended yet: a crash, a goodbye lost) ends the old one first.
 //
-// Control messages: KEEPALIVE is one byte; OPEN, ACCEPT and BYE are the byte and the connection's number (4 bytes,
+// Control messages: KEEPALIVE is one byte; OPEN, ACCEPT, BYE and LOST are the byte and the connection's number (4 bytes,
 // little-endian).
 namespace SteamLink
 {
@@ -36,6 +36,7 @@ namespace SteamLink
 	inline constexpr std::uint8_t CONTROL_BYE = 2;
 	inline constexpr std::uint8_t CONTROL_OPEN = 3;    // player -> host: a new connection, and its number
 	inline constexpr std::uint8_t CONTROL_ACCEPT = 4;  // host -> player: that connection is open (its number back)
+	inline constexpr std::uint8_t CONTROL_LOST = 5;    // player -> host: given up, as nothing came from the host any more; no goodbye
 
 	inline constexpr auto KEEPALIVE_INTERVAL = std::chrono::seconds{ 1 };
 	inline constexpr auto OPEN_INTERVAL = std::chrono::milliseconds{ 250 };  // an OPEN again until the host accepts
@@ -129,11 +130,12 @@ namespace SteamLink
 			if (peer.closing) {
 				return;
 			}
-			if (const auto number = NumberOf(a_payload, CONTROL_BYE)) {
+			const auto bye = NumberOf(a_payload, CONTROL_BYE);
+			if (const auto number = bye ? bye : NumberOf(a_payload, CONTROL_LOST)) {
 				if (*number != peer.number) {
 					return;  // an earlier connection's goodbye
 				}
-				a_events.push_back({ TransportEvent::Type::kDisconnect, known->second, {} });
+				a_events.push_back({ TransportEvent::Type::kDisconnect, known->second, {}, bye.has_value() });
 				a_out.closes.push_back(a_from);
 				peers.erase(known->second);
 				ids.erase(known);
@@ -304,7 +306,8 @@ namespace SteamLink
 		}
 
 		[[nodiscard]] bool    Accepted() const { return accepted; }
-		[[nodiscard]] Control Bye() const { return Encode(CONTROL_BYE, number); }
+		// The last word to the host: a goodbye, or that we lost it.
+		[[nodiscard]] Control Bye(bool a_lost = false) const { return Encode(a_lost ? CONTROL_LOST : CONTROL_BYE, number); }
 
 	private:
 		std::uint32_t     number;

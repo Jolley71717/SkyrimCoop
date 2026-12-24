@@ -77,6 +77,9 @@ namespace
 			return true;
 		}
 
+		// Ends the connection as the game and the bot do: with a goodbye, or as one that is lost.
+		void Leave(bool a_goodbye) { enet_peer_disconnect(peer, a_goodbye ? Net::GOODBYE : 0); }
+
 		void Send(const std::vector<std::uint8_t>& a_packet, bool a_reliable)
 		{
 			Net::Send(peer, a_packet, a_reliable);
@@ -235,6 +238,22 @@ TEST("server over UDP: one that stops says goodbye to a player who waits for the
 	REQUIRE(client.Until([&] { return client.gone; }));
 	CHECK(client.goodbye);
 	CHECK(!client.Has(MT::kReject));
+}
+
+TEST("server over UDP: a player's goodbye is told apart from a connection that only ends")
+{
+	Fixture f;
+	for (const bool goodbye : { true, false }) {
+		Client client{ f.udpPort };
+		REQUIRE(client.Until([&] { return client.connected; }));
+		client.Send(Protocol::Encode(Fixture::MakeHello("Leaves")), true);
+		REQUIRE(client.Until([&] { return client.Has(MT::kWelcome); }));
+		const auto welcome = Protocol::DecodeWelcome(*client.Take(MT::kWelcome));
+		REQUIRE(welcome.has_value());
+		client.Leave(goodbye);
+		REQUIRE(client.Until([&] { return client.gone; }));
+		CHECK(f.LoggedSoon(std::format("server: player {} left ({})", welcome->playerId, goodbye ? "said goodbye" : "disconnected")));
+	}
 }
 
 TEST("server over UDP: one that stops says goodbye, and one that turns a player away does not: they were told why")

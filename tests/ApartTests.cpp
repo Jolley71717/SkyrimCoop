@@ -692,6 +692,34 @@ TEST("apart server: whose each follower is comes with the way back from an openi
 	REQUIRE(f.fake->WaitFor(2, Fixture::Type(MT::kRoomStart)));
 }
 
+TEST("apart server: a goodbye from one in their opening frees their followers too; one who is only gone keeps them")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	const auto cid = f.Join(3, Fixture::MakeHello("Cid"));
+	REQUIRE(cid);
+	const auto owners = [&](PeerId a_to) -> std::optional<Protocol::FollowerOwners> {
+		const auto packet = f.fake->WaitFor(a_to, Fixture::Type(MT::kFollowerOwners));
+		return packet ? Protocol::DecodeFollowerOwners(*packet) : std::nullopt;
+	};
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Followers{ .ids = { 0x000A2C94 } }));
+	REQUIRE(owners(1));
+	f.fake->Deliver(3, Protocol::Encode(Protocol::Followers{ .ids = { 0x0001347E } }));
+	REQUIRE(owners(1));
+	Say(f, 2, true, 1);
+	REQUIRE(Heard(f, 1));
+	Say(f, 3, true, 1);
+	REQUIRE(Heard(f, 1));
+	f.fake->Drop(3);
+	f.fake->Goodbye(2);
+	const auto left = owners(1);
+	REQUIRE(left);
+	REQUIRE(left->owners.size() == 1u);
+	CHECK(left->owners[0].id == 0x0001347Eu);
+	CHECK(left->owners[0].player == cid->playerId);
+}
+
 TEST("apart server: a new game started together begins with nothing kept of the world before it")
 {
 	Server::Options options;
