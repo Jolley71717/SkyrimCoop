@@ -46,6 +46,7 @@
 #include "game/PlayerHits.h"
 #include "game/QuitCrosshair.h"
 #include "game/QuitPairs.h"
+#include "game/QuitSearches.h"
 #include "game/QuestSync.h"
 #include "game/RaceMenu.h"
 #include "game/RemotePlayers.h"
@@ -345,7 +346,8 @@ namespace
 		} catch (const std::exception& e) {
 			logs::error("Quit: the stand-ins' looks were not taken back: {}", e.what());
 		}
-		QuitCrosshair::LetGo();  // while the game still has its data. Last: SKSE tells every plugin that nobody is there
+		QuitCrosshair::LetGo();  // while the game still has its data. SKSE tells every plugin that nobody is there
+		QuitSearches::Hold();  // last: from here to the game's shutdown nothing of ours asks for a path
 	}
 
 	// About once a frame on the main thread (GameThread). Steam first, so a friend's first message is let in
