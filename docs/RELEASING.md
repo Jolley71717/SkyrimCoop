@@ -121,7 +121,7 @@ When a candidate has passed the gate and the soak:
 
    It builds nothing. It checks that the candidate's zip is the one its manifest describes, that the tag points at the manifest's commit, that the candidate was not packaged from uncommitted changes, and that the soak verdict names the same commit and the same DLL with `verdict=PASS`. Then it writes, from the candidate's own files:
    - `SkyrimCoop-X.Y.Z.zip`, the full package with the dedicated server;
-   - `SkyrimCoop-X.Y.Z-nexus.zip`, the same without `SkyrimCoopServer.exe`;
+   - `SkyrimCoop-X.Y.Z-nexus.zip`, the same without `SkyrimCoopServer.exe` and `SkyrimCoop-report.ps1`;
    - a manifest and a copy of the `.pdb` under the release's name.
 
    The release's plugin log still says `build rcN <commit>`: the release is the candidate, byte for byte.
@@ -153,7 +153,7 @@ gh workflow run nexus-upload.yml -f tag=vX.Y.Z
 
 `-f check_only=true` checks the zip and the key and uploads nothing. With no tag (`gh workflow run nexus-upload.yml -f check_only=true`) it checks only that Nexus accepts the key, and works before any release or id exists. The workflow takes the Nexus zip from the GitHub release and the changelog from `dist/NEXUS-X.Y.Z.txt` on `main`, or at the tag when `main` lacks it, one line per entry. It refuses to run until the page's two ids are filled in at the top of `.github/workflows/nexus-upload.yml` and the repository secret it names is set; the maintainer does both. Nobody else reads, asks for or handles that secret.
 
-The Nexus zip never holds `SkyrimCoopServer.exe`. In the sister project, uploads that held the dedicated server were held back for a manual virus review, and the first one without it passed the scan on its own. Players who want the dedicated server take the full zip from GitHub.
+The Nexus zip never holds `SkyrimCoopServer.exe` or `SkyrimCoop-report.ps1`. In the sister project, uploads that held the dedicated server were held back for a manual virus review, and the first one without it passed the scan on its own. Players who want the dedicated server take the full zip from GitHub.
 
 ## Hotfixes
 

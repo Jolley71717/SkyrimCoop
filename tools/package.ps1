@@ -8,7 +8,7 @@
 param(
 	[string]$Mode = 'releasedbg',
 	[string]$Label = '',  # "rc3" for a release candidate: named in the zip, and with the commit in the plugin log
-	[switch]$Nexus,  # the Nexus upload: without SkyrimCoopServer.exe (only dedicated servers need it, and it is one more compiled file for their scanner); the GitHub release carries the full zip
+	[switch]$Nexus,  # the Nexus upload: without SkyrimCoopServer.exe and SkyrimCoop-report.ps1 (few players need them, and each is one more file for their scanner); the GitHub release carries the full zip
 	[string]$OutDir = '',  # where the zip goes (dist\out); a scratch folder for trying the script out
 	[switch]$AllowDirty  # local experiments only: packages uncommitted changes, the build calls itself "-dirty" and promote.ps1 refuses it
 )
@@ -137,7 +137,7 @@ Copy-Item (Join-Path $build 'SkyrimCoop.dll') (Join-Path $stage 'SKSE\Plugins')
 Copy-Item (Join-Path $root 'dist\SkyrimCoop.ini') (Join-Path $stage 'SKSE\Plugins')
 if (-not $Nexus) { Copy-Item (Join-Path $build 'SkyrimCoopServer.exe') (Join-Path $stage 'SkyrimCoop') }
 Copy-Item (Join-Path $root 'dist\INSTALL.md') (Join-Path $stage 'SkyrimCoop')
-Copy-Item (Join-Path $root 'dist\SkyrimCoop-report.ps1') (Join-Path $stage 'SkyrimCoop')
+if (-not $Nexus) { Copy-Item (Join-Path $root 'dist\SkyrimCoop-report.ps1') (Join-Path $stage 'SkyrimCoop') }
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'SkyrimCoop')
 Copy-Item (Join-Path $root 'EXCEPTIONS') (Join-Path $stage 'SkyrimCoop')
 

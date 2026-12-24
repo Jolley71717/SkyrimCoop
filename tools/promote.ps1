@@ -62,8 +62,9 @@ try {
 	$name = "SkyrimCoop-$version"
 	$zip = Join-Path $OutDir "$name.zip"
 	New-Zip $stage $zip
-	# The Nexus upload leaves out the dedicated server, as tools\package.ps1 -Nexus does.
+	# The Nexus upload leaves out the dedicated server and the report script (a scanner may hold a file for either), as tools\package.ps1 -Nexus does.
 	Remove-Item -LiteralPath (Join-Path $stage 'SkyrimCoop\SkyrimCoopServer.exe')
+	Remove-Item -LiteralPath (Join-Path $stage 'SkyrimCoop\SkyrimCoop-report.ps1')
 	$nexusZip = Join-Path $OutDir "$name-nexus.zip"
 	New-Zip $stage $nexusZip
 } finally {
