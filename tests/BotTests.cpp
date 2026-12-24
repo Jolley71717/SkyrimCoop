@@ -307,6 +307,21 @@ TEST("bot script: types a chat line, as a line of a script and as a flag that ke
 	CHECK(flags[0].said == "Now: go, go");
 }
 
+TEST("bot script: says what its last ping means, and that it is gone")
+{
+	using V = BotScript::Verb;
+	const auto p = BotScript::Parse("0 pingword enemy\n1 pingword going\n2 pingword look\n3 pingword gone\n4 pingword 77\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 5);
+	const std::uint32_t words[] = { 1, 2, 0, Protocol::PingWord::kGone, 77 };
+	for (std::size_t i = 0; i < 5; ++i) {
+		CHECK(p.actions[i].verb == V::kPingWord && p.actions[i].ref == words[i]);
+	}
+	for (const auto bad : { "0 pingword\n", "0 pingword foe\n", "0 pingword 256\n", "0 pingword enemy going\n" }) {
+		CHECK(BotScript::Parse(bad).error == "line 1: wants pingword enemy|going|look|gone|NUMBER");
+	}
+}
+
 TEST("bot script: points things out, and places and removes its map marker")
 {
 	using V = BotScript::Verb;

@@ -111,6 +111,7 @@ menu.stop_trying = Przestań próbować
 menu.hosting = Hostujesz.
 menu.joined = Jesteś w grze znajomego.
 menu.ping = Opóźnienie: {ms} ms.
+menu.pings = Wskazywanie, {key}: naciśnij raz – „patrzcie tutaj”, dwa razy – „wróg tutaj”, przytrzymaj – „idę tutaj”.
 menu.nobody = Nikogo więcej jeszcze tu nie ma.
 menu.with = Grasz z: {players}
 menu.keys = Strzałki: ruch    Enter: wybierz    Esc: wstecz
@@ -207,7 +208,7 @@ set.bringkey.what = Klawisz, który prosi wszystkich pozostałych graczy, by prz
 set.chatkey = Klawisz czatu
 set.chatkey.what = Klawisz, który otwiera czat, by napisać do wszystkich w sesji.
 set.pingkey = Klawisz wskazywania
-set.pingkey.what = Klawisz, którym wskazujesz znajomym to, na co patrzysz.
+set.pingkey.what = Raz: patrzcie tutaj. Dwa razy: wróg tutaj. Przytrzymaj: idę tutaj. Naciśnij na własnym wskazaniu, aby je usunąć.
 set.restkey = Klawisz zgody
 set.restkey.what = Klawisz, którym zgadzasz się, gdy znajomy prosi o sen lub czekanie.
 set.agreerest = Zawsze zgadzaj się na sen i czekanie
@@ -288,6 +289,10 @@ map.found = {player} odkrywa: {place}
 
 # --- Something a friend points out, and the marker they put on their own map (src/game/Pings.cpp) ---
 ping.you = Ty
+ping.look = {player}: {item}
+ping.loot = {player}: łup, {item}
+ping.enemy = {player}: wróg tutaj
+ping.going = {player}: idzie tutaj
 ping.elsewhere = {player} wskazuje coś, ale nie tam, gdzie jesteś.
 ping.too_far = To za daleko, aby to wskazać.
 

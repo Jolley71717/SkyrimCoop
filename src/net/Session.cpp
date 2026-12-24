@@ -1108,6 +1108,11 @@ namespace Session
 					Pings::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kPingWord:
+				if (const auto msg = Protocol::DecodePingWord(a_data); msg && (msg->word == Protocol::PingWord::kPassedOn ? msg->playerId == 0 : names.contains(msg->playerId))) {
+					Pings::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kWaypoint:
 				if (const auto msg = Protocol::DecodeWaypoint(a_data); msg && names.contains(msg->playerId)) {
 					Pings::Heard(*msg);

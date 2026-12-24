@@ -111,6 +111,7 @@ menu.stop_trying = Dejar de intentarlo
 menu.hosting = Eres el anfitrión.
 menu.joined = Estás en la partida de un amigo.
 menu.ping = Latencia: {ms} ms.
+menu.pings = Señalar con {key}: una pulsación para "mirad aquí", dos para "enemigo aquí", mantener para "voy aquí".
 menu.nobody = Aún no hay nadie más.
 menu.with = Jugando con: {players}
 menu.keys = Flechas: mover    Intro: elegir    Esc: atrás
@@ -207,7 +208,7 @@ set.bringkey.what = La tecla que pide a todos los demás jugadores que vengan a 
 set.chatkey = Tecla del chat
 set.chatkey.what = La tecla que abre el chat para escribir a todos los de la sesión.
 set.pingkey = Tecla para señalar
-set.pingkey.what = La tecla que señala a tus amigos lo que estás mirando.
+set.pingkey.what = Una pulsación: mirad aquí. Dos: enemigo aquí. Mantener: voy aquí. Pulsa sobre tu propia señal para quitarla.
 set.restkey = Tecla para aceptar
 set.restkey.what = La tecla para aceptar cuando un amigo pide dormir o esperar.
 set.agreerest = Aceptar siempre dormir y esperar
@@ -288,6 +289,10 @@ map.found = {player} ha descubierto {place}
 
 # --- Something a friend points out, and the marker they put on their own map (src/game/Pings.cpp) ---
 ping.you = Tú
+ping.look = {player}: {item}
+ping.loot = {player}: botín, {item}
+ping.enemy = {player}: enemigo aquí
+ping.going = {player}: va aquí
 ping.elsewhere = {player} ha señalado algo, pero no está donde estás tú.
 ping.too_far = Eso está demasiado lejos para señalarlo.
 

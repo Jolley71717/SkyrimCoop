@@ -1573,3 +1573,24 @@ TEST("menu: after a friend was picked to join, nothing on the first page answers
 		}
 	}
 }
+
+TEST("menu: the first page says in a session what the ping key does, by its name, and not when there is no key or no one shares the world")
+{
+	Model model{ [](std::uint32_t a_code) { return a_code == 47 ? std::string{ "V" } : std::string{}; } };
+	auto world = Playing();
+	world.settings.pingKey = 47;
+	const auto line = Text::Format("menu.pings", { { "key", "V" } });
+	CHECK(line.find("V") != std::string::npos);
+	const auto says = [&] { return model.Show(world).body.find(line) != std::string::npos; };
+	CHECK(!says());  // in no session
+	world.role = Role::kFriend;
+	world.welcomed = true;
+	CHECK(says());
+	world.role = Role::kHost;
+	CHECK(says());
+	world.apart = true;
+	CHECK(!says());
+	world.apart = false;
+	world.settings.pingKey = 0;
+	CHECK(model.Show(world).body.find(Text::Format("menu.pings", { { "key", Text::Get("value.none") } })) == std::string::npos);
+}

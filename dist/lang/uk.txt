@@ -111,6 +111,7 @@ menu.stop_trying = Припинити спроби
 menu.hosting = Ви хост.
 menu.joined = Ви в грі друга.
 menu.ping = Затримка: {ms} мс.
+menu.pings = Позначка, {key}: натиснути — «дивіться сюди», двічі — «тут ворог», утримувати — «йду сюди».
 menu.nobody = Поки що більше нікого немає.
 menu.with = З вами грають: {players}
 menu.keys = Стрілки: вибір    Enter: прийняти    Esc: назад
@@ -207,7 +208,7 @@ set.bringkey.what = Клавіша, яка просить усіх інших г
 set.chatkey = Клавіша чату
 set.chatkey.what = Клавіша, яка відкриває чат, щоб написати всім у сеансі.
 set.pingkey = Клавіша позначки
-set.pingkey.what = Клавіша, щоб указати друзям на те, на що ви дивитеся.
+set.pingkey.what = Натиснути: дивіться сюди. Двічі: тут ворог. Утримувати: йду сюди. Натисніть на свою позначку, щоб прибрати її.
 set.restkey = Клавіша згоди
 set.restkey.what = Клавіша, щоб погодитися, коли друг просить поспати чи почекати.
 set.agreerest = Завжди погоджуватися на сон і очікування
@@ -288,6 +289,10 @@ map.found = {player}: відкрито місце «{place}»
 
 # --- Something a friend points out, and the marker they put on their own map (src/game/Pings.cpp) ---
 ping.you = Ви
+ping.look = {player}: {item}
+ping.loot = {player}: здобич, {item}
+ping.enemy = {player}: тут ворог
+ping.going = {player}: йде сюди
 ping.elsewhere = {player} вказує на щось, але не там, де ви перебуваєте.
 ping.too_far = Це надто далеко, щоб указати.
 

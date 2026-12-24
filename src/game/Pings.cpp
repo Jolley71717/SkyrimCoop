@@ -14,8 +14,8 @@
 #include "game/Water.h"
 
 #include <algorithm>
-#include <atomic>
 #include <format>
+#include <mutex>
 #include <optional>
 #include <utility>
 
@@ -24,19 +24,41 @@ namespace Pings
 	namespace
 	{
 		using Clock = std::chrono::steady_clock;
+		using namespace std::chrono_literals;
 
 		constexpr int PICK_TRIES = 10;  // frames a press waits while the engine turns our ray away
 
-		std::atomic<bool>    pressed{ false };  // the ping key, since the last frame
+		// The ping key going down or up, and when.
+		struct Stroke
+		{
+			bool              down = false;
+			Clock::time_point at{};
+		};
+		std::mutex           strokeLock;
+		std::vector<Stroke>  strokes;  // under strokeLock: since the last frame
 		bool                 installed = false;
-		int                  tries = 0;  // frames a press has waited
+		int                  tries = 0;  // frames a look has waited
 		std::uint32_t        us = 0;
-		PingRules::Limiter   limiter;
+		bool                 wordsGo = false;  // the server passes on what a ping means (PingWord::kPassedOn)
+		PingGestures::Key    touches;
+		PingGestures::Own    own{ PingRules::OWN };
 		PingRules::Board     board;
 		PingRules::Waypoints waypoints;
 		PingRules::Ours      ours;
 		MapRules::Feed       notices;
+		std::uint64_t        wordsSent = 0, wordsHeard = 0;
 		std::uint64_t        sent = 0, heard = 0, elsewhere = 0, tooFar = 0, turnedAway = 0, pointsSent = 0, pointsHeard = 0;
+
+		void Struck(bool a_down, Clock::time_point a_at)
+		{
+			const std::scoped_lock held{ strokeLock };
+			strokes.push_back({ a_down, a_at });
+		}
+		std::vector<Stroke> TakeStrokes()
+		{
+			const std::scoped_lock held{ strokeLock };
+			return std::exchange(strokes, {});
+		}
 
 		class KeySink final : public RE::BSTEventSink<RE::InputEvent*>
 		{
@@ -49,8 +71,8 @@ namespace Pings
 						continue;
 					}
 					const auto button = event->AsButtonEvent();
-					if (button && button->GetIDCode() == key && button->IsDown()) {
-						pressed = true;
+					if (button && button->GetIDCode() == key && (button->IsDown() || button->IsUp())) {
+						Struck(button->IsDown(), Clock::now());
 					}
 				}
 				return RE::BSEventNotifyControl::kContinue;
@@ -130,6 +152,13 @@ namespace Pings
 			kLater,    // the engine turned the ray away: ask again next frame
 		};
 
+		// From the camera, along the middle of the view (it looks along its own x).
+		PingRules::Ray RayOf(const RE::NiCamera* a_camera)
+		{
+			const auto& m = a_camera->world.rotate.entry;
+			return { ToVec(a_camera->world.translate), { m[0][0], m[1][0], m[2][0] } };
+		}
+
 		// What our player looks at. What the game's own crosshair has comes first (what the activate key would take), then
 		// the actor nearest the middle of the view, then the surface there, the water's too: the first a ray meets from past our own body, by
 		// the engine's own pick on the character controllers' layer (bhkWorld::PickObject, as DevCommands' `ground`).
@@ -149,8 +178,7 @@ namespace Pings
 			if (!camera || !physics) {
 				return Look::kNothing;
 			}
-			const auto&          m = camera->world.rotate.entry;  // it looks along its own x
-			const PingRules::Ray ray{ ToVec(camera->world.translate), { m[0][0], m[1][0], m[2][0] } };
+			const auto  ray = RayOf(camera);
 			const float          from = PingRules::StartAlong(ray, ToVec(MiddleOf(a_player)));
 			const auto           a = PingRules::Along(ray, from);
 			const auto           b = PingRules::Along(ray, PingRules::REACH);
@@ -197,20 +225,32 @@ namespace Pings
 			return Look::kFound;
 		}
 
-		void Press(RE::PlayerCharacter* a_player, Clock::time_point a_now, const SendFn& a_send)
+		void SayWord(std::uint8_t a_word, const SendFn& a_send)
 		{
-			const auto cell = a_player->GetParentCell();
-			if (!cell || !PingRules::KeyCounts(Now())) {
-				tries = 0;
-				return;
-			}
+			a_send(Protocol::Encode(Protocol::PingWord{ .word = a_word }), true);
+			++wordsSent;
+		}
+
+		std::string MeaningName(PingGestures::Meaning a_meaning, std::string_view a_before)
+		{
+			using PingGestures::Meaning;
+			return a_meaning == Meaning::kLook ? std::string{} : std::format("{}{}", a_before, a_meaning == Meaning::kEnemy ? "an enemy here" : "where they go");
+		}
+
+		// The look a touch asked for (PingGestures::Do::kPlace), and the ping it comes to. Asked again each frame while the
+		// engine turns our ray away.
+		void LookNow(RE::PlayerCharacter* a_player, Clock::time_point a_now, const SendFn& a_send)
+		{
+			const auto     cell = a_player->GetParentCell();
 			Protocol::Ping ping;
-			const auto     look = LookedAt(a_player, cell, ping);
+			const auto     look = cell ? LookedAt(a_player, cell, ping) : Look::kNothing;
 			if (look == Look::kLater && ++tries < PICK_TRIES) {
-				pressed = true;
 				return;
 			}
 			tries = 0;
+			if (look != Look::kFound || !Protocol::PingHolds(ping)) {
+				own.Missed();
+			}
 			if (look == Look::kLater) {
 				++turnedAway;
 				logs::info("Pings: the engine turned our ray away {} frames long: no ping", PICK_TRIES);
@@ -221,14 +261,19 @@ namespace Pings
 				RE::SendHUDMessage::ShowHUDMessage(Text::Get("ping.too_far").c_str());
 				return;
 			}
-			if (!Protocol::PingHolds(ping) || !limiter.Try(a_now)) {
-				return;
+			if (!own.Looking()) {
+				return;  // (it does not hold)
 			}
+			const auto meaning = own.Placed(a_now);
 			a_send(Protocol::Encode(PingRules::ForOthers(ping)), true);
 			++sent;
+			if (const auto word = PingRules::WordOf(meaning)) {
+				SayWord(*word, a_send);
+			}
 			ping.playerId = us;
-			board.Add(ping, a_now);
-			logs::info("Pings: our player points out {}", ping.kind == Protocol::PingKind::kSpot ? "a spot" : ping.kind == Protocol::PingKind::kPlayer ? "a friend" : "a thing");
+			board.Add(ping, a_now, meaning);
+			logs::info("Pings: our player points out {}{}", ping.kind == Protocol::PingKind::kSpot ? "a spot" : ping.kind == Protocol::PingKind::kPlayer ? "a friend" : "a thing",
+				MeaningName(meaning, ", "));
 		}
 
 		// What a ping names, as this game has it: loaded and there. None: the mark stays where it is.
@@ -315,6 +360,109 @@ namespace Pings
 			}
 			return std::format("done {}", MarkerNow(a_player));
 		}
+
+		// Whether the crosshair is on our own ping, by where it is drawn: what it names counts with its size.
+		bool OnOurs(RE::PlayerCharacter* a_player)
+		{
+			const auto it = board.Marks().find(us);
+			const auto camera = RE::Main::WorldRootCamera();
+			if (it == board.Marks().end() || !camera) {
+				return false;
+			}
+			const auto&                  p = it->second.ping;
+			const MarkerRules::MarkPlace place{ p.cell, FriendMarkers::MapWorldOf(p.worldspace), p.x, p.y, p.z };
+			const auto                   actor = TargetOf(p, a_player);
+			const auto                   size = actor && actor->As<RE::Actor>() ? actor->GetHeight() / 2.0f : 0.0f;
+			return MarkerRules::Where(MarkerRules::View::kCompass, FriendMarkers::HereNow(), place) && PingRules::IsOn(RayOf(camera), { p.x, p.y, p.z }, (std::max)(size, 20.0f));
+		}
+
+		void Touched(const PingGestures::Touch& a_touch, RE::PlayerCharacter* a_player, Clock::time_point a_now, const SendFn& a_send)
+		{
+			using PingGestures::Do;
+			switch (own.Touched(a_touch, a_now, OnOurs(a_player), wordsGo)) {
+			case Do::kNothing:
+				break;
+			case Do::kPlace:
+				tries = 0;
+				LookNow(a_player, a_now, a_send);
+				break;
+			case Do::kChange:
+				if (const auto word = PingRules::WordOf(a_touch.meaning)) {
+					SayWord(*word, a_send);
+					board.Hear({ us, *word }, a_now);
+				}
+				logs::info("Pings: our player's last ping means{}", MeaningName(a_touch.meaning, " "));
+				break;
+			case Do::kTakeAway:
+				SayWord(Protocol::PingWord::kGone, a_send);
+				board.Forget(us);
+				logs::info("Pings: our player took their ping away");
+				break;
+			}
+		}
+
+		// The key's strokes since the last frame, a hold that has lasted long enough, and a look still under way.
+		void Keys(RE::PlayerCharacter* a_player, Clock::time_point a_now, const SendFn& a_send)
+		{
+			const auto struck = TakeStrokes();
+			if (!PingRules::KeyCounts(Now())) {
+				touches.Cancel();
+				own.Missed();
+				return;
+			}
+			if (own.Looking()) {
+				LookNow(a_player, a_now, a_send);
+			}
+			for (const auto& stroke : struck) {
+				if (const auto touch = stroke.down ? touches.Down(stroke.at) : touches.Up(stroke.at)) {
+					Touched(*touch, a_player, a_now, a_send);
+				}
+			}
+			if (const auto touch = touches.Held(a_now)) {
+				Touched(*touch, a_player, a_now, a_send);
+			}
+		}
+
+		// The name of what a ping is of, "" for a spot or what has none here; and whether it is an item that lies about (a
+		// torch on a wall is none).
+		struct Named
+		{
+			std::string name;
+			bool        lyingAbout = false;
+		};
+		Named NameOfTarget(const Protocol::Ping& a_ping)
+		{
+			if (a_ping.kind == Protocol::PingKind::kPlayer) {
+				return { a_ping.target == us ? Text::Get("ping.you") : RemotePlayers::NameOf(a_ping.target) };
+			}
+			const auto ref = a_ping.kind == Protocol::PingKind::kThing ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_ping.target) : nullptr;
+			const auto base = ref ? ref->GetBaseObject() : nullptr;
+			const auto name = base ? ref->GetDisplayFullName() : nullptr;
+			if (!name || !*name) {
+				return {};
+			}
+			const auto light = base->As<RE::TESObjectLIGH>();
+			return { name, base->IsInventoryObject() && (!light || light->CanBeCarried()) };
+		}
+
+		// A ping's mark in words: whose, what it means and of what.
+		std::pair<std::string, PingGestures::Reading> Words(std::uint32_t a_player, const PingRules::Board::Mark& a_mark)
+		{
+			using PingGestures::Reading;
+			const auto who = a_player == us ? Text::Get("ping.you") : RemotePlayers::NameOf(a_player);
+			const auto what = NameOfTarget(PingRules::ForOthers(a_mark.ping));  // our own as the others read it, too
+			const auto reading = PingGestures::ReadingOf(a_mark.meaning, what.lyingAbout);
+			switch (reading) {
+			case Reading::kEnemy:
+				return { Text::Format("ping.enemy", { { "player", who } }), reading };
+			case Reading::kGoing:
+				return { Text::Format("ping.going", { { "player", who } }), reading };
+			case Reading::kLoot:
+				return { Text::Format("ping.loot", { { "player", who }, { "item", what.name } }), reading };
+			default:
+				return { what.name.empty() ? who : Text::Format("ping.look", { { "player", who }, { "item", what.name } }), reading };
+			}
+		}
 	}
 
 	void Install()
@@ -342,12 +490,12 @@ namespace Pings
 		const auto now = Clock::now();
 		board.Expire(now);
 		if (!player || !LocalPlayer::InWorld()) {
-			pressed = false;  // a key pressed on a loading screen is no ping
-			return;           // and our marker is not read: a world going away has none, and that is no news
+			(void)TakeStrokes();  // a key pressed on a loading screen is no ping
+			touches.Cancel();
+			own.Missed();
+			return;  // and our marker is not read: a world going away has none, and that is no news
 		}
-		if (pressed.exchange(false)) {
-			Press(player, now, a_send);
-		}
+		Keys(player, now, a_send);
 		for (auto& [id, mark] : board.Marks()) {
 			if (const auto ref = TargetOf(mark.ping, player)) {
 				const auto cell = ref->GetParentCell();
@@ -383,6 +531,19 @@ namespace Pings
 		}
 	}
 
+	void Heard(const Protocol::PingWord& a_word)
+	{
+		if (a_word.word == Protocol::PingWord::kPassedOn) {
+			wordsGo = true;
+			logs::info("Pings: this session passes on what a ping means");
+			return;
+		}
+		++wordsHeard;
+		board.Hear(a_word, Clock::now());
+		logs::info("Pings: player {}'s last ping {}{}", a_word.playerId, a_word.word == Protocol::PingWord::kGone ? "is taken away" : "means",
+			a_word.word == Protocol::PingWord::kGone ? "" : MeaningName(PingGestures::MeaningOf(a_word.word), " "));
+	}
+
 	void Heard(const Protocol::Waypoint& a_point)
 	{
 		++pointsHeard;
@@ -401,8 +562,10 @@ namespace Pings
 		board.Clear();
 		waypoints.Clear();
 		ours.Started();
-		limiter.Reset();
-		pressed = false;
+		own.Reset();
+		touches.Cancel();
+		(void)TakeStrokes();
+		wordsGo = false;
 		tries = 0;
 		us = 0;
 	}
@@ -414,12 +577,13 @@ namespace Pings
 		for (const auto& [id, mark] : board.Marks()) {
 			if (PingRules::ShowsPing(id, us, wants.showPings)) {
 				const auto& p = mark.ping;
-				out.push_back({ id, false, id == us ? Text::Get("ping.you") : RemotePlayers::NameOf(id), p.cell, p.worldspace, p.x, p.y, p.z });
+				auto        words = Words(id, mark);
+				out.push_back({ id, false, std::move(words.first), words.second, p.cell, p.worldspace, p.x, p.y, p.z });
 			}
 		}
 		if (wants.showWaypoints) {
 			for (const auto& [id, p] : waypoints.All()) {
-				out.push_back({ id, true, RemotePlayers::NameOf(id), 0, p.worldspace, p.x, p.y, p.z });
+				out.push_back({ id, true, RemotePlayers::NameOf(id), {}, 0, p.worldspace, p.x, p.y, p.z });
 			}
 		}
 		return out;
@@ -429,10 +593,18 @@ namespace Pings
 	{
 		const auto asked = PingRules::ParseCommand(a_args);
 		if (!asked) {
-			return "error: usage: pings [press | mark <x> <y> <z> | unmark]";
+			return "error: usage: pings [press [twice|hold] | mark <x> <y> <z> | unmark]";
 		}
 		if (asked->ask == PingRules::Ask::kPress) {
-			pressed = true;
+			// As fingers would: each stroke with its time, up to now.
+			const auto now = Clock::now();
+			if (asked->taps == 0) {
+				Struck(true, now - PingGestures::Key::HOLD);
+			}
+			for (int left = asked->taps; left > 0; --left) {
+				Struck(true, now - 100ms * (left - 1) - 50ms);
+				Struck(false, now - 100ms * (left - 1));
+			}
 			return "ping pressed (taken next frame)";
 		}
 		const auto player = RE::PlayerCharacter::GetSingleton();
@@ -441,14 +613,18 @@ namespace Pings
 		}
 		const auto& said = ours.Said();
 		std::string out = std::format(
-			"key={} installed={} sent={} heard={} elsewhere={} tooFar={} turnedAway={} pointsSent={} pointsHeard={} share={} said=({:08X} {:.0f},{:.0f},{:.0f}) {}",
-			Config::Get().pingKey, installed ? 1 : 0, sent, heard, elsewhere, tooFar, turnedAway, pointsSent, pointsHeard, Config::Get().shareWaypoint ? 1 : 0, said.worldspace, said.x,
+			"key={} installed={} sent={} heard={} elsewhere={} tooFar={} turnedAway={} pointsSent={} pointsHeard={} words={} wordsSent={} wordsHeard={} share={} said=({:08X} {:.0f},{:.0f},{:.0f}) {}",
+			Config::Get().pingKey, installed ? 1 : 0, sent, heard, elsewhere, tooFar, turnedAway, pointsSent, pointsHeard, wordsGo ? 1 : 0, wordsSent, wordsHeard, Config::Get().shareWaypoint ? 1 : 0, said.worldspace, said.x,
 			said.y, said.z, MarkerNow(player));
 		const auto marks = Marks();
 		out += std::format(" marks={}", marks.size());
 		for (const auto& mark : marks) {
 			out += std::format(" | {} player={} cell={:08X} world={:08X} at=({:.0f},{:.0f},{:.0f})", mark.waypoint ? "waypoint" : "ping", mark.player, mark.cell, mark.worldspace,
 				mark.x, mark.y, mark.z);
+			if (!mark.waypoint) {
+				using PingGestures::Reading;
+				out += mark.reading == Reading::kEnemy ? " means=enemy" : mark.reading == Reading::kGoing ? " means=going" : mark.reading == Reading::kLoot ? " means=loot" : " means=look";
+			}
 		}
 		return out;
 	}

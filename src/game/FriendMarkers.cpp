@@ -8,6 +8,7 @@
 #include "game/RemotePlayers.h"
 #include "game/VtableHook.h"
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <chrono>
@@ -38,7 +39,9 @@ namespace FriendMarkers
 		// The names' font, and what is tried where a movie lacks it.
 		constexpr const char* NAME_FONTS[]{ "$EverywhereMediumFont", "$EverywhereBoldFont", "$EverywhereFont" };
 		constexpr const char* COMPASS_NAME = "mark";  // the one name on the compass
-		constexpr float NAME_WIDTH = 320.0f;
+		constexpr float LEVEL_SIZE = 12.0f;    // the arrow by a friend's name that says they are above or below
+		constexpr float COMPASS_LEVEL = 8.0f;  // and the one over or under their mark on the compass
+		constexpr float NAME_WIDTH = 560.0f;
 		constexpr float NAME_HEIGHT = 30.0f;
 		constexpr float NAME_SIZE = 18.0f;  // the name's font size
 
@@ -55,6 +58,7 @@ namespace FriendMarkers
 			bool                label = false;
 			RE::NiPoint3        head;  // where the name is drawn over
 			std::string         tag;   // the name with their health when hurt
+			PingGestures::Level level = PingGestures::Level::kSame;  // above or below us
 			std::uint32_t       standIn = 0;  // its stand-in's handle, when loaded and shown (the engine's compass marker)
 		};
 
@@ -63,7 +67,8 @@ namespace FriendMarkers
 		{
 			std::uint32_t          player = 0;
 			bool                   waypoint = false;
-			std::uint32_t          colour = 0;
+			PingGestures::Reading  reading = PingGestures::Reading::kLook;
+			std::uint32_t          colour = 0;  // the player's own: a waypoint's flag, and their name
 			MarkerRules::MarkPlace place;
 			std::string            name;
 
@@ -95,6 +100,7 @@ namespace FriendMarkers
 		float      compassHalf = MarkerRules::COMPASS_HALF;  // under lock
 		Drawn      compassDrawn, namesDrawn, worldDrawn, localDrawn;  // under lock
 
+		std::map<std::uint32_t, PingGestures::Level> levels;  // main thread: what each friend's arrow said last
 		std::map<std::uint32_t, Clock::time_point> lookedAt;  // main thread: when the crosshair was last on each friend
 
 		AdvanceFn originalHud = nullptr;
@@ -260,10 +266,21 @@ namespace FriendMarkers
 			DrawOutline(a_layer, MarkerRules::Outline(a_look.shape, a_size), a_look.colour, a_x, a_y, a_alpha);
 		}
 
-		// A ping's arrow or a waypoint's flag, its foot at a_x a_y.
+		// What a ping means, or a waypoint's flag, its foot at a_x a_y.
 		void DrawMark(RE::GFxValue& a_layer, const Marked& a_mark, float a_x, float a_y, float a_size, int a_alpha)
 		{
-			DrawOutline(a_layer, a_mark.waypoint ? MarkerRules::Flag(a_size) : MarkerRules::Arrow(a_size), a_mark.colour, a_x, a_y, a_alpha);
+			if (a_mark.waypoint) {
+				DrawOutline(a_layer, MarkerRules::Flag(a_size), a_mark.colour, a_x, a_y, a_alpha);
+				return;
+			}
+			for (const auto& outline : MarkerRules::PingOutlines(a_mark.reading, a_size)) {
+				DrawOutline(a_layer, outline, MarkerRules::PingColour(a_mark.reading), a_x, a_y, a_alpha);
+			}
+		}
+
+		const char* LevelName(PingGestures::Level a_level)
+		{
+			return a_level == PingGestures::Level::kAbove ? " above" : a_level == PingGestures::Level::kBelow ? " below" : "";
 		}
 
 		// A text field of a layer, made the first time (its name noted in a_made, for HideOthers).
@@ -309,19 +326,21 @@ namespace FriendMarkers
 			return field;
 		}
 
-		// A name in its field, its middle at a_x and its top at a_y. False: there is no field.
-		bool ShowName(RE::GFxMovieView* a_movie, RE::GFxValue& a_layer, const std::string& a_field, std::int32_t a_depth, std::string_view a_text, float a_x, float a_y,
-			std::set<std::string>& a_made)
+		// A name in its field, its middle at a_x and its top at a_y: how wide it is there. None: there is no field.
+		std::optional<float> ShowName(RE::GFxMovieView* a_movie, RE::GFxValue& a_layer, const std::string& a_field, std::int32_t a_depth, std::string_view a_text, float a_x, float a_y,
+			std::set<std::string>& a_made, std::uint32_t a_colour = 0xFFFFFF)
 		{
 			auto field = TextField(a_movie, a_layer, a_field, a_depth, a_made);
 			if (!field.IsDisplayObject()) {
-				return false;
+				return std::nullopt;
 			}
 			field.SetMember("text", RE::GFxValue{ a_text });
+			field.SetMember("textColor", RE::GFxValue{ static_cast<double>(a_colour) });
 			field.SetMember("_x", RE::GFxValue{ static_cast<double>(a_x - NAME_WIDTH / 2.0f) });
 			field.SetMember("_y", RE::GFxValue{ static_cast<double>(a_y) });
 			field.SetMember("_visible", RE::GFxValue{ true });
-			return true;
+			const auto width = static_cast<float>(Number(field, "textWidth"));
+			return std::isfinite(width) ? std::clamp(width, 0.0f, NAME_WIDTH) : 0.0f;
 		}
 
 		// The fields of a layer that show no name now.
@@ -411,7 +430,11 @@ namespace FriendMarkers
 						if (!byEngine) {
 							DrawShape(*layer, shown.look, mid + at.x, y, COMPASS_SIZE, MarkerRules::Alpha(at.pinned, spot->inside));
 						}
-						drawn.spots += std::format(" player {} x={:.0f}{}{}{}", shown.id, at.x, at.pinned ? " pinned" : "", spot->inside ? " wayIn" : "", byEngine ? " engine" : "");
+						drawn.spots += std::format(" player {} x={:.0f}{}{}{}{}", shown.id, at.x, at.pinned ? " pinned" : "", spot->inside ? " wayIn" : "", byEngine ? " engine" : "",
+							LevelName(shown.level));
+						const float away = (COMPASS_SIZE + COMPASS_LEVEL) / 2.0f + 1.0f;
+						DrawOutline(*layer, MarkerRules::LevelArrow(shown.level, COMPASS_LEVEL), 0xFFFFFF, mid + at.x, shown.level == PingGestures::Level::kAbove ? y - away : y + away,
+							MarkerRules::Alpha(at.pinned, false));
 					}
 					std::vector<float>         ways;
 					std::vector<const Marked*> drawnMarks;
@@ -429,8 +452,8 @@ namespace FriendMarkers
 					}
 					if (const auto named = MarkerRules::NamedOnCompass(ways)) {
 						std::set<std::string> made;  // taken out again next time, above
-						const bool            shown = ShowName(a_hud->uiMovie.get(), *layer, COMPASS_NAME, 1, drawnMarks[*named]->name,
-										   mid + MarkerRules::CompassAt(ways[*named], halfWidth, a_half).x, bounds->bottom, made);
+						const auto            shown = ShowName(a_hud->uiMovie.get(), *layer, COMPASS_NAME, 1, drawnMarks[*named]->name,
+										   mid + MarkerRules::CompassAt(ways[*named], halfWidth, a_half).x, bounds->bottom, made, drawnMarks[*named]->colour);
 						drawn.spots += std::format(" named={}:{}{}", drawnMarks[*named]->waypoint ? "waypoint" : "ping", drawnMarks[*named]->player, shown ? "" : " (no field)");
 					}
 				} else if (!bounds) {
@@ -468,11 +491,13 @@ namespace FriendMarkers
 						}
 						const auto local = ToClip(movie, *layer, MarkerRules::ToMovie(view->x, view->y, stage));
 						const auto field = std::format("tag{}", shown.id);
-						if (!local || !ShowName(movie, *layer, field, static_cast<std::int32_t>(shown.id), shown.tag, local->x, local->y - NAME_HEIGHT, hudFields)) {
+						const auto width = local ? ShowName(movie, *layer, field, static_cast<std::int32_t>(shown.id), shown.tag, local->x, local->y - NAME_HEIGHT, hudFields) : std::nullopt;
+						if (!width) {
 							continue;
 						}
 						shownFields.insert(field);
-						drawn.spots += std::format(" player {} at=({:.0f},{:.0f})", shown.id, local->x, local->y);
+						DrawOutline(*layer, MarkerRules::LevelArrow(shown.level, LEVEL_SIZE), 0xFFFFFF, local->x + *width / 2.0f + LEVEL_SIZE, local->y - NAME_HEIGHT + NAME_SIZE * 0.75f, 100);
+						drawn.spots += std::format(" player {} at=({:.0f},{:.0f}){}", shown.id, local->x, local->y, LevelName(shown.level));
 					}
 					// What is pointed out, where it is; a waypoint is on the compass and the maps alone, as the game's own is.
 					for (const auto& mark : a_snap.marks) {
@@ -483,7 +508,7 @@ namespace FriendMarkers
 							continue;
 						}
 						DrawMark(*layer, mark, local->x, local->y, MARK_SIZE, 100);
-						if (ShowName(movie, *layer, mark.Field(), mark.Depth(), mark.name, local->x, local->y - MARK_SIZE - NAME_HEIGHT, hudFields)) {
+						if (ShowName(movie, *layer, mark.Field(), mark.Depth(), mark.name, local->x, local->y - MARK_SIZE - NAME_HEIGHT, hudFields, mark.colour)) {
 							shownFields.insert(mark.Field());
 						}
 						drawn.spots += std::format(" ping:{} at=({:.0f},{:.0f})", mark.player, local->x, local->y);
@@ -628,7 +653,7 @@ namespace FriendMarkers
 					}
 					const auto at = MarkerRules::ToMovie(seen->x, seen->y, *rect);
 					DrawMark(*layer, mark, at.x, at.y, MARK_SIZE, 100);
-					const bool named = ShowName(movie, *layer, mark.Field(), mark.Depth(), mark.name, at.x, at.y - MARK_SIZE - NAME_HEIGHT, mapFields);
+					const auto named = ShowName(movie, *layer, mark.Field(), mark.Depth(), mark.name, at.x, at.y - MARK_SIZE - NAME_HEIGHT, mapFields, mark.colour);
 					if (named) {
 						shownFields.insert(mark.Field());
 					}
@@ -706,6 +731,9 @@ namespace FriendMarkers
 				if (shown.place.status && shown.place.status->mapWorld != 0) {
 					shown.place.statusMapWorld = MapWorldOf(shown.place.status->mapWorld);
 				}
+				auto& level = levels[f.id];
+				level = PingGestures::LevelOf(level, MarkerRules::Higher(MarkerRules::Where(MarkerRules::View::kCompass, next.here, shown.place), next.at.z));
+				shown.level = level;
 				const auto actor = f.standIn.get();
 				if (actor && actor->Is3DLoaded() && !actor->IsDisabled()) {
 					shown.standIn = f.standIn.native_handle();
@@ -726,10 +754,11 @@ namespace FriendMarkers
 				next.friends.push_back(std::move(shown));
 			}
 			for (auto& mark : Pings::Marks()) {
-				next.marks.push_back({ mark.player, mark.waypoint, MarkerRules::LookOf(mark.player).colour, { mark.cell, MapWorldOf(mark.worldspace), mark.x, mark.y, mark.z },
+				next.marks.push_back({ mark.player, mark.waypoint, mark.reading, MarkerRules::LookOf(mark.player).colour, { mark.cell, MapWorldOf(mark.worldspace), mark.x, mark.y, mark.z },
 					std::move(mark.name) });
 			}
 		}
+		std::erase_if(levels, [&](const auto& a_entry) { return !ids.contains(a_entry.first); });
 		std::erase_if(lookedAt, [&](const auto& a_entry) { return !ids.contains(a_entry.first); });
 		std::scoped_lock l{ lock };
 		snapshot = std::move(next);
@@ -737,6 +766,7 @@ namespace FriendMarkers
 
 	void Clear()
 	{
+		levels.clear();
 		lookedAt.clear();
 		std::scoped_lock l{ lock };
 		snapshot = {};

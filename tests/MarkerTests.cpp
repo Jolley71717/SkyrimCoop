@@ -644,3 +644,57 @@ TEST("markers: the compass names the mark nearest its middle, and none that is o
 	CHECK((MarkerRules::NamedOnCompass({ 1.0f, edge - 0.01f }) == std::optional<std::size_t>{ 1 }));
 	CHECK((MarkerRules::NamedOnCompass({ 0.10f, -0.05f, 0.08f }) == std::optional<std::size_t>{ 1 }));
 }
+
+TEST("ping marks: each meaning has a shape and a color of its own, no friend's and no waypoint's, over its spot")
+{
+	using MarkerRules::Point;
+	using PingGestures::Reading;
+	const auto box = [](const std::vector<std::vector<Point>>& a_outlines) {
+		MarkerRules::Rect r{ 1e9f, 1e9f, -1e9f, -1e9f };
+		for (const auto& outline : a_outlines) {
+			for (const auto& p : outline) {
+				r = { (std::min)(r.left, p.x), (std::min)(r.top, p.y), (std::max)(r.right, p.x), (std::max)(r.bottom, p.y) };
+			}
+		}
+		return r;
+	};
+	const Reading all[] = { Reading::kLook, Reading::kLoot, Reading::kEnemy, Reading::kGoing };
+	for (const auto reading : all) {
+		const auto r = box(MarkerRules::PingOutlines(reading, 20));
+		CHECK(Near(r.bottom, 0) && Near(r.top, -20));  // it stands on the spot
+		CHECK(Near(r.left, -r.right) && r.right > 5);
+		for (const auto colour : MarkerRules::COLOURS) {
+			CHECK(MarkerRules::PingColour(reading) != colour);
+		}
+	}
+	const auto outlines = [](Reading a_reading) { return MarkerRules::PingOutlines(a_reading, 20); };
+	CHECK(outlines(Reading::kLook) != outlines(Reading::kEnemy));
+	CHECK(outlines(Reading::kLook) != outlines(Reading::kGoing));
+	CHECK(outlines(Reading::kEnemy) != outlines(Reading::kGoing));
+	CHECK(outlines(Reading::kLoot) == outlines(Reading::kLook));  // the same meaning: the color and the words differ
+	CHECK(MarkerRules::PingColour(Reading::kLoot) != MarkerRules::PingColour(Reading::kLook));
+	CHECK(MarkerRules::PingColour(Reading::kEnemy) != MarkerRules::PingColour(Reading::kGoing));
+}
+
+TEST("above or below: by the heights of where we both stand, in metres, never at a way in or somewhere else")
+{
+	using MarkerRules::Higher;
+	using MarkerRules::LevelArrow;
+	using MarkerRules::Spot;
+	using PingGestures::Level;
+	const auto higher = Higher(Spot{ 0, 0, 1175, false }, 1000);
+	REQUIRE(higher);
+	CHECK(Near(*higher, 2.5f, 0.01f));  // about 70 units a metre
+	CHECK(Near(Higher(Spot{ 0, 0, 825, false }, 1000).value_or(0), -2.5f, 0.01f));
+	CHECK(!Higher(Spot{ 0, 0, 1175, true }, 1000));
+	CHECK(!Higher(std::nullopt, 1000));
+
+	CHECK(LevelArrow(Level::kSame, 10).empty());
+	const auto up = LevelArrow(Level::kAbove, 10), down = LevelArrow(Level::kBelow, 10);
+	REQUIRE(up.size() == down.size() && up.size() > 2);
+	for (std::size_t i = 0; i < up.size(); ++i) {
+		CHECK(up[i].x == down[i].x && up[i].y == -down[i].y);
+	}
+	const auto tip = std::ranges::min_element(up, {}, &MarkerRules::Point::y);
+	CHECK(tip->x == 0.0f && tip->y < 0.0f);  // y runs down: up is up
+}

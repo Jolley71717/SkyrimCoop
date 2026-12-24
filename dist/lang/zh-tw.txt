@@ -111,6 +111,7 @@ menu.stop_trying = 停止嘗試
 menu.hosting = 你是主機。
 menu.joined = 你在好友的遊戲中。
 menu.ping = 延遲：{ms} 毫秒。
+menu.pings = 標記 {key}：按一下表示「看這裡」，按兩下表示「這裡有敵人」，按住表示「我去這裡」。
 menu.nobody = 還沒有其他人。
 menu.with = 一起遊玩的有：{players}
 menu.keys = 方向鍵：移動    Enter：選擇    Esc：返回
@@ -207,7 +208,7 @@ set.bringkey.what = 請其他所有玩家來到你身邊的按鍵。
 set.chatkey = 聊天鍵
 set.chatkey.what = 開啟聊天、向連線中所有人傳送文字的按鍵。
 set.pingkey = 標記鍵
-set.pingkey.what = 向好友指出你正在看的東西的按鍵。
+set.pingkey.what = 按一下：看這裡。按兩下：這裡有敵人。按住：我去這裡。對著自己的標記按一下可將其取消。
 set.restkey = 同意鍵
 set.restkey.what = 好友請求睡覺或等待時，按此鍵同意。
 set.agreerest = 一律同意睡覺和等待
@@ -288,6 +289,10 @@ map.found = {player}發現了{place}
 
 # --- Something a friend points out, and the marker they put on their own map (src/game/Pings.cpp) ---
 ping.you = 你
+ping.look = {player}：{item}
+ping.loot = {player}：戰利品，{item}
+ping.enemy = {player}：這裡有敵人
+ping.going = {player}：要去這裡
 ping.elsewhere = {player} 指出了某樣東西，但不在你所在的地方。
 ping.too_far = 太遠了，無法指出。
 

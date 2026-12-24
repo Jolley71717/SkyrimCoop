@@ -132,6 +132,7 @@ namespace Text
 		{ "menu.hosting", "You are hosting." },
 		{ "menu.joined", "You are in a friend's game." },
 		{ "menu.ping", "Ping: {ms} ms." },
+		{ "menu.pings", "Ping {key}: tap for \"look here\", twice for \"enemy here\", hold for \"going here\"." },
 		{ "menu.nobody", "Nobody else is here yet." },
 		{ "menu.with", "Playing with: {players}" },
 		{ "menu.keys", "Arrows: move    Enter: select    Esc: back" },
@@ -230,7 +231,7 @@ namespace Text
 		{ "set.chatkey", "Chat key" },
 		{ "set.chatkey.what", "The key that opens the chat, to type to everyone in the session." },
 		{ "set.pingkey", "Ping key" },
-		{ "set.pingkey.what", "The key that points out what you look at to your friends." },
+		{ "set.pingkey.what", "Tap: look here. Tap twice: enemy here. Hold: going here. Tap your own ping to take it away." },
 		{ "set.restkey", "Agree key" },
 		{ "set.restkey.what", "The key that agrees when a friend asks to sleep or wait." },
 		{ "set.agreerest", "Always agree to sleep and wait" },
@@ -315,8 +316,12 @@ namespace Text
 		{ "map.found", "{player} discovered {place}" },
 
 		// --- Something pointed out, and the marker a friend put on their own map (src/game/Pings.cpp): the name on our own
-		// ping, a friend's ping somewhere else than where we are, and a press with nothing in reach under the crosshair ---
+		// ping, what each says ({player}: that name or a friend's, {item}: what they look at), a friend's ping somewhere else than where we are, and a press with nothing in reach under the crosshair ---
 		{ "ping.you", "You" },
+		{ "ping.look", "{player}: {item}" },
+		{ "ping.loot", "{player}: loot, {item}" },
+		{ "ping.enemy", "{player}: enemy here" },
+		{ "ping.going", "{player}: going here" },
 		{ "ping.elsewhere", "{player} pointed something out, but it is not where you are." },
 		{ "ping.too_far", "That is too far away to point out." },
 

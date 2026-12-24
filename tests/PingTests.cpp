@@ -1,5 +1,6 @@
 #include "Test.h"
 
+#include "ApartRules.h"
 #include "FormTranslate.h"
 #include "ServerFixture.h"
 #include "SourceTree.h"
@@ -51,6 +52,8 @@ namespace
 		return out;
 	}
 	auto Pings(Fixture& a_fixture, PeerId a_peer) { return SentOf<Protocol::Ping>(a_fixture, a_peer, MT::kPing, Protocol::DecodePing); }
+	using Word = Protocol::PingWord;
+	auto Words(Fixture& a_fixture, PeerId a_peer) { return SentOf<Word>(a_fixture, a_peer, MT::kPingWord, Protocol::DecodePingWord); }
 	auto Points(Fixture& a_fixture, PeerId a_peer) { return SentOf<Protocol::Waypoint>(a_fixture, a_peer, MT::kWaypoint, Protocol::DecodeWaypoint); }
 
 	void JoinTwo(Fixture& a_fixture)
@@ -133,6 +136,148 @@ TEST("pings: a ping goes and comes back as it was; one that does not hold is not
 	auto longer = Protocol::Encode(ping);
 	longer.push_back(0);
 	CHECK(!Protocol::DecodePing(longer));
+}
+
+// What 0.4.0 to 0.4.2 do with a message, as their code has it, written down here so that no later change of ours moves it: a
+// ping is read whole or not at all, and every type they have no number for is passed over.
+namespace Released
+{
+	bool ReadsPing(std::span<const std::uint8_t> a_data)
+	{
+		return a_data.size() == 1 + 4 + 1 + 4 + 4 + 4 + 3 * 4 && a_data[0] == 205 && a_data[5] <= 2;
+	}
+	// Their message types, as numbers (docs/PROTOCOL-049.md at 0.4.2): 207 to 209 were free.
+	bool Knows(std::uint8_t a_type) { return a_type < 207 || (a_type >= 210 && a_type <= 236); }
+}
+
+TEST("ping words: one goes and comes back as it was, and a released game reads the ping beside it and passes over the word")
+{
+	const Word word{ 2, 1 };
+	CHECK(Protocol::DecodePingWord(Protocol::Encode(word)) == std::optional{ word });
+	auto cut = Protocol::Encode(word);
+	cut.pop_back();
+	CHECK(!Protocol::DecodePingWord(cut));
+	auto longer = Protocol::Encode(word);
+	longer.push_back(0);
+	CHECK(!Protocol::DecodePingWord(longer));
+
+	static_assert(static_cast<int>(MT::kPingWord) == 207);
+	CHECK(!Released::Knows(Protocol::Encode(word)[0]));
+	CHECK(Released::Knows(Protocol::Encode(Spot(1, 2))[0]));
+	auto ping = Spot(1.0f, -2.0f, 3.0f);
+	ping.playerId = 2;
+	CHECK(Released::ReadsPing(Protocol::Encode(ping)));
+	const std::vector<std::uint8_t> asReleased{ 205, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x3C, 0, 0, 0, 0, 0, 0x80, 0x3F, 0, 0, 0, 0xC0, 0, 0, 0x40, 0x40 };
+	CHECK(Protocol::Encode(ping) == asReleased);
+	// Between two load orders it goes as it is: no form in it. And it is of the world, not of a player's own opening.
+	const auto translated = FormTranslate::Translate(GuestEdge(), FormTranslate::Way::kToLocal, Protocol::Encode(word));
+	CHECK(translated.kind != FormTranslate::Result::Kind::kChanged && translated.kind != FormTranslate::Result::Kind::kDrop);
+	CHECK(!ApartRules::OfTheSession(MT::kPingWord));
+}
+
+TEST("ping words: who joins is told once that they are passed on, after the welcome, and all else they are sent is as before")
+{
+	Fixture f;
+	f.fake->Connect(1);
+	f.fake->Deliver(1, Protocol::Encode(Fixture::MakeHello("Ada")));
+	REQUIRE(f.fake->Settle());
+	int  told = 0, unknown = 0;
+	bool welcomed = false;
+	for (const auto& sent : f.fake->TakeSent(1)) {
+		welcomed |= sent.data[0] == static_cast<std::uint8_t>(MT::kWelcome);
+		if (!Released::Knows(sent.data[0])) {
+			++unknown;
+			CHECK(welcomed);
+			CHECK(sent.reliable);
+			told += Protocol::DecodePingWord(sent.data) == std::optional{ Word{ 0, Word::kPassedOn } };
+		}
+	}
+	CHECK(welcomed);
+	CHECK(told == 1);
+	CHECK(unknown == 1);  // nothing else that a released game has no name for
+}
+
+TEST("server: a word of a ping comes after it, with the player named, and none comes whose ping did not")
+{
+	Fixture f;
+	JoinTwo(f);
+	const auto deliver = [&](const auto& a_msg) { f.fake->Deliver(2, Protocol::Encode(a_msg)); };
+	deliver(Word{ 7, 1 });  // of no ping
+	REQUIRE(f.fake->Settle());
+	CHECK(Words(f, 1).empty());
+
+	deliver(Spot(1, 2));
+	deliver(Word{ 7, 1 });
+	REQUIRE(f.fake->Settle());
+	std::vector<MT> order;
+	for (const auto& sent : f.fake->TakeSent(1)) {
+		const auto type = Protocol::PeekType(sent.data);
+		if (type == MT::kPing || type == MT::kPingWord) {
+			order.push_back(*type);
+			CHECK(sent.reliable);  // the one stream that keeps its order
+		}
+		if (type == MT::kPingWord) {
+			CHECK((Protocol::DecodePingWord(sent.data) == std::optional{ Word{ 2, 1 } }));
+		}
+	}
+	CHECK((order == std::vector{ MT::kPing, MT::kPingWord }));
+	CHECK(Words(f, 2).empty());
+
+	deliver(Word{ 0, Word::kPassedOn });  // the server's own word
+	deliver(Word{ 0, 77 });               // a later version's meaning
+	deliver(Word{ 0, Word::kGone });
+	deliver(Word{ 0, 1 });  // of one that is gone
+	REQUIRE(f.fake->Settle());
+	const auto said = Words(f, 1);
+	REQUIRE(said.size() == 2);
+	CHECK(said[0].first.word == 77u);
+	CHECK(said[1].first.word == Word::kGone);
+
+	auto inNoPlace = Spot(1, 2);
+	inNoPlace.worldspace = 0;
+	deliver(Spot(3, 3));
+	deliver(inNoPlace);  // goes to nobody
+	deliver(Word{ 0, 1 });
+	REQUIRE(f.fake->Settle());
+	CHECK(Words(f, 1).empty());
+}
+
+TEST("server: a flood of words of one ping is cut")
+{
+	Fixture f;
+	JoinTwo(f);
+	f.fake->Deliver(2, Protocol::Encode(Spot(1, 2)));
+	for (int i = 0; i < 60; ++i) {
+		f.fake->Deliver(2, Protocol::Encode(Word{ 0, static_cast<std::uint8_t>(i % 2 + 1) }));
+	}
+	REQUIRE(f.fake->Settle());
+	const auto passed = Words(f, 1).size();
+	CHECK(passed >= 4);   // the burst: more than one ping ever needs
+	CHECK(passed <= 30);  // with some seconds to spare for a slow PC
+}
+
+TEST("server: a word of a ping dropped for its budget is dropped too: it is not taken for the ping before")
+{
+	Fixture f;
+	JoinTwo(f);
+	for (int i = 0; i < 12; ++i) {
+		f.fake->Deliver(2, Protocol::Encode(Spot(static_cast<float>(i), 0)));
+	}
+	f.fake->Deliver(2, Protocol::Encode(Word{ 0, 1 }));
+	REQUIRE(f.fake->Settle());
+	bool last = false;
+	int  pings = 0, words = 0;
+	for (const auto& sent : f.fake->TakeSent(1)) {
+		if (const auto type = Protocol::PeekType(sent.data); type == MT::kPing) {
+			++pings;
+			last = Protocol::DecodePing(sent.data)->x == 11.0f;
+		} else if (type == MT::kPingWord) {
+			++words;
+		}
+	}
+	CHECK(pings >= 2 && pings < 12);
+	CHECK(words == (last ? 1 : 0));
+	CHECK(!last);  // else nothing was dropped at the end, and this judged nothing
 }
 
 TEST("waypoints: one goes and comes back as it was, so does none; one that does not hold is not read")
@@ -388,15 +533,68 @@ TEST("pings: the key counts in the world with nothing up that has the keys")
 	}
 }
 
-TEST("pings: one of ours a second, a press sooner let go")
+TEST("pings: one of ours a second, a press sooner let go; a plain one needs no word, the others have the numbers on the wire")
 {
-	PingRules::Limiter limiter;
-	CHECK(limiter.Try(START));
-	CHECK(!limiter.Try(START + PingRules::MIN_GAP - 1ms));
-	CHECK(limiter.Try(START + PingRules::MIN_GAP));  // from the last that went, not the last press
-	CHECK(!limiter.Try(START + PingRules::MIN_GAP + 1ms));
-	limiter.Reset();
-	CHECK(limiter.Try(START + PingRules::MIN_GAP + 1ms));
+	using PingGestures::Do;
+	using PingGestures::Meaning;
+	constexpr PingGestures::Touch TAP;
+	PingGestures::Own             own{ PingRules::OWN };
+	const auto                    place = [&](PingRules::Clock::time_point a_at) {
+		const bool may = own.Touched(TAP, a_at, false, true) == Do::kPlace;
+		if (may) {
+			(void)own.Placed(a_at);
+		}
+		return may;
+	};
+	CHECK(place(START));
+	CHECK(!place(START + PingRules::MIN_GAP - 1ms));
+	CHECK(place(START + PingRules::MIN_GAP));  // from the last that went, not the last press
+	CHECK(!place(START + PingRules::MIN_GAP + 1ms));
+	own.Reset();
+	CHECK(place(START + PingRules::MIN_GAP + 1ms));
+	CHECK(own.Up(START + PingRules::MIN_GAP + PingRules::LIFETIME));
+	CHECK(!own.Up(START + PingRules::MIN_GAP + PingRules::LIFETIME + 1ms));  // as long as the others have it
+
+	CHECK(!PingRules::WordOf(Meaning::kLook));
+	CHECK(PingRules::WordOf(Meaning::kEnemy) == std::optional<std::uint8_t>{ 1 });
+	CHECK(PingRules::WordOf(Meaning::kGoing) == std::optional<std::uint8_t>{ 2 });
+}
+
+TEST("ping words: one is of the player's ping that is up, and of no other, and never of their next one")
+{
+	using PingGestures::Meaning;
+	PingRules::Board board;
+	auto             ping = Spot(1, 1);
+	for (const std::uint32_t player : { 2u, 3u }) {
+		ping.playerId = player;
+		board.Add(ping, START);
+	}
+	board.Hear({ 2, 1 }, START + 1s);
+	CHECK(board.Marks().at(2).meaning == Meaning::kEnemy);
+	CHECK(board.Marks().at(3).meaning == Meaning::kLook);
+	board.Hear({ 3, 99 }, START + 1s);
+	CHECK(board.Marks().at(3).meaning == Meaning::kLook);
+	CHECK(board.Marks().at(2).until == START + PingRules::LIFETIME);  // no longer up for it
+	board.Hear({ 3, Word::kGone }, START + 2s);
+	CHECK(!board.Marks().contains(3));
+	board.Hear({ 3, 1 }, START + 2s);  // of one that is gone: nothing
+	CHECK(board.Marks().size() == 1u);
+
+	board.Hear({ 2, 2 }, START + 10s);  // late: that ping is over
+	CHECK(board.Marks().at(2).meaning == Meaning::kEnemy);
+	ping.playerId = 2;
+	board.Add(ping, START + 11s);  // the next one is a plain one until its own word comes
+	CHECK(board.Marks().at(2).meaning == Meaning::kLook);
+}
+
+TEST("pings: the crosshair is on a mark within the size of what it is on, near or far")
+{
+	const PingRules::Ray ray{ { 0, 0, 0 }, { 1, 0, 0 } };
+	CHECK(PingRules::IsOn(ray, { 500, 15, 0 }, 20));
+	CHECK(!PingRules::IsOn(ray, { 500, 40, 0 }, 20));
+	CHECK(PingRules::IsOn(ray, { 500, 40, 0 }, 64));  // an actor
+	CHECK(PingRules::IsOn(ray, { 5000, 150, 0 }, 20));
+	CHECK(!PingRules::IsOn(ray, { -500, 0, 0 }, 20));  // behind us
 }
 
 TEST("pings: the look for a surface starts past our own body, however far the camera is behind it")
@@ -603,7 +801,9 @@ TEST("pings command: a report, the key, our marker placed at a spot in the world
 	using PingRules::Command;
 	using PingRules::ParseCommand;
 	CHECK(ParseCommand("") == std::optional{ Command{} });
-	CHECK((ParseCommand("press") == std::optional{ Command{ .ask = Ask::kPress } }));
+	CHECK((ParseCommand("press") == std::optional{ Command{ .ask = Ask::kPress, .taps = 1 } }));
+	CHECK((ParseCommand("press twice") == std::optional{ Command{ .ask = Ask::kPress, .taps = 2 } }));
+	CHECK((ParseCommand("press hold") == std::optional{ Command{ .ask = Ask::kPress } }));
 	CHECK((ParseCommand("unmark") == std::optional{ Command{ .ask = Ask::kUnmark } }));
 	CHECK((ParseCommand("mark 1000 -2000.5  300") == std::optional{ Command{ .ask = Ask::kMark, .at = { 1000, -2000.5f, 300 } } }));
 	for (const auto bad : { "mark", "mark 1 2", "mark 1 2 3 4", "mark x 2 3", "mark 1 2x 3", "mark 1 2 3x", "mark inf 2 3", "mark 1 nan 3", "mark 1 2 1e9", "unmark 1", "press 1",

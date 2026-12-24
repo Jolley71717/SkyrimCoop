@@ -254,6 +254,8 @@ namespace Protocol
 	// 49: pings and shared waypoints (docs/DESIGN.md "Pings and shared waypoints"): the spot, the actor or the thing a player
 	//    points out (kPing), and the custom marker each player has on their own map (kWaypoint), which the server keeps for
 	//    whoever joins.
+	// 49 still, from 0.4.3: what a ping means, and that it was taken away (kPingWord). A message of its own, since a kPing with
+	//    a byte more would be refused by the games and servers out there: those pass over a type they do not know.
 	// 49: sleep and wait together (kRestAsk to kRestState, message types 200-204; docs/DESIGN.md "Sleep and wait together"):
 	//    a player who would sleep or wait asks the others for a number of hours; the hours pass, by the one session clock,
 	//    only once everyone has agreed, and the clock's owner is told how many passed.
@@ -486,6 +488,7 @@ namespace Protocol
 		kRestState = 204,   // server -> each game, reliable: the ask as it stands, all of it, at every change (and to a joiner)
 		kPing = 205,       // both ways, reliable: a player points something out; the server names who (never kept)
 		kWaypoint = 206,   // both ways, reliable: a player's own custom map marker, placed, moved or gone; the server names whose
+		kPingWord = 207,   // both ways, reliable: what a player's last ping means, or that it is gone; server -> a game: it passes them on
 		kChat = 210,              // client -> server, reliable: a line our player typed, to the whole session
 		kRemoteChat = 211,        // server -> everyone in the session, the sender too (that is how it knows): who said it; never kept
 		kChatRefused = 212,       // server -> its sender alone, reliable: a line that was not passed on, and why
@@ -6603,6 +6606,46 @@ namespace Protocol
 			*v = r.F32();
 		}
 		if (!r.Ok() || !r.AtEnd() || !PingHolds(msg)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// A word about a player's last ping: what it means, or that they took it away. It names no ping: it is of the last kPing
+	// before it from the same player, since both go over the one reliable stream of a connection, in order, and the server
+	// passes on none whose ping it did not (Server.cpp). So one is never read for a later ping. Below kGone it is a meaning
+	// (src/game/PingGestures.h, Meaning); one a game does not know is a plain ping. Sent by a game with playerId 0; the
+	// server names the player.
+	struct PingWord
+	{
+		static constexpr std::uint8_t kGone = 254;
+		static constexpr std::uint8_t kPassedOn = 255;  // the server to a game that comes into the world (playerId 0): it passes these on
+
+		std::uint32_t playerId = 0;
+		std::uint8_t  word = 0;
+		bool operator==(const PingWord&) const = default;
+	};
+
+	// What the server passes on of one player: a ping has two at most (its meaning, and that it is gone), so twice the pings'.
+	inline constexpr double PING_WORD_BURST = 2.0 * PING_BURST;
+	inline constexpr double PING_WORDS_PER_SECOND = 2.0 * PING_PER_SECOND;
+
+	inline std::vector<std::uint8_t> Encode(const PingWord& a_msg)
+	{
+		Writer w{ MessageType::kPingWord };
+		w.U32(a_msg.playerId);
+		w.U8(a_msg.word);
+		return w.Data();
+	}
+
+	inline std::optional<PingWord> DecodePingWord(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		PingWord msg;
+		msg.playerId = r.U32();
+		msg.word = r.U8();
+		if (!r.Ok() || !r.AtEnd()) {
 			return std::nullopt;
 		}
 		return msg;
