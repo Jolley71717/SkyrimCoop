@@ -2,7 +2,7 @@
 
 What SkyrimCoop does today, what is coming next, and what is wanted after that. Every line that isn't released yet links to its issue: vote with a thumbs up there, or add what matters to you. The [tracker](https://jolley71717.github.io/SkyrimCoop/) shows how far along each one is. There are no dates.
 
-## In the newest version (0.4.2)
+## In the newest version (0.4.3)
 
 This is an alpha: these are in the released version and still have bugs. The [release notes](https://github.com/Jolley71717/SkyrimCoop/releases) say how each version was tested, what has not been seen in a game yet, and the known issues.
 
@@ -53,7 +53,8 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Werewolves and vampire lords (new in 0.4.0) | Friends see them |
 | Looks from RaceMenu (new in 0.4.0) | Body sliders and sculpted faces show on your character in a friend's game, if you both have the same mods. Tattoos and body paint too, since 0.4.2 |
 | Sleeping and waiting (new in 0.4.0) | The hours pass once everyone has agreed |
-| Text chat, pointing something out, map markers (new in 0.4.0) | Y to write, V to point, and each other's marker on the map |
+| Text chat, pings, map markers (new in 0.4.0) | Y to write, V to point, and each other's marker on the map. Since 0.4.3 a ping says "look here", "enemy here" or "going here", and pings show on the compass |
+| A friend above or below you (new in 0.4.3) | A small arrow next to their marker on the compass |
 | Bring friends to me (new in 0.4.0) | F8 asks every free friend to come to you |
 | Friendly fire, duels and one difficulty (new in 0.4.0) | Rules the host sets |
 | Dead bodies in the same place (new in 0.4.2) | A body that lies far from where your friend's lies is moved there while you aren't looking, with what it carried. Tried on 1.7.104 with a scripted friend |
@@ -91,7 +92,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 
 ## Skyrim versions
 
-| Version | Newest version (0.4.2) |
+| Version | Newest version (0.4.3) |
 |---|---|
 | 1.7.104, the current Steam version | made and tested on this version |
 | 1.6.317 to 1.7.103, such as 1.6.640 and 1.6.1170 | experimental |
