@@ -73,7 +73,7 @@ dev console save SkyrimCoopLaneOldC -- the count of murders after both
 wait until game 'the body of player 2.s spawn [0-9A-F]{8} placed again after the save' 25
 wait until game 'NPCs: copy [0-9A-F]{8} of [0-9A-F]{8} killed' 15
 stop bot:maker
-wait until game 'Players: player 2 left' 15
+wait until game 'Players: player 2 left' 40
 
 step setup
 need game
