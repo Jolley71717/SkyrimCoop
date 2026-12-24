@@ -390,7 +390,7 @@ if (-not $Quick) {
 		Test-Run 'Steam on and a lobby in the middle: the game is closed, not judged' 'onlobby' 1 'rejoin' 2 ($wasOpen + 'hosting=0 lobby=1', 'Steam friends during (?!the end)')
 		Test-Run 'Steam on and a lobby only at the end: the game is closed, not judged' 'onendlobby' 0.3 'rejoin' 2 ($wasOpen + 'during the end') 1
 		Test-Run 'Steam left alone and a lobby all the same: the game is closed, not judged' 'lobby' 1 'rejoin' 2 ($wasOpen + 'hosting=0 lobby=1', 'Steam friends during (?!the end)')
-		Test-Run 'the log says hosting though the status does not: the game is closed, not judged' 'hosts' 1 'session' 2 ($wasOpen + 'its log says .*Session: hosting') 1
+		Test-Run 'the log says hosting though the status does not: the game is closed, not judged' 'hosts' 1 'session' 2 ($wasOpen + 'its log says .*Session: hosting', 'Steam friends during (?!the end)') 1
 		Test-Run 'Steam on and a lobby made and left before the run reads the log: the game is closed at the end, not judged' 'onearly' 0.3 'rejoin' 2 ($wasOpen + 'during the end', 'hosting lobby 5') 1
 		Test-Run 'a status that is not said: FAIL, and nobody says the game was open' 'onstatus' 0.3 'rejoin' 1 @('the game did not say its status during') 1
 		Test-Run 'achievements open only at the end: not judged' 'onendawards' 0.3 'rejoin' 2 @('soak: NOT JUDGED, achievements were not kept from the user', 'awards=on asked=0 exit=0', 'during the end') 1
