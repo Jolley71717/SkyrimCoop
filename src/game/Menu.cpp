@@ -303,6 +303,7 @@ namespace Menu
 				return TextShowRules::World(*staged);
 			}
 			MenuModel::World world;
+			world.now = a_now;
 			const auto       session = Session::Now();
 			world.role = session.host ? MenuModel::Role::kHost : session.joining ? MenuModel::Role::kFriend : MenuModel::Role::kNone;
 			world.welcomed = session.welcomed;

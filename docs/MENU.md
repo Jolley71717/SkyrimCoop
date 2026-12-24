@@ -18,6 +18,8 @@ A setting is written to the ini as it is changed; the rest of the file stays as 
 
 Keys: arrows, Page Up and Down, Home, End, Enter, Esc or Tab to go back, F1 to close. Mouse: point, click, wheel, right button to go back. Controller: D-pad or left stick, A, B. Text is typed on a keyboard; Ctrl+V pastes.
 
+A page's rows can change while it is open: a player leaves, a duel's ask runs out. The player stays on the row they were on, wherever it is then. If it is gone, they are on Back (on the first page the password after a wrong one, else Settings), never on the row that moved up, and Enter does nothing for half a second unless they move first. A click in that half second counts only if the same row was there before (`Model::Settle`).
+
 On the chat page Enter sends the line, Up, Down, Page Up, Page Down and the wheel go through the older ones, and Esc closes. Opened by its key, the page closes once a line is sent; opened from the menu, it stays. A message box that comes up closes it, so that one Enter does not answer the box and send the line; what was typed is there the next time.
 
 The game does not pause while the menu is open, because the other players' games go on. The player's own controls are held until it closes.

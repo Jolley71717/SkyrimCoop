@@ -4,6 +4,7 @@
 #include "game/MenuRows.h"
 #include "net/ModDiff.h"
 
+#include <chrono>
 #include <cstdint>
 #include <format>
 #include <functional>
@@ -123,6 +124,7 @@ namespace MenuModel
 		bool                     reportFailed = false;  // the last bug report could not be written
 		Room                     room;             // the waiting room of a new game together
 		Rest                     rest;
+		std::chrono::steady_clock::time_point now{};  // when this was looked at
 	};
 
 	// What the game is asked to do.
@@ -258,6 +260,7 @@ namespace MenuModel
 		std::string what;
 		bool        enabled = true;
 		bool        personal = false;  // the label or the value may name somebody: the developer channel leaves it out
+		std::uint64_t which = 0;       // what the id alone doesn't say: whose row it is, or which of two things it does now
 	};
 
 	// What is drawn.
@@ -283,6 +286,8 @@ namespace MenuModel
 		}
 	};
 
+	// After the rows changed: a key or a click meant for what was there before does nothing to what is there now.
+	inline constexpr auto        SETTLE = std::chrono::milliseconds{ 500 };
 	inline constexpr std::size_t ROWS_SHOWN = 11;
 	inline constexpr std::size_t MODS_LISTED = 200;  // of one player's; the log names them all
 	inline constexpr std::size_t CHAT_PAGE = 5;    // lines a Page Up goes back
@@ -398,7 +403,7 @@ namespace MenuModel
 			view.body = Body(a_world);
 			view.notice = a_world.notice;
 			auto& at = pages.back();
-			at.focus = view.rows.empty() ? 0 : (std::min)(at.focus, view.rows.size() - 1);
+			Settle(view.rows, a_world.now);
 			at.top = (std::min)(at.top, at.focus);
 			if (at.focus >= at.top + ROWS_SHOWN) {
 				at.top = at.focus - ROWS_SHOWN + 1;
@@ -445,7 +450,10 @@ namespace MenuModel
 			const auto rows = Rows(a_world);
 			auto&      at = pages.back();
 			const auto last = rows.empty() ? 0 : rows.size() - 1;
-			at.focus = (std::min)(at.focus, last);
+			Settle(rows, a_world.now);
+			if (a_key != Key::kSelect && a_key != Key::kLeft && a_key != Key::kRight) {
+				at.quiet = {};  // they go to a row themselves
+			}
 			switch (a_key) {
 			case Key::kUp:
 				at.focus = at.focus == 0 ? last : at.focus - 1;
@@ -470,7 +478,7 @@ namespace MenuModel
 			case Key::kSelect:
 			case Key::kLeft:
 			case Key::kRight:
-				if (at.focus < rows.size() && rows[at.focus].enabled) {
+				if (at.focus < rows.size() && rows[at.focus].enabled && a_world.now >= at.quiet) {
 					return Choose(rows[at.focus].id, a_key, a_world);
 				}
 				return std::nullopt;
@@ -482,17 +490,27 @@ namespace MenuModel
 		// The mouse is over a row (counted from the first on the screen).
 		void Point(std::size_t a_shown, const World& a_world)
 		{
-			if (!editor && !WaitingForKey() && pages.back().top + a_shown < Rows(a_world).size()) {
+			const auto rows = Rows(a_world);
+			if (!editor && !WaitingForKey() && pages.back().top + a_shown < rows.size()) {
+				Settle(rows, a_world.now);
 				pages.back().focus = pages.back().top + a_shown;
 			}
 		}
 
 		[[nodiscard]] std::optional<Command> Click(std::size_t a_shown, const World& a_world)
 		{
-			if (editor || WaitingForKey() || pages.back().top + a_shown >= Rows(a_world).size()) {
+			const auto rows = Rows(a_world);
+			auto&      at = pages.back();
+			const auto row = at.top + a_shown;
+			if (editor || WaitingForKey() || row >= rows.size()) {
 				return std::nullopt;
 			}
-			Point(a_shown, a_world);
+			Settle(rows, a_world.now);
+			if (!at.before.empty() && a_world.now < at.changed + SETTLE && (row >= at.before.size() || at.before[row] != Mark(rows[row]))) {
+				return std::nullopt;  // another row was there when the player aimed
+			}
+			at.focus = row;
+			at.quiet = {};
 			return Press(Key::kSelect, a_world);
 		}
 
@@ -503,10 +521,12 @@ namespace MenuModel
 				ScrollChat(a_rows, a_world);
 				return;
 			}
-			const auto count = Rows(a_world).size();
+			const auto rows = Rows(a_world);
+			const auto count = rows.size();
 			if (editor || WaitingForKey() || count <= ROWS_SHOWN) {
 				return;
 			}
+			Settle(rows, a_world.now);
 			auto&      at = pages.back();
 			const auto most = static_cast<int>(count - ROWS_SHOWN);
 			at.top = static_cast<std::size_t>(std::clamp(static_cast<int>(at.top) + a_rows, 0, most));
@@ -579,13 +599,29 @@ namespace MenuModel
 				return std::nullopt;
 			}
 			if (!editor) {
-				pages.resize(1);
-				pages.back().focus = 0;
+				pages.assign(1, { Page::kMain });
 			}
 			return std::nullopt;
 		}
 
 	private:
+		// What a row is, wherever it stands.
+		struct Mark
+		{
+			Mark() = default;
+			explicit Mark(const Row& a_row) :
+				id(a_row.id), which(a_row.which)
+			{
+				while (which != 0 && !id.empty() && id.back() >= '0' && id.back() <= '9') {
+					id.pop_back();  // only its place in the list
+				}
+			}
+
+			std::string   id;
+			std::uint64_t which = 0;
+
+			friend bool operator==(const Mark&, const Mark&) = default;
+		};
 		struct Place
 		{
 			Page             page = Page::kMain;
@@ -594,6 +630,10 @@ namespace MenuModel
 			std::string_view key;         // kOptions: the setting's
 			std::uint32_t    player = 0;  // kModsOf, kPlayer: whose; kRequest: which
 			std::uint64_t    line = 0;    // kChat: the last line shown, by its number; 0: the newest there is
+			std::vector<Mark> seen{};     // the rows focus and top are about
+			std::vector<Mark> before{};   // the rows before they last changed
+			std::chrono::steady_clock::time_point changed{};  // when that was; none yet: before is empty
+			std::chrono::steady_clock::time_point quiet{};    // Enter does nothing until then: the row the player was on is gone
 		};
 		struct Editor
 		{
@@ -605,6 +645,45 @@ namespace MenuModel
 		};
 
 		void Go(Page a_page, std::string_view a_key = {}, std::size_t a_focus = 0) { pages.push_back({ a_page, a_focus, 0, a_key }); }
+
+		// The rows of a page can change while the player looks at them (another player leaves, an ask runs out). They stay on
+		// the row they were on, wherever it is now. One that is gone leaves them on a row that does no harm, never on the one
+		// that moved up into its place, and an Enter meant for it does nothing.
+		void Settle(const std::vector<Row>& a_rows, std::chrono::steady_clock::time_point a_now)
+		{
+			auto&             at = pages.back();
+			std::vector<Mark> marks;
+			marks.reserve(a_rows.size());
+			for (const auto& row : a_rows) {
+				marks.emplace_back(row);
+			}
+			if (at.seen.empty()) {  // the page has just come up
+				at.focus = marks.empty() ? 0 : (std::min)(at.focus, marks.size() - 1);
+			} else if (marks != at.seen) {
+				const auto was = at.focus < at.seen.size() ? at.seen[at.focus] : Mark{};
+				const auto now = std::ranges::find(marks, was);
+				if (now != marks.end()) {
+					at.focus = static_cast<std::size_t>(now - marks.begin());
+				} else {
+					at.focus = Harmless(a_rows);
+					at.quiet = a_now + SETTLE;
+				}
+				at.before = std::move(at.seen);
+				at.changed = a_now;
+			}
+			at.seen = std::move(marks);
+		}
+
+		// "Back"; on the first page, which has none, the password to type again after a wrong one, else the settings.
+		[[nodiscard]] static std::size_t Harmless(const std::vector<Row>& a_rows)
+		{
+			for (const std::string_view id : { "back", "set:sPassword", "settings" }) {
+				if (const auto it = std::ranges::find(a_rows, id, &Row::id); it != a_rows.end()) {
+					return static_cast<std::size_t>(it - a_rows.begin());
+				}
+			}
+			return a_rows.empty() ? 0 : a_rows.size() - 1;
+		}
 
 		std::optional<Command> Back()
 		{
@@ -956,7 +1035,7 @@ namespace MenuModel
 					setting(*MenuRows::Find("sPassword"));  // typed here, and joined again below
 				}
 				if (a_world.trying) {
-					add("leave", "menu.stop_trying", "menu.leave.what");
+					add("leave", "menu.stop_trying", "menu.leave.what").which = 1;
 				} else if (a_world.role == Role::kNone) {
 					add("host", "menu.host", "menu.host.what", a_world.inWorld);
 					if (!a_world.inWorld) {
@@ -988,7 +1067,7 @@ namespace MenuModel
 				if (a_world.duelWith != 0) {
 					add("duel:stop", "menu.duel.stop", "menu.duel.stop.what");
 				} else if (const auto asker = std::ranges::find(a_world.others, a_world.duelAsks, &Player::id); a_world.duelAsks != 0 && asker != a_world.others.end()) {
-					rows.push_back({ "duelasked", Text::Get("menu.duel.asked"), asker->name, Text::Get("menu.duel.what"), true, true });
+					rows.push_back({ "duelasked", Text::Get("menu.duel.asked"), asker->name, Text::Get("menu.duel.what"), true, true, a_world.duelAsks });
 				}
 				if (a_world.role == Role::kHost && a_world.welcomed) {
 					add("players", "menu.players", "menu.players.what");
@@ -1007,12 +1086,11 @@ namespace MenuModel
 				add("settings", "menu.settings", "menu.settings.what");
 				add("about", "menu.about", "menu.about.what");
 				add("close", "menu.close");
-				// Below the rest, so an ask that comes or goes while the player is about to press Enter moves no other row; and
-				// the refusal first, where the row that asks was: a key meant for that one never agrees to anything.
+				// Below the rest, so an ask that comes or goes moves no other row; and the refusal first, where the row that asks was.
 				if (a_world.rest.can) {
 					add("rest", "rest.menu", "rest.menu.what");
 				} else if (a_world.rest.answerable) {
-					add("rest_no", a_world.rest.ours ? "rest.stop" : "rest.no", a_world.rest.ours ? "rest.stop.what" : "rest.no.what");
+					add("rest_no", a_world.rest.ours ? "rest.stop" : "rest.no", a_world.rest.ours ? "rest.stop.what" : "rest.no.what").which = a_world.rest.ours ? 1 : 0;
 					if (!a_world.rest.ours) {
 						const auto chosen = [&](Row& a_row, Protocol::RestWord a_word) {
 							if (a_world.rest.word == a_word) {
@@ -1032,7 +1110,7 @@ namespace MenuModel
 				break;
 			case Page::kFriends:
 				for (std::size_t i = 0; i < a_world.friends.size(); ++i) {
-					rows.push_back({ "friend:" + std::to_string(i), a_world.friends[i].name, {}, Text::Get("menu.friend.what"), true, true });
+					rows.push_back({ "friend:" + std::to_string(i), a_world.friends[i].name, {}, Text::Get("menu.friend.what"), true, true, a_world.friends[i].lobby });
 				}
 				add("again", "menu.again");
 				add("back", "menu.back");
@@ -1067,7 +1145,7 @@ namespace MenuModel
 						add("duel:yes", "menu.duel.yes", "menu.duel.what");
 						add("duel:no", "menu.duel.no");
 					} else if (a_world.duelAsked == at.player) {
-						add("duel:stop", "menu.duel.take_back");
+						add("duel:stop", "menu.duel.take_back").which = 1;
 					} else if (a_world.duels) {
 						add("duel:ask", "menu.duel.ask", "menu.duel.what", a_world.duelWith == 0 && a_world.inWorld);
 					}
@@ -1080,7 +1158,7 @@ namespace MenuModel
 				break;
 			case Page::kBans:
 				for (std::size_t i = 0; i < a_world.bans.size(); ++i) {
-					rows.push_back({ "unban:" + std::to_string(i), a_world.bans[i].name, a_world.bans[i].since, Text::Get("menu.unban.what"), true, true });
+					rows.push_back({ "unban:" + std::to_string(i), a_world.bans[i].name, a_world.bans[i].since, Text::Get("menu.unban.what"), true, true, a_world.bans[i].id });
 				}
 				add("back", "menu.back");
 				break;
