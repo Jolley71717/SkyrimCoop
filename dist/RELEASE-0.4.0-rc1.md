@@ -64,6 +64,7 @@ Known issues:
 - **Friendly fire and duels.** An explosion with an enchantment that seeks its target does nothing to a friend.
 - **Enemies from an older save.** Enemies your save already holds stay as they are. `bTurnEnemies` can turn them into the session's, but what they carried is lost, so it is off by default and hasn't been tried in a game.
 - **Loading in a session.** After the host loads an older save, a door that a quest had locked since can be open for the others too early. Nobody is locked out by it.
+- A door your friend closed or that a quest locked in their game can stay that way in yours if you leave the session right then.
 - **A separate dedicated server on the host's own PC.** If the host's game loses the connection to it and comes back, quest progress and rewards from friends in that time can be missing for the host, and for anyone who joins later. A game hosted from the menu isn't affected. We found this by reading the code. The fix is planned for 0.4.1.
 - **Elder Scrolls.** If a friend took the scroll in Blackreach (main story) or in the Soul Cairn (Dawnguard), or had finished that part before you joined, you should now get your own. This should be mended, but hasn't been seen in a game yet. To be safe, stay with the friend who has the scroll and be beside them when they read it.
 - **Chasing Echoes (Dawnguard).** When one player lets Serana trap part of their soul, the other player no longer gets the curse too. We've seen that only with scripted friends.
