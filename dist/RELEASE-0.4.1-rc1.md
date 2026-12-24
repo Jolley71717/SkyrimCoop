@@ -20,11 +20,10 @@ Fixed in 0.4.1:
 - **Fallen enemies match.** An enemy killed before a friend arrives now lies there as the same body for them. One exception is below.
 - **The same place for everyone.** Some quests pick a random place long before you meet, like "Hitting the Books" at the College of Winterhold. When you join a friend, a quest you haven't begun yet now moves to the host's place. One you have begun stays as it is.
 - **Quest progress stays on a dedicated server.** If the host's game loses the connection to a separate server on their own PC and comes back, the quest progress friends made in that time stays, for the host and for anyone who joins later.
-- **Closing the game.** A small safeguard for a rare crash while the game closes: the mod now has the game finish its own path searches first, and waits a second for them at most.
+- **Closing the game.** A small safeguard for a rare crash while the game closes: the mod now has the game finish its own path searches first, and waits up to a second for them.
 
 Known issues:
 
-- **Not seen with two real players yet.** Most of what came with 0.4.0 was played on one PC with scripted friends, and some of it not in a game at all: the [notes of 0.4.0](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.4.0) say which.
 - **The Helgen opening** is each player's own: you don't see each other in the carts, and the menu says who is still inside.
 - If you start a new game together, don't load another character's save before you're out of Helgen.
 - **Followers.** If a friend loses the connection, their follower is kept for them for two minutes. Until then yours goes on waiting.
@@ -64,7 +63,7 @@ Known issues:
 - The mod is made and tested on Skyrim Special Edition 1.7.104 (the current Steam version). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there.
 - Skyrim VR and the GOG and Microsoft Store versions are not supported.
 
-How it was tested: on Skyrim Special Edition 1.7.104. The automatic tests all pass, and each fix was tried in the real game once:
+How it was tested: on Skyrim Special Edition 1.7.104. How the features of 0.4.0 were tested is in [its own notes](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.4.0). The automatic tests all pass, and each fix was tried in the real game once:
 
 - Kill moves and the change of shape were played with two real games, one of them on a virtual PC. A friend's kill move ended in a glide, where the same move had jumped before. A friend turned into a vampire lord and back, and one of their two bodies was fully visible at each of the 1388 moments we checked. The other player's face was still there after both changes.
 - Fallen enemies: three were killed in one game, then a second game joined that had never been there. All three lay there with the same kind, level and look.
