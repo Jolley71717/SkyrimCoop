@@ -1,5 +1,5 @@
 {
- "release": "0.3.3",
+ "release": "0.4.1",
  "known_issues": [
   "A dead horse's or summon's body vanishes in the friend's game",
   "A friend's character may vanish after travelling together across the map",
@@ -18,7 +18,7 @@
   "Skyrim can crash as it closes",
   "A Pickpocket or Search prompt shows on a friend's character"
  ],
- "updated": "2026-12-24T13:34:00+00:00",
+ "updated": "2026-12-24T15:59:48+00:00",
  "stages": [
   "Queued",
   "Looked into",
