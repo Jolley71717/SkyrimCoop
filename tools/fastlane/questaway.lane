@@ -33,17 +33,20 @@ need game
 bot far --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --quest-stage 36193:70:3 --quest-stage 1EA58:75:4 --quest-stage 1F257:200:85 --seconds 110 -- a friend in another place
 wait until bot:far 'do queststage 36193 70' 20
 wait until game 'Quests: MQ206 stage 70 .* given up here: .* begins a scene' 10 -- the friend is away: the vision's screen is kept off ours, and not a minute later either
-wait until game 'Quests: DB09 stage 75 .* given up here: .* begins a scene' 10
-wait until game 'Quests: the word WordJoor .* is taught and unlocked here' 15
-wait until game 'Quests: the word WordZah .* is taught and unlocked here' 5
-wait until game 'Quests: the word WordFrul .* is taught and unlocked here' 5
+wait until game '(Quests: the word WordFrul .* is taught and unlocked here|Quests: DB09 stage 75 .* given up here: .* begins a scene|Quests: started DB10 here: DB09 stage 75 starts it)' 25 -- three more to come, in any order: the last word, the second stage let go, the quest it starts
+wait until game '(Quests: the word WordFrul .* is taught and unlocked here|Quests: DB09 stage 75 .* given up here: .* begins a scene|Quests: started DB10 here: DB09 stage 75 starts it)' 15
+wait until game '(Quests: the word WordFrul .* is taught and unlocked here|Quests: DB09 stage 75 .* given up here: .* begins a scene|Quests: started DB10 here: DB09 stage 75 starts it)' 15
+expect game has 'Quests: DB09 stage 75 .* given up here: .* begins a scene'
+expect game has 'Quests: the word WordJoor .* is taught and unlocked here'
+expect game has 'Quests: the word WordZah .* is taught and unlocked here'
+expect game has 'Quests: the word WordFrul .* is taught and unlocked here'
 dev 'quests word 00044251'
 expect reply 'known=1 unlocked=1 shout=1' -- the word, and the shout itself (engine state)
 dev 'quests word 00044252'
 expect reply 'known=1 unlocked=1 shout=1'
 dev 'quests word 00044253'
 expect reply 'known=1 unlocked=1 shout=1'
-wait until game 'Quests: started DB10 here: DB09 stage 75 starts it' 15
+expect game has 'Quests: started DB10 here: DB09 stage 75 starts it'
 wait 3
 dev 'quest 0003CEDA'
 expect reply 'quest=DB10 .*enabled=1 completed=0 failed=0 current=0 ' -- it runs, with none of its fire (engine state)

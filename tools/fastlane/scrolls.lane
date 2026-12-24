@@ -21,8 +21,10 @@ bot ben --radius 200 --script '$LANES\scrolls.bot' --seconds 300 -- a session pa
 wait until bot:ben 'do queststage 2002852 20' 30 -- all of it said
 dev session join 127.0.0.1:$PORT
 wait until bot:ben 'player [0-9]+ is here' 30 -- our game joins it
-wait until game 'Quests: DA04 ends here as the session.s past, and MQ206 needs .*: given to them' 90
-wait until game 'Quests: DLC1VQ05 ends here as the session.s past, and DLC1VQ06 needs .*: given to them' 180
+wait until game '(Quests: DA04 ends here as the session.s past, and MQ206 needs .*: given to them|Quests: DLC1VQ05 ends here as the session.s past, and DLC1VQ06 needs .*: given to them)' 180 -- the two stories end in either order
+wait until game '(Quests: DA04 ends here as the session.s past, and MQ206 needs .*: given to them|Quests: DLC1VQ05 ends here as the session.s past, and DLC1VQ06 needs .*: given to them)' 180
+expect game has 'Quests: DA04 ends here as the session.s past, and MQ206 needs .*: given to them'
+expect game has 'Quests: DLC1VQ05 ends here as the session.s past, and DLC1VQ06 needs .*: given to them'
 
 step carried
 need game
