@@ -29,16 +29,16 @@ log FRIEND bot:friend 'welcomed as player ([0-9]+)'
 wait until game 'Players: player $FRIEND.s stand-in [0-9A-F]{8} placed' 15
 set COPY 'describe standin $FRIEND' 'id=([0-9A-F]{8})'
 expect engine $COPY 3d == 1 10
-dev console 0003550B.moveto player 0 100 0 -- set-up: a man of the village, an arm's length off
+dev console 0003550C.moveto player 0 100 0 -- set-up: a man of the village, an arm's length off
 wait 3
-expect engine 0003550B 3d == 1 10
-dev describe 0003550B
+expect engine 0003550C 3d == 1 10
+dev describe 0003550C
 expect reply ' dead=0( |$)'
-dev console 0003550B.setav health 1 -- set-up: the next blow would kill him
+dev console 0003550C.setav health 1 -- set-up: the next blow would kill him
 dev console $COPY.setav health 1 -- and the stand-in, by its own numbers
-dev lookat 0003550B aim
+dev lookat 0003550C aim
 wait 1
-set IDLE 'pairs find kill 14 0003550B' 'idle id=([0-9A-F]{8})' -- a kill move fits our player's dagger on him: the choice works here
+set IDLE 'pairs find kill 14 0003550C' 'idle id=([0-9A-F]{8})' -- a kill move fits our player's dagger on him: the choice works here
 dev lookat $COPY aim
 wait 1
 
@@ -51,15 +51,15 @@ dev lookat stop
 
 step man
 need game
-dev pairs play $IDLE 0003550B -- the one that fits the man beside them, on him
+dev pairs play $IDLE 0003550C -- the one that fits the man beside them, on him
 wait 1
-dev pairs play $IDLE 0003550B -- again: the first asks for its clip when it is not in memory (refused, if the first did)
+dev pairs play $IDLE 0003550C -- again: the first asks for its clip when it is not in memory (refused, if the first did)
 wait 0.5
 expect engine 14 killMove == 1 2 -- our player is in it (engine state)
-dev describe 0003550B
+dev describe 0003550C
 expect reply ' killMove=1( |$)' -- he is in it (engine state): what is read of the stand-in below can say yes
-wait until game 'NPCs: 0003550B died here' 10
-dev describe 0003550B
+wait until game 'NPCs: 0003550C died here' 10
+dev describe 0003550C
 expect reply ' dead=1( |$)'
 expect engine 14 killMove == 0 12 -- and our player is out of it
 
