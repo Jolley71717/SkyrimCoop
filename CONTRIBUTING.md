@@ -58,6 +58,7 @@ build/windows/x64/releasedbg/SkyrimCoopTests.exe Protocol   # only tests whose n
 - A change to `common/` comes with a test. The tests are plain functions registered with `TEST(...)` in `tests/Test.h`; `tests/ServerFixture.h` runs a whole server and several clients in memory through `tests/FakeTransport.h`.
 - Anything that touches the game (`src/game`, `src/steam`, `src/main.cpp`) can only be tested in a game. Say in the pull request how the change was tested. "Not tested in a game" is a fine answer when it is true.
 - A test that checks behaviour says so in its name, and a check asserts what happened (a value arrived, a count changed), not that a function ran.
+- [docs/TESTING.md](docs/TESTING.md) says which test a change needs and has templates to copy.
 
 ## What GitHub runs
 
