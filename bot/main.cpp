@@ -1100,7 +1100,10 @@ int main(int argc, char* argv[])
 		case V::kDoor:
 			{
 				Protocol::RefState door{ .refId = a_action.ref, .cell = a_action.item };
-				(a_action.index == 1 ? door.locked : door.open) = a_action.on ? Protocol::RefState::kYes : Protocol::RefState::kNo;
+				(a_action.index != 0 ? door.locked : door.open) = a_action.on ? Protocol::RefState::kYes : Protocol::RefState::kNo;
+				if (a_action.index == 2) {
+					door.lockLevel = Protocol::RefState::LEVEL_MAX;
+				}
 				Net::Send(peer, Protocol::Encode(door), true);
 			}
 			break;
