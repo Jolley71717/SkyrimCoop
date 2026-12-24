@@ -32,6 +32,7 @@ step paired
 need game
 dev console sgtm 0.1 -- set-up: a tenth of the speed, so the move lasts until the quit
 dev pairs play 000F465A 00013486
-expect reply 'played idle=000F465A'
+wait 1
+dev pairs play 000F465A 00013486 -- again: the first asks for its clip when it is not in memory, and this one plays it (refused, if the first did)
 expect engine 14 killMove == 1 10 -- our player is in it (engine state)
 expect engine 00013486 killMove == 1 2 -- and so is he
