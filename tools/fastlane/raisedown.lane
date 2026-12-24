@@ -1,6 +1,6 @@
 # A body our own player raises (docs/DESIGN.md, "Raised dead"): the friend's game hears that it is up, strikes it, and hears the fall;
 # our own save made while it is up is loaded alone, and has her once, with all she carried. Last a body the friend raises takes a plain
-# blow of ours beside a living man, which is no assault; one on that man is. The rest of the friend's side: the lane raised.
+# blow of ours before a living witness, which is no assault; one on a living man before the same witness is. The rest of the friend's side: the lane raised.
 #   tools\fastlane\fastlane.ps1 raisedown
 # About five minutes. It goes to its own cell (WarehouseBookshelves), kills two of a village and writes one save of its own
 # (SkyrimCoopLaneRaisedOwn), and no other. Load a save after it.
@@ -119,6 +119,8 @@ tell bot:striker keep 13486 13479
 wait until game 'NPCs: 00013486, which player [0-9]+.s spell raised, stands here' 15
 expect engine 00013486 headUp > 60 15 -- on his feet
 expect engine 00013491 dead == 0 5 -- never without a witness
+dev crime 00013491
+expect reply ' sees=1 ' -- set-up: who sees our player
 dev crime
 expect reply '^bounty=0 ' -- set-up
 set SPARED 'crime' ' spared=([0-9]+)'
@@ -135,12 +137,23 @@ expect engine 00013486 life == 4 -- he is up still
 dev crime
 expect reply '^bounty=0 ' -- and our player is no criminal (engine)
 expect reply ' said=$SAID ' -- nor was one meanwhile, as the friends would have been told
+dev crime 00013491
+expect reply ' sees=1 ' -- the witness saw it all
 stop bot:striker
-dev console 00013491.moveto player -75 0 0
-dev console 00013491.setangle z 90
+wait 2
+dev console 00013482.setrelationshiprank player 0 -- set-up: a smith who is no friend of our player's, whose first blows he would forgive
+dev console 00013482.setav speedmult 1
+dev console 00013482.moveto player -75 0 0 -- a living man where the body stood
 wait 3
-dev crime assault 00013491 -- the engine's alarm for the same blow on the living man in that place
-expect reply '^assaulted='
+expect engine 00013482 3d == 1 10
+dev console 00013482.modav carryweight 1
+dev console 00013482.modav carryweight -1
+dev lookat 00013482 aim
+wait 5
+dev lookat stop
+dev crime 00013491
+expect reply ' sees=1 ' -- set-up: the same witness
+dev pad trigger r 1 150 -- the same blow
 wait until game 'Crime: our player bounty in 000267EA' 20 -- is a crime: the check above can say yes
 dev crime
 expect reply '^bounty=[1-9]' -- (engine)
