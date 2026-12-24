@@ -340,6 +340,11 @@ namespace
 		RunInBackground();  // out of the session: the player's own setting back (with the developer channel on it stays on)
 		Log::Flush();  // info and up are written at once; a debug line would wait for the end, where nothing of ours runs (PluginEntry.cpp)
 		QuitPairs::End();  // before the crosshair: what lets go of an actor last must find no running pair
+		try {
+			RaceMenu::AtQuit(RemotePlayers::StandIns());
+		} catch (const std::exception& e) {
+			logs::error("Quit: the stand-ins' looks were not taken back: {}", e.what());
+		}
 		QuitCrosshair::LetGo();  // while the game still has its data. Last: SKSE tells every plugin that nobody is there
 	}
 
