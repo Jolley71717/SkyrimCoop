@@ -88,7 +88,7 @@ Known issues:
 - If a friend leaves while riding a horse made by a mod or the console, that horse stays in your game. Get off before you leave.
 - Closing the window in the middle of a loading screen can still crash the game. Let the loading end first.
 - Skyrim can crash as it closes. We saw it with the character menu open, without this mod too, so close that menu first.
-- If you use RaceMenu to change the size of your own character's bones, Skyrim can crash as it closes.
+- If you changed your own character's body with RaceMenu, Skyrim can crash as it closes.
 - Other mods that change the world, the quests or the player are mostly untested. Looks from mods were not tried with outfits, hair or races made by others, or with other skeletons.
 - The mod is made and tested on Skyrim Special Edition 1.7.104 (the current Steam version). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there.
 - Skyrim VR and the GOG and Microsoft Store versions are not supported.
