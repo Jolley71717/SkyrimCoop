@@ -358,8 +358,8 @@ rest.why_down = a terra
 talk.line = {speaker}: «{line}»
 talk.busy = {name} sta parlando con {player}.
 talk.another = un altro giocatore
-looks.missing = {player} indossa o impugna oggetti di mod che non hai ({mods}). Al loro posto ne vedi altri.
-quest.other_version = La tua versione di {plugin} è diversa da quella della sessione. Le missioni diverse restano solo tue.
+looks.missing = {player} usa oggetti di mod che non hai ({mods}). Al loro posto ne vedi altri.
+quest.other_version = Il tuo {plugin} è di un'altra versione. Le missioni diverse restano solo tue.
 quest.mods_apart = Le missioni aggiunte dalle mod non sono condivise in questa sessione. Il log spiega perché.
 quest.everyone_moves = La storia ti porterà con i tuoi amici tra {seconds} secondi.
 

@@ -396,9 +396,9 @@ namespace Text
 		{ "talk.another", "another player" },
 
 		// --- Looks (src/net/Session.cpp): what a friend wears or holds is from mods this game doesn't have ---
-		{ "looks.missing", "{player} wears or holds things from mods you don't have ({mods}). You see other things instead." },
+		{ "looks.missing", "{player} uses items from mods you don't have ({mods}). You see other ones." },
 		// --- Quests (src/game/QuestSync.cpp): a notice, a mod's plugin of another version than the session's ---
-		{ "quest.other_version", "Your version of {plugin} differs from the session's. The quests that differ are yours alone." },
+		{ "quest.other_version", "Your {plugin} is another version. Quests that differ are yours alone." },
 		{ "quest.mods_apart", "Quests added by mods are not shared in this session. The log says why." },
 		{ "quest.everyone_moves", "The story takes you along with your friends in {seconds} seconds." },
 		// --- Text chat (src/game/Chat.cpp, MenuModel.h): the menu's chat page (chat.say stands before the line being typed,
@@ -424,7 +424,8 @@ namespace Text
 	};
 
 	// Refusals whose words on the wire are longer than what players read now. A server goes on sending these: a game knows a
-	// refusal by its English, so one with an older version would no longer have it in its player's language.
+	// refusal by its English, so one with an older version would no longer have it in its player's language. Never change these
+	// words, not even a comma: games already out there look for exactly them.
 	inline constexpr Entry SENT_TABLE[] = {
 		{ "reject.version", "This game runs another version of the mod (protocol {you}, the host has {host}). Both players need the same version." },
 		{ "reject.host_identity", "Your game has a copy of the host's player file. Close Skyrim, delete SkyrimCoop_player.id from the SKSE folder in Documents/My Games, then start again." },

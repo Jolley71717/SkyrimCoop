@@ -468,10 +468,9 @@ namespace Session
 		}
 
 		// What a friend is dressed in or holds is from a mod this game lacks: said on screen once for each friend, with the
-		// mods' names. The log has every such mod (Note).
+		// first mod's name and how many more there are, so it stays on the HUD's one line. The log has every such mod (Note).
 		void SayMissing(std::uint32_t a_player, const FormTranslate::Result& a_result)
 		{
-			constexpr std::size_t    MOST = 3;
 			std::vector<std::string> mods;
 			for (const auto id : a_result.unmapped) {
 				const auto plugin = FormIds::IsRuntime(id) ? std::string{} : forms.SessionPlugin(id);
@@ -482,12 +481,9 @@ namespace Session
 			if (mods.empty() || !toldMissing.insert(a_player).second) {
 				return;
 			}
-			std::string names;
-			for (std::size_t i = 0; i < (std::min)(mods.size(), MOST); ++i) {
-				names += (i == 0 ? "" : ", ") + FormsCommand::Shown(mods[i]);
-			}
-			if (mods.size() > MOST) {
-				names += " ...";
+			auto names = FormsCommand::Shown(mods.front());
+			if (mods.size() > 1) {
+				names += std::format(" +{}", mods.size() - 1);
 			}
 			RE::SendHUDMessage::ShowHUDMessage(Text::Format("looks.missing", { { "player", RemotePlayers::NameOf(a_player) }, { "mods", names } }).c_str());
 		}

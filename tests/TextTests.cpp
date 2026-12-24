@@ -363,19 +363,46 @@ TEST("text: every message fits the HUD's one line in every language")
 	const auto page = [](std::string_view a_key) {
 		return a_key.starts_with("menu.") || a_key.starts_with("set.") || a_key.starts_with("value.") || a_key.ends_with(".what") || a_key.ends_with(".body");
 	};
-	// The menu's own texts that are messages too.
-	constexpr std::string_view BOTH[] = { "menu.no_steam" };
-	// As long as they get, but for names, which are anybody's.
-	const std::vector<std::pair<std::string, std::string>> filled{ { "file", "SkyrimCoop-report-2026-12-24_12-00-00.txt" }, { "player", "Friend 2" }, { "other", "Friend 3" },
-		{ "hours", "24" }, { "seconds", "30" }, { "you", "100" }, { "host", "100" }, { "key", "K" }, { "port", "10578" }, { "n", "16" } };
-	const English back;
-	const auto    root = SourceTree::Root();
+	// The menu's own texts that are messages too: the ones the code asks for outside the menu's files.
+	const auto root = SourceTree::Root();
 	REQUIRE(root);
+	std::set<std::string> both;
+	const std::regex      menuText{ R"re("((?:menu|set|value)\.[a-z0-9_.]+)")re" };
+	for (const auto& [name, code] : SourceTree::Code(*root, "src")) {
+		if (name == "src/TextEnglish.h" || name == "src/Text.h" || name.starts_with("src/game/Menu")) {
+			continue;
+		}
+		for (auto it = std::sregex_iterator(code.begin(), code.end(), menuText); it != std::sregex_iterator{}; ++it) {
+			both.insert((*it)[1].str());
+		}
+	}
+	CHECK(both.contains("menu.no_steam"));
+	// As long as they get in play. A player's own name can be longer.
+	const std::vector<std::pair<std::string, std::string>> filled{ { "file", "SkyrimCoop-report-2026-12-24_12-00-00.txt" }, { "player", "Friend 2" }, { "other", "Friend 3" },
+		{ "hours", "24" }, { "seconds", "30" }, { "you", "100" }, { "host", "100" }, { "key", "K" }, { "port", "10578" }, { "n", "16" }, { "count", "15" }, { "health", "100" },
+		{ "mods", "Unofficial Skyrim Special Edition Patch.esp +2" }, { "plugin", "Unofficial Skyrim Special Edition Patch.esp" }, { "place", "Shrine of Talos: Sea Shore Foothills" },
+		{ "item", "Dragonplate Armor of Eminent Conjuration" }, { "name", "Whiterun Guard" }, { "names", "Friend 2, Friend 3, Friend 4" }, { "players", "Friend 2, Friend 3, Friend 4" },
+		{ "speaker", "Whiterun Guard" }, { "line", "What do you need?" } };
+	const English back;
+	const auto width = [](std::string_view a_text) {
+		int signs = 0;
+		for (const char c : a_text) {
+			const auto byte = static_cast<unsigned char>(c);
+			signs += byte < 0x80 || (byte >= 0xC0 && byte < 0xE3) ? 1 : byte >= 0xE3 ? 2 : 0;
+		}
+		return signs;
+	};
 	std::size_t messages = 0;
 	for (const auto language : LANGUAGES) {
 		Text::Use(std::string{ language }, Text::Parse(SourceTree::Read(*root / "dist" / "lang" / (std::string{ language } + ".txt"))));
+		std::string longestWhy;
 		for (const auto& entry : Text::English()) {
-			if (page(entry.key) && std::ranges::find(BOTH, entry.key) == std::end(BOTH)) {
+			if ((entry.key.starts_with("bring.why.") || entry.key.starts_with("rest.why_")) && width(Text::Get(entry.key)) > width(longestWhy)) {
+				longestWhy = Text::Get(entry.key);
+			}
+		}
+		for (const auto& entry : Text::English()) {
+			if (page(entry.key) && !both.contains(std::string{ entry.key })) {
 				continue;
 			}
 			++messages;
@@ -389,11 +416,11 @@ TEST("text: every message fits the HUD's one line in every language")
 				fill(name, value);
 			}
 			fill("join", std::string{ Text::Get("menu.join") });
-			int signs = 0;
-			for (const char c : text) {
-				const auto byte = static_cast<unsigned char>(c);
-				signs += byte < 0x80 || (byte >= 0xC0 && byte < 0xE3) ? 1 : byte >= 0xE3 ? 2 : 0;
+			fill("why", longestWhy);
+			if (!Text::Placeholders(text).empty()) {
+				Test::Fail(__FILE__, __LINE__, std::format("dist/lang/{}.txt: {} has a placeholder this test doesn't fill", language, entry.key));
 			}
+			const int signs = width(text);
 			if (signs > HUD_SIGNS) {
 				Test::Fail(__FILE__, __LINE__, std::format("dist/lang/{}.txt: {} is {} signs wide, and the HUD's line holds {}", language, entry.key, signs, HUD_SIGNS));
 			}
@@ -413,6 +440,7 @@ TEST("text: the messages about a report and about a new game name the menu's own
 			const auto text = Text::Format(key, { { "file", "SkyrimCoop-report-2026-12-24_12-00-00.txt" } });
 			CHECK(text.find("SkyrimCoop-report-2026-12-24_12-00-00.txt") != std::string::npos);
 			CHECK(text.find(Text::Get("menu.about")) != std::string::npos);
+			CHECK(text.rfind("SkyrimCoop") > text.find(".txt"));  // our menu, not the game's own
 		}
 		CHECK(Text::Get("menu.report_written").find("Documents/My Games/Skyrim Special Edition/SKSE") != std::string::npos);
 		CHECK(Text::Get("room.not_at_menu").find(Text::Get("menu.begin")) != std::string::npos);
