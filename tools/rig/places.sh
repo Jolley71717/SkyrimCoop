@@ -7,6 +7,7 @@ PLACES='
 Riverwood 00009732 0000003C 4,-12
 RiverwoodBridge 000096F3 0000003C 5,-10
 RiverwoodSleepingGiantInn 000133C6 - -
+WinterholdCollegeHallofTheElements 0001380E - -
 Whiterun 00009655 0000003C 8,-5
 WhiterunOrigin 0001A27F 0001A26F 4,-2
 WhiterunSkyforge 0001A272 0001A26F 7,-1
