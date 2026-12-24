@@ -161,6 +161,7 @@ namespace QuestSync
 		std::uint32_t        resetsHeard = 0;
 		// Our world changed (a load, a new game, in a session or not) and no reset of ours came back since: QuestRules::OfAWorldGone.
 		bool                 worldChanged = false;
+		QuestRules::SessionWorld sessionWorld;  // the host's game: whether the session has our world (a lost connection)
 		Clock::time_point    resetSentAt{};  // the host's game: when its last reset went
 		// The host's game: a reset the server has not come back with in this long (a server that ignored it) is given up:
 		// others' words are made again, with a warning.
@@ -2648,7 +2649,8 @@ namespace QuestSync
 		opening.Clear();
 		askAgain = false;
 		sayWorld = a_host;
-		addsWorld = QuestRules::AddsWorld(a_host, a_joins, a_back, worldChanged);
+		addsWorld = QuestRules::AddsWorld(a_host, a_joins, a_back, sessionWorld.Has());
+		sessionWorld.Welcomed(addsWorld);
 		if (addsWorld && !a_joins) {
 			std::lock_guard lock{ queueLock };
 			if (queueDropped != droppedAtLoss) {
@@ -2858,9 +2860,11 @@ namespace QuestSync
 			if (!addsWorld) {
 				a_send(Protocol::Encode(Protocol::QuestReset{}, false));
 				++resetsOut;
+				sessionWorld.ResetSent();
 				resetSentAt = now;
 			} else {
 				worldChanged = false;  // the session's world is this one
+				sessionWorld.Added();
 			}
 			// the runs first (each shared quest and radiant job that runs, with its aliases' references), then the stages
 			std::vector<Entry> none;
@@ -2870,6 +2874,7 @@ namespace QuestSync
 					 const auto quest = QuestOf(a_id);
 					 return quest && quest->IsEnabled();
 				 })) {
+				ForgetQuest(over.questId);
 				SendRun(a_send, over);
 				logs::info("Quests: {} ended here while the connection was lost: run {} of the session's is over", QuestName(over.questId), over.run);
 			}
@@ -2879,6 +2884,7 @@ namespace QuestSync
 					++runs;
 				}
 			}
+			keeper.Said();
 			const auto world = World();
 			for (auto& packet : Protocol::Batches(world, Protocol::MessageType::kQuestWorld)) {
 				a_send(std::move(packet));
@@ -2891,6 +2897,9 @@ namespace QuestSync
 				endedSaid, endedSkipped ? "; ended quests not said: the done bit is not trusted, so their stages between would be skipped" : "");
 		}
 
+		for (const auto& over : keeper.Owed()) {
+			SendRun(a_send, over);
+		}
 		SayWorldOwed(a_send, now);
 
 		std::vector<Entry> news;
@@ -3340,6 +3349,7 @@ namespace QuestSync
 
 	void ResetEchoed()
 	{
+		sessionWorld.ResetBack();
 		if (resetsOut != 0 && --resetsOut == 0 && !sayWorld) {
 			worldChanged = false;  // the session knows this world (sayWorld: loaded again meanwhile, and not said yet)
 		}
@@ -3400,6 +3410,9 @@ namespace QuestSync
 
 	void HeardRun(const Protocol::QuestRun& a_run)
 	{
+		if (host && a_run.playerId == 0) {
+			keeper.SessionHas(a_run.questId, a_run.run);  // back after a lost connection: which run of ours reached it last
+		}
 		if (host || ourId == 0 || opening.Holds()) {
 			return;  // the host's game says the runs; it never takes one. In the Helgen opening: asked for again once out of it
 		}
@@ -3467,6 +3480,7 @@ namespace QuestSync
 			return;
 		}
 		worldChanged = true;
+		sessionWorld.Loaded();
 		keeper.Forsake();
 		Forget();
 		seen.clear();  // the loaded world's stages are its own
@@ -3606,9 +3620,13 @@ namespace QuestSync
 
 	void Alone()
 	{
-		if (!restartOpen.empty() && LocalPlayer::InWorld()) {
+		if (!LocalPlayer::InWorld()) {
+			return;
+		}
+		if (!restartOpen.empty()) {
 			Reopen(false, Clock::now());
 		}
+		TakeAsPast();  // or a long time away fills the queue, and which jobs went on is not known
 	}
 
 	void Clear()

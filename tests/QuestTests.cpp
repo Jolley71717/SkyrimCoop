@@ -2912,7 +2912,7 @@ TEST("quests: a host out of the opening last makes nothing of the others' until 
 	CHECK(session.contains("EnterWorld(false,leftSession!=0&&leftSession==sessionId);"));
 	const auto welcomed = part(sync, "voidWelcomed(std::uint32_ta_playerId,boola_host,boola_joins,boola_back){", "rebase=true;");
 	CHECK(welcomed.contains("host=a_host;"));
-	CHECK(welcomed.contains("sayWorld=a_host;addsWorld=QuestRules::AddsWorld(a_host,a_joins,a_back,worldChanged);"));
+	CHECK(welcomed.contains("sayWorld=a_host;addsWorld=QuestRules::AddsWorld(a_host,a_joins,a_back,sessionWorld.Has());sessionWorld.Welcomed(addsWorld);"));
 	CHECK(welcomed.contains("}else{keeper.Forsake();}resetsOut=0;"));  // the runs of a world the session does not know are not its
 
 	// Until then a word of another player is dropped, before anything is made or noted of it.
@@ -2927,8 +2927,8 @@ TEST("quests: a host out of the opening last makes nothing of the others' until 
 	CHECK((waits < drops && drops < notes && notes < makes));
 
 	// Its reset goes out and is counted, none for a new game started together, and the wait ends as it comes back.
-	CHECK(sync.contains("if(std::exchange(sayWorld,false)){if(!addsWorld){a_send(Protocol::Encode(Protocol::QuestReset{},false));++resetsOut;resetSentAt=now;}"));
-	CHECK(sync.contains("voidResetEchoed(){if(resetsOut!=0&&--resetsOut==0&&!sayWorld){worldChanged=false;}}"));
+	CHECK(sync.contains("if(std::exchange(sayWorld,false)){if(!addsWorld){a_send(Protocol::Encode(Protocol::QuestReset{},false));++resetsOut;sessionWorld.ResetSent();resetSentAt=now;}"));
+	CHECK(sync.contains("voidResetEchoed(){sessionWorld.ResetBack();if(resetsOut!=0&&--resetsOut==0&&!sayWorld){worldChanged=false;}}"));
 	const auto reset = part(session, "caseProtocol::MessageType::kQuestReset:", "break;");
 	CHECK(reset.contains("if(msg->playerId!=playerId){QuestSync::HostReset(msg->playerId);"));
 	CHECK(reset.contains("}else{WorldObjects::HostReset();QuestSync::ResetEchoed();}"));
@@ -2960,7 +2960,7 @@ TEST("quests: a friend's reward or quest start read before the host's reset has 
 	CHECK(sync.contains("voidAfterLoad(boola_worked){if(!a_worked){return;}worldChanged=true;"));
 	CHECK(count("worldChanged=false;") == 4u);  // as declared, given up on, added to the session's, and back
 	CHECK(sync.contains("resetsOut=0;if(!sayWorld){worldChanged=false;}"));
-	CHECK(sync.contains("}else{worldChanged=false;}"));
+	CHECK(sync.contains("}else{worldChanged=false;sessionWorld.Added();}"));
 	const auto rewards = read("src/game/QuestRewards.cpp");
 	const auto heard = rewards.find("voidHeard(constProtocol::QuestReward&a_reward){");
 	REQUIRE(heard != std::string::npos);
@@ -3001,12 +3001,91 @@ namespace
 TEST("quests: the host adds its world to the session's after a new game together, or back after a lost connection with no load since; else its reset goes first")
 {
 	using QuestRules::AddsWorld;
-	CHECK(AddsWorld(true, true, false, true));
-	CHECK(AddsWorld(true, false, true, false));
-	CHECK(!AddsWorld(true, false, true, true));    // it loaded a save meanwhile
-	CHECK(!AddsWorld(true, false, false, false));  // a session it was not in
-	CHECK(!AddsWorld(false, false, true, false));  // a friend's game
-	CHECK(!AddsWorld(false, true, false, false));
+	CHECK(AddsWorld(true, true, false, false));
+	CHECK(AddsWorld(true, false, true, true));
+	CHECK(!AddsWorld(true, false, true, false));  // it loaded a save meanwhile
+	CHECK(!AddsWorld(true, false, false, true));  // a session it was not in
+	CHECK(!AddsWorld(false, false, true, true));  // a friend's game
+	CHECK(!AddsWorld(false, true, false, true));
+}
+
+TEST("quests: the session has the host's world only once the server came back with its reset, however long ago that went")
+{
+	QuestRules::SessionWorld world;
+	const auto               back = [&] { return QuestRules::AddsWorld(true, false, true, world.Has()); };
+	world.Loaded();
+	world.Welcomed(false);
+	CHECK(!back());
+	world.ResetSent();
+	CHECK(!back());  // the line may be dead already: no answer, whatever the wait
+	world.ResetBack();
+	CHECK(back());
+	world.Welcomed(true);
+	CHECK(back());  // lost again before the world was added: the session has it still
+
+	// A save loaded while the line is dead: its reset never comes back, and the host does.
+	world.Loaded();
+	CHECK(!back());
+	world.ResetSent();
+	CHECK(!back());
+	world.Welcomed(back());
+	world.ResetSent();
+	world.ResetBack();
+	CHECK(back());
+
+	// Two loads: the first one's answer is not the second's.
+	world.Loaded();
+	world.ResetSent();
+	world.Loaded();
+	world.ResetBack();
+	CHECK(!back());
+	world.ResetSent();
+	world.ResetBack();
+	CHECK(back());
+	world.Loaded();
+	world.ResetSent();
+	world.Loaded();
+	world.ResetSent();
+	world.ResetBack();
+	CHECK(!back());
+	world.ResetBack();
+	CHECK(back());
+
+	// Another session, or the same one joined again by hand, whose reset is lost with the line.
+	world.Welcomed(false);
+	world.ResetSent();
+	CHECK(!back());
+	world.Welcomed(false);
+	world.ResetBack();  // of the session before
+	CHECK(!back());
+	// A new game started together is the session's world.
+	world.Loaded();
+	world.Welcomed(true);
+	CHECK(!world.Has());
+	world.Added();
+	CHECK(back());
+}
+
+// The game's side of it (src/game/QuestSync.cpp), which runs only in the game: this reads it, it does not run it.
+TEST("quests: a lost connection, the way back and a load reach the rules on whose world the session has and which runs went on")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	auto sync = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/QuestSync.cpp"));
+	std::erase_if(sync, [](char a_c) { return std::isspace(static_cast<unsigned char>(a_c)) != 0; });
+	CHECK(sync.contains("voidClear(){if(host){keeper.Lost();"));
+	CHECK(sync.contains("elseif(event.kind==StageEvent::kStop){seen.erase(event.quest);keeper.StoppedMeanwhile(event.quest);}"));
+	CHECK(sync.contains("voidAlone(){if(!LocalPlayer::InWorld()){return;}if(!restartOpen.empty()){Reopen(false,Clock::now());}TakeAsPast();}"));
+	CHECK(sync.contains("worldChanged=true;sessionWorld.Loaded();keeper.Forsake();"));
+	CHECK(sync.contains("voidHeardRun(constProtocol::QuestRun&a_run){if(host&&a_run.playerId==0){keeper.SessionHas(a_run.questId,a_run.run);}"));
+	CHECK(sync.contains("if(entry.questId==0||(host&&a_batch.playerId==0&&keeper.OfARunOver(entry.questId))){continue;}"));
+	CHECK(sync.contains("for(constauto&over:keeper.Owed()){SendRun(a_send,over);}"));
+	// In the snapshot: what is over, then the runs, then the stages.
+	const auto over = sync.find("keeper.OverMeanwhile(");
+	const auto says = sync.find("ForgetQuest(over.questId);SendRun(a_send,over);", over);
+	const auto runs = sync.find("BeginRun(a_send,known.quest,known.cls,false,now,none);", says);
+	const auto said = sync.find("keeper.Said();constautoworld=World();", runs);
+	CHECK((over != std::string::npos && says != std::string::npos && runs != std::string::npos && said != std::string::npos));
 }
 
 namespace
@@ -3048,7 +3127,7 @@ TEST("quests, two games: what a friend did while the host's connection was lost 
 		};
 		REQUIRE(f.Join(2, Fixture::MakeHello("Friend", 0x2222)));
 		REQUIRE(f.Join(1, Fixture::MakeHello("Host", 0x4057)));
-		host(QuestRules::AddsWorld(true, false, false, true), 10);
+		host(QuestRules::AddsWorld(true, false, false, false), 10);
 		f.fake->Deliver(2, Protocol::Writer{ MT::kQuestResetSeen }.Data());
 		REQUIRE(f.fake->Settle());
 		f.fake->Drop(1);
@@ -3057,7 +3136,7 @@ TEST("quests, two games: what a friend did while the host's connection was lost 
 		REQUIRE(f.fake->Settle());
 		(void)f.fake->Take(1);
 		REQUIRE(f.Join(1, Fixture::MakeHello("Host", 0x4057)));
-		host(QuestRules::AddsWorld(true, false, true, loads), 30);  // its own, done alone meanwhile
+		host(QuestRules::AddsWorld(true, false, true, !loads), 30);  // its own, done alone meanwhile
 		REQUIRE(f.Join(3, Fixture::MakeHello("Later", 0x3333)));
 		REQUIRE(f.fake->Settle());
 		CHECK(StagesOf(f.fake->Take(3), QUEST) == (loads ? std::vector<std::uint16_t>{ 30 } : std::vector<std::uint16_t>{ 10, 20, 30 }));

@@ -97,16 +97,14 @@ namespace QuestRunRules
 		Run Started(std::uint32_t a_questId, bool a_repeats, bool a_fresh = true)
 		{
 			const auto was = before.find(a_questId);
-			const bool goesOn = !a_fresh && was != before.end() && !was->second.over;
+			const bool goesOn = lost && !a_fresh && was != before.end() && !was->second.over;
 			auto&      q = quests[a_questId];
 			q = Quest{};
 			q.run = goesOn ? was->second.run : ++counter;
 			q.live = true;
 			q.repeats = a_repeats;
-			q.fresh = a_repeats && (a_fresh || (lost && !goesOn));
-			if (goesOn) {
-				before.erase(was);
-			}
+			// its start may never have reached the server: fresh still (which says nothing of a run the server has)
+			q.fresh = a_repeats && (a_fresh || (goesOn ? was->second.fresh : lost));
 			Run run;
 			run.questId = a_questId;
 			run.run = q.run;
@@ -248,15 +246,17 @@ namespace QuestRunRules
 		// world (kQuestReset).
 		void Clear() { quests.clear(); }
 
-		// Our game's connection is lost: its runs are remembered, for the session goes on with them. A job whose stop was held
-		// is over.
+		// Our game's connection is lost: its runs are remembered, for the session goes on with them. The ones over too, and a
+		// job whose stop was held is one: what we said last may have gone into a line that was dead already.
 		void Lost()
 		{
-			for (const auto& [id, q] : quests) {
-				if (q.live) {
-					before[id] = { q.run, q.repeats, q.stopping };
-				}
+			for (auto& [id, was] : before) {
+				was.theirs = 0;  // the server says them anew
 			}
+			for (const auto& [id, q] : quests) {
+				before[id] = { q.run, 0, q.repeats, !q.live || q.stopping, q.fresh };
+			}
+			owed.clear();
 			lost = true;
 		}
 
@@ -279,8 +279,28 @@ namespace QuestRunRules
 		void Forsake()
 		{
 			before.clear();
+			owed.clear();
 			lost = false;
 		}
+
+		// The session's own word on the run it has on of a_questId, said to a game let in ahead of the quests' stages. Another
+		// than ours as the connection was lost: a job that ended here and began again, neither heard by the server. It is over:
+		// said with OverMeanwhile, or (our snapshot out already) with Owed.
+		void SessionHas(std::uint32_t a_questId, std::uint32_t a_run)
+		{
+			const auto it = before.find(a_questId);
+			if (it == before.end() || !it->second.repeats) {
+				return;
+			}
+			it->second.theirs = a_run;
+			if (!lost && OfARunOver(a_questId)) {
+				owed.push_back(StopOf(a_questId, a_run));
+			}
+		}
+		[[nodiscard]] std::vector<Run> Owed() { return std::exchange(owed, {}); }
+
+		// Back, and our snapshot is out: a run begun from now on is as in any session.
+		void Said() { lost = false; }
 
 		// Back: the radiant jobs the session still has on and our game does not (a_runs(id): whether it runs here), oldest
 		// first: the words to send before the snapshot's runs.
@@ -290,12 +310,14 @@ namespace QuestRunRules
 			std::vector<Run> out;
 			for (auto& [id, was] : before) {
 				was.over = was.over || (was.repeats && !a_runs(id));
-				if (was.over && was.repeats) {
-					Run run;
-					run.questId = id;
-					run.run = was.run;
-					run.flags = Run::kStopped;
-					out.push_back(run);
+				if (!was.repeats) {
+					continue;
+				}
+				if (was.over) {
+					out.push_back(StopOf(id, was.run));
+				}
+				if (was.theirs != 0 && was.theirs != was.run) {
+					out.push_back(StopOf(id, was.theirs));
 				}
 			}
 			std::ranges::sort(out, {}, &Run::run);
@@ -307,17 +329,35 @@ namespace QuestRunRules
 		[[nodiscard]] bool OfARunOver(std::uint32_t a_questId) const
 		{
 			const auto it = before.find(a_questId);
-			return it != before.end() && it->second.repeats && it->second.over;
+			if (it == before.end() || !it->second.repeats) {
+				return false;
+			}
+			const auto& was = it->second;
+			if (was.theirs == 0) {
+				return was.over;
+			}
+			return was.theirs != (Live(a_questId) ? RunOf(a_questId) : was.over ? 0 : was.run);
 		}
 
 	private:
-		// A run of ours the session had as our connection was lost.
+		// A quest's last run here as our connection was lost.
 		struct Before
 		{
 			std::uint32_t run = 0;
+			std::uint32_t theirs = 0;  // the run of it the session has on, once back (SessionHas)
 			bool          repeats = false;
 			bool          over = false;
+			bool          fresh = false;
 		};
+
+		static Run StopOf(std::uint32_t a_questId, std::uint32_t a_run)
+		{
+			Run run;
+			run.questId = a_questId;
+			run.run = a_run;
+			run.flags = Run::kStopped;
+			return run;
+		}
 
 		struct Quest
 		{
@@ -336,15 +376,12 @@ namespace QuestRunRules
 		{
 			a_q.live = false;
 			a_q.stopping = false;
-			Run run;
-			run.questId = a_questId;
-			run.run = a_q.run;
-			run.flags = Run::kStopped;
-			return run;
+			return StopOf(a_questId, a_q.run);
 		}
 		std::unordered_map<std::uint32_t, Quest>  quests;
 		std::unordered_map<std::uint32_t, Before> before;
-		bool                                      lost = false;  // remembered since a lost connection, till another world
+		bool                                      lost = false;  // the connection was lost, and our world is not said since
+		std::vector<Run>                          owed;          // Owed
 		std::uint32_t                             counter = 0;
 	};
 
