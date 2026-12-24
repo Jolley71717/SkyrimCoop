@@ -6,7 +6,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 // RaceMenu, when a game has it (docs/DESIGN.md, "Players": "Looks from mods"): what it keeps of our player's looks beyond
@@ -70,9 +69,6 @@ namespace RaceMenu
 
 	// Before a stand-in goes: RaceMenu keeps nothing of it.
 	void Forget(RE::Actor* a_actor);
-
-	// The game ends with these still here: the same for each. Our own player's looks are not touched, and may be saved.
-	void AtQuit(std::span<const std::pair<std::uint32_t, RE::NiPointer<RE::Actor>>> a_standIns);
 
 	// Around a save (above). AfterSave is asked every frame, and does nothing when nothing was taken back.
 	void BeforeSave();

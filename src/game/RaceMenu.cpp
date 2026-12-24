@@ -70,15 +70,15 @@ namespace RaceMenu
 		{
 		public:
 			virtual void                        Slot3() = 0;
-			virtual void                        Add(RE::TESObjectREFR* a_ref, bool a_now) = 0;  // 4: false is a task for later
+			virtual void                        Add(RE::TESObjectREFR* a_ref, bool a_later) = 0;  // 4
 			virtual void                        Slot5() = 0;
 			virtual void                        Slot6() = 0;
 			virtual void                        Slot7() = 0;
-			virtual void                        Erase(RE::TESObjectREFR* a_ref, bool a_now) = 0;  // 8: emptied, and forgotten
+			virtual void                        Erase(RE::TESObjectREFR* a_ref, bool a_later) = 0;  // 8: emptied, and forgotten
 			virtual void                        Slot9() = 0;
 			virtual void                        Slot10() = 0;
 			[[nodiscard]] virtual std::uint32_t Count(std::int32_t a_row, std::int32_t a_place) = 0;   // 11: row 0, or 1 for magic's looks
-			[[nodiscard]] virtual const char*   Format(std::int32_t a_row, std::int32_t a_place) = 0;  // 12: their shapes' names, "...%d..." or "...{}..."
+			[[nodiscard]] virtual const char*   Format(std::int32_t a_row, std::int32_t a_place) = 0;  // 12: their shapes' names, "...%d..."
 		};
 
 		// The bones' changes (a_first: of the first-person bones; a_female: of a woman's).
@@ -116,8 +116,8 @@ namespace RaceMenu
 			virtual void Slot16() = 0;
 			virtual void Slot17() = 0;
 			virtual void Slot18() = 0;
-			virtual bool Remove(RE::TESObjectREFR* a_ref, bool a_first, bool a_female, const char* a_node, const char* a_maker) = 0;  // 19: the bone's name stays with it
-			virtual void RemoveAll(RE::TESObjectREFR* a_ref) = 0;  // 20: every bone's of that actor, the names too
+			virtual bool Remove(RE::TESObjectREFR* a_ref, bool a_first, bool a_female, const char* a_node, const char* a_maker) = 0;  // 19
+			virtual void Slot20() = 0;
 			virtual void Slot21() = 0;
 			virtual void Apply(RE::TESObjectREFR* a_ref) = 0;                                              // 22: every bone's
 			virtual void Visit(RE::TESObjectREFR* a_ref, bool a_first, bool a_female, Visitor& a_visitor) = 0;  // 23
@@ -339,17 +339,16 @@ namespace RaceMenu
 			const char*  text = nullptr;
 		};
 
-		// The shape's name of a place's slot, by RaceMenu's own pattern; empty, and said once, for one this mod cannot read.
+		// The shape's name of a place's slot, by RaceMenu's own pattern ("Body [Ovl%d]"); empty for a pattern of another make.
 		std::string NodeOf(std::uint8_t a_place, bool a_magic, std::uint32_t a_slot)
 		{
-			const auto  format = overlays->Format(a_magic ? 1 : 0, a_place);
-			auto        name = ModLooks::OverlayShape(format ? format : "", a_slot);
-			static bool said = false;
-			if (name.empty() && !std::exchange(said, true)) {
-				logs::warn("RaceMenu: its name for a picture on the skin, \"{}\" (place {}, slot {}), is not one this mod can read; such pictures are left out",
-					format ? format : "", a_place, a_slot);
+			const auto             format = overlays->Format(a_magic ? 1 : 0, a_place);
+			const std::string_view pattern = format ? format : "";
+			const auto             at = pattern.find("%d");
+			if (at == std::string_view::npos || pattern.find('%', at + 1) != std::string_view::npos || pattern.find('%') != at) {
+				return {};
 			}
-			return name;
+			return std::format("{}{}{}", pattern.substr(0, at), a_slot, pattern.substr(at + 2));
 		}
 
 		[[nodiscard]] bool HasTexture(const std::string& a_path)
@@ -951,46 +950,11 @@ namespace RaceMenu
 
 	void Forget(RE::Actor* a_actor)
 	{
-		if (!a_actor || a_actor->IsPlayerRef()) {
-			return;
-		}
-		if (const auto it = given.find(a_actor->GetFormID()); it != given.end()) {
+		const auto it = a_actor ? given.find(a_actor->GetFormID()) : given.end();
+		if (it != given.end()) {
 			TakeBack(a_actor, it->second);
 			given.erase(it);
 		}
-		// And what is left with it, a bone's bare name or what another mod or its armour set. RaceMenu 0.5.0.0 crashes as the
-		// process ends (skee64+2EF0BA) when it still keeps a name for any actor: its table of names goes before those lists.
-		if (body) {
-			body->ClearAll(a_actor);
-		}
-		if (overrides) {
-			overrides->RemoveNodes(a_actor);
-			overrides->RemoveSkins(a_actor);
-		}
-		if (bones) {
-			bones->RemoveAll(a_actor);
-		}
-	}
-
-	void AtQuit(std::span<const std::pair<std::uint32_t, RE::NiPointer<RE::Actor>>> a_standIns)
-	{
-		if (!Here()) {
-			return;
-		}
-		const auto held = [&] {
-			std::size_t count = 0;
-			for (const auto& [player, actor] : a_standIns) {
-				std::size_t left = 0;
-				const auto  pictures = ReadOverlays(actor.get(), left);
-				count += (body ? Read(actor.get()).size() : 0) + (pictures ? pictures->size() : 0) + left + (bones ? ReadAllBones(actor.get()).size() : 0);
-			}
-			return count;
-		};
-		const auto before = held();
-		for (const auto& [player, actor] : a_standIns) {
-			Forget(actor.get());
-		}
-		logs::info("Quit: RaceMenu kept {} looks of {} stand-ins, {} after they were taken back", before, a_standIns.size(), held());
 	}
 
 	void BeforeSave()
@@ -1098,9 +1062,6 @@ namespace RaceMenu
 					return "error: no such texture";
 				}
 				const auto node = NodeOf(place, false, slot);
-				if (node.empty()) {
-					return "error: no name for that picture's shape";
-				}
 				const auto put = [&](Key a_key, std::uint8_t a_index, Put a_value) { overrides->AddOnNode(player, female, node.c_str(), a_key, a_index, a_value); };
 				put(kTexture, 0, Put{ path });
 				put(kTint, ANY, Put{ tint });
