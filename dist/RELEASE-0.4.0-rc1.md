@@ -15,7 +15,7 @@ How to play: press **F1**, in the game or on the main menu, to open the mod's me
 New in 0.4.0, starting and joining:
 
 - **Start a new game together.** From the main menu, friends meet in a waiting room and begin at the same moment. Each of you plays the Helgen opening in your own game, and you meet once you're out.
-- **Joining a group that is further on.** Your game catches up with the quests your friends have already done, also the ones you had never started. A finished story should also bring the two Elder Scrolls your own story still needs; that hasn't been seen in a game yet.
+- **Joining a group that is further on.** Your game catches up with the quests your friends have already done, also the ones you had never started. A finished story also brings the two Elder Scrolls your own story still needs; we've seen that only with a scripted friend.
 - **A friend who joins later finds the world as it is.** Doors, levers and bridges you have used are opened and moved for them too.
 - **Catch-up XP.** A player below the group's average level earns more from using skills until they catch up. The host sets how much, or turns it off. Nobody earns less.
 - **Let players in yourself.** The host can be asked before anyone joins, remove or ban a player, and change the password in the menu. The password itself is never sent.
@@ -69,7 +69,7 @@ Known issues:
 - A door your friend closed can stay closed in yours if you leave the session right then.
 - Some doors can still end up locked in your game by a friend's quest, among them the Night Mother's chamber and the city gates of Windhelm and Solitude during a siege. They should get an ordinary lock that can be picked. A door that an earlier version already locked in your save stays locked.
 - **A separate dedicated server on the host's own PC.** If the host's game loses the connection to it and comes back, quest progress and rewards from friends in that time can be missing for the host, and for anyone who joins later. A game hosted from the menu isn't affected. We found this by reading the code. The fix is planned for 0.4.1.
-- **Elder Scrolls.** If a friend took the scroll in Blackreach (main story) or in the Soul Cairn (Dawnguard), or had finished that part before you joined, you should now get your own. This should be mended, but hasn't been seen in a game yet. To be safe, stay with the friend who has the scroll and be beside them when they read it.
+- **Elder Scrolls.** If a friend took the scroll in Blackreach (main story) or in the Soul Cairn (Dawnguard), or had finished that part before you joined, you now get your own. We've seen that only with a scripted friend. To be safe, stay with the friend who has the scroll and be beside them when they read it.
 - **Chasing Echoes (Dawnguard).** When one player lets Serana trap part of their soul, the other player no longer gets the curse too. We've seen that only with scripted friends.
 - **Quests that send you to a random place.** One that either of you starts while you play together should now point both of you to the same place; we've seen that only with scripted friends. If both of you already had such a quest when you met, it can still point at a different place for each of you.
 - If the friend who dropped an item leaves before you have saved, you may each have one.
@@ -88,13 +88,13 @@ Known issues:
 - If a friend leaves while riding a horse made by a mod or the console, that horse stays in your game. Get off before you leave.
 - Closing the window in the middle of a loading screen can still crash the game. Let the loading end first.
 - Skyrim can crash as it closes. We saw it with the character menu open, without this mod too, so close that menu first.
-- If you changed your own character's body with RaceMenu, Skyrim can crash as it closes, after everything is saved.
+- If you or a friend in your session changed their character's body with RaceMenu, Skyrim can crash as it closes, after everything is saved.
 - Tattoos and body paint made with RaceMenu don't show on your friends yet.
 - Other mods that change the world, the quests or the player are mostly untested. Looks from mods were not tried with outfits, hair or races made by others, or with other skeletons.
 - The mod is made and tested on Skyrim Special Edition 1.7.104 (the current Steam version). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there.
 - Skyrim VR and the GOG and Microsoft Store versions are not supported.
 
-How it was tested: TO BE WRITTEN FROM THE LAST TURNS, before this is committed for the candidate. The sentence on the cart ride and making your character below holds only once the turn startnew has shown it.
+How it was tested: on Skyrim Special Edition 1.7.104. Most of what is new was played in the real game on one PC, with scripted friends. Kill moves on NPCs were also played with two real games, one of them on a virtual PC. The automatic tests all pass.
 
 Some things rest on automatic tests alone and haven't been seen in a game: that a witness or a guard your friend's game runs goes after the player who committed the crime, that a friend's blows spare your follower and your summoned creature, the mod's own rule against a kill move on a friend's character (the game tried none in our tests), that a friend who lies or kneels shows no "Pickpocket" prompt, and that a character your friend's game runs is gone from their game too when you change them with a staff like the Wabbajack. The same goes for loading another save in the middle of the opening of a new game together, for a quest that differs between two versions of a mod, and for the file with co-op rules for mods' quests.
 
