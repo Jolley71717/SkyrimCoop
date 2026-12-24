@@ -320,6 +320,7 @@ namespace QuestRunRules
 		bool running = false;   // it runs here (enabled, and not still starting)
 		bool starting = false;  // it is starting here
 		bool ended = false;     // it is completed or failed here
+		bool stopping = false;  // a shared quest stopped to start again, its stop not done: its aliases still hold what they held
 		// Its start-up stage moves the player, takes their screen or their controls (a kMoves row of the stage rules that
 		// is the quest's start-up stage): a start here runs it on our player, so it is made only with the host near.
 		bool startUpMoves = false;
@@ -546,6 +547,9 @@ namespace QuestRunRules
 						return GiveUp(q, a_now);
 					}
 					return Act::kNothing;
+				}
+				if (a_here.stopping && a_now - q.since < START_WAIT) {
+					return Act::kNothing;  // a start now would keep the aliases as they are, the old location with them
 				}
 				if (!q.filled) {
 					if (a_now - q.since >= START_WAIT) {
@@ -1489,14 +1493,14 @@ namespace QuestRunRules
 	// host's. It may be stopped and started again with the host's only while our player has done nothing in it.
 	struct RestartFacts
 	{
-		bool before = false;      // it was started again already while this game runs
 		bool picks = false;       // PicksFrom
 		bool stages = false;      // a stage of it is done or current here
 		bool stagesRead = false;  // the done bit is trusted (else a stage done cannot be told)
 		bool objectives = false;  // an objective of it is shown, completed or failed
 		bool held = false;        // our player holds a thing of one of its aliases
 		bool read = false;        // a book of one of its aliases was read
-		bool scene = false;       // a scene of it plays, or our player is in one
+		bool scene = false;       // a scene of it plays
+		bool otherScene = false;  // our player is in a scene of another quest
 		bool talk = false;        // our player is in a talk
 		bool shutDown = false;    // it has a stage the game runs as it stops
 		bool runOnce = false;     // the game would not start it again
@@ -1509,7 +1513,7 @@ namespace QuestRunRules
 	enum class Left : std::uint8_t
 	{
 		kNot,  // it is started again
-		kBefore,
+		kBefore,  // it was started again already while this game runs (Restarts::Made)
 		kNoPicks,
 		kStage,
 		kStagesUnread,
@@ -1517,6 +1521,7 @@ namespace QuestRunRules
 		kHeld,
 		kRead,
 		kScene,
+		kOtherScene,
 		kTalk,
 		kShutDown,
 		kRunOnce,
@@ -1525,21 +1530,24 @@ namespace QuestRunRules
 		kNoStart,
 		kTimed,
 		kTimedUnread,
+		kStartedHere,  // it runs as this game started it for the host's run: the host's location changed since
+		kMayNot,       // a start of it is refused here now (QuestSync's MayTouch)
 	};
+
+	// Whether a reason only puts it off: what it says is no part of the quest, and passes. Every other one leaves the quest
+	// alone for as long as the game runs (Restarts).
+	[[nodiscard]] constexpr bool PutsOff(Left a_left)
+	{
+		return a_left == Left::kTalk || a_left == Left::kOtherScene || a_left == Left::kStagesUnread || a_left == Left::kStartedHere || a_left == Left::kMayNot;
+	}
 
 	[[nodiscard]] constexpr Left JudgeRestart(const RestartFacts& a_f)
 	{
-		if (a_f.before) {
-			return Left::kBefore;
-		}
 		if (!a_f.picks) {
 			return Left::kNoPicks;
 		}
 		if (a_f.stages) {
 			return Left::kStage;
-		}
-		if (!a_f.stagesRead) {
-			return Left::kStagesUnread;
 		}
 		if (a_f.objectives) {
 			return Left::kObjective;
@@ -1574,6 +1582,13 @@ namespace QuestRunRules
 		if (a_f.scene) {
 			return Left::kScene;
 		}
+		// what only puts it off comes last: it hides no reason that lasts
+		if (!a_f.stagesRead) {
+			return Left::kStagesUnread;
+		}
+		if (a_f.otherScene) {
+			return Left::kOtherScene;
+		}
 		if (a_f.talk) {
 			return Left::kTalk;
 		}
@@ -1602,6 +1617,8 @@ namespace QuestRunRules
 			return "a book of it was read here";
 		case Left::kScene:
 			return "a scene of it plays";
+		case Left::kOtherScene:
+			return "our player is in a scene";
 		case Left::kTalk:
 			return "our player is in a talk";
 		case Left::kShutDown:
@@ -1618,8 +1635,68 @@ namespace QuestRunRules
 			return "a script of it waits for a timed update";
 		case Left::kTimedUnread:
 			return "timed updates can't be read in this game";
+		case Left::kStartedHere:
+			return "it was started here for the host's run";
+		case Left::kMayNot:
+			return "a start of it is not allowed here now";
 		}
 		return "?";
+	}
+
+	// What was judged of the shared quests in another place, for as long as the game runs (through a reconnect and a load).
+	// A reason to leave a quest can pass without the quest being untouched again (the thing of it our player held is
+	// dropped, the script's timer has gone off and is not set anew yet), so one left alone once stays so; only what PutsOff
+	// says is judged afresh. A quest is started again once.
+	class Restarts
+	{
+	public:
+		// What holds without looking at the quest; none: it is to be judged.
+		[[nodiscard]] std::optional<Left> Known(std::uint32_t a_questId) const
+		{
+			const auto it = settled.find(a_questId);
+			return it != settled.end() ? std::optional{ it->second } : std::nullopt;
+		}
+		void Judged(std::uint32_t a_questId, Left a_left)
+		{
+			if (a_left != Left::kNot && !PutsOff(a_left)) {
+				settled.try_emplace(a_questId, a_left);
+			}
+		}
+		void Made(std::uint32_t a_questId) { settled.insert_or_assign(a_questId, Left::kBefore); }
+
+	private:
+		std::unordered_map<std::uint32_t, Left> settled;
+	};
+
+	// A shared quest stopped to start again, looked at every tick until it runs: whatever became of the host's run
+	// meanwhile, it never stays stopped.
+	enum class Open : std::uint8_t
+	{
+		kWait,   // its start is under way, or still to come from the host's run
+		kOver,   // it runs (or is ended, or gone): nothing is owed
+		kStart,  // no start of the host's is coming: started with this game's own picks
+	};
+
+	// a_phase: where the follower stands with a run of it, if there is one. a_mayCome: this game is a friend in a session, so
+	// the word on a run may still come. a_waited: since it was stopped (or the save it was stopped in was loaded).
+	[[nodiscard]] constexpr Open JudgeOpen(const Here& a_here, std::optional<Phase> a_phase, bool a_mayCome, Clock::duration a_waited)
+	{
+		if (!a_here.exists || a_here.ended) {
+			return Open::kOver;
+		}
+		if (a_phase == Phase::kRestarting) {
+			return Open::kWait;  // even while it still runs: its stop may be under way (Follower::Due ends this phase)
+		}
+		if (a_here.running) {
+			return Open::kOver;
+		}
+		if (a_here.starting || a_phase == Phase::kWaiting || a_phase == Phase::kStarting) {
+			return Open::kWait;  // these phases end by themselves too
+		}
+		if ((a_here.stopping || (!a_phase && a_mayCome)) && a_waited < START_WAIT) {
+			return Open::kWait;
+		}
+		return Open::kStart;
 	}
 
 	// The script engine's handle of a quest is its form id with FFFF above it, an alias's its form id with the alias's

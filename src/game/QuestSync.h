@@ -121,7 +121,8 @@ namespace QuestSync
 	void AfterLoad(bool a_worked);
 
 	// The co-save: the radiant jobs this game runs for the session's runs as it saves, so that a load of that save stops
-	// each one no run of the session claims (a job left running for a run that is over). Read before AfterLoad; a revert
+	// each one no run of the session claims (a job left running for a run that is over); and the shared quests stopped to
+	// start again with the host's location, so that a load of a save made in between starts them. Read before AfterLoad; a revert
 	// (a new game, a save without it) leaves none.
 	inline constexpr std::uint32_t COSAVE_RUNS = 0x52514B53;  // "SKQR"
 	inline constexpr std::uint32_t COSAVE_RUNS_VERSION = 1;
@@ -134,6 +135,9 @@ namespace QuestSync
 	inline constexpr std::uint32_t COSAVE_CAUGHT_UP_VERSION = 1;
 	void WriteCaughtUp(SKSE::SerializationInterface* a_intf);
 	void ReadCaughtUp(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+
+	// A frame outside a session, or not let into one yet: a shared quest stopped for the host's location runs on as our own.
+	void Alone();
 
 	// The session ended.
 	void Clear();

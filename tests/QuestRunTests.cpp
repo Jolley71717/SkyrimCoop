@@ -1525,7 +1525,6 @@ TEST("quest runs: a shared quest in another place is started again only while no
 		a_change(facts);
 		return JudgeRestart(facts);
 	};
-	CHECK(with([](RestartFacts& f) { f.before = true; }) == Left::kBefore);
 	CHECK(with([](RestartFacts& f) { f.picks = false; }) == Left::kNoPicks);
 	CHECK(with([](RestartFacts& f) { f.stages = true; }) == Left::kStage);
 	CHECK(with([](RestartFacts& f) { f.stagesRead = false; }) == Left::kStagesUnread);
@@ -1533,6 +1532,7 @@ TEST("quest runs: a shared quest in another place is started again only while no
 	CHECK(with([](RestartFacts& f) { f.held = true; }) == Left::kHeld);
 	CHECK(with([](RestartFacts& f) { f.read = true; }) == Left::kRead);
 	CHECK(with([](RestartFacts& f) { f.scene = true; }) == Left::kScene);
+	CHECK(with([](RestartFacts& f) { f.otherScene = true; }) == Left::kOtherScene);
 	CHECK(with([](RestartFacts& f) { f.talk = true; }) == Left::kTalk);
 	CHECK(with([](RestartFacts& f) { f.shutDown = true; }) == Left::kShutDown);
 	CHECK(with([](RestartFacts& f) { f.runOnce = true; }) == Left::kRunOnce);
@@ -1543,11 +1543,14 @@ TEST("quest runs: a shared quest in another place is started again only while no
 	CHECK(with([](RestartFacts& f) { f.timed.reset(); }) == Left::kTimedUnread);  // not told is not "none"
 	// what lasts is said before what passes: a talk hides no reason that holds after it
 	CHECK(with([](RestartFacts& f) { f.talk = f.shutDown = true; }) == Left::kShutDown);
+	CHECK(with([](RestartFacts& f) { f.stagesRead = false, f.held = true; }) == Left::kHeld);
+	CHECK(with([](RestartFacts& f) { f.otherScene = f.timed.emplace(true); }) == Left::kTimed);
+	CHECK(with([](RestartFacts& f) { f.otherScene = f.scene = true; }) == Left::kScene);
 	std::set<std::string_view> names;
-	for (int i = 0; i <= static_cast<int>(Left::kTimedUnread); ++i) {
+	for (int i = 0; i <= static_cast<int>(Left::kMayNot); ++i) {
 		names.insert(QuestRunRules::LeftName(static_cast<Left>(i)));
 	}
-	CHECK(names.size() == static_cast<std::size_t>(Left::kTimedUnread) + 1);
+	CHECK(names.size() == static_cast<std::size_t>(Left::kMayNot) + 1);
 	CHECK(!names.contains("?"));
 }
 
@@ -1587,4 +1590,106 @@ TEST("quest follower: a shared quest is started again for the host's place once,
 	CHECK(f.TakeLate(0x10));
 	CHECK(f.Ours(0x10));
 	CHECK(!f.Restart(0x10, T0 + 3s));
+}
+
+TEST("quest runs: a shared quest left alone once stays so when the reason passes, and only a talk, another quest's scene and what can't be read yet put it off")
+{
+	using QuestRunRules::JudgeRestart;
+	using QuestRunRules::Left;
+	QuestRunRules::Restarts book;
+	// as the game does it: what is known first, the facts only when nothing is
+	const auto look = [&](std::uint32_t a_id, const QuestRunRules::RestartFacts& a_facts) {
+		if (const auto known = book.Known(a_id)) {
+			return *known;
+		}
+		const auto left = JudgeRestart(a_facts);
+		book.Judged(a_id, left);
+		return left;
+	};
+	auto facts = Untouched();
+	facts.held = true;
+	CHECK(look(0x10, facts) == Left::kHeld);
+	CHECK(look(0x10, Untouched()) == Left::kHeld);  // our player dropped it: the quest is no more untouched than before
+	facts = Untouched();
+	facts.timed = true;
+	CHECK(look(0x11, facts) == Left::kTimed);
+	CHECK(look(0x11, Untouched()) == Left::kTimed);  // its timer went off and is not set anew yet
+	facts = Untouched();
+	facts.scene = true;
+	CHECK(look(0x12, facts) == Left::kScene);
+	CHECK(look(0x12, Untouched()) == Left::kScene);
+
+	facts = Untouched();
+	facts.talk = true;
+	CHECK(look(0x13, facts) == Left::kTalk);
+	facts.talk = false;
+	facts.otherScene = true;
+	CHECK(look(0x13, facts) == Left::kOtherScene);
+	facts.otherScene = false;
+	facts.stagesRead = false;
+	CHECK(look(0x13, facts) == Left::kStagesUnread);
+	CHECK(look(0x13, Untouched()) == Left::kNot);
+	book.Made(0x13);
+	CHECK(look(0x13, Untouched()) == Left::kBefore);  // once while the game runs
+	CHECK(look(0x14, Untouched()) == Left::kNot);     // each quest its own
+
+	for (int i = 0; i <= static_cast<int>(Left::kMayNot); ++i) {
+		const auto left = static_cast<Left>(i);
+		CHECK(QuestRunRules::PutsOff(left) == (left == Left::kTalk || left == Left::kOtherScene || left == Left::kStagesUnread || left == Left::kStartedHere || left == Left::kMayNot));
+	}
+}
+
+TEST("quest runs: a shared quest stopped for the host's place never stays stopped, whatever became of the host's run")
+{
+	using QuestRunRules::JudgeOpen;
+	using QuestRunRules::Open;
+	using QuestRunRules::Phase;
+	const auto stopped = RunsHere(false);
+	auto       here = stopped;
+	CHECK(!here.running);
+	// the host's start is still to come
+	for (const auto phase : { Phase::kRestarting, Phase::kWaiting, Phase::kStarting }) {
+		CHECK(JudgeOpen(here, phase, true, 1h) == Open::kWait);
+	}
+	// it is not: given up, the quest each player's own now, over at the follower
+	for (const auto phase : { Phase::kGaveUp, Phase::kNotHere, Phase::kEnded, Phase::kRunning, Phase::kStopping }) {
+		CHECK(JudgeOpen(here, phase, true, 0s) == Open::kStart);
+	}
+	// no run is heard of: in a session its word may still come (the host's load, ours), for a while
+	CHECK(JudgeOpen(here, std::nullopt, true, 1s) == Open::kWait);
+	CHECK(JudgeOpen(here, std::nullopt, true, QuestRunRules::START_WAIT) == Open::kStart);
+	CHECK(JudgeOpen(here, std::nullopt, false, 0s) == Open::kStart);  // alone: at once
+	// never before the stop is done, but not for ever either
+	here.stopping = true;
+	CHECK(JudgeOpen(here, std::nullopt, false, 0s) == Open::kWait);
+	CHECK(JudgeOpen(here, Phase::kGaveUp, true, 1s) == Open::kWait);
+	CHECK(JudgeOpen(here, std::nullopt, false, QuestRunRules::START_WAIT) == Open::kStart);
+	here = stopped;
+	here.starting = true;
+	CHECK(JudgeOpen(here, std::nullopt, false, 1h) == Open::kWait);
+	here = stopped;
+	here.running = true;
+	CHECK(JudgeOpen(here, Phase::kWaiting, true, 0s) == Open::kOver);
+	CHECK(JudgeOpen(here, Phase::kRestarting, true, 0s) == Open::kWait);  // its stop has not shown yet
+	here = stopped;
+	here.ended = true;
+	CHECK(JudgeOpen(here, std::nullopt, false, 0s) == Open::kOver);
+	CHECK(JudgeOpen({}, std::nullopt, false, 0s) == Open::kOver);  // the quest is gone
+}
+
+TEST("quest follower: a quest stopped for the host's place is started only once its stop is done")
+{
+	using QuestRunRules::Act;
+	QuestRunRules::Follower f;
+	auto                    here = RunsHere(false);
+	here.running = true;
+	f.Hear(Filled(0x10, 1, { Loc(2, 0x60) }), here, T0);
+	CHECK(f.Due(0x10, here, T0) == Act::kAdopt);
+	CHECK(f.Restart(0x10, T0));
+	here.running = false;
+	here.stopping = true;  // its aliases still hold the old place
+	CHECK(f.Due(0x10, here, T0 + 1s) == Act::kNothing);
+	CHECK(f.Hold(0x10));
+	here.stopping = false;
+	CHECK(f.Due(0x10, here, T0 + 2s) == Act::kStart);
 }
