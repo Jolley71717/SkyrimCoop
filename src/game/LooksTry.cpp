@@ -119,6 +119,35 @@ namespace LooksTry
 			return all;
 		}
 
+		// The shapes RaceMenu made for pictures on the skin that are really on each body ("Body [Ovl0]"), and those with a picture of
+		// their own. What RaceMenu keeps in its lists says nothing of that: without its files it makes no shape, and says nothing.
+		// `listed`: the actor is on RaceMenu's list of those with pictures.
+		std::string PictureShapes()
+		{
+			const auto of = [](RE::Actor& a_actor) {
+				std::size_t count = 0;
+				std::string drawn;
+				for (const auto& [name, shape] : All(a_actor)) {
+					if (!name.contains("[Ovl") && !name.contains("[SOvl")) {
+						continue;
+					}
+					++count;
+					constexpr std::string_view EMPTY = "default.dds";  // what a slot is drawn with until a picture is chosen
+					const auto&                path = shape.texture;
+					if (!path.empty() && (path.size() < EMPTY.size() || _stricmp(path.c_str() + path.size() - EMPTY.size(), EMPTY.data()) != 0)) {
+						drawn += std::format(" [{} {} alpha={:.2f}]", name, path, shape.alpha);
+					}
+				}
+				return std::format("{}{}{}", count, RaceMenu::HasPictures(&a_actor) ? " listed" : "", drawn);
+			};
+			const auto  player = RE::PlayerCharacter::GetSingleton();
+			std::string out = std::format("shapes ours={}", player ? of(*player) : "0");
+			for (const auto& [id, actor] : RemotePlayers::StandIns()) {
+				out += std::format(" | p{}={}", id, of(*actor));
+			}
+			return out;
+		}
+
 		std::map<std::string, float> Sizes(RE::Actor& a_actor)
 		{
 			std::map<std::string, float> sizes;
@@ -317,6 +346,9 @@ namespace LooksTry
 		const auto what = a_words.front();
 		if (what == "compare" && a_words.size() == 1) {
 			return Compare();
+		}
+		if (what == "shapes" && a_words.size() == 1) {
+			return PictureShapes();
 		}
 		if (what == "watch" && a_words.size() == 1) {
 			watched = Prints();

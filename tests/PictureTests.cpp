@@ -126,6 +126,7 @@ TEST("pictures: RaceMenu is asked for a stand-in's only through the rule, and th
 	const auto racemenu = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "RaceMenu.cpp"));
 	CHECK(racemenu.contains("a_pictures.Lay(*overlays, a_actor, a_actor->Is3DLoaded())"));
 	CHECK(racemenu.contains("a_given.pictures.TakeOff(*overlays, a_actor, a_actor->Is3DLoaded());"));
+	CHECK(racemenu.contains("(HasPictures(actor.get()) ? 1 : 0)"));  // at a save: its own list goes into the save, not only what the pictures are drawn with
 	CHECK(!racemenu.contains("overlays->Add(a_actor"));
 	CHECK(!racemenu.contains("overlays->Erase("));
 

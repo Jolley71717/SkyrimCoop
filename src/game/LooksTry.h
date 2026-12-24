@@ -11,6 +11,6 @@ namespace LooksTry
 {
 	// modlooks slider <name> <value> | overlay <place> <slot> <texture> <rgb> <alpha> | skin <slots> <texture or -> <rgb or ->
 	//          | bone <node> <size> | dye <slots> <layer> <rgb> | head <amount> | swell <amount>
-	//          | wear <plugin> | part <a head part's editor name> | compare | watch | watched
+	//          | wear <plugin> | part <a head part's editor name> | compare | shapes | watch | watched
 	[[nodiscard]] std::string Command(std::span<const std::string_view> a_words);
 }

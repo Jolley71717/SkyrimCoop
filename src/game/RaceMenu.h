@@ -79,6 +79,9 @@ namespace RaceMenu
 	void BeforeSave();
 	void AfterSave();
 
+	// Whether an actor is on RaceMenu's own list of those with pictures.
+	[[nodiscard]] bool HasPictures(RE::Actor* a_actor);
+
 	// Every frame: pictures that waited for a stand-in's 3D.
 	void Tend();
 

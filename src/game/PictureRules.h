@@ -2,8 +2,8 @@
 
 // When RaceMenu may be asked to lay pictures over a character's skin, and to take them off (RaceMenu.h). No game code.
 //
-// Asked to do it now, it goes through what the character wears and lays the pictures under its 3D's root, which it does not look at
-// first (skee64 0.5.0.0: +15CC40, +18A0A0, and +18B020 to take them off). The game builds a character on another thread: its worn
+// Asked to do it now, it goes through what the character wears (skee64 0.5.0.0, +15CC40) and uses the root of its 3D without a look
+// whether there is one: to lay them at +194822, to take them off at +18B095. The game builds a character on another thread: its worn
 // parts are there before our thread sees the root (+2EBCE0 answers only the building thread with it), and RaceMenu crashed in that
 // time. So nothing is asked for a character without its 3D: laying waits, and taking off is asked for later instead. RaceMenu then
 // strikes the character off its list at once, and its later step does nothing for one that is not on the list.

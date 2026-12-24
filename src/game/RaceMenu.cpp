@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <map>
@@ -70,7 +71,7 @@ namespace RaceMenu
 		class Overlays : public Plugin
 		{
 		public:
-			virtual void                        Slot3() = 0;
+			[[nodiscard]] virtual bool          Has(RE::TESObjectREFR* a_ref) = 0;  // 3: whether it is on the list, which goes into the save
 			virtual void                        Add(RE::TESObjectREFR* a_ref, bool a_now) = 0;  // 4: false is a task for later
 			virtual void                        Slot5() = 0;
 			virtual void                        Slot6() = 0;
@@ -454,6 +455,15 @@ namespace RaceMenu
 			}
 		}
 
+		// After its pictures were laid: what they are drawn with, on those shapes already there. RaceMenu makes every slot's shape anew,
+		// each from its file, on this thread: the log says how long that took. That a shape came of it, it doesn't tell.
+		void Laid(RE::Actor* a_actor, std::chrono::steady_clock::time_point a_since)
+		{
+			const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - a_since;
+			overrides->ApplyNodes(a_actor, false);
+			logs::info("RaceMenu: the shapes for the pictures of stand-in {:08X} asked for ({:.1f} ms)", a_actor->GetFormID(), took.count());
+		}
+
 		// What the pictures are drawn with, and the shapes made for them, or noted to be made once its 3D is there. How many are here.
 		std::size_t Give(RE::Actor* a_actor, const std::vector<ModLooks::Overlay>& a_overlays, PictureRules::Pictures& a_pictures)
 		{
@@ -468,8 +478,9 @@ namespace RaceMenu
 				PutDrawn(overlay, [&](Key a_key, std::uint8_t a_index, Put a_value) { overrides->AddOnNode(a_actor, female, node.c_str(), a_key, a_index, a_value); });
 				++on;
 			}
+			const auto since = std::chrono::steady_clock::now();
 			if (on > 0 && a_pictures.Lay(*overlays, a_actor, a_actor->Is3DLoaded())) {  // built with what was put above, now and with every body it puts on
-				overrides->ApplyNodes(a_actor, false);  // on those already there
+				Laid(a_actor, since);
 			}
 			return on;
 		}
@@ -997,19 +1008,26 @@ namespace RaceMenu
 		logs::info("Quit: RaceMenu kept {} looks of {} stand-ins, {} after they were taken back", before, a_standIns.size(), held());
 	}
 
+	bool HasPictures(RE::Actor* a_actor)
+	{
+		return overlays && a_actor && overlays->Has(a_actor);
+	}
+
 	void BeforeSave()
 	{
 		if (given.empty()) {
 			return;
 		}
 		std::size_t left = 0;
+		std::size_t without3D = 0;
 		std::erase_if(given, [&](auto& a_given) {
 			const auto actor = a_given.second.actor.get();
 			if (!actor || actor->GetFormID() != a_given.first) {
 				return true;
 			}
 			TakeBack(actor.get(), a_given.second);
-			left += body ? Read(actor.get()).size() : 0;
+			without3D += actor->Is3DLoaded() ? 0 : 1;
+			left += (body ? Read(actor.get()).size() : 0) + (HasPictures(actor.get()) ? 1 : 0);
 			std::size_t unsendable = 0;
 			if (const auto still = ReadOverlays(actor.get(), unsendable)) {
 				left += still->size() + unsendable;
@@ -1027,7 +1045,7 @@ namespace RaceMenu
 			return false;
 		});
 		saving = true;
-		logs::info("RaceMenu: {} stand-ins' looks taken back for the save ({} left with it)", given.size(), left);
+		logs::info("RaceMenu: {} stand-ins' looks taken back for the save ({} left with it), {} of them without their 3D", given.size(), left, without3D);
 	}
 
 	void AfterSave()
@@ -1066,9 +1084,10 @@ namespace RaceMenu
 				continue;
 			}
 			const auto actor = had.actor.get();
+			const auto since = std::chrono::steady_clock::now();
 			if (actor && actor->GetFormID() == id && had.pictures.Tend(*overlays, actor.get(), actor->Is3DLoaded())) {
-				overrides->ApplyNodes(actor.get(), false);
-				logs::info("RaceMenu: the pictures of stand-in {:08X} are laid now that its 3D is there", id);
+				logs::info("RaceMenu: the pictures of stand-in {:08X} waited for its 3D, which is there now", id);
+				Laid(actor.get(), since);
 			}
 		}
 	}
