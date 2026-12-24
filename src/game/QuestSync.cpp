@@ -47,6 +47,7 @@ namespace QuestSync
 		std::vector<StageEvent> queue;  // under queueLock
 		constexpr std::size_t   MAX_QUEUED = 1024;
 		std::uint64_t           queueDropped = 0;  // under queueLock
+		std::uint64_t           droppedAtLoss = 0;  // ... as the host's game last left a session
 		std::atomic<std::uint64_t> failedStarts{ 0 };  // start events of a start that failed (the sink, any thread)
 
 		// Every quest of the game, judged once by its record (QuestRules::Classify), built on the first frame in the world.
@@ -2372,6 +2373,7 @@ namespace QuestSync
 					seen[event.quest].insert(event.stage);
 				} else if (event.kind == StageEvent::kStop) {
 					seen.erase(event.quest);
+					keeper.StoppedMeanwhile(event.quest);  // while the connection was lost
 				}
 			}
 		}
@@ -2628,7 +2630,7 @@ namespace QuestSync
 		return true;
 	}
 
-	void Welcomed(std::uint32_t a_playerId, bool a_host, bool a_joins)
+	void Welcomed(std::uint32_t a_playerId, bool a_host, bool a_joins, bool a_back)
 	{
 		ourId = a_playerId;
 		host = a_host;
@@ -2646,7 +2648,16 @@ namespace QuestSync
 		opening.Clear();
 		askAgain = false;
 		sayWorld = a_host;
-		addsWorld = a_joins;
+		addsWorld = QuestRules::AddsWorld(a_host, a_joins, a_back, worldChanged);
+		if (addsWorld && !a_joins) {
+			std::lock_guard lock{ queueLock };
+			if (queueDropped != droppedAtLoss) {
+				keeper.AnyStoppedMeanwhile();
+			}
+			logs::info("Quests: back in the session with the world it knows: what the others did meanwhile stands, and this world's quests are added to it");
+		} else {
+			keeper.Forsake();
+		}
 		resetsOut = 0;
 		resetsHeard = 0;
 		rebase = true;
@@ -2854,6 +2865,14 @@ namespace QuestSync
 			// the runs first (each shared quest and radiant job that runs, with its aliases' references), then the stages
 			std::vector<Entry> none;
 			std::size_t        runs = 0;
+			// back in the session: the jobs that ended here meanwhile are over for it too, before one begun since is said
+			for (const auto& over : keeper.OverMeanwhile([](std::uint32_t a_id) {
+					 const auto quest = QuestOf(a_id);
+					 return quest && quest->IsEnabled();
+				 })) {
+				SendRun(a_send, over);
+				logs::info("Quests: {} ended here while the connection was lost: run {} of the session's is over", QuestName(over.questId), over.run);
+			}
 			for (const auto& known : catalog) {
 				if ((known.cls == Class::kShared || known.cls == Class::kRadiant) && known.quest->IsEnabled() && !FormIds::IsRuntime(known.quest->GetFormID())) {
 					BeginRun(a_send, known.quest, known.cls, false, now, none);
@@ -3256,8 +3275,8 @@ namespace QuestSync
 		// near as the word came, for a stage that moves the player (QuestRules::NEAR_LATELY)
 		const bool nearAtStep = !ours && a_batch.playerId != 0 && NearLately(a_batch.playerId);
 		for (const auto& entry : a_batch.entries) {
-			if (entry.questId == 0) {
-				continue;
+			if (entry.questId == 0 || (host && a_batch.playerId == 0 && keeper.OfARunOver(entry.questId))) {
+				continue;  // ... or what the session still holds of a job that ended here while the connection was lost
 			}
 			if (!view.Heard(entry, ours)) {
 				continue;
@@ -3448,6 +3467,7 @@ namespace QuestSync
 			return;
 		}
 		worldChanged = true;
+		keeper.Forsake();
 		Forget();
 		seen.clear();  // the loaded world's stages are its own
 		// the jobs that ran for the session's runs in the loaded world (its co-save; none for a new game): stopped here
@@ -3593,6 +3613,11 @@ namespace QuestSync
 
 	void Clear()
 	{
+		if (host) {
+			keeper.Lost();  // the session goes on with its runs: this game may be back
+			std::lock_guard lock{ queueLock };
+			droppedAtLoss = queueDropped;
+		}
 		ourId = 0;
 		host = false;
 		runsFrom = 0;

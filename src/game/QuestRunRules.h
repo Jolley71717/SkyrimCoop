@@ -92,15 +92,21 @@ namespace QuestRunRules
 	{
 	public:
 		// a_questId started in our game (its event, or the snapshot: a_fresh false), a radiant job when a_repeats: the word
-		// to send.
+		// to send. In the snapshot of a game that is back (Lost), a run that went on meanwhile goes on under its number, and
+		// a job begun meanwhile is fresh: what the session has of it was another run's.
 		Run Started(std::uint32_t a_questId, bool a_repeats, bool a_fresh = true)
 		{
-			auto& q = quests[a_questId];
+			const auto was = before.find(a_questId);
+			const bool goesOn = !a_fresh && was != before.end() && !was->second.over;
+			auto&      q = quests[a_questId];
 			q = Quest{};
-			q.run = ++counter;
+			q.run = goesOn ? was->second.run : ++counter;
 			q.live = true;
 			q.repeats = a_repeats;
-			q.fresh = a_repeats && a_fresh;
+			q.fresh = a_repeats && (a_fresh || (lost && !goesOn));
+			if (goesOn) {
+				before.erase(was);
+			}
 			Run run;
 			run.questId = a_questId;
 			run.run = q.run;
@@ -242,7 +248,77 @@ namespace QuestRunRules
 		// world (kQuestReset).
 		void Clear() { quests.clear(); }
 
+		// Our game's connection is lost: its runs are remembered, for the session goes on with them. A job whose stop was held
+		// is over.
+		void Lost()
+		{
+			for (const auto& [id, q] : quests) {
+				if (q.live) {
+					before[id] = { q.run, q.repeats, q.stopping };
+				}
+			}
+			lost = true;
+		}
+
+		// a_questId stopped meanwhile (its event); whatever it runs as now is another run.
+		void StoppedMeanwhile(std::uint32_t a_questId)
+		{
+			if (const auto it = before.find(a_questId); it != before.end()) {
+				it->second.over = true;
+			}
+		}
+		// ... or any may have: not every event was heard.
+		void AnyStoppedMeanwhile()
+		{
+			for (auto& [id, was] : before) {
+				was.over = true;
+			}
+		}
+
+		// Our game is not back in that session, or in another world: the session's runs go with the world.
+		void Forsake()
+		{
+			before.clear();
+			lost = false;
+		}
+
+		// Back: the radiant jobs the session still has on and our game does not (a_runs(id): whether it runs here), oldest
+		// first: the words to send before the snapshot's runs.
+		template <class Runs>
+		std::vector<Run> OverMeanwhile(Runs a_runs)
+		{
+			std::vector<Run> out;
+			for (auto& [id, was] : before) {
+				was.over = was.over || (was.repeats && !a_runs(id));
+				if (was.over && was.repeats) {
+					Run run;
+					run.questId = id;
+					run.run = was.run;
+					run.flags = Run::kStopped;
+					out.push_back(run);
+				}
+			}
+			std::ranges::sort(out, {}, &Run::run);
+			return out;
+		}
+
+		// Whether the session's word on a_questId (what it holds, not a friend's news) is of a job that is over here since: the
+		// server says it before it hears our stop, and made here it would set the job off again.
+		[[nodiscard]] bool OfARunOver(std::uint32_t a_questId) const
+		{
+			const auto it = before.find(a_questId);
+			return it != before.end() && it->second.repeats && it->second.over;
+		}
+
 	private:
+		// A run of ours the session had as our connection was lost.
+		struct Before
+		{
+			std::uint32_t run = 0;
+			bool          repeats = false;
+			bool          over = false;
+		};
+
 		struct Quest
 		{
 			std::uint32_t     run = 0;
@@ -266,8 +342,10 @@ namespace QuestRunRules
 			run.flags = Run::kStopped;
 			return run;
 		}
-		std::unordered_map<std::uint32_t, Quest> quests;
-		std::uint32_t                            counter = 0;
+		std::unordered_map<std::uint32_t, Quest>  quests;
+		std::unordered_map<std::uint32_t, Before> before;
+		bool                                      lost = false;  // remembered since a lost connection, till another world
+		std::uint32_t                             counter = 0;
 	};
 
 	// A line about a quest's alias and a form (a location apart from the host's, a reference not loaded) said once while

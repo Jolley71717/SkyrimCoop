@@ -175,14 +175,17 @@ namespace QuestRules
 		return !std::ranges::search(text, TAG, [](char a_a, char a_b) { return (a_a >= 'A' && a_a <= 'Z' ? a_a + ('a' - 'A') : a_a) == a_b; }).empty();
 	}
 
-	// The host's game has its world to say (a_due): its reset goes first, except after a new game started together (a_adds),
-	// whose host adds to what the session has, and sends none.
+	// The host's game has its world to say (a_due): its reset goes first, except where it adds its world to what the
+	// session has (a_adds: AddsWorld), and sends none.
 	[[nodiscard]] constexpr bool ResetDue(bool a_host, bool a_due, bool a_adds) { return a_host && a_due && !a_adds; }
 	// Until that reset is back (a_out: those on their way) what the others are heard to have done was in the world before.
 	[[nodiscard]] constexpr bool AwaitsReset(bool a_host, bool a_due, bool a_adds, std::uint32_t a_out) { return ResetDue(a_host, a_due, a_adds) || (a_host && a_out != 0); }
+	// Whether the host's game adds its world to what the session has: after a new game started together (a_together), and when it
+	// comes back into the session whose connection it lost (a_back) with no load since (a_changed). The session went on in that
+	// same world, so its friends' stages of the meantime stand, and their games drop nothing.
+	[[nodiscard]] constexpr bool AddsWorld(bool a_host, bool a_together, bool a_back, bool a_changed) { return a_host && (a_together || (a_back && !a_changed)); }
 	// Whether a friend's reward or quest start heard now is of a world that is gone: heard while the host's reset is not back
-	// (a_awaits), and the host's world did change (a_changed: a load, a new game). A host back after a lost connection sends
-	// its reset too, and its world is the one its friends play on in: what they were given there is kept.
+	// (a_awaits), and the host's world did change (a_changed: a load, a new game).
 	[[nodiscard]] constexpr bool OfAWorldGone(bool a_awaits, bool a_changed) { return a_awaits && a_changed; }
 
 	// Whether a quest runs once: marked so, or started with the game and not one that sets its stages again.

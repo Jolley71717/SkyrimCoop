@@ -2908,10 +2908,12 @@ TEST("quests: a host out of the opening last makes nothing of the others' until 
 	CHECK(out.contains("constbooljoins=NewGame::PlayedTogether();"));
 	CHECK(out.contains("EnterWorld(joins);"));
 	CHECK(read("src/game/NewGame.cpp").contains("boolPlayedTogether(){returnOpeningRules::JoinsSession(watch,together);}"));
-	CHECK(session.contains("QuestSync::Welcomed(playerId,playerId==hostId,a_joins);"));
-	const auto welcomed = part(sync, "voidWelcomed(std::uint32_ta_playerId,boola_host,boola_joins){", "rebase=true;");
+	CHECK(session.contains("QuestSync::Welcomed(playerId,playerId==hostId,a_joins,a_back);"));
+	CHECK(session.contains("EnterWorld(false,leftSession!=0&&leftSession==sessionId);"));
+	const auto welcomed = part(sync, "voidWelcomed(std::uint32_ta_playerId,boola_host,boola_joins,boola_back){", "rebase=true;");
 	CHECK(welcomed.contains("host=a_host;"));
-	CHECK(welcomed.contains("sayWorld=a_host;addsWorld=a_joins;resetsOut=0;"));
+	CHECK(welcomed.contains("sayWorld=a_host;addsWorld=QuestRules::AddsWorld(a_host,a_joins,a_back,worldChanged);"));
+	CHECK(welcomed.contains("}else{keeper.Forsake();}resetsOut=0;"));  // the runs of a world the session does not know are not its
 
 	// Until then a word of another player is dropped, before anything is made or noted of it.
 	CHECK(sync.contains("boolAwaitsReset(){returnQuestRules::AwaitsReset(host,sayWorld,addsWorld,resetsOut);}"));
@@ -2993,6 +2995,76 @@ namespace
 			}
 		}
 		return kept;
+	}
+}
+
+TEST("quests: the host adds its world to the session's after a new game together, or back after a lost connection with no load since; else its reset goes first")
+{
+	using QuestRules::AddsWorld;
+	CHECK(AddsWorld(true, true, false, true));
+	CHECK(AddsWorld(true, false, true, false));
+	CHECK(!AddsWorld(true, false, true, true));    // it loaded a save meanwhile
+	CHECK(!AddsWorld(true, false, false, false));  // a session it was not in
+	CHECK(!AddsWorld(false, false, true, false));  // a friend's game
+	CHECK(!AddsWorld(false, true, false, false));
+}
+
+namespace
+{
+	// What a joined game hears of one quest: its stages, by who the server says did them.
+	std::vector<std::uint16_t> StagesOf(const std::vector<std::vector<std::uint8_t>>& a_packets, std::uint32_t a_quest)
+	{
+		std::vector<std::uint16_t> out;
+		for (const auto& packet : a_packets) {
+			if (Protocol::PeekType(packet) != MT::kRemoteQuests) {
+				continue;
+			}
+			const auto batch = Protocol::DecodeQuestBatch(packet);
+			REQUIRE(batch);
+			for (const auto& e : batch->entries) {
+				if (e.questId == a_quest && e.kind == QuestEntry::kStage) {
+					out.push_back(e.index);
+				}
+			}
+		}
+		return out;
+	}
+}
+
+TEST("quests, two games: what a friend did while the host's connection was lost reaches the host and who joins later, unless the host loaded a save meanwhile")
+{
+	constexpr std::uint32_t QUEST = 0x40;
+	for (const bool loads : { false, true }) {
+		Server::Options options;
+		options.hostIdentity = 0x4057;
+		Fixture f{ options };
+		f.fake->SetLocal(1);
+		const auto host = [&](bool a_adds, std::uint16_t a_stage) {
+			if (QuestRules::ResetDue(true, true, a_adds)) {
+				f.fake->Deliver(1, Protocol::Encode(QuestReset{}, false));
+			}
+			f.fake->Deliver(1, Protocol::Batches(std::vector<QuestEntry>{ Stage(QUEST, a_stage) }, MT::kQuestWorld).front());
+			REQUIRE(f.fake->Settle());
+		};
+		REQUIRE(f.Join(2, Fixture::MakeHello("Friend", 0x2222)));
+		REQUIRE(f.Join(1, Fixture::MakeHello("Host", 0x4057)));
+		host(QuestRules::AddsWorld(true, false, false, true), 10);
+		f.fake->Deliver(2, Protocol::Writer{ MT::kQuestResetSeen }.Data());
+		REQUIRE(f.fake->Settle());
+		f.fake->Drop(1);
+		REQUIRE(f.fake->Settle());
+		f.fake->Deliver(2, Protocol::Batches(std::vector<QuestEntry>{ Stage(QUEST, 20) }, MT::kQuests).front());
+		REQUIRE(f.fake->Settle());
+		(void)f.fake->Take(1);
+		REQUIRE(f.Join(1, Fixture::MakeHello("Host", 0x4057)));
+		host(QuestRules::AddsWorld(true, false, true, loads), 30);  // its own, done alone meanwhile
+		REQUIRE(f.Join(3, Fixture::MakeHello("Later", 0x3333)));
+		REQUIRE(f.fake->Settle());
+		CHECK(StagesOf(f.fake->Take(3), QUEST) == (loads ? std::vector<std::uint16_t>{ 30 } : std::vector<std::uint16_t>{ 10, 20, 30 }));
+		// The friend's next stage is taken at once: no reset stands between.
+		f.fake->Deliver(2, Protocol::Batches(std::vector<QuestEntry>{ Stage(QUEST, 40) }, MT::kQuests).front());
+		REQUIRE(f.fake->Settle());
+		CHECK(StagesOf(f.fake->Take(3), QUEST) == (loads ? std::vector<std::uint16_t>{} : std::vector<std::uint16_t>{ 40 }));
 	}
 }
 
