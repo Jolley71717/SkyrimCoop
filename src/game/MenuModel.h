@@ -4,6 +4,8 @@
 #include "game/MenuRows.h"
 #include "net/ModDiff.h"
 
+#include <array>
+#include <chrono>
 #include <cstdint>
 #include <format>
 #include <functional>
@@ -123,6 +125,7 @@ namespace MenuModel
 		bool                     reportFailed = false;  // the last bug report could not be written
 		Room                     room;             // the waiting room of a new game together
 		Rest                     rest;
+		std::chrono::steady_clock::time_point now{};  // when this was looked at
 	};
 
 	// What the game is asked to do.
@@ -258,6 +261,7 @@ namespace MenuModel
 		std::string what;
 		bool        enabled = true;
 		bool        personal = false;  // the label or the value may name somebody: the developer channel leaves it out
+		std::uint64_t which = 0;       // what the id alone doesn't say: whose row it is, or which of two things it does now
 	};
 
 	// What is drawn.
@@ -283,6 +287,8 @@ namespace MenuModel
 		}
 	};
 
+	// After the rows changed: a key or a click meant for what was there before does nothing to what is there now.
+	inline constexpr auto        SETTLE = std::chrono::milliseconds{ 500 };
 	inline constexpr std::size_t ROWS_SHOWN = 11;
 	inline constexpr std::size_t MODS_LISTED = 200;  // of one player's; the log names them all
 	inline constexpr std::size_t CHAT_PAGE = 5;    // lines a Page Up goes back
@@ -366,6 +372,7 @@ namespace MenuModel
 		void Open()
 		{
 			pages.assign(1, { Page::kMain });
+			drawn.clear();
 			editor.reset();
 			waitingFor = {};
 		}
@@ -385,6 +392,25 @@ namespace MenuModel
 			Go(Page::kRest, {}, REST_HOURS_FIRST - 1);
 		}
 
+		// The rows the mark may be moved onto on a page the player hasn't touched. A row not named here never is, so a new one is
+		// safe until somebody has thought about it.
+		[[nodiscard]] static bool TakesMark(std::string_view a_id)
+		{
+			using namespace std::string_view_literals;
+			constexpr std::array ROW_IDS{ "mute"sv, "host"sv, "together"sv, "room"sv, "begin"sv, "bring"sv, "set:sPassword"sv, "again"sv, "back"sv };
+			constexpr std::array LISTS{ "friend:"sv, "member:"sv, "player:"sv, "request:"sv, "mods:"sv, "mod:"sv };
+			return std::ranges::find(ROW_IDS, a_id) != ROW_IDS.end() || std::ranges::any_of(LISTS, [&](auto a_list) { return a_id.starts_with(a_list); });
+		}
+
+		// The rows that end something, or send somebody away: a click on one does nothing for half a second after a click brought
+		// its page. (tests/MenuTests.cpp names every row there is, those that aren't here too.)
+		[[nodiscard]] static bool Ends(std::string_view a_id)
+		{
+			using namespace std::string_view_literals;
+			constexpr std::array ROW_IDS{ "leave"sv, "yes"sv, "kick"sv, "ban"sv, "banasker"sv, "turnaway"sv, "duel:stop"sv, "duel:no"sv, "rest_no"sv };
+			return std::ranges::find(ROW_IDS, a_id) != ROW_IDS.end() || a_id.starts_with("unban:");
+		}
+
 		[[nodiscard]] Page At() const { return pages.back().page; }
 		[[nodiscard]] bool Typing() const { return editor.has_value(); }
 		[[nodiscard]] bool WaitingForKey() const { return !waitingFor.empty(); }
@@ -398,7 +424,7 @@ namespace MenuModel
 			view.body = Body(a_world);
 			view.notice = a_world.notice;
 			auto& at = pages.back();
-			at.focus = view.rows.empty() ? 0 : (std::min)(at.focus, view.rows.size() - 1);
+			Settle(view.rows, a_world.now);
 			at.top = (std::min)(at.top, at.focus);
 			if (at.focus >= at.top + ROWS_SHOWN) {
 				at.top = at.focus - ROWS_SHOWN + 1;
@@ -410,6 +436,12 @@ namespace MenuModel
 			}
 			view.focus = at.focus;
 			view.top = at.top;
+			if (drawn.empty() || drawn.back().rows != at.seen || drawn.back().top != at.top) {
+				drawn.push_back({ a_world.now, at.seen, at.top });
+			}
+			while (drawn.size() > 1 && drawn[1].since + SETTLE <= a_world.now) {
+				drawn.erase(drawn.begin());
+			}
 			if (at.focus < view.rows.size()) {
 				view.what = view.rows[at.focus].what;
 			}
@@ -427,73 +459,50 @@ namespace MenuModel
 
 		[[nodiscard]] std::optional<Command> Press(Key a_key, const World& a_world)
 		{
-			if (a_key == Key::kClose) {
-				return Command{ Command::Kind::kClose };
+			const auto depth = pages.size();
+			auto       command = PressOn(a_key, a_world);
+			if (pages.size() != depth) {
+				drawn.clear();  // they went to this page themselves: nothing moved under them
 			}
-			if (WaitingForKey()) {  // the key itself comes through Pressed
-				if (a_key == Key::kBack) {
-					waitingFor = {};
-				}
-				return std::nullopt;
-			}
-			if (At() == Page::kChat) {
-				return PressChat(a_key, a_world);
-			}
-			if (editor) {
-				return PressTyping(a_key);
-			}
-			const auto rows = Rows(a_world);
-			auto&      at = pages.back();
-			const auto last = rows.empty() ? 0 : rows.size() - 1;
-			at.focus = (std::min)(at.focus, last);
-			switch (a_key) {
-			case Key::kUp:
-				at.focus = at.focus == 0 ? last : at.focus - 1;
-				return std::nullopt;
-			case Key::kDown:
-				at.focus = at.focus == last ? 0 : at.focus + 1;
-				return std::nullopt;
-			case Key::kPageUp:
-				at.focus -= (std::min)(at.focus, ROWS_SHOWN - 1);
-				return std::nullopt;
-			case Key::kPageDown:
-				at.focus = (std::min)(last, at.focus + ROWS_SHOWN - 1);
-				return std::nullopt;
-			case Key::kHome:
-				at.focus = 0;
-				return std::nullopt;
-			case Key::kEnd:
-				at.focus = last;
-				return std::nullopt;
-			case Key::kBack:
-				return Back();
-			case Key::kSelect:
-			case Key::kLeft:
-			case Key::kRight:
-				if (at.focus < rows.size() && rows[at.focus].enabled) {
-					return Choose(rows[at.focus].id, a_key, a_world);
-				}
-				return std::nullopt;
-			default:
-				return std::nullopt;
-			}
+			return command;
 		}
 
 		// The mouse is over a row (counted from the first on the screen).
 		void Point(std::size_t a_shown, const World& a_world)
 		{
-			if (!editor && !WaitingForKey() && pages.back().top + a_shown < Rows(a_world).size()) {
-				pages.back().focus = pages.back().top + a_shown;
+			const auto rows = Rows(a_world);
+			if (!editor && !WaitingForKey() && pages.back().top + a_shown < rows.size()) {
+				Settle(rows, a_world.now);
+				if (Aimed(a_shown, a_world.now)) {
+					pages.back().focus = pages.back().top + a_shown;
+					pages.back().touched = true;
+				}
 			}
 		}
 
 		[[nodiscard]] std::optional<Command> Click(std::size_t a_shown, const World& a_world)
 		{
-			if (editor || WaitingForKey() || pages.back().top + a_shown >= Rows(a_world).size()) {
+			const auto rows = Rows(a_world);
+			auto&      at = pages.back();
+			if (editor || WaitingForKey() || at.top + a_shown >= rows.size()) {
 				return std::nullopt;
 			}
-			Point(a_shown, a_world);
-			return Press(Key::kSelect, a_world);
+			Settle(rows, a_world.now);
+			if (!Aimed(a_shown, a_world.now)) {
+				return std::nullopt;
+			}
+			// The second click of a double click lands on the page the first one brought, on whatever is in the same place.
+			if (clicked && a_world.now < *clicked + SETTLE && Ends(rows[at.top + a_shown].id)) {
+				return std::nullopt;
+			}
+			at.focus = at.top + a_shown;
+			at.quiet = {};
+			const auto depth = pages.size();
+			auto       command = Press(Key::kSelect, a_world);
+			if (pages.size() != depth) {
+				clicked = a_world.now;
+			}
+			return command;
 		}
 
 		// The wheel moves the list, and the row the player is on with it.
@@ -503,13 +512,20 @@ namespace MenuModel
 				ScrollChat(a_rows, a_world);
 				return;
 			}
-			const auto count = Rows(a_world).size();
+			const auto rows = Rows(a_world);
+			const auto count = rows.size();
 			if (editor || WaitingForKey() || count <= ROWS_SHOWN) {
 				return;
 			}
+			Settle(rows, a_world.now);
 			auto&      at = pages.back();
 			const auto most = static_cast<int>(count - ROWS_SHOWN);
-			at.top = static_cast<std::size_t>(std::clamp(static_cast<int>(at.top) + a_rows, 0, most));
+			const auto by = std::clamp(static_cast<int>(at.top) + a_rows, 0, most) - static_cast<int>(at.top);
+			at.top = static_cast<std::size_t>(static_cast<int>(at.top) + by);
+			for (auto& was : drawn) {  // they moved the list themselves: each row is looked for where it went
+				was.top = static_cast<std::size_t>((std::max)(static_cast<int>(was.top) + by, 0));
+			}
+			at.touched = true;
 			at.focus = std::clamp(at.focus, at.top, at.top + ROWS_SHOWN - 1);
 		}
 
@@ -579,13 +595,29 @@ namespace MenuModel
 				return std::nullopt;
 			}
 			if (!editor) {
-				pages.resize(1);
-				pages.back().focus = 0;
+				pages.assign(1, { Page::kMain });
 			}
 			return std::nullopt;
 		}
 
 	private:
+		// What a row is, wherever it stands.
+		struct Mark
+		{
+			Mark() = default;
+			explicit Mark(const Row& a_row) :
+				id(a_row.id), which(a_row.which)
+			{
+				while (which != 0 && !id.empty() && id.back() >= '0' && id.back() <= '9') {
+					id.pop_back();  // only its place in the list
+				}
+			}
+
+			std::string   id;
+			std::uint64_t which = 0;
+
+			friend bool operator==(const Mark&, const Mark&) = default;
+		};
 		struct Place
 		{
 			Page             page = Page::kMain;
@@ -594,6 +626,16 @@ namespace MenuModel
 			std::string_view key;         // kOptions: the setting's
 			std::uint32_t    player = 0;  // kModsOf, kPlayer: whose; kRequest: which
 			std::uint64_t    line = 0;    // kChat: the last line shown, by its number; 0: the newest there is
+			std::vector<Mark> seen{};     // the rows focus and top are about
+			std::chrono::steady_clock::time_point quiet{};    // Enter does nothing until then: they are on another row than before
+			std::size_t       opens = 0;        // the row the page comes up on
+			bool              touched = false;  // they have pressed a key, pointed or scrolled here
+		};
+		struct Drawn
+		{
+			std::chrono::steady_clock::time_point since{};
+			std::vector<Mark>                     rows;
+			std::size_t                           top = 0;
 		};
 		struct Editor
 		{
@@ -604,7 +646,124 @@ namespace MenuModel
 			bool        chat = false;   // a line of the chat
 		};
 
-		void Go(Page a_page, std::string_view a_key = {}, std::size_t a_focus = 0) { pages.push_back({ a_page, a_focus, 0, a_key }); }
+		void Go(Page a_page, std::string_view a_key = {}, std::size_t a_focus = 0)
+		{
+			pages.push_back({ a_page, a_focus, 0, a_key });
+			pages.back().opens = a_focus;
+		}
+
+		std::optional<Command> PressOn(Key a_key, const World& a_world)
+		{
+			if (a_key == Key::kClose) {
+				return Command{ Command::Kind::kClose };
+			}
+			if (WaitingForKey()) {  // the key itself comes through Pressed
+				if (a_key == Key::kBack) {
+					waitingFor = {};
+				}
+				return std::nullopt;
+			}
+			if (At() == Page::kChat) {
+				return PressChat(a_key, a_world);
+			}
+			if (editor) {
+				return PressTyping(a_key);
+			}
+			const auto rows = Rows(a_world);
+			auto&      at = pages.back();
+			const auto last = rows.empty() ? 0 : rows.size() - 1;
+			Settle(rows, a_world.now);
+			at.touched = true;
+			if (a_key != Key::kSelect && a_key != Key::kLeft && a_key != Key::kRight) {
+				at.quiet = {};  // they go to a row themselves
+			}
+			switch (a_key) {
+			case Key::kUp:
+				at.focus = at.focus == 0 ? last : at.focus - 1;
+				return std::nullopt;
+			case Key::kDown:
+				at.focus = at.focus == last ? 0 : at.focus + 1;
+				return std::nullopt;
+			case Key::kPageUp:
+				at.focus -= (std::min)(at.focus, ROWS_SHOWN - 1);
+				return std::nullopt;
+			case Key::kPageDown:
+				at.focus = (std::min)(last, at.focus + ROWS_SHOWN - 1);
+				return std::nullopt;
+			case Key::kHome:
+				at.focus = 0;
+				return std::nullopt;
+			case Key::kEnd:
+				at.focus = last;
+				return std::nullopt;
+			case Key::kBack:
+				return Back();
+			case Key::kSelect:
+			case Key::kLeft:
+			case Key::kRight:
+				if (at.focus < rows.size() && rows[at.focus].enabled && a_world.now >= at.quiet) {
+					return Choose(rows[at.focus].id, a_key, a_world);
+				}
+				return std::nullopt;
+			default:
+				return std::nullopt;
+			}
+		}
+
+		// Whether the row at this place on the screen now is the one that was drawn there all through the last half second: a hand
+		// on the mouse is slower than a list that moves. Call after Settle.
+		[[nodiscard]] bool Aimed(std::size_t a_shown, std::chrono::steady_clock::time_point a_now) const
+		{
+			const auto& at = pages.back();
+			for (std::size_t i = 0; i < drawn.size(); ++i) {
+				const bool over = i + 1 < drawn.size() && drawn[i + 1].since + SETTLE <= a_now;
+				const auto row = drawn[i].top + a_shown;
+				if (!over && (row >= drawn[i].rows.size() || drawn[i].rows[row] != at.seen[at.top + a_shown])) {
+					return false;
+				}
+			}
+			return true;
+		}
+
+		// The rows of a page can change while the player looks at them (another player leaves, an ask runs out). They stay on
+		// the row they were on, wherever it is now. One that is gone leaves them on a row that does no harm, never on the one
+		// that moved up into its place, and an Enter meant for it does nothing. Until they touch the page they are on the row it
+		// would come up on now (the first friend, once Steam has said who plays), if that is one of the rows that TakesMark.
+		void Settle(const std::vector<Row>& a_rows, std::chrono::steady_clock::time_point a_now)
+		{
+			auto&             at = pages.back();
+			std::vector<Mark> marks;
+			marks.reserve(a_rows.size());
+			for (const auto& row : a_rows) {
+				marks.emplace_back(row);
+			}
+			if (at.seen.empty()) {  // the page has just come up
+				at.focus = marks.empty() ? 0 : (std::min)(at.focus, marks.size() - 1);
+			} else if (marks != at.seen) {
+				const auto was = at.focus < at.seen.size() ? at.seen[at.focus] : Mark{};
+				const auto now = std::ranges::find(marks, was);
+				if (!at.touched && at.opens < marks.size() && TakesMark(marks[at.opens].id)) {
+					at.focus = at.opens;
+				} else {
+					at.focus = now != marks.end() ? static_cast<std::size_t>(now - marks.begin()) : Harmless(a_rows);
+				}
+				if (at.focus >= marks.size() || marks[at.focus] != was) {
+					at.quiet = a_now + SETTLE;
+				}
+			}
+			at.seen = std::move(marks);
+		}
+
+		// "Back"; on the first page, which has none, the password to type again after a wrong one, else the settings.
+		[[nodiscard]] static std::size_t Harmless(const std::vector<Row>& a_rows)
+		{
+			for (const std::string_view id : { "back", "set:sPassword", "settings" }) {
+				if (const auto it = std::ranges::find(a_rows, id, &Row::id); it != a_rows.end()) {
+					return static_cast<std::size_t>(it - a_rows.begin());
+				}
+			}
+			return a_rows.empty() ? 0 : a_rows.size() - 1;
+		}
 
 		std::optional<Command> Back()
 		{
@@ -956,7 +1115,7 @@ namespace MenuModel
 					setting(*MenuRows::Find("sPassword"));  // typed here, and joined again below
 				}
 				if (a_world.trying) {
-					add("leave", "menu.stop_trying", "menu.leave.what");
+					add("leave", "menu.stop_trying", "menu.leave.what").which = 1;
 				} else if (a_world.role == Role::kNone) {
 					add("host", "menu.host", "menu.host.what", a_world.inWorld);
 					if (!a_world.inWorld) {
@@ -988,7 +1147,7 @@ namespace MenuModel
 				if (a_world.duelWith != 0) {
 					add("duel:stop", "menu.duel.stop", "menu.duel.stop.what");
 				} else if (const auto asker = std::ranges::find(a_world.others, a_world.duelAsks, &Player::id); a_world.duelAsks != 0 && asker != a_world.others.end()) {
-					rows.push_back({ "duelasked", Text::Get("menu.duel.asked"), asker->name, Text::Get("menu.duel.what"), true, true });
+					rows.push_back({ "duelasked", Text::Get("menu.duel.asked"), asker->name, Text::Get("menu.duel.what"), true, true, a_world.duelAsks });
 				}
 				if (a_world.role == Role::kHost && a_world.welcomed) {
 					add("players", "menu.players", "menu.players.what");
@@ -1007,12 +1166,11 @@ namespace MenuModel
 				add("settings", "menu.settings", "menu.settings.what");
 				add("about", "menu.about", "menu.about.what");
 				add("close", "menu.close");
-				// Below the rest, so an ask that comes or goes while the player is about to press Enter moves no other row; and
-				// the refusal first, where the row that asks was: a key meant for that one never agrees to anything.
+				// Below the rest, so an ask that comes or goes moves no other row; and the refusal first, where the row that asks was.
 				if (a_world.rest.can) {
 					add("rest", "rest.menu", "rest.menu.what");
 				} else if (a_world.rest.answerable) {
-					add("rest_no", a_world.rest.ours ? "rest.stop" : "rest.no", a_world.rest.ours ? "rest.stop.what" : "rest.no.what");
+					add("rest_no", a_world.rest.ours ? "rest.stop" : "rest.no", a_world.rest.ours ? "rest.stop.what" : "rest.no.what").which = a_world.rest.ours ? 1 : 0;
 					if (!a_world.rest.ours) {
 						const auto chosen = [&](Row& a_row, Protocol::RestWord a_word) {
 							if (a_world.rest.word == a_word) {
@@ -1032,7 +1190,7 @@ namespace MenuModel
 				break;
 			case Page::kFriends:
 				for (std::size_t i = 0; i < a_world.friends.size(); ++i) {
-					rows.push_back({ "friend:" + std::to_string(i), a_world.friends[i].name, {}, Text::Get("menu.friend.what"), true, true });
+					rows.push_back({ "friend:" + std::to_string(i), a_world.friends[i].name, {}, Text::Get("menu.friend.what"), true, true, a_world.friends[i].lobby });
 				}
 				add("again", "menu.again");
 				add("back", "menu.back");
@@ -1067,7 +1225,7 @@ namespace MenuModel
 						add("duel:yes", "menu.duel.yes", "menu.duel.what");
 						add("duel:no", "menu.duel.no");
 					} else if (a_world.duelAsked == at.player) {
-						add("duel:stop", "menu.duel.take_back");
+						add("duel:stop", "menu.duel.take_back").which = 1;
 					} else if (a_world.duels) {
 						add("duel:ask", "menu.duel.ask", "menu.duel.what", a_world.duelWith == 0 && a_world.inWorld);
 					}
@@ -1080,7 +1238,7 @@ namespace MenuModel
 				break;
 			case Page::kBans:
 				for (std::size_t i = 0; i < a_world.bans.size(); ++i) {
-					rows.push_back({ "unban:" + std::to_string(i), a_world.bans[i].name, a_world.bans[i].since, Text::Get("menu.unban.what"), true, true });
+					rows.push_back({ "unban:" + std::to_string(i), a_world.bans[i].name, a_world.bans[i].since, Text::Get("menu.unban.what"), true, true, a_world.bans[i].id });
 				}
 				add("back", "menu.back");
 				break;
@@ -1310,6 +1468,8 @@ namespace MenuModel
 
 		KeyName               keyName;
 		std::vector<Place>    pages{ { Page::kMain } };
+		std::vector<Drawn>    drawn;  // what was on the screen in the last half second, oldest first
+		std::optional<std::chrono::steady_clock::time_point> clicked;  // when a click last brought another page
 		std::optional<Editor> editor;
 		std::string_view      waitingFor;  // the key of the setting whose new key is waited for (empty: none)
 	};
