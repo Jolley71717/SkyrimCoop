@@ -175,14 +175,60 @@ namespace QuestRules
 		return !std::ranges::search(text, TAG, [](char a_a, char a_b) { return (a_a >= 'A' && a_a <= 'Z' ? a_a + ('a' - 'A') : a_a) == a_b; }).empty();
 	}
 
-	// The host's game has its world to say (a_due): its reset goes first, except after a new game started together (a_adds),
-	// whose host adds to what the session has, and sends none.
+	// The host's game has its world to say (a_due): its reset goes first, except where it adds its world to what the
+	// session has (a_adds: AddsWorld), and sends none.
 	[[nodiscard]] constexpr bool ResetDue(bool a_host, bool a_due, bool a_adds) { return a_host && a_due && !a_adds; }
 	// Until that reset is back (a_out: those on their way) what the others are heard to have done was in the world before.
 	[[nodiscard]] constexpr bool AwaitsReset(bool a_host, bool a_due, bool a_adds, std::uint32_t a_out) { return ResetDue(a_host, a_due, a_adds) || (a_host && a_out != 0); }
+	// Whether the host's game adds its world to what the session has: after a new game started together (a_together), and when it
+	// comes back into the session whose connection it lost (a_back) and that has this world (a_has: SessionWorld). The session went
+	// on in that same world, so its friends' stages of the meantime stand, and their games drop nothing.
+	[[nodiscard]] constexpr bool AddsWorld(bool a_host, bool a_together, bool a_back, bool a_has) { return a_host && (a_together || (a_back && a_has)); }
+
+	// The host's game: whether the session has its world as it is now. Only the server's own answer says so: a reset sent may
+	// have gone into a line that was dead already, however long ago.
+	class SessionWorld
+	{
+	public:
+		// A load or a new game, in a session or not: the session does not have this world till it is said and answered.
+		void Loaded()
+		{
+			has = false;
+			due = true;
+		}
+		// Let into a session (a_adds: AddsWorld).
+		void Welcomed(bool a_adds)
+		{
+			out = 0;
+			has = has && a_adds;
+		}
+		void ResetSent()
+		{
+			due = false;
+			++out;
+		}
+		// The server came back with a reset: the last one out, and no load since it went.
+		void ResetBack()
+		{
+			if (out != 0 && --out == 0) {
+				has = !due;
+			}
+		}
+		// Added to the session's, which is of this world.
+		void Added()
+		{
+			has = true;
+			due = false;
+		}
+		[[nodiscard]] bool Has() const { return has; }
+
+	private:
+		bool          has = false;
+		bool          due = false;  // loaded, and no reset sent since
+		std::uint32_t out = 0;      // resets the server has not come back with
+	};
 	// Whether a friend's reward or quest start heard now is of a world that is gone: heard while the host's reset is not back
-	// (a_awaits), and the host's world did change (a_changed: a load, a new game). A host back after a lost connection sends
-	// its reset too, and its world is the one its friends play on in: what they were given there is kept.
+	// (a_awaits), and the host's world did change (a_changed: a load, a new game).
 	[[nodiscard]] constexpr bool OfAWorldGone(bool a_awaits, bool a_changed) { return a_awaits && a_changed; }
 
 	// Whether a quest runs once: marked so, or started with the game and not one that sets its stages again.

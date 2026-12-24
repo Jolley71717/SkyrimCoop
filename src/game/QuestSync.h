@@ -42,8 +42,9 @@ namespace QuestSync
 	// The session let us in as a_playerId (the host's game when a_host): what this game knew of the session's quests
 	// is forgotten; the host's game says its world's quests next,
 	// in the place of the session's; or added to them when a_joins: it comes into a new game it started together with the
-	// others, whose games have said what they did in it already.
-	void Welcomed(std::uint32_t a_playerId, bool a_host, bool a_joins = false);
+	// others, whose games have said what they did in it already; or when it is a_back in the session whose connection it
+	// lost, in the world it left it in (QuestRules::AddsWorld).
+	void Welcomed(std::uint32_t a_playerId, bool a_host, bool a_joins = false, bool a_back = false);
 
 	// Once a tick while in a session and let in: reports what is new here, makes the session's word where this game is
 	// behind, and says the host's world or asks for the session's word again after a load.
@@ -106,7 +107,7 @@ namespace QuestSync
 	[[nodiscard]] bool HostsWorld();
 	// The host's game: its world is new (its welcome, a load) and the session does not know it yet: ResetDue until its reset is
 	// sent (this frame's or the next's QuestSync::Frame), AwaitsReset until that came back too. What others did, heard until
-	// then, they did in the world before. Neither after a new game started together: the session's world is that one already.
+	// then, they did in the world before. Neither after a new game started together, nor back after a lost connection in the same world: the session's world is that one already.
 	[[nodiscard]] bool ResetDue();
 	[[nodiscard]] bool AwaitsReset();
 	// Whether a friend is near our player, or was a moment ago (as a stage that moves the player is judged).

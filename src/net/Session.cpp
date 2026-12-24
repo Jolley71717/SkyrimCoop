@@ -515,7 +515,7 @@ namespace Session
 			Shots::Started(playerId);
 			WorldRecord::Welcomed(playerId == hostId);  // the host's world's doors and traps from before are told
 			WorldObjects::Welcomed(playerId);  // the session's doors follow the welcome
-			QuestSync::Welcomed(playerId, playerId == hostId, a_joins);  // ... and its quests (the host's game says its own)
+			QuestSync::Welcomed(playerId, playerId == hostId, a_joins, a_back);  // ... and its quests (the host's game says its own)
 			QuestRewards::Welcomed(playerId);  // ... and its quest rewards: none from before is said or given
 			WorldClock::Welcomed(playerId);  // ... and its clock: lined up afresh with the owner's
 			Conversations::Welcomed(playerId);  // ... and its conversations: a talk under way is said again

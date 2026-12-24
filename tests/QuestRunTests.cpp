@@ -378,6 +378,168 @@ TEST("quest keeper: each start is a new run, never numbered twice, fresh for a r
 	CHECK(QuestRunRules::FillOf(4, 0x00012345) == Ref(4, 0x00012345));
 }
 
+TEST("quest keeper: back after a lost connection, a run goes on under its number, a job that ended meanwhile is over first, and one begun since is fresh")
+{
+	QuestRunRules::Keeper keeper;
+	QuestRuns             session;
+	const auto            say = [&](const QuestRun& a_run) { return session.Report(a_run); };
+	for (const auto id : { 0x20u, 0x21u, 0x22u, 0x23u }) {
+		(void)say(keeper.Started(id, true));
+	}
+	(void)say(keeper.Started(0x10, false));
+	CHECK(keeper.Stopped(0x23, T0));  // its stop is held, and never said
+	keeper.Lost();
+	keeper.Clear();
+	keeper.StoppedMeanwhile(0x21);  // ended, and begun again since
+	keeper.StoppedMeanwhile(0x99);
+	const auto runs = [](std::uint32_t a_id) { return a_id != 0x22; };  // ended with no event of it heard
+	CHECK(!keeper.OfARunOver(0x20));
+	CHECK(keeper.OfARunOver(0x21));  // the session's word on it comes before our stop is heard
+
+	const auto over = keeper.OverMeanwhile(runs);
+	REQUIRE(over.size() == 3u);
+	CHECK(over[0] == Stop(0x21, 2));
+	CHECK(over[1] == Stop(0x22, 3));
+	CHECK(over[2] == Stop(0x23, 4));
+	for (const auto& stop : over) {
+		const auto took = say(stop);
+		CHECK(took.take == QuestRuns::Take::kNews);
+		CHECK(took.forget);
+	}
+	const auto same = keeper.Started(0x20, true, false);
+	CHECK(same.run == 1);
+	CHECK(same.flags == QuestRun::kFresh);  // its start may have been lost; it says nothing of a run the server has
+	CHECK(!say(same).forget);  // what the friends did of it meanwhile stays
+	const auto shared = keeper.Started(0x10, false, false);
+	CHECK(shared.run == 5);
+	CHECK(say(shared).take == QuestRuns::Take::kSame);
+	const auto again = keeper.Started(0x21, true, false);
+	CHECK(again.run == 6);
+	CHECK(again.flags == QuestRun::kFresh);
+	CHECK(say(again).take == QuestRuns::Take::kNews);
+	const auto fresh = keeper.Started(0x24, true, false);
+	CHECK(fresh.run == 7);
+	CHECK(fresh.flags == QuestRun::kFresh);
+	CHECK(session.Stopped(0x22));
+	CHECK(!session.Stopped(0x21));
+	keeper.Said();
+	CHECK(keeper.Started(0x25, true, false).flags == 0);  // said late, with what mods add: not begun afresh
+	CHECK(keeper.Started(0x10, false, false).run == 9);   // ... and never again under a number of before
+
+	// Too much went on to have heard it all: no job is taken for the one it was.
+	keeper.Lost();
+	keeper.Clear();
+	keeper.AnyStoppedMeanwhile();
+	CHECK(keeper.OfARunOver(0x20));
+	CHECK(keeper.Started(0x20, true, false).run == 10);
+
+	// Another world: nothing of the runs before.
+	keeper.Lost();
+	keeper.Clear();
+	keeper.Forsake();
+	CHECK(keeper.OverMeanwhile(runs).empty());
+	const auto world = keeper.Started(0x20, true, false);
+	CHECK(world.run == 11);
+	CHECK(world.flags == 0);
+}
+
+TEST("quest keeper: what the host said into a dead line counts as unsaid: a job that ended then is said over once back, and one begun again since is another run")
+{
+	// true: the session's runs are heard after the host's snapshot went out
+	for (const bool late : { false, true }) {
+		QuestRunRules::Keeper keeper;
+		QuestRuns             session;
+		const auto            say = [&](const QuestRun& a_run) { return session.Report(a_run); };
+		(void)say(keeper.Started(0x20, true));
+		(void)say(keeper.Started(0x21, true));
+		(void)say(keeper.Started(0x22, true));
+		// The line is dead: none of this reaches the server.
+		for (const auto id : { 0x20u, 0x21u }) {
+			CHECK(keeper.Stopped(id, T0));
+		}
+		CHECK(keeper.StopsDue(T0 + QuestRunRules::STOP_LINGER).size() == 2u);
+		CHECK(keeper.Started(0x21, true).run == 4u);
+		CHECK(keeper.Started(0x23, true).run == 5u);
+		keeper.Lost();
+		keeper.Clear();
+
+		const auto hear = [&] {
+			for (const auto& run : session.Live()) {
+				keeper.SessionHas(run.questId, run.run);
+			}
+		};
+		const auto book = session.Live();
+		if (!late) {
+			hear();
+			CHECK(keeper.OfARunOver(0x21));  // the host makes none of the old run's stages in the new one
+		}
+		CHECK(keeper.OfARunOver(0x20));
+		CHECK(!keeper.OfARunOver(0x22));
+		std::set<std::uint32_t> forgotten;
+		const auto              tell = [&](const QuestRun& a_run) {
+			if (say(a_run).forget) {
+				forgotten.insert(a_run.questId);
+			}
+		};
+		std::ranges::for_each(keeper.OverMeanwhile([](std::uint32_t a_id) { return a_id != 0x20; }), tell);
+		for (const auto id : { 0x21u, 0x22u, 0x23u }) {
+			tell(keeper.Started(id, true, false));
+		}
+		keeper.Said();
+		if (late) {
+			for (const auto& run : book) {
+				keeper.SessionHas(run.questId, run.run);
+			}
+			CHECK(keeper.OfARunOver(0x21));
+		}
+		std::ranges::for_each(keeper.Owed(), tell);
+		CHECK(keeper.Owed().empty());
+		CHECK(session.Stopped(0x20));
+		CHECK((forgotten.contains(0x20) && forgotten.contains(0x21)));
+		CHECK(!forgotten.contains(0x22));  // what the friends did of it stays
+		const auto on = session.Live();
+		REQUIRE(on.size() == 3u);
+		CHECK((on[0].questId == 0x21 && on[0].run == 4));
+		CHECK((on[1].questId == 0x22 && on[1].run == 3));
+		CHECK((on[2].questId == 0x23 && on[2].run == 5));
+		// Asked for again later, the session's word is of the runs that are on.
+		hear();
+		CHECK(!keeper.OfARunOver(0x21));
+		CHECK(keeper.Owed().empty());
+	}
+}
+
+TEST("quest keeper: a session's run our game had already ended is said over, heard before its snapshot or only after it")
+{
+	for (const bool late : { false, true }) {
+		QuestRunRules::Keeper keeper;
+		QuestRuns             session;
+		(void)session.Report(keeper.Started(0x20, true));
+		CHECK(keeper.Stopped(0x20, T0));
+		(void)keeper.StopsDue(T0 + QuestRunRules::STOP_LINGER);
+		(void)keeper.Started(0x20, true);  // begun again and over again: the session knows of neither
+		keeper.Lost();
+		keeper.Clear();
+		if (!late) {
+			keeper.SessionHas(0x20, 1);
+		}
+		for (const auto& stop : keeper.OverMeanwhile([](std::uint32_t) { return false; })) {
+			(void)session.Report(stop);
+		}
+		keeper.Said();
+		CHECK(session.Stopped(0x20) == !late);
+		if (late) {
+			keeper.SessionHas(0x20, 1);
+		}
+		const auto owed = keeper.Owed();
+		REQUIRE(owed.size() == (late ? 1u : 0u));
+		if (late) {
+			CHECK(session.Report(owed[0]).forget);
+		}
+		CHECK(session.Stopped(0x20));
+	}
+}
+
 TEST("quest keeper: a start begun before its event is one run; a shared quest's stages wait for its run; a run with no start heard is caught")
 {
 	QuestRunRules::Keeper keeper;
