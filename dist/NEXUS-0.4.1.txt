@@ -4,6 +4,6 @@ When a friend's kill move ends, their character glides back into place instead o
 A friend who turns into a werewolf or vampire lord no longer vanishes for a moment, and friends keep their face when you change shape yourself.
 An enemy killed before a friend arrives lies there as the same body for them. If the friend's own save had been there before, it can still differ.
 A quest that picks a random place moves to the host's place when you join, if you haven't begun it yet.
-On a dedicated server, quest progress friends make while the host's connection is lost now stays.
+On a dedicated server, quest progress friends make while the host's connection is lost now stays, unless the host loads a save or starts a new game in that time.
 A small safeguard for a rare crash while the game closes. It waits for the game's own path searches first.
 All known issues are in the GitHub release notes.

@@ -19,7 +19,7 @@ Fixed in 0.4.1:
 - **Friends keep their face.** When you change shape yourself, your friend no longer ends up with another face in your game.
 - **Fallen enemies match.** An enemy killed before a friend arrives now lies there as the same body for them. One exception is below.
 - **The same place for everyone.** Some quests pick a random place long before you meet, like "Hitting the Books" at the College of Winterhold. When you join a friend, a quest you haven't begun yet now moves to the host's place. One you have begun stays as it is.
-- **Quest progress stays on a dedicated server.** If the host's game loses the connection to a separate server on their own PC and comes back, the quest progress friends made in that time stays, for the host and for anyone who joins later.
+- **Quest progress stays on a dedicated server.** If the host's game loses the connection to a separate server on their own PC and comes back, the quest progress friends made in that time stays, for the host and for anyone who joins later. This holds as long as the host doesn't load a save or start a new game before the connection is back.
 - **Closing the game.** A small safeguard for a rare crash while the game closes: the mod now has the game finish its own path searches first, and waits up to a second for them.
 
 Known issues:
@@ -39,10 +39,11 @@ Known issues:
 - **A separate dedicated server on the host's own PC.** If the host's game loses the connection to it, a quest reward that a friend gets from a conversation in that time can still be missing for the host. What friends did in a radiant quest from a mod can be missing too, if that quest is only shared after the host is back. A game hosted from the menu isn't affected.
 - **Elder Scrolls.** If a friend took the scroll in Blackreach (main story) or in the Soul Cairn (Dawnguard), or had finished that part before you joined, you now get your own. We've seen that only with a scripted friend. To be safe, stay with the friend who has the scroll and be beside them when they read it.
 - **Chasing Echoes (Dawnguard).** When one player lets Serana trap part of their soul, the other player no longer gets the curse too. We've seen that only with scripted friends.
-- **Quests that send you to a random place.** A quest you had already begun before you met keeps its own place, so it can still point somewhere else for each of you. It also does if you're in a conversation while the host is already further in that quest. On older game versions, a quest that has picked its place always keeps it.
+- **Quests that send you to a random place.** A quest you had already begun before you met keeps its own place, so it can still point somewhere else for each of you. The same happens if you're in a conversation while the host is already further in that quest. If you took one of a quest's items and put it away before you joined, without starting the quest, it may still move to the host's place. One that either of you starts while you play together should point both of you to the same place; we've seen that only with scripted friends. On older game versions, a quest that has picked its place always keeps it.
 - If the friend who dropped an item leaves before you have saved, you may each have one.
 - **Sitting, sleeping, leaning and working at crafting stations** aren't reliable yet: in the other game your friend or an NPC may stand beside the seat, or stand up again.
 - If someone doesn't answer when you talk to them while they sit down or get up, press again. The game itself does that.
+- **Kill moves.** If a friend's kill move leaves a body far from its place (nearly two metres, or more than half a metre up or down), it can still jump there.
 - **Vampire lords.** When a friend turns into a vampire lord, their robe appears about a second after the rest of them.
 - A dead body can lie in a different place or pose in your friend's game, mostly when it carries certain weapons.
 - On a steep slope, a friend who is paralysed or knocked down can lie somewhere else in your game until they get up.
@@ -63,14 +64,14 @@ Known issues:
 - The mod is made and tested on Skyrim Special Edition 1.7.104 (the current Steam version). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there.
 - Skyrim VR and the GOG and Microsoft Store versions are not supported.
 
-How it was tested: on Skyrim Special Edition 1.7.104. How the features of 0.4.0 were tested is in [its own notes](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.4.0). The automatic tests all pass, and each fix was tried in the real game once:
+How it was tested: on Skyrim Special Edition 1.7.104. How the features of 0.4.0 were tested is in [its own notes](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.4.0). The automatic tests all pass, and each fix was also tried in the real game, as far as the lines below say:
 
-- Kill moves and the change of shape were played with two real games, one of them on a virtual PC. A friend's kill move ended in a glide, where the same move had jumped before. A friend turned into a vampire lord and back, and one of their two bodies was fully visible at each of the 1388 moments we checked. The other player's face was still there after both changes.
+- Kill moves and the change of shape were played with two real games. A friend's kill move ended in a glide, where the same move had jumped before. A friend turned into a vampire lord and back, and one of their two bodies was fully visible at each of the 1388 moments we checked. In an earlier test, before the last part of that fix, the other player's face was still there after both changes.
 - Fallen enemies: three were killed in one game, then a second game joined that had never been there. All three lay there with the same kind, level and look.
-- The quest's place and the host's lost connection were played with one real game and a scripted friend. "Hitting the Books" moved to the host's dungeon. After the host's return, the quest step the friend had done meanwhile was there in the host's game.
+- The quest's place and the host's lost connection were played with one real game and a scripted friend. "Hitting the Books" moved to the host's dungeon. After the host's return, the logs show the host's game taking over the quest step the friend had done meanwhile. We didn't check the quest itself in the game afterwards.
 - Two games closed cleanly with the new safeguard. No path search was running at that moment, so we haven't seen it wait for one yet.
 
-Not seen in a game yet: a werewolf with this fix, an enemy or follower gliding back after a kill move, a quest you have begun keeping its place, and a friend who joins after the host's connection came back. These rest on automatic tests or on reading the code.
+Among what we haven't seen in a game yet: a werewolf with this fix, RaceMenu looks on a friend's old body while they change shape, an enemy or follower gliding back after a kill move, a glide on a slope, a quest you have begun keeping its place, the state of the quest in the host's game after the connection came back, a friend who joins after that, and an enemy that was met, killed and brought back by its place. These rest on automatic tests or on reading the code.
 
 Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach the bug report file (F1 > About > Write a bug report). Read it before you post it.
 
