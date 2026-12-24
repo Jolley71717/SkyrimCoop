@@ -64,6 +64,14 @@ TEST("go to: every reason has its text")
 	CHECK(GoRules::WhyText(Why::kNone).empty());
 }
 
+TEST("go to: a world lets a player fast travel unless it says no, an interior only when it says yes")
+{
+	CHECK(!GoRules::Travels(true, false, false));  // an ordinary interior
+	CHECK(GoRules::Travels(true, true, false));
+	CHECK(GoRules::Travels(false, false, false));
+	CHECK(!GoRules::Travels(false, false, true));  // Sovngarde
+}
+
 TEST("go to: there is a way out where fast travel is, and through doors that lead there")
 {
 	CHECK(Out(TAMRIEL, {}));

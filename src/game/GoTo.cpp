@@ -47,6 +47,9 @@ namespace GoTo
 		};
 		std::map<std::uint32_t, Looked> looked;  // by friend, for a second: the menu asks every frame
 
+		std::uint64_t             searches = 0;     // for a way out
+		std::chrono::microseconds longestSearch{};
+
 		void Show(const std::string& a_text)
 		{
 			RE::SendHUDMessage::ShowHUDMessage(a_text.c_str());
@@ -112,15 +115,15 @@ namespace GoTo
 			return to != Place{} ? std::optional{ to } : std::nullopt;
 		}
 
-		// Whether the game's data lets a player fast travel from there (TravelTogether asks the same of a trip's start).
+		// Whether the game's data lets a player fast travel from there (an interior: +2BF7B0, 1.5.97 +266200).
 		bool TravelFrom(const Place& a_place)
 		{
 			if (a_place.cell != 0) {
 				const auto cell = RE::TESForm::LookupByID<RE::TESObjectCELL>(a_place.cell);
-				return cell && cell->cellFlags.none(RE::TESObjectCELL::Flag::kCanTravelFromHere);
+				return cell && GoRules::Travels(true, cell->cellFlags.any(RE::TESObjectCELL::Flag::kCanTravelFromHere), false);
 			}
 			const auto world = RE::TESForm::LookupByID<RE::TESWorldSpace>(a_place.world);
-			return world && world->flags.none(RE::TESWorldSpace::Flag::kCantFastTravel);
+			return world && GoRules::Travels(false, false, world->flags.any(RE::TESWorldSpace::Flag::kCantFastTravel));
 		}
 
 		bool Jailed(const Protocol::PlayerState& a_state)
@@ -160,7 +163,20 @@ namespace GoTo
 				}
 				return out;
 			};
-			return Jailed(a_state) || !GoRules::WayOut(from, TravelFrom, next);
+			const auto  began = Clock::now();
+			std::size_t places = 0;
+			const bool  closed = Jailed(a_state) || !GoRules::WayOut(from, [&](const Place& a_place) {
+				++places;
+				return TravelFrom(a_place);
+			}, next);
+			const auto took = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - began);
+			++searches;
+			if (took > longestSearch) {
+				longestSearch = took;
+				logs::info("GoTo: the longest search for a way out so far: {} us, {} places, from cell {:08X} world {:08X}, closed={}", took.count(), places, a_state.cell,
+					a_state.worldspace, closed ? 1 : 0);
+			}
+			return closed;
 		}
 
 		std::optional<RemotePlayers::Friend> Find(std::uint32_t a_playerId)
@@ -283,8 +299,8 @@ namespace GoTo
 			for (const auto& [place, there] : Doors()) {
 				count += there.size();
 			}
-			auto line = std::format("went={} waited={} cooldown={}s unreachable:{} | refused:{} | doors={} places={} | last={}", went, waited, cooldown.SecondsLeft(Clock::now()),
-				list(unreachable, GoRules::WhyName), list(refused, BringRules::AnswerName), count, Doors().size(), last);
+			auto line = std::format("went={} waited={} cooldown={}s unreachable:{} | refused:{} | doors={} places={} searches={} longest={}us | last={}", went, waited, cooldown.SecondsLeft(Clock::now()),
+				list(unreachable, GoRules::WhyName), list(refused, BringRules::AnswerName), count, Doors().size(), searches, longestSearch.count(), last);
 			for (const auto& one : RemotePlayers::Friends()) {
 				line += std::format(" | friend={} reach={} closed={}", one.id, GoRules::WhyName(GoRules::Reach(Read(one))), ClosedIn(one.id) ? 1 : 0);
 				if (one.state) {

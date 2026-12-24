@@ -87,6 +87,13 @@ namespace GoRules
 		auto operator<=>(const Place&) const = default;
 	};
 
+	// Whether the game lets a player fast travel from a place. The two flags read opposite ways: a world allows it unless it
+	// says no (a_worldCant), an interior only when it says yes (a_cellCan), which hardly any does.
+	[[nodiscard]] constexpr bool Travels(bool a_interior, bool a_cellCan, bool a_worldCant)
+	{
+		return a_interior ? a_cellCan : !a_worldCant;
+	}
+
 	// So many places looked at with no end: a dungeon that big is taken to have a way out.
 	inline constexpr std::size_t MOST_PLACES = 256;
 

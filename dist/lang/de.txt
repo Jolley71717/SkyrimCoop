@@ -321,7 +321,7 @@ go.wait = Du kannst in {seconds} s wieder zu einem Freund gehen.
 go.cant_you = Du kannst gerade nicht zu {player} ({why}).
 go.cant_them = {player} ist gerade nicht erreichbar ({why}).
 go.why.away = lädt oder ist in einem Menü
-go.why.opening = noch im Anfang
+go.why.opening = noch im Spielanfang
 go.why.air = in der Luft oder auf einem unbekannten Reittier
 
 rest.menu = Gemeinsam schlafen oder warten
