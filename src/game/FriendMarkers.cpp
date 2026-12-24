@@ -1,5 +1,6 @@
 #include "game/FriendMarkers.h"
 
+#include "game/CameraView.h"
 #include "game/Chat.h"
 #include "game/MarkerRules.h"
 #include "game/Party.h"
@@ -20,6 +21,7 @@ namespace FriendMarkers
 {
 	namespace
 	{
+		using CameraView::Project;
 		using Clock = std::chrono::steady_clock;
 		using AdvanceFn = void (*)(RE::IMenu*, float, std::uint32_t);
 
@@ -355,19 +357,6 @@ namespace FriendMarkers
 		{
 			const auto r = a_movie->GetVisibleFrameRect();
 			return { r.left, r.top, r.right, r.bottom };
-		}
-
-		// a_camera's view of a world point, in 0 to 1 across it (y up). None: behind it or no camera.
-		std::optional<MarkerRules::Point> Project(RE::NiCamera* a_camera, const RE::NiPoint3& a_point)
-		{
-			if (!a_camera) {
-				return std::nullopt;
-			}
-			float x = 0, y = 0, z = 0;
-			if (!a_camera->WorldPtToScreenPt3(a_point, x, y, z, 1e-5f) || z < 0.0f) {
-				return std::nullopt;
-			}
-			return MarkerRules::Point{ x, y };
 		}
 
 		// ---- the HUD: the compass and the names ---------------------------------------------------------------------

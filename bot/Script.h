@@ -68,6 +68,7 @@
 //   release HEX            lets go of it, for another game to run (a hand-over)
 //   died HEX [PLAYER]      that NPC, which the bot runs (claim it first), died in its game, by the bot's hand or that player's
 //                          (0: nobody's) (NpcDeaths); HEX spawn: the last NPC its game made (spawn)
+//   layas HEX OTHER DX DY DZ   that NPC's body lies in its game as OTHER's last heard at rest, that far from it (Bodies)
 //   follower HEX           that NPC is its player's follower (kFollowers: whose each is comes back, printed), run or not
 //   dismiss HEX            and no longer
 //   talk HEX               talks with that NPC (Talk on, again every 2 s)
@@ -227,6 +228,7 @@ namespace BotScript
 		kClaim,
 		kRelease,
 		kDied,
+		kLayAs,
 		kFollower,
 		kDismiss,
 		kTalk,
@@ -629,6 +631,11 @@ namespace BotScript
 			a.verb = verb == "failquest" ? Verb::kFailQuest : verb == "endquest" ? Verb::kEndQuest : verb == "release" ? Verb::kRelease : verb == "talk" ? Verb::kTalk : Verb::kUntalk;
 			if (n != 1 || !Hex(a_words[1], a.ref)) {
 				return bad(std::format("{} HEX", verb));
+			}
+		} else if (verb == "layas") {
+			a.verb = Verb::kLayAs;
+			if (n != 5 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || a.ref == a.item || !Points(a_words, 3, a.points)) {
+				return bad("layas HEX OTHER DX DY DZ");
 			}
 		} else if (verb == "ping") {
 			a.verb = Verb::kPing;
