@@ -7,7 +7,9 @@
 # quiver as bodies of their own (carries= 2 or more, "at rest, 2x bones"); standing at x 1720 to 2400 here (the hall's floor
 # goes from 1540 to 3076 by the game's data, and `place` looks); the
 # bows and arrows (00013985 HuntingBow, 0003B562 LongBow, 0001397D IronArrow, 0001397F SteelArrow, by the game's data); the
-# crosshair on a weapon by a body naming that body (`pickinfo` was seen to name an actor looked at).
+# crosshair on a weapon by a body naming that body (`pickinfo` was seen to name an actor looked at); `lookat X Y ground`.
+# The hall's only navmesh lies beside it (x -5102 to -374), where there is no floor: people of ours left to walk here were seen to be
+# put there after a while, and to fall. So ours are put back in place right before they die; the friend's are held by its states.
 #   tools\fastlane\fastlane.ps1 bodybow
 # It goes to its own cell (WarehouseBookshelves) and kills five of a village: do not save, load a save after it.
 title an archer's bow and quiver are laid with the body; a weapon nothing is said of is taken where it fell
@@ -61,7 +63,7 @@ place 00013486 2220 1600 13346 270 -- set-up: where the bot will stand them, in 
 place 00013491 2310 1600 13346 270
 place 0003550C 2400 1600 13346 270
 wait 2
-bot friend --x 2130 --y 1600 --radius 0 --seconds 100 --do '7:claim:13491;7.2:claim:13486;7.4:claim:3550C;7.8:keep:13491:1347F;8:keep:13486:13479;8.2:keep:3550C:3550B;18:died:13491;18.2:died:13486;18.4:died:3550C;40:layas:13491:13483:750:0:0;40.2:layas:13486:13482:850:0:0;40.4:layas:3550C:13482:950:0:0'
+bot friend --x 2130 --y 1600 --radius 0 --seconds 110 --do '7:claim:13491;7.2:claim:13486;7.4:claim:3550C;7.8:keep:13491:1347F;8:keep:13486:13479;8.2:keep:3550C:3550B;18:died:13491;18.2:died:13486;18.4:died:3550C;50:layas:13491:13483:750:0:0;50.2:layas:13486:13482:850:0:0;50.4:layas:3550C:13482:950:0:0'
 wait until bot:friend 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
 log FRIEND bot:friend 'welcomed as player ([0-9]+)'
 wait until bot:friend 'owner 00013491 player $FRIEND .ours.' 20
@@ -72,6 +74,8 @@ dev npcs 00013483
 expect reply ' role=run .*dead=0 .* essential=0 ' -- ours
 dev npcs 00013482
 expect reply ' role=run .*dead=0 .* essential=0 '
+place 00013483 1850 1360 13346 90 -- set-up: once more, they may have been moved
+place 00013482 1850 1620 13346 90
 dev console 00013483.kill
 dev console 00013482.kill
 wait 12 -- each is said at rest by then, in no order

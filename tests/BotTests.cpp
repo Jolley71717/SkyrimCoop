@@ -693,6 +693,17 @@ TEST("bot flags: --face keeps a heading whichever way it goes (a strafe); --rela
 	CHECK(Protocol::PackDirection(-0.25f) == 192);
 }
 
+TEST("bot script: with --relative the points of a script are offsets from the bot's place, but layas's, a distance between two bodies, stays")
+{
+	auto parsed = BotScript::Parse("1 goto 0 200 0 100\n2 layas 13491 13483 0 300 -600\n");
+	REQUIRE(parsed.error.empty());
+	REQUIRE(parsed.actions.size() == 2);
+	BotScript::Offset(parsed.actions, { 1000, -2000, 50 });
+	CHECK((parsed.actions[0].points.front() == BotScript::Point{ 1000, -1800, 50 }));
+	REQUIRE(parsed.actions[1].points.size() == 1);
+	CHECK((parsed.actions[1].points.front() == BotScript::Point{ 0, 300, -600 }));
+}
+
 TEST("bot script and flags: its character's level and the XP its combat skills earn")
 {
 	using V = BotScript::Verb;

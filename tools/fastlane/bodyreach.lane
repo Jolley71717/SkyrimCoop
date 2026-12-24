@@ -6,6 +6,8 @@
 # Stand outdoors on flat open ground with nobody near (cow Tamriel -4 -6; its cell has a navmesh by the game's data, about -6430
 # to -6050 high where one comes in). It kills two of a village: do not save, load a save after it.
 # `bodies apart` was seen in no earlier log: a stop at it is not judged unless another lane showed it.
+# If he is laid under the ground, look first whether the navmesh comes within 180 units of where he fell: with none he counts as
+# out of reach in both places, and is laid. That is this lane's spot, not the rule.
 title a body is not laid where nobody could search it
 
 step setup
