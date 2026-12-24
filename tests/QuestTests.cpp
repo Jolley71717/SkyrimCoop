@@ -3003,12 +3003,14 @@ TEST("quests, two games: a friend's reward heard before the host's reset is back
 		Server::Options options;
 		options.hostIdentity = 0x4057;
 		Fixture    f{ options };
+		f.fake->SetLocal(1);  // the host's place is for a game on the server's own PC
 		const auto says = [&](std::uint32_t a_item) {
 			f.fake->Deliver(2, Protocol::Encode(Protocol::QuestReward{ .questId = 0x40, .itemId = a_item, .count = 1 }, MT::kQuestReward));
 		};
 		REQUIRE(f.Join(2, Fixture::MakeHello("Friend", 0x2222)));
 		const auto first = f.Join(1, Fixture::MakeHello("Host", 0x4057));
 		REQUIRE(first);
+		REQUIRE(first->hostId == first->playerId);
 		if (!loads) {
 			f.fake->Drop(1);
 			REQUIRE(f.fake->Settle());
