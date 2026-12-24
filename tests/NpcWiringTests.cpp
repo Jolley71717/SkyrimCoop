@@ -136,3 +136,14 @@ TEST("npc wiring: a call that is gone, or stands in another function, is seen")
 	}
 	CHECK(missing);
 }
+
+TEST("peace wiring: a stand-in's target check lets each of a friend's deeds through: on an NPC, on our player, and an arrow's hit")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
+	CHECK(Body(read("StandInPeace.cpp"), "bool CheckTarget(").contains("Turned(Ask::kTarget,a_this,&a_target,Effects::Applying()||PlayerHits::Applying()||Shots::InImpactOf(a_this))"));
+	CHECK(Body(read("PlayerHits.cpp"), "void Heard(const Protocol::PlayerHits&").contains("Duels::EffectHarms(caster?caster->GetFormID():0,archetype)"));
+	// PlayerHits says so for as long as the engine puts the friend's spell on our player, and no longer.
+	CHECK(Body(read("PlayerHits.cpp"), "void Heard(const Protocol::PlayerHits&").contains("applying=true;constbooltook=target->AddTarget(data);applying=false;"));
+}

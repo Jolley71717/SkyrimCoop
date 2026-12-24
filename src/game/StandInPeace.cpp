@@ -7,6 +7,7 @@
 #include "game/NpcSync.h"
 #include "game/OutOfSight.h"
 #include "game/PeaceRules.h"
+#include "game/PlayerHits.h"
 #include "game/RemotePlayers.h"
 #include "game/Shots.h"
 #include "game/VtableHook.h"
@@ -236,10 +237,12 @@ namespace StandInPeace
 			// A friend's deed, not the stand-in's AI, so let through (PeaceRules::Refused):
 			// - Effects::Applying (thread_local): a friend's effect being put on an NPC we run, their stand-in its caster;
 			//   Character's AddTarget (+6D7B90) asks the caster this before a hostile effect takes hold.
+			// - PlayerHits::Applying (thread_local): the same with a friend's spell being put on our player, in a duel or with
+			//   friendly fire on. Refused, the friend's blows took health and none of their hostile spells did.
 			// - Shots::InImpactOf (thread_local): the hits of a friend's arrow launched here from their stand-in, made in its
 			//   move (slot 0xBE, +8009C0, ID 44204) or its impacts (+7FA910, 44123); each asks its shooter this (+802F40,
 			//   ID 44218) before it makes the hit (+6CD2F0, 38627). Refused, a friend's arrow struck and never hit.
-			if (Turned(Ask::kTarget, a_this, &a_target, Effects::Applying() || Shots::InImpactOf(a_this))) {
+			if (Turned(Ask::kTarget, a_this, &a_target, Effects::Applying() || PlayerHits::Applying() || Shots::InImpactOf(a_this))) {
 				return false;
 			}
 			return originalCheckTarget(a_this, a_target);

@@ -633,8 +633,9 @@ namespace PlayerHits
 				continue;
 			}
 			const bool friends = caster && Allies::IsFriends(caster->GetFormID());
+			const std::int32_t archetype = effect && effect->baseEffect ? static_cast<std::int32_t>(std::to_underlying(effect->baseEffect->GetArchetype())) : EffectRules::kArchNone;
 			const auto verdict = PlayerHitRules::JudgeHeard(fresh, friends, effect && Harmful(effect->baseEffect), Ready(player), fromPlayer,
-				effect && Helps(item, effect->baseEffect), Duels::Harms(caster ? caster->GetFormID() : 0));
+				effect && Helps(item, effect->baseEffect), Duels::EffectHarms(caster ? caster->GetFormID() : 0, archetype));  // a duel's Disarm takes nobody's weapon
 			if (verdict == PlayerHitRules::Heard::kDupe) {
 				counts.dupes.fetch_add(1, std::memory_order_relaxed);
 				continue;
