@@ -1,0 +1,224 @@
+# What is left of a world's doors after the lane record (docs/DESIGN.md, "The world's record"): a door a friend shut in a cell
+# our game has not loaded is dropped as we first come there after the session. A door a friend opens in a cell the game is about
+# to put back stays open. A door unlocked with nobody near stays unlocked when a friend opens it, though the session has it
+# locked. A friend's lock from before our load does not lock a door our save has open. And a door a quest locks while we are away,
+# which a friend unlocks, is unlocked here with a load of ours in between.
+# Our game hosts by itself here (its own port, 7780 unless the ini says another), so the friends go there, not to the lane's
+# server. About ten minutes.
+#   tools\fastlane\fastlane.ps1 recordlate
+# Stand anywhere: the lane jumps to Riverwood's inn and the game's own trap test cell (coc WarehouseTraps, set-up). It writes and
+# loads saves of its own (SkyrimCoopLaneRecordLate and SkyrimCoopLaneRecordLateTwo), and no other. Load a save after it. With
+# Steam on, the game is open to the user's Steam friends while it hosts, as in any hosting.
+title a friend's word on a door in a cell not loaded here: after the session, a reset, a quest's unlock and a load of ours
+
+step setup
+need game
+dev session leave -- alone: nothing below comes from a session
+dev console player.setav health 10000 -- set-up: no trap kills our player
+dev console set gamehour to 12 -- set-up: nobody is getting up or going to bed
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 5
+dev console 000E3A79.setopenstate 0 -- set-up: somebody who lives there may have opened it since we came
+wait 4
+set DOOR 'refs near 3000 door' 'ref=(000E3A79) kind=door open=0 locked=0 [^|]*loaded=1' -- the one plain door of the inn that is always in memory, its cell loaded or not
+dev console $DOOR.setopenstate 1 -- opened, alone
+wait 5
+dev record ref $DOOR
+need reply '^kept=door open=1 .* owed=0 cell=[0-9A-F]{8} '
+set INN 'record ref $DOOR' 'cell=([0-9A-F]{8})'
+dev console coc WarehouseTraps -- set-up: away from the inn
+wait 6
+expect engine 14 3d == 1 60
+dev console pcb -- set-up: the inn is let go of (a cell just left stays in the game's memory, and a word on its doors is made at once)
+wait 3
+dev refs is $DOOR
+need reply 'found=1 here=0 .* open=2 ' -- the door is in memory and not drawn: the inn is gone (engine state; 2 is no open state to read)
+dev console save SkyrimCoopLaneRecordLate
+wait until game 'Co-save: the world.s record written' 15
+wait 5
+
+step owed-after
+need game
+dev session host
+wait until game 'Record: told the session of ' 30
+wait 5
+bot last --server 127.0.0.1:7780 --seconds 15 --do 3:door:$DOOR:close:$INN -- a friend shuts it, and we never come there in this session
+wait until bot:last 'welcomed as player ([0-9]+)' 15
+wait 6
+dev record ref $DOOR
+expect reply '^kept=door open=0 .* owed=1 ' -- it waits for its cell
+expect exit bot:last 0
+dev session leave
+wait 3
+dev console coc RiverwoodSleepingGiantInn -- alone: the inn is as we left it
+wait 6
+expect engine 14 3d == 1 60
+wait 5
+dev record ref $DOOR
+expect reply '^kept=none' -- that session's word is not told in the next one
+dev refs near 3000 door
+expect reply 'ref=$DOOR kind=door open=1 ' -- open, as our own world left it (engine state)
+
+step due
+need game
+wait 3
+dev console load SkyrimCoopLaneRecordLate -- set-up: the save, the door open and our player away from the inn
+wait until game 'Co-save: the world.s record read' 60
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev console set gamedayspassed to 3000 -- years later: the inn is put back as it was made once someone comes in
+wait 3
+dev record ref $DOOR
+need reply '^kept=door open=1 .* owed=0 cell=$INN .* fate=resets'
+dev session host
+wait 8
+bot now --server 127.0.0.1:7780 --seconds 60 --do 3:door:$DOOR:open:$INN -- a friend opens the door our record has open already
+wait until bot:now 'welcomed as player ([0-9]+)' 15
+wait 6
+dev record ref $DOOR
+expect reply '^kept=door open=1 .* owed=1 cell=$INN ' -- newer than the reset to come
+dev console coc RiverwoodSleepingGiantInn
+wait until game 'Record: cell $INN put back as it was made' 20
+expect engine 14 3d == 1 60
+wait 8
+dev refs near 3000 door
+expect reply 'ref=$DOOR kind=door open=1 ' -- open (engine state): made again after the reset
+dev record ref $DOOR
+expect reply '^kept=door open=1 .* owed=0 '
+bot joins --server 127.0.0.1:7780 --seconds 10
+wait until bot:joins 'door $DOOR open 1 by player 0' 15 -- one who joins now hears of it: the server did not forget it
+expect exit bot:joins 0
+expect exit bot:now 0
+dev session leave
+
+step old-lock
+need game
+wait 3
+dev console load SkyrimCoopLaneRecordLate -- set-up: the save, our player away from the inn
+wait until game 'Co-save: the world.s record read' 60
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev session host
+wait until game 'Record: told the session of ' 30
+bot locker --server 127.0.0.1:7780 --seconds 12 --do 3:door:$DOOR:lock:$INN -- a friend's game says the door locked
+wait until bot:locker 'welcomed as player ([0-9]+)' 15
+expect exit bot:locker 0
+dev console coc RiverwoodSleepingGiantInn
+wait 6
+expect engine 14 3d == 1 60
+wait 5
+dev refs is $DOOR
+need reply 'here=1 .* locked=1' -- locked in our world too (engine state)
+dev console coc WarehouseTraps -- away again
+wait 6
+expect engine 14 3d == 1 60
+dev console pcb -- set-up: the inn is let go of (a cell just left stays in the game's memory, and a word on its doors is made at once)
+wait 3
+dev refs is $DOOR
+expect reply 'found=1 here=0 .* open=2 ' -- the door is in memory and not drawn: the inn is gone (engine state; 2 is no open state to read)
+dev console $DOOR.unlock -- unlocked with nobody near, as a quest does it: the session does not hear of it
+wait 3
+dev refs is $DOOR
+need reply 'here=0 .* locked=0' -- it took (engine state)
+bot opens --server 127.0.0.1:7780 --seconds 60 --do 3:door:$DOOR:close:$INN;6:door:$DOOR:open:$INN -- a friend shuts it and opens it: no word of its lock
+wait until bot:opens 'welcomed as player ([0-9]+)' 15
+wait 9
+dev console coc RiverwoodSleepingGiantInn
+wait 6
+expect engine 14 3d == 1 60
+wait 8
+dev refs is $DOOR
+expect reply 'here=1 .* open=1 locked=0' -- open, and unlocked still (engine state): what was said of its lock long ago was not made again
+expect exit bot:opens 0
+dev session leave
+
+step relocked
+need game
+wait 3
+dev console load SkyrimCoopLaneRecordLate -- set-up: the save, the door open and unlocked, our player away from the inn
+wait until game 'Co-save: the world.s record read' 60
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev session host
+wait until game 'Record: told the session of ' 30
+wait 5
+bot locks --server 127.0.0.1:7780 --seconds 75 --do 3:door:$DOOR:lock:$INN -- a friend's game says the door locked
+wait until bot:locks 'welcomed as player ([0-9]+)' 15
+wait 6
+dev record ref $DOOR
+expect reply '^kept=door .*locked=1 .* owed=1 '
+dev console load SkyrimCoopLaneRecordLate -- the same character's older save, while hosting
+wait until game 'Co-save: the world.s record read' 60
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 8
+dev console coc RiverwoodSleepingGiantInn
+wait 6
+expect engine 14 3d == 1 60
+wait 8
+dev refs is $DOOR
+expect reply 'here=1 .* locked=0' -- not locked by a word from before our load (engine state)
+wait until bot:locks 'door $DOOR open [0-9]+ by player [1-9] locked 0' 10 -- and the friend's game is told
+expect exit bot:locks 0
+dev session leave
+
+step friends-word
+need game
+wait 3
+dev console load SkyrimCoopLaneRecordLate -- set-up: the save
+wait until game 'Co-save: the world.s record read' 60
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60
+dev console $DOOR.setopenstate 0
+wait 4
+dev console $DOOR.lock 50
+wait 5
+dev console $DOOR.unlock -- alone: our world remembers it unlocked
+wait 5
+dev record ref $DOOR
+need reply '^kept=door .*locked=0 .* owed=0 cell=$INN '
+dev console coc WarehouseTraps -- set-up: away from the inn
+wait 6
+expect engine 14 3d == 1 60
+dev console pcb -- set-up: the inn is let go of (a cell just left stays in the game's memory, and a word on its doors is made at once)
+wait 3
+dev refs is $DOOR
+expect reply 'found=1 here=0 .* open=2 ' -- the door is in memory and not drawn: the inn is gone (engine state; 2 is no open state to read)
+dev session host
+wait until game 'Record: told the session of ' 30
+wait 5
+dev console $DOOR.lock 50 -- locked while we are away, as a quest may do it: our record does not see it, the inn being let go of
+wait 3
+dev refs is $DOOR
+need reply 'found=1 here=0 .* locked=1' -- the lock took (engine state)
+dev record ref $DOOR
+need reply '^kept=door .*locked=0 .* owed=0 '
+dev console save SkyrimCoopLaneRecordLateTwo
+wait until game 'Co-save: the world.s record written' 15
+wait 5
+bot opener --server 127.0.0.1:7780 --seconds 90 --do 3:door:$DOOR:lock:$INN;6:door:$DOOR:unlock:$INN -- in the friend's world the quest locks it too, and the friend unlocks it
+wait until bot:opener 'welcomed as player ([0-9]+)' 15
+wait 9
+dev console load SkyrimCoopLaneRecordLateTwo -- our save has the lock, and our record says unlocked
+wait until game 'Co-save: the world.s record read' 60
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 8
+dev record ref $DOOR
+expect reply '^kept=door .*locked=0 .* owed=1 ' -- the lock our save has was read as we came in, so the friend's unlock waits for the cell
+dev console coc RiverwoodSleepingGiantInn
+wait 6
+expect engine 14 3d == 1 60
+wait 8
+dev refs near 3000 door
+expect reply 'ref=$DOOR kind=door open=[0-9]+ locked=0 ' -- unlocked here (engine state): the friend's word was not lost to our load
+expect exit bot:opener 0
+dev session leave
