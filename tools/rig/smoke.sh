@@ -236,10 +236,10 @@ unrestored() {
 	for d in $(ls -dt "$1"/skyrim-smoke-*/ 2>/dev/null); do d=${d%/}; [ -e "$d/backup/whole" ] && [ ! -e "$d/restored" ] && { [ ! -e "$d/ini-restored-host" ] || [ ! -e "$d/ini-restored-vm" ]; } && { echo "$d"; return; }; done
 }
 # builds_left <checks folder>: earlier runs whose test build was never taken out: their install records are still live
-# (install.sh undo renames a record)
+# (install.sh undo renames a record). Only a run with the "whole" mark: --restore of an older folder would put its ini files back again.
 builds_left() {
 	local d live; live=$(ls "$STAGE/skyrim-install" 2>/dev/null; vmssh "Get-ChildItem '$VM_DIR' -File -Filter 'vm-record-*.tsv' -ErrorAction SilentlyContinue | ForEach-Object { \$_.Name }" | tr -d '\r')
-	for d in "$1"/skyrim-smoke-*/; do d=${d%/}; [ -s "$d/build-record" ] && [ ! -e "$d/restored" ] && grep -qxE "(host|vm)-record-$(cat "$d/build-record")\.tsv" <<<"$live" && echo "$d"; done
+	for d in "$1"/skyrim-smoke-*/; do d=${d%/}; [ -s "$d/build-record" ] && [ -e "$d/backup/whole" ] && [ ! -e "$d/restored" ] && grep -qxE "(host|vm)-record-$(cat "$d/build-record")\.tsv" <<<"$live" && echo "$d"; done
 }
 
 SMOKE_ENDED=""
@@ -566,8 +566,8 @@ if [ $mode = selftest ]; then
 	mkdir -p "$sd/a/backup"; r=$(accept_ini "$sd/a" >/dev/null; echo $?); : > "$sd/a/backup/whole"
 	o=$(bash "$me" --accept-ini "$sd/a" 2>&1); t "--accept-ini: refused without a whole backup; else both machines are settled, and it says how" "$r $(grep -c 'accepted as they are' <<<"$o") $(cat "$sd/a"/ini-restored-* 2>/dev/null | grep -c 'accepted as they were, not put back')" "2 2 2"
 	t "... named in the stop, in the README and only on the user's word" "$(grep '_rig_stop "an earlier run was' "$me" | grep -v '^	t ' | grep -c 'accept_way "$left"') $(accept_way x | grep -c "ONLY ON THE WORD OF THE HOST'S USER") $(grep -c -- '--accept-ini.*word' "$RIG/README.md")" "1 1 1"
-	mkdir -p "$sd/b/skyrim-smoke-1" "$sd/b/skyrim-smoke-2" "$sd/b/skyrim-smoke-3" "$sd/bs/skyrim-install"; for f in 1 2 3; do echo r$f > "$sd/b/skyrim-smoke-$f/build-record"; done; : > "$sd/bs/skyrim-install/host-record-r1.tsv"; : > "$sd/bs/skyrim-install/host-record-r2.tsv.undone-1"
-	t "a test build never taken out is found on either machine, one undone is not" "$( (STAGE=$sd/bs; VM_DIR=x; vmssh() { printf 'vm-record-r3.tsv\r\n'; }; builds_left "$sd/b") | xargs -n1 basename | tr '\n' ' ')" "skyrim-smoke-1 skyrim-smoke-3 "
+	mkdir -p "$sd/b/skyrim-smoke-1" "$sd/b/skyrim-smoke-2" "$sd/b/skyrim-smoke-3" "$sd/bs/skyrim-install"; for f in 1 2 3 4; do mkdir -p "$sd/b/skyrim-smoke-$f/backup"; echo r$f > "$sd/b/skyrim-smoke-$f/build-record"; [ $f = 4 ] || : > "$sd/b/skyrim-smoke-$f/backup/whole"; done; : > "$sd/bs/skyrim-install/host-record-r1.tsv"; : > "$sd/bs/skyrim-install/host-record-r4.tsv"; : > "$sd/bs/skyrim-install/host-record-r2.tsv.undone-1"
+	t "a test build never taken out is found on either machine, one undone or from before the mark is not" "$( (STAGE=$sd/bs; VM_DIR=x; vmssh() { printf 'vm-record-r3.tsv\r\n'; }; builds_left "$sd/b") | xargs -n1 basename | tr '\n' ' ')" "skyrim-smoke-1 skyrim-smoke-3 "
 	t "... and is a warning at set-up" "$(sed -n '/^if \[ $mode = run/,/^fi/p' "$me" | grep -c 'builds_left "$CHECKS".*warn ')" 1
 	t "the restore's folder has the date in its name" "$(grep -c 'restore-$(date +%Y%m%d-%H%M%S)' "$me")" 2
 	o=$( (fake 13; smoke_backup >/dev/null; echo new > "$HOST_MYGAMES/Saves/Mine.ess"; mode=restore; compare_saves "$A_OUT/backup") 2>&1 )
