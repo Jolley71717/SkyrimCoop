@@ -18,6 +18,8 @@ namespace ActorEngine
 		std::uint32_t                                 said = 0;  // how often the log said so of this one
 	};
 
+	[[nodiscard]] inline EngineDrive::Vec ToVec(const RE::NiPoint3& a_point) { return { a_point.x, a_point.y, a_point.z }; }
+
 	// Hooks Character's ModifyMovementData. False: not hooked, and On() stays false.
 	bool Install();
 

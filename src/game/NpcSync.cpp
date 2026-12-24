@@ -183,6 +183,7 @@ namespace NpcSync
 			std::uint64_t         refused = 0;  // runner's events its graph turned away
 			std::uint64_t         walkRefused = 0;  // the walk's own events (Gait.h) its graph turned away
 			WaterRules::SwimTold  swimTold;         // what its graph has taken of the swims below
+			EngineDrive::HandBack handBack;         // how far a pair's end left it off its place
 			std::uint64_t         swimTaken = 0;    // the engine's swim starts and stops SetSwimming made (Water::SwimPlaced)
 			std::uint64_t         swimRefused = 0;  // ... of those, the actions not performed
 			std::uint64_t         swimNone = 0;     // ... and those the game's data has none for (a cow's: WaterRules::SwimAnswer)
@@ -4330,6 +4331,8 @@ namespace NpcSync
 		Gait::Step                          step;
 		GaitDrive::Values                   legs;
 		WaterRules::SwimTold                swimTold;
+		std::optional<EngineDrive::HandBack::Left> left;  // how a pair just left it
+		EngineDrive::HandBack::Shift        place;  // out of a pair it goes to its runner's place in a short while, not in one frame
 		std::vector<NpcRules::Event>        events;
 		bool                                runnerDrawn = false;  // its runner has its weapon, spells or fists out, as drawn now
 		std::size_t                         logLeft = 0;          // its runner's events turned away it may still log
@@ -4356,6 +4359,9 @@ namespace NpcSync
 				if (const auto it = copies.find(byActor->second); it != copies.end() && it->second.actorId == a_actor->GetFormID()) {
 					heldActionsDropped.fetch_add(it->second.actions.Size(), std::memory_order_relaxed);
 					it->second.actions.Clear();
+					if (Pairs::Held(a_actor)) {
+						it->second.handBack.Held();
+					}
 				}
 			}
 			return false;
@@ -4421,6 +4427,13 @@ namespace NpcSync
 			copy.hasDrawn = true;
 			++copy.drawn;
 			swimTold = copy.swimTold;
+			if (!seated) {
+				place = copy.handBack.Next(ActorEngine::ToVec(a_actor->GetPosition()), a_actor->GetAngleZ(), { sample->state.x, sample->state.y, sample->state.z }, sample->state.heading, now);
+				left = copy.handBack.Took();
+			}
+		}
+		if (left) {
+			Pairs::NoteHandBack(a_actor, *left);
 		}
 		if (seated) {
 			RemotePlayers::DriveLegs(a_actor, { step.speed, step.direction });
@@ -4430,15 +4443,16 @@ namespace NpcSync
 		}
 		// Its AI does not run: where its runner has it, turned its way (a flyer pitched too, and a swimmer under water),
 		// its legs its runner's.
-		a_actor->SetPosition({ sample->state.x, sample->state.y, sample->state.z }, true);
+		a_actor->SetPosition({ sample->state.x + place.off.x, sample->state.y + place.off.y, sample->state.z + place.off.z }, true);  // engine-direct: its AI is held, so no step of the engine's moves it; this is the game's own placing, +6770A0
 		ActorEngine::NotePlaced(a_actor);
+		const float heading = sample->state.heading + place.turn;
 		// Its pitch is set every frame (Gait::CopyPitch: a flyer's, a diver's, else level), so a dragon that lands or a
 		// swimmer taken out of the water from under it is level at once.
 		const float pitch = Gait::CopyPitch(sample->state);
 		if (pitch != 0.0f) {
-			a_actor->SetAngle({ pitch, 0.0f, sample->state.heading });
+			a_actor->SetAngle({ pitch, 0.0f, heading });  // engine-direct: the same, turned; placed as above, +6770A0
 		} else {
-			a_actor->SetHeading(sample->state.heading);
+			a_actor->SetHeading(heading);
 			a_actor->data.angle.x = 0.0f;
 		}
 		RemotePlayers::ShowMoves(a_actor, Gait::Bits(step, sample->state));
