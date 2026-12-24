@@ -91,6 +91,7 @@ TEST("quest gifts: a friend's is given once its stage was made here, and once on
 	CHECK(Judge(waiting[0], { .shared = true }) == Next::kWait);  // its stage is held here
 	CHECK(Judge(waiting[0], {}) == Next::kWait);                   // not shared yet: known later
 	book.StageHad(RAZOR_QUEST, 90);
+	REQUIRE(book.Waiting().size() == 1);
 	CHECK(!book.Waiting()[0].due);
 	book.StageHad(RAZOR_QUEST, 100);
 	waiting = book.Waiting();
@@ -355,7 +356,7 @@ TEST("quest gifts: several of a thing in one run are one gift of so many, before
 		CHECK(book.Ours(*whole));
 		say.Add(*whole, T0 + i * 100ms + MORE_WAIT);
 	}
-	CHECK(book.All().size() == 1);
+	REQUIRE(book.All().size() == 1);
 	CHECK(book.All()[0].gift.count == 6);
 	CHECK(say.Take(T0 + MORE_WAIT).empty());  // more of it came meanwhile
 	const auto said = say.Take(T0 + 200ms + MORE_WAIT);
@@ -412,7 +413,7 @@ TEST("quest gifts: the messages come back as they went, and no wrong one is read
 	}
 	const auto batches = Protocol::GiftBatches(many, MT::kRemoteQuestGifts, 0, true);
 	REQUIRE(batches.size() == 2);
-	CHECK(Protocol::DecodeQuestGifts(batches[1])->gifts.size() == 1);
+	CHECK(MUST(Protocol::DecodeQuestGifts(batches[1])).gifts.size() == 1);
 	CHECK(Protocol::GiftBatches({}, MT::kQuestGifts, 0, false).empty());
 }
 
@@ -444,6 +445,7 @@ TEST("quest gifts: the session's book keeps the first word on each, within its r
 	auto again = Razor();
 	again.giver = 0;
 	CHECK(book.Report({ again }).news.empty());
+	REQUIRE(book.All().size() == 1);
 	CHECK(book.All()[0].giver == ALTAR);
 	CHECK(book.Report({ { .questId = 0x40, .itemId = 0xFF000001 } }).news.empty());  // a runtime form is no other game's
 	took = book.Report({ { .questId = 0x40, .itemId = 1 }, { .questId = 0x40, .itemId = 2 } });
