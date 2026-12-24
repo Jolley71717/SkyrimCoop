@@ -964,9 +964,9 @@ namespace QuestSync
 			facts.moves = StartUpMoves(a_quest);
 			const auto plan = PlanOf(a_quest, follower.Fills(id));
 			facts.startable = plan.CanStart() && std::ranges::all_of(a_apart, [&](const QuestRunRules::LocHere& a_l) {
-				return std::ranges::any_of(plan.steps, [&](const QuestRunRules::PlanStep& a_s) { return a_s.aliasId == a_l.aliasId && a_s.way == QuestRunRules::Way::kLoc; }) &&
-				       !TakenElsewhere(a_quest, a_l);
+				return std::ranges::any_of(plan.steps, [&](const QuestRunRules::PlanStep& a_s) { return a_s.aliasId == a_l.aliasId && a_s.way == QuestRunRules::Way::kLoc; });
 			});
+			facts.taken = std::ranges::any_of(a_apart, [&](const QuestRunRules::LocHere& a_l) { return TakenElsewhere(a_quest, a_l); });
 			facts.timed = TimedUpdate(a_quest);
 			return facts;
 		}
@@ -2897,9 +2897,10 @@ namespace QuestSync
 							cls == Class::kRadiant ? " (a radiant job: every game does this one, with this game's targets)" : "");
 					}
 				} else if (!host) {
-					const bool forRun = follower.PhaseOf(event.quest).has_value();
+					// restartOpen still has a quest Reopen started: this queue is read before Reopen sees it run
+					const bool ask = QuestRunRules::OursToAsk(follower.PhaseOf(event.quest), restartOpen.contains(event.quest));
 					follower.StartedHere(event.quest);  // one this game started on its own is its own (not left over)
-					if (!forRun && quest) {
+					if (ask && quest) {
 						AskHost(a_send, quest, now);
 					}
 				}

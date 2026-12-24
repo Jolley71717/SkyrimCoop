@@ -1507,6 +1507,7 @@ namespace QuestRunRules
 		bool leansOn = false;     // another quest that runs fills an alias from it
 		bool moves = false;       // its start-up stage moves the player
 		bool startable = false;   // a start with the host's fills can be made, every location apart given
+		bool taken = false;       // another quest keeps a location apart, and the alias takes no reserved one
 		std::optional<bool> timed;  // a script of it or its aliases waits for a timed update; none: not told in this game
 	};
 
@@ -1528,17 +1529,19 @@ namespace QuestRunRules
 		kLeansOn,
 		kMoves,
 		kNoStart,
+		kTaken,
 		kTimed,
 		kTimedUnread,
 		kStartedHere,  // it runs as this game started it for the host's run: the host's location changed since
 		kMayNot,       // a start of it is refused here now (QuestSync's MayTouch)
 	};
 
-	// Whether a reason only puts it off: what it says is no part of the quest, and passes. Every other one leaves the quest
+	// Whether a reason only puts it off: it says nothing of what was done in the quest here, and passes. Every other one leaves the quest
 	// alone for as long as the game runs (Restarts).
 	[[nodiscard]] constexpr bool PutsOff(Left a_left)
 	{
-		return a_left == Left::kTalk || a_left == Left::kOtherScene || a_left == Left::kStagesUnread || a_left == Left::kStartedHere || a_left == Left::kMayNot;
+		return a_left == Left::kTalk || a_left == Left::kOtherScene || a_left == Left::kStagesUnread || a_left == Left::kNoStart || a_left == Left::kTaken ||
+		       a_left == Left::kStartedHere || a_left == Left::kMayNot;
 	}
 
 	[[nodiscard]] constexpr Left JudgeRestart(const RestartFacts& a_f)
@@ -1570,9 +1573,6 @@ namespace QuestRunRules
 		if (a_f.moves) {
 			return Left::kMoves;
 		}
-		if (!a_f.startable) {
-			return Left::kNoStart;
-		}
 		if (!a_f.timed) {
 			return Left::kTimedUnread;
 		}
@@ -1585,6 +1585,12 @@ namespace QuestRunRules
 		// what only puts it off comes last: it hides no reason that lasts
 		if (!a_f.stagesRead) {
 			return Left::kStagesUnread;
+		}
+		if (!a_f.startable) {
+			return Left::kNoStart;
+		}
+		if (a_f.taken) {
+			return Left::kTaken;
 		}
 		if (a_f.otherScene) {
 			return Left::kOtherScene;
@@ -1631,6 +1637,8 @@ namespace QuestRunRules
 			return "its start moves the player";
 		case Left::kNoStart:
 			return "it can't be started with what the host's holds";
+		case Left::kTaken:
+			return "another quest keeps the host's location here";
 		case Left::kTimed:
 			return "a script of it waits for a timed update";
 		case Left::kTimedUnread:
@@ -1676,6 +1684,13 @@ namespace QuestRunRules
 		kOver,   // it runs (or is ended, or gone): nothing is owed
 		kStart,  // no start of the host's is coming: started with this game's own picks
 	};
+
+	// Whether a quest that started in a friend's game is our player's own start, which the host's game is asked to make too: not
+	// one started for a run (a_phase), nor one that only runs again after its stop for the host's location (a_open).
+	[[nodiscard]] constexpr bool OursToAsk(std::optional<Phase> a_phase, bool a_open)
+	{
+		return !a_phase && !a_open;
+	}
 
 	// a_phase: where the follower stands with a run of it, if there is one. a_mayCome: this game is a friend in a session, so
 	// the word on a run may still come. a_waited: since it was stopped (or the save it was stopped in was loaded).

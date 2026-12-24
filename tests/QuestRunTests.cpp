@@ -1539,6 +1539,8 @@ TEST("quest runs: a shared quest in another place is started again only while no
 	CHECK(with([](RestartFacts& f) { f.leansOn = true; }) == Left::kLeansOn);
 	CHECK(with([](RestartFacts& f) { f.moves = true; }) == Left::kMoves);
 	CHECK(with([](RestartFacts& f) { f.startable = false; }) == Left::kNoStart);
+	CHECK(with([](RestartFacts& f) { f.taken = true; }) == Left::kTaken);
+	CHECK(with([](RestartFacts& f) { f.startable = false, f.timed = true; }) == Left::kTimed);
 	CHECK(with([](RestartFacts& f) { f.timed = true; }) == Left::kTimed);
 	CHECK(with([](RestartFacts& f) { f.timed.reset(); }) == Left::kTimedUnread);  // not told is not "none"
 	// what lasts is said before what passes: a talk hides no reason that holds after it
@@ -1635,7 +1637,7 @@ TEST("quest runs: a shared quest left alone once stays so when the reason passes
 
 	for (int i = 0; i <= static_cast<int>(Left::kMayNot); ++i) {
 		const auto left = static_cast<Left>(i);
-		CHECK(QuestRunRules::PutsOff(left) == (left == Left::kTalk || left == Left::kOtherScene || left == Left::kStagesUnread || left == Left::kStartedHere || left == Left::kMayNot));
+		CHECK(QuestRunRules::PutsOff(left) == (left == Left::kTalk || left == Left::kOtherScene || left == Left::kStagesUnread || left == Left::kNoStart || left == Left::kTaken || left == Left::kStartedHere || left == Left::kMayNot));
 	}
 }
 
@@ -1675,6 +1677,15 @@ TEST("quest runs: a shared quest stopped for the host's place never stays stoppe
 	here.ended = true;
 	CHECK(JudgeOpen(here, std::nullopt, false, 0s) == Open::kOver);
 	CHECK(JudgeOpen({}, std::nullopt, false, 0s) == Open::kOver);  // the quest is gone
+}
+
+TEST("quest runs: a quest that only runs again after its stop is no start of our player's to ask the host for")
+{
+	using QuestRunRules::OursToAsk;
+	CHECK(OursToAsk(std::nullopt, false));
+	CHECK(!OursToAsk(std::nullopt, true));  // the host's world would start a quest nobody began, with our picks
+	CHECK(!OursToAsk(QuestRunRules::Phase::kStarting, false));
+	CHECK(!OursToAsk(QuestRunRules::Phase::kGaveUp, true));
 }
 
 TEST("quest follower: a quest stopped for the host's place is started only once its stop is done")
