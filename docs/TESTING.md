@@ -1,12 +1,12 @@
 # Testing
 
-Testing rules 2. The same file is in SkyrimCoop and F4Multiplayer. Whoever changes a rule raises the number, after the others have agreed. *Planned* marks what does not exist yet, *unconfirmed* what was not found in the code.
+Testing rules 2. The same file is meant for SkyrimCoop and F4Multiplayer (F4Multiplayer's copy is *planned*). Whoever changes a rule raises the number, after the others have agreed. *Planned* marks what does not exist yet, *unconfirmed* what was not found in the code.
 
 On one day 111 of 139 results that were not a plain pass were the test's own fault or could not be explained. So prove as much as possible without the game, and prove the scene before judging the mod.
 
 ## 1. Which test
 
-First ask what the change touches. A system it does not touch gets no test of its own: the gate or soak of the release covers it.
+First ask what the change touches. A system it does not touch gets no test of its own: the release covers it, with its gate and its one 30-minute soak ([RELEASING.md](RELEASING.md)).
 
 | Change | Cheapest proof | One real game when | Two real games when |
 |---|---|---|---|
@@ -23,7 +23,7 @@ First ask what the change touches. A system it does not touch gets no test of it
 - Test once. A green check is not repeated on a later build unless the code it covers changed.
 - A timing fault gets a test that forces the order, not many repeats.
 - A test that fails through its own fault is mended or taken out, not run again until it is green.
-- After a change to a release candidate: the gate on the new zip, and only the plans the change touches. More tests, fewer tests, repeats, or holding a release for testing need the maintainer's yes first.
+- After a change to a release candidate: the gate on the new zip, and only the plans the change touches. More tests, fewer tests, repeats, or holding a release for testing need the maintainer's yes. Until that yes comes, these rules hold as they stand.
 - AI paths, detection, the crosshair, kill move animation, getting up, 3D, saving and loading, and anything between two games do not suit 2.2 or 2.3. They need a lane or a rig plan.
 
 *Planned:* a table and a command that prints which tests a range of commits touches.
@@ -103,15 +103,16 @@ The hash: first touch the changed files and build the unchanged code twice. Only
 
 Copy `tools/fastlane/template.lane` (in SkyrimCoop) whole, then change every part. SkyrimCoop's lane reader accepts it (`-Check`); it has not been played. F4Multiplayer's runner has fewer lines and other dev commands: keep the parts, change the words.
 
-- `scene:` lines stand right before the action they serve, and again after anything that can move somebody. In the step named `setup` a failure ends the lane as NOT JUDGED (exit 4). In other steps a failed `expect` counts as FAIL today; *planned:* the labels decide in every step, as the next two points say.
-- `happened:` stands before `check:`. "Took nothing" means nothing until the same blow took something. An aimed cast or shot needs a line of its own that it hit: that it was cast or loosed says nothing about where it went.
-- An unmet `scene:` is NOT JUDGED (in a rig plan: RIG): the scene's fault, no verdict. Mend it; one more run after that is not a repeat.
+- `scene:` lines stand right before the action they serve, and again after anything that can move somebody. In the step named `setup` a failure ends the lane as STOPPED (exit 4). In other steps a failed `expect` counts as FAIL today; *planned:* the labels decide in every step, as the next two points say.
+- `happened:` stands before `check:`. "Took nothing" means nothing until the same blow took something, before **and after** it: end the step with that control, everybody still in place. An aimed cast or shot needs a line of its own that it hit: that it was cast or loosed says nothing about where it went.
+- An unmet `scene:` is STOPPED (in a rig plan: RIG): the scene's fault, no verdict. Mend it or take it out. Play it once more only when it is the only proof of something the release promises.
+- NOT JUDGED is something else: the save is not one for this lane (exit 2), or the game did not say that it leaves Steam and achievements alone (exit 4). Nothing was judged there either.
 - An unmet `happened:` is **no verdict, cause unknown**. If the scene held and the action was sent, the mod is a suspect. Explain it before the test is played again.
 - Engine trace: put it on the functions named under ENGINE, clear it before the action, read it after. It proves that a function ran, how often and on which thread. It does not prove that the result was right or what the player saw. F4Multiplayer has it (`enginetrace`, `docs/ENGINE-TRACE.md`). In SkyrimCoop it is *not available yet*; use `describe` and the mod's counters.
 
 ### 2.5 Two real games: a rig plan
 
-Copy `tools/rig/plans/template.plan` (in F4Multiplayer) whole, then change every part. The plan reader accepts it (`runplan.sh --check`); it has not been played. SkyrimCoop's two-game steps are shell functions in `tools/rig/steps.sh`: same parts, same order. A plan's header has one more question, OTHER WAY: does friend to host run other code? If so, it needs its own step.
+*Planned:* `tools/rig/plans/template.plan` in F4Multiplayer, to copy whole and change in every part. F4Multiplayer's plan reader accepts the draft (`runplan.sh --check`); it has not been played. SkyrimCoop's two-game steps are shell functions in `tools/rig/steps.sh`: same parts, same order. A plan's header has one more question, OTHER WAY: does friend to host run other code? If so, it needs its own step.
 
 - Ask for the scene with `need`: unmet it is RIG. A failed `expect`, or an `until` that runs out, is a FAIL today, also on a `happened:` line; read that one as "cause unknown" until the labels exist.
 - Read a real reply before writing its pattern. This one is `ref=... open=closed (3) ...`: the word "open" alone also matches a shut door.
@@ -126,7 +127,7 @@ Copy `tools/rig/plans/template.plan` (in F4Multiplayer) whole, then change every
 
 ## 3. Proven scenes: include, don't copy
 
-A scene that did not hold is the largest class of test fault. *Planned:* an include line in a lane or a plan plays a shared scene file, reads everything back, and fails as NOT JUDGED or RIG. Each file says what it gives, what it does **not** do, and the last build it held on. Until then take the lines from the lane named here (SkyrimCoop).
+A scene that did not hold is the largest class of test fault. *Planned:* an include line in a lane or a plan plays a shared scene file, reads everything back, and fails as STOPPED or RIG. Each file says what it gives, what it does **not** do, and the last build it held on. Until then take the lines from the lane named here (SkyrimCoop).
 
 | Scene | From | Gives | Does not do |
 |---|---|---|---|
@@ -171,7 +172,7 @@ A scene that did not hold is the largest class of test fault. *Planned:* an incl
 | `drops`, `pickups`, `loot`, `record` | the mod's own book | what the mod believes, not what the world shows |
 | `refs is` | open, locked, switched on | the thing has to be loaded |
 | `npcs <id>` | the mod: who runs an NPC | names our own reference when it is loaded, not the copy beside it |
-| `playerhits`, `damage` | the mod: blows counted, refused, let through | a refused one is in another field: read which one moved |
+| `playerhits`, `damage` | the mod: blows counted, refused, let through | not every refusal is counted: a friend's blow that the host's rule refuses shows in no field (`copyBlowsRefused` is for copies of NPCs). Prove place and swing with a blow that is let through |
 | `crime` | engine and mod: bounty, crimes, who sees us | the witness has to react first |
 | `pairs find` | the engine's conditions for a paired move | also finds moves no attack can reach |
 

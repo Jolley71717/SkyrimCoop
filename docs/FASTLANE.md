@@ -59,7 +59,7 @@ player's place is Riverwood's bridge in Tamriel.
 Exit code: 0 every check passed (with `-NoGame`, but for the game's own), 1 a FAIL, 2 the lane did not run, checked
 nothing or met a save it can't be played on (NOT JUDGED), 3 no FAIL but checks were SKIPped for want of a game. A 3 is no pass. 4: the lane
 stopped half-way (STOPPED) because its scene was gone: our player died, the game loaded a save the lane did not ask for, the
-set-up was not there, or the lane itself is at fault (a bot at a place our player has left, a `moveto` to nothing). Also 4: the game did not say that it leaves Steam alone and keeps achievements from the user (above). A 4 is no verdict: the scene is mended first, then the lane is played once more. A game that is gone or no longer answers is a FAIL (1) in every
+set-up was not there, or the lane itself is at fault (a bot at a place our player has left, a `moveto` to nothing). Also 4: the game did not say that it leaves Steam alone and keeps achievements from the user (above). A 4 is no verdict: Mend it or take it out. Play it once more only when it is the only proof of something the release promises. A game that is gone or no longer answers is a FAIL (1) in every
 step, a set-up too.
 
 ## Checks that cannot pass on nothing

@@ -5,10 +5,12 @@
 # ENGINE   <read or seen where: a stand-in's swing goes through the engine's own hit>. `health` and `life` are its values.
 # SCENE    Level ground, nobody near. Our player at a fixed place, alive, 1000 health, no armor. The friend a step north,
 #          facing them, sword drawn. Nobody is held: both are read back right before the blow.
-# HAPPENED `standInBlows` goes up. It counts only blows let through, so step `off` leans on the same blow in step `allowed`.
+# HAPPENED `standInBlows` goes up. It counts only blows let through: a blow the rule refuses is counted nowhere. So step `off`
+#          ends with a control, the same swing with the rule on again. That shows that place and swing were good, not that the
+#          refused swing connected.
 # ELSE     An enemy, a fall or a poison also takes health. A blow that never came also takes none.
 # BREAK    <the release that still had the fault; or the unit test's planted fault, and how step `off`'s check was seen to say no>
-# BACK     Our player is left without armor. Nothing is saved; load a save afterwards.
+# BACK     Our player is left without armor, with 1000 health and a heal rate of 0. Nothing is saved; load a save afterwards.
 title a friend's blow follows the host's rule
 server --host-identity B075
 step setup
@@ -52,7 +54,18 @@ placed 14 41984 512 -4300 0 -- scene: our player still there
 placed $COPY 41984 612 -4300 180 -- scene: the friend as before
 tell bot:friend swing
 wait 2
-expect engine 14 health >= 999 -- check: the same blow from the same place took nothing
+expect engine 14 health >= 999 -- check: the same swing from the same place took nothing
+placed 14 41984 512 -4300 0 -- scene: our player has not moved
+placed $COPY 41984 612 -4300 180 -- scene: nor has the friend
+tell bot:friend rules on 45 2
+wait until game 'HostRules: friendlyFire=1 downSeconds=45 difficulty=2 ' 5 -- scene: our game has the rule again
+set CONTROL 'playerhits' 'standInBlows=([0-9]+)'
+tell bot:friend swing
+wait 2
+dev playerhits
+expect reply 'standInBlows=(?!$CONTROL )[0-9]+ ' -- happened: from where both stand a swing does come
+expect engine 14 health <= 981 -- check: and takes health when it may
+expect engine 14 health >= 979 -- check: 20 again
 step cleanup
 tell bot:friend quit
 expect exit bot:friend 0

@@ -86,7 +86,7 @@ and ask.
 - No scripted edit of code (sed, a replace over files) is committed without reading the diff it made.
 - A new check, in a unit test, a lane, a rig step or a script, is shown failing before it counts: on the code before the
   fix, or on a fault put in for it. The commit says which. A check nobody has seen fail is "not proven" in the report.
-  docs/TESTING.md, shared with the sister project, asks less (a unit test needs a planted fault only where a hole does
+  docs/TESTING.md, written for the sister project too, asks less (a unit test needs a planted fault only where a hole does
   harm). Here this point holds, for unit tests too.
 - "Nothing bad" needs a proof first: that the thing happened, in the same step, by a check that passed. Nothing read is
   a FAIL, never "none". The lane runner refuses such a check, the rig's `expect_zero`, `expect_none_of` and
