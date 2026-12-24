@@ -233,11 +233,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ] && [ -z "${AWARDS_S
 	t "stop --ours: another game on the host is left open, the VM's closed" "$? $(cat "$d/runs-host" "$d/runs-vm" | tr '\n' ' ')$(grep -c '^host closed' "$d/told")" "1 4321 77 none 0"
 	run "$OK" "$OK"; echo "4321 77" > "$d/runs-host"; : > "$d/told"
 	( export D=$d PATH="$d/bin:$PATH" SKYRIMCOOP_STAGE=$d/stage; . "$d/rig/assert.sh"; . "$d/rig/steps.sh"; RIG=$d/rig A_OUT=$d/restore; mkdir -p "$A_OUT/backup"; BACKUP_OK=1 SMOKE_ENDED="" keep=""
-		a_init restore >/dev/null; A_OUT=$d/restore; eval "$(sed -n '/^smoke_restore() {/,/^}/p' "$here/smoke.sh")"
+		a_init restore >/dev/null; A_OUT=$d/restore; eval "$(sed -n '/^smoke_restore() {/,/^}/p; /^open_game() {/,/^}/p' "$here/smoke.sh")"
 		for f in life_end forms_restore vm_tasks_gone compare_saves restore_closed still encounters_back mirror_apart_undo; do eval "$f() { dc host \"$f\"; }"; done
 		wait_until() { shift; "$@"; }; games_down() { awards_gone host && awards_gone vm; }; stall_check() { :; }
 		smoke_restore ) > "$d/out" 2>&1
-	t "smoke.sh's restore: the user's own game is told nothing and left open, the VM's closed" "$(cat "$d/runs-host" "$d/runs-vm" | tr '\n' ' ')$(grep -c '^host' "$d/told") $(grep -c 'FAIL.*both games closed' "$d/out")" "4321 77 none 0 1"
+	t "smoke.sh's restore: the user's own game is told nothing and left open, the VM's closed" "$(cat "$d/runs-host" "$d/runs-vm" | tr '\n' ' ')$(grep -c '^host' "$d/told") $(grep -c 'FAIL.*both games closed.*SOMEBODY' "$d/out")" "4321 77 none 0 1"
 	t "no script closes the host's game by name" "$(grep -rhE 'start\.sh" stop' "$here" --include=*.sh --exclude=awards.sh | grep -vcE 'stop (--ours|--vm-only)')" 0
 	# a lock lost as the run went on: `start.sh stop` is refused, the run closes its own all the same
 	run "$OK" "$OK"; out=$(D=$d LOCK_LOST=1 PATH="$d/bin:$PATH" SKYRIMCOOP_STAGE=$d/stage AWARDS_TEST=1 bash -c '. "$1/env.sh"; bash "$1/start.sh" stop >/dev/null; echo "stop $?"; awards_close why >/dev/null; echo "close $?"' _ "$d/rig" | tr '\n' ' ')

@@ -1,7 +1,7 @@
 #!/bin/bash
 # smoke.sh [--only step,...] [--skip step,...] [--build <folder>] [--cell <cell>] [--join url|dev|url-first] [--keep]
 #          [--no-encounter-watch]
-# smoke.sh --list | --restore <run folder> | --selftest
+# smoke.sh --list | --restore <run folder> | --accept-ini <run folder> (only on the host's user's word) | --selftest
 #
 # The functional test of two games of Skyrim with a verdict: named steps (steps.sh), each a set of asserting checks read
 # from both games' developer channels and plugin logs, both directions wherever something moves; a summary that ends in
@@ -61,6 +61,7 @@ while [ $# -gt 0 ]; do
 	--keep) keep=1 ;;
 	--list) mode=list ;;
 	--restore) mode=restore; restore_from=$2; shift ;;
+	--accept-ini) mode=accept; restore_from=$2; shift ;;
 	--selftest) mode=selftest ;;
 	--no-encounter-watch) NO_ENCOUNTER_WATCH=1 ;;
 	*) sed -n '2,4p' "$0"; exit 2 ;;
@@ -161,6 +162,8 @@ autosaves_off() {
 	rm -rf "$d"
 	pass "set-up: the game's autosaves are off on both machines" "read back from both ini files"
 }
+# a cut copy could never be put back: each copy against the md5 of the file it was taken from
+ini_copies_good() { local w; for w in host vm; do diff <(cd "$1/$w" && md5sum $INIS 2>/dev/null | awk '{print $2, $1}' | tr -d '*') <(tr -d '*\r' < "$1/$w.md5") >/dev/null || return 1; done; }
 smoke_backup() {
 	local b=$A_OUT/backup f w
 	mkdir -p "$b/host" "$b/vm"
@@ -172,26 +175,72 @@ smoke_backup() {
 		saves_copy $w "$b" || { _rig_stop "no backup of the saves" "the $w's Saves folder could not be copied whole into $b/$w (not read, no room, or a save written meanwhile): nothing is changed without a backup"; return 1; }
 	done
 	pass "backup: both machines' Saves folders, whole" "host $(saves_count "$b/host-saves.sha256") files, VM $(saves_count "$b/vm-saves.sha256"), each copy's SHA-256 the same"
-	if [ "$(wc -l < "$b/host.md5")" = 2 ] && [ "$(wc -l < "$b/vm.md5")" = 2 ] && [ -s "$b/host/Skyrim.ini" ] && [ -s "$b/vm/Skyrim.ini" ] && [ -s "$b/host/SkyrimPrefs.ini" ] && [ -s "$b/vm/SkyrimPrefs.ini" ]; then
-		BACKUP_OK=1
+	if [ "$(wc -l < "$b/host.md5")" = 2 ] && [ "$(wc -l < "$b/vm.md5")" = 2 ] && [ -s "$b/host/Skyrim.ini" ] && [ -s "$b/vm/Skyrim.ini" ] && [ -s "$b/host/SkyrimPrefs.ini" ] && [ -s "$b/vm/SkyrimPrefs.ini" ] && ini_copies_good "$b"; then
+		: > "$b/whole"; BACKUP_OK=1
 		pass "backup: both machines' Skyrim.ini and SkyrimPrefs.ini" "$b ($(wc -l < "$b/host-saves.tsv") host saves and $(wc -l < "$b/vm-saves.tsv") VM saves listed)"
 	else
 		_rig_stop "no backup" "the ini files of both machines could not all be copied into $b: nothing is changed without a backup"
 	fi
 }
-# restore_ini <backup folder>: puts back each ini that differs, byte for byte, then compares; a check per machine
-restore_ini() {
-	local b=$1 f diff
+# restore_ini <backup folder>: puts back both ini files, byte for byte, each machine on its own: one that fails or gives no
+#     answer never keeps the other from its files. The files as they are now are copied first, into <the restore's
+#     folder>/ini-before-restore/<machine>: a setting somebody changed since the run is not lost. A copy that fails, and that
+#     machine's files are left; a missing or empty file has nothing to keep. A machine whose files are back is marked in the
+#     run folder (ini-restored-host, ini-restored-vm), and a second --restore leaves its files alone; not while a game runs
+#     there: it read "autosaves off" and may write it back as it quits.
+restore_ini() { local w; for w in host vm; do _restore_ini_on $w "$1"; done; }
+_restore_ini_on() {
+	local w=$1 b=$2 f n lens run to=$A_OUT/ini-before-restore/$1 name="restore: the $([ "$1" = vm ] && echo VM || echo host)'s ini files are as before the run"; run=$(dirname "$b")
+	[ ! -e "$run/ini-restored-$w" ] || { pass "$name" "settled already ($(cat "$run/ini-restored-$w")): left as they are now"; return; }
+	mkdir -p "$to"; lens=$(_ini_lens_$w | tr -d '\r')
 	for f in $INIS; do
-		[ -s "$b/host/$f" ] && ! cmp -s "$b/host/$f" "$HOST_MYGAMES/$f" && cp -p "$b/host/$f" "$HOST_MYGAMES/$f"
-		grep -q "^$f $(awk -v f="$f" '$1 == f {print $2}' "$b/vm.md5")\$" <(_md5s_vm) || { [ -s "$b/vm/$f" ] && vmscp "$b/vm/$f" "$VM_SSH:$VM_MYGAMES/$f"; }
+		n=$(awk -v f="$f" '$1 == f {print $2}' <<<"$lens")
+		case $n in
+		"") fail "$name" "no answer about $f on the $w: nothing was overwritten there"; return ;;
+		none|0) ;;
+		*) _ini_fetch $w "$f" "$to/$f" 2>/dev/null && [ "$(wc -c < "$to/$f" | tr -d ' ')" = "$n" ] || { fail "$name" "$f as it is now could not be copied into $to: nothing was overwritten there"; return; } ;;
+		esac
 	done
-	diff=$(diff <(_md5s_host) "$b/host.md5" >/dev/null && echo same || echo differ)
-	[ "$diff" = same ] && pass "restore: the host's ini files are as before the run" "byte for byte" || fail "restore: the host's ini files are as before the run" "their md5 differ from $b/host.md5 after putting the backup back"
-	diff=$(diff <(_md5s_vm) "$b/vm.md5" >/dev/null && echo same || echo differ)
-	[ "$diff" = same ] && pass "restore: the VM's ini files are as before the run" "byte for byte" || fail "restore: the VM's ini files are as before the run" "their md5 differ from $b/vm.md5 after putting the backup back"
+	[ -z "$(ls "$to")" ] || echo "restore: the $w's ini files as they were just now are kept in $to (a setting changed since the run is there)"
+	for f in $INIS; do [ -s "$b/$w/$f" ] && ! cmp -s "$b/$w/$f" "$to/$f" && _ini_put $w "$f" "$b/$w/$f" 2>/dev/null; done
+	diff <(_md5s_$w) "$b/$w.md5" >/dev/null || { fail "$name" "their md5 differ from $b/$w.md5 after putting the backup back. If this can never pass: $(accept_way "$run")"; return; }
+	_closed $w || { fail "$name" "they are back, but a game runs there (or it can't be told): it may have read autosaves off, and write that as it quits. Quit it from its own menu, then --restore again"; return; }
+	date '+put back %Y-%m-%d %H:%M:%S' > "$run/ini-restored-$w"
+	pass "$name" "byte for byte"
 }
-games_down() { ! running_host "$GAME_EXE" && ! running_vm "$GAME_EXE"; }
+_closed() { awards_gone "$1"; }
+# _ini_lens_<machine>: each ini file with its size, or "none" when there is no such file; nothing when there is no answer
+_ini_lens_host() { local f; for f in $INIS; do if [ -e "$HOST_MYGAMES/$f" ]; then echo "$f $(wc -c < "$HOST_MYGAMES/$f" | tr -d ' ')"; else echo "$f none"; fi; done; }
+_ini_lens_vm() { vmssh "\$d = \"\$env:USERPROFILE\\Documents\\My Games\\Skyrim Special Edition\"; foreach (\$f in 'Skyrim.ini', 'SkyrimPrefs.ini') { if (Test-Path \"\$d\\\$f\") { \$f + ' ' + (Get-Item -Force -LiteralPath \"\$d\\\$f\").Length } else { \$f + ' none' } }"; }
+# the way past a restore that can never pass. It leaves the settings as they are, so on the host it is its user's to decide.
+accept_way() { echo "bash tools/rig/smoke.sh --accept-ini $1 leaves both machines' ini files as they are now and counts them as settled; ONLY ON THE WORD OF THE HOST'S USER, as these are their settings (autosaves may be off)"; }
+accept_ini() {
+	local w
+	[ -e "$1/backup/whole" ] || { echo "--accept-ini: no whole backup in '$1': nothing to accept"; return 2; }
+	for w in host vm; do [ -e "$1/ini-restored-$w" ] || { date '+accepted as they were, not put back, %Y-%m-%d %H:%M:%S' > "$1/ini-restored-$w"; echo "$w: ini files accepted as they are; the backup stays in $1/backup/$w"; }; done
+}
+# the host's process list that can't be read is not "no game" (awards.sh)
+games_down() { awards_gone host && ! running_vm "$GAME_EXE"; }
+# open_game: what to say of a game that is still open as a run's files are to go back. One the rig did not start is somebody's
+# own: never "start.sh stop", which would kill it.
+open_game() {
+	local g; g=$(awards_game host)
+	if [ -z "$g" ]; then echo "whether a Skyrim runs on the host can't be told (its process list gave no answer): try again"
+	elif [ -n "$(awards_foreign host)" ]; then echo "SOMEBODY'S OWN SKYRIM IS OPEN ON THE HOST. It runs with autosaves OFF and with this run's test build: save by hand, then quit it from its own menu"
+	else echo "a game still runs (or the VM gives no answer): bash tools/rig/start.sh stop --ours closes the rig's own"; fi
+}
+# unrestored <checks folder>: the newest earlier run whose backup was whole and whose ini files were never put back. A new
+# run's backup would take its "autosaves off" for the normal state.
+unrestored() {
+	local d
+	for d in $(ls -dt "$1"/skyrim-smoke-*/ 2>/dev/null); do d=${d%/}; [ -e "$d/backup/whole" ] && [ ! -e "$d/restored" ] && { [ ! -e "$d/ini-restored-host" ] || [ ! -e "$d/ini-restored-vm" ]; } && { echo "$d"; return; }; done
+}
+# builds_left <checks folder>: earlier runs whose test build was never taken out: their install records are still live
+# (install.sh undo renames a record). Only a run with the "whole" mark: --restore of an older folder would put its ini files back again.
+builds_left() {
+	local d live; live=$(ls "$STAGE/skyrim-install" 2>/dev/null; vmssh "Get-ChildItem '$VM_DIR' -File -Filter 'vm-record-*.tsv' -ErrorAction SilentlyContinue | ForEach-Object { \$_.Name }" | tr -d '\r')
+	for d in "$1"/skyrim-smoke-*/; do d=${d%/}; [ -s "$d/build-record" ] && [ -e "$d/backup/whole" ] && [ ! -e "$d/restored" ] && grep -qxE "(host|vm)-record-$(cat "$d/build-record")\.tsv" <<<"$live" && echo "$d"; done
+}
 
 SMOKE_ENDED=""
 smoke_restore() {
@@ -221,8 +270,8 @@ smoke_restore() {
 		bash "$RIG/start.sh" stop --ours >/dev/null 2>&1
 		# a game still up writes its ini as it quits and holds its DLL: the rest waits for --restore once it is closed
 		if wait_until 30 games_down; then pass "restore: both games closed" ""; restore_closed "$b"
-		else fail "restore: both games closed" "a game still runs 30 s after start.sh stop (or the VM gives no answer)"
-			echo "restore: the ini files, the install and the DLLs are not put back yet: close both games, then bash tools/rig/smoke.sh --restore $A_OUT"; fi
+		else r=$(open_game); fail "restore: both games closed" "$r"
+			echo "restore: the ini files, the install and the DLLs are not put back yet. $r. Then: bash tools/rig/smoke.sh --restore $A_OUT"; fi
 	fi
 }
 # vm_tasks_gone <task name pattern> <check>: the VM's scheduled tasks of that name are removed (a join task names the
@@ -259,6 +308,7 @@ compare_saves() {
 	local b=$1
 	move_new_saves "$b"
 	if diff -q <(_saves_host) "$b/host-saves.tsv" >/dev/null; then pass "restore: the host's Saves folder is as before" "$(wc -l < "$b/host-saves.tsv") files, unchanged"
+	elif [ "${mode:-}" = restore ]; then warn "restore: the host's Saves folder is as before" "it changed since the run's start: $(saves_changed "$b/host-saves.tsv" <(_saves_host)). Saves made after the run are its user's own; nothing was touched, the copies from before are in $b/host/Saves"
 	else fail "restore: the host's Saves folder is as before" "it changed in the run (the host's game must never save): $(saves_changed "$b/host-saves.tsv" <(_saves_host)). Nothing was put back; the copies from before are in $b/host/Saves"; fi
 	if diff -q <(_saves_vm) "$b/vm-saves.tsv" >/dev/null; then pass "restore: the VM's Saves folder is as before" "$(wc -l < "$b/vm-saves.tsv") files, unchanged"
 	else warn "restore: the VM's Saves folder is as before" "it changed in the run, with autosaves off: $(saves_changed "$b/vm-saves.tsv" <(_saves_vm)). Nothing was put back; the copies from before are in $b/vm/Saves: look before the next run"; fi
@@ -291,12 +341,15 @@ a_on_stop() {  # a run stopped by the breaker or a signal: the crash scan, then 
 	smoke_restore
 }
 
+if [ $mode = accept ]; then rig_guard || exit 2; accept_ini "$restore_from"; exit $?; fi
+
 if [ $mode = restore ]; then
 	[ -f "$restore_from/backup/host.md5" ] || { echo "--restore: no backup in '$restore_from'"; exit 2; }
 	[ ! -e "$restore_from/restored" ] || { echo "--restore: '$restore_from' was put back already ($(cat "$restore_from/restored")): nothing to do"; exit 2; }
+	[ -e "$restore_from/backup/whole" ] || { echo "--restore: '$restore_from' has no mark of a whole backup: it may be older than the user's own files of today. Nothing was put back; its copies are in $restore_from/backup"; exit 2; }
 	rig_guard || exit 2
-	games_down || { echo "--restore: close both games first (start.sh stop): a game writes its ini as it quits"; exit 2; }
-	A_OUT=$restore_from/restore-$(date +%H%M%S); a_init restore >/dev/null; section "restore"
+	games_down || { echo "--restore: nothing put back yet, a game writes its ini as it quits. $(open_game)"; exit 2; }
+	A_OUT=$restore_from/restore-$(date +%Y%m%d-%H%M%S); a_init restore >/dev/null; section "restore"
 	restore_closed "$restore_from/backup"; a_summary
 fi
 
@@ -316,6 +369,8 @@ if [ $mode = run ]; then
 	section "set-up"
 	no_fallout || _rig_stop "Fallout 4 runs" "Fallout 4 runs on the rig: one game at a time"
 	left=$(awards_foreign); [ -z "$left" ] || _rig_stop "a game the rig may not touch" "$left"
+	left=$(unrestored "$CHECKS"); [ -z "$left" ] || _rig_stop "an earlier run was never restored" "$left: the ini files still have its autosaves off, and this run's backup would take that for normal. First: bash tools/rig/smoke.sh --restore $left . If that can never pass: $(accept_way "$left")"
+	left=$(builds_left "$CHECKS" | paste -sd' '); [ -z "$left" ] || warn "set-up: no earlier run's test build is left installed" "never taken out: $left (smoke.sh --restore <run folder> does it, both games closed)"
 	smoke_backup
 	forms_heal      # steps/forms.sh: a load order an earlier run left changed is put back before the games start (or the run stops)
 	if [ -n "$build" ]; then
@@ -454,7 +509,8 @@ if [ $mode = selftest ]; then
 		printf '[Display]\r\niSize W=1280\r\n[MAIN]\r\nfGamma=1.0\r\nbSaveOnPause=0\r\nbSaveOnTravel=1\r\nbSaveOnWait=1\r\nbSaveOnRest=1\r\n[SaveGame]\r\nfAutosaveEveryXMins=15.0000\r\n' | tee "$sd/h/SkyrimPrefs.ini" > "$sd/v/SkyrimPrefs.ini"
 		echo one > "$sd/h/Saves/Save 1.ess"; echo two > "$sd/h/Saves/sub/b.ess"; echo vm > "$sd/v/Saves/Autosave1.ess"
 		_rig_stop() { echo "STOP $1" >> "$sd/stops"; }; : > "$sd/stops"; pass() { echo "PASS $1 ($2)"; }; fail() { echo "FAIL $1 ($2)"; }; warn() { echo "WARN $1 ($2)"; }; healed() { echo "HEAL $1"; }; lock_keepalive() { :; }; sleep() { :; }
-		dll_md5() { echo x; }; games_down() { return 0; }
+		dll_md5() { echo x; }; games_down() { return 0; }; _closed() { return 0; }
+		_ini_lens_vm() { local HOST_MYGAMES=$V; _ini_lens_host; }
 		_md5s_vm() { (cd "$V" && md5sum $INIS) | awk '{print $2, $1}' | tr -d '*'; }; _md5s_host() { (cd "$HOST_MYGAMES" && md5sum $INIS) | awk '{print $2, $1}' | tr -d '*'; }
 		_saves_vm() { (cd "$V/Saves" && find . -maxdepth 1 -type f -printf '%f\t%s\t%T@\n' | sort); }; _saves_sha_vm() { _sha_dir "$V/Saves"; }
 		vmscp() { local r=; [ "$1" = -r ] && { r=-r; shift; }; local a=${1/#"$VM_SSH:$VM_MYGAMES"/$V} c=${2/#"$VM_SSH:$VM_MYGAMES"/$V}; cp -p $r "$a" "$c"; }; }
@@ -492,6 +548,43 @@ if [ $mode = selftest ]; then
 	t "... and nothing is overwritten" "$(tail -2 <<<"$o" | tr '\n' ' ')" "new there "
 	l=$(mktemp); printf '%s\n' "J'zargo.ess" "Save6.ess" > "$l"; o=$(vmssh() { printf '%s' "$1"; }; _saves_move_vm "$l" 'C:\x\run-moved-saves'); rm -f "$l"
 	case "$o" in *"'J''zargo.ess|Save6.ess'.Split('|')"*) echo "ok   _saves_move_vm: an apostrophe in a save name is doubled in PowerShell's quotes";; *) echo "FAIL _saves_move_vm quoting: [$o]"; bad=1;; esac
+	# somebody's own game and settings on the host
+	o=$( (fake 11; smoke_backup >/dev/null; autosaves_off >/dev/null; printf 'mine=1\r\n' >> "$HOST_MYGAMES/SkyrimPrefs.ini"; restore_ini "$A_OUT/backup"; grep -c mine "$A_OUT/ini-before-restore/host/SkyrimPrefs.ini"; grep -c mine "$HOST_MYGAMES/SkyrimPrefs.ini"
+		printf 'mine=2\r\n' >> "$HOST_MYGAMES/SkyrimPrefs.ini"; restore_ini "$A_OUT/backup" >/dev/null; grep -c mine=2 "$HOST_MYGAMES/SkyrimPrefs.ini") 2>&1 )
+	t "restore: a setting changed since the run is kept in a copy, said where; a second restore leaves the files alone" "$(grep -xE '[0-9]+' <<<"$o" | tr '\n' ' ')$(grep -c "the host's.*kept in .*run11/ini-before-restore/host" <<<"$o")" "1 0 1 1"
+	o=$( (fake 12; smoke_backup >/dev/null; autosaves_off >/dev/null; : > "$A_OUT/ini-before-restore"; restore_ini "$A_OUT/backup"; grep -c 'bSaveOnWait=0' "$HOST_MYGAMES/SkyrimPrefs.ini"; ls "$A_OUT" | grep -c ini-restored-) 2>&1 )
+	t "restore: no copy, nothing overwritten, not marked" "$(grep -c '^FAIL restore: .*nothing was overwritten there' <<<"$o") $(tail -2 <<<"$o" | tr '\n' ' ')" "2 1 0 "
+	# each machine on its own
+	marks() { ls "$A_OUT" | grep ini-restored- | tr '\n' ' '; }
+	o=$( (fake 14; smoke_backup >/dev/null; autosaves_off >/dev/null; rm "$HOST_MYGAMES/SkyrimPrefs.ini"; : > "$V/Skyrim.ini"; restore_ini "$A_OUT/backup" >/dev/null; marks; cmp "$HOST_MYGAMES/SkyrimPrefs.ini" "$A_OUT/backup/host/SkyrimPrefs.ini" && cmp "$V/Skyrim.ini" "$A_OUT/backup/vm/Skyrim.ini" && echo back) 2>&1 )
+	t "restore: a deleted file and an empty one have nothing to keep: the backup is put back" "$(tr '\n' ' ' <<<"$o")" "ini-restored-host ini-restored-vm back "
+	o=$( (fake 15; smoke_backup >/dev/null; autosaves_off >/dev/null; _ini_lens_vm() { :; }; vmscp() { return 1; }; restore_ini "$A_OUT/backup"; marks; ini_get "$HOST_MYGAMES/SkyrimPrefs.ini" MAIN bSaveOnWait) 2>&1 )
+	t "restore: the VM silent, the host's files are back and marked all the same" "$(grep -c "^FAIL restore: the VM's" <<<"$o") $(tail -1 <<<"$o")" "1 ini-restored-host 1"
+	o=$( (fake 16; smoke_backup >/dev/null; autosaves_off >/dev/null; _closed() { [ $1 = vm ]; }; restore_ini "$A_OUT/backup"; marks) 2>&1 )
+	t "restore: a game opened on the host meanwhile: back, but not marked" "$(grep -c "^FAIL restore: the host's.*a game runs there" <<<"$o") $(tail -1 <<<"$o")" "1 ini-restored-vm "
+	o=$( (fake 17; _ini_n=0; cp() { command cp "$@"; [[ "$*" != *"/h/SkyrimPrefs.ini"*backup* ]] || echo cut > "$sd/run17/backup/host/SkyrimPrefs.ini"; }; smoke_backup; [ -e "$A_OUT/backup/whole" ] && echo whole; cat "$sd/stops") 2>&1 )
+	t "backup: an ini copy that differs from its file is no whole backup, the run stops" "$(grep -cx whole <<<"$o") $(grep STOP <<<"$o")" "0 STOP no backup"
+	mkdir -p "$sd/a/backup"; r=$(accept_ini "$sd/a" >/dev/null; echo $?); : > "$sd/a/backup/whole"
+	o=$(env -u SKYRIMCOOP_SKIP_LOCK_CHECK SKYRIMCOOP_RIG_OWNER=someone bash "$me" --accept-ini "$sd/a" 2>&1); t "--accept-ini: refused without the rig's lock, nothing marked" "$? $(ls "$sd/a" | grep -c ini-restored)" "2 0"
+	mkdir -p "$sd/old/backup/host" "$sd/mg"; echo old | tee "$sd/old/backup/host/Skyrim.ini" > "$sd/old/backup/host.md5"; echo mine > "$sd/mg/Skyrim.ini"
+	o=$(HOST_MYGAMES=$sd/mg SKYRIMCOOP_SKIP_LOCK_CHECK=1 bash "$me" --restore "$sd/old" 2>&1); r=$?
+	t "--restore of a folder with no mark of a whole backup: exit 2, no file changed, said where the copies are" "$r $(cat "$sd/mg/Skyrim.ini") $(ls "$sd/old" | tr '\n' ' ')$(grep -c "no mark of a whole backup.*Nothing was put back.*$sd/old/backup" <<<"$o")" "2 mine backup 1"
+	o=$(SKYRIMCOOP_SKIP_LOCK_CHECK=1 bash "$me" --accept-ini "$sd/a" 2>&1); t "--accept-ini: refused without a whole backup; else both machines are settled, and it says how" "$r $(grep -c 'accepted as they are' <<<"$o") $(cat "$sd/a"/ini-restored-* 2>/dev/null | grep -c 'accepted as they were, not put back')" "2 2 2"
+	t "... named in the stop, in the README and only on the user's word" "$(grep '_rig_stop "an earlier run was' "$me" | grep -v '^	t ' | grep -c 'accept_way "$left"') $(accept_way x | grep -c "ONLY ON THE WORD OF THE HOST'S USER") $(grep -c -- '--accept-ini.*word' "$RIG/README.md")" "1 1 1"
+	mkdir -p "$sd/b/skyrim-smoke-1" "$sd/b/skyrim-smoke-2" "$sd/b/skyrim-smoke-3" "$sd/bs/skyrim-install"; for f in 1 2 3 4; do mkdir -p "$sd/b/skyrim-smoke-$f/backup"; echo r$f > "$sd/b/skyrim-smoke-$f/build-record"; [ $f = 4 ] || : > "$sd/b/skyrim-smoke-$f/backup/whole"; done; : > "$sd/bs/skyrim-install/host-record-r1.tsv"; : > "$sd/bs/skyrim-install/host-record-r4.tsv"; : > "$sd/bs/skyrim-install/host-record-r2.tsv.undone-1"
+	t "a test build never taken out is found on either machine, one undone or from before the mark is not" "$( (STAGE=$sd/bs; VM_DIR=x; vmssh() { printf 'vm-record-r3.tsv\r\n'; }; builds_left "$sd/b") | xargs -n1 basename | tr '\n' ' ')" "skyrim-smoke-1 skyrim-smoke-3 "
+	t "... and is a warning at set-up" "$(sed -n '/^if \[ $mode = run/,/^fi/p' "$me" | grep -c 'builds_left "$CHECKS".*warn ')" 1
+	t "the restore's folder has the date in its name" "$(grep -c 'restore-$(date +%Y%m%d-%H%M%S)' "$me")" 2
+	o=$( (fake 13; smoke_backup >/dev/null; echo new > "$HOST_MYGAMES/Saves/Mine.ess"; mode=restore; compare_saves "$A_OUT/backup") 2>&1 )
+	t "--restore: saves made after the run are a warning" "$(grep -c "^WARN restore: the host's.*1 new" <<<"$o") $(grep -c '^FAIL' <<<"$o")" "1 0"
+	og() { ( STAGE=$sd/og; mkdir -p "$STAGE"; echo "11 22" > "$STAGE/skyrim-started-host"; G=$1; awards_game() { echo "$G"; }; running_host() { return 1; }; running_vm() { return 1; }; sleep() { :; }; games_down && echo down || open_game ); }
+	t "games_down: a failed process list on the host is not 'no game'" "$(og none) $(og "" | grep -c "can't be told")" "down 1"
+	o=$(og "33 44"); t "somebody's own game: autosaves off, test build, save by hand, its own menu, and no start.sh stop" "$(grep -c 'autosaves OFF.*test build: save by hand, then quit it from its own menu' <<<"$o") $(grep -c 'start.sh' <<<"$o")" "1 0"
+	t "... the rig's own: stop --ours" "$(og "11 22" | grep -c 'stop --ours')" 1
+	t "... said by the end of a run and by --restore" "$(grep -cE '^	*(else r=\$\(open_game\); fail|games_down \|\| \{ echo "--restore.*\$\(open_game\))' "$me")" 2
+	mkdir -p "$sd/c/skyrim-smoke-1/backup" "$sd/c/skyrim-smoke-2/backup" "$sd/c/skyrim-smoke-3/backup"; : > "$sd/c/skyrim-smoke-1/backup/whole"; : > "$sd/c/skyrim-smoke-2/backup/whole"; : > "$sd/c/skyrim-smoke-2/restored"; : > "$sd/c/skyrim-smoke-1/ini-restored-vm"
+	t "an earlier run never restored is found (one machine is enough), one restored or with no whole backup is not" "$(basename "$(unrestored "$sd/c")") $(: > "$sd/c/skyrim-smoke-1/ini-restored-host"; unrestored "$sd/c")" "skyrim-smoke-1 "
+	t "... and stops a new run before its backup" "$(sed -n '/^if \[ $mode = run/,/^fi/p' "$me" | grep -A3 'unrestored "$CHECKS"' | grep -cE '_rig_stop|^	smoke_backup')" 2
 	rm -rf "$sd"
 	t "the run turns autosaves off after the backup and before a game starts" "$(sed -n '/^if \[ $mode = run/,/^fi/p' "$me" | grep -oE '^	(smoke_backup|autosaves_off|running_host)' | tr -d '\t' | tr '\n' ' ')" "smoke_backup autosaves_off running_host "
 	grep -q 'a_log_to "$A_OUT/run.log"' "$me" && ! grep -qE '^[^#]*exec > >\(tee ' "$me" && echo "ok   the run's log goes through a_log_to (a tee Ctrl-C does not kill)" || { echo "FAIL the run's log does not go through a_log_to"; bad=1; }
