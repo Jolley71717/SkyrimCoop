@@ -2660,7 +2660,7 @@ namespace RemotePlayers
 				return;
 			}
 			a_remote.modLooksAt = a_now + MOD_LOOKS_EVERY;
-			if (a_remote.overlays && !a_remote.overlaysShown) {
+			if (ModLooks::GivenToFriends(ModLooks::Kind::kOverlays) && a_remote.overlays && !a_remote.overlaysShown) {
 				a_remote.overlaysShown = true;
 				if (const auto on = RaceMenu::ShowOverlays(a_actor, *a_remote.overlays)) {
 					logs::info("RaceMenu: player {}'s stand-in {:08X} given {} of the {} pictures on their skin (the others' textures or slots are not here)", a_id, a_remote.standInId, *on,
@@ -3187,7 +3187,7 @@ namespace RemotePlayers
 			break;
 		case Protocol::ModLookKind::kOverlays:
 			if (auto overlays = ModLooks::DecodeOverlays(*whole)) {
-				logs::info("RaceMenu: player {}'s skin has {} pictures laid over it", a_part.player, overlays->size());
+				logs::info("RaceMenu: player {}'s skin has {} pictures laid over it (not shown here yet)", a_part.player, overlays->size());
 				remote.overlays = std::move(*overlays);
 				remote.overlaysShown = false;
 				remote.modLooksAt = {};
