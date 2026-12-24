@@ -2926,8 +2926,110 @@ TEST("quests: a host out of the opening last makes nothing of the others' until 
 
 	// Its reset goes out and is counted, none for a new game started together, and the wait ends as it comes back.
 	CHECK(sync.contains("if(std::exchange(sayWorld,false)){if(!addsWorld){a_send(Protocol::Encode(Protocol::QuestReset{},false));++resetsOut;resetSentAt=now;}"));
-	CHECK(sync.contains("voidResetEchoed(){if(resetsOut!=0){--resetsOut;}}"));
+	CHECK(sync.contains("voidResetEchoed(){if(resetsOut!=0&&--resetsOut==0&&!sayWorld){worldChanged=false;}}"));
 	const auto reset = part(session, "caseProtocol::MessageType::kQuestReset:", "break;");
 	CHECK(reset.contains("if(msg->playerId!=playerId){QuestSync::HostReset(msg->playerId);"));
 	CHECK(reset.contains("}else{WorldObjects::HostReset();QuestSync::ResetEchoed();}"));
+}
+
+// After a load the session's messages are read before the reset goes out (Session::Frame), so what others sent meanwhile is read
+// while it is only due. Read in the source, as above.
+TEST("quests: a friend's reward or quest start read before the host's reset has gone out is of the world before, as their stages are")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](std::string_view a_file) {
+		auto code = SourceTree::WithoutComments(SourceTree::Read(*root / a_file));
+		std::erase_if(code, [](char a_c) { return std::isspace(static_cast<unsigned char>(a_c)) != 0; });
+		return code;
+	};
+	const auto sync = read("src/game/QuestSync.cpp");
+	CHECK(sync.contains("boolHearsOthers(){return!QuestRules::OfAWorldGone(AwaitsReset(),worldChanged);}"));
+	CHECK(sync.contains("voidHeardFriendRun(constProtocol::QuestRun&a_run){if(!host||!HearsOthers()){return;}"));
+	// Only a load that worked or a new game changes the world: not a welcome, and one while the connection is lost counts too.
+	const auto count = [&](std::string_view a_what) {
+		std::size_t n = 0;
+		for (auto at = sync.find(a_what); at != std::string::npos; at = sync.find(a_what, at + 1)) {
+			++n;
+		}
+		return n;
+	};
+	CHECK(count("worldChanged=true;") == 1u);
+	CHECK(sync.contains("voidAfterLoad(boola_worked){if(!a_worked){return;}worldChanged=true;"));
+	CHECK(count("worldChanged=false;") == 4u);  // as declared, given up on, added to the session's, and back
+	CHECK(sync.contains("resetsOut=0;if(!sayWorld){worldChanged=false;}"));
+	CHECK(sync.contains("}else{worldChanged=false;}"));
+	const auto rewards = read("src/game/QuestRewards.cpp");
+	const auto heard = rewards.find("voidHeard(constProtocol::QuestReward&a_reward){");
+	REQUIRE(heard != std::string::npos);
+	const auto drops = rewards.find("if(!QuestSync::HearsOthers()){++counts.beforeReset;return;}", heard);
+	const auto keeps = rewards.find("waiting.push_back(", heard);
+	REQUIRE((drops != std::string::npos && keeps != std::string::npos));
+	CHECK(drops < keeps);
+	// The reset is sent in the frame that finds our player in the world, after that frame's messages.
+	const auto session = read("src/net/Session.cpp");
+	const auto polls = session.find("for(auto&event:client->Poll()){");
+	const auto sends = session.find("QuestSync::Frame([]", polls);
+	CHECK((polls != std::string::npos && sends != std::string::npos));
+}
+
+namespace
+{
+	// The rewards a host's game keeps of what the server sends it, from its welcome or load to its reset's return and on, by the
+	// rules QuestSync asks (the test above). a_changed: its world is another than the session knew.
+	std::vector<std::uint32_t> KeptByHost(const std::vector<std::vector<std::uint8_t>>& a_packets, bool a_changed)
+	{
+		bool                       back = false;
+		std::vector<std::uint32_t> kept;
+		for (const auto& packet : a_packets) {
+			if (Protocol::PeekType(packet) == MT::kQuestReset) {
+				back = true;
+			} else if (Protocol::PeekType(packet) == MT::kRemoteQuestReward) {
+				const auto reward = Protocol::DecodeQuestReward(packet);
+				REQUIRE(reward);
+				if (!QuestRules::OfAWorldGone(QuestRules::AwaitsReset(true, !back, false, 0), !back && a_changed)) {
+					kept.push_back(reward->itemId);
+				}
+			}
+		}
+		return kept;
+	}
+}
+
+TEST("quests, two games: a friend's reward heard before the host's reset is back is dropped after a load, and kept when the host only lost its connection")
+{
+	// true: the host loads a save in the session; false: its connection is lost and it comes back, its world as it was
+	for (const bool loads : { true, false }) {
+		Server::Options options;
+		options.hostIdentity = 0x4057;
+		Fixture    f{ options };
+		f.fake->SetLocal(1);  // the host's place is for a game on the server's own PC
+		const auto says = [&](std::uint32_t a_item) {
+			f.fake->Deliver(2, Protocol::Encode(Protocol::QuestReward{ .questId = 0x40, .itemId = a_item, .count = 1 }, MT::kQuestReward));
+		};
+		REQUIRE(f.Join(2, Fixture::MakeHello("Friend", 0x2222)));
+		const auto first = f.Join(1, Fixture::MakeHello("Host", 0x4057));
+		REQUIRE(first);
+		REQUIRE(first->hostId == first->playerId);
+		if (!loads) {
+			f.fake->Drop(1);
+			REQUIRE(f.fake->Settle());
+			const auto again = f.Join(1, Fixture::MakeHello("Host", 0x4057));
+			REQUIRE(again);
+			REQUIRE(again->hostId == again->playerId);
+			CHECK(again->sessionId == first->sessionId);  // the session its friends stayed in
+		}
+		(void)f.fake->Take(2);
+		says(0x10);  // before the host's reset is out
+		REQUIRE(f.fake->Settle());
+		f.fake->Deliver(1, Protocol::Encode(QuestReset{}, false));
+		REQUIRE(f.fake->WaitFor(2, Type(MT::kQuestReset)));
+		says(0x11);  // on its way as the reset came: the server passes none on, whatever the reset was for
+		REQUIRE(f.fake->Settle());
+		f.fake->Deliver(2, Protocol::Writer{ MT::kQuestResetSeen }.Data());
+		says(0x12);  // after it
+		REQUIRE(f.fake->Settle());
+		const auto kept = KeptByHost(f.fake->Take(1), loads);
+		CHECK(kept == (loads ? std::vector<std::uint32_t>({ 0x12 }) : std::vector<std::uint32_t>({ 0x10, 0x12 })));
+	}
 }

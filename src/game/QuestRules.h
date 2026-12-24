@@ -180,6 +180,10 @@ namespace QuestRules
 	[[nodiscard]] constexpr bool ResetDue(bool a_host, bool a_due, bool a_adds) { return a_host && a_due && !a_adds; }
 	// Until that reset is back (a_out: those on their way) what the others are heard to have done was in the world before.
 	[[nodiscard]] constexpr bool AwaitsReset(bool a_host, bool a_due, bool a_adds, std::uint32_t a_out) { return ResetDue(a_host, a_due, a_adds) || (a_host && a_out != 0); }
+	// Whether a friend's reward or quest start heard now is of a world that is gone: heard while the host's reset is not back
+	// (a_awaits), and the host's world did change (a_changed: a load, a new game). A host back after a lost connection sends
+	// its reset too, and its world is the one its friends play on in: what they were given there is kept.
+	[[nodiscard]] constexpr bool OfAWorldGone(bool a_awaits, bool a_changed) { return a_awaits && a_changed; }
 
 	// Whether a quest runs once: marked so, or started with the game and not one that sets its stages again.
 	[[nodiscard]] constexpr bool RunsOnce(std::uint16_t a_flags)
