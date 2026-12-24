@@ -6,10 +6,13 @@
 # for every bow (+21F1D0 takes the first body it finds, +1052030), so two bows are always "same" here. A quiver is NONE: hanging it,
 # the engine takes the bodies off it (+21F3B0, slot 29: +104CDF0, +104DA10), and it is drawn where the skeleton is, so it goes
 # along with the bones and has nothing to be counted by. Seen so: Alvor was said at rest with 19 bones, 18 and one.
-# How a laid body is judged: its pelvis lies where asked (20 units), no bone is more than 96 off, the mod's own measure of a body in
-# its place (CORPSE_SLACK; more, and it would be laid again), and no joint is longer or shorter (stretch). A limb may settle otherwise
-# once it is let go: played once, some bone of Sven's came to rest 24 units off along x, one of Embry's 13 lower, and Sven lay still.
-# `pelvis=`, `furthest=`, `off=` and `stretch=` are newer than that run and were not seen in a game yet.
+# How a laid body is judged: its pelvis lies where asked (20 units along each axis), no bone is 40 or more from its place beside the
+# pelvis (off), and no joint is 8 or more longer or shorter (stretch). A limb may settle otherwise once it is let go: played once,
+# some bone of Sven's came to rest 24 units off along x, one of Embry's 13 lower, and Sven lay still. 40 tells that from a body put
+# in the right place in its old pose: Sven's worst bone was at most 31 off beside his pelvis (his ranges were 25, 6 and 17 wide),
+# and each of the five bodies of bodylay and bodybow, before it was laid, had one at least 53 off (half its widest range). Those
+# plays bound a joint's difference at about 7 only. `pelvis=`, `furthest=`, `off=` and `stretch=` are newer than that run and were
+# not seen in a game yet.
 # The hall's only navmesh lies beside it (x -5102 to -374), where there is no floor: people of ours left to walk here were seen to be
 # put there after a while, and to fall. So ours are put back in place right before they die; the friend's are held by its states.
 #   tools\fastlane\fastlane.ps1 bodybow
@@ -109,17 +112,17 @@ expect log game 'Bodies: 00013491 laid where its runner.s lies, out of view; 0 o
 expect engine 00013486 x > 2500 -- his reference went along: loot, a reload and the save follow it (engine state)
 dev bodies apart 00013486 00013482
 expect reply ' bones=18 .* pelvis=8[3-6][0-9]\.[0-9],-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9] ' -- where the friend's game says
-expect reply ' off=([0-8]?[0-9]|9[0-5])\.[0-9] stretch=[0-3]\.[0-9] '
+expect reply ' off=([0-2]?[0-9]|3[0-9])\.[0-9] stretch=[0-7]\.[0-9] '
 expect reply ' carries=1,1 carried=(same|other) at=8[3-6][0-9]\.[0-9],-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9]' -- his bow too
 dev loot inv 00013486
 expect reply ' 0001397D:20:.* 00013985:1:' -- and he has it once, and his arrows (engine inventory)
 dev bodies apart 0003550C 00013482
 expect reply ' bones=18 .* pelvis=9[3-6][0-9]\.[0-9],-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9] '
-expect reply ' off=([0-8]?[0-9]|9[0-5])\.[0-9] stretch=[0-3]\.[0-9] '
+expect reply ' off=([0-2]?[0-9]|3[0-9])\.[0-9] stretch=[0-7]\.[0-9] '
 expect reply ' carries=1,1 carried=(same|other) at=9[3-6][0-9]\.[0-9],-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9]' -- the other's as well
 dev bodies apart 00013491 00013483
 expect reply ' bones=18 .* pelvis=7[3-6][0-9]\.[0-9],-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9] ' -- the body whose weapon has no place is laid all the same
-expect reply ' off=([0-8]?[0-9]|9[0-5])\.[0-9] stretch=[0-3]\.[0-9] ' -- whole: a limb may settle, none is pulled out
+expect reply ' off=([0-2]?[0-9]|3[0-9])\.[0-9] stretch=[0-7]\.[0-9] ' -- whole: a limb may settle, none is pulled out
 dev bodies probe 00013491
 expect reply ' at=\(2[1-4][0-9][0-9]\.[0-9],1[5-7][0-9][0-9]\.[0-9],' -- and his dagger is where it fell, not 300 units on with him
 
