@@ -47,7 +47,12 @@ mkdir -p server/corpus server/found decode/corpus decode/found
     -malloc_limit_mb=256 -max_len=40000 -artifact_prefix=decode/found/ decode/corpus decode/seeds
 ./ServerFuzz -fork=6 -ignore_crashes=1 -ignore_timeouts=1 -ignore_ooms=1 -max_total_time=7200 -timeout=10 \
     -malloc_limit_mb=256 -max_len=40000 -artifact_prefix=server/found/ server/corpus server/seeds
+FUZZ_COUNT=1 ./ServerFuzz -runs=0 -max_len=40000 server/corpus server/seeds  # afterwards: the handlers reached
 ```
+
+The last line runs once more what the search began with and what it kept, and prints how often the server's handler for
+each message type looked at one (`tests/CountedServer.h`). A handler that never did is named, and the exit code is 1. It
+counts these inputs, not all that were tried.
 
 Each finding is a file in `found/`; `./ServerFuzz server/found/<file>` runs it again and prints the stack
 (nearly always: how packets fall into the server's rounds still differs a little from run to run). With

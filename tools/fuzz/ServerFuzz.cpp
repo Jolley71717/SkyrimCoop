@@ -2,11 +2,10 @@
 // one that never said hello. The input is a list of steps, each a byte for what happens, two for a length, and as many
 // bytes; every input gets a server of its own, so a finding repeats from its file alone.
 
-#include "MessageReaders.h"
 #include "Scenarios.h"
 #include "Seeds.h"
 #include "Test.h"
-#include "ServerFixture.h"
+#include "CountedServer.h"
 
 #include <cstring>
 
@@ -21,7 +20,7 @@ namespace
 	enum Kind : std::uint8_t
 	{
 		kPacket,   // the bytes, as a packet from the peer
-		kPacket2,  // (the same: most steps are packets)
+		kPacket2,  // the same, but one who went apart from the world comes back first, or none of it would be heard
 		kTime,     // the server's clock moves on, by the first byte in half seconds
 		kRejoin,   // the peer's connection drops and comes back; all but the stranger say hello again
 		kKinds
@@ -64,6 +63,29 @@ namespace
 			out.insert(out.end(), step.bytes.begin(), step.bytes.end());
 		}
 		return out;
+	}
+
+	// At the end of a run with FUZZ_COUNT=1: how often the server's handlers looked at a message of each type. One that never
+	// did ends the program with an error.
+	void CountAtEnd()
+	{
+		static const auto handled = Handled();
+		std::atexit([] {
+			std::string looked, missed;
+			std::size_t reached = 0;
+			for (const auto& [name, type] : handled) {
+				if (BARE.contains(type) || TAKEN_FOR_NOTHING.contains(type)) {
+					continue;
+				}
+				const auto count = g_looked[static_cast<std::uint8_t>(type)].load();
+				reached += count != 0;
+				(count != 0 ? looked : missed) += count != 0 ? std::format(" {} {}", name, count) : " " + name;
+			}
+			std::fprintf(stderr, "HANDLERS that looked at a message: %zu\n%s\nHANDLERS that never did:%s\n", reached, looked.c_str(), missed.empty() ? " none" : missed.c_str());
+			if (!missed.empty()) {
+				std::_Exit(1);
+			}
+		});
 	}
 
 	[[noreturn]] void Fault(const std::string& a_what)
@@ -124,6 +146,9 @@ namespace
 
 extern "C" int LLVMFuzzerInitialize(int* a_argc, char*** a_argv)
 {
+	if (std::getenv("FUZZ_COUNT") != nullptr) {
+		CountAtEnd();
+	}
 	if (*a_argc == 3 && std::string_view{ (*a_argv)[1] } == "--seeds") {
 		std::filesystem::create_directories((*a_argv)[2]);
 		for (const auto& scenario : Scenarios::All()) {
@@ -199,6 +224,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* a_bytes, std::size_t a
 			Fault("a player was not let in");
 		}
 	}
+	std::array<bool, PEERS + 1> apart{};
 	for (const auto& step : steps) {
 		switch (step.kind()) {
 		case kTime:
@@ -210,9 +236,16 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* a_bytes, std::size_t a
 		case kRejoin:
 			f.fake->Drop(step.peer());
 			Join(f, step.peer(), password);
+			apart[step.peer()] = false;
 			break;
 		default:
+			if (step.kind() == kPacket2 && std::exchange(apart[step.peer()], false)) {
+				f.fake->Deliver(step.peer(), Protocol::Encode(Protocol::Apart{ 0, false, 0 }));
+			}
 			f.fake->Deliver(step.peer(), step.bytes);
+			if (const auto word = Protocol::DecodeApart(step.bytes)) {
+				apart[step.peer()] = word->on;
+			}
 			break;
 		}
 	}
