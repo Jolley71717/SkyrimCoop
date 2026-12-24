@@ -14,7 +14,8 @@
 # leaves it as it is.
 #
 #     awards_game host|vm       the game that runs there ("<process id> <start time>"), none, or '' when that can't be told
-#     awards_mark host|vm       that game is one the rig started (start.sh alone says so)
+#     awards_mark host|vm       that game is one the rig started (start.sh alone says so); 1 when it can't be read or written down
+#     awards_end host|vm        closes the game there if the rig started it, and looks: 1 when one may still run, said loudly
 #     awards_foreign [host|vm]  why the rig may not touch what runs there (a game it did not start, or no answer), else ''
 #     awards_fault host|vm      '' when that game keeps its achievements from the player, else why not
 #     awards_close "<why>" [host|vm]    closes both, or that one, and looks: 1 when one may still run, and says which
@@ -23,20 +24,29 @@
 #     awards.sh selftest        no game
 AWARDS_WAIT=${AWARDS_WAIT:-60}  # seconds a game busy with a load has to answer
 AWARDS_WHY=""
-declare -A AWARDS_SEEN=()       # the game last seen to be ours, so that a run looks once for each and not at every step
+declare -A AWARDS_SEEN=()       # the VM's game last seen to be ours, so that a run looks over ssh once and not at every step
+declare -A AWARDS_OWN=()        # in start.sh: the game it has just started, should writing that down fail
 _awards_ps() { if [ "$1" = host ]; then powershell -NoProfile -Command "$2" 2>/dev/null | tr -d '\r'; else vmssh "$2"; fi; }
 awards_game() {
 	local r; r=$(_awards_ps "$1" "\$p = @(Get-Process $GAME_EXE -ErrorAction SilentlyContinue); if (\$p.Count) { \"\$(\$p[0].Id) \$(\$p[0].StartTime.Ticks)\" } else { 'none' }" | tail -1)
-	[[ $r =~ ^(none|[0-9]+\ [0-9]*)$ ]] && echo "$r"
+	[[ $r =~ ^(none|[0-9]+\ [0-9]+)$ ]] && echo "$r"
 	return 0
 }
 awards_gone() { [ "$(awards_game "$1")" = none ]; }
 awards_mark() {
-	local g; g=$(awards_game "$1")
-	[ -n "$g" ] && [ "$g" != none ] && printf '%s\n%s\n' "$g" "${SKYRIMCOOP_RIG_OWNER:-}" > "$STAGE/skyrim-started-$1"
-	return 0
+	local g i f="$STAGE/skyrim-started-$1"
+	for i in 1 2 3 4 5; do g=$(awards_game "$1"); [ -n "$g" ] && break; sleep 3; done
+	[ "$g" != none ] || return 0
+	[ -n "$g" ] || return 1
+	AWARDS_OWN[$1]=$g
+	{ printf '%s\n%s\n' "$g" "${SKYRIMCOOP_RIG_OWNER:-}" > "$f"; } 2>/dev/null
+	[ "$(cat "$f" 2>/dev/null)" = "$(printf '%s\n%s' "$g" "${SKYRIMCOOP_RIG_OWNER:-}")" ]
 }
-_awards_started() { sed -n "${2:-1}p" "$STAGE/skyrim-started-$1" 2>/dev/null; }
+# _awards_started <host|vm> [2]: the game written down as started there, or (2) the run that started it
+_awards_started() {
+	if [ -n "${AWARDS_OWN[$1]:-}" ]; then [ "${2:-1}" = 2 ] && echo "${SKYRIMCOOP_RIG_OWNER:-}" || echo "${AWARDS_OWN[$1]}"
+	else sed -n "${2:-1}p" "$STAGE/skyrim-started-$1" 2>/dev/null; fi
+}
 awards_foreign() {
 	local w g i
 	for w in ${1:-host vm}; do
@@ -65,30 +75,33 @@ awards_fault() {
 # The games are closed here and not by `start.sh stop`, which a lost rig lock refuses: a run always may close what it started.
 # One another run started, only with the lock.
 awards_close() {
-	local w g i left=""
+	local w left=0
 	say "ACHIEVEMENTS NOT KEPT OUT: $1"
 	[ "$VM_SSH" = selftest-no-vm ] && [ -z "${AWARDS_TEST:-}" ] && return 0  # a self-test's fake game: nothing real is closed
-	for w in ${2:-host vm}; do
-		for i in 1 2 3 4; do
-			g=$(awards_game $w)
-			[ "$g" = none ] && { say "$w: closed: no game runs there"; continue 2; }
-			if [ -n "$g" ]; then
-				[ "$g" = "$(_awards_started $w)" ] || { say "$w: A SKYRIM THAT start.sh DID NOT START RUNS THERE: left open"; left+=" $w"; continue 2; }
-				[ "$(_awards_started $w 2)" = "${SKYRIMCOOP_RIG_OWNER:-}" ] || rig_guard >/dev/null || { say "$w: ANOTHER RUN'S GAME RUNS THERE: left open"; left+=" $w"; continue 2; }
-				[ $i = 4 ] && break
-				_awards_ps $w "Get-Process -Id ${g% *} -ErrorAction SilentlyContinue | Where-Object { \"\$(\$_.StartTime.Ticks)\" -eq '${g#* }' } | Stop-Process -Force" >/dev/null
-			fi
-			sleep 3
-		done
-		say "$w: ITS GAME MAY STILL RUN, WITH ACHIEVEMENTS ON (${g:-no answer from it}): close it by hand"; left+=" $w"
+	for w in ${2:-host vm}; do awards_end $w || left=1; done
+	return $left
+}
+awards_end() {
+	local w=$1 g i
+	for i in 1 2 3 4; do
+		g=$(awards_game $w)
+		[ "$g" = none ] && { say "$w: closed: no game runs there"; return 0; }
+		if [ -n "$g" ]; then
+			[ "$g" = "$(_awards_started $w)" ] || { say "$w: A SKYRIM THAT start.sh DID NOT START RUNS THERE: left open"; return 1; }
+			[ "$(_awards_started $w 2)" = "${SKYRIMCOOP_RIG_OWNER:-}" ] || rig_guard >/dev/null || { say "$w: ANOTHER RUN'S GAME RUNS THERE: left open"; return 1; }
+			[ $i = 4 ] && break
+			_awards_ps $w "Get-Process -Id ${g% *} -ErrorAction SilentlyContinue | Where-Object { \"\$(\$_.StartTime.Ticks)\" -eq '${g#* }' } | Stop-Process -Force" >/dev/null
+		fi
+		sleep 3
 	done
-	[ -z "$left" ]
+	say "$w: ITS GAME MAY STILL RUN (${g:-no answer from it}): close it by hand"; return 1
 }
 awards_check() {
 	local w why; AWARDS_WHY=""
 	for w in ${2:-host vm}; do
 		why=""
-		if [ -z "${AWARDS_SEEN[$w]:-}" ] || [ "${AWARDS_SEEN[$w]}" != "$(_awards_started $w)" ]; then
+		# the host's process is looked at every time: its user may have opened a game of their own since
+		if [ $w = host ] || [ -z "${AWARDS_SEEN[$w]:-}" ] || [ "${AWARDS_SEEN[$w]}" != "$(_awards_started $w)" ]; then
 			why=$(awards_foreign $w)
 			[ -z "$why" ] || { AWARDS_WHY="$1: $why"; [ -z "${AWARDS_NOTE:-}" ] || echo "$AWARDS_WHY" > "$AWARDS_NOTE"; say "$AWARDS_WHY"; return 1; }
 			awards_gone $w && continue
@@ -129,6 +142,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ] && [ -z "${AWARDS_S
 	done; done
 	t "... only 'none' is" "$( (powershell() { printf 'none\r\n'; }; awards_gone host && echo gone) )" gone
 	# whose game it is: the one start.sh wrote down, by process and start time
+	t "a game whose start time can't be read can't be told" "$( (powershell() { echo "11 "; }; awards_game host) )" ""
+	mark() { ( STAGE=$d/mark; rm -rf "$STAGE"; mkdir -p "$STAGE"; [ "$2" = ro ] && mkdir "$STAGE/skyrim-started-host"; echo 0 > "$d/n"; N=$1; sleep() { :; }
+		powershell() { local n; n=$(($(cat "$d/n") + 1)); echo $n > "$d/n"; [ $n -lt $N ] || echo "11 22"; }; awards_mark host && echo marked || echo failed; _awards_started host ) | tr '\n' ' '; }
+	t "written down at the first look" "$(mark 1)" "marked 11 22 "
+	t "... at the third" "$(mark 3)" "marked 11 22 "
+	t "never read: said to have failed" "$(mark 99)" "failed "
+	t "not writable: failed, the game known all the same" "$(mark 1 ro)" "failed 11 22 "
+	t "the host's is looked at again at every guard" "$( (STAGE=$d/swap; mkdir -p "$STAGE"; G="11 22"; powershell() { echo "$G"; }; sleep() { :; }; awards_mark host; AWARDS_OWN=(); host() { echo "$OK"; }; awards_check a host && echo on; G="33 44"; awards_check b host >/dev/null && echo on || echo stopped) | tr '\n' ' ')" "on stopped "
 	whose() { ( STAGE=$d/whose; mkdir -p "$STAGE"; rm -f "$STAGE"/*; G=$1 N=$2; powershell() { echo "$G"; }; vmssh() { echo none; }; sleep() { :; }; [ -z "$N" ] || (G=$N; awards_mark host); host() { echo asked >> "$STAGE/told"; echo "$OK"; }; awards_close() { echo closed; }
 		awards_check x && echo on || echo stopped; cat "$STAGE/told" 2>/dev/null) | grep -v ' x: ' | tr '\n' ' '; }
 	t "our game is asked" "$(whose "11 22" "11 22")" "on asked "
@@ -147,9 +168,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ] && [ -z "${AWARDS_S
 		case "$*" in
 		*-RestoreIni*|*"Stop-Process -Name"*) [[ "$*" != *"Stop-Process -Name"* ]] || { echo "$who closed by name" >> "$D/told"; [ "${STUCK:-}" = $who ] || echo none > "$D/runs-$who"; } ;;
 		*Stop-Process*) echo "$who closed" >> "$D/told"; [ "${STUCK:-}" = $who ] || echo none > "$D/runs-$who" ;;
-		*Get-Process*) cat "$D/runs-$who" ;;
+		*Get-Process*) if [ "${BLIND:-}" = $who ] && grep -q "^$who started" "$D/told"; then echo "error"; else cat "$D/runs-$who"; fi ;;
 		*start.ps1*) if [ "$(cat "$D/runs-$who")" != none ]; then echo "Skyrim is running already"; echo "exit 1"; exit 1; fi
-			echo "$who started" >> "$D/told"; echo "7$RANDOM 99" > "$D/runs-$who"; echo "state: up (9 s after the start)"; echo "exit 0" ;;
+			echo "$who started" >> "$D/told"; echo "7$RANDOM 99" > "$D/runs-$who"; [ "${CUT:-}" != $who ] || exit 1
+			echo "launching skse64_loader.exe"; echo "state: up (9 s after the start)"; echo "exit 0" ;;
 		esac
 	F
 	printf '#!/bin/bash\necho "${@: -1}"\n' > "$d/bin/cygpath"
@@ -171,7 +193,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ] && [ -z "${AWARDS_S
 		host() { game host "$*"; }; vm() { game vm "$*"; }
 	F
 	run() {  # run <host's answer> <vm's> [start.sh's options]: its exit code, in R; what the games were told, in told
-		: > "$d/told"; rm -f "$d/lost" "$d/stage"/skyrim-started-*; echo "${RUNS_host:-none}" > "$d/runs-host"; echo "${RUNS_vm:-none}" > "$d/runs-vm"; local h=$1 v=$2; shift 2
+		: > "$d/told"; rm -rf "$d/lost" "$d/stage"/skyrim-started-*; [ -z "${UNWRITABLE:-}" ] || mkdir "$d/stage/skyrim-started-host"; echo "${RUNS_host:-none}" > "$d/runs-host"; echo "${RUNS_vm:-none}" > "$d/runs-vm"; local h=$1 v=$2; shift 2
 		D=$d PATH="$d/bin:$PATH" SKYRIMCOOP_STAGE=$d/stage AWARDS_WAIT=0 AWARDS_TEST=1 AWARDS_host=$h AWARDS_vm=$v bash "$d/rig/start.sh" "$@" > "$d/out" 2>&1; R=$?
 	}
 	closed() { grep -c ' closed$' "$d/told"; }
@@ -196,6 +218,27 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ] && [ -z "${AWARDS_S
 	export SSH=down; run "$OK" "$OK" --cell Riverwood; t "start.sh: the VM can't be asked what runs: nothing started" "$R $(wc -l < "$d/told" | tr -d ' ')" "1 0"
 	export SSH=lost; run "$OLD" "$OLD" --cell Riverwood; t "start.sh: ssh lost before the VM's is closed: said loudly, never 'closed'" "$R $(grep -c 'vm: ITS GAME MAY STILL RUN' "$d/out") $(grep -c 'vm: closed' "$d/out")" "3 1 0"; unset SSH
 	export STUCK=host; run "$OLD" "$OK"; t "start.sh: a game that will not close: tried again, then said loudly" "$R $(grep -c '^host closed' "$d/told") $(grep -c 'host: ITS GAME MAY STILL RUN' "$d/out") $(grep -c 'host: closed' "$d/out")" "3 3 1 0"; unset STUCK
+	for w in host vm; do
+		export BLIND=$w; run "$OK" "$OK" --cell Riverwood; unset BLIND; o=$([ $w = host ] && echo vm || echo host)
+		t "start.sh: the $w's game started, but not to be read: the start fails, says that it may be open, closes the other" "$R $(grep -c "$w: THE RIG'S OWN GAME MAY BE OPEN" "$d/out") $(grep -c coc "$d/told") $(cat "$d/runs-$o")" "3 1 0 none"
+	done
+	export UNWRITABLE=1; run "$OK" "$OK"; unset UNWRITABLE; rm -rf "$d/stage"/skyrim-started-host
+	t "start.sh: the host's game can't be written down: the start fails, both closed from memory" "$R $(left)" "3 0"
+	export CUT=vm; run "$OK" "$OLD"; unset CUT; t "start.sh: ssh cut before the VM's start said a word: its game is ours, and closed" "$R $(cat "$d/runs-vm")" "3 none"
+	t "start.ps1 says 'launching' right before it does, and only then" "$(tr -d '\r' < "$here/start.ps1" | grep -A3 '"launching \$loader"' | grep -cE 'ViaTask') $(grep -c 'launching' "$here/start.ps1")" "2 1"
+	# stop --ours, and a run's restore, with a game of the user's own opened since the rig's died
+	stopours() { D=$d PATH="$d/bin:$PATH" SKYRIMCOOP_STAGE=$d/stage bash "$d/rig/start.sh" stop --ours > "$d/out" 2>&1; }
+	run "$OK" "$OK"; stopours; t "stop --ours: the rig's own games are closed" "$? $(left)" "0 0"
+	run "$OK" "$OK"; echo "4321 77" > "$d/runs-host"; stopours
+	t "stop --ours: another game on the host is left open, the VM's closed" "$? $(cat "$d/runs-host" "$d/runs-vm" | tr '\n' ' ')$(grep -c '^host closed' "$d/told")" "1 4321 77 none 0"
+	run "$OK" "$OK"; echo "4321 77" > "$d/runs-host"; : > "$d/told"
+	( export D=$d PATH="$d/bin:$PATH" SKYRIMCOOP_STAGE=$d/stage; . "$d/rig/assert.sh"; . "$d/rig/steps.sh"; RIG=$d/rig A_OUT=$d/restore; mkdir -p "$A_OUT/backup"; BACKUP_OK=1 SMOKE_ENDED="" keep=""
+		a_init restore >/dev/null; A_OUT=$d/restore; eval "$(sed -n '/^smoke_restore() {/,/^}/p' "$here/smoke.sh")"
+		for f in life_end forms_restore vm_tasks_gone compare_saves restore_closed still encounters_back mirror_apart_undo; do eval "$f() { dc host \"$f\"; }"; done
+		wait_until() { shift; "$@"; }; games_down() { awards_gone host && awards_gone vm; }; stall_check() { :; }
+		smoke_restore ) > "$d/out" 2>&1
+	t "smoke.sh's restore: the user's own game is told nothing and left open, the VM's closed" "$(cat "$d/runs-host" "$d/runs-vm" | tr '\n' ' ')$(grep -c '^host' "$d/told") $(grep -c 'FAIL.*both games closed' "$d/out")" "4321 77 none 0 1"
+	t "no script closes the host's game by name" "$(grep -rhE 'start\.sh" stop' "$here" --include=*.sh --exclude=awards.sh | grep -vcE 'stop (--ours|--vm-only)')" 0
 	# a lock lost as the run went on: `start.sh stop` is refused, the run closes its own all the same
 	run "$OK" "$OK"; out=$(D=$d LOCK_LOST=1 PATH="$d/bin:$PATH" SKYRIMCOOP_STAGE=$d/stage AWARDS_TEST=1 bash -c '. "$1/env.sh"; bash "$1/start.sh" stop >/dev/null; echo "stop $?"; awards_close why >/dev/null; echo "close $?"' _ "$d/rig" | tr '\n' ' ')
 	t "a run whose lock was lost: stop is refused, its own games are closed all the same" "$out$(left)" "stop 1 close 0 0"

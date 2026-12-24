@@ -148,6 +148,7 @@ if ($Cell) {
 
 for ($attempt = 1; ; $attempt++) {
 	$started = Get-Date
+	"launching $loader"  # start.sh reads it: from here on the game that runs is the rig's own. A refusal comes before it
 	if ($ViaTask) {
 		& $ViaTask -Name "SkyrimCoop-Game-$(Get-Date -Format HHmmss)" -Exe $loader
 	} else {

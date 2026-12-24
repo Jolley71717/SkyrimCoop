@@ -101,7 +101,7 @@ else
 	url=$(host "steam joinurl")
 	[[ $url =~ ^steam://joinlobby/$APP_ID/$lobby/[0-9]+$ ]] || { fail 3 "the host gave no join address"; finish; }
 	vm "steam expectjoin" >/dev/null
-	r=$(awards_game vm); [ -n "$r" ] && [ "$r" = "$(_awards_started vm)" ] || { url=""; fail 3 "the VM's game does not run any more: given the address, Steam would start one itself, with achievements on"; finish; }
+	r=$(awards_game vm); [ -n "$r" ] && [ "$r" = "$(_awards_started vm)" ] || { url=""; fail 3 "the VM's game does not run any more: given the address, Steam would start one itself, with achievements on. One may have been started all the same: look on the VM"; finish; }
 	say "vm: giving its Steam client the lobby's steam://joinlobby address"
 	task=SkyrimCoop-Join-$(date +%H%M%S)
 	started=$(vmssh "& $VM_RUN -Name '$task' -Exe 'C:\Program Files (x86)\Steam\steam.exe' -Arguments '$url'")

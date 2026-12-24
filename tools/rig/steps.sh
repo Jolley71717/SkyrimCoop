@@ -479,7 +479,7 @@ down_watch() {
 		command sleep "$DOWN_WATCH_EVERY"
 	done
 }
-down_close_host() { bash "$RIG/start.sh" stop --host-only >/dev/null 2>&1; }
+down_close_host() { bash "$RIG/start.sh" stop --ours --host-only >/dev/null 2>&1; }
 # The downed step (steps/downed.sh) downs the host's player on purpose, once, while the VM's walks up to help it. For
 # that leg alone it pauses the watch (down_pause): a pause file beside the flag, with its own end time (at most
 # DOWN_PAUSE_MOST s). The watch holds off only while the pause has not ended AND the host's player is still down with
