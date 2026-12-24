@@ -281,21 +281,37 @@ TEST("engine drive: how far off a kill move left a body is told once, too far of
 	CHECK(beyond->seconds == 0.0f);
 }
 
-TEST("engine drive: a body still well under its place at the end of its way back is said to be low, once; one on the ground is not")
+TEST("engine drive: a body well under its place is said to be low once it has come there after its way back, not while it trails on a slope")
 {
 	using namespace std::chrono_literals;
-	const auto end = [](float a_z) {
-		EngineDrive::HandBack back;
-		back.Held();
-		CHECK(!back.Next({ 60, 0, a_z }, 0.0f, {}, 0.0f, T0).low);
-		CHECK(!back.Next({ 60, 0, a_z }, 0.0f, {}, 0.0f, T0 + 100ms).low);
-		const bool low = back.Next({ 0, 0, a_z }, 0.0f, {}, 0.0f, T0 + 1s).low;
-		CHECK(!back.Next({ 0, 0, a_z }, 0.0f, {}, 0.0f, T0 + 1016ms).low);
-		return low;
+	// Its way back is over a second after T0.
+	const auto over = [](EngineDrive::HandBack& a_back) {
+		a_back.Held();
+		(void)a_back.Next({ 60, 0, 0 }, 0.0f, {}, 0.0f, T0);
+		CHECK(!a_back.Low({ 0, 0, -35 }, {}, true, T0 + 100ms));  // still on its way
+		(void)a_back.Next({ 33, 0, 0 }, 0.0f, {}, 0.0f, T0 + 1s);
 	};
-	CHECK(end(-35.0f));
-	CHECK(!end(-5.0f));
-	CHECK(!end(35.0f));  // over its place: it falls by itself
+	EngineDrive::HandBack slope;
+	over(slope);
+	CHECK(!slope.Low({ 33, 0, -21 }, {}, true, T0 + 1s));  // its steps trail: that is the slope
+	CHECK(!slope.Low({ 5, 0, -3 }, {}, true, T0 + 1200ms));
+	CHECK(!slope.Low({ 5, 0, -35 }, {}, true, T0 + 1300ms));  // answered
+	EngineDrive::HandBack sunk;
+	over(sunk);
+	CHECK(!sunk.Low({ 33, 0, -25 }, {}, true, T0 + 1s));
+	CHECK(!sunk.Low({ 5, 0, -25 }, {}, false, T0 + 1100ms));  // its friend is in the air: asked again
+	CHECK(sunk.Low({ 5, 0, -25 }, {}, true, T0 + 1200ms));
+	CHECK(!sunk.Low({ 5, 0, -25 }, {}, true, T0 + 1216ms));
+	EngineDrive::HandBack late;
+	over(late);
+	CHECK(!late.Low({ 5, 0, -25 }, {}, true, T0 + 4s));
+	EngineDrive::HandBack again;
+	over(again);
+	again.Held();
+	CHECK(!again.Low({ 5, 0, -25 }, {}, true, T0 + 1100ms));  // another pair has it
+	EngineDrive::HandBack above;
+	over(above);
+	CHECK(!above.Low({ 5, 0, 35 }, {}, true, T0 + 1100ms));  // it falls by itself
 }
 
 TEST("engine drive: a body put on its path in the air falls for as long as it falls, below the sea's height too")

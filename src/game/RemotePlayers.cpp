@@ -1951,7 +1951,7 @@ namespace RemotePlayers
 					ActorEngine::Release(a_this, body);
 				}
 				const auto height = (to.flags & Protocol::kJumping) == 0 ? EngineDrive::Height::kGround : sample->held ? EngineDrive::Height::kHeld : EngineDrive::Height::kAir;
-				if (place.low && walks && height == EngineDrive::Height::kGround) {
+				if (walks && handBack.Low(ActorEngine::ToVec(a_this->GetPosition()), at, height == EngineDrive::Height::kGround, Clock::now())) {
 					Pairs::NoteLifted(a_this, at.z - a_this->GetPositionZ());
 					ActorEngine::Release(a_this, body);  // so that Move, next, puts it on its path
 				}

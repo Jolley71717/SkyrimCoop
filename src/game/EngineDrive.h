@@ -164,13 +164,14 @@ namespace EngineDrive
 		static constexpr float TURN_SPEED = 2.0f * std::numbers::pi_v<float>;  // radians a second
 		static constexpr float SHORTEST = 0.15f;   // s
 		static constexpr float LONGEST = 0.65f;
-		static constexpr float LOW = 20.0f;  // u: left lower than this under its place as the way is over, nothing but a placing lifts it
+		static constexpr float LOW = 20.0f;      // u: there and lower than this under its place, nothing but a placing lifts it (Low)
+		static constexpr float ARRIVED = 10.0f;  // u: there, across the ground: nearer than any slope could make LOW of
+		static constexpr auto  ARRIVE = std::chrono::milliseconds(1500);  // after the way is over: its steps trail its place by 30 to 50 u then
 
 		struct Shift
 		{
 			Vec   off;          // on top of its place
 			float turn = 0.0f;  // on top of its heading
-			bool  low = false;  // the way is over and it is still LOW under its place: the step (Plan) never lifts a body, so it is put there
 		};
 
 		// How a pair left a body, told once (Took), so that a log can say it: nothing else shows how far off it was.
@@ -187,6 +188,7 @@ namespace EngineDrive
 		{
 			held = true;
 			lasts = 0.0f;
+			arriveBy.reset();
 		}
 
 		// Each frame it is placed or moved by its states: where from, on top of them.
@@ -207,10 +209,26 @@ namespace EngineDrive
 			const float t = std::chrono::duration<float>(a_now - since).count() / lasts;
 			if (!(t < 1.0f)) {
 				lasts = 0.0f;
-				return { .low = a_found.z < a_place.z - LOW };
+				arriveBy = a_now + ARRIVE;
+				return {};
 			}
 			const float left = 1.0f - t * t * (3.0f - 2.0f * t);  // slow at both ends
 			return { .off = from.off * left, .turn = from.turn * left };
+		}
+
+		// Whether a body moved by the engine's steps has come to its place after its way back and is still well under it: the step
+		// (Plan) never lifts one, so it is to be put there. Answered once, when it is there and its friend is on the ground: while
+		// it trails, a slope or a stair is as high.
+		[[nodiscard]] bool Low(const Vec& a_found, const Vec& a_place, bool a_onGround, Clock::time_point a_now)
+		{
+			if (arriveBy && a_now > *arriveBy) {
+				arriveBy.reset();
+			}
+			if (!arriveBy || !a_onGround || (a_found - a_place).LengthXY() > ARRIVED) {
+				return false;
+			}
+			arriveBy.reset();
+			return a_found.z < a_place.z - LOW;
 		}
 
 		// What the last Next took from a pair, once.
@@ -219,6 +237,7 @@ namespace EngineDrive
 	private:
 		Shift             from;
 		std::optional<Left> took;
+		std::optional<Clock::time_point> arriveBy;  // its way is over, whether it is Low not answered yet
 		Clock::time_point since{};
 		float             lasts = 0.0f;  // s; 0: nothing to give back
 		bool              held = false;
