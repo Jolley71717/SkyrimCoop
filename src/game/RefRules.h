@@ -175,6 +175,56 @@ namespace RefRules
 		return a_read;
 	}
 
+	// A lock that needs its key: the game's levels end there for every number above the master's (SE 1.7.104 +180C10; 1.5.97
+	// +1349D0, ID 12272), and a script makes one with SetLockLevel 255 (+A48F50; +997240, ID 55698). A friend's quest shuts a way
+	// with such a lock until its own next step, often with no key in the game. Our world's quest may never take that step, so it
+	// is never taken from a friend's game: our own quest locks our own door when it gets there.
+	inline constexpr std::uint8_t NEEDS_KEY = RefState::LEVEL_MAX;
+
+	constexpr bool KeyLocked(const RefState& a_state) { return a_state.locked == RefState::kYes && a_state.lockLevel == NEEDS_KEY; }
+
+	// What is made here of a word: all but such a lock. A lock said with no level is at the session's (a_session), else at the
+	// reference's own (a_own). What unlocks, opens or shuts stays.
+	constexpr RefState WithoutKeyLock(RefState a_want, std::uint8_t a_session, std::uint8_t a_own = RefState::LEVEL_UNKNOWN)
+	{
+		const auto level = a_want.lockLevel != RefState::LEVEL_UNKNOWN ? a_want.lockLevel : a_session != RefState::LEVEL_UNKNOWN ? a_session : a_own;
+		if (a_want.locked == RefState::kYes && level == NEEDS_KEY) {
+			a_want.locked = RefState::kUnknown;
+		}
+		if (a_want.lockLevel == NEEDS_KEY) {
+			a_want.lockLevel = RefState::LEVEL_UNKNOWN;
+		}
+		return a_want;
+	}
+
+	// The references a friend's game has locked so and ours has not. What is done to one here is not said: it would open the
+	// friend's, which their quest keeps shut.
+	class KeyLocks
+	{
+	public:
+		// The session's whole word on a reference, a friend's or said again, and how its lock reads here.
+		void Heard(const RefState& a_session, const RefState& a_here)
+		{
+			if (KeyLocked(a_session) && !KeyLocked(a_here)) {
+				theirs.insert(a_session.refId);
+			} else {
+				theirs.erase(a_session.refId);
+			}
+		}
+		// Our own world changed its lock, and it reads so now: locked so by our own quest, it is ours to say from here on.
+		void Changed(const RefState& a_here)
+		{
+			if (KeyLocked(a_here)) {
+				theirs.erase(a_here.refId);
+			}
+		}
+		[[nodiscard]] bool Theirs(std::uint32_t a_refId) const { return theirs.contains(a_refId); }
+		void Clear() { theirs.clear(); }
+
+	private:
+		std::unordered_set<std::uint32_t> theirs;
+	};
+
 	// The host's own game, the session's words said again after it loaded a save (or began to host): its save is the world, and
 	// something in it may have opened a door since the session last spoke of it, a quest's script with nobody near. So such a
 	// word only opens and unlocks: made whole it could lock or shut for good what a quest had opened.

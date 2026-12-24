@@ -955,6 +955,52 @@ TEST("refs: a door we open that the session has locked is told unlocked too, for
 	CHECK(RefRules::WithLock(Door(1, RefState::kYes), Door(1, RefState::kYes, RefState::kYes, 3), session) == Door(1, RefState::kYes));  // locked and opened with a key
 }
 
+TEST("refs: a friend's lock that needs a key is not made here, every other word is")
+{
+	constexpr auto UNKNOWN = RefState::LEVEL_UNKNOWN;
+	const auto     quest = Door(1, RefState::kNo, RefState::kYes, RefRules::NEEDS_KEY, 2);
+	CHECK(RefRules::NEEDS_KEY == RefRules::LevelOfBase(-1));  // a script's 255
+	CHECK(RefRules::WithoutKeyLock(quest, UNKNOWN) == Door(1, RefState::kNo, RefState::kUnknown, UNKNOWN, 2));  // shut, not locked
+	// Its level said on its own, over a lock that can be picked: that lock stays as it is.
+	CHECK(!RefRules::WithoutKeyLock(Door(1, RefState::kUnknown, RefState::kUnknown, RefRules::NEEDS_KEY), UNKNOWN).Says());
+	// A lock said with no level: the session's, else the reference's own, which would need the key once locked.
+	const auto bare = Door(1, RefState::kUnknown, RefState::kYes);
+	CHECK(!RefRules::WithoutKeyLock(bare, RefRules::NEEDS_KEY).Says());
+	CHECK(!RefRules::WithoutKeyLock(bare, UNKNOWN, RefRules::NEEDS_KEY).Says());
+	CHECK(RefRules::WithoutKeyLock(bare, UNKNOWN) == bare);
+	CHECK(RefRules::WithoutKeyLock(bare, 2, RefRules::NEEDS_KEY) == bare);
+	for (std::uint8_t level = 0; level < RefRules::NEEDS_KEY; ++level) {
+		const auto lock = Door(1, RefState::kNo, RefState::kYes, level, 2);
+		CHECK(RefRules::WithoutKeyLock(lock, level, RefRules::NEEDS_KEY) == lock);
+	}
+	// Unlocked by a friend: made, also where our own quest had locked it so.
+	const auto made = RefRules::WithoutKeyLock(Door(1, RefState::kUnknown, RefState::kNo, RefRules::NEEDS_KEY, 2), RefRules::NEEDS_KEY);
+	CHECK(RefRules::Plan(made, Door(1, RefState::kNo, RefState::kYes, RefRules::NEEDS_KEY)).locked == false);
+}
+
+TEST("refs: a door a friend's quest has locked with a key's lock and ours has not is not told of")
+{
+	const auto         quest = Door(1, RefState::kNo, RefState::kYes, RefRules::NEEDS_KEY, 2);
+	RefRules::KeyLocks locks;
+	locks.Heard(quest, Door(1, RefState::kUnknown, RefState::kNo));
+	CHECK(locks.Theirs(1));
+	CHECK(!locks.Theirs(2));
+	locks.Heard(quest, Door(1, RefState::kUnknown, RefState::kYes, 2));  // one of ours that can be picked: picked, it is not told
+	CHECK(locks.Theirs(1));
+	locks.Changed(Door(1, RefState::kUnknown, RefState::kNo, 2));  // picked here
+	CHECK(locks.Theirs(1));
+	locks.Changed(Door(1, RefState::kUnknown, RefState::kYes, RefRules::NEEDS_KEY));  // our own quest got there
+	CHECK(!locks.Theirs(1));
+	locks.Heard(quest, Door(1, RefState::kUnknown, RefState::kYes, RefRules::NEEDS_KEY));  // locked so here too
+	CHECK(!locks.Theirs(1));
+	locks.Heard(quest, Door(1, RefState::kUnknown));  // not in memory: how it reads is not known
+	CHECK(locks.Theirs(1));
+	locks.Heard(Door(1, RefState::kNo, RefState::kNo, RefRules::NEEDS_KEY, 2), Door(1, RefState::kUnknown));  // the friend's opened up
+	CHECK(!locks.Theirs(1));
+	locks.Heard(Door(1, RefState::kNo, RefState::kYes, 4, 2), Door(1, RefState::kUnknown));
+	CHECK(!locks.Theirs(1));  // a lock that can be picked goes both ways, as ever
+}
+
 TEST("refs: what someone did since the host's load is made whole, whatever the session says again")
 {
 	RefRules::SinceLoad since;
