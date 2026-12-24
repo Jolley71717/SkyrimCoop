@@ -296,6 +296,41 @@ namespace MenuModel
 		inline constexpr float LEFT = 260, TOP = 50, RIGHT = 1020, BOTTOM = 670;
 		inline constexpr float INSET = 28;
 		inline constexpr float ROWS_TOP = 232, ROW = 27;
+
+		// Between the title and the rows, from TOP: the page's text, and under it the notice.
+		inline constexpr float BODY_TOP = 72, NOTICE_TOP = 138, HEAD_END = ROWS_TOP - TOP;
+		inline constexpr float BODY_HEIGHT = 68, NOTICE_HEIGHT = 44;
+		inline constexpr float FIELD_MARGIN = 5;  // a field's own, above and below its text
+		inline constexpr int   BODY_SIZES[] = { 18, 16, 14 };
+
+		struct Head
+		{
+			int   size = BODY_SIZES[0];
+			float body = BODY_HEIGHT;
+			float noticeTop = NOTICE_TOP;
+
+			friend bool operator==(const Head&, const Head&) = default;
+		};
+
+		// How the page's text and the notice share their place. a_body(size) is how high the text is at that size, a_notice how
+		// high the notice is (0: none). A text of more lines than its place has takes what the notice leaves free, then smaller
+		// letters; only one that is too long even so is cut.
+		template <class F>
+		[[nodiscard]] Head FitHead(F&& a_body, float a_notice)
+		{
+			const float notice = a_notice > 0 ? (std::min)(a_notice + FIELD_MARGIN, NOTICE_HEIGHT) : 0;
+			const float room = HEAD_END - BODY_TOP - notice;
+			for (const int size : BODY_SIZES) {
+				const float needed = a_body(size) + FIELD_MARGIN;
+				if (needed <= BODY_HEIGHT) {
+					return { .size = size };
+				}
+				if (needed <= room) {
+					return { size, needed, (std::max)(NOTICE_TOP, BODY_TOP + needed) };
+				}
+			}
+			return { *std::rbegin(BODY_SIZES), room, BODY_TOP + room };
+		}
 	}
 
 	// The row at a place on the stage, counted from the first on the screen.

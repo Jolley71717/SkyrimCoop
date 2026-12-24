@@ -33,12 +33,12 @@ namespace Text
 		}
 	}
 
-	void Load()
+	void Load(std::string_view a_instead)
 	{
 		SetGameLanguage(CodeFor(GameLanguage()));
 		const auto& configured = Config::Get().language;
-		const bool  fromIni = !configured.empty();
-		const auto  asked = fromIni ? configured : GameLanguage();
+		const bool  fromIni = a_instead.empty() && !configured.empty();
+		const auto  asked = !a_instead.empty() ? std::string{ a_instead } : fromIni ? configured : GameLanguage();
 		auto        code = asked.empty() ? std::string{ "en" } : CodeFor(asked);
 		if (!IsFileCode(code)) {
 			logs::warn("Text: '{}' is not a language code; using English", asked);

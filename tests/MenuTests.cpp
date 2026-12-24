@@ -558,6 +558,40 @@ TEST("menu: the rows and all around them fit the panel")
 	Test::Checked();  // by the compiler
 }
 
+TEST("menu: a page's text of many lines is shown whole, clear of the notice and of the rows")
+{
+	using namespace MenuModel::Layout;
+	const auto fit = [](int a_lines, int a_noticeLines) {
+		const auto high = [&](int a_size) { return static_cast<float>(a_lines * a_size) * 1.25f; };
+		return FitHead(high, static_cast<float>(a_noticeLines * 16) * 1.25f);
+	};
+	CHECK((fit(1, 0) == Head{}));
+	CHECK((fit(2, 2) == Head{}));
+	// The host's page for one whose connection was lost has four lines, and five in some languages.
+	CHECK(fit(4, 0).size == 18);
+	CHECK(fit(5, 0).size == 16);
+	CHECK(fit(4, 1).size == 16);
+	for (int lines = 1; lines <= 5; ++lines) {
+		for (int notice = 0; notice <= 2; ++notice) {
+			const auto head = fit(lines, notice);
+			const auto noticeHigh = notice == 0 ? 0.0f : (std::min)(static_cast<float>(notice * 16) * 1.25f + FIELD_MARGIN, NOTICE_HEIGHT);
+			if (lines <= 3 || lines + notice <= 5) {  // four lines and a notice of two are too much
+				CHECK(head.body >= static_cast<float>(lines * head.size) * 1.25f + FIELD_MARGIN);
+			}
+			if (notice != 0 && head.body > BODY_HEIGHT) {
+				CHECK(BODY_TOP + head.body <= head.noticeTop);
+			}
+			CHECK(BODY_TOP + head.body <= HEAD_END);
+			CHECK(head.noticeTop + noticeHigh <= HEAD_END + 0.01f);
+		}
+	}
+	// More than any size has room for: cut above the notice, never over it.
+	const auto cut = fit(30, 2);
+	CHECK(cut.size == 14);
+	CHECK(BODY_TOP + cut.body <= cut.noticeTop);
+	CHECK(cut.noticeTop + NOTICE_HEIGHT <= HEAD_END);
+}
+
 TEST("menu: Compare mods lists each player, and the plugins only one of two has")
 {
 	Model model;

@@ -12,6 +12,7 @@
 #include "game/MenuModel.h"
 #include "game/NewGame.h"
 #include "game/Rest.h"
+#include "game/TextShowRules.h"
 #include "net/Session.h"
 #include "steam/Steam.h"
 
@@ -92,7 +93,8 @@ namespace Menu
 			canvas.Box(IN_LEFT, TOP + 64, IN_RIGHT, TOP + 64 + LINE, GREY, 60);
 
 			titleWidth = static_cast<int>(canvas.Write(a_view.title, IN_LEFT, TOP + 16, IN_WIDTH, 44, 30, WHITE));
-			canvas.Write(a_view.body, IN_LEFT, TOP + 72, IN_WIDTH, 68, 18, WHITE, "left", true);
+			const auto head = FitHead([&](int a_size) { return canvas.Needs(a_view.body, IN_WIDTH, a_size); }, canvas.Needs(a_view.notice, IN_WIDTH, 16));
+			canvas.Write(a_view.body, IN_LEFT, TOP + BODY_TOP, IN_WIDTH, head.body, head.size, WHITE, "left", true);
 			canvas.Write(a_view.keys, IN_LEFT, BOTTOM - 32, IN_WIDTH, 26, 16, WHITE, "right");
 			if (a_view.page == MenuModel::Page::kChat && !a_view.rows.empty()) {
 				// The line being typed at the bottom, as many rows as it takes, and the others' above it up to the title.
@@ -112,7 +114,7 @@ namespace Menu
 				return;
 			}
 			canvas.Box(IN_LEFT, ROWS_END + 8, IN_RIGHT, ROWS_END + 8 + LINE, GREY, 60);
-			canvas.Write(a_view.notice, IN_LEFT, TOP + 138, IN_WIDTH, 44, 16, WARNING, "left", true);
+			canvas.Write(a_view.notice, IN_LEFT, TOP + head.noticeTop, IN_WIDTH, NOTICE_HEIGHT, 16, WARNING, "left", true);
 
 			for (std::size_t shown = 0; shown < MenuModel::ROWS_SHOWN && a_view.top + shown < a_view.rows.size(); ++shown) {
 				const auto& row = a_view.rows[a_view.top + shown];
@@ -273,6 +275,7 @@ namespace Menu
 		// --- The state, main thread only ------------------------------------------------------------------------------
 
 		MenuModel::Model               model{ NameOfKey };
+		std::optional<TextShowRules::Page> staged;  // `menu page`: a made-up session is shown, and nothing chosen is done
 		bool                           installed = false;
 		bool                           asked = false;  // the game was asked to show it
 		Clock::time_point              askedAt{};
@@ -296,6 +299,9 @@ namespace Menu
 
 		MenuModel::World Look(Clock::time_point a_now)
 		{
+			if (staged) {
+				return TextShowRules::World(*staged);
+			}
 			MenuModel::World world;
 			const auto       session = Session::Now();
 			world.role = session.host ? MenuModel::Role::kHost : session.joining ? MenuModel::Role::kFriend : MenuModel::Role::kNone;
@@ -454,6 +460,7 @@ namespace Menu
 			asked = false;
 			closing = false;
 			open = false;
+			staged.reset();
 			SetTextInput(false);
 			HoldControls(false);
 			if (auto draft = model.Draft(); !draft.empty()) {
@@ -477,6 +484,9 @@ namespace Menu
 		void Do(const MenuModel::Command& a_command, Clock::time_point a_now)
 		{
 			using Kind = MenuModel::Command::Kind;
+			if (staged && a_command.kind != Kind::kClose) {
+				return;
+			}
 			switch (a_command.kind) {
 			case Kind::kHost:
 				if (std::string why; !Session::Host(why)) {
@@ -520,11 +530,11 @@ namespace Menu
 			case Kind::kWrite:
 				switch (Config::Write(a_command.key, a_command.value)) {
 				case Config::Wrote::kNo:
-					Session::Tell(Text::Get("notice.not_saved"));
+					Session::Tell(Text::Note{ "notice.not_saved" });
 					break;
 				case Config::Wrote::kForNow:
 					Session::PasswordChanged();
-					Session::Tell(Text::Get("notice.password_for_now"));
+					Session::Tell(Text::Note{ "notice.password_for_now" });
 					break;
 				case Config::Wrote::kYes:
 					if (a_command.key == "sLanguage") {
@@ -592,7 +602,7 @@ namespace Menu
 			case Kind::kSay:
 				if (!Chat::Say(a_command.value)) {
 					Chat::KeepDraft(a_command.value);
-					Session::Tell(Text::Get("chat.not_sent"));
+					Session::Tell(Text::Note{ "chat.not_sent" });
 				}
 				if (!a_command.close) {
 					break;
@@ -820,11 +830,11 @@ namespace Menu
 				steamBy = {};
 			} else if (now >= steamBy && Steam::LinkDown()) {
 				steamBy = {};  // asked for again once it is back (Steam)
-				Session::Tell(Text::Get("notice.steam_down"));
+				Session::Tell(Text::Note{ "notice.steam_down" });
 			} else if (now >= steamBy) {
 				steamBy = {};
 				logs::warn("Menu: Steam did not put us in the friend's lobby");
-				Session::Tell(Text::Get("notice.no_answer"));
+				Session::Tell(Text::Note{ "notice.no_answer" });
 			}
 		}
 		std::vector<Input> taken;
@@ -861,7 +871,7 @@ namespace Menu
 		open = true;
 		if (movieFailed) {
 			logs::error("Menu: Data/Interface/{}.swf could not be loaded: install the mod again", MOVIE);
-			Session::Tell(Text::Get("notice.no_menu"));
+			Session::Tell(Text::Note{ "notice.no_menu" });
 			Hide();
 			Closed("no movie");
 			return;
@@ -955,6 +965,17 @@ namespace Menu
 			Hide();
 			return "closing";
 		}
+		if (what == "page") {
+			const TextShowRules::Page page{ std::string{ word() }, std::string{ word() } };
+			if (!TextShowRules::IsPage(page.name) || (!page.notice.empty() && !TextShowRules::Known(page.notice))) {
+				return "error: menu page <lost|opening> [<key of a notice>]";
+			}
+			if (!asked && !Open()) {
+				return "not now: a menu, a load or a text box is up";
+			}
+			staged = page;
+			return TextShowRules::Walk(model, page) ? "showing" : "error: no such row";
+		}
 		if (what == "press") {
 			if (!open) {
 				return "not open";
@@ -987,7 +1008,7 @@ namespace Menu
 			return Describe();
 		}
 		if (!what.empty() && what != "describe") {
-			return "menu [open | close | press <up|down|left|right|pageup|pagedown|home|end|select|back|to:<row id>> [...]]";
+			return "menu [open | close | page <lost|opening> [<notice key>] | press <up|down|left|right|pageup|pagedown|home|end|select|back|to:<row id>> [...]]";
 		}
 		return Describe();
 	}

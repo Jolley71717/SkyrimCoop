@@ -46,6 +46,20 @@ public:
 		return Number(field, "textWidth");
 	}
 
+	// How high a text of several lines comes out, whatever it has room for; 0 for none.
+	float Needs(const std::string& a_text, float a_width, int a_size)
+	{
+		if (a_text.empty()) {
+			return 0;
+		}
+		auto       field = Field(a_text, 0, 0, a_width, 1, a_size, 0, "left", true);
+		const auto high = static_cast<float>(Number(field, "textHeight"));
+		if (field.IsObject()) {
+			field.Invoke("removeTextField");
+		}
+		return (std::max)(high, 0.0f);
+	}
+
 	// What a_who says: their name, and beside it the text in a column of its own, so no row of the text starts where names
 	// do. It stands on a_bottom and takes the rows it needs, up to a_limit. Returns its top, or nothing (and draws nothing)
 	// when it needs more; a_newest is cut there instead (ChatRules::Height).

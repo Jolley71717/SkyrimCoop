@@ -29,7 +29,8 @@ namespace Menu
 	// Opened on the page that asks the others for hours (Rest.cpp). False while it cannot come up: another menu, a load.
 	bool OpenRest();
 
-	// For the developer channel's `menu`: "open", "close", "press <key> [...]", or nothing for what it shows: one line,
+	// For the developer channel's `menu`: "open", "close", "press <key> [...]", "page <lost|opening> [<notice key>]" (a page with
+	// a session that isn't there, for a picture: nothing chosen on it is done, until the menu closes), or nothing for what it shows: one line,
 	// key=value, never a name, a password or an address.
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

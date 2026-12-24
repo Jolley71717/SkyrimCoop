@@ -6,6 +6,7 @@
 #include "CrashWatch.h"
 #include "game/HostRules.h"
 #include "game/Menu.h"
+#include "game/TextShow.h"
 #include "DevLine.h"
 #include "MainThread.h"
 #include "FirstTest.h"
@@ -2197,6 +2198,7 @@ namespace DevCommands
 			{ "where", Where },
 			{ "textures", TexturesCommand },
 			{ "menu", MenuCommand },
+			{ "texts", TextShow::Command },
 			{ "chat", ChatCommand },
 			{ "boxes", BoxesCommand },
 			{ "standins", StandIns },

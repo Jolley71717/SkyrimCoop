@@ -143,7 +143,7 @@ namespace Chat
 		for (auto& packet : std::exchange(outgoing, {})) {
 			a_send(std::move(packet), true);
 		}
-		Show(Menu::ShowsChat() ? std::vector<ChatRules::Line>{} : book.Recent(Clock::now()));
+		Show(Menu::ShowsChat() ? std::vector<ChatRules::Line>{} : book.Recent(Clock::now(), Text::Get("chat.you")));
 	}
 
 	void Heard(const Protocol::ChatLine& a_line, std::string_view a_name)
@@ -199,7 +199,7 @@ namespace Chat
 
 	std::vector<ChatRules::Line> Lines()
 	{
-		return book.Lines();
+		return book.Lines(Text::Get("chat.you"));
 	}
 
 	std::string Command(std::string_view a_args)
@@ -247,6 +247,6 @@ namespace Chat
 		}
 		const std::scoped_lock held{ lock };
 		return std::format("in={} hooked={} said={} heard={} hidden={} refused={} length={} kept={} shown={} drawn={} muted={}", in ? 1 : 0, hooked ? 1 : 0, counts.said, counts.heard,
-			counts.hidden, counts.refused, counts.lastLength, book.Lines().size(), screen.size(), drawn, book.MutedCount());
+			counts.hidden, counts.refused, counts.lastLength, book.Lines({}).size(), screen.size(), drawn, book.MutedCount());
 	}
 }
