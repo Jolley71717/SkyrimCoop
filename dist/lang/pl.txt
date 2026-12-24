@@ -57,8 +57,6 @@ menu.players.what = Usuń lub zablokuj gracza albo zdejmij blokadę.
 menu.players.duel = Wyzwij gracza na pojedynek.
 menu.goto = Idź do: {name}
 menu.goto.what = Przenosi cię tam jak szybka podróż. Twoi towarzysze zostają na miejscu.
-menu.goto.ask = Tam, gdzie jest {name}, może nie być wyjścia bez pomocy przyjaciela. Iść mimo to?
-menu.goto.yes = Idź mimo to
 menu.kick = Usuń z gry
 menu.kick.what = Opuszcza grę teraz i może dołączyć ponownie.
 menu.kick.ask = {name} opuszcza grę teraz i może dołączyć ponownie.
@@ -328,6 +326,7 @@ go.cant_them = Nie można teraz dotrzeć do: {player} ({why}).
 go.why.away = wczytywanie lub menu
 go.why.opening = wciąż na początku gry
 go.why.air = w powietrzu lub na nieznanym wierzchowcu
+go.why.closed = stamtąd nie ma wyjścia
 
 rest.menu = Wspólny sen lub czekanie
 rest.menu.what = Czas jest wspólny dla wszystkich, więc najpierw pytani są znajomi. Wybierz, ile najwyżej ma go upłynąć.

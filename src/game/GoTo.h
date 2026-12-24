@@ -15,9 +15,7 @@ namespace GoTo
 	void Frame();
 	// Leaving the session, or into its world.
 	void Clear();
-	// Where this friend is there may be no way out for one who only came to them: the menu asks first. False when unknown.
-	[[nodiscard]] bool ClosedIn(std::uint32_t a_playerId);
 	// Dev channel `goto <player> | status`: `goto 2` goes to player 2 as the menu's yes does, `goto status` the counts and,
-	// for each friend, whether they can be gone to and whether there is a way out there.
+	// for each friend, whether they can be gone to and whether there is a way out there and our player is there already.
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

@@ -9,7 +9,7 @@
 #include <vector>
 
 // Go to a friend (docs/DESIGN.md, "Go to a friend"): whether a friend can be gone to, and whether there is a way out from
-// where they are (src/game/GoRules.h). The menu's row and its question are in MenuTests.cpp.
+// where they are (src/game/GoRules.h). The menu's row is in MenuTests.cpp.
 
 namespace
 {
@@ -53,9 +53,21 @@ TEST("go to: a friend is not reachable while loading, in a menu, in their openin
 	CHECK(Reach({ .mounted = true }) == Why::kAir);  // a mount this game doesn't know may be a dragon
 }
 
+TEST("go to: a friend where there is no way out is not reachable, unless our player is in that very place already")
+{
+	CHECK(Reach({ .closed = true }) == Why::kClosed);
+	CHECK(Reach({ .closed = true, .together = true }) == Why::kNone);
+	CHECK(Reach({ .together = true }) == Why::kNone);
+	// The other reasons hold there too, and the closed place is named before the air.
+	CHECK(Reach({ .inAir = true, .closed = true }) == Why::kClosed);
+	CHECK(Reach({ .inAir = true, .closed = true, .together = true }) == Why::kAir);
+	CHECK(Reach({ .stopped = true, .closed = true }) == Why::kAway);
+	CHECK(Reach({ .opening = true, .closed = true, .together = true }) == Why::kOpening);
+}
+
 TEST("go to: every reason has its text")
 {
-	for (const auto why : { Why::kAway, Why::kOpening, Why::kAir }) {
+	for (const auto why : { Why::kAway, Why::kOpening, Why::kAir, Why::kClosed }) {
 		const auto key = GoRules::WhyText(why);
 		CHECK(key.starts_with("go.why."));
 		CHECK(Text::Get(key) != key);
@@ -86,7 +98,7 @@ TEST("go to: there is no way out of a room with no door, or whose doors lead onl
 	CHECK(!Out(DEEP, { { DEEP, { CAVE } }, { CAVE, { DEEP } }, { TAMRIEL, { DEEP } } }));  // a door in is no door out
 }
 
-TEST("go to: a search with no end stops, and warns of nothing")
+TEST("go to: a search with no end stops, and keeps nobody away")
 {
 	std::size_t asked = 0;
 	CHECK(GoRules::WayOut(CAVE, [](const Place&) { return false; }, [&](const Place& a_at) {

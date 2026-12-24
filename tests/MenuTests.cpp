@@ -703,7 +703,7 @@ TEST("menu: a duel is asked for, answered and stopped, by a friend too, and only
 	CHECK(!RowOf(model.Show(world), "duel:ask")->enabled);  // one at a time
 }
 
-TEST("menu: a friend's page takes our player to them, and asks first where there is no way out")
+TEST("menu: a friend's page takes our player to them")
 {
 	Model model;
 	auto  world = Playing();
@@ -724,23 +724,6 @@ TEST("menu: a friend's page takes our player to them, and asks first where there
 	const Command go{ .kind = Command::Kind::kGoTo, .id = 3 };
 	const auto    gone = Select(model, world, "goto");
 	CHECK((gone && *gone == go));
-
-	// No way out there: the question, on No, and only its yes goes.
-	model = page;
-	world.others[1].closed = true;
-	CHECK(!Select(model, world, "goto"));
-	REQUIRE(model.At() == Page::kSure);
-	const auto asked = model.Show(world);
-	REQUIRE(asked.rows.size() == 2u);
-	CHECK(asked.rows[0].id == "yes:goto");
-	CHECK(asked.rows[asked.focus].id == "back");
-	CHECK(asked.title == Text::Get("menu.players"));
-	CHECK(asked.body == Text::Format("menu.goto.ask", { { "name", "Lydia" } }));
-	auto no = model;
-	CHECK(!Select(no, world, "back"));
-	CHECK(no.At() == Page::kPlayer);
-	const auto yes = Select(model, world, "yes:goto");
-	CHECK((yes && *yes == go));
 
 	// Not from the main menu, nor out of our own opening.
 	model = page;
@@ -917,7 +900,7 @@ TEST("menu: the questions before removing and banning name the player and fit th
 			}
 		}
 		++languages;
-		for (const std::string key : { "menu.goto.ask", "menu.kick.ask", "menu.ban.ask" }) {
+		for (const std::string key : { "menu.kick.ask", "menu.ban.ask" }) {
 			const auto& text = texts[key];
 			CHECK(text.find("{name}") != std::string::npos);
 			CHECK((text.find("{bans}") != std::string::npos) == (key == "menu.ban.ask"));
@@ -1455,7 +1438,7 @@ TEST("menu: every row of every page is known to end something or not to")
 {
 	// The rows a double click may land on. One that ends something, or sends somebody away, goes in Model::Ends instead.
 	const std::set<std::string> others{ "host", "together", "friends", "address", "room", "bring", "invite", "duelasked", "players", "requests", "chat", "mods",
-		"settings", "about", "close", "rest", "rest_yes", "rest_too", "hours:", "back", "friend:", "again", "say", "report", "player:", "bans", "mute", "goto", "yes:goto", "duel:yes",
+		"settings", "about", "close", "rest", "rest_yes", "rest_too", "hours:", "back", "friend:", "again", "say", "report", "player:", "bans", "mute", "goto", "duel:yes",
 		"duel:ask", "request:", "letin", "mods:", "mod:", "mod:more", "member:", "start", "ready", "begin", "option:", "type", "set:" };
 	const auto root = SourceTree::Root();
 	REQUIRE(root);

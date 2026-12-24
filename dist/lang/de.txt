@@ -57,8 +57,6 @@ menu.players.what = Einen Spieler entfernen oder verbannen oder einen Bann aufhe
 menu.players.duel = Einen Spieler zum Duell fordern.
 menu.goto = Zu {name} gehen
 menu.goto.what = Bringt dich hin, wie eine Schnellreise. Deine Begleiter bleiben zurück.
-menu.goto.ask = Wo {name} ist, gibt es vielleicht keinen Weg hinaus, außer ein Freund hilft dir. Trotzdem hingehen?
-menu.goto.yes = Trotzdem gehen
 menu.kick = Aus dem Spiel entfernen
 menu.kick.what = Verlässt das Spiel sofort und kann wieder beitreten.
 menu.kick.ask = {name} verlässt das Spiel sofort und kann wieder beitreten.
@@ -328,6 +326,7 @@ go.cant_them = {player} ist gerade nicht erreichbar ({why}).
 go.why.away = lädt oder ist in einem Menü
 go.why.opening = noch im Spielanfang
 go.why.air = in der Luft oder auf einem unbekannten Reittier
+go.why.closed = dort führt kein Weg hinaus
 
 rest.menu = Gemeinsam schlafen oder warten
 rest.menu.what = Die Zeit ist für alle dieselbe, darum werden deine Freunde zuerst gefragt. Wähle, wie viel davon höchstens vergehen soll.

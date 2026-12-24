@@ -57,8 +57,6 @@ menu.players.what = 移除或封禁玩家，或解除封禁。
 menu.players.duel = 向一名玩家提出决斗。
 menu.goto = 前往 {name} 身边
 menu.goto.what = 像快速旅行一样把你送过去。你的随从会留在原地。
-menu.goto.ask = {name} 所在的地方，没有好友帮忙可能出不来。仍要前往吗？
-menu.goto.yes = 仍要前往
 menu.kick = 移出游戏
 menu.kick.what = 对方立即离开，但可以再次加入。
 menu.kick.ask = {name} 会立即离开，但可以再次加入。
@@ -328,6 +326,7 @@ go.cant_them = 现在无法到达 {player} 身边（对方：{why}）。
 go.why.away = 正在加载或在菜单中
 go.why.opening = 仍在开场中
 go.why.air = 在空中或骑着未知的坐骑
+go.why.closed = 那里没有出路
 
 rest.menu = 一起睡觉或等待
 rest.menu.what = 所有人的时间是相同的，所以会先询问好友。请选择最多让多少时间过去。

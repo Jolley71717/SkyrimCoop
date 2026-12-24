@@ -19,6 +19,7 @@ namespace GoRules
 		kAway = 1,     // where they are is not known, a load is taking them from there, or their world stands still
 		kOpening = 2,  // in the game's opening, theirs alone
 		kAir = 3,      // in the air, or on a mount that flies or that this game doesn't know: whoever arrives there falls
+		kClosed = 4,   // no way out of there, and our player isn't there already: a place their own story may not have opened
 	};
 
 	struct Friend
@@ -30,6 +31,8 @@ namespace GoRules
 		bool                inAir = false;
 		bool                mounted = false;
 		std::optional<bool> mountFlies;  // none: this game doesn't know what they ride
+		bool                closed = false;    // no way out known from where they are
+		bool                together = false;  // our own player is in that very interior or world already
 	};
 
 	// The first that holds, in this order. The opening comes first: a friend apart in theirs has no place here either.
@@ -40,6 +43,9 @@ namespace GoRules
 		}
 		if (!a_friend.known || a_friend.travelling || a_friend.stopped) {
 			return Why::kAway;
+		}
+		if (a_friend.closed && !a_friend.together) {
+			return Why::kClosed;
 		}
 		if (a_friend.inAir || (a_friend.mounted && a_friend.mountFlies.value_or(true))) {
 			return Why::kAir;
@@ -58,6 +64,8 @@ namespace GoRules
 			return "opening";
 		case Why::kAir:
 			return "air";
+		case Why::kClosed:
+			return "closed";
 		}
 		return "?";
 	}
@@ -72,6 +80,8 @@ namespace GoRules
 			return "go.why.opening";
 		case Why::kAir:
 			return "go.why.air";
+		case Why::kClosed:
+			return "go.why.closed";
 		case Why::kNone:
 			break;
 		}

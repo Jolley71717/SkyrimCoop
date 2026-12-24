@@ -44,7 +44,6 @@ namespace MenuModel
 		std::string                                name;
 		std::shared_ptr<const ModDiff::Difference> mods;
 		bool                                       muted = false;  // what they type is not shown here
-		bool                                       closed = false;  // no way out known where they are (GoTo::ClosedIn; on their page)
 	};
 
 	struct Ban
@@ -205,7 +204,7 @@ namespace MenuModel
 		kModsOf,   // the mods that differ from one player's
 		kPlayers,  // the other players, and for the host the banned ones' page
 		kPlayer,   // one player: to mute, ask for a duel, and for the host to remove or ban
-		kSure,     // "go to them, with no way out there?"; hosting: "remove them?" or "ban them?"
+		kSure,     // hosting: "remove them?" or "ban them?"
 		kBans,     // hosting: the banned players, to unban
 		kRequests,  // hosting: who wants to join
 		kRequest,   // hosting: one of them, to let in, turn away or ban
@@ -418,8 +417,8 @@ namespace MenuModel
 		}
 
 		// The rows on which neither a click nor Enter does anything for half a second after one brought their page: those that
-		// Ends, the one that lets somebody in, and those that take our player to a friend.
-		[[nodiscard]] static bool Waits(std::string_view a_id) { return Ends(a_id) || a_id == "letin" || a_id == "goto" || a_id == "yes:goto"; }
+		// Ends, the one that lets somebody in, and the one that takes our player to a friend.
+		[[nodiscard]] static bool Waits(std::string_view a_id) { return Ends(a_id) || a_id == "letin" || a_id == "goto"; }
 
 		// The next key comes from no hand that could have pressed twice by mistake (the developer channel's).
 		void Unhurried() { came.reset(); }
@@ -635,7 +634,7 @@ namespace MenuModel
 			Page             page = Page::kMain;
 			std::size_t      focus = 0;
 			std::size_t      top = 0;
-			std::string_view key;         // kOptions: the setting's; kSure: "goto", "kick" or "ban"
+			std::string_view key;         // kOptions: the setting's; kSure: "kick" or "ban"
 			std::uint32_t    player = 0;  // kModsOf, kPlayer, kSure: whose; kRequest: which
 			std::uint64_t    line = 0;    // kChat: the last line shown, by its number; 0: the newest there is
 			std::vector<Mark> seen{};     // the rows focus and top are about
@@ -986,16 +985,7 @@ namespace MenuModel
 				if (who == a_world.others.end()) {
 					return std::nullopt;
 				}
-				if (!who->closed) {
-					return Command{ .kind = Command::Kind::kGoTo, .id = who->id };
-				}
-				const auto id = who->id;
-				Go(Page::kSure, "goto", 1);  // on "no"
-				pages.back().player = id;
-				return std::nullopt;
-			}
-			if (a_id == "yes:goto") {
-				return Command{ .kind = Command::Kind::kGoTo, .id = pages.back().player };
+				return Command{ .kind = Command::Kind::kGoTo, .id = who->id };
 			}
 			if (a_id == "kick" || a_id == "ban") {
 				const auto id = pages.back().player;
@@ -1292,8 +1282,6 @@ namespace MenuModel
 			case Page::kSure:
 				if (std::ranges::find(a_world.others, at.player, &Player::id) == a_world.others.end()) {
 					// they left meanwhile
-				} else if (at.key == "goto") {
-					add("yes:goto", "menu.goto.yes", {}, a_world.inWorld && !a_world.apart);
 				} else if (at.key == "kick") {
 					add("yes:kick", "menu.kick");
 				} else {
@@ -1425,7 +1413,7 @@ namespace MenuModel
 			case Page::kPlayer:
 				return Text::Get("menu.players");
 			case Page::kSure:
-				return Text::Get(pages.back().key == "goto" ? "menu.players" : pages.back().key == "kick" ? "menu.kick" : "menu.ban");
+				return Text::Get(pages.back().key == "kick" ? "menu.kick" : "menu.ban");
 			case Page::kBans:
 				return Text::Get("menu.bans");
 			case Page::kRequests:
@@ -1490,9 +1478,6 @@ namespace MenuModel
 						return {};
 					}
 					const auto name = ChatText::ShownName(who->name, who->id);
-					if (pages.back().key == "goto") {
-						return Text::Format("menu.goto.ask", { { "name", name } });
-					}
 					return pages.back().key == "kick" ? Text::Format("menu.kick.ask", { { "name", name } }) :
 					                                    Text::Format("menu.ban.ask", { { "name", name }, { "bans", Text::Get("menu.bans") } });
 				}

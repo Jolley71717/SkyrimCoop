@@ -78,8 +78,6 @@ namespace Text
 		{ "menu.players.duel", "Ask a player for a duel." },
 		{ "menu.goto", "Go to {name}" },
 		{ "menu.goto.what", "Moves you to them, as fast travel would. Your followers stay behind." },
-		{ "menu.goto.ask", "Where {name} is, there may be no way out unless a friend helps you. Go there anyway?" },
-		{ "menu.goto.yes", "Go anyway" },
 		{ "menu.kick", "Remove from the game" },
 		{ "menu.kick.what", "They leave now and can join again." },
 		{ "menu.kick.ask", "{name} leaves now and can join again." },
@@ -359,6 +357,7 @@ namespace Text
 		{ "go.why.away", "loading or in a menu" },
 		{ "go.why.opening", "still in the opening" },
 		{ "go.why.air", "in the air or on an unknown mount" },
+		{ "go.why.closed", "no way out of there" },
 
 		// --- Sleep and wait together (src/game/Rest.cpp): the ask and its answers in the menu, the notices, whom it waits
 		// for and why ---

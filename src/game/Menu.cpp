@@ -310,7 +310,7 @@ namespace Menu
 			world.welcomed = session.welcomed;
 			world.trying = session.trying;
 			for (const auto& other : session.others) {
-				world.others.push_back({ other.id, other.name, other.mods, Chat::Muted(other.id), model.At() == MenuModel::Page::kPlayer && GoTo::ClosedIn(other.id) });
+				world.others.push_back({ other.id, other.name, other.mods, Chat::Muted(other.id) });
 			}
 			for (const auto& ban : session.bans) {
 				world.bans.push_back({ ban.id, ban.name, ban.since });

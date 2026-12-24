@@ -57,8 +57,6 @@ menu.players.what = Expulsar o vetar a un jugador, o quitar un veto.
 menu.players.duel = Pide un duelo a un jugador.
 menu.goto = Ir con {name}
 menu.goto.what = Te lleva hasta allí, como un viaje rápido. Tus seguidores se quedan atrás.
-menu.goto.ask = Donde está {name} puede que no haya salida si no te ayuda un amigo. ¿Ir de todos modos?
-menu.goto.yes = Ir de todos modos
 menu.kick = Expulsar de la partida
 menu.kick.what = Sale ahora y puede volver a unirse.
 menu.kick.ask = {name} sale ahora y puede volver a unirse.
@@ -328,6 +326,7 @@ go.cant_them = Ahora no se puede llegar hasta {player} ({why}).
 go.why.away = cargando o en un menú
 go.why.opening = todavía en el comienzo
 go.why.air = en el aire o en una montura desconocida
+go.why.closed = allí no hay salida
 
 rest.menu = Dormir o esperar juntos
 rest.menu.what = El tiempo es el mismo para todos, así que primero se pregunta a tus amigos. Elige cuánto debe pasar como máximo.

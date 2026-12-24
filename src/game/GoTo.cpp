@@ -25,7 +25,6 @@ namespace GoTo
 		using Clock = std::chrono::steady_clock;
 		using GoRules::Place;
 		using GoRules::Why;
-		using namespace std::chrono_literals;
 
 		std::optional<std::uint32_t>                    wanted;  // who to go to, once the menu is gone
 		BringRules::Cooldown                            cooldown;
@@ -38,14 +37,6 @@ namespace GoTo
 		// Every load door of the load order by the place it stands in: they are all persistent, so they are in memory wherever
 		// our player is. Read once, when first asked for; whether one is locked or gone is looked at each time.
 		std::optional<std::map<Place, std::vector<RE::FormID>>> doors;
-
-		struct Looked
-		{
-			Place             at;
-			Clock::time_point when{};
-			bool              closed = false;
-		};
-		std::map<std::uint32_t, Looked> looked;  // by friend, for a second: the menu asks every frame
 
 		std::uint64_t             searches = 0;     // for a way out
 		std::chrono::microseconds longestSearch{};
@@ -150,7 +141,7 @@ namespace GoTo
 			const auto& all = Doors();
 			const Place from{ .cell = a_state.cell, .world = a_state.worldspace };
 			if (all.empty() || from == Place{}) {
-				return false;  // nothing known: nothing to warn of
+				return false;  // nothing known: nobody is kept away
 			}
 			const auto next = [&](const Place& a_place) {
 				std::vector<Place> out;
@@ -206,6 +197,9 @@ namespace GoTo
 				out.inAir = (a_friend->state->flags & Protocol::kJumping) != 0;
 				out.mounted = (a_friend->state->flags & Protocol::kMounted) != 0;
 				out.mountFlies = Riding::MountFlies(a_friend->id);
+				out.closed = Closed(*a_friend->state);
+				const auto player = RE::PlayerCharacter::GetSingleton();
+				out.together = player && PlaceOf(player) == Place{ .cell = a_friend->state->cell, .world = a_friend->state->worldspace };
 			}
 			return out;
 		}
@@ -267,22 +261,6 @@ namespace GoTo
 	{
 		wanted.reset();
 		cooldown.Reset();
-		looked.clear();
-	}
-
-	bool ClosedIn(std::uint32_t a_playerId)
-	{
-		const auto found = Find(a_playerId);
-		if (!found || !found->state) {
-			return false;
-		}
-		const auto  now = Clock::now();
-		const Place at{ .cell = found->state->cell, .world = found->state->worldspace };
-		auto&       one = looked[a_playerId];
-		if (one.at != at || now - one.when >= 1s) {
-			one = { at, now, Closed(*found->state) };
-		}
-		return one.closed;
 	}
 
 	std::string Command(std::string_view a_args)
@@ -302,7 +280,8 @@ namespace GoTo
 			auto line = std::format("went={} waited={} cooldown={}s unreachable:{} | refused:{} | doors={} places={} searches={} longest={}us | last={}", went, waited, cooldown.SecondsLeft(Clock::now()),
 				list(unreachable, GoRules::WhyName), list(refused, BringRules::AnswerName), count, Doors().size(), searches, longestSearch.count(), last);
 			for (const auto& one : RemotePlayers::Friends()) {
-				line += std::format(" | friend={} reach={} closed={}", one.id, GoRules::WhyName(GoRules::Reach(Read(one))), ClosedIn(one.id) ? 1 : 0);
+				const auto there = Read(one);
+				line += std::format(" | friend={} reach={} closed={} together={}", one.id, GoRules::WhyName(GoRules::Reach(there)), there.closed ? 1 : 0, there.together ? 1 : 0);
 				if (one.state) {
 					line += std::format(" cell={:08X} world={:08X}", one.state->cell, one.state->worldspace);
 				}
