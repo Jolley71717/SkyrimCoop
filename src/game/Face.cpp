@@ -18,8 +18,7 @@ namespace Face
 		std::unordered_map<const RE::TESNPC*, RE::TESNPC*> presets;  // copy -> the preset it was made from (until a load)
 		// Every copy this game run made, with the id it was given: what CountRuntimePresets does not count as a save's.
 		std::vector<std::pair<const RE::TESNPC*, RE::FormID>> everMade;
-		// The race our player last had a face node in (OurHead): our head is judged only in it.
-		RE::FormID                 ourHeadRace = 0;
+		FaceRules::OwnHead         ownHead;  // the race our player last had a face node in (OurHead): judged only in it
 		constexpr std::string_view FACE_NODE = "BSFaceGenNiNodeSkinned";
 		// Hair colours made for friends whose colour this game has no form of (a face editor's own colour, or a mod's):
 		// one per colour, kept for the game run (made by the factory, never given a form id, so no load frees them).
@@ -601,10 +600,8 @@ namespace Face
 		out.head = FaceNodeOf(player) != nullptr;
 		const auto race = player->GetRace();
 		const auto raceId = race ? race->GetFormID() : 0;
-		if (out.head && raceId != 0) {
-			ourHeadRace = raceId;
-		}
-		out.judged = raceId != 0 && raceId == ourHeadRace && !FirstPerson() && !Editing();
+		const bool faceRace = race && race->data.flags.any(RE::RACE_DATA::Flag::kFaceGenHead);
+		out.judged = ownHead.Judged(raceId, faceRace, out.head) && !FirstPerson() && !Editing();
 		return out;
 	}
 
@@ -932,7 +929,7 @@ namespace Face
 			" ourTintsLeft={} sent={} sentHash={:08X} nudged={} copiesMade={} copiesKept={} copiesRewritten={} full={} refused={} colors={} tintsLeft={} paintsLeft={} rebuilds={} repairs={}"
 			" repairsRefused={} firstPerson={} editing={} ourHead={} ourHeadJudged={} ourHeadRace={:08X} runtimePresets={} savedCopies={}",
 			ourTintsLeft, facesSent, sentHash, nudged ? 1 : 0, book.Made(), book.Kept(), book.Rewrites(), book.CanMake() ? 0 : 1, refused, colors.size(), tintsLeft, paintsLeft, rebuilds, repairs,
-			repairsRefused, FirstPerson() ? 1 : 0, Editing() ? 1 : 0, ours.head ? 1 : 0, ours.judged ? 1 : 0, ourHeadRace, runtime.all, runtime.notOurs);
+			repairsRefused, FirstPerson() ? 1 : 0, Editing() ? 1 : 0, ours.head ? 1 : 0, ours.judged ? 1 : 0, ownHead.Race(), runtime.all, runtime.notOurs);
 		return out;
 	}
 

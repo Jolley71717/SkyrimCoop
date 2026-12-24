@@ -60,12 +60,30 @@ namespace Retire
 		std::uint64_t           ticksSinceDisabled = 0;
 		bool                    cellAttached = true;  // its parent cell is attached (no cell: not)
 		bool                    inWorld = true;       // our player is in the world: no load under way
+		bool                    stands = false;       // the next body of its friend is not to be seen yet (Stands)
 	};
 
 	// Whether the world lets a stand-in be disabled or deleted now (see the top).
 	[[nodiscard]] constexpr bool MayTouch(const Facts& a_facts)
 	{
 		return a_facts.cellAttached && a_facts.inWorld;
+	}
+
+	// A friend whose body or face changed gets another stand-in, and the old one stands until the new one is to be seen:
+	// taken out first, the friend was gone for about 0.3 s at each change. No longer than SWAP_WAIT, should the next one
+	// never get its 3D, and only while the friend is shown here at all.
+	inline constexpr auto SWAP_WAIT = std::chrono::seconds(2);
+
+	struct Swap
+	{
+		bool     shown = false;      // its friend is still here and to be shown
+		bool     nextReady = false;  // their next stand-in has its 3D and its gear
+		Duration since{};            // since this one was replaced
+	};
+
+	[[nodiscard]] constexpr bool Stands(const Swap& a_swap)
+	{
+		return a_swap.shown && !a_swap.nextReady && a_swap.since < SWAP_WAIT;
 	}
 
 	// What to do with a stand-in on its way out, now.
@@ -75,6 +93,9 @@ namespace Retire
 			return Step::kWait;
 		}
 		if (!a_facts.sinceDisabled) {
+			if (a_facts.stands) {
+				return Step::kWait;
+			}
 			return a_facts.has3D || a_facts.sincePlaced >= LOAD_WAIT ? Step::kDisable : Step::kWait;
 		}
 		const bool settled = !a_facts.has3D && *a_facts.sinceDisabled >= DELETE_AFTER && a_facts.ticksSinceDisabled >= DELETE_AFTER_TICKS;

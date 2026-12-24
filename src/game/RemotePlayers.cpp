@@ -63,7 +63,8 @@ namespace RemotePlayers
 	{
 		using Clock = std::chrono::steady_clock;
 
-		// After a stand-in is taken away for a save or by its looks changing, the next is placed no sooner than this.
+		// After a stand-in is taken away for a save, the next is placed no sooner than this. One replaced by another (its
+		// friend's body or face changed) is followed at once, and stands until then (Retire::Stands).
 		constexpr auto RESPAWN_AFTER = 250ms;
 		// A friend whose race this game lacks (a race mod only they have: their looks name race 0, FormTranslate.h) is
 		// shown as a Nord, which every game has (Skyrim.esm's NordRace).
@@ -486,6 +487,9 @@ namespace RemotePlayers
 			RideRules::Leave leave;
 			bool             rideFree = false;
 			bool             listed = false;  // in retiring
+			// The friend whose next stand-in this one stands in for until that is to be seen, and since when (Retire::Stands).
+			std::optional<std::uint32_t> standsFor;
+			Clock::time_point            replacedAt{};
 		};
 		std::vector<Grave> graveyard;
 		// The bodies the game took back with their cell, which it makes again when the cell loads (main thread).
@@ -1228,6 +1232,12 @@ namespace RemotePlayers
 			return std::nullopt;
 		}
 
+		bool IsSheathe(const RE::BGSAction* a_action)
+		{
+			const auto objects = RE::BGSDefaultObjectManager::GetSingleton();
+			return objects && objects->GetObject<RE::BGSAction>(RE::DEFAULT_OBJECT::kActionSheath) == a_action;
+		}
+
 		bool ActionHook(void* a_this, RE::TESActionData* a_data)
 		{
 			if (a_data && a_data->action && a_data->source && watched.load(std::memory_order_relaxed) != 0) {
@@ -1241,6 +1251,15 @@ namespace RemotePlayers
 				if (act && Gait::ActKept(*act, a_data->animObjIdle != nullptr, Furniture::Held(actor) || SitsOrRides(actor))) {
 					posesKept.fetch_add(1, std::memory_order_relaxed);
 					return false;  // what the engine is told when no idle of the action fits
+				}
+				// The game puts away what its friend has out (Actor::DrawWeaponMagicHands, +675930, ID 37279; SE +5D27A0, ID 36289:
+				// the sheathe is this action), again each frame as it is drawn again. Which event that is, is the race's own: a
+				// person's Unequip, a vampire lord's WeapUnEquip, a werewolf's weapUnequip (the idles under ActionSheath).
+				if (ours && ownCalls == 0 && IsSheathe(a_data->action) && RemotePlayers::FriendDrawn(actor->GetFormID()).value_or(false)) {
+					if (heldOff.fetch_add(1, std::memory_order_relaxed) < 3) {
+						logs::info("Players: stand-in {:08X}: the game's putting away turned away, its friend has it out", actor->GetFormID());
+					}
+					return false;
 				}
 			}
 			return originalAction(a_this, a_data);
@@ -2203,6 +2222,25 @@ namespace RemotePlayers
 			}
 		}
 
+		// Whether a replaced stand-in still stands, its friend's next one not to be seen yet. Never into a save.
+		bool StandsStill(Grave& a_grave, bool a_save, Clock::time_point a_now)
+		{
+			if (!a_grave.standsFor) {
+				return false;
+			}
+			const auto it = players.find(*a_grave.standsFor);
+			const auto next = it != players.end() ? it->second.standIn.get() : nullptr;
+			const bool stands = !a_save && Retire::Stands({
+				.shown = it != players.end() && it->second.why == SpaceRules::Why::kShown,
+				.nextReady = next && it->second.dressed && next->Is3DLoaded(),
+				.since = a_now - a_grave.replacedAt,
+			});
+			if (!stands) {
+				a_grave.standsFor.reset();  // for good: a later change is another body's
+			}
+			return stands;
+		}
+
 		// The graveyard's step for this tick: each stand-in on its way out is disabled, deleted or let go of, as
 		// Retire::Next says. a_save: before a save; every one still there is named in the co-save.
 		void Tend(bool a_save)
@@ -2263,6 +2301,7 @@ namespace RemotePlayers
 					.ticksSinceDisabled = a_grave.disabledAt ? tick - a_grave.disabledTick : 0,
 					.cellAttached = cell && cell->IsAttached(),
 					.inWorld = inWorld,
+					.stands = !a_grave.disabledAt && StandsStill(a_grave, a_save, now),
 				};
 				a_grave.heldNow = !Retire::MayTouch(facts);
 				if (a_grave.heldNow && !a_grave.toldHeld) {
@@ -2334,8 +2373,9 @@ namespace RemotePlayers
 			});
 		}
 
-		// Out of the world, never both disabled and deleted in one frame (Retire.h): its AI stays off meanwhile.
-		void TakeAway(std::uint32_t a_id, Remote& a_remote, std::string_view a_why)
+		// Out of the world, never both disabled and deleted in one frame (Retire.h): its AI stays off meanwhile. a_replaced:
+		// its friend is to be shown on another at once, and this one stands until that is to be seen.
+		void TakeAway(std::uint32_t a_id, Remote& a_remote, std::string_view a_why, bool a_replaced = false)
 		{
 			const auto actor = a_remote.standIn.get();
 			const bool same = actor && actor->GetFormID() == a_remote.standInId;
@@ -2347,6 +2387,16 @@ namespace RemotePlayers
 				RaceMenu::Forget(actor.get());
 				WornShapes::Gone(actor.get());
 				SendOut(actor.get(), a_remote.placedAt);
+				if (a_replaced && actor->Is3DLoaded()) {  // else one before it may still stand for them
+					for (auto& grave : graveyard) {
+						if (grave.id == a_remote.standInId) {
+							grave.standsFor = a_id;
+							grave.replacedAt = Clock::now();
+						} else if (grave.standsFor == a_id) {
+							grave.standsFor.reset();  // one body of a friend at a time
+						}
+					}
+				}
 				logs::info("Players: player {}'s stand-in {:08X} taken away ({})", a_id, a_remote.standInId, a_why);
 			} else {
 				lost.Add(a_remote.standInId);
@@ -2380,7 +2430,7 @@ namespace RemotePlayers
 			a_remote.equipNudge.Reset();
 			a_remote.drawnWatch.Reset();
 			a_remote.slidersShown = a_remote.overlaysShown = a_remote.headShown = a_remote.bonesShown = a_remote.skinsShown = false;
-			a_remote.placeAfter = Clock::now() + RESPAWN_AFTER;
+			a_remote.placeAfter = Clock::now() + (a_replaced ? Clock::duration::zero() : Clock::duration{ RESPAWN_AFTER });
 		}
 
 		// The stand-in is named as its friend is, with their health when hurt (Party::Tag): the name the game gives what the
@@ -2723,7 +2773,7 @@ namespace RemotePlayers
 				}
 				a_remote.faceRemakeAfter = a_now + FACE_REMAKE_COOL;
 				++a_remote.faceRemakes;
-				TakeAway(a_id, a_remote, "their face changed");
+				TakeAway(a_id, a_remote, "their face changed", true);
 				return true;
 			}
 			if (IsBeast(a_remote)) {
@@ -2771,7 +2821,7 @@ namespace RemotePlayers
 				logs::warn("Face: player {}'s stand-in {:08X} still shows no head after its 3D was built again; their face is given up here for the session (the preset's)",
 					a_id, a_remote.standInId);
 			}
-			TakeAway(a_id, a_remote, "its face showed no head");
+			TakeAway(a_id, a_remote, "its face showed no head", true);
 			return true;
 		}
 
@@ -3136,7 +3186,7 @@ namespace RemotePlayers
 		}
 		if (change == StandInRules::Change::kRemake) {
 			remote.foes = FoesOf(remote.standIn.get().get());
-			TakeAway(a_playerId, remote, "their body changed");  // another race, sex or weight: another preset, another body
+			TakeAway(a_playerId, remote, "their body changed", true);  // another race, sex or weight: another preset, another body
 		} else {
 			remote.dressed = false;  // the same stand-in, dressed again in the next frame
 		}

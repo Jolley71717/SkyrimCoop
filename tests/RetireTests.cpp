@@ -152,3 +152,23 @@ TEST("retire: a disable is queued while the disabled actor keeps its 3D; not bef
 	CHECK(Retire::DisableQueued({ .has3D = true, .sinceDisabled = 5s }));
 	CHECK(!Retire::DisableQueued({ .has3D = false, .sinceDisabled = 0s }));
 }
+
+TEST("retire: a stand-in its friend's next one follows stands until that is to be seen, so the friend is never gone between them")
+{
+	auto old = Standing(true, 1min);
+	old.stands = Retire::Stands({ .shown = true, .nextReady = false, .since = 0ms });
+	CHECK(Retire::Next(old) == Retire::Step::kWait);
+	old.stands = Retire::Stands({ .shown = true, .nextReady = false, .since = 300ms });  // the gap players saw
+	CHECK(Retire::Next(old) == Retire::Step::kWait);
+	old.stands = Retire::Stands({ .shown = true, .nextReady = true, .since = 300ms });
+	CHECK(Retire::Next(old) == Retire::Step::kDisable);  // two of them for no longer than that
+	// The friend goes through a door or leaves meanwhile, or the next one never gets its 3D.
+	old.stands = Retire::Stands({ .shown = false, .nextReady = false, .since = 300ms });
+	CHECK(Retire::Next(old) == Retire::Step::kDisable);
+	old.stands = Retire::Stands({ .shown = true, .nextReady = false, .since = Retire::SWAP_WAIT });
+	CHECK(Retire::Next(old) == Retire::Step::kDisable);
+	// One disabled already goes on its way out whatever is said.
+	auto gone = Disabled(false, 5s, 500);
+	gone.stands = true;
+	CHECK(Retire::Next(gone) == Retire::Step::kDelete);
+}

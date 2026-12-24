@@ -137,6 +137,22 @@ TEST("npc wiring: a call that is gone, or stands in another function, is seen")
 	CHECK(missing);
 }
 
+TEST("stand-in wiring: a change of body or face keeps the old one standing for the next, and a race's own put-away is held off")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
+	const auto code = read("RemotePlayers.cpp");
+	CHECK(Body(code, "void Looked(").contains("TakeAway(a_playerId,remote,\"theirbodychanged\",true);"));
+	CHECK(Body(code, "bool FaceStep(").contains("TakeAway(a_id,a_remote,\"theirfacechanged\",true);"));
+	CHECK(Body(code, "void TakeAway(").contains("grave.standsFor=a_id;"));
+	CHECK(Body(code, "void TakeAway(").contains("a_replaced?Clock::duration::zero():"));
+	CHECK(Body(code, "void Tend(").contains(".stands=!a_grave.disabledAt&&StandsStill(a_grave,a_save,now)"));
+	CHECK(Body(code, "bool StandsStill(").contains("!a_save&&Retire::Stands("));  // none stands into a save
+	CHECK(Body(code, "bool ActionHook(").contains("if(ours&&ownCalls==0&&IsSheathe(a_data->action)&&RemotePlayers::FriendDrawn(actor->GetFormID()).value_or(false)){"));
+	CHECK(Body(read("Face.cpp"), "Ours OurHead(").contains("ownHead.Judged(raceId,faceRace,out.head)"));
+}
+
 TEST("peace wiring: a stand-in's target check lets each of a friend's deeds through: on an NPC, a shot's hit, and what may harm our player")
 {
 	const auto root = SourceTree::Root();
