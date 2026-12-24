@@ -5,7 +5,7 @@
 # back later with no use. Then a door a quest locks while we are away and a friend unlocks, with a load of ours in between; and a
 # door a friend opens in a cell the game is about to put back.
 # Our game hosts by itself here (its own port, 7780 unless the ini says another), so the friends go there, not to the lane's
-# server. About fourteen minutes. Not in it: another character loaded while hosting, or a save with
+# server. About sixteen minutes. Not in it: another character loaded while hosting, or a save with
 # no number (lane othercharacter).
 #   tools\fastlane\fastlane.ps1 record
 # Stand anywhere: the lane jumps to Riverwood's inn and the game's own trap test cell (coc WarehouseTraps, set-up). It gives our
@@ -278,4 +278,42 @@ bot joins --server 127.0.0.1:7780 --seconds 10
 wait until bot:joins 'door $DOOR open 1 by player 0' 15 -- one who joins now hears of it: the server did not forget it
 expect exit bot:joins 0
 expect exit bot:now 0
+dev session leave
+
+step old-lock
+need game
+wait 3
+dev console load SkyrimCoopLaneRecord -- set-up: the first save, our player away from the inn
+wait until game 'Co-save: the world.s record read' 60
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev session host
+wait until game 'Record: told the session of ' 30
+bot locker --server 127.0.0.1:7780 --seconds 12 --do 3:door:$DOOR:lock:$INN -- a friend's game says the door locked
+wait until bot:locker 'welcomed as player ([0-9]+)' 15
+expect exit bot:locker 0
+dev console coc RiverwoodSleepingGiantInn
+wait 6
+expect engine 14 3d == 1 60
+wait 5
+dev refs is $DOOR
+need reply 'here=1 .* locked=1' -- locked in our world too (engine state)
+dev console coc WarehouseTraps -- away again
+wait 6
+expect engine 14 3d == 1 60
+dev console $DOOR.unlock -- unlocked with nobody near, as a quest does it: the session does not hear of it
+wait 3
+dev refs is $DOOR
+need reply 'here=0 .* locked=0' -- it took (engine state)
+bot opens --server 127.0.0.1:7780 --seconds 60 --do 3:door:$DOOR:close:$INN;6:door:$DOOR:open:$INN -- a friend shuts it and opens it: no word of its lock
+wait until bot:opens 'welcomed as player ([0-9]+)' 15
+wait 9
+dev console coc RiverwoodSleepingGiantInn
+wait 6
+expect engine 14 3d == 1 60
+wait 8
+dev refs is $DOOR
+expect reply 'here=1 .* open=1 locked=0' -- open, and unlocked still (engine state): what was said of its lock long ago was not made again
+expect exit bot:opens 0
 dev session leave

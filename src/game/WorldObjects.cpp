@@ -75,10 +75,11 @@ namespace WorldObjects
 
 		std::uint32_t       ourId = 0;
 		RefRules::Book      book;
+		RefRules::Book      bookBefore;  // ... as it was before our load, until the session's words are here again
 		RefRules::Outbox    outbox;
 		RefRules::Pending   pending;
 		RefRules::LateWords late;
-		std::unordered_set<std::uint32_t> liveHere;  // the doors someone changed since this world was loaded
+		RefRules::SinceLoad sinceLoad;  // what someone did to the doors since this world was loaded
 		std::unordered_set<std::uint32_t> openHere;  // the host's: the session has them shut or locked from before; told otherwise if they stand open here
 		OldWords::Doors     words;  // all the session said, and what of it is a last character's world's (kept across loads)
 		RefRules::Again     again;     // reports the server answered busy, to send again
@@ -1773,7 +1774,10 @@ namespace WorldObjects
 			if (!within.open && !within.lock) {
 				return;
 			}
-			const auto read = RefRules::Shared(Read(ref), within);
+			const auto whole = Read(ref);
+			const auto waits = pending.Of(a_event.ref);  // a lock of the session's may wait till our player has left the cell (LateWords)
+			const auto known = waits && waits->locked == RefState::kYes ? std::nullopt : book.Known(a_event.ref);
+			const auto read = RefRules::WithLock(RefRules::Shared(whole, within), RefRules::Shared(whole, shares), known);
 			WorldRecord::Made(read);  // this world's, whoever changed it and however far off
 			if (part == RefRules::Part::kOpen && !a_event.byOurPlayer && settle.Active(a_now)) {
 				++counts.settled;  // the replayed script's doing: the user's game reports what it did
@@ -2100,7 +2104,7 @@ namespace WorldObjects
 		void Forget()
 		{
 			listBehind = 0;
-			liveHere.clear();
+			sinceLoad.Clear();
 			openHere.clear();
 			book.Clear();
 			outbox.Clear();
@@ -2162,6 +2166,7 @@ namespace WorldObjects
 		TakeAllBack();
 		Forget();
 		words.Clear();
+		bookBefore.Clear();
 		askAgain = false;
 	}
 
@@ -2260,20 +2265,32 @@ namespace WorldObjects
 					pending.Remove(want.refId);
 				}
 			}
+			std::size_t told = 0;
 			std::erase_if(openHere, [&](std::uint32_t a_door) {
 				const auto ref = Find(a_door);
-				if (!ref || !ref->Is3DLoaded()) {
+				if (told >= RefRules::MAX_TOLD_OPEN || !ref || ref->IsDeleted()) {
 					return false;
 				}
+				// Its lock is read wherever it is in memory, its open state only while it is drawn (AsTheyAre).
+				const bool drawn = ref->Is3DLoaded();
+				RefState   read;
+				if (drawn) {
+					read = Read(ref);
+				} else {
+					read.refId = a_door;
+					read.cell = WorldRecord::CellOf(ref);
+					ReadLock(ref, read);
+				}
 				if (const auto word = book.Known(a_door)) {
-					const auto open = RefRules::MoreOpen(RefRules::Shared(Read(ref), RefRules::Of(FactsOf(ref))), *word);
+					const auto open = RefRules::MoreOpen(RefRules::Shared(read, RefRules::Of(FactsOf(ref))), sinceLoad.Old(*word));
 					if (open.Says()) {
+						++told;
 						WorldRecord::Made(open);
 						Offer(open, a_send, now);
 						logs::info("World: {:08X} stands open here and the session had it shut or locked from before our load: the others are told", a_door);
 					}
 				}
-				return true;
+				return drawn;
 			});
 		}
 	}
@@ -2312,8 +2329,12 @@ namespace WorldObjects
 	void Owed(const std::vector<RefState>& a_states)
 	{
 		for (const auto& state : a_states) {
-			Late(state);
-			pending.Add(state);
+			// An older word (one said just now waits by itself): the entry may still hold a lock of ours it was merged into.
+			const auto opens = RefRules::OnlyOpens(state);
+			if (opens.Says()) {
+				Late(opens);
+				pending.Add(opens);
+			}
 		}
 	}
 
@@ -2361,12 +2382,14 @@ namespace WorldObjects
 	{
 		for (const auto id : a_refs) {
 			book.Forget(id);
+			bookBefore.Forget(id);
 		}
 	}
 
 	void HostWorldNew()
 	{
 		book.Clear();
+		bookBefore.Clear();
 		pending.Clear();
 		late.Clear();
 		again.Clear();
@@ -2399,6 +2422,7 @@ namespace WorldObjects
 			++counts.oldWorld;
 			return;
 		}
+		const auto fresh = (book.Known(a_state.refId) ? book : bookBefore).New(a_state);
 		if (!book.Heard(a_state, ourId)) {
 			++counts.stale;
 			return;
@@ -2406,13 +2430,20 @@ namespace WorldObjects
 		auto       want = book.Known(a_state.refId).value_or(a_state);
 		const bool live = a_state.playerId != 0;
 		if (live) {
-			liveHere.insert(want.refId);
-			openHere.erase(want.refId);
-		} else if (QuestSync::HostsWorld() && !liveHere.contains(want.refId)) {
-			if (want.open == RefState::kNo || want.locked == RefState::kYes) {
+			sinceLoad.Changed(fresh);
+			want = RefRules::Live(a_state, fresh, a_state.playerId == ourId);
+			if (!want.Says()) {
+				++counts.same;  // our own report back, or an old word that locks: nothing to make
+				return;
+			}
+			if (const auto waits = pending.Of(want.refId)) {  // another part of an earlier word may still wait
+				want = Protocol::MergeRefState(*waits, want);
+			}
+		} else if (QuestSync::HostsWorld()) {
+			if (const auto old = sinceLoad.Old(want); old.open == RefState::kNo || old.locked == RefState::kYes) {
 				openHere.insert(want.refId);
 			}
-			want = RefRules::OnlyOpens(want);
+			want = sinceLoad.Cut(want);
 			if (!want.Says()) {
 				pending.Remove(want.refId);
 				return;
@@ -2423,7 +2454,7 @@ namespace WorldObjects
 		} else {
 			late.Drop(a_state.refId);
 		}
-		if (a_state.open != RefState::kUnknown && settle.Active(Clock::now())) {
+		if (want.open != RefState::kUnknown && settle.Active(Clock::now())) {
 			// A friend's use is being made here: its script moves this first (RefRules::Settle), the word after.
 			++counts.settled;
 			WorldRecord::Owe(want, live);
@@ -2711,6 +2742,11 @@ namespace WorldObjects
 
 	void AfterLoad(bool a_other)
 	{
+		if (a_other) {
+			bookBefore.Clear();
+		} else {
+			bookBefore.Take(book);
+		}
 		Forget();
 		newWorld = true;
 		if (a_other) {
@@ -2726,6 +2762,7 @@ namespace WorldObjects
 		TakeAllBack();  // the session ended with something lent: our player keeps none of it
 		Forget();
 		words.Clear();
+		bookBefore.Clear();
 		askAgain = false;
 	}
 
