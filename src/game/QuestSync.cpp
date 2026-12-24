@@ -228,7 +228,9 @@ namespace QuestSync
 			std::uint64_t startFailed = 0;   // starts for a run the game would not make
 			std::uint64_t cannotStart = 0;   // starts for a run not tried: an alias only the Story Manager's event fills had nothing forced
 			std::uint64_t stopsMade = 0;     // radiant jobs stopped here for the host's stop
-			std::uint64_t restartsMade = 0;  // radiant jobs stopped here to start again with the host's location
+			std::uint64_t restartsMade = 0;  // quests stopped here to start again with the host's location
+			std::uint64_t restartsLeft = 0;  // shared quests with another location than the host's left as they are (once a quest and reason)
+			std::uint64_t restartsOwn = 0;   // ... started again with this game's own picks, as the host's would not go
 			std::uint64_t rewanted = 0;      // the session's word on a quest made again when its run came to run late
 			std::uint64_t locUnread = 0;     // a quest's location map held a value that is no location (not used)
 			std::uint64_t stopsHeld = 0;     // the host's game: radiant jobs' stops held STOP_LINGER, said after their stages
@@ -251,9 +253,20 @@ namespace QuestSync
 		// ForceFills' lines said once in the session (QuestRunRules::SaidOnce): a location apart, a reference not loaded
 		QuestRunRules::SaidOnce locApartSaid;
 		QuestRunRules::SaidOnce notLoadedSaid;
+		QuestRunRules::SaidOnce leftSaid;  // why a shared quest with another location than the host's is left (its Left as the alias)
+		// Shared quests with another location than the host's: which were started again for it, or are left for good; and those
+		// stopped for it that do not run again yet (Reopen), which the co-save names too.
+		struct OpenRestart
+		{
+			Clock::time_point since{};
+			Clock::time_point next{};  // the next start with this game's own picks, once one was refused
+		};
+		QuestRunRules::Restarts                     restarts;
+		std::unordered_map<RE::FormID, OpenRestart> restartOpen;
 
 		// The co-save (WriteCoSave, ReadCoSave): the radiant jobs this game runs, or ran, for the session's runs, so that a
-		// load of a save made while one ran for a run stops it when no run claims it. Kept by the tick (savedRuns, every
+		// load of a save made while one ran for a run stops it when no run claims it; and the shared quests stopped to start
+		// again (restartOpen), so that a load of a save made in between starts them. Kept by the tick (savedRuns, every
 		// poll) and read by the save on the main thread; the load's list is taken by AfterLoad.
 		std::mutex              coSaveLock;
 		std::vector<RE::FormID> savedRuns;   // under coSaveLock
@@ -609,6 +622,21 @@ namespace QuestSync
 		// The quest runs: enabled, its start done (not under way, no promotion task).
 		bool Running(RE::TESQuest* a_quest) { return a_quest->IsEnabled() && !a_quest->IsStarting() && !StartUnderWay(a_quest); }
 
+		// Whether a stop is not done: the stop itself only clears the enabled flag, and the quest manager's next update empties
+		// the aliases (1.7.104 +53AD40, by +3D3B20 and +3D44B0). Until then a start fills none of them anew and says it did
+		// (+3D3D10 returns at once while either map holds one or the start's event is kept).
+		bool StopUnderWay(RE::TESQuest* a_quest)
+		{
+			if (a_quest->IsEnabled()) {
+				return false;
+			}
+			if (StartUnderWay(a_quest) || a_quest->startEventData) {
+				return true;
+			}
+			RE::BSReadLockGuard lock{ a_quest->aliasAccessLock };
+			return !a_quest->refAliasMap.empty() || !a_quest->unk0A0.empty();
+		}
+
 		// a_hostNear: the host is near ours (as the run's word comes: near lately), for a start whose start-up stage moves
 		// the player (QuestRunRules::START_FAR_WAIT).
 		QuestRunRules::Here HereRun(RE::TESQuest* a_quest, bool a_hostNear)
@@ -629,6 +657,7 @@ namespace QuestSync
 			here.running = Running(a_quest);
 			// a radiant job ends again and again: only a shared quest ended here is ended for good
 			here.ended = !here.radiant && !a_quest->IsEnabled() && (a_quest->IsCompleted() || Failed(a_quest));
+			here.stopping = restartOpen.contains(a_quest->GetFormID()) && StopUnderWay(a_quest);
 			return here;
 		}
 
@@ -800,20 +829,206 @@ namespace QuestSync
 			return loc && locations.contains(reinterpret_cast<std::uintptr_t>(loc)) ? loc : nullptr;
 		}
 
-		// A location is given only at a start: a radiant job this game took as the run (it ran here with its own pick) that
-		// holds a_apart locations other than the host's is stopped, to be started again for the run (once a run; its stages
-		// made again after). True when stopped. A shared quest is never stopped for it (its progress here is the
-		// session's): ForceFills says its locations apart once.
-		bool RestartForLocations(RE::TESQuest* a_quest, std::size_t a_apart, Clock::time_point a_now)
+		// Whether a script of the quest or of one of its aliases waits for a timed update, real or game time: the script
+		// machine's two lists, each entry with its script's handle (1.7.104 +9D7450 walks both under their lock, the ones
+		// RegisterForUpdate and RegisterForUpdateGameTime fill). None: not told, as the lists are proven in 1.7.104 alone.
+		std::optional<bool> TimedUpdate(RE::TESQuest* a_quest)
 		{
+			const auto machine = RE::SkyrimVM::GetSingleton();
+			if (!machine || REL::Module::get().version() != SKSE::RUNTIME_SSE_1_7_104) {
+				return std::nullopt;
+			}
 			const auto id = a_quest->GetFormID();
-			if (a_apart == 0 || !LocationsRead() || ClassOf(a_quest) != Class::kRadiant || follower.CountsOf(id).startedHere || !follower.Restart(id, a_now)) {
+			auto&      data = machine->GetVMRuntimeData();
+			const auto waits = [&](const auto& a_list) {
+				return std::ranges::any_of(a_list, [&](const auto& a_entry) { return a_entry && QuestRunRules::HandleOfQuest(a_entry->handle, id); });
+			};
+			RE::BSSpinLockGuard lock{ data.queuedOnUpdateEventLock };
+			return waits(data.queuedOnUpdateEvents) || waits(data.queuedOnUpdateGameEvents);
+		}
+
+		// Whether our player holds a thing one of the quest's aliases holds, wherever it was picked up.
+		bool HoldsThingOf(RE::TESQuest* a_quest)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto changes = player ? player->GetInventoryChanges() : nullptr;
+			if (!changes || !changes->entryList) {
 				return false;
 			}
+			for (const auto* entry : *changes->entryList) {
+				if (!entry || !entry->extraLists) {
+					continue;
+				}
+				for (const auto* extra : *entry->extraLists) {
+					const auto aliases = extra ? extra->GetByType<RE::ExtraAliasInstanceArray>() : nullptr;
+					if (!aliases) {
+						continue;
+					}
+					RE::BSReadLockGuard guard{ aliases->lock };
+					if (std::ranges::any_of(aliases->aliases, [&](const auto* a_one) { return a_one && a_one->quest == a_quest; })) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		// Whether a book one of the quest's aliases holds, or is made of, was read here (the game keeps it by the book).
+		bool ReadBookOf(RE::TESQuest* a_quest)
+		{
+			for (const auto alias : a_quest->aliases) {
+				if (!IsRefAlias(alias)) {
+					continue;
+				}
+				const auto ref = a_quest->GetAliasedRef(alias->aliasID).get();
+				const auto held = ref ? ref->GetBaseObject() : nullptr;
+				const auto made = FillTypeOf(alias) == QuestRunRules::FillType::kCreated ? static_cast<const RE::BGSRefAlias*>(alias)->fillData.created.object : nullptr;
+				for (const RE::TESForm* form : { static_cast<const RE::TESForm*>(held), static_cast<const RE::TESForm*>(made) }) {
+					const auto book = form ? form->As<RE::TESObjectBOOK>() : nullptr;
+					if (book && book->IsRead()) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		// Whether another quest that runs here fills an alias from one of the quest's.
+		bool OthersLeanOn(const RE::TESQuest* a_quest)
+		{
+			const auto data = RE::TESDataHandler::GetSingleton();
+			if (!data) {
+				return true;
+			}
+			for (const auto other : data->GetFormArray<RE::TESQuest>()) {
+				if (!other || other == a_quest || !other->IsEnabled()) {
+					continue;
+				}
+				for (const auto alias : other->aliases) {
+					// a location alias's record keeps the quest it is filled from in one of its slots
+					if (!alias || FillTypeOf(alias) != QuestRunRules::FillType::kFromExternal) {
+						continue;
+					}
+					if (IsRefAlias(alias) && static_cast<const RE::BGSRefAlias*>(alias)->fillData.fromExternal.externalQuest == a_quest) {
+						return true;
+					}
+					if (IsLocAlias(alias)) {
+						for (std::size_t i = 0; i < QuestRunRules::LOC_SLOTS; ++i) {
+							if (SlotValue(alias, i) == reinterpret_cast<std::uintptr_t>(a_quest)) {
+								return true;
+							}
+						}
+					}
+				}
+			}
+			return false;
+		}
+
+		QuestRunRules::StartPlan PlanOf(RE::TESQuest* a_quest, const std::vector<Fill>* a_fills);
+		bool                     ReservedHere(std::uint32_t a_formId);
+		void                     NoteRan();
+
+		// Whether another quest keeps the host's location for an alias of this one that takes no reserved one: the start would
+		// fail, so the quest is not stopped for it.
+		bool TakenElsewhere(const RE::TESQuest* a_quest, const QuestRunRules::LocHere& a_apart)
+		{
+			const auto it = std::ranges::find_if(a_quest->aliases, [&](const auto* a_a) { return a_a && a_a->aliasID == a_apart.aliasId; });
+			return it != a_quest->aliases.end() && !(*it)->flags.any(RE::BGSBaseAlias::FLAGS::kAllowReserved) && ReservedHere(a_apart.refId);
+		}
+
+		QuestRunRules::RestartFacts RestartFactsOf(RE::TESQuest* a_quest, const std::vector<QuestRunRules::LocHere>& a_apart)
+		{
+			const auto                  id = a_quest->GetFormID();
+			QuestRunRules::RestartFacts facts;
+			std::vector<std::uint32_t> from;
+			for (const auto alias : a_quest->aliases) {
+				if (IsRefAlias(alias) && FillTypeOf(alias) == QuestRunRules::FillType::kFromAlias) {
+					from.push_back(static_cast<const RE::BGSRefAlias*>(alias)->fillData.fromAlias.forcedFromAlias);
+				}
+			}
+			facts.picks = QuestRunRules::PicksFrom(a_apart, from);
+			const auto stages = Stages(a_quest);
+			const auto known = seen.find(id);
+			facts.stagesRead = bit && bit->trusted;
+			facts.stages = Current(a_quest) != 0 || (known != seen.end() && !known->second.empty()) || std::ranges::any_of(stages, &StageRead::done);
+			facts.shutDown = std::ranges::any_of(stages, &StageRead::shutDown);
+			facts.objectives = std::ranges::any_of(Objectives(a_quest), [](const auto& a_o) { return a_o.second != 0; });
+			facts.held = HoldsThingOf(a_quest);
+			facts.read = ReadBookOf(a_quest);
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto scene = player ? player->GetCurrentScene() : nullptr;
+			facts.scene = (scene && scene->parentQuest == a_quest) || std::ranges::any_of(a_quest->scenes, [](const auto* a_s) { return a_s && a_s->isPlaying; });
+			facts.otherScene = scene != nullptr;
+			const auto ui = RE::UI::GetSingleton();
+			facts.talk = !ui || ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME);
+			facts.runOnce = a_quest->data.flags.any(RE::QuestFlag::kRunOnce);
+			facts.leansOn = OthersLeanOn(a_quest);
+			facts.moves = StartUpMoves(a_quest);
+			const auto plan = PlanOf(a_quest, follower.Fills(id));
+			facts.startable = plan.CanStart() && std::ranges::all_of(a_apart, [&](const QuestRunRules::LocHere& a_l) {
+				return std::ranges::any_of(plan.steps, [&](const QuestRunRules::PlanStep& a_s) { return a_s.aliasId == a_l.aliasId && a_s.way == QuestRunRules::Way::kLoc; });
+			});
+			facts.taken = std::ranges::any_of(a_apart, [&](const QuestRunRules::LocHere& a_l) { return TakenElsewhere(a_quest, a_l); });
+			facts.timed = TimedUpdate(a_quest);
+			return facts;
+		}
+
+		// A location is given only at a start: a quest this game took as the run (it ran here with its own pick) that holds
+		// locations other than the host's (a_apart) is stopped, to be started again for the run (once a run; its stages made
+		// again after). True when stopped. A radiant job always; a shared quest only while our player has done nothing in it
+		// and nothing hangs on it (QuestRunRules::JudgeRestart), once while the game runs: else it is left, for good unless the
+		// reason only puts it off (QuestRunRules::Restarts), the log says why once per reason, and ForceFills says its
+		// locations apart.
+		bool RestartForLocations(RE::TESQuest* a_quest, const std::vector<QuestRunRules::LocHere>& a_apart, Clock::time_point a_now)
+		{
+			const auto id = a_quest->GetFormID();
+			const auto cls = ClassOf(a_quest);
+			if (a_apart.empty() || !LocationsRead() || (cls != Class::kRadiant && cls != Class::kShared)) {
+				return false;
+			}
+			const bool startedHere = follower.CountsOf(id).startedHere;
+			if (cls == Class::kRadiant && startedHere) {
+				return false;
+			}
+			if (cls == Class::kShared) {
+				auto       left = QuestRunRules::Left::kNot;
+				const auto known = restarts.Known(id);
+				if (known) {
+					left = *known;
+				} else if (startedHere) {
+					left = QuestRunRules::Left::kStartedHere;
+				} else {
+					left = QuestRunRules::JudgeRestart(RestartFactsOf(a_quest, a_apart));
+					// asked before the stop: a start refused after it would leave the quest stopped
+					if (left == QuestRunRules::Left::kNot && !MayTouch(a_quest, Keeps::BeforeStart(a_quest, follower.NearAtWord(id) || NearLately(runsFrom)))) {
+						left = QuestRunRules::Left::kMayNot;
+					}
+					restarts.Judged(id, left);
+				}
+				if (left != QuestRunRules::Left::kNot) {
+					if (leftSaid.First(id, static_cast<std::uint32_t>(left), 0)) {
+						++counts.restartsLeft;
+						logs::info("Quests: {} (the host's run {}) keeps its own location here: {} (said once)", QuestName(id), follower.RunOf(id), QuestRunRules::LeftName(left));
+					}
+					return false;
+				}
+			}
+			if (!follower.Restart(id, a_now)) {
+				return false;
+			}
+			if (cls == Class::kShared) {
+				restarts.Made(id);
+				restartOpen.insert_or_assign(id, OpenRestart{ .since = a_now });
+				NoteRan();  // before the stop: a save made from now on names it
+			}
+			const auto apartCount = a_apart.size();
 			if (Run(std::format("stopquest {}", EditorId(a_quest)))) {
 				++counts.restartsMade;
-				logs::info("Quests: {} ran here with {} location(s) other than the host's run {}: stopped, to start again with the host's", QuestName(id), a_apart,
+				logs::info("Quests: {} ran here with {} location(s) other than the host's run {}: stopped, to start again with the host's", QuestName(id), apartCount,
 					follower.RunOf(id));
+			} else {
+				logs::warn("Quests: {} runs here with {} location(s) other than the host's run {}, and the game did not take its stop: it keeps its own", QuestName(id),
+					apartCount, follower.RunOf(id));
 			}
 			return true;
 		}
@@ -838,7 +1053,7 @@ namespace QuestSync
 				return;
 			}
 			const auto  compare = QuestRunRules::Against(*fills, ReadFills(a_quest));
-			if (RestartForLocations(a_quest, compare.locs.size(), Clock::now())) {
+			if (RestartForLocations(a_quest, compare.locs, Clock::now())) {
 				return;
 			}
 			std::size_t forcedNow = 0;
@@ -991,7 +1206,19 @@ namespace QuestSync
 			return func(a_formId);
 		}
 
-		// The start itself, a_plan's fills in its aliases' records: whether the game took it (the records are put back once it
+		// The engine's own start: whether the game took it.
+		bool StartEngine(RE::TESQuest* a_quest)
+		{
+			bool       result = false;
+			const bool started = a_quest->EnsureQuestStarted(result, true);
+			NoteThread();
+			// the engine writes of a start (the records, the start, the forcing after) run from the tick: which thread that
+			// was is said with each start, for the rig to read (NoteThread asserts it)
+			lastStartThread = MainThread::IsMain() ? "main" : "off";
+			return started || result;
+		}
+
+		// The start for a run, a_plan's fills in its aliases' records: whether the game took it (the records are put back once it
 		// runs, or at once when it did not).
 		bool StartGiven(RE::TESQuest* a_quest, const QuestRunRules::StartPlan& a_plan, bool a_near, Clock::time_point a_now)
 		{
@@ -1014,13 +1241,7 @@ namespace QuestSync
 			if (ClassOf(a_quest) == Class::kRadiant && a_quest->alreadyRun && !a_quest->IsEnabled()) {
 				a_quest->Reset();
 			}
-			bool       result = false;
-			const bool started = a_quest->EnsureQuestStarted(result, true);
-			NoteThread();
-			// the engine writes of a start (the records, the start, the forcing after) run from the tick: which thread that
-			// was is said with each start, for the rig to read (NoteThread asserts it)
-			lastStartThread = MainThread::IsMain() ? "main" : "off";
-			if (!started && !result) {
+			if (!StartEngine(a_quest)) {
 				Restore(done);
 				return false;
 			}
@@ -1092,6 +1313,40 @@ namespace QuestSync
 			counts.locsAtStart += plan.note.locs;
 			counts.ownAtStart += plan.note.own;
 			follower.StartMade(id, plan.note);
+		}
+
+		// The shared quests stopped for the host's location that do not run again yet, in a session or not: one no start of the
+		// host's is coming for is started with this game's own picks (QuestRunRules::JudgeOpen). It is our player's own quest,
+		// so no guard of the session's is asked. A start the game refuses is tried again RETRY_EVERY, said once.
+		void Reopen(bool a_mayCome, Clock::time_point a_now)
+		{
+			const auto before = restartOpen.size();
+			for (auto it = restartOpen.begin(); it != restartOpen.end();) {
+				const auto id = it->first;
+				auto&      open = it->second;
+				const auto quest = QuestOf(id);
+				const auto next = QuestRunRules::JudgeOpen(HereRun(quest, false), follower.PhaseOf(id), a_mayCome, a_now - open.since);
+				if (next == QuestRunRules::Open::kOver) {
+					it = restartOpen.erase(it);
+					continue;
+				}
+				++it;
+				if (next != QuestRunRules::Open::kStart || a_now < open.next) {
+					continue;
+				}
+				const bool first = open.next == Clock::time_point{};
+				open.next = a_now + QuestRunRules::RETRY_EVERY;
+				if (StartEngine(quest)) {
+					++counts.restartsOwn;
+					logs::warn("Quests: {} was stopped for the host's location, and no start with it came: started with this game's own picks", QuestName(id));
+				} else if (first) {
+					logs::warn("Quests: {} was stopped for the host's location, and the game would not start it again: tried again every {} s (said once)", QuestName(id),
+						QuestRunRules::RETRY_EVERY.count());
+				}
+			}
+			if (restartOpen.size() != before) {
+				NoteRan();
+			}
 		}
 
 		std::string_view AnswerName(std::uint8_t a_answer)
@@ -1173,8 +1428,8 @@ namespace QuestSync
 			a_send(Protocol::Encode(A{ run->playerId, run->questId, run->run, answer }));
 		}
 
-		// The session's word on a quest its run came to run here late (after it was given up): what was dropped meanwhile
-		// is made again (the maker judges each again; what this game has is passed over).
+		// The session's word on a quest its run came to run here late (it was given up, or stopped to start again): what was
+		// dropped meanwhile is made again (the maker judges each again; what this game has is passed over).
 		void Rewant(std::uint32_t a_questId, Clock::time_point a_now)
 		{
 			std::size_t n = 0;
@@ -1185,7 +1440,7 @@ namespace QuestSync
 				}
 			}
 			counts.rewanted += n;
-			logs::info("Quests: {} runs here as the host's run {} after it was given up: the session's {} entries of it are made again as they apply",
+			logs::info("Quests: {} runs here late as the host's run {}: the session's {} entries of it are made again as they apply",
 				QuestName(a_questId), follower.RunOf(a_questId), n);
 		}
 
@@ -2206,8 +2461,8 @@ namespace QuestSync
 			}
 		}
 
-		// The radiant jobs this game runs, or ran, for the session's runs and that run now: what the next save's co-save
-		// names (read on the main thread as the game saves).
+		// The radiant jobs this game runs, or ran, for the session's runs and that run now, and the shared quests stopped to
+		// start again: what the next save's co-save names (read on the main thread as the game saves).
 		void NoteRan()
 		{
 			std::vector<RE::FormID> ran;
@@ -2218,6 +2473,9 @@ namespace QuestSync
 						ran.push_back(id);
 					}
 				}
+			}
+			for (const auto& entry : restartOpen) {
+				ran.push_back(entry.first);
 			}
 			std::lock_guard lock{ coSaveLock };
 			savedRuns = std::move(ran);
@@ -2646,9 +2904,10 @@ namespace QuestSync
 							cls == Class::kRadiant ? " (a radiant job: every game does this one, with this game's targets)" : "");
 					}
 				} else if (!host) {
-					const bool forRun = follower.PhaseOf(event.quest).has_value();
+					// restartOpen still has a quest Reopen started: this queue is read before Reopen sees it run
+					const bool ask = QuestRunRules::OursToAsk(follower.PhaseOf(event.quest), restartOpen.contains(event.quest));
 					follower.StartedHere(event.quest);  // one this game started on its own is its own (not left over)
-					if (!forRun && quest) {
+					if (ask && quest) {
 						AskHost(a_send, quest, now);
 					}
 				}
@@ -2744,6 +3003,7 @@ namespace QuestSync
 					break;
 				case QuestRunRules::Act::kStarted:
 					RestoreRecords(id);
+					restartOpen.erase(id);
 					logs::info("Quests: {} runs here as the host's run {}", QuestName(id), follower.RunOf(id));
 					if (follower.TakeLate(id)) {
 						Rewant(id, now);
@@ -2763,10 +3023,10 @@ namespace QuestSync
 							}
 						}
 						logs::info("Quests: {} ran here already: it is the host's run {} now, with the host's references", QuestName(id), follower.RunOf(id));
-						// a location is given only at a start: a radiant job that runs here with another location than the
-						// host's is stopped and started again for the run (once a run); a shared quest's is said (ForceFills)
+						// a location is given only at a start: a quest that runs here with another location than the host's is
+						// stopped and started again for the run, a shared one only while nothing was done in it here
 						const auto fills = follower.Fills(id);
-						if (fills && RestartForLocations(quest, QuestRunRules::Against(*fills, ReadFills(quest)).locs.size(), now)) {
+						if (fills && RestartForLocations(quest, QuestRunRules::Against(*fills, ReadFills(quest)).locs, now)) {
 							break;
 						}
 						if (follower.TakeLate(id)) {
@@ -2811,6 +3071,7 @@ namespace QuestSync
 			}
 			StopOrphans(now);
 		}
+		Reopen(!host, now);
 		if (now >= nextPoll) {
 			nextPoll = now + POLL_EVERY;
 			for (const auto& entry : Polled()) {
@@ -3191,7 +3452,21 @@ namespace QuestSync
 		seen.clear();  // the loaded world's stages are its own
 		// the jobs that ran for the session's runs in the loaded world (its co-save; none for a new game): stopped here
 		// when no run claims them once the session's runs are asked for again
-		const auto saved = TakeLoadedRuns();
+		// ... and the shared quests that save was made in the middle of starting again, which run again soon (Reopen)
+		auto saved = TakeLoadedRuns();
+		restartOpen.clear();
+		if (!saved.empty()) {
+			Catalog();
+			std::erase_if(saved, [&](RE::FormID a_id) {
+				const auto it = byId.find(a_id);
+				if (it == byId.end() || catalog[it->second].record == Class::kRadiant) {
+					return false;
+				}
+				restartOpen.insert_or_assign(a_id, OpenRestart{ .since = Clock::now() });
+				logs::info("Quests: the loaded save was made while {} was stopped for the host's location: it is started again", QuestName(a_id));
+				return true;
+			});
+		}
 		follower.Loaded(saved);
 		if (!saved.empty()) {
 			logs::info("Quests: the loaded save ran {} radiant job(s) for the session's runs when it was saved: each stops here unless a run of the host's claims it",
@@ -3229,7 +3504,7 @@ namespace QuestSync
 		const auto count = static_cast<std::uint32_t>(ran.size());
 		a_intf->WriteRecordData(&count, sizeof(count));
 		a_intf->WriteRecordData(ran.data(), static_cast<std::uint32_t>(ran.size() * sizeof(RE::FormID)));
-		logs::info("Co-save: quest runs record written ({} radiant job(s) running for the session's runs)", ran.size());
+		logs::info("Co-save: quest runs record written ({} quest(s): the radiant jobs running for the session's runs, and those stopped to start again)", ran.size());
 	}
 
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
@@ -3307,6 +3582,13 @@ namespace QuestSync
 		}
 		std::lock_guard lock{ coSaveLock };
 		caughtUp.Load(rows);
+	}
+
+	void Alone()
+	{
+		if (!restartOpen.empty() && LocalPlayer::InWorld()) {
+			Reopen(false, Clock::now());
+		}
 	}
 
 	void Clear()
@@ -3524,7 +3806,7 @@ namespace QuestSync
 							   "forcedAtStart={} locsAtStart={} ownAtStart={} startFailed={} cannotStart={} runsRetried={} runsRefusedOut={} stopsMade={} restarts={} rewanted={} "
 							   "notLoaded={} locApart={} rewritten={} locSlot={} locMap={} locChecked={}/{} locUnread={} stopsHeld={} endsSaid={} endedHere={} "
 							   "stopsOld={} orphansStopped={} candidates={} lastOrphan={} lastStartThread={} lastRun={} runsCaught={} startsBegun={} stagesWaited={} failedStarts={} startsHeldFar={} startsFarGaveUp={} "
-							   "owedWords={} owedWaiting={} owedStarts={} owedRefused={} handed={}/{}/{} versions={}/{} rules={} warned={} friendRuns={}/{}/{} friendStarts={}/{}",
+							   "owedWords={} owedWaiting={} owedStarts={} owedRefused={} handed={}/{}/{} versions={}/{} rules={} warned={} friendRuns={}/{}/{} friendStarts={}/{} restartsLeft={} restartsOwn={}",
 				installed ? 1 : 0, host ? 1 : 0, catalog.size(), classCounts[0], classCounts[1], classCounts[2], classCounts[3], classCounts[4], classCounts[5],
 				auditSame, auditApart, auditMissing, !bit ? "unread" : bit->trusted ? "trusted" : "untrusted", view.Quests(), view.Entries(), view.Outstanding(), view.Based(), view.Kept(), maker.Size(),
 				maker.InFlight(), maker.Held(look, Clock::now()), Counted(counts.events), Counted(counts.sent), Counted(counts.heard), Counted(counts.made), Counted(counts.has),
@@ -3545,7 +3827,7 @@ namespace QuestSync
 				Counted(counts.runsCaught), Counted(counts.startsBegun), Counted(counts.stagesWaited), Counted(failedStarts.load(std::memory_order_relaxed)),
 				Counted(counts.startsHeldFar), Counted(counts.startsFarGaveUp), Counted(counts.owedWords), owedWords.size(),
 				Counted(counts.owedStarts), Counted(counts.owedRefused), Counted(counts.handed), Counted(counts.handedLate), Counted(counts.handedNot), versions.ApartCount(), versions.Size(), modRules.All().size(), Counted(warned), Counted(friendCounts.asked), Counted(friendCounts.taken), Counted(friendCounts.refused),
-				Counted(friendCounts.started), Counted(friendCounts.turnedDown));
+				Counted(friendCounts.started), Counted(friendCounts.turnedDown), Counted(counts.restartsLeft), Counted(counts.restartsOwn));
 		}
 		// `quests word <hex>`: a word of power as the game has it for our player, and whether they have its shout.
 		if (words[0] == "word") {

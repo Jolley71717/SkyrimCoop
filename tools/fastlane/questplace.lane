@@ -1,0 +1,43 @@
+# Two games picked a different dungeon for the same quest before they met: Hitting the Books at the College runs in every new
+# game and picks its dungeon at once. The host's says another than ours, and nothing was done in ours: it is stopped and started
+# again with the host's dungeon, once. A second change after it is only said. About a minute and a half.
+#   tools\fastlane\fastlane.ps1 questplace
+# A new character (`coc` from the main menu will do) in which this quest was never taken; load a save again afterwards.
+# Beside it: questplaceown (the game refuses the host's place) and questplacebegun (a player who has begun it).
+title a quest nobody has begun takes the host's dungeon, once
+server --host-identity 40571
+
+step setup
+need game
+dev keeps awards off -- this PC's player gets no achievement for a test
+need reply '^awards=off asked=1 '
+dev quest MGR21
+need reply 'quest=MGR21 .*enabled=1 completed=0 failed=0 current=0 ' -- it runs, nothing done (engine state)
+dev quests
+need reply ' doneBit=trusted .* locSlot=\+0x[0-9A-F]+ locMap=verified ' -- its dungeon can be read and given
+dev quests run MGR21
+need reply ' here=(?!\S*2:L00019157)\S*2:L[0-9A-F]{8}\S* ' -- in another dungeon than the host is about to say
+
+step joined
+need game
+bot host --identity 40571 --do 6:questrun:E0E04:2=L00019157 --radius 60 --speed 0 --seconds 90 --live 1 -- the host, its quest in one dungeon, later in another
+wait until bot:host 'welcomed as player ([0-9]+)' 15
+wait until game 'Quests: MGR21 ran here with 1 location\(s\) other than the host.s run [0-9]+: stopped, to start again' 15
+wait until game 'Quests: started MGR21 here for the host.s run [0-9]+ .* 1 of its location aliases' 10
+wait until game 'Quests: MGR21 runs here as the host.s run' 10
+wait 2
+dev quests run MGR21
+expect reply ' here=\S*2:L00019157\S* running=1 .* locsApart=0 .* restarted=1 ' -- the host's dungeon, and it runs (engine state)
+expect game count 'Quests: MGR21 ran here with 1 location' == 1 -- stopped once, to start again
+expect reply ' here=\S*3:(?!-)\S+ ' -- the chest the book will lie in was picked again
+dev quest MGR21
+expect reply 'quest=MGR21 .*enabled=1 completed=0 failed=0 current=0 ' -- as untouched as before (engine state)
+
+step again
+need game
+tell bot:host questrun E0E04 2=L000192BE
+wait until game 'Quests: MGR21 .* keeps its own location here: it was started again once already' 40 -- the host's dungeon changed once more
+wait 4
+dev quests run MGR21
+expect reply ' here=\S*2:L00019157\S* running=1 .* locsApart=1 '
+expect game none 'Quests: MGR21 ran here with [0-9]+ location\(s\) other than the host.s run' -- never in a circle

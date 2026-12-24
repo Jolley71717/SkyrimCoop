@@ -302,6 +302,10 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `talklines` | Riverwood's inn, by day, sound on, the game in English, the courier not met yet | a friend hears each line of our talks with three NPCs, the right words, in order, once each: greetings, an answer after a rejoin in the middle of the talk, and the courier's three in a row |
 | `questend` | anywhere; load the save again after | a quest that fails, and one that completes, and goes off within that stage has its end in the session's record |
 | `questfail` | anywhere; load the save again after | a quest a friend failed is failed here with the game's notice, and the session keeps it failed |
+| `questplace` | a new character (`coc` will do) in which "Hitting the Books" was never taken; load a save again after | a quest nobody has begun, in another dungeon than the host's, is started again in the host's, once |
+| `questplaceown` | the same | the game refuses the host's place: the quest runs again with its own dungeon, once, and the host is not asked to start it |
+| `questplacebegun` | the same | not played yet: begun by our player, it keeps its dungeon, and the log says why |
+| `questplaceheld` | the same | not played yet: our player had the quest's book in hand and got rid of it: it keeps its dungeon all the same |
 | `questaway` | anywhere, in a save where the College and the Brotherhood have not begun; load it again after | stages a friend sets while our player is away: Dragonrend's words are taught, the next quests started, once, our player not moved |
 | `gifts` | anywhere (it jumps to Riverwood's inn), a save in which "The Black Star", "Pieces of the Past", "The Cursed Tribe", "The Break of Dawn", "The Mind of Madness", "Waking Nightmare" and "Ill Met by Moonlight" are not begun; load it again after | the Skull of Corruption from a friend's pedestal comes to our player once, also after a second join; Volendrung lies in our world too; Dawnbreaker and the real Wabbajack come though their stages are left out here; Sinding's skin comes once, with its stage; an older save gets the Skull again, once; a world that took the other endings gets neither the Razor, the Black Star nor the skin |
 | `razor` | anywhere (it jumps to Riverwood's inn, the shrine of Mehrunes Dagon and Nightcaller Temple), a save in which "Pieces of the Past" and "Waking Nightmare" are not begun; load it again after | not played yet: one Razor from a friend's end of the quest and one from the altar in our game alone, which our game takes for no object's gift; the Skull our player takes is one, and the friend hears of it |
@@ -384,7 +388,8 @@ SECONDS:WORLD:WEATHER[:held|once]` and `--end-weather-at SECONDS`.
 
 `--quest-stage HEX:STAGE:SECONDS`: that quest's stage was set in the bot's game (`queststage` in a script).
 `questgift HEX STAGE ITEM [REF [FROM]]`: an object of that quest gave the bot's player that item as it set that stage; with REF, it put that reference in the bot's world.
-`queststart HEX [ALIAS=HEX ...]`: that quest was started in the bot's game, with those references in its aliases; `questlooks
+`queststart HEX [ALIAS=HEX ...]`: that quest was started in the bot's game, with those references in its aliases; `questrun HEX [ALIAS=[L]HEX ...]`: the bot is the host and that quest runs in its game, its aliases
+holding those references, or locations (`L`); `questlooks
 HEX HEX`: what a mod's quest looks like in the bot's game. `--take-starts HEX`: the bot, as the host, starts what a friend's
 game started and says it as its run (HEX: the quest that is a job, 0 for none). Who the host is, a lane's server is told:
 `server --host first` is the first game that joins, `server --host HEX` the player with that `--identity`.

@@ -1791,6 +1791,7 @@ namespace Session
 			GameThread::Stage("Downed::Frame");
 			WorldObjects::Alone();  // the world's record is kept outside a session too
 			Traps::Alone();
+			QuestSync::Alone();
 			Downed::Frame(0, {});  // no friends: our flag off, or a down that began in a session goes on its clock
 			return;
 		}
@@ -1823,6 +1824,7 @@ namespace Session
 		if (!welcomed || door.Shut()) {
 			WorldObjects::Alone();  // not let in yet, or in our own opening: our world alone still
 			Traps::Alone();
+			QuestSync::Alone();
 		}
 		if (welcomed) {
 			Beat(Clock::now());
