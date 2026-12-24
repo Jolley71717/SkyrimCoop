@@ -33,7 +33,7 @@ tell bot:friend swing
 wait 2
 tell bot:friend swing
 wait 2
-tell bot:friend shoot 3BE11 13985 1397D 1 0
+tell bot:friend shoot 3BE11 13985 1397D 1 -15
 wait 2
 tell bot:friend healplayer 0 00012FCD 50 -- Flames, straight at our player
 wait 2
@@ -66,12 +66,26 @@ expect engine 14 health >= 939
 step arrow-and-spell
 need game
 dev console player.restoreav health 1000
+tell bot:friend at 0 400 0 180 -- a bowshot away first
+wait 3
 set SHOTS 'playerhits' 'standInShots=([0-9]+)'
-tell bot:friend shoot 3BE11 13985 1397D 1 0
+tell bot:friend shoot 3BE11 13985 1397D 1 -4 -- at the chest: level, it flies at the neck and may slip by
 wait 2
+dev shots -- for the reader of a red: near= how close it came, moveHits= and asked= whether it touched and asked to hit
 dev playerhits
 expect reply 'standInShots=(?!$SHOTS )[0-9]' -- the friend's arrow hit our player
 expect engine 14 health <= 990 -- and took health
+dev console player.restoreav health 1000
+expect engine 14 health >= 999 3
+tell bot:friend at 0 100 0 180
+wait 3
+set NEAR 'playerhits' 'standInShots=([0-9]+)'
+tell bot:friend shoot 3BE11 13985 1397D 1 -15
+wait 2
+dev shots
+dev playerhits
+expect reply 'standInShots=(?!$NEAR )[0-9]' -- one from a step away hits as well
+expect engine 14 health <= 990
 dev console player.restoreav health 1000
 expect engine 14 health >= 999 3
 set TAKEN 'playerhits' 'applied=([0-9]+)'
@@ -128,7 +142,7 @@ tell bot:friend swing
 wait 2
 tell bot:friend swing
 wait 2
-tell bot:friend shoot 3BE11 13985 1397D 1 0
+tell bot:friend shoot 3BE11 13985 1397D 1 -15
 wait 2
 expect engine $FOL health == $WELL -- the friend's blows and arrow took nothing from our follower
 
@@ -140,10 +154,15 @@ dev console player.addspell 000640B6 -- Conjure Familiar
 dev actions equip right 000640B6
 dev pad stick l 0 0 100 -- plugs the virtual pad in
 wait 3
-dev pad button x 100
+dev pad trigger r 1 100 -- hands that are away come out by this, and hands that are out stay so: x would put those away
 wait 3
+dev where
+expect reply 'flags=0x[0-9A-Fa-f]*[4-7C-Fc-f]( |$)' -- our hands are out
+set BEFORE 'actions' 'magickaSpent=([0-9.]+)'
 dev pad trigger r 1 2000
 wait 4
+dev actions
+expect reply 'magickaSpent=(?!$BEFORE\b)[0-9]' -- the spell was cast
 set SUM 'allies' 'ours=(?:$FOL,)?((?!$FOL)[0-9A-F]{8})' -- our summon, as our game has it
 dev console $SUM.setrestrained 1
 dev console $SUM.setav healrate 0
@@ -156,7 +175,7 @@ tell bot:friend swing
 wait 2
 tell bot:friend swing
 wait 2
-tell bot:friend shoot 3BE11 13985 1397D 1 0
+tell bot:friend shoot 3BE11 13985 1397D 1 -15
 wait 2
 expect engine $SUM health == $WELL2 -- nor from our summon
 expect engine $SUM health > 0
@@ -191,6 +210,7 @@ need game
 tell bot:friend rules off 45 2
 wait until bot:friend 'rules friendly fire off down 45 s difficulty 2' 5
 dev console player.restoreav magicka 2000
+wait 3 -- our hands are done with the spell before
 set SPENT 'actions' 'magickaSpent=([0-9.]+)'
 aim $COPY 10
 dev pad trigger r 1 2500
