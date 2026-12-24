@@ -73,17 +73,26 @@ namespace Retire
 	// taken out first, the friend was gone for about 0.3 s at each change. No longer than SWAP_WAIT, should the next one
 	// never get its 3D, and only while the friend is shown here at all.
 	inline constexpr auto SWAP_WAIT = std::chrono::seconds(2);
+	// And until the new one was so for this many ticks in a row: in the first frame of its 3D its body's parts were not on it
+	// yet (seen in a game: bits of a head).
+	inline constexpr std::uint32_t NEXT_TICKS = 2;
 
 	struct Swap
 	{
-		bool     shown = false;      // its friend is still here and to be shown
-		bool     nextReady = false;  // their next stand-in has its 3D and was told its gear
-		Duration since{};            // since this one was replaced
+		bool          shown = false;   // its friend is still here and to be shown
+		std::uint32_t nextTicks = 0;   // ticks in a row their next stand-in was to be seen (NextSeen), this one with them
+		Duration      since{};         // since this one was replaced
 	};
+
+	// Whether the next stand-in is to be seen: its 3D in, told its gear, and not see-through any more.
+	[[nodiscard]] constexpr bool NextSeen(bool a_has3D, bool a_dressed, bool a_fadingIn)
+	{
+		return a_has3D && a_dressed && !a_fadingIn;
+	}
 
 	[[nodiscard]] constexpr bool Stands(const Swap& a_swap)
 	{
-		return a_swap.shown && !a_swap.nextReady && a_swap.since < SWAP_WAIT;
+		return a_swap.shown && a_swap.nextTicks < NEXT_TICKS && a_swap.since < SWAP_WAIT;
 	}
 
 	// What to do with a stand-in on its way out, now.

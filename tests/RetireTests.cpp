@@ -156,19 +156,29 @@ TEST("retire: a disable is queued while the disabled actor keeps its 3D; not bef
 TEST("retire: a stand-in its friend's next one follows stands until that is to be seen, so the friend is never gone between them")
 {
 	auto old = Standing(true, 1min);
-	old.stands = Retire::Stands({ .shown = true, .nextReady = false, .since = 0ms });
+	old.stands = Retire::Stands({ .shown = true, .nextTicks = 0, .since = 0ms });
 	CHECK(Retire::Next(old) == Retire::Step::kWait);
-	old.stands = Retire::Stands({ .shown = true, .nextReady = false, .since = 300ms });  // the gap players saw
+	old.stands = Retire::Stands({ .shown = true, .nextTicks = 0, .since = 300ms });  // the gap players saw
 	CHECK(Retire::Next(old) == Retire::Step::kWait);
-	old.stands = Retire::Stands({ .shown = true, .nextReady = true, .since = 300ms });
+	old.stands = Retire::Stands({ .shown = true, .nextTicks = 1, .since = 300ms });  // its 3D is in, its body's parts not yet
+	CHECK(Retire::Next(old) == Retire::Step::kWait);
+	old.stands = Retire::Stands({ .shown = true, .nextTicks = Retire::NEXT_TICKS, .since = 300ms });
 	CHECK(Retire::Next(old) == Retire::Step::kDisable);  // two of them for no longer than that
 	// The friend goes through a door or leaves meanwhile, or the next one never gets its 3D.
-	old.stands = Retire::Stands({ .shown = false, .nextReady = false, .since = 300ms });
+	old.stands = Retire::Stands({ .shown = false, .nextTicks = 0, .since = 300ms });
 	CHECK(Retire::Next(old) == Retire::Step::kDisable);
-	old.stands = Retire::Stands({ .shown = true, .nextReady = false, .since = Retire::SWAP_WAIT });
+	old.stands = Retire::Stands({ .shown = true, .nextTicks = 0, .since = Retire::SWAP_WAIT });
 	CHECK(Retire::Next(old) == Retire::Step::kDisable);
 	// One disabled already goes on its way out whatever is said.
 	auto gone = Disabled(false, 5s, 500);
 	gone.stands = true;
 	CHECK(Retire::Next(gone) == Retire::Step::kDelete);
+}
+
+TEST("retire: a friend's next stand-in is to be seen once its 3D is in, it was told its gear and the game no longer fades it in")
+{
+	CHECK(Retire::NextSeen(true, true, false));
+	CHECK(!Retire::NextSeen(true, true, true));  // see-through for half a second, with nobody else there
+	CHECK(!Retire::NextSeen(false, true, false));
+	CHECK(!Retire::NextSeen(true, false, false));
 }

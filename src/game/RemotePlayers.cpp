@@ -490,6 +490,7 @@ namespace RemotePlayers
 			// The friend whose next stand-in this one stands in for until that is to be seen, and since when (Retire::Stands).
 			std::optional<std::uint32_t> standsFor;
 			Clock::time_point            replacedAt{};
+			std::uint32_t                nextTicks = 0;  // ticks in a row that one was to be seen
 			bool                         looks = false;  // it still has its friend's looks from RaceMenu and what they have out (LooksGo)
 		};
 		std::vector<Grave> graveyard;
@@ -2237,6 +2238,25 @@ namespace RemotePlayers
 			drawnIds.Gone(a_grave.id);
 		}
 
+		// Whether the game still fades an actor in, see-through meanwhile. Each actor's process begins so (+71B5F0, ID 39703; SE +6750F0,
+		// ID 38675), and the update of its process brings it up in fActorTeleportFadeSeconds, half a second (+6FE1F0, ID 39457; SE ID 38459).
+		bool FadingIn(RE::Actor* a_actor)
+		{
+			using State = RE::HighProcessData::FADE_STATE;
+			const auto process = a_actor->GetActorRuntimeData().currentProcess;
+			const auto state = process && process->high ? process->high->fadeState.get() : State::kNormal;
+			return state == State::kIn || state == State::kTeleportIn;
+		}
+
+		// What is to be seen of a stand-in now, for the log and the dev channel: whether its 3D is in, and how far the game has
+		// it faded in (0 to 1; none: no process that would say).
+		std::string Seen(RE::Actor* a_actor)
+		{
+			const auto process = a_actor ? a_actor->GetActorRuntimeData().currentProcess : nullptr;
+			return std::format("3d={} fading={} faded={}", a_actor && a_actor->Is3DLoaded() ? 1 : 0, a_actor && FadingIn(a_actor) ? 1 : 0,
+				process && process->high ? std::format("{:.2f}", process->high->fadeAlpha) : "none");
+		}
+
 		// Whether a replaced stand-in still stands, its friend's next one not to be seen yet. Never into a save.
 		bool StandsStill(Grave& a_grave, bool a_save, Clock::time_point a_now)
 		{
@@ -2245,12 +2265,16 @@ namespace RemotePlayers
 			}
 			const auto it = players.find(*a_grave.standsFor);
 			const auto next = it != players.end() ? it->second.standIn.get() : nullptr;
+			const bool seen = next && Retire::NextSeen(next->Is3DLoaded(), it->second.dressed, FadingIn(next.get()));
+			a_grave.nextTicks = seen ? a_grave.nextTicks + 1 : 0;
 			const bool stands = !a_save && Retire::Stands({
 				.shown = it != players.end() && it->second.why == SpaceRules::Why::kShown,
-				.nextReady = next && it->second.dressed && next->Is3DLoaded(),
+				.nextTicks = a_grave.nextTicks,
 				.since = a_now - a_grave.replacedAt,
 			});
 			if (!stands) {
+				logs::info("Players: stand-in {:08X} gives way after {} ms, its friend's next one {:08X} {}", a_grave.id,
+					std::chrono::duration_cast<std::chrono::milliseconds>(a_now - a_grave.replacedAt).count(), next ? next->GetFormID() : 0, Seen(next.get()));
 				a_grave.standsFor.reset();  // for good: a later change is another body's
 			}
 			return stands;
@@ -2647,6 +2671,12 @@ namespace RemotePlayers
 				SendOut(actor, Clock::now());
 				a_remote.placeAfter = Clock::now() + 30s;
 				return;
+			}
+			if (std::ranges::any_of(graveyard, [&](const Grave& a_grave) { return a_grave.standsFor == a_id; })) {
+				// It takes over from one still standing: no fade in for it. The game's own way, as it does with a reference it
+				// has just placed (+365360, ID 22575; SE +307FE0, ID 22092): its Load3D (+2E9EE0, ID 19727; SE +28FB90, ID
+				// 19300) then ends the fade and takes the bit off. Should it miss, the old one stands until the fade is over.
+				actor->formFlags |= RE::TESForm::RecordFlags::kDisableFade;  // engine-direct: the game sets this bit directly too, +365360
 			}
 			lost.Forget(actor->GetFormID());
 			actor->SetPosition({ a_at.x, a_at.y, a_at.z }, true);
@@ -4173,6 +4203,12 @@ namespace RemotePlayers
 				talk < 0 ? "none" : std::to_string(talk), blocked < 0 ? "none" : std::to_string(blocked), talk < 0 ? "none" : (silenced.load() ? "1" : "0"), linesHushed.load(), remote.looks ? remote.looks->race : 0u, remote.wornShown,
 				remote.looks ? remote.looks->worn.size() : 0u, wornIds.empty() ? "none" : wornIds, on == equipped.end() || on->second.empty() ? "none" : on->second);
 			out += look;
+			out += " " + Seen(actor.get());
+			for (const auto& grave : graveyard) {  // the one before it, while it stands for this one
+				if (grave.standsFor == id) {
+					out += std::format(" before={:08X} {}", grave.id, Seen(grave.actor.get().get()));
+				}
+			}
 		}
 		return out;
 	}
