@@ -68,6 +68,7 @@
 //   release HEX            lets go of it, for another game to run (a hand-over)
 //   died HEX [PLAYER]      that NPC, which the bot runs (claim it first), died in its game, by the bot's hand or that player's
 //                          (0: nobody's) (NpcDeaths); HEX spawn: the last NPC its game made (spawn)
+//   layas HEX OTHER DX DY DZ   that NPC's body lies in its game as OTHER's last heard at rest, that far from it (Bodies)
 //   follower HEX           that NPC is its player's follower (kFollowers: whose each is comes back, printed), run or not
 //   dismiss HEX            and no longer
 //   talk HEX               talks with that NPC (Talk on, again every 2 s)
@@ -227,6 +228,7 @@ namespace BotScript
 		kClaim,
 		kRelease,
 		kDied,
+		kLayAs,
 		kFollower,
 		kDismiss,
 		kTalk,
@@ -629,6 +631,11 @@ namespace BotScript
 			a.verb = verb == "failquest" ? Verb::kFailQuest : verb == "endquest" ? Verb::kEndQuest : verb == "release" ? Verb::kRelease : verb == "talk" ? Verb::kTalk : Verb::kUntalk;
 			if (n != 1 || !Hex(a_words[1], a.ref)) {
 				return bad(std::format("{} HEX", verb));
+			}
+		} else if (verb == "layas") {
+			a.verb = Verb::kLayAs;
+			if (n != 5 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || a.ref == a.item || !Points(a_words, 3, a.points)) {
+				return bad("layas HEX OTHER DX DY DZ");
 			}
 		} else if (verb == "ping") {
 			a.verb = Verb::kPing;
@@ -1097,9 +1104,12 @@ namespace BotScript
 	}
 
 	// --relative 1: every point of at, goto, path, loop and waypoint is an offset from the bot's --x --y --z, so a lane can say
-	// "200 units east of where it stands" without knowing where that is.
+	// "200 units east of where it stands" without knowing where that is. Not layas's: that is how far one body lies from another already, wherever the bot is.
 	inline void Offset(Action& a_action, const Point& a_from)
 	{
+		if (a_action.verb == Verb::kLayAs) {
+			return;
+		}
 		for (auto& p : a_action.points) {
 			p = { p.x + a_from.x, p.y + a_from.y, p.z + a_from.z };
 		}

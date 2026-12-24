@@ -5062,6 +5062,8 @@ namespace NpcSync
 		}
 	}
 
+	bool DeadInSession(const Protocol::NpcKey& a_key) { return sessionDead.contains(a_key); }
+
 	std::uint32_t RunnerOf(const Protocol::NpcKey& a_key)
 	{
 		const auto it = owners.find(a_key);

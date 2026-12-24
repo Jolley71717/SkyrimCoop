@@ -125,6 +125,8 @@ namespace NpcSync
 	// For bodies (src/game/Bodies.h), main thread: the NPCs whose deaths this game said since the last call (every one:
 	// one it ran as it died, and one that died here while nobody ran it, said once its claim was granted).
 	[[nodiscard]] std::vector<Protocol::NpcKey>                                    TakeDeathsSaid();
+	// Whether the session has an NPC dead: its runner's word, until one that lives again is said (a raise, or its next life).
+	[[nodiscard]] bool                                                             DeadInSession(const Protocol::NpcKey& a_key);
 	// For projectiles (src/game/Shots.h): whether a_actor is a copy this game moves by its runner's states now (any
 	// thread: the projectile hook asks), and the moment on this game's clock its runner's a_sentMs was (none: not known).
 	[[nodiscard]] bool                                                             Mirrored(const RE::Actor* a_actor);
