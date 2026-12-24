@@ -41,6 +41,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Quest catch-up (new in 0.4.0) | A friend who joins later catches up with the quests the group has done |
 | The world as it is, for a late friend (new in 0.4.0) | Doors, levers and bridges you have used are moved for them too |
 | Catch-up XP (new in 0.4.0) | A player below the average level earns more from using skills until they catch up. The host sets how much |
+| Shared combat XP (new in 0.4.0) | What one player's combat skills earn is given in part to the others too. The host sets how much; it is off by default. Tried on 1.7.104 with a scripted friend |
 | Letting players in (new in 0.4.0) | The host can be asked before anyone joins, can remove or ban a player, and can change the password in the menu |
 | Followers (new in 0.4.0) | A follower belongs to the player who hired them and goes along in every game |
 | Crime (new in 0.4.0) | A bounty is its own player's alone; friends hear of it |
@@ -71,7 +72,6 @@ This is an alpha: these are in the released version and still have bugs. The [re
 |---|---|
 | Teleport to a friend | [#140](https://github.com/Jolley71717/SkyrimCoop/issues/140) |
 | Voice chat | [#143](https://github.com/Jolley71717/SkyrimCoop/issues/143) |
-| Shared combat skill XP (host setting) | [#147](https://github.com/Jolley71717/SkyrimCoop/issues/147) |
 | Player homes, shared or your own (host setting) | [#148](https://github.com/Jolley71717/SkyrimCoop/issues/148) |
 | Kill moves on a friend's character | [#99](https://github.com/Jolley71717/SkyrimCoop/issues/99) |
 | Three and more players | [#153](https://github.com/Jolley71717/SkyrimCoop/issues/153) |
