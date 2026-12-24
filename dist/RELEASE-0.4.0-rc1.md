@@ -24,7 +24,7 @@ New in 0.4.0, starting and joining:
 New in 0.4.0, playing together:
 
 - **Followers.** A follower belongs to the player who hired them and goes along in every game. If a friend has hired the same one, yours waits, still hired, until your friend lets them go or leaves.
-- **Crime.** A crime is yours alone: the witness and the guards go after the player who did it, and friends hear when you have a bounty or sit in jail. Stolen goods stay stolen in a friend's hands.
+- **Crime.** A bounty is yours alone: friends hear when you get one or sit in jail, and none of it becomes theirs. Stolen goods stay stolen in a friend's hands.
 - **Dragons.** A random dragon comes for the whole group, not one for each of you, and a dragon that rises from its mound rises for everyone.
 - **The same enemies.** Everyone meets the same enemies, at a level the host chooses: the group's average, the highest player's or the host's.
 - **More quests.** Small favours and quests that mods add are shared when they can be, and gifts of the Daedric and add-on quests reach every player.
@@ -90,6 +90,6 @@ Known issues:
 
 How it was tested: TO BE WRITTEN FROM THE LAST TURNS, before this is committed for the candidate.
 
-Some things rest on automatic tests alone and haven't been seen in a game: that a friend's blows spare your follower and your summoned creature, the mod's own rule against a kill move on a friend's character (the game tried none in our tests), that a friend who lies or kneels shows no "Pickpocket" prompt, and that a character your friend's game runs is gone from their game too when you change them with a staff like the Wabbajack. Hiring a follower by talking to them and travelling with them hasn't been played either.
+Some things rest on automatic tests alone and haven't been seen in a game: that a witness or a guard your friend's game runs goes after the player who committed the crime, that a friend's blows spare your follower and your summoned creature, the mod's own rule against a kill move on a friend's character (the game tried none in our tests), that a friend who lies or kneels shows no "Pickpocket" prompt, and that a character your friend's game runs is gone from their game too when you change them with a staff like the Wabbajack. Hiring a follower by talking to them and travelling with them hasn't been played either.
 
 Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach the bug report file (F1 > About > Write a bug report). Read it before you post it.

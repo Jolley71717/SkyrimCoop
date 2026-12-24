@@ -43,7 +43,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Catch-up XP (new in 0.4.0) | A player below the average level earns more from using skills until they catch up. The host sets how much |
 | Letting players in (new in 0.4.0) | The host can be asked before anyone joins, can remove or ban a player, and can change the password in the menu |
 | Followers (new in 0.4.0) | A follower belongs to the player who hired them and goes along in every game |
-| Crime (new in 0.4.0) | A crime counts for the player who did it alone |
+| Crime (new in 0.4.0) | A bounty is its own player's alone; friends hear of it |
 | Random dragons (new in 0.4.0) | One comes for the whole group, not one for each of you |
 | The same enemies (new in 0.4.0) | Everyone meets the same enemies, at a level the host chooses |
 | Small favours and quests from mods (new in 0.4.0) | Shared when they can be |
