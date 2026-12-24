@@ -77,7 +77,7 @@ namespace Retire
 	struct Swap
 	{
 		bool     shown = false;      // its friend is still here and to be shown
-		bool     nextReady = false;  // their next stand-in has its 3D and its gear
+		bool     nextReady = false;  // their next stand-in has its 3D and was told its gear
 		Duration since{};            // since this one was replaced
 	};
 

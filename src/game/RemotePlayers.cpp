@@ -490,6 +490,7 @@ namespace RemotePlayers
 			// The friend whose next stand-in this one stands in for until that is to be seen, and since when (Retire::Stands).
 			std::optional<std::uint32_t> standsFor;
 			Clock::time_point            replacedAt{};
+			bool                         looks = false;  // it still has its friend's looks from RaceMenu and what they have out (LooksGo)
 		};
 		std::vector<Grave> graveyard;
 		// The bodies the game took back with their cell, which it makes again when the cell loads (main thread).
@@ -2222,6 +2223,20 @@ namespace RemotePlayers
 			}
 		}
 
+		// What one that stood on for its friend's next kept so long is let go of: as it is disabled, before a save is written, or as
+		// its cell lets go of it. RaceMenu must keep nothing of it (RaceMenu::Forget), and taken sooner it stood there without.
+		void LooksGo(Grave& a_grave, RE::Actor* a_actor)
+		{
+			if (!std::exchange(a_grave.looks, false)) {
+				return;
+			}
+			if (a_actor) {
+				RaceMenu::Forget(a_actor);
+			}
+			std::scoped_lock held{ drawnLock };
+			drawnIds.Gone(a_grave.id);
+		}
+
 		// Whether a replaced stand-in still stands, its friend's next one not to be seen yet. Never into a save.
 		bool StandsStill(Grave& a_grave, bool a_save, Clock::time_point a_now)
 		{
@@ -2255,6 +2270,7 @@ namespace RemotePlayers
 				const auto actor = a_grave.actor.get();
 				if (!actor || actor->GetFormID() != a_grave.id) {
 					logs::info("Players: stand-in {:08X} is gone{} (the game let go of it)", a_grave.id, a_grave.deleted ? "" : " before it was deleted");
+					LooksGo(a_grave, nullptr);
 					LetGo(a_grave);
 					if (!a_grave.deleted) {
 						lost.Add(a_grave.id, a_grave.base);  // its cell's changes may have it: it would come back with the cell
@@ -2266,6 +2282,12 @@ namespace RemotePlayers
 				}
 				if (a_grave.deleted) {
 					return false;  // held until the game frees it, so the hook never runs its AI meanwhile
+				}
+				const auto cell = actor->GetParentCell();
+				const bool attached = cell && cell->IsAttached();
+				const bool stands = !a_grave.disabledAt && StandsStill(a_grave, a_save, now);
+				if (!stands || !attached) {
+					LooksGo(a_grave, actor.get());
 				}
 				if (!a_grave.rideFree && !a_grave.disabledAt) {
 					if (!Riding::Release(actor.get(), a_grave.leave)) {
@@ -2293,15 +2315,14 @@ namespace RemotePlayers
 					retiring[actor.get()] = a_grave.id;
 					CountWatched();
 				}
-				const auto          cell = actor->GetParentCell();
 				const Retire::Facts facts{
 					.has3D = actor->Is3DLoaded(),
 					.sincePlaced = now - a_grave.placedAt,
 					.sinceDisabled = a_grave.disabledAt ? std::optional{ now - *a_grave.disabledAt } : std::nullopt,
 					.ticksSinceDisabled = a_grave.disabledAt ? tick - a_grave.disabledTick : 0,
-					.cellAttached = cell && cell->IsAttached(),
+					.cellAttached = attached,
 					.inWorld = inWorld,
-					.stands = !a_grave.disabledAt && StandsStill(a_grave, a_save, now),
+					.stands = stands,
 				};
 				a_grave.heldNow = !Retire::MayTouch(facts);
 				if (a_grave.heldNow && !a_grave.toldHeld) {
@@ -2379,19 +2400,23 @@ namespace RemotePlayers
 		{
 			const auto actor = a_remote.standIn.get();
 			const bool same = actor && actor->GetFormID() == a_remote.standInId;
+			const bool stands = same && a_replaced && actor->Is3DLoaded();  // else one before it may still stand for them
 			if (same) {
 				Duels::StandInGoes(a_remote.standInId);
 				drive.Erase(actor.get());
 				ActorEngine::Forget(actor.get());
 				a_remote.body = {};
-				RaceMenu::Forget(actor.get());
+				if (!stands) {
+					RaceMenu::Forget(actor.get());
+				}
 				WornShapes::Gone(actor.get());
 				SendOut(actor.get(), a_remote.placedAt);
-				if (a_replaced && actor->Is3DLoaded()) {  // else one before it may still stand for them
+				if (stands) {
 					for (auto& grave : graveyard) {
 						if (grave.id == a_remote.standInId) {
 							grave.standsFor = a_id;
 							grave.replacedAt = Clock::now();
+							grave.looks = true;  // it keeps its looks, and its hands up, while it stands (LooksGo)
 						} else if (grave.standsFor == a_id) {
 							grave.standsFor.reset();  // one body of a friend at a time
 						}
@@ -2401,7 +2426,7 @@ namespace RemotePlayers
 			} else {
 				lost.Add(a_remote.standInId);
 			}
-			{
+			if (!stands) {
 				std::scoped_lock held{ drawnLock };
 				drawnIds.Gone(a_remote.standInId);
 			}
@@ -3478,6 +3503,13 @@ namespace RemotePlayers
 		KeepDetachedOut(false);
 		EngineDelete::Tick();
 		Tend(false);
+	}
+
+	void ReplacedLooksGo()
+	{
+		for (auto& grave : graveyard) {
+			LooksGo(grave, grave.actor.get().get());
+		}
 	}
 
 	bool DisableQueued()

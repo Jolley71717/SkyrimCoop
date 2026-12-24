@@ -147,7 +147,18 @@ TEST("stand-in wiring: a change of body or face keeps the old one standing for t
 	CHECK(Body(code, "bool FaceStep(").contains("TakeAway(a_id,a_remote,\"theirfacechanged\",true);"));
 	CHECK(Body(code, "void TakeAway(").contains("grave.standsFor=a_id;"));
 	CHECK(Body(code, "void TakeAway(").contains("a_replaced?Clock::duration::zero():"));
-	CHECK(Body(code, "void Tend(").contains(".stands=!a_grave.disabledAt&&StandsStill(a_grave,a_save,now)"));
+	CHECK(Body(code, "void Tend(").contains("constboolstands=!a_grave.disabledAt&&StandsStill(a_grave,a_save,now);if(!stands||!attached){LooksGo(a_grave,actor.get());}"));
+	CHECK(Body(code, "void Tend(").contains(".stands=stands,"));
+	// It keeps its looks and its hands up while it stands, and RaceMenu keeps nothing of it after.
+	CHECK(Body(code, "void TakeAway(").contains("if(!stands){RaceMenu::Forget(actor.get());}"));
+	CHECK(Body(code, "void TakeAway(").contains("if(!stands){std::scoped_lockheld{drawnLock};drawnIds.Gone(a_remote.standInId);}"));
+	CHECK(Body(code, "void TakeAway(").contains("grave.looks=true;"));
+	CHECK(Body(code, "void LooksGo(").contains("RaceMenu::Forget(a_actor);"));
+	const auto quits = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "main.cpp"));
+	CHECK(quits.find("RemotePlayers::ReplacedLooksGo();") < quits.find("RaceMenu::AtQuit(RemotePlayers::StandIns());"));
+	CHECK(quits.contains("RaceMenu::AtQuit(RemotePlayers::StandIns());"));
+	CHECK(Body(code, "void ReplacedLooksGo(").contains("LooksGo(grave,grave.actor.get().get());"));
+	CHECK(Body(code, "void LooksGo(").contains("drawnIds.Gone(a_grave.id);"));
 	CHECK(Body(code, "bool StandsStill(").contains("!a_save&&Retire::Stands("));  // none stands into a save
 	CHECK(Body(code, "bool ActionHook(").contains("if(ours&&ownCalls==0&&IsSheathe(a_data->action)&&RemotePlayers::FriendDrawn(actor->GetFormID()).value_or(false)){"));
 	CHECK(Body(read("Face.cpp"), "Ours OurHead(").contains("ownHead.Judged(raceId,faceRace,out.head)"));

@@ -69,6 +69,9 @@ namespace RemotePlayers
 	// first and deleted only once the game has taken it out (src/game/Retire.h); never both in one frame.
 	void TendGraveyard();
 
+	// The game ends: RaceMenu keeps nothing of a stand-in that stood on for its friend's next one (RaceMenu::AtQuit). Main thread.
+	void ReplacedLooksGo();
+
 	// Whether a stand-in or copy on its way out is disabled with its disable not run yet (Retire::DisableQueued).
 	[[nodiscard]] bool DisableQueued();
 
