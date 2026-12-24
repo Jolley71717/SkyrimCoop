@@ -118,7 +118,7 @@ jobs:
           version: ${{ steps.zip.outputs.version }}
           display_name: SkyrimCoop ${{ steps.zip.outputs.version }} (Alpha)
           description: >-
-            ALPHA test build: expect bugs, back up your saves. SKSE plugin, settings file and install guide. Everyone in a session needs a version with the same first two numbers, such as 0.3.
+            ALPHA test build: expect bugs, back up your saves. SKSE plugin, settings file and install guide. Everyone in a session needs a version with the same first two numbers, such as 0.4.
           category: main
           archive_existing_version: true
           primary_mod_manager_download: true
