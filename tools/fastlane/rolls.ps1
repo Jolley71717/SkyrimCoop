@@ -218,9 +218,10 @@ try {
 			$log = Read-Log $from
 			$backs = @([regex]::Matches($log, '\b([0-9A-F]{8}) was rolled above our level in a session: brought back') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
 			$stay = @($dead, $touched, $held)
-			$missed = @($noted | Where-Object { $stay -notcontains $_ -and $backs -notcontains $_ })
+			$due = @($noted | Where-Object { $stay -notcontains $_ })
+			$missed = @($due | Where-Object { $backs -notcontains $_ })
 			$wrong = @($backs | Where-Object { $stay -contains $_ })
-			Judge ($noted.Count -gt $stay.Count -and $missed.Count -eq 0 -and $wrong.Count -eq 0) 'the plugin put back every one on the list but the dead, the given-to and the quest''s' "$($noted.Count) were on it, $($backs.Count) put back; missed: $($missed -join ' '); put back though they should stay: $($wrong -join ' ')"
+			Judge ($due.Count -ge 1 -and $missed.Count -eq 0 -and $wrong.Count -eq 0) 'the plugin put back every one on the list but the dead, the given-to and the quest''s' "$($noted.Count) were on it, $($backs.Count) put back; missed: $($missed -join ' '); put back though they should stay: $($wrong -join ' ')"
 			$heldSaid = Dev "rolls ref $held"
 			Judge ((Level-Of $first[$held]) -le 9 -or $heldSaid -match 'harder=1') 'the quest''s was on the list, and passed over' $heldSaid
 		}
