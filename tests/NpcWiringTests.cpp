@@ -162,6 +162,42 @@ TEST("npc wiring: a call that is gone, or stands in another function, is seen")
 	CHECK(missing);
 }
 
+TEST("stand-in wiring: a change of body or face keeps the old one standing for the next, and a race's own put-away is held off")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
+	const auto code = read("RemotePlayers.cpp");
+	CHECK(Body(code, "void Looked(").contains("TakeAway(a_playerId,remote,\"theirbodychanged\",true);"));
+	CHECK(Body(code, "bool FaceStep(").contains("TakeAway(a_id,a_remote,\"theirfacechanged\",true);"));
+	CHECK(Body(code, "void TakeAway(").contains("grave.standsFor=a_id;"));
+	CHECK(Body(code, "void TakeAway(").contains("a_replaced?Clock::duration::zero():"));
+	CHECK(Body(code, "void Tend(").contains("constboolstands=!a_grave.disabledAt&&StandsStill(a_grave,a_save,now);if(!stands||!attached){LooksGo(a_grave,actor.get());}"));
+	CHECK(Body(code, "void Tend(").contains(".stands=stands,"));
+	// It keeps its looks and its hands up while it stands, and RaceMenu keeps nothing of it after.
+	CHECK(Body(code, "void TakeAway(").contains("if(!stands){RaceMenu::Forget(actor.get());}"));
+	CHECK(Body(code, "void TakeAway(").contains("if(!stands){std::scoped_lockheld{drawnLock};drawnIds.Gone(a_remote.standInId);}"));
+	CHECK(Body(code, "void TakeAway(").contains("grave.looks=true;"));
+	CHECK(Body(code, "void LooksGo(").contains("RaceMenu::Forget(a_actor);"));
+	const auto quits = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "main.cpp"));
+	CHECK(quits.find("RemotePlayers::ReplacedLooksGo();") < quits.find("RaceMenu::AtQuit(RemotePlayers::StandIns());"));
+	CHECK(quits.contains("RaceMenu::AtQuit(RemotePlayers::StandIns());"));
+	CHECK(Body(code, "void ReplacedLooksGo(").contains("LooksGo(grave,grave.actor.get().get());"));
+	CHECK(Body(code, "void LooksGo(").contains("drawnIds.Gone(a_grave.id);"));
+	CHECK(Body(code, "bool StandsStill(").contains("!a_save&&Retire::Stands(swap)"));  // none stands into a save
+	// The next one is not faded in, and the old one stands until it was to be seen for some ticks in a row.
+	CHECK(Body(code, "bool StandsStill(").contains("seen=next&&Retire::NextSeen({.has3D=next->Is3DLoaded(),.dressed=it->second.dressed,.process=process&&process->high,.fadingIn=FadingIn(next.get()),});a_grave.nextTicks=seen?a_grave.nextTicks+1:0;"));
+	CHECK(Body(code, "bool FadingIn(").contains("returnstate==State::kIn||state==State::kTeleportIn;"));
+	const auto place = Body(code, "void Place(");
+	const auto unfaded = place.find("a_grave.standsFor==a_id;})){actor->formFlags|=RE::TESForm::RecordFlags::kDisableFade;");
+	const auto placed = place.find("player->PlaceObjectAtMe(base,false)");
+	CHECK(placed != std::string::npos);
+	CHECK(unfaded != std::string::npos);
+	CHECK(placed < unfaded);
+	CHECK(Body(code, "bool ActionHook(").contains("if(ours&&ownCalls==0&&IsSheathe(a_data->action)&&RemotePlayers::FriendDrawn(actor->GetFormID()).value_or(false)){"));
+	CHECK(Body(read("Face.cpp"), "Ours OurHead(").contains("ownHead.Judged(raceId,faceRace,out.head)"));
+}
+
 TEST("peace wiring: a stand-in's target check lets each of a friend's deeds through: on an NPC, a shot's hit, and what may harm our player")
 {
 	const auto root = SourceTree::Root();

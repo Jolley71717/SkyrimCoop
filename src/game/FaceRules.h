@@ -349,6 +349,26 @@ namespace FaceRules
 
 	// ---- watching a stand-in's own head ----
 
+	// Whether our own player's face node can be missed now: it was seen in the race the player has, a race whose heads are
+	// built from face parts (the race's own flag; the werewolf's and the vampire lord's have none). A change of race is
+	// said a moment before the 3D is built again, so the person's face node still stands under the beast's race: noted by
+	// that alone, the beast was then missed a head it never has, and the friend's face given up for the session.
+	class OwnHead
+	{
+	public:
+		[[nodiscard]] bool Judged(std::uint32_t a_race, bool a_faceRace, bool a_head)
+		{
+			if (a_head && a_faceRace && a_race != 0) {
+				race = a_race;
+			}
+			return a_faceRace && a_race != 0 && a_race == race;
+		}
+		[[nodiscard]] std::uint32_t Race() const { return race; }
+
+	private:
+		std::uint32_t race = 0;  // the last one a face node was seen in
+	};
+
 	// The sister project's FaceWatch: a stand-in placed with its friend's face, its 3D loaded and no face node on it for
 	// NO_HEAD_FOR, is asked to build its 3D again once (kRebuild); with still none NO_HEAD_FOR after that, its friend's face
 	// is given up for the session (kGiveUp: placed again with the preset's). And our own player's face node gone for
