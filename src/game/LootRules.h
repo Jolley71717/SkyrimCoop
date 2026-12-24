@@ -1077,7 +1077,8 @@ namespace LootRules
 		// and so is one kept as ours when its maker let it go (a_kept). Our own is in it, one that shows a friend's (a twin) too.
 		[[nodiscard]] static constexpr bool StaysInSave(bool a_placed, bool a_kept) { return !a_placed && !a_kept; }
 
-		void Add(const LootEntry& a_move, Clock::time_point a_now, const For& a_for = {})
+		void Add(const LootEntry& a_move, Clock::time_point a_now) { Add(a_move, a_now, For{}); }  // no default argument: g++ takes none of a struct of this class with defaults of its own
+		void Add(const LootEntry& a_move, Clock::time_point a_now, const For& a_for)
 		{
 			if (held.size() >= MAX_WAITING) {
 				held.pop_front();
