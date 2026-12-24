@@ -57,9 +57,17 @@ expect reply ' dead=1 ' -- set-up: she is dead
 dev pickinfo 00013483
 expect reply ' player=([0-9]{1,2}|1[0-4][0-9]) ' -- set-up: her body lies within 150 units of our player, in the crosshair's reach
 aim 00013483 10 -- the crosshair on the body: it is a spell that flies
+dev console tgm -- off for the cast: it would cost nothing
+expect engine 14 magicka >= 1900 3
+expect engine 00013483 life == 2 -- set-up: a body to the engine, which raises no other
 dev pad trigger r 1 1500 -- cast as a player does (a console cast at a person reached nobody, twice)
+expect engine 14 magicka < 1950 4 -- the spell left our hand (engine state)
+dev pickinfo 00013483 -- for the reader: what the crosshair is on
+expect engine 00013483 life == 4 5 -- and she is up (engine state)
+dev describe 00013483 -- for the reader: whose she is
+dev actions -- for the reader: what our hand did
+dev console tgm
 wait until game 'NPCs: 00013483 is up by a spell here: said to the session' 20
-expect engine 00013483 life == 4 5
 wait until bot:other 'body 00013483 is up by player [0-9]+, share' 5
 dev console save SkyrimCoopLaneRaisedOwn -- the caster's own save, the body up
 wait 2
@@ -106,12 +114,16 @@ dev where
 expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- our player's dagger is out
 place 14 2314 1324 13348 270 -- set-up: our player, facing west along the hall
 dev console 00013491.setav speedmult 1 -- set-up: the bard, alive, who stays where he is put
-dev console 00013491.moveto player -150 100 0 -- to the side of the body, out of the blade's reach
+dev console 00013491.moveto player -150 150 0 -- to the side of the body, out of the blade's reach
 wait 3
 expect engine 00013491 3d == 1 10
 dev console 00013491.modav carryweight 1
 dev console 00013491.modav carryweight -1
-dev console 00013491.setangle z 124 -- he looks at our player
+place 00013491 2164 1474 13348 135 -- where the friend stood before: floor; he looks at our player
+wait 3
+expect engine 00013491 z > 13300 -- he stands on it
+dev crime 00013491
+expect reply ' sees=1 ' -- set-up: he sees our player, before anybody joins
 bot striker --server 127.0.0.1:7780 --identity B0E3 --live 1 --x 2149 --y 1324 --z 13346 --radius 0 --face 90 --seconds 120 -- what it keeps stands 90 units east of it, an arm's length from our player
 wait until bot:striker 'welcomed as player [0-9]+' 15
 tell bot:striker raise 13486 0.9 -- up to stay: a body that falls takes the crime it saw with it

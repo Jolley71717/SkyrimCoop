@@ -2019,6 +2019,7 @@ namespace DevCommands
 			add("health", std::format("{:.0f}", health));
 			add("healthMax", std::format("{:.0f}", most));
 			add("healthShare", std::format("{:.3f}", most > 0.0f ? std::clamp(health / most, 0.0f, 1.0f) : 0.0f));
+			add("magicka", std::format("{:.0f}", values ? values->GetActorValue(RE::ActorValue::kMagicka) : 0.0f));
 			add("dead", flag(actor->IsDead()));
 			add("combat", flag(actor->IsInCombat()));
 			// What it is about: its package, and whether it follows a path. The engine's own IsPathing (+6A6980, ID 37828; SE

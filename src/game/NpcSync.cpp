@@ -2627,6 +2627,8 @@ namespace NpcSync
 					continue;
 				}
 				ourUps[key] = { .handle = npc.handle, .id = npc.id };
+				logs::info("NPCs: {} is up here by a spell of {}{}", KeyText(key), by == NpcRules::Commander::kOurPlayer ? "our player's" : "an NPC's we run",
+					upsPassed ? "" : " (this session's server passes no such word on)");
 				wereUp.insert(key);
 				if (theirUps.contains(key)) {
 					taken.push_back(key);
