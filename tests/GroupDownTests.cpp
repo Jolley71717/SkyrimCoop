@@ -7,10 +7,13 @@
 #include "game/DownRules.h"
 #include "game/SafeSpot.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <limits>
 #include <optional>
 #include <set>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -228,7 +231,7 @@ TEST("group down: a spot on the inner side of a gate that shut goes before one o
 {
 	GroupBook book;
 	book.Offer(1, OfferAt(0.0f, 300.0f, true));   // shut in, a spot inside
-	book.Offer(2, OfferAt(100.0f, 9000.0f));      // walked in by another way, theirs is far outside
+	book.Offer(2, OfferAt(100.0f, 5000.0f));      // walked in by another way, theirs is far outside
 	const auto starts = Held(book, { Down(1), Down(2) });
 	REQUIRE(starts.size() == 2u);
 	CHECK(starts[0].word.at.x == 300.0f);
@@ -239,11 +242,11 @@ TEST("group down: one shut in is never put outside; with no spot inside they get
 {
 	GroupBook book;
 	book.Offer(1, OfferAt(0.0f, std::nullopt, true));
-	book.Offer(2, OfferAt(100.0f, 9000.0f));
+	book.Offer(2, OfferAt(100.0f, 5000.0f));
 	auto starts = Held(book, { Down(1), Down(2) });
 	REQUIRE(starts.size() == 2u);
 	CHECK(!starts[0].word.spot);
-	CHECK(starts[1].word.at.x == 9000.0f);
+	CHECK(starts[1].word.at.x == 5000.0f);
 	// Two rooms, each shut: each their own.
 	book.Offer(1, OfferAt(0.0f, 200.0f, true));
 	book.Offer(2, OfferAt(20000.0f, 21000.0f, true));
@@ -251,6 +254,50 @@ TEST("group down: one shut in is never put outside; with no spot inside they get
 	REQUIRE(starts.size() == 2u);
 	CHECK(starts[0].word.at.x == 200.0f);
 	CHECK(starts[1].word.at.x == 21000.0f);
+}
+
+TEST("group down: two far apart in one worldspace each start by where they fell, never across the map")
+{
+	const auto outdoors = [](float a_x, std::optional<float> a_spot, bool a_shut) {
+		auto word = OfferAt(a_x, a_spot, a_shut, 0);
+		word.world = 0x3C;
+		return word;
+	};
+	GroupBook  book;
+	auto       t = Clock::time_point{ 1000s };
+	const auto both = [&](const Word& a_first, const Word& a_second) {
+		book.Offer(1, a_first);
+		book.Offer(2, a_second);
+		t += 1000s;
+		const auto starts = Held(book, { Down(1), Down(2) }, t);
+		REQUIRE(starts.size() == 2u);
+		return std::pair{ starts[0].word, starts[1].word };
+	};
+	auto [first, second] = both(outdoors(0.0f, 1000.0f, false), outdoors(150000.0f, 153000.0f, false));
+	CHECK(first.at.x == 1000.0f);
+	CHECK(second.at.x == 153000.0f);
+	std::tie(first, second) = both(outdoors(0.0f, 1000.0f, false), outdoors(150000.0f, 150500.0f, true));
+	CHECK(first.at.x == 1000.0f);
+	CHECK(second.at.x == 150500.0f);
+	std::tie(first, second) = both(outdoors(0.0f, std::nullopt, false), outdoors(150000.0f, 153000.0f, true));
+	CHECK(!first.spot);
+	CHECK(second.at.x == 153000.0f);
+	std::tie(first, second) = both(outdoors(0.0f, std::nullopt, false), outdoors(150000.0f, 153000.0f, false));
+	CHECK(!first.spot);
+	// In a large interior as well.
+	std::tie(first, second) = both(OfferAt(0.0f), OfferAt(9000.0f, 12000.0f));
+	CHECK(!first.spot);
+	CHECK(second.at.x == 12000.0f);
+}
+
+TEST("group down: with little of one's wait left as the last of them falls, all start at once, none after the other's death")
+{
+	GroupBook book;
+	book.Offer(1, OfferAt(0.0f, 500.0f));
+	const auto t = Clock::time_point{ 1000s };
+	CHECK(book.Tick({ Down(1, 3s), Up(2) }, t).empty());
+	book.Offer(2, OfferAt(0.0f, 500.0f));
+	CHECK(book.Tick({ Down(1, 2s), Down(2, 45s) }, t + 1s).size() == 2u);
 }
 
 // ---- the way back ----
@@ -291,16 +338,18 @@ namespace
 
 	const SafeSpot::Place HERE{ .cell = CELL };
 
+	auto Looks(const World& a_world)
+	{
+		return [&a_world](const Point& a_from, const Point& a_to) { return a_world.Look(a_from, a_to); };
+	}
+
 	void WalkTo(SafeSpot::Way& a_way, const World& a_world, int a_from, int a_to, bool a_calm = true)
 	{
 		for (int i = a_from; i <= a_to; ++i) {
 			const Point      at{ static_cast<float>(i) * SafeSpot::STEP, 0.0f, 0.0f };
 			SafeSpot::Sample sample{ .at = at, .calm = a_calm, .ground = a_world.Ground(at) };
-			if (const auto last = a_way.Last(HERE)) {
-				sample.way = a_world.Look(*last, at);
-			}
 			CHECK(a_way.Due(HERE, at, a_calm));
-			a_way.Keep(HERE, sample);
+			a_way.Keep(HERE, sample, Looks(a_world));
 		}
 	}
 
@@ -353,7 +402,7 @@ TEST("safe spot: a gate that shut behind them is never gone back through; with n
 	auto found = Back(way, world, 60 * SafeSpot::STEP);
 	CHECK(found.shut);
 	CHECK(found.by == 0xABCu);
-	CHECK(PlaceNumber(found) == 51);  // the furthest inside
+	CHECK(PlaceNumber(found) == 52);  // the furthest inside but for the one right behind the gate, which may be in it
 	// They came in fighting.
 	SafeSpot::Way fought;
 	World         open;
@@ -364,18 +413,159 @@ TEST("safe spot: a gate that shut behind them is never gone back through; with n
 	CHECK(!found.spot);
 }
 
-TEST("safe spot: what stood there as they walked past it shuts nothing; another thing in its place does")
+namespace
 {
-	World world;
-	world.walls.push_back({ 50.5f * SafeSpot::STEP, 0x1 });  // a corner the step's line cuts
+	// A room entered at y = 0 through an opening in the wall x = 0, and a gate in that opening. The wall itself runs along x = 0
+	// from y = 40 on.
+	struct Room
+	{
+		bool gate = false;
+		bool wall = true;
+
+		Met operator()(const Point& a_from, const Point& a_to) const
+		{
+			if ((a_from.x < 0.0f) == (a_to.x < 0.0f)) {
+				return {};
+			}
+			const float y = a_from.y + (a_to.y - a_from.y) * (0.0f - a_from.x) / (a_to.x - a_from.x);
+			if (y >= 40.0f) {
+				return wall ? Met{ Met::kThing, 0x1 } : Met{};
+			}
+			return gate ? Met{ Met::kThing, 0x2 } : Met{};
+		}
+	};
+
+	// As SafeSpots::Walk does: a look, and a place kept where one is due.
+	void LookAt(SafeSpot::Way& a_way, const Room& a_room, const Point& a_at)
+	{
+		if (a_way.Due(HERE, a_at, true)) {
+			a_way.Keep(HERE, { .at = a_at, .calm = true }, a_room);
+		} else {
+			a_way.Passed(HERE, a_at);
+		}
+	}
+
+	SafeSpot::Found Back(const SafeSpot::Way& a_way, const Room& a_room, const Point& a_lies)
+	{
+		return a_way.Find(HERE, a_lies, a_room, [](const Point&) { return true; }, [](const Point&) { return true; });
+	}
+}
+
+TEST("safe spot: a gate that falls right behind them, before the next place is kept, has shut all the same")
+{
+	Room          room;
 	SafeSpot::Way way;
-	WalkTo(way, world, 0, 60);
-	CHECK(!Back(way, world, 60 * SafeSpot::STEP).shut);
-	world.walls = { { 50.5f * SafeSpot::STEP, 0x2 } };
-	CHECK(Back(way, world, 60 * SafeSpot::STEP).shut);
-	CHECK(!SafeSpot::Shuts({ Met::kThing, 1 }, {}));  // it opened
-	CHECK(!SafeSpot::Shuts({}, { Met::kLater }));
-	CHECK(SafeSpot::Shuts({ Met::kLater }, { Met::kThing, 1 }));  // not known to have been open
+	for (float x = -960.0f; x <= -20.0f; x += 37.0f) {
+		LookAt(way, room, { x, 0.0f, 0.0f });
+	}
+	room.gate = true;  // from the first look inside on
+	for (float x = 17.0f; x <= 800.0f; x += 37.0f) {
+		LookAt(way, room, { x, 0.0f, 0.0f });
+	}
+	const auto found = Back(way, room, { 800.0f, 0.0f, 0.0f });
+	CHECK(found.shut);
+	CHECK(found.by == 0x2u);
+	REQUIRE(found.spot.has_value());
+	CHECK(found.spot->at.x > 0.0f);
+}
+
+TEST("safe spot: a corner walked round shuts nothing, though the straight line of the step meets it; a gate in that opening does")
+{
+	Room                     room;
+	SafeSpot::Way            way;
+	const std::vector<Point> steps{ { -320, 100, 0 }, { -220, 100, 0 }, { -120, 100, 0 }, { -20, 100, 0 }, { -20, 60, 0 }, { -10, 20, 0 }, { 10, 20, 0 }, { 20, 60, 0 }, { 60, 100, 0 }, { 100, 140, 0 }, { 200, 140, 0 }, { 300, 140, 0 } };
+	const auto               walk = [&](const std::vector<Point>& a_steps) {
+		for (const auto& at : a_steps) {
+			LookAt(way, room, at);
+		}
+	};
+	walk(steps);
+	auto found = Back(way, room, { 300.0f, 140.0f, 0.0f });
+	CHECK(!found.shut);
+	REQUIRE(found.spot.has_value());
+	CHECK(found.spot->at.x == -320.0f);
+	// The gate falls much later. The straight line met the wall then and meets it now.
+	room.gate = true;
+	found = Back(way, room, { 300.0f, 140.0f, 0.0f });
+	CHECK(found.shut);
+	CHECK((!found.spot || found.spot->at.x > 0.0f));
+}
+
+TEST("safe spot: one who falls at once behind the gate that fell, before a place is kept inside, is not put outside")
+{
+	Room          room;
+	SafeSpot::Way way;
+	for (float x = -960.0f; x <= -20.0f; x += 37.0f) {
+		LookAt(way, room, { x, 0.0f, 0.0f });
+	}
+	CHECK(Back(way, room, { 15.0f, 0.0f, 0.0f }).spot.has_value());
+	room.gate = true;
+	const auto found = Back(way, room, { 15.0f, 0.0f, 0.0f });
+	CHECK(found.shut);
+	CHECK(!found.spot);
+}
+
+TEST("safe spot: with something in the step and no look in between to say how it was passed, it has shut")
+{
+	Room          room;
+	SafeSpot::Way way;
+	for (float x = -960.0f; x <= -40.0f; x += 40.0f) {
+		LookAt(way, room, { x, 0.0f, 0.0f });
+	}
+	room.gate = true;  // while the game hung
+	for (float x = 160.0f; x <= 800.0f; x += 40.0f) {
+		LookAt(way, room, { x, 0.0f, 0.0f });
+	}
+	const auto found = Back(way, room, { 800.0f, 0.0f, 0.0f });
+	CHECK(found.shut);
+	REQUIRE(found.spot.has_value());
+	CHECK(found.spot->at.x > 0.0f);
+	// It opens again: nothing says so of the step it shut in, and they stay inside.
+	room.gate = false;
+	CHECK(Back(way, room, { 800.0f, 0.0f, 0.0f }).shut);
+}
+
+TEST("safe spot: no spot right behind what shut, not even one far enough from where they fell")
+{
+	World         world;
+	SafeSpot::Way way;
+	WalkTo(way, world, 0, 40);
+	world.walls.push_back({ 7.9f * SafeSpot::STEP, 0xABC });  // a hand's breadth from place 8, the newest 3000 units off
+	const auto found = Back(way, world, 40 * SafeSpot::STEP);
+	CHECK(found.shut);
+	CHECK(PlaceNumber(found) == 9);
+}
+
+TEST("safe spot: one who walks about within a step has the loop left out, and a place kept after many looks")
+{
+	Room          room;
+	SafeSpot::Way way;
+	LookAt(way, room, {});
+	for (int round = 0; round < 50; ++round) {
+		for (float x = 0.0f; x <= 80.0f; x += 16.0f) {
+			LookAt(way, room, { x, 0.0f, 0.0f });
+		}
+	}
+	CHECK(way.Size() == 1u);
+	for (std::size_t i = 0; i < SafeSpot::MOST_LOOKS + 6; ++i) {
+		LookAt(way, room, { 10.0f * static_cast<float>(i % 8), 10.0f * static_cast<float>(i / 8), 0.0f });
+	}
+	CHECK(way.Size() == 2u);
+}
+
+TEST("safe spot: a row of rays meets the bars of the game's own gates wherever it goes through")
+{
+	const auto meets = [](float a_bar, float a_every) {
+		for (float at = 0.0f; at < a_every; at += 0.1f) {
+			if (std::ranges::none_of(SafeSpot::RAYS_ASIDE, [&](float a_aside) { return std::fmod(at + a_aside + 10 * a_every, a_every) <= a_bar; })) {
+				return false;
+			}
+		}
+		return true;
+	};
+	CHECK(meets(9.0f, 23.0f));  // the Nordic portcullis
+	CHECK(meets(4.0f, 21.5f));  // the Imperial one
+	CHECK(!meets(1.0f, 21.5f));  // the sum itself can say no
 }
 
 TEST("safe spot: ground that is gone, or a move that was no walk, is no way back")
@@ -386,7 +576,7 @@ TEST("safe spot: ground that is gone, or a move that was no walk, is no way back
 	world.holes.insert(45);
 	const auto bridge = Back(way, world, 60 * SafeSpot::STEP);
 	CHECK(bridge.shut);
-	CHECK(PlaceNumber(bridge) == 46);
+	CHECK(PlaceNumber(bridge) == 47);
 	// Carried off by a script: 40 steps on in one look.
 	SafeSpot::Way moved;
 	World         plain;
@@ -394,7 +584,7 @@ TEST("safe spot: ground that is gone, or a move that was no walk, is no way back
 	WalkTo(moved, plain, 50, 60);
 	const auto found = Back(moved, plain, 60 * SafeSpot::STEP);
 	CHECK(found.shut);
-	CHECK(PlaceNumber(found) == 50);
+	CHECK(PlaceNumber(found) == 51);
 }
 
 TEST("safe spot: a ray the engine turned away leaves it open, and cells no longer loaded end the search, shutting nothing")
@@ -420,12 +610,11 @@ TEST("safe spot: another place begins the way anew, and there is no spot in one 
 	SafeSpot::Way way;
 	WalkTo(way, world, 0, 60);
 	CHECK(!Back(way, world, 0.0f, { .world = 0x3C }).spot);
-	CHECK(!way.Last({ .world = 0x3C }));
-	way.Keep({ .world = 0x3C }, { .calm = true });
+	way.Keep({ .world = 0x3C }, { .calm = true }, Looks(world));
 	CHECK(way.Size() == 1u);
 	CHECK(!Back(way, world, 0.0f).spot);
 	for (std::size_t i = 0; i < SafeSpot::MOST + 50; ++i) {
-		way.Keep({ .world = 0x3C }, { .at = { static_cast<float>(i), 0.0f, 0.0f } });
+		way.Keep({ .world = 0x3C }, { .at = { static_cast<float>(i), 0.0f, 0.0f } }, Looks(world));
 	}
 	CHECK(way.Size() == SafeSpot::MOST);
 	way.Clear();
@@ -434,13 +623,14 @@ TEST("safe spot: another place begins the way anew, and there is no spot in one 
 
 TEST("safe spot: a place is kept each step, and at once where a fight is over")
 {
+	const World   world;
 	SafeSpot::Way way;
 	CHECK(way.Due(HERE, {}, false));
-	way.Keep(HERE, { .calm = false });
+	way.Keep(HERE, { .calm = false }, Looks(world));
 	CHECK(!way.Due(HERE, { 10.0f, 0.0f, 0.0f }, false));
 	CHECK(way.Due(HERE, { 10.0f, 0.0f, 0.0f }, true));
 	CHECK(way.Due(HERE, { SafeSpot::STEP, 0.0f, 0.0f }, false));
-	way.Keep(HERE, { .calm = true });
+	way.Keep(HERE, { .calm = true }, Looks(world));
 	CHECK(!way.Due(HERE, { 10.0f, 0.0f, 0.0f }, true));
 }
 

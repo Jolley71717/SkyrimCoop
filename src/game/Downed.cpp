@@ -439,6 +439,8 @@ namespace Downed
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto now = Clock::now();
 		if (!player || !LocalPlayer::InWorld()) {
+			offered.reset();  // the server's word is used up: ours is said again once our player is back, if they still lie there
+			lookedAt = {};
 			return;
 		}
 		const auto place = SafeSpots::PlaceOf(player);
@@ -450,6 +452,7 @@ namespace Downed
 		starts.Began(now);
 		if (moves) {
 			logs::info("Downed: everybody is down: our player starts again at ({:.0f},{:.0f},{:.0f}) ({} in a row)", a_msg.at.x, a_msg.at.y, a_msg.at.z, starts.Row());
+			SafeSpots::Clear();  // the way begins anew at the spot: no walk leads there from here
 			Bring::MoveOurs(player, place->cell != 0 ? player->GetParentCell() : nullptr, place->cell != 0 ? nullptr : player->GetWorldspace(), { a_msg.at.x, a_msg.at.y, a_msg.at.z }, a_msg.heading);
 			Show(Text::Get("down.group"));
 		} else {
@@ -552,7 +555,10 @@ namespace Downed
 			player && player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kEssential) ? 1 : 0, player && player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kNoBleedoutRecovery) ? 1 : 0, state ? std::to_underlying(state->GetLifeState()) : 0u,
 			c.downs, c.helped, c.helpsRefused, c.ownUps, c.gotUp, c.upElsewise, c.flagless, c.standUps, c.bledOut, c.neverUp, c.kills, c.cameraFixes, c.camerasStuck, c.knocksEnded, c.knocksStuck, helpsIn, helpsSent, downsHeard, kneels,
 			kneelsTurnedAway);
-		out += std::format(" together={} moveLost={} offersSent={} inARow={} way={}", c.together, c.moveLost, offersSent, starts.Row(), SafeSpots::Kept());
+		const auto camera = RE::PlayerCamera::GetSingleton();
+		const auto controls = RE::ControlMap::GetSingleton();
+		out += std::format(" together={} moveLost={} offersSent={} inARow={} way={} view={} moves={}", c.together, c.moveLost, offersSent, starts.Row(), SafeSpots::Kept(),
+			camera && camera->currentState ? static_cast<int>(camera->currentState->id) : -1, controls && controls->IsMovementControlsEnabled() ? 1 : 0);
 		// Our player's health now, and its most: a down read beside what took it (`damage ours`).
 		if (const auto values = player ? player->AsActorValueOwner() : nullptr) {
 			out += std::format(" health={:.1f} max={:.1f}", values->GetActorValue(RE::ActorValue::kHealth), player->GetActorValueMax(RE::ActorValue::kHealth));

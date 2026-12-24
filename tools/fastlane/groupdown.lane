@@ -1,0 +1,298 @@
+# The whole group down (docs/DESIGN.md): with everybody down they start again together at the last safe spot. A friend on their
+# feet and the host's switch keep it from happening; a portcullis and an invisible wall that shut right behind our player are never
+# gone back through; a fourth start in a row is refused, and a helper in the last seconds still counts; outdoors with a friend near,
+# with one far off, and after a fall in a knock-down with a follower along. After each: the health, the hands, the view and the legs
+# of our player, their things and gold, and that nothing was saved or loaded. About nine minutes.
+#   tools\fastlane\fastlane.ps1 groupdown
+# God mode must be off, as in a game just started. Do not save after it: load a save. It moves a gate and an invisible wall of two
+# dungeons into its own cell (WarehouseBookshelves: floor at 13344 from x 1560 to 3060, y 1150 to 1770, shelves along the north wall, nobody in it).
+# The friend is the bot: it says it is down, and where it lies; its own spot is what its line names. Its body has no health to look at.
+# Gaps: a friend's own game is not played here; the ride there (a loading screen) has none, as nobody leaves their cell.
+title with everybody down the group starts again together at the last safe spot
+server --host-identity B075
+
+step setup
+need game
+dev console coc WarehouseBookshelves
+wait 6
+expect engine 14 3d == 1 60
+place 14 1700 1400 13346 90
+bot friend --identity B075 --live 1 --relative 1 --at 0,120,0 --speed 0 --seconds 900 -- hosts, so its rules are the session's
+wait until bot:friend 'welcomed as player ([0-9]+) .a host is in the session' 15
+tell bot:friend level 20 -- the server knows them in the world, on their feet
+tell bot:friend rules off 45 own
+wait until game 'HostRules: friendlyFire=0 downSeconds=45 ' 5
+set ME 'session status' ' player=([0-9]+)'
+dev console player.setav healrate 0
+dev console player.setav health 1000
+dev console player.restoreav health 1000
+expect engine 14 health >= 999 5
+dev console player.additem F 137 -- something to miss
+dev console player.additem 12EB7 1
+dev console player.equipitem 12EB7
+dev console player.additem 12E49 1
+dev console player.equipitem 12E49
+dev console 0003D78D.disable -- a portcullis (Ansilvund's), whose use opens and shuts it
+dev console 000D870D.disable -- an invisible wall (Ustengrav's), 216 wide
+wait 1
+dev console 0003D78D.moveto player
+dev console 000D870D.moveto player
+wait 1
+dev console 0003D78D.setpos x 2300
+dev console 0003D78D.setpos y 1400
+dev console 0003D78D.setpos z 13344
+dev console 0003D78D.setangle z 90
+dev console 000D870D.setpos x 2000
+dev console 000D870D.setpos y 1400
+dev console 000D870D.setpos z 13472
+dev console 000D870D.setangle z 90
+wait 1
+dev console 0003D78D.enable
+wait 3
+dev ground around 2280,1400,13408
+expect reply 'ref=0003D78D ' -- it stands across the hall, shut
+dev use 0003D78D
+wait 5
+dev ground around 2280,1400,13384
+expect reply '^around=(?!.*ref=0003D78D )' -- and is up out of the way
+dev console 000D870D.enable
+wait 2
+dev ground around 1980,1400,13408
+expect reply 'ref=000D870D ' -- so does the wall
+dev console 000D870D.disable
+wait 2
+dev ground around 1980,1400,13408
+expect reply '^around=(?!.*ref=000D870D )'
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+wait 3
+
+step friend-up
+need game
+dev walkto 1950 1400 1 40 15
+expect engine 14 x > 1900 10
+dev walkto stop
+wait 1
+set BAG 'loot inv 14' ' items=[0-9]+ [|] (.+)$'
+dev console player.damageav health 5000
+wait until game 'Downed: our player is down; waiting' 5
+wait until game 'Downed: with everybody down our player would start again at' 6 -- the spot is known, and said
+wait 7
+dev downed
+expect reply '^phase=down ' -- they wait on: a friend is on their feet
+expect reply ' together=0 '
+expect reply ' offersSent=[1-9]'
+tell bot:friend help $ME
+expect engine 14 life == 0 15
+dev downed
+expect reply ' helped=1 ' -- up by the friend's help, as ever
+
+step switch-off
+need game
+dev console player.restoreav health 1000
+tell bot:friend rules off 45 own norestart
+wait until game 'HostRules: .* groupUp=0' 5
+tell bot:friend down waiting
+dev console player.damageav health 5000
+wait until game 'Downed: our player is down; waiting' 5
+wait 8
+dev downed
+expect reply '^phase=down ' -- both lie, and nothing comes of it
+expect reply ' together=0 '
+tell bot:friend down up
+tell bot:friend help $ME
+expect engine 14 life == 0 15
+tell bot:friend rules off 45 own
+wait until game 'HostRules: .* groupUp=1' 5
+
+step gate
+need game
+dev console player.restoreav health 1000
+place 14 1700 1400 13346 90
+wait 1
+dev walkto 2900 1400 1 40 20
+expect engine 14 x > 2840 12
+dev walkto stop
+dev use 0003D78D -- it falls behind them
+wait 5
+dev ground around 2280,1400,13408
+expect reply 'ref=0003D78D ' -- shut
+tell bot:friend down waiting
+dev console player.damageav health 5000
+wait until game 'Downed: our player is down; waiting' 5
+wait until game 'Downed: with everybody down our player would start again at .*on this side of what shut' 6
+wait until game 'Downed: everybody is down: our player starts again at .*1 in a row' 10
+wait until bot:friend 'everybody is down: starts again at' 5 -- the friend, who has no spot of their own, is given ours
+expect engine 14 life == 0 15
+expect engine 14 health >= 295 -- three tenths of 1000, and none come back by itself
+expect engine 14 health <= 305
+expect engine 14 x > 2364 -- inside, and not in the gate
+expect engine 14 x < 2560 -- and away from where they fell
+expect engine 14 headUp > 90 8
+wait 2
+dev downed
+expect reply ' together=1 moveLost=0 '
+expect reply ' view=(0|9) moves=1$' -- first or third person, and their legs are theirs
+set AT 'describe 14' ' pos=(\([-0-9.,]+\))'
+dev pad stick l 0 1 700
+wait 2
+expect engine 14 pos != $AT 2
+dev loot inv 14
+expect reply ' [|] $BAG$' -- all they had
+expect game none 'Save: ' -- nothing written
+expect game none 'Load: about to load' -- nothing loaded
+
+step wall-at-once
+need game
+dev use 0003D78D -- up again
+wait 5
+dev console player.restoreav health 1000
+place 14 1600 1400 13346 90
+wait 1
+dev walkto 2500 1400 0.3 40 30 -- slowly: the wall is there within the same step
+expect engine 14 x > 2022 20
+dev console 000D870D.enable
+wait 1
+tell bot:friend down waiting
+dev console player.damageav health 5000
+wait until game 'Downed: our player is down; waiting' 5
+dev walkto stop
+dev where
+dev ground around 1980,1400,13408
+expect reply 'ref=000D870D ' -- the wall stands
+wait until game 'Downed: with everybody down our player would start again .*on this side of what shut' 6 -- noticed, though it was in the way before the next place was kept
+wait until game 'Downed: everybody is down: our player ' 10
+expect engine 14 life == 0 15
+expect engine 14 x > 2010 -- on the inner side
+dev downed
+expect reply ' together=2 moveLost=0 .* inARow=2 '
+expect game none 'Save: '
+expect game none 'Load: about to load'
+
+step third
+need game
+dev console 000D870D.disable
+wait 2
+dev console player.restoreav health 1000
+place 14 1650 1400 13346 90
+wait 1
+dev walkto 2900 1400 1 40 20
+expect engine 14 x > 2840 12
+dev walkto stop
+wait 1
+tell bot:friend down waiting
+dev console player.damageav health 5000
+wait until game 'Downed: everybody is down: our player starts again at .*3 in a row' 15
+expect engine 14 life == 0 15
+expect engine 14 x < 1800 -- with nothing shut, all the way back
+wait 1
+
+step fourth-and-last-help
+need game
+dev console player.restoreav health 1000
+tell bot:friend rules off 20 own
+wait until game 'HostRules: friendlyFire=0 downSeconds=20 ' 5
+tell bot:friend down waiting
+dev console player.damageav health 5000
+wait until game 'Downed: our player is down; waiting' 5
+wait 15
+dev downed
+expect reply '^phase=down .* secondsLeft=[1-5] ' -- no fourth start: the wait goes on as it is
+expect reply ' together=3 .* inARow=3 '
+tell bot:friend down up
+tell bot:friend help $ME -- and a friend up again in the last seconds helps
+expect engine 14 life == 0 10
+dev downed
+expect reply ' helped=3 .* bledOut=0 '
+tell bot:friend rules off 45 own
+wait until game 'HostRules: friendlyFire=0 downSeconds=45 ' 5
+tell bot:friend quit
+expect exit bot:friend 0
+
+step outdoors
+need game
+dev console cow Tamriel 10 0 -- walk.lane's clear ground, the plain east of Whiterun
+wait 6
+expect engine 14 3d == 1 60
+dev console 000DC583.disable -- set-up: two enemies who live near
+dev console 000DC584.disable
+wait 90 -- so that the next start is a first one again
+place 14 41984 512 -4300 0
+bot plain --identity B075 --live 1 --relative 1 --at 100,3300,0 --speed 0 --seconds 600
+wait until bot:plain 'welcomed as player ([0-9]+) .a host is in the session' 15
+tell bot:plain level 20
+tell bot:plain rules off 45 own
+dev console player.restoreav health 1000
+dev walkto 41984 3900 1 40 30
+expect engine 14 y > 3820 25
+dev walkto stop
+wait 1
+tell bot:plain down waiting
+dev console player.damageav health 5000
+wait until game 'Downed: everybody is down: our player starts again at .*1 in a row' 15
+wait until bot:plain 'everybody is down: starts again at' 5
+expect engine 14 life == 0 15
+expect engine 14 y < 920 -- 3000 units back
+expect engine 14 y > 450
+expect engine 14 health >= 295
+expect engine 14 health <= 305
+wait 2
+dev downed
+expect reply ' view=(0|9) moves=1$'
+
+step far-apart
+need game
+dev console player.restoreav health 1000
+dev walkto 41984 1900 1 40 20
+expect engine 14 y > 1820 15
+dev walkto stop
+wait 1
+tell bot:plain at 0 20000 0
+tell bot:plain down waiting spot 0 21000 0 shut -- the friend's own spot, far off, on the inner side of something
+dev console player.damageav health 5000
+wait until game 'Downed: everybody is down: our player starts again at .*2 in a row' 15
+expect engine 14 life == 0 15
+expect engine 14 y < 1500 -- by where they fell, not across the map
+expect engine 14 y > 450
+wait until bot:plain 'everybody is down: starts again at [-0-9]+ 21512 ' 5 -- and the friend at theirs
+
+step knocked-with-follower
+need game
+dev console player.restoreav health 1000
+dev console player.placeatme 000A2C8E 1 -- Lydia, made here
+wait 4
+set FOL 'describe name:lydia' 'id=(FF[0-9A-F]{6})'
+dev followers hire $FOL
+expect reply '^asked'
+wait 3
+dev followers
+expect reply ' ours=$FOL ' -- hired by the game's own quest
+dev walkto 41984 2100 1 40 25
+expect engine 14 y > 2020 20
+dev walkto stop
+expect engine $FOL y > 1500 15 -- she walks after our player
+tell bot:plain at 100 1500 0
+tell bot:plain down waiting
+dev knocks push 14 5
+expect engine 14 knock ~ ^[1-57]$ 3 -- thrown or lying
+dev console player.damageav health 5000
+wait until game 'Downed: everybody is down: our player starts again at .*3 in a row' 20
+expect engine 14 life == 0 20
+expect engine 14 y < 1500
+expect engine 14 y > 450
+expect engine 14 knock == 0 10
+expect engine 14 headUp > 90 8 -- on their feet
+wait 2
+dev downed -- for the reader: view=, moves=, knocksEnded=
+expect reply ' view=(0|9) moves=1$'
+set AT 'describe 14' ' pos=(\([-0-9.,]+\))'
+dev pad stick l 0 1 700
+wait 2
+expect engine 14 pos != $AT 2
+expect engine $FOL life == 0 -- she lives
+expect engine $FOL y < 1700 30 -- and comes back to our player by herself
+dev loot inv 14
+expect reply ' [|] $BAG$'
+expect game none 'Save: '
+expect game none 'Load: about to load'
+tell bot:plain quit
+expect exit bot:plain 0

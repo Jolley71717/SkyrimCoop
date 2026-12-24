@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -8,14 +9,16 @@
 #include <deque>
 #include <optional>
 #include <utility>
+#include <vector>
 
 // The last safe spot (docs/DESIGN.md, "The whole group down"), the parts with no game in them: the way our player walked,
 // and which place on it they start again from when the whole group is down. The game's side is src/game/SafeSpots.cpp.
 //
-// The way is kept as places STEP apart, in one interior or one worldspace: another one begins it anew. At each the game
-// says whether our player stood there calmly, and what a ray along the step they had just taken met, and whether there was
-// ground. When they are down the way is walked back, and the same rays are cast again. What did not stand in the way when
-// they walked it and does now (a gate, bars, an invisible wall, a door that is locked now), or ground that is gone (a
+// The way is kept as places STEP apart, in one interior or one worldspace: another one begins it anew. Between two of them our
+// player is looked at every LOOK_EVERY, too. As a place is kept, the rays along the step to it say how it was walked: straight
+// (nothing in between), or round something by the looks in between (a corner). When neither is clear, something shut behind them
+// within that very step, as in a room whose gate falls at its threshold. When they are down the way is walked back, and the same
+// rays are cast again. What stands in it now (a gate, bars, an invisible wall, a door nobody can open), or ground that is gone (a
 // bridge drawn up), shut behind them: nothing beyond it is ever taken, so nobody is put outside a room they were shut in.
 // A ledge they jumped off is no such thing: from above it they can go the same way again. A move that was no walk (a
 // script's, a door's within the cell) is one: nothing says the way is there again.
@@ -29,10 +32,18 @@ namespace SafeSpot
 	inline constexpr auto        LOOK_EVERY = 100ms;
 	inline constexpr std::size_t MOST = 400;            // places kept: some 38000 units of way
 	inline constexpr float       AWAY = 3000.0f;        // from where they fell: the newest place this far is taken
+	inline constexpr float       LOOK_STEP = 8.0f;      // a look this near an earlier one of the same step is that one again
+	inline constexpr std::size_t MOST_LOOKS = 48;       // in one step: after them a place is kept
+	inline constexpr float       BY_SHUT = 64.0f;       // no spot this near the place behind which the way is shut: it may be in the gate
 	inline constexpr float       HOSTILE_NEAR = 1500.0f;  // somebody hostile within this: not a safe spot
 	inline constexpr float       TRAP_NEAR = 250.0f;
 	inline constexpr auto        AGAIN = 120s;          // a new start this soon after the last one is one more in a row
 	inline constexpr int         IN_A_ROW = 3;          // ... and after this many there is none: the game's own death
+
+	// One look along a step is a row of rays this far beside its middle: a thin one goes between the bars of a gate. Of the
+	// game's own ones the Nordic portcullis has bars of 9 and gaps of 14, the Imperial one poles of 4 every 23 (their collision
+	// meshes): some ray of this row meets both wherever it goes through.
+	inline constexpr std::array RAYS_ASIDE{ -9.0f, -5.4f, -1.8f, 1.8f, 5.4f, 9.0f };
 
 	struct Point
 	{
@@ -70,12 +81,13 @@ namespace SafeSpot
 
 	struct Sample
 	{
-		Point at;
-		float heading = 0.0f;
-		bool  calm = false;
-		bool  jumped = false;  // no walk led here from the one before
-		Met   way;             // along the step from the one before, as it was taken
-		bool  ground = true;   // there was something to stand on
+		Point              at;
+		float              heading = 0.0f;
+		bool               calm = false;
+		bool               shut = false;   // no way back to the one before: something shut within the step, or no walk led here
+		std::uint32_t      by = 0;         // the reference that did
+		std::vector<Point> round;          // the looks in between, where the step went round something; none: straight
+		bool               ground = true;  // there was something to stand on
 	};
 
 	struct Found
@@ -85,17 +97,6 @@ namespace SafeSpot
 		std::uint32_t         by = 0;         // the reference that did (0: the land, none, or a move that was no walk)
 		bool                  later = false;  // the engine turned a ray away: nothing is known yet
 	};
-
-	// Whether what a ray meets now stands where the way was open.
-	[[nodiscard]] constexpr bool Shuts(const Met& a_then, const Met& a_now)
-	{
-		if (a_now.what != Met::kThing) {
-			return false;
-		}
-		// A step round a corner meets the corner, then and now. One whose ray was turned away then is not known to have
-		// been open: what stands there now counts.
-		return a_then.what != Met::kThing || a_then.ref != a_now.ref;
-	}
 
 	class Way
 	{
@@ -107,23 +108,46 @@ namespace SafeSpot
 				return true;
 			}
 			const auto& last = samples.back();
-			return Between(last.at, a_at) >= STEP || (a_calm && !last.calm);
+			return Between(last.at, a_at) >= STEP || looks.size() >= MOST_LOOKS || (a_calm && !last.calm);
 		}
 
-		// The last place kept there (none: the way begins anew with the next).
-		[[nodiscard]] std::optional<Point> Last(const Place& a_place) const
+		// A look with no place due: where our player is between two of them. One who goes back and forth has the loop left out.
+		void Passed(const Place& a_place, const Point& a_at)
 		{
-			return a_place == place && !samples.empty() ? std::optional{ samples.back().at } : std::nullopt;
+			if (a_place != place || samples.empty()) {
+				return;
+			}
+			const auto same = std::ranges::find_if(looks, [&](const Point& a_look) { return Between(a_look, a_at) < LOOK_STEP; });
+			if (same != looks.end()) {
+				looks.erase(same + 1, looks.end());
+			} else {
+				looks.push_back(a_at);
+			}
 		}
 
-		void Keep(const Place& a_place, Sample a_sample)
+		// Keeps a place. a_look(from, to): what the rays along there meet as it is kept.
+		template <class Look>
+		void Keep(const Place& a_place, Sample a_sample, Look&& a_look)
 		{
 			if (a_place != place) {
 				samples.clear();
 				place = a_place;
 			}
-			a_sample.jumped = !samples.empty() && Between(samples.back().at, a_sample.at) > JUMP;
-			samples.push_back(a_sample);
+			if (!samples.empty()) {
+				const Point last = samples.back().at;
+				if (Between(last, a_sample.at) > JUMP) {
+					a_sample.shut = true;
+				} else if (const Met straight = a_look(last, a_sample.at); straight.what == Met::kThing) {
+					// Something stands there. Round it, if every piece between the looks is clear; else, and with no looks to say, it
+					// shut behind them.
+					a_sample.round = looks;
+					const Met pieces = looks.empty() ? straight : Along(last, a_sample, a_look);
+					a_sample.shut = pieces.what == Met::kThing;
+					a_sample.by = pieces.ref;
+				}
+			}
+			looks.clear();
+			samples.push_back(std::move(a_sample));
 			if (samples.size() > MOST) {
 				samples.pop_front();
 			}
@@ -137,62 +161,97 @@ namespace SafeSpot
 		[[nodiscard]] Found Find(const Place& a_place, const Point& a_lies, Look&& a_look, Ground&& a_ground, Safe&& a_safe) const
 		{
 			Found found;
-			if (a_place != place) {
+			if (a_place != place || samples.empty()) {
 				return found;
 			}
-			float best = 0.0f;
+			// From the last place kept to where they lie: what fell as they came in may lie in it.
+			Met last = a_look(samples.back().at, a_lies);
+			if (last.what == Met::kThing && !looks.empty()) {
+				last = Along(samples.back().at, { .at = a_lies, .round = looks }, a_look);
+			}
+			if (last.what != Met::kNothing) {
+				found.later = last.what == Met::kLater;
+				found.shut = last.what == Met::kThing;
+				found.by = last.ref;
+				return found;
+			}
+			std::vector<const Sample*> good;  // calm and safe, on this side of whatever shut
+			bool                       enough = false;
+			const auto                 furthest = [&](const Point* a_shutBy) {
+				const Sample* best = nullptr;
+				for (const auto* one : good) {
+					if ((!a_shutBy || Between(one->at, *a_shutBy) >= BY_SHUT) && (!best || Between(one->at, a_lies) > Between(best->at, a_lies))) {
+						best = one;
+					}
+				}
+				return best ? std::optional{ *best } : std::nullopt;
+			};
+			const auto shut = [&](const Sample& a_inner, std::uint32_t a_by) {
+				found.shut = true;
+				found.by = a_by;
+				found.spot = furthest(&a_inner.at);
+				return found;
+			};
 			for (std::size_t i = samples.size(); i-- > 0;) {
 				const auto& sample = samples[i];
 				if (i + 1 < samples.size()) {
 					const auto& next = samples[i + 1];
-					if (next.jumped) {
-						found.shut = true;
-						return found;
+					if (next.shut) {
+						return shut(next, next.by);
 					}
-					const Met now = a_look(sample.at, next.at);
+					const Met now = Along(sample.at, next, a_look);
 					if (now.what == Met::kLater) {
 						return { .later = true };
 					}
 					if (now.what == Met::kFar) {
-						return found;
+						break;
 					}
-					if (Shuts(next.way, now)) {
-						found.shut = true;
-						found.by = now.ref;
-						return found;
+					if (now.what == Met::kThing) {
+						return shut(next, now.ref);
+					}
+					if (sample.ground && !a_ground(sample.at)) {
+						return shut(next, 0);
 					}
 				}
-				const bool ground = !sample.ground || a_ground(sample.at);
-				if (!ground) {
-					found.shut = true;
-					return found;
+				if (enough) {
+					break;  // the step before the spot is looked at too: it may lie in the gate that shut
 				}
-				if (!sample.calm || !sample.ground || !a_safe(sample.at)) {
-					continue;
-				}
-				const float away = Between(sample.at, a_lies);
-				if (!found.spot || away > best) {
-					found.spot = sample;
-					best = away;
-				}
-				if (away >= AWAY) {
-					return found;
+				if (sample.calm && sample.ground && (i + 1 < samples.size() || a_ground(sample.at)) && a_safe(sample.at)) {
+					good.push_back(&sample);
+					enough = Between(sample.at, a_lies) >= AWAY;
 				}
 			}
+			found.spot = furthest(nullptr);
 			return found;
 		}
 
 		void Clear()
 		{
 			samples.clear();
+			looks.clear();
 			place = {};
 		}
 
 		[[nodiscard]] std::size_t Size() const { return samples.size(); }
 
 	private:
+		// The first thing met on the step from a_from to a_to, by the way it was walked.
+		template <class Look>
+		static Met Along(const Point& a_from, const Sample& a_to, Look&& a_look)
+		{
+			Point from = a_from;
+			for (const auto& at : a_to.round) {
+				if (const Met met = a_look(from, at); met.what != Met::kNothing) {
+					return met;
+				}
+				from = at;
+			}
+			return a_look(from, a_to.at);
+		}
+
 		Place              place;
 		std::deque<Sample> samples;
+		std::vector<Point> looks;  // since the last place kept
 	};
 
 	// New starts in a row: a spot that is none (they fall again at once) must not go round for ever.

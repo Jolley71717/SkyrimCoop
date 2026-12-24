@@ -3,6 +3,7 @@
 #include "FormIds.h"
 #include "MainThread.h"
 #include "Text.h"
+#include "net/FormsCommand.h"
 #include "game/Conversations.h"
 #include "game/FollowerRules.h"
 #include "game/Furniture.h"
@@ -578,8 +579,24 @@ namespace Followers
 		return active && apart.contains(a_id);
 	}
 
-	std::string Command(std::string_view)
+	std::string Command(std::string_view a_args)
 	{
+		if (a_args.starts_with("hire ")) {
+			// As a talk ends that hires them: the follower quest's own function, which puts them in its alias, whose package walks
+			// them after our player. For the lanes, which can't rely on whose turn a topic is.
+			const auto actor = ActorById(FormsCommand::ParseHex(a_args.substr(5)).value_or(0));
+			const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			const auto quest = RE::TESForm::LookupByID<RE::TESQuest>(FOLLOWER_QUEST);
+			if (!actor || !policy || !quest) {
+				return "error: usage: followers [hire <hex id of an actor>]";
+			}
+			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> none;
+			return vm->DispatchMethodCall2(policy->GetHandleForObject(quest->GetFormType(), quest), "DialogueFollowerScript", "SetFollower",
+					   RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(actor)), none) ?
+			           "asked" :
+			           "error: the script took no call";
+		}
 		const auto list = [](const auto& a_items, const auto& a_text) {
 			std::string out;
 			for (const auto& item : a_items) {

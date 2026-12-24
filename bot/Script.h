@@ -142,10 +142,11 @@
 //   getup                  gets up: from the furniture it sits in (Sits), from its knock (Knocks), from both when it is in
 //                          both; in neither it is refused, and the bot's exit code is 6 (Held)
 //   down waiting|gettingup|up   it is downed and waits for help, gets up, is up (Downed); with everybody down it starts again where
-//                          the server says (GroupDown), and is up
+//                          the server says (GroupDown), and is up; waiting spot X Y Z [shut]: its game knows that safe spot (on
+//                          the inner side of something that shut)
 //   help ID                helps that downed player up (HelpUp)
 //   duel ask|yes|no ID     asks that player for a duel, or answers theirs; duel stop: takes it back, or ends it (kDuel)
-//   rules on|off SECONDS DIFFICULTY|own [duels]   the host's rules (Rules: friendly fire, how long one who is down waits, the
+//   rules on|off SECONDS DIFFICULTY|own [duels|norestart]   the host's rules (Rules: friendly fire, how long one who is down waits, the
 //                          difficulty 0 to 5), as the host's game says them: the server takes them from its host alone
 //                          (SkyrimCoopServer --host-identity HEX, the bot's --identity the same)
 //   blows RIGHT LEFT       what its blows do with each hand (BlowDamage), as a game says it with friendly fire on
@@ -1028,10 +1029,12 @@ namespace BotScript
 			a.on = a_words[1] == "paralysis";
 		} else if (verb == "down") {
 			a.verb = Verb::kDown;
-			const auto what = n == 1 ? a_words[1] : std::string_view{};
-			if (what != "waiting" && what != "gettingup" && what != "up") {
-				return bad("down waiting|gettingup|up");
+			const auto what = n >= 1 ? a_words[1] : std::string_view{};
+			const bool spot = what == "waiting" && (n == 5 || (n == 6 && a_words[6] == "shut")) && a_words[2] == "spot" && Points({ a_words.begin() + 2, a_words.begin() + 6 }, 1, a.points);
+			if ((what != "waiting" && what != "gettingup" && what != "up") || (n != 1 && !spot)) {
+				return bad("down waiting|gettingup|up, or down waiting spot X Y Z [shut]");
 			}
+			a.on = n == 6;
 			a.flags = what == "up" ? 0 : what == "waiting" ? 1 : 2;  // DownRules::Said
 		} else if (verb == "help") {
 			a.verb = Verb::kHelp;
@@ -1042,14 +1045,15 @@ namespace BotScript
 			using R = Protocol::Rules;
 			a.verb = Verb::kRules;
 			const bool    duels = n == 4 && a_words[4] == "duels";
-			const auto    on = n == 3 || duels ? OnOff(a_words[1]) : std::nullopt;
+			const bool    alone = n == 4 && a_words[4] == "norestart";
+			const auto    on = n == 3 || duels || alone ? OnOff(a_words[1]) : std::nullopt;
 			std::uint32_t difficulty = R::OWN_DIFFICULTY;
 			if (!on || !Replay::detail::Number(a_words[2], a.count) || a.count < R::MIN_DOWN || a.count > R::MAX_DOWN ||
 				(a_words[3] != "own" && (!Replay::detail::Number(a_words[3], difficulty) || difficulty > R::MAX_DIFFICULTY))) {
-				return bad("rules on|off SECONDS DIFFICULTY|own [duels] (15 to 600 s, 0 to 5)");
+				return bad("rules on|off SECONDS DIFFICULTY|own [duels|norestart] (15 to 600 s, 0 to 5)");
 			}
 			a.on = *on;
-			a.flags = duels ? 1 : 0;
+			a.flags = duels ? 1 : alone ? 2 : 0;
 			a.index = static_cast<std::uint8_t>(difficulty);
 		} else if (verb == "duel") {
 			using W = Protocol::DuelWord;

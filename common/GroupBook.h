@@ -19,13 +19,15 @@
 // - Down here is waiting for help by the server's own record (kDowned) with a word on where they lie and the safe spot
 //   their game knows (kGroupDown). One who is down with no such word gets up by themselves (a duel's), or has used up their
 //   new starts: they count as able to help, so nothing happens for anybody and each one's own wait goes on.
-// - All must be down for HOLD: a help or a get-up may be on its way.
+// - All must be down for HOLD: a help or a get-up may be on its way. Not once one of them has LAST left: they would die
+//   meanwhile, and the others start again without them.
 // - The dead cannot help either: a real death, its game's own load to come. They are not started again; once that load runs
 //   they are on a loading screen (below), and their first word after it has them up.
 // - Somebody up who is in a menu, on a loading screen or still coming in may yet help. They are waited for until a downed
 //   player has LAST left; then the downed ones start again, and the others are left alone.
 // - Two players at least must be in the world: one who plays alone dies as the game has it.
-// - Nobody is taken out of the interior or the worldspace they fell in. Those in the same one share one spot; a spot on the
+// - Nobody is taken out of the interior or the worldspace they fell in, nor far: another's spot counts only within ANOTHERS of
+//   where a player lies, as it was found safe in the other's game alone. Those near each other share one; a spot on the
 //   inner side of something that shut behind its player (shut) goes before any other, as whoever is moved there can go on
 //   from it, and one who has such a spot of their own is moved to another's only when it is near theirs.
 //
@@ -40,6 +42,7 @@ public:
 	static constexpr auto        LAST = std::chrono::seconds(5);
 	static constexpr std::size_t LEAST = 2;       // players in the world
 	static constexpr float       FAR_ENOUGH = 3000.0f;  // from where anybody lies: further is no better
+	static constexpr float       ANOTHERS = 2 * FAR_ENOUGH;  // another's spot this far from where a player lies is none for them
 	static constexpr float       SAME_ROOM = 4000.0f;   // two spots behind shut gates this near are taken for one place
 
 	// A player as the server knows them now.
@@ -98,7 +101,7 @@ public:
 		if (!since) {
 			since = a_now;
 		}
-		if (a_now - *since < HOLD || (away && !last)) {
+		if ((a_now - *since < HOLD || away) && !last) {
 			return {};
 		}
 		since.reset();
@@ -129,7 +132,7 @@ private:
 		const bool shared = own.cell != 0 || own.world != 0;
 		for (const auto* one : a_down) {
 			const auto& offer = offers.at(one->player);
-			if (!offer.spot || (one->player != a_player && !(shared && SamePlace(own, offer)))) {
+			if (!offer.spot || (one->player != a_player && !(shared && SamePlace(own, offer) && Between(offer.at, own.lies) <= ANOTHERS))) {
 				continue;
 			}
 			float away = FAR_ENOUGH;

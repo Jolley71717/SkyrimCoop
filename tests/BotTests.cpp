@@ -1028,3 +1028,21 @@ TEST("bot script: a spawn's id given again, said or silent")
 	CHECK(!BotScript::Parse("0 respawn\n").error.empty());
 	CHECK(!BotScript::Parse("0 respawn 23ABE loud\n").error.empty());
 }
+
+TEST("bot script: a down names the safe spot its game knows, and the rules can have the new start off")
+{
+	const auto p = BotScript::Parse("0 down waiting\n1 down waiting spot 1 2 3\n2 down waiting spot 1 2 3 shut\n3 rules on 45 own norestart\n4 rules on 45 own duels\n5 rules off 45 2\n");
+	REQUIRE(p.error.empty());
+	REQUIRE(p.actions.size() == 6u);
+	CHECK(p.actions[0].points.empty());
+	CHECK((p.actions[1].points == std::vector<BotScript::Point>{ { 1, 2, 3 } }));
+	CHECK(!p.actions[1].on);
+	CHECK(p.actions[2].on);
+	CHECK(p.actions[2].flags == 1);
+	CHECK(p.actions[3].flags == 2);
+	CHECK(p.actions[4].flags == 1);
+	CHECK(p.actions[5].flags == 0);
+	for (const auto bad : { "0 down up spot 1 2 3\n", "0 down waiting spot 1 2\n", "0 down waiting spot 1 2 3 open\n", "0 down waiting here 1 2 3\n", "0 rules on 45 own nothing\n" }) {
+		CHECK(!BotScript::Parse(bad).error.empty());
+	}
+}

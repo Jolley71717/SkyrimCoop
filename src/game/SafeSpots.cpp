@@ -5,7 +5,9 @@
 #include "game/RemotePlayers.h"
 #include "game/Traps.h"
 
+#include <algorithm>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 namespace SafeSpots
@@ -20,7 +22,7 @@ namespace SafeSpots
 		constexpr float GROUND_BELOW = 128.0f;  // ... to this far under it
 		constexpr float PAST = 2.0f;            // a ray goes on this far behind what does not count
 		constexpr int   PASSED = 6;             // such things one ray goes past
-		constexpr int   RAYS_A_FRAME = 24;      // of a search: the engine turns picks away once a frame's took too long
+		constexpr int   LOOKS_A_FRAME = 8;      // of a search, each a row of rays: the engine turns picks away once a frame's took too long
 		constexpr float LANDED_WITHIN = 512.0f; // a queue the engine leaves set after the move lands on our player's own spot (as Party's)
 
 		SafeSpot::Way               way;
@@ -36,9 +38,13 @@ namespace SafeSpots
 		std::vector<Answer>  answers;
 		std::optional<Point> answersFor;  // where our player lay
 
+		std::chrono::duration<double, std::milli> longest{};   // frame of this search
+		int                                       frames = 0;  // of it
+
 		Point ToPoint(const RE::NiPoint3& a_at) { return { a_at.x, a_at.y, a_at.z }; }
 
-		// What does not shut a way though a ray meets it: people and beasts, loose things, and a door anybody can open.
+		// What does not shut a way though a ray meets it: people and beasts, loose things, and a door anybody can open
+		// (one whose use a script blocks, or a locked one, nobody can).
 		bool Passes(RE::TESObjectREFR* a_ref)
 		{
 			if (!a_ref) {
@@ -53,7 +59,7 @@ namespace SafeSpots
 			}
 			if (base->Is(RE::FormType::Door)) {
 				const auto lock = a_ref->GetLock();
-				return !lock || !lock->IsLocked();
+				return !a_ref->IsActivationBlocked() && (!lock || !lock->IsLocked());
 			}
 			return base->IsInventoryObject() || base->Is(RE::FormType::MovableStatic);
 		}
@@ -110,7 +116,21 @@ namespace SafeSpots
 
 		Met Along(RE::PlayerCharacter* a_player, const Point& a_from, const Point& a_to)
 		{
-			return Ray(a_player, { a_from.x, a_from.y, a_from.z + CHEST }, { a_to.x, a_to.y, a_to.z + CHEST });
+			const float length = std::hypot(a_to.x - a_from.x, a_to.y - a_from.y);
+			const float across = length > 1.0f ? (a_from.y - a_to.y) / length : 1.0f;
+			const float along = length > 1.0f ? (a_to.x - a_from.x) / length : 0.0f;
+			Met         met;
+			for (const float aside : SafeSpot::RAYS_ASIDE) {
+				const float x = across * aside, y = along * aside;
+				const Met   one = Ray(a_player, { a_from.x + x, a_from.y + y, a_from.z + CHEST }, { a_to.x + x, a_to.y + y, a_to.z + CHEST });
+				if (one.what == Met::kThing) {
+					return one;
+				}
+				if (one.what != Met::kNothing) {
+					met = one;
+				}
+			}
+			return met;
 		}
 
 		Met Down(RE::PlayerCharacter* a_player, const Point& a_at)
@@ -178,15 +198,14 @@ namespace SafeSpots
 					}
 				}
 			}
-			bool trap = false;
+			std::vector<RE::NiPointer<RE::TESObjectREFR>> around;  // their scripts are looked at after the cell's own lock is let go
 			cell->ForEachReferenceInRange(at, SafeSpot::TRAP_NEAR, [&](RE::TESObjectREFR* a_ref) {
-				if (a_ref && !a_ref->IsDisabled() && !a_ref->IsDeleted() && (a_ref->Is(RE::FormType::PlacedHazard) || Traps::IsTrap(a_ref) || ScriptedTrap(a_ref))) {
-					trap = true;
-					return RE::BSContainer::ForEachResult::kStop;
+				if (a_ref && !a_ref->IsDisabled() && !a_ref->IsDeleted()) {
+					around.emplace_back(a_ref);
 				}
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
-			return !trap;
+			return std::ranges::none_of(around, [](const auto& a_ref) { return a_ref->Is(RE::FormType::PlacedHazard) || Traps::IsTrap(a_ref.get()) || ScriptedTrap(a_ref.get()); });
 		}
 	}
 
@@ -218,14 +237,12 @@ namespace SafeSpots
 		}
 		const bool calm = Calm(a_player);
 		if (!way.Due(*place, at, calm)) {
+			way.Passed(*place, at);
 			return;
 		}
 		SafeSpot::Sample sample{ .at = at, .heading = a_player->GetAngleZ(), .calm = calm };
-		if (const auto last = way.Last(*place)) {
-			sample.way = Along(a_player, *last, at);
-		}
 		sample.ground = Down(a_player, at).what == Met::kThing;
-		way.Keep(*place, sample);
+		way.Keep(*place, sample, [&](const Point& a_from, const Point& a_to) { return Along(a_player, a_from, a_to); });
 	}
 
 	std::optional<Protocol::GroupDown> Offer(RE::PlayerCharacter* a_player)
@@ -238,9 +255,12 @@ namespace SafeSpots
 		if (!answersFor || SafeSpot::Between(*answersFor, lies) > SafeSpot::STEP) {
 			answers.clear();
 			answersFor = lies;
+			longest = {};
+			frames = 0;
 		}
+		const auto  began = SafeSpot::Clock::now();
 		std::size_t next = 0;
-		int         rays = 0;
+		int         looks = 0;
 		bool        open = false;  // a question has no answer yet: what comes after it is not asked
 		const auto  ask = [&](auto&& a_make) -> Answer {
 			if (next < answers.size()) {
@@ -259,7 +279,7 @@ namespace SafeSpots
 			return made;
 		};
 		const auto cast = [&](auto&& a_ray) {
-			return ask([&]() -> Answer { return { .met = ++rays > RAYS_A_FRAME ? Met{ Met::kLater } : a_ray() }; }).met;
+			return ask([&]() -> Answer { return { .met = ++looks > LOOKS_A_FRAME ? Met{ Met::kLater } : a_ray() }; }).met;
 		};
 		const auto found = way.Find(
 			*place, *answersFor, [&](const Point& a_from, const Point& a_to) { return cast([&] { return Along(a_player, a_from, a_to); }); },
@@ -268,8 +288,13 @@ namespace SafeSpots
 				return cast([&] { return Down(a_player, a_at); }).what != Met::kNothing;
 			},
 			[&](const Point& a_at) { return ask([&]() -> Answer { return { .yes = Safe(a_player, a_at) }; }).yes; });
+		longest = (std::max)(longest, std::chrono::duration<double, std::milli>(SafeSpot::Clock::now() - began));
+		++frames;
 		if (open || found.later) {
 			return std::nullopt;
+		}
+		if (static bool said = false; !std::exchange(said, true)) {
+			logs::info("SafeSpots: the way back ({} places) was looked at in {} frames, the longest took {:.2f} ms", way.Size(), frames, longest.count());
 		}
 		answers.clear();
 		answersFor.reset();

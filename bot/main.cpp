@@ -1352,15 +1352,20 @@ int main(int argc, char* argv[])
 			nextDown = a_now + std::chrono::seconds(5);
 			Net::Send(peer, Protocol::Encode(Protocol::Downed{ .state = a_action.flags, .secondsLeft = static_cast<std::uint16_t>(a_action.flags == 1 ? 45 : 0), .sentMs = Protocol::SentMs(Clock::now()) }), true);
 			if (isDown) {
-				// where it lies, with no safe spot of its own: a new start with everybody down is a friend's spot, or here
-				Net::Send(peer, Protocol::Encode(Protocol::GroupDown{ .cell = cell, .world = cell ? 0 : worldspace, .lies = { walker.at.x, walker.at.y, walker.at.z } }), true);
+				// where it lies, and the safe spot its line names; none: a new start with everybody down is at a friend's, or here
+				Protocol::GroupDown lies{ .cell = cell, .world = cell ? 0 : worldspace, .lies = { walker.at.x, walker.at.y, walker.at.z }, .shut = a_action.on };
+				if (!a_action.points.empty()) {
+					lies.spot = true;
+					lies.at = { a_action.points.front().x, a_action.points.front().y, a_action.points.front().z };
+				}
+				Net::Send(peer, Protocol::Encode(lies), true);
 			}
 			break;
 		case V::kHelp:
 			Net::Send(peer, Protocol::Encode(Protocol::HelpUp{ a_action.player }), true);
 			break;
 		case V::kRules:
-			Net::Send(peer, Protocol::Encode(Protocol::Rules{ .friendlyFire = a_action.on, .duels = a_action.flags != 0, .downSeconds = static_cast<std::uint16_t>(a_action.count), .difficulty = a_action.index }), true);
+			Net::Send(peer, Protocol::Encode(Protocol::Rules{ .friendlyFire = a_action.on, .duels = a_action.flags == 1, .downSeconds = static_cast<std::uint16_t>(a_action.count), .groupUp = a_action.flags != 2, .difficulty = a_action.index }), true);
 			break;
 		case V::kDuel:
 			Net::Send(peer, Protocol::Encode(Protocol::DuelSay{ static_cast<Protocol::DuelWord>(a_action.index), a_action.player }), true);
