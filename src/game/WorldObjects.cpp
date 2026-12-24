@@ -2321,8 +2321,12 @@ namespace WorldObjects
 	void Owed(const std::vector<RefState>& a_states)
 	{
 		for (const auto& state : a_states) {
-			Late(state);
-			pending.Add(state);
+			// An older word (one said just now waits by itself): the entry may still hold a lock of ours it was merged into.
+			const auto opens = RefRules::OnlyOpens(state);
+			if (opens.Says()) {
+				Late(opens);
+				pending.Add(opens);
+			}
 		}
 	}
 
