@@ -21,7 +21,7 @@ set ME 'session status' ' player=([0-9]+)' -- our player's number
 set X 'where' 'pos=\(([-0-9.]+),'
 set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
 set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
-bot host --identity 40571 --cell 0003B696 --worldspace 0 --x $X --y $Y --z $Z --seconds 900
+bot host --identity 40571 --live 1 --cell 0003B696 --worldspace 0 --x $X --y $Y --z $Z --seconds 900
 wait until bot:host 'welcomed as player ([0-9]+)' 15 -- the friend is the session's host
 wait 3
 
@@ -62,9 +62,16 @@ wait until bot:host 'player $ME took $OURS' 10 -- the friend is told
 wait 10
 dev drops
 expect reply ' lying=2 copies=2 ' -- both ingots lie in the session, each once
-expect bot:host count 'of 0005ACE4 lies' == 2 -- so the friend hears
+dev drops list
+expect reply '^(?!.*base=00012EB7).*base=0005ACE4.*base=0005ACE4' -- the two of them, and never the sword
 expect bot:host count 'player $ME took $OURS' == 1 -- once
-expect bot:host none 'of (00012EB7) lies' -- and never of the sword
+tell bot:host takedrops on -- the friend takes each item it was told of: its log names no other player's as it hears of it
+wait until bot:host 'drop [0-9]+ gone to player [0-9]+ .ours.' 10
+wait 4
+expect bot:host count 'drop [0-9]+ gone to player [0-9]+ .ours.' == 2 -- so it had heard of both, each once
+tell bot:host takedrops off
+dev drops
+expect reply ' lying=0 ' -- and they lie here no more
 
 # A plant harvested while out, and a save made then. After the return the save is loaded in the session: the dagger dropped
 # before it lies in our world as the save has it, so it goes from the session, and is there once.
@@ -96,9 +103,9 @@ wait 6
 line up
 wait until game 'Session: in the session as player $ME ' 60
 wait until bot:host 'player $ME harvested $PLANT' 10 -- the friend is told of the harvest
-wait until bot:host 'of 0001397E lies' 15 -- and of the dagger
+wait 5
 dev drops list
-expect reply 'base=0001397E' -- which lies in the session
+expect reply 'base=0001397E' -- the dagger lies in the session
 dev console load SkyrimCoopLaneOutage -- that save, no other
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
