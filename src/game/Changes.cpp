@@ -77,7 +77,9 @@ namespace Changes
 		constexpr auto BLOCKED = static_cast<RE::ExtraFlags::Flag>(std::to_underlying(RE::ExtraFlags::Flag::kBlockActivate) |
 			std::to_underlying(RE::ExtraFlags::Flag::kBlockPlayerActivate) | std::to_underlying(RE::ExtraFlags::Flag::kBlockActivateText));
 
-		// Not drawn, not bumped into, not activated: all on what is loaded, and none of it asks for a change record (a script's
+		// Not drawn, not bumped into, not activated: all on what is loaded. The first leaves nothing in a save; the other two are taken
+		// off for one (BeforeSave): a save holds the controller's flags (+7287B0, ID 40044; SE +6822E0) and a load gives them back
+		// (+728AE0, ID 40045; SE +682630). None of it asks for a change record (a script's
 		// BlockActivation asks for one itself, +A450A0, before it sets the flag, +1726C0). The cull bit is the 3D's own; a character
 		// touched by another one's passes it when its controller's flags hold bit 27 (+10976A0 reads it for the layer of characters,
 		// 0x1E, and takes the contact away). A 3D built anew comes without the first two: put on again each frame.
@@ -110,6 +112,13 @@ namespace Changes
 			}
 		}
 
+		void PassNoMore(RE::Actor* a_actor, Hidden& a_hidden)
+		{
+			if (const auto controller = a_actor->GetCharController(); controller && std::exchange(a_hidden.passes, false)) {
+				controller->flags.reset(RE::CHARACTER_FLAGS::kNoCharacterCollisions);  // engine-direct: the engine sets this bit on the player alone, +689370
+			}
+		}
+
 		void Unblock(RE::Actor* a_actor, Hidden& a_hidden)
 		{
 			if (std::exchange(a_hidden.blocked, false)) {
@@ -137,8 +146,8 @@ namespace Changes
 				a_hidden = {};
 				return;
 			}
-			if (const auto controller = a_actor->GetCharController(); controller && std::exchange(a_hidden.passes, false) && !stays) {
-				controller->flags.reset(RE::CHARACTER_FLAGS::kNoCharacterCollisions);  // engine-direct: the engine only reads this bit, +10976A0
+			if (!stays) {
+				PassNoMore(a_actor, a_hidden);
 			}
 			Unblock(a_actor, a_hidden);
 		}
@@ -410,7 +419,9 @@ namespace Changes
 	{
 		for (auto& [key, one] : hidden) {
 			if (const auto actor = Find(key)) {
-				Unblock(actor, one);  // the one thing of ours on what a save may write; the rest is on what is drawn alone
+				// The two of ours a save would write; the rest is on what is drawn alone. On again with the next frame.
+				PassNoMore(actor, one);
+				Unblock(actor, one);
 				++counts.unblocked;
 			}
 		}

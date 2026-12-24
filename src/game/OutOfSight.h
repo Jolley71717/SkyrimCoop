@@ -6,7 +6,8 @@
 
 // Actors of ours kept out of sight for a while, each where they stand, with nothing written that a save keeps (docs/DESIGN.md,
 // "Followers"). They stay enabled, with their things, their hire and their quests. What is changed is only in their 3D and in
-// what the engine is told when it asks about them, so what a missed undo leaves behind is gone with their 3D at the latest:
+// what the engine is told when it asks about them, so what a missed undo leaves behind is gone with their 3D at the latest
+// (one of it a save would hold: BeforeSave):
 //
 // - Not drawn: the root of their 3D is culled (NiAVObject's kHidden).
 // - In nobody's way: their character controller has the engine's own flag for one other characters walk through.
@@ -28,6 +29,8 @@ namespace OutOfSight
 	void Keep(const std::set<std::uint32_t>& a_ids);
 	// Main thread, every frame: 3D made anew since is hidden as well.
 	void Frame();
+	// SKSE's kSaveGame, main thread: the one mark a save would hold is off them; the next frame puts it on again.
+	void BeforeSave();
 
 	// Any thread, no lock.
 	[[nodiscard]] bool Has(std::uint32_t a_id) noexcept;
