@@ -159,9 +159,9 @@ TEST("stand-in wiring: a change of body or face keeps the old one standing for t
 	CHECK(quits.contains("RaceMenu::AtQuit(RemotePlayers::StandIns());"));
 	CHECK(Body(code, "void ReplacedLooksGo(").contains("LooksGo(grave,grave.actor.get().get());"));
 	CHECK(Body(code, "void LooksGo(").contains("drawnIds.Gone(a_grave.id);"));
-	CHECK(Body(code, "bool StandsStill(").contains("!a_save&&Retire::Stands("));  // none stands into a save
+	CHECK(Body(code, "bool StandsStill(").contains("!a_save&&Retire::Stands(swap)"));  // none stands into a save
 	// The next one is not faded in, and the old one stands until it was to be seen for some ticks in a row.
-	CHECK(Body(code, "bool StandsStill(").contains("seen=next&&Retire::NextSeen(next->Is3DLoaded(),it->second.dressed,FadingIn(next.get()));a_grave.nextTicks=seen?a_grave.nextTicks+1:0;"));
+	CHECK(Body(code, "bool StandsStill(").contains("seen=next&&Retire::NextSeen({.has3D=next->Is3DLoaded(),.dressed=it->second.dressed,.process=process&&process->high,.fadingIn=FadingIn(next.get()),});a_grave.nextTicks=seen?a_grave.nextTicks+1:0;"));
 	CHECK(Body(code, "bool FadingIn(").contains("returnstate==State::kIn||state==State::kTeleportIn;"));
 	const auto unfaded = code.find("actor->formFlags|=RE::TESForm::RecordFlags::kDisableFade;");
 	CHECK(unfaded != std::string::npos);

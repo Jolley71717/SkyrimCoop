@@ -2248,13 +2248,16 @@ namespace RemotePlayers
 			return state == State::kIn || state == State::kTeleportIn;
 		}
 
-		// What is to be seen of a stand-in now, for the log and the dev channel: whether its 3D is in, and how far the game has
-		// it faded in (0 to 1; none: no process that would say).
+		// What is to be seen of a stand-in now, for the log and the dev channel: whether its 3D is in, how far its process has it
+		// faded in (0 to 1; none: no high process), and the 3D's own fade, which the drawing raises (+14E5F60).
 		std::string Seen(RE::Actor* a_actor)
 		{
 			const auto process = a_actor ? a_actor->GetActorRuntimeData().currentProcess : nullptr;
-			return std::format("3d={} fading={} faded={}", a_actor && a_actor->Is3DLoaded() ? 1 : 0, a_actor && FadingIn(a_actor) ? 1 : 0,
-				process && process->high ? std::format("{:.2f}", process->high->fadeAlpha) : "none");
+			const auto node = a_actor ? a_actor->Get3D() : nullptr;
+			const auto fade = node ? node->AsFadeNode() : nullptr;
+			return std::format("3d={} fading={} faded={} node={}", a_actor && a_actor->Is3DLoaded() ? 1 : 0, a_actor && FadingIn(a_actor) ? 1 : 0,
+				process && process->high ? std::format("{:.2f}", process->high->fadeAlpha) : "none",
+				fade ? std::format("{:.2f}", fade->GetRuntimeData().currentFade) : "none");
 		}
 
 		// Whether a replaced stand-in still stands, its friend's next one not to be seen yet. Never into a save.
@@ -2265,16 +2268,23 @@ namespace RemotePlayers
 			}
 			const auto it = players.find(*a_grave.standsFor);
 			const auto next = it != players.end() ? it->second.standIn.get() : nullptr;
-			const bool seen = next && Retire::NextSeen(next->Is3DLoaded(), it->second.dressed, FadingIn(next.get()));
+			const auto process = next ? next->GetActorRuntimeData().currentProcess : nullptr;
+			const bool seen = next && Retire::NextSeen({
+				.has3D = next->Is3DLoaded(),
+				.dressed = it->second.dressed,
+				.process = process && process->high,
+				.fadingIn = FadingIn(next.get()),
+			});
 			a_grave.nextTicks = seen ? a_grave.nextTicks + 1 : 0;
-			const bool stands = !a_save && Retire::Stands({
+			const Retire::Swap swap{
 				.shown = it != players.end() && it->second.why == SpaceRules::Why::kShown,
 				.nextTicks = a_grave.nextTicks,
 				.since = a_now - a_grave.replacedAt,
-			});
+			};
+			const bool stands = !a_save && Retire::Stands(swap);
 			if (!stands) {
-				logs::info("Players: stand-in {:08X} gives way after {} ms, its friend's next one {:08X} {}", a_grave.id,
-					std::chrono::duration_cast<std::chrono::milliseconds>(a_now - a_grave.replacedAt).count(), next ? next->GetFormID() : 0, Seen(next.get()));
+				logs::info("Players: stand-in {:08X} gives way after {} ms ({}), its friend's next one {:08X} {}", a_grave.id,
+					std::chrono::duration_cast<std::chrono::milliseconds>(a_now - a_grave.replacedAt).count(), Retire::WhyGoes(swap, a_save), next ? next->GetFormID() : 0, Seen(next.get()));
 				a_grave.standsFor.reset();  // for good: a later change is another body's
 			}
 			return stands;
@@ -2675,7 +2685,8 @@ namespace RemotePlayers
 			if (std::ranges::any_of(graveyard, [&](const Grave& a_grave) { return a_grave.standsFor == a_id; })) {
 				// It takes over from one still standing: no fade in for it. The game's own way, as it does with a reference it
 				// has just placed (+365360, ID 22575; SE +307FE0, ID 22092): its Load3D (+2E9EE0, ID 19727; SE +28FB90, ID
-				// 19300) then ends the fade and takes the bit off. Should it miss, the old one stands until the fade is over.
+				// 19300) then ends the fade and takes the bit off. In a loaded cell the process that fades is made before the 3D is
+				// queued (+2D6F80; SE +27D490). Should it miss, the old one stands until the fade is over.
 				actor->formFlags |= RE::TESForm::RecordFlags::kDisableFade;  // engine-direct: the game sets this bit directly too, +365360
 			}
 			lost.Forget(actor->GetFormID());

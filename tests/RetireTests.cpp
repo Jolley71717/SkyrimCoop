@@ -177,8 +177,18 @@ TEST("retire: a stand-in its friend's next one follows stands until that is to b
 
 TEST("retire: a friend's next stand-in is to be seen once its 3D is in, it was told its gear and the game no longer fades it in")
 {
-	CHECK(Retire::NextSeen(true, true, false));
-	CHECK(!Retire::NextSeen(true, true, true));  // see-through for half a second, with nobody else there
-	CHECK(!Retire::NextSeen(false, true, false));
-	CHECK(!Retire::NextSeen(true, false, false));
+	CHECK(Retire::NextSeen({ .has3D = true, .dressed = true, .process = true }));
+	CHECK(!Retire::NextSeen({ .has3D = true, .dressed = true, .process = true, .fadingIn = true }));  // see-through, with nobody else there
+	CHECK(!Retire::NextSeen({ .has3D = true, .dressed = true, .process = false }));  // the fade is still to come: the process begins with it
+	CHECK(!Retire::NextSeen({ .has3D = false, .dressed = true, .process = true }));
+	CHECK(!Retire::NextSeen({ .has3D = true, .dressed = false, .process = true }));
+}
+
+TEST("retire: the log tells a hand-over from a wait that ran out")
+{
+	const Retire::Swap seen{ .shown = true, .nextTicks = Retire::NEXT_TICKS, .since = 300ms };
+	CHECK(Retire::WhyGoes(seen, false) == "the next one is to be seen");
+	CHECK(Retire::WhyGoes(seen, true) == "a save");
+	CHECK(Retire::WhyGoes({ .shown = true, .nextTicks = 1, .since = Retire::SWAP_WAIT }, false) == "the wait ran out");
+	CHECK(Retire::WhyGoes({ .shown = false, .nextTicks = 0, .since = 300ms }, false) == "the friend is not shown here now");
 }

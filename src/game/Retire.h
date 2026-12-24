@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 // How a stand-in leaves the world: in two steps, never both in one frame (RemotePlayers' graveyard).
@@ -73,8 +74,8 @@ namespace Retire
 	// taken out first, the friend was gone for about 0.3 s at each change. No longer than SWAP_WAIT, should the next one
 	// never get its 3D, and only while the friend is shown here at all.
 	inline constexpr auto SWAP_WAIT = std::chrono::seconds(2);
-	// And until the new one was so for this many ticks in a row: in the first frame of its 3D its body's parts were not on it
-	// yet (seen in a game: bits of a head).
+	// And until the new one was so for this many ticks in a row: one picture of a change back showed bits of a head and no more
+	// of the new one (seen in a game). Why is not known: its parts may come on a frame after its 3D, or it was the fade.
 	inline constexpr std::uint32_t NEXT_TICKS = 2;
 
 	struct Swap
@@ -84,10 +85,24 @@ namespace Retire
 		Duration      since{};         // since this one was replaced
 	};
 
-	// Whether the next stand-in is to be seen: its 3D in, told its gear, and not see-through any more.
-	[[nodiscard]] constexpr bool NextSeen(bool a_has3D, bool a_dressed, bool a_fadingIn)
+	struct NextBody
 	{
-		return a_has3D && a_dressed && !a_fadingIn;
+		bool has3D = false;
+		bool dressed = false;   // told its gear
+		bool process = false;   // its high process is there: it is what fades it, and it begins at nothing (+71B5F0)
+		bool fadingIn = false;  // see-through still
+	};
+
+	// Whether the next stand-in is to be seen, and stays so.
+	[[nodiscard]] constexpr bool NextSeen(const NextBody& a_next)
+	{
+		return a_next.has3D && a_next.dressed && a_next.process && !a_next.fadingIn;
+	}
+
+	// Why one that stood goes, for the log.
+	[[nodiscard]] constexpr std::string_view WhyGoes(const Swap& a_swap, bool a_save)
+	{
+		return a_save ? "a save" : !a_swap.shown ? "the friend is not shown here now" : a_swap.nextTicks >= NEXT_TICKS ? "the next one is to be seen" : "the wait ran out";
 	}
 
 	[[nodiscard]] constexpr bool Stands(const Swap& a_swap)
