@@ -618,6 +618,6 @@ TEST("menu: asking for hours, answering an ask, and giving one's own up")
 
 	model.OpenRest();
 	CHECK(model.At() == MenuModel::Page::kRest);
-	(void)model.SessionChanged();
+	(void)model.SessionChanged(world.now);
 	CHECK(model.At() == MenuModel::Page::kMain);
 }

@@ -581,7 +581,7 @@ namespace MenuModel
 
 		// The player left the session, or got in one: the page that asked about it is over. The chat opened by its key goes
 		// with its menu.
-		[[nodiscard]] std::optional<Command> SessionChanged()
+		[[nodiscard]] std::optional<Command> SessionChanged(std::chrono::steady_clock::time_point a_now)
 		{
 			if (At() == Page::kChat) {
 				editor.reset();
@@ -605,6 +605,7 @@ namespace MenuModel
 			}
 			if (!editor) {
 				pages.assign(1, { Page::kMain });
+				came = Came{ a_now, true };  // a key meant for the page that went lands on the first one
 			}
 			return std::nullopt;
 		}
@@ -646,11 +647,11 @@ namespace MenuModel
 			std::vector<Mark>                     rows;
 			std::size_t                           top = 0;
 		};
-		// When a click or Enter last brought another page.
+		// When a click or Enter, or the session's change, last brought another page.
 		struct Came
 		{
 			std::chrono::steady_clock::time_point at{};
-			bool                                  joined = false;  // it was a friend picked from the list
+			bool                                  joined = false;  // it was a friend picked from the list, or the session's change: no row of the first page answers
 		};
 		struct Editor
 		{
@@ -726,10 +727,11 @@ namespace MenuModel
 		}
 
 		// The second click of a double click, or an Enter pressed twice, lands on the page the first one brought, on whatever is
-		// there. After a friend was picked to join that is the first page, where each row would start something else.
+		// there. After a friend was picked to join, or the session changed, that is the first page, where each row would start
+		// something else. A question's Back waits too, or the question would only flash.
 		[[nodiscard]] bool TooSoon(std::string_view a_id, std::chrono::steady_clock::time_point a_now) const
 		{
-			return came && a_now < came->at + SETTLE && (came->joined || Waits(a_id));
+			return came && a_now < came->at + SETTLE && (came->joined || At() == Page::kStop || At() == Page::kSure || Waits(a_id));
 		}
 
 		// Whether the row at this place on the screen now is the one that was drawn there all through the last half second: a hand

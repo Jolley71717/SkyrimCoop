@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include "IniFile.h"
+#include "Name.h"
 #include "SourceTree.h"
 #include "Text.h"
 #include "game/MenuModel.h"
@@ -267,7 +268,7 @@ TEST("menu: a friend who hosts is found and joined")
 	CHECK(join->kind == Command::Kind::kJoinFriend && join->lobby == 22u);
 	CHECK(model.At() == Page::kMain);
 	world.role = Role::kFriend;
-	(void)model.SessionChanged();
+	(void)model.SessionChanged(world.now);
 	CHECK(model.At() == Page::kMain);
 	CHECK(model.Show(world).body == Text::Get("menu.joining"));
 	world.welcomed = true;
@@ -293,6 +294,9 @@ TEST("menu: stopping a game friends are in asks first, with No under the player'
 	world.others = { { 2, "Lydia" } };
 	CHECK(!Select(model, world, "leave"));
 	CHECK(model.At() == Page::kStop);
+	CHECK(!model.Press(Key::kSelect, world));  // the second press of two is no answer
+	CHECK(model.At() == Page::kStop);
+	model.Unhurried();
 	CHECK(!model.Press(Key::kSelect, world));  // "back" is where it starts
 	CHECK(model.At() == Page::kMain);
 	(void)Select(model, world, "leave");
@@ -300,7 +304,7 @@ TEST("menu: stopping a game friends are in asks first, with No under the player'
 	REQUIRE(stop);
 	CHECK(stop->kind == Command::Kind::kLeave);
 	world.role = Role::kNone;
-	(void)model.SessionChanged();
+	(void)model.SessionChanged(world.now);
 	CHECK(model.At() == Page::kMain);
 }
 
@@ -626,7 +630,7 @@ TEST("menu: Compare mods lists each player, and the plugins only one of two has"
 	CHECK(model.At() == Page::kModsOf);
 	world.others.erase(world.others.begin() + 1);  // they left: an empty list, no other player's
 	CHECK(model.Show(world).rows.size() == 1u);
-	(void)model.SessionChanged();
+	(void)model.SessionChanged(world.now);
 	CHECK(model.At() == Page::kMain);
 }
 
@@ -745,7 +749,7 @@ TEST("menu: the host's Players page removes, bans and unbans; a friend's does no
 	REQUIRE(unban);
 	CHECK(unban->kind == Command::Kind::kUnban);
 	CHECK(unban->id == 0x52u);
-	(void)model.SessionChanged();
+	(void)model.SessionChanged(world.now);
 	CHECK(model.At() == Page::kMain);
 }
 
@@ -771,7 +775,15 @@ TEST("menu: removing and banning ask first, with No under the player's finger, a
 		CHECK(view.body.find("Serana") != std::string::npos);
 		CHECK(view.body.find('{') == std::string::npos);
 		CHECK((view.body.find(Text::Get("menu.bans")) != std::string::npos) == (what == "ban"));
-		// Another Enter is a No, and nobody goes.
+		// The second press of two is no answer; a later one is a No, and nobody goes.
+		for (const auto passed : { std::chrono::milliseconds{ 0 }, MenuModel::SETTLE - std::chrono::milliseconds{ 1 } }) {
+			auto soon = world;
+			soon.now += passed;
+			CHECK(!model.Press(Key::kSelect, soon));
+			CHECK(!model.Click(1, soon));
+			CHECK(model.At() == Page::kSure);
+		}
+		world.now += MenuModel::SETTLE;
 		CHECK(!model.Press(Key::kSelect, world));
 		CHECK(model.At() == Page::kPlayer);
 		// Yes answers half a second after the page came, to a click and to Enter.
@@ -814,7 +826,7 @@ TEST("menu: removing and banning ask first, with No under the player's finger, a
 		CHECK(gone.rows[0].id == "back");
 		CHECK(gone.body.empty());
 		model = asked;
-		(void)model.SessionChanged();
+		(void)model.SessionChanged(world.now);
 		CHECK(model.At() == Page::kMain);
 	}
 }
@@ -840,9 +852,9 @@ TEST("menu: the questions before removing and banning name the player and fit th
 			const auto& text = texts[key];
 			CHECK(text.find("{name}") != std::string::npos);
 			CHECK((text.find("{bans}") != std::string::npos) == (key == "menu.ban.ask"));
-			// As wide as the letters are, a sign of Chinese or Japanese for two; the placeholders for a name of 24 letters and
-			// the page's own. About 75 fit a line of the page.
-			std::size_t wide = 24 + texts["menu.bans"].size();
+			// As wide as the letters are, a sign of Chinese or Japanese for two; the placeholders for the longest name and the
+			// page's own. About 75 fit a line of the page.
+			std::size_t wide = Name::MAX_CHARACTERS + texts["menu.bans"].size();
 			for (const char c : text) {
 				const auto byte = static_cast<unsigned char>(c);
 				wide += byte >= 0xE3 ? 2 : (byte & 0xC0) == 0x80 ? 0 : 1;
@@ -851,6 +863,49 @@ TEST("menu: the questions before removing and banning name the player and fit th
 		}
 	}
 	CHECK(languages == 14u);
+}
+
+TEST("menu: each Spanish has one word of its own for a ban")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto spain = SourceTree::Read(*root / "dist" / "lang" / "es.txt");
+	const auto mexico = SourceTree::Read(*root / "dist" / "lang" / "es-mx.txt");
+	CHECK(spain.find("quitar el veto") != std::string::npos);
+	CHECK(spain.find("bloque") == std::string::npos);
+	CHECK(mexico.find("quitar el bloqueo") != std::string::npos);
+	CHECK(mexico.find("veto") == std::string::npos);
+}
+
+TEST("menu: a session that ends under a page leaves the first page deaf to the key that was meant for it")
+{
+	for (const bool click : { false, true }) {
+		Model model;
+		auto  world = Playing();
+		world.now += std::chrono::hours{ 1 };
+		world.role = Role::kHost;
+		world.welcomed = true;
+		world.others = { { 4, "Serana" } };
+		(void)Select(model, world, "players");
+		REQUIRE(model.At() == Page::kPlayers);
+		world.now += MenuModel::SETTLE;
+		(void)model.Show(world);
+		world.role = Role::kNone;
+		world.welcomed = false;
+		world.others.clear();
+		(void)model.SessionChanged(world.now);
+		REQUIRE(model.At() == Page::kMain);
+		REQUIRE(GoTo(model, world, "host"));
+		const auto at = model.Show(world).focus;
+		const auto press = [&] { return click ? model.Click(at, world) : model.Press(Key::kSelect, world); };
+		CHECK(!press());
+		world.now += MenuModel::SETTLE - std::chrono::milliseconds{ 1 };
+		CHECK(!press());
+		CHECK(model.At() == Page::kMain);
+		world.now += std::chrono::milliseconds{ 1 };
+		const auto went = press();
+		CHECK((went || model.At() != Page::kMain));
+	}
 }
 
 TEST("menu: the host answers each player who wants to join, and sees who vouches for them")
@@ -902,7 +957,7 @@ TEST("menu: the host answers each player who wants to join, and sees who vouches
 	world.requests.clear();
 	CHECK(model.Show(world).rows.size() == 1u);  // she gave up too: nothing but the way back
 	CHECK(model.Show(world).body.empty());
-	(void)model.SessionChanged();
+	(void)model.SessionChanged(world.now);
 	CHECK(model.At() == Page::kMain);
 }
 

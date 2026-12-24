@@ -779,12 +779,12 @@ TEST("chat page: a session that ends takes it and the players' page along")
 	Model      model;
 	const auto world = InSession();
 	model.OpenChat();
-	CHECK(model.SessionChanged() == Command{ Command::Kind::kClose });
+	CHECK(model.SessionChanged(world.now) == Command{ Command::Kind::kClose });
 	model.Open();
 	while (model.Show(world).rows.at(model.Show(world).focus).id != "players") {
 		(void)model.Press(Key::kDown, world);
 	}
 	(void)model.Press(Key::kSelect, world);
-	CHECK(!model.SessionChanged());
+	CHECK(!model.SessionChanged(world.now));
 	CHECK(model.At() == Page::kMain);
 }

@@ -884,7 +884,7 @@ namespace Menu
 
 		const bool inSession = Session::Active();
 		if (std::exchange(wasInSession, inSession) != inSession) {
-			if (const auto command = model.SessionChanged()) {
+			if (const auto command = model.SessionChanged(now)) {
 				Do(*command, now);
 			}
 		}
