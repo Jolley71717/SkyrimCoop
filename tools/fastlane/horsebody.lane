@@ -47,13 +47,28 @@ need game
 wait until game 'the copy $AGAIN of player .* (taken away|was gone from our world already) \(deleted in its runner.s game' 130 -- its friend's game deleted it
 stop bot:friend
 
+# Its friend leaves, and a save is written beside it: nobody runs it any more, and it is there again with what it held.
 step save
 need game
 bot second --relative 1 --at 0,200,0 --speed 0 --seconds 120 --do 2:spawn:68D6E;10:died:spawn
 wait until game 'the copy [0-9A-F]{8} of player [0-9]+.s spawn [0-9A-F]{8} lies dead here' 30
+log LAST game 'spawn [0-9A-F]{8} shown by a copy ([0-9A-F]{8})'
+dev loot put $LAST 3ADA4 2
+expect reply '^put 2'
+wait 1
+stop bot:second
+wait until game 'Players: player [0-9]+ left' 20 -- its friend is gone
+wait 6 -- and its last word is old
+expect engine $LAST dead == 1 -- it lies there all the same (engine state)
 dev console save SkyrimCoopLaneHorse
 wait until game 'the body of player [0-9]+.s spawn [0-9A-F]{8} placed again where it lay' 20
-wait 3
+log SAVED game 'spawn [0-9A-F]{8} shown by a copy ([0-9A-F]{8})'
+expect engine $SAVED 3d == 1 10 -- drawn
+expect engine $SAVED dead == 1 10 -- a body (engine state)
+wait 12 -- it stays, with nobody to run it
+expect engine $SAVED dead == 1
+dev loot inv $SAVED
+expect reply ' 0003ADA4:2:' -- with what it held (engine inventory)
 
 step load
 need game
@@ -63,4 +78,3 @@ expect engine 14 3d == 1 60
 wait until game 'Loot: asked the session for its moves' 20 -- the loaded world is in the session
 wait 12
 expect game none 'placed again where it lay' -- no body, which would lie there full
-stop bot:second

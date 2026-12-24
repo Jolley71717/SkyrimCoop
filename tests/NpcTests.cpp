@@ -1041,15 +1041,43 @@ TEST("npc rules: a spawn's copy lying dead near our player is kept as long as it
 	CHECK(!KeepsSpawnBody(true, std::nullopt));            // another space
 }
 
-TEST("npc rules: a body our player went away from is owed while its runner has it; one that went beside them, or is gone there, is not")
+TEST("npc rules: a body our player went away from is owed, whoever runs it, until its spawner's game deleted it; one that went beside them is not")
 {
 	using namespace NpcRules;
 	CHECK(OwesBody(true, true, false, MIRROR_WITHIN + 1.0f));
 	CHECK(OwesBody(true, true, false, std::nullopt));    // through a door
 	CHECK(!OwesBody(true, true, false, 1000.0f));        // the game took it before our player's eyes: a dead summon dissolved
 	CHECK(!OwesBody(false, true, false, std::nullopt));  // it was not dead
-	CHECK(!OwesBody(true, false, false, std::nullopt));  // its runner let go of it
+	CHECK(!OwesBody(true, false, false, std::nullopt));  // ours, or one of the load order nobody runs: our world has its own
 	CHECK(!OwesBody(true, true, true, std::nullopt));    // its runner's engine deleted it
+}
+
+TEST("npc rules: a friend's body nobody runs any more is kept, through a save and our player's way back, until it is deleted or never dies here")
+{
+	// Its friend had left the session, or gone away from it, as a save was written beside it: it did not come back, and its loot was gone.
+	using namespace NpcRules;
+	CHECK(KeepsUnrunBody(false, true, false, 1h, 0));                   // owed: however long
+	CHECK(KeepsUnrunBody(false, false, true, 0ms, 0));                  // placed again, not dead yet
+	CHECK(!KeepsUnrunBody(false, false, true, BODY_BACK_WAIT, 0));      // its kill never came: no living one of nobody's
+	CHECK(!KeepsUnrunBody(false, false, false, 0ms, 0));                // no body: a summon goes as its friend leaves
+	CHECK(!KeepsUnrunBody(true, true, false, 1h, 0));                   // its spawner's engine deleted it
+	CHECK(!KeepsUnrunBody(true, false, true, 0ms, 0));
+	CHECK(KeepsUnrunBody(false, true, false, 1h, MAX_UNRUN_BODIES - 1));
+	CHECK(!KeepsUnrunBody(false, true, false, 1h, MAX_UNRUN_BODIES));
+	CHECK(!CopyGoes(true, false, false, KeepsUnrunBody(false, true, false, 1h, 0)));
+	CHECK(CopyGoes(true, false, true, KeepsUnrunBody(true, true, false, 1h, 0)));
+}
+
+TEST("npc rules: a body owed is never placed as a living one off the last state before its death")
+{
+	// The state stays good for five seconds: one back, or a save, that soon placed it with its scripts, whose second death it was.
+	using namespace NpcRules;
+	CHECK(!PlacesLiving(true, true, true));
+	CHECK(PlacesLiving(true, true, false));   // raised in its runner's game
+	CHECK(PlacesLiving(true, false, true));   // no body was here: placed, and killed by its runner's word
+	CHECK(PlacesLiving(true, false, false));
+	CHECK(!PlacesLiving(false, false, false));
+	CHECK(!PlacesLiving(false, true, false));
 }
 
 TEST("npc rules: a body owed is placed once our player is near it and its ground is there, a step nearer than it goes at")

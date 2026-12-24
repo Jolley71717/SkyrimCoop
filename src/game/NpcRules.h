@@ -910,12 +910,27 @@ namespace NpcRules
 	}
 
 	// Whether a body that is no longer here, or goes now, is owed: placed again where it lay (PlacesBody) as our player comes
-	// back, for its runner has it still (a_othersRun, a_gone as above). Only one our player went away from: one that went from
-	// beside them the game itself took (a dead summon dissolved, before its runner's word of its end came).
-	[[nodiscard]] constexpr bool OwesBody(bool a_wasDead, bool a_othersRun, bool a_gone, std::optional<float> a_fromOurPlayer)
+	// back, until its spawner's game says it is gone (a_gone, as above). Its runner may have let go of it or left the session
+	// meanwhile (a_theirs: a friend's spawn whoever runs it, or one of the load order a friend runs): what it carries is still to be
+	// had, and nobody else shows it. Only one our player went away from: one that went from beside them the game itself took
+	// (a dead summon dissolved, before its runner's word of its end came).
+	[[nodiscard]] constexpr bool OwesBody(bool a_wasDead, bool a_theirs, bool a_gone, std::optional<float> a_fromOurPlayer)
 	{
-		return a_wasDead && a_othersRun && !a_gone && !NearBody(a_fromOurPlayer);
+		return a_wasDead && a_theirs && !a_gone && !NearBody(a_fromOurPlayer);
 	}
+
+	// Whether what is kept of a friend's spawn that nobody runs any more stays, though its copy is not here: its body is owed
+	// (a_owed), or was placed a_placedFor ago and is not dead yet (a_comingBack). a_others: how many are kept so already.
+	inline constexpr std::size_t MAX_UNRUN_BODIES = 64;  // as many as the loot of such bodies is held for (LootRules::SpawnBook)
+	[[nodiscard]] constexpr bool KeepsUnrunBody(bool a_gone, bool a_owed, bool a_comingBack, Clock::duration a_placedFor, std::size_t a_others)
+	{
+		return !a_gone && (a_owed || (a_comingBack && a_placedFor < BODY_BACK_WAIT)) && a_others < MAX_UNRUN_BODIES;
+	}
+
+	// Whether a spawn's copy is placed at its runner's last state (a_mirrored), alive and with its scripts. Not one whose body is
+	// owed: that state is up to StateBuffer::STALE_AFTER old and from before its death, and its scripts had that death already.
+	// a_runnerDead: its runner's last word has it dead (raised since: it says it lives, and is placed as any).
+	[[nodiscard]] constexpr bool PlacesLiving(bool a_mirrored, bool a_owed, bool a_runnerDead) { return a_mirrored && !(a_owed && a_runnerDead); }
 
 	// A body owed (after a save, or our player's way back) is placed once our player is near it and the ground under it
 	// is there: placed far off it would be taken away again at the next tick, and one in a cell not loaded falls through it.

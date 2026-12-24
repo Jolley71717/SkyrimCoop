@@ -2346,7 +2346,8 @@ namespace NpcSync
 			if (const auto target = Conversations::TalkTarget(); target != 0) {
 				talkingWith = RE::TESForm::LookupByID<RE::Actor>(target);
 			}
-			const auto cutShort = LootSync::BodiesCutShort();  // its lock first, never under copyLock
+			std::size_t unrunBodies = 0;  // friends' spawns nobody runs, kept for their bodies (NpcRules::KeepsUnrunBody)
+			const auto  cutShort = LootSync::BodiesCutShort();  // its lock first, never under copyLock
 			{
 				std::scoped_lock l{ copyLock };
 				TendStanding(a_now);
@@ -2355,6 +2356,7 @@ namespace NpcSync
 					const auto owner = owners.find(key);
 					const bool nobody = owner == owners.end();
 					const bool othersRun = !nobody && owner->second != ourId;
+					const bool theirs = othersRun || (nobody && key.IsSpawn());  // whose body may be owed (NpcRules::OwesBody)
 					copy.othersRun = othersRun;
 					copy.buffer.Frame(a_now);
 					const auto sample = copy.buffer.Sample(a_now);
@@ -2396,10 +2398,10 @@ namespace NpcSync
 							// Kept while our player's container menu shows it, however long (finding F3 of the TLA+ specs).
 							keepBody = NpcRules::KeepsSpawnBody(true, fromUs, LootSync::MenuShows(copy.actorId), copy.gone);
 							// Owed if it goes below, our player far from it.
-							copy.bodyAt = !keepBody && copy.spawned && NpcRules::OwesBody(true, othersRun, copy.OldBody(), fromUs) ? copy.bodyLies : std::nullopt;
+							copy.bodyAt = !keepBody && copy.spawned && NpcRules::OwesBody(true, theirs, copy.OldBody(), fromUs) ? copy.bodyLies : std::nullopt;
 						} else if (!held || held->GetFormID() != copy.actorId || held->IsDeleted()) {
 							// Gone from our world, its cell let go of behind our player: they come back to it.
-							if (copy.bodyLies && NpcRules::OwesBody(true, othersRun, copy.OldBody(), FromUs(copy.bodyLies, a_here))) {
+							if (copy.bodyLies && NpcRules::OwesBody(true, theirs, copy.OldBody(), FromUs(copy.bodyLies, a_here))) {
 								copy.bodyAt = copy.bodyLies;
 							}
 							copy.bodyLies.reset();
@@ -2432,7 +2434,8 @@ namespace NpcSync
 							const auto letGo = MadeRules::OnLetGo({ .placed = copy.spawned,
 								.twin = copy.twin,
 								.known = their != theirMade.end() && !their->second.source.Gone() && !copy.OldBody(),
-								.there = there });
+								.there = there,
+								.body = copy.bodyBack || (held && held->IsDead()) });
 							if (letGo != MadeRules::LetGo::kTakeAway) {
 								if (held) {
 									copyByActor.erase(held.get());
@@ -2460,7 +2463,9 @@ namespace NpcSync
 							}
 						}
 						const bool fresh = !copy.buffer.snapshots.empty() && a_now - copy.buffer.snapshots.back().stamp < FORGET_COPY;
-						if (NpcRules::CopyGoes(nobody, fresh, copy.gone, keepBody)) {
+						const bool owed = nobody && key.IsSpawn() && NpcRules::KeepsUnrunBody(copy.OldBody(), copy.bodyAt.has_value(), copy.bodyBack, a_now - copy.placedAt, unrunBodies);
+						unrunBodies += owed ? 1 : 0;
+						if (NpcRules::CopyGoes(nobody, fresh, copy.gone, keepBody || owed)) {
 							const auto held = copy.handle.get();
 							TakeAwaySpawn(key, copy, copy.gone ? "deleted in its runner's game" : nobody ? "nobody runs it" : "run here now");
 							if (held) {
@@ -2563,9 +2568,9 @@ namespace NpcSync
 					copy.mode = mode;
 					if (key.IsSpawn() ? !copy.twin : copy.spawned || !actor) {
 						// A spawn's copy is there only while it is mirrored: left to its own AI, another game's summon
-						// would be nobody's here. A made NPC's body stays (its runner sends no states of a body) until its
-						// maker lets it go, then it is ours (MadeRules::OnLetGo).
-						const bool want = mode == NpcRules::Mode::kMirror && copy.base != 0;
+						// would be nobody's here. A made NPC's body stays (its runner sends no states of a body).
+						const auto told = health.find(key);
+						const bool want = NpcRules::PlacesLiving(mode == NpcRules::Mode::kMirror && copy.base != 0, copy.bodyAt.has_value(), told != health.end() && told->second.RunnerDead());
 						const bool body = actor && actor->IsDead() && theirMade.contains(key);
 						if (want) {
 							copy.bodyAt.reset();
@@ -3567,8 +3572,10 @@ namespace NpcSync
 				std::scoped_lock l{ copyLock };
 				for (const auto& [key, copy] : copies) {
 					const auto owner = owners.find(key);
-					if (copy.actorId != 0 && !copy.OldBody() && owner != owners.end() && owner->second != ourId) {
-						shown.push_back({ key, copy.handle, copy.actorId, owner->second, NpcRules::HoldsDeath(copy.crashAt, copy.flyingAt, a_now) });
+					// (A body placed again that nobody runs any more too: its last runner's word kills it.)
+					const auto runner = owner != owners.end() ? owner->second : 0;
+					if (copy.actorId != 0 && !copy.OldBody() && runner != ourId && (runner != 0 || copy.bodyBack)) {
+						shown.push_back({ key, copy.handle, copy.actorId, runner, NpcRules::HoldsDeath(copy.crashAt, copy.flyingAt, a_now) });
 					}
 				}
 			}
@@ -4729,7 +4736,7 @@ namespace NpcSync
 			std::size_t      twins = 0;
 			for (auto& [key, copy] : copies) {
 				if (copy.spawned && copy.actorId != 0) {
-					if (const auto body = copy.handle.get(); body && body->GetFormID() == copy.actorId && !body->IsDeleted() && body->IsDead()) {
+					if (const auto body = copy.handle.get(); body && body->GetFormID() == copy.actorId && !body->IsDeleted() && (body->IsDead() || copy.bodyBack)) {
 						copy.bodyAt = Read(body.get());
 					}
 					TakeAwaySpawn(key, copy, copy.bodyAt ? "a save is written; its body placed again after it" : "a save is written");
