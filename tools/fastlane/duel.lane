@@ -142,7 +142,8 @@ wait until game 'Downed: our player is down in a duel' 5
 wait until game 'Duels: [1-9][0-9]* effect.s. of stand-in [0-9A-F]{8} on our player ended' 3 -- the paralysis goes with the duel
 wait until game 'Downed: our player gets up by themselves' 8
 wait until game 'Downed: our player is up again' 15 -- on their feet
-expect engine 14 paralyzed == 0 2 -- and free to move (engine state)
+expect engine 14 paralyzed == 0 2 -- not paralysed any more (engine state)
+expect engine 14 knock == 0 10 -- and up off the ground
 dev console player.restoreav health 1000
 expect engine 14 health >= 999 3
 
