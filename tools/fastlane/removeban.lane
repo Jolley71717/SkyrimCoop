@@ -57,6 +57,7 @@ expect reply 'page=player focus=ban '
 dev menu press select
 wait until bot:again 'banned by the host' 5
 expect exit bot:again 3
+wait until game 'Players: player $AGAIN left' 10
 wait 1
 dev menu close
 set CODE 'session bans' '^bans ([0-9A-Za-z~-]+)/[0-9]{4}-[^ ]*$' -- on the list, by code and day, and alone there
@@ -106,6 +107,7 @@ step clean
 need game
 dev menu close
 dev session unban $CODE -- 'no such ban' when the menu lifted it; a red run leaves none behind either
+expect reply '^(asked|error: no such ban)$' -- either way it is gone
 wait 1
 dev session bans
 expect reply '^bans none$'
