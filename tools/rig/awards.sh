@@ -50,7 +50,9 @@ awards_check() {
 	return 0
 }
 
-if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
+# AWARDS_SELFTEST: env.sh, which the self-test sources, sources this file again, by the same name when it was run by its full path
+if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ] && [ -z "${AWARDS_SELFTEST:-}" ]; then
+	AWARDS_SELFTEST=1
 	export VM_SSH=selftest-no-vm SKYRIMCOOP_STAGE=${SKYRIMCOOP_STAGE:-$(mktemp -d)}
 	here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 	bad=0; d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
