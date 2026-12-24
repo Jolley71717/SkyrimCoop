@@ -50,6 +50,11 @@ namespace RollRules
 		bool          newZone = false;  // this game is the first to meet the zone, as far as it knows: said to the session
 	};
 
+	// Whether an NPC the list is asked for was met before, by the engine's own note: the last-seen mark, written as it goes out
+	// of high process or its cell goes, and held at 0 while it is in high process (near the player, a body too: a script may
+	// reset one there). One never met has no mark, and is not in high process yet as its cell first comes in.
+	[[nodiscard]] constexpr bool Met(std::uint32_t a_lastSeen, bool a_high) { return a_lastSeen != 0 || a_high; }
+
 	class Book
 	{
 	public:
@@ -104,8 +109,10 @@ namespace RollRules
 		[[nodiscard]] std::size_t   ZoneCount() const { return zones.size(); }
 		[[nodiscard]] std::size_t   RollCount() const { return rolls.size(); }
 
-		// a_key: the reference's name in every game (SharedRoll::StableKey). None when nothing is rolled for the session.
-		std::optional<Plan> For(std::uint32_t a_ref, std::uint64_t a_key, const ZoneHere& a_zone, const Settings& a_settings)
+		// a_key: the reference's name in every game (SharedRoll::StableKey). a_met: it was here with its cell before (Met); one that
+		// never was is rolled again as its cell first comes in, and is still in the same life. None when nothing is rolled for the
+		// session.
+		std::optional<Plan> For(std::uint32_t a_ref, std::uint64_t a_key, const ZoneHere& a_zone, const Settings& a_settings, bool a_met = true)
 		{
 			if (!On()) {
 				return std::nullopt;
@@ -114,8 +121,8 @@ namespace RollRules
 			if (const auto said = rolls.find(a_ref); said != rolls.end()) {
 				plan.life = said->second.life;
 				plan.pick = said->second.pick;
-				if ((said->second.flags & Protocol::kRollDead) != 0 && Lived(a_ref, plan.life)) {
-					++plan.life;  // it lived and died here, and its cell brings it back: another life
+				if (a_met && (said->second.flags & Protocol::kRollDead) != 0 && Lived(a_ref, plan.life)) {
+					++plan.life;  // it was met and died, and its cell brings it back: another life
 					plan.pick = 0;
 				}
 			}
