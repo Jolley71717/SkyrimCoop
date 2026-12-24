@@ -116,8 +116,8 @@ namespace RaceMenu
 			virtual void Slot16() = 0;
 			virtual void Slot17() = 0;
 			virtual void Slot18() = 0;
-			virtual bool Remove(RE::TESObjectREFR* a_ref, bool a_first, bool a_female, const char* a_node, const char* a_maker) = 0;  // 19
-			virtual void Slot20() = 0;
+			virtual bool Remove(RE::TESObjectREFR* a_ref, bool a_first, bool a_female, const char* a_node, const char* a_maker) = 0;  // 19: the bone's name stays with it
+			virtual void RemoveAll(RE::TESObjectREFR* a_ref) = 0;  // 20: every bone's of that actor, the names too
 			virtual void Slot21() = 0;
 			virtual void Apply(RE::TESObjectREFR* a_ref) = 0;                                              // 22: every bone's
 			virtual void Visit(RE::TESObjectREFR* a_ref, bool a_first, bool a_female, Visitor& a_visitor) = 0;  // 23
@@ -951,11 +951,46 @@ namespace RaceMenu
 
 	void Forget(RE::Actor* a_actor)
 	{
-		const auto it = a_actor ? given.find(a_actor->GetFormID()) : given.end();
-		if (it != given.end()) {
+		if (!a_actor || a_actor->IsPlayerRef()) {
+			return;
+		}
+		if (const auto it = given.find(a_actor->GetFormID()); it != given.end()) {
 			TakeBack(a_actor, it->second);
 			given.erase(it);
 		}
+		// And what is left with it, a bone's bare name or what another mod or its armour set. RaceMenu 0.5.0.0 crashes as the
+		// process ends (skee64+2EF0BA) when it still keeps a name for any actor: its table of names goes before those lists.
+		if (body) {
+			body->ClearAll(a_actor);
+		}
+		if (overrides) {
+			overrides->RemoveNodes(a_actor);
+			overrides->RemoveSkins(a_actor);
+		}
+		if (bones) {
+			bones->RemoveAll(a_actor);
+		}
+	}
+
+	void AtQuit(std::span<const std::pair<std::uint32_t, RE::NiPointer<RE::Actor>>> a_standIns)
+	{
+		if (!Here()) {
+			return;
+		}
+		const auto held = [&] {
+			std::size_t count = 0;
+			for (const auto& [player, actor] : a_standIns) {
+				std::size_t left = 0;
+				const auto  pictures = ReadOverlays(actor.get(), left);
+				count += (body ? Read(actor.get()).size() : 0) + (pictures ? pictures->size() : 0) + left + (bones ? ReadAllBones(actor.get()).size() : 0);
+			}
+			return count;
+		};
+		const auto before = held();
+		for (const auto& [player, actor] : a_standIns) {
+			Forget(actor.get());
+		}
+		logs::info("Quit: RaceMenu kept {} looks of {} stand-ins, {} after they were taken back", before, a_standIns.size(), held());
 	}
 
 	void BeforeSave()

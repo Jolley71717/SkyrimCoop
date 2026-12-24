@@ -1089,7 +1089,9 @@ try {
 	# After what the lane itself saved is known, and with the bots still in: most players leave with their friends there.
 	if ($quitSays -and -not $Quit) { Say 'SKIP' 'the game ends well' 'this lane is about the quit: play it with -Quit' }
 	if ($Quit -and -not $gameUp) { Say 'SKIP' 'the game ends well' 'no game' }
-	if ($Quit -and $gameUp -and -not $counts.FAIL -and -not $sceneLost) {
+	# A quit the lane set the scene for says nothing when that scene was not there.
+	if ($Quit -and $quitSays -and $notJudged) { Say 'SKIP' 'the game ends well' 'not judged: the lane did not get to where its quit means something' }
+	elseif ($Quit -and $gameUp -and -not $counts.FAIL -and -not $sceneLost) {
 		$why = Get-QuitFault $f $quitSays
 		if ($why) { Say 'FAIL' 'the game ends well' $why } else { Say 'PASS' 'the game ends well' "gone, SKSE wrote of no crash, $(if ((Field $f 'role') -eq 'none') { 'NO SESSION was left to end: the goodbye is not tested' } else { 'and its session ended first' })" }
 		if ($script:gameGone) { $joined = $false; $script:switchesWere = $null; $script:scaleWas = '' }  # nothing left to put back
