@@ -90,6 +90,35 @@ namespace RideRules
 		return "?";
 	}
 
+	// Whether a stand-in shows its weapon, spells or fists out: as its player has them, but away while the engine gets
+	// it on. The mount package's own step (+704C70, ID 39637, its procedure 0x16; SE +6707F0, ID 38638) puts no rider on a
+	// horse whose weapon state is kDrawn or past it: it calls DrawWeaponMagicHands(false) and waits for the weapon to be away.
+	// A player may draw in the saddle, so a stand-in made while its friend rides so (one who joins, loads or comes near) had
+	// its sword out before it got on; the engine's sheathe was turned away for it (StandInRules::HoldsOffSheathe), and it
+	// stood by the horse until its rounds were given up (seen on 0.3.0 and 0.3.1: three rounds, never on). Out again once it sits.
+	[[nodiscard]] constexpr bool ShowsDrawn(bool a_drawn, bool a_gettingOn) { return a_drawn && !a_gettingOn; }
+
+	// The climb of a rider the engine has on its mount: while the engine says it still gets on, and CLIMB_MAX at most, so a
+	// flag the engine never clears does not keep its weapon away for the whole ride.
+	inline constexpr auto CLIMB_MAX = 10s;
+
+	class Climb
+	{
+	public:
+		bool Step(bool a_seated, bool a_busy, Clock::time_point a_now)
+		{
+			if (!a_seated || !a_busy) {
+				since.reset();
+				return false;
+			}
+			since = since.value_or(a_now);
+			return a_now - *since < CLIMB_MAX;
+		}
+
+	private:
+		std::optional<Clock::time_point> since;
+	};
+
 	// One rider's seat: what to do each tick to have it where its player or runner says it is.
 	//
 	// Boarding: wanted on a mount here, not on it yet, and a round of tries under way or the engine getting it on or off.
@@ -339,6 +368,10 @@ namespace RideRules
 		std::optional<Clock::time_point> askedAt;
 		std::size_t                      tries = 0;
 	};
+
+	// Whether a rider that got off is forgotten: its graph is done with (GraphLeft::Do::kDone) and its weapon no longer
+	// watched since a reset (StandInRules::LostDraw), or it is on a mount again.
+	[[nodiscard]] constexpr bool ForgetGotOff(bool a_graphDone, bool a_weaponWatched, bool a_onMount) { return a_onMount || (a_graphDone && !a_weaponWatched); }
 
 	// An NPC's ride kept while its runner changes (HANDOVER_WAIT): a_stale, the ride was said by a game that does not run
 	// the NPC now (as this game was told). True while it is kept as it is (nothing tried on the rider); false once it is

@@ -365,6 +365,27 @@ wait until server 'server: player [0-9]+ left' 10
 	Test-Case 'no game: the bot and server checks pass, the game lines SKIP: PARTIAL, exit 3' @($basic) 3 @('FASTLANE: PARTIAL', 'PASS.*the bot is welcomed', 'PASS.*the server took it', 'SKIP', 'no game', 'PASS.*the bot ended well') @('  FAIL  ') $nothing
 	Test-Case '-NoGame with a game up: the same, asked for: exit 0' @($basic, '-NoGame') 0 @('FASTLANE: PARTIAL', 'PASS.*the bot is welcomed', 'SKIP', 'not looked for') @('  FAIL  ')
 
+	# tell: a bot with --live 1 does it as it comes; a line it can't read, a bot that has gone and one that does not listen fail.
+	$tell = Write-Lane 'tell' @"
+title a bot told what to do as the lane goes
+step one
+bot friend --live 1 --radius 0 --seconds 30
+wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+tell bot:friend goto 1000,2000,-50
+expect bot:friend has 'do goto 1000 2000 -50' -- it goes
+tell bot:friend quit
+expect exit bot:friend 0 -- it ended well
+step two
+tell bot:friend stand -- told once gone
+step three
+bot other --live 1 --radius 0 --seconds 30
+wait until bot:other 'welcomed as player ([0-9]+)' 15 -- the other is welcomed
+tell bot:other fly -- no such verb
+expect bot:other has 'welcomed' -- not run
+"@
+	Test-Case 'tell: done as it comes; a bot that has gone and a word it does not know: FAIL' @($tell, '-NoGame') 1 @('bot:friend> goto', 'PASS +it goes', 'PASS +it ended well', 'FAIL +told once gone: the bot is not there', 'FAIL +no such verb: refused ', '2 FAIL') @('PASS +not run')
+	Test-Case 'tell: a bot without --live 1 is refused' @((Write-Lane 'deaf' "title a bot that does not listen`nstep one`nbot b --seconds 3`nwait until bot:b 'welcomed' 9`ntell bot:b stand"), '-Check') 2 @('tell wants a line above that starts b with --live 1')
+
 	# A bot's getup with nothing to get up from is its exit code 6, so a lane can't pass on it; out of a knock and a seat it is 0.
 	$getup = Write-Lane 'getup' @"
 title a get-up that did nothing is said

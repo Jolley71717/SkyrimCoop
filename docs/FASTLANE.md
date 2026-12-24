@@ -196,6 +196,8 @@ Words of this runner's own:
 
 - `tell bot:<name> <verb ...>`: a line of the bot's script (`bot/Script.h`, no time before it), said as the lane gets there.
   The bot is started with `--live 1`; with `--relative 1` its points are offsets from where the player stood.
+  The lane goes on once the bot says it did it. Use it instead of `--do` when the friend's next step hangs on what the game shows:
+  a `--do` runs by the clock.
 - `expect exit bot:<name> 0` waits a minute at most. A friend whose `--seconds` may run longer than that when the lane is quick
   is started with `--live 1` and told `tell bot:<name> quit` first.
 - `plant names [a player's name ...]`: the real names and numbers of this PC (the Windows user and folder, the computer, the
@@ -250,6 +252,9 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `swim` | anywhere: it goes to the river by `RiverwoodBridge` | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged`; not refused by the engine; then a friend that walks in, swims and climbs out |
 | `dive` | anywhere: it goes to the river by `RiverwoodBridge` | a friend who treads water, dives and comes up, looked at: `bodyRise` upright, lying, upright; one who leaves the water for half a second lies forward again after; one behind our camera reads `unseen`; a cow in the water is asked to swim once and not counted as refused (`swimNone`) |
 | `ride` | anywhere outdoors: it goes to `walk`'s place, no horse needed | `ride base` and the console make a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |
+| `ridekneel` | anywhere outdoors: it goes to `walk`'s place, no horse needed | a friend who gets off while still climbing on, then goes down: on foot again by a reset (`bIsRiding`), kneels and gets up, has the sword it drew during the climb out and swings it; after a whole ride nothing is reset; the horse stays on the ground |
+| `ridedrawn` | as `ridekneel` | a friend who already rides with a sword out as somebody comes to it (joining, riding here from afar, or a horse known late): their stand-in gets on, has the sword out in the saddle, follows it away and out again, and keeps it on getting off |
+| `ridehands` | as `ridekneel` | a friend who draws a bow, a spell in each hand or their fists as they get off mid-climb: their stand-in has them out after the reset; the game's log says what the graph read for each |
 | `reconnect` | anywhere in the world | the line to the server is cut for half a minute and comes back: our game goes back in by itself as the same player, the friend is drawn once; cut again and left, it does not |
 | `outage` | anywhere; the lane jumps to Riften | the line is cut: an item our player drops into the dead line, one dropped while out and a loose thing taken while out are all told to the friend after the return, once each, a sword picked up again before is not; cut again: a plant harvested meanwhile is told, and a save made while out, loaded after the return, leaves its dagger in our world once; cut again and the server started anew: our game does not go in, and what our player took is told to nobody |
 | `reconnectdeath` | anywhere quiet | our player dies while the way to the host is tried again: by the game's own death and load, with the line back before that load, and by a down that bleeds out alone; back in once, one of us and up to the friend; a down still waiting as we come back is told again and helped |

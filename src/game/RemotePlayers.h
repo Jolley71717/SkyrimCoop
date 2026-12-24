@@ -153,6 +153,8 @@ namespace RemotePlayers
 	// that still wants to draw or put away is told again: its friend's wish (a_friendDrawn, a stand-in) or the wish it
 	// has (a copy; StandInRules::FinishWish). True when it was.
 	bool FinishDraw(RE::Actor* a_actor, std::optional<bool> a_friendDrawn = std::nullopt);
+	// Whether a stand-in's friend has the weapon, spells or fists out, as it is shown (any thread); none for any other actor.
+	[[nodiscard]] std::optional<bool> FriendDrawn(RE::FormID a_id);
 	// An actor this game placed (a copy of a spawn), or one a stand-in or a copy made here (NpcSync: a summon), goes out of
 	// the world as a stand-in does: disabled, then deleted
 	// (Retire.h), its AI off meanwhile, taken out before a save and named in the co-save until it is gone.

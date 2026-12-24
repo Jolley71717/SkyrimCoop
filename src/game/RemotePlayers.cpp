@@ -1429,7 +1429,12 @@ namespace RemotePlayers
 					player->second.waiting.clear();
 				}
 			}
+			const bool gettingOn = !a_events.empty() && Riding::GettingOn(a_actor);
 			for (const auto& event : a_events) {
+				if (StandInRules::LeavesOut(event.name, gettingOn)) {
+					logs::info("Players: player {}'s stand-in {:08X} gets on a horse: its friend's {} is left out", a_player, a_actor->GetFormID(), event.name);
+					continue;
+				}
 				todo.emplace_back(event, now);
 			}
 			if (todo.empty() && waited.empty()) {
@@ -2012,8 +2017,9 @@ namespace RemotePlayers
 				Compare(a_this, playerId, Gait::MayCorrect(doing));
 			}
 			// A draw or a sheathe its graph turned away is asked again, as the game's own update would, with its friend's
-			// wish (FinishDraw).
-			if (sample && RemotePlayers::FinishDraw(a_this, (sample->state.flags & Protocol::kWeaponDrawn) != 0)) {
+			// wish (FinishDraw); away while it gets on a horse.
+			const bool drawn = sample && RideRules::ShowsDrawn((sample->state.flags & Protocol::kWeaponDrawn) != 0, Riding::GettingOn(a_this));
+			if (sample && RemotePlayers::FinishDraw(a_this, drawn)) {
 				std::scoped_lock l{ lock };
 				if (const auto player = players.find(playerId); player != players.end() && player->second.standInId == a_this->GetFormID()) {
 					++player->second.drawsFinished;
@@ -2022,7 +2028,7 @@ namespace RemotePlayers
 			if (sample) {
 				RemotePlayers::TraceState(a_this);
 				std::scoped_lock held{ drawnLock };
-				drawnIds.Shown(a_this->GetFormID(), (sample->state.flags & Protocol::kWeaponDrawn) != 0);
+				drawnIds.Shown(a_this->GetFormID(), drawn);
 			}
 		}
 
@@ -2950,7 +2956,7 @@ namespace RemotePlayers
 			if (!weapon) {
 				return;
 			}
-			const bool wanted = (a_state.flags & Protocol::kWeaponDrawn) != 0;
+			const bool wanted = RideRules::ShowsDrawn((a_state.flags & Protocol::kWeaponDrawn) != 0, Riding::GettingOn(a_actor));
 			const bool ready = a_remote.dressed && a_remote.checked && a_actor->Is3DLoaded();
 			// An equip whose hands' models stay pending holds every draw back (StandInRules::EquipNudge): finished the
 			// game's own way.
@@ -3857,6 +3863,15 @@ namespace RemotePlayers
 		}
 		a_actor->DrawWeaponMagicHands(*again);
 		return true;
+	}
+
+	std::optional<bool> FriendDrawn(RE::FormID a_id)
+	{
+		if (!IsStandInId(a_id)) {
+			return std::nullopt;
+		}
+		std::scoped_lock l{ drawnLock };
+		return drawnIds.Has(a_id);
 	}
 
 	void TraceEvent(RE::TESObjectREFR* a_ref, const char* a_event, bool a_taken)

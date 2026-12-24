@@ -583,6 +583,19 @@ TEST("bot script and flags: a trap's word, a claw door's puzzle, a chest's moves
 	CHECK(BotScript::FromFlag("--take", "1A66B:F", a) == R::kBad);
 }
 
+TEST("bot script: hold names what each hand has, the left empty when not said")
+{
+	using R = BotScript::FlagResult;
+	std::vector<BotScript::Action> a;
+	CHECK(BotScript::FromFlag("--do", "1:hold:3B562;2:hold:12FCD:12FCD;3:hold:0", a) == R::kAdded);
+	REQUIRE(a.size() == 3u);
+	CHECK(a[0].verb == BotScript::Verb::kHold && a[0].ref == 0x3B562u && a[0].item == 0u);
+	CHECK(a[1].ref == 0x12FCDu && a[1].item == 0x12FCDu);
+	CHECK(a[2].ref == 0u && a[2].item == 0u);
+	CHECK(BotScript::FromFlag("--do", "1:hold", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "1:hold:1:2:3", a) == R::kBad);
+}
+
 TEST("bot script: mirror takes a face anew, wear changes clothes")
 {
 	using V = BotScript::Verb;
