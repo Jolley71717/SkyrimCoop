@@ -1,7 +1,8 @@
 # A body our own player raises (docs/DESIGN.md, "Raised dead"): the friend's game hears that it is up, strikes it, and hears the fall;
-# our own save made while it is up is loaded alone last, and has her once, with all she carried. The friend's side: the lane raised.
+# our own save made while it is up is loaded alone, and has her once, with all she carried. Last a body the friend raises takes a plain
+# blow of ours beside a living man, which is no assault; one on that man is. The rest of the friend's side: the lane raised.
 #   tools\fastlane\fastlane.ps1 raisedown
-# About three minutes. It goes to its own cell (WarehouseBookshelves), kills one of a village and writes one save of its own
+# About five minutes. It goes to its own cell (WarehouseBookshelves), kills two of a village and writes one save of its own
 # (SkyrimCoopLaneRaisedOwn), and no other. Load a save after it.
 title a body our player raises is up and falls in the friend's game too, and our own save has it once
 
@@ -23,6 +24,11 @@ wait 1
 dev console 00013483.additem 3ADA4 55 -- set-up: something to know her bag by
 dev console 00013483.kill
 expect engine 00013483 life == 2 10
+dev console 00013486.moveto player 0 100 0
+wait 3
+expect engine 00013486 3d == 1 10
+dev console 00013486.kill -- set-up: the friend's, for the step struck
+expect engine 00013486 life == 2 10
 dev loot inv 00013483
 expect reply ' 0003ADA4:55:' -- set-up: it is in her bag
 
@@ -81,3 +87,61 @@ expect reply ' life=[24] ' -- up by the spell still on it, or a body: never aliv
 dev loot inv 00013483
 expect reply ' 0003ADA4:55:' -- with all it carried
 dev npcs list -- for the reader: no second one of her
+
+step struck
+need game
+dev console 00013483.disable -- set-up: ours may be up still, and would fight for our player
+dev session host
+expect reply '^hosting '
+wait 4
+dev console player.paycrimegold 0 0 000267EA -- set-up: no bounty in Whiterun's hold
+dev console player.additem 0001397E 1 -- set-up: a dagger
+dev console player.equipitem 0001397E
+wait 1
+dev pad stick l 0 0 100
+wait 1
+dev pad trigger r 1 150 -- set-up: draws it, or strikes the air when it is out already
+wait 3
+dev where
+expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- our player's dagger is out
+place 14 2314 1324 13348 270 -- set-up: our player, facing west along the hall
+dev console 00013491.setav speedmult 1 -- set-up: the bard, alive, who stays where he is put
+dev console 00013491.moveto player -150 100 0 -- to the side of the body, out of the blade's reach
+wait 3
+expect engine 00013491 3d == 1 10
+dev console 00013491.modav carryweight 1
+dev console 00013491.modav carryweight -1
+dev console 00013491.setangle z 124 -- he looks at our player
+bot striker --server 127.0.0.1:7780 --identity B0E3 --live 1 --x 2149 --y 1324 --z 13346 --radius 0 --face 90 --seconds 120 -- what it keeps stands 90 units east of it, an arm's length from our player
+wait until bot:striker 'welcomed as player [0-9]+' 15
+tell bot:striker raise 13486 0.9 -- up to stay: a body that falls takes the crime it saw with it
+tell bot:striker keep 13486 13479
+wait until game 'NPCs: 00013486, which player [0-9]+.s spell raised, stands here' 15
+expect engine 00013486 headUp > 60 15 -- on his feet
+expect engine 00013491 dead == 0 5 -- never without a witness
+dev crime
+expect reply '^bounty=0 ' -- set-up
+set SPARED 'crime' ' spared=([0-9]+)'
+set SAID 'crime' ' said=([0-9]+)'
+dev lookat 00013486 aim
+wait 5
+dev lookat stop
+dev pad trigger r 1 150 -- a plain blow of our player's
+wait until bot:striker 'player [0-9]+ hits 00013486 ' 5 -- it struck him
+dev crime
+expect reply ' spared=(${SPARED+1}|${SPARED+2}) ' -- the engine's alarm for the blow came, and was not raised
+wait 6 -- the bounty was there 0.7 s after such a blow before
+expect engine 00013486 life == 4 -- he is up still
+dev crime
+expect reply '^bounty=0 ' -- and our player is no criminal (engine)
+expect reply ' said=$SAID ' -- nor was one meanwhile, as the friends would have been told
+stop bot:striker
+dev console 00013491.moveto player -75 0 0
+dev console 00013491.setangle z 90
+wait 3
+dev crime assault 00013491 -- the engine's alarm for the same blow on the living man in that place
+expect reply '^assaulted='
+wait until game 'Crime: our player bounty in 000267EA' 20 -- is a crime: the check above can say yes
+dev crime
+expect reply '^bounty=[1-9]' -- (engine)
+dev console player.paycrimegold 0 0 000267EA
