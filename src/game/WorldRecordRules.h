@@ -2,6 +2,7 @@
 
 #include "FormIds.h"
 #include "Protocol.h"
+#include "game/RefRules.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -355,13 +356,14 @@ namespace WorldRecordRules
 
 		// A door's state in this world now, or (a_owed) one the session said that this world does not have yet. An owed word
 		// that changes nothing here (the server says the host's own back to it) leaves the entry this world's: false then,
-		// there is nothing to bring this world to.
-		bool Note(const RefState& a_state, bool a_owed = false)
+		// there is nothing to bring this world to. Not when a friend said it just now (a_newer) of a cell the game will put back
+		// as it is next entered: their word is newer than that reset, so it is owed, and outlives it.
+		bool Note(const RefState& a_state, bool a_owed = false, bool a_newer = false)
 		{
 			if (a_state.refId == 0 || FormIds::IsRuntime(a_state.refId) || !a_state.Says()) {
 				return true;
 			}
-			if (const auto it = doors.find(a_state.refId); a_owed && it != doors.end() && !it->second.owed) {
+			if (const auto it = doors.find(a_state.refId); a_owed && !a_newer && it != doors.end() && !it->second.owed) {
 				if (auto& here = it->second.state; Protocol::MergeRefState(here, a_state).SameState(here)) {
 					here.cell = here.cell != 0 ? here.cell : a_state.cell;
 					return false;
@@ -375,12 +377,12 @@ namespace WorldRecordRules
 			return true;
 		}
 
-		bool Note(const Trap& a_trap, bool a_owed = false)
+		bool Note(const Trap& a_trap, bool a_owed = false, bool a_newer = false)
 		{
 			if (a_trap.ref == 0 || FormIds::IsRuntime(a_trap.ref) || a_trap.base == 0 || !Protocol::TrapWordFits(a_trap.kind, a_trap.phase)) {
 				return true;
 			}
-			if (const auto it = traps.find(a_trap.ref); a_owed && it != traps.end() && !it->second.owed) {
+			if (const auto it = traps.find(a_trap.ref); a_owed && !a_newer && it != traps.end() && !it->second.owed) {
 				if (auto& here = it->second.trap; here.base == a_trap.base && here.kind == a_trap.kind && here.phase == a_trap.phase) {
 					here.cell = here.cell != 0 ? here.cell : a_trap.cell;
 					return false;
@@ -440,6 +442,18 @@ namespace WorldRecordRules
 				a_mark.event.clear();
 			}
 			return a_mark;
+		}
+
+		// A save was loaded: what it owes this world was said in a session before, and only opens and unlocks from here on
+		// (RefRules::OnlyOpens). A door it says no more of is forgotten.
+		void OnlyOpens()
+		{
+			std::erase_if(doors, [](auto& a_e) {
+				if (a_e.second.owed) {
+					a_e.second.state = RefRules::OnlyOpens(a_e.second.state);
+				}
+				return !a_e.second.state.Says();
+			});
 		}
 
 		// An owed trap this world can't have (another base here, tried and never took): forgotten. One made stays.
@@ -837,6 +851,21 @@ namespace WorldRecordRules
 		std::unordered_map<std::uint32_t, Moved> marks;
 		std::uint64_t                            last = 0;
 	};
+
+	// What becomes of a session's word on a door or trap that could not be made here now, in the host's game.
+	enum class Wait : std::uint8_t
+	{
+		kYes,
+		kWhileKept,  // until it is made, or the record has lost it to a reset of its cell
+		kNo,         // our own world's word back: this world has it
+	};
+	// a_owed: it changes something here (Record::Note). a_live: said just now, not again. a_friends: a friend said it in this
+	// session, and it is said again after our load: the door may have been locked by a quest since it was as the record has it,
+	// and only the friend's word opens it. a_inWorld: our player is in the world, so the record is this world's.
+	[[nodiscard]] constexpr Wait Waits(bool a_owed, bool a_live, bool a_friends, bool a_inWorld)
+	{
+		return a_owed || a_live || !a_inWorld ? Wait::kYes : a_friends ? Wait::kWhileKept : Wait::kNo;
+	}
 
 	// The record and the decisions seen, kept in order: every one seen is taken before anything is noted, said or saved, so one
 	// just seen is never overtaken, and none reaches the record of another world. Any thread.

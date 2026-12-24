@@ -21,6 +21,7 @@
 #include "game/VtableHook.h"
 #include "game/WayBack.h"
 #include "game/WorldRecord.h"
+#include "game/WorldRecordRules.h"
 #include "net/FormsCommand.h"
 
 #include <atomic>
@@ -77,6 +78,8 @@ namespace WorldObjects
 		RefRules::Outbox    outbox;
 		RefRules::Pending   pending;
 		RefRules::LateWords late;
+		std::unordered_set<std::uint32_t> liveHere;  // the doors someone changed since this world was loaded
+		std::unordered_set<std::uint32_t> openHere;  // the host's: the session has them shut or locked from before; told otherwise if they stand open here
 		OldWords::Doors     words;  // all the session said, and what of it is a last character's world's (kept across loads)
 		RefRules::Again     again;     // reports the server answered busy, to send again
 		RefRules::Settle    settle;    // a friend's use made here: its script runs before the words it caused apply
@@ -2096,6 +2099,9 @@ namespace WorldObjects
 		// Everything this game knew of the session's doors, forgotten (a welcome, a load, the session's end).
 		void Forget()
 		{
+			listBehind = 0;
+			liveHere.clear();
+			openHere.clear();
 			book.Clear();
 			outbox.Clear();
 			pending.Clear();
@@ -2246,13 +2252,29 @@ namespace WorldObjects
 		late.At(OurCell());
 		lateMarks.At(OurCell());
 		// The words that wait: for their reference to load, or for a friend's use made here to settle.
-		if (now >= nextRetry && pending.Size() != 0 && !settle.Active(now)) {
+		if (now >= nextRetry && (pending.Size() != 0 || !openHere.empty()) && !settle.Active(now)) {
 			nextRetry = now + RefRules::RETRY_EVERY;
+			pending.DropGone([](std::uint32_t a_door) { return WorldRecord::Keeps(a_door); });
 			for (const auto& want : pending.All()) {
 				if (Apply(want)) {
 					pending.Remove(want.refId);
 				}
 			}
+			std::erase_if(openHere, [&](std::uint32_t a_door) {
+				const auto ref = Find(a_door);
+				if (!ref || !ref->Is3DLoaded()) {
+					return false;
+				}
+				if (const auto word = book.Known(a_door)) {
+					const auto open = RefRules::MoreOpen(RefRules::Shared(Read(ref), RefRules::Of(FactsOf(ref))), *word);
+					if (open.Says()) {
+						WorldRecord::Made(open);
+						Offer(open, a_send, now);
+						logs::info("World: {:08X} stands open here and the session had it shut or locked from before our load: the others are told", a_door);
+					}
+				}
+				return true;
+			});
 		}
 	}
 
@@ -2361,7 +2383,7 @@ namespace WorldObjects
 	void Said(const std::vector<RefState>& a_states)
 	{
 		for (const auto& state : a_states) {
-			words.Sent(state);
+			words.Told(state);
 		}
 	}
 
@@ -2381,8 +2403,22 @@ namespace WorldObjects
 			++counts.stale;
 			return;
 		}
-		const auto want = book.Known(a_state.refId).value_or(a_state);
-		if (a_state.playerId == 0) {
+		auto       want = book.Known(a_state.refId).value_or(a_state);
+		const bool live = a_state.playerId != 0;
+		if (live) {
+			liveHere.insert(want.refId);
+			openHere.erase(want.refId);
+		} else if (QuestSync::HostsWorld() && !liveHere.contains(want.refId)) {
+			if (want.open == RefState::kNo || want.locked == RefState::kYes) {
+				openHere.insert(want.refId);
+			}
+			want = RefRules::OnlyOpens(want);
+			if (!want.Says()) {
+				pending.Remove(want.refId);
+				return;
+			}
+		}
+		if (!live) {
 			Late(a_state);  // the session's word again, or the host's world's: not something done just now
 		} else {
 			late.Drop(a_state.refId);
@@ -2390,17 +2426,18 @@ namespace WorldObjects
 		if (a_state.open != RefState::kUnknown && settle.Active(Clock::now())) {
 			// A friend's use is being made here: its script moves this first (RefRules::Settle), the word after.
 			++counts.settled;
-			WorldRecord::Owe(want);
+			WorldRecord::Owe(want, live);
 			pending.Add(want);
 			return;
 		}
 		if (!LocalPlayer::InWorld() || !Apply(want)) {
 			++counts.waited;
-			if (!WorldRecord::Owe(want) && a_state.playerId == 0 && LocalPlayer::InWorld()) {
+			const auto wait = WorldRecordRules::Waits(WorldRecord::Owe(want, live), live, words.Friends(want.refId), LocalPlayer::InWorld());
+			if (wait == WorldRecordRules::Wait::kNo) {
 				pending.Remove(want.refId);  // our own world's word back: made again after a reset of the cell it would undo it
 				return;
 			}
-			pending.Add(want);
+			pending.Add(want, wait == WorldRecordRules::Wait::kWhileKept);
 		} else {
 			pending.Remove(want.refId);
 		}
@@ -2761,10 +2798,10 @@ namespace WorldObjects
 			const auto  cell = ref->GetParentCell();
 			std::string scripts;
 			const auto  does = AnswerOf(ref, &scripts).does;
-			return std::format("ref={:08X} found=1 here={} enabled={} class={} enter={} does={} open={}", *id, cell && cell->IsAttached() ? 1 : 0, ref->IsDisabled() ? 0 : 1,
+			return std::format("ref={:08X} found=1 here={} enabled={} class={} enter={} does={} open={} locked={}", *id, cell && cell->IsAttached() ? 1 : 0, ref->IsDisabled() ? 0 : 1,
 				TriggerRules::ClassName(TriggerClassOf(ref)), scripts.empty() ? "-" : scripts,
 				scripts.empty() ? "-" : TriggerScripts::VerdictName(TriggerScripts::Judge(does)),
-				static_cast<int>(ref->Is3DLoaded() ? Read(ref).open : std::uint8_t{ RefState::kUnknown }));
+				static_cast<int>(ref->Is3DLoaded() ? Read(ref).open : std::uint8_t{ RefState::kUnknown }), static_cast<int>(Read(ref).locked));
 		}
 		if (words[0] == "late") {
 			// The host's game: the session's list, with this area, is heard right behind our player's next walk into it, as when

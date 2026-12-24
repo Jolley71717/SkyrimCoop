@@ -10,6 +10,7 @@
 #include "game/RemotePlayers.h"
 #include "game/TrapRules.h"
 #include "game/WorldRecord.h"
+#include "game/WorldRecordRules.h"
 #include "net/FormsCommand.h"
 
 #include <array>
@@ -870,7 +871,7 @@ namespace Traps
 				++counts.oldWorld;
 				continue;
 			}
-			if (!WorldRecord::Owe(entry) && a_batch.catchUp) {
+			if (WorldRecordRules::Waits(WorldRecord::Owe(entry, !a_batch.catchUp), !a_batch.catchUp, false, true) == WorldRecordRules::Wait::kNo) {
 				waiting.Remove(entry.ref);  // our own world's word back: made again after a reset of the cell it would undo it
 				continue;
 			}

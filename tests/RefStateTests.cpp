@@ -875,3 +875,36 @@ TEST("ref rules: a door the session has no word on any more is news as it is sai
 	book.Forget(0x10);
 	CHECK(book.News(open));
 }
+
+TEST("refs: a word that waits while the host's record has it goes once the record has lost it, any other stays")
+{
+	const auto        word = [](std::uint32_t a_ref) { return Protocol::RefState{ .refId = a_ref, .open = Protocol::RefState::kYes }; };
+	RefRules::Pending pending;
+	pending.Add(word(0x10), true);
+	pending.Add(word(0x11), true);
+	pending.Add(word(0x12));
+	pending.Add(word(0x13), true);
+	pending.Add(word(0x13));  // a friend says it now: it waits whatever the record has
+	pending.DropGone([](std::uint32_t a_ref) { return a_ref == 0x10; });
+	CHECK(pending.Size() == 3);
+	pending.Remove(0x11);
+	pending.Remove(0x10);
+	CHECK(pending.Size() == 2);
+	pending.Add(word(0x10));
+	pending.DropGone([](std::uint32_t) { return false; });
+	CHECK(pending.Size() == 3);
+}
+
+TEST("refs: the session's words again after the host's load only open and unlock, and a door more open here is told")
+{
+	const auto all = Door(1, RefState::kNo, RefState::kYes, 3);
+	CHECK(!RefRules::OnlyOpens(all).Says());
+	CHECK(RefRules::OnlyOpens(Door(1, RefState::kNo, RefState::kNo, 3)) == Door(1, RefState::kUnknown, RefState::kNo));
+	CHECK(RefRules::OnlyOpens(Door(1, RefState::kYes, RefState::kYes, 3)) == Door(1, RefState::kYes));
+	// Opened and unlocked by a quest since the session spoke of it.
+	CHECK(RefRules::MoreOpen(Door(1, RefState::kYes, RefState::kNo, 2), all) == Door(1, RefState::kYes, RefState::kNo));
+	CHECK(RefRules::MoreOpen(Door(1, RefState::kNo, RefState::kNo, 2), all) == Door(1, RefState::kUnknown, RefState::kNo));
+	CHECK(!RefRules::MoreOpen(all, all).Says());
+	CHECK(!RefRules::MoreOpen(all, Door(1, RefState::kYes, RefState::kNo)).Says());        // more shut here: not told so
+	CHECK(!RefRules::MoreOpen(Door(1, RefState::kYes, RefState::kNo), Door(1, RefState::kUnknown)).Says());  // the session never spoke of it
+}

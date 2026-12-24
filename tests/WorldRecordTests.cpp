@@ -48,7 +48,7 @@ namespace
 		std::vector<RefState> out;
 		for (const auto& packet : a_packets) {
 			if (Protocol::PeekType(packet) == MT::kRemoteRefState) {
-				out.push_back(*Protocol::DecodeRefState(packet));
+				out.push_back(MUST(Protocol::DecodeRefState(packet)));
 			}
 		}
 		return out;
@@ -58,7 +58,7 @@ namespace
 		std::vector<Protocol::TrapBatch> out;
 		for (const auto& packet : a_packets) {
 			if (Protocol::PeekType(packet) == MT::kRemoteTraps) {
-				out.push_back(*Protocol::DecodeTrapBatch(packet));
+				out.push_back(MUST(Protocol::DecodeTrapBatch(packet)));
 			}
 		}
 		return out;
@@ -114,8 +114,8 @@ TEST("world record: nothing is kept of a runtime reference, none at all, or a wo
 	wire.playerId = 7;
 	record.Note(door);
 	record.Note(wire);
-	CHECK(record.FindDoor(0x10)->state.playerId == 0);
-	CHECK(record.FindTrap(0x20)->trap.playerId == 0);
+	CHECK(MUST(record.FindDoor(0x10)).state.playerId == 0);
+	CHECK(MUST(record.FindTrap(0x20)).trap.playerId == 0);
 }
 
 TEST("world record: a word this world does not have yet is owed until it is made here")
@@ -135,7 +135,7 @@ TEST("world record: a word this world does not have yet is owed until it is made
 	record.DropOwedTrap(0x21);
 	CHECK(record.Owed() == 0);
 	REQUIRE(record.Traps() == 1);
-	CHECK(record.FindTrap(0x20)->trap.cell == CELL);
+	CHECK(MUST(record.FindTrap(0x20)).trap.cell == CELL);
 }
 
 TEST("world record: what this world has already is not owed when the session says it again: it stands alone, and goes with a reset")
@@ -170,6 +170,51 @@ TEST("world record: what this world has already is not owed when the session say
 	bare.Note(Door(0x11, RefState::kYes, CELL), true);
 	CHECK(bare.Owed() == 0u);
 	CHECK((bare.ForgetMade(CELL) == std::vector<std::uint32_t>{ 0x11 }));
+}
+
+TEST("world record: a friend's word of a moment ago outlives the reset its cell is due, though this world had it so already")
+{
+	// The door stands open and the trap spent in this world, in a cell that will be put back as it is next entered.
+	const auto run = [](bool a_newer) {
+		Record record;
+		record.world = 7;
+		record.Note(Door(0x10, RefState::kYes));
+		record.Note(Wire(0x20));
+		CHECK(record.Note(Door(0x10, RefState::kYes), true, a_newer) == a_newer);
+		CHECK(record.Note(Wire(0x20), true, a_newer) == a_newer);
+		CHECK(record.Owed() == (a_newer ? 2u : 0u));
+		const auto gone = record.ForgetMade(CELL);  // what the server is told to forget too
+		return std::pair{ gone.size(), record.Doors() + record.Traps() };
+	};
+	CHECK((run(true) == std::pair{ std::size_t{ 0 }, std::size_t{ 2 } }));
+	CHECK((run(false) == std::pair{ std::size_t{ 2 }, std::size_t{ 0 } }));
+}
+
+TEST("world record: our own world's word back does not wait to be made; one that changes something, or a friend's, does")
+{
+	CHECK(Waits(true, false, false, true) == Wait::kYes);
+	CHECK(Waits(false, true, false, true) == Wait::kYes);        // said just now
+	CHECK(Waits(false, false, false, false) == Wait::kYes);      // no world yet: the record is not this one's
+	CHECK(Waits(false, false, false, true) == Wait::kNo);
+	CHECK(Waits(false, false, true, true) == Wait::kWhileKept);  // a friend opened what a quest had locked, and we loaded
+}
+
+TEST("world record: what a loaded save owes this world only opens and unlocks; what this world has itself stays whole")
+{
+	Record record;
+	record.world = 7;
+	record.Note(Door(0x10, RefState::kNo, CELL, RefState::kYes), true);
+	record.Note(Door(0x11, RefState::kNo, CELL, RefState::kNo), true);
+	record.Note(Door(0x12, RefState::kNo, CELL, RefState::kYes));
+	record.OnlyOpens();
+	CHECK(!record.FindDoor(0x10));
+	const auto& unlocked = MUST(record.FindDoor(0x11));
+	CHECK(unlocked.owed);
+	CHECK(unlocked.state.open == RefState::kUnknown);
+	CHECK(unlocked.state.locked == RefState::kNo);
+	const auto& ours = MUST(record.FindDoor(0x12));
+	CHECK(ours.state.open == RefState::kNo);
+	CHECK(ours.state.locked == RefState::kYes);
 }
 
 TEST("world record: past its most the entry said longest ago is forgotten, never the new one")
@@ -311,7 +356,7 @@ TEST("world record: the areas set off are saved, by the load order as it is now,
 	const auto known = [](std::uint32_t) { return Fate::kStands; };
 	CHECK((moved->TellAreas(known) == std::vector<std::uint32_t>{ 0x05000030, 0x32, 0x33 }));  // the oldest first
 	CHECK(!moved->FindArea(0x01000030));  // the number another plugin's area may have now
-	CHECK(moved->FindArea(0x05000030)->cell == CELL);
+	CHECK(MUST(moved->FindArea(0x05000030)).cell == CELL);
 	CHECK((moved->AreasNotHere() == std::vector<std::uint32_t>{ 0x32, 0x33 }));
 }
 
@@ -343,11 +388,11 @@ TEST("world record: an older save's list is shorter; what the session has beside
 	});
 	const auto older = kept.With([](Record& a_record) { return a_record.Save(); });
 	kept.With([](Record& a_record) { a_record.NoteArea(0x31, CELL); });
-	kept.NewWorld(*Record::Load(older, Same));  // loaded again
+	kept.NewWorld(MUST(Record::Load(older, Same)));  // loaded again
 	const auto stands = [](std::uint32_t) { return Fate::kStands; };
 	CHECK((kept.With([&](Record& a_record) { return a_record.TellAreas(stands); }) == std::vector<std::uint32_t>{ 0x30 }));
 	CHECK((kept.HeardAreas(true, { 0x30, 0x31 }).notHere == std::vector<std::uint32_t>{ 0x31 }));  // the session's list
-	CHECK(kept.With([](Record& a_record) { return a_record.FindArea(0x30)->cell; }) == CELL);
+	CHECK(kept.With([](Record& a_record) { return MUST(a_record.FindArea(0x30)).cell; }) == CELL);
 	CHECK((kept.AreasNotHere(true) == std::vector<std::uint32_t>{ 0x31 }));  // and the next save says it
 	CHECK(kept.SetOff(true, 0x31, CELL) == Record::Noted::kKnown);           // our player walked in
 	CHECK(kept.HeardAreas(true, { 0x30, 0x31 }).notHere.empty());
@@ -374,7 +419,7 @@ TEST("world record: a save opened outside a session, or in a friend's game, is n
 	saved.NoteArea(0x30, CELL);
 	saved.NoteArea(0x31, 0);
 	const auto bytes = saved.Save();
-	kept.NewWorld(*Record::Load(bytes, Same));
+	kept.NewWorld(MUST(Record::Load(bytes, Same)));
 	const auto now = [&] { return kept.With([](Record& a_record) { return a_record.Save(); }); };
 	CHECK(kept.SetOff(false, 0x32, CELL) == Record::Noted::kRefused);
 	CHECK(kept.SetOff(false, 0x31, CELL) == Record::Noted::kRefused);
@@ -428,7 +473,7 @@ TEST("world record: an area started here goes with its cell's reset, one owed to
 	record.NoteArea(0x31, OTHER_CELL);
 	record.NoteArea(0x32, 0);
 	record.NoteArea(0x31, 0);  // a friend walked in again with the host away: it had started here all the same
-	CHECK(record.FindArea(0x31)->cell == OTHER_CELL);
+	CHECK(MUST(record.FindArea(0x31)).cell == OTHER_CELL);
 	// Walked into again where the cell is to be put back: newer than that reset, which leaves it.
 	Record again;
 	again.NoteArea(0x30, CELL);
@@ -507,16 +552,16 @@ TEST("server: the host's remembered areas go to the friends here, only the host'
 	f.fake->Deliver(1, say({ 0x30, 0x31 }));
 	const auto heard = f.fake->WaitFor(2, Type(MT::kTriggersDone));
 	REQUIRE(heard);
-	CHECK((Protocol::DecodeTriggersDone(*heard)->refs == std::vector<std::uint32_t>{ 0x30, 0x31 }));
+	CHECK((MUST(Protocol::DecodeTriggersDone(*heard)).refs == std::vector<std::uint32_t>{ 0x30, 0x31 }));
 	f.fake->Deliver(1, Protocol::Encode(Protocol::HostForgot{ { 0x30 } }));
 	f.fake->Deliver(1, say({ 0x31, 0x32 }));  // only what is new goes on
 	const auto more = f.fake->WaitFor(2, Type(MT::kTriggersDone));
 	REQUIRE(more);
-	CHECK((Protocol::DecodeTriggersDone(*more)->refs == std::vector<std::uint32_t>{ 0x32 }));
+	CHECK((MUST(Protocol::DecodeTriggersDone(*more)).refs == std::vector<std::uint32_t>{ 0x32 }));
 	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
 	const auto late = f.fake->WaitFor(3, Type(MT::kTriggersDone));
 	REQUIRE(late);
-	CHECK((Protocol::DecodeTriggersDone(*late)->refs == std::vector<std::uint32_t>{ 0x31, 0x32 }));
+	CHECK((MUST(Protocol::DecodeTriggersDone(*late)).refs == std::vector<std::uint32_t>{ 0x31, 0x32 }));
 	const auto load = [&](std::uint64_t a_world) {
 		f.fake->Deliver(1, Protocol::Encode(Protocol::HostWorld{ a_world }));
 		f.fake->Deliver(1, Protocol::Encode(Protocol::QuestReset{}, false));
@@ -527,7 +572,7 @@ TEST("server: the host's remembered areas go to the friends here, only the host'
 		std::vector<std::uint32_t> out;
 		for (const auto& packet : f.fake->Take(a_peer)) {
 			if (Protocol::PeekType(packet) == MT::kTriggersDone) {
-				const auto refs = Protocol::DecodeTriggersDone(packet)->refs;
+				const auto refs = MUST(Protocol::DecodeTriggersDone(packet)).refs;
 				out.insert(out.end(), refs.begin(), refs.end());
 			}
 		}
@@ -599,7 +644,7 @@ namespace
 		{
 			for (const auto& packet : a_packets) {
 				if (Protocol::PeekType(packet) == MT::kRemoteRefState) {
-					const auto word = *Protocol::DecodeRefState(packet);
+					const auto word = MUST(Protocol::DecodeRefState(packet));
 					(void)book.Heard(word, hosts ? 1 : 2);
 					open = word.open == RefState::kYes;
 				} else if (Protocol::PeekType(packet) == MT::kQuestReset) {
@@ -611,7 +656,7 @@ namespace
 						walks.NewWorld();
 					}
 				} else if (Protocol::PeekType(packet) == MT::kTriggersDone) {
-					for (const auto ref : kept.HeardAreas(hosts, Protocol::DecodeTriggersDone(packet)->refs).notHere) {
+					for (const auto ref : kept.HeardAreas(hosts, MUST(Protocol::DecodeTriggersDone(packet)).refs).notHere) {
 						walks.Missed(ref);
 					}
 				} else if (Protocol::PeekType(packet) == MT::kRemoteActivate) {
@@ -679,7 +724,7 @@ namespace
 		REQUIRE((host.open && friendly.open));
 		// The load: that save's record, gate and script; the game's own notes of walks and words start afresh.
 		now += std::chrono::seconds(60);
-		host.kept.NewWorld(*Record::Load(older, Same));
+		host.kept.NewWorld(MUST(Record::Load(older, Same)));
 		host.walks.Clear();
 		host.settle.Clear();
 		host.book = {};
@@ -890,8 +935,8 @@ TEST("world record: the host's doors and traps go in batches and are read back; 
 	}
 	const auto packets = Protocol::HostRefBatches(many);
 	REQUIRE(packets.size() == 2);
-	CHECK(Protocol::DecodeHostRefs(packets[0])->states.size() == Protocol::MAX_HOST_REFS);
-	CHECK(Protocol::DecodeHostRefs(packets[1])->states == std::vector{ many.back() });
+	CHECK(MUST(Protocol::DecodeHostRefs(packets[0])).states.size() == Protocol::MAX_HOST_REFS);
+	CHECK(MUST(Protocol::DecodeHostRefs(packets[1])).states == std::vector{ many.back() });
 	CHECK(Protocol::HostRefBatches({}).empty());
 	auto bad = packets[1];
 	bad.pop_back();
@@ -921,6 +966,7 @@ TEST("world record: a cell goes by its plugin; one the other side lacks is none,
 	const auto out = FormTranslate::Translate(hostEdge, Way::kToSession, Protocol::Encode(Protocol::HostRefs{ { Door(0x02000010, RefState::kYes, 0x02000099) } }));
 	const auto onWire = Protocol::DecodeHostRefs(out.packet);
 	REQUIRE(onWire);
+	REQUIRE(onWire->states.size() == 1);
 	CHECK(onWire->states[0].refId == 0x01000010);
 	CHECK(onWire->states[0].cell == 0x01000099);
 	// A door of the game in a cell of B.esp's (session 02), which the guest lacks.
@@ -932,6 +978,7 @@ TEST("world record: a cell goes by its plugin; one the other side lacks is none,
 	const auto wire = FormTranslate::Translate(guestEdge, Way::kToLocal, Protocol::Encode(Protocol::TrapBatch{ .entries = { Wire(0x20, 0x02000099) } }, MT::kRemoteTraps));
 	const auto wireAt = Protocol::DecodeTrapBatch(wire.packet);
 	REQUIRE(wireAt);
+	REQUIRE(wireAt->entries.size() == 1);
 	CHECK(wireAt->entries[0].ref == 0x20);
 	CHECK(wireAt->entries[0].cell == 0);
 	// A runtime reference is no other game's: left out, and a batch of nothing else is not sent.
@@ -998,6 +1045,7 @@ TEST("server: a friend who joins a session hosted again finds the host's doors a
 	const auto traps = TrapsIn(packets);
 	REQUIRE(traps.size() == 1);
 	CHECK(traps[0].catchUp);
+	REQUIRE(traps[0].entries.size() == 1);
 	CHECK(traps[0].entries[0].ref == 0x20);
 }
 
@@ -1071,6 +1119,7 @@ TEST("server: a door's cell is kept with its word and goes to every game")
 	CHECK(doors[0].cell == CELL);
 	const auto traps = TrapsIn(packets);
 	REQUIRE(traps.size() == 1);
+	REQUIRE(traps[0].entries.size() == 1);
 	CHECK(traps[0].entries[0].cell == CELL);
 }
 
@@ -1147,10 +1196,10 @@ TEST("record: a load that failed leaves the world's own doors, traps, areas and 
 	const auto now = [](Kept& a_kept) { return a_kept.With([](Record& a_record) { return a_record.Save(); }); };
 	{
 		Kept kept;  // it failed after the save's record was read
-		kept.NewWorld(*Record::Load(old, Same));
+		kept.NewWorld(MUST(Record::Load(old, Same)));
 		kept.BeforeLoad();
 		kept.NewWorld();
-		kept.NewWorld(*Record::Load(save, Same));
+		kept.NewWorld(MUST(Record::Load(save, Same)));
 		kept.resets.Push({ .cell = CELL, .hour = 500 }, kept.resets.World());  // decided on for the save's world
 		CHECK(kept.AfterLoad(false));
 		CHECK(now(kept) == old);
@@ -1158,7 +1207,7 @@ TEST("record: a load that failed leaves the world's own doors, traps, areas and 
 	}
 	{
 		Kept kept;  // after the revert alone
-		kept.NewWorld(*Record::Load(old, Same));
+		kept.NewWorld(MUST(Record::Load(old, Same)));
 		kept.BeforeLoad();
 		kept.NewWorld();
 		CHECK(kept.AfterLoad(false));
@@ -1166,7 +1215,7 @@ TEST("record: a load that failed leaves the world's own doors, traps, areas and 
 	}
 	{
 		Kept kept;  // before anything was read: what was noted since stays
-		kept.NewWorld(*Record::Load(old, Same));
+		kept.NewWorld(MUST(Record::Load(old, Same)));
 		kept.BeforeLoad();
 		kept.With([](Record& a_record) { a_record.NoteArea(0x200, CELL); });
 		CHECK(!kept.AfterLoad(false));
@@ -1174,10 +1223,10 @@ TEST("record: a load that failed leaves the world's own doors, traps, areas and 
 	}
 	{
 		Kept kept;  // it worked: the save's
-		kept.NewWorld(*Record::Load(old, Same));
+		kept.NewWorld(MUST(Record::Load(old, Same)));
 		kept.BeforeLoad();
 		kept.NewWorld();
-		kept.NewWorld(*Record::Load(save, Same));
+		kept.NewWorld(MUST(Record::Load(save, Same)));
 		CHECK(!kept.AfterLoad(true));
 		CHECK(now(kept) == save);
 		kept.NewWorld();  // and a new game or the main menu, with no load, still empties it

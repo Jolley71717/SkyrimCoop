@@ -182,10 +182,15 @@ TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doo
 	CHECK(picked.actions[0].ref == 0xA1C20);
 	CHECK(picked.actions[0].item == 0x12FEC);
 	CHECK(BotScript::Parse("0 pickup A1C20\n").error == "line 1: wants pickup REF BASE");
-	CHECK(BotScript::Parse("0 door 1A6F4\n").error == "line 1: wants door HEX open|close [CELL]");
+	CHECK(BotScript::Parse("0 door 1A6F4\n").error == "line 1: wants door HEX open|close|lock|unlock [CELL]");
 	CHECK(BotScript::Parse("0 door 1A6F4 open\n").actions.at(0).item == 0);
 	CHECK(BotScript::Parse("0 door 1A6F4 close 13A7C\n").actions.at(0).item == 0x13A7C);
 	CHECK(!BotScript::Parse("0 door 1A6F4 close here\n").error.empty());
+	const auto locks = BotScript::Parse("0 door 1A6F4 open\n1 door 1A6F4 lock 13A7C\n2 door 1A6F4 unlock\n");
+	REQUIRE(locks.actions.size() == 3);
+	CHECK((!locks.actions[0].index && locks.actions[0].on));
+	CHECK((locks.actions[1].index == 1 && locks.actions[1].on && locks.actions[1].item == 0x13A7C));
+	CHECK((locks.actions[2].index == 1 && !locks.actions[2].on));
 	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D 17\n").error == "line 1: wants shoot PROJECTILE WEAPON AMMO [N [DEGREES UP]] (1 to 16, -90 to 90)");
 }
 
