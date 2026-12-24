@@ -83,13 +83,13 @@ Known issues:
 - When two players take or pickpocket the same thing at the same moment, both can keep it.
 - If a friend leaves while riding a horse made by a mod or the console, that horse stays in your game. Get off before you leave.
 - Closing the window in the middle of a loading screen can still crash the game. Let the loading end first.
-- Skyrim can crash as it closes. We saw it most often with the character menu open, without this mod too, so close that menu first.
+- Skyrim can crash as it closes. We saw it with the character menu open, without this mod too, so close that menu first.
 - Other mods that change the world, the quests or the player are mostly untested. Looks from mods were not tried with outfits, hair or races made by others, or with other skeletons.
 - The mod is made and tested on Skyrim Special Edition 1.7.104 (the current Steam version). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there.
 - Skyrim VR and the GOG and Microsoft Store versions are not supported.
 
 How it was tested: TO BE WRITTEN FROM THE LAST TURNS, before this is committed for the candidate.
 
-Some things rest on automatic tests alone and haven't been seen in a game: that a friend's blows spare your follower and your summoned creature, that no kill move is allowed on a friend's character, and that a friend who lies or kneels shows no "Pickpocket" prompt. Hiring a follower by talking to them and travelling with them hasn't been played either.
+Some things rest on automatic tests alone and haven't been seen in a game: that a friend's blows spare your follower and your summoned creature, the mod's own rule against a kill move on a friend's character (the game tried none in our tests), and that a friend who lies or kneels shows no "Pickpocket" prompt. Hiring a follower by talking to them and travelling with them hasn't been played either.
 
 Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach the bug report file (F1 > About > Write a bug report). Read it before you post it.
