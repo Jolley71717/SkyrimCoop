@@ -203,6 +203,9 @@ namespace ProtocolSamples
 		add("blow damage", Encode(BlowDamage{ 0, 20.0f, 10.0f }), D(DecodeBlowDamage));
 		add("duel", Encode(DuelSay{ DuelWord::kAsk, 3 }), D(DecodeDuelSay));
 		add("duel news", Encode(DuelNews{ DuelWhat::kBegan, 2, 3 }), D(DecodeDuelNews));
+		add("houses", Encode(HouseClaim{ { 0x000165A3, 0x000165A7 }, HouseRule::kChosen, { 2, 3 } }), D(DecodeHouseClaim));
+		add("house rights", Encode(HouseRights{ HouseRule::kOwner, HouseRule::kChosen, { 2 }, { { 0x000165A3, "Ada" }, { 0x000165A7, "" } } }), D(DecodeHouseRights));
+		add("house default", Encode(HouseDefault{ HouseRule::kOwner }), D(DecodeHouseDefault));
 		add("host command", Encode(HostCommand{ HostAction::kKick, 9, 0 }), D(DecodeHostCommand));
 		add("removed", Encode(Removed{ true }), D(DecodeRemoved));
 		add("host info", Encode(HostInfo{ HostResult::kDone, { { 1, 2, "Nazeem" } } }), D(DecodeHostInfo));

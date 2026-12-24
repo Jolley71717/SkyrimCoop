@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <set>
 #include <utility>
 #include <vector>
@@ -32,8 +33,9 @@ public:
 		max(a_max)
 	{}
 
-	// A player's move: a_out is it numbered, with the player's id, for kNews.
-	Take Report(const Protocol::LootEntry& a_move, std::uint32_t a_playerId, Protocol::LootEntry& a_out)
+	// A player's move: a_out is it numbered, with the player's id, for kNews. a_notFor: the players whose game never hears of
+	// it, now or in a catch-up (Houses::Book::NotFor).
+	Take Report(const Protocol::LootEntry& a_move, std::uint32_t a_playerId, Protocol::LootEntry& a_out, std::vector<std::uint32_t> a_notFor = {})
 	{
 		if (!Takes(a_move)) {
 			return Take::kRefused;
@@ -48,6 +50,9 @@ public:
 		a_out.number = next++;
 		a_out.playerId = a_playerId;
 		a_out.answer = 0;
+		if (!a_notFor.empty()) {
+			notFor.emplace(a_out.number, std::move(a_notFor));
+		}
 		moves.push_back(a_out);
 		return Take::kNews;
 	}
@@ -85,6 +90,20 @@ public:
 		return std::vector<Protocol::LootEntry>(first, moves.end());
 	}
 
+	// ... those of them a_player's game hears of.
+	[[nodiscard]] std::vector<Protocol::LootEntry> For(std::uint32_t a_player, std::uint32_t a_from) const
+	{
+		auto out = From(a_from);
+		std::erase_if(out, [&](const Protocol::LootEntry& a_move) { return !Hears(a_player, a_move.number); });
+		return out;
+	}
+
+	[[nodiscard]] bool Hears(std::uint32_t a_player, std::uint32_t a_number) const
+	{
+		const auto it = notFor.find(a_number);
+		return it == notFor.end() || std::ranges::find(it->second, a_player) == it->second.end();
+	}
+
 	// Where a catch-up asked by a game with ledger (a_logId, a_from) starts: its number when the ledger is of this log
 	// and not past its end, else the first move (another session's ledger, none, or one this log never reached).
 	[[nodiscard]] std::uint32_t StartFor(std::uint64_t a_logId, std::uint32_t a_from) const
@@ -96,6 +115,7 @@ public:
 	void Restart(std::uint64_t a_id)
 	{
 		moves.clear();
+		notFor.clear();
 		ended.clear();
 		next = 1;
 		id = a_id != 0 ? a_id : 1;
@@ -110,6 +130,7 @@ private:
 
 	std::size_t                     max;
 	std::vector<Protocol::LootEntry> moves;  // numbered 1 up, in order; a gap where a spawn's were (Ended)
+	std::map<std::uint32_t, std::vector<std::uint32_t>> notFor;  // by the move's number: who never hears of it
 	std::set<Key>                    ended;  // spawns gone, none under their key since
 	std::uint32_t                   next = 1;
 	std::uint64_t                   id = 1;

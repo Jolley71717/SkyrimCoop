@@ -1,6 +1,7 @@
 // Who may use a house's chests: what goes back to a friend a chest closes to (src/game/HouseRules.h), and the server's book
 // of owners and rights (common/HouseBook.h).
 
+#include "ServerFixture.h"
 #include "Test.h"
 
 #include "HouseBook.h"
@@ -60,10 +61,10 @@ namespace
 		return world;
 	}
 
-	constexpr std::uint64_t ADA = 0xA, BEN = 0xB, CLEO = 0xC;
+	constexpr std::uint32_t ADA = 0xA, BEN = 0xB, CLEO = 0xC;
 	constexpr std::uint32_t BREEZEHOME = 0x000165A3, HJERIM = 0x000165A7;
 
-	Houses::Book::Owner Owner(Houses::Rule a_rule, std::set<std::uint64_t> a_chosen = {})
+	Houses::Book::Owner Owner(Houses::Rule a_rule, std::set<std::uint32_t> a_chosen = {})
 	{
 		return { "Ada", { BREEZEHOME }, a_rule, std::move(a_chosen) };
 	}
@@ -205,7 +206,7 @@ TEST("house rights: a house nobody owns is anyone's, and an owner lets in everyo
 	book.Say(ADA, Owner(Houses::Rule::kChosen, { CLEO }), now);
 	CHECK(!book.May(BEN, BREEZEHOME));
 	CHECK(book.May(CLEO, BREEZEHOME));
-	CHECK(!book.May(0, BREEZEHOME));  // no identity: never a chosen one
+	CHECK(!book.May(0, BREEZEHOME));  // nobody
 	book.Say(ADA, Owner(Houses::Rule::kEveryone), now);
 	CHECK(book.May(BEN, BREEZEHOME));
 	book.Say(ADA, Owner(Houses::Rule::kOwner), now);
@@ -230,7 +231,7 @@ TEST("house rights: a move made just before the chest closed still counts, and n
 	CHECK(book.Takes(BEN, BREEZEHOME, now + 69s));
 	CHECK(book.NotFor(BEN, BREEZEHOME, now + 69s).empty());
 	CHECK(!book.Takes(BEN, BREEZEHOME, now + 70s));
-	CHECK((book.NotFor(BEN, BREEZEHOME, now + 70s) == std::vector<std::uint64_t>{ ADA }));
+	CHECK((book.NotFor(BEN, BREEZEHOME, now + 70s) == std::vector<std::uint32_t>{ ADA }));
 	// However often the owner changes their mind, a right long gone doesn't come back.
 	for (int i = 0; i < 40; ++i) {
 		book.Say(ADA, Owner(i % 2 == 0 ? Houses::Rule::kChosen : Houses::Rule::kOwner), now + 80s + i * 1s);
@@ -249,8 +250,195 @@ TEST("house rights: two who own the same house each keep their own chests, unles
 	const auto later = now + 60s;
 	CHECK(book.May(ADA, BREEZEHOME));
 	CHECK(book.May(BEN, BREEZEHOME));
-	CHECK((book.NotFor(BEN, BREEZEHOME, later) == std::vector<std::uint64_t>{ ADA }));  // Ada lets nobody in
+	CHECK((book.NotFor(BEN, BREEZEHOME, later) == std::vector<std::uint32_t>{ ADA }));  // Ada lets nobody in
 	CHECK(book.NotFor(ADA, BREEZEHOME, later).empty());                                 // Ben lets Ada in
 	CHECK(book.May(CLEO, BREEZEHOME));                                                 // by Ben
-	CHECK((book.NotFor(CLEO, BREEZEHOME, later) == std::vector<std::uint64_t>{ ADA }));
+	CHECK((book.NotFor(CLEO, BREEZEHOME, later) == std::vector<std::uint32_t>{ ADA }));
+}
+
+TEST("house rights: undoing a take of before a load brings the thing back to every copy it was taken from")
+{
+	Houses::Book book;
+	const auto   now = Houses::Book::Clock::now();
+	book.Say(ADA, Owner(Houses::Rule::kOwner), now);
+	CHECK(book.NotFor(BEN, BREEZEHOME, now + 60s, true).empty());
+	auto ben = Owner(Houses::Rule::kOwner);
+	book.Say(BEN, ben, now);  // his own from the start: never taken from hers
+	CHECK((book.NotFor(BEN, BREEZEHOME, now + 60s, true) == std::vector<std::uint32_t>{ ADA }));
+}
+
+// ---- the server -----------------------------------------------------------------------------------------------
+
+namespace
+{
+	using MT = Protocol::MessageType;
+	using E = Protocol::LootEntry;
+
+	constexpr std::uint32_t HOUSE_CHEST = 0x0001A332, GOLD = 0x0000000F;
+
+	E Move(std::uint8_t a_kind, std::uint32_t a_count, std::uint32_t a_tag, std::uint32_t a_house = BREEZEHOME)
+	{
+		return { .tag = a_tag, .holderId = HOUSE_CHEST, .itemId = GOLD, .count = a_count, .house = a_house, .kind = a_kind };
+	}
+
+	struct Session
+	{
+		explicit Session(Server::Options a_options = {}) :
+			f(std::move(a_options))
+		{}
+
+		Fixture f;
+
+		std::uint32_t Join(PeerId a_peer, std::string a_name, std::uint64_t a_identity)
+		{
+			const auto welcome = f.Join(a_peer, Fixture::MakeHello(std::move(a_name), a_identity));
+			REQUIRE(welcome);
+			return welcome->playerId;
+		}
+		void Say(PeerId a_peer, const Protocol::HouseClaim& a_claim) { f.fake->Deliver(a_peer, Protocol::Encode(a_claim)); }
+		void Report(PeerId a_peer, std::vector<E> a_moves) { f.fake->Deliver(a_peer, Protocol::Encode(Protocol::LootBatch{ 0, std::move(a_moves) }, MT::kLoot)); }
+
+		std::vector<std::vector<std::uint8_t>> Got(PeerId a_peer)
+		{
+			f.fake->Settle();
+			return f.fake->Take(a_peer);
+		}
+		static std::vector<E> Moves(const std::vector<std::vector<std::uint8_t>>& a_packets, MT a_type = MT::kRemoteLoot)
+		{
+			std::vector<E> out;
+			for (const auto& packet : a_packets) {
+				if (Protocol::PeekType(packet) == a_type) {
+					const auto batch = Protocol::DecodeLootBatch(packet);
+					REQUIRE(batch);
+					out.insert(out.end(), batch->entries.begin(), batch->entries.end());
+				}
+			}
+			return out;
+		}
+		static std::optional<Protocol::HouseRights> Rights(const std::vector<std::vector<std::uint8_t>>& a_packets)
+		{
+			std::optional<Protocol::HouseRights> out;
+			for (const auto& packet : a_packets) {
+				if (Protocol::PeekType(packet) == MT::kHouseRights) {
+					out = Protocol::DecodeHouseRights(packet);
+					REQUIRE(out);
+				}
+			}
+			return out;
+		}
+	};
+}
+
+TEST("house session: each game hears what is closed to its player, a joiner too, and after the owner has left")
+{
+	Session    s;
+	const auto ada = s.Join(1, "Ada", 0xA);
+	const auto ben = s.Join(2, "Ben", 0xB);
+	REQUIRE(Session::Rights(s.Got(2)));
+	s.Say(1, { { BREEZEHOME }, Protocol::HouseRule::kChosen, {} });
+	auto rights = Session::Rights(s.Got(2));
+	REQUIRE(rights);
+	CHECK((rights->closed == std::vector<Protocol::HouseRights::Closed>{ { BREEZEHOME, "Ada" } }));
+	rights = Session::Rights(s.Got(1));
+	REQUIRE(rights);
+	CHECK(rights->closed.empty());
+	CHECK(rights->rule == Protocol::HouseRule::kChosen);
+	s.Say(1, { { BREEZEHOME }, Protocol::HouseRule::kChosen, { ben } });
+	rights = Session::Rights(s.Got(2));
+	REQUIRE(rights);
+	CHECK(rights->closed.empty());
+	rights = Session::Rights(s.Got(1));
+	REQUIRE(rights);
+	CHECK((rights->chosen == std::vector<std::uint32_t>{ ben }));
+	s.Say(1, { { BREEZEHOME }, Protocol::HouseRule::kChosen, { ben } });
+	CHECK(!Session::Rights(s.Got(1)));  // nothing new
+	s.f.fake->Drop(1);
+	s.Join(3, "Cleo", 0xC);
+	rights = Session::Rights(s.Got(3));
+	REQUIRE(rights);
+	CHECK(rights->closed.size() == 1);
+	CHECK(s.Join(4, "Ada", 0xA) == ada);
+	rights = Session::Rights(s.Got(4));
+	REQUIRE(rights);
+	CHECK(rights->closed.empty());
+	CHECK((rights->chosen == std::vector<std::uint32_t>{ ben }));
+}
+
+TEST("house session: a move at a closed chest goes back to its maker alone, and the thing a load undid comes back all the same")
+{
+	Server::Options options;
+	options.houses = Protocol::HouseRule::kOwner;
+	options.houseGrace = 0ms;
+	Session s{ options };
+	s.Join(1, "Ada", 0xA);
+	const auto ben = s.Join(2, "Ben", 0xB);
+	s.Say(1, { { BREEZEHOME }, Protocol::HouseRule::kEveryone, {} });
+	s.Got(1), s.Got(2);
+	s.Report(2, { Move(E::kTake, 5, 1) });
+	CHECK(Session::Moves(s.Got(1)).size() == 1);
+	CHECK(Session::Moves(s.Got(2)).size() == 1);
+	s.Say(1, { { HJERIM }, Protocol::HouseRule::kSession, {} });  // never open to him
+	s.Got(1), s.Got(2);
+	auto undo = Move(E::kPut, 5, 4, HJERIM);
+	undo.undo = true;
+	auto undoPut = Move(E::kTake, 5, 5, HJERIM);
+	undoPut.undo = true;
+	s.Report(2, { Move(E::kTake, 5, 2, HJERIM), Move(E::kPut, 1, 3, HJERIM), undo, undoPut });
+	const auto bens = s.Got(2);
+	const auto back = Session::Moves(bens, MT::kLootAnswer);
+	REQUIRE(back.size() == 3);
+	CHECK(std::ranges::all_of(back, [](const E& a_e) { return a_e.answer == E::kClosed; }));
+	CHECK(back[2].tag == 5);
+	const auto adas = Session::Moves(s.Got(1));
+	REQUIRE(adas.size() == 1);
+	CHECK(adas[0].undo);
+	CHECK(adas[0].playerId == ben);
+	CHECK(adas[0].count == 5);
+	s.Report(1, { Move(E::kTake, 5, 1, HJERIM) });  // the owner's own: his closed copy keeps up
+	CHECK(Session::Moves(s.Got(2)).size() == 1);
+}
+
+TEST("house session: two who own one house and let nobody in never hear of each other's moves there, in a catch-up neither")
+{
+	Session s;
+	s.Join(1, "Ada", 0xA);
+	s.Join(2, "Ben", 0xB);
+	s.Say(1, { { BREEZEHOME }, Protocol::HouseRule::kOwner, {} });
+	s.Got(1);
+	s.Say(2, { { BREEZEHOME }, Protocol::HouseRule::kOwner, {} });
+	s.Got(1), s.Got(2);
+	s.Report(1, { Move(E::kTake, 5, 1), Move(E::kTake, 1, 2, 0) });
+	CHECK(Session::Moves(s.Got(1)).size() == 2);
+	CHECK(Session::Moves(s.Got(2)).size() == 1);
+	// Both open their house now: what was moved before stays in the copy it was moved in.
+	s.Say(1, { { BREEZEHOME }, Protocol::HouseRule::kEveryone, {} });
+	s.Say(2, { { BREEZEHOME }, Protocol::HouseRule::kEveryone, {} });
+	s.Report(1, { Move(E::kPut, 2, 3) });
+	CHECK(Session::Moves(s.Got(2)).size() == 1);
+	s.Got(1);
+	for (const PeerId peer : { 1u, 2u }) {
+		s.f.fake->Deliver(peer, Protocol::Encode(Protocol::LootAsk{ .ask = 1, .logId = 0, .from = 1 }));
+		CHECK(Session::Moves(s.Got(peer)).size() == (peer == 1u ? 3 : 2));
+	}
+}
+
+TEST("house session: only the host sets the session's default, and it goes to every game")
+{
+	Server::Options options;
+	options.hostIdentity = 0xA;
+	Session s{ options };
+	s.f.fake->SetLocal(1);
+	s.Join(1, "Ada", 0xA);
+	s.Join(2, "Ben", 0xB);
+	s.Say(2, { { BREEZEHOME }, Protocol::HouseRule::kSession, {} });
+	s.Got(1), s.Got(2);
+	const auto set = Protocol::Encode(Protocol::HouseDefault{ Protocol::HouseRule::kOwner });
+	s.f.fake->Deliver(2, set);
+	CHECK(!Session::Rights(s.Got(1)));
+	s.f.fake->Deliver(1, set);
+	const auto rights = Session::Rights(s.Got(1));
+	REQUIRE(rights);
+	CHECK(rights->session == Protocol::HouseRule::kOwner);
+	CHECK(rights->closed.size() == 1);
+	CHECK(!Protocol::DecodeHouseDefault(Protocol::Encode(Protocol::HouseDefault{ Protocol::HouseRule::kChosen })));
 }

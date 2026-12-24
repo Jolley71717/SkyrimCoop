@@ -7,6 +7,7 @@
 #include "EnetTransport.h"
 #include "FormIds.h"
 #include "GuessPace.h"
+#include "HouseBook.h"
 #include "JoinBook.h"
 #include "JoinProof.h"
 #include "KeyMaker.h"
@@ -221,6 +222,10 @@ namespace
 		// budget is owed (the newest kept) and answered from the server's loop once the budget has room.
 		TokenBucket                         lootBudget{ 64.0, 16.0 };
 		TokenBucket                         lootAskBudget{ 4.0, 0.5 };
+		TokenBucket                         houseBudget{ 8.0, 2.0 };
+		std::optional<Protocol::HouseClaim> housesOwed;  // its newest word on its houses, past that budget
+		std::vector<std::uint8_t>           housesSaid;  // the rights last told to it (kHouseRights)
+		bool                                toldClosed = false;
 		std::optional<Protocol::LootAsk>    lootAskOwed;
 		std::uint64_t                       lootDropped = 0;
 		// Dropped items (docs/DESIGN.md, "Dropped items"): reports, a burst of 32 then 4 a second (a player drops by hand);
@@ -620,6 +625,8 @@ void Server::Run()
 	// The session's moves of loot (common/LootLog.h), numbered in the table's numbering: a new session starts it again
 	// under a new id, so a game's ledger of the old one is caught up from the first move.
 	LootLog loot;
+	Houses::Book houses{ options.houseGrace };  // who owns which house, and whom they let at its chests
+	houses.SetDefault(options.houses, Clock::now());
 	bool    lootFullSaid = false;
 	loot.Restart((std::uint64_t{ random() } << 32) | random());
 	// The items dropped for the others to take (common/DropStore.h): the server grants each one to a single taker.
@@ -1027,12 +1034,42 @@ void Server::Run()
 	// The moves from a game's ledger on (its world holds the ones before), as a catch-up named by its ask, then the log's
 	// id and next number: the game makes the catch-up's moves its world lacks (a load took them from its world, its own
 	// among them), and takes the moves passed on after it as they come.
-	const auto sendLoot = [&](const PeerKey& a_to, const Protocol::LootAsk& a_ask) {
+	const auto sendLoot = [&](const PeerKey& a_to, std::uint32_t a_player, const Protocol::LootAsk& a_ask) {
 		const auto start = loot.StartFor(a_ask.logId, a_ask.from);
-		for (const auto& packet : Protocol::LootBatches(loot.From(start), MT::kRemoteLoot, a_ask.ask)) {
+		for (const auto& packet : Protocol::LootBatches(loot.For(a_player, start), MT::kRemoteLoot, a_ask.ask)) {
 			send(a_to, packet, true);
 		}
 		send(a_to, Protocol::Encode(Protocol::LootCaughtUp{ .ask = a_ask.ask, .logId = loot.Id(), .from = start, .next = loot.Next() }), true);
+	};
+
+	// To each game what its player may of the houses, when it is news to it (kHouseRights).
+	const auto tellRights = [&](const PeerKey& a_key, Peer& a_peer) {
+		Protocol::HouseRights rights{ .session = houses.Default() };
+		if (const auto own = houses.Of(a_peer.playerId)) {
+			rights.rule = own->rule;
+			rights.chosen.assign(own->chosen.begin(), own->chosen.end());
+		}
+		for (auto& [house, owner] : houses.ClosedTo(a_peer.playerId)) {
+			rights.closed.push_back({ house, std::move(owner) });
+		}
+		auto packet = Protocol::Encode(rights);
+		if (packet != a_peer.housesSaid) {
+			send(a_key, packet, true);
+			a_peer.housesSaid = std::move(packet);
+		}
+	};
+	const auto tellHouses = [&] {
+		for (auto& [key, peer] : peers) {
+			if (peer.joined && !peer.apart) {
+				tellRights(key, peer);
+			}
+		}
+	};
+	const auto sayHouses = [&](const Peer& a_peer, const Protocol::HouseClaim& a_claim) {
+		if (houses.Say(a_peer.playerId, { a_peer.name, { a_claim.houses.begin(), a_claim.houses.end() }, a_claim.rule, { a_claim.chosen.begin(), a_claim.chosen.end() } }, Clock::now())) {
+			log(std::format("server: player {} owns {} houses, their chests' rule {} with {} chosen", a_peer.playerId, a_claim.houses.size(), static_cast<unsigned>(a_claim.rule), a_claim.chosen.size()));
+			tellHouses();
+		}
 	};
 
 	// A game's record of what its world holds of the drops (a welcome, a load): the book made to agree with it, every
@@ -1129,6 +1166,7 @@ void Server::Run()
 		dragons = {};          // and its dragon attacks
 		loot.Restart((std::uint64_t{ random() } << 32) | random());  // its loot, under a new log id
 		lootFullSaid = false;
+		houses.Clear();        // and who owned a house in it
 		drops.Clear();         // what lay about in it (its numbers go on), under a new book's id
 		dropBook = (std::uint64_t{ random() } << 32) | random() | 1;
 		broadcast(Protocol::Encode(Protocol::DropBook{ dropBook }), true, nullptr);
@@ -1171,6 +1209,8 @@ void Server::Run()
 	// The session's world, all of it, to one game: a joiner's after its welcome, or one that was apart and is back.
 	const auto sendWorld = [&](const PeerKey& a_key, Peer& a_peer) {
 		send(a_key, Protocol::Encode(Protocol::PingWord{ .word = Protocol::PingWord::kPassedOn }), true);  // so its game says what its pings mean
+		a_peer.housesSaid.clear();
+		tellRights(a_key, a_peer);  // before anything of a chest
 		send(a_key, Protocol::Encode(Protocol::DropBook{ dropBook }), true);  // its game's record of drops is of this book
 		for (const auto& [key, peer] : peers) {
 			if (peer.joined && !peer.apart && key != a_key) {
@@ -2392,7 +2432,19 @@ void Server::Run()
 					for (const auto& e : batch->entries) {
 						E    out;
 						auto answer = e;
-						switch (loot.Report(e, a_peer.playerId, out)) {
+						// At a chest of a house whose owner doesn't let them in: not taken, but for the undoing of a take, which only
+						// brings the thing back. (Their game closes the chest; this is a move of just then, or a game that doesn't.)
+						const auto now = Clock::now();
+						const bool returns = e.undo && e.kind == E::kPut;
+						if (e.house != 0 && !returns && !houses.Takes(a_peer.playerId, e.house, now)) {
+							if (!std::exchange(a_peer.toldClosed, true)) {
+								log(std::format("server: player {} moved something at a house's chest that is closed to them; not taken (said once)", a_peer.playerId));
+							}
+							answer.answer = E::kClosed;
+							answers.push_back(answer);
+							continue;
+						}
+						switch (loot.Report(e, a_peer.playerId, out, e.house != 0 ? houses.NotFor(a_peer.playerId, e.house, now, e.undo) : std::vector<std::uint32_t>{})) {
 						case LootLog::Take::kNews:
 							news.push_back(out);
 							continue;
@@ -2409,11 +2461,47 @@ void Server::Run()
 						answers.push_back(answer);
 					}
 				}
-				for (const auto& packet : Protocol::LootBatches(news, MT::kRemoteLoot)) {
-					broadcast(packet, true, nullptr);
+				if (std::ranges::all_of(news, [](const E& a_e) { return a_e.house == 0; })) {
+					for (const auto& packet : Protocol::LootBatches(news, MT::kRemoteLoot)) {
+						broadcast(packet, true, nullptr);
+					}
+				} else {  // an owner who doesn't let them in never hears of it
+					for (const auto& [key, peer] : peers) {
+						if (!peer.joined || peer.apart) {
+							continue;
+						}
+						auto theirs = news;
+						std::erase_if(theirs, [&](const E& a_e) { return !loot.Hears(peer.playerId, a_e.number); });
+						for (const auto& packet : Protocol::LootBatches(theirs, MT::kRemoteLoot)) {
+							send(key, packet, true);
+						}
+					}
 				}
 				for (const auto& packet : Protocol::LootBatches(answers, MT::kLootAnswer)) {
 					send(a_key, packet, true);
+				}
+			}
+			break;
+		case MT::kHouses:
+			if (const auto claim = Protocol::DecodeHouseClaim(a_data)) {
+				if (a_peer.houseBudget.Take(Clock::now())) {
+					a_peer.housesOwed.reset();
+					sayHouses(a_peer, *claim);
+				} else {
+					a_peer.housesOwed = *claim;  // the newest counts, once the budget allows
+				}
+			}
+			break;
+		case MT::kHouseDefault:
+			if (hostId == 0 || a_peer.playerId != hostId) {
+				if (!a_peer.toldNoCommand) {
+					a_peer.toldNoCommand = true;
+					log(std::format("server: player {} is not the host, and set a rule of the session; nothing done (said once)", a_peer.playerId));
+				}
+			} else if (const auto rule = Protocol::DecodeHouseDefault(a_data)) {
+				if (houses.SetDefault(rule->rule, Clock::now())) {
+					log(std::format("server: the chests of an owner who set nothing are now {}", rule->rule == Protocol::HouseRule::kOwner ? "their own" : "everyone's"));
+					tellHouses();
 				}
 			}
 			break;
@@ -2421,7 +2509,7 @@ void Server::Run()
 			if (const auto ask = Protocol::DecodeLootAsk(a_data)) {
 				if (a_peer.lootAskBudget.Take(Clock::now())) {
 					a_peer.lootAskOwed.reset();
-					sendLoot(a_key, *ask);
+					sendLoot(a_key, a_peer.playerId, *ask);
 				} else {
 					// Answered from the loop once the budget has room. A newer ask replaces one owed: the game asked again for
 					// a world since replaced, and goes by the answer to its newest ask alone (LootAsk::ask).
@@ -2690,6 +2778,7 @@ void Server::Run()
 						a_peer.looksOwed = a_peer.faceOwed = a_peer.statusOwed = a_peer.waypointOwed = false;
 						a_peer.asksOwed = a_peer.pickupAsksOwed = a_peer.trapAsksOwed = a_peer.triggerAsksOwed = a_peer.questAsksOwed = a_peer.clockOwed = false;
 						a_peer.lootAskOwed.reset();
+						a_peer.housesOwed.reset();
 						a_peer.dropRecordOwed.reset();
 						a_peer.dropsSavedOwed.reset();
 						a_peer.questResetsOwed = a_peer.worldResetsOwed = 0;
@@ -4123,7 +4212,10 @@ void Server::Run()
 			}
 			if (peer.joined && peer.lootAskOwed && peer.lootAskBudget.Take(now)) {
 				const auto ask = *std::exchange(peer.lootAskOwed, std::nullopt);
-				sendLoot(key, ask);
+				sendLoot(key, peer.playerId, ask);
+			}
+			if (peer.joined && !peer.apart && peer.housesOwed && peer.houseBudget.Take(now)) {
+				sayHouses(peer, *std::exchange(peer.housesOwed, std::nullopt));
 			}
 			if (peer.joined && peer.dropRecordOwed && peer.dropRecordBudget.Take(now)) {
 				const auto record = *std::exchange(peer.dropRecordOwed, std::nullopt);

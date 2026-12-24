@@ -35,6 +35,8 @@ public:
 
 		// What the host set for everyone in the session (catch-up XP, shared combat XP): every welcome says it.
 		Protocol::SessionRules rules;
+		Protocol::HouseRule    houses = Protocol::HouseRule::kEveryone;  // who may use a house's chests where its owner set nothing
+		std::chrono::milliseconds houseGrace{ 10'000 };  // a move at one just closed still counts for this long (tests: none)
 
 		// Accept UDP connections only from this machine (the host's own game), e.g. when friends
 		// connect through Steam instead.

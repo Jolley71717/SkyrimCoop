@@ -35,6 +35,7 @@ namespace ApartRules
 		// Who may come in, who is in with which mods, and the host's rules: not of the world.
 		case MT::kPlayerMods:
 		case MT::kHostCommand:
+		case MT::kHouseDefault:
 		case MT::kRemoved:
 		case MT::kHostInfo:
 		case MT::kRules:

@@ -194,7 +194,7 @@ TEST("ping words: who joins is told once that they are passed on, after the welc
 	}
 	CHECK(welcomed);
 	CHECK(told == 1);
-	CHECK(unknown == 1);  // nothing else that a released game has no name for
+	CHECK(unknown == 2);  // the other: the houses closed to them (kHouseRights, protocol 50, which no 0.4 joins)
 }
 
 TEST("server: a word of a ping comes after it, with the player named, and none comes whose ping did not")
