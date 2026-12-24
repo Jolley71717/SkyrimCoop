@@ -2239,14 +2239,45 @@ TEST("loot waiting: what waited for a copy that is no more is forgotten, another
 {
 	Waiting waiting;
 	const std::pair<std::uint32_t, std::uint32_t> spawn{ 0xFF000D80u, 1u };
-	waiting.Add(Numbered(Take(0xA, 0xF, 1), 1, 2), T0, { spawn, 0x100 });
-	waiting.Add(Numbered(Take(0xA, 0xF, 1), 2, 2), T0, { { 0xFF000D81u, 1u }, 0x200 });  // another spawn's copy, under the same id
+	waiting.Add(Numbered(Take(0xA, 0xF, 1), 1, 2), T0, { spawn, 0x100, false });
+	waiting.Add(Numbered(Take(0xA, 0xF, 1), 2, 2), T0, { { 0xFF000D81u, 1u }, 0x200, false });  // another spawn's copy, under the same id
 	waiting.Add(Numbered(Take(0xB, 0xF, 1), 3, 2), T0);
 	waiting.Forget(spawn);
-	CHECK(waiting.Size() == 2u);
-	std::vector<std::uint32_t> saved;
-	waiting.ForEach([&](const LootEntry& a_move) { saved.push_back(a_move.number); });
-	CHECK((saved == std::vector<std::uint32_t>{ 3 }));  // a copy is in no save, nor what waits for it
+	std::vector<std::uint32_t> left;
+	waiting.Retry(T0, [&](const LootEntry& a_move) { left.push_back(a_move.number); return Verdict::kSkip; });
+	CHECK((left == std::vector<std::uint32_t>{ 2, 3 }));
+}
+
+TEST("loot waiting: a save has what waits for our own NPC that shows a friend's, which is in it, and not what waits for a copy taken out")
+{
+	constexpr std::uint32_t COPY = 0xFF000E01, TWIN = 0xFF000E02, KEPT = 0xFF000E03;
+	const auto              whose = [](std::uint32_t a_spawn, std::uint32_t a_handle, bool a_placed, bool a_kept) {
+        return Waiting::For{ .spawn = { a_spawn, 1u }, .handle = a_handle, .saved = Waiting::StaysInSave(a_placed, a_kept) };
+	};
+	Waiting waiting;
+	waiting.Add(Numbered(Take(COPY, 0xF, 1), 1, 2), T0, whose(0xFF000A01, 0x10, true, false));
+	waiting.Add(Numbered(Take(TWIN, 0xF, 1), 2, 2), T0, whose(0xFF000A02, 0x20, false, false));
+	waiting.Add(Numbered(Take(KEPT, 0xF, 1), 3, 2), T0, whose(0xFF000A03, 0x30, false, true));
+	std::vector<LootEntry> saved;
+	waiting.ForEach([&](const LootEntry& a_move) { saved.push_back(a_move); });
+	REQUIRE(saved.size() == 1u);
+	CHECK(saved[0].number == 2u);
+	// Loaded, as LootSync::AfterLoad adds them: made on it once it is there, under whatever handle it has in the new world.
+	Waiting after;
+	for (const auto& move : saved) {
+		after.Add(move, T0);
+	}
+	std::vector<std::uint32_t> made;
+	after.Retry(
+		T0, [&](const LootEntry& a_move) { made.push_back(a_move.number); return Verdict::kMake; }, [](std::uint32_t) { return 0x99u; });
+	CHECK((made == std::vector<std::uint32_t>{ 2 }));
+	CHECK(after.Size() == 0u);
+	CHECK(after.OthersId() == 0u);
+	// In the world saved: the copy's and the kept one's ids are other references' now, and what waited for them is dropped, counted.
+	waiting.Retry(
+		T0, [](const LootEntry&) { return Verdict::kDead; }, [](std::uint32_t a_id) { return a_id == TWIN ? 0x20u : 0x77u; });
+	CHECK(waiting.Size() == 1u);
+	CHECK(waiting.OthersId() == 2u);
 }
 
 TEST("loot waiting: two friends' spawns whose copies swap ids while their moves wait: each body gets its own, once, whichever is placed first")

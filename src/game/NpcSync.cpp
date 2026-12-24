@@ -5060,6 +5060,14 @@ namespace NpcSync
 		return out;
 	}
 
+	bool StaysInSave(const RE::Actor* a_actor)
+	{
+		std::scoped_lock l{ copyLock };
+		const auto       by = copyByActor.find(const_cast<RE::Actor*>(a_actor));
+		const auto       copy = by != copyByActor.end() ? copies.find(by->second) : copies.end();
+		return LootRules::Waiting::StaysInSave(copy != copies.end() && copy->second.spawned, adopted.contains(a_actor->GetFormID()));
+	}
+
 	RE::NiPointer<RE::Actor> ActorOf(const Protocol::NpcKey& a_key)
 	{
 		{

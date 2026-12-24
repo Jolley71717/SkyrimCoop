@@ -1065,12 +1065,17 @@ namespace LootRules
 		static constexpr auto        LIVING_WAIT = std::chrono::minutes(10);
 
 		// Whose copy a move waits for: a friend's spawn (its id, its spawner) and the very reference, as another spawn's copy may
-		// have the id of this one next. None: a holder that keeps its id.
+		// have the id of this one next. None: a holder that keeps its id. saved: that holder stays in a save (StaysInSave).
 		struct For
 		{
 			std::pair<std::uint32_t, std::uint32_t> spawn{};
 			std::uint32_t                           handle = 0;
+			bool                                    saved = true;
 		};
+
+		// Whether a holder made as the game ran is in our save: a copy we placed of a friend's NPC (a_placed) is taken out before it,
+		// and so is one kept as ours when its maker let it go (a_kept). Our own is in it, one that shows a friend's (a twin) too.
+		[[nodiscard]] static constexpr bool StaysInSave(bool a_placed, bool a_kept) { return !a_placed && !a_kept; }
 
 		void Add(const LootEntry& a_move, Clock::time_point a_now, const For& a_for = {})
 		{
@@ -1104,6 +1109,7 @@ namespace LootRules
 			for (auto it = held.begin(); it != held.end();) {
 				if (it->whose.handle != 0) {
 					if (const std::uint32_t now = a_handleOf(it->move.holderId); now != 0 && now != it->whose.handle) {
+						++othersId;
 						it = held.erase(it);
 						continue;
 					}
@@ -1143,13 +1149,13 @@ namespace LootRules
 			std::erase_if(held, [&](const Held& a_held) { return a_held.whose.handle != 0 && a_held.whose.spawn == a_spawn; });
 		}
 
-		// Each move that waits, in order (for the co-save): not those for a friend's spawn's copy, which is in no save, and whose id
-		// is anybody's in the world loaded.
+		// Each move that waits, in order (for the co-save): not those whose holder is taken out before the save, whose id is anybody's
+		// in the world loaded. One in the save (a twin) needs its own there: the ledger is past them, and nobody gives them again.
 		template <class Fn>
 		void ForEach(Fn a_fn) const
 		{
 			for (const auto& h : held) {
-				if (h.whose.handle == 0) {
+				if (h.whose.saved) {
 					a_fn(h.move);
 				}
 			}
@@ -1158,6 +1164,7 @@ namespace LootRules
 		[[nodiscard]] std::size_t   Size() const { return held.size(); }
 		[[nodiscard]] std::uint64_t Dropped() const { return dropped; }
 		[[nodiscard]] std::uint64_t Expired() const { return expired; }
+		[[nodiscard]] std::uint64_t OthersId() const { return othersId; }  // dropped, their holder's id another reference's by then
 		void                        Clear() { held.clear(); }
 
 	private:
@@ -1171,6 +1178,7 @@ namespace LootRules
 		std::list<Held> held;
 		std::uint64_t   dropped = 0;
 		std::uint64_t   expired = 0;
+		std::uint64_t   othersId = 0;
 	};
 
 	// ---- the emptied marker -------------------------------------------------------------------------------------------

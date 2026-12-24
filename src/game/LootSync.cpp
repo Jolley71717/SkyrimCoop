@@ -586,18 +586,31 @@ namespace LootSync
 			return LootRules::Verdict::kMake;
 		}
 
+		// Whom a_move waits for (Waiting::For): a_spawn, the friend's spawn its holder shows (none: 0, 0).
+		LootRules::Waiting::For WaitsFor(const LootEntry& a_move, const LootRules::SpawnBook::Key& a_spawn)
+		{
+			LootRules::Waiting::For whose{ .spawn = a_spawn };
+			if (const auto actor = FormIds::IsRuntime(a_move.holderId) ? RE::TESForm::LookupByID<RE::Actor>(a_move.holderId) : nullptr) {
+				whose.saved = NpcSync::StaysInSave(actor);
+				if (a_spawn.second != 0 || !whose.saved) {
+					whose.handle = actor->GetHandle().native_handle();
+				}
+			}
+			return whose;
+		}
+
 		// A move to make: now, or after the ones for its holder that wait already.
-		void MakeOrWait(const LootEntry& a_move, Clock::time_point a_now, const LootRules::Waiting::For& a_for = {})
+		void MakeOrWait(const LootEntry& a_move, Clock::time_point a_now, const LootRules::SpawnBook::Key& a_spawn = {})
 		{
 			if (waiting.Has(a_move.holderId) || !LocalPlayer::InWorld()) {
-				waiting.Add(a_move, a_now, a_for);
+				waiting.Add(a_move, a_now, WaitsFor(a_move, a_spawn));
 				++counts.waited;
 				return;
 			}
 			switch (Make(a_move)) {
 			case LootRules::Verdict::kWait:
 			case LootRules::Verdict::kDead:
-				waiting.Add(a_move, a_now, a_for);
+				waiting.Add(a_move, a_now, WaitsFor(a_move, a_spawn));
 				++counts.waited;
 				break;
 			default:
@@ -625,7 +638,7 @@ namespace LootSync
 			for (auto move : moves) {
 				move.holderId = a_copy;
 				move.spawner = 0;
-				MakeOrWait(move, a_now, { .spawn = a_key, .handle = copy.handle });
+				MakeOrWait(move, a_now, a_key);
 			}
 			if (spawnBook.placedAgain != again0) {
 				logs::info("Loot: our copy {:08X} of player {}'s spawn {:08X} is placed anew: its {} move(s) made on it again", a_copy, a_key.second, a_key.first, moves.size());
@@ -985,7 +998,7 @@ namespace LootSync
 					if (spawnBook.Add(a_heard, {})) {
 						SyncSpawn(spawn, actor, a_now);
 					} else if (move.holderId != 0) {
-						MakeOrWait(move, a_now, { .spawn = spawn, .handle = AsCopy(actor).handle });
+						MakeOrWait(move, a_now, spawn);
 					}
 				} else if (move.holderId != 0) {  // 0: a holder this game lacks
 					MakeOrWait(move, a_now);
@@ -1627,7 +1640,7 @@ namespace LootSync
 			const auto mark = ledger.Saved();
 			return std::format("installed={} log={:08X} next={} asking={} out={} waiting={} again={} events={} sent={} resent={} emptiedSent={} heard={} made={} "
 							   "takes={} puts={} emptied={} removed={} short={} own={} undone={} takenBack={} markersLeft={} had={} held={} voided={} waited={} skipped={} asks={} caughtUp={} "
-							   "busy={} full={} refused={} stray={} replaced={} lost={} openHeld={} menu={:08X} dropped={} expired={} eventsDropped={} kept={} offmain={} readAtSave={} spawnBooks={} placedAgain={} bookFull={} stolenSaid={} stolenPuts={}",
+							   "busy={} full={} refused={} stray={} replaced={} lost={} openHeld={} menu={:08X} dropped={} expired={} eventsDropped={} kept={} offmain={} readAtSave={} spawnBooks={} placedAgain={} bookFull={} stolenSaid={} stolenPuts={} othersId={}",
 				installed ? 1 : 0, static_cast<std::uint32_t>(mark.logId), mark.next, ledger.Asking() ? 1 : 0, ledger.Out(), waiting.Size(), ledger.Unsent(),
 				Counted(counts.events), Counted(counts.sent), Counted(counts.again), Counted(counts.emptiedSent), Counted(counts.heard), Counted(counts.made),
 				Counted(counts.takes), Counted(counts.puts), Counted(counts.emptied), Counted(counts.removed), Counted(counts.shortTakes), Counted(counts.own),
@@ -1636,7 +1649,7 @@ namespace LootSync
 				Counted(counts.caughtUp), Counted(counts.busy), Counted(counts.full), Counted(counts.refused), Counted(counts.stray), Counted(counts.replaced),
 				Counted(ledger.Lost()), Counted(counts.openHeld), menuHolder.load(), Counted(waiting.Dropped()), Counted(waiting.Expired()), Counted(dropped),
 				kept.empty() ? "-" : kept, Counted(MainThread::OffThread()), Counted(counts.readAtSave), spawnBook.Size(), Counted(spawnBook.placedAgain), Counted(spawnBook.overflow),
-				Counted(counts.stolenSaid), Counted(counts.stolenPuts));
+				Counted(counts.stolenSaid), Counted(counts.stolenPuts), Counted(waiting.OthersId()));
 		}
 		if (words[0] == "near") {
 			return Near(words);
