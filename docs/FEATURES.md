@@ -291,7 +291,7 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* the server keeps who asked and who agreed, and the hours go through the one session clock: the sister mod's clock (host's time sent, others follow) and weather while in the same worldspace as the host; Clear Skies from a friend is sent to the host.
 
-**Cells, interiors and travel.** Everyone goes where they like: two players can be in two different dungeons. A friend shows in your game when you are in the same interior or near them outside. Through a door, a friend leaves your game and shows up again when you come through. A friend can be teleported to another (not in combat or a conversation), and fast travel offers to bring the group along.
+**Cells, interiors and travel.** Everyone goes where they like: two players can be in two different dungeons. A friend shows in your game when you are in the same interior or near them outside. Through a door, a friend leaves your game and shows up again when you come through. A friend can be teleported to another (not in combat or a conversation), a player can go to a friend from the menu (written, not run in a game yet), and fast travel offers to bring the group along.
 
 *How:* stand-ins exist while their friends share an interior cell or are within about two cells outside (written). Teleport to a friend and the fast-travel offer are the sister mod's, carried. Carriages are fast travel.
 

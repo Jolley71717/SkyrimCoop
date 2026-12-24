@@ -1,0 +1,97 @@
+#include "Test.h"
+
+#include "SourceTree.h"
+#include "Text.h"
+#include "game/GoRules.h"
+
+#include <map>
+#include <string>
+#include <vector>
+
+// Go to a friend (docs/DESIGN.md, "Go to a friend"): whether a friend can be gone to, and whether there is a way out from
+// where they are (src/game/GoRules.h). The menu's row and its question are in MenuTests.cpp.
+
+namespace
+{
+	using GoRules::Friend;
+	using GoRules::Place;
+	using GoRules::Reach;
+	using GoRules::Why;
+
+	constexpr Place TAMRIEL{ .world = 0x3C };
+	constexpr Place SOVNGARDE{ .world = 0x2EE41 };
+	constexpr Place HALL{ .cell = 0x100 };
+	constexpr Place CAVE{ .cell = 0x200 };
+	constexpr Place DEEP{ .cell = 0x201 };
+
+	using Doors = std::map<Place, std::vector<Place>>;
+
+	bool Out(const Place& a_from, const Doors& a_doors)
+	{
+		return GoRules::WayOut(a_from, [](const Place& a_at) { return a_at == TAMRIEL; }, [&](const Place& a_at) {
+			const auto it = a_doors.find(a_at);
+			return it != a_doors.end() ? it->second : std::vector<Place>{};
+		});
+	}
+}
+
+TEST("go to: a friend is reachable on foot, under water, in a fight or on a horse")
+{
+	CHECK(Reach({}) == Why::kNone);
+	CHECK(Reach({ .mounted = true, .mountFlies = false }) == Why::kNone);
+}
+
+TEST("go to: a friend is not reachable while loading, in a menu, in their opening or in the air")
+{
+	CHECK(Reach({ .known = false }) == Why::kAway);
+	CHECK(Reach({ .travelling = true }) == Why::kAway);
+	CHECK(Reach({ .stopped = true }) == Why::kAway);
+	CHECK(Reach({ .opening = true }) == Why::kOpening);
+	CHECK(Reach({ .known = false, .opening = true }) == Why::kOpening);
+	CHECK(Reach({ .inAir = true }) == Why::kAir);
+	CHECK(Reach({ .mounted = true, .mountFlies = true }) == Why::kAir);
+	CHECK(Reach({ .mounted = true }) == Why::kAir);  // a mount this game doesn't know may be a dragon
+}
+
+TEST("go to: every reason has its text")
+{
+	for (const auto why : { Why::kAway, Why::kOpening, Why::kAir }) {
+		const auto key = GoRules::WhyText(why);
+		CHECK(key.starts_with("go.why."));
+		CHECK(Text::Get(key) != key);
+		CHECK(GoRules::WhyName(why) != "?");
+	}
+	CHECK(GoRules::WhyText(Why::kNone).empty());
+}
+
+TEST("go to: there is a way out where fast travel is, and through doors that lead there")
+{
+	CHECK(Out(TAMRIEL, {}));
+	CHECK(Out(CAVE, { { CAVE, { TAMRIEL } } }));
+	CHECK(Out(DEEP, { { DEEP, { CAVE } }, { CAVE, { DEEP, TAMRIEL } } }));
+}
+
+TEST("go to: there is no way out of a room with no door, or whose doors lead only round or to a world like Sovngarde")
+{
+	CHECK(!Out(DEEP, {}));
+	CHECK(!Out(SOVNGARDE, { { SOVNGARDE, { HALL } }, { HALL, { SOVNGARDE } } }));
+	CHECK(!Out(DEEP, { { DEEP, { CAVE } }, { CAVE, { DEEP } }, { TAMRIEL, { DEEP } } }));  // a door in is no door out
+}
+
+TEST("go to: a search with no end stops, and warns of nothing")
+{
+	std::size_t asked = 0;
+	CHECK(GoRules::WayOut(CAVE, [](const Place&) { return false; }, [&](const Place& a_at) {
+		++asked;
+		return std::vector<Place>{ { .cell = a_at.cell + 1 } };
+	}));
+	CHECK(asked == GoRules::MOST_PLACES);
+}
+
+TEST("go to: a friend by the spot a hold puts its prisoners is in jail, one in the guards' room is not")
+{
+	CHECK(GoRules::InJail(0.0f, 0.0f, 0.0f));
+	CHECK(GoRules::InJail(-200.0f, 150.0f, 20.0f));
+	CHECK(!GoRules::InJail(900.0f, 0.0f, 0.0f));
+	CHECK(!GoRules::InJail(0.0f, 0.0f, -600.0f));
+}

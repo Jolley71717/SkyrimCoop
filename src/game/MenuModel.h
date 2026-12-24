@@ -44,6 +44,7 @@ namespace MenuModel
 		std::string                                name;
 		std::shared_ptr<const ModDiff::Difference> mods;
 		bool                                       muted = false;  // what they type is not shown here
+		bool                                       closed = false;  // no way out known where they are (GoTo::ClosedIn; on their page)
 	};
 
 	struct Ban
@@ -157,6 +158,7 @@ namespace MenuModel
 			kTogether,       // host from the main menu and open the waiting room of a new game together
 			kReady,          // value "true" or "false": our player is ready in the waiting room, or no longer
 			kStartTogether,  // the host starts the new game in every game of the room
+			kGoTo,   // id: the player to go to (src/game/GoTo.h), then close
 			kBring,  // ask every other player to come to ours (src/game/Bring.h), then close
 			kBegin,  // our own new game, in a room that started without us (src/game/NewGame.h)
 			kRestAsk,  // value: hours
@@ -203,7 +205,7 @@ namespace MenuModel
 		kModsOf,   // the mods that differ from one player's
 		kPlayers,  // the other players, and for the host the banned ones' page
 		kPlayer,   // one player: to mute, ask for a duel, and for the host to remove or ban
-		kSure,     // hosting: "remove them?" or "ban them?"
+		kSure,     // "go to them, with no way out there?"; hosting: "remove them?" or "ban them?"
 		kBans,     // hosting: the banned players, to unban
 		kRequests,  // hosting: who wants to join
 		kRequest,   // hosting: one of them, to let in, turn away or ban
@@ -416,8 +418,8 @@ namespace MenuModel
 		}
 
 		// The rows on which neither a click nor Enter does anything for half a second after one brought their page: those that
-		// Ends, and the one that lets somebody in.
-		[[nodiscard]] static bool Waits(std::string_view a_id) { return Ends(a_id) || a_id == "letin"; }
+		// Ends, the one that lets somebody in, and those that take our player to a friend.
+		[[nodiscard]] static bool Waits(std::string_view a_id) { return Ends(a_id) || a_id == "letin" || a_id == "goto" || a_id == "yes:goto"; }
 
 		// The next key comes from no hand that could have pressed twice by mistake (the developer channel's).
 		void Unhurried() { came.reset(); }
@@ -633,7 +635,7 @@ namespace MenuModel
 			Page             page = Page::kMain;
 			std::size_t      focus = 0;
 			std::size_t      top = 0;
-			std::string_view key;         // kOptions: the setting's; kSure: "kick" or "ban"
+			std::string_view key;         // kOptions: the setting's; kSure: "goto", "kick" or "ban"
 			std::uint32_t    player = 0;  // kModsOf, kPlayer, kSure: whose; kRequest: which
 			std::uint64_t    line = 0;    // kChat: the last line shown, by its number; 0: the newest there is
 			std::vector<Mark> seen{};     // the rows focus and top are about
@@ -979,6 +981,22 @@ namespace MenuModel
 			if (a_id == "mute") {
 				return Command{ .kind = Command::Kind::kMute, .id = pages.back().player };
 			}
+			if (a_id == "goto") {
+				const auto who = std::ranges::find(a_world.others, pages.back().player, &Player::id);
+				if (who == a_world.others.end()) {
+					return std::nullopt;
+				}
+				if (!who->closed) {
+					return Command{ .kind = Command::Kind::kGoTo, .id = who->id };
+				}
+				const auto id = who->id;
+				Go(Page::kSure, "goto", 1);  // on "no"
+				pages.back().player = id;
+				return std::nullopt;
+			}
+			if (a_id == "yes:goto") {
+				return Command{ .kind = Command::Kind::kGoTo, .id = pages.back().player };
+			}
 			if (a_id == "kick" || a_id == "ban") {
 				const auto id = pages.back().player;
 				Go(Page::kSure, a_id == "kick" ? "kick" : "ban", 1);  // on "no"
@@ -1251,6 +1269,9 @@ namespace MenuModel
 			case Page::kPlayer:
 				if (const auto who = std::ranges::find(a_world.others, at.player, &Player::id); who != a_world.others.end()) {
 					add("mute", "players.muted", "players.mute.what").value = Text::Get(who->muted ? "value.on" : "value.off");
+					auto& go = add("goto", "menu.goto", "menu.goto.what", a_world.inWorld && !a_world.apart);
+					go.label = Text::Format("menu.goto", { { "name", ChatText::ShownName(who->name, who->id) } });
+					go.personal = true;
 					if (a_world.duelWith == at.player) {
 						add("duel:stop", "menu.duel.stop", "menu.duel.stop.what");
 					} else if (a_world.duelAsks == at.player) {
@@ -1271,6 +1292,8 @@ namespace MenuModel
 			case Page::kSure:
 				if (std::ranges::find(a_world.others, at.player, &Player::id) == a_world.others.end()) {
 					// they left meanwhile
+				} else if (at.key == "goto") {
+					add("yes:goto", "menu.goto.yes", {}, a_world.inWorld && !a_world.apart);
 				} else if (at.key == "kick") {
 					add("yes:kick", "menu.kick");
 				} else {
@@ -1402,7 +1425,7 @@ namespace MenuModel
 			case Page::kPlayer:
 				return Text::Get("menu.players");
 			case Page::kSure:
-				return Text::Get(pages.back().key == "kick" ? "menu.kick" : "menu.ban");
+				return Text::Get(pages.back().key == "goto" ? "menu.players" : pages.back().key == "kick" ? "menu.kick" : "menu.ban");
 			case Page::kBans:
 				return Text::Get("menu.bans");
 			case Page::kRequests:
@@ -1467,6 +1490,9 @@ namespace MenuModel
 						return {};
 					}
 					const auto name = ChatText::ShownName(who->name, who->id);
+					if (pages.back().key == "goto") {
+						return Text::Format("menu.goto.ask", { { "name", name } });
+					}
 					return pages.back().key == "kick" ? Text::Format("menu.kick.ask", { { "name", name } }) :
 					                                    Text::Format("menu.ban.ask", { { "name", name }, { "bans", Text::Get("menu.bans") } });
 				}

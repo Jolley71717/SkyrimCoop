@@ -397,7 +397,7 @@ TEST("text: every message fits the HUD's one line in every language")
 		Text::Use(std::string{ language }, Text::Parse(SourceTree::Read(*root / "dist" / "lang" / (std::string{ language } + ".txt"))));
 		std::string longestWhy;
 		for (const auto& entry : Text::English()) {
-			if ((entry.key.starts_with("bring.why.") || entry.key.starts_with("rest.why_")) && width(Text::Get(entry.key)) > width(longestWhy)) {
+			if ((entry.key.starts_with("bring.why.") || entry.key.starts_with("go.why.") || entry.key.starts_with("rest.why_")) && width(Text::Get(entry.key)) > width(longestWhy)) {
 				longestWhy = Text::Get(entry.key);
 			}
 		}
