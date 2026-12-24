@@ -442,6 +442,13 @@ save of a character that may change: it gets gold and health, fights, and is sav
 removed at the end, autosaves that were there are put back, and no other save is touched. Nothing else may use the PC
 meanwhile: frame times are judged.
 
+Steam is off (`bSteam = false`), except in a release soak: `-Candidate` with the full 30 minutes of everything. That one is
+played with Steam on, as players have it (`bSteam = true`, `bHost = false`), and with one real game and its own server only (no
+`-Residents`, no `-Server`). In every run the game must host nothing and be in no lobby, looked at as it starts, all the while
+and at the end. If it ever does, it is closed at once and the run is not judged; another run than a release soak is not begun
+with a game that does so already. Achievements are kept from the user in every run (`keeps awards off`), asked again after each
+load and at the end; a game that does not say so is not judged.
+
 Each cycle: two to seven friends join (seven in the first, a full server), six actions are dealt from a shuffled deck of all
 of them, everyone leaves (now and then one with no goodbye), and at the quiet point nothing of theirs may be left.
 
@@ -451,11 +458,14 @@ of them, everyone leaves (now and then one with no goodbye), and at the quiet po
 | `ride` `swim` `fight` | `mounted`, `swimming`, wolves in combat, with a leave and a rejoin in the middle; the horse without a rider, the wolves dead and gone |
 | `sit` `downleave` `loadleave` | a friend who leaves in a chair (whether it really sits and gets up is said, not judged: its fix comes after 0.3.0), on its knees and on the way down, and as our game goes in and out of the inn; back each time |
 | `spawn` | a friend's spawns copied here, and gone when it takes them away or leaves |
-| `cells` `travel` `door` `talk` | in the inn and back, fast travel and back, those who came along there and those who stayed not; a door moved by each side; a talk by each side |
+| `cells` `travel` `door` `talk` | in the inn and back, fast travel and back, those who came along there and those who stayed not; a door moved by each side; a talk by each side (ours asked again for 20 s when the game refuses it: the NPC is busy; the summary counts those refusals and says what the NPC was doing) |
 | `save` | a save (sometimes with a friend in the saddle) and its load: still in the session, all back, no copy out of the save |
 | `down` | our player down and helped up by a friend, a friend down and up |
 | `drops` `loot` | gold dropped and taken both ways, gold into a chest and out |
-| `weather` `shots` | a friend's weather here and let go, the hour set; a friend's arrows launched here and none left in the air |
+| `weather` `shots` | a friend's weather here and let go, the hour set, by whoever keeps the session's clock: our game, or the friend longest in it once our game has left and come back (then the weather is asked of that friend, and our sky and hour follow); a friend's arrows launched here and none left in the air |
+
+A new horse or summon of ours that is killed for the death of the one whose form id it got (the game's log says it) is a FAIL
+wherever it happens.
 
 A check that nothing bad happened says what it looked at, and fails on nothing: every cycle must have given lines of the
 game's log to look for errors in and frames to time, and each counter that is to be back at 0 must have been seen above 0

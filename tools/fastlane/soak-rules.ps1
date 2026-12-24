@@ -117,10 +117,71 @@ function Test-Coverage($tally, [string[]]$actions, [bool]$full) {
 	return [pscustomobject]@{ Ok = ($fails.Count -eq 0); Line = 'coverage: ' + ($words -join ', '); Fails = $fails }
 }
 
+# The weather changes of a release soak that were seen (another sky than the one before; a skipped one is none): at least
+# three, some while our game kept the clock and some while a friend did, as the two go different ways. '' when that holds.
+function Test-WeatherSeen([int]$ours, [int]$friends) {
+	if ($ours + $friends -ge 3 -and $ours -ge 1 -and $friends -ge 1) { return '' }
+	return "too few weather changes were seen: $ours while our game kept the clock, $friends while a friend did (3 in all wanted, both ways)"
+}
+
 # Lines of the game's log that end a run at once: an error the mod logs ([E] and [C]), and the warnings of its own
 # watches (GameThread.cpp, MainThread.cpp) that say the game stopped or a call ran where it must not.
 $SOAK_RED = '^\[[^\]]*\] \[[^\]]*\] \[[EC]\]|Game thread: (the tick begun .* has not ended|no tick for|the tick failed)|Main thread: .*(ran off the game''s main thread|pieces of work wait)'
 function Get-RedLines([string]$text) { return , @($text -split "`r?`n" | Where-Object { $_ -match $SOAK_RED }) }
+
+# A spawn of our own (an id made as the game ran: a friend's is a copy here, never one of ours to kill) that this game
+# killed for a death the session has: a new horse or summon under a dead one's id. Never right, so each is a fault.
+$SOAK_REBORN = 'NPCs: (FF[0-9A-F]{6}) is dead in the session .*lives here'
+function Get-RebornKills([string]$text) { return , @($text -split "`r?`n" | Where-Object { $_ -match $SOAK_REBORN }) }
+
+# Who keeps the session's clock, by player id, from the server's own log (common/Server.cpp, clockOwner): the player longest
+# in the session. That is not the lowest id: a player who left and comes back gets its old id again, and is the last one in.
+# Where the server has named the keeper itself, that word holds until the named one leaves. 0: nobody is in.
+function Get-ClockKeeper([string]$serverLog) {
+	$in = New-Object System.Collections.Generic.List[int]; $named = 0
+	foreach ($m in [regex]::Matches($serverLog, '(?m)^server: player (\d+) (?:(joined) from|(left) \(|does not keep the session''s clock \(player (\d+) does\))')) {
+		$id = [int]$m.Groups[1].Value
+		if ($m.Groups[4].Success) { $named = [int]$m.Groups[4].Value; continue }
+		[void]$in.Remove($id)
+		if ($m.Groups[2].Success) { $in.Add($id) }
+		if ($named -eq $id) { $named = 0 }
+	}
+	if ($named) { return $named }
+	if ($in.Count) { return $in[0] }
+	return 0
+}
+
+# An NPC on the way into a seat or a bed or out of it, by `describe`'s sit (0 up, 3 seated and 7 asleep are at rest). The game
+# answers our player's use of one such as done and does nothing: no line, no talk (TESNPC::Activate, +3C05C0, reads the same
+# bits; seen in a game at sit=2, and a second use once they sat opened the talk). What cannot be read is not such a state.
+function Test-SeatMoving([string]$sit) { return $sit -match '^[124568]$' }
+
+# People who never answer our player's use, whatever they do, in no session as in one: Embry in the Sleeping Giant Inn, used at
+# rest 17 times over eight visits. A talk with one shows nothing, so the first of the others is taken; '' when there is none.
+$SOAK_SILENT = '0003550C'
+function Select-Talker([string[]]$picks) {
+	foreach ($p in $picks) { $id = [regex]::Match($p, '\bref=([0-9A-F]{8})\b').Groups[1].Value; if ($id -and $SOAK_SILENT -notcontains $id) { return $id } }
+	return ''
+}
+
+# The dev channel's own words for no answer (lib.ps1, Ask-Dev; the game's, when its main thread does not take a command).
+$SOAK_NO_ANSWER = 'error: timed out|the dev channel closed|the dev channel did not answer|error: the dev channel, opening'
+
+# Whether a run is a release soak: 30 minutes of everything on a candidate, with one real game (another one's Steam and
+# achievements would be asked by nobody) and a server of its own, nothing planted, nothing let off. Only this one is
+# played with Steam on, as players have it; every other run of soak.ps1 is with a game that leaves Steam alone.
+function Test-ReleaseSoak([string]$candidate, [double]$minutes, $only, [string]$plant, [bool]$countUnfreed, [int]$residents = 0, [string]$server = '') {
+	return (-not $residents -and -not $server -and [bool]$candidate -and $minutes -ge 30 -and -not $only -and -not $plant -and -not $countUnfreed)
+}
+
+# What in the game's log, or in its `status`, says that the user's friends could see or enter it: hosting of any kind, a lobby
+# made, asked for or gone into. '' when neither does. A status that does not say hosting=0 lobby=0 is not known, so it is said.
+$SOAK_STEAM_OPEN = 'Session: hosting \(|Session: joining the host .* through Steam|started from a friend''s invite|First test: asked|Steam: (hosting|joining|joined|asking for|going back into|left(?! alone)) |Steam: accepted connection|Steam: our Steam is back .*(hosting|asking|lobby)|Steam: no answer to our lobby'
+function Get-SteamOpen([string]$log, $status = $null) {
+	foreach ($l in ($log -split "`r?`n")) { if ($l -match $SOAK_STEAM_OPEN) { return "its log says '$l'" } }
+	if ($null -ne $status -and "$status" -notmatch '(^| )hosting=0 lobby=0( |$)') { return "its status does not say hosting=0 lobby=0: '$status'" }
+	return ''
+}
 
 # A line in the shape the red lines and the warnings are looked for in. A log with none was not read, or is written another
 # way now: then finding nothing red in it means nothing.
