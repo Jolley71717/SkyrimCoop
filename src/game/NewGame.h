@@ -33,7 +33,7 @@ namespace NewGame
 	void Frame(const SendFn& a_send);
 	// What to tell our player when the host is gone while they wait in the room or play their own opening (before Clear);
 	// empty: neither, so what any lost session says.
-	[[nodiscard]] std::string LostText();
+	[[nodiscard]] Text::Note LostNote();
 	// Leaving the session: the room forgotten. An opening goes on: it is our game's own.
 	void Clear();
 

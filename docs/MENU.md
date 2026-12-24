@@ -36,6 +36,11 @@ The game does not pause while the menu is open, because the other players' games
 
 The developer command `menu` says what the menu shows (`open`, `page`, `focus`, `rows`), never a name, a password or an address. `menu open`, `menu close` and `menu press down select` work it without a keyboard. `titleWidth=0` means the game did not find the font, `movie=failed` that the movie file is missing, `held=1` that the player's controls are held.
 
+For pictures of texts, without what they tell having happened:
+
+- `texts run <seconds> <what> [...]` shows one text after another as a message on the HUD, with a pause between; `texts say` the same with 6 seconds, `texts stop` ends it, `texts` says what is left. `<what>` is a text's key, a group (`notice.*`), `letters` (each letter and mark of the language that plain English has not) or `lang:<code>`, the language from there on. After the last one the player's own language is back; nothing is written to the ini. `draws=0` in the answer: the game's font has no letters for that language, so boxes say nothing about the text.
+- `menu page lost` and `menu page opening` open the two pages whose text has more than three lines, with a session that isn't there; a notice's key after it shows that notice too. Nothing chosen there is done, until the menu closes. While a `texts` language lasts, they are in it.
+
 ## What has been checked
 
 The unit tests cover the pages, the settings and the movie file. Seen in the game (on the rig, an English game): every page but the name and password boxes, the font, the arrow keys, Enter and Esc, typing a port, the mouse pointer, click, wheel and right button, the player held still while it is open, hosting, a friend joining through "Join a friend", and stopping. A page's text of more than three lines takes the notice's empty place, then smaller letters (`MenuModel::Layout::FitHead`); the pages that need it are the one of a player whose connection was lost while they wait for the host's answer, and the first page during the game's opening. Not seen in the game yet. Not tried there yet: a typed name or password, Ctrl+V, a new menu key, the controller, the invitation, joining by address, the menu in another language, and the chat and players pages.

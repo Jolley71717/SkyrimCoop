@@ -67,7 +67,7 @@ namespace NewGame
 		{
 			if (!AtMainMenu()) {
 				logs::warn("NewGame: {}, but our game is not at its main menu: no new game here", a_why);
-				Session::Tell(Text::Get("room.not_at_menu"));
+				Session::Tell(Text::Note{ "room.not_at_menu" });
 				return false;
 			}
 			logs::info("NewGame: {}: our game starts its new game (the main menu's StartNewGame)", a_why);
@@ -164,14 +164,14 @@ namespace NewGame
 		}
 	}
 
-	std::string LostText()
+	Text::Note LostNote()
 	{
 		const auto key = RoomRules::LostKey(watch.In(), room.open && AtMainMenu());
 		if (key == RoomRules::LostKey(false, false)) {
 			return {};
 		}
 		logs::info("NewGame: the host is gone: our player is told {}", key);
-		return Text::Format(key, { { "join", Text::Get("menu.join") } });
+		return Text::Note{ key, {}, { { "join", "menu.join" } } };
 	}
 
 	void Clear()

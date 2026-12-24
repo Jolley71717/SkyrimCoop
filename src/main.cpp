@@ -34,6 +34,7 @@
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
 #include "game/Menu.h"
+#include "game/TextShow.h"
 #include "game/MapShare.h"
 #include "game/Bring.h"
 #include "game/TextureRelease.h"
@@ -384,6 +385,7 @@ namespace
 		HelpBoxes::Frame();  // the rig only: no tutorial box
 		GameThread::Stage("Menu::Frame");
 		Menu::Frame();  // before the session: what the player chose is done in this tick
+		TextShow::Frame();
 		GameThread::Stage("RemotePlayers::SendOutReturned");
 		RemotePlayers::SendOutReturned();  // before the session's frame: its scan never sees one
 		GameThread::Stage("Session::Frame");

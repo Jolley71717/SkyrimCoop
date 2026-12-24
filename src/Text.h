@@ -317,8 +317,9 @@ namespace Text
 	}
 
 	// Picks the language (sLanguage in SkyrimCoop.ini, else the game's own sLanguage, else English) and reads its
-	// file from Data/SKSE/Plugins/SkyrimCoop/lang. Once, when the game's data is loaded (Text.cpp, the plugin only).
-	void Load();
+	// file from Data/SKSE/Plugins/SkyrimCoop/lang. When the game's data is loaded, and when the player picks another (Text.cpp,
+	// the plugin only). a_instead: this language, whatever is set, until the next Load (the developer channel's `texts`).
+	void Load(std::string_view a_instead = {});
 
 	// The English text of a key (the key itself for one that does not exist, so a typo shows where it is read).
 	[[nodiscard]] inline std::string GetEnglish(std::string_view a_key)
@@ -416,4 +417,42 @@ namespace Text
 		}
 		return std::string{ a_reason };
 	}
+
+	// A text to show later or for long: which one it is and its placeholders' values, so that Now() is in the language the
+	// player reads by then. A server's refusal is kept as it came (Reject).
+	class Note
+	{
+	public:
+		Note() = default;
+		// a_texts: placeholders whose value is another text, by its key ({ "join", "menu.join" }).
+		explicit Note(std::string_view a_key, std::vector<Arg> a_args = {}, std::vector<Arg> a_texts = {}) :
+			key(a_key), args(std::move(a_args)), texts(std::move(a_texts))
+		{}
+
+		[[nodiscard]] static Note Refusal(std::string_view a_reason)
+		{
+			Note note;
+			note.reason = a_reason;
+			return note;
+		}
+
+		[[nodiscard]] bool        Empty() const { return key.empty() && reason.empty(); }
+		[[nodiscard]] std::string Now() const
+		{
+			if (key.empty()) {
+				return reason.empty() ? std::string{} : Reject(reason);
+			}
+			auto values = args;
+			for (const auto& text : texts) {
+				values.emplace_back(text.name, Get(text.value));
+			}
+			return Expand(Get(key), std::span<const Arg>{ values });
+		}
+
+	private:
+		std::string      key;
+		std::vector<Arg> args;
+		std::vector<Arg> texts;
+		std::string      reason;  // the server's own English
+	};
 }
