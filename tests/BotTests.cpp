@@ -695,7 +695,7 @@ TEST("bot flags: --face keeps a heading whichever way it goes (a strafe); --rela
 
 TEST("bot script: with --relative the points of a script are offsets from the bot's place, but layas's, a distance between two bodies, stays")
 {
-	auto parsed = BotScript::Parse("1 goto 0 200 0 100\n2 layas 13491 13483 0 300 -600\n");
+	auto parsed = BotScript::Parse("1 goto 0 200 0\n2 layas 13491 13483 0 300 -600\n");
 	REQUIRE(parsed.error.empty());
 	REQUIRE(parsed.actions.size() == 2);
 	BotScript::Offset(parsed.actions, { 1000, -2000, 50 });

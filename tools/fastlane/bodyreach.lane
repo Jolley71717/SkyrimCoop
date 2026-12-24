@@ -3,8 +3,12 @@
 # does but 600 units lower, under the ground: he stays. Then it says he lies 300 units beside her: he is laid there. All of it
 # behind our player, so nothing waits for them to look away. About a minute.
 #   tools\fastlane\fastlane.ps1 bodyreach
-# Stand outdoors on flat open ground with nobody near (cow Tamriel -4 -6; its cell has a navmesh by the game's data, about -6430
-# to -6050 high where one comes in). It kills two of a village: do not save, load a save after it.
+# Go to its cell first (cow Tamriel -4 -6); it puts our player and both of them on one fixed spot of it, by the land and the
+# navmesh in the game's own data: level to 20 units from our player to 600 behind them and 700 to the north, no water, nothing
+# placed on it, and a navmesh under every place used here, within 30 of the ground (about -6370 high where our player stands and
+# -6390 where he does). The spot is 20 units inside cell -4 -6; her place
+# and the one beside her are in -4 -5, whose own navmesh is under them. Not played in a game yet. It kills two of a village: do
+# not save, load a save after it.
 # `bodies apart` was seen in no earlier log: a stop at it is not judged unless another lane showed it.
 # If he is laid under the ground, look first whether the navmesh comes within 180 units of where he fell: with none he counts as
 # out of reach in both places, and is laid. That is this lane's spot, not the rule.
@@ -13,14 +17,13 @@ title a body is not laid where nobody could search it
 step setup
 need game
 dev console tgm
-dev console 00013483.moveto player -400 250 20 -- set-up: her
-dev console 00013491.moveto player -400 0 20 -- set-up: Sven, where the bot will stand him
-expect engine 00013483 3d == 1 15
-expect engine 00013491 3d == 1 15
+place 14 -13500 -20500 -6368 90 -- set-up: our player on the level spot, both of them behind
+place 00013483 -13900 -20250 -6380 90 -- set-up: her
+place 00013491 -13900 -20500 -6388 90 -- set-up: Sven, where the bot will stand him
 dev console 00013483.setav speedmult 1
 dev console 00013491.setav speedmult 1
-dev 'lookat 0 -22400' -- our player looks east, away from both
-bot friend --relative 1 --at -490,0,0 --seconds 70 --do '7:claim:13491;7.5:keep:13491:1347F;14:died:13491;32:layas:13491:13483:0:0:-600;42:layas:13491:13483:0:300:0'
+dev 'lookat 0 -20500' -- our player looks east, away from both
+bot friend --x -13990 --y -20500 --z -6388 --radius 0 --seconds 70 --do '7:claim:13491;7.5:keep:13491:1347F;14:died:13491;32:layas:13491:13483:0:0:-600;42:layas:13491:13483:0:300:0'
 wait until bot:friend 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
 log FRIEND bot:friend 'welcomed as player ([0-9]+)'
 wait until bot:friend 'owner 00013491 player $FRIEND .ours.' 20
@@ -29,6 +32,7 @@ dev npcs 00013491
 expect reply ' role=copy .*dead=0 ' -- the friend's game runs him: a copy here, alive
 dev npcs 00013483
 expect reply ' role=run .*dead=0 .* essential=0 ' -- and ours her
+place 00013483 -13900 -20250 -6380 90 -- set-up: once more, she may have been moved
 dev console 00013483.kill
 wait until bot:friend 'body 00013483 at rest' 15 -- the friend's game knows how she lies
 
@@ -40,7 +44,7 @@ wait until game 'Bodies: 00013491 lies [0-9]+ u from where its runner.s does, an
 wait 1
 dev bodies probe 00013491
 expect reply 'dead=1 .* restWaiting=0' -- done with
-expect engine 00013491 z > -6600 -- still on the ground (engine state)
+expect engine 00013491 z > -6690 -- still on the ground, 300 over where the friend said (engine state)
 
 step beside
 need game
