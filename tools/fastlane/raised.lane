@@ -1,10 +1,10 @@
 # A body a spell has up is up for everyone, and falls as the body it was (docs/DESIGN.md, "Raised dead"). First a friend's:
 # our own dead villager stands as their zombie, takes a blow of ours, and is saved meanwhile; loaded without the session he lies
 # there dead with all he carries. Then it falls with the friend there. Last one our own player raises, which the friend hears of,
-# strikes, and hears the fall of. About five minutes.
+# strikes, and hears the fall of; a save of ours made while it is up is loaded alone last. About six minutes.
 #   tools\fastlane\fastlane.ps1 raised
-# It goes to its own cell (WarehouseBookshelves), kills two of a village and writes a save of its own (SkyrimCoopLaneRaised), and
-# no other. Load a save after it. Not here: two casters at once and a caster who leaves (tests/RaisedTests.cpp), and how it looks
+# It goes to its own cell (WarehouseBookshelves), kills two of a village and writes two saves of its own (SkyrimCoopLaneRaised,
+# SkyrimCoopLaneRaisedOwn), and no other. Load a save after it. Not here: two casters at once and a caster who leaves (tests/RaisedTests.cpp), and how it looks
 # in a friend's real game.
 title a raised body stands, is struck and falls in every game, and a save has it as a body
 
@@ -15,8 +15,8 @@ dev console coc WarehouseBookshelves
 wait 6
 expect engine 14 3d == 1 60
 dev console tgm
-dev console 00013486.moveto player
-dev console 00013483.moveto player
+dev console 00013486.moveto player 0 100 0
+dev console 00013483.moveto player 100 0 0 -- each on ground of their own, near enough for the crosshair
 wait 3
 expect engine 00013486 3d == 1 10
 expect engine 00013483 3d == 1 10
@@ -30,15 +30,21 @@ expect engine 00013483 life == 2 10
 dev loot inv 00013486
 expect reply ' 0003ADA4:77:' -- set-up: it is in his bag
 dev session host
+expect reply '^hosting '
+wait 4
+dev session status
+expect reply 'role=host connection=up welcomed=1 '
 
 step friends
 need game
+dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
+wait 2
 dev use 00013486 -- our player looks into his body
 expect reply '^used'
 wait 2
 dev where
 expect reply 'menus=.*ContainerMenu' -- set-up
-bot friend --relative 1 --at 0,150,0 --speed 0 --seconds 170 --do '4:raise:13486;4.1:keep:13486:13480;90:fell:13486'
+bot friend --server 127.0.0.1:7780 --identity B0E1 --relative 1 --at 0,150,0 --speed 0 --seconds 170 --do '4:raise:13486;4.1:keep:13486:13479;90:fell:13486' -- in the game this one hosts, not the lane's own server
 wait until bot:friend 'welcomed as player [0-9]+' 15
 wait until game 'NPCs: copy 00013486 is not raised while our player looks into it' 15
 dev loot take 00013486 3ADA4 1 -- and takes one thing meanwhile
@@ -76,7 +82,7 @@ dev session leave
 dev npcs deaths 00013486
 expect reply '^deaths=1$' -- told of once, as he was killed, and not again as he fell
 dev console load SkyrimCoopLaneRaised
-wait 8
+wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 expect engine 00013486 3d == 1 10
 expect engine 00013486 life == 2 10 -- the save has him dead (engine state)
@@ -90,18 +96,48 @@ expect reply ' 0003ADA4:76:'
 step ours
 need game
 dev session host
-bot other --relative 1 --at 0,150,0 --speed 0 --seconds 100 --do '25:hit:13483:20'
+expect reply '^hosting '
+wait 4
+bot other --server 127.0.0.1:7780 --identity B0E2 --live 1 --relative 1 --at 0,150,0 --speed 0 --seconds 150 -- strikes when told
 wait until bot:other 'welcomed as player [0-9]+' 15
-dev console player.setav conjuration 100
-dev console player.addspell 0007E8DF -- Dead Thrall
-dev console player.cast 0007E8DF 00013483 right
+dev console player.setav magicka 2000
+dev console player.restoreav magicka 2000
+dev console player.addspell 0007E8E1 -- Raise Zombie: one hand, half a second, up for sixty (Dead Thrall wants both hands and three seconds)
+dev actions equip right 0007E8E1
+dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
+wait 3
+dev pad button x 100
+wait 3
+dev where
+expect reply 'flags=0x[0-9A-Fa-f]*[4-7C-Fc-f]( |$)' -- our hands are out
+aim 00013483 10 -- the crosshair on the body: it is a spell that flies
+dev pad trigger r 1 1500 -- cast as a player does (a console cast at a person reached nobody, twice)
 wait until game 'NPCs: 00013483 is up by a spell here: said to the session' 20
 expect engine 00013483 life == 4 5
 wait until bot:other 'body 00013483 is up by player [0-9]+, share' 5
-wait until bot:other 'body 00013483 is up by player [0-9]+, share 0' 30 -- its blow took health here, once
+dev console save SkyrimCoopLaneRaisedOwn -- the caster's own save, the body up
+wait 2
+expect engine 00013483 life == 4 5 -- a save of ours puts nothing down
+tell bot:other hit 13483 20
+wait until bot:other 'body 00013483 is up by player [0-9]+, share 0' 10 -- its blow took health here, once
 dev console 00013483.kill
 wait until bot:other 'body 00013483 of player [0-9]+ is down' 10
 expect engine 00013483 life == 2 5
 expect bot:other none 'npc 0001348[3] died killer ' -- it died once, before the session: never a death again
 dev loot inv 00013483
 expect reply ' 0003ADA4:55:'
+stop bot:other
+
+step own-save
+need game
+dev session leave
+dev console load SkyrimCoopLaneRaisedOwn
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+expect engine 00013483 3d == 1 10 -- the body is there
+wait 5
+dev describe 00013483
+expect reply ' life=[24] ' -- up by the spell still on it, or a body: never alive (engine state)
+dev loot inv 00013483
+expect reply ' 0003ADA4:55:' -- with all it carried
+dev npcs list -- for the reader: no second one of her
