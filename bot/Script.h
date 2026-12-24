@@ -102,6 +102,8 @@
 //   take HEX ITEM COUNT [FROM | of PLAYER]   takes COUNT of ITEM out of that container (kLoot); FROM: they were stolen from that
 //                          NPC or faction; of PLAYER: it is the body of a spawn of that player's game
 //   put HEX ITEM COUNT [FROM | of PLAYER]    puts them in
+//   empty HEX              its player's take left that container with nothing the session shares (kLoot, the emptied marker
+//                          a game sends right after such a take: take first)
 //   ready [off]            is ready in the waiting room of a new game together, each time one is open (RoomWord)
 //   opening SECONDS        when that new game starts, it plays its own opening for SECONDS: apart from the world (Apart), then
 //                          back in it where it stands (without one it goes on in the world, as a bot has no opening)
@@ -252,6 +254,7 @@ namespace BotScript
 		kPiece,
 		kTake,
 		kPut,
+		kEmpty,
 		kReady,
 		kOpening,
 		kApart,
@@ -738,6 +741,11 @@ namespace BotScript
 			if ((n != 3 && n != 4 && !of) || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Replay::detail::Number(a_words[3], a.count) || a.count == 0 ||
 				a.count > Protocol::MAX_LOOT_COUNT || (n == 4 && !Hex(a_words[4], a.ammo)) || (of && (!Replay::detail::Number(a_words[5], a.player) || a.player == 0))) {
 				return bad(std::format("{} HEX ITEM COUNT [FROM | of PLAYER]", verb));
+			}
+		} else if (verb == "empty") {
+			a.verb = Verb::kEmpty;
+			if (n != 1 || !Hex(a_words[1], a.ref) || a.ref == 0) {
+				return bad("empty HEX");
 			}
 		} else if (verb == "sit") {
 			a.verb = Verb::kSit;

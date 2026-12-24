@@ -188,6 +188,7 @@ namespace
 		case V::kPiece:
 		case V::kTake:
 		case V::kPut:
+		case V::kEmpty:
 		case V::kSit:
 		case V::kSay:
 		case V::kChat:
@@ -490,7 +491,7 @@ int main(int argc, char* argv[])
 	Protocol::RestBlock restSelf = Protocol::RestBlock::kFree;
 	Protocol::RestWord  restAll = Protocol::RestWord::kNone;  // answers each ask so (none: by the script only)
 	std::set<std::uint32_t>          watched;  // NPCs it named: their owners are printed
-	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0, lootTag = 0;
+	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0, lootTag = 0, lootNext = 1;
 	const std::uint32_t              run = std::random_device{}() | 1;  // PlayerHits::run: this run's own number
 	bool                             replayToldDone = false;
 	// A new game together (common/RoomBook.h) and its own opening (common/ApartRules.h)
@@ -994,6 +995,11 @@ int main(int argc, char* argv[])
 				for (const auto& packet : Protocol::LootBatches({ move }, Protocol::MessageType::kLoot)) {
 					Net::Send(peer, packet, true);
 				}
+			}
+			break;
+		case V::kEmpty:
+			for (const auto& packet : Protocol::LootBatches({ { .tag = ++lootTag, .holderId = a_action.ref, .count = lootNext, .kind = Protocol::LootEntry::kEmptied } }, Protocol::MessageType::kLoot)) {
+				Net::Send(peer, packet, true);  // as of the moves it heard: a put after them stays
 			}
 			break;
 		case V::kReady:
@@ -2008,6 +2014,7 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kRemoteLoot:
 						if (const auto msg = Protocol::DecodeLootBatch(data)) {
 							for (const auto& e : msg->entries) {
+								lootNext = (std::max)(lootNext, e.number + 1);
 								std::cout << std::format("loot {:08X} {} {:08X} x{} player {}{}", e.holderId, e.Puts() ? "put" : e.kind == Protocol::LootEntry::kEmptied ? "emptied" : "take",
 											 e.itemId, e.count, e.playerId, e.stolenFrom != 0 ? std::format(" from {:08X}", e.stolenFrom) : std::string{})
 										  << std::endl;

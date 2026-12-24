@@ -573,6 +573,13 @@ TEST("bot script and flags: a trap's word, a claw door's puzzle, a chest's moves
 	CHECK(!BotScript::Parse("0 trap 247B7 22F54 clawdoor disarmed\n").error.empty());
 	CHECK(!BotScript::Parse("0 take 1A66B F 0\n").error.empty());
 	CHECK(!BotScript::Parse("0 take 1A66B F 1 of 0\n").error.empty());
+	const auto empty = BotScript::Parse("1 empty 1A66B\n");
+	REQUIRE(empty.actions.size() == 1u);
+	CHECK(empty.actions[0].verb == V::kEmpty);
+	CHECK(empty.actions[0].ref == 0x1A66B);
+	CHECK(!BotScript::Parse("0 empty\n").error.empty());
+	CHECK(!BotScript::Parse("0 empty 0\n").error.empty());
+	CHECK(!BotScript::Parse("0 empty 1A66B F\n").error.empty());
 	const auto body = BotScript::Parse("0 take FF000D80 F 1 of 2\n");
 	REQUIRE(body.actions.size() == 1u);
 	CHECK(body.actions[0].player == 2u);
