@@ -44,18 +44,22 @@ A version is first published as a GitHub pre-release tagged `vX.Y.Z-rcN`. In thi
 
 ## The gate
 
-Every candidate, every time, on the packaged zip installed on both machines (the zip's own DLL, not a rebuild of the same commit):
+Before a candidate is promoted:
 
 1. The unit tests pass (packaging runs them).
-2. The standing set of rig checks passes once in both directions: host to friend and friend to host. The set grows with the plan: each phase adds the checks named under its "Proof" in [PLAN.md](PLAN.md), and a check, once in the set, stays.
-3. No new crash on either machine during it.
-4. Neither machine's plugin log from these sessions holds a name, an account id or an address: the same scan the git hooks run over commits, run over the logs.
+2. What changed since the last release has been tested, each thing by its size:
+   - code nobody touched: no test;
+   - a small change: one test;
+   - something new: one test in the real game;
+   - code that can lose items, harm a save, crash the game or leave a player stuck: proven once.
+
+   A check that passed is not repeated on a later build, unless the code it covers has changed since. More than this, or less, only with the maintainer's yes.
+3. No new crash during those tests.
+4. No plugin log from these sessions holds a name, an account id or an address: the same scan the git hooks run over commits, run over the logs.
 
 A check the rig could not make (a machine that did not start, clocks that could not be lined up) is a fault of the rig, not a pass and not a failure of the mod: the rig is put right and the check is made again. Two rig faults in a row stop the run until the cause is found.
 
 The scripts that do this do not exist for Skyrim yet ([PORTING.md](PORTING.md), "Tools").
-
-A **minor or major release** passes the whole gate twice on the same candidate, the second time from a fresh start of both games. A **fix release** passes it once.
 
 The certainty comes from the unit tests and the TLA+ models, not from the gate. A fault that the gate, a lane or the soak finds is a missing unit test or a missing model rule: the fix comes with the one that would have caught it, seen failing on the old code. Where neither can hold the fault (it lies in the game itself), the pull request says why, and a lane checks it.
 
