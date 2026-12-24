@@ -383,6 +383,27 @@ TEST("shared rolls: one that died is the same body for who meets it later, and a
 	CHECK(two.For(GUARD, KeyOf(GUARD), {}, GAME)->pick == WEAK);
 }
 
+TEST("shared rolls: one killed before this game met it is the same body here, though it was rolled here already")
+{
+	const auto dead = RolledAs(GUARD, STRONG, 0, Protocol::kRollOurWay | Protocol::kRollDead);
+	// Rolled here before its cell ever came in, by this session or with the world that was loaded.
+	auto       rolled = GameIn(SESSION, 24);
+	rolled.Rolled(GUARD, LIST_NPC, WEAK, 0);
+	auto       loaded = GameIn(SESSION, 24);
+	for (auto* book : { &rolled, &loaded }) {
+		book->Said(dead);
+		book->Stands(GUARD);
+		const auto body = book->For(GUARD, KeyOf(GUARD), {}, GAME, false);
+		CHECK(body->life == 0);
+		CHECK(body->pick == STRONG);
+		book->Rolled(GUARD, LIST_NPC, STRONG, body->life);
+		// Met now: its cell brings it back as another.
+		const auto next = book->For(GUARD, KeyOf(GUARD), {}, GAME, true);
+		CHECK(next->life == 1);
+		CHECK(next->pick == 0);
+	}
+}
+
 TEST("shared rolls: one a loaded save already holds dead is another life at its next roll, and a load forgets what stood before")
 {
 	auto       book = GameIn(SESSION, 24);

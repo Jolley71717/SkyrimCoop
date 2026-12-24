@@ -104,8 +104,10 @@ namespace RollRules
 		[[nodiscard]] std::size_t   ZoneCount() const { return zones.size(); }
 		[[nodiscard]] std::size_t   RollCount() const { return rolls.size(); }
 
-		// a_key: the reference's name in every game (SharedRoll::StableKey). None when nothing is rolled for the session.
-		std::optional<Plan> For(std::uint32_t a_ref, std::uint64_t a_key, const ZoneHere& a_zone, const Settings& a_settings)
+		// a_key: the reference's name in every game (SharedRoll::StableKey). a_met: by the engine's own mark it was here with its
+		// cell before; one that never was is rolled again as its cell first comes in, and is still in the same life. None when
+		// nothing is rolled for the session.
+		std::optional<Plan> For(std::uint32_t a_ref, std::uint64_t a_key, const ZoneHere& a_zone, const Settings& a_settings, bool a_met = true)
 		{
 			if (!On()) {
 				return std::nullopt;
@@ -114,8 +116,8 @@ namespace RollRules
 			if (const auto said = rolls.find(a_ref); said != rolls.end()) {
 				plan.life = said->second.life;
 				plan.pick = said->second.pick;
-				if ((said->second.flags & Protocol::kRollDead) != 0 && Lived(a_ref, plan.life)) {
-					++plan.life;  // it lived and died here, and its cell brings it back: another life
+				if (a_met && (said->second.flags & Protocol::kRollDead) != 0 && Lived(a_ref, plan.life)) {
+					++plan.life;  // it was met and died, and its cell brings it back: another life
 					plan.pick = 0;
 				}
 			}

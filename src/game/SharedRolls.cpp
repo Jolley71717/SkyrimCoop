@@ -185,10 +185,11 @@ namespace SharedRolls
 			const auto settings = ReadSettings();
 			// What it would be read at alone, the zone's lock in our save heeded.
 			const auto                     mine = (std::max<std::uint16_t>)(a_ref->GetCalcLevel(false), 1);
+			const bool                     met = actor->GetActorRuntimeData().lastSeenTime != 0;  // written as its cell goes (+6A0EE0)
 			std::optional<RollRules::Plan> plan;
 			{
 				std::lock_guard guard{ lock };
-				plan = book.For(ref, *key, zone, settings);
+				plan = book.For(ref, *key, zone, settings, met);
 				if (plan && plan->newZone) {
 					zonesToSay.push_back({ zone.id, plan->zoneLevel });
 				}
@@ -580,7 +581,8 @@ namespace SharedRolls
 			}
 		}
 
-		// Whether a levelled NPC is already resolved in this world (its cell has been here).
+		// Whether a levelled NPC is already resolved in this world. Not that it was met: the engine sets some up before their
+		// cell comes in, so the last-seen mark is asked too when it is rolled again (ListForRef).
 		bool StandsHere(RE::FormID a_ref)
 		{
 			const auto actor = RE::TESForm::LookupByID<RE::Actor>(a_ref);
