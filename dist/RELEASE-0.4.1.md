@@ -70,9 +70,10 @@ How it was tested: on Skyrim Special Edition 1.7.104. How the features of 0.4.0 
 - Fallen enemies: three were killed in one game, then a second game joined that had never been there. All three lay there with the same kind, level and look.
 - The quest's place and the host's lost connection were played with one real game and a scripted friend. "Hitting the Books" moved to the host's dungeon. After the host's return, the logs show the host's game taking over the quest step the friend had done meanwhile. We didn't check the quest itself in the game afterwards.
 - Two games closed cleanly with the new safeguard. No path search was running at that moment, so we haven't seen it wait for one yet.
+- The release candidate then ran for 30 minutes in one real game with scripted friends: 129 of them came and went, 7 saves were loaded, memory use stayed well within our limits, and the game closed cleanly.
 
 Among what we haven't seen in a game yet: a werewolf with this fix, RaceMenu looks on a friend's old body while they change shape, an enemy or follower gliding back after a kill move, a glide on a slope, a quest you have begun keeping its place, the state of the quest in the host's game after the connection came back, a friend who joins after that, and an enemy that was met, killed and brought back by its place. These rest on automatic tests or on reading the code.
 
 Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach the bug report file (F1 > About > Write a bug report). Read it before you post it.
 
-Files: `SkyrimCoop-0.4.1.zip` (with the dedicated server, which a normal game does not need) and `SkyrimCoop-0.4.1-nexus.zip` (the same without the server, for mod managers).
+Files: `SkyrimCoop-0.4.1.zip` (with the dedicated server, which a normal game does not need) and `SkyrimCoop-0.4.1-nexus.zip` (the same without the server, for mod managers). They hold the files of 0.4.1-rc1 unchanged, so the log says `rc1`.

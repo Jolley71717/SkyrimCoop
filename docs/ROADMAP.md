@@ -50,7 +50,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Things that start when you walk in (new in 0.4.0) | An ambush or scene starts once for the whole group |
 | Magic on NPCs (new in 0.4.0) | Calm, fear, fury, paralysis and the Wabbajack show in every game |
 | Werewolves and vampire lords (new in 0.4.0) | Friends see them |
-| Looks from RaceMenu (new in 0.4.0) | Body sliders and sculpted faces show on your character in a friend's game, if you both have the same mods. Tattoos and body paint don't yet |
+| Looks from RaceMenu (new in 0.4.0) | Body sliders and sculpted faces show on your character in a friend's game, if you both have the same mods. Tattoos and body paint too, from the version after 0.4.1 |
 | Sleeping and waiting (new in 0.4.0) | The hours pass once everyone has agreed |
 | Text chat, pointing something out, map markers (new in 0.4.0) | Y to write, V to point, and each other's marker on the map |
 | Bring friends to me (new in 0.4.0) | F8 asks every free friend to come to you |
