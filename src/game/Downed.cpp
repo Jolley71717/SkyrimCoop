@@ -6,6 +6,7 @@
 #include "game/Duels.h"
 #include "game/EngineAction.h"
 #include "game/HostRules.h"
+#include "game/KnockRules.h"
 #include "game/LocalPlayer.h"
 #include "game/RemotePlayers.h"
 
@@ -129,6 +130,7 @@ namespace Downed
 			facts.bleedCamera = camera && camera->IsInBleedoutMode();
 			// In a knock (its state off normal, or its ragdoll still on): the bleedout view is the knock's (DownRules::Facts).
 			facts.knocked = (state && state->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal) || a_player->IsInRagdollState();
+			facts.offGround = state && KnockRules::PhaseOf(std::to_underlying(state->GetKnockState())) == KnockRules::Phase::kGettingUp && !a_player->IsInRagdollState();
 			return facts;
 		}
 
@@ -236,6 +238,20 @@ namespace Downed
 					static REL::Relocation<end_t> endBleedout{ REL::RelocationID(49891, 50824) };  // +8F9EB0; SE +84C280
 					endBleedout(camera, false);
 				}
+			}
+			if (a_step.endKnock) {
+				logs::warn("Downed: our player went down lying on the ground and is still getting up off it: ended as the engine ends it ({} so far)", self.counts.knocksEnded);
+				// The end of a knock, what the get-up's own end comes to (GetUpEndHandler, +7CEC80, through the engine's queue):
+				// the knock state back to normal, the ragdoll let go, the camera's bleedout view ended. Main thread, as the
+				// engine's calls of it are (a move of the actor, +677370, among them).
+				if (const auto process = a_player->GetActorRuntimeData().currentProcess) {
+					using end_t = void(RE::AIProcess*, RE::Actor*);
+					static REL::Relocation<end_t> endKnock{ REL::RelocationID(38860, 39897) };  // +723FF0; SE +67DD70
+					endKnock(process, a_player);
+				}
+			}
+			if (a_step.knockStuck) {
+				logs::warn("Downed: our player is still getting up off the ground after {} ends: left alone", DownRules::KNOCK_TRIES);
 			}
 			if (a_step.cameraStuck) {
 				logs::warn("Downed: the camera is still in its bleedout view with nobody down after {} ends: left alone", DownRules::CAMERA_TRIES);
@@ -460,10 +476,10 @@ namespace Downed
 		const auto now = Clock::now();
 		const auto& c = self.counts;
 		std::string out = std::format("phase={} said={} secondsLeft={} oursOn={} essential={} noRecovery={} lifeState={} downs={} helped={} helpsRefused={} ownUps={} gotUp={} upElsewise={} flagless={} standUps={} bledOut={}"
-									  " neverUp={} kills={} cameraFixes={} camerasStuck={} helpsIn={} helpsSent={} downsHeard={} kneels={} kneelsTurnedAway={}",
+									  " neverUp={} kills={} cameraFixes={} camerasStuck={} knocksEnded={} knocksStuck={} helpsIn={} helpsSent={} downsHeard={} kneels={} kneelsTurnedAway={}",
 			DownRules::PhaseName(self.Now()), DownRules::SaidName(self.Says()), self.SecondsLeft(now), oursOn ? 1 : 0,
 			player && player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kEssential) ? 1 : 0, player && player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kNoBleedoutRecovery) ? 1 : 0, state ? std::to_underlying(state->GetLifeState()) : 0u,
-			c.downs, c.helped, c.helpsRefused, c.ownUps, c.gotUp, c.upElsewise, c.flagless, c.standUps, c.bledOut, c.neverUp, c.kills, c.cameraFixes, c.camerasStuck, helpsIn, helpsSent, downsHeard, kneels,
+			c.downs, c.helped, c.helpsRefused, c.ownUps, c.gotUp, c.upElsewise, c.flagless, c.standUps, c.bledOut, c.neverUp, c.kills, c.cameraFixes, c.camerasStuck, c.knocksEnded, c.knocksStuck, helpsIn, helpsSent, downsHeard, kneels,
 			kneelsTurnedAway);
 		// Our player's health now, and its most: a down read beside what took it (`damage ours`).
 		if (const auto values = player ? player->AsActorValueOwner() : nullptr) {
