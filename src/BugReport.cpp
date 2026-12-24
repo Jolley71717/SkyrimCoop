@@ -2,9 +2,12 @@
 
 #include "Config.h"
 #include "Log.h"
+#include "NoticeRules.h"
 #include "ReportBundle.h"
 #include "ReportScrub.h"
 #include "Text.h"
+#include "game/LocalPlayer.h"
+#include "game/TravelRules.h"
 #include "steam/Steam.h"
 
 #include <Windows.h>
@@ -37,17 +40,21 @@ namespace BugReport
 		// Write's result, for the menu.
 		std::mutex                 resultLock;
 		std::optional<std::string> notice;
+		bool                       noticeLonger = false;  // it is to stay for a while (NoticeRules.h)
 		std::optional<Result>      last;
 
 		std::optional<std::chrono::steady_clock::time_point> dataReadyAt;
 		bool                                                 startupChecked = false;
 
+		NoticeRules::Repeated longer;  // the main thread's: a notice that is to stay
+
 		constexpr auto STEAM_WAIT = std::chrono::seconds{ 20 };
 
-		void Notify(std::string a_text)
+		void Notify(std::string a_text, bool a_longer = false)
 		{
 			std::scoped_lock l{ resultLock };
 			notice = std::move(a_text);
+			noticeLonger = a_longer;
 		}
 
 		const Result& Remember(const Result& a_result)
@@ -282,7 +289,13 @@ namespace BugReport
 		result.shown = ReportScrub::Line(Convert(written.path.wstring(), CP_UTF8), known);
 		logs::info("Bug report: wrote {} ({})", result.shown, WhyText(a_why));
 		const bool afterProblem = a_why == Why::kAfterCrash || a_why == Why::kHang;
-		Notify(Text::Format(afterProblem ? "report.after_problem" : "report.written", { { "file", result.file } }));
+		if (afterProblem) {
+			// Its name is on the menu's About page and in the log: with it the HUD's one line is too small to read.
+			const auto key = Config::Get().menuKey;
+			Notify(Text::Format("report.after_problem", { { "key", key == 0 ? std::string{} : std::format(" ({})", TravelRules::KeyName(key)) } }), true);
+		} else {
+			Notify(Text::Format("report.written", { { "file", result.file } }));
+		}
 		return Remember(result);
 	}
 
@@ -312,16 +325,36 @@ namespace BugReport
 		return last;
 	}
 
+	void Seen() { longer.Seen(); }
+
 	void Frame()
 	{
 		// What a write on another thread has to say, on the HUD (the main thread's).
-		std::optional<std::string> say;
+		std::optional<std::string>    say;
+		bool                          sayLonger = false;
 		{
 			std::scoped_lock l{ resultLock };
 			say.swap(notice);
+			sayLonger = noticeLonger;
 		}
-		if (say) {
+		if (say && sayLonger) {
+			longer.Start(*say);
+		} else if (say) {
 			RE::SendHUDMessage::ShowHUDMessage(say->c_str());
+		}
+		if (longer.ToSay() != 0) {
+			const auto ui = RE::UI::GetSingleton();
+			if (ui && ui->IsMenuOpen(RE::MainMenu::MENU_NAME)) {
+				longer.Left();
+			}
+			const bool readable = ui && LocalPlayer::InWorld() && !ui->GameIsPaused() && ui->IsMenuOpen(RE::HUDMenu::MENU_NAME) && !ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME);
+			const bool first = !longer.Said();
+			if (const auto text = longer.Next(std::chrono::steady_clock::now(), readable)) {
+				RE::SendHUDMessage::ShowHUDMessage(text->c_str(), nullptr, false);  // false: the same text again within 5 s
+				if (first) {
+					logs::info("Bug report: the HUD says so now, and {} times more unless the player looks at the reports", longer.ToSay());
+				}
+			}
 		}
 		if (startupChecked || !dataReadyAt) {
 			return;

@@ -32,7 +32,8 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 195 to 197 | Levers and pillars moved by a use | `kUseMarks`, `kPieceChanges`, `kPieceMarks`; 198 and 199 kept for them |
 | 200 to 204 | Sleep and wait together | `kRestAsk`, `kRestAnswer`, `kRestSelf`, `kRestDo`, `kRestState` |
 | 205, 206 | Pings and shared waypoints | `kPing`, `kWaypoint` |
-| 207 to 209 | free | |
+| 207 | What a ping means, and that it is gone (from 0.4.3; an older game or server passes over it) | `kPingWord` |
+| 208, 209 | free | |
 | 210 to 212 | Text chat | `kChat`, `kRemoteChat`, `kChatRefused`; 213 and 214 kept for it |
 | 215, 216 | Followers | `kFollowers`, `kFollowerOwners` |
 | 217 to 219 | free | |

@@ -111,6 +111,7 @@ menu.stop_trying = Parar de tentar
 menu.hosting = Você está hospedando.
 menu.joined = Você está no jogo de um amigo.
 menu.ping = Latência: {ms} ms.
+menu.pings = Sinalizar com {key}: um toque para "olhem aqui", dois para "inimigo aqui", segurar para "vou para lá".
 menu.nobody = Ainda não há mais ninguém aqui.
 menu.with = Jogando com: {players}
 menu.keys = Setas: mover    Enter: escolher    Esc: voltar
@@ -207,7 +208,7 @@ set.bringkey.what = A tecla que pede a todos os outros jogadores que venham até
 set.chatkey = Tecla do chat
 set.chatkey.what = A tecla que abre o chat para escrever a todos na sessão.
 set.pingkey = Tecla de sinalizar
-set.pingkey.what = A tecla que mostra aos amigos o que você está olhando.
+set.pingkey.what = Um toque: olhem aqui. Dois toques: inimigo aqui. Segurar: vou para lá. Um toque no seu próprio sinal o remove.
 set.restkey = Tecla para aceitar
 set.restkey.what = A tecla para aceitar quando um amigo pede para dormir ou esperar.
 set.agreerest = Sempre aceitar dormir e esperar
@@ -266,7 +267,7 @@ notice.password_lost = A senha salva não pode ser lida neste PC. Digite-a de no
 notice.no_answer = O Steam não deixou você entrar no jogo do seu amigo. Peça um convite ou tente de novo.
 notice.no_menu = Não foi possível carregar o menu do SkyrimCoop. Instale o mod de novo.
 report.written = Relatório de bug do SkyrimCoop: {file}. Pasta: menu do SkyrimCoop, "Sobre".
-report.after_problem = O jogo fechou ou travou. Relatório: {file}. Pasta: menu do SkyrimCoop, "Sobre".
+report.after_problem = O jogo fechou ou travou. Veja "Sobre" no menu do SkyrimCoop{key}.
 report.failed = Não foi possível escrever o relatório de bug do SkyrimCoop. O SkyrimCoop.log diz o motivo.
 
 crime.bounty = Há uma recompensa de {n} de ouro por {player} ({place}).
@@ -288,6 +289,10 @@ map.found = {player} descobriu {place}
 
 # --- Something a friend points out, and the marker they put on their own map (src/game/Pings.cpp) ---
 ping.you = Você
+ping.look = {player}: {item}
+ping.loot = {player}: saque, {item}
+ping.enemy = {player}: inimigo aqui
+ping.going = {player}: destino aqui
 ping.elsewhere = {player} apontou algo, mas não é onde você está.
 ping.too_far = Isso está longe demais para apontar.
 

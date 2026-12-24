@@ -265,6 +265,7 @@ namespace FormTranslate
 		case MT::kRestSelf:
 		case MT::kRestDo:
 		case MT::kRestState:
+		case MT::kPingWord:  // a player and a word
 			return false;
 		}
 		return false;  // a type this version does not know

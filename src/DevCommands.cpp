@@ -593,10 +593,10 @@ namespace DevCommands
 			return Party::Command(a_args);
 		}
 
-		// markers [span <degrees>]: what the compass, the names and the maps drew last (FriendMarkers::Command).
-		std::string MarkersCommand(std::string_view a_args)
+		// markers: what the compass, the names and the maps drew last (FriendMarkers::Command).
+		std::string MarkersCommand(std::string_view)
 		{
-			return FriendMarkers::Command(a_args);
+			return FriendMarkers::Command();
 		}
 
 		// mapshare [ref <hex> | near [radius] [lacking] | add <hex>]: the map markers shared: ours read, sent, heard, put on our map, the notices; one
@@ -1162,57 +1162,6 @@ namespace DevCommands
 				return Control::kContinue;
 			});
 			return out;
-		}
-
-		// Whether our layer of friends' marks on the compass (FriendMarkers: skcFriendMarks, drawn with the HUD's own
-		// Flash) holds anything drawn and is shown. The HUD's movie is the UI thread's: read there by a UI task, the answer
-		// kept here; `describe` gives the last one and its age, and asks again.
-		std::atomic<int>           compassDrawn{ -1 };  // -1: never read; 0, 1
-		std::atomic<std::int64_t>  compassAtMs{ 0 };
-		std::atomic<bool>          compassAsked{ false };
-		std::int64_t               NowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count(); }
-
-		void AskCompass()
-		{
-			const auto tasks = SKSE::GetTaskInterface();
-			if (!tasks || compassAsked.exchange(true)) {
-				return;
-			}
-			tasks->AddUITask([] {
-				int        drawn = 0;
-				const auto ui = RE::UI::GetSingleton();
-				const auto hud = ui ? ui->GetMenu<RE::HUDMenu>() : RE::GPtr<RE::HUDMenu>{};
-				RE::GFxValue compass;
-				if (hud) {
-					for (const auto object : hud->GetRuntimeData().objects) {
-						if (object && *reinterpret_cast<const std::uintptr_t*>(object) == RE::VTABLE_Compass[0].address() && object->root.IsDisplayObject()) {
-							compass = object->root;
-							break;
-						}
-					}
-					if (!compass.IsDisplayObject() && hud->uiMovie) {
-						hud->uiMovie->GetVariable(&compass, "_root.HUDMovieBaseInstance.CompassShoutMeterHolder.Compass");
-					}
-				}
-				RE::GFxValue layer;
-				if (compass.IsDisplayObject() && compass.GetMember("skcFriendMarks", &layer) && layer.IsDisplayObject()) {
-					RE::GFxValue visible;
-					RE::GFxValue bounds;
-					const std::array<RE::GFxValue, 1> args{ layer };
-					const bool shown = layer.GetMember("_visible", &visible) && visible.IsBool() && visible.GetBool();
-					if (shown && layer.Invoke("getBounds", &bounds, args) && bounds.IsObject()) {
-						RE::GFxValue xMin;
-						RE::GFxValue xMax;
-						if (bounds.GetMember("xMin", &xMin) && bounds.GetMember("xMax", &xMax) && xMin.IsNumber() && xMax.IsNumber() && std::isfinite(xMin.GetNumber()) &&
-							std::isfinite(xMax.GetNumber()) && xMax.GetNumber() > xMin.GetNumber() && xMax.GetNumber() - xMin.GetNumber() < 1e6) {
-							drawn = 1;
-						}
-					}
-				}
-				compassDrawn = drawn;
-				compassAtMs = NowMs();
-				compassAsked = false;
-			});
 		}
 
 		// ---- a face's fingerprint (DevLine::FaceFingerprint) ----
@@ -2082,14 +2031,12 @@ namespace DevCommands
 			}
 			if (RemotePlayers::PlayerOf(actor) != 0) {
 				// The friend is on the compass when the game's own compass shows it (its stand-in loaded here: the
-				// Compass update hook adds it, +9385B0 through the store's add +93C540) or our layer drew it. Our layer
-				// draws nothing for a friend the engine shows, so its being empty then is right.
-				AskCompass();
-				const auto drawn  = compassDrawn.load();
+				// Compass update hook adds it, +9385B0 through the store's add +93C540) or our layer drew it, to be seen.
+				const auto drawn = FriendMarkers::OursShows(RemotePlayers::PlayerOf(actor));
 				const bool engine = FriendMarkers::EngineShows(RemotePlayers::PlayerOf(actor));
-				add("compass", engine ? "1" : drawn < 0 ? "none" : std::to_string(drawn));
-				add("compassBy", engine ? "engine" : drawn == 1 ? "ours" : "-");
-				add("compassAge", engine ? "0" : drawn < 0 ? "none" : std::to_string(std::max<std::int64_t>(NowMs() - compassAtMs.load(), 0)));
+				add("compass", engine ? "1" : !drawn ? "none" : *drawn ? "1" : "0");
+				add("compassBy", engine ? "engine" : drawn.value_or(false) ? "ours" : "-");
+				add("compassAge", engine || drawn ? "0" : "none");
 			}
 			return DevLine::Fields(f);
 		}
@@ -2138,11 +2085,12 @@ namespace DevCommands
 			return std::format("n={}{}", hudTextReads, hudText);
 		}
 
-		// report: writes the bug report now, as the menu's About page does (BugReport.h), and says where (the user's folder
+		// report [crash]: writes the bug report now, as the menu's About page does (BugReport.h), and says where (the user's folder
 		// as %USERPROFILE%). For the rig: the report's file can then be read back and checked for what it must not hold.
-		std::string BugReportCommand(std::string_view)
+		// `crash`: as at the start after a crash, with what the HUD says then.
+		std::string BugReportCommand(std::string_view a_args)
 		{
-			const auto result = BugReport::Write(BugReport::Why::kDev);
+			const auto result = BugReport::Write(a_args == "crash" ? BugReport::Why::kAfterCrash : BugReport::Why::kDev);
 			return result.written ? "report=" + result.shown : "error: " + result.error;
 		}
 
@@ -2291,7 +2239,7 @@ namespace DevCommands
 
 	std::string Help()
 	{
-		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | boxes [close] | standins [move on|off] | party | markers [span <deg>] | mapshare [ref <hex> | near [radius] [lacking] | add <hex>] | pings [press | mark <x> <y> <z> | unmark] | travel [follow | go <marker hex> | topics] | actions [equip <hand> <id>] | faces [nudge [undo] | distinct [1 | 2 | undo] | picture | rebuild [first]] | swim [find [radius]] | ground [clear] <DX,DY> [DX,DY...] | ride [find [radius] | base] | shots [find <kind> | last] | effects [last | poison <poison hex> | poison made <magic effect hex> <magnitude> <seconds>] | damage [reset | on <form id> | ours] | allies | xp [mark <skill> | gained [xp]] | downed | reactions [play <hex> <event> [<magnitude> [<direction>]]] | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | rolls [list | ref <hex>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | pickinfo <hex> | keys ... | console <command> | cansave | mainmenu | refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex> | anims <hex> | enables <hex> [radius] | quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | crime [hex id of an NPC | assault <hex id> [<attacker>]] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]] | pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref hex> | take <ref hex>] | traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>] | chat [open | say <characters> | mute <player id> <on|off>] | talk [pick [n] | subs] | keeps [strip <container hex>] | describe <player | standin [player id] | hex form id> | hudtext | report | newgame [together | ready [off] | start | begin | racemenu close] | bring";
+		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | boxes [close] | standins [move on|off] | party | markers | mapshare [ref <hex> | near [radius] [lacking] | add <hex>] | pings [press | mark <x> <y> <z> | unmark] | travel [follow | go <marker hex> | topics] | actions [equip <hand> <id>] | faces [nudge [undo] | distinct [1 | 2 | undo] | picture | rebuild [first]] | swim [find [radius]] | ground [clear] <DX,DY> [DX,DY...] | ride [find [radius] | base] | shots [find <kind> | last] | effects [last | poison <poison hex> | poison made <magic effect hex> <magnitude> <seconds>] | damage [reset | on <form id> | ours] | allies | xp [mark <skill> | gained [xp]] | downed | reactions [play <hex> <event> [<magnitude> [<direction>]]] | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | rolls [list | ref <hex>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | pickinfo <hex> | keys ... | console <command> | cansave | mainmenu | refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex> | anims <hex> | enables <hex> [radius] | quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | crime [hex id of an NPC | assault <hex id> [<attacker>]] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]] | pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref hex> | take <ref hex>] | traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>] | chat [open | say <characters> | mute <player id> <on|off>] | talk [pick [n] | subs] | keeps [strip <container hex>] | describe <player | standin [player id] | hex form id> | hudtext | report | newgame [together | ready [off] | start | begin | racemenu close] | bring";
 	}
 
 	void NoteStart(std::string a_game, std::string a_addressLibrary)

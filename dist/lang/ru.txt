@@ -111,6 +111,7 @@ menu.stop_trying = Прекратить попытки
 menu.hosting = Вы хост.
 menu.joined = Вы в игре друга.
 menu.ping = Задержка: {ms} мс.
+menu.pings = Метка, {key}: нажать — «смотрите сюда», дважды — «здесь враг», удерживать — «иду туда».
 menu.nobody = Больше пока никого нет.
 menu.with = С вами играют: {players}
 menu.keys = Стрелки: выбор    Enter: принять    Esc: назад
@@ -207,7 +208,7 @@ set.bringkey.what = Клавиша, которая просит всех ост�
 set.chatkey = Клавиша чата
 set.chatkey.what = Клавиша, которая открывает чат, чтобы написать всем в сеансе.
 set.pingkey = Клавиша метки
-set.pingkey.what = Клавиша, чтобы указать друзьям на то, на что вы смотрите.
+set.pingkey.what = Нажать: смотрите сюда. Дважды: здесь враг. Удерживать: иду туда. Нажмите на свою метку, чтобы убрать её.
 set.restkey = Клавиша согласия
 set.restkey.what = Клавиша, чтобы согласиться, когда друг просит поспать или подождать.
 set.agreerest = Всегда соглашаться на сон и ожидание
@@ -266,7 +267,7 @@ notice.password_lost = Сохранённый пароль нельзя проч
 notice.no_answer = Steam не впустил вас в игру друга. Попросите приглашение или попробуйте ещё раз.
 notice.no_menu = Не удалось загрузить меню SkyrimCoop. Установите мод заново.
 report.written = Отчёт об ошибке SkyrimCoop: {file}. Папка указана в меню SkyrimCoop, «О моде».
-report.after_problem = Игра вылетела или зависла. Отчёт: {file}. Папка указана в меню SkyrimCoop, «О моде».
+report.after_problem = Игра вылетела или зависла. См. «О моде» в меню SkyrimCoop{key}.
 report.failed = Не удалось записать отчёт об ошибке SkyrimCoop. Причина в SkyrimCoop.log.
 
 crime.bounty = За голову игрока {player} назначена награда, {n} золотых ({place}).
@@ -288,6 +289,10 @@ map.found = {player}: открыто место «{place}»
 
 # --- Something a friend points out, and the marker they put on their own map (src/game/Pings.cpp) ---
 ping.you = Вы
+ping.look = {player}: {item}
+ping.loot = {player}: добыча, {item}
+ping.enemy = {player}: здесь враг
+ping.going = {player}: путь сюда
 ping.elsewhere = {player} указывает на что-то, но не там, где вы находитесь.
 ping.too_far = Это слишком далеко, чтобы указать.
 

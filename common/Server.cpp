@@ -153,6 +153,9 @@ namespace
 		// Pings passed on (kPing): of the moment, so past the budget dropped (said once).
 		TokenBucket   pingBudget{ Protocol::PING_BURST, Protocol::PING_PER_SECOND };
 		std::uint64_t pingsDropped = 0;
+		// Words about them (kPingWord): of the last ping passed on alone, so none of one the others did not get.
+		TokenBucket pingWordBudget{ Protocol::PING_WORD_BURST, Protocol::PING_WORDS_PER_SECOND };
+		bool        pingPassed = false;  // the last ping they sent went to the others, and they have not taken it away
 		// The player's own custom map marker (kWaypoint; worldspace 0: none), kept for whoever joins and passed on like the
 		// status: the same again is not, and past the budget the newest is owed.
 		Protocol::Waypoint waypoint;
@@ -1167,6 +1170,7 @@ void Server::Run()
 
 	// The session's world, all of it, to one game: a joiner's after its welcome, or one that was apart and is back.
 	const auto sendWorld = [&](const PeerKey& a_key, Peer& a_peer) {
+		send(a_key, Protocol::Encode(Protocol::PingWord{ .word = Protocol::PingWord::kPassedOn }), true);  // so its game says what its pings mean
 		send(a_key, Protocol::Encode(Protocol::DropBook{ dropBook }), true);  // its game's record of drops is of this book
 		for (const auto& [key, peer] : peers) {
 			if (peer.joined && !peer.apart && key != a_key) {
@@ -2678,6 +2682,7 @@ void Server::Run()
 						a_peer.blows.reset();
 						a_peer.hovers = false;
 						a_peer.waypoint = {};
+						a_peer.pingPassed = false;
 						a_peer.modLooks = {};
 						a_peer.modLooksIn = {};
 						a_peer.modLooksOut.Clear();
@@ -2729,6 +2734,7 @@ void Server::Run()
 		case MT::kPing:
 			// Something a player points out: to the others with the player named, within its budget. One in a place the
 			// session can't name is nowhere for anyone.
+			a_peer.pingPassed = false;  // what is said next is of this one
 			if (auto ping = Protocol::DecodePing(a_data); ping && (ping->cell != 0 || ping->worldspace != 0)) {
 				if (!a_peer.pingBudget.Take(Clock::now())) {
 					if (a_peer.pingsDropped++ == 0) {
@@ -2738,6 +2744,14 @@ void Server::Run()
 				}
 				ping->playerId = a_peer.playerId;
 				broadcast(Protocol::Encode(*ping), true, &a_key);
+				a_peer.pingPassed = true;
+			}
+			break;
+		case MT::kPingWord:
+			if (auto said = Protocol::DecodePingWord(a_data); said && said->word != Protocol::PingWord::kPassedOn && a_peer.pingPassed && a_peer.pingWordBudget.Take(Clock::now())) {
+				said->playerId = a_peer.playerId;
+				a_peer.pingPassed = said->word != Protocol::PingWord::kGone;
+				broadcast(Protocol::Encode(*said), true, &a_key);
 			}
 			break;
 		case MT::kWaypoint:
