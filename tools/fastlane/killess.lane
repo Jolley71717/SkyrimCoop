@@ -12,13 +12,13 @@
 # dagger kills a man our game runs, whom no friend hit, and the friend hears it was our player (before, nobody). About six minutes.
 #   tools\fastlane\fastlane.ps1 killess
 # A step called setup looks at who must be there and whose game runs them: one that is not is no verdict on the mod (exit 4).
-# Stand anywhere: the lane jumps to Riverwood's inn, to Dragonsreach and to a test hall (set-up). It writes and loads a save of its own,
+# Stand anywhere: the lane jumps to the College's hall, to Riverwood's inn, to Dragonsreach and to a test hall (set-up). It writes and loads a save of its own,
 # SkyrimCoopLaneKill, and no other. Load a save after it.
 title a quest's kill of an essential NPC in a friend's game kills it here, and nothing less does
 
 step setup
 need game
-dev console coc RiverwoodSleepingGiantInn -- set-up
+dev console coc WinterholdCollegeHallofTheElements -- set-up: where the quest does it. Its stage moves our player to a place in this hall first: from any other cell the Arch-Mage would be left behind, and no kill of him sent
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
 dev console 0001C1B8.moveto player -- set-up: the Arch-Mage, essential by his own record
@@ -45,6 +45,9 @@ dev console setstage MG06 99 -- the quest's own script: SetEssential(false), the
 wait until bot:mage 'player 1 hits 0001C1B8 flags' 15
 expect bot:mage has 'player 1 hits 0001C1B8 flags C4' -- known for certain, no guess
 expect game has 'NPCs: script QF_MG06_[0-9A-Fa-f]+ took 0001C1B8.s protection off and kills it'
+dev console coc RiverwoodSleepingGiantInn -- set-up for what follows, before the quest's people come to talk
+wait 6
+expect engine 14 3d == 1 60
 expect exit bot:mage 0
 wait until game 'Players: player 2 left' 10
 
@@ -149,21 +152,27 @@ dev pad button x 100 -- set-up: drawn
 wait 3
 dev where
 expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- our player's dagger is out
+place 14 2164 1324 13348 90 -- set-up: our player, facing east, where the hall has a floor
 dev console 0001348A.setav speedmult 1
-dev console 0001348A.moveto player 0 100 0 -- set-up: the sawmill's man of Riverwood, an arm's length off
+dev console 0001348A.moveto player 75 0 0 -- set-up: the sawmill's man of Riverwood, an arm's length off
 wait 3
 expect engine 0001348A 3d == 1 10
+dev console 0001348A.modav carryweight 1 -- set-up: so the game reckons his speed anew
+dev console 0001348A.modav carryweight -1
 bot plain --radius 300 --seconds 45
 wait until bot:plain 'welcomed as player 7' 15
 wait until game 'Players: player 7.s stand-in [0-9A-F]{8} placed' 15
-dev console 0001348A.moveto player 0 100 0
-wait 1
+place 0001348A 2239 1324 13346 270 -- set-up: he faces our player
 dev npcs 0001348A
 expect reply ' role=run .*dead=0 .* essential=0 ' -- our game runs him, alive, and no quest keeps him so
 dev console 0001348A.setav health 1 -- set-up: the next blow kills him, however weak the dagger
 dev lookat 0001348A aim
-wait 2
+wait 5
+dev lookat
+expect reply 'looking off=-?[0-4] .*on=0001348A' -- set-up: he is under the crosshair
 dev lookat stop
+placed 14 2164 1324 13348 90
+placed 0001348A 2239 1324 13346 270
 expect engine 0001348A dead == 0
 
 step byus
