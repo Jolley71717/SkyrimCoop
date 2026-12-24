@@ -696,6 +696,7 @@ namespace WorldRecord
 			logs::warn("Co-save: the world's record makes no sense ({} bytes); skipped", a_length);
 			return;
 		}
+		loaded->OnlyOpens();
 		logs::info("Co-save: the world's record read ({} door(s), {} trap(s), {} trigger area(s), {} piece(s) uses moved)", loaded->Doors(), loaded->Traps(), loaded->Areas(), loaded->Marks());
 		{
 			std::lock_guard guard{ lock };

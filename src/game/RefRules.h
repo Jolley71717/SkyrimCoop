@@ -175,6 +175,34 @@ namespace RefRules
 		return a_read;
 	}
 
+	// The host's own game, the session's words said again after it loaded a save (or began to host): its save is the world, and
+	// something in it may have opened a door since the session last spoke of it, a quest's script with nobody near. So such a
+	// word only opens and unlocks: made whole it could lock or shut for good what a quest had opened.
+	constexpr RefState OnlyOpens(RefState a_word)
+	{
+		if (a_word.open != RefState::kYes) {
+			a_word.open = RefState::kUnknown;
+		}
+		if (a_word.locked != RefState::kNo) {
+			a_word.locked = RefState::kUnknown;
+		}
+		a_word.lockLevel = RefState::LEVEL_UNKNOWN;
+		return a_word;
+	}
+
+	// ... and what the others are told then: the parts of a door as it stands here that are more open than the session has it.
+	constexpr RefState MoreOpen(RefState a_read, const RefState& a_word)
+	{
+		if (a_read.open != RefState::kYes || a_word.open != RefState::kNo) {
+			a_read.open = RefState::kUnknown;
+		}
+		if (a_read.locked != RefState::kNo || a_word.locked != RefState::kYes) {
+			a_read.locked = RefState::kUnknown;
+		}
+		a_read.lockLevel = RefState::LEVEL_UNKNOWN;
+		return a_read;
+	}
+
 	// The part of a state read here that is shared (Shares): the rest is not said.
 	constexpr RefState Shared(RefState a_read, const Shares& a_shares)
 	{

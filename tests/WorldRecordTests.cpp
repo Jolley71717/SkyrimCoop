@@ -199,6 +199,24 @@ TEST("world record: our own world's word back does not wait to be made; one that
 	CHECK(Waits(false, false, true, true) == Wait::kWhileKept);  // a friend opened what a quest had locked, and we loaded
 }
 
+TEST("world record: what a loaded save owes this world only opens and unlocks; what this world has itself stays whole")
+{
+	Record record;
+	record.world = 7;
+	record.Note(Door(0x10, RefState::kNo, CELL, RefState::kYes), true);
+	record.Note(Door(0x11, RefState::kNo, CELL, RefState::kNo), true);
+	record.Note(Door(0x12, RefState::kNo, CELL, RefState::kYes));
+	record.OnlyOpens();
+	CHECK(!record.FindDoor(0x10));
+	const auto& unlocked = MUST(record.FindDoor(0x11));
+	CHECK(unlocked.owed);
+	CHECK(unlocked.state.open == RefState::kUnknown);
+	CHECK(unlocked.state.locked == RefState::kNo);
+	const auto& ours = MUST(record.FindDoor(0x12));
+	CHECK(ours.state.open == RefState::kNo);
+	CHECK(ours.state.locked == RefState::kYes);
+}
+
 TEST("world record: past its most the entry said longest ago is forgotten, never the new one")
 {
 	Record record;

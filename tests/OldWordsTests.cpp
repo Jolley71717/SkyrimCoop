@@ -210,6 +210,8 @@ TEST("old words: a door a friend changed is known as theirs over our loads, unti
 	CHECK(!say(2, true));  // of the world before
 	CHECK(say(2));
 	CHECK(say(0));  // said again after our load
+	words.Told(Protocol::RefState{ .refId = 0x10, .locked = Protocol::RefState::kNo });  // our record says it after the load
+	CHECK(words.Friends(0x10));
 	words.Sent(Protocol::RefState{ .refId = 0x10, .locked = Protocol::RefState::kYes });
 	CHECK(!words.Friends(0x10));
 	CHECK(say(2));

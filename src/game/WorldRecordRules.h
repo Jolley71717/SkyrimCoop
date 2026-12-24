@@ -2,6 +2,7 @@
 
 #include "FormIds.h"
 #include "Protocol.h"
+#include "game/RefRules.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -441,6 +442,18 @@ namespace WorldRecordRules
 				a_mark.event.clear();
 			}
 			return a_mark;
+		}
+
+		// A save was loaded: what it owes this world was said in a session before, and only opens and unlocks from here on
+		// (RefRules::OnlyOpens). A door it says no more of is forgotten.
+		void OnlyOpens()
+		{
+			std::erase_if(doors, [](auto& a_e) {
+				if (a_e.second.owed) {
+					a_e.second.state = RefRules::OnlyOpens(a_e.second.state);
+				}
+				return !a_e.second.state.Says();
+			});
 		}
 
 		// An owed trap this world can't have (another base here, tried and never took): forgotten. One made stays.

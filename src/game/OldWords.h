@@ -107,11 +107,17 @@ namespace OldWords
 			return out;
 		}
 
-		// We say it: this world's.
+		// Our player or our world changed it now, and we say so: this world's, and no friend's any more.
 		void Sent(const RefState& a_word)
 		{
-			mine.insert(a_word.refId);
 			friends.erase(a_word.refId);
+			Told(a_word);
+		}
+
+		// We say it as our record has it: this world's. A friend's word on it may be newer than that.
+		void Told(const RefState& a_word)
+		{
+			mine.insert(a_word.refId);
 			auto& known = said[a_word.refId];
 			if (a_word.open != RefState::kUnknown) {
 				known.word.open = a_word.open;
