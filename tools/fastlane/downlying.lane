@@ -1,14 +1,15 @@
-# Our player goes down while they lie paralysed, and gets up: do they stand, walk and turn as before? A friend beside them hosts
-# and allows duels; the duel's end takes the paralysis off as they go down, five seconds later they get up by themselves. The
-# engine's own knock state is read over fifteen seconds (6 is getting up, 0 is standing), then the pad walks. First the same
-# paralysis with nobody going down, for comparison. About two minutes.
+# Our player goes down while they lie paralysed, and gets up: do they stand, walk, fight, fall and go down as before? A friend
+# beside them hosts and allows duels; the duel's end takes the paralysis off as they go down, five seconds later they get up by
+# themselves. The engine's own knock state is read over fifteen seconds (6 is getting up, 0 is standing), then five things are
+# tried, each a step of its own, so that one that fails keeps none of the others from being tried. The same five come first
+# with a player nothing has happened to (sound-): a red there is the lane's own. About five minutes.
 #   tools\fastlane\fastlane.ps1 downlying -GoTo 'cow Tamriel -4 -6'
-# Stand outdoors on flat open ground, nobody near.
-title one who went down lying paralysed gets up, and walks
+# Stand outdoors on flat open ground, nobody near, the hands down.
+title one who went down lying paralysed gets up, walks, fights, falls and goes down as before
 server --host-identity B075
 
 step join
-bot foe --identity B075 --live 1 --relative 1 --at 0,100,0 --face 180 --seconds 300 -- a friend a step away, who hosts
+bot foe --identity B075 --live 1 --relative 1 --at 0,100,0 --face 180 --seconds 600 -- a friend a step away, who hosts
 wait until bot:foe 'welcomed as player ([0-9]+) .a host is in the session' 15
 log FOE bot:foe 'welcomed as player ([0-9]+)'
 need game
@@ -18,46 +19,78 @@ dev console player.setav healrate 0
 dev console player.setav health 1000
 dev console player.restoreav health 1000
 expect engine 14 health >= 999 5 -- the set-up
-tell bot:foe rules on 45 2 duels
-wait until game 'HostRules: friendlyFire=1 .*duels=1' 5
+dev console player.additem 00012EB7 1
+dev console player.equipitem 00012EB7 -- an iron sword
+tell bot:foe rules off 45 2 duels
+wait until game 'HostRules: friendlyFire=0 .*duels=1' 5
 dev pad stick l 0 0 100 -- plugs the virtual pad in
 wait 3
-set P0 'describe 14' ' pos=(\([-0-9.,]+\))'
-dev pad stick l 0 1 1500
-wait 3
-dev where
-expect engine 14 pos != $P0 2 -- our player walks before it all
 
-step paralysed-only
+step sound-walks
 need game
-tell bot:foe healplayer 0 0005AD5F 1 -- the Paralyze spell, 10 s
-expect engine 14 paralyzed == 1 3
-expect engine 14 knock > 0 3 -- down on the ground
-expect engine 14 paralyzed == 0 20 -- it wears off
-expect engine 14 knock == 0 20 -- and up, by the engine alone
-set P1 'describe 14' ' pos=(\([-0-9.,]+\))'
+expect engine 14 life == 0 2 -- alive, and standing where it is read
+set AT 'describe 14' ' pos=(\([-0-9.,]+\))'
+set TURN where 'heading=([-0-9.]+)'
 dev pad stick l 0 1 1500
 wait 3
 dev where
-expect engine 14 pos != $P1 2 -- and walks
+expect engine 14 pos != $AT 2 -- one nothing has happened to walks
+dev pad stick r 1 0 800
+wait 2
+dev where
+expect reply 'heading=(?!$TURN\b)[-0-9.]+' -- and turns
+
+step sound-draws
+need game
+dev pad trigger r 1 100 -- hands that are away come out by this
+wait 3
+dev where
+expect reply 'flags=0x[0-9A-Fa-f]*[4-7C-Fc-f]( |$)' -- the sword is out (engine state)
+
+step sound-swings
+need game
+dev pad trigger r 1 150
+wait until bot:foe 'player $ME does [A-Za-z]*ttack' 5 -- the engine took the swing: the friend's game hears of it
+wait 2
+
+step sound-pushed
+need game
+dev knocks push 14 5
+expect engine 14 knock ~ ^[1-57]$ 3 -- knocked down (again): thrown or lying
+expect engine 14 knock == 0 20 -- and up off the ground
+wait 2
+
+step sound-downed
+need game
+dev console player.restoreav health 1000
+dev console player.damageav health 5000
+wait until game 'Downed: our player is down; waiting' 5
+wait 1
+tell bot:foe help $ME
+wait until game 'Downed: our player is up again' 12 -- helped up by the friend
+expect engine 14 life == 0 3 -- alive (engine state)
+expect engine 14 knock == 0 5 -- and on their feet
+wait 3
+dev downed
+dev console player.restoreav health 1000
+dev pad button x 100 -- the sword away again
+wait 2
 
 step down-lying
 need game
-tell bot:foe rules off 45 2 duels
-wait until game 'HostRules: friendlyFire=0 .*duels=1' 5
 tell bot:foe duel ask $ME
 wait until game 'Duels: asked .players $FOE and $ME.' 5
 dev duel yes
 wait until game 'Duels: on, with player $FOE ' 10
 dev console player.damageav health 996
 expect engine 14 health <= 5 3
-tell bot:foe healplayer 0 0005AD5F 1
+tell bot:foe healplayer 0 0005AD5F 1 -- the Paralyze spell
 expect engine 14 paralyzed == 1 3
-expect engine 14 knock > 0 3
-tell bot:foe healplayer 0 00012FCD 50
+expect engine 14 knock > 0 3 -- down on the ground
+tell bot:foe healplayer 0 00012FCD 50 -- Flames
 wait until game 'Downed: our player is down in a duel' 5
 wait until game 'Downed: our player is up again' 15
-dev downed
+dev downed -- for the reader: knock= and ragdoll= over fifteen seconds
 wait 2
 dev downed
 wait 2
@@ -67,16 +100,54 @@ dev downed
 wait 4
 dev downed
 wait 5
-dev downed -- for the reader: knock= and ragdoll= over fifteen seconds
-set P2 'describe 14' ' pos=(\([-0-9.,]+\))'
+dev downed
+expect engine 14 knock == 0 -- up for the engine too
+dev console player.restoreav health 1000
+
+step after-walks
+need game
+expect engine 14 life == 0 2 -- alive, and standing where it is read
+set AT 'describe 14' ' pos=(\([-0-9.,]+\))'
 set TURN where 'heading=([-0-9.]+)'
 dev pad stick l 0 1 1500
 wait 3
 dev where
-expect engine 14 pos != $P2 2 -- they walk
+expect engine 14 pos != $AT 2 -- one who went down lying walks
 dev pad stick r 1 0 800
 wait 2
 dev where
-expect reply 'heading=(?!$TURN\b)[-0-9.]+' -- and turn
+expect reply 'heading=(?!$TURN\b)[-0-9.]+' -- and turns
+
+step after-draws
+need game
+dev pad trigger r 1 100 -- hands that are away come out by this
+wait 3
+dev where
+expect reply 'flags=0x[0-9A-Fa-f]*[4-7C-Fc-f]( |$)' -- the sword is out (engine state)
+
+step after-swings
+need game
+dev pad trigger r 1 150
+wait until bot:foe 'player $ME does [A-Za-z]*ttack' 5 -- the engine took the swing: the friend's game hears of it
+wait 2
+
+step after-pushed
+need game
+dev knocks push 14 5
+expect engine 14 knock ~ ^[1-57]$ 3 -- knocked down (again): thrown or lying
+expect engine 14 knock == 0 20 -- and up off the ground
+wait 2
+
+step after-downed
+need game
+dev console player.restoreav health 1000
+dev console player.damageav health 5000
+wait until game 'Downed: our player is down; waiting' 5
+wait 1
+tell bot:foe help $ME
+wait until game 'Downed: our player is up again' 12 -- helped up by the friend
+expect engine 14 life == 0 3 -- alive (engine state)
+expect engine 14 knock == 0 5 -- and on their feet
+wait 3
 dev downed
-expect engine 14 knock == 0 5 -- and are up for the engine too
+dev console player.restoreav health 1000
