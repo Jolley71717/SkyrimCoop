@@ -72,6 +72,7 @@
 #include "game/Party.h"
 #include "game/Pings.h"
 #include "game/SkillXp.h"
+#include "game/Sneaking.h"
 #include "game/SaveCheck.h"
 #include "game/SharedRolls.h"
 #include "game/Shots.h"
@@ -679,6 +680,12 @@ namespace DevCommands
 		{
 			const auto words = DevLine::Words(a_args);
 			return !words.empty() && words[0] == "play" ? Reactions::PlayCommand(words) : Reactions::Describe();
+		}
+
+		// sneak [look <id>]: what NPCs notice of our player and the friends (Sneaking::Command).
+		std::string SneakCommand(std::string_view a_args)
+		{
+			return Sneaking::Command(a_args);
 		}
 
 		// pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]]: kill moves and other paired animations
@@ -2184,6 +2191,7 @@ namespace DevCommands
 			{ "xp", XpCommand },
 			{ "downed", DownedCommand },
 			{ "reactions", ReactionsCommand },
+			{ "sneak", SneakCommand },
 			{ "knocks", KnocksCommand },
 			{ "rolls", RollsCommand },
 			{ "strays", Strays },

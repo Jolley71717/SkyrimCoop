@@ -140,6 +140,7 @@ namespace FormTranslate
 		case MT::kNpcGear:
 		case MT::kNpcHits:
 		case MT::kNpcReactions:
+		case MT::kSneakSeen:
 		case MT::kNpcHitAnswers:
 		case MT::kNpcHealths:
 		case MT::kNpcDeaths:
@@ -242,6 +243,7 @@ namespace FormTranslate
 		case MT::kJoinAnswer:
 		case MT::kRules:
 		case MT::kBlowDamage:
+		case MT::kSneakSelf:  // numbers alone
 		case MT::kAskRefStates:
 		case MT::kAskQuests:
 		case MT::kQuestReset:
@@ -1243,6 +1245,11 @@ namespace FormTranslate
 		case MT::kNpcReactions:
 			detail::Apply<Protocol::NpcReactions>(a_packet, ctx, Protocol::DecodeNpcReactions, [&](Protocol::NpcReactions& a_msg) {
 				ctx.Entries(a_msg.reactions, [&](Protocol::NpcReaction& a_reaction) { return ctx.Npc(a_reaction.key); });
+			});
+			break;
+		case MT::kSneakSeen:
+			detail::Apply<Protocol::SneakSeen>(a_packet, ctx, Protocol::DecodeSneakSeen, [&](Protocol::SneakSeen& a_msg) {
+				ctx.Entries(a_msg.npcs, [&](Protocol::SneakSight& a_npc) { return ctx.Npc(a_npc.key); });
 			});
 			break;
 		case MT::kNpcHitAnswers:

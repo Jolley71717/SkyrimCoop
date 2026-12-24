@@ -93,6 +93,8 @@ namespace CountedProtocol
 	COUNTED(DecodeApart)
 	COUNTED(DecodeAskObjectRests)
 	COUNTED(DecodeBlowDamage)
+	COUNTED(DecodeSneakSeen)
+	COUNTED(DecodeSneakSelf)
 	COUNTED(DecodeBodies)
 	COUNTED(DecodeBring)
 	COUNTED(DecodeChatSay)

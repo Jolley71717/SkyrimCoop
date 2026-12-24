@@ -217,6 +217,8 @@ namespace
 		case V::kRules:
 		case V::kDuel:
 		case V::kBlows:
+		case V::kSneakSelf:
+		case V::kSeen:
 		case V::kAllies:
 		case V::kLeave:
 		case V::kLose:
@@ -519,6 +521,8 @@ int main(int argc, char* argv[])
 	std::uint64_t           nextNonce = (std::uint64_t{ run } << 32) | 1;
 	bool                    takesDrops = false;
 	bool                    helps = false;
+	std::map<std::pair<std::uint32_t, std::uint32_t>, std::int8_t> itsSights;  // seen: by player and NPC
+	auto                    nextSights = started;
 	bool                    itsAllies = false;  // allies: its spawns follow it, besides those of ally
 	float                   healsBack = 0.0f;  // the share it says each heal on it restored; 0: it says nothing
 	bool                    isDown = false;
@@ -1364,6 +1368,18 @@ int main(int argc, char* argv[])
 		case V::kBlows:
 			Net::Send(peer, Protocol::Encode(Protocol::BlowDamage{ .right = a_action.value, .left = a_action.way }), true);
 			break;
+		case V::kSneakSelf:
+			Net::Send(peer, Protocol::Encode(Protocol::SneakSelf{ .skill = a_action.value, .noise = a_action.points[0].x, .weight = a_action.points[0].y, .light = a_action.points[0].z,
+										  .flags = a_action.on ? Protocol::SneakSelf::kUnseen : std::uint8_t{ 0 } }), true);
+			break;
+		case V::kSeen:
+			if (a_action.on) {
+				itsSights[{ a_action.player, a_action.ref }] = static_cast<std::int8_t>(a_action.value);
+			} else {
+				itsSights.erase({ a_action.player, a_action.ref });
+			}
+			nextSights = a_now;
+			break;
 		case V::kAllies:
 			itsAllies = a_action.on;
 			nextAllies = a_now;
@@ -1849,6 +1865,20 @@ int main(int argc, char* argv[])
 							std::cout << std::format("duel {} {} {}", Protocol::Name(msg->what), msg->first, msg->second) << std::endl;
 						}
 						break;
+					case Protocol::MessageType::kSneakSelf:
+						if (const auto msg = Protocol::DecodeSneakSelf(data)) {
+							std::cout << std::format("player {} sneaks skill {:.1f} noise {:.2f} weight {:.1f} light {:.0f} flags {:02X}", msg->player, msg->skill, msg->noise, msg->weight,
+											 msg->light, msg->flags)
+									  << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kSneakSeen:
+						if (const auto msg = Protocol::DecodeSneakSeen(data)) {
+							for (const auto& npc : msg->npcs) {
+								std::cout << std::format("npc {:08X} of player {} noticed us {} ({})", npc.key.id, msg->player, npc.level > 0 ? "yes" : "no", npc.level) << std::endl;
+							}
+						}
+						break;
 					case Protocol::MessageType::kBlowDamage:
 						if (const auto msg = Protocol::DecodeBlowDamage(data)) {
 							std::cout << std::format("blows of player {} right {:.1f} left {:.1f}", msg->player, msg->right, msg->left) << std::endl;
@@ -2102,6 +2132,7 @@ int main(int argc, char* argv[])
 					mount = 0;
 					spawns.clear();
 					itsAllies = false;
+					itsSights.clear();
 					offeredDrops.clear();
 					othersDrops.clear();
 					isDown = false;
@@ -2266,6 +2297,13 @@ int main(int argc, char* argv[])
 		if ((!allies.empty() || itsAllies) && now >= nextAllies) {
 			nextAllies = now + std::chrono::seconds(5);
 			sendAllies();
+		}
+		// What its NPCs have noticed (seen): said again every 2 s, as a game does.
+		if (!itsSights.empty() && now >= nextSights) {
+			nextSights = now + std::chrono::seconds(2);
+			for (const auto& [who, level] : itsSights) {
+				Net::Send(peer, Protocol::Encode(Protocol::SneakSeen{ who.first, { { key(who.second), level } } }), true);
+			}
 		}
 		// Talk goes on: said again every 2 s, as a game does while the conversation lasts.
 		if (now >= nextTalk && !apart) {

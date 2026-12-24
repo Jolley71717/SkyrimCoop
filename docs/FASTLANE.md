@@ -361,6 +361,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `removeban` | anywhere; nobody banned here before; UDP 7780 free | this game hosts: in the menu a friend is removed and comes back, is banned and turned away, after hosting again too, and is let in again |
 | `askjoin` | anywhere, the game in English; UDP 7780 free | this game hosts and is asked before a player is let in: the notice on the HUD, a friend let in in the menu who comes back without a question, one whose line drops and is let in meanwhile, a stranger turned away, one banned (and the ban lifted), one never answered; about five minutes; not run yet |
 | `healxp` | outdoors, flat and empty (`cow Tamriel -4 -6`); load the save again after | a friend's Heal Other is said to have restored all of itself on our wounded player and nothing at full health; ours on a friend gives Restoration experience only once their game says what it restored, and Healing Hands no more than the time they were held |
+| `sneak` | anywhere, the hands down (it jumps to a test hall); load the save again after | our player's dagger on a copy is a sneak attack only when the friend's game says the NPC hasn't noticed them, and the word ends when the friend lets go of the NPC; an NPC of ours notices a sneaking friend by the numbers the friend's game says; not run yet |
 | `textures` | anywhere, in a game just started | long trips between Whiterun and Solitude, alone and with three friends, leave the graphics card's memory within 300 MB of what it was ([TEXTURE-LEAK.md](TEXTURE-LEAK.md)) |
 | `rest` | somewhere quiet where waiting is allowed; load a save again after | a friend asks for 8 hours: nothing passes for the ask, nor for our yes, until they have rested, then our own clock moves by 8; the same from 22:00, through midnight to the next day; a refusal passes nothing; our Wait menu opened with nobody asked is shut and the mod's menu asks instead, and once agreed the Wait menu opens again by itself, the wait is made and told |
 | `weather` | outdoors under Tamriel's sky | a friend's storm is our sky until it ends; following a friend's sky, our Clear Skies and Storm Call are asked of its owner and a heal on ourselves asks nothing |
@@ -383,6 +384,9 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 
 The bot's word for `healxp`, for `--do`: `healsback SHARE` (from then on it says each heal on it restored that share, 0 to 1; without
 it the bot says nothing).
+
+The bot's words for `sneak`: `sneakself SKILL NOISE WEIGHT LIGHT [unseen]` (how its character sneaks) and `seen HEX ID LEVEL|off` (how far
+an NPC it runs has noticed that player, said again every 2 s until `off`).
 
 The bot's flags for `heal` and `weather`: `--heal-player SECONDS:ID:ITEM:MAGNITUDE[:INDEX]` (its own spell on a player; ID 0 is the
 first other one), `--clock WORLD:WEATHER[:HOUR]` (it says the session's clock, when it is the clock's owner: in the
