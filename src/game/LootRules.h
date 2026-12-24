@@ -1066,13 +1066,27 @@ namespace LootRules
 		static constexpr std::size_t MAX_WAITING = 4096;
 		static constexpr auto        LIVING_WAIT = std::chrono::minutes(10);
 
-		void Add(const LootEntry& a_move, Clock::time_point a_now)
+		// Whose copy a move waits for: a friend's spawn (its id, its spawner) and the very reference, as another spawn's copy may
+		// have the id of this one next. None: a holder that keeps its id. saved: that holder stays in a save (StaysInSave).
+		struct For
+		{
+			std::pair<std::uint32_t, std::uint32_t> spawn{};
+			std::uint32_t                           handle = 0;
+			bool                                    saved = true;
+		};
+
+		// Whether a holder made as the game ran is in our save: a copy we placed of a friend's NPC (a_placed) is taken out before it,
+		// and so is one kept as ours when its maker let it go (a_kept). Our own is in it, one that shows a friend's (a twin) too.
+		[[nodiscard]] static constexpr bool StaysInSave(bool a_placed, bool a_kept) { return !a_placed && !a_kept; }
+
+		void Add(const LootEntry& a_move, Clock::time_point a_now) { Add(a_move, a_now, For{}); }  // no default argument: g++ takes none of a struct of this class with defaults of its own
+		void Add(const LootEntry& a_move, Clock::time_point a_now, const For& a_for)
 		{
 			if (held.size() >= MAX_WAITING) {
 				held.pop_front();
 				++dropped;
 			}
-			held.push_back({ a_move, a_now, {} });
+			held.push_back({ a_move, a_now, {}, a_for });
 		}
 
 		// Whether a move for a_holder waits already: a new one for it waits behind it.
@@ -1086,8 +1100,23 @@ namespace LootRules
 		template <class Try>
 		void Retry(Clock::time_point a_now, Try a_try)
 		{
+			Retry(a_now, a_try, [](std::uint32_t) { return 0u; });
+		}
+
+		// a_handleOf(id): the handle of the reference that has it now (0: none). A move for a copy whose id is another
+		// reference's is dropped: its spawn's next copy is given it again (SpawnBook).
+		template <class Try, class HandleOf>
+		void Retry(Clock::time_point a_now, Try a_try, HandleOf a_handleOf)
+		{
 			std::unordered_set<std::uint32_t> blocked;
 			for (auto it = held.begin(); it != held.end();) {
+				if (it->whose.handle != 0) {
+					if (const std::uint32_t now = a_handleOf(it->move.holderId); now != 0 && now != it->whose.handle) {
+						++othersId;
+						it = held.erase(it);
+						continue;
+					}
+				}
 				if (blocked.contains(it->move.holderId)) {
 					++it;
 					continue;
@@ -1116,18 +1145,29 @@ namespace LootRules
 			}
 		}
 
-		// Each move that waits, in order (for the co-save).
+		// The moves for a friend's spawn whose copy is another now, which is given them all (SpawnBook). By the spawn, never by the
+		// old copy's id: that may be another spawn's copy already.
+		void Forget(const std::pair<std::uint32_t, std::uint32_t>& a_spawn)
+		{
+			std::erase_if(held, [&](const Held& a_held) { return a_held.whose.handle != 0 && a_held.whose.spawn == a_spawn; });
+		}
+
+		// Each move that waits, in order (for the co-save): not those whose holder is taken out before the save, whose id is anybody's
+		// in the world loaded. One in the save (a twin) needs its own there: the ledger is past them, and nobody gives them again.
 		template <class Fn>
 		void ForEach(Fn a_fn) const
 		{
 			for (const auto& h : held) {
-				a_fn(h.move);
+				if (h.whose.saved) {
+					a_fn(h.move);
+				}
 			}
 		}
 
 		[[nodiscard]] std::size_t   Size() const { return held.size(); }
 		[[nodiscard]] std::uint64_t Dropped() const { return dropped; }
 		[[nodiscard]] std::uint64_t Expired() const { return expired; }
+		[[nodiscard]] std::uint64_t OthersId() const { return othersId; }  // dropped, their holder's id another reference's by then
 		void                        Clear() { held.clear(); }
 
 	private:
@@ -1136,10 +1176,12 @@ namespace LootRules
 			LootEntry                        move;
 			Clock::time_point                since;
 			std::optional<Clock::time_point> livingSince;  // waiting for a death since
+			For                              whose;
 		};
 		std::list<Held> held;
 		std::uint64_t   dropped = 0;
 		std::uint64_t   expired = 0;
+		std::uint64_t   othersId = 0;
 	};
 
 	// ---- the emptied marker -------------------------------------------------------------------------------------------
@@ -1311,7 +1353,9 @@ namespace LootRules
 	// A friend's spawn's body shown here by our copy of it, which NpcSync takes away and places again (around a save, a
 	// load): the moves at it, in order, so a copy placed again (a new reference, holding only its base's roll) is made
 	// to hold what they made, as its runner's body does. Each spawn's book knows the copy its moves were made on and
-	// how many; a new copy gets them all again. The session's moves are known by their number (a catch-up sends one
+	// how many; a new copy gets them all again. Told by its handle as well as its form id (as HolderWatch does): the engine
+	// may give a copy placed again the id of the one before, which would pass for the old one and stand there full.
+	// The session's moves are known by their number (a catch-up sends one
 	// again); our own go in as our player makes them (on the copy shown then), their echo is not noted.
 	class SpawnBook
 	{
@@ -1319,17 +1363,35 @@ namespace LootRules
 		static constexpr std::size_t MAX_SPAWNS = 64;
 		static constexpr std::size_t MAX_MOVES = 256;  // of one spawn
 
+		static constexpr std::size_t MAX_CUT = 1024;   // spawns known to have had more than that
+
 		using Key = std::pair<std::uint32_t, std::uint32_t>;  // the spawn's id in its spawner's game, the spawner
 
-		// A move at the spawn a_move names (holderId, spawner). a_madeOn: the copy it was made on here (0: not made
+		// Our copy of it: the reference itself, not only its id.
+		struct Copy
+		{
+			std::uint32_t id = 0;
+			std::uint32_t handle = 0;
+			bool operator==(const Copy&) const = default;
+		};
+		// The spawns some move of which is not held (past the bounds): a copy of one placed again would hold more than its
+		// runner's body does.
+		struct Cut
+		{
+			std::set<Key>      keys;
+			bool               all = false;  // too many to tell
+			[[nodiscard]] bool Has(const Key& a_key) const { return all || keys.contains(a_key); }
+		};
+
+		// A move at the spawn a_move names (holderId, spawner). a_madeOn: the copy it was made on here (none: not made
 		// yet: Sync gives it). False: not noted (seen already, or past the bounds: then made as before, once).
-		bool Add(const LootEntry& a_move, std::uint32_t a_madeOn)
+		bool Add(const LootEntry& a_move, const Copy& a_madeOn)
 		{
 			const Key key{ a_move.holderId, a_move.spawner };
 			auto      it = books.find(key);
 			if (it == books.end()) {
 				if (books.size() >= MAX_SPAWNS) {
-					++overflow;
+					NoteCut(key);
 					return false;
 				}
 				it = books.emplace(key, Book{}).first;
@@ -1339,28 +1401,35 @@ namespace LootRules
 				return false;
 			}
 			if (book.moves.size() >= MAX_MOVES) {
-				++overflow;
+				NoteCut(key);
 				return false;
 			}
 			book.moves.push_back(a_move);
-			if (a_madeOn != 0 && (a_madeOn == book.on || book.on == 0) && book.made + 1 == book.moves.size()) {
+			if (a_madeOn.id != 0 && (a_madeOn == book.on || book.on.id == 0) && book.made + 1 == book.moves.size()) {
 				book.on = a_madeOn;
 				book.made = book.moves.size();
 			}
 			return true;
 		}
 
-		// The moves to make on a_copy, the copy of a_key shown now (0: none): all of them when it is a new one, else
-		// those not made on it yet. Counted as made once given.
-		std::vector<LootEntry> Sync(const Key& a_key, std::uint32_t a_copy)
+		// The copy a spawn's moves were made on last (none: on none yet).
+		[[nodiscard]] Copy On(const Key& a_key) const
 		{
 			const auto it = books.find(a_key);
-			if (it == books.end() || a_copy == 0) {
+			return it == books.end() ? Copy{} : it->second.on;
+		}
+
+		// The moves to make on a_copy, the copy of a_key shown now (none: nothing, and the last one stands, which may only be
+		// out of sight for a moment): all of them when it is a new one, else those not made on it yet. Counted as made once given.
+		std::vector<LootEntry> Sync(const Key& a_key, const Copy& a_copy)
+		{
+			const auto it = books.find(a_key);
+			if (it == books.end() || a_copy.id == 0) {
 				return {};
 			}
 			auto& book = it->second;
 			if (book.on != a_copy) {
-				if (book.on != 0) {
+				if (book.on.id != 0) {
 					++placedAgain;
 				}
 				book.on = a_copy;
@@ -1383,9 +1452,19 @@ namespace LootRules
 
 		// The spawn is gone from its spawner's game (never a copy taken away or placed again, which this book is for): its
 		// key may be the next spawn's, whose body holds what it holds.
-		void Gone(const Key& a_key) { books.erase(a_key); }
+		void Gone(const Key& a_key)
+		{
+			books.erase(a_key);
+			cut.keys.erase(a_key);
+		}
 
-		void Clear() { books.clear(); }
+		[[nodiscard]] const Cut& CutShort() const { return cut; }
+
+		void Clear()
+		{
+			books.clear();
+			cut = {};
+		}
 		[[nodiscard]] std::size_t Size() const { return books.size(); }
 
 		std::uint64_t overflow = 0;     // moves not noted for the bounds
@@ -1395,9 +1474,19 @@ namespace LootRules
 		struct Book
 		{
 			std::vector<LootEntry> moves;
-			std::uint32_t          on = 0;    // the copy they were made on
+			Copy                   on;        // the copy they were made on
 			std::size_t            made = 0;  // how many of them
 		};
+		void NoteCut(const Key& a_key)
+		{
+			++overflow;
+			if (cut.keys.size() < MAX_CUT) {
+				cut.keys.insert(a_key);
+			} else {
+				cut.all = cut.all || !cut.keys.contains(a_key);
+			}
+		}
+		Cut cut;
 		std::map<Key, Book> books;
 	};
 }

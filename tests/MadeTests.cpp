@@ -422,6 +422,9 @@ TEST("made rules: a friend's let go of: our own twin is ours again; a copy we pl
 	CHECK(OnLetGo({ .placed = true, .known = false, .there = true }) == LetGo::kTakeAway);  // a summon, a mount: goes as before
 	CHECK(OnLetGo({ .placed = true, .known = true, .there = false }) == LetGo::kTakeAway);  // not loaded here
 	CHECK(OnLetGo({ .placed = false, .known = true, .there = true }) == LetGo::kTakeAway);
+	// A body stays its maker's: kept as ours it went with the next save, and what it carried with it.
+	CHECK(OnLetGo({ .placed = true, .known = true, .there = true, .body = true }) == LetGo::kTakeAway);
+	CHECK(OnLetGo({ .twin = true, .known = true, .there = true, .body = true }) == LetGo::kUnpair);
 
 	MadeSource theirs = ByAlias(COURIER_QUEST, 3, 0.0f);
 	theirs.flags = static_cast<std::uint8_t>(theirs.flags | Protocol::kMadeGone);

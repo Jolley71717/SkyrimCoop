@@ -50,6 +50,9 @@ namespace LootSync
 
 	// A friend's spawn is gone from its world (NpcSync heard it; its copyLock not held): the moves at its body are forgotten.
 	void SpawnGone(const Protocol::NpcKey& a_spawn);
+	// Friends' spawns more was moved at than is held for a copy placed again: a body of theirs is not placed again, as it would
+	// hold what was taken (NpcSync's copyLock not held).
+	[[nodiscard]] LootRules::SpawnBook::Cut BodiesCutShort();
 	void Answered(const Protocol::LootBatch& a_batch);
 
 	// A save was loaded (its co-save read first) or a new game started: the world's ledger is the save's (none for a new
