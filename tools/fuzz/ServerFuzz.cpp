@@ -243,7 +243,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* a_bytes, std::size_t a
 				f.fake->Deliver(step.peer(), Protocol::Encode(Protocol::Apart{ 0, false, 0 }));
 			}
 			f.fake->Deliver(step.peer(), step.bytes);
-			if (const auto word = Protocol::DecodeApart(step.bytes)) {
+			// The type first: the decoder does not look at it, and others have the same shape.
+			if (const auto word = Protocol::PeekType(step.bytes) == Protocol::MessageType::kApart ? Protocol::DecodeApart(step.bytes) : std::nullopt) {
 				apart[step.peer()] = word->on;
 			}
 			break;
