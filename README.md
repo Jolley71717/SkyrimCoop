@@ -12,7 +12,7 @@ SkyrimCoop will be a co-op mod for The Elder Scrolls V: Skyrim Special Edition o
 
 ## Where it is today
 
-SkyrimCoop is an alpha: the newest version is 0.4.1, and it still has bugs. It is an SKSE plugin for Skyrim Special Edition on Steam, made and tested on 1.7.104, for two players over Steam (up to 4 by default in the settings; more than two is untested). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there. What a release can and cannot do is in its release notes on the [releases page](https://github.com/Jolley71717/SkyrimCoop/releases); [dist/INSTALL.md](dist/INSTALL.md) says how to install it.
+SkyrimCoop is an alpha: the newest version is 0.4.2, and it still has bugs. It is an SKSE plugin for Skyrim Special Edition on Steam, made and tested on 1.7.104, for two players over Steam (up to 4 by default in the settings; more than two is untested). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there. What a release can and cannot do is in its release notes on the [releases page](https://github.com/Jolley71717/SkyrimCoop/releases); [dist/INSTALL.md](dist/INSTALL.md) says how to install it.
 
 Before you install it, you also need the **latest Microsoft Visual C++ v14 Redistributable (X64)**, from [Microsoft's own page](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). Many PCs already have it.
 
