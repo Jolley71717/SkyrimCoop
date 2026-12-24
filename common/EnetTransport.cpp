@@ -75,7 +75,7 @@ void EnetServerTransport::Poll(std::vector<TransportEvent>& a_out, int a_waitMs)
 			break;
 		case ENET_EVENT_TYPE_DISCONNECT:
 			if (const auto it = ids.find(event.peer); it != ids.end()) {
-				a_out.push_back({ TransportEvent::Type::kDisconnect, it->second, {} });
+				a_out.push_back({ TransportEvent::Type::kDisconnect, it->second, {}, event.data == Net::GOODBYE });  // 0 for one that timed out
 				peers.erase(it->second);
 				ids.erase(it);
 			}
@@ -120,6 +120,12 @@ bool EnetServerTransport::IsLocal(PeerId a_peer) const
 	char ip[64]{};
 	enet_address_get_host_ip(&it->second->address, ip, sizeof(ip));
 	return std::string_view{ ip } == "127.0.0.1" || std::string_view{ ip } == "::1";
+}
+
+std::uint64_t EnetServerTransport::Source(PeerId a_peer) const
+{
+	const auto it = peers.find(a_peer);
+	return it != peers.end() ? it->second->address.host : 0;
 }
 
 std::string EnetServerTransport::Describe(PeerId a_peer) const

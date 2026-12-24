@@ -109,10 +109,12 @@ namespace PeaceRules
 	// it when the friend strikes it, and the friend's game lands its blows on the friend (PlayerHitRules::CopyBlowLands),
 	// while here they pass through the stand-in (the ghost flag). Alive, hostile to the players (to our player here, which
 	// is what its factions and aggression say of any player), and never a guard (a stand-in's deeds are no crime here) nor
-	// one of our player's teammates (a follower). Every other NPC still leaves stand-ins alone (Refused).
-	[[nodiscard]] constexpr bool Foe(bool a_alive, bool a_guard, bool a_teammate, bool a_hostileToPlayers)
+	// one of our player's teammates (a follower), nor one that is after our player for a crime of theirs and an enemy of
+	// no other player (CrimeRules::OursAlone: a friend is not blamed for it). Every other NPC still leaves stand-ins alone
+	// (Refused).
+	[[nodiscard]] constexpr bool Foe(bool a_alive, bool a_guard, bool a_teammate, bool a_hostileToPlayers, bool a_forOursAlone)
 	{
-		return a_alive && !a_guard && !a_teammate && a_hostileToPlayers;
+		return a_alive && !a_guard && !a_teammate && a_hostileToPlayers && !a_forOursAlone;
 	}
 
 	// ---- a foe turned on a friend's stand-in ----
@@ -189,6 +191,19 @@ namespace PeaceRules
 		}
 	}
 
+	// Whether the engine's asking a stand-in if an actor is a valid target (slot 0xD6) is about a friend's deed. a_effectPutOn:
+	// Effects is putting an effect of theirs on an NPC; a_shotsHit: a shot of theirs is hitting; both below. a_onOurPlayer
+	// and a_mayHarm: it is about our player, whom that stand-in may harm now (Duels::Harms: a duel, friendly fire on).
+	// Nothing but harm asks this: the three who do are AddTarget (+6D7B90), a shot's hit (+802F40) and a blast going through
+	// whom it reached (+7E5A70: all but our player, whom it takes unasked); the AI's choice of a target goes by
+	// CanAttackActor (+68C060). So every hostile effect of theirs is let through: one their game sent (PlayerHits), a
+	// hazard's, and an explosion's own enchantment (an exploding bolt's), which no shot's hit runs in and was refused. A
+	// spell's area is dealt inside its shot's hit, and an explosion's own damage asks nobody: both came through before.
+	[[nodiscard]] constexpr bool FriendsDeed(bool a_effectPutOn, bool a_shotsHit, bool a_onOurPlayer, bool a_mayHarm)
+	{
+		return a_effectPutOn || a_shotsHit || (a_onOurPlayer && a_mayHarm);
+	}
+
 	// Whether the engine's asking a_asker's AI about a_other is turned away: a stand-in is no one's combat target, no
 	// one's to talk to, watch or flee from, and asks none of that of anyone itself (its AI never runs; while the engine
 	// gets it into or out of furniture its own update does run, a few seconds, and it must pick no fight then either).
@@ -205,6 +220,7 @@ namespace PeaceRules
 	// a_askerIsFoe: the asker is an NPC this game runs that may fight a stand-in (Foe): its asking whether a stand-in is a
 	// combat target (kTarget) or one it may attack (kAttack) is let through; the caller passes it for those two alone. A
 	// stand-in still asks nothing of anyone, and no one talks to, watches or flees from one.
+	// - See FriendsDeed for what they do to our player.
 	[[nodiscard]] constexpr bool Refused(bool a_askerIsStandIn, bool a_otherIsStandIn, bool a_friendsDeed = false, bool a_askerIsFoe = false)
 	{
 		if (a_friendsDeed && a_askerIsStandIn && !a_otherIsStandIn) {
@@ -220,6 +236,17 @@ namespace PeaceRules
 	[[nodiscard]] constexpr bool FoeMayAsk(Ask a_ask)
 	{
 		return a_ask == Ask::kTarget || a_ask == Ask::kAttack;
+	}
+
+	// ---- the crosshair's prompt over a stand-in ----
+
+	// Whether the game's prompt for a person is shown ("Talk"; "Pickpocket" while our player sneaks; "Search" over one that
+	// lies dead or as if dead). Never over a stand-in, whichever it is: it can't be activated, so the prompt would promise
+	// what never happens. The mod asks for no prompt there itself (a downed friend is helped up by standing beside them,
+	// DownRules::Helper), and a stand-in's name is not one. Every other person's is the game's. a_games: the game has one.
+	[[nodiscard]] constexpr bool ShowsPrompt(bool a_standIn, bool a_games)
+	{
+		return a_games && !a_standIn;
 	}
 
 	// ---- an actor seen fighting a stand-in all the same ----
@@ -348,14 +375,16 @@ namespace PeaceRules
 		kKept,       // a stand-in's own effect on itself, of a kind it shows (StandInRules::MagicKept)
 		kHelps,      // a stand-in's effect that helps our player (EffectRules::HelpsPlayer: a friend's Healing Hands): given
 		             // here, the one game where our player stands
+		kHarms,      // a stand-in's effect that harms our player, friendly fire on: taken here, with our player's resistances
 		kRefused,    // a stand-in's effect on anyone else, or one on itself it does not show: its friend's game deals it
 		kRefusedOn,  // anyone's effect on a stand-in (a spell, a shout, a trap's, a hazard's, our player's heal): its
 		             // friend is not here; what is meant for them is sent to their game (PlayerHits)
 	};
 
 	// a_onItself: the caster is the target; a_keptKind: StandInRules::MagicKept's verdict on the effect's kind;
-	// a_helpsUs: it is on our player and helps them (EffectRules::HelpsPlayer).
-	[[nodiscard]] constexpr Magic JudgeMagic(bool a_casterIsStandIn, bool a_targetIsStandIn, bool a_onItself, bool a_keptKind, bool a_helpsUs = false)
+	// a_helpsUs: it is on our player and helps them (EffectRules::HelpsPlayer); a_harmsUs: it is on our player, harms them, and
+	// friendly fire is on (HostRules).
+	[[nodiscard]] constexpr Magic JudgeMagic(bool a_casterIsStandIn, bool a_targetIsStandIn, bool a_onItself, bool a_keptKind, bool a_helpsUs = false, bool a_harmsUs = false)
 	{
 		if (a_casterIsStandIn && a_onItself) {
 			return a_keptKind ? Magic::kKept : Magic::kRefused;
@@ -366,6 +395,6 @@ namespace PeaceRules
 		if (!a_casterIsStandIn) {
 			return Magic::kLet;
 		}
-		return a_helpsUs ? Magic::kHelps : Magic::kRefused;
+		return a_helpsUs ? Magic::kHelps : a_harmsUs ? Magic::kHarms : Magic::kRefused;
 	}
 }

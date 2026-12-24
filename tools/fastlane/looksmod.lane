@@ -1,0 +1,58 @@
+# Clothes and hair as other mods make them, with ours in their place (tools/looksmod): an outfit of 18 pieces, all worn at
+# once on slots 32, 33, 37 and 44 to 60, one of them seen through, one with a heel's height, one with a slider of its own, and hair of
+# 14,000 points. A friend with the same is drawn as we are, piece by piece (`modlooks compare`). Then a friend whose clothes
+# are from a mod this game lacks: they wear something of the base game, and are not bare.
+#   tools\looksmod\build.ps1, what it built into the game's Data, "*SCLooks.esp" in Plugins.txt, then
+#   tools\fastlane\fastlane.ps1 looksmod
+# Take the test clothes out again afterwards, and never save with them. Stand anywhere: the lane jumps to Riverwood's inn and
+# changes our player. Load a save after it. About three minutes.
+title an outfit in many pieces, a heel, a slider and hair of a mod are on a friend's stand-in, and a stand-in is never bare
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+dev modlooks wear SCLooks.esp
+expect reply '^wears=18' -- all of it given to us
+dev modlooks slider SCLooksWide 0.5 -- set-up: the slider only the test's body has
+expect reply '^slider=SCLooksWide value=0\.500'
+
+step outfit
+need game
+wait 6
+bot ann --mirror 1 --mirror-mods 0 --radius 60 --seconds 75 --do 1:wear:theirs;30:mirror
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20
+wait until game 'stand-in [0-9A-F]{8} dressed: 18 put on' 20 -- every piece, none left out
+wait 8
+dev modlooks compare
+expect reply 'SCLooks32#0 shape:' -- without the slider the body's piece is another shape: the comparison sees it
+wait until bot:ann 'do mirror' 40
+wait 8
+dev modlooks compare
+expect reply '^p[0-9]+ drawnSame=(1[89]|[2-9][0-9]) drawnOther=0 lacks=0 extra=0 ' -- all 18, each in its shape, colour and texture, the one seen through too
+dev actions
+expect reply 'heels=lifted:6\.00/' -- as high as we stand in them
+wait until bot:ann 'heard [0-9]+ states' 60
+
+step hair
+need game
+dev modlooks part SCLooksHairM -- set-up: hair of a mod
+expect reply '^part=FE[0-9A-F]{6} type=3'
+expect engine 14 3d == 1 30
+wait 6
+bot bea --mirror 1 --radius 60 --seconds 45 --do 1:wear:theirs
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed .*face own' 20
+wait 10
+dev modlooks compare
+expect reply '^p[0-9]+ drawnSame=[1-9][0-9]* drawnOther=0 lacks=0 extra=0 ' -- the hair with all the rest
+wait until bot:bea 'heard [0-9]+ states' 60
+
+step missing
+need game
+bot cat --radius 60 --seconds 45 --do 1:wear:-52:-56:-37:-42
+wait until game 'stand-in [0-9A-F]{8} dressed: 2 put on.* 2 of the base game for ones of mods not here' 30 -- clothes for the body and the feet, none for the hat
+wait 4
+dev modlooks compare
+expect reply 'lacks=[1-9]' -- not dressed as we are
+expect exit bot:cat 0

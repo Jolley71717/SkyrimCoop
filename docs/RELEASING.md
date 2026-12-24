@@ -44,18 +44,22 @@ A version is first published as a GitHub pre-release tagged `vX.Y.Z-rcN`. In thi
 
 ## The gate
 
-Every candidate, every time, on the packaged zip installed on both machines (the zip's own DLL, not a rebuild of the same commit):
+Before a candidate is promoted:
 
 1. The unit tests pass (packaging runs them).
-2. The standing set of rig checks passes once in both directions: host to friend and friend to host. The set grows with the plan: each phase adds the checks named under its "Proof" in [PLAN.md](PLAN.md), and a check, once in the set, stays.
-3. No new crash on either machine during it.
-4. Neither machine's plugin log from these sessions holds a name, an account id or an address: the same scan the git hooks run over commits, run over the logs.
+2. What changed since the last release has been tested, each thing by its size:
+   - code nobody touched: no test;
+   - a small change: one test;
+   - something new: one test in the real game;
+   - code that can lose items, harm a save, crash the game or leave a player stuck: proven once.
+
+   A check that passed is not repeated on a later build, unless the code it covers has changed since. More than this, or less, only with the maintainer's yes.
+3. No new crash during those tests.
+4. No plugin log from these sessions holds a name, an account id or an address: the same scan the git hooks run over commits, run over the logs.
 
 A check the rig could not make (a machine that did not start, clocks that could not be lined up) is a fault of the rig, not a pass and not a failure of the mod: the rig is put right and the check is made again. Two rig faults in a row stop the run until the cause is found.
 
 The scripts that do this do not exist for Skyrim yet ([PORTING.md](PORTING.md), "Tools").
-
-A **minor or major release** passes the whole gate twice on the same candidate, the second time from a fresh start of both games. A **fix release** passes it once.
 
 The certainty comes from the unit tests and the TLA+ models, not from the gate. A fault that the gate, a lane or the soak finds is a missing unit test or a missing model rule: the fix comes with the one that would have caught it, seen failing on the old code. Where neither can hold the fault (it lies in the game itself), the pull request says why, and a lane checks it.
 
@@ -68,6 +72,8 @@ After the gate, the same candidate's zip, installed as a player installs it, is 
 tools\fastlane\soak.ps1 -Candidate dist\out\SkyrimCoop-X.Y.Z-rcN.manifest.txt
 ```
 
+The soak of a candidate is the one test that is played with Steam on (`bSteam = true`, `bHost = false`), as players run it. The game hosts nothing and is in no lobby, or it is closed at once and the soak is not judged; achievements are kept from the user's account ([FASTLANE.md](FASTLANE.md)).
+
 It replaces a 90-minute run. Time alone finds little; what goes wrong over hours goes wrong because something was done often: a copy left behind each time a friend leaves, a little memory at each load. So the soak does those things as often as it can, in a shuffled order from a seed it prints (`-Seed N` runs the same order again):
 
 - friends join, leave, come back, all at once and one by one, in the saddle, in a chair, swimming, in a fight, down, while the game loads, with their spawns out, and with no goodbye at all; the game itself leaves the session and joins again;
@@ -76,7 +82,7 @@ It replaces a 90-minute run. Time alone finds little; what goes wrong over hours
 
 An action counts only when the game's own state, its log or the server shows it happened. One that never took effect fails the soak, so a thing that silently stops working is seen. After each cycle everyone leaves, and everything of theirs must be gone from the game's and the server's counters within 30 s. Memory, handles, frame time, save size and the server's memory are then compared from one such moment to the next: they may not keep growing (what the game asks for at each load may, as it does without a session, but no faster). A crash, a hang, an error in the plugin's log or a frame over the limit ends the run at once. The limits, and where each comes from, are in `tools/fastlane/soak-rules.ps1`; how to run and read it is in [FASTLANE.md](FASTLANE.md).
 
-What it does not cover, and what the gate on two real games is for: a second real game's side of things (what the host's world does to a friend's, NPCs handed over between two games, quests), Steam's own network, real key presses, and long play in many places of the world. Growth slower than its limits, or a fault that needs more than 30 minutes or a much older save, can still get past it. A release that changes how the session, saves or stand-ins are kept may be given a longer run (`-Minutes 90`); it is the same soak, with more cycles.
+What it does not cover, and what the gate on two real games is for: a second real game's side of things (what the host's world does to a friend's, NPCs handed over between two games, quests), Steam's own network, real key presses, and long play in many places of the world. Growth slower than its limits, or a fault that needs more than 30 minutes or a much older save, can still get past it. A longer run (`-Minutes 90`) is the same soak with more cycles, and only with the maintainer's yes.
 
 With `-Candidate` it runs only on the candidate's own DLL, and a full pass writes the verdict file, `dist/out/soak-verdict.txt`:
 
@@ -90,17 +96,17 @@ Any failure is fixed on `main`, and a new candidate (`rcN+1`) starts again from 
 
 A bug that crashes the game, harms a save or leaves a player stuck is never shipped as a known issue (S0 in [PLAN.md](PLAN.md)).
 
-## Which number to raise, and which releases soak
+## Which number to raise, and the soak of each release
 
 - A change to the wire protocol (`Protocol::VERSION` in `common/Protocol.h`) or to the session file's layout is always
   a **minor** (or major) version. Players join each other only when their major.minor is the same, so a patch release
   (`X.Y.Z` with Z above 0) must never change either: if `main` holds such a change, the next release is X.Y.0, and a
   fix that can't wait goes out from a short-lived branch off the last tag. The release bumps `set_version` in
   `xmake.lua`.
-- A **patch release** (fixes only, the same protocol and session layout as the release before it) is promoted on its
-  gate alone. A **minor or major release** (new features, a new protocol or session layout) gets the soak as well. The
-  sister project's record is why: its soak caught real bugs only in releases with new features or a new protocol.
-  The maintainer may still decide either way for a given release.
+- **Every release gets one soak**, a patch release (fixes only, the same protocol and session layout as the release
+  before it) as much as a minor or major one: one run of about 30 minutes with real actions, on the candidate's own
+  files. It is not repeated once it has passed. A longer run, a second one or none at all only with the maintainer's
+  yes.
 
 ## Promotion
 

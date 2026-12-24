@@ -7,6 +7,7 @@ SkyrimCoop will be a co-op mod for The Elder Scrolls V: Skyrim Special Edition o
 - **Join through Steam.** The host invites friends from the Steam overlay. No server to set up, no ports to open.
 - **The host's world is the world.** One player hosts from their own save; friends play in it with their own characters.
 - **Quests are shared.** What the group does counts for the group, not only for the player who started it.
+- **Bring your friends.** Press F8 (or pick "Bring friends to me" in the F1 menu) and every friend who is free comes to you; anyone busy says why. New, not yet tried in a game.
 - **Tested before each release.** One game plays the release candidate with scripted friends for 30 minutes before it becomes a release.
 
 ## Where it is today
@@ -35,6 +36,7 @@ Found a bug or have an idea? Use the [bug form](https://github.com/Jolley71717/S
 ## For the curious
 
 - [docs/DESIGN.md](docs/DESIGN.md): how it is meant to work, and the decisions made so far.
+- [docs/PROTOCOL-049.md](docs/PROTOCOL-049.md): the numbers protocol 49 takes: messages, records of the co-save, room for hooks.
 - [docs/PORTING.md](docs/PORTING.md): what comes over from F4Multiplayer and what has to be written again for Skyrim.
 - [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md): setting up a game to develop against.
 - [CONTRIBUTING.md](CONTRIBUTING.md): building, testing and sending a change.

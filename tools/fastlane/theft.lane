@@ -1,0 +1,102 @@
+# Our own player steals in plain sight with a friend in the session (docs/DESIGN.md, "Crime and bounty"): the game books the
+# theft and the bounty is ours, as without a session. Nobody here is a friend's NPC. About two minutes.
+#   tools\fastlane\fastlane.ps1 theft
+# Stand anywhere, the hold without a bounty: the lane jumps to Riverwood's inn (set-up). Load a save after it.
+# What is stolen lies there by the game's own data: for such a thing the engine always sounds the alarm. For one made as the
+# game runs (a thing dropped by the lane) it does so only if somebody near may take it and trades in such goods (the pick up,
+# +74C560 on 1.7.104, asks +7844B0): the innkeeper's list is food, so an ingot given to him is taken and no crime is booked.
+# The game's own first two thefts before an owner only warn (iStealWarnings 2: the alarm, +681DE0, ends in the owner's
+# warning before any gold is booked). The lane sets it to 0, so that the first counts.
+# The step `alone` is the same theft without a session, our mod still loaded: if `ours` fails and `alone` does not, the fault is
+# the session's; if both fail, only the same theft without the mod can tell. The man is held where he stands: free, he walks off.
+title our player steals in plain sight in a session, and the game books it as ours
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up: an inn, whose things are its people's
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+dev console set gamehour to 14 -- its people are up
+dev console player.paycrimegold 0 0 000267EA -- no bounty in the hold
+dev console setgs iStealWarnings 0 -- set-up: no warning first
+dev console tgm -- set-up: our player lives through what follows
+wait 3
+expect engine 00013486 3d == 1 20 -- the innkeeper's man
+expect engine 00013485 3d == 1 20 -- and the innkeeper
+set US 'session status' 'player=([0-9]+)'
+
+step ours
+need game
+bot friend --live 1 --radius 60 --seconds 200 -- a friend beside our player, whose game runs nobody here
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+dev console 00013485.moveto player
+place 14 -265 -341 0 0 -- set-up: our player, facing the man
+dev console 00013486.moveto player 0 120 0 -- set-up: the innkeeper's man, before our player
+dev console 00013486.setrestrained 1 -- set-up: he stays there
+dev console 00013486.setangle z 180 -- and faces our player
+wait 2
+dev crime
+expect reply '^bounty=0 .* crimes=0 ' -- nothing against our player yet (engine)
+dev crime 00013486 -- has the engine look, as his own mind does
+wait 1
+dev crime 00013486
+expect reply 'copy=0 .* sees=1 .*dist=[12]?[0-9]?[0-9] ' -- our game runs him, and he sees our player
+set HAD 'drops count 1397E' 'count=([0-9]+)'
+dev use 000600ED -- our player takes it: the engine's own activation
+wait 1
+dev drops count 1397E
+expect reply 'count=${HAD+1}$' -- it is taken (engine inventory)
+dev loot inv 14
+expect reply '0001397E:[^ ]*:from00035D44x1' -- and stolen, from the inn's people
+dev crime
+expect reply ' crimes=[1-9]' -- the game holds the theft (engine)
+wait until game 'Crime: our player bounty in 000267EA' 40 -- and its price
+dev crime
+expect reply '^bounty=[1-9]' -- ours, in the engine's own book
+wait until bot:friend 'crime player $US bounty 000267EA gold [1-9]' 10 -- the friend hears whose it is
+expect bot:friend none 'crime player (?!$US )[0-9]+ bounty' -- and never of one of their own
+
+step out
+need game
+tell bot:friend quit
+expect exit bot:friend 0
+dev session leave
+wait 2
+dev console player.paycrimegold 0 0 000267EA
+dev console coc WarehouseBookshelves -- set-up: away from the inn's people, so that they let it be
+wait 6
+expect engine 14 3d == 1 60
+
+step alone
+need game
+dev console coc RiverwoodSleepingGiantInn
+wait 6
+expect engine 14 3d == 1 60
+expect engine 00013486 3d == 1 20
+dev console player.paycrimegold 0 0 000267EA
+dev console 00013485.moveto player
+place 14 -265 -341 0 0
+dev console 00013486.moveto player 0 120 0 -- set-up: the innkeeper's man, before our player
+dev console 00013486.setrestrained 1 -- set-up: he stays there
+dev console 00013486.setangle z 180 -- and faces our player
+wait 2
+set BEFORE 'crime' ' crimes=([0-9]+)'
+dev crime 00013486
+wait 1
+dev crime 00013486
+expect reply 'copy=0 .* sees=1 .*dist=[12]?[0-9]?[0-9] ' -- he sees our player
+set AXES 'drops count 13790' 'count=([0-9]+)'
+dev use 000601D1 -- the inn's war axe, with no session on
+wait 1
+dev drops count 13790
+expect reply 'count=${AXES+1}$' -- it is taken (engine inventory)
+dev crime
+expect reply ' crimes=(?!$BEFORE )[1-9]' -- the game holds the theft (engine)
+expect reply '^bounty=[1-9]' -- and its price
+
+step end
+need game
+dev console player.paycrimegold 0 0 000267EA
+dev console setgs iStealWarnings 2 -- as it was
+dev console 00013486.setrestrained 0
+dev console tgm

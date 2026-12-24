@@ -1,7 +1,7 @@
 # A friend sets stages while our player is away from them, and what those stages do for good still happens here: the
 # vision of the Elder Scroll (MQ206 70) teaches Dragonrend's three words, the end of the College's seventh quest (MG07 200)
 # starts the eighth, and the Dark Brotherhood's DB09 75 starts DB10. Our player is not moved and stays where they are.
-# About three minutes (a stage that would take our screen is held 60 s for its friend first).
+# About two and a half minutes.
 #   tools\fastlane\fastlane.ps1 questaway
 # Load a save before it in which none of these ran (a new character will do; any save before the College and the
 # Brotherhood), from the game's start or the main menu, and load it again afterwards: do not save. It jumps to the
@@ -32,26 +32,26 @@ step away
 need game
 bot far --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --quest-stage 36193:70:3 --quest-stage 1EA58:75:4 --quest-stage 1F257:200:85 --seconds 110 -- a friend in another place
 wait until bot:far 'do queststage 36193 70' 20
-wait until game 'Quests: MQ206 stage 70 .* held here: player [0-9]+ who set it was not near ours' 10 -- the friend is away: the vision's screen is kept off ours
-wait until game 'Quests: DB09 stage 75 .* held here: player [0-9]+ who set it was not near ours' 10
-dev 'quests word 00044251'
-expect reply 'known=0 unlocked=0' -- held, it may still be made: nothing is taught yet
-wait until game 'Quests: MQ206 stage 70 .* given up here' 75
-wait until game 'Quests: the word WordJoor .* is taught and unlocked here' 15
-wait until game 'Quests: the word WordZah .* is taught and unlocked here' 5
-wait until game 'Quests: the word WordFrul .* is taught and unlocked here' 5
+wait until game 'Quests: MQ206 stage 70 .* given up here: .* begins a scene' 10 -- the friend is away: the vision's screen is kept off ours, and not a minute later either
+wait until game '(Quests: the word WordFrul .* is taught and unlocked here|Quests: DB09 stage 75 .* given up here: .* begins a scene|Quests: started DB10 here: DB09 stage 75 starts it)' 25 -- three more to come, in any order: the last word, the second stage let go, the quest it starts
+wait until game '(Quests: the word WordFrul .* is taught and unlocked here|Quests: DB09 stage 75 .* given up here: .* begins a scene|Quests: started DB10 here: DB09 stage 75 starts it)' 15
+wait until game '(Quests: the word WordFrul .* is taught and unlocked here|Quests: DB09 stage 75 .* given up here: .* begins a scene|Quests: started DB10 here: DB09 stage 75 starts it)' 15
+expect game has 'Quests: DB09 stage 75 .* given up here: .* begins a scene'
+expect game has 'Quests: the word WordJoor .* is taught and unlocked here'
+expect game has 'Quests: the word WordZah .* is taught and unlocked here'
+expect game has 'Quests: the word WordFrul .* is taught and unlocked here'
 dev 'quests word 00044251'
 expect reply 'known=1 unlocked=1 shout=1' -- the word, and the shout itself (engine state)
 dev 'quests word 00044252'
 expect reply 'known=1 unlocked=1 shout=1'
 dev 'quests word 00044253'
 expect reply 'known=1 unlocked=1 shout=1'
-wait until game 'Quests: started DB10 here: DB09 stage 75 starts it' 15
+expect game has 'Quests: started DB10 here: DB09 stage 75 starts it'
 wait 3
 dev 'quest 0003CEDA'
 expect reply 'quest=DB10 .*enabled=1 completed=0 failed=0 current=0 ' -- it runs, with none of its fire (engine state)
 
-wait until game 'Quests: made MG07 stage 200 here' 30 -- its end moves nobody: made at once, the friend still away
+wait until game 'Quests: made MG07 stage 200 here' 100 -- its end moves nobody: made at once, the friend still away
 wait 6
 dev 'quest 0001F258'
 expect reply 'quest=MG08 .*enabled=1 completed=0 failed=0 current=10 ' -- the next quest runs, at its first step (engine state)

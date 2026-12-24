@@ -1,0 +1,54 @@
+# The Helgen opening played, part 3 of 4: from SkyrimCoopLaneHelgen2 (startnew-helgen2), the keep with its companion and its fights as
+# far as the bridge that falls, saved there (SkyrimCoopLaneHelgen3). The companion fights; our player follows and may die: STOPPED, a result.
+# The sword is given by the console (set-up: the one that lies in the first room), nothing else. About 9 minutes.
+#   tools\fastlane\fastlane.ps1 startnew-helgen3
+# First copy SkyrimCoopLaneHelgen2 (.ess and .skse) from that run's folder back into the saves' folder: the runner moved it there.
+title Helgen 3 of 4: the keep, its doors and fights, as far as the bridge
+menu
+
+step load
+need game
+dev 'console load SkyrimCoopLaneHelgen2'
+wait until game 'NewGame: the opening is at stage 2[0-9]+ ' 120 -- the save is loaded, in the keep
+expect engine 14 health > 0 -- our player lives
+
+step firstroom
+need game
+wait until game 'NewGame: the opening is at stage 25[0-9] ' 120 -- the companion's scene in the first room
+wait 20
+dev 'console player.additem 000135B8 1'
+dev 'console player.equipitem 000135B8'
+dev 'pathto 1657 5331 535 1 120 60'
+wait until game 'NewGame: the opening is at stage (27[0-9]|2[89][0-9]|3[0-9]+) ' 120 -- on to the first fight
+wait until game 'NewGame: the opening is at stage 3[0-9]+ ' 150 -- won: the door further is open
+
+step down
+need game
+dev 'pathto 123 4127 195 1 120 60'
+wait until game 'PathTo: pathto arrived' 65 -- the hall that falls in
+dev 'pathto 1132 2682 -16 1 150 90'
+wait until game 'PathTo: pathto arrived' 95 -- past the storeroom
+dev 'pathto -1638 2168 -676 1 150 120'
+wait until game 'NewGame: the opening is at stage 4[0-9]+ ' 150 -- through the torture room
+
+step cells
+need game
+dev 'pathto -3874 -269 -848 1 150 90'
+wait until game 'NewGame: the opening is at stage 45[0-9] ' 95 -- the cells
+dev 'pathto -2705 -2127 -1136 1 150 90'
+wait until game 'PathTo: pathto arrived' 95 -- the room with the pool, and its fight
+wait 30
+expect engine 14 health > 0 -- our player lives
+dev 'pathto -2894 -5277 -1093 1 150 90'
+wait until game 'NewGame: the opening is at stage 4[89][0-9] ' 95 -- the bridge's lever
+wait until game 'NewGame: the opening is at stage 490 ' 60 -- pulled: the companion's to pull (the script takes anyone)
+dev 'pathto -6015 -6788 -1506 1 150 90'
+wait until game 'NewGame: the opening is at stage 500 ' 95 -- over it, and it falls
+
+step save
+need game
+wait 8
+dev 'cansave'
+expect reply 'can=1' -- the game saves now
+dev 'console save SkyrimCoopLaneHelgen3'
+wait until game 'Save: saving in the opening .SkyrimCoopLaneHelgen3' 20 -- the lane's save is written

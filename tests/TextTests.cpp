@@ -314,6 +314,12 @@ TEST("text: every language file holds every key and only the mod's, with the pla
 						words += c;
 					}
 				}
+				// The game's own names for its difficulties, which these languages write as English does.
+				const std::string own = name + " " + std::string{ key };
+				if (own == "de.txt value.adept" || own == "pl.txt value.adept" || own == "fr.txt value.novice" || own == "fr.txt value.expert") {
+					CHECK(translated == english);
+					continue;
+				}
 				if (translated == english && std::ranges::count_if(words, [](char a_c) { return std::isalpha(static_cast<unsigned char>(a_c)); }) > 3) {
 					Test::Fail(__FILE__, __LINE__, std::format("{}: '{}' is still the English text", name, key));
 				}

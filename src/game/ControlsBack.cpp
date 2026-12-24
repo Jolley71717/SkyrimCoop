@@ -51,6 +51,7 @@ namespace ControlsBack
 				here.running = quest->running;
 				here.taken = quest->first;
 				here.given = quest->second;
+				here.past = row.past != 0 && quest->current >= row.past;
 				here.atTrigger = AtTrigger(a_player, row.trigger);
 				here.inHall = row.hall == 0 || !cell || cell->GetFormID() == row.hall;
 			}
@@ -135,6 +136,8 @@ namespace ControlsBack
 		last = std::string{ row.quest };
 		const auto why = back->why == ControlsRule::Why::kNotThere ?
 		                     std::format("its stage {} took them for a scene our player is not at", row.take) :
+		                 back->why == ControlsRule::Why::kPassed ?
+		                     std::format("its stage {}, which gives them back, was left out here and the quest is past it", row.give) :
 		                     std::format("its stage {}, which gives them back, is done already", row.give);
 		logs::warn("Quests: our player could not move for {} s: {} {}; the controls are {} ({} so far)", row.wait.count(), row.quest, why,
 			asked ? (row.saving ? "given back, saving and waiting too" : "given back") : "still off, the script engine did not take the call", given);

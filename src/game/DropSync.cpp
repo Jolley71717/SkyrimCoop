@@ -5,6 +5,7 @@
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/DropRules.h"
+#include "game/SaveWatch.h"
 #include "game/EngineDelete.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
@@ -88,8 +89,9 @@ namespace DropSync
 			Clock::time_point dropped{};
 			Clock::time_point moved{};
 			RE::NiPoint3      last{};
+			bool              linkLost = false;  // of a lost connection (DropRules::JudgeRest)
 		};
-		constexpr std::size_t MAX_PENDING = 64;
+		constexpr std::size_t MAX_PENDING = 256;  // as many as one player may have lying
 
 		// A take the server granted us, being finished.
 		struct Grant
@@ -101,6 +103,8 @@ namespace DropSync
 			std::uint32_t                    tries = 1;
 			Clock::time_point                lastTry{};
 			std::optional<Clock::time_point> gone;
+			DroppedItem                      item;  // as it lay there
+			std::vector<DroppedItem>         ended;  // our loans it ended, being the item back: lent again if it can't be finished
 		};
 
 		// A reference on its way out: disabled first, deleted later (Retire.h).
@@ -124,8 +128,11 @@ namespace DropSync
 
 		bool          installed = false;
 		std::uint32_t ourId = 0;
-		std::uint64_t sessionId = 0;
+		std::uint64_t book = 0;  // the server's book of drops (kDropBook); 0: not named yet
+		bool          linkLost = false;  // out of a session we may come back to by ourselves: our drops wait for it
+		Clock::time_point nextLost{};
 		bool          recordDue = false;
+		bool          savedDue = false;  // our takes that a save holds are to be said (kDropsSaved)
 		// The number of this world: our loads and new games so far, from 1. Our claims carry it, and a grant counts only when
 		// it echoes it (DropRules::AnswersClaim).
 		std::uint32_t worldNonce = 1;
@@ -136,8 +143,11 @@ namespace DropSync
 		DropRules::Reports                     reported;
 		DropRules::Unconfirmed                 unconfirmed;
 		DropRules::Lying                       lying;
+		DropRules::Pledges                     lent;  // ours that friends took and no save of theirs holds
 		DropRules::Claims                      claims;
 		DropRules::Record                      record;
+		SaveWatch<DropRules::Record::Takes>    saves;  // written, and not seen on the disk yet: the takes each holds
+		Clock::time_point                      nextSaves{};
 		std::map<std::uint32_t, RE::FormID>    copies;  // drop ID -> our copy
 		std::map<std::uint32_t, Grant>         grants;
 		// The base of each copy placed: one whose cell unloaded is no form any more, and can't be asked.
@@ -158,7 +168,11 @@ namespace DropSync
 		std::optional<std::vector<std::uint8_t>>     loadedRecord;
 		std::vector<std::pair<RE::FormID, RE::FormID>> loadedOut;  // copies the save was written without (id, base)
 		std::vector<DroppedItem> owed;        // our items the save being written keeps whole: no place for them in its world
-		std::vector<DroppedItem> loadedOwed;  // ... those the save being loaded kept
+		std::vector<std::optional<DroppedItem>> loadedOwed;   // ... those the save being loaded kept, in its order (none: can't be read)
+		std::vector<DropRules::Kept>            loadedNames;  // ... and the names of their forms, in the same order
+		// Our items that could not come back as they were (a mod of theirs is gone, or the pack did not take them): in no world, and
+		// whole in every save of this one until a load can bring them back.
+		std::vector<DropRules::Kept> waiting;
 		bool                     refuseSpots = false;  // a lane's: every place counts as unusable (drops refuse)
 		std::vector<std::pair<RE::FormID, RE::FormID>> savedOut;   // ... the ones the next save is written without
 		// Our items lying in the session, in the world for the save being written alone (AfterSave takes them out again).
@@ -206,6 +220,20 @@ namespace DropSync
 		{
 			return RE::PlayerCharacter::GetSingleton();
 		}
+
+		// What is said or counted once the thing itself is done: whatever it throws changes nothing of that.
+		template <class Do>
+		void Quietly(Do&& a_do) noexcept
+		{
+			try {
+				a_do();
+			} catch (...) {
+			}
+		}
+
+		// The base being given to our pack on this thread, and whether the game has said meanwhile that our player gained it.
+		thread_local RE::FormID giving = 0;
+		thread_local bool       givingTold = false;
 
 		void NoteThread(std::string_view a_what)
 		{
@@ -356,10 +384,9 @@ namespace DropSync
 			return item;
 		}
 
-		// Puts the item's extras on a reference placed for it.
-		void Dress(RE::TESObjectREFR* a_ref, const DroppedItem& a_item)
+		// Puts the item's extras on the list of a reference placed for it, or of a stack for the pack.
+		void Dress(RE::ExtraDataList& extra, const DroppedItem& a_item)
 		{
-			auto& extra = a_ref->extraList;
 			if (a_item.count > 1) {
 				extra.SetCount(static_cast<std::uint16_t>((std::min<std::uint32_t>)(a_item.count, Protocol::MAX_DROP_COUNT)));
 			}
@@ -491,7 +518,7 @@ namespace DropSync
 				return nullptr;
 			}
 			try {
-				Dress(ref, a_item);
+				Dress(ref->extraList, a_item);
 				Own(ref, owner);
 			} catch (const std::exception& e) {
 				logs::error("Drops: {:08X} x {}, placed as {:08X}, could not be given what it had: {}", a_item.base, a_item.count, ref->GetFormID(), e.what());
@@ -501,43 +528,137 @@ namespace DropSync
 			return ref;
 		}
 
+		// A stack's extras for the pack, the engine's own way with one that carries something: a list from its heap, as its constructor
+		// makes it (+157420, ID 11583; SE ID 11437), given to AddObjectToContainer, which keeps it (+362610, ID 22507: 0x20 bytes, the same
+		// two calls). CommonLib's class is smaller than the engine's in a build for more than one runtime, so plain new would give it too
+		// little room. Null: no memory.
+		RE::ExtraDataList* NewExtras()
+		{
+			constexpr std::size_t LIST_BYTES = 0x20;  // 0x18 on 1.5.97, which has no vtable there
+			static_assert(sizeof(RE::ExtraDataList) <= LIST_BYTES);
+			const auto memory = RE::malloc(LIST_BYTES);
+			return memory ? std::construct_at(static_cast<RE::ExtraDataList*>(memory)) : nullptr;
+		}
+
 		// The last resort (DropRules::Home::kPack): into our player's pack, with all it had, and a line on the screen. Picked up the
-		// way the engine does it, so what is on the reference goes along. False: this game lacks the item itself.
+		// way the engine does it, so what is on the reference goes along; or added, where a pick-up is no way (DropRules::PackWayOf).
+		// False: it is not in the pack, nor anywhere else. This game lacks the item itself or whom it was stolen from, or did not take it.
 		bool GiveToPack(const DroppedItem& a_item)
 		{
 			const auto player = Player();
 			const auto base = a_item.base != 0 ? RE::TESForm::LookupByID<RE::TESBoundObject>(a_item.base) : nullptr;
-			if (!player || !base) {
+			const auto owner = OwnerForm(a_item);
+			if (!player || !base || !owner) {
 				return false;
 			}
 			NoteThread("a dropped item given to our player's pack");
-			const auto placed = player->PlaceObjectAtMe(base, false);
-			const auto ref = placed.get();
-			if (!ref) {
+			const bool stolen = owner != player->GetActorBase();
+			const auto before = CountOf(base);
+			RE::NiPointer<RE::TESObjectREFR> placed;
+			if (DropRules::PackWayOf(stolen, base->GetPlayable()) == DropRules::PackWay::kAdd) {
+				const auto list = NewExtras();
+				if (!list) {
+					return false;
+				}
+				Dress(*list, a_item);
+				if (stolen) {
+					list->SetOwner(owner);  // the pack's own mark of a stolen stack
+				}
+				giving = a_item.base;
+				givingTold = false;
+				player->AddObjectToContainer(base, list, static_cast<std::int32_t>(a_item.count), nullptr);
+				giving = 0;
+			} else {
+				placed = player->PlaceObjectAtMe(base, false);
+				const auto ref = placed.get();
+				if (!ref) {
+					return false;
+				}
+				away.Forget(ref->GetFormID());
+				try {
+					Dress(ref->extraList, a_item);
+					Own(ref, owner);
+				} catch (...) {
+					BuryNow(ref, a_item.base, Clock::now());  // it is tried again: half an item stays nowhere
+					throw;
+				}
+				giving = a_item.base;
+				givingTold = false;
+				player->PickUpObject(ref, static_cast<std::int32_t>(a_item.count), false, false);
+				giving = 0;
+			}
+			// Handed over. From here on nothing may throw it back to the caller, who would give it again.
+			auto now = before + static_cast<std::int64_t>(a_item.count);
+			Quietly([&] { now = CountOf(base); });
+			if (!DropRules::WasGiven(before, now, placed && (!InWorld(placed.get()) || placed->IsDeleted() || placed->IsMarkedForDeletion()), givingTold)) {
+				if (placed) {
+					Quietly([&] { BuryNow(placed.get(), a_item.base, Clock::now()); });  // it is kept elsewhere: not lying by us too
+				}
+				Quietly([&] { logs::warn("Drops: {:08X} x {} was not taken into our pack (we have {})", a_item.base, a_item.count, now); });
 				return false;
 			}
-			away.Forget(ref->GetFormID());
 			try {
-				Dress(ref, a_item);
-				const auto owner = OwnerForm(a_item);
-				Own(ref, owner ? owner : player->GetActorBase());
-			} catch (...) {
-				BuryNow(ref, a_item.base, Clock::now());  // it is tried again: half an item stays nowhere
-				throw;
-			}
-			const auto before = CountOf(base);
-			player->PickUpObject(ref, static_cast<std::int32_t>(a_item.count), false, false);
-			try {
-				const auto now = CountOf(base);
 				if (now < before + static_cast<std::int64_t>(a_item.count)) {
-					logs::warn("Drops: {:08X} x {} for our pack, but we have {} after {}; what was not taken lies by us", a_item.base, a_item.count, now, before);
+					logs::warn("Drops: {:08X} x {} for our pack, but we have {} after {}", a_item.base, a_item.count, now, before);
 				}
 				++counts.packed;
-				RE::SendHUDMessage::ShowHUDMessage(Text::Format("drops.pack", { { "item", a_item.name.empty() ? base->GetName() : a_item.name.c_str() } }).c_str());
+				if (base->GetPlayable()) {  // the game shows no other in the pack: it is where it was before it was dropped
+					RE::SendHUDMessage::ShowHUDMessage(Text::Format("drops.pack", { { "item", a_item.name.empty() ? base->GetName() : a_item.name.c_str() } }).c_str());
+				}
 			} catch (const std::exception& e) {  // it is ours by now: only the telling failed
-				logs::error("Drops: {:08X} x {} is in our pack, but that could not be said: {}", a_item.base, a_item.count, e.what());
+				Quietly([&] { logs::error("Drops: {:08X} x {} is in our pack, but that could not be said: {}", a_item.base, a_item.count, e.what()); });
 			}
 			return true;
+		}
+
+		// The names of the item's forms in this load order (DropRules::Kept), by their numbers alone: the plugin's place in it, so one
+		// whose form is not found has its name too. One that can't be named keeps its number, so nobody takes it for none.
+		std::array<DropRules::FormName, 3> NamesOf(const DroppedItem& a_item)
+		{
+			std::array<DropRules::FormName, 3> names;
+			const std::array                   ids{ a_item.base, a_item.enchantment, a_item.poison };
+			const auto                         data = RE::TESDataHandler::GetSingleton();
+			for (std::size_t i = 0; i < ids.size(); ++i) {
+				names[i].local = ids[i];
+				if (ids[i] == 0 || !data || FormIds::IsRuntime(ids[i])) {
+					continue;
+				}
+				const bool light = (ids[i] >> 24) == 0xFE;
+				const auto local = ids[i] & (light ? 0xFFFu : 0xFFFFFFu);
+				const auto file = light ? data->LookupLoadedLightModByIndex(static_cast<std::uint16_t>((ids[i] >> 12) & 0xFFF)) :
+				                          data->LookupLoadedModByIndex(static_cast<std::uint8_t>(ids[i] >> 24));
+				if (file) {
+					names[i] = { std::string{ file->GetFilename() }, local };
+				}
+			}
+			return names;
+		}
+
+		// An item of ours that came back in no way: whole into every save of this world, until a load can bring it back. a_item is
+		// taken only when it is kept. The caller has made the room in `waiting` (TendReturns).
+		enum class Keep : std::uint8_t
+		{
+			kKept,
+			kNothing,  // no item: a save of 0.3.3 whose item's mod is gone says no more than that
+			kFailed,   // not now (no memory)
+		};
+		Keep KeepWhole(DroppedItem& a_item) noexcept
+		{
+			if (a_item.base == 0) {
+				return Keep::kNothing;
+			}
+			try {
+				auto names = NamesOf(a_item);
+				waiting.reserve(waiting.size() + 1);
+				waiting.push_back({ .item = std::move(a_item), .names = std::move(names), .waits = true });  // room made: nothing here throws
+			} catch (...) {
+				return Keep::kFailed;
+			}
+			Quietly([&] {
+				const auto& item = waiting.back().item;
+				logs::warn("Drops: ours ({:08X} x {}) can't come back now; our saves keep it whole ({} so kept)", item.base, item.count, waiting.size());
+			});
+			return Keep::kKept;
 		}
 
 		// Our copy of a drop goes (the drop with it, or our player walked away).
@@ -707,7 +828,11 @@ namespace DropSync
 			if (returns.empty() || !LocalPlayer::InWorld()) {
 				return;
 			}
-			const auto backs = std::exchange(returns, {});
+			// Room for all of them first, in what is tried again and in what waits: no failure below can cost one its place.
+			std::vector<Return> again;
+			again.reserve(returns.size());
+			waiting.reserve(waiting.size() + returns.size());
+			auto backs = std::exchange(returns, std::move(again));
 			// Those gone with their cell, not to stand beside ours when that loads: all of them before the first is placed, as a
 			// placed one may get an ID a later one had.
 			for (const auto& back : backs) {
@@ -716,7 +841,7 @@ namespace DropSync
 				}
 			}
 			std::vector<RE::FormID> given;  // the IDs of those placed here: no later one's copy
-			for (const auto& back : backs) {
+			for (auto& back : backs) {
 				bool isBack = false;  // it is in our world or our pack: whatever fails after that, it never goes back a second time
 				try {
 					if (const auto copy = Ref(back.copy, back.item.base); copy && InWorld(copy) && std::ranges::find(given, back.copy) == given.end()) {
@@ -733,6 +858,13 @@ namespace DropSync
 							isBack = true;
 							logs::info("Drops: ours ({:08X} x {}) went to our pack: its place (cell {:08X}, world {:08X}) can't be used", back.item.base, back.item.count,
 								back.item.cell, back.item.worldspace);
+						} else if (const auto nonce = back.item.nonce; back.item.base != 0) {
+							if (KeepWhole(back.item) == Keep::kKept) {
+								record.Unmade(back.session, nonce);  // our saves have it: a rejoin must not lay it down too
+							} else {
+								returns.push_back(std::move(back));
+							}
+							continue;
 						} else {
 							logs::warn("Drops: an item of ours ({:08X} x {}) could not be given back to our world after the session (this game lacks it)", back.item.base,
 								back.item.count);
@@ -744,13 +876,17 @@ namespace DropSync
 					record.Unmade(back.session, back.item.nonce);
 					++counts.returned;
 				} catch (const std::exception& e) {  // the others still go back; this one is tried again at the next tick, if it is not back
-					if (isBack) {
-						record.Unmade(back.session, back.item.nonce);
-					} else if (back.tries < 2) {
-						returns.push_back({ back.item, 0, back.session, back.tries + 1 });
+					const auto nonce = back.item.nonce;
+					Quietly([&] { logs::error("Drops: ours ({:08X} x {}) failed as it went back (back={}, {} of 3): {}", back.item.base, back.item.count, isBack ? 1 : 0,
+						back.tries + 1, e.what()); });
+					const auto kept = isBack || back.tries < 2 ? Keep::kFailed : KeepWhole(back.item);
+					if (isBack || kept == Keep::kKept) {
+						record.Unmade(back.session, nonce);
+					} else if (kept == Keep::kFailed) {
+						back.copy = 0;
+						++back.tries;
+						returns.push_back(std::move(back));
 					}
-					logs::error("Drops: ours ({:08X} x {}) failed as it went back (back={}, {} of 3): {}", back.item.base, back.item.count, isBack ? 1 : 0, back.tries + 1,
-						e.what());
 				}
 			}
 		}
@@ -764,7 +900,7 @@ namespace DropSync
 		// no physics, nobody's hand and no tick of ours ever finds one.
 		void PlaceForSave()
 		{
-			const auto items = DropRules::InSave(SaveCall::Inside(), record, lying, unconfirmed, ourId);
+			const auto items = DropRules::InSave(SaveCall::Inside(), record, lying, unconfirmed, ourId, lent);
 			if (items.empty()) {
 				return;
 			}
@@ -934,23 +1070,35 @@ namespace DropSync
 				if (why != DropRules::Givable::kYes || pending.size() >= MAX_PENDING) {
 					continue;
 				}
-				pending.push_back({ .ref = event.ref, .base = event.base, .dropped = a_now, .moved = a_now, .last = ref->GetPosition() });
+				std::erase_if(pending, [&](const Pending& a_drop) { return a_drop.ref == event.ref; });  // picked up since: the ID is this one's
+				pending.push_back({ .ref = event.ref, .base = event.base, .dropped = a_now, .moved = a_now, .last = ref->GetPosition(), .linkLost = linkLost });
 			}
 			for (auto it = pending.begin(); it != pending.end();) {
 				const auto ref = Ref(it->ref, it->base);
-				if (!ref || !InWorld(ref)) {
+				const bool there = ref && InWorld(ref);
+				if (there) {
+					if (const auto at = ref->GetPosition(); at.GetDistance(it->last) > DropRules::STILL_UNITS) {
+						it->last = at;
+						it->moved = a_now;
+					}
+				}
+				const auto rest = DropRules::JudgeRest({ .there = there,
+					.withCell = !there && it->linkLost && !RE::TESForm::LookupByID(it->ref) && InChanges(it->ref),
+					.settled = DropRules::Settled(a_now - it->dropped, a_now - it->moved),
+					.shared = book != 0 && !recordDue,
+					.linkLost = it->linkLost,
+					.paced = a_now >= nextLost });
+				if (rest == DropRules::Rest::kGone) {
 					++counts.pickedUp;
 					it = pending.erase(it);
 					continue;
 				}
-				const auto at = ref->GetPosition();
-				if (at.GetDistance(it->last) > DropRules::STILL_UNITS) {
-					it->last = at;
-					it->moved = a_now;
-				}
-				if (!DropRules::Settled(a_now - it->dropped, a_now - it->moved)) {
+				if (rest == DropRules::Rest::kWait) {
 					++it;
 					continue;
+				}
+				if (it->linkLost) {
+					nextLost = a_now + DropRules::LOST_EVERY;
 				}
 				DropRules::ItemFacts facts;
 				auto                 item = Describe(ref, facts);
@@ -993,6 +1141,21 @@ namespace DropSync
 			NoteThread("a granted copy picked up");
 			a_copy->SetActivationBlocked(false);
 			a_copy->ActivateRef(Player(), 0, nullptr, static_cast<std::int32_t>(a_count), true);
+		}
+
+		// A take granted us that can't be finished. One of our own is ours still while the server has not said it lies there again:
+		// in the saves made meanwhile, and back with us if we leave first (it was in neither, and lost with the session).
+		// So are the loans the take had ended.
+		void GiveBack(const DroppedItem& a_item, const std::vector<DroppedItem>& a_ended = {})
+		{
+			for (const auto& drop : a_ended) {
+				lent.Lent(drop);
+			}
+			Claim(a_item.dropId, Protocol::DropClaim::kGiveBack);
+			++counts.gaveBack;
+			if (a_item.ownerId == ourId) {
+				lent.GivenBack(a_item);
+			}
 		}
 
 		// The takes granted us: picked up, checked, given back when they can't be finished.
@@ -1041,10 +1204,34 @@ namespace DropSync
 						Bury(grant.copy, grant.base);
 					}
 					copies.erase(dropId);
-					Claim(dropId, Protocol::DropClaim::kGiveBack);
-					++counts.gaveBack;
+					GiveBack(grant.item, grant.ended);
 					break;
 				}
+				it = grants.erase(it);
+			}
+		}
+
+		// Our takes under way, settled now (DropRules::JudgeTakeAtSave): a save is being made, or we leave. A grant left to the
+		// next frame had the save hold the item (picked up, or the copy lying unblocked) with a record lacking the take, so a
+		// load of it laid the item down in the session again while the save still had it. The pick-up is the engine's activation
+		// of the copy (TESObjectREFR::ActivateRef, +2F11B0, ID 19796): the copy is out of the world once it is done.
+		void FinishGrants(std::string_view a_when)
+		{
+			for (auto it = grants.begin(); it != grants.end();) {
+				const auto dropId = it->first;
+				const auto grant = it->second;
+				const auto copy = Ref(grant.copy, grant.base);
+				const bool inWorld = copy && InWorld(copy);
+				if (DropRules::JudgeTakeAtSave({ .copyInWorld = inWorld }) == DropRules::SaveTake::kTook) {
+					record.Took(dropId);
+					++counts.took;
+					logs::info("Drops: drop {} is picked up as {}; recorded taken", dropId, a_when);
+				} else {
+					Bury(grant.copy, grant.base);
+					GiveBack(grant.item, grant.ended);
+					logs::info("Drops: drop {} still lay there as {}; taken out of our world and given back to the session", dropId, a_when);
+				}
+				copies.erase(dropId);
 				it = grants.erase(it);
 			}
 		}
@@ -1122,6 +1309,9 @@ namespace DropSync
 		public:
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent* a_event, RE::BSTEventSource<RE::TESContainerChangedEvent>*) override
 			{
+				if (a_event && giving != 0 && a_event->baseObj == giving && a_event->newContainer == PLAYER_REF) {
+					givingTold = true;  // GiveToPack's, on this thread
+				}
 				// Our player's drop: from our player to nobody, the reference it became named.
 				if (!a_event || a_event->oldContainer != PLAYER_REF || a_event->newContainer != 0 || a_event->itemCount <= 0 || a_event->baseObj == 0 || WorldObjects::TakingBack()) {
 					return RE::BSEventNotifyControl::kContinue;
@@ -1224,6 +1414,16 @@ namespace DropSync
 		};
 		bool hooked = false;
 
+		// Our player's drops that no session has heard of: ordinary items.
+		void ForgetDrops()
+		{
+			pending.clear();
+			naming.Clear();
+			std::lock_guard queueGuard{ queueLock };
+			dropQueue.clear();
+			callQueue.clear();
+		}
+
 		// The session's drops forgotten (the copies too: on their way out).
 		void ForgetSession()
 		{
@@ -1236,8 +1436,118 @@ namespace DropSync
 			copies.clear();
 			copyBases.clear();
 			lying.Clear();
+			lent.Clear();
 			claims.Clear();
 			grants.clear();
+		}
+
+		// The file the game writes a save of that name to, by its own reckoning (the ini's folder too); empty: not known.
+		std::string SaveFile(std::string_view a_name)
+		{
+			const std::string name{ a_name.substr(0, a_name.find('\0')) };
+			const auto        utility = RE::BSWin32SaveDataSystemUtility::GetSingleton();  // ID 109278; SE 101884
+			char              path[0x104]{};
+			if (name.empty() || !utility) {
+				return {};
+			}
+			(void)utility->PrepareFileSavePath(name.c_str(), path, false, false);  // its result is no promise: an empty path is the no
+			path[sizeof(path) - 1] = 0;
+			std::string file{ path };
+			if (file.empty()) {
+				return {};
+			}
+			if (file.size() < 4 || _stricmp(file.c_str() + file.size() - 4, ".ess") != 0) {
+				file += ".ess";
+			}
+			return file;
+		}
+
+		std::optional<std::int64_t> WriteTime(const std::string& a_file)
+		{
+			if (a_file.empty()) {
+				return std::nullopt;
+			}
+			try {
+				std::error_code ec;
+				const auto      time = std::filesystem::last_write_time(std::filesystem::path{ a_file }, ec);
+				return ec ? std::nullopt : std::optional{ static_cast<std::int64_t>(time.time_since_epoch().count()) };
+			} catch (const std::exception&) {  // a name that is no path
+				return std::nullopt;
+			}
+		}
+
+		// The saves on the disk by now: the takes they hold are said to the session.
+		void TendSaves(Clock::time_point a_now)
+		{
+			const auto failed = saves.Failed();
+			for (const auto& takes : saves.Check(a_now, [](const std::string& a_file) { return WriteTime(a_file); })) {
+				record.MarkSaved(takes);
+				savedDue = book != 0;
+				logs::info("Drops: a save is on the disk ({} new take(s) in it)", takes.size());
+			}
+			if (saves.Failed() != failed) {
+				logs::warn("Drops: a save was not seen on the disk in {} s; what we took goes on being its owner's too", std::chrono::duration_cast<std::chrono::seconds>(saves.LIMIT).count());
+			}
+		}
+
+		// Ours lying in the session, ours the server had not confirmed, and ours friends have that no save of theirs holds: back
+		// to our world as this book ends for us (the server withdrew them, or emptied it), each unmade in its entry once it is
+		// back (TendReturns).
+		void GiveOursBack()
+		{
+			const auto              left = record.Current();
+			std::set<std::uint32_t> back;
+			const auto              give = [&](const DroppedItem& a_drop) {
+				if (!back.insert(a_drop.dropId).second) {
+					return;
+				}
+				const auto it = copies.find(a_drop.dropId);
+				returns.push_back({ a_drop, it != copies.end() ? it->second : 0, left });
+			};
+			for (const auto& drop : lying.OwnedBy(ourId)) {
+				give(drop);
+			}
+			for (const auto& drop : unconfirmed.TakeAll()) {
+				give(drop);
+			}
+			for (const auto& [id, drop] : lent.All()) {
+				if (record.HasMade(drop.nonce)) {  // one a load has just given back is in our world already
+					give(drop);
+				}
+			}
+			for (const auto id : back) {
+				copies.erase(id);  // kept for the give-back, not removed
+			}
+			if (!returns.empty()) {
+				logs::info("Drops: {} item(s) of ours go back to our world: they lie in the session no more", returns.size());
+			}
+		}
+
+		// Out of the session: what is ours goes back to our world, and what no session has heard of waits.
+		void LeaveSession()
+		{
+			FinishGrants("we leave the session");  // one picked up is ours: else a rejoin would lay it down beside it
+			GiveOursBack();
+			ForgetSession();
+			// No offer comes any more: what lies there unanswered is reported afresh once we are back, with what our player drops
+			// until then. Its old report counts for nothing: the server gives an unconfirmed offer back as we leave.
+			const auto now = Clock::now();
+			for (auto& drop : pending) {
+				drop.linkLost = true;
+			}
+			for (const auto& report : reported.Lost()) {
+				const auto ref = Ref(report.ref, report.item.base);
+				if (ref && pending.size() < MAX_PENDING && std::ranges::find(pending, report.ref, &Pending::ref) == pending.end()) {
+					pending.push_back({ .ref = report.ref, .base = report.item.base, .dropped = now, .moved = now, .last = ref->GetPosition(), .linkLost = true });
+				}
+			}
+			linkLost = linkLost || ourId != 0;
+			outbox.clear();
+			recordDue = false;
+			savedDue = false;
+			ourId = 0;
+			book = 0;
+			record.Bind(0);
 		}
 	}
 
@@ -1267,21 +1577,42 @@ namespace DropSync
 		return true;
 	}
 
-	void Welcomed(std::uint32_t a_playerId, std::uint64_t a_sessionId)
+	void Welcomed(std::uint32_t a_playerId, bool a_back)
 	{
 		std::lock_guard guard{ stateLock };
 		ourId = a_playerId;
-		sessionId = a_sessionId;
+		book = 0;
 		ForgetSession();
-		record.Bind(a_sessionId);
-		naming.Clear();
-		recordDue = true;  // sent from the world: the server answers it with what lies there
-		{
-			std::lock_guard queueGuard{ queueLock };
-			dropQueue.clear();  // dropped before we were in: ordinary items
-			callQueue.clear();
-			activateQueue.clear();
+		record.Bind(0);
+		recordDue = false;
+		savedDue = false;
+		linkLost = false;
+		if (!a_back) {
+			ForgetDrops();  // dropped before we were in: ordinary items
+		} else if (!pending.empty()) {
+			logs::info("Drops: {} item(s) our player dropped as the connection was lost, or since, are offered to the session now", pending.size());
 		}
+		std::lock_guard queueGuard{ queueLock };
+		activateQueue.clear();
+	}
+
+	void Book(std::uint64_t a_id)
+	{
+		std::lock_guard guard{ stateLock };
+		if (ourId == 0 || a_id == book) {
+			return;
+		}
+		if (book != 0) {
+			logs::info("Drops: the server began a new book of dropped items");
+			FinishGrants("the book ends");
+			GiveOursBack();
+			ForgetSession();
+			reported.Clear();
+			outbox.clear();  // all of it was of that book
+		}
+		book = a_id;
+		record.Bind(book);
+		recordDue = true;  // sent from the world: the server answers it with what lies there
 	}
 
 	void Frame(const SendFn& a_send)
@@ -1290,7 +1621,7 @@ namespace DropSync
 		{
 			std::lock_guard guard{ stateLock };
 			const auto      now = Clock::now();
-			if (LocalPlayer::InWorld()) {
+			if (book != 0 && LocalPlayer::InWorld()) {
 				// Not while items of ours are still going back to our world (Idle gives them back first): the record would
 				// say they are out, and the server would lay them down again.
 				if (recordDue && returns.empty()) {
@@ -1298,6 +1629,13 @@ namespace DropSync
 					const auto mine = record.ForSession();
 					logs::info("Drops: told the session what this world holds of its drops ({} of ours out, {} taken in)", mine.made.size(), mine.taken.size());
 					Send(Protocol::Encode(mine));
+					savedDue = true;
+				}
+				if (savedDue && !recordDue) {  // after the record: the server's book is of this world by then
+					savedDue = false;
+					if (auto ids = record.SavedTakes(); !ids.empty()) {
+						Send(Protocol::Encode(Protocol::DropsSaved{ std::move(ids) }));
+					}
 				}
 				TendPending(now);
 				if (!recordDue) {
@@ -1321,7 +1659,14 @@ namespace DropSync
 			nextAway = now + COPIES_EVERY;
 			TendAway();
 		}
+		if (saves.Waiting() != 0 && now >= nextSaves) {
+			nextSaves = now + COPIES_EVERY;
+			TendSaves(now);
+		}
 		TendGraveyard(now, false);
+		if (linkLost && LocalPlayer::InWorld()) {
+			TendPending(now);  // named and watched as in a session, and told once we are back
+		}
 		TendReturns();  // before a new welcome's record goes: it says these are back
 	}
 
@@ -1338,7 +1683,9 @@ namespace DropSync
 			DropRules::ItemFacts facts;
 			there = Describe(ours, facts);
 		}
-		switch (DropRules::HearPlaced(a_drop.dropId, waiting, waiting, waiting && DropRules::Reports::StillThere(*mine, there))) {
+		// Ours, that our record has as never out of this world: an offer that comes after we stopped waiting for it (Reports::FORGET).
+		const bool neverLeft = a_drop.ownerId == ourId && ourId != 0 && !record.HasMade(a_drop.nonce);
+		switch (DropRules::HearPlaced(a_drop.dropId, waiting, waiting, waiting && DropRules::Reports::StillThere(*mine, there), neverLeft)) {
 		case DropRules::Offer::kRefused:
 			if (waiting) {
 				++counts.refused;
@@ -1369,6 +1716,7 @@ namespace DropSync
 		case DropRules::Offer::kLies:
 			++counts.heard;
 			unconfirmed.Heard(a_drop.dropId);
+			lent.Settled(a_drop.dropId);  // it lies there again
 			lying.Placed(a_drop);
 			return;
 		}
@@ -1386,10 +1734,16 @@ namespace DropSync
 		}
 		unconfirmed.Heard(a_gone.dropId);
 		const auto drop = lying.Find(a_gone.dropId);
+		if (drop && drop->ownerId == ourId && a_gone.takerId != 0 && !heard.toUs) {
+			lent.Lent(*drop);  // a friend has it, but no save of theirs yet: ours keep it, and we take it back if we leave first
+		}
 		if (heard.toUs && drop && !grants.contains(a_gone.dropId) && !DropRules::AnswersClaim(heard)) {
 			// Granted to us, but for no claim of this world (one made before a load, or the record's reconcile): not
 			// picked up, not given back; our copy goes, and the record this world sent settles it.
 			++staleGrants;
+			if (drop->ownerId == ourId && !record.HasTaken(a_gone.dropId)) {
+				lent.GivenBack(*drop);  // ours, and nowhere until the server has gone through that record
+			}
 			logs::info("Drops: drop {} granted to us for no claim of this world (nonce {}, ours {}): not picked up ({} so far)", a_gone.dropId, a_gone.nonce, worldNonce, staleGrants);
 		}
 		if (heard.toUs && drop && !grants.contains(a_gone.dropId) && DropRules::AnswersClaim(heard)) {
@@ -1398,14 +1752,13 @@ namespace DropSync
 			const auto copy = it != copies.end() ? Ref(it->second, drop->base) : nullptr;
 			if (!copy || !InWorld(copy)) {
 				// Granted, but our copy is gone (our player walked off, a load): it lies there again for anyone.
-				Claim(a_gone.dropId, Protocol::DropClaim::kGiveBack);
-				++counts.gaveBack;
+				GiveBack(*drop);
 				RemoveCopy(a_gone.dropId);
 				lying.Gone(a_gone.dropId);
 				return;
 			}
 			const auto base = RE::TESForm::LookupByID<RE::TESBoundObject>(drop->base);
-			grants[a_gone.dropId] = { .copy = copy->GetFormID(), .base = drop->base, .count = drop->count, .before = CountOf(base), .tries = 1, .lastTry = Clock::now() };
+			grants[a_gone.dropId] = { .copy = copy->GetFormID(), .base = drop->base, .count = drop->count, .before = CountOf(base), .tries = 1, .lastTry = Clock::now(), .item = *drop };
 			Pick(copy, drop->count);
 			lying.Gone(a_gone.dropId);
 			return;
@@ -1435,9 +1788,49 @@ namespace DropSync
 		}
 	}
 
-	void BeforeSave()
+	void Saved(const Protocol::DropsSaved& a_saved)
 	{
 		std::lock_guard guard{ stateLock };
+		for (const auto id : a_saved.ids) {
+			// The server ends a loan as the take that brings the item back is granted: that take may fail yet.
+			if (const auto it = lent.All().find(id); it != lent.All().end()) {
+				const auto grant = std::ranges::find_if(grants, [&](const auto& a_entry) {
+					const auto& item = a_entry.second.item;
+					return item.ownerId != ourId && item.base == it->second.base && item.count >= it->second.count;
+				});
+				if (grant != grants.end()) {
+					grant->second.ended.push_back(it->second);
+				}
+			}
+			lent.Settled(id);
+		}
+	}
+
+	void Lent(const Protocol::DropList& a_list)
+	{
+		std::lock_guard guard{ stateLock };
+		lent.Listed(a_list);
+		if (a_list.last && lent.Size() != 0) {
+			logs::info("Drops: friends have {} item(s) of ours that no save of theirs holds yet; ours keep them", lent.Size());
+		}
+	}
+
+	void Yours(const Protocol::DroppedItem& a_drop)
+	{
+		std::lock_guard guard{ stateLock };
+		if (book == 0 || a_drop.dropId == 0 || a_drop.base == 0 || record.HasTaken(a_drop.dropId)) {
+			return;  // in our world already (said twice, or a load since)
+		}
+		record.Took(a_drop.dropId);
+		returns.push_back({ a_drop, 0, 0 });  // where it lay, else our pack (TendReturns)
+		logs::info("Drops: drop {} ({:08X} x {}), which we took and this world lacks, comes into it: whose it was has left", a_drop.dropId, a_drop.base, a_drop.count);
+	}
+
+	void BeforeSave(std::string_view a_name)
+	{
+		std::lock_guard guard{ stateLock };
+		const auto      file = SaveFile(a_name);
+		saves.Begin(file, WriteTime(file));
 		savedOut.clear();
 		owed.clear();
 		TendReturns();  // ours on their way back after a session are in our world before it is saved
@@ -1452,28 +1845,7 @@ namespace DropSync
 		if (naming.SaveHoldsLent(lentQueued)) {
 			TendPending(Clock::now(), true);
 		}
-		// Our takes not finished yet are finished now (DropRules::JudgeTakeAtSave): a grant left to the next frame had
-		// the save hold the item (picked up, or the copy lying unblocked) with a record lacking the take, so a load of it
-		// laid the item down in the session again while the save still had it. The pick-up is the engine's activation
-		// of the copy (TESObjectREFR::ActivateRef, +2F11B0, ID 19796): the copy is out of the world once it is done.
-		for (auto it = grants.begin(); it != grants.end();) {
-			const auto dropId = it->first;
-			const auto grant = it->second;
-			const auto copy = Ref(grant.copy, grant.base);
-			const bool inWorld = copy && InWorld(copy);
-			if (DropRules::JudgeTakeAtSave({ .copyInWorld = inWorld }) == DropRules::SaveTake::kTook) {
-				record.Took(dropId);
-				++counts.took;
-				logs::info("Save: drop {} picked up as the save is made; recorded taken", dropId);
-			} else {
-				Bury(grant.copy, grant.base);
-				Claim(dropId, Protocol::DropClaim::kGiveBack);
-				++counts.gaveBack;
-				logs::info("Save: drop {} still lay there as the save is made; taken out for the save and given back to the session", dropId);
-			}
-			copies.erase(dropId);
-			it = grants.erase(it);
-		}
+		FinishGrants("the save is made");
 		for (auto it = copies.begin(); it != copies.end();) {
 			if (const auto base = BaseOf(it->second); base != 0) {
 				Bury(it->second, base);
@@ -1488,6 +1860,11 @@ namespace DropSync
 		TendGraveyard(Clock::now(), true);
 		for (const auto& out : graveyard) {
 			savedOut.emplace_back(out.id, out.base);
+		}
+		for (const auto& back : returns) {
+			if (back.copy != 0) {
+				savedOut.emplace_back(back.copy, back.item.base);  // still a copy: the item itself is written whole (WriteOwed)
+			}
 		}
 		for (const auto& body : away.All()) {
 			savedOut.emplace_back(body.id, body.base);  // with a cell that is not loaded: in the save, enabled as it went
@@ -1530,6 +1907,7 @@ namespace DropSync
 			loadedRecord.reset();
 			loadedOut.clear();
 			loadedOwed.clear();
+			loadedNames.clear();
 			logs::warn("Drops: the load failed; what we know of this world's dropped items stays as it was ({} session(s) in the record, {} lying)", record.Sessions(),
 				lying.Size());
 			return;
@@ -1540,6 +1918,8 @@ namespace DropSync
 		graveyard.clear();
 		away.Clear();
 		forSave.clear();
+		saves.Clear();   // their takes are of that world
+		lent.FromLoad();
 		grants.clear();  // the record decides: a take the save lacks lies there again
 		claims.Clear();
 		++worldNonce;  // a world of its own: a grant of a claim made before it is not ours
@@ -1580,7 +1960,7 @@ namespace DropSync
 			}
 			const auto ref = Ref(id, base);
 			const bool there = ref || (!RE::TESForm::LookupByID(id) && InChanges(id));
-			switch (DropRules::JudgeAtLoad(i >= firstOurs, there, ref && ref->IsDisabled(), ourId != 0 ? sessionId : 0, record.Newest())) {
+			switch (DropRules::JudgeAtLoad(i >= firstOurs, there, ref && ref->IsDisabled(), book, record.Newest())) {
 			case DropRules::AtLoad::kNothing:
 				break;
 			case DropRules::AtLoad::kKeep:
@@ -1605,14 +1985,38 @@ namespace DropSync
 		loadedOut.clear();
 		counts.keptAtLoad += kept.size();
 		record.NewestBack(kept);
-		for (const auto& item : std::exchange(loadedOwed, {})) {
-			if (DropRules::OwedAtLoad(ourId != 0 ? sessionId : 0, record.Newest())) {
-				returns.push_back({ item, 0, record.Newest() });
+		waiting.clear();  // the world before the load's
+		auto names = std::exchange(loadedNames, {});
+		if (!names.empty() && names.size() != loadedOwed.size()) {  // a damaged save: both are in one order, so those there are go together
+			logs::error("Load: {} item(s) for our pack, but the names of {}", loadedOwed.size(), names.size());
+		}
+		const auto find = [](const DropRules::FormName& a_name) -> std::uint32_t {
+			const auto data = RE::TESDataHandler::GetSingleton();
+			const auto form = data ? data->LookupForm(a_name.local, a_name.plugin) : nullptr;
+			return form ? form->GetFormID() : 0;
+		};
+		const auto owedNow = std::exchange(loadedOwed, {});
+		for (std::size_t i = 0; i < owedNow.size(); ++i) {
+			if (!owedNow[i]) {
+				continue;
 			}
+			auto kept = i < names.size() ? std::move(names[i]) : DropRules::Kept{};
+			kept.item = *owedNow[i];
+			if (!kept.waits && !DropRules::OwedAtLoad(book, record.Newest())) {
+				continue;  // it lies in the session
+			}
+			if (DropRules::ComesBack(kept, find)) {
+				returns.push_back({ kept.item, 0, record.Newest() });
+				continue;
+			}
+			logs::warn("Load: ours ({:08X} x {}) lacks a mod it is of, or was stolen by: our saves keep it whole until that is back", kept.item.base, kept.item.count);
+			record.Unmade(record.Newest(), kept.item.nonce);  // our saves have it: a rejoin must not lay it down too
+			kept.waits = true;
+			waiting.push_back(std::move(kept));
 		}
 		if (ourId != 0) {
-			record.Bind(sessionId);
-			recordDue = true;
+			record.Bind(book);
+			recordDue = book != 0;
 		}
 	}
 
@@ -1623,44 +2027,32 @@ namespace DropSync
 			loadedRecord.reset();
 			loadedOut.clear();
 			loadedOwed.clear();
+			loadedNames.clear();
 		}
 		AfterLoad(true);
+	}
+
+	void LinkLost()
+	{
+		std::lock_guard guard{ stateLock };
+		LeaveSession();
+	}
+
+	void Forget()
+	{
+		std::lock_guard guard{ stateLock };
+		linkLost = false;
+		ForgetDrops();
 	}
 
 	void Clear()
 	{
 		std::lock_guard guard{ stateLock };
-		// Ours lying there, and ours the server had not confirmed: back to our world (the server withdrew them as we left),
-		// each unmade in this session's entry once it is back (TendReturns, after the record is bound to none).
-		const auto              left = record.Current();
-		std::set<std::uint32_t> back;
-		for (const auto& drop : lying.OwnedBy(ourId)) {
-			const auto it = copies.find(drop.dropId);
-			returns.push_back({ drop, it != copies.end() ? it->second : 0, left });
-			back.insert(drop.dropId);
-		}
-		for (const auto& drop : unconfirmed.TakeAll()) {
-			if (back.insert(drop.dropId).second) {
-				const auto it = copies.find(drop.dropId);
-				returns.push_back({ drop, it != copies.end() ? it->second : 0, left });
-			}
-		}
-		for (const auto id : back) {
-			copies.erase(id);  // kept for the give-back, not removed
-		}
-		// A take not finished: its copy goes with the others (ForgetSession).
-		ForgetSession();
-		pending.clear();
-		reported.Clear();
-		outbox.clear();
-		recordDue = false;
-		ourId = 0;
-		sessionId = 0;
-		record.Bind(0);
-		if (!returns.empty()) {
-			logs::info("Drops: {} item(s) of ours go back to our world as we leave the session", returns.size());
-		}
+		LeaveSession();
+		linkLost = false;
+		ForgetDrops();
 	}
+
 
 	namespace
 	{
@@ -1677,9 +2069,20 @@ namespace DropSync
 	}
 
 	// Our items without a place in the save's world, whole, in a record of their own: an older game passes over it.
+	// Then the names of their forms, in one more record (COSAVE_NAMES), which 0.3.3 passes over: it reads the first as ever.
 	void WriteOwed(SKSE::SerializationInterface* a_intf)
 	{
-		const auto items = std::exchange(owed, {});
+		auto items = waiting;  // they wait on: in the next save too
+		// On its way back and not there yet (it failed, or our player is in no world now): in this save's world it is nowhere.
+		for (const auto& back : returns) {
+			if (back.item.base != 0) {
+				items.push_back({ .item = back.item, .names = NamesOf(back.item), .waits = true });
+			}
+		}
+		for (auto& item : std::exchange(owed, {})) {
+			const auto names = NamesOf(item);
+			items.push_back({ .item = std::move(item), .names = names });
+		}
 		if (items.empty()) {
 			return;
 		}
@@ -1688,12 +2091,31 @@ namespace DropSync
 			return;
 		}
 		Put(a_intf, static_cast<std::uint32_t>(items.size()));
-		for (const auto& item : items) {
-			const auto bytes = Protocol::Encode(item, Protocol::MessageType::kReportDrop);
+		for (const auto& kept : items) {
+			const auto bytes = Protocol::Encode(kept.item, Protocol::MessageType::kReportDrop);
 			Put(a_intf, static_cast<std::uint32_t>(bytes.size()));
 			a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()));
 		}
+		if (a_intf->OpenRecord(COSAVE_NAMES, COSAVE_NAMES_VERSION)) {
+			const auto bytes = DropRules::NamesToBytes(items);
+			a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()));
+		} else {
+			logs::error("Co-save: could not open the record of the names of what is kept for our pack");
+		}
 		logs::info("Co-save: {} item(s) of ours kept whole for our pack", items.size());
+	}
+
+	void ReadNames(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		std::lock_guard guard{ stateLock };
+		loadedNames.clear();
+		constexpr std::uint32_t   MAX_BYTES = 1u << 20;
+		std::vector<std::uint8_t> bytes(a_length <= MAX_BYTES ? a_length : 0);
+		if (a_version != COSAVE_NAMES_VERSION || bytes.empty() || a_intf->ReadRecordData(bytes.data(), a_length) != a_length) {
+			logs::warn("Co-save: the names of what is kept for our pack can't be read (version {}, {} bytes)", a_version, a_length);
+			return;
+		}
+		loadedNames = DropRules::NamesFromBytes(bytes);
 	}
 
 	void ReadOwed(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
@@ -1718,15 +2140,16 @@ namespace DropSync
 			if (a_intf->ReadRecordData(bytes.data(), size) != size) {
 				break;
 			}
-			if (auto item = Protocol::DecodeDroppedItem(bytes)) {
+			auto item = Protocol::DecodeDroppedItem(bytes);
+			if (item) {
 				for (const auto id : { &item->base, &item->enchantment, &item->poison, &item->cell, &item->worldspace }) {
 					resolve(*id);
 				}
-				loadedOwed.push_back(std::move(*item));
 			}
+			loadedOwed.push_back(std::move(item));  // one that can't be read keeps its place, for the names
 		}
-		if (loadedOwed.size() != n) {
-			logs::error("Co-save: {} of {} item(s) for our pack could be read", loadedOwed.size(), n);
+		if (const auto read = std::ranges::count_if(loadedOwed, [](const auto& a_item) { return a_item.has_value(); }); static_cast<std::uint32_t>(read) != n) {
+			logs::error("Co-save: {} of {} item(s) for our pack could be read", read, n);
 		}
 	}
 
@@ -1751,6 +2174,7 @@ namespace DropSync
 		}
 		logs::info("Co-save: dropped items record written ({} bytes, {} cop(ies) named)", bytes.size(), savedOut.size());
 		savedOut.clear();
+		saves.Written(record.Unsaved(), Clock::now());  // said once the save itself is on the disk (TendSaves)
 	}
 
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
@@ -1796,6 +2220,7 @@ namespace DropSync
 		loadedRecord.reset();
 		loadedOut.clear();
 		loadedOwed.clear();  // a load that failed after them: the next save's are its own
+		loadedNames.clear();
 	}
 
 	namespace
@@ -2059,7 +2484,7 @@ namespace DropSync
 							   "made={} taken={} events={} reports={} pickedUp={} refused={} swapped={} kept={} forgotten={} heard={} gone={} placed={} removed={} "
 							   "lost={} unplaceable={} claimsSent={} granted={} took={} unsure={} gaveBack={} returned={} swept={} eventsDropped={} judged={} offmain={} "
 							   "hooked={} named={} naming={} calls={} callsForgotten={} namingFull={} world={} staleGrants={} inSaves={} keptAtLoad={} away={} cameBack={}",
-				installed ? 1 : 0, ourId, sessionId != 0 ? 1 : 0, lying.Size(), copies.size(), pending.size(), reported.Size(), unconfirmed.Size(), claims.Size(),
+				installed ? 1 : 0, ourId, book != 0 ? 1 : 0, lying.Size(), copies.size(), pending.size(), reported.Size(), unconfirmed.Size(), claims.Size(),
 				grants.size(), graveyard.size(), returns.size(), mine.made.size(), mine.taken.size(), Counted(counts.events), Counted(counts.reports),
 				Counted(counts.pickedUp), Counted(counts.refused), Counted(counts.swapped), Counted(counts.kept), Counted(counts.forgotten), Counted(counts.heard),
 				Counted(counts.gone), Counted(counts.placed), Counted(counts.removed), Counted(counts.lost), Counted(counts.unplaceable), Counted(counts.claimsSent),

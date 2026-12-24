@@ -1,0 +1,85 @@
+# Changed targets (docs/DESIGN.md, "Changed targets"): an NPC a friend's Wabbajack turned into something is unseen in
+# ours until it is itself again, also when the friend leaves meanwhile or we do, and never in our save so; one the friend's game runs is
+# ours for our own spell, whose script turns it into an animal and brings it back. About five minutes.
+#   tools\fastlane\fastlane.ps1 changes
+# Stand anywhere: the lane jumps to Riverwood's inn. It writes a save of its own (SkyrimCoopLaneChanges). Load a save after it.
+# The spell is the game's own dunTransmogrifySpell, a chicken every time; the Wabbajack does the same among other things by chance.
+# Gaps: the friend is a bot, so the creature its script would place is not here, nor a friend's blow on ours.
+title an NPC turned into something else is so for all, and comes back
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+expect engine 00013486 3d == 1 20 -- and the innkeeper's man, a person of the game's own
+
+step friends
+need game
+bot ann --radius 60 --do '6:claim:13486:change;8:changed:13486:on;30:changed:13486:off;36:changed:13486:on' --seconds 46 -- changed, itself again, changed as the friend leaves
+wait until game 'Changes: 00013486 unseen here' 20 -- the friend's word
+wait 2
+dev changes
+expect reply 'theirs npc=00013486 disabled=0 drawn=0 passes=1 blocked=1' -- in our world, and nothing of him to see, bump into or activate (engine state)
+expect reply 'saves=0 '
+dev console save SkyrimCoopLaneChanges
+wait 5
+dev changes
+expect reply 'saves=1 ' -- nothing of ours was on him for the save
+expect reply 'theirs npc=00013486 disabled=0 drawn=0 passes=1 blocked=1' -- and is again
+wait until game 'Changes: 00013486 seen here again' 25 -- itself again there
+wait until game 'Changes: 00013486 unseen here' 15 -- changed once more
+expect exit bot:ann 0 -- the friend leaves meanwhile
+wait until game 'Changes: 00013486 seen here again' 10
+expect engine 00013486 3d == 1 10 -- and it is not lost (engine state)
+
+step away
+need game
+bot cat --radius 60 --do '6:claim:13486:change;8:changed:13486:on;40:changed:13486:off' --seconds 60 -- changed while we are here, itself again while we are not
+wait until game 'Changes: 00013486 unseen here' 20
+dev console save SkyrimCoopLaneChanges -- saved while he is something else
+wait 4
+dev console coc WhiterunDragonsreach -- and away: his cell is let go of
+wait until game 'Changes: 00013486 seen here again' 30 -- nothing of ours goes with him
+expect engine 14 3d == 1 60
+wait until bot:cat 'do changed 13486 off' 45
+expect exit bot:cat 0
+dev console coc RiverwoodSleepingGiantInn
+wait 6
+expect engine 14 3d == 1 60
+expect engine 00013486 3d == 1 20 -- he is there (engine state)
+dev changes 13486
+expect reply 'asked npc=00013486 disabled=0 drawn=1 passes=0 blocked=0' -- as he was: seen, solid, and to be talked to
+dev console load SkyrimCoopLaneChanges
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+expect engine 00013486 3d == 1 20 -- and in the save made meanwhile (engine state)
+dev changes 13486
+expect reply 'asked npc=00013486 disabled=0 drawn=1 passes=0 blocked=0' -- with nothing of ours: a load gives back the block and the flag others walk through, had the save had them
+
+step ours
+need game
+place 14 -265 -341 0 0 -- set-up: our player, facing north, where nobody stands between them and him
+# The man is kept 90 east of the friend, facing our player. A friend's game always sends where one it runs is: with the claim alone
+# he is no copy here, and our spell takes hold in our game only.
+bot bea --x -355 --y -231 --radius 1 --face 180 --do '3:claim:13486:follower;3.5:keep:13486:13479' --seconds 60 -- whose game runs the man, as a follower of theirs
+wait until game 'NPCs: 00013486 is run by player [0-9]+ now' 15
+placed 00013486 -265 -231 0 180 -- the friend's game has put him there, before our player
+dev crime 00013486
+expect reply 'copy=1 ' -- a copy here: the friend's game runs him, and ours has heard where he is
+dev console player.cast 1092A2 13486 right -- our spell at him
+wait 1
+dev changes -- for the reader: whom it struck (ours or held)
+dev effects
+dev npcs 00013486
+wait until game 'NPCs: 00013486 is run here now' 5 -- our game asked for him, and has him for the spell
+wait until bot:bea 'npc [0-9A-F]{8} is changed' 10 -- somebody is something else in our game: told to the friend
+log STRUCK bot:bea 'npc ([0-9A-F]{8}) is changed'
+expect bot:bea has 'npc 00013486 is changed' -- and it is he
+expect engine 00013486 3d == 0 5 -- he is out of our world (engine state)
+dev changes
+expect reply 'ours npc=00013486 disabled=1 ' -- by the spell's own script
+wait until bot:bea 'npc 00013486 is itself again' 25 -- its fifteen seconds are over
+expect engine 00013486 3d == 1 10 -- he is back (engine state)
+expect engine 00013486 health > 0 1 -- and alive
+expect exit bot:bea 0

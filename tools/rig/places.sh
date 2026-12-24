@@ -7,6 +7,7 @@ PLACES='
 Riverwood 00009732 0000003C 4,-12
 RiverwoodBridge 000096F3 0000003C 5,-10
 RiverwoodSleepingGiantInn 000133C6 - -
+WinterholdCollegeHallofTheElements 0001380E - -
 Whiterun 00009655 0000003C 8,-5
 WhiterunOrigin 0001A27F 0001A26F 4,-2
 WhiterunSkyforge 0001A272 0001A26F 7,-1
@@ -28,12 +29,16 @@ WarehouseTraps 000243DF - -
 RiftenEsbernsVault 0003B696 - -
 DarkBrotherhoodSanctuary 000AD5A1 - -
 BleakFallsBarrow01 000371DE - -
+NightcallerTemple01 0009AA4A - -
 BleakFallsBarrow02 000371DD - -
 EmbershardMine01 000B6BE6 - -
 HonningbrewMeadery02 0003D35A - -
 Irkngthand02 0007614C - -
 Irkngthand04 000466CB - -
+SnowVeilSanctum02 00025E24 - -
 Avanchnzel03 0004C6DD - -
+HighGateRuins03 0002F83D - -
+Folgunthur01 00015280 - -
 HobsFallCave01 0001525F - -
 Valthume02 000336FB - -
 ccKRTSSE001QPInterior01 01002FD6 - -

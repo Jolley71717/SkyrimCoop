@@ -13,6 +13,7 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Test
@@ -114,6 +115,18 @@ namespace Test
 		const auto         unique = (static_cast<std::uint64_t>(random()) << 32) | random();
 		return std::filesystem::temp_directory_path() / std::format("{}-{:016x}{}", a_stem, unique, a_extension);
 	}
+
+	// MUST's: what a pointer or an optional holds. With nothing in it the test fails and stops.
+	template <class T>
+	decltype(auto) Must(T&& a_value, const char* a_file, int a_line, const char* a_expr)
+	{
+		Checked();
+		if (!a_value) {
+			Fail(a_file, a_line, a_expr);
+			throw Abort{};
+		}
+		return *std::forward<T>(a_value);
+	}
 }
 
 #define TEST_CONCAT2(a, b) a##b
@@ -159,3 +172,8 @@ namespace Test
 			throw Test::Abort{};                            \
 		}                                                   \
 	} while (false)
+
+// What a pointer or an optional holds, for one looked up or decoded in the same line: MUST(book.Find(1)).open. With nothing
+// in it the test is failed and stopped, where -> would end the whole program and the tests after it would not run. Of a
+// temporary it holds to the end of the line only: not for the range of a for.
+#define MUST(...) Test::Must(__VA_ARGS__, __FILE__, __LINE__, #__VA_ARGS__)

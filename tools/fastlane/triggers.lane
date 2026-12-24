@@ -1,0 +1,302 @@
+# Trigger areas with a friend (docs/DESIGN.md, "Trigger areas"), in Bleak Falls Barrow and Riverwood's inn, the ones with doors
+# in High Gate Ruins and Folgunthur: an area the friend walks into starts here too, with our player across the dungeon;
+# walking in behind them does not start it again; one that only plays the walker music stays theirs; one of ours is told; one the group set off while we were away starts for us as
+# we walk in, and for nobody again; and a friend who joins later is told what was set off. What an area did is read from
+# the engine (`refs is`: a thing it enables or disables). A gate such an area opens stays open: the friend's word on it comes
+# with their walk, and our own script must not shut it again, nor when we walk in long after.
+# Then our own game hosts (its own port, 7780 unless the ini says another, so those friends go there): an area set off is in
+# the host's save, one set off after it is not. Friends set two off, one of them where our player is not; saved; a third set
+# off; that save loaded, still hosting: the session keeps the third, and our world has it to come. Then a gate a friend opened
+# after a save: that save loaded, a friend walks in again, and, loaded once more, our player does: the gate stays open. Last, the
+# session's list coming only behind our walk (a developer command: no lane can hit that moment). About fourteen minutes.
+# The game's SkyrimCoop.ini must have bShareTriggers = true, as 0.4.0's own has; one kept from 0.3.3 has it false, and then
+# every step ends at "not set off here: off (bShareTriggers)" in the game's log.
+#   tools\fastlane\fastlane.ps1 triggers
+# Load a save before it in which our player never was in Bleak Falls Barrow, High Gate Ruins or Folgunthur (a new
+# character will do), and load it again afterwards: do not save. God mode is on while it runs (one area wakes draugr) and off again at its end.
+# It writes and loads saves of its own (SkyrimCoopLaneTriggers, SkyrimCoopLaneTriggersTwo and SkyrimCoopLaneTriggersGate), and no other. With Steam on, the
+# game is open to the user's Steam friends while it hosts, as in any hosting.
+title a trigger area starts for the whole group, once
+
+step setup
+need game
+dev console coc BleakFallsBarrow01 -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 5
+dev console save SkyrimCoopLaneTriggers -- set-up: before anyone walked into anything
+wait until game 'Save: saving .SkyrimCoopLaneTriggers' 10
+wait 6
+dev console tgm -- set-up: god mode on
+dev refs
+expect reply ' triggers=(?:[0-9]+/){9}3/' -- the script machine's three trigger sinks are hooked
+set BOX 'refs is 0004E421' 'ref=([0-9A-F]{8})' -- an area
+set INN 'refs is 0010FEDA' 'ref=([0-9A-F]{8})' -- and one in Riverwood's inn, not loaded now
+dev refs is $BOX
+expect reply 'here=1 enabled=1 class=shared .*does=shared' -- an area whose script switches a thing on, for the player alone
+dev refs is 000380BA
+expect reply 'enabled=0' -- the thing: off until someone walks in (engine state)
+dev refs is 0005AFC5
+expect reply 'class=own .*does=player' -- an area that plays the walker music
+dev refs is 0004940D
+expect reply 'here=1 .*class=own enter=[^ ]*(?i:alias:defaultsetStageAliasScript)[^ ]* does=shared' -- its own script switches things for everyone, a quest alias it is in sets a stage: judged with it
+dev refs is 000567F2
+expect reply 'class=(?:own|trap) ' -- a pressure plate is none of these
+dev refs is 0009B0DF
+expect reply 'class=own .*does=nothing' -- a pool of oil: nothing to share
+
+step friend
+need game
+bot friend --seconds 40 --do 4:trigger:4E421;12:trigger:5AFC5 -- walks into the area at 4 s, into the music at 12 s
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait until game 'World: player [0-9]+ walked into trigger 0004E421, use [0-9]+; set off here' 15
+wait 1
+dev refs is 000380BA
+expect reply 'enabled=1' -- it is on here too, our player far from the area (engine state)
+dev console player.moveto 0004E421 -- our player comes in right behind: the area's script is done by now, so there is nothing left to start or to say
+wait 3
+wait until game 'World: player [0-9]+ walked into trigger 0005AFC5; not set off here: not a shared trigger here' 15 -- their music is theirs
+expect game count 'walked into trigger 0004E421, use [0-9]+; set off here' == 1 -- once
+expect game none 'our player walked into trigger $BOX, use' -- and ours was not said
+expect bot:friend none 'use $BOX player' -- the friend heard of no second one
+expect exit bot:friend 0
+
+step ours
+need game
+bot listener --seconds 30
+wait until bot:listener 'welcomed as player ([0-9]+)' 15
+wait 2
+dev console player.moveto 000D232C -- our player walks into an ambush's area
+wait until game 'our player walked into trigger 000D232C, use [0-9]+; the others set it off too' 8
+wait until bot:listener 'use 000D232C player [0-9]+ lent 0 trigger' 5 -- the friend's game is told
+expect bot:listener has 'trigger 0004E421 set off \(kept\)' -- and, as they joined, what the group had set off before
+expect bot:listener count 'use 000D232C' == 1 -- once
+expect exit bot:listener 0
+
+step away
+need game
+bot ahead --live 1 --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --seconds 135 --do 3:trigger:10FEDA -- a friend in Riverwood's inn walks into an area there
+wait until bot:ahead 'welcomed as player ([0-9]+)' 15
+wait until game 'World: player [0-9]+ walked into trigger 0010FEDA; not set off here: not loaded here' 10
+dev console coc RiverwoodSleepingGiantInn -- our player comes there later
+wait 6
+expect engine 14 3d == 1 60
+wait 4
+dev refs is 0010FEDB
+expect reply 'enabled=1' -- the thing that area switches off is still on in our game (engine state)
+dev console player.moveto 0010FEDA
+wait until game 'our player walked into trigger 0010FEDA, which the group set off before: it starts here for us' 8
+wait 1
+dev refs is 0010FEDB
+expect reply 'enabled=0' -- it started for us (engine state)
+expect game none 'our player walked into trigger $INN, use' -- and was not said again
+expect bot:ahead none 'use $INN player'
+tell bot:ahead quit
+expect exit bot:ahead 0
+
+step gate
+need game
+dev console coc HighGateRuins03 -- an area there opens a door by flipping it
+wait 6
+expect engine 14 3d == 1 60
+wait 4
+dev refs is 000632C6
+expect reply 'here=1 enabled=1 class=shared '
+set OPENED 'refs is 00062B86' 'ref=([0-9A-F]{8})'
+dev refs is $OPENED
+expect reply 'enabled=1 .*open=0' -- its door is shut (engine state)
+bot opener --seconds 25 --do 4:trigger:632C6;4:door:62B86:open -- the friend walks in, and their game says the door open with it
+wait until bot:opener 'welcomed as player ([0-9]+)' 15
+wait until game 'World: player [0-9]+ walked into trigger 000632C6, use [0-9]+; set off here' 15
+wait 6 -- our own script has run, and the friend's word was made after it
+dev refs is 00062B86
+expect reply 'open=1' -- open here (engine state)
+expect bot:opener none 'door $OPENED open [0-9]+ by player [1] locked' -- and our game (player 1; the friend hears their own word back) said nothing of it: it would shut it for the friend too
+expect exit bot:opener 0
+
+step late
+need game
+bot before --cell 00015280 --worldspace 0 --x 0 --y 0 --z 0 --seconds 75 --do 3:trigger:AD5FA;3:door:AD5FE:close -- in Folgunthur a friend walks into one that shuts a door
+wait until bot:before 'welcomed as player ([0-9]+)' 15
+wait until game 'World: player [0-9]+ walked into trigger 000AD5FA; not set off here: not loaded here' 10
+dev console coc Folgunthur01 -- our player comes there later
+wait 6
+expect engine 14 3d == 1 60
+wait 4
+set SHUT 'refs is 000AD5FE' 'ref=([0-9A-F]{8})'
+dev refs is $SHUT
+expect reply 'enabled=1 .*open=0' -- shut by the friend's word: the game has it open at first (engine state)
+dev console player.moveto 000AD5FA
+wait until game 'our player walked into trigger 000AD5FA, which the group set off before: it starts here for us' 8
+wait 6
+dev refs
+expect reply ' triggers=(?:[0-9]+/){16}[1-9]' -- our script did move the door, and it was put back on the session's word
+dev refs is 000AD5FE
+expect reply 'open=0' -- shut here still (engine state)
+expect bot:before none 'door $SHUT open [0-9]+ by player [1] locked' -- and nobody else heard of a door that moved
+expect exit bot:before 0
+
+step saved
+need game
+dev session leave
+wait 3
+dev console load SkyrimCoopLaneTriggers -- set-up: back to before anyone walked into anything
+wait until game 'Co-save: the world.s record read' 60
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev refs is 000380BA
+expect reply 'enabled=0' -- the thing the first area switches on is off again (engine state)
+dev session host
+wait until game 'Record: the session heard of 0 trigger area' 30 -- the server hears what our save remembers: none yet
+bot group --server 127.0.0.1:7780 --seconds 60 --do 4:trigger:4E421;8:trigger:10FEDA -- walks into an area here, then into one in the inn
+wait until bot:group 'welcomed as player ([0-9]+)' 15
+wait until game 'World: player [0-9]+ walked into trigger 0004E421, use [0-9]+; set off here' 15
+wait until game 'World: player [0-9]+ walked into trigger 0010FEDA; not set off here: not loaded here' 15
+wait 2
+dev record ref 0004E421
+expect reply '^kept=area started=1 cell=000371DE ' -- our world remembers it, and where
+dev record ref 0010FEDA
+expect reply '^kept=area started=0 ' -- and one it has not had yet
+dev console save SkyrimCoopLaneTriggersTwo
+wait until game 'Co-save: the world.s record written .*, 2 trigger area' 15
+wait 6
+bot next --server 127.0.0.1:7780 --seconds 15 --do 3:trigger:D232C -- a third, after the save
+wait until game 'World: player [0-9]+ walked into trigger 000D232C, use [0-9]+; set off here' 20
+wait 1
+dev record ref 000D232C
+expect reply '^kept=area started=1 '
+expect exit bot:next 0
+expect exit bot:group 0
+
+step loaded
+need game
+dev console load SkyrimCoopLaneTriggersTwo -- the save from before the third, while hosting
+wait until game 'Co-save: the world.s record read .*, 2 trigger area' 60
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait until game 'World: asked the session for every door.s state again' 20 -- the doors alone: the areas come by themselves after the reset
+wait until game 'World: the session has 3 trigger area\(s\) set off; 2 of them this world has not had' 20 -- the inn's, in our save as not had, and the third, not in it
+dev record ref 000D232C
+expect reply '^kept=area started=0 ' -- the third is to come here
+bot later --server 127.0.0.1:7780 --seconds 60 --do 8:trigger:D232C -- a friend who joins now
+wait until bot:later 'trigger 0004E421 set off \(kept\)' 15 -- hears of the first ...
+wait until bot:later 'trigger 0010FEDA set off \(kept\)' 5 -- ... and the second
+wait until bot:later 'trigger 000D232C set off \(kept\)' 5 -- ... and the third: the session keeps it
+wait until game 'World: player [0-9]+ walked into trigger 000D232C, use [0-9]+; set off here' 20 -- a friend's walk starts it in our world
+wait 1
+dev record ref 000D232C
+expect reply '^kept=area started=1 '
+dev refs is 000380BA
+expect reply 'enabled=1' -- what the first did is in the save (engine state)
+dev console coc RiverwoodSleepingGiantInn -- our player comes to the second
+wait 6
+expect engine 14 3d == 1 60
+wait 4
+dev console player.moveto 0010FEDA
+wait until game 'our player walked into trigger 0010FEDA, which the group set off before: it starts here for us' 8 -- and is not the first to
+wait 1
+dev refs is 0010FEDB
+expect reply 'enabled=0' -- it started for us (engine state)
+dev record ref 0010FEDA
+expect reply '^kept=area started=1 ' -- and our world has it now
+expect exit bot:later 0
+dev session leave
+
+step older
+need game
+dev session leave -- should the step before have stopped half way
+wait 3
+dev console load SkyrimCoopLaneTriggers -- set-up: back to before anyone walked into anything
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev session host
+wait until game 'Record: the session heard of 0 trigger area' 30
+dev console coc HighGateRuins03 -- where an area opens a door by flipping it
+wait 6
+expect engine 14 3d == 1 60
+wait 4
+dev refs is 00062B86
+expect reply 'enabled=1 .*open=0' -- its door is shut (engine state)
+dev console save SkyrimCoopLaneTriggersGate -- a save with the door shut and nobody walked in
+wait until game 'Co-save: the world.s record written .*, 0 trigger area' 15
+wait 6
+bot first --server 127.0.0.1:7780 --seconds 20 --do 4:trigger:632C6;4:door:62B86:open -- a friend walks in, and the door opens
+wait until game 'World: player [0-9]+ walked into trigger 000632C6, use [0-9]+; set off here' 20
+wait 6
+dev refs is 00062B86
+expect reply 'open=1' -- open here (engine state)
+expect exit bot:first 0
+dev console load SkyrimCoopLaneTriggersGate -- the save from before it, while hosting
+wait until game 'Co-save: the world.s record read .*, 0 trigger area' 60
+wait until game 'World: the session has 1 trigger area\(s\) set off; 1 of them this world has not had' 60
+expect engine 14 3d == 1 60
+wait 6
+dev refs is 00062B86
+expect reply 'open=1' -- the session's word on the door, made in our world (engine state)
+dev record
+expect reply ' areas=1 ' -- in our record from here on, beside the open state the same reference has (record ref would show that alone)
+bot again --server 127.0.0.1:7780 --seconds 20 --do 4:trigger:632C6 -- someone who has done it walks in again
+wait until bot:again 'welcomed as player ([0-9]+)' 15
+wait 12 -- our own script has run for the first time, and what it moved is put back
+dev refs is 00062B86
+expect reply 'open=1' -- open still (engine state)
+set DOOR 'refs is 00062B86' 'ref=([0-9A-F]{8})'
+expect bot:again none 'door $DOOR open [0] by player' -- and the friend heard of no door shut
+expect exit bot:again 0
+
+step olderours
+need game
+dev console load SkyrimCoopLaneTriggersGate -- the same save once more: our own walk this time
+wait until game 'World: the session has 1 trigger area\(s\) set off; 1 of them this world has not had' 60
+expect engine 14 3d == 1 60
+wait 6
+bot beside --server 127.0.0.1:7780 --seconds 30
+wait until bot:beside 'welcomed as player ([0-9]+)' 15
+dev refs is 00062B86
+expect reply 'open=1' -- open in our world (engine state)
+dev console player.moveto 000632C6
+wait until game 'our player walked into trigger 000632C6, which the group set off before: it starts here for us' 8
+wait 6
+dev refs is 00062B86
+expect reply 'open=1' -- open still (engine state)
+set AREA 'refs is 000632C6' 'ref=([0-9A-F]{8})'
+set DOOR 'refs is 00062B86' 'ref=([0-9A-F]{8})'
+expect bot:beside none 'use $AREA player' -- nobody else heard of a walk
+expect bot:beside none 'door $DOOR open [0] by player' -- or of a door shut
+expect exit bot:beside 0
+dev session leave
+
+step crossed
+need game
+dev session leave -- as above
+wait 3
+dev console load SkyrimCoopLaneTriggersGate -- the same save, in a session where nobody has walked in
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev session host
+wait until game 'Record: the session heard of 0 trigger area' 30
+bot opens --server 127.0.0.1:7780 --seconds 40 --do 4:door:62B86:open -- the door is open by a friend's word, with no walk
+wait until bot:opens 'welcomed as player ([0-9]+)' 15
+wait 8
+dev refs is 00062B86
+expect reply 'open=1' -- open in our world (engine state)
+dev refs late 000632C6 -- the list with this area comes right behind our walk
+expect reply '^late=000632C6'
+dev console player.moveto 000632C6
+wait until game 'our player walked into trigger 000632C6, use [0-9]+; the others set it off too' 8 -- said as the first
+wait until game 'our player walked into 1 of them before that list came' 5
+wait 6
+dev refs is 00062B86
+expect reply 'open=1' -- open still (engine state)
+set DOOR 'refs is 00062B86' 'ref=([0-9A-F]{8})'
+expect bot:opens none 'door $DOOR open [0] by player' -- and nobody heard of a door shut
+expect exit bot:opens 0
+dev session leave
+
+step end
+need game
+dev console tgm -- god mode off again
+expect engine 14 3d == 1 -- our player plays on

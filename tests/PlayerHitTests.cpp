@@ -116,6 +116,21 @@ TEST("player hit rules: the runner sends its NPC's target-actor harm on a stand-
 	CHECK(JudgeAtRunner(true, false, Pipe::kVictim, true) == AtRunner::kNotOurs);   // the friend's game sees it from its copy
 }
 
+TEST("player hit rules: with friendly fire on, a player's harm goes the way their help does, and a stand-in's blow lands on our player alone")
+{
+	CHECK(JudgeOurs(Pipe::kRunner, false, true) == AtRunner::kSend);
+	CHECK(JudgeOurs(Pipe::kVictim, false, true) == AtRunner::kNotOurs);  // aimed: the friend's game replays it, and takes it there
+	CHECK(JudgeHeard(true, false, true, true, true, false, true) == Heard::kApply);
+	CHECK(JudgeHeard(true, false, true, true, true, false, false) == Heard::kFriendly);  // the victim's own word on the rule
+	CHECK(JudgeHeard(true, false, false, true, true, false, true) == Heard::kFriendly);  // neither harm nor help: a script's
+	CHECK(JudgeHeard(true, true, true, true, false, false, true) == Heard::kFriendly);   // a friend's companion is spared still
+	CHECK(JudgeHeard(false, false, true, true, true, false, true) == Heard::kDupe);
+	CHECK(PlayerHitRules::StandInBlowCounts(true, true, true));
+	CHECK(!PlayerHitRules::StandInBlowCounts(true, true, false));
+	CHECK(!PlayerHitRules::StandInBlowCounts(true, false, true));   // on an NPC: dealt in the friend's game
+	CHECK(!PlayerHitRules::StandInBlowCounts(false, true, true));
+}
+
 TEST("player hit rules: our player's own spell on a friend is sent only when it helps and only the target-actor kind; nothing else of theirs is taken")
 {
 	CHECK(JudgeOurs(Pipe::kRunner, true) == AtRunner::kSend);      // Healing Hands, Heal Other
@@ -147,6 +162,14 @@ TEST("player hit rules: a copy's target-actor effect on our player is refused (i
 
 TEST("player hit rules: a copy's blow lands only on a player it fights here (the engine's own check for a fighter)")
 {
+	// A friend's blow with friendly fire on: as hard as their own game says, over what their stand-in's would do.
+	CHECK(BlowScale(60.0f, 15.0f) == 4.0f);
+	CHECK(BlowScale(5.0f, 10.0f) == 0.5f);   // weaker than the stand-in's (a poor hand at it)
+	CHECK(BlowScale(0.0f, 10.0f) == 1.0f);   // not said yet: the weapon alone
+	CHECK(BlowScale(60.0f, 0.0f) == 1.0f);   // nothing to scale by
+	CHECK(BlowScale(100000.0f, 1.0f) == 100.0f);
+	CHECK(BlowScale(1.0f, 1000.0f) == 0.05f);
+	CHECK(BlowScale(std::numeric_limits<float>::quiet_NaN(), 10.0f) == 1.0f);
 	CHECK(!CopyBlowLands(false, false, false));  // a townsman fighting its runner's player: our player beside them is spared
 	CHECK(CopyBlowLands(true, false, false));    // a bandit: hostile to our player here
 	CHECK(CopyBlowLands(false, true, false));    // our player struck it lately: their fight

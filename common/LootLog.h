@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <set>
+#include <utility>
 #include <vector>
 
 // The session's moves of loot (docs/DESIGN.md, "Containers and loot"): the server's numbered log, kept for the
@@ -24,6 +26,8 @@ public:
 		kRefused,  // no holder (0), a runtime holder or item (FF: no other game has it), or a move no game could make
 	};
 
+	static constexpr std::size_t MAX_ENDED = 4096;  // a move is under way for a moment: older ends need not be known
+
 	explicit LootLog(std::size_t a_max = Protocol::MAX_LOOT_LOG) :
 		max(a_max)
 	{}
@@ -33,6 +37,9 @@ public:
 	{
 		if (!Takes(a_move)) {
 			return Take::kRefused;
+		}
+		if (ended.contains(Key{ a_move.holderId, a_move.spawner })) {
+			return Take::kRefused;  // a move at a body that is gone: under way as it went, and no later one's
 		}
 		if (moves.size() >= max) {
 			return Take::kFull;
@@ -44,6 +51,22 @@ public:
 		moves.push_back(a_out);
 		return Take::kNews;
 	}
+
+	// A spawn's end (its spawner's game deleted it): every move at it goes, all together, and one still under way is refused.
+	// Its key may be the next spawn's, whose body holds what it holds. The numbers of the others stay as they are, with a gap:
+	// a game's ledger goes on from the number it hears, and to the log's next one at a catch-up's end.
+	void Ended(const Protocol::NpcKey& a_spawn)
+	{
+		const Key key{ a_spawn.id, a_spawn.spawner };
+		std::erase_if(moves, [&](const Protocol::LootEntry& a_move) { return Key{ a_move.holderId, a_move.spawner } == key; });
+		if (ended.size() >= MAX_ENDED) {
+			ended.clear();
+		}
+		ended.insert(key);
+	}
+
+	// A spawn is run or shared under that key (again): moves at it are its own.
+	void Born(const Protocol::NpcKey& a_spawn) { ended.erase(Key{ a_spawn.id, a_spawn.spawner }); }
 
 	// Whether the log would number a_move (its room aside).
 	[[nodiscard]] static bool Takes(const Protocol::LootEntry& a_move)
@@ -73,6 +96,7 @@ public:
 	void Restart(std::uint64_t a_id)
 	{
 		moves.clear();
+		ended.clear();
 		next = 1;
 		id = a_id != 0 ? a_id : 1;
 	}
@@ -82,8 +106,11 @@ public:
 	[[nodiscard]] std::size_t   Size() const { return moves.size(); }
 
 private:
+	using Key = std::pair<std::uint32_t, std::uint32_t>;  // the spawn's id in its spawner's game, the spawner
+
 	std::size_t                     max;
-	std::vector<Protocol::LootEntry> moves;  // numbered 1 up, in order
+	std::vector<Protocol::LootEntry> moves;  // numbered 1 up, in order; a gap where a spawn's were (Ended)
+	std::set<Key>                    ended;  // spawns gone, none under their key since
 	std::uint32_t                   next = 1;
 	std::uint64_t                   id = 1;
 };

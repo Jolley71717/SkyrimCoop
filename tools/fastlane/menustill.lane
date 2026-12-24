@@ -1,0 +1,90 @@
+# An NPC our game runs while our player is in a menu that pauses it: the friend sees it stop in its tracks, and after a few
+# seconds nobody runs it any more, so the friend's game can (docs/DESIGN.md, "NPCs"). A townsman is put beside our player
+# on the plain east of Whiterun, everyone else there gone, and walks home to Riverwood; the journal is opened over it. Then the
+# friend lets him go and he walks on in our game. Three ends are told apart: a fight that came to him is no verdict, and a red
+# says his package and whether he follows a path. About two minutes.
+#   tools\fastlane\fastlane.ps1 menustill -GoTo 'cow Tamriel 10 0'
+# Stand anywhere outdoors; load the save again after it.
+title an NPC walks on in the friend's game while our player is in a menu
+
+step setup
+need game
+dev 'console cow Tamriel 10 0' -- the plain east of Whiterun
+wait 5
+expect engine 14 3d == 1 60 -- loaded there
+set X where 'pos=\(([-0-9.]+),' -- the friend stands where our player does
+set Y where 'pos=\([-0-9.]+,([-0-9.]+),'
+set Z where 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+dev 'console 000DC574.disable' -- everyone who lives near: two camps who fight each other, and him with them
+dev 'console 000DC575.disable'
+dev 'console 000DC576.disable'
+dev 'console 000DC577.disable'
+dev 'console 000DC578.disable'
+dev 'console 000DC57A.disable'
+dev 'console 000DC57C.disable'
+dev 'console 000DC57D.disable'
+dev 'console 000DC580.disable'
+dev 'console 000DC581.disable'
+dev 'console 000DC582.disable'
+dev 'console 000DC583.disable'
+dev 'console 000DC584.disable'
+dev 'console 000DC591.disable'
+dev 'console 00084712.disable'
+dev 'console 00084714.disable'
+dev 'console 00105997.disable'
+dev 'console 001060D6.disable'
+dev 'console 001060D7.disable'
+dev 'console 001060D8.disable'
+dev 'console 00106674.disable'
+dev 'console 00106675.disable'
+dev 'console 00106676.disable'
+dev 'console set gamehour to 12' -- by day
+dev 'console 0003550C.moveto player' -- Embry, of Riverwood
+expect engine 0003550C 3d == 1 15 -- he is here, drawn (engine state)
+wait 2
+dev describe 0003550C
+need reply ' combat=0 ' -- in a fight he would not go home
+
+step menu
+need game
+bot friend --live 1 --radius 0 --watch 0003550C --take-npcs 1 --seconds 150 -- a friend who stands by, and whose game runs him once ours lets him go
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait until bot:friend 'npc 0003550C run by player [0-9]+' 15 -- our game runs him
+wait until bot:friend 'npc 0003550C walks' 15 -- on his way home
+dev pad button start -- our player opens the journal
+wait 1
+dev where
+expect reply 'menus=.*Journal' -- it is up (engine state)
+wait until bot:friend 'npc 0003550C stands, [1-9][0-9]+ states' 8 -- he stands still in the friend's game, his states still coming
+wait until bot:friend 'owner 0003550C player 0' 6 -- our game let him go
+wait until bot:friend 'owner 0003550C player [0-9]+ \(ours\)' 5 -- the friend's game has him
+wait until bot:friend 'npc 0003550C run by player [0-9]+, [0-9]{1,2} units from where player [0-9]+ had it' 5 -- from where he stood: no jump
+wait until bot:friend 'npc 0003550C walks' 5 -- he walks on while our player is still in the journal
+dev where
+expect reply 'menus=.*Journal' -- it is still up
+dev pad button b -- our player shuts it
+wait 2
+dev npcs 0003550C
+expect reply ' 0003550C local=0003550C owner=[1-9][0-9]* role=copy ' -- our game knows whose he is and shows his moves (no line in its log: he went through nobody's hands)
+tell bot:friend release 0003550C -- the friend's game lets him go, after a few steps on the way he took himself
+wait until bot:friend 'owner 0003550C player 0' 5 -- nobody runs him
+wait until bot:friend 'npc 0003550C run by player [0-9]+, [0-9]{1,2} units from where player [0-9]+ had it' 5 -- ours has him back, where the friend had him
+wait 5
+dev describe 0003550C
+expect reply ' target=(?!player|standin)' -- not at one of us: that would be the mod's
+need reply ' combat=0 ' -- a fight came to him: whether he walks on would say nothing of the hand-over
+set PACKAGE 'describe 0003550C' ' package=([^ ]+)' -- what he is about, and whether he follows a path, as the engine has it: for the reader of a red
+set PATHING 'describe 0003550C' ' pathing=([a-z0-9]+)'
+set X1 'describe 0003550C' ' pos=(\([-0-9.,]+\))'
+wait 15 -- the game picks a package again every 15 s by itself (+70D050, ID 39645): by now it has
+dev describe 0003550C
+expect reply ' target=(?!player|standin)' -- not at one of us: that would be the mod's
+need reply ' combat=0 ' -- in a fight the engine does not let him go home (+6EB500, ID 39199)
+set PACKAGE2 'describe 0003550C' ' package=([^ ]+)'
+set PATHING2 'describe 0003550C' ' pathing=([a-z0-9]+)'
+set X2 'describe 0003550C' ' pos=(\([-0-9.,]+\))'
+wait until bot:friend 'npc 0003550C walks' 10 -- and he walks on here
+expect engine 0003550C pathing == 1 10 -- he still follows a path, 20 s and more after the hand-back
+expect engine 0003550C pos != $X1 10 -- and is not where he stood 5 s after it
+tell bot:friend quit -- the lane is done with them, however fast it was: the runner waits a minute for an end
+expect exit bot:friend 0

@@ -1,0 +1,297 @@
+# The host's rules, all the way into this game: the bot hosts (its rules are the session's) and is the friend whose blows,
+# arrow and spell our player takes. Friendly fire off and on, a blow as hard as the friend's game says, the difficulty read
+# from what the same blow then takes, how long a player who is down waits, what of ours reaches the friend, and followers
+# and summons of both, which no rule lets a friend hurt. About five minutes. docs/DESIGN.md, "Host rules" and "Combat".
+#   tools\fastlane\fastlane.ps1 hostrules
+# Stand anywhere: it jumps to level ground on the plain east of Whiterun (on a slope the friend's places, counted from our
+# player's height, are in the air or the ground, and an arrow from a step away flies past). Our player goes down twice and learns a perk: load the save again after.
+# The friend stands a step north of our player and faces it. Its blow is said to do 20: at difficulty 2 (Adept) the engine
+# takes that as it is from a player with no armor on, at 0 half, at 5 three times (fDiffMultHPToPC...).
+# Gaps: the bot has no health, so that our blow takes it off a real friend is the friend's blow here, seen from their side.
+title the host's rules: friendly fire both ways, companions spared, difficulty, time down
+server --host-identity B075
+
+step join
+need game
+dev console cow Tamriel 10 0 -- set-up: walk.lane's clear ground, the plain east of Whiterun, level for a bowshot round
+wait 5
+expect engine 14 3d == 1 60
+dev console 000DC583.disable -- set-up: two enemies who live near
+dev console 000DC584.disable
+place 14 41984 512 -4300 0 -- set-up: our player on it, facing the friend
+set X where 'pos=\((4198[0-9]),' -- where the friend's places are counted from
+set Y where 'pos=\([-0-9.]+,(5[01][0-9]),'
+set Z where 'pos=\([-0-9.]+,[-0-9.]+,(-43[0-9][0-9])\)'
+bot friend --identity B075 --live 1 --relative 1 --at 0,100,0 --face 180 --draw 1 --seconds 900 -- a friend a step away, who hosts
+wait until bot:friend 'welcomed as player ([0-9]+) .a host is in the session' 15 -- the bot is the host
+need game
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
+set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
+expect engine $COPY 3d == 1 10 -- drawn
+dev console player.unequipall -- no armor: a blow takes what it does
+dev console player.setav healrate 0
+dev console player.setav health 1000
+dev console player.restoreav health 1000
+expect engine 14 health >= 999 5 -- the set-up
+
+step off
+need game
+tell bot:friend rules off 45 2
+wait until game 'HostRules: friendlyFire=0 downSeconds=45 difficulty=2 ' 5 -- our game has the host's rules
+tell bot:friend blows 20 20
+set BLOWS 'playerhits' 'standInBlows=([0-9]+)'
+tell bot:friend swing
+wait 2
+tell bot:friend swing
+wait 2
+tell bot:friend shoot 3BE11 13985 1397D 1 -15
+wait 2
+tell bot:friend healplayer 0 00012FCD 50 -- Flames, straight at our player
+wait 2
+expect engine 14 health >= 999 -- blows, an arrow and a spell of the friend's took nothing
+dev playerhits
+expect reply 'standInBlows=$BLOWS ' -- no blow was let through
+
+step blow
+need game
+tell bot:friend rules on 45 2
+wait until game 'HostRules: friendlyFire=1 downSeconds=45 difficulty=2 ' 5
+dev hudtext
+wait 1
+dev hudtext
+expect reply 'Friendly fire is on' -- our player is told, on the HUD
+tell bot:friend swing
+wait 2
+dev playerhits last
+expect reply 'blow: player=[0-9]+ blow right theirs=20.0 ' -- the friend's own word was used
+expect engine 14 health <= 981 -- the blow lands
+expect engine 14 health >= 979 -- and takes 20, not what the stand-in's sword does
+dev console player.restoreav health 1000
+tell bot:friend blows 60 60 -- the friend's skill rises, the sword the same
+wait 1
+tell bot:friend swing
+wait 2
+expect engine 14 health <= 941 -- three times as hard
+expect engine 14 health >= 939
+
+step arrow-and-spell
+need game
+dev console player.restoreav health 1000
+tell bot:friend at 0 400 0 180 -- a bowshot away first
+wait 3
+set SHOTS 'playerhits' 'standInShots=([0-9]+)'
+tell bot:friend shoot 3BE11 13985 1397D 1 -4 -- at the chest: level, it flies at the neck and may slip by
+wait 2
+dev shots -- for the reader of a red: near= how close it came, moveHits= and asked= whether it touched and asked to hit
+dev playerhits
+expect reply 'standInShots=(?!$SHOTS )[0-9]' -- the friend's arrow hit our player
+expect engine 14 health <= 990 -- and took health
+dev console player.restoreav health 1000
+expect engine 14 health >= 999 3
+tell bot:friend at 0 100 0 180
+wait 3
+set NEAR 'playerhits' 'standInShots=([0-9]+)'
+tell bot:friend shoot 3BE11 13985 1397D 1 -15
+wait 2
+dev shots
+dev playerhits
+expect reply 'standInShots=(?!$NEAR )[0-9]' -- one from a step away hits as well
+expect engine 14 health <= 990
+dev console player.restoreav health 1000
+expect engine 14 health >= 999 3
+set TAKEN 'playerhits' 'applied=([0-9]+)'
+tell bot:friend healplayer 0 00012FCD 50
+wait 2
+dev playerhits
+expect reply 'applied=(?!$TAKEN )[0-9]' -- their Flames took hold
+expect engine 14 health <= 996 -- and burned: it does 8
+
+step difficulty
+need game
+tell bot:friend blows 20 20
+tell bot:friend rules on 45 0
+wait until game 'HostRules: friendlyFire=1 downSeconds=45 difficulty=0 ' 5
+wait 3 -- the flames are out, and the friend's hands done with the bow
+place 14 41984 512 -4300 0 -- set-up: our player back in reach: the blows and arrows before pushed them a step or two back
+dev console player.restoreav health 1000
+tell bot:friend swing
+wait 2
+expect engine 14 health <= 991 -- Novice: the same blow takes half
+expect engine 14 health >= 989
+tell bot:friend rules on 45 5
+wait until game 'HostRules: friendlyFire=1 downSeconds=45 difficulty=5 ' 5
+dev console player.restoreav health 1000
+wait 1
+tell bot:friend swing
+wait 2
+expect engine 14 health <= 941 -- Legendary: three times as much
+expect engine 14 health >= 939
+tell bot:friend rules on 45 own
+wait until game 'HostRules: friendlyFire=1 downSeconds=45 difficulty=own ' 5
+wait 1
+dev rules
+expect reply 'difficulty=own playing=([0-9]) ownDifficulty=\1 ' -- our player's own setting again
+
+step follower
+need game
+tell bot:friend rules on 45 2
+wait until game 'HostRules: friendlyFire=1 downSeconds=45 difficulty=2 ' 5
+dev console player.placeatme 000A2C8E 1 -- Lydia, made here
+wait 5
+set FOL 'describe name:lydia' 'id=(FF[0-9A-F]{6})'
+dev console $FOL.setplayerteammate 1
+dev console $FOL.setrestrained 1 -- she stays where she is put
+dev console $FOL.setav healrate 0
+place 14 41984 512 -4300 0 -- set-up: our player back in place, so that what is put beside them is in the friend's reach
+dev console $FOL.moveto player 250 0 0
+wait 3
+dev allies
+expect reply 'ours=([0-9A-F]{8},)*$FOL' -- our game has her as our player's
+set WELL 'describe $FOL' ' health=([0-9.]+)'
+expect engine $FOL health > 0
+tell bot:friend at 250 100 0 180 -- the friend in front of her, as they were in front of our player
+wait 3
+tell bot:friend swing
+wait 2
+tell bot:friend swing
+wait 2
+tell bot:friend shoot 3BE11 13985 1397D 1 -15
+wait 2
+expect engine $FOL health == $WELL -- the friend's blows and arrow took nothing from our follower
+
+step summon
+need game
+dev console player.setav magicka 2000
+dev console player.restoreav magicka 2000
+dev console player.addspell 000640B6 -- Conjure Familiar
+dev actions equip right 000640B6
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+wait 3
+dev pad trigger r 1 100 -- hands that are away come out by this, and hands that are out stay so: x would put those away
+wait 3
+dev where
+expect reply 'flags=0x[0-9A-Fa-f]*[4-7C-Fc-f]( |$)' -- our hands are out
+set BEFORE 'actions' 'magickaSpent=([0-9.]+)'
+dev drops made 640B5
+expect reply ' here=0 out=' -- no familiar in the world yet
+dev lookat $COPY ground -- set-up: the ground short of the friend: the spell wants a place to put it
+wait 2
+dev lookat stop
+dev pad trigger r 1 2000
+wait 7
+dev actions
+expect reply 'magickaSpent=(?!$BEFORE\b)[0-9]' -- the spell was cast
+dev drops made 640B5
+expect reply ' here=1 out=' -- and the game itself made the familiar. Red: none came, no word on the mod. Green, and none in the next line: the mod does not know it
+set SUM 'allies' 'ours=(?:$FOL,)?((?!$FOL)[0-9A-F]{8})' -- our summon, as our game has it
+dev console $SUM.setrestrained 1
+dev console $SUM.setav healrate 0
+place 14 41984 512 -4300 0
+dev console $SUM.moveto player -250 0 0
+wait 2
+set WELL2 'describe $SUM' ' health=([0-9.]+)'
+tell bot:friend at -250 100 0 180
+wait 3
+tell bot:friend swing
+wait 2
+tell bot:friend swing
+wait 2
+tell bot:friend shoot 3BE11 13985 1397D 1 -15
+wait 2
+expect engine $SUM health == $WELL2 -- nor from our summon
+expect engine $SUM health > 0
+
+step ours
+need game
+tell bot:friend at 0 100 0 180
+dev console player.additem 00012EB7 1
+dev console player.equipitem 00012EB7 -- an iron sword
+wait until bot:friend 'blows of player [0-9]+ right [1-9][0-9.]*' 5 -- what our blow does is said
+log SWORD bot:friend 'blows of player [0-9]+ right ([0-9.]+)'
+dev console player.forceav onehanded 100
+wait until bot:friend 'blows of player [0-9]+ right (?!$SWORD )[1-9]' 5 -- our skill is in it
+log SKILLED bot:friend 'blows of player [0-9]+ right ([0-9.]+)'
+dev console player.addperk 000BABE4 -- Armsman
+wait until bot:friend 'blows of player [0-9]+ right (?!$SKILLED )[1-9]' 5 -- and our perks
+wait 2
+aim $COPY 10 -- the crosshair on the friend
+dev pad trigger r 1 150
+wait until bot:friend 'player [0-9]+ does [A-Za-z]*ttack' 5 -- our swing goes to the friend's game, whose copy of us strikes
+wait 2
+set SPELL 'playerhits find' 'spell=([0-9A-F]{8})' -- a spell that harms whom the crosshair is on
+dev console player.addspell $SPELL
+dev actions equip right $SPELL
+wait 2
+aim $COPY 10
+dev pad trigger r 1 2500
+wait until bot:friend 'helped by player [0-9]+ item $SPELL ' 6 -- and so does our spell
+
+step ours-off
+need game
+tell bot:friend rules off 45 2
+wait until bot:friend 'rules friendly fire off down 45 s difficulty 2' 5
+dev console player.restoreav magicka 2000
+wait 3 -- our hands are done with the spell before
+set CASTS 'actions' 'byKind=[^ ]*cast:([0-9]+)' -- its magicka is not asked for: one held on a friend's stand-in takes none
+aim $COPY 10
+dev pad trigger r 1 2500
+wait 4
+dev actions
+expect reply 'byKind=[^ ]*cast:(?!$CASTS\b)[0-9]' -- cast again
+expect bot:friend none 'helped by player' -- with friendly fire off it is not sent
+
+step friends-summon
+need game
+tell bot:friend rules on 45 2
+wait until bot:friend 'rules friendly fire on' 5
+dev console player.equipitem 00012EB7
+tell bot:friend at -90 110 0 180
+tell bot:friend spawn 00068D6E -- an animal of theirs, in front of our player
+tell bot:friend allies on
+wait 4
+set PET 'allies' 'friends=([0-9A-F]{8})' -- our game has it as the friend's
+expect engine $PET 3d == 1 10
+aim $PET 10
+dev pad trigger r 1 150
+wait 3
+wait until bot:friend 'player [0-9]+ does [A-Za-z]*ttack' 5 -- we struck
+expect bot:friend none 'hit by player [0-9]+ points' -- and nothing was taken from the friend's own
+tell bot:friend allies off
+wait 3
+aim $PET 10
+dev pad trigger r 1 150
+wait until bot:friend 'npc [0-9A-F]{8} hit by player [0-9]+ points' 6 -- the same blow on the same animal counts once it is not theirs
+
+step time-down
+need game
+set ME 'session status' 'player=([0-9]+)'
+tell bot:friend at 0 100 0 180
+tell bot:friend rules on 90 2
+wait until game 'HostRules: friendlyFire=1 downSeconds=90 ' 5
+expect engine 14 essential == 1 5 -- our player goes down, not dead, with a friend here
+dev 'console player.damageav health 5000'
+expect engine 14 life ~ '^[78]$' 5 -- down
+dev downed
+expect reply 'secondsLeft=(8[0-9]|90) ' -- for as long as the host says
+wait until bot:friend 'player [0-9]+ is down, (8[0-9]|90) s left' 5
+tell bot:friend help $ME
+expect engine 14 life == 0 10
+wait 5
+tell bot:friend rules on 20 2
+wait until game 'HostRules: friendlyFire=1 downSeconds=20 ' 5
+dev 'console player.damageav health 5000'
+expect engine 14 life ~ '^[78]$' 5
+dev downed
+expect reply 'secondsLeft=(1[0-9]|20) '
+wait until bot:friend 'player [0-9]+ is down, (1[0-9]|20) s left' 5
+tell bot:friend help $ME
+expect engine 14 life == 0 10
+
+step over
+need game
+tell bot:friend rules on 45 5
+wait until game 'HostRules: friendlyFire=1 downSeconds=45 difficulty=5 ' 5
+dev session leave
+wait 2
+dev rules
+expect reply 'friendlyFire=0 downSeconds=45 difficulty=own playing=([0-9]) ownDifficulty=\1 ' -- the rules end with the session

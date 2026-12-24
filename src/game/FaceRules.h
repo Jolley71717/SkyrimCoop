@@ -31,8 +31,8 @@ namespace FaceRules
 	// ---- tint masks ----
 
 	// A texture's path as every game names it: case and slash kind ignored, a leading "textures\" or slash dropped (the
-	// game keeps paths relative to Data\Textures, a mod's record may name it from Data). FNV-1a of that.
-	[[nodiscard]] inline std::uint32_t PathHash(std::string_view a_path)
+	// game keeps paths relative to Data\Textures, a mod's record may name it from Data).
+	[[nodiscard]] inline std::string TexturePath(std::string_view a_path)
 	{
 		std::string path;
 		path.reserve(a_path.size());
@@ -47,11 +47,18 @@ namespace FaceRules
 		if (view.starts_with("textures\\")) {
 			view.remove_prefix(9);
 		}
-		if (view.empty()) {
+		return std::string{ view };
+	}
+
+	// FNV-1a of that path; 0 for none.
+	[[nodiscard]] inline std::uint32_t PathHash(std::string_view a_path)
+	{
+		const auto path = TexturePath(a_path);
+		if (path.empty()) {
 			return 0;
 		}
 		std::uint32_t hash = 2166136261u;
-		for (const char c : view) {
+		for (const char c : path) {
 			hash ^= static_cast<std::uint8_t>(c);
 			hash *= 16777619u;
 		}
@@ -503,6 +510,42 @@ namespace FaceRules
 		return drawn > Protocol::MAX_FACE_TINTS ? drawn - Protocol::MAX_FACE_TINTS : 0;
 	}
 
+	// A face's, with its paints told anew how many tints lie under each: those that draw nothing are now above, where they
+	// cover nothing.
+	inline std::size_t DrawnFirst(Protocol::PlayerFace& a_face)
+	{
+		for (auto& paint : a_face.paints) {
+			const auto under = std::span{ a_face.tints }.first((std::min)(std::size_t{ paint.order }, a_face.tints.size()));
+			const auto drawn = std::ranges::count_if(under, [](const Protocol::FaceTint& a_tint) { return a_tint.value > 0; });
+			paint.order = static_cast<std::uint8_t>((std::min)(static_cast<std::size_t>(drawn), Protocol::MAX_FACE_TINTS));
+		}
+		return DrawnFirst(a_face.tints);
+	}
+
+	// A friend's tints and paints as they lie on the face, the lowest first. a_tintOf: which of the face's tints each of a
+	// copy's layers is, for those this race has no mask of are on no layer.
+	struct LaidOn
+	{
+		bool        paint = false;
+		std::size_t at = 0;  // of the paints, or of the copy's layers
+		bool operator==(const LaidOn&) const = default;
+	};
+	[[nodiscard]] inline std::vector<LaidOn> Laid(std::span<const std::uint8_t> a_tintOf, std::span<const Protocol::FacePaint> a_paints)
+	{
+		std::vector<LaidOn> out;
+		std::size_t         paint = 0;
+		for (std::size_t i = 0; i < a_tintOf.size(); ++i) {
+			for (; paint < a_paints.size() && a_paints[paint].order <= a_tintOf[i]; ++paint) {
+				out.push_back({ true, paint });
+			}
+			out.push_back({ false, i });
+		}
+		for (; paint < a_paints.size(); ++paint) {
+			out.push_back({ true, paint });
+		}
+		return out;
+	}
+
 	// Of the player's own list of tint masks and the one a race lays over it (a vampire's), the one the engine draws the face
 	// from: the second while it is there, were it empty (+73F650). Null: neither.
 	template <class List>
@@ -617,6 +660,33 @@ namespace FaceRules
 		out.details = a_sent.faceDetails == 0 || a_sent.faceDetails == a_shown.faceDetails;
 		out.skin = a_sent.skin == 0 || a_sent.skin == a_shown.skin;
 		return out;
+	}
+
+	// ---- a face editor's own paints ----
+
+	// A layer of our player's of a texture the race does not list, put on the face to be sent: above the tints that are on
+	// it already, so the tints under it are put on first. False if it draws but can't travel (a path that can't, or a paint
+	// lost to the limit): with more than MAX_FACE_PAINTS the lowest goes, being the one most covered. A layer that draws
+	// nothing is no paint, and nothing is lost with it.
+	[[nodiscard]] inline bool AddPaint(Protocol::PlayerFace& a_face, std::string_view a_path, std::uint32_t a_color, std::uint8_t a_value, std::uint8_t a_type)
+	{
+		if (a_value == 0 || a_path.empty()) {
+			return true;
+		}
+		auto path = TexturePath(a_path);
+		if (!Protocol::TexturePathOk(path)) {
+			return false;
+		}
+		const bool full = a_face.paints.size() >= Protocol::MAX_FACE_PAINTS;
+		if (full) {
+			a_face.paints.erase(a_face.paints.begin());
+		}
+		a_face.paints.push_back({ .path = std::move(path),
+			.color = a_color,
+			.value = a_value,
+			.type = static_cast<std::uint8_t>(a_type < Protocol::TINT_TYPES ? a_type : 0u),
+			.order = static_cast<std::uint8_t>((std::min)(a_face.tints.size(), std::size_t{ 0xFF })) });
+		return !full;
 	}
 
 	// ---- a tint mask put on our player's own list (the rig's `faces distinct`) ----

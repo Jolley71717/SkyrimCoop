@@ -1,7 +1,11 @@
 #pragma once
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string_view>
+#include <vector>
 
 // Whether a vtable slot may be hooked (src/game/VtableHook.h), from what Windows says of the memory the slot points at.
 // Another plugin may have hooked the slot first (a combat or animation plugin hooks the same graph notify and the same
@@ -77,6 +81,57 @@ namespace HookTarget
 			return a_target == a_expected ? CallVerdict::kGame : CallVerdict::kNotTheCall;
 		}
 		return a_queried && Executable(a_state, a_protect) ? CallVerdict::kChained : CallVerdict::kNotTheCall;
+	}
+
+	// The relative calls in a function's bytes a_wants says yes to, by their offsets (src/game/CallHook.h): a_wants(target).
+	// Every byte that could begin a call is looked at, not only instructions' starts: a match of a whole 32-bit target by
+	// chance is not a thing that happens, and the count is checked by whoever asks.
+	template <class Wants>
+	[[nodiscard]] std::vector<std::size_t> FindCalls(std::uintptr_t a_base, std::span<const std::uint8_t> a_code, Wants a_wants)
+	{
+		std::vector<std::size_t> found;
+		for (std::size_t at = 0; at + 5 <= a_code.size(); ++at) {
+			if (a_code[at] != 0xE8) {
+				continue;
+			}
+			const std::uint8_t call[5]{ a_code[at], a_code[at + 1], a_code[at + 2], a_code[at + 3], a_code[at + 4] };
+			if (a_wants(CallTarget(a_base + at, call))) {
+				found.push_back(at);
+				at += 4;
+			}
+		}
+		return found;
+	}
+
+	// Which of a function's calls to hook: a_exact are the ones that call the game's function as they should, a_chained the
+	// ones that call code outside the game (another plugin's hook of a call, by its look), a_wanted how many there must be.
+	// The exact ones when they are all there; with the chained ones when those make up the number; else none: the function
+	// is not the one that was read.
+	[[nodiscard]] inline std::vector<std::size_t> ChooseCalls(std::vector<std::size_t> a_exact, const std::vector<std::size_t>& a_chained, std::size_t a_wanted)
+	{
+		if (a_exact.size() == a_wanted) {
+			return a_exact;
+		}
+		if (a_exact.size() + a_chained.size() != a_wanted) {
+			return {};
+		}
+		a_exact.insert(a_exact.end(), a_chained.begin(), a_chained.end());
+		std::ranges::sort(a_exact);
+		return a_exact;
+	}
+
+	// Where a function's first bytes jump to, when another plugin has made its entry a jump (E9 and an offset, or FF 25
+	// and the place that holds the address, read by a_read(address)); 0: it does not begin with a jump.
+	template <class Read>
+	[[nodiscard]] std::uintptr_t JumpTarget(std::uintptr_t a_site, const std::uint8_t (&a_code)[6], Read a_read)
+	{
+		const std::uint8_t* offset = a_code[0] == 0xE9 ? a_code + 1 : a_code[0] == 0xFF && a_code[1] == 0x25 ? a_code + 2 : nullptr;
+		if (!offset) {
+			return 0;
+		}
+		const auto rel = static_cast<std::int32_t>(static_cast<std::uint32_t>(offset[0]) | (static_cast<std::uint32_t>(offset[1]) << 8) | (static_cast<std::uint32_t>(offset[2]) << 16) |
+												   (static_cast<std::uint32_t>(offset[3]) << 24));
+		return a_code[0] == 0xE9 ? a_site + 5 + static_cast<std::intptr_t>(rel) : a_read(a_site + 6 + static_cast<std::intptr_t>(rel));
 	}
 
 	// The file name at the end of a module's path, for the log: never the folders, which name the user's account.

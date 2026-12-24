@@ -651,9 +651,31 @@ TEST("pair rules: hold: a kill held while in it (at least MIN_HOLD, at most MAX_
 	CHECK(PairRules::HoldStep(since, since + PairRules::MAX_HOLD, true, true, true, true) == Hold::kHold);
 	CHECK(PairRules::HoldStep(since, since + PairRules::MAX_HOLD, true, false, true, true) == Hold::kEnded);
 	CHECK(PairRules::HoldStep(since, since + PairRules::MAX_OWN_HOLD, true, true, true, true) == Hold::kGaveUp);
+	// Its victim laid down in it: its attacker plays it out, LAID_HOLD at most.
+	const auto laid = since + 2430ms;
+	CHECK(PairRules::HoldStep(since, laid + 1s, true, true, true, false, laid) == Hold::kHold);
+	CHECK(PairRules::HoldStep(since, laid + 1s, true, false, true, false, laid) == Hold::kEnded);
+	CHECK(PairRules::HoldStep(since, laid + PairRules::LAID_HOLD, true, true, true, false, laid) == Hold::kCut);
 	// One that kills no one (a feeding): no flag to end by.
 	CHECK(PairRules::HoldStep(since, since + 5s, false, false, false) == Hold::kHold);
 	CHECK(PairRules::HoldStep(since, since + PairRules::FEED_HOLD, false, false, false) == Hold::kEnded);
+}
+
+TEST("pair rules: a kill of a victim laid down in a kill move stays that move's for as long as the pair is held")
+{
+	CHECK(PairRules::StillItsMove(true, true, false));
+	CHECK(PairRules::StillItsMove(true, false, true));   // its flag is down since
+	CHECK(!PairRules::StillItsMove(true, false, false));  // out of it
+	CHECK(!PairRules::StillItsMove(false, true, true));   // no kill move
+}
+
+TEST("pair rules: the attacker of a kill move whose victim was laid down in it is not stopped short, as when the victim is dead")
+{
+	CHECK(PairRules::KeptFromAttacker("PairedStop", true));
+	CHECK(PairRules::KeptFromAttacker("pairedStop", true));
+	CHECK(!PairRules::KeptFromAttacker("PairedStop", false));
+	CHECK(!PairRules::KeptFromAttacker("PairEnd", true));  // the engine sends it past a dead one too
+	CHECK(!PairRules::KeptFromAttacker("KillMoveEnd", true));
 }
 
 TEST("pair rules: a kill just after a kill move, its flag down, is that move's when its attacker deals it; any other kill is not")
@@ -677,18 +699,6 @@ TEST("pair rules: a kill just after a kill move, its flag down, is that move's w
 	CHECK(moves.Of(0x111, 0x14, t0 + 4s) == Whose::kOurs);
 	moves.Clear();
 	CHECK(moves.Of(0x111, 0x14, t0 + 4s) == Whose::kNone);
-}
-
-TEST("pair rules: a death in a kill move the engine names no killer for is by the one whose move it was")
-{
-	using PairRules::DeathBy;
-	CHECK(DeathBy(std::nullopt, 1u, 0) == 1u);  // our player's move: the engine named nobody at the kill
-	CHECK(DeathBy(std::nullopt, 1u, 3) == 1u);  // a friend's blow a moment before does not take it
-	CHECK(DeathBy(std::nullopt, 0u, 3) == 0u);  // an NPC's move: no player's
-	CHECK(DeathBy(2u, 1u, 3) == 2u);            // named by the engine: that one
-	CHECK(DeathBy(0u, std::nullopt, 3) == 3u);  // an NPC's stand-in blow after a friend's applied hit: the friend's, as before
-	CHECK(DeathBy(std::nullopt, std::nullopt, 3) == 3u);
-	CHECK(DeathBy(std::nullopt, std::nullopt, 0) == 0u);
 }
 
 TEST("pair rules: a kill move's victim is its attacker's for the kill that follows, and the next move is asked anew")
@@ -888,4 +898,15 @@ TEST("pair rules: an attacker's event with no partner yet is asked again for PAR
 	CHECK(PartnerWaits(t0, t0));
 	CHECK(PartnerWaits(t0, t0 + PARTNER_WAIT - 1ms));
 	CHECK(!PartnerWaits(t0, t0 + PARTNER_WAIT));
+}
+
+TEST("pairs: the game's own kill move is never picked on a friend's stand-in, and on anybody else as the game says")
+{
+	using PairRules::MayPickKill;
+	CHECK(!MayPickKill(true, true, false));
+	CHECK(MayPickKill(true, false, false));
+	CHECK(!MayPickKill(false, false, false));
+	// A pair this mod plays on a stand-in is let through its idle's conditions, where the game itself says yes.
+	CHECK(MayPickKill(true, true, true));
+	CHECK(!MayPickKill(false, true, true));
 }

@@ -1,0 +1,56 @@
+# Our player goes to jail and comes out while a friend is in the session (docs/DESIGN.md, "Crime and bounty", "Containers and
+# loot"): what the arrest takes is in the jail's chest, all of it comes back, the friend hears where our player is and that
+# the bounty is served, and hears nothing of the things. Two minutes.
+#   tools\fastlane\fastlane.ps1 jail
+# Stand anywhere; load the save again after. `player.gotojail` and `servetime` are the arrest's own calls (+759E50, +75A390).
+title jail takes our player's things, gives them back, and a friend hears of the jail alone
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn
+wait 6
+expect engine 14 3d == 1 60
+set US 'session status' 'player=([0-9]+)'
+dev console player.additem F 500
+dev console player.additem 1397E 3
+dev console 000267E8.removeallitems -- the chest a prisoner's things go to
+dev console player.setcrimegold 100 000267EA
+wait 2
+set GOLD 'drops count F' 'count=([1-9][0-9]*)'
+set DAGGERS 'drops count 1397E' 'count=([1-9][0-9]*)'
+dev crime
+expect reply '^bounty=100 '
+
+step in
+bot friend --seconds 200 --cell 000133C6 --worldspace 0 -- a friend who stays at the inn
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+need game
+wait 3
+dev console player.gotojail 000267EA
+wait until bot:friend 'crime player $US jailed 000267EA' 60 -- the friend hears of the jail
+expect engine 14 3d == 1 60
+wait 2
+dev crime
+expect reply ' jail=000267EA ' -- our player serves a sentence (engine)
+dev drops count 1397E
+expect reply 'count=0$' -- stripped (engine inventory)
+dev loot inv 000267E8
+expect reply '0000000F:$GOLD:' -- all of it is in the jail's chest
+expect reply '0001397E:$DAGGERS:'
+
+step out
+need game
+dev console servetime -- the first call starts the fade
+wait 10
+dev console servetime -- and this one lets our player out, when the first did not
+wait until bot:friend 'crime player $US cleared 000267EA' 60 -- served: the friend hears it
+expect engine 14 3d == 1 60
+wait 3
+dev drops count F
+expect reply 'count=$GOLD$' -- every coin is back (engine inventory)
+dev drops count 1397E
+expect reply 'count=$DAGGERS$' -- and every dagger
+dev crime
+expect reply '^bounty=0 .* jail=00000000 '
+expect bot:friend none 'loot .* player $US' -- the friend, who heard the jail, heard nothing of the things
+stop bot:friend

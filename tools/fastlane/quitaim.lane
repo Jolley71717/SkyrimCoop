@@ -1,20 +1,37 @@
 # Quitting with somebody under the crosshair (docs/DESIGN.md, "Leaving the game"). The lane only sets the scene: one of the game's
-# own people stands before our player and the crosshair is on him. What is judged is the quit after it: no crash, exit code 0, and the
+# own people fights our player and the crosshair is on him: the crash needs somebody in combat. What is judged is the quit after it: no crash, exit code 0, and the
 # log's line that the crosshair's update was run with nobody (`quitsays`). Published 0.3.2 could end that quit with C0000005.
 #   tools\fastlane\fastlane.ps1 quitaim -Quit
-# Stand anywhere: the lane jumps to a test hall. It writes and loads no save.
+# Stand anywhere: the lane jumps to Riverwood's inn, for the man it takes, and from there to a test hall. It writes and loads no save.
 title somebody is under the crosshair, ready for the quit
 quitsays 'Quit: the crosshair was updated with nobody under it'
 
-step aimed
+step setup
 need game
+dev console coc RiverwoodSleepingGiantInn -- set-up: the game holds him only once his cell was loaded (as quitpair.lane)
+wait 6
+expect engine 14 3d == 1 60
+dev console set gamehour to 21.1 -- set-up: the evening, its guests are in
+expect engine 00013486 3d == 1 20 -- the innkeeper's man is here
+wait 3 -- our game says whom it runs
+dev npcs 00013486
+expect reply ' role=run .*dead=0 ' -- alive, and our game runs him
 dev console coc WarehouseBookshelves -- set-up: a hall with nobody in it
 wait 6
 expect engine 14 3d == 1 60
 dev console 00013486.moveto player 0 120 0 -- set-up: the innkeeper's man of Riverwood, before our player
+wait 3
+dev console 00013486.moveto player 0 120 0 -- again: a move out of a cell that is not loaded does not always hold
 dev console 00013486.setrestrained 1 -- set-up: he stays there
-expect engine 00013486 3d == 1 10
+expect engine 00013486 3d == 1 10 -- he is before our player
+
+step aimed
+need game
+dev console tgm -- set-up: our player lives through it
+dev console 00013486.startcombat player
+expect engine 00013486 combat == 1 10 -- they fight (engine state)
 dev lookat 00013486
 wait 4
 dev lookat
 expect reply ' on=00013486' -- the game's own crosshair is on him
+expect engine 00013486 combat == 1 2 -- and still fights

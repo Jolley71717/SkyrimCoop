@@ -1,0 +1,62 @@
+# A friend whose character is still in the Helgen opening joins a session far into the main story, then leaves Helgen: in
+# the opening they are apart from the session's world and hear none of its quests (docs/DESIGN.md, "Quests"), and once out
+# their own story goes on from
+# Helgen through the four quests the session has finished, to the one it is at. About five minutes.
+#   tools\fastlane\fastlane.ps1 story
+# A new character by `coc` from the main menu (its opening never started). Play it in a game of its own and quit it after:
+# it starts the opening and ends it by the console, as the game does when the player leaves the cave with Hadvar.
+title in Helgen a friend gets none of the session's quests; out of it, their story is brought to where the session is
+
+step setup
+need game
+dev keeps awards off -- this PC's player gets no achievement for a test
+need reply 'awards=off asked=1 exit=1 '
+dev session leave
+wait 3
+bot ben --radius 200 --script '$LANES\story.bot' --seconds 400 -- a session far into the story
+wait until bot:ben 'do queststage 32926 10' 30 -- all of it said
+dev quest MQ106
+expect reply 'enabled=0 .*current=0 ' -- nothing of it in our game yet
+dev console startquest MQ101 -- set-up: what the main menu's new game does
+wait 12
+dev quest MQ101
+expect reply 'enabled=1 .*current=[1-9]' -- the opening runs (engine state)
+
+step opening
+need game
+dev session join 127.0.0.1:$PORT
+wait until bot:ben 'player [0-9]+ is here' 30 -- our game joins it
+wait until game 'Session: our player is in their own opening: apart from the session.s world' 10
+wait 30
+dev quest MQ106
+expect reply 'enabled=0 .*current=0 ' -- none of the session's quests was made (engine state)
+expect game count 'Quests: made .* stage .* here' == 0
+dev quests
+expect reply 'session=0/0 .*heard=0 made=0 ' -- none of them came
+
+step out
+need game
+dev console setstage MQ102A 5 -- set-up: out of the cave with Hadvar: the first quest after it starts
+wait 3
+dev console setstage MQ102 10 -- which ends the opening (MQ101 900, 1000)
+wait until game 'Session: our own opening is over: in the session.s world' 40
+# The whole story is made within a quarter of a minute, so it is waited for in this same step, in the order it comes.
+wait until game 'Quests: made MQ102 stage 160 here' 60 -- the one that begins with Helgen comes first (its script goes on to 200, the end, by itself)
+wait until game 'Quests: made MQ106 stage 10 here' 60 -- the quest the session is at
+wait until game 'Quests: made MQ105 stage 290 here' 240 -- the last of the four it has finished
+wait 5
+dev quest MQ102
+expect reply 'completed=1 ' -- done in our game too (engine state)
+dev quest MQ103
+expect reply 'completed=1 '
+dev quest MQ104
+expect reply 'completed=1 '
+dev quest MQ105
+expect reply 'completed=1 '
+dev quest MQ106
+expect reply 'enabled=1 completed=0 .*current=10 ' -- and our story is where the session's is
+dev quests
+expect reply ' session=[1-9][0-9]*/[1-9].* heard=[1-9][0-9]* made=[1-9]' -- they came once our player was out
+expect game none 'Quests: our player moved'
+dev keeps
+expect reply 'pastItems=[1-9][0-9]* pastAwards=[1-9]' -- the Jarl's gifts and two achievements are not given for what the others did

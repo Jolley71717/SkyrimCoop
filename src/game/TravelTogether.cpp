@@ -5,6 +5,7 @@
 #include "Config.h"
 #include "Text.h"
 #include "game/LocalPlayer.h"
+#include "game/Menu.h"
 #include "game/MapShare.h"
 #include "game/RemotePlayers.h"
 #include "game/TravelRules.h"
@@ -211,6 +212,32 @@ namespace TravelTogether
 			return true;
 		}
 
+		// The fast travel the world map queues once our player says yes to a marker (+99C5FD in +99C180, ID 53102; SE +8E4D3B in
+		// +8E48F0, ID 52215): no place, only the marker, and marked to save first when "save on travel" is on. Game.FastTravel
+		// leaves that mark out (+A240A0), so a trip of its never saves by itself. Taken on the player's next update (+743090).
+		void MapTravel(RE::TESObjectREFR* a_marker)
+		{
+			struct Move  // what +743E50 copies into the player (+650; SE +640)
+			{
+				void*               cell = nullptr;     // 00
+				void*               world = nullptr;    // 08
+				RE::NiPoint3        position;           // 10
+				RE::NiPoint3        angle;              // 1C
+				void*               then = nullptr;     // 28, called on arrival with the next
+				void*               thenArg = nullptr;  // 30
+				RE::ObjectRefHandle door;               // 38
+				RE::ObjectRefHandle marker;             // 3C
+				bool                placed = false;     // 40
+				bool                saves = true;       // 41
+				bool                queued = true;      // 42
+			};
+			static_assert(offsetof(Move, then) == 0x28 && offsetof(Move, marker) == 0x3C && offsetof(Move, queued) == 0x42);
+			Move move;
+			move.marker = a_marker->GetHandle();
+			using QueueFn = void (*)(RE::PlayerCharacter*, const Move*);
+			reinterpret_cast<QueueFn>(REL::RelocationID(39370, 40442).address())(RE::PlayerCharacter::GetSingleton(), &move);  // +743E50; SE +69D220
+		}
+
 		// The game's own fast travel to the offer's marker, once the game says fast travel is not taken by a scene.
 		void Go(std::uint32_t a_destination)
 		{
@@ -367,7 +394,7 @@ namespace TravelTogether
 			Began(player, queue, a_send);
 		}
 		wasQueued = queued;
-		if (pressed.exchange(false)) {
+		if (pressed.exchange(false) && !Menu::IsOpen()) {  // a letter typed in the chat is no follow
 			Follow(player);
 		}
 	}
@@ -420,25 +447,29 @@ namespace TravelTogether
 		if (a_args == "topics") {
 			return Topics();
 		}
-		if (a_args.starts_with("go")) {
-			// go <marker>: our player fast travels to a map marker by the game's own call, as a quest's script does (the
-			// map's fast travel queues the same move); said to the others as any trip of ours is
-			const auto rest = a_args.substr(2);
+		const bool byMap = a_args.starts_with("map");
+		if (byMap || a_args.starts_with("go")) {
+			// go <marker>: our player fast travels to a map marker by the game's own call, as a quest's script does; map <marker>:
+			// as off the world map, which saves first when "save on travel" is on (it asks nothing the map asks, such as enemies
+			// near). Said to the others as any trip of ours is.
+			const auto rest = a_args.substr(byMap ? 3 : 2);
 			const auto first = rest.find_first_not_of(' ');
 			const auto id = first == std::string_view::npos ? std::nullopt : FormsCommand::ParseHex(rest.substr(first));
 			const auto ref = id ? RE::TESForm::LookupByID<RE::TESObjectREFR>(*id) : nullptr;
 			if (!ref || !ref->extraList.GetByType<RE::ExtraMapMarker>()) {
-				return "error: usage: travel go <hex id of a map marker>";
+				return "error: usage: travel <go | map> <hex id of a map marker>";
 			}
 			if (!LocalPlayer::InWorld()) {
 				return "error: our player is not in the world";
 			}
-			if (!FastTravel(ref->GetFormID(), "travel to")) {
+			if (byMap) {
+				MapTravel(ref);
+			} else if (!FastTravel(ref->GetFormID(), "travel to")) {
 				return "error: Game.FastTravel could not be called (see the log)";
 			}
 			++goes;
-			logs::info("Travel: the developer channel has our player fast travel to {:08X}", ref->GetFormID());
-			return std::format("going to {:08X} (Game.FastTravel)", ref->GetFormID());
+			logs::info("Travel: the developer channel has our player fast travel to {:08X}{}", ref->GetFormID(), byMap ? " as off the map" : "");
+			return std::format("going to {:08X} ({})", ref->GetFormID(), byMap ? "as off the map" : "Game.FastTravel");
 		}
 		const auto offer = offers.Live(Clock::now());
 		std::string refusals;

@@ -119,6 +119,11 @@ namespace Redact
 	{
 		std::string out;
 		out.reserve(a_line.size());
+		const auto  setting = a_line.find("sPassword");
+		const auto  equals = setting == std::string_view::npos ? setting : a_line.find_first_not_of(" \t", setting + std::string_view{ "sPassword" }.size());
+		if (equals != std::string_view::npos && a_line[equals] == '=') {
+			return Scrub(a_line.substr(0, setting)) + "sPassword = (left out)";
+		}
 		std::size_t i = 0;
 		while (i < a_line.size()) {
 			if (!IsDigit(a_line[i])) {

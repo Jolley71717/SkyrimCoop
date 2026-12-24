@@ -3,14 +3,17 @@
 #include "FormTranslate.h"
 #include "QuestBook.h"
 #include "ServerFixture.h"
+#include "SourceTree.h"
 #include "game/QuestRules.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <functional>
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -351,7 +354,7 @@ TEST("quest book: everything kept comes back quest by quest in the order first r
 
 // ---- which quests are shared --------------------------------------------------------------------------------------
 
-TEST("quest rules: a quest is shared by its record's type; misc and untyped are each game's own")
+TEST("quest rules: a quest is shared by its record's type; machinery, in the misc tab or with no tab, is each game's own")
 {
 	using QuestRules::Class;
 	using QuestRules::Classify;
@@ -374,7 +377,101 @@ TEST("quest rules: the Story Manager's repeating jobs are radiant; one it starts
 	CHECK(Classify({ .type = 5, .event = 3, .flags = 0, .editorId = "CR01" }) == Class::kRadiant);  // a script event, again and again
 	CHECK(Classify({ .type = 8, .event = 2, .flags = QuestRules::FLAG_RUN_ONCE, .editorId = "Side01" }) == Class::kShared);
 	CHECK(Classify({ .type = 8, .event = -1, .flags = 0, .editorId = "Side02" }) == Class::kShared);
-	CHECK(Classify({ .type = 6, .event = 3, .flags = 0, .editorId = "Favor01" }) == Class::kMisc);  // the tab first
+	CHECK(Classify({ .type = 6, .event = 3, .flags = 0, .editorId = "Favor01" }) == Class::kMisc);  // no objective
+}
+
+TEST("quest rules: a story with no journal tab is shared by what it does, as the base game's and the Creations' are")
+{
+	using QuestRules::Class;
+	using QuestRules::Classify;
+	const auto untyped = [](std::int32_t a_event, std::uint16_t a_flags, bool a_objective, bool a_told) {
+		return QuestRules::Facts{ .type = 0, .event = a_event, .flags = a_flags, .editorId = "SomeStory", .objective = a_objective, .told = a_told };
+	};
+	CHECK(Classify(untyped(-1, 0x0011, true, true)) == Class::kShared);   // The Heart of Dibella: starts with the game, once
+	CHECK(Classify(untyped(-1, 0x0100, true, true)) == Class::kShared);   // Ghosts of the Tribunal
+	CHECK(Classify(untyped(0, 0x0100, true, true)) == Class::kShared);    // Ancestral Worship: once, for an event
+	CHECK(Classify(untyped(-1, 0x0000, true, true)) == Class::kShared);   // Forbidden Legend, the Fishing Creation: not marked once
+	CHECK(Classify(untyped(0, 0x0000, true, true)) == Class::kRadiant);   // A Scroll For Anska: for an event, again and again
+	CHECK(Classify(untyped(-1, 0x0100, true, false)) == Class::kUntyped);  // Yngol's Barrow: an objective, nothing told
+	CHECK(Classify(untyped(-1, 0x0100, false, true)) == Class::kUntyped);  // dialogue
+	CHECK(Classify(untyped(-1, 0x0019, true, true)) == Class::kUntyped);   // runs from the start and sets its stages again: a tracker
+	auto job = untyped(-1, 0x0000, true, true);  // the Fishing Creation's jobs: a script starts them, for another innkeeper each time
+	job.named = true;
+	CHECK(Classify(job) == Class::kRadiant);
+	job.flags = 0x0100;
+	CHECK(Classify(job) == Class::kShared);  // once: whoever it picked, it is the same everywhere from then on
+	CHECK(QuestRules::NamesAlias("Obtain a pygmy sunfish for <Alias=Alchemist> in <Alias=Town>"));
+	CHECK(QuestRules::NamesAlias("Talk to <alias.ShortName=Innkeeper>"));
+	CHECK(!QuestRules::NamesAlias("Obtain <Global=Total> pieces of firewood"));
+	CHECK(!QuestRules::NamesAlias(nullptr));
+	auto nameless = untyped(-1, 0x0100, true, true);
+	nameless.editorId.clear();
+	CHECK(Classify(nameless) == Class::kNoName);
+}
+
+TEST("quest rules: a quest's flags are its record's, not whether it runs now: its class is the same before, while and after")
+{
+	using namespace QuestRules;
+	constexpr std::uint16_t RUNS_NOW = 1 << 0;      // in the game, bit 0 (QuestFlag::kEnabled)
+	constexpr std::uint16_t STARTS = 1 << 4;        // and what the record's bit 0 says is bit 4
+	CHECK(RecordFlags(RUNS_NOW) == 0);
+	CHECK(RecordFlags(STARTS) == FLAG_STARTS_WITH_GAME);
+	CHECK(RecordFlags(STARTS | RUNS_NOW | FLAG_REPEATS_STAGES) == (FLAG_STARTS_WITH_GAME | FLAG_REPEATS_STAGES));
+	CHECK(RecordFlags(FLAG_RUN_ONCE | RUNS_NOW) == FLAG_RUN_ONCE);
+
+	const auto classOf = [](std::uint16_t a_live, bool a_named) {
+		return Classify({ .type = 0, .event = -1, .flags = RecordFlags(a_live), .editorId = "aModsQuest", .objective = true, .told = true, .named = a_named });
+	};
+	// one that keeps track of something: from the start of the game, its stages set again
+	CHECK(classOf(STARTS | FLAG_REPEATS_STAGES, false) == Class::kUntyped);
+	CHECK(classOf(STARTS | FLAG_REPEATS_STAGES | RUNS_NOW, false) == Class::kUntyped);
+	// a story that repeats its stages, run by a script
+	CHECK(classOf(FLAG_REPEATS_STAGES, false) == Class::kShared);
+	CHECK(classOf(FLAG_REPEATS_STAGES | RUNS_NOW, false) == Class::kShared);
+	// a job a script starts anew
+	CHECK(classOf(0, true) == Class::kRadiant);
+	CHECK(classOf(RUNS_NOW, true) == Class::kRadiant);
+}
+
+TEST("quest rules: a misc quest is shared by what it does; trackers and chance encounters are not")
+{
+	using QuestRules::Class;
+	using QuestRules::Classify;
+	const auto misc = [](std::int32_t a_event, std::uint16_t a_flags, bool a_told) {
+		return QuestRules::Facts{ .type = 6, .event = a_event, .flags = a_flags, .editorId = "SomeErrand", .objective = true, .told = a_told };
+	};
+	CHECK(Classify(misc(-1, 0x0100, false)) == Class::kShared);  // an errand, once
+	CHECK(Classify(misc(-1, 0x0000, false)) == Class::kShared);  // most of them are not marked to run once
+	CHECK(Classify(misc(3, 0x0100, false)) == Class::kShared);   // started once for an event
+	CHECK(Classify(misc(3, 0x0000, true)) == Class::kRadiant);   // a favour of the Story Manager's: the host's run
+	CHECK(Classify(misc(3, 0x0000, false)) == Class::kMisc);     // a chance encounter
+	CHECK(Classify(misc(-1, 0x0019, true)) == Class::kMisc);     // a tracker: who follows the player
+	auto errand = misc(-1, 0x0000, false);
+	errand.named = true;
+	CHECK(Classify(errand) == Class::kRadiant);  // it picks someone each time
+	errand.objective = false;
+	CHECK(Classify(errand) == Class::kMisc);
+	for (const auto name : { "DialogueFollower", "HousePurchase", "JailQuest", "byohhousebuilding" }) {
+		auto own = misc(-1, 0x0100, true);
+		own.editorId = name;
+		CHECK(Classify(own) == Class::kOwn);
+	}
+}
+
+TEST("quest rules: a quest that is not shared has a reason for the log, and one that is has none")
+{
+	using QuestRules::Facts;
+	using QuestRules::WhyNotShared;
+	CHECK(WhyNotShared(Facts{ .type = 0, .flags = 0x100, .editorId = "A", .objective = true, .told = true }).empty());
+	CHECK(WhyNotShared(Facts{ .type = 8, .editorId = "A" }).empty());
+	std::set<std::string_view> whys;
+	for (const auto& facts : { Facts{ .type = 0, .editorId = "A" }, Facts{ .type = 0, .editorId = "A", .objective = true },
+			 Facts{ .type = 0, .flags = 0x19, .editorId = "A", .objective = true, .told = true }, Facts{ .type = 6, .editorId = "A" }, Facts{ .type = 12, .editorId = "A" },
+			 Facts{ .type = 8 }, Facts{ .type = 1, .editorId = "MQ101" } }) {
+		CHECK(!WhyNotShared(facts).empty());
+		whys.insert(WhyNotShared(facts));
+	}
+	CHECK(whys.size() == std::size_t{ 7 });  // each its own
 }
 
 TEST("quest rules: the Helgen opening and a character's own life are each player's own, by editor ID in any case")
@@ -466,6 +563,7 @@ TEST("quest rules: the scan's stage rows are sorted as the lookup needs, each on
 	}
 	// the ones the scan found by their own fragment's MoveTo of the player, through the quest's script, and by the
 	// controls taken away; Sovngarde's return
+	CHECK(QuestRules::StageRuleOf(rows, "TG05", 50) == StageVerdict::kMoves);  // by a stage of another quest, TG05SP: Mercer's scene in the ruin
 	CHECK(QuestRules::StageRuleOf(rows, "TG05", 60) == StageVerdict::kMoves);
 	CHECK(QuestRules::StageRuleOf(rows, "DA09", 200) == StageVerdict::kMoves);
 	CHECK(QuestRules::StageRuleOf(rows, "MQ302", 60) == StageVerdict::kMoves);
@@ -649,6 +747,40 @@ TEST("quest rules: a dropped vision still owes Dragonrend's three words, and not
 	for (const auto& o : QuestRules::STAGE_OWED) {
 		CHECK(QuestRules::StageRuleOf(QuestRules::STAGE_RULES, o.editorId, o.stage) == QuestRules::StageVerdict::kMoves);  // only what can be dropped owes
 	}
+}
+
+TEST("quest rules: a story made here to its end gives what only its object gave, when a later quest needs it, once and to who has none")
+{
+	const auto blood = QuestRules::HandedBy(QuestRules::HANDED_THINGS, "dlc1vq05", Stage(1, 200));
+	REQUIRE(blood.size() == 1);
+	CHECK(blood[0].alias == 11);
+	CHECK(blood[0].needs == "DLC1VQ06");
+	CHECK(blood[0].until == 70);
+	CHECK(QuestRules::HandedBy(QuestRules::HANDED_THINGS, "DLC1VQ05", Stage(1, 140)).empty());  // its object still gives it
+	CHECK(QuestRules::HandedBy(QuestRules::HANDED_THINGS, "DLC1VQ05", Objective(1, 200, 3)).empty());
+	CHECK(QuestRules::HandedBy(QuestRules::HANDED_THINGS, "DLC1VQ05", Completed(1)).size() == 1);  // ended without its stage
+	CHECK(QuestRules::HandedBy(QuestRules::HANDED_THINGS, "DLC1VQ05", Failed(1)).size() == 1);
+	CHECK(QuestRules::HandedBy(QuestRules::HANDED_THINGS, "DLC1VQ07", Stage(1, 200)).empty());  // the bow: Harkon falls without it
+	const auto dragon = QuestRules::HandedBy(QuestRules::HANDED_THINGS, "DA04", Stage(1, 105));  // Septimus dead
+	REQUIRE(dragon.size() == 1);
+	CHECK(dragon[0].needs == "MQ206");
+	CHECK(dragon[0].until == 20);
+
+	CHECK(QuestRules::HandsOver({ .past = true }));
+	CHECK(!QuestRules::HandsOver({ .past = false }));                       // a friend ends it now
+	CHECK(!QuestRules::HandsOver({ .past = true, .needDone = true }));      // read here already
+	CHECK(!QuestRules::HandsOver({ .past = true, .sessionPast = true }));   // the session's word brings them past it
+	CHECK(!QuestRules::HandsOver({ .past = true, .has = true }));
+	CHECK(!QuestRules::HandsOver({ .past = true, .given = true }));         // DA04 105, then its 200
+}
+
+TEST("quest rules: a stand-in the game holds while a quest starts is never handed over, one of its kind is")
+{
+	using QuestRules::Hand;
+	using QuestRules::HandOf;
+	CHECK(HandOf(false, false) == Hand::kNothing);
+	CHECK(HandOf(true, false) == Hand::kThing);
+	CHECK(HandOf(true, true) == Hand::kKind);
 }
 
 TEST("quest rules: what is owed is paid for a stage never run here, dropped or passed, and for no other verdict")
@@ -957,7 +1089,7 @@ namespace
 		bool                                              completed = false;
 		std::map<std::uint32_t, QuestRules::StageEnding>  endings;  // by quest
 		bool                                              canMove = true;
-		bool                                              paused = false;
+		std::set<std::pair<std::uint32_t, std::uint16_t>> begins;
 
 		std::uint16_t Current(std::uint32_t a_quest) const
 		{
@@ -986,10 +1118,19 @@ namespace
 				if (moves.contains({ a_e.questId, a_e.index })) {
 					here.rule = QuestRules::StageVerdict::kMoves;
 				}
-				if (const auto it = endings.find(a_e.questId); it != endings.end() && it->second.end == a_e.index && !here.has && done.contains({ a_e.questId, it->second.begin })) {
-					here.ending = &it->second;
+				here.begins = begins.contains({ a_e.questId, a_e.index });
+				if (const auto it = endings.find(a_e.questId); it != endings.end() && a_e.index > it->second.end &&
+																 done.contains({ a_e.questId, it->second.begin }) && !done.contains({ a_e.questId, it->second.end })) {
+					here.scene = &it->second;
 					here.canMove = canMove;
-					here.paused = paused;
+				}
+				if (const auto it = endings.find(a_e.questId); it != endings.end() && it->second.end == a_e.index && !here.has) {
+					if (done.contains({ a_e.questId, it->second.begin })) {
+						here.ending = &it->second;
+						here.canMove = canMove;
+					} else {
+						here.notBegun = it->second.onlyBegun;
+					}
 				}
 			} else if (a_e.kind == QuestEntry::kObjective) {
 				const auto it = objectives.find(a_e.index);
@@ -1193,14 +1334,21 @@ TEST("quest endings: each ends a scene the player is held in, both its stages ro
 		CHECK(QuestRules::StageRuleOf(QuestRules::STAGE_RULES, e.editorId, e.end) == QuestRules::StageVerdict::kMoves);
 		CHECK(QuestRules::EndingOf(e.editorId, e.end) == &e);
 		CHECK(QuestRules::EndingOf(e.editorId, e.begin) == nullptr);
+		CHECK(QuestRules::BeginsScene(e.editorId, e.begin, QuestRules::StageEffect::kMove, false));
+		CHECK(!QuestRules::BeginsScene(e.editorId, e.end, QuestRules::StageEffect::kMove, false));
 	}
+	CHECK(QuestRules::EndingOf("TG05", 60)->quiet > std::chrono::seconds{ 165 });  // its scene has no stage of TG05
+	CHECK(QuestRules::BeginsScene("TG08A", 55, QuestRules::StageEffect::kControls, false));
+	CHECK(!QuestRules::BeginsScene("DA14", 200, QuestRules::StageEffect::kMove, false));  // "come with me": a late friend is brought along
+	CHECK(QuestRules::EndingOf("TG05", 60)->onlyBegun);  // the box in the ruin sets 50 whatever stage the quest is at
+	CHECK(!QuestRules::BeginsScene("MQ301", 10, QuestRules::StageEffect::kScreen, true));  // a later stage would start the quest and run it
 	CHECK(QuestRules::EndingOf("mq305", 260) != nullptr);
 	CHECK(QuestRules::EndingOf("MQ201", 100) == nullptr);  // takes all the player carries
 }
 
 TEST("quest maker: what ends a scene our player was put in here is made at last, a far friend's, a friend's who left, the session's past")
 {
-	using QuestRules::ENDING_QUIET;
+	constexpr auto ENDING_QUIET = QuestRules::StageEnding{}.quiet;
 	using QuestRules::Verdict;
 	const auto held = [] {
 		FakeGame game;
@@ -1228,14 +1376,46 @@ TEST("quest maker: what ends a scene our player was put in here is made at last,
 		CHECK(step->want.entry == Stage(0x10, 60));
 	}
 
-	// A friend near: at once, as ever.
+	// A friend near, our player free to move: once our own scene had the time to take the controls.
 	QuestRules::Maker near;
 	auto              with = held();
 	with.near.insert(2);
+	with.canMove = true;
 	near.Add(Stage(0x10, 60), 2, T0);
-	auto step = near.Next(T0, with.Looker());
+	CHECK(!near.Next(T0, with.Looker()));
+	CHECK(!near.Next(T0 + QuestRules::ENDING_SETTLE - 1ms, with.Looker()));
+	auto step = near.Next(T0 + QuestRules::ENDING_SETTLE, with.Looker());
 	REQUIRE(step);
 	CHECK(step->verdict == Verdict::kMake);
+
+	// ... and it takes them in that time: not in the middle of it.
+	QuestRules::Maker just;
+	just.Add(Stage(0x10, 60), 2, T0);
+	CHECK(!just.Next(T0, with.Looker()));
+	with.canMove = false;
+	CHECK(!just.Next(T0 + QuestRules::ENDING_SETTLE, with.Looker()));
+	CHECK(!just.Next(T0 + ENDING_QUIET - 1ms, with.Looker()));
+	// ... and never gives them back: made at last, the friend near too.
+	step = just.Next(T0 + ENDING_QUIET, with.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kMake);
+	CHECK(step->release == QuestRules::Maker::Release::kEnds);
+
+	// A friend near whose scene began before ours: not in the middle of ours, which ends itself; its later stages wait.
+	QuestRules::Maker behind;
+	with.canMove = false;
+	behind.Add(Stage(0x10, 60), 2, T0, true);
+	behind.Add(Stage(0x10, 70), 2, T0, true);
+	CHECK(!behind.Next(T0, with.Looker()));
+	CHECK(!behind.Next(T0 + 20s, with.Looker()));
+	with.done.insert({ 0x10, 60 });  // our own scene's end
+	step = behind.Next(T0 + 21s, with.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kHas);
+	step = behind.Next(T0 + 22s, with.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kMake);
+	CHECK(step->want.entry == Stage(0x10, 70));
 
 	// Never begun here: given up as ever, the past at once.
 	auto never = held();
@@ -1256,7 +1436,7 @@ TEST("quest maker: what ends a scene our player was put in here is made at last,
 
 TEST("quest maker: a scene still on here is not cut short by the stage that ends it, and a player who can move is not moved")
 {
-	using QuestRules::ENDING_QUIET;
+	constexpr auto ENDING_QUIET = QuestRules::StageEnding{}.quiet;
 	using QuestRules::Verdict;
 	FakeGame game;
 	game.moves = { { 0x10, 50 }, { 0x10, 60 } };
@@ -1272,11 +1452,9 @@ TEST("quest maker: a scene still on here is not cut short by the stage that ends
 	CHECK(!maker.Next(T0 + ENDING_QUIET, game.Looker()));
 	CHECK(!maker.Next(T0 + 2 * ENDING_QUIET - 1ms, game.Looker()));
 	// a pause is no time of the scene's
-	game.paused = true;
-	CHECK(!maker.Next(T0 + 2 * ENDING_QUIET, game.Looker()));
-	game.paused = false;
-	CHECK(!maker.Next(T0 + 3 * ENDING_QUIET - 1ms, game.Looker()));
-	auto step = maker.Next(T0 + 3 * ENDING_QUIET, game.Looker());
+	maker.NotPlayed(300s, T0 + 2 * ENDING_QUIET + 300s - 1ms);
+	CHECK(!maker.Next(T0 + 2 * ENDING_QUIET + 300s - 1ms, game.Looker()));
+	auto step = maker.Next(T0 + 2 * ENDING_QUIET + 300s, game.Looker());
 	REQUIRE(step);
 	CHECK(step->verdict == Verdict::kMake);
 
@@ -1298,6 +1476,235 @@ TEST("quest maker: a scene still on here is not cut short by the stage that ends
 	step = free.Next(T0 + ENDING_QUIET, game.Looker());
 	REQUIRE(step);
 	CHECK(step->verdict == Verdict::kFarPast);
+	CHECK(step->release == QuestRules::Maker::Release::kWaited);
+}
+
+TEST("quest maker: a scene's own quiet counts, and one that may still begin here is not ended for a player who never began it")
+{
+	using QuestRules::Verdict;
+	FakeGame game;
+	game.moves = { { 0x10, 50 }, { 0x10, 60 } };
+	game.endings[0x10] = { "", 50, 60, 240s, true };
+	game.done.insert({ 0x10, 50 });
+	game.canMove = false;
+	QuestRules::Maker slow;
+	slow.Add(Stage(0x10, 60), 2, T0);
+	CHECK(!slow.Next(T0, game.Looker()));
+	CHECK(!slow.Next(T0 + 240s - 1ms, game.Looker()));
+	auto step = slow.Next(T0 + 240s, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kMake);
+
+	game.done.clear();
+	game.started.insert(0x10);
+	game.canMove = true;
+	game.near.insert(2);
+	QuestRules::Maker with;
+	with.Add(Stage(0x10, 60), 2, T0, true);
+	with.Add(Stage(0x10, 70), 2, T0, true);
+	step = with.Next(T0, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kFarPast);
+	CHECK(step->release == QuestRules::Maker::Release::kNotBegun);
+	step = with.Next(T0 + 1s, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kMake);
+	CHECK(step->want.entry == Stage(0x10, 70));
+	// one that never begins again is made for who is near, begun here or not
+	game.endings[0x10].onlyBegun = false;
+	QuestRules::Maker other;
+	other.Add(Stage(0x10, 60), 2, T0, true);
+	step = other.Next(T0, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kMake);
+}
+
+TEST("quest maker: a stage that begins a scene is made with the friend near as they do it, or not at all")
+{
+	using QuestRules::Verdict;
+	FakeGame game;
+	game.started.insert(0x10);
+	game.moves = { { 0x10, 50 } };
+	game.begins = game.moves;
+	QuestRules::Maker far;
+	far.Add(Stage(0x10, 50), 2, T0);
+	far.Add(Stage(0x10, 70), 2, T0);
+	auto step = far.Next(T0, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kFarPast);
+	CHECK(step->release == QuestRules::Maker::Release::kBegins);
+	game.near.insert(2);  // they come up a moment later: not made any more
+	step = far.Next(T0 + 1s, game.Looker());
+	REQUIRE(step);
+	CHECK(step->want.entry == Stage(0x10, 70));
+
+	// near as they did it
+	game.near.clear();
+	QuestRules::Maker with;
+	with.Add(Stage(0x10, 50), 2, T0, true);
+	step = with.Next(T0, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kMake);
+}
+
+TEST("quest play time: a pause, a load and a window put aside are none of it, a slow frame is")
+{
+	QuestRules::PlayTime play;
+	CHECK(play.Frame(T0, false) == 0s);
+	CHECK(play.Frame(T0 + 16ms, false) == 0s);
+	CHECK(play.Frame(T0 + 1016ms, false) == 0s);         // a slow frame
+	CHECK(play.Frame(T0 + 1116ms, true) == 100ms);       // a menu that pauses
+	CHECK(play.Frame(T0 + 61116ms, true) == 60s);        // ... and a load begun in it
+	CHECK(play.Frame(T0 + 91116ms, false) == 28s);       // no frames for 30 s, two of them counted
+	CHECK(play.Frame(T0 + 91132ms, false) == 0s);
+}
+
+TEST("quest near friends: a word that comes in a load, or after it, finds who was near before it")
+{
+	const auto near = [](std::uint32_t a_id) { return a_id == 2; };
+	const auto with = [&] {
+		QuestRules::NearFriends friends;
+		friends.Join(2);
+		friends.Join(3);
+		friends.Count(T0, false);
+		friends.See(near);
+		return friends;
+	};
+	// read near, a load, their word 6 s into it, our first frame after 8 s
+	auto friends = with();
+	CHECK(friends.Lately(2));
+	CHECK(!friends.Lately(3));                                   // never near
+	CHECK(friends.Count(T0 + 6s, true) == 6s);                   // the word
+	CHECK(friends.Lately(2));
+	CHECK(friends.Count(T0 + 8s, true) == 2s);                   // the last of the load
+	CHECK(friends.Count(T0 + 8016ms, false) == 0s);              // the first frame
+	CHECK(friends.Lately(2));
+	CHECK(friends.Count(T0 + 10s, false) == 0s);
+	CHECK(friends.Count(T0 + 12s, false) == 0s);
+	CHECK(friends.Lately(2));                                    // 4 s of play
+	friends.Count(T0 + 13900ms, false);
+	CHECK(!friends.Lately(2));                                   // more than 5
+	// no frame at all for a while, and the word in the first one after
+	friends = with();
+	CHECK(friends.Count(T0 + 30s, false) == 28s);
+	CHECK(friends.Lately(2));
+	// the word judged with the load not counted
+	friends = with();
+	CHECK(friends.Lately(2));
+	friends.Leave(2);
+	CHECK(!friends.Lately(2));
+	// another session: the time between is no play of it
+	friends.Clear();
+	CHECK(friends.Count(T0 + 600s, false) == 0s);
+	CHECK(!friends.Lately(2));
+}
+
+TEST("quest maker: a word heard in a load is not moved on past now")
+{
+	FakeGame game;
+	game.moves = { { 0x10, 50 } };
+	QuestRules::Maker maker;
+	maker.Add(Stage(0x10, 50), 2, T0 + 6s);
+	maker.NotPlayed(8s, T0 + 8s);  // the whole load, heard near its end
+	CHECK(!maker.Next(T0 + 8s, game.Looker()));
+	CHECK(!maker.Next(T0 + 8s + QuestRules::FAR_WAIT - 1ms, game.Looker()));
+	const auto step = maker.Next(T0 + 8s + QuestRules::FAR_WAIT, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == QuestRules::Verdict::kFarPast);
+}
+
+TEST("quest maker: a quest's later stages wait for our player's own scene in it to end, as long as the scene's end would")
+{
+	using QuestRules::Verdict;
+	FakeGame game;
+	game.moves = { { 0x10, 50 }, { 0x10, 60 } };
+	game.endings[0x10] = { "", 50, 60, 240s, true };
+	game.done.insert({ 0x10, 50 });
+	game.canMove = false;
+	game.near.insert(2);
+	QuestRules::Maker maker;
+	maker.Add(Stage(0x10, 200), 2, T0, true);
+	maker.Add(Stage(0x20, 10), 2, T0, true);  // another quest goes on
+	auto step = maker.Next(T0, game.Looker());
+	REQUIRE(step);
+	CHECK(step->want.entry == Stage(0x20, 10));
+	const auto held = maker.TakeHeld();
+	REQUIRE(held.size() == 1);
+	CHECK(held[0].behind);
+	CHECK(!maker.Next(T0 + 100s, game.Looker()));
+	game.done.insert({ 0x10, 60 });  // the scene's own end
+	game.canMove = true;
+	step = maker.Next(T0 + 165s, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kMake);
+	CHECK(step->want.entry == Stage(0x10, 200));
+
+	// a scene that never ends holds it no longer than that; one our player can move in does not
+	game.done.erase({ 0x10, 60 });
+	game.canMove = false;
+	QuestRules::Maker stuck;
+	stuck.Add(Stage(0x10, 200), 2, T0);
+	CHECK(!stuck.Next(T0, game.Looker()));
+	CHECK(!stuck.Next(T0 + 240s - 1ms, game.Looker()));
+	step = stuck.Next(T0 + 240s, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kMake);
+	game.canMove = true;
+	QuestRules::Maker free;
+	free.Add(Stage(0x10, 200), 2, T0);
+	step = free.Next(T0, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kMake);
+}
+
+TEST("quests: a script does not set off again a quest that is over here, for the stage that was left out")
+{
+	// "Speaking With Silence", brought to its end by a friend's word without the scene in the ruin (50): the box there sets it yet
+	const auto over = [](std::string_view a_name, std::uint16_t a_stage, const QuestRules::EndedQuest& a_quest) { return QuestRules::SetsOffAgain(QuestRules::STAGE_RULES, a_name, a_stage, a_quest); };
+	const QuestRules::EndedQuest ended{ .shared = true, .runs = false, .ended = true, .current = 200, .stageDone = false };
+	CHECK(over("TG05", 50, ended));
+	CHECK(over("tg05", 60, ended));
+	auto other = ended;
+	other.runs = true;  // still on: its own scene is the player's
+	CHECK(!over("TG05", 50, other));
+	other = ended;
+	other.ended = false;  // never begun, or stopped part way: a script may start it
+	CHECK(!over("TG05", 50, other));
+	other = ended;
+	other.stageDone = true;  // played here: the game's own business
+	CHECK(!over("TG05", 50, other));
+	other = ended;
+	other.shared = false;  // a job that comes again
+	CHECK(!over("TG05", 50, other));
+	other = ended;
+	other.current = 50;  // ended at that very stage or before it: not left out below the end
+	CHECK(!over("TG05", 50, other));
+	CHECK(!over("TG05", 45, ended));  // no row: it was made here, or is of a branch not taken
+}
+
+TEST("quest endings: the scene a player may be in is the one begun and not ended here")
+{
+	const auto on = [](std::set<std::uint16_t> a_done) { return QuestRules::SceneOn("tg05", [&](std::uint16_t a_s) { return a_done.contains(a_s); }); };
+	CHECK(on({}) == nullptr);
+	CHECK(on({ 45 }) == nullptr);
+	CHECK(on({ 45, 50 }) == QuestRules::EndingOf("TG05", 60));
+	CHECK(on({ 50, 60 }) == nullptr);
+	CHECK(QuestRules::SceneOn("MQ101", [](std::uint16_t) { return true; }) == nullptr);
+}
+
+TEST("quest maker: a minute in a menu does not give up a stage held for a far friend")
+{
+	FakeGame game;
+	game.moves = { { 0x10, 50 } };
+	QuestRules::Maker maker;
+	maker.Add(Stage(0x10, 50), 2, T0);
+	CHECK(!maker.Next(T0, game.Looker()));
+	maker.NotPlayed(90s, T0 + 90s);
+	CHECK(!maker.Next(T0 + 90s, game.Looker()));  // they had no time to come near
+	CHECK(!maker.Next(T0 + 90s + QuestRules::FAR_WAIT - 1ms, game.Looker()));
+	const auto step = maker.Next(T0 + 90s + QuestRules::FAR_WAIT, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == QuestRules::Verdict::kFarPast);
 	CHECK(step->release == QuestRules::Maker::Release::kWaited);
 }
 
@@ -2197,9 +2604,8 @@ TEST("quest audit: the hand list of each player's own quests and the stage rows 
 		}
 		const auto it = byName(own.editorId);
 		REQUIRE(it != audit.end());
-		// Never shared: by the list when it has a journal tab the game shares, else as misc (marriage, adoption) or untyped.
 		CHECK(it->verdict == QuestRules::AuditVerdict::kNotShared);
-		CHECK((it->why == QuestRules::AuditWhy::kOwnList && it->type != 0) || it->why == QuestRules::AuditWhy::kMisc || it->why == QuestRules::AuditWhy::kUntyped);
+		CHECK(it->why == QuestRules::AuditWhy::kOwnList);
 	}
 	for (const auto& row : audit) {
 		if (row.why == QuestRules::AuditWhy::kOwnList) {
@@ -2222,6 +2628,13 @@ TEST("quest audit: the hand list of each player's own quests and the stage rows 
 	const auto siege = byName("CWSiege");
 	REQUIRE(siege != audit.end());
 	CHECK(siege->why == QuestRules::AuditWhy::kHostRun);
+	// Whole stories filed under no tab: the temples of Dibella, Mara and Kynareth, and Forbidden Legend.
+	for (const auto name : { "T01", "t02", "T03", "dunGauldursonQST" }) {
+		const auto story = byName(name);
+		REQUIRE(story != audit.end());
+		CHECK(story->type == 0);
+		CHECK(story->verdict == QuestRules::AuditVerdict::kShared);
+	}
 	const auto mq206 = byName("MQ206");
 	REQUIRE(mq206 != audit.end());
 	CHECK(mq206->why == QuestRules::AuditWhy::kNearStages);
@@ -2273,13 +2686,14 @@ TEST("quests: the end of a quest that went off is said once, and a base's own en
 TEST("quest audit: a game's own judgement against the audit is the same, apart, missing, or not the base game's")
 {
 	using QuestRules::AuditCheck;
+	using QuestRules::AuditTold;
 	using QuestRules::AuditVerdict;
 	using QuestRules::AuditWhy;
 	using QuestRules::Class;
 	const std::array<QuestRules::AuditRow, 3> audit{ {
-		{ 0x00000100, "A", 8, false, 0, AuditVerdict::kShared, AuditWhy::kWhole },
-		{ 0x00000200, "B", 8, false, 2, AuditVerdict::kLimited, AuditWhy::kNearStages },
-		{ 0x02000300, "C", 6, false, 0, AuditVerdict::kNotShared, AuditWhy::kMisc },
+		{ 0x00000100, "A", 8, false, 0, AuditTold::kTold, false, 0, AuditVerdict::kShared, AuditWhy::kWhole },
+		{ 0x00000200, "B", 8, false, 0, AuditTold::kTold, false, 2, AuditVerdict::kLimited, AuditWhy::kNearStages },
+		{ 0x02000300, "C", 6, false, 0, AuditTold::kObjective, false, 0, AuditVerdict::kNotShared, AuditWhy::kMisc },
 	} };
 	CHECK(QuestRules::AuditOf(audit, 0x00000200) == &audit[1]);
 	CHECK(!QuestRules::AuditOf(audit, 0x00000201));
@@ -2291,4 +2705,331 @@ TEST("quest audit: a game's own judgement against the audit is the same, apart, 
 	CHECK(QuestRules::CheckAudit(audit, 0x04000999, Class::kShared, 0) == AuditCheck::kMissing);
 	CHECK(QuestRules::CheckAudit(audit, 0x05000100, Class::kShared, 0) == AuditCheck::kNotAudited);  // a mod's or the Creation Club's
 	CHECK(QuestRules::CheckAudit(audit, 0xFE000100, Class::kShared, 0) == AuditCheck::kNotAudited);
+}
+
+TEST("quest story: the stories' own quests, by tab and name; never a side quest filed under them")
+{
+	CHECK(QuestRules::StoryQuest(1, "MQ102"));
+	CHECK(QuestRules::StoryQuest(1, "mq105Ustengrav"));
+	CHECK(QuestRules::StoryQuest(10, "DLC1VQ05"));
+	CHECK(QuestRules::StoryQuest(11, "DLC2MQ02"));
+	CHECK(!QuestRules::StoryQuest(1, "MQPaarthurnax"));
+	CHECK(!QuestRules::StoryQuest(1, "dunPinewatchQST"));
+	CHECK(!QuestRules::StoryQuest(1, "MQ"));
+	CHECK(!QuestRules::StoryQuest(8, "MQ102"));
+	CHECK(!QuestRules::StoryQuest(10, "DLC1VampireBaseIntro"));
+	CHECK(!QuestRules::StoryQuest(11, "DLC1VQ05"));
+}
+
+TEST("quest maker: a quest our player had begun is caught up by the stages they lack alone, so nothing is given twice")
+{
+	FakeGame game;
+	game.done = { { 0x10, 10 }, { 0x10, 30 } };  // begun and played here by themselves, 20 passed by
+	std::map<std::uint16_t, int> given;          // how often each stage's fragment ran for the session here
+	auto                         now = T0;
+	const auto join = [&] {
+		QuestRules::Maker maker;  // a join, a rejoin and a load begin with an empty one, and hear the past anew
+		for (const std::uint16_t stage : { 10, 20, 30, 40, 50 }) {
+			maker.Add(Stage(0x10, stage), 0, now);
+		}
+		maker.Add({ 0x10, QuestEntry::kCompleted, 0, 0 }, 0, now);
+		for (int i = 0; i < 200; ++i) {
+			now += 1s;
+			if (const auto step = maker.Next(now, game.Looker()); step && step->verdict == QuestRules::Verdict::kMake) {
+				if (step->want.entry.kind == QuestEntry::kStage) {
+					++given[step->want.entry.index];
+				}
+				game.Made(step->want.entry);
+				if (step->want.entry.kind == QuestEntry::kStage) {
+					maker.Done(0x10, step->want.entry.index, now);
+				}
+			}
+		}
+		CHECK(maker.Idle());
+	};
+	const auto before = game;
+	join();
+	CHECK(game.completed);
+	CHECK(given == (std::map<std::uint16_t, int>{ { 40, 1 }, { 50, 1 } }));
+	join();  // the same world again
+	CHECK(given == (std::map<std::uint16_t, int>{ { 40, 1 }, { 50, 1 } }));
+
+	// A save from before the join: what 40 and 50 gave is not in it, and they are made in it once.
+	game = before;
+	given.clear();
+	join();
+	CHECK(given == (std::map<std::uint16_t, int>{ { 40, 1 }, { 50, 1 } }));
+
+	// A save from half way: 40 is done in it, with what it gave.
+	game = before;
+	game.done.insert({ 0x10, 40 });
+	given.clear();
+	join();
+	CHECK(given == (std::map<std::uint16_t, int>{ { 50, 1 } }));
+}
+
+TEST("quest story: a quest caught up that our player never began keeps its gifts out after a second join and a load too")
+{
+	QuestRules::CaughtUp caught;
+	CHECK(!caught.Withholds(0x10, 0));  // begun by themselves: its gifts are theirs
+	caught.Started(0x10, 9, "MG05", false);  // a guild's quest they joined themselves, its past put aside until then
+	caught.Started(0x10, 8, "DA01", false);
+	caught.Started(0x10, 1, "MQPaarthurnax", false);
+	CHECK(!caught.Withholds(0x10, 0));
+	caught.Started(0x10, 1, "MQ104", false);
+	CHECK(caught.Withholds(0x10, 0));
+	CHECK(!caught.Withholds(0x10, 2));  // done with a friend now: as for everyone
+	CHECK(!caught.Withholds(0x20, 0));
+	caught.Started(0x30, 10, "DLC1VQElder", true);  // begun by the story itself: the scrolls are no more given than its own items
+	CHECK(caught.Withholds(0x30, 0));
+	QuestRules::CaughtUp loaded;
+	loaded.Load(caught.Rows());
+	CHECK(loaded.Withholds(0x10, 0));
+	CHECK(loaded.Withholds(0x30, 0));
+	loaded.Load({});  // a save from before it
+	CHECK(!loaded.Withholds(0x10, 0));
+}
+
+TEST("quest story: what the session has finished is begun one quest at a time, in the stories' order, once all is quiet")
+{
+	using Starter = QuestRules::StoryStarter;
+	Starter                    starter;
+	std::vector<Starter::Aside> aside{ { 5, 10, "DLC1VQ01" }, { 1, 1, "MQ104" }, { 2, 1, "MQ103" }, { 3, 8, "MS11" }, { 4, 1, "MQPaarthurnax" } };
+	CHECK(!starter.Next(false, aside, T0));
+	CHECK(!starter.Next(true, aside, T0 + 1s));
+	CHECK(!starter.Next(true, aside, T0 + 5s));
+	CHECK(!starter.Next(false, aside, T0 + 6s));  // something came: quiet anew
+	CHECK(!starter.Next(true, aside, T0 + 12s));
+	CHECK(starter.Next(true, aside, T0 + 22s) == std::optional{ 2u });
+	CHECK(starter.Begun(2));
+	CHECK(!starter.Begun(1));
+	aside.erase(aside.begin() + 2);
+	CHECK(!starter.Next(true, aside, T0 + 23s));  // one at a time
+	CHECK(starter.Next(true, aside, T0 + 33s) == std::optional{ 1u });
+	aside.erase(aside.begin() + 1);
+	CHECK(!starter.Next(true, aside, T0 + 34s));
+	CHECK(starter.Next(true, aside, T0 + 44s) == std::optional{ 5u });
+	CHECK(!starter.Next(true, aside, T0 + 55s));
+	CHECK(!starter.Next(true, aside, T0 + 5min));  // the rest are not of a story, or begun once
+	CHECK(starter.Count() == 3);
+
+	// Put aside no more once begun: its past is made.
+	QuestRules::Here here{ .exists = true, .cls = QuestRules::Class::kShared, .sessionEnded = true };
+	CHECK(QuestRules::Judge(Stage(0x10, 10), 0, here) == QuestRules::Verdict::kParked);
+	here.caughtUp = true;
+	CHECK(QuestRules::Judge(Stage(0x10, 10), 0, here) == QuestRules::Verdict::kMake);
+}
+
+TEST("quest opening: held from the first look in it, out only after five seconds without a break, and never held outside it")
+{
+	using Gate = QuestRules::OpeningGate;
+	const auto at = [](int a_ms) { return std::chrono::steady_clock::time_point{} + std::chrono::hours{ 1 } + std::chrono::milliseconds{ a_ms }; };
+	Gate gate;
+	CHECK(gate.See(false, at(0)) == Gate::Step::kNone);
+	CHECK(!gate.Holds());  // a character long out of Helgen waits for nothing
+	CHECK(gate.See(true, at(100)) == Gate::Step::kIn);
+	CHECK(gate.See(true, at(200)) == Gate::Step::kNone);
+	CHECK(gate.Holds());
+	CHECK(gate.See(false, at(1000)) == Gate::Step::kNone);  // between two scenes
+	CHECK(gate.Holds());
+	CHECK(gate.See(true, at(4000)) == Gate::Step::kNone);
+	CHECK(gate.See(false, at(8900)) == Gate::Step::kNone);  // counted from the last time in it
+	CHECK(gate.Holds());
+	CHECK(gate.See(false, at(9000)) == Gate::Step::kOut);  // said once
+	CHECK(!gate.Holds());
+	CHECK(gate.See(false, at(9100)) == Gate::Step::kNone);
+	CHECK(gate.See(true, at(9200)) == Gate::Step::kIn);  // a save of the opening loaded after
+	gate.Clear();
+	CHECK(!gate.Holds());
+}
+
+TEST("quests: a quest that becomes the session's while it is on has its own past, and the others keep theirs")
+{
+	QuestRules::View  view;
+	QuestRules::Apart apart;
+	const auto        old = Objective(0x40, 10, 3, 20);
+	const auto        late = Objective(0x50, 10, 1, 5);
+	view.Rebase(std::vector<QuestEntry>{ old });
+	apart.Rebase(std::vector<std::pair<std::uint32_t, std::uint16_t>>{ { 0x40, 20 } }, T0);
+	view.AddBase(std::vector<QuestEntry>{ late });
+	apart.Add(std::vector<std::pair<std::uint32_t, std::uint16_t>>{ { 0x50, 5 }, { 0x51, 0 } }, T0 + 1min);
+	CHECK(!view.Offer(late));
+	CHECK(!view.Offer(old));
+	CHECK(view.Offer(Objective(0x50, 10, 3, 6)));  // what moves on from it
+	CHECK(apart.StageOf(0x40) == 20);
+	CHECK(apart.StageOf(0x50) == 5);
+	CHECK(apart.StageOf(0x51) == 0);
+	CHECK(apart.Judge(0x50, view, T0 + 1min + 1s) == QuestRules::Apart::Say::kWait);  // the session's word on it comes yet
+	view.Heard(Stage(0x50, 5), false);
+	CHECK(apart.Judge(0x50, view, T0 + 1min + 1s) == QuestRules::Apart::Say::kReport);
+}
+
+TEST("quests: the host makes nothing of the others' until its reset is back, but after a new game started together it has none to wait for")
+{
+	using QuestRules::AwaitsReset;
+	using QuestRules::ResetDue;
+	CHECK(ResetDue(true, true, false));
+	CHECK(AwaitsReset(true, true, false, 0));
+	CHECK(!ResetDue(true, false, false));       // sent...
+	CHECK(AwaitsReset(true, false, false, 1));  // ... and not back
+	CHECK(!AwaitsReset(true, false, false, 0));
+	CHECK(!ResetDue(true, true, true));  // the session's list and quests come with the answer that lets it in: they are of this world
+	CHECK(!AwaitsReset(true, true, true, 0));
+	CHECK(AwaitsReset(true, true, true, 1));
+	CHECK(!ResetDue(false, true, false));  // a friend's game
+	CHECK(!AwaitsReset(false, true, false, 1));
+}
+
+// The rule above where the game's side asks it (src/game/QuestSync.cpp, src/net/Session.cpp). That code runs only in the game,
+// so this reads it; it does not run it.
+TEST("quests: a host out of the opening last makes nothing of the others' until its own reset is back, then does; out into the new game started together, at once")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](std::string_view a_file) {
+		auto code = SourceTree::WithoutComments(SourceTree::Read(*root / a_file));
+		std::erase_if(code, [](char a_c) { return std::isspace(static_cast<unsigned char>(a_c)) != 0; });
+		return code;
+	};
+	// What stands between a_from and the first a_to after it; a_from stands there once.
+	const auto part = [](const std::string& a_code, std::string_view a_from, std::string_view a_to) {
+		const auto from = a_code.find(a_from);
+		REQUIRE(from != std::string::npos);
+		REQUIRE(a_code.find(a_from, from + 1) == std::string::npos);
+		const auto to = a_code.find(a_to, from);
+		REQUIRE(to != std::string::npos);
+		return a_code.substr(from, to - from);
+	};
+	const auto sync = read("src/game/QuestSync.cpp");
+	const auto session = read("src/net/Session.cpp");
+
+	// Out of its opening, the host comes in with its world to say; it adds it to the session's only when both began together.
+	const auto out = part(session, "voidHeardApart(", "NamesApart()");
+	CHECK(out.contains("constbooljoins=NewGame::PlayedTogether();"));
+	CHECK(out.contains("EnterWorld(joins);"));
+	CHECK(read("src/game/NewGame.cpp").contains("boolPlayedTogether(){returnOpeningRules::JoinsSession(watch,together);}"));
+	CHECK(session.contains("QuestSync::Welcomed(playerId,playerId==hostId,a_joins);"));
+	const auto welcomed = part(sync, "voidWelcomed(std::uint32_ta_playerId,boola_host,boola_joins){", "rebase=true;");
+	CHECK(welcomed.contains("host=a_host;"));
+	CHECK(welcomed.contains("sayWorld=a_host;addsWorld=a_joins;resetsOut=0;"));
+
+	// Until then a word of another player is dropped, before anything is made or noted of it.
+	CHECK(sync.contains("boolAwaitsReset(){returnQuestRules::AwaitsReset(host,sayWorld,addsWorld,resetsOut);}"));
+	const auto heard = part(sync, "voidHeard(constProtocol::QuestBatch&a_batch){", "voidPlayerJoined(");
+	CHECK(heard.contains("constboolours=a_batch.playerId!=0&&a_batch.playerId==ourId;"));
+	const auto waits = heard.find("if(!ours&&AwaitsReset()){");
+	const auto drops = heard.find("counts.beforeReset+=a_batch.entries.size();return;}", waits);
+	const auto notes = heard.find("view.Heard(entry,ours)");
+	const auto makes = heard.find("maker.Add(entry,a_batch.playerId,now,nearAtStep);");
+	REQUIRE((waits != std::string::npos && drops != std::string::npos && notes != std::string::npos && makes != std::string::npos));
+	CHECK((waits < drops && drops < notes && notes < makes));
+
+	// Its reset goes out and is counted, none for a new game started together, and the wait ends as it comes back.
+	CHECK(sync.contains("if(std::exchange(sayWorld,false)){if(!addsWorld){a_send(Protocol::Encode(Protocol::QuestReset{},false));++resetsOut;resetSentAt=now;}"));
+	CHECK(sync.contains("voidResetEchoed(){if(resetsOut!=0&&--resetsOut==0&&!sayWorld){worldChanged=false;}}"));
+	const auto reset = part(session, "caseProtocol::MessageType::kQuestReset:", "break;");
+	CHECK(reset.contains("if(msg->playerId!=playerId){QuestSync::HostReset(msg->playerId);"));
+	CHECK(reset.contains("}else{WorldObjects::HostReset();QuestSync::ResetEchoed();}"));
+}
+
+// After a load the session's messages are read before the reset goes out (Session::Frame), so what others sent meanwhile is read
+// while it is only due. Read in the source, as above.
+TEST("quests: a friend's reward or quest start read before the host's reset has gone out is of the world before, as their stages are")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](std::string_view a_file) {
+		auto code = SourceTree::WithoutComments(SourceTree::Read(*root / a_file));
+		std::erase_if(code, [](char a_c) { return std::isspace(static_cast<unsigned char>(a_c)) != 0; });
+		return code;
+	};
+	const auto sync = read("src/game/QuestSync.cpp");
+	CHECK(sync.contains("boolHearsOthers(){return!QuestRules::OfAWorldGone(AwaitsReset(),worldChanged);}"));
+	CHECK(sync.contains("voidHeardFriendRun(constProtocol::QuestRun&a_run){if(!host||!HearsOthers()){return;}"));
+	// Only a load that worked or a new game changes the world: not a welcome, and one while the connection is lost counts too.
+	const auto count = [&](std::string_view a_what) {
+		std::size_t n = 0;
+		for (auto at = sync.find(a_what); at != std::string::npos; at = sync.find(a_what, at + 1)) {
+			++n;
+		}
+		return n;
+	};
+	CHECK(count("worldChanged=true;") == 1u);
+	CHECK(sync.contains("voidAfterLoad(boola_worked){if(!a_worked){return;}worldChanged=true;"));
+	CHECK(count("worldChanged=false;") == 4u);  // as declared, given up on, added to the session's, and back
+	CHECK(sync.contains("resetsOut=0;if(!sayWorld){worldChanged=false;}"));
+	CHECK(sync.contains("}else{worldChanged=false;}"));
+	const auto rewards = read("src/game/QuestRewards.cpp");
+	const auto heard = rewards.find("voidHeard(constProtocol::QuestReward&a_reward){");
+	REQUIRE(heard != std::string::npos);
+	const auto drops = rewards.find("if(!QuestSync::HearsOthers()){++counts.beforeReset;return;}", heard);
+	const auto keeps = rewards.find("waiting.push_back(", heard);
+	REQUIRE((drops != std::string::npos && keeps != std::string::npos));
+	CHECK(drops < keeps);
+	// The reset is sent in the frame that finds our player in the world, after that frame's messages.
+	const auto session = read("src/net/Session.cpp");
+	const auto polls = session.find("for(auto&event:client->Poll()){");
+	const auto sends = session.find("QuestSync::Frame([]", polls);
+	CHECK((polls != std::string::npos && sends != std::string::npos));
+}
+
+namespace
+{
+	// The rewards a host's game keeps of what the server sends it, from its welcome or load to its reset's return and on, by the
+	// rules QuestSync asks (the test above). a_changed: its world is another than the session knew.
+	std::vector<std::uint32_t> KeptByHost(const std::vector<std::vector<std::uint8_t>>& a_packets, bool a_changed)
+	{
+		bool                       back = false;
+		std::vector<std::uint32_t> kept;
+		for (const auto& packet : a_packets) {
+			if (Protocol::PeekType(packet) == MT::kQuestReset) {
+				back = true;
+			} else if (Protocol::PeekType(packet) == MT::kRemoteQuestReward) {
+				const auto reward = Protocol::DecodeQuestReward(packet);
+				REQUIRE(reward);
+				if (!QuestRules::OfAWorldGone(QuestRules::AwaitsReset(true, !back, false, 0), !back && a_changed)) {
+					kept.push_back(reward->itemId);
+				}
+			}
+		}
+		return kept;
+	}
+}
+
+TEST("quests, two games: a friend's reward heard before the host's reset is back is dropped after a load, and kept when the host only lost its connection")
+{
+	// true: the host loads a save in the session; false: its connection is lost and it comes back, its world as it was
+	for (const bool loads : { true, false }) {
+		Server::Options options;
+		options.hostIdentity = 0x4057;
+		Fixture    f{ options };
+		f.fake->SetLocal(1);  // the host's place is for a game on the server's own PC
+		const auto says = [&](std::uint32_t a_item) {
+			f.fake->Deliver(2, Protocol::Encode(Protocol::QuestReward{ .questId = 0x40, .itemId = a_item, .count = 1 }, MT::kQuestReward));
+		};
+		REQUIRE(f.Join(2, Fixture::MakeHello("Friend", 0x2222)));
+		const auto first = f.Join(1, Fixture::MakeHello("Host", 0x4057));
+		REQUIRE(first);
+		REQUIRE(first->hostId == first->playerId);
+		if (!loads) {
+			f.fake->Drop(1);
+			REQUIRE(f.fake->Settle());
+			const auto again = f.Join(1, Fixture::MakeHello("Host", 0x4057));
+			REQUIRE(again);
+			REQUIRE(again->hostId == again->playerId);
+			CHECK(again->sessionId == first->sessionId);  // the session its friends stayed in
+		}
+		(void)f.fake->Take(2);
+		says(0x10);  // before the host's reset is out
+		REQUIRE(f.fake->Settle());
+		f.fake->Deliver(1, Protocol::Encode(QuestReset{}, false));
+		REQUIRE(f.fake->WaitFor(2, Type(MT::kQuestReset)));
+		says(0x11);  // on its way as the reset came: the server passes none on, whatever the reset was for
+		REQUIRE(f.fake->Settle());
+		f.fake->Deliver(2, Protocol::Writer{ MT::kQuestResetSeen }.Data());
+		says(0x12);  // after it
+		REQUIRE(f.fake->Settle());
+		const auto kept = KeptByHost(f.fake->Take(1), loads);
+		CHECK(kept == (loads ? std::vector<std::uint32_t>({ 0x12 }) : std::vector<std::uint32_t>({ 0x10, 0x12 })));
+	}
 }

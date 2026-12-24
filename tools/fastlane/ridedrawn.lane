@@ -1,0 +1,162 @@
+# A friend who rides with a sword out, seen by somebody who did not see them get on: their stand-in gets on the horse, has
+# the sword out in the saddle, and follows them after that. The engine puts nobody with a weapon out on a horse (its mount
+# step, +704C70), so the mod has it away for the climb (src/game/RideRules.h, ShowsDrawn). About four minutes.
+#   tools\fastlane\fastlane.ps1 ridedrawn
+# Stand anywhere outdoors: the setup step goes to walk.lane's clear ground. The three ways it comes about:
+# joins, the friend rides so the moment they are in the session; near, they ride so far off and come here; late, their
+# stand-in stands here with its sword out before the horse it rides is known (the horse of another game is placed later).
+title a friend riding with a weapon out is seen in the saddle by somebody who comes to it late
+
+step setup
+need game
+dev 'console cow Tamriel 10 0' -- the plain east of Whiterun
+wait 5
+expect engine 14 3d == 1 60 -- loaded there
+dev 'console 000DC583.disable' -- two enemies who live near and would kill the player
+dev 'console 000DC584.disable'
+expect engine 000DC583 disabled == 1 5 -- the first is gone
+expect engine 000DC584 disabled == 1 5 -- the second too
+dev 'console player.setpos x 41984'
+dev 'console player.setpos y 512'
+dev 'console player.setpos z -4300'
+wait 2
+set BASE 'ride base' 'base=([0-9A-F]{8})' -- a plain horse of the game's own
+dev 'console player.placeatme $BASE 1' -- made beside our player
+wait 3
+set HORSE 'npcs list' '([0-9A-F]{8}) spawner=[0-9]+ local=[0-9A-F]{8} owner=[0-9]+ role=run kind=horse' -- shared as our own
+set MAKER 'npcs list' '$HORSE spawner=([0-9]+)' -- whose made one it is
+set LOCAL 'npcs list' '$HORSE spawner=[0-9]+ local=([0-9A-F]{8})' -- the horse here
+expect engine $LOCAL 3d == 1 10 -- drawn
+
+step joins
+need game
+set HX 'describe $LOCAL' ' x=(-?[0-9.]+)' -- where the horse stands
+set HY 'describe $LOCAL' ' y=(-?[0-9.]+)'
+set HZ 'describe $LOCAL' ' z=(-?[0-9.]+)'
+bot joins --live 1 --cell 0 --worldspace 0000003C --x ${HX+80} --y $HY --z $HZ --radius 0 --seconds 120
+tell bot:joins draw on
+tell bot:joins mount $HORSE $MAKER
+wait until bot:joins 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+log ID bot:joins 'welcomed as player ([0-9]+)'
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game makes its stand-in
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+dev 'lookat $COPY aim' -- in view
+expect engine $COPY mounted == 1 25 -- in the saddle
+expect engine $LOCAL rider ~ '^standin:' 5 -- of that horse
+wait 6
+dev 'graph $ID bool bIsRiding'
+expect reply 'bIsRiding=1' -- its graph rides
+dev 'graph $ID weapon'
+expect reply 'weaponState=3 ' -- its sword is out again
+tell bot:joins draw off
+wait 4
+expect engine $COPY mounted == 1 1 -- still in the saddle
+dev 'graph $ID weapon'
+expect reply 'weaponState=0 ' -- away as the friend puts it away
+tell bot:joins draw on
+wait 4
+dev 'graph $ID weapon'
+expect reply 'weaponState=3 ' -- and out as the friend draws
+tell bot:joins dismount
+expect engine $COPY mounted == 0 15 -- off the horse
+wait 4
+dev 'graph $ID weapon'
+expect reply 'weaponState=3 .*IsAttackReady=1' -- on foot, its sword still out
+expect engine $LOCAL z < ${HZ+200} 2 -- the horse stands on the ground
+dev 'lookat stop'
+tell bot:joins quit
+expect exit bot:joins 0 -- the bot ended well
+wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes
+
+step near
+need game
+set HX 'describe $LOCAL' ' x=(-?[0-9.]+)' -- where the horse stands
+set HY 'describe $LOCAL' ' y=(-?[0-9.]+)'
+set HZ 'describe $LOCAL' ' z=(-?[0-9.]+)'
+bot near --live 1 --cell 0 --worldspace 0000003C --x ${HX+40000} --y $HY --z $HZ --radius 0 --seconds 120
+wait until bot:near 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+log ID bot:near 'welcomed as player ([0-9]+)'
+tell bot:near draw on
+tell bot:near mount $HORSE $MAKER
+wait 4
+tell bot:near at ${HX+80} $HY $HZ -- now it is here
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game makes its stand-in
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+dev 'lookat $COPY aim' -- in view
+expect engine $COPY mounted == 1 25 -- in the saddle
+expect engine $LOCAL rider ~ '^standin:' 5 -- of that horse
+wait 6
+dev 'graph $ID bool bIsRiding'
+expect reply 'bIsRiding=1' -- its graph rides
+dev 'graph $ID weapon'
+expect reply 'weaponState=3 ' -- its sword is out again
+tell bot:near draw off
+wait 4
+expect engine $COPY mounted == 1 1 -- still in the saddle
+dev 'graph $ID weapon'
+expect reply 'weaponState=0 ' -- away as the friend puts it away
+tell bot:near draw on
+wait 4
+dev 'graph $ID weapon'
+expect reply 'weaponState=3 ' -- and out as the friend draws
+tell bot:near dismount
+expect engine $COPY mounted == 0 15 -- off the horse
+wait 4
+dev 'graph $ID weapon'
+expect reply 'weaponState=3 .*IsAttackReady=1' -- on foot, its sword still out
+expect engine $LOCAL z < ${HZ+200} 2 -- the horse stands on the ground
+dev 'lookat stop'
+tell bot:near quit
+expect exit bot:near 0 -- the bot ended well
+wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes
+
+step late
+need game
+set HX 'describe $LOCAL' ' x=(-?[0-9.]+)' -- where the horse stands
+set HY 'describe $LOCAL' ' y=(-?[0-9.]+)'
+set HZ 'describe $LOCAL' ' z=(-?[0-9.]+)'
+bot late --live 1 --cell 0 --worldspace 0000003C --x ${HX+80} --y $HY --z $HZ --radius 0 --seconds 120
+wait until bot:late 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+log ID bot:late 'welcomed as player ([0-9]+)'
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game makes its stand-in
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+dev 'lookat $COPY aim' -- in view
+tell bot:late draw on
+wait 4
+dev 'graph $ID weapon'
+expect reply 'weaponState=3 .*IsAttackReady=1' -- its sword is out before the horse is known
+tell bot:late mount $HORSE $MAKER
+wait 2 -- its boarding begins a second after the horse is known
+tell bot:late act WeapEquip -- the friend draws anew as it gets on here
+wait until game 'Players: player $ID.s stand-in $COPY gets on a horse: its friend.s WeapEquip is left out' 5 -- left out until it sits
+expect engine $COPY mounted == 1 25 -- in the saddle
+expect engine $LOCAL rider ~ '^standin:' 5 -- of that horse
+wait 6
+dev 'graph $ID bool bIsRiding'
+expect reply 'bIsRiding=1' -- its graph rides
+dev 'graph $ID weapon'
+expect reply 'weaponState=3 ' -- its sword is out again
+tell bot:late draw off
+wait 4
+expect engine $COPY mounted == 1 1 -- still in the saddle
+dev 'graph $ID weapon'
+expect reply 'weaponState=0 ' -- away as the friend puts it away
+tell bot:late draw on
+wait 4
+dev 'graph $ID weapon'
+expect reply 'weaponState=3 ' -- and out as the friend draws
+tell bot:late dismount
+expect engine $COPY mounted == 0 15 -- off the horse
+wait 4
+dev 'graph $ID weapon'
+expect reply 'weaponState=3 .*IsAttackReady=1' -- on foot, its sword still out
+expect engine $LOCAL z < ${HZ+200} 2 -- the horse stands on the ground
+dev 'lookat stop'
+tell bot:late quit
+expect exit bot:late 0 -- the bot ended well
+wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes
+
+step away
+need game
+dev 'console $LOCAL.disable' -- the lane's horse goes again
+dev 'console $LOCAL.markfordelete'

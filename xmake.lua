@@ -24,7 +24,7 @@ end
 
 -- set project constants
 set_project("SkyrimCoop")
-set_version("0.3.3")
+set_version("0.4.0")
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")
@@ -44,6 +44,9 @@ add_requires("enet v1.3.18")  -- pinned: a new enet release must not slip into a
 -- project directory, and the .pdb is referred to by name only
 if is_plat("windows") then
     add_cxxflags("/d1trimfile:" .. os.projectdir():gsub("/", "\\") .. "\\", { force = true })
+    -- common/Server.cpp has more template instances than an object file holds sections for (C1128). It changes the
+    -- object files' format alone, nothing in what is linked from them.
+    add_cxxflags("/bigobj", { force = true })
     add_ldflags("/PDBALTPATH:%_PDB%", { force = true })
     add_shflags("/PDBALTPATH:%_PDB%", { force = true })
 end
@@ -72,7 +75,7 @@ target("SkyrimCoopCommon")
     analyze()
     add_packages("enet", { public = true })
     if is_plat("windows") then
-        add_syslinks("ws2_32", "winmm", { public = true })
+        add_syslinks("ws2_32", "winmm", "bcrypt", { public = true })
     end
 
 -- client plugin, loaded into the game by SKSE (Windows and MSVC only: it needs CommonLibSSE-NG and the game)
@@ -98,7 +101,7 @@ target("SkyrimCoop")
     add_headerfiles("src/**.h")
     add_includedirs("src")
     set_pcxxheader("src/pch.h")
-    add_syslinks("ws2_32", "bcrypt", "shell32", "ole32", "user32")
+    add_syslinks("ws2_32", "bcrypt", "crypt32", "shell32", "ole32", "user32")
     -- our own entry point: no static of ours is destroyed once the game is gone (src/PluginEntry.cpp)
     add_shflags("/ENTRY:SkyrimCoopEntry", { force = true })
 

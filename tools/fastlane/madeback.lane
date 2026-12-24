@@ -1,0 +1,54 @@
+# An NPC our game made is killed, and our player loads a save from before that: it lives again under the same form id. Its old
+# end is said to the session before it is said again, so the server keeps what made it, and its real end, later, is told too
+# (docs/DESIGN.md, "Run-time NPCs"). A plain horse stands for a quest's or an encounter's NPC. About two minutes.
+#   tools\fastlane\fastlane.ps1 madeback
+# Stand outdoors on flat open ground with nobody near (cow Tamriel -4 -6), the game's autosaves off. The lane writes a save of
+# its own, SkyrimCoopLaneMade.
+title a made NPC killed and brought back by a load is kept by the session, and its later end is told
+server --books 1
+
+step made
+need game
+set BASE 'ride base' 'base=([0-9A-F]{8})' -- a plain horse of the game's own
+dev console player.placeatme $BASE 1 -- made beside our player (set-up)
+wait until game 'our made NPC [0-9A-F]{8} .* is shared as our spawn' 15
+log HORSE game 'our made NPC ([0-9A-F]{8}) .* is shared as our spawn'
+expect engine $HORSE 3d == 1 10 -- drawn
+expect engine $HORSE dead == 0 -- alive (engine state)
+wait until server 'books .* made=1' 5 -- the server knows what made it
+wait 3
+dev console save SkyrimCoopLaneMade -- with the horse alive
+wait until game 'Save: saving .SkyrimCoopLaneMade' 10
+wait 6
+dev console $HORSE.kill
+wait until game 'NPCs: $HORSE .*died here' 10 -- its death is said to the session
+expect engine $HORSE dead == 1 5
+dev 'npcs $HORSE'
+expect reply 'local=$HORSE .* dead=1 .*sessionDead=1' -- the session has it dead
+
+step back
+need game
+dev console load SkyrimCoopLaneMade -- that save, no other
+wait until game 'Load: done' 90
+wait until game 'our spawn $HORSE, let go of before, is no more: said gone' 20 -- the dead one's end
+wait until game 'our made NPC $HORSE .* is shared as our spawn' 20 -- and the living one said after it
+wait 2 -- our game lists it from its next look on, up to a quarter of a second later
+set BACK 'npcs $HORSE' 'local=($HORSE) '
+expect engine $BACK 3d == 1 10 -- drawn
+expect engine $BACK dead == 0 -- not dead (engine state)
+wait 5
+dev 'npcs $BACK'
+expect reply 'role=run .* dead=0 .*sessionDead=0' -- for the session too, and ours to run
+expect game count 'our spawn $HORSE, let go of before, is no more: said gone' == 1 -- not said gone again
+
+step kept
+need game
+wait 3
+wait until server 'books .* made=1' 5 -- the server still knows what made it (forgotten, it stays 0)
+
+step gone
+need game
+wait until server 'books .* made=1' 5
+dev console $BACK.disable -- as its quest does when it is done with it
+wait until game 'our made NPC $BACK is gone from our world: its end is said' 20
+wait until server 'books .* made=0' 5 -- and the session has it no more

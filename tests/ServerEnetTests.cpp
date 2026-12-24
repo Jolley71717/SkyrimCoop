@@ -77,6 +77,9 @@ namespace
 			return true;
 		}
 
+		// Ends the connection as the game and the bot do: with a goodbye, or as one that is lost.
+		void Leave(bool a_goodbye) { enet_peer_disconnect(peer, a_goodbye ? Net::GOODBYE : 0); }
+
 		void Send(const std::vector<std::uint8_t>& a_packet, bool a_reliable)
 		{
 			Net::Send(peer, a_packet, a_reliable);
@@ -191,6 +194,8 @@ TEST("server over UDP: a refused client is told why, then disconnected")
 	Client client{ f.udpPort };
 	REQUIRE(client.Until([&] { return client.connected; }));
 	client.Send(Protocol::Encode(Fixture::MakeHello("Guesser")), true);
+	REQUIRE(client.Until([&] { return client.Has(MT::kChallenge); }));
+	client.Send(Fixture::Proved(Fixture::MakeHello("Guesser"), *Protocol::DecodeChallenge(*client.Take(MT::kChallenge)), "ale"), true);
 	REQUIRE(client.Until([&] { return client.gone; }));
 	const auto packet = client.Take(MT::kReject);
 	REQUIRE(packet);
@@ -219,6 +224,38 @@ TEST("server over UDP: a client that leaves is told to the others")
 	CHECK(f.LoggedSoon("server: player 2 left (disconnected)"));
 }
 
+TEST("server over UDP: one that stops says goodbye to a player who waits for the host's answer too")
+{
+	Server::Options options;
+	options.hostIdentity = 0x4057;
+	options.askToJoin = true;
+	Fixture f{ options };
+	Client  client{ f.udpPort };
+	REQUIRE(client.Until([&] { return client.connected; }));
+	client.Send(Protocol::Encode(Fixture::MakeHello("Bob", 0xB0B)), true);
+	REQUIRE(client.Until([&] { return client.Has(MT::kJoinWait); }));
+	f.server.Stop();
+	REQUIRE(client.Until([&] { return client.gone; }));
+	CHECK(client.goodbye);
+	CHECK(!client.Has(MT::kReject));
+}
+
+TEST("server over UDP: a player's goodbye is told apart from a connection that only ends")
+{
+	Fixture f;
+	for (const bool goodbye : { true, false }) {
+		Client client{ f.udpPort };
+		REQUIRE(client.Until([&] { return client.connected; }));
+		client.Send(Protocol::Encode(Fixture::MakeHello("Leaves")), true);
+		REQUIRE(client.Until([&] { return client.Has(MT::kWelcome); }));
+		const auto welcome = Protocol::DecodeWelcome(*client.Take(MT::kWelcome));
+		REQUIRE(welcome.has_value());
+		client.Leave(goodbye);
+		REQUIRE(client.Until([&] { return client.gone; }));
+		CHECK(f.LoggedSoon(std::format("server: player {} left ({})", welcome->playerId, goodbye ? "said goodbye" : "disconnected")));
+	}
+}
+
 TEST("server over UDP: one that stops says goodbye, and one that turns a player away does not: they were told why")
 {
 	Fixture f;
@@ -237,6 +274,8 @@ TEST("server over UDP: one that stops says goodbye, and one that turns a player 
 	Client  guesser{ locked.udpPort };
 	REQUIRE(guesser.Until([&] { return guesser.connected; }));
 	guesser.Send(Protocol::Encode(Fixture::MakeHello("Guesser")), true);
+	REQUIRE(guesser.Until([&] { return guesser.Has(MT::kChallenge); }));
+	guesser.Send(Fixture::Proved(Fixture::MakeHello("Guesser"), *Protocol::DecodeChallenge(*guesser.Take(MT::kChallenge)), "ale"), true);
 	REQUIRE(guesser.Until([&] { return guesser.gone; }));
 	CHECK(guesser.Has(MT::kReject));
 	CHECK(!guesser.goodbye);

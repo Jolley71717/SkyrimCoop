@@ -71,11 +71,11 @@ The friend you see is a stand-in: a character in your game that looks like your 
 
 **Werewolf and vampire lord.** A friend who turns into a werewolf or a vampire lord turns into one in your game too, and turns back.
 
-*How:* the stand-in's race and graph change with its friend's; the beast forms' own attacks and howls are replayed events like any others.
+*How:* the stand-in is made anew with its friend's race; the beast forms' own attacks and howls are replayed events like any others, and whether a vampire lord is in the air is said besides. An NPC a script changes in one game is changed in the others. Not tested in a game yet.
 
-**Menus.** A friend in their inventory, map, crafting, lockpicking or a book stands still with "[in a menu]" by their name. A menu pauses only your own game: friends play on.
+**Menus.** A friend in their inventory, map, lockpicking or a book stands still with "[in a menu]" by their name. A menu pauses only your own game: friends play on. Crafting pauses nothing, so a friend at a forge has no such tag.
 
-*How:* menu open and close events become a state flag. NPCs that a paused game runs pass to a nearby friend's game after a few seconds, as in the Fallout 4 mod.
+*How:* the game's own count of open menus that pause it becomes a state flag. NPCs that a paused game runs pass to a nearby friend's game after 5 seconds, as in the Fallout 4 mod; not followers, not whoever the menu is about, not one in a scene or after the player for a crime, and not one in a fight with the player.
 
 ## 2. Combat
 
@@ -101,9 +101,9 @@ The rule from the Fallout 4 mod carries: every NPC is run by exactly one game, e
 
 *How:* the draw and release events are replayed; the stand-in launches a harmless copy of the arrow along the friend's aim (the Fallout 4 mod's harmless shots); the friend's game reports the hit as damage to the target's runner. Arrows left in bodies are loot on the body like any other.
 
-**Magic.** Friends cast with either hand or both: fire-and-forget spells (a firebolt, an ice spike) fly; concentration spells (flames, sparks, healing hands) stream for as long as they hold them; dual casting looks and hits like dual casting. A friend's healing spell on you heals you. Wards block spells in front of the friend who holds them. A rune a friend places is there for everyone and goes off once. Cloak spells burn what stands around the caster.
+**Magic.** Friends cast with either hand or both: fire-and-forget spells (a firebolt, an ice spike) fly; concentration spells (flames, sparks, healing hands) stream for as long as they hold them; dual casting looks and hits like dual casting. A friend's healing spell on you heals you, and gives them the Restoration experience for what it healed. Wards block spells in front of the friend who holds them. A rune a friend places is there for everyone and goes off once. Cloak spells burn what stands around the caster.
 
-*How:* the cast events of each hand are replayed and the stand-in casts a harmless copy of the same spell, so the effect shows; what a spell does to an NPC is applied by its runner, from the caster's report. A spell on a friend's stand-in (a heal, a buff) is sent to that friend's game and applied to the real player there. Runes are hazards placed at a spot: shared as an object, set off once.
+*How:* the cast events of each hand are replayed and the stand-in casts a harmless copy of the same spell, so the effect shows; what a spell does to an NPC is applied by its runner, from the caster's report. A spell on a friend's stand-in (a heal, a buff) is sent to that friend's game and applied to the real player there; that game says how much a heal restored, and the healer's game gives the experience for it. Runes are hazards placed at a spot: shared as an object, set off once.
 
 **Conjured creatures and weapons.** A friend's summoned atronach or familiar, or a corpse they raise, fights beside them in your game. Bound weapons appear in their hands.
 
@@ -139,7 +139,7 @@ The rule from the Fallout 4 mod carries: every NPC is run by exactly one game, e
 
 **Leveled enemies and group difficulty.** Everyone meets the same enemies, built at a level the host chooses (the group's average by default). The host can make enemies tougher for each extra player.
 
-*How:* the runner's game picks which leveled NPC appears and sends that pick (the Fallout 4 mod's "rolls"); a level rule from the host; the group difficulty multiplier carries.
+*How:* every game rolls its leveled NPCs with the game's own code, fed the session's dice and the session's level, and the server settles what still differs (DESIGN.md, "Shared enemy rolls"). `sNpcLevel` in the host's settings says whose level counts. Enemies a session made harder are put back to the player's own level when they play alone again. Written and unit tested, not tested in a game yet; the group difficulty multiplier is still to come.
 
 ## 3. Quests
 
@@ -171,7 +171,7 @@ The rule from the Fallout 4 mod carries: every NPC is run by exactly one game, e
 
 *How:* as above, by forced aliases. Radiant quests that repeat are the hard case: a second run of the same quest must not be read as the first. v0.1 keeps radiants each player's own; v0.2 shares them.
 
-**Misc quests and favors.** "Bring this to", "find my", the Jarls' favors and the hundreds of little errands. Shared with the host's "more quests" switch when the scan shows they play the same in every game; otherwise each player's own.
+**Misc quests and favors.** "Bring this to", "find my", the Jarls' favors and the hundreds of little errands. Shared by what each one does, the base game's and mods' alike: one with an objective that is no tracker, chance encounter or job each game picks for itself. The rest stay each player's own, with the reason in the log.
 
 *How:* the sister mod's safe-quest scan, rewritten for Skyrim's quests and scripts: a quest qualifies when it runs once, its aliases are fixed, and none of its stages teleports the player, changes a faction, takes the player's gear or starts a quest each game runs its own way.
 
@@ -179,9 +179,9 @@ The rule from the Fallout 4 mod carries: every NPC is run by exactly one game, e
 
 *How:* the war is a chain of quests whose stages change the holds through scripts; shared stages run those scripts in every game. The fort battles pick their fort at random (forced aliases, as radiants) and put many soldiers on the field at once, which tests the NPC budget. The side is an exclusive choice (open questions).
 
-**Dragons and word walls.** Dragon attacks of the main quest happen for everyone. Every player near a dragon when it dies absorbs its soul. Word walls teach their word to each player who walks up to them, so each player learns words for themselves.
+**Dragons and word walls.** Dragon attacks happen for everyone, the main quest's and the random ones: one dragon for the group, and one wait until the next. Every player near a dragon when it dies absorbs its soul. Word walls teach their word to each player who walks up to them, so each player learns words for themselves.
 
-*How:* a dragon's death is shared like any death, and each game's own death script lets its player absorb the soul if near. Word walls are triggers each game runs for its own player; nothing is sent. A word a quest teaches (the Greybeards') reaches each player with the stage.
+*How:* the day the next random dragon may come is kept the same in every game, a second attack begun in the same place is ended, and a dragon that rises from its mound in one game rises in all (written, not tested in a game). A dragon's death is shared like any death, and each game's own death script lets its player absorb the soul if near. Word walls are triggers each game runs for its own player; nothing is sent. A word a quest teaches (the Greybeards') reaches each player with the stage.
 
 **Guilds, ranks and titles.** When the group joins a guild, rises in it or becomes Thane, every player who was part of it gets the membership, the rank and the title.
 
@@ -227,9 +227,13 @@ Lots of people play Skyrim with mods, often hundreds. Asking a group to have exa
 
 *How:* the hello's checks: protocol version, password, room. The load-order hash is needed only for a hello without a list (a test bot).
 
-**When a friend lacks a mod.** You can still play. What comes from a mod only one of you has is left out for the other: its NPCs and creatures are not there (and their fights, deaths and loot are skipped), its armor is missing from your friend's stand-in, its items can't be given, its quests are that player's own, and a friend standing in a mod's new place disappears from your game until they come back out, with their name and "in a place your game doesn't have" on the friends list. A friend of a race from a mod shows as a vanilla race with their name. On joining, a notice names how many mods differ, and the menu lists them.
+**When a friend lacks a mod.** You can still play. What comes from a mod only one of you has is left out for the other: its NPCs and creatures are not there (and their fights, deaths and loot are skipped), your friend's stand-in wears plain clothes or armor of the base game in place of its armor (a missing hat or jewel is left out), and a line on your screen says which mod is missing, its items can't be given, its quests are that player's own, and a friend standing in a mod's new place disappears from your game until they come back out, with their name and "in a place your game doesn't have" on the friends list. A friend of a race from a mod shows as a vanilla race with their name. On joining, a notice names how many mods differ, and the menu lists them.
 
 *How:* the skip rules above, and the sister mod's `ModDiff.h` for the notice and the list. A stand-in's race falls back to a vanilla race by the host's rule (open questions).
+
+**Looks made with mods.** With the same looks mods on both PCs, each player's own choices show on their stand-in: body sliders, a sculpted face, the size of bones, dyes, and what other mods set through RaceMenu. Tattoos and body paint don't show on a friend yet. A skin or body replacer is each PC's own files: you see every character with yours, and your friend sees them with theirs. When both have the same outfit or body but built it differently in BodySlide, the places of its points are sent to your friend's game so it shows your shape; `bShareBodyShapes = false` in `SkyrimCoop.ini` turns this off. No mesh or picture file is ever sent.
+
+*How:* docs/DESIGN.md, "Looks from mods". Sliders, a sculpted face and the size of bones were seen in a game with scripted friends; dyes have unit tests only. Not tested with: outfits, hair, races and heels made by others, mods that move hair, cloth or bodies, other skeletons, and face mods other than RaceMenu. Not carried: a color or texture a mod gives one piece of armor through RaceMenu's armor overrides, and a dye layer set to no color at all.
 
 **Cosmetic mods.** Texture, mesh, sound, lighting, body and animation replacers change only how your own game looks and sounds; they never need to match. A friend's stand-in uses your game's animations, so a friend's animation mod shows in your game only if you have it too. The host can list plugins that may differ without a notice.
 
@@ -267,7 +271,7 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* the sister mod's pickups and moved objects: pickups disable the reference elsewhere; physics objects settle in the game that moved them, and their resting place is sent.
 
-**Giving and dropping items.** Drop an item near a friend and they can pick it up, with its enchantment, tempering and name. Only one of you can take it. Since 0.3.3, one that nobody took is in your own saves, where it lay.
+**Giving and dropping items.** Drop an item near a friend and they can pick it up, with its enchantment, tempering and name. Only one of you can take it. Since 0.3.3, one that nobody took is in your own saves, where it lay. If the friend who dropped it leaves before you have saved, you may each have one.
 
 *How:* the sister mod's drops: the item is sent with its extra data and placed in the friend's game. Items a player made at run time (their own enchanted gear) are sent whole, since only their game has them.
 
@@ -283,9 +287,9 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* nothing shared but the furniture animation; giving moves the result.
 
-**Time and weather.** The host's clock and weather are everyone's. When the host sleeps or waits, everyone's day moves on; a friend who sleeps or waits is brought back to the host's time of day.
+**Time and weather.** The host's clock and weather are everyone's. Anyone may sleep or wait, the host or a friend, once everyone has agreed: opening the bed's or the Wait menu asks the others for a number of hours, everyone plays on meanwhile, and when all have agreed and nobody is in a fight, a conversation, a menu, a loading screen or down, the bed or the Wait menu opens again for the one who asked, if they are still there (else they are told), and the hours pass for all. Nobody's silence is a yes, a refusal ends it, and no other player is moved, put to sleep or given what sleep gives. In Survival Mode each player's own hunger, cold and exhaustion count the hours as hours awake for those who do not sleep, which the question says. Written, not run in a game yet ([DESIGN.md](DESIGN.md), "Sleep and wait together").
 
-*How:* the sister mod's clock (host's time sent, others follow) and weather while in the same worldspace as the host; Clear Skies from a friend is sent to the host.
+*How:* the server keeps who asked and who agreed, and the hours go through the one session clock: the sister mod's clock (host's time sent, others follow) and weather while in the same worldspace as the host; Clear Skies from a friend is sent to the host.
 
 **Cells, interiors and travel.** Everyone goes where they like: two players can be in two different dungeons. A friend shows in your game when you are in the same interior or near them outside. Through a door, a friend leaves your game and shows up again when you come through. A friend can be teleported to another (not in combat or a conversation), and fast travel offers to bring the group along.
 
@@ -303,9 +307,9 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* a dragon is an NPC like any other, owned and copied, but its flight is not on the ground: its states need the height, pitch and roll and a higher rate in flight, and its landings and take-offs are graph events. Random dragon attacks are Story Manager starts: one game starts one, the others get it.
 
-**Followers.** Lydia, Serana, a hireling or a dog follows the player who recruited them, in every game. Each follower has one owner: the first to recruit them keeps them, and only they can talk to, trade with or dismiss them.
+**Followers.** Lydia, Serana, a hireling or a dog follows the player who recruited them, in every game. Each follower has one owner: the first to recruit them keeps them, and only they can trade with or dismiss them. When a second player had the same one already, theirs waits, still hired, until the first lets go.
 
-*How:* the sister mod's companions: one owner each, the follower runs in the owner's game, a second player's recruiting is refused with a notice. Skyrim's followers are a faction and an alias rather than Fallout 4's companion system: the rules carry, the engine side is new.
+*How:* the sister mod's companions: one owner each, the follower runs in the owner's game, a second player's recruiting is refused by the game's own dialogue. Skyrim's followers are a faction and an alias rather than Fallout 4's companion system: the rules carry, the engine side is new.
 
 **Horses.** Your horse is yours: bought, named and stabled in your own game, and shown to friends while you ride or lead it. Friends can't take it.
 
@@ -317,7 +321,9 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 **Crime and bounty.** A crime is the criminal's own: their bounty, the guards' reaction to them, and their jail. A friend's crime doesn't put a bounty on you.
 
-*How:* the game that runs the witness and the guards judges the crime against the player who did it; bounties are per player; arrest moves only that player.
+Friends get a short notice when you have a bounty, when it is gone, and when you are in jail. Goods you stole stay stolen in a friend's hands.
+
+*How:* the witness and the guards are run by the game of the player who did it, so they report, warn and arrest that player; bounties are per player; arrest moves only that player.
 
 **Vendors and trainers.** Each game's merchants keep their own goods and gold; you trade and train in your own game.
 
@@ -345,6 +351,10 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* the welcome carries the host's rules, as in the sister mod; each comes with its feature.
 
+**Catch-up XP.** A player whose level is below the group's average earns more XP from using skills until they catch up: 10 percent for each level behind, at most double, and nobody ever earns less. A friend still in the opening doesn't count. The host sets the percent or turns it off, and can also share a part of everyone's combat skill XP with the group (off by default).
+
+*How:* the sister mod's rule on the game's own use of a skill; trainers, books and rewards stay as they are ([DESIGN.md](DESIGN.md), "Catch-up XP"). Not seen in a game yet.
+
 **Joining late and dropping out.** A friend who joins late, or whose game drops and comes back, catches up on the world and the quests and keeps their place in the group.
 
 *How:* each game's random identity keeps a returning player's id (carried); the server's world state and stages are sent on joining (to build per system).
@@ -353,9 +363,13 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* the save guard (written: stand-ins disabled before a save, swept after a load, the co-save lists them). Copies of NPCs, spawns and placed items are added to it system by system. What a friend's save keeps of quests done together is an open question.
 
-**The opening and alternate starts.** A new character plays the Helgen opening alone and can host or join once out of Helgen. With an alternate-start mod, the start counts as the opening until the player leaves the start's room.
+**The opening and alternate starts.** A new character plays the Helgen opening alone and can host or join once out of Helgen. With an alternate-start mod, a new game counts as the opening until its character is made and for 20 seconds after; no such mod has been tried yet. Whoever has the race menu open, at any time, is out of the shared world until they close it, so nobody can hurt them meanwhile.
 
 *How:* the sister mod's opening rule (its Vault 111), with Skyrim's Helgen quest and the start room of the alternate-start mods most players use.
+
+**Starting together.** Friends can also start a new game together from the main menu: a waiting room, and the host's start in every game at once. Each player then plays the Helgen opening in their own game, as the game plays it alone, and everyone meets once they are out of Helgen. The menu says who is still inside. One who joins late, or whose game fell over, can begin their own opening from the same room.
+
+*How:* [DESIGN.md](DESIGN.md), "Start new with friends": gathering points as data, each game's scene phase held by the engine's own end check, never another game's stage set. Written for the room, the cart and the gate; not seen in a game yet.
 
 **The menu.** A menu in the game: host, invite, join a friend, who is here, the host's rules, compare mods. Until it exists, hosting and inviting are an ini setting and the console.
 
@@ -363,7 +377,11 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 **Friends on the map, compass and pings.** Friends show on the world map, the local map and the compass in their colour, with their name. A key pings a spot, an enemy or an item for everyone.
 
-*How:* the sister mod's map marks, compass and ping, carried as rules; Skyrim's map and compass are their own menus.
+*How:* the sister mod's map marks, compass and ping, carried as rules; Skyrim's map and compass are their own menus. The pings, and each other's own marker on the map (shared unless its owner turns that off), are written and not run in a game yet ([DESIGN.md](DESIGN.md#pings-and-shared-waypoints)).
+
+**Text chat.** Type to everyone in the session, see who said what for a while, look back over the last lines, and mute somebody for yourself.
+
+*How:* written, not run in a game yet: the menu's own page and text entry, the lines on the HUD, the rules in [DESIGN.md](DESIGN.md#text-chat).
 
 **Voice chat.** Steam voice, loud up close and fading with distance.
 
@@ -373,9 +391,9 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* the text files are carried and checked for missing keys; Skyrim's fonts are to be checked for Cyrillic and the East Asian scripts.
 
-**Logs and bug reports.** The mod's log names players as "player N" and masks addresses, so it can be attached to a public bug report.
+**Logs and bug reports.** The mod's log names players as "player N" and masks addresses, so it can be attached to a public bug report. The menu's About page writes a bug report: one text file to attach to a GitHub issue, with the mod's logs, its crash and hang reports, a crash logger's newest crash log, SKSE's log, the load order and the game's and SKSE's versions, with Windows user and PC names, user folders, Steam names and ids and IP addresses taken out. A crash logger's log is left out while the player's own Steam name is not known (Steam off or not answering), and the report says so. The mod writes one on its own at the next start after a crash, and right after a hang it saw. For a game that will not start, `SkyrimCoop-report.ps1` (in the download) writes the same file from what is on disk, without a crash logger's log.
 
-*How:* carried and tested over every log line.
+*How:* carried and tested over every log line. The bug report, its scrub and the crash and hang watches are the sister mod's (`ReportScrub`, `ReportBundle`, `CrashWatch`, `HangWatch`), with Skyrim's folders, Crash Logger SSE and Trainwreck, `skse64.log` and `plugins.txt`; the dev channel's `report` writes one for the rig. Unit-tested; not yet seen in a game.
 
 ## 7. The feature chart
 
@@ -395,7 +413,7 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 | Gear and looks (race, armor, weapons) | shipped | v0.1 | M | Race, sex, weight and armor sent today. |
 | Face, hair, skin | shipped | v0.2 | L | Needs a face on a stand-in without a run-time base in a save. |
 | Name and health | shipped | v0.1 | S | |
-| Werewolf and vampire lord | no | later | L | Fallout 4 has none. |
+| Werewolf and vampire lord | written | 0.4.0 | L | Not tested in a game yet. Fallout 4 has none. |
 | Menus ("[in a menu]") | partial | v0.1 | S | Menus pause only your own game. |
 | **Combat** | | | | |
 | Who runs each NPC (ownership) | shipped | v0.1 | XL | The core of combat; the sister mod's largest system. |
@@ -405,6 +423,8 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 | Bows and crossbows | partial | v0.1 | L | Fallout 4 has guns, not bows: its harmless shots and hit reports serve arrows. |
 | Magic: fire-and-forget and concentration | no | v0.1 | L | Fallout 4 has no spells; projectiles are the nearest. |
 | Magic: dual casting | no | v0.2 | M | |
+| Magic: calm, fear, fury and paralysis on NPCs, in every game | no | after v0.3 | M | The runner's game says what is on its NPC; every other game puts the same on its copy ([DESIGN.md](DESIGN.md), "Magic on NPCs"). Unit-tested; not tested in a game. |
+| Magic: the Wabbajack and what else turns a target into something | no | 0.4.0 | M | The caster's game runs the NPC for it, and it is unseen in every world until it is itself again ([DESIGN.md](DESIGN.md), "Changed targets"). Unit tests written; not tested in a game. |
 | Magic: healing and buffing a friend | no | v0.1 | M | Co-op needs it from the start. |
 | Magic: wards and cloaks | no | v0.2 | M | |
 | Magic: runes | partial | v0.2 | M | Like the sister mod's mines: set off once. |
@@ -428,9 +448,9 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 | Quest-made enemies paired | shipped | v0.2 | L | Collections one by one is new. |
 | Story Manager starts | partial | v0.2 | L | The sister mod shares encounters and radiants this way. |
 | Radiant quests (bounties, guild jobs, contracts) | partial | v0.2 | XL | Each player's own in v0.1. |
-| Misc quests and favors ("more quests") | partial | v0.2 | L | Needs the scan of Skyrim's quests. |
+| Misc quests and favors ("more quests") | partial | v0.2 | L | Judged by what each does; not yet seen in a game. |
 | The Civil War | no | later | XL | Many scripts, many soldiers, an exclusive choice. |
-| Dragon attacks and dragon souls | no | v0.1 | M | Souls follow from shared deaths. |
+| Dragon attacks and dragon souls | partial | v0.1 | M | Souls follow from shared deaths. |
 | Word walls (each player's own) | no | v0.1 | S | Nothing to send. |
 | Guilds, ranks and titles | shipped | v0.1 | M | Follows from shared stages. |
 | Quest items | partial | v0.1 | M | Given in each game. |
@@ -486,10 +506,12 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 | The opening and alternate starts | partial | v0.1 | M | The sister mod's alternate-start support is untried. |
 | The menu in the game | shipped | v0.2 | L | ActionScript 2 from source. |
 | Friends on the map and compass | shipped | v0.2 | M | |
-| Pings | shipped | v0.2 | S | |
+| Pings | shipped | v0.2 | S | Written, with shared map waypoints; not run in a game yet. |
+| Text chat | no | later | S | Written, not run in a game yet. |
 | Voice chat | shipped | later | M | |
 | Languages | shipped | v0.1 | S | Texts carried; fonts to check. |
 | Logs fit for public bug reports | shipped | v0.1 | S | Carried. |
+| Bug report file (menu, after a crash or hang, and a script) | shipped | after v0.3 | M | Carried; written, not yet seen in a game. |
 | Skyrim VR, the 2011 game, GOG and Microsoft Store | no | not planned | XL | DESIGN.md, decisions made. |
 
 ### The phases

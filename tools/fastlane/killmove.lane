@@ -6,12 +6,13 @@
 # kills the copy. A sixth is a friend's on an NPC a third player's game runs: neither the killer nor the victim is ours. A second
 # bot (third) stands by all through as the one who is neither host nor killer: it is told of each. The last two copies stand
 # against a bench, where our engine finds no room for the pair: the friend's game found it, so it plays here too. The moves are begun by the dev channel or said by the bot: that the game chooses one by itself in a fight,
-# and how it looks, this lane does not show. About four minutes.
+# and how it looks, this lane does not show. The last one is played on the plain by Whiterun: a friend's stab in the back, whose
+# victim's death is told late; the one who stabs must not be stopped short by it. About five minutes.
 #   tools\fastlane\fastlane.ps1 killmove
 # At nine in the evening Riverwood's inn is in these villagers' own packages (nokiller.lane), and they are kept from walking off
 # (speedmult). A step called setup looks at who must be there and whose game runs them: what is not so there is no verdict on
 # the mod, and ends the lane (exit 4).
-# Stand anywhere: the lane jumps to the inn (set-up). It brings our player down and kills four of the village: do not save,
+# Stand anywhere: the lane jumps to the inn (set-up). It brings our player down and kills six of the village: do not save,
 # load a save after it.
 title a kill move plays in the friend's game on the right two, and its victim dies once
 
@@ -238,7 +239,7 @@ dev console 00013486.moveto player
 wait 3
 expect engine 00013482 3d == 1 10
 expect engine 00013486 3d == 1 10
-bot both --radius 60 --draw 1 --seconds 45 --do '7:claim:13482;7:claim:13486;7.5:keep:13482:13475;7.5:keep:13486:13479;18:killmove:13482:D3649:pa_KillMoveH2HSlamA:13486;30:died:13482:0'
+bot both --radius 60 --draw 1 --seconds 45 --do '7:claim:13482;7:claim:13486;7.5:keep:13482:13475;7.5:keep:13486:13479;18:killmove:13482:D3649:pa_KillMoveH2HSlamA:13486;23:died:13482:0'
 wait until bot:both 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
 log BOTH bot:both 'welcomed as player ([0-9]+)'
 set SMITH 'describe 00013482' 'id=([0-9A-F]{8})'
@@ -257,6 +258,11 @@ wait until bot:third 'pair from player $BOTH attacker npc:00013486 victim npc:00
 expect engine 00013482 killMove == 1 4 -- both in it (engine state)
 expect engine 00013486 killMove == 1 4
 wait until game 'Pairs: let go theirs .* attacker=00013486 victim=00013482 .*sawA=1 sawV=1 apartMax=[0-9]+ apart=[0-9]+/([0-9]{1,2}|-)/[0-9]{1,2} .*end=ended' 15
+# The slam lasts 3.2 s here, and his runner's word is said 5 s after it began: about a second and a half late, as on a bad line.
+expect engine 00013482 knock != 0 1 -- the move over, he lies: his kill was held, and he does not get up
+wait 1
+expect engine 00013482 dead == 0 -- no word yet
+expect engine 00013482 knock != 0 -- and still he lies (engine state)
 wait until bot:both 'do died 13482' 20 -- only now does his runner say he died
 wait until game 'NPCs: copy 00013482 of 00013482 killed' 5 -- so he lived till then: the move's end alone does not kill a copy
 expect engine 00013482 dead == 1 5
@@ -266,6 +272,59 @@ expect engine 00013486 killMove == 0 5
 expect engine 00013486 dead == 0 -- never the one who killed
 dev pairs
 expect reply ' played=[2-9] .*heldNow=0 ' -- nobody is held any more
+expect reply ' cut=[0-9]+ stopsKept=[0-9]+ ' -- for the record: how many so far
 dev console player.paycrimegold 0 0 000267EA -- the bounty paid
 expect exit bot:both 0
 stop bot:third
+
+step setup
+need game
+dev console cow Tamriel 10 0 -- set-up: the plain east of Whiterun
+wait 8
+expect engine 14 3d == 1 60
+dev console 000DC583.disable -- set-up: two enemies who live near
+dev console 000DC584.disable
+dev console set gamehour to 12
+dev console tcai -- set-up: nobody of the plain comes to fight
+place 14 41984 512 -4315 0 -- set-up: our player on open ground
+need clear 0,270 -- nothing solid between
+dev console 00013489.setav speedmult 1 -- set-up: one of the village stays where they are put
+dev console 00013489.moveto player 0 270 0
+wait 2
+expect engine 00013489 3d == 1 15
+dev console 00013489.modav carryweight 1 -- set-up: so the game reckons the speed anew
+dev console 00013489.modav carryweight -1
+place 00013489 41984 782 -4289 260 -- set-up: the victim, before their runner's states turn them
+set VX 'npcs 00013489' '00013489 local=[^|]* at=\((-?[0-9]+),'
+set VY 'npcs 00013489' '00013489 local=[^|]* at=\(-?[0-9]+,(-?[0-9]+),'
+set VZ 'npcs 00013489' '00013489 local=[^|]* at=\(-?[0-9]+,-?[0-9]+,(-?[0-9]+)\)'
+# The one who stabs runs the victim too, and says the death 5.25 s after the move began: here about 2.7 s after the victim is laid.
+bot stabber --x $VX --y $VY --z $VZ --relative 1 --at -90,0,0 --face 90 --draw 1 --seconds 38 --do '3:claim:13489;3.5:keep:13489:1347C;11.5:sneak:off;18:killmove:13489:000F465A:pa_KillMove1HMBackStab;20:finish:13489;23.25:died:13489'
+wait until bot:stabber 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
+log STABBER bot:stabber 'welcomed as player ([0-9]+)'
+wait until game 'Players: player $STABBER.s stand-in [0-9A-F]{8} placed' 14
+wait until bot:stabber 'owner 00013489 player $STABBER .ours.' 20
+wait 2
+dev npcs 00013489
+expect reply ' role=copy .*dead=0 ' -- the friend's game runs them: a copy here, alive
+wait until bot:stabber 'do sneak off' 20 -- a few seconds before the move
+placed 00013489 41984 780 -4289 90 -- set-up: the victim
+placed 'standin $STABBER' 41894 780 -4289 90 -- set-up: the friend, behind them
+expect engine 00013489 knock == 0 -- on their feet
+set CUTS 'pairs' ' cut=([0-9]+) stopsKept=' -- the game counts these from its start: only what this move adds is judged
+set STOPS 'pairs' ' stopsKept=([0-9]+) '
+
+step stabbed
+need game
+wait until game 'Pairs: played attacker=player:$STABBER victim=npc:00013489 ' 18
+wait until game 'Pairs: let go theirs .* victim=00013489 .*sawA=1 sawV=1 .*end=ended' 18 -- both were in it, to its end
+dev pairs
+expect reply ' cut=$CUTS stopsKept=(?!$STOPS )[0-9]+ ' -- the game asked to stop the one who stabs as the victim was laid, and was kept from it; the move was not cut
+expect engine 00013489 knock != 0 1 -- the move over, the victim lies
+expect engine 00013489 dead == 0 -- no word yet
+wait 1
+expect engine 00013489 knock != 0 -- and lies still
+wait until bot:stabber 'do died 13489' 10
+expect engine 00013489 dead == 1 5 -- dead on the word
+wait until game 'Knocks: copy 00013489 died where a friend.s kill move laid it' 5 -- where they lay
+expect exit bot:stabber 0

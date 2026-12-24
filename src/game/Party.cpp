@@ -1,7 +1,9 @@
 #include "game/Party.h"
 
+#include "CatchUpXp.h"
 #include "game/LocalPlayer.h"
 #include "game/MarkerRules.h"
+#include "game/WorldClock.h"
 #include "Text.h"
 
 #include <cmath>
@@ -82,8 +84,15 @@ namespace Party
 			}
 			Protocol::PlayerStatus status;
 			const bool inWorld = LocalPlayer::InWorld();
+			// Between worlds as last said: a player still loading a save has the level of the one before, or none.
+			status.level = inWorld ? player->GetLevel() : sent ? sent->level : std::uint16_t{ 0 };
+			if (inWorld ? WorldClock::InOpening() : sent && (sent->flags & Protocol::kStatusOpening) != 0) {
+				status.flags |= Protocol::kStatusOpening;
+			}
 			if (!inWorld || Queued(player)) {
 				status.flags |= Protocol::kStatusTravelling;
+			} else if (Stopped()) {
+				status.flags |= Protocol::kStatusInMenu;
 			}
 			if (const auto owner = player->AsActorValueOwner()) {
 				const float whole = owner->GetPermanentActorValue(RE::ActorValue::kHealth) +
@@ -149,8 +158,9 @@ namespace Party
 			return;
 		}
 		a_send(Protocol::Encode(*status), true);
-		if (!sent || ((sent->flags ^ status->flags) & (Protocol::kStatusTravelling | Protocol::kStatusInside)) != 0) {
-			logs::info("Party: our status: {}{}health {}%", travelling ? "travelling, " : "", (status->flags & Protocol::kStatusInside) ? "inside, " : "", status->health);
+		if (!sent || ((sent->flags ^ status->flags) & Protocol::kStatusAllFlags) != 0) {
+			logs::info("Party: our status: {}{}{}health {}%", travelling ? "travelling, " : "", (status->flags & Protocol::kStatusInside) ? "inside, " : "",
+				(status->flags & Protocol::kStatusInMenu) ? "in a menu, " : "", status->health);
 		}
 		sent = status;
 		sentAt = now;
@@ -194,14 +204,45 @@ namespace Party
 		return it == theirs.end() ? std::nullopt : std::optional{ it->second };
 	}
 
+	std::vector<std::uint16_t> Levels()
+	{
+		std::vector<std::uint16_t> out;
+		for (const auto& [id, status] : theirs) {
+			out.push_back(CatchUpXp::LevelOf(status));
+		}
+		return out;
+	}
+
 	std::string Tag(std::uint32_t a_playerId, std::string_view a_name)
 	{
 		const auto status = StatusOf(a_playerId);
 		const auto health = status ? MarkerRules::HealthShown(status->health) : std::nullopt;
-		if (!health || a_name.empty()) {
-			return std::string{ a_name };
+		auto       tag = std::string{ a_name };
+		if (a_name.empty()) {
+			return tag;
 		}
-		return Text::Format("party.tag_hurt", { { "name", a_name }, { "health", *health } });
+		if (health) {
+			tag = Text::Format("party.tag_hurt", { { "name", tag }, { "health", *health } });
+		}
+		if (Stopped(a_playerId)) {
+			tag = Text::Format("party.tag_menu", { { "name", tag } });
+		}
+		return tag;
+	}
+
+	bool Stopped()
+	{
+		// What Main::Update itself asks before it updates the world (+658870, AE ID 36564; SE +5B2FF0, 35565): the UI's count
+		// of open menus that pause, and Main's own frozen time (+0x16).
+		const auto ui = RE::UI::GetSingleton();
+		const auto main = RE::Main::GetSingleton();
+		return (ui && ui->numPausesGame != 0) || (main && main->freezeTime);
+	}
+
+	bool Stopped(std::uint32_t a_playerId)
+	{
+		const auto status = StatusOf(a_playerId);
+		return status && (status->flags & Protocol::kStatusInMenu) != 0;
 	}
 
 	std::optional<Protocol::PlayerStatus> Ours()
@@ -218,8 +259,8 @@ namespace Party
 	std::string Command(std::string_view)
 	{
 		const auto describe = [](const Protocol::PlayerStatus& a_s) {
-			return std::format("health={} travelling={} inside={} location={:08X} mapWorld={:08X} map=({:.0f},{:.0f},{:.0f})", a_s.health,
-				(a_s.flags & Protocol::kStatusTravelling) ? 1 : 0, (a_s.flags & Protocol::kStatusInside) ? 1 : 0, a_s.location, a_s.mapWorld, a_s.mapX, a_s.mapY, a_s.mapZ);
+			return std::format("level={} opening={} health={} travelling={} inside={} menu={} location={:08X} mapWorld={:08X} map=({:.0f},{:.0f},{:.0f})", a_s.level, (a_s.flags & Protocol::kStatusOpening) ? 1 : 0, a_s.health,
+				(a_s.flags & Protocol::kStatusTravelling) ? 1 : 0, (a_s.flags & Protocol::kStatusInside) ? 1 : 0, (a_s.flags & Protocol::kStatusInMenu) ? 1 : 0, a_s.location, a_s.mapWorld, a_s.mapX, a_s.mapY, a_s.mapZ);
 		};
 		const auto ours = Read();
 		std::string out = std::format("ours {} sent={} travels={} doorReads={} wayInKept={}", ours ? describe(*ours) : std::string{ "none" }, sentCount, travels,

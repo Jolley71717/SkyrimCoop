@@ -1,0 +1,116 @@
+# Another character's save loaded while our game hosts (docs/DESIGN.md, "Another character while hosting"): the doors the session
+# knows are the last world's, so none is made in the new one; a reload of the same character's save still brings them, and what
+# a friend does after the load is made in the new world. The game reads whose a save is from its name alone, so the two saves
+# of this lane, made alike but for the id in their names, are two characters' to it. The world's number is what tells two worlds
+# apart, and the id only for a save with none, so the second save is given a number of its own (`record world new`), and two
+# more are written with none, as before there was one (`record world none`).
+# Our game hosts by itself here (its own port, 7780 unless the ini says another), so the friend goes there, not to the lane's
+# server. About eight minutes.
+#   tools\fastlane\fastlane.ps1 othercharacter
+# RUN IT ONLY IN A TEST FOLDER OF SAVES, never in a player's own: its four saves (moved aside at the end) are the newest while
+# it runs, so Continue and a death would load them, and what is saved after it goes under their ids. The game's autosaves are
+# off in its ini files before it starts (docs/FASTLANE.md, Saves). The lane does not look: `need newest` would, but it stops a
+# lane at the load of any other save, and this one loads all of them. So who runs it looks at the switches first. Stand anywhere: it
+# jumps to Riverwood's inn. Load a save after it. With Steam on, the game is open to the user's Steam friends while it hosts.
+title a session's doors never reach another character's save
+
+step saves
+need game
+dev session leave -- a session of our own below
+dev console coc RiverwoodSleepingGiantInn -- set-up: an inn with doors that lead nowhere else
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 5
+set DOOR 'refs near 3000 door' 'ref=([0-9A-F]{8}) kind=door open=0 (?![^|]*locked=1)[^|]*loaded=1' -- a closed door that is not locked
+set LATER 'refs near 3000 door' 'ref=((?!$DOOR)[0-9A-F]{8}) kind=door open=0 (?![^|]*locked=1)[^|]*loaded=1' -- another
+dev console save Save1_0000AB01_1_4C616E65_SkyrimCoopLaneOne_000001_20260101000000_1_1
+wait until game 'Save: saving .Save1_0000AB01_1_4C616E65_SkyrimCoopLaneOne_000001_20260101000000_1_1' 10
+wait 8
+dev record world none
+dev console save SkyrimCoopLaneNone -- this world's save, but with no number and nobody's name
+wait until game 'Co-save: no world.s record in this one' 10
+wait 8
+dev record world none
+dev console save Save1_0000AB03_1_4C616E65_SkyrimCoopLaneThree_000001_20260101000002_1_1
+wait until game 'Co-save: no world.s record in this one' 10
+wait 8
+dev record world new -- another world's number for the second character
+expect reply '^world=[0-9A-F]{16}$'
+dev console save Save1_0000AB02_1_4C616E65_SkyrimCoopLaneTwo_000001_20260101000001_1_1
+wait until game 'Save: saving .Save1_0000AB02_1_4C616E65_SkyrimCoopLaneTwo_000001_20260101000001_1_1' 10
+wait 8
+dev console load Save1_0000AB02_1_4C616E65_SkyrimCoopLaneTwo_000001_20260101000001_1_1 -- now our game knows whose world it is in
+wait until game 'Load: done' 60
+wait 2
+expect game has 'Load: the save is of character 0000AB02'
+expect engine 14 3d == 1 60
+wait 5
+dev session character
+expect reply '^character=0000AB02$' -- the game says the same
+
+step hosted
+need game
+dev session host
+wait 5
+bot friend --live 1 --server 127.0.0.1:7780 --seconds 420 --do 3:door:$DOOR:open;150:door:$LATER:open -- opens a door in the second character's world, and another much later
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait 8
+dev refs near 3000 door
+expect reply 'ref=$DOOR kind=door open=1 ' -- open here (engine state)
+dev console load Save1_0000AB02_1_4C616E65_SkyrimCoopLaneTwo_000001_20260101000001_1_1 -- the same character's save from before it
+wait until game 'Load: the save is of character 0000AB02, before it 0000AB02' 60
+wait until game 'World: asked the session for every door.s state again' 60
+expect engine 14 3d == 1 60
+wait 8
+dev refs near 3000 door
+expect reply 'ref=$DOOR kind=door open=1 ' -- the session's word is made again, as ever
+
+step other
+need game
+dev console load Save1_0000AB01_1_4C616E65_SkyrimCoopLaneOne_000001_20260101000000_1_1 -- the first character's, while hosting
+wait until game 'Load: the save is of character 0000AB01, before it 0000AB02' 60
+wait until game 'our game hosts and is in another world now' 5
+expect engine 14 3d == 1 60
+wait 12
+dev refs near 3000 door
+expect reply 'ref=$DOOR kind=door open=0 ' -- closed, as this character left it
+dev console load Save1_0000AB01_1_4C616E65_SkyrimCoopLaneOne_000001_20260101000000_1_1 -- and again: a reload of this character asks for the session's words
+wait until game 'World: asked the session for every door.s state again' 60
+expect engine 14 3d == 1 60
+wait 10
+dev refs near 3000 door
+expect reply 'ref=$DOOR kind=door open=0 ' -- still closed: that word is the last world's
+wait until game 'World: $LATER .* brought to the session.s word' 150 -- the friend's change of now
+wait 3
+dev refs near 3000 door
+expect reply 'ref=$LATER kind=door open=1 ' -- made here
+
+step no-number
+need game
+set WORLD 'record world' 'world=([0-9A-F]{16})'
+dev console load SkyrimCoopLaneNone -- a save with no number, of nobody known: the same world goes on
+wait until game 'Record: the save says no world.s number: the same world as before' 60
+expect engine 14 3d == 1 60
+wait 12
+dev record world
+expect reply '^world=$WORLD$'
+dev refs near 3000 door
+expect reply 'ref=$LATER kind=door open=1 ' -- what the friend opened in this world is made again, as after a death
+
+step no-number-other
+need game
+dev console load Save1_0000AB01_1_4C616E65_SkyrimCoopLaneOne_000001_20260101000000_1_1 -- a character that is known again
+wait until game 'Load: the save is of character 0000AB01' 60
+expect engine 14 3d == 1 60
+wait 12
+dev refs near 3000 door
+expect reply 'ref=$LATER kind=door open=1 '
+dev console load Save1_0000AB03_1_4C616E65_SkyrimCoopLaneThree_000001_20260101000002_1_1 -- a third one's save, with no number
+wait until game 'Record: the save says no world.s number: another world than the one before' 60
+expect engine 14 3d == 1 60
+wait 12
+dev refs near 3000 door
+expect reply 'ref=$LATER kind=door open=0 ' -- none of it here
+tell bot:friend quit
+expect exit bot:friend 0
+dev session leave

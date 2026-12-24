@@ -39,8 +39,13 @@ namespace DropSync
 	// is not there.
 	bool Install();
 
-	// The session let us in as a_playerId, in session a_sessionId (the server's run): this world's record of it is sent.
-	void Welcomed(std::uint32_t a_playerId, std::uint64_t a_sessionId);
+	// The session let us in as a_playerId. Nothing is said of our drops until the server's book of them has a name (Book).
+	// a_back: into the session we lost, by ourselves: what our player dropped since is offered to it.
+	void Welcomed(std::uint32_t a_playerId, bool a_back = false);
+
+	// The server's book of drops (kDropBook): this world's record of it is sent. Another than before: that one was emptied, and
+	// ours that lay in it, or were lent, are ours again.
+	void Book(std::uint64_t a_id);
 
 	// Once a tick while in a session and let in: reports our drops that came to rest, claims the copies our player took,
 	// finishes our grants, places and removes the copies near our player, sends the record when it is due.
@@ -55,9 +60,15 @@ namespace DropSync
 	void Gone(const Protocol::DropGone& a_gone);
 	void Listed(const Protocol::DropList& a_list);
 
+	// ... friends' saves hold these of ours now (kDropsSaved): we keep them no longer. All of ours friends have that no save
+	// of theirs holds (kDropsLent). One we took, that this world lacks and that has no other owner left: into our world (kDropYours).
+	void Saved(const Protocol::DropsSaved& a_saved);
+	void Lent(const Protocol::DropList& a_list);
+	void Yours(const Protocol::DroppedItem& a_drop);
+
 	// kSaveGame: the copies are taken out of the world (named in the co-save), placed again after; and our own items lying in
 	// the session are put into it, for the game's call that writes the save alone.
-	void BeforeSave();
+	void BeforeSave(std::string_view a_name);  // the save's, as kSaveGame has it
 	// As that call returns (SaveCall.h): they are out of our world again.
 	void AfterSave();
 
@@ -70,6 +81,10 @@ namespace DropSync
 
 	// The session ended: our items lying there go back to our world, the others' copies go.
 	void Clear();
+	// ... by the connection, and we may come back to it by ourselves: the same, and our player's drops wait for that. Until then
+	// none is offered twice: each is reported under a new number. Forget: we do not go back after all.
+	void LinkLost();
+	void Forget();
 
 	// The co-save: the record, and the copies taken out for the save (to be removed should a load bring any back).
 	inline constexpr std::uint32_t COSAVE_DROPS = 0x52444B53;  // "SKDR"
@@ -82,6 +97,10 @@ namespace DropSync
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	// ... and the items it keeps whole for our player's pack (a record of its own, COSAVE_OWED).
 	void ReadOwed(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+	// ... and the names of those items' forms (DropRules::NamesToBytes), since 0.3.4: written with that record alone, in its order.
+	inline constexpr std::uint32_t COSAVE_NAMES = 0x4E444B53;  // "SKDN"
+	inline constexpr std::uint32_t COSAVE_NAMES_VERSION = 1;
+	void ReadNames(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();
 
 	// Developer channel: `drops` (one line of counts), `drops list` (what lies in the session, each with its copy here),

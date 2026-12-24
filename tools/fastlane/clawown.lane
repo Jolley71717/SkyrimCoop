@@ -24,7 +24,7 @@ set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
 set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
 
 step rings
-bot hears --seconds 80 -- a friend who only listens
+bot hears --live 1 --seconds 140 -- a friend who only listens
 wait until bot:hears 'welcomed as player ([0-9]+)' 15
 need game
 wait 3
@@ -60,6 +60,7 @@ bot joiner --seconds 6 -- a friend who joins after it
 wait until bot:joiner 'trap 0004E2BB base [0-9A-F]+ kind 7 phase 3 player [0-9]+ \(kept\)' 10 -- hears where the rings stand
 wait until bot:joiner 'trap 0004E2B9 base [0-9A-F]+ kind 8 phase 1 player [0-9]+ \(kept\)' 5 -- and that the door is open
 expect exit bot:joiner 0
+tell bot:hears quit
 expect exit bot:hears 0
 
 step out

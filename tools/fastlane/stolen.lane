@@ -1,0 +1,52 @@
+# Stolen goods stay stolen for whoever holds them (docs/DESIGN.md, "Crime and bounty"): what a friend stole and puts into a
+# container is stolen in our copy of it, and in our player's hands; what our player puts back is told as stolen, and what the
+# friend then takes as stolen is the stolen ones, with the clean one left. The marks
+# are read off the stacks in the game (`loot inv`: from<owner>x<count>). About a minute.
+#   tools\fastlane\fastlane.ps1 stolen
+# Stand anywhere: the lane jumps to Riverwood's inn (coc, set-up). Load a save after it.
+# Whom they were stolen from must not own the inn: what is put into its owner's own container is given back to them, and the
+# game takes the mark off (AddObjectToContainer, +2E8940).
+# With the bot's owner left out of its put, `friend` fails: the daggers lie there as nobody's.
+title a friend's stolen goods are stolen in our copy of the chest and in our hands
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn
+wait 6
+expect engine 14 3d == 1 60
+wait 3
+set CHEST 'refs near 3000 container' 'ref=([0-9A-F]{8}) [^|]*name=Wardrobe' -- the nearest chest is the innkeeper's shop, never shared
+dev console $CHEST.removeallitems
+dev console player.removeallitems
+wait 1
+dev console $CHEST.additem 1397E 1 -- one dagger of nobody's among them
+wait 1
+dev loot inv $CHEST
+expect reply '0001397E:1:[a-z]+:[a-z]+( |$)' -- one, stolen from nobody
+
+step friend
+bot thief --seconds 60 --do 3:put:$CHEST:1397E:3:13475 --do 45:take:$CHEST:1397E:2:13475 -- three daggers stolen from the smith
+wait until bot:thief 'loot $CHEST put 0001397E x3 .* from 00013475' 15 -- the session took it, with whom from
+need game
+wait 2
+dev loot inv $CHEST
+expect reply '0001397E:4:[a-z]+:[a-z]+:from00013475x3( |$)' -- four in it, three of them stolen (engine inventory)
+
+step ours
+need game
+dev loot take $CHEST 1397E 4 -- our player takes all four, as the container menu does
+wait until bot:thief 'loot $CHEST take 0001397E ' 10
+dev loot inv 14
+expect reply '0001397E:4:[a-z]+:[a-z]+:from00013475x3( |$)' -- stolen in our player's hands too (engine inventory)
+dev loot put $CHEST 1397E 4 -- and puts them back
+wait until bot:thief 'loot $CHEST put 0001397E x3 player [0-9]+ from 00013475' 10 -- the friend hears which are stolen
+dev loot inv $CHEST
+expect reply '0001397E:4:[a-z]+:[a-z]+:from00013475x3( |$)' -- as they were
+
+step taken
+wait until bot:thief 'do take' 50 -- the friend takes two of the stolen ones
+need game
+wait 3
+dev loot inv $CHEST
+expect reply '0001397E:2:[a-z]+:[a-z]+:from00013475x1( |$)' -- one stolen and the clean one are left (engine inventory)
+expect exit bot:thief 0

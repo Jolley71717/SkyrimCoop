@@ -10,6 +10,7 @@
 #include "game/Pairs.h"
 #include "game/RemotePlayers.h"
 #include "game/RideRules.h"
+#include "game/StandInRules.h"
 #include "net/FormsCommand.h"
 
 #include <cmath>
@@ -38,6 +39,7 @@ namespace Riding
 			std::uint32_t                    sender = 0;  // the game that said it (0: the server's list for a joiner)
 			RideRules::Seat                  seat;
 			RideRules::SaddleWatch           saddle;
+			RideRules::Climb                 climb;
 			std::optional<Clock::time_point> readySince;  // rider and mount both here with their 3D
 			RE::FormID                       riderActor = 0;  // the actors that show them here, last looked (for `ride`)
 			RE::FormID                       mountActor = 0;
@@ -57,8 +59,11 @@ namespace Riding
 		// A rider whose ride the engine ended a moment ago, and its graph since (RideRules::GraphLeft).
 		struct GotOff
 		{
-			RE::FormID           actor = 0;
-			RideRules::GraphLeft graph;
+			RE::FormID                       actor = 0;
+			RideRules::GraphLeft             graph;
+			bool                             graphDone = false;
+			StandInRules::LostDraw           drawn;    // its weapon since a reset
+			std::string                      reading;  // what drawn read last (logged as it changes)
 		};
 		std::map<Rider, GotOff> gotOff;
 		RideRules::Said         said;
@@ -67,6 +72,7 @@ namespace Riding
 		std::mutex                     seatLock;
 		std::unordered_set<RE::FormID> seated;
 		std::unordered_set<RE::FormID> boarding;  // getting on (RideRules::Seat::Boarding): left to the engine too
+		std::unordered_set<RE::FormID> climbing;  // on its mount for the engine, and the climb still on (GettingOn)
 
 		struct Counts
 		{
@@ -90,7 +96,7 @@ namespace Riding
 			return a_rider.player != 0 ? std::format("player={}", a_rider.player) : std::format("npc={}", KeyText(a_rider.npc));
 		}
 
-		void SetSeated(RE::FormID a_id, bool a_seated, bool a_boarding = false)
+		void SetSeated(RE::FormID a_id, bool a_seated, bool a_boarding = false, bool a_climbing = false)
 		{
 			std::scoped_lock l{ seatLock };
 			if (a_seated) {
@@ -102,6 +108,11 @@ namespace Riding
 				boarding.insert(a_id);
 			} else {
 				boarding.erase(a_id);
+			}
+			if (a_seated && a_climbing) {
+				climbing.insert(a_id);
+			} else {
+				climbing.erase(a_id);
 			}
 		}
 
@@ -314,7 +325,7 @@ namespace Riding
 		template <class Fn>
 		void Unblocked(RE::Actor* a_mount, const Key& a_mountKey, Fn&& a_activate)
 		{
-			const bool placed = a_mountKey.IsSpawn() && a_mountKey.spawner != ourId;
+			const bool placed = a_mountKey.spawner != ourId && (a_mount->GetFormID() >> 24) == 0xFF;  // a load-order NPC's too (NpcRules::WhoShows)
 			if (placed) {
 				a_mount->extraList.SetExtraFlags(RE::ExtraFlags::Flag::kBlockActivate, false);
 			}
@@ -413,7 +424,7 @@ namespace Riding
 				break;
 			}
 			const bool nowSeated = a_wanted.seat.Seated();
-			SetSeated(rider->GetFormID(), nowSeated, a_wanted.seat.Boarding());
+			SetSeated(rider->GetFormID(), nowSeated, a_wanted.seat.Boarding(), a_wanted.climb.Step(nowSeated, GettingOnOrOff(rider.get()), a_now));
 			a_wanted.gap = -1.0f;
 			if (mount) {
 				const auto mountAt = mount->GetPosition();
@@ -441,6 +452,47 @@ namespace Riding
 			}
 		}
 
+		// A rider's weapon since a reset of its graph (StandInRules::LostDraw): drawn again when the reset took it. a_reading: what
+		// is known without its graph. Every reading that differs from the last is logged.
+		void WatchDrawn(const std::string& a_rider, GotOff& a_off, RE::Actor* a_actor, StandInRules::DrawnReading a_reading, Clock::time_point a_now)
+		{
+			if (!a_off.drawn.Looks(a_now)) {
+				return;
+			}
+			const auto  state = a_actor->AsActorState();
+			std::string line = std::format("weaponState={} friendDrawn={} attackState={} staggered={} down={} held={}", std::to_underlying(a_reading.state), a_reading.friendDrawn ? 1 : 0,
+				std::to_underlying(state->GetAttackState()), state->IsStaggered() ? 1 : 0, state->IsBleedingOut() ? 1 : 0, a_reading.busy ? 1 : 0);
+			const auto graph = [&](const char* a_name) {
+				bool       v = false;
+				const bool has = a_actor->GetGraphVariableBool(a_name, v);
+				line += has ? std::format(" {}={}", a_name, v ? 1 : 0) : std::format(" {}=none", a_name);
+				return has && v;
+			};
+			for (const auto name : { "IsAttackReady", "bMLh_Ready", "bMRh_Ready" }) {
+				a_reading.ready |= graph(name);
+			}
+			a_reading.busy |= state->GetAttackState() != RE::ATTACK_STATE_ENUM::kNone || state->IsStaggered() || state->IsBleedingOut();
+			for (const auto name : { "IsAttacking", "IsEquipping", "IsUnequipping", "IsBlocking", "IsStaggering", "IsCastingRight", "IsCastingLeft", "bWantCastLeft", "bWantCastRight",
+					 "IsBleedingOut" }) {
+				a_reading.busy |= graph(name);
+			}
+			for (const auto name : { "iRightHandType", "iLeftHandType" }) {
+				std::int32_t v = 0;
+				line += a_actor->GetGraphVariableInt(name, v) ? std::format(" {}={}", name, v) : std::format(" {}=none", name);
+			}
+			const auto what = a_off.drawn.Step(a_reading, a_now);
+			line += what == StandInRules::LostDraw::Do::kLost ? ": lost" : what == StandInRules::LostDraw::Do::kFine ? ": left" : ": watched";
+			if (line != a_off.reading) {
+				logs::info("Riding: {} ({:08X}) its weapon since the reset: {}", a_rider, a_actor->GetFormID(), line);
+				a_off.reading = line;
+			}
+			if (what == StandInRules::LostDraw::Do::kLost) {
+				// engine-direct: the engine's own write of a draw its graph did not play, +675930; no call of its sets it from kDrawn
+				state->actorState2.weaponState = RE::WEAPON_STATE::kWantToDraw;
+				logs::info("Riding: {} ({:08X}) counts as drawn but its graph is not since the reset: asked again", a_rider, a_actor->GetFormID());
+			}
+		}
+
 		// The graphs of the riders that got off a moment ago (RideRules::GraphLeft). Main thread.
 		void TendGotOff(Clock::time_point a_now)
 		{
@@ -459,14 +511,28 @@ namespace Riding
 					.sits = state->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal,
 					.riding = actor->GetGraphVariableBool("bIsRiding", riding) && riding,
 				};
-				const auto what = it->second.graph.Step(facts, a_now);
-				if (what == RideRules::GraphLeft::Do::kDone) {
+				const auto weapon = static_cast<StandInRules::Weapon>(std::to_underlying(state->GetWeaponState()));
+				const auto friendDrawn = RemotePlayers::FriendDrawn(actor->GetFormID());
+				WatchDrawn(RiderText(it->first), it->second, actor.get(), { weapon, friendDrawn.value_or(false), false, facts.busy || facts.sits || facts.riding }, a_now);
+				const auto what = it->second.graphDone ? RideRules::GraphLeft::Do::kDone : it->second.graph.Step(facts, a_now);
+				it->second.graphDone = what == RideRules::GraphLeft::Do::kDone;
+				if (RideRules::ForgetGotOff(it->second.graphDone, it->second.drawn.Watching(), facts.onMount)) {
 					it = gotOff.erase(it);
 					continue;
 				}
 				if (what == RideRules::GraphLeft::Do::kReset) {
 					const bool taken = EngineAction::Do(actor.get(), RE::DEFAULT_OBJECT::kActionResetAnimationGraph, RE::ActionInput::Priority::kImperative);
 					++(taken ? counts.graphsReset : counts.graphsNotReset);
+					if (taken) {
+						it->second.drawn.Begin(a_now);
+						it->second.reading.clear();
+					}
+					if (const auto again = taken ? StandInRules::AfterReset(weapon, friendDrawn) : std::nullopt) {
+						// engine-direct: the engine's own write of an action its graph did not play, +675930; no call of its sets it from kDrawing
+						state->actorState2.weaponState = static_cast<RE::WEAPON_STATE>(std::to_underlying(*again));
+						logs::info("Riding: {} ({:08X}) had its weapon half {}: asked again after the reset", RiderText(it->first), actor->GetFormID(),
+							*again == StandInRules::Weapon::kWantToDraw ? "drawn" : "away");
+					}
 					logs::info("Riding: {} ({:08X}) is on no mount but its graph still rides: reset, {} (try {})", RiderText(it->first), actor->GetFormID(),
 						taken ? "taken" : "turned away", it->second.graph.Tries());
 				}
@@ -760,6 +826,7 @@ namespace Riding
 			std::scoped_lock l{ seatLock };
 			seated.clear();
 			boarding.clear();
+			climbing.clear();
 		}
 		active = false;
 		ourId = 0;
@@ -779,6 +846,7 @@ namespace Riding
 		std::scoped_lock l{ seatLock };
 		seated.clear();
 		boarding.clear();
+		climbing.clear();
 	}
 
 	bool Release(RE::Actor* a_actor, RideRules::Leave& a_leave)
@@ -874,6 +942,16 @@ namespace Riding
 		}
 		std::scoped_lock l{ seatLock };
 		return !boarding.empty() && boarding.contains(a_actor->GetFormID());
+	}
+
+	bool GettingOn(const RE::Actor* a_actor)
+	{
+		if (!a_actor) {
+			return false;
+		}
+		std::scoped_lock l{ seatLock };
+		const auto id = a_actor->GetFormID();
+		return (!boarding.empty() && boarding.contains(id)) || (!climbing.empty() && climbing.contains(id));
 	}
 
 	std::string Command(std::string_view a_args)

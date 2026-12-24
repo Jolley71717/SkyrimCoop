@@ -10,6 +10,7 @@
 #include <bit>
 #include <chrono>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -289,6 +290,30 @@ TEST("main queue: work that posts more runs that at the next Drain, not in the s
 	CHECK(second == 0);
 	CHECK(queue.Drain() == 1);
 	CHECK(second == 1);
+}
+
+TEST("main queue: a piece of work that throws loses only itself; the rest runs at the next Drain, in order, before what came later")
+{
+	MainQueue        queue;
+	std::vector<int> ran;
+	queue.Post([&] { ran.push_back(1); });
+	queue.Post([&] {
+		queue.Post([&] { ran.push_back(4); });
+		throw std::runtime_error("no");
+	});
+	queue.Post([&] { ran.push_back(2); });
+	queue.Post({});
+	queue.Post([&] { ran.push_back(3); });
+	bool threw = false;
+	try {
+		queue.Drain();
+	} catch (const std::runtime_error&) {
+		threw = true;
+	}
+	CHECK(threw);
+	CHECK(ran == std::vector<int>{ 1 });
+	CHECK(queue.Drain() == 4);
+	CHECK((ran == std::vector<int>{ 1, 2, 3, 4 }));
 }
 
 TEST("relay probe: a ping is answered with a pong of its number, and the pong gives the round trip")

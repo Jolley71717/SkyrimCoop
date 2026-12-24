@@ -33,7 +33,8 @@ namespace DownRules
 	using Clock = std::chrono::steady_clock;
 	using namespace std::chrono_literals;
 
-	inline constexpr auto  BLEED_OUT = 45s;           // down this long with no help: the death
+	inline constexpr auto  BLEED_OUT = 45s;           // unless the host says another (Facts::downFor): down this long with no help: the death
+	inline constexpr auto  DUEL_DOWN = 5s;            // down in a duel: up by themselves after this long, no save lost over it
 	inline constexpr auto  HELP_TIME = 2s;            // a friend this long within HELP_RANGE helps us up
 	inline constexpr float HELP_RANGE = 300.0f;       // game units (about four metres) from where the friend lies
 	inline constexpr auto  HELP_AGAIN = 3s;           // a helper asks again no sooner (its first was lost, or came late)
@@ -45,6 +46,9 @@ namespace DownRules
 	inline constexpr auto  CAMERA_STRAY = 1s;         // a bleedout camera with nobody down this long is ended
 	inline constexpr auto  CAMERA_RETRY = 2s;
 	inline constexpr int   CAMERA_TRIES = 3;          // ends asked for one stray camera; then it is said once and left
+	inline constexpr auto  KNOCK_STUCK = 6s;          // of play: getting up off the ground (a knock's last state) this long after a down is stuck
+	inline constexpr auto  KNOCK_RETRY = 2s;
+	inline constexpr int   KNOCK_TRIES = 3;           // ends asked for one such get-up; then it is said once and left
 	inline constexpr auto  SAY_EVERY = 5s;            // a down is said again (its seconds left) this often
 	inline constexpr int   REMIND_AT[] = { 30, 10 };  // seconds left told to the downed player (when the bleed-out is longer)
 
@@ -97,6 +101,8 @@ namespace DownRules
 	struct Facts
 	{
 		bool friends = false;        // another player is in the session
+		bool duel = false;           // our player fights a duel (Duels::Fighting)
+		std::chrono::seconds downFor{ BLEED_OUT };  // the host's rule (HostRules::DownFor)
 		bool ours = false;           // our essential flag is on (set by us)
 		bool elsewise = false;       // essential (or protected) for another reason: a quest, a mod, the console
 		bool down = false;           // the engine's bleedout (its life state: essential down or bleeding out)
@@ -105,6 +111,7 @@ namespace DownRules
 		bool paused = false;         // a menu stops the game
 		bool bleedCamera = false;    // the camera is in its bleedout state
 		bool knocked = false;        // in a knock (thrown, lying, getting up): the engine's knock has the bleedout view too
+		bool offGround = false;      // that knock is at its last state, getting up (6), the ragdoll let go
 	};
 
 	// What to do, in this order: the flag, then the rest.
@@ -114,6 +121,7 @@ namespace DownRules
 		bool noRecovery = false;        // the engine must not stand them up on its own (went down)
 		bool recovery = false;          // it may again (helped, or up)
 		bool wentDown = false;
+		bool ownUp = false;             // up by themselves: they went down in a duel
 		bool health = false;            // give HEALTH_ON_UP of the most health (helped)
 		bool standUp = false;           // end the bleedout by hand (the engine's own get-up did not come)
 		bool flagless = false;          // (with standUp) the down was no flag's: a save made while down, loaded
@@ -121,6 +129,8 @@ namespace DownRules
 		bool gotUp = false;
 		bool fixCamera = false;         // end a bleedout camera nobody's down is in
 		bool cameraStuck = false;       // CAMERA_TRIES ends did not take: said once, left alone
+		bool endKnock = false;          // end a get-up off the ground that never ended by itself
+		bool knockStuck = false;        // KNOCK_TRIES ends did not take: said once, left alone
 		bool say = false;               // tell the others our down now (Said)
 		int  remind = 0;                // tell our player this many seconds are left (0: nothing)
 	};
@@ -130,6 +140,7 @@ namespace DownRules
 		std::uint64_t downs = 0;
 		std::uint64_t helped = 0;       // helps taken
 		std::uint64_t helpsRefused = 0; // helps that came while not waiting
+		std::uint64_t ownUps = 0;       // got up with nobody's help: a duel's down
 		std::uint64_t gotUp = 0;
 		std::uint64_t flagless = 0;     // downs no flag held (a save made while down, loaded): stood up
 		std::uint64_t upElsewise = 0;   // stood up by another path while down (a console, a script): taken as up
@@ -139,6 +150,8 @@ namespace DownRules
 		std::uint64_t kills = 0;        // kills asked (retries included)
 		std::uint64_t cameraFixes = 0;
 		std::uint64_t camerasStuck = 0; // stray cameras CAMERA_TRIES ends did not end
+		std::uint64_t knocksEnded = 0;  // get-ups off the ground ended by hand (tries included)
+		std::uint64_t knocksStuck = 0;  // ... that KNOCK_TRIES ends did not end
 	};
 
 	class Self
@@ -147,12 +160,14 @@ namespace DownRules
 		Step Frame(const Facts& a_facts, Clock::time_point a_now)
 		{
 			Step step;
+			bleedOutAfter = a_facts.downFor;
 			const auto played = last && !a_facts.paused ? a_now - *last : Clock::duration::zero();
 			last = a_now;
 			switch (phase) {
 			case Phase::kUp:
 				if (a_facts.down && a_facts.ours && !a_facts.dead) {
 					phase = Phase::kDown;
+					duel = a_facts.duel;
 					downAt = a_now;
 					reminded = 0;
 					saidAt = a_now;
@@ -198,14 +213,20 @@ namespace DownRules
 				if (!a_facts.noRecovery) {
 					step.noRecovery = true;  // the same
 				}
-				if (a_now - downAt >= BLEED_OUT) {
+				if (duel && a_now - downAt >= DUEL_DOWN) {
+					StartUp(a_now);
+					++counts.ownUps;
+					step.ownUp = step.health = step.recovery = step.say = true;
+					break;
+				}
+				if (a_now - downAt >= bleedOutAfter) {
 					phase = Phase::kBledOut;
 					++counts.bledOut;
 					bleedOut(a_now, step);
 					break;
 				}
 				for (const int at : REMIND_AT) {
-					if (BLEED_OUT > std::chrono::seconds(at) + 5s && SecondsLeft(a_now) <= at && (reminded == 0 || at < reminded)) {
+					if (bleedOutAfter > std::chrono::seconds(at) + 5s && SecondsLeft(a_now) <= at && (reminded == 0 || at < reminded)) {
 						reminded = at;
 						step.remind = at;
 					}
@@ -286,6 +307,32 @@ namespace DownRules
 			} else {
 				strayCameraSince.reset();
 			}
+			// One who went down while lying on the ground (paralysed, thrown) gets up twice at once: out of the bleedout
+			// (SetLifeState's ActionBleedoutStop) and off the ground. The knock ends only with its own get-up's end
+			// (GetUpEndHandler, +7CEC80, then +723FF0), and nothing of the engine's ends it later: cut off by the other, it
+			// stayed at getting up. After a down of ours alone, and long past any get-up's length, it is ended as the engine
+			// ends it. A knock with no down of ours is the engine's, as ever.
+			if (step.gotUp) {
+				fromGround = a_facts.knocked;
+				risingFor = Clock::duration::zero();
+				knockTries = 0;
+			}
+			if (fromGround && (a_facts.down || a_facts.dead || !a_facts.knocked)) {
+				fromGround = false;
+			}
+			if (fromGround) {
+				risingFor = a_facts.offGround ? risingFor + played : Clock::duration::zero();
+				if (!a_facts.paused && risingFor >= KNOCK_STUCK + knockTries * KNOCK_RETRY && knockTries <= KNOCK_TRIES) {
+					if (knockTries < KNOCK_TRIES) {
+						++counts.knocksEnded;
+						step.endKnock = true;
+					} else {
+						++counts.knocksStuck;
+						step.knockStuck = true;
+					}
+					++knockTries;
+				}
+			}
 			return step;
 		}
 
@@ -297,11 +344,7 @@ namespace DownRules
 				++counts.helpsRefused;
 				return false;
 			}
-			phase = Phase::kGettingUp;
-			gettingUp = Clock::duration::zero();
-			standUpAt.reset();
-			helpedAt = a_now;
-			last = a_now;  // the get-up's play time counts from the help
+			StartUp(a_now);
 			++counts.helped;
 			helpPending = true;
 			return true;
@@ -325,6 +368,7 @@ namespace DownRules
 			cameraFixAt.reset();
 			last.reset();
 			helpPending = false;
+			fromGround = false;
 		}
 
 		[[nodiscard]] Phase Now() const { return phase; }
@@ -332,19 +376,31 @@ namespace DownRules
 		{
 			return phase == Phase::kDown ? Said::kWaiting : phase == Phase::kGettingUp ? Said::kGettingUp : Said::kUp;
 		}
+		[[nodiscard]] bool InDuel() const { return phase == Phase::kDown && duel; }
 		[[nodiscard]] bool WaitsForHelp() const { return phase == Phase::kDown; }
 		[[nodiscard]] int SecondsLeft(Clock::time_point a_now) const
 		{
 			if (phase != Phase::kDown) {
 				return 0;
 			}
-			const auto left = std::chrono::duration_cast<std::chrono::seconds>(BLEED_OUT - (a_now - downAt) + 999ms).count();
+			const auto left = std::chrono::duration_cast<std::chrono::seconds>((duel ? DUEL_DOWN : bleedOutAfter) - (a_now - downAt) + 999ms).count();
 			return static_cast<int>(std::clamp<long long>(left, 0, 0xFFFF));
 		}
 
 		Counts counts;
 
 	private:
+		std::chrono::seconds bleedOutAfter{ BLEED_OUT };
+
+		void StartUp(Clock::time_point a_now)
+		{
+			phase = Phase::kGettingUp;
+			gettingUp = Clock::duration::zero();
+			standUpAt.reset();
+			helpedAt = a_now;
+			last = a_now;  // the get-up's play time counts from here
+		}
+
 		void keepOurs(const Facts& a_facts, Step& a_step) const
 		{
 			if (!a_facts.ours) {
@@ -367,6 +423,10 @@ namespace DownRules
 		Clock::time_point                helpedAt{};
 		Clock::duration                  gettingUp{};
 		Clock::duration                  flagless{};  // play time down with no flag, while up
+		bool                             fromGround = false;  // up from a down, the ground's knock still on
+		Clock::duration                  risingFor{};  // play time its last state has lasted
+		int                              knockTries = 0;
+		bool                             duel = false;  // this down is a duel's
 		int                              reminded = 0;
 		bool                             helpPending = false;
 		std::optional<Clock::time_point> last;

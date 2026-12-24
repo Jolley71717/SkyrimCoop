@@ -1,0 +1,141 @@
+# A new game begun together, and saves loaded over it before its opening is over (docs/DESIGN.md, "Start new with friends"): its
+# world is the session's too, whatever is loaded meanwhile, as long as our player comes out of the opening in that world. The
+# same world's save (as after a death), another world's save and back by the main menu, another world's save to the end, and a
+# save that says no world's number. The ride is played once. About 15 minutes.
+#   tools\fastlane\fastlane.ps1 startnew-worlds
+# Start the game and leave it at its main menu. Quit the game after it. It writes three saves of its own
+# (SkyrimCoopLaneWorldOther, SkyrimCoopLaneWorldOurs, SkyrimCoopLaneWorldNone). Not run yet.
+# The load after a death is a console load of the save here: what our game hears of it is the same (Load: done).
+# What is judged is the log's word as our player comes out: "which began with ours", or not.
+# In step another-world a friend then does a step of a quest, 5 s after joining: our game, whose world is another, has sent its
+# reset and takes the step. A reset that never came back would drop it: the game gives up waiting only after 10 s.
+# What the step can't show on one PC is the wait itself: the reset is back within a frame or two, too soon for a friend's word
+# to fall into it. That such a word is dropped is checked only in the source (tests/QuestTests.cpp).
+title the world of a new game begun together stays the session's through the loads of its opening, another world never is
+menu
+
+step other-world
+need game
+dev 'console coc WarehouseBookshelves' -- set-up: a world of its own, in no session
+wait 20
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+dev 'console startquest MQ101' -- set-up: the opening runs in it, as in a new game
+wait until game 'NewGame: our player is in the opening' 30
+wait 5
+dev 'console save SkyrimCoopLaneWorldOther'
+wait until game 'Save: saving in the opening .SkyrimCoopLaneWorldOther' 20
+wait 8
+dev mainmenu
+expect reply '^ok$'
+wait 25
+dev newgame
+expect reply 'inWorld=0 mainMenu=1' -- at the main menu again
+
+step ours
+need game
+dev 'newgame together'
+wait until game 'the waiting room of a new game together is open' 30 -- our game hosts, its waiting room is open
+log HASH game 'load order ([0-9A-F]{8})'
+log HOSTPORT game 'listening on UDP port ([0-9]+)'
+dev 'newgame start'
+wait until game 'Load: a new game started' 120 -- the game makes its new world
+wait until game 'our player is in their own opening: apart' 10 -- apart from the session's world
+wait until game 'NewGame: the opening is at stage 75 ' 420 -- the ride ends at the making of the character
+wait 5
+dev 'newgame racemenu close'
+wait until game 'NewGame: the opening is at stage 80 ' 60 -- the character is made
+wait 2
+dev cansave
+expect reply 'can=1' -- the game saves now
+dev 'console save SkyrimCoopLaneWorldOurs'
+wait until game 'Save: saving in the opening .SkyrimCoopLaneWorldOurs' 20
+wait 8
+dev 'record world none'
+dev 'console save SkyrimCoopLaneWorldNone' -- as one from before the world had a number
+wait until game 'Co-save: no world.s record in this one' 20
+wait 8
+
+step death
+need game
+dev 'console load SkyrimCoopLaneWorldOurs' -- the same world, as after a death in the opening
+wait until game 'Load: done' 60
+wait until game 'Record: the save says its world.s number: the same world as before' 5
+expect engine 14 3d == 1 60
+wait 5
+dev 'session status'
+expect reply 'role=host .*apart=1 ' -- still in the opening, apart
+dev 'console setstage MQ101 900' -- set-up: the way out of the cave
+wait until game 'NewGame: our player is out of the opening' 90
+wait until game 'our own opening is over: in the session.s world, which began with ours' 10
+dev 'session status'
+expect reply 'role=host .*apart=0 '
+
+step there-and-back
+need game
+dev 'console load SkyrimCoopLaneWorldOurs'
+wait until game 'our player is in their own opening: apart' 90
+expect engine 14 3d == 1 60
+wait 5
+dev 'console load SkyrimCoopLaneWorldOther' -- one wrong click: another world's save
+wait until game 'NewGame: the loaded save is of another world than the new game begun together' 90
+expect engine 14 3d == 1 60
+wait 5
+dev 'session status'
+expect reply 'role=host .*apart=1 ' -- in that world's opening, our game hosting still
+dev mainmenu
+expect reply '^ok$'
+wait 25
+dev newgame
+expect reply 'inWorld=0 mainMenu=1'
+dev 'console load SkyrimCoopLaneWorldOurs' -- and the first game again
+wait until game 'Load: done' 90
+expect engine 14 3d == 1 60
+wait 5
+dev 'session status'
+expect reply 'role=host .*apart=1 '
+dev 'console setstage MQ101 900'
+wait until game 'our own opening is over: in the session.s world, which began with ours' 90 -- its world is the session's still
+
+step another-world
+need game
+dev 'console load SkyrimCoopLaneWorldOurs'
+wait until game 'our player is in their own opening: apart' 90
+expect engine 14 3d == 1 60
+wait 5
+dev 'console load SkyrimCoopLaneWorldOther'
+wait until game 'NewGame: the loaded save is of another world than the new game begun together' 90
+expect engine 14 3d == 1 60
+wait 5
+dev 'console setstage MQ101 900' -- out of the opening in that world
+dev 'quest NN01'
+expect reply 'quest=NN01 .* current=0 ' -- not begun in this world
+wait until game 'our own opening is over: in the session.s world [(]' 90 -- as one who joins: it did not begin with the session's
+bot friend --server 127.0.0.1:$HOSTPORT --content-hash $HASH --radius 200 --seconds 40 --do 5:queststage:C9BA0:15
+wait until bot:friend 'do queststage C9BA0 15' 30 -- a friend does a step of a quest
+wait until game 'Quests: made NN01 stage 15 here' 20 -- made here: our reset came back
+wait 2
+dev 'quest NN01'
+expect reply 'quest=NN01 .* current=15 ' -- the game has it (engine state)
+expect exit bot:friend 0
+
+step no-number
+need game
+dev 'session leave' -- a second new game together, as the last one is over for good
+wait 3
+dev mainmenu
+expect reply '^ok$'
+wait 25
+dev 'newgame together'
+wait until game 'the waiting room of a new game together is open' 30
+dev 'newgame start'
+wait until game 'Load: a new game started' 120
+wait until game 'our player is in their own opening: apart' 20
+expect engine 14 3d == 1 90
+wait 10
+dev 'console load SkyrimCoopLaneWorldNone' -- a save that says no number: nobody can say whose world it is
+wait until game 'NewGame: the loaded save is of another world than the new game begun together' 90
+expect engine 14 3d == 1 60
+wait 5
+dev 'console setstage MQ101 900'
+wait until game 'our own opening is over: in the session.s world [(]' 90
+dev 'session leave'

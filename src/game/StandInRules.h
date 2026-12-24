@@ -17,6 +17,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <span>
+#include <unordered_set>
 #include <vector>
 
 // What a friend's stand-in does, holds and is let do in this game (docs/DESIGN.md, "Players"): which of a player's graph
@@ -234,6 +236,9 @@ namespace StandInRules
 		}
 		return Act::kOther;
 	}
+	// Whether a friend's own action is left out while their stand-in gets on a horse (RideRules::ShowsDrawn): one that draws, puts away or swaps would have the
+	// weapon out under the engine's mount step. Nothing is lost: once it sits it is told to draw by what its friend has then.
+	[[nodiscard]] inline bool LeavesOut(std::string_view a_event, bool a_gettingOn) { return a_gettingOn && ActOf(a_event) == Act::kDraw; }
 
 	// How many events of each kind, said as "attack:3,power:1" (the kinds with none left out; "none" when all are).
 	struct ActCounts
@@ -470,8 +475,8 @@ namespace StandInRules
 	[[nodiscard]] inline Protocol::NpcGear GearFor(const Protocol::PlayerLooks& a_looks)
 	{
 		Protocol::NpcGear gear;
-		for (const auto id : a_looks.worn) {
-			if (std::ranges::none_of(gear.worn, [&](const Protocol::WornItem& a_w) { return a_w.id == id; })) {
+		for (const auto& [id, slots, kind] : a_looks.worn) {
+			if (id != 0 && std::ranges::none_of(gear.worn, [&](const Protocol::WornItem& a_w) { return a_w.id == id; })) {
 				gear.worn.push_back({ id, 0 });
 			}
 		}
@@ -480,6 +485,65 @@ namespace StandInRules
 		gear.ammo = a_looks.ammo;
 		gear.unnamed = static_cast<std::uint8_t>(a_looks.unnamed & Protocol::kAllUnnamed);
 		return gear;
+	}
+
+	// ---- a worn piece this game lacks ----
+	// The body slots, as the game's record numbers them: bit n is slot 30 + n.
+	[[nodiscard]] constexpr std::uint32_t SlotBit(int a_slot) { return 1u << (a_slot - 30); }
+
+	inline constexpr std::uint32_t BODY_SLOT = SlotBit(32);
+	inline constexpr std::uint32_t HANDS_SLOT = SlotBit(33);
+	inline constexpr std::uint32_t FEET_SLOT = SlotBit(37);
+
+	// The slots of what is worn on a head, a neck, a finger, an arm (a shield) or a back: a body without one isn't bare.
+	inline constexpr std::uint32_t ADORNMENT = SlotBit(30) | SlotBit(31) | SlotBit(35) | SlotBit(36) | SlotBit(39) | SlotBit(40) | SlotBit(41) | SlotBit(42) | SlotBit(43) |
+	                                           SlotBit(44) | SlotBit(45) | SlotBit(47) | SlotBit(50) | SlotBit(51) | SlotBit(55) | SlotBit(61);
+
+	// What a stand-in wears for the pieces its friend wears and this game lacks (id 0, their slots said): the base game's own
+	// plain clothes, leather or iron, of the kind the friend's piece is, for the body, the hands and the feet, where nothing
+	// this game does have covers them. An outfit in pieces may leave the body's own slot empty and cover it with several
+	// others (44 to 60): any of those missing with that slot free asks for a body piece, so nobody is shown bare who isn't. A
+	// missing hat, jewel or cloak is left out. Each of these pieces covers its one slot alone (Skyrim.esm), so it takes no
+	// other piece's place.
+	[[nodiscard]] inline std::vector<std::uint32_t> InsteadOf(std::span<const Protocol::Worn> a_worn)
+	{
+		struct Plain
+		{
+			std::uint32_t slot;
+			std::uint32_t of[Protocol::Worn::kKinds];  // light, heavy, clothing
+		};
+		static constexpr Plain PLAIN[] = {
+			{ BODY_SLOT, { 0x0003619E, 0x00012E49, 0x0001BE1A } },   // ArmorLeatherCuirass, ArmorIronCuirass, ClothesFarmClothes01
+			{ HANDS_SLOT, { 0x00013921, 0x00012E46, 0x000261C1 } },  // ArmorLeatherGauntlets, ArmorIronGauntlets, ClothesFarmGloves03
+			{ FEET_SLOT, { 0x00013920, 0x00012E4B, 0x0001BE1B } },   // ArmorLeatherBoots, ArmorIronBoots, ClothesFarmBoots01
+		};
+		std::uint32_t covered = 0;
+		for (const auto& piece : a_worn) {
+			covered |= piece.id != 0 ? piece.slots : 0;
+		}
+		std::vector<std::uint32_t> out;
+		for (const auto& plain : PLAIN) {
+			if ((covered & plain.slot) != 0) {
+				continue;
+			}
+			const Protocol::Worn* missing = nullptr;
+			for (const auto& piece : a_worn) {
+				if (piece.id != 0 || piece.kind >= Protocol::Worn::kKinds) {
+					continue;
+				}
+				if ((piece.slots & plain.slot) != 0) {
+					missing = &piece;
+					break;  // the very piece
+				}
+				if (!missing && plain.slot == BODY_SLOT && (piece.slots & ~(ADORNMENT | HANDS_SLOT | FEET_SLOT)) != 0) {
+					missing = &piece;
+				}
+			}
+			if (missing) {
+				out.push_back(plain.of[missing->kind]);
+			}
+		}
+		return out;
 	}
 
 	// What a change of a friend's looks takes: a new stand-in for another body (race, sex, weight: its base, a preset of
@@ -503,12 +567,15 @@ namespace StandInRules
 	// from. Only the races of the character menu have presets. A race without one is made from the preset of the race it
 	// takes its face from (the race record's NAM8: every vampire race names its own ordinary race there), or a Nord's, and
 	// is given its own race on the copy: the engine takes an actor's race from its base (base +158), as it does for the
-	// game's own vampires. A race whose head is no face of the menu's (a werewolf, a vampire lord, an animal) has no body
-	// here: none, and its friend stays the person they were (docs/DESIGN.md, "Players").
+	// game's own vampires. A race whose head is no face of the menu's (a werewolf, a vampire lord, a mod's beast) goes on a
+	// Nord's preset too, given its race and nothing of a face: the engine builds its body from the race's own skin and
+	// skeleton. One that lacks those, or that this game lacks, has no body here: none, and its friend stays as they were
+	// (docs/DESIGN.md, "Beast forms").
 	struct Body
 	{
 		std::uint32_t race = 0;
 		std::uint32_t preset = 0;
+		bool          beast = false;  // no face, and nothing of the looks that go on a person's body
 
 		bool operator==(const Body&) const = default;
 	};
@@ -520,6 +587,7 @@ namespace StandInRules
 		bool          faceHead = false;     // its head is built from face parts, as a menu character's is
 		std::uint32_t faceRace = 0;         // the race it takes its face from (0: none)
 		bool          faceRacePreset = false;
+		bool          ownBody = false;  // a skin, a skeleton and a behavior graph of its own: an actor of it can stand
 	};
 
 	[[nodiscard]] constexpr std::optional<Body> BodyOf(const RaceFacts& a_race, std::uint32_t a_nord)
@@ -531,7 +599,7 @@ namespace StandInRules
 			return Body{ a_race.race, a_race.race };
 		}
 		if (!a_race.faceHead) {
-			return std::nullopt;
+			return a_race.ownBody ? std::optional{ Body{ a_race.race, a_nord, true } } : std::nullopt;
 		}
 		return Body{ a_race.race, a_race.faceRace != 0 && a_race.faceRacePreset ? a_race.faceRace : a_nord };
 	}
@@ -645,6 +713,93 @@ namespace StandInRules
 		return std::nullopt;
 	}
 
+	// The weapon state an actor is left in by a reset of its graph (ActionResetGraph): a draw or a sheathe under way is
+	// swallowed with its animation, whose end alone would set the next state, and the engine asks nothing of an actor it has
+	// drawing (DrawWeaponMagicHands, +675930, ID 37279, returns at kDrawing). Seen on 0.3.1: a friend drew as they got off a
+	// horse, and the stand-in stood at kDrawing for good, with no swing. So it wants to again, the state the engine gives one
+	// whose graph turned the action away, and is asked again (AskAgain). One half away whose friend has it out by now
+	// (a_friendDrawn; none: not known) wants to draw: told to draw while it wants to sheathe, the engine calls it drawn
+	// without asking its graph. Nothing for a state no animation is owed to; one drawn is looked at later (LostDraw).
+	[[nodiscard]] constexpr std::optional<Weapon> AfterReset(Weapon a_state, std::optional<bool> a_friendDrawn = std::nullopt)
+	{
+		if (a_state == Weapon::kDrawing) {
+			return Weapon::kWantToDraw;
+		}
+		if (a_state == Weapon::kSheathing) {
+			return a_friendDrawn.value_or(false) ? Weapon::kWantToDraw : Weapon::kWantToSheathe;
+		}
+		return std::nullopt;
+	}
+
+	// What LostDraw goes by. ready: any of the graph's three values for hands that are out: IsAttackReady, and for spells
+	// bMLh_Ready and bMRh_Ready (the engine keeps them apart, its table of names +224BE0). busy: in something a graph is not
+	// ready in though its weapon is out: an attack (an aimed bow is one: the engine's own check, +6CBAB0, reads
+	// IsAttackReady only at attack state 0), an equip, a block, a stagger, a cast, down or seated.
+	struct DrawnReading
+	{
+		Weapon state = Weapon::kSheathed;
+		bool   friendDrawn = false;
+		bool   ready = false;
+		bool   busy = false;
+	};
+
+	// Whether a reset took from its graph a weapon its actor still counts as drawn: watched from AFTER past the reset, for
+	// WITHIN of it at most, and lost once its friend has it out, the state says drawn and the graph has not been ready for
+	// HOLD on end. It is told to want to draw again then, once for each reset. Written, not seen in a game.
+	class LostDraw
+	{
+	public:
+		static constexpr auto AFTER = 1500ms;
+		static constexpr auto HOLD = 500ms;
+		static constexpr auto WITHIN = 10s;
+
+		enum class Do : std::uint8_t
+		{
+			kWatch,
+			kFine,  // out in its graph, or put away by its friend, or never settled in WITHIN: no longer watched
+			kLost,  // to be drawn again; no longer watched
+		};
+
+		void Begin(Clock::time_point a_now)
+		{
+			resetAt = a_now;
+			lostSince.reset();
+		}
+		[[nodiscard]] bool Watching() const { return resetAt.has_value(); }
+		[[nodiscard]] bool Looks(Clock::time_point a_now) const { return resetAt && a_now - *resetAt >= AFTER; }
+
+		// Only while it Looks.
+		Do Step(const DrawnReading& a_reading, Clock::time_point a_now)
+		{
+			if (!Looks(a_now)) {
+				return Do::kWatch;
+			}
+			if (!a_reading.friendDrawn || a_now - *resetAt >= WITHIN) {
+				return End(Do::kFine);
+			}
+			if (a_reading.busy || a_reading.state != Weapon::kDrawn) {
+				lostSince.reset();
+				return Do::kWatch;
+			}
+			if (a_reading.ready) {
+				return End(Do::kFine);
+			}
+			lostSince = lostSince.value_or(a_now);
+			return a_now - *lostSince < HOLD ? Do::kWatch : End(Do::kLost);
+		}
+
+	private:
+		Do End(Do a_do)
+		{
+			resetAt.reset();
+			lostSince.reset();
+			return a_do;
+		}
+
+		std::optional<Clock::time_point> resetAt;
+		std::optional<Clock::time_point> lostSince;
+	};
+
 	// What a stand-in still wanting to draw or put away is told on its update: its friend's wish when known (a draw
 	// left wanting is turned to a sheathe when its friend put it away, and the other way; the game turns a wanted
 	// sheathe into drawn at once when told to draw), else what the game's own update would ask (AskAgain). Nothing when
@@ -667,6 +822,27 @@ namespace StandInRules
 	{
 		return a_friendDrawn && !a_ours && (a_event == "Unequip" || a_event == "weaponSheathe");
 	}
+
+	// The stand-ins whose friend has the weapon, spells or fists out, by form id (under a lock of the caller's: the hooks ask
+	// on any thread). An id goes with its stand-in, for the engine gives it to something else after.
+	class DrawnOut
+	{
+	public:
+		void Shown(std::uint32_t a_id, bool a_drawn)
+		{
+			if (a_drawn) {
+				ids.insert(a_id);
+			} else {
+				ids.erase(a_id);
+			}
+		}
+		void               Gone(std::uint32_t a_id) { ids.erase(a_id); }
+		void               Clear() { ids.clear(); }
+		[[nodiscard]] bool Has(std::uint32_t a_id) const { return ids.contains(a_id); }
+
+	private:
+		std::unordered_set<std::uint32_t> ids;
+	};
 
 	// Skyrim SE 1.7.104: an actor's draw is only asked of its graph once the models of what its hands hold have loaded.
 	// While an equip's model load is pending (the middle-high process's hand load ids, +0x1F8 and +0x1FA, not 0xFFFF),

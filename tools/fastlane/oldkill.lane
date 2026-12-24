@@ -1,0 +1,99 @@
+# A death our player dealt is theirs once (docs/DESIGN.md, "NPC health and deaths"; CopyHealth::CopysKiller). The body of a
+# friend's spawn is taken out for a save and placed again after it, alive, and killed again at once: in our player's name
+# that is another murder at every save, before whoever stands there (0.3.2 does it, by reading: this lane is to show it).
+# A friend's game makes a villager, our player kills the copy with nobody near: no bounty. A witness is brought, and the
+# game saved twice: still no bounty, and the witness leaves our player alone. A third save holds the game's own count of
+# murders after both; the three are kept in the run's folder to be read there. Last a real murder before the same witness, so
+# that the bounty and the fight are seen to notice one. About two and a half minutes.
+#   tools\fastlane\fastlane.ps1 oldkill
+# Stand anywhere: the lane jumps to a room with nobody in it (set-up) and ends in a fight. It writes three saves of its own and
+# no other. Load a save after it. A step called setup is no verdict on the mod: what is not so there ends the lane (exit 4).
+title a kill of our player's is theirs once, not again at every save
+
+step setup
+need game
+dev console coc WarehouseBookshelves -- set-up: a place nobody owns, with nobody in it
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+dev console tgm -- set-up: our player lives through the fight
+dev peace
+expect reply 'bounty=0' -- no bounty of the save's own
+bot maker --radius 60 --seconds 120 --do '1:spawn:3550B;16:died:spawn:1' -- 0003550B: Embry, a villager with a hold's law behind him
+wait until bot:maker 'welcomed as player 2' 15
+wait until bot:maker 'spawned [0-9A-F]{8}' 10
+log SPAWN bot:maker 'spawned ([0-9A-F]{8})'
+wait 5
+set COPY 'npcs $SPAWN' 'local=(FF[0-9A-F]{6}) ' -- shown here
+expect engine $COPY 3d == 1 5
+expect engine $COPY dead == 0
+dev console $COPY.kill player -- our player's kill of it, seen by nobody
+wait until bot:maker 'player 1 hits [0-9A-F]{8} flags 50' 5 -- sent to its game as that
+wait until game 'NPCs: copy [0-9A-F]{8} of [0-9A-F]{8} killed' 15 -- it died there, by our player
+expect engine $COPY dead == 1 5
+wait 3
+dev console 00013482.moveto player -- set-up: the smith of Riverwood, who stands up to a murderer
+wait 3
+expect engine 00013482 3d == 1 10
+expect engine 00013482 combat == 0
+dev peace
+expect reply 'bounty=0' -- nobody saw it
+
+step once
+need game
+dev console save SkyrimCoopLaneOldA
+wait until game 'Save: [1-9][0-9]* copy.ies. of other players. NPCs taken out' 15
+wait until game 'the body of player 2.s spawn [0-9A-F]{8} placed again after the save' 20
+wait until game 'NPCs: copy [0-9A-F]{8} of [0-9A-F]{8} killed' 15 -- killed again, as a body is
+wait 1
+set AGAIN 'npcs $SPAWN' 'local=(FF[0-9A-F]{6}) '
+expect engine $AGAIN dead == 1 5 -- it lies there again (engine state)
+expect engine 00013482 3d == 1 -- before the witness
+wait 8
+dev peace
+expect reply 'bounty=0' -- no second murder
+expect engine 00013482 combat == 0 -- the witness leaves our player alone
+
+step twice
+need game
+dev console 00013482.moveto player
+wait 2
+dev console save SkyrimCoopLaneOldB
+wait until game 'Save: [1-9][0-9]* copy.ies. of other players. NPCs taken out' 15
+wait until game 'the body of player 2.s spawn [0-9A-F]{8} placed again after the save' 20
+wait until game 'NPCs: copy [0-9A-F]{8} of [0-9A-F]{8} killed' 15
+wait 1
+set THIRD 'npcs $SPAWN' 'local=(FF[0-9A-F]{6}) '
+expect engine $THIRD dead == 1 5 -- it lies there once more (engine state)
+expect engine 00013482 3d == 1
+wait 8
+dev peace
+expect reply 'bounty=0' -- nor a third
+expect engine 00013482 combat == 0
+dev console save SkyrimCoopLaneOldC -- the count of murders after both
+wait until game 'the body of player 2.s spawn [0-9A-F]{8} placed again after the save' 25
+wait until game 'NPCs: copy [0-9A-F]{8} of [0-9A-F]{8} killed' 15
+stop bot:maker
+wait until game 'Players: player 2 left' 40
+
+step setup
+need game
+# Two spawns: the first has the id the friend before gave theirs, whose dead copy still lies here; the second is looked at.
+bot second --radius 60 --seconds 60 --do '1:spawn:3550B;2:spawn:3550B;16:died:spawn:1'
+wait until bot:second 'welcomed as player 3' 15
+wait until bot:second 'spawned FF000801 ' 10
+log SEEN bot:second 'spawned (FF000801) '
+dev console 00013482.moveto player -- the witness, beside our player
+wait 5
+set LAST 'npcs $SEEN' 'local=(FF[0-9A-F]{6}) '
+expect engine $LAST dead == 0
+expect engine 00013482 3d == 1
+dev console $LAST.kill player
+wait until bot:second 'player 1 hits [0-9A-F]{8} flags 50' 5
+wait until game 'NPCs: copy [0-9A-F]{8} of [0-9A-F]{8} killed' 15
+
+step murder
+need game
+expect engine $LAST dead == 1 5
+expect engine 00013482 combat == 1 20 -- a murder before a witness is noticed: the checks above looked at something
+dev peace
+expect reply 'bounty=[1-9]' -- and has its price

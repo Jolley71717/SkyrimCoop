@@ -7,7 +7,14 @@
 #
 # Before it: start the game with bDevChannel = true and open the console's `coc RiverwoodBridge` from the main menu, or
 # load a save of a character that may change (it is given health and gold, travels, fights and is saved). The game's own
-# autosaves are put back at the end as they were. The script never starts or ends the game.
+# autosaves are put back at the end as they were. The script never starts the game, and ends it only when it is open to Steam
+# friends (below).
+#
+# Steam and achievements: a release soak (-Candidate, the full 30 minutes, everything in it) is played with Steam on, as players
+# have it (bSteam = true, bHost = false). It must host nothing and be in no lobby, which is looked at as it starts, all the while
+# and at the end. Every other run wants a game that leaves Steam alone (bSteam = false), and looks for the same. Should a game be
+# open to friends, it is closed at once and the run is not judged. In every run achievements are kept from the user, and the game
+# is asked again after each load (lib.ps1, Get-AwardsFault): one that does not say so is not judged either.
 #
 # Each cycle: friends join; some actions from a shuffled deck; the friends leave, each its own way; then everything that
 # belongs to them must be gone (the quiet point) and the game's memory, handles and frame time are read there, always at
@@ -28,7 +35,7 @@
 # ended; serverend: the server is, after the last cycle; servermem: the server's memory is read as growing. It can never pass as a release soak.
 #
 # Exit code: 0 PASS, 1 FAIL, 2 could not run, or not judged, no pass: this PC's limit ended it (memory, the graphics card),
-# or the game's random encounters were not on.
+# the game's random encounters were not on, or what no test may do to the user was not kept from them (Steam, achievements).
 [CmdletBinding()]
 param(
 	[double]$Minutes = 30,
@@ -99,6 +106,47 @@ function Stop-Soak([string]$what) {
 # it stay faults.
 $limit = ''; $limitIs = ''
 function Stop-Limit([string]$what, [string]$is = "this PC's limit") { $script:limit = $what; $script:limitIs = $is; Note "NOT JUDGED  $what"; throw 'soak: stopped' }
+# What no test may do to the user (lib.ps1): the game open to their Steam friends, or an achievement.
+$release = Test-ReleaseSoak $Candidate $Minutes $Only $Plant $CountUnfreed $Residents $Server
+$steam = @{ On = $release; Looks = 0; Ended = $false }; $awards = @{ Read = 0; Last = 'not asked' }
+# Closes a game that is open to friends, at once: no goodbye, nothing more is asked of it.
+function Close-Open([string]$why) {
+	try { $game.Kill(); [void]$game.WaitForExit(15000) } catch {}
+	$closed = $game.HasExited
+	$script:limit = "the game was open to the user's Steam friends during $current$(if ($closed) { ', and was closed at once' } else { ', AND COULD NOT BE CLOSED: close it by hand' }): $why"
+	$script:limitIs = 'the game was open to Steam friends'
+	Note "NOT JUDGED  $limit" 'Red'
+}
+function Test-Open([string]$log, $status) {
+	$why = Get-SteamOpen $log $status; $steam.Looks++
+	if ($why) { Close-Open $why; throw 'soak: stopped' }
+}
+# A game that is gone or hangs is the mod's fault, not an answer about achievements: `status` judges that (Ask), and one more
+# time when the question itself got no answer.
+function Test-Awards {
+	[void](Look 'status')
+	$no = Get-AwardsFault $false | Select-Object -Last 1
+	if ($no -match $SOAK_NO_ANSWER) { [void](Look 'status'); $no = Get-AwardsFault $false | Select-Object -Last 1 }
+	if ($no) { Stop-Limit $no 'achievements were not kept from the user' }
+	$awards.Read++; $awards.Last = 'kept'
+}
+# Why a release soak may not begin with this game, or '': Steam is on, nothing is hosted, no lobby, and achievements are kept off.
+# The one exception to Get-GuardFault, which every other run asks instead.
+function Get-ReleaseFault {
+	$gameLog = Dev 'log path'
+	if ($gameLog -like 'error*') { return "the game's log cannot be found ($gameLog)" }
+	$status = Dev 'status'; $till = (Get-Date).AddSeconds(15)
+	do { [void](Dev 'log flush'); $text = Read-Text $gameLog; if ($text -match 'Steam: ready \(') { break }; Start-Sleep -Milliseconds 500 } while ((Get-Date) -lt $till)
+	$current = 'the first look'; $till = (Get-Date).AddSeconds(15)
+	while ($status -like 'error*' -and (Get-Date) -lt $till) { Start-Sleep -Milliseconds 500; $status = Dev 'status' }
+	if ($status -like 'error*') { return "the game does not say its status, so whether it is open to the user's Steam friends is not known: $status" }
+	$open = Get-SteamOpen $text $status; $steam.Looks++
+	if ($open) { Close-Open $open; return $limit }
+	if ($text -notmatch 'Steam: ready \(') { return "a release soak is played with Steam on, and the game's log does not say 'Steam: ready'" }
+	$fault = Get-AwardsFault $false | Select-Object -Last 1
+	if (-not $fault) { $script:guarded = @{ Token = $script:dev.Token; Untouched = $false } }  # another game that answers later is not this one: it is refused
+	return $fault
+}
 $card = @{ First = -1; Last = -1; Least = -1 }  # the graphics card's free memory, MB; -1: not read
 function Test-CardLost {
 	return ($card.Least -ge 0 -and $card.Least -lt $SOAK_LIMITS.FreeCardMB -and $gameLog -and ($gameText.ToString() + (Read-Text $gameLog $gameLogAt)) -match "the renderer's device: removed")
@@ -122,6 +170,7 @@ function Test-Game { if ($game.HasExited) { Stop-Soak "the game ended by itself 
 function Ask([string]$command, [bool]$tell = $true) {
 	$t0 = $clock.Elapsed.TotalMilliseconds
 	$reply = Dev $command
+	if ($guardLost) { Stop-Limit $guardLost 'another game answered' }
 	$took = $clock.Elapsed.TotalMilliseconds - $t0
 	# The game answers at its next tick, so an answer that took long is a long frame, whatever was asked: most of the run's
 	# questions are not `status`, and a stall under one of them would go unseen by Read-Frame.
@@ -155,7 +204,10 @@ function Ask-Deed([string]$command) { if ($Plant -eq 'deaf') { Note "  not done 
 # `status` carries the game's tick count: two answers a tick or two apart with much wall time between them are one long
 # frame; many ticks between them is this script having been busy, not the game.
 function Read-Frame {
-	$ticks = Field (Look 'status') 'ticks'
+	$status = Look 'status'
+	if ($status -like 'error*') { Stop-Soak "the game did not say its status during $current`: $status" }
+	Test-Open '' $status
+	$ticks = Field $status 'ticks'
 	$now = $clock.Elapsed.TotalMilliseconds
 	if ($ticks -eq '') { Stop-Soak 'status no longer says ticks=' }
 	$t = [long]$ticks
@@ -182,11 +234,14 @@ function Read-GameLog {
 	$text = $text.Substring(0, $end + 1)
 	$script:gameLogAt += [Text.Encoding]::UTF8.GetByteCount($text)
 	[void]$gameText.Append($text)
+	Test-Open $text $null
+	if ($text -match 'Load: (done|failed)') { Test-Awards }
 	foreach ($line in ($text -split "`r?`n")) {
 		if (Test-LogLine $line) { $looked.LogLines++ }  # only a line in the shape the red lines are looked for in counts
 		$kind = Get-WarningKind $line
 		if ($kind) { $warnings[$kind] = 1 + [int]$warnings[$kind] }
 	}
+	foreach ($l in (Get-RebornKills $text)) { Fault "a new NPC of our own was killed for the death of the one whose id it got, during $current`: $l" }
 	$red = Get-RedLines $text
 	if ($red.Count) { Stop-Soak "a red line in the game's log during $current`: $($red[0])" }
 }
@@ -287,6 +342,7 @@ function Invoke-Load([string]$command, [scriptblock]$there) {
 	if (-not (Pump $SOAK_LIMITS.LoadSeconds $there)) { Stop-Soak "a load that did not end in $($SOAK_LIMITS.LoadSeconds) s: $command" }
 	[void](Pump 2.5)  # the first frames in a new place belong to its loading
 	Set-Encounters
+	Test-Awards
 	$script:loading = $false
 	Reset-Frame
 	return $true
@@ -609,11 +665,18 @@ $DO.loot = { param($f, $rng)
 	$ok = (Seen 'and taken out again' (($took -like 'took*') -and (Pump 10 { $l = Look 'loot'; (Number $l 'sent') -gt $sent -and (Field $l 'out') -eq '0' }))) -and $ok
 	Outcome $ok
 }
+# What the game's own answer to our player's use of an NPC goes by (TESNPC::Activate), said when it refuses.
+function Get-TalkState([string]$npc) {
+	$d = Look "describe $npc"
+	return ((@('combat', 'target', 'life', 'fade', 'scene', 'commandedBy', 'paralyzed', 'talking', 'sit') | ForEach-Object { "$_=$(if (Field $d $_) { Field $d $_ } else { '?' })" }) -join ' ')
+}
+$refusals = New-Object System.Collections.Generic.List[string]  # uses the game refused, or took and did nothing with as the NPC was sitting down or getting up, each with its state then
 $DO.talk = { param($f, $rng)
 	if (-not (Enter-Inn)) { return 'missed' }
 	Set-Beside $f $false
 	[void](Pump 3)
-	$npc = [regex]::Match((Ask 'talk pick'), '\b[0-9A-F]{8}\b').Value
+	$first = Ask 'talk pick'
+	$npc = Select-Talker @($first; for ($k = 1; $k -lt [int](Number $first 'of'); $k++) { Look "talk pick $k" })
 	if (-not $npc) { Go-Home; Set-Beside $f; return 'skipped' }
 	$id = Get-Id $f
 	Tell $f "talk $npc"
@@ -622,9 +685,32 @@ $DO.talk = { param($f, $rng)
 	Tell $f "untalk $npc"
 	[void](Pump 2)
 	$talks = Number (Ask 'talk') 'talks'
-	[void](Ask "console player.moveto $npc"); [void](Pump 1.5)
-	[void](Ask "use $npc")
-	$ok = (Seen 'our player talks with it after' (Pump 12 { $n = Look 'talk'; (Number $n 'talks') -gt $talks -and (Field $n 'menu') -eq '1' })) -and $ok
+	# An NPC can be busy for a moment. In a fight, a scene, a fade the game says no; one on the way into a seat or out of it
+	# it says yes to and does nothing (Test-SeatMoving). A player asks again, and so does this, for 20 s: it uses the NPC only
+	# at rest, and again only when the state read just before or just after the use says why nothing came. Each such time is
+	# said with the state. A use of an NPC at rest that opens nothing is a miss, whatever a later one does.
+	$till = $clock.Elapsed.TotalSeconds + 20; $times = 0; $waits = 0; $talking = $false; $silent = ''
+	do {
+		[void](Ask "console player.moveto $npc"); [void](Pump 1.5)
+		$state = Get-TalkState $npc
+		if (Test-SeatMoving (Field $state 'sit')) { $waits++; if ($waits -eq 1) { Note "  on the way into a seat or out of it, waited for: $state" }; [void](Pump 0.5); continue }
+		$reply = Ask "use $npc" $false; $times++; $after = Get-TalkState $npc
+		Note "  > use $npc"; Note "    $reply"; Note "    before: $state"; Note "    after:  $after"
+		if ($reply -match '^error: the game refused it') { $refusals.Add("$current, try $times`: $npc $after"); Note "  the game refused the talk (try $times): $after"; continue }
+		if ($reply -like 'error*') { Fault "the game refused a command during $current`: use $npc`: $reply"; break }
+		$talking = Pump $(if (Test-SeatMoving (Field $after 'sit')) { 3 } else { 12 }) { $n = Look 'talk'; (Number $n 'talks') -gt $talks -and (Field $n 'menu') -eq '1' }
+		if ($talking) { break }
+		if (Test-SeatMoving (Field $after 'sit')) { $refusals.Add("$current, try $times`: nothing came, on the way into a seat or out of it: $npc $after"); Note "  nothing came of the use (try $times), the NPC was on the way into a seat or out of it"; continue }
+		$silent = "a use of $npc at rest opened nothing in 12 s: before $state; after $after; now $(Get-TalkState $npc)"
+		break
+	} while ($clock.Elapsed.TotalSeconds -lt $till)
+	if ($silent) {
+		Fault "$silent ($current)"
+		# for the record only: does another use open it?
+		[void](Ask "console player.moveto $npc"); [void](Pump 1.5); [void](Ask "use $npc" $false)
+		Note "  used once more: $(if (Pump 5 { (Field (Look 'talk') 'menu') -eq '1' }) { 'the talk came' } else { 'nothing again' }): $(Get-TalkState $npc)"
+	}
+	$ok = (Seen "our player talks with it after$(if ($times -gt 1) { ", asked $times times" })$(if ($waits) { ", once it was at rest" })" $talking) -and $ok
 	[void](Pump 3)
 	$ok = (Seen 'and leaves the talk' (Pump 25 { if ((Field (Look 'talk') 'menu') -eq '0') { $true } else { [void](Look 'pad button b'); $false } })) -and $ok
 	Go-Home
@@ -632,17 +718,50 @@ $DO.talk = { param($f, $rng)
 	$ok = (Seen 'all are here at home again' (Pump 30 { Test-AllHere })) -and $ok
 	Outcome $ok
 }
+$skies = @{ Ours = 0; Friends = 0 }  # weather changes that landed, by who kept the clock
 $DO.weather = { param($f, $rng)
-	$kind = @('rain', 'cloudy', 'clear', 'snow')[$rng.Next(4)]
-	$want = Field (Ask "clock pick $kind") 'weather'
-	if ($want -notmatch '^[0-9A-F]{8}$') { return 'skipped' }
+	# not the weather that shows already: that one is not shared, and seeing it would say nothing
+	$kinds = @('rain', 'cloudy', 'clear', 'snow'); $first = $rng.Next(4); $shows = Field (Look 'clock') 'weather'; $want = ''
+	for ($i = 0; $i -lt 4 -and ($want -notmatch '^[0-9A-F]{8}$' -or $want -eq $shows); $i++) { $kind = $kinds[($first + $i) % 4]; $want = Field (Ask "clock pick $kind") 'weather' }
+	if ($want -notmatch '^[0-9A-F]{8}$' -or $want -eq $shows) { return 'skipped' }
+	$hour = $rng.Next(6, 21)
+	# The sky is the clock keeper's: a friend's weather magic is asked of that game alone, and everyone's sky follows it.
+	$ours = [int](Number (Look 'session status') 'player')
+	$ids = @{}; foreach ($a in $friends) { $n = Get-Id $a; if ($n) { $ids[[int]$n] = $a } }
+	# a server elsewhere (-Server) has no log here: the one whose clock our game hears, else ours
+	$keeper = if ($Server) { [int](Number (Look 'clock') 'owner') } else { Get-ClockKeeper (Read-Text $serverLog) }
+	if ($keeper -le 0) { $keeper = $ours }
+	if ($keeper -ne $ours -and -not $ids[$keeper]) {
+		Note "  another real game keeps the clock (player $keeper): the friend's weather is asked of it"
+		Tell $f "askweather 3C $want once"
+		$ok = Seen "the friend's weather ($kind) is over us too" (Pump 60 { (Field (Look 'clock') 'weather') -eq $want })
+		if ($ok) { $skies.Friends++ }
+		return (Outcome $ok)
+	}
+	if ($keeper -ne $ours) {
+		$k = $ids[$keeper]
+		Note "  $($k.Name) keeps the clock (player $keeper, longest in): the weather is asked of it, and our sky and hour follow it"
+		Tell $k "clock 3C $(Field (Look 'clock') 'weather') 12"
+		$ok = $true
+		if ($k -ne $f) {
+			$asked = "weather asked by player $(Get-Id $f) $want once"; $had = Count-In $k $asked
+			Tell $f "askweather 3C $want once"
+			$ok = Seen "the friend's weather ($kind) is asked of the friend who keeps the clock" (Pump 15 { (Count-In $k $asked) -gt $had })
+		} else { Tell $k "clock 3C $want 12" }  # its own weather magic is its own sky: asked of nobody
+		$ok = (Seen "and that sky is ours too" (Pump 60 { (Field (Look 'clock') 'weather') -eq $want })) -and $ok
+		if ($k -ne $f) { Tell $f 'endweather' }
+		Tell $k "clock 3C $want $hour"
+		$ok = (Seen "it is $hour o'clock, as there" (Pump 20 { [Math]::Abs((Number (Look 'clock') 'hour') - $hour) -lt 0.6 })) -and $ok
+		if ($ok) { $skies.Friends++ }
+		return (Outcome $ok)
+	}
 	Tell $f "askweather 3C $want once"
 	$ok = Seen "the friend's weather ($kind) is over us too" (Pump 15 { (Field (Look 'clock') 'weather') -eq $want })
 	Tell $f 'endweather'
 	$ok = (Seen 'and is let go' (Pump 15 { (Field (Look 'clock') 'asked') -eq '00000000' })) -and $ok
-	$hour = $rng.Next(6, 21)
 	[void](Ask "console set gamehour to $hour")
 	$ok = (Seen "it is $hour o'clock" (Pump 8 { [Math]::Abs((Number (Look 'clock') 'hour') - $hour) -lt 0.6 })) -and $ok
+	if ($ok) { $skies.Ours++ }
 	Outcome $ok
 }
 $DO.shots = { param($f, $rng)
@@ -856,14 +975,21 @@ $savesBefore = @{}; $savesKept = Join-Path $logDir 'saves-before'
 $manifest = @{}; $started = 0.0
 Note "soak: seed $Seed, $Minutes minutes, actions $($names -join ' '); logs in $logDir"
 try {
+	$owner = @(Get-NetTCPConnection -LocalPort $devPort -State Listen -ErrorAction SilentlyContinue)
+	if ($owner.Count) {
+		$game = Get-Process -Id $owner[0].OwningProcess
+		[void]$game.Handle  # keeps the exit code readable once it has ended
+		if ($env:SKYRIMCOOP_SOAK_FAKE -eq 'steam' -and $game.ProcessName -eq 'powershell') { $steam.On = $true }  # the self-test's faked game, never a real one
+	}
 	$no = Open-Dev
 	if ($no) { Write-Host "soak: $no"; exit 2 }
-	$owner = @(Get-NetTCPConnection -LocalPort $devPort -State Listen -ErrorAction SilentlyContinue)
-	if (-not $owner.Count) { Write-Host "soak: no process on this PC holds the dev channel's port $devPort (run the soak on the game's own PC: it reads its memory)"; exit 2 }
-	$game = Get-Process -Id $owner[0].OwningProcess
-	[void]$game.Handle  # keeps the exit code readable once it has ended
+	if (-not $game) { Write-Host "soak: no process on this PC holds the dev channel's port $devPort (run the soak on the game's own PC: it reads its memory)"; exit 2 }
+	if ($steam.On) { $no = Get-ReleaseFault | Select-Object -Last 1 } else { $no = Get-GuardFault $false | Select-Object -Last 1 }
+	if ($no) { Write-Host "soak: NOT JUDGED, nothing was played: $no"; exit 2 }
+	$awards.Read++
 	$dll = @($game.Modules | Where-Object { $_.ModuleName -eq 'SkyrimCoop.dll' } | ForEach-Object { $_.FileName })
 	$dllHash = if ($dll.Count) { (Get-FileHash $dll[0] -Algorithm SHA256).Hash.ToLower() } else { '' }
+	Note $(if ($steam.On) { 'a release soak: Steam is on; the game hosts nothing and is in no lobby, and keeps achievements from the user' } else { 'the game leaves Steam alone, and keeps achievements from the user' })
 	Note "the game: $($game.ProcessName), its SkyrimCoop.dll $(if ($dllHash) { $dllHash } else { 'not found' })"
 	if ($Candidate) {
 		foreach ($l in (Get-Content $Candidate)) { if ($l -match '^([a-z0-9_]+)=(.*)$') { $manifest[$Matches[1]] = $Matches[2].Trim() } }
@@ -972,6 +1098,23 @@ try {
 		$ErrorActionPreference = 'Continue'
 		# A game or a server that is down at the end is a FAIL, also when it went after the last sample.
 		if (-not $game.HasExited) { [void](Dev 'session leave'); [void](Dev 'log flush'); if ($Plant -eq 'serverend') { $serverChild.Close() }; Start-Sleep -Milliseconds 1500 }
+		if (-not $game.HasExited) {
+			$current = 'the end'; $status = Dev 'status'
+			if ($status -like 'error*') { $status = $null }  # a game that does not answer: its log alone, and the end is not looked at
+			# a release soak's log from its first line: what came between the first look and the run's own reading counts too
+			$open = Get-SteamOpen (Read-Text $gameLog $(if ($steam.On) { 0 } else { $gameLogAt })) $status; $steam.Looks++
+			if ($open) { Close-Open $open } elseif ($null -ne $status) {
+				$steam.Ended = $true
+				# a load after the last look at the log (a death's) is judged by this one too
+				$no = Get-AwardsFault $false | Select-Object -Last 1
+				if (-not $no) { $awards.Read++; $awards.Last = 'kept' }
+				elseif ($no -match $SOAK_NO_ANSWER) { $awards.Last = 'no answer'; Start-Sleep -Milliseconds 1500; if (-not $game.HasExited) { Fault "the game no longer answers at the end: $no" } }
+				else {
+					$awards.Last = 'not kept'
+					if (-not $limit) { $limit = "$no, during the end"; $limitIs = 'achievements were not kept from the user'; Note "NOT JUDGED  $limit" 'Red' }
+				}
+			}
+		}
 		if ($game.HasExited -and -not $limit -and "$faults" -notmatch 'the game (ended|no longer)') { Fault "the game was down at the end (exit code $($game.ExitCode))" }
 		if ($serverUp -and $serverChild.Process.HasExited -and "$faults" -notmatch 'the server ended') { Fault "the server was down at the end (exit code $($serverChild.Process.ExitCode))" }
 		$tail = Get-RedLines (Read-Text $gameLog $gameLogAt)
@@ -998,6 +1141,9 @@ try {
 
 # ---- the verdict ----------------------------------------------------------------------------------------------------------------------
 $full = $Minutes -ge 30 -and -not $Only -and -not $Plant -and -not $CountUnfreed
+Note "Steam: $(if ($steam.On) { 'on' } else { 'left alone' }); looked at $($steam.Looks) times$(if ($steam.Ended) { ', the end among them: hosted nothing, in no lobby' }); achievements kept from the user, asked $($awards.Read) times, after each load and at the end; the last answer: $($awards.Last)"
+if (-not $steam.Ended -and -not $limit -and -not $faults.Count) { Fault 'whether the game was open to Steam friends was not looked at as the run ended' }
+if ($awards.Last -ne 'kept' -and -not $limit -and -not $faults.Count) { Fault 'whether achievements were kept from the user was not said as the run ended' }
 if (-not $CountUnfreed) { $shouldCount['stand-ins not freed'] = $true; if ($tally['drops'] -and $tally['drops'].Landed) { $shouldCount['items not freed'] = $true } }
 Note "looked at: $($looked.LogLines) lines of the game's log, $($looked.Frames) frames, $($quiet.Count) quiet points"
 if (-not $limit -and ($looked.LogLines -eq 0 -or $looked.Frames -eq 0 -or $quiet.Count -eq 0)) { Fault 'a check had nothing to look at (above): the run proves nothing' }
@@ -1033,7 +1179,16 @@ if ($quiet.Count) {
 foreach ($w in ($warnings.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 8)) {
 	if ($w.Value -gt $SOAK_LIMITS.WarningsPerMinute * [Math]::Max(1, $clock.Elapsed.TotalMinutes)) { Fault "a warning $($w.Value) times: $($w.Key)" } else { Note "warning, $($w.Value) times: $($w.Key)" }
 }
+if ($tally['talk'] -and $tally['talk'].Tried) {
+	Note "talks: $($tally['talk'].Landed) of $($tally['talk'].Tried) came; the game refused or passed over our player's use of the NPC $($refusals.Count) times first (asked again, as a player would)"
+	foreach ($r in $refusals) { Note "  not taken: $r" }
+}
 foreach ($k in $later.Keys) { Note "not judged until its fix is in: $k (seen $($later[$k].Seen), not seen $($later[$k].Not))" }
+if ($tally['weather'] -and $tally['weather'].Tried) {
+	Note "weather changes seen: $($skies.Ours) while our game kept the clock, $($skies.Friends) while a friend did; $($tally['weather'].Skipped) skipped, not counted"
+}
+$few = Test-WeatherSeen $skies.Ours $skies.Friends
+if ($full -and -not $limit -and $few) { Fault $few }
 $coverage = Test-Coverage $tally $names $full
 Note $coverage.Line
 foreach ($c in $coverage.Fails) { if (-not $limit -and $c -notmatch 'did not take effect') { Fault $c } }  # those were said as they happened
@@ -1051,7 +1206,8 @@ if ($limit) {
 	exit 2
 }
 Write-Host "soak: PASS$(if (-not $full) { ' (a short or partial run: not a release soak)' }), seed $Seed, logs in $logDir" -ForegroundColor Green
-if ($Candidate -and $full) {
+if ($Candidate -and $full -and -not $release) { Write-Host 'no verdict written: a release soak is one real game with a server of its own (no -Residents, no -Server)' }
+if ($release) {
 	$verdict = Join-Path (Split-Path (Resolve-Path $Candidate) -Parent) 'soak-verdict.txt'
 	Set-Content $verdict "commit=$($manifest['commit'])", "dll_sha256=$($manifest['dll_sha256'])", 'verdict=PASS', "seed=$Seed", "minutes=$Minutes" -Encoding ascii
 	Write-Host "verdict written: $verdict"

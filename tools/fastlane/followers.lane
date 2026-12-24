@@ -1,0 +1,348 @@
+# One owner for each follower (docs/DESIGN.md, "Followers"): our player hires a man a friend already has, so ours waits,
+# keeps the hire, is saved as if nobody had told him to, and follows again when the friend lets him go. A friend's own can't be
+# hired. Our player's own follower's body stays open to them. And a copy shows a friend's, while ours stays where he is.
+#   tools\fastlane\fastlane.ps1 followers
+# Stand anywhere, with no follower: the lane jumps to a test hall and to Riverwood. It writes and loads saves of its own,
+# SkyrimCoopLane and three beside it, and no other. Load a save after it. About twenty minutes.
+# He is made our player's by the console: the mark and the faction a hire gives. The game has no console command for the hire
+# itself, so he has no package to follow by, and the lane can't show that one who doesn't wait comes along.
+# The fast travel is one off the world map with "save on travel" on: an Autosave of the game's own, so none may lie there.
+# Without this feature the step `second` fails: the server names no owner, and ours goes along with our player.
+title a follower has one owner, a second player's waits, a copy shows a friend's and ours stays where he is
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up: the game holds the innkeeper's man only once his own cell was loaded
+wait 6
+expect engine 14 3d == 1 60
+expect engine 00013486 3d == 1 20
+dev console coc WarehouseBookshelves
+wait 6
+expect engine 14 3d == 1 60
+dev console 00013486.moveto player -- the innkeeper's man of Riverwood
+expect engine 00013486 3d == 1 10
+dev followers
+expect reply ' ours=none waiting=none .* hired=0$' -- our player has no follower
+
+step hire
+need game
+bot friend --radius 60 --seconds 170 --do '2:follower:13486;130:quit'
+wait until bot:friend 'welcomed as player [0-9]+' 20
+log FRIEND bot:friend 'welcomed as player ([0-9]+)'
+wait until bot:friend 'follower 00013486 player $FRIEND .ours.' 20
+wait 2
+dev followers
+expect reply ' owners=00013486:$FRIEND '
+dev use 00013486
+expect engine 00013486 talking == 1 10 -- our player talks with the friend's follower
+dev followers
+expect reply ' hired=1$' -- the game's own count (engine): its dialogue offers no hire
+dev pad button b
+wait 2
+dev pad button b
+expect engine 00013486 talking == 0 15
+wait 2
+dev followers
+expect reply ' hired=0$' -- given back
+
+step second
+need game
+dev console 00013486.setplayerteammate 1 -- set-up: hired all the same, as a script would
+dev console 00013486.addfac 5C84E 0 -- of the game's follower faction, as a hire puts them
+wait until game 'Followers: our 00013486 waits' 15
+wait 2
+dev followers
+expect reply ' ours=00013486 waiting=00013486:1 .*owners=00013486:$FRIEND ' -- ours still, and the engine's own value says he waits
+
+step saved
+need game
+dev console save SkyrimCoopLane -- set-up
+wait 6
+dev followers
+expect reply ' waiting=00013486:1 ' -- told again after it
+dev console load SkyrimCoopLane
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait until game 'Followers: our 00013486 waits' 15 -- the save has him following, so he is told anew
+dev followers
+expect reply ' ours=00013486 waiting=00013486:1 '
+
+step let-go
+need game
+wait until bot:friend 'do quit' 140 -- they leave with him still theirs: a goodbye frees him at once
+wait until game 'Followers: our 00013486 follows again' 15
+dev followers
+expect reply 'us=([0-9]+) ours=00013486 waiting=none owners=00013486:\1 ' -- ours in the session too
+expect exit bot:friend 0
+dev console 00013486.removefac 5C84E -- set-up: dismissed
+dev console 00013486.setplayerteammate 0
+wait 4
+dev followers
+expect reply ' ours=none .*owners=none .*hired=0$'
+
+step lost
+need game
+bot gone --radius 60 --seconds 12 --do '2:follower:1348A;7:lose' -- a man of the village this lane leaves alone
+wait until bot:gone 'welcomed as player [0-9]+' 20
+log GONE bot:gone 'welcomed as player ([0-9]+)'
+wait until bot:gone 'follower 0001348A player $GONE .ours.' 10
+expect exit bot:gone 0
+wait 5
+dev followers
+expect reply ' owners=0001348A:$GONE[ ,]' -- gone ten seconds with no goodbye: he is kept for them
+
+step unload
+need game
+dev console 00013486.moveto player -- set-up: nobody's follower now, and one whose reference goes when his cell does
+expect engine 00013486 3d == 1 10
+dev console 00013486.additem 1397E 3 -- set-up: three daggers, which are no part of what the game deals him
+wait 3
+set HAS 'loot inv 00013486' ' items=[0-9]+ [|] (.+)$'
+bot keeper --radius 60 --seconds 110 --do '2:follower:13486;7:claim:13486:follower;7.5:keep:13486:13479;100:dismiss:13486'
+wait until game 'Followers: our 00013486 is out of sight' 30
+expect engine 00013486 culled == 1 5 -- not drawn, though his 3D is here
+expect engine 00013486 3d == 1
+expect engine 00013486 walkThrough == 1 -- in nobody's way
+expect engine 00013486 ghost == told -- hit by nothing, as the engine itself answers, and no save knows
+dev describe 00013486
+expect reply ' disabled=0 ' -- never switched off
+dev npcs 00013486
+expect reply ' local=FF[0-9A-F]{6} .* role=copy ' -- a copy shows the friend's
+dev console save SkyrimCoopLane -- set-up: three saves with him out of sight
+wait 6
+dev console save SkyrimCoopLane
+wait 6
+dev console save SkyrimCoopLane
+wait 6
+dev followers
+expect reply ' unseen=00013486 ' -- no save brought him out
+dev loot inv 00013486
+expect reply ' [|] $HAS$' -- and none touched what he has
+dev console tgm -- set-up: our player lives through what comes
+dev console player.placeatme 23ABE 1 -- set-up: a wolf beside them, an enemy who never met him
+wait 10 -- its look at each one beside it; without the hook of it the game ends here
+expect engine 14 3d == 1
+dev followers
+expect reply ' watch:[1-9]' -- it looked, and was turned away
+expect engine 00013486 culled == 1
+set WOLF 'npcs list' 'local=(FF[0-9A-F]{6}) [^|]*role=run'
+dev console $WOLF.kill -- set-up
+wait 2
+dev console $WOLF.disable
+dev console tgm
+dev console coc RiverwoodSleepingGiantInn -- away, him still out of sight
+wait 8
+expect engine 14 3d == 1 60
+dev console pcb -- set-up: the hall is let go of, and he with it
+wait 4
+dev followers
+expect reply ' unseen=none '
+dev console save SkyrimCoopLaneGone -- set-up
+wait 6
+wait until bot:keeper 'do dismiss 13486' 90 -- they part with him before they go
+expect exit bot:keeper 0
+dev console load SkyrimCoopLaneGone
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+dev console coc WarehouseBookshelves -- set-up: back to him
+wait 8
+expect engine 14 3d == 1 60
+expect engine 00013486 3d == 1 20
+dev describe 00013486
+expect reply ' disabled=0 ' -- there, and seen
+expect engine 00013486 culled == 0
+expect engine 00013486 ghost == none
+expect engine 00013486 walkThrough == 0
+dev loot inv 00013486
+expect reply ' [|] $HAS$' -- with all he had
+
+step changed
+need game
+bot wabba --radius 60 --seconds 90 --do '2:follower:13486;7:claim:13486:follower;7.5:keep:13486:13479;30:changed:13486:on;50:changed:13486:off;75:dismiss:13486'
+wait until game 'Followers: our 00013486 is out of sight' 30
+wait 3
+dev npcs 00013486
+expect reply ' local=FF[0-9A-F]{6} .* role=copy ' -- a copy shows the friend's, ours loaded beside it
+wait until game 'taken away .something else in its runner.s game' 30 -- the friend's is a chicken now: the copy goes at once
+wait 2
+dev npcs 00013486
+expect reply ' 00013486 local=0[0-9A-F]{7} .* role=other ' -- and none is placed in its stead
+expect engine 00013486 culled == 1 -- ours is not seen for it either
+expect engine 00013486 walkThrough == 1
+wait until bot:wabba 'do changed 13486 off' 30
+wait 4
+dev npcs 00013486
+expect reply ' local=FF[0-9A-F]{6} .* role=copy ' -- itself again: the copy is back
+expect engine 00013486 culled == 1 -- and ours never came out
+expect engine 00013486 walkThrough == 1
+wait until bot:wabba 'do dismiss 13486' 40
+wait until game 'Followers: our 00013486 is back in sight' 15
+expect engine 00013486 culled == 0 5
+expect engine 00013486 walkThrough == 0
+dev changes 13486
+expect reply 'asked npc=00013486 disabled=0 drawn=1 passes=0 blocked=0' -- nothing of either is left on him
+expect exit bot:wabba 0
+
+step own-body
+need game
+dev console 00013486.setplayerteammate 1 -- set-up: our player's own follower, nobody else's
+dev console 00013486.additem 1397E 1 -- set-up: a dagger our player gave him
+wait 3
+dev followers
+expect reply ' ours=00013486 waiting=none '
+dev console 00013486.kill -- set-up
+expect engine 00013486 dead == 1 10
+wait 3
+dev followers
+expect reply ' ours=none ' -- the engine itself takes the mark of a follower off the dead
+dev use 00013486 -- as the activate key does
+wait 2
+dev loot
+expect reply ' menu=00013486 ' -- his body opens to our player, who gave him what he carries
+dev pad button b
+wait 2
+dev console save SkyrimCoopLaneBody -- set-up
+wait 6
+dev console load SkyrimCoopLaneBody
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 4
+dev use 00013486
+wait 2
+dev loot
+expect reply ' menu=00013486 ' -- and after a load, when nothing says any more that he was ours
+dev pad button b
+
+step second-body
+need game
+dev console 00013491.moveto player -- set-up: the inn's bard
+expect engine 00013491 3d == 1 10
+bot second --radius 60 --seconds 75 --do '2:follower:13491;25:claim:13491:follower;25.5:keep:13491:1347F;45:died:13491;50:dismiss:13491'
+wait until bot:second 'welcomed as player [0-9]+' 20
+log SECOND bot:second 'welcomed as player ([0-9]+)'
+wait until bot:second 'follower 00013491 player $SECOND .ours.' 20
+dev console 00013491.setplayerteammate 1 -- set-up: our player's as well
+dev console 00013491.addfac 5C84E 0 -- of the game's follower faction, as a hire puts them
+dev console 00013491.additem 1397E 1 -- set-up: what our player gave him
+wait until game 'Followers: our 00013491 waits' 15
+wait until bot:second 'owner 00013491 player $SECOND .ours.' 30
+wait until game 'Followers: our 00013491 is out of sight' 10
+wait 3
+dev npcs 00013491
+expect reply ' local=FF[0-9A-F]{6} .* role=copy ' -- a copy shows the friend's
+expect engine 00013491 culled == 1 5 -- and ours is not seen beside him
+wait until bot:second 'do died 13491' 40
+wait until bot:second 'do dismiss 13491' 15
+wait until game 'Followers: our 00013491 is back in sight' 15
+expect engine 00013491 dead == 1 20 -- the session's death is his too
+expect engine 00013491 culled == 0 5 -- and his body is seen
+wait 2
+dev use 00013491
+wait 2
+dev loot
+expect reply ' menu=00013491 ' -- and his body opens to our player
+dev pad button b
+expect exit bot:second 0
+
+step stays
+need game
+dev console coc Riverwood -- outdoors
+wait 8
+expect engine 14 3d == 1 60
+dev console 00013482.moveto player 0 150 0 -- set-up: the smith, in front of our player
+expect engine 00013482 3d == 1 10
+dev console tcl -- set-up: our player flies, whatever the ground
+bot leader --live 1 --radius 60 --seconds 240 --do '2:follower:13482;7:claim:13482:follower;7.5:keep:13482:13475;35:place:0:$WS:${X-4000}:$Y:$Z;45:place:0:$WS:${X-8000}:$Y:$Z;55:place:0:$WS:${X-12000}:$Y:$Z;65:place:0:$WS:${X-16000}:$Y:$Z'
+wait until bot:leader 'welcomed as player [0-9]+' 20
+log LEADER bot:leader 'welcomed as player ([0-9]+)'
+wait until bot:leader 'owner 00013482 player $LEADER .ours.' 20
+wait until game 'Followers: our 00013482 is out of sight' 10
+wait 3
+dev npcs 00013482
+expect reply ' local=FF[0-9A-F]{6} .* role=copy ' -- a copy shows the friend's, though ours is right here
+expect engine 00013482 culled == 1 5
+dev describe 00013482
+expect reply ' disabled=0 '
+dev lookat 00013482 -- our player looks at him all the same
+wait 3
+dev pickinfo 00013482
+expect reply ' target=(?!00013482)' -- and the crosshair does not find him
+dev followers
+expect reply ' pick:[1-9]' -- it passed over him
+dev lookat stop
+wait until bot:leader 'do place' 40
+dev console player.setpos x ${X-4000} -- our player goes with them
+wait 10
+dev console player.setpos x ${X-8000}
+wait 10
+dev console player.setpos x ${X-12000}
+wait 10
+dev console player.setpos x ${X-16000}
+wait 10
+expect engine 00013482 x > ${X-8000} -- ours never went along
+dev npcs 00013482
+expect reply ' local=FF[0-9A-F]{6} .* role=copy '
+dev console player.setpos x $X -- back, away from them
+wait until game 'Followers: our 00013482 is back in sight' 30
+wait 6
+dev npcs 00013482
+expect reply ' local=00013482 ' -- the friend's is far, and our own is at home
+
+step travel
+need game
+tell bot:leader quit -- set-up: they leave with him still theirs, which frees him at once
+wait 2
+dev console 00013482.moveto player -- set-up: the smith beside our player, who hires him
+expect engine 00013482 3d == 1 10
+bot rider --live 1 --radius 60 --seconds 170 --do '2:follower:13482;7:claim:13482:follower;7.5:keep:13482:13475'
+wait until bot:rider 'welcomed as player [0-9]+' 20
+log RIDER bot:rider 'welcomed as player ([0-9]+)'
+wait until bot:rider 'owner 00013482 player $RIDER .ours.' 20
+dev console 00013482.setplayerteammate 1 -- set-up
+dev console 00013482.addfac 5C84E 0 -- of the game's follower faction, as a hire puts them
+wait until game 'Followers: our 00013482 waits' 15
+wait 3
+set SX 'describe 00013482' ' x=(-?[0-9.]+)'
+set MARK 'mapshare near 45000' 'ref=([0-9A-F]{8}) [^|]*dist=[2-4][0-9]{4}[^0-9]'
+dev mapshare add $MARK -- set-up: a place far off our player can travel to
+wait 2
+dev savenow on -- "save on travel", as a player may have it
+dev travel map $MARK -- as off the world map: the game saves first, which lets him go, and he is told anew before the same call takes along who follows
+wait until game 'Save: saving .Autosave' 30
+wait until game 'Followers: our 00013482 waits again: a fast travel saved the game' 10
+wait 15
+dev savenow off
+expect engine 14 3d == 1 60
+expect engine 00013482 3d == 0 -- he was left where he was
+expect engine 00013482 x > ${SX-6000}
+expect engine 00013482 x < ${SX+6000}
+dev followers
+expect reply ' waiting=00013482:1 '
+tell bot:rider quit -- they leave with him still theirs: a goodbye frees him at once
+expect exit bot:rider 0
+wait until game 'Followers: our 00013482 follows again' 15
+dev console 00013482.removefac 5C84E -- set-up: dismissed
+dev console 00013482.setplayerteammate 0
+wait 4
+dev console coc Riverwood
+wait 8
+expect engine 14 3d == 1 60
+
+step quest-off
+need game
+dev console 00013482.moveto player -- set-up
+bot third --radius 60 --seconds 45 --do '2:follower:13482;7:claim:13482:follower;7.5:keep:13482:13475;35:lose'
+wait until bot:third 'welcomed as player [0-9]+' 20
+log THIRD bot:third 'welcomed as player ([0-9]+)'
+wait until game 'Followers: our 00013482 is out of sight' 40
+wait 2
+dev console 00013482.disable -- as a quest would, while he is out of sight
+expect exit bot:third 0
+wait 8
+dev followers
+expect reply ' owners=00013482:$THIRD[ ,]' -- gone a while with no goodbye: he is kept for them
+expect reply ' owners=(?!\S*0001348A)' -- and the one of step lost is let go of: that was more than two minutes ago
+dev describe 00013482
+expect reply ' disabled=1 ' -- by its word he stays off, nothing of ours has him on again
+dev console 00013482.enable
+dev console tcl

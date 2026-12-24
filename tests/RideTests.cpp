@@ -7,6 +7,7 @@
 #include "ServerFixture.h"
 #include "game/NpcRules.h"
 #include "game/RideRules.h"
+#include "game/StandInRules.h"
 
 #include <algorithm>
 #include <chrono>
@@ -566,6 +567,30 @@ TEST("ride server: a takeover with no release waits for nothing: the server ends
 	CHECK(JoinerHears(f, 3) == std::vector<Ride>({ NpcOn(SOLDIER, HORSE) }));
 }
 
+TEST("ride server: a made NPC its maker says gone rides no more, at once, and the next one under its id rides nothing")
+{
+	Fixture f(Waits(1h));
+	AllIn(f, 2);
+	Protocol::MadeSource source;
+	source.made = source.pick = 0x000E5F1C;
+	source.body = Protocol::BODY_PERSON;
+	source.worldspace = 0x3C;
+	source.flags = static_cast<std::uint8_t>(Protocol::kMadeByAlias);
+	source.quest = 0x00039F82;
+	source.alias = 3;
+	const Protocol::NpcKey adas{ 0xFF000801, 1 };
+	auto                   gone = source;
+	gone.flags = static_cast<std::uint8_t>(gone.flags | Protocol::kMadeGone);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { { adas, source } } }));
+	Says(f, 1, NpcOn(adas, HORSE));
+	REQUIRE(f.fake->Settle());
+	REQUIRE(RidesTo(f, 2) == std::vector<Ride>({ NpcOn(adas, HORSE) }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { { adas, gone }, { adas, source } } }));  // and another one under its id
+	REQUIRE(f.fake->Settle());
+	CHECK(RidesTo(f, 2) == std::vector<Ride>({ NpcOff(adas) }));
+	CHECK(JoinerHears(f, 3).empty());
+}
+
 TEST("ride server: a made NPC merged into its twin in the saddle rides no more")
 {
 	Fixture f(Waits(200ms));
@@ -663,6 +688,61 @@ TEST("ride seat: seated once the engine has it on its mount, by whichever try it
 	CHECK(already.Step({ .wanted = true, .ready = true, .onWanted = true }, t) == Act::kNone);
 	CHECK(already.Seated());
 	CHECK(already.SeatedBy() == Act::kNone);
+}
+
+TEST("ride seat: a rider whose friend has a weapon out has it away until it sits, and out again then")
+{
+	CHECK(RideRules::ShowsDrawn(true, false));
+	CHECK(!RideRules::ShowsDrawn(true, true));  // the engine puts nobody with a weapon out on a horse
+	CHECK(!RideRules::ShowsDrawn(false, false));
+	CHECK(!RideRules::ShowsDrawn(false, true));
+
+	// Their own draw is not played meanwhile; what they do else is.
+	CHECK(StandInRules::LeavesOut("WeapEquip", true));
+	CHECK(StandInRules::LeavesOut("Unequip", true));
+	CHECK(!StandInRules::LeavesOut("WeapEquip", false));
+	CHECK(!StandInRules::LeavesOut("attackStart", true));
+
+	// What it is told: away as it begins to board, out as it sits; the engine's sheathe passes only in between.
+	using W = StandInRules::Weapon;
+	using Ask = StandInRules::DrawFix::Ask;
+	const auto            t = Steady::now();
+	StandInRules::DrawFix fix;
+	CHECK(fix.Due(RideRules::ShowsDrawn(true, false), W::kSheathed, true, t) == Ask::kFirst);          // on foot: drawn
+	CHECK(fix.Due(RideRules::ShowsDrawn(true, false), W::kDrawn, true, t + 1s) == Ask::kNone);
+	CHECK(StandInRules::HoldsOffSheathe("Unequip", false, RideRules::ShowsDrawn(true, false)));
+	CHECK(fix.Due(RideRules::ShowsDrawn(true, true), W::kDrawn, true, t + 2s) == Ask::kFirst);         // boarding: put away
+	CHECK(!StandInRules::HoldsOffSheathe("Unequip", false, RideRules::ShowsDrawn(true, true)));
+	CHECK(StandInRules::FinishWish(W::kWantToSheathe, RideRules::ShowsDrawn(true, true)) == std::optional<bool>{ false });
+	CHECK(fix.Due(RideRules::ShowsDrawn(true, true), W::kSheathed, true, t + 3s) == Ask::kNone);       // the climb: left away
+	CHECK(fix.Due(RideRules::ShowsDrawn(true, false), W::kSheathed, true, t + 4s) == Ask::kFirst);     // in the saddle: drawn
+}
+
+TEST("ride left: a rider whose graph is done with is kept while its weapon is watched after a late reset, unless it rides again")
+{
+	using Lost = StandInRules::LostDraw;
+	const auto t = Steady::time_point{} + 1h;
+	Lost       drawn;
+	CHECK(RideRules::ForgetGotOff(true, drawn.Watching(), false));  // nothing reset
+	drawn.Begin(t + 4s);                                            // a reset taken late: the graph's watch ends before the look
+	CHECK(!RideRules::ForgetGotOff(true, drawn.Watching(), false));
+	CHECK(RideRules::ForgetGotOff(true, drawn.Watching(), true));
+	CHECK(RideRules::ForgetGotOff(false, drawn.Watching(), true));
+	CHECK(drawn.Step({ .state = StandInRules::Weapon::kDrawn, .friendDrawn = true, .ready = true }, t + 5500ms) == Lost::Do::kFine);
+	CHECK(RideRules::ForgetGotOff(true, drawn.Watching(), false));
+	CHECK(!RideRules::ForgetGotOff(false, false, false));
+}
+
+TEST("ride climb: on while the engine still gets a seated rider on, CLIMB_MAX at most, and afresh for the next")
+{
+	RideRules::Climb climb;
+	const auto       t = Steady::now();
+	CHECK(!climb.Step(false, true, t));  // not on it yet: boarding, not this
+	CHECK(climb.Step(true, true, t + 1s));
+	CHECK(climb.Step(true, true, t + 1s + RideRules::CLIMB_MAX - 1ms));
+	CHECK(!climb.Step(true, true, t + 1s + RideRules::CLIMB_MAX));  // a flag never cleared
+	CHECK(!climb.Step(true, false, t + 20s));
+	CHECK(climb.Step(true, true, t + 21s));
 }
 
 TEST("ride seat: readiness lost in a round after its activate: not boarding, nothing tried, the round still ends; the next round and the give-up come")
@@ -1148,6 +1228,17 @@ TEST("ride dismount gate: why the engine's way off would refuse a rider, in the 
 	for (const auto block : { DB::kNone, DB::kNotOn, DB::kBusy, DB::kNoMount, DB::kMountInAir, DB::kJump }) {
 		CHECK(RideRules::DismountBlockName(block) != "?");
 	}
+}
+
+TEST("ride book: a spawn's end ends its ride, and only its own; a sit's book does the same")
+{
+	RideBook::Book          book;
+	const Protocol::NpcKey  rider{ 0xFF000900, 1 };
+	const auto              all = [](const Protocol::NpcKey&) { return true; };
+	REQUIRE(book.Take(1, { NpcOn(rider, HORSE), NpcOn(SOLDIER, OTHER_HORSE) }, all).size() == 2u);
+	CHECK(book.Gone(rider) == std::vector<Ride>({ NpcOff(rider) }));
+	CHECK(book.Gone(rider).empty());
+	CHECK(book.All() == std::vector<Ride>({ NpcOn(SOLDIER, OTHER_HORSE) }));
 }
 
 TEST("ride order: a carriage's horse is never picked, however near")

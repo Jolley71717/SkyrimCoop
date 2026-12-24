@@ -6,6 +6,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // Our player's magic on NPCs other games run, dealt in their runners' games, and Slow Time shared (src/game/EffectRules.h;
@@ -49,6 +50,9 @@ namespace Effects
 	// For the effect hook (any thread): an effect took hold on an actor here. One on our player, or our player's on an NPC,
 	// is said to the others for its look (kLooks): their games refuse it on their stand-in or their copy, or never see it.
 	void NoteLook(RE::MagicTarget* a_target, const RE::MagicTarget::AddTargetData& a_data);
+	// The item and its effect that a mind's effect (src/game/Minds.h) is here: the named one, or for one of an item the other
+	// games lack, a spell made here of the same magic effect. None: this game has no such thing. Main thread.
+	[[nodiscard]] std::pair<RE::MagicItem*, RE::Effect*> ItemOf(const Protocol::MindEffect& a_effect);
 	// Whether this thread is putting on an effect a friend's game sent (the effect hook lets it through).
 	[[nodiscard]] bool Applying();
 

@@ -1,0 +1,101 @@
+# A lock that needs a key, as a friend's quest puts one on (docs/DESIGN.md, "Doors, locks and mechanisms"), locks nothing in our game:
+# with the door before us, with its cell not loaded, and in a save made then and loaded alone. While only the friend's door has it,
+# what we do to ours is not told to them. A lock of our own world's goes on here and out to them as ever.
+# Our game hosts by itself here (its own port, 7780 unless the ini says another), so the friends go there, not to the lane's
+# server. About three minutes.
+#   tools\fastlane\fastlane.ps1 keylock
+# Stand anywhere: the lane jumps to Riverwood's inn and the game's own trap test cell (coc WarehouseTraps, set-up). It writes and
+# loads a save of its own (SkyrimCoopLaneKeyLock), and no other. Load a save after it. With Steam on, the game is open to the
+# user's Steam friends while it hosts, as in any hosting.
+title a friend's quest puts a lock that needs a key on a door: ours stays as it is, near, far and in a save
+
+step setup
+need game
+dev session leave -- alone: nothing below comes from a session
+dev console player.setav health 10000 -- set-up: no trap kills our player
+dev console set gamehour to 12 -- set-up: nobody is getting up or going to bed
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 5
+dev console 000E3A79.setopenstate 0 -- set-up: somebody who lives there may have opened it since we came
+wait 4
+set DOOR 'refs near 3000 door' 'ref=(000E3A79) kind=door open=0 locked=0 [^|]*loaded=1' -- the one plain door of the inn that is always in memory, its cell loaded or not
+dev console $DOOR.setopenstate 1 -- opened, alone
+wait 5
+dev record ref $DOOR
+need reply '^kept=door open=1 .* owed=0 cell=[0-9A-F]{8} '
+set INN 'record ref $DOOR' 'cell=([0-9A-F]{8})'
+
+step key-lock
+need game
+wait 3
+dev session host
+wait until game 'Record: told the session of ' 30
+wait 5
+bot quest --server 127.0.0.1:7780 --seconds 60 --do 3:door:$DOOR:keylock:$INN;28:door:$DOOR:unlock:$INN -- the friend's quest locks it with a lock that needs a key, and unlocks it later
+wait until bot:quest 'welcomed as player ([0-9]+)' 15
+wait until game 'World: $DOOR is locked with a key.s lock in player [0-9]+.s game: not locked here' 15
+wait 2
+dev refs is $DOOR
+expect reply 'here=1 .* locked=0' -- not locked here (engine state), the door before us
+dev console $DOOR.setopenstate 0 -- it opens and shuts here
+wait 5
+dev console $DOOR.setopenstate 1
+wait 5
+dev refs is $DOOR
+expect reply 'here=1 .* open=1 locked=0' -- (engine state)
+expect bot:quest none 'door $DOOR open [0-9]+ by player [1] ' -- and the friend's game is not told: theirs stays shut
+wait until bot:quest 'do door $DOOR unlock' 30
+wait 3
+dev console $DOOR.setopenstate 0
+wait until bot:quest 'door $DOOR open 0 by player [1] locked 0' 10 -- unlocked in their game too: told as ever
+wait 2
+dev console $DOOR.lock 255 -- our own world's lock, as our own quest puts it on
+wait until bot:quest 'door $DOOR open [0-9]+ by player [1] locked 1' 10 -- goes out as ever
+dev refs is $DOOR
+expect reply 'here=1 .* locked=1' -- and is on here (engine state)
+wait 2
+dev console $DOOR.unlock
+wait 3
+dev refs is $DOOR
+expect reply 'here=1 .* locked=0'
+expect exit bot:quest 0
+
+step key-lock-away
+need game
+dev console coc WarehouseTraps -- away from the inn
+wait 6
+expect engine 14 3d == 1 60
+dev console pcb -- set-up: the inn is let go of
+wait 3
+dev refs is $DOOR
+need reply 'found=1 here=0 .* open=2 ' -- the door is in memory and not drawn (engine state)
+bot again --server 127.0.0.1:7780 --seconds 15 --do 3:door:$DOOR:keylock:$INN -- the friend's quest locks it so again, the inn not loaded here
+wait until bot:again 'do door $DOOR keylock' 20
+wait until game 'World: $DOOR is locked with a key.s lock in player [0-9]+.s game: not locked here' 15 -- it came
+wait 2
+dev record ref $DOOR
+expect reply '^kept=door .*locked=0 .* owed=0 ' -- not kept to be made later
+expect exit bot:again 0
+dev console coc RiverwoodSleepingGiantInn
+wait 6
+expect engine 14 3d == 1 60
+wait 8
+dev refs is $DOOR
+expect reply 'here=1 .* locked=0' -- nor made as we come in (engine state)
+
+step key-lock-saved
+need game
+dev console save SkyrimCoopLaneKeyLock -- in the session, the friend's lock still on in theirs
+wait until game 'Co-save: the world.s record written' 15
+wait 5
+dev session leave
+wait 3
+dev console load SkyrimCoopLaneKeyLock -- and loaded alone
+wait until game 'Co-save: the world.s record read' 60
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 8
+dev refs is $DOOR
+expect reply 'here=1 .* locked=0' -- nothing of the friend's lock is in the save (engine state)
