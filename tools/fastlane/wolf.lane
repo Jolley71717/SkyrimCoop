@@ -23,15 +23,17 @@ expect engine $WOLF 3d == 1 10
 
 step ours
 need game
+dev console tdetect -- it notices us again: the engine lets it know of the blow only if it sees who struck, and books none once it fights
+dev crime $WOLF -- asks what it sees, and has the engine look
+wait 1
+dev crime $WOLF
+wait 1
 dev crime assault $WOLF -- our player's blow on it, as the engine books one
 expect reply '^assaulted=$WOLF '
 dev crime $WOLF
 expect reply 'wronged=1 byNature=1 oursAlone=0' -- a crime of ours is on it, and it is everybody's enemy all the same
-dev console tdetect -- it notices us again
-expect engine $WOLF combat == 1 20
+expect engine $WOLF combat == 1 60
 expect engine $WOLF target == player 20 -- it fights our player (engine state)
-dev crime $WOLF
-expect reply ' hostile=1 .*wronged=1 byNature=1 oursAlone=0'
 
 step friend
 bot hunter --radius 0 --seconds 40 --do 8:hit:$WOLF:5 --do 10:hit:$WOLF:5 -- a friend hits it

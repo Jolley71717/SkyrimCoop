@@ -31,7 +31,7 @@ wait until bot:captain 'owner $GUARD player [0-9]+ \(ours\)' 15
 wait 12 -- longer than any takeover takes
 dev crime $GUARD
 expect reply 'copy=1 why=none .*guard=1 wanted=0 ' -- no bounty: the friend's guard still, and ours a copy
-dev console player.setcrimegold 100 0 000267EA -- set-up: a small one, that no faction is after our player for
+dev console player.setcrimegold 100 000267EA -- set-up: a small one, that no faction is after our player for
 wait 6
 dev crime $GUARD
 expect reply 'copy=1 why=none .*guard=1 wanted=0 ' -- no guard stops a player on sight for it
@@ -39,7 +39,7 @@ expect reply 'copy=1 why=none .*guard=1 wanted=0 ' -- no guard stops a player on
 step scene
 wait until bot:captain 'do claim $GUARD scene' 40
 need game
-dev console player.setcrimegold 1100 0 000267EA -- set-up: a bounty past the one a guard stops anybody for
+dev console player.setcrimegold 1100 000267EA -- set-up: a bounty past the one a guard stops anybody for
 wait 8
 dev crime $GUARD
 expect reply 'copy=1 why=guard .*guard=1 wanted=1 ' -- asked for, and left in the friend's scene

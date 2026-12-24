@@ -31,13 +31,13 @@ stop bot:rogue
 
 step seen
 need game
-dev session leave -- so that the item is ours alone to mark as the inn's
+dev session leave -- so that the item is ours alone to mark as his
 wait 2
 dev console player.additem 0005ACE4 1 -- set-up: an iron ingot
 wait 1
 set THEFT 'drops drop 5ACE4 1' 'ref=([0-9A-F]{8})'
 wait 3
-dev console $THEFT.setownership 00035D44 -- set-up: the inn's
+dev console $THEFT.setownership 00013479 -- set-up: the innkeeper's man's own, so that he is the one the engine has warn a thief
 wait 1
 dev pickups near 400
 expect reply 'ref=$THEFT base=0005ACE4 [^|]*crime=1 ' -- a theft to take (the game's own check)
@@ -56,6 +56,9 @@ dev crime 00013486
 expect reply 'copy=1 ' -- ours is a copy: its own AI does nothing
 aim $THEFT 10
 press $THEFT pad button a -- our player steals it before him
+wait 1
+dev crime
+dev crime 00013486 -- for the reader: what the engine made of it
 wait until bot:keeper 'owner 00013486 player $US$' 20 -- he saw it, so he is our game's
 dev crime
 expect reply 'crimes=[1-9]' -- the engine holds the crime (engine)
