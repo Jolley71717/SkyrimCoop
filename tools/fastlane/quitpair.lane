@@ -2,12 +2,20 @@
 # that the quit after it still falls into the move. What is judged is that quit: no crash, exit code 0, and the log's line that two
 # were in a pair and nobody once the game had ended it (`quitsays`). Skyrim ends such a quit with C0000005, with this mod or without it.
 #   tools\fastlane\fastlane.ps1 quitpair -Quit
-# Stand anywhere: the lane jumps to a test hall. It writes and loads no save.
+# Stand anywhere: the lane jumps to Riverwood's inn, for the man it takes, and from there to a test hall. It writes and loads no save.
 title our player is in the middle of a kill move, ready for the quit
 quitsays 'Quit: 2 in a running pair, 0 after the game ended them all'
 
-step paired
+step setup
 need game
+dev console coc RiverwoodSleepingGiantInn -- set-up: the game holds him only once his cell was loaded (as killmove.lane)
+wait 6
+expect engine 14 3d == 1 60
+dev console set gamehour to 21.1 -- set-up: the evening, its guests are in
+expect engine 00013486 3d == 1 20 -- the innkeeper's man is here
+wait 3 -- our game says whom it runs
+dev npcs 00013486
+expect reply ' role=run .*dead=0 ' -- alive, and our game runs him
 dev console coc WarehouseBookshelves -- set-up: a hall with nobody in it
 wait 6
 expect engine 14 3d == 1 60
@@ -18,7 +26,10 @@ dev console 00013486.moveto player 0 90 0 -- set-up: the innkeeper's man of Rive
 wait 3
 dev console 00013486.moveto player 0 90 0 -- again: a move out of a cell that is not loaded does not always hold
 dev console 00013486.setangle z 0 -- set-up: his back to our player
-expect engine 00013486 3d == 1 10
+expect engine 00013486 3d == 1 10 -- he is before our player
+
+step paired
+need game
 dev console sgtm 0.1 -- set-up: a tenth of the speed, so the move lasts until the quit
 dev pairs play 000F465A 00013486
 expect reply 'played idle=000F465A'
