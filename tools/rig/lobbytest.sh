@@ -55,6 +55,7 @@ say "the two games: dev channels"
 running_host "$GAME_EXE" || { fail 0 "Skyrim does not run on the host (start.sh first)"; finish; }
 running_vm "$GAME_EXE" || { fail 0 "Skyrim does not run on the VM (start.sh first)"; finish; }
 vm_token_fetch && tunnel || { fail 0 "the VM's dev channel can't be reached (no token, or no tunnel)"; finish; }
+awards_check "before the test" || { fail 0 "$AWARDS_WHY"; finish; }
 hs=$(host status); vs=$(vm status)
 say "host: $hs"; say "vm:   $vs"
 [ -n "$hs" ] && [ -n "$vs" ] || { fail 0 "a game's dev channel gives no status (host '${hs:0:20}', vm '${vs:0:20}')"; finish; }

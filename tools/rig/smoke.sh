@@ -338,6 +338,7 @@ if [ $mode = run ]; then
 	# every run, whatever steps are picked: a host game that loaded a save (the maintainer's own?) is not run on
 	no_host_load "set-up: "
 	vm_token_fetch && tunnel || rig_broken ssh "set-up: the VM's dev channel is reachable" "no token read, or no tunnel made"
+	awards_guard "set-up" && pass "set-up: achievements are kept from both players" "keeps awards off: exit=1 in both games; asked again around every step and after each load"
 	log_mark host; log_mark vm; crash_mark
 	for w in host vm; do life_begin $w; done   # steps/card.sh: each game's memory, and the card both share
 	card_watch $$ &
@@ -351,11 +352,13 @@ if [ $mode = run ]; then
 		[ -n "$A_RIG_STOPPED" ] && return 0
 		lock_keepalive
 		stall_check "before $s, after ${STEP_BEFORE:-the start}" || { _rig_stop "a game stopped" "$STALL_SEEN's main thread does not answer"; return 0; }
+		awards_guard "before $s" || return 0
 		if [ "$s" != final ]; then card_room "$s" "" "$(case " $CARD_LONG " in *" $s "*) echo fresh ;; esac)" || return 0; fi
 		CARD_SINCE=$(date +%s)
 		case " world join preflight final " in *" $s "*) ;; *) guard_world "$s" || return 0 ;; esac
 		case " $SESSION_STEPS " in *" $s "*) guard_session "$s" || return 0 ;; esac
 		a_attempt_mark; first=$A_ATTEMPT_LINE; "step_$s"; down_resume; shields_settle "$s"   # a pause of the watch (steps/downed.sh) ends with its step
+		awards_guard "after $s" || return 0
 		life_step "$s"; for w in host vm; do [ -n "${LIFE_FROM[$w]}" ] || life_begin $w; done   # a step that started a game itself
 		STEP_BEFORE=$s
 		case " $RERUN_STEPS " in *" $s "*) ;; *) return 0 ;; esac
@@ -365,6 +368,7 @@ if [ $mode = run ]; then
 			# the second attempt starts from a checked state too (a walk that stuck is stopped, both in the world)
 			guard_world "$s" || return 0
 			A_AGAIN=1; a_attempt_mark; "step_$s"; down_resume; shields_settle "$s"; A_AGAIN=""
+			awards_guard "after $s" || return 0
 			if [ -z "$A_RIG_STOPPED" ] && sig=$(a_attempt_rig); then
 				a_attempt_void "$first"
 				rig_unhealed walk "$s: a rig fault in both attempts" "$sig"

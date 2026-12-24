@@ -14,6 +14,9 @@ set -u
 soak=$RIG/../fastlane/soak.ps1
 [ -f "$soak" ] || { echo "soak: no $soak in this tree"; exit 2; }
 rig_guard || exit 2
+# neither player is given an achievement (awards.sh): both games asked here, before and after; while it runs soak.ps1 asks its
+# own PC's, which it holds the channel to, and the loop below the VM's
+awards_check "before the soak" || { echo "NOT JUDGED  soak: $AWARDS_WHY"; exit 2; }
 bad=0
 for w in host vm; do
 	why=$(encounters_on "$w")
@@ -22,6 +25,11 @@ for w in host vm; do
 done
 [ $bad = 0 ] || exit 2
 export SKYRIMCOOP_SOAK_ENCOUNTERS=both   # soak.ps1 says in its verdict that both games' switches were read
-( while sleep 240 && kill -0 $$ 2>/dev/null; do lock_keepalive; done ) & keep=$!
-trap 'kill $keep 2>/dev/null' EXIT
+lost=$(mktemp)
+( while sleep 240 && kill -0 $$ 2>/dev/null; do lock_keepalive; awards_check "in the soak" vm || { echo "$AWARDS_WHY" > "$lost"; break; }; done ) & keep=$!
+trap 'kill $keep 2>/dev/null; rm -f "$lost"' EXIT
 powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$soak")" -Residents 1 "$@"
+rc=$?
+[ -s "$lost" ] || awards_check "as the soak ended" || echo "$AWARDS_WHY" > "$lost"
+[ ! -s "$lost" ] || { echo "NOT JUDGED  soak: $(cat "$lost")"; exit 2; }
+exit $rc

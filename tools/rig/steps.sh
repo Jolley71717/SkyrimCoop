@@ -140,6 +140,7 @@ expect_no_strays() {
 }
 in_world() {
 	local w; w=$(dc "$1" where); [[ $w == cell=* ]] && [[ $w == *" modal=0"* ]] || return 1
+	awards_loaded "$1" || return 1
 	[ ! -e "${A_OUT:-}/encounters-again-$1" ] || { rm -f "$A_OUT/encounters-again-$1"; encounters_off "$1" "its load"; }
 	return 0
 }

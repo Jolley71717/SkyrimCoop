@@ -10,9 +10,22 @@
 # passes only when each game says (`where`) its player is in that world with no box open over it (menus ... modal=0;
 # a new game's one-time questions, such as Survival Mode's, are answered by the plugin on the rig: main.cpp).
 # Steam must be running and signed in on both machines.
+#
+# Each game is told to keep its achievements from the player before anything else is done with it, and must say that it does
+# (awards.sh), again once its player is in the world. When one does not, both are closed and this ends with exit code 3.
 . "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 set -u
 VM_RUN=${VM_RUN:-C:/F4MP/in-vm-run.ps1}
+# awards_or_close <host|vm> <when>: that game keeps its achievements from the player, or both are closed and this ends (exit 3)
+awards_or_close() {
+	local why; why=$(awards_fault "$1")
+	if [ -z "$why" ]; then say "$1: achievements are kept from the player ($2)"; return 0; fi
+	if awards_gone "$1"; then say "$1: its game does not run ($2): nothing to keep from anyone"; rc=1; return 0; fi
+	awards_close "$2: $why"
+	# the VM's may have been on its way up as both were closed: closed again once its start has ended
+	[ "$1" = host ] && [ -n "${vmpid:-}" ] && { wait "$vmpid"; bash "$RIG/start.sh" stop --vm-only >/dev/null 2>&1; }
+	exit 3
+}
 # into_world <host|vm>: coc to the cell from the main menu, then up to 90 s for the player in the world with no modal box
 into_world() {
 	local who=$1 r w i
@@ -115,6 +128,7 @@ if [ $host = 1 ]; then
 	say "host: starting"
 	powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$RIG/start.ps1")" -Game "$(cygpath -w "$HOST_GAME")" "${cellarg[@]}" || rc=1
 	[ $rc = 0 ] && { r=$(host ping); [ "$r" = pong ] && say "host: dev channel answers" || { say "host: dev channel gives no answer ('$r')"; rc=1; }; }
+	awards_or_close host "as it started"
 fi
 if [ $vmside = 1 ]; then
 	wait "$vmpid"
@@ -125,9 +139,12 @@ if [ $vmside = 1 ]; then
 	else
 		say "vm: no dev token read, or no tunnel made"; rc=1
 	fi
+	awards_or_close vm "as it started"
 fi
 if [ $rc = 0 ] && [ -n "$cell" ]; then
 	[ $host = 1 ] && { into_world host || rc=1; }
 	[ $vmside = 1 ] && { into_world vm || rc=1; }
+	[ $host = 1 ] && awards_or_close host "in the world"
+	[ $vmside = 1 ] && awards_or_close vm "in the world"
 fi
 exit $rc
