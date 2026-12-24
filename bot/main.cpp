@@ -13,6 +13,7 @@
 //                                    What looks mods add to them (ModLooks.h) is sent back with it. A shape another game asks
 //                                    the bot for is asked of the player it mirrors and passed on: the bot has no meshes.
 //                                    --mirror-mods 0: not sent back till the verb mirror
+//                                    --picture 1: with one picture on its skin, whatever theirs are
 //                 [--mirror-player ID]  (that player, not the first other one heard: with several friends in the session)
 //                 [--seconds N]     (leaves after N seconds; without it, runs until killed or a script's quit)
 //
@@ -236,6 +237,7 @@ int main(int argc, char* argv[])
 	bool          faceSaid = false;   // it says a face for its race too: only one given a race does
 	bool          mirror = false;     // it looks as another player does (--mirror 1, once)
 	bool          mirrorMods = true;  // --mirror-mods 0: what looks mods add is heard and not sent back
+	bool          picture = false;    // --picture 1: a picture of its own on its skin, in place of the mirrored one's
 	bool          mirrorOnce = false; // as they were when first heard, till the verb mirror
 	std::uint32_t mirrored = 0;       // that player's id (0: the first other one heard)
 	std::optional<Protocol::PlayerLooks> heardLooks;  // theirs now
@@ -296,6 +298,9 @@ int main(int argc, char* argv[])
 		} else if (key == "--mirror-mods") {
 			ok = value == "0" || value == "1";
 			mirrorMods = value == "1";
+		} else if (key == "--picture") {
+			ok = value == "0" || value == "1";
+			picture = value == "1";
 		} else if (key == "--mirror-player") {
 			ok = ParseNumber(value, mirrored) && mirrored != 0;
 		} else if (key == "--cell") {
@@ -669,6 +674,11 @@ int main(int argc, char* argv[])
 		}
 		if (a_from != mirrored) {
 			return;
+		}
+		if (picture && a_kind == ModLooks::Kind::kOverlays) {
+			ModLooks::Overlay one;  // on the body, in its first slot
+			one.textures.push_back({ 0, "landscape\\dirt01.dds" });
+			bytes = std::make_shared<const ModLooks::Bytes>(ModLooks::EncodeOverlays({ one }));
 		}
 		const bool first = heardMods.insert_or_assign(a_kind, bytes).second;
 		if (mirrorMods && (first || !mirrorOnce)) {

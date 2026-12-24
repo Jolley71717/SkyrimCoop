@@ -701,3 +701,10 @@ TEST("mod looks server: parts go out at their own pace, and what else is said go
 	CHECK(heard);
 	CHECK(after >= 2u);
 }
+
+TEST("mod looks: a friend's character is given every kind but the pictures on the skin")
+{
+	for (std::uint8_t kind = 0; kind < Protocol::MOD_LOOK_KINDS; ++kind) {
+		CHECK(ModLooks::GivenToFriends(static_cast<ModLooks::Kind>(kind)) == (kind != 1));
+	}
+}
