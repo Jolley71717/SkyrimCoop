@@ -16,7 +16,7 @@ New in 0.4.0, starting and joining:
 
 - **Start a new game together.** From the main menu, friends meet in a waiting room and begin at the same moment. Each of you plays the Helgen opening in your own game, and you meet once you're out.
 - **Joining a group that is further on.** Your game catches up with the quests your friends have already done, also the ones you had never started. A finished story also brings the two Elder Scrolls your own story still needs; we've seen that only with a scripted friend.
-- **A friend who joins later finds the world as it is.** Doors, levers and bridges you have used are opened and moved for them too.
+- **A friend who joins later finds the world as it is.** Doors you have opened or unlocked are open for them too, and a trap that went off or a piece that moved is as you left it. Levers and bridges should follow the same way, but we haven't tried a real one yet.
 - **Catch-up XP.** A player below the group's average level earns more from using skills until they catch up. The host sets how much, or turns it off. Nobody earns less.
 - **Let players in yourself.** The host can be asked before anyone joins, remove or ban a player, and change the password in the menu. The password itself is never sent.
 - **Up to 16 players** can join (4 by default).
@@ -27,7 +27,7 @@ New in 0.4.0, playing together:
 - **Crime.** A bounty is yours alone: friends hear when you get one or sit in jail, and none of it becomes theirs. A theft that somebody sees gives you your bounty in a session too. Stolen goods stay stolen in a friend's hands.
 - **Dragons.** A random dragon comes for the whole group, not one for each of you, and a dragon that rises from its mound rises for everyone.
 - **The same enemies.** Everyone meets the same enemies, at a level the host chooses: the group's average, the highest player's or the host's. We haven't seen this in a game yet: see "How it was tested".
-- **More quests.** Small favours and quests that mods add are shared when they can be, and gifts of the Daedric and add-on quests reach every player.
+- **More quests.** Small favours and quests that mods add are shared when they can be, and gifts of the Daedric and add-on quests reach every player. We've seen a small errand shared with a test mod's quest, not yet with one of the game's own favours.
 - **Things that start when you walk in.** An ambush or scene that begins where someone walks starts once for the whole group (`bShareTriggers`, now on).
 - **Magic on NPCs.** Calm, fear, fury and paralysis hold in every game, and an NPC changed by a staff like the Wabbajack is gone from every game until it's itself again.
 - **Werewolves and vampire lords** are seen by their friends.
@@ -39,7 +39,7 @@ New in 0.4.0, playing together:
 
 New in 0.4.0, the host's rules:
 
-- **Friendly fire** (off by default), **duels** between two players who both agree, how long a downed player waits for help, and one difficulty for everyone.
+- **Friendly fire** (off by default), **duels** between two players who both agree, how long a downed player waits for help, and one difficulty for everyone. We've seen the host's difficulty reach the other players and their own come back afterwards, but not yet that blows then hurt more or less.
 
 Fixed in 0.4.0:
 
@@ -50,7 +50,7 @@ Fixed in 0.4.0:
 - **Kill moves on a friend.** An enemy picks no kill move on a friend's character, and the victim of a friend's kill move stays down.
 - **Going down while you're already on the ground.** A player who goes down while already lying on the ground no longer stays stuck after being helped up. It can take a few seconds (about seven in our test) until you can walk and fight again.
 - **Doors.** A door that a quest unlocked isn't locked again because a friend opens it, and an older word doesn't shut or lock a door after the host loads.
-- **Doors that need a key.** Some doors that a friend's quest shuts with a lock that needs a key no longer get locked in your game. This covers the Hall of Valor in Sovngarde and the doors of Castle Volkihar, which could stay shut for good in your own save.
+- **Doors that need a key.** Some doors that a friend's quest shuts with a lock that needs a key no longer get locked in your game. This covers the Hall of Valor in Sovngarde and the doors of Castle Volkihar, which could stay shut for good in your own save. We've seen it with an inn's door, not with those doors themselves.
 - **Quitting** while a kill move is playing or someone is getting on a horse no longer runs into the crash we knew.
 - **Chests.** Something you put into a chest just after a friend emptied it isn't lost.
 - **No "Pickpocket" prompt** when you sneak up on a friend's character.
@@ -98,7 +98,7 @@ Known issues:
 
 How it was tested: on Skyrim Special Edition 1.7.104. Most of what is new was played in the real game on one PC, with scripted friends. Kill moves on NPCs were also played with two real games, one of them on a virtual PC. So were followers, in both directions: one was hired by talking to them, went through a door with their own player, and the friend saw them once on the other side. The rest on followers was played with scripted friends: that yours waits while a friend has the same one, that yours then stays behind when you travel, and that a character a friend brings along walks with them. The automatic tests all pass. TO BE WRITTEN: the candidate's 30 minute run. This release is made from the files of its release candidate, unchanged, so its log says `rc1`.
 
-Some things rest on automatic tests alone and haven't been seen in a game: that everyone meets the same enemies at the level the host chose, that a witness or a guard your friend's game runs goes after the player who committed the crime, the mod's own rule against a kill move on a friend's character (the game tried none in our tests), that a friend who lies or kneels shows no "Pickpocket" prompt, and that a character your friend's game runs is gone from their game too when you change them with a staff like the Wabbajack. The same goes for loading another save in the middle of the opening of a new game together, for a quest that differs between two versions of a mod, for the file with co-op rules for mods' quests, and for clothes dyed with RaceMenu, which should show on a friend too.
+Some things rest on automatic tests alone and haven't been seen in a game: that everyone meets the same enemies at the level the host chose, that a witness or a guard your friend's game runs goes after the player who committed the crime, the mod's own rule against a kill move on a friend's character (the game tried none in our tests), that a friend who lies or kneels shows no "Pickpocket" prompt, and that a character your friend's game runs is gone from their game too when you change them with a staff like the Wabbajack. The same goes for loading another save in the middle of the opening of a new game together, for a quest that differs between two versions of a mod, for the file with co-op rules for mods' quests, for clothes dyed with RaceMenu, which should show on a friend too, and for the bug report the mod writes by itself after a hang (after a crash we have seen it).
 
 Some things haven't been played at all: travelling far with your follower, a long walk with them or a fight beside them, and in a new game together the way through Helgen's keep and the cave to the real exit. The cart ride and making your character were played; after that our test skipped to the end of the opening.
 
