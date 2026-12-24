@@ -5,6 +5,7 @@
 #include "Protocol.h"
 #include "ServerFixture.h"
 #include "../bot/Script.h"
+#include "game/CopyHealth.h"
 #include "game/RaisedRules.h"
 
 #include <cmath>
@@ -358,6 +359,26 @@ TEST("raised rules: a second fall is no death, our own living NPC never becomes 
 	CHECK(StaysDead(false, true, false));
 	CHECK(StaysDead(false, false, true));
 	CHECK(!StaysDead(false, false, false));
+}
+
+TEST("raised rules: its death is told once, nobody raises what our player looks into, and one that stays ours is nobody's copy")
+{
+	using namespace RaisedRules;
+	CHECK(DeathTold(true, false));
+	CHECK(!DeathTold(false, false));  // never told: its first word is still to come
+	CHECK(DeathTold(false, true));    // a copy placed for it: it died in its own game's world
+	CHECK(MayRise(false));
+	CHECK(!MayRise(true));
+	CHECK(OthersCopy(true, false, false));
+	CHECK(OthersCopy(false, true, false));
+	CHECK(!OthersCopy(false, false, false));
+	CHECK(!OthersCopy(true, false, true));  // our own living NPC, or our own zombie: it can die here
+	CHECK(!OthersCopy(true, true, true));
+	// Our kill move on a friend's zombie: its caster's game kills it, not ours.
+	CHECK(!CopyHealth::DiesHere(false, true, false, true));
+	CHECK(!CopyHealth::DiesHere(false, true, true, true));
+	CHECK(CopyHealth::DiesHere(false, true, false, false));
+	CHECK(CopyHealth::DiesHere(true, false, false, true));
 }
 
 TEST("bot flags: --do takes a body raised, its health, and its fall")

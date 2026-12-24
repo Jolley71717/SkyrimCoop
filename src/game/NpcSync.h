@@ -88,6 +88,7 @@ namespace NpcSync
 	// `npcs spells refuse <on|off>`, `npcs made` (the NPCs this game made as it ran and the friends' it heard of: what
 	// made each, shared, twin or kept from a friend) and `npcs made quests [<from>]` (quests that create an NPC at an
 	// alias, for the rig's step `made`).
+	// `npcs deaths <form id>`: how often the engine told the scripts of its death (OnDeath) since that was last asked.
 	[[nodiscard]] std::string Describe(std::string_view a_args);
 	// Developer channel `swim` (the copies' part, after ours and the stand-ins': Water::Command): how many copies' runners
 	// have them swimming and under water, how many are shown swimming, the swim events their graphs took and turned

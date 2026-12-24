@@ -40,6 +40,7 @@
 #include "game/StateBuffer.h"
 #include "game/VtableHook.h"
 #include "game/Water.h"
+#include "net/FormsCommand.h"
 
 #include <array>
 #include <atomic>
@@ -272,6 +273,7 @@ namespace NpcSync
 		{
 			std::uint32_t                    player = 0;
 			std::optional<Clock::time_point> noStatesSince;
+			bool                             waitsForMenu = false;  // said once: our player looks into the body
 		};
 		std::map<Key, TheirUp> theirUps;  // up by a friend's
 		struct Stood
@@ -643,6 +645,39 @@ namespace NpcSync
 			}
 		};
 		HitSink hitSink;
+
+		// How often the engine told of each one's death (the event behind the scripts' OnDeath: a kill's first word, that it is
+		// dying, is not counted), for `npcs deaths`.
+		class DeathSink final : public RE::BSTEventSink<RE::TESDeathEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESDeathEvent* a_event, RE::BSTEventSource<RE::TESDeathEvent>*) override
+			{
+				if (a_event && a_event->dead && a_event->actorDying) {
+					std::scoped_lock l{ lock };
+					if (const auto id = a_event->actorDying->GetFormID(); told.size() < MOST || told.contains(id)) {
+						++told[id];
+					}
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+
+			// ... since the last call.
+			std::uint32_t Take(RE::FormID a_id)
+			{
+				std::scoped_lock l{ lock };
+				const auto       it = told.find(a_id);
+				const auto       n = it == told.end() ? 0u : it->second;
+				told.clear();
+				return n;
+			}
+
+		private:
+			static constexpr std::size_t                  MOST = 1024;
+			std::mutex                                    lock;
+			std::unordered_map<RE::FormID, std::uint32_t> told;
+		};
+		DeathSink deathSink;
 
 		bool FoughtLately(RE::FormID a_id, Clock::time_point a_now, std::optional<Clock::duration> a_stopped = std::nullopt)
 		{
@@ -1256,6 +1291,7 @@ namespace NpcSync
 
 		// The ids the hooks on any thread know the copies by (under copyLock): those another game runs, and of them the ones
 		// placed for NPCs of the load order. (Such a one stays among them while nobody runs it a moment: nothing here kills it.)
+		bool KeptOurs(const Key& a_key, RE::Actor* a_actor, bool a_placed);
 		void NoteCopyIds()
 		{
 			std::vector<std::uint32_t> others;
@@ -1265,7 +1301,8 @@ namespace NpcSync
 					continue;
 				}
 				const bool placed = copy.spawned && !key.IsSpawn();
-				if (copy.othersRun || placed) {
+				const auto shows = copy.handle.get();
+				if (RaisedRules::OthersCopy(copy.othersRun, placed, shows && KeptOurs(key, shows.get(), copy.spawned))) {
 					others.push_back(copy.actorId);
 				}
 				if (placed) {
@@ -2443,13 +2480,17 @@ namespace NpcSync
 			return actor;
 		}
 
-		// a_actor, alive, shows a friend's raised body from now, in the state the engine has such a one in.
-		void StandUp(const Key& a_key, RE::Actor* a_actor, bool a_placed)
+		// a_actor, alive, shows a friend's raised body from now, in the state the engine has such a one in. a_told: its death had
+		// been told before it was raised here (RaisedRules::DeathTold).
+		void StandUp(const Key& a_key, RE::Actor* a_actor, bool a_placed, bool a_told)
 		{
 			if (const auto it = stood.find(a_key); it != stood.end() && it->second.id != a_actor->GetFormID()) {
 				static_cast<void>(LayStood(it->second));  // another actor showed it till now (our own, a placed copy from here)
 			}
 			SetLife(a_actor, RaisedRules::LIFE_RAISED);
+			if (RaisedRules::DeathTold(a_told, a_placed)) {
+				a_actor->GetActorRuntimeData().boolBits.set(RE::Actor::BOOL_BITS::kSetOnDeath);  // engine-direct: no call sets it but the end of a dying, which tells of the death, +6A1170
+			}
 			stood[a_key] = { .handle = a_actor->GetHandle(), .id = a_actor->GetFormID(), .placed = a_placed };
 			logs::info("NPCs: {}, which player {}'s spell raised, stands here (our {:08X})", KeyText(a_key), theirUps[a_key].player, a_actor->GetFormID());
 		}
@@ -2485,7 +2526,7 @@ namespace NpcSync
 				KeepBodiesUnseen();
 			}
 			if (RaisedRules::StandsAsRaised(LifeOf(a_actor), false, a_placed)) {
-				StandUp(a_key, a_actor, a_placed);
+				StandUp(a_key, a_actor, a_placed, false);
 			}
 			return true;
 		}
@@ -2920,7 +2961,7 @@ namespace NpcSync
 					}
 					if (actor) {
 						// A body keeps what its own game's death scripts put on it (NpcRules::Dressing).
-						const bool dress = copy.dressing.Allowed(Up(actor), copy.geared);
+						const bool dress = !keptOurs && copy.dressing.Allowed(Up(actor), copy.geared);
 						if (dress && copy.gear && !copy.geared) {
 							work.push_back({ .key = key });
 						} else if (dress && copy.gear && a_now >= copy.nextWearCheck) {
@@ -3379,7 +3420,9 @@ namespace NpcSync
 				const auto player = RE::PlayerCharacter::GetSingleton();
 				const bool friends = Allies::IsFriends(a_this->GetFormID());
 				const auto moveKill = PairRules::OnMoveKill(move, false, friends);
-				if (!CopyHealth::DiesHere(false, moveKill == PairRules::MoveKill::kDies || InKillMoveWith(player, a_this), friends)) {
+				const bool raised = Reanimated(a_this);  // a friend's spell, or their NPC's, has it up
+				const bool ourMove = moveKill == PairRules::MoveKill::kDies || InKillMoveWith(player, a_this);
+				if (!CopyHealth::DiesHere(false, ourMove, friends, raised)) {
 					// A blow brings its health to nothing before the kill; a script's (or the console's) kill leaves it as it
 					// was. One in a kill move (a friend's stand-in's) is the move's, whose killing blow its runner gets.
 					const bool noBlow = NoBlowBefore(a_this) && moveKill == PairRules::MoveKill::kNotOne;
@@ -3392,6 +3435,7 @@ namespace NpcSync
 					// Our player's: their blow, or a burn of theirs the engine names no attacker for (an effect not flagged hostile).
 					// Never on a friend's companion (friendly fire is off): no blow there is owed.
 					const bool ours = player && (a_attacker == player || (!a_attacker && Damage::InOurEffect())) && !friends;
+					const bool ourNpcs = raised && moveKill == PairRules::MoveKill::kDies && a_attacker != player;
 					// Essential here (read after a KillEssential has taken the flag off): the engine's refusal, owing
 					// nothing; Skyrim alone would only knock it down.
 					bool lifted = false;
@@ -3411,9 +3455,11 @@ namespace NpcSync
 						} else if (ours) {
 							held.Blow(a_this->GetFormID(), Clock::now());
 							++deathsHeldOurs;
+						} else if (ourNpcs) {
+							(void)held.Script(a_this->GetFormID(), false, false);  // its runner hears of a death that names nobody
 						}
 					}
-					if (PairRules::StaysDown(move)) {
+					if (PairRules::StaysDown(move) || (raised && ourMove && !friends)) {
 						Knocks::StayDown(a_this->GetFormID());  // this kill is what would have dropped it
 					}
 					const auto n = deathsHeld.fetch_add(1);
@@ -3930,8 +3976,15 @@ namespace NpcSync
 				const bool hostsSave = ourId == hostId;
 				// A body a friend's spell has up stands at once: there is no word about it to wait for, as there is of one that died here.
 				const bool standsUp = actor->IsDead() && theirUps.contains(one.key) && !stood.contains(one.key);
+				const bool mayRise = !actor->IsDead() || RaisedRules::MayRise(LootSync::MenuShows(one.id));
+				if (standsUp && !mayRise) {
+					if (!std::exchange(theirUps[one.key].waitsForMenu, true)) {
+						logs::info("NPCs: copy {:08X} is not raised while our player looks into it", one.id);
+					}
+					continue;
+				}
 				auto       step = standsUp ? CopyHealth::Step{ .what = CopyHealth::Do::kRevive, .share = copy.RunnersWord().value_or(1.0f) } :
-											 copy.Look(one.key, seen, ourHit, nextSeq, copy.SeenAlive() || !hostsSave, hostsSave, a_now, healthCounts);
+											 copy.Look(one.key, seen, ourHit, nextSeq, mayRise && (copy.SeenAlive() || !hostsSave), hostsSave, a_now, healthCounts);
 				switch (step.what) {
 				case CopyHealth::Do::kSend:
 					// What it took here, in points: its runner takes that off its own health (CopyHealth::PointsOf). A killing blow
@@ -3977,9 +4030,10 @@ namespace NpcSync
 						OurRaise           raise;  // not a deliberate raise of the session's dead (ResurrectHook)
 						const bool         up = theirUps.contains(one.key);
 						const StaysCounted counted{ up ? actor.get() : nullptr };
+						const bool         told = actor->GetActorRuntimeData().boolBits.all(RE::Actor::BOOL_BITS::kSetOnDeath);
 						actor->Resurrect(false, true);
 						if (up) {
-							StandUp(one.key, actor.get(), one.placed);
+							StandUp(one.key, actor.get(), one.placed, told);
 						}
 					}
 					SetShare(actor.get(), step.share, max);
@@ -4085,6 +4139,7 @@ namespace NpcSync
 	{
 		if (const auto events = RE::ScriptEventSourceHolder::GetSingleton()) {
 			events->AddEventSink<RE::TESHitEvent>(&hitSink);
+			events->AddEventSink<RE::TESDeathEvent>(&deathSink);
 		}
 		REL::Relocation<std::uintptr_t> holder{ RE::VTABLE_Character[3] };
 		REL::Relocation<std::uintptr_t> character{ RE::VTABLE_Character[0] };
@@ -5266,6 +5321,10 @@ namespace NpcSync
 		}
 		if (!words.empty() && words[0] == "made") {
 			return Made(words);
+		}
+		if (!words.empty() && words[0] == "deaths") {
+			const auto id = words.size() == 2 ? FormsCommand::ParseHex(words[1]) : std::nullopt;
+			return id ? std::format("deaths={}", deathSink.Take(*id)) : "error: usage: npcs deaths <form id>";
 		}
 		std::array<std::size_t, static_cast<std::size_t>(NpcRules::Kind::kCount)> kinds{};
 		std::size_t run = 0;

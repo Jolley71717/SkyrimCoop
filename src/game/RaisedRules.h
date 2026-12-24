@@ -65,6 +65,20 @@ namespace RaisedRules
 	// copy placed for it. Never our own that lives: the friend's is dead in their world alone, ours goes on living.
 	[[nodiscard]] constexpr bool StandsAsRaised(std::uint32_t a_life, bool a_raisedNow, bool a_placed) { return a_life == LIFE_ALIVE && (a_raisedNow || a_placed); }
 
+	// Whether what shows a friend's raised body has the engine's mark that its death was told (Actor's bool bit 23) as it stands.
+	// The engine's reanimate leaves the mark (+5DA730); its resurrect, by which this game raises, takes it off (+678560; SE
+	// +5D5290), and a body without it whose 3D is made anew dies once more to every script and quest (+694850, then +6A1170;
+	// SE +5FB640: no word where the mark is on). So it has the mark it had; a copy placed for it died in its own game's world.
+	[[nodiscard]] constexpr bool DeathTold(bool a_before, bool a_placed) { return a_before || a_placed; }
+
+	// Whether a body here may be raised now: not while our player looks into it. What they take of one that is up is said to
+	// nobody (LootRules: it lives), so its raiser's game would keep it too.
+	[[nodiscard]] constexpr bool MayRise(bool a_shownInMenu) { return !a_shownInMenu; }
+
+	// Whether an actor here is another game's copy to the hooks, which hold its death and its magic for its runner's word. Not
+	// one that is ours whatever that game says (a_keptOurs): no word on it is ever heard, and nothing could kill it.
+	[[nodiscard]] constexpr bool OthersCopy(bool a_othersRun, bool a_placed, bool a_keptOurs) { return (a_othersRun || a_placed) && !a_keptOurs; }
+
 	// The body of ours that showed it, its caster gone to another place with it: laid down unseen until it is back or falls.
 	[[nodiscard]] constexpr bool LiesUnseen(bool a_placed, bool a_noStates, Clock::duration a_for) { return !a_placed && a_noStates && a_for >= GONE_AFTER; }
 
