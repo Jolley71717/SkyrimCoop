@@ -52,7 +52,7 @@ Fixed in 0.4.0:
 - **Doors.** A door that a quest unlocked isn't locked again because a friend opens it, and an older word doesn't shut or lock a door after the host loads.
 - **Quitting** while a kill move is playing or someone is getting on a horse no longer runs into the crash we knew.
 - **Chests.** Something you put into a chest just after a friend emptied it isn't lost.
-- **No "Pickpocket" or "Search" prompt** on a friend's character.
+- **No "Pickpocket" prompt** when you sneak up on a friend's character.
 
 Also new: **a bug report file.** F1 > About > Write a bug report puts the logs into one text file to attach to an issue, with names, Steam ids and addresses taken out. The mod writes one by itself after a crash or a hang. Read it before you post it.
 
@@ -66,12 +66,13 @@ Known issues:
 - **Loading in a session.** After the host loads an older save, a door that a quest had locked since can be open for the others too early. Nobody is locked out by it.
 - **A separate dedicated server on the host's own PC.** If the host's game loses the connection to it and comes back, quest progress and rewards from friends in that time can be missing for the host, and for anyone who joins later. A game hosted from the menu isn't affected. We found this by reading the code. The fix is planned for 0.4.1.
 - **Elder Scrolls.** If a friend took the scroll in Blackreach (main story) or in the Soul Cairn (Dawnguard), or had finished that part before you joined, you should now get your own. This should be mended, but hasn't been seen in a game yet. To be safe, stay with the friend who has the scroll and be beside them when they read it.
-- **Chasing Echoes (Dawnguard).** When one player lets Serana trap part of their soul, the other player should no longer get the curse too. This should be mended, but hasn't been seen in a game yet.
+- **Chasing Echoes (Dawnguard).** When one player lets Serana trap part of their soul, the other player no longer gets the curse too. We've seen that only with scripted friends.
 - **Quests that send you to a random place.** One that either of you starts while you play together should now point both of you to the same place; we've seen that only with scripted friends. If both of you already had such a quest when you met, it can still point at a different place for each of you.
 - If the friend who dropped an item leaves before you have saved, you may each have one.
 - **Sitting, sleeping, leaning and working at crafting stations** aren't reliable yet: in the other game your friend or an NPC may stand beside the seat, or stand up again.
 - If someone doesn't answer when you talk to them while they sit down or get up, press again. The game itself does that.
 - A dead body can lie in a different place or pose in your friend's game, mostly when it carries certain weapons.
+- On a steep slope, a friend who is paralysed or knocked down can lie somewhere else in your game until they get up.
 - A swimming friend can jump a little to one side for a moment. Now and then a diving friend's body looks level instead of pointing down.
 - Hinged traps, falling rocks and breakaway floors are meant to be shared too, but haven't been tried in the game.
 - In a few story scenes that take your controls away (in Diplomatic Immunity and The Black Star), stay close to your friend until the scene is over. If your controls don't come back, load a save from before the scene.
