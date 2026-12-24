@@ -33,13 +33,14 @@ xmake f -y -P tools/fuzz --toolchain=llvm --sdk=$LLVM --cxflags=-D_LIBCPP_DISABL
 xmake build -y -P tools/fuzz
 ```
 
-All land in `build/<platform>/<arch>/release/` of this folder.
+All land in `build/<platform>/<arch>/release/` of the checkout's root, not of this folder. The commands below start at the
+root, too.
 
 ## Running
 
 ```sh
-(cd tools/fuzz/build/macosx/arm64/release && ./HostileTests hostile)
-cd tools/fuzz/build/macosx/arm64/release
+(cd build/macosx/arm64/release && ./HostileTests hostile)
+cd build/macosx/arm64/release
 mkdir -p server/corpus server/found decode/corpus decode/found
 ./ServerFuzz --seeds server/seeds      # one valid packet of every message type (tests/ProtocolSamples.h), and the scenarios
 ./DecodeFuzz --seeds decode/seeds

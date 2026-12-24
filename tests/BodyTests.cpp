@@ -1084,9 +1084,13 @@ TEST("body beside: a limb that settled otherwise is named, and keeps its lengths
 	const auto torn = BodyRules::BesideOf({ bone(1, 750.0f, 0.0f), bone(2, 780.0f, 0.0f), bone(3, 780.0f, 60.0f) }, there, 1, joints);
 	CHECK(torn.furthest == 3u);
 	CHECK(near(torn.stretch, 40.0f));
+	CHECK(torn.joints == joints.size());
 
 	CHECK(BodyRules::BesideOf({ bone(1, 0.0f, 0.0f), bone(2, 30.0f, 9.0f), bone(3, 30.0f, 23.0f) }, there, 1, joints).furthest == 2u);  // the furthest, not the last
 	CHECK(BodyRules::BesideOf(there, there, 9, joints).furthest == 0u);  // no such root: nothing is said
+	// No joint in both: the length differs by nothing, but nothing was compared.
+	CHECK(BodyRules::BesideOf(there, there, 1, {}).joints == 0u);
+	CHECK(BodyRules::BesideOf(there, there, 1, { { 2, 9 } }).joints == 0u);
 }
 
 TEST("body down: in the game, one its pair holds or not in its ragdoll is not laid, nor said at rest, and a rest is asked whether the session has it dead")

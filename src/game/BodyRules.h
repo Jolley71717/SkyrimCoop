@@ -305,6 +305,7 @@ namespace BodyRules
 		std::uint32_t furthest = 0;  // the bone's name; 0: every one in its place, or a_root is not in both
 		float         off = 0;
 		float         stretch = 0;
+		std::uint32_t joints = 0;    // how many lengths were compared: with none, stretch says nothing
 	};
 	[[nodiscard]] inline Beside BesideOf(const std::vector<Protocol::Bone>& a_here, const std::vector<Protocol::Bone>& a_there, std::uint32_t a_root,
 		const std::vector<std::pair<std::uint32_t, std::uint32_t>>& a_joints)
@@ -335,6 +336,7 @@ namespace BodyRules
 			const auto there = named(a_there, name);
 			const auto upperThere = named(a_there, on);
 			if (bone && upper && there && upperThere) {
+				++out.joints;
 				out.stretch = (std::max)(out.stretch, std::abs(ObjectRules::Distance(At(*bone), At(*upper)) - ObjectRules::Distance(At(*there), At(*upperThere))));
 			}
 		}
