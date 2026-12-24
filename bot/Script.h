@@ -79,7 +79,7 @@
 //   place CELL WORLD X Y Z stands in that cell, or outside in that worldspace (hex, the other 0), now: as after a journey
 //   spawn BASE             its game makes an NPC of that base (a summon), which stands (or swims) beside the bot until despawn or the
 //                          bot leaves; the other games show a copy
-//   despawn                its spawns are gone from its world (ClaimWhy::kGone)
+//   despawn                its spawns are gone from its world, those that died there too (ClaimWhy::kGone, each printed)
 //   respawn BASE [silent]  its newest spawn is deleted and its game gives the id to a new NPC of BASE: said gone, then run
 //                          again; silent: with no word of it, as for one it had only let go of
 //   drop BASE COUNT [HEALTH ENCH CHARGE NAME]   drops that item where it stands, for the others to take: tempered to HEALTH

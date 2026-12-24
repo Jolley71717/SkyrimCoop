@@ -12,7 +12,8 @@ dev session leave -- alone: she dies before the session
 dev console coc WarehouseBookshelves
 wait 6
 expect engine 14 3d == 1 60
-dev console tgm
+dev godmode on
+need reply '^godmode=1 '
 dev console 00013483.setav speedmult 1 -- set-up: she stays where she is put
 dev console 00013483.moveto player 100 0 0
 wait 3
@@ -57,14 +58,16 @@ expect reply ' dead=1 ' -- set-up: she is dead
 dev pickinfo 00013483
 expect reply ' player=([0-9]{1,2}|1[0-4][0-9]) ' -- set-up: her body lies within 150 units of our player, in the crosshair's reach
 aim 00013483 10 -- the crosshair on the body: it is a spell that flies
-dev console tgm -- off for the cast: it would cost nothing
+dev godmode off -- for the cast: it would cost nothing
+need reply '^godmode=0 '
 expect engine 14 magicka >= 1900 3
 expect engine 00013483 life == 2 -- set-up: a body to the engine, which raises no other
 dev pad trigger r 1 1500 -- cast as a player does (a console cast at a person reached nobody, twice)
 expect engine 14 magicka < 1950 4 -- the spell left our hand (engine state)
-dev console tgm -- on again, before any line that could end the step: it only toggles
+dev godmode on -- again, before any line that could end the step
+expect reply '^godmode=1 '
 dev pickinfo 00013483 -- for the reader: what the crosshair is on
-expect engine 00013483 life == 4 5 -- and she is up (engine state)
+expect engine 00013483 life == 4 20 -- and she is up (engine state), some seconds after the spell reached her
 dev describe 00013483 -- for the reader: whose she is
 dev actions -- for the reader: what our hand did
 wait until game 'NPCs: 00013483 is up by a spell here: said to the session' 20
@@ -160,11 +163,14 @@ wait 3
 expect engine 00013482 3d == 1 10
 dev console 00013482.modav carryweight 1
 dev console 00013482.modav carryweight -1
+place 00013491 2164 1474 13348 135 -- set-up: the witness looks at our player again: he turns as he stands
 dev lookat 00013482 aim
 wait 5
 dev lookat stop
+dev crime 00013491 -- asks what he sees, and has the engine look
+wait 1
 dev crime 00013491
-expect reply ' sees=1 ' -- set-up: the same witness
+need reply ' sees=1 ' -- set-up: the same witness sees our player right before the blow
 dev pad trigger r 1 150 -- the same blow
 wait until game 'Crime: our player bounty in 000267EA' 20 -- is a crime: the check above can say yes
 dev crime
@@ -173,4 +179,5 @@ dev console player.paycrimegold 0 0 000267EA
 
 step cleanup
 need game
-dev console tgm -- god mode off again, whatever a step before came to: it only toggles, and a load does not end it
+dev godmode off -- whatever a step before came to: a load does not end it
+expect reply '^godmode=0 '

@@ -509,6 +509,7 @@ int main(int argc, char* argv[])
 	std::uint32_t                    apartTurn = 0;
 	// spawn: the NPCs its game made, each an id of its own (FF as a game's are, used again by respawn alone) and its base
 	std::map<std::uint32_t, std::uint32_t> spawns;
+	std::set<std::uint32_t>                spawnBodies;  // died spawn: its spawns that lie dead in its game, no states of them, until despawn
 	std::map<std::uint32_t, std::uint32_t> kept;  // keep: the placed NPCs it runs as a game does, and their bases
 	std::set<std::uint32_t>                allies;  // ally: the NPCs that go with its player
 	std::map<std::uint32_t, std::uint32_t> makers;  // the others' spawns heard of, and whose game made each
@@ -937,6 +938,7 @@ int main(int argc, char* argv[])
 					}
 					who = { spawns.rbegin()->first, playerId };
 					spawns.erase(who.id);  // a body: no more states of it
+					spawnBodies.insert(who.id);
 				}
 				kept.erase(a_action.ref);
 				Net::Send(peer, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { who, a_action.on ? a_action.item : playerId, 0 } } }), true);
@@ -1071,10 +1073,17 @@ int main(int argc, char* argv[])
 				for (const auto& [id, base] : spawns) {
 					claims.claims.push_back({ { id, playerId }, Protocol::ClaimWhy::kGone });
 				}
+				for (const auto id : spawnBodies) {
+					claims.claims.push_back({ { id, playerId }, Protocol::ClaimWhy::kGone });
+				}
+				for (const auto& claim : claims.claims) {
+					std::cout << std::format("gone {:08X}", claim.key.id) << std::endl;
+				}
 				if (!claims.claims.empty()) {
 					Net::Send(peer, Protocol::Encode(claims), true);
 				}
 				spawns.clear();
+				spawnBodies.clear();
 			}
 			break;
 		case V::kRespawn:
@@ -2120,6 +2129,7 @@ int main(int argc, char* argv[])
 					makers.clear();
 					mount = 0;
 					spawns.clear();
+					spawnBodies.clear();
 					itsAllies = false;
 					offeredDrops.clear();
 					othersDrops.clear();

@@ -44,7 +44,8 @@ expect reply ' 0003ADA4:2:' -- it holds what it held: nothing taken is back, not
 
 step gone
 need game
-wait until game 'the copy $AGAIN of player .* (taken away|was gone from our world already) \(deleted in its runner.s game' 130 -- its friend's game deleted it
+wait until bot:friend 'gone FF[0-9A-F]{6}' 130 -- its friend's game says so
+wait until game 'the copy $AGAIN of player .* (taken away|was gone from our world already) \(deleted in its runner.s game' 10 -- and it goes
 stop bot:friend
 
 # Its friend leaves, and a save is written beside it: nobody runs it any more, and it is there again with what it held.
@@ -53,6 +54,7 @@ need game
 bot second --relative 1 --at 0,200,0 --speed 0 --seconds 120 --do 2:spawn:68D6E;10:died:spawn
 wait until game 'the copy [0-9A-F]{8} of player [0-9]+.s spawn [0-9A-F]{8} lies dead here' 30
 log LAST game 'spawn [0-9A-F]{8} shown by a copy ([0-9A-F]{8})'
+dev console player.additem 3ADA4 2 -- set-up: what was taken out is with our player still, one more than these
 dev loot put $LAST 3ADA4 2
 expect reply '^put 2'
 wait 1
