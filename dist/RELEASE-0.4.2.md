@@ -22,6 +22,7 @@ Fixed in 0.4.2:
 - **What a body carried** comes along, like its dagger, axe or bow. Before, a body with a weapon could be left where it fell.
 - **Menu pages.** Two pages lost their last line and now show all of it: the page of a player whose connection was lost, and the first page during the game's opening.
 - **The marked row stays put.** When a duel request runs out while you have that player's page open, the mark no longer moves on to Remove or Ban. It stays on the row you were on, or goes to a harmless one if that row is gone. Whenever the mark does move by itself, Enter does nothing for half a second. A click counts only if the row under it has been the same for the last half second.
+- **Double clicks in the menu.** The second click of a double click no longer lands on Remove, Ban or anything else that ends something on the page that just opened. Before, a host who double-clicked a player's name could remove or ban that player.
 - **Bug report messages** are short enough to read now. They name the file and point to the About page of the SkyrimCoop menu for the folder.
 - **Your language.** When you change the language, the "You" in front of your older chat lines changes with it, and so does a notice that is still up.
 
@@ -34,6 +35,7 @@ Known issues:
 - If a friend stays near your follower's home without you and their game's copy of your follower dies there, your follower dies for you too. Their belongings stay on the body. 0.3.3 did this too.
 - **Friendly fire and duels.** An explosion with an enchantment that seeks its target does nothing to a friend. With friendly fire on, a friend's Disarm knocks your weapon out of your hand. It lies near you, and usually only you see it.
 - **Remove and Ban** act as soon as you press Enter, without asking first. A ban can be taken back on the page of banned players.
+- **Press once in the menu.** On "Join a friend", click a friend's name only once: a double click can start hosting a game instead. Pressing Enter twice on somebody who asks to join lets them in, and pressing it twice on "Banned players" lifts the first ban. 0.4.1 did this too.
 - **The same enemies.** If a friend's own save had been in a place before, an enemy you killed there before they came can still be a different one for them.
 - **Enemies from an older save.** Enemies your save already holds stay as they are. `bTurnEnemies` can turn them into the session's, but what they carried is lost, so it is off by default and hasn't been tried in a game.
 - **Loading in a session.** After the host loads an older save, a door that a quest had locked since can be open for the others too early. Nobody is locked out by it.
@@ -75,7 +77,7 @@ How it was tested: on Skyrim Special Edition 1.7.104. How the features of 0.4.0 
 
 The two menu pages were looked at in the game in English and German.
 
-Not seen in a game yet: the marked row, the new bug report messages, and the "You" and a notice that follow the language. They rest on automatic tests, and the new messages in other languages haven't been read by native speakers.
+Not seen in a game yet: the marked row, double clicks in the menu, the new bug report messages, and the "You" and a notice that follow the language. They rest on automatic tests, and the new messages in other languages haven't been read by native speakers.
 
 Neither tattoos nor dead bodies were tried between two real games. Also not tried in a game:
 
