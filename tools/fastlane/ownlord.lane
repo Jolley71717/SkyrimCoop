@@ -1,0 +1,84 @@
+# Our own player as a vampire lord (docs/DESIGN.md, "Beast forms"): turned by the game's own power, up in the air and down,
+# saved and loaded as one, and turned back by the game's own power for it, with the same bag and the same gear on as before,
+# nothing of the form left in the bag, and able to move and to save. A bot is the friend who hears of it. About four minutes.
+#   tools\fastlane\fastlane.ps1 ownlord
+# Stand anywhere: the lane jumps to a hall with nobody in it (a vampire lord is everybody's enemy). It needs Dawnguard as the
+# third plugin (it is in every Special Edition). It makes our player a vampire, by the function Harkon's bite calls, and writes
+# a save of its own (SkyrimCoopLaneOwnLord). Load a save after it.
+# Gaps: the power is given and cast by the console, not chosen in the menu; what the hands held is not compared; Harkon's scene,
+# blood spells, bats and feeding are not here.
+title our player turns into a vampire lord and back by the game's own powers, and has everything they had
+
+step ours
+need game
+dev console coc WarehouseBookshelves -- set-up: a hall with nobody in it
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+bot friend --live 1 --radius 60 --seconds 320 -- who sees what our game says of us
+wait until bot:friend 'looks of player [0-9]+: race ' 15
+dev console player.additem 12E49 1 -- set-up: an iron cuirass, worn
+dev console player.equipitem 12E49
+dev console cqf PlayerVampireQuest VampireChange 14 -- set-up: what makes a player a vampire
+wait 12
+dev describe 14
+expect reply ' race=(?!Dawnguard.esm:00283A )[^ ]+ ' -- no vampire lord yet (engine state)
+set RACE 'describe 14' ' race=([^ ]+) '
+set WORN 'describe 14' ' worn=([^ ]+) '
+dev console player.addspell 0200283B -- set-up: the power, as Harkon gives it
+wait 2
+dev drops count 12E49
+expect reply 'count=[1-9]' -- the cuirass is in the bag (engine inventory)
+set ARMOR 'drops count 12E49' 'count=([0-9]+)'
+set BAG 'loot inv 14' 'items=[0-9]+ [|] (.*)$' -- and all else in it (engine inventory)
+dev downed
+expect reply 'quests: movement=1 saving=1 waiting=1 ' -- our player can move, save and wait (engine state)
+dev console player.cast 0200283B player voice -- the game's own Vampire Lord power
+wait until bot:friend 'looks of player [0-9]+: race 0200283A' 30 -- the friend hears we are a vampire lord
+wait 10
+dev describe 14
+expect reply 'race=Dawnguard.esm:00283A .*3d=1 ' -- our player is one, drawn (engine state)
+dev drops count 02011A84
+expect reply 'count=[1-9]' -- in the form's own armor, which its script puts on
+dev drops count 12E49
+expect reply 'count=$ARMOR$' -- and has all they had
+dev downed
+expect reply 'quests: movement=1 saving=1 ' -- and can move and save (engine state)
+set AIR 'beasts' ' hover=([01]) said=' -- in the air or on the ground, as the game begins it
+dev pad button ls 100 -- the sneak button, which lifts and lands a vampire lord
+wait 5
+dev beasts
+expect reply ' hover=(?!$AIR)[01] said=' -- the other way now: the graph's own isLevitating (engine state)
+dev pad button ls 100
+wait 5
+dev beasts
+expect reply ' hover=$AIR said=' -- and back
+expect bot:friend has 'hover by player [0-9]+: up' -- the friend hears of the air
+expect bot:friend has 'hover by player [0-9]+: down' -- and of the ground
+dev console save SkyrimCoopLaneOwnLord
+wait until game 'Save: saving .SkyrimCoopLaneOwnLord' 10
+wait 6
+dev console load SkyrimCoopLaneOwnLord
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 8
+dev describe 14
+expect reply 'race=Dawnguard.esm:00283A .*3d=1 ' -- a vampire lord still, from the save (engine state)
+dev drops count 12E49
+expect reply 'count=$ARMOR$' -- with all they had
+dev console player.cast 0200CD5C player voice -- the game's own Revert Form power
+wait until bot:friend 'looks of player [0-9]+: race (?!0200283A)[0-9A-F]{8}' 45 -- the friend hears we are a person again
+wait 12
+dev describe 14
+expect reply '(?!.* ghost=1 ).* race=$RACE .*3d=1 ' -- of the race they were, drawn, and blows meet them again (engine state)
+expect reply ' worn=$WORN ' -- the same gear on
+dev drops count 12E49
+expect reply 'count=$ARMOR$' -- no less and no more (engine inventory)
+dev drops count 02011A84
+expect reply 'count=0$' -- nothing of the form
+dev loot inv 14
+expect reply 'items=[0-9]+ [|] $BAG$' -- the whole bag is as it was
+dev downed
+expect reply 'quests: movement=1 saving=1 waiting=1 ' -- and our player can move, save and wait (engine state)
+tell bot:friend quit
+expect exit bot:friend 0
+wait until game 'Players: player [0-9]+ left' 15
