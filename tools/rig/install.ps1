@@ -5,19 +5,23 @@
 #   install.ps1 -Game <game folder> -Payload <folder laid out like the game folder> -Record <file> [-Expect <hash list>]
 #   install.ps1 -Game <game folder> -Undo -Record <file>
 #
+#   install.ps1 -Game <game folder> -Later -Record <file>    (only looks whether an undo would be refused)
+#
 # Install: every file of the payload is copied to the same place under the game folder and its hash checked after. A
 # file that was there already is first copied to a backup folder beside the record; the record lists every file
 # written, its hash and its backup, one line each, and every folder made for them. Nothing is written while the game
 # runs.
 # Undo: every file in the record that still has the hash we wrote is moved out of the game folder (into the record's
 # "removed" folder, never deleted) and its backup, if any, put back; a file that changed since is left alone and named.
+# It refuses, before touching anything, while a later install into the same folder has a file in common with it.
 # The folders the install made are taken out once empty. Nothing outside the record is touched.
 param(
 	[Parameter(Mandatory)] [string]$Game,
 	[string]$Payload = '',
 	[Parameter(Mandatory)] [string]$Record,
 	[string]$Expect = '',  # install.sh's hash list of the payload: checked before anything is written
-	[switch]$Undo
+	[switch]$Undo,
+	[switch]$Later         # only look whether -Undo would be refused for a later install's sake; exit 1 when it would
 )
 $ErrorActionPreference = 'Stop'
 
@@ -28,8 +32,32 @@ $Game = (Resolve-Path -LiteralPath $Game).Path
 $recordDir = Split-Path -Parent $Record
 function Hash([string]$path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() }
 
-if ($Undo) {
+# A record's file paths, the time and the game folder of its first line; $null for the time when that can't be read
+function Read-Record([string]$path) {
+	$text = @(Get-Content -LiteralPath $path); $made = $null; $into = ''
+	if ($text.Count -and $text[0] -match 'rig install (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d) into (.+)$') { $made = $matches[1]; $into = $matches[2].Trim().TrimEnd('\', '/').Replace('/', '\') }
+	@{ Made = $made; Into = $into; Files = @($text | Where-Object { $_ -and -not $_.StartsWith('#') } | ForEach-Object { ($_ -split "`t")[0] }) }
+}
+# Installs lie on top of each other: undone out of turn, an older one takes out files a newer one still counts on, or
+# puts its old copies over them. So the live records (not renamed "undone") written later beside this one, into the
+# same game folder, with a file in common: those are undone first. One whose first line can't be read counts as later.
+if ($Undo -or $Later) {
 	if (-not (Test-Path -LiteralPath $Record)) { throw "No record at $Record" }
+	$mine = Read-Record $Record; $over = @()
+	foreach ($other in Get-ChildItem -LiteralPath $recordDir -File | Where-Object { $_.Name -match '^(host|vm)-record.*\.tsv$' -and $_.Name -ne (Split-Path -Leaf $Record) }) {
+		$its = Read-Record $other.FullName
+		if ($its.Made -and $mine.Made -and ($its.Made -le $mine.Made -or $its.Into -ne $mine.Into)) { continue }
+		$both = @($its.Files | Where-Object { $mine.Files -contains $_ })
+		if ($both.Count) { $over += "$($other.Name) (installed $(if ($its.Made) { $its.Made } else { 'at a time that can not be read' }), $($both.Count) of the same files, $($both[0]) among them)" }
+	}
+	if ($over.Count) {
+		"REFUSED, nothing touched: later installs lie on top of $(Split-Path -Leaf $Record). Newer installs are undone first: $($over -join '; ')"
+		exit 1
+	}
+	if ($Later) { "no later install lies on top of $(Split-Path -Leaf $Record)"; exit 0 }
+}
+
+if ($Undo) {
 	$removed = Join-Path $recordDir ("removed-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 	$kept = 0; $back = 0; $gone = 0; $dirs = @()
 	foreach ($line in Get-Content -LiteralPath $Record) {
@@ -87,7 +115,7 @@ New-Item -ItemType Directory -Force $recordDir | Out-Null
 $lines = @("# SkyrimCoop rig install $(Get-Date -Format s) into $Game", "# relative path`tsha256 written`tbackup of what was there before (- for none)")
 $written = 0; $replaced = 0
 foreach ($file in Get-ChildItem -LiteralPath $Payload -Recurse -File) {
-	$rel = $file.FullName.Substring($Payload.Length).TrimStart('\')
+	$rel = $file.FullName.Substring($Payload.Length).TrimStart('\', '/')
 	$target = Join-Path $Game $rel
 	$want = Hash $file.FullName
 	$backup = '-'
