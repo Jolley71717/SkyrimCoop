@@ -70,15 +70,15 @@ namespace RaceMenu
 		{
 		public:
 			virtual void                        Slot3() = 0;
-			virtual void                        Add(RE::TESObjectREFR* a_ref, bool a_later) = 0;  // 4
+			virtual void                        Add(RE::TESObjectREFR* a_ref, bool a_now) = 0;  // 4: false is a task for later
 			virtual void                        Slot5() = 0;
 			virtual void                        Slot6() = 0;
 			virtual void                        Slot7() = 0;
-			virtual void                        Erase(RE::TESObjectREFR* a_ref, bool a_later) = 0;  // 8: emptied, and forgotten
+			virtual void                        Erase(RE::TESObjectREFR* a_ref, bool a_now) = 0;  // 8: emptied, and forgotten
 			virtual void                        Slot9() = 0;
 			virtual void                        Slot10() = 0;
 			[[nodiscard]] virtual std::uint32_t Count(std::int32_t a_row, std::int32_t a_place) = 0;   // 11: row 0, or 1 for magic's looks
-			[[nodiscard]] virtual const char*   Format(std::int32_t a_row, std::int32_t a_place) = 0;  // 12: their shapes' names, "...%d..."
+			[[nodiscard]] virtual const char*   Format(std::int32_t a_row, std::int32_t a_place) = 0;  // 12: their shapes' names, "...%d..." or "...{}..."
 		};
 
 		// The bones' changes (a_first: of the first-person bones; a_female: of a woman's).
@@ -339,16 +339,17 @@ namespace RaceMenu
 			const char*  text = nullptr;
 		};
 
-		// The shape's name of a place's slot, by RaceMenu's own pattern ("Body [Ovl%d]"); empty for a pattern of another make.
+		// The shape's name of a place's slot, by RaceMenu's own pattern; empty, and said once, for one this mod cannot read.
 		std::string NodeOf(std::uint8_t a_place, bool a_magic, std::uint32_t a_slot)
 		{
-			const auto             format = overlays->Format(a_magic ? 1 : 0, a_place);
-			const std::string_view pattern = format ? format : "";
-			const auto             at = pattern.find("%d");
-			if (at == std::string_view::npos || pattern.find('%', at + 1) != std::string_view::npos || pattern.find('%') != at) {
-				return {};
+			const auto  format = overlays->Format(a_magic ? 1 : 0, a_place);
+			auto        name = ModLooks::OverlayShape(format ? format : "", a_slot);
+			static bool said = false;
+			if (name.empty() && !std::exchange(said, true)) {
+				logs::warn("RaceMenu: its name for a picture on the skin, \"{}\" (place {}, slot {}), is not one this mod can read; such pictures are left out",
+					format ? format : "", a_place, a_slot);
 			}
-			return std::format("{}{}{}", pattern.substr(0, at), a_slot, pattern.substr(at + 2));
+			return name;
 		}
 
 		[[nodiscard]] bool HasTexture(const std::string& a_path)
@@ -1062,6 +1063,9 @@ namespace RaceMenu
 					return "error: no such texture";
 				}
 				const auto node = NodeOf(place, false, slot);
+				if (node.empty()) {
+					return "error: no name for that picture's shape";
+				}
 				const auto put = [&](Key a_key, std::uint8_t a_index, Put a_value) { overrides->AddOnNode(player, female, node.c_str(), a_key, a_index, a_value); };
 				put(kTexture, 0, Put{ path });
 				put(kTint, ANY, Put{ tint });
