@@ -29,13 +29,13 @@ wait 5
 step leaves
 need game
 bot ann --live 1 --mirror once --picture 1 --radius 60 --seconds 600
-wait until bot:ann 'mirrors player [0-9]+' 20
+wait until bot:ann 'mirrors mod looks 1: ' 20 -- they wear a picture, and said so
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20
-wait until game 'player [0-9]+.s skin has 1 pictures laid over it' 20 -- they wear a picture, and this game was told
 wait 10
 dev modlooks
 expect reply ' given=1 ' -- one stand-in has looks from us
 expect reply ' \| [0-9A-F]{8} sliders=1 [^|]*overlays=0\+0 [^|]*bones=1' -- both are in RaceMenu for their stand-in, and no picture
+expect game has 'player [0-9]+.s skin has 1 pictures laid over it' -- this game was told, before or after it placed them
 expect game none 'given [0-9]+ of the [0-9]+ pictures on their skin' -- RaceMenu was asked for none
 tell bot:ann quit
 expect exit bot:ann 0
@@ -47,12 +47,12 @@ expect reply ' given=0 ' -- none has
 step comes
 need game
 bot bea --live 1 --mirror once --picture 1 --radius 60 --seconds 600
-wait until bot:bea 'mirrors player [0-9]+' 20
+wait until bot:bea 'mirrors mod looks 1: ' 20 -- they wear a picture, and said so
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20
-wait until game 'player [0-9]+.s skin has 1 pictures laid over it' 20 -- they wear a picture, and this game was told
 wait 10
 dev modlooks
 expect reply ' \| [0-9A-F]{8} sliders=1 [^|]*overlays=0\+0 [^|]*bones=1' -- the next one is given both
+expect game has 'player [0-9]+.s skin has 1 pictures laid over it' -- this game was told, before or after it placed them
 expect game none 'given [0-9]+ of the [0-9]+ pictures on their skin'
 dev modlooks compare
 expect reply 'bonesSame=[1-9][0-9]* bonesOther=0 ' -- and their head has our size
