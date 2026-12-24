@@ -60,6 +60,10 @@ step blow
 need game
 dev console 00013486.removefac 5C84E -- set-up: dismissed, so that he is hit as anybody is
 dev console 00013486.setplayerteammate 0
+dev console 00013486.setrestrained 1 -- set-up: he stays where he is put: slowed alone he walked off after the load
+dev console 00013486.setav speedmult 1
+dev console 00013486.modav carryweight 1 -- set-up: so the game reckons his speed anew
+dev console 00013486.modav carryweight -1
 place 14 -265 -341 0 0
 place 00013486 -265 -266 0 180 -- in reach
 dev pad button x 100 -- set-up: the dagger out
@@ -67,6 +71,7 @@ wait 3
 dev where
 expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- it is out
 aim 00013486
+placed 00013486 -265 -266 0 180 -- still in reach
 set HP 'describe 00013486' ' health=([0-9]+)'
 dev pad trigger r 1 100 -- our player's own swing
 wait 2
