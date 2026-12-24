@@ -50,6 +50,7 @@ Fixed in 0.4.0:
 - **Kill moves on a friend.** An enemy picks no kill move on a friend's character, and the victim of a friend's kill move stays down.
 - **Going down while you're already on the ground.** A player who goes down while already lying on the ground no longer stays stuck after being helped up. It can take a few seconds (about seven in our test) until you can walk and fight again.
 - **Doors.** A door that a quest unlocked isn't locked again because a friend opens it, and an older word doesn't shut or lock a door after the host loads.
+- **Doors that need a key.** Some doors that a friend's quest shuts with a lock that needs a key no longer get locked in your game. This covers the Hall of Valor in Sovngarde and the doors of Castle Volkihar, which could stay shut for good in your own save.
 - **Quitting** while a kill move is playing or someone is getting on a horse no longer runs into the crash we knew.
 - **Chests.** Something you put into a chest just after a friend emptied it isn't lost.
 - **No "Pickpocket" prompt** when you sneak up on a friend's character.
@@ -65,7 +66,8 @@ Known issues:
 - **Friendly fire and duels.** An explosion with an enchantment that seeks its target does nothing to a friend.
 - **Enemies from an older save.** Enemies your save already holds stay as they are. `bTurnEnemies` can turn them into the session's, but what they carried is lost, so it is off by default and hasn't been tried in a game.
 - **Loading in a session.** After the host loads an older save, a door that a quest had locked since can be open for the others too early. Nobody is locked out by it.
-- A door your friend closed or that a quest locked in their game can stay that way in yours if you leave the session right then.
+- A door your friend closed can stay closed in yours if you leave the session right then.
+- Some doors can still end up locked in your game by a friend's quest, among them the Night Mother's chamber and the city gates of Windhelm and Solitude during a siege. They should get an ordinary lock that can be picked. A door that an earlier version already locked in your save stays locked.
 - **A separate dedicated server on the host's own PC.** If the host's game loses the connection to it and comes back, quest progress and rewards from friends in that time can be missing for the host, and for anyone who joins later. A game hosted from the menu isn't affected. We found this by reading the code. The fix is planned for 0.4.1.
 - **Elder Scrolls.** If a friend took the scroll in Blackreach (main story) or in the Soul Cairn (Dawnguard), or had finished that part before you joined, you should now get your own. This should be mended, but hasn't been seen in a game yet. To be safe, stay with the friend who has the scroll and be beside them when they read it.
 - **Chasing Echoes (Dawnguard).** When one player lets Serana trap part of their soul, the other player no longer gets the curse too. We've seen that only with scripted friends.
