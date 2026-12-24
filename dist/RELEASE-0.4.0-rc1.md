@@ -15,7 +15,7 @@ How to play: press **F1**, in the game or on the main menu, to open the mod's me
 New in 0.4.0, starting and joining:
 
 - **Start a new game together.** From the main menu, friends meet in a waiting room and begin at the same moment. Each of you plays the Helgen opening in your own game, and you meet once you're out.
-- **Joining a group that is further on.** Your game catches up with the quests your friends have already done, also the ones you had never started. A finished story brings the two Elder Scrolls you still need for your own.
+- **Joining a group that is further on.** Your game catches up with the quests your friends have already done, also the ones you had never started. A finished story should also bring the two Elder Scrolls your own story still needs; that hasn't been seen in a game yet.
 - **A friend who joins later finds the world as it is.** Doors, levers and bridges you have used are opened and moved for them too.
 - **Catch-up XP.** A player below the group's average level earns more from using skills until they catch up. The host sets how much, or turns it off. Nobody earns less.
 - **Let players in yourself.** The host can be asked before anyone joins, remove or ban a player, and change the password in the menu. The password itself is never sent.
@@ -45,7 +45,7 @@ Fixed in 0.4.0:
 
 - **Quests no longer take your things because of a friend.** When a friend's quest step takes gold or items, yours stay yours.
 - **Losing the connection.** What you do while the line is gone is told to your friends when you're back.
-- **A load you refuse or that fails** no longer changes anything in your session.
+- **A save that can't be loaded**, or that you answer "No" to when the game asks about missing mods, no longer changes anything in your session.
 - **Whose kill it was.** A kill counts for the player who made it, and a death you had already caused isn't counted again after a load.
 - **Kill moves on a friend.** An enemy picks no kill move on a friend's character, and the victim of a friend's kill move stays down.
 - **Doors.** A door that a quest unlocked isn't locked again because a friend opens it, and an older word doesn't shut or lock a door after the host loads.
@@ -63,7 +63,10 @@ Known issues:
 - **Friendly fire and duels.** An explosion with an enchantment that seeks its target does nothing to a friend.
 - **Enemies from an older save.** Enemies your save already holds stay as they are. `bTurnEnemies` can turn them into the session's, but what they carried is lost, so it is off by default and hasn't been tried in a game.
 - **Loading in a session.** After the host loads an older save, a door that a quest had locked since can be open for the others too early. Nobody is locked out by it.
-- If the host's connection goes in the moment after a load, a friend's reward from just then can be missing.
+- **A separate dedicated server on the host's own PC.** If the host's game loses the connection to it and comes back, quest progress and rewards from friends in that time can be missing for the host, and for anyone who joins later. A game hosted from the menu isn't affected. We found this by reading the code. The fix is planned for 0.4.1.
+- **Elder Scrolls.** If a friend took the scroll in Blackreach (main story) or in the Soul Cairn (Dawnguard), or had finished that part before you joined, you should now get your own. This should be mended, but hasn't been seen in a game yet. To be safe, stay with the friend who has the scroll and be beside them when they read it.
+- **Chasing Echoes (Dawnguard).** When one player lets Serana trap part of their soul, the other player should no longer get the curse too. This should be mended, but hasn't been seen in a game yet.
+- **Quests that send you to a random place.** One that either of you starts while you play together should now point both of you to the same place; we've seen that only with scripted friends. If both of you already had such a quest when you met, it can still point at a different place for each of you.
 - If the friend who dropped an item leaves before you have saved, you may each have one.
 - **Sitting, sleeping, leaning and working at crafting stations** aren't reliable yet: in the other game your friend or an NPC may stand beside the seat, or stand up again.
 - If someone doesn't answer when you talk to them while they sit down or get up, press again. The game itself does that.
