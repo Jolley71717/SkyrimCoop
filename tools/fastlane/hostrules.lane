@@ -112,6 +112,7 @@ tell bot:friend blows 20 20
 tell bot:friend rules on 45 0
 wait until game 'HostRules: friendlyFire=1 downSeconds=45 difficulty=0 ' 5
 wait 3 -- the flames are out, and the friend's hands done with the bow
+place 14 41984 512 -4300 0 -- set-up: our player back in reach: the blows and arrows before pushed them a step or two back
 dev console player.restoreav health 1000
 tell bot:friend swing
 wait 2
