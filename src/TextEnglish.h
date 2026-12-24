@@ -286,8 +286,8 @@ namespace Text
 		{ "notice.password_lost", "Your saved password can't be read on this PC. Enter it again in the settings." },
 		{ "notice.no_answer", "Steam did not let you into your friend's game. Ask for an invite, or try again." },
 		{ "notice.no_menu", "The SkyrimCoop menu could not be loaded. Install the mod again." },
-		{ "report.written", "SkyrimCoop bug report written: {file}, next to SkyrimCoop.log (Documents/My Games/Skyrim Special Edition/SKSE). Attach that one file to your bug report." },
-		{ "report.after_problem", "The game crashed or froze, so a SkyrimCoop bug report is ready to attach: {file}, next to SkyrimCoop.log (Documents/My Games/Skyrim Special Edition/SKSE)." },
+		{ "report.written", "SkyrimCoop bug report written: {file}. Folder: see \"About\" in the SkyrimCoop menu." },
+		{ "report.after_problem", "The game crashed or froze. Report: {file}. Folder: \"About\" in the SkyrimCoop menu." },
 		{ "report.failed", "The SkyrimCoop bug report could not be written. SkyrimCoop.log says why." },
 
 		// --- A player brought down and helped up (src/game/Downed.cpp), on the screen's top left ---

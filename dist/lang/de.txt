@@ -263,8 +263,8 @@ notice.password_for_now = Dein neues Passwort gilt, bis du das Spiel beendest. E
 notice.password_lost = Dein gespeichertes Passwort ist auf diesem PC nicht lesbar. Gib es in den Einstellungen neu ein.
 notice.no_answer = Steam hat dich nicht in das Spiel deines Freundes gelassen. Bitte um eine Einladung oder versuche es noch einmal.
 notice.no_menu = Das SkyrimCoop-Menü konnte nicht geladen werden. Installiere die Mod neu.
-report.written = SkyrimCoop-Fehlerbericht geschrieben: {file}, neben SkyrimCoop.log (Documents/My Games/Skyrim Special Edition/SKSE). Hänge genau diese Datei an deinen Fehlerbericht an.
-report.after_problem = Das Spiel ist abgestürzt oder eingefroren, darum liegt ein SkyrimCoop-Fehlerbericht zum Anhängen bereit: {file}, neben SkyrimCoop.log (Documents/My Games/Skyrim Special Edition/SKSE).
+report.written = SkyrimCoop-Fehlerbericht: {file}. Ordner: SkyrimCoop-Menü, „Über“.
+report.after_problem = Das Spiel stürzte ab oder hing. Bericht: {file}. Ordner: SkyrimCoop-Menü, „Über“.
 report.failed = Der SkyrimCoop-Fehlerbericht konnte nicht geschrieben werden. In SkyrimCoop.log steht, warum.
 
 crime.bounty = Auf {player} ist ein Kopfgeld von {n} Gold ausgesetzt ({place}).

@@ -263,8 +263,8 @@ notice.password_for_now = Nowe hasło działa do zamknięcia gry. Nie udało si�
 notice.password_lost = Zapisanego hasła nie da się odczytać na tym komputerze. Wpisz je ponownie w ustawieniach.
 notice.no_answer = Steam nie wpuścił cię do gry znajomego. Poproś o zaproszenie albo spróbuj ponownie.
 notice.no_menu = Nie udało się wczytać menu SkyrimCoop. Zainstaluj moda ponownie.
-report.written = Zapisano zgłoszenie błędu SkyrimCoop: {file}, obok SkyrimCoop.log (Documents/My Games/Skyrim Special Edition/SKSE). Dołącz ten jeden plik do zgłoszenia.
-report.after_problem = Gra uległa awarii lub zawiesiła się, więc zgłoszenie błędu SkyrimCoop jest gotowe do dołączenia: {file}, obok SkyrimCoop.log (Documents/My Games/Skyrim Special Edition/SKSE).
+report.written = Zgłoszenie błędu SkyrimCoop: {file}. Folder: menu SkyrimCoop, „O modzie”.
+report.after_problem = Awaria lub zawieszenie gry. Zgłoszenie: {file}. Folder: menu SkyrimCoop, „O modzie”.
 report.failed = Nie udało się zapisać zgłoszenia błędu SkyrimCoop. Powód jest w SkyrimCoop.log.
 
 crime.bounty = Za głowę gracza {player} wyznaczono {n} sztuk złota ({place}).

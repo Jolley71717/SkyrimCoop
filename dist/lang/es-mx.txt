@@ -263,8 +263,8 @@ notice.password_for_now = Tu nueva contraseña funciona hasta que cierres el jue
 notice.password_lost = La contraseña guardada no se puede leer en esta PC. Vuelve a escribirla en la configuración.
 notice.no_answer = Steam no te dejó entrar al juego de tu amigo. Pide una invitación o intenta otra vez.
 notice.no_menu = No se pudo cargar el menú de SkyrimCoop. Vuelve a instalar el mod.
-report.written = Reporte de error de SkyrimCoop escrito: {file}, junto a SkyrimCoop.log (Documents/My Games/Skyrim Special Edition/SKSE). Adjunta solo ese archivo a tu reporte de error.
-report.after_problem = El juego se cerró o se congeló, así que hay un reporte de error de SkyrimCoop listo para adjuntar: {file}, junto a SkyrimCoop.log (Documents/My Games/Skyrim Special Edition/SKSE).
+report.written = Reporte de error de SkyrimCoop: {file}. Carpeta: menú de SkyrimCoop, "Acerca de".
+report.after_problem = El juego falló o se trabó. Reporte: {file}. Carpeta: menú de SkyrimCoop, "Acerca de".
 report.failed = No se pudo escribir el reporte de error de SkyrimCoop. SkyrimCoop.log dice por qué.
 
 crime.bounty = Ofrecen una recompensa de {n} de oro por {player} ({place}).

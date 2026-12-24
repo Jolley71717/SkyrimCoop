@@ -338,7 +338,7 @@ namespace Menu
 			world.settings = Config::Saved();
 			world.version = BugReport::Version();
 			if (const auto report = BugReport::Last()) {
-				world.report = report->written ? report->file : std::string{};  // the folder is in the HUD notice and the log
+				world.report = report->written ? report->file : std::string{};  // the HUD notice names the file, and this page its folder
 				world.reportFailed = !report->written;
 			}
 			world.room = NewGame::Room();
