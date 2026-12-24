@@ -13,6 +13,7 @@
 #
 # Each game is told to keep its achievements from the player before anything else is done with it, and must say that it does
 # (awards.sh), again once its player is in the world. When one does not, both are closed and this ends with exit code 3.
+# A Skyrim that runs already is never touched: exit code 1, and nothing is started.
 . "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 set -u
 VM_RUN=${VM_RUN:-C:/F4MP/in-vm-run.ps1}
@@ -21,11 +22,15 @@ awards_or_close() {
 	local why; why=$(awards_fault "$1")
 	if [ -z "$why" ]; then say "$1: achievements are kept from the player ($2)"; return 0; fi
 	if awards_gone "$1"; then say "$1: its game does not run ($2): nothing to keep from anyone"; rc=1; return 0; fi
-	awards_close "$2: $why"
-	# the VM's may have been on its way up as both were closed: closed again once its start has ended
-	[ "$1" = host ] && [ -n "${vmpid:-}" ] && { wait "$vmpid"; bash "$RIG/start.sh" stop --vm-only >/dev/null 2>&1; }
+	if [ "$1" = host ] && [ -n "${vmpid:-}" ]; then  # the VM's may be on its way up yet: closed once its start has ended
+		awards_close "$2: $why" host; wait "$vmpid"; vm_began
+		awards_close "$2: $why" vm
+	else awards_close "$2: $why"; fi
 	exit 3
 }
+# vm_began: 0 when start.ps1 got as far as starting the VM's game, which is then written down as ours. It says "state:" only
+# after that; a refusal (a game that runs already) comes before, and what runs there is then not ours.
+vm_began() { grep -q '^state: ' "$STAGE/skyrim-vm-start.log" && awards_mark vm; }
 # into_world <host|vm>: coc to the cell from the main menu, then up to 90 s for the player in the world with no modal box
 into_world() {
 	local who=$1 r w i
@@ -101,14 +106,21 @@ done
 rig_guard || exit 1
 lock_keepalive
 
+stopped() { if awards_gone "$1"; then say "$1: stopped"; else say "$1: ITS GAME MAY STILL RUN"; left=1; fi; }
 if [ $what = stop ]; then
 	# Stop-Process, as the Fallout rig's restarts do: a scripted quit through the menus would need input this PR doesn't have
-	[ $host = 1 ] && { taskkill //IM "$GAME_EXE.exe" //F >/dev/null 2>&1; taskkill //IM skse64_loader.exe //F >/dev/null 2>&1; sleep 3; powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$RIG/start.ps1")" -RestoreIni; say "host: stopped"; }
-	[ $vmside = 1 ] && { vmssh "Stop-Process -Name $GAME_EXE,skse64_loader -Force -ErrorAction SilentlyContinue; Start-Sleep 3; powershell -NoProfile -ExecutionPolicy Bypass -File $VM_DIR/start.ps1 -RestoreIni"; say "vm: stopped"; }
-	exit 0
+	left=0
+	[ $host = 1 ] && { taskkill //IM "$GAME_EXE.exe" //F >/dev/null 2>&1; taskkill //IM skse64_loader.exe //F >/dev/null 2>&1; sleep 3; powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$RIG/start.ps1")" -RestoreIni; stopped host; }
+	[ $vmside = 1 ] && { vmssh "Stop-Process -Name $GAME_EXE,skse64_loader -Force -ErrorAction SilentlyContinue; Start-Sleep 3; powershell -NoProfile -ExecutionPolicy Bypass -File $VM_DIR/start.ps1 -RestoreIni"; stopped vm; }
+	exit $left
 fi
 
 no_fallout || exit 1
+# A game that runs already is not started again, told anything or closed: it may be somebody's own. Both sides looked at first.
+for w in $([ $host = 1 ] && echo host) $([ $vmside = 1 ] && echo vm); do
+	r=$(awards_game $w)
+	[ "$r" = none ] || { say "refusing: $([ -n "$r" ] && echo "a Skyrim runs on the $w already: left as it is" || echo "whether a Skyrim runs on the $w can't be told (no answer)"); nothing is started"; exit 1; }
+done
 cellarg=(); vmcell=""
 # --cell is not given to start.ps1: Skyrim SE never runs Skyrim.ini's sStartingConsoleCommand (both games sat at the main
 # menu). Each game is told "coc <cell>" over its developer channel once it is up (into_world, below).
@@ -126,21 +138,24 @@ if [ $vmside = 1 ]; then
 fi
 if [ $host = 1 ]; then
 	say "host: starting"
-	powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$RIG/start.ps1")" -Game "$(cygpath -w "$HOST_GAME")" "${cellarg[@]}" || rc=1
+	powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$RIG/start.ps1")" -Game "$(cygpath -w "$HOST_GAME")" "${cellarg[@]}" > "$STAGE/skyrim-host-start.log" || rc=1
+	cat "$STAGE/skyrim-host-start.log"
 	[ $rc = 0 ] && { r=$(host ping); [ "$r" = pong ] && say "host: dev channel answers" || { say "host: dev channel gives no answer ('$r')"; rc=1; }; }
-	awards_or_close host "as it started"
+	if grep -q '^state: ' "$STAGE/skyrim-host-start.log"; then awards_mark host; awards_or_close host "as it started"; fi  # see vm_began
 fi
 if [ $vmside = 1 ]; then
 	wait "$vmpid"
 	cat "$STAGE/skyrim-vm-start.log"
 	grep -q '^exit 0' "$STAGE/skyrim-vm-start.log" || rc=1
+	began=0; vm_began && began=1
 	if vm_token_fetch && tunnel; then
 		r=$(vm ping); [ "$r" = pong ] && say "vm: dev channel answers (through the tunnel on $VM_TUNNEL_PORT)" || { say "vm: dev channel gives no answer ('$r')"; rc=1; }
 	else
 		say "vm: no dev token read, or no tunnel made"; rc=1
 	fi
-	awards_or_close vm "as it started"
+	[ $began = 0 ] || awards_or_close vm "as it started"
 fi
+vmpid=""
 if [ $rc = 0 ] && [ -n "$cell" ]; then
 	[ $host = 1 ] && { into_world host || rc=1; }
 	[ $vmside = 1 ] && { into_world vm || rc=1; }

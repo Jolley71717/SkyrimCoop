@@ -26,7 +26,7 @@ done
 [ $bad = 0 ] || exit 2
 export SKYRIMCOOP_SOAK_ENCOUNTERS=both   # soak.ps1 says in its verdict that both games' switches were read
 lost=$(mktemp)
-( while sleep 240 && kill -0 $$ 2>/dev/null; do lock_keepalive; awards_check "in the soak" vm || { echo "$AWARDS_WHY" > "$lost"; break; }; done ) & keep=$!
+( while sleep 240 && kill -0 $$ 2>/dev/null; do lock_keepalive; AWARDS_NOTE=$lost awards_check "in the soak" vm || break; done ) & keep=$!
 trap 'kill $keep 2>/dev/null; rm -f "$lost"' EXIT
 powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$soak")" -Residents 1 "$@"
 rc=$?

@@ -548,6 +548,8 @@ vm_join() {
 	url=$(dc host "steam joinurl")
 	[[ $url =~ ^steam://joinlobby/$APP_ID/$lobby/[0-9]+$ ]] || { echo "the host gave no join address"; return 1; }
 	dc vm "steam expectjoin" >/dev/null
+	# Steam starts the game itself when it is given the address and none runs: one with its achievements on (awards.sh)
+	started=$(awards_game vm); [ -n "$started" ] && [ "$started" = "$(_awards_started vm)" ] || { echo "the VM's game does not run any more: no address given to its Steam, which would start one itself"; return 1; }
 	task=SkyrimCoop-Join-$(date +%H%M%S)
 	started=$(vmssh "& $VM_RUN -Name '$task' -Exe 'C:\Program Files (x86)\Steam\steam.exe' -Arguments '$url'")
 	url=""

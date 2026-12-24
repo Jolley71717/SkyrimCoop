@@ -312,6 +312,7 @@ if [ $mode = run ]; then
 	lock_keepalive
 	section "set-up"
 	no_fallout || _rig_stop "Fallout 4 runs" "Fallout 4 runs on the rig: one game at a time"
+	left=$(awards_foreign); [ -z "$left" ] || _rig_stop "a game the rig may not touch" "$left"
 	smoke_backup
 	forms_heal      # steps/forms.sh: a load order an earlier run left changed is put back before the games start (or the run stops)
 	if [ -n "$build" ]; then
