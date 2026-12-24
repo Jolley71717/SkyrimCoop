@@ -48,6 +48,7 @@ Fixed in 0.4.0:
 - **A save that can't be loaded**, or that you answer "No" to when the game asks about missing mods, no longer changes anything in your session.
 - **Whose kill it was.** A kill counts for the player who made it, and a death you had already caused isn't counted again after a load.
 - **Kill moves on a friend.** An enemy picks no kill move on a friend's character, and the victim of a friend's kill move stays down.
+- **Going down while you're already on the ground.** If you went down while lying paralysed or knocked over, you could be stuck on the spot after getting up: no walking, drawing or fighting. Now you're free again within a few seconds.
 - **Doors.** A door that a quest unlocked isn't locked again because a friend opens it, and an older word doesn't shut or lock a door after the host loads.
 - **Quitting** while a kill move is playing or someone is getting on a horse no longer runs into the crash we knew.
 - **Chests.** Something you put into a chest just after a friend emptied it isn't lost.
