@@ -37,10 +37,11 @@ dev console player.additem 0005ACE4 1 -- set-up: an iron ingot
 wait 1
 set THEFT 'drops drop 5ACE4 1' 'ref=([0-9A-F]{8})'
 wait 3
-dev console $THEFT.setownership 00013479 -- set-up: the innkeeper's man's own, so that he is the one the engine has warn a thief
+dev console $THEFT.setownership 00013479 -- set-up: the innkeeper's man's own, so that he is the one the engine asks
 wait 1
 dev pickups near 400
 expect reply 'ref=$THEFT base=0005ACE4 [^|]*crime=1 ' -- a theft to take (the game's own check)
+dev console setgs iStealWarnings 0 -- set-up: no warning first (two by the game's own), which would take the goods back and forget the crime
 dev session join 127.0.0.1:$PORT
 wait until game 'Drops: told the session' 30
 wait 2
@@ -49,7 +50,7 @@ dev walkto $THEFT 0.6 70 6 -- up to it: the game takes nothing from further off
 wait 5
 set US 'session status' 'player=([0-9]+)'
 set BASE 'crime 00013486' 'base=([0-9A-F]{8})'
-bot keeper --radius 0 --seconds 150 --do 2:claim:00013486:fight --do 3:keep:00013486:$BASE -- the friend's game runs him now
+bot keeper --radius 0 --seconds 240 --do 2:claim:00013486:fight --do 3:keep:00013486:$BASE -- the friend's game runs him now
 wait until bot:keeper 'owner 00013486 player [0-9]+ \(ours\)' 15
 wait 6 -- the fight the friend asked by is over
 dev crime 00013486
@@ -62,11 +63,12 @@ dev crime 00013486 -- for the reader: what the engine made of it
 wait until bot:keeper 'owner 00013486 player $US$' 20 -- he saw it, so he is our game's
 dev crime
 expect reply 'crimes=[1-9]' -- the engine holds the crime (engine)
-expect engine 14 combat == 1 40 -- a theft seen is what starts the fight in this inn, once his warning is over
+expect engine 14 combat == 1 40 -- and he goes for the thief
 wait until game 'Crime: our player bounty in 000267EA' 20 -- it is booked by then
 dev crime
 expect reply '^bounty=[1-9]' -- our player's, in the engine's own book
-wait until bot:keeper 'crime player $US bounty 000267EA gold [1-9]' 10 -- and the friend is told
+wait 1
+expect bot:keeper has 'crime player $US bounty 000267EA gold [1-9]' -- and the friend is told, maybe before he came over
 dev crime 00013486
 expect reply 'copy=0 .*hostile=1 .*wronged=1 byNature=0 oursAlone=1' -- angry with our player, and with no friend of theirs
 
@@ -89,4 +91,5 @@ dev console player.paycrimegold 0 0 000267EA -- the fine paid, by the game's own
 wait until bot:keeper 'crime player $US cleared 000267EA' 15 -- the friend hears of it
 dev crime
 expect reply '^bounty=0 '
+dev console setgs iStealWarnings 2 -- as it was
 stop bot:keeper
