@@ -66,7 +66,7 @@ Known issues:
 
 How it was tested: on Skyrim Special Edition 1.7.104. How the features of 0.4.0 were tested is in [its own notes](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.4.0). The automatic tests all pass, and each fix was also tried in the real game, as far as the lines below say:
 
-- Kill moves and the change of shape were played with two real games. A friend's kill move ended in a glide, where the same move had jumped before. A friend turned into a vampire lord and back, and one of their two bodies was fully visible at each of the 1388 moments we checked. In an earlier test, before the last part of that fix, the other player's face was still there after both changes.
+- Kill moves and the change of shape were played in two turns, each with two real games, one of them on a virtual PC. A friend's kill move ended in a glide, where the same move had jumped before. In the second turn, a friend turned into a vampire lord and back, and one of their two bodies was fully visible at each of the 1388 moments we checked. In the first turn, before the last part of that fix, the other player's face was still there after both changes.
 - Fallen enemies: three were killed in one game, then a second game joined that had never been there. All three lay there with the same kind, level and look.
 - The quest's place and the host's lost connection were played with one real game and a scripted friend. "Hitting the Books" moved to the host's dungeon. After the host's return, the logs show the host's game taking over the quest step the friend had done meanwhile. We didn't check the quest itself in the game afterwards.
 - Two games closed cleanly with the new safeguard. No path search was running at that moment, so we haven't seen it wait for one yet.
