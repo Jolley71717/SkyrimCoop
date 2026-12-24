@@ -920,9 +920,15 @@ TEST("refs: a friend who opens a door says again how it was locked long ago; onl
 	CHECK(fresh.open == RefState::kYes);
 	CHECK(fresh.locked == RefState::kUnknown);
 	CHECK(fresh.lockLevel == RefState::LEVEL_UNKNOWN);
-	CHECK(!RefRules::Plan(fresh, Door(1, RefState::kNo, RefState::kNo)).locked);  // it stays unlocked here
+	const auto made = RefRules::Live(opened, fresh, false);
+	CHECK(made.open == RefState::kYes);
+	CHECK(!RefRules::Plan(made, Door(1, RefState::kNo, RefState::kNo)).locked);  // it stays unlocked here
 	CHECK(book.Heard(opened, 1));
 	CHECK(!book.New(opened).Says());
+	// Put back shut here by its cell's reset, which our book knows nothing of, and opened by a friend: open, but not locked.
+	CHECK(RefRules::Live(opened, book.New(opened), false).open == RefState::kYes);
+	CHECK(RefRules::Live(opened, book.New(opened), false).locked == RefState::kUnknown);
+	CHECK(!RefRules::Live(opened, book.New(opened), true).Says());  // our own report back
 	// Locked now, at the level known: said with its level. Another level of a lock that stands: that alone.
 	(void)book.Heard(Door(1, RefState::kUnknown, RefState::kNo, RefState::LEVEL_UNKNOWN, 2), 1);
 	CHECK(book.New(Door(1, RefState::kYes, RefState::kYes, 3, 2)) == Door(1, RefState::kUnknown, RefState::kYes, 3, 2));
@@ -955,13 +961,16 @@ TEST("refs: what someone did since the host's load is made whole, whatever the s
 	const auto          again = Door(1, RefState::kNo, RefState::kYes, 3);
 	CHECK(!since.Cut(again).Says());
 	CHECK(since.Old(again) == again);
-	since.Live(Door(1, RefState::kNo, RefState::kUnknown, RefState::LEVEL_UNKNOWN, 2));  // a friend shuts it
+	since.Changed(Door(1, RefState::kUnknown));  // nothing
+	CHECK(since.Old(again) == again);
+	since.Changed(Door(1, RefState::kNo, RefState::kUnknown, RefState::LEVEL_UNKNOWN, 2));  // a friend shuts it
 	CHECK(since.Cut(again).open == RefState::kNo);
 	CHECK(since.Cut(again).locked == RefState::kUnknown);  // its lock is still from before
 	CHECK(since.Old(again) == Door(1, RefState::kUnknown, RefState::kYes, 3));
-	since.Live(Door(1, RefState::kUnknown, RefState::kYes, 3, 2));
-	CHECK(since.Cut(again).locked == RefState::kYes);
-	CHECK(since.Cut(again).open == RefState::kNo);
+	CHECK(since.Cut(Door(1, RefState::kYes, RefState::kYes, 3)).open == RefState::kYes);  // we opened it after them: the word's own value
+	since.Changed(Door(1, RefState::kUnknown, RefState::kYes, 3, 2));
+	CHECK(since.Cut(again) == again);
+	CHECK(!since.Old(again).Says());
 	CHECK(!since.Cut(Door(2, RefState::kNo)).Says());  // another door
 	since.Clear();
 	CHECK(!since.Cut(again).Says());

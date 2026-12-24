@@ -203,36 +203,53 @@ namespace RefRules
 		return a_read;
 	}
 
-	// What someone did to each door since this world was loaded, part by part: made whole, whatever the session says again of
-	// it. The rest of the session's word is from before the load (OnlyOpens).
+	// What is made of a word on a door someone changed just now. a_fresh: its parts that are news to this game (Book::New). A
+	// friend's old word that opens or unlocks is made too, for our book may be behind: our world, or the host's, put the door
+	// back since, and nobody told us. An old one that shuts or locks is not. a_ours: our own report back, made already.
+	[[nodiscard]] inline RefState Live(const RefState& a_word, const RefState& a_fresh, bool a_ours)
+	{
+		return a_ours ? a_fresh : Protocol::MergeRefState(OnlyOpens(a_word), a_fresh);
+	}
+
+	// Which parts of each door someone changed since this world was loaded: the session's word on those is made whole when it
+	// is said again. The rest of it is from before the load (OnlyOpens).
 	class SinceLoad
 	{
 	public:
-		void Live(const RefState& a_parts)
+		void Changed(const RefState& a_parts)
 		{
-			auto [it, added] = live.try_emplace(a_parts.refId, a_parts);
-			if (!added) {
-				it->second = Protocol::MergeRefState(it->second, a_parts);
+			if (a_parts.Says()) {
+				auto& parts = live[a_parts.refId];
+				parts.open |= a_parts.open != RefState::kUnknown;
+				parts.lock |= a_parts.locked != RefState::kUnknown || a_parts.lockLevel != RefState::LEVEL_UNKNOWN;
 			}
 		}
 
 		// What is made in the host's world of the session's word said again.
 		[[nodiscard]] RefState Cut(const RefState& a_word) const
 		{
-			const auto it = live.find(a_word.refId);
-			return it == live.end() ? OnlyOpens(a_word) : Protocol::MergeRefState(OnlyOpens(a_word), it->second);
+			const auto parts = Of(a_word.refId);
+			auto       out = OnlyOpens(a_word);
+			if (parts.open) {
+				out.open = a_word.open;
+			}
+			if (parts.lock) {
+				out.locked = a_word.locked;
+				out.lockLevel = a_word.lockLevel;
+			}
+			return out;
 		}
 
 		// The parts of the session's word from before the load.
 		[[nodiscard]] RefState Old(RefState a_word) const
 		{
-			if (const auto it = live.find(a_word.refId); it != live.end()) {
-				if (it->second.open != RefState::kUnknown) {
-					a_word.open = RefState::kUnknown;
-				}
-				if (it->second.locked != RefState::kUnknown) {
-					a_word.locked = RefState::kUnknown;
-				}
+			const auto parts = Of(a_word.refId);
+			if (parts.open) {
+				a_word.open = RefState::kUnknown;
+			}
+			if (parts.lock) {
+				a_word.locked = RefState::kUnknown;
+				a_word.lockLevel = RefState::LEVEL_UNKNOWN;
 			}
 			return a_word;
 		}
@@ -240,8 +257,23 @@ namespace RefRules
 		void Clear() { live.clear(); }
 
 	private:
-		std::unordered_map<std::uint32_t, RefState> live;
+		struct Parts
+		{
+			bool open = false;
+			bool lock = false;
+		};
+		[[nodiscard]] Parts Of(std::uint32_t a_refId) const
+		{
+			const auto it = live.find(a_refId);
+			return it == live.end() ? Parts{} : it->second;
+		}
+
+		std::unordered_map<std::uint32_t, Parts> live;
 	};
+
+	// How many doors that stand more open in the host's world are told in one pass (RETRY_EVERY): under what the server takes
+	// of one player (Server.cpp), with room for the host's own reports.
+	inline constexpr std::size_t MAX_TOLD_OPEN = 3;
 
 	// Our report of a door's open state (a_said) also says it is unlocked when it reads so (a_whole) and the session has it
 	// locked (a_known): something unlocked it with nobody near, and nobody else would ever hear of it.
@@ -441,8 +473,8 @@ namespace RefRules
 		}
 
 		// The parts of a word that say something the session had not said so before, asked before Heard. The server passes on the
-		// whole state with each change of a part, so a friend who opens a door says again what was said of its lock long ago; only
-		// what is new was done just now, and only that is made. A lock said now goes with its level.
+		// whole state with each change of a part, so a friend who opens a door says again what was said of its lock long ago; what
+		// is new was done just now (Live says what is made). A lock said now goes with its level.
 		[[nodiscard]] RefState New(RefState a_word) const
 		{
 			const auto it = known.find(a_word.refId);
