@@ -6,6 +6,7 @@
 #include "game/CameraView.h"
 #include "game/MarkerRules.h"
 #include "game/NpcSync.h"
+#include "game/Pairs.h"
 #include "game/Water.h"
 #include "net/FormsCommand.h"
 
@@ -58,7 +59,7 @@ namespace Bodies
 
 		std::map<Key, Clock::time_point>  dying;      // deaths this game said, their fall not read yet: since when
 		std::map<Key, Watch>              watches;    // our NPCs' bodies settling
-		std::map<Key, Clock::time_point>  deadSince;  // copies with a rest waiting: when first seen dead here
+		std::map<Key, BodyRules::Down>    down;       // copies with a rest waiting: how long each has lain here
 		// Copies whose laying waits for our player to look away: how each lies, and whether it, and its runner's place, can be reached.
 		struct Wait
 		{
@@ -403,7 +404,7 @@ namespace Bodies
 					++counts.handedOver;  // still ours to say: we said its fall
 				}
 				const auto bones = BonesOf(actor.get());
-				if (!it->second.settle.Look(JustBones(bones), a_now)) {
+				if (!it->second.settle.Look(JustBones(bones), Ragdolling(actor.get(), Pelvis(actor.get(), bones)), a_now)) {
 					++it;
 					continue;
 				}
@@ -464,7 +465,7 @@ namespace Bodies
 			}
 			const auto actor = NpcSync::ActorOf(a_rest.key);
 			if (!actor || !actor->Is3DLoaded() || !actor->IsDead()) {
-				deadSince.erase(a_rest.key);
+				down.erase(a_rest.key);
 				inView.erase(a_rest.key);
 				return false;
 			}
@@ -475,11 +476,16 @@ namespace Bodies
 				ObjectRules::Distance(At(a_player), there) > ObjectRules::APPLY_RANGE) {
 				return false;
 			}
-			const auto since = deadSince.try_emplace(a_rest.key, a_now).first->second;
-			if (a_now - since < BodyRules::DEAD_FOR) {
+			const auto [bones, carriedBefore] = PartedOf(actor.get());
+			// Not while a move has it: a kill inside the clip (+7CD430) leaves the dead one in its pair, whose update puts every one in
+			// it on its mark each frame and asks of none whether it is dead (+54E9C0).
+			const bool inPair = Pairs::Held(actor.get());
+			if (!down[a_rest.key].Look(true, inPair, Ragdolling(actor.get(), Pelvis(actor.get(), bones)), a_now)) {
+				if (inPair) {
+					inView.erase(a_rest.key);  // where the move leaves it is judged anew
+				}
 				return false;  // its own fall here is not over
 			}
-			const auto [bones, carriedBefore] = PartedOf(actor.get());
 			if (bones.empty()) {
 				return false;
 			}
@@ -687,13 +693,10 @@ namespace Bodies
 		}
 		if (!nextLay || now >= *nextLay) {
 			nextLay = now + LAY_EVERY;
-			waiting.TryRests([&](const Protocol::Body& a_rest) { return Lay(a_rest, player, now); });
+			waiting.TryRests(NpcSync::DeadInSession, [&](const Protocol::Body& a_rest) { return Lay(a_rest, player, now); });
 			// done with (laid, left as it lies, ours, forgotten): the next death starts anew
-			std::erase_if(deadSince, [](const auto& a_entry) { return !waiting.HasRest(a_entry.first); });
+			std::erase_if(down, [](const auto& a_entry) { return !waiting.HasRest(a_entry.first); });
 			std::erase_if(inView, [](const auto& a_entry) { return !waiting.HasRest(a_entry.first); });
-			if (deadSince.size() > 2 * BodyRules::MAX_WAITING) {
-				deadSince.clear();
-			}
 		}
 		for (std::size_t first = 0; first < outbox.size(); first += Protocol::MAX_BODIES) {
 			Protocol::Bodies msg;
@@ -731,7 +734,7 @@ namespace Bodies
 		active = false;
 		dying.clear();
 		watches.clear();
-		deadSince.clear();
+		down.clear();
 		inView.clear();
 		waiting.Clear();
 		outbox.clear();
@@ -743,7 +746,7 @@ namespace Bodies
 	{
 		dying.clear();
 		watches.clear();
-		deadSince.clear();
+		down.clear();
 		inView.clear();
 		outbox.clear();
 	}
@@ -764,9 +767,9 @@ namespace Bodies
 		return std::format(
 			"bodies active={} | ours deaths={} fallsSent={} fallsEarly={} restsSent={} gaveUp={} notWhole={} lost={} unwatched={} handedOver={} dying={} watched={} | "
 			"theirs fallsHeard={} restsHeard={} catchUps={} fallsPushed={} fallsLate={} laid={} moved={} left={} partial={} restored={} ours={} far={} waitingRests={} "
-			"waitingFalls={} waitingRefused={} waitedSeen={} laidSeen={} movedSince={} | badPoses={}",
+			"waitingFalls={} waitingRefused={} risen={} waitedSeen={} laidSeen={} movedSince={} | badPoses={}",
 			active ? 1 : 0, c.deaths, c.fallsSent, c.fallsEarly, c.restsSent, c.gaveUp, c.notWhole, c.lost, c.unwatched, c.handedOver, dying.size(), watches.size(),
 			c.fallsHeard, c.restsHeard, c.catchUps, c.fallsPushed, waiting.late, c.laid, c.moved, c.left, c.partial, c.restored, c.ours, c.tooFar, waiting.Rests(),
-			waiting.Falls(), waiting.refused, c.waitedSeen, c.laidSeen, c.movedSince, c.badPoses);
+			waiting.Falls(), waiting.refused, waiting.risen, c.waitedSeen, c.laidSeen, c.movedSince, c.badPoses);
 	}
 }

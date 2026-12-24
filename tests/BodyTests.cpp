@@ -879,21 +879,21 @@ TEST("body settle: at rest once no bone moved MOVE_EPSILON for STILL_FOR, never 
 {
 	const auto        t = Steady::now();
 	BodyRules::Settle settle{ Skeleton(1000.0f), t };
-	CHECK(!settle.Look(Skeleton(1040.0f), t + 250ms));
-	CHECK(!settle.Look(Skeleton(1060.0f), t + 500ms));
-	CHECK(!settle.Look(Skeleton(1061.0f), t + 1000ms));  // under MOVE_EPSILON
-	CHECK(settle.Look(Skeleton(1061.5f), t + 1500ms));
+	CHECK(!settle.Look(Skeleton(1040.0f), true, t + 250ms));
+	CHECK(!settle.Look(Skeleton(1060.0f), true, t + 500ms));
+	CHECK(!settle.Look(Skeleton(1061.0f), true, t + 1000ms));  // under MOVE_EPSILON
+	CHECK(settle.Look(Skeleton(1061.5f), true, t + 1500ms));
 	CHECK(!settle.GaveUp());
 	CHECK(settle.Bones() == Skeleton(1060.0f));
 
 	BodyRules::Settle lying{ Skeleton(), t };
-	CHECK(!lying.Look(Skeleton(), t + 250ms));
-	CHECK(lying.Look(Skeleton(), t + BodyRules::STILL_FOR));
+	CHECK(!lying.Look(Skeleton(), true, t + 250ms));
+	CHECK(lying.Look(Skeleton(), true, t + BodyRules::STILL_FOR));
 
 	BodyRules::Settle sliding{ Skeleton(), t };
 	bool rested = false;
 	for (int i = 1; i <= 60 && !rested; ++i) {
-		rested = sliding.Look(Skeleton(1000.0f + 5.0f * static_cast<float>(i)), t + std::chrono::milliseconds(250 * i));
+		rested = sliding.Look(Skeleton(1000.0f + 5.0f * static_cast<float>(i)), true, t + std::chrono::milliseconds(250 * i));
 	}
 	CHECK(rested);
 	CHECK(sliding.GaveUp());
@@ -902,9 +902,9 @@ TEST("body settle: at rest once no bone moved MOVE_EPSILON for STILL_FOR, never 
 	BodyRules::Settle changing{ Skeleton(), t };
 	auto              fewer = Skeleton();
 	fewer.pop_back();
-	CHECK(!changing.Look(fewer, t + 900ms));
-	CHECK(!changing.Look(fewer, t + 1500ms));
-	CHECK(changing.Look(fewer, t + 1900ms));
+	CHECK(!changing.Look(fewer, true, t + 900ms));
+	CHECK(!changing.Look(fewer, true, t + 1500ms));
+	CHECK(changing.Look(fewer, true, t + 1900ms));
 }
 
 TEST("body waiting: the newest rest of each body waits until laid; a fall waits FALL_WAIT for its death; at most MAX_WAITING rests")
@@ -923,7 +923,7 @@ TEST("body waiting: the newest rest of each body waits until laid; a fall waits 
 		}
 		return false;
 	};
-	CHECK(waiting.TryRests(layOnlySoldier) == 1u);
+	CHECK(waiting.TryRests([](const Protocol::NpcKey&) { return true; }, layOnlySoldier) == 1u);
 	CHECK(laidAt == 1300.0f);
 	CHECK(waiting.HasRest(INNKEEPER));
 
@@ -953,6 +953,94 @@ TEST("body waiting: the newest rest of each body waits until laid; a fall waits 
 	const auto capped = BodyRules::Capped({ 0.0f, 0.0f, 3.0f * Protocol::MAX_OBJECT_SPEED });
 	CHECK(std::fabs(capped.z - Protocol::MAX_OBJECT_SPEED) < 0.5f);
 	CHECK(BodyRules::Capped({ std::nanf(""), 0.0f, 0.0f }) == BodyRules::Vec{});
+}
+
+TEST("body settle: a dead one its animation still has, however still, is not at rest; its rest counts from its ragdoll, and GIVE_UP still ends it")
+{
+	const auto        t = Steady::now();
+	BodyRules::Settle held{ Skeleton(), t };
+	for (int i = 1; i <= 12; ++i) {
+		CHECK(!held.Look(Skeleton(), false, t + std::chrono::milliseconds(250 * i)));  // three seconds held still in a move's clip
+	}
+	CHECK(!held.Look(Skeleton(30.0f), true, t + 3250ms));
+	CHECK(!held.Look(Skeleton(30.0f), true, t + 4s));
+	CHECK(held.Look(Skeleton(30.0f), true, t + 4250ms));
+	CHECK(!held.GaveUp());
+	CHECK(held.Bones() == Skeleton(30.0f));
+
+	BodyRules::Settle never{ Skeleton(), t };  // no ragdoll ever comes
+	CHECK(!never.Look(Skeleton(), false, t + BodyRules::GIVE_UP - 250ms));
+	CHECK(never.Look(Skeleton(), false, t + BodyRules::GIVE_UP));
+	CHECK(never.GaveUp());
+}
+
+TEST("body down: a copy is laid once out of its pair and in its ragdoll for DEAD_FOR; one whose ragdoll never comes after GIVE_UP; alive again it begins anew")
+{
+	const auto      t = Steady::now();
+	BodyRules::Down plain;
+	CHECK(!plain.Look(true, false, true, t));
+	CHECK(!plain.Look(true, false, true, t + BodyRules::DEAD_FOR - 1ms));
+	CHECK(plain.Look(true, false, true, t + BodyRules::DEAD_FOR));
+
+	BodyRules::Down moved;  // dead in a friend's kill move, its attacker playing on for four seconds
+	for (int i = 0; i <= 8; ++i) {
+		CHECK(!moved.Look(true, true, i > 4, t + std::chrono::milliseconds(500 * i)));
+	}
+	CHECK(!moved.Look(true, false, true, t + 4500ms));
+	CHECK(!moved.Look(true, false, true, t + 6s));
+	CHECK(moved.Look(true, false, true, t + 4500ms + BodyRules::DEAD_FOR));
+
+	BodyRules::Down late;  // its death animation first
+	CHECK(!late.Look(true, false, false, t));
+	CHECK(!late.Look(true, false, false, t + 3s));
+	CHECK(!late.Look(true, false, true, t + 4s));
+	CHECK(late.Look(true, false, true, t + 4s + BodyRules::DEAD_FOR));
+
+	BodyRules::Down never;
+	CHECK(!never.Look(true, false, false, t));
+	CHECK(!never.Look(true, false, false, t + BodyRules::GIVE_UP));
+	CHECK(never.Look(true, false, false, t + BodyRules::GIVE_UP + BodyRules::DEAD_FOR));
+
+	CHECK(!plain.Look(false, false, false, t + 20s));
+	CHECK(!plain.Look(true, false, true, t + 21s));
+	CHECK(plain.Look(true, false, true, t + 21s + BodyRules::DEAD_FOR));
+}
+
+TEST("body waiting: a rest goes with the life it is of: an NPC the session had dead and has alive again is not laid there when it dies next")
+{
+	BodyRules::Waiting waiting;
+	bool               dead = false;
+	int                asked = 0;
+	const auto         isDead = [&](const Protocol::NpcKey&) { return dead; };
+	const auto         notYet = [&](const Body&) { return ++asked, false; };
+	waiting.Rest(Rest());
+	CHECK(waiting.TryRests(isDead, notYet) == 0u);  // its death not heard yet: it waits
+	CHECK(waiting.HasRest(SOLDIER));
+	dead = true;
+	CHECK(waiting.TryRests(isDead, notYet) == 0u);
+	CHECK(waiting.HasRest(SOLDIER));
+	CHECK(asked == 2);
+	dead = false;  // its next life
+	CHECK(waiting.TryRests(isDead, notYet) == 0u);
+	CHECK(!waiting.HasRest(SOLDIER));
+	CHECK(waiting.risen == 1u);
+	CHECK(asked == 2);
+	waiting.Rest(Rest(SOLDIER, 1300.0f));  // and that one's body is its own
+	dead = true;
+	CHECK(waiting.TryRests(isDead, [](const Body& a_body) { return a_body.x == 1300.0f; }) == 1u);
+}
+
+TEST("body down: in the game, one its pair holds or not in its ragdoll is not laid, nor said at rest, and a rest is asked whether the session has it dead")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto files = SourceTree::Code(*root, "src");
+	const auto has = [&](std::string_view a_text) { return std::ranges::any_of(files, [&](const auto& a_file) { return a_file.second.contains(a_text); }); };
+	CHECK(has("const bool inPair = Pairs::Held(actor.get());"));
+	CHECK(has("if (!down[a_rest.key].Look(true, inPair, Ragdolling("));
+	CHECK(has("settle.Look(JustBones(bones), Ragdolling("));
+	CHECK(has("waiting.TryRests(NpcSync::DeadInSession,"));
+	CHECK(has("bool DeadInSession(const Protocol::NpcKey& a_key) { return sessionDead.contains(a_key); }"));
 }
 
 TEST("body bones: in the game, a broken bone is counted and kept, and refuses the push and the read-back too")

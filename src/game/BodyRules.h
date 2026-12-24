@@ -22,10 +22,11 @@
 //   others is pulled back together by its constraints with huge impulses (it tears itself apart, the class of the
 //   sister project's NaN ragdoll that froze a host's physics).
 // - The runner's body settles once no bone moved more than MOVE_EPSILON for STILL_FOR (never before MIN_FALL after the
-//   death), or GIVE_UP after it (a body on a slope that slides for ever).
+//   death, nor while its animation still has it: a move's clip can hold a dead one still), or GIVE_UP after it (a body on a
+//   slope that slides for ever).
 // - A copy is laid where the runner's lies only when it is more than CORPSE_SLACK off (two games' ragdolls rarely fall
-//   the same; a few units is not worth a twitch), loaded within APPLY_RANGE of where the runner's lies, and dead here
-//   for DEAD_FOR (its own fall is over).
+//   the same; a few units is not worth a twitch), loaded within APPLY_RANGE of where the runner's lies, out of any pair and
+//   in its ragdoll for DEAD_FOR (Down: its own fall is over), and dead in the same life the rest is of (Waiting).
 // - It is never seen to jump: while it, or the place it would be laid, is in our player's view it waits (LaysNow), and is
 //   laid once neither is. Only one our player could not reach to search (Reached: nobody can stand by it, as the navmesh of
 //   its cell says), while the runner's lies where they can, is laid in view.
@@ -445,6 +446,32 @@ namespace BodyRules
 		return !a_seen || (!a_reachedHere() && a_reachedThere());
 	}
 
+	// How long a copy has lain here, for a rest that waits: its own fall is over once it was in its ragdoll, and in no pair,
+	// for DEAD_FOR. A kill move's kill can come while its clip still has the victim, and the engine puts every one in a pair on
+	// its mark each frame, a dead one too (Bodies.cpp): laid then, it would be pulled back. One whose ragdoll never starts is
+	// taken as it is GIVE_UP after its death.
+	class Down
+	{
+	public:
+		[[nodiscard]] bool Look(bool a_dead, bool a_inPair, bool a_ragdolling, Clock::time_point a_now)
+		{
+			if (!a_dead || a_inPair) {
+				died.reset();
+				fell.reset();
+				return false;
+			}
+			died = died.value_or(a_now);
+			if (!fell && (a_ragdolling || a_now - *died >= GIVE_UP)) {
+				fell = a_now;
+			}
+			return fell && a_now - *fell >= DEAD_FOR;
+		}
+
+	private:
+		std::optional<Clock::time_point> died;  // first seen dead and out of a pair
+		std::optional<Clock::time_point> fell;  // first seen in its ragdoll since
+	};
+
 	// The runner's body, from its death to its rest.
 	class Settle
 	{
@@ -454,14 +481,14 @@ namespace BodyRules
 			died(a_now), lastMove(a_now), still(a_bones)
 		{}
 
-		// The newest look at its bones: true once it is at rest.
-		bool Look(const std::vector<Protocol::Bone>& a_bones, Clock::time_point a_now)
+		// The newest look at its bones: true once it is at rest. a_ragdolling: physics has it, not its animation any more.
+		bool Look(const std::vector<Protocol::Bone>& a_bones, bool a_ragdolling, Clock::time_point a_now)
 		{
 			if (rested) {
 				return true;
 			}
 			const auto farthest = Farthest(a_bones, still);
-			if (!farthest || *farthest > MOVE_EPSILON || a_bones.size() != still.size()) {
+			if (!a_ragdolling || !farthest || *farthest > MOVE_EPSILON || a_bones.size() != still.size()) {
 				still = a_bones;
 				lastMove = a_now;
 			}
@@ -534,7 +561,9 @@ namespace BodyRules
 	}
 
 	// What a game heard of bodies it has not laid yet: the newest rest of each (at most MAX_WAITING; past it the newest
-	// is refused and counted), and each fall until its copy dies here or FALL_WAIT passes.
+	// is refused and counted), and each fall until its copy dies here or FALL_WAIT passes. A rest is of one life: one the session
+	// had dead and has alive again (raised, or its cell brought it back) takes its rest along, or its next body would be laid
+	// where the last one lay. Not one only alive here: its death may still be on its way, or its kill move playing.
 	class Waiting
 	{
 	public:
@@ -544,7 +573,7 @@ namespace BodyRules
 				++refused;
 				return;
 			}
-			rests[a_body.key] = a_body;
+			rests[a_body.key] = { a_body };
 		}
 		// It fell anew (raised and killed again, perhaps): a rest still waiting was of the fall before.
 		void Fall(const Protocol::Body& a_body, Clock::time_point a_now)
@@ -563,13 +592,20 @@ namespace BodyRules
 			falls.clear();
 		}
 
-		// Each rest a_lay laid (true) leaves.
-		template <class Fn>
-		std::size_t TryRests(Fn&& a_lay)
+		// Each rest a_lay laid (true) leaves, and so does one whose NPC lives again (a_dead: the session has it dead; counted).
+		template <class Dead, class Fn>
+		std::size_t TryRests(Dead&& a_dead, Fn&& a_lay)
 		{
 			std::size_t laid = 0;
 			for (auto it = rests.begin(); it != rests.end();) {
-				if (a_lay(it->second)) {
+				const bool dead = a_dead(it->first);
+				if (!dead && it->second.dead) {
+					it = rests.erase(it);
+					++risen;
+					continue;
+				}
+				it->second.dead = dead;
+				if (a_lay(it->second.body)) {
 					it = rests.erase(it);
 					++laid;
 				} else {
@@ -601,15 +637,20 @@ namespace BodyRules
 		[[nodiscard]] std::size_t Falls() const { return falls.size(); }
 		[[nodiscard]] bool        HasRest(const Protocol::NpcKey& a_key) const { return rests.contains(a_key); }
 
-		std::uint64_t refused = 0, late = 0;
+		std::uint64_t refused = 0, late = 0, risen = 0;
 
 	private:
+		struct Lies
+		{
+			Protocol::Body body;
+			bool           dead = false;  // the session had it dead since this was heard
+		};
 		struct Fallen
 		{
 			Protocol::Body    body;
 			Clock::time_point until{};
 		};
-		std::map<Protocol::NpcKey, Protocol::Body> rests;
-		std::map<Protocol::NpcKey, Fallen>         falls;
+		std::map<Protocol::NpcKey, Lies>   rests;
+		std::map<Protocol::NpcKey, Fallen> falls;
 	};
 }
