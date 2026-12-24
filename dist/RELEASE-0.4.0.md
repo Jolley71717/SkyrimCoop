@@ -55,7 +55,7 @@ Fixed in 0.4.0:
 - **Chests.** Something you put into a chest just after a friend emptied it isn't lost.
 - **No "Pickpocket" prompt** when you sneak up on a friend's character.
 
-Also new: **a bug report file.** F1 > About > Write a bug report puts the logs into one text file to attach to an issue, with names, Steam ids and addresses taken out. The mod writes one by itself after a crash or a hang. Read it before you post it.
+Also new: **a bug report file.** F1 > About > Write a bug report puts the logs into one text file to attach to an issue, with names, Steam ids and addresses taken out. The mod writes one by itself after a crash or a hang. Read it before you post it. If you use a crash logger, the file written after a crash can still hold a friend's name from the launch before, so read it before you post it.
 
 Known issues:
 
