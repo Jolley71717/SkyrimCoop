@@ -267,7 +267,7 @@ notice.password_lost = 无法在这台电脑上读取已保存的密码。请在
 notice.no_answer = Steam 没能让你进入好友的游戏。请让好友邀请你，或再试一次。
 notice.no_menu = 无法载入 SkyrimCoop 菜单。请重新安装模组。
 report.written = SkyrimCoop 错误报告：{file}。所在文件夹见 SkyrimCoop 菜单的“关于”。
-report.after_problem = 游戏崩溃或卡死了。错误报告：{file}。所在文件夹见 SkyrimCoop 菜单的“关于”。
+report.after_problem = 游戏崩溃或卡死了。请看 SkyrimCoop 菜单{key}的“关于”。
 report.failed = 无法生成 SkyrimCoop 错误报告。原因见 SkyrimCoop.log。
 
 crime.bounty = {player} 在{place}被悬赏 {n} 金币。

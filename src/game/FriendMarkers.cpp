@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <format>
@@ -28,26 +27,23 @@ namespace FriendMarkers
 
 		constexpr std::size_t ADVANCE_SLOT = 5;  // IMenu::AdvanceMovie
 
-		// Our layers, each an empty clip on top of what it is made in (a depth no menu of the game uses).
+		// Our layers, each an empty clip on top of what it is made in (MarkerRules::LayerDepth).
 		constexpr const char*  MARKS = "skcFriendMarks";
 		constexpr const char*  NAMES = "skcFriendNames";
-		constexpr std::int32_t LAYER_DEPTH = 1040000;
 
-		constexpr float COMPASS_SIZE = 12.0f;  // a marker across, in the compass's units
+		constexpr float COMPASS_SIZE = 16.0f;  // a marker across, in the compass's units
 		constexpr float MAP_SIZE = 16.0f;      // on the maps, in the map movie's
 		constexpr float MARK_SIZE = 22.0f;     // a ping or a waypoint, on the HUD and the maps
 		// The names' font, and what is tried where a movie lacks it.
 		constexpr const char* NAME_FONTS[]{ "$EverywhereMediumFont", "$EverywhereBoldFont", "$EverywhereFont" };
 		constexpr const char* COMPASS_NAME = "mark";  // the one name on the compass
-		constexpr float LEVEL_SIZE = 12.0f;    // the arrow by a friend's name that says they are above or below
+		constexpr float COMPASS_NAME_BELOW = 20.0f;  // its top, from the strip's middle: under the frame and the game's own markers
+		constexpr float ENGINE_NEAR = 12.0f;         // how far the game's marker of a friend may be from where we have them
 		constexpr float COMPASS_LEVEL = 8.0f;  // and the one over or under their mark on the compass
 		constexpr float NAME_WIDTH = 560.0f;
 		constexpr float NAME_HEIGHT = 30.0f;
 		constexpr float NAME_SIZE = 18.0f;  // the name's font size
 
-		// Where the compass is in the HUD movie when its HUD object is not found (vanilla's and SkyUI's HUD), and its
-		// frame, which says how wide it is.
-		constexpr const char* COMPASS_PATH = "_root.HUDMovieBaseInstance.CompassShoutMeterHolder.Compass";
 		constexpr const char* HUD_BASE_PATH = "_root.HUDMovieBaseInstance";
 
 		struct Shown
@@ -93,11 +89,13 @@ namespace FriendMarkers
 			std::string   how;  // what it drew on (the clip, the camera)
 			std::string   spots;
 			std::uint64_t frames = 0;
+			std::string   shown = {};  // the compass: whether it can be seen (CompassShown)
+			std::set<std::uint32_t> ours = {};  // the friends whose mark on it is ours
 		};
 
 		std::mutex lock;
 		Snapshot   snapshot;                               // under lock
-		float      compassHalf = MarkerRules::COMPASS_HALF;  // under lock
+		float      compassHalf = MarkerRules::COMPASS_HALF;  // under lock: what the compass showed last
 		Drawn      compassDrawn, namesDrawn, worldDrawn, localDrawn;  // under lock
 
 		std::map<std::uint32_t, PingGestures::Level> levels;  // main thread: what each friend's arrow said last
@@ -192,14 +190,14 @@ namespace FriendMarkers
 		// ---- drawing ------------------------------------------------------------------------------------------------
 
 		// Our layer in a_parent (made the first time), emptied of what was drawn last. None: a_parent is no clip.
-		std::optional<RE::GFxValue> Layer(RE::GFxValue& a_parent, const char* a_name)
+		std::optional<RE::GFxValue> Layer(RE::GFxValue& a_parent, const char* a_name, std::int32_t a_depth)
 		{
 			if (!a_parent.IsDisplayObject()) {
 				return std::nullopt;
 			}
 			RE::GFxValue layer;
 			if (!a_parent.GetMember(a_name, &layer) || !layer.IsDisplayObject()) {
-				if (!a_parent.CreateEmptyMovieClip(&layer, a_name, LAYER_DEPTH) || !layer.IsDisplayObject()) {
+				if (!a_parent.CreateEmptyMovieClip(&layer, a_name, a_depth) || !layer.IsDisplayObject()) {
 					return std::nullopt;
 				}
 			}
@@ -354,8 +352,9 @@ namespace FriendMarkers
 			}
 		}
 
-		// A point of the stage in a_clip's own units (AS2's globalToLocal). None: no clip.
-		std::optional<MarkerRules::Point> ToClip(RE::GFxMovieView* a_movie, RE::GFxValue& a_clip, MarkerRules::Point a_stage)
+		// A point in other units, by AS2's a_how: of the stage in a_clip's own (globalToLocal), or the other way
+		// (localToGlobal). None: no clip.
+		std::optional<MarkerRules::Point> Turned(RE::GFxMovieView* a_movie, RE::GFxValue& a_clip, MarkerRules::Point a_stage, const char* a_how)
 		{
 			if (!a_clip.IsDisplayObject()) {
 				return std::nullopt;
@@ -364,12 +363,17 @@ namespace FriendMarkers
 			a_movie->CreateObject(&point);
 			point.SetMember("x", RE::GFxValue{ static_cast<double>(a_stage.x) });
 			point.SetMember("y", RE::GFxValue{ static_cast<double>(a_stage.y) });
-			a_clip.Invoke("globalToLocal", nullptr, std::array<RE::GFxValue, 1>{ point });
+			a_clip.Invoke(a_how, nullptr, std::array<RE::GFxValue, 1>{ point });
 			const MarkerRules::Point local{ static_cast<float>(Number(point, "x")), static_cast<float>(Number(point, "y")) };
 			if (!std::isfinite(local.x) || !std::isfinite(local.y)) {
 				return std::nullopt;
 			}
 			return local;
+		}
+
+		std::optional<MarkerRules::Point> ToClip(RE::GFxMovieView* a_movie, RE::GFxValue& a_clip, MarkerRules::Point a_stage)
+		{
+			return Turned(a_movie, a_clip, a_stage, "globalToLocal");
 		}
 
 		MarkerRules::Rect Stage(RE::GFxMovieView* a_movie)
@@ -380,89 +384,188 @@ namespace FriendMarkers
 
 		// ---- the HUD: the compass and the names ---------------------------------------------------------------------
 
-		// The compass's clip: its HUD object's, or the clip at COMPASS_PATH.
-		RE::GFxValue CompassClip(RE::HUDMenu* a_hud, std::string& a_how)
+		// The game's compass in the HUD movie. The Compass object's root is no compass: it is the object that called
+		// RegisterHUDComponent (+9388C0, SE +8822A0), the HUD's base clip, whose members the engine writes and calls
+		// (CompassTargetDataA, SetCompassMarkers, SetCompassAngle). The clip is the parent of its CompassRect, the strip of
+		// directions, by that name wherever a HUD mod puts it; else the one at the game's own path in it.
+		struct CompassParts
 		{
+			RE::GFxValue              base, clip;
+			MarkerRules::CompassFrame frame;
+			std::string               how = "no compass";
+		};
+
+		CompassParts CompassOf(RE::HUDMenu* a_hud)
+		{
+			CompassParts out;
 			for (const auto object : a_hud->GetRuntimeData().objects) {
 				if (object && *reinterpret_cast<const std::uintptr_t*>(object) == RE::VTABLE_Compass[0].address() && object->root.IsDisplayObject()) {
-					a_how = "compass object";
-					return object->root;
+					out.base = object->root;
+					break;
 				}
 			}
-			RE::GFxValue clip;
-			if (a_hud->uiMovie && a_hud->uiMovie->GetVariable(&clip, COMPASS_PATH) && clip.IsDisplayObject()) {
-				a_how = "compass path";
-				return clip;
+			if (!out.base.IsDisplayObject() && !(a_hud->uiMovie && a_hud->uiMovie->GetVariable(&out.base, HUD_BASE_PATH) && out.base.IsDisplayObject())) {
+				return out;
 			}
-			a_how = "no compass";
-			return {};
+			RE::GFxValue strip, mask, holder;
+			if (out.base.GetMember("CompassRect", &strip) && strip.IsDisplayObject() && strip.GetMember("_parent", &out.clip) && out.clip.IsDisplayObject()) {
+				out.how = "compass";
+			} else if (out.base.GetMember("CompassShoutMeterHolder", &holder) && holder.IsDisplayObject() && holder.GetMember("Compass", &out.clip) && out.clip.IsDisplayObject()) {
+				out.how = "compass by path";
+			} else {
+				return out;
+			}
+			const auto number = [](const RE::GFxValue& a_of, const char* a_name) { return a_of.IsDisplayObject() ? static_cast<float>(Number(a_of, a_name)) : std::nanf(""); };
+			out.clip.GetMember("CompassMask_mc", &mask);
+			out.frame = MarkerRules::CompassFrameOf(number(mask, "_width"), number(out.base, "CompassZeroX"), number(out.base, "CompassThreeSixtyX"), number(strip, "_y"));
+			if (!out.frame.read) {
+				static bool said = false;
+				if (!std::exchange(said, true)) {
+					logs::warn("Friend markers: this HUD's compass doesn't say its measures: the game's own are taken");
+				}
+			}
+			return out;
 		}
 
-		void DrawCompass(RE::HUDMenu* a_hud, const Snapshot& a_snap, float a_half, const std::set<std::uint32_t>& a_engine)
+		// Where the game's own markers of a set place are in the compass's clip now: our friends' are among them.
+		std::vector<MarkerRules::Rect> EngineMarks(CompassParts& a_compass)
 		{
-			std::string how;
-			auto        clip = CompassClip(a_hud, how);
-			auto        layer = Layer(clip, MARKS);
-			Drawn       drawn{ .how = how };
-			if (layer) {
-				// The compass's width, read with our layer empty (it is a child: what it holds would count, the name too).
-				if (RE::GFxValue name; layer->GetMember(COMPASS_NAME, &name) && name.IsDisplayObject()) {
-					name.Invoke("removeTextField");
-				}
-				const auto bounds = Bounds(clip, clip);
-				const auto camera = RE::Main::WorldRootCamera();
-				if (bounds && camera && a_snap.active) {
-					const auto& m = camera->world.rotate.entry;
-					const float yaw = MarkerRules::Yaw(m[0][0], m[1][0]);
-					const float mid = (bounds->left + bounds->right) / 2.0f;
-					const float halfWidth = (bounds->right - bounds->left) / 2.0f - COMPASS_SIZE / 2.0f;
-					const float y = (bounds->top + bounds->bottom) / 2.0f;
-					drawn.how += std::format(" width={:.0f} yaw={:.0f}", bounds->right - bounds->left, yaw * 180.0f / MarkerRules::PI);
-					for (const auto& shown : a_snap.friends) {
-						const auto spot = MarkerRules::Where(MarkerRules::View::kCompass, a_snap.here, shown.place);
-						if (!spot) {
-							continue;
-						}
-						const float rel = MarkerRules::Relative(spot->x - a_snap.at.x, spot->y - a_snap.at.y, yaw);
-						const auto  at = MarkerRules::CompassAt(rel, halfWidth, a_half);
-						// A friend the engine's compass shows (CompassUpdate) gets no second marker of ours.
-						const bool byEngine = a_engine.contains(shown.id);
-						if (!byEngine) {
-							DrawShape(*layer, shown.look, mid + at.x, y, COMPASS_SIZE, MarkerRules::Alpha(at.pinned, spot->inside));
-						}
-						drawn.spots += std::format(" player {} x={:.0f}{}{}{}{}", shown.id, at.x, at.pinned ? " pinned" : "", spot->inside ? " wayIn" : "", byEngine ? " engine" : "",
-							LevelName(shown.level));
-						const float away = (COMPASS_SIZE + COMPASS_LEVEL) / 2.0f + 1.0f;
-						DrawOutline(*layer, MarkerRules::LevelArrow(shown.level, COMPASS_LEVEL), 0xFFFFFF, mid + at.x, shown.level == PingGestures::Level::kAbove ? y - away : y + away,
-							MarkerRules::Alpha(at.pinned, false));
+			std::vector<MarkerRules::Rect> out;
+			RE::GFxValue                   list;
+			if (!a_compass.base.GetMember("CompassMarkerList", &list) || !list.IsArray()) {
+				return out;
+			}
+			const auto type = Number(a_compass.base, "CompassMarkerPlayerSet");
+			for (std::uint32_t i = 0; i < list.GetArraySize(); ++i) {
+				RE::GFxValue entry, movie;
+				if (list.GetElement(i, &entry) && entry.IsObject() && entry.GetMember("movie", &movie) && movie.IsDisplayObject() && Number(movie, "_currentframe") == type) {
+					if (const auto rect = Bounds(movie, a_compass.clip)) {
+						out.push_back(*rect);
 					}
-					std::vector<float>         ways;
-					std::vector<const Marked*> drawnMarks;
-					for (const auto& mark : a_snap.marks) {
-						const auto spot = MarkerRules::Where(MarkerRules::View::kCompass, a_snap.here, mark.place);
-						if (!spot) {
-							continue;
-						}
-						const float rel = MarkerRules::Relative(spot->x - a_snap.at.x, spot->y - a_snap.at.y, yaw);
-						const auto  at = MarkerRules::CompassAt(rel, halfWidth, a_half);
-						DrawMark(*layer, mark, mid + at.x, y + COMPASS_SIZE / 2.0f, COMPASS_SIZE, MarkerRules::Alpha(at.pinned, false));
-						ways.push_back(rel);
-						drawnMarks.push_back(&mark);
-						drawn.spots += std::format(" {}:{} x={:.0f}{}", mark.waypoint ? "waypoint" : "ping", mark.player, at.x, at.pinned ? " pinned" : "");
-					}
-					if (const auto named = MarkerRules::NamedOnCompass(ways)) {
-						std::set<std::string> made;  // taken out again next time, above
-						const auto            shown = ShowName(a_hud->uiMovie.get(), *layer, COMPASS_NAME, 1, drawnMarks[*named]->name,
-										   mid + MarkerRules::CompassAt(ways[*named], halfWidth, a_half).x, bounds->bottom, made, drawnMarks[*named]->colour);
-						drawn.spots += std::format(" named={}:{}{}", drawnMarks[*named]->waypoint ? "waypoint" : "ping", drawnMarks[*named]->player, shown ? "" : " (no field)");
-					}
-				} else if (!bounds) {
-					drawn.how += " (no bounds)";
 				}
 			}
+			return out;
+		}
+
+		void DrawCompass(RE::HUDMenu* a_hud, const Snapshot& a_snap, const std::set<std::uint32_t>& a_engine)
+		{
+			auto        compass = CompassOf(a_hud);
+			auto        layer = Layer(compass.clip, MARKS, MarkerRules::kMarksDepth);
+			const auto  frame = compass.frame;
+			const auto  movie = a_hud->uiMovie.get();
+			Drawn       drawn{ .how = compass.how };
+			static std::set<std::string> fields;  // the text field made on it (the menus' thread)
+			std::set<std::string>        shownFields;
+			const auto                   camera = RE::Main::WorldRootCamera();
+			if (layer && movie && camera && a_snap.active) {
+				const auto& m = camera->world.rotate.entry;
+				const float yaw = MarkerRules::Yaw(m[0][0], m[1][0]);
+				const auto  stage = Stage(movie);
+				// A mark's place on the whole screen, as the movie has it (1280 by 720 in the game's own), and whether it is on it.
+				const auto  at = [&](float a_x, float a_y) {
+                    const auto p = Turned(movie, *layer, { a_x, a_y }, "localToGlobal");
+                    return !p ? std::string{ "off" } : std::format("({:.0f},{:.0f}){}", p->x, p->y, MarkerRules::Inside(*p, stage) ? "" : "off");
+				};
+				drawn.how += std::format("{} width={:.0f} yaw={:.0f} middle={}", frame.read ? "" : " guessed", frame.halfWidth * 2.0f, yaw * 180.0f / MarkerRules::PI, at(0.0f, frame.y));
+				const auto         engineMarks = a_engine.empty() ? std::vector<MarkerRules::Rect>{} : EngineMarks(compass);
+				std::vector<float> engineXs;
+				for (const auto& rect : engineMarks) {
+					engineXs.push_back((rect.left + rect.right) / 2.0f);
+				}
+				for (const auto& shown : a_snap.friends) {
+					const auto spot = MarkerRules::Where(MarkerRules::View::kCompass, a_snap.here, shown.place);
+					if (!spot) {
+						continue;
+					}
+					const float rel = MarkerRules::Relative(spot->x - a_snap.at.x, spot->y - a_snap.at.y, yaw);
+					const auto  on = MarkerRules::CompassAt(rel, frame.halfWidth, frame.half);
+					// A friend the engine's compass shows (CompassUpdate) gets no second marker of ours; past an end it shows none.
+					const bool byEngine = a_engine.contains(shown.id) && !on.pinned;
+					drawn.spots += std::format(" player {} x={:.0f}{}{}{} at={}", shown.id, on.x, on.pinned ? " pinned" : "", spot->inside ? " wayIn" : "", byEngine ? " engine" : "",
+						at(on.x, frame.y));
+					MarkerRules::Rect mark{ on.x, frame.y - COMPASS_SIZE / 2.0f, on.x, frame.y + COMPASS_SIZE / 2.0f };
+					if (!byEngine) {
+						DrawShape(*layer, shown.look, on.x, frame.y, COMPASS_SIZE, MarkerRules::Alpha(on.pinned, spot->inside));
+						drawn.ours.insert(shown.id);
+					} else if (const auto nearest = MarkerRules::NearestMark(engineXs, on.x, ENGINE_NEAR)) {
+						mark = engineMarks[*nearest];
+						drawn.spots += std::format(" mark={}", at(engineXs[*nearest], (mark.top + mark.bottom) / 2.0f));
+					} else {
+						mark = { on.x, frame.y - MarkerRules::ENGINE_MARK_HALF, on.x, frame.y + MarkerRules::ENGINE_MARK_HALF };
+					}
+					if (shown.level != PingGestures::Level::kSame) {
+						// Right over or under their own mark, clear of a friend's beside it too.
+						const auto  clear = MarkerRules::ClearOf(mark, engineMarks, COMPASS_LEVEL);
+						const float x = (mark.left + mark.right) / 2.0f, y = MarkerRules::LevelY(shown.level, clear.top, clear.bottom, COMPASS_LEVEL);
+						DrawOutline(*layer, MarkerRules::LevelArrow(shown.level, COMPASS_LEVEL), 0xFFFFFF, x, y, MarkerRules::Alpha(on.pinned, false));
+						drawn.spots += std::format("{} arrow={}", LevelName(shown.level), at(x, y));
+					}
+				}
+				std::vector<float>         ways;
+				std::vector<const Marked*> drawnMarks;
+				for (const auto& mark : a_snap.marks) {
+					const auto spot = MarkerRules::Where(MarkerRules::View::kCompass, a_snap.here, mark.place);
+					if (!spot) {
+						continue;
+					}
+					const float rel = MarkerRules::Relative(spot->x - a_snap.at.x, spot->y - a_snap.at.y, yaw);
+					const auto  on = MarkerRules::CompassAt(rel, frame.halfWidth, frame.half);
+					DrawMark(*layer, mark, on.x, frame.y + COMPASS_SIZE / 2.0f, COMPASS_SIZE, MarkerRules::Alpha(on.pinned, false));
+					ways.push_back(rel);
+					drawnMarks.push_back(&mark);
+					drawn.spots += std::format(" {}:{} x={:.0f}{} at={}", mark.waypoint ? "waypoint" : "ping", mark.player, on.x, on.pinned ? " pinned" : "", at(on.x, frame.y));
+				}
+				if (const auto named = MarkerRules::NamedOnCompass(ways)) {
+					const auto shown = ShowName(movie, *layer, COMPASS_NAME, 1, drawnMarks[*named]->name, MarkerRules::CompassAt(ways[*named], frame.halfWidth, frame.half).x,
+						frame.y + COMPASS_NAME_BELOW, fields, drawnMarks[*named]->colour);
+					if (shown) {
+						shownFields.insert(COMPASS_NAME);
+					}
+					drawn.spots += std::format(" named={}:{}{}", drawnMarks[*named]->waypoint ? "waypoint" : "ping", drawnMarks[*named]->player, shown ? "" : " (no field)");
+				}
+			}
+			if (layer) {
+				HideOthers(*layer, fields, shownFields);
+			}
 			std::scoped_lock l{ lock };
+			compassHalf = frame.half;
 			drawn.frames = compassDrawn.frames + 1;
 			compassDrawn = std::move(drawn);
+		}
+
+		// Whether what DrawCompass drew can be seen, asked once all of ours on the HUD is drawn: our layer is still in the
+		// movie (another clip put at its depth takes it out) and it and all it is in are shown. Where on the screen each mark
+		// is, its at= says.
+		constexpr const char* SHOWN = "1";
+
+		std::string CompassShown(RE::HUDMenu* a_hud)
+		{
+			auto         compass = CompassOf(a_hud);
+			RE::GFxValue clip;
+			if (!compass.clip.IsDisplayObject()) {
+				return "0:no-compass";
+			}
+			if (!compass.clip.GetMember(MARKS, &clip) || !clip.IsDisplayObject()) {
+				return "0:gone";
+			}
+			for (int depth = 0; clip.IsDisplayObject() && depth < 16; ++depth) {
+				RE::GFxValue visible, parent;
+				if ((clip.GetMember("_visible", &visible) && visible.IsBool() && !visible.GetBool()) || Number(clip, "_alpha") <= 0.0) {
+					return "0:hidden";
+				}
+				if (!clip.GetMember("_parent", &parent)) {
+					break;
+				}
+				clip = parent;
+			}
+			return SHOWN;
+		}
+
+		void NoteShown(RE::HUDMenu* a_hud)
+		{
+			auto             shown = CompassShown(a_hud);
+			std::scoped_lock l{ lock };
+			compassDrawn.shown = std::move(shown);
 		}
 
 		std::set<std::string> hudFields, mapFields;  // the text fields made on each (the menus' thread)
@@ -474,7 +577,7 @@ namespace FriendMarkers
 			RE::GFxValue base;
 			if (movie && movie->GetVariable(&base, HUD_BASE_PATH) && base.IsDisplayObject()) {
 				drawn.how = "HUD";
-				auto layer = Layer(base, NAMES);
+				auto layer = Layer(base, NAMES, MarkerRules::kNamesDepth);
 				std::set<std::string>   shownFields;
 				const auto              camera = RE::Main::WorldRootCamera();
 				const auto              ui = RE::UI::GetSingleton();
@@ -496,8 +599,7 @@ namespace FriendMarkers
 							continue;
 						}
 						shownFields.insert(field);
-						DrawOutline(*layer, MarkerRules::LevelArrow(shown.level, LEVEL_SIZE), 0xFFFFFF, local->x + *width / 2.0f + LEVEL_SIZE, local->y - NAME_HEIGHT + NAME_SIZE * 0.75f, 100);
-						drawn.spots += std::format(" player {} at=({:.0f},{:.0f}){}", shown.id, local->x, local->y, LevelName(shown.level));
+						drawn.spots += std::format(" player {} at=({:.0f},{:.0f})", shown.id, local->x, local->y);
 					}
 					// What is pointed out, where it is; a waypoint is on the compass and the maps alone, as the game's own is.
 					for (const auto& mark : a_snap.marks) {
@@ -523,23 +625,23 @@ namespace FriendMarkers
 			namesDrawn = std::move(drawn);
 		}
 
-		Snapshot Taken(float* a_half = nullptr)
+		Snapshot Taken()
 		{
 			std::scoped_lock l{ lock };
-			if (a_half) {
-				*a_half = compassHalf;
-			}
 			return snapshot;
 		}
 
-		void DrawOnHud(RE::HUDMenu* hud)
+		// Whether there was anything to draw.
+		bool DrawOnHud(RE::HUDMenu* hud)
 		{
-			float      half = MarkerRules::COMPASS_HALF;
-			const auto snap = Taken(&half);
+			static bool cleared = false;  // nothing of ours is left there: outside a session the HUD's movie is let be
+			const auto snap = Taken();
 			if (!snap.active && snap.friends.empty() && snap.marks.empty()) {
-				std::string how;
-				auto        clip = CompassClip(hud, how);
-				HideLayer(clip, MARKS);
+				if (std::exchange(cleared, true)) {
+					return false;
+				}
+				auto compass = CompassOf(hud);
+				HideLayer(compass.clip, MARKS);
 				RE::GFxValue base;
 				if (hud->uiMovie && hud->uiMovie->GetVariable(&base, HUD_BASE_PATH)) {
 					HideLayer(base, NAMES);
@@ -547,23 +649,28 @@ namespace FriendMarkers
 						HideOthers(layer, hudFields, {});
 					}
 				}
-				return;
+				return false;
 			}
+			cleared = false;
 			std::set<std::uint32_t> engine;
 			{
 				std::scoped_lock l{ lock };
 				engine = engineShown;
 			}
-			DrawCompass(hud, snap, half, engine);
+			DrawCompass(hud, snap, engine);
 			DrawNames(hud, snap);
+			return true;
 		}
 
 		// The one hook of the HUD menu's advance: ours to draw, then the chat's lines.
 		void HudAdvance(RE::IMenu* a_this, float a_interval, std::uint32_t a_time)
 		{
 			originalHud(a_this, a_interval, a_time);
-			DrawOnHud(static_cast<RE::HUDMenu*>(a_this));
+			const bool drawn = DrawOnHud(static_cast<RE::HUDMenu*>(a_this));
 			Chat::OnHud(*a_this);
+			if (drawn) {
+				NoteShown(static_cast<RE::HUDMenu*>(a_this));
+			}
 		}
 
 		// ---- the maps -----------------------------------------------------------------------------------------------
@@ -593,7 +700,7 @@ namespace FriendMarkers
 				return;
 			}
 			const auto snap = Taken();
-			auto       layer = Layer(root, MARKS);
+			auto       layer = Layer(root, MARKS, MarkerRules::kMarksDepth);
 			if (!layer) {
 				return;
 			}
@@ -778,24 +885,17 @@ namespace FriendMarkers
 		return engineShown.contains(a_player);
 	}
 
-	std::string Command(std::string_view a_args)
+	std::optional<bool> OursShows(std::uint32_t a_player)
 	{
-		if (a_args.starts_with("span")) {
-			auto        rest = a_args.substr(4);
-			const auto  first = rest.find_first_not_of(' ');
-			rest = first == std::string_view::npos ? std::string_view{} : rest.substr(first);
-			float       degrees = 0.0f;
-			const auto  [end, error] = std::from_chars(rest.data(), rest.data() + rest.size(), degrees);
-			if (error != std::errc{} || !(degrees >= 30.0f && degrees <= 360.0f)) {
-				return "markers span <degrees>: 30 to 360";
-			}
-			std::scoped_lock l{ lock };
-			compassHalf = degrees * MarkerRules::PI / 360.0f;
-			return std::format("compass span={:.0f}", degrees);
-		}
+		std::scoped_lock l{ lock };
+		return compassDrawn.frames == 0 ? std::nullopt : std::optional{ compassDrawn.shown == SHOWN && compassDrawn.ours.contains(a_player) };
+	}
+
+	std::string Command()
+	{
 		std::scoped_lock l{ lock };
 		const auto       line = [](std::string_view a_what, const Drawn& a_drawn) {
-            return std::format(" | {} frames={} {}{}", a_what, a_drawn.frames, a_drawn.how, a_drawn.spots);
+            return std::format(" | {} frames={} {}{}{}{}", a_what, a_drawn.frames, a_drawn.how, a_drawn.shown.empty() ? "" : " shown=", a_drawn.shown, a_drawn.spots);
 		};
 		std::string out = std::format("hooks hud={} map={} friends={} here=(cell {:08X} map {:08X}) span={:.0f} marks={}", hudHooked ? 1 : 0, mapHooked ? 1 : 0,
 			snapshot.friends.size(), snapshot.here.cell, snapshot.here.mapWorld, compassHalf * 360.0f / MarkerRules::PI, snapshot.marks.size());

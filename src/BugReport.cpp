@@ -7,6 +7,7 @@
 #include "ReportScrub.h"
 #include "Text.h"
 #include "game/LocalPlayer.h"
+#include "game/TravelRules.h"
 #include "steam/Steam.h"
 
 #include <Windows.h>
@@ -288,7 +289,13 @@ namespace BugReport
 		result.shown = ReportScrub::Line(Convert(written.path.wstring(), CP_UTF8), known);
 		logs::info("Bug report: wrote {} ({})", result.shown, WhyText(a_why));
 		const bool afterProblem = a_why == Why::kAfterCrash || a_why == Why::kHang;
-		Notify(Text::Format(afterProblem ? "report.after_problem" : "report.written", { { "file", result.file } }), afterProblem);
+		if (afterProblem) {
+			// Its name is on the menu's About page and in the log: with it the HUD's one line is too small to read.
+			const auto key = Config::Get().menuKey;
+			Notify(Text::Format("report.after_problem", { { "key", key == 0 ? std::string{} : std::format(" ({})", TravelRules::KeyName(key)) } }), true);
+		} else {
+			Notify(Text::Format("report.written", { { "file", result.file } }));
+		}
 		return Remember(result);
 	}
 

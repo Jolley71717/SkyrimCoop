@@ -200,9 +200,47 @@ namespace MarkerRules
 		return Wrap(Bearing(a_dx, a_dy) - a_yaw);
 	}
 
-	// The compass shows half a turn: west at its left end and east at its right when looking north (COMPASS_HALF, the rig
-	// measures it: docs/DESIGN.md). A friend past an end is pinned there, drawn fainter, so they are never lost.
-	inline constexpr float COMPASS_HALF = PI / 2.0f;
+	// Where each layer of ours is in a menu's movie, above all of the menu's own. A depth holds one clip, and another made
+	// there takes it out of the movie (the names did that to the compass's marks), so each has its own.
+	enum LayerDepth : std::int32_t
+	{
+		kMarksDepth = 1040000,
+		kChatDepth,
+		kNamesDepth,
+	};
+
+	// The game's compass, as its HUD movie draws it (HUDMenu.UpdateCompassMarkers, read in 1.7.104's hudmenu.gfx). A mask
+	// (CompassMask_mc) shows a part of a long strip of directions, which slides under it by a turn of the camera: the strip
+	// is at one place for north and at another for a whole turn (CompassZeroX, CompassThreeSixtyX). A marker is as far from
+	// the compass clip's own 0 as its bearing is from where the camera looks, and is seen up to half the mask's width
+	// either side. The clip's bounds say nothing of this: they hold the whole strip, what the mask hides too.
+	struct CompassFrame
+	{
+		float halfWidth = 145.45f;      // from its middle to an end, in the compass clip's units
+		float half = 0.8346f;           // and the turn (radians) that is: some 48 degrees
+		float y = 22.25f;               // the middle of the strip
+		bool  read = false;             // from the movie; otherwise these, the game's own
+	};
+	inline constexpr float COMPASS_HALF = CompassFrame{}.half;
+	// How far the game's own marker of a friend reaches up and down from the strip's middle, when it can't be read.
+	inline constexpr float ENGINE_MARK_HALF = 20.0f;
+
+	// The compass by the movie's own numbers. What a HUD mod's movie lacks or has senseless is the game's own.
+	[[nodiscard]] inline CompassFrame CompassFrameOf(float a_maskWidth, float a_stripAtNorth, float a_stripAtWholeTurn, float a_stripY)
+	{
+		CompassFrame out;
+		const float  turn = std::fabs(a_stripAtWholeTurn - a_stripAtNorth);
+		const float  half = a_maskWidth * PI / turn;  // half the mask, of 2 PI for the whole strip
+		if (std::isfinite(half) && a_maskWidth >= 20.0f && half >= 0.1f && half <= PI) {
+			out.halfWidth = a_maskWidth / 2.0f;
+			out.half = half;
+			out.read = std::isfinite(a_stripY);
+		}
+		if (std::isfinite(a_stripY)) {
+			out.y = a_stripY;
+		}
+		return out;
+	}
 
 	struct CompassSpot
 	{
@@ -218,6 +256,25 @@ namespace MarkerRules
 			return { std::copysign(a_halfWidth, r), true };
 		}
 		return { r / a_half * a_halfWidth, false };
+	}
+
+	// Which of the game's own markers (their middles' x) is the one meant to be at a_x: the nearest, within a_within.
+	[[nodiscard]] inline std::optional<std::size_t> NearestMark(const std::vector<float>& a_marks, float a_x, float a_within)
+	{
+		std::optional<std::size_t> out;
+		for (std::size_t i = 0; i < a_marks.size(); ++i) {
+			const float away = std::fabs(a_marks[i] - a_x);
+			if (away <= (out ? std::fabs(a_marks[*out] - a_x) : a_within)) {
+				out = i;
+			}
+		}
+		return out;
+	}
+
+	// The middle's y of an arrow a_size across, right over or under a mark that reaches from a_top to a_bottom.
+	[[nodiscard]] inline float LevelY(PingGestures::Level a_level, float a_top, float a_bottom, float a_size)
+	{
+		return a_level == PingGestures::Level::kAbove ? a_top - 1.0f - a_size / 2.0f : a_bottom + 1.0f + a_size / 2.0f;
 	}
 
 	// How opaque (percent) a marker is: a friend in front of us full, one pinned to an end or shown at the way into where
@@ -355,6 +412,24 @@ namespace MarkerRules
 	{
 		float left = 0, top = 0, right = 0, bottom = 0;
 	};
+
+	// a_mark, as high and as low as what an arrow a_across over or under its middle would touch: the marks beside it too.
+	[[nodiscard]] inline Rect ClearOf(Rect a_mark, const std::vector<Rect>& a_marks, float a_across)
+	{
+		const float middle = (a_mark.left + a_mark.right) / 2.0f;
+		for (const auto& other : a_marks) {
+			if (other.left < middle + a_across / 2.0f && other.right > middle - a_across / 2.0f) {
+				a_mark.top = (std::min)(a_mark.top, other.top);
+				a_mark.bottom = (std::max)(a_mark.bottom, other.bottom);
+			}
+		}
+		return a_mark;
+	}
+
+	[[nodiscard]] inline bool Inside(const Point& a_p, const Rect& a_rect)
+	{
+		return a_p.x >= a_rect.left && a_p.x <= a_rect.right && a_p.y >= a_rect.top && a_p.y <= a_rect.bottom;
+	}
 
 	// A point a camera projects to a_x a_y (0 to 1 across its view, y up: NiCamera::WorldPtToScreenPt3), in a movie's
 	// units on a_rect, the part of the movie the view fills.

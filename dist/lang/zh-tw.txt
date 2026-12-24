@@ -267,7 +267,7 @@ notice.password_lost = 無法在這台電腦上讀取已儲存的密碼。請在
 notice.no_answer = Steam 沒能讓你進入好友的遊戲。請好友邀請你，或再試一次。
 notice.no_menu = 無法載入 SkyrimCoop 選單。請重新安裝模組。
 report.written = SkyrimCoop 錯誤回報：{file}。所在資料夾見 SkyrimCoop 選單的「關於」。
-report.after_problem = 遊戲當機或卡住了。錯誤回報：{file}。所在資料夾見 SkyrimCoop 選單的「關於」。
+report.after_problem = 遊戲當機或卡住了。請看 SkyrimCoop 選單{key}的「關於」。
 report.failed = 無法產生 SkyrimCoop 錯誤回報。原因見 SkyrimCoop.log。
 
 crime.bounty = {player} 在{place}被懸賞 {n} 金幣。

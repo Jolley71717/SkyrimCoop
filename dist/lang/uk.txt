@@ -267,7 +267,7 @@ notice.password_lost = Збережений пароль не вдається �
 notice.no_answer = Steam не впустив вас у гру друга. Попросіть запрошення або спробуйте ще раз.
 notice.no_menu = Не вдалося завантажити меню SkyrimCoop. Встановіть мод заново.
 report.written = Звіт про помилку SkyrimCoop: {file}. Папку вказано в меню SkyrimCoop, «Про мод».
-report.after_problem = Гра вилетіла або зависла. Звіт: {file}. Папку вказано в меню SkyrimCoop, «Про мод».
+report.after_problem = Гра вилетіла або зависла. Див. «Про мод» у меню SkyrimCoop{key}.
 report.failed = Не вдалося записати звіт про помилку SkyrimCoop. Причина в SkyrimCoop.log.
 
 crime.bounty = За голову гравця {player} призначено нагороду, {n} золотих ({place}).

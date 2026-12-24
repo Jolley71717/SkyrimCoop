@@ -375,7 +375,7 @@ Friends get a short notice when you have a bounty, when it is gone, and when you
 
 *How:* Skyrim's menus are Flash files in ActionScript 2, built from source by the workflows; no compiled file is committed.
 
-**Friends on the map, compass and pings.** Friends show on the world map, the local map and the compass in their colour, with their name. A key pings a spot, an enemy or an item for everyone: a tap for "look here", two for "enemy here", a hold for "going here". An arrow by a friend's name says they are above or below.
+**Friends on the map, compass and pings.** Friends show on the world map, the local map and the compass in their colour, with their name. A key pings a spot, an enemy or an item for everyone: a tap for "look here", two for "enemy here", a hold for "going here". An arrow by a friend's marker on the compass says they are above or below.
 
 *How:* the sister mod's map marks, compass and ping, carried as rules; Skyrim's map and compass are their own menus. The pings, and each other's own marker on the map (shared unless its owner turns that off), are written and not run in a game yet ([DESIGN.md](DESIGN.md#pings-and-shared-waypoints)).
 

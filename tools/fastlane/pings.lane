@@ -9,7 +9,7 @@
 # lane puts one there by the game's own functions (`pings mark`) and takes it off again, also when it fails half-way. The
 # game's autosaves off while it runs: a marker goes into a save. It ends in Esbern's vault in Riften (coc): load a save after it.
 # Gaps, to be checked by eye: the key on a keyboard, setting our own marker in the map menu itself, the names on the maps, and how it all looks:
-# each meaning's shape and color, the arrow beside a name and on the compass, an item's name on a ping at it ("loot").
+# each meaning's shape and color, the arrow right at a friend's marker on the compass, an item's name on a ping at it ("loot").
 title pings and the markers friends put on their maps are shown, and go; one from elsewhere is told, not drawn
 
 step join
@@ -85,27 +85,27 @@ set PZ 'describe 14' ' z=(-?[0-9]+)' -- our own feet
 dev markers
 wait 1
 dev markers
-expect reply 'compass (?![^|]*player $ME [^|]*(above|below))[^|]*player $ME ' -- on our level: on the compass with no arrow
+expect reply 'compass (?![^|]*player $ME [^|]*(above|below))[^|]*shown=1 [^|]*player $ME [^|]*at=[(][0-9]+,[0-9]+[)](?!off)' -- on our level: on the compass with no arrow
 tell bot:friend at $FX $FY ${PZ+70} -- a metre up: a step, not another floor
 wait 1
 dev markers
-expect reply 'compass (?![^|]*player $ME [^|]*(above|below))[^|]*player $ME ' -- no arrow
+expect reply 'compass (?![^|]*player $ME [^|]*(above|below))[^|]*shown=1 [^|]*player $ME [^|]*at=[(][0-9]+,[0-9]+[)](?!off)' -- no arrow
 tell bot:friend at $FX $FY ${PZ+210} -- three metres up
 wait 1
 dev markers
-expect reply 'compass [^|]*player $ME [^|]*above' -- the arrow up
+expect reply 'compass [^|]*shown=1 [^|]*player $ME [^|]*above arrow=[(][0-9]+,[0-9]+[)](?!off)' -- the arrow up
 tell bot:friend at $FX $FY ${PZ+140} -- two metres up: less than it comes at, more than it goes at
 wait 1
 dev markers
-expect reply 'compass [^|]*player $ME [^|]*above' -- it stays
+expect reply 'compass [^|]*shown=1 [^|]*player $ME [^|]*above arrow=[(][0-9]+,[0-9]+[)](?!off)' -- it stays
 tell bot:friend at $FX $FY ${PZ-210} -- and three down
 wait 1
 dev markers
-expect reply 'compass [^|]*player $ME [^|]*below' -- the arrow down
+expect reply 'compass [^|]*shown=1 [^|]*player $ME [^|]*below arrow=[(][0-9]+,[0-9]+[)](?!off)' -- the arrow down
 tell bot:friend at $FX $FY $FZ
 wait 1
 dev markers
-expect reply 'compass (?![^|]*player $ME [^|]*(above|below))[^|]*player $ME ' -- and none again
+expect reply 'compass (?![^|]*player $ME [^|]*(above|below))[^|]*shown=1 [^|]*player $ME [^|]*at=[(][0-9]+,[0-9]+[)](?!off)' -- and none again
 
 step our-marker
 need game
@@ -142,7 +142,7 @@ wait 1
 dev pings
 expect reply 'heard=(?!$HEARD\b)[0-9]+ .*ping player=$ME cell=00000000 world=0000003C ' -- our game has it, in our worldspace
 dev markers
-expect reply 'compass [^|]*ping:$ME x=' -- and on the compass
+expect reply 'compass [^|]*shown=1 [^|]*ping:$ME x=[^|]*? at=[(][0-9]+,[0-9]+[)](?!off)' -- and on the compass
 wait 11
 dev pings
 expect reply 'marks=0' -- over after its ten seconds
@@ -154,7 +154,7 @@ wait 1
 dev pings
 expect reply 'waypoint player=$ME cell=00000000 world=0000003C ' -- we have it
 dev markers
-expect reply 'compass [^|]*waypoint:$ME x=' -- and on the compass
+expect reply 'compass [^|]*shown=1 [^|]*waypoint:$ME x=[^|]*? at=[(][0-9]+,[0-9]+[)](?!off)' -- and on the compass
 tell bot:friend nowaypoint -- they take it off
 wait 1
 dev pings

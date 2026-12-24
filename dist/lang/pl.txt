@@ -267,7 +267,7 @@ notice.password_lost = Zapisanego hasła nie da się odczytać na tym komputerze
 notice.no_answer = Steam nie wpuścił cię do gry znajomego. Poproś o zaproszenie albo spróbuj ponownie.
 notice.no_menu = Nie udało się wczytać menu SkyrimCoop. Zainstaluj moda ponownie.
 report.written = Zgłoszenie błędu SkyrimCoop: {file}. Folder: menu SkyrimCoop, „O modzie”.
-report.after_problem = Awaria lub zawieszenie gry. Zgłoszenie: {file}. Folder: menu SkyrimCoop, „O modzie”.
+report.after_problem = Awaria lub zawieszenie gry. Zobacz „O modzie” w menu SkyrimCoop{key}.
 report.failed = Nie udało się zapisać zgłoszenia błędu SkyrimCoop. Powód jest w SkyrimCoop.log.
 
 crime.bounty = Za głowę gracza {player} wyznaczono {n} sztuk złota ({place}).

@@ -10,7 +10,7 @@
 #include <random>
 #include <vector>
 
-// The ping key by touch and the arrow by a name (src/game/PingGestures.h), shared by both sister projects: nothing of
+// The ping key by touch and the arrow by a friend's mark (src/game/PingGestures.h), shared by both sister projects: nothing of
 // either game is used here.
 
 using namespace std::chrono_literals;

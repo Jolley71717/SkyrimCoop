@@ -290,7 +290,7 @@ namespace Text
 		{ "notice.no_answer", "Steam did not let you into your friend's game. Ask for an invite, or try again." },
 		{ "notice.no_menu", "The SkyrimCoop menu could not be loaded. Install the mod again." },
 		{ "report.written", "SkyrimCoop bug report written: {file}. Folder: see \"About\" in the SkyrimCoop menu." },
-		{ "report.after_problem", "The game crashed or froze. Report: {file}. Folder: \"About\" in the SkyrimCoop menu." },
+		{ "report.after_problem", "The game crashed or froze. See \"About\" in the SkyrimCoop menu{key}." },  // {key}: " (F1)", or nothing with no key set. Short: the HUD's one line shrinks a longer one
 		{ "report.failed", "The SkyrimCoop bug report could not be written. SkyrimCoop.log says why." },
 
 		// --- A player brought down and helped up (src/game/Downed.cpp), on the screen's top left ---

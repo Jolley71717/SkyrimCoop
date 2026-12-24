@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <optional>
 
-// The ping key by touch, and the arrow by a name: which meaning a tap, a double tap and a hold have, what our own game
+// The ping key by touch, and the arrow by a friend's mark: which meaning a tap, a double tap and a hold have, what our own game
 // says and shows for each, and when a friend counts as above or below. No game, no protocol and no units of either in
 // it, so that both sister projects use the same file: what differs between them is in Rules, distances are metres.
 // tests/PingGestureTests.cpp.
