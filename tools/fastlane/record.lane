@@ -18,12 +18,17 @@ step alone-doors
 need game
 dev session leave -- alone: nothing below comes from a session
 dev console player.setav health 10000 -- set-up: no trap kills our player
+dev console set gamehour to 12 -- set-up: nobody is getting up or going to bed
 dev console coc RiverwoodSleepingGiantInn -- set-up: an inn with doors that lead nowhere else
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
 wait 5
 dev record
 expect reply '^hooked=1 host=0 ' -- the game's cell resets are seen
+dev console 000E3A79.setopenstate 0 -- set-up: somebody who lives there may have opened it since we came
+dev console 000E3A7A.setopenstate 0
+dev console 000E3A7B.setopenstate 0
+wait 4
 set DOOR 'refs near 3000 door' 'ref=(000E3A79) kind=door open=0 locked=0 [^|]*loaded=1' -- a closed door, the one of the three plain ones that is always in memory
 dev console $DOOR.setopenstate 1 -- opened, alone
 wait 5
@@ -206,6 +211,9 @@ expect reply '^kept=none' -- that session's word is not told in the next one
 
 step friends-word
 need game
+dev console 000E3A7A.setopenstate 0 -- set-up: shut, whoever went through
+dev console 000E3A7B.setopenstate 0
+wait 4
 set BARRED 'refs near 3000 door' 'ref=((?!$LOCKED)000E3A7[AB]) kind=door open=0 locked=0 [^|]*loaded=1' -- the third door of the inn, not always in memory either
 dev console $BARRED.lock 50
 wait 5
