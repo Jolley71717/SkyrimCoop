@@ -112,6 +112,7 @@ tell bot:friend blows 20 20
 tell bot:friend rules on 45 0
 wait until game 'HostRules: friendlyFire=1 downSeconds=45 difficulty=0 ' 5
 wait 3 -- the flames are out, and the friend's hands done with the bow
+place 14 41984 512 -4300 0 -- set-up: our player back in reach: the blows and arrows before pushed them a step or two back
 dev console player.restoreav health 1000
 tell bot:friend swing
 wait 2
@@ -141,6 +142,7 @@ set FOL 'describe name:lydia' 'id=(FF[0-9A-F]{6})'
 dev console $FOL.setplayerteammate 1
 dev console $FOL.setrestrained 1 -- she stays where she is put
 dev console $FOL.setav healrate 0
+place 14 41984 512 -4300 0 -- set-up: our player back in place, so that what is put beside them is in the friend's reach
 dev console $FOL.moveto player 250 0 0
 wait 3
 dev allies
@@ -184,6 +186,7 @@ expect reply ' here=1 out=' -- and the game itself made the familiar. Red: none 
 set SUM 'allies' 'ours=(?:$FOL,)?((?!$FOL)[0-9A-F]{8})' -- our summon, as our game has it
 dev console $SUM.setrestrained 1
 dev console $SUM.setav healrate 0
+place 14 41984 512 -4300 0
 dev console $SUM.moveto player -250 0 0
 wait 2
 set WELL2 'describe $SUM' ' health=([0-9.]+)'
