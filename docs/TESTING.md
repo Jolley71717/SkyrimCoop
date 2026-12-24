@@ -106,7 +106,7 @@ Copy `tools/fastlane/template.lane` (in SkyrimCoop) whole, then change every par
 - `scene:` lines stand right before the action they serve, and again after anything that can move somebody. In the step named `setup` a failure ends the lane as STOPPED (exit 4). In other steps a failed `expect` counts as FAIL today; *planned:* the labels decide in every step, as the next two points say.
 - `happened:` stands before `check:`. "Took nothing" means nothing until the same blow took something, before **and after** it: end the step with that control, everybody still in place. An aimed cast or shot needs a line of its own that it hit: that it was cast or loosed says nothing about where it went.
 - An unmet `scene:` is STOPPED (in a rig plan: RIG): the scene's fault, no verdict. Mend it or take it out. Play it once more only when it is the only proof of something the release promises.
-- NOT JUDGED is something else: the save is not one for this lane (exit 2), or the game did not say that it leaves Steam and achievements alone (exit 4). Nothing was judged there either.
+- NOT JUDGED is something else: for example, the save is not one for this lane (exit 2), or the game did not say that it leaves Steam and achievements alone (exit 4). Nothing was judged there either.
 - An unmet `happened:` is **no verdict, cause unknown**. If the scene held and the action was sent, the mod is a suspect. Explain it before the test is played again.
 - Engine trace: put it on the functions named under ENGINE, clear it before the action, read it after. It proves that a function ran, how often and on which thread. It does not prove that the result was right or what the player saw. F4Multiplayer has it (`enginetrace`, `docs/ENGINE-TRACE.md`). In SkyrimCoop it is *not available yet*; use `describe` and the mod's counters.
 
@@ -201,7 +201,7 @@ F4Multiplayer's rig runs show the same: after ordinary checks, a set-up that cou
 2. In a lane or plan all nine parts are filled in, and ENGINE says where it was read or seen.
 3. The reader accepts it: `fastlane.ps1 <lane> -Check` or `runplan.sh --check <plan>`.
 4. Every awaited word and field was found in the source of the build under test, and is written at that very point.
-5. In a lane or plan, a `happened:` line stands before every `check:`, and every "none" has its proof.
+5. In a lane or plan, a `happened:` line stands before every `check:` (for "took nothing", the control after it in the same step), and every "none" has its proof.
 6. Everybody who matters is alive, loaded and read back in place in the step that judges.
 7. No wait ends before the friend's script gets there, and no friend outlives the end.
 8. BREAK, where one is asked for, is answered in one of the cheap ways, or the change says why that is not possible.
