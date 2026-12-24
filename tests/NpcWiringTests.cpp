@@ -103,6 +103,24 @@ TEST("npc wiring: the game's side asks the rules of a friend's NPC whose own is 
 	}
 }
 
+TEST("pair wiring: a stand-in and a copy a kill move had are handed back where it left them, not put in place")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
+	const auto friends = Body(read("RemotePlayers.cpp"), "void UpdateHook(");
+	CHECK(friends.contains("if(Pairs::Held(a_this)){handBack.Held();}"));
+	CHECK(friends.contains("handBack=remote.handBack;"));
+	CHECK(friends.contains("player->second.handBack=handBack;"));
+	CHECK(friends.contains("ActorEngine::Move(a_this,{at,velocity,heading,height}"));
+	CHECK(friends.contains("a_this->SetPosition({at.x,at.y,at.z},true);ActorEngine::NotePlaced(a_this);a_this->SetHeading(heading);"));
+	const auto copies = Body(read("NpcSync.cpp"), "bool UpdateCopy(");
+	CHECK(copies.contains("if(Pairs::Held(a_actor)){it->second.handBack.Held();}"));
+	CHECK(copies.contains("place=copy.handBack.Next("));
+	CHECK(copies.contains("a_actor->SetPosition({sample->state.x+place.off.x,sample->state.y+place.off.y,sample->state.z+place.off.z},true);"));
+	CHECK(copies.contains("a_actor->SetHeading(heading);"));
+}
+
 TEST("npc wiring: a player who left takes what was on their spawns' minds along")
 {
 	const auto root = SourceTree::Root();

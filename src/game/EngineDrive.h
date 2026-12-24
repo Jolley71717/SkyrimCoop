@@ -150,6 +150,63 @@ namespace EngineDrive
 		return !a_inAir && ((a_velocity.LengthXY() < STANDING && off.Length() > ASIDE_OFF) || std::abs(off.z) > ASIDE_OFF);
 	}
 
+	// A body the engine's pairing had (a kill move, a feeding: Pairs.h), handed back to the states that place it. The engine
+	// ends a pair where its two halves left them and places nobody (+54F110, ID 32797; SE +4EC870: PairEnd to both, their collision and
+	// their fall as before), and its friend's game left them a little elsewhere: 0 to 90 u was measured, and all of it went in
+	// one frame. So what the body is off its place at that moment is kept on top of the place, and goes to none in a short while.
+	class HandBack
+	{
+	public:
+		static constexpr float FARTHEST = 128.0f;  // u: further off across the ground than this it is put in place at once (Tuning::snapXY)
+		static constexpr float HIGHEST = 40.0f;    // u: ... or up or down (another floor: ASIDE_OFF)
+		static constexpr float SPEED = 200.0f;     // u/s, on the whole way
+		static constexpr float TURN_SPEED = 2.0f * std::numbers::pi_v<float>;  // radians a second
+		static constexpr float SHORTEST = 0.15f;   // s
+		static constexpr float LONGEST = 0.65f;
+
+		struct Shift
+		{
+			Vec   off;          // on top of its place
+			float turn = 0.0f;  // on top of its heading
+		};
+
+		// Each frame the pairing has it.
+		void Held()
+		{
+			held = true;
+			lasts = 0.0f;
+		}
+
+		// Each frame it is placed or moved by its states: where from, on top of them.
+		[[nodiscard]] Shift Next(const Vec& a_found, float a_heading, const Vec& a_place, float a_placeHeading, Clock::time_point a_now)
+		{
+			if (held) {
+				held = false;
+				from = { a_found - a_place, TurnBy(a_placeHeading, a_heading) };
+				if (from.off.IsFinite() && from.off.LengthXY() <= FARTHEST && std::abs(from.off.z) <= HIGHEST) {
+					since = a_now;
+					lasts = std::clamp((std::max)(from.off.Length() / SPEED, std::abs(from.turn) / TURN_SPEED), SHORTEST, LONGEST);
+				}
+			}
+			if (lasts <= 0.0f) {
+				return {};
+			}
+			const float t = std::chrono::duration<float>(a_now - since).count() / lasts;
+			if (!(t < 1.0f)) {
+				lasts = 0.0f;
+				return {};
+			}
+			const float left = 1.0f - t * t * (3.0f - 2.0f * t);  // slow at both ends
+			return { from.off * left, from.turn * left };
+		}
+
+	private:
+		Shift             from;
+		Clock::time_point since{};
+		float             lasts = 0.0f;  // s; 0: nothing to give back
+		bool              held = false;
+	};
+
 	// Its friend's height, as far as it can be judged by it.
 	enum class Height : std::uint8_t
 	{

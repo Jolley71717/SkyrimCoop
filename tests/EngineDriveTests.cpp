@@ -185,6 +185,80 @@ TEST("engine drive: the step is told how fast and which way its friend goes, fro
 	CHECK(still.direction == 0.0f);
 }
 
+TEST("engine drive: a body a kill move left off its place goes there in a short while, slow at both ends, never in one frame")
+{
+	using namespace std::chrono_literals;
+	// 62 u and a quarter turn off: what a run between two games had, all of it in one frame.
+	constexpr float       QUARTER = std::numbers::pi_v<float> / 2.0f;
+	const Vec             place{ 100, 200, 10 };
+	EngineDrive::HandBack back;
+	back.Held();
+	Vec   at{ 162, 200, 14 };
+	float heading = 6.2f + QUARTER;  // past the full circle: the short way round
+	float most = 0.0f;
+	float mostTurn = 0.0f;
+	int   frames = 0;
+	for (int i = 0; i < 60; ++i) {
+		const auto  shift = back.Next(at, heading, place, 6.2f, T0 + i * 16ms);
+		const Vec   next = place + shift.off;
+		const float turned = 6.2f + shift.turn;
+		if (i == 0) {
+			CHECK((next - at).Length() < 0.01f);  // the first frame leaves it where it is
+			CHECK(std::abs(EngineDrive::TurnBy(turned, heading)) < 0.001f);
+		}
+		most = (std::max)(most, (next - at).Length());
+		mostTurn = (std::max)(mostTurn, std::abs(EngineDrive::TurnBy(heading, turned)));
+		frames += (next - place).Length() > 0.0f ? 1 : 0;
+		at = next;
+		heading = turned;
+	}
+	CHECK(most < 6.0f);
+	CHECK(mostTurn < 0.2f);
+	CHECK(frames >= 10 && frames <= 25);
+	CHECK((at - place).Length() == 0.0f);
+	CHECK(heading == 6.2f);
+}
+
+TEST("engine drive: a body a kill move left goes along with a friend who walks on, and is on their path at the end")
+{
+	using namespace std::chrono_literals;
+	EngineDrive::HandBack back;
+	back.Held();
+	Vec at{ 0, 80, 0 };
+	for (int i = 0; i < 60; ++i) {
+		const Vec place{ 0, 2.5f * static_cast<float>(i), 0 };  // 156 u a second, past where the move left it
+		const Vec next = place + back.Next(at, 0.0f, place, 0.0f, T0 + i * 16ms).off;
+		CHECK((next - at).Length() < 8.0f);
+		at = next;
+	}
+	CHECK(at.y == 2.5f * 59.0f);
+}
+
+TEST("engine drive: what no kill move left, and what one left too far off, is put in place at once")
+{
+	using namespace std::chrono_literals;
+	const auto first = [](const Vec& a_found, bool a_held) {
+		EngineDrive::HandBack back;
+		if (a_held) {
+			back.Held();
+		}
+		return back.Next(a_found, 1.0f, {}, 0.0f, T0);
+	};
+	CHECK(first({ 60, 0, 0 }, true).off.x == 60.0f);
+	CHECK(first({ 60, 0, 0 }, false).off.x == 0.0f);
+	CHECK(first({ 60, 0, 0 }, false).turn == 0.0f);
+	CHECK(first({ 200, 0, 0 }, true).off.x == 0.0f);
+	CHECK(first({ 60, 0, 100 }, true).off.x == 0.0f);  // another floor
+	CHECK(first({ NAN, 0, 0 }, true).off.x == 0.0f);
+	CHECK(first({ 200, 0, 0 }, true).turn == 0.0f);
+	// Taken by another move before it was there: from where that one leaves it.
+	EngineDrive::HandBack back;
+	back.Held();
+	(void)back.Next({ 60, 0, 0 }, 0.0f, {}, 0.0f, T0);
+	back.Held();
+	CHECK(back.Next({ 0, 50, 0 }, 0.0f, {}, 0.0f, T0 + 100ms).off.y == 50.0f);
+}
+
 TEST("engine drive: a body put on its path in the air falls for as long as it falls, below the sea's height too")
 {
 	// The engine's own rule: its in-air state (+10C7CC0) notes a start only when it is higher than the one it has, and the

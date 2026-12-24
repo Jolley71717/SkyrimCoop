@@ -80,8 +80,6 @@ namespace ActorEngine
 			return start(way(0));
 		}
 
-		Vec ToVec(const RE::NiPoint3& a_point) { return { a_point.x, a_point.y, a_point.z }; }
-
 		// The end of a character's move: Actor::Move (+689370) hands its controller's new place to the actor's sink of
 		// bhkCharacterMoveFinishEvent (+6B21B0, ID 37998; SE +60B620, ID 36973; the vtable's slot 1). The game's own places the
 		// reference, and after a landing (the controller's kHitDamage, set by its in-air state's update, +10C7CC0) works out

@@ -197,6 +197,7 @@ namespace RemotePlayers
 			bool          hasDrawn = false;
 			Stride            stride;  // main thread
 			ActorEngine::Body body;  // the update hook's alone: how the engine last moved the stand-in (ActorEngine.h)
+			EngineDrive::HandBack handBack;  // the same: how far a pair's end left it off its place
 			Gait::StuckWatch  stuck;  // under lock
 			bool              heldByAnimation = false;  // its graph's bAnimationDriven as last read (under lock)
 			std::string       lastEvent;                // the last event its graph was sent, "-" before it if turned away (under lock)
@@ -1852,6 +1853,7 @@ namespace RemotePlayers
 			std::optional<StateBuffer::Sampled> sample;
 			EngineDrive::Vec                    velocity;  // its path's
 			ActorEngine::Body                   body;
+			EngineDrive::HandBack               handBack;
 			WaterRules::SwimTold                swimTold;
 			Gait::Step                          step;
 			bool                                ours = false;
@@ -1880,6 +1882,7 @@ namespace RemotePlayers
 							const auto way = remote.buffer.PathVelocity(Clock::now());
 							velocity = { way[0], way[1], way[2] };
 							body = remote.body;
+							handBack = remote.handBack;
 							swimTold = remote.swimTold;
 							// How fast it goes up from here on, not up to here: its jump starts as its friend's does on the path it is
 							// drawn along, not once they are off the ground (the states ahead are here already: Delay).
@@ -1929,6 +1932,14 @@ namespace RemotePlayers
 			if (sample) {
 				const auto& to = sample->state;
 				ActorEngine::NoteHeight(a_this, 0);
+				// Out of a pair (a kill move) it goes to its friend's place in a short while, not in one frame.
+				if (Pairs::Held(a_this)) {
+					handBack.Held();
+				}
+				const auto place = seated ? EngineDrive::HandBack::Shift{} :
+				                            handBack.Next(ActorEngine::ToVec(a_this->GetPosition()), a_this->GetAngleZ(), { to.x, to.y, to.z }, to.heading, Clock::now());
+				const EngineDrive::Vec at{ to.x + place.off.x, to.y + place.off.y, to.z + place.off.z };
+				const float            heading = to.heading + place.turn;
 				doing = DoingOf(a_this, to, seated, actedAt);
 				// On its feet and in the air the engine's own movement step carries it there (ActorEngine.h). In water it is
 				// placed, as it is whenever the engine can't. Seated, the engine's furniture or saddle has it: neither.
@@ -1937,16 +1948,17 @@ namespace RemotePlayers
 					ActorEngine::Release(a_this, body);
 				}
 				const auto height = (to.flags & Protocol::kJumping) == 0 ? EngineDrive::Height::kGround : sample->held ? EngineDrive::Height::kHeld : EngineDrive::Height::kAir;
-				if (!seated && (!walks || !ActorEngine::Move(a_this, { { to.x, to.y, to.z }, velocity, to.heading, height }, to.cell ? to.cell : to.worldspace, body))) {
-					a_this->SetPosition({ to.x, to.y, to.z }, true);
+				if (!seated && (!walks || !ActorEngine::Move(a_this, { at, velocity, heading, height }, to.cell ? to.cell : to.worldspace, body))) {
+					a_this->SetPosition({ at.x, at.y, at.z }, true);  // engine-direct: where the engine's step can't have it (water); the game's own placing, +6770A0
 					ActorEngine::NotePlaced(a_this);
-					a_this->SetHeading(to.heading);
+					a_this->SetHeading(heading);
 				}
 				ActorEngine::NoteHeight(a_this, 1);
 				{
 					std::scoped_lock l{ lock };
 					if (const auto player = players.find(playerId); player != players.end() && player->second.standInId == a_this->GetFormID()) {
 						player->second.body = body;
+						player->second.handBack = handBack;
 					}
 				}
 				bool again = false;
