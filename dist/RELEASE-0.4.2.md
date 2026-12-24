@@ -70,14 +70,14 @@ Known issues:
 - The mod is made and tested on Skyrim Special Edition 1.7.104 (the current Steam version). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there.
 - Skyrim VR and the GOG and Microsoft Store versions are not supported.
 
-How it was tested: on Skyrim Special Edition 1.7.104. How the features of 0.4.0 and the fixes of 0.4.1 were tested is in the notes of [0.4.0](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.4.0) and [0.4.1](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.4.1). The automatic tests all pass. This was also tried in the real game, with one game and scripted friends:
+How it was tested: on Skyrim Special Edition 1.7.104. How the features of 0.4.0 and the fixes of 0.4.1 were tested is in the notes of [0.4.0](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.4.0) and [0.4.1](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.4.1). The automatic tests all pass. This was also tried in one real game, with scripted friends where friends were needed:
 
 - Tattoos: one picture on a friend's body. It was there when the friend arrived, after their body was built again, after a save, after our player left and came back, and after a load.
 - Dead bodies: they stayed where they were while we looked. Once we looked away, they came to rest where the friend's lay, with their dagger, axe or bow. One was not moved to a place under the ground, and was moved later, when the friend's lay where it could be searched. A dagger whose place the friend's game didn't say stayed where it fell and could be taken once. One of the bodies had a part come to rest a little further off than our test allowed (24 units, about a third of a metre). Most likely a limb settled, but we don't know for certain.
+- The marked row: a duel request ran out twice while the player's page was open. With the mark on No, it went to Back, an Enter right then did nothing, and half a second later Enter worked again. With the mark on Remove, it stayed on Remove. The friend stayed in the game, and nobody was banned.
+- The two menu pages were looked at in English and German, and the two bug report messages in English, German and Spanish. All of them were whole and readable.
 
-The two menu pages were looked at in the game in English and German.
-
-Not seen in a game yet: the marked row, double clicks in the menu, the new bug report messages, and the "You" and a notice that follow the language. They rest on automatic tests, and the new messages in other languages haven't been read by native speakers.
+Not seen in a game yet: double clicks in the menu, mouse clicks right after a page has changed, and the "You" and a notice that follow the language. They rest on automatic tests. The new messages in other languages haven't been read by native speakers.
 
 Neither tattoos nor dead bodies were tried between two real games. Also not tried in a game:
 
