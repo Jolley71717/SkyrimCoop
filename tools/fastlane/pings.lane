@@ -14,13 +14,14 @@ title pings and the markers friends put on their maps are shown, and go; one fro
 
 step join
 need game
-set PATH 'ground 250,0 250,1' 'path=([-0-9,;]+)' -- where the friend stands
+set PATH 'ground 150,0 150,1' 'path=([-0-9,;]+)' -- where the friend stands: the crosshair takes nobody at 250 units
 bot friend --path $PATH --seconds 240 --live 1 -- does what the steps tell them to
 wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
 log ME bot:friend 'welcomed as player ([0-9]+)' -- its number
 wait until game 'Players: player $ME.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
 set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
 expect engine $COPY 3d == 1 8 -- drawn
+expect bot:friend has 'ping words: passed on here' -- the server tells each game as it joins, ours as well, that a ping's meaning goes along
 
 step us-to-friend
 need game
@@ -28,7 +29,6 @@ aim $COPY -- our player looks at the friend
 dev 'pings press'
 expect reply 'ping pressed' -- as the key does
 wait until bot:friend 'ping from player [0-9]+: player $ME ' 5 -- the friend's game hears that it is they who are pointed out
-expect bot:friend has 'ping words: passed on here' -- and was told, as ours was, that a ping's meaning goes along
 dev pings
 expect reply ' words=1 .*ping player=[0-9]+ .* means=look' -- a tap: look here
 
