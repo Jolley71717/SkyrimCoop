@@ -1,0 +1,58 @@
+# The lane template of docs/TESTING.md: copy it whole, then change every part. Read by the runner (-Check), never played as it stands.
+#
+# CLAIM    A friend's blow takes health from our player when the host allows it, and nothing when they do not.
+# COVERS   The host's rule on friendly fire, and the hook that lets a stand-in's blow through.
+# ENGINE   <read or seen where: a stand-in's swing goes through the engine's own hit>. `health` and `life` are its values.
+# SCENE    Level ground, nobody near. Our player at a fixed place, alive, 1000 health, no armor. The friend a step north,
+#          facing them, sword drawn. Nobody is held: both are read back right before the blow.
+# HAPPENED `standInBlows` goes up. It counts only blows let through, so step `off` leans on the same blow in step `allowed`.
+# ELSE     An enemy, a fall or a poison also takes health. A blow that never came also takes none.
+# BREAK    <the release that still had the fault; or the unit test's planted fault, and how step `off`'s check was seen to say no>
+# BACK     Our player is left without armor. Nothing is saved; load a save afterwards.
+title a friend's blow follows the host's rule
+server --host-identity B075
+step setup
+need game
+dev console cow Tamriel 10 0 -- scene: level ground
+wait 5
+expect engine 14 3d == 1 60 -- scene: our player is drawn
+place 14 41984 512 -4300 0 -- scene: our player, facing north
+expect engine 14 life == 0 -- scene: alive
+bot friend --identity B075 --live 1 --cell 0 --worldspace 0000003C --x 41984 --y 612 --z -4300 --face 180 --draw 1 --radius 0 --seconds 200
+wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- scene: the friend is in
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- scene: their stand-in is made
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY 3d == 1 10 -- scene: and drawn
+dev console player.unequipall
+dev console player.setav healrate 0
+dev console player.setav health 1000
+step allowed
+need game
+tell bot:friend rules on 45 2
+wait until game 'HostRules: friendlyFire=1 downSeconds=45 difficulty=2 ' 5 -- scene: our game has the rule
+tell bot:friend blows 20 20
+dev console player.restoreav health 1000
+expect engine 14 health >= 999 5 -- scene: whole
+placed 14 41984 512 -4300 0 -- scene: our player still there
+placed $COPY 41984 612 -4300 180 -- scene: the friend a step off, facing them
+set BLOWS 'playerhits' 'standInBlows=([0-9]+)'
+tell bot:friend swing
+wait 2
+dev playerhits
+expect reply 'standInBlows=(?!$BLOWS )[0-9]+ ' -- happened: the blow came
+expect engine 14 health <= 981 -- check: it took health
+expect engine 14 health >= 979 -- check: 20, as the friend's game says
+step off
+need game
+tell bot:friend rules off 45 2
+wait until game 'HostRules: friendlyFire=0 downSeconds=45 difficulty=2 ' 5 -- scene: our game has the rule
+dev console player.restoreav health 1000
+expect engine 14 health >= 999 5 -- scene: whole again
+placed 14 41984 512 -4300 0 -- scene: our player still there
+placed $COPY 41984 612 -4300 180 -- scene: the friend as before
+tell bot:friend swing
+wait 2
+expect engine 14 health >= 999 -- check: the same blow from the same place took nothing
+step cleanup
+tell bot:friend quit
+expect exit bot:friend 0

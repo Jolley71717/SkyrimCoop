@@ -53,6 +53,8 @@ Before a candidate is promoted:
    - something new: one test in the real game;
    - code that can lose items, harm a save, crash the game or leave a player stuck: proven once.
 
+   [TESTING.md](TESTING.md) has the whole table: which test for which change.
+
    A check that passed is not repeated on a later build, unless the code it covers has changed since. More than this, or less, only with the maintainer's yes.
 3. No new crash during those tests.
 4. No plugin log from these sessions holds a name, an account id or an address: the same scan the git hooks run over commits, run over the logs.

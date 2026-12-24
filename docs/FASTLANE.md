@@ -11,6 +11,9 @@ purpose so a lane reads in either project. Its directives, the step window and t
 F4Multiplayer's `docs/FASTLANE.md`; the runner here (`tools/fastlane/fastlane.ps1`) is a port of its runner. This page
 says what is Skyrim's.
 
+Which test a change needs, and the template a new lane starts from (`tools/fastlane/template.lane`), are in
+[TESTING.md](TESTING.md).
+
 ```
 tools\fastlane\fastlane.ps1 smoke                 # tools\fastlane\smoke.lane
 tools\fastlane\fastlane.ps1 path\to\other.lane    # a scenario by its path
@@ -56,7 +59,7 @@ player's place is Riverwood's bridge in Tamriel.
 Exit code: 0 every check passed (with `-NoGame`, but for the game's own), 1 a FAIL, 2 the lane did not run, checked
 nothing or met a save it can't be played on (NOT JUDGED), 3 no FAIL but checks were SKIPped for want of a game. A 3 is no pass. 4: the lane
 stopped half-way (STOPPED) because its scene was gone: our player died, the game loaded a save the lane did not ask for, the
-set-up was not there, or the lane itself is at fault (a bot at a place our player has left, a `moveto` to nothing). Also 4: the game did not say that it leaves Steam alone and keeps achievements from the user (above). A 4 is no verdict: the lane is played again. A game that is gone or no longer answers is a FAIL (1) in every
+set-up was not there, or the lane itself is at fault (a bot at a place our player has left, a `moveto` to nothing). Also 4: the game did not say that it leaves Steam alone and keeps achievements from the user (above). A 4 is no verdict: the scene is mended first, then the lane is played once more. A game that is gone or no longer answers is a FAIL (1) in every
 step, a set-up too.
 
 ## Checks that cannot pass on nothing
@@ -245,6 +248,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 
 | Lane | Where to stand | What it checks |
 |---|---|---|
+| `template` | not to be played | the shape every new lane starts from ([TESTING.md](TESTING.md)) |
 | `smoke` | anywhere | the bot, the server and the game see each other join and leave; the stand-in drawn |
 | `walk` | anywhere outdoors: it goes to cell Tamriel 10,0, clear of solid things for 3500 units north and 1800 east | walk, run, strafe (`--face`), sprint and sneak: `driver=engine`, `expect smooth` |
 | `slope` | anywhere outdoors: it goes to a 24 degree slope (cell Tamriel 10,-1) | a friend walking up it, facing ahead and strafing: the copy keeps up (`pathOff`) |

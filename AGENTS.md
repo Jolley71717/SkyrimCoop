@@ -47,7 +47,7 @@ and ask.
 
 - A GitHub pre-release `vX.Y.Z-rcN` first, then the gate and the soak docs/RELEASING.md sets for that rc's zip (the
   zip's DLL, not a rebuild), then `tools/promote.ps1 -Rc vX.Y.Z-rcN`. Never publish a release whose rc hasn't passed
-  what docs/RELEASING.md sets for it (the gate, and the soak for a minor or major version).
+  what docs/RELEASING.md sets for it (the gate and one soak).
 - Release notes go to the maintainer before anything is published. Notes are for players: no issue-tracker ids or
   internal tooling.
 - Nexus uploads only through `gh workflow run nexus-upload.yml -f tag=vX.Y.Z`, never by hand, and only when the
@@ -80,10 +80,14 @@ and ask.
 
 ### Checks that can fail
 
+- docs/TESTING.md says which test a change needs, holds the templates, and lists what a test must show before it may take
+  game time. Read it before writing or running one.
 - Before every push of C++: `tools/check-compile.ps1`. It compiles the changed files alone, in seconds, no build.
 - No scripted edit of code (sed, a replace over files) is committed without reading the diff it made.
 - A new check, in a unit test, a lane, a rig step or a script, is shown failing before it counts: on the code before the
   fix, or on a fault put in for it. The commit says which. A check nobody has seen fail is "not proven" in the report.
+  docs/TESTING.md, shared with the sister project, asks less (a unit test needs a planted fault only where a hole does
+  harm). Here this point holds, for unit tests too.
 - "Nothing bad" needs a proof first: that the thing happened, in the same step, by a check that passed. Nothing read is
   a FAIL, never "none". The lane runner refuses such a check, the rig's `expect_zero`, `expect_none_of` and
   `expect_log_none` fail it, a unit test that reaches no CHECK fails, and `tools/lint-checks.sh` looks for the rest
