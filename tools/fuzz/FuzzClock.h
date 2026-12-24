@@ -33,11 +33,13 @@
 #include <optional>
 #include <random>
 #include <ranges>
+#include <semaphore>
 #include <set>
 #include <shared_mutex>
 #include <span>
 #include <sstream>
 #include <stdexcept>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <thread>

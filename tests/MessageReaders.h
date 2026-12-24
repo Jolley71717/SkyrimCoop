@@ -1,8 +1,8 @@
 #pragma once
 
 // What a game does with a message another player's game had a hand in, as far as that runs without the game: the edge that
-// numbers its forms (FormTranslate.h), and the rules that take what a decoder let through. Read() puts one packet through
-// all of it, for the hostile tests (HostileTests.cpp) and the fuzzers (tools/fuzz): whatever a packet holds, none of this
+// numbers its forms (FormTranslate.h), and many of the rules that take what a decoder let through. Read() puts one packet
+// through them, for the hostile tests (HostileTests.cpp) and the fuzzers (tools/fuzz): whatever a packet holds, none of this
 // may crash, hang or read past what is there. A rule that begins to read a message belongs in here.
 
 #include "BodyShapes.h"
@@ -14,18 +14,26 @@
 #include "game/BodyRules.h"
 #include "game/ClockRules.h"
 #include "game/DragonRules.h"
+#include "game/DropRules.h"
 #include "game/DuelRules.h"
 #include "game/FaceRules.h"
+#include "game/KnockRules.h"
 #include "game/LootRules.h"
 #include "game/MindRules.h"
+#include "game/NpcRules.h"
 #include "game/ObjectRules.h"
 #include "game/OldWords.h"
+#include "game/PairRules.h"
 #include "game/PingRules.h"
 #include "game/PlanRules.h"
 #include "game/ReactionRules.h"
+#include "game/RideRules.h"
+#include "game/RollRules.h"
 #include "game/ShotRules.h"
+#include "game/SitRules.h"
 #include "game/StateBuffer.h"
 #include "game/TravelRules.h"
+#include "game/UseRules.h"
 #include "net/ModDiff.h"
 
 #include <chrono>
@@ -110,7 +118,7 @@ namespace MessageReaders
 		static_cast<void>(FaceRules::Laid(layers, a_face.paints));
 	}
 
-	// Every rule that takes the message a_data is, if its decoder lets it through. What is wrong, or empty.
+	// The rules that take the message a_data is, if its decoder lets it through. What is wrong, or empty.
 	[[nodiscard]] inline std::string Rules(Data a_data)
 	{
 		using namespace std::chrono_literals;
@@ -352,6 +360,130 @@ namespace MessageReaders
 			if (const auto msg = Protocol::DecodeWaypoint(a_data)) {
 				PingRules::Waypoints points;
 				points.Hear(*msg, 1);
+			}
+			break;
+		case MT::kKnocks:
+			if (const auto msg = Protocol::DecodeKnocks(a_data)) {
+				KnockRules::Inbox inbox;
+				KnockRules::Asked asked;
+				for (const auto& knock : msg->knocks) {
+					inbox.Push(knock, 2, std::nullopt, now);
+					inbox.Push(knock, 3, now + 1h, now);
+					static_cast<void>(asked.Ask(knock.actor.npc, 2, now));
+					static_cast<void>(KnockRules::AskUpOf(knock, 1));
+					static_cast<void>(asked.Up(knock.actor.npc, 2));
+				}
+				static_cast<void>(inbox.Take(now));
+				static_cast<void>(inbox.Take(now + 2h));
+			}
+			break;
+		case MT::kRemoteUseEffects:
+			if (const auto msg = Protocol::DecodeUseEffects(a_data)) {
+				UseRules::Mirror mirror;
+				mirror.Heard(*msg, now);  // of a use not heard of, and then of one that was
+				mirror.UseHeard(msg->playerId, msg->seq, now, true);
+				mirror.Heard(*msg, now + 1s);
+				for (const auto& effect : msg->effects) {
+					static_cast<void>(mirror.Own(effect.ref, effect.event, now + 1s));
+				}
+				static_cast<void>(mirror.Due(now + 2s));
+				static_cast<void>(mirror.Due(now + 2h));
+				static_cast<void>(mirror.TakeMatched());
+			}
+			break;
+		case MT::kUseMarks:
+		case MT::kPieceMarks:
+			if (const auto msg = Protocol::DecodeUseMarks(a_data)) {
+				UseRules::PieceWatch pieces;
+				pieces.Begin();
+				for (const auto& mark : msg->marks) {
+					static_cast<void>(pieces.Read(mark.ref, true, mark.on, now));
+					pieces.Made(mark, now);
+				}
+				pieces.End();
+			}
+			break;
+		case MT::kSits:
+			if (const auto msg = Protocol::DecodeSits(a_data)) {
+				for (const auto& sit : msg->sits) {
+					const SitRules::Candidate near[]{ { sit.furniture, sit.base, sit.x, sit.y, sit.z, false }, { 0x0001F00D, sit.base, 1000.0f, -2000.0f, 100.0f, true } };
+					static_cast<void>(SitRules::Pick(sit, near));
+				}
+			}
+			break;
+		case MT::kRides:
+			if (const auto msg = Protocol::DecodeRides(a_data)) {
+				for (const auto& ride : msg->rides) {
+					static_cast<void>(RideRules::Believed(ride, msg->sender, 2));
+				}
+			}
+			break;
+		case MT::kPairs:
+			if (const auto msg = Protocol::DecodePairs(a_data)) {
+				PairRules::Inbox  inbox;
+				PairRules::Outbox outbox;
+				for (const auto& pair : msg->pairs) {
+					inbox.Push(pair, 2, now + 1h, now);
+					static_cast<void>(outbox.Say(pair, now));
+					static_cast<void>(outbox.VictimLately(pair.victim, now + 1s));
+				}
+				static_cast<void>(inbox.Take(now));
+				static_cast<void>(inbox.Take(now + 2h));
+				static_cast<void>(outbox.Take());
+			}
+			break;
+		case MT::kNpcGear:
+			if (const auto msg = Protocol::DecodeNpcGear(a_data)) {
+				const NpcRules::Wearing wearing{ .armor = { { 0x00012346, 0x00012346, 4 }, { 0x00012345, 0, 0x80 } }, .right = 0x00012346, .left = 0x00012345 };
+				const auto              plan = NpcRules::PlanGear(*msg, wearing, { { 0x00012346, 1 }, { 0x00012345, 0 } }, true);
+				static_cast<void>(NpcRules::StepsOf(plan, wearing, *msg, [](std::uint32_t a_id) { return a_id == 0x00012345; }));
+				static_cast<void>(NpcRules::CheckGear(*msg, wearing));
+			}
+			break;
+		case MT::kSessionRolls:
+			if (const auto msg = Protocol::DecodeRolls(a_data)) {
+				RollRules::Book rolls;
+				rolls.Start(1);
+				for (const auto& roll : msg->rolls) {
+					static_cast<void>(rolls.Said(roll));
+					static_cast<void>(rolls.Said(roll));
+				}
+			}
+			break;
+		case MT::kZoneLevels:
+			if (const auto msg = Protocol::DecodeZoneLevels(a_data)) {
+				RollRules::Book rolls;
+				rolls.Start(1);
+				rolls.Zones(*msg);
+			}
+			break;
+		case MT::kDropPlaced:
+		case MT::kDropYours:
+			if (const auto msg = Protocol::DecodeDroppedItem(a_data)) {
+				DropRules::Lying   lying;
+				DropRules::Reports reports;
+				DropRules::Pledges pledges;
+				lying.Placed(*msg);
+				static_cast<void>(reports.Sent(0xFF000900, *msg, now));
+				static_cast<void>(DropRules::SameItem(*msg, *msg));
+				pledges.GivenBack(*msg);
+				pledges.Listed({ true, { *msg } });
+				static_cast<void>(lying.Gone(msg->dropId));
+			}
+			break;
+		case MT::kDropList:
+		case MT::kDropsLent:
+			if (const auto msg = Protocol::DecodeDropList(a_data)) {
+				DropRules::Lying   lying;
+				DropRules::Pledges pledges;
+				lying.BeginList();
+				for (const auto& drop : msg->drops) {
+					lying.Listed(drop);
+				}
+				static_cast<void>(lying.EndList());
+				static_cast<void>(lying.OwnedBy(2));
+				pledges.Listed(*msg);
+				pledges.FromLoad();
 			}
 			break;
 		default:

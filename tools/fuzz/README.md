@@ -1,16 +1,21 @@
 # Fuzzing what a stranger can send
 
-Two libFuzzer programs with AddressSanitizer and UndefinedBehaviorSanitizer, for macOS and Linux. F4Multiplayer has the
-same two; the generator (`Seeds.h`, the steps and the mutator of `ServerFuzz.cpp`) is meant to stay alike in both.
+Two libFuzzer programs and one of unit tests, with AddressSanitizer and UndefinedBehaviorSanitizer, for macOS
+and Linux. F4Multiplayer has the same two fuzzers; the generator (`Seeds.h`, the steps and the mutator of
+`ServerFuzz.cpp`) is meant to stay alike in both.
 
 - **DecodeFuzz**: every decoder of `common/Protocol.h` on any bytes, and what a game does with what they let through as far
-  as that runs without the game (`tests/MessageReaders.h`): forms numbered for another load order, chat and names cleaned
-  for the screen, looks, faces, movement, loot, objects, bodies and the other rules. Thousands of inputs a second.
+  as that runs without the game and is called in `tests/MessageReaders.h`: forms numbered for another load order, chat and
+  names cleaned for the screen, looks, faces, movement, loot, objects, knockdowns and many of the other rules.
+  Thousands of inputs a second.
 - **ServerFuzz**: a real server with the host's game, two players and a stranger who never said hello, all sending anything
   in any order, with drops, rejoins and time passing; or with nobody hosting, as on a dedicated server; or with a password.
   It starts from single messages and from the sequences in `Scenarios.h` (an item dropped and taken, a sleep agreed on, a
   duel...). It also checks that a game can read whatever the server passes on. A few inputs a second per process, because
   each gets a server of its own. Its clock moves only when the input says so (`FuzzClock.h`).
+- **HostileTests**: no search, but the unit tests of the same kind (`tests/HostileTests.cpp`, `tests/HostileServerTests.cpp`)
+  built with the checkers, which the mod's own test build has not. They count that every message the server has a handler
+  for reaches it. Seconds.
 
 A crash, an overflow, a hang (10 s) or a huge allocation (256 MB at once) is a finding. The plugin's own handlers in
 `src/` need the game and are not covered. A new message type needs its sample in `tests/ProtocolSamples.h` (a unit test
@@ -28,11 +33,12 @@ xmake f -y -P tools/fuzz --toolchain=llvm --sdk=$LLVM --cxflags=-D_LIBCPP_DISABL
 xmake build -y -P tools/fuzz
 ```
 
-Both land in `build/<platform>/<arch>/release/` of this folder.
+All land in `build/<platform>/<arch>/release/` of this folder.
 
 ## Running
 
 ```sh
+(cd tools/fuzz/build/macosx/arm64/release && ./HostileTests hostile)
 cd tools/fuzz/build/macosx/arm64/release
 mkdir -p server/corpus server/found decode/corpus decode/found
 ./ServerFuzz --seeds server/seeds      # one valid packet of every message type (tests/ProtocolSamples.h), and the scenarios
@@ -43,10 +49,11 @@ mkdir -p server/corpus server/found decode/corpus decode/found
     -malloc_limit_mb=256 -max_len=40000 -artifact_prefix=server/found/ server/corpus server/seeds
 ```
 
-Each finding is a file in `found/`; `./ServerFuzz server/found/<file>` runs it again and prints the stack. With
+Each finding is a file in `found/`; `./ServerFuzz server/found/<file>` runs it again and prints the stack
+(nearly always: how packets fall into the server's rounds still differs a little from run to run). With
 `FUZZ_SAY=1` it also lists what the server sent each peer, to see how far a sequence got.
 
 A finding is a security fault until shown otherwise: it does not go into a public issue or pull request.
 
 It runs by hand, not in CI: a useful run takes far longer than a check should, and a finding would stand in a public log.
-`tests/HostileTests.cpp` keeps a small fixed set of broken packets in the unit tests.
+The two hostile test files keep a small fixed set of broken packets in the unit tests.

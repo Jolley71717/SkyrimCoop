@@ -27,6 +27,7 @@ namespace ProtocolSamples
 		std::string name;
 		Bytes       packet;
 		Decoder     decode;
+		bool        bare = false;  // nothing but its type: the server looks at its length alone, and decode is the samples' own
 	};
 
 	// Forms of the first plugin of a load order, which every session has; made up, no record of the game is meant.
@@ -169,6 +170,7 @@ namespace ProtocolSamples
 		// A message that is its type and nothing more.
 		const auto bare = [&](std::string a_name, MT a_type) {
 			add(std::move(a_name), { static_cast<std::uint8_t>(a_type) }, [](std::span<const std::uint8_t> a_data) { return a_data.size() == 1; });
+			out.back().bare = true;
 		};
 
 		Hello hello;

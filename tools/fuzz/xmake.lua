@@ -1,4 +1,4 @@
--- Fuzzers for what a stranger can send (tools/fuzz/README.md): a project of its own, so the mod's build never sees it.
+-- Fuzzers, and tests, for what a stranger can send (tools/fuzz/README.md): a project of its own, so the mod's build never sees it.
 -- It needs clang with libFuzzer (not Apple's own clang): xmake f -P tools/fuzz --toolchain=llvm --sdk=<llvm>
 set_project("SkyrimCoopFuzz")
 set_languages("c++23")
@@ -22,6 +22,17 @@ local function fuzzer(a_name, a_clock)
         end
     target_end()
 end
+
+-- The unit tests of the same kind, with the same checkers: tests/pch.h is what the mod's build gives every test file.
+target("HostileTests")
+    set_kind("binary")
+    add_files("../../tests/HostileTests.cpp", "../../tests/HostileServerTests.cpp", "../../tests/main.cpp", "../../common/**.cpp")
+    add_includedirs("../../common", "../../src", "../../tests")
+    add_packages("enet")
+    add_cxxflags("-fsanitize=" .. sanitizers, "-fno-sanitize-recover=all", "-fno-omit-frame-pointer", { force = true })
+    add_cxxflags({ "-include", path.join(os.scriptdir(), "../../tests/pch.h") }, { force = true, expand = false })
+    add_ldflags("-fsanitize=" .. sanitizers, { force = true })
+target_end()
 
 fuzzer("DecodeFuzz")
 fuzzer("ServerFuzz", true)
