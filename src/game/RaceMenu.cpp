@@ -1,6 +1,7 @@
 #include "game/RaceMenu.h"
 
 #include "game/FaceRules.h"
+#include "game/PictureRules.h"
 
 #include <algorithm>
 #include <charconv>
@@ -70,15 +71,15 @@ namespace RaceMenu
 		{
 		public:
 			virtual void                        Slot3() = 0;
-			virtual void                        Add(RE::TESObjectREFR* a_ref, bool a_later) = 0;  // 4
+			virtual void                        Add(RE::TESObjectREFR* a_ref, bool a_now) = 0;  // 4: false is a task for later
 			virtual void                        Slot5() = 0;
 			virtual void                        Slot6() = 0;
 			virtual void                        Slot7() = 0;
-			virtual void                        Erase(RE::TESObjectREFR* a_ref, bool a_later) = 0;  // 8: emptied, and forgotten
+			virtual void                        Erase(RE::TESObjectREFR* a_ref, bool a_now) = 0;  // 8: emptied, and forgotten
 			virtual void                        Slot9() = 0;
 			virtual void                        Slot10() = 0;
 			[[nodiscard]] virtual std::uint32_t Count(std::int32_t a_row, std::int32_t a_place) = 0;   // 11: row 0, or 1 for magic's looks
-			[[nodiscard]] virtual const char*   Format(std::int32_t a_row, std::int32_t a_place) = 0;  // 12: their shapes' names, "...%d..."
+			[[nodiscard]] virtual const char*   Format(std::int32_t a_row, std::int32_t a_place) = 0;  // 12: their shapes' names, "...%d..." or "...{}..."
 		};
 
 		// The bones' changes (a_first: of the first-person bones; a_female: of a woman's).
@@ -267,6 +268,7 @@ namespace RaceMenu
 			RE::ActorHandle               actor;
 			std::optional<std::vector<ModLooks::Slider>>  sliders;
 			std::optional<std::vector<ModLooks::Overlay>> overlays;
+			PictureRules::Pictures                        pictures;
 			std::optional<std::vector<ModLooks::Bone>>    bones;
 			std::optional<std::vector<ModLooks::Skin>>    skins;
 			// The items dyed now, and what RaceMenu knows each by: its number, and the game's id of the item with its owner.
@@ -339,16 +341,17 @@ namespace RaceMenu
 			const char*  text = nullptr;
 		};
 
-		// The shape's name of a place's slot, by RaceMenu's own pattern ("Body [Ovl%d]"); empty for a pattern of another make.
+		// The shape's name of a place's slot, by RaceMenu's own pattern; empty, and said once, for one this mod cannot read.
 		std::string NodeOf(std::uint8_t a_place, bool a_magic, std::uint32_t a_slot)
 		{
-			const auto             format = overlays->Format(a_magic ? 1 : 0, a_place);
-			const std::string_view pattern = format ? format : "";
-			const auto             at = pattern.find("%d");
-			if (at == std::string_view::npos || pattern.find('%', at + 1) != std::string_view::npos || pattern.find('%') != at) {
-				return {};
+			const auto  format = overlays->Format(a_magic ? 1 : 0, a_place);
+			auto        name = ModLooks::OverlayShape(format ? format : "", a_slot);
+			static bool said = false;
+			if (name.empty() && !std::exchange(said, true)) {
+				logs::warn("RaceMenu: its name for a picture on the skin, \"{}\" (place {}, slot {}), is not one this mod can read; such pictures are left out",
+					format ? format : "", a_place, a_slot);
 			}
-			return std::format("{}{}{}", pattern.substr(0, at), a_slot, pattern.substr(at + 2));
+			return name;
 		}
 
 		[[nodiscard]] bool HasTexture(const std::string& a_path)
@@ -451,8 +454,8 @@ namespace RaceMenu
 			}
 		}
 
-		// The shapes made (or asked for), and what they are drawn with. How many pictures went on.
-		std::size_t Give(RE::Actor* a_actor, const std::vector<ModLooks::Overlay>& a_overlays)
+		// What the pictures are drawn with, and the shapes made for them, or noted to be made once its 3D is there. How many are here.
+		std::size_t Give(RE::Actor* a_actor, const std::vector<ModLooks::Overlay>& a_overlays, PictureRules::Pictures& a_pictures)
 		{
 			const bool female = Female(a_actor);
 			overrides->RemoveNodes(a_actor);
@@ -465,8 +468,7 @@ namespace RaceMenu
 				PutDrawn(overlay, [&](Key a_key, std::uint8_t a_index, Put a_value) { overrides->AddOnNode(a_actor, female, node.c_str(), a_key, a_index, a_value); });
 				++on;
 			}
-			if (on > 0) {
-				overlays->Add(a_actor, true);  // built with what was put above, now and with every body it puts on
+			if (on > 0 && a_pictures.Lay(*overlays, a_actor, a_actor->Is3DLoaded())) {  // built with what was put above, now and with every body it puts on
 				overrides->ApplyNodes(a_actor, false);  // on those already there
 			}
 			return on;
@@ -656,7 +658,7 @@ namespace RaceMenu
 			}
 			if (a_given.overlays) {
 				overrides->RemoveNodes(a_actor);
-				overlays->Erase(a_actor, true);
+				a_given.pictures.TakeOff(*overlays, a_actor, a_actor->Is3DLoaded());
 			}
 			if (a_given.skins) {
 				overrides->RemoveSkins(a_actor);
@@ -797,9 +799,12 @@ namespace RaceMenu
 		}
 		auto&      mine = given[a_actor->GetFormID()];
 		const bool had = mine.overlays && !mine.overlays->empty();
-		const auto on = Give(a_actor, a_overlays);
+		const auto on = Give(a_actor, a_overlays, mine.pictures);
 		if (on == 0 && had) {
-			overlays->Erase(a_actor, true);
+			mine.pictures.TakeOff(*overlays, a_actor, a_actor->Is3DLoaded());
+		}
+		if (mine.pictures.Waits()) {
+			logs::info("RaceMenu: the pictures of stand-in {:08X} wait for its 3D", a_actor->GetFormID());
 		}
 		mine.actor = a_actor->GetHandle();
 		mine.overlays = a_overlays;
@@ -1036,7 +1041,7 @@ namespace RaceMenu
 					Give(actor.get(), *had.sliders);  // its body is still drawn with them: not built again
 				}
 				if (had.overlays) {
-					(void)Give(actor.get(), *had.overlays);
+					(void)Give(actor.get(), *had.overlays, had.pictures);
 				}
 				if (had.skins) {
 					Give(actor.get(), *had.skins);
@@ -1047,6 +1052,23 @@ namespace RaceMenu
 				if (had.bones) {
 					Give(actor.get(), *had.bones);  // its bones are as they were: RaceMenu only forgot why
 				}
+			}
+		}
+	}
+
+	void Tend()
+	{
+		if (saving || !overlays) {
+			return;
+		}
+		for (auto& [id, had] : given) {
+			if (!had.pictures.Waits()) {
+				continue;
+			}
+			const auto actor = had.actor.get();
+			if (actor && actor->GetFormID() == id && had.pictures.Tend(*overlays, actor.get(), actor->Is3DLoaded())) {
+				overrides->ApplyNodes(actor.get(), false);
+				logs::info("RaceMenu: the pictures of stand-in {:08X} are laid now that its 3D is there", id);
 			}
 		}
 	}
@@ -1097,6 +1119,9 @@ namespace RaceMenu
 					return "error: no such texture";
 				}
 				const auto node = NodeOf(place, false, slot);
+				if (node.empty()) {
+					return "error: no name for that picture's shape";
+				}
 				const auto put = [&](Key a_key, std::uint8_t a_index, Put a_value) { overrides->AddOnNode(player, female, node.c_str(), a_key, a_index, a_value); };
 				put(kTexture, 0, Put{ path });
 				put(kTint, ANY, Put{ tint });

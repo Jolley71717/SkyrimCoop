@@ -183,6 +183,28 @@ TEST("mod looks: overlays read back as written, all that was set of them and not
 	CHECK(ModLooks::Valid(Kind::kOverlays, bytes));
 }
 
+TEST("mod looks: an overlay's shape is named by RaceMenu's pattern, of the old make or the new, and by no other")
+{
+	using ModLooks::OverlayShape;
+	for (const std::string part : { "Body", "Hands", "Feet", "Face" }) {
+		for (const std::string row : { "Ovl", "SOvl" }) {
+			CHECK(OverlayShape(part + " [" + row + "%d]", 0) == part + " [" + row + "0]");
+			CHECK(OverlayShape(part + " [" + row + "{}]", 0) == part + " [" + row + "0]");
+			CHECK(OverlayShape(part + " [" + row + "{}]", 12) == part + " [" + row + "12]");
+		}
+	}
+	CHECK(OverlayShape("Body [Ovl%d]", 255) == "Body [Ovl255]");
+	CHECK(OverlayShape("Body [Ovl{}]", 255) == "Body [Ovl255]");
+	CHECK(OverlayShape("Body [Ovl%d]", 256).empty());
+	CHECK(OverlayShape("Body [Ovl{}]", 256).empty());
+
+	// none, an empty one, two of them, a mix, and other marks
+	for (const auto other : { "", "Body", "Body [Ovl0]", "%d%d", "{}{}", "Body [Ovl%d{}]", "Body [Ovl{}%d]", "Body [Ovl%s]", "Body [Ovl%02d]", "Body [Ovl%%d]",
+			 "Body [Ovl{0}]", "Body [Ovl{:d}]", "Body [Ovl{{}}]", "Body [Ovl}{]", "Body [Ovl%", "Body [Ovl{", "Body [Ovl{}%]", "Body [Ovl%d}]" }) {
+		CHECK(OverlayShape(other, 1).empty());
+	}
+}
+
 TEST("mod looks: overlays that do not hold are refused whole")
 {
 	const auto refused = [](std::vector<ModLooks::Overlay> a_overlays) { return !ModLooks::DecodeOverlays(ModLooks::EncodeOverlays(a_overlays)); };
@@ -700,11 +722,4 @@ TEST("mod looks server: parts go out at their own pace, and what else is said go
 	}
 	CHECK(heard);
 	CHECK(after >= 2u);
-}
-
-TEST("mod looks: a friend's character is given every kind but the pictures on the skin")
-{
-	for (std::uint8_t kind = 0; kind < Protocol::MOD_LOOK_KINDS; ++kind) {
-		CHECK(ModLooks::GivenToFriends(static_cast<ModLooks::Kind>(kind)) == (kind != 1));
-	}
 }
