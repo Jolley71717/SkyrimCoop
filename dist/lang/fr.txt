@@ -263,8 +263,8 @@ notice.password_for_now = Votre nouveau mot de passe est valable jusqu'à la fer
 notice.password_lost = Le mot de passe enregistré est illisible sur ce PC. Saisissez-le à nouveau dans les réglages.
 notice.no_answer = Steam ne vous a pas fait entrer dans la partie de votre ami. Demandez une invitation ou réessayez.
 notice.no_menu = Le menu de SkyrimCoop n'a pas pu être chargé. Réinstallez le mod.
-report.written = Rapport de bug SkyrimCoop écrit : {file}, à côté de SkyrimCoop.log (Documents/My Games/Skyrim Special Edition/SKSE). Joignez ce seul fichier à votre rapport de bug.
-report.after_problem = Le jeu a planté ou s'est figé, un rapport de bug SkyrimCoop est donc prêt à joindre : {file}, à côté de SkyrimCoop.log (Documents/My Games/Skyrim Special Edition/SKSE).
+report.written = Rapport de bug SkyrimCoop : {file}. Son dossier : dans le menu, « À propos ».
+report.after_problem = Le jeu a planté ou s'est figé. Rapport : {file}. Dossier : menu, « À propos ».
 report.failed = Le rapport de bug SkyrimCoop n'a pas pu être écrit. SkyrimCoop.log indique pourquoi.
 
 crime.bounty = La tête de {player} est mise à prix pour {n} pièces d'or ({place}).

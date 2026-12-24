@@ -350,6 +350,31 @@ TEST("text: dist/lang/en.txt is the built-in English, and en-gb.txt differs from
 	}
 }
 
+// The HUD puts a message on one line: a longer one gets smaller, and past about 197 signs its end is cut off (German report
+// messages, seen in the game). A Japanese or Chinese sign is as wide as two letters.
+TEST("text: the report messages fit the HUD's one line in every language, and send the player to the page that names the folder")
+{
+	constexpr int HUD_SIGNS = 120;
+	const English back;
+	const auto    root = SourceTree::Root();
+	REQUIRE(root);
+	for (const auto language : LANGUAGES) {
+		Text::Use(std::string{ language }, Text::Parse(SourceTree::Read(*root / "dist" / "lang" / (std::string{ language } + ".txt"))));
+		for (const auto key : { "report.written", "report.after_problem" }) {
+			const auto text = Text::Format(key, { { "file", "SkyrimCoop-report-2026-12-24_12-00-00.txt" } });
+			int        signs = 0;
+			for (const char c : text) {
+				const auto byte = static_cast<unsigned char>(c);
+				signs += byte < 0x80 || (byte >= 0xC0 && byte < 0xE3) ? 1 : byte >= 0xE3 ? 2 : 0;
+			}
+			CHECK(signs <= HUD_SIGNS);
+			CHECK(text.find("SkyrimCoop-report-2026-12-24_12-00-00.txt") != std::string::npos);
+			CHECK(text.find(Text::Get("menu.about")) != std::string::npos);
+		}
+		CHECK(Text::Get("menu.report_written").find("Documents/My Games/Skyrim Special Edition/SKSE") != std::string::npos);
+	}
+}
+
 TEST("text: Latin American Spanish is its own file, not Spain's with another name")
 {
 	const auto root = SourceTree::Root();

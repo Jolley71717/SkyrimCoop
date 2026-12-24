@@ -263,8 +263,8 @@ notice.password_for_now = 新密碼在關閉遊戲前有效。無法安全地儲
 notice.password_lost = 無法在這台電腦上讀取已儲存的密碼。請在設定中重新輸入。
 notice.no_answer = Steam 沒能讓你進入好友的遊戲。請好友邀請你，或再試一次。
 notice.no_menu = 無法載入 SkyrimCoop 選單。請重新安裝模組。
-report.written = SkyrimCoop 錯誤回報已產生：{file}，與 SkyrimCoop.log 在同一資料夾（Documents/My Games/Skyrim Special Edition/SKSE）。請只把這個檔案附在錯誤回報中。
-report.after_problem = 遊戲當機或卡住了，已準備好可附上的 SkyrimCoop 錯誤回報：{file}，與 SkyrimCoop.log 在同一資料夾（Documents/My Games/Skyrim Special Edition/SKSE）。
+report.written = SkyrimCoop 錯誤回報：{file}。所在資料夾見選單的「關於」。
+report.after_problem = 遊戲當機或卡住了。錯誤回報：{file}。所在資料夾見選單的「關於」。
 report.failed = 無法產生 SkyrimCoop 錯誤回報。原因見 SkyrimCoop.log。
 
 crime.bounty = {player} 在{place}被懸賞 {n} 金幣。
