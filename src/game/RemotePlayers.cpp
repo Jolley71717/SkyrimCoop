@@ -2796,10 +2796,10 @@ namespace RemotePlayers
 				return;
 			}
 			a_remote.modLooksAt = a_now + MOD_LOOKS_EVERY;
-			if (ModLooks::GivenToFriends(ModLooks::Kind::kOverlays) && a_remote.overlays && !a_remote.overlaysShown) {
+			if (a_remote.overlays && !a_remote.overlaysShown) {
 				a_remote.overlaysShown = true;
 				if (const auto on = RaceMenu::ShowOverlays(a_actor, *a_remote.overlays)) {
-					logs::info("RaceMenu: player {}'s stand-in {:08X} given {} of the {} pictures on their skin (the others' textures or slots are not here)", a_id, a_remote.standInId, *on,
+					logs::info("RaceMenu: player {}'s stand-in {:08X}: {} of the {} pictures on their skin can be shown here (the others' textures or slots are not here)", a_id, a_remote.standInId, *on,
 						a_remote.overlays->size());
 				}
 			}
@@ -3323,7 +3323,7 @@ namespace RemotePlayers
 			break;
 		case Protocol::ModLookKind::kOverlays:
 			if (auto overlays = ModLooks::DecodeOverlays(*whole)) {
-				logs::info("RaceMenu: player {}'s skin has {} pictures laid over it (not shown here yet)", a_part.player, overlays->size());
+				logs::info("RaceMenu: player {}'s skin has {} pictures laid over it", a_part.player, overlays->size());
 				remote.overlays = std::move(*overlays);
 				remote.overlaysShown = false;
 				remote.modLooksAt = {};
@@ -3561,6 +3561,7 @@ namespace RemotePlayers
 	{
 		TakeFlagsOff();  // the save is written by the next frame: what stayed through it loses the temporary flag first
 		RaceMenu::AfterSave();  // ... and has its looks from mods with RaceMenu again
+		RaceMenu::Tend();
 		KeepDetachedOut(false);
 		EngineDelete::Tick();
 		Tend(false);

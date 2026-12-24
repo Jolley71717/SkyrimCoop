@@ -1,13 +1,16 @@
-# What looks mods made of a friend is on their stand-in: a slider and a bone's size, given again to one who comes later and after a
-# load. A picture on their skin is not given to it (docs/DESIGN.md, "Looks from mods"): RaceMenu crashes when it is asked to build one
-# for a character whose 3D is not there yet. The bot sends our player's own looks back (--mirror once), and a picture (--picture 1).
+# What looks mods made of a friend is on their stand-in: a slider, a bone's size and a picture on their skin (a tattoo), given again to
+# one who comes later, after their body is built again, after a save and after a load (docs/DESIGN.md, "Looks from mods"). RaceMenu
+# crashes when it is asked to lay a picture on a character whose 3D is not there yet, so for a stand-in just placed it waits: the
+# step "again" wants to see that wait, or it proves nothing of it. The bot sends our player's own looks back (--mirror once), and a
+# picture of its own (--picture 1). RaceMenu's lists hold a picture even when nothing is drawn, so `modlooks shapes` looks at the
+# bodies themselves.
 # The quit, a line of its own ("the game ends well"): RaceMenu 0.5.0.0 crashes as the process ends when it still keeps the name of a
 # bone for anybody. What a player set on their own character is theirs, and that crash RaceMenu's own; so before the quit the save
 # from before it all is loaded: ours is bare then, and only the friend's stand-in has looks. A crash there is of our making.
 #   tools\fastlane\fastlane.ps1 friendlooks -Quit
-# Wants RaceMenu, and a character with nothing of its own set in it. Stand anywhere: the lane jumps to Riverwood's inn. It writes and
-# loads a save of its own, SkyrimCoopLane, and no other. About three minutes.
-title a friend has their slider and their bone from RaceMenu, no picture on the skin, and the game quits well with them here
+# Wants RaceMenu with its plugins on (RaceMenu.esp: its shapes for pictures are in its archive), and a character with nothing of its own set in it. Stand anywhere: the lane jumps to Riverwood's inn. It writes and
+# loads two saves of its own, SkyrimCoopLane and SkyrimCoopLaneLooks, and no other. About five minutes.
+title a friend has their slider, their bone and their picture on the skin from RaceMenu, and the game quits well with them here
 quitsays 'Session: ended, the game quits'
 
 step setup
@@ -15,11 +18,16 @@ need game
 dev console coc RiverwoodSleepingGiantInn -- set-up
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 10 -- what RaceMenu's own scripts do at a first start
 dev modlooks
 expect reply '^racemenu=.*BodyMorph:5.*Overlay:2.*Override:2.*NiTransform:3' -- RaceMenu is here, with the interfaces this mod knows
 need reply ' \| ours sliders=0 overlays=0\+0 skins=0 dyes=0 bones=0 ' -- and our player has nothing of it yet
 dev console save SkyrimCoopLane -- set-up: our player bare, for the quit
 wait 8
+dev console player.unequipall -- set-up: the skin is to be seen, on both sides
+wait 3
+dev modlooks shapes
+need reply '^shapes ours=[1-9][0-9]*( listed)?$' -- RaceMenu makes its shapes in this game (it always has them on the player), and ours hold no picture
 dev modlooks slider Waist 0.8 -- set-up: as RaceMenu's own menu sets one, through its interface
 expect reply '^slider=Waist value=0\.800'
 dev modlooks bone NPC Head [Head] 1.15
@@ -34,9 +42,19 @@ wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20
 wait 10
 dev modlooks
 expect reply ' given=1 ' -- one stand-in has looks from us
-expect reply ' \| [0-9A-F]{8} sliders=1 [^|]*overlays=0\+0 [^|]*bones=1' -- both are in RaceMenu for their stand-in, and no picture
-expect game has 'player [0-9]+.s skin has 1 pictures laid over it' -- this game was told, before or after it placed them
-expect game none 'given [0-9]+ of the [0-9]+ pictures on their skin' -- RaceMenu was asked for none
+expect reply ' \| [0-9A-F]{8} sliders=1 [^|]*overlays=1\+0 0:0=landscape\\dirt01\.dds [^|]*bones=1' -- all three are in RaceMenu for their stand-in
+dev modlooks shapes
+expect reply ' \| p[0-9]+=[1-9][0-9]* listed \[Body \[Ovl0\]#0 [^\]]*dirt01\.dds ' -- and it is drawn on them, not on us
+dev faces rebuild -- their body is built again: RaceMenu lays the picture on it by itself
+wait 8
+dev modlooks shapes
+expect reply ' \| p[0-9]+=[1-9][0-9]* listed \[Body \[Ovl0\]#0 [^\]]*dirt01\.dds ' -- drawn still
+dev faces rebuild
+dev console save SkyrimCoopLaneLooks -- close behind: their looks are taken back while their body is built again, or just before (the log says whether the 3D was gone)
+wait until game 'RaceMenu: [1-9][0-9]* stand-ins. looks taken back for the save \(0 left with it\)' 15 -- nothing of the friend is with RaceMenu as it saves, and they are not on its list
+wait 10
+dev modlooks shapes
+expect reply ' \| p[0-9]+=[1-9][0-9]* listed \[Body \[Ovl0\]#0 [^\]]*dirt01\.dds ' -- given again
 tell bot:ann quit
 expect exit bot:ann 0
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} taken away' 20
@@ -51,11 +69,26 @@ wait until bot:bea 'mirrors mod looks 1: ' 20 -- they wear a picture, and said s
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20
 wait 10
 dev modlooks
-expect reply ' \| [0-9A-F]{8} sliders=1 [^|]*overlays=0\+0 [^|]*bones=1' -- the next one is given both
-expect game has 'player [0-9]+.s skin has 1 pictures laid over it' -- this game was told, before or after it placed them
-expect game none 'given [0-9]+ of the [0-9]+ pictures on their skin'
+expect reply ' \| [0-9A-F]{8} sliders=1 [^|]*overlays=1\+0 0:0=landscape\\dirt01\.dds [^|]*bones=1' -- the next one is given all three
 dev modlooks compare
 expect reply 'bonesSame=[1-9][0-9]* bonesOther=0 ' -- and their head has our size
+dev modlooks shapes
+expect reply ' \| p[0-9]+=[1-9][0-9]* listed \[Body \[Ovl0\]#0 [^\]]*dirt01\.dds ' -- and the picture is drawn
+
+# Our player goes away and comes back: the friend is placed anew with looks long known here, so the picture is due on the first frame
+# after it, before the 3D is there.
+step again
+need game
+dev console coc WarehouseBookshelves -- away, the friend stays
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} taken away' 40
+wait 6
+dev console coc RiverwoodSleepingGiantInn -- and back
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 40
+wait 10
+expect game has 'RaceMenu: the pictures of stand-in [0-9A-F]{8} wait for its 3D' -- asked for before the 3D was there, as when the game crashed
+expect game has 'RaceMenu: the pictures of stand-in [0-9A-F]{8} waited for its 3D, which is there now'
+dev modlooks shapes
+expect reply ' \| p[0-9]+=[1-9][0-9]* listed \[Body \[Ovl0\]#0 [^\]]*dirt01\.dds ' -- and it is drawn
 
 step ready
 need game
@@ -65,6 +98,8 @@ expect engine 14 3d == 1 60
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 40
 wait 15
 dev modlooks
-expect reply ' \| [0-9A-F]{8} sliders=1 [^|]*overlays=0\+0 [^|]*bones=1' -- both are there for the friend, at the end
-expect game none 'given [0-9]+ of the [0-9]+ pictures on their skin' -- nor after a load
+expect reply ' \| [0-9A-F]{8} sliders=1 [^|]*overlays=1\+0 0:0=landscape\\dirt01\.dds [^|]*bones=1' -- all three are there for the friend, at the end
+dev modlooks shapes
+expect reply ' \| p[0-9]+=[1-9][0-9]* listed \[Body \[Ovl0\]#0 [^\]]*dirt01\.dds ' -- the picture is drawn after a load
+dev modlooks -- once more, for the next line
 need reply ' \| ours sliders=0 overlays=0\+0 skins=0 dyes=0 bones=0 ' -- nothing of ours, or RaceMenu crashes by itself and the quit says nothing

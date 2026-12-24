@@ -40,7 +40,8 @@ namespace RaceMenu
 	[[nodiscard]] std::optional<std::vector<ModLooks::Overlay>> ReadOverlays(RE::Actor* a_actor, std::size_t& a_left);
 
 	// Lays a friend's over their stand-in's skin, in place of any it had. One this game has no texture for, or no slot (its own
-	// RaceMenu settings say how many each place has), is left out. How many went on; none without the interfaces.
+	// RaceMenu settings say how many each place has), is left out. How many of them are here; none without the interfaces. For a
+	// stand-in whose 3D is not there yet they wait for it (PictureRules.h).
 	std::optional<std::size_t> ShowOverlays(RE::Actor* a_actor, const std::vector<ModLooks::Overlay>& a_overlays);
 
 	// What the makers of bones' changes made of an actor's third-person bones, a piece of armour's own with them
@@ -77,6 +78,12 @@ namespace RaceMenu
 	// Around a save (above). AfterSave is asked every frame, and does nothing when nothing was taken back.
 	void BeforeSave();
 	void AfterSave();
+
+	// Whether an actor is on RaceMenu's own list of those with pictures.
+	[[nodiscard]] bool HasPictures(RE::Actor* a_actor);
+
+	// Every frame: pictures that waited for a stand-in's 3D.
+	void Tend();
 
 	// A load: RaceMenu drops all it holds, and the stand-ins go with the world.
 	void ForgetAll();
