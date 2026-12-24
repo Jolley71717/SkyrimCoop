@@ -2138,11 +2138,12 @@ namespace DevCommands
 			return std::format("n={}{}", hudTextReads, hudText);
 		}
 
-		// report: writes the bug report now, as the menu's About page does (BugReport.h), and says where (the user's folder
+		// report [crash]: writes the bug report now, as the menu's About page does (BugReport.h), and says where (the user's folder
 		// as %USERPROFILE%). For the rig: the report's file can then be read back and checked for what it must not hold.
-		std::string BugReportCommand(std::string_view)
+		// `crash`: as at the start after a crash, with what the HUD says then.
+		std::string BugReportCommand(std::string_view a_args)
 		{
-			const auto result = BugReport::Write(BugReport::Why::kDev);
+			const auto result = BugReport::Write(a_args == "crash" ? BugReport::Why::kAfterCrash : BugReport::Why::kDev);
 			return result.written ? "report=" + result.shown : "error: " + result.error;
 		}
 

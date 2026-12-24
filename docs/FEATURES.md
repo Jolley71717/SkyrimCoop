@@ -375,7 +375,7 @@ Friends get a short notice when you have a bounty, when it is gone, and when you
 
 *How:* Skyrim's menus are Flash files in ActionScript 2, built from source by the workflows; no compiled file is committed.
 
-**Friends on the map, compass and pings.** Friends show on the world map, the local map and the compass in their colour, with their name. A key pings a spot, an enemy or an item for everyone.
+**Friends on the map, compass and pings.** Friends show on the world map, the local map and the compass in their colour, with their name. A key pings a spot, an enemy or an item for everyone: a tap for "look here", two for "enemy here", a hold for "going here". An arrow by a friend's name says they are above or below.
 
 *How:* the sister mod's map marks, compass and ping, carried as rules; Skyrim's map and compass are their own menus. The pings, and each other's own marker on the map (shared unless its owner turns that off), are written and not run in a game yet ([DESIGN.md](DESIGN.md#pings-and-shared-waypoints)).
 
@@ -393,7 +393,7 @@ Friends get a short notice when you have a bounty, when it is gone, and when you
 
 **Logs and bug reports.** The mod's log names players as "player N" and masks addresses, so it can be attached to a public bug report. The menu's About page writes a bug report: one text file to attach to a GitHub issue, with the mod's logs, its crash and hang reports, a crash logger's newest crash log, SKSE's log, the load order and the game's and SKSE's versions, with Windows user and PC names, user folders, Steam names and ids and IP addresses taken out. A crash logger's log is left out while the player's own Steam name is not known (Steam off or not answering), and the report says so. The mod writes one on its own at the next start after a crash, and right after a hang it saw. For a game that will not start, `SkyrimCoop-report.ps1` (in the download) writes the same file from what is on disk, without a crash logger's log.
 
-*How:* carried and tested over every log line. The bug report, its scrub and the crash and hang watches are the sister mod's (`ReportScrub`, `ReportBundle`, `CrashWatch`, `HangWatch`), with Skyrim's folders, Crash Logger SSE and Trainwreck, `skse64.log` and `plugins.txt`; the dev channel's `report` writes one for the rig. Unit-tested; not yet seen in a game.
+*How:* carried and tested over every log line. The bug report, its scrub and the crash and hang watches are the sister mod's (`ReportScrub`, `ReportBundle`, `CrashWatch`, `HangWatch`), with Skyrim's folders, Crash Logger SSE and Trainwreck, `skse64.log` and `plugins.txt`; the dev channel's `report` writes one for the rig. After a crash or a freeze the HUD says so for some twenty seconds: the game gives every message three, so it is said again as the last one fades (`NoticeRules`). Unit-tested; not yet seen in a game.
 
 ## 7. The feature chart
 
