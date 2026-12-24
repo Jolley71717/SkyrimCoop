@@ -9,6 +9,8 @@
 # off; that save loaded, still hosting: the session keeps the third, and our world has it to come. Then a gate a friend opened
 # after a save: that save loaded, a friend walks in again, and, loaded once more, our player does: the gate stays open. Last, the
 # session's list coming only behind our walk (a developer command: no lane can hit that moment). About fourteen minutes.
+# The game's SkyrimCoop.ini must have bShareTriggers = true, as 0.4.0's own has; one kept from 0.3.3 has it false, and then
+# every step ends at "not set off here: off (bShareTriggers)" in the game's log.
 #   tools\fastlane\fastlane.ps1 triggers
 # Load a save before it in which our player never was in Bleak Falls Barrow, High Gate Ruins or Folgunthur (a new
 # character will do), and load it again afterwards: do not save. God mode is on while it runs (one area wakes draugr) and off again at its end.
@@ -203,6 +205,8 @@ dev session leave
 
 step older
 need game
+dev session leave -- should the step before have stopped half way
+wait 3
 dev console load SkyrimCoopLaneTriggers -- set-up: back to before anyone walked into anything
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
@@ -268,6 +272,7 @@ dev session leave
 
 step crossed
 need game
+dev session leave -- as above
 wait 3
 dev console load SkyrimCoopLaneTriggersGate -- the same save, in a session where nobody has walked in
 wait until game 'Load: done' 60

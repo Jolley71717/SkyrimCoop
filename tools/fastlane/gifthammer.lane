@@ -1,0 +1,40 @@
+# What a quest's object only shows is no gift (docs/DESIGN.md, "Gifts of a quest's objects"): our player lays Shagrol's hammer
+# on the altar of "The Cursed Tribe". Only Volendrung, put there as the quest ends, is one; the hammer shown for two seconds is
+# none. Our game alone, no friend. About a minute.
+#   tools\fastlane\fastlane.ps1 gifthammer
+# Load a save before it in which that quest is not begun (a new character will do), and load it again afterwards: do not save.
+# The game starts the quest as a player gains a level; the lane has the plugin start it. When it does not run then, the lane
+# ends as NOT JUDGED.
+title a thing a quest's object only shows is no gift
+
+step hammer
+need game
+dev session leave -- alone: nobody else's word on that quest
+dev quest DA06
+need reply 'quest=DA06 .*completed=0 failed=0 current=0 .*done=(-|0) ' -- not begun in this save
+dev keeps awards off -- this PC's player gets no achievement for a test
+need reply 'awards=off asked=1'
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60
+dev ref 97A60
+expect reply ' enabled=0 ' -- the hammer that is only shown is not there yet
+dev quests start DA06 -- set-up: the game starts it as a player gains a level (its record's event), which the console's startquest can't
+wait 3
+dev console setstage DA06 120 -- set-up: the hammer is to be laid on the altar
+wait 2
+dev quest DA06
+need reply 'quest=DA06 .*current=120 ' -- it is at that stage; else nothing of ours can be judged here
+dev 'console cow Tamriel 32 -28' -- set-up: the altar
+wait 8
+expect engine 14 3d == 1 60 -- our player is there, drawn
+dev use 0002E528 -- our player lays it down
+wait until game 'Gifts: 00097A60 was put in the world and taken out again before its stage' 20
+wait until game 'Gifts: an object .0002E528. put 0002ACD2 x1 in the world for our player as it set stage 200 of quest 0003B681' 15
+wait 2
+dev ref 2E526
+expect reply ' enabled=1 ' -- Volendrung lies there (engine state)
+dev ref 97A60
+expect reply ' enabled=0 ' -- and the other hammer does not
+dev gifts
+expect reply 'known=1 ' -- Volendrung is all it gave
