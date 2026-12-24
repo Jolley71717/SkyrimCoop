@@ -203,6 +203,56 @@ namespace RefRules
 		return a_read;
 	}
 
+	// What someone did to each door since this world was loaded, part by part: made whole, whatever the session says again of
+	// it. The rest of the session's word is from before the load (OnlyOpens).
+	class SinceLoad
+	{
+	public:
+		void Live(const RefState& a_parts)
+		{
+			auto [it, added] = live.try_emplace(a_parts.refId, a_parts);
+			if (!added) {
+				it->second = Protocol::MergeRefState(it->second, a_parts);
+			}
+		}
+
+		// What is made in the host's world of the session's word said again.
+		[[nodiscard]] RefState Cut(const RefState& a_word) const
+		{
+			const auto it = live.find(a_word.refId);
+			return it == live.end() ? OnlyOpens(a_word) : Protocol::MergeRefState(OnlyOpens(a_word), it->second);
+		}
+
+		// The parts of the session's word from before the load.
+		[[nodiscard]] RefState Old(RefState a_word) const
+		{
+			if (const auto it = live.find(a_word.refId); it != live.end()) {
+				if (it->second.open != RefState::kUnknown) {
+					a_word.open = RefState::kUnknown;
+				}
+				if (it->second.locked != RefState::kUnknown) {
+					a_word.locked = RefState::kUnknown;
+				}
+			}
+			return a_word;
+		}
+
+		void Clear() { live.clear(); }
+
+	private:
+		std::unordered_map<std::uint32_t, RefState> live;
+	};
+
+	// Our report of a door's open state (a_said) also says it is unlocked when it reads so (a_whole) and the session has it
+	// locked (a_known): something unlocked it with nobody near, and nobody else would ever hear of it.
+	[[nodiscard]] inline RefState WithLock(RefState a_said, const RefState& a_whole, const std::optional<RefState>& a_known)
+	{
+		if (a_said.open != RefState::kUnknown && a_known && MoreOpen(a_whole, *a_known).locked == RefState::kNo) {
+			a_said.locked = RefState::kNo;
+		}
+		return a_said;
+	}
+
 	// The part of a state read here that is shared (Shares): the rest is not said.
 	constexpr RefState Shared(RefState a_read, const Shares& a_shares)
 	{
@@ -388,6 +438,35 @@ namespace RefRules
 		{
 			Merge(a_state);
 			++outstanding[a_state.refId];
+		}
+
+		// The parts of a word that say something the session had not said so before, asked before Heard. The server passes on the
+		// whole state with each change of a part, so a friend who opens a door says again what was said of its lock long ago; only
+		// what is new was done just now, and only that is made. A lock said now goes with its level.
+		[[nodiscard]] RefState New(RefState a_word) const
+		{
+			const auto it = known.find(a_word.refId);
+			if (it == known.end()) {
+				return a_word;
+			}
+			if (a_word.open == it->second.open) {
+				a_word.open = RefState::kUnknown;
+			}
+			if (a_word.locked == it->second.locked) {
+				a_word.locked = RefState::kUnknown;
+				if (a_word.lockLevel == it->second.lockLevel) {
+					a_word.lockLevel = RefState::LEVEL_UNKNOWN;
+				}
+			}
+			return a_word;
+		}
+
+		// All a_other knows, taken in: what the session said before our load, for the words that come before its own are here.
+		void Take(const Book& a_other)
+		{
+			for (const auto& [ref, word] : a_other.known) {
+				Merge(word);
+			}
 		}
 
 		// The session's word came (a_ourId: our player id). Whether to bring the reference to it.
@@ -576,6 +655,13 @@ namespace RefRules
 		{
 			waiting.erase(a_refId);
 			whileKept.erase(a_refId);
+		}
+
+		// What waits for that reference already.
+		[[nodiscard]] std::optional<RefState> Of(std::uint32_t a_refId) const
+		{
+			const auto it = waiting.find(a_refId);
+			return it == waiting.end() ? std::nullopt : std::optional{ it->second };
 		}
 
 		// Before any is made: those the record has lost (a_keeps) are of a cell the game has put back since.

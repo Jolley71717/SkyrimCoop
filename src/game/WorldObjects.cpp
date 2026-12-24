@@ -75,10 +75,11 @@ namespace WorldObjects
 
 		std::uint32_t       ourId = 0;
 		RefRules::Book      book;
+		RefRules::Book      bookBefore;  // ... as it was before our load, until the session's words are here again
 		RefRules::Outbox    outbox;
 		RefRules::Pending   pending;
 		RefRules::LateWords late;
-		std::unordered_set<std::uint32_t> liveHere;  // the doors someone changed since this world was loaded
+		RefRules::SinceLoad sinceLoad;  // what someone did to the doors since this world was loaded
 		std::unordered_set<std::uint32_t> openHere;  // the host's: the session has them shut or locked from before; told otherwise if they stand open here
 		OldWords::Doors     words;  // all the session said, and what of it is a last character's world's (kept across loads)
 		RefRules::Again     again;     // reports the server answered busy, to send again
@@ -1773,7 +1774,8 @@ namespace WorldObjects
 			if (!within.open && !within.lock) {
 				return;
 			}
-			const auto read = RefRules::Shared(Read(ref), within);
+			const auto whole = Read(ref);
+			const auto read = RefRules::WithLock(RefRules::Shared(whole, within), RefRules::Shared(whole, shares), book.Known(a_event.ref));
 			WorldRecord::Made(read);  // this world's, whoever changed it and however far off
 			if (part == RefRules::Part::kOpen && !a_event.byOurPlayer && settle.Active(a_now)) {
 				++counts.settled;  // the replayed script's doing: the user's game reports what it did
@@ -2100,7 +2102,7 @@ namespace WorldObjects
 		void Forget()
 		{
 			listBehind = 0;
-			liveHere.clear();
+			sinceLoad.Clear();
 			openHere.clear();
 			book.Clear();
 			outbox.Clear();
@@ -2162,6 +2164,7 @@ namespace WorldObjects
 		TakeAllBack();
 		Forget();
 		words.Clear();
+		bookBefore.Clear();
 		askAgain = false;
 	}
 
@@ -2275,7 +2278,7 @@ namespace WorldObjects
 					ReadLock(ref, read);
 				}
 				if (const auto word = book.Known(a_door)) {
-					const auto open = RefRules::MoreOpen(RefRules::Shared(read, RefRules::Of(FactsOf(ref))), *word);
+					const auto open = RefRules::MoreOpen(RefRules::Shared(read, RefRules::Of(FactsOf(ref))), sinceLoad.Old(*word));
 					if (open.Says()) {
 						WorldRecord::Made(open);
 						Offer(open, a_send, now);
@@ -2380,6 +2383,7 @@ namespace WorldObjects
 	void HostWorldNew()
 	{
 		book.Clear();
+		bookBefore.Clear();
 		pending.Clear();
 		late.Clear();
 		again.Clear();
@@ -2412,6 +2416,7 @@ namespace WorldObjects
 			++counts.oldWorld;
 			return;
 		}
+		const auto fresh = (book.Known(a_state.refId) ? book : bookBefore).New(a_state);
 		if (!book.Heard(a_state, ourId)) {
 			++counts.stale;
 			return;
@@ -2419,13 +2424,18 @@ namespace WorldObjects
 		auto       want = book.Known(a_state.refId).value_or(a_state);
 		const bool live = a_state.playerId != 0;
 		if (live) {
-			liveHere.insert(want.refId);
-			openHere.erase(want.refId);
-		} else if (QuestSync::HostsWorld() && !liveHere.contains(want.refId)) {
-			if (want.open == RefState::kNo || want.locked == RefState::kYes) {
+			if (!fresh.Says()) {
+				++counts.same;  // our own report back: nothing in it is new
+				return;
+			}
+			sinceLoad.Live(fresh);
+			const auto waits = pending.Of(want.refId);  // another part of an earlier word may still wait
+			want = waits ? Protocol::MergeRefState(*waits, fresh) : fresh;
+		} else if (QuestSync::HostsWorld()) {
+			if (const auto old = sinceLoad.Old(want); old.open == RefState::kNo || old.locked == RefState::kYes) {
 				openHere.insert(want.refId);
 			}
-			want = RefRules::OnlyOpens(want);
+			want = sinceLoad.Cut(want);
 			if (!want.Says()) {
 				pending.Remove(want.refId);
 				return;
@@ -2436,7 +2446,7 @@ namespace WorldObjects
 		} else {
 			late.Drop(a_state.refId);
 		}
-		if (a_state.open != RefState::kUnknown && settle.Active(Clock::now())) {
+		if (want.open != RefState::kUnknown && settle.Active(Clock::now())) {
 			// A friend's use is being made here: its script moves this first (RefRules::Settle), the word after.
 			++counts.settled;
 			WorldRecord::Owe(want, live);
@@ -2724,6 +2734,11 @@ namespace WorldObjects
 
 	void AfterLoad(bool a_other)
 	{
+		if (a_other) {
+			bookBefore.Clear();
+		} else {
+			bookBefore.Take(book);
+		}
 		Forget();
 		newWorld = true;
 		if (a_other) {
@@ -2739,6 +2754,7 @@ namespace WorldObjects
 		TakeAllBack();  // the session ended with something lent: our player keeps none of it
 		Forget();
 		words.Clear();
+		bookBefore.Clear();
 		askAgain = false;
 	}
 
