@@ -1128,7 +1128,7 @@ Limits: the menu opened by F1 holds the controls too, and an attack or a block h
 
 ## Pings and shared waypoints
 
-(`src/game/PingGestures.h`, `src/game/PingRules.h`, `src/game/Pings`, drawn by `src/game/FriendMarkers`; protocol 49; not run in a game yet; the lane `pings`.) The ping key (`iPingKey`, V) points out what a player looks at to everyone in the session, for ten seconds. And the custom marker each player has on their own map is on the others' maps and compass too.
+(`src/game/PingGestures.h`, `src/game/PingRules.h`, `src/game/Pings`, drawn by `src/game/FriendMarkers`; protocol 49; seen in one real game with scripted friends, not between two real games; the lane `pings`.) The ping key (`iPingKey`, V) points out what a player looks at to everyone in the session, for ten seconds. And the custom marker each player has on their own map is on the others' maps and compass too.
 
 **A ping.**
 
