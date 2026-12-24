@@ -26,5 +26,6 @@ wait until server 'books .* loot=1 ' 15 -- the session has the take (nobody else
 step away
 need game
 dev 'console cow Tamriel 10 0' -- the plain east of Whiterun, far off
-wait until game 'our made NPC $HORSE is gone from our world: its end is said' 40 -- the engine deleted it
+# Said in the one way or the other, by whether our game had let go of it first: both are right.
+wait until game 'NPCs: our (made NPC $HORSE is gone from our world: its end is said|spawn $HORSE, let go of before, is no more: said gone)' 40 -- the engine deleted it
 wait until server 'books .* loot=0 ' 5 -- the take went with it
