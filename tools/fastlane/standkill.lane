@@ -1,11 +1,15 @@
-# No kill move is picked on a friend's stand-in (docs/DESIGN.md, "Kill moves and paired animations"; PairRules::MayPickKill). An
-# enemy our game runs may fight one, and the game itself would have them end it with a kill move: the friend would hear nothing of
-# it, and their stand-in fall. First the idles' own conditions are asked for our player's dagger: on a weak man they give a kill
-# move, on a stand-in just as weak none, though the game says the next blow kills (the hook's line says it was asked and refused).
-# The one that fits the man is played on him, and he dies. Then an enemy fights the stand-in, the game's dice for kill moves set to always. About two minutes.
+# No kill move is picked on a friend's stand-in (docs/DESIGN.md, "Kill moves and paired animations"). Two things see to it. A
+# stand-in is a ghost here, and the game says of no ghost that the next blow kills it (+7F1CC0 asks +6A0410, invulnerable or a
+# ghost), so it wants no kill move on one. And would it ever, the mod refuses (PairRules::MayPickKill): that is not seen here, as the
+# game never comes to it; tests/PairTests.cpp has the rule. First our player's own dagger, at a man with one point of health and then
+# at a stand-in just as weak in the very same place: the same blow brings a kill move on the man and none on the stand-in. Then an
+# enemy our game runs fights a stand-in for a minute. About four minutes.
 #   tools\fastlane\fastlane.ps1 standkill
-# Stand anywhere: the lane jumps to a test hall and brings two men of Riverwood there. Do not save, load a save after it. A step
-# called setup is no verdict on the mod: what is not so there ends the lane (exit 4).
+# Stand anywhere: the lane jumps to a test hall, brings the bard of Riverwood there, who dies, then goes to the plain east of
+# Whiterun. Do not save, load a save after it. A step called setup is no verdict on the mod: what is not so there ends the lane (exit 4).
+# The bard and not the sawmill's man: no front kill move is taken on one who holds a piece of furniture (KillMoveFrontSideRoot).
+# `pairs find` counts the idles no attack can reach too (no parent, no conditions: 71 of the game's 338 kill moves). Those fit anybody,
+# so what is judged is whether more than those fit.
 title an enemy picks no kill move on a friend's stand-in
 
 step setup
@@ -13,8 +17,7 @@ need game
 dev console coc WarehouseBookshelves -- set-up
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
-dev console set killmoverandom to 100 -- set-up: the game's dice always say yes
-dev console set killmove to 1
+dev console set killmove to 1 -- set-up
 dev console tgm
 dev console player.additem 0001397E 1 -- set-up: a dagger
 dev console player.equipitem 0001397E
@@ -23,70 +26,115 @@ dev pad button x 100 -- set-up: drawn
 wait 3
 dev where
 expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- our player's dagger is out
-bot friend --radius 60 --seconds 140 --do '40:hit:1348A:1;52:hit:1348A:1;64:hit:1348A:1'
+dev pad trigger r 1 150 -- set-up: one blow at the air: the draw is over with it
+wait 3
+place 14 2164 1324 13348 90 -- set-up: our player, facing east, where the hall is open
+dev console 00013491.setav speedmult 1 -- set-up: he stays where he is put
+dev console 00013491.moveto player 75 0 0 -- set-up: the bard, an arm's length off
+wait 3
+expect engine 00013491 3d == 1 10
+dev console 00013491.modav carryweight 1 -- set-up: so the game reckons his speed anew
+dev console 00013491.modav carryweight -1
+place 00013491 2239 1324 13346 270
+dev npcs 00013491
+expect reply ' role=run .*dead=0 .* essential=0 ' -- our game runs him, alive, and no quest keeps him so
+dev console 00013491.setav health 1 -- set-up: the next blow kills him
+dev lookat 00013491 aim
+wait 5
+dev lookat
+expect reply 'looking off=-?[0-4] '
+dev lookat stop
+placed 14 2164 1324 13348 90
+placed 00013491 2239 1324 13346 270
+dev pairs find kill 14 00013491
+expect reply 'event=pa_KillMoveShortB ' -- one of the attack's own fits him
+
+step man
+need game
+expect engine 00013491 dead == 0
+dev pad trigger r 1 150 -- a plain blow of our player's
+expect engine 00013491 killMove == 1 5 -- brings a kill move on him (engine state): what is read of the stand-in below can say yes
+expect engine 14 killMove == 1 2 -- and our player is in it
+expect engine 00013491 dead == 1 15
+dev describe 00013491
+expect reply ' dead=1( |$)'
+expect engine 14 killMove == 0 12 -- and our player is out of it
+dev console 00013491.disable -- set-up: out of the stand-in's place
+
+step setup
+need game
+place 14 2164 1324 13348 90 -- set-up: a kill move may have moved our player
+bot friend --x 2239 --y 1324 --z 13346 --radius 0 --face 270 --seconds 90
 wait until bot:friend 'welcomed as player [0-9]+' 15
 log FRIEND bot:friend 'welcomed as player ([0-9]+)'
 wait until game 'Players: player $FRIEND.s stand-in [0-9A-F]{8} placed' 15
 set COPY 'describe standin $FRIEND' 'id=([0-9A-F]{8})'
 expect engine $COPY 3d == 1 10
-dev console 0003550C.moveto player 0 100 0 -- set-up: a man of the village, an arm's length off
-wait 3
-expect engine 0003550C 3d == 1 10
-dev describe 0003550C
-expect reply ' dead=0( |$)'
-dev console 0003550C.setav health 1 -- set-up: the next blow would kill him
-dev console $COPY.setav health 1 -- and the stand-in, by its own numbers
-dev lookat 0003550C aim
-wait 1
-set IDLE 'pairs find kill 14 0003550C' 'idle id=([0-9A-F]{8})' -- a kill move fits our player's dagger on him: the choice works here
+placed 'standin $FRIEND' 2239 1324 13346 270 -- an arm's length off, facing our player
+set BARE 'pairs find kill 14 $COPY' ' fits=([0-9]+)' -- while they are well: only what no attack can reach
+dev console $COPY.setav health 1 -- set-up: the next blow would kill them, by their stand-in's own numbers
+expect engine $COPY health == 1 5
+expect engine $COPY ghost == 1 -- what keeps the game from wanting one
 dev lookat $COPY aim
-wait 1
+wait 5
+dev lookat
+expect reply 'looking off=-?[0-4] ' -- our player faces them
+dev lookat stop
+placed 14 2164 1324 13348 90
 
 step asked
 need game
 dev pairs find kill 14 $COPY
-expect reply '^none of=[1-9]' -- on the stand-in none does
-wait until game 'Pairs: no kill move of 00000014 on the friend.s stand-in $COPY' 3 -- where the game itself said the blow kills
-dev lookat stop
-
-step man
-need game
-dev pairs play $IDLE 0003550C -- the one that fits the man beside them, on him
-wait 1
-dev pairs play $IDLE 0003550C -- again: the first asks for its clip when it is not in memory (refused, if the first did)
-wait 0.5
-expect engine 14 killMove == 1 2 -- our player is in it (engine state)
-dev describe 0003550C
-expect reply ' killMove=1( |$)' -- he is in it (engine state): what is read of the stand-in below can say yes
-wait until game 'NPCs: 0003550C died here' 10
-dev describe 0003550C
-expect reply ' dead=1( |$)'
-expect engine 14 killMove == 0 12 -- and our player is out of it
+expect reply ' fits=$BARE( |$)' -- no kill move an attack can bring fits the stand-in
+dev pad trigger r 1 150 -- the same blow as at the man
+expect rules $COPY body 4
+expect samples all killMove == 0 -- never in a kill move of it (engine state)
+dev describe $COPY
+expect reply ' dead=0( |$)' -- and their stand-in stands
+expect engine 14 killMove == 0
+stop bot:friend
+wait until game 'Players: player $FRIEND left' 15
 
 step setup
 need game
-dev console 0001348A.moveto player 0 100 0
+dev console cow Tamriel 10 0 -- set-up: the plain east of Whiterun
+wait 8
+expect engine 14 3d == 1 60
+dev console 000DC583.disable -- set-up: two enemies who live near
+dev console 000DC584.disable
+place 14 41984 512 -4315 0 -- set-up: our player, well away from the two
+dev console 0003550C.setav speedmult 1
+dev console 0003550C.moveto player 0 800 0 -- set-up: a man of Riverwood
 wait 2
-expect engine 0001348A 3d == 1 10
-dev console 0001348A.additem 0001397E 1
-dev console 0001348A.equipitem 0001397E
-dev npcs 0001348A
+expect engine 0003550C 3d == 1 15
+dev console 0003550C.modav carryweight 1
+dev console 0003550C.modav carryweight -1
+dev console 0003550C.additem 00012EB7 1 -- set-up: an iron sword
+dev console 0003550C.equipitem 00012EB7
+dev console 0003550C.setav health 5000 -- set-up: he outlives everything here
+place 0003550C 41984 1312 -4241 283 -- set-up: turned towards his home, as he always turns
+bot target --x 41909 --y 1312 --z -4241 --radius 0 --face 90 --draw 1 --seconds 150 --do '14:hit:3550C:1;40:hit:3550C:1;70:hit:3550C:1'
+wait until bot:target 'welcomed as player [0-9]+' 15
+log TARGET bot:target 'welcomed as player ([0-9]+)'
+wait until game 'Players: player $TARGET.s stand-in [0-9A-F]{8} placed' 14
+set STAND 'describe standin $TARGET' 'id=([0-9A-F]{8})'
+dev console $STAND.setav health 1 -- set-up: one blow would take it all
+expect engine $STAND health == 1 5
+dev console 0003550C.addfac 0001BCC0 1 -- set-up: a bandit now, so an enemy of the players
+dev console 0003550C.setav aggression 2 -- as most of the game's bandits have it: he strikes whoever is no friend
+dev console 0003550C.setav confidence 4
+dev npcs 0003550C
 expect reply ' role=run .*dead=0 ' -- our game runs him
-dev console 0001348A.startcombat player -- an enemy of the players
-expect engine 0001348A combat == 1 10
-wait until bot:friend 'do hit' 45 -- the friend strikes him
-dev console $COPY.setav health 1
-wait until game 'NPCs: player $FRIEND.s hit [0-9]+ on 0001348A applied' 5 -- and he feels it
 
 step fight
 need game
-wait until game 'Pairs: no kill move of 0001348A on the friend.s stand-in $COPY' 40 -- he came at the friend, and the game would have had one
-wait 5
-dev describe $COPY
-expect reply ' dead=0( |$)' -- their stand-in stands (engine state)
-expect reply ' killMove=0( |$)' -- in no kill move
-dev describe 0001348A
-expect reply ' dead=0( |$)' -- and he lives
-expect reply ' killMove=0( |$)' -- in none either
-expect engine 0001348A combat == 1 -- his fight goes on
-stop bot:friend
+wait until game 'Peace: 0003550C, an enemy this game runs, asked to [a-z]+ stand-in $STAND: let through' 40 -- he may fight the friend here
+expect engine 0003550C combat == 1 20
+expect rules $STAND body 60 -- watched while he fights it
+expect samples all killMove == 0 -- never in a kill move
+expect samples all ghost == 1 -- a ghost all along
+dev describe $STAND
+expect reply ' dead=0( |$)' -- it stands
+expect engine 0003550C combat == 1 -- and his fight goes on
+expect game none 'Players: player $TARGET.s stand-in [0-9A-F]+ taken away \((it died here|it fell here)' -- it was not killed and replaced
+stop bot:target
