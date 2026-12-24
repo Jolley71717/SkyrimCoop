@@ -834,6 +834,12 @@ void Server::Run()
 		broadcast(Protocol::Encode(Protocol::SessionLevelIs{ sessionLevel, options.npcLevel }), true, nullptr);
 	};
 
+	// A player's followers as that player leaves: without a goodbye they are kept for them a while yet, if they come back.
+	const auto partFollowers = [&](const PeerKey& a_key, const Peer& a_peer, bool a_goodbye) {
+		if (followers.Left(a_peer.playerId, Clock::now(), a_goodbye)) {
+			broadcast(Protocol::Encode(Protocol::FollowerOwners{ followers.All() }), true, &a_key);
+		}
+	};
 	// What a player holds of the session's world goes with them: as they leave the session, or their game goes apart.
 	const auto leaveWorld = [&](const PeerKey& a_key, const Peer& a_peer, bool a_goodbye = false) {
 		// The NPC they talked with is free for the others.
@@ -889,9 +895,7 @@ void Server::Run()
 		// What they held or threw is nobody's now (the others' games end a hold that stops coming).
 		objects.Leave(a_peer.playerId);
 		bodies.Leave(a_peer.playerId);
-		if (followers.Left(a_peer.playerId, Clock::now(), a_goodbye)) {  // without a goodbye theirs for a while yet, if they come back
-			broadcast(Protocol::Encode(Protocol::FollowerOwners{ followers.All() }), true, &a_key);
-		}
+		partFollowers(a_key, a_peer, a_goodbye);
 		rests.Left(a_peer.playerId, Clock::now());  // their yes is not waited for any more, and their own ask ends
 		updateLevel(a_peer.playerId);
 	};
@@ -915,6 +919,8 @@ void Server::Run()
 		}
 		if (!a_peer.apart) {
 			leaveWorld(a_key, a_peer, a_goodbye);  // one apart holds nothing of it
+		} else if (a_goodbye) {
+			partFollowers(a_key, a_peer, true);  // but their followers, kept since they went apart
 		}
 	};
 

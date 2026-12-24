@@ -329,7 +329,7 @@ dev console 00013482.disable -- as a quest would, while he is out of sight
 expect exit bot:third 0
 wait 8
 dev followers
-expect reply ' owners=00013482:$THIRD ' -- they lost the connection and are gone a while: he is kept for them, two minutes at most
+expect reply ' owners=00013482:$THIRD[ ,]' -- gone a while with no goodbye: he is kept for them, two minutes at most
 dev describe 00013482
 expect reply ' disabled=1 ' -- by its word he stays off, nothing of ours has him on again
 dev console 00013482.enable
