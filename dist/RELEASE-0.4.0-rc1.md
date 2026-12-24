@@ -34,7 +34,7 @@ New in 0.4.0, playing together:
 - **Healing a friend** now trains your Restoration.
 - **Sleeping and waiting.** Anyone may ask for some hours. They pass once everyone has agreed, and nobody is moved or put to sleep.
 - **Menus.** While you're in a menu that stops your game, a friend's game takes over the people near you, so they don't freeze for your friends.
-- **Looks from mods.** Body sliders, tattoos, sculpted faces and dyes made with RaceMenu show on your character in a friend's game, if you both have the same mods.
+- **Looks from mods.** Body sliders, sculpted faces and dyes made with RaceMenu show on your character in a friend's game, if you both have the same mods.
 - **Text chat (Y), pointing something out (V)** and each other's map marker. **Bring friends to me (F8)** asks every free friend to come to you.
 
 New in 0.4.0, the host's rules:
@@ -89,6 +89,7 @@ Known issues:
 - Closing the window in the middle of a loading screen can still crash the game. Let the loading end first.
 - Skyrim can crash as it closes. We saw it with the character menu open, without this mod too, so close that menu first.
 - If you changed your own character's body with RaceMenu, Skyrim can crash as it closes, after everything is saved.
+- Tattoos and body paint made with RaceMenu don't show on your friends yet.
 - Other mods that change the world, the quests or the player are mostly untested. Looks from mods were not tried with outfits, hair or races made by others, or with other skeletons.
 - The mod is made and tested on Skyrim Special Edition 1.7.104 (the current Steam version). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there.
 - Skyrim VR and the GOG and Microsoft Store versions are not supported.
