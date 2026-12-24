@@ -6,7 +6,10 @@
 # for every bow (+21F1D0 takes the first body it finds, +1052030), so two bows are always "same" here. A quiver is NONE: hanging it,
 # the engine takes the bodies off it (+21F3B0, slot 29: +104CDF0, +104DA10), and it is drawn where the skeleton is, so it goes
 # along with the bones and has nothing to be counted by. Seen so: Alvor was said at rest with 19 bones, 18 and one.
-# Not seen in any earlier log, so a stop at one of these is the lane's: a bow's name in `bodies probe`; `loot take` from a body.
+# How a laid body is judged: its pelvis lies where asked (20 units), no bone is more than 96 off, the mod's own measure of a body in
+# its place (CORPSE_SLACK; more, and it would be laid again), and no joint is longer or shorter (stretch). A limb may settle otherwise
+# once it is let go: played once, some bone of Sven's came to rest 24 units off along x, one of Embry's 13 lower, and Sven lay still.
+# `pelvis=`, `furthest=`, `off=` and `stretch=` are newer than that run and were not seen in a game yet.
 # The hall's only navmesh lies beside it (x -5102 to -374), where there is no floor: people of ours left to walk here were seen to be
 # put there after a while, and to fall. So ours are put back in place right before they die; the friend's are held by its states.
 #   tools\fastlane\fastlane.ps1 bodybow
@@ -105,15 +108,18 @@ expect log game 'Bodies: 0003550C laid where its runner.s lies, out of view; 1 o
 expect log game 'Bodies: 00013491 laid where its runner.s lies, out of view; 0 of 1 carried with it'
 expect engine 00013486 x > 2500 -- his reference went along: loot, a reload and the save follow it (engine state)
 dev bodies apart 00013486 00013482
-expect reply ' bones=18 x=8[3-6][0-9]\.[0-9],8[3-6][0-9]\.[0-9] ' -- where the friend's game says
+expect reply ' bones=18 .* pelvis=8[3-6][0-9]\.[0-9],-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9] ' -- where the friend's game says
+expect reply ' off=([0-8]?[0-9]|9[0-5])\.[0-9] stretch=[0-3]\.[0-9] '
 expect reply ' carries=1,1 carried=(same|other) at=8[3-6][0-9]\.[0-9],-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9]' -- his bow too
 dev loot inv 00013486
 expect reply ' 0001397D:20:.* 00013985:1:' -- and he has it once, and his arrows (engine inventory)
 dev bodies apart 0003550C 00013482
-expect reply ' bones=18 x=9[3-6][0-9]\.[0-9],9[3-6][0-9]\.[0-9] '
+expect reply ' bones=18 .* pelvis=9[3-6][0-9]\.[0-9],-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9] '
+expect reply ' off=([0-8]?[0-9]|9[0-5])\.[0-9] stretch=[0-3]\.[0-9] '
 expect reply ' carries=1,1 carried=(same|other) at=9[3-6][0-9]\.[0-9],-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9]' -- the other's as well
 dev bodies apart 00013491 00013483
-expect reply ' bones=18 x=7[3-6][0-9]\.[0-9],7[3-6][0-9]\.[0-9] ' -- the body whose weapon has no place is laid all the same
+expect reply ' bones=18 .* pelvis=7[3-6][0-9]\.[0-9],-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9] ' -- the body whose weapon has no place is laid all the same
+expect reply ' off=([0-8]?[0-9]|9[0-5])\.[0-9] stretch=[0-3]\.[0-9] ' -- whole: a limb may settle, none is pulled out
 dev bodies probe 00013491
 expect reply ' at=\(2[1-4][0-9][0-9]\.[0-9],1[5-7][0-9][0-9]\.[0-9],' -- and his dagger is where it fell, not 300 units on with him
 
@@ -121,13 +127,12 @@ step taken
 need game
 dev loot inv 00013491
 expect reply '^ref=00013491 items=[1-9].* 0001397E:1:' -- the body has the dagger, one (engine inventory)
-dev loot inv 14
-expect reply '^ref=00000014 items=[0-9]+(?!.*0001397E)' -- our player has none
+set HAD 'drops count 1397E' 'count=([0-9]+)' -- what our player has already (the test home's has one)
 dev loot take 00013491 1397E 1 -- our player takes it, as the container menu does
 expect reply '^took 1'
 wait 3
-dev loot inv 14
-expect reply '^ref=00000014 items=[1-9].* 0001397E:1:' -- our player has it, once
+dev drops count 1397E
+expect reply 'count=${HAD+1}$' -- our player has it, once (engine inventory)
 dev loot inv 00013491
 expect reply '^ref=00013491 items=[0-9]+(?!.*0001397E)' -- and the body no more
 dev bodies apart 00013491 00013483

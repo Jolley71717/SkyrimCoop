@@ -88,7 +88,7 @@ namespace BodyRules
 	enum class Part : std::uint8_t
 	{
 		kRagdoll,  // a blended one: a bone of the ragdoll, as every bone in the skeletons of the game's, its DLCs' and its Creations' races
-		kHung,     // an attachment's: the engine gives it to a thing it hangs on somebody (a weapon, a quiver, a shield)
+		kHung,     // an attachment's: the engine gives it to a thing it hangs on somebody (a weapon, a shield; a quiver keeps no body: +21F3B0, +104DA10)
 		kPlain,    // neither: a second body of such a thing, or a bone of a mod's skeleton
 		kPlainBone // a plain one with a bone of the ragdoll below it: the skeleton's, not a thing hung on it
 	};
@@ -294,6 +294,51 @@ namespace BodyRules
 			}
 		}
 		return farthest;
+	}
+
+	// How a body lies beside another it was laid as: how far as a whole (its a_root's way from the other's), which bone lies
+	// furthest from its place once that way is taken off it, and the most the length between a bone and the one it hangs on
+	// (a_joints, by name) differs from the other's: a limb that settled otherwise keeps its lengths, a body pulled apart does not.
+	struct Beside
+	{
+		Vec           way;
+		std::uint32_t furthest = 0;  // the bone's name; 0: every one in its place, or a_root is not in both
+		float         off = 0;
+		float         stretch = 0;
+	};
+	[[nodiscard]] inline Beside BesideOf(const std::vector<Protocol::Bone>& a_here, const std::vector<Protocol::Bone>& a_there, std::uint32_t a_root,
+		const std::vector<std::pair<std::uint32_t, std::uint32_t>>& a_joints)
+	{
+		const auto named = [](const std::vector<Protocol::Bone>& a_bones, std::uint32_t a_name) {
+			const auto it = std::ranges::find_if(a_bones, [&](const Protocol::Bone& a_bone) { return a_bone.name == a_name; });
+			return it != a_bones.end() ? &*it : nullptr;
+		};
+		Beside     out;
+		const auto root = named(a_here, a_root);
+		const auto rootThere = named(a_there, a_root);
+		if (!root || !rootThere) {
+			return out;
+		}
+		out.way = { root->x - rootThere->x, root->y - rootThere->y, root->z - rootThere->z };
+		for (const auto& bone : a_here) {
+			if (const auto there = named(a_there, bone.name)) {
+				const auto off = ObjectRules::Distance(At(bone), Vec{ there->x + out.way.x, there->y + out.way.y, there->z + out.way.z });
+				if (off > out.off) {
+					out.off = off;
+					out.furthest = bone.name;
+				}
+			}
+		}
+		for (const auto& [name, on] : a_joints) {
+			const auto bone = named(a_here, name);
+			const auto upper = named(a_here, on);
+			const auto there = named(a_there, name);
+			const auto upperThere = named(a_there, on);
+			if (bone && upper && there && upperThere) {
+				out.stretch = (std::max)(out.stretch, std::abs(ObjectRules::Distance(At(*bone), At(*upper)) - ObjectRules::Distance(At(*there), At(*upperThere))));
+			}
+		}
+		return out;
 	}
 
 	// Whether a copy lying a_here is laid as its runner's a_there: more than CORPSE_SLACK off somewhere. One with a broken bone

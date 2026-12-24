@@ -5,8 +5,7 @@
 # of the first lies from the same of the second (engine state). That
 # a body out of reach is laid in view is only in the unit tests, and so are a kill move, a next life, one moved since and a late
 # joiner; one that would go out of reach is in bodyreach.lane. About 1.5 min.
-# Not seen in any earlier log, so a stop at one of these is the lane's and not judged: any `bodies apart`; standing at x 1720, 1850,
-# 2300 and 2390 here (the hall's floor goes from 1540 to 3076 by the game's data, and `place` looks); the axe (00013790 IronWarAxe).
+# Played once, 40 of 40: laid within 2.3 units sideways and 5.4 in height. The hall's floor goes from x 1540 to 3076.
 # The hall's only navmesh lies beside it (x -5102 to -374), where there is no floor: people of ours left to walk here were seen to be
 # put there after a while, and to fall. So ours are put back in place right before they die; the friend's are held by its states.
 #   tools\fastlane\fastlane.ps1 bodylay

@@ -1058,6 +1058,37 @@ TEST("body waiting: a rest goes with the life it is of: an NPC the session had d
 	CHECK(waiting.TryRests(isDead, [](const Body& a_body) { return a_body.x == 1300.0f; }) == 1u);
 }
 
+TEST("body beside: a limb that settled otherwise is named, and keeps its lengths; a body moved whole is in its place; one pulled apart is stretched")
+{
+	const auto bone = [](std::uint32_t a_name, float a_x, float a_z) {
+		Protocol::Bone out;
+		out.name = a_name;
+		out.x = a_x;
+		out.z = a_z;
+		return out;
+	};
+	const std::vector<std::pair<std::uint32_t, std::uint32_t>> joints{ { 2, 1 }, { 3, 2 } };  // 1 the pelvis, 2 on it, 3 on 2
+	const std::vector<Protocol::Bone> there{ bone(1, 0.0f, 0.0f), bone(2, 30.0f, 0.0f), bone(3, 30.0f, 20.0f) };
+	const auto near = [](float a_one, float a_other) { return std::abs(a_one - a_other) < 0.01f; };
+
+	const auto moved = BodyRules::BesideOf({ bone(1, 750.0f, 5.0f), bone(2, 780.0f, 5.0f), bone(3, 780.0f, 25.0f) }, there, 1, joints);
+	CHECK((near(moved.way.x, 750.0f) && near(moved.way.z, 5.0f)));
+	CHECK(moved.furthest == 0u);
+	CHECK((near(moved.off, 0.0f) && near(moved.stretch, 0.0f)));
+
+	const auto settled = BodyRules::BesideOf({ bone(1, 750.0f, 0.0f), bone(2, 780.0f, 0.0f), bone(3, 800.0f, 0.0f) }, there, 1, joints);  // it fell over sideways
+	CHECK(settled.furthest == 3u);
+	CHECK(near(settled.off, std::hypot(20.0f, 20.0f)));
+	CHECK(near(settled.stretch, 0.0f));
+
+	const auto torn = BodyRules::BesideOf({ bone(1, 750.0f, 0.0f), bone(2, 780.0f, 0.0f), bone(3, 780.0f, 60.0f) }, there, 1, joints);
+	CHECK(torn.furthest == 3u);
+	CHECK(near(torn.stretch, 40.0f));
+
+	CHECK(BodyRules::BesideOf({ bone(1, 0.0f, 0.0f), bone(2, 30.0f, 9.0f), bone(3, 30.0f, 23.0f) }, there, 1, joints).furthest == 2u);  // the furthest, not the last
+	CHECK(BodyRules::BesideOf(there, there, 9, joints).furthest == 0u);  // no such root: nothing is said
+}
+
 TEST("body down: in the game, one its pair holds or not in its ragdoll is not laid, nor said at rest, and a rest is asked whether the session has it dead")
 {
 	const auto root = SourceTree::Root();

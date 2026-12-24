@@ -85,7 +85,8 @@ namespace Bodies
 		// ---- the engine ----
 
 		// Every rigid body below a_node, those of worn and carried things too: the engine hangs a weapon under the skeleton with
-		// its mesh's body and names its node "Weapon  (<its form id>)" (+21A4B0; a quiver's the like, +21AD80). The mesh's
+		// its mesh's body and names its node "Weapon  (<its form id>)" (+21A4B0); a bow's body is on a node inside,
+		// Bow_MidBone. A quiver has none: the engine takes them off as it hangs it (+21F3B0, +104DA10). The mesh's
 		// collision object is a plain one; hanging it, the engine moves the body to a new bhkAttachmentCollisionObject (+21F3B0
 		// calls +21F1D0; +6C7E50 does the same; 1.5.97: +1CD130 ID 15567, +623D00 ID 37585). That class is a blended one too, as a
 		// ragdoll's bones are, and alone answers AsBhkAttachmentCollisionObject (vtable slot 0x14; +107F9E0, 1.5.97 +DD9A80 ID 76700).
@@ -641,7 +642,9 @@ namespace Bodies
 		}
 
 		// How two bodies lie to each other: over the ragdoll's bones named in both, the least and the most the first lies from
-		// the second along each axis (alike and only moved: the two are the same), and what they carry, in its order.
+		// the second along each axis (alike and only moved: the two are the same); how far the first's pelvis lies from the second's,
+		// the bone furthest from its place beside that, and the most a joint's length differs (BodyRules::BesideOf); what they carry,
+		// in its order.
 		std::string Apart(std::string_view a_first, std::string_view a_second)
 		{
 			const auto first = FormsCommand::ParseHex(a_first);
@@ -665,8 +668,19 @@ namespace Bodies
 					++both;
 				}
 			}
-			std::string out = std::format("apart {} {} bones={} x={:.1f},{:.1f} y={:.1f},{:.1f} z={:.1f},{:.1f} carries={},{}", Hex(*first), Hex(*second), both, least.x,
-				most.x, least.y, most.y, least.z, most.z, a.carried.size(), b.carried.size());
+			std::vector<std::pair<std::uint32_t, std::uint32_t>> joints;
+			for (const auto& bone : a.ragdoll) {
+				if (const auto on = std::ranges::find_if(a.ragdoll, [&](const BoneBody& a_other) { return bone.on && a_other.at == bone.on; }); on != a.ragdoll.end()) {
+					joints.emplace_back(bone.bone.name, on->bone.name);
+				}
+			}
+			const auto pelvis = Pelvis(one, a.ragdoll);
+			const auto beside = BodyRules::BesideOf(JustBones(a.ragdoll), there, pelvis ? pelvis->bone.name : 0, joints);
+			const auto furthest = std::ranges::find_if(a.ragdoll, [&](const BoneBody& a_bone) { return beside.furthest && a_bone.bone.name == beside.furthest; });
+			const auto furthestName = furthest != a.ragdoll.end() ? furthest->node.c_str() : nullptr;
+			std::string out = std::format("apart {} {} bones={} x={:.1f},{:.1f} y={:.1f},{:.1f} z={:.1f},{:.1f} pelvis={:.1f},{:.1f},{:.1f} furthest=\"{}\" off={:.1f} stretch={:.1f} carries={},{}",
+				Hex(*first), Hex(*second), both, least.x, most.x, least.y, most.y, least.z, most.z, beside.way.x, beside.way.y, beside.way.z, furthestName ? furthestName : "",
+				beside.off, beside.stretch, a.carried.size(), b.carried.size());
 			for (std::size_t i = 0; i < (std::min)(a.carried.size(), b.carried.size()); ++i) {
 				const auto& mine = a.carried[i];
 				const auto& theirs = b.carried[i];
