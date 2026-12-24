@@ -1,0 +1,34 @@
+# A friend's horse lies dead, and our player goes away and comes back: its body is there again, and
+# it goes when the friend's game deletes it (docs/DESIGN.md, "Dragon souls and word walls"). Until 0.4.2 it
+# was gone for good after the first walk away. About two minutes.
+#   tools\fastlane\fastlane.ps1 horsebody
+# Stand outdoors on flat open ground with nobody near (cow Tamriel -4 -6).
+title a friend's dead horse is there again as our player comes back
+
+step body
+need game
+bot friend --relative 1 --at 0,200,0 --speed 0 --seconds 220 --do 2:spawn:68D6E;14:died:spawn;140:despawn -- a horse its game made
+wait until game 'NPCs: player [0-9]+.s spawn [0-9A-F]{8} shown by a copy' 15
+log COPY game 'spawn [0-9A-F]{8} shown by a copy ([0-9A-F]{8})'
+expect engine $COPY 3d == 1 10 -- drawn
+expect engine $COPY dead == 0 -- alive (engine state)
+wait until game 'the copy $COPY of player [0-9]+.s spawn [0-9A-F]{8} lies dead here' 25
+expect engine $COPY dead == 1 5
+
+step away
+need game
+dev 'console cow Tamriel 10 0' -- the plain east of Whiterun, far off
+wait until game 'the copy $COPY of player .* (taken away|left with its cell|was gone from our world already)' 40
+
+step back
+need game
+dev 'console cow Tamriel -4 -6'
+wait until game 'the body of player [0-9]+.s spawn [0-9A-F]{8} placed again where it lay' 40
+log AGAIN game 'spawn [0-9A-F]{8} shown by a copy ([0-9A-F]{8})'
+expect engine $AGAIN 3d == 1 10 -- drawn
+expect engine $AGAIN dead == 1 10 -- a body, not a living horse (engine state)
+expect game none 'the copy $AGAIN of player .* taken away' -- and it stays
+
+step gone
+need game
+wait until game 'the copy $AGAIN of player .* (taken away|was gone from our world already) \(deleted in its runner.s game' 130 -- its friend's game deleted it

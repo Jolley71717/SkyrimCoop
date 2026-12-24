@@ -888,9 +888,9 @@ namespace NpcRules
 		return static_cast<std::size_t>((std::min)({ copyLeft, allLeft, static_cast<std::uint64_t>(a_new) }));
 	}
 
-	// A spawn's copy that lies dead here (a summoned or commanded dragon, shot down) is kept, though its runner sends no
-	// more states for it, while our player is in its space within MIRROR_WITHIN of it, for at most SPAWN_BODY_KEEP. Its own
-	// death scripts run here as a load-order NPC's body's do (a dragon's soul absorbed once our player comes near, its skin
+	// A spawn's copy that lies dead here (a summoned or commanded dragon, shot down; a friend's horse) is kept, though its
+	// runner sends no more states for it, while our player is in its space within MIRROR_WITHIN of it, however long: its runner
+	// has it as long, and says when it is gone or lets go of it. Its own death scripts run here as a load-order NPC's body's do (a dragon's soul absorbed once our player comes near, its skin
 	// turned to bones; docs/DESIGN.md, "Dragon souls and word walls"), and taking it away would cut them off. And while our
 	// player's container menu shows it (a_inOurMenu: LootSync's menu holder), however long or far: taken away under the
 	// open menu, the takes after it named a container no longer there (the TLA+ spec KillLoot, finding F3).
@@ -899,11 +899,29 @@ namespace NpcRules
 	// 39456) deleting it as the fade ends (+6FE1F0, AE ID 39457); both SetDelete, TESForm vtable slot 0x23. That body lies in
 	// no world now, so the keep is not for it: only the open menu holds it. A dragon's or any other body its runner still
 	// has keeps the keep.
-	inline constexpr auto SPAWN_BODY_KEEP = std::chrono::seconds{ 300 };
+	// a_fromOurPlayer: none in another space.
+	[[nodiscard]] constexpr bool NearBody(std::optional<float> a_fromOurPlayer) { return a_fromOurPlayer && *a_fromOurPlayer <= MIRROR_WITHIN; }
 
-	[[nodiscard]] inline bool KeepsSpawnBody(bool a_dead, std::optional<float> a_fromOurPlayer, Clock::duration a_deadFor, bool a_inOurMenu = false, bool a_gone = false)
+	[[nodiscard]] constexpr bool KeepsSpawnBody(bool a_dead, std::optional<float> a_fromOurPlayer, bool a_inOurMenu = false, bool a_gone = false)
 	{
-		return a_dead && (a_inOurMenu || (!a_gone && a_fromOurPlayer && *a_fromOurPlayer <= MIRROR_WITHIN && a_deadFor < SPAWN_BODY_KEEP));
+		return a_dead && (a_inOurMenu || (!a_gone && NearBody(a_fromOurPlayer)));
+	}
+
+	// Whether a body that is no longer here, or goes now, is owed: placed again where it lay (PlacesBody) as our player comes
+	// back, for its runner has it still (a_othersRun, a_gone as above). Only one our player went away from: one that went from
+	// beside them the game itself took (a dead summon dissolved, before its runner's word of its end came).
+	[[nodiscard]] constexpr bool OwesBody(bool a_wasDead, bool a_othersRun, bool a_gone, std::optional<float> a_fromOurPlayer)
+	{
+		return a_wasDead && a_othersRun && !a_gone && !NearBody(a_fromOurPlayer);
+	}
+
+	// A body owed (after a save, a load, or our player's way back) is placed once our player is near it and the ground under it
+	// is there: placed far off it would be taken away again at the next tick, and one in a cell not loaded falls through it.
+	// A step nearer than it goes at, so our player walking along that edge does not have it come and go.
+	inline constexpr float BODY_PLACED_WITHIN = 7000.0f;
+	[[nodiscard]] constexpr bool PlacesBody(std::optional<float> a_fromOurPlayer, bool a_overLoadedCell)
+	{
+		return a_fromOurPlayer && *a_fromOurPlayer <= BODY_PLACED_WITHIN && a_overLoadedCell;
 	}
 
 	// Whether a copy no other game runs goes now: one run here now goes (our NPC shows it), one nobody runs goes once its
