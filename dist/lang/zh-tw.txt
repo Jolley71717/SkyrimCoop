@@ -6,7 +6,7 @@ reject.not_this_mod = 這不是 SkyrimCoop 遊戲。
 reject.version = 這個遊戲使用另一個版本的模組（通訊協定 {you}，房主為 {host}）。雙方需要相同的版本。
 reject.password = 密碼錯誤。
 reject.banned = 主機已禁止你加入其遊戲。
-reject.host_identity = 你的遊戲裡有主機玩家檔案的副本。請關閉 Skyrim，刪除「文件/My Games」中 SKSE 資料夾裡的 SkyrimCoop_player.id，然後重新啟動。
+reject.host_identity = 你用的是主機玩家檔案的副本。請關閉 Skyrim，刪除 SkyrimCoop_player.id（文件/My Games 的 SKSE 資料夾）。
 reject.full = 遊戲已滿（{n} 名玩家）。
 reject.mods = 你的模組與房主的不同。
 reject.elsewhere = 你已從另一個正在執行的 Skyrim 加入了此遊戲。
@@ -217,7 +217,7 @@ set.log.what = 只有在錯誤回報要求時才選擇「詳細」。
 
 # --- What went wrong: shown on the screen and in the menu ---
 notice.lost = 與連線的連接已中斷。
-notice.lost_opening = 主機的遊戲已結束，但你的遊戲仍在繼續。請繼續玩。主機回來後，開啟 SkyrimCoop 選單並選擇「{join}」。
+notice.lost_opening = 主機的遊戲已結束，你的遊戲仍在繼續。主機回來後，在 SkyrimCoop 選單中選擇「{join}」。
 notice.lost_room = 主機關閉了等候室。重新開啟後，請選擇「{join}」。
 notice.not_in = 無法連線到主機。
 notice.mods = {player} 的模組與你不同（不同：{n}）。選單的「比較模組」頁面會列出它們。

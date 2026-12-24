@@ -1412,7 +1412,7 @@ void Server::Run()
 			return;
 		}
 		if (hello->version != Protocol::VERSION) {
-			refuse(a_key, Text::FormatEnglish("reject.version", { { "you", hello->version }, { "host", Protocol::VERSION } }),
+			refuse(a_key, Text::FormatSent("reject.version", { { "you", hello->version }, { "host", Protocol::VERSION } }),
 				std::format("protocol {} (ours is {})", hello->version, Protocol::VERSION));
 			return;
 		}
@@ -1428,7 +1428,7 @@ void Server::Run()
 		// with it end the session. A server of its own can't tell: there it may be the host, on another PC today, and is an
 		// ordinary player.
 		if (!isHost && !options.hostToken.empty() && options.hostIdentity != 0 && hello->identity == options.hostIdentity) {
-			refuse(a_key, Text::GetEnglish("reject.host_identity"), "it has the host's identity, and is not the host's game");
+			refuse(a_key, Text::GetSent("reject.host_identity"), "it has the host's identity, and is not the host's game");
 			return;
 		}
 		const auto password = passwordNow();

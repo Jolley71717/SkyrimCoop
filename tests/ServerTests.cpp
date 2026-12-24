@@ -553,7 +553,7 @@ TEST("server: a copy of the host's identity never takes the host's place; the ho
 	const auto copy = Fixture::MakeHello("Copycat", 0x4057);
 	auto       own = Fixture::MakeHello("Host", 0x4057);
 	own.proof = options.hostToken;
-	const auto why = std::string{ Text::GetEnglish("reject.host_identity") };
+	const auto why = std::string{ Text::GetSent("reject.host_identity") };
 
 	CHECK(f.Refused(1, copy) == why);  // before the host is in, too
 	f.fake->SetLocal(2);
