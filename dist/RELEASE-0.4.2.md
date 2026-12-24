@@ -21,7 +21,7 @@ Fixed in 0.4.2:
 - **Dead bodies.** When a body lies far from where it lies in your friend's game, it is now moved there once neither place is in your view, so you don't see it jump. A body you can search is never moved to where nobody could. If you can't reach yours but could reach it where your friend's lies, it is moved even while you look.
 - **What a body carried** comes along, like its dagger, axe or bow. Before, a body with a weapon could be left where it fell.
 - **Menu pages.** Two pages lost their last line and now show all of it: the page of a player whose connection was lost, and the first page during the game's opening.
-- **The marked row stays put.** When a duel request runs out while you have that player's page open, the mark no longer moves on to Remove or Ban. If the row you were on is gone, the mark goes to a harmless one, and Enter does nothing for half a second.
+- **The marked row stays put.** When a duel request runs out while you have that player's page open, the mark no longer moves on to Remove or Ban. It stays on the row you were on, or goes to a harmless one if that row is gone. Whenever the mark does move by itself, Enter does nothing for half a second. A click counts only if the row under it has been the same for the last half second.
 - **Bug report messages** are short enough to read now. They name the file and point to the About page of the SkyrimCoop menu for the folder.
 - **Your language.** When you change the language, the "You" in front of your older chat lines changes with it, and so does a notice that is still up.
 
