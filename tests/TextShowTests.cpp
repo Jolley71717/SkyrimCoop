@@ -88,8 +88,8 @@ TEST("texts: the letters of a language are each there once, without plain Englis
 		return all;
 	};
 	CHECK(only("abc").empty());
-	CHECK(only("\u201E\u00FC\u201C \u00FC\u2013\u0436") == "\u00FC \u0436 \u2013 \u201C \u201E ");
-	CHECK(only("\u4F60\u3002\u2026") == "\u2026 \u3002 ");
+	CHECK(only("\xE2\x80\x9E\xC3\xBC\xE2\x80\x9C \xC3\xBC\xE2\x80\x93\xD0\xB6") == "\xC3\xBC \xD0\xB6 \xE2\x80\x93 \xE2\x80\x9C \xE2\x80\x9E ");
+	CHECK(only("\xE4\xBD\xA0\xE3\x80\x82\xE2\x80\xA6") == "\xE2\x80\xA6 \xE3\x80\x82 ");
 }
 
 TEST("texts: what is asked for is a key, a group of them, the letters or a language, and nothing else")
