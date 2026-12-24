@@ -92,7 +92,8 @@ namespace Menu
 			canvas.Box(IN_LEFT, TOP + 64, IN_RIGHT, TOP + 64 + LINE, GREY, 60);
 
 			titleWidth = static_cast<int>(canvas.Write(a_view.title, IN_LEFT, TOP + 16, IN_WIDTH, 44, 30, WHITE));
-			canvas.Write(a_view.body, IN_LEFT, TOP + 72, IN_WIDTH, 68, 18, WHITE, "left", true);
+			const auto head = FitHead([&](int a_size) { return canvas.Needs(a_view.body, IN_WIDTH, a_size); }, canvas.Needs(a_view.notice, IN_WIDTH, 16));
+			canvas.Write(a_view.body, IN_LEFT, TOP + BODY_TOP, IN_WIDTH, head.body, head.size, WHITE, "left", true);
 			canvas.Write(a_view.keys, IN_LEFT, BOTTOM - 32, IN_WIDTH, 26, 16, WHITE, "right");
 			if (a_view.page == MenuModel::Page::kChat && !a_view.rows.empty()) {
 				// The line being typed at the bottom, as many rows as it takes, and the others' above it up to the title.
@@ -112,7 +113,7 @@ namespace Menu
 				return;
 			}
 			canvas.Box(IN_LEFT, ROWS_END + 8, IN_RIGHT, ROWS_END + 8 + LINE, GREY, 60);
-			canvas.Write(a_view.notice, IN_LEFT, TOP + 138, IN_WIDTH, 44, 16, WARNING, "left", true);
+			canvas.Write(a_view.notice, IN_LEFT, TOP + head.noticeTop, IN_WIDTH, NOTICE_HEIGHT, 16, WARNING, "left", true);
 
 			for (std::size_t shown = 0; shown < MenuModel::ROWS_SHOWN && a_view.top + shown < a_view.rows.size(); ++shown) {
 				const auto& row = a_view.rows[a_view.top + shown];
