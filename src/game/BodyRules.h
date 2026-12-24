@@ -27,9 +27,11 @@
 // - A copy is laid where the runner's lies only when it is more than CORPSE_SLACK off (two games' ragdolls rarely fall
 //   the same; a few units is not worth a twitch), loaded within APPLY_RANGE of where the runner's lies, out of any pair and
 //   in its ragdoll for DEAD_FOR (Down: its own fall is over), and dead in the same life the rest is of (Waiting).
-// - It is never seen to jump: while it, or the place it would be laid, is in our player's view it waits (LaysNow), and is
+// - It is never seen to jump: while it, or the place it would be laid, is in our player's view it waits (LayingOf), and is
 //   laid once neither is. Only one our player could not reach to search (Reached: nobody can stand by it, as the navmesh of
 //   its cell says), while the runner's lies where they can, is laid in view.
+// - One our player can reach to search is never laid where they could not (the runner's fell through the floor, say): what it
+//   carries would be out of their reach. It is left where it lies, in view or not, until another rest of it is heard.
 // No game here: tests/BodyTests.cpp.
 namespace BodyRules
 {
@@ -438,12 +440,21 @@ namespace BodyRules
 		std::optional<bool>         answer;
 	};
 
-	// Whether a copy that needs laying is laid now. a_seen: it, or where it would lie, is in our player's view.
-	// a_reachedHere, a_reachedThere: asked only as far as needed (each goes through a cell's navmesh).
-	template <class Here, class There>
-	[[nodiscard]] constexpr bool LaysNow(bool a_seen, Here&& a_reachedHere, There&& a_reachedThere)
+	// What becomes of a copy that needs laying. a_seen: it, or where it would lie, is in our player's view. a_reachedHere,
+	// a_reachedThere: asked only as far as needed (each goes through a cell's navmesh).
+	enum class Laying : std::uint8_t
 	{
-		return !a_seen || (!a_reachedHere() && a_reachedThere());
+		kLay,
+		kWait,   // in view: later
+		kLeave,  // it can be searched here and could not be there: it stays, for good unless another rest is heard
+	};
+	template <class Here, class There>
+	[[nodiscard]] constexpr Laying LayingOf(bool a_seen, Here&& a_reachedHere, There&& a_reachedThere)
+	{
+		if (!a_reachedThere()) {
+			return a_reachedHere() ? Laying::kLeave : a_seen ? Laying::kWait : Laying::kLay;
+		}
+		return a_seen && a_reachedHere() ? Laying::kWait : Laying::kLay;
 	}
 
 	// How long a copy has lain here, for a rest that waits: its own fall is over once it was in its ragdoll, and in no pair,

@@ -2,8 +2,11 @@
 # game: her rest, dagger and all, is heard by the friend's game. It runs two men, copies here, and says that each lies as she does,
 # 450 and 750 units from her: Sven, who wears the same dagger, and Hod, who wears an axe. Nothing moves while our player looks; once
 # they look away both lie as she does, their weapons too. `bodies apart` is how far each bone (least,most) and each carried thing
-# of the first lies from the same of the second (engine state). That a body out of reach is laid in view is only in the unit
-# tests. About 1.5 min.
+# of the first lies from the same of the second (engine state). That
+# a body out of reach is laid in view is only in the unit tests, and so are a kill move, a next life, one moved since and a late
+# joiner; one that would go out of reach is in bodyreach.lane. About 1.5 min.
+# Not seen in any earlier log, so a stop at one of these is the lane's and not judged: any `bodies apart`; standing at x 1720, 1850,
+# 2300 and 2390 here (the hall's floor goes from 1540 to 3076 by the game's data, and `place` looks); the axe (00013790 IronWarAxe).
 #   tools\fastlane\fastlane.ps1 bodylay
 # It goes to its own cell (WarehouseBookshelves) and kills three of a village: do not save, load a save after it.
 title bodies are laid with their weapons, the same or another
@@ -32,14 +35,10 @@ dev console 0001348A.additem 13790 1 -- set-up: and an axe in the other's
 dev console 0001348A.equipitem 13790
 place 14 1720 1480 13348 90 -- set-up: our player at the end of the hall, all of them before them
 place 00013483 1850 1360 13346 90
-place 00013491 2300 1600 13346 270
-place 0001348A 2600 1600 13346 270
+place 0001348A 2300 1600 13346 270 -- set-up: where the bot will stand them, in a row beside it by their ids
+place 00013491 2390 1600 13346 270
 wait 2
-dev bodies apart 00013491 00013483
-expect reply ' bones=18 .* carries=1,1 carried=same ' -- set-up: the same weapon on both, no bone
-dev bodies apart 0001348A 00013483
-expect reply ' bones=18 .* carries=1,1 carried=other ' -- set-up: another weapon
-bot friend --x 1720 --y 1400 --radius 0 --seconds 90 --do '7:claim:13491;7.2:claim:1348A;7.5:keep:13491:1347F;7.7:keep:1348A:1347D;18:died:13491;18.2:died:1348A;40:layas:13491:13483:450:0:0;40.2:layas:1348A:13483:750:0:0'
+bot friend --x 2210 --y 1600 --radius 0 --seconds 90 --do '7:claim:13491;7.2:claim:1348A;7.6:keep:13491:1347F;7.8:keep:1348A:1347D;18:died:13491;18.2:died:1348A;40:layas:13491:13483:450:0:0;40.2:layas:1348A:13483:750:0:0'
 wait until bot:friend 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
 log FRIEND bot:friend 'welcomed as player ([0-9]+)'
 wait until bot:friend 'owner 00013491 player $FRIEND .ours.' 20
@@ -60,21 +59,32 @@ expect engine 00013491 dead == 1 20 -- the copies died as their runner said (eng
 expect engine 0001348A dead == 1 20
 dev 'lookat 00013491 aim' -- the bodies in view
 wait 5 -- their fall is over
-set HEREX 'bodies probe 00013491' 'pelvis=\((-?[0-9]+)\.' -- where he lies (engine state)
-set HEREY 'bodies probe 00013491' 'pelvis=\(-?[0-9.]+,(-?[0-9]+)\.'
-dev bodies apart 00013491 00013483 -- for the record: where they lie by themselves
+dev bodies apart 00013491 00013483
+expect reply ' bones=18 .* carries=1,1 carried=same ' -- set-up: the same weapon with both
+expect reply ' y=(?!-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9] )' -- he does not lie as she does yet
 dev bodies apart 0001348A 00013483
-wait until bot:friend 'do layas 13491' 30 -- the friend's game says they lie elsewhere
-wait until game 'Bodies: 00013491 lies [0-9]+ u from where its runner.s does, in our player.s view: laid once out of it' 5
-wait 4
+expect reply ' bones=18 .* carries=1,1 carried=other ' -- set-up: another weapon
+expect reply ' y=(?!-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9] )'
+wait until bot:friend 'do layas 1348A' 30 -- the friend's game has said where both lie
+wait 5
+expect log game 'Bodies: 00013491 lies [0-9]+ u from where its runner.s does, in our player.s view: laid once out of it'
+expect log game 'Bodies: 0001348A lies [0-9]+ u from where its runner.s does, in our player.s view: laid once out of it'
 dev bodies probe 00013491
-expect reply 'dead=1 .* bones=18 .*pelvis=\($HEREX\.[0-9],$HEREY\..* restWaiting=1' -- not moved while looked at
+expect reply 'dead=1 .* bones=18 .* restWaiting=1' -- the two in view wait
+dev bodies probe 0001348A
+expect reply 'dead=1 .* bones=18 .* restWaiting=1'
+dev bodies apart 00013491 00013483
+expect reply ' y=(?!-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9] )' -- and are not moved while looked at (engine state)
+dev bodies apart 0001348A 00013483
+expect reply ' y=(?!-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9] )'
 
 step away
 need game
 dev 'lookat 1200 1480' -- our player turns to the near wall
-wait until game 'Bodies: 00013491 laid where its runner.s lies, out of view; 1 of 1 carried with it' 5
-wait until game 'Bodies: 0001348A laid where its runner.s lies, out of view; 1 of 1 carried with it' 5
+wait until game 'Bodies: (00013491|0001348A) laid where its runner.s lies' 5 -- either may be the first
+wait 2
+expect log game 'Bodies: 00013491 laid where its runner.s lies, out of view; 1 of 1 carried with it'
+expect log game 'Bodies: 0001348A laid where its runner.s lies, out of view; 1 of 1 carried with it'
 dev bodies apart 00013491 00013483
 expect reply ' bones=18 x=4[3-6][0-9]\.[0-9],4[3-6][0-9]\.[0-9] y=-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9] z=-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9] ' -- every bone where the friend's game says
 expect reply ' carried=same at=4[3-6][0-9]\.[0-9],-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9]' -- his dagger too

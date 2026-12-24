@@ -78,7 +78,7 @@ namespace Bodies
 		{
 			std::uint64_t deaths = 0, fallsSent = 0, fallsEarly = 0, restsSent = 0, gaveUp = 0, notWhole = 0, lost = 0, unwatched = 0, handedOver = 0;
 			std::uint64_t fallsHeard = 0, restsHeard = 0, catchUps = 0, fallsPushed = 0, laid = 0, left = 0, ours = 0, tooFar = 0, partial = 0, moved = 0;
-			std::uint64_t restored = 0, badPoses = 0, waitedSeen = 0, laidSeen = 0, movedSince = 0;
+			std::uint64_t restored = 0, badPoses = 0, waitedSeen = 0, laidSeen = 0, movedSince = 0, outOfReach = 0;
 		};
 		Counts counts;
 
@@ -404,7 +404,8 @@ namespace Bodies
 					++counts.handedOver;  // still ours to say: we said its fall
 				}
 				const auto bones = BonesOf(actor.get());
-				if (!it->second.settle.Look(JustBones(bones), Ragdolling(actor.get(), Pelvis(actor.get(), bones)), a_now)) {
+				const bool falls = Ragdolling(actor.get(), Pelvis(actor.get(), bones)) && !Pairs::Held(actor.get());  // (a pair no copy is in is not known)
+				if (!it->second.settle.Look(JustBones(bones), falls, a_now)) {
 					++it;
 					continue;
 				}
@@ -519,9 +520,17 @@ namespace Bodies
 				logs::info("Bodies: {:08X} was moved here since it came to rest: left where it is", a_rest.key.id);
 				return true;
 			}
-			if (!BodyRules::LaysNow(
-					seen, [&] { return wait->second.here.Of(here, [&] { return Reached(actor.get(), here); }); },
-					[&] { return wait->second.there.Of(a_rest.bones, [&] { return Reached(actor.get(), a_rest.bones); }); })) {
+			const bool waited = wait != inView.end();  // not yet: asked this once, for it is laid or left now
+			const auto laying = BodyRules::LayingOf(
+				seen, [&] { return waited ? wait->second.here.Of(here, [&] { return Reached(actor.get(), here); }) : Reached(actor.get(), here); },
+				[&] { return waited ? wait->second.there.Of(a_rest.bones, [&] { return Reached(actor.get(), a_rest.bones); }) : Reached(actor.get(), a_rest.bones); });
+			if (laying == BodyRules::Laying::kLeave) {
+				++counts.outOfReach;
+				logs::info("Bodies: {:08X} lies {:.0f} u from where its runner's does, and nobody could search it there: left where it is", a_rest.key.id,
+					BodyRules::Farthest(here, a_rest.bones).value_or(0.0f));
+				return true;
+			}
+			if (laying == BodyRules::Laying::kWait) {
 				if (!std::exchange(wait->second.said, true)) {
 					++counts.waitedSeen;
 					logs::info("Bodies: {:08X} lies {:.0f} u from where its runner's does, in our player's view: laid once out of it", a_rest.key.id,
@@ -767,9 +776,9 @@ namespace Bodies
 		return std::format(
 			"bodies active={} | ours deaths={} fallsSent={} fallsEarly={} restsSent={} gaveUp={} notWhole={} lost={} unwatched={} handedOver={} dying={} watched={} | "
 			"theirs fallsHeard={} restsHeard={} catchUps={} fallsPushed={} fallsLate={} laid={} moved={} left={} partial={} restored={} ours={} far={} waitingRests={} "
-			"waitingFalls={} waitingRefused={} risen={} waitedSeen={} laidSeen={} movedSince={} | badPoses={}",
+			"waitingFalls={} waitingRefused={} risen={} waitedSeen={} laidSeen={} movedSince={} outOfReach={} | badPoses={}",
 			active ? 1 : 0, c.deaths, c.fallsSent, c.fallsEarly, c.restsSent, c.gaveUp, c.notWhole, c.lost, c.unwatched, c.handedOver, dying.size(), watches.size(),
 			c.fallsHeard, c.restsHeard, c.catchUps, c.fallsPushed, waiting.late, c.laid, c.moved, c.left, c.partial, c.restored, c.ours, c.tooFar, waiting.Rests(),
-			waiting.Falls(), waiting.refused, waiting.risen, c.waitedSeen, c.laidSeen, c.movedSince, c.badPoses);
+			waiting.Falls(), waiting.refused, waiting.risen, c.waitedSeen, c.laidSeen, c.movedSince, c.outOfReach, c.badPoses);
 	}
 }

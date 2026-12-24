@@ -786,20 +786,48 @@ TEST("body laying: a copy more than CORPSE_SLACK off is laid; a closer one, or o
 	CHECK(*BodyRules::Farthest(Skeleton(1010.0f), there) == 10.0f);
 }
 
-TEST("body laying: never seen to jump: it waits while in view, but for one nobody can reach whose runner's can be")
+TEST("body laying: never seen to jump: it waits while in view, but for one nobody can reach whose runner's can be; one that can be reached here and not there is left")
 {
-	int        askedThere = 0;
-	const auto lays = [&](bool a_seen, bool a_here, bool a_there) {
-		return BodyRules::LaysNow(
-			a_seen, [&] { return a_here; }, [&] { return ++askedThere, a_there; });
+	using L = BodyRules::Laying;
+	int        askedHere = 0;
+	const auto laying = [&](bool a_seen, bool a_here, bool a_there) {
+		return BodyRules::LayingOf(
+			a_seen, [&] { return ++askedHere, a_here; }, [&] { return a_there; });
 	};
-	CHECK(lays(false, true, true));
-	CHECK(lays(false, false, false));
-	CHECK(!lays(true, true, true));
-	CHECK(!lays(true, true, false));
-	CHECK(askedThere == 0);  // its runner's place is looked at only when its own is out of reach
-	CHECK(!lays(true, false, false));  // out of reach either way: nothing gained by a jump
-	CHECK(lays(true, false, true));
+	CHECK(laying(false, true, true) == L::kLay);
+	CHECK(laying(false, false, true) == L::kLay);
+	CHECK(askedHere == 0);  // out of view and in reach there: where it lies here makes no difference
+	CHECK(laying(false, false, false) == L::kLay);
+	CHECK(laying(true, true, true) == L::kWait);
+	CHECK(laying(true, false, false) == L::kWait);  // out of reach either way: nothing gained by a jump
+	CHECK(laying(true, false, true) == L::kLay);
+	CHECK(laying(false, true, false) == L::kLeave);  // its loot would go out of reach
+	CHECK(laying(true, true, false) == L::kLeave);
+}
+
+TEST("body laying: one left because nobody could search it where its runner's lies is judged anew by the next rest heard of it, and laid by one in reach")
+{
+	BodyRules::Waiting waiting;
+	const auto         dead = [](const Protocol::NpcKey&) { return true; };
+	const float        through = 5000.0f;  // through the floor there
+	int                laid = 0, left = 0;
+	const auto         look = [&](const Body& a_body) {
+		const auto what = BodyRules::LayingOf(
+			false, [] { return true; }, [&] { return a_body.x != through; });
+		laid += what == BodyRules::Laying::kLay ? 1 : 0;
+		left += what == BodyRules::Laying::kLeave ? 1 : 0;
+		return what != BodyRules::Laying::kWait;
+	};
+	waiting.Rest(Rest(SOLDIER, through));
+	(void)waiting.TryRests(dead, look);
+	(void)waiting.TryRests(dead, look);
+	CHECK(left == 1);  // once, and not looked at again
+	CHECK(laid == 0);
+	CHECK(!waiting.HasRest(SOLDIER));
+	waiting.Rest(Rest(SOLDIER, 1300.0f));
+	(void)waiting.TryRests(dead, look);
+	CHECK(left == 1);
+	CHECK(laid == 1);
 }
 
 TEST("body laying: a body is reached from the floor within the activation reach, not from over it when it fell through")
@@ -1038,7 +1066,9 @@ TEST("body down: in the game, one its pair holds or not in its ragdoll is not la
 	const auto has = [&](std::string_view a_text) { return std::ranges::any_of(files, [&](const auto& a_file) { return a_file.second.contains(a_text); }); };
 	CHECK(has("const bool inPair = Pairs::Held(actor.get());"));
 	CHECK(has("if (!down[a_rest.key].Look(true, inPair, Ragdolling("));
-	CHECK(has("settle.Look(JustBones(bones), Ragdolling("));
+	CHECK(has("&& !Pairs::Held(actor.get());"));
+	CHECK(has("settle.Look(JustBones(bones), falls, a_now)"));
+	CHECK(has("if (laying == BodyRules::Laying::kLeave) {\n\t\t\t\t++counts.outOfReach;"));
 	CHECK(has("waiting.TryRests(NpcSync::DeadInSession,"));
 	CHECK(has("bool DeadInSession(const Protocol::NpcKey& a_key) { return sessionDead.contains(a_key); }"));
 }

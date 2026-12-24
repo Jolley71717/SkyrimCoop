@@ -1,0 +1,51 @@
+# A body our player can search is never laid where they could not, or what it carries would be lost to them (docs/DESIGN.md,
+# "Bodies"). A woman dies here, run by our game, and the friend's game runs a man, a copy here. It first says that he lies as she
+# does but 600 units lower, under the ground: he stays. Then it says he lies 300 units beside her: he is laid there. All of it
+# behind our player, so nothing waits for them to look away. About a minute.
+#   tools\fastlane\fastlane.ps1 bodyreach
+# Stand outdoors on flat open ground with nobody near (cow Tamriel -4 -6; its cell has a navmesh by the game's data, about -6430
+# to -6050 high where one comes in). It kills two of a village: do not save, load a save after it.
+# `bodies apart` was seen in no earlier log: a stop at it is not judged unless another lane showed it.
+title a body is not laid where nobody could search it
+
+step setup
+need game
+dev console tgm
+dev console 00013483.moveto player -400 250 20 -- set-up: her
+dev console 00013491.moveto player -400 0 20 -- set-up: Sven, where the bot will stand him
+expect engine 00013483 3d == 1 15
+expect engine 00013491 3d == 1 15
+dev console 00013483.setav speedmult 1
+dev console 00013491.setav speedmult 1
+dev 'lookat 0 -22400' -- our player looks east, away from both
+bot friend --relative 1 --at -490,0,0 --seconds 70 --do '7:claim:13491;7.5:keep:13491:1347F;14:died:13491;32:layas:13491:13483:0:0:-600;42:layas:13491:13483:0:300:0'
+wait until bot:friend 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
+log FRIEND bot:friend 'welcomed as player ([0-9]+)'
+wait until bot:friend 'owner 00013491 player $FRIEND .ours.' 20
+wait 2
+dev npcs 00013491
+expect reply ' role=copy .*dead=0 ' -- the friend's game runs him: a copy here, alive
+dev npcs 00013483
+expect reply ' role=run .*dead=0 .* essential=0 ' -- and ours her
+dev console 00013483.kill
+wait until bot:friend 'body 00013483 at rest' 15 -- the friend's game knows how she lies
+
+step under
+need game
+expect engine 00013491 dead == 1 20 -- he died as his runner said (engine state)
+wait until bot:friend 'do layas 13491' 30 -- under the ground, it says
+wait until game 'Bodies: 00013491 lies [0-9]+ u from where its runner.s does, and nobody could search it there: left where it is' 6
+wait 1
+dev bodies probe 00013491
+expect reply 'dead=1 .* restWaiting=0' -- done with
+expect engine 00013491 z > -6600 -- still on the ground (engine state)
+
+step beside
+need game
+wait until bot:friend 'do layas 13491' 20 -- beside her, it says now
+wait until game 'Bodies: 00013491 laid where its runner.s lies, out of view' 6
+wait 1
+dev bodies apart 00013491 00013483
+expect reply ' bones=18 .* y=(2[0-9][0-9]|3[0-9][0-9])\.[0-9],' -- he lies there (engine state)
+dev 'lookat stop'
+expect exit bot:friend 0
