@@ -172,11 +172,11 @@ expect reply 'flags=0x[0-9A-Fa-f]*[4-7C-Fc-f]( |$)' -- our hands are out
 set BEFORE 'actions' 'magickaSpent=([0-9.]+)'
 dev drops made 640B5
 expect reply ' here=0 out=' -- no familiar in the world yet
-dev lookat $COPY aim -- set-up: the ground before us, where the friend stands: the spell wants a place to put it
+dev lookat $COPY ground -- set-up: the ground short of the friend: the spell wants a place to put it
 wait 2
 dev lookat stop
 dev pad trigger r 1 2000
-wait 4
+wait 7
 dev actions
 expect reply 'magickaSpent=(?!$BEFORE\b)[0-9]' -- the spell was cast
 dev drops made 640B5
