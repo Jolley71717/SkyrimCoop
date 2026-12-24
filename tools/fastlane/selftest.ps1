@@ -506,6 +506,22 @@ wait until bot:b 'welcomed as player ([0-9]+)' 3 -- the second
 "@
 	Test-Case 'a second bot of the same name: its own lines only' @($twice, '-NoGame') 1 @('PASS.*the first', 'FAIL.*the second: no such line')
 
+	$early = Write-Lane 'log-at-once' @"
+title a value from the log of a bot started the line before
+step one
+bot b --radius 100 --seconds 20
+log WHO bot:b 'welcomed as player ([0-9]+)'
+wait until bot:b 'welcomed as player `$WHO$' 5 -- the number it read
+"@
+	Test-Case 'log right after bot: waits for the line' @($early, '-NoGame') 0 @('WHO = [0-9]+ \(bot:b\)', 'PASS.*the number it read') @('  FAIL  ')
+	$never = Write-Lane 'log-never' @"
+title a value from a line that never comes
+step one
+bot b --radius 100 --seconds 20
+log WHO bot:b 'no such line ([0-9]+)'
+expect bot:b none 'boom' -- not reached
+"@
+	Test-Case 'log for a line that never comes: FAIL after 15 s, the step ends' @($never, '-NoGame') 1 @('FAIL +log WHO: no line .* in 15 s') @('not reached')
 	$noFlags = Write-Lane 'no-flags' @"
 title a bot line with no flags starts the bot
 step one

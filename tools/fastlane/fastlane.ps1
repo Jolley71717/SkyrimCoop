@@ -625,10 +625,14 @@ try {
 				else { Say 'FAIL' (Name-Of $line "set $($t[1])") "'$($t[2])' said '$got'"; $stopped = 'a value could not be read' }
 			}
 			'log' {
-				$ls = Lines-Of $t[2]
-				$found = @($ls | Select-Object -Skip $windowFrom[$t[2]] | Where-Object { $_ -match $t[3] }) | Select-Object -Last 1
+				# The line may still be on its way (a bot just started is not welcomed yet): waited for, up to 15 s.
+				$deadline = (Get-Date).AddSeconds(15)
+				do {
+					$found = @((Lines-Of $t[2]) | Select-Object -Skip $windowFrom[$t[2]] | Where-Object { $_ -match $t[3] }) | Select-Object -Last 1
+					if (-not $found) { Start-Sleep -Milliseconds 500 }
+				} while (-not $found -and (Get-Date) -lt $deadline)
 				if ($found -and $found -match $t[3]) { $vars[$t[1]] = $Matches[1]; Write-Host "        $($t[1]) = $($Matches[1]) ($($t[2]))" }
-				else { Say 'FAIL' (Name-Of $line "log $($t[1])") "no line /$($t[3])/ in $($t[2])'s window"; $stopped = 'a value could not be read' }
+				else { Say 'FAIL' (Name-Of $line "log $($t[1])") "no line /$($t[3])/ in $($t[2])'s window in 15 s"; $stopped = 'a value could not be read' }
 			}
 			'bot' {
 				$name = $t[1]
