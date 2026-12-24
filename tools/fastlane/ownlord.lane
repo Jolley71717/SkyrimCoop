@@ -3,9 +3,11 @@
 # nothing of the form left in the bag, and able to move and to save. A bot is the friend who hears of it. About four minutes.
 #   tools\fastlane\fastlane.ps1 ownlord
 # Stand anywhere: the lane jumps to a hall with nobody in it (a vampire lord is everybody's enemy). It needs Dawnguard as the
-# third plugin (it is in every Special Edition). It makes our player a vampire, by the function Harkon's bite calls, and writes
+# third plugin (it is in every Special Edition), and a save whose player was never a vampire lord: the race to give back is kept
+# from the first time. It gives our player a vampire's race and the power, and writes
 # a save of its own (SkyrimCoopLaneOwnLord). Load a save after it.
-# Gaps: the power is given and cast by the console, not chosen in the menu; what the hands held is not compared; Harkon's scene,
+# Gaps: the power is given and cast by the console, not chosen in the menu; the race alone is a vampire's, without its stage and
+# powers; what the hands held is not compared; Harkon's scene,
 # blood spells, bats and feeding are not here.
 title our player turns into a vampire lord and back by the game's own powers, and has everything they had
 
@@ -18,10 +20,11 @@ bot friend --live 1 --radius 60 --seconds 320 -- who sees what our game says of 
 wait until bot:friend 'looks of player [0-9]+: race ' 15
 dev console player.additem 12E49 1 -- set-up: an iron cuirass, worn
 dev console player.equipitem 12E49
-dev console cqf PlayerVampireQuest VampireChange 14 -- set-up: what makes a player a vampire
+dev console player.setrace NordRaceVampire -- set-up: the race of a Nord who is a vampire, to be given back after
 wait 12
 dev describe 14
 expect reply ' race=(?!Dawnguard.esm:00283A )[^ ]+ ' -- no vampire lord yet (engine state)
+expect reply ' race=Skyrim.esm:088794 ' -- a vampire's race, the one to be given back
 set RACE 'describe 14' ' race=([^ ]+) '
 set WORN 'describe 14' ' worn=([^ ]+) '
 dev console player.addspell 0200283B -- set-up: the power, as Harkon gives it
