@@ -4,6 +4,7 @@
 #include "game/MenuRows.h"
 #include "net/ModDiff.h"
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <format>
@@ -391,6 +392,25 @@ namespace MenuModel
 			Go(Page::kRest, {}, REST_HOURS_FIRST - 1);
 		}
 
+		// The rows the mark may be moved onto on a page the player hasn't touched. A row not named here never is, so a new one is
+		// safe until somebody has thought about it.
+		[[nodiscard]] static bool TakesMark(std::string_view a_id)
+		{
+			using namespace std::string_view_literals;
+			constexpr std::array ROW_IDS{ "mute"sv, "host"sv, "together"sv, "room"sv, "begin"sv, "bring"sv, "set:sPassword"sv, "again"sv, "back"sv };
+			constexpr std::array LISTS{ "friend:"sv, "member:"sv, "player:"sv, "request:"sv, "mods:"sv, "mod:"sv };
+			return std::ranges::find(ROW_IDS, a_id) != ROW_IDS.end() || std::ranges::any_of(LISTS, [&](auto a_list) { return a_id.starts_with(a_list); });
+		}
+
+		// The rows that end something, or send somebody away: a click on one does nothing for half a second after a click brought
+		// its page. (tests/MenuTests.cpp names every row there is, those that aren't here too.)
+		[[nodiscard]] static bool Ends(std::string_view a_id)
+		{
+			using namespace std::string_view_literals;
+			constexpr std::array ROW_IDS{ "leave"sv, "yes"sv, "kick"sv, "ban"sv, "banasker"sv, "turnaway"sv, "duel:stop"sv, "duel:no"sv, "rest_no"sv };
+			return std::ranges::find(ROW_IDS, a_id) != ROW_IDS.end() || a_id.starts_with("unban:");
+		}
+
 		[[nodiscard]] Page At() const { return pages.back().page; }
 		[[nodiscard]] bool Typing() const { return editor.has_value(); }
 		[[nodiscard]] bool WaitingForKey() const { return !waitingFor.empty(); }
@@ -471,9 +491,18 @@ namespace MenuModel
 			if (!Aimed(a_shown, a_world.now)) {
 				return std::nullopt;
 			}
+			// The second click of a double click lands on the page the first one brought, on whatever is in the same place.
+			if (clicked && a_world.now < *clicked + SETTLE && Ends(rows[at.top + a_shown].id)) {
+				return std::nullopt;
+			}
 			at.focus = at.top + a_shown;
 			at.quiet = {};
-			return Press(Key::kSelect, a_world);
+			const auto depth = pages.size();
+			auto       command = Press(Key::kSelect, a_world);
+			if (pages.size() != depth) {
+				clicked = a_world.now;
+			}
+			return command;
 		}
 
 		// The wheel moves the list, and the row the player is on with it.
@@ -699,7 +728,7 @@ namespace MenuModel
 		// The rows of a page can change while the player looks at them (another player leaves, an ask runs out). They stay on
 		// the row they were on, wherever it is now. One that is gone leaves them on a row that does no harm, never on the one
 		// that moved up into its place, and an Enter meant for it does nothing. Until they touch the page they are on the row it
-		// would come up on now (the first friend, once Steam has said who plays), but never moved onto one that Undoes.
+		// would come up on now (the first friend, once Steam has said who plays), if that is one of the rows that TakesMark.
 		void Settle(const std::vector<Row>& a_rows, std::chrono::steady_clock::time_point a_now)
 		{
 			auto&             at = pages.back();
@@ -713,7 +742,7 @@ namespace MenuModel
 			} else if (marks != at.seen) {
 				const auto was = at.focus < at.seen.size() ? at.seen[at.focus] : Mark{};
 				const auto now = std::ranges::find(marks, was);
-				if (!at.touched && at.opens < marks.size() && !Undoes(marks[at.opens].id)) {
+				if (!at.touched && at.opens < marks.size() && TakesMark(marks[at.opens].id)) {
 					at.focus = at.opens;
 				} else {
 					at.focus = now != marks.end() ? static_cast<std::size_t>(now - marks.begin()) : Harmless(a_rows);
@@ -723,12 +752,6 @@ namespace MenuModel
 				}
 			}
 			at.seen = std::move(marks);
-		}
-
-		// A row that ends something, or sends somebody away.
-		[[nodiscard]] static bool Undoes(std::string_view a_id)
-		{
-			return a_id == "leave" || a_id == "kick" || a_id == "ban" || a_id == "banasker" || a_id == "turnaway" || a_id == "yes" || a_id == "duel:stop" || a_id.starts_with("unban:");
 		}
 
 		// "Back"; on the first page, which has none, the password to type again after a wrong one, else the settings.
@@ -1446,6 +1469,7 @@ namespace MenuModel
 		KeyName               keyName;
 		std::vector<Place>    pages{ { Page::kMain } };
 		std::vector<Drawn>    drawn;  // what was on the screen in the last half second, oldest first
+		std::optional<std::chrono::steady_clock::time_point> clicked;  // when a click last brought another page
 		std::optional<Editor> editor;
 		std::string_view      waitingFor;  // the key of the setting whose new key is waited for (empty: none)
 	};

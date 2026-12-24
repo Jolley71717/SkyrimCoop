@@ -1201,3 +1201,109 @@ TEST("menu: on a long page a click is for the row drawn at that place on the scr
 	world.now += MenuModel::SETTLE;
 	CHECK(model.Click(1, world));
 }
+
+TEST("menu: the mark is moved only onto rows that are named for it, so never onto one nobody has thought about")
+{
+	CHECK(!Model::TakesMark("a row of a later version"));
+	CHECK(!Model::TakesMark(""));
+	CHECK(!Model::TakesMark("set:iMaxPlayers"));
+	for (const auto* id : { "mute", "host", "together", "room", "begin", "bring", "set:sPassword", "again", "back", "friend:0", "member:0", "player:2", "request:1", "mods:2", "mod:0" }) {
+		CHECK(Model::TakesMark(id));
+		CHECK(!Model::Ends(id));
+	}
+}
+
+TEST("menu: every row of every page is known to end something or not to")
+{
+	// The rows a double click may land on. One that ends something, or sends somebody away, goes in Model::Ends instead.
+	const std::set<std::string> others{ "host", "together", "friends", "address", "room", "bring", "invite", "duelasked", "players", "requests", "chat", "mods",
+		"settings", "about", "close", "rest", "rest_yes", "rest_too", "hours:", "back", "friend:", "again", "say", "report", "player:", "bans", "mute", "duel:yes",
+		"duel:ask", "request:", "letin", "mods:", "mod:", "mod:more", "member:", "start", "ready", "begin", "option:", "type", "set:" };
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "MenuModel.h"));
+	const auto from = code.find("std::vector<Row> Rows(const World& a_world) const");
+	REQUIRE(from != std::string::npos);
+	const auto rows = code.substr(from, code.find("\n\t\t}\n", from) - from);
+	// However a row is made there: add(...), push_back({ ... }), or by name.
+	const std::regex      made{ R"re((\badd\(|\bpush_back\(|\bemplace_back\()\s*(?:Row)?\s*(?:\{\s*(?:\.id\s*=\s*)?)?(?:std::string\{\s*)?(?:"([^"]*)")?)re" };
+	std::set<std::string> ids;
+	std::size_t           unnamed = 0;
+	for (auto it = std::sregex_iterator(rows.begin(), rows.end(), made); it != std::sregex_iterator(); ++it) {
+		if ((*it)[2].matched) {
+			ids.insert((*it)[2].str());
+		} else {
+			++unnamed;
+		}
+	}
+	CHECK(unnamed == 1u);  // add's own
+	CHECK(ids.size() > 40u);
+	for (const auto& id : ids) {
+		if (Model::Ends(id) == others.contains(id)) {
+			Test::Fail(__FILE__, __LINE__, std::format("the row '{}' is in {}: Model::Ends, or this test's list", id, Model::Ends(id) ? "both" : "neither"));
+		}
+	}
+	for (const auto& id : others) {
+		if (!ids.contains(id)) {
+			Test::Fail(__FILE__, __LINE__, std::format("no page has the row '{}' any more", id));
+		}
+	}
+}
+
+TEST("menu: the second click of a double click removes, bans and ends nothing on the page that has just opened")
+{
+	World world = Playing();
+	world.role = Role::kHost;
+	world.welcomed = true;
+	world.duels = true;
+	world.now += std::chrono::hours{ 1 };
+	for (std::uint32_t id = 2; id <= 5; ++id) {
+		world.others.push_back({ .id = id, .name = std::format("Friend {}", id) });
+	}
+	const auto place = [&](Model& a_model, std::string_view a_id) {
+		const auto rows = a_model.Show(world).rows;
+		const auto it = std::ranges::find(rows, a_id, &MenuModel::Row::id);
+		REQUIRE(it != rows.end());
+		return static_cast<std::size_t>(it - rows.begin());
+	};
+	Model list;
+	(void)Select(list, world, "players");
+	const auto opened = world.now;
+	for (const auto& [name, row] : { std::pair{ "player:4", "kick" }, std::pair{ "player:5", "ban" } }) {
+		world.now = opened;
+		auto       model = list;
+		const auto at = place(model, name);
+		REQUIRE(!model.Click(at, world));
+		REQUIRE(model.At() == Page::kPlayer);
+		REQUIRE(place(model, row) == at);
+		CHECK(!model.Click(at, world));
+		world.now += MenuModel::SETTLE - std::chrono::milliseconds{ 1 };
+		CHECK(!model.Click(at, world));
+		CHECK(model.At() == Page::kPlayer);
+		// Another row there answers at once ...
+		auto       other = model;
+		const auto mute = other.Click(place(other, "mute"), world);
+		REQUIRE(mute);
+		CHECK(mute->kind == Command::Kind::kMute);
+		// ... and this one half a second after the page came.
+		world.now += std::chrono::milliseconds{ 1 };
+		CHECK(model.Click(at, world));
+	}
+	// A page left by a click is another page too: Back, and what is in its place on the one before.
+	world.now = opened;
+	Model back;
+	(void)Select(back, world, "players");
+	world.others.resize(1);
+	world.duels = false;
+	(void)back.Show(world);
+	world.now += MenuModel::SETTLE;
+	const auto at = place(back, "back");
+	REQUIRE(!back.Click(at, world));
+	REQUIRE(back.At() == Page::kMain);
+	REQUIRE(place(back, "leave") == at);
+	CHECK(!back.Click(at, world));
+	CHECK(back.At() == Page::kMain);
+	world.now += MenuModel::SETTLE;
+	(void)back.Click(at, world);
+	CHECK(back.At() == Page::kStop);
+}
