@@ -8,6 +8,7 @@
 #include <numbers>
 #include <optional>
 #include <unordered_map>
+#include <utility>
 
 // An actor of another game's (a friend's stand-in, and later an NPC the host runs) moved by the engine's own movement step,
 // the way Skyrim (SE 1.7.104) moves any NPC. The rules, kept free of the game so they can be tested; the hook is
@@ -163,11 +164,22 @@ namespace EngineDrive
 		static constexpr float TURN_SPEED = 2.0f * std::numbers::pi_v<float>;  // radians a second
 		static constexpr float SHORTEST = 0.15f;   // s
 		static constexpr float LONGEST = 0.65f;
+		static constexpr float LOW = 20.0f;  // u: left lower than this under its place as the way is over, nothing but a placing lifts it
 
 		struct Shift
 		{
 			Vec   off;          // on top of its place
 			float turn = 0.0f;  // on top of its heading
+			bool  low = false;  // the way is over and it is still LOW under its place: the step (Plan) never lifts a body, so it is put there
+		};
+
+		// How a pair left a body, told once (Took), so that a log can say it: nothing else shows how far off it was.
+		struct Left
+		{
+			float across = 0.0f;   // u
+			float up = 0.0f;       // u: over (+) or under (-) its place
+			float turn = 0.0f;     // radians
+			float seconds = 0.0f;  // how long its way back takes; 0: too far off, put in place at once
 		};
 
 		// Each frame the pairing has it.
@@ -182,11 +194,12 @@ namespace EngineDrive
 		{
 			if (held) {
 				held = false;
-				from = { a_found - a_place, TurnBy(a_placeHeading, a_heading) };
+				from = { .off = a_found - a_place, .turn = TurnBy(a_placeHeading, a_heading) };
 				if (from.off.IsFinite() && from.off.LengthXY() <= FARTHEST && std::abs(from.off.z) <= HIGHEST) {
 					since = a_now;
 					lasts = std::clamp((std::max)(from.off.Length() / SPEED, std::abs(from.turn) / TURN_SPEED), SHORTEST, LONGEST);
 				}
+				took = Left{ from.off.LengthXY(), from.off.z, from.turn, lasts };
 			}
 			if (lasts <= 0.0f) {
 				return {};
@@ -194,14 +207,18 @@ namespace EngineDrive
 			const float t = std::chrono::duration<float>(a_now - since).count() / lasts;
 			if (!(t < 1.0f)) {
 				lasts = 0.0f;
-				return {};
+				return { .low = a_found.z < a_place.z - LOW };
 			}
 			const float left = 1.0f - t * t * (3.0f - 2.0f * t);  // slow at both ends
-			return { from.off * left, from.turn * left };
+			return { .off = from.off * left, .turn = from.turn * left };
 		}
+
+		// What the last Next took from a pair, once.
+		[[nodiscard]] std::optional<Left> Took() { return std::exchange(took, std::nullopt); }
 
 	private:
 		Shift             from;
+		std::optional<Left> took;
 		Clock::time_point since{};
 		float             lasts = 0.0f;  // s; 0: nothing to give back
 		bool              held = false;

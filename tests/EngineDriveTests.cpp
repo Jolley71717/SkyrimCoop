@@ -259,6 +259,45 @@ TEST("engine drive: what no kill move left, and what one left too far off, is pu
 	CHECK(back.Next({ 0, 50, 0 }, 0.0f, {}, 0.0f, T0 + 100ms).off.y == 50.0f);
 }
 
+TEST("engine drive: how far off a kill move left a body is told once, too far off as well, and nothing when no move had it")
+{
+	EngineDrive::HandBack back;
+	(void)back.Next({ 60, 0, 0 }, 0.0f, {}, 0.0f, T0);
+	CHECK(!back.Took());
+	back.Held();
+	(void)back.Next({ 60, 0, -12 }, 1.0f, {}, 0.0f, T0);
+	const auto left = back.Took();
+	REQUIRE(left);
+	CHECK(left->across == 60.0f);
+	CHECK(left->up == -12.0f);
+	CHECK(std::abs(left->turn - 1.0f) < 0.001f);
+	CHECK(left->seconds > 0.0f);
+	CHECK(!back.Took());
+	back.Held();
+	(void)back.Next({ 200, 0, 0 }, 0.0f, {}, 0.0f, T0);
+	const auto beyond = back.Took();
+	REQUIRE(beyond);
+	CHECK(beyond->across == 200.0f);
+	CHECK(beyond->seconds == 0.0f);
+}
+
+TEST("engine drive: a body still well under its place at the end of its way back is said to be low, once; one on the ground is not")
+{
+	using namespace std::chrono_literals;
+	const auto end = [](float a_z) {
+		EngineDrive::HandBack back;
+		back.Held();
+		CHECK(!back.Next({ 60, 0, a_z }, 0.0f, {}, 0.0f, T0).low);
+		CHECK(!back.Next({ 60, 0, a_z }, 0.0f, {}, 0.0f, T0 + 100ms).low);
+		const bool low = back.Next({ 0, 0, a_z }, 0.0f, {}, 0.0f, T0 + 1s).low;
+		CHECK(!back.Next({ 0, 0, a_z }, 0.0f, {}, 0.0f, T0 + 1016ms).low);
+		return low;
+	};
+	CHECK(end(-35.0f));
+	CHECK(!end(-5.0f));
+	CHECK(!end(35.0f));  // over its place: it falls by itself
+}
+
 TEST("engine drive: a body put on its path in the air falls for as long as it falls, below the sea's height too")
 {
 	// The engine's own rule: its in-air state (+10C7CC0) notes a start only when it is higher than the one it has, and the

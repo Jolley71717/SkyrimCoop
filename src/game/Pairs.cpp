@@ -20,6 +20,7 @@
 #include <format>
 #include <map>
 #include <mutex>
+#include <numbers>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -609,6 +610,9 @@ namespace Pairs
 		PairRules::RoomLent        roomLent;
 		std::atomic<std::uint64_t> roomNone{ 0 };    // times the engine found no room for a pair's body
 		std::atomic<std::uint64_t> roomGiven{ 0 };   // ... and the pair was a friend's: played all the same
+		std::atomic<std::uint64_t> handBacks{ 0 };     // bodies a pair gave back to their states (NoteHandBack)
+		std::atomic<std::uint64_t> handBacksFar{ 0 };  // ... too far off for a way back: put in place at once
+		std::atomic<std::uint64_t> lifted{ 0 };        // ... still under their place at its end: put there
 
 		// ---- which of the engine's checks said no ----
 		// While it is asked to play a pair (PlayPaired): what the begin's check of place answered (+54E170, one call of it, in
@@ -1100,12 +1104,12 @@ namespace Pairs
 			return std::format(
 				"pairs ours attackerEvents={} victimEvents={} endEvents={} said={} byEvent={} byFlag={} saidKinds={} coalesced={} outboxDropped={} ambiguous={} notPaired={} "
 				"stale={} heldNotSaid={} noPartner={} victimStandIn={} standInsSpared={} alliesSpared={} unshared={} tooFar={} gone={} notedLost={} eventsKept={} copyHolds={} copyHoldsEnded={} holdFull={} | theirs heard={} "
-				"played={} playedKinds={} refused={} failed={} noRoom={} roomGiven={} clipsHeld={} took={} ended={} noTake={} gaveUp={} cut={} stopsKept={} released={} playedOnOurs={} heldNow={} waiting={} late={} dropped={} "
+				"played={} playedKinds={} refused={} failed={} noRoom={} roomGiven={} clipsHeld={} took={} ended={} noTake={} gaveUp={} cut={} stopsKept={} released={} playedOnOurs={} heldNow={} waiting={} late={} dropped={} handBacks={} handBacksFar={} lifted={} "
 				"| idles={} events={}",
 				heardByRole[1].load(), heardByRole[2].load(), heardByRole[3].load(), outbox.said, counts.byEvent, counts.byFlag, counts.said.Line(), outbox.coalesced,
 				outbox.dropped, counts.ambiguous, counts.notPaired, counts.stale, counts.heldNotSaid, counts.noPartner, counts.victimStandIn, standInsSpared.load(), counts.alliesSpared, counts.unshared, counts.tooFar, counts.gone,
 				notedLost.load(), eventsKept.load(), counts.copyHolds, counts.copyHoldsEnded, counts.holdFull, counts.heard, counts.playedKinds.Total(), counts.playedKinds.Line(), counts.verdicts.Refused(), counts.failed, roomNone.load(), roomGiven.load(), clipsHeld.load(), counts.took, counts.ended,
-				counts.noTake, counts.gaveUp, counts.cut, stopsKept.load(), counts.released, counts.playedOnOurs, played.size(), inbox.Size(), inbox.late, inbox.dropped, idles.size(), index.Size());
+				counts.noTake, counts.gaveUp, counts.cut, stopsKept.load(), counts.released, counts.playedOnOurs, played.size(), inbox.Size(), inbox.late, inbox.dropped, handBacks.load(), handBacksFar.load(), lifted.load(), idles.size(), index.Size());
 		}
 
 		std::string List()
@@ -1437,6 +1441,27 @@ namespace Pairs
 	bool Held(const RE::Actor* a_actor)
 	{
 		return a_actor && anyHeld.load(std::memory_order_acquire) && heldIds.Contains(a_actor->GetFormID());
+	}
+
+	void NoteHandBack(const RE::Actor* a_actor, const EngineDrive::HandBack::Left& a_left)
+	{
+		const auto count = ++handBacks;
+		if (a_left.seconds <= 0.0f) {
+			++handBacksFar;
+		}
+		if (count > 20) {
+			return;
+		}
+		const auto way = a_left.seconds > 0.0f ? std::format("goes there in {:.2f} s", a_left.seconds) : std::string{ "too far, put in place" };
+		logs::info("Pairs: {:08X} given back {:.0f} u off its place, {:.0f} up, {:.0f} degrees: {} ({} so far)", a_actor->GetFormID(), a_left.across, a_left.up,
+			a_left.turn * 180.0f / std::numbers::pi_v<float>, way, count);
+	}
+
+	void NoteLifted(const RE::Actor* a_actor, float a_up)
+	{
+		if (const auto count = ++lifted; count <= 20) {
+			logs::info("Pairs: {:08X} was still {:.0f} u under its place after its way back: put there ({} so far)", a_actor->GetFormID(), a_up, count);
+		}
 	}
 
 	void VictimLaid(RE::Actor* a_victim)

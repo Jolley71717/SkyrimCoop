@@ -1938,6 +1938,9 @@ namespace RemotePlayers
 				}
 				const auto place = seated ? EngineDrive::HandBack::Shift{} :
 				                            handBack.Next(ActorEngine::ToVec(a_this->GetPosition()), a_this->GetAngleZ(), { to.x, to.y, to.z }, to.heading, Clock::now());
+				if (const auto left = handBack.Took()) {
+					Pairs::NoteHandBack(a_this, *left);
+				}
 				const EngineDrive::Vec at{ to.x + place.off.x, to.y + place.off.y, to.z + place.off.z };
 				const float            heading = to.heading + place.turn;
 				doing = DoingOf(a_this, to, seated, actedAt);
@@ -1948,6 +1951,10 @@ namespace RemotePlayers
 					ActorEngine::Release(a_this, body);
 				}
 				const auto height = (to.flags & Protocol::kJumping) == 0 ? EngineDrive::Height::kGround : sample->held ? EngineDrive::Height::kHeld : EngineDrive::Height::kAir;
+				if (place.low && walks && height == EngineDrive::Height::kGround) {
+					Pairs::NoteLifted(a_this, at.z - a_this->GetPositionZ());
+					ActorEngine::Release(a_this, body);  // so that Move, next, puts it on its path
+				}
 				if (!seated && (!walks || !ActorEngine::Move(a_this, { at, velocity, heading, height }, to.cell ? to.cell : to.worldspace, body))) {
 					a_this->SetPosition({ at.x, at.y, at.z }, true);  // engine-direct: where the engine's step can't have it (water); the game's own placing, +6770A0
 					ActorEngine::NotePlaced(a_this);
@@ -2375,6 +2382,7 @@ namespace RemotePlayers
 				CountWatched();
 				a_remote.shown = {};
 				a_remote.standInId = 0;
+				a_remote.handBack = {};    // it was the way of the body that goes
 				a_remote.actions.Clear();  // no stand-in plays them now
 			}
 			a_remote.standIn = {};
@@ -3464,6 +3472,7 @@ namespace RemotePlayers
 			remote.standIn = {};
 			remote.standInId = 0;
 			remote.body = {};
+			remote.handBack = {};
 			remote.copy = nullptr;
 			remote.faceShown = 0;
 			remote.faceTried = 0;

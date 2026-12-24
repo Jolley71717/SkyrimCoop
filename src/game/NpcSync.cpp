@@ -4331,6 +4331,7 @@ namespace NpcSync
 		Gait::Step                          step;
 		GaitDrive::Values                   legs;
 		WaterRules::SwimTold                swimTold;
+		std::optional<EngineDrive::HandBack::Left> left;  // how a pair just left it
 		EngineDrive::HandBack::Shift        place;  // out of a pair it goes to its runner's place in a short while, not in one frame
 		std::vector<NpcRules::Event>        events;
 		bool                                runnerDrawn = false;  // its runner has its weapon, spells or fists out, as drawn now
@@ -4428,7 +4429,11 @@ namespace NpcSync
 			swimTold = copy.swimTold;
 			if (!seated) {
 				place = copy.handBack.Next(ActorEngine::ToVec(a_actor->GetPosition()), a_actor->GetAngleZ(), { sample->state.x, sample->state.y, sample->state.z }, sample->state.heading, now);
+				left = copy.handBack.Took();
 			}
+		}
+		if (left) {
+			Pairs::NoteHandBack(a_actor, *left);
 		}
 		if (seated) {
 			RemotePlayers::DriveLegs(a_actor, { step.speed, step.direction });

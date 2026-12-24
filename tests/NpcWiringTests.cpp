@@ -114,7 +114,14 @@ TEST("pair wiring: a stand-in and a copy a kill move had are handed back where i
 	CHECK(friends.contains("player->second.handBack=handBack;"));
 	CHECK(friends.contains("ActorEngine::Move(a_this,{at,velocity,heading,height}"));
 	CHECK(friends.contains("a_this->SetPosition({at.x,at.y,at.z},true);ActorEngine::NotePlaced(a_this);a_this->SetHeading(heading);"));
+	CHECK(friends.contains("if(constautoleft=handBack.Took()){Pairs::NoteHandBack(a_this,*left);}"));
+	CHECK(friends.contains("if(place.low&&walks&&height==EngineDrive::Height::kGround){Pairs::NoteLifted(a_this,at.z-a_this->GetPositionZ());ActorEngine::Release(a_this,body);}"));
+	// The way back is one body's: the next stand-in starts without it.
+	CHECK(Body(read("RemotePlayers.cpp"), "void TakeAway(std::uint32_t").contains("a_remote.handBack={};"));
+	CHECK(Body(read("RemotePlayers.cpp"), "void ForgetStandIns(").contains("remote.handBack={};"));
 	const auto copies = Body(read("NpcSync.cpp"), "bool UpdateCopy(");
+	CHECK(copies.contains("left=copy.handBack.Took();"));
+	CHECK(copies.contains("if(left){Pairs::NoteHandBack(a_actor,*left);}"));
 	CHECK(copies.contains("if(Pairs::Held(a_actor)){it->second.handBack.Held();}"));
 	CHECK(copies.contains("place=copy.handBack.Next("));
 	CHECK(copies.contains("a_actor->SetPosition({sample->state.x+place.off.x,sample->state.y+place.off.y,sample->state.z+place.off.z},true);"));
