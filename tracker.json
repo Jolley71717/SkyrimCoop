@@ -18,7 +18,7 @@
   "Skyrim can crash as it closes",
   "The menu asks before removing or banning somebody, and ignores a double press"
  ],
- "updated": "2026-12-24T18:26:31+00:00",
+ "updated": "2026-12-24T21:17:38+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -277,6 +277,15 @@
    "desc": "Better since 0.4.0, which should cover the usual cases, though only automatic tests have checked that. What's left: if the friend who dropped an item leaves before you have saved, you may each have one."
   },
   {
+   "id": "animation-mods-on-a-friend-s-character",
+   "title": "Animation mods on a friend's character",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 278,
+   "desc": "A friend who uses animation mods should look right in your game, and a friend without them should still see something sensible."
+  },
+  {
    "id": "anniversary-edition-content-tested",
    "title": "Anniversary Edition content tested",
    "kind": "feature",
@@ -285,6 +294,15 @@
    "issue": 172,
    "milestone": "After 0.4.2",
    "desc": "The paid Creation Club content loads like any other mod, but hasn't been tested in co-op."
+  },
+  {
+   "id": "answers-to-pings-and-a-ping-wheel",
+   "title": "Answers to pings, and a ping wheel",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 277,
+   "desc": "Answer a friend's ping with something like \"On my way\", and pick more kinds of pings from a wheel."
   },
   {
    "id": "approve-who-joins-and-bans",
@@ -453,6 +471,15 @@
    "issue": 183,
    "milestone": "After 0.4.2",
    "desc": "Your horse stays yours, and doesn't get lost when a friend rides or travels."
+  },
+  {
+   "id": "emotes-waves-bows-dances-and-toasts",
+   "title": "Emotes: waves, bows, dances and toasts",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 276,
+   "desc": "Pick one, and your friends see your character do it."
   },
   {
    "id": "every-base-game-quest-checked-for-how-it-can-be-shared",
@@ -743,6 +770,15 @@
    "desc": "If you load an older save in the middle of a session, what you took from chests and bodies since that save can be gone from the chest and from your bags. What you put into a chest since that save can end up in both. Quest items, keys, books and gear with improvements or enchantments of your own aren't lost this way.\n\n**How to get around it**\nSave after a good haul.\n\nVersion 0.3.0."
   },
   {
+   "id": "loot-rules-set-by-the-host",
+   "title": "Loot rules set by the host",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 274,
+   "desc": "The host picks how loot is shared, for example free for all, taking turns, or a boss chest for each player."
+  },
+  {
    "id": "misc-quests-shared",
    "title": "Misc quests shared",
    "kind": "feature",
@@ -943,6 +979,15 @@
    "desc": "When one player's combat skill grows, the others gain some too, if the host turns it on."
   },
   {
+   "id": "shared-checkpoint-when-the-whole-group-falls",
+   "title": "Shared checkpoint when the whole group falls",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 275,
+   "desc": "If everyone goes down, the group starts again together at the last safe spot instead of an old save."
+  },
+  {
    "id": "shouts-and-spells-work-on-every-npc-and-slow-time-slows-the",
    "title": "Shouts and spells work on every NPC, and Slow Time slows the group's world",
    "kind": "feature",
@@ -1019,6 +1064,15 @@
    "note": "",
    "issue": 204,
    "desc": "If you've started Speaking With Silence but not finished it, and you join a friend who's already past it, you can be left without controls.\n\n**How to get around it**\nFinish the quest before you join. If it has happened, load a save from before you joined.\n\nVersion 0.3.0."
+  },
+  {
+   "id": "spells-that-combine",
+   "title": "Spells that combine",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 279,
+   "desc": "Two players' spells together do something neither does alone, for example a frozen enemy shattered by a friend's shout."
   },
   {
    "id": "staggers-recoils-and-blocked-hits-count-in-both-games",
@@ -1140,6 +1194,15 @@
    "desc": "Summoned atronachs and familiars show and fight in both games, and since 0.3.0 one that is gone in your friend's game goes from yours too.\n\nWhat's missing is the dead you raise with a spell. If the enemy was killed during the session, your friend sees the body lying still, and its blows on some enemies don't count."
   },
   {
+   "id": "the-enemy-that-got-you-comes-back",
+   "title": "The enemy that got you comes back",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 280,
+   "desc": "An enemy who brings a player down gets a name, grows stronger and can turn up again."
+  },
+  {
    "id": "the-helgen-opening-s-weather-can-stay-if-the-opening-is-cut",
    "title": "The Helgen opening's weather can stay if the opening is cut short",
    "kind": "bug",
@@ -1172,10 +1235,10 @@
    "id": "the-menu-asks-before-removing-or-banning-somebody-and-ignore",
    "title": "The menu asks before removing or banning somebody, and ignores a double press",
    "kind": "bug",
-   "stage": 0,
+   "stage": 5,
    "note": "",
    "issue": 262,
-   "milestone": "After 0.4.2",
+   "milestone": "0.4.3",
    "desc": "In the menu one press too many can do something you didn't mean. Seen in 0.4.2 and earlier:\n\n- **Remove** and **Ban** act at once, without asking first. (A ban can be taken back under Banned players.)\n- On **Join a friend**, a double click on a name, or Enter pressed twice, can start hosting a game instead.\n- A double click, or Enter pressed twice, on somebody who asks to join can let them in.\n- Enter pressed twice on **Banned players** lifts the first ban.\n\nUntil this is fixed, choose once and wait for the next page.\n\nPlanned: the menu asks \"Are you sure?\" before it removes or bans somebody, and a second press right after a page has opened does nothing on rows like these."
   },
   {
@@ -1221,11 +1284,20 @@
    "id": "three-kinds-of-pings-and-arrows-for-a-friend-above-or-below",
    "title": "Three kinds of pings, and arrows for a friend above or below",
    "kind": "feature",
-   "stage": 0,
+   "stage": 5,
    "note": "",
    "issue": 266,
-   "milestone": "After 0.4.2",
+   "milestone": "0.4.3",
    "desc": "Pointing something out (V) has one kind of mark today. Planned:\n\n- **Tap** to say \"Look here\", which names the item if you point at one.\n- **Double tap** to say \"Enemy here\".\n- **Hold** to say \"Going here\".\n\nEach gets its own shape, and the menu explains the key. A small arrow by a friend's name will show when they are above or below you.\n\nWanted after that: answering a friend's ping, and more kinds of pings."
+  },
+  {
+   "id": "trade-window",
+   "title": "Trade window",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 273,
+   "desc": "Two players put items and gold in, both say yes, then it swaps. Nothing may be lost if one of them leaves or crashes halfway."
   },
   {
    "id": "traps-and-dragon-claw-doors-are-shared",
