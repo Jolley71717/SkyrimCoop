@@ -82,7 +82,7 @@
 //   pickup REF BASE        took that loose thing out of its world (kPickups)
 //   takedrops on|off       takes each item another player drops, and those they dropped since it joined that still lie there
 //   helpall on|off         helps up each player that says it is down
-//   door HEX open|close    opened or closed that door (kRefState)
+//   door HEX open|close|lock|unlock    opened, closed, locked or unlocked that door (kRefState)
 //   shoot PROJECTILE WEAPON AMMO [N [DEGREES UP]]   looses N arrows (1) the way it faces, 8.6 degrees up unless said (kShots)
 //   swing                  swings its weapon (the graph event attackStart)
 //   use HEX [ITEM:COUNT ...]   uses that mechanism (kActivate), lending those items as a player who holds them does
@@ -861,10 +861,12 @@ namespace BotScript
 			}
 		} else if (verb == "door") {
 			a.verb = Verb::kDoor;
-			if (n < 2 || n > 3 || !Hex(a_words[1], a.ref) || (a_words[2] != "open" && a_words[2] != "close") || (n == 3 && !Hex(a_words[3], a.item))) {
-				return bad("door HEX open|close [CELL]");
+			const bool lock = n >= 2 && (a_words[2] == "lock" || a_words[2] == "unlock");
+			if (n < 2 || n > 3 || !Hex(a_words[1], a.ref) || (a_words[2] != "open" && a_words[2] != "close" && !lock) || (n == 3 && !Hex(a_words[3], a.item))) {
+				return bad("door HEX open|close|lock|unlock [CELL]");
 			}
-			a.on = a_words[2] == "open";
+			a.on = a_words[2] == "open" || a_words[2] == "lock";
+			a.index = lock ? 1 : 0;
 		} else if (verb == "shoot") {
 			a.verb = Verb::kShoot;
 			a.value = 8.6f;

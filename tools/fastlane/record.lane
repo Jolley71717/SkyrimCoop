@@ -2,14 +2,15 @@
 # trap set off alone, with no session, are in the save, and a friend who joins the session our game hosts after a load hears
 # of them. Then what a friend does in a cell our game has not loaded (owed): it outlives a load while hosting, is made here as
 # we come there in the session, and is dropped when we first come there after it. Then a piece a friend's use took away, and brought
-# back later with no use.
+# back later with no use. Then a door a quest locks while we are away and a friend unlocks, with a load of ours in between; and a
+# door a friend opens in a cell the game is about to put back.
 # Our game hosts by itself here (its own port, 7780 unless the ini says another), so the friends go there, not to the lane's
-# server. About ten minutes. Not in it: another character loaded while hosting, or a save with
+# server. About fourteen minutes. Not in it: another character loaded while hosting, or a save with
 # no number (lane othercharacter).
 #   tools\fastlane\fastlane.ps1 record
 # Stand anywhere: the lane jumps to Riverwood's inn and the game's own trap test cell (coc WarehouseTraps, set-up). It gives our
 # player health instead of god mode, which would outlive the lane if it stopped halfway: loading any save of yours ends it.
-# It writes and loads a save of its own (SkyrimCoopLaneRecord), and no other. Load a save after it. With Steam on, the game is
+# It writes and loads saves of its own (SkyrimCoopLaneRecord and SkyrimCoopLaneRecordTwo), and no other. Load a save after it. With Steam on, the game is
 # open to the user's Steam friends while it hosts, as in any hosting.
 title doors and a trap changed before the session are known to a friend who joins it
 
@@ -193,3 +194,77 @@ expect engine 14 3d == 1 60
 wait 5
 dev record ref $DOOR
 expect reply '^kept=none' -- that session's word is not told in the next one
+
+step friends-word
+need game
+set BARRED 'refs near 3000 door' 'ref=((?!$DOOR|$LOCKED)[0-9A-F]{8}) kind=door open=0 locked=0 [^|]*loaded=1' -- a third door of the inn
+dev console $BARRED.lock 50
+wait 5
+dev console $BARRED.unlock -- alone: our world remembers it unlocked
+wait 5
+dev record ref $BARRED
+need reply '^kept=door .*locked=0 .* owed=0 cell=$INN '
+dev console coc WarehouseTraps -- set-up: away from the inn
+wait 6
+expect engine 14 3d == 1 60
+dev session host
+wait until game 'Record: told the session of ' 30
+wait 5
+dev console $BARRED.lock 50 -- locked while we are away, as a quest may do it: our record does not see it
+wait 3
+dev record ref $BARRED
+need reply '^kept=door .*locked=0 .* owed=0 '
+dev console save SkyrimCoopLaneRecordTwo
+wait until game 'Co-save: the world.s record written' 15
+wait 5
+bot opener --server 127.0.0.1:7780 --seconds 90 --do 3:door:$BARRED:lock:$INN;6:door:$BARRED:unlock:$INN -- in the friend's world the quest locks it too, and the friend unlocks it
+wait until bot:opener 'welcomed as player ([0-9]+)' 15
+wait 9
+dev console load SkyrimCoopLaneRecordTwo -- our save has the lock, and our record says unlocked
+wait until game 'Co-save: the world.s record read' 60
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 8
+dev record ref $BARRED
+need reply '^kept=door .*locked=0 .* owed=0 ' -- else the friend's word is owed anyway, and this shows nothing
+dev console coc RiverwoodSleepingGiantInn
+wait 6
+expect engine 14 3d == 1 60
+wait 8
+dev refs near 3000 door
+expect reply 'ref=$BARRED kind=door open=[0-9]+ locked=0 ' -- unlocked here (engine state): the friend's word was not lost to our load
+expect exit bot:opener 0
+dev session leave
+
+step due
+need game
+wait 3
+dev console load SkyrimCoopLaneRecord -- set-up: the first save, the door open and our player away from the inn
+wait until game 'Co-save: the world.s record read' 60
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev console set gamedayspassed to 3000 -- years later: the inn is put back as it was made once someone comes in
+wait 3
+dev record ref $DOOR
+need reply '^kept=door open=1 .* owed=0 cell=$INN .* fate=resets'
+dev session host
+wait 8
+bot now --server 127.0.0.1:7780 --seconds 60 --do 3:door:$DOOR:open:$INN -- a friend opens the door our record has open already
+wait until bot:now 'welcomed as player ([0-9]+)' 15
+wait 6
+dev record ref $DOOR
+expect reply '^kept=door open=1 .* owed=1 cell=$INN ' -- newer than the reset to come
+dev console coc RiverwoodSleepingGiantInn
+wait until game 'Record: cell $INN put back as it was made' 20
+expect engine 14 3d == 1 60
+wait 8
+dev refs near 3000 door
+expect reply 'ref=$DOOR kind=door open=1 ' -- open (engine state): made again after the reset
+dev record ref $DOOR
+expect reply '^kept=door open=1 .* owed=0 '
+bot joins --server 127.0.0.1:7780 --seconds 10
+wait until bot:joins 'door $DOOR open 1 by player 0' 15 -- one who joins now hears of it: the server did not forget it
+expect exit bot:joins 0
+expect exit bot:now 0
+dev session leave

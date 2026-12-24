@@ -1086,7 +1086,11 @@ int main(int argc, char* argv[])
 			healsBack = a_action.value;
 			break;
 		case V::kDoor:
-			Net::Send(peer, Protocol::Encode(Protocol::RefState{ .refId = a_action.ref, .open = a_action.on ? Protocol::RefState::kYes : Protocol::RefState::kNo, .cell = a_action.item }), true);
+			{
+				Protocol::RefState door{ .refId = a_action.ref, .cell = a_action.item };
+				(a_action.index == 1 ? door.locked : door.open) = a_action.on ? Protocol::RefState::kYes : Protocol::RefState::kNo;
+				Net::Send(peer, Protocol::Encode(door), true);
+			}
 			break;
 		case V::kShoot:
 			{
