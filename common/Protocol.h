@@ -460,7 +460,7 @@ namespace Protocol
 		kAskTriggers = 161,   // client -> server, reliable: send me those again (after a load)
 		kHostTriggers = 162,  // host -> server, reliable: those its world remembers from before (its record), after its reset (kQuestReset)
 		// 165 and 166: what an object's own script gives the player who uses it as it sets a quest's stage (docs/DESIGN.md
-		// "Gifts of a quest's objects"): Mehrunes' Razor from its altar, the Skull of Corruption from its pedestal.
+		// "Gifts of a quest's objects"): the Skull of Corruption from its pedestal, Auriel's Bow.
 		kQuestGifts = 165,        // client -> server, reliable: our player got that; the host's game, with its world: every such gift it knows of
 		kRemoteQuestGifts = 166,  // server -> the others: new ones; to a joiner or a game that asks for the quests, all of the session's
 		kCrimeNews = 170,         // client -> server, reliable: our player's bounty in a hold changed, or they are in jail

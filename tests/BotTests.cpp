@@ -80,9 +80,10 @@ TEST("bot script: lines read in time order, + after the line before, each with i
 		"6 hitplayer 2 1A66B 12FCC 30 1\n"
 		"7 swim under\n"
 		"8 leave\n"
-		"9 rejoin\n");
+		"9 rejoin\n"
+		"10 lose\n");
 	CHECK(p.error.empty());
-	REQUIRE(p.actions.size() == 11);
+	REQUIRE(p.actions.size() == 12);
 	using V = BotScript::Verb;
 	CHECK(p.actions[0].verb == V::kGoto);
 	CHECK((p.actions[0].points == std::vector<BotScript::Point>{ { 10, 20, 30 } }));
@@ -110,6 +111,7 @@ TEST("bot script: lines read in time order, + after the line before, each with i
 	CHECK(p.actions[8].under);
 	CHECK(p.actions[9].verb == V::kLeave);
 	CHECK(p.actions[10].verb == V::kRejoin);
+	CHECK(p.actions[11].verb == V::kLose);
 }
 
 TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doors, shots)")
@@ -180,10 +182,16 @@ TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doo
 	CHECK(picked.actions[0].ref == 0xA1C20);
 	CHECK(picked.actions[0].item == 0x12FEC);
 	CHECK(BotScript::Parse("0 pickup A1C20\n").error == "line 1: wants pickup REF BASE");
-	CHECK(BotScript::Parse("0 door 1A6F4\n").error == "line 1: wants door HEX open|close [CELL]");
+	CHECK(BotScript::Parse("0 door 1A6F4\n").error == "line 1: wants door HEX open|close|lock|keylock|unlock [CELL]");
 	CHECK(BotScript::Parse("0 door 1A6F4 open\n").actions.at(0).item == 0);
 	CHECK(BotScript::Parse("0 door 1A6F4 close 13A7C\n").actions.at(0).item == 0x13A7C);
 	CHECK(!BotScript::Parse("0 door 1A6F4 close here\n").error.empty());
+	const auto locks = BotScript::Parse("0 door 1A6F4 open\n1 door 1A6F4 lock 13A7C\n2 door 1A6F4 unlock\n3 door 1A6F4 keylock 13A7C\n");
+	REQUIRE(locks.actions.size() == 4);
+	CHECK((locks.actions[3].index == 2 && locks.actions[3].on && locks.actions[3].item == 0x13A7C));
+	CHECK((!locks.actions[0].index && locks.actions[0].on));
+	CHECK((locks.actions[1].index == 1 && locks.actions[1].on && locks.actions[1].item == 0x13A7C));
+	CHECK((locks.actions[2].index == 1 && !locks.actions[2].on));
 	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D 17\n").error == "line 1: wants shoot PROJECTILE WEAPON AMMO [N [DEGREES UP]] (1 to 16, -90 to 90)");
 }
 
@@ -204,6 +212,13 @@ TEST("bot script: a heal on a player, the session's clock and weather magic")
 	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D 1 -5\n").actions.at(0).value == -5.0f);
 	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D\n").actions.at(0).value == 8.6f);
 	CHECK(!BotScript::Parse("0 shoot 3BE11 13985 1397D 1 91\n").error.empty());
+	const auto ball = BotScript::Parse("0 castat 10FBED 1C789 -80\n1 castat 10FBED 1C789\n");
+	REQUIRE((ball.error.empty() && ball.actions.size() == 2u));
+	CHECK((ball.actions[0].verb == BotScript::Verb::kCastAt && ball.actions[0].ref == 0x10FBEDu && ball.actions[0].item == 0x1C789u && ball.actions[0].value == -80.0f));
+	CHECK(ball.actions[1].value == 0.0f);
+	for (const auto* wrong : { "0 castat 10FBED\n", "0 castat 10FBED 1C789 91\n", "0 castat 10FBED 1C789 1 2\n" }) {
+		CHECK(!BotScript::Parse(wrong).error.empty());
+	}
 	CHECK(!BotScript::Parse("0 rules on 90 6\n").error.empty());
 	CHECK(!BotScript::Parse("0 blows -1 0\n").error.empty());
 	const auto p = BotScript::Parse("0 healplayer 0 12FD2 75\n1 healplayer 2 4D3F2 10 1\n2 clock 3C 81A\n3 clock 3C C8220 6.5\n4 askweather 3C 81A\n5 askweather 3C 81A once\n6 endweather\n");
@@ -587,6 +602,19 @@ TEST("bot script and flags: a trap's word, a claw door's puzzle, a chest's moves
 	CHECK(a[5].lent[0].count == 2);
 	CHECK(BotScript::FromFlag("--trap", "247B7:22F54:tripwire", a) == R::kBad);
 	CHECK(BotScript::FromFlag("--take", "1A66B:F", a) == R::kBad);
+}
+
+TEST("bot script: hold names what each hand has, the left empty when not said")
+{
+	using R = BotScript::FlagResult;
+	std::vector<BotScript::Action> a;
+	CHECK(BotScript::FromFlag("--do", "1:hold:3B562;2:hold:12FCD:12FCD;3:hold:0", a) == R::kAdded);
+	REQUIRE(a.size() == 3u);
+	CHECK(a[0].verb == BotScript::Verb::kHold && a[0].ref == 0x3B562u && a[0].item == 0u);
+	CHECK(a[1].ref == 0x12FCDu && a[1].item == 0x12FCDu);
+	CHECK(a[2].ref == 0u && a[2].item == 0u);
+	CHECK(BotScript::FromFlag("--do", "1:hold", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "1:hold:1:2:3", a) == R::kBad);
 }
 
 TEST("bot script: mirror takes a face anew, wear changes clothes")

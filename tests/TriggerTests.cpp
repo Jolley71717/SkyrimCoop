@@ -401,7 +401,7 @@ TEST("triggers: the list names each area by its plugin, and leaves out a mod's a
 	const auto up = FormTranslate::Translate(guestEdge, FormTranslate::Way::kToSession, Protocol::Encode(Protocol::TriggersDone{ .refs = { 0x01000DEF } }, MT::kHostTriggers));
 	REQUIRE(up.kind == FormTranslate::Result::Kind::kChanged);
 	CHECK(Protocol::PeekType(up.packet) == MT::kHostTriggers);
-	CHECK((Protocol::DecodeTriggersDone(up.packet)->refs == std::vector<std::uint32_t>{ 0x02000DEF }));
+	CHECK((MUST(Protocol::DecodeTriggersDone(up.packet)).refs == std::vector<std::uint32_t>{ 0x02000DEF }));
 }
 
 TEST("triggers: the session's book keeps each area once, bounded, and none made as a game ran")
@@ -440,12 +440,12 @@ TEST("server: who joins later, or loads a save, hears which areas the group set 
 	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
 	const auto at = f.fake->WaitFor(2, Type(MT::kTriggersDone));
 	REQUIRE(at);
-	CHECK((Protocol::DecodeTriggersDone(*at)->refs == std::vector<std::uint32_t>{ BOX }));
+	CHECK((MUST(Protocol::DecodeTriggersDone(*at)).refs == std::vector<std::uint32_t>{ BOX }));
 	f.fake->Deliver(2, Protocol::Encode(Activation{ .refId = BOX + 1, .seq = 1, .kind = Activation::kTrigger }));
 	f.fake->Deliver(2, Protocol::Writer{ MT::kAskTriggers }.Data());
 	const auto asked = f.fake->WaitFor(2, Type(MT::kTriggersDone));
 	REQUIRE(asked);
-	CHECK((Protocol::DecodeTriggersDone(*asked)->refs == std::vector<std::uint32_t>{ BOX, BOX + 1 }));  // their own too: their save is from before
+	CHECK((MUST(Protocol::DecodeTriggersDone(*asked)).refs == std::vector<std::uint32_t>{ BOX, BOX + 1 }));  // their own too: their save is from before
 	// The host is in another world: nobody has walked into anything of it. A list asked for just before is the old world's
 	// still; the word of the new one comes to every game after it, and each forgets then what it had missed.
 	Walks      host;
@@ -488,7 +488,7 @@ TEST("server: who joins later, or loads a save, hears which areas the group set 
 	f.fake->Deliver(1, Protocol::Writer{ MT::kAskTriggers }.Data());
 	const auto fresh = f.fake->WaitFor(1, Type(MT::kTriggersDone));
 	REQUIRE(fresh);
-	CHECK((Protocol::DecodeTriggersDone(*fresh)->refs == std::vector<std::uint32_t>{ BOX + 9 }));
+	CHECK((MUST(Protocol::DecodeTriggersDone(*fresh)).refs == std::vector<std::uint32_t>{ BOX + 9 }));
 }
 
 TEST("triggers: a set-off goes on the wire as a use of kind trigger, never with lent items")

@@ -203,8 +203,8 @@ namespace Dragons
 			return out;
 		}
 
-		// The mound's own way of letting its dragon out, which the main quest's scene calls.
-		bool Raise(RE::TESObjectREFR* a_mound)
+		// One of the mound's script's own functions.
+		bool CallMound(RE::TESObjectREFR* a_mound, const char* a_function, RE::BSScript::IFunctionArguments* a_arguments)
 		{
 			using namespace RE::BSScript;
 			const auto vm = Internal::VirtualMachine::GetSingleton();
@@ -213,7 +213,13 @@ namespace Dragons
 				return false;
 			}
 			RE::BSTSmartPointer<IStackCallbackFunctor> none;
-			return vm->DispatchMethodCall2(policy->GetHandleForObject(a_mound->GetFormType(), a_mound), MOUND_SCRIPT, "StartResurrection", RE::MakeFunctionArguments(), none);
+			return vm->DispatchMethodCall2(policy->GetHandleForObject(a_mound->GetFormType(), a_mound), MOUND_SCRIPT, a_function, a_arguments, none);
+		}
+
+		// The mound's own way of letting its dragon out, which the main quest's scene calls.
+		bool Raise(RE::TESObjectREFR* a_mound)
+		{
+			return CallMound(a_mound, "StartResurrection", RE::MakeFunctionArguments());
 		}
 
 		// ---- once a look ----
@@ -534,6 +540,10 @@ namespace Dragons
 				of(1)->SetLifeState(RE::ACTOR_LIFE_STATE::kRestrained);
 				return "held";
 			}
+			// What the main quest does before anybody comes there: the mound's script then holds its dragon as the cell loads.
+			if (const auto mound = words[0] == "home" && words.size() == 2 && Id(words[1]) ? RE::TESForm::LookupByID<RE::TESObjectREFR>(*Id(words[1])) : nullptr) {
+				return CallMound(mound, "ChangeState", RE::MakeFunctionArguments(std::int32_t{ 1 })) ? "told" : "error: that mound has no such script";
+			}
 			if (words[0] == "fly" && words.size() == 3 && of(1)) {
 				MayFly(of(1), words[2] == "1");
 				return "set";
@@ -559,7 +569,7 @@ namespace Dragons
 				pretended.push_back(*attack);
 				return std::format("said key={:08X}", attack->key.id);
 			}
-			return "error: usage: dragons [next <days> | hold <form id> | fly <form id> 0|1 | pretend <quest id> <form id>]";
+			return "error: usage: dragons [next <days> | hold <form id> | home <mound id> | fly <form id> 0|1 | pretend <quest id> <form id>]";
 		}
 		const auto  next = NextDragon();
 		const auto  calendar = RE::Calendar::GetSingleton();

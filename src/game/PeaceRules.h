@@ -191,6 +191,19 @@ namespace PeaceRules
 		}
 	}
 
+	// Whether the engine's asking a stand-in if an actor is a valid target (slot 0xD6) is about a friend's deed. a_effectPutOn:
+	// Effects is putting an effect of theirs on an NPC; a_shotsHit: a shot of theirs is hitting; both below. a_onOurPlayer
+	// and a_mayHarm: it is about our player, whom that stand-in may harm now (Duels::Harms: a duel, friendly fire on).
+	// Nothing but harm asks this: the three who do are AddTarget (+6D7B90), a shot's hit (+802F40) and a blast going through
+	// whom it reached (+7E5A70: all but our player, whom it takes unasked); the AI's choice of a target goes by
+	// CanAttackActor (+68C060). So every hostile effect of theirs is let through: one their game sent (PlayerHits), a
+	// hazard's, and an explosion's own enchantment (an exploding bolt's), which no shot's hit runs in and was refused. A
+	// spell's area is dealt inside its shot's hit, and an explosion's own damage asks nobody: both came through before.
+	[[nodiscard]] constexpr bool FriendsDeed(bool a_effectPutOn, bool a_shotsHit, bool a_onOurPlayer, bool a_mayHarm)
+	{
+		return a_effectPutOn || a_shotsHit || (a_onOurPlayer && a_mayHarm);
+	}
+
 	// Whether the engine's asking a_asker's AI about a_other is turned away: a stand-in is no one's combat target, no
 	// one's to talk to, watch or flee from, and asks none of that of anyone itself (its AI never runs; while the engine
 	// gets it into or out of furniture its own update does run, a few seconds, and it must pick no fight then either).
@@ -207,6 +220,7 @@ namespace PeaceRules
 	// a_askerIsFoe: the asker is an NPC this game runs that may fight a stand-in (Foe): its asking whether a stand-in is a
 	// combat target (kTarget) or one it may attack (kAttack) is let through; the caller passes it for those two alone. A
 	// stand-in still asks nothing of anyone, and no one talks to, watches or flees from one.
+	// - See FriendsDeed for what they do to our player.
 	[[nodiscard]] constexpr bool Refused(bool a_askerIsStandIn, bool a_otherIsStandIn, bool a_friendsDeed = false, bool a_askerIsFoe = false)
 	{
 		if (a_friendsDeed && a_askerIsStandIn && !a_otherIsStandIn) {

@@ -44,7 +44,7 @@ dev console set gamehour to 22
 expect reply '^ran'
 wait 2
 set DAY 'clock' ' midnights=([0-9]+) ' -- midnights our game has passed
-bot night --radius 200 --do 8:rest:8;22:restbegin;28:restdone:8 --seconds 60
+bot night --live 1 --radius 200 --do 8:rest:8;22:restbegin;28:restdone:8 --seconds 120
 wait until bot:night 'welcomed as player ([0-9]+)' 15
 wait until game 'Rest: ask [0-9]+: player [0-9]+, 8 hours, phase 0' 20
 dev rest yes
@@ -58,6 +58,7 @@ dev clock
 expect reply ' hour=[56][.]' -- the game's own clock reads them
 expect reply ' midnights=(?!$DAY )[0-9]+ ' -- and its calendar the next day
 expect reply ' passLeft=0[.]000 ' -- nothing is left to move by
+tell bot:night quit
 expect exit bot:night 0
 
 step we-refuse
@@ -75,7 +76,7 @@ expect exit bot:refused 0
 
 step we-rest
 need game
-bot other --radius 200 --do 1:restall:yes --seconds 100 -- agrees to every ask
+bot other --live 1 --radius 200 --do 1:restall:yes --seconds 160 -- agrees to every ask
 wait until bot:other 'welcomed as player ([0-9]+)' 15
 wait 3
 dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
@@ -105,4 +106,5 @@ dev clock
 expect reply ' hour=(?!$FROM[.])[0-9]+[.]' -- the game's own clock moved
 dev where
 expect reply 'menus=(?!.*Sleep/Wait)' -- the menu shut by itself
+tell bot:other quit
 expect exit bot:other 0

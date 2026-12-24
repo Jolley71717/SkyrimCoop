@@ -197,3 +197,27 @@ TEST("old words: this world's own word, told from its record, is not taken for t
 	CHECK(Says(doors, Word(RefState::kYes, RefState::kUnknown, 0)));  // an older save of it loaded, and the words asked for
 	CHECK(traps.Heard(0x20, 1, false));
 }
+
+TEST("old words: a door a friend changed is known as theirs over our loads, until we change it or are in another world")
+{
+	Doors words;
+	const auto say = [&](std::uint32_t a_player, bool a_late = false) {
+		(void)words.Heard(Protocol::RefState{ .refId = 0x10, .locked = Protocol::RefState::kNo, .playerId = a_player }, 1, a_late);
+		return words.Friends(0x10);
+	};
+	CHECK(!say(0));  // the session again
+	CHECK(!say(1));  // our own
+	CHECK(!say(2, true));  // of the world before
+	CHECK(say(2));
+	CHECK(say(0));  // said again after our load
+	words.Told(Protocol::RefState{ .refId = 0x10, .locked = Protocol::RefState::kNo });  // our record says it after the load
+	CHECK(words.Friends(0x10));
+	words.Sent(Protocol::RefState{ .refId = 0x10, .locked = Protocol::RefState::kYes });
+	CHECK(!words.Friends(0x10));
+	CHECK(say(2));
+	words.NewWorld();
+	CHECK(!words.Friends(0x10));
+	CHECK(say(2));
+	words.Clear();
+	CHECK(!words.Friends(0x10));
+}

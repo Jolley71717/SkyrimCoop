@@ -24,7 +24,7 @@ A stage's own fragment runs in every player's game, so what it gives, everyone g
 | Discerning the Transmundane (`DA04`) | the Oghma Infinium is a thing the quest holds; the scrolls are handed over where a later quest needs them | worked by "a story made to its end" |
 | Ill Met by Moonlight (`DA05`) | stage 100: Savior's Hide; the Ring of Hircine is given in a talk | the same for all when the group takes one ending; both ends in one session are not (known limits, below), nor is a world that had ended it with the ring (other endings, below). Sinding's skin, given by his body with stage 65, was B: mended |
 | The Cursed Tribe (`DA06`) | Volendrung appears on the altar with stage 200. The hammer laid there first, shown for two seconds, is a weapon of its own | C: mended; the hammer that is only shown is no gift |
-| Pieces of the Past (`DA07`) | the altar gives Mehrunes' Razor and sets stage 100 | B: mended |
+| Pieces of the Past (`DA07`) | stage 100: Mehrunes' Razor. The altar only sets it; a script that would give one there too is on nothing in the game | worked |
 | The Whispering Door (`DA08`) | the Ebony Blade is a placed thing | each player takes their own |
 | The Break of Dawn (`DA09`) | stage 450: Dawnbreaker, then the player is taken into the sky | A: mended |
 | The House of Horrors (`DA10`) | stage 140: the Mace of Molag Bal | worked; the quest can start again, so it is run as the host's |
@@ -54,8 +54,8 @@ A stage's own fragment runs in every player's game, so what it gives, everyone g
 What the group chooses is every player's, as each stage is made in every game. A friend whose own world had made the choice
 before keeps theirs, and gets nothing of the group's:
 
-- A stage below the one their quest is at was passed another way, so the gift of an object with that stage is not theirs:
-  Mehrunes' Razor for who spared Silus (`DA07` 150), Sinding's skin for who kept the ring (`DA05` 105), the sap for who took
+- A stage below the one their quest is at was passed another way, so neither what it gives nor the gift of an object with that
+  stage is theirs: Mehrunes' Razor for who spared Silus (`DA07` 150), Sinding's skin for who kept the ring (`DA05` 105), the sap for who took
   the sapling (`T03` 75).
 - A stage above it that ends the quest is not made in a world that ended it another way: no Black Star beside Azura's Star
   (`DA01` 100 and 110), no second reward of `DA07` 150 for who has the Razor.

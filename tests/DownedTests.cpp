@@ -892,3 +892,77 @@ TEST("downed rules: a knocked player's bleedout camera is the knock's: never end
 	CHECK(!self.Frame(up, t + 31s).fixCamera);
 	CHECK(self.Frame(up, t + 32s).fixCamera);
 }
+
+namespace
+{
+	// A duel's down of a player who lies on the ground, and up from it: a_rising sees each second after, still in the knock.
+	// The seconds, from the up on, at which its end was asked for, and the one at which it was given up.
+	struct Asked
+	{
+		std::vector<int>   ends;
+		std::optional<int> stuck;
+	};
+	template <class Rising>
+	Asked UpFromTheGround(int a_seconds, Rising a_rising)
+	{
+		DownRules::Self self;
+		const auto      t = Steady::now();
+		auto            down = Down();
+		down.duel = down.knocked = true;
+		(void)self.Frame(down, t);
+		REQUIRE(self.Frame(down, t + 5s).ownUp);
+		auto up = Standing();
+		up.knocked = true;  // lying still as the bleedout ends
+		REQUIRE(self.Frame(up, t + 6s).gotUp);
+		Asked asked;
+		for (int s = 1; s <= a_seconds; ++s) {
+			a_rising(up, s);
+			const auto step = self.Frame(up, t + 6s + std::chrono::seconds{ s });
+			if (step.endKnock) {
+				asked.ends.push_back(s);
+			}
+			if (step.knockStuck) {
+				REQUIRE(!asked.stuck);
+				asked.stuck = s;
+			}
+		}
+		return asked;
+	}
+}
+
+TEST("downed rules: up from a down on the ground, a get-up that never ends is ended after six seconds, three times at most, then said once")
+{
+	const auto asked = UpFromTheGround(40, [](DownRules::Facts& a_up, int) { a_up.offGround = true; });
+	CHECK(asked.ends == std::vector<int>({ 6, 8, 10 }));
+	CHECK(asked.stuck == std::optional<int>{ 12 });
+}
+
+TEST("downed rules: a get-up off the ground that ends by itself, or has not begun, is let be; a menu's time doesn't count")
+{
+	// Three seconds of getting up, then on their feet; thrown again later: that knock is no down's.
+	const auto ends = UpFromTheGround(60, [](DownRules::Facts& a_up, int a_s) {
+		a_up.offGround = a_s <= 3 || a_s >= 20;
+		a_up.knocked = a_s <= 3 || a_s >= 20;
+	});
+	CHECK((ends.ends.empty() && !ends.stuck));
+	// Lying on (a second paralysis) for ten seconds: counted from the moment they get up.
+	const auto lies = UpFromTheGround(17, [](DownRules::Facts& a_up, int a_s) { a_up.offGround = a_s > 10; });
+	CHECK(lies.ends == std::vector<int>({ 16 }));
+	// The journal open from second 3 to 9.
+	const auto menu = UpFromTheGround(13, [](DownRules::Facts& a_up, int a_s) {
+		a_up.offGround = true;
+		a_up.paused = a_s >= 3 && a_s <= 9;
+	});
+	CHECK(menu.ends == std::vector<int>({ 13 }));
+}
+
+TEST("downed rules: a knock with no down of ours is the engine's to end")
+{
+	DownRules::Self self;
+	const auto      t = Steady::now();
+	auto            thrown = Standing();
+	thrown.knocked = thrown.offGround = true;
+	for (int s = 0; s <= 60; ++s) {
+		CHECK(!self.Frame(thrown, t + std::chrono::seconds{ s }).endKnock);
+	}
+}

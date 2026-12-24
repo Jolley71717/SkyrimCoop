@@ -1,0 +1,79 @@
+# Our follower, kept out of sight while a friend has the same one, is himself again afterwards (docs/DESIGN.md, "Followers"): in
+# the world as the friend lets go, and in a save made while he was hidden. He is drawn, solid, and can be hit. The game writes the
+# flag that lets others walk through him into a save (+7287B0) and gives it back on a load. About two minutes.
+#   tools\fastlane\fastlane.ps1 unseen
+# Stand anywhere, with no follower: the lane jumps to Riverwood's inn, his own home. It writes and loads one save,
+# SkyrimCoopLaneUnseen. Load a save after it.
+# With OutOfSight::BeforeSave left out he is walked through after the load: the step `loaded` fails.
+title our follower hidden for a friend's sake is drawn, solid and hit again, also in a save made meanwhile
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+expect engine 00013486 3d == 1 20 -- the innkeeper's man, at home
+dev console 00013486.setav speedmult 1 -- set-up: he stays where he is put
+place 14 -265 -341 0 0 -- set-up: our player, facing north
+place 00013486 -265 -231 0 180 -- set-up: he, an arm's length and a half off, facing our player
+dev console player.additem 0001397E 1 -- set-up: a dagger
+dev console player.equipitem 0001397E
+
+step hidden
+need game
+bot friend --live 1 --radius 60 --seconds 120 --do '2:follower:13486;7:claim:13486:follower;7.5:keep:13486:13479'
+wait until bot:friend 'welcomed as player [0-9]+' 20
+log FRIEND bot:friend 'welcomed as player ([0-9]+)'
+wait until bot:friend 'follower 00013486 player $FRIEND .ours.' 20
+dev console 00013486.setplayerteammate 1 -- set-up: our player's as well
+dev console 00013486.addfac 5C84E 0 -- of the game's follower faction, as a hire puts them
+wait until game 'Followers: our 00013486 waits' 15
+wait until game 'Followers: our 00013486 is out of sight' 30
+expect engine 00013486 culled == 1 5 -- not drawn (engine state)
+expect engine 00013486 walkThrough == 1 5 -- in nobody's way
+expect engine 00013486 ghost == 1 5 -- hit by nothing, as the engine itself answers
+dev console save SkyrimCoopLaneUnseen -- the save made in that moment
+wait 4
+expect engine 00013486 walkThrough == 1 5 -- hidden as before, after it
+
+step back
+need game
+tell bot:friend quit -- the friend says goodbye
+expect exit bot:friend 0
+wait until game 'Followers: our 00013486 is back in sight' 15
+expect engine 00013486 culled == 0 5
+expect engine 00013486 walkThrough == 0 5
+expect engine 00013486 ghost == 0 5 -- he can be hit again
+
+step loaded
+need game
+dev console load SkyrimCoopLaneUnseen
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+expect engine 00013486 3d == 1 20
+wait 2
+expect engine 00013486 culled == 0 -- there, and seen
+expect engine 00013486 walkThrough == 0 -- solid: nothing of ours touches him now, so this is what the save held (engine state)
+expect engine 00013486 ghost == 0
+
+step blow
+need game
+dev console 00013486.removefac 5C84E -- set-up: dismissed, so that he is hit as anybody is
+dev console 00013486.setplayerteammate 0
+dev console 00013486.setrestrained 1 -- set-up: he stays where he is put: slowed alone he walked off after the load
+dev console 00013486.setav speedmult 1
+dev console 00013486.modav carryweight 1 -- set-up: so the game reckons his speed anew
+dev console 00013486.modav carryweight -1
+place 14 -265 -341 0 0
+place 00013486 -265 -266 0 180 -- in reach
+dev pad button x 100 -- set-up: the dagger out
+wait 3
+dev where
+expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- it is out
+aim 00013486
+placed 00013486 -265 -266 0 180 -- still in reach
+set HP 'describe 00013486' ' health=([0-9]+)'
+dev pad trigger r 1 100 -- our player's own swing
+wait 2
+dev pad trigger r 1 100
+expect engine 00013486 health < $HP 5 -- it struck him (engine state)

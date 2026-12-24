@@ -79,7 +79,7 @@ namespace PlayerHits
 			std::atomic<std::uint64_t> healsSent{ 0 };    // ... sent to the friend's game
 			std::atomic<std::uint64_t> healsRepeated{ 0 };  // ... said again too soon (a spell held on a friend): not sent
 			std::atomic<std::uint64_t> healsUnmet{ 0 };   // ... whose conditions our player does not meet (a perk): not sent
-			std::atomic<std::uint64_t> healsTaken{ 0 };   // a friend's own, put on our player
+			std::atomic<std::uint64_t> healsTaken{ 0 };   // a friend's own that helps, put on our player
 			std::atomic<std::uint64_t> heard{ 0 };
 			std::atomic<std::uint64_t> applied{ 0 };
 			std::atomic<std::uint64_t> notTaken{ 0 };   // the game's own refusal (resisted, absorbed, a ward, not hostile to us)
@@ -633,8 +633,9 @@ namespace PlayerHits
 				continue;
 			}
 			const bool friends = caster && Allies::IsFriends(caster->GetFormID());
+			const std::int32_t archetype = effect && effect->baseEffect ? static_cast<std::int32_t>(std::to_underlying(effect->baseEffect->GetArchetype())) : EffectRules::kArchNone;
 			const auto verdict = PlayerHitRules::JudgeHeard(fresh, friends, effect && Harmful(effect->baseEffect), Ready(player), fromPlayer,
-				effect && Helps(item, effect->baseEffect), Duels::Harms(caster ? caster->GetFormID() : 0));
+				effect && Helps(item, effect->baseEffect), Duels::EffectHarms(caster ? caster->GetFormID() : 0, archetype));  // a duel's Disarm takes nobody's weapon
 			if (verdict == PlayerHitRules::Heard::kDupe) {
 				counts.dupes.fetch_add(1, std::memory_order_relaxed);
 				continue;
@@ -682,7 +683,7 @@ namespace PlayerHits
 				given.Refused(heal);
 			}
 			(took ? counts.applied : counts.notTaken).fetch_add(1, std::memory_order_relaxed);
-			if (took && fromPlayer && counts.healsTaken.fetch_add(1, std::memory_order_relaxed) == 0) {
+			if (took && fromPlayer && Helps(item, effect->baseEffect) && counts.healsTaken.fetch_add(1, std::memory_order_relaxed) == 0) {
 				logs::info("PlayerHits: player {}'s {:08X} helps our player, the first", a_msg.sender, hit.item);
 			}
 			lastApplied = std::format("#{} {:08X}[{}] from player {}'s {:08X} ({:08X} here): {}", hit.seq, hit.item, hit.index, a_msg.sender, hit.attacker.id,

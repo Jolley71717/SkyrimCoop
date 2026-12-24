@@ -23,8 +23,9 @@ expect engine 0003550C 3d == 1 15 -- he is here, drawn (engine state)
 step both
 need game
 bot both --radius 0 --watch 0003550C --take-npcs 1 --menu 0:35 --release 0003550C:60 --seconds 66
-wait until bot:both 'in a menu' 15
 wait until bot:both 'npc 0003550C run by player [0-9]+' 15
+wait 1
+expect bot:both has 'in a menu' -- which it may say before that or after
 wait until bot:both 'npc 0003550C walks' 15 -- on his way home
 dev pad button start
 wait 1
@@ -42,6 +43,8 @@ expect exit bot:both 0
 
 step leaver
 need game
+stop bot:both -- gone in any case: a friend who is still here would be the one to run him
+wait 20 -- stopped, they said no goodbye: the server lets go of them once their line times out
 dev 'console 0003550C.moveto player'
 wait 2
 bot leaver --radius 0 --watch 0003550C --take-npcs 1 --seconds 30

@@ -700,7 +700,7 @@ namespace DevCommands
 			return Minds::Command(a_args);
 		}
 
-		// dragons [next <days> | hold <id> | fly <id> 0|1 | pretend <quest> <id>]: dragon attacks that are the group's (Dragons::Command).
+		// dragons [next <days> | hold <id> | home <mound> | fly <id> 0|1 | pretend <quest> <id>]: dragon attacks that are the group's (Dragons::Command).
 		std::string DragonsCommand(std::string_view a_args)
 		{
 			return Dragons::Command(a_args);
@@ -2020,6 +2020,10 @@ namespace DevCommands
 			add("healthShare", std::format("{:.3f}", most > 0.0f ? std::clamp(health / most, 0.0f, 1.0f) : 0.0f));
 			add("dead", flag(actor->IsDead()));
 			add("combat", flag(actor->IsInCombat()));
+			// What it is about: its package, and whether it follows a path. The engine's own IsPathing (+6A6980, ID 37828; SE
+			// 36812) asks the actor's mover, a rider's its mount's (+6A5540), with no look whether there is one (+791C00).
+			add("package", Token(actor->GetCurrentPackage()));
+			add("pathing", actor->Is3DLoaded() && actor->GetActorRuntimeData().actorMover && !actor->IsOnMount() ? flag(actor->IsPathing()) : "none");
 			// how ready it is to fight and whether it flees, as the engine reckons them now, and the timed effects on its mind
 			const auto mind = [&](RE::ActorValue a_value) { return values ? std::format("{:.0f}", values->GetActorValue(a_value)) : std::string{ "none" }; };
 			add("aggression", mind(RE::ActorValue::kAggression));

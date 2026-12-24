@@ -19,7 +19,7 @@ expect reply 'menu=1 partner=00013485' -- the talk is open
 
 step talking
 need game
-bot ben --radius 100 --quest-stage 1F257:200:32 --seconds 90 -- a friend, who ends a College quest while we talk
+bot ben --live 1 --radius 100 --quest-stage 1F257:200:32 --seconds 150 -- a friend, who ends a College quest while we talk
 wait until bot:ben 'welcomed as player ([0-9]+)' 15
 wait until game 'Quests: our player is in a (talk|scene): what the session said \([1-9][0-9]* waiting\) is made after it' 40 -- the friend's step came
 wait 8
@@ -39,4 +39,5 @@ wait until game 'Quests: made MG07 stage 200 here' 15 -- and the step is made
 wait 3
 dev quest MG07
 expect reply 'current=200 ' -- (engine state)
+tell bot:ben quit
 expect exit bot:ben 0

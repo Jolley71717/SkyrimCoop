@@ -39,11 +39,13 @@
 #include "game/TextureRelease.h"
 #include "game/TravelTogether.h"
 #include "game/NpcSync.h"
+#include "game/OutOfSight.h"
 #include "game/PathGuard.h"
 #include "game/PathTo.h"
 #include "game/PlayerActions.h"
 #include "game/PlayerHits.h"
 #include "game/QuitCrosshair.h"
+#include "game/QuitPairs.h"
 #include "game/QuestSync.h"
 #include "game/RaceMenu.h"
 #include "game/RemotePlayers.h"
@@ -337,6 +339,12 @@ namespace
 		Session::Quit();
 		RunInBackground();  // out of the session: the player's own setting back (with the developer channel on it stays on)
 		Log::Flush();  // info and up are written at once; a debug line would wait for the end, where nothing of ours runs (PluginEntry.cpp)
+		QuitPairs::End();  // before the crosshair: what lets go of an actor last must find no running pair
+		try {
+			RaceMenu::AtQuit(RemotePlayers::StandIns());
+		} catch (const std::exception& e) {
+			logs::error("Quit: the stand-ins' looks were not taken back: {}", e.what());
+		}
 		QuitCrosshair::LetGo();  // while the game still has its data. Last: SKSE tells every plugin that nobody is there
 	}
 
@@ -583,6 +591,7 @@ namespace
 			LooseObjects::BeforeSave();  // what a friend holds falls: no copy is saved keyframed
 			Beasts::BeforeSave();   // the records of NPCs changed for a friend's game are their own in every save
 			Changes::BeforeSave();  // nothing of ours on NPCs kept unseen for a friend's game
+			OutOfSight::BeforeSave();  // nor on our own followers kept out of sight
 			LootSync::BeforeSave(MessageText(a_msg));  // our takes since the frame read while the spawns' bodies they came from are here
 			Followers::BeforeSave();  // none told to wait or counted as hired for a friend is saved so
 			NpcSync::BeforeSave();  // copies of spawns first: the stand-ins' save guard names them

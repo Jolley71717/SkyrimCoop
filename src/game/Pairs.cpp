@@ -369,7 +369,7 @@ namespace Pairs
 			if (partner.get() == player) {
 				victim.player = ourId.load();
 			} else if (RemotePlayers::PlayerOf(partner.get()) != 0) {
-				// A friend's stand-in: no actor here fights one (StandInPeace), so none begins a pair on one.
+				// A friend's stand-in. An NPC here may fight one (PeaceRules::Foe), but no kill move is picked on it (PickKillHook).
 				++counts.victimStandIn;
 				NotSaid(a_actor, a_event, a_how, "its partner is a friend's stand-in");
 				return;
@@ -761,6 +761,59 @@ namespace Pairs
 			}
 		}
 
+		// ---- no kill move is picked on a friend's stand-in ----
+		// Whether an actor's next blow would kill another, so that it may be a kill move: +6C9200 (ID 38559; SE +625000, 37606). It
+		// passes over one kept from dying (+674030), which a stand-in is not. Two of its three calls are hooked: the idles' condition
+		// ShouldAttackKill (+33E920, ID 21744; SE +2E2340, 21285), which every kill move of the game's own and its DLCs' under an attack
+		// asks, and the combat's own choice (+8AC6E0, ID 48846; SE +800810, 47745). The third (+8063A0; SE +7576D0) asks it only of our player.
+		using PickKillFn = bool (*)(RE::Actor*, RE::Actor*);
+		PickKillFn                originalPickKill = nullptr;
+		std::atomic<std::uint64_t> standInsSpared{ 0 };  // times the engine would have had a kill move on a stand-in
+		std::atomic<std::int64_t>  sparedSaid{ 0 };      // when that was last logged (ms)
+
+		// On any thread: the conditions are read by the combat's jobs too.
+		bool PickKillHook(RE::Actor* a_attacker, RE::Actor* a_victim)
+		{
+			const bool says = originalPickKill(a_attacker, a_victim);
+			if (!says || !a_victim) {
+				return says;
+			}
+			if (PairRules::MayPickKill(says, RemotePlayers::IsStandInId(a_victim->GetFormID()), asking)) {
+				return true;
+			}
+			standInsSpared.fetch_add(1, std::memory_order_relaxed);
+			const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+			if (auto last = sparedSaid.load(); now - last >= 1000 && sparedSaid.compare_exchange_strong(last, now)) {
+				logs::info("Pairs: no kill move of {:08X} on the friend's stand-in {:08X}", a_attacker ? a_attacker->GetFormID() : 0, a_victim->GetFormID());
+			}
+			return false;
+		}
+
+		void HookPickKill()
+		{
+			if (originalPickKill) {
+				return;
+			}
+			const auto pick = REL::RelocationID(37606, 38559).address();  // +6C9200; SE +625000
+			const std::array sites{
+				REL::RelocationID(21285, 21744).address() + 0x3B,                       // +33E920+3B; SE +2E2340+3B
+				REL::RelocationID(47745, 48846).address() + REL::Relocate(0x12C, 0xF6),  // +8AC6E0+F6; SE +800810+12C
+			};
+			for (const auto site : sites) {
+				std::uint8_t code[5]{};
+				std::memcpy(code, reinterpret_cast<const void*>(site), sizeof(code));
+				if (HookTarget::CallTarget(site, code) != pick) {
+					logs::warn("Pairs: the game does not ask for a kill move as it should: not hooked, an enemy may do one on a friend's stand-in");
+					return;
+				}
+			}
+			originalPickKill = reinterpret_cast<PickKillFn>(pick);
+			for (const auto site : sites) {
+				SKSE::GetTrampoline().write_call<5>(site, &PickKillHook);
+			}
+			logs::info("Pairs: hooked the choice of a kill move");
+		}
+
 		void LendRoom(RE::Actor* a_attacker, RE::Actor* a_victim)
 		{
 			const auto       now = Clock::now();
@@ -1046,11 +1099,11 @@ namespace Pairs
 		{
 			return std::format(
 				"pairs ours attackerEvents={} victimEvents={} endEvents={} said={} byEvent={} byFlag={} saidKinds={} coalesced={} outboxDropped={} ambiguous={} notPaired={} "
-				"stale={} heldNotSaid={} noPartner={} victimStandIn={} alliesSpared={} unshared={} tooFar={} gone={} notedLost={} eventsKept={} copyHolds={} copyHoldsEnded={} holdFull={} | theirs heard={} "
+				"stale={} heldNotSaid={} noPartner={} victimStandIn={} standInsSpared={} alliesSpared={} unshared={} tooFar={} gone={} notedLost={} eventsKept={} copyHolds={} copyHoldsEnded={} holdFull={} | theirs heard={} "
 				"played={} playedKinds={} refused={} failed={} noRoom={} roomGiven={} clipsHeld={} took={} ended={} noTake={} gaveUp={} cut={} stopsKept={} released={} playedOnOurs={} heldNow={} waiting={} late={} dropped={} "
 				"| idles={} events={}",
 				heardByRole[1].load(), heardByRole[2].load(), heardByRole[3].load(), outbox.said, counts.byEvent, counts.byFlag, counts.said.Line(), outbox.coalesced,
-				outbox.dropped, counts.ambiguous, counts.notPaired, counts.stale, counts.heldNotSaid, counts.noPartner, counts.victimStandIn, counts.alliesSpared, counts.unshared, counts.tooFar, counts.gone,
+				outbox.dropped, counts.ambiguous, counts.notPaired, counts.stale, counts.heldNotSaid, counts.noPartner, counts.victimStandIn, standInsSpared.load(), counts.alliesSpared, counts.unshared, counts.tooFar, counts.gone,
 				notedLost.load(), eventsKept.load(), counts.copyHolds, counts.copyHoldsEnded, counts.holdFull, counts.heard, counts.playedKinds.Total(), counts.playedKinds.Line(), counts.verdicts.Refused(), counts.failed, roomNone.load(), roomGiven.load(), clipsHeld.load(), counts.took, counts.ended,
 				counts.noTake, counts.gaveUp, counts.cut, stopsKept.load(), counts.released, counts.playedOnOurs, played.size(), inbox.Size(), inbox.late, inbox.dropped, idles.size(), index.Size());
 		}
@@ -1174,6 +1227,7 @@ namespace Pairs
 		HookPlace();
 		HookRoom();
 		HookClips();
+		HookPickKill();
 		idles.clear();
 		index.Clear();
 		// Every form of the game, not the data handler's array of idles: the game keeps its idles in a list of their own as it

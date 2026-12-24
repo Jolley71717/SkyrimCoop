@@ -158,6 +158,8 @@ namespace QuestSync
 		// (kQuestResetSeen) before any report of the new world.
 		std::uint32_t        resetsOut = 0;
 		std::uint32_t        resetsHeard = 0;
+		// Our world changed (a load, a new game, in a session or not) and no reset of ours came back since: QuestRules::OfAWorldGone.
+		bool                 worldChanged = false;
 		Clock::time_point    resetSentAt{};  // the host's game: when its last reset went
 		// The host's game: a reset the server has not come back with in this long (a server that ignored it) is given up:
 		// others' words are made again, with a warning.
@@ -2601,7 +2603,7 @@ namespace QuestSync
 		return TwoStages{ Runs(quest), done(a_first), done(a_second), Current(quest) };
 	}
 
-	bool HearsOthers() { return resetsOut == 0; }
+	bool HearsOthers() { return !QuestRules::OfAWorldGone(AwaitsReset(), worldChanged); }
 
 	bool HostsWorld() { return host && ourId != 0; }
 	bool ResetDue() { return QuestRules::ResetDue(host, sayWorld, addsWorld); }
@@ -2805,6 +2807,9 @@ namespace QuestSync
 					   "again from now (a word of the world before may get through)",
 				ECHO_WAIT.count(), resetsOut);
 			resetsOut = 0;
+			if (!sayWorld) {
+				worldChanged = false;  // (loaded again meanwhile: the reset for that goes out below)
+			}
 		}
 		for (auto heard = std::exchange(resetsHeard, 0u); heard != 0; --heard) {
 			// before any report of the new world: the server drops ours until it hears this once for each reset (two host
@@ -2843,6 +2848,8 @@ namespace QuestSync
 				a_send(Protocol::Encode(Protocol::QuestReset{}, false));
 				++resetsOut;
 				resetSentAt = now;
+			} else {
+				worldChanged = false;  // the session's world is this one
 			}
 			// the runs first (each shared quest and radiant job that runs, with its aliases' references), then the stages
 			std::vector<Entry> none;
@@ -3314,8 +3321,8 @@ namespace QuestSync
 
 	void ResetEchoed()
 	{
-		if (resetsOut != 0) {
-			--resetsOut;
+		if (resetsOut != 0 && --resetsOut == 0 && !sayWorld) {
+			worldChanged = false;  // the session knows this world (sayWorld: loaded again meanwhile, and not said yet)
 		}
 	}
 
@@ -3406,8 +3413,8 @@ namespace QuestSync
 
 	void HeardFriendRun(const Protocol::QuestRun& a_run)
 	{
-		if (!host || resetsOut != 0) {
-			return;  // of the world before our load
+		if (!host || !HearsOthers()) {
+			return;  // of the world before our load: the server passed it on before it had our reset
 		}
 		if ((a_run.flags & Protocol::QuestRun::kStopped) == 0) {
 			friendStarts.Hear(a_run, Clock::now());
@@ -3440,6 +3447,7 @@ namespace QuestSync
 		if (!a_worked) {
 			return;
 		}
+		worldChanged = true;
 		Forget();
 		seen.clear();  // the loaded world's stages are its own
 		// the jobs that ran for the session's runs in the loaded world (its co-save; none for a new game): stopped here

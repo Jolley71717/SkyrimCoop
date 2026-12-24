@@ -3,7 +3,7 @@
 # our player to talk. With no bounty, or one no guard stops anybody on sight for, the guard stays the friend's, and so it does
 # while it plays a part in a scene there. About two minutes and a half.
 #   tools\fastlane\fastlane.ps1 guard
-# Stand anywhere, the hold without a bounty: the lane jumps to Whiterun by day (set-up). Load a save after it: the guard's talk is left open.
+# Stand anywhere, the hold without a bounty: the lane fetches a guard from Whiterun by day to Riverwood's inn (set-up). Load a save after it: the guard's talk is left open.
 # With NpcSync's `facts.sought` left out the guard stays the friend's: the step `wanted` fails.
 title a guard run by a friend's game comes for the player who has the bounty
 
@@ -20,6 +20,12 @@ set GUARD 'describe name:whiterun guard' ' id=(00[0-9A-F]{6}) ' -- a guard the g
 dev console $GUARD.moveto player
 wait 3
 expect engine $GUARD 3d == 1 20
+dev console coc RiverwoodSleepingGiantInn -- set-up: an inn of the same hold with no guard of its own, so that none but this one can stop our player
+wait 6
+expect engine 14 3d == 1 60
+dev console $GUARD.moveto player
+wait 3
+expect engine $GUARD 3d == 1 20
 set BASE 'crime $GUARD' 'base=([0-9A-F]{8})'
 dev crime
 expect reply '^bounty=0 '
@@ -31,7 +37,7 @@ wait until bot:captain 'owner $GUARD player [0-9]+ \(ours\)' 15
 wait 12 -- longer than any takeover takes
 dev crime $GUARD
 expect reply 'copy=1 why=none .*guard=1 wanted=0 ' -- no bounty: the friend's guard still, and ours a copy
-dev console player.setcrimegold 100 0 000267EA -- set-up: a small one, that no faction is after our player for
+dev console player.setcrimegold 100 000267EA -- set-up: a small one, that no faction is after our player for
 wait 6
 dev crime $GUARD
 expect reply 'copy=1 why=none .*guard=1 wanted=0 ' -- no guard stops a player on sight for it
@@ -39,7 +45,8 @@ expect reply 'copy=1 why=none .*guard=1 wanted=0 ' -- no guard stops a player on
 step scene
 wait until bot:captain 'do claim $GUARD scene' 40
 need game
-dev console player.setcrimegold 1100 0 000267EA -- set-up: a bounty past the one a guard stops anybody for
+dev console player.setcrimegold 1100 000267EA -- set-up: a bounty past the one a guard stops anybody for
+wait until bot:captain 'crime player $US bounty 000267EA gold 1100' 10 -- the friend is told, once
 wait 8
 dev crime $GUARD
 expect reply 'copy=1 why=guard .*guard=1 wanted=1 ' -- asked for, and left in the friend's scene
@@ -51,6 +58,5 @@ dev crime
 expect reply '^bounty=1100 ' -- (engine)
 dev crime $GUARD
 expect reply 'copy=0 '
-wait until bot:captain 'crime player $US bounty 000267EA gold 1100' 10 -- the friend is told, once
 expect engine $GUARD talking == 1 45 -- and stops our player: the arrest's own talk (engine state)
 stop bot:captain

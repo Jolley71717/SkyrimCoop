@@ -13,6 +13,7 @@
 //                                    What looks mods add to them (ModLooks.h) is sent back with it. A shape another game asks
 //                                    the bot for is asked of the player it mirrors and passed on: the bot has no meshes.
 //                                    --mirror-mods 0: not sent back till the verb mirror
+//                                    --picture 1: with one picture on its skin, whatever theirs are
 //                 [--mirror-player ID]  (that player, not the first other one heard: with several friends in the session)
 //                 [--seconds N]     (leaves after N seconds; without it, runs until killed or a script's quit)
 //
@@ -148,6 +149,7 @@ namespace
 		case V::kRace:
 		case V::kMirror:
 		case V::kWear:
+		case V::kHold:
 		case V::kMount:
 		case V::kDismount:
 		case V::kHit:
@@ -177,6 +179,7 @@ namespace
 		case V::kHealsBack:
 		case V::kDoor:
 		case V::kShoot:
+		case V::kCastAt:
 		case V::kSwing:
 		case V::kTrap:
 		case V::kRollLevel:
@@ -214,6 +217,7 @@ namespace
 		case V::kBlows:
 		case V::kAllies:
 		case V::kLeave:
+		case V::kLose:
 		case V::kReady:
 		case V::kApart:
 		case V::kRoom:
@@ -234,10 +238,12 @@ int main(int argc, char* argv[])
 	bool          faceSaid = false;   // it says a face for its race too: only one given a race does
 	bool          mirror = false;     // it looks as another player does (--mirror 1, once)
 	bool          mirrorMods = true;  // --mirror-mods 0: what looks mods add is heard and not sent back
+	bool          picture = false;    // --picture 1: a picture of its own on its skin, in place of the mirrored one's
 	bool          mirrorOnce = false; // as they were when first heard, till the verb mirror
 	std::uint32_t mirrored = 0;       // that player's id (0: the first other one heard)
 	std::optional<Protocol::PlayerLooks> heardLooks;  // theirs now
 	std::optional<Protocol::PlayerFace>  heardFace;
+	std::optional<std::pair<std::uint32_t, std::uint32_t>> hands;  // hold: its right and left hand, instead of the sword
 	std::optional<std::vector<Protocol::Worn>> worn;   // wear: what it has on instead of what it came in
 	bool                                      wearsTheirs = false;  // wear theirs: what the player it mirrors wears
 	std::map<ModLooks::Kind, ModLooks::Shared>     heardMods;       // what looks mods add to them, by its kind, whole
@@ -293,6 +299,9 @@ int main(int argc, char* argv[])
 		} else if (key == "--mirror-mods") {
 			ok = value == "0" || value == "1";
 			mirrorMods = value == "1";
+		} else if (key == "--picture") {
+			ok = value == "0" || value == "1";
+			picture = value == "1";
 		} else if (key == "--mirror-player") {
 			ok = ParseNumber(value, mirrored) && mirrored != 0;
 		} else if (key == "--cell") {
@@ -606,6 +615,10 @@ int main(int argc, char* argv[])
 		} else if (worn) {
 			looks.worn = *worn;
 		}
+		if (hands) {
+			looks.right = hands->first;
+			looks.left = hands->second;
+		}
 		Net::Send(peer, Protocol::Encode(looks), true);
 		if (mirror) {
 			Net::Send(peer, Protocol::Encode(*mirrorFace), true);
@@ -662,6 +675,11 @@ int main(int argc, char* argv[])
 		}
 		if (a_from != mirrored) {
 			return;
+		}
+		if (picture && a_kind == ModLooks::Kind::kOverlays) {
+			ModLooks::Overlay one;  // on the body, in its first slot
+			one.textures.push_back({ 0, "landscape\\dirt01.dds" });
+			bytes = std::make_shared<const ModLooks::Bytes>(ModLooks::EncodeOverlays({ one }));
 		}
 		const bool first = heardMods.insert_or_assign(a_kind, bytes).second;
 		if (mirrorMods && (first || !mirrorOnce)) {
@@ -725,6 +743,10 @@ int main(int argc, char* argv[])
 				mirrorMods = true;
 				modsOut.Put(0, kind, bytes);
 			}
+			break;
+		case V::kHold:
+			hands = { a_action.ref, a_action.item };
+			sendLooks();
 			break;
 		case V::kWear:
 			wearsTheirs = a_action.on;
@@ -1087,7 +1109,32 @@ int main(int argc, char* argv[])
 			healsBack = a_action.value;
 			break;
 		case V::kDoor:
-			Net::Send(peer, Protocol::Encode(Protocol::RefState{ .refId = a_action.ref, .open = a_action.on ? Protocol::RefState::kYes : Protocol::RefState::kNo, .cell = a_action.item }), true);
+			{
+				Protocol::RefState door{ .refId = a_action.ref, .cell = a_action.item };
+				(a_action.index != 0 ? door.locked : door.open) = a_action.on ? Protocol::RefState::kYes : Protocol::RefState::kNo;
+				if (a_action.index == 2) {
+					door.lockLevel = Protocol::RefState::LEVEL_MAX;
+				}
+				Net::Send(peer, Protocol::Encode(door), true);
+			}
+			break;
+		case V::kCastAt:
+			{
+				const float way = facing ? *facing : walker.heading;
+				Protocol::Shots shots;
+				shots.shots.push_back({ .player = playerId,
+					.sentMs = Protocol::SentMs(a_now),
+					.projectile = a_action.ref,
+					.spell = a_action.item,
+					.kind = Protocol::ShotKind::kMissile,
+					.source = 1,
+					.x = walker.at.x + 40.0f * std::sin(way),
+					.y = walker.at.y + 40.0f * std::cos(way),
+					.z = walker.at.z + 110.0f,
+					.pitch = -a_action.value * std::numbers::pi_v<float> / 180.0f,
+					.heading = way });
+				Net::Send(peer, Protocol::Encode(shots), true);
+			}
 			break;
 		case V::kShoot:
 			{
@@ -1327,8 +1374,9 @@ int main(int argc, char* argv[])
 			Net::Send(peer, Protocol::Encode(Protocol::RestDo{ .ask = restAsk, .what = Protocol::RestDo::kDone, .hours = a_action.value }), true);
 			break;
 		case V::kLeave:
+		case V::kLose:
 			leaving = true;
-			enet_peer_disconnect(peer, 0);
+			enet_peer_disconnect(peer, a_action.verb == V::kLeave ? Net::GOODBYE : 0);
 			break;
 		case V::kRejoin:
 			left = false;
@@ -2223,8 +2271,17 @@ int main(int argc, char* argv[])
 	}
 
 	if (peer && result == 0) {
-		enet_peer_disconnect(peer, 0);
-		enet_host_flush(host);
+		// Said again until the server answers, as the game does (NetClient): one lost on the way would read as a lost connection.
+		enet_peer_disconnect(peer, Net::GOODBYE);
+		ENetEvent  event;
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+		while (std::chrono::steady_clock::now() < deadline && enet_host_service(host, &event, 50) >= 0) {
+			if (event.type == ENET_EVENT_TYPE_RECEIVE) {
+				enet_packet_destroy(event.packet);
+			} else if (event.type == ENET_EVENT_TYPE_DISCONNECT) {
+				break;
+			}
+		}
 	}
 	enet_host_destroy(host);
 	Net::Shutdown();

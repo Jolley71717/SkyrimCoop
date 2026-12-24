@@ -22,6 +22,7 @@ struct TransportEvent
 	Type                      type;
 	PeerId                    peer = 0;
 	std::vector<std::uint8_t> data;  // kPacket only
+	bool                      goodbye = false;  // kDisconnect: the player's own game said it leaves; else the connection was lost, or ended here
 };
 
 class ServerTransport

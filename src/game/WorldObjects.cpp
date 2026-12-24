@@ -21,6 +21,7 @@
 #include "game/VtableHook.h"
 #include "game/WayBack.h"
 #include "game/WorldRecord.h"
+#include "game/WorldRecordRules.h"
 #include "net/FormsCommand.h"
 
 #include <atomic>
@@ -74,9 +75,13 @@ namespace WorldObjects
 
 		std::uint32_t       ourId = 0;
 		RefRules::Book      book;
+		RefRules::Book      bookBefore;  // ... as it was before our load, until the session's words are here again
 		RefRules::Outbox    outbox;
 		RefRules::Pending   pending;
 		RefRules::LateWords late;
+		RefRules::SinceLoad sinceLoad;  // what someone did to the doors since this world was loaded
+		std::unordered_set<std::uint32_t> openHere;  // the host's: the session has them shut or locked from before; told otherwise if they stand open here
+		RefRules::KeyLocks  keyLocks;  // locked with a key's lock in a friend's game, not here
 		OldWords::Doors     words;  // all the session said, and what of it is a last character's world's (kept across loads)
 		RefRules::Again     again;     // reports the server answered busy, to send again
 		RefRules::Settle    settle;    // a friend's use made here: its script runs before the words it caused apply
@@ -94,6 +99,7 @@ namespace WorldObjects
 		{
 			std::uint64_t events = 0;    // queued by the sinks
 			std::uint64_t sent = 0;      // reports sent
+			std::uint64_t withheld = 0;  // ... not sent: a friend's quest has it locked, ours has not (RefRules::KeyLocks)
 			std::uint64_t paced = 0;     // ... of them held a while first (RefRules::Outbox)
 			std::uint64_t heard = 0;     // words of the session
 			std::uint64_t oldWorld = 0;  // ... of a last character's world: not made
@@ -844,19 +850,25 @@ namespace WorldObjects
 		}
 
 		// Brings a loaded reference to the session's word; false when it is not loaded here (it waits).
-		bool Apply(const RefState& a_want)
+		bool Apply(const RefState& a_word)
 		{
-			const auto ref = Find(a_want.refId);
+			const auto ref = Find(a_word.refId);
 			if (!ref || !ref->Is3DLoaded() || ref->IsDisabled() || ref->IsDeleted()) {
 				return false;
 			}
 			const auto shares = RefRules::Of(FactsOf(ref));
-			const auto whole = RefRules::Plan(a_want, RefRules::Shared(Read(ref), shares));
-			const auto change = late.Holds(a_want.refId) ? RefRules::Gently(whole) : whole;
+			const auto read = RefRules::Shared(Read(ref), shares);
+			const auto want = RefRules::WithoutKeyLock(a_word, book.Known(a_word.refId).value_or(a_word).lockLevel, read.lockLevel);
+			if (!want.Says()) {
+				++counts.same;
+				return true;
+			}
+			const auto whole = RefRules::Plan(want, read);
+			const auto change = late.Holds(want.refId) ? RefRules::Gently(whole) : whole;
 			const bool all = change == whole;  // else the rest waits until our player has left the cell
 			if (all) {
 				// This world has it, from here on (its record): the parts such a reference shares.
-				auto made = RefRules::Shared(a_want, shares);
+				auto made = RefRules::Shared(want, shares);
 				made.cell = WorldRecord::CellOf(ref);
 				WorldRecord::Made(made);
 			}
@@ -1631,6 +1643,10 @@ namespace WorldObjects
 
 		void Report(const RefState& a_state, const SendFn& a_send)
 		{
+			if (keyLocks.Theirs(a_state.refId)) {
+				++counts.withheld;
+				return;
+			}
 			book.Sent(a_state);
 			words.Sent(a_state);
 			a_send(Protocol::Encode(a_state));
@@ -1724,6 +1740,11 @@ namespace WorldObjects
 				return;
 			}
 			const auto ref = Find(a_event.ref);
+			if (ref && a_event.kind == Event::Kind::kLock) {
+				RefState here{ .refId = a_event.ref };
+				ReadLock(ref, here);
+				keyLocks.Changed(here);
+			}
 			if (!ref || !ref->Is3DLoaded()) {
 				return;
 			}
@@ -1770,7 +1791,10 @@ namespace WorldObjects
 			if (!within.open && !within.lock) {
 				return;
 			}
-			const auto read = RefRules::Shared(Read(ref), within);
+			const auto whole = Read(ref);
+			const auto waits = pending.Of(a_event.ref);  // a lock of the session's may wait till our player has left the cell (LateWords)
+			const auto known = waits && waits->locked == RefState::kYes ? std::nullopt : book.Known(a_event.ref);
+			const auto read = RefRules::WithLock(RefRules::Shared(whole, within), RefRules::Shared(whole, shares), known);
 			WorldRecord::Made(read);  // this world's, whoever changed it and however far off
 			if (part == RefRules::Part::kOpen && !a_event.byOurPlayer && settle.Active(a_now)) {
 				++counts.settled;  // the replayed script's doing: the user's game reports what it did
@@ -2096,6 +2120,10 @@ namespace WorldObjects
 		// Everything this game knew of the session's doors, forgotten (a welcome, a load, the session's end).
 		void Forget()
 		{
+			listBehind = 0;
+			sinceLoad.Clear();
+			openHere.clear();
+			keyLocks.Clear();
 			book.Clear();
 			outbox.Clear();
 			pending.Clear();
@@ -2156,6 +2184,7 @@ namespace WorldObjects
 		TakeAllBack();
 		Forget();
 		words.Clear();
+		bookBefore.Clear();
 		askAgain = false;
 	}
 
@@ -2246,13 +2275,44 @@ namespace WorldObjects
 		late.At(OurCell());
 		lateMarks.At(OurCell());
 		// The words that wait: for their reference to load, or for a friend's use made here to settle.
-		if (now >= nextRetry && pending.Size() != 0 && !settle.Active(now)) {
+		if (now >= nextRetry && (pending.Size() != 0 || !openHere.empty()) && !settle.Active(now)) {
 			nextRetry = now + RefRules::RETRY_EVERY;
+			pending.DropGone([](std::uint32_t a_door) { return WorldRecord::Keeps(a_door); });
 			for (const auto& want : pending.All()) {
 				if (Apply(want)) {
 					pending.Remove(want.refId);
 				}
 			}
+			std::size_t told = 0;
+			std::erase_if(openHere, [&](std::uint32_t a_door) {
+				const auto ref = Find(a_door);
+				if (told >= RefRules::MAX_TOLD_OPEN || !ref || ref->IsDeleted()) {
+					return false;
+				}
+				if (keyLocks.Theirs(a_door)) {
+					return true;  // their quest keeps it shut
+				}
+				// Its lock is read wherever it is in memory, its open state only while it is drawn (AsTheyAre).
+				const bool drawn = ref->Is3DLoaded();
+				RefState   read;
+				if (drawn) {
+					read = Read(ref);
+				} else {
+					read.refId = a_door;
+					read.cell = WorldRecord::CellOf(ref);
+					ReadLock(ref, read);
+				}
+				if (const auto word = book.Known(a_door)) {
+					const auto open = RefRules::MoreOpen(RefRules::Shared(read, RefRules::Of(FactsOf(ref))), sinceLoad.Old(*word));
+					if (open.Says()) {
+						++told;
+						WorldRecord::Made(open);
+						Offer(open, a_send, now);
+						logs::info("World: {:08X} stands open here and the session had it shut or locked from before our load: the others are told", a_door);
+					}
+				}
+				return drawn;
+			});
 		}
 	}
 
@@ -2290,8 +2350,12 @@ namespace WorldObjects
 	void Owed(const std::vector<RefState>& a_states)
 	{
 		for (const auto& state : a_states) {
-			Late(state);
-			pending.Add(state);
+			// An older word (one said just now waits by itself): the entry may still hold a lock of ours it was merged into.
+			const auto opens = RefRules::OnlyOpens(state);
+			if (opens.Says()) {
+				Late(opens);
+				pending.Add(opens);
+			}
 		}
 	}
 
@@ -2339,12 +2403,14 @@ namespace WorldObjects
 	{
 		for (const auto id : a_refs) {
 			book.Forget(id);
+			bookBefore.Forget(id);
 		}
 	}
 
 	void HostWorldNew()
 	{
 		book.Clear();
+		bookBefore.Clear();
 		pending.Clear();
 		late.Clear();
 		again.Clear();
@@ -2361,7 +2427,7 @@ namespace WorldObjects
 	void Said(const std::vector<RefState>& a_states)
 	{
 		for (const auto& state : a_states) {
-			words.Sent(state);
+			words.Told(state);
 		}
 	}
 
@@ -2377,30 +2443,69 @@ namespace WorldObjects
 			++counts.oldWorld;
 			return;
 		}
+		const auto fresh = (book.Known(a_state.refId) ? book : bookBefore).New(a_state);
 		if (!book.Heard(a_state, ourId)) {
 			++counts.stale;
 			return;
 		}
-		const auto want = book.Known(a_state.refId).value_or(a_state);
-		if (a_state.playerId == 0) {
+		if (a_state.playerId != ourId) {
+			RefState here{ .refId = a_state.refId };
+			if (const auto ref = Find(a_state.refId)) {
+				ReadLock(ref, here);
+			}
+			keyLocks.Heard(book.Known(a_state.refId).value_or(a_state), here);
+		}
+		auto       want = book.Known(a_state.refId).value_or(a_state);
+		const bool live = a_state.playerId != 0;
+		if (live) {
+			sinceLoad.Changed(fresh);
+			want = RefRules::Live(a_state, fresh, a_state.playerId == ourId);
+			if (!want.Says()) {
+				++counts.same;  // our own report back, or an old word that locks: nothing to make
+				return;
+			}
+			if (const auto waits = pending.Of(want.refId)) {  // another part of an earlier word may still wait
+				want = Protocol::MergeRefState(*waits, want);
+			}
+		} else if (QuestSync::HostsWorld()) {
+			if (const auto old = sinceLoad.Old(want); old.open == RefState::kNo || old.locked == RefState::kYes) {
+				openHere.insert(want.refId);
+			}
+			want = sinceLoad.Cut(want);
+			if (!want.Says()) {
+				pending.Remove(want.refId);
+				return;
+			}
+		}
+		const auto whole = std::exchange(want, RefRules::WithoutKeyLock(want, book.Known(a_state.refId).value_or(a_state).lockLevel));  // before it can wait, or be owed
+		if (want.locked != whole.locked) {
+			logs::info("World: {:08X} is locked with a key's lock in player {}'s game: not locked here", want.refId, a_state.playerId);
+		}
+		if (!want.Says()) {
+			++counts.same;
+			pending.Remove(want.refId);
+			return;
+		}
+		if (!live) {
 			Late(a_state);  // the session's word again, or the host's world's: not something done just now
 		} else {
 			late.Drop(a_state.refId);
 		}
-		if (a_state.open != RefState::kUnknown && settle.Active(Clock::now())) {
+		if (want.open != RefState::kUnknown && settle.Active(Clock::now())) {
 			// A friend's use is being made here: its script moves this first (RefRules::Settle), the word after.
 			++counts.settled;
-			WorldRecord::Owe(want);
+			WorldRecord::Owe(want, live);
 			pending.Add(want);
 			return;
 		}
 		if (!LocalPlayer::InWorld() || !Apply(want)) {
 			++counts.waited;
-			if (!WorldRecord::Owe(want) && a_state.playerId == 0 && LocalPlayer::InWorld()) {
+			const auto wait = WorldRecordRules::Waits(WorldRecord::Owe(want, live), live, words.Friends(want.refId), LocalPlayer::InWorld());
+			if (wait == WorldRecordRules::Wait::kNo) {
 				pending.Remove(want.refId);  // our own world's word back: made again after a reset of the cell it would undo it
 				return;
 			}
-			pending.Add(want);
+			pending.Add(want, wait == WorldRecordRules::Wait::kWhileKept);
 		} else {
 			pending.Remove(want.refId);
 		}
@@ -2674,6 +2779,11 @@ namespace WorldObjects
 
 	void AfterLoad(bool a_other)
 	{
+		if (a_other) {
+			bookBefore.Clear();
+		} else {
+			bookBefore.Take(book);
+		}
 		Forget();
 		newWorld = true;
 		if (a_other) {
@@ -2689,6 +2799,7 @@ namespace WorldObjects
 		TakeAllBack();  // the session ended with something lent: our player keeps none of it
 		Forget();
 		words.Clear();
+		bookBefore.Clear();
 		askAgain = false;
 	}
 
@@ -2712,11 +2823,11 @@ namespace WorldObjects
 				waiting = walks.Waiting();
 			}
 			return std::format("installed={} book={} outstanding={} pending={} held={} events={} sent={} paced={} heard={} applied={} same={} waited={} stale={} "
-							   "dropped={} uses={}/{}/{} lastRefused={} asks={} notTaken={} resent={} settled={} scanned={} watched={} eventsDropped={} offmain={}",
+							   "dropped={} uses={}/{}/{} lastRefused={} asks={} notTaken={} resent={} settled={} scanned={} watched={} eventsDropped={} offmain={} withheld={}",
 				installed ? 1 : 0, book.Size(), book.Outstanding(), pending.Size(), outbox.Held(), Counted(counts.events), Counted(counts.sent), Counted(counts.paced),
 				Counted(counts.heard), Counted(counts.applied), Counted(counts.same), Counted(counts.waited), Counted(counts.stale), Counted(pending.Dropped()),
 				Counted(counts.usesSent), Counted(counts.usesMade), Counted(counts.usesRefused), lastRefused, Counted(counts.asks), Counted(counts.notTaken),
-				Counted(counts.resent), Counted(counts.settled), Counted(counts.scanned), watch.Size(), Counted(dropped), Counted(MainThread::OffThread())) +
+				Counted(counts.resent), Counted(counts.settled), Counted(counts.scanned), watch.Size(), Counted(dropped), Counted(MainThread::OffThread()), Counted(counts.withheld)) +
 			       // what uses did: lent=sent/kept/here/back/gone/out/moved/undone (items our uses lent; named, never lent;
 			       // lent here to stand-ins, taken back, not there to take back, still out, handed on by the stand-in's run,
 			       // of them taken back out of a holder the session shares), effects=captured/cut/batches/early (our uses';
@@ -2761,10 +2872,10 @@ namespace WorldObjects
 			const auto  cell = ref->GetParentCell();
 			std::string scripts;
 			const auto  does = AnswerOf(ref, &scripts).does;
-			return std::format("ref={:08X} found=1 here={} enabled={} class={} enter={} does={} open={}", *id, cell && cell->IsAttached() ? 1 : 0, ref->IsDisabled() ? 0 : 1,
+			return std::format("ref={:08X} found=1 here={} enabled={} class={} enter={} does={} open={} locked={}", *id, cell && cell->IsAttached() ? 1 : 0, ref->IsDisabled() ? 0 : 1,
 				TriggerRules::ClassName(TriggerClassOf(ref)), scripts.empty() ? "-" : scripts,
 				scripts.empty() ? "-" : TriggerScripts::VerdictName(TriggerScripts::Judge(does)),
-				static_cast<int>(ref->Is3DLoaded() ? Read(ref).open : std::uint8_t{ RefState::kUnknown }));
+				static_cast<int>(ref->Is3DLoaded() ? Read(ref).open : std::uint8_t{ RefState::kUnknown }), static_cast<int>(Read(ref).locked));
 		}
 		if (words[0] == "late") {
 			// The host's game: the session's list, with this area, is heard right behind our player's next walk into it, as when

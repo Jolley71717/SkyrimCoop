@@ -161,6 +161,13 @@ namespace ModLooks
 		bool operator==(const Drawn&) const = default;
 	};
 
+	// Whether a friend's character is given a kind another player's game sent. Not the pictures on the skin: RaceMenu builds their
+	// shapes at once, and crashes when the character's body is there and its 3D's root is not yet (skee64+15CC40, 0.5.0.0).
+	[[nodiscard]] constexpr bool GivenToFriends(Kind a_kind)
+	{
+		return a_kind != Kind::kOverlays;
+	}
+
 	inline constexpr std::size_t DRAWN_TEXTURES = 9;  // a skin's texture set
 	inline constexpr float       MAX_DRAWN_VALUE = 100000.0f;  // a shader's number: any a person sets, nothing endless
 	inline constexpr std::size_t MAX_DRAWN_SIZE = 1 + 8 * 4 + 1 + DRAWN_TEXTURES * (2 + Protocol::MAX_TEXTURE_PATH);

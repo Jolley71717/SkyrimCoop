@@ -1,13 +1,13 @@
-# What a quest's object gives is every player's, once (docs/DESIGN.md, "Gifts of a quest's objects"). A friend at the altar of
-# Mehrunes' Razor: our player gets the Razor as the stage is made here, one however often it is said, also after a second
-# join. A friend who finishes "The Cursed Tribe": Volendrung lies on its altar in our world too. Dawnbreaker and the Wabbajack,
-# from stages left out here as the friend is far away: owed, and given once, the quest's own Wabbajack taken for the real one.
-# Sinding's skin, which the quest itself holds, is handed over just before its stage is made here.
-# Then our own player takes the Skull of Corruption from its pedestal, and the friend's game hears of it. An older save, from
-# before all that, gets the Razor again, once. Our player lays Shagrol's hammer on the altar: only Volendrung is a gift, the
-# hammer shown for two seconds is none. A world of ours that took the other endings (Silus spared, Azura's Star) gets
-# neither the Razor nor the Black Star from the group that did not. About ten minutes. It writes and loads a save of its own
-# (SkyrimCoopLaneGifts), and no other.
+# What a quest's object gives is every player's, once (docs/DESIGN.md, "Gifts of a quest's objects"). A friend at the pedestal
+# of the Skull of Corruption: our player gets the Skull as the stage is made here, one however often it is said, also after a
+# second join. A friend who finishes "The Cursed Tribe": Volendrung lies on its altar in our world too. Mehrunes' Razor is no
+# such gift: its stage gives it in every game (the lane razor), so the friend's game says the stage alone, and our player has
+# one. Dawnbreaker and the Wabbajack, from stages left out here as the friend is far away: owed, and given once, the quest's own
+# Wabbajack taken for the real one. Sinding's skin comes once, with its stage: the quest's own just before it where its alias
+# shows it, else one of its kind. An older save, from before all that, gets the Skull again, once. A world of ours that took the
+# other endings (Silus spared, Azura's Star, the ring from Hircine) gets neither the Razor, nor the Black Star, nor the skin from
+# the group that did not. (Shagrol's hammer on the altar has a lane of its own, gifthammer; our own player at the pedestal is in
+# razor.) About nine minutes. It writes and loads a save of its own (SkyrimCoopLaneGifts), and no other.
 #   tools\fastlane\fastlane.ps1 gifts
 # Load a save before it in which none of the seven quests is begun (a new character will do; it looks first, and ends as NOT
 # JUDGED if one is), and load it again afterwards: do not save. Start it in Riverwood's inn (-GoTo 'coc RiverwoodSleepingGiantInn').
@@ -52,21 +52,23 @@ wait 6
 
 step altar
 need game
-bot far --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --do '5:queststage:240B8:100;5:questgift:240B8:100:240D2:0;14:questgift:240B8:100:240D2;18:queststage:3B681:200;18:questgift:3B681:200:2ACD2:2E526:2E528' --seconds 60 -- a friend at the altar, who says it twice
-wait until bot:far 'do questgift 240B8 100 240D2' 20
-wait until game 'Quests: made DA07 stage 100 here' 20
-wait until game 'Gifts: 000240D2 x1 given to our player for stage 100' 15
+bot far --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --do '3:queststage:240B8:100;5:queststage:242AF:200;5:questgift:242AF:200:35066;14:questgift:242AF:200:35066;18:queststage:3B681:200;18:questgift:3B681:200:2ACD2:2E526:2E528' --seconds 60 -- a friend at the Skull's pedestal, whose game says it twice; and before it at the Razor's altar, which gives nothing itself
+wait until bot:far 'do questgift 242AF 200 35066' 20
+wait until game 'Quests: made DA16 stage 200 here' 20
+wait until game 'Gifts: 00035066 x1 given to our player for stage 200' 15
 wait 3
+dev drops count 35066
+expect reply 'count=1$' -- our player has the Skull (engine state)
 dev drops count 240D2
-expect reply 'count=1$' -- our player has the Razor (engine state)
+expect reply 'count=1$' -- and the Razor, from its stage
 wait until game 'Quests: made DA06 stage 200 here' 30
 wait until game 'Gifts: 0002ACD2 x1 put in our world for stage 200' 15
 wait 2
 dev ref 2E526
 expect reply ' enabled=1 ' -- Volendrung is on its altar for our player (engine state)
-dev drops count 240D2
+dev drops count 35066
 expect reply 'count=1$' -- said twice, given once
-expect game count 'Gifts: 000240D2 x1 given to our player' == 1
+expect game count 'Gifts: 00035066 x1 given to our player' == 1
 
 step rejoin
 need game
@@ -76,8 +78,8 @@ dev session join 127.0.0.1:$PORT -- the session is as it was: the friend is stil
 wait until game 'Session: in the session as player' 30
 wait 8
 dev gifts list
-expect reply '000240B8:100:000240D2:session:had' -- known by our world
-dev drops count 240D2
+expect reply '000242AF:200:00035066:session:had' -- known by our world
+dev drops count 35066
 expect reply 'count=1$' -- not given again
 expect exit bot:far 0 -- the bot ended well
 
@@ -85,7 +87,7 @@ step owed
 need game
 dev console player.additem 9B2B2 1 -- set-up: the quest's own Wabbajack, as its earlier stage gives every player
 wait 2
-bot away --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --quest-stage 4E4E1:450:3 --quest-stage 2AC68:200:5 --seconds 12 -- a friend in another place, who leaves
+bot away --cell 000243DF --worldspace 0 --x 0 --y 0 --z 0 --quest-stage 4E4E1:450:3 --quest-stage 2AC68:200:5 --seconds 12 -- a friend far away (in WarehouseTraps, our player is in the inn), who leaves: beside our player the stages would be made
 wait until game 'Gifts: stage 450 of quest 0004E4E1 was left out here' 90 -- the stage that moves the player is not made here
 wait until game 'Gifts: 0004E4F3 x1 given to our player for stage 450' 15
 wait until game 'Gifts: 0002AC6F x1 given to our player for stage 200' 60
@@ -103,78 +105,33 @@ step aliased
 need game
 bot skinner --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --do '4:questgift:2A49A:65:2AC62:alias;6:queststage:2A49A:65' --seconds 30 -- a friend whom Sinding's body gave his skin, a thing the quest itself holds
 wait until bot:skinner 'do queststage 2A49A 65' 20
-wait until game 'Gifts: 0002AC62 x1 given to our player for stage 65 of quest 0002A49A, which a friend set at the object that gives it: the quest.s own, before the stage is made here' 20
-wait until game 'Quests: made DA05 stage 65 here' 15
+wait until game 'Gifts: 0002AC62 x1 given to our player for stage 65 of quest 0002A49A' 20 -- the quest's own just before the stage where its alias shows it, else one of its kind just after: the quest takes either in the end
 wait 3
+expect game count 'Quests: made DA05 stage 65 here' == 1
 dev drops count 2AC62
 expect reply 'count=1$' -- the skin (engine state)
-expect game count 'Gifts: 0002AC62 x1 given to our player' == 1 -- before its stage, and not again with it
+expect game count 'Gifts: 0002AC62 x1 given to our player' == 1 -- once, not before the stage and again with it
 expect exit bot:skinner 0 -- the bot ended well
-
-step ours
-need game
-bot hears --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --seconds 75
-wait until bot:hears 'heard quest' 30 -- it is in the session
-dev console startquest DA16 -- set-up
-wait 3
-dev console setstage DA16 199 -- set-up: Erandur is dead, and the Skull is there to take
-dev console coc NightcallerTemple01 -- set-up
-wait 8
-expect engine 14 3d == 1 60 -- our player is there, drawn
-dev use 0009AE42 -- our player takes the Skull, as the activate key does
-wait until game 'Gifts: an object .0009AE42. gave 00035066 x1 to our player as it set stage 200 of quest 000242AF' 15
-wait 2
-dev drops count 35066
-expect reply 'count=1$' -- the game's own gift (engine state)
-wait until bot:hears 'heard gift of 000242AF stage 200 item 00035066 x1 from 0009AE42' 15 -- and the others hear of it
-expect exit bot:hears 0 -- the bot ended well
 
 step older
 need game
-bot group --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --do '3:queststage:240B8:100;3:questgift:240B8:100:240D2:0;4:queststage:28AD6:110' --seconds 900 -- the group, which stays in the session
+bot group --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --do '3:queststage:240B8:100;3:queststage:242AF:200;3:questgift:242AF:200:35066;4:questgift:2A49A:65:2AC62:alias;4:queststage:2A49A:65;5:queststage:28AD6:110' --seconds 900 -- the group, which stays in the session
 wait until bot:group 'do queststage 28AD6 110' 30
-dev drops count 240D2
-expect reply 'count=1$' -- our player has the Razor
+dev drops count 35066
+expect reply 'count=1$' -- our player has the Skull
 dev console load SkyrimCoopLaneGifts -- the save from before it
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60 -- our player is back in it, drawn
-wait until game 'Quests: made DA07 stage 100 here' 90
-wait until game 'Gifts: 000240D2 x1 given to our player for stage 100' 30 -- that world never had it
+wait until game 'Quests: made DA16 stage 200 here' 90
+wait until game 'Gifts: 00035066 x1 given to our player for stage 200' 30 -- that world never had it
 wait 5
-dev drops count 240D2
+dev drops count 35066
 expect reply 'count=1$' -- once (engine state)
-
-step hammer
-need game
-dev session leave -- alone: the friends' word on that quest is not to be made here
-wait 3
-dev console load SkyrimCoopLaneGifts
-wait until game 'Load: done' 60
-expect engine 14 3d == 1 60
-dev ref 97A60
-expect reply ' enabled=0 ' -- the hammer that is only shown is not there yet
-dev console startquest DA06 -- set-up
-wait 3
-dev console setstage DA06 120 -- set-up: the hammer is to be laid on the altar
-wait 2
-dev quest DA06
-expect reply 'quest=DA06 .*current=120 ' -- it is at that stage
-dev 'console cow Tamriel 32 -28' -- set-up: the altar
-wait 8
-expect engine 14 3d == 1 60 -- our player is there, drawn
-dev use 0002E528 -- our player lays it down
-wait until game 'Gifts: 00097A60 was put in the world and taken out again before its stage' 20
-wait until game 'Gifts: an object .0002E528. put 0002ACD2 x1 in the world for our player as it set stage 200 of quest 0003B681' 15
-wait 2
-dev ref 2E526
-expect reply ' enabled=1 ' -- Volendrung lies there (engine state)
-dev ref 97A60
-expect reply ' enabled=0 ' -- and the other hammer does not
-dev gifts
-expect reply 'known=1 ' -- Volendrung is all it gave
 
 step otherending
 need game
+dev session leave -- our own world is made alone
+wait 3
 dev console load SkyrimCoopLaneGifts
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
@@ -188,9 +145,13 @@ dev quest DA01
 expect reply 'quest=DA01 .*completed=1 .*current=100 '
 dev drops count 63B27
 expect reply 'count=1$' -- Azura's Star is ours (engine state)
-dev session join 127.0.0.1:$PORT -- the group took the Razor and the Black Star
+dev console setstage DA05 105 -- and Hircine gives the ring
+wait 5
+dev quest DA05
+expect reply 'quest=DA05 .*completed=1 '
+dev session join 127.0.0.1:$PORT -- the group took the Razor, the Black Star and Sinding's skin
 wait until game 'Session: in the session as player' 30
-wait until game 'Gifts: 1 of stage 100 of quest 000240B8 not given here' 60
+wait until game 'Gifts: 1 of stage 65 of quest 0002A49A not given here' 60
 wait 15
 dev quest DA01
 expect reply 'quest=DA01 .*completed=1 .*current=100 .* session=[^ ]*110' -- the group's end was heard, and ours stays
@@ -198,5 +159,7 @@ dev drops count 240D2
 expect reply 'count=0$' -- no Razor (engine state)
 dev drops count 63B29
 expect reply 'count=0$' -- no Black Star
+dev drops count 2AC62
+expect reply 'count=0$' -- no skin of Sinding's
 dev drops count 63B27
 expect reply 'count=1$' -- Azura's Star, and that alone

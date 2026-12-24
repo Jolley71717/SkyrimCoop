@@ -41,7 +41,7 @@ expect reply 'bounty=0' -- nobody saw it
 step once
 need game
 dev console save SkyrimCoopLaneOldA
-wait until game 'Save: [1-9][0-9]* copy.ies. of other players. spawns taken out' 15
+wait until game 'Save: [1-9][0-9]* copy.ies. of other players. NPCs taken out' 15
 wait until game 'the body of player 2.s spawn [0-9A-F]{8} placed again after the save' 20
 wait until game 'NPCs: copy [0-9A-F]{8} of [0-9A-F]{8} killed' 15 -- killed again, as a body is
 wait 1
@@ -58,10 +58,12 @@ need game
 dev console 00013482.moveto player
 wait 2
 dev console save SkyrimCoopLaneOldB
-wait until game 'Save: [1-9][0-9]* copy.ies. of other players. spawns taken out' 15
+wait until game 'Save: [1-9][0-9]* copy.ies. of other players. NPCs taken out' 15
 wait until game 'the body of player 2.s spawn [0-9A-F]{8} placed again after the save' 20
 wait until game 'NPCs: copy [0-9A-F]{8} of [0-9A-F]{8} killed' 15
 wait 1
+set THIRD 'npcs $SPAWN' 'local=(FF[0-9A-F]{6}) '
+expect engine $THIRD dead == 1 5 -- it lies there once more (engine state)
 expect engine 00013482 3d == 1
 wait 8
 dev peace
@@ -71,14 +73,15 @@ dev console save SkyrimCoopLaneOldC -- the count of murders after both
 wait until game 'the body of player 2.s spawn [0-9A-F]{8} placed again after the save' 25
 wait until game 'NPCs: copy [0-9A-F]{8} of [0-9A-F]{8} killed' 15
 stop bot:maker
-wait until game 'Players: player 2 left' 15
+wait until game 'Players: player 2 left' 40
 
 step setup
 need game
-bot second --radius 60 --seconds 60 --do '1:spawn:3550B;16:died:spawn:1'
+# Two spawns: the first has the id the friend before gave theirs, whose dead copy still lies here; the second is looked at.
+bot second --radius 60 --seconds 60 --do '1:spawn:3550B;2:spawn:3550B;16:died:spawn:1'
 wait until bot:second 'welcomed as player 3' 15
-wait until bot:second 'spawned [0-9A-F]{8}' 10
-log SEEN bot:second 'spawned ([0-9A-F]{8})'
+wait until bot:second 'spawned FF000801 ' 10
+log SEEN bot:second 'spawned (FF000801) '
 dev console 00013482.moveto player -- the witness, beside our player
 wait 5
 set LAST 'npcs $SEEN' 'local=(FF[0-9A-F]{6}) '

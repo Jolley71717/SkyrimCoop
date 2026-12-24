@@ -122,6 +122,20 @@ TEST("peace asks: a stand-in is no one's target, talker, crowd or threat, and as
 	CHECK(static_cast<int>(Ask::kCount) == 5);
 }
 
+TEST("peace asks: a friend's blast reaches our player when they may harm them, and nobody else by that")
+{
+	const auto turned = [](bool a_askerIsStandIn, bool a_otherIsStandIn, bool a_ourPlayer, bool a_mayHarm) {
+		return PeaceRules::Refused(a_askerIsStandIn, a_otherIsStandIn, PeaceRules::FriendsDeed(false, false, a_ourPlayer, a_mayHarm));
+	};
+	CHECK(!turned(true, false, true, true));   // the foe's blast, or anyone's with friendly fire on
+	CHECK(turned(true, false, true, false));   // a third player's
+	CHECK(turned(true, false, false, true));   // the foe's on an NPC near by: their own game deals that
+	CHECK(turned(true, true, false, true));    // ... and on another friend's stand-in
+	CHECK(PeaceRules::FriendsDeed(true, false, false, false));
+	CHECK(PeaceRules::FriendsDeed(false, true, false, false));
+	CHECK(!PeaceRules::FriendsDeed(false, false, false, false));
+}
+
 TEST("peace asks: may-it-attack (a creature's way to a fight) refuses a stand-in either way, and every hook kind has a name")
 {
 	// Actor::CanAttackActor, asked of each combat group member before a target joins the group's list: a wolf (hostile to

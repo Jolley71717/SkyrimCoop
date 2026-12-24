@@ -1,6 +1,6 @@
-# A duel, all the way into this game: the bot hosts and allows duels, asks our player, and only from the yes on do its blows
-# and its spell take health, a third player's never. Our player goes down in it, which ends it: the next blow of the bot's
-# takes nothing. A poison of the bot's ends with the next one. Then one of ours that is refused, and one that is stopped. About six minutes. docs/DESIGN.md, "Duels".
+# A duel, all the way into this game: the bot hosts and allows duels, asks our player, and only from the yes on do its blows,
+# its spell and its blasts take health, a third player's never. Our player goes down in it, which ends it: the next blow of
+# the bot's takes nothing. A poison of the bot's ends with the next one. Then one of ours that is refused, and one that is stopped. About seven minutes. docs/DESIGN.md, "Duels".
 #   tools\fastlane\fastlane.ps1 duel -GoTo 'cow Tamriel -4 -6'
 # Stand outdoors on flat open ground, nobody near. Our player goes down twice, and gets up by themselves.
 # Gaps: the bot has no health, so what our blow does to a real friend is not seen; no guard is near.
@@ -15,7 +15,6 @@ bot third --live 1 --relative 1 --at 0,-100,0 --face 0 --draw 1 --seconds 600 --
 wait until bot:third 'welcomed as player ([0-9]+)' 15
 need game
 wait until game 'Players: player $FOE.s stand-in [0-9A-F]{8} placed' 15
-wait until bot:third 'welcomed as player ([0-9]+)' 5
 log THIRD bot:third 'welcomed as player ([0-9]+)'
 wait until game 'Players: player $THIRD.s stand-in [0-9A-F]{8} placed' 15
 set ME 'session status' ' player=([0-9]+)'
@@ -61,6 +60,36 @@ tell bot:third healplayer 0 00012FCD 50
 wait 2
 expect engine 14 health >= 999 -- a third player's blow and spell take nothing
 
+# What bursts beside our player harms them by its blast alone: the friend looks at the ground before their own feet, a step from
+# our player, so nothing flies into them. A Fireball's harm is its spell's own, dealt in the area; an exploding bolt's is the
+# enchantment its explosion carries (Dawnguard). Not played: an explosion's plain damage, and a hazard left behind.
+step blast
+need game
+wait 6 -- the last burn is over
+dev console player.restoreav health 1000
+expect engine 14 health >= 999 3
+set SHOTS 'playerhits' 'standInShots=([0-9]+)'
+tell bot:third castat 10FBED 1C789 -80
+tell bot:third shoot 0200F1B0 02000801 0200F1B1 1 -80
+wait 3
+expect engine 14 health >= 999 -- a third player's fireball and exploding bolt take nothing
+tell bot:foe castat 10FBED 1C789 -80
+expect engine 14 health <= 985 3 -- the foe's fireball burst beside us, and burned
+wait 2
+expect engine 14 health >= 930 -- once: it does 40, and burns a little
+wait 6
+dev console player.restoreav health 1000
+expect engine 14 health >= 999 3
+tell bot:foe shoot 0200F1B0 02000801 0200F1B1 1 -80 -- a Dwarven bolt of fire, off a crossbow
+expect engine 14 health <= 995 3 -- and so did the bolt's blast
+wait 2
+expect engine 14 health >= 975 -- once: it does 15
+dev playerhits
+expect reply 'standInShots=$SHOTS ' -- the bolt itself struck nobody: it was the blast
+wait 6
+dev console player.restoreav health 1000
+expect engine 14 health >= 999 3
+
 step down
 need game
 dev console player.damageav health 990
@@ -103,17 +132,19 @@ tell bot:foe duel ask $ME
 wait until game 'Duels: asked .players $FOE and $ME.' 5
 dev duel yes
 wait until game 'Duels: on, with player $FOE ' 10
-dev console player.damageav health 990
-expect engine 14 health <= 11 3
+dev console player.damageav health 996 -- set-up: Flames takes 8 of what is left
+expect engine 14 health <= 5 3
+expect engine 14 paralyzed == 0
 tell bot:foe healplayer 0 0005AD5F 1 -- the Paralyze spell
-wait 1
-dev playerhits
-expect reply '0005AD5F.0. from player $FOE.*: applied' -- it lands
+expect engine 14 paralyzed == 1 3 -- it lands (engine state)
+expect engine 14 knock > 0 3 -- and lays them down
 tell bot:foe healplayer 0 00012FCD 50 -- Flames: a swing may miss one who lies there
 wait until game 'Downed: our player is down in a duel' 5
 wait until game 'Duels: [1-9][0-9]* effect.s. of stand-in [0-9A-F]{8} on our player ended' 3 -- the paralysis goes with the duel
 wait until game 'Downed: our player gets up by themselves' 8
-wait until game 'Downed: our player is up again' 15 -- on their feet, paralysed or not before
+wait until game 'Downed: our player is up again' 15 -- on their feet
+expect engine 14 paralyzed == 0 2 -- not paralysed any more (engine state)
+expect engine 14 knock == 0 10 -- and up off the ground
 dev console player.restoreav health 1000
 expect engine 14 health >= 999 3
 

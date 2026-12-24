@@ -24,6 +24,7 @@
 //                          looks, and a plain face for that race (its preset's head parts, no tints, a body of A7867A)
 //   mirror                 with --mirror: looks from now on as the player it mirrors does now
 //   wear HEX|-SLOT... | none | theirs     its clothes from now on are those items (its looks said again)
+//   hold RIGHT [LEFT]      what its hands hold from now on (a weapon, a spell; 0: a fist); its looks said again
 //   sneak on|off           sneaking          (PlayerState kSneaking)
 //   sprint on|off          sprinting         (kSprinting)
 //   draw on|off            weapon drawn      (kWeaponDrawn)
@@ -82,7 +83,9 @@
 //   pickup REF BASE        took that loose thing out of its world (kPickups)
 //   takedrops on|off       takes each item another player drops, and those they dropped since it joined that still lie there
 //   helpall on|off         helps up each player that says it is down
-//   door HEX open|close    opened or closed that door (kRefState)
+//   door HEX open|close|lock|keylock|unlock   opened, closed, locked or unlocked that door (kRefState); keylock: with a lock
+//                          that needs its key, as a quest does
+//   castat PROJECTILE SPELL [DEGREES UP]   sends a spell's ball or bolt the way it faces, level unless said (kShots)
 //   shoot PROJECTILE WEAPON AMMO [N [DEGREES UP]]   looses N arrows (1) the way it faces, 8.6 degrees up unless said (kShots)
 //   swing                  swings its weapon (the graph event attackStart)
 //   use HEX [ITEM:COUNT ...]   uses that mechanism (kActivate), lending those items as a player who holds them does
@@ -154,6 +157,7 @@
 //   restdone HOURS         ... and shut, that many hours passed there; as the clock's owner (clock) it moves its own clock by
 //                          hours everyone agreed to, by itself
 //   leave                  leaves the session (a goodbye, as a player quitting does)
+//   lose                   ends its connection with no goodbye, as one that is lost; the server hears of it at once
 //   rejoin                 joins again, with the same identity
 //   quit                   ends the bot now (its exit code as at --seconds)
 //
@@ -197,6 +201,7 @@ namespace BotScript
 		kRace,
 		kMirror,
 		kWear,
+		kHold,
 		kSneak,
 		kSprint,
 		kDraw,
@@ -240,6 +245,7 @@ namespace BotScript
 		kHelpAll,
 		kDoor,
 		kShoot,
+		kCastAt,
 		kSwing,
 		kTrap,
 		kRollLevel,
@@ -290,6 +296,7 @@ namespace BotScript
 		kRestBegin,
 		kRestDone,
 		kLeave,
+		kLose,
 		kRejoin,
 		kQuit,
 	};
@@ -315,9 +322,9 @@ namespace BotScript
 		bool               under = false;  // swim under
 		// cast: ref the NPC, item, index, value the magnitude, on: met. mind: ref the NPC (0: its last spawn), on: an effect holds
 		// (item, index, ammo its magic effect, value its magnitude, count its seconds, way what is left)
-		std::uint32_t      ref = 0;     // mount, hit, claim, keep, ally, release, died, talk, untalk, use, sit, say, failquest, door, ping; hitplayer: the attacker; place: the cell; spawn, respawn, drop: the base; shoot: the projectile; rolled: the reference; clock, askweather: the worldspace
+		std::uint32_t      ref = 0;     // hold: its right hand's; mount, hit, claim, keep, ally, release, died, talk, untalk, use, sit, say, failquest, door, ping; hitplayer: the attacker; place: the cell; spawn, respawn, drop: the base; shoot: the projectile; rolled: the reference; clock, askweather: the worldspace
 		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim; help: who is helped; take, put: whose spawn's body; pingplayer: who is pointed out
-		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; drop: its enchantment; rolled: what it was placed as; sit: the furniture's base record;
+		std::uint32_t      item = 0;    // hold: its left hand's; hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; drop: its enchantment; rolled: what it was placed as; sit: the furniture's base record;
 		                                // place: the worldspace; shoot: the weapon; mount: whose made one (0: a placed one); keep: the NPC's base; died: whose hand (0: nobody's)
 		std::uint32_t      ammo = 0;    // shoot; drop: the enchantment's charge; rolled: the pick
 		std::uint32_t      count = 1;   // take, put, drop, shoot; queststage, questgift: the stage (questgift: item, ammo the reference, player who gave it); rules: the seconds; level, rolllevel: the level; rolled: the life
@@ -379,6 +386,9 @@ namespace BotScript
 		{
 			return Replay::detail::Number(a_text, a_out, 16) && a_out != 0;
 		}
+
+		// What a hand holds: a form id, or 0 for nothing (Hex takes no 0).
+		inline bool Hand(std::string_view a_text, std::uint32_t& a_out) { return Replay::detail::Number(a_text, a_out, 16); }
 
 		inline bool Float(std::string_view a_text, float& a_out) { return Replay::detail::Number(a_text, a_out); }
 
@@ -481,8 +491,8 @@ namespace BotScript
 			if (n != 1 || !Float(a_words[1], a.value) || a.value <= 0.0f) {
 				return bad("circle RADIUS (above 0)");
 			}
-		} else if (verb == "stand" || verb == "dismount" || verb == "getup" || verb == "endweather" || verb == "leave" || verb == "rejoin" || verb == "quit") {
-			a.verb = verb == "stand" ? Verb::kStand : verb == "dismount" ? Verb::kDismount : verb == "getup" ? Verb::kGetUp : verb == "endweather" ? Verb::kEndWeather : verb == "leave" ? Verb::kLeave : verb == "rejoin" ? Verb::kRejoin : Verb::kQuit;
+		} else if (verb == "stand" || verb == "dismount" || verb == "getup" || verb == "endweather" || verb == "leave" || verb == "lose" || verb == "rejoin" || verb == "quit") {
+			a.verb = verb == "stand" ? Verb::kStand : verb == "dismount" ? Verb::kDismount : verb == "getup" ? Verb::kGetUp : verb == "endweather" ? Verb::kEndWeather : verb == "leave" ? Verb::kLeave : verb == "lose" ? Verb::kLose : verb == "rejoin" ? Verb::kRejoin : Verb::kQuit;
 			if (n != 0) {
 				return bad(std::string(verb));
 			}
@@ -567,6 +577,11 @@ namespace BotScript
 			}
 			if (!read) {
 				return bad("wear HEX|-SLOT... | none | theirs");
+			}
+		} else if (verb == "hold") {
+			a.verb = Verb::kHold;
+			if ((n != 1 && n != 2) || !Hand(a_words[1], a.ref) || (n == 2 && !Hand(a_words[2], a.item))) {
+				return bad("hold HEX [HEX]");
 			}
 		} else if (verb == "sneak" || verb == "sprint" || verb == "draw") {
 			a.verb = verb == "sneak" ? Verb::kSneak : verb == "sprint" ? Verb::kSprint : Verb::kDraw;
@@ -847,6 +862,9 @@ namespace BotScript
 				(bounty && (!Replay::detail::Number(a_words[3], a.count) || a.count == 0))) {
 				return bad("crime bounty|cleared|jailed FACTION [GOLD]");
 			}
+			if (!bounty) {
+				a.count = 0;  // gold with either is no news: refused by whoever reads it
+			}
 		} else if (verb == "respawn") {
 			a.verb = Verb::kRespawn;
 			if ((n != 1 && n != 2) || !Hex(a_words[1], a.ref) || (n == 2 && a_words[2] != "silent")) {
@@ -870,10 +888,13 @@ namespace BotScript
 			}
 		} else if (verb == "door") {
 			a.verb = Verb::kDoor;
-			if (n < 2 || n > 3 || !Hex(a_words[1], a.ref) || (a_words[2] != "open" && a_words[2] != "close") || (n == 3 && !Hex(a_words[3], a.item))) {
-				return bad("door HEX open|close [CELL]");
+			const bool key = n >= 2 && a_words[2] == "keylock";
+			const bool lock = key || (n >= 2 && (a_words[2] == "lock" || a_words[2] == "unlock"));
+			if (n < 2 || n > 3 || !Hex(a_words[1], a.ref) || (a_words[2] != "open" && a_words[2] != "close" && !lock) || (n == 3 && !Hex(a_words[3], a.item))) {
+				return bad("door HEX open|close|lock|keylock|unlock [CELL]");
 			}
-			a.on = a_words[2] == "open";
+			a.on = a_words[2] == "open" || a_words[2] == "lock" || key;
+			a.index = key ? 2 : lock ? 1 : 0;
 		} else if (verb == "shoot") {
 			a.verb = Verb::kShoot;
 			a.value = 8.6f;
@@ -881,6 +902,12 @@ namespace BotScript
 				(n >= 4 && (!Replay::detail::Number(a_words[4], a.count) || a.count == 0 || a.count > 16)) ||
 				(n == 5 && (!Float(a_words[5], a.value) || !(a.value >= -90.0f && a.value <= 90.0f)))) {
 				return bad("shoot PROJECTILE WEAPON AMMO [N [DEGREES UP]] (1 to 16, -90 to 90)");
+			}
+		} else if (verb == "castat") {
+			a.verb = Verb::kCastAt;
+			if ((n != 2 && n != 3) || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) ||
+				(n == 3 && (!Float(a_words[3], a.value) || !(a.value >= -90.0f && a.value <= 90.0f)))) {
+				return bad("castat PROJECTILE SPELL [DEGREES UP] (-90 to 90)");
 			}
 		} else if (verb == "healplayer") {
 			a.verb = Verb::kHealPlayer;

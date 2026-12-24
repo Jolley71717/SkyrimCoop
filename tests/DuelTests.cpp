@@ -398,7 +398,7 @@ TEST("duels: every place that lets a friend's harm count asks whose it is")
 		}
 	}
 	CHECK(asked == 5u);
-	CHECK(landing == 1u);  // an effect landing
+	CHECK(landing == 2u);  // an effect landing: one put on here by its own game's stand-in, and one a friend's game sent
 	CHECK(goes == 1u);     // and a stand-in on its way out
 }
 

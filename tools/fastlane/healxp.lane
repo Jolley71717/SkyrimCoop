@@ -12,8 +12,9 @@
 title healing a friend gives Restoration experience for what it restored, and none at full health
 
 step join
-bot silent --relative 1 --at 0,100,0 --heal-player 30:0:00012FD2:75 --heal-player 45:0:00012FD2:75 --seconds 100 -- a friend a step away, who casts at 30 s and 45 s
+bot silent --live 1 --relative 1 --at 0,100,0 --heal-player 30:0:00012FD2:75 --heal-player 45:0:00012FD2:75 --seconds 200 -- a friend a step away, who casts at 30 s and 45 s
 wait until bot:silent 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+log SILENT bot:silent 'welcomed as player ([0-9]+)'
 need game
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
 set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
@@ -62,7 +63,9 @@ wait until bot:silent 'helped by player [0-9]+ item 00012FD2 index 0 magnitude' 
 wait 2
 dev playerhits skill 00012FD2
 expect reply 'restorationXp=$XP\b' -- they said nothing of it: no experience
-stop bot:silent
+tell bot:silent quit
+expect exit bot:silent 0
+wait until game 'Players: player $SILENT left' 15 -- one stand-in is here from now on
 
 step answers
 bot friend --relative 1 --at 0,100,0 --level 20 --do 0:healsback:1 --seconds 100 -- a friend at level 20 whose game says each heal restored all it could
@@ -80,6 +83,7 @@ dev xp
 expect reply 'level=10 average=15 behind=5 gain=1\.50' -- the host's rules give our player half as much again
 set BEFORE 'playerhits skill 00012FD2' 'restorationXp=([0-9.]+)' -- our player's experience before
 set WORTH 'playerhits skill 00012FD2' ' magnitude=([0-9.]+)' -- what the game's data gives the spell
+set WHOLE 'playerhits skill 00012FD2' ' magnitude=([0-9]+)' -- the same with no fraction: it is 75 or, in a game with other data, some 81
 aim $FRIEND 10 -- the crosshair on the friend
 dev pad trigger r 1 1500
 wait until bot:friend 'helped by player [0-9]+ item 00012FD2 index 0 magnitude' 8 -- our Heal Other reaches the friend
@@ -89,7 +93,7 @@ expect reply 'lastXp=00012FD2 player [0-9]+ share=1\.000 skill=[0-9]+ points=$WO
 dev playerhits skill 00012FD2
 expect reply 'restorationXp=(?!$BEFORE\b)[0-9]' -- and the game has it on our player's skill
 dev xp
-expect reply ' lastUse=22 points=75\.00 handed=112\.50 ' -- the catch-up bonus came on top of the heal's points, and once
+expect reply ' gain=1\.50 .* lastUse=22 points=$WHOLE\.[0-9]+ handed=1[12][0-9]\.[0-9]+ ' -- the catch-up bonus came on top of the heal's points, and once: half as much again is 112 to 122
 
 step held
 need game

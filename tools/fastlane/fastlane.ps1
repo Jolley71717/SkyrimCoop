@@ -113,6 +113,8 @@ function Split-Label([string]$s) {
 
 $SOURCE_RE = '^(game|server|bot:[A-Za-z0-9_-]+)$'
 $AIM_RE = '^([0-9A-Fa-f]{1,8}|name:.+|\$\{?[A-Z][A-Z0-9_]*\}?)$'
+# A place's number: written, or a value set before (with something added).
+$NUMBER_RE = '^(-?[0-9]+(\.[0-9]+)?|\$[A-Z][A-Z0-9_]*|\$\{[A-Z][A-Z0-9_]*([+-][0-9]+)?\})$'
 # The tables `expect rules <ref> <table>` knows: the check that judges samples by it (tools/tla/tracecheck.ps1's words:
 # -Rules lists its rules; exit 0 allowed, 1 refused, 2 unread, 3 too sparse) and the table it reads.
 $RULE_TABLES = @{
@@ -168,7 +170,7 @@ function Test-Line([string[]]$t) {
 		'log' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[2] -notmatch $SOURCE_RE -or $t[3] -notmatch '\(') { return 'log wants <NAME> <game|server|bot:name> <regex with a (group)>' } }
 		'bot' { if ($n -lt 2 -or $t[1] -notmatch '^[A-Za-z0-9_-]+$' -or ($n % 2) -ne 0) { return 'bot wants <name> [--flag value ...] (SkyrimCoopBot''s flags, in pairs)' } }
 		'plant' { if ($n -lt 2 -or $t[1] -ne 'names') { return 'plant wants names [a player''s name ...]' } }
-		'tell' { if ($n -lt 3 -or $t[1] -notmatch '^bot:[A-Za-z0-9_-]+$') { return 'tell wants bot:<name> <a line of its script, no time> (the bot started with --live 1)' } }
+		'tell' { if ($n -lt 3 -or $t[1] -notmatch '^bot:[A-Za-z0-9_-]+$') { return 'tell wants bot:<name> <a script line without its time> (bot/Script.h; the bot started with --live 1)' } }
 		'stop' { if ($n -ne 2 -or $t[1] -notmatch '^bot:[A-Za-z0-9_-]+$') { return 'stop wants bot:<name>' } }
 		'wait' {
 			if ($n -eq 5 -and $t[1] -eq 'until' -and $t[2] -match $SOURCE_RE -and $t[4] -match '^[0-9]+$') { return '' }
@@ -177,6 +179,8 @@ function Test-Line([string[]]$t) {
 		'waitfor' { if ($n -ne 4 -or $t[1] -notmatch $SOURCE_RE -or $t[3] -notmatch '^[0-9]+$') { return 'waitfor wants <game|server|bot:name> <regex> <seconds>' } }
 		'aim' { if ($n -lt 2 -or $n -gt 3 -or $t[1] -notmatch $AIM_RE -or ($n -eq 3 -and $t[2] -notmatch '^[1-9][0-9]*$')) { return 'aim wants <refHex|$NAME|name:text> [tries]' } }
 		'press' { if ($n -lt 3 -or $t[1] -notmatch $AIM_RE) { return 'press wants <refHex|$NAME|name:text> <dev command...>' } }
+		'place' { if ($n -ne 6 -or $t[1] -notmatch '^([0-9A-Fa-f]{1,8}|\$\{?[A-Z][A-Z0-9_]*\}?)$' -or @($t[2..5] | Where-Object { $_ -notmatch $NUMBER_RE }).Count) { return 'place wants <refHex|$NAME> <x> <y> <z> <angle> (14 is our player)' } }
+		'placed' { if ($n -ne 6 -or $t[1] -notmatch "($AIM_RE)|(^standin (\d+|\$\{?[A-Z][A-Z0-9_]*\}?)$)" -or @($t[2..5] | Where-Object { $_ -notmatch $NUMBER_RE }).Count) { return 'placed wants <refHex|$NAME|name:text|''standin N''> <x> <y> <z> <angle>' } }
 		'expect' {
 			if ($n -eq 3 -and $t[1] -eq 'reply') { return '' }
 			if ($n -eq 3 -and $t[1] -eq 'report' -and $t[2] -eq 'clean') { return '' }
@@ -204,6 +208,7 @@ function Test-Line([string[]]$t) {
 }
 
 $lines = New-Object System.Collections.ArrayList
+$listens = @{}  # the bots above this line, and whether each reads its standard input (--live 1)
 $title = ''; $awardsNone = $false; $quitSays = ''; $serverArgs = @(); $bad = 0; $steps = 0; $ln = 0; $fromMenu = $false
 foreach ($raw in [IO.File]::ReadAllLines((Resolve-Path $path))) {
 	$ln++
@@ -221,6 +226,8 @@ foreach ($raw in [IO.File]::ReadAllLines((Resolve-Path $path))) {
 		continue
 	}
 	if ($t[0] -eq 'step') { $steps++ } elseif ($steps -eq 0) { Write-Host "$path`:$ln`: '$($t[0])' before any step"; $bad++; continue }
+	if ($t[0] -eq 'bot') { $listens[$t[1]] = ($t -join ' ') -match ' --live 1( |$)' }
+	if ($t[0] -eq 'tell' -and -not $listens[$t[1].Substring(4)]) { Write-Host "$path`:$ln`: tell wants a line above that starts $($t[1].Substring(4)) with --live 1: no other bot hears it"; $bad++; continue }
 	# The shared format's words (docs/FASTLANE.md) on the ones run below: dev is dc, wait until is waitfor, expect log is has.
 	if ($t[0] -eq 'dev') { $t[0] = 'dc' }
 	if ($t[0] -eq 'wait' -and $t[1] -eq 'until') { $t = @('waitfor') + $t[2..4] }
@@ -303,6 +310,57 @@ function Test-Value([string]$have, [string]$op, [string]$want) {
 	}
 	switch ($op) { '==' { return $h -eq $w } '!=' { return $h -ne $w } '<' { return $h -lt $w } '<=' { return $h -le $w } '>' { return $h -gt $w } '>=' { return $h -ge $w } }
 	return $false
+}
+
+# ---- somebody at a place ----------------------------------------------------------------------------------------------------------------
+# A scene of a few seconds is judged only when everybody in it stands where it wants them: read twice, a second apart, by the
+# engine's own place and facing. Near enough is 20 units sideways, 25 up or down (the ground's own height) and 45 degrees.
+function Get-SpotFault([string]$got, [double[]]$want) {
+	if ($got -like 'error*' -or $got -match '(^|\s)found=0(\s|$)') { return 'not there' }
+	$at = @(foreach ($k in 'x', 'y', 'z', 'rz') { $v = 0.0; if ([double]::TryParse((Field $got $k), [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$v)) { $v } })
+	if ($at.Count -ne 4) { return 'its place is not said' }
+	if ((Field $got '3d') -ne '1') { return 'not drawn' }
+	$off = [Math]::Sqrt([Math]::Pow($at[0] - $want[0], 2) + [Math]::Pow($at[1] - $want[1], 2)); $up = [Math]::Abs($at[2] - $want[2])
+	$turned = [Math]::Abs($at[3] - $want[3]) % 360; if ($turned -gt 180) { $turned = 360 - $turned }
+	if ($off -gt 20) { return "$([Math]::Round($off)) units off" }
+	if ($up -gt 25) { return "$([Math]::Round($up)) up or down" }
+	if ($turned -gt 45) { return "$([Math]::Round($turned)) degrees turned away" }
+	return ''
+}
+function Read-Spot([string]$got) { return "x=$(Field $got 'x') y=$(Field $got 'y') z=$(Field $got 'z') rz=$(Field $got 'rz') 3d=$(Field $got '3d')" }
+# How far it went between the two looks, when it is walking: 0 under 20 units.
+function Get-Step([string]$one, [string]$two) {
+	$d = @(foreach ($k in 'x', 'y') { $a = 0.0; $b = 0.0; if ([double]::TryParse((Field $one $k), [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$a) -and [double]::TryParse((Field $two $k), [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$b)) { $a - $b } })
+	if ($d.Count -ne 2) { return 0 }
+	$step = [Math]::Round([Math]::Sqrt($d[0] * $d[0] + $d[1] * $d[1])); if ($step -ge 20) { return $step } else { return 0 }
+}
+# Until two looks a second apart are both right, for up to $seconds. @{ Ok; First; Second; Why }: the last two looks.
+function Wait-Spot([string]$ref, [double[]]$want, [double]$seconds) {
+	$clock = [Diagnostics.Stopwatch]::StartNew()
+	do {
+		$one = Dev "describe $ref"; $why = Get-SpotFault $one $want
+		Start-Sleep -Milliseconds 1000
+		$two = Dev "describe $ref"; $then = Get-SpotFault $two $want
+		if (-not $why) { $why = $then }
+		if (-not $why) { break }
+	} while ($clock.Elapsed.TotalSeconds -lt $seconds)
+	return @{ Ok = -not $why; First = Read-Spot $one; Second = Read-Spot $two; Why = $(if ($then) { $then } else { $why }); Walked = Get-Step $one $two }
+}
+# Puts it there once, by the console: our player by its numbers, anybody else beside our player (a moveto also brings one of a
+# cell that is not loaded; the first does not hold for that one, which is then not drawn yet: place's second move is for it).
+function Move-ToSpot([string]$ref, [double[]]$want) {
+	$n = { param($v) ([double]$v).ToString('0.##', [Globalization.CultureInfo]::InvariantCulture) }
+	if ($ref -match '^0*14$') {
+		$said = @(foreach ($k in 0, 1, 2) { Dev "console player.setpos $('xyz'[$k]) $(& $n $want[$k])" }) + @(Dev "console player.setangle z $(& $n $want[3])")
+	} else {
+		$me = Dev 'describe 14'; $mine = @(foreach ($k in 'x', 'y', 'z') { $v = 0.0; if ([double]::TryParse((Field $me $k), [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$v)) { $v } })
+		if ($mine.Count -ne 3) { return "our player's own place is not said ($(Short-Line $me))" }
+		$said = @(Dev "console $ref.moveto player $(& $n ($want[0] - $mine[0])) $(& $n ($want[1] - $mine[1])) $(& $n ($want[2] - $mine[2]))")
+		$clock = [Diagnostics.Stopwatch]::StartNew()
+		while ((Field (Dev "describe $ref") '3d') -ne '1' -and $clock.Elapsed.TotalSeconds -lt 10) { Start-Sleep -Milliseconds 250 }
+		$said += @(Dev "console $ref.setangle z $(& $n $want[3])")
+	}
+	return (@($said | Where-Object { $_ -like 'error*' }) | Select-Object -First 1)
 }
 
 # ---- results ----------------------------------------------------------------------------------------------------------------------------
@@ -609,7 +667,7 @@ try {
 		$text = $t -join ' '
 		if ($missing) { Say $(if ($gameUp) { 'FAIL' } else { 'SKIP' }) (Name-Of $line $text) "`$$missing has no value"; $sceneLost = Get-SceneEnd 'failure'; if ($sceneLost) { break }; continue }
 		$proof = Get-LineProof ([string[]]$line.Words); $passes = $counts.PASS; $failures = $counts.FAIL
-		$needsGame = $t[0] -in 'need', 'dc', 'set', 'aim', 'press', 'plant' -or ($t[0] -in 'waitfor', 'expect', 'log' -and $t[1] -eq 'game') -or ($t[0] -eq 'expect' -and $t[1] -eq 'reply' -and $null -eq $lastReply) -or ($t[0] -eq 'expect' -and $t[1] -in 'engine', 'smooth', 'passes')
+		$needsGame = $t[0] -in 'need', 'dc', 'set', 'aim', 'press', 'plant', 'place', 'placed' -or ($t[0] -in 'waitfor', 'expect', 'log' -and $t[1] -eq 'game') -or ($t[0] -eq 'expect' -and $t[1] -eq 'reply' -and $null -eq $lastReply) -or ($t[0] -eq 'expect' -and $t[1] -in 'engine', 'smooth', 'passes')
 		if ($t[0] -eq 'expect' -and $t[1] -in 'rules', 'samples', 'report') { $needsGame = $true }
 		if ($needsGame -and -not $gameUp) {
 			if ($t[0] -eq 'need') { Say 'SKIP' "step $step" 'no game: the rest of the step needs one'; $stopped = 'no game'; continue }
@@ -710,10 +768,18 @@ try {
 				Write-Host "        in a hang report and a crash log beside the game's: $(Get-KindCounts $realNames) (deleted at the end)"
 			}
 			'tell' {
-				$said = $t[2..($t.Count - 1)] -join ' '
-				$b = $bots[$t[1].Substring(4)]
-				Write-Host "        $($t[1])< $said"
-				if (-not $b -or -not $b.Run.Say($said)) { Say 'FAIL' (Name-Of $line $text) 'no such bot, or it no longer listens'; $stopped = 'a bot could not be told' }
+				# The bot runs it as it comes and prints "do <line>", or "refused '<line>'": waited for, so what comes after is after it.
+				$b = $bots[$t[1].Substring(4)]; $said = $t[2..($t.Count - 1)] -join ' '
+				$ls = Lines-Of $t[1]; $from = $ls.Count - 1; $heard = ''
+				$there = $b -and -not $b.Run.Process.HasExited -and $b.Run.Say($said)
+				$clock = [Diagnostics.Stopwatch]::StartNew()
+				while ($there -and -not $heard -and $clock.Elapsed.TotalSeconds -lt 5) {
+					Start-Sleep -Milliseconds 20
+					$ls = Lines-Of $t[1]
+					$heard = @($ls | Select-Object -Skip $from | Where-Object { $_ -match '^(t=\S+ do|refused) ' }) | Select-Object -First 1
+				}
+				if ($heard -match '^t=') { Write-Host "        $($t[1])> $said" }
+				else { Say 'FAIL' (Name-Of $line $text) $(if ($heard) { $heard } elseif ($there) { 'the bot did not do it in 5 s' } else { 'the bot is not there' }); $stopped = 'the bot did not do as told' }
 			}
 			'stop' {
 				$b = $bots[$t[1].Substring(4)]
@@ -772,6 +838,25 @@ try {
 				[void](Dev 'lookat stop')
 				if ((Field $got 'target') -eq $ref) { Say 'PASS' (Name-Of $line "aim $($t[1])") "try $n`: the crosshair is on $ref" }
 				else { Say 'FAIL' (Name-Of $line "aim $($t[1])") "$got (the scenario's aim, not the mod)"; $stopped = 'the crosshair never came onto its reference' }
+			}
+			{ $_ -in 'place', 'placed' } {
+				$ref = $t[1]; $want = $null; $what = Name-Of $line $text
+				try { $want = [double[]]@($t[2..5] | ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) }) } catch { Say 'FAIL' $what 'its place is no four numbers'; $stopped = 'no place to stand at'; break }
+				$lost = if ($t[0] -eq 'place') { Get-LostRef "console $ref.moveto player" }
+				if ($lost) { $unsafe = "the lane's own fault, nothing after it was judged: '$text' moves nobody, the game holds no reference ${lost}: go to its cell first (coc)"; break }
+				$looks = @(); $spot = $null
+				# put there, then once more when it is not there after all; placed only looks
+				foreach ($try in $(if ($t[0] -eq 'place') { 1, 2 } else { 0 })) {
+					if ($try) { $refused = Move-ToSpot $ref $want; if ($refused) { $looks += "move $try refused: $refused"; continue } }
+					$spot = Wait-Spot $ref $want $(if ($try) { 5 } else { 10 })
+					if ($spot.Ok) { break }
+					$looks += "$(if ($try) { "after move $try" } else { 'as it stands' }): $($spot.Why), $($spot.First), then $($spot.Second)$(if ($spot.Walked) { " (it walks: $($spot.Walked) units in a second)" })"
+					# One who walks off is slowed before the second move. An actor already loaded was seen to keep its old speed after
+					# a setav speedmult; a change of what it can carry is meant to have the speed reckoned anew.
+					if ($try -eq 1 -and $spot.Walked -and $ref -notmatch '^0*14$') { foreach ($c in 'setav speedmult 1', 'modav carryweight 1', 'modav carryweight -1') { [void](Dev "console $ref.$c") } }
+				}
+				if ($spot -and $spot.Ok) { Say 'PASS' $what "$($spot.Second), twice$(if ($looks) { "; $($looks -join '; ')" })" }
+				else { Say 'FAIL' $what "wanted x=$($want[0]) y=$($want[1]) z=$($want[2]) rz=$($want[3]); $($looks -join '; ')"; $stopped = 'it does not stand where the scene wants it' }
 			}
 			'press' {
 				$ref = Resolve-Ref $t[1]

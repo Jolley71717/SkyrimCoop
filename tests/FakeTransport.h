@@ -27,7 +27,8 @@ public:
 	// --- the test's side ---
 
 	void Connect(PeerId a_peer) { Push({ TransportEvent::Type::kConnect, a_peer, {} }); }
-	void Drop(PeerId a_peer) { Push({ TransportEvent::Type::kDisconnect, a_peer, {} }); }
+	void Drop(PeerId a_peer) { Push({ TransportEvent::Type::kDisconnect, a_peer, {} }); }  // the connection is lost
+	void Goodbye(PeerId a_peer) { Push({ TransportEvent::Type::kDisconnect, a_peer, {}, true }); }  // they leave
 	void Deliver(PeerId a_peer, std::vector<std::uint8_t> a_data) { Push({ TransportEvent::Type::kPacket, a_peer, std::move(a_data) }); }
 
 	// Everything the server sent to a_peer so far, with how each was sent, and forgets it (the sim loses

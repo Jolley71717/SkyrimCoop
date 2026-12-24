@@ -7,6 +7,10 @@
 # (SkyrimCoopLaneWorldOther, SkyrimCoopLaneWorldOurs, SkyrimCoopLaneWorldNone). Not run yet.
 # The load after a death is a console load of the save here: what our game hears of it is the same (Load: done).
 # What is judged is the log's word as our player comes out: "which began with ours", or not.
+# In step another-world a friend then does a step of a quest, 5 s after joining: our game, whose world is another, has sent its
+# reset and takes the step. A reset that never came back would drop it: the game gives up waiting only after 10 s.
+# What the step can't show on one PC is the wait itself: the reset is back within a frame or two, too soon for a friend's word
+# to fall into it. That such a word is dropped is checked only in the source (tests/QuestTests.cpp).
 title the world of a new game begun together stays the session's through the loads of its opening, another world never is
 menu
 
@@ -31,6 +35,8 @@ step ours
 need game
 dev 'newgame together'
 wait until game 'the waiting room of a new game together is open' 30 -- our game hosts, its waiting room is open
+log HASH game 'load order ([0-9A-F]{8})'
+log HOSTPORT game 'listening on UDP port ([0-9]+)'
 dev 'newgame start'
 wait until game 'Load: a new game started' 120 -- the game makes its new world
 wait until game 'our player is in their own opening: apart' 10 -- apart from the session's world
@@ -101,7 +107,16 @@ wait until game 'NewGame: the loaded save is of another world than the new game 
 expect engine 14 3d == 1 60
 wait 5
 dev 'console setstage MQ101 900' -- out of the opening in that world
+dev 'quest NN01'
+expect reply 'quest=NN01 .* current=0 ' -- not begun in this world
 wait until game 'our own opening is over: in the session.s world [(]' 90 -- as one who joins: it did not begin with the session's
+bot friend --server 127.0.0.1:$HOSTPORT --content-hash $HASH --radius 200 --seconds 40 --do 5:queststage:C9BA0:15
+wait until bot:friend 'do queststage C9BA0 15' 30 -- a friend does a step of a quest
+wait until game 'Quests: made NN01 stage 15 here' 20 -- made here: our reset came back
+wait 2
+dev 'quest NN01'
+expect reply 'quest=NN01 .* current=15 ' -- the game has it (engine state)
+expect exit bot:friend 0
 
 step no-number
 need game

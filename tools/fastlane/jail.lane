@@ -14,7 +14,7 @@ set US 'session status' 'player=([0-9]+)'
 dev console player.additem F 500
 dev console player.additem 1397E 3
 dev console 000267E8.removeallitems -- the chest a prisoner's things go to
-dev console player.setcrimegold 100 0 000267EA
+dev console player.setcrimegold 100 000267EA
 wait 2
 set GOLD 'drops count F' 'count=([1-9][0-9]*)'
 set DAGGERS 'drops count 1397E' 'count=([1-9][0-9]*)'

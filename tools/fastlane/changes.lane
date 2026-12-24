@@ -55,14 +55,27 @@ wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 expect engine 00013486 3d == 1 20 -- and in the save made meanwhile (engine state)
 dev changes 13486
-expect reply 'asked npc=00013486 disabled=0 drawn=1 passes=0 blocked=0'
+expect reply 'asked npc=00013486 disabled=0 drawn=1 passes=0 blocked=0' -- with nothing of ours: a load gives back the block and the flag others walk through, had the save had them
 
 step ours
 need game
-bot bea --radius 60 --do '3:claim:13486:follower' --seconds 50 -- whose game runs the man, as a follower of theirs
+place 14 -265 -341 0 0 -- set-up: our player, facing north, where nobody stands between them and him
+# The man is kept 90 east of the friend, facing our player. A friend's game always sends where one it runs is: with the claim alone
+# he is no copy here, and our spell takes hold in our game only.
+bot bea --x -355 --y -231 --radius 1 --face 180 --do '3:claim:13486:follower;3.5:keep:13486:13479' --seconds 60 -- whose game runs the man, as a follower of theirs
 wait until game 'NPCs: 00013486 is run by player [0-9]+ now' 15
+placed 00013486 -265 -231 0 180 -- the friend's game has put him there, before our player
+dev crime 00013486
+expect reply 'copy=1 ' -- a copy here: the friend's game runs him, and ours has heard where he is
 dev console player.cast 1092A2 13486 right -- our spell at him
-wait until bot:bea 'npc 00013486 is changed' 10 -- he is something else in our game: told to the friend
+wait 1
+dev changes -- for the reader: whom it struck (ours or held)
+dev effects
+dev npcs 00013486
+wait until game 'NPCs: 00013486 is run here now' 5 -- our game asked for him, and has him for the spell
+wait until bot:bea 'npc [0-9A-F]{8} is changed' 10 -- somebody is something else in our game: told to the friend
+log STRUCK bot:bea 'npc ([0-9A-F]{8}) is changed'
+expect bot:bea has 'npc 00013486 is changed' -- and it is he
 expect engine 00013486 3d == 0 5 -- he is out of our world (engine state)
 dev changes
 expect reply 'ours npc=00013486 disabled=1 ' -- by the spell's own script

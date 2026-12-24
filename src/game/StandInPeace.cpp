@@ -2,6 +2,7 @@
 
 #include "DevLine.h"
 #include "game/Crime.h"
+#include "game/Duels.h"
 #include "game/Effects.h"
 #include "game/EntryHook.h"
 #include "game/NpcSync.h"
@@ -239,7 +240,11 @@ namespace StandInPeace
 			// - Shots::InImpactOf (thread_local): the hits of a friend's arrow launched here from their stand-in, made in its
 			//   move (slot 0xBE, +8009C0, ID 44204) or its impacts (+7FA910, 44123); each asks its shooter this (+802F40,
 			//   ID 44218) before it makes the hit (+6CD2F0, 38627). Refused, a friend's arrow struck and never hit.
-			if (Turned(Ask::kTarget, a_this, &a_target, Effects::Applying() || Shots::InImpactOf(a_this))) {
+			// - What they do to our player when they may (Duels::Harms): a spell, a hazard, an explosion's own enchantment, each
+			//   by AddTarget. What of it harms is judged after this, by effect (LetMagic) and by blow (Damage).
+			const bool deed = PeaceRules::FriendsDeed(Effects::Applying(), Shots::InImpactOf(a_this), a_target.IsPlayerRef(),
+				a_this && Duels::Harms(a_this->GetFormID()));
+			if (Turned(Ask::kTarget, a_this, &a_target, deed)) {
 				return false;
 			}
 			return originalCheckTarget(a_this, a_target);

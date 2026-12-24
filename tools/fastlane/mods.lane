@@ -6,7 +6,7 @@ title a friend's different mods are told and listed
 
 step other-mods
 need game
-bot friend --plugins Skyrim.esm,Update.esm,FastLaneNobodyHasThis.esp --seconds 60
+bot friend --live 1 --plugins Skyrim.esm,Update.esm,FastLaneNobodyHasThis.esp --seconds 60
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
 wait until game 'Mods: player [0-9]+ has 3 plugins, we have [0-9]+: [1-9][0-9]* differ' 10
 dev hudtext
@@ -24,7 +24,8 @@ expect reply 'page=mods .*rows=mods:[0-9]+,back' -- the friend, a row to open
 dev menu press select
 expect reply 'page=modsof .*rows=mod:0,mod:1,' -- theirs, then ours
 dev menu close
-stop bot:friend
+tell bot:friend quit -- with a goodbye: one who is only stopped counts as a lost connection, and is let go of later
+expect exit bot:friend 0
 wait until game 'Players: player [0-9]+ left' 10
 dev session status
 expect reply 'modsKnown=0 modsDiffer=0 ' -- gone with them
