@@ -41,7 +41,8 @@ wait until game 'Save: saving .Save1_0000AB02_1_4C616E65_SkyrimCoopLaneTwo_00000
 wait 8
 dev console load Save1_0000AB02_1_4C616E65_SkyrimCoopLaneTwo_000001_20260101000001_1_1 -- now our game knows whose world it is in
 wait until game 'Load: done' 60
-wait until game 'Load: the save is of character 0000AB02' 5
+wait 2
+expect game has 'Load: the save is of character 0000AB02'
 expect engine 14 3d == 1 60
 wait 5
 dev session character
