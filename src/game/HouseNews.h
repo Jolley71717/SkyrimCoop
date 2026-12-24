@@ -1,0 +1,76 @@
+#pragma once
+
+#include "Protocol.h"
+
+#include <algorithm>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+// What our game knows of the houses' rules, with no game in it (Houses.cpp holds one).
+namespace Houses
+{
+	class Ours
+	{
+	public:
+		// The server knows whom we chose from our last connection of this session: our own set is empty after a restart of
+		// the game only, and then theirs is taken over, once.
+		void Heard(const Protocol::HouseRights& a_rights)
+		{
+			rights = a_rights;
+			if (!touched && chosen.empty()) {
+				chosen.insert(a_rights.chosen.begin(), a_rights.chosen.end());
+			}
+			heard = true;
+		}
+
+		[[nodiscard]] std::optional<std::string> ClosedBy(std::uint32_t a_house) const
+		{
+			const auto it = std::ranges::find(rights.closed, a_house, &Protocol::HouseRights::Closed::house);
+			return a_house == 0 || it == rights.closed.end() ? std::nullopt : std::optional{ it->owner };
+		}
+
+		void Choose(std::uint32_t a_player, bool a_in)
+		{
+			touched = true;
+			if (!a_in) {
+				chosen.erase(a_player);
+			} else if (chosen.size() < Protocol::MAX_HOUSE_CHOSEN) {
+				chosen.insert(a_player);
+			}
+		}
+		[[nodiscard]] bool Chosen(std::uint32_t a_player) const { return chosen.contains(a_player); }
+
+		// Nothing before the server's first word: it brings back whom we chose.
+		[[nodiscard]] std::optional<Protocol::HouseClaim> News(Protocol::HouseRule a_rule, std::vector<std::uint32_t> a_houses)
+		{
+			if (!heard) {
+				return std::nullopt;
+			}
+			std::ranges::sort(a_houses);
+			Protocol::HouseClaim now{ std::move(a_houses), a_rule, { chosen.begin(), chosen.end() } };
+			if (now == said) {
+				return std::nullopt;
+			}
+			said = now;
+			return now;
+		}
+
+		void Joined()
+		{
+			said.reset();
+			heard = false;
+		}
+
+		[[nodiscard]] const Protocol::HouseRights& Rights() const { return rights; }
+
+	private:
+		Protocol::HouseRights               rights;
+		std::set<std::uint32_t>             chosen;
+		std::optional<Protocol::HouseClaim> said;
+		bool                                touched = false;
+		bool                                heard = false;
+	};
+}

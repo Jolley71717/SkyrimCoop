@@ -1,7 +1,10 @@
 // Who may use a house's chests: what goes back to a friend a chest closes to (src/game/HouseRules.h), and the server's book
 // of owners and rights (common/HouseBook.h).
 
+#include "Settings.h"
 #include "ServerFixture.h"
+#include "game/HouseNews.h"
+#include "game/MenuModel.h"
 #include "Test.h"
 
 #include "HouseBook.h"
@@ -62,7 +65,7 @@ namespace
 	}
 
 	constexpr std::uint32_t ADA = 0xA, BEN = 0xB, CLEO = 0xC;
-	constexpr std::uint32_t BREEZEHOME = 0x000165A3, HJERIM = 0x000165A7;
+	constexpr std::uint32_t BREEZEHOME = 0x000165A3, HJERIM = 0x000165A7, FARM = 0x01003210;
 
 	Houses::Book::Owner Owner(Houses::Rule a_rule, std::set<std::uint32_t> a_chosen = {})
 	{
@@ -441,4 +444,44 @@ TEST("house session: only the host sets the session's default, and it goes to ev
 	CHECK(rights->session == Protocol::HouseRule::kOwner);
 	CHECK(rights->closed.size() == 1);
 	CHECK(!Protocol::DecodeHouseDefault(Protocol::Encode(Protocol::HouseDefault{ Protocol::HouseRule::kChosen })));
+}
+
+// ---- our game's side ----------------------------------------------------------------------------------------------
+
+TEST("house news: nothing is said before the server's word, which brings back whom we chose; then each change once")
+{
+	Houses::Ours ours;
+	CHECK(!ours.News(Protocol::HouseRule::kChosen, { HJERIM, BREEZEHOME }));
+	ours.Heard({ Protocol::HouseRule::kOwner, Protocol::HouseRule::kChosen, { BEN }, { { FARM, "Cleo" } } });
+	CHECK(ours.Chosen(BEN));
+	CHECK(ours.ClosedBy(FARM) == std::optional<std::string>{ "Cleo" });
+	CHECK(!ours.ClosedBy(HJERIM));
+	CHECK(!ours.ClosedBy(0));
+	const auto said = ours.News(Protocol::HouseRule::kChosen, { HJERIM, BREEZEHOME });
+	REQUIRE(said);
+	CHECK((*said == Protocol::HouseClaim{ { (std::min)(HJERIM, BREEZEHOME), (std::max)(HJERIM, BREEZEHOME) }, Protocol::HouseRule::kChosen, { BEN } }));
+	CHECK(!ours.News(Protocol::HouseRule::kChosen, { BREEZEHOME, HJERIM }));
+	ours.Choose(BEN, false);
+	ours.Heard({ Protocol::HouseRule::kOwner, Protocol::HouseRule::kChosen, { BEN }, {} });  // of before that
+	CHECK(!ours.Chosen(BEN));
+	CHECK(ours.News(Protocol::HouseRule::kChosen, { BREEZEHOME, HJERIM }));
+	ours.Joined();
+	CHECK(!ours.News(Protocol::HouseRule::kOwner, {}));
+	ours.Heard({});
+	CHECK(ours.News(Protocol::HouseRule::kOwner, {}));
+}
+
+TEST("house settings: each name is read, a wrong one is the default and said, and the menu writes what is read")
+{
+	for (std::size_t i = 0; i < Settings::HOUSE_RULES.size(); ++i) {
+		CHECK(Settings::Parse("sHouses = " + std::string{ Settings::HOUSE_RULES[i] }).houses == static_cast<Protocol::HouseRule>(i));
+	}
+	CHECK(Settings::Parse("sHouseDefault = owner").houseDefault == Protocol::HouseRule::kOwner);
+	CHECK(Settings::Parse("sHouseDefault = chosen").houseDefault == Protocol::HouseRule::kEveryone);
+	CHECK(Settings::Parse("sHouses = nobody").houses == Protocol::HouseRule::kSession);
+	for (const std::string_view key : { "sHouses", "sHouseDefault" }) {
+		for (const auto& option : MenuRows::Options(*MenuRows::Find(key))) {
+			CHECK(MenuRows::Value(key, Settings::Parse(std::string{ key } + " = " + option.value)) == option.value);
+		}
+	}
 }

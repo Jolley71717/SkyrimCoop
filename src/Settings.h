@@ -27,6 +27,9 @@ namespace Settings
 	// sDifficulty's names, in the game's own order (0 to 5).
 	inline constexpr std::array<std::string_view, Protocol::Rules::MAX_DIFFICULTY + 1> DIFFICULTIES{ "novice", "apprentice", "adept", "expert", "master", "legendary" };
 
+	// sHouses's names, in Protocol::HouseRule's order; sHouseDefault has the second and the last.
+	inline constexpr std::array<std::string_view, Protocol::HOUSE_RULES> HOUSE_RULES{ "session", "everyone", "chosen", "owner" };
+
 	struct Values
 	{
 		// Name shown to the other players: "character" (the character's name), empty (the Steam name) or any name.
@@ -93,6 +96,10 @@ namespace Settings
 		// they are behind the players' average (0: off), and percent of the others' combat skill XP each player gets too (0: off).
 		std::uint8_t catchUpXp = Protocol::SessionRules{}.catchUpXp;
 		std::uint8_t shareCombatXp = Protocol::SessionRules{}.shareCombatXp;
+		// When hosting: who may use the chests of a house whose owner set nothing. Everyone, or the owner alone (kOwner).
+		Protocol::HouseRule houseDefault = Protocol::HouseRule::kEveryone;
+		// Who may use the chests of our own houses (common/HouseBook.h).
+		Protocol::HouseRule houses = Protocol::HouseRule::kSession;
 		// The key that asks every other player in the session to come to ours (src/game/BringRules.h): a keyboard scan
 		// code, F8 unless set; 0: none (the menu's row still asks).
 		std::uint32_t bringKey = 0x42;
@@ -300,6 +307,20 @@ namespace Settings
 				values.shareCombatXp = static_cast<std::uint8_t>(number);
 			} else {
 				note("iShareCombatXp = " + *percent + " is not 0 to " + std::to_string(Protocol::MAX_SHARE_COMBAT_XP) + "; it is " + std::to_string(values.shareCombatXp));
+			}
+		}
+		if (const auto rule = IniFile::GetValue(a_text, "sHouseDefault")) {
+			if (*rule == "everyone" || *rule == "owner") {
+				values.houseDefault = *rule == "owner" ? Protocol::HouseRule::kOwner : Protocol::HouseRule::kEveryone;
+			} else {
+				note("sHouseDefault = " + *rule + " is not everyone or owner; it is everyone");
+			}
+		}
+		if (const auto rule = IniFile::GetValue(a_text, "sHouses")) {
+			if (const auto it = std::ranges::find(HOUSE_RULES, *rule); it != HOUSE_RULES.end()) {
+				values.houses = static_cast<Protocol::HouseRule>(it - HOUSE_RULES.begin());
+			} else {
+				note("sHouses = " + *rule + " is not session, everyone, chosen or owner; it is session");
 			}
 		}
 

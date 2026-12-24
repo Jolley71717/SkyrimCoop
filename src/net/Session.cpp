@@ -49,6 +49,7 @@
 #include "game/Downed.h"
 #include "game/GameThread.h"
 #include "game/HostRules.h"
+#include "game/Houses.h"
 #include "game/Duels.h"
 #include "game/OutOfSight.h"
 #include "game/Pairs.h"
@@ -166,6 +167,7 @@ namespace Session
 		std::map<std::uint32_t, std::string> names;  // the other players, by number; on the screen only
 		std::optional<Protocol::Rules>       saidRules;  // hosting: our settings as the server last heard them
 		std::vector<Protocol::HostInfo::Ban> bans;  // hosting: the server's list (kHostInfo)
+		std::optional<Protocol::HouseRule>   saidHouses;  // hosting: who may use the chests of an owner who set nothing, as the server last heard it
 		std::optional<bool>                  saidAsk;   // hosting: whether we want to be asked, as the server last heard it
 		std::optional<bool>                  askOverride;  // the developer channel's word in place of the setting, until this session ends
 		std::vector<Request>                 requests;  // hosting: who waits for our answer (kJoinRequests)
@@ -283,6 +285,8 @@ namespace Session
 			waiting = false;
 			saidRules.reset();
 			saidAsk.reset();
+			saidHouses.reset();
+			Houses::Joined();
 			othersApart.clear();
 			door = {};
 			playerId = 0;
@@ -826,6 +830,11 @@ namespace Session
 			case Protocol::MessageType::kRules:
 				if (const auto msg = Protocol::DecodeRules(a_data)) {
 					HostRules::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kHouseRights:
+				if (const auto msg = Protocol::DecodeHouseRights(a_data)) {
+					Houses::Heard(*msg);
 				}
 				break;
 			case Protocol::MessageType::kDuelNews:
@@ -1390,6 +1399,10 @@ namespace Session
 					saidRules = rules;
 					Send(Protocol::Encode(rules), true);
 				}
+				if (const auto rule = Config::Get().houseDefault; rule != saidHouses) {
+					saidHouses = rule;
+					Send(Protocol::Encode(Protocol::HouseDefault{ rule }), true);
+				}
 				if (const auto ask = askOverride.value_or(Config::Get().askBeforeJoin); ask != saidAsk) {
 					saidAsk = ask;
 					Send(Protocol::Encode(Protocol::JoinRule{ ask }), true);
@@ -1399,6 +1412,9 @@ namespace Session
 
 		void SendOurs(Clock::time_point a_now)
 		{
+			if (const auto claim = Houses::News(Config::Get().houses)) {
+				Send(Protocol::Encode(*claim), true);
+			}
 			if (a_now >= nextState) {
 				// From the time the last was due, not when the tick came (about every 16 ms): 20 a second, not 15. One
 				// that fell far behind (a stall) starts over from now rather than sending a burst.
@@ -1544,6 +1560,7 @@ namespace Session
 			NewGame::Clear();  // the waiting room forgotten; an opening goes on
 			Chat::Clear();  // its lines and who is muted are kept for the same session
 			HostRules::Clear();
+			Houses::Clear();
 			SharedRolls::Busy(false);
 			Reset();
 			askOverride.reset();
@@ -1652,6 +1669,7 @@ namespace Session
 			.maxPlayers = config.maxPlayers,
 			.password = config.password,
 			.rules = { config.catchUpXp, config.shareCombatXp },
+			.houses = config.houseDefault,
 			.udpLoopbackOnly = steam || hostHere,  // friends come through Steam; the port takes only this game's own connection
 			.hostIdentity = Identity::Get(),
 			.hostToken = hostToken,

@@ -653,6 +653,28 @@ TEST("menu: a very long list of mods is cut, and says how many are left")
 	CHECK(view.rows[MenuModel::MODS_LISTED].label == "And 100 more");
 }
 
+TEST("menu: a friend's page lets them at our houses' chests only while those are for friends we choose")
+{
+	auto world = Playing();
+	world.role = Role::kFriend;
+	world.welcomed = true;
+	world.others = { { 3, "Lydia" } };
+	for (const auto rule : { Protocol::HouseRule::kSession, Protocol::HouseRule::kEveryone, Protocol::HouseRule::kChosen, Protocol::HouseRule::kOwner }) {
+		Model model;
+		model.Open();
+		world.settings.houses = rule;
+		CHECK(!Select(model, world, "players"));
+		CHECK(!Select(model, world, "player:3"));
+		CHECK((RowOf(model.Show(world), "housefriend") != nullptr) == (rule == Protocol::HouseRule::kChosen));
+		if (rule == Protocol::HouseRule::kChosen) {
+			const auto command = Select(model, world, "housefriend");
+			REQUIRE(command);
+			CHECK(command->kind == Command::Kind::kHouseFriend);
+			CHECK(command->id == 3);
+		}
+	}
+}
+
 TEST("menu: a duel is asked for, answered and stopped, by a friend too, and only when the host allows them")
 {
 	Model model;
@@ -1386,7 +1408,7 @@ TEST("menu: every row of every page is known to end something or not to")
 {
 	// The rows a double click may land on. One that ends something, or sends somebody away, goes in Model::Ends instead.
 	const std::set<std::string> others{ "host", "together", "friends", "address", "room", "bring", "invite", "duelasked", "players", "requests", "chat", "mods",
-		"settings", "about", "close", "rest", "rest_yes", "rest_too", "hours:", "back", "friend:", "again", "say", "report", "player:", "bans", "mute", "duel:yes",
+		"settings", "about", "close", "rest", "rest_yes", "rest_too", "hours:", "back", "friend:", "again", "say", "report", "player:", "bans", "mute", "housefriend", "duel:yes",
 		"duel:ask", "request:", "letin", "mods:", "mod:", "mod:more", "member:", "start", "ready", "begin", "option:", "type", "set:" };
 	const auto root = SourceTree::Root();
 	REQUIRE(root);

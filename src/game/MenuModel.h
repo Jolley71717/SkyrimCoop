@@ -44,6 +44,7 @@ namespace MenuModel
 		std::string                                name;
 		std::shared_ptr<const ModDiff::Difference> mods;
 		bool                                       muted = false;  // what they type is not shown here
+		bool                                       houseFriend = false;  // chosen for the chests of our player's houses
 	};
 
 	struct Ban
@@ -153,6 +154,7 @@ namespace MenuModel
 			kReport,  // write a bug report (BugReport.h)
 			kSay,    // value: a line for the chat; close: the chat was opened for it alone, and is done
 			kMute,   // id: the player; or no longer
+			kHouseFriend,  // id: the player; or no longer
 			kClose,
 			kTogether,       // host from the main menu and open the waiting room of a new game together
 			kReady,          // value "true" or "false": our player is ready in the waiting room, or no longer
@@ -979,6 +981,9 @@ namespace MenuModel
 			if (a_id == "mute") {
 				return Command{ .kind = Command::Kind::kMute, .id = pages.back().player };
 			}
+			if (a_id == "housefriend") {
+				return Command{ .kind = Command::Kind::kHouseFriend, .id = pages.back().player };
+			}
 			if (a_id == "kick" || a_id == "ban") {
 				const auto id = pages.back().player;
 				Go(Page::kSure, a_id == "kick" ? "kick" : "ban", 1);  // on "no"
@@ -1251,6 +1256,9 @@ namespace MenuModel
 			case Page::kPlayer:
 				if (const auto who = std::ranges::find(a_world.others, at.player, &Player::id); who != a_world.others.end()) {
 					add("mute", "players.muted", "players.mute.what").value = Text::Get(who->muted ? "value.on" : "value.off");
+					if (a_world.settings.houses == Protocol::HouseRule::kChosen) {
+						add("housefriend", "players.house", "players.house.what").value = Text::Get(who->houseFriend ? "value.on" : "value.off");
+					}
 					if (a_world.duelWith == at.player) {
 						add("duel:stop", "menu.duel.stop", "menu.duel.stop.what");
 					} else if (a_world.duelAsks == at.player) {
