@@ -156,6 +156,7 @@ dev console player.setav health 5000 -- set-up: a brawl in an inn does our playe
 bot foe --radius 60 --do '1:race:13746;14:hit:13486:1;24:race:CDD84' --seconds 45
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed .*face own' 18
 dev console 00013486.addfac 0001BCC0 1 -- set-up: a bandit now, so an enemy of the players: only such a one turns on a friend who strikes
+dev console 00013486.setav health 3000 -- set-up: he outlives the inn, where nobody likes a bandit
 dev console 00013486.startcombat player
 expect engine 00013486 combat == 1 10
 wait until bot:foe 'do hit' 20 -- the friend strikes them
