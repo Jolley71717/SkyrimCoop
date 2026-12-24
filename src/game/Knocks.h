@@ -47,8 +47,9 @@ namespace Knocks
 	void Release(RE::Actor* a_actor);
 
 	// The kill a friend's kill move ends in was held on this copy: it is laid down, and stays down until its runner says it
-	// died, or shows it alive (KnockRules::MoveHold). Any thread; done by the next Frame.
-	void StayDown(RE::FormID a_copy);
+	// died, or shows it alive (KnockRules::MoveHold). Any thread; done by the next Frame. a_ourAttacker: of a kill move of ours, laid
+	// down once they are out of it (PairRules::LaysNow).
+	void StayDown(RE::FormID a_copy, RE::Actor* a_ourAttacker = nullptr);
 	// Whether this copy lies so now (the game's main thread).
 	[[nodiscard]] bool LaidByMove(RE::FormID a_copy);
 

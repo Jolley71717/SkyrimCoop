@@ -285,6 +285,8 @@ namespace NpcSync
 			bool            inSave = false;  // written dead into a save: up again next frame
 		};
 		std::map<Key, Stood> stood;  // the actors here that show those
+		constexpr std::size_t          MAX_STOOD_IDS = 512;
+		PeaceRules::IdSet<MAX_STOOD_IDS> stoodIds;  // ... for the hooks on any thread (NoteStood)
 		std::vector<Key>                 deathsSaid;      // said since Bodies last took them (TakeDeathsSaid)
 		auto&                            deadHere = theDead.here;     // the session's dead killed here, since the world loaded
 		NpcRules::StoppedClock           stoppedClock;    // how long a menu has had our world stand still
@@ -2448,8 +2450,22 @@ namespace NpcSync
 			       (theirUps.contains(a_key) && !a_placed && !a_key.IsSpawn() && !stood.contains(a_key) && !a_actor->IsDead() && !Reanimated(a_actor));
 		}
 
+		// At each change of `stood`.
+		void NoteStood()
+		{
+			std::vector<std::uint32_t> ids;
+			for (const auto& [key, one] : stood) {
+				if (!one.unseen) {
+					ids.push_back(one.id);
+				}
+			}
+			std::ranges::sort(ids);
+			static_cast<void>(stoodIds.Assign(ids));  // (the rest: a kill move's kill on it is held all the same, KillHook)
+		}
+
 		void KeepBodiesUnseen()
 		{
+			NoteStood();
 			std::set<std::uint32_t> ids;
 			for (const auto& [key, one] : stood) {
 				if (one.unseen) {
@@ -2492,6 +2508,7 @@ namespace NpcSync
 				a_actor->GetActorRuntimeData().boolBits.set(RE::Actor::BOOL_BITS::kSetOnDeath);  // engine-direct: no call sets it but the end of a dying, which tells of the death, +6A1170
 			}
 			stood[a_key] = { .handle = a_actor->GetHandle(), .id = a_actor->GetFormID(), .placed = a_placed };
+			NoteStood();
 			logs::info("NPCs: {}, which player {}'s spell raised, stands here (our {:08X})", KeyText(a_key), theirUps[a_key].player, a_actor->GetFormID());
 		}
 
@@ -3459,8 +3476,10 @@ namespace NpcSync
 							(void)held.Script(a_this->GetFormID(), false, false);  // its runner hears of a death that names nobody
 						}
 					}
-					if (PairRules::StaysDown(move) || (raised && ourMove && !friends)) {
+					if (PairRules::StaysDown(move)) {
 						Knocks::StayDown(a_this->GetFormID());  // this kill is what would have dropped it
+					} else if (raised && ourMove && !friends) {
+						Knocks::StayDown(a_this->GetFormID(), a_attacker ? a_attacker : player);  // ... once they are out of the move
 					}
 					const auto n = deathsHeld.fetch_add(1);
 					if (refusedHere) {
@@ -4198,7 +4217,7 @@ namespace NpcSync
 			}
 		}
 		// One of our own whose place we left lies there: no cell of ours, and no save, keeps it up. It stands again as it loads.
-		std::erase_if(stood, [](const auto& a_one) {
+		const auto fewer = std::erase_if(stood, [](const auto& a_one) {
 			const auto actor = a_one.second.placed || a_one.second.unseen ? nullptr : ActorOfStood(a_one.second);
 			if (!actor || actor->Is3DLoaded()) {
 				return false;
@@ -4208,6 +4227,9 @@ namespace NpcSync
 			}
 			return true;
 		});
+		if (fewer != 0) {
+			NoteStood();
+		}
 		TendOurUps(a_send, now);  // before their health is asked of, below
 		const auto friends = RemotePlayers::FriendStates();
 		const auto stopped = stoppedClock.See(Party::Stopped(), now);
@@ -5636,6 +5658,12 @@ namespace NpcSync
 	bool OthersCopy(const RE::Actor* a_actor)
 	{
 		return a_actor && othersCopyIds.Contains(a_actor->GetFormID());
+	}
+
+	bool RaisedElsewhere(const RE::Actor* a_actor)
+	{
+		const auto state = a_actor ? a_actor->AsActorState() : nullptr;
+		return state && state->IsReanimated() && stoodIds.Contains(a_actor->GetFormID());
 	}
 
 	std::vector<std::pair<Protocol::NpcKey, RE::NiPointer<RE::Actor>>> CopyActors()
