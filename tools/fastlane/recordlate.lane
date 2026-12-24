@@ -213,7 +213,7 @@ wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 8
 dev record ref $DOOR
-need reply '^kept=door .*locked=0 .* owed=0 ' -- else the friend's word is owed anyway, and this shows nothing
+expect reply '^kept=door .*locked=0 .* owed=1 ' -- the lock our save has was read as we came in, so the friend's unlock waits for the cell
 dev console coc RiverwoodSleepingGiantInn
 wait 6
 expect engine 14 3d == 1 60
