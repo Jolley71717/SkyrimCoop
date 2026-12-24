@@ -4,7 +4,7 @@ SkyrimCoop is for playing Skyrim Special Edition through with a few friends: one
 
 [ROADMAP.md](ROADMAP.md) says what is released, what comes next and what is wanted. This page is the feature plan. For each feature it says what players get, how it is meant to be built, what the Fallout 4 sister mod ([F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer)) already does, and in which release it is meant to arrive. It is a draft for the maintainer to review: nothing here is a promise or a date. [PLAN.md](PLAN.md) has the phases and what each must prove; [DESIGN.md](DESIGN.md) has the decisions made so far.
 
-**Where it is today.** The newest version is 0.4.2; [ROADMAP.md](ROADMAP.md) says what is in it. Much of this page is written in the plugin by now and checked by unit tests: movement, actions, faces, riding, furniture, projectiles, NPCs and their fights, doors, quests, conversations, loot, drops, traps, the clock and weather, map markers, fast travel together. Little of it has been seen in a running game. [DESIGN.md](DESIGN.md) says of each part what is written and what has been tested; the *How* lines below are the plan as it was drafted before most of it was written, so where the two differ, DESIGN.md is right.
+**Where it is today.** The newest version is 0.4.3; [ROADMAP.md](ROADMAP.md) says what is in it. Much of this page is written in the plugin by now and checked by unit tests: movement, actions, faces, riding, furniture, projectiles, NPCs and their fights, doors, quests, conversations, loot, drops, traps, the clock and weather, map markers, fast travel together. Little of it has been seen in a running game. [DESIGN.md](DESIGN.md) says of each part what is written and what has been tested; the *How* lines below are the plan as it was drafted before most of it was written, so where the two differ, DESIGN.md is right.
 
 ## How to read this page
 
@@ -375,9 +375,9 @@ Friends get a short notice when you have a bounty, when it is gone, and when you
 
 *How:* Skyrim's menus are Flash files in ActionScript 2, built from source by the workflows; no compiled file is committed.
 
-**Friends on the map, compass and pings.** Friends show on the world map, the local map and the compass in their colour, with their name. A key pings a spot, an enemy or an item for everyone.
+**Friends on the map, compass and pings.** Friends show on the world map, the local map and the compass in their colour, with their name. A key pings a spot, an enemy or an item for everyone: a tap for "look here", two for "enemy here", a hold for "going here". An arrow by a friend's marker on the compass says they are above or below.
 
-*How:* the sister mod's map marks, compass and ping, carried as rules; Skyrim's map and compass are their own menus. The pings, and each other's own marker on the map (shared unless its owner turns that off), are written and not run in a game yet ([DESIGN.md](DESIGN.md#pings-and-shared-waypoints)).
+*How:* the sister mod's map marks, compass and ping, carried as rules; Skyrim's map and compass are their own menus. The pings and the arrow were seen in a game with scripted friends; each other's own marker on the map (shared unless its owner turns that off) was tried in a game with a scripted friend, but setting it by hand on the map wasn't ([DESIGN.md](DESIGN.md#pings-and-shared-waypoints)).
 
 **Text chat.** Type to everyone in the session, see who said what for a while, look back over the last lines, and mute somebody for yourself.
 
@@ -393,7 +393,7 @@ Friends get a short notice when you have a bounty, when it is gone, and when you
 
 **Logs and bug reports.** The mod's log names players as "player N" and masks addresses, so it can be attached to a public bug report. The menu's About page writes a bug report: one text file to attach to a GitHub issue, with the mod's logs, its crash and hang reports, a crash logger's newest crash log, SKSE's log, the load order and the game's and SKSE's versions, with Windows user and PC names, user folders, Steam names and ids and IP addresses taken out. A crash logger's log is left out while the player's own Steam name is not known (Steam off or not answering), and the report says so. The mod writes one on its own at the next start after a crash, and right after a hang it saw. For a game that will not start, `SkyrimCoop-report.ps1` (in the download) writes the same file from what is on disk, without a crash logger's log.
 
-*How:* carried and tested over every log line. The bug report, its scrub and the crash and hang watches are the sister mod's (`ReportScrub`, `ReportBundle`, `CrashWatch`, `HangWatch`), with Skyrim's folders, Crash Logger SSE and Trainwreck, `skse64.log` and `plugins.txt`; the dev channel's `report` writes one for the rig. Unit-tested; not yet seen in a game.
+*How:* carried and tested over every log line. The bug report, its scrub and the crash and hang watches are the sister mod's (`ReportScrub`, `ReportBundle`, `CrashWatch`, `HangWatch`), with Skyrim's folders, Crash Logger SSE and Trainwreck, `skse64.log` and `plugins.txt`; the dev channel's `report` writes one for the rig. After a crash or a freeze the HUD says so for some twenty seconds: the game gives every message three, so it is said again as the last one fades (`NoticeRules`), until the player opens the menu's About page or leaves for the main menu. Unit-tested; not yet seen in a game.
 
 ## 7. The feature chart
 
@@ -506,7 +506,7 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 | The opening and alternate starts | partial | v0.1 | M | The sister mod's alternate-start support is untried. |
 | The menu in the game | shipped | v0.2 | L | ActionScript 2 from source. |
 | Friends on the map and compass | shipped | v0.2 | M | |
-| Pings | shipped | v0.2 | S | Written, with shared map waypoints; not run in a game yet. |
+| Pings | shipped | v0.2 | S | Three kinds since 0.4.3, seen in a game with scripted friends. Shared map waypoints were tried with a scripted friend, not set by hand yet. |
 | Text chat | no | later | S | Written, not run in a game yet. |
 | Voice chat | shipped | later | M | |
 | Languages | shipped | v0.1 | S | Texts carried; fonts to check. |

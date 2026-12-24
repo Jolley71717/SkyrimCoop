@@ -436,11 +436,22 @@ TEST("text: the messages about a report and about a new game name the menu's own
 	REQUIRE(root);
 	for (const auto language : LANGUAGES) {
 		Text::Use(std::string{ language }, Text::Parse(SourceTree::Read(*root / "dist" / "lang" / (std::string{ language } + ".txt"))));
-		for (const auto key : { "report.written", "report.after_problem" }) {
-			const auto text = Text::Format(key, { { "file", "SkyrimCoop-report-2026-12-24_12-00-00.txt" } });
-			CHECK(text.find("SkyrimCoop-report-2026-12-24_12-00-00.txt") != std::string::npos);
-			CHECK(text.find(Text::Get("menu.about")) != std::string::npos);
-			CHECK(text.rfind("SkyrimCoop") > text.find(".txt"));  // our menu, not the game's own
+		const auto written = Text::Format("report.written", { { "file", "SkyrimCoop-report-2026-12-24_12-00-00.txt" } });
+		CHECK(written.find("SkyrimCoop-report-2026-12-24_12-00-00.txt") != std::string::npos);
+		CHECK(written.find(Text::Get("menu.about")) != std::string::npos);
+		CHECK(written.rfind("SkyrimCoop") > written.find(".txt"));  // our menu, not the game's own
+		// The one after a crash is read at a glance: short enough to stay large (113 signs were tiny in the game), its file
+		// named on the About page.
+		const auto crash = Text::Format("report.after_problem", { { "key", " (F1)" } });
+		CHECK(crash.find(Text::Get("menu.about")) != std::string::npos);
+		CHECK(crash.find("SkyrimCoop") != std::string::npos && crash.find(" (F1)") != std::string::npos);
+		int signs = 0;
+		for (const char c : crash) {
+			const auto byte = static_cast<unsigned char>(c);
+			signs += byte < 0x80 || (byte >= 0xC0 && byte < 0xE3) ? 1 : byte >= 0xE3 ? 2 : 0;
+		}
+		if (signs > 78) {
+			Test::Fail(__FILE__, __LINE__, std::format("dist/lang/{}.txt: report.after_problem is {} signs wide", language, signs));
 		}
 		CHECK(Text::Get("menu.report_written").find("Documents/My Games/Skyrim Special Edition/SKSE") != std::string::npos);
 		CHECK(Text::Get("room.not_at_menu").find(Text::Get("menu.begin")) != std::string::npos);

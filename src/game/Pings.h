@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/PingGestures.h"
 
 #include <cstdint>
 #include <functional>
@@ -23,6 +24,8 @@ namespace Pings
 	// Each frame in the session.
 	void Frame(const SendFn& a_send);
 	void Heard(const Protocol::Ping& a_ping);
+	// What a friend's last ping means, or that it is gone; or that the server passes such words on.
+	void Heard(const Protocol::PingWord& a_word);
 	void Heard(const Protocol::Waypoint& a_point);
 	// A player left: their ping and their waypoint go with them.
 	void Left(std::uint32_t a_playerId);
@@ -34,14 +37,15 @@ namespace Pings
 	{
 		std::uint32_t player = 0;
 		bool          waypoint = false;
-		std::string   name;
+		std::string   name;  // whose; a ping's says what it means, and of what
+		PingGestures::Reading reading = PingGestures::Reading::kLook;  // a ping's
 		std::uint32_t cell = 0;
 		std::uint32_t worldspace = 0;
 		float         x = 0, y = 0, z = 0;
 	};
 	[[nodiscard]] std::vector<Mark> Marks();
 
-	// Developer channel `pings [press | mark <x> <y> <z> | unmark]`: the counts, the marks and our own marker as the game
+	// Developer channel `pings [press [twice|hold] | mark <x> <y> <z> | unmark]`: the counts, the marks and our own marker as the game
 	// has it; press is the key; mark places or moves our own marker by the game's own function, unmark takes it off.
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

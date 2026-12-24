@@ -61,6 +61,9 @@ namespace BugReport
 	// The last Write's result (none yet: nothing), for the menu's About page. Any thread.
 	[[nodiscard]] std::optional<Result> Last();
 
+	// Main thread: the player looks at the menu's page of the reports. What the HUD repeats of a crash ends with it.
+	void Seen();
+
 	// The game's data is loaded (SKSE's kDataLoaded).
 	void OnDataReady();
 

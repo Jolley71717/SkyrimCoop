@@ -6,7 +6,7 @@ F1 (`iKeyMenu`) opens the mod's menu, in the game or on the main menu. It follow
 
 | Page | What it does |
 | --- | --- |
-| First page | Host a game, join a friend, join by address, settings. At the main menu: start a new game with friends (it hosts and opens the waiting room). In a session: bring friends to me (asks every other player to come, as the bring key does; not tried in a game yet), invite friends, stop hosting or leave, who is there, and a friend's ping to the host. While a lost session is tried again: stop trying. |
+| First page | Host a game, join a friend, join by address, settings. At the main menu: start a new game with friends (it hosts and opens the waiting room). In a session: bring friends to me (asks every other player to come, as the bring key does; not tried in a game yet), invite friends, stop hosting or leave, who is there, a friend's ping to the host, and what the ping key says by a tap, two taps and a hold. While a lost session is tried again: stop trying. |
 | Join a friend | The Steam friends who are hosting now. |
 | Stop hosting | Asks first, only when friends are in the game. |
 | Waiting room | A new game together ([DESIGN.md](DESIGN.md), "Start new with friends"): who is in it and who is ready; the host starts once every friend is ready, a friend says ready or not. A friend reaches it from the first page while it is open, and once it has started, at the main menu, to begin a new game of their own. |

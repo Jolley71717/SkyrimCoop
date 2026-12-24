@@ -77,18 +77,18 @@ mp_spot() { grep -oE 'player [0-9]+ (x=-?[0-9]+( pinned)?|at=\(-?[0-9]+,-?[0-9]+
 mp_frames() { field frames "$1"; }
 # mp_expect_x <watcher "x y z"> <friend "x y z"> <yaw deg> <span deg> <width>: where the compass draws the friend
 # (MarkerRules: Bearing = atan2(dx, dy), relative = wrap(bearing - yaw), x = relative / half * halfWidth, pinned at an
-# end past half; halfWidth = width / 2 - 6, the marker's half size)
+# end past half; halfWidth = width / 2)
 mp_expect_x() {
 	awk -v a="$1" -v b="$2" -v yaw="$3" -v span="$4" -v w="$5" 'BEGIN {
 		split(a, p, " "); split(b, q, " "); pi = atan2(0, -1)
 		r = atan2(q[1] - p[1], q[2] - p[2]) - yaw * pi / 180
 		while (r > pi) r -= 2 * pi; while (r <= -pi) r += 2 * pi
-		half = span / 2 * pi / 180; hw = w / 2 - 6
+		half = span / 2 * pi / 180; hw = w / 2
 		if (r > half) r = half; if (r < -half) r = -half
 		printf "%.0f\n", r / half * hw }'
 }
 # mp_slack <span deg> <width>: MAPS_COMPASS_DEG as compass units
-mp_slack() { awk -v span="$1" -v w="$2" -v d="$MAPS_COMPASS_DEG" 'BEGIN { printf "%.0f\n", d / (span / 2) * (w / 2 - 6) }'; }
+mp_slack() { awk -v span="$1" -v w="$2" -v d="$MAPS_COMPASS_DEG" 'BEGIN { printf "%.0f\n", d / (span / 2) * w / 2 }'; }
 
 # ---- the checks (each reads both games through dc) ----------------------------------------------------------------
 
@@ -307,10 +307,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "spot: local off" "$(mp_spot 'local frames=3 local map camera=yes player 2 off')" "player 2 off"
 	# looking east (yaw 90): a friend due north is a quarter turn left, the compass's left end; due east, its middle
 	t "expect: ahead is the middle" "$(mp_expect_x '0 0 0' '900 0 0' 90 180 600)" 0
-	t "expect: a quarter turn left is the left end" "$(mp_expect_x '0 0 0' '0 900 0' 90 180 600)" -294
-	t "expect: half a quarter right" "$(mp_expect_x '0 0 0' '900 -900 0' 90 180 600)" 147
-	t "expect: behind is pinned at an end" "$(mp_expect_x '0 0 0' '-900 -10 0' 90 180 600 | tr -d -)" 294
-	t "slack: 12 degrees of 90 on 294 units" "$(mp_slack 180 600)" 39
+	t "expect: a quarter turn left is the left end" "$(mp_expect_x '0 0 0' '0 900 0' 90 180 600)" -300
+	t "expect: half a quarter right" "$(mp_expect_x '0 0 0' '900 -900 0' 90 180 600)" 150
+	t "expect: behind is pinned at an end" "$(mp_expect_x '0 0 0' '-900 -10 0' 90 180 600 | tr -d -)" 300
+	t "slack: 12 degrees of 90 on 300 units" "$(mp_slack 180 600)" 40
 	# the engine part (FriendMarkers::Command): the game's own compass handed the friend's marker
 	EN='hooks hud=1 map=1 friends=1 here=(cell 00000000 map 0000003C) span=180 | compass frames=120 compass object width=600 yaw=90 player 2 x=-147 engine | engine hooked=1 frames=130 added=40 refused=0 friends=2 targets=3 | names frames=40 HUD'
 	t "engine: the part" "$(field targets "$(mp_part "$EN" engine)")" 3

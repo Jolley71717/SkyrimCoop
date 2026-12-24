@@ -115,6 +115,7 @@ menu.stop_trying = 再接続をやめる
 menu.hosting = ホスト中です。
 menu.joined = フレンドのゲームに参加中です。
 menu.ping = 遅延：{ms}ミリ秒。
+menu.pings = 合図 {key}: 1回押すと「ここを見て」、2回で「敵がいる」、長押しで「そこへ行く」。
 menu.nobody = まだほかに誰もいません。
 menu.with = 一緒にプレイ中：{players}
 menu.keys = 矢印：移動    Enter：決定    Esc：戻る
@@ -211,7 +212,7 @@ set.bringkey.what = 他のすべてのプレイヤーに、あなたのところ
 set.chatkey = チャットキー
 set.chatkey.what = チャットを開いて、セッションの全員に文字を送るキーです。
 set.pingkey = 合図キー
-set.pingkey.what = 見ているものをフレンドに知らせるキーです。
+set.pingkey.what = 1回押す: ここを見て。2回押す: 敵がいる。長押し: そこへ行く。自分の合図に向けて押すと消えます。
 set.restkey = 同意キー
 set.restkey.what = フレンドが睡眠や待機を求めたときに同意するキーです。
 set.agreerest = 睡眠と待機に常に同意
@@ -270,7 +271,7 @@ notice.password_lost = 保存されたパスワードをこのPCで読み取れ�
 notice.no_answer = Steamからフレンドのゲームに入れませんでした。招待してもらうか、もう一度試してください。
 notice.no_menu = SkyrimCoopのメニューを読み込めませんでした。MODをもう一度インストールしてください。
 report.written = バグ報告を作成しました: {file}。場所: SkyrimCoopメニューの「このMODについて」。
-report.after_problem = ゲームが停止しました。報告: {file}。場所: SkyrimCoopメニューの「このMODについて」。
+report.after_problem = ゲームが停止しました。SkyrimCoopメニュー{key}の「このMODについて」へ。
 report.failed = SkyrimCoopのバグ報告を作成できませんでした。理由は SkyrimCoop.log を参照してください。
 
 crime.bounty = {player} に {n} ゴールドの懸賞金がかけられました（{place}）。
@@ -292,6 +293,10 @@ map.found = {player}が{place}を発見しました
 
 # --- Something a friend points out, and the marker they put on their own map (src/game/Pings.cpp) ---
 ping.you = 自分
+ping.look = {player}: {item}
+ping.loot = {player}: 戦利品、{item}
+ping.enemy = {player}: 敵がいる
+ping.going = {player}: ここへ行く
 ping.elsewhere = {player} が何かを指し示しましたが、あなたのいる場所ではありません。
 ping.too_far = 遠すぎて指し示せません。
 

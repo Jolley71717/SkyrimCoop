@@ -3,8 +3,8 @@
 #include "game/MarkerRules.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
-#include <string_view>
 
 // Each friend on our compass, the world map and the local map, and their name over their head (docs/DESIGN.md, "Friends
 // on the compass and the maps"). What is shown where is MarkerRules (game-free, tested); the friends' places are their
@@ -36,13 +36,15 @@ namespace FriendMarkers
 	[[nodiscard]] std::uint32_t     MapWorldOf(std::uint32_t a_worldId);
 	[[nodiscard]] MarkerRules::Here HereNow();
 
-	// Developer channel `markers`: what each menu drew last (the compass found and its width, the map's camera and the
-	// spot of each friend in its units, the names shown; the engine part: the game's own compass markers of friends added and
-	// how many markers the compass was handed), and `markers span <degrees>` sets how much of a turn the
-	// compass shows (the rig measures it).
-	[[nodiscard]] std::string Command(std::string_view a_args);
+	// Developer channel `markers`: what each menu drew last (the compass found, its width and the turn it shows (span=),
+	// whether what is drawn on it can be seen (shown=1, or 0 and why) and where each mark is on the screen (at=, "off" when
+	// outside it); the map's camera and the spot of each friend in its units; the names shown; the engine part: the game's
+	// own compass markers of friends added and how many markers the compass was handed).
+	[[nodiscard]] std::string Command();
 
 	// Whether the game's own compass showed this friend (by player id) last frame: its stand-in is loaded here, and our
 	// layer then draws no second mark for it (developer channel `describe`).
 	[[nodiscard]] bool EngineShows(std::uint32_t a_player);
+	// Whether our own mark of this friend was on it, to be seen. None: the HUD was never drawn.
+	[[nodiscard]] std::optional<bool> OursShows(std::uint32_t a_player);
 }

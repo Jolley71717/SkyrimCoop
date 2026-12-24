@@ -1542,6 +1542,8 @@ namespace MenuModel
 			}
 			if (!a_world.opening.empty()) {
 				body += "\n" + Text::Format("apart.still", { { "names", a_world.opening } });
+			} else if (!a_world.apart && a_world.settings.pingKey != 0) {
+				body += "\n" + Text::Format("menu.pings", { { "key", NameOfKey(a_world.settings.pingKey) } });
 			}
 			return body;
 		}
