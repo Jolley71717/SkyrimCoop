@@ -110,9 +110,9 @@ namespace RollRules
 		[[nodiscard]] std::size_t   RollCount() const { return rolls.size(); }
 
 		// a_key: the reference's name in every game (SharedRoll::StableKey). a_met: it was here with its cell before (Met); one that
-		// never was is rolled again as its cell first comes in, and is still in the same life. None when nothing is rolled for the
-		// session.
-		std::optional<Plan> For(std::uint32_t a_ref, std::uint64_t a_key, const ZoneHere& a_zone, const Settings& a_settings, bool a_met = true)
+		// never was is rolled again as its cell first comes in, and is still in the same life. a_dead: it still reads as dead here
+		// (the engine takes that off only after the list). None when nothing is rolled for the session.
+		std::optional<Plan> For(std::uint32_t a_ref, std::uint64_t a_key, const ZoneHere& a_zone, const Settings& a_settings, bool a_met = true, bool a_dead = false)
 		{
 			if (!On()) {
 				return std::nullopt;
@@ -121,8 +121,10 @@ namespace RollRules
 			if (const auto said = rolls.find(a_ref); said != rolls.end()) {
 				plan.life = said->second.life;
 				plan.pick = said->second.pick;
-				if (a_met && (said->second.flags & Protocol::kRollDead) != 0 && Lived(a_ref, plan.life)) {
-					++plan.life;  // it was met and died, and its cell brings it back: another life
+				if (a_met && (said->second.flags & Protocol::kRollDead) != 0 && (Lived(a_ref, plan.life) || (a_dead && !lived.contains(a_ref)))) {
+					// It was met and died, and its cell brings it back: another life. One killed before a load may not be in memory as
+					// the load ends (Dead, Stands), so nothing is known of its life here: that it lies dead here says it.
+					++plan.life;
 					plan.pick = 0;
 				}
 			}

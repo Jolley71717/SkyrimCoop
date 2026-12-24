@@ -7,11 +7,13 @@
 #include "SessionLevel.h"
 #include "Settings.h"
 #include "SharedRoll.h"
+#include "SourceTree.h"
 #include "game/HookTarget.h"
 #include "game/RollRules.h"
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <map>
 #include <optional>
@@ -429,6 +431,56 @@ TEST("shared rolls: one a loaded save already holds dead is another life at its 
 	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME)->life == 0);
 	book.Stands(GUARD + 1);  // the session never had it
 	CHECK(book.For(GUARD + 1, KeyOf(GUARD + 1), {}, GAME)->life == 0);
+}
+
+TEST("shared rolls: one killed here before a load, not in memory as the load ends, comes back as another life")
+{
+	const auto dead = RolledAs(GUARD, STRONG, 0, Protocol::kRollOurWay | Protocol::kRollDead);
+	auto       book = GameIn(SESSION, 24);
+	book.Rolled(GUARD, LIST_NPC, STRONG, 0);
+	book.Said(dead);
+	book.ForgetWorld();  // the load; it is not found here, so nothing says it stands (Stands)
+	const auto next = book.For(GUARD, KeyOf(GUARD), {}, GAME, true, true);
+	CHECK(next->life == 1);
+	CHECK(next->pick == 0);
+	// Never met here: the session's body, whatever it reads as. Alive in the save, met long ago: the session's body too.
+	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, false, true)->life == 0);
+	const auto body = book.For(GUARD, KeyOf(GUARD), {}, GAME, true, false);
+	CHECK(body->life == 0);
+	CHECK(body->pick == STRONG);
+	// One the session has alive goes on in its life.
+	auto lives = GameIn(SESSION, 24);
+	lives.Said(RolledAs(GUARD, STRONG, 0));
+	CHECK(lives.For(GUARD, KeyOf(GUARD), {}, GAME, true, true)->life == 0);
+}
+
+TEST("shared rolls: the life known here of a dead one counts before what it reads as")
+{
+	auto book = GameIn(SESSION, 24);
+	book.Rolled(GUARD, LIST_NPC, WEAK, 0);
+	book.Said(RolledAs(GUARD, STRONG, 1, Protocol::kRollOurWay | Protocol::kRollDead));  // it came back and died again elsewhere
+	const auto body = book.For(GUARD, KeyOf(GUARD), {}, GAME, true, true);
+	CHECK(body->life == 1);
+	CHECK(body->pick == STRONG);
+	book.Rolled(GUARD, LIST_NPC, STRONG, 1);
+	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, true, true)->life == 2);
+}
+
+// The game's side of it (src/game/SharedRolls.cpp), which runs only in the game: this reads it, it does not run it.
+TEST("shared rolls: an essential one that is only down does not read as dead as its list is asked")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/SharedRolls.cpp"));
+	std::erase_if(code, [](char a_c) { return std::isspace(static_cast<unsigned char>(a_c)) != 0; });
+	const auto actor = code.find("constautoactor=a_ref&&!loading&&sessionLevel!=0?a_ref->As<RE::Actor>():nullptr;");
+	const auto none = code.find("if(!key||!a_out){OwnRoll(a_list,a_ref,a_out);return;}", actor);
+	const auto dead = code.find("constbooldead=actor->IsDead();", none);  // IsDead(false) counts one that is down
+	const auto asks = code.find("plan=book.For(ref,*key,zone,settings,met,dead);", dead);
+	CHECK((actor != std::string::npos && none != std::string::npos && dead != std::string::npos && asks != std::string::npos));
+	auto book = GameIn(SESSION, 24);
+	book.Said(RolledAs(GUARD, STRONG, 0, Protocol::kRollOurWay | Protocol::kRollDead));
+	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, true, false)->life == 0);
 }
 
 TEST("shared rolls: a game hears when the session has one otherwise than it stands there")

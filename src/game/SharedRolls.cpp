@@ -187,10 +187,11 @@ namespace SharedRolls
 			const auto                     mine = (std::max<std::uint16_t>)(a_ref->GetCalcLevel(false), 1);
 			const auto                     process = actor->GetActorRuntimeData().currentProcess;
 			const bool                     met = RollRules::Met(actor->GetActorRuntimeData().lastSeenTime, process && process->InHighProcess());
+			const bool                     dead = actor->IsDead();  // not an essential one that is only down
 			std::optional<RollRules::Plan> plan;
 			{
 				std::lock_guard guard{ lock };
-				plan = book.For(ref, *key, zone, settings, met);
+				plan = book.For(ref, *key, zone, settings, met, dead);
 				if (plan && plan->newZone) {
 					zonesToSay.push_back({ zone.id, plan->zoneLevel });
 				}
