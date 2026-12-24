@@ -1,5 +1,5 @@
 {
- "release": "0.4.1",
+ "release": "0.4.2",
  "known_issues": [
   "A dead horse's or summon's body vanishes in the friend's game",
   "A friend's character may vanish after travelling together across the map",
@@ -16,9 +16,10 @@
   "The Helgen opening's weather can stay if the opening is cut short",
   "A horse made by a mod or the console stays when its rider leaves the session",
   "Skyrim can crash as it closes",
-  "A Pickpocket or Search prompt shows on a friend's character"
+  "A Pickpocket or Search prompt shows on a friend's character",
+  "The menu asks before removing or banning somebody, and ignores a double press"
  ],
- "updated": "2026-12-24T15:59:48+00:00",
+ "updated": "2026-12-24T17:23:57+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -900,7 +901,7 @@
    "id": "racemenu-body-changes-and-overlays-on-friends",
    "title": "RaceMenu body changes and overlays on friends",
    "kind": "feature",
-   "stage": 0,
+   "stage": 7,
    "note": "",
    "issue": 168,
    "milestone": "After 0.3.2",
@@ -1161,6 +1162,15 @@
    "issue": 74,
    "milestone": "0.2.0",
    "desc": "A co-op feature: Time and weather: the host's clock, timescale and sky followed in every game.\n\nThe work is in #21. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "the-menu-asks-before-removing-or-banning-somebody-and-ignore",
+   "title": "The menu asks before removing or banning somebody, and ignores a double press",
+   "kind": "bug",
+   "stage": 0,
+   "note": "",
+   "issue": 262,
+   "desc": "In the menu one press too many can do something you didn't mean. Seen in 0.4.2 and earlier:\n\n- **Remove** and **Ban** act at once, without asking first. (A ban can be taken back under Banned players.)\n- On **Join a friend**, a double click on a name, or Enter pressed twice, can start hosting a game instead.\n- A double click, or Enter pressed twice, on somebody who asks to join can let them in.\n- Enter pressed twice on **Banned players** lifts the first ban.\n\nUntil this is fixed, choose once and wait for the next page.\n\nPlanned: the menu asks \"Are you sure?\" before it removes or bans somebody, and a second press right after a page has opened does nothing on rows like these."
   },
   {
    "id": "the-mod-s-texts-in-14-languages",
