@@ -32,6 +32,7 @@ dev console load SkyrimCoopLaneMade -- that save, no other
 wait until game 'Load: done' 90
 wait until game 'our spawn $HORSE, let go of before, is no more: said gone' 20 -- the dead one's end
 wait until game 'our made NPC $HORSE .* is shared as our spawn' 20 -- and the living one said after it
+wait 2 -- our game lists it from its next look on, up to a quarter of a second later
 set BACK 'npcs $HORSE' 'local=($HORSE) '
 expect engine $BACK 3d == 1 10 -- drawn
 expect engine $BACK dead == 0 -- not dead (engine state)
