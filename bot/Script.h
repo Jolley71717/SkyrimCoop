@@ -84,6 +84,7 @@
 //   takedrops on|off       takes each item another player drops, and those they dropped since it joined that still lie there
 //   helpall on|off         helps up each player that says it is down
 //   door HEX open|close    opened or closed that door (kRefState)
+//   castat PROJECTILE SPELL [DEGREES UP]   sends a spell's ball or bolt the way it faces, level unless said (kShots)
 //   shoot PROJECTILE WEAPON AMMO [N [DEGREES UP]]   looses N arrows (1) the way it faces, 8.6 degrees up unless said (kShots)
 //   swing                  swings its weapon (the graph event attackStart)
 //   use HEX [ITEM:COUNT ...]   uses that mechanism (kActivate), lending those items as a player who holds them does
@@ -241,6 +242,7 @@ namespace BotScript
 		kHelpAll,
 		kDoor,
 		kShoot,
+		kCastAt,
 		kSwing,
 		kTrap,
 		kRollLevel,
@@ -884,6 +886,12 @@ namespace BotScript
 				(n >= 4 && (!Replay::detail::Number(a_words[4], a.count) || a.count == 0 || a.count > 16)) ||
 				(n == 5 && (!Float(a_words[5], a.value) || !(a.value >= -90.0f && a.value <= 90.0f)))) {
 				return bad("shoot PROJECTILE WEAPON AMMO [N [DEGREES UP]] (1 to 16, -90 to 90)");
+			}
+		} else if (verb == "castat") {
+			a.verb = Verb::kCastAt;
+			if ((n != 2 && n != 3) || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) ||
+				(n == 3 && (!Float(a_words[3], a.value) || !(a.value >= -90.0f && a.value <= 90.0f)))) {
+				return bad("castat PROJECTILE SPELL [DEGREES UP] (-90 to 90)");
 			}
 		} else if (verb == "healplayer") {
 			a.verb = Verb::kHealPlayer;

@@ -178,6 +178,7 @@ namespace
 		case V::kHealsBack:
 		case V::kDoor:
 		case V::kShoot:
+		case V::kCastAt:
 		case V::kSwing:
 		case V::kTrap:
 		case V::kRollLevel:
@@ -1098,6 +1099,24 @@ int main(int argc, char* argv[])
 			break;
 		case V::kDoor:
 			Net::Send(peer, Protocol::Encode(Protocol::RefState{ .refId = a_action.ref, .open = a_action.on ? Protocol::RefState::kYes : Protocol::RefState::kNo, .cell = a_action.item }), true);
+			break;
+		case V::kCastAt:
+			{
+				const float way = facing ? *facing : walker.heading;
+				Protocol::Shots shots;
+				shots.shots.push_back({ .player = playerId,
+					.sentMs = Protocol::SentMs(a_now),
+					.projectile = a_action.ref,
+					.spell = a_action.item,
+					.kind = Protocol::ShotKind::kMissile,
+					.source = 1,
+					.x = walker.at.x + 40.0f * std::sin(way),
+					.y = walker.at.y + 40.0f * std::cos(way),
+					.z = walker.at.z + 110.0f,
+					.pitch = -a_action.value * std::numbers::pi_v<float> / 180.0f,
+					.heading = way });
+				Net::Send(peer, Protocol::Encode(shots), true);
+			}
 			break;
 		case V::kShoot:
 			{
