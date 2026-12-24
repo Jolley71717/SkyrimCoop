@@ -27,6 +27,17 @@ namespace NoticeRules
 			text = std::move(a_text);
 			left = TIMES;
 			next = {};
+			said = false;
+		}
+		// The player knows (they opened the page of the reports): it is not said again. One not said yet is said once all the
+		// same.
+		void Seen() { left = left != 0 && !said ? 1 : 0; }
+		// They left the game they read it in: no repeats in the next one. One not said yet still waits for a game.
+		void Left()
+		{
+			if (said) {
+				left = 0;
+			}
 		}
 		// Each frame: what to put on the HUD now, if anything. a_readable: the HUD is on the screen and the game goes on; the
 		// message waits for that (after a crash it is due at the main menu), and what a menu hides does not count.
@@ -36,14 +47,17 @@ namespace NoticeRules
 				return std::nullopt;
 			}
 			--left;
+			said = true;
 			next = a_now + EVERY;
 			return text;
 		}
-		[[nodiscard]] int Left() const { return left; }
+		[[nodiscard]] int  ToSay() const { return left; }
+		[[nodiscard]] bool Said() const { return said; }
 
 	private:
 		std::string       text;
 		int               left = 0;
+		bool              said = false;
 		Clock::time_point next{};
 	};
 }

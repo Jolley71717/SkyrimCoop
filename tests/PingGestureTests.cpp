@@ -66,6 +66,11 @@ TEST("ping gestures: a hold is known at 400 ms while the key is down, once, and 
 
 	CHECK(key.Down(T0 + 5s) == None());  // a long frame: the release comes before a look at the clock
 	CHECK(key.Up(T0 + 5600ms) == Is(HOLD));
+	// Where the game says how long it was down, that decides.
+	(void)key.Down(T0 + 20s);
+	CHECK(key.Up(T0 + 21s, 100ms) == Is(TAP));
+	(void)key.Down(T0 + 30s);
+	CHECK(key.Up(T0 + 31s, 400ms) == Is(HOLD));
 }
 
 TEST("ping gestures: a second tap within 350 ms of the first is the upgrade, as it goes down; one after that is a tap")

@@ -63,6 +63,46 @@ namespace PingRules
 	// Our own pings, by the shared rules: one per MIN_GAP, a touch sooner makes none.
 	inline constexpr PingGestures::Rules OWN{ LIFETIME, MIN_GAP };
 
+	// What the game's event of the ping key says. It sends one as the key goes down, one each frame while it is down, with
+	// how long it has been (the frames' times added up), and one as it goes up, with the same number as the frame before.
+	struct Stroke
+	{
+		enum class What : std::uint8_t
+		{
+			kDown,
+			kStill,
+			kUp,
+			kLost,  // the window is not in front: the key belongs to another program, and its release may never come
+		};
+		What              what = What::kDown;
+		Clock::time_point at{};
+		Clock::duration   held{};
+		bool operator==(const Stroke&) const = default;
+	};
+
+	// A key let go before the next frame has 0 s in its last event, as in its first: only the value tells them apart.
+	[[nodiscard]] inline Stroke StrokeOf(bool a_pressed, float a_held, bool a_inFront, Clock::time_point a_at)
+	{
+		using What = Stroke::What;
+		const auto held = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(std::isfinite(a_held) ? std::clamp(a_held, 0.0f, 3600.0f) : 0.0f));
+		return { !a_inFront ? What::kLost : !a_pressed ? What::kUp : a_held > 0.0f ? What::kStill : What::kDown, a_at, held };
+	}
+
+	[[nodiscard]] inline std::optional<PingGestures::Touch> Feel(PingGestures::Key& a_key, const Stroke& a_stroke)
+	{
+		switch (a_stroke.what) {
+		case Stroke::What::kDown:
+			return a_key.Down(a_stroke.at);
+		case Stroke::What::kStill:
+			return a_key.Held(a_stroke.at);
+		case Stroke::What::kUp:
+			return a_key.Up(a_stroke.at, a_stroke.held);
+		default:
+			a_key.Cancel();
+			return std::nullopt;
+		}
+	}
+
 	// The word (Protocol::PingWord) that says a meaning; none for a plain ping, which needs no word.
 	[[nodiscard]] constexpr std::optional<std::uint8_t> WordOf(PingGestures::Meaning a_meaning)
 	{

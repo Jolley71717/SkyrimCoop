@@ -45,6 +45,8 @@ namespace BugReport
 		std::optional<std::chrono::steady_clock::time_point> dataReadyAt;
 		bool                                                 startupChecked = false;
 
+		NoticeRules::Repeated longer;  // the main thread's: a notice that is to stay
+
 		constexpr auto STEAM_WAIT = std::chrono::seconds{ 20 };
 
 		void Notify(std::string a_text, bool a_longer = false)
@@ -316,12 +318,13 @@ namespace BugReport
 		return last;
 	}
 
+	void Seen() { longer.Seen(); }
+
 	void Frame()
 	{
 		// What a write on another thread has to say, on the HUD (the main thread's).
 		std::optional<std::string>    say;
 		bool                          sayLonger = false;
-		static NoticeRules::Repeated  longer;  // the main thread's
 		{
 			std::scoped_lock l{ resultLock };
 			say.swap(notice);
@@ -332,14 +335,17 @@ namespace BugReport
 		} else if (say) {
 			RE::SendHUDMessage::ShowHUDMessage(say->c_str());
 		}
-		if (longer.Left() != 0) {
+		if (longer.ToSay() != 0) {
 			const auto ui = RE::UI::GetSingleton();
+			if (ui && ui->IsMenuOpen(RE::MainMenu::MENU_NAME)) {
+				longer.Left();
+			}
 			const bool readable = ui && LocalPlayer::InWorld() && !ui->GameIsPaused() && ui->IsMenuOpen(RE::HUDMenu::MENU_NAME) && !ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME);
-			const bool first = longer.Left() == NoticeRules::Repeated::TIMES;
+			const bool first = !longer.Said();
 			if (const auto text = longer.Next(std::chrono::steady_clock::now(), readable)) {
 				RE::SendHUDMessage::ShowHUDMessage(text->c_str(), nullptr, false);  // false: the same text again within 5 s
 				if (first) {
-					logs::info("Bug report: the HUD says so now, {} times", NoticeRules::Repeated::TIMES);
+					logs::info("Bug report: the HUD says so now, and {} times more unless the player looks at the reports", longer.ToSay());
 				}
 			}
 		}

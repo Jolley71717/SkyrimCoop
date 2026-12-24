@@ -316,7 +316,7 @@ namespace Text
 		{ "map.found", "{player} discovered {place}" },
 
 		// --- Something pointed out, and the marker a friend put on their own map (src/game/Pings.cpp): the name on our own
-		// ping, what each says ({player}: that name or a friend's, {item}: what they look at), a friend's ping somewhere else than where we are, and a press with nothing in reach under the crosshair ---
+		// ping, what each says ({player}: that name or a friend's, {item}: what they look at; no verb of theirs, as it is "You" too), a friend's ping somewhere else than where we are, and a press with nothing in reach under the crosshair ---
 		{ "ping.you", "You" },
 		{ "ping.look", "{player}: {item}" },
 		{ "ping.loot", "{player}: loot, {item}" },

@@ -327,6 +327,9 @@ namespace Menu
 			if (model.At() == MenuModel::Page::kChat) {
 				world.chat = Chat::Lines();
 			}
+			if (model.At() == MenuModel::Page::kAbout) {
+				BugReport::Seen();
+			}
 			world.pingMs = session.pingMs;
 			world.inWorld = LocalPlayer::InWorld();
 			world.steam = Config::Get().steam && Steam::Available();

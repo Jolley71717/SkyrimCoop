@@ -587,6 +587,50 @@ TEST("ping words: one is of the player's ping that is up, and of no other, and n
 	CHECK(board.Marks().at(2).meaning == Meaning::kLook);
 }
 
+TEST("ping key: the game's own held time tells a tap from a hold, however long a frame hangs; another window calls it off")
+{
+	using PingGestures::Meaning;
+	using PingGestures::Touch;
+	using PingRules::Stroke;
+	using PingRules::StrokeOf;
+	const std::optional<Touch> none, look{ Touch{} }, going{ Touch{ Meaning::kGoing, false } };
+	const auto                 feel = [](PingGestures::Key& a_key, bool a_pressed, float a_held, PingRules::Clock::time_point a_at, bool a_inFront = true) {
+		return PingRules::Feel(a_key, StrokeOf(a_pressed, a_held, a_inFront, a_at));
+	};
+	// Let go before the next frame: 0 s in both of its events.
+	CHECK(StrokeOf(true, 0.0f, true, START).what == Stroke::What::kDown);
+	CHECK(StrokeOf(false, 0.0f, true, START).what == Stroke::What::kUp);
+	CHECK(StrokeOf(true, 0.016f, true, START).what == Stroke::What::kStill);
+	{
+		PingGestures::Key key;
+		CHECK(feel(key, true, 0.0f, START) == none);
+		CHECK(feel(key, false, 0.0f, START + 900ms) == look);  // the frame hung for 0.9 s
+	}
+	{
+		PingGestures::Key key;
+		CHECK(feel(key, true, 0.0f, START) == none);
+		CHECK(feel(key, true, 0.2f, START + 200ms) == none);
+		CHECK(feel(key, true, 0.4f, START + 401ms) == going);
+		CHECK(feel(key, false, 0.4f, START + 420ms) == none);
+	}
+	{
+		PingGestures::Key key;
+		CHECK(feel(key, true, 0.0f, START) == none);
+		CHECK(feel(key, true, 0.3f, START + 300ms, false) == none);  // Alt+Tab
+		CHECK(feel(key, true, 0.5f, START + 500ms, false) == none);  // and the game runs on, the key down for all it knows
+		CHECK(feel(key, true, 0.6f, START + 600ms) == none);         // back
+		CHECK(feel(key, false, 0.6f, START + 620ms) == none);
+		CHECK(feel(key, true, 0.0f, START + 5s) == none);
+		CHECK(feel(key, false, 0.1f, START + 5100ms) == look);  // the next touch counts
+	}
+	{
+		PingGestures::Key key;  // the game stood still while another window was in front, and never said the key went up
+		CHECK(feel(key, true, 0.0f, START) == none);
+		CHECK(feel(key, true, 0.0f, START + 30s) == none);
+		CHECK(feel(key, false, 0.1f, START + 30100ms) == look);
+	}
+}
+
 TEST("pings: the crosshair is on a mark within the size of what it is on, near or far")
 {
 	const PingRules::Ray ray{ { 0, 0, 0 }, { 1, 0, 0 } };

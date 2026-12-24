@@ -31,7 +31,18 @@ dev hudtext
 wait 1
 dev hudtext
 expect reply 'The game crashed or froze' -- still there to read (the game in English)
-wait 12
+dev menu open
+wait 1
+dev menu press to:about
+dev menu press select -- the page of the reports: the player knows now
+expect reply 'page=about '
+wait 1
+dev menu close
+wait 5 -- the line that was up goes, and two more would have come
+dev hudtext
+wait 1
+dev hudtext
+expect reply '^n=[0-9]+(?!.*The game crashed or froze)' -- it is not said again
 expect report clean
 
 step menu

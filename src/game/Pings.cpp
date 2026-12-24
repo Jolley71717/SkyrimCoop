@@ -28,12 +28,7 @@ namespace Pings
 
 		constexpr int PICK_TRIES = 10;  // frames a press waits while the engine turns our ray away
 
-		// The ping key going down or up, and when.
-		struct Stroke
-		{
-			bool              down = false;
-			Clock::time_point at{};
-		};
+		using PingRules::Stroke;
 		std::mutex           strokeLock;
 		std::vector<Stroke>  strokes;  // under strokeLock: since the last frame
 		bool                 installed = false;
@@ -41,7 +36,7 @@ namespace Pings
 		std::uint32_t        us = 0;
 		bool                 wordsGo = false;  // the server passes on what a ping means (PingWord::kPassedOn)
 		PingGestures::Key    touches;
-		PingGestures::Own    own{ PingRules::OWN };
+		PingGestures::Own    ourPing{ PingRules::OWN };
 		PingRules::Board     board;
 		PingRules::Waypoints waypoints;
 		PingRules::Ours      ours;
@@ -49,15 +44,26 @@ namespace Pings
 		std::uint64_t        wordsSent = 0, wordsHeard = 0;
 		std::uint64_t        sent = 0, heard = 0, elsewhere = 0, tooFar = 0, turnedAway = 0, pointsSent = 0, pointsHeard = 0;
 
-		void Struck(bool a_down, Clock::time_point a_at)
+		void Struck(const Stroke& a_stroke)
 		{
 			const std::scoped_lock held{ strokeLock };
-			strokes.push_back({ a_down, a_at });
+			strokes.push_back(a_stroke);
 		}
 		std::vector<Stroke> TakeStrokes()
 		{
 			const std::scoped_lock held{ strokeLock };
 			return std::exchange(strokes, {});
+		}
+
+		// Whether the game's window has the keyboard. Out of it the engine reads no key and goes on saying that the last one is
+		// down (BSWin32KeyboardDevice::Process, AE +E127C0, SE ID 67472), where it runs on at all.
+		bool GameInFront()
+		{
+			DWORD pid = 0;
+			if (const auto window = ::GetForegroundWindow()) {
+				::GetWindowThreadProcessId(window, &pid);
+			}
+			return pid == ::GetCurrentProcessId();
 		}
 
 		class KeySink final : public RE::BSTEventSink<RE::InputEvent*>
@@ -71,8 +77,8 @@ namespace Pings
 						continue;
 					}
 					const auto button = event->AsButtonEvent();
-					if (button && button->GetIDCode() == key && (button->IsDown() || button->IsUp())) {
-						Struck(button->IsDown(), Clock::now());
+					if (button && button->GetIDCode() == key) {
+						Struck(PingRules::StrokeOf(button->IsPressed(), button->HeldDuration(), GameInFront(), Clock::now()));
 					}
 				}
 				return RE::BSEventNotifyControl::kContinue;
@@ -249,7 +255,7 @@ namespace Pings
 			}
 			tries = 0;
 			if (look != Look::kFound || !Protocol::PingHolds(ping)) {
-				own.Missed();
+				ourPing.Missed();
 			}
 			if (look == Look::kLater) {
 				++turnedAway;
@@ -261,10 +267,10 @@ namespace Pings
 				RE::SendHUDMessage::ShowHUDMessage(Text::Get("ping.too_far").c_str());
 				return;
 			}
-			if (!own.Looking()) {
+			if (!ourPing.Looking()) {
 				return;  // (it does not hold)
 			}
-			const auto meaning = own.Placed(a_now);
+			const auto meaning = ourPing.Placed(a_now);
 			a_send(Protocol::Encode(PingRules::ForOthers(ping)), true);
 			++sent;
 			if (const auto word = PingRules::WordOf(meaning)) {
@@ -379,7 +385,7 @@ namespace Pings
 		void Touched(const PingGestures::Touch& a_touch, RE::PlayerCharacter* a_player, Clock::time_point a_now, const SendFn& a_send)
 		{
 			using PingGestures::Do;
-			switch (own.Touched(a_touch, a_now, OnOurs(a_player), wordsGo)) {
+			switch (ourPing.Touched(a_touch, a_now, OnOurs(a_player), wordsGo)) {
 			case Do::kNothing:
 				break;
 			case Do::kPlace:
@@ -401,25 +407,22 @@ namespace Pings
 			}
 		}
 
-		// The key's strokes since the last frame, a hold that has lasted long enough, and a look still under way.
+		// The key's strokes since the last frame, and a look still under way.
 		void Keys(RE::PlayerCharacter* a_player, Clock::time_point a_now, const SendFn& a_send)
 		{
 			const auto struck = TakeStrokes();
 			if (!PingRules::KeyCounts(Now())) {
 				touches.Cancel();
-				own.Missed();
+				ourPing.Missed();
 				return;
 			}
-			if (own.Looking()) {
+			if (ourPing.Looking()) {
 				LookNow(a_player, a_now, a_send);
 			}
 			for (const auto& stroke : struck) {
-				if (const auto touch = stroke.down ? touches.Down(stroke.at) : touches.Up(stroke.at)) {
+				if (const auto touch = PingRules::Feel(touches, stroke)) {
 					Touched(*touch, a_player, a_now, a_send);
 				}
-			}
-			if (const auto touch = touches.Held(a_now)) {
-				Touched(*touch, a_player, a_now, a_send);
 			}
 		}
 
@@ -492,7 +495,7 @@ namespace Pings
 		if (!player || !LocalPlayer::InWorld()) {
 			(void)TakeStrokes();  // a key pressed on a loading screen is no ping
 			touches.Cancel();
-			own.Missed();
+			ourPing.Missed();
 			return;  // and our marker is not read: a world going away has none, and that is no news
 		}
 		Keys(player, now, a_send);
@@ -562,7 +565,7 @@ namespace Pings
 		board.Clear();
 		waypoints.Clear();
 		ours.Started();
-		own.Reset();
+		ourPing.Reset();
 		touches.Cancel();
 		(void)TakeStrokes();
 		wordsGo = false;
@@ -597,13 +600,17 @@ namespace Pings
 		}
 		if (asked->ask == PingRules::Ask::kPress) {
 			// As fingers would: each stroke with its time, up to now.
+			using What = Stroke::What;
 			const auto now = Clock::now();
 			if (asked->taps == 0) {
-				Struck(true, now - PingGestures::Key::HOLD);
+				constexpr auto HOLD = PingGestures::Key::HOLD;
+				Struck({ What::kDown, now - HOLD });
+				Struck({ What::kStill, now, HOLD });
+				Struck({ What::kUp, now, HOLD });
 			}
 			for (int left = asked->taps; left > 0; --left) {
-				Struck(true, now - 100ms * (left - 1) - 50ms);
-				Struck(false, now - 100ms * (left - 1));
+				Struck({ What::kDown, now - 100ms * (left - 1) - 50ms });
+				Struck({ What::kUp, now - 100ms * (left - 1), 50ms });
 			}
 			return "ping pressed (taken next frame)";
 		}
@@ -624,6 +631,7 @@ namespace Pings
 			if (!mark.waypoint) {
 				using PingGestures::Reading;
 				out += mark.reading == Reading::kEnemy ? " means=enemy" : mark.reading == Reading::kGoing ? " means=going" : mark.reading == Reading::kLoot ? " means=loot" : " means=look";
+				out += std::format(" says=\"{}\"", mark.name);
 			}
 		}
 		return out;
