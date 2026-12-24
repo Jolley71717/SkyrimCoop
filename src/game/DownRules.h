@@ -46,6 +46,9 @@ namespace DownRules
 	inline constexpr auto  CAMERA_STRAY = 1s;         // a bleedout camera with nobody down this long is ended
 	inline constexpr auto  CAMERA_RETRY = 2s;
 	inline constexpr int   CAMERA_TRIES = 3;          // ends asked for one stray camera; then it is said once and left
+	inline constexpr auto  KNOCK_STUCK = 6s;          // of play: getting up off the ground (a knock's last state) this long after a down is stuck
+	inline constexpr auto  KNOCK_RETRY = 2s;
+	inline constexpr int   KNOCK_TRIES = 3;           // ends asked for one such get-up; then it is said once and left
 	inline constexpr auto  SAY_EVERY = 5s;            // a down is said again (its seconds left) this often
 	inline constexpr int   REMIND_AT[] = { 30, 10 };  // seconds left told to the downed player (when the bleed-out is longer)
 
@@ -108,6 +111,7 @@ namespace DownRules
 		bool paused = false;         // a menu stops the game
 		bool bleedCamera = false;    // the camera is in its bleedout state
 		bool knocked = false;        // in a knock (thrown, lying, getting up): the engine's knock has the bleedout view too
+		bool offGround = false;      // that knock is at its last state, getting up (6), the ragdoll let go
 	};
 
 	// What to do, in this order: the flag, then the rest.
@@ -125,6 +129,8 @@ namespace DownRules
 		bool gotUp = false;
 		bool fixCamera = false;         // end a bleedout camera nobody's down is in
 		bool cameraStuck = false;       // CAMERA_TRIES ends did not take: said once, left alone
+		bool endKnock = false;          // end a get-up off the ground that never ended by itself
+		bool knockStuck = false;        // KNOCK_TRIES ends did not take: said once, left alone
 		bool say = false;               // tell the others our down now (Said)
 		int  remind = 0;                // tell our player this many seconds are left (0: nothing)
 	};
@@ -144,6 +150,8 @@ namespace DownRules
 		std::uint64_t kills = 0;        // kills asked (retries included)
 		std::uint64_t cameraFixes = 0;
 		std::uint64_t camerasStuck = 0; // stray cameras CAMERA_TRIES ends did not end
+		std::uint64_t knocksEnded = 0;  // get-ups off the ground ended by hand (tries included)
+		std::uint64_t knocksStuck = 0;  // ... that KNOCK_TRIES ends did not end
 	};
 
 	class Self
@@ -299,6 +307,32 @@ namespace DownRules
 			} else {
 				strayCameraSince.reset();
 			}
+			// One who went down while lying on the ground (paralysed, thrown) gets up twice at once: out of the bleedout
+			// (SetLifeState's ActionBleedoutStop) and off the ground. The knock ends only with its own get-up's end
+			// (GetUpEndHandler, +7CEC80, then +723FF0), and nothing of the engine's ends it later: cut off by the other, it
+			// stayed at getting up. After a down of ours alone, and long past any get-up's length, it is ended as the engine
+			// ends it. A knock with no down of ours is the engine's, as ever.
+			if (step.gotUp) {
+				fromGround = a_facts.knocked;
+				risingFor = Clock::duration::zero();
+				knockTries = 0;
+			}
+			if (fromGround && (a_facts.down || a_facts.dead || !a_facts.knocked)) {
+				fromGround = false;
+			}
+			if (fromGround) {
+				risingFor = a_facts.offGround ? risingFor + played : Clock::duration::zero();
+				if (!a_facts.paused && risingFor >= KNOCK_STUCK + knockTries * KNOCK_RETRY && knockTries <= KNOCK_TRIES) {
+					if (knockTries < KNOCK_TRIES) {
+						++counts.knocksEnded;
+						step.endKnock = true;
+					} else {
+						++counts.knocksStuck;
+						step.knockStuck = true;
+					}
+					++knockTries;
+				}
+			}
 			return step;
 		}
 
@@ -334,6 +368,7 @@ namespace DownRules
 			cameraFixAt.reset();
 			last.reset();
 			helpPending = false;
+			fromGround = false;
 		}
 
 		[[nodiscard]] Phase Now() const { return phase; }
@@ -388,6 +423,9 @@ namespace DownRules
 		Clock::time_point                helpedAt{};
 		Clock::duration                  gettingUp{};
 		Clock::duration                  flagless{};  // play time down with no flag, while up
+		bool                             fromGround = false;  // up from a down, the ground's knock still on
+		Clock::duration                  risingFor{};  // play time its last state has lasted
+		int                              knockTries = 0;
 		bool                             duel = false;  // this down is a duel's
 		int                              reminded = 0;
 		bool                             helpPending = false;
