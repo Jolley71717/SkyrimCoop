@@ -4,7 +4,7 @@
 
 This is a release candidate, an early test build. It has bugs and can crash. Back up your saves before you play with it, and do not use your only save.
 
-**0.4.3 plays together with 0.4.0, 0.4.1 and 0.4.2**, so you don't all have to update on the same day. A friend with an older 0.4 sees each of your pings as a plain one. It can't play with 0.3.0, 0.3.1, 0.3.2 or 0.3.3.
+**0.4.3 plays together with 0.4.0, 0.4.1 and 0.4.2**, so you don't all have to update on the same day. The three kinds of pings work when the host has 0.4.3. A friend with an older 0.4 then sees each of them as a plain one, and one you take away stays there until its ten seconds are over. If the host has an older 0.4, all pings are plain. It can't play with 0.3.0, 0.3.1, 0.3.2 or 0.3.3.
 
 It is made and tested on Skyrim Special Edition 1.7.104 (the current Steam version). Older versions are experimental.
 
@@ -19,7 +19,7 @@ New in 0.4.3:
 
 Fixed in 0.4.3:
 
-- **Pings and map markers on the compass.** They were never visible there, in any version since 0.2.0. Now they are.
+- **Pings and each other's map marker on the compass.** They came in 0.4.0 but were never visible there. Now they are.
 - **Remove and Ban ask first.** You get a page that names the player and says whether they can join again, with the mark on Back.
 - **Double presses in the menu.** A second press right after a page opens no longer lets somebody in, lifts a ban or starts hosting a game.
 - **After a crash or a freeze**, the message is short, says where to look, and stays for about 20 seconds once you're in the world.
@@ -28,6 +28,7 @@ Fixed in 0.4.3:
 Known issues:
 
 - **The Helgen opening** is each player's own: you don't see each other in the carts, and the menu says who is still inside.
+- **Join a friend.** Pressing Enter twice on that row can pick the first friend in the list.
 - If you start a new game together, don't load another character's save before you're out of Helgen.
 - **Followers.** If a friend loses the connection, their follower is kept for them for two minutes. Until then yours goes on waiting.
 - When you leave a room with your follower while a friend stays inside, your friend can see the follower back in the room for a moment, up to a few seconds.
@@ -72,8 +73,8 @@ How it was tested: on Skyrim Special Edition 1.7.104. How the features of 0.4.0 
 - Pings: the three kinds from three friends, in the world and on the compass. The V key itself, pressed as a player does: a tap, two taps, a hold, and a tap on our own ping, which took it away.
 - The arrow on the compass: a friend level with us, above, below, and two friends close together, one above and one below.
 - The pages before Remove and Ban, and that nobody is removed or banned until you say yes. The Ban page was also looked at in German and Japanese.
-- The message after a crash, which was short, on one line and readable.
+- The message after a crash (shown with a test command), which was short, on one line and readable.
 
-Not seen in a game yet: a ping on an item, with its name, was in the game's log but isn't in a picture. The shorter messages were not looked at one by one, and no native speaker has read the translations. The compass wasn't tried with a mod that changes the game's HUD, or on Skyrim 1.5.97. Pings weren't tried between two real games.
+Not seen in a game yet: double presses in the menu rest on automatic tests. A ping on an item, with its name, was in the game's log but isn't in a picture. The shorter messages were not looked at one by one, and no native speaker has read the translations. The compass wasn't tried with a mod that changes the game's HUD, or on Skyrim 1.5.97. Pings weren't tried between two real games.
 
 Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach the bug report file (F1 > About > Write a bug report). Read it before you post it.

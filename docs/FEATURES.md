@@ -377,7 +377,7 @@ Friends get a short notice when you have a bounty, when it is gone, and when you
 
 **Friends on the map, compass and pings.** Friends show on the world map, the local map and the compass in their colour, with their name. A key pings a spot, an enemy or an item for everyone: a tap for "look here", two for "enemy here", a hold for "going here". An arrow by a friend's marker on the compass says they are above or below.
 
-*How:* the sister mod's map marks, compass and ping, carried as rules; Skyrim's map and compass are their own menus. The pings and the arrow were seen in a game with scripted friends; each other's own marker on the map (shared unless its owner turns that off) is written and not run in a game yet ([DESIGN.md](DESIGN.md#pings-and-shared-waypoints)).
+*How:* the sister mod's map marks, compass and ping, carried as rules; Skyrim's map and compass are their own menus. The pings and the arrow were seen in a game with scripted friends; each other's own marker on the map (shared unless its owner turns that off) was tried in a game with a scripted friend, but setting it by hand on the map wasn't ([DESIGN.md](DESIGN.md#pings-and-shared-waypoints)).
 
 **Text chat.** Type to everyone in the session, see who said what for a while, look back over the last lines, and mute somebody for yourself.
 
@@ -506,7 +506,7 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 | The opening and alternate starts | partial | v0.1 | M | The sister mod's alternate-start support is untried. |
 | The menu in the game | shipped | v0.2 | L | ActionScript 2 from source. |
 | Friends on the map and compass | shipped | v0.2 | M | |
-| Pings | shipped | v0.2 | S | Three kinds since 0.4.3, seen in a game with scripted friends. Shared map waypoints are written; not run in a game yet. |
+| Pings | shipped | v0.2 | S | Three kinds since 0.4.3, seen in a game with scripted friends. Shared map waypoints were tried with a scripted friend, not set by hand yet. |
 | Text chat | no | later | S | Written, not run in a game yet. |
 | Voice chat | shipped | later | M | |
 | Languages | shipped | v0.1 | S | Texts carried; fonts to check. |
