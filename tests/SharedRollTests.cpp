@@ -404,6 +404,18 @@ TEST("shared rolls: one killed before this game met it is the same body here, th
 	}
 }
 
+TEST("shared rolls: a dead one reset by a script beside the player was met, though the engine holds its mark at none there")
+{
+	CHECK(!RollRules::Met(0, false));
+	CHECK(RollRules::Met(1234, false));
+	CHECK(RollRules::Met(0, true));
+	auto book = GameIn(SESSION, 24);
+	book.Rolled(GUARD, LIST_NPC, STRONG, 0);
+	book.Said(RolledAs(GUARD, STRONG, 0, Protocol::kRollOurWay | Protocol::kRollDead));
+	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, RollRules::Met(0, true))->life == 1);
+	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, RollRules::Met(0, false))->life == 0);
+}
+
 TEST("shared rolls: one a loaded save already holds dead is another life at its next roll, and a load forgets what stood before")
 {
 	auto       book = GameIn(SESSION, 24);

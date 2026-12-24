@@ -185,7 +185,8 @@ namespace SharedRolls
 			const auto settings = ReadSettings();
 			// What it would be read at alone, the zone's lock in our save heeded.
 			const auto                     mine = (std::max<std::uint16_t>)(a_ref->GetCalcLevel(false), 1);
-			const bool                     met = actor->GetActorRuntimeData().lastSeenTime != 0;  // written as its cell goes (+6A0EE0)
+			const auto                     process = actor->GetActorRuntimeData().currentProcess;
+			const bool                     met = RollRules::Met(actor->GetActorRuntimeData().lastSeenTime, process && process->InHighProcess());
 			std::optional<RollRules::Plan> plan;
 			{
 				std::lock_guard guard{ lock };
