@@ -249,6 +249,23 @@ namespace ModLooks
 		return a_overlay.place < OVERLAY_PLACES && DrawnOk(a_overlay) && !a_overlay.textures.empty() && a_overlay.textures.front().index == 0;
 	}
 
+	// The name of the shape a slot is drawn on, by RaceMenu's own pattern for its place: "Body [Ovl%d]", or "Body [Ovl{}]" from
+	// 0.5 on. The number goes in here: another plugin's text is never a format of ours. Empty for a pattern that has not
+	// exactly one of the two, and for a slot that no place can have.
+	[[nodiscard]] inline std::string OverlayShape(std::string_view a_pattern, std::uint32_t a_slot)
+	{
+		const auto at = a_pattern.find_first_of("%{}");
+		if (at == std::string_view::npos || a_slot > (std::numeric_limits<std::uint8_t>::max)()) {
+			return {};
+		}
+		const auto mark = a_pattern.substr(at, 2);
+		const auto rest = a_pattern.substr(at + mark.size());
+		if ((mark != "%d" && mark != "{}") || rest.find_first_of("%{}") != std::string_view::npos) {
+			return {};
+		}
+		return std::string{ a_pattern.substr(0, at) } + std::to_string(a_slot) + std::string{ rest };
+	}
+
 	// Where an overlay is, as one number: no two of a character's are in one place.
 	[[nodiscard]] constexpr std::uint32_t PlaceOf(const Overlay& a_overlay)
 	{
