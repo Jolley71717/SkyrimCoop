@@ -6,7 +6,8 @@ Scripts that drive two games of Skyrim on the rig: a host PC and a virtual machi
 |---|---|
 | `install.sh` | puts SKSE64, the Address Library, Crash Logger and a build of the plugin into both games (`install.sh undo` takes it out again; `--record <name>` keeps an install's record apart) |
 | `firststart.sh` | the ini files the launcher would write on a first run, a window instead of the full screen (`check`, `undo`) |
-| `start.sh` | starts both games through SKSE and waits for the plugin; `--cell <cell>` puts each player there with `coc`; `start.sh stop` closes them |
+| `start.sh` | starts both games through SKSE and waits for the plugin; `--cell <cell>` puts each player there with `coc`; `start.sh stop` closes them: typed by hand it closes ANY Skyrim on both machines, your own too, with what it has not saved (scripts use `stop --ours`, which on the host closes only the game `start.sh` started) |
+| `awards.sh` | no test gives a player an achievement: both games told to keep them out (`keeps awards off`) and asked to say so, at every start, around every step, after every load; a game that does not say it is closed and the run stops |
 | `lobbytest.sh` | the first test: a Steam lobby and pings over Steam's relay, at the main menu |
 | `smoke.sh` | **the functional test**: named steps with asserting checks, both directions, a verdict, and the restore |
 | `fetchlogs.sh` | copies both machines' logs (the plugin's, SKSE's, Crash Logger's) into one folder |

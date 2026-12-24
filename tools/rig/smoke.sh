@@ -146,7 +146,7 @@ autosave_left() {
 # the run stops when a game will not close or a setting does not read back. restore_ini puts the files back.
 autosaves_off() {
 	local w d f e s k left
-	if ! games_down; then bash "$RIG/start.sh" stop > "$A_OUT/stop-before-ini.log" 2>&1; healed "set-up: both games closed" "one was left running: its autosaves can only be turned off before it starts"; fi
+	if ! games_down; then bash "$RIG/start.sh" stop --ours > "$A_OUT/stop-before-ini.log" 2>&1; healed "set-up: both games closed" "one was left running: its autosaves can only be turned off before it starts"; fi
 	wait_until 30 games_down || { _rig_stop "autosaves not off" "a game still runs 30 s after start.sh stop (or the VM gives no answer): the ini files are read as a game starts"; return 1; }
 	d=$(mktemp -d)
 	for w in host vm; do
@@ -200,6 +200,9 @@ smoke_restore() {
 	local b=$A_OUT/backup w r stamp
 	section "restore"
 	if [ -z "${BACKUP_OK:-}" ]; then warn "restore: nothing to put back" "the run stopped before its backup was whole: it changed nothing on either machine, and leaves them as they are"; return; fi
+	# the host's user may have opened a Skyrim of their own since the rig's ended: it is told nothing from here on (dc), and
+	# stop --ours leaves it open
+	r=$(awards_foreign host); [ -z "$r" ] || { echo "$r" > "$A_OUT/awards-lost"; warn "restore: the host's game is ours" "$r"; }
 	stall_check "as the run ends, after ${STEP_BEFORE:-the start}"   # steps/ready.sh: a game that stopped is dumped before anything closes it
 	for w in host vm; do life_end $w "the end of the run"; done
 	mirror_apart_undo   # steps/mirror.sh: the faces the run set apart put back, in memory
@@ -215,7 +218,7 @@ smoke_restore() {
 		compare_saves "$b"
 		echo "--keep: both games left running. Once they are closed: bash tools/rig/smoke.sh --restore $A_OUT"
 	else
-		bash "$RIG/start.sh" stop >/dev/null 2>&1
+		bash "$RIG/start.sh" stop --ours >/dev/null 2>&1
 		# a game still up writes its ini as it quits and holds its DLL: the rest waits for --restore once it is closed
 		if wait_until 30 games_down; then pass "restore: both games closed" ""; restore_closed "$b"
 		else fail "restore: both games closed" "a game still runs 30 s after start.sh stop (or the VM gives no answer)"
@@ -312,10 +315,11 @@ if [ $mode = run ]; then
 	lock_keepalive
 	section "set-up"
 	no_fallout || _rig_stop "Fallout 4 runs" "Fallout 4 runs on the rig: one game at a time"
+	left=$(awards_foreign); [ -z "$left" ] || _rig_stop "a game the rig may not touch" "$left"
 	smoke_backup
 	forms_heal      # steps/forms.sh: a load order an earlier run left changed is put back before the games start (or the run stops)
 	if [ -n "$build" ]; then
-		games_down || bash "$RIG/start.sh" stop > "$A_OUT/stop-before-install.log" 2>&1
+		games_down || bash "$RIG/start.sh" stop --ours > "$A_OUT/stop-before-install.log" 2>&1
 		# the run's own install record, named before the install begins: the restore (now, or --restore after --keep)
 		# undoes whatever of it was written, also when the install stopped half way, and puts back what was there before
 		rec=smoke-$(basename "$A_OUT" | tr -c 'A-Za-z0-9_\n-' _); echo "$rec" > "$A_OUT/build-record"; echo "$build" > "$A_OUT/build"
@@ -338,6 +342,7 @@ if [ $mode = run ]; then
 	# every run, whatever steps are picked: a host game that loaded a save (the maintainer's own?) is not run on
 	no_host_load "set-up: "
 	vm_token_fetch && tunnel || rig_broken ssh "set-up: the VM's dev channel is reachable" "no token read, or no tunnel made"
+	awards_guard "set-up" && pass "set-up: achievements are kept from both players" "keeps awards off: exit=1 in both games; asked again around every step and after each load"
 	log_mark host; log_mark vm; crash_mark
 	for w in host vm; do life_begin $w; done   # steps/card.sh: each game's memory, and the card both share
 	card_watch $$ &
@@ -351,11 +356,13 @@ if [ $mode = run ]; then
 		[ -n "$A_RIG_STOPPED" ] && return 0
 		lock_keepalive
 		stall_check "before $s, after ${STEP_BEFORE:-the start}" || { _rig_stop "a game stopped" "$STALL_SEEN's main thread does not answer"; return 0; }
+		awards_guard "before $s" || return 0
 		if [ "$s" != final ]; then card_room "$s" "" "$(case " $CARD_LONG " in *" $s "*) echo fresh ;; esac)" || return 0; fi
 		CARD_SINCE=$(date +%s)
 		case " world join preflight final " in *" $s "*) ;; *) guard_world "$s" || return 0 ;; esac
 		case " $SESSION_STEPS " in *" $s "*) guard_session "$s" || return 0 ;; esac
 		a_attempt_mark; first=$A_ATTEMPT_LINE; "step_$s"; down_resume; shields_settle "$s"   # a pause of the watch (steps/downed.sh) ends with its step
+		awards_guard "after $s" || return 0
 		life_step "$s"; for w in host vm; do [ -n "${LIFE_FROM[$w]}" ] || life_begin $w; done   # a step that started a game itself
 		STEP_BEFORE=$s
 		case " $RERUN_STEPS " in *" $s "*) ;; *) return 0 ;; esac
@@ -365,6 +372,7 @@ if [ $mode = run ]; then
 			# the second attempt starts from a checked state too (a walk that stuck is stopped, both in the world)
 			guard_world "$s" || return 0
 			A_AGAIN=1; a_attempt_mark; "step_$s"; down_resume; shields_settle "$s"; A_AGAIN=""
+			awards_guard "after $s" || return 0
 			if [ -z "$A_RIG_STOPPED" ] && sig=$(a_attempt_rig); then
 				a_attempt_void "$first"
 				rig_unhealed walk "$s: a rig fault in both attempts" "$sig"

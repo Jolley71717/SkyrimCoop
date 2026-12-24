@@ -140,6 +140,7 @@ expect_no_strays() {
 }
 in_world() {
 	local w; w=$(dc "$1" where); [[ $w == cell=* ]] && [[ $w == *" modal=0"* ]] || return 1
+	awards_loaded "$1" || return 1
 	[ ! -e "${A_OUT:-}/encounters-again-$1" ] || { rm -f "$A_OUT/encounters-again-$1"; encounters_off "$1" "its load"; }
 	return 0
 }
@@ -478,7 +479,7 @@ down_watch() {
 		command sleep "$DOWN_WATCH_EVERY"
 	done
 }
-down_close_host() { bash "$RIG/start.sh" stop --host-only >/dev/null 2>&1; }
+down_close_host() { bash "$RIG/start.sh" stop --ours --host-only >/dev/null 2>&1; }
 # The downed step (steps/downed.sh) downs the host's player on purpose, once, while the VM's walks up to help it. For
 # that leg alone it pauses the watch (down_pause): a pause file beside the flag, with its own end time (at most
 # DOWN_PAUSE_MOST s). The watch holds off only while the pause has not ended AND the host's player is still down with
@@ -547,6 +548,8 @@ vm_join() {
 	url=$(dc host "steam joinurl")
 	[[ $url =~ ^steam://joinlobby/$APP_ID/$lobby/[0-9]+$ ]] || { echo "the host gave no join address"; return 1; }
 	dc vm "steam expectjoin" >/dev/null
+	# Steam starts the game itself when it is given the address and none runs: one with its achievements on (awards.sh)
+	started=$(awards_game vm); [ -n "$started" ] && [ "$started" = "$(_awards_started vm)" ] || { echo "the VM's game does not run any more: no address given to its Steam, which would start one itself"; return 1; }
 	task=SkyrimCoop-Join-$(date +%H%M%S)
 	started=$(vmssh "& $VM_RUN -Name '$task' -Exe 'C:\Program Files (x86)\Steam\steam.exe' -Arguments '$url'")
 	url=""
