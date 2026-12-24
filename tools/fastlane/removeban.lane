@@ -1,15 +1,15 @@
 # This game hosts, and its host removes a friend, bans them and lets them in again, in the menu; the ban outlives the
-# hosting. And the host's rules as the menu sets them reach the friend. The bot joins this game's own server on this PC
-# (UDP 7780), not the lane's. A minute and a half.
+# hosting. The bot joins this game's own server on this PC (UDP 7780), not the lane's. About a minute and a half.
 #   tools\fastlane\fastlane.ps1 removeban
-# Nobody may be banned here when it starts (`session bans` says none): the lane's bans are its own, and gone at its end.
-# It hosts for this PC alone: the runner says `session here on` first, so no Steam friend sees the game or can come in.
-title the host removes, bans and lets in again, and sets the rules, in the menu
+# Every row of the menu is chosen by its name (`to:`), never by where the page begins or how far down it is. The rule that is set
+# in the menu and reaches the friend was a step of this lane until it had passed; hostrules plays the rules.
+# The list of this hosting must be empty when it starts, and its last step takes the lane's ban away by its code, should the menu
+# not have done it. It hosts for this PC alone: the runner says `session here on` first, so no Steam friend sees the game or can
+# come in, and such a hosting keeps a list of its own (SkyrimCoop_bans_here.txt).
+title the host removes, bans and lets in again, in the menu
 
 step host
 need game
-dev session bans
-need reply '^bans none$' -- a clean list to begin with
 dev session leave
 wait 2
 dev session host
@@ -18,59 +18,55 @@ wait until game 'Session: hosting .this PC alone' 5 -- no Steam lobby: nobody ou
 wait 4
 dev session status
 expect reply 'role=host connection=up welcomed=1 '
+dev session bans
+need reply '^bans none$' -- a clean list to begin with: the hosting has read it
 bot friend --server 127.0.0.1:7780 --identity B0B1 --seconds 60
 wait until bot:friend 'welcomed as player ([0-9]+) .a host is in the session' 15
-wait until bot:friend 'rules friendly fire off down [0-9]+ s' 5
-
-step rules-in-the-menu
-need game
-dev menu open
-wait 1
-dev menu press to:settings select
-expect reply 'page=settings ' -- the settings
-dev menu press to:set:bFriendlyFire
-expect reply 'focus=set:bFriendlyFire '
-dev menu press select
-wait until bot:friend 'rules friendly fire on' 5 -- turned on: the friend's game is told at once
-dev menu press select
-wait until bot:friend 'rules friendly fire off' 5 -- and off again, as it was
-dev menu close
 
 step remove
 need game
 wait 1
 dev menu open
 wait 1
-dev menu press to:players select
-expect reply 'page=players .*rows=player:[0-9]+,bans.off.,back' -- the friend, and no one banned
-dev menu press select
-expect reply 'page=player focus=kick .*rows=kick,ban,back'
+set FRIEND 'menu press to:players select' 'page=players .*rows=player:([0-9]+),bans.off.,back$' -- the friend, and no one banned
+dev menu press to:player:$FRIEND select
+expect reply 'page=player .*rows=mute:Off,kick,ban,back$'
+dev menu press to:kick
+expect reply 'page=player focus=kick '
 dev menu press select
 wait until bot:friend 'removed by the host' 5 -- the friend is told why
 expect exit bot:friend 3
+wait until game 'Players: player $FRIEND left' 10
+dev session bans
+expect reply '^bans none$' -- removed, not banned
 dev menu close
-wait until game 'Players: player [0-9]+ left' 10
 bot again --server 127.0.0.1:7780 --identity B0B1 --seconds 60
 wait until bot:again 'welcomed as player ([0-9]+)' 15 -- removed only: they may come back
 
 step ban
 need game
+dev menu close
+wait 2
 dev menu open
 wait 1
-dev menu press to:players select select down
+set AGAIN 'menu press to:players select' 'page=players .*rows=player:([0-9]+),bans.off.,back$'
+dev menu press to:player:$AGAIN select
+expect reply 'page=player .*rows=mute:Off,kick,ban,back$'
+dev menu press to:ban
 expect reply 'page=player focus=ban '
 dev menu press select
 wait until bot:again 'banned by the host' 5
 expect exit bot:again 3
+wait 1
 dev menu close
-dev session bans
-expect reply '^bans [0-9A-Za-z-]+/[0-9]{4}-' -- on the list, by code and day
+set CODE 'session bans' '^bans ([0-9A-Za-z~-]+)/[0-9]{4}-[^ ]*$' -- on the list, by code and day, and alone there
 bot banned --server 127.0.0.1:7780 --identity B0B1 --name 'Another Name' --seconds 30
-wait until bot:banned 'rejected: ' 15 -- another name does not help
+wait until bot:banned 'rejected: .*banned' 15 -- another name does not help
 expect exit bot:banned 3
 expect bot:banned none 'welcomed as player'
 bot other --server 127.0.0.1:7780 --identity B0B2 --seconds 5
 wait until bot:other 'welcomed as player ([0-9]+)' 15 -- anybody else comes in
+wait until game 'Players: player [0-9]+ left' 20 -- and is gone again: the page after this one has nobody on it
 
 step hosted-again
 need game
@@ -80,21 +76,37 @@ dev session host
 expect reply '^hosting '
 wait 4
 bot later --server 127.0.0.1:7780 --identity B0B1 --seconds 30
-wait until bot:later 'rejected: ' 15 -- the ban was saved
+wait until bot:later 'rejected: .*banned' 15 -- the ban was saved
 expect exit bot:later 3
 
 step unban
 need game
+dev menu close
+wait 1
 dev menu open
 wait 1
 dev menu press to:players select
-expect reply 'page=players .*rows=bans,back'
-dev menu press select
-expect reply 'page=bans .*rows=unban:0,back'
-dev menu press select
+expect reply 'page=players .*rows=bans,back$' -- nobody here, and somebody banned
+dev menu press to:bans select
+expect reply 'page=bans .*rows=unban:0,back$'
+dev menu press to:unban:0 select
+wait until game 'ban $CODE lifted by the host .0 left' 5
 wait 1
+dev menu
+expect reply 'page=bans focus=back .*rows=back$' -- the page is empty at once
+dev menu press to:back select
+expect reply 'page=players .*rows=bans.off.,back$'
 dev menu close
 dev session bans
 expect reply '^bans none$' -- the list is as it was
 bot welcome --server 127.0.0.1:7780 --identity B0B1 --seconds 10
 wait until bot:welcome 'welcomed as player ([0-9]+)' 15 -- and they are let in
+
+step clean
+need game
+dev menu close
+dev session unban $CODE -- 'no such ban' when the menu lifted it; a red run leaves none behind either
+wait 1
+dev session bans
+expect reply '^bans none$'
+dev session leave
