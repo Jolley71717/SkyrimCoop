@@ -1,18 +1,23 @@
 # A kill move the game chooses by itself, as in play (docs/DESIGN.md, "Kill moves and paired animations"): our player strikes a
 # weak enemy with a real blow, and the friend is told of the move on the right two. killmove.lane begins every move by the dev
-# channel. The game's own dice for it are set to always (its KillMoveRandom, set-up): the rest of the choice is the game's.
+# channel. The game rolls no dice for it (nothing reads its KillMoveRandom). It aims the blow at
+# whoever is within the weapon's reach (a dagger's: about 99 units) and nearest the middle of the view, friends' stand-ins too
+# (+866260, +6C80B0), and takes a move when that blow would kill. So the victim stands 75 units off, facing us, with 1 health.
 # About a minute and a half.
 #   tools\fastlane\fastlane.ps1 killpick
-# Stand anywhere: the lane jumps to a test hall and brings the sawmill's man of Riverwood there, who dies. Do not save, load a save
+# Stand anywhere: the lane jumps to a test hall and brings the bard of Riverwood there, who dies. Do not save, load a save
 # after it. A step called setup that fails is no verdict on the mod (exit 4).
-title a kill move the game picks by itself is told to the friend, and its victim dies once
+# Who can be the victim: the parents of a front kill move refuse one who holds a piece of furniture (KillMoveFrontSideRoot,
+# 00024CD4: IsFurnitureAnimType 1, 2 and 4 on the target; it reads what he occupies, +6A0F50, and the move by the console leaves
+# that to him). The sawmill's man was never fit, the inn's bard was: so the bard.
+# A poor stage: the hall has no ground to walk on where our player stands (its one navmesh ends far west of it).
+title a kill move the game picks by itself on our own NPC is told to the friend, and he dies once
 
 step setup
 need game
 dev console coc WarehouseBookshelves -- set-up
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
-dev console set killmoverandom to 100 -- set-up: its dice always say yes
 dev console set killmove to 1
 dev console player.additem 0001397E 1 -- set-up: a dagger
 dev console player.equipitem 0001397E
@@ -21,37 +26,54 @@ dev pad button x 100 -- set-up: drawn
 wait 3
 dev where
 expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- our player's dagger is out
+dev pad trigger r 1 150 -- set-up: one blow at the air, nobody near: whether the draw is over with it
+wait 3
 dev console tgm
 set ME 'session status' 'player=([0-9]+)'
-dev console 0001348A.setav speedmult 1
-dev console 0001348A.moveto player 0 100 0 -- set-up: the sawmill's man, an arm's length off
+dev console 00013491.setav speedmult 1
+dev console 00013491.moveto player 75 0 0 -- set-up: the bard, an arm's length to the east, where the hall is open
 wait 3
-expect engine 0001348A 3d == 1 10
-bot watcher --radius 300 --seconds 60
+expect engine 00013491 3d == 1 10
+dev console 00013491.modav carryweight 1 -- set-up: so the game reckons his speed anew
+dev console 00013491.modav carryweight -1
+bot watcher --radius 300 --seconds 50
+wait until bot:watcher 'welcomed as player [0-9]+' 15 -- set-up: the friend is let in
 log WATCHER bot:watcher 'welcomed as player ([0-9]+)'
 wait until game 'Players: player $WATCHER.s stand-in [0-9A-F]{8} placed' 15
-dev console 0001348A.moveto player 0 100 0
-wait 1
-dev npcs 0001348A
+place 14 2164 1324 13348 90 -- set-up: our player, facing him
+place 00013491 2239 1324 13346 270 -- set-up: he faces our player
+set WSTAND 'describe standin $WATCHER' 'id=([0-9A-F]{8})'
+dev npcs 00013491
 expect reply ' role=run .*dead=0 .* essential=0 ' -- our game runs him, alive, and no quest keeps him so
-dev console 0001348A.setav health 5 -- set-up: the next blow kills him
-dev pairs find kill 14 0001348A
-expect reply 'idle id=[0-9A-F]{8}' -- a kill move fits our player's dagger on him
-dev lookat 0001348A aim
-wait 2
+dev pairs find kill 14 00013491 -- whether one fits before he is weak
+dev console 00013491.setav health 1 -- set-up: the next blow kills him, however weak the dagger
+dev lookat 00013491 aim
+wait 5
+dev lookat
+expect reply 'looking off=-?[0-4] .*on=00013491' -- set-up: he is under the crosshair
+wait 1
+dev lookat
+expect reply 'looking off=-?[0-4] .*on=00013491' -- set-up: he is under the crosshair, and the view has come to rest
 dev lookat stop
+dev pairs find kill 14 00013491
+expect reply 'event=pa_KillMoveShortB ' -- set-up: all the game asks before it takes one holds: one of its own fits our player's dagger on him, by its parents' conditions too
+placed 14 2164 1324 13348 90 -- set-up: our player: place, height and facing
+placed 00013491 2239 1324 13346 270 -- set-up: the victim: place, height and facing
 
 step picked
 need game
-expect engine 0001348A dead == 0
+# The blow is in this step: what the friend is told of comes at once, and a step reads only what was said since it began.
+expect engine 00013491 dead == 0
 dev pad trigger r 1 150 -- one blow of our player's own
-expect engine 0001348A killMove == 1 5 -- the game chose a kill move: he is in it (engine state)
+expect engine 00013491 killMove == 1 5 -- the game chose a kill move: he is in it (engine state); none chosen is no verdict on the mod
 expect engine 14 killMove == 1 2 -- and our player
-wait until bot:watcher 'pair from player $ME attacker player:$ME victim npc:0001348A event [A-Za-z0-9_]+ kill 1' 5 -- the friend is told, the right two
-expect engine 0001348A dead == 1 15 -- dead (engine state)
+wait until bot:watcher 'pair from player $ME attacker player:$ME victim npc:00013491 event [A-Za-z0-9_]+ kill 1' 5 -- the friend is told, the right two
+expect engine 00013491 dead == 1 15 -- dead (engine state)
 expect engine 14 killMove == 0 12 -- our player is out of it
-wait until bot:watcher 'npc 0001348A died killer $ME$' 5 -- by our player's hand
+wait until bot:watcher 'npc 00013491 died killer $ME$' 5 -- by our player's hand
 wait 3 -- time for a second one
 expect bot:watcher count 'pair from player $ME ' == 1 -- told once
-expect bot:watcher count 'npc 0001348A died' == 1 -- and one death
+expect bot:watcher count 'npc 00013491 died' == 1 -- and one death
 expect exit bot:watcher 0
+wait until game 'Players: player $WATCHER left' 10
+
