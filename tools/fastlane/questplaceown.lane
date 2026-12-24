@@ -1,0 +1,34 @@
+# The way back beside questplace: the host's place can't be given, and the quest never stays stopped. The host says a place with
+# no chest for the book (Jorrvaskr's cellar), so the game refuses the start with it: the quest runs again with this game's own
+# dungeon, once, and the host is not asked to start it. About a minute.
+#   tools\fastlane\fastlane.ps1 questplaceown
+# A new character (`coc` from the main menu will do) in which this quest was never taken; load a save again afterwards.
+title a quest stopped for a place the game refuses runs again with its own
+server --host-identity 40571
+
+step setup
+need game
+dev keeps awards off -- this PC's player gets no achievement for a test
+need reply '^awards=off asked=1 '
+dev quest MGR21
+need reply 'quest=MGR21 .*enabled=1 completed=0 failed=0 current=0 ' -- it runs, nothing done (engine state)
+dev quests
+need reply ' doneBit=trusted .* locSlot=\+0x[0-9A-F]+ locMap=verified ' -- its dungeon can be read and given
+
+step refused
+need game
+bot host --identity 40571 --do 6:questrun:E0E04:2=L00023E5D --radius 60 --speed 0 --seconds 60 -- the host, its quest in a place without the chest
+wait until bot:host 'welcomed as player ([0-9]+)' 15
+wait until game 'Quests: MGR21 ran here with 1 location\(s\) other than the host.s run [0-9]+: stopped, to start again' 15
+wait until game 'Quests: started MGR21 here for the host.s run [0-9]+ .* 1 of its location aliases .*: the game would not start it' 10 -- no start with the host's place
+wait until game 'Quests: MGR21 was stopped for the host.s location, and no start with it came: started with this game.s own picks' 20
+wait until game 'Quests: MGR21 .* keeps its own location here: it was started again once already' 15 -- it runs, and is left alone
+wait 4
+dev quests run MGR21
+expect reply ' here=(?!\S*2:L00023E5D)\S*2:L[0-9A-F]{8}\S* running=1 ' -- it runs, in a dungeon of its own (engine state)
+expect reply ' here=\S*3:(?!-)\S+ ' -- with a chest for the book
+dev quest MGR21
+expect reply 'quest=MGR21 .*enabled=1 completed=0 failed=0 current=0 ' -- as untouched as before (engine state)
+expect game count 'Quests: MGR21 ran here with 1 location' == 1 -- stopped once
+expect game count 'Quests: MGR21 was stopped for the host.s location, and no start with it came' == 1 -- and started again once
+expect game none 'Quests: MGR21 started here: .*s game is asked to start it so' -- the host is not asked to start it

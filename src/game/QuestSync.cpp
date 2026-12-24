@@ -1428,8 +1428,8 @@ namespace QuestSync
 			a_send(Protocol::Encode(A{ run->playerId, run->questId, run->run, answer }));
 		}
 
-		// The session's word on a quest its run came to run here late (after it was given up): what was dropped meanwhile
-		// is made again (the maker judges each again; what this game has is passed over).
+		// The session's word on a quest its run came to run here late (it was given up, or stopped to start again): what was
+		// dropped meanwhile is made again (the maker judges each again; what this game has is passed over).
 		void Rewant(std::uint32_t a_questId, Clock::time_point a_now)
 		{
 			std::size_t n = 0;
@@ -1440,7 +1440,7 @@ namespace QuestSync
 				}
 			}
 			counts.rewanted += n;
-			logs::info("Quests: {} runs here as the host's run {} after it was given up: the session's {} entries of it are made again as they apply",
+			logs::info("Quests: {} runs here late as the host's run {}: the session's {} entries of it are made again as they apply",
 				QuestName(a_questId), follower.RunOf(a_questId), n);
 		}
 
