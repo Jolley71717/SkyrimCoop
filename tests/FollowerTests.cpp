@@ -489,3 +489,23 @@ TEST("followers: what keeps ours out of sight writes nothing that a save keeps")
 	}
 	CHECK(seen == 1);
 }
+
+TEST("followers: the one mark of an unseen NPC a save would hold is off for each save")
+{
+	// The game writes a character controller's flags into a save and gives them back on a load: one saved while a friend had them
+	// stood there afterwards and everybody walked through them. Seen in the game in the lane `changes`.
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto body = [&](const char* a_file, std::string_view a_head) {
+		const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / a_file));
+		const auto at = code.find(a_head);
+		return at == std::string::npos ? std::string{} : code.substr(at, code.find("\n\t}\n", at) - at);
+	};
+	constexpr std::string_view OFF = "flags.reset(RE::CHARACTER_FLAGS::kNoCharacterCollisions)";
+	CHECK(body("game/OutOfSight.cpp", "void BeforeSave()").contains(OFF));
+	CHECK(body("game/Changes.cpp", "void BeforeSave()").contains("PassNoMore(actor, one);"));
+	CHECK(body("game/Changes.cpp", "void PassNoMore(").contains(OFF));
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "main.cpp"));
+	CHECK(main.contains("Changes::BeforeSave();"));
+	CHECK(main.contains("OutOfSight::BeforeSave();"));
+}

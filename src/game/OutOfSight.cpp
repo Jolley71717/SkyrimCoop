@@ -19,8 +19,9 @@ namespace OutOfSight
 	namespace
 	{
 		// What a save writes of an actor: Actor's SaveGame (+699230, ID 37649; SE +5F39A0, ID 36641), with the reference's part
-		// (+2E0B10, ID 19528) and its process's (+6F72C0, ID 39429). None of them reads the flags of its 3D or its character
-		// controller, and both are made anew each time the actor's 3D is. In the save, and so not used here:
+		// (+2E0B10, ID 19528) and its process's (+6F72C0, ID 39429). None of them reads the flags of its 3D. The process's writes
+		// those of its character controller (+7287B0, ID 40044; SE +6822E0), and a load gives them back (+728AE0, ID 40045; SE
+		// +682630): the one we use is off for each save (BeforeSave). In the save as well, and so not used here:
 		// - the ghost flag: SetGhost (+675770, ID 37276; SE +5D25E0, ID 36287) adds ExtraGhost and marks the change to be saved;
 		// - the block of activation: ExtraFlags, saved as well.
 
@@ -131,7 +132,7 @@ namespace OutOfSight
 				root->SetAppCulled(!a_shown);
 			}
 			// Read where two characters meet (bhkCharProxyController's constraints, +10976A0, ID 79130; SE +DEF090, ID 77244): the
-			// one who walks ignores the other. Nothing in the game sets it, so taking it off gives back what was. That step writes
+			// one who walks ignores the other. The game sets it on the player alone (+689370), so taking it off gives back what was. That step writes
 			// other flags of the same word, so it is written only when it differs: once for each controller, not every frame.
 			if (const auto controller = a_actor->GetCharController(); controller && controller->flags.any(RE::CHARACTER_FLAGS::kNoCharacterCollisions) == a_shown) {
 				if (a_shown) {
@@ -193,6 +194,16 @@ namespace OutOfSight
 		for (const auto id : kept) {
 			if (const auto actor = RE::TESForm::LookupByID<RE::Actor>(id)) {
 				Show(actor, false);
+			}
+		}
+	}
+
+	void BeforeSave()
+	{
+		for (const auto id : kept) {
+			const auto actor = RE::TESForm::LookupByID<RE::Actor>(id);
+			if (const auto controller = actor ? actor->GetCharController() : nullptr) {
+				controller->flags.reset(RE::CHARACTER_FLAGS::kNoCharacterCollisions);  // engine-direct: the engine sets this flag on the player alone, +689370
 			}
 		}
 	}
