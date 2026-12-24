@@ -13,7 +13,7 @@
 # runs.
 # Undo: every file in the record that still has the hash we wrote is moved out of the game folder (into the record's
 # "removed" folder, never deleted) and its backup, if any, put back; a file that changed since is left alone and named.
-# It refuses, before touching anything, while a later install into the same folder has a file in common with it.
+# It refuses, before touching anything, a record of an install into another folder, and while a later install into the same folder has a file in common with it.
 # The folders the install made are taken out once empty. Nothing outside the record is touched.
 param(
 	[Parameter(Mandatory)] [string]$Game,
@@ -32,10 +32,16 @@ $Game = (Resolve-Path -LiteralPath $Game).Path
 $recordDir = Split-Path -Parent $Record
 function Hash([string]$path) { (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() }
 
+# One folder, however it was written: other slashes, a slash at the end, .. in it, capitals (compared with -ne)
+function Same-Form([string]$folder) {
+	if (-not $folder) { return '' }
+	try { $folder = [IO.Path]::GetFullPath($folder) } catch { }
+	$folder.Replace('/', '\').TrimEnd('\')
+}
 # A record's file paths, the time and the game folder of its first line; $null for the time when that can't be read
 function Read-Record([string]$path) {
 	$text = @(Get-Content -LiteralPath $path); $made = $null; $into = ''
-	if ($text.Count -and $text[0] -match 'rig install (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d) into (.+)$') { $made = $matches[1]; $into = $matches[2].Trim().TrimEnd('\', '/').Replace('/', '\') }
+	if ($text.Count -and $text[0] -match 'rig install (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d) into (.+)$') { $made = $matches[1]; $into = Same-Form $matches[2].Trim() }
 	@{ Made = $made; Into = $into; Files = @($text | Where-Object { $_ -and -not $_.StartsWith('#') } | ForEach-Object { ($_ -split "`t")[0] }) }
 }
 # Installs lie on top of each other: undone out of turn, an older one takes out files a newer one still counts on, or
@@ -44,6 +50,10 @@ function Read-Record([string]$path) {
 if ($Undo -or $Later) {
 	if (-not (Test-Path -LiteralPath $Record)) { throw "No record at $Record" }
 	$mine = Read-Record $Record; $over = @()
+	if ($mine.Into -ne (Same-Form $Game)) {
+		"REFUSED, nothing touched: $(Split-Path -Leaf $Record) is an install into $(if ($mine.Into) { $mine.Into } else { 'a folder its first line does not tell' }), not into $Game"
+		exit 1
+	}
 	foreach ($other in Get-ChildItem -LiteralPath $recordDir -File | Where-Object { $_.Name -match '^(host|vm)-record.*\.tsv$' -and $_.Name -ne (Split-Path -Leaf $Record) }) {
 		$its = Read-Record $other.FullName
 		if ($its.Made -and $mine.Made -and ($its.Made -le $mine.Made -or $its.Into -ne $mine.Into)) { continue }
@@ -52,6 +62,7 @@ if ($Undo -or $Later) {
 	}
 	if ($over.Count) {
 		"REFUSED, nothing touched: later installs lie on top of $(Split-Path -Leaf $Record). Newer installs are undone first: $($over -join '; ')"
+		"If a newer one's undo can't finish because files of it were changed since: look at the files that undo lists, then rename that record to <its name>.undone-<date> by hand, only on the word of the host's user"
 		exit 1
 	}
 	if ($Later) { "no later install lies on top of $(Split-Path -Leaf $Record)"; exit 0 }

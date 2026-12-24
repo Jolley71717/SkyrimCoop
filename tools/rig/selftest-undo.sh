@@ -25,6 +25,7 @@ chmod +x "$d/bin/"*
 sh() { : > "$d/told"; D=$d PATH="$d/bin:$PATH" VM=${VM:-up} VM_SSH=fake HOST_GAME=$G SKYRIMCOOP_STAGE=$d/stage SKYRIMCOOP_SKIP_LOCK_CHECK=1 bash "$here/install.sh" undo "$@" > "$d/out" 2>&1; }
 sh; r=$?
 t "install.sh undo of the older one: refused, the newer record named, no file changed, the VM's undo not begun" "$r $(grep -c 'REFUSED, nothing touched.*Newer installs are undone first: host-record-baseline.tsv' "$d/out") $(state)$(grep -c undo "$d/told")" "1 1 a.txt=old b.txt=new c.txt=alone 0"
+t "... and the way on is named, for a newer one whose undo can't finish" "$(grep -c "rename that record to .*undone-.* by hand, only on the word of the host's user" "$d/out")" 1
 t "... an install without a file in common is not named" "$(grep -c 'host-record-other' "$d/out")" 0
 VM=later sh --record baseline; r=$?
 t "a later install on the VM only: the host is not touched either" "$r $(state)$(grep -c undo "$d/told")" "1 a.txt=old b.txt=new c.txt=alone 0"
@@ -37,5 +38,12 @@ run -Payload "$(path "$d/p1")" -Record "$(rec -x)" >/dev/null
 printf '# SkyrimCoop rig install 2099-01-01T00:00:00 into Z:\\Other\r\n# h\r\na.txt\tx\t-\r\n' > "$W/host-record-elsewhere.tsv"
 run -Later -Record "$(rec -x)" >/dev/null; t "a later install into another game folder is no reason" "$?" 0
 printf 'a.txt\tx\t-\r\n' > "$W/host-record-broken.tsv"; o=$(run -Later -Record "$(rec -x)"); t "a record whose time can't be read, with the same file: refused" "$? $(grep -c 'host-record-broken.tsv (installed at a time' <<<"$o")" "1 1"
+rm -f "$W"/*.tsv
+# a record of one folder, undone with another as the game's folder
+rm -f "$G/b.txt"; mkdir -p "$d/Second"; : > "$d/Second/SkyrimSE.exe"; echo theirs > "$d/Second/a.txt"
+run -Payload "$(path "$d/p1")" -Record "$(rec -first)" >/dev/null; cp "$d/p1/a.txt" "$d/Second/a.txt"; before=$(state)
+o=$("$ps" -NoProfile -ExecutionPolicy Bypass -File "$(path "$here/install.ps1")" -Game "$(path "$d/Second")" -Undo -Record "$(rec -first)" 2>&1); r=$?
+t "a record of another folder: refused, no file changed in either" "$r $(grep -c 'REFUSED.*is an install into' <<<"$o") $(cat "$d/Second/a.txt") $([ "$(state)" = "$before" ] && echo same)" "1 1 old same"
+G=$d/Second/../game/ run -Undo -Record "$(rec -first)" >/dev/null; t "the same folder written differently is the same" "$? $(cat "$G/b.txt" 2>/dev/null)" "0 "
 rm -rf "$d"; [ $bad = 0 ] && echo "undo selftest: all ok" || echo "undo selftest: FAILED"
 exit $bad
