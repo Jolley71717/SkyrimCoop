@@ -35,7 +35,7 @@ Known issues:
 - If a friend stays near your follower's home without you and their game's copy of your follower dies there, your follower dies for you too. Their belongings stay on the body. 0.3.3 did this too.
 - **Friendly fire and duels.** An explosion with an enchantment that seeks its target does nothing to a friend. With friendly fire on, a friend's Disarm knocks your weapon out of your hand. It lies near you, and usually only you see it.
 - **Remove and Ban** act as soon as you press Enter, without asking first. A ban can be taken back on the page of banned players.
-- **Press once in the menu.** On "Join a friend", choose a friend only once: a double click, or Enter pressed twice, can start hosting a game instead. Choosing somebody who asks to join twice can let them in, and pressing Enter twice on "Banned players" lifts the first ban. 0.4.1 did this too.
+- **Press once in the menu.** On "Join a friend", choose a friend only once: a double click, or Enter pressed twice, can start hosting a game instead. The same on somebody who asks to join can let them in, and pressing Enter twice on "Banned players" lifts the first ban. 0.4.1 did this too.
 - **The same enemies.** If a friend's own save had been in a place before, an enemy you killed there before they came can still be a different one for them.
 - **Enemies from an older save.** Enemies your save already holds stay as they are. `bTurnEnemies` can turn them into the session's, but what they carried is lost, so it is off by default and hasn't been tried in a game.
 - **Loading in a session.** After the host loads an older save, a door that a quest had locked since can be open for the others too early. Nobody is locked out by it.
