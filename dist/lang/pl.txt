@@ -57,8 +57,10 @@ menu.players.what = Usuń lub zablokuj gracza albo zdejmij blokadę.
 menu.players.duel = Wyzwij gracza na pojedynek.
 menu.kick = Usuń z gry
 menu.kick.what = Opuszcza grę teraz i może dołączyć ponownie.
+menu.kick.ask = {name} opuszcza grę teraz i może dołączyć ponownie.
 menu.ban = Zablokuj
 menu.ban.what = Opuszcza grę teraz i nie dołączy do twoich gier, dopóki nie zdejmiesz blokady.
+menu.ban.ask = {name} opuszcza grę teraz i nie dołączy do twoich gier. Blokadę zdejmiesz w „{bans}”.
 menu.duel.ask = Wyzwij na pojedynek
 menu.duel.what = Tylko wy dwoje możecie się ranić. Kończy się, gdy ktoś padnie, wyjdzie lub go przerwie.
 menu.duel.take_back = Wycofaj wyzwanie
@@ -109,6 +111,7 @@ menu.stop_trying = Przestań próbować
 menu.hosting = Hostujesz.
 menu.joined = Jesteś w grze znajomego.
 menu.ping = Opóźnienie: {ms} ms.
+menu.pings = Wskazywanie, {key}: naciśnij raz – „patrzcie tutaj”, dwa razy – „wróg tutaj”, przytrzymaj – „idę tam”.
 menu.nobody = Nikogo więcej jeszcze tu nie ma.
 menu.with = Grasz z: {players}
 menu.keys = Strzałki: ruch    Enter: wybierz    Esc: wstecz
@@ -205,7 +208,7 @@ set.bringkey.what = Klawisz, który prosi wszystkich pozostałych graczy, by prz
 set.chatkey = Klawisz czatu
 set.chatkey.what = Klawisz, który otwiera czat, by napisać do wszystkich w sesji.
 set.pingkey = Klawisz wskazywania
-set.pingkey.what = Klawisz, którym wskazujesz znajomym to, na co patrzysz.
+set.pingkey.what = Raz: patrzcie tutaj. Dwa razy: wróg tutaj. Przytrzymaj: idę tam. Naciśnij na własnym wskazaniu, aby je usunąć.
 set.restkey = Klawisz zgody
 set.restkey.what = Klawisz, którym zgadzasz się, gdy znajomy prosi o sen lub czekanie.
 set.agreerest = Zawsze zgadzaj się na sen i czekanie
@@ -264,7 +267,7 @@ notice.password_lost = Zapisanego hasła nie da się odczytać na tym komputerze
 notice.no_answer = Steam nie wpuścił cię do gry znajomego. Poproś o zaproszenie albo spróbuj ponownie.
 notice.no_menu = Nie udało się wczytać menu SkyrimCoop. Zainstaluj moda ponownie.
 report.written = Zgłoszenie błędu SkyrimCoop: {file}. Folder: menu SkyrimCoop, „O modzie”.
-report.after_problem = Awaria lub zawieszenie gry. Zgłoszenie: {file}. Folder: menu SkyrimCoop, „O modzie”.
+report.after_problem = Awaria lub zawieszenie gry. Zobacz „O modzie” w menu SkyrimCoop{key}.
 report.failed = Nie udało się zapisać zgłoszenia błędu SkyrimCoop. Powód jest w SkyrimCoop.log.
 
 crime.bounty = Za głowę gracza {player} wyznaczono {n} sztuk złota ({place}).
@@ -286,6 +289,10 @@ map.found = {player} odkrywa: {place}
 
 # --- Something a friend points out, and the marker they put on their own map (src/game/Pings.cpp) ---
 ping.you = Ty
+ping.look = {player}: {item}
+ping.loot = {player}: łup, {item}
+ping.enemy = {player}: wróg tutaj
+ping.going = {player}: cel podróży tutaj
 ping.elsewhere = {player} wskazuje coś, ale nie tam, gdzie jesteś.
 ping.too_far = To za daleko, aby to wskazać.
 

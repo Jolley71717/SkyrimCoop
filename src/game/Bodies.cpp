@@ -678,9 +678,9 @@ namespace Bodies
 			const auto beside = BodyRules::BesideOf(JustBones(a.ragdoll), there, pelvis ? pelvis->bone.name : 0, joints);
 			const auto furthest = std::ranges::find_if(a.ragdoll, [&](const BoneBody& a_bone) { return beside.furthest && a_bone.bone.name == beside.furthest; });
 			const auto furthestName = furthest != a.ragdoll.end() ? furthest->node.c_str() : nullptr;
-			std::string out = std::format("apart {} {} bones={} x={:.1f},{:.1f} y={:.1f},{:.1f} z={:.1f},{:.1f} pelvis={:.1f},{:.1f},{:.1f} furthest=\"{}\" off={:.1f} stretch={:.1f} carries={},{}",
+			std::string out = std::format("apart {} {} bones={} x={:.1f},{:.1f} y={:.1f},{:.1f} z={:.1f},{:.1f} pelvis={:.1f},{:.1f},{:.1f} furthest=\"{}\" off={:.1f} stretch={:.1f} joints={} carries={},{}",
 				Hex(*first), Hex(*second), both, least.x, most.x, least.y, most.y, least.z, most.z, beside.way.x, beside.way.y, beside.way.z, furthestName ? furthestName : "",
-				beside.off, beside.stretch, a.carried.size(), b.carried.size());
+				beside.off, beside.stretch, beside.joints, a.carried.size(), b.carried.size());
 			for (std::size_t i = 0; i < (std::min)(a.carried.size(), b.carried.size()); ++i) {
 				const auto& mine = a.carried[i];
 				const auto& theirs = b.carried[i];

@@ -149,6 +149,7 @@ namespace CountedProtocol
 	COUNTED(DecodePairs)
 	COUNTED(DecodePickupBatch)
 	COUNTED(DecodePing)
+	COUNTED(DecodePingWord)
 	COUNTED(DecodePlayerActions)
 	COUNTED(DecodePlayerFace)
 	COUNTED(DecodePlayerHits)

@@ -1,23 +1,27 @@
 # Pings and shared waypoints (docs/DESIGN.md, "Pings and shared waypoints"): our player points out the friend and the
 # friend's game hears it, and our own map marker placed, moved, taken off and placed again; the friend's ping and the marker on their own map are on our compass, and go, with the friend
-# too; a ping from somewhere else is told and never drawn. About 2 minutes.
+# too; a ping from somewhere else is told and never drawn. The key's touches: a tap, two taps, a hold, and a tap on our own
+# ping, each as the friend's game hears it; the friend's pings that mean an enemy, going there and nothing any more, here; and the arrow by a friend three metres above and below us, and none at one metre; and a
+# friend's ping at a real item, which reads as loot with its name. About 3 minutes.
 #   tools\fastlane\fastlane.ps1 pings
 # Stand outdoors in Tamriel on open, flat ground with nobody near (cow Tamriel -4 -6), in no menu, friends' pings and
 # markers shown and ours shared (the three settings on, as they are by default), and no marker of our own on the map: the
 # lane puts one there by the game's own functions (`pings mark`) and takes it off again, also when it fails half-way. The
-# game's autosaves off while it runs: a marker goes into a save.
-# Gaps, to be checked by eye: the key on a keyboard, setting our own marker in the map menu itself, the names on the maps, and how it all looks.
+# game's autosaves off while it runs: a marker goes into a save. It ends in Esbern's vault in Riften (coc): load a save after it.
+# Gaps, to be checked by eye: the key on a keyboard, setting our own marker in the map menu itself, the names on the maps, and how it all looks:
+# each meaning's shape and color, the arrow right at a friend's marker on the compass, an item's name on a ping at it ("loot").
 title pings and the markers friends put on their maps are shown, and go; one from elsewhere is told, not drawn
 
 step join
 need game
-set PATH 'ground 250,0 250,1' 'path=([-0-9,;]+)' -- where the friend stands
-bot friend --path $PATH --seconds 125 --do '55:ping;74:waypoint;84:nowaypoint;90:place:165A3:0:0:0:0;92:ping:14;105:place:0:3C:0:0:0;107:waypoint:0:0:0;115:leave' -- points out where they stand, places and removes a marker, pings from a house (Breezehome), and leaves with a marker up
+set PATH 'ground 150,0 150,1' 'path=([-0-9,;]+)' -- where the friend stands: the crosshair takes nobody at 250 units
+bot friend --path $PATH --seconds 240 --live 1 -- does what the steps tell them to
 wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
 log ME bot:friend 'welcomed as player ([0-9]+)' -- its number
 wait until game 'Players: player $ME.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
 set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
 expect engine $COPY 3d == 1 8 -- drawn
+expect bot:friend has 'ping words: passed on here' -- the server tells each game as it joins, ours as well, that a ping's meaning goes along
 
 step us-to-friend
 need game
@@ -25,6 +29,83 @@ aim $COPY -- our player looks at the friend
 dev 'pings press'
 expect reply 'ping pressed' -- as the key does
 wait until bot:friend 'ping from player [0-9]+: player $ME ' 5 -- the friend's game hears that it is they who are pointed out
+dev pings
+expect reply ' words=1 .*ping player=[0-9]+ .* means=look' -- a tap: look here
+
+step our-touches
+need game
+wait 1
+aim $COPY -- at the friend, so at our own ping on them
+dev 'pings press'
+wait until bot:friend 'ping word from player [0-9]+: gone' 5 -- a tap on our own ping takes it away for the friend
+dev pings
+expect reply 'marks=0' -- and here
+wait 1
+dev 'pings press twice'
+wait until bot:friend 'ping word from player [0-9]+: enemy' 5 -- two taps
+dev pings
+expect reply 'marks=1 .*ping player=[0-9]+ .* means=enemy' -- the one ping, and no second
+wait 2
+dev 'pings press hold'
+wait until bot:friend 'ping word from player [0-9]+: going' 5 -- a hold
+dev pings
+expect reply 'marks=1 .*ping player=[0-9]+ .* means=going'
+wait 11 -- until it is over: the next step counts marks
+
+step friend-words
+need game
+tell bot:friend ping
+wait 1
+tell bot:friend pingword enemy
+wait 1
+dev pings
+expect reply 'ping player=$ME .* means=enemy' -- the friend's ping is an enemy here
+tell bot:friend pingword going
+wait 1
+dev pings
+expect reply 'ping player=$ME .* means=going'
+tell bot:friend pingword gone
+wait 1
+dev pings
+expect reply 'marks=0' -- taken away, long before its ten seconds
+tell bot:friend pingword enemy
+wait 1
+tell bot:friend ping
+wait 1
+dev pings
+expect reply 'marks=1 .*ping player=$ME .* means=look' -- a word said before a ping is not of it
+tell bot:friend pingword gone
+
+step above-and-below
+need game
+set FX 'describe standin' ' x=(-?[0-9]+)'
+set FY 'describe standin' ' y=(-?[0-9]+)'
+set FZ 'describe standin' ' z=(-?[0-9]+)'
+set PZ 'describe 14' ' z=(-?[0-9]+)' -- our own feet
+dev markers
+wait 1
+dev markers
+expect reply 'compass (?![^|]*player $ME [^|]*(above|below))[^|]*shown=1 [^|]*player $ME [^|]*at=[(][0-9]+,[0-9]+[)](?!off)' -- on our level: on the compass with no arrow
+tell bot:friend at $FX $FY ${PZ+70} -- a metre up: a step, not another floor
+wait 1
+dev markers
+expect reply 'compass (?![^|]*player $ME [^|]*(above|below))[^|]*shown=1 [^|]*player $ME [^|]*at=[(][0-9]+,[0-9]+[)](?!off)' -- no arrow
+tell bot:friend at $FX $FY ${PZ+210} -- three metres up
+wait 1
+dev markers
+expect reply 'compass [^|]*shown=1 [^|]*player $ME [^|]*above arrow=[(][0-9]+,[0-9]+[)](?!off)' -- the arrow up
+tell bot:friend at $FX $FY ${PZ+140} -- two metres up: less than it comes at, more than it goes at
+wait 1
+dev markers
+expect reply 'compass [^|]*shown=1 [^|]*player $ME [^|]*above arrow=[(][0-9]+,[0-9]+[)](?!off)' -- it stays
+tell bot:friend at $FX $FY ${PZ-210} -- and three down
+wait 1
+dev markers
+expect reply 'compass [^|]*shown=1 [^|]*player $ME [^|]*below arrow=[(][0-9]+,[0-9]+[)](?!off)' -- the arrow down
+tell bot:friend at $FX $FY $FZ
+wait 1
+dev markers
+expect reply 'compass (?![^|]*player $ME [^|]*(above|below))[^|]*shown=1 [^|]*player $ME [^|]*at=[(][0-9]+,[0-9]+[)](?!off)' -- and none again
 
 step our-marker
 need game
@@ -56,25 +137,25 @@ expect bot:friend count 'waypoint of player [0-9]+: none' == 2 -- gone for the f
 step friend-ping
 need game
 set HEARD 'pings' 'heard=([0-9]+)' -- the count before
-wait until bot:friend 'do ping' 45 -- the friend points out where they stand
+tell bot:friend ping -- the friend points out where they stand
 wait 1
 dev pings
 expect reply 'heard=(?!$HEARD\b)[0-9]+ .*ping player=$ME cell=00000000 world=0000003C ' -- our game has it, in our worldspace
 dev markers
-expect reply 'compass [^|]*ping:$ME x=' -- and on the compass
+expect reply 'compass [^|]*shown=1 [^|]*ping:$ME x=[^|]*? at=[(][0-9]+,[0-9]+[)](?!off)' -- and on the compass
 wait 11
 dev pings
 expect reply 'marks=0' -- over after its ten seconds
 
 step friend-waypoint
 need game
-wait until bot:friend 'do waypoint' 20 -- the friend puts a marker on their map
+tell bot:friend waypoint -- the friend puts a marker on their map
 wait 1
 dev pings
 expect reply 'waypoint player=$ME cell=00000000 world=0000003C ' -- we have it
 dev markers
-expect reply 'compass [^|]*waypoint:$ME x=' -- and on the compass
-wait until bot:friend 'do nowaypoint' 15 -- they take it off
+expect reply 'compass [^|]*shown=1 [^|]*waypoint:$ME x=[^|]*? at=[(][0-9]+,[0-9]+[)](?!off)' -- and on the compass
+tell bot:friend nowaypoint -- they take it off
 wait 1
 dev pings
 expect reply 'marks=0' -- and it is gone here
@@ -82,23 +163,46 @@ expect reply 'marks=0' -- and it is gone here
 step elsewhere
 need game
 set FAR 'pings' 'elsewhere=([0-9]+)' -- the count before
-wait until bot:friend 'do ping 14' 20 -- the friend, in a house now, points something out
+tell bot:friend place 165A3 0 0 0 0 -- the friend is in a house now (Breezehome)
+wait 1
+tell bot:friend ping 14 -- and points something out there
 wait 1
 dev pings
 expect reply 'elsewhere=(?!$FAR\b)[0-9]+ .*ping player=$ME cell=000165A3 world=00000000 ' -- heard, and told as elsewhere
 dev markers
 expect reply 'hooks hud=1 (?!.*ping:$ME ).*marks=1' -- it is among the marks, and drawn nowhere
 
+step loot
+need game
+wait 11 -- until that ping is over
+dev console coc RiftenEsbernsVault -- set-up: a cell full of loose things
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn
+wait 3
+set THING 'pickups pick item 1500' 'ref=([0-9A-F]{8})' -- the nearest loose thing
+set IX 'where' 'pos=\(([-0-9.]+),'
+set IY 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
+set IZ 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+tell bot:friend place 3B696 0 $IX $IY $IZ -- the friend is there too
+tell bot:friend ping $THING -- and points it out
+wait 1
+dev pings
+expect reply 'ping player=$ME cell=0003B696 .* means=loot says="[^"]+, [^"]+"' -- loot, and by its name
+tell bot:friend pingword gone
+wait 1
+
 step friend-leaves
 need game
-wait until bot:friend 'do waypoint 0 0 0' 25 -- the friend, outside again, puts a marker on their map
+tell bot:friend place 0 3C 0 0 0 -- the friend is outside again
+tell bot:friend waypoint 0 0 0 -- and puts a marker on their map
 wait 1
 dev pings
 expect reply 'marks=1 .*waypoint player=$ME cell=00000000 world=0000003C at=[(]0,0,0[)]' -- we have it
-wait until bot:friend 'do leave' 20 -- and leaves with it up
+tell bot:friend leave -- and leaves with it up
 wait until game 'Players: player $ME left' 10 -- our game heard
 dev pings
 expect reply 'marks=0' -- it went with them
 
 step out
+tell bot:friend quit -- having left, it still runs until told
 expect exit bot:friend 0 -- the bot ended well

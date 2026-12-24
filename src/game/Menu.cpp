@@ -327,6 +327,9 @@ namespace Menu
 			if (model.At() == MenuModel::Page::kChat) {
 				world.chat = Chat::Lines();
 			}
+			if (model.At() == MenuModel::Page::kAbout) {
+				BugReport::Seen();
+			}
 			world.pingMs = session.pingMs;
 			world.inWorld = LocalPlayer::InWorld();
 			world.steam = Config::Get().steam && Steam::Available();
@@ -519,7 +522,6 @@ namespace Menu
 			case Kind::kJoinFriend:
 				Steam::Join(a_command.lobby);
 				steamBy = a_now + STEAM_WITHIN;
-				model.Open();
 				break;
 			case Kind::kJoinAddress:
 				Config::Write(a_command.key, a_command.value);  // for the next time; it is joined now either way
@@ -885,7 +887,7 @@ namespace Menu
 
 		const bool inSession = Session::Active();
 		if (std::exchange(wasInSession, inSession) != inSession) {
-			if (const auto command = model.SessionChanged()) {
+			if (const auto command = model.SessionChanged(now)) {
 				Do(*command, now);
 			}
 		}
@@ -1004,6 +1006,7 @@ namespace Menu
 					return "no such key";
 				}
 				last = {};
+				model.Unhurried();
 				Press(it->second, Clock::now());
 			}
 			return Describe();

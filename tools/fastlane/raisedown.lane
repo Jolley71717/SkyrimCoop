@@ -62,11 +62,11 @@ expect engine 14 magicka >= 1900 3
 expect engine 00013483 life == 2 -- set-up: a body to the engine, which raises no other
 dev pad trigger r 1 1500 -- cast as a player does (a console cast at a person reached nobody, twice)
 expect engine 14 magicka < 1950 4 -- the spell left our hand (engine state)
+dev console tgm -- on again, before any line that could end the step: it only toggles
 dev pickinfo 00013483 -- for the reader: what the crosshair is on
 expect engine 00013483 life == 4 5 -- and she is up (engine state)
 dev describe 00013483 -- for the reader: whose she is
 dev actions -- for the reader: what our hand did
-dev console tgm
 wait until game 'NPCs: 00013483 is up by a spell here: said to the session' 20
 wait until bot:other 'body 00013483 is up by player [0-9]+, share' 5
 dev console save SkyrimCoopLaneRaisedOwn -- the caster's own save, the body up
@@ -170,3 +170,7 @@ wait until game 'Crime: our player bounty in 000267EA' 20 -- is a crime: the che
 dev crime
 expect reply '^bounty=[1-9]' -- (engine)
 dev console player.paycrimegold 0 0 000267EA
+
+step cleanup
+need game
+dev console tgm -- god mode off again, whatever a step before came to: it only toggles, and a load does not end it

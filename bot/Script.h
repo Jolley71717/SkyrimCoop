@@ -120,6 +120,7 @@
 //                          (a comma is a blank in a script: --chat keeps it)
 //   ping [HEX]             points out where the bot is, or HEX there (kPing)
 //   pingplayer ID          points out that player, where the bot is
+//   pingword WORD          of its last ping: enemy, going, look or gone, or a number (kPingWord)
 //   waypoint [X Y Z]       puts its own map marker there (none given: where the bot is), in the worldspace it is in (kWaypoint)
 //   nowaypoint             takes it off its map
 //   failquest HEX          that quest failed in the bot's game (a quest's end, kFailed)
@@ -268,6 +269,7 @@ namespace BotScript
 		kSay,
 		kChat,
 		kPing,
+		kPingWord,
 		kWaypoint,
 		kNoWaypoint,
 		kFailQuest,
@@ -651,6 +653,13 @@ namespace BotScript
 			a.verb = Verb::kPing;
 			if (n != 1 || !Replay::detail::Number(a_words[1], a.player) || a.player == 0) {
 				return bad("pingplayer ID");
+			}
+		} else if (verb == "pingword") {
+			a.verb = Verb::kPingWord;
+			const auto word = n == 1 ? a_words[1] : std::string_view{};
+			a.ref = word == "enemy" ? 1 : word == "going" ? 2 : word == "gone" ? Protocol::PingWord::kGone : 0;
+			if (n != 1 || (a.ref == 0 && word != "look" && !Replay::detail::Number(word, a.ref)) || a.ref > 0xFF) {
+				return bad("pingword enemy|going|look|gone|NUMBER");
 			}
 		} else if (verb == "waypoint") {
 			a.verb = Verb::kWaypoint;

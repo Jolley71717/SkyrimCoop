@@ -193,6 +193,7 @@ namespace
 		case V::kSay:
 		case V::kChat:
 		case V::kPing:
+		case V::kPingWord:
 		case V::kWaypoint:
 		case V::kNoWaypoint:
 		case V::kFailQuest:
@@ -1233,6 +1234,9 @@ int main(int argc, char* argv[])
 				Net::Send(peer, Protocol::Encode(ping), true);
 			}
 			break;
+		case V::kPingWord:
+			Net::Send(peer, Protocol::Encode(Protocol::PingWord{ .word = static_cast<std::uint8_t>(a_action.ref) }), true);
+			break;
 		case V::kWaypoint:
 			{
 				const auto at = a_action.points.empty() ? BotScript::Point{ walker.at.x, walker.at.y, walker.at.z } : a_action.points.front();
@@ -2036,6 +2040,15 @@ int main(int argc, char* argv[])
 							std::cout << std::format("ping from player {}: {} {:X} cell {:08X} world {:08X} at {:.0f},{:.0f},{:.0f}", msg->playerId,
 											 msg->kind == Protocol::PingKind::kSpot ? "spot" : msg->kind == Protocol::PingKind::kPlayer ? "player" : "thing", msg->target, msg->cell,
 											 msg->worldspace, msg->x, msg->y, msg->z)
+									  << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kPingWord:
+						if (const auto msg = Protocol::DecodePingWord(data)) {
+							using Word = Protocol::PingWord;
+							std::cout << (msg->word == Word::kPassedOn ? std::string{ "ping words: passed on here" } :
+																		 std::format("ping word from player {}: {}", msg->playerId,
+																			 msg->word == 1 ? "enemy" : msg->word == 2 ? "going" : msg->word == Word::kGone ? "gone" : std::to_string(msg->word)))
 									  << std::endl;
 						}
 						break;

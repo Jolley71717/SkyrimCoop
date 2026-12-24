@@ -57,8 +57,10 @@ menu.players.what = Exclure ou bannir un joueur, ou lever un bannissement.
 menu.players.duel = Proposer un duel à un joueur.
 menu.kick = Exclure de la partie
 menu.kick.what = Il quitte la partie maintenant et peut la rejoindre à nouveau.
+menu.kick.ask = {name} quitte la partie maintenant et peut la rejoindre à nouveau.
 menu.ban = Bannir
 menu.ban.what = Il quitte la partie maintenant et ne peut plus rejoindre vos parties tant que le bannissement dure.
+menu.ban.ask = {name} quitte la partie maintenant et ne peut plus rejoindre vos parties. Vous pouvez lever le bannissement dans « {bans} ».
 menu.duel.ask = Proposer un duel
 menu.duel.what = Vous seuls pouvez vous blesser. Il se termine quand l'un de vous tombe, quitte la partie ou l'arrête.
 menu.duel.take_back = Retirer la demande
@@ -109,6 +111,7 @@ menu.stop_trying = Arrêter les tentatives
 menu.hosting = Vous hébergez.
 menu.joined = Vous êtes dans la partie d'un ami.
 menu.ping = Latence : {ms} ms.
+menu.pings = Signaler avec {key} : un appui pour « regardez ici », deux pour « ennemi ici », maintenir pour « j'y vais ».
 menu.nobody = Personne d'autre n'est encore là.
 menu.with = Vous jouez avec : {players}
 menu.keys = Flèches : bouger    Entrée : choisir    Échap : retour
@@ -205,7 +208,7 @@ set.bringkey.what = La touche qui demande à tous les autres joueurs de venir à
 set.chatkey = Touche du chat
 set.chatkey.what = La touche qui ouvre le chat pour écrire à tous les joueurs de la session.
 set.pingkey = Touche pour signaler
-set.pingkey.what = La touche qui signale à vos amis ce que vous regardez.
+set.pingkey.what = Un appui : regardez ici. Deux appuis : ennemi ici. Maintenir : j'y vais. Un appui sur votre propre signalement le retire.
 set.restkey = Touche pour accepter
 set.restkey.what = La touche pour accepter quand un ami demande à dormir ou à attendre.
 set.agreerest = Toujours accepter de dormir et d'attendre
@@ -264,7 +267,7 @@ notice.password_lost = Le mot de passe enregistré est illisible sur ce PC. Sais
 notice.no_answer = Steam ne vous a pas fait entrer dans la partie de votre ami. Demandez une invitation ou réessayez.
 notice.no_menu = Le menu de SkyrimCoop n'a pas pu être chargé. Réinstallez le mod.
 report.written = Rapport de bug SkyrimCoop : {file}. Dossier : menu SkyrimCoop, « À propos ».
-report.after_problem = Le jeu a planté ou figé. Rapport : {file}. Dossier : menu SkyrimCoop, « À propos ».
+report.after_problem = Le jeu a planté ou figé. Voir « À propos » dans le menu SkyrimCoop{key}.
 report.failed = Le rapport de bug SkyrimCoop n'a pas pu être écrit. SkyrimCoop.log indique pourquoi.
 
 crime.bounty = La tête de {player} est mise à prix pour {n} pièces d'or ({place}).
@@ -286,6 +289,10 @@ map.found = {player} a découvert {place}
 
 # --- Something a friend points out, and the marker they put on their own map (src/game/Pings.cpp) ---
 ping.you = Vous
+ping.look = {player} : {item}
+ping.loot = {player} : butin, {item}
+ping.enemy = {player} : ennemi ici
+ping.going = {player} : destination ici
 ping.elsewhere = {player} a signalé quelque chose, mais ce n'est pas là où vous êtes.
 ping.too_far = C'est trop loin pour être signalé.
 

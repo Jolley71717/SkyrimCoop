@@ -57,8 +57,10 @@ menu.players.what = Einen Spieler entfernen oder verbannen oder einen Bann aufhe
 menu.players.duel = Einen Spieler zum Duell fordern.
 menu.kick = Aus dem Spiel entfernen
 menu.kick.what = Verlässt das Spiel sofort und kann wieder beitreten.
+menu.kick.ask = {name} verlässt das Spiel sofort und kann wieder beitreten.
 menu.ban = Verbannen
 menu.ban.what = Verlässt das Spiel sofort und kann deinen Spielen nicht beitreten, bis du den Bann aufhebst.
+menu.ban.ask = {name} verlässt das Spiel sofort und kann deinen Spielen nicht mehr beitreten. Aufheben kannst du den Bann unter „{bans}“.
 menu.duel.ask = Zum Duell fordern
 menu.duel.what = Nur ihr beide könnt einander verletzen. Es endet, wenn einer zu Boden geht, das Spiel verlässt oder es beendet.
 menu.duel.take_back = Forderung zurücknehmen
@@ -109,6 +111,7 @@ menu.stop_trying = Nicht mehr versuchen
 menu.hosting = Du hostest.
 menu.joined = Du bist im Spiel eines Freundes.
 menu.ping = Latenz: {ms} ms.
+menu.pings = Hinweis mit {key}: tippen für „schaut dorthin“, zweimal für „Feind hier“, halten für „ich gehe dorthin“.
 menu.nobody = Noch ist niemand sonst hier.
 menu.with = Du spielst mit: {players}
 menu.keys = Pfeile: bewegen    Eingabe: wählen    Esc: zurück
@@ -205,7 +208,7 @@ set.bringkey.what = Die Taste, die alle anderen Spieler bittet, zu dir zu kommen
 set.chatkey = Chat-Taste
 set.chatkey.what = Die Taste, die den Chat öffnet, um allen in der Sitzung zu schreiben.
 set.pingkey = Hinweis-Taste
-set.pingkey.what = Die Taste, mit der du deinen Freunden zeigst, was du gerade ansiehst.
+set.pingkey.what = Tippen: schaut dorthin. Zweimal tippen: Feind hier. Halten: ich gehe dorthin. Tippe auf deinen eigenen Hinweis, um ihn zu entfernen.
 set.restkey = Zustimmen-Taste
 set.restkey.what = Die Taste, mit der du zustimmst, wenn ein Freund schlafen oder warten möchte.
 set.agreerest = Schlafen und Warten immer zustimmen
@@ -264,7 +267,7 @@ notice.password_lost = Dein gespeichertes Passwort ist auf diesem PC nicht lesba
 notice.no_answer = Steam hat dich nicht in das Spiel deines Freundes gelassen. Bitte um eine Einladung oder versuche es noch einmal.
 notice.no_menu = Das SkyrimCoop-Menü konnte nicht geladen werden. Installiere die Mod neu.
 report.written = SkyrimCoop-Fehlerbericht: {file}. Ordner: SkyrimCoop-Menü, „Über“.
-report.after_problem = Das Spiel stürzte ab oder hing. Bericht: {file}. Ordner: SkyrimCoop-Menü, „Über“.
+report.after_problem = Das Spiel stürzte ab oder hing. Siehe „Über“ im SkyrimCoop-Menü{key}.
 report.failed = Der SkyrimCoop-Fehlerbericht konnte nicht geschrieben werden. In SkyrimCoop.log steht, warum.
 
 crime.bounty = Auf {player} ist ein Kopfgeld von {n} Gold ausgesetzt ({place}).
@@ -286,6 +289,10 @@ map.found = {player} hat {place} entdeckt
 
 # --- Something a friend points out, and the marker they put on their own map (src/game/Pings.cpp) ---
 ping.you = Du
+ping.look = {player}: {item}
+ping.loot = {player}: Beute, {item}
+ping.enemy = {player}: Feind hier
+ping.going = {player}: unterwegs hierhin
 ping.elsewhere = {player} hat auf etwas hingewiesen, aber es ist nicht dort, wo du bist.
 ping.too_far = Das ist zu weit weg, um darauf hinzuweisen.
 

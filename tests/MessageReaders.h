@@ -356,6 +356,13 @@ namespace MessageReaders
 				board.Expire(now + 1h);
 			}
 			break;
+		case MT::kPingWord:
+			if (const auto msg = Protocol::DecodePingWord(a_data)) {
+				PingRules::Board board;
+				board.Add({ .playerId = msg->playerId, .worldspace = 0x3C }, now);
+				board.Hear(*msg, now);
+			}
+			break;
 		case MT::kWaypoint:
 			if (const auto msg = Protocol::DecodeWaypoint(a_data)) {
 				PingRules::Waypoints points;

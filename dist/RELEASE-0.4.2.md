@@ -76,6 +76,7 @@ How it was tested: on Skyrim Special Edition 1.7.104. How the features of 0.4.0 
 - Dead bodies: they stayed where they were while we looked. Once we looked away, they came to rest where the friend's lay, with their dagger, axe or bow. One was not moved to a place under the ground, and was moved later, when the friend's lay where it could be searched. A dagger whose place the friend's game didn't say stayed where it fell and could be taken once. One of the bodies had a part come to rest a little further off than our test allowed (24 units, about a third of a metre). Most likely a limb settled, but we don't know for certain.
 - The marked row: a duel request ran out twice while the player's page was open. With the mark on No, it went to Back, an Enter right then did nothing, and half a second later Enter worked again. With the mark on Remove, it stayed on Remove. The friend stayed in the game, and nobody was banned.
 - The two menu pages were looked at in English and German, and the two bug report messages in English, German and Spanish. All of them were whole and readable.
+- The release candidate then ran for 30 minutes in one real game with scripted friends: 131 of them came and went, 7 saves were loaded, memory use stayed well within our limits, and the game closed cleanly.
 
 Not seen in a game yet: the mark on other pages than a player's, such as friends who appear while "Join a friend" is open, double clicks in the menu, mouse clicks right after a page has changed, and the "You" and a notice that follow the language. They rest on automatic tests. The new messages in other languages haven't been read by native speakers.
 
@@ -86,4 +87,4 @@ Neither tattoos nor dead bodies were tried between two real games. Also not trie
 
 Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach the bug report file (F1 > About > Write a bug report). Read it before you post it.
 
-Files: `SkyrimCoop-0.4.2.zip` (with the dedicated server, which a normal game does not need) and `SkyrimCoop-0.4.2-nexus.zip` (the same without the server, for mod managers).
+Files: `SkyrimCoop-0.4.2.zip` (with the dedicated server, which a normal game does not need) and `SkyrimCoop-0.4.2-nexus.zip` (the same without the server, for mod managers). They hold the files of 0.4.2-rc1 unchanged, so the log says `rc1`.

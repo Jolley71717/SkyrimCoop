@@ -374,6 +374,7 @@ namespace ProtocolSamples
 		add("trip", Encode(Trip{ 2, REF, 0, WORLD, 1000.0f, -2000.0f, 100.0f }), D(DecodeTrip));
 		add("bring", Encode(Bring{ Bring::kAsk, 2, 0, 0, 0, WORLD, 1000.0f, -2000.0f, 100.0f, 1.0f }), D(DecodeBring));
 		add("ping", Encode(Ping{ 2, PingKind::kThing, REF, 0, WORLD, 1000.0f, -2000.0f, 100.0f }), D(DecodePing));
+		add("ping word", Encode(PingWord{ 2, 1 }), D(DecodePingWord));
 		add("waypoint", Encode(Waypoint{ 2, WORLD, 1000.0f, -2000.0f, 100.0f }), D(DecodeWaypoint));
 		for (const auto& [kind, bytes] : ModLookRuns()) {
 			add("mod look " + std::to_string(static_cast<int>(kind)), Encode(ModLookPart{ 2, kind, 0, 1, bytes }), D(DecodeModLookPart));
