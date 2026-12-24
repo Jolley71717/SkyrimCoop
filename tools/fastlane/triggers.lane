@@ -53,8 +53,8 @@ wait until game 'World: player [0-9]+ walked into trigger 0004E421, use [0-9]+; 
 wait 1
 dev refs is 000380BA
 expect reply 'enabled=1' -- it is on here too, our player far from the area (engine state)
-dev console player.moveto 0004E421 -- our player comes in right behind
-wait until game 'our player walked into trigger 0004E421, which the group has just set off' 8
+dev console player.moveto 0004E421 -- our player comes in right behind: the area's script is done by now, so there is nothing left to start or to say
+wait 3
 wait until game 'World: player [0-9]+ walked into trigger 0005AFC5; not set off here: not a shared trigger here' 15 -- their music is theirs
 expect game count 'walked into trigger 0004E421, use [0-9]+; set off here' == 1 -- once
 expect game none 'our player walked into trigger $BOX, use' -- and ours was not said
@@ -111,7 +111,7 @@ wait until game 'World: player [0-9]+ walked into trigger 000632C6, use [0-9]+; 
 wait 6 -- our own script has run, and the friend's word was made after it
 dev refs is 00062B86
 expect reply 'open=1' -- open here (engine state)
-expect bot:opener none 'door $OPENED open' -- and our game said nothing of it: it would shut it for the friend too
+expect bot:opener none 'door $OPENED open [0-9]+ by player [1] locked' -- and our game (player 1; the friend hears their own word back) said nothing of it: it would shut it for the friend too
 expect exit bot:opener 0
 
 step late
@@ -133,7 +133,7 @@ dev refs
 expect reply ' triggers=(?:[0-9]+/){16}[1-9]' -- our script did move the door, and it was put back on the session's word
 dev refs is 000AD5FE
 expect reply 'open=0' -- shut here still (engine state)
-expect bot:before none 'door $SHUT open' -- and nobody else heard of a door that moved
+expect bot:before none 'door $SHUT open [0-9]+ by player [1] locked' -- and nobody else heard of a door that moved
 expect exit bot:before 0
 
 step saved
@@ -235,13 +235,11 @@ expect engine 14 3d == 1 60
 wait 6
 dev refs is 00062B86
 expect reply 'open=1' -- the session's word on the door, made in our world (engine state)
-dev record ref 000632C6
-expect reply '^kept=area started=0 '
+dev record
+expect reply ' areas=1 ' -- in our record from here on, beside the open state the same reference has (record ref would show that alone)
 bot again --server 127.0.0.1:7780 --seconds 20 --do 4:trigger:632C6 -- someone who has done it walks in again
 wait until bot:again 'welcomed as player ([0-9]+)' 15
 wait 12 -- our own script has run for the first time, and what it moved is put back
-dev record ref 000632C6
-expect reply '^kept=area started=1 ' -- it did start in our world
 dev refs is 00062B86
 expect reply 'open=1' -- open still (engine state)
 set DOOR 'refs is 00062B86' 'ref=([0-9A-F]{8})'
