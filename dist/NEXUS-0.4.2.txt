@@ -1,0 +1,9 @@
+0.4.2 plays together with 0.4.0 and 0.4.1, but not with 0.3.x. It's best if everyone updates.
+Made and tested on Skyrim Special Edition 1.7.104. Older versions are experimental.
+Tattoos and body paint made with RaceMenu show on your character in a friend's game. You both need 0.4.2, RaceMenu with its two plugins switched on, and the same tattoo textures.
+A dead body that lies far from where it lies in your friend's game is moved there while you aren't looking, with what it carried. Only one you couldn't reach is moved in view.
+Two menu pages that lost their last line show all of it.
+When a duel request runs out, the marked row on a player's page no longer moves on to Remove or Ban.
+The messages about the bug report are short enough to read.
+Your older chat lines and a notice that is still up follow a change of language.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.

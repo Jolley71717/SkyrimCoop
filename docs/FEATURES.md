@@ -4,7 +4,7 @@ SkyrimCoop is for playing Skyrim Special Edition through with a few friends: one
 
 [ROADMAP.md](ROADMAP.md) says what is released, what comes next and what is wanted. This page is the feature plan. For each feature it says what players get, how it is meant to be built, what the Fallout 4 sister mod ([F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer)) already does, and in which release it is meant to arrive. It is a draft for the maintainer to review: nothing here is a promise or a date. [PLAN.md](PLAN.md) has the phases and what each must prove; [DESIGN.md](DESIGN.md) has the decisions made so far.
 
-**Where it is today.** The newest version is 0.4.1; [ROADMAP.md](ROADMAP.md) says what is in it. Much of this page is written in the plugin by now and checked by unit tests: movement, actions, faces, riding, furniture, projectiles, NPCs and their fights, doors, quests, conversations, loot, drops, traps, the clock and weather, map markers, fast travel together. Little of it has been seen in a running game. [DESIGN.md](DESIGN.md) says of each part what is written and what has been tested; the *How* lines below are the plan as it was drafted before most of it was written, so where the two differ, DESIGN.md is right.
+**Where it is today.** The newest version is 0.4.2; [ROADMAP.md](ROADMAP.md) says what is in it. Much of this page is written in the plugin by now and checked by unit tests: movement, actions, faces, riding, furniture, projectiles, NPCs and their fights, doors, quests, conversations, loot, drops, traps, the clock and weather, map markers, fast travel together. Little of it has been seen in a running game. [DESIGN.md](DESIGN.md) says of each part what is written and what has been tested; the *How* lines below are the plan as it was drafted before most of it was written, so where the two differ, DESIGN.md is right.
 
 ## How to read this page
 
@@ -119,7 +119,7 @@ The rule from the Fallout 4 mod carries: every NPC is run by exactly one game, e
 
 **Ragdoll and bodies.** The dead fall where they fall and stay there for everyone, so you loot the same body in the same place.
 
-*How:* each game ragdolls its own copy; once the body settles in the runner's game, its resting place is sent and the copies are moved to it.
+*How:* each game ragdolls its own copy; once the body settles in the runner's game, its resting place is sent, and a copy that lies far from it is moved there, since 0.4.2 only while its player isn't looking (or can't reach it where it is), with what it carried.
 
 **Damage and health.** An enemy's health is the same in every game, within a hair, and an enemy dies once, at the same moment, for everyone. Sneak attack bonuses, enchantments and poisons on a weapon count.
 
@@ -231,7 +231,7 @@ Lots of people play Skyrim with mods, often hundreds. Asking a group to have exa
 
 *How:* the skip rules above, and the sister mod's `ModDiff.h` for the notice and the list. A stand-in's race falls back to a vanilla race by the host's rule (open questions).
 
-**Looks made with mods.** With the same looks mods on both PCs, each player's own choices show on their stand-in: body sliders, a sculpted face, the size of bones, dyes, tattoos and body paint, and what other mods set through RaceMenu. For tattoos and body paint (after 0.4.1) both of you need the same version of SkyrimCoop, RaceMenu with `RaceMenu.esp` and `RaceMenuPlugin.esp` switched on, and the same tattoo textures; one your friend doesn't have is left out in their game. A skin or body replacer is each PC's own files: you see every character with yours, and your friend sees them with theirs. When both have the same outfit or body but built it differently in BodySlide, the places of its points are sent to your friend's game so it shows your shape; `bShareBodyShapes = false` in `SkyrimCoop.ini` turns this off. No mesh or picture file is ever sent.
+**Looks made with mods.** With the same looks mods on both PCs, each player's own choices show on their stand-in: body sliders, a sculpted face, the size of bones, dyes, tattoos and body paint, and what other mods set through RaceMenu. For tattoos and body paint (since 0.4.2) both of you need the same version of SkyrimCoop, RaceMenu with `RaceMenu.esp` and `RaceMenuPlugin.esp` switched on, and the same tattoo textures; one your friend doesn't have is left out in their game. A skin or body replacer is each PC's own files: you see every character with yours, and your friend sees them with theirs. When both have the same outfit or body but built it differently in BodySlide, the places of its points are sent to your friend's game so it shows your shape; `bShareBodyShapes = false` in `SkyrimCoop.ini` turns this off. No mesh or picture file is ever sent.
 
 *How:* docs/DESIGN.md, "Looks from mods". Sliders, a sculpted face, the size of bones and a picture on the skin were seen in a game with scripted friends; dyes have unit tests only. Not tested with: tattoo packs made by others, a second real player's tattoos, tattoos on Skyrim 1.5.97, outfits, hair, races and heels made by others, mods that move hair, cloth or bodies, other skeletons, and face mods other than RaceMenu. Not carried: a color or texture a mod gives one piece of armor through RaceMenu's armor overrides, and a dye layer set to no color at all.
 
