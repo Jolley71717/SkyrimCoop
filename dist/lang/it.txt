@@ -263,8 +263,8 @@ notice.password_for_now = La nuova password vale finché non chiudi il gioco. No
 notice.password_lost = La password salvata non è leggibile su questo PC. Inseriscila di nuovo nelle impostazioni.
 notice.no_answer = Steam non ti ha fatto entrare nella partita del tuo amico. Chiedi un invito o riprova.
 notice.no_menu = Impossibile caricare il menu di SkyrimCoop. Installa di nuovo la mod.
-report.written = Segnalazione di bug di SkyrimCoop: {file}. Cartella: nel menu, "Informazioni".
-report.after_problem = Il gioco si è chiuso o bloccato. Rapporto: {file}. Cartella: menu, "Informazioni".
+report.written = Segnalazione di bug: {file}. Cartella: menu di SkyrimCoop, "Informazioni".
+report.after_problem = Crash o blocco. Segnalazione: {file}. Cartella: menu di SkyrimCoop, "Informazioni".
 report.failed = Impossibile scrivere la segnalazione di bug di SkyrimCoop. SkyrimCoop.log spiega perché.
 
 crime.bounty = C'è una taglia di {n} monete d'oro su {player} ({place}).

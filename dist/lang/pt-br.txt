@@ -263,8 +263,8 @@ notice.password_for_now = Sua nova senha vale até você fechar o jogo. Não foi
 notice.password_lost = A senha salva não pode ser lida neste PC. Digite-a de novo nas configurações.
 notice.no_answer = O Steam não deixou você entrar no jogo do seu amigo. Peça um convite ou tente de novo.
 notice.no_menu = Não foi possível carregar o menu do SkyrimCoop. Instale o mod de novo.
-report.written = Relatório de bug do SkyrimCoop: {file}. A pasta está no menu, em "Sobre".
-report.after_problem = O jogo travou ou congelou. Relatório de bug: {file}. Pasta: no menu, em "Sobre".
+report.written = Relatório de bug do SkyrimCoop: {file}. Pasta: menu do SkyrimCoop, "Sobre".
+report.after_problem = O jogo fechou ou travou. Relatório: {file}. Pasta: menu do SkyrimCoop, "Sobre".
 report.failed = Não foi possível escrever o relatório de bug do SkyrimCoop. O SkyrimCoop.log diz o motivo.
 
 crime.bounty = Há uma recompensa de {n} de ouro por {player} ({place}).

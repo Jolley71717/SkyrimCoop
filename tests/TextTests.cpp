@@ -370,6 +370,7 @@ TEST("text: the report messages fit the HUD's one line in every language, and se
 			CHECK(signs <= HUD_SIGNS);
 			CHECK(text.find("SkyrimCoop-report-2026-12-24_12-00-00.txt") != std::string::npos);
 			CHECK(text.find(Text::Get("menu.about")) != std::string::npos);
+			CHECK(text.rfind("SkyrimCoop") > text.find(".txt"));  // our menu, not the game's own
 		}
 		CHECK(Text::Get("menu.report_written").find("Documents/My Games/Skyrim Special Edition/SKSE") != std::string::npos);
 	}

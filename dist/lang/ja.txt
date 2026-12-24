@@ -263,8 +263,8 @@ notice.password_for_now = 新しいパスワードはゲームを終了するま
 notice.password_lost = 保存されたパスワードをこのPCで読み取れません。設定でもう一度入力してください。
 notice.no_answer = Steamからフレンドのゲームに入れませんでした。招待してもらうか、もう一度試してください。
 notice.no_menu = SkyrimCoopのメニューを読み込めませんでした。MODをもう一度インストールしてください。
-report.written = バグ報告を作成しました: {file}。フォルダはメニューの「このMODについて」にあります。
-report.after_problem = ゲームが停止しました。バグ報告: {file}。場所: メニューの「このMODについて」。
+report.written = バグ報告を作成しました: {file}。場所: SkyrimCoopメニューの「このMODについて」。
+report.after_problem = ゲームが停止しました。報告: {file}。場所: SkyrimCoopメニューの「このMODについて」。
 report.failed = SkyrimCoopのバグ報告を作成できませんでした。理由は SkyrimCoop.log を参照してください。
 
 crime.bounty = {player} に {n} ゴールドの懸賞金がかけられました（{place}）。
