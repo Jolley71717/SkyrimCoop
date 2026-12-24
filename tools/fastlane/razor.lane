@@ -1,0 +1,89 @@
+# How many of Mehrunes' Razor a player gets as "Pieces of the Past" ends at the altar: one, and one with a friend too. The
+# trigger there (000BA1C1) only sets the quest's stage 100, and that stage's own fragment, which runs in every player's game,
+# gives the Razor. So there is no gift of an object in it (docs/DESIGN.md, "Gifts of a quest's objects"). First a friend's game
+# says the stage, as it does when they were at the altar; then, from the save before it and out of the session, our own player
+# uses the trigger. Then an object that does give: back in the session our player takes the Skull of Corruption from its
+# pedestal, which our game must see as a gift and tell the friends, so the lane would show it if it saw nothing at all. About
+# five minutes. It writes and loads a save of its own (SkyrimCoopLaneRazor), and no other.
+#   tools\fastlane\fastlane.ps1 razor
+# Load a save before it in which that quest and "Waking Nightmare" are not begun (a new character will do), and load it again
+# afterwards: do not save.
+# When the altar does not let our player take the Razor, the lane ends as NOT JUDGED.
+title the altar of Mehrunes' Razor gives one, alone and with a friend
+
+step setup
+need game
+dev quest DA07
+need reply 'quest=DA07 .*completed=0 failed=0 current=0 .*done=(-|0) ' -- DA07 has not begun in this save
+dev quest DA16
+need reply 'quest=DA16 .*completed=0 failed=0 current=0 .*done=(-|0) ' -- nor has DA16
+dev keeps awards off -- this PC's player gets no achievement for a test
+need reply 'awards=off asked=1 exit=1 '
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is there, drawn (engine state)
+dev drops count 240D2
+need reply 'count=0$' -- no Razor before it (engine state)
+dev console save SkyrimCoopLaneRazor
+wait until game 'Save: saving .SkyrimCoopLaneRazor' 10
+wait 6
+
+step friend
+need game
+bot far --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --do '5:queststage:240B8:100' --seconds 25 -- a friend who took the Razor: their game says the stage, and no gift
+wait until game 'Quests: made DA07 stage 100 here' 20
+wait 8
+dev drops count 240D2
+expect reply 'count=1$' -- the stage gave our player theirs (engine state)
+expect exit bot:far 0 -- the bot ended well
+
+step alone
+need game
+dev session leave -- our game alone
+wait 3
+dev console load SkyrimCoopLaneRazor -- the save from before it
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60 -- our player is back in it, drawn
+dev drops count 240D2
+need reply 'count=0$' -- no Razor before it (engine state)
+dev console tgm -- set-up: god mode on (two Dremora come as the Razor is taken)
+dev 'console cow Tamriel -1 12' -- set-up: the shrine
+wait 8
+expect engine 14 3d == 1 60 -- our player is there, drawn
+dev console setstage DA07 95 -- set-up: Silus is dead and the pieces lie on the altar, which makes them one
+wait 1
+dev ref BA1C1
+need reply ' enabled=1 ' -- the Razor is there to take
+dev use 000BA1C1 -- our player takes it, as the activate key does
+wait 12
+dev quest DA07
+need reply 'quest=DA07 .*current=100 ' -- the altar set the stage; else nothing can be judged here
+wait 6
+dev drops count 240D2
+expect reply 'count=1$' -- one Razor from the game alone (engine state)
+expect game count 'Gifts: an object .* gave 000240D2 ' == 0 -- and our game saw no object give one: there is nothing to tell a friend
+dev console tgm -- god mode off again: it only toggles
+
+step ours
+need game
+dev session join 127.0.0.1:$PORT
+wait until game 'Session: in the session as player' 30
+wait 5
+dev drops count 35066
+need reply 'count=0$' -- no Skull before it (engine state)
+bot hears --live 1 --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --seconds 135
+wait until bot:hears 'heard quest' 30 -- it is in the session
+dev console startquest DA16 -- set-up
+wait 3
+dev console setstage DA16 199 -- set-up: Erandur is dead, and the Skull is there to take
+dev console coc NightcallerTemple01 -- set-up
+wait 8
+expect engine 14 3d == 1 60 -- our player is there, drawn
+dev use 0009AE42 -- our player takes the Skull, as the activate key does
+wait until game 'Gifts: an object .0009AE42. gave 00035066 x1 to our player as it set stage 200 of quest 000242AF' 15
+wait 2
+dev drops count 35066
+expect reply 'count=1$' -- the game's own gift (engine state)
+wait until bot:hears 'heard gift of 000242AF stage 200 item 00035066 x1 from 0009AE42' 15 -- and the others hear of it
+tell bot:hears quit
+expect exit bot:hears 0 -- the bot ended well
