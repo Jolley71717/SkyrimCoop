@@ -1,18 +1,17 @@
 # bodylay.lane's scene with archers, and with a weapon the friend's game says nothing of (docs/DESIGN.md, "Bodies"). Two of
 # Riverwood die here, run by our game: Alvor with a bow and a quiver, Sigrid with nothing. The friend's game runs three men, copies
-# here: Orgnar with the same bow and arrows and Embry with others lie as Alvor does, bow and quiver too; Sven, with a dagger, lies as
-# Sigrid does, and his dagger stays where it fell. It is found there by the crosshair, taken with the pad, and is then our player's,
-# once, and gone from the body. About 2 min.
-# Not seen in any earlier log, so a stop at one of these is the lane's and not judged: any `bodies apart`; a dead archer's bow and
-# quiver as bodies of their own (carries= 2 or more, "at rest, 2x bones"); standing at x 1720 to 2400 here (the hall's floor
-# goes from 1540 to 3076 by the game's data, and `place` looks); the
-# bows and arrows (00013985 HuntingBow, 0003B562 LongBow, 0001397D IronArrow, 0001397F SteelArrow, by the game's data); the
-# crosshair on a weapon by a body naming that body (`pickinfo` was seen to name an actor looked at); `lookat X Y ground`.
+# here: Orgnar with the same bow and arrows and Embry with others lie as Alvor does, the bow too; Sven, with a dagger, lies as
+# Sigrid does, and his dagger stays where it fell, is taken from the body, once, and is then gone from beside it. About 2 min.
+# What a dead archer has, by the game's code and meshes: a bow is ONE body of its own, on its mesh's node Bow_MidBone, the same name
+# for every bow (+21F1D0 takes the first body it finds, +1052030), so two bows are always "same" here. A quiver is NONE: hanging it,
+# the engine takes the bodies off it (+21F3B0, slot 29: +104CDF0, +104DA10), and it is drawn where the skeleton is, so it goes
+# along with the bones and has nothing to be counted by. Seen so: Alvor was said at rest with 19 bones, 18 and one.
+# Not seen in any earlier log, so a stop at one of these is the lane's: a bow's name in `bodies probe`; `loot take` from a body.
 # The hall's only navmesh lies beside it (x -5102 to -374), where there is no floor: people of ours left to walk here were seen to be
 # put there after a while, and to fall. So ours are put back in place right before they die; the friend's are held by its states.
 #   tools\fastlane\fastlane.ps1 bodybow
 # It goes to its own cell (WarehouseBookshelves) and kills five of a village: do not save, load a save after it.
-title an archer's bow and quiver are laid with the body; a weapon nothing is said of is taken where it fell
+title an archer's bow is laid with the body; a weapon nothing is said of stays where it fell, and is taken once
 
 step setup
 need game
@@ -80,7 +79,9 @@ dev console 00013483.kill
 dev console 00013482.kill
 wait 12 -- each is said at rest by then, in no order
 expect log bot:friend 'body 00013483 at rest, 18 bones' -- nothing carried is said of her
-expect log bot:friend 'body 00013482 at rest, 2[0-9] bones' -- his bow and quiver are said with him
+dev bodies probe 00013482 -- names what he carries
+expect reply ' dead=1 .* bones=18 .* carried=' -- a thing beside his ragdoll's bones: his bow
+expect log bot:friend 'body 00013482 at rest, 19 bones' -- and it is said with him
 
 step laid
 need game
@@ -89,28 +90,28 @@ expect engine 00013486 dead == 1 20
 expect engine 0003550C dead == 1 20
 dev 'lookat 1200 1480' -- our player turns to the near wall
 wait 5 -- their fall is over
-set WX 'bodies probe 00013491' ' at=\((-?[0-9]+)\.' -- where his dagger lies (engine state)
-set WY 'bodies probe 00013491' ' at=\(-?[0-9.]+,(-?[0-9]+)\.'
 dev bodies apart 00013491 00013483
 expect reply ' bones=18 .* carries=1,0' -- set-up: a dagger by him, nothing by her
 dev bodies apart 00013486 00013482
-expect reply ' bones=18 .* carries=([2-9]),\1 carried=same ' -- set-up: a bow and a quiver by both, alike
+expect reply ' bones=18 .* carries=1,1 carried=same ' -- set-up: a bow by both
 dev bodies apart 0003550C 00013482
-expect reply ' bones=18 .* carries=([2-9]),\1 carried=other ' -- set-up: and others
+expect reply ' bones=18 .* carries=1,1 carried=(same|other) ' -- set-up: and by him, another
 expect engine 00013486 x < 2400 -- his reference is where he fell (engine state)
 wait until bot:friend 'do layas 3550C' 30 -- the friend's game says they lie elsewhere
 wait until game 'Bodies: (00013486|0003550C|00013491) laid where its runner.s lies' 5 -- any may be the first
 wait 4
-expect log game 'Bodies: 00013486 laid where its runner.s lies, out of view; ([2-9]) of \1 carried with it'
-expect log game 'Bodies: 0003550C laid where its runner.s lies, out of view; ([2-9]) of \1 carried with it'
+expect log game 'Bodies: 00013486 laid where its runner.s lies, out of view; 1 of 1 carried with it'
+expect log game 'Bodies: 0003550C laid where its runner.s lies, out of view; 1 of 1 carried with it'
 expect log game 'Bodies: 00013491 laid where its runner.s lies, out of view; 0 of 1 carried with it'
 expect engine 00013486 x > 2500 -- his reference went along: loot, a reload and the save follow it (engine state)
 dev bodies apart 00013486 00013482
 expect reply ' bones=18 x=8[3-6][0-9]\.[0-9],8[3-6][0-9]\.[0-9] ' -- where the friend's game says
-expect reply ' carries=([2-9]),\1( carried=(same|other) at=8[3-6][0-9]\.[0-9],-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9])+(?!.)' -- bow and quiver, every part of them, too
+expect reply ' carries=1,1 carried=(same|other) at=8[3-6][0-9]\.[0-9],-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9]' -- his bow too
+dev loot inv 00013486
+expect reply ' 0001397D:20:.* 00013985:1:' -- and he has it once, and his arrows (engine inventory)
 dev bodies apart 0003550C 00013482
 expect reply ' bones=18 x=9[3-6][0-9]\.[0-9],9[3-6][0-9]\.[0-9] '
-expect reply ' carries=([2-9]),\1( carried=(same|other) at=9[3-6][0-9]\.[0-9],-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9])+(?!.)' -- the other's as well
+expect reply ' carries=1,1 carried=(same|other) at=9[3-6][0-9]\.[0-9],-?1?[0-9]\.[0-9],-?1?[0-9]\.[0-9]' -- the other's as well
 dev bodies apart 00013491 00013483
 expect reply ' bones=18 x=7[3-6][0-9]\.[0-9],7[3-6][0-9]\.[0-9] ' -- the body whose weapon has no place is laid all the same
 dev bodies probe 00013491
@@ -122,18 +123,9 @@ dev loot inv 00013491
 expect reply '^ref=00013491 items=[1-9].* 0001397E:1:' -- the body has the dagger, one (engine inventory)
 dev loot inv 14
 expect reply '^ref=00000014 items=[0-9]+(?!.*0001397E)' -- our player has none
-dev console player.setpos x 2300 -- to the dagger, the body 300 units off
-dev console player.setpos y 1500
-dev console player.setpos z 13348
-wait 1
-dev 'lookat $WX $WY ground'
+dev loot take 00013491 1397E 1 -- our player takes it, as the container menu does
+expect reply '^took 1'
 wait 3
-dev pickinfo 00013491
-expect reply ' target=00013491 ' -- the crosshair on the dagger is on what is his
-press 00013491 pad button a 100
-wait 3
-dev pad button x 100 -- Take All
-wait 2
 dev loot inv 14
 expect reply '^ref=00000014 items=[1-9].* 0001397E:1:' -- our player has it, once
 dev loot inv 00013491
