@@ -83,6 +83,7 @@ function Get-LineProof([string[]]$t) {
 		'set' { $p.Shows = @('game'); $reply = $t[3] }
 		'aim' { $p.Check = $true; $p.Shows = @('game', "ref:$($t[1])") }
 		'press' { $p.Shows = @('game', "ref:$($t[1])") }
+		{ $_ -in 'place', 'placed' } { $p.Check = $true; $p.Shows = @('game', "ref:$($t[1])") }
 		'expect' {
 			$p.Check = $true
 			switch ($t[1]) {
