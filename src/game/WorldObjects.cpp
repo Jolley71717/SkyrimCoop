@@ -2262,18 +2262,27 @@ namespace WorldObjects
 			}
 			std::erase_if(openHere, [&](std::uint32_t a_door) {
 				const auto ref = Find(a_door);
-				if (!ref || !ref->Is3DLoaded()) {
+				if (!ref || ref->IsDeleted()) {
 					return false;
 				}
+				// Its lock is read wherever it is in memory, its open state only while it is drawn (AsTheyAre).
+				const bool drawn = ref->Is3DLoaded();
+				RefState   read;
+				if (drawn) {
+					read = Read(ref);
+				} else {
+					read.refId = a_door;
+					ReadLock(ref, read);
+				}
 				if (const auto word = book.Known(a_door)) {
-					const auto open = RefRules::MoreOpen(RefRules::Shared(Read(ref), RefRules::Of(FactsOf(ref))), *word);
+					const auto open = RefRules::MoreOpen(RefRules::Shared(read, RefRules::Of(FactsOf(ref))), *word);
 					if (open.Says()) {
 						WorldRecord::Made(open);
 						Offer(open, a_send, now);
 						logs::info("World: {:08X} stands open here and the session had it shut or locked from before our load: the others are told", a_door);
 					}
 				}
-				return true;
+				return drawn;
 			});
 		}
 	}
