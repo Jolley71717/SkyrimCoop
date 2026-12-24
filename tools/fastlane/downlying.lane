@@ -1,7 +1,7 @@
 # Our player goes down while they lie paralysed, and gets up: do they stand, walk, fight, fall and go down as before? A friend
 # beside them hosts and allows duels; the duel's end takes the paralysis off as they go down, five seconds later they get up by
-# themselves. The engine's own knock state is read over fifteen seconds (6 is getting up, 0 is standing), then five things are
-# tried, each a step of its own, so that one that fails keeps none of the others from being tried. The same five come first
+# themselves. The engine's own knock state is read over fifteen seconds (6 is getting up, 0 is standing), then six things are
+# tried, each a step of its own, so that one that fails keeps none of the others from being tried. The same six come first
 # with a player nothing has happened to (sound-): a red there is the lane's own. About five minutes.
 #   tools\fastlane\fastlane.ps1 downlying -GoTo 'cow Tamriel -4 -6'
 # Stand outdoors on flat open ground, nobody near, the hands down.
@@ -29,29 +29,44 @@ wait 3
 step sound-walks
 need game
 expect engine 14 life == 0 2 -- alive, and standing where it is read
+dev downed
 set AT 'describe 14' ' pos=(\([-0-9.,]+\))'
-set TURN where 'heading=([-0-9.]+)'
 dev pad stick l 0 1 1500
-wait 3
+wait 1
 dev where
-expect engine 14 pos != $AT 2 -- one nothing has happened to walks
-dev pad stick r 1 0 800
+expect reply ' speed=[1-9][0-9][0-9]' -- one nothing has happened to walks or runs, now, as the stick is held
 wait 2
-dev where
-expect reply 'heading=(?!$TURN\b)[-0-9.]+' -- and turns
+expect engine 14 pos != $AT 2 -- and got somewhere
 
 step sound-draws
+need game
+set HANDS where 'flags=(0x[0-9A-Fa-f]+)'
+dev pad button x 100
+wait 3
+dev where
+expect reply 'flags=(?!$HANDS )0x' -- the sword came out or went away, whichever it was not (engine state)
+dev pad button x 100
+wait 3
+dev where
+expect reply 'flags=$HANDS ' -- and back again
+
+step sound-swings
 need game
 dev pad trigger r 1 100 -- hands that are away come out by this
 wait 3
 dev where
-expect reply 'flags=0x[0-9A-Fa-f]*[4-7C-Fc-f]( |$)' -- the sword is out (engine state)
-
-step sound-swings
-need game
+expect reply 'flags=0x[0-9A-Fa-f]*[4-7C-Fc-f] ' -- the sword is out (engine state)
 dev pad trigger r 1 150
-wait until bot:foe 'player $ME does [A-Za-z]*ttack' 5 -- the engine took the swing: the friend's game hears of it
+wait until bot:foe 'player $ME does [A-Za-z]*ttack' 5 -- the engine took a swing: the friend's game hears of it
 wait 2
+
+step sound-turns
+need game
+set TURN where 'heading=(-?[0-9]+\.[0-9])'
+dev pad stick r 1 0 800
+wait 2
+dev where
+expect reply 'heading=(?!$TURN)[-0-9.]+' -- turns, with the sword out: put away, the stick may turn the view alone
 
 step sound-pushed
 need game
@@ -73,8 +88,6 @@ expect engine 14 knock == 0 5 -- and on their feet
 wait 3
 dev downed
 dev console player.restoreav health 1000
-dev pad button x 100 -- the sword away again
-wait 2
 
 step down-lying
 need game
@@ -107,29 +120,44 @@ dev console player.restoreav health 1000
 step after-walks
 need game
 expect engine 14 life == 0 2 -- alive, and standing where it is read
+dev downed
 set AT 'describe 14' ' pos=(\([-0-9.,]+\))'
-set TURN where 'heading=([-0-9.]+)'
 dev pad stick l 0 1 1500
-wait 3
+wait 1
 dev where
-expect engine 14 pos != $AT 2 -- one who went down lying walks
-dev pad stick r 1 0 800
+expect reply ' speed=[1-9][0-9][0-9]' -- one who went down lying walks or runs, now, as the stick is held
 wait 2
-dev where
-expect reply 'heading=(?!$TURN\b)[-0-9.]+' -- and turns
+expect engine 14 pos != $AT 2 -- and got somewhere
 
 step after-draws
+need game
+set HANDS where 'flags=(0x[0-9A-Fa-f]+)'
+dev pad button x 100
+wait 3
+dev where
+expect reply 'flags=(?!$HANDS )0x' -- the sword came out or went away, whichever it was not (engine state)
+dev pad button x 100
+wait 3
+dev where
+expect reply 'flags=$HANDS ' -- and back again
+
+step after-swings
 need game
 dev pad trigger r 1 100 -- hands that are away come out by this
 wait 3
 dev where
-expect reply 'flags=0x[0-9A-Fa-f]*[4-7C-Fc-f]( |$)' -- the sword is out (engine state)
-
-step after-swings
-need game
+expect reply 'flags=0x[0-9A-Fa-f]*[4-7C-Fc-f] ' -- the sword is out (engine state)
 dev pad trigger r 1 150
-wait until bot:foe 'player $ME does [A-Za-z]*ttack' 5 -- the engine took the swing: the friend's game hears of it
+wait until bot:foe 'player $ME does [A-Za-z]*ttack' 5 -- the engine took a swing: the friend's game hears of it
 wait 2
+
+step after-turns
+need game
+set TURN where 'heading=(-?[0-9]+\.[0-9])'
+dev pad stick r 1 0 800
+wait 2
+dev where
+expect reply 'heading=(?!$TURN)[-0-9.]+' -- turns, with the sword out: put away, the stick may turn the view alone
 
 step after-pushed
 need game
