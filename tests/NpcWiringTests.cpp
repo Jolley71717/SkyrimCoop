@@ -163,10 +163,12 @@ TEST("stand-in wiring: a change of body or face keeps the old one standing for t
 	// The next one is not faded in, and the old one stands until it was to be seen for some ticks in a row.
 	CHECK(Body(code, "bool StandsStill(").contains("seen=next&&Retire::NextSeen({.has3D=next->Is3DLoaded(),.dressed=it->second.dressed,.process=process&&process->high,.fadingIn=FadingIn(next.get()),});a_grave.nextTicks=seen?a_grave.nextTicks+1:0;"));
 	CHECK(Body(code, "bool FadingIn(").contains("returnstate==State::kIn||state==State::kTeleportIn;"));
-	const auto unfaded = code.find("actor->formFlags|=RE::TESForm::RecordFlags::kDisableFade;");
+	const auto place = Body(code, "void Place(");
+	const auto unfaded = place.find("a_grave.standsFor==a_id;})){actor->formFlags|=RE::TESForm::RecordFlags::kDisableFade;");
+	const auto placed = place.find("player->PlaceObjectAtMe(base,false)");
+	CHECK(placed != std::string::npos);
 	CHECK(unfaded != std::string::npos);
-	CHECK(code.find("a_grave.standsFor==a_id;})){actor->formFlags|=RE::TESForm::RecordFlags::kDisableFade;") != std::string::npos);
-	CHECK(code.find("player->PlaceObjectAtMe(base,false)") < unfaded);
+	CHECK(placed < unfaded);
 	CHECK(Body(code, "bool ActionHook(").contains("if(ours&&ownCalls==0&&IsSheathe(a_data->action)&&RemotePlayers::FriendDrawn(actor->GetFormID()).value_or(false)){"));
 	CHECK(Body(read("Face.cpp"), "Ours OurHead(").contains("ownHead.Judged(raceId,faceRace,out.head)"));
 }
