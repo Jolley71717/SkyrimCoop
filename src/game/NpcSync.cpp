@@ -158,12 +158,20 @@ namespace NpcSync
 			Clock::time_point     placedAt{};
 			RE::FormID            placedBase = 0;  // the base of the actor we placed, as the game made it
 			Clock::time_point     placeAfter{};
-			// a body owed: taken out for a save (BeforeSave), gone with the world a load took, or left behind by our player
+			// a body owed: taken out for a save (BeforeSave), or left behind by our player
 			// (NpcRules::OwesBody). Placed again where it lay (NpcRules::PlacesBody). Its runner sends no states of a body, so it is
 			// never mirrored back; the rig saw a spawn's searched body gone for good after a save.
 			std::optional<Protocol::PlayerState> bodyAt;
 			std::optional<Protocol::PlayerState> bodyLies;  // where the copy we placed lies dead, at the last look (none: it is not dead)
 			bool                  bodyBack = false;  // placed again as that body and not dead here yet (NpcRules::BODY_BACK_WAIT)
+			bool                  asBody = false;    // that actor was placed as a body: with no scripts, and its kill counts nowhere (NpcRules::TakesScripts)
+			// Its key is another NPC's now: no body of the old one is owed.
+			void NoBody()
+			{
+				bodyAt.reset();
+				bodyLies.reset();
+				bodyBack = false;
+			}
 			std::optional<Protocol::NpcGear> gear;
 			bool                  geared = false;
 			std::size_t           gearLacks = 0;  // what its last dressing counted missing (PlanGear)
@@ -1117,6 +1125,7 @@ namespace NpcSync
 			a_copy.handle = {};
 			a_copy.actorId = 0;
 			a_copy.spawned = false;
+			a_copy.asBody = false;
 			a_copy.opened = false;
 			a_copy.twin = false;  // our own NPC that showed it: only let go of (above), never taken out
 			a_copy.mirror = false;
@@ -1176,7 +1185,7 @@ namespace NpcSync
 				if (copy.actorId == 0) {
 					continue;
 				}
-				const bool placed = copy.spawned && !key.IsSpawn();
+				const bool placed = copy.spawned && (!key.IsSpawn() || copy.asBody);
 				if (copy.othersRun || placed) {
 					others.push_back(copy.actorId);
 				}
@@ -2319,6 +2328,7 @@ namespace NpcSync
 			{
 				Key                   key;
 				bool                  place = false;
+				bool                  body = false;   // ... as a body: with no scripts, killed as it stands there
 				bool                  check = false;  // read its gear back (else: dress it)
 				bool                  magicka = false;  // give back the magicka it spent here (else: its gear)
 				bool                  recell = false;   // keep it in the cell under it (CellKeep.h)
@@ -2336,6 +2346,7 @@ namespace NpcSync
 			if (const auto target = Conversations::TalkTarget(); target != 0) {
 				talkingWith = RE::TESForm::LookupByID<RE::Actor>(target);
 			}
+			const auto cutShort = LootSync::BodiesCutShort();  // its lock first, never under copyLock
 			{
 				std::scoped_lock l{ copyLock };
 				TendStanding(a_now);
@@ -2355,9 +2366,7 @@ namespace NpcSync
 							++counts.keysReused;
 						}
 						copy.replace = false;
-						copy.bodyLies.reset();
-						copy.bodyAt.reset();
-						copy.bodyBack = false;
+						copy.NoBody();
 					}
 					// A spawn's copy lying dead near our player is kept (NpcRules::KeepsSpawnBody): its death scripts run.
 					bool keepBody = false;
@@ -2396,6 +2405,7 @@ namespace NpcSync
 							copy.bodyLies.reset();
 						} else {
 							copy.bodyLies.reset();
+							copy.asBody = copy.asBody && copy.bodyBack;  // it lives: its next death is one
 							// Raised (TendCopyHealth's kRevive blocks it at once; this catches any other way back to life).
 							if (held && held->GetFormID() == copy.actorId && !held->IsDeleted() && NpcRules::BlocksAgain(copy.opened, held->IsDead())) {
 								BlockActivation(held.get());
@@ -2585,10 +2595,14 @@ namespace NpcSync
 						const bool waits = !copy.buffer.snapshots.empty() && NpcRules::PlacedWaits(key.IsSpawn(), mode, a_now - copy.buffer.snapshots.back().stamp);
 						if (placed) {
 							// placed below
-						} else if (!actor && !changed && !ours.coming && copy.bodyAt && copy.base != 0 && a_now >= copy.placeAfter && (key.IsSpawn() || scriptsHooked) &&
+						} else if (copy.bodyAt && key.IsSpawn() && cutShort.Has({ key.id, key.spawner })) {
+							copy.bodyAt.reset();
+							logs::info("NPCs: the body of {} does not come back: more was taken from it, or put into it, than is remembered for a new one", KeyText(key));
+						} else if (!actor && !changed && !ours.coming && copy.bodyAt && copy.base != 0 && a_now >= copy.placeAfter && scriptsHooked && placing < NpcRules::PLACED_A_TICK &&
 								   NpcRules::PlacesBody(FromUs(copy.bodyAt, a_here), OverLoadedCell(*copy.bodyAt))) {
-							// its body back: placed alive, killed at once by its runner's word (TendCopyHealth's kKill)
-							work.push_back({ .key = key, .place = true, .base = copy.base, .at = *copy.bodyAt });
+							// its body back: placed alive, with no scripts, killed at once by its runner's word (TendCopyHealth's kKill)
+							++placing;
+							work.push_back({ .key = key, .place = true, .body = true, .base = copy.base, .at = *copy.bodyAt });
 						} else if (!want && actor && !keepBody && !body && !waits && NpcRules::SpawnLeaves(mode, a_now - copy.placedAt, copy.bodyBack)) {
 							TakeAwaySpawn(key, copy,
 								sample && a_here ? std::format("{}: its runner's at cell {:08X} world {:08X}, ours cell {:08X} world {:08X}", NpcRules::ModeName(mode), sample->state.cell,
@@ -2675,12 +2689,12 @@ namespace NpcSync
 			for (const auto& job : work) {
 				if (job.place) {
 					GameThread::Stage("NpcSync::PlaceActor", job.base);
-					const bool ours = !job.key.IsSpawn();
-					placingOurs = { .base = ours ? RE::TESForm::LookupByID(job.base) : nullptr };
+					const bool bare = !job.key.IsSpawn() || job.body;
+					placingOurs = { .base = bare ? RE::TESForm::LookupByID(job.base) : nullptr };
 					const auto actor = PlaceActor(job.base, job.at);
 					const bool kept = placingOurs.kept;
 					placingOurs = {};
-					if (actor && ours && !kept) {
+					if (actor && bare && !kept) {
 						std::scoped_lock l{ copyLock };
 						const bool       empty = actor->IsDeleted();
 						RemotePlayers::TakeOut(actor, a_now);
@@ -2718,9 +2732,10 @@ namespace NpcSync
 					copy.placedAt = a_now;
 					copy.placedBase = actor->GetObjectReference() ? actor->GetObjectReference()->GetFormID() : 0;
 					copy.geared = false;
-					copy.mirror = !copy.bodyAt;
-					copy.bodyBack = copy.bodyAt.has_value();
-					if (copy.bodyAt) {
+					copy.mirror = !job.body;
+					copy.bodyBack = job.body;
+					copy.asBody = job.body;
+					if (job.body) {
 						logs::info("NPCs: the body of {} placed again where it lay", KeyText(job.key));
 					}
 					copy.bodyAt.reset();
@@ -3714,6 +3729,9 @@ namespace NpcSync
 		// A spawn's key is run again: no longer gone, and another NPC's if it was. Under copyLock.
 		void RunAgain(Copy& a_copy)
 		{
+			if (a_copy.gone) {
+				a_copy.NoBody();  // shown by a copy now or not: a body that waits to be placed was the old one's
+			}
 			if (NpcRules::KeyHolder::Granted(a_copy.gone, a_copy.spawned)) {
 				a_copy.replace = true;
 				a_copy.buffer.Clear();  // the old one's place: the new one is placed at its own first state
@@ -4069,6 +4087,7 @@ namespace NpcSync
 			std::scoped_lock l{ copyLock };
 			if (const auto copy = copies.find(key); copy != copies.end()) {
 				copy->second.gone = true;
+				copy->second.bodyAt.reset();
 				if (owners.contains(key)) {
 					// The next one under its id came in the same word (a gone key is nobody's: who runs it now was granted after).
 					RunAgain(copy->second);
@@ -4096,6 +4115,7 @@ namespace NpcSync
 			// (a state older than the newest says nothing of whose the key is now)
 			if (copy.buffer.Push(npc.state, now) && copy.holder.Said(npc.base, a_msg.runner, npc.key.spawner)) {
 				copy.replace = copy.spawned;
+				copy.NoBody();
 				another.push_back(npc.key);
 				copy.buffer.Clear();  // the old one's places
 				copy.buffer.Push(npc.state, now);
@@ -4557,6 +4577,7 @@ namespace NpcSync
 			if (const auto it = copies.find(key); it != copies.end()) {
 				it->second.buffer.Clear();
 				it->second.replace = it->second.spawned;
+				it->second.NoBody();
 				logs::info("NPCs: player {}'s made NPC {:08X} is a new one (its id given again): its copy's old states forgotten", key.spawner, key.id);
 			}
 		}
@@ -4646,10 +4667,10 @@ namespace NpcSync
 		// again); what we ran is let go of in the next frame (Frame's releases: none of it is loaded now).
 		std::scoped_lock l{ copyLock };
 		for (auto& [key, copy] : copies) {
-			if (copy.spawned && copy.bodyLies && !copy.OldBody()) {
-				copy.bodyAt = copy.bodyLies;  // the load took the body; its runner has it still
-			}
-			copy.bodyLies.reset();
+			// No body comes back in the loaded world: what was taken from it before the save is in the save's bags, and the moves
+			// asked for again are only those since (LootSync::AfterLoad), so it would lie there full.
+			copy.NoBody();
+			copy.asBody = false;
 			copy.handle = {};
 			copy.actorId = 0;
 			copy.spawned = false;

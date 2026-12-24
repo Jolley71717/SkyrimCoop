@@ -608,10 +608,21 @@ namespace LootSync
 		// The moves of a friend's spawn's body not yet made on a_copy, our copy of it shown now: all of them when NpcSync placed
 		// it again (around a save or a load: a new reference, holding only its base's roll), so it holds what its runner's
 		// body holds (SpawnBook).
-		void SyncSpawn(const LootRules::SpawnBook::Key& a_key, RE::FormID a_copy, Clock::time_point a_now)
+		LootRules::SpawnBook::Copy AsCopy(RE::Actor* a_actor)
+		{
+			return a_actor ? LootRules::SpawnBook::Copy{ .id = a_actor->GetFormID(), .handle = a_actor->GetHandle().native_handle() } : LootRules::SpawnBook::Copy{};
+		}
+
+		void SyncSpawn(const LootRules::SpawnBook::Key& a_key, RE::Actor* a_actor, Clock::time_point a_now)
 		{
 			const auto again0 = spawnBook.placedAgain;
-			const auto moves = spawnBook.Sync(a_key, a_copy);
+			const auto copy = AsCopy(a_actor);
+			const auto a_copy = copy.id;
+			const auto before = spawnBook.On(a_key);
+			const auto moves = spawnBook.Sync(a_key, copy);
+			if (spawnBook.placedAgain != again0) {
+				waiting.Forget(before.id);  // what waited for the copy before is among the moves given now: never made twice, nor on whoever has its id next
+			}
 			for (auto move : moves) {
 				move.holderId = a_copy;
 				move.spawner = 0;
@@ -634,13 +645,12 @@ namespace LootSync
 			if (move.spawner == 0 && FormIds::IsRuntime(move.holderId)) {
 				const auto actor = RE::TESForm::LookupByID<RE::Actor>(move.holderId);
 				if (const auto key = actor ? SpawnOf(actor) : std::nullopt) {
-					const auto copy = move.holderId;
 					move.holderId = key->id;
 					move.spawner = key->spawner;
 					if (key->spawner != ourId) {
 						// Our own, on the copy shown now: what a copy placed again is given too (its echo is not noted).
-						SyncSpawn({ key->id, key->spawner }, copy, Clock::now());
-						spawnBook.Add(move, copy);
+						SyncSpawn({ key->id, key->spawner }, actor, Clock::now());
+						spawnBook.Add(move, AsCopy(actor));
 					}
 				}
 			}
@@ -931,7 +941,7 @@ namespace LootSync
 			}
 			for (const auto& key : spawnBook.Keys()) {
 				const auto copy = NpcSync::ActorOf(Protocol::NpcKey{ .id = key.first, .spawner = key.second });
-				SyncSpawn(key, copy ? copy->GetFormID() : 0, now);
+				SyncSpawn(key, copy.get(), now);
 			}
 			Flush(packets, now);
 			ledger.Expire(now);
@@ -968,8 +978,8 @@ namespace LootSync
 					taken.Took(move.holderId, move.itemId, true);
 				} else if (friendsSpawn) {
 					// With no copy of the spawn shown now: made on the one placed next.
-					if (spawnBook.Add(a_heard, 0)) {
-						SyncSpawn({ a_heard.holderId, a_heard.spawner }, move.holderId, a_now);
+					if (spawnBook.Add(a_heard, {})) {
+						SyncSpawn({ a_heard.holderId, a_heard.spawner }, move.holderId != 0 ? RE::TESForm::LookupByID<RE::Actor>(move.holderId) : nullptr, a_now);
 					} else if (move.holderId != 0) {
 						MakeOrWait(move, a_now);
 					}
@@ -1070,6 +1080,12 @@ namespace LootSync
 	{
 		std::lock_guard guard{ stateLock };
 		spawnBook.Gone({ a_spawn.id, a_spawn.spawner });
+	}
+
+	LootRules::SpawnBook::Cut BodiesCutShort()
+	{
+		std::lock_guard guard{ stateLock };
+		return spawnBook.CutShort();
 	}
 
 	void Answered(const Protocol::LootBatch& a_batch)

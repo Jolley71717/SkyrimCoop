@@ -2079,7 +2079,7 @@ TEST("npc rules: a copy of a load-order NPC gets none of its base's scripts, fro
 {
 	using namespace NpcRules;
 	CHECK(!TakesScripts(true, false));  // inside the placing call: its id is noted only after it
-	CHECK(!TakesScripts(false, true));  // made ready again later
+	CHECK(!TakesScripts(false, true));  // made ready again later, or a body placed again
 	CHECK(TakesScripts(false, false));  // our own NPCs, a spawn's copy, anything else
 }
 

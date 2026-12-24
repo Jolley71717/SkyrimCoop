@@ -557,6 +557,8 @@ namespace NpcRules
 	// the placing call itself). Not a copy of a load-order NPC, while it is placed (a_placing) or since (a_placed): its base is
 	// one of a kind, its scripts tell its story (a quest's stage at its death, a global, a rented room, a body cleaned away),
 	// and our own runs them once, when the session's word reaches it. Told by what the copy is, so any mod's scripts are covered.
+	// Nor a body placed again (after a save, or as our player comes back to it): its scripts ran when it died here. With them, the
+	// second kill is a second death to them: a dragon's gives its soul again.
 	[[nodiscard]] constexpr bool TakesScripts(bool a_placing, bool a_placed)
 	{
 		return !a_placing && !a_placed;
@@ -915,7 +917,7 @@ namespace NpcRules
 		return a_wasDead && a_othersRun && !a_gone && !NearBody(a_fromOurPlayer);
 	}
 
-	// A body owed (after a save, a load, or our player's way back) is placed once our player is near it and the ground under it
+	// A body owed (after a save, or our player's way back) is placed once our player is near it and the ground under it
 	// is there: placed far off it would be taken away again at the next tick, and one in a cell not loaded falls through it.
 	// A step nearer than it goes at, so our player walking along that edge does not have it come and go.
 	inline constexpr float BODY_PLACED_WITHIN = 7000.0f;
