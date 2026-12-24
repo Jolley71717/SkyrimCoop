@@ -1013,7 +1013,7 @@ namespace Session
 			case Protocol::MessageType::kRemoteChat:
 				if (const auto msg = Protocol::DecodeChatLine(a_data); msg && welcomed) {
 					const auto name = names.find(msg->playerId);
-					Chat::Heard(*msg, msg->playerId == playerId ? Text::Get("chat.you") : name == names.end() ? std::string{} : name->second);
+					Chat::Heard(*msg, name == names.end() ? std::string{} : name->second);
 				}
 				break;
 			case Protocol::MessageType::kChatRefused:
