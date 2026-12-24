@@ -3,7 +3,7 @@ Made and tested on Skyrim Special Edition 1.7.104. Older versions are experiment
 Start a new game together from the main menu. Each of you plays Helgen in your own game, and you meet once you're out.
 A friend who joins late catches up with your quests and finds the world's doors as you left them. A player who is behind earns XP faster.
 Followers, crime, random dragons, small favours and quests from mods are shared. Everyone meets the same enemies.
-Werewolves and vampire lords are seen, looks made with RaceMenu show, and healing a friend trains Restoration.
+Werewolves and vampire lords are seen, body sliders and faces made with RaceMenu show, and healing a friend trains Restoration.
 The host can set friendly fire, duels, difficulty and how long a downed player waits, and can remove or ban a player.
 Text chat, pointing things out, shared map markers, and asking friends to come to you.
 A friend's quest step no longer takes your gold or items.

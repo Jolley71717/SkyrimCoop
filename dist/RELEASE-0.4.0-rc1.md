@@ -34,7 +34,7 @@ New in 0.4.0, playing together:
 - **Healing a friend** now trains your Restoration.
 - **Sleeping and waiting.** Anyone may ask for some hours. They pass once everyone has agreed, and nobody is moved or put to sleep.
 - **Menus.** While you're in a menu that stops your game, a friend's game takes over the people near you, so they don't freeze for your friends.
-- **Looks from mods.** Body sliders, sculpted faces and dyes made with RaceMenu show on your character in a friend's game, if you both have the same mods.
+- **Looks from mods.** Body sliders and sculpted faces made with RaceMenu show on your character in a friend's game, if you both have the same mods.
 - **Text chat (Y), pointing something out (V)** and each other's map marker. **Bring friends to me (F8)** asks every free friend to come to you.
 
 New in 0.4.0, the host's rules:
@@ -96,7 +96,7 @@ Known issues:
 
 How it was tested: on Skyrim Special Edition 1.7.104. Most of what is new was played in the real game on one PC, with scripted friends. Kill moves on NPCs were also played with two real games, one of them on a virtual PC. The automatic tests all pass.
 
-Some things rest on automatic tests alone and haven't been seen in a game: that a witness or a guard your friend's game runs goes after the player who committed the crime, that a friend's blows spare your follower and your summoned creature, the mod's own rule against a kill move on a friend's character (the game tried none in our tests), that a friend who lies or kneels shows no "Pickpocket" prompt, and that a character your friend's game runs is gone from their game too when you change them with a staff like the Wabbajack. The same goes for loading another save in the middle of the opening of a new game together, for a quest that differs between two versions of a mod, and for the file with co-op rules for mods' quests.
+Some things rest on automatic tests alone and haven't been seen in a game: that a witness or a guard your friend's game runs goes after the player who committed the crime, that a friend's blows spare your follower and your summoned creature, the mod's own rule against a kill move on a friend's character (the game tried none in our tests), that a friend who lies or kneels shows no "Pickpocket" prompt, and that a character your friend's game runs is gone from their game too when you change them with a staff like the Wabbajack. The same goes for loading another save in the middle of the opening of a new game together, for a quest that differs between two versions of a mod, for the file with co-op rules for mods' quests, and for clothes dyed with RaceMenu, which should show on a friend too.
 
 Some things haven't been played at all: hiring a follower by talking to them and travelling with them, and in a new game together the way through Helgen's keep and the cave to the real exit. The cart ride and making your character were played; after that our test skipped to the end of the opening.
 
