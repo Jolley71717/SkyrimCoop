@@ -204,4 +204,5 @@ dev pings
 expect reply 'marks=0' -- it went with them
 
 step out
+tell bot:friend quit -- having left, it still runs until told
 expect exit bot:friend 0 -- the bot ended well
