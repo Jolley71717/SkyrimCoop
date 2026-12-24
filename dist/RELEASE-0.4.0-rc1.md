@@ -48,7 +48,7 @@ Fixed in 0.4.0:
 - **A save that can't be loaded**, or that you answer "No" to when the game asks about missing mods, no longer changes anything in your session.
 - **Whose kill it was.** A kill counts for the player who made it, and a death you had already caused isn't counted again after a load.
 - **Kill moves on a friend.** An enemy picks no kill move on a friend's character, and the victim of a friend's kill move stays down.
-- **Going down while you're already on the ground.** If you went down while lying paralysed or knocked over, you could be stuck on the spot after getting up: no walking, drawing or fighting. Now you're free again within a few seconds.
+- **Going down while you're already on the ground.** A player who goes down while already lying on the ground no longer stays stuck after being helped up. It can take a few seconds (about seven in our test) until you can walk and fight again.
 - **Doors.** A door that a quest unlocked isn't locked again because a friend opens it, and an older word doesn't shut or lock a door after the host loads.
 - **Quitting** while a kill move is playing or someone is getting on a horse no longer runs into the crash we knew.
 - **Chests.** Something you put into a chest just after a friend emptied it isn't lost.
@@ -73,6 +73,7 @@ Known issues:
 - If someone doesn't answer when you talk to them while they sit down or get up, press again. The game itself does that.
 - A dead body can lie in a different place or pose in your friend's game, mostly when it carries certain weapons.
 - On a steep slope, a friend who is paralysed or knocked down can lie somewhere else in your game until they get up.
+- If a quest from another mod sends you to another place and kills somebody at the same moment, they can still be alive in your friend's game.
 - A swimming friend can jump a little to one side for a moment. Now and then a diving friend's body looks level instead of pointing down.
 - Hinged traps, falling rocks and breakaway floors are meant to be shared too, but haven't been tried in the game.
 - In a few story scenes that take your controls away (in Diplomatic Immunity and The Black Star), stay close to your friend until the scene is over. If your controls don't come back, load a save from before the scene.
@@ -82,11 +83,13 @@ Known issues:
 - When two players take or pickpocket the same thing at the same moment, both can keep it.
 - If a friend leaves while riding a horse made by a mod or the console, that horse stays in your game. Get off before you leave.
 - Closing the window in the middle of a loading screen can still crash the game. Let the loading end first.
-- Skyrim itself can crash as it closes if you quit with the character menu open. We saw it without this mod too. Close that menu first.
+- Skyrim can crash as it closes. We saw it most often with the character menu open, without this mod too, so close that menu first.
 - Other mods that change the world, the quests or the player are mostly untested. Looks from mods were not tried with outfits, hair or races made by others, or with other skeletons.
 - The mod is made and tested on Skyrim Special Edition 1.7.104 (the current Steam version). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there.
 - Skyrim VR and the GOG and Microsoft Store versions are not supported.
 
 How it was tested: TO BE WRITTEN FROM THE LAST TURNS, before this is committed for the candidate.
+
+Some things rest on automatic tests alone and haven't been seen in a game: that a friend's blows spare your follower and your summoned creature, that no kill move is allowed on a friend's character, and that a friend who lies or kneels shows no "Pickpocket" prompt. Hiring a follower by talking to them and travelling with them hasn't been played either.
 
 Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach the bug report file (F1 > About > Write a bug report). Read it before you post it.
