@@ -341,11 +341,12 @@ a_on_stop() {  # a run stopped by the breaker or a signal: the crash scan, then 
 	smoke_restore
 }
 
-if [ $mode = accept ]; then accept_ini "$restore_from"; exit $?; fi
+if [ $mode = accept ]; then rig_guard || exit 2; accept_ini "$restore_from"; exit $?; fi
 
 if [ $mode = restore ]; then
 	[ -f "$restore_from/backup/host.md5" ] || { echo "--restore: no backup in '$restore_from'"; exit 2; }
 	[ ! -e "$restore_from/restored" ] || { echo "--restore: '$restore_from' was put back already ($(cat "$restore_from/restored")): nothing to do"; exit 2; }
+	[ -e "$restore_from/backup/whole" ] || { echo "--restore: '$restore_from' has no mark of a whole backup: it may be older than the user's own files of today. Nothing was put back; its copies are in $restore_from/backup"; exit 2; }
 	rig_guard || exit 2
 	games_down || { echo "--restore: nothing put back yet, a game writes its ini as it quits. $(open_game)"; exit 2; }
 	A_OUT=$restore_from/restore-$(date +%Y%m%d-%H%M%S); a_init restore >/dev/null; section "restore"
@@ -564,7 +565,11 @@ if [ $mode = selftest ]; then
 	o=$( (fake 17; _ini_n=0; cp() { command cp "$@"; [[ "$*" != *"/h/SkyrimPrefs.ini"*backup* ]] || echo cut > "$sd/run17/backup/host/SkyrimPrefs.ini"; }; smoke_backup; [ -e "$A_OUT/backup/whole" ] && echo whole; cat "$sd/stops") 2>&1 )
 	t "backup: an ini copy that differs from its file is no whole backup, the run stops" "$(grep -cx whole <<<"$o") $(grep STOP <<<"$o")" "0 STOP no backup"
 	mkdir -p "$sd/a/backup"; r=$(accept_ini "$sd/a" >/dev/null; echo $?); : > "$sd/a/backup/whole"
-	o=$(bash "$me" --accept-ini "$sd/a" 2>&1); t "--accept-ini: refused without a whole backup; else both machines are settled, and it says how" "$r $(grep -c 'accepted as they are' <<<"$o") $(cat "$sd/a"/ini-restored-* 2>/dev/null | grep -c 'accepted as they were, not put back')" "2 2 2"
+	o=$(env -u SKYRIMCOOP_SKIP_LOCK_CHECK SKYRIMCOOP_RIG_OWNER=someone bash "$me" --accept-ini "$sd/a" 2>&1); t "--accept-ini: refused without the rig's lock, nothing marked" "$? $(ls "$sd/a" | grep -c ini-restored)" "2 0"
+	mkdir -p "$sd/old/backup/host" "$sd/mg"; echo old | tee "$sd/old/backup/host/Skyrim.ini" > "$sd/old/backup/host.md5"; echo mine > "$sd/mg/Skyrim.ini"
+	o=$(HOST_MYGAMES=$sd/mg SKYRIMCOOP_SKIP_LOCK_CHECK=1 bash "$me" --restore "$sd/old" 2>&1); r=$?
+	t "--restore of a folder with no mark of a whole backup: exit 2, no file changed, said where the copies are" "$r $(cat "$sd/mg/Skyrim.ini") $(ls "$sd/old" | tr '\n' ' ')$(grep -c "no mark of a whole backup.*Nothing was put back.*$sd/old/backup" <<<"$o")" "2 mine backup 1"
+	o=$(SKYRIMCOOP_SKIP_LOCK_CHECK=1 bash "$me" --accept-ini "$sd/a" 2>&1); t "--accept-ini: refused without a whole backup; else both machines are settled, and it says how" "$r $(grep -c 'accepted as they are' <<<"$o") $(cat "$sd/a"/ini-restored-* 2>/dev/null | grep -c 'accepted as they were, not put back')" "2 2 2"
 	t "... named in the stop, in the README and only on the user's word" "$(grep '_rig_stop "an earlier run was' "$me" | grep -v '^	t ' | grep -c 'accept_way "$left"') $(accept_way x | grep -c "ONLY ON THE WORD OF THE HOST'S USER") $(grep -c -- '--accept-ini.*word' "$RIG/README.md")" "1 1 1"
 	mkdir -p "$sd/b/skyrim-smoke-1" "$sd/b/skyrim-smoke-2" "$sd/b/skyrim-smoke-3" "$sd/bs/skyrim-install"; for f in 1 2 3 4; do mkdir -p "$sd/b/skyrim-smoke-$f/backup"; echo r$f > "$sd/b/skyrim-smoke-$f/build-record"; [ $f = 4 ] || : > "$sd/b/skyrim-smoke-$f/backup/whole"; done; : > "$sd/bs/skyrim-install/host-record-r1.tsv"; : > "$sd/bs/skyrim-install/host-record-r4.tsv"; : > "$sd/bs/skyrim-install/host-record-r2.tsv.undone-1"
 	t "a test build never taken out is found on either machine, one undone or from before the mark is not" "$( (STAGE=$sd/bs; VM_DIR=x; vmssh() { printf 'vm-record-r3.tsv\r\n'; }; builds_left "$sd/b") | xargs -n1 basename | tr '\n' ' ')" "skyrim-smoke-1 skyrim-smoke-3 "
