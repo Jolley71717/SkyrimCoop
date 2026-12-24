@@ -23,10 +23,10 @@ New in 0.4.0, starting and joining:
 
 New in 0.4.0, playing together:
 
-- **Followers.** A follower belongs to the player who hired them, and your friends see them in their games too. If a friend has hired the same one, yours waits, still hired, until your friend lets them go or leaves. So far this was played with scripted friends only: see "How it was tested".
+- **Followers.** A follower belongs to the player who hired them, and your friends see them in their games too. If a friend has hired the same one, yours waits, still hired, until your friend lets them go or leaves.
 - **Crime.** A bounty is yours alone: friends hear when you get one or sit in jail, and none of it becomes theirs. A theft that somebody sees gives you your bounty in a session too. Stolen goods stay stolen in a friend's hands.
 - **Dragons.** A random dragon comes for the whole group, not one for each of you, and a dragon that rises from its mound rises for everyone.
-- **The same enemies.** Everyone meets the same enemies, at a level the host chooses: the group's average, the highest player's or the host's.
+- **The same enemies.** Everyone meets the same enemies, at a level the host chooses: the group's average, the highest player's or the host's. We haven't seen this in a game yet: see "How it was tested".
 - **More quests.** Small favours and quests that mods add are shared when they can be, and gifts of the Daedric and add-on quests reach every player.
 - **Things that start when you walk in.** An ambush or scene that begins where someone walks starts once for the whole group (`bShareTriggers`, now on).
 - **Magic on NPCs.** Calm, fear, fury and paralysis hold in every game, and an NPC changed by a staff like the Wabbajack is gone from every game until it's itself again.
@@ -63,7 +63,7 @@ Known issues:
 - **The Helgen opening** is each player's own: you don't see each other in the carts, and the menu says who is still inside.
 - If you start a new game together, don't load another character's save before you're out of Helgen.
 - **Followers.** If a friend loses the connection, their follower is kept for them for two minutes. Until then yours goes on waiting.
-- When you leave a room with your follower while a friend stays inside, your friend can see the follower back in the room for a few seconds.
+- When you leave a room with your follower while a friend stays inside, your friend can see the follower back in the room for a moment, up to a few seconds.
 - If a friend stays near your follower's home without you and their game's copy of your follower dies there, your follower dies for you too. Their belongings stay on the body. 0.3.3 did this too.
 - **Friendly fire and duels.** An explosion with an enchantment that seeks its target does nothing to a friend.
 - **Enemies from an older save.** Enemies your save already holds stay as they are. `bTurnEnemies` can turn them into the session's, but what they carried is lost, so it is off by default and hasn't been tried in a game.
@@ -96,11 +96,11 @@ Known issues:
 - The mod is made and tested on Skyrim Special Edition 1.7.104 (the current Steam version). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there.
 - Skyrim VR and the GOG and Microsoft Store versions are not supported.
 
-How it was tested: on Skyrim Special Edition 1.7.104. Most of what is new was played in the real game on one PC, with scripted friends. Kill moves on NPCs were also played with two real games, one of them on a virtual PC. Followers were played with scripted friends; between the two real games we only saw one shown in the right game. The automatic tests all pass. TO BE WRITTEN: the candidate's 30 minute run. This release is made from the files of its release candidate, unchanged, so its log says `rc1`.
+How it was tested: on Skyrim Special Edition 1.7.104. Most of what is new was played in the real game on one PC, with scripted friends. Kill moves on NPCs were also played with two real games, one of them on a virtual PC. So were followers, in both directions: one was hired by talking to them, went through a door with their own player, and the friend saw them once on the other side. The rest on followers was played with scripted friends: that yours waits while a friend has the same one, that yours then stays behind when you travel, and that a character a friend brings along walks with them. The automatic tests all pass. TO BE WRITTEN: the candidate's 30 minute run. This release is made from the files of its release candidate, unchanged, so its log says `rc1`.
 
-Some things rest on automatic tests alone and haven't been seen in a game: that a witness or a guard your friend's game runs goes after the player who committed the crime, that a friend's blows spare your follower and your summoned creature, the mod's own rule against a kill move on a friend's character (the game tried none in our tests), that a friend who lies or kneels shows no "Pickpocket" prompt, and that a character your friend's game runs is gone from their game too when you change them with a staff like the Wabbajack. The same goes for loading another save in the middle of the opening of a new game together, for a quest that differs between two versions of a mod, for the file with co-op rules for mods' quests, and for clothes dyed with RaceMenu, which should show on a friend too.
+Some things rest on automatic tests alone and haven't been seen in a game: that everyone meets the same enemies at the level the host chose, that a witness or a guard your friend's game runs goes after the player who committed the crime, the mod's own rule against a kill move on a friend's character (the game tried none in our tests), that a friend who lies or kneels shows no "Pickpocket" prompt, and that a character your friend's game runs is gone from their game too when you change them with a staff like the Wabbajack. The same goes for loading another save in the middle of the opening of a new game together, for a quest that differs between two versions of a mod, for the file with co-op rules for mods' quests, and for clothes dyed with RaceMenu, which should show on a friend too.
 
-Some things haven't been played at all: hiring a follower by talking to them, travelling or fighting with them, and in a new game together the way through Helgen's keep and the cave to the real exit. The cart ride and making your character were played; after that our test skipped to the end of the opening.
+Some things haven't been played at all: travelling far with your follower, a long walk with them or a fight beside them, and in a new game together the way through Helgen's keep and the cave to the real exit. The cart ride and making your character were played; after that our test skipped to the end of the opening.
 
 Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach the bug report file (F1 > About > Write a bug report). Read it before you post it.
 
