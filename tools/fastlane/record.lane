@@ -24,6 +24,8 @@ expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
 wait 5
 dev record
 expect reply '^hooked=1 host=0 ' -- the game's cell resets are seen
+dev console 000E3A79.setopenstate 0 -- set-up: somebody who lives there may have opened it since we came
+wait 4
 set DOOR 'refs near 3000 door' 'ref=(000E3A79) kind=door open=0 locked=0 [^|]*loaded=1' -- a closed door, the one of the three plain ones that is always in memory
 dev console $DOOR.setopenstate 1 -- opened, alone
 wait 5
