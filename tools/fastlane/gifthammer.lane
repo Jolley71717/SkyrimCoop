@@ -13,7 +13,7 @@ dev session leave -- alone: nobody else's word on that quest
 dev quest DA06
 need reply 'quest=DA06 .*completed=0 failed=0 current=0 .*done=(-|0) ' -- not begun in this save
 dev keeps awards off -- this PC's player gets no achievement for a test
-need reply 'awards=off asked=1'
+need reply 'awards=off asked=1 exit=1 '
 dev console coc RiverwoodSleepingGiantInn -- set-up
 wait 6
 expect engine 14 3d == 1 60

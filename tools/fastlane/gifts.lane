@@ -103,8 +103,8 @@ need game
 bot skinner --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --do '4:questgift:2A49A:65:2AC62:alias;6:queststage:2A49A:65' --seconds 30 -- a friend whom Sinding's body gave his skin, a thing the quest itself holds
 wait until bot:skinner 'do queststage 2A49A 65' 20
 wait until game 'Gifts: 0002AC62 x1 given to our player for stage 65 of quest 0002A49A' 20 -- the quest's own just before the stage where its alias shows it, else one of its kind just after: the quest takes either in the end
-expect game count 'Quests: made DA05 stage 65 here' == 1
 wait 3
+expect game count 'Quests: made DA05 stage 65 here' == 1
 dev drops count 2AC62
 expect reply 'count=1$' -- the skin (engine state)
 expect game count 'Gifts: 0002AC62 x1 given to our player' == 1 -- once, not before the stage and again with it
@@ -146,6 +146,8 @@ expect reply 'count=1$' -- once (engine state)
 
 step otherending
 need game
+dev session leave -- our own world is made alone
+wait 3
 dev console load SkyrimCoopLaneGifts
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
