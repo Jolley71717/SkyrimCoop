@@ -10,6 +10,10 @@ title a follower has one owner, a second player's waits, a copy shows a friend's
 
 step setup
 need game
+dev console coc RiverwoodSleepingGiantInn -- set-up: the game holds the innkeeper's man only once his own cell was loaded
+wait 6
+expect engine 14 3d == 1 60
+expect engine 00013486 3d == 1 20
 dev console coc WarehouseBookshelves
 wait 6
 expect engine 14 3d == 1 60
