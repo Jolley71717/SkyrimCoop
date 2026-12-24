@@ -615,6 +615,10 @@ TEST("crime bot: it asks for a witness, runs it, tells its own news and puts sto
 	CHECK(p.actions[2].flags == News::kBounty);
 	CHECK(p.actions[2].count == 40u);
 	CHECK(p.actions[3].flags == News::kJailed);
+	// As it sends them: each is news the server reads.
+	for (const auto& one : BotScript::Parse("0 crime bounty 267EA 40\n1 crime jailed 267EA\n2 crime cleared 267EA\n").actions) {
+		CHECK(Protocol::DecodeCrimeNews(Protocol::Encode(News{ .kind = one.flags, .hold = one.ref, .gold = one.count })).has_value());
+	}
 	CHECK(p.actions[4].ammo == INN);
 	CHECK(p.actions[5].ammo == 0u);
 	CHECK(!BotScript::Parse("0 keep 13486\n").error.empty());

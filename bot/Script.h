@@ -852,6 +852,9 @@ namespace BotScript
 				(bounty && (!Replay::detail::Number(a_words[3], a.count) || a.count == 0))) {
 				return bad("crime bounty|cleared|jailed FACTION [GOLD]");
 			}
+			if (!bounty) {
+				a.count = 0;  // gold with either is no news: refused by whoever reads it
+			}
 		} else if (verb == "respawn") {
 			a.verb = Verb::kRespawn;
 			if ((n != 1 && n != 2) || !Hex(a_words[1], a.ref) || (n == 2 && a_words[2] != "silent")) {
