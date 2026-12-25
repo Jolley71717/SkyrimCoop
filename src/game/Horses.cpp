@@ -1,9 +1,12 @@
 #include "game/Horses.h"
 
 #include "FormIds.h"
+#include "game/FollowerRules.h"
+#include "game/Followers.h"
 #include "game/HorseRules.h"
 #include "game/LocalPlayer.h"
 #include "game/NpcSync.h"
+#include "game/OutOfSight.h"
 
 #include <format>
 #include <map>
@@ -29,6 +32,8 @@ namespace Horses
 		std::uint32_t                          ourId = 0;
 		std::set<std::uint32_t>                known;  // ours at the last look, asked by themselves whatever list of the engine's they left
 		std::map<std::uint32_t, HorseRules::Facts> ours;
+		std::set<std::uint32_t>                named;  // as NpcSync names them: `ours`, and those of them that lie dead
+		FollowerRules::Unseen                  unseen;
 		std::optional<std::set<std::uint32_t>> said;
 		Clock::time_point                      saidAt{};
 		Clock::time_point                      nextLook{};
@@ -65,6 +70,17 @@ namespace Horses
 			};
 		}
 
+		bool Note(std::uint32_t a_id, const HorseRules::Facts& a_facts)
+		{
+			const bool is = HorseRules::Named(a_facts);
+			if (is) {
+				named.insert(a_id);
+			} else {
+				named.erase(a_id);
+			}
+			return is;
+		}
+
 		// The game keeps each actor that has an AI, near or far, in one of four lists.
 		void LookForOurs()
 		{
@@ -76,7 +92,9 @@ namespace Horses
 				if (!a_actor || !a_actor->IsAMount() || now.contains(a_actor->GetFormID())) {
 					return;
 				}
-				if (const auto facts = Read(a_actor, last, faction); HorseRules::Ours(facts)) {
+				const auto facts = Read(a_actor, last, faction);
+				Note(a_actor->GetFormID(), facts);
+				if (HorseRules::Ours(facts)) {
 					if (now.size() < Protocol::MAX_HORSES) {
 						now.emplace(a_actor->GetFormID(), facts);
 					} else {
@@ -89,6 +107,7 @@ namespace Horses
 			inUse = 0;
 			auto ids = known;
 			ids.insert({ last, SHADOWMERE });
+			ids.insert(named.begin(), named.end());
 			for (const auto id : ids) {
 				look(id != 0 ? RE::TESForm::LookupByID<RE::Actor>(id) : nullptr);
 			}
@@ -151,6 +170,42 @@ namespace Horses
 		}
 	}
 
+	bool Name(RE::Actor* a_actor)
+	{
+		if (!active || !a_actor || !a_actor->IsAMount()) {
+			return false;
+		}
+		return Note(a_actor->GetFormID(), Read(a_actor, LastRidden(), RE::TESForm::LookupByID<RE::TESFaction>(PLAYER_HORSES)));
+	}
+
+	bool Named(std::uint32_t a_id) { return named.contains(a_id); }
+
+	bool IsUnseen(std::uint32_t a_id) { return unseen.Has(a_id); }
+
+	void KeepUnseen(const std::set<std::uint32_t>& a_near)
+	{
+		const auto now = Clock::now();
+		auto       ids = a_near;
+		ids.merge(unseen.Known());
+		for (const auto id : ids) {
+			const auto actor = RE::TESForm::LookupByID<RE::Actor>(id);
+			if (!actor || actor->IsDeleted() || actor->IsDisabled()) {
+				unseen.Forget(id);
+				continue;
+			}
+			const bool was = unseen.Has(id);
+			const bool drawn = actor->Is3DLoaded();
+			// The one our player rode last stays: they left it there and may want it again.
+			const bool free = id != LastRidden() && !actor->GetCurrentScene() && Followers::Free(actor);
+			const bool apart = !actor->IsDead() && HorseRules::ShownAs({ .ours = Named(id), .friendsNear = true }) == HorseRules::Shown::kUnseen;
+			const bool is = unseen.Tend(id, { .copyNear = a_near.contains(id) && drawn, .apart = apart, .drawn = drawn, .free = free, .fighting = !was && actor->IsInCombat() }, now);
+			if (is != was) {
+				logs::info("Horses: our world's {:08X} is {}", id, is ? "out of sight: a friend's own of the same is near" : "back in sight, where it was");
+			}
+		}
+		OutOfSight::KeepHorses(unseen.Known());
+	}
+
 	void Frame(const SendFn& a_send)
 	{
 		const auto now = Clock::now();
@@ -174,6 +229,9 @@ namespace Horses
 	{
 		known.clear();
 		ours.clear();
+		named.clear();
+		unseen.Clear();
+		OutOfSight::KeepHorses({});
 		said.reset();
 		tooMany = 0;
 		inUse = 0;
@@ -192,9 +250,13 @@ namespace Horses
 	std::string Command(std::string_view)
 	{
 		std::string all;
+		std::string hidden;
+		for (const auto id : unseen.Known()) {
+			hidden += std::format("{}{:08X}", hidden.empty() ? "" : ",", id);
+		}
 		for (const auto& one : book) {
 			all += std::format("{}{}:{:08X}:{}", all.empty() ? "" : ",", one.player, one.id, one.by);
 		}
-		return std::format("us={} ours={} last={:08X} inuse={:08X} owners={}", ourId, Describe(), LastRidden(), inUse, all.empty() ? "none" : all);
+		return std::format("us={} ours={} last={:08X} inuse={:08X} unseen={} owners={}", ourId, Describe(), LastRidden(), inUse, hidden.empty() ? "none" : hidden, all.empty() ? "none" : all);
 	}
 }

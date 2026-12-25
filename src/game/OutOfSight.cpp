@@ -31,6 +31,7 @@ namespace OutOfSight
 		std::set<std::uint32_t>  kept;  // the same, for the main thread
 		std::set<std::uint32_t>  asked;   // of those, Keep's
 		std::set<std::uint32_t>  bodies;  // and KeepBodies'
+		std::set<std::uint32_t>  horses;  // and KeepHorses'
 		bool                     ready = false;
 
 		std::atomic<std::uint64_t> ghosts{ 0 };
@@ -173,6 +174,7 @@ namespace OutOfSight
 			MainThread::Assert("OutOfSight: actors hidden and shown");
 			auto all = asked;
 			all.insert(bodies.begin(), bodies.end());
+			all.insert(horses.begin(), horses.end());
 			if (!ready || all == kept) {
 				return;
 			}
@@ -205,6 +207,12 @@ namespace OutOfSight
 	void KeepBodies(const std::set<std::uint32_t>& a_ids)
 	{
 		bodies = a_ids;
+		KeepAll();
+	}
+
+	void KeepHorses(const std::set<std::uint32_t>& a_ids)
+	{
+		horses = a_ids;
 		KeepAll();
 	}
 

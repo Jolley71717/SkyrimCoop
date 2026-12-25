@@ -43,6 +43,8 @@ namespace Followers
 	[[nodiscard]] bool Apart(std::uint32_t a_id);
 	void               KeepUnseen(const std::set<std::uint32_t>& a_near);
 	[[nodiscard]] bool IsUnseen(std::uint32_t a_id);
+	// Nothing holds a_actor where they are: our player on them, a talk, a seat, a pair, a fall. Else they are not to go out of sight.
+	[[nodiscard]] bool Free(RE::Actor* a_actor);
 
 	// Developer channel `followers`: ours, those of them that wait, whose each is in the session, which a copy
 	// shows, which of ours are out of sight, and the hire count.

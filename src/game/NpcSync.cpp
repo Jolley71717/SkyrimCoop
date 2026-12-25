@@ -12,6 +12,7 @@
 #include "game/Damage.h"
 #include "game/EntryHook.h"
 #include "game/Followers.h"
+#include "game/Horses.h"
 #include "game/Furniture.h"
 #include "game/PairRules.h"
 #include "game/Pairs.h"
@@ -1318,7 +1319,7 @@ namespace NpcSync
 				if (copy.actorId == 0) {
 					continue;
 				}
-				const bool placed = copy.spawned && (!key.IsSpawn() || copy.asBody);
+				const bool placed = copy.spawned && (NpcRules::OfLoadOrder(key) || copy.asBody);
 				const auto shows = copy.handle.get();
 				if (RaisedRules::OthersCopy(copy.othersRun, placed, shows && KeptOurs(key, shows.get(), copy.spawned))) {
 					others.push_back(copy.actorId);
@@ -1372,6 +1373,10 @@ namespace NpcSync
 
 		// ---- the loaded NPCs (main thread) ----
 
+		// What the session calls an NPC of this game's own: one of the load order by its reference, one made as the game ran, and our
+		// player's own horse, with us as well.
+		Key OwnKey(RE::FormID a_id) { return { a_id, FormIds::IsRuntime(a_id) || Horses::Named(a_id) ? ourId : 0 }; }
+
 		// Who commands an actor: our player, an NPC this game runs (a load-order one by its own id, a runtime one as our
 		// spawn), or anyone else.
 		NpcRules::Commander CommanderOf(RE::Actor* a_actor, RE::PlayerCharacter* a_player)
@@ -1384,7 +1389,7 @@ namespace NpcSync
 				return NpcRules::Commander::kOurPlayer;
 			}
 			const auto id = commander->GetFormID();
-			const Key  key{ id, FormIds::IsRuntime(id) ? ourId : 0 };
+			const auto key = OwnKey(id);
 			const auto owner = owners.find(key);
 			return owner != owners.end() && owner->second == ourId ? NpcRules::Commander::kOurNpc : NpcRules::Commander::kOther;
 		}
@@ -1962,23 +1967,27 @@ namespace NpcSync
 					if (spawnCopies.contains(id) || RemotePlayers::IsOurs(actor.get())) {
 						continue;  // our stand-ins and the copies we placed are no NPC of this game's
 					}
+					if (Horses::IsUnseen(id)) {
+						continue;  // a friend's own is seen in its place: nobody's to run here
+					}
+					const bool ourHorse = Horses::Name(actor.get());
 					bool deathOwed = false;
 					if (!FormIds::IsRuntime(id)) {
 						const auto read = ReadOurs(actor.get());
 						auto       holds = HeldHere(actor.get(), player, a_now);
 						if (!NpcRules::HereToRun(read, holds)) {
-							const auto before = loaded.find(Key{ id, 0 });
+							const auto before = loaded.find(OwnKey(id));
 							const bool dead = actor->IsDead() && !Reanimated(actor.get());
-							const auto owner = owners.find(Key{ id, 0 });
+							const auto owner = owners.find(OwnKey(id));
 							const bool friendRuns = owner != owners.end() && owner->second != ourId;
-							holds.deathOwed = deathOwed = leftBehind.Owes(id, dead, before != loaded.end() && before->second.aliveUnrun, dead ? LastKill(id) : NpcRules::Kill{}, friendRuns, sessionDead.contains(Key{ id, 0 }), a_now);
+							holds.deathOwed = deathOwed = leftBehind.Owes(id, dead, before != loaded.end() && before->second.aliveUnrun, dead ? LastKill(id) : NpcRules::Kill{}, friendRuns, sessionDead.contains(OwnKey(id)), a_now);
 							if (!NpcRules::HereToRun(read, holds)) {
 								continue;  // in a cell our player left, which the engine only keeps in its buffer: let go of below
 							}
 						}
 					}
 					Key key{ id, 0 };
-					if (FormIds::IsRuntime(id)) {
+					if (FormIds::IsRuntime(id) || ourHorse) {
 						// Another being under the form id of one of ours that the engine deleted since the last scan: not that one.
 						// The old one goes now, as deleted, and its end is said; the next scan finds the new one.
 						const auto before = loaded.find(Key{ id, ourId });
@@ -1999,7 +2008,7 @@ namespace NpcSync
 						// with what made it first (SeeMade): shared as our spawn once it answers so, or left showing the
 						// friend's NPC it is the twin of (docs/DESIGN.md, "Run-time NPCs").
 						const auto commander = CommanderOf(actor.get(), player);
-						if (!loaded.contains(Key{ id, ourId }) && !NpcRules::SharedRuntime(commander, OurMount(actor.get(), player))) {
+						if (!ourHorse && !loaded.contains(Key{ id, ourId }) && !NpcRules::SharedRuntime(commander, OurMount(actor.get(), player))) {
 							if (commander == NpcRules::Commander::kNobody) {
 								madeSeen.insert(id);
 								if (SeeMade(actor.get(), a_now) != MadeRules::Seen::kShare) {
@@ -2703,6 +2712,7 @@ namespace NpcSync
 				Protocol::PlayerState at;
 			};
 			std::vector<Work> work;
+			std::set<std::uint32_t> horsesNear;  // horses of the load order whose copy, a friend's own, stands here (Horses::KeepUnseen)
 			std::set<std::uint32_t> apartNear;  // friends' followers a copy near our player shows, ours loaded too (Followers::KeepUnseen)
 			std::size_t       placing = 0;  // copies of load-order NPCs placed this tick (NpcRules::PLACED_A_TICK)
 			// The speaker of our player's conversation (its Dialogue Menu open), or the actor our player just activated (its
@@ -2864,6 +2874,9 @@ namespace NpcSync
 						} else if (!actor && copy.actorId != 0) {
 							TakeAwaySpawn(key, copy, "gone from the world");
 						}
+						if (actor && copy.spawned && NpcRules::OfLoadOrder(key)) {
+							horsesNear.insert(key.id);
+						}
 					} else {
 						const auto found = othersRun ? RE::TESForm::LookupByID<RE::Actor>(key.id) : nullptr;
 						auto read = ReadOurs(found);
@@ -2885,7 +2898,12 @@ namespace NpcSync
 							ours.coming = (ours.drawn || ours.coming) && !Followers::IsUnseen(key.id);  // placed once ours is out of sight
 							ours.drawn = false;
 						}
-						const auto by = NpcRules::WhoShows(ours, keepBody, othersRun && Changes::Told(key));
+						// A horse of everybody's world that is our player's own in ours: a placed copy shows it, never ours. And none does
+						// while a friend's own of the same is seen here.
+						if (Horses::Named(key.id)) {
+							ours = {};
+						}
+						const auto by = NpcRules::WhoShows(ours, keepBody, othersRun && (Changes::Told(key) || Horses::IsUnseen(key.id)));
 						changed = by == NpcRules::ShownBy::kNobody;
 						if (by == NpcRules::ShownBy::kOurs) {
 							actor = found;
@@ -2963,7 +2981,7 @@ namespace NpcSync
 								logs::info("NPCs: {:08X}, run by player {} {:.0f} u from us, is not shown here: {}", key.id, owner->second, fromUs.value_or(0.0f), why);
 							}
 							copy.saidWhyNone = std::move(why);
-						} else if (want && !actor && a_now >= copy.placeAfter) {
+						} else if (want && !actor && a_now >= copy.placeAfter && (!NpcRules::OfLoadOrder(key) || (scriptsHooked && OverLoadedCell(sample->state)))) {
 							work.push_back({ .key = key, .place = true, .base = copy.base, .at = sample->state });
 						}
 						const bool placed = !work.empty() && work.back().place && work.back().key == key;
@@ -3060,12 +3078,13 @@ namespace NpcSync
 			}
 			ResetLetGo();
 			Followers::KeepUnseen(apartNear);
+			Horses::KeepUnseen(horsesNear);
 			// What calls the game at length (placing, equipping) runs outside the lock: the hook takes it on job threads,
 			// and a placed actor's first update may come at once.
 			for (const auto& job : work) {
 				if (job.place) {
 					GameThread::Stage("NpcSync::PlaceActor", job.base);
-					const bool bare = !job.key.IsSpawn() || job.body;
+					const bool bare = NpcRules::OfLoadOrder(job.key) || job.body;
 					placingOurs = { .base = bare ? RE::TESForm::LookupByID(job.base) : nullptr };
 					const auto actor = PlaceActor(job.base, job.at);
 					const bool kept = placingOurs.kept;
@@ -5610,7 +5629,7 @@ namespace NpcSync
 			}
 		}
 		const auto id = a_actor->GetFormID();
-		const Key  key{ id, FormIds::IsRuntime(id) ? ourId : 0 };
+		const auto key = OwnKey(id);
 		if (loaded.contains(key)) {
 			return key;
 		}

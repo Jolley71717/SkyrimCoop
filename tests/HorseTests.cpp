@@ -2,6 +2,7 @@
 
 #include "FormTranslate.h"
 #include "HorseBook.h"
+#include "game/NpcRules.h"
 #include "ServerFixture.h"
 #include "game/HorseRules.h"
 
@@ -331,4 +332,61 @@ TEST("horses: one is named by the other game's own id, one made as a game ran as
 	const auto heard = Protocol::DecodeHorseOwners(in.packet);
 	REQUIRE(heard);
 	CHECK((heard->horses == std::vector<Protocol::HorseOwner>{ { 1, BOUGHT, 0 }, { 2, 0x01000800, 1 } }));
+}
+
+TEST("horses: ours is named as ours when it lies dead too, a stolen or a friend's never")
+{
+	CHECK(HorseRules::Named({ .mount = true, .ownerUs = true }));
+	CHECK(HorseRules::Named({ .mount = true, .dead = true, .ownerUs = true }));
+	CHECK(!HorseRules::Ours({ .mount = true, .dead = true, .ownerUs = true }));  // none to lend
+	CHECK(!HorseRules::Named({ .mount = true, .dead = true }));
+	CHECK(!HorseRules::Named({ .mount = true, .dead = true, .borrowed = true, .ownerUs = true }));
+	CHECK(!HorseRules::Named({ .mount = true, .horseFaction = true, .ownerOther = true }));
+}
+
+TEST("horses: a copy of one of the load order is of one of a kind, named with its owner or not")
+{
+	CHECK(NpcRules::OfLoadOrder({ SHADOWMERE, 0 }));
+	CHECK(NpcRules::OfLoadOrder({ SHADOWMERE, 2 }));
+	CHECK(!NpcRules::OfLoadOrder({ BOUGHT, 2 }));
+}
+
+TEST("horses: named with its owner, one of a plugin goes by that plugin, what is taken from its body too")
+{
+	const std::vector<std::string> host{ "Skyrim.esm", "A.esp", "Horse.esp" };
+	const std::vector<std::string> guest{ "Skyrim.esm", "Horse.esp" };
+	std::vector<std::string>       session;
+	FormIds::Extend(session, host);
+	FormIds::Extend(session, guest);
+	const FormIds::Mapper edge(guest, session);
+	using Way = FormTranslate::Way;
+
+	Protocol::NpcOwners owners;
+	owners.owners = { { { 0x02000800, 1 }, 1 }, { { 0x01000900, 1 }, 1 }, { { BOUGHT, 1 }, 1 } };
+	const auto in = FormTranslate::Translate(edge, Way::kToLocal, Protocol::Encode(owners));
+	REQUIRE(in.kind == FormTranslate::Result::Kind::kChanged);
+	const auto heard = Protocol::DecodeNpcOwners(in.packet);
+	REQUIRE(heard);
+	REQUIRE(heard->owners.size() == 2u);
+	CHECK((heard->owners[0].key == Protocol::NpcKey{ 0x01000800, 1 }));
+	CHECK((heard->owners[1].key == Protocol::NpcKey{ BOUGHT, 1 }));
+
+	Protocol::LootBatch batch;
+	batch.entries = { { .holderId = 0x01000800, .itemId = 0xF, .count = 1, .spawner = 2 }, { .holderId = BOUGHT, .itemId = 0xF, .count = 1, .spawner = 2 } };
+	const auto out = FormTranslate::Translate(edge, Way::kToSession, Protocol::Encode(batch, MT::kLoot));
+	REQUIRE(out.kind == FormTranslate::Result::Kind::kChanged);
+	const auto sent = Protocol::DecodeLootBatch(out.packet);
+	REQUIRE(sent);
+	CHECK(sent->entries[0].holderId == 0x02000800u);
+	CHECK(sent->entries[1].holderId == BOUGHT);
+	auto passed = *sent;
+	for (auto& move : passed.entries) {
+		move.number = 1;
+		move.playerId = 2;
+	}
+	const auto back = FormTranslate::Translate(edge, Way::kToLocal, Protocol::Encode(passed, MT::kRemoteLoot));
+	const auto got = Protocol::DecodeLootBatch(back.packet);
+	REQUIRE(got);
+	CHECK(got->entries[0].holderId == 0x01000800u);
+	CHECK(got->entries[1].holderId == BOUGHT);
 }

@@ -39,6 +39,14 @@ namespace HorseRules
 		return a_facts.ownerUs || (!a_facts.ownerOther && (a_facts.horseFaction || a_facts.given));
 	}
 
+	// Whether the session names it with our player as its owner: any of theirs, a body too, so its death is told of that horse and
+	// not of the same reference in everybody's world.
+	[[nodiscard]] constexpr bool Named(Facts a_facts)
+	{
+		a_facts.dead = false;
+		return Ours(a_facts);
+	}
+
 	// The horse our player rides or rode last, but the world's: it goes along on their fast travel, as the engine has it, and is
 	// run and copied as any NPC of the load order.
 	[[nodiscard]] constexpr bool InUse(const Facts& a_facts) { return a_facts.mount && a_facts.lastRidden && !a_facts.gone && !Ours(a_facts); }

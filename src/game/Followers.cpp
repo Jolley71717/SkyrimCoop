@@ -315,17 +315,6 @@ namespace Followers
 
 		// ---- ours out of sight ----
 
-		bool Free(RE::Actor* a_actor)
-		{
-			const auto               player = RE::PlayerCharacter::GetSingleton();
-			RE::NiPointer<RE::Actor> mount;
-			if (player && player->IsOnMount() && player->GetMount(mount) && mount.get() == a_actor) {
-				return false;  // our player rides them
-			}
-			return Conversations::TalkTarget() != a_actor->GetFormID() && !Riding::Seated(a_actor) && !a_actor->IsOnMount() && !Furniture::Held(a_actor) &&
-			       !Pairs::Held(a_actor) && !Knocks::Held(a_actor) && !a_actor->IsInKillMove();
-		}
-
 		// A blow in their fight now: they strike, or they have less health than at the last tick.
 		bool Blow(RE::Actor* a_actor)
 		{
@@ -441,6 +430,17 @@ namespace Followers
 			SKSE::GetTrampoline().write_call<5>(site, &TravelSaveCall);
 			logs::info("Followers: hooked a fast travel's own save{}", verdict == HookTarget::CallVerdict::kChained ? ", in front of another plugin's hook of the same call" : "");
 		}
+	}
+
+	bool Free(RE::Actor* a_actor)
+	{
+		const auto               player = RE::PlayerCharacter::GetSingleton();
+		RE::NiPointer<RE::Actor> mount;
+		if (player && player->IsOnMount() && player->GetMount(mount) && mount.get() == a_actor) {
+			return false;  // our player rides them
+		}
+		return Conversations::TalkTarget() != a_actor->GetFormID() && !Riding::Seated(a_actor) && !a_actor->IsOnMount() && !Furniture::Held(a_actor) &&
+		       !Pairs::Held(a_actor) && !Knocks::Held(a_actor) && !a_actor->IsInKillMove();
 	}
 
 	void Install()

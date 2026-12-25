@@ -357,9 +357,10 @@ namespace FormTranslate
 
 			// An NPC (Protocol::NpcKey): a load-order reference goes by its plugin, false when it has no ID on the other
 			// side; a spawn's id is its spawner's game's own runtime reference, never translated (no other game has it).
+			// One named with its owner (a player's own horse) may be of the load order: by its plugin too.
 			bool Npc(Protocol::NpcKey& a_key)
 			{
-				return a_key.IsSpawn() || (a_key.id != 0 && Key(a_key.id));
+				return (a_key.IsSpawn() && FormIds::IsRuntime(a_key.id)) || (a_key.id != 0 && Key(a_key.id));
 			}
 
 			// A place that must be had whole (an NPC's): false when either half has no ID on the other side.
@@ -629,7 +630,7 @@ namespace FormTranslate
 				kept.reserve(msg->entries.size());
 				for (auto entry : msg->entries) {
 					// a spawn's body: its spawner's own id, never translated (as a spawn key's)
-					if ((entry.spawner != 0 || a_ctx.Key(entry.holderId)) && a_ctx.Key(entry.itemId)) {
+					if (((entry.spawner != 0 && FormIds::IsRuntime(entry.holderId)) || a_ctx.Key(entry.holderId)) && a_ctx.Key(entry.itemId)) {
 						a_ctx.Detail(entry.stolenFrom);  // someone this game lacks: the item comes all the same, unmarked
 						kept.push_back(entry);
 					}
@@ -648,7 +649,7 @@ namespace FormTranslate
 				return;
 			}
 			for (auto& entry : msg->entries) {
-				if (entry.spawner == 0) {
+				if (entry.spawner == 0 || !FormIds::IsRuntime(entry.holderId)) {
 					a_ctx.Detail(entry.holderId);
 				}
 				a_ctx.Detail(entry.itemId);
