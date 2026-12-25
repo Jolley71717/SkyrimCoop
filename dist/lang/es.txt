@@ -397,3 +397,5 @@ follow.taken = {name} ya viaja con {player} y mientras tanto te espera.
 follow.back = {name} vuelve a seguirte.
 
 drops.pack = Ya no hay sitio donde estaba: {item} vuelve a tu inventario.
+
+loot.own_back = Tus propios objetos vuelven a tu inventario. Este cuerpo no durará.

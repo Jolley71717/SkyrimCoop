@@ -101,6 +101,8 @@ namespace NpcSync
 	// game has it loaded; none: neither), the NPC an actor shows (none: no NPC this game shares or copies), who runs an
 	// NPC as the server said (0: nobody), and the NPCs this game runs with their actors.
 	[[nodiscard]] RE::NiPointer<RE::Actor>                                         ActorOf(const Protocol::NpcKey& a_key);
+	// Our copies of friends' spawns that lie dead here (main thread).
+	[[nodiscard]] std::vector<std::pair<Protocol::NpcKey, RE::NiPointer<RE::Actor>>> SpawnBodies();
 	// Whether a_actor, made as the game ran, is in a save of ours: BeforeSave leaves it there (main thread; LootRules::Waiting::StaysInSave).
 	[[nodiscard]] bool                                                             StaysInSave(const RE::Actor* a_actor);
 	[[nodiscard]] std::optional<Protocol::NpcKey>                                  KeyOf(RE::Actor* a_actor);

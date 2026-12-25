@@ -583,7 +583,7 @@ TEST("crime loot: a marked take takes the stacks marked so, one after another, a
 	using LootRules::NextStack;
 	using LootRules::Pick;
 	using LootRules::Stack;
-	// Takes as LootSync does: a stack at a time, read anew, the rest left to the engine.
+	// Takes as LootSync does: a stack at a time, read anew, the rest any plain one (NextPlain).
 	const auto take = [](std::vector<Stack>& a_stacks, std::uint32_t a_count, std::uint32_t a_from) {
 		while (const auto pick = NextStack(a_stacks, a_count, a_from)) {
 			a_stacks[pick->stack].count -= pick->count;
@@ -602,8 +602,8 @@ TEST("crime loot: a marked take takes the stacks marked so, one after another, a
 	CHECK(stacks[1].count == 2u);
 	CHECK(stacks[2].count == 1u);  // the instance
 	CHECK(stacks[3].count == 1u);
-	CHECK(take(stacks, 3, INN) == 2u);  // one marked was left: the engine takes the other two
-	CHECK(!NextStack(stacks, 1, 0));    // of clean goods: the engine's own way
+	CHECK(take(stacks, 3, INN) == 2u);  // one marked was left: the other two are any plain ones
+	CHECK(!NextStack(stacks, 1, 0));    // of clean goods: NextPlain's
 	CHECK(!NextStack(stacks, 0, ORGNAR));
 }
 

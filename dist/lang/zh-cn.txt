@@ -397,3 +397,5 @@ follow.taken = {name}已在与{player}同行，期间会等着你。
 follow.back = {name}又开始跟随你了。
 
 drops.pack = 原来的位置已无法放置：{item}已回到你的物品栏。
+
+loot.own_back = 你自己的物品已回到你的物品栏。这具尸体不会一直留在这里。
