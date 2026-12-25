@@ -116,12 +116,6 @@ namespace Bring
 			return place.cell && place.cell->IsInteriorCell() ? std::optional{ place } : std::nullopt;
 		}
 
-		// Our player as the ask finds them. What the game's own fast travel checks (PlayerCharacter's can-fast-travel,
-		// SE 1.7.104 +744320) was read for the model: its mount (+6D32C0), enemies near (+785B30), guards after the
-		// player (+77E960), carrying too much (+685FC0), taking damage (+5D18B0), the fast travel controls (the
-		// player's byte +0xBE9 bit 0x10), in the air (+6747F0). A moveto is not a fast travel, so the rule keeps the
-		// ones that would hurt a move here (combat, a mount) and adds what a moveto would break (dead, down, a menu, a
-		// conversation, a seat, a scene's held controls).
 		// Whether the place we'd really arrive at (beside the stand-in when there is one, else the spot) kills our player by our own
 		// story (BringRules::Kills).
 		bool TooEarly(const Spot& a_spot, const RE::Actor* a_standIn)
@@ -135,12 +129,20 @@ namespace Bring
 				at = { .cell = inside ? cell->GetFormID() : 0, .world = !inside && world ? world->GetFormID() : 0, .x = pos.x, .y = pos.y, .z = pos.z };
 			}
 			if (!BringRules::Kills(at.cell, at.world, at.x, at.y, false)) {
-				return false;  // the quest is looked at only there
+				return false;  // the quest and the switch are looked at only there
 			}
 			const auto stages = QuestSync::StagesHere(BringRules::HALL_QUEST, BringRules::HALL_STAGE, BringRules::HALL_STAGE);
-			return BringRules::Kills(at.cell, at.world, at.x, at.y, stages && stages->first);
+			const auto trigger = RE::TESForm::LookupByID<RE::TESObjectREFR>(BringRules::HALL_SWITCH);
+			return BringRules::Kills(at.cell, at.world, at.x, at.y,
+				BringRules::HallOpen(stages && stages->first, trigger ? std::optional{ !trigger->IsDisabled() } : std::nullopt));
 		}
 
+		// Our player as the ask finds them. What the game's own fast travel checks (PlayerCharacter's can-fast-travel,
+		// SE 1.7.104 +744320) was read for the model: its mount (+6D32C0), enemies near (+785B30), guards after the
+		// player (+77E960), carrying too much (+685FC0), taking damage (+5D18B0), the fast travel controls (the
+		// player's byte +0xBE9 bit 0x10), in the air (+6747F0). A moveto is not a fast travel, so the rule keeps the
+		// ones that would hurt a move here (combat, a mount) and adds what a moveto would break (dead, down, a menu, a
+		// conversation, a seat, a scene's held controls).
 		BringRules::State Read(RE::PlayerCharacter* a_player, const Spot& a_spot, const RE::Actor* a_standIn)
 		{
 			BringRules::State state;

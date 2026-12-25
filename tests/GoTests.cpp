@@ -114,14 +114,16 @@ TEST("go to: a friend in a prison's cell is in jail, a visitor further off in th
 	const std::vector<GoRules::Spot> cells{ { 0.0f, 0.0f, 0.0f }, { 3000.0f, 0.0f, 0.0f } };
 	CHECK(InJail({ 0.0f, 0.0f, 0.0f }, cells, false));
 	CHECK(InJail({ -200.0f, 150.0f, 20.0f }, cells, false));
-	CHECK(InJail({ 3100.0f, 0.0f, 0.0f }, cells, true));
+	CHECK(InJail({ 3100.0f, 0.0f, 0.0f }, cells, false));
 	CHECK(!InJail({ 900.0f, 0.0f, 0.0f }, cells, false));
-	CHECK(!InJail({ 900.0f, 0.0f, 0.0f }, cells, true));  // the marker decides where there is one
 	CHECK(!InJail({ 0.0f, 0.0f, -600.0f }, cells, false));
 }
 
-TEST("go to: a jail with no marker of its own counts as a whole, another interior does not")
+TEST("go to: an interior marked as a jail counts as a whole, however far its marker is; another one does not")
 {
+	const std::vector<GoRules::Spot> entrance{ { 0.0f, 0.0f, 0.0f } };
+	CHECK(GoRules::InJail({ 4000.0f, 0.0f, 0.0f }, entrance, true));  // Cidhna Mine
+	CHECK(!GoRules::InJail({ 4000.0f, 0.0f, 0.0f }, entrance, false));
 	CHECK(GoRules::InJail({ 900.0f, 0.0f, 0.0f }, {}, true));
 	CHECK(!GoRules::InJail({ 900.0f, 0.0f, 0.0f }, {}, false));
 }

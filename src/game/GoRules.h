@@ -32,7 +32,7 @@ namespace GoRules
 		bool                inAir = false;
 		bool                mounted = false;
 		std::optional<bool> mountFlies;  // none: this game doesn't know what they ride
-		bool                jailed = false;    // in a prison's cell: whoever arrives there is locked in too, wherever they came from
+		bool                jailed = false;    // in jail (InJail): whoever arrives there is locked in too, wherever they came from
 		bool                closed = false;    // no way out known from where they are
 		bool                together = false;  // our own player is in that very interior or world already
 	};
@@ -139,13 +139,13 @@ namespace GoRules
 	};
 	inline constexpr float JAIL_NEAR = 512.0f;
 
-	// Whether a friend at a_at in an interior is in a prison's cell. a_markers: that interior's prison markers. a_jail: its location
-	// is marked as a jail (LocTypeJail), which counts for the whole interior when it has no marker of its own (two cells of the
-	// base game); with one the marker decides, since four holds' jails lack the mark and visitors walk about in the others.
+	// Whether a friend at a_at in an interior is in jail. a_jail: its location is marked as one (LocTypeJail): then all of it is,
+	// since the cells can lie far from the marker, behind locked gates (Cidhna Mine). Four holds' jails lack the mark: there it
+	// is the ground by the marker, of a_markers, that interior's.
 	[[nodiscard]] constexpr bool InJail(const Spot& a_at, std::span<const Spot> a_markers, bool a_jail)
 	{
-		if (a_markers.empty()) {
-			return a_jail;
+		if (a_jail) {
+			return true;
 		}
 		for (const auto& marker : a_markers) {
 			const float dx = a_at.x - marker.x, dy = a_at.y - marker.y, dz = a_at.z - marker.z;

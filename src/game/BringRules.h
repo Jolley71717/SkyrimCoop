@@ -103,10 +103,19 @@ namespace BringRules
 	inline constexpr float         DOORS_EAST = 65288.0f;
 	inline constexpr float         DOORS_SOUTH = 92800.0f;
 
-	// Whether arriving there kills a player in whose own game HALL_STAGE isn't done (a_done).
-	[[nodiscard]] constexpr bool Kills(std::uint32_t a_cell, std::uint32_t a_world, float a_x, float a_y, bool a_done)
+	inline constexpr std::uint32_t HALL_SWITCH = 0x0004FA24;  // the trigger's enable parent; persistent
+
+	// Whether the trigger is off for good in this game: the stage is done, and its script has switched the trigger off, which
+	// comes a moment later. a_switchOn: whether HALL_SWITCH is still enabled; none when this game doesn't find it: the stage alone decides.
+	[[nodiscard]] constexpr bool HallOpen(bool a_stageDone, std::optional<bool> a_switchOn)
 	{
-		if (a_done) {
+		return a_stageDone && !a_switchOn.value_or(false);
+	}
+
+	// Whether arriving there kills a player in whose own game the Hall isn't open yet (a_open: HallOpen).
+	[[nodiscard]] constexpr bool Kills(std::uint32_t a_cell, std::uint32_t a_world, float a_x, float a_y, bool a_open)
+	{
+		if (a_open) {
 			return false;
 		}
 		return a_cell == HALL_OF_VALOR || (a_cell == 0 && a_world == SOVNGARDE && a_y > DOORS_SOUTH && a_x > DOORS_WEST && a_x < DOORS_EAST);

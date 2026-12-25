@@ -249,6 +249,17 @@ TEST("bring: the Hall of Valor and the ground before its doors kill a player who
 	CHECK(!Kills(BREEZEHOME, SOVNGARDE, 64563.0f, 93543.0f, false));
 }
 
+TEST("bring: the Hall is open once the stage is done and the trigger is switched off, by the stage alone where the switch isn't found")
+{
+	using BringRules::HallOpen;
+	CHECK(HallOpen(true, false));
+	CHECK(!HallOpen(true, true));  // the stage's script hasn't got to it yet
+	CHECK(!HallOpen(false, true));
+	CHECK(!HallOpen(false, false));
+	CHECK(HallOpen(true, std::nullopt));
+	CHECK(!HallOpen(false, std::nullopt));
+}
+
 TEST("bring: the asker waits 10 s between asks, none before the first, and the seconds left round up")
 {
 	BringRules::Cooldown cooldown;
