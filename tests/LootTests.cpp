@@ -1899,7 +1899,7 @@ TEST("loot and saves: a save whose ledger can't be read undoes none of our moves
 	t.Reads(t.us, older);
 	t.us.ledger.Begin();
 	t.Answers(t.us, t.Asks(t.us));
-	CHECK(t.us.ledger.TakesUndone(Looting::CHEST, 0));
+	CHECK(t.us.ledger.AnyTakesUndone(Looting::CHEST, 0));
 	t.log.Restart(78);
 	t.Joins(t.us);
 	CHECK(t.us.told.empty());
@@ -1921,9 +1921,9 @@ TEST("loot and saves: a spawn's body keeps its spawner's name, holders and items
 	for (const auto& move : { body, own, Take(0x1A332, 0x12EB7, 1), Put(0x1A333, 0xF, Protocol::MAX_LOOT_COUNT), Put(0x1A333, 0xF, 5), Emptied(0x1A332, 1) }) {
 		CHECK(ledger.Take(Numbered(move, ++n, 1), ask->ask, 1) == Ledger::Heard::kUndone);
 	}
-	CHECK(ledger.TakesUndone(0xFF000801, 2));
-	CHECK(!ledger.TakesUndone(0xFF000801, 3));
-	CHECK(!ledger.TakesUndone(0x1A333, 0));  // a put undone: nothing more is there
+	CHECK(ledger.AnyTakesUndone(0xFF000801, 2));
+	CHECK(!ledger.AnyTakesUndone(0xFF000801, 3));
+	CHECK(!ledger.AnyTakesUndone(0x1A333, 0));  // a put undone: nothing more is there
 	CHECK(ledger.CaughtUp({ .ask = ask->ask, .logId = 5, .from = 1, .next = n + 1 }));
 	const auto told = ledger.TakeBack();
 	REQUIRE(told.size() == 5);
@@ -1935,7 +1935,7 @@ TEST("loot and saves: a spawn's body keeps its spawner's name, holders and items
 	CHECK(told[3] == back);
 	back.spawner = 2;
 	CHECK(told[4] == back);
-	CHECK(!ledger.TakesUndone(0xFF000801, 2));
+	CHECK(!ledger.AnyTakesUndone(0xFF000801, 2));
 }
 
 // ---- moves that wait ----------------------------------------------------------------------------------------------
@@ -2864,6 +2864,74 @@ TEST("loot holders: another body under a known run-time id owes nothing of the o
 	CHECK(!watch.Another(0x1A332, 0x100));
 	CHECK(!watch.Another(0x1A332, 0x200));
 	CHECK(!watch.Another(BODY, 0));  // no handle: nothing known
+}
+
+// ---- a levelled NPC's lives ------------------------------------------------------------------------------------------
+
+TEST("loot: a move says the life its holder was in, and is made on that one's body alone")
+{
+	auto of1 = Take(0x1A332, 0xF, 5);
+	of1.life = 1;
+	const LootBatch sent{ 0, { of1, Take(0x1A332, 0xF, 5) } };
+	for (const auto type : { MT::kLoot, MT::kLootAnswer }) {
+		CHECK(Protocol::DecodeLootBatch(Protocol::Encode(sent, type)) == sent);
+	}
+	LootLog   log;
+	LootEntry kept;
+	REQUIRE(log.Report(of1, 2, kept) == LootLog::Take::kNews);
+	CHECK(kept.life == 1);  // for one who joins later
+
+	CHECK(!OfAnotherLife(1, 1));
+	CHECK(OfAnotherLife(0, 1) == Verdict::kSkip);  // taken from the last body: this one has all its things
+	CHECK(OfAnotherLife(1, 0) == Verdict::kWait);  // the old body here keeps what it has
+	CHECK(!OfAnotherLife(LootEntry::ANY_LIFE, 3));
+}
+
+TEST("loot: what a load undid at the body of one life is taken back at that one's, not at the next one's")
+{
+	Ledger     ledger;
+	const auto of = [](LootEntry a_move, std::uint32_t a_life, std::uint32_t a_number) {
+		a_move.life = a_life;
+		return Numbered(a_move, a_number, 1);
+	};
+	ledger.Loaded({ 9, 1 });
+	ledger.Begin();
+	const auto ask = ledger.AskDue();
+	REQUIRE(ask);
+	// Ours of both lives, made after the save this game loaded.
+	const std::vector<LootEntry> moves{ of(Take(0x1A332, 0xF, 5), 0, 1), of(Put(0x1A332, 0xF, 3), 1, 2) };
+	REQUIRE(ledger.CatchUp(moves, { .ask = ask->ask, .logId = 9, .from = 1, .next = 3 }, 1, [](const LootEntry&) { return std::optional<std::int64_t>{}; }));
+	CHECK(ledger.TakesUndone(0x1A332, 0, 0xF, 0) == 5);
+	CHECK(ledger.TakesUndone(0x1A332, 0, 0xF, 1) == 0);
+	const auto back = ledger.TakeBack();
+	REQUIRE(back.size() == 2);
+	auto first = Put(0x1A332, 0xF, 5);
+	auto next = Take(0x1A332, 0xF, 3);
+	next.life = 1;
+	CHECK(std::ranges::find(back, first) != back.end());
+	CHECK(std::ranges::find(back, next) != back.end());
+}
+
+TEST("loot: a move of ours still out as a save was made counts at the life the log has it under, as the save's record says none")
+{
+	Ledger ledger;
+	auto   out = Take(0x1A332, 0xF, 5);
+	out.tag = 70;
+	out.life = LootEntry::ANY_LIFE;  // read from the save
+	ledger.Loaded({ 9, 1 }, { out });
+	ledger.Begin();
+	const auto ask = ledger.AskDue();
+	REQUIRE(ask);
+	auto undone = Take(0x1A332, 0xF, 8);  // made after the save, and in the log before the 5
+	undone.tag = 71;
+	undone.life = 1;
+	out.life = 1;
+	const std::vector<LootEntry> moves{ Numbered(undone, 1, 1), Numbered(out, 2, 1) };
+	const auto                   steps = ledger.CatchUp(moves, { .ask = ask->ask, .logId = 9, .from = 1, .next = 3 }, 1, [](const LootEntry&) { return std::optional<std::int64_t>{ 5 }; });
+	REQUIRE(steps);
+	CHECK((*steps)[0].what == Ledger::Heard::kUndone);
+	CHECK((*steps)[1].what == Ledger::Heard::kOwn);
+	CHECK(ledger.TakesUndone(0x1A332, 0, 0xF, 1) == 5);  // of the 10 there they gave 8 and the last 2, and here 5 are left
 }
 
 // ---- a take of plain ones beside a marked one of the same kind ----
