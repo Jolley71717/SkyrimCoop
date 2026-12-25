@@ -65,6 +65,7 @@ namespace LootSync
 		// the thread the menu reads its list on); 0: none. menuShut: it shut since the tick last looked.
 		std::atomic<RE::FormID> menuHolder{ 0 };
 		std::atomic<bool>       menuShut{ false };
+		std::atomic<RE::FormID> menuLeft{ 0 };  // which it showed, until the frame has read its last moves: that body stays till then
 		std::atomic<bool>       menuOpened{ false };  // it opened since the tick last looked
 		std::atomic<bool>       menuPocket{ false };  // it shows a living person's pockets
 		thread_local bool       devMoving = false;    // the developer channel moves an item as our player's hand does (`loot put`)
@@ -882,10 +883,11 @@ namespace LootSync
 		// Our player's own things out of a body that won't last (PutIn), once no menu shows it: the stack itself with all it carries,
 		// by the engine's own move (RemoveItem into another, as the container menu's), never one made anew. What will not go stays there,
 		// and is read with the body's.
-		void GiveBack()
+		// a_all: from under an open menu too, as the body goes now.
+		void GiveBack(bool a_all = false)
 		{
 			for (const auto& on : putIn.Bodies()) {
-				if (ShownInMenu(on.first)) {
+				if (!a_all && ShownInMenu(on.first)) {
 					continue;
 				}
 				const auto player = Player();
@@ -1100,6 +1102,21 @@ namespace LootSync
 			return move;
 		}
 
+		// A move at a friend's dead spawn's body: it is read again at once, and of what is our player's alone we note what lies in it now.
+		void NoteOwn(const Event& a_event, RE::TESObjectREFR* a_ref, RE::TESBoundObject* a_item, const LootRules::Holder& a_holder, const LootRules::Item& a_facts)
+		{
+			const auto body = ourId != 0 && a_holder.spawn && a_holder.dead ? a_ref->As<RE::Actor>() : nullptr;
+			const auto key = body ? SpawnOf(body) : std::nullopt;
+			if (!key || key->spawner == ourId) {
+				return;
+			}
+			readings.AtOnce({ key->id, key->spawner });
+			if (LootRules::ItemScope(a_facts) != LootRules::Scope::kShared) {
+				const auto stack = a_event.moving.read ? a_event.moving.stack : MovedStack(a_item, a_event.take ? Player() : a_ref, a_event.uniqueID);
+				putIn.Moved({ a_event.holder, body->GetHandle().native_handle() }, stack.kind, stack.quest, a_event.count, !a_event.take, a_event.shown);
+			}
+		}
+
 		// A queued event, read now: reported when the session shares it. A holder whose moves are the session's and our
 		// player took from goes on a_takenFrom (once), for the emptied marker after every event of the frame.
 		void Look(const Event& a_event, Clock::time_point a_now, std::vector<RE::FormID>& a_takenFrom)
@@ -1130,15 +1147,7 @@ namespace LootSync
 						a_event.item, a_event.take ? "out of" : "into", a_event.holder);
 				}
 			}
-			if (const auto body = holder.spawn && holder.dead ? ref->As<RE::Actor>() : nullptr) {
-				if (const auto key = SpawnOf(body); key && key->spawner != ourId) {
-					readings.AtOnce({ key->id, key->spawner });
-					if (LootRules::ItemScope(itemFacts) != LootRules::Scope::kShared) {
-						const auto stack = a_event.moving.read ? a_event.moving.stack : MovedStack(item, a_event.take ? Player() : ref, a_event.uniqueID);
-						putIn.Moved({ a_event.holder, body->GetHandle().native_handle() }, stack.kind, stack.quest, a_event.count, !a_event.take, a_event.shown);
-					}
-				}
-			}
+			NoteOwn(a_event, ref, item, holder, itemFacts);
 			if (LootRules::HolderScope(holder, barter) != LootRules::Scope::kShared || holder.storage) {
 				return;  // storage keeps each player's own: never said empty
 			}
@@ -1310,6 +1319,7 @@ namespace LootSync
 					menuHolder = ref ? ref->GetFormID() : 0;
 					menuOpened = true;
 				} else {
+					menuLeft = menuHolder.load();
 					menuHolder = 0;
 					menuShut = true;
 				}
@@ -1432,6 +1442,9 @@ namespace LootSync
 			}
 			if (!HasQueued()) {  // a put on its way to be read may be taken out again by the next
 				GiveBack();
+				if (menuHolder.load() == 0) {
+					menuLeft = 0;
+				}
 			}
 			TendBodies(now, false);
 			for (const auto& key : spawnBook.Keys()) {
@@ -1667,7 +1680,28 @@ namespace LootSync
 
 	bool MenuShows(RE::FormID a_holder)
 	{
-		return ShownInMenu(a_holder);
+		return ShownInMenu(a_holder) || (a_holder != 0 && menuLeft.load() == a_holder);
+	}
+
+	void BodiesGo()
+	{
+		std::lock_guard guard{ stateLock };
+		if (ourId == 0 || !Player()) {
+			return;
+		}
+		std::vector<Event> moves;
+		{
+			std::lock_guard queued{ queueLock };
+			moves = queue;  // they stay there, for what else is made of them
+		}
+		for (const auto& event : moves) {
+			const auto ref = Find(event.holder);
+			const auto item = RE::TESForm::LookupByID<RE::TESBoundObject>(event.item);
+			if (ref && item && event.count != 0) {
+				NoteOwn(event, ref, item, HolderOf(ref), ItemOf(item, event.take ? Player() : ref, event.uniqueID, event.moving));
+			}
+		}
+		GiveBack(true);
 	}
 
 	void BeforeLoad(std::string_view a_name)

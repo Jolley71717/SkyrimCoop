@@ -66,6 +66,8 @@ namespace
 		}
 	};
 
+	using Lying = Body;  // (the book has a Body of its own)
+
 	// This game: the book, when bodies are read, and our player's bag.
 	struct Here : Book
 	{
@@ -76,9 +78,9 @@ namespace
 		Things                                  bag;
 
 		// Our player moves a thing that is theirs alone, or the body's own marked one: nobody else is told.
-		void Moves(Body& a_body, const Stack& a_stack, bool a_put)
+		void Moves(Lying& a_body, const Stack& a_stack, bool a_put)
 		{
-			Body hands{ {}, std::move(bag) };
+			Lying hands{ {}, std::move(bag) };
 			(a_put ? hands : a_body).Drop(a_stack);
 			BodyThings::Add(a_put ? a_body.things : hands.things, a_stack);
 			bag = std::move(hands.things);

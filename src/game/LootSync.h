@@ -75,6 +75,10 @@ namespace LootSync
 	// shows there (NpcRules::KeepsSpawnBody). Main thread.
 	[[nodiscard]] bool MenuShows(RE::FormID a_holder);
 
+	// The session ends, and friends' dead spawns go from our world next: what our player put into one and is theirs alone goes back
+	// into their bag. Before NpcSync::Clear. Main thread.
+	void BodiesGo();
+
 	// The session ended. The ledger and the moves still waiting stay (they are this world's).
 	void Clear();
 
