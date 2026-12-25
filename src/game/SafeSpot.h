@@ -224,6 +224,10 @@ namespace SafeSpot
 			if (a_place != place || samples.empty()) {
 				return found;
 			}
+			if (Between(samples.back().at, a_lies) > JUMP) {
+				found.shut = true;  // no walk led there, as in Keep, and nothing is swept along it
+				return found;
+			}
 			// From the last place kept to where they lie: what fell as they came in may lie in it.
 			// They lie by a look of theirs, or near that place: how wide they came to it is not known, and they may lie at a wall.
 			Met last = a_look(samples.back().at, a_lies, a_body);

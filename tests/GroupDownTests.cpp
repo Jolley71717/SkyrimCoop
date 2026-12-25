@@ -667,7 +667,7 @@ TEST("safe spot: what only crosses the step as it is kept shuts nothing, and is 
 	CHECK(found.spot->at.x < 0.0f);
 }
 
-TEST("safe spot: a move that was no walk is not swept, neither by the look on that frame nor by the place kept after it")
+TEST("safe spot: a move that was no walk is not swept, by the look on that frame, the place kept after it or the search")
 {
 	int        asked = 0;
 	const auto sweep = [&](const Point&, const Point&, float) -> Met {
@@ -679,6 +679,10 @@ TEST("safe spot: a move that was no walk is not swept, neither by the look on th
 	CHECK(way.Passed(HERE, { 50.0f, 0.0f, 0.0f }, BODY, sweep));
 	CHECK(asked == 1);
 	const Point far{ 50.0f + SafeSpot::JUMP + 1.0f, 0.0f, 0.0f };
+	const auto  before = Back(way, sweep, far);  // they lie there before a place is kept there
+	CHECK(before.shut);
+	CHECK(!before.spot.has_value());
+	CHECK(asked == 1);
 	CHECK(!way.Passed(HERE, far, BODY, sweep));
 	CHECK(asked == 1);
 	CHECK(way.Due(HERE, far, true));

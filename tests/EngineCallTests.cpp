@@ -10,7 +10,7 @@
 #include <string_view>
 #include <vector>
 
-// Calls of the game or of CommonLib that crashed a game here, and whose name says nothing of it. The plugin's code runs
+// Calls of the game or of CommonLib that crashed a game here, or can by their code, and whose name says nothing of it. The plugin's code runs
 // only in the game, so they are looked for where it is written; each has a call to use in its place.
 
 namespace
@@ -31,7 +31,7 @@ namespace
 		// An actor's Disable is a task run a frame later. A load begun before that unloads the actor, and the task crashed.
 		Banned{ "->Disable()", "RemotePlayers.cpp", "DisableNow" },
 		Banned{ "->Disable()", "NpcSync.cpp", "RemotePlayers' graveyard" },
-		// Takes a count of the body's 3D and gives it back: one on its way out is deleted a second time.
+		// By its code, no crash of a game is known to be its: it takes a count of the body's 3D and gives it back, and would delete one on its way out a second time.
 		Banned{ "FindCollidableRef(", "", "MetBody::OwnerOf, under the world's lock" },
 	};
 
@@ -109,7 +109,7 @@ TEST("engine calls: a body met is read under the lock it was met under")
 	CHECK(std::ranges::find(read, "src/game/SafeSpots.cpp") != read.end());
 }
 
-TEST("engine calls: the ones that crashed a game are found in code, not in comments, each where it is wrong")
+TEST("engine calls: the ones not to be used are found in code, not in comments, each where it is wrong")
 {
 	CHECK(Found("if (auto partner = RE::Actor::LookupByHandle(process->target); partner) {\n", "Pairs.cpp").size() == 1);
 	CHECK(Found("const auto masks = a_player->GetTintList();\n", "DevCommands.cpp").size() == 1);
@@ -119,7 +119,7 @@ TEST("engine calls: the ones that crashed a game are found in code, not in comme
 	CHECK(Found("RE::TESObjectREFR::LookupByHandle(process->target)\n", "Pairs.cpp").empty());
 }
 
-TEST("engine calls: none of the ones that crashed a game is in the plugin")
+TEST("engine calls: none of the ones not to be used is in the plugin")
 {
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
