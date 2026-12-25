@@ -20,19 +20,23 @@ namespace HorseRules
 		bool dead = false;
 		bool commanded = false;   // a summon (Arvak): its caster's as any summon is
 		bool borrowed = false;    // a friend's, that we show or ride
-		bool ownerUs = false;     // the game's data says our player owns it: bought, or a quest gave it
-		bool ownerOther = false;  // ... or somebody else does: a stable's, a guard's; stolen when ridden
+		bool gone = false;        // disabled or deleted: not there yet, or no longer
+		bool ownerUs = false;     // the reference's owner is our player or their faction: bought at a stable, Frost once he is ours
+		bool horseFaction = false;  // in the game's own faction for the player's horses: a homestead's, a tamed one
+		bool given = false;       // one a quest gives that has no mark at all, known by its reference: Shadowmere
+		bool ownerOther = false;  // somebody else owns it: a stable's, a guard's; stolen when ridden
 		bool lastRidden = false;  // the engine's own "last ridden mount" of our player
 	};
 
-	// Bought and given ones by their owner. A tamed one has none, so it is ours once it is the one we ride or rode last, as the
-	// engine itself has it follow us on a fast travel. A stolen one never is: it stays the world's, as any NPC of the load order.
+	// No one mark covers them all, so any does. The last is the engine's own: the one we ride or rode last goes along on a fast
+	// travel. A stolen one is never ours: it stays the world's, as any NPC of the load order (and the engine never makes it the
+	// last ridden). A dead one is none for now: Shadowmere, back up after her days, is ours again.
 	[[nodiscard]] constexpr bool Ours(const Facts& a_facts)
 	{
-		if (!a_facts.mount || a_facts.dead || a_facts.commanded || a_facts.borrowed) {
+		if (!a_facts.mount || a_facts.dead || a_facts.gone || a_facts.commanded || a_facts.borrowed) {
 			return false;
 		}
-		return a_facts.ownerUs || (a_facts.lastRidden && !a_facts.ownerOther);
+		return a_facts.ownerUs || (!a_facts.ownerOther && (a_facts.horseFaction || a_facts.given || a_facts.lastRidden));
 	}
 
 	// ---- our own reference of a horse ----

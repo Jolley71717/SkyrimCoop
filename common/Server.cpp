@@ -15,6 +15,7 @@
 #include "Name.h"
 #include "MadeBook.h"
 #include "FollowerBook.h"
+#include "HorseBook.h"
 #include "DragonBook.h"
 #include "MindBook.h"
 #include "ModLooks.h"
@@ -351,6 +352,7 @@ namespace
 		bool        hovers = false;
 		// A player's followers (kFollowers), as their companions: past it dropped, said again by their game in a few seconds.
 		TokenBucket followerBudget{ 8.0, 2.0 };
+		TokenBucket horseBudget{ 8.0, 2.0 };  // kHorses, likewise
 		// What NPCs a game runs did to friends' stand-ins, passed to each friend's game (kPlayerHits): a burst of 32, then 16 a
 		// second (a few NPCs' target-actor spells at once). Past it dropped (said once): the NPC's next does it again.
 		TokenBucket playerHitBudget{ 32.0, 16.0 };
@@ -590,6 +592,7 @@ void Server::Run()
 	NpcBook::Book                                  npcs;
 	// Whose follower each NPC is (common/FollowerBook.h), for whoever joins after.
 	FollowerBook::Book followers;
+	HorseBook::Book    horses;
 	std::map<Protocol::NpcKey, Protocol::NpcGear> npcGear;
 	// NPCs a script changed (kNpcRace) and who said so, and those that hover (kHover), for whoever joins after.
 	constexpr std::size_t                     MAX_NPC_FORMS = 256;
@@ -865,6 +868,12 @@ void Server::Run()
 			broadcast(Protocol::Encode(Protocol::FollowerOwners{ followers.All() }), true, &a_key);
 		}
 	};
+	// Their horses go with them at once, and one they had borrowed goes back.
+	const auto partHorses = [&](const PeerKey& a_key, const Peer& a_peer) {
+		if (horses.Left(a_peer.playerId)) {
+			broadcast(Protocol::Encode(Protocol::HorseOwners{ horses.Entries() }), true, &a_key);
+		}
+	};
 	// What a player holds of the session's world goes with them: as they leave the session, or their game goes apart.
 	const auto leaveWorld = [&](const PeerKey& a_key, const Peer& a_peer, bool a_goodbye = false) {
 		// The NPC they talked with is free for the others.
@@ -923,6 +932,7 @@ void Server::Run()
 		objects.Leave(a_peer.playerId);
 		bodies.Leave(a_peer.playerId);
 		partFollowers(a_key, a_peer, a_goodbye);
+		partHorses(a_key, a_peer);
 		rests.Left(a_peer.playerId, Clock::now());  // their yes is not waited for any more, and their own ask ends
 		updateLevel(a_peer.playerId);
 	};
@@ -1183,6 +1193,10 @@ void Server::Run()
 			broadcast(Protocol::Encode(Protocol::FollowerOwners{}), true, nullptr);  // the games still in it would keep the old word
 		}
 		followers = {};        // nor whose its followers were
+		if (!horses.Entries().empty()) {
+			broadcast(Protocol::Encode(Protocol::HorseOwners{}), true, nullptr);
+		}
+		horses = {};           // ... and its horses
 		rests.NewWorld(Clock::now());  // nor who would sleep in it: an ask ends for all, and who is in the new one may ask at once
 		for (const auto& [key, peer] : peers) {
 			if (peer.joined && !peer.apart) {
@@ -1268,6 +1282,9 @@ void Server::Run()
 		}
 		if (auto all = followers.All(); !all.empty()) {
 			send(a_key, Protocol::Encode(Protocol::FollowerOwners{ std::move(all) }), true);
+		}
+		if (auto all = horses.Entries(); !all.empty()) {
+			send(a_key, Protocol::Encode(Protocol::HorseOwners{ std::move(all) }), true);
 		}
 		if (auto all = npcs.All(); !all.empty()) {
 			send(a_key, Protocol::Encode(Protocol::NpcOwners{ .full = true, .owners = std::move(all) }), true);
@@ -3737,6 +3754,11 @@ void Server::Run()
 			// Each game says all of its player's; everyone hears whose each is when that changed (the sayer too: its answer).
 			if (const auto msg = Protocol::DecodeFollowers(a_data); msg && a_peer.followerBudget.Take(Clock::now()) && followers.Say(a_peer.playerId, msg->ids)) {
 				broadcast(Protocol::Encode(Protocol::FollowerOwners{ followers.All() }), true, nullptr);
+			}
+			break;
+		case MT::kHorses:
+			if (const auto msg = Protocol::DecodeHorses(a_data); msg && a_peer.horseBudget.Take(Clock::now()) && horses.Say(a_peer.playerId, msg->ids)) {
+				broadcast(Protocol::Encode(Protocol::HorseOwners{ horses.Entries() }), true, nullptr);
 			}
 			break;
 		case MT::kPlayerHits:

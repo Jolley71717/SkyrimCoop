@@ -268,7 +268,9 @@ namespace Protocol
 	// 50: sneaking as two (docs/DESIGN.md "Sneaking as two"; message types 113 and 114): what the game's detection reads of a
 	//    player beyond their crouch, whether they move and run with it (kSneakSelf), for the games that run the NPCs near them, and how far an NPC has noticed
 	//    a sneaking player, from its runner to that player's game alone (kSneakSeen).
-	inline constexpr std::uint16_t VERSION = 50;
+	// 51: a player's own horses (docs/DESIGN.md "Your own horse"; message types 244 and 245): each game says which are its
+	//    player's (kHorses), and the server says whose each is (kHorseOwners). A horse is named with its owner.
+	inline constexpr std::uint16_t VERSION = 51;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -512,6 +514,8 @@ namespace Protocol
 		kDropsLent = 234,   // server -> one game, reliable: its drops others took that no save of theirs holds yet (after its kDropRecord)
 		kDropYours = 235,   // server -> one game, reliable: a drop it took, that its world lacks, and whose owner has left: into its own world
 		kChallenge = 236,         // server -> one who says hello to a session with a password: a salt and a nonce to answer (JoinProof.h)
+		kHorses = 244,       // client -> server, reliable: our player's own horses, all of them
+		kHorseOwners = 245,  // server -> everyone (and to a joiner), reliable: whose each horse is and who has it, all of them
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -7371,6 +7375,97 @@ namespace Protocol
 	}
 
 	static_assert(1 + 1 + MAX_FOLLOWER_OWNERS * 8 <= 1200, "a message of followers stays one datagram");
+
+	// ---- a player's own horses (docs/DESIGN.md, "Your own horse") ----
+
+	inline constexpr std::size_t MAX_HORSES = 16;  // one player's
+	inline constexpr std::size_t MAX_HORSE_OWNERS = 96;
+
+	// kHorses: every living horse that is the player's, by their own game's reference: of the load order, or made as it ran.
+	struct Horses
+	{
+		std::vector<std::uint32_t> ids;
+		bool operator==(const Horses&) const = default;
+	};
+	struct HorseOwner
+	{
+		std::uint32_t player = 0;
+		std::uint32_t id = 0;  // in that player's game
+		std::uint32_t by = 0;  // the friend who has borrowed it; 0: nobody
+		bool operator==(const HorseOwner&) const = default;
+	};
+	// kHorseOwners: all there are.
+	struct HorseOwners
+	{
+		std::vector<HorseOwner> horses;
+		bool operator==(const HorseOwners&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const Horses& a_msg)
+	{
+		Writer     w{ MessageType::kHorses };
+		const auto count = (std::min)(a_msg.ids.size(), MAX_HORSES);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.ids[i]);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<Horses> DecodeHorses(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Horses     msg;
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_HORSES) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			msg.ids.push_back(r.U32());
+			if (r.Ok() && msg.ids.back() == 0) {
+				return std::nullopt;
+			}
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const HorseOwners& a_msg)
+	{
+		Writer     w{ MessageType::kHorseOwners };
+		const auto count = (std::min)(a_msg.horses.size(), MAX_HORSE_OWNERS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.horses[i].player);
+			w.U32(a_msg.horses[i].id);
+			w.U32(a_msg.horses[i].by);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<HorseOwners> DecodeHorseOwners(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		HorseOwners msg;
+		const auto  count = r.U8();
+		if (!r.Ok() || count > MAX_HORSE_OWNERS) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			HorseOwner one;
+			one.player = r.U32();
+			one.id = r.U32();
+			one.by = r.U32();
+			if (r.Ok() && (one.player == 0 || one.id == 0)) {
+				return std::nullopt;
+			}
+			msg.horses.push_back(one);
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+
+	static_assert(1 + 1 + MAX_HORSE_OWNERS * 12 <= 1200, "a message of horses stays one datagram");
 
 	inline constexpr std::size_t MAX_ALLIES_SIZE = 1 + 4 + 1 + MAX_ALLIES * 8;
 	static_assert(MAX_ALLIES <= 0xFF && MAX_ALLIES_SIZE <= 1200, "a message of companions stays one datagram");

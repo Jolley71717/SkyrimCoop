@@ -20,6 +20,7 @@
 #include "game/Damage.h"
 #include "game/FaceHook.h"
 #include "game/Followers.h"
+#include "game/Horses.h"
 #include "game/Furniture.h"
 #include "game/NewGame.h"
 #include "game/HelpBoxes.h"
@@ -222,6 +223,7 @@ namespace
 		Beasts::ForgetWorld();  // an NPC changed for a friend's game: its record is its own again before the load
 		Followers::BeforeLoad();  // undone in this world first
 		Followers::ForgetWorld();
+		Horses::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
 		RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
@@ -285,6 +287,7 @@ namespace
 		PlayerHits::ForgetWorld();
 		Beasts::ForgetWorld();
 		Followers::ForgetWorld();
+		Horses::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
@@ -700,6 +703,7 @@ namespace
 		PlayerHits::ForgetWorld();
 		Beasts::ForgetWorld();
 		Followers::ForgetWorld();
+		Horses::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
 		RemotePlayers::ForgetStandIns();

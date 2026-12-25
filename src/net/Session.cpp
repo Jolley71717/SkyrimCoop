@@ -54,6 +54,7 @@
 #include "game/Pairs.h"
 #include "game/Allies.h"
 #include "game/Followers.h"
+#include "game/Horses.h"
 #include "game/Damage.h"
 #include "game/Effects.h"
 #include "game/Reactions.h"
@@ -527,6 +528,7 @@ namespace Session
 			Dragons::Started(playerId, playerId == hostId);
 			Allies::Started(playerId);
 			Followers::Started(playerId);
+			Horses::Started(playerId);
 			Beasts::Started(playerId);
 			PlayerHits::Started(playerId);
 			Downed::Started(playerId);
@@ -575,6 +577,7 @@ namespace Session
 			Dragons::Clear();
 			Allies::Clear();
 			Followers::Clear();  // ours that waited follow again
+			Horses::Clear();
 			Beasts::Clear();
 			PlayerHits::Clear();
 			Damage::Clear();
@@ -1314,6 +1317,11 @@ namespace Session
 					Followers::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kHorseOwners:
+				if (const auto msg = Protocol::DecodeHorseOwners(a_data); msg && welcomed) {
+					Horses::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kAllies:
 				if (const auto msg = Protocol::DecodeAllies(a_data); msg && msg->player != playerId) {
 					Allies::Heard(*msg);
@@ -1890,6 +1898,8 @@ namespace Session
 			Changes::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Followers::Frame");
 			Followers::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });  // before the claims: whose each is
+			GameThread::Stage("Horses::Frame");
+			Horses::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("NpcSync::Frame");
 			NpcSync::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Crime::Frame");

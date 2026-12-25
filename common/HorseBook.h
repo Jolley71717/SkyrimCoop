@@ -17,7 +17,7 @@
 // No game and no network here: tests/HorseTests.cpp.
 namespace HorseBook
 {
-	inline constexpr std::size_t MAX_OWNED = 16;  // of one player; what a message holds
+	inline constexpr std::size_t MAX_OWNED = Protocol::MAX_HORSES;
 
 	struct Horse
 	{
@@ -38,13 +38,6 @@ namespace HorseBook
 	class Book
 	{
 	public:
-		struct Entry
-		{
-			Horse         horse;
-			std::uint32_t by = 0;  // the friend who has it now; 0: nobody
-			bool          operator==(const Entry&) const = default;
-		};
-
 		// a_player's game says its player's horses, all of them. Whether anything changed for the others.
 		bool Say(std::uint32_t a_player, const std::vector<std::uint32_t>& a_ids)
 		{
@@ -120,13 +113,14 @@ namespace HorseBook
 		}
 
 		// Everybody's horses, for the others and for a joiner.
-		[[nodiscard]] std::vector<Entry> Entries() const
+		[[nodiscard]] std::vector<Protocol::HorseOwner> Entries() const
 		{
-			std::vector<Entry> out;
+			std::vector<Protocol::HorseOwner> out;
 			for (const auto& [owner, ids] : owned) {
 				for (const auto id : ids) {
-					const Horse horse{ owner, id };
-					out.push_back({ horse, By(horse) });
+					if (out.size() < Protocol::MAX_HORSE_OWNERS) {
+						out.push_back({ owner, id, By({ owner, id }) });
+					}
 				}
 			}
 			return out;

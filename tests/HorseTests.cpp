@@ -1,6 +1,8 @@
 #include "Test.h"
 
+#include "FormTranslate.h"
 #include "HorseBook.h"
+#include "ServerFixture.h"
 #include "game/HorseRules.h"
 
 #include <vector>
@@ -19,7 +21,7 @@ namespace
 	using HorseRules::Shown;
 	using Do = Loan::Do;
 
-	constexpr std::uint32_t SHADOWMERE = 0x0009CCD7;
+	constexpr std::uint32_t SHADOWMERE = 0x0009CCD8;
 	constexpr std::uint32_t BOUGHT = 0xFF001234;
 
 	const HorseRules::Clock::time_point T0{ 1000s };
@@ -27,7 +29,7 @@ namespace
 	std::uint32_t ByIn(const HorseBook::Book& a_book, const Horse& a_horse)
 	{
 		for (const auto& one : a_book.Entries()) {
-			if (one.horse == a_horse) {
+			if (one.player == a_horse.owner && one.id == a_horse.id) {
 				return one.by;
 			}
 		}
@@ -137,6 +139,10 @@ TEST("horses: a bought one is ours wherever it is, a tamed one once ridden last,
 	CHECK(!HorseRules::Ours({ .mount = true }));
 	CHECK(!HorseRules::Ours({ .mount = true, .ownerOther = true, .lastRidden = true }));
 	CHECK(!HorseRules::Ours({ .ownerUs = true }));
+	CHECK(HorseRules::Ours({ .mount = true, .horseFaction = true }));  // a homestead's
+	CHECK(HorseRules::Ours({ .mount = true, .given = true }));
+	CHECK(!HorseRules::Ours({ .mount = true, .gone = true, .given = true }));  // the quest is yet to come
+	CHECK(!HorseRules::Ours({ .mount = true, .horseFaction = true, .ownerOther = true }));
 }
 
 TEST("horses: a dead one, a summon and a friend's under us are none of ours")
@@ -249,4 +255,58 @@ TEST("horses: after a borrowed one our own is the horse that travels with us aga
 	last.Borrowed(0);  // had none: none again
 	const auto none = last.Returned(0xFF00BBBB, 0xFF00BBBB);
 	CHECK((none && *none == 0u));
+}
+
+// ---- the server ----
+
+namespace
+{
+	using MT = Protocol::MessageType;
+
+	std::vector<std::uint8_t> SayHorses(std::vector<std::uint32_t> a_ids) { return Protocol::Encode(Protocol::Horses{ std::move(a_ids) }); }
+
+	std::optional<Protocol::HorseOwners> NextHorses(Fixture& a_fixture, PeerId a_peer)
+	{
+		const auto packet = a_fixture.fake->WaitFor(a_peer, Fixture::Type(MT::kHorseOwners));
+		return packet ? Protocol::DecodeHorseOwners(*packet) : std::nullopt;
+	}
+}
+
+TEST("horses: the server says whose each is to everyone and to one who joins later, and a leaver's go with them")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Ben")));
+	f.fake->Deliver(1, SayHorses({ SHADOWMERE }));
+	const Protocol::HorseOwners adas{ { { 1, SHADOWMERE, 0 } } };
+	CHECK(NextHorses(f, 1) == adas);
+	CHECK(NextHorses(f, 2) == adas);
+	f.fake->Deliver(2, SayHorses({ SHADOWMERE, BOUGHT }));
+	const Protocol::HorseOwners both{ { { 1, SHADOWMERE, 0 }, { 2, SHADOWMERE, 0 }, { 2, BOUGHT, 0 } } };
+	CHECK(NextHorses(f, 2) == both);
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cid")));
+	CHECK(NextHorses(f, 3) == both);
+	f.fake->Drop(2);
+	CHECK(NextHorses(f, 3) == adas);
+}
+
+TEST("horses: one is named by the other game's own id, one made as a game ran as it is, and one of a mod it lacks not at all")
+{
+	const std::vector<std::string> host{ "Skyrim.esm", "A.esp", "Horse.esp" };
+	const std::vector<std::string> guest{ "Skyrim.esm", "Horse.esp" };
+	std::vector<std::string>       session;
+	FormIds::Extend(session, host);
+	FormIds::Extend(session, guest);
+	const FormIds::Mapper edge(guest, session);
+	const auto            out = FormTranslate::Translate(edge, FormTranslate::Way::kToSession, SayHorses({ SHADOWMERE, 0x01000800, BOUGHT }));
+	REQUIRE(out.kind == FormTranslate::Result::Kind::kChanged);
+	const auto said = Protocol::DecodeHorses(out.packet);
+	REQUIRE(said);
+	CHECK((said->ids == std::vector<std::uint32_t>{ SHADOWMERE, 0x02000800, BOUGHT }));
+	const auto in = FormTranslate::Translate(edge, FormTranslate::Way::kToLocal,
+		Protocol::Encode(Protocol::HorseOwners{ { { 1, BOUGHT, 0 }, { 1, 0x01000900, 0 }, { 2, 0x02000800, 1 } } }));
+	REQUIRE(in.kind == FormTranslate::Result::Kind::kChanged);
+	const auto heard = Protocol::DecodeHorseOwners(in.packet);
+	REQUIRE(heard);
+	CHECK((heard->horses == std::vector<Protocol::HorseOwner>{ { 1, BOUGHT, 0 }, { 2, 0x01000800, 1 } }));
 }

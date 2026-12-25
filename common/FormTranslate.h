@@ -159,6 +159,8 @@ namespace FormTranslate
 		case MT::kNpcRace:
 		case MT::kAllies:
 		case MT::kFollowers:
+		case MT::kHorses:
+		case MT::kHorseOwners:
 		case MT::kFollowerOwners:
 		case MT::kPlayerHits:
 		case MT::kNpcMinds:
@@ -1432,6 +1434,15 @@ namespace FormTranslate
 		case MT::kFollowers:
 			detail::Apply<Protocol::Followers>(a_packet, ctx, Protocol::DecodeFollowers,
 				[&](Protocol::Followers& a_msg) { ctx.Entries(a_msg.ids, [&](std::uint32_t& a_id) { return ctx.Key(a_id); }); });
+			break;
+		// Horses: one of a plugin the other side lacks is left out; one made as its owner's game ran is named with them alone.
+		case MT::kHorses:
+			detail::Apply<Protocol::Horses>(a_packet, ctx, Protocol::DecodeHorses,
+				[&](Protocol::Horses& a_msg) { ctx.Entries(a_msg.ids, [&](std::uint32_t& a_id) { return FormIds::IsRuntime(a_id) || ctx.Key(a_id); }); });
+			break;
+		case MT::kHorseOwners:
+			detail::Apply<Protocol::HorseOwners>(a_packet, ctx, Protocol::DecodeHorseOwners,
+				[&](Protocol::HorseOwners& a_msg) { ctx.Entries(a_msg.horses, [&](Protocol::HorseOwner& a_one) { return FormIds::IsRuntime(a_one.id) || ctx.Key(a_one.id); }); });
 			break;
 		case MT::kFollowerOwners:
 			detail::Apply<Protocol::FollowerOwners>(a_packet, ctx, Protocol::DecodeFollowerOwners,

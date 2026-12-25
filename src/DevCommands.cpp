@@ -56,6 +56,7 @@
 #include "game/Riding.h"
 #include "game/Allies.h"
 #include "game/Followers.h"
+#include "game/Horses.h"
 #include "game/PlayerHits.h"
 #include "game/Damage.h"
 #include "game/Effects.h"
@@ -740,6 +741,12 @@ namespace DevCommands
 		std::string FollowersCommand(std::string_view a_args)
 		{
 			return Followers::Command(a_args);
+		}
+
+		// horses: which are our player's and by which mark, and whose each is in the session (Horses::Command).
+		std::string HorsesCommand(std::string_view a_args)
+		{
+			return Horses::Command(a_args);
 		}
 
 		// allies: the NPCs that follow our player and friends', spared by friendly fire (Allies::Command).
@@ -2217,6 +2224,7 @@ namespace DevCommands
 			{ "duel", Duels::Command },
 			{ "beasts", BeastsCommand },
 			{ "followers", FollowersCommand },
+			{ "horses", HorsesCommand },
 			{ "playerhits", PlayerHitsCommand },
 			{ "xp", XpCommand },
 			{ "downed", DownedCommand },
