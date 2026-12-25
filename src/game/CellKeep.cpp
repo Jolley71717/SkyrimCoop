@@ -1,5 +1,6 @@
 #include "game/CellKeep.h"
 
+#include "game/CellLists.h"
 #include "game/Furniture.h"
 #include "game/Knocks.h"
 #include "game/Pairs.h"
@@ -32,7 +33,9 @@ namespace CellKeep
 			if (!SpaceRules::Recell(parent->IsInteriorCell(), parent->GetFormID(), under ? under->GetFormID() : 0, under && under->IsAttached())) {
 				return std::nullopt;
 			}
+			CellLists::Note(a_actor, parent);  // should the move leave it in the old one's list
 			MoveInto(a_actor, under, a_actor->GetWorldspace(), at, a_actor->GetAngle());
+			CellLists::Note(a_actor, under);
 			return Moved{ .actor = a_actor->GetFormID(), .from = parent->GetFormID(), .to = under->GetFormID() };
 		}
 	}

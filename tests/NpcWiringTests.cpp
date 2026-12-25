@@ -190,7 +190,7 @@ TEST("stand-in wiring: a change of body or face keeps the old one standing for t
 	CHECK(Body(code, "bool FadingIn(").contains("returnstate==State::kIn||state==State::kTeleportIn;"));
 	const auto place = Body(code, "void Place(");
 	const auto unfaded = place.find("a_grave.standsFor==a_id;})){actor->formFlags|=RE::TESForm::RecordFlags::kDisableFade;");
-	const auto placed = place.find("player->PlaceObjectAtMe(base,false)");
+	const auto placed = place.find("CellLists::PlaceActor(base)");
 	CHECK(placed != std::string::npos);
 	CHECK(unfaded != std::string::npos);
 	CHECK(placed < unfaded);

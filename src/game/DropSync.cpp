@@ -6,6 +6,7 @@
 #include "FormIds.h"
 #include "game/DropRules.h"
 #include "game/SaveWatch.h"
+#include "game/CellLists.h"
 #include "game/EngineDelete.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
@@ -114,6 +115,8 @@ namespace DropSync
 			RE::FormID                       base = 0;
 			std::optional<Clock::time_point> disabledAt;
 			std::uint64_t                    disabledTick = 0;
+			CellRules::Steady                steady;   // its cell, since when it is as it is
+			CellRules::Refusal               refusal;  // the cells do not list it right: it is not given to the collector
 		};
 
 		// One of our items going back to our world after a session (its copy, when one lies here), and the session the
@@ -771,6 +774,13 @@ namespace DropSync
 					++it;
 					continue;
 				}
+				// Disabled at once, wherever it is (a save must hold it so, and nobody may take it meanwhile), but deleted only
+				// when nothing has been done to its cell for some ticks, and the cells list it as they should (CellRules.h).
+				// Until then it stays here, disabled, and each save names it. Looked at from its disable on, so where nothing
+				// happens to its cell it goes as soon as before.
+				const auto cell = ref->GetParentCell();
+				CellLists::Note(ref, cell);
+				const auto still = it->steady.Look(cell ? cell->GetFormID() : 0, cell ? static_cast<std::uint8_t>(cell->cellState.underlying()) : std::uint8_t{ 0 }, ticks);
 				const Retire::Facts facts{
 					.has3D = ref->Is3DLoaded(),
 					.sincePlaced = Retire::LOAD_WAIT,
@@ -784,7 +794,22 @@ namespace DropSync
 						++it;  // not now; disabled and named by the save as it is
 						continue;
 					}
+					if (still < CellRules::SETTLE_TICKS || !it->refusal.Due(a_now)) {
+						++it;
+						continue;
+					}
 					LetGoOfWorld(ref);
+					if (const auto listing = EngineDelete::ListingOf(ref); !CellRules::MayCollect(listing, false)) {
+						const auto say = it->refusal.Refused(a_now);
+						if (say == CellRules::Refusal::Say::kFirst) {
+							logs::warn("Drops: the copy {:08X} is not given to the game to free yet: {} (its cell: {:08X}); looked at again", it->id, CellRules::Name(listing),
+								cell ? cell->GetFormID() : 0);
+						} else if (say == CellRules::Refusal::Say::kGaveUp) {
+							logs::error("Drops: the copy {:08X} is left disabled and not deleted: {} (its cell: {:08X})", it->id, CellRules::Name(listing), cell ? cell->GetFormID() : 0);
+						}
+						++it;
+						continue;
+					}
 					if (EngineDelete::Delete(ref, EngineDelete::Kind::kItem, a_saving) == EngineDelete::Done::kWait) {
 						++it;  // a save being written, or a load: asked again at a later tick
 						continue;

@@ -4,6 +4,7 @@
 #include "FormIds.h"
 #include "game/ActorEngine.h"
 #include "game/CellKeep.h"
+#include "game/CellLists.h"
 #include "game/Changes.h"
 #include "game/Conversations.h"
 #include "game/Crime.h"
@@ -1351,13 +1352,12 @@ namespace NpcSync
 		// A new actor of a_base where a_at says (outside copyLock: the game's update of it may run at once on a job thread).
 		RE::Actor* PlaceActor(std::uint32_t a_base, const Protocol::PlayerState& a_at)
 		{
-			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto base = a_base == 0 || FormIds::IsRuntime(a_base) ? nullptr : RE::TESForm::LookupByID<RE::TESNPC>(a_base);
-			if (!player || !base) {
+			if (!base) {
 				return nullptr;
 			}
-			const auto placed = player->PlaceObjectAtMe(base, false);
-			const auto actor = placed ? placed->As<RE::Actor>() : nullptr;
+			const auto placed = CellLists::PlaceActor(base);
+			const auto actor = placed.get();
 			if (!actor) {
 				return nullptr;
 			}
