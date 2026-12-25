@@ -2,8 +2,10 @@
 
 #include "ActionLog.h"
 #include "CrashDump.h"
+#include "HeapGuard.h"
 #include "Log.h"
 #include "PoolGuard.h"
+#include "RefWatch.h"
 #include "game/EntryHook.h"
 
 #include <array>
@@ -20,6 +22,9 @@ namespace MemoryGuard
 
 		constinit PoolGuard::Guard guard;
 		constinit CrashDump::Writer dump;
+		constinit StackDepot::Depot depot;  // the callers that the heaps' and the references' records name
+		constinit HeapGuard::Guard  heaps;
+		auto&                       refs = *new RefWatch::Watch;  // never ended: the game's threads outlive the plugin's end
 
 		std::atomic<bool>          in{ false };
 		Mode                       wanted = Mode::kOff;
@@ -31,13 +36,25 @@ namespace MemoryGuard
 		using MineFn = bool (*)(void*, const void*);
 		using SizeFn = std::uint16_t (*)(void*, const void*);
 		MineFn originalMine = nullptr;  // +CEA520
+		std::array<HeapGuard::AllocFn, 3> originalHeap{};      // three ways into one function (+CEC380): slots 4, 6 and 8
+		HeapGuard::FreeFn                 originalHeapFree = nullptr;  // +CE8530
+		using MadeFn = void* (*)(void*);
+		using EndedFn = void (*)(void*);
+		using DeletedFn = void* (*)(void*, std::uint64_t);
+		using ListedFn = std::uint64_t (*)(std::uintptr_t, std::uintptr_t*);
+		MadeFn    originalMade = nullptr;     // the start of every reference (+2DD7D0)
+		EndedFn   originalEnded = nullptr;    // the end of every kind made of it (+2DD6E0)
+		DeletedFn originalDeleted = nullptr;  // the end of a plain one (+2F90E0)
+		ListedFn  originalListed = nullptr;   // into a cell's list (+2DC2D0)
 		SizeFn originalSize = nullptr;  // +CEA3F0
 
 		std::array<wchar_t, 1024>  reportPath{};  // of this launch's findings; empty: the log alone
 		std::atomic<std::uint32_t> said{ 0 };
 		constexpr std::uint32_t    SAID_WHOLE = 20;  // findings written out; the rest are counted and named
 		std::atomic<std::uint32_t> mainThread{ 0 };
-		CrashReport::Text<4096>    crashText;
+		CrashReport::Text<8192>    crashText;
+		std::atomic<bool>          dumpAsked{ false };
+		std::atomic<bool>          planting{ false };  // a planted fault asks for no dump: it would push out a real one
 
 		void* Grow(void* a_pool, std::size_t a_size, std::uint32_t a_align) { return guard.Alloc(a_pool, a_size, a_align, originalGrow, _AddressOfReturnAddress()); }
 		void* Plain(void* a_pool, std::size_t a_size, std::uint32_t a_align) { return guard.Alloc(a_pool, a_size, a_align, originalPlain, _AddressOfReturnAddress()); }
@@ -46,6 +63,112 @@ namespace MemoryGuard
 		std::uint16_t Size(void* a_pool, const void* a_block)
 		{
 			return guard.InPages(a_block) ? static_cast<std::uint16_t>(guard.PageSize()) : originalSize(a_pool, a_block);
+		}
+
+		template <std::size_t WAY>
+		void* HeapAlloc(void* a_heap, std::size_t a_size, std::uint32_t a_align)
+		{
+			return heaps.Alloc(a_heap, a_size, a_align, originalHeap[WAY], _AddressOfReturnAddress());
+		}
+		void HeapFree(void* a_heap, void* a_block, std::uint64_t a_3) { heaps.Free(a_heap, a_block, a_3, originalHeapFree, _AddressOfReturnAddress()); }
+
+		// --- whole references ---
+
+		template <class T>
+		T Read(std::uintptr_t a_at)
+		{
+			return *reinterpret_cast<const volatile T*>(a_at);
+		}
+
+		constexpr std::uintptr_t CELL_TABLE = 0x18240C8;  // a cell's functions: what an address must begin with to be one
+		constexpr std::uintptr_t CELL_LIST = 0x90;        // in a cell (+2D6F80); its capacity, end mark and pairs at +4, +10 and +20
+
+		// Does a cell's list hold the address? With no lock, as the cell's is the game's to take; read again if it moved meanwhile.
+		bool CellHolds(std::uintptr_t a_cell, std::uintptr_t a_reference)
+		{
+			const auto image = REL::Module::get().base();
+			__try {
+				for (int tries = 0; tries < 3; ++tries) {
+					if (Read<std::uintptr_t>(a_cell) != image + CELL_TABLE) {
+						return false;  // the cell is gone
+					}
+					const auto            list = a_cell + CELL_LIST;
+					const RefRules::List view{ Read<std::uint32_t>(list + 0x04), Read<std::uintptr_t>(list + 0x10), Read<const std::uintptr_t*>(list + 0x20) };
+					std::uint32_t         hash = 0;
+					reinterpret_cast<void (*)(std::uint32_t*, std::uintptr_t)>(image + 0xCE25F0)(&hash, a_reference);
+					const bool held = RefRules::Holds(view, a_reference, hash);
+					if (Read<const std::uintptr_t*>(list + 0x20) == view.pairs && Read<std::uint32_t>(list + 0x04) == view.capacity) {
+						return held;
+					}
+				}
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+			}
+			return false;
+		}
+
+		// The table of handles (+21A4280): 16 bytes each, 1 << 26 of the first four: in use; at +8 what it leads to.
+		bool HandleLeads(std::uint32_t a_index, std::uintptr_t a_reference)
+		{
+			const auto entry = REL::Module::get().base() + 0x21A4280 + std::uintptr_t{ a_index } * 16;
+			return (Read<std::uint32_t>(entry) >> 26 & 1) != 0 && Read<std::uintptr_t>(entry + 8) == a_reference + 0x20;
+		}
+
+		// Whether one of the four lists of actors the game runs (*(+219E570), at +30, +48, +60 and +78) has the handle.
+		bool Active(std::uint32_t a_index)
+		{
+			__try {
+				const auto lists = Read<std::uintptr_t>(REL::Module::get().base() + 0x219E570);
+				for (std::uintptr_t at = 0x30; lists != 0 && at <= 0x78; at += 0x18) {
+					const auto handles = Read<const std::uint32_t*>(lists + at);
+					const auto count = Read<std::uint32_t>(lists + at + 0x10);
+					for (std::uint32_t i = 0; handles && i < count && i < 0x10000; ++i) {
+						if ((handles[i] & 0xFFFFF) == a_index) {
+							return true;
+						}
+					}
+				}
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+			}
+			return false;
+		}
+
+		void* Made(void* a_reference)
+		{
+			refs.Made(reinterpret_cast<std::uintptr_t>(a_reference), _AddressOfReturnAddress());
+			return originalMade(a_reference);
+		}
+
+		// a_end: the game's own end of it.
+		template <class End>
+		void Ended(void* a_reference, const void* a_from, End&& a_end)
+		{
+			const auto at = reinterpret_cast<std::uintptr_t>(a_reference);
+			const auto bits = Read<std::uint32_t>(at + 0x28);  // the count in ten of them, whether it has a handle, which one
+			if (!refs.Ends(at, Read<std::uint32_t>(at + 0x14), Read<std::uint8_t>(at + 0x1A), bits & 0x3FF, a_from)) {
+				return;
+			}
+			a_end();
+			if ((bits >> 10 & 1) != 0 && HandleLeads(bits >> 11 & 0xFFFFF, at)) {
+				if (Active(bits >> 11 & 0xFFFFF)) {
+					logs::error("Memory guard: the handle {:X} of the next finding is in the active actors' list", bits >> 11 & 0xFFFFF);
+				}
+				refs.HandleLeft(at, a_from);
+			}
+		}
+		void  EndedAny(void* a_reference) { Ended(a_reference, _AddressOfReturnAddress(), [&] { originalEnded(a_reference); }); }
+		void* EndedPlain(void* a_reference, std::uint64_t a_flags)
+		{
+			Ended(a_reference, _AddressOfReturnAddress(), [&] { originalDeleted(a_reference, a_flags); });
+			return a_reference;
+		}
+
+		std::uint64_t Listed(std::uintptr_t a_list, std::uintptr_t* a_reference)
+		{
+			const auto result = originalListed(a_list, a_reference);
+			if (const auto at = *a_reference) {
+				refs.Listed(a_list - CELL_LIST, at, Read<std::uint32_t>(at + 0x14), Read<std::uint8_t>(at + 0x1A));
+			}
+			return result;
 		}
 
 		std::uint32_t Now() { return guard.Milliseconds(); }
@@ -74,19 +197,75 @@ namespace MemoryGuard
 			});
 		}
 
-		// Every finding is an error, planted ones too: a planted one is there to see the run turn red.
-		void OnFound(const PoolGuard::Report& a_report)
+		// What the mod did last to one form, for a finding about it.
+		template <std::size_t N>
+		void AppendActionsOn(CrashReport::Text<N>& a_text, std::uint32_t a_form)
+		{
+			constexpr std::size_t             MOST = 12;
+			std::array<ActionLog::Entry, MOST> last{};
+			std::size_t                       count = 0;
+			const auto                            now = Now();
+			const auto                            keep = [&](const ActionLog::Entry& a_entry) {
+				if (a_entry.form == a_form) {
+					last[count++ % MOST] = a_entry;
+				}
+			};
+			const auto say = [&] {
+				for (auto i = count > MOST ? count - MOST : 0; i < count; ++i) {
+					ActionLog::Append(a_text, last[i % MOST], now);
+				}
+			};
+			if (a_form == 0) {
+				return;
+			}
+			a_text.Append("\nThe mod's last actions on it, newest last:\n");
+			ActionLog::often.Last(SIZE_MAX, keep);
+			say();
+			const bool any = count != 0;
+			count = 0;
+			ActionLog::actions.Last(SIZE_MAX, keep);
+			say();
+			if (!any && count == 0) {
+				a_text.Append("  none that is still in the rings\n");
+			}
+		}
+
+		void DumpTold(CrashDump::Done a_done, std::string_view a_name, DWORD a_error)
+		{
+			if (a_done == CrashDump::Done::kWhole || a_done == CrashDump::Done::kSmall) {
+				logs::info("Memory guard: the dump of the first finding is written: SkyrimCoop-dumps, {}{}", a_name,
+					a_done == CrashDump::Done::kSmall ? " (the stacks alone: too little room on the disk)" : "");
+			} else {
+				logs::warn("Memory guard: no dump of the first finding: error {:#x}", a_error);
+			}
+			Log::Flush();
+		}
+
+		// The game as it is at the first real finding of a launch, which then goes on.
+		void AskForDump()
+		{
+			if (!planting && !dumpAsked.exchange(true)) {
+				if (dump.Ask(0xE0534347, &DumpTold)) {
+					logs::info("Memory guard: a dump of the game as it is at this finding is being written");
+				} else {
+					logs::warn("Memory guard: no dump could be asked for at this finding");
+				}
+			}
+		}
+
+		// Every finding is an error, planted ones too: a planted one is there to see the run turn red. a_append writes it.
+		template <class Fn>
+		void Say(std::uint32_t a_thread, std::uint32_t a_at, std::string_view a_name, std::uintptr_t a_where, Fn&& a_append)
 		{
 			const auto number = said.fetch_add(1) + 1;
 			if (number > SAID_WHOLE) {
 				if (number <= SAID_WHOLE * 10) {
-					logs::error("Memory guard: finding {}: {} ({} bytes at {:#x}); only the first {} are written out", number, PoolRules::Name(a_report.what), a_report.seen.size,
-						a_report.seen.block, SAID_WHOLE);
+					logs::error("Memory guard: finding {}: {} (at {:#x}); only the first {} are written out", number, a_name, a_where, SAID_WHOLE);
 				}
 				return;
 			}
-			CrashReport::Text<4096> text;
-			PoolGuard::AppendReport(text, a_report);
+			CrashReport::Text<8192> text;
+			a_append(text);
 			// Line by line: the lanes look for a red line by its start (tools/fastlane/soak-rules.ps1).
 			auto rest = text.View();
 			bool first = true;
@@ -94,7 +273,7 @@ namespace MemoryGuard
 				const auto end = rest.find('\n');
 				const auto line = rest.substr(0, end);
 				if (first) {
-					logs::error("Memory guard: finding {}, on thread {}: {}", number, a_report.thread, line);
+					logs::error("Memory guard: finding {}, on thread {}: {}", number, a_thread, line);
 				} else {
 					logs::error("Memory guard: {}", line);
 				}
@@ -103,14 +282,68 @@ namespace MemoryGuard
 			}
 			if (reportPath[0] != L'\0') {
 				const auto write = [](std::string_view a_text) { Append(reportPath.data(), a_text); };
-				write(std::format("Finding {}, {} ms after the guard went in, on thread {}: ", number, a_report.at, a_report.thread));
+				write(std::format("Finding {}, {} ms after the guard went in, on thread {}: ", number, a_at, a_thread));
 				write(text.View());
 				write("\n");
 				WriteActions(ActionLog::actions, "The mod's last actions, newest last:\n", 400, write);
 				WriteActions(ActionLog::often, "Of what it does many times a second:\n", 100, write);
 				write("\n");
 			}
+			AskForDump();
 			Log::Flush();
+		}
+
+		// A block's: of the pool and of the heaps. If a reference lies there, or did last, it is named.
+		void OnFound(const PoolGuard::Report& a_report)
+		{
+			Say(a_report.thread, a_report.at, PoolRules::Name(a_report.what), a_report.seen.block, [&](auto& a_text) {
+				PoolGuard::AppendReport(a_text, a_report);
+				if (const auto life = refs.AboutNow(a_report.seen.block)) {
+					a_text.Append(life->ended ? "\nLast there: " : "\nThere: ");
+					RefWatch::AppendLife(a_text, a_report.seen.block, *life, a_report.at, depot);
+					AppendActionsOn(a_text, life->form);
+				}
+			});
+		}
+
+		struct CellFacts
+		{
+			std::uint32_t form = 0;
+			std::uint32_t world = 0;  // 0: an interior
+			bool          persistent = false;
+			bool          own = false;
+		};
+		CellFacts FactsOf(std::uintptr_t a_cell, std::uintptr_t a_reference)
+		{
+			CellFacts facts;
+			__try {
+				const auto cell = reinterpret_cast<const RE::TESObjectCELL*>(a_cell);
+				facts.form = cell->GetFormID();
+				facts.own = Read<std::uintptr_t>(a_reference + 0x60) == a_cell;
+				if (const auto world = cell->IsExteriorCell() ? cell->GetRuntimeData().worldSpace : nullptr) {
+					facts.world = world->GetFormID();
+					facts.persistent = world->persistentCell == cell;
+				}
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+			}
+			return facts;
+		}
+
+		void OnReference(const RefWatch::Report& a_report)
+		{
+			Say(a_report.thread, a_report.at, RefRules::Name(a_report.what), a_report.reference, [&](auto& a_text) {
+				RefWatch::AppendReport(a_text, a_report, depot, [&](std::uintptr_t a_cell) {
+					const auto facts = FactsOf(a_cell, a_report.reference);
+					a_text.Append(facts.persistent ? "the persistent cell " : "cell ");
+					a_text.AppendHex(facts.form);
+					if (facts.world != 0) {
+						a_text.Append(" of world ");
+						a_text.AppendHex(facts.world);
+					}
+					a_text.Append(facts.own ? ", the one it says it is in" : ", not the one it says it is in");
+				});
+				AppendActionsOn(a_text, a_report.life.form);
+			});
 		}
 
 		template <std::size_t N>
@@ -119,7 +352,15 @@ namespace MemoryGuard
 			return std::memcmp(reinterpret_cast<const void*>(a_at), a_code.data(), N) == 0;
 		}
 
-		// The function's table and code as they were read; a_table is +1A22910. Empty: they are.
+		constexpr std::uintptr_t                                        HEAP_TABLE = 0x1A22590;
+		constexpr std::array<std::pair<std::size_t, std::uintptr_t>, 4> HEAP_SLOTS{ { { 4, 0xCED210 }, { 6, 0xCED230 }, { 8, 0xCE8510 }, { 9, 0xCE8530 } } };
+		constexpr std::array<std::uint8_t, 12>                           HEAP_ALLOC{ 0x40, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57 };
+		constexpr std::array<std::uint8_t, 5>                           HEAP_FREE{ 0x48, 0x85, 0xD2, 0x0F, 0x85 };
+		constexpr std::array<std::uint8_t, 5>                           REF_MADE{ 0x48, 0x89, 0x4C, 0x24, 0x08 };
+		constexpr std::array<std::uint8_t, 6>                           REF_ENDED{ 0x40, 0x57, 0x48, 0x83, 0xEC, 0x30 };
+		constexpr std::array<std::uint8_t, 5>                           REF_LISTED{ 0x48, 0x89, 0x5C, 0x24, 0x10 };
+
+		// The functions' tables and code as they were read; a_table is +1A22910. Empty: they are.
 		std::string Differs(std::uintptr_t a_table)
 		{
 			const auto image = REL::Module::get().base();
@@ -136,6 +377,17 @@ namespace MemoryGuard
 			constexpr std::array<std::uint8_t, 3>  PLAIN{ 0x45, 0x33, 0xC9 };
 			if (!Starts(image + 0xCEA730, ALLOC) || !Starts(slot(5), FREE) || !Starts(slot(4), GROW) || !Starts(slot(6), PLAIN)) {
 				return "the pool's functions do not start as they should (changed by another plugin?)";
+			}
+			for (const auto& [index, offset] : HEAP_SLOTS) {
+				if (reinterpret_cast<const std::uintptr_t*>(image + HEAP_TABLE)[index] != image + offset) {
+					return std::format("function {} of the heaps is not the game's own (another plugin has it?)", index);
+				}
+			}
+			if (!Starts(image + 0xCEC380, HEAP_ALLOC) || !Starts(image + 0xCE8530, HEAP_FREE)) {
+				return "the heaps' functions do not start as they should (changed by another plugin?)";
+			}
+			if (!Starts(image + 0x2DD7D0, REF_MADE) || !Starts(image + 0x2DD6E0, REF_ENDED) || !Starts(image + 0x2F90E0, REF_ENDED) || !Starts(image + 0x2DC2D0, REF_LISTED)) {
+				return "a reference's making, its end or a cell's list does not start as it should (changed by another plugin?)";
 			}
 			return {};
 		}
@@ -155,6 +407,27 @@ namespace MemoryGuard
 			if (!guard.Start(a_mode, a_pageSize, &OnFound, mainThread)) {
 				return "Windows gave no memory for it";
 			}
+			if (!depot.Make() || !heaps.Start(&OnFound, depot, &Now)) {
+				return "Windows gave no memory for the heaps' records";
+			}
+			refs.Start(&OnReference, &CellHolds, depot, &Now);
+			const auto image = REL::Module::get().base();
+			// The ends before the making: one made through the watch always meets its end there.
+			constexpr std::string_view WHO = "Memory guard", LOST = "references are not watched";
+			if (!EntryHook::Hook<EndedFn>(image + 0x2DD6E0, REF_ENDED, &EndedAny, originalEnded, WHO, "end of a reference", LOST) ||
+				!EntryHook::Hook<DeletedFn>(image + 0x2F90E0, REF_ENDED, &EndedPlain, originalDeleted, WHO, "end of a plain reference", LOST) ||
+				!EntryHook::Hook<ListedFn>(image + 0x2DC2D0, REF_LISTED, &Listed, originalListed, WHO, "insert into a cell's list", LOST) ||
+				!EntryHook::Hook<MadeFn>(image + 0x2DD7D0, REF_MADE, &Made, originalMade, WHO, "making of a reference", LOST)) {
+				return "a reference's functions could not be hooked";
+			}
+			const auto heap = image + HEAP_TABLE;
+			originalHeapFree = reinterpret_cast<HeapGuard::FreeFn>(image + 0xCE8530);
+			originalHeap = { reinterpret_cast<HeapGuard::AllocFn>(image + 0xCED210), reinterpret_cast<HeapGuard::AllocFn>(image + 0xCED230),
+				reinterpret_cast<HeapGuard::AllocFn>(image + 0xCE8510) };
+			Swap(heap, 9, reinterpret_cast<std::uintptr_t>(&HeapFree));
+			Swap(heap, 8, reinterpret_cast<std::uintptr_t>(&HeapAlloc<2>));
+			Swap(heap, 6, reinterpret_cast<std::uintptr_t>(&HeapAlloc<1>));
+			Swap(heap, 4, reinterpret_cast<std::uintptr_t>(&HeapAlloc<0>));
 			const auto slot = [&](std::size_t a_index) { return reinterpret_cast<const std::uintptr_t*>(table)[a_index]; };
 			originalGrow = reinterpret_cast<PoolGuard::AllocFn>(slot(4));
 			originalFree = reinterpret_cast<PoolGuard::FreeFn>(slot(5));
@@ -243,6 +516,62 @@ namespace MemoryGuard
 			}
 			planted = planted + 1;
 		}
+
+		__declspec(noinline) void PlantHeap()
+		{
+			const auto block = RE::malloc(0x2B8);  // a Character's size
+			RE::free(block);
+			RE::free(block);  // the planted fault
+			planted = planted + 1;
+		}
+
+		// A reference of the game's own making, a plain one, in memory of ours; its end is the game's too. It never is in the world.
+		struct MadeUp
+		{
+			alignas(16) std::array<std::uint8_t, 0xA0> memory{};
+
+			void* At() { return memory.data(); }
+			void  Make() { reinterpret_cast<MadeFn>(REL::Module::get().base() + 0x2DD7D0)(At()); }
+			void  End() { reinterpret_cast<DeletedFn>(REL::Module::get().base() + 0x2F90E0)(At(), 0); }  // 0: the memory stays
+		};
+
+		__declspec(noinline) void PlantEnded()
+		{
+			static MadeUp made;
+			made.Make();
+			made.End();
+			made.End();  // the planted fault
+			planted = planted + 1;
+		}
+
+		// Two findings: freed while a made-up cell's list holds it, and the next one made at its address.
+		__declspec(noinline) void PlantListed()
+		{
+			static MadeUp                                made;
+			alignas(16) static std::array<std::uint8_t, 0x148> cell{};
+			const auto                                   home = reinterpret_cast<std::uintptr_t>(cell.data());
+			const auto                                   mark = home + 0x140;
+			const auto                                   table = REL::Module::get().base() + CELL_TABLE;
+			std::memcpy(cell.data(), &table, sizeof(table));
+			std::memcpy(cell.data() + CELL_LIST + 0x10, &mark, sizeof(mark));
+			made.Make();
+			auto at = reinterpret_cast<std::uintptr_t>(made.At());
+			reinterpret_cast<ListedFn>(REL::Module::get().base() + 0x2DC2D0)(home + CELL_LIST, &at);
+			made.End();   // the planted fault
+			made.Make();  // and what comes of it
+			void* pairs = nullptr;
+			std::memcpy(&pairs, cell.data() + CELL_LIST + 0x20, sizeof(pairs));
+			cell.fill(0);
+			RE::free(pairs);
+			made.End();
+			planted = planted + 1;
+		}
+	}
+
+	namespace
+	{
+		std::uint64_t Found() { return guard.Count().found + heaps.Count().found + refs.Count().found; }
+		bool          SeenAll() { return guard.Count().made != 0 && heaps.Count().made != 0 && refs.Count().made != 0; }
 	}
 
 	void Install(bool a_testRun, Mode a_wanted, std::uint32_t a_pageSize, bool a_testedGame)
@@ -261,7 +590,7 @@ namespace MemoryGuard
 			logs::info("Memory guard: off (sMemoryGuard)");
 		} else if (whyNot = PutIn(a_wanted, a_pageSize, a_testedGame); whyNot.empty()) {
 			in = true;
-			logs::info("Memory guard: in, mode {}{}: every block of the game's small-block pool is watched, and what it finds is an error here", PoolRules::Name(a_wanted),
+			logs::info("Memory guard: in, mode {}{}: every block of the game's small-block pool and of its heaps, and every reference, is watched; what it finds is an error here", PoolRules::Name(a_wanted),
 				a_wanted == Mode::kPage ? std::format(", {} bytes each on a page of their own", a_pageSize) : ""s);
 		} else {
 			logs::warn("Memory guard: wanted (mode {}) and NOT in: {}. A test run that wanted it is not to be judged", PoolRules::Name(a_wanted), whyNot);
@@ -275,12 +604,15 @@ namespace MemoryGuard
 			return;
 		}
 		const auto count = guard.Count();
-		if (count.made == 0) {
-			logs::warn("Memory guard: in, but it has seen no block made: the game does not use its pool here (another plugin's allocator?). A test run that wanted it is not to be judged");
+		const auto big = heaps.Count();
+		const auto ref = refs.Count();
+		if (!SeenAll()) {
+			logs::warn("Memory guard: in, but it has not seen all it watches at work ({} blocks of the pool, {} of the heaps, {} references): another plugin's allocator? A test run that wanted it is not to be judged",
+				count.made, big.made, ref.made);
 			return;
 		}
-		logs::info("Memory guard: {} blocks made and {} freed so far, {} of them from before it, in {:.1f} s of its own work; {} different callers", count.made, count.freed, count.unknown,
-			count.seconds, count.stacks);
+		logs::info("Memory guard: {} blocks made and {} freed so far, {} of them from before it, in {:.1f} s of its own work; {} different callers. {} blocks of the heaps made and {} freed, {} references made and {} freed", count.made,
+			count.freed, count.unknown, count.seconds, count.stacks, big.made, big.freed, ref.made, ref.ended);
 	}
 
 	void AtCrash(_EXCEPTION_POINTERS* a_info, void (*a_write)(std::string_view))
@@ -312,6 +644,17 @@ namespace MemoryGuard
 					crashText.Append(" bytes into a block of the pool: ");
 					PoolGuard::AppendSeen(crashText, *seen, now);
 					crashText.Append("\n");
+				}
+				// A reference by its own address, or by the part a handle and a count point to (+20).
+				for (const std::uintptr_t into : { 0, 0x20 }) {
+					if (const auto life = refs.AboutNow(value - into)) {
+						crashText.Append(name);
+						crashText.Append(life->ended ? " is where this one was: " : " is ");
+						RefWatch::AppendLife(crashText, value - into, *life, now, depot);
+						AppendActionsOn(crashText, life->form);
+						crashText.Append("\n");
+						break;
+					}
 				}
 				a_write(crashText.View());
 			}
@@ -348,23 +691,38 @@ namespace MemoryGuard
 	{
 		if (a_args.empty()) {
 			const auto count = guard.Count();
-			return std::format("wanted={} in={} seen={} found={} made={} freed={} unknown={} stacks={} slowstacks={} pages={} nopage={} own_s={:.3f} main_s={:.3f} up_ms={} actions={}{}",
-				PoolRules::Name(wanted), in ? 1 : 0, count.made != 0 ? 1 : 0, count.found, count.made, count.freed, count.unknown, count.stacks, count.slowStacks, count.pages, count.noPage,
-				count.seconds, count.mainSeconds, in ? Now() : 0, ActionLog::actions.Count(), whyNot.empty() ? "" : " why=" + whyNot);
+			const auto big = heaps.Count();
+			const auto ref = refs.Count();
+			return std::format("wanted={} in={} seen={} found={} made={} freed={} unknown={} stacks={} slowstacks={} pages={} nopage={} own_s={:.3f} main_s={:.3f} up_ms={} actions={} heapmade={} heapfreed={} heapnoroom={} refsmade={} refsfreed={} refslisted={}{}",
+				PoolRules::Name(wanted), in ? 1 : 0, SeenAll() ? 1 : 0, Found(), count.made, count.freed, count.unknown, count.stacks, count.slowStacks, count.pages, count.noPage,
+				count.seconds, count.mainSeconds, in ? Now() : 0, ActionLog::actions.Count(), big.made, big.freed, big.noRoom, ref.made, ref.ended, ref.listed,
+				whyNot.empty() ? "" : " why=" + whyNot);
 		}
 		if (!in) {
 			return "error: the memory guard is not in";
 		}
-		const auto before = guard.Count().found;
+		if (a_args == "dump") {
+			return dump.Ask(0xE0534347, &DumpTold) ? "ok: asked for; the log says when it is written" : "error: not ready, or one is being written";
+		}
+		const auto before = Found();
+		planting = true;
 		if (a_args == "plant twice") {
 			PlantTwice();
 		} else if (a_args == "plant wrong") {
 			PlantWrong();
 		} else if (a_args == "plant write") {
 			PlantWrite();
+		} else if (a_args == "plant heap") {
+			PlantHeap();
+		} else if (a_args == "plant ended") {
+			PlantEnded();
+		} else if (a_args == "plant listed") {
+			PlantListed();
 		} else {
-			return "error: memguard [plant twice | plant wrong | plant write]";
+			planting = false;
+			return "error: memguard [plant twice | plant wrong | plant write | plant heap | plant ended | plant listed | dump]";
 		}
-		return std::format("ok: planted, found={}", guard.Count().found - before);
+		planting = false;
+		return std::format("ok: planted, found={}", Found() - before);
 	}
 }

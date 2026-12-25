@@ -48,8 +48,8 @@ namespace PoolGuard
 		std::uintptr_t      block = 0;
 		std::uint32_t       offset = 0;  // the address asked about, from the block's start; a write's first changed bytes
 		State               state = State::kUnknown;
-		std::uint16_t       size = 0;
-		std::uint16_t       asked = 0;
+		std::uint32_t       size = 0;
+		std::uint32_t       asked = 0;
 		std::uint32_t       madeThread = 0;
 		std::uint32_t       madeAt = 0;
 		std::uint32_t       freedThread = 0;

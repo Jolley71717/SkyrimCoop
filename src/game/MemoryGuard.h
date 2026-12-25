@@ -9,8 +9,8 @@
 struct _EXCEPTION_POINTERS;
 
 // The memory guard in the game (docs/DESIGN.md, "The memory guard"): PoolGuard.h put in front of the game's pool of small
-// blocks, by the pool's own function table (+1A22910). Only with the developer channel on, only in 1.7.104, whose code it
-// was read in; off for players, whose game it never touches. Every finding is an error in the log, and so fails the lane or
+// blocks and HeapGuard.h before its heaps, by their own function tables (+1A22910, +1A22590), and RefWatch.h over
+// every reference. Only with the developer channel on, only in 1.7.104, whose code it was read in; off for players, whose game it never touches. Every finding is an error in the log, and so fails the lane or
 // the soak it is seen in, also where the guard kept the game from crashing of it.
 namespace MemoryGuard
 {

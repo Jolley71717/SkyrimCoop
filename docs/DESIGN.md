@@ -172,6 +172,17 @@ A crash report says where the game fell, not who broke what it fell over. So a t
 
 The modes (`sMemoryGuard`): `copy`, the default, leaves a freed block as the pool would, so the game reads what a player's game reads; `mark` writes a value over it that is no address, so whoever uses the block after its free falls at once; `page` is `copy`, and gives each block of one size (`iMemoryGuardSize`) a page of its own that is taken away at the free, so that the writer itself falls, at its own instruction.
 
+**The game's heaps** (`src/HeapGuard.h`). Every block over 512 bytes lies in a heap (`MemoryHeap`), a whole Character (696 bytes) among them. All its ways in lead to one allocate (+CEC380) and one free (+CE8530), so four changed entries of its function table (+1A22590) see every block. A free is judged by the heap's own headers, under the heap's own lock: a block that is free already, or an address where no block begins, is reported and goes no further. Nothing is kept back or compared, so a write after the free is not found here.
+
+**Whole references** (`src/RefWatch.h`). Four hooks watch every character, thing and projectile: its making (+2DD7D0), its end (+2DD6E0, a plain one's +2F90E0) and the insert into a cell's list (+2DC2D0). A cell's list owns a count of what it holds, so none can end while it stands in one; if it does, the cell later lets go of a count that is not its own, and the game falls there. It finds:
+
+- one freed while a cell's list still holds it, the persistent cell's too;
+- one freed twice;
+- a new one whose address a cell's list holds already;
+- one freed while a handle still leads to it, with whether that handle is among the active actors'. A handle in their list that leads nowhere is no fault: the game takes it out in its next round.
+
+A finding names the form id, who made it and who let go of it, and the mod's last actions on it.
+
 A second free goes no further, which heals the game. Therefore every finding is an error in the log, and a lane or soak that wanted the guard and has none is not judged.
 
 **What it changes all the same.** Freed blocks come back into use later, so a fault can stay without its usual consequence (it is still found, if it is a free or a write; a *read* after the free is found by `mark` and `page` only). It costs time and memory, below. A function that ends in a call is not on the call stack, as in any optimised program.
@@ -180,7 +191,9 @@ A second free goes no further, which heals the game. Therefore every finding is 
 
 **At a crash** the report also says, for the address and each register that points into the pool, what is known of that block, and lists the mod's last actions (`src/ActionLog.h`: what was disabled, deleted, moved, given, equipped, used, killed or placed, by which thread and from which line; what happens many times a second in a ring of its own). Not in it: console commands, quest stages, and hooks that only change an answer. Then the game's memory is written to `SkyrimCoop-dumps` next to the log (`src/CrashDump.h`): by the mod itself, from a snapshot, with no setting of Windows; gigabytes; the newest three stay, and only where the disk keeps 10 GB free. A dump holds everything the game held. It stays on that PC: no bug report takes it.
 
-**Next:** blocks over 512 bytes and the game's other heaps are not watched. Neither is 1.5.97, whose pool has not been read.
+The first finding of a launch that was not planted asks for such a dump too, and the game goes on: it stands still only for the snapshot.
+
+**Next:** the game's scrap heaps and its compacting store are not watched. Neither is 1.5.97, whose pool has not been read.
 
 ## Players
 

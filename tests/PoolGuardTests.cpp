@@ -652,6 +652,14 @@ TEST("crash dump: it holds the memory, three are kept, a half-written one goes")
 	CHECK(dumps == 3);
 	CHECK(!fs::exists(folder / "SkyrimCoop-dump-2026-01-01_00-00-01.dmp"));
 	CHECK(fs::exists(folder / "mine.dmp"));
+
+	// One asked for while the game goes on; a crash that comes meanwhile gets its own, after it.
+	static std::atomic<int> told{ 0 };
+	REQUIRE(writer.Ask(0xE0534347, [](CrashDump::Done a_done, std::string_view, DWORD) { told = a_done == CrashDump::Done::kWhole || a_done == CrashDump::Done::kSmall ? 1 : 2; }));
+	const auto after = writer.Write(&info, name, error);
+	CHECK(told == 1);
+	CHECK((after == CrashDump::Done::kWhole || after == CrashDump::Done::kSmall));
+	CHECK(fs::exists(folder / std::string{ name.View() }));
 	fs::remove_all(folder);
 }
 
