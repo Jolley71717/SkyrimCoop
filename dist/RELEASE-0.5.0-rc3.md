@@ -28,8 +28,8 @@ Fixed in 0.5.0:
 - **Helped up by a friend,** you get up with 30% of your health, as intended. Before, the game sometimes healed you fully.
 - **Messages while you're down** can be read now. Before, the game hid them.
 - **Being brought to a friend at the Hall of Valor in Sovngarde** before your own story is that far no longer kills you. You stay where you are.
-- **A crash when several arrows landed at the same moment.** The fault is in the game itself, and many archers at once brought it out.
-- **Friends' characters** are taken away more carefully when a friend leaves, goes far away or comes back.
+- **A crash when several arrows landed at the same moment.** The fault is in the game itself, and many archers at once brought it out. Tried with arrows, not with crossbows or spells.
+- **Friends' characters** are taken away more carefully when a friend leaves, goes far away or comes back. In one test run with scripted friends the game crashed as they left and came back quickly. It has not happened since this change, but we have not found out for certain what set it off.
 
 Known issues:
 
@@ -88,7 +88,7 @@ How it was tested: on Skyrim Special Edition 1.7.104. How the earlier features w
 - Enemies that come back: after 12 days in the game both were alive for everyone, also for a friend who joined later, with new things on them. Right after a load they still lay dead.
 - Not to the Hall of Valor before your own story is that far.
 
-Not seen in a game yet: an enemy killed a moment ago whose place is reset by force (our test couldn't make the game do it); all of this between two real players; on Skyrim 1.5.97; and with mods that change sneaking, death or bodies. No native speaker has read the translations. This candidate's 30-minute run with scripted friends is still to come.
+Not seen in a game yet: an enemy killed a moment ago whose place is reset by force (our test couldn't make the game do it); all of this between two real players; on Skyrim 1.5.97; and with mods that change sneaking, death or bodies. No native speaker has read the translations.
 
 Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach the bug report file (F1 > About > Write a bug report). Read it before you post it.
 
