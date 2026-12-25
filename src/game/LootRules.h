@@ -3,6 +3,7 @@
 #include "FormIds.h"
 #include "LootSaveRecord.h"
 #include "Protocol.h"
+#include "game/BodyThings.h"
 #include "game/StashRows.h"
 
 #include <algorithm>
@@ -1250,9 +1251,6 @@ namespace LootRules
 			order.clear();
 		}
 
-	private:
-		static constexpr std::size_t MAX_PUTS = 256;
-
 		struct PutAt
 		{
 			std::uint32_t item = 0;
@@ -1264,6 +1262,24 @@ namespace LootRules
 			std::unordered_set<std::uint32_t> taken;
 			std::vector<PutAt>                puts;
 		};
+
+		// What is known of a holder, and the same given to another: a body's copy placed again, which holds what the one before
+		// held (SpawnBook), so a marker means the same for it.
+		[[nodiscard]] Record RecordOf(std::uint32_t a_holder) const
+		{
+			const auto it = holders.find(a_holder);
+			return it != holders.end() ? it->second : Record{};
+		}
+		void Give(std::uint32_t a_holder, const Record& a_record)
+		{
+			Forget(a_holder);
+			if (!a_record.taken.empty() || !a_record.puts.empty()) {
+				Of(a_holder) = a_record;
+			}
+		}
+
+	private:
+		static constexpr std::size_t MAX_PUTS = 256;
 
 		Record& Of(std::uint32_t a_holder)
 		{
@@ -1353,6 +1369,8 @@ namespace LootRules
 	// to hold what they made, as its runner's body does. Each spawn's book knows the copy its moves were made on and
 	// how many; a new copy gets them all again. Told by its handle as well as its form id (as HolderWatch does): the engine
 	// may give a copy placed again the id of the one before, which would pass for the old one and stand there full.
+	// Its base's roll is another each time, too. So once it lies dead what it holds is read (Keep), after its death things came, and
+	// again as that changes; a later copy of it is made to hold exactly that (Held, Given), and gets only the moves after it.
 	// The session's moves are known by their number (a catch-up sends one
 	// again); our own go in as our player makes them (on the copy shown then), their echo is not noted.
 	class SpawnBook
@@ -1362,6 +1380,7 @@ namespace LootRules
 		static constexpr std::size_t MAX_MOVES = 256;  // of one spawn
 
 		static constexpr std::size_t MAX_CUT = 1024;   // spawns known to have had more than that
+		static constexpr std::size_t MAX_BODIES = 512;  // whose things are kept
 
 		using Key = std::pair<std::uint32_t, std::uint32_t>;  // the spawn's id in its spawner's game, the spawner
 
@@ -1438,6 +1457,66 @@ namespace LootRules
 			return out;
 		}
 
+		// What a spawn's body holds, as last read off a copy of it, and what a marker goes by there.
+		struct Body
+		{
+			BodyThings::Things things;
+			TakenBook::Record  taken;
+			Copy               on;        // the copy that holds them
+			std::size_t        after = 0;  // how many of the spawn's moves are in them
+		};
+
+		// Whether a_copy, dead, may be read now: every move there was is made on it (a_waits: one for it still waits), and it holds what
+		// the one before held.
+		[[nodiscard]] bool Reads(const Key& a_key, const Copy& a_copy, bool a_waits) const
+		{
+			if (a_copy.id == 0 || a_waits) {
+				return false;
+			}
+			const auto body = bodies.find(a_key);
+			if (body == bodies.end() ? bodies.size() >= MAX_BODIES : body->second.on != a_copy) {
+				return false;
+			}
+			const auto book = books.find(a_key);
+			return book == books.end() || (book->second.on == a_copy && book->second.made == book->second.moves.size());
+		}
+
+		// What a_copy holds, read (Reads). True: it is news. A move past the bounds, made on it all the same, is in it: not cut short.
+		bool Keep(const Key& a_key, const Copy& a_copy, BodyThings::Things a_things, TakenBook::Record a_taken)
+		{
+			const auto book = books.find(a_key);
+			const auto [it, fresh] = bodies.try_emplace(a_key);
+			auto&      body = it->second;
+			const bool news = fresh || body.things != a_things;
+			body = { std::move(a_things), std::move(a_taken), a_copy, book == books.end() ? 0 : book->second.moves.size() };
+			cut.keys.erase(a_key);
+			return news;
+		}
+
+		// What a_copy, a later one, is to hold before anything else is done with it (none: nothing is known, or it holds it).
+		[[nodiscard]] const Body* Held(const Key& a_key, const Copy& a_copy) const
+		{
+			const auto it = bodies.find(a_key);
+			return it != bodies.end() && a_copy.id != 0 && it->second.on != a_copy ? &it->second : nullptr;
+		}
+
+		// a_copy holds it now: of the moves only the later ones are left to make there (Sync).
+		void Given(const Key& a_key, const Copy& a_copy)
+		{
+			const auto it = bodies.find(a_key);
+			if (it == bodies.end()) {
+				return;
+			}
+			it->second.on = a_copy;
+			++bodiesGiven;
+			if (const auto book = books.find(a_key); book != books.end()) {
+				book->second.on = a_copy;
+				book->second.made = (std::min)(it->second.after, book->second.moves.size());
+			}
+		}
+
+		[[nodiscard]] std::size_t Bodies() const { return bodies.size(); }
+
 		[[nodiscard]] std::vector<Key> Keys() const
 		{
 			std::vector<Key> out;
@@ -1453,6 +1532,7 @@ namespace LootRules
 		void Gone(const Key& a_key)
 		{
 			books.erase(a_key);
+			bodies.erase(a_key);
 			cut.keys.erase(a_key);
 		}
 
@@ -1461,12 +1541,14 @@ namespace LootRules
 		void Clear()
 		{
 			books.clear();
+			bodies.clear();
 			cut = {};
 		}
 		[[nodiscard]] std::size_t Size() const { return books.size(); }
 
 		std::uint64_t overflow = 0;     // moves not noted for the bounds
 		std::uint64_t placedAgain = 0;  // copies placed again, given their spawn's moves again
+		std::uint64_t bodiesGiven = 0;  // copies made to hold what the one before held
 
 	private:
 		struct Book
@@ -1486,5 +1568,6 @@ namespace LootRules
 		}
 		Cut cut;
 		std::map<Key, Book> books;
+		std::map<Key, Body> bodies;
 	};
 }

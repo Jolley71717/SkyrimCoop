@@ -1551,6 +1551,8 @@ namespace DropSync
 		}
 	}
 
+	void DressStack(RE::ExtraDataList& a_list, const Protocol::DroppedItem& a_item) { Dress(a_list, a_item); }
+
 	bool Install()
 	{
 		std::lock_guard guard{ stateLock };

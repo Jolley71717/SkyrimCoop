@@ -50,6 +50,9 @@ namespace LootSync
 
 	// A friend's spawn is gone from its world (NpcSync heard it; its copyLock not held): the moves at its body are forgotten.
 	void SpawnGone(const Protocol::NpcKey& a_spawn);
+	// Whether a_body, the copy of a_spawn that lies dead here, may be searched: it holds what the spawn's body held as a copy of it
+	// lay here before, or none did (LootRules::SpawnBook). A lock of its own, so NpcSync may ask under copyLock.
+	[[nodiscard]] bool BodyHolds(const Protocol::NpcKey& a_spawn, RE::Actor* a_body);
 	// Friends' spawns more was moved at than is held for a copy placed again: a body of theirs is not placed again, as it would
 	// hold what was taken (NpcSync's copyLock not held).
 	[[nodiscard]] LootRules::SpawnBook::Cut BodiesCutShort();
