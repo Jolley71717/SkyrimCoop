@@ -287,13 +287,14 @@ wait until game 'Downed: everybody is down: our player starts again at .*3 in a 
 expect engine 14 life == 0 20
 expect engine 14 y < 1500 5 -- the thrown body does not take them back
 expect engine 14 y > 450
-expect engine 14 knock == 0 10
-expect engine 14 headUp > 90 8 -- on their feet
+expect engine 14 headUp > 90 8 -- on their feet: the body too, not the state alone
+expect engine 14 knock == 0 12 -- and that get-up is over
 wait 2
 expect engine 14 y < 1500 -- and still there
 expect engine 14 health >= 295
 expect engine 14 health <= 305
 dev downed -- for the reader: view=, moves=, knocksEnded=
+expect reply ' bodiesUp=1( |$)'
 expect reply ' view=(0|9) moves=1 '
 set AT 'describe 14' ' pos=(\([-0-9.,]+\))'
 dev pad stick l 0 1 700

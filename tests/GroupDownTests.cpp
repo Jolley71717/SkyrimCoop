@@ -951,6 +951,57 @@ TEST("downed: one taken back by their own ragdoll is not there yet: moved again,
 	CHECK(self.counts.moveLost == 0u);
 }
 
+TEST("downed: a body whose knock was ended for the move is told to get up once, and that get-up is ended when it hangs")
+{
+	auto t = Clock::time_point{ 1000s };
+	auto self = Fallen(t);
+	REQUIRE(self.StartAgain(1, true, t));
+	auto facts = DownFacts();
+	facts.bodyLies = true;
+	bool health = false;
+	for (int i = 0; i < 10 && !health; ++i) {
+		const auto step = self.Frame(facts, t += 100ms);
+		CHECK(!step.bodyUp);  // not while down: the engine lets nobody down get up off the ground
+		health = step.health;
+	}
+	REQUIRE(health);
+	facts.down = false;
+	const auto up = self.Frame(facts, t += 100ms);
+	CHECK(up.gotUp);
+	CHECK(up.bodyUp);
+	facts.bodyLies = false;
+	CHECK(!self.Frame(facts, t += 100ms).bodyUp);
+	facts.knocked = facts.offGround = true;  // the graph began it, a few frames later, and never ends it
+	bool ended = false;
+	int  frames = 0;
+	for (; frames < 100 && !ended; ++frames) {
+		ended = self.Frame(facts, t += 100ms).endKnock;
+	}
+	CHECK(ended);
+	CHECK(frames >= 58);
+
+	// One with no knock ended is told nothing.
+	auto other = Fallen(t);
+	REQUIRE(other.StartAgain(1, false, t));
+	auto standing = DownFacts();
+	standing.down = false;
+	CHECK(!other.Frame(standing, t + 100ms).bodyUp);
+}
+
+TEST("downed: one who is in another place by then is not moved again: up where they are, at once")
+{
+	auto t = Clock::time_point{ 1000s };
+	auto self = Fallen(t);
+	REQUIRE(self.StartAgain(1, true, t));
+	auto facts = DownFacts();
+	facts.landed = false;
+	facts.elsewhere = true;
+	const auto step = self.Frame(facts, t + 100ms);
+	CHECK(step.health);
+	CHECK(!step.moveAgain);
+	CHECK(step.moved == std::optional<bool>{ false });
+}
+
 TEST("downed: a text of several sentences is said a line each, in every language's own full stop")
 {
 	using V = std::vector<std::string>;

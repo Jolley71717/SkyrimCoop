@@ -53,6 +53,7 @@ namespace DownRules
 	inline constexpr auto  CAMERA_RETRY = 2s;
 	inline constexpr int   CAMERA_TRIES = 3;          // ends asked for one stray camera; then it is said once and left
 	inline constexpr auto  KNOCK_STUCK = 6s;          // of play: getting up off the ground (a knock's last state) this long after a down is stuck
+	inline constexpr auto  RISE_COMES = 3s;           // of play: a body told to get up is in the knock's last state within this
 	inline constexpr auto  KNOCK_RETRY = 2s;
 	inline constexpr int   KNOCK_TRIES = 3;           // ends asked for one such get-up; then it is said once and left
 	inline constexpr auto  SAY_EVERY = 5s;            // a down is said again (its seconds left) this often
@@ -123,6 +124,8 @@ namespace DownRules
 		bool landed = true;          // no move of our player is on its way, and they are at the place they were sent to
 		bool moveWaits = false;      // a move of our player is on its way
 		bool offGround = false;      // that knock is at its last state, getting up (6), the ragdoll let go
+		bool bodyLies = false;       // their knock was ended for a move: its state is over, their body has not got up
+		bool elsewhere = false;      // in another interior or worldspace than the one they were sent to
 	};
 
 	// A text's sentences, each a line of its own on the HUD: it writes a long line so small that nobody can read it.
@@ -166,6 +169,7 @@ namespace DownRules
 		bool gotUp = false;
 		bool fixCamera = false;         // end a bleedout camera nobody's down is in
 		bool cameraStuck = false;       // CAMERA_TRIES ends did not take: said once, left alone
+		bool bodyUp = false;            // have their body get up off the ground (Facts::bodyLies)
 		bool endKnock = false;          // end a get-up off the ground that never ended by itself
 		bool knockStuck = false;        // KNOCK_TRIES ends did not take: said once, left alone
 		bool say = false;               // tell the others our down now (Said)
@@ -299,7 +303,7 @@ namespace DownRules
 					landedFor = !a_facts.landed ? std::nullopt : std::optional{ landedFor ? *landedFor + frame : Clock::duration::zero() };
 					elsewhereFor = a_facts.landed || a_facts.moveWaits ? std::nullopt : std::optional{ elsewhereFor ? *elsewhereFor + frame : Clock::duration::zero() };
 				}
-				if (const bool there = landedFor && *landedFor >= LANDED_FOR; there || moving >= MOVE_MAX) {
+				if (const bool there = landedFor && *landedFor >= LANDED_FOR; there || a_facts.elsewhere || moving >= MOVE_MAX) {
 					counts.moveLost += there ? 0 : 1;
 					StartUp(a_now);
 					step.moved = there;
@@ -387,10 +391,20 @@ namespace DownRules
 			// (GetUpEndHandler, +7CEC80, then +723FF0), and nothing of the engine's ends it later: cut off by the other, it
 			// stayed at getting up. After a down of ours alone, and long past any get-up's length, it is ended as the engine
 			// ends it. A knock with no down of ours is the engine's, as ever.
+			// One whose knock was ended for a move has no knock left, and a body that still lies: it is told to get up, and the
+			// knock's last state comes back with that.
 			if (step.gotUp) {
 				fromGround = a_facts.knocked;
 				risingFor = Clock::duration::zero();
 				knockTries = 0;
+				step.bodyUp = a_facts.bodyLies;
+				riseComes = a_facts.bodyLies ? Clock::duration{ RISE_COMES } : Clock::duration::zero();
+			} else if (riseComes > Clock::duration::zero()) {
+				riseComes -= played;
+				if (a_facts.knocked) {
+					fromGround = true;
+					riseComes = Clock::duration::zero();
+				}
 			}
 			if (fromGround && (a_facts.down || a_facts.dead || !a_facts.knocked)) {
 				fromGround = false;
@@ -465,6 +479,7 @@ namespace DownRules
 			last.reset();
 			helpPending = false;
 			fromGround = false;
+			riseComes = Clock::duration::zero();
 		}
 
 		[[nodiscard]] Phase Now() const { return phase; }
@@ -525,6 +540,7 @@ namespace DownRules
 		std::optional<Clock::duration>   elsewhereFor;  // ... or not there, with no move on its way
 		Clock::duration                  flagless{};  // play time down with no flag, while up
 		bool                             fromGround = false;  // up from a down, the ground's knock still on
+		Clock::duration                  riseComes{};  // play time left for a body told to get up to begin it
 		Clock::duration                  risingFor{};  // play time its last state has lasted
 		int                              knockTries = 0;
 		bool                             duel = false;  // this down is a duel's
