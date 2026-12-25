@@ -2,6 +2,7 @@
 
 #include "game/Followers.h"
 #include "game/LocalPlayer.h"
+#include "game/MetBody.h"
 #include "game/RemotePlayers.h"
 #include "game/Traps.h"
 
@@ -9,7 +10,10 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <format>
 #include <limits>
+#include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -17,6 +21,10 @@ namespace SafeSpots
 {
 	namespace
 	{
+		using MetBody::LayerOf;
+		using MetBody::Owner;
+		using MetBody::OwnerOf;
+		using MetBody::RefOf;
 		using SafeSpot::Met;
 		using SafeSpot::Point;
 
@@ -41,6 +49,13 @@ namespace SafeSpots
 		};
 		std::vector<Answer>  answers;
 		std::optional<Point> answersFor;  // where our player lay
+
+		// What the physics world was asked since the game started (dev channel `downed`).
+		struct Asked
+		{
+			std::uint64_t rays = 0, sweeps = 0, met = 0, owners = 0;
+		};
+		Asked asked;
 
 		std::chrono::duration<double, std::milli> longest{};   // frame of this search
 		int                                       frames = 0;  // of it
@@ -88,9 +103,6 @@ namespace SafeSpots
 			return mask;
 		}
 
-		// The layer a body is on, by its own filter.
-		std::uint32_t LayerOf(const RE::hkpCollidable& a_body) { return static_cast<std::uint32_t>(a_body.broadPhaseHandle.collisionFilterInfo.GetCollisionLayer()); }
-
 		RE::TESObjectCELL* CellAt(RE::PlayerCharacter* a_player, const Point& a_at)
 		{
 			const auto cell = a_player->GetParentCell();
@@ -124,20 +136,27 @@ namespace SafeSpots
 				pick.rayInput.to = RE::hkVector4{ a_to.x * scale, a_to.y * scale, a_to.z * scale, 0.0f };
 				pick.rayInput.filterInfo.SetSystemGroup(own.GetSystemGroup());
 				pick.rayInput.filterInfo.SetCollisionLayer(RE::COL_LAYER::kCharController);
-				physics->PickObject(pick);
-				if (pick.pickFailed) {
-					return { Met::kLater };
-				}
-				if (!pick.rayOutput.HasHit()) {
-					return {};
-				}
-				if (SafeSpot::Triggers(LayerOf(*pick.rayOutput.rootCollidable), TriggerLayers())) {
-					i -= ++triggers <= TRIGGERS ? 1 : 0;  // not one of PASSED
-				} else {
-					const auto ref = RE::TESHavokUtilities::FindCollidableRef(*pick.rayOutput.rootCollidable);
-					if (const auto kind = KindOf(ref); !SafeSpot::Passes(LayerOf(*pick.rayOutput.rootCollidable), kind)) {
-						return { Met::kThing, ref ? ref->GetFormID() : 0, SafeSpot::Moves(kind) };
+				Owner owner;
+				++asked.rays;
+				{
+					// The pick takes this lock itself and lets it go before it returns. A reader within a reader always gets in: a writer
+					// that waits leaves no mark, it only tries again until nobody reads (+CE3250 and +CE32D0; SE +C072D0 and +C07350).
+					RE::BSReadLockGuard guard{ physics->worldLock };
+					physics->PickObject(pick);
+					if (pick.pickFailed) {
+						return { Met::kLater };
 					}
+					if (!pick.rayOutput.HasHit()) {
+						return {};
+					}
+					owner = OwnerOf(*pick.rayOutput.rootCollidable);
+				}
+				++asked.met;
+				++asked.owners;
+				if (SafeSpot::Triggers(owner.layer, TriggerLayers())) {
+					i -= ++triggers <= TRIGGERS ? 1 : 0;  // not one of PASSED
+				} else if (const auto kind = KindOf(RefOf(owner)); !SafeSpot::Passes(owner.layer, kind)) {
+					return { Met::kThing, owner.ref, SafeSpot::Moves(kind) };
 				}
 				const float on = (std::min)(1.0f, pick.rayOutput.hitFraction + PAST / length);
 				a_from = { a_from.x + (a_to.x - a_from.x) * on, a_from.y + (a_to.y - a_from.y) * on, a_from.z + (a_to.z - a_from.z) * on };
@@ -231,20 +250,26 @@ namespace SafeSpots
 			Bodies met;
 			met.own = body;
 			met.triggers = TriggerLayers();
+			std::array<Owner, std::tuple_size_v<decltype(met.met)>> owners{};
+			++asked.sweeps;
 			{
 				RE::BSReadLockGuard guard{ physics->worldLock };
 				auto&               collector = reinterpret_cast<RE::hkpCdPointCollector&>(met);
 				world->LinearCast(body, input, collector, &collector);  // what it stands in at the start counts too
+				for (std::size_t i = 0; i < met.count; ++i) {
+					owners[i] = OwnerOf(*met.met[i]);
+				}
 			}
+			asked.met += met.count;
+			asked.owners += met.count;
 			Met stands = met.more ? Met{ .what = Met::kThing, .moves = true } : Met{};  // more than it holds: what they are is not known
 			for (std::size_t i = 0; i < met.count; ++i) {
-				const auto ref = RE::TESHavokUtilities::FindCollidableRef(*met.met[i]);
-				const auto kind = KindOf(ref);
-				if (SafeSpot::Passes(LayerOf(*met.met[i]), kind)) {
+				const auto kind = KindOf(RefOf(owners[i]));
+				if (SafeSpot::Passes(owners[i].layer, kind)) {
 					continue;
 				}
 				if (stands.what == Met::kNothing || (SafeSpot::Moves(kind) && !stands.moves)) {
-					stands = { Met::kThing, ref ? ref->GetFormID() : 0, SafeSpot::Moves(kind) };  // the gate is named, not the wall beside it
+					stands = { Met::kThing, owners[i].ref, SafeSpot::Moves(kind) };  // the gate is named, not the wall beside it
 				}
 			}
 			return stands;
@@ -459,7 +484,10 @@ namespace SafeSpots
 		return target.location.GetDistance(a_player->GetPosition()) > LANDED_WITHIN;
 	}
 
-	std::size_t Kept() { return way.Size(); }
+	std::string Describe()
+	{
+		return std::format("way={} rays={} sweeps={} met={} owners={}", way.Size(), asked.rays, asked.sweeps, asked.met, asked.owners);
+	}
 
 	void Clear()
 	{

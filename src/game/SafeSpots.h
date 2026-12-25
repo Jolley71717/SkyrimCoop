@@ -4,8 +4,8 @@
 #include "game/SafeSpot.h"
 
 #include <chrono>
-#include <cstddef>
 #include <optional>
+#include <string>
 
 // The last safe spot, the game's side (docs/DESIGN.md, "The whole group down"; the rules are src/game/SafeSpot.h): the way our
 // player walks is kept, and with them down it is walked back by the engine's own rays. Main thread.
@@ -19,8 +19,8 @@ namespace SafeSpots
 	[[nodiscard]] std::optional<SafeSpot::Place> PlaceOf(RE::PlayerCharacter* a_player);
 	// A move of our player the game has queued is not done yet.
 	[[nodiscard]] bool MoveWaits(RE::PlayerCharacter* a_player);
-	// Places kept (dev channel `downed`).
-	[[nodiscard]] std::size_t Kept();
+	// Places kept, and since the game started the rays and sweeps asked of the physics world, the bodies they met and the owners looked up (dev channel `downed`).
+	[[nodiscard]] std::string Describe();
 	// Another world: a load or a new game.
 	void Clear();
 }

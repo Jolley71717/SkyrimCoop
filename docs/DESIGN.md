@@ -511,7 +511,7 @@ Written (protocol 50, `kGroupDown` 228; `common/GroupBook.h`, `src/game/SafeSpot
 - **Followers** are not taken along by this move. One who fell gets up as the game has it after the fight, and one on their feet walks after their player.
 - *Limits*: trespass and jail are judged as our player stood there, not again. A quest that fails or goes on by itself while they are away does so. In a duel, and for one a quest keeps essential, nothing of this happens.
 
-The dev command `downed` says `together=`, `moveLost=`, `offersSent=`, `inARow=` and `way=` (places kept).
+The dev command `downed` says `together=`, `moveLost=`, `offersSent=`, `inARow=`, `way=` (places kept), and what the way asked of the physics world since the game started: `rays=`, `sweeps=`, `met=` (bodies met) and `owners=` (their references looked up, under the world's lock).
 
 ## Sneaking as two
 

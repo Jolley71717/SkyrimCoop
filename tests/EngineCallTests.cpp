@@ -2,6 +2,7 @@
 
 #include "SourceTree.h"
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <sstream>
@@ -30,6 +31,8 @@ namespace
 		// An actor's Disable is a task run a frame later. A load begun before that unloads the actor, and the task crashed.
 		Banned{ "->Disable()", "RemotePlayers.cpp", "DisableNow" },
 		Banned{ "->Disable()", "NpcSync.cpp", "RemotePlayers' graveyard" },
+		// Takes a count of the body's 3D and gives it back: one on its way out is deleted a second time.
+		Banned{ "FindCollidableRef(", "", "MetBody::OwnerOf, under the world's lock" },
 	};
 
 	// Each banned call in a source text, as "line N: ...". What a comment says is no call.
@@ -48,6 +51,62 @@ namespace
 		}
 		return out;
 	}
+
+	// Where a source text meets a body of the physics world, or reads one it met, with no guard of the world's lock still in
+	// force there: "line N: ...". Another thread may take the body out and free it. a_text without its comments.
+	std::vector<std::string> OutsideTheLock(std::string_view a_text)
+	{
+		constexpr std::array     TOUCHES{ std::string_view{ "PickObject(" }, std::string_view{ "->LinearCast(" }, std::string_view{ "rootCollidable" }, std::string_view{ "met.met[" }, std::string_view{ "OwnerOf(*" } };
+		std::vector<std::string> out;
+		std::vector<int>         guards;  // the depth of braces each stands in
+		int                      depth = 0, line = 1;
+		for (std::size_t i = 0; i < a_text.size(); ++i) {
+			const auto rest = a_text.substr(i);
+			if (a_text[i] == '\n') {
+				++line;
+			} else if (a_text[i] == '{') {
+				++depth;
+			} else if (a_text[i] == '}') {
+				--depth;
+				while (!guards.empty() && guards.back() > depth) {
+					guards.pop_back();
+				}
+			} else if (rest.starts_with("BSReadLockGuard guard{") && rest.substr(0, rest.find(';')).contains("worldLock")) {
+				guards.push_back(depth);
+			}
+			for (const auto touch : TOUCHES) {
+				if (guards.empty() && rest.starts_with(touch)) {
+					out.push_back("line " + std::to_string(line) + ": " + std::string{ touch });
+				}
+			}
+		}
+		return out;
+	}
+}
+
+TEST("engine calls: a body met is read under the lock it was met under")
+{
+	CHECK(OutsideTheLock("void F() {\n{\nRE::BSReadLockGuard guard{ w->worldLock };\nw->PickObject(p);\no = OwnerOf(*p.rootCollidable);\n}\n}\n").empty());
+	CHECK((OutsideTheLock("void F() {\n{\nRE::BSReadLockGuard guard{ w->worldLock };\nx->LinearCast(b, i, c);\n}\no = OwnerOf(*met.met[i]);\n}\n") ==
+		  std::vector<std::string>{ "line 6: OwnerOf(*", "line 6: met.met[" }));
+	CHECK(OutsideTheLock("void F() {\nw->PickObject(p);\n}\n").size() == 1);
+	CHECK(OutsideTheLock("void F() {\nRE::BSReadLockGuard guard{ vm->otherLock };\nw->PickObject(p);\n}\n").size() == 1);  // another lock
+
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	// Every file that reads a body it met. A ray asked only how far it came (Pings) needs no lock.
+	std::vector<std::string> read;
+	for (const auto& [name, text] : SourceTree::Code(*root, "src")) {
+		if (!text.contains("rootCollidable") && !text.contains("->LinearCast(") && !text.contains("OwnerOf(*")) {
+			continue;
+		}
+		read.push_back(name);
+		for (const auto& found : OutsideTheLock(text)) {
+			CHECK(name + " " + found == "");
+		}
+	}
+	CHECK(std::ranges::find(read, "src/DevCommands.cpp") != read.end());
+	CHECK(std::ranges::find(read, "src/game/SafeSpots.cpp") != read.end());
 }
 
 TEST("engine calls: the ones that crashed a game are found in code, not in comments, each where it is wrong")

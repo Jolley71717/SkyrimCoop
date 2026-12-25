@@ -667,6 +667,28 @@ TEST("safe spot: what only crosses the step as it is kept shuts nothing, and is 
 	CHECK(found.spot->at.x < 0.0f);
 }
 
+TEST("safe spot: a move that was no walk is not swept, neither by the look on that frame nor by the place kept after it")
+{
+	int        asked = 0;
+	const auto sweep = [&](const Point&, const Point&, float) -> Met {
+		++asked;
+		return {};
+	};
+	SafeSpot::Way way;
+	way.Keep(HERE, { .at = { 0.0f, 0.0f, 0.0f }, .calm = true }, BODY, sweep);
+	CHECK(way.Passed(HERE, { 50.0f, 0.0f, 0.0f }, BODY, sweep));
+	CHECK(asked == 1);
+	const Point far{ 50.0f + SafeSpot::JUMP + 1.0f, 0.0f, 0.0f };
+	CHECK(!way.Passed(HERE, far, BODY, sweep));
+	CHECK(asked == 1);
+	CHECK(way.Due(HERE, far, true));
+	way.Keep(HERE, { .at = far, .calm = true }, BODY, sweep);
+	CHECK(asked == 1);
+	const auto found = Back(way, sweep, far);
+	CHECK(found.shut);  // no way back over it
+	CHECK(!found.spot.has_value());
+}
+
 TEST("safe spot: one thrown over a rail as they fell still has a way back, by the looks while they fly")
 {
 	// The rail stands across the straight line, its top at 90.

@@ -157,7 +157,8 @@ namespace SafeSpot
 
 		// A look with no place kept: where our player is between two of them. One who goes back and forth has the loop left out.
 		// a_body: the radius of our player's own. a_look(from, to, wide): what a ball of that radius meets along there now.
-		// True: the way is another now.
+		// True: the way is another now. Further than JUMP from the last look was no walk, and nothing is swept along it: the place
+		// kept next says so.
 		template <class Sweep>
 		bool Passed(const Place& a_place, const Point& a_at, float a_body, Sweep&& a_look)
 		{
@@ -169,6 +170,9 @@ namespace SafeSpot
 				const bool loop = same + 1 != looks.end();
 				looks.erase(same + 1, looks.end());
 				return loop;
+			}
+			if (Between(Last(), a_at) > JUMP) {
+				return false;
 			}
 			looks.push_back({ a_at, Wide(Last(), a_at, a_body, a_look) });
 			return true;

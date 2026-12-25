@@ -683,7 +683,7 @@ namespace Downed
 			kneelsTurnedAway);
 		const auto camera = RE::PlayerCamera::GetSingleton();
 		const auto controls = RE::ControlMap::GetSingleton();
-		out += std::format(" together={} moveLost={} offersSent={} inARow={} way={} view={} moves={}", c.together, c.moveLost, offersSent, starts.Row(), SafeSpots::Kept(),
+		out += std::format(" together={} moveLost={} offersSent={} inARow={} {} view={} moves={}", c.together, c.moveLost, offersSent, starts.Row(), SafeSpots::Describe(),
 			camera && camera->currentState ? static_cast<int>(camera->currentState->id) : -1, controls && controls->IsMovementControlsEnabled() ? 1 : 0);
 		// Our player's health now, and its most: a down read beside what took it (`damage ours`).
 		if (const auto values = player ? player->AsActorValueOwner() : nullptr) {
