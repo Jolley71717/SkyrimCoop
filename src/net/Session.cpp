@@ -67,6 +67,7 @@
 #include "game/SharedRolls.h"
 #include "game/Shots.h"
 #include "game/SkillXp.h"
+#include "game/Sneaking.h"
 #include "game/StandInPeace.h"
 #include "game/Bring.h"
 #include "game/Rest.h"
@@ -533,6 +534,7 @@ namespace Session
 			Downed::Started(playerId);
 			Rest::Started(playerId);
 			Reactions::Started(playerId);
+			Sneaking::Started(playerId);
 			Knocks::Started(playerId);
 			Party::Started();
 			SkillXp::Started(playerId, sessionRules);  // the host's rules for catch-up XP
@@ -582,6 +584,7 @@ namespace Session
 			Downed::Clear();  // friends' downs forgotten; ours goes on (its clock ends it)
 			Crime::Clear();
 			Reactions::Clear();
+			Sneaking::Clear();
 			Shots::Clear();   // our launches ended while the stand-ins and copies that shot them are still there
 			Riding::Clear();  // riders off their mounts before the stand-ins and copies go
 			Furniture::Clear();  // and sitters out of their furniture
@@ -1362,6 +1365,16 @@ namespace Session
 					Reactions::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kSneakSelf:
+				if (const auto msg = Protocol::DecodeSneakSelf(a_data)) {
+					Sneaking::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kSneakSeen:
+				if (const auto msg = Protocol::DecodeSneakSeen(a_data)) {
+					Sneaking::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kKnocks:
 				if (const auto msg = Protocol::DecodeKnocks(a_data); msg && msg->sender != playerId) {
 					Knocks::Heard(*msg);
@@ -1914,6 +1927,8 @@ namespace Session
 			PlayerHits::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Reactions::Frame");
 			Reactions::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Sneaking::Frame");  // after the NPCs that changed hands
+			Sneaking::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("HostRules::Frame");
 			HostRules::Frame();
 			GameThread::Stage("Downed::Frame");

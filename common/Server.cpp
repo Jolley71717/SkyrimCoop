@@ -103,6 +103,11 @@ namespace
 		// state, and the last of a burst is the one that counts.
 		std::optional<Protocol::PlayerLooks> looks;
 		std::optional<Protocol::BlowDamage>  blows;
+		// What the game's detection reads of the player (kSneakSelf), the newest, for whoever joins later. A game looks four
+		// times a second at most; past the budget the newest is owed, as the looks are.
+		std::optional<Protocol::SneakSelf> sneaks;
+		TokenBucket                        sneakBudget{ 8.0, 5.0 };
+		bool                               sneakOwed = false;
 		// Looks passed on: a burst of ten, then four a second (a game sends them when its player changes clothes, or
 		// what a hand holds: a sword for a bow, a spell for a torch). Past it, the newest are kept and owed: passed on from
 		// the server's loop once the budget has room.
@@ -377,6 +382,9 @@ namespace
 		// NPC once, a block makes one recoil; a fight with a few NPCs sends a few a second). Past it one is dropped, never
 		// kept: the moment is over by the time a budget would let it go.
 		TokenBucket reactionBudget{ 32.0, 16.0 };
+		// How far NPCs a game runs have noticed sneaking friends (kSneakSeen), each NPC: a crowd of 60 looked at four times a
+		// second, and as many again. Past it dropped: a word is said again within SneakRules::SAY_AGAIN.
+		TokenBucket sneakSeenBudget{ 512.0, 512.0 };
 		bool        toldReactionsDropped = false;
 		bool        toldAnswersDropped = false;  // hit answers for NPCs it does not run (kNpcHitAnswers): said once
 		// Knockdowns passed on (kKnocks): a burst of 64, then 32 a second of downs and asks (an explosion throws a crowd at
@@ -1239,6 +1247,9 @@ void Server::Run()
 				}
 				if (peer.blows) {
 					send(a_key, Protocol::Encode(*peer.blows), true);
+				}
+				if (peer.sneaks) {
+					send(a_key, Protocol::Encode(*peer.sneaks), true);
 				}
 				if (peer.face) {
 					send(a_key, Protocol::Encode(Protocol::RemoteFace{ peer.playerId, *peer.face }), true);
@@ -2794,6 +2805,8 @@ void Server::Run()
 						a_peer.status.reset();
 						a_peer.downed.reset();
 						a_peer.blows.reset();
+						a_peer.sneaks.reset();
+						a_peer.sneakOwed = false;
 						a_peer.hovers = false;
 						a_peer.waypoint = {};
 						a_peer.pingPassed = false;
@@ -3143,6 +3156,31 @@ void Server::Run()
 					if (const auto to = peerOf(runner)) {
 						send(*to, Protocol::Encode(reactions), true);
 					}
+				}
+			}
+			break;
+		case MT::kSneakSelf:
+			// To the others, the player named, and kept for whoever joins later.
+			if (auto msg = Protocol::DecodeSneakSelf(a_data)) {
+				msg->player = a_peer.playerId;
+				a_peer.sneaks = *msg;
+				a_peer.sneakOwed = !a_peer.sneakBudget.Take(Clock::now());
+				if (!a_peer.sneakOwed) {
+					broadcast(Protocol::Encode(*msg), true, &a_key);
+				}
+			}
+			break;
+		case MT::kSneakSeen:
+			// Only an NPC's runner knows what it has noticed, by the server's own book; to the one who sneaks alone.
+			if (auto msg = Protocol::DecodeSneakSeen(a_data); msg && msg->player != a_peer.playerId) {
+				const auto to = peerOf(msg->player);
+				const auto now = Clock::now();
+				std::erase_if(msg->npcs, [&](const Protocol::SneakSight& a_npc) {
+					return npcs.Owner(a_npc.key) != a_peer.playerId || fates.IsDead(a_npc.key) || !a_peer.sneakSeenBudget.Take(now);
+				});
+				if (to && !msg->npcs.empty()) {
+					msg->player = a_peer.playerId;
+					send(*to, Protocol::Encode(*msg), true);
 				}
 			}
 			break;
@@ -4348,6 +4386,10 @@ void Server::Run()
 			}
 			while (peer.joined && !peer.modLooksOut.Empty() && peer.modLookPace.Take(now)) {
 				send(key, Protocol::Encode(*peer.modLooksOut.Next()), true);
+			}
+			if (peer.joined && peer.sneakOwed && peer.sneaks && peer.sneakBudget.Take(now)) {
+				peer.sneakOwed = false;
+				broadcast(Protocol::Encode(*peer.sneaks), true, &key);
 			}
 			if (peer.joined && peer.statusOwed && peer.status && peer.statusBudget.Take(now)) {
 				peer.statusOwed = false;

@@ -151,6 +151,10 @@
 //                          difficulty 0 to 5), as the host's game says them: the server takes them from its host alone
 //                          (SkyrimCoopServer --host-identity HEX, the bot's --identity the same)
 //   blows RIGHT LEFT       what its blows do with each hand (BlowDamage), as a game says it with friendly fire on
+//   sneakself SKILL NOISE WEIGHT LIGHT [moving|running] [unseen]   how its character sneaks, as the game's detection
+//                          reads it (SneakSelf); neither moving nor running: standing still, whatever its path; unseen: invisible
+//   seen HEX ID LEVEL|off  that NPC, which the bot runs, has noticed that player so far (SneakSeen: -100 to 100, above 0
+//                          noticed), said again every 2 s, as a game does, until off
 //   allies on|off          its spawns follow it, as summons do (Allies, again every 5 s)
 //   level N [opening]      its character is level N (PlayerStatus: catch-up XP; not said until then); opening: still in Helgen
 //   earnxp XP              its use of combat skills earned that much skill XP (SkillShare: shared when the host shares it)
@@ -295,6 +299,8 @@ namespace BotScript
 		kRules,
 		kDuel,
 		kBlows,
+		kSneakSelf,
+		kSeen,
 		kAllies,
 		kLevel,
 		kEarnXp,
@@ -338,7 +344,7 @@ namespace BotScript
 		std::uint32_t      ammo = 0;    // shoot; drop: the enchantment's charge; rolled: the pick
 		std::uint32_t      count = 1;   // take, put, drop, shoot; queststage, questgift: the stage (questgift: item, ammo the reference, player who gave it); rules: the seconds; level, rolllevel: the level; rolled: the life
 		std::uint8_t       index = 0;   // hitplayer, healplayer: its effect; trap: its kind (Protocol::TrapKind); rules: the difficulty
-		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state; questgift: Protocol::QuestGift's; restanswer, restall: Protocol::RestWord; restself: Protocol::RestBlock
+		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; sneakself: Protocol::SneakSelf's; trap: its phase; down: Protocol::Downed::state; questgift: Protocol::QuestGift's; restanswer, restall: Protocol::RestWord; restself: Protocol::RestBlock
 		std::vector<Protocol::LentItem> lent;  // use; wear: what it puts on
 		std::uint32_t      lacks = 0;   // wear: the slots of pieces from a mod no game here has, a bit each from slot 30
 		std::vector<Protocol::AliasFill> fills;  // queststart, questrun
@@ -1078,6 +1084,36 @@ namespace BotScript
 			if (n != 2 || !Float(a_words[1], a.value) || !Float(a_words[2], a.way) || !sound(a.value) || !sound(a.way)) {
 				return bad("blows RIGHT LEFT");
 			}
+		} else if (verb == "sneakself") {
+			a.verb = Verb::kSneakSelf;
+			Point      p;
+			const auto sound = [](float a_v) { return a_v >= -Protocol::SneakSelf::MOST && a_v <= Protocol::SneakSelf::MOST; };
+			if (n < 4 || n > 6 || !Float(a_words[1], a.value) || !Float(a_words[2], p.x) || !Float(a_words[3], p.y) || !Float(a_words[4], p.z) || !sound(a.value) ||
+				!sound(p.x) || !sound(p.y) || !sound(p.z)) {
+				return bad("sneakself SKILL NOISE WEIGHT LIGHT [moving|running] [unseen]");
+			}
+			a.points = { p };
+			auto next = std::size_t{ 5 };
+			if (next <= n && (a_words[next] == "moving" || a_words[next] == "running")) {
+				a.flags = Protocol::SneakSelf::kMoving | (a_words[next] == "running" ? Protocol::SneakSelf::kRunning : 0);
+				++next;
+			}
+			if (next <= n && a_words[next] == "unseen") {
+				a.flags |= Protocol::SneakSelf::kUnseen;
+				++next;
+			}
+			if (next <= n) {
+				return bad("sneakself SKILL NOISE WEIGHT LIGHT [moving|running] [unseen]");
+			}
+		} else if (verb == "seen") {
+			a.verb = Verb::kSeen;
+			float player = 0.0f;
+			a.on = n == 3 && a_words[3] != "off";
+			if (n != 3 || !Hex(a_words[1], a.ref) || !Float(a_words[2], player) || player < 1.0f || player != std::floor(player) || player > 255.0f ||
+				(a.on && (!Float(a_words[3], a.value) || a.value != std::floor(a.value) || std::fabs(a.value) > Protocol::MAX_SNEAK_LEVEL))) {
+				return bad("seen HEX ID LEVEL|off (-100 to 100)");
+			}
+			a.player = static_cast<std::uint32_t>(player);
 		} else if (verb == "allies") {
 			a.verb = Verb::kAllies;
 			const auto on = n == 1 ? OnOff(a_words[1]) : std::nullopt;

@@ -265,12 +265,15 @@ namespace Protocol
 	//    whose each is (kFollowerOwners); a follower's death says so (kDeathFollower), so nothing their body holds is shared.
 	// 49: a player whose world stands still (kStatusInMenu: a menu that pauses the game): their name says so, and no NPC is
 	//    let go of for them (docs/DESIGN.md, "NPCs").
-	// 50: who may use a house's chests (docs/DESIGN.md "A house's chests"; message types 240-242): each game says which houses
+	// 50: sneaking as two (docs/DESIGN.md "Sneaking as two"; message types 113 and 114): what the game's detection reads of a
+	//    player beyond their crouch, whether they move and run with it (kSneakSelf), for the games that run the NPCs near them, and how far an NPC has noticed
+	//    a sneaking player, from its runner to that player's game alone (kSneakSeen).
+	// 51: who may use a house's chests (docs/DESIGN.md "A house's chests"; message types 240-242): each game says which houses
 	//    its player owns and whom they let in (kHouses), the server tells each game which are closed to its player
 	//    (kHouseRights), and the host changes the session's default as it plays (kHouseDefault). A move of loot says the house
 	//    its chest is in, and whether it undoes one of before a load (LootEntry::house, undo); one at a chest closed to its
 	//    player is not taken (kClosed).
-	inline constexpr std::uint16_t VERSION = 50;
+	inline constexpr std::uint16_t VERSION = 51;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -443,6 +446,9 @@ namespace Protocol
 		kBring = 109,             // reliable: an ask (to all the others) to come to the asker, or a friend's answer (to the asker alone); the server names the sender
 		kSkillShare = 110,        // both ways, reliable: what our player's use of combat skills earned (when the host shares it); the server names the player
 		kModLook = 111,           // both ways, reliable: a part of what looks mods add to our player (ModLooks.h); the server names the player
+		// Protocol 51.
+		kSneakSelf = 113,         // both ways, reliable: what the game's detection reads of a player; the server names the player
+		kSneakSeen = 114,         // runner -> server -> the sneaking player's game alone, reliable: how far NPCs have noticed them; the server names the runner
 		kMyLevel = 120,           // client -> server, reliable: our player's level, when it changes, and whether our game rolls the session's way
 		kSessionLevel = 121,      // server -> client, reliable: the level the session rolls its levelled NPCs at, and whose it is (at the welcome, then each change)
 		kZoneLevels = 122,        // client -> server, reliable: encounter zones' levels first met here, or locked in the host's save; server -> client: the session's
@@ -664,6 +670,30 @@ namespace Protocol
 		float         left = 0;
 
 		bool operator==(const BlowDamage&) const = default;
+	};
+
+	// What the game's detection reads of a player beyond where they are and whether they sneak (+41CD90, ID 26365), as their
+	// own game has it, perks reckoned in (kSneakSelf; src/game/SneakRules.h). Said when it changes.
+	struct SneakSelf
+	{
+		static constexpr float        MOST = 100000.0f;
+		static constexpr std::uint8_t kUnseen = 1 << 0;     // invisible
+		static constexpr std::uint8_t kLightFoot = 1 << 1;  // a perk has their running not heard
+		static constexpr std::uint8_t kMoving = 1 << 2;     // on the move, as their own game's detection has it
+		static constexpr std::uint8_t kRunning = 1 << 3;    // ... and as fast as a run
+		static constexpr std::uint8_t kKinds = kUnseen | kLightFoot | kMoving | kRunning;
+
+		std::uint32_t player = 0;       // the server's to set
+		float         skill = 0;        // the sneak skill, as the game counts a player's
+		float         noise = 1;        // how loud their movement is (Muffle: less)
+		float         weight = 0;       // what they wear and hold weighs
+		float         light = 0;        // how lit they are
+		float         lightTimes = 1;   // perks on the light: times this ...
+		float         lightPlus = 0;    // ... and this more
+		float         moving = 1;       // perks on being seen moving: times this
+		std::uint8_t  flags = 0;
+
+		bool operator==(const SneakSelf&) const = default;
 	};
 
 	// What a player says of a duel (kDuel). player: whom they ask (kAsk), or whose question they answer (kYes, kNo); 0 for
@@ -1623,7 +1653,7 @@ namespace Protocol
 		// Whom the items were stolen from (an NPC's or a faction's form ID, in the session's numbering), 0: nobody, or someone
 		// the other side lacks (protocol 49). A take's: the stack taken was marked so, and the others take that one.
 		std::uint32_t stolenFrom = 0;
-		// The house whose chest the holder is (protocol 50), 0: none, or the sender doesn't know one.
+		// The house whose chest the holder is (protocol 51), 0: none, or the sender doesn't know one.
 		std::uint32_t house = 0;
 		// It tells the others that a load undid a move of before (Ledger::TakeBack): no hand of a player's made it. What was
 		// taken from a chest goes back into it, closed to that player by now or not.
@@ -2173,6 +2203,25 @@ namespace Protocol
 		std::uint32_t            player = 0;
 		std::vector<NpcReaction> reactions;
 		bool operator==(const NpcReactions&) const = default;
+	};
+
+	// How far NPCs a game runs have noticed a sneaking player (kSneakSeen): the game's detection level, above 0 noticed.
+	// player: to the server, the one who sneaks; from it, the runner.
+	inline constexpr std::size_t MAX_SNEAK_SEEN = 32;
+	inline constexpr int         MAX_SNEAK_LEVEL = 100;  // either way: the game's own go further, and mean no more
+
+	struct SneakSight
+	{
+		NpcKey      key;
+		std::int8_t level = 0;
+		bool operator==(const SneakSight&) const = default;
+	};
+
+	struct SneakSeen
+	{
+		std::uint32_t           player = 0;
+		std::vector<SneakSight> npcs;
+		bool operator==(const SneakSeen&) const = default;
 	};
 
 	enum class HitVerdict : std::uint8_t
@@ -5919,6 +5968,77 @@ namespace Protocol
 				return std::nullopt;
 			}
 			msg.hits.push_back(hit);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const SneakSelf& a_msg)
+	{
+		Writer w{ MessageType::kSneakSelf };
+		w.U32(a_msg.player);
+		for (const auto v : { a_msg.skill, a_msg.noise, a_msg.weight, a_msg.light, a_msg.lightTimes, a_msg.lightPlus, a_msg.moving }) {
+			w.F32(v);
+		}
+		w.U8(a_msg.flags);
+		return w.Data();
+	}
+
+	// None for a number that is none or past MOST, a flag this version does not know, or a byte too many or few.
+	inline std::optional<SneakSelf> DecodeSneakSelf(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		SneakSelf msg;
+		msg.player = r.U32();
+		for (const auto v : { &msg.skill, &msg.noise, &msg.weight, &msg.light, &msg.lightTimes, &msg.lightPlus, &msg.moving }) {
+			*v = r.F32();
+			if (!(*v >= -SneakSelf::MOST && *v <= SneakSelf::MOST)) {
+				return std::nullopt;
+			}
+		}
+		msg.flags = r.U8();
+		if (!r.AtEnd() || (msg.flags & ~SneakSelf::kKinds) != 0) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const SneakSeen& a_msg)
+	{
+		Writer     w{ MessageType::kSneakSeen };
+		const auto count = (std::min)(a_msg.npcs.size(), MAX_SNEAK_SEEN);
+		w.U32(a_msg.player);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			WriteKey(w, a_msg.npcs[i].key);
+			w.U8(static_cast<std::uint8_t>(a_msg.npcs[i].level + MAX_SNEAK_LEVEL));
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_SNEAK_SEEN, an NPC of id 0, a level past MAX_SNEAK_LEVEL, or a byte too many. An empty list
+	// reads (the translation may leave every NPC out).
+	inline std::optional<SneakSeen> DecodeSneakSeen(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		SneakSeen msg;
+		msg.player = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_SNEAK_SEEN) {
+			return std::nullopt;
+		}
+		msg.npcs.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			const auto key = ReadKey(r);
+			const int  level = r.U8() - MAX_SNEAK_LEVEL;
+			if (!r.Ok() || key.id == 0 || level > MAX_SNEAK_LEVEL) {
+				return std::nullopt;
+			}
+			msg.npcs.push_back({ key, static_cast<std::int8_t>(level) });
 		}
 		if (!r.AtEnd()) {
 			return std::nullopt;
