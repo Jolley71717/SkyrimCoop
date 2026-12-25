@@ -18,6 +18,7 @@
 #include "DragonBook.h"
 #include "MindBook.h"
 #include "ModLooks.h"
+#include "DeathAge.h"
 #include "NpcBook.h"
 #include "NpcFates.h"
 #include "NpcUps.h"
@@ -583,6 +584,7 @@ void Server::Run()
 	bool     giftsFullSaid = false;
 	// The session's clock: the clock owner's last report, kept for whoever joins (a new session starts with none).
 	std::optional<Protocol::ClockState> sessionClock;
+	DeathAge::SessionDays               sessionDays;  // what the deaths' ages are counted by, whoever keeps the clock
 	// Who asks for hours to pass, who agreed, and whose game moves the clock by them (common/RestBook.h).
 	RestBook rests;
 	// Who runs each NPC (common/NpcBook.h), and the last gear each runner reported of its NPCs, for whoever joins after.
@@ -780,6 +782,14 @@ void Server::Run()
 				continue;
 			}
 			++back;
+			// A body of the last life that a spell has up is one in its caster's world alone from now: everywhere else it is down.
+			if (const auto caster = ups.Whose(key); caster != 0) {
+				const auto to = peerOf(caster);
+				sendDowns({ key }, caster, Protocol::UpEnd::kLeft, to ? &*to : nullptr);
+				if (to && caster != a_player) {
+					send(*to, Protocol::Encode(Protocol::NpcUp{ .player = a_player, .key = key, .what = Protocol::UpWhat::kLives }), true);
+				}
+			}
 			endLife(key, ridesEnded, sitsEnded, racesEnded);
 			const auto owner = npcs.Owner(key);
 			if (owner != 0 && owner != a_player && npcs.Claim(owner, { key, Protocol::ClaimWhy::kRelease }, a_now) == NpcBook::Outcome::kReleased) {
@@ -829,6 +839,11 @@ void Server::Run()
 			send(a_to, Protocol::Encode(msg), true);
 		}
 	};
+	// The life a levelled NPC is in (0: any other).
+	const auto lifeOf = [&](const Protocol::NpcKey& a_npc) {
+		const auto* roll = a_npc.IsSpawn() ? nullptr : rolls.Of(a_npc.id);
+		return roll ? roll->life : 0u;
+	};
 	const auto deadBodies = [&]() { return bodies.All([&](const Protocol::NpcKey& a_npc) { return fates.IsDead(a_npc); }); };
 	// A game's bodies within its budget: only from the NPC's runner (or anyone's while nobody runs it, or the game that said
 	// its fall, for its rest) and while the session has it dead, to the others with the sender named; a rest kept.
@@ -836,7 +851,7 @@ void Server::Run()
 		std::erase_if(a_bodies, [&](const Protocol::Body& a_body) {
 			const auto owner = npcs.Owner(a_body.key);
 			const bool mayTell = owner == 0 || owner == a_peer.playerId || (a_body.kind == Protocol::BodyKind::kRest && bodies.FellBy(a_body.key, a_peer.playerId));
-			return bodies.Take(a_peer.playerId, a_body, mayTell, fates.IsDead(a_body.key), a_now) != BodyBook::Verdict::kPass;
+			return bodies.Take(a_peer.playerId, a_body, mayTell, fates.IsDead(a_body.key), a_now, lifeOf(a_body.key)) != BodyBook::Verdict::kPass;
 		});
 		for (std::size_t first = 0; first < a_bodies.size(); first += Protocol::MAX_BODIES) {
 			Protocol::Bodies msg{ .sender = a_peer.playerId };
@@ -1184,6 +1199,7 @@ void Server::Run()
 		printsFullSaid = false;
 		coopRules.clear();     // and how they are judged
 		sessionClock.reset();  // its clock was another world's
+		sessionDays.Clear();
 		dragonWait = {};       // as was its wait for a dragon
 		minds.Clear();         // and what was on its NPCs' minds
 		dragons = {};          // and its dragon attacks
@@ -1327,7 +1343,7 @@ void Server::Run()
 		if (auto said = fates.Healths(); !said.empty()) {
 			send(a_key, Protocol::Encode(Protocol::NpcHealths{ .npcs = std::move(said) }), true);
 		}
-		if (auto dead = fates.Dead(); !dead.empty()) {
+		if (auto dead = fates.Dead(sessionDays.Now()); !dead.empty()) {
 			send(a_key, Protocol::Encode(Protocol::NpcDeaths{ .full = true, .deaths = std::move(dead) }), true);
 		}
 		// Of those dead, the ones a spell has up: to one that said so already (it was apart); a joiner's game asks (kReads).
@@ -2436,6 +2452,7 @@ void Server::Run()
 				}
 				said->playerId = a_peer.playerId;
 				sessionClock = *said;
+				sessionDays.Heard(said->playerId, said->daysPassed);
 				dragonWait.Clock(said->playerId, said->daysPassed);
 				if (a_peer.clockBudget.Take(Clock::now())) {
 					a_peer.clockOwed = false;
@@ -3216,21 +3233,24 @@ void Server::Run()
 			if (auto msg = Protocol::DecodeNpcDeaths(a_data); msg && !msg->full) {
 				const auto                  now = Clock::now();
 				Protocol::NpcDeaths         late;
-				const auto                  lifeOf = [&](const Protocol::NpcKey& a_npc) {
-					const auto* roll = a_npc.IsSpawn() ? nullptr : rolls.Of(a_npc.id);
-					return roll ? roll->life : 0u;
-				};
+				const auto                  day = sessionDays.Now();
+				const bool                  host = hostId != 0 && a_peer.playerId == hostId;
 				std::vector<Protocol::Roll> over;  // levelled ones: their rolls marked dead, so their next is another life
 				for (auto& death : msg->deaths) {
 					const bool follower = !death.key.IsSpawn() && followers.Owner(death.key.id) != 0;
 					death.flags = static_cast<std::uint8_t>((death.flags & ~Protocol::kDeathFollower) | (follower ? Protocol::kDeathFollower : 0));
 					death.life = (std::min)(death.life, lifeOf(death.key));  // no life the session has not heard begin
+					death.ago = host ? death.ago : 0;  // the host's world is the session's; any other death is as old as the session's word of it
 				}
 				std::erase_if(msg->deaths, [&](const Protocol::NpcDeath& a_death) {
 					if (ups.Has(a_death.key)) {
 						return true;  // it died before it was raised: its fall is no death
 					}
-					const auto taken = fates.Died(a_peer.playerId, npcs.Owner(a_death.key), a_death, now, lifeOf(a_death.key));
+					const auto died = day ? std::optional{ *day - a_death.ago / 24.0 } : std::nullopt;
+					if (a_death.ago != 0 && died && fates.DiedBefore(a_death, *died)) {
+						return true;  // the host's save had that body before a friend's game said the death
+					}
+					const auto taken = fates.Died(a_peer.playerId, npcs.Owner(a_death.key), a_death, now, lifeOf(a_death.key), died);
 					if (taken == NpcFates::Death::kLate) {
 						late.deaths.push_back(a_death);
 					}
@@ -3333,7 +3353,19 @@ void Server::Run()
 				std::vector<Protocol::Roll> fresh;
 				std::vector<Protocol::Roll> answers;
 				std::size_t                 others = 0;  // of the answers, those that tell it of another
+				Protocol::NpcDeaths         stand{ .full = true };
+				const auto                  day = sessionDays.Of(a_peer.playerId, msg->day);
 				for (const auto& roll : msg->rolls) {
+					// A next life ends a death only once it is as old as the engine's wait (DeathAge.h). A younger one stands: nobody hears
+					// of that life, and the game that rolled it hears which one the session has, and that it is dead.
+					if (const auto* was = rolls.Of(roll.ref); was && (was->flags & Protocol::kRollDead) != 0 && roll.life == was->life + 1 &&
+						!fates.MayEnd({ roll.ref, 0 }, roll.life, day, roll.wait)) {
+						answers.push_back(*was);
+						if (const auto death = fates.DeathOf({ roll.ref, 0 }, day)) {
+							stand.deaths.push_back(*death);
+						}
+						continue;
+					}
 					switch (rolls.Take(roll, hostId != 0 && a_peer.playerId == hostId, now)) {
 					case RollBook::Taken::kReplaced:
 						answers.push_back(*rolls.Of(roll.ref));  // its sender may have heard the one it replaces, and holds that
@@ -3364,6 +3396,10 @@ void Server::Run()
 				}
 				for (const auto& packet : Protocol::RollBatches(answers, MT::kSessionRolls)) {
 					send(a_key, packet, true);
+				}
+				if (!stand.deaths.empty()) {
+					log(std::format("server: {} levelled NPC(s) came back with their cell in player {}'s game, and died too lately in the session: they stay dead", stand.deaths.size(), a_peer.playerId));
+					send(a_key, Protocol::Encode(stand), true);
 				}
 			}
 			break;
@@ -3589,6 +3625,13 @@ void Server::Run()
 				if (npcsChanged.contains(msg->key)) {
 					break;
 				}
+				msg->life = msg->key.IsSpawn() ? 0 : msg->life;
+				if (msg->life < lifeOf(msg->key)) {
+					// The body of a life that is over, whatever became of the next one: up in its caster's world alone.
+					send(a_key, Protocol::Encode(Protocol::NpcUp{ .player = was, .key = msg->key, .what = What::kLives }), true);
+					break;
+				}
+				msg->life = lifeOf(msg->key);
 				switch (ups.Up(a_peer.playerId, *msg, was, fates.IsDead(msg->key))) {
 				case NpcUps::Took::kUp:
 					if (was != a_peer.playerId) {

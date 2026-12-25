@@ -275,6 +275,7 @@ namespace NpcSync
 			CopyHealth::Reporter reporter;
 			bool                 said = false;
 			bool                 alone = false;  // it lives in another game: up in our world only, no word of it goes out
+			std::uint32_t        life = 0;       // whose body it is (Roll::life)
 		};
 		std::map<Key, OurUp> ourUps;    // up by our player's spell, or one of an NPC we run
 		std::set<Key>        wereUp;    // those of this world, fallen since too: no fall of theirs is a death to say
@@ -300,6 +301,7 @@ namespace NpcSync
 		constexpr std::size_t          MAX_STOOD_IDS = 512;
 		PeaceRules::IdSet<MAX_STOOD_IDS> stoodIds;  // ... for the hooks on any thread (NoteStood)
 		std::vector<Key>                 deathsSaid;      // said since Bodies last took them (TakeDeathsSaid)
+		std::vector<Protocol::NpcDeath>  diedBefore;      // hosting: deaths heard of whom our save had dead already, and since when (not sent yet)
 		auto&                            deadHere = theDead.here;     // the session's dead killed here, since the world loaded
 		NpcRules::StoppedClock           stoppedClock;    // how long a menu has had our world stand still
 		std::mutex                       raiseLock;
@@ -437,6 +439,16 @@ namespace NpcSync
 		{
 			const auto state = a_actor->AsActorState();
 			return state && state->GetLifeState() == RE::ACTOR_LIFE_STATE::kReanimate;
+		}
+
+		// Game hours since the engine killed it, by its own note (whole hours; written by the kill, +6AAFA5, read by GetTimeDead,
+		// +3387C0); 0: a moment ago, or it does not say.
+		std::uint32_t DeadFor(RE::Actor* a_actor)
+		{
+			const auto process = a_actor->GetActorRuntimeData().currentProcess;
+			const auto calendar = RE::Calendar::GetSingleton();
+			const auto hours = process && calendar && process->deathTime > 0.0f ? std::floor(calendar->GetDaysPassed() * 24.0f) - process->deathTime : 0.0f;
+			return hours > 0.0f && hours < 1.0e9f ? static_cast<std::uint32_t>(hours) : 0;
 		}
 
 		std::uint32_t LifeOf(RE::Actor* a_actor)
@@ -2177,6 +2189,7 @@ namespace NpcSync
 					sessionDead.erase(key);
 					ourDeaths.erase(key);
 					deadHere.Forget(npc.id);
+					SharedRolls::Lives(key.id);
 					health.erase(key);  // a copy's runner's death kills it here no more
 					npc.deathSent = false;
 					npc.reporter.Reset();
@@ -2647,11 +2660,13 @@ namespace NpcSync
 				if (by != NpcRules::Commander::kOurPlayer && by != NpcRules::Commander::kOurNpc) {
 					continue;
 				}
-				ourUps[key] = { .handle = npc.handle, .id = npc.id };
+				const auto life = key.IsSpawn() ? 0 : SharedRolls::LifeHere(npc.id, true);
+				const bool old = !key.IsSpawn() && life < SharedRolls::SessionLife(npc.id);  // its cell brought it back elsewhere since
+				ourUps[key] = { .handle = npc.handle, .id = npc.id, .alone = old, .life = life };
 				logs::info("NPCs: {} is up here by a spell of {}{}", KeyText(key), by == NpcRules::Commander::kOurPlayer ? "our player's" : "an NPC's we run",
 					upsPassed ? "" : " (this session's server passes no such word on)");
 				wereUp.insert(key);
-				if (theirUps.contains(key)) {
+				if (!old && theirUps.contains(key)) {
 					taken.push_back(key);
 				}
 			}
@@ -2681,7 +2696,7 @@ namespace NpcSync
 					const auto share = CopyHealth::LivingShare(CopyHealth::ShareOf(HealthOf(actor.get()), max));
 					if (up.reporter.Due(share, hitApplied.contains(it->first), a_now)) {
 						up.reporter.Sent(share, a_now);
-						a_send(Protocol::Encode(Protocol::NpcUp{ .key = it->first, .what = What::kUp, .share = share }), true);
+						a_send(Protocol::Encode(Protocol::NpcUp{ .key = it->first, .what = What::kUp, .share = share, .life = up.life }), true);
 						if (!std::exchange(up.said, true)) {
 							logs::info("NPCs: {} is up by a spell here: said to the session", KeyText(it->first));
 						}
@@ -3837,6 +3852,12 @@ namespace NpcSync
 			}
 			answersOwed.answers.clear();
 
+			for (std::size_t first = 0; first < diedBefore.size(); first += Protocol::MAX_NPC_HEALTHS) {
+				const auto end = (std::min)(diedBefore.size(), first + Protocol::MAX_NPC_HEALTHS);
+				a_send(Protocol::Encode(Protocol::NpcDeaths{ .deaths = { diedBefore.begin() + static_cast<std::ptrdiff_t>(first), diedBefore.begin() + static_cast<std::ptrdiff_t>(end) } }), true);
+			}
+			diedBefore.clear();
+
 			Protocol::NpcHealths healths;
 			Protocol::NpcDeaths  deaths;
 			const auto           flush = [&] {
@@ -3896,8 +3917,12 @@ namespace NpcSync
 						const bool follower = !key.IsSpawn() && Followers::IsFollower(key.id);
 						const Protocol::NpcDeath death{ .key = key, .killer = KillerOf(actor.get(), npc, a_now),
 							.flags = static_cast<std::uint8_t>((killMove ? Protocol::kDeathKillMove : 0) | (follower ? Protocol::kDeathFollower : 0)),
-							.life = key.IsSpawn() ? 0 : npc.life ? *npc.life : SharedRolls::LifeHere(key.id, true) };
+							.life = key.IsSpawn() ? 0 : npc.life ? *npc.life : SharedRolls::LifeHere(key.id, true),
+							.ago = key.IsSpawn() || ourId != hostId ? 0 : DeadFor(actor.get()) };
 						deaths.deaths.push_back(death);
+						if (!key.IsSpawn()) {
+							SharedRolls::Died(key.id, death.life, death.ago, true);
+						}
 						sessionDead[key] = death;
 						ourDeaths.insert(key);
 						if (deathsSaid.size() < 256) {
@@ -3923,6 +3948,9 @@ namespace NpcSync
 					npc.reporter.Reset();
 					sessionDead.erase(key);
 					ourDeaths.erase(key);
+					if (!key.IsSpawn()) {
+						SharedRolls::Lives(key.id);
+					}
 				}
 				const auto max = actor->GetActorValueMax(RE::ActorValue::kHealth);
 				// A living NPC's share is never said as 0 (that is a death): one down at none (an essential one) is at least this.
@@ -4442,6 +4470,7 @@ namespace NpcSync
 		answersOwed.answers.clear();
 		hitApplied.clear();
 		theDead.Clear();
+		diedBefore.clear();
 		deathsSaid.clear();
 		std::scoped_lock r{ raiseLock };
 		raises.Clear();
@@ -4792,6 +4821,9 @@ namespace NpcSync
 			}
 			sessionDead.erase(npc.key);
 			ourDeaths.erase(npc.key);
+			if (!npc.key.IsSpawn()) {
+				SharedRolls::Lives(npc.key.id);
+			}
 		}
 	}
 
@@ -4804,6 +4836,18 @@ namespace NpcSync
 			++counts.deathsIn;
 			if (!theDead.Word(death, ourId, death.key.IsSpawn() ? 0 : SharedRolls::SessionLife(death.key.id))) {
 				continue;  // of a life that is over; or a spawn of our own: this game said it, and what lives here under its id by now is another one
+			}
+			if (!death.key.IsSpawn()) {
+				// Our save is the session's world: one it had dead before a friend's game said so has been dead since then.
+				auto older = death;
+				if (const auto own = ourId == hostId ? RE::TESForm::LookupByID<RE::Actor>(death.key.id) : nullptr;
+					own && own->IsDead() && SharedRolls::LifeHere(death.key.id, true) == death.life) {
+					older.ago = DeadFor(own);
+				}
+				if (older.ago > death.ago) {
+					diedBefore.push_back(older);
+				}
+				SharedRolls::Died(death.key.id, death.life, (std::max)(older.ago, death.ago), false);
 			}
 			// A copy here dies with it (CopyHealth::Copy::Look); one we run and have alive is killed as SendClaims finds it
 			// (our game ran it after its death was said: a hand-over on its way).
@@ -4826,6 +4870,18 @@ namespace NpcSync
 			const Key key{ one.ref, 0 };
 			if (one.here) {
 				LootSync::NextLife(one.ref);
+				wereUp.erase(key);  // the old one's fall was no death to say; the new one's is
+			}
+			// A body of the old one that a spell has up: a friend's lies again here, ours is up in our world alone.
+			// (The actor here that showed the friend's, when our cell has just brought it back, is the new one: not laid down.)
+			if (const auto it = stood.find(key); one.here && it != stood.end() && it->second.id == one.ref) {
+				stood.erase(it);
+				KeepBodiesUnseen();
+			}
+			FriendsFell(key);
+			if (const auto up = ourUps.find(key); up != ourUps.end()) {
+				up->second.alone = true;
+				up->second.said = false;
 			}
 			if (!theDead.NextLife(key, one.life)) {
 				continue;
@@ -4838,9 +4894,19 @@ namespace NpcSync
 			HeldDeadKey(key);
 			Minds::SpawnGone(key);
 			Bodies::NextLife(key);
+			{
+				// A copy we placed for it is the old one's, dead or owed as a body: it goes (not from under our player's open menu), and
+				// the new one gets its own. A body of our own stays where it lies.
+				std::scoped_lock l{ copyLock };
+				if (const auto it = copies.find(key); it != copies.end()) {
+					it->second.replace = it->second.spawned;
+					it->second.NoBody();
+					it->second.buffer.Clear();
+				}
+			}
 			// Its body here, if it lies here still, is said by nobody again: that death was said, and is over.
 			if (const auto it = loaded.find(key); it != loaded.end()) {
-				if (const auto actor = it->second.handle.get(); actor && actor->IsDead()) {
+				if (const auto actor = it->second.handle.get(); actor && (actor->IsDead() || Reanimated(actor.get()))) {
 					it->second.aliveUnrun = false;
 					it->second.deathOwed = false;
 				}
@@ -4860,10 +4926,12 @@ namespace NpcSync
 			upsPassed = true;
 			break;
 		case What::kUp:
-			if (a_msg.player == ourId || a_msg.player == 0) {
+			if (a_msg.player == ourId || a_msg.player == 0 || (!a_msg.key.IsSpawn() && a_msg.life < SharedRolls::SessionLife(a_msg.key.id))) {
 				break;
 			}
-			GiveUpOurs(a_msg.key);
+			if (const auto up = ourUps.find(a_msg.key); up != ourUps.end() && up->second.life == a_msg.life) {
+				GiveUpOurs(a_msg.key);  // (one of an older life is another body: it stays up in our world)
+			}
 			if (theirUps.size() < Protocol::MAX_NPCS || theirUps.contains(a_msg.key)) {
 				theirUps[a_msg.key].player = a_msg.player;
 				if (health.size() < Protocol::MAX_NPCS || health.contains(a_msg.key)) {

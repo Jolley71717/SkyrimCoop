@@ -49,6 +49,11 @@ namespace SharedRolls
 	[[nodiscard]] std::uint32_t                       SessionLife(std::uint32_t a_ref);
 	[[nodiscard]] bool                                Back(std::uint32_t a_ref);
 
+	// The session has a levelled NPC dead of that life since a_hoursAgo (a_ours: this game said it), or alive again by a raise:
+	// what its next life waits for (RollRules::Book, "how long it has been dead"; main thread).
+	void Died(std::uint32_t a_ref, std::uint32_t a_life, std::uint32_t a_hoursAgo, bool a_ours);
+	void Lives(std::uint32_t a_ref);
+
 	// Once a frame, in a session or not (main thread): where our player is, and who on the list has come to follow it.
 	void Tend();
 

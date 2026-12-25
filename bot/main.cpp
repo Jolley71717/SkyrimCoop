@@ -1325,7 +1325,7 @@ int main(int argc, char* argv[])
 			Net::Send(peer, Protocol::Encode(Protocol::Hover{ .hovers = a_action.on }), true);
 			break;
 		case V::kRaise:
-			Net::Send(peer, Protocol::Encode(Protocol::NpcUp{ .key = key(a_action.ref), .what = Protocol::UpWhat::kUp, .share = a_action.value }), true);
+			Net::Send(peer, Protocol::Encode(Protocol::NpcUp{ .key = key(a_action.ref), .what = Protocol::UpWhat::kUp, .share = a_action.value, .life = key(a_action.ref).IsSpawn() ? 0 : lives[key(a_action.ref).id] }), true);
 			break;
 		case V::kFell:
 			kept.erase(a_action.ref);

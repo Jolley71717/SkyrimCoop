@@ -1,7 +1,9 @@
 #pragma once
 
+#include "DeathAge.h"
 #include "Protocol.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <map>
@@ -94,8 +96,9 @@ namespace NpcFates
 			return revived ? Health::kRevived : Health::kTaken;
 		}
 
-		// a_life: the life a levelled one is in, as the session has it (RollBook; 0 for any other).
-		Death Died(std::uint32_t a_sender, std::uint32_t a_runner, const Protocol::NpcDeath& a_death, Clock::time_point a_now, std::uint32_t a_life = 0)
+		// a_life: the life a levelled one is in, as the session has it (RollBook; 0 for any other). a_day: the session's day it died on
+		// (DeathAge.h; none: not known, and no next life ends it).
+		Death Died(std::uint32_t a_sender, std::uint32_t a_runner, const Protocol::NpcDeath& a_death, Clock::time_point a_now, std::uint32_t a_life = 0, std::optional<double> a_day = std::nullopt)
 		{
 			if (a_sender == 0) {
 				return Death::kRefused;
@@ -117,7 +120,7 @@ namespace NpcFates
 			unsaid.erase(a_death.key);
 			said.erase(a_death.key);
 			if (dead.size() < Protocol::MAX_NPCS) {
-				dead.emplace(a_death.key, Fallen{ a_death, a_now, late });
+				dead.emplace(a_death.key, Fallen{ a_death, a_now, late, a_day });
 			}
 			return late ? Death::kLate : Death::kNew;
 		}
@@ -159,6 +162,33 @@ namespace NpcFates
 			}
 			Gone(a_key);
 			return true;
+		}
+
+		// Whether the life a_life of a_key may end its death, on the session's day a_day: it has been dead as long as the engine waited
+		// in the game that rolled it (a_wait). A death whose day, or a wait, nobody knows stands; so does one with none to end.
+		[[nodiscard]] bool MayEnd(const Protocol::NpcKey& a_key, std::uint32_t a_life, std::optional<double> a_day, std::uint32_t a_wait) const
+		{
+			const auto was = dead.find(a_key);
+			return was != dead.end() && was->second.death.life < a_life && was->second.day && a_day && DeathAge::Outlived((*a_day - *was->second.day) * 24.0, a_wait);
+		}
+
+		// The host's world has had it dead since a_day, before the session heard of it: that is when it died. False: not held dead of
+		// that life. Never made younger.
+		bool DiedBefore(const Protocol::NpcDeath& a_death, double a_day)
+		{
+			const auto was = dead.find(a_death.key);
+			if (was == dead.end() || was->second.death.life != a_death.life) {
+				return false;
+			}
+			was->second.day = (std::min)(was->second.day.value_or(a_day), a_day);
+			return true;
+		}
+
+		// The session's death of it, as a game hears it on the day a_day; none when it lives.
+		[[nodiscard]] std::optional<Protocol::NpcDeath> DeathOf(const Protocol::NpcKey& a_key, std::optional<double> a_day) const
+		{
+			const auto was = dead.find(a_key);
+			return was != dead.end() ? std::optional{ Told(was->second, a_day) } : std::nullopt;
 		}
 
 		// A player left: their spawns are gone with them, dead or hurt.
@@ -267,12 +297,12 @@ namespace NpcFates
 			return out;
 		}
 
-		[[nodiscard]] std::vector<Protocol::NpcDeath> Dead() const
+		[[nodiscard]] std::vector<Protocol::NpcDeath> Dead(std::optional<double> a_day = std::nullopt) const
 		{
 			std::vector<Protocol::NpcDeath> out;
 			out.reserve(dead.size());
 			for (const auto& [key, death] : dead) {
-				out.push_back(death.death);
+				out.push_back(Told(death, a_day));
 			}
 			return out;
 		}
@@ -294,7 +324,16 @@ namespace NpcFates
 			Protocol::NpcDeath death;
 			Clock::time_point  at{};
 			bool               late = false;  // taken from the game that ran it a moment before (Death::kLate)
+			std::optional<double> day;        // the session's day it died on
 		};
+		// With how long ago it was, in whole hours.
+		[[nodiscard]] static Protocol::NpcDeath Told(const Fallen& a_fallen, std::optional<double> a_day)
+		{
+			auto       death = a_fallen.death;
+			const auto hours = a_day && a_fallen.day ? (*a_day - *a_fallen.day) * 24.0 : 0.0;
+			death.ago = static_cast<std::uint32_t>(std::clamp(hours, 0.0, 1.0e9));
+			return death;
+		}
 		struct Was
 		{
 			std::uint32_t     player = 0;

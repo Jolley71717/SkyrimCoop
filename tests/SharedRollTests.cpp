@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include "FormTranslate.h"
+#include "NpcFates.h"
 #include "Protocol.h"
 #include "RollBook.h"
 #include "ServerFixture.h"
@@ -83,6 +84,9 @@ namespace
 
 	const OneList BANDITS{ { { 1, 0x101 }, { 1, 0x102 }, { 5, 0x103 }, { 9, 0x104 }, { 14, 0x105 }, { 19, 0x106 }, { 25, 0x107 } } };
 
+	// A game that may bring back one that died at hour 0 of its calendar: ten days on, by the engine's own ten.
+	const RollRules::Waits LONG_DEAD{ .hour = 240, .ours = 240, .longest = 240 };
+
 	// A game in the session, whose level it has heard.
 	RollRules::Book GameIn(std::uint64_t a_session, std::uint16_t a_level)
 	{
@@ -106,6 +110,19 @@ namespace
 			}
 		}
 		return out;
+	}
+
+	void Clock(Fixture& a_f, PeerId a_peer, float a_day)
+	{
+		a_f.fake->Deliver(a_peer, Protocol::Encode(Protocol::ClockState{ .gameHour = 12.0f, .daysPassed = a_day, .timeScale = 20.0f }));
+	}
+
+	// A roll of the life after a death, from a game whose engine waited that long.
+	Roll NextOf(std::uint32_t a_pick, std::uint32_t a_life, std::uint32_t a_wait = 240)
+	{
+		auto roll = RolledAs(GUARD, a_pick, a_life);
+		roll.wait = a_wait;
+		return roll;
 	}
 
 	std::vector<Roll> RollsIn(const std::vector<Protocol::Rolls>& a_msgs)
@@ -373,7 +390,8 @@ TEST("shared rolls: one that died is the same body for who meets it later, and a
 	CHECK(body->life == 0);
 	CHECK(body->pick == STRONG);
 	// The first game had it: its cell brings it back, another life with other dice.
-	const auto next = one.For(GUARD, KeyOf(GUARD), {}, GAME);
+	one.Died(GUARD, 0, 0, false);
+	const auto next = one.For(GUARD, KeyOf(GUARD), {}, GAME, true, false, LONG_DEAD);
 	CHECK(next->life == 1);
 	CHECK(next->pick == 0);
 	CHECK(next->seed != first->seed);
@@ -400,7 +418,8 @@ TEST("shared rolls: one killed before this game met it is the same body here, th
 		CHECK(body->pick == STRONG);
 		book->Rolled(GUARD, LIST_NPC, STRONG, body->life);
 		// Met now: its cell brings it back as another.
-		const auto next = book->For(GUARD, KeyOf(GUARD), {}, GAME, true);
+		book->Died(GUARD, 0, 0, false);
+		const auto next = book->For(GUARD, KeyOf(GUARD), {}, GAME, true, false, LONG_DEAD);
 		CHECK(next->life == 1);
 		CHECK(next->pick == 0);
 	}
@@ -414,8 +433,9 @@ TEST("shared rolls: a dead one reset by a script beside the player was met, thou
 	auto book = GameIn(SESSION, 24);
 	book.Rolled(GUARD, LIST_NPC, STRONG, 0);
 	book.Said(RolledAs(GUARD, STRONG, 0, Protocol::kRollOurWay | Protocol::kRollDead));
-	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, RollRules::Met(0, true))->life == 1);
-	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, RollRules::Met(0, false))->life == 0);
+	book.Died(GUARD, 0, 0, false);
+	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, RollRules::Met(0, true), false, LONG_DEAD)->life == 1);
+	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, RollRules::Met(0, false), false, LONG_DEAD)->life == 0);
 }
 
 TEST("shared rolls: one a loaded save already holds dead is another life at its next roll, and a load forgets what stood before")
@@ -423,12 +443,13 @@ TEST("shared rolls: one a loaded save already holds dead is another life at its 
 	auto       book = GameIn(SESSION, 24);
 	const auto dead = RolledAs(GUARD, STRONG, 0, Protocol::kRollDead);
 	book.Said(dead);
-	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME)->life == 0);
+	book.Died(GUARD, 0, 0, false);
+	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, true, false, LONG_DEAD)->life == 0);
 	book.Stands(GUARD);
-	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME)->life == 1);
+	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, true, false, LONG_DEAD)->life == 1);
 	CHECK((book.Dead() == std::vector<std::uint32_t>{ GUARD }));
 	book.ForgetWorld();
-	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME)->life == 0);
+	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, true, false, LONG_DEAD)->life == 0);
 	book.Stands(GUARD + 1);  // the session never had it
 	CHECK(book.For(GUARD + 1, KeyOf(GUARD + 1), {}, GAME)->life == 0);
 }
@@ -440,12 +461,13 @@ TEST("shared rolls: one killed here before a load, not in memory as the load end
 	book.Rolled(GUARD, LIST_NPC, STRONG, 0);
 	book.Said(dead);
 	book.ForgetWorld();  // the load; it is not found here, so nothing says it stands (Stands)
-	const auto next = book.For(GUARD, KeyOf(GUARD), {}, GAME, true, true);
+	book.Died(GUARD, 0, 0, false);
+	const auto next = book.For(GUARD, KeyOf(GUARD), {}, GAME, true, true, LONG_DEAD);
 	CHECK(next->life == 1);
 	CHECK(next->pick == 0);
 	// Never met here: the session's body, whatever it reads as. Alive in the save, met long ago: the session's body too.
-	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, false, true)->life == 0);
-	const auto body = book.For(GUARD, KeyOf(GUARD), {}, GAME, true, false);
+	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, false, true, LONG_DEAD)->life == 0);
+	const auto body = book.For(GUARD, KeyOf(GUARD), {}, GAME, true, false, LONG_DEAD);
 	CHECK(body->life == 0);
 	CHECK(body->pick == STRONG);
 	// One the session has alive goes on in its life.
@@ -459,11 +481,12 @@ TEST("shared rolls: the life known here of a dead one counts before what it read
 	auto book = GameIn(SESSION, 24);
 	book.Rolled(GUARD, LIST_NPC, WEAK, 0);
 	book.Said(RolledAs(GUARD, STRONG, 1, Protocol::kRollOurWay | Protocol::kRollDead));  // it came back and died again elsewhere
-	const auto body = book.For(GUARD, KeyOf(GUARD), {}, GAME, true, true);
+	book.Died(GUARD, 1, 0, false);
+	const auto body = book.For(GUARD, KeyOf(GUARD), {}, GAME, true, true, LONG_DEAD);
 	CHECK(body->life == 1);
 	CHECK(body->pick == STRONG);
 	book.Rolled(GUARD, LIST_NPC, STRONG, 1);
-	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, true, true)->life == 2);
+	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, true, true, LONG_DEAD)->life == 2);
 }
 
 // The game's side of it (src/game/SharedRolls.cpp), which runs only in the game: this reads it, it does not run it.
@@ -476,11 +499,11 @@ TEST("shared rolls: an essential one that is only down does not read as dead as 
 	const auto actor = code.find("constautoactor=a_ref&&!loading&&sessionLevel!=0?a_ref->As<RE::Actor>():nullptr;");
 	const auto none = code.find("if(!key||!a_out){OwnRoll(a_list,a_ref,a_out);return;}", actor);
 	const auto dead = code.find("constbooldead=actor->IsDead();", none);  // IsDead(false) counts one that is down
-	const auto asks = code.find("plan=book.For(ref,*key,zone,settings,met,dead);", dead);
+	const auto asks = code.find("plan=book.For(ref,*key,zone,settings,met,dead,waits);", dead);
 	CHECK((actor != std::string::npos && none != std::string::npos && dead != std::string::npos && asks != std::string::npos));
 	auto book = GameIn(SESSION, 24);
 	book.Said(RolledAs(GUARD, STRONG, 0, Protocol::kRollOurWay | Protocol::kRollDead));
-	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, true, false)->life == 0);
+	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, true, false, LONG_DEAD)->life == 0);
 }
 
 TEST("shared rolls: a game hears when the session has one otherwise than it stands there")
@@ -1106,6 +1129,7 @@ TEST("roll server: a levelled NPC's death marks its roll for everyone, and its n
 	REQUIRE(f.Join(2, Fixture::MakeHello("B")));
 	f.fake->Deliver(1, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, STRONG) } }, MT::kRolls));
 	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { { GUARD, 0 }, Protocol::ClaimWhy::kHave } } }));
+	Clock(f, 1, 10);
 	REQUIRE(f.fake->Settle());
 	(void)f.fake->Take(1);
 	(void)f.fake->Take(2);
@@ -1117,7 +1141,8 @@ TEST("roll server: a levelled NPC's death marks its roll for everyone, and its n
 		CHECK((told[0].flags & Protocol::kRollDead) != 0);
 		CHECK(told[0].pick == STRONG);
 	}
-	f.fake->Deliver(2, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, WEAK, 1) } }, MT::kRolls));
+	Clock(f, 1, 20);
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Rolls{ { NextOf(WEAK, 1) } }, MT::kRolls));
 	REQUIRE(f.fake->Settle());
 	CHECK((RollsIn(Sent<Protocol::Rolls>(f, 1, MT::kSessionRolls, Protocol::DecodeRolls)) == std::vector<Roll>{ RolledAs(GUARD, WEAK, 1) }));
 }
@@ -1401,7 +1426,8 @@ TEST("shared rolls: an old body raised to show the session's next life dies as t
 	CHECK(book.Alive(GUARD) == 1);
 	CHECK(book.LifeHere(GUARD, true) == 1);
 	book.Said(deadIn(1));
-	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, true, true)->life == 2);
+	book.Died(GUARD, 1, 0, false);
+	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, true, true, LONG_DEAD)->life == 2);
 	book.ForgetWorld();
 	CHECK(book.LifeHere(GUARD, true) == 1);
 	// Seen alive while the session has it dead (it is killed for that): no word on what it is.
@@ -1426,11 +1452,13 @@ TEST("roll server: the next life of a dead one ends its death in every book: a j
 	const auto died = [&](PeerId a_from, std::uint32_t a_life) { f.fake->Deliver(a_from, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { .key = guard, .life = a_life } } })); };
 	f.fake->Deliver(1, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, STRONG) } }, MT::kRolls));
 	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { guard, Protocol::ClaimWhy::kHave } } }));
+	Clock(f, 1, 10);
 	died(1, 0);
+	Clock(f, 1, 20);
 	forget();
 
 	// B's cell brings it back, while A stands by the old body and runs it still.
-	f.fake->Deliver(2, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, WEAK, 1) } }, MT::kRolls));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Rolls{ { NextOf(WEAK, 1) } }, MT::kRolls));
 	REQUIRE(f.fake->Settle());
 	for (const PeerId peer : { 1u, 2u }) {
 		const auto owners = Sent<Protocol::NpcOwners>(f, peer, MT::kNpcOwners, Protocol::DecodeNpcOwners);
@@ -1503,11 +1531,14 @@ TEST("roll server: where the last life's body lay is no word of the next one's b
 		REQUIRE(f.Join(1, Fixture::MakeHello("A")));
 		f.fake->Deliver(1, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, STRONG) } }, MT::kRolls));
 		f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { guard, Protocol::ClaimWhy::kHave } } }));
+		Clock(f, 1, 10);
 		f.fake->Deliver(1, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { .key = guard } } }));
 		f.fake->Deliver(1, Protocol::Encode(Protocol::Bodies{ .bodies = { body } }));
 		if (a_cameBack) {
-			f.fake->Deliver(1, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, WEAK, 1) } }, MT::kRolls));
+			Clock(f, 1, 20);
+			f.fake->Deliver(1, Protocol::Encode(Protocol::Rolls{ { NextOf(WEAK, 1) } }, MT::kRolls));
 			f.fake->Deliver(1, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { .key = guard, .life = 1 } } }));
+			f.fake->Deliver(1, Protocol::Encode(Protocol::Bodies{ .bodies = { body } }));  // the old one's rest, late: both are dead by now
 		}
 		REQUIRE(f.fake->Settle());
 		REQUIRE(f.Join(2, Fixture::MakeHello("B")));
@@ -1520,4 +1551,285 @@ TEST("roll server: where the last life's body lay is no word of the next one's b
 	};
 	CHECK(kept(false) == 1);
 	CHECK(kept(true) == 0);
+}
+
+// ---- a young death stands ------------------------------------------------------------------------------------------
+
+TEST("lives: a death's age, a roll's wait and day, and whose life a body is read back as they were written")
+{
+	const Protocol::NpcKey    guard{ GUARD, 0 };
+	const Protocol::NpcDeaths deaths{ .deaths = { { .key = guard, .life = 2, .ago = 700 } } };
+	CHECK(Protocol::DecodeNpcDeaths(Protocol::Encode(deaths)) == deaths);
+	const Protocol::Rolls rolls{ .rolls = { NextOf(WEAK, 2, 720), RolledAs(GUARD + 1, WEAK) }, .day = 401.5f };
+	CHECK(Protocol::DecodeRolls(Protocol::Encode(rolls, MT::kRolls)) == rolls);
+	CHECK(!Protocol::DecodeRolls(Protocol::Encode(Protocol::Rolls{ .rolls = rolls.rolls, .day = -1 }, MT::kRolls)));
+	const Protocol::NpcUp up{ .player = 1, .key = guard, .what = Protocol::UpWhat::kUp, .share = 0.5f, .life = 2 };
+	CHECK(Protocol::DecodeNpcUp(Protocol::Encode(up)) == up);
+	Protocol::Bodies bodies{ .bodies = { { .key = guard, .kind = Protocol::BodyKind::kFall, .cell = 0x3C, .life = 2 } } };
+	CHECK(Protocol::DecodeBodies(Protocol::Encode(bodies)) == bodies);
+}
+
+TEST("shared rolls: a cell brings one back only once it has been dead in the session as long as the engine waits; till then it is the one that died")
+{
+	using RollRules::Waits;
+	const auto dead = RolledAs(GUARD, STRONG, 1, Protocol::kRollOurWay | Protocol::kRollDead);
+	// Killed at hour 1000 of our calendar, whatever year the session's says.
+	const auto life = [&](const Waits& a_waits, bool a_ours = false, bool a_knowsWhen = true) {
+		auto book = GameIn(SESSION, 24);
+		book.Said(dead);
+		book.Stands(GUARD);
+		if (a_knowsWhen) {
+			book.Died(GUARD, 1, 1000, a_ours);
+		}
+		const auto plan = book.For(GUARD, KeyOf(GUARD), {}, GAME, true, true, a_waits);
+		CHECK((plan->wait != Protocol::WAIT_UNKNOWN) == (plan->life == 2));
+		CHECK(plan->pick == (plan->life == 2 ? 0 : STRONG));
+		book.Rolled(GUARD, LIST_NPC, STRONG, plan->life);
+		CHECK(book.TakeBegun().size() == (plan->life == 2 ? 1u : 0u));  // the body of the life the session has dead begins none
+		return plan->life;
+	};
+	CHECK(life({ .hour = 1001, .ours = 240, .longest = 240 }) == 1);  // our own save killed it long ago; the session an hour ago
+	CHECK(life({ .hour = 1239, .ours = 240, .longest = 240 }) == 1);
+	CHECK(life({ .hour = 1240, .ours = 240, .longest = 240 }) == 2);
+	CHECK(life({ .hour = 900, .ours = 240, .longest = 240 }) == 1);   // an older save of ours loaded since
+	// Another's death: their world may have the place cleared and ours not.
+	CHECK(life({ .hour = 1300, .ours = 240, .longest = 720 }) == 1);
+	CHECK(life({ .hour = 1720, .ours = 240, .longest = 720 }) == 2);
+	// Our own, or the host's world: as this world waits.
+	CHECK(life({ .hour = 1300, .ours = 240, .longest = 720 }, true) == 2);
+	CHECK(life({ .hour = 1300, .ours = 240, .longest = 720, .hosting = true }) == 2);
+	CHECK(life({ .hour = 1300, .ours = 720, .longest = 720, .hosting = true }) == 1);
+	// Nobody knows the wait, or when it died.
+	CHECK(life({ .hour = 99999 }) == 1);
+	CHECK(life({ .hour = 99999, .ours = 240, .longest = 240 }, false, false) == 1);
+	CHECK(life({ .hour = 1000, .ours = 0, .longest = 0 }) == 2);      // a mod that has them back at once
+
+	// Raised since (it lives in the session): no death to end.
+	auto book = GameIn(SESSION, 24);
+	book.Said(dead);
+	book.Stands(GUARD);
+	book.Died(GUARD, 1, 1000, false);
+	book.Lives(GUARD);
+	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, true, true, { .hour = 9000, .ours = 240, .longest = 240 })->life == 1);
+}
+
+TEST("shared rolls: a life the server did not take is over here too, before anyone is told it began")
+{
+	const auto dead = RolledAs(GUARD, STRONG, 0, Protocol::kRollOurWay | Protocol::kRollDead);
+	auto       book = GameIn(SESSION, 24);
+	book.Rolled(GUARD, LIST_NPC, STRONG, 0);
+	book.Said(dead);
+	book.Rolled(GUARD, LIST_NPC, WEAK, 1);
+	book.Said(dead);  // the answer
+	CHECK(book.TakeBegun().empty());
+	CHECK(book.Life(GUARD) == 0);
+	CHECK(!book.Back(GUARD));
+	CHECK(book.LifeHere(GUARD, true) == 0);
+}
+
+TEST("session days: the owner's waits and sleeps count, another owner goes on from there, and a friend's own calendar counts for nothing")
+{
+	DeathAge::SessionDays days;
+	CHECK(!days.Now());
+	CHECK(!days.Of(1, 5));
+	days.Heard(1, 10);
+	CHECK(days.Now() == 10.0);
+	days.Heard(1, 11);  // slept
+	CHECK(days.Now() == 11.0);
+	CHECK(days.Of(1, 30) == 30.0);  // a journey its clock has not said yet
+	CHECK(days.Of(1, 0) == 11.0);
+	CHECK(days.Of(2, 400) == 11.0);
+	days.Heard(2, 400);  // the owner left: the next one is a year ahead
+	CHECK(days.Now() == 11.0);
+	days.Heard(2, 401.5);
+	CHECK(days.Now() == 12.5);
+	CHECK(days.Of(2, 402) == 13.0);
+	days.Heard(1, 12);
+	CHECK(days.Now() == 12.5);
+	days.Heard(1, 9);  // an older save of theirs
+	CHECK(days.Now() == 9.5);
+
+	CHECK(DeathAge::Outlived(240, 240));
+	CHECK(!DeathAge::Outlived(239.9, 240));
+	CHECK(!DeathAge::Outlived(1e9, Protocol::WAIT_UNKNOWN));
+}
+
+TEST("roll server: a dungeon cleared a minute ago stays so when a friend walks in whose own save cleared it long ago; it fills again when its time is up")
+{
+	Fixture                f;
+	const Protocol::NpcKey guard{ GUARD, 0 };
+	REQUIRE(f.Join(1, Fixture::MakeHello("A")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("B")));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, STRONG) } }, MT::kRolls));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { guard, Protocol::ClaimWhy::kHave } } }));
+	Clock(f, 1, 10);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { .key = guard } } }));
+	const auto forget = [&] {
+		REQUIRE(f.fake->Settle());
+		(void)f.fake->Take(1);
+		(void)f.fake->Take(2);
+	};
+	forget();
+	// B's calendar is a year ahead, and says so.
+	const auto roll = [&](std::uint32_t a_wait, float a_day) { f.fake->Deliver(2, Protocol::Encode(Protocol::Rolls{ .rolls = { NextOf(WEAK, 1, a_wait) }, .day = a_day }, MT::kRolls)); };
+	const auto stands = [&](std::uint32_t a_ago) {
+		REQUIRE(f.fake->Settle());
+		CHECK(f.fake->Take(1).empty());  // nobody else hears of it
+		bool answered = false;
+		bool dead = false;
+		for (const auto& packet : f.fake->Take(2)) {
+			if (Protocol::PeekType(packet) == MT::kSessionRolls) {
+				answered = true;
+				CHECK((Protocol::DecodeRolls(packet)->rolls == std::vector<Roll>{ RolledAs(GUARD, STRONG, 0, Protocol::kRollOurWay | Protocol::kRollDead) }));
+			} else if (Protocol::PeekType(packet) == MT::kNpcDeaths) {
+				dead = true;
+				CHECK((Protocol::DecodeNpcDeaths(packet)->deaths == std::vector<Protocol::NpcDeath>{ { .key = guard, .ago = a_ago } }));
+			}
+		}
+		CHECK(answered);
+		CHECK(dead);
+	};
+	roll(240, 375);
+	stands(0);
+	Clock(f, 2, 400);  // not the session's clock
+	roll(240, 400);
+	stands(0);
+	// They sleep and wait together: the owner's clock moves on.
+	Clock(f, 1, 19.5f);
+	forget();
+	roll(240, 384.5f);
+	stands(228);
+	roll(Protocol::WAIT_UNKNOWN, 384.5f);
+	stands(228);
+	Clock(f, 1, 20);
+	forget();
+	roll(720, 385);  // B's world waits longer
+	stands(240);
+	roll(240, 385);
+	REQUIRE(f.fake->Settle());
+	CHECK((RollsIn(Sent<Protocol::Rolls>(f, 1, MT::kSessionRolls, Protocol::DecodeRolls)) == std::vector<Roll>{ RolledAs(GUARD, WEAK, 1) }));
+}
+
+TEST("roll server: with no clock heard yet a death stands; the owner's own day counts though their clock has not said it")
+{
+	for (const bool clock : { false, true }) {
+		Fixture                f;
+		const Protocol::NpcKey guard{ GUARD, 0 };
+		REQUIRE(f.Join(1, Fixture::MakeHello("A")));
+		REQUIRE(f.Join(2, Fixture::MakeHello("B")));
+		f.fake->Deliver(1, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, STRONG) } }, MT::kRolls));
+		f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { guard, Protocol::ClaimWhy::kHave } } }));
+		if (clock) {
+			Clock(f, 1, 10);
+		}
+		f.fake->Deliver(1, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { .key = guard } } }));
+		REQUIRE(f.fake->Settle());
+		(void)f.fake->Take(2);
+		// A travels for ten days and more, and rolls as the cell loads.
+		f.fake->Deliver(1, Protocol::Encode(Protocol::Rolls{ .rolls = { NextOf(WEAK, 1) }, .day = 21 }, MT::kRolls));
+		REQUIRE(f.fake->Settle());
+		CHECK(RollsIn(Sent<Protocol::Rolls>(f, 2, MT::kSessionRolls, Protocol::DecodeRolls)).size() == (clock ? 1u : 0u));
+	}
+}
+
+TEST("npc fates: a body the host's save had is as old as that world says; no word makes a death younger, or one of another life")
+{
+	NpcFates::Book         book;
+	const Protocol::NpcKey guard{ GUARD, 0 };
+	CHECK(!book.DiedBefore({ .key = guard }, 1));
+	CHECK(book.Died(2, 2, { .key = guard }, {}, 0, 100.0) == NpcFates::Death::kNew);
+	CHECK(!book.MayEnd(guard, 1, 100.5, 240));
+	CHECK(!book.DiedBefore({ .key = guard, .life = 1 }, 50));
+	CHECK(book.DiedBefore({ .key = guard }, 95));
+	CHECK(book.DiedBefore({ .key = guard }, 99));
+	CHECK(book.DeathOf(guard, 100.0)->ago == 120);
+	CHECK(book.Dead(100.0)[0].ago == 120);
+	CHECK(!book.MayEnd(guard, 1, 104.9, 240));
+	CHECK(book.MayEnd(guard, 1, 105.0, 240));
+	CHECK(!book.MayEnd(guard, 0, 105.0, 240));
+	CHECK(!book.MayEnd(guard, 1, std::nullopt, 240));
+	NpcFates::Book undated;
+	CHECK(undated.Died(2, 2, { .key = guard }, {}, 0) == NpcFates::Death::kNew);
+	CHECK(!undated.MayEnd(guard, 1, 9000.0, 240));
+}
+
+TEST("roll server: only the host's game says how long ago one died; a friend's word of it is as old as the session's")
+{
+	for (const bool host : { true, false }) {
+		Server::Options o;
+		o.hostIdentity = host ? 0x4057 : 0;
+		Fixture                f{ o };
+		f.fake->SetLocal(1);
+		const Protocol::NpcKey guard{ GUARD, 0 };
+		REQUIRE(f.Join(1, Fixture::MakeHello("A", 0x4057)));
+		REQUIRE(f.Join(2, Fixture::MakeHello("B")));
+		f.fake->Deliver(2, Protocol::Encode(Protocol::NpcClaims{ .claims = { { guard, Protocol::ClaimWhy::kHave } } }));
+		Clock(f, 1, 100);
+		f.fake->Deliver(2, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { .key = guard, .ago = 500 } } }));
+		f.fake->Deliver(1, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { .key = guard, .ago = 120 } } }));
+		REQUIRE(f.fake->Settle());
+		REQUIRE(f.Join(3, Fixture::MakeHello("C")));
+		REQUIRE(f.fake->Settle());
+		const auto told = Sent<Protocol::NpcDeaths>(f, 3, MT::kNpcDeaths, Protocol::DecodeNpcDeaths);
+		REQUIRE(told.size() == 1);
+		CHECK(told[0].deaths[0].ago == (host ? 120u : 0u));
+	}
+}
+
+TEST("roll server: a raised body is of its own life: up for all while that one is the last, its caster's alone once the next began")
+{
+	using Protocol::NpcUp;
+	using What = Protocol::UpWhat;
+	const Protocol::NpcKey guard{ GUARD, 0 };
+	const auto             ups = [](Fixture& a_f, PeerId a_peer) {
+        auto out = Sent<NpcUp>(a_f, a_peer, MT::kNpcUp, Protocol::DecodeNpcUp);
+        std::erase_if(out, [](const NpcUp& a_up) { return a_up.what == What::kReads; });
+        return out;
+	};
+	// Up before its next life, whoever's cell brings that.
+	for (const PeerId roller : { 1u, 2u }) {
+		Fixture f;
+		for (const PeerId peer : { 1u, 2u, 3u }) {
+			REQUIRE(f.Join(peer, Fixture::MakeHello(std::string(1, static_cast<char>('A' + peer)))));
+			f.fake->Deliver(peer, Protocol::Encode(NpcUp{}));
+		}
+		f.fake->Deliver(1, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, STRONG) } }, MT::kRolls));
+		f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { guard, Protocol::ClaimWhy::kHave } } }));
+		Clock(f, 1, 10);
+		f.fake->Deliver(1, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { .key = guard } } }));
+		f.fake->Deliver(1, Protocol::Encode(NpcUp{ .key = guard, .what = What::kUp }));
+		REQUIRE(f.fake->Settle());
+		CHECK(ups(f, 3).size() == 1);
+		(void)f.fake->Take(1);
+		(void)f.fake->Take(2);
+		Clock(f, 1, 20);
+		f.fake->Deliver(roller, Protocol::Encode(Protocol::Rolls{ { NextOf(WEAK, 1) } }, MT::kRolls));
+		REQUIRE(f.fake->Settle());
+		const auto caster = ups(f, 1);
+		CHECK(caster.size() == (roller == 1 ? 0u : 1u));
+		CHECK((roller == 1 || caster[0].what == What::kLives));
+		for (const PeerId peer : { 2u, 3u }) {
+			const auto told = ups(f, peer);
+			REQUIRE(told.size() == 1);
+			CHECK(told[0].what == What::kDown);
+		}
+		// Said again, with nobody running the new one, and with the new one dead: still the old body.
+		f.fake->Deliver(1, Protocol::Encode(NpcUp{ .key = guard, .what = What::kUp }));
+		f.fake->Deliver(roller, Protocol::Encode(Protocol::NpcClaims{ .claims = { { guard, Protocol::ClaimWhy::kFight } } }));
+		f.fake->Deliver(roller, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { .key = guard, .life = 1 } } }));
+		f.fake->Deliver(1, Protocol::Encode(NpcUp{ .key = guard, .what = What::kUp }));
+		REQUIRE(f.fake->Settle());
+		CHECK(ups(f, 3).empty());
+		const auto answers = ups(f, 1);
+		REQUIRE(answers.size() == 2);
+		CHECK(answers[0].what == What::kLives);
+		CHECK(answers[1].what == What::kLives);
+		// The new one's own body is raised as any.
+		f.fake->Deliver(roller, Protocol::Encode(NpcUp{ .key = guard, .what = What::kUp, .life = 1 }));
+		REQUIRE(f.fake->Settle());
+		const auto raised = ups(f, 3);
+		REQUIRE(raised.size() == 1);
+		CHECK(raised[0].what == What::kUp);
+		CHECK(raised[0].life == 1);
+	}
 }
