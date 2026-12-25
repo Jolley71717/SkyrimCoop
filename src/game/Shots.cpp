@@ -1,6 +1,7 @@
 #include "game/Shots.h"
 
 #include "DevLine.h"
+#include "game/ArrowLandings.h"
 #include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
 #include "game/ShotRules.h"
@@ -966,7 +967,7 @@ namespace Shots
 				waiting = candidates.size();
 			}
 			// Parts by their first word, for the rig (tools/rig/steps/shots.sh): shots, ours, theirs, hits, natives, flying,
-			// aim, hook, then one "from" per game heard from.
+			// aim, hook, landed, then one "from" per game heard from.
 			std::string out = std::format("shots active={} hooked={}/{}", active.load() ? 1 : 0, hooked, CLASSES.size());
 			out += std::format(" | ours seen={} sent={} byKind={} npc={} dual={} coalesced={} dropped={} notOurs={} shooterGone={} unfit={} waiting={}", outbox.seen, outbox.sent,
 				outbox.byKind.Line(), counts.saidNpc, counts.saidDual, outbox.coalesced, outbox.dropped, counts.notOurs, counts.shooterGone, counts.unfit, waiting);
@@ -985,6 +986,7 @@ namespace Shots
 				shared.aimLeftMax);
 			out += std::format(" near={:.0f}", shared.nearPlayer);
 			out += std::format(" | hook firsts={} sight={} dropped={}", shared.firsts, sightSize, shared.candidatesDropped);
+			out += std::format(" | landed {}", ArrowLandings::Describe());
 			for (const auto& [player, stats] : perPlayer) {
 				out += std::format(" | from player={} in={} launched={} npcIn={} npcLaunched={}", player, stats.in, stats.launched, stats.npcIn, stats.npcLaunched);
 			}

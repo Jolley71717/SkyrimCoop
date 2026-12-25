@@ -158,6 +158,8 @@ The game ends, with or without this mod, when an NPC at middle distance is to tr
 
 `src/game/PathGuard` stands on that one call (+48965F). With a path the call goes on as it came. With none it answers "not taken", which is what the game answers for a path it cannot use: the procedure returns, and makes a path at a later update, once the getting on or off has begun. The log names each NPC once. It is put in only where the code around the call is the game's own as read (`PathGuardRules.h`); otherwise nothing is written and the log says so. 1.5.97 has the same gap and the same code around it, by reading; it has not been seen there.
 
+**Arrows that land at once.** An arrow that sticks in something is added to a list of quivering ones, on one of the job threads the game updates its projectiles on, and nothing locks that list. Two arrows landing at the same moment could free the same block, and the game crashed. `src/game/ArrowLandings` lets one add in at a time, with a lock of its own; the only other user of the list is the projectile manager, on the main thread, once those jobs are done. It goes in only where the add starts as it was read in 1.7.104 or 1.5.97, else the log says it did not. `shots` says `landed adds=` and `met=` (how many had to wait for another).
+
 ## Players
 
 The first stand-in (`src/game/RemotePlayers`), kept simple on purpose:

@@ -119,6 +119,7 @@ Every hook put in the game's code takes room from one trampoline, made once (`sr
 | LoadCall | a call | 14 |
 | Sneaking | five calls | 70 |
 | LootSync | two calls | 28 |
-| **All** | | **943** |
+| ArrowLandings | one entry: 15 + 28 | 43 |
+| **All** | | **986** |
 
 Each is the most either version of the game takes.
