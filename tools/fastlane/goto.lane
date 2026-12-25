@@ -1,0 +1,263 @@
+# Go to a friend, in the menu and by its developer command: a friend in a place with no way out is refused and nothing happens to our
+# player, who arrives by a friend under water and by one on a horse, alive and with the controls on, and stays where the rule says no.
+# About four minutes.
+#   tools\fastlane\fastlane.ps1 goto
+# It goes to every place itself; a new character will do. Load a save again after it. `goto status` gives its search numbers from
+# before its own search.
+# Not seen here: a scene's held controls, a dead player, a friend in a loading screen, a friend in a closed place our player
+# is in already (tests/GoTests.cpp and BringTests.cpp have the rules).
+title our player goes to a friend, and stays where the rule says no
+
+step river
+need game
+dev console player.setav health 5000 -- set-up: what lives in the places does our player no harm
+dev console coc RiverwoodBridge
+expect engine 14 3d == 1 60
+wait 3
+set SX 'swim find 4096' 'spot=\(([-0-9]+),' -- deep water, for later
+set SY 'swim find 4096' 'spot=\([-0-9]+,([-0-9]+)\)'
+set WZ 'swim find 4096' 'water=(-?[0-9]+)'
+dev console cow Tamriel -4 -6 -- open ground, nobody near
+wait 5
+expect engine 14 3d == 1 60
+
+step closed
+need game
+bot friend --name Ada --cell 0 --worldspace 0002EE41 --x 58957 --y 56777 --z 11655 --radius 0 --live 1 --seconds 1500 -- in Sovngarde, where the door from Skuldafn's side sets a player down
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+log F bot:friend 'welcomed as player ([0-9]+)'
+wait 3
+dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
+wait 3
+dev goto status
+expect reply ' doors=[1-9][0-9]{3,} places=[1-9][0-9]{2,} prisons=(1[2-9]|[2-9][0-9]) ' -- nine holds' and a few more
+expect reply ' friend=$F reach=closed closed=1 jailed=0 together=0 cell=00000000 world=0002EE41' -- no way out
+set AT 'describe 14' ' pos=(\([-0-9.,]+\))'
+dev menu open
+wait 1
+dev menu press to:players select
+expect reply 'page=players .*rows=player:$F,back'
+dev menu press to:player:$F select
+expect reply 'page=player .*rows=mute:Off,goto,'
+dev menu press to:goto select
+wait until game 'GoTo: player $F can.t be reached .closed' 10
+dev hudtext -- an answer is the read before's: it asks for the next
+wait 1
+dev hudtext
+expect reply 'be reached right now .no way out of there' -- the line our player reads
+wait 6 -- a picture
+expect engine 14 world ~ ':00003C$' 2 -- and nothing happened: the same place (engine state)
+expect engine 14 pos == $AT 2
+expect engine 14 life == 0 2
+dev goto status
+expect reply '^went=0 waited=0 cooldown=0s unreachable: closed=1 . refused: none ' -- no wait begun either
+
+step hall-doors
+# Before the Hall of Valor's doors the game's own trigger kills a player whose story isn't there yet.
+need game
+tell bot:friend place 0 2EE41 63878 93300 8869
+wait 3
+dev goto $F
+wait until game 'GoTo: player $F can.t be reached .closed' 10
+tell bot:friend bring -- and the friend asks us to come
+wait until game 'Bring: player $F asked us to come; refused .story' 10
+wait until bot:friend 'player [0-9]+ answers bring 9' 5 -- and is told why
+dev hudtext
+wait 1
+dev hudtext
+expect reply 'not that far in the story yet'
+wait 3
+expect engine 14 world ~ ':00003C$' 2 -- nothing happened to our player (engine state)
+expect engine 14 pos == $AT 2
+expect engine 14 life == 0 2
+
+step jail
+need game
+tell bot:friend place 4A376 0 755 -335 -184 -- in the cells under Dragonsreach, by the spot where Whiterun puts its prisoners
+wait 3
+dev goto status
+expect reply ' friend=$F reach=closed closed=0 jailed=1 together=0 cell=0004A376' -- a way out by the data, but a jail
+dev goto $F
+wait until game 'GoTo: player $F can.t be reached .closed' 10
+wait 3
+expect engine 14 world ~ ':00003C$' 2
+expect engine 14 pos == $AT 2
+
+step water
+need game
+dev console cow Tamriel -4 -6
+wait 5
+expect engine 14 world ~ ':00003C$' 60
+expect engine 14 3d == 1 60
+tell bot:friend place 0 3C $SX $SY $WZ
+tell bot:friend depth 100
+tell bot:friend swim under
+wait 6
+dev goto status
+expect reply 'cooldown=0s .* friend=$F reach=none closed=0 jailed=0 together=1 cell=00000000 world=0000003C'
+dev goto $F
+wait until game 'GoTo: went to player $F ' 10
+expect engine 14 inWater == 1 60
+expect engine 14 3d == 1 30
+expect engine 14 swimming == 1 15
+expect engine 14 life == 0 5
+wait 6 -- a picture
+dev swim
+set AT 'describe 14' ' pos=(\([-0-9.,]+\))'
+dev pad stick l 0 1 1500
+wait 3
+expect engine 14 pos != $AT 2 -- swims where it is told
+expect engine 14 life == 0 2
+
+step horse
+need game
+tell bot:friend swim off
+tell bot:friend depth 0
+dev console cow Tamriel -4 -6
+wait 5
+expect engine 14 3d == 1 60
+expect engine 14 swimming == 0 10
+wait 2
+set BASE 'ride base' 'base=([0-9A-F]{8})'
+set GX 'ground 900,0 900,1' 'path=(-?[0-9]+)' -- ground 900 units off, for our player
+set GY 'ground 900,0 900,1' 'path=-?[0-9]+,(-?[0-9]+)'
+set GZ 'ground 900,0 900,1' 'path=-?[0-9]+,-?[0-9]+,(-?[0-9]+)'
+dev console player.placeatme $BASE 1
+wait 3
+set HORSE 'npcs list' '([0-9A-F]{8}) spawner=[0-9]+ local=[0-9A-F]{8} owner=[0-9]+ role=run kind=horse'
+set MAKER 'npcs list' '$HORSE spawner=([0-9]+)'
+set LOCAL 'npcs list' '$HORSE spawner=[0-9]+ local=([0-9A-F]{8})'
+set HX 'describe $LOCAL' ' x=(-?[0-9.]+)'
+set HY 'describe $LOCAL' ' y=(-?[0-9.]+)'
+set HZ 'describe $LOCAL' ' z=(-?[0-9.]+)'
+tell bot:friend place 0 3C ${HX+80} $HY $HZ
+wait until game 'Players: player $F.s stand-in [0-9A-F]{8} placed' 20
+wait 2
+tell bot:friend mount $HORSE $MAKER
+expect engine $LOCAL rider ~ '^standin:' 25 -- the friend is on it
+dev console player.setpos x $GX
+dev console player.setpos y $GY
+dev console player.setpos z ${GZ+20}
+wait 4
+dev goto status
+expect reply 'cooldown=0s .* friend=$F reach=none closed=0 ' -- a horse is no mount that flies
+dev goto $F
+wait until game 'GoTo: went to player $F .by their stand-in' 10
+dev goto $F -- again at once
+wait 2
+dev goto status
+expect reply '^went=2 waited=1 cooldown=[1-9]' -- not twice in ten seconds
+expect engine 14 3d == 1 30
+expect engine 14 life == 0 5
+expect engine 14 mounted == 0 2
+expect engine 14 charState == 0 10
+expect engine 14 x > ${HX-400} 2
+expect engine 14 x < ${HX+400} 2
+wait 5 -- a picture
+set AT 'describe 14' ' pos=(\([-0-9.,]+\))'
+dev pad stick l 0 1 1500
+wait 3
+expect engine 14 pos != $AT 2
+tell bot:friend dismount
+expect engine $LOCAL rider == none 15
+
+step friend-air
+need game
+wait 8
+dev goto status
+expect reply '^went=2 .* cooldown=0s ' -- the ten seconds are over
+tell bot:friend jump 2000 -- the highest it knows: some seconds in the air
+wait 1
+dev goto status
+expect reply ' friend=$F reach=air '
+dev goto $F
+wait until game 'GoTo: player $F can.t be reached .air' 5
+wait 9
+
+step friend-opening
+need game
+tell bot:friend level 1 opening
+wait 2
+dev goto status
+expect reply ' friend=$F reach=opening '
+dev goto $F
+wait until game 'GoTo: player $F can.t be reached .opening' 5
+tell bot:friend level 1
+
+step friend-menu
+need game
+bot busy --name Ben --radius 0 --menu 1:40 --seconds 45 -- a menu that pauses their game
+wait until bot:busy 'in a menu' 20
+log B bot:busy 'welcomed as player ([0-9]+)'
+wait 2
+dev goto status
+expect reply ' friend=$B reach=away '
+dev goto $B
+wait until game 'GoTo: player $B can.t be reached .away' 5
+
+step lacking
+need game
+tell bot:friend place 00FFFFFF 0 0 0 0 -- a cell this game lacks, as a mod's
+wait 3
+dev goto status
+expect reply ' friend=$F reach=closed closed=1 jailed=0 together=0 cell=00FFFFFF' -- no way out of there that this game knows
+dev goto $F
+wait until game 'GoTo: player $F can.t be reached .closed' 5
+tell bot:friend place 0 3C ${HX+80} $HY $HZ
+wait 5
+
+step busy
+need game
+dev drops menu open -- the inventory
+wait 3
+dev drops menu
+expect reply 'inventory=1 '
+dev goto $F
+wait until game 'GoTo: refused to go to player $F .busy' 5
+dev pad button b
+wait 2
+dev drops menu
+expect reply 'inventory=0 '
+
+step down
+need game
+set ME 'session status' 'player=([0-9]+)'
+expect engine 14 essential == 1 5
+dev console player.damageav health 20000 -- a killing blow
+expect engine 14 life ~ '^[78]$' 5
+dev goto $F
+wait until game 'GoTo: refused to go to player $F .down' 5
+wait 2
+tell bot:friend help $ME
+expect engine 14 life == 0 15 -- helped up
+wait 4
+
+step combat
+need game
+dev console player.restoreav health 20000
+dev console player.placeatme 00023ABE 1 -- a wolf
+wait 3
+set WOLF 'peace find 00023ABE 3000' ' id=([0-9A-F]{8})'
+dev console $WOLF.setav health 3000
+dev console $WOLF.startcombat player
+expect engine 14 combat == 1 25
+dev goto $F
+wait until game 'GoTo: refused to go to player $F .combat' 5
+dev console $WOLF.disable
+expect engine 14 combat == 0 45
+expect engine 14 life == 0 2
+
+step mounted
+need game
+dev use $LOCAL -- our player gets on the horse, as the activate key does
+expect engine 14 mounted == 1 20
+dev goto $F
+wait until game 'GoTo: refused to go to player $F .mounted' 5
+
+step out
+need game
+dev goto status
+expect reply '^went=2 waited=1 .* unreachable: away=1 opening=1 air=1 closed=4 . refused: down=1 combat=1 mounted=1 busy=1 ' -- twice gone, and no more
+tell bot:friend quit
+expect exit bot:friend 0
+expect exit bot:busy 0
