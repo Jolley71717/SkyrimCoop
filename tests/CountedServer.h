@@ -116,6 +116,7 @@ namespace CountedProtocol
 	COUNTED(DecodeHello)
 	COUNTED(DecodeHelpUp)
 	COUNTED(DecodeHostCommand)
+	COUNTED(DecodeHouseChestList)
 	COUNTED(DecodeHouseClaim)
 	COUNTED(DecodeHouseDefault)
 	COUNTED(DecodeHostForgot)

@@ -227,8 +227,8 @@ namespace Houses
 		std::size_t         refused = 0;
 	};
 
-	// Which house a chest is in, as the games name it with their moves: one that leaves the house out, or names another, gets at
-	// no closed chest by it. A game whose player owns the house it names is believed over one that doesn't.
+	// Which house a chest is in, as the game of a player who owns the house says it: kept, and what counts for everybody. What
+	// another game names with a move counts for that move alone.
 	class Chests
 	{
 	public:
@@ -238,34 +238,25 @@ namespace Houses
 		std::uint32_t Name(std::uint32_t a_chest, std::uint32_t a_house, bool a_owner)
 		{
 			const auto it = chests.find(a_chest);
-			if (it != chests.end() && (a_house == 0 || it->second.owner || !a_owner)) {
-				return it->second.house;
+			if (it != chests.end()) {
+				return it->second;
 			}
-			if (a_house != 0 && a_chest != 0) {
-				if (it != chests.end()) {
-					it->second = { a_house, true };
-				} else if (chests.size() < MAX_CHESTS) {
-					chests.emplace(a_chest, Named{ a_house, a_owner });
-				}
+			if (a_owner && a_house != 0 && a_chest != 0 && chests.size() < MAX_CHESTS) {
+				chests.emplace(a_chest, a_house);
 			}
 			return a_house;
 		}
 
-		// 0: no game has named it.
+		// 0: no owner's game has named it.
 		[[nodiscard]] std::uint32_t HouseOf(std::uint32_t a_chest) const
 		{
 			const auto it = chests.find(a_chest);
-			return it == chests.end() ? 0 : it->second.house;
+			return it == chests.end() ? 0 : it->second;
 		}
 
 		void Clear() { chests.clear(); }
 
 	private:
-		struct Named
-		{
-			std::uint32_t house = 0;
-			bool          owner = false;
-		};
-		std::map<std::uint32_t, Named> chests;
+		std::map<std::uint32_t, std::uint32_t> chests;
 	};
 }

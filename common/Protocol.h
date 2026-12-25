@@ -268,8 +268,8 @@ namespace Protocol
 	// 50: sneaking as two (docs/DESIGN.md "Sneaking as two"; message types 113 and 114): what the game's detection reads of a
 	//    player beyond their crouch, whether they move and run with it (kSneakSelf), for the games that run the NPCs near them, and how far an NPC has noticed
 	//    a sneaking player, from its runner to that player's game alone (kSneakSeen).
-	// 51: who may use a house's chests (docs/DESIGN.md "A house's chests"; message types 240-242): each game says which houses
-	//    its player owns and whom they let in (kHouses), the server tells each game which are closed to its player
+	// 51: who may use a house's chests (docs/DESIGN.md "A house's chests"; message types 240-243): each game says which houses
+	//    its player owns and whom they let in (kHouses) and which chests are in them (kHouseChests), the server tells each game which are closed to its player
 	//    (kHouseRights), and the host changes the session's default as it plays (kHouseDefault). A move of loot says the house
 	//    its chest is in, and whether it undoes one of before a load (LootEntry::house, undo); one at a chest closed to its
 	//    player is not taken (kClosed).
@@ -520,6 +520,7 @@ namespace Protocol
 		kHouses = 240,            // client -> server, reliable: the houses our player owns, and who may use their chests (HouseClaim); after a welcome and at each change
 		kHouseRights = 241,       // server -> one game, reliable: the houses closed to its player, and its player's own rule as the server has it (HouseRights)
 		kHouseDefault = 242,      // the host's game -> server, reliable: who may use the chests of an owner who set nothing (HouseDefault)
+		kHouseChests = 243,       // client -> server, reliable: which containers are in a house its player owns (HouseChestList)
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -863,6 +864,16 @@ namespace Protocol
 		std::vector<std::uint32_t> chosen;
 
 		bool operator==(const HouseClaim&) const = default;
+	};
+
+	// kHouseChests: the containers in one cell of a house its player owns, each cell's as the player comes there.
+	inline constexpr std::size_t MAX_HOUSE_CHESTS = 512;
+	struct HouseChestList
+	{
+		std::uint32_t              house = 0;
+		std::vector<std::uint32_t> chests;
+
+		bool operator==(const HouseChestList&) const = default;
 	};
 
 	// kHouseRights: all of it each time.
@@ -3904,6 +3915,26 @@ namespace Protocol
 			return std::nullopt;
 		}
 		msg.rule = static_cast<HouseRule>(rule);
+		return msg;
+	}
+
+	// kHouseChests: the house, then a count and the chests.
+	inline std::vector<std::uint8_t> Encode(const HouseChestList& a_msg)
+	{
+		Writer w{ MessageType::kHouseChests };
+		w.U32(a_msg.house);
+		detail::WriteIds(w, a_msg.chests, MAX_HOUSE_CHESTS);
+		return w.Data();
+	}
+
+	inline std::optional<HouseChestList> DecodeHouseChestList(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		HouseChestList msg{ .house = r.U32() };
+		if (!detail::ReadIds(r, msg.chests, MAX_HOUSE_CHESTS) || !r.AtEnd()) {
+			return std::nullopt;
+		}
 		return msg;
 	}
 

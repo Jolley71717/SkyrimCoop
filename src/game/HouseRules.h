@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -362,6 +363,115 @@ namespace HouseRules
 		std::map<Kind, std::int64_t> before;
 		std::map<Kind, std::int64_t> puts;
 		std::map<Kind, std::int64_t> takes;
+	};
+
+	// Of a_plain in a chest, how many another player's take may come out of: not our player's own that lie there (a_ours), which
+	// no other game has and the take was never of.
+	[[nodiscard]] constexpr std::int64_t ForOthers(std::int64_t a_plain, std::int64_t a_ours) { return (std::max)(std::int64_t{ 0 }, a_plain - (std::max)(std::int64_t{ 0 }, a_ours)); }
+
+	// Whether another player's take is made at a chest of our own game. a_ours: the house it is in is our player's. a_named: the
+	// house the take names. One that names it the server has judged, by our rule as it was then; any other only our game can.
+	[[nodiscard]] constexpr bool MayBeMade(std::uint32_t a_house, bool a_ours, std::uint32_t a_named, bool a_letsIn)
+	{
+		return a_house == 0 || !a_ours || a_named == a_house || a_letsIn;
+	}
+
+	// Puts of our player's the session never answered: whether another game has them nobody can say, so they are remembered as
+	// if none had, until the session's own word comes (a rejoin's catch-up has them by their tag). Not in the co-save's book
+	// (Without): the ledger's record beside it has the moves, and a load asks for them again.
+	class Doubts
+	{
+	public:
+		// False: known already.
+		bool Add(std::uint32_t a_tag, std::uint32_t a_chest, const Stack& a_stack) { return a_tag != 0 && puts.emplace(a_tag, std::pair{ a_chest, a_stack }).second; }
+
+		// The session's word on it, whichever: it is in doubt no more. Whether it was. a_arrived: the others have it.
+		bool Answered(std::uint32_t a_tag, bool a_arrived, PutBook& a_book)
+		{
+			const auto it = puts.find(a_tag);
+			if (it == puts.end()) {
+				return false;
+			}
+			if (a_arrived) {
+				a_book.Took(it->second.first, it->second.second);
+			}
+			puts.erase(it);
+			return true;
+		}
+
+		[[nodiscard]] PutBook Without(PutBook a_book) const
+		{
+			for (const auto& [tag, put] : puts) {
+				a_book.Took(put.first, put.second);
+			}
+			return a_book;
+		}
+		[[nodiscard]] std::size_t Size() const { return puts.size(); }
+		void                      Clear() { puts.clear(); }
+
+	private:
+		std::map<std::uint32_t, std::pair<std::uint32_t, Stack>> puts;  // by the move's tag
+	};
+
+	// The houses our player owns, read from several places of the game's data. One that can't be read just now says nothing new:
+	// what it said last holds, or its houses would stand open to all.
+	class Owned
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		static constexpr auto UNREAD_FOR = std::chrono::seconds(20);  // in a world: what was never read by then isn't there
+
+		// a_houses: what the place says; none: it can't be read now.
+		void Read(std::size_t a_place, std::optional<std::set<std::uint32_t>> a_houses, Clock::time_point a_now)
+		{
+			since = since.value_or(a_now);
+			if (a_houses) {
+				places[a_place] = std::move(a_houses);
+			} else {
+				places.try_emplace(a_place);
+			}
+		}
+
+		// All there are; none while a place that may have more was not read once.
+		[[nodiscard]] std::optional<std::set<std::uint32_t>> All(Clock::time_point a_now) const
+		{
+			std::set<std::uint32_t> out;
+			for (const auto& [place, houses] : places) {
+				if (houses) {
+					out.insert(houses->begin(), houses->end());
+				} else if (a_now - *since < UNREAD_FOR) {
+					return std::nullopt;
+				}
+			}
+			return places.empty() ? std::nullopt : std::optional{ std::move(out) };
+		}
+
+		void Clear() { *this = {}; }
+
+	private:
+		std::map<std::size_t, std::optional<std::set<std::uint32_t>>> places;
+		std::optional<Clock::time_point>                              since;
+	};
+
+	// What our player pressed last. A bookshelf's script opens the container linked to it a moment after the press, when they may
+	// look elsewhere already.
+	class LastPress
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		static constexpr auto LASTS = std::chrono::seconds(3);
+
+		void Pressed(std::uint32_t a_ref, Clock::time_point a_now)
+		{
+			ref = a_ref;
+			at = a_now;
+		}
+		// 0: nothing lately.
+		[[nodiscard]] std::uint32_t Now(Clock::time_point a_now) const { return ref != 0 && a_now - at < LASTS ? ref : 0; }
+
+	private:
+		std::uint32_t     ref = 0;
+		Clock::time_point at{};
 	};
 
 	// Whether a put of our player's is remembered: at a chest of a house that isn't theirs in their own save, when no other game

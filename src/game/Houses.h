@@ -22,6 +22,11 @@ namespace Houses
 
 	void Heard(const Protocol::HouseRights& a_rights);
 
+	// Whether our player lets a friend at the chests of their own houses.
+	[[nodiscard]] bool LetsIn(std::uint32_t a_player);
+	// Whether the server has heard on this connection that a_house is ours.
+	[[nodiscard]] bool Said(std::uint32_t a_house);
+
 	// Whether our player may not use the chests of a_house, and whose it is. Any thread.
 	[[nodiscard]] std::optional<std::string> ClosedBy(std::uint32_t a_house);
 

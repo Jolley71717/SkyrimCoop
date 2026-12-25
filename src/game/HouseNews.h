@@ -32,6 +32,16 @@ namespace Houses
 			return a_house == 0 || it == rights.closed.end() ? std::nullopt : std::optional{ it->owner };
 		}
 
+		// Whether our player lets a_player at their own chests, as the server last had it.
+		[[nodiscard]] bool LetsIn(std::uint32_t a_player) const
+		{
+			const auto rule = rights.rule == Protocol::HouseRule::kSession ? rights.session : rights.rule;
+			return rule == Protocol::HouseRule::kEveryone || (rule == Protocol::HouseRule::kChosen && std::ranges::find(rights.chosen, a_player) != rights.chosen.end());
+		}
+
+		// The server has heard that a_house is ours.
+		[[nodiscard]] bool Said(std::uint32_t a_house) const { return said && std::ranges::find(said->houses, a_house) != said->houses.end(); }
+
 		void Choose(std::uint32_t a_player, bool a_in)
 		{
 			touched = true;

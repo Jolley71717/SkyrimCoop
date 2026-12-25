@@ -3,6 +3,8 @@
 #include "Protocol.h"
 
 #include <cstdint>
+#include <optional>
+#include <vector>
 
 // A house's chests in our own game (docs/DESIGN.md "A house's chests"): one closed to our player doesn't open for them, and
 // what only this game has in it of theirs comes back to them. The rules: src/game/HouseRules.h. Main thread, but where said.
@@ -34,6 +36,14 @@ namespace HouseChests
 	void Settle();
 	// Whether moves of our player's at a_chest may still be unread: nothing else is to be moved there now.
 	[[nodiscard]] bool Watching(RE::FormID a_chest);
+	// Whether a move of the session's may be made at a_ref: not a take at a chest of our player's own house by one they don't let
+	// in, unless the move names the house (then the server has judged it).
+	[[nodiscard]] bool MayBeMade(RE::TESObjectREFR* a_ref, const Protocol::LootEntry& a_move, std::uint32_t a_ourId);
+	// How many plain and stolen ones of an item in a_ref are our player's own, and in no other game.
+	[[nodiscard]] std::int64_t Kept(RE::TESObjectREFR* a_ref, RE::FormID a_item);
+	// Moves of ours the session has not answered, as it ends or a save made then is loaded; and one of them it has after all.
+	void Unanswered(const std::vector<Protocol::LootEntry>& a_moves);
+	void Arrived(std::uint32_t a_tag);
 	// The session did not take a move of ours made in this world (LootEntry::answer).
 	void NotTaken(const Protocol::LootEntry& a_move, std::uint8_t a_answer);
 
@@ -43,6 +53,13 @@ namespace HouseChests
 	[[nodiscard]] bool GivingBack();
 	// Something went from chest to chest.
 	void Moved(RE::FormID a_from, RE::FormID a_to, RE::FormID a_item, std::uint32_t a_count);
+
+	// ---- from the session
+
+	// The chests of our player's house where they are, once on a connection: what to tell the server, if anything.
+	[[nodiscard]] std::optional<Protocol::HouseChestList> News();
+	// A new connection: the server hears it all again.
+	void Joined();
 
 	// The co-save: what our player put in chests of houses not theirs that no other game has.
 	inline constexpr std::uint32_t COSAVE_CHESTS = 0x43484B53;  // "SKHC"

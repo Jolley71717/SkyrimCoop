@@ -1,6 +1,7 @@
 #include "game/Houses.h"
 
 #include "game/HouseNews.h"
+#include "game/HouseRules.h"
 #include "game/LocalPlayer.h"
 #include "game/QuestSync.h"
 
@@ -62,6 +63,7 @@ namespace Houses
 		Known                 known;
 		std::set<RE::FormID>  mine;
 		bool                  mineRead = false;  // of this world
+		HouseRules::Owned     owned;             // what mine is made of
 		Clock::time_point     nextRead{};
 
 		struct Forms
@@ -133,54 +135,74 @@ namespace Houses
 			return owner && (owner->GetFormID() == PLAYER_BASE || owner->GetFormID() == PLAYER_FACTION);
 		}
 
-		void ReadCreations(std::set<RE::FormID>& a_out)
+		// None: they can't be read now.
+		std::optional<std::set<RE::FormID>> ReadCreations()
 		{
+			std::set<RE::FormID> out;
 			using namespace RE::BSScript;
 			const auto data = RE::TESDataHandler::GetSingleton();
 			const auto quest = data ? data->LookupForm<RE::TESQuest>(CC_QUEST, "HearthFires.esm") : nullptr;
+			if (!data || !quest) {
+				return data ? std::optional{ out } : std::nullopt;
+			}
 			const auto vm = Internal::VirtualMachine::GetSingleton();
 			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
-			const auto handle = policy && quest ? policy->GetHandleForObject(quest->GetFormType(), quest) : 0;
+			const auto handle = policy ? policy->GetHandleForObject(quest->GetFormType(), quest) : 0;
 			RE::BSTSmartPointer<Object> object;
-			if (!quest || !policy || handle == policy->EmptyHandle() || !vm->FindBoundObject(handle, CC_SCRIPT, object) || !object) {
-				return;
+			if (!policy || handle == policy->EmptyHandle() || !vm->FindBoundObject(handle, CC_SCRIPT, object) || !object) {
+				return std::nullopt;
 			}
 			const Object& script = *object;
 			const auto    places = script.GetVariable("CCHouseInteriorLocs");
 			const auto    list = places && places->IsArray() ? places->GetArray() : nullptr;
-			for (int i = 0; list && i < CC_HOUSES && static_cast<std::uint32_t>(i) < list->size(); ++i) {
+			if (!list) {
+				// None yet is an array never made: no Creation has a house. Anything else is a script that isn't as we know it.
+				return places && places->IsNoneArray() ? std::optional{ out } : std::nullopt;
+			}
+			for (int i = 0; i < CC_HOUSES && static_cast<std::uint32_t>(i) < list->size(); ++i) {
 				const auto owns = script.GetVariable(RE::BSFixedString{ std::format("PlayerOwns_CCHouse{:02}", i + 1).c_str() });
-				if (!owns || !owns->IsBool() || !owns->GetBool()) {
+				if (!owns || !owns->IsBool()) {
+					return std::nullopt;
+				}
+				if (!owns->GetBool()) {
 					continue;
 				}
 				const auto& entry = (*list)[static_cast<std::uint32_t>(i)];
 				const auto  place = entry.IsObject() ? entry.GetObject() : nullptr;
 				const auto  location = place ? static_cast<RE::BGSLocation*>(place->Resolve(static_cast<RE::VMTypeID>(RE::FormType::Location))) : nullptr;
 				if (const auto house = HouseAt(location)) {
-					a_out.insert(house);
-				}
-			}
-		}
-
-		// The houses our player owns in the world loaded now, as the game's data have them. Main thread, in the world.
-		std::set<RE::FormID> Read()
-		{
-			std::set<RE::FormID> out;
-			for (const auto& [cell, house] : Cells()) {
-				if (Bought(cell)) {
 					out.insert(house);
 				}
 			}
+			return out;
+		}
+
+		// The houses our player owns in the world loaded now, as the game's data have them. Main thread, in the world.
+		// Place by place, so what one can't say now stays as it was (HouseRules::Owned).
+		void Read(Clock::time_point a_now)
+		{
+			std::set<RE::FormID> bought;
+			for (const auto& [cell, house] : Cells()) {
+				if (Bought(cell)) {
+					bought.insert(house);
+				}
+			}
+			std::size_t place = 0;
+			owned.Read(place++, std::move(bought), a_now);
 			const auto data = RE::TESDataHandler::GetSingleton();
 			for (const auto& one : HOMESTEADS) {
 				const auto stages = QuestSync::StagesHere(one.quest, HOMESTEAD_STAGE, HOMESTEAD_STAGE);
 				const auto house = data ? data->LookupForm<RE::BGSLocation>(one.house, "HearthFires.esm") : nullptr;
-				if (stages && stages->first && house) {
-					out.insert(house->GetFormID());
+				std::optional<std::set<RE::FormID>> begun;
+				if (data && (!house || stages)) {
+					begun.emplace();
+					if (house && stages->first) {
+						begun->insert(house->GetFormID());
+					}
 				}
+				owned.Read(place++, std::move(begun), a_now);
 			}
-			ReadCreations(out);
-			return out;
+			owned.Read(place++, ReadCreations(), a_now);
 		}
 
 		std::string Hex(const auto& a_ids)
@@ -222,11 +244,15 @@ namespace Houses
 		if (!LocalPlayer::InWorld() || (mineRead && now < nextRead)) {
 			return;
 		}
-		auto            read = Read();
+		Read(now);
+		auto            read = owned.All(now);
 		std::lock_guard guard{ lock };
-		nextRead = now + READ_EVERY;
-		if (!mineRead || read != mine) {
-			mine = std::move(read);
+		nextRead = now + (read ? READ_EVERY : std::chrono::seconds(1));
+		if (read && (!mineRead || *read != mine)) {
+			mine = std::move(*read);
+			if (mine.size() > Protocol::MAX_HOUSES) {
+				logs::warn("Houses: our player owns {} houses, and the session hears of {} at most: the chests of the others stay open to all", mine.size(), Protocol::MAX_HOUSES);
+			}
 			mineRead = true;
 			logs::info("Houses: {}", DescribeLocked());
 		}
@@ -237,6 +263,18 @@ namespace Houses
 		std::lock_guard guard{ lock };
 		known.Heard(a_rights);
 		logs::info("Houses: {}", DescribeLocked());
+	}
+
+	bool LetsIn(std::uint32_t a_player)
+	{
+		std::lock_guard guard{ lock };
+		return known.LetsIn(a_player);
+	}
+
+	bool Said(std::uint32_t a_house)
+	{
+		std::lock_guard guard{ lock };
+		return known.Said(a_house);
 	}
 
 	std::optional<std::string> ClosedBy(std::uint32_t a_house)
@@ -275,6 +313,8 @@ namespace Houses
 		std::lock_guard guard{ lock };
 		mine.clear();
 		mineRead = false;
+		owned.Clear();
+		nextRead = {};
 	}
 
 	void Clear()

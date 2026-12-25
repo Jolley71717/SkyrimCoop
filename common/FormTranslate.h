@@ -1498,6 +1498,14 @@ namespace FormTranslate
 			detail::Apply<Protocol::HouseClaim>(a_packet, ctx, Protocol::DecodeHouseClaim,
 				[&](Protocol::HouseClaim& a_msg) { ctx.Entries(a_msg.houses, [&](std::uint32_t& a_id) { return ctx.Key(a_id); }); });
 			break;
+		case MT::kHouseChests:
+			detail::Apply<Protocol::HouseChestList>(a_packet, ctx, Protocol::DecodeHouseChestList, [&](Protocol::HouseChestList& a_msg) {
+				if (!ctx.Key(a_msg.house)) {
+					a_msg.house = 0;
+				}
+				ctx.Entries(a_msg.chests, [&](std::uint32_t& a_id) { return ctx.Key(a_id); });
+			});
+			break;
 		case MT::kHouseRights:
 			detail::Apply<Protocol::HouseRights>(a_packet, ctx, Protocol::DecodeHouseRights,
 				[&](Protocol::HouseRights& a_msg) { ctx.Entries(a_msg.closed, [&](Protocol::HouseRights::Closed& a_one) { return ctx.Key(a_one.house); }); });

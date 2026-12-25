@@ -85,6 +85,7 @@ namespace LootRules
 		bool       dead = false;     // an actor that is dead here
 		bool       raised = false;   // a body a spell has up: the engine calls it living, till it falls
 		bool       vendor = false;   // some faction's merchant container
+		bool       house = false;    // a container in a player's house, whosever (Houses::Of)
 		bool       storage = false;  // the player's own (owned by the player or the player's faction, or in a cell they own)
 		bool       stash = false;    // keeps a player's own things for a while (IsStash)
 		bool       runtime = false;  // a runtime reference (FF)
@@ -411,8 +412,9 @@ namespace LootRules
 			return { Verdict::kSkip, holder };
 		}
 		if (a_emptied) {
-			// Storage keeps what each player put there: an emptied marker never takes from it (its moves are shared).
-			return a_holder.storage ? Judged{ Verdict::kSkip, Scope::kShared } : Judged{ Verdict::kMake, Scope::kShared };
+			// Storage keeps what each player put there, and so does a chest of any player's house (a friend's own things may lie
+			// in it): an emptied marker never takes from it (its moves are shared).
+			return a_holder.storage || a_holder.house ? Judged{ Verdict::kSkip, Scope::kShared } : Judged{ Verdict::kMake, Scope::kShared };
 		}
 		const auto item = ItemScope(a_item);
 		return { item == Scope::kShared ? Verdict::kMake : Verdict::kSkip, item };

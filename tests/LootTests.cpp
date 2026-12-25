@@ -765,6 +765,7 @@ TEST("loot judge: made when loaded and shared here; a holder not loaded waits, a
 	CHECK(Judge(true, BODY, Item{}, true).verdict == Verdict::kMake);
 	CHECK(Judge(true, LIVING, Item{}, true).verdict == Verdict::kDead);
 	CHECK(Judge(true, Holder{ .kind = HolderKind::kContainer, .storage = true }, Item{}, true).verdict == Verdict::kSkip);
+	CHECK(Judge(true, Holder{ .kind = HolderKind::kContainer, .house = true }, Item{}, true).verdict == Verdict::kSkip);  // a player's house, whosever
 	CHECK(Judge(true, Holder{ .kind = HolderKind::kContainer, .storage = true }, GOLD, false).verdict == Verdict::kMake);
 }
 

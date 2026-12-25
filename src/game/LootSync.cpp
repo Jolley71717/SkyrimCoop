@@ -9,6 +9,7 @@
 #include "game/LootRules.h"
 #include "game/Followers.h"
 #include "game/HouseChests.h"
+#include "game/HouseRules.h"
 #include "game/Houses.h"
 #include "game/NpcSync.h"
 #include "game/WorldObjects.h"
@@ -422,8 +423,9 @@ namespace LootSync
 				holder.stash = LootRules::IsStash(a_ref->GetFormID(), jailChests, kept);
 			}
 			const auto cell = a_ref->GetParentCell();
-			holder.storage = OwnedByPlayer(a_ref->GetOwner()) || (cell && OwnedByPlayer(cell->GetOwner())) ||
-			                 (holder.kind == LootRules::HolderKind::kContainer && Houses::Ours(Houses::Of(a_ref)));  // a homestead's cells have no owner
+			const auto house = holder.kind == LootRules::HolderKind::kContainer ? Houses::Of(a_ref) : 0;
+			holder.house = house != 0;
+			holder.storage = OwnedByPlayer(a_ref->GetOwner()) || (cell && OwnedByPlayer(cell->GetOwner())) || Houses::Ours(house);  // a homestead's cells have no owner
 			return holder;
 		}
 
@@ -544,6 +546,10 @@ namespace LootSync
 				}
 				return LootRules::Verdict::kWait;
 			}
+			if (!HouseChests::MayBeMade(ref, a_move, ourId)) {
+				++counts.skipped;
+				return LootRules::Verdict::kSkip;
+			}
 			Meet(ref);
 			NoteThread("a container's inventory changed");
 			// Its inventory as this game makes it when the place loads (its leveled roll), before the move goes in.
@@ -552,7 +558,7 @@ namespace LootSync
 			case LootEntry::kTake:
 			case LootEntry::kPick:
 				{
-					const auto n = LootRules::TakeHere(a_move.count, PlainCount(ref, item));
+					const auto n = LootRules::TakeHere(a_move.count, HouseRules::ForOthers(PlainCount(ref, item), HouseChests::Kept(ref, a_move.itemId)));
 					if (n < a_move.count) {
 						++counts.shortTakes;
 					}
@@ -731,8 +737,8 @@ namespace LootSync
 						a_event.item, a_event.take ? "out of" : "into", a_event.holder);
 				}
 			}
-			if (LootRules::HolderScope(holder, barter) != LootRules::Scope::kShared || holder.storage || !at.told) {
-				return;  // storage keeps each player's own: never said empty; nor a chest closed to our player
+			if (LootRules::HolderScope(holder, barter) != LootRules::Scope::kShared || holder.storage || holder.house) {
+				return;  // storage keeps each player's own, and so does a chest of any player's house: never said empty
 			}
 			if (!a_event.take) {
 				empty.AfterPut(a_event.holder);
@@ -748,7 +754,7 @@ namespace LootSync
 		{
 			const auto ref = Find(a_holder);
 			if (ref && empty.AfterTake(a_holder, HoldsShared(ref))) {
-				Queue(LootEntry{ .holderId = a_holder, .itemId = 0, .count = ledger.Saved().next, .house = HouseChests::At(ref, true).house, .kind = LootEntry::kEmptied });
+				Queue(LootEntry{ .holderId = a_holder, .itemId = 0, .count = ledger.Saved().next, .kind = LootEntry::kEmptied });
 				++counts.emptiedSent;
 				logs::info("Loot: our player emptied {:08X} of what the session shares; the others' copies are told", a_holder);
 			}
@@ -871,6 +877,34 @@ namespace LootSync
 		std::uint32_t Counted(std::uint64_t a_n)
 		{
 			return static_cast<std::uint32_t>((std::min<std::uint64_t>)(a_n, 0xFFFFFFFF));
+		}
+
+		// Our player's moves since the last frame, read as Frame does, but nothing sent. How many.
+		std::size_t ReadQueued(Clock::time_point a_now)
+		{
+			std::vector<RE::FormID> takenFrom;
+			std::size_t             read = 0;
+			for (const auto& event : TakeQueue()) {
+				++counts.events;
+				++read;
+				Look(event, a_now, takenFrom);
+			}
+			HouseChests::Settle();
+			for (const auto holder : takenFrom) {
+				AfterTakes(holder);
+			}
+			return read;
+		}
+
+		// Ours to be sent yet are the ledger's from now, each with its tag; they go out with the next frame of a session.
+		void TagUnsent(Clock::time_point a_now)
+		{
+			for (const auto& move : Undone()) {
+				(void)ledger.Sent(move, a_now, true, true);
+			}
+			for (const auto& move : std::exchange(outbox, {})) {
+				(void)ledger.Sent(move, a_now, true);
+			}
 		}
 
 		// Our player's moves with no session: nobody is told, and only what they do at a house's chests is looked at.
@@ -1058,6 +1092,7 @@ namespace LootSync
 			case LootRules::Ledger::Heard::kOwn:
 				++counts.own;
 				ledger.Reached(a_heard);
+				HouseChests::Arrived(a_heard.tag);
 				// Our put, numbered: a friend's emptied marker as of before it keeps it.
 				if (move.Puts() && move.holderId != 0) {
 					taken.Put(move.holderId, move.itemId, move.count, move.number);
@@ -1123,7 +1158,7 @@ namespace LootSync
 				return std::nullopt;
 			}
 			(void)ref->GetInventoryChanges();  // its roll, as in Make
-			return PlainCount(ref, item);
+			return HouseRules::ForOthers(PlainCount(ref, item), HouseChests::Kept(ref, move.itemId));
 		};
 		const auto steps = ledger.CatchUp(catching, a_msg, ourId, have);
 		if (!steps) {
@@ -1205,28 +1240,12 @@ namespace LootSync
 		// The takes since the last frame, read now (Frame's read, without the send): each one at a spawn's body is named by
 		// the spawn while our copy of it is still here (Queue: SpawnOf), before NpcSync::BeforeSave takes the copies away.
 		// They go out with the next frame, tagged now: the save's page says they are out (WriteCoSave), as it holds them.
-		const auto              now = Clock::now();
-		std::vector<RE::FormID> takenFrom;
-		std::size_t             read = 0;
-		for (const auto& event : TakeQueue()) {
-			++counts.events;
-			++read;
-			Look(event, now, takenFrom);
-		}
-		HouseChests::Settle();
-		for (const auto holder : takenFrom) {
-			AfterTakes(holder);
-		}
-		if (read > 0) {
+		const auto now = Clock::now();
+		if (const auto read = ReadQueued(now); read > 0) {
 			counts.readAtSave += read;
 			logs::info("Loot: {} move(s) of our player read at the save, before the copies are taken out of it; sent with the next frame", read);
 		}
-		for (const auto& move : Undone()) {
-			(void)ledger.Sent(move, now, true, true);
-		}
-		for (const auto& move : std::exchange(outbox, {})) {
-			(void)ledger.Sent(move, now, true);
-		}
+		TagUnsent(now);
 	}
 
 	bool MenuShows(RE::FormID a_holder)
@@ -1281,6 +1300,7 @@ namespace LootSync
 		loadedMark.reset();
 		loadedWaiting.clear();
 		loadedUnread = false;
+		HouseChests::Unanswered(ledger.StillOut());
 		if (ourId != 0) {
 			// The world is the save's from now: moves passed on are held from this moment (the loading screen still up, the
 			// ask not sent yet), so the catch-up asked from the save's ledger brings them with the ones before.
@@ -1291,6 +1311,15 @@ namespace LootSync
 	void Clear()
 	{
 		std::lock_guard guard{ stateLock };
+		if (ourId != 0 && LocalPlayer::InWorld()) {
+			// What our player did just before the end: the session may never hear of it.
+			const auto now = Clock::now();
+			(void)ReadQueued(now);
+			for (const auto& move : std::exchange(outbox, {})) {
+				(void)ledger.Sent(move, now, true);
+			}
+			HouseChests::Unanswered(ledger.StillOut());
+		}
 		ourId = 0;
 		ledger.Disconnected();
 		Forget();

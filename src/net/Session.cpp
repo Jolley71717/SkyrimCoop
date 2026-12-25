@@ -289,6 +289,7 @@ namespace Session
 			saidAsk.reset();
 			saidHouses.reset();
 			Houses::Joined();
+			HouseChests::Joined();
 			othersApart.clear();
 			door = {};
 			playerId = 0;
@@ -1433,6 +1434,9 @@ namespace Session
 		{
 			if (const auto claim = Houses::News(Config::Get().houses)) {
 				Send(Protocol::Encode(*claim), true);
+			}
+			if (const auto chests = HouseChests::News()) {
+				Send(Protocol::Encode(*chests), true);
 			}
 			if (a_now >= nextState) {
 				// From the time the last was due, not when the tick came (about every 16 ms): 20 a second, not 15. One
