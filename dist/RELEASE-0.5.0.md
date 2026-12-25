@@ -33,6 +33,7 @@ Fixed in 0.5.0:
 
 Known issues:
 
+- **Weapons a door or a trap asks for.** When a friend uses the ceremonial door in Volunruud or a crossbow mount, your game can take the matching weapons from you too. Until this is fixed, leave those weapons in a chest at home before a friend uses one. We found this by reading the code. A fix is planned for 0.5.1.
 - **The Helgen opening** is each player's own: you don't see each other in the carts, and the menu says who is still inside.
 - **Join a friend.** Pressing Enter twice on that row can pick the first friend in the list.
 - If you start a new game together, don't load another character's save before you're out of Helgen.
