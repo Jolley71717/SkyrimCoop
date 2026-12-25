@@ -25,19 +25,23 @@ namespace HorseRules
 		bool horseFaction = false;  // in the game's own faction for the player's horses: a homestead's, a tamed one
 		bool given = false;       // one a quest gives that has no mark at all, known by its reference: Shadowmere
 		bool ownerOther = false;  // somebody else owns it: a stable's, a guard's; stolen when ridden
-		bool lastRidden = false;  // the engine's own "last ridden mount" of our player
+		bool lastRidden = false;  // the engine's own "last ridden mount" of our player; alone no mark of an owner's
 	};
 
-	// No one mark covers them all, so any does. The last is the engine's own: the one we ride or rode last goes along on a fast
-	// travel. A stolen one is never ours: it stays the world's, as any NPC of the load order (and the engine never makes it the
-	// last ridden). A dead one is none for now: Shadowmere, back up after her days, is ours again.
+	// No one mark covers them all, so any does. To have ridden one is none: horses nobody owns stand about the world (hunters',
+	// Karliah's, at camps), and one ride must not take such a one out of the world everybody shares (InUse). A stolen one is never
+	// ours either. A dead one is none for now: Shadowmere, back up after her days, is ours again.
 	[[nodiscard]] constexpr bool Ours(const Facts& a_facts)
 	{
 		if (!a_facts.mount || a_facts.dead || a_facts.gone || a_facts.commanded || a_facts.borrowed) {
 			return false;
 		}
-		return a_facts.ownerUs || (!a_facts.ownerOther && (a_facts.horseFaction || a_facts.given || a_facts.lastRidden));
+		return a_facts.ownerUs || (!a_facts.ownerOther && (a_facts.horseFaction || a_facts.given));
 	}
+
+	// The horse our player rides or rode last, but the world's: it goes along on their fast travel, as the engine has it, and is
+	// run and copied as any NPC of the load order.
+	[[nodiscard]] constexpr bool InUse(const Facts& a_facts) { return a_facts.mount && a_facts.lastRidden && !a_facts.gone && !Ours(a_facts); }
 
 	// ---- our own reference of a horse ----
 

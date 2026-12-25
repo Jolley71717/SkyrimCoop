@@ -13,7 +13,7 @@
 // Shadowmere, one reference of the game's in each world, have two horses in the session and neither waits for the other.
 // A friend who presses one asks for it, and has it while they ride: one rider at a time, never while its owner rides it. The
 // loan is the borrower's to end (they got off), or ends as they leave. It outlasts its owner: whoever sits on a horse as its
-// owner leaves rides on, and an owner who comes back meanwhile finds it lent, not there twice.
+// owner leaves rides on, and an owner who comes back meanwhile in the same world finds it lent, not there twice.
 // No game and no network here: tests/HorseTests.cpp.
 namespace HorseBook
 {
@@ -38,8 +38,9 @@ namespace HorseBook
 	class Book
 	{
 	public:
-		// a_player's game says its player's horses, all of them. Whether anything changed for the others.
-		bool Say(std::uint32_t a_player, const std::vector<std::uint32_t>& a_ids)
+		// a_player's game says its player's horses, all of them. Whether anything changed for the others. The loan of one it no
+		// longer has ends; a_anew (its world was loaded since it said the last): of every one, as the same ID may be another horse.
+		bool Say(std::uint32_t a_player, const std::vector<std::uint32_t>& a_ids, bool a_anew = false)
 		{
 			std::vector<std::uint32_t> ids;
 			for (const auto id : a_ids) {
@@ -48,8 +49,14 @@ namespace HorseBook
 				}
 			}
 			std::ranges::sort(ids);
-			if (a_player == 0 || Of(a_player) == ids) {
+			if (a_player == 0) {
 				return false;
+			}
+			const bool ended = std::erase_if(loans, [&](const auto& a_loan) {
+				return a_loan.first.owner == a_player && (a_anew || !std::ranges::binary_search(ids, a_loan.first.id));
+			}) != 0;
+			if (Of(a_player) == ids) {
+				return ended;
 			}
 			if (ids.empty()) {
 				owned.erase(a_player);

@@ -3757,7 +3757,7 @@ void Server::Run()
 			}
 			break;
 		case MT::kHorses:
-			if (const auto msg = Protocol::DecodeHorses(a_data); msg && a_peer.horseBudget.Take(Clock::now()) && horses.Say(a_peer.playerId, msg->ids)) {
+			if (const auto msg = Protocol::DecodeHorses(a_data); msg && a_peer.horseBudget.Take(Clock::now()) && horses.Say(a_peer.playerId, msg->ids, msg->anew)) {
 				broadcast(Protocol::Encode(Protocol::HorseOwners{ horses.Entries() }), true, nullptr);
 			}
 			break;

@@ -112,6 +112,25 @@ TEST("horses: an owner who leaves and is back finds theirs still under the frien
 	CHECK((ByIn(book, { 1, BOUGHT }) == 0u));
 }
 
+TEST("horses: a loan ends when its owner has the horse no more, and when they load a world, where the same number may be another")
+{
+	HorseBook::Book book;
+	book.Say(1, { BOUGHT, SHADOWMERE });
+	book.Ask(2, { 1, BOUGHT }, false);
+	book.Ask(3, { 1, SHADOWMERE }, false);
+	CHECK(book.Say(1, { SHADOWMERE }));
+	CHECK(book.By({ 1, BOUGHT }) == 0u);
+	CHECK(book.By({ 1, SHADOWMERE }) == 3u);
+	CHECK(!book.Say(1, { SHADOWMERE }));
+	CHECK(book.Say(1, { SHADOWMERE }, true));  // the same list, another world
+	CHECK(book.By({ 1, SHADOWMERE }) == 0u);
+	CHECK(!book.Say(1, { SHADOWMERE }, true));
+	book.Say(2, { SHADOWMERE });
+	book.Ask(3, { 2, SHADOWMERE }, false);
+	book.Say(1, {}, true);  // another's stay lent
+	CHECK(book.By({ 2, SHADOWMERE }) == 3u);
+}
+
 TEST("horses: one no longer said is gone, and a game says no more than the book takes")
 {
 	HorseBook::Book book;
@@ -132,10 +151,13 @@ TEST("horses: one no longer said is gone, and a game says no more than the book 
 
 // ---- which are ours ----
 
-TEST("horses: a bought one is ours wherever it is, a tamed one once ridden last, a stolen one never")
+TEST("horses: a bought one is ours wherever it is, one of the world's stays that however often ridden, a stolen one never")
 {
 	CHECK(HorseRules::Ours({ .mount = true, .ownerUs = true }));
-	CHECK(HorseRules::Ours({ .mount = true, .lastRidden = true }));
+	CHECK(!HorseRules::Ours({ .mount = true, .lastRidden = true }));  // a hunter's
+	CHECK(HorseRules::InUse({ .mount = true, .lastRidden = true }));
+	CHECK(!HorseRules::InUse({ .mount = true, .ownerUs = true, .lastRidden = true }));
+	CHECK(!HorseRules::InUse({ .mount = true }));
 	CHECK(!HorseRules::Ours({ .mount = true }));
 	CHECK(!HorseRules::Ours({ .mount = true, .ownerOther = true, .lastRidden = true }));
 	CHECK(!HorseRules::Ours({ .ownerUs = true }));
@@ -148,8 +170,8 @@ TEST("horses: a bought one is ours wherever it is, a tamed one once ridden last,
 TEST("horses: a dead one, a summon and a friend's under us are none of ours")
 {
 	CHECK(!HorseRules::Ours({ .mount = true, .dead = true, .ownerUs = true }));
-	CHECK(!HorseRules::Ours({ .mount = true, .commanded = true, .lastRidden = true }));
-	CHECK(!HorseRules::Ours({ .mount = true, .borrowed = true, .lastRidden = true }));
+	CHECK(!HorseRules::Ours({ .mount = true, .commanded = true, .ownerUs = true, .lastRidden = true }));
+	CHECK(!HorseRules::Ours({ .mount = true, .borrowed = true, .ownerUs = true, .lastRidden = true }));
 }
 
 // ---- our own reference ----
@@ -263,7 +285,7 @@ namespace
 {
 	using MT = Protocol::MessageType;
 
-	std::vector<std::uint8_t> SayHorses(std::vector<std::uint32_t> a_ids) { return Protocol::Encode(Protocol::Horses{ std::move(a_ids) }); }
+	std::vector<std::uint8_t> SayHorses(std::vector<std::uint32_t> a_ids) { return Protocol::Encode(Protocol::Horses{ .ids = std::move(a_ids) }); }
 
 	std::optional<Protocol::HorseOwners> NextHorses(Fixture& a_fixture, PeerId a_peer)
 	{

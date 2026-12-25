@@ -7385,6 +7385,7 @@ namespace Protocol
 	struct Horses
 	{
 		std::vector<std::uint32_t> ids;
+		bool                       anew = false;  // the first since that game loaded a world: a horse of the same ID may be another
 		bool operator==(const Horses&) const = default;
 	};
 	struct HorseOwner
@@ -7404,6 +7405,7 @@ namespace Protocol
 	inline std::vector<std::uint8_t> Encode(const Horses& a_msg)
 	{
 		Writer     w{ MessageType::kHorses };
+		w.U8(a_msg.anew ? 1 : 0);
 		const auto count = (std::min)(a_msg.ids.size(), MAX_HORSES);
 		w.U8(static_cast<std::uint8_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
@@ -7417,8 +7419,10 @@ namespace Protocol
 		Reader r{ a_data };
 		r.U8();
 		Horses     msg;
+		const auto anew = r.U8();
 		const auto count = r.U8();
-		if (!r.Ok() || count > MAX_HORSES) {
+		msg.anew = anew == 1;
+		if (!r.Ok() || anew > 1 || count > MAX_HORSES) {
 			return std::nullopt;
 		}
 		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {

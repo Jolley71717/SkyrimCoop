@@ -33,6 +33,8 @@ namespace Horses
 		Clock::time_point                      saidAt{};
 		Clock::time_point                      nextLook{};
 		std::size_t                            tooMany = 0;
+		std::uint32_t                          inUse = 0;    // a horse of the world's our player rides or rode last
+		bool                                   anew = true;  // the server hasn't heard of this world's horses: another save's, or the first
 		std::vector<Protocol::HorseOwner>      book;
 
 		std::uint32_t LastRidden()
@@ -42,23 +44,21 @@ namespace Horses
 			return last ? last->GetFormID() : 0;
 		}
 
-		HorseRules::Facts Read(RE::Actor* a_actor, std::uint32_t a_last)
+		HorseRules::Facts Read(RE::Actor* a_actor, std::uint32_t a_last, const RE::TESFaction* a_horses)
 		{
 			const auto id = a_actor->GetFormID();
 			const auto race = a_actor->GetRace();
 			const auto extra = a_actor->extraList.GetByType<RE::ExtraOwnership>();
 			const auto owner = extra && extra->owner ? extra->owner->GetFormID() : 0;
-			const auto faction = RE::TESForm::LookupByID<RE::TESFaction>(PLAYER_HORSES);
-			const auto key = NpcSync::KeyOf(a_actor);
 			const bool us = owner == PLAYER_BASE || owner == PLAYER_FACTION;
 			return {
 				.mount = a_actor->IsAMount() && !(race && race->data.flags.all(RE::RACE_DATA::Flag::kFlies)),
 				.dead = a_actor->IsDead(),
 				.commanded = static_cast<bool>(a_actor->GetCommandingActor()),
-				.borrowed = FormIds::IsRuntime(id) && key && key->spawner != ourId,  // the placed copy of a friend's
+				.borrowed = FormIds::IsRuntime(id) && !NpcSync::StaysInSave(a_actor),  // any copy we placed, one on its way out as well
 				.gone = a_actor->IsDisabled() || a_actor->IsDeleted(),
 				.ownerUs = us,
-				.horseFaction = faction && a_actor->IsInFaction(faction),
+				.horseFaction = a_horses && a_actor->IsInFaction(a_horses),
 				.given = id == SHADOWMERE,
 				.ownerOther = owner != 0 && !us,
 				.lastRidden = id == a_last,
@@ -69,20 +69,24 @@ namespace Horses
 		void LookForOurs()
 		{
 			const auto last = LastRidden();
+			const auto faction = RE::TESForm::LookupByID<RE::TESFaction>(PLAYER_HORSES);
 			std::map<std::uint32_t, HorseRules::Facts> now;
 			std::size_t                                more = 0;
 			const auto look = [&](RE::Actor* a_actor) {
-				if (!a_actor || a_actor->IsPlayerRef() || now.contains(a_actor->GetFormID())) {
+				if (!a_actor || !a_actor->IsAMount() || now.contains(a_actor->GetFormID())) {
 					return;
 				}
-				if (const auto facts = Read(a_actor, last); HorseRules::Ours(facts)) {
+				if (const auto facts = Read(a_actor, last, faction); HorseRules::Ours(facts)) {
 					if (now.size() < Protocol::MAX_HORSES) {
 						now.emplace(a_actor->GetFormID(), facts);
 					} else {
 						++more;
 					}
+				} else if (HorseRules::InUse(facts)) {
+					inUse = a_actor->GetFormID();
 				}
 			};
+			inUse = 0;
 			auto ids = known;
 			ids.insert({ last, SHADOWMERE });
 			for (const auto id : ids) {
@@ -117,7 +121,7 @@ namespace Horses
 			add(a_facts.ownerUs, "owner");
 			add(a_facts.horseFaction, "faction");
 			add(a_facts.given, "given");
-			add(a_facts.lastRidden, "ridden");
+			add(a_facts.lastRidden, "last");
 			return out;
 		}
 
@@ -160,7 +164,7 @@ namespace Horses
 			if (news && (said || !known.empty())) {
 				logs::info("Horses: our player's are {}", Describe());
 			}
-			a_send(Protocol::Encode(Protocol::Horses{ { known.begin(), known.end() } }), true);
+			a_send(Protocol::Encode(Protocol::Horses{ { known.begin(), known.end() }, std::exchange(anew, false) }), true);
 			said = known;
 			saidAt = now;
 		}
@@ -172,6 +176,8 @@ namespace Horses
 		ours.clear();
 		said.reset();
 		tooMany = 0;
+		inUse = 0;
+		anew = true;
 		nextLook = {};
 	}
 
@@ -189,6 +195,6 @@ namespace Horses
 		for (const auto& one : book) {
 			all += std::format("{}{}:{:08X}:{}", all.empty() ? "" : ",", one.player, one.id, one.by);
 		}
-		return std::format("us={} ours={} last={:08X} owners={}", ourId, Describe(), LastRidden(), all.empty() ? "none" : all);
+		return std::format("us={} ours={} last={:08X} inuse={:08X} owners={}", ourId, Describe(), LastRidden(), inUse, all.empty() ? "none" : all);
 	}
 }

@@ -25,6 +25,6 @@ namespace Horses
 	// A load or a new game takes the world.
 	void ForgetWorld();
 
-	// Developer channel `horses`: ours and by which mark, the last ridden one, and whose each is in the session.
+	// Developer channel `horses`: ours and by which mark, the last ridden one (inuse: when it is the world's), and whose each is in the session.
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }
