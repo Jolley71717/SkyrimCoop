@@ -313,7 +313,7 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 **Horses.** Your horse is yours: bought, named and stabled in your own game, and shown to friends while you ride or lead it. A friend can borrow it: it is back with you once they get off or leave, and you can both own the same one.
 
-*How:* a horse is a follower-like NPC owned by its player's game (docs/DESIGN.md, "Your own horse": each is shown as its owner's, lending is still to come).
+*How:* a horse is a follower-like NPC owned by its player's game (docs/DESIGN.md, "Your own horse": each is shown as its owner's, and lent to one friend at a time).
 
 **Houses.** A house bought in the host's world belongs to the group: anyone can go in, sleep there and use its chests, which are shared like any container. Decorations bought from the steward are there for everyone. Building a Hearthfire house together comes later.
 

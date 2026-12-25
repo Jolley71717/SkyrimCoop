@@ -104,6 +104,11 @@ namespace NpcSync
 	// Whether a_actor, made as the game ran, is in a save of ours: BeforeSave leaves it there (main thread; LootRules::Waiting::StaysInSave).
 	[[nodiscard]] bool                                                             StaysInSave(const RE::Actor* a_actor);
 	[[nodiscard]] std::optional<Protocol::NpcKey>                                  KeyOf(RE::Actor* a_actor);
+	// A friend's horse lent to our player (Horses), main thread. Borrow: the copy of a_key we placed is run and said by this game from now,
+	// as a mount of ours made as the game ran; its form id (0: no copy of it stands here). EndBorrowed: it goes, our player off it first.
+	[[nodiscard]] std::uint32_t                                                    Borrow(const Protocol::NpcKey& a_key);
+	[[nodiscard]] RE::NiPointer<RE::Actor>                                         Borrowed();
+	void                                                                           EndBorrowed();
 	[[nodiscard]] std::uint32_t                                                    RunnerOf(const Protocol::NpcKey& a_key);
 	// One we run is not let go of while it is out of our world (Changes.h). Main thread.
 	void Hold(const Protocol::NpcKey& a_key, bool a_on);

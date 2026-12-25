@@ -395,5 +395,7 @@ players.mute.what = Заглушить этого игрока только дл
 
 follow.taken = {name} уже в отряде игрока {player} и пока ждёт вас.
 follow.back = {name} снова следует за вами.
+horse.taken = На лошади игрока {player} уже кто-то едет.
+horse.ended = У игрока {player} больше нет этой лошади.
 
 drops.pack = Прежнего места больше нет: {item} снова в вашем инвентаре.

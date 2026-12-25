@@ -1322,6 +1322,11 @@ namespace Session
 					Horses::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kHorseAnswer:
+				if (const auto msg = Protocol::DecodeHorseAnswer(a_data); msg && welcomed) {
+					Horses::Answered(*msg);
+				}
+				break;
 			case Protocol::MessageType::kAllies:
 				if (const auto msg = Protocol::DecodeAllies(a_data); msg && msg->player != playerId) {
 					Allies::Heard(*msg);
@@ -1800,6 +1805,7 @@ namespace Session
 		DropSync::Idle();  // in a session or not: copies on their way out, our items back after one
 		WorldRecord::Tick();
 		OutOfSight::Frame();  // 3D made anew since the last frame
+		Horses::Tick();
 		TryAgain();
 		if (dropsKept && !client && !keeper.Trying()) {
 			dropsKept = false;

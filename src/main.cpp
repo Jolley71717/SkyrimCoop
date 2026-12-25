@@ -241,6 +241,7 @@ namespace
 	{
 		SharedRolls::AfterLoad();
 		RemotePlayers::AfterLoad();  // any stand-in the save brought back goes
+		Horses::Loaded();            // our player saved on a friend's horse is got up, should they sit on nothing
 		const bool other = WorldRecord::AfterLoad(a_worked, HostWorld::Loaded(a_worked), Session::Active());  // we host and this is another world: the session's doors and traps are not its
 		NewGame::Loaded(a_worked);  // which world the save says it is: another one, or none said, is not the new game begun together
 		WorldObjects::AfterLoad(other);  // the loaded world's doors are the save's: the session's words are asked for again
@@ -487,6 +488,7 @@ namespace
 			logs::warn("NPCs: copies of the NPCs this game runs show no actions in the others' games (the graph notify is not hooked)");
 		}
 		SharedRolls::Install();  // levelled NPCs rolled alike in every game of a session (says why if not)
+		Horses::Install();  // a press on a friend's horse asks to borrow it (says why if not)
 		Followers::Install();  // ours of a friend's follower out of sight while a copy shows them (says why if not)
 		Sneaking::Install();  // friends noticed by their own sneaking, and sneak attacks on copies (each part says why if not)
 		Reactions::Install();  // our player's hits, for the copies' hit reactions they cause
@@ -603,6 +605,7 @@ namespace
 			Changes::BeforeSave();  // nothing of ours on NPCs kept unseen for a friend's game
 			OutOfSight::BeforeSave();  // nor on our own followers kept out of sight
 			LootSync::BeforeSave(MessageText(a_msg));  // our takes since the frame read while the spawns' bodies they came from are here
+			Horses::BeforeSave();  // the last ridden horse in it is our player's own, not a friend's they borrowed
 			Followers::BeforeSave();  // none told to wait or counted as hired for a friend is saved so
 			NpcSync::BeforeSave();  // copies of spawns first: the stand-ins' save guard names them
 			WorldObjects::BeforeSave();  // what was lent to a stand-in for a friend's use is taken back first

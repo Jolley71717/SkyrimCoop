@@ -436,6 +436,8 @@ namespace Text
 		// then the friend's, or talk.another); and ours goes with us again ---
 		{ "follow.taken", "{name} already travels with {player}, and waits for you meanwhile." },
 		{ "follow.back", "{name} follows you again." },
+		{ "horse.taken", "Somebody is riding {player}'s horse already." },
+		{ "horse.ended", "{player} doesn't have that horse any more." },
 		// --- an item of ours lying in a session whose place in our own world can't be used ({item}: its name) ---
 		{ "drops.pack", "No place left where it lay: {item} is back in your pack." },
 	};

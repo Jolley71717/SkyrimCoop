@@ -187,11 +187,42 @@ TEST("horses: ours is out of sight while lent, and the world's while the same on
 	CHECK((HorseRules::ShownAs({ .friendsNear = true }) == Shown::kUnseen));
 	CHECK((HorseRules::ShownAs({ .friendsNear = true, .free = false }) == Shown::kWorld));
 	CHECK((HorseRules::ShownAs({ .friendsNear = true, .needed = true }) == Shown::kWorld));  // our player looks for Frost
+	// Dormant, shown, completed, completed and shown, failed, failed and shown.
+	CHECK(HorseRules::ObjectiveOpen(1));
+	for (const int state : { 0, 2, 3, 4, 5 }) {
+		CHECK(!HorseRules::ObjectiveOpen(state));
+	}
 	CHECK(!HorseRules::QuestWants({}));
-	CHECK(!HorseRules::QuestWants({ .running = true }));  // the stables' own quest
+	CHECK(!HorseRules::QuestWants({ .running = true }));  // the stables' own quest; a house's, its objectives all done
 	CHECK(HorseRules::QuestWants({ .running = true, .objective = true }));
 	CHECK(HorseRules::QuestWants({ .running = true, .questObject = true }));
-	CHECK(!HorseRules::QuestWants({ .objective = true, .questObject = true }));
+	CHECK(!HorseRules::QuestWants({ .objective = true, .questObject = true }));  // one stopped with an objective still shown
+}
+
+// ---- lent out ----
+
+TEST("horses: the copy of a horse lent to another goes, and of one lent to us it waits for the answer")
+{
+	CHECK((HorseRules::CopyWhile(0, 2) == HorseRules::CopyIs::kShown));
+	CHECK((HorseRules::CopyWhile(2, 2) == HorseRules::CopyIs::kHeld));
+	CHECK((HorseRules::CopyWhile(3, 2) == HorseRules::CopyIs::kGone));
+}
+
+TEST("horses: getting on is tried a moment after the yes, only from beside it, and a few times at most")
+{
+	const HorseRules::Clock::time_point start{};
+	HorseRules::GetOn                   on;
+	on.Begin(start);
+	CHECK(!on.Tick(100.0f, false, start));
+	CHECK(!on.Tick(900.0f, false, start + 1s));  // walked on
+	CHECK(!on.Tick(100.0f, true, start + 1s));
+	CHECK(on.Tick(100.0f, false, start + 1s));
+	CHECK(!on.Tick(100.0f, false, start + 2s));
+	CHECK(on.Tick(100.0f, false, start + 3s));
+	CHECK(on.Tick(100.0f, false, start + 5s));
+	CHECK(!on.Tick(100.0f, false, start + 9s));
+	on.Begin(start + 10s);
+	CHECK(on.Tick(100.0f, false, start + 11s));
 }
 
 // ---- back to its owner ----

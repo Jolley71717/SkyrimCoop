@@ -395,5 +395,7 @@ players.mute.what = Silenzia questo giocatore solo per te, o mostra di nuovo ci�
 
 follow.taken = {name} viaggia già con {player} e intanto ti aspetta.
 follow.back = {name} ti segue di nuovo.
+horse.taken = Qualcuno sta già cavalcando il cavallo di {player}.
+horse.ended = {player} non ha più quel cavallo.
 
 drops.pack = Non c'è più posto dov'era: {item} è di nuovo nel tuo inventario.

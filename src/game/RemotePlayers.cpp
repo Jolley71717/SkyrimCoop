@@ -3664,6 +3664,18 @@ namespace RemotePlayers
 			TakeAway(id, remote, "a save is written");
 			++taken;
 		}
+		// A friend's horse that our player has (docs/DESIGN.md, "Your own horse") stays under them, kept out of the save: a load that
+		// finds no mount there has them on foot. The last resort asks our player off it, as for any copy.
+		if (const auto horse = NpcSync::Borrowed()) {
+			const auto base = horse->GetObjectReference();
+			if (KeepOutOfSave(horse.get())) {
+				takenForSave.push_back({ horse->GetFormID(), base ? base->GetFormID() : 0 });
+				logs::info("Players: the friend's horse {:08X} our player has stays through the save, kept out of it", horse->GetFormID());
+			} else {
+				SendOut(horse.get(), {});
+				++taken;
+			}
+		}
 		// And any other placed preset actor (one an earlier save brought back that a sweep missed): none is saved.
 		for (const auto actor : SweepWanted() ? PresetActors() : std::vector<RE::Actor*>{}) {
 			if (!actor->IsDisabled() && !InGraveyard(actor->GetFormID()) && !throughSave.Has(actor)) {

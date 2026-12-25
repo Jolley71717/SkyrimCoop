@@ -82,17 +82,38 @@ namespace HorseRules
 		return a_facts.friendsNear && a_facts.free && !a_facts.needed ? Shown::kUnseen : Shown::kWorld;
 	}
 
+	// Whether an objective in this state (0 to 5, the engine's own) is one our player is after: shown (1), so neither completed nor
+	// failed, shown or not. The three houses' quests run on for good with all of theirs completed.
+	[[nodiscard]] constexpr bool ObjectiveOpen(int a_state) { return a_state == 1; }
+
 	// A quest that holds the horse in an alias. That alone says nothing: the stables' own quest holds every horse for sale, and the
 	// latest one bought.
 	struct QuestFacts
 	{
 		bool running = false;
-		bool objective = false;    // it has shown our player an objective, done or not
+		bool objective = false;    // one of its objectives is open (ObjectiveOpen)
 		bool questObject = false;  // the alias is marked a quest object
 	};
 	[[nodiscard]] constexpr bool QuestWants(const QuestFacts& a_facts) { return a_facts.running && (a_facts.objective || a_facts.questObject); }
 
+	// ---- lent out ----
+
+	// What becomes here of the copy of a friend's own horse, by who has borrowed it (0: nobody). The borrower's game says the
+	// one they ride as its own; the copy of the horse at home would stand beside it.
+	enum class CopyIs
+	{
+		kShown,
+		kHeld,  // lent to us: neither placed nor taken away, the answer to our asking takes it up
+		kGone,  // at once, whatever its owner's game still says of it
+	};
+	[[nodiscard]] constexpr CopyIs CopyWhile(std::uint32_t a_by, std::uint32_t a_us)
+	{
+		return a_by == 0 ? CopyIs::kShown : a_by == a_us ? CopyIs::kHeld : CopyIs::kGone;
+	}
+
 	// ---- back to its owner ----
+
+	inline constexpr auto LEFT_KNOWN = 5s;  // where the friend's copy stood last is where they left it only so long
 
 	inline constexpr float NEAR_OWNER = 4096.0f;  // a cell: a call away
 
@@ -240,6 +261,38 @@ namespace HorseRules
 		Clock::time_point since{};
 	};
 
+	// Our player's getting onto the lent horse: a moment after our copy is let go of (its graph is sent to its default state first),
+	// and again when it didn't take, only from beside it: they may have walked on.
+	class GetOn
+	{
+	public:
+		static constexpr auto  FIRST = 300ms;
+		static constexpr auto  AGAIN = 2s;
+		static constexpr int   TRIES = 3;
+		static constexpr float REACH = 400.0f;
+
+		void Begin(Clock::time_point a_now)
+		{
+			next = a_now + FIRST;
+			tries = 0;
+		}
+		// Once a tick while the loan waits for it. Whether to have the engine do it now.
+		bool Tick(float a_distance, bool a_busy, Clock::time_point a_now)
+		{
+			if (tries >= TRIES || a_now < next || a_busy || !(a_distance <= REACH)) {
+				return false;
+			}
+			next = a_now + AGAIN;
+			++tries;
+			return true;
+		}
+		[[nodiscard]] int Tries() const { return tries; }
+
+	private:
+		Clock::time_point next{};
+		int               tries = 0;
+	};
+
 	// The engine keeps one "last ridden mount" of our player, and takes that one along on a fast travel. A borrowed horse becomes
 	// it, so our own would be left behind on the next trip: what it was before is kept and given back with the loan.
 	class LastMount
@@ -267,6 +320,7 @@ namespace HorseRules
 		{
 			return before && a_borrowed != 0 && a_now == *before ? std::optional{ a_borrowed } : std::nullopt;
 		}
+		[[nodiscard]] std::optional<std::uint32_t> Before() const { return before; }
 		void Forget() { before.reset(); }
 
 	private:
@@ -296,6 +350,7 @@ namespace HorseRules
 		{
 			return a_now == 0 && aside != 0 ? std::optional{ aside } : std::nullopt;
 		}
+		[[nodiscard]] std::uint32_t Aside() const { return aside; }
 		void Forget() { aside = 0; }
 
 	private:

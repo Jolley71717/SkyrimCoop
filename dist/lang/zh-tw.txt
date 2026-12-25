@@ -395,5 +395,7 @@ players.mute.what = 只為自己將這名玩家靜音，或重新顯示對方的
 
 follow.taken = {name}已在與{player}同行，期間會等著你。
 follow.back = {name}又開始跟隨你了。
+horse.taken = 已經有人騎著{player}的馬了。
+horse.ended = {player}已經沒有那匹馬了。
 
 drops.pack = 原來的位置已無法放置：{item}已回到你的物品欄。

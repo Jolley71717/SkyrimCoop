@@ -325,7 +325,8 @@ namespace Riding
 		template <class Fn>
 		void Unblocked(RE::Actor* a_mount, const Key& a_mountKey, Fn&& a_activate)
 		{
-			const bool placed = a_mountKey.spawner != ourId && (a_mount->GetFormID() >> 24) == 0xFF;  // a load-order NPC's too (NpcRules::WhoShows)
+			// A load-order NPC's too (NpcRules::WhoShows). A friend's own horse may be open to our player's press already (Horses).
+			const bool placed = a_mountKey.spawner != ourId && (a_mount->GetFormID() >> 24) == 0xFF && a_mount->IsActivationBlocked();
 			if (placed) {
 				a_mount->extraList.SetExtraFlags(RE::ExtraFlags::Flag::kBlockActivate, false);
 			}
@@ -937,6 +938,12 @@ namespace Riding
 				started ? std::string{ "the engine took it" } : std::format("the engine refused, offBlock={}: asked again", block));
 		}
 		return true;
+	}
+
+	std::optional<Protocol::NpcKey> MountKeyOf(std::uint32_t a_playerId)
+	{
+		const auto it = wanted.find(Rider{ a_playerId, {} });
+		return a_playerId != 0 && it != wanted.end() && it->second.on && it->second.mount.id != 0 ? std::optional{ it->second.mount } : std::nullopt;
 	}
 
 	bool Seated(const RE::Actor* a_actor)
