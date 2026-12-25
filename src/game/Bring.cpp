@@ -314,6 +314,11 @@ namespace Bring
 		logs::info("Bring: player {} answered our ask: {}", a_msg.from, BringRules::AnswerName(answer));
 	}
 
+	void MoveOurs(RE::PlayerCharacter* a_player, RE::TESObjectCELL* a_cell, RE::TESWorldSpace* a_world, const RE::NiPoint3& a_position, float a_heading)
+	{
+		MoveInto(a_player, a_cell, a_world, a_position, RE::NiPoint3{ 0.0f, 0.0f, a_heading });
+	}
+
 	void Clear()
 	{
 		asksHeard.clear();

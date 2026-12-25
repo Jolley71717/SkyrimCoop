@@ -25,6 +25,9 @@ namespace Bring
 	void Frame(const SendFn& a_send);
 	// A friend's ask or answer (kBring).
 	void Heard(const Protocol::Bring& a_msg);
+	// The engine's move of our player into an interior or a worldspace, taken at their next update behind its loading screen
+	// where one is needed (Bring.cpp, MoveInto). Downed takes a player to where the whole group starts again by it.
+	void MoveOurs(RE::PlayerCharacter* a_player, RE::TESObjectCELL* a_cell, RE::TESWorldSpace* a_world, const RE::NiPoint3& a_position, float a_heading);
 	// Where a friend stands: an interior cell, or a worldspace, and the spot there.
 	struct Spot
 	{

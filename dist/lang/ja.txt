@@ -191,6 +191,8 @@ set.duels = 決闘
 set.duels.what = メニューの「プレイヤー」で、2人のプレイヤーが決闘を取り決められます。傷つけ合えるのはその2人だけです。ホストが全員分を決めます。
 set.downtime = 助けを待つ時間
 set.downtime.what = 倒れたプレイヤーが死ぬまで助けを待つ秒数です。ホストが全員分を決めます。
+set.grouprestart = 全員が倒れたときの再開
+set.grouprestart.what = プレイヤー全員が倒れても、誰も死にません。最後の安全な場所から一緒にやり直します。ホストが全員分を決めます。
 set.difficulty = 難易度
 set.difficulty.what = ホスト中は全員同じ難易度にするか、各自の設定にします。終わると自分の設定に戻ります。
 set.showpings = フレンドの合図を表示
@@ -278,6 +280,8 @@ crime.jailed = {player} は投獄されています（{place}）。
 
 down.you = あなたは倒れました。そばにいる仲間が助け起こせます。残り {n} 秒です。
 down.duel = あなたは倒れました。まもなく自力で起き上がります。
+down.group = 全員が倒れました。最後の安全な場所から一緒にやり直します。
+down.group_here = 全員が倒れました。倒れた場所で起き上がります。
 down.left = 仲間に助け起こしてもらうまで残り {n} 秒。
 down.friend = {player} が倒れました。そばにいて助け起こしてください。
 down.helping = {player} を助け起こしています...

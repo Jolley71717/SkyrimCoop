@@ -191,6 +191,8 @@ set.duels = Pojedynki
 set.duels.what = Dwoje graczy może umówić się na pojedynek, w menu, w sekcji Gracze. Tylko oni mogą się ranić. Gospodarz decyduje za wszystkich.
 set.downtime = Czas na pomoc
 set.downtime.what = Ile sekund powalony gracz czeka na pomoc, zanim zginie. Gospodarz decyduje za wszystkich.
+set.grouprestart = Nowy początek, gdy wszyscy leżą
+set.grouprestart.what = Gdy leżą wszyscy gracze, nikt nie ginie. Zaczynacie razem od ostatniego bezpiecznego miejsca. Gospodarz decyduje za wszystkich.
 set.difficulty = Poziom trudności
 set.difficulty.what = Jeden poziom dla wszystkich, gdy hostujesz, albo własny każdego gracza. Po sesji wraca twoje ustawienie.
 set.showpings = Pokazuj wskazania znajomych
@@ -278,6 +280,8 @@ crime.jailed = {player} siedzi w więzieniu ({place}).
 
 down.you = Leżysz. Przyjaciel, który zostanie przy tobie, może cię podnieść. Masz {n} sekund.
 down.duel = Leżysz. Za chwilę podniesiesz się bez pomocy.
+down.group = Wszyscy leżą. Zaczynacie razem od ostatniego bezpiecznego miejsca.
+down.group_here = Wszyscy leżą. Wstajesz tam, gdzie padłeś.
 down.left = Zostało {n} sekund, by przyjaciel cię podniósł.
 down.friend = {player} leży. Zostań przy nim, aby go podnieść.
 down.helping = Podnosisz gracza {player}...

@@ -191,6 +191,8 @@ set.duels = 決鬥
 set.duels.what = 兩名玩家可以在選單的「玩家」中約定決鬥。只有這兩人能互相傷害。由主機為所有人決定。
 set.downtime = 等待救援的時間
 set.downtime.what = 倒地玩家在死亡前等待救援的秒數。由主機為所有人決定。
+set.grouprestart = 全員倒地時重新開始
+set.grouprestart.what = 所有玩家都倒地時，沒有人會死亡。你們會一起從最後的安全地點重新開始。由主機為所有人決定。
 set.difficulty = 難度
 set.difficulty.what = 你主持時所有人使用同一難度，或各用各的。連線結束後恢復你自己的設定。
 set.showpings = 顯示好友的標記
@@ -278,6 +280,8 @@ crime.jailed = {player} 在{place}入獄了。
 
 down.you = 你倒下了。留在你身邊的朋友可以扶你起來。你還有 {n} 秒。
 down.duel = 你倒下了。片刻後你會自己站起來。
+down.group = 所有人都倒下了。你們一起從最後的安全地點重新開始。
+down.group_here = 所有人都倒下了。你在倒下的地方重新站起來。
 down.left = 還剩 {n} 秒讓朋友扶你起來。
 down.friend = {player} 倒下了。留在其身邊即可扶其起來。
 down.helping = 正在扶起 {player}...

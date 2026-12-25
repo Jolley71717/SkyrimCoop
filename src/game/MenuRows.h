@@ -55,6 +55,7 @@ namespace MenuRows
 		{ "bFriendlyFire", "set.friendlyfire", "set.friendlyfire.what", Kind::kChoice, Applies::kNow },
 		{ "bDuels", "set.duels", "set.duels.what", Kind::kChoice, Applies::kNow },
 		{ "iDownSeconds", "set.downtime", "set.downtime.what", Kind::kChoice, Applies::kNow },
+		{ "bGroupRestart", "set.grouprestart", "set.grouprestart.what", Kind::kChoice, Applies::kNow },
 		{ "sDifficulty", "set.difficulty", "set.difficulty.what", Kind::kChoice, Applies::kNow },
 		{ "bAskBeforeJoin", "set.askjoin", "set.askjoin.what", Kind::kChoice, Applies::kNow },
 		{ "iCatchUpXp", "set.catchup", "set.catchup.what", Kind::kChoice, Applies::kNextSession },
@@ -225,6 +226,9 @@ namespace MenuRows
 		}
 		if (a_key == "iDownSeconds") {
 			return std::to_string(a_values.downSeconds);
+		}
+		if (a_key == "bGroupRestart") {
+			return yes(a_values.groupUp);
 		}
 		if (a_key == "sDifficulty") {
 			return a_values.difficulty;

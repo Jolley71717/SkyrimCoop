@@ -199,7 +199,7 @@ namespace ProtocolSamples
 		add("player mods", Encode(PlayerMods{ 2, hello.plugins }), D(DecodePlayerMods));
 
 		// The host's rules and commands, and who may come in.
-		add("rules", Encode(Rules{ true, true, 60, 3 }), D(DecodeRules));
+		add("rules", Encode(Rules{ .friendlyFire = true, .duels = true, .downSeconds = 60, .groupUp = false, .difficulty = 3 }), D(DecodeRules));
 		add("blow damage", Encode(BlowDamage{ 0, 20.0f, 10.0f }), D(DecodeBlowDamage));
 		add("duel", Encode(DuelSay{ DuelWord::kAsk, 3 }), D(DecodeDuelSay));
 		add("duel news", Encode(DuelNews{ DuelWhat::kBegan, 2, 3 }), D(DecodeDuelNews));
@@ -374,6 +374,7 @@ namespace ProtocolSamples
 		add("remote status", Encode(RemoteStatus{ 2, Status() }), D(DecodeRemoteStatus));
 		add("map markers", Encode(MapMarkers{ 2, { { REF, kMarkerAllFlags } } }), D(DecodeMapMarkers));
 		add("trip", Encode(Trip{ 2, REF, 0, WORLD, 1000.0f, -2000.0f, 100.0f }), D(DecodeTrip));
+		add("group down", Encode(GroupDown{ .kind = GroupDown::kOffer, .cell = 0x000A0359, .lies = { 1.0f, 2.0f, 3.0f }, .spot = true, .shut = true, .at = { 4.0f, 5.0f, 6.0f }, .heading = 1.0f }), D(DecodeGroupDown));
 		add("bring", Encode(Bring{ Bring::kAsk, 2, 0, 0, 0, WORLD, 1000.0f, -2000.0f, 100.0f, 1.0f }), D(DecodeBring));
 		add("ping", Encode(Ping{ 2, PingKind::kThing, REF, 0, WORLD, 1000.0f, -2000.0f, 100.0f }), D(DecodePing));
 		add("ping word", Encode(PingWord{ 2, 1 }), D(DecodePingWord));
