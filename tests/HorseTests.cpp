@@ -158,6 +158,26 @@ TEST("horses: one goes back that nobody has been on for a while, or that its own
 	CHECK(book.By({ 1, BOUGHT }) == 0u);
 }
 
+TEST("horses: one called back waits a while for the friend it was called from, and for nobody else")
+{
+	using Word = HorseBook::Answer;
+	const HorseBook::Clock::time_point start{ 100s };
+	HorseBook::Book                    book;
+	book.Say(1, { BOUGHT, SHADOWMERE });
+	CHECK(!book.CallBack({ 1, BOUGHT }, start + 30s));  // nobody has it
+	CHECK(book.Ask(2, { 1, BOUGHT }, false, start) == Word::kLent);
+	CHECK(book.CallBack({ 1, BOUGHT }, start + 30s));
+	CHECK((book.TakeEnded() == std::vector<HorseBook::Book::Ended>{ { { 1, BOUGHT }, 2 } }));
+	CHECK(book.Ask(2, { 1, BOUGHT }, false, start + 29s) == Word::kUnknown);
+	CHECK(book.Ask(2, { 1, SHADOWMERE }, false, start + 29s) == Word::kLent);
+	CHECK(book.Ask(3, { 1, BOUGHT }, false, start + 29s) == Word::kLent);
+	book.Back(3);
+	CHECK(book.Ask(2, { 1, BOUGHT }, false, start + 30s) == Word::kLent);
+	// One its owner only got on again is free as they get off.
+	CHECK(book.Recall({ 1, BOUGHT }));
+	CHECK(book.Ask(2, { 1, BOUGHT }, false, start + 31s) == Word::kLent);
+}
+
 TEST("horses: a game that can't have its own out of sight lends none")
 {
 	HorseBook::Book book;
@@ -666,6 +686,7 @@ TEST("horses: the rider is told when the owner calls it back or rides it, long b
 {
 	Server::Options options;
 	options.horseWait = 10min;  // longer than WaitFor: it isn't what ends the loan here
+	options.horseCalledWait = 300ms;
 	Fixture f{ options };
 	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
 	REQUIRE(f.Join(2, Fixture::MakeHello("Ben")));
@@ -677,6 +698,8 @@ TEST("horses: the rider is told when the owner calls it back or rides it, long b
 	auto packet = f.fake->WaitFor(2, Fixture::Type(MT::kHorseAnswer));
 	REQUIRE(packet);
 	CHECK(Protocol::DecodeHorseAnswer(*packet) == over);
+	CHECK((AskHorse(f, 2, { 1, SHADOWMERE }) == Protocol::HorseAnswer{ 1, SHADOWMERE, Protocol::HorseWord::kUnknown }));
+	std::this_thread::sleep_for(400ms);
 	REQUIRE((AskHorse(f, 2, { 1, SHADOWMERE }) == Protocol::HorseAnswer{ 1, SHADOWMERE, Protocol::HorseWord::kLent }));
 	f.fake->Deliver(1, Protocol::Encode(Protocol::Rides{ .rides = { { .player = 1, .mount = { SHADOWMERE, 1 }, .on = true } } }));
 	packet = f.fake->WaitFor(2, Fixture::Type(MT::kHorseAnswer));

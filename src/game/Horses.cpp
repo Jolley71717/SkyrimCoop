@@ -506,6 +506,8 @@ namespace Horses
 
 	void KeepOpen(const std::vector<std::uint32_t>& a_ids)
 	{
+		static std::set<std::pair<RE::FormID, RE::FormID>> said;  // who sat on which at the last tick: said once, one still climbing on is there for a while
+		std::set<std::pair<RE::FormID, RE::FormID>>        on;
 		open.Assign(a_ids);
 		for (const auto id : a_ids) {
 			const auto               horse = RE::TESForm::LookupByID<RE::Actor>(id);
@@ -513,9 +515,12 @@ namespace Horses
 			if (!horse || !horse->GetMountedBy(rider) || !rider || rider->IsPlayerRef() || RemotePlayers::IsStandInId(rider->GetFormID()) || NpcSync::OthersCopy(rider.get())) {
 				continue;
 			}
-			logs::info("Horses: our NPC {:08X} got on a friend's horse {:08X}: off it", rider->GetFormID(), id);
+			if (on.emplace(rider->GetFormID(), id); !said.contains({ rider->GetFormID(), id })) {
+				logs::info("Horses: our NPC {:08X} got on a friend's horse {:08X}: off it", rider->GetFormID(), id);
+			}
 			rider->StopInteractingQuick(true);  // engine-direct: at once, a friend may ride it in the next moment, +6AC260
 		}
+		said = std::move(on);
 	}
 
 	void CallBack() { callsBack = active && !lent.empty(); }
@@ -573,6 +578,8 @@ namespace Horses
 		}
 		if (asked && (a_msg.word == Protocol::HorseWord::kRidden || a_msg.word == Protocol::HorseWord::kTaken)) {
 			Notice("horse.taken", a_msg.owner);
+		} else if (asked && a_msg.word == Protocol::HorseWord::kUnknown) {
+			Notice("horse.ended", a_msg.owner);  // called back from us a moment ago, or not theirs any more
 		}
 	}
 

@@ -3792,7 +3792,7 @@ void Server::Run()
 					}
 					break;
 				}
-				if (msg->owner == a_peer.playerId && horses.Recall({ msg->owner, msg->id })) {
+				if (msg->owner == a_peer.playerId && horses.CallBack({ msg->owner, msg->id }, Clock::now() + options.horseCalledWait)) {
 					tellHorses();
 				}
 				const auto all = rides.All();
@@ -3800,7 +3800,7 @@ void Server::Run()
 					return a_ride.player == msg->owner && a_ride.mount == Protocol::NpcKey{ .id = msg->id, .spawner = msg->owner };
 				});
 				const auto before = horses.Entries();
-				const auto word = horses.Ask(a_peer.playerId, { msg->owner, msg->id }, ownerOn);
+				const auto word = horses.Ask(a_peer.playerId, { msg->owner, msg->id }, ownerOn, Clock::now());
 				if (auto now = horses.Entries(); now != before) {
 					broadcast(Protocol::Encode(Protocol::HorseOwners{ std::move(now) }), true, nullptr);
 				}

@@ -152,6 +152,7 @@ namespace
 		case V::kHold:
 		case V::kMount:
 		case V::kDismount:
+		case V::kHorse:
 		case V::kHit:
 		case V::kHitPlayer:
 		case V::kHealPlayer:
@@ -512,6 +513,8 @@ int main(int argc, char* argv[])
 	std::uint32_t                    apartTurn = 0;
 	// spawn: the NPCs its game made, each an id of its own (FF as a game's are, used again by respawn alone) and its base
 	std::map<std::uint32_t, std::uint32_t> spawns;
+	std::set<std::uint32_t>                lentOut;  // horse mine: those of its spawns that others ride, no states of them
+	std::vector<Protocol::HorseOwner>      horseBook;
 	std::set<std::uint32_t>                spawnBodies;  // died spawn: its spawns that lie dead in its game, no states of them, until despawn
 	std::map<std::uint32_t, std::uint32_t> kept;  // keep: the placed NPCs it runs as a game does, and their bases
 	std::set<std::uint32_t>                allies;  // ally: the NPCs that go with its player
@@ -801,10 +804,11 @@ int main(int argc, char* argv[])
 		case V::kMount:
 		case V::kDismount:
 			{
-				const auto what = a_action.verb == V::kMount ? a_action.ref : mount;
-				mountOwner = a_action.verb == V::kMount ? a_action.item : mountOwner;
+				const bool own = a_action.verb == V::kMount && a_action.ref == 0;
+				const auto what = own ? (spawns.empty() ? 0 : spawns.rbegin()->first) : a_action.verb == V::kMount ? a_action.ref : mount;
+				mountOwner = own ? playerId : a_action.verb == V::kMount ? a_action.item : mountOwner;
 				if (what == 0) {
-					std::cout << "dismount: not mounted" << std::endl;
+					std::cout << (own ? "error: mount spawn: it made none" : "dismount: not mounted") << std::endl;
 					break;
 				}
 				Protocol::Rides rides;
@@ -812,6 +816,25 @@ int main(int argc, char* argv[])
 				Net::Send(peer, Protocol::Encode(rides), true);
 				mount = a_action.verb == V::kMount ? what : 0;
 				watched.insert(what);
+			}
+			break;
+		case V::kHorse:
+			if (a_action.event == "ask") {
+				Net::Send(peer, Protocol::Encode(Protocol::HorseAsk{ a_action.player, a_action.ref }), true);
+			} else if (a_action.event == "back") {
+				Net::Send(peer, Protocol::Encode(Protocol::HorseAsk{}), true);
+			} else if (a_action.event == "call") {
+				for (const auto id : lentOut) {
+					Net::Send(peer, Protocol::Encode(Protocol::HorseAsk{ playerId, id }), true);
+				}
+			} else {
+				Protocol::Horses said{ .anew = a_action.on };
+				if (a_action.event == "mine") {
+					for (const auto& [id, base] : spawns) {
+						said.ids.push_back(id);
+					}
+				}
+				Net::Send(peer, Protocol::Encode(said), true);
 			}
 			break;
 		case V::kHit:
@@ -1088,6 +1111,7 @@ int main(int argc, char* argv[])
 					Net::Send(peer, Protocol::Encode(claims), true);
 				}
 				spawns.clear();
+				lentOut.clear();
 				spawnBodies.clear();
 			}
 			break;
@@ -1795,6 +1819,43 @@ int main(int argc, char* argv[])
 							}
 						}
 						break;
+					case Protocol::MessageType::kHorseOwners:
+						if (const auto msg = Protocol::DecodeHorseOwners(data)) {
+							for (const auto& one : msg->horses) {
+								if (std::ranges::find(horseBook, one) == horseBook.end()) {
+									std::cout << std::format("horse {:08X} of player {} is with player {}", one.id, one.player, one.by != 0 ? one.by : one.player) << std::endl;
+								}
+							}
+							for (const auto& one : horseBook) {
+								if (std::ranges::none_of(msg->horses, [&](const Protocol::HorseOwner& a_now) { return a_now.player == one.player && a_now.id == one.id; })) {
+									std::cout << std::format("horse {:08X} of player {} is no more", one.id, one.player) << std::endl;
+								}
+							}
+							horseBook = msg->horses;
+							// Its own that others ride are let go of, and run again once they are back, as a game does.
+							const auto was = std::exchange(lentOut, {});
+							for (const auto& one : horseBook) {
+								if (one.player == playerId && one.by != 0 && spawns.contains(one.id)) {
+									lentOut.insert(one.id);
+								}
+							}
+							Protocol::NpcClaims claims;
+							for (const auto& [id, base] : spawns) {
+								if (was.contains(id) != lentOut.contains(id)) {
+									claims.claims.push_back({ { id, playerId }, lentOut.contains(id) ? Protocol::ClaimWhy::kRelease : Protocol::ClaimWhy::kHave });
+								}
+							}
+							if (!claims.claims.empty()) {
+								Net::Send(peer, Protocol::Encode(claims), true);
+							}
+						}
+						break;
+					case Protocol::MessageType::kHorseAnswer:
+						if (const auto msg = Protocol::DecodeHorseAnswer(data)) {
+							constexpr std::array<std::string_view, Protocol::HORSE_WORD_COUNT> WORDS{ "lent", "unknown", "own", "ridden", "taken", "ended" };
+							std::cout << std::format("horse answer {}: {:08X} of player {}", WORDS[static_cast<std::size_t>(msg->word)], msg->id, msg->owner) << std::endl;
+						}
+						break;
 					case Protocol::MessageType::kDropPlaced:
 						if (const auto msg = Protocol::DecodeDroppedItem(data)) {
 							if (msg->ownerId != playerId) {
@@ -2168,6 +2229,8 @@ int main(int argc, char* argv[])
 					makers.clear();
 					mount = 0;
 					spawns.clear();
+					lentOut.clear();
+					horseBook.clear();
 					spawnBodies.clear();
 					itsAllies = false;
 					itsSights.clear();
@@ -2304,7 +2367,7 @@ int main(int argc, char* argv[])
 				}
 				Net::Send(peer, Protocol::Encode(states), false);
 			}
-			// Its spawns and the NPCs it keeps stand beside it, on foot, in a row; while it swims they do.
+			// Its spawns and the NPCs it keeps stand beside it, on foot, in a row; while it swims they do. The one it rides is under it.
 			if (!spawns.empty() || !kept.empty()) {
 				Protocol::NpcStates states;
 				++spawnSequence;
@@ -2312,13 +2375,20 @@ int main(int argc, char* argv[])
 				const auto stand = [&](const Protocol::NpcKey& a_key, std::uint32_t a_base) {
 					auto at = state;
 					at.sequence = spawnSequence;
+					if (mount != 0 && mountOwner == playerId && a_key == Protocol::NpcKey{ mount, playerId }) {
+						at.flags = 0;
+						states.npcs.push_back({ .key = a_key, .base = a_base, .state = at });
+						return;
+					}
 					at.flags = state.flags & (Protocol::kSwimming | Protocol::kWeaponDrawn);  // draw on: theirs are out too
 					beside += 90.0f;
 					at.x += beside;
 					states.npcs.push_back({ .key = a_key, .base = a_base, .state = at });
 				};
 				for (const auto& [id, base] : spawns) {
-					stand({ id, playerId }, base);
+					if (!lentOut.contains(id)) {
+						stand({ id, playerId }, base);
+					}
 				}
 				for (const auto& [id, base] : kept) {
 					stand({ id, 0 }, base);

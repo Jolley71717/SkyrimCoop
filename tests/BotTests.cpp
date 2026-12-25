@@ -1034,6 +1034,29 @@ TEST("bot script: the waiting room of a new game together, and its own opening")
 	CHECK(flags[0].verb == V::kReady && flags[1].value == 30.0f);
 }
 
+TEST("bot script: horses borrowed and lent, and one its game made to ride")
+{
+	using V = BotScript::Verb;
+	const auto p = BotScript::Parse("0 mount spawn\n1 horse ask 1 FF000812\n2 horse back\n3 horse mine\n4 horse mine anew\n5 horse none\n6 horse call\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 7);
+	CHECK(p.actions[0].verb == V::kMount);
+	CHECK(p.actions[0].ref == 0);
+	CHECK(p.actions[1].verb == V::kHorse);
+	CHECK(p.actions[1].event == "ask");
+	CHECK(p.actions[1].player == 1);
+	CHECK(p.actions[1].ref == 0xFF000812);
+	CHECK(p.actions[2].event == "back");
+	CHECK(p.actions[3].event == "mine");
+	CHECK(!p.actions[3].on);
+	CHECK(p.actions[4].on);
+	CHECK(p.actions[5].event == "none");
+	CHECK(p.actions[6].event == "call");
+	for (const auto bad : { "mount 0", "mount spawn 1", "horse", "horse ask", "horse ask 0 14", "horse ask 1 0", "horse ask 1", "horse back 1", "horse none anew", "horse mine twice", "horse ride" }) {
+		CHECK(!BotScript::Parse(std::string("0 ") + bad + "\n").error.empty());
+	}
+}
+
 TEST("bot script: a spawn's id given again, said or silent")
 {
 	const auto p = BotScript::Parse("0 respawn 23ABE\n1 respawn 68D6E silent\n");

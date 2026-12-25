@@ -24,6 +24,8 @@ namespace HorseBook
 	inline constexpr std::size_t MAX_OWNED = Protocol::MAX_HORSES;
 	// Longer than a borrower's game waits for them to be in the saddle (src/game/HorseRules.h, GET_ON_WAIT).
 	inline constexpr std::chrono::milliseconds IDLE_WAIT{ 20000 };
+	// One called back isn't lent to the same friend again for this long: they stand beside it, and may press at once.
+	inline constexpr std::chrono::milliseconds CALLED_WAIT{ 30000 };
 
 	struct Horse
 	{
@@ -77,7 +79,7 @@ namespace HorseBook
 
 		// a_player wants to ride a_horse. a_ownerOn: its owner rides it now (the server's book of rides). Asked again by the one
 		// who has it: theirs still. One rider has one horse, so what they had before goes back.
-		Answer Ask(std::uint32_t a_player, const Horse& a_horse, bool a_ownerOn)
+		Answer Ask(std::uint32_t a_player, const Horse& a_horse, bool a_ownerOn, Clock::time_point a_now = {})
 		{
 			const auto it = owned.find(a_horse.owner);
 			if (a_player == 0 || it == owned.end() || std::ranges::find(it->second, a_horse.id) == it->second.end()) {
@@ -98,6 +100,10 @@ namespace HorseBook
 			}
 			if (a_ownerOn) {
 				return Answer::kRidden;
+			}
+			std::erase_if(called, [&](const auto& a_one) { return a_now >= a_one.second; });
+			if (called.contains({ a_horse, a_player })) {
+				return Answer::kUnknown;
 			}
 			(void)Back(a_player);
 			loans[a_horse] = Loan{ .by = a_player };
@@ -122,7 +128,19 @@ namespace HorseBook
 		{
 			const bool had = owned.erase(a_player) != 0;
 			keep.erase(a_player);
+			std::erase_if(called, [&](const auto& a_one) { return a_one.first.first.owner == a_player || a_one.first.second == a_player; });
 			return Back(a_player).has_value() || had;
+		}
+
+		// Its owner calls it back: as Recall, and its rider doesn't get it again before a_until.
+		bool CallBack(const Horse& a_horse, Clock::time_point a_until)
+		{
+			const auto by = By(a_horse);
+			if (!Recall(a_horse)) {
+				return false;
+			}
+			called[{ a_horse, by }] = a_until;
+			return true;
 		}
 
 		// Its owner has it again, whoever rides it: they called it back, or were on it before the asking came. Whether it was lent.
@@ -203,6 +221,7 @@ namespace HorseBook
 		};
 		std::set<std::uint32_t> keep;  // players whose horses are not lent
 		std::map<Horse, Loan>   loans;
-		std::vector<Ended>                                  cut;
+		std::vector<Ended>      cut;
+		std::map<std::pair<Horse, std::uint32_t>, Clock::time_point> called;  // called back from whom, and until when they wait
 	};
 }

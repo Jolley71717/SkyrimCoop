@@ -7488,7 +7488,7 @@ namespace Protocol
 	enum class HorseWord : std::uint8_t
 	{
 		kLent = 0,
-		kUnknown = 1,  // no such horse (any more)
+		kUnknown = 1,  // no such horse (any more), or called back from them a moment ago
 		kOwn = 2,      // it is the asker's own: nothing to borrow
 		kRidden = 3,   // its owner is on it
 		kTaken = 4,    // another friend has it

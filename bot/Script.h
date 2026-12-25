@@ -34,6 +34,14 @@
 //   swim on|off|under      swimming (kSwimming); under: its head under water too (kUnderwater)
 //   depth D                while swimming, its z is D below the bot's path (the water's surface, when the path is on it)
 //   mount HEX [PLAYER]     rides that horse (Rides, the bot's own player; kMounted); PLAYER: one that player's game made
+//   mount spawn            rides the last its game made (spawn), which goes along under it
+//   horse ask PLAYER HEX   asks to borrow that player's horse (kHorseAsk); the answer and the book of whose each is are printed.
+//                          Lent one, its game makes a mount of its own to ride: spawn the horse's base, then mount spawn
+//   horse back             gives back what it borrowed: dismount and despawn come before
+//   horse mine [anew]      its spawns are its player's own horses (kHorses), for others to borrow; one lent to somebody is
+//                          let go of until it is back. anew: its game has just loaded a world
+//   horse none             it has none
+//   horse call             calls its lent horses back
 //   dismount               gets off
 //   hit HEX POINTS [power|sneak|bash|spell|killing|script|lifted ...]   hits that NPC (NpcHits): POINTS off its health in its
 //                          runner's game; script: a kill no blow explains (a quest's), the bot's own only with killing;
@@ -223,6 +231,7 @@ namespace BotScript
 		kDepth,
 		kMount,
 		kDismount,
+		kHorse,
 		kHit,
 		kHitPlayer,
 		kHealPlayer,
@@ -338,7 +347,7 @@ namespace BotScript
 		bool               on = false;  // ready, apart, sneak, sprint, draw, swim, face (off: facing the way it goes); rolllevel: rolls the session's way; takedrops, helpall, door; level: in the opening; act, react: a size is given;
 		                                // askweather: held; knock: a paralysis; respawn: said; died: a player is named
 		bool               under = false;  // swim under
-		// cast: ref the NPC, item, index, value the magnitude, on: met. mind: ref the NPC (0: its last spawn), on: an effect holds
+		// cast: ref the NPC, item, index, value the magnitude, on: met. mind: ref the NPC (0: its last spawn), on: an effect holds. mount: ref 0: its last spawn. horse: event what, player and ref whose and which, on: anew
 		// (item, index, ammo its magic effect, value its magnitude, count its seconds, way what is left)
 		std::uint32_t      ref = 0;     // hold: its right hand's; mount, hit, claim, keep, ally, release, died, talk, untalk, use, sit, say, failquest, door, ping; hitplayer: the attacker; place: the cell; spawn, respawn, drop: the base; shoot: the projectile; rolled: the reference; clock, askweather: the worldspace
 		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim; help: who is helped; take, put: whose spawn's body; pingplayer: who is pointed out
@@ -640,8 +649,19 @@ namespace BotScript
 			}
 		} else if (verb == "mount") {
 			a.verb = Verb::kMount;
-			if (n < 1 || n > 2 || !Hex(a_words[1], a.ref) || (n == 2 && (!Replay::detail::Number(a_words[2], a.item) || a.item == 0))) {
-				return bad("mount HEX [PLAYER]");
+			if (n == 1 && a_words[1] == "spawn") {
+				a.ref = 0;
+			} else if (n < 1 || n > 2 || !Hex(a_words[1], a.ref) || a.ref == 0 || (n == 2 && (!Replay::detail::Number(a_words[2], a.item) || a.item == 0))) {
+				return bad("mount HEX [PLAYER], or mount spawn");
+			}
+		} else if (verb == "horse") {
+			a.verb = Verb::kHorse;
+			const auto what = n >= 1 ? a_words[1] : std::string_view{};
+			a.event = what;
+			a.on = what == "mine" && n == 2 && a_words[2] == "anew";
+			const bool ask = what == "ask" && n == 3 && Replay::detail::Number(a_words[2], a.player) && a.player != 0 && Hex(a_words[3], a.ref) && a.ref != 0;
+			if (!ask && !a.on && (n != 1 || (what != "back" && what != "mine" && what != "none" && what != "call"))) {
+				return bad("horse ask PLAYER HEX, or horse back|mine [anew]|none|call");
 			}
 		} else if (verb == "release" || verb == "talk" || verb == "untalk" || verb == "failquest" || verb == "endquest") {
 			a.verb = verb == "failquest" ? Verb::kFailQuest : verb == "endquest" ? Verb::kEndQuest : verb == "release" ? Verb::kRelease : verb == "talk" ? Verb::kTalk : Verb::kUntalk;
