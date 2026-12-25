@@ -72,6 +72,7 @@
 #include "game/Party.h"
 #include "game/Pings.h"
 #include "game/SkillXp.h"
+#include "game/Sneaking.h"
 #include "game/SaveCheck.h"
 #include "game/SharedRolls.h"
 #include "game/Shots.h"
@@ -681,6 +682,12 @@ namespace DevCommands
 			return !words.empty() && words[0] == "play" ? Reactions::PlayCommand(words) : Reactions::Describe();
 		}
 
+		// sneak [look <id>]: what NPCs notice of our player and the friends (Sneaking::Command).
+		std::string SneakCommand(std::string_view a_args)
+		{
+			return Sneaking::Command(a_args);
+		}
+
 		// pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]]: kill moves and other paired animations
 		// said and played, actors held by them (Pairs::Command).
 		std::string PairsCommand(std::string_view a_args)
@@ -833,6 +840,26 @@ namespace DevCommands
 			logs::info("Console: running a command from the developer channel: {}", Redact::OneLine(a_args));
 			const std::string error = Console::Run(a_args, true);
 			return error.empty() ? "ran" : "error: " + error;
+		}
+
+		// godmode [on|off]: whether our player is in god mode, or into it or out of it whatever it was before. The console's tgm only
+		// toggles (+36E2F0): a test that says it twice, or loads in between, no longer knows which it is. The flag is the byte that
+		// command reads and writes (+74A4D0, +74A4C0); what sets it here is the command itself, and the flag is read again after it.
+		std::string GodMode(std::string_view a_args)
+		{
+			if (!a_args.empty() && a_args != "on" && a_args != "off") {
+				return "error: usage: godmode [on|off]";
+			}
+			const bool was = RE::PlayerCharacter::IsGodMode();
+			if (!a_args.empty() && was != (a_args == "on")) {
+				if (const auto ran = ConsoleCommand("tgm"); ran != "ran") {
+					return ran;
+				}
+				if (RE::PlayerCharacter::IsGodMode() == was) {
+					return "error: the game's own toggle changed nothing";
+				}
+			}
+			return std::format("godmode={} was={}", RE::PlayerCharacter::IsGodMode() ? 1 : 0, was ? 1 : 0);
 		}
 
 		// cansave: whether the engine saves now, and why not (SaveCheck): its console save refused only shows a message and
@@ -1968,6 +1995,7 @@ namespace DevCommands
 			add("health", std::format("{:.0f}", health));
 			add("healthMax", std::format("{:.0f}", most));
 			add("healthShare", std::format("{:.3f}", most > 0.0f ? std::clamp(health / most, 0.0f, 1.0f) : 0.0f));
+			add("magicka", std::format("{:.0f}", values ? values->GetActorValue(RE::ActorValue::kMagicka) : 0.0f));
 			add("dead", flag(actor->IsDead()));
 			add("combat", flag(actor->IsInCombat()));
 			// What it is about: its package, and whether it follows a path. The engine's own IsPathing (+6A6980, ID 37828; SE
@@ -2165,6 +2193,7 @@ namespace DevCommands
 			{ "newgame", NewGameCommand },
 			{ "bring", BringCommand },
 			{ "rest", RestCommand },
+			{ "godmode", GodMode },
 			{ "peace", PeaceCommand },
 			{ "objects", ObjectsCommand },
 			{ "bodies", BodiesCommand },
@@ -2184,6 +2213,7 @@ namespace DevCommands
 			{ "xp", XpCommand },
 			{ "downed", DownedCommand },
 			{ "reactions", ReactionsCommand },
+			{ "sneak", SneakCommand },
 			{ "knocks", KnocksCommand },
 			{ "rolls", RollsCommand },
 			{ "strays", Strays },

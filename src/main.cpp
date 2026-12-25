@@ -70,6 +70,7 @@
 #include "game/SharedRolls.h"
 #include "game/Shots.h"
 #include "game/SkillXp.h"
+#include "game/Sneaking.h"
 #include "game/StandInPeace.h"
 #include "game/VirtualKeys.h"
 #include "game/VirtualPad.h"
@@ -484,6 +485,7 @@ namespace
 		}
 		SharedRolls::Install();  // levelled NPCs rolled alike in every game of a session (says why if not)
 		Followers::Install();  // ours of a friend's follower out of sight while a copy shows them (says why if not)
+		Sneaking::Install();  // friends noticed by their own sneaking, and sneak attacks on copies (each part says why if not)
 		Reactions::Install();  // our player's hits, for the copies' hit reactions they cause
 		PlayerHits::Install();  // a copy's melee blow lands only on a player it fights here (says why if not)
 		Minds::Install();  // the check of a magic effect that holds in another game already (says why if not)
@@ -763,8 +765,8 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 845 bytes today, 103 + 33 + 34 + 34 + 42
-	// + 28 + 28 + 42 + 14 + 14 + 28 + 70 + 134 + 43 + 114 + 14 + 42 + 14 + 14, by part in docs/PROTOCOL-049.md, "The trampoline"; the hooks of tables
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 915 bytes today, 103 + 33 + 34 + 34 + 42
+	// + 28 + 28 + 42 + 14 + 14 + 28 + 70 + 134 + 43 + 114 + 14 + 42 + 14 + 14 + 70, by part in docs/PROTOCOL-049.md, "The trampoline"; the hooks of tables
 	// need none. Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(1024);

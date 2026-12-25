@@ -1,0 +1,82 @@
+# A friend's horse lies dead, and our player goes away and comes back: its body is there again, and
+# it goes when the friend's game deletes it (docs/DESIGN.md, "Dragon souls and word walls"). Until 0.4.2 it
+# was gone for good after the first walk away. What our player took from it stays taken; after a load it does not come back
+# (docs/DESIGN.md says why). It writes a save of its own (SkyrimCoopLaneHorse). About four minutes.
+#   tools\fastlane\fastlane.ps1 horsebody
+# Stand outdoors on flat open ground with nobody near (cow Tamriel -4 -6).
+title a friend's dead horse is there again as our player comes back
+
+step body
+need game
+bot friend --relative 1 --at 0,200,0 --speed 0 --seconds 220 --do 2:spawn:68D6E;14:died:spawn;140:despawn -- a horse its game made
+wait until game 'NPCs: player [0-9]+.s spawn [0-9A-F]{8} shown by a copy' 15
+log COPY game 'spawn [0-9A-F]{8} shown by a copy ([0-9A-F]{8})'
+expect engine $COPY 3d == 1 10 -- drawn
+expect engine $COPY dead == 0 -- alive (engine state)
+wait until game 'the copy $COPY of player [0-9]+.s spawn [0-9A-F]{8} lies dead here' 25
+expect engine $COPY dead == 1 5
+dev console player.additem 3ADA4 3
+dev loot put $COPY 3ADA4 3 -- our player puts three of a thing in
+expect reply '^put 3'
+wait 1
+dev loot take $COPY 3ADA4 1 -- and takes one out
+expect reply '^took 1'
+wait 1
+dev loot inv $COPY
+expect reply ' 0003ADA4:2:'
+
+step away
+need game
+dev 'console cow Tamriel 10 0' -- the plain east of Whiterun, far off
+wait until game 'the copy $COPY of player .* (taken away|left with its cell|was gone from our world already)' 40
+
+step back
+need game
+dev 'console cow Tamriel -4 -6'
+wait until game 'the body of player [0-9]+.s spawn [0-9A-F]{8} placed again where it lay' 40
+log AGAIN game 'spawn [0-9A-F]{8} shown by a copy ([0-9A-F]{8})'
+expect engine $AGAIN 3d == 1 10 -- drawn
+expect engine $AGAIN dead == 1 10 -- a body, not a living horse (engine state)
+expect game none 'the copy $AGAIN of player .* taken away' -- and it stays
+wait 2
+dev loot inv $AGAIN
+expect reply ' 0003ADA4:2:' -- it holds what it held: nothing taken is back, nothing put is gone or there twice (engine inventory)
+
+step gone
+need game
+wait until bot:friend 'gone FF[0-9A-F]{6}' 130 -- its friend's game says so
+wait until game 'the copy $AGAIN of player .* (taken away|was gone from our world already) \(deleted in its runner.s game' 10 -- and it goes
+stop bot:friend
+
+# Its friend leaves, and a save is written beside it: nobody runs it any more, and it is there again with what it held.
+step save
+need game
+bot second --relative 1 --at 0,200,0 --speed 0 --seconds 120 --do 2:spawn:68D6E;10:died:spawn
+wait until game 'the copy [0-9A-F]{8} of player [0-9]+.s spawn [0-9A-F]{8} lies dead here' 30
+log LAST game 'spawn [0-9A-F]{8} shown by a copy ([0-9A-F]{8})'
+dev console player.additem 3ADA4 2 -- set-up: what was taken out is with our player still, one more than these
+dev loot put $LAST 3ADA4 2
+expect reply '^put 2'
+wait 1
+stop bot:second
+wait until game 'Players: player [0-9]+ left' 20 -- its friend is gone
+wait 6 -- and its last word is old
+expect engine $LAST dead == 1 -- it lies there all the same (engine state)
+dev console save SkyrimCoopLaneHorse
+wait until game 'the body of player [0-9]+.s spawn [0-9A-F]{8} placed again where it lay' 20
+log SAVED game 'spawn [0-9A-F]{8} shown by a copy ([0-9A-F]{8})'
+expect engine $SAVED 3d == 1 10 -- drawn
+expect engine $SAVED dead == 1 10 -- a body (engine state)
+wait 12 -- it stays, with nobody to run it
+expect engine $SAVED dead == 1
+dev loot inv $SAVED
+expect reply ' 0003ADA4:2:' -- with what it held (engine inventory)
+
+step load
+need game
+dev console load SkyrimCoopLaneHorse
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait until game 'Loot: asked the session for its moves' 20 -- the loaded world is in the session
+wait 12
+expect game none 'placed again where it lay' -- no body, which would lie there full

@@ -105,6 +105,9 @@ namespace RemotePlayers
 	[[nodiscard]] std::uint32_t            PlayerOf(const RE::Actor* a_actor);
 	// A friend's name as they last said it (empty: no such friend).
 	[[nodiscard]] std::string NameOf(std::uint32_t a_playerId);
+	// Whether that friend's states still come, so that their stand-in goes on as they say: false while it is held where the
+	// last one left it (StateBuffer), and for no such friend.
+	[[nodiscard]] bool GoesOn(std::uint32_t a_playerId);
 	// Every stand-in placed here, with the player it shows (knockdowns: src/game/Knocks.h). Main thread.
 	[[nodiscard]] std::vector<std::pair<std::uint32_t, RE::NiPointer<RE::Actor>>> StandIns();
 	// Developer channel `faces rebuild [first]`: every stand-in's 3D built again now, or the next one's on the first frame

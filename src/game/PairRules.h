@@ -501,9 +501,11 @@ namespace PairRules
 
 	// The engine's own yes to a kill move of one actor on another (+6C9200: the next blow would kill), kept or refused. On a friend's
 	// stand-in it is refused, whoever strikes: an NPC of ours may fight one (PeaceRules::Foe), and no blow here kills their player.
-	[[nodiscard]] constexpr bool MayPickKill(bool a_engineSays, bool a_victimStandIn, bool a_weAsk)
+	// So it is on a body a spell in another game has up (a_raisedElsewhere), whoever's: no kill here puts it down, its caster's game
+	// does, and the engine stops the attacker of a pair whose victim is let out of it alive (+54F110). The plain blow is sent there.
+	[[nodiscard]] constexpr bool MayPickKill(bool a_engineSays, bool a_victimStandIn, bool a_raisedElsewhere, bool a_weAsk)
 	{
-		return a_engineSays && (!a_victimStandIn || a_weAsk);  // a_weAsk: a pair this mod plays itself, whose idle's conditions ask the same
+		return a_engineSays && ((!a_victimStandIn && !a_raisedElsewhere) || a_weAsk);  // a_weAsk: a pair this mod plays itself, whose idle's conditions ask the same
 	}
 
 	struct Facts
@@ -645,6 +647,11 @@ namespace PairRules
 	// Whether the copy such a kill was held on stays down until its runner's word (Knocks::StayDown): a friend's alone. Ours
 	// on a friend's companion was no kill (friendly fire is off): it gets up.
 	[[nodiscard]] constexpr bool StaysDown(Whose a_whose) { return a_whose == Whose::kFriends; }
+
+	// Whether that copy is laid down now. In a friend's pair at once: "PairedStop" is kept from its attacker (KeptFromAttacker). In
+	// one of ours (a body a friend has up: a mod or a script began it, MayPickKill) only once its attacker is out of the move, or
+	// they would be stopped short in it, the flag up; our longest hold is the longest wait.
+	[[nodiscard]] constexpr bool LaysNow(bool a_ours, bool a_attackerIn, Clock::duration a_waited) { return !a_ours || !a_attackerIn || a_waited >= MAX_OWN_HOLD; }
 
 	// Whether a kill of this pair's victim is still its move's: the victim is in it (its flag), or was laid down in it, its flag down
 	// since. Such a one's graph can ask for its kill once more as the pair is let go (KillMoveEnd, +6CC840, ID 38614): the friend's

@@ -557,6 +557,8 @@ namespace NpcRules
 	// the placing call itself). Not a copy of a load-order NPC, while it is placed (a_placing) or since (a_placed): its base is
 	// one of a kind, its scripts tell its story (a quest's stage at its death, a global, a rented room, a body cleaned away),
 	// and our own runs them once, when the session's word reaches it. Told by what the copy is, so any mod's scripts are covered.
+	// Nor a body placed again (after a save, or as our player comes back to it): its scripts ran when it died here. With them, the
+	// second kill is a second death to them: a dragon's gives its soul again.
 	[[nodiscard]] constexpr bool TakesScripts(bool a_placing, bool a_placed)
 	{
 		return !a_placing && !a_placed;
@@ -888,9 +890,9 @@ namespace NpcRules
 		return static_cast<std::size_t>((std::min)({ copyLeft, allLeft, static_cast<std::uint64_t>(a_new) }));
 	}
 
-	// A spawn's copy that lies dead here (a summoned or commanded dragon, shot down) is kept, though its runner sends no
-	// more states for it, while our player is in its space within MIRROR_WITHIN of it, for at most SPAWN_BODY_KEEP. Its own
-	// death scripts run here as a load-order NPC's body's do (a dragon's soul absorbed once our player comes near, its skin
+	// A spawn's copy that lies dead here (a summoned or commanded dragon, shot down; a friend's horse) is kept, though its
+	// runner sends no more states for it, while our player is in its space within MIRROR_WITHIN of it, however long: its runner
+	// has it as long, and says when it is gone or lets go of it. Its own death scripts run here as a load-order NPC's body's do (a dragon's soul absorbed once our player comes near, its skin
 	// turned to bones; docs/DESIGN.md, "Dragon souls and word walls"), and taking it away would cut them off. And while our
 	// player's container menu shows it (a_inOurMenu: LootSync's menu holder), however long or far: taken away under the
 	// open menu, the takes after it named a container no longer there (the TLA+ spec KillLoot, finding F3).
@@ -899,11 +901,44 @@ namespace NpcRules
 	// 39456) deleting it as the fade ends (+6FE1F0, AE ID 39457); both SetDelete, TESForm vtable slot 0x23. That body lies in
 	// no world now, so the keep is not for it: only the open menu holds it. A dragon's or any other body its runner still
 	// has keeps the keep.
-	inline constexpr auto SPAWN_BODY_KEEP = std::chrono::seconds{ 300 };
+	// a_fromOurPlayer: none in another space.
+	[[nodiscard]] constexpr bool NearBody(std::optional<float> a_fromOurPlayer) { return a_fromOurPlayer && *a_fromOurPlayer <= MIRROR_WITHIN; }
 
-	[[nodiscard]] inline bool KeepsSpawnBody(bool a_dead, std::optional<float> a_fromOurPlayer, Clock::duration a_deadFor, bool a_inOurMenu = false, bool a_gone = false)
+	[[nodiscard]] constexpr bool KeepsSpawnBody(bool a_dead, std::optional<float> a_fromOurPlayer, bool a_inOurMenu = false, bool a_gone = false)
 	{
-		return a_dead && (a_inOurMenu || (!a_gone && a_fromOurPlayer && *a_fromOurPlayer <= MIRROR_WITHIN && a_deadFor < SPAWN_BODY_KEEP));
+		return a_dead && (a_inOurMenu || (!a_gone && NearBody(a_fromOurPlayer)));
+	}
+
+	// Whether a body that is no longer here, or goes now, is owed: placed again where it lay (PlacesBody) as our player comes
+	// back, until its spawner's game says it is gone (a_gone, as above). Its runner may have let go of it or left the session
+	// meanwhile (a_theirs: a friend's spawn whoever runs it, or one of the load order a friend runs): what it carries is still to be
+	// had, and nobody else shows it. Only one our player went away from: one that went from beside them the game itself took
+	// (a dead summon dissolved, before its runner's word of its end came).
+	[[nodiscard]] constexpr bool OwesBody(bool a_wasDead, bool a_theirs, bool a_gone, std::optional<float> a_fromOurPlayer)
+	{
+		return a_wasDead && a_theirs && !a_gone && !NearBody(a_fromOurPlayer);
+	}
+
+	// Whether what is kept of a friend's spawn that nobody runs any more stays, though its copy is not here: its body is owed
+	// (a_owed), or was placed a_placedFor ago and is not dead yet (a_comingBack). a_others: how many are kept so already.
+	inline constexpr std::size_t MAX_UNRUN_BODIES = 64;  // as many as the loot of such bodies is held for (LootRules::SpawnBook)
+	[[nodiscard]] constexpr bool KeepsUnrunBody(bool a_gone, bool a_owed, bool a_comingBack, Clock::duration a_placedFor, std::size_t a_others)
+	{
+		return !a_gone && (a_owed || (a_comingBack && a_placedFor < BODY_BACK_WAIT)) && a_others < MAX_UNRUN_BODIES;
+	}
+
+	// Whether a spawn's copy is placed at its runner's last state (a_mirrored), alive and with its scripts. Not one whose body is
+	// owed: that state is up to StateBuffer::STALE_AFTER old and from before its death, and its scripts had that death already.
+	// a_runnerDead: its runner's last word has it dead (raised since: it says it lives, and is placed as any).
+	[[nodiscard]] constexpr bool PlacesLiving(bool a_mirrored, bool a_owed, bool a_runnerDead) { return a_mirrored && !(a_owed && a_runnerDead); }
+
+	// A body owed (after a save, or our player's way back) is placed once our player is near it and the ground under it
+	// is there: placed far off it would be taken away again at the next tick, and one in a cell not loaded falls through it.
+	// A step nearer than it goes at, so our player walking along that edge does not have it come and go.
+	inline constexpr float BODY_PLACED_WITHIN = 7000.0f;
+	[[nodiscard]] constexpr bool PlacesBody(std::optional<float> a_fromOurPlayer, bool a_overLoadedCell)
+	{
+		return a_fromOurPlayer && *a_fromOurPlayer <= BODY_PLACED_WITHIN && a_overLoadedCell;
 	}
 
 	// Whether a copy no other game runs goes now: one run here now goes (our NPC shows it), one nobody runs goes once its

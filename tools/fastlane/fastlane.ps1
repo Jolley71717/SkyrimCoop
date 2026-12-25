@@ -818,10 +818,10 @@ try {
 				$ref = Resolve-Ref $t[1]
 				$got = "error: no reference $($t[1]) ($ref)"
 				for ($n = 0; $ref -match '^[0-9A-F]{8}$' -and $n -lt $tries; $n++) {
-					# A thing that lies on the floor has no chest: after the first try the floor at it is looked at, and a little
+					# A thing that lies on the floor has no chest, nor has a dead body: after the first try the floor at it is looked at, and a little
 					# past it, so that the crosshair's line crosses it (the rig's drops step does the same).
 					$look = "lookat $ref aim"
-					if ($n -gt 0 -and $got -notmatch ' dead=') {
+					if ($n -gt 0 -and $got -notmatch ' dead=0\b') {
 						$at = [regex]::Match((Dev "ref $ref"), ' at=\(?(-?[0-9.]+)[, ]+(-?[0-9.]+)'); $me = [regex]::Match((Dev 'where'), 'pos=\((-?[0-9.]+),(-?[0-9.]+)')
 						if ($at.Success -and $me.Success) {
 							$x = [double]$at.Groups[1].Value; $y = [double]$at.Groups[2].Value; $dx = $x - [double]$me.Groups[1].Value; $dy = $y - [double]$me.Groups[2].Value
