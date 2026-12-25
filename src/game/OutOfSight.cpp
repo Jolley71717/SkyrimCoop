@@ -29,6 +29,8 @@ namespace OutOfSight
 		PeaceRules::IdSet<MOST>  ids;
 		std::atomic<std::size_t> count{ 0 };
 		std::set<std::uint32_t>  kept;  // the same, for the main thread
+		std::set<std::uint32_t>  asked;   // of those, Keep's
+		std::set<std::uint32_t>  bodies;  // and KeepBodies'
 		bool                     ready = false;
 
 		std::atomic<std::uint64_t> ghosts{ 0 };
@@ -164,29 +166,46 @@ namespace OutOfSight
 
 	bool Ready() { return ready; }
 
+	namespace
+	{
+		void KeepAll()
+		{
+			MainThread::Assert("OutOfSight: actors hidden and shown");
+			auto all = asked;
+			all.insert(bodies.begin(), bodies.end());
+			if (!ready || all == kept) {
+				return;
+			}
+			const auto before = kept;
+			kept.clear();
+			for (const auto id : all) {
+				if (kept.size() < MOST) {
+					kept.insert(id);
+				}
+			}
+			const std::vector<std::uint32_t> now{ kept.begin(), kept.end() };
+			ids.Assign(now);
+			count.store(now.size(), std::memory_order_release);
+			// One that is something else in a friend's game stays unseen for that: Changes brings it back.
+			for (const auto id : before) {
+				if (const auto actor = kept.contains(id) || Changes::Unseen(id) ? nullptr : RE::TESForm::LookupByID<RE::Actor>(id)) {
+					Show(actor, true);
+				}
+			}
+			Frame();
+		}
+	}
+
 	void Keep(const std::set<std::uint32_t>& a_ids)
 	{
-		MainThread::Assert("OutOfSight: actors hidden and shown");
-		if (!ready || a_ids == kept) {
-			return;
-		}
-		const auto before = kept;
-		kept.clear();
-		for (const auto id : a_ids) {
-			if (kept.size() < MOST) {
-				kept.insert(id);
-			}
-		}
-		const std::vector<std::uint32_t> now{ kept.begin(), kept.end() };
-		ids.Assign(now);
-		count.store(now.size(), std::memory_order_release);
-		// One that is something else in a friend's game stays unseen for that: Changes brings it back.
-		for (const auto id : before) {
-			if (const auto actor = kept.contains(id) || Changes::Unseen(id) ? nullptr : RE::TESForm::LookupByID<RE::Actor>(id)) {
-				Show(actor, true);
-			}
-		}
-		Frame();
+		asked = a_ids;
+		KeepAll();
+	}
+
+	void KeepBodies(const std::set<std::uint32_t>& a_ids)
+	{
+		bodies = a_ids;
+		KeepAll();
 	}
 
 	void Frame()

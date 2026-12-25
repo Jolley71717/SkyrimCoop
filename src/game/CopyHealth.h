@@ -114,10 +114,11 @@ namespace CopyHealth
 	// session), or in a kill move of ours with it (our player's, or an NPC's this game runs: the paired move kills its
 	// victim, and its runner is told). Any
 	// other kill (a blow, a fall, a script's) is held: the copy is left at one point of health. A friend's companion dies
-	// of no kill move of ours either: friendly fire is off (DamageRules).
-	[[nodiscard]] constexpr bool DiesHere(bool a_onRunnersWord, bool a_inOurKillMove, bool a_friendsCompanion = false)
+	// of no kill move of ours either: friendly fire is off (DamageRules). Nor does a body a spell of theirs has up (a_raised): a
+	// kill tells every quest of its death once more, so it falls by its runner's word, which gets the move's killing blow.
+	[[nodiscard]] constexpr bool DiesHere(bool a_onRunnersWord, bool a_inOurKillMove, bool a_friendsCompanion = false, bool a_raised = false)
 	{
-		return a_onRunnersWord || (a_inOurKillMove && !a_friendsCompanion);
+		return a_onRunnersWord || (a_inOurKillMove && !a_friendsCompanion && !a_raised);
 	}
 
 	// The engine's life states a script's call can put on an actor whatever state it was in (ACTOR_LIFE_STATE, and 9, which

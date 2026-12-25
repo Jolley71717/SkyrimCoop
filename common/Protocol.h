@@ -240,6 +240,8 @@ namespace Protocol
 	// 49: dropped items whole across saves (kDropBook, kDropsSaved, kDropsLent, kDropYours; docs/DESIGN.md "Dropped items"): a
 	//    record of drops (kDropRecord) names the book it is of, no longer the welcome's session.
 	// 49: changed targets (kNpcChanged, ClaimWhy::kChange; docs/DESIGN.md "Changed targets"): an NPC turned into something else.
+	// 49: raised dead (kNpcUp, 208; docs/DESIGN.md "Raised dead"): a body a player's spell has up again for a while. Added
+	//    after the first 49s: a game says that it reads it and a server that it passes it on; one that does not know it passes over it.
 	// 49: the trigger areas the group has set off (docs/DESIGN.md "Trigger areas", message types 160-164): the server keeps
 	//    them for whoever was not there, so a late walk into one starts it for that player and not for everyone again, and the
 	//    host's save remembers them (kHostTriggers). The host's load of an older save of the same world leaves the session's
@@ -263,7 +265,10 @@ namespace Protocol
 	//    whose each is (kFollowerOwners); a follower's death says so (kDeathFollower), so nothing their body holds is shared.
 	// 49: a player whose world stands still (kStatusInMenu: a menu that pauses the game): their name says so, and no NPC is
 	//    let go of for them (docs/DESIGN.md, "NPCs").
-	// 50: the whole group down (docs/DESIGN.md "The whole group down"; message type 228): a downed player's game says where
+	// 50: sneaking as two (docs/DESIGN.md "Sneaking as two"; message types 113 and 114): what the game's detection reads of a
+	//    player beyond their crouch, whether they move and run with it (kSneakSelf), for the games that run the NPCs near them, and how far an NPC has noticed
+	//    a sneaking player, from its runner to that player's game alone (kSneakSeen).
+	//    The whole group down (docs/DESIGN.md "The whole group down"; message type 228): a downed player's game says where
 	//    they lie and the last safe spot it knows, and once nobody is left to help the server tells each of them where to start
 	//    again (kGroupDown); the host's rules say whether that is on (Rules::groupUp).
 	inline constexpr std::uint16_t VERSION = 50;
@@ -439,6 +444,9 @@ namespace Protocol
 		kBring = 109,             // reliable: an ask (to all the others) to come to the asker, or a friend's answer (to the asker alone); the server names the sender
 		kSkillShare = 110,        // both ways, reliable: what our player's use of combat skills earned (when the host shares it); the server names the player
 		kModLook = 111,           // both ways, reliable: a part of what looks mods add to our player (ModLooks.h); the server names the player
+		// Protocol 50.
+		kSneakSelf = 113,         // both ways, reliable: what the game's detection reads of a player; the server names the player
+		kSneakSeen = 114,         // runner -> server -> the sneaking player's game alone, reliable: how far NPCs have noticed them; the server names the runner
 		kGroupDown = 228,         // client -> server, reliable: where our downed player lies, and the safe spot our game knows; server -> that player alone: everyone is down, start again there
 		kMyLevel = 120,           // client -> server, reliable: our player's level, when it changes, and whether our game rolls the session's way
 		kSessionLevel = 121,      // server -> client, reliable: the level the session rolls its levelled NPCs at, and whose it is (at the welcome, then each change)
@@ -493,6 +501,7 @@ namespace Protocol
 		kPing = 205,       // both ways, reliable: a player points something out; the server names who (never kept)
 		kWaypoint = 206,   // both ways, reliable: a player's own custom map marker, placed, moved or gone; the server names whose
 		kPingWord = 207,   // both ways, reliable: what a player's last ping means, or that it is gone; server -> a game: it passes them on
+		kNpcUp = 208,      // both ways, reliable: a dead NPC a spell has up again in a game (its caster's), its health, and that it fell
 		kChat = 210,              // client -> server, reliable: a line our player typed, to the whole session
 		kRemoteChat = 211,        // server -> everyone in the session, the sender too (that is how it knows): who said it; never kept
 		kChatRefused = 212,       // server -> its sender alone, reliable: a line that was not passed on, and why
@@ -658,6 +667,30 @@ namespace Protocol
 		float         left = 0;
 
 		bool operator==(const BlowDamage&) const = default;
+	};
+
+	// What the game's detection reads of a player beyond where they are and whether they sneak (+41CD90, ID 26365), as their
+	// own game has it, perks reckoned in (kSneakSelf; src/game/SneakRules.h). Said when it changes.
+	struct SneakSelf
+	{
+		static constexpr float        MOST = 100000.0f;
+		static constexpr std::uint8_t kUnseen = 1 << 0;     // invisible
+		static constexpr std::uint8_t kLightFoot = 1 << 1;  // a perk has their running not heard
+		static constexpr std::uint8_t kMoving = 1 << 2;     // on the move, as their own game's detection has it
+		static constexpr std::uint8_t kRunning = 1 << 3;    // ... and as fast as a run
+		static constexpr std::uint8_t kKinds = kUnseen | kLightFoot | kMoving | kRunning;
+
+		std::uint32_t player = 0;       // the server's to set
+		float         skill = 0;        // the sneak skill, as the game counts a player's
+		float         noise = 1;        // how loud their movement is (Muffle: less)
+		float         weight = 0;       // what they wear and hold weighs
+		float         light = 0;        // how lit they are
+		float         lightTimes = 1;   // perks on the light: times this ...
+		float         lightPlus = 0;    // ... and this more
+		float         moving = 1;       // perks on being seen moving: times this
+		std::uint8_t  flags = 0;
+
+		bool operator==(const SneakSelf&) const = default;
 	};
 
 	// What a player says of a duel (kDuel). player: whom they ask (kAsk), or whose question they answer (kYes, kNo); 0 for
@@ -2113,6 +2146,25 @@ namespace Protocol
 		std::uint32_t            player = 0;
 		std::vector<NpcReaction> reactions;
 		bool operator==(const NpcReactions&) const = default;
+	};
+
+	// How far NPCs a game runs have noticed a sneaking player (kSneakSeen): the game's detection level, above 0 noticed.
+	// player: to the server, the one who sneaks; from it, the runner.
+	inline constexpr std::size_t MAX_SNEAK_SEEN = 32;
+	inline constexpr int         MAX_SNEAK_LEVEL = 100;  // either way: the game's own go further, and mean no more
+
+	struct SneakSight
+	{
+		NpcKey      key;
+		std::int8_t level = 0;
+		bool operator==(const SneakSight&) const = default;
+	};
+
+	struct SneakSeen
+	{
+		std::uint32_t           player = 0;
+		std::vector<SneakSight> npcs;
+		bool operator==(const SneakSeen&) const = default;
 	};
 
 	enum class HitVerdict : std::uint8_t
@@ -5754,6 +5806,77 @@ namespace Protocol
 		return msg;
 	}
 
+	inline std::vector<std::uint8_t> Encode(const SneakSelf& a_msg)
+	{
+		Writer w{ MessageType::kSneakSelf };
+		w.U32(a_msg.player);
+		for (const auto v : { a_msg.skill, a_msg.noise, a_msg.weight, a_msg.light, a_msg.lightTimes, a_msg.lightPlus, a_msg.moving }) {
+			w.F32(v);
+		}
+		w.U8(a_msg.flags);
+		return w.Data();
+	}
+
+	// None for a number that is none or past MOST, a flag this version does not know, or a byte too many or few.
+	inline std::optional<SneakSelf> DecodeSneakSelf(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		SneakSelf msg;
+		msg.player = r.U32();
+		for (const auto v : { &msg.skill, &msg.noise, &msg.weight, &msg.light, &msg.lightTimes, &msg.lightPlus, &msg.moving }) {
+			*v = r.F32();
+			if (!(*v >= -SneakSelf::MOST && *v <= SneakSelf::MOST)) {
+				return std::nullopt;
+			}
+		}
+		msg.flags = r.U8();
+		if (!r.AtEnd() || (msg.flags & ~SneakSelf::kKinds) != 0) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const SneakSeen& a_msg)
+	{
+		Writer     w{ MessageType::kSneakSeen };
+		const auto count = (std::min)(a_msg.npcs.size(), MAX_SNEAK_SEEN);
+		w.U32(a_msg.player);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			WriteKey(w, a_msg.npcs[i].key);
+			w.U8(static_cast<std::uint8_t>(a_msg.npcs[i].level + MAX_SNEAK_LEVEL));
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_SNEAK_SEEN, an NPC of id 0, a level past MAX_SNEAK_LEVEL, or a byte too many. An empty list
+	// reads (the translation may leave every NPC out).
+	inline std::optional<SneakSeen> DecodeSneakSeen(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		SneakSeen msg;
+		msg.player = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_SNEAK_SEEN) {
+			return std::nullopt;
+		}
+		msg.npcs.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			const auto key = ReadKey(r);
+			const int  level = r.U8() - MAX_SNEAK_LEVEL;
+			if (!r.Ok() || key.id == 0 || level > MAX_SNEAK_LEVEL) {
+				return std::nullopt;
+			}
+			msg.npcs.push_back({ key, static_cast<std::int8_t>(level) });
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
 	inline std::vector<std::uint8_t> Encode(const NpcReactions& a_msg)
 	{
 		Writer     w{ MessageType::kNpcReactions };
@@ -8935,6 +9058,61 @@ namespace Protocol
 		const auto changed = r.U8();
 		msg.changed = changed == 1;
 		return r.AtEnd() && changed <= 1 && msg.key.id != 0 ? std::optional{ msg } : std::nullopt;
+	}
+
+	enum class UpWhat : std::uint8_t
+	{
+		kReads,  // of no NPC: a game reads these words; the server passes them on (its answer, before those up now)
+		kUp,     // it is up, or its health while it is
+		kDown,   // it fell, or lies again
+		kTaken,  // server -> the game that said it is up: another player's is up already
+		kLives,  // server -> the game that said it is up: it lives in another game, so the sender's is theirs alone
+	};
+	enum class UpEnd : std::uint8_t
+	{
+		kFell,  // its time ran out or it was killed
+		kLeft,  // its caster left, or their world went (a load)
+		kLast = kLeft,
+	};
+
+	// player: 0 from a game; the server names whose it is. share: of its most health, more than 0 while it is up. end: of kDown.
+	struct NpcUp
+	{
+		std::uint32_t player = 0;
+		NpcKey        key;
+		UpWhat        what = UpWhat::kReads;
+		float         share = 1;
+		UpEnd         end = UpEnd::kFell;
+		bool operator==(const NpcUp&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const NpcUp& a_msg)
+	{
+		Writer w{ MessageType::kNpcUp };
+		w.U32(a_msg.player);
+		WriteKey(w, a_msg.key);
+		w.U8(static_cast<std::uint8_t>(a_msg.what));
+		w.F32(a_msg.share);
+		w.U8(static_cast<std::uint8_t>(a_msg.end));
+		return w.Data();
+	}
+
+	inline std::optional<NpcUp> DecodeNpcUp(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		NpcUp msg;
+		msg.player = r.U32();
+		msg.key = ReadKey(r);
+		const auto what = r.U8();
+		msg.share = r.F32();
+		const auto end = r.U8();
+		if (!r.AtEnd() || what > static_cast<std::uint8_t>(UpWhat::kLives) || end > static_cast<std::uint8_t>(UpEnd::kLast) || !(msg.share > 0.0f && msg.share <= 1.0f)) {
+			return std::nullopt;
+		}
+		msg.what = static_cast<UpWhat>(what);
+		msg.end = static_cast<UpEnd>(end);
+		return (msg.key.id == 0) == (msg.what == UpWhat::kReads) ? std::optional{ msg } : std::nullopt;
 	}
 
 	// runner: 0 from a game; the server names the game that said it (0 to a joiner: the session's word). last: the word of

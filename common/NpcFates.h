@@ -57,10 +57,11 @@ namespace NpcFates
 	class Book
 	{
 	public:
-		// a_runner: who runs it, by the server's NpcBook.
-		[[nodiscard]] Route RouteHit(std::uint32_t a_hitter, std::uint32_t a_runner, const Protocol::NpcHit& a_hit) const
+		// a_runner: who runs it, by the server's NpcBook. a_up: a spell has its body up in its runner's game (NpcUps.h), to be hit
+		// there though the session has it dead.
+		[[nodiscard]] Route RouteHit(std::uint32_t a_hitter, std::uint32_t a_runner, const Protocol::NpcHit& a_hit, bool a_up = false) const
 		{
-			if (dead.contains(a_hit.key)) {
+			if (!a_up && dead.contains(a_hit.key)) {
 				return { .refused = Protocol::HitVerdict::kDead };
 			}
 			if (a_runner == 0) {

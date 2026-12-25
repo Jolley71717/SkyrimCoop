@@ -31,6 +31,7 @@
 #include "game/RollRules.h"
 #include "game/ShotRules.h"
 #include "game/SitRules.h"
+#include "game/SneakRules.h"
 #include "game/StateBuffer.h"
 #include "game/TravelRules.h"
 #include "game/UseRules.h"
@@ -298,6 +299,18 @@ namespace MessageReaders
 				PlanRules::Plan plan;
 				plan.SetOurs(0x00012347, 1);
 				static_cast<void>(plan.Heard(msg->entries));
+			}
+			break;
+		case MT::kSneakSelf:
+			if (const auto msg = Protocol::DecodeSneakSelf(a_data)) {
+				static_cast<void>(SneakRules::Theirs(*msg, {}));
+			}
+			break;
+		case MT::kSneakSeen:
+			if (const auto msg = Protocol::DecodeSneakSeen(a_data)) {
+				SneakRules::Words words;
+				words.Heard(*msg, {});
+				static_cast<void>(words.Live({}, true, [&](const Protocol::NpcKey&) { return msg->player; }));
 			}
 			break;
 		case MT::kNpcReactions:

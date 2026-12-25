@@ -60,6 +60,9 @@
 //   askweather WORLD WEATHER [held|once]   its own weather magic, asked of the clock's owner (WeatherAsk; held by default)
 //   endweather                        its held weather magic ended
 //   changed HEX on|off     that NPC, which the bot runs, is out of its world, something else in its place (NpcChanged)
+//   raise HEX [SHARE]   its player's spell has that body up again, at SHARE of its health (1) (NpcUp); said again: its health.
+//                          Its game runs it then: keep HEX BASE has it stand beside the bot
+//   fell HEX               and it lies again
 //   claim HEX [have|fight|follower|crime|scene|change]   asks to run that NPC (NpcClaims; fight by default: as a player fighting or talking)
 //   keep HEX BASE          runs that NPC (claim it first), made of BASE, as its game does: it stands beside the bot, whole (its
 //                          states and its health), until it died, was released or another player got it
@@ -76,7 +79,7 @@
 //   place CELL WORLD X Y Z stands in that cell, or outside in that worldspace (hex, the other 0), now: as after a journey
 //   spawn BASE             its game makes an NPC of that base (a summon), which stands (or swims) beside the bot until despawn or the
 //                          bot leaves; the other games show a copy
-//   despawn                its spawns are gone from its world (ClaimWhy::kGone)
+//   despawn                its spawns are gone from its world, those that died there too (ClaimWhy::kGone, each printed)
 //   respawn BASE [silent]  its newest spawn is deleted and its game gives the id to a new NPC of BASE: said gone, then run
 //                          again; silent: with no word of it, as for one it had only let go of
 //   drop BASE COUNT [HEALTH ENCH CHARGE NAME]   drops that item where it stands, for the others to take: tempered to HEALTH
@@ -150,6 +153,10 @@
 //                          difficulty 0 to 5), as the host's game says them: the server takes them from its host alone
 //                          (SkyrimCoopServer --host-identity HEX, the bot's --identity the same)
 //   blows RIGHT LEFT       what its blows do with each hand (BlowDamage), as a game says it with friendly fire on
+//   sneakself SKILL NOISE WEIGHT LIGHT [moving|running] [unseen]   how its character sneaks, as the game's detection
+//                          reads it (SneakSelf); neither moving nor running: standing still, whatever its path; unseen: invisible
+//   seen HEX ID LEVEL|off  that NPC, which the bot runs, has noticed that player so far (SneakSeen: -100 to 100, above 0
+//                          noticed), said again every 2 s, as a game does, until off
 //   allies on|off          its spawns follow it, as summons do (Allies, again every 5 s)
 //   level N [opening]      its character is level N (PlayerStatus: catch-up XP; not said until then); opening: still in Helgen
 //   earnxp XP              its use of combat skills earned that much skill XP (SkillShare: shared when the host shares it)
@@ -285,6 +292,8 @@ namespace BotScript
 		kKnock,
 		kHover,
 		kNpcRace,
+		kRaise,
+		kFell,
 		kChanged,
 		kGetUp,
 		kDown,
@@ -292,6 +301,8 @@ namespace BotScript
 		kRules,
 		kDuel,
 		kBlows,
+		kSneakSelf,
+		kSeen,
 		kAllies,
 		kLevel,
 		kEarnXp,
@@ -335,7 +346,7 @@ namespace BotScript
 		std::uint32_t      ammo = 0;    // shoot; drop: the enchantment's charge; rolled: the pick
 		std::uint32_t      count = 1;   // take, put, drop, shoot; queststage, questgift: the stage (questgift: item, ammo the reference, player who gave it); rules: the seconds; level, rolllevel: the level; rolled: the life
 		std::uint8_t       index = 0;   // hitplayer, healplayer: its effect; trap: its kind (Protocol::TrapKind); rules: the difficulty
-		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state; questgift: Protocol::QuestGift's; restanswer, restall: Protocol::RestWord; restself: Protocol::RestBlock
+		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; sneakself: Protocol::SneakSelf's; trap: its phase; down: Protocol::Downed::state; questgift: Protocol::QuestGift's; restanswer, restall: Protocol::RestWord; restself: Protocol::RestBlock
 		std::vector<Protocol::LentItem> lent;  // use; wear: what it puts on
 		std::uint32_t      lacks = 0;   // wear: the slots of pieces from a mod no game here has, a bit each from slot 30
 		std::vector<Protocol::AliasFill> fills;  // queststart, questrun
@@ -1021,6 +1032,15 @@ namespace BotScript
 				return bad("changed HEX on|off");
 			}
 			a.on = a_words[2] == "on";
+		} else if (verb == "raise" || verb == "fell") {
+			a.verb = verb == "raise" ? Verb::kRaise : Verb::kFell;
+			const bool share = verb == "raise" && n == 2;
+			if ((n != 1 && !share) || !Hex(a_words[1], a.ref) || a.ref == 0 || (share && (!Float(a_words[2], a.value) || !(a.value > 0.0f && a.value <= 1.0f)))) {
+				return bad("raise HEX [SHARE] (more than 0 to 1), fell HEX");
+			}
+			if (!share) {
+				a.value = 1.0f;
+			}
 		} else if (verb == "knock") {
 			a.verb = Verb::kKnock;
 			if (n != 1 || (a_words[1] != "push" && a_words[1] != "paralysis")) {
@@ -1069,6 +1089,36 @@ namespace BotScript
 			if (n != 2 || !Float(a_words[1], a.value) || !Float(a_words[2], a.way) || !sound(a.value) || !sound(a.way)) {
 				return bad("blows RIGHT LEFT");
 			}
+		} else if (verb == "sneakself") {
+			a.verb = Verb::kSneakSelf;
+			Point      p;
+			const auto sound = [](float a_v) { return a_v >= -Protocol::SneakSelf::MOST && a_v <= Protocol::SneakSelf::MOST; };
+			if (n < 4 || n > 6 || !Float(a_words[1], a.value) || !Float(a_words[2], p.x) || !Float(a_words[3], p.y) || !Float(a_words[4], p.z) || !sound(a.value) ||
+				!sound(p.x) || !sound(p.y) || !sound(p.z)) {
+				return bad("sneakself SKILL NOISE WEIGHT LIGHT [moving|running] [unseen]");
+			}
+			a.points = { p };
+			auto next = std::size_t{ 5 };
+			if (next <= n && (a_words[next] == "moving" || a_words[next] == "running")) {
+				a.flags = Protocol::SneakSelf::kMoving | (a_words[next] == "running" ? Protocol::SneakSelf::kRunning : 0);
+				++next;
+			}
+			if (next <= n && a_words[next] == "unseen") {
+				a.flags |= Protocol::SneakSelf::kUnseen;
+				++next;
+			}
+			if (next <= n) {
+				return bad("sneakself SKILL NOISE WEIGHT LIGHT [moving|running] [unseen]");
+			}
+		} else if (verb == "seen") {
+			a.verb = Verb::kSeen;
+			float player = 0.0f;
+			a.on = n == 3 && a_words[3] != "off";
+			if (n != 3 || !Hex(a_words[1], a.ref) || !Float(a_words[2], player) || player < 1.0f || player != std::floor(player) || player > 255.0f ||
+				(a.on && (!Float(a_words[3], a.value) || a.value != std::floor(a.value) || std::fabs(a.value) > Protocol::MAX_SNEAK_LEVEL))) {
+				return bad("seen HEX ID LEVEL|off (-100 to 100)");
+			}
+			a.player = static_cast<std::uint32_t>(player);
 		} else if (verb == "allies") {
 			a.verb = Verb::kAllies;
 			const auto on = n == 1 ? OnOff(a_words[1]) : std::nullopt;

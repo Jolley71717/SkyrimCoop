@@ -9,7 +9,9 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 104 to 109 | Start new with friends, names, bring my friends | `kRoomWord`, `kRoom`, `kRoomStart`, `kApart`, `kName`, `kBring` |
 | 110 | Catch-up XP | `kSkillShare` |
 | 111 | Looks from mods | `kModLook` |
-| 112 to 119 | free | |
+| 112 | free | |
+| 113, 114 | Sneaking as two (protocol 50) | `kSneakSelf` (skill, light, gear and noise, and whether they move and run, without which noise and gear count for nothing), `kSneakSeen` |
+| 115 to 119 | free | |
 | 120 to 124 | Shared enemy rolls | `kMyLevel`, `kSessionLevel`, `kZoneLevels`, `kRolls`, `kSessionRolls` |
 | 125 to 129 | free | |
 | 130 to 133 | Quests of mods, co-op rules, a quest a friend starts | `kQuestPlan`, `kQuestRules`, `kFriendRun`, `kFriendRunAnswer` |
@@ -33,7 +35,8 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 200 to 204 | Sleep and wait together | `kRestAsk`, `kRestAnswer`, `kRestSelf`, `kRestDo`, `kRestState` |
 | 205, 206 | Pings and shared waypoints | `kPing`, `kWaypoint` |
 | 207 | What a ping means, and that it is gone (from 0.4.3; an older game or server passes over it) | `kPingWord` |
-| 208, 209 | free | |
+| 208 | Raised dead | `kNpcUp`; added after the first 49s: who does not know it passes over it |
+| 209 | free | |
 | 210 to 212 | Text chat | `kChat`, `kRemoteChat`, `kChatRefused`; 213 and 214 kept for it |
 | 215, 216 | Followers | `kFollowers`, `kFollowerOwners` |
 | 217 to 219 | free | |
@@ -115,6 +118,7 @@ Every hook put in the game's code takes room from one trampoline, made once (`sr
 | Pairs | three calls | 42 |
 | SaveCall | a call | 14 |
 | LoadCall | a call | 14 |
-| **All** | | **845** |
+| Sneaking | five calls | 70 |
+| **All** | | **915** |
 
 Each is the most either version of the game takes.
