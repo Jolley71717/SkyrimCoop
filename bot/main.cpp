@@ -216,6 +216,7 @@ namespace
 		case V::kGetUp:
 		case V::kDown:
 		case V::kHelp:
+		case V::kBring:
 		case V::kRules:
 		case V::kDuel:
 		case V::kBlows:
@@ -1378,6 +1379,9 @@ int main(int argc, char* argv[])
 		case V::kHelp:
 			Net::Send(peer, Protocol::Encode(Protocol::HelpUp{ a_action.player }), true);
 			break;
+		case V::kBring:
+			Net::Send(peer, Protocol::Encode(Protocol::Bring{ .kind = Protocol::Bring::kAsk, .cell = cell, .world = cell ? 0 : worldspace, .x = walker.at.x, .y = walker.at.y, .z = walker.at.z }), true);
+			break;
 		case V::kRules:
 			Net::Send(peer, Protocol::Encode(Protocol::Rules{ .friendlyFire = a_action.on, .duels = a_action.flags != 0, .downSeconds = static_cast<std::uint16_t>(a_action.count), .difficulty = a_action.index }), true);
 			break;
@@ -1887,6 +1891,11 @@ int main(int argc, char* argv[])
 							std::cout << std::format("rules friendly fire {} down {} s difficulty {}", msg->friendlyFire ? "on" : "off", msg->downSeconds,
 											 msg->difficulty == Protocol::Rules::OWN_DIFFICULTY ? std::string{ "own" } : std::to_string(msg->difficulty))
 									  << (msg->duels ? " duels" : "") << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kBring:
+						if (const auto msg = Protocol::DecodeBring(data); msg && msg->kind == Protocol::Bring::kAnswer) {
+							std::cout << std::format("player {} answers bring {}", msg->from, msg->answer) << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kDuelNews:

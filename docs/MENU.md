@@ -11,7 +11,7 @@ F1 (`iKeyMenu`) opens the mod's menu, in the game or on the main menu. It follow
 | Stop hosting | Asks first, only when friends are in the game. |
 | Waiting room | A new game together ([DESIGN.md](DESIGN.md), "Start new with friends"): who is in it and who is ready; the host starts once every friend is ready, a friend says ready or not. A friend reaches it from the first page while it is open, and once it has started, at the main menu, to begin a new game of their own. |
 | Chat | In a session: the last lines typed, and one to type. `iChatKey` (Y) opens this page alone, in the world only. |
-| Players | In a session: the others. Each has a page: mute them for yourself until the session ends or your own game restarts, or hear them again; ask for a duel where the host allows them; the host can also remove or ban them, each on a page that asks first, and lift a ban. |
+| Players | In a session: the others. Each has a page: go to them (not into a jail, nor where there is no way out unless you are there too); mute them for yourself until the session ends or your own game restarts, or hear them again; ask for a duel where the host allows them; the host can also remove or ban them, each on a page that asks first, and lift a ban. |
 | Settings | Every setting of `SkyrimCoop.ini` a player has a use for. |
 
 A setting is written to the ini as it is changed; the rest of the file stays as it was. Each row says when a change counts: at once, from the next session, or after a restart. The two developer channel keys are the only ones left out.
