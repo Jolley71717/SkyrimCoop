@@ -2497,3 +2497,33 @@ TEST("npc combat rules: the session's dead lives again here with its cell's next
 		CHECK(dead.Kills(GUARD, DeadLooks::kRisen, weAreHost));
 	}
 }
+
+TEST("npc combat rules: nothing is said of the health of one that lives here and is to be killed for the session's death, or the server reads a raise")
+{
+	using CopyHealth::DeadLooks;
+	// Its next life was refused after this game had come to run it: dead by the session's word until the next look kills it.
+	CopyHealth::SessionDead dead;
+	CHECK(dead.Word({ .key = GUARD, .killer = 2 }, 1));
+	CHECK(dead.Kills(GUARD, DeadLooks::kRisen, false));
+	CHECK(dead.Kills(GUARD, DeadLooks::kRisen, true));
+	// The host's own kill, alive in the save it loaded, and one raised on purpose, forgotten as it rose: both are said.
+	dead.ours.insert(GUARD);
+	CHECK(!dead.Kills(GUARD, DeadLooks::kRisen, true));
+	dead.Forget(GUARD);
+	CHECK(!dead.Kills(GUARD, DeadLooks::kRisen, false));
+
+	// So it is asked after a raise this game saw has ended the death, and before its health is said.
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSync.cpp"));
+	const auto fates = code.find("void SendFates(");
+	REQUIRE(fates != std::string::npos);
+	const auto raised = code.find("SharedRolls::Lives(key.id);", fates);
+	const auto asked = code.find("if (theDead.Kills(key, CopyHealth::DeadLooks::kRisen, ourId == hostId)) {\n\t\t\t\t\tcontinue;", fates);
+	const auto said = code.find("healths.npcs.push_back(", fates);
+	REQUIRE(raised != std::string::npos);
+	REQUIRE(asked != std::string::npos);
+	REQUIRE(said != std::string::npos);
+	CHECK(raised < asked);
+	CHECK(asked < said);
+}

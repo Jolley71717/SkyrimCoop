@@ -3952,6 +3952,11 @@ namespace NpcSync
 						SharedRolls::Lives(key.id);
 					}
 				}
+				// The session has it dead and it lives here till the next look kills it (its next life was refused after this game came to
+				// run it): its health would be a raise to the server, for everyone, and its death would start anew.
+				if (theDead.Kills(key, CopyHealth::DeadLooks::kRisen, ourId == hostId)) {
+					continue;
+				}
 				const auto max = actor->GetActorValueMax(RE::ActorValue::kHealth);
 				// A living NPC's share is never said as 0 (that is a death): one down at none (an essential one) is at least this.
 				const auto share = CopyHealth::LivingShare(CopyHealth::ShareOf(HealthOf(actor.get()), max));

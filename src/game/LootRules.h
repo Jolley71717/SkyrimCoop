@@ -625,7 +625,12 @@ namespace LootRules
 			std::map<Key, std::int64_t> ahead;
 			for (const auto& o : out) {
 				if (!o.before && (same || o.unsent) && o.move.itemId != 0) {
-					ahead[KeyOf(o.move)] += o.move.Puts() ? -std::int64_t{ o.move.count } : std::int64_t{ o.move.count };
+					auto named = o.move;
+					if (named.life == LootEntry::ANY_LIFE) {  // read from a save, which has none: the log says whose body it was
+						const auto it = std::ranges::find_if(a_moves, [&](const LootEntry& a_move) { return a_ourId != 0 && a_move.playerId == a_ourId && a_move.tag == named.tag; });
+						named.life = it != a_moves.end() ? it->life : named.life;
+					}
+					ahead[KeyOf(named)] += o.move.Puts() ? -std::int64_t{ o.move.count } : std::int64_t{ o.move.count };
 				}
 			}
 			std::map<Key, std::optional<std::int64_t>> held;

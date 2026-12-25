@@ -2911,3 +2911,25 @@ TEST("loot: what a load undid at the body of one life is taken back at that one'
 	CHECK(std::ranges::find(back, first) != back.end());
 	CHECK(std::ranges::find(back, next) != back.end());
 }
+
+TEST("loot: a move of ours still out as a save was made counts at the life the log has it under, as the save's record says none")
+{
+	Ledger ledger;
+	auto   out = Take(0x1A332, 0xF, 5);
+	out.tag = 70;
+	out.life = LootEntry::ANY_LIFE;  // read from the save
+	ledger.Loaded({ 9, 1 }, { out });
+	ledger.Begin();
+	const auto ask = ledger.AskDue();
+	REQUIRE(ask);
+	auto undone = Take(0x1A332, 0xF, 8);  // made after the save, and in the log before the 5
+	undone.tag = 71;
+	undone.life = 1;
+	out.life = 1;
+	const std::vector<LootEntry> moves{ Numbered(undone, 1, 1), Numbered(out, 2, 1) };
+	const auto                   steps = ledger.CatchUp(moves, { .ask = ask->ask, .logId = 9, .from = 1, .next = 3 }, 1, [](const LootEntry&) { return std::optional<std::int64_t>{ 5 }; });
+	REQUIRE(steps);
+	CHECK((*steps)[0].what == Ledger::Heard::kUndone);
+	CHECK((*steps)[1].what == Ledger::Heard::kOwn);
+	CHECK(ledger.TakesUndone(0x1A332, 0, 0xF, 1) == 5);  // of the 10 there they gave 8 and the last 2, and here 5 are left
+}
