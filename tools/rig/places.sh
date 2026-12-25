@@ -12,6 +12,8 @@ Whiterun 00009655 0000003C 8,-5
 WhiterunOrigin 0001A27F 0001A26F 4,-2
 WhiterunSkyforge 0001A272 0001A26F 7,-1
 WhiterunDragonsreach 000165A3 - -
+WhiterunBreezehome 000165A8 - -
+WindhelmHjerim 00016778 - -
 WhiterunBanneredMare 0001605E - -
 WhiterunExterior01 0000961B 0000003C 4,-3
 SolitudeExterior01 0000927B 0000003C -17,25

@@ -782,7 +782,7 @@ Since protocol 51; not run in a game yet. Each player says who may use the chest
 
 **Not covered:** display shelves, weapon racks and mannequins; more than 32 houses of one player (the log says so); a plugin that opens or empties containers without activating them is stopped by the server alone. A thing the owner's own rule kept from a friend's undone take may be there twice. So may, once, a unique item with no temper, enchantment or name of its own: the owner's put reached the friend's copy of the chest, and the friend takes it there.
 
-**Messages:** `kHouses` 240, `kHouseRights` 241, `kHouseDefault` 242, `kHouseChests` 243; `LootEntry::house` and `undo`. The dev line `house` says who owns what and what is remembered.
+**Messages:** `kHouses` 240, `kHouseRights` 241, `kHouseDefault` 242, `kHouseChests` 243; `LootEntry::house` and `undo`. The dev line `house` says which house our player is in, who owns what and what is remembered.
 
 
 ### Dropped items

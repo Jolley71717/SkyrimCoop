@@ -163,7 +163,7 @@ expect reply 'marks=0' -- and it is gone here
 step elsewhere
 need game
 set FAR 'pings' 'elsewhere=([0-9]+)' -- the count before
-tell bot:friend place 165A3 0 0 0 0 -- the friend is in a house now (Breezehome)
+tell bot:friend place 165A3 0 0 0 0 -- the friend is indoors now (Dragonsreach)
 wait 1
 tell bot:friend ping 14 -- and points something out there
 wait 1
