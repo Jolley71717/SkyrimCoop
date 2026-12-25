@@ -436,11 +436,18 @@ TEST("crime rules: a stray blow on a friend's companion is one the assault alarm
 TEST("crime rules: no blow with a friend's stand-in on either side raises the assault alarm, and any other but friends' does")
 {
 	using CrimeRules::RaisesAssault;
-	CHECK(!RaisesAssault(false, true, false));  // a foe's in a duel, on our player
-	CHECK(!RaisesAssault(true, false, false));
-	CHECK(!RaisesAssault(true, true, false));
-	CHECK(!RaisesAssault(false, false, true));  // on a friend's companion
-	CHECK(RaisesAssault(false, false, false));
+	CHECK(!RaisesAssault(false, true, false, false));  // a foe's in a duel, on our player
+	CHECK(!RaisesAssault(true, false, false, false));
+	CHECK(!RaisesAssault(true, true, false, false));
+	CHECK(!RaisesAssault(false, false, true, false));  // on a friend's companion
+	CHECK(RaisesAssault(false, false, false, false));
+}
+
+TEST("crime rules: a blow on a body another game's spell has up makes nobody a criminal, whoever raised it")
+{
+	using CrimeRules::RaisesAssault;
+	CHECK(!RaisesAssault(false, false, false, true));  // a friend's NPC's, who is nobody's companion
+	CHECK(!RaisesAssault(false, false, true, true));
 }
 
 // ---- what the others are told ----

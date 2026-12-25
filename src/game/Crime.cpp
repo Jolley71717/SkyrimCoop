@@ -252,7 +252,8 @@ namespace Crime
 		void Assault(RE::Actor* a_victim, RE::Actor* a_attacker, bool a_first, std::int32_t a_aggression)
 		{
 			if (a_victim && a_attacker &&
-				!CrimeRules::RaisesAssault(RemotePlayers::IsStandInId(a_victim->GetFormID()), RemotePlayers::IsStandInId(a_attacker->GetFormID()), Allies::Between(a_attacker, a_victim))) {
+				!CrimeRules::RaisesAssault(RemotePlayers::IsStandInId(a_victim->GetFormID()), RemotePlayers::IsStandInId(a_attacker->GetFormID()), Allies::Between(a_attacker, a_victim),
+					NpcSync::RaisedElsewhere(a_victim))) {
 				spared.fetch_add(1, std::memory_order_relaxed);
 				return;
 			}

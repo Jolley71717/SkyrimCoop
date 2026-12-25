@@ -60,6 +60,9 @@
 //   askweather WORLD WEATHER [held|once]   its own weather magic, asked of the clock's owner (WeatherAsk; held by default)
 //   endweather                        its held weather magic ended
 //   changed HEX on|off     that NPC, which the bot runs, is out of its world, something else in its place (NpcChanged)
+//   raise HEX [SHARE]   its player's spell has that body up again, at SHARE of its health (1) (NpcUp); said again: its health.
+//                          Its game runs it then: keep HEX BASE has it stand beside the bot
+//   fell HEX               and it lies again
 //   claim HEX [have|fight|follower|crime|scene|change]   asks to run that NPC (NpcClaims; fight by default: as a player fighting or talking)
 //   keep HEX BASE          runs that NPC (claim it first), made of BASE, as its game does: it stands beside the bot, whole (its
 //                          states and its health), until it died, was released or another player got it
@@ -76,7 +79,7 @@
 //   place CELL WORLD X Y Z stands in that cell, or outside in that worldspace (hex, the other 0), now: as after a journey
 //   spawn BASE             its game makes an NPC of that base (a summon), which stands (or swims) beside the bot until despawn or the
 //                          bot leaves; the other games show a copy
-//   despawn                its spawns are gone from its world (ClaimWhy::kGone)
+//   despawn                its spawns are gone from its world, those that died there too (ClaimWhy::kGone, each printed)
 //   respawn BASE [silent]  its newest spawn is deleted and its game gives the id to a new NPC of BASE: said gone, then run
 //                          again; silent: with no word of it, as for one it had only let go of
 //   drop BASE COUNT [HEALTH ENCH CHARGE NAME]   drops that item where it stands, for the others to take: tempered to HEALTH
@@ -283,6 +286,8 @@ namespace BotScript
 		kKnock,
 		kHover,
 		kNpcRace,
+		kRaise,
+		kFell,
 		kChanged,
 		kGetUp,
 		kDown,
@@ -1019,6 +1024,15 @@ namespace BotScript
 				return bad("changed HEX on|off");
 			}
 			a.on = a_words[2] == "on";
+		} else if (verb == "raise" || verb == "fell") {
+			a.verb = verb == "raise" ? Verb::kRaise : Verb::kFell;
+			const bool share = verb == "raise" && n == 2;
+			if ((n != 1 && !share) || !Hex(a_words[1], a.ref) || a.ref == 0 || (share && (!Float(a_words[2], a.value) || !(a.value > 0.0f && a.value <= 1.0f)))) {
+				return bad("raise HEX [SHARE] (more than 0 to 1), fell HEX");
+			}
+			if (!share) {
+				a.value = 1.0f;
+			}
 		} else if (verb == "knock") {
 			a.verb = Verb::kKnock;
 			if (n != 1 || (a_words[1] != "push" && a_words[1] != "paralysis")) {

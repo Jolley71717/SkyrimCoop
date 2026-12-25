@@ -96,7 +96,14 @@ namespace Knocks
 		};
 		std::vector<Laid>       laid;
 		std::mutex              toLayLock;
-		std::vector<RE::FormID> toLay;  // under toLayLock: asked by the kill hook (any thread), laid by the next tick
+		struct ToLay
+		{
+			RE::FormID        id = 0;
+			bool              ours = false;  // a kill move of ours: its attacker first comes out of it
+			RE::ActorHandle   attacker;
+			Clock::time_point since;
+		};
+		std::vector<ToLay> toLay;  // under toLayLock: asked by the kill hook (any thread), laid by the next tick that may
 
 		constexpr float KEPT = KnockRules::KEPT;  // what a kept actor's Paralysis value is raised by
 
@@ -719,13 +726,20 @@ namespace Knocks
 		// The copies killed in a friend's kill move: laid down where the kill was held, and down until their runner's word.
 		void TendLaid(Clock::time_point a_now)
 		{
-			std::vector<RE::FormID> asked;
+			std::vector<ToLay> asked;
 			{
 				std::scoped_lock l{ toLayLock };
 				asked.swap(toLay);
 			}
+			std::vector<ToLay> later;
 			bool changed = false;
-			for (const auto id : asked) {
+			for (const auto& one : asked) {
+				const auto id = one.id;
+				const auto attacker = one.attacker.get();
+				if (!PairRules::LaysNow(one.ours, attacker && attacker->IsInKillMove(), a_now - one.since)) {
+					later.push_back(one);
+					continue;
+				}
 				const auto actor = RE::TESForm::LookupByID<RE::Actor>(id);
 				const auto npc = actor ? NpcSync::KeyOf(actor) : std::nullopt;
 				if (!npc || actor->IsDead() || laid.size() >= KnockRules::MAX_HELD || std::ranges::find(laid, id, &Laid::id) != laid.end()) {
@@ -733,6 +747,10 @@ namespace Knocks
 				}
 				laid.push_back({ .handle = actor->GetHandle(), .id = id, .npc = *npc, .hold = KnockRules::MoveHold{ a_now }, .since = a_now });
 				changed = true;
+			}
+			if (!later.empty()) {
+				std::scoped_lock l{ toLayLock };
+				toLay.insert(toLay.end(), later.begin(), later.end());
 			}
 			std::erase_if(laid, [&](Laid& a_laid) {
 				const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(a_now - a_laid.since).count();
@@ -1175,11 +1193,13 @@ namespace Knocks
 
 	bool LaidByMove(RE::FormID a_copy) { return std::ranges::find(laid, a_copy, &Laid::id) != laid.end(); }
 
-	void StayDown(RE::FormID a_copy)
+	void StayDown(RE::FormID a_copy, RE::Actor* a_ourAttacker)
 	{
 		if (active.load(std::memory_order_relaxed)) {
 			std::scoped_lock l{ toLayLock };
-			toLay.push_back(a_copy);
+			if (std::ranges::find(toLay, a_copy, &ToLay::id) == toLay.end()) {
+				toLay.push_back({ .id = a_copy, .ours = a_ourAttacker != nullptr, .attacker = a_ourAttacker ? a_ourAttacker->GetHandle() : RE::ActorHandle{}, .since = Clock::now() });
+			}
 		}
 	}
 

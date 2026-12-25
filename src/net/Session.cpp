@@ -1227,6 +1227,11 @@ namespace Session
 					Effects::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kNpcUp:
+				if (const auto msg = Protocol::DecodeNpcUp(a_data)) {
+					NpcSync::Raised(*msg);
+				}
+				break;
 			case Protocol::MessageType::kNpcChanged:
 				if (const auto msg = Protocol::DecodeNpcChanged(a_data)) {
 					Changes::Heard(*msg);

@@ -70,6 +70,7 @@
 // - a co-op rule (kQuestRules) whose quest has no ID on the other side is left out; a message left with none is not sent
 //   (kDrop) unless it begins the set.
 // - an NPC's form or hover (kNpcRace, kHover) whose NPC or new race has none is not sent (kDrop): it stays as it is there.
+// - a raised body (kNpcUp) that has none is not sent (kDrop).
 // A runtime form (FF, FormIds::IsRuntime: made by one game as it ran) has no ID in any other game, so it is skipped the
 // same way, both ways, whatever the two load orders; the sender sends the plugin form it was made from instead where it
 // has one (FormIds::Shareable), and a receiver never looks one up.
@@ -164,6 +165,7 @@ namespace FormTranslate
 		case MT::kDragonStandDown:
 		case MT::kDragonsUp:
 		case MT::kNpcChanged:
+		case MT::kNpcUp:
 		case MT::kNpcMades:
 		case MT::kKnocks:
 		case MT::kPlayerStatus:
@@ -1359,6 +1361,16 @@ namespace FormTranslate
 				} else {
 					detail::Apply<Protocol::NpcRace>(a_packet, ctx, Protocol::DecodeNpcRace, mine);
 				}
+				if (!had) {
+					ctx.out.kind = Result::Kind::kDrop;
+				}
+			}
+			break;
+		// A raised body the other side lacks is that game's own: not sent (kDrop). A word of no NPC (kReads) always goes.
+		case MT::kNpcUp:
+			{
+				bool had = true;
+				detail::Apply<Protocol::NpcUp>(a_packet, ctx, Protocol::DecodeNpcUp, [&](Protocol::NpcUp& a_msg) { had = a_msg.key.id == 0 || ctx.Npc(a_msg.key); });
 				if (!had) {
 					ctx.out.kind = Result::Kind::kDrop;
 				}

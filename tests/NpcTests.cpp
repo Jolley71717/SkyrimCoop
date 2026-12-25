@@ -1031,25 +1031,73 @@ TEST("npc rules: a copy holds its runner's death while crash states come, or its
 	CHECK(HoldsDeath(t0 + 400ms, t0, t0 + 600ms));
 }
 
-TEST("npc rules: a spawn's copy lying dead near our player is kept a while, for its death scripts; far, elsewhere or long dead it goes")
+TEST("npc rules: a spawn's copy lying dead near our player is kept as long as its runner has it; far, elsewhere or gone it goes")
 {
 	using namespace NpcRules;
-	CHECK(KeepsSpawnBody(true, 1000.0f, std::chrono::seconds{ 10 }));
-	CHECK(KeepsSpawnBody(true, MIRROR_WITHIN, SPAWN_BODY_KEEP - std::chrono::seconds{ 1 }));
-	CHECK(!KeepsSpawnBody(false, 1000.0f, std::chrono::seconds{ 10 }));          // alive: mirrored or not, as ever
-	CHECK(!KeepsSpawnBody(true, MIRROR_WITHIN + 1.0f, std::chrono::seconds{ 10 }));  // our player went far
-	CHECK(!KeepsSpawnBody(true, std::nullopt, std::chrono::seconds{ 10 }));       // another space
-	CHECK(!KeepsSpawnBody(true, 1000.0f, SPAWN_BODY_KEEP));
+	CHECK(KeepsSpawnBody(true, 1000.0f));
+	CHECK(KeepsSpawnBody(true, MIRROR_WITHIN));
+	CHECK(!KeepsSpawnBody(false, 1000.0f));                // alive: mirrored or not, as ever
+	CHECK(!KeepsSpawnBody(true, MIRROR_WITHIN + 1.0f));    // our player went far
+	CHECK(!KeepsSpawnBody(true, std::nullopt));            // another space
 }
 
-TEST("npc rules: a spawn's body our container menu shows is kept however long or far; a living one never (TLA+ KillLoot F3)")
+TEST("npc rules: a body our player went away from is owed, whoever runs it, until its spawner's game deleted it; one that went beside them is not")
 {
 	using namespace NpcRules;
-	CHECK(KeepsSpawnBody(true, 1000.0f, SPAWN_BODY_KEEP, true));              // the keep ran out with the menu open
-	CHECK(KeepsSpawnBody(true, 1000.0f, SPAWN_BODY_KEEP + std::chrono::minutes{ 10 }, true));
-	CHECK(KeepsSpawnBody(true, std::nullopt, std::chrono::seconds{ 10 }, true));
-	CHECK(!KeepsSpawnBody(false, 1000.0f, std::chrono::seconds{ 10 }, true));
-	CHECK(!KeepsSpawnBody(true, 1000.0f, SPAWN_BODY_KEEP, false));            // shut: it goes as before
+	CHECK(OwesBody(true, true, false, MIRROR_WITHIN + 1.0f));
+	CHECK(OwesBody(true, true, false, std::nullopt));    // through a door
+	CHECK(!OwesBody(true, true, false, 1000.0f));        // the game took it before our player's eyes: a dead summon dissolved
+	CHECK(!OwesBody(false, true, false, std::nullopt));  // it was not dead
+	CHECK(!OwesBody(true, false, false, std::nullopt));  // ours, or one of the load order nobody runs: our world has its own
+	CHECK(!OwesBody(true, true, true, std::nullopt));    // its runner's engine deleted it
+}
+
+TEST("npc rules: a friend's body nobody runs any more is kept, through a save and our player's way back, until it is deleted or never dies here")
+{
+	// Its friend had left the session, or gone away from it, as a save was written beside it: it did not come back, and its loot was gone.
+	using namespace NpcRules;
+	CHECK(KeepsUnrunBody(false, true, false, 1h, 0));                   // owed: however long
+	CHECK(KeepsUnrunBody(false, false, true, 0ms, 0));                  // placed again, not dead yet
+	CHECK(!KeepsUnrunBody(false, false, true, BODY_BACK_WAIT, 0));      // its kill never came: no living one of nobody's
+	CHECK(!KeepsUnrunBody(false, false, false, 0ms, 0));                // no body: a summon goes as its friend leaves
+	CHECK(!KeepsUnrunBody(true, true, false, 1h, 0));                   // its spawner's engine deleted it
+	CHECK(!KeepsUnrunBody(true, false, true, 0ms, 0));
+	CHECK(KeepsUnrunBody(false, true, false, 1h, MAX_UNRUN_BODIES - 1));
+	CHECK(!KeepsUnrunBody(false, true, false, 1h, MAX_UNRUN_BODIES));
+	CHECK(!CopyGoes(true, false, false, KeepsUnrunBody(false, true, false, 1h, 0)));
+	CHECK(CopyGoes(true, false, true, KeepsUnrunBody(true, true, false, 1h, 0)));
+}
+
+TEST("npc rules: a body owed is never placed as a living one off the last state before its death")
+{
+	// The state stays good for five seconds: one back, or a save, that soon placed it with its scripts, whose second death it was.
+	using namespace NpcRules;
+	CHECK(!PlacesLiving(true, true, true));
+	CHECK(PlacesLiving(true, true, false));   // raised in its runner's game
+	CHECK(PlacesLiving(true, false, true));   // no body was here: placed, and killed by its runner's word
+	CHECK(PlacesLiving(true, false, false));
+	CHECK(!PlacesLiving(false, false, false));
+	CHECK(!PlacesLiving(false, true, false));
+}
+
+TEST("npc rules: a body owed is placed once our player is near it and its ground is there, a step nearer than it goes at")
+{
+	using namespace NpcRules;
+	CHECK(PlacesBody(1000.0f, true));
+	CHECK(PlacesBody(BODY_PLACED_WITHIN, true));
+	CHECK(!PlacesBody(BODY_PLACED_WITHIN + 1.0f, true));
+	CHECK(!PlacesBody(1000.0f, false));
+	CHECK(!PlacesBody(std::nullopt, true));
+	CHECK(KeepsSpawnBody(true, BODY_PLACED_WITHIN));  // placed there, it stays
+}
+
+TEST("npc rules: a spawn's body our container menu shows is kept however far; a living one never (TLA+ KillLoot F3)")
+{
+	using namespace NpcRules;
+	CHECK(KeepsSpawnBody(true, MIRROR_WITHIN + 1.0f, true));
+	CHECK(KeepsSpawnBody(true, std::nullopt, true));
+	CHECK(!KeepsSpawnBody(false, 1000.0f, true));
+	CHECK(!KeepsSpawnBody(true, MIRROR_WITHIN + 1.0f, false));  // shut: it goes
 }
 
 TEST("npc rules: a spawn's body opened to be searched is blocked again once it lives; one never opened is left as it is (TLA+ KillLoot F5)")
@@ -1762,9 +1810,9 @@ TEST("npc rules: a spawn its runner said gone goes at once, a body too, save und
 {
 	using namespace NpcRules;
 	// The body keep: a dragon's (not gone) is kept; a summon's deleted in its runner's game is not, near or fresh.
-	CHECK(KeepsSpawnBody(true, 1000.0f, std::chrono::seconds{ 10 }, false, false));
-	CHECK(!KeepsSpawnBody(true, 1000.0f, std::chrono::seconds{ 0 }, false, true));
-	CHECK(KeepsSpawnBody(true, 1000.0f, std::chrono::seconds{ 10 }, true, true));  // our menu shows it (TLA+ KillLoot F3)
+	CHECK(KeepsSpawnBody(true, 1000.0f, false, false));
+	CHECK(!KeepsSpawnBody(true, 1000.0f, false, true));
+	CHECK(KeepsSpawnBody(true, 1000.0f, true, true));  // our menu shows it (TLA+ KillLoot F3)
 	// Whether the copy goes.
 	CHECK(!CopyGoes(true, true, false, false));  // nobody runs it a short while: kept, its own AI showing it
 	CHECK(CopyGoes(true, true, true, false));    // gone: at once, fresh or not
@@ -2059,7 +2107,7 @@ TEST("npc rules: a copy of a load-order NPC gets none of its base's scripts, fro
 {
 	using namespace NpcRules;
 	CHECK(!TakesScripts(true, false));  // inside the placing call: its id is noted only after it
-	CHECK(!TakesScripts(false, true));  // made ready again later
+	CHECK(!TakesScripts(false, true));  // made ready again later, or a body placed again
 	CHECK(TakesScripts(false, false));  // our own NPCs, a spawn's copy, anything else
 }
 

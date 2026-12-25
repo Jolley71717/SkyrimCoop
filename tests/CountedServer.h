@@ -145,6 +145,7 @@ namespace CountedProtocol
 	COUNTED(DecodeNpcRace)
 	COUNTED(DecodeNpcReactions)
 	COUNTED(DecodeNpcStates)
+	COUNTED(DecodeNpcUp)
 	COUNTED(DecodeObjectHolds)
 	COUNTED(DecodeObjectRests)
 	COUNTED(DecodePairs)
