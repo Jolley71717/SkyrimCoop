@@ -313,6 +313,8 @@ namespace ProtocolSamples
 		add("npc healths", Encode(NpcHealths{ 2, { { NPC, 0.75f } } }), D(DecodeNpcHealths));
 		add("npc deaths", Encode(NpcDeaths{ 2, false, { { NPC, 2, 0 } } }), D(DecodeNpcDeaths));
 		add("npc reactions", Encode(NpcReactions{ 2, { { NPC, "staggerStart", Stagger{ 100, 64 } } } }), D(DecodeNpcReactions));
+		add("sneak self", Encode(SneakSelf{ 0, 60.0f, 0.5f, 30.0f, 40.0f, 1.0f, 0.0f, 1.0f, SneakSelf::kUnseen | SneakSelf::kMoving | SneakSelf::kRunning }), D(DecodeSneakSelf));
+		add("sneak seen", Encode(SneakSeen{ 2, { { NPC, 40 } } }), D(DecodeSneakSeen));
 		add("npc effects", Encode(NpcEffects{ 2, { { NPC, MAGIC_ITEM, 0, ITEM, 10.0f, 1.0f, 1, kEffectArea } } }), D(DecodeNpcEffects));
 		add("made effects", Encode(MadeEffects{ 2, { { NPC, EFFECT, ITEM, 10.0f, 1.0f, 5, 0, 1, 1, 1, 0 } } }), D(DecodeMadeEffects));
 		NpcMade made;

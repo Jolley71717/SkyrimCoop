@@ -195,6 +195,21 @@ TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doo
 	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D 17\n").error == "line 1: wants shoot PROJECTILE WEAPON AMMO [N [DEGREES UP]] (1 to 16, -90 to 90)");
 }
 
+TEST("bot script: how its character sneaks, and what its NPCs have noticed")
+{
+	const auto p = BotScript::Parse("0 sneakself 80 0.5 12 30 running unseen\n1 sneakself 15 1 40 90 moving\n2 seen 13486 2 -60\n3 seen 13486 2 off\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 4u);
+	using V = BotScript::Verb;
+	CHECK((p.actions[0].verb == V::kSneakSelf && p.actions[0].value == 80.0f && p.actions[0].flags == (Protocol::SneakSelf::kMoving | Protocol::SneakSelf::kRunning | Protocol::SneakSelf::kUnseen) && p.actions[0].points == std::vector{ BotScript::Point{ 0.5f, 12.0f, 30.0f } }));
+	CHECK(p.actions[1].flags == Protocol::SneakSelf::kMoving);
+	CHECK((p.actions[2].verb == V::kSeen && p.actions[2].ref == 0x13486u && p.actions[2].player == 2u && p.actions[2].value == -60.0f && p.actions[2].on));
+	CHECK(!p.actions[3].on);
+	for (const auto* wrong : { "0 sneakself 80 1 12\n", "0 sneakself 80 1 12 30 hidden\n", "0 sneakself 80 1 12 30 unseen moving\n", "0 sneakself 80 1 12 30 moving running\n", "0 seen 13486 2\n", "0 seen 13486 0 5\n", "0 seen 13486 2 101\n", "0 seen 13486 2 1.5\n" }) {
+		CHECK(!BotScript::Parse(wrong).error.empty());
+	}
+}
+
 TEST("bot script: a heal on a player, the session's clock and weather magic")
 {
 	const auto rules = BotScript::Parse("0 rules on 90 5\n1 rules off 45 own\n2 blows 20.5 0\n3 allies on\n");

@@ -33,9 +33,9 @@ The friend you see is a stand-in: a character in your game that looks like your 
 
 *How:* built in a first form: states at 20 Hz, `StateBuffer` 120 ms behind, Speed and Direction through the hooked graph channels, the move and sprint events from `Gait`. Seen in the rig's logs only.
 
-**Sneak.** A sneaking friend crouches and moves in the sneak walk. Whether enemies notice them is decided in the game that runs those enemies, using the friend's own sneak skill.
+**Sneak.** A sneaking friend crouches and moves in the sneak walk. Each enemy notices each player by that player's own sneaking (skill, perks, light, whether they move or run and how loud that is, what they wear, invisibility), whichever game runs the enemy, and a sneak attack counts for the player the enemy hasn't noticed. Not run in a game yet.
 
-*How:* the sneak flag is sent and turned into the graph's sneak events (written). Detection needs the stand-in to count as sneaking for the game's detection, and the friend's sneak skill and perks to be sent with their looks.
+*How:* the sneak flag is sent and turned into the graph's sneak events (written). The game's own detection works on the stand-in, which counts as sneaking there; until protocol 50 it read the stand-in's own skill, light and gear, nothing of the friend's, and never heard them move. Now each game sends its player's (`kSneakSelf`), and the game that runs an enemy tells a sneaking friend's game what that enemy has noticed (`kSneakSeen`), which decides the friend's sneak attack ([DESIGN.md](DESIGN.md), "Sneaking as two"). Written and unit-tested; not run in a game yet.
 
 **Jump, fall and land.** Friends jump, fall and land with the game's own animations; a long fall shows the hard landing. Fall damage is the falling player's own.
 
@@ -403,7 +403,7 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 | --- | --- | --- | --- | --- |
 | **Players: movement and animation** | | | | |
 | Walk, run, sprint | shipped | v0.1 | M | First form built; legs seen in the rig's logs only. |
-| Sneak | shipped | v0.1 | M | Detection with the friend's sneak skill is v0.2. |
+| Sneak | shipped | v0.1 | M | Detection by the friend's own sneaking: written, not run in a game yet. |
 | Jump, fall, land | shipped | v0.1 | S | Events written. |
 | Swim | partial | v0.1 | M | The sister mod sends a swim flag; no swim work listed beyond it. |
 | Turning, looking, aiming | shipped | v0.1 | M | Aim pitch matters for bows and spells. |
