@@ -37,8 +37,9 @@ namespace BringRules
 		kBusy = 6,      // a menu, a conversation, or getting into or out of a seat
 		kControls = 7,  // a scene or a quest took the player's movement controls (Helgen's opening)
 		kPlace = 8,     // the asker's place is one this game lacks (a mod's), or it could not be moved
+		kStory = 9,     // a place that kills a player whose own story isn't there yet (Kills); an older version reads it as kPlace
 	};
-	inline constexpr std::uint8_t ANSWERS = 9;
+	inline constexpr std::uint8_t ANSWERS = 10;
 
 	// The friend's player as their game sees it when the ask comes.
 	struct State
@@ -52,6 +53,7 @@ namespace BringRules
 		bool seating = false;   // getting into or out of furniture (a sit-state change under way)
 		bool controlsOff = false;
 		bool placeKnown = true;  // the asker's stand-in is here, or their cell or worldspace is one this game has
+		bool tooEarly = false;   // Kills: where they'd arrive kills our player by their own story
 	};
 
 	// Whether coming now is refused, and why (the first that holds, in this order); kCame when not.
@@ -81,7 +83,33 @@ namespace BringRules
 		if (!a_state.placeKnown) {
 			return Answer::kPlace;
 		}
+		if (a_state.tooEarly) {
+			return Answer::kStory;
+		}
 		return Answer::kCame;
+	}
+
+	// Sovngarde, in front of the Hall of Valor's doors (world 02EE41 of Skyrim.esm): the trigger 0ED36F there kills a game's own
+	// player until stage 150 of MQ304 is done in that game (by reading: the stage turns off the trigger's enable parent 04FA24).
+	// The Hall itself (cell 095C44) opens onto it. The area
+	// below is the trigger's box (x 62725 to 65032, y 93056 to 93564; along the axes) with 256 units around it for a body's width
+	// and for arriving beside the friend, and all that lies north of it: only the doors do. Fixed numbers, because the trigger isn't
+	// persistent and so can't be looked up before that world is loaded; the base game has it once.
+	inline constexpr std::uint32_t SOVNGARDE = 0x0002EE41;
+	inline constexpr std::uint32_t HALL_OF_VALOR = 0x00095C44;
+	inline constexpr const char*   HALL_QUEST = "MQ304";
+	inline constexpr std::uint16_t HALL_STAGE = 150;
+	inline constexpr float         DOORS_WEST = 62469.0f;
+	inline constexpr float         DOORS_EAST = 65288.0f;
+	inline constexpr float         DOORS_SOUTH = 92800.0f;
+
+	// Whether arriving there kills a player in whose own game HALL_STAGE isn't done (a_done).
+	[[nodiscard]] constexpr bool Kills(std::uint32_t a_cell, std::uint32_t a_world, float a_x, float a_y, bool a_done)
+	{
+		if (a_done) {
+			return false;
+		}
+		return a_cell == HALL_OF_VALOR || (a_cell == 0 && a_world == SOVNGARDE && a_y > DOORS_SOUTH && a_x > DOORS_WEST && a_x < DOORS_EAST);
 	}
 
 	// An answer as read from the wire: one this version does not know reads as a refusal for the place.
@@ -111,6 +139,8 @@ namespace BringRules
 			return "controls";
 		case Answer::kPlace:
 			return "place";
+		case Answer::kStory:
+			return "story";
 		}
 		return "?";
 	}
@@ -135,6 +165,8 @@ namespace BringRules
 			return "bring.why.controls";
 		case Answer::kPlace:
 			return "bring.why.place";
+		case Answer::kStory:
+			return "bring.why.story";
 		case Answer::kCame:
 			break;
 		}

@@ -4,6 +4,7 @@
 #include "Text.h"
 #include "game/BringRules.h"
 #include "game/LocalPlayer.h"
+#include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
 #include "game/TravelRules.h"
 
@@ -121,7 +122,26 @@ namespace Bring
 		// player's byte +0xBE9 bit 0x10), in the air (+6747F0). A moveto is not a fast travel, so the rule keeps the
 		// ones that would hurt a move here (combat, a mount) and adds what a moveto would break (dead, down, a menu, a
 		// conversation, a seat, a scene's held controls).
-		BringRules::State Read(RE::PlayerCharacter* a_player, const Spot& a_spot, bool a_standIn)
+		// Whether the place we'd really arrive at (beside the stand-in when there is one, else the spot) kills our player by our own
+		// story (BringRules::Kills).
+		bool TooEarly(const Spot& a_spot, const RE::Actor* a_standIn)
+		{
+			Spot at = a_spot;
+			if (a_standIn) {
+				const auto cell = a_standIn->GetParentCell();
+				const auto world = a_standIn->GetWorldspace();
+				const auto pos = a_standIn->GetPosition();
+				const bool inside = cell && cell->IsInteriorCell();
+				at = { .cell = inside ? cell->GetFormID() : 0, .world = !inside && world ? world->GetFormID() : 0, .x = pos.x, .y = pos.y, .z = pos.z };
+			}
+			if (!BringRules::Kills(at.cell, at.world, at.x, at.y, false)) {
+				return false;  // the quest is looked at only there
+			}
+			const auto stages = QuestSync::StagesHere(BringRules::HALL_QUEST, BringRules::HALL_STAGE, BringRules::HALL_STAGE);
+			return BringRules::Kills(at.cell, at.world, at.x, at.y, stages && stages->first);
+		}
+
+		BringRules::State Read(RE::PlayerCharacter* a_player, const Spot& a_spot, const RE::Actor* a_standIn)
 		{
 			BringRules::State state;
 			state.inWorld = LocalPlayer::InWorld();
@@ -140,6 +160,7 @@ namespace Bring
 			const auto controls = RE::ControlMap::GetSingleton();
 			state.controlsOff = controls && !controls->IsMovementControlsEnabled();
 			state.placeKnown = a_standIn || PlaceOf(a_spot).has_value();
+			state.tooEarly = TooEarly(a_spot, a_standIn);
 			return state;
 		}
 
@@ -218,7 +239,7 @@ namespace Bring
 			return Answer::kLoading;
 		}
 		const auto standIn = StandInHere(a_friend);
-		const auto answer = BringRules::Refuse(Read(player, a_spot, standIn != nullptr));
+		const auto answer = BringRules::Refuse(Read(player, a_spot, standIn.get()));
 		if (answer != Answer::kCame) {
 			return answer;
 		}

@@ -108,10 +108,27 @@ TEST("go to: a search with no end stops, and keeps nobody away")
 	CHECK(asked == GoRules::MOST_PLACES);
 }
 
-TEST("go to: a friend by the spot a hold puts its prisoners is in jail, one in the guards' room is not")
+TEST("go to: a friend in a prison's cell is in jail, a visitor further off in the same building is not")
 {
-	CHECK(GoRules::InJail(0.0f, 0.0f, 0.0f));
-	CHECK(GoRules::InJail(-200.0f, 150.0f, 20.0f));
-	CHECK(!GoRules::InJail(900.0f, 0.0f, 0.0f));
-	CHECK(!GoRules::InJail(0.0f, 0.0f, -600.0f));
+	using GoRules::InJail;
+	const std::vector<GoRules::Spot> cells{ { 0.0f, 0.0f, 0.0f }, { 3000.0f, 0.0f, 0.0f } };
+	CHECK(InJail({ 0.0f, 0.0f, 0.0f }, cells, false));
+	CHECK(InJail({ -200.0f, 150.0f, 20.0f }, cells, false));
+	CHECK(InJail({ 3100.0f, 0.0f, 0.0f }, cells, true));
+	CHECK(!InJail({ 900.0f, 0.0f, 0.0f }, cells, false));
+	CHECK(!InJail({ 900.0f, 0.0f, 0.0f }, cells, true));  // the marker decides where there is one
+	CHECK(!InJail({ 0.0f, 0.0f, -600.0f }, cells, false));
+}
+
+TEST("go to: a jail with no marker of its own counts as a whole, another interior does not")
+{
+	CHECK(GoRules::InJail({ 900.0f, 0.0f, 0.0f }, {}, true));
+	CHECK(!GoRules::InJail({ 900.0f, 0.0f, 0.0f }, {}, false));
+}
+
+TEST("go to: a friend in a cell is not reachable, from elsewhere or from the same prison")
+{
+	CHECK(Reach({ .jailed = true }) == Why::kClosed);
+	CHECK(Reach({ .jailed = true, .together = true }) == Why::kClosed);
+	CHECK(Reach({ .jailed = true, .closed = true, .together = true }) == Why::kClosed);
 }

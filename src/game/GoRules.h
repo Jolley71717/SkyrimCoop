@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <set>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -19,7 +20,7 @@ namespace GoRules
 		kAway = 1,     // where they are is not known, a load is taking them from there, or their world stands still
 		kOpening = 2,  // in the game's opening, theirs alone
 		kAir = 3,      // in the air, or on a mount that flies or that this game doesn't know: whoever arrives there falls
-		kClosed = 4,   // no way out of there, and our player isn't there already: a place their own story may not have opened
+		kClosed = 4,   // a prison's cell; or no way out of there, and our player isn't there already: a place their own story may not have opened
 	};
 
 	struct Friend
@@ -31,6 +32,7 @@ namespace GoRules
 		bool                inAir = false;
 		bool                mounted = false;
 		std::optional<bool> mountFlies;  // none: this game doesn't know what they ride
+		bool                jailed = false;    // in a prison's cell: whoever arrives there is locked in too, wherever they came from
 		bool                closed = false;    // no way out known from where they are
 		bool                together = false;  // our own player is in that very interior or world already
 	};
@@ -44,7 +46,7 @@ namespace GoRules
 		if (!a_friend.known || a_friend.travelling || a_friend.stopped) {
 			return Why::kAway;
 		}
-		if (a_friend.closed && !a_friend.together) {
+		if (a_friend.jailed || (a_friend.closed && !a_friend.together)) {
 			return Why::kClosed;
 		}
 		if (a_friend.inAir || (a_friend.mounted && a_friend.mountFlies.value_or(true))) {
@@ -129,10 +131,28 @@ namespace GoRules
 		return false;
 	}
 
-	// A friend this near the spot where a hold puts its prisoners, in the same interior, is in the cell (or at its bars).
-	inline constexpr float JAIL_NEAR = 512.0f;
-	[[nodiscard]] constexpr bool InJail(float a_dx, float a_dy, float a_dz)
+	// The spot where a hold puts its prisoners, in its prison's interior (the engine's PrisonMarker). A friend this near one is in
+	// the cell, or at its bars.
+	struct Spot
 	{
-		return a_dx * a_dx + a_dy * a_dy + a_dz * a_dz < JAIL_NEAR * JAIL_NEAR;
+		float x = 0.0f, y = 0.0f, z = 0.0f;
+	};
+	inline constexpr float JAIL_NEAR = 512.0f;
+
+	// Whether a friend at a_at in an interior is in a prison's cell. a_markers: that interior's prison markers. a_jail: its location
+	// is marked as a jail (LocTypeJail), which counts for the whole interior when it has no marker of its own (two cells of the
+	// base game); with one the marker decides, since four holds' jails lack the mark and visitors walk about in the others.
+	[[nodiscard]] constexpr bool InJail(const Spot& a_at, std::span<const Spot> a_markers, bool a_jail)
+	{
+		if (a_markers.empty()) {
+			return a_jail;
+		}
+		for (const auto& marker : a_markers) {
+			const float dx = a_at.x - marker.x, dy = a_at.y - marker.y, dz = a_at.z - marker.z;
+			if (dx * dx + dy * dy + dz * dz < JAIL_NEAR * JAIL_NEAR) {
+				return true;
+			}
+		}
+		return false;
 	}
 }

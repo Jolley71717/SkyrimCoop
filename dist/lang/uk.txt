@@ -320,6 +320,7 @@ bring.why.mounted = на коні, спершу злізьте
 bring.why.busy = у меню або в розмові
 bring.why.controls = сцена забрала керування
 bring.why.place = місце з мода, якого немає в одного з вас
+bring.why.story = сюжет до цього ще не дійшов, спробуйте трохи згодом
 go.wait = Переміститися до друга знову можна через {seconds} с.
 go.cant_you = Зараз ви не можете переміститися до {player} ({why}).
 go.cant_them = Зараз до {player} не дістатися ({why}).

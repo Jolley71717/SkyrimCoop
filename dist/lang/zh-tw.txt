@@ -320,6 +320,7 @@ bring.why.mounted = 在馬上，請先下馬
 bring.why.busy = 在選單或對話中
 bring.why.controls = 場景控制了操作
 bring.why.place = 某個模組中的地點，你們之中有人沒有該模組
+bring.why.story = 劇情還沒到那裡，請稍後再試
 go.wait = {seconds} 秒後可以再次前往好友身邊。
 go.cant_you = 你現在無法前往 {player} 身邊（{why}）。
 go.cant_them = 現在無法到達 {player} 身邊（對方：{why}）。

@@ -320,6 +320,7 @@ bring.why.mounted = auf einem Pferd, erst absteigen
 bring.why.busy = in einem Menü oder Gespräch
 bring.why.controls = eine Szene hat die Steuerung
 bring.why.place = ein Ort aus einer Mod, die einem von euch fehlt
+bring.why.story = deine Geschichte ist noch nicht dort, versuch es gleich noch mal
 go.wait = Du kannst in {seconds} s wieder zu einem Freund gehen.
 go.cant_you = Du kannst gerade nicht zu {player} ({why}).
 go.cant_them = {player} ist gerade nicht erreichbar ({why}).

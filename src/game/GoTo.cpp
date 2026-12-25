@@ -16,6 +16,7 @@
 #include <format>
 #include <map>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace GoTo
@@ -37,6 +38,10 @@ namespace GoTo
 		// Every load door of the load order by the place it stands in: they are all persistent, so they are in memory wherever
 		// our player is. Read once, when first asked for; whether one is locked or gone is looked at each time.
 		std::optional<std::map<Place, std::vector<RE::FormID>>> doors;
+
+		constexpr RE::FormID PRISON_MARKER = 0x00000004;   // the engine's PrisonMarker: where a prisoner stands
+		constexpr RE::FormID LOC_TYPE_JAIL = 0x0001CD59;   // the location keyword LocTypeJail
+		std::map<RE::FormID, std::vector<GoRules::Spot>> prisons;  // by interior; read with the doors (these are persistent too)
 
 		std::uint64_t             searches = 0;     // for a way out
 		std::chrono::microseconds longestSearch{};
@@ -67,6 +72,13 @@ namespace GoTo
 					for (const auto& [id, form] : *map) {
 						const auto ref = form && form->Is(RE::FormType::Reference) ? form->As<RE::TESObjectREFR>() : nullptr;
 						const auto base = ref ? ref->GetBaseObject() : nullptr;
+						if (base && base->GetFormID() == PRISON_MARKER) {
+							if (const auto at = PlaceOf(ref); at.cell != 0) {
+								const auto spot = ref->GetPosition();
+								prisons[at.cell].push_back({ spot.x, spot.y, spot.z });
+							}
+							continue;
+						}
 						if (!base || !base->Is(RE::FormType::Door) || !ref->extraList.HasType<RE::ExtraTeleport>()) {
 							continue;
 						}
@@ -76,7 +88,7 @@ namespace GoTo
 						}
 					}
 				}
-				logs::info("GoTo: {} load doors in {} places, read in {} ms", count, found.size(), std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - from).count());
+				logs::info("GoTo: {} load doors in {} places and {} prisons, read in {} ms", count, found.size(), prisons.size(), std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - from).count());
 			}
 			return *doors;
 		}
@@ -119,21 +131,15 @@ namespace GoTo
 
 		bool Jailed(const Protocol::PlayerState& a_state)
 		{
-			const auto data = RE::TESDataHandler::GetSingleton();
-			if (!data || a_state.cell == 0) {
+			if (a_state.cell == 0) {
 				return false;
 			}
-			for (const auto hold : data->GetFormArray<RE::TESFaction>()) {
-				const auto marker = hold ? hold->crimeData.factionJailMarker : nullptr;
-				const auto cell = marker ? marker->GetParentCell() : nullptr;
-				if (cell && cell->GetFormID() == a_state.cell) {
-					const auto at = marker->GetPosition();
-					if (GoRules::InJail(a_state.x - at.x, a_state.y - at.y, a_state.z - at.z)) {
-						return true;
-					}
-				}
-			}
-			return false;
+			(void)Doors();  // the prisons are read with them
+			const auto cell = RE::TESForm::LookupByID<RE::TESObjectCELL>(a_state.cell);
+			const auto location = cell ? cell->GetLocation() : nullptr;
+			const auto it = prisons.find(a_state.cell);
+			return GoRules::InJail({ a_state.x, a_state.y, a_state.z }, it != prisons.end() ? std::span<const GoRules::Spot>{ it->second } : std::span<const GoRules::Spot>{},
+				location && location->HasKeywordID(LOC_TYPE_JAIL));
 		}
 
 		bool Closed(const Protocol::PlayerState& a_state)
@@ -156,7 +162,7 @@ namespace GoTo
 			};
 			const auto  began = Clock::now();
 			std::size_t places = 0;
-			const bool  closed = Jailed(a_state) || !GoRules::WayOut(from, [&](const Place& a_place) {
+			const bool  closed = !GoRules::WayOut(from, [&](const Place& a_place) {
 				++places;
 				return TravelFrom(a_place);
 			}, next);
@@ -197,6 +203,7 @@ namespace GoTo
 				out.inAir = (a_friend->state->flags & Protocol::kJumping) != 0;
 				out.mounted = (a_friend->state->flags & Protocol::kMounted) != 0;
 				out.mountFlies = Riding::MountFlies(a_friend->id);
+				out.jailed = Jailed(*a_friend->state);
 				out.closed = Closed(*a_friend->state);
 				const auto player = RE::PlayerCharacter::GetSingleton();
 				out.together = player && PlaceOf(player) == Place{ .cell = a_friend->state->cell, .world = a_friend->state->worldspace };
@@ -277,11 +284,11 @@ namespace GoTo
 			for (const auto& [place, there] : Doors()) {
 				count += there.size();
 			}
-			auto line = std::format("went={} waited={} cooldown={}s unreachable:{} | refused:{} | doors={} places={} searches={} longest={}us | last={}", went, waited, cooldown.SecondsLeft(Clock::now()),
-				list(unreachable, GoRules::WhyName), list(refused, BringRules::AnswerName), count, Doors().size(), searches, longestSearch.count(), last);
+			auto line = std::format("went={} waited={} cooldown={}s unreachable:{} | refused:{} | doors={} places={} prisons={} searches={} longest={}us | last={}", went, waited, cooldown.SecondsLeft(Clock::now()),
+				list(unreachable, GoRules::WhyName), list(refused, BringRules::AnswerName), count, Doors().size(), prisons.size(), searches, longestSearch.count(), last);
 			for (const auto& one : RemotePlayers::Friends()) {
 				const auto there = Read(one);
-				line += std::format(" | friend={} reach={} closed={} together={}", one.id, GoRules::WhyName(GoRules::Reach(there)), there.closed ? 1 : 0, there.together ? 1 : 0);
+				line += std::format(" | friend={} reach={} closed={} jailed={} together={}", one.id, GoRules::WhyName(GoRules::Reach(there)), there.closed ? 1 : 0, there.jailed ? 1 : 0, there.together ? 1 : 0);
 				if (one.state) {
 					line += std::format(" cell={:08X} world={:08X}", one.state->cell, one.state->worldspace);
 				}

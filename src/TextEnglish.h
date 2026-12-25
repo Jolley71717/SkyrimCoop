@@ -351,6 +351,7 @@ namespace Text
 		{ "bring.why.busy", "in a menu or a conversation" },
 		{ "bring.why.controls", "a scene has the controls" },
 		{ "bring.why.place", "a place from a mod one of you lacks" },
+		{ "bring.why.story", "your story isn't there yet, try again in a moment" },
 		{ "go.wait", "You can go to a friend again in {seconds} s." },
 		{ "go.cant_you", "You can't go to {player} right now ({why})." },
 		{ "go.cant_them", "{player} can't be reached right now ({why})." },
