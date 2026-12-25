@@ -31,17 +31,22 @@ namespace BodyBook
 		kNotRun,   // another game runs the NPC: refused
 		kAlive,    // the session does not have it dead: refused
 		kRefused,  // a player of 0, or a body that does not hold
+		kOld,      // of a life that is over (a levelled NPC its cell brought back since): refused, whether the next one lives or died
 	};
 
 	class Book
 	{
 	public:
-		// a_mayTell: a_player's game runs the NPC, or nobody's does. a_dead: the session has it dead.
-		Verdict Take(std::uint32_t a_player, const Protocol::Body& a_body, bool a_mayTell, bool a_dead, Clock::time_point a_now)
+		// a_mayTell: a_player's game runs the NPC, or nobody's does. a_dead: the session has it dead. a_life: the life it is in.
+		Verdict Take(std::uint32_t a_player, const Protocol::Body& a_body, bool a_mayTell, bool a_dead, Clock::time_point a_now, std::uint32_t a_life = 0)
 		{
 			if (a_player == 0 || !Protocol::BodyHolds(a_body)) {
 				++counts.refused;
 				return Verdict::kRefused;
+			}
+			if (a_body.life < a_life) {
+				++counts.old;
+				return Verdict::kOld;
 			}
 			if (!a_mayTell) {
 				++counts.notRun;
@@ -149,7 +154,7 @@ namespace BodyBook
 
 		struct Counts
 		{
-			std::uint64_t falls = 0, rests = 0, notRun = 0, alive = 0, refused = 0, forgotten = 0, owedDropped = 0;
+			std::uint64_t falls = 0, rests = 0, notRun = 0, alive = 0, refused = 0, forgotten = 0, owedDropped = 0, old = 0;
 		};
 		Counts counts;
 

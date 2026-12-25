@@ -138,6 +138,27 @@ namespace SharedRolls
 			return { .scale = FloatSetting("fLevelScalingMult", 1.0f), .down = IntSetting("iCalcLevelAdjustDown"), .up = IntSetting("iCalcLevelAdjustUp") };
 		}
 
+		float DaysPassed()
+		{
+			const auto calendar = RE::Calendar::GetSingleton();
+			return calendar ? calendar->GetDaysPassed() : 0.0f;
+		}
+
+		// The engine's wait before a cell brings an actor back, as it asks it (+6A0E40, ID 37730; SE +5FB330, 36718; then +2C4080):
+		// iHoursToRespawnCell, or iHoursToRespawnCellCleared where the location the actor was placed in is cleared. Read unsigned, as
+		// it reads them: one below 0 never ends. A setting that is not there: not known.
+		RollRules::Waits WaitsOf(RE::Actor* a_actor)
+		{
+			const auto hours = [](const char* a_name) {
+				const auto setting = GameSetting(a_name);
+				return setting && setting->GetType() == RE::Setting::Type::kInteger ? static_cast<std::uint32_t>(setting->GetInteger()) : Protocol::WAIT_UNKNOWN;
+			};
+			const auto open = hours("iHoursToRespawnCell");
+			const auto cleared = hours("iHoursToRespawnCellCleared");
+			const auto place = a_actor->GetActorRuntimeData().editorLocation;  // +140, as the engine reads it there
+			return { .hour = DaysPassed() * 24.0, .ours = place && place->IsCleared() ? cleared : open, .longest = (std::max)(open, cleared), .hosting = hosting };
+		}
+
 		constexpr RE::FormID NO_ZONE = 0x1E;  // NoZoneZone, the engine's stand-in for no zone; its own level reads it as none (+300B90)
 
 		// The engine's own read of a reference's zone (+300AB0: the reference's, its cell's, its world's).
@@ -187,10 +208,12 @@ namespace SharedRolls
 			const auto                     mine = (std::max<std::uint16_t>)(a_ref->GetCalcLevel(false), 1);
 			const auto                     process = actor->GetActorRuntimeData().currentProcess;
 			const bool                     met = RollRules::Met(actor->GetActorRuntimeData().lastSeenTime, process && process->InHighProcess());
+			const bool                     dead = actor->IsDead();  // not an essential one that is only down
+			const auto                     waits = WaitsOf(actor);
 			std::optional<RollRules::Plan> plan;
 			{
 				std::lock_guard guard{ lock };
-				plan = book.For(ref, *key, zone, settings, met);
+				plan = book.For(ref, *key, zone, settings, met, dead, waits);
 				if (plan && plan->newZone) {
 					zonesToSay.push_back({ zone.id, plan->zoneLevel });
 				}
@@ -234,7 +257,7 @@ namespace SharedRolls
 				std::lock_guard guard{ lock };
 				book.Rolled(ref, original->GetFormID(), stands->GetFormID(), plan->life);
 				rollsToSay.push_back({ .ref = ref, .original = original->GetFormID(), .pick = given->GetFormID(), .life = plan->life,
-					.flags = static_cast<std::uint8_t>(full ? Protocol::kRollOurWay : 0) });
+					.flags = static_cast<std::uint8_t>(full ? Protocol::kRollOurWay : 0), .wait = plan->wait });
 				harder.Erase(ref);
 				sayFull = above && !harder.Add(ref) && !std::exchange(harderFullSaid, true);
 			}
@@ -697,7 +720,7 @@ namespace SharedRolls
 			{
 				std::lock_guard guard{ lock };
 				other = book.Said(roll);
-				if (stands) {
+				if (stands && !book.KnowsHere(roll.ref)) {  // a body of a life before stays that: its cell brings this one next
 					book.Stands(roll.ref);
 				}
 			}
@@ -706,6 +729,49 @@ namespace SharedRolls
 				logs::info("{}: {:08X} stands here otherwise than the session has it ({:08X})", WHO, roll.ref, roll.pick);
 			}
 		}
+	}
+
+	std::vector<RollRules::Book::Begun> TakeBegun()
+	{
+		std::lock_guard guard{ lock };
+		return book.TakeBegun();
+	}
+
+	std::uint32_t AliveHere(std::uint32_t a_ref)
+	{
+		std::lock_guard guard{ lock };
+		return book.Alive(a_ref);
+	}
+
+	std::uint32_t LifeHere(std::uint32_t a_ref, bool a_dead)
+	{
+		std::lock_guard guard{ lock };
+		return book.LifeHere(a_ref, a_dead);
+	}
+
+	std::uint32_t SessionLife(std::uint32_t a_ref)
+	{
+		std::lock_guard guard{ lock };
+		return book.Life(a_ref);
+	}
+
+	bool Back(std::uint32_t a_ref)
+	{
+		std::lock_guard guard{ lock };
+		return book.Back(a_ref);
+	}
+
+	void Died(std::uint32_t a_ref, std::uint32_t a_life, std::uint32_t a_hoursAgo, bool a_ours)
+	{
+		const auto      hour = DaysPassed() * 24.0;
+		std::lock_guard guard{ lock };
+		book.Died(a_ref, a_life, hour - a_hoursAgo, a_ours);
+	}
+
+	void Lives(std::uint32_t a_ref)
+	{
+		std::lock_guard guard{ lock };
+		book.Lives(a_ref);
 	}
 
 	void Frame(const Send& a_send)
@@ -750,7 +816,7 @@ namespace SharedRolls
 		for (auto& packet : Protocol::ZoneBatches(sayZones, false)) {
 			a_send(std::move(packet));
 		}
-		for (auto& packet : Protocol::RollBatches(sayRolls, Protocol::MessageType::kRolls)) {
+		for (auto& packet : Protocol::RollBatches(sayRolls, Protocol::MessageType::kRolls, std::clamp(DaysPassed(), 0.0f, Protocol::MAX_DAYS_PASSED))) {
 			a_send(std::move(packet));
 		}
 		if (lacked != 0 && !std::exchange(lackedSaid, true)) {

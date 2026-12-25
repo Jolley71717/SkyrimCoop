@@ -908,6 +908,18 @@ namespace CopyHealth
 			here.Forget(a_key.id);
 		}
 
+		// It is in the life a_life now, brought back by its cell here or in another game: a death of a life before is over, and with it
+		// this game's hand in it. False: none such is held (one of that life itself stays, whichever was heard first).
+		bool NextLife(const Key& a_key, std::uint32_t a_life)
+		{
+			const auto was = dead.find(a_key);
+			if (was == dead.end() || was->second.life >= a_life) {
+				return false;
+			}
+			Forget(a_key);
+			return true;
+		}
+
 		// Our spawn was deleted by our engine: its death ends with it, as the server's does (NpcFates::Gone).
 		void Ended(const Key& a_key) { Forget(a_key); }
 
@@ -923,10 +935,11 @@ namespace CopyHealth
 		}
 
 		// The session's word of a death. False for a spawn of our own: nothing is to be done with it (one said late, the
-		// server's word to everyone, may name an id a new spawn of ours has by now).
-		bool Word(const Protocol::NpcDeath& a_death, std::uint32_t a_ourId)
+		// server's word to everyone, may name an id a new spawn of ours has by now), and for one of a life that is over (a_life: the
+		// one a levelled NPC is in now).
+		bool Word(const Protocol::NpcDeath& a_death, std::uint32_t a_ourId, std::uint32_t a_life = 0)
 		{
-			if (a_death.key.IsSpawn() && a_death.key.spawner == a_ourId) {
+			if ((a_death.key.IsSpawn() && a_death.key.spawner == a_ourId) || a_death.life < a_life) {
 				return false;
 			}
 			if (dead.size() < Protocol::MAX_NPCS || dead.contains(a_death.key)) {

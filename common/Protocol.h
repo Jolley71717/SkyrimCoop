@@ -265,6 +265,9 @@ namespace Protocol
 	//    whose each is (kFollowerOwners); a follower's death says so (kDeathFollower), so nothing their body holds is shared.
 	// 49: a player whose world stands still (kStatusInMenu: a menu that pauses the game): their name says so, and no NPC is
 	//    let go of for them (docs/DESIGN.md, "NPCs").
+	// 50: a death and a move of loot say the life they are of (NpcDeath::life, LootEntry::life): a levelled NPC its cell brought back
+	//    is another than the one that died (docs/DESIGN.md, "Shared enemy rolls"). So do a raised body and how a body lies (NpcUp::life,
+	//    Body::life). A death says how long ago it was (NpcDeath::ago), and a next life how long the engine waited (Roll::wait).
 	// 50: sneaking as two (docs/DESIGN.md "Sneaking as two"; message types 113 and 114): what the game's detection reads of a
 	//    player beyond their crouch, whether they move and run with it (kSneakSelf), for the games that run the NPCs near them, and how far an NPC has noticed
 	//    a sneaking player, from its runner to that player's game alone (kSneakSeen).
@@ -1598,6 +1601,10 @@ namespace Protocol
 		std::uint32_t stolenFrom = 0;
 		std::uint8_t  kind = kTake;
 		std::uint8_t  answer = kBusy;  // kLootAnswer only
+		// Which life of a levelled NPC the holder was in the game that made the move (Roll::life; 0 for any other holder;
+		// protocol 50): what was taken from its body is not taken from the next one's. ANY_LIFE: not known (read from a save).
+		std::uint32_t life = 0;
+		static constexpr std::uint32_t ANY_LIFE = 0xFFFFFFFF;
 
 		bool operator==(const LootEntry&) const = default;
 	};
@@ -2219,6 +2226,8 @@ namespace Protocol
 		NpcKey        key;
 		std::uint32_t killer = 0;
 		std::uint8_t  flags = 0;  // NpcDeathFlags
+		std::uint32_t life = 0;   // a levelled NPC's: the life that ended (Roll::life), as its runner's game had it (protocol 50)
+		std::uint32_t ago = 0;    // game hours since: from the host's game by its own world, from the server by the session's clock (protocol 50)
 		bool operator==(const NpcDeath&) const = default;
 	};
 
@@ -4995,9 +5004,9 @@ namespace Protocol
 		return msg;
 	}
 
-	// kLoot: a count (1 to MAX_LOOT_BATCH), then each move: tag, holderId, itemId, count, spawner, stolenFrom, kind. kRemoteLoot: the ask it
+	// kLoot: a count (1 to MAX_LOOT_BATCH), then each move: tag, holderId, itemId, count, spawner, stolenFrom, life, kind. kRemoteLoot: the ask it
 	// answers (0: none, moves passed on as they came), the count, then each: number, playerId, tag, holderId, itemId,
-	// count, kind. kLootAnswer: the count, then each move as kLoot has it and its answer. None for an empty batch, a kind not known, an answer past ANSWER_MAX, a take or
+	// count, spawner, stolenFrom, life, kind. kLootAnswer: the count, then each move as kLoot has it and its answer. None for an empty batch, a kind not known, an answer past ANSWER_MAX, a take or
 	// put of a count out of 1 to MAX_LOOT_COUNT (or of no item, in kRemoteLoot), an emptied marker that names an item,
 	// or a kRemoteLoot move with no number. Encode writes at most MAX_LOOT_BATCH moves (LootBatches splits).
 	inline std::vector<std::uint8_t> Encode(const LootBatch& a_msg, MessageType a_type)
@@ -5020,6 +5029,7 @@ namespace Protocol
 			w.U32(e.count);
 			w.U32(e.spawner);
 			w.U32(e.stolenFrom);
+			w.U32(e.life);
 			w.U8(e.kind);
 			if (a_type == MessageType::kLootAnswer) {
 				w.U8(e.answer);
@@ -5085,6 +5095,7 @@ namespace Protocol
 			e.count = r.U32();
 			e.spawner = r.U32();
 			e.stolenFrom = r.U32();
+			e.life = r.U32();
 			e.kind = r.U8();
 			if (type == MessageType::kLootAnswer) {
 				e.answer = r.U8();
@@ -6017,6 +6028,8 @@ namespace Protocol
 			WriteKey(w, a_msg.deaths[i].key);
 			w.U32(a_msg.deaths[i].killer);
 			w.U8(a_msg.deaths[i].flags);
+			w.U32(a_msg.deaths[i].life);
+			w.U32(a_msg.deaths[i].ago);
 		}
 		return w.Data();
 	}
@@ -6040,6 +6053,8 @@ namespace Protocol
 			death.key = ReadKey(r);
 			death.killer = r.U32();
 			death.flags = r.U8();
+			death.life = r.U32();
+			death.ago = r.U32();
 			if (r.Ok() && (death.key.id == 0 || (death.flags & ~kDeathAllFlags) != 0)) {
 				return std::nullopt;
 			}
@@ -7427,6 +7442,9 @@ namespace Protocol
 	};
 	inline constexpr std::uint8_t kRollAllFlags = kRollOurWay | kRollSaved | kRollDead;
 
+	// Roll::wait of one whose wait is not known.
+	inline constexpr std::uint32_t WAIT_UNKNOWN = 0xFFFFFFFF;
+
 	// One levelled NPC's roll. ref: the reference as its plugin placed it; original: the NPC it was placed as; pick: the NPC
 	// its list gave. life: which of its lives in the session, from 0: one rolled again after it died is the next.
 	struct Roll
@@ -7436,14 +7454,16 @@ namespace Protocol
 		std::uint32_t pick = 0;  // as read by a game that lacks it (FormTranslate.h): 0
 		std::uint32_t life = 0;
 		std::uint8_t  flags = 0;
+		std::uint32_t wait = WAIT_UNKNOWN;  // from a game, of a life that follows a death: the game hours the engine waits before it brings one back (protocol 50)
 		bool operator==(const Roll&) const = default;
 	};
-	inline constexpr std::size_t MAX_ROLLS_SENT = 64;
+	inline constexpr std::size_t MAX_ROLLS_SENT = 56;
 
 	// kRolls and kSessionRolls.
 	struct Rolls
 	{
 		std::vector<Roll> rolls;
+		float             day = 0;  // from a game: its GameDaysPassed as it says them (0: not said) (protocol 50)
 		bool operator==(const Rolls&) const = default;
 	};
 
@@ -7537,6 +7557,7 @@ namespace Protocol
 	{
 		Writer     w{ a_type };
 		const auto count = (std::min)(a_msg.rolls.size(), MAX_ROLLS_SENT);
+		w.F32(a_msg.day);
 		w.U8(static_cast<std::uint8_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
 			const auto& roll = a_msg.rolls[i];
@@ -7545,18 +7566,20 @@ namespace Protocol
 			w.U32(roll.pick);
 			w.U32(roll.life);
 			w.U8(roll.flags);
+			w.U32(roll.wait);
 		}
 		return w.Data();
 	}
 
-	// None for more than MAX_ROLLS_SENT, a roll of no reference, or flags this version does not know.
+	// None for more than MAX_ROLLS_SENT, a roll of no reference, flags this version does not know, or a day no calendar says.
 	inline std::optional<Rolls> DecodeRolls(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
 		r.U8();
 		Rolls      msg;
+		msg.day = r.F32();
 		const auto count = r.U8();
-		if (!r.Ok() || count > MAX_ROLLS_SENT) {
+		if (!r.Ok() || count > MAX_ROLLS_SENT || !(msg.day >= 0.0f && msg.day <= MAX_DAYS_PASSED)) {
 			return std::nullopt;
 		}
 		msg.rolls.reserve(count);
@@ -7567,6 +7590,7 @@ namespace Protocol
 			roll.pick = r.U32();
 			roll.life = r.U32();
 			roll.flags = r.U8();
+			roll.wait = r.U32();
 			if (r.Ok() && (roll.ref == 0 || (roll.flags & ~kRollAllFlags) != 0)) {
 				return std::nullopt;
 			}
@@ -7578,15 +7602,15 @@ namespace Protocol
 		return msg;
 	}
 
-	static_assert(2 + MAX_ROLLS_SENT * 17 <= 1200 && 3 + MAX_ZONE_LEVELS * 6 <= 1200, "a message of rolls stays one datagram");
+	static_assert(6 + MAX_ROLLS_SENT * 21 <= 1200 && 3 + MAX_ZONE_LEVELS * 6 <= 1200, "a message of rolls stays one datagram");
 
 	// A list of any length in messages of at most the most one holds.
-	[[nodiscard]] inline std::vector<std::vector<std::uint8_t>> RollBatches(const std::vector<Roll>& a_rolls, MessageType a_type)
+	[[nodiscard]] inline std::vector<std::vector<std::uint8_t>> RollBatches(const std::vector<Roll>& a_rolls, MessageType a_type, float a_day = 0)
 	{
 		std::vector<std::vector<std::uint8_t>> out;
 		for (std::size_t first = 0; first < a_rolls.size(); first += MAX_ROLLS_SENT) {
 			const auto end = (std::min)(a_rolls.size(), first + MAX_ROLLS_SENT);
-			out.push_back(Encode(Rolls{ { a_rolls.begin() + static_cast<std::ptrdiff_t>(first), a_rolls.begin() + static_cast<std::ptrdiff_t>(end) } }, a_type));
+			out.push_back(Encode(Rolls{ { a_rolls.begin() + static_cast<std::ptrdiff_t>(first), a_rolls.begin() + static_cast<std::ptrdiff_t>(end) }, a_day }, a_type));
 		}
 		return out;
 	}
@@ -8468,6 +8492,7 @@ namespace Protocol
 		float             x = 0, y = 0, z = 0;  // the reference's place
 		float             vx = 0, vy = 0, vz = 0;  // kFall only
 		std::vector<Bone> bones;                // kRest only
+		std::uint32_t     life = 0;             // a levelled NPC's: the life whose body it is (Roll::life) (protocol 50)
 		bool operator==(const Body&) const = default;
 	};
 
@@ -8528,6 +8553,7 @@ namespace Protocol
 			const bool  falls = body.kind == BodyKind::kFall;
 			WriteKey(w, body.key);
 			w.U8(static_cast<std::uint8_t>(body.kind));
+			w.U32(body.life);
 			w.U32(body.cell);
 			w.U32(body.worldspace);
 			for (const auto v : { body.x, body.y, body.z }) {
@@ -8567,6 +8593,7 @@ namespace Protocol
 			Body body;
 			body.key = ReadKey(r);
 			body.kind = static_cast<BodyKind>(r.U8());
+			body.life = r.U32();
 			body.cell = r.U32();
 			body.worldspace = r.U32();
 			for (auto* v : { &body.x, &body.y, &body.z, &body.vx, &body.vy, &body.vz }) {
@@ -8598,7 +8625,7 @@ namespace Protocol
 	}
 
 	inline constexpr std::size_t BONE_BYTES = 4 + 3 * 4 + 4 * 4;
-	inline constexpr std::size_t BODY_BYTES = 8 + 1 + 4 + 4 + 3 * 4 + 3 * 4 + 1;  // and its bones
+	inline constexpr std::size_t BODY_BYTES = 8 + 1 + 4 + 4 + 4 + 3 * 4 + 3 * 4 + 1;  // and its bones
 	inline constexpr std::size_t MAX_BODIES_SIZE = 1 + 4 + 1 + 1 + MAX_BODIES * (BODY_BYTES + MAX_BONES * BONE_BYTES);
 	static_assert(MAX_BONES <= 0xFF && MAX_BODIES <= 0xFF && MAX_BODIES_SIZE <= 16384, "a message of bodies stays small");
 
@@ -8698,7 +8725,7 @@ namespace Protocol
 	inline constexpr std::size_t MAX_NPC_REACTIONS_SIZE = 1 + 4 + 1 + MAX_NPC_REACTIONS * (KEY_BYTES + 1 + MAX_EVENT_NAME + 3);
 	static_assert(MAX_NPC_REACTIONS_SIZE <= 1200, "a batch of reactions stays about one datagram");
 	inline constexpr std::size_t MAX_NPC_HEALTHS_SIZE = 1 + 4 + 2 + MAX_NPCS * (KEY_BYTES + 4);
-	inline constexpr std::size_t MAX_NPC_DEATHS_SIZE = 1 + 4 + 1 + 2 + MAX_NPCS * (KEY_BYTES + 4 + 1);
+	inline constexpr std::size_t MAX_NPC_DEATHS_SIZE = 1 + 4 + 1 + 2 + MAX_NPCS * (KEY_BYTES + 4 + 1 + 4 + 4);
 	static_assert(MAX_NPC_HEALTHS_SIZE <= MAX_MESSAGE_SIZE && MAX_NPC_DEATHS_SIZE <= MAX_MESSAGE_SIZE);
 	static_assert(MAX_NPC_HITS <= 0xFF && MAX_NPC_HEALTHS <= MAX_NPCS);
 
@@ -9007,6 +9034,7 @@ namespace Protocol
 		UpWhat        what = UpWhat::kReads;
 		float         share = 1;
 		UpEnd         end = UpEnd::kFell;
+		std::uint32_t life = 0;  // of kUp, a levelled NPC's: the life whose body it is (Roll::life) (protocol 50)
 		bool operator==(const NpcUp&) const = default;
 	};
 
@@ -9018,6 +9046,7 @@ namespace Protocol
 		w.U8(static_cast<std::uint8_t>(a_msg.what));
 		w.F32(a_msg.share);
 		w.U8(static_cast<std::uint8_t>(a_msg.end));
+		w.U32(a_msg.life);
 		return w.Data();
 	}
 
@@ -9031,6 +9060,7 @@ namespace Protocol
 		const auto what = r.U8();
 		msg.share = r.F32();
 		const auto end = r.U8();
+		msg.life = r.U32();
 		if (!r.AtEnd() || what > static_cast<std::uint8_t>(UpWhat::kLives) || end > static_cast<std::uint8_t>(UpEnd::kLast) || !(msg.share > 0.0f && msg.share <= 1.0f)) {
 			return std::nullopt;
 		}

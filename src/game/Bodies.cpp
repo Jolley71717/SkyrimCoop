@@ -7,6 +7,7 @@
 #include "game/MarkerRules.h"
 #include "game/NpcSync.h"
 #include "game/Pairs.h"
+#include "game/SharedRolls.h"
 #include "game/Water.h"
 #include "net/FormsCommand.h"
 
@@ -81,6 +82,9 @@ namespace Bodies
 			std::uint64_t restored = 0, badPoses = 0, waitedSeen = 0, laidSeen = 0, movedSince = 0, outOfReach = 0;
 		};
 		Counts counts;
+
+		// Of which life of a levelled NPC a body of ours is (Protocol::Body::life).
+		std::uint32_t LifeOfBody(const Key& a_key) { return a_key.IsSpawn() ? 0 : SharedRolls::LifeHere(a_key.id, true); }
 
 		// ---- the engine ----
 
@@ -374,7 +378,8 @@ namespace Bodies
 					++counts.fallsEarly;  // no ragdoll yet: what its pelvis has now
 				}
 				const auto [cell, worldspace] = SpaceOf(actor.get());
-				const auto fall = BodyRules::FallOf(key, cell, worldspace, At(actor.get()), pelvis ? VelocityOf(pelvis->body) : Vec{});
+				auto fall = BodyRules::FallOf(key, cell, worldspace, At(actor.get()), pelvis ? VelocityOf(pelvis->body) : Vec{});
+				fall.life = LifeOfBody(key);
 				if (Protocol::BodyHolds(fall)) {
 					outbox.push_back(fall);
 					++counts.fallsSent;
@@ -414,7 +419,8 @@ namespace Bodies
 					++counts.gaveUp;
 				}
 				const auto [cell, worldspace] = SpaceOf(actor.get());
-				if (const auto rest = BodyRules::RestOf(key, cell, worldspace, At(actor.get()), JustBones(BonesOf(actor.get(), Take::kSaid)))) {
+				if (auto rest = BodyRules::RestOf(key, cell, worldspace, At(actor.get()), JustBones(BonesOf(actor.get(), Take::kSaid)))) {
+					rest->life = LifeOfBody(key);
 					outbox.push_back(*rest);
 					++counts.restsSent;
 				} else {
@@ -433,8 +439,8 @@ namespace Bodies
 				return true;
 			}
 			const auto actor = NpcSync::ActorOf(a_fall.key);
-			if (!actor || !actor->Is3DLoaded() || !actor->IsDead()) {
-				return false;
+			if (!actor || !actor->Is3DLoaded() || !actor->IsDead() || LifeOfBody(a_fall.key) != a_fall.life) {
+				return false;  // (a body of an older life here is another's: it stays as it lies)
 			}
 			const auto [bones, carried] = PartedOf(actor.get());
 			const auto pelvis = Pelvis(actor.get(), bones);
@@ -466,7 +472,7 @@ namespace Bodies
 				return true;  // ours now: our own body is the truth
 			}
 			const auto actor = NpcSync::ActorOf(a_rest.key);
-			if (!actor || !actor->Is3DLoaded() || !actor->IsDead()) {
+			if (!actor || !actor->Is3DLoaded() || !actor->IsDead() || LifeOfBody(a_rest.key) != a_rest.life) {
 				down.erase(a_rest.key);
 				inView.erase(a_rest.key);
 				return false;
@@ -741,6 +747,9 @@ namespace Bodies
 			++counts.catchUps;
 		}
 		for (const auto& body : a_msg.bodies) {
+			if (!body.key.IsSpawn() && body.life < SharedRolls::SessionLife(body.key.id)) {
+				continue;  // of a life that is over
+			}
 			inView.erase(body.key);  // news of it: where it lay is judged anew
 			if (body.kind == Protocol::BodyKind::kFall) {
 				++counts.fallsHeard;
@@ -750,6 +759,13 @@ namespace Bodies
 				waiting.Rest(body);
 			}
 		}
+	}
+
+	void NextLife(const Protocol::NpcKey& a_key)
+	{
+		waiting.Forget(a_key);
+		down.erase(a_key);
+		inView.erase(a_key);
 	}
 
 	void Clear()

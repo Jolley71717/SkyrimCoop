@@ -13,6 +13,7 @@
 #include "game/LootRules.h"
 #include "game/Followers.h"
 #include "game/NpcSync.h"
+#include "game/SharedRolls.h"
 #include "game/WorldObjects.h"
 #include "net/FormsCommand.h"
 #include "net/Identity.h"
@@ -131,6 +132,7 @@ namespace LootSync
 			std::uint64_t puts = 0;           // ... puts
 			std::uint64_t emptied = 0;        // ... emptied markers
 			std::uint64_t removed = 0;        // items the markers took out of our copies
+			std::uint64_t oldLife = 0;        // moves at a levelled NPC's body of a life before the one that is here
 			std::uint64_t shortTakes = 0;     // takes that found fewer here than the move took
 			std::uint64_t own = 0;            // our own, echoed (nothing to make)
 			std::uint64_t undone = 0;         // our own, made in a world a load replaced: not made here
@@ -455,6 +457,13 @@ namespace LootSync
 			return holder;
 		}
 
+		// Which life of a levelled NPC a_ref is in here (LootEntry::life); 0 for every other holder.
+		std::uint32_t LifeOf(RE::TESObjectREFR* a_ref)
+		{
+			const auto actor = a_ref && !FormIds::IsRuntime(a_ref->GetFormID()) ? a_ref->As<RE::Actor>() : nullptr;
+			return actor ? SharedRolls::LifeHere(actor->GetFormID(), actor->IsDead()) : 0;
+		}
+
 		// The item a move is about: the stack moved as it was read when it went (a_moving), else as the side that holds it now
 		// reads it by its unique id, is an instance or a quest object, or a plain stack (then a quest object of that item there counts).
 		LootRules::Item ItemOf(RE::TESBoundObject* a_item, RE::TESObjectREFR* a_side, std::uint16_t a_uniqueID, const Moving& a_moving = {})
@@ -578,6 +587,12 @@ namespace LootSync
 				++counts.skipped;
 				return LootRules::Verdict::kSkip;  // a form this game lacks (FormTranslate leaves those out)
 			}
+			if (Loaded(ref)) {
+				if (const auto other = LootRules::OfAnotherLife(a_move.life, LifeOf(ref))) {
+					counts.oldLife += *other == LootRules::Verdict::kSkip ? 1 : 0;
+					return *other;
+				}
+			}
 			const auto facts = HolderOf(ref);
 			LootRules::Item itemFacts{ .kind = KindOf(item), .runtime = item && FormIds::IsRuntime(item->GetFormID()) };
 			const auto judged = LootRules::Judge(Loaded(ref), facts, itemFacts, a_move.kind == LootEntry::kEmptied, a_move.Pocket());
@@ -629,7 +644,7 @@ namespace LootSync
 				{
 					const auto holder = a_move.holderId;
 					const auto spawner = FormIds::IsRuntime(holder) ? ourId : 0;  // our own spawn's body; a friend's comes to no marker while undone (Do)
-					const auto keeps = [&](std::uint32_t a_item) { return ledger.PutsOut(holder, a_item) + ledger.TakesUndone(holder, spawner, a_item); };
+					const auto keeps = [&](std::uint32_t a_item) { return ledger.PutsOut(holder, a_item) + ledger.TakesUndone(holder, spawner, a_item, a_move.life); };
 					for (const auto& [itemId, keep] : taken.Emptied(holder, a_move.count, keeps)) {
 						const auto object = RE::TESForm::LookupByID<RE::TESBoundObject>(itemId);
 						const auto n = object ? LootRules::EmptyHere(PlainCount(ref, object), keep) : 0;
@@ -1168,7 +1183,7 @@ namespace LootSync
 			if (scope == LootRules::Scope::kShared) {
 				const auto kind = a_event.pocket ? (a_event.take ? LootEntry::kPick : LootEntry::kPlant) : (a_event.take ? LootEntry::kTake : LootEntry::kPut);
 				for (const auto& share : stolenBook.Moved(a_event.holder, a_event.item, StolenAt(ref, item), (std::min)(a_event.count, Protocol::MAX_LOOT_COUNT), a_event.take, a_event.shown)) {
-					Queue(LootEntry{ .holderId = a_event.holder, .itemId = a_event.item, .count = share.count, .stolenFrom = share.stolenFrom, .kind = kind });
+					Queue(LootEntry{ .holderId = a_event.holder, .itemId = a_event.item, .count = share.count, .stolenFrom = share.stolenFrom, .kind = kind, .life = LifeOf(ref) });
 					if (share.stolenFrom != 0) {
 						++counts.stolenSaid;
 						logs::info("Loot: {} of {:08X} our player {} {:08X} were stolen from {:08X}: said so", share.count, a_event.item, a_event.take ? "took from" : "put into",
@@ -1198,7 +1213,7 @@ namespace LootSync
 		{
 			const auto ref = Find(a_holder);
 			if (ref && empty.AfterTake(a_holder, HoldsShared(ref))) {
-				Queue(LootEntry{ .holderId = a_holder, .itemId = 0, .count = ledger.Saved().next, .kind = LootEntry::kEmptied });
+				Queue(LootEntry{ .holderId = a_holder, .itemId = 0, .count = ledger.Saved().next, .kind = LootEntry::kEmptied, .life = LifeOf(ref) });
 				++counts.emptiedSent;
 				logs::info("Loot: our player emptied {:08X} of what the session shares; the others' copies are told", a_holder);
 			}
@@ -1516,14 +1531,16 @@ namespace LootSync
 			const bool friendsSpawn = a_heard.spawner != 0 && a_heard.spawner != ourId;
 			switch (a_what) {
 			case LootRules::Ledger::Heard::kMake:
-				if (a_heard.kind == LootEntry::kEmptied && ledger.TakesUndone(a_heard.holderId, a_heard.spawner) &&
+				if (a_heard.kind == LootEntry::kEmptied && ledger.AnyTakesUndone(a_heard.holderId, a_heard.spawner, a_heard.life) &&
 					(friendsSpawn || waiting.Has(move.holderId) || !LocalPlayer::InWorld() || !Loaded(Find(move.holderId)))) {
 					// Its sender's copy lacked what we took, which is here again. Made now, the marker keeps that (Make); made
 					// later, nobody would know.
 					++counts.markersLeft;
 				} else if (a_heard.count == 0 && !a_heard.Puts() && a_heard.kind != LootEntry::kEmptied) {
 					// All they took was what we had put there, which the save has in our bags, or was never here (Ledger::CatchUp).
-					taken.Took(move.holderId, move.itemId, true);
+					if (move.holderId != 0 && !LootRules::OfAnotherLife(move.life, LifeOf(Find(move.holderId)))) {
+						taken.Took(move.holderId, move.itemId, true);
+					}
 				} else if (friendsSpawn) {
 					// With no copy of the spawn shown now: made on the one placed next.
 					const LootRules::SpawnBook::Key spawn{ a_heard.holderId, a_heard.spawner };
@@ -1601,7 +1618,7 @@ namespace LootSync
 			}
 			const auto ref = Find(move.holderId);
 			const auto item = RE::TESForm::LookupByID<RE::TESBoundObject>(move.itemId);
-			if (!ref || !item || !LootRules::Countable(Loaded(ref), HolderOf(ref), move.Pocket())) {
+			if (!ref || !item || LootRules::OfAnotherLife(move.life, LifeOf(ref)) || !LootRules::Countable(Loaded(ref), HolderOf(ref), move.Pocket())) {
 				return std::nullopt;
 			}
 			(void)ref->GetInventoryChanges();  // its roll, as in Make
@@ -1640,6 +1657,13 @@ namespace LootSync
 		std::lock_guard guard{ bodyLock };
 		const auto      it = bodyOn.find({ a_spawn.id, a_spawn.spawner });
 		return it == bodyOn.end() || it->second == handle;
+	}
+
+	void NextLife(std::uint32_t a_ref)
+	{
+		std::lock_guard guard{ stateLock };
+		taken.Forget(a_ref);
+		empty.Forget(a_ref);
 	}
 
 	LootRules::SpawnBook::Cut BodiesCutShort()
@@ -1968,6 +1992,7 @@ namespace LootSync
 			move.itemId = item;
 			RE::FormID from = 0;
 			move.stolenFrom = move.stolenFrom != 0 && a_intf->ResolveFormID(move.stolenFrom, from) ? from : 0;
+			move.life = LootEntry::ANY_LIFE;  // the record says none, so that an older version reads it as well
 			loadedWaiting.push_back(move);
 		}
 		loadedMark = mark;
@@ -2000,6 +2025,7 @@ namespace LootSync
 			move.holderId = move.spawner != 0 ? move.holderId : now(move.holderId);
 			move.itemId = now(move.itemId);
 			move.stolenFrom = now(move.stolenFrom);
+			move.life = LootEntry::ANY_LIFE;  // as above
 		}
 		logs::info("Co-save: {} move(s) of loot of ours were still on their way as this save was made (ledger at {})", loadedOut->moves.size(), loadedOut->next);
 	}
@@ -2288,11 +2314,11 @@ namespace LootSync
 			}
 			const auto mark = ledger.Saved();
 			return std::format("installed={} log={:08X} next={} asking={} out={} waiting={} again={} events={} sent={} resent={} emptiedSent={} heard={} made={} "
-							   "takes={} puts={} emptied={} removed={} short={} own={} undone={} takenBack={} markersLeft={} had={} held={} voided={} waited={} skipped={} asks={} caughtUp={} "
+							   "takes={} puts={} emptied={} removed={} short={} oldLife={} own={} undone={} takenBack={} markersLeft={} had={} held={} voided={} waited={} skipped={} asks={} caughtUp={} "
 							   "busy={} full={} refused={} stray={} replaced={} lost={} openHeld={} menu={:08X} dropped={} expired={} eventsDropped={} kept={} offmain={} readAtSave={} spawnBooks={} placedAgain={} bookFull={} stolenSaid={} stolenPuts={} othersId={} bodies={} bodiesGiven={} bodyThingsLost={} ownBack={} ownBackFailed={}",
 				installed ? 1 : 0, static_cast<std::uint32_t>(mark.logId), mark.next, ledger.Asking() ? 1 : 0, ledger.Out(), waiting.Size(), ledger.Unsent(),
 				Counted(counts.events), Counted(counts.sent), Counted(counts.again), Counted(counts.emptiedSent), Counted(counts.heard), Counted(counts.made),
-				Counted(counts.takes), Counted(counts.puts), Counted(counts.emptied), Counted(counts.removed), Counted(counts.shortTakes), Counted(counts.own),
+				Counted(counts.takes), Counted(counts.puts), Counted(counts.emptied), Counted(counts.removed), Counted(counts.shortTakes), Counted(counts.oldLife), Counted(counts.own),
 				Counted(counts.undone), Counted(counts.takenBack), Counted(counts.markersLeft),
 				Counted(counts.had), Counted(counts.held), Counted(counts.voided), Counted(counts.waited), Counted(counts.skipped), Counted(counts.asks),
 				Counted(counts.caughtUp), Counted(counts.busy), Counted(counts.full), Counted(counts.refused), Counted(counts.stray), Counted(counts.replaced),

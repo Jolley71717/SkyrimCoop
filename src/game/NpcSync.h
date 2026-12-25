@@ -60,6 +60,9 @@ namespace NpcSync
 	void HitAnswers(const Protocol::NpcHitAnswers& a_msg);
 	void Healths(const Protocol::NpcHealths& a_msg);
 	void Deaths(const Protocol::NpcDeaths& a_msg);
+	// Levelled NPCs whose cell brought them back, here or in a friend's game (SharedRolls::TakeBegun): their death is over, and
+	// what was kept of the old one is not the next one's. A body here whose cell has not come back stays as it lies.
+	void NextLives();
 	// Raised dead (docs/DESIGN.md, "Raised dead"): a body a friend's spell has up again, its health, that it fell; or what the
 	// server says of one of ours.
 	void Raised(const Protocol::NpcUp& a_msg);

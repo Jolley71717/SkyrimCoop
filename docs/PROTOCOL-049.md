@@ -68,6 +68,11 @@ Every new type is either the session's or the world's: a player in their own ope
 | `PlayerStatus` flags | `1 << 3` `kStatusInMenu` | NPCs of a player whose world a menu has stand still |
 | `Downed` | `sentMs` (4 bytes at its end): when it was so, on the sender's clock, as `Pair::sentMs` | Downed and helped up |
 | `NpcDeath` flags | `1 << 1` | Followers: a follower's death (`kDeathFollower`) |
+| `NpcDeath` | `life` and `ago` (4 bytes each at its end, from protocol 50): which life of a levelled NPC ended, as `Roll::life`, and how many game hours ago (from the host's game and the server; else 0) | Shared enemy rolls |
+| `LootEntry` | `life` (4 bytes before its kind, from protocol 50): which life of a levelled NPC the holder was in; 0 for any other holder, 0xFFFFFFFF not known (read from a save) | Shared enemy rolls |
+| `Roll` | `wait` (4 bytes at its end, from protocol 50): for a life that follows a death, the game hours the engine waits before it brings one back; 0xFFFFFFFF not known | Shared enemy rolls |
+| `Rolls` | `day` (4 bytes before the count, from protocol 50): from a game, its `GameDaysPassed`; at most 56 rolls a message | Shared enemy rolls |
+| `NpcUp`, `Body` | `life` (4 bytes, at the end and after the kind, from protocol 50): which life of a levelled NPC the body is of | Shared enemy rolls |
 
 `CLAIM_WHY_COUNT` is 8. A guard in a scene of the game that runs it (`kScene`) is given up for a fight alone, not for a crime or a changed target.
 

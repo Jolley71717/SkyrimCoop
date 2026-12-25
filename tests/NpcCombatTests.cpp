@@ -104,7 +104,7 @@ TEST("npc combat protocol: hits, answers, healths and deaths read back as they w
 	CHECK(Protocol::DecodeNpcHealths(Protocol::Encode(healths)) == healths);
 	CHECK(Protocol::PeekType(Protocol::Encode(healths)) == MT::kNpcHealths);
 
-	const Protocol::NpcDeaths deaths{ .runner = 1, .full = true, .deaths = { { GUARD, 2, Protocol::kDeathKillMove }, { WOLF, 0, 0 } } };
+	const Protocol::NpcDeaths deaths{ .runner = 1, .full = true, .deaths = { { GUARD, 2, Protocol::kDeathKillMove, 3 }, { WOLF, 0, 0 } } };
 	CHECK(Protocol::DecodeNpcDeaths(Protocol::Encode(deaths)) == deaths);
 	CHECK(Protocol::PeekType(Protocol::Encode(deaths)) == MT::kNpcDeaths);
 
@@ -2453,4 +2453,77 @@ TEST("copy health: in the game, a death in the list of the session's dead a join
 	const auto files = SourceTree::Code(*root, "src");
 	const auto has = [&](std::string_view a_text) { return std::ranges::any_of(files, [&](const auto& a_file) { return a_file.second.contains(a_text); }); };
 	CHECK(has("health[death.key].Died(a_msg.full);"));
+}
+
+// ---- a death is of one life (docs/DESIGN.md, "Shared enemy rolls") ---------------------------------------------------
+
+TEST("npc fates: a levelled NPC its cell brought back is dead no more, and a late death of the life before does not kill it")
+{
+	NpcFates::Book book;
+	const auto     t = Steady::now();
+	CHECK(!book.NextLife(GUARD, 1));  // it lives: nothing to end
+	CHECK(book.Died(1, 1, { GUARD, 1 }, t, 0) == NpcFates::Death::kNew);
+	CHECK(!book.NextLife(GUARD, 0));  // said again of the life that ended
+	CHECK(book.IsDead(GUARD));
+	book.HandedOver(GUARD, 1, t);
+	CHECK(book.NextLife(GUARD, 1));
+	CHECK(!book.IsDead(GUARD));
+	CHECK(book.Dead().empty());
+	// The same death again, from who runs it now or ran it a moment ago.
+	CHECK(book.Died(1, 1, { GUARD, 1 }, t, 1) == NpcFates::Death::kOld);
+	CHECK(book.Died(2, 2, { GUARD, 2 }, t, 1) == NpcFates::Death::kOld);
+	CHECK(!book.IsDead(GUARD));
+	// Its own death is one like any other, and its next life ends that.
+	CHECK(book.Died(2, 2, { .key = GUARD, .killer = 2, .life = 1 }, t, 1) == NpcFates::Death::kNew);
+	CHECK(!book.NextLife(GUARD, 1));
+	CHECK(book.NextLife(GUARD, 2));
+}
+
+TEST("npc combat rules: the session's dead lives again here with its cell's next life, whoever killed it; one of that life stays dead, whichever is heard first")
+{
+	using CopyHealth::DeadLooks;
+	using CopyHealth::SessionDead;
+	for (const bool weAreHost : { true, false }) {
+		SessionDead dead;
+		CHECK(dead.Word({ .key = GUARD, .killer = 0 }, 1));
+		CHECK(dead.Kills(GUARD, DeadLooks::kRisen, weAreHost));
+		CHECK(dead.NextLife(GUARD, 1));
+		CHECK(!dead.Kills(GUARD, DeadLooks::kRisen, weAreHost));
+		CHECK(!dead.NextLife(GUARD, 1));  // once
+		CHECK(!dead.Word({ .key = GUARD, .killer = 0 }, 1, 1));  // the old death said late
+		CHECK(dead.dead.empty());
+		CHECK(dead.Word({ .key = GUARD, .killer = 2, .life = 1 }, 1, 1));
+		CHECK(!dead.NextLife(GUARD, 1));
+		CHECK(dead.Kills(GUARD, DeadLooks::kRisen, weAreHost));
+	}
+}
+
+TEST("npc combat rules: nothing is said of the health of one that lives here and is to be killed for the session's death, or the server reads a raise")
+{
+	using CopyHealth::DeadLooks;
+	// Its next life was refused after this game had come to run it: dead by the session's word until the next look kills it.
+	CopyHealth::SessionDead dead;
+	CHECK(dead.Word({ .key = GUARD, .killer = 2 }, 1));
+	CHECK(dead.Kills(GUARD, DeadLooks::kRisen, false));
+	CHECK(dead.Kills(GUARD, DeadLooks::kRisen, true));
+	// The host's own kill, alive in the save it loaded, and one raised on purpose, forgotten as it rose: both are said.
+	dead.ours.insert(GUARD);
+	CHECK(!dead.Kills(GUARD, DeadLooks::kRisen, true));
+	dead.Forget(GUARD);
+	CHECK(!dead.Kills(GUARD, DeadLooks::kRisen, false));
+
+	// So it is asked after a raise this game saw has ended the death, and before its health is said.
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src/game/NpcSync.cpp"));
+	const auto fates = code.find("void SendFates(");
+	REQUIRE(fates != std::string::npos);
+	const auto raised = code.find("SharedRolls::Lives(key.id);", fates);
+	const auto asked = code.find("if (theDead.Kills(key, CopyHealth::DeadLooks::kRisen, ourId == hostId)) {\n\t\t\t\t\tcontinue;", fates);
+	const auto said = code.find("healths.npcs.push_back(", fates);
+	REQUIRE(raised != std::string::npos);
+	REQUIRE(asked != std::string::npos);
+	REQUIRE(said != std::string::npos);
+	CHECK(raised < asked);
+	CHECK(asked < said);
 }
