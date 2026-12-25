@@ -425,11 +425,12 @@ namespace DownRules
 			return true;
 		}
 
-		// Everybody is down: the group starts again. Taken only while we wait for help, and never in a duel. a_moved: a move of
+		// Everybody is down: the group starts again. Taken only while we wait for help, never in a duel, and only for the down it
+		// is about (a_down, as ThisDown said it): one that comes late would end the next down, with a friend on their feet. a_moved: a move of
 		// our player was asked for just now, and they get up once it is done; else at once, where they lie.
-		bool StartAgain(bool a_moved, Clock::time_point a_now)
+		bool StartAgain(std::uint32_t a_down, bool a_moved, Clock::time_point a_now)
 		{
-			if (phase != Phase::kDown || duel) {
+			if (phase != Phase::kDown || duel || a_down != ThisDown()) {
 				return false;
 			}
 			++counts.together;
@@ -467,6 +468,8 @@ namespace DownRules
 		}
 
 		[[nodiscard]] Phase Now() const { return phase; }
+		// The number of the down our player is in, or was last in.
+		[[nodiscard]] std::uint32_t ThisDown() const { return static_cast<std::uint32_t>(counts.downs); }
 		[[nodiscard]] Said Says() const
 		{
 			return phase == Phase::kDown ? Said::kWaiting : phase == Phase::kGettingUp || phase == Phase::kMoving ? Said::kGettingUp : Said::kUp;

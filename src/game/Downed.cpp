@@ -359,10 +359,11 @@ namespace Downed
 			if (!a_send || self.InDuel() || !HostRules::GroupUp() || !starts.Left(a_now) || a_now - lookedAt < LOOK_AGAIN) {
 				return;
 			}
-			const auto word = SafeSpots::Offer(a_player);
+			auto word = SafeSpots::Offer(a_player);
 			if (!word) {
 				return;  // the engine turned a ray away: on with it next frame
 			}
+			word->down = self.ThisDown();
 			lookedAt = a_now;
 			if (offered && *offered == *word) {
 				return;
@@ -507,7 +508,7 @@ namespace Downed
 		if ((up || self.WaitsForHelp()) && a_friends > 0 && HostRules::GroupUp()) {
 			SafeSpots::Walk(player, now, up);
 		}
-		OfferStart(player, a_send, now);  // after the down is said: the server takes none from one who is up
+		OfferStart(player, a_send, now);  // after the down is said: an up drops what the server has of it
 		Friends(player, facts, a_send, now);
 	}
 
@@ -522,8 +523,8 @@ namespace Downed
 		}
 		const auto place = SafeSpots::PlaceOf(player);
 		const bool moves = a_msg.spot && place && place->cell == a_msg.cell && place->world == a_msg.world;
-		if (!self.StartAgain(moves, now)) {
-			logs::info("Downed: the group starts again, but our player is {}: nothing to do", DownRules::PhaseName(self.Now()));
+		if (!self.StartAgain(a_msg.down, moves, now)) {
+			logs::info("Downed: the group starts again from down {}, but our player is {} (down {}): nothing to do", a_msg.down, DownRules::PhaseName(self.Now()), self.ThisDown());
 			return;
 		}
 		starts.Began(now);

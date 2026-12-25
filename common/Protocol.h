@@ -8155,7 +8155,9 @@ namespace Protocol
 	// kOffer, from a game whose player is down: the interior cell or the worldspace they lie in (as Bring's), where in it,
 	// and the last safe spot there its game knows (spot; at and heading), which may be on this side of something that shut
 	// behind them (shut). Said again when it changes. kStart, from the server to one player: start again at that spot, or,
-	// with none, get up where you lie; the place is theirs. A place the reader lacks reads 0 and 0.
+	// with none, get up where you lie; the place is theirs. A place the reader lacks reads 0 and 0. down: which of its player's
+	// downs it is about, as their own game counts them; the start says the offer's again, so one that comes late is not taken
+	// for the next down's.
 	struct GroupDown
 	{
 		enum Kind : std::uint8_t
@@ -8171,6 +8173,7 @@ namespace Protocol
 		bool          shut = false;
 		GroupPoint    at;
 		float         heading = 0;
+		std::uint32_t down = 0;
 		bool operator==(const GroupDown&) const = default;
 	};
 
@@ -8190,6 +8193,7 @@ namespace Protocol
 		for (const auto v : { a_msg.lies.x, a_msg.lies.y, a_msg.lies.z, a_msg.at.x, a_msg.at.y, a_msg.at.z, a_msg.heading }) {
 			w.F32(v);
 		}
+		w.U32(a_msg.down);
 		return w.Data();
 	}
 
@@ -8208,6 +8212,7 @@ namespace Protocol
 		for (auto* v : { &msg.lies.x, &msg.lies.y, &msg.lies.z, &msg.at.x, &msg.at.y, &msg.at.z, &msg.heading }) {
 			*v = r.F32();
 		}
+		msg.down = r.U32();
 		if (!r.Ok() || !r.AtEnd() || flags > 3 || !GroupDownHolds(msg)) {
 			return std::nullopt;
 		}

@@ -530,6 +530,7 @@ int main(int argc, char* argv[])
 	bool                    itsAllies = false;  // allies: its spawns follow it, besides those of ally
 	float                   healsBack = 0.0f;  // the share it says each heal on it restored; 0: it says nothing
 	bool                    isDown = false;
+	std::uint32_t           downs = 0;  // the number of its down (GroupDown::down)
 	auto                    nextDown = started;
 	// --live: lines read on a thread of their own, run in the loop
 	std::mutex              liveLock;
@@ -1376,7 +1377,7 @@ int main(int argc, char* argv[])
 			Net::Send(peer, Protocol::Encode(Protocol::Downed{ .state = a_action.flags, .secondsLeft = static_cast<std::uint16_t>(a_action.flags == 1 ? 45 : 0), .sentMs = Protocol::SentMs(Clock::now()) }), true);
 			if (isDown) {
 				// where it lies, and the safe spot its line names; none: a new start with everybody down is at a friend's, or here
-				Protocol::GroupDown lies{ .cell = cell, .world = cell ? 0 : worldspace, .lies = { walker.at.x, walker.at.y, walker.at.z }, .shut = a_action.on };
+				Protocol::GroupDown lies{ .cell = cell, .world = cell ? 0 : worldspace, .lies = { walker.at.x, walker.at.y, walker.at.z }, .shut = a_action.on, .down = ++downs };
 				if (!a_action.points.empty()) {
 					lies.spot = true;
 					lies.at = { a_action.points.front().x, a_action.points.front().y, a_action.points.front().z };
@@ -1843,7 +1844,7 @@ int main(int argc, char* argv[])
 						}
 						break;
 					case Protocol::MessageType::kGroupDown:
-						if (const auto msg = Protocol::DecodeGroupDown(data); msg && msg->kind == Protocol::GroupDown::kStart) {
+						if (const auto msg = Protocol::DecodeGroupDown(data); msg && msg->kind == Protocol::GroupDown::kStart && isDown && msg->down == downs) {
 							std::cout << (msg->spot ? std::format("everybody is down: starts again at {:.0f} {:.0f} {:.0f}", msg->at.x, msg->at.y, msg->at.z) : std::string{ "everybody is down: gets up where it lies" }) << std::endl;
 							if (msg->spot) {
 								walker.Put({ msg->at.x, msg->at.y, msg->at.z }, 0);

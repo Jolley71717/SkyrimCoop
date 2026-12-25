@@ -369,7 +369,6 @@ namespace
 		// then 1 a second (one per downed friend every 3 s). Past either, dropped (the next says it again), said once.
 		std::optional<Protocol::Downed> downed;
 		Clock::time_point               downedAt{};    // when its game last said so
-		TokenBucket                     groupBudget{ 8.0, 2.0 };  // kGroupDown: said as it changes, looked at each second
 		TokenBucket                     downBudget{ 8.0, 2.0 };
 		TokenBucket                     helpBudget{ 4.0, 1.0 };
 		bool                            toldDownsDropped = false;
@@ -3881,6 +3880,9 @@ void Server::Run()
 			if (auto msg = Protocol::DecodeDowned(a_data)) {
 				msg->player = a_peer.playerId;
 				const bool up = msg->state == static_cast<std::uint8_t>(0);
+				if (msg->state != 1) {
+					groupDown.Up(a_peer.playerId);  // whatever becomes of the word below
+				}
 				if (up && !a_peer.downed) {
 					break;
 				}
@@ -3894,9 +3896,6 @@ void Server::Run()
 				const bool was = a_peer.downed.has_value();
 				a_peer.downed = up ? std::nullopt : std::optional{ *msg };
 				a_peer.downedAt = Clock::now();
-				if (msg->state != 1) {
-					groupDown.Up(a_peer.playerId);
-				}
 				if (was != a_peer.downed.has_value()) {
 					log(std::format("server: player {} is {}", a_peer.playerId, up ? "up again" : msg->state == 1 ? "down, waiting for help" : "down, getting up"));
 				}
@@ -3908,11 +3907,11 @@ void Server::Run()
 			}
 			break;
 		case MT::kGroupDown:
-			// Where a downed player lies and the safe spot their game knows: for the book, while they wait for help.
+			// Where a downed player lies and the safe spot their game knows: for the book, which counts it while they wait for
+			// help. With no budget: it is one entry written over and passed on to nobody, and one dropped would be the newest,
+			// the one that counts (several may come at once after a stall).
 			if (const auto msg = Protocol::DecodeGroupDown(a_data); msg && msg->kind == Protocol::GroupDown::kOffer) {
-				if (a_peer.downed && a_peer.downed->state == 1 && a_peer.groupBudget.Take(Clock::now())) {
-					groupDown.Offer(a_peer.playerId, *msg);
-				}
+				groupDown.Offer(a_peer.playerId, *msg);
 			}
 			break;
 		case MT::kHelpUp:

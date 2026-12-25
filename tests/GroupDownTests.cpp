@@ -13,6 +13,7 @@
 #include <limits>
 #include <optional>
 #include <set>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -60,7 +61,7 @@ namespace
 
 TEST("group down protocol: a word comes back as it went, and one that does not hold is refused")
 {
-	const Word word{ .kind = Word::kStart, .cell = 1, .world = 2, .lies = { 1, 2, 3 }, .spot = true, .shut = true, .at = { 4, 5, 6 }, .heading = 0.5f };
+	const Word word{ .kind = Word::kStart, .cell = 1, .world = 2, .lies = { 1, 2, 3 }, .spot = true, .shut = true, .at = { 4, 5, 6 }, .heading = 0.5f, .down = 0x01020304 };
 	const auto packet = Protocol::Encode(word);
 	CHECK(Protocol::PeekType(packet) == MT::kGroupDown);
 	CHECK(Protocol::DecodeGroupDown(packet) == word);
@@ -868,11 +869,11 @@ TEST("downed: a new start moves our player first and gets them up once they are 
 	auto t = Clock::time_point{ 1000s };
 	auto self = Fallen(t);
 	t += 5s;
-	REQUIRE(self.StartAgain(true, t));
+	REQUIRE(self.StartAgain(1, true, t));
 	CHECK(self.Now() == DownRules::Phase::kMoving);
 	CHECK(self.Says() == DownRules::Said::kGettingUp);
 	CHECK(!self.Help(t));
-	CHECK(!self.StartAgain(true, t));
+	CHECK(!self.StartAgain(1, true, t));
 	auto facts = DownFacts();
 	facts.landed = false;
 	auto step = self.Frame(facts, t + 100ms);
@@ -900,7 +901,7 @@ TEST("downed: a move that never comes leaves nobody lying: up after ten seconds 
 {
 	auto t = Clock::time_point{ 1000s };
 	auto self = Fallen(t);
-	REQUIRE(self.StartAgain(true, t));
+	REQUIRE(self.StartAgain(1, true, t));
 	auto facts = DownFacts();
 	facts.landed = false;
 	facts.moveWaits = true;
@@ -921,7 +922,7 @@ TEST("downed: one taken back by their own ragdoll is not there yet: moved again,
 {
 	auto t = Clock::time_point{ 1000s };
 	auto self = Fallen(t);
-	REQUIRE(self.StartAgain(true, t));
+	REQUIRE(self.StartAgain(1, true, t));
 	auto facts = DownFacts();
 	CHECK(!self.Frame(facts, t += 50ms).health);  // there for two frames
 	CHECK(!self.Frame(facts, t += 50ms).health);
@@ -963,17 +964,17 @@ TEST("downed: with no spot they get up where they lie; never one who is up, help
 {
 	const auto t = Clock::time_point{ 1000s };
 	auto       self = Fallen(t);
-	REQUIRE(self.StartAgain(false, t + 1s));
+	REQUIRE(self.StartAgain(1, false, t + 1s));
 	CHECK(self.Now() == DownRules::Phase::kGettingUp);
 	CHECK(self.TakeHelpPending());
 	CHECK(self.counts.helped == 0u);
 	DownRules::Self standing;
-	CHECK(!standing.StartAgain(true, t));
+	CHECK(!standing.StartAgain(1, true, t));
 	auto helped = Fallen(t);
 	REQUIRE(helped.Help(t + 1s));
-	CHECK(!helped.StartAgain(true, t + 1s));
+	CHECK(!helped.StartAgain(1, true, t + 1s));
 	auto duel = Fallen(t, true);
-	CHECK(!duel.StartAgain(true, t + 1s));
+	CHECK(!duel.StartAgain(1, true, t + 1s));
 	CHECK(duel.WaitsForHelp());
 }
 
@@ -981,7 +982,7 @@ TEST("downed: a save, a script's kill and another way up while being moved are t
 {
 	const auto t = Clock::time_point{ 1000s };
 	auto       self = Fallen(t);
-	REQUIRE(self.StartAgain(true, t));
+	REQUIRE(self.StartAgain(1, true, t));
 	auto facts = DownFacts();
 	facts.landed = false;
 	facts.ours = facts.noRecovery = false;  // a save took them off
@@ -1043,4 +1044,80 @@ TEST("group down server: not with a friend on their feet, and not where the host
 	f.fake->Deliver(2, Protocol::Encode(Protocol::PlayerStatus{ .health = 0 }));
 	CHECK(Told(f, 1));
 	CHECK(!Told(f, 2, 100ms));
+}
+
+TEST("group down server: a word that comes before the down it belongs to is kept, and an up drops it")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	const auto down = Protocol::Encode(Protocol::Downed{ .state = 1, .secondsLeft = 45 });
+	const auto up = Protocol::Encode(Protocol::Downed{ .state = 0 });
+	// The channel keeps the order, but the server drops a down past its budget (said again), and the word is said once.
+	for (int i = 0; i < 12; ++i) {
+		f.fake->Deliver(1, down);
+		f.fake->Deliver(1, up);
+	}
+	GoDown(f, 1, OfferAt(0.0f, 2000.0f));
+	GoDown(f, 2, OfferAt(100.0f));
+	CHECK(f.LoggedSoon("server: player 1 says its down faster than it is passed on: the rest are dropped (said once)"));
+	std::this_thread::sleep_for(1500ms);
+	f.fake->Deliver(1, down);
+	const auto word = Told(f, 1);
+	REQUIRE(word);
+	CHECK(word->at.x == 2000.0f);
+	REQUIRE(Told(f, 2));
+	// One that an up came after is no word for the next down: that player counts as able to help.
+	f.fake->Deliver(1, up);
+	f.fake->Deliver(1, Protocol::Encode(OfferAt(0.0f, 2000.0f)));
+	f.fake->Deliver(1, up);
+	std::this_thread::sleep_for(1s);
+	f.fake->Deliver(1, down);
+	f.fake->Deliver(2, up);
+	GoDown(f, 2, OfferAt(100.0f));
+	CHECK(!Told(f, 2, 4s));
+}
+
+TEST("group down server: of many words at once the last counts")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	GoDown(f, 2, OfferAt(100.0f));
+	GoDown(f, 1, OfferAt(0.0f, 1000.0f));
+	for (int i = 1; i <= 20; ++i) {
+		f.fake->Deliver(1, Protocol::Encode(OfferAt(0.0f, 1000.0f + static_cast<float>(i))));
+	}
+	const auto word = Told(f, 1);
+	REQUIRE(word);
+	CHECK(word->at.x == 1020.0f);
+}
+
+TEST("group down: a start says which down it is for, and one that comes late does not end the next")
+{
+	GroupBook book;
+	auto      one = OfferAt(0.0f, 5000.0f);
+	auto      two = OfferAt(100.0f, 4000.0f);
+	one.down = 7;
+	two.down = 3;
+	book.Offer(1, one);
+	book.Offer(2, two);
+	const auto starts = Held(book, { Down(1), Down(2) });
+	REQUIRE(starts.size() == 2);
+	CHECK(starts[0].word.down == 7u);
+	CHECK(starts[1].word.down == 3u);
+
+	const auto t = Clock::time_point{ 1000s };
+	auto       self = Fallen(t);
+	CHECK(self.ThisDown() == 1u);
+	auto facts = DownFacts();
+	facts.down = false;
+	(void)self.Frame(facts, t + 1s);  // up by another way, the start still under way to us
+	REQUIRE(self.Now() == DownRules::Phase::kUp);
+	facts.down = true;
+	(void)self.Frame(facts, t + 2s);
+	REQUIRE(self.WaitsForHelp());
+	CHECK(!self.StartAgain(1, true, t + 2100ms));
+	CHECK(self.WaitsForHelp());
+	CHECK(self.StartAgain(2, true, t + 2200ms));
 }

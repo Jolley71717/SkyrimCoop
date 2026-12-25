@@ -63,9 +63,10 @@ public:
 		bool operator==(const Start&) const = default;
 	};
 
-	// Their game's word (kOffer), while they wait for help. The newest counts.
+	// Their game's word (kOffer). The newest counts. Kept also before the down itself is known: that word may have been dropped
+	// (the server's budget for downs) and is said again, this one only when it changes.
 	void Offer(std::uint32_t a_player, const Word& a_word) { offers[a_player] = a_word; }
-	// Up, getting up, gone or apart.
+	// Up, getting up, gone or apart: an offer is one down's.
 	void Up(std::uint32_t a_player) { offers.erase(a_player); }
 	void Clear()
 	{
@@ -154,7 +155,7 @@ private:
 				best = &own;
 			}
 		}
-		Word word{ .kind = Word::kStart, .cell = own.cell, .world = own.world };
+		Word word{ .kind = Word::kStart, .cell = own.cell, .world = own.world, .down = own.down };
 		if (best) {
 			word.spot = true;
 			word.at = best->at;
