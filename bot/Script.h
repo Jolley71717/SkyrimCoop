@@ -146,6 +146,8 @@
 //                          both; in neither it is refused, and the bot's exit code is 6 (Held)
 //   down waiting|gettingup|up   it is downed and waits for help, gets up, is up (Downed)
 //   help ID                helps that downed player up (HelpUp)
+//   bring                  asks the others to come to where it stands (Bring); each one's answer is printed: "player ID answers
+//                          bring NUMBER" (BringRules::Answer)
 //   duel ask|yes|no ID     asks that player for a duel, or answers theirs; duel stop: takes it back, or ends it (kDuel)
 //   rules on|off SECONDS DIFFICULTY|own [duels]   the host's rules (Rules: friendly fire, how long one who is down waits, the
 //                          difficulty 0 to 5), as the host's game says them: the server takes them from its host alone
@@ -296,6 +298,7 @@ namespace BotScript
 		kGetUp,
 		kDown,
 		kHelp,
+		kBring,
 		kRules,
 		kDuel,
 		kBlows,
@@ -1056,6 +1059,11 @@ namespace BotScript
 			a.verb = Verb::kHelp;
 			if (n != 1 || !Replay::detail::Number(a_words[1], a.player) || a.player == 0) {
 				return bad("help ID");
+			}
+		} else if (verb == "bring") {
+			a.verb = Verb::kBring;
+			if (n != 0) {
+				return bad("bring");
 			}
 		} else if (verb == "rules") {
 			using R = Protocol::Rules;

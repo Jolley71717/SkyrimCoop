@@ -4,6 +4,7 @@
 #include "Text.h"
 #include "game/BringRules.h"
 #include "game/LocalPlayer.h"
+#include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
 #include "game/TravelRules.h"
 
@@ -98,13 +99,13 @@ namespace Bring
 			return standIn;
 		}
 
-		// The asker's place from the ask, as this game has it (FormTranslate gave both 0 for a place we lack).
+		// The friend's place from the spot, as this game has it (FormTranslate gave both 0 for a place we lack).
 		struct Place
 		{
 			RE::TESObjectCELL*  cell = nullptr;   // inside
 			RE::TESWorldSpace*  world = nullptr;  // outside
 		};
-		std::optional<Place> PlaceOf(const Protocol::Bring& a_ask)
+		std::optional<Place> PlaceOf(const Spot& a_ask)
 		{
 			Place place;
 			if (a_ask.world != 0) {
@@ -115,13 +116,34 @@ namespace Bring
 			return place.cell && place.cell->IsInteriorCell() ? std::optional{ place } : std::nullopt;
 		}
 
+		// Whether the place we'd really arrive at (beside the stand-in when there is one, else the spot) kills our player by our own
+		// story (BringRules::Kills).
+		bool TooEarly(const Spot& a_spot, const RE::Actor* a_standIn)
+		{
+			Spot at = a_spot;
+			if (a_standIn) {
+				const auto cell = a_standIn->GetParentCell();
+				const auto world = a_standIn->GetWorldspace();
+				const auto pos = a_standIn->GetPosition();
+				const bool inside = cell && cell->IsInteriorCell();
+				at = { .cell = inside ? cell->GetFormID() : 0, .world = !inside && world ? world->GetFormID() : 0, .x = pos.x, .y = pos.y, .z = pos.z };
+			}
+			if (!BringRules::Kills(at.cell, at.world, at.x, at.y, false)) {
+				return false;  // the quest and the switch are looked at only there
+			}
+			const auto stages = QuestSync::StagesHere(BringRules::HALL_QUEST, BringRules::HALL_STAGE, BringRules::HALL_STAGE);
+			const auto trigger = RE::TESForm::LookupByID<RE::TESObjectREFR>(BringRules::HALL_SWITCH);
+			return BringRules::Kills(at.cell, at.world, at.x, at.y,
+				BringRules::HallOpen(stages && stages->first, trigger ? std::optional{ !trigger->IsDisabled() } : std::nullopt));
+		}
+
 		// Our player as the ask finds them. What the game's own fast travel checks (PlayerCharacter's can-fast-travel,
 		// SE 1.7.104 +744320) was read for the model: its mount (+6D32C0), enemies near (+785B30), guards after the
 		// player (+77E960), carrying too much (+685FC0), taking damage (+5D18B0), the fast travel controls (the
 		// player's byte +0xBE9 bit 0x10), in the air (+6747F0). A moveto is not a fast travel, so the rule keeps the
 		// ones that would hurt a move here (combat, a mount) and adds what a moveto would break (dead, down, a menu, a
 		// conversation, a seat, a scene's held controls).
-		BringRules::State Read(RE::PlayerCharacter* a_player, const Protocol::Bring& a_ask, bool a_standIn)
+		BringRules::State Read(RE::PlayerCharacter* a_player, const Spot& a_spot, const RE::Actor* a_standIn)
 		{
 			BringRules::State state;
 			state.inWorld = LocalPlayer::InWorld();
@@ -139,7 +161,8 @@ namespace Bring
 			state.menu = InMenu();
 			const auto controls = RE::ControlMap::GetSingleton();
 			state.controlsOff = controls && !controls->IsMovementControlsEnabled();
-			state.placeKnown = a_standIn || PlaceOf(a_ask).has_value();
+			state.placeKnown = a_standIn || PlaceOf(a_spot).has_value();
+			state.tooEarly = TooEarly(a_spot, a_standIn);
 			return state;
 		}
 
@@ -148,21 +171,8 @@ namespace Bring
 		void AnswerAsk(const Protocol::Bring& a_ask, const SendFn& a_send)
 		{
 			++heard;
-			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto who = Who(a_ask.from);
-			auto       standIn = StandInHere(a_ask.from);
-			auto       answer = player ? BringRules::Refuse(Read(player, a_ask, standIn != nullptr)) : Answer::kLoading;
-			if (answer == Answer::kCame) {
-				if (standIn) {
-					player->MoveTo(standIn.get());  // the console's player.moveto <stand-in>
-					last = std::format("went to player {} (by their stand-in {:08X})", a_ask.from, standIn->GetFormID());
-				} else if (const auto place = PlaceOf(a_ask)) {
-					MoveInto(player, place->cell, place->world, RE::NiPoint3{ a_ask.x, a_ask.y, a_ask.z }, RE::NiPoint3{ 0.0f, 0.0f, a_ask.heading });
-					last = std::format("went to player {} (to {:08X}/{:08X})", a_ask.from, a_ask.cell, a_ask.world);
-				} else {
-					answer = Answer::kPlace;
-				}
-			}
+			const auto answer = Move(a_ask.from, { a_ask.cell, a_ask.world, a_ask.x, a_ask.y, a_ask.z, a_ask.heading }, last);
 			if (answer == Answer::kCame) {
 				++went;
 				logs::info("Bring: player {} asked us to come: {}", a_ask.from, last);
@@ -222,6 +232,31 @@ namespace Bring
 			Show(friends == 1 ? Text::Get("bring.asking_one") : Text::Format("bring.asking", { { "count", std::to_string(friends) } }));
 			a_send(Protocol::Encode(ask), true);
 		}
+	}
+
+	Answer Move(std::uint32_t a_friend, const Spot& a_spot, std::string& a_how)
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (!player) {
+			return Answer::kLoading;
+		}
+		const auto standIn = StandInHere(a_friend);
+		const auto answer = BringRules::Refuse(Read(player, a_spot, standIn.get()));
+		if (answer != Answer::kCame) {
+			return answer;
+		}
+		if (standIn) {
+			player->MoveTo(standIn.get());  // the console's player.moveto <stand-in>
+			a_how = std::format("went to player {} (by their stand-in {:08X})", a_friend, standIn->GetFormID());
+			return Answer::kCame;
+		}
+		const auto place = PlaceOf(a_spot);
+		if (!place) {
+			return Answer::kPlace;
+		}
+		MoveInto(player, place->cell, place->world, RE::NiPoint3{ a_spot.x, a_spot.y, a_spot.z }, RE::NiPoint3{ 0.0f, 0.0f, a_spot.heading });
+		a_how = std::format("went to player {} (to {:08X}/{:08X})", a_friend, a_spot.cell, a_spot.world);
+		return Answer::kCame;
 	}
 
 	void Install()

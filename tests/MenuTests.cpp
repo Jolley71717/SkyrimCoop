@@ -703,6 +703,58 @@ TEST("menu: a duel is asked for, answered and stopped, by a friend too, and only
 	CHECK(!RowOf(model.Show(world), "duel:ask")->enabled);  // one at a time
 }
 
+TEST("menu: a friend's page takes our player to them")
+{
+	Model model;
+	auto  world = Playing();
+	world.now += std::chrono::hours{ 1 };
+	world.role = Role::kFriend;
+	world.welcomed = true;
+	world.others = { { 1, "Host" }, { 3, "Lydia" } };
+	model.Open();
+	(void)Select(model, world, "players");
+	(void)Select(model, world, "player:3");
+	const auto page = model;
+	const auto view = model.Show(world);
+	const auto row = RowOf(view, "goto");
+	REQUIRE(row);
+	CHECK(row->label == "Go to Lydia");
+	CHECK(row->personal);  // the developer channel leaves the name out
+	CHECK(row->enabled);
+	const Command go{ .kind = Command::Kind::kGoTo, .id = 3 };
+	const auto    gone = Select(model, world, "goto");
+	CHECK((gone && *gone == go));
+
+	// Not from the main menu, nor out of our own opening.
+	model = page;
+	world.apart = true;
+	CHECK(!RowOf(model.Show(world), "goto")->enabled);
+	world.apart = false;
+	world.inWorld = false;
+	CHECK(!RowOf(model.Show(world), "goto")->enabled);
+}
+
+TEST("menu: the second click of a double click on a friend does not take our player to them")
+{
+	Model model;
+	auto  world = Playing();
+	world.now += std::chrono::hours{ 1 };
+	world.role = Role::kFriend;
+	world.welcomed = true;
+	world.others = { { 1, "Host" }, { 3, "Lydia" } };
+	model.Open();
+	(void)Select(model, world, "players");
+	world.now += std::chrono::seconds{ 1 };
+	(void)model.Show(world);
+	world.now += MenuModel::SETTLE;
+	REQUIRE(!model.Click(1, world));
+	REQUIRE(model.At() == Page::kPlayer);
+	REQUIRE(model.Show(world).rows[1].id == "goto");
+	CHECK(!model.Click(1, world));
+	world.now += MenuModel::SETTLE;
+	CHECK(model.Click(1, world));
+}
+
 TEST("menu: the host's Players page removes, bans and unbans; a friend's does not")
 {
 	Model model;
@@ -1324,7 +1376,7 @@ TEST("menu: two changes within half a second, back to the row before, still don'
 	Model model;
 	auto  world = Asked(model);
 	(void)model.Show(world);
-	const std::size_t place = 2;  // No, then Remove, then No
+	const std::size_t place = 3;  // No, then Remove, then No
 	const auto        ms = [](int a_count) { return std::chrono::milliseconds{ a_count }; };
 	world.now += ms(1000);
 	(void)model.Show(world);
@@ -1386,7 +1438,7 @@ TEST("menu: every row of every page is known to end something or not to")
 {
 	// The rows a double click may land on. One that ends something, or sends somebody away, goes in Model::Ends instead.
 	const std::set<std::string> others{ "host", "together", "friends", "address", "room", "bring", "invite", "duelasked", "players", "requests", "chat", "mods",
-		"settings", "about", "close", "rest", "rest_yes", "rest_too", "hours:", "back", "friend:", "again", "say", "report", "player:", "bans", "mute", "duel:yes",
+		"settings", "about", "close", "rest", "rest_yes", "rest_too", "hours:", "back", "friend:", "again", "say", "report", "player:", "bans", "mute", "goto", "duel:yes",
 		"duel:ask", "request:", "letin", "mods:", "mod:", "mod:more", "member:", "start", "ready", "begin", "option:", "type", "set:" };
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
@@ -1426,7 +1478,7 @@ TEST("menu: the second click of a double click removes, bans and ends nothing on
 	world.welcomed = true;
 	world.duels = true;
 	world.now += std::chrono::hours{ 1 };
-	for (std::uint32_t id = 2; id <= 5; ++id) {
+	for (std::uint32_t id = 2; id <= 6; ++id) {
 		world.others.push_back({ .id = id, .name = std::format("Friend {}", id) });
 	}
 	const auto place = [&](Model& a_model, std::string_view a_id) {
@@ -1438,7 +1490,7 @@ TEST("menu: the second click of a double click removes, bans and ends nothing on
 	Model list;
 	(void)Select(list, world, "players");
 	const auto opened = world.now;
-	for (const auto& [name, row] : { std::pair{ "player:4", "kick" }, std::pair{ "player:5", "ban" } }) {
+	for (const auto& [name, row] : { std::pair{ "player:5", "kick" }, std::pair{ "player:6", "ban" } }) {
 		world.now = opened;
 		auto       model = list;
 		const auto at = place(model, name);

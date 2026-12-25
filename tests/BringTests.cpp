@@ -184,10 +184,12 @@ TEST("server: an ask goes to the others with the asker named, not back; an answe
 	CHECK(flood.size() < 20u);
 }
 
-TEST("bring: a friend is refused when loading, dead, down, in combat, mounted, busy, held by a scene, or the place is missing, in that order")
+TEST("bring: a friend is refused when loading, dead, down, in combat, mounted, busy, held by a scene, the place is missing, or it kills them, in that order")
 {
 	BringRules::State state;
 	CHECK(BringRules::Refuse(state) == Answer::kCame);
+	state.tooEarly = true;
+	CHECK(BringRules::Refuse(state) == Answer::kStory);
 	state.placeKnown = false;
 	CHECK(BringRules::Refuse(state) == Answer::kPlace);
 	state.controlsOff = true;
@@ -218,6 +220,44 @@ TEST("bring: a friend is refused when loading, dead, down, in combat, mounted, b
 	}
 	CHECK(BringRules::AnswerOf(BringRules::ANSWERS) == Answer::kPlace);  // a newer version's reason
 	CHECK(BringRules::AnswerOf(5) == Answer::kMounted);
+}
+
+TEST("bring: the Hall of Valor and the ground before its doors kill a player whose story isn't there yet, the rest of Sovngarde does not")
+{
+	using namespace BringRules;
+	const auto at = [](float a_x, float a_y, bool a_done = false) { return Kills(0, SOVNGARDE, a_x, a_y, a_done); };
+	CHECK(Kills(HALL_OF_VALOR, 0, 0.0f, 0.0f, false));
+	CHECK(!Kills(HALL_OF_VALOR, 0, 0.0f, 0.0f, true));
+	// Where the friend stood when our player died there, and the spots the Hall's doors put a player.
+	for (const auto& [x, y] : { std::pair{ 64563.0f, 93543.0f }, std::pair{ 63008.0f, 93536.0f }, std::pair{ 64173.0f, 93526.0f }, std::pair{ 63392.0f, 93568.0f } }) {
+		CHECK(at(x, y));
+		CHECK(!at(x, y, true));
+	}
+	// The edge: the trigger's own corners are well inside, and it ends on three sides.
+	CHECK(at(62725.0f, 93056.0f));
+	CHECK(at(65032.0f, 93564.0f));
+	CHECK(at(64000.0f, 92801.0f));
+	CHECK(!at(64000.0f, 92799.0f));
+	CHECK(at(62470.0f, 93300.0f));
+	CHECK(!at(62468.0f, 93300.0f));
+	CHECK(at(65287.0f, 93300.0f));
+	CHECK(!at(65289.0f, 93300.0f));
+	CHECK(at(64000.0f, 95000.0f));  // the doors
+	// Tsun's side of the bridge, and the same numbers in another world or an interior.
+	CHECK(!at(64000.0f, 85144.0f));
+	CHECK(!Kills(0, TAMRIEL, 64563.0f, 93543.0f, false));
+	CHECK(!Kills(BREEZEHOME, SOVNGARDE, 64563.0f, 93543.0f, false));
+}
+
+TEST("bring: the Hall is open once the stage is done and the trigger is switched off, by the stage alone where the switch isn't found")
+{
+	using BringRules::HallOpen;
+	CHECK(HallOpen(true, false));
+	CHECK(!HallOpen(true, true));  // the stage's script hasn't got to it yet
+	CHECK(!HallOpen(false, true));
+	CHECK(!HallOpen(false, false));
+	CHECK(HallOpen(true, std::nullopt));
+	CHECK(!HallOpen(false, std::nullopt));
 }
 
 TEST("bring: the asker waits 10 s between asks, none before the first, and the seconds left round up")
