@@ -1,5 +1,6 @@
 #include "game/LoadCall.h"
 
+#include "game/CallHook.h"
 #include "game/HookTarget.h"
 
 #include <Windows.h>
@@ -32,8 +33,8 @@ namespace LoadCall
 		if (next) {
 			return true;
 		}
-		const auto   site = REL::RelocationID(34677, 35600).address() + (REL::Module::IsSE() ? SITE_SE : SITE);  // +618970; SE +57D1A0
 		const auto   expected = REL::RelocationID(34869, 35779).address();  // +627680; SE +58A810
+		const auto   site = CallHook::Where(REL::RelocationID(34677, 35600).address(), REL::Module::IsSE() ? SITE_SE : SITE, expected);  // +618970; SE +57D1A0
 		std::uint8_t code[5]{};
 		std::memcpy(code, reinterpret_cast<const void*>(site), sizeof(code));
 		const auto               target = HookTarget::CallTarget(site, code);
