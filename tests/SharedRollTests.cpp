@@ -1346,3 +1346,178 @@ TEST("hook target: an entry another plugin made a jump is read through, near or 
 	CHECK(HookTarget::JumpTarget(SITE, { 0x8B, 0x41, 0x08, 0x44, 0x0F, 0xB7 }, read) == 0);
 	CHECK(HookTarget::JumpTarget(SITE, { 0xFF, 0x15, 0x10, 0, 0, 0 }, read) == 0);  // a call, no jump
 }
+
+// ---- which life ----------------------------------------------------------------------------------------------------
+
+TEST("shared rolls: a life that begins after a death is told once, rolled here or heard, and a body of the one before stays of that one")
+{
+	using Begun = RollRules::Book::Begun;
+	const auto deadIn = [](std::uint32_t a_life) { return RolledAs(GUARD, STRONG, a_life, Protocol::kRollOurWay | Protocol::kRollDead); };
+	// The game whose cell brings it back.
+	auto book = GameIn(SESSION, 24);
+	book.Rolled(GUARD, LIST_NPC, STRONG, 0);
+	CHECK(book.TakeBegun().empty());  // its first life
+	book.Said(deadIn(0));
+	CHECK(book.TakeBegun().empty());
+	CHECK(book.LifeHere(GUARD, true) == 0);
+	book.Rolled(GUARD, LIST_NPC, WEAK, 1);
+	CHECK((book.TakeBegun() == std::vector<Begun>{ { GUARD, 1, true } }));
+	CHECK(book.TakeBegun().empty());
+	CHECK(book.LifeHere(GUARD, false) == 1);
+	CHECK(book.LifeHere(GUARD, true) == 1);  // killed here a moment ago, not said yet
+
+	// A friend's game that has the old body still.
+	auto theirs = GameIn(SESSION, 24);
+	theirs.Rolled(GUARD, LIST_NPC, STRONG, 0);
+	theirs.Said(deadIn(0));
+	CHECK(!theirs.Back(GUARD));
+	theirs.Said(RolledAs(GUARD, WEAK, 1));
+	CHECK((theirs.TakeBegun() == std::vector<Begun>{ { GUARD, 1, false } }));
+	CHECK(theirs.Back(GUARD));
+	CHECK(theirs.Life(GUARD) == 1);
+	CHECK(theirs.LifeHere(GUARD, true) == 0);
+	theirs.Said(deadIn(1));
+	CHECK(theirs.LifeHere(GUARD, true) == 0);  // killed again elsewhere: not what lies here
+	CHECK(!theirs.Back(GUARD));
+
+	// Nothing known since a load: a body is of the life the session has dead, or of the one before the life it lives.
+	auto loaded = GameIn(SESSION, 24);
+	loaded.Said(RolledAs(GUARD, WEAK, 1));
+	CHECK(loaded.LifeHere(GUARD, true) == 0);
+	CHECK(loaded.LifeHere(GUARD, false) == 1);
+	loaded.Said(deadIn(1));
+	CHECK(loaded.LifeHere(GUARD, true) == 1);
+	CHECK(loaded.LifeHere(GUARD + 1, true) == 0);  // one with no roll
+	CHECK(!loaded.Back(GUARD + 1));
+}
+
+TEST("shared rolls: an old body raised to show the session's next life dies as that one, and its cell brings the life after")
+{
+	const auto deadIn = [](std::uint32_t a_life) { return RolledAs(GUARD, STRONG, a_life, Protocol::kRollOurWay | Protocol::kRollDead); };
+	auto       book = GameIn(SESSION, 24);
+	book.Rolled(GUARD, LIST_NPC, STRONG, 0);
+	book.Said(deadIn(0));
+	book.Said(RolledAs(GUARD, WEAK, 1));
+	CHECK(book.Alive(GUARD) == 1);
+	CHECK(book.LifeHere(GUARD, true) == 1);
+	book.Said(deadIn(1));
+	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME, true, true)->life == 2);
+	book.ForgetWorld();
+	CHECK(book.LifeHere(GUARD, true) == 1);
+	// Seen alive while the session has it dead (it is killed for that): no word on what it is.
+	auto other = GameIn(SESSION, 24);
+	other.Rolled(GUARD, LIST_NPC, STRONG, 0);
+	other.Said(deadIn(1));
+	CHECK(other.Alive(GUARD) == 1);
+	CHECK(other.LifeHere(GUARD, true) == 0);
+}
+
+TEST("roll server: the next life of a dead one ends its death in every book: a joiner hears no death, a late one kills nothing, and the old body's runner holds it no more")
+{
+	Fixture                f;
+	const Protocol::NpcKey guard{ GUARD, 0 };
+	REQUIRE(f.Join(1, Fixture::MakeHello("A")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("B")));
+	const auto forget = [&] {
+		REQUIRE(f.fake->Settle());
+		(void)f.fake->Take(1);
+		(void)f.fake->Take(2);
+	};
+	const auto died = [&](PeerId a_from, std::uint32_t a_life) { f.fake->Deliver(a_from, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { .key = guard, .life = a_life } } })); };
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, STRONG) } }, MT::kRolls));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { guard, Protocol::ClaimWhy::kHave } } }));
+	died(1, 0);
+	forget();
+
+	// B's cell brings it back, while A stands by the old body and runs it still.
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, WEAK, 1) } }, MT::kRolls));
+	REQUIRE(f.fake->Settle());
+	for (const PeerId peer : { 1u, 2u }) {
+		const auto owners = Sent<Protocol::NpcOwners>(f, peer, MT::kNpcOwners, Protocol::DecodeNpcOwners);
+		REQUIRE(owners.size() == 1);
+		CHECK((owners[0].owners == std::vector<Protocol::NpcOwner>{ { guard, 0 } }));
+	}
+	// A's death of it comes again, late: of the one before, whoever runs it.
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { guard, Protocol::ClaimWhy::kHave } } }));
+	forget();
+	died(1, 0);
+	REQUIRE(f.fake->Settle());
+	CHECK(f.fake->Take(2).empty());
+
+	REQUIRE(f.Join(3, Fixture::MakeHello("C")));
+	REQUIRE(f.fake->Settle());
+	bool rolled = false;
+	for (const auto& packet : f.fake->Take(3)) {
+		CHECK(Protocol::PeekType(packet) != MT::kNpcDeaths);
+		if (Protocol::PeekType(packet) == MT::kSessionRolls) {
+			rolled = true;
+			CHECK((Protocol::DecodeRolls(packet)->rolls == std::vector<Roll>{ RolledAs(GUARD, WEAK, 1) }));
+		}
+	}
+	CHECK(rolled);
+
+	// It dies in its own turn.
+	forget();
+	died(1, 1);
+	REQUIRE(f.fake->Settle());
+	const auto told = Sent<Protocol::NpcDeaths>(f, 2, MT::kNpcDeaths, Protocol::DecodeNpcDeaths);
+	REQUIRE(told.size() == 1);
+	CHECK((told[0].deaths == std::vector<Protocol::NpcDeath>{ { .key = guard, .life = 1 } }));
+	REQUIRE(f.Join(4, Fixture::MakeHello("D")));
+	REQUIRE(f.fake->Settle());
+	std::size_t deaths = 0;
+	for (const auto& packet : f.fake->Take(4)) {
+		if (Protocol::PeekType(packet) == MT::kNpcDeaths) {
+			deaths += Protocol::DecodeNpcDeaths(packet)->deaths.size();
+		}
+	}
+	CHECK(deaths == 1);
+}
+
+TEST("roll server: a roll that begins no life leaves the dead dead: of the life that ended, or two ahead")
+{
+	Fixture                f;
+	const Protocol::NpcKey guard{ GUARD, 0 };
+	REQUIRE(f.Join(1, Fixture::MakeHello("A")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("B")));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, STRONG) } }, MT::kRolls));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { guard, Protocol::ClaimWhy::kHave } } }));
+	// A life no game has said is the session's own one.
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { .key = guard, .life = 7 } } }));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, WEAK, 0), RolledAs(GUARD, WEAK, 2) } }, MT::kRolls));
+	REQUIRE(f.fake->Settle());
+	REQUIRE(f.Join(3, Fixture::MakeHello("C")));
+	REQUIRE(f.fake->Settle());
+	const auto told = Sent<Protocol::NpcDeaths>(f, 3, MT::kNpcDeaths, Protocol::DecodeNpcDeaths);
+	REQUIRE(told.size() == 1);
+	CHECK((told[0].deaths == std::vector<Protocol::NpcDeath>{ { .key = guard, .life = 0 } }));
+}
+
+TEST("roll server: where the last life's body lay is no word of the next one's body")
+{
+	const Protocol::NpcKey guard{ GUARD, 0 };
+	Protocol::Body         body{ .key = guard, .kind = Protocol::BodyKind::kRest, .cell = 0x3C, .x = 1, .y = 2, .z = 3 };
+	body.bones = { { .name = 7, .x = 1, .y = 2, .z = 3 } };
+	const auto kept = [&](bool a_cameBack) {
+		Fixture f;
+		REQUIRE(f.Join(1, Fixture::MakeHello("A")));
+		f.fake->Deliver(1, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, STRONG) } }, MT::kRolls));
+		f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { guard, Protocol::ClaimWhy::kHave } } }));
+		f.fake->Deliver(1, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { .key = guard } } }));
+		f.fake->Deliver(1, Protocol::Encode(Protocol::Bodies{ .bodies = { body } }));
+		if (a_cameBack) {
+			f.fake->Deliver(1, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, WEAK, 1) } }, MT::kRolls));
+			f.fake->Deliver(1, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { .key = guard, .life = 1 } } }));
+		}
+		REQUIRE(f.fake->Settle());
+		REQUIRE(f.Join(2, Fixture::MakeHello("B")));
+		REQUIRE(f.fake->Settle());
+		std::size_t bodies = 0;
+		for (const auto& packet : f.fake->Take(2)) {
+			bodies += Protocol::PeekType(packet) == MT::kBodies ? Protocol::DecodeBodies(packet)->bodies.size() : 0;
+		}
+		return bodies;
+	};
+	CHECK(kept(false) == 1);
+	CHECK(kept(true) == 0);
+}

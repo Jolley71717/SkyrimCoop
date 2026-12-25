@@ -752,6 +752,13 @@ namespace Bodies
 		}
 	}
 
+	void NextLife(const Protocol::NpcKey& a_key)
+	{
+		waiting.Forget(a_key);
+		down.erase(a_key);
+		inView.erase(a_key);
+	}
+
 	void Clear()
 	{
 		active = false;

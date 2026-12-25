@@ -28,6 +28,8 @@ namespace Bodies
 	// out; the runners' put on their copies.
 	void Frame(const SendFn& a_send);
 	void Heard(const Protocol::Bodies& a_msg);
+	// A levelled NPC is in its next life (NpcSync::NextLives): what was heard of its last body is not the next one's.
+	void NextLife(const Protocol::NpcKey& a_key);
 	// The session ended: nothing is known.
 	void Clear();
 	// A load or a new game takes the world: no body of the old one is watched (the session's are sent again on the

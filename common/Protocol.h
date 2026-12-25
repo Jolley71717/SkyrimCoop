@@ -263,7 +263,9 @@ namespace Protocol
 	//    whose each is (kFollowerOwners); a follower's death says so (kDeathFollower), so nothing their body holds is shared.
 	// 49: a player whose world stands still (kStatusInMenu: a menu that pauses the game): their name says so, and no NPC is
 	//    let go of for them (docs/DESIGN.md, "NPCs").
-	inline constexpr std::uint16_t VERSION = 49;
+	// 50: a death and a move of loot say the life they are of (NpcDeath::life, LootEntry::life): a levelled NPC its cell brought back
+	//    is another than the one that died (docs/DESIGN.md, "Shared enemy rolls").
+	inline constexpr std::uint16_t VERSION = 50;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -1565,6 +1567,10 @@ namespace Protocol
 		std::uint32_t stolenFrom = 0;
 		std::uint8_t  kind = kTake;
 		std::uint8_t  answer = kBusy;  // kLootAnswer only
+		// Which life of a levelled NPC the holder was in the game that made the move (Roll::life; 0 for any other holder;
+		// protocol 50): what was taken from its body is not taken from the next one's. ANY_LIFE: not known (read from a save).
+		std::uint32_t life = 0;
+		static constexpr std::uint32_t ANY_LIFE = 0xFFFFFFFF;
 
 		bool operator==(const LootEntry&) const = default;
 	};
@@ -2167,6 +2173,7 @@ namespace Protocol
 		NpcKey        key;
 		std::uint32_t killer = 0;
 		std::uint8_t  flags = 0;  // NpcDeathFlags
+		std::uint32_t life = 0;   // a levelled NPC's: the life that ended (Roll::life), as its runner's game had it (protocol 50)
 		bool operator==(const NpcDeath&) const = default;
 	};
 
@@ -4943,9 +4950,9 @@ namespace Protocol
 		return msg;
 	}
 
-	// kLoot: a count (1 to MAX_LOOT_BATCH), then each move: tag, holderId, itemId, count, spawner, stolenFrom, kind. kRemoteLoot: the ask it
+	// kLoot: a count (1 to MAX_LOOT_BATCH), then each move: tag, holderId, itemId, count, spawner, stolenFrom, life, kind. kRemoteLoot: the ask it
 	// answers (0: none, moves passed on as they came), the count, then each: number, playerId, tag, holderId, itemId,
-	// count, kind. kLootAnswer: the count, then each move as kLoot has it and its answer. None for an empty batch, a kind not known, an answer past ANSWER_MAX, a take or
+	// count, spawner, stolenFrom, life, kind. kLootAnswer: the count, then each move as kLoot has it and its answer. None for an empty batch, a kind not known, an answer past ANSWER_MAX, a take or
 	// put of a count out of 1 to MAX_LOOT_COUNT (or of no item, in kRemoteLoot), an emptied marker that names an item,
 	// or a kRemoteLoot move with no number. Encode writes at most MAX_LOOT_BATCH moves (LootBatches splits).
 	inline std::vector<std::uint8_t> Encode(const LootBatch& a_msg, MessageType a_type)
@@ -4968,6 +4975,7 @@ namespace Protocol
 			w.U32(e.count);
 			w.U32(e.spawner);
 			w.U32(e.stolenFrom);
+			w.U32(e.life);
 			w.U8(e.kind);
 			if (a_type == MessageType::kLootAnswer) {
 				w.U8(e.answer);
@@ -5033,6 +5041,7 @@ namespace Protocol
 			e.count = r.U32();
 			e.spawner = r.U32();
 			e.stolenFrom = r.U32();
+			e.life = r.U32();
 			e.kind = r.U8();
 			if (type == MessageType::kLootAnswer) {
 				e.answer = r.U8();
@@ -5894,6 +5903,7 @@ namespace Protocol
 			WriteKey(w, a_msg.deaths[i].key);
 			w.U32(a_msg.deaths[i].killer);
 			w.U8(a_msg.deaths[i].flags);
+			w.U32(a_msg.deaths[i].life);
 		}
 		return w.Data();
 	}
@@ -5917,6 +5927,7 @@ namespace Protocol
 			death.key = ReadKey(r);
 			death.killer = r.U32();
 			death.flags = r.U8();
+			death.life = r.U32();
 			if (r.Ok() && (death.key.id == 0 || (death.flags & ~kDeathAllFlags) != 0)) {
 				return std::nullopt;
 			}
@@ -8575,7 +8586,7 @@ namespace Protocol
 	inline constexpr std::size_t MAX_NPC_REACTIONS_SIZE = 1 + 4 + 1 + MAX_NPC_REACTIONS * (KEY_BYTES + 1 + MAX_EVENT_NAME + 3);
 	static_assert(MAX_NPC_REACTIONS_SIZE <= 1200, "a batch of reactions stays about one datagram");
 	inline constexpr std::size_t MAX_NPC_HEALTHS_SIZE = 1 + 4 + 2 + MAX_NPCS * (KEY_BYTES + 4);
-	inline constexpr std::size_t MAX_NPC_DEATHS_SIZE = 1 + 4 + 1 + 2 + MAX_NPCS * (KEY_BYTES + 4 + 1);
+	inline constexpr std::size_t MAX_NPC_DEATHS_SIZE = 1 + 4 + 1 + 2 + MAX_NPCS * (KEY_BYTES + 4 + 1 + 4);
 	static_assert(MAX_NPC_HEALTHS_SIZE <= MAX_MESSAGE_SIZE && MAX_NPC_DEATHS_SIZE <= MAX_MESSAGE_SIZE);
 	static_assert(MAX_NPC_HITS <= 0xFF && MAX_NPC_HEALTHS <= MAX_NPCS);
 

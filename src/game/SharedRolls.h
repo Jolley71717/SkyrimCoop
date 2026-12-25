@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/RollRules.h"
 
 #include <cstdint>
 #include <functional>
@@ -38,6 +39,15 @@ namespace SharedRolls
 	void Rolls(const Protocol::Rolls& a_msg);
 	using Send = std::function<void(std::vector<std::uint8_t>)>;
 	void Frame(const Send& a_send);
+
+	// Which life of a levelled NPC (RollRules::Book, "which life"; main thread). TakeBegun: those that came back with their cell, here
+	// or in a friend's game, since it was last asked. AliveHere: it is seen alive here; the life it is in. LifeHere: of what stands
+	// or lies here. Back: the session has it alive in a life after a death.
+	[[nodiscard]] std::vector<RollRules::Book::Begun> TakeBegun();
+	std::uint32_t                                     AliveHere(std::uint32_t a_ref);
+	[[nodiscard]] std::uint32_t                       LifeHere(std::uint32_t a_ref, bool a_dead);
+	[[nodiscard]] std::uint32_t                       SessionLife(std::uint32_t a_ref);
+	[[nodiscard]] bool                                Back(std::uint32_t a_ref);
 
 	// Once a frame, in a session or not (main thread): where our player is, and who on the list has come to follow it.
 	void Tend();

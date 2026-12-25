@@ -4,6 +4,7 @@
 #include "Protocol.h"
 #include "SharedRoll.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <map>
@@ -12,6 +13,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 // How this game rolls a levelled NPC in a session, and what it puts back after one (docs/DESIGN.md, "Shared enemy
@@ -74,6 +76,8 @@ namespace RollRules
 			zones.clear();
 			rolls.clear();
 			lived.clear();
+			aliveIn.clear();
+			begun.clear();
 			// touched stays: it is this world's, whatever session comes next
 		}
 
@@ -99,6 +103,9 @@ namespace RollRules
 				return false;
 			}
 			const bool other = Lived(a_roll.ref, a_roll.life) && lived[a_roll.ref].pick != a_roll.pick && was->second.pick != a_roll.pick;
+			if (was->second.life < a_roll.life) {
+				Begins({ a_roll.ref, a_roll.life, false });
+			}
 			was->second = a_roll;
 			return other;
 		}
@@ -121,7 +128,7 @@ namespace RollRules
 			if (const auto said = rolls.find(a_ref); said != rolls.end()) {
 				plan.life = said->second.life;
 				plan.pick = said->second.pick;
-				if (a_met && (said->second.flags & Protocol::kRollDead) != 0 && (Lived(a_ref, plan.life) || (a_dead && !lived.contains(a_ref)))) {
+				if (a_met && (said->second.flags & Protocol::kRollDead) != 0 && (Lived(a_ref, plan.life) || AliveIn(a_ref, plan.life) || (a_dead && !lived.contains(a_ref)))) {
 					// It was met and died, and its cell brings it back: another life. One killed before a load may not be in memory as
 					// the load ends (Dead, Stands), so nothing is known of its life here: that it lies dead here says it.
 					++plan.life;
@@ -149,7 +156,11 @@ namespace RollRules
 				return;
 			}
 			lived[a_ref] = { a_life, a_pick };
+			aliveIn.erase(a_ref);
 			touched.erase(a_ref);  // it has its first things now
+			if (a_life != 0) {
+				Begins({ a_ref, a_life, true });
+			}
 			if (const auto said = rolls.find(a_ref); said == rolls.end()) {
 				if (rolls.size() < MAX_KEPT) {
 					rolls.emplace(a_ref, Protocol::Roll{ .ref = a_ref, .original = a_original, .pick = a_pick, .life = a_life });
@@ -244,7 +255,73 @@ namespace RollRules
 		}
 
 		// Another world is loaded: what this game rolled in the one before stands nowhere.
-		void ForgetWorld() { lived.clear(); }
+		void ForgetWorld()
+		{
+			lived.clear();
+			aliveIn.clear();
+		}
+
+		// ---- which life ----
+		// A levelled NPC that dies and is brought back by its cell is another one: a death, and what was taken from its body, are of
+		// one life of it. The session is in the latest any game rolled; a game whose cell has not come back yet still has the body of
+		// one before.
+
+		// One that a_life began for: rolled by this game as its cell brought it back (a_here: it stands here so, with its first
+		// things), or heard of (what lies here, if anything, is of a life before).
+		struct Begun
+		{
+			std::uint32_t ref = 0;
+			std::uint32_t life = 0;
+			bool          here = false;
+			bool operator==(const Begun&) const = default;
+		};
+		[[nodiscard]] std::vector<Begun> TakeBegun() { return std::exchange(begun, {}); }
+
+		// The life the session has it in; 0 for one with no roll.
+		[[nodiscard]] std::uint32_t Life(std::uint32_t a_ref) const
+		{
+			const auto said = rolls.find(a_ref);
+			return said != rolls.end() ? said->second.life : 0;
+		}
+
+		// The session has it back from the dead, and not dead again: a body of it here is of a life before.
+		[[nodiscard]] bool Back(std::uint32_t a_ref) const
+		{
+			const auto said = rolls.find(a_ref);
+			return said != rolls.end() && said->second.life != 0 && (said->second.flags & Protocol::kRollDead) == 0;
+		}
+
+		// Whether the life of what stands or lies here is known: rolled by this game, or looked at since the load.
+		[[nodiscard]] bool KnowsHere(std::uint32_t a_ref) const { return lived.contains(a_ref); }
+
+		// It is seen alive here: whatever it was rolled as, it is the session's NPC, in the life the session has it in (a body of a life
+		// before that was raised to show the one that lives in its runner's game, too). That life.
+		std::uint32_t Alive(std::uint32_t a_ref)
+		{
+			const auto life = Life(a_ref);
+			if (Back(a_ref) && !Lived(a_ref, life) && (aliveIn.contains(a_ref) || aliveIn.size() < MAX_KEPT)) {
+				aliveIn[a_ref] = life;
+			}
+			return life;
+		}
+
+		// The life of what stands or lies here.
+		[[nodiscard]] std::uint32_t LifeHere(std::uint32_t a_ref, bool a_dead) const
+		{
+			const auto life = Life(a_ref);
+			if (!a_dead || life == 0) {
+				return life;
+			}
+			std::optional<std::uint32_t> here;
+			if (const auto was = lived.find(a_ref); was != lived.end()) {
+				here = was->second.life;
+			}
+			if (const auto was = aliveIn.find(a_ref); was != aliveIn.end()) {
+				here = (std::max)(here.value_or(0), was->second);
+			}
+			// Nothing known of it since the load: the body of the life the session has it dead in, or one from before the life it lives.
+			return here.value_or(Back(a_ref) ? life - 1 : life);
+		}
 
 		// The dead ones the session told of: after a load, those the loaded world holds stand here (Stands).
 		[[nodiscard]] std::vector<std::uint32_t> Dead() const
@@ -260,6 +337,19 @@ namespace RollRules
 
 	private:
 		static constexpr std::size_t MAX_KEPT = 32768;
+
+		void Begins(const Begun& a_one)
+		{
+			if (begun.size() < MAX_KEPT) {
+				begun.push_back(a_one);
+			}
+		}
+
+		[[nodiscard]] bool AliveIn(std::uint32_t a_ref, std::uint32_t a_life) const
+		{
+			const auto was = aliveIn.find(a_ref);
+			return was != aliveIn.end() && was->second == a_life;
+		}
 
 		[[nodiscard]] bool Lived(std::uint32_t a_ref, std::uint32_t a_life) const
 		{
@@ -279,6 +369,8 @@ namespace RollRules
 		std::unordered_map<std::uint32_t, std::uint16_t>  zones;
 		std::unordered_map<std::uint32_t, Protocol::Roll> rolls;
 		std::unordered_map<std::uint32_t, Here>           lived;  // the last life of each this game rolled, and as what it stands
+		std::unordered_map<std::uint32_t, std::uint32_t>  aliveIn;  // a later life each was seen alive in here, not rolled here
+		std::vector<Begun>                                begun;    // not taken yet (TakeBegun)
 		std::unordered_set<std::uint32_t>                 touched;
 		bool                                              allTouched = false;  // the list lacks some: each NPC counts as one
 	};

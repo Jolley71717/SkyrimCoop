@@ -718,7 +718,8 @@ void Server::Run()
 	// again. A book kept by NPC keys is cleared here. The ends of its ride, its sit and its other race are the caller's to
 	// send, after its word of who runs what: the games keep a race by key too, and the next one under the key says none.
 	// (Let go of, it only unloaded there: what is kept of it stays.)
-	const auto endNpc = [&](const Protocol::NpcKey& a_key, std::vector<Protocol::Ride>& a_ridesEnded, std::vector<Protocol::Sit>& a_sitsEnded, std::vector<Protocol::NpcKey>& a_racesEnded) {
+	// Everything but its loot and what made it: a levelled NPC in its next life is another too (nextLives).
+	const auto endLife = [&](const Protocol::NpcKey& a_key, std::vector<Protocol::Ride>& a_ridesEnded, std::vector<Protocol::Sit>& a_sitsEnded, std::vector<Protocol::NpcKey>& a_racesEnded) {
 		npcGear.erase(a_key);
 		if (npcRaces.erase(a_key) != 0) {
 			a_racesEnded.push_back(a_key);
@@ -727,17 +728,52 @@ void Server::Run()
 		fates.Gone(a_key);
 		minds.Gone(a_key);
 		dragons.Gone(a_key);
-		made.Erase(a_key);
 		bodies.Forget(a_key);
-		loot.Ended(a_key);
 		endChange(a_key);  // something else in its place: not so of the next one
 		std::ranges::move(rides.Gone(a_key), std::back_inserter(a_ridesEnded));
 		std::ranges::move(sits.Gone(a_key), std::back_inserter(a_sitsEnded));
+	};
+	const auto endNpc = [&](const Protocol::NpcKey& a_key, std::vector<Protocol::Ride>& a_ridesEnded, std::vector<Protocol::Sit>& a_sitsEnded, std::vector<Protocol::NpcKey>& a_racesEnded) {
+		endLife(a_key, a_ridesEnded, a_sitsEnded, a_racesEnded);
+		made.Erase(a_key);
+		loot.Ended(a_key);
 	};
 	const auto sendRacesEnded = [&](const std::vector<Protocol::NpcKey>& a_npcs) {
 		for (const auto& npc : a_npcs) {
 			broadcast(Protocol::Encode(Protocol::NpcRace{ .key = npc, .race = 0 }), true, nullptr);
 		}
+	};
+	// Levelled NPCs whose cell brought them back in a_player's game, after their rolls went out: those the session had dead of
+	// a life before live again, and nothing kept of the dead one is the new one's. A game that still ran the old body runs it no
+	// more (it would hold the living one still), so the next claim takes it. The moves of loot stay in the log: each says its life.
+	const auto nextLives = [&](std::uint32_t a_player, const std::vector<Protocol::Roll>& a_rolls, Clock::time_point a_now) {
+		std::vector<Protocol::Ride>   ridesEnded;
+		std::vector<Protocol::Sit>    sitsEnded;
+		std::vector<Protocol::NpcKey> racesEnded;
+		Protocol::NpcOwners           free;
+		std::size_t                   back = 0;
+		for (const auto& roll : a_rolls) {
+			const Protocol::NpcKey key{ roll.ref, 0 };
+			if (!fates.NextLife(key, roll.life)) {
+				continue;
+			}
+			++back;
+			endLife(key, ridesEnded, sitsEnded, racesEnded);
+			const auto owner = npcs.Owner(key);
+			if (owner != 0 && owner != a_player && npcs.Claim(owner, { key, Protocol::ClaimWhy::kRelease }, a_now) == NpcBook::Outcome::kReleased) {
+				free.owners.push_back({ key, 0 });
+			}
+		}
+		if (back == 0) {
+			return;
+		}
+		log(std::format("server: {} levelled NPC(s) the session had dead came back with their cell in player {}'s game: they live", back, a_player));
+		if (!free.owners.empty()) {
+			broadcast(Protocol::Encode(free), true, nullptr);
+		}
+		sendRides(nullptr, nullptr, std::move(ridesEnded), false);
+		sendSits(nullptr, nullptr, std::move(sitsEnded), false);
+		sendRacesEnded(racesEnded);
 	};
 	// The same for loose objects' rests (as many as one message holds: Protocol::ObjectRestsFit, by count and parts);
 	// sender 0 is the session's word.
@@ -3093,13 +3129,18 @@ void Server::Run()
 			if (auto msg = Protocol::DecodeNpcDeaths(a_data); msg && !msg->full) {
 				const auto                  now = Clock::now();
 				Protocol::NpcDeaths         late;
+				const auto                  lifeOf = [&](const Protocol::NpcKey& a_npc) {
+					const auto* roll = a_npc.IsSpawn() ? nullptr : rolls.Of(a_npc.id);
+					return roll ? roll->life : 0u;
+				};
 				std::vector<Protocol::Roll> over;  // levelled ones: their rolls marked dead, so their next is another life
 				for (auto& death : msg->deaths) {
 					const bool follower = !death.key.IsSpawn() && followers.Owner(death.key.id) != 0;
 					death.flags = static_cast<std::uint8_t>((death.flags & ~Protocol::kDeathFollower) | (follower ? Protocol::kDeathFollower : 0));
+					death.life = (std::min)(death.life, lifeOf(death.key));  // no life the session has not heard begin
 				}
 				std::erase_if(msg->deaths, [&](const Protocol::NpcDeath& a_death) {
-					const auto taken = fates.Died(a_peer.playerId, npcs.Owner(a_death.key), a_death, now);
+					const auto taken = fates.Died(a_peer.playerId, npcs.Owner(a_death.key), a_death, now, lifeOf(a_death.key));
 					if (taken == NpcFates::Death::kLate) {
 						late.deaths.push_back(a_death);
 					}
@@ -3107,6 +3148,9 @@ void Server::Run()
 						if (const auto roll = a_death.key.IsSpawn() ? std::nullopt : rolls.Died(a_death.key.id)) {
 							over.push_back(*roll);
 						}
+					}
+					if (taken == NpcFates::Death::kOld) {
+						return true;  // the one that lives now keeps what is its own
 					}
 					if (taken != NpcFates::Death::kRefused && a_death.key.IsSpawn()) {
 						made.Erase(a_death.key);  // a dead one is no twin of a later one made of the same
@@ -3224,6 +3268,7 @@ void Server::Run()
 				for (const auto& packet : Protocol::RollBatches(fresh, MT::kSessionRolls)) {
 					broadcast(packet, true, &a_key);
 				}
+				nextLives(a_peer.playerId, fresh, now);
 				if (others != 0) {
 					log(std::format("server: {} levelled NPC(s) of player {} rolled otherwise than the session has them: told", others, a_peer.playerId));
 				}

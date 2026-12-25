@@ -454,6 +454,7 @@ int main(int argc, char* argv[])
 	std::size_t                      nextAction = 0;
 	bool                             sneaking = false, sprinting = false, drawn = false, swimming = false, under = false;
 	std::optional<float>             facing;  // face: the heading it keeps (radians); none: the way it goes
+	std::map<std::uint32_t, std::uint32_t> lives;       // which life each levelled NPC is in, by the session's rolls (kSessionRolls)
 	std::map<std::uint32_t, std::string> heardLines;    // each NPC's lines heard, their texts' hashes
 	std::map<std::uint32_t, int>         chatsHeard;    // each player's chat lines so far
 	std::uint32_t                    heardWeather = 0;  // the session's weather last heard
@@ -937,7 +938,7 @@ int main(int argc, char* argv[])
 					spawns.erase(who.id);  // a body: no more states of it
 				}
 				kept.erase(a_action.ref);
-				Net::Send(peer, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { who, a_action.on ? a_action.item : playerId, 0 } } }), true);
+				Net::Send(peer, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { who, a_action.on ? a_action.item : playerId, 0, who.IsSpawn() ? 0 : lives[who.id] } } }), true);
 			}
 			break;
 		case V::kLayAs:
@@ -1722,7 +1723,7 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kNpcDeaths:
 						if (const auto msg = Protocol::DecodeNpcDeaths(data)) {
 							for (const auto& death : msg->deaths) {
-								std::cout << std::format("npc {:08X} died killer {}", death.key.id, death.killer) << std::endl;
+								std::cout << std::format("npc {:08X} died killer {}{}", death.key.id, death.killer, death.life != 0 ? std::format(" life {}", death.life) : "") << std::endl;
 							}
 						}
 						break;
@@ -1990,6 +1991,7 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kSessionRolls:
 						if (const auto msg = Protocol::DecodeRolls(data)) {
 							for (const auto& roll : msg->rolls) {
+								lives[roll.ref] = roll.life;
 								std::cout << std::format("roll {:08X} base {:08X} pick {:08X} life {}{}", roll.ref, roll.original, roll.pick, roll.life,
 											 (roll.flags & Protocol::kRollDead) != 0 ? " dead" : "")
 										  << std::endl;

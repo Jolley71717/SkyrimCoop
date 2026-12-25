@@ -44,6 +44,7 @@ namespace NpcFates
 		kLate,     // the session's first word of it, from the game that ran it a moment ago: everyone is told, that game too
 		kKnown,    // dead already: dropped
 		kRefused,  // from a game that does not run it (and did not a moment ago): dropped
+		kOld,      // of a life that is over: its cell has brought it back since (a levelled one's next roll): dropped
 	};
 
 	enum class Health
@@ -92,10 +93,14 @@ namespace NpcFates
 			return revived ? Health::kRevived : Health::kTaken;
 		}
 
-		Death Died(std::uint32_t a_sender, std::uint32_t a_runner, const Protocol::NpcDeath& a_death, Clock::time_point a_now)
+		// a_life: the life a levelled one is in, as the session has it (RollBook; 0 for any other).
+		Death Died(std::uint32_t a_sender, std::uint32_t a_runner, const Protocol::NpcDeath& a_death, Clock::time_point a_now, std::uint32_t a_life = 0)
 		{
 			if (a_sender == 0) {
 				return Death::kRefused;
+			}
+			if (a_death.life < a_life) {
+				return Death::kOld;
 			}
 			bool late = false;
 			if (a_sender != a_runner) {
@@ -141,6 +146,18 @@ namespace NpcFates
 			dead.erase(a_key);
 			lastRunner.erase(a_key);
 			unsaid.erase(a_key);
+		}
+
+		// Its cell brought a levelled one back in a game, in the life a_life: a death of a life before is over. False: the
+		// session does not have it dead of one (it lives, or the death is of that life already): nothing changed.
+		bool NextLife(const Protocol::NpcKey& a_key, std::uint32_t a_life)
+		{
+			const auto was = dead.find(a_key);
+			if (was == dead.end() || was->second.death.life >= a_life) {
+				return false;
+			}
+			Gone(a_key);
+			return true;
 		}
 
 		// A player left: their spawns are gone with them, dead or hurt.

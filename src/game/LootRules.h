@@ -416,6 +416,18 @@ namespace LootRules
 		return { item == Scope::kShared ? Verdict::kMake : Verdict::kSkip, item };
 	}
 
+	// A move at a levelled NPC is of one life of it (LootEntry::life), and what lies or stands here is of a_here
+	// (SharedRolls::LifeHere): its cell may have brought it back in one game and not in another. Of the same life, Judge says. One
+	// of a life before is no word on the next one's things: never made here. One of a later life waits for that one: the body here
+	// keeps what it has until its own cell comes back.
+	[[nodiscard]] constexpr std::optional<Verdict> OfAnotherLife(std::uint32_t a_move, std::uint32_t a_here)
+	{
+		if (a_move == a_here || a_move == LootEntry::ANY_LIFE) {
+			return std::nullopt;
+		}
+		return a_move < a_here ? Verdict::kSkip : Verdict::kWait;
+	}
+
 	// Whether what a holder holds here now says what it holds for the session (Ledger::CatchUp counts by it): not while its
 	// place is not loaded, and not an actor alive here, whose death adds to what it carries. Moves at both wait. But what goes
 	// out of a living person's pockets or into them (a_pocket) is made while they live, out of what they have now.
@@ -672,16 +684,16 @@ namespace LootRules
 
 		// How much more of an item our moves undone, and not told yet, had taken from a holder than put there: it holds that
 		// again here, which a friend who emptied it did not know.
-		[[nodiscard]] std::uint32_t TakesUndone(std::uint32_t a_holder, std::uint32_t a_spawner, std::uint32_t a_item) const
+		[[nodiscard]] std::uint32_t TakesUndone(std::uint32_t a_holder, std::uint32_t a_spawner, std::uint32_t a_item, std::uint32_t a_life = 0) const
 		{
-			const auto it = undone.find({ a_spawner, a_holder, a_item });
+			const auto it = undone.find({ a_spawner, a_holder, a_item, Life(a_life) });
 			return it != undone.end() && it->second.Count() < 0 ? Most(-it->second.Count()) : 0;
 		}
 		// ... of any item.
-		[[nodiscard]] bool TakesUndone(std::uint32_t a_holder, std::uint32_t a_spawner) const
+		[[nodiscard]] bool AnyTakesUndone(std::uint32_t a_holder, std::uint32_t a_spawner, std::uint32_t a_life = 0) const
 		{
 			return std::ranges::any_of(undone, [&](const auto& a_one) {
-				return std::get<0>(a_one.first) == a_spawner && std::get<1>(a_one.first) == a_holder && a_one.second.Count() < 0;
+				return std::get<0>(a_one.first) == a_spawner && std::get<1>(a_one.first) == a_holder && std::get<3>(a_one.first) == Life(a_life) && a_one.second.Count() < 0;
 			});
 		}
 
@@ -699,7 +711,7 @@ namespace LootRules
 					const auto kind = puts ? (sum.pocket ? LootEntry::kPlant : LootEntry::kPut) : (sum.pocket ? LootEntry::kPick : LootEntry::kTake);
 					for (const auto& [from, n] : sum.of) {
 						for (auto left = puts ? -n : n; left > 0; left -= Protocol::MAX_LOOT_COUNT) {
-							moves.push_back({ .holderId = std::get<1>(key), .itemId = std::get<2>(key), .count = Most(left), .spawner = std::get<0>(key), .stolenFrom = from, .kind = kind });
+							moves.push_back({ .holderId = std::get<1>(key), .itemId = std::get<2>(key), .count = Most(left), .spawner = std::get<0>(key), .stolenFrom = from, .kind = kind, .life = std::get<3>(key) });
 						}
 					}
 				}
@@ -876,9 +888,10 @@ namespace LootRules
 				}
 			}
 		};
-		using Key = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>;  // spawner, holder, item
+		using Key = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>;  // spawner, holder, item, the holder's life
 
-		static Key KeyOf(const LootEntry& a_move) { return { a_move.spawner, a_move.holderId, a_move.itemId }; }
+		static std::uint32_t Life(std::uint32_t a_life) { return a_life == LootEntry::ANY_LIFE ? 0 : a_life; }
+		static Key KeyOf(const LootEntry& a_move) { return { a_move.spawner, a_move.holderId, a_move.itemId, Life(a_move.life) }; }
 
 		static std::uint32_t Most(std::int64_t a_count) { return static_cast<std::uint32_t>((std::min<std::int64_t>)(a_count, Protocol::MAX_LOOT_COUNT)); }
 

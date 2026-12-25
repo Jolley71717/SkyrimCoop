@@ -50,6 +50,8 @@ namespace LootSync
 
 	// A friend's spawn is gone from its world (NpcSync heard it; its copyLock not held): the moves at its body are forgotten.
 	void SpawnGone(const Protocol::NpcKey& a_spawn);
+	// Its cell brought a levelled NPC back in this game, with its first things: what was noted of its last body is over.
+	void NextLife(std::uint32_t a_ref);
 	void Answered(const Protocol::LootBatch& a_batch);
 
 	// A save was loaded (its co-save read first) or a new game started: the world's ledger is the save's (none for a new

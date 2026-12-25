@@ -1326,6 +1326,7 @@ namespace Session
 			case Protocol::MessageType::kSessionRolls:
 				if (const auto msg = Protocol::DecodeRolls(a_data); msg && welcomed) {
 					SharedRolls::Rolls(*msg);
+					NpcSync::NextLives();  // before any word that follows is read as the old one's
 				}
 				break;
 			case Protocol::MessageType::kDowned:

@@ -9,6 +9,7 @@
 #include "game/Crime.h"
 #include "game/CopyHealth.h"
 #include "game/Allies.h"
+#include "game/Bodies.h"
 #include "game/Damage.h"
 #include "game/EntryHook.h"
 #include "game/Followers.h"
@@ -31,6 +32,7 @@
 #include "game/QuestFlags.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
+#include "game/SharedRolls.h"
 #include "game/SpaceRules.h"
 #include "game/SpellRules.h"
 #include "game/StandInPeace.h"
@@ -97,6 +99,7 @@ namespace NpcSync
 			// Its health and death, while we run it (CopyHealth::Reporter; deathSent: its death went out).
 			CopyHealth::Reporter             reporter;
 			bool                             deathSent = false;
+			std::optional<std::uint32_t>     life;  // a levelled one's, as it was last seen alive here (its death is of that one)
 			std::uint32_t                    lastHitter = 0;  // the friend whose hit we applied last, and when
 			Clock::time_point                lastHitAt{};
 			std::optional<Clock::time_point> killMoveAt;  // last seen in a kill move
@@ -279,6 +282,7 @@ namespace NpcSync
 			// they loaded for the session's word; copies set to a share.
 			std::uint64_t ownBlowsSaid = 0;  // our player's blows on NPCs we run, said as our own applied answers
 			std::uint64_t hitsIn = 0, hitsApplied = 0, healthsSent = 0, healthsIn = 0, deathsSent = 0, deathsIn = 0, killsOnLoad = 0, healthSets = 0;
+			std::uint64_t nextLives = 0;      // the session's dead their cell brought back, here or in a friend's game (NextLives)
 			std::uint64_t sessionRaises = 0;  // the session's dead raised on purpose here (CopyHealth::Raises)
 			// Spells (SpellRules.h): a copy's voice readied as its runner's, or not known here; magicka given back to copies
 			// (times); actors a stand-in or another game's NPC's copy made here, ended by their effect's dispel or taken out.
@@ -1886,6 +1890,7 @@ namespace NpcSync
 					if (!actor->IsDead()) {
 						const auto owner = owners.find(key);
 						npc.aliveUnrun = owner == owners.end() || owner->second == ourId;
+						npc.life = key.IsSpawn() ? 0 : SharedRolls::AliveHere(id);
 					}
 				}
 			}
@@ -3468,7 +3473,8 @@ namespace NpcSync
 						const bool killMove = npc.killMoveAt && a_now - *npc.killMoveAt <= 3s;
 						const bool follower = !key.IsSpawn() && Followers::IsFollower(key.id);
 						const Protocol::NpcDeath death{ .key = key, .killer = KillerOf(actor.get(), npc, a_now),
-							.flags = static_cast<std::uint8_t>((killMove ? Protocol::kDeathKillMove : 0) | (follower ? Protocol::kDeathFollower : 0)) };
+							.flags = static_cast<std::uint8_t>((killMove ? Protocol::kDeathKillMove : 0) | (follower ? Protocol::kDeathFollower : 0)),
+							.life = key.IsSpawn() ? 0 : npc.life ? *npc.life : SharedRolls::LifeHere(key.id, true) };
 						deaths.deaths.push_back(death);
 						sessionDead[key] = death;
 						ourDeaths.insert(key);
@@ -3804,6 +3810,7 @@ namespace NpcSync
 		if (!active) {
 			return;
 		}
+		NextLives();  // those this game rolled: before anything is done with one the session had dead
 		const auto now = Clock::now();
 		const auto here = LocalPlayer::Read();
 		if (!here) {
@@ -4293,8 +4300,9 @@ namespace NpcSync
 			auto& copy = health[npc.key];
 			copy.Word(npc.share);
 			// It lives: the session has it dead no more (its runner raised it, or a game that raised it runs it now). A body
-			// here is raised for it, the host's included (CopyHealth::Copy::SessionRaised).
-			if (sessionDead.contains(npc.key)) {
+			// here is raised for it, the host's included (CopyHealth::Copy::SessionRaised). So is one of a life before the one its
+			// cell brought back in its runner's game: no kill of the host's save's.
+			if (sessionDead.contains(npc.key) || (!npc.key.IsSpawn() && SharedRolls::Back(npc.key.id))) {
 				copy.SessionRaised();
 			}
 			sessionDead.erase(npc.key);
@@ -4309,8 +4317,8 @@ namespace NpcSync
 		}
 		for (const auto& death : a_msg.deaths) {
 			++counts.deathsIn;
-			if (!theDead.Word(death, ourId)) {
-				continue;  // a spawn of our own: this game said it, and what lives here under its id by now is another one
+			if (!theDead.Word(death, ourId, death.key.IsSpawn() ? 0 : SharedRolls::SessionLife(death.key.id))) {
+				continue;  // of a life that is over; or a spawn of our own: this game said it, and what lives here under its id by now is another one
 			}
 			// A copy here dies with it (CopyHealth::Copy::Look); one we run and have alive is killed as SendClaims finds it
 			// (our game ran it after its death was said: a hand-over on its way).
@@ -4320,6 +4328,39 @@ namespace NpcSync
 			// Whatever kill of it was held here is owed no more, loaded or not: one left over would kill it again if it is
 			// raised and this game comes to run it.
 			HeldDeadKey(death.key);
+		}
+	}
+
+	void NextLives()
+	{
+		const auto begun = SharedRolls::TakeBegun();
+		if (!active) {
+			return;
+		}
+		for (const auto& one : begun) {
+			const Key key{ one.ref, 0 };
+			if (one.here) {
+				LootSync::NextLife(one.ref);
+			}
+			if (!theDead.NextLife(key, one.life)) {
+				continue;
+			}
+			++counts.nextLives;
+			// What was heard of the dead one: its runner's death would kill the living one here as its copy.
+			if (const auto it = health.find(key); it != health.end() && it->second.RunnerDead()) {
+				health.erase(it);
+			}
+			HeldDeadKey(key);
+			Minds::SpawnGone(key);
+			Bodies::NextLife(key);
+			// Its body here, if it lies here still, is said by nobody again: that death was said, and is over.
+			if (const auto it = loaded.find(key); it != loaded.end()) {
+				if (const auto actor = it->second.handle.get(); actor && actor->IsDead()) {
+					it->second.aliveUnrun = false;
+					it->second.deathOwed = false;
+				}
+			}
+			logs::info("NPCs: {:08X} was dead in the session, and its cell brought it back in {}: it lives, in life {}", key.id, one.here ? "this game" : "a friend's game", one.life);
 		}
 	}
 
@@ -4878,7 +4919,7 @@ namespace NpcSync
 				"actionsSent={} actionsIn={} echoesSkipped={} played={} refusedEvents={} walkRefused={} eventsLost={} gearSent={} gearIn={} gearMissing={} "
 				"gearSkipped={} gearTakenOff={} spawnsEnded={} spawnsEndedLate={} spawnsGone={} keysReused={} spawnsPlaced={} spawnsTaken={} bodiesOpened={} bodiesClosed={} unshared={} lookDiffers={} fallbacks={}/{}/{} talkOwnAi={} recelled={} recelledMounts={} hooked={} "
 				"hitsSent={} hitsApplied={} hitsRefused={} hitsLost={} givenBack={} takenBack={} hitsIn={} hitsInApplied={} ownBlowsSaid={} healthsSent={} healthsIn={} deathsSent={} "
-				"deathsIn={} copyKills={} killsOnLoad={} deadRisen={} deadGivenUp={} keptDead={} sessionRaises={} raisesHooked={} saveKills={} revived={} healthSets={} dead={} "
+				"deathsIn={} copyKills={} killsOnLoad={} deadRisen={} deadGivenUp={} keptDead={} sessionRaises={} nextLives={} raisesHooked={} saveKills={} revived={} healthSets={} dead={} "
 				"pairActionsSent={} heldActionsDropped={} crashes={} crashStatesIn={} deathsHeld={} deathsHeldOurs={} heldKills={} killMovesLet={} deathsHeldScript={} "
 				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={} scriptsKept={} made={} madeShared={} madeTwins={} madeAdopted={} hitTicks={} hitsAgain={} farSnaps={} ourCommanded={} ourCommandedOutside={}",
 				active ? 1 : 0, loaded.size(), run, owners.size(), copies.size(), shown, mirrored, spawnCopies, kindList, counts.claims, counts.granted, counts.refused, counts.released,
@@ -4886,7 +4927,7 @@ namespace NpcSync
 				counts.gearMissing, counts.gearSkipped, counts.gearTakenOff, counts.spawnsEnded, counts.spawnsEndedLate, counts.spawnsGone, counts.keysReused, counts.spawnsPlaced, counts.spawnsTaken, counts.bodiesOpened, counts.bodiesClosed, counts.unshared, counts.lookDiffers, counts.fallbackSilent, counts.fallbackElsewhere,
 				counts.fallbackFar, counts.fallbackTalking, counts.recelled, counts.recelledMounts, originalNotify ? 1 : 0, healthCounts.sent, healthCounts.applied, healthCounts.refused, healthCounts.lost,
 				healthCounts.givenBack, healthCounts.takenBack, counts.hitsIn, counts.hitsApplied, counts.ownBlowsSaid, counts.healthsSent, counts.healthsIn, counts.deathsSent, counts.deathsIn,
-				healthCounts.kills, counts.killsOnLoad, deadHere.risen, deadHere.givenUp, keptDead.load(), counts.sessionRaises, raisesHooked.load(), healthCounts.saveKills, healthCounts.revived,
+				healthCounts.kills, counts.killsOnLoad, deadHere.risen, deadHere.givenUp, keptDead.load(), counts.sessionRaises, counts.nextLives, raisesHooked.load(), healthCounts.saveKills, healthCounts.revived,
 				counts.healthSets, sessionDead.size(), pairActionsSent, heldActionsDropped.load(), counts.crashes, counts.crashStatesIn, deathsHeld.load(), deathsHeldOurs.load(),
 				healthCounts.heldKills, deathsLetMoves.load(), deathsHeldScript.load(), healthCounts.scriptKills, owedKillsPut.load(), deathsHeldEssential.load(),
 				scriptKillsRefused.load(), scriptsKept.load(), ourMade.size(), madeCounts.shared, madeCounts.twins, madeCounts.adopted, healthCounts.ticks, healthCounts.again, counts.farSnaps, counts.ourCommanded, counts.ourCommandedOutside);

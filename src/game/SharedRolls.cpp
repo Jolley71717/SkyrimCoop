@@ -698,7 +698,7 @@ namespace SharedRolls
 			{
 				std::lock_guard guard{ lock };
 				other = book.Said(roll);
-				if (stands) {
+				if (stands && !book.KnowsHere(roll.ref)) {  // a body of a life before stays that: its cell brings this one next
 					book.Stands(roll.ref);
 				}
 			}
@@ -707,6 +707,36 @@ namespace SharedRolls
 				logs::info("{}: {:08X} stands here otherwise than the session has it ({:08X})", WHO, roll.ref, roll.pick);
 			}
 		}
+	}
+
+	std::vector<RollRules::Book::Begun> TakeBegun()
+	{
+		std::lock_guard guard{ lock };
+		return book.TakeBegun();
+	}
+
+	std::uint32_t AliveHere(std::uint32_t a_ref)
+	{
+		std::lock_guard guard{ lock };
+		return book.Alive(a_ref);
+	}
+
+	std::uint32_t LifeHere(std::uint32_t a_ref, bool a_dead)
+	{
+		std::lock_guard guard{ lock };
+		return book.LifeHere(a_ref, a_dead);
+	}
+
+	std::uint32_t SessionLife(std::uint32_t a_ref)
+	{
+		std::lock_guard guard{ lock };
+		return book.Life(a_ref);
+	}
+
+	bool Back(std::uint32_t a_ref)
+	{
+		std::lock_guard guard{ lock };
+		return book.Back(a_ref);
 	}
 
 	void Frame(const Send& a_send)
