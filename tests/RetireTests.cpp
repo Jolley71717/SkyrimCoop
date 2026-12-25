@@ -192,3 +192,12 @@ TEST("retire: the log tells a hand-over from a wait that ran out")
 	CHECK(Retire::WhyGoes({ .shown = true, .nextTicks = 1, .since = Retire::SWAP_WAIT }, false) == "the wait ran out");
 	CHECK(Retire::WhyGoes({ .shown = false, .nextTicks = 0, .since = 300ms }, false) == "the friend is not shown here now");
 }
+
+TEST("retire: one our container menu still shows is not deleted until the menu is shut")
+{
+	auto facts = Disabled(false, 1min, 5000);
+	facts.inOurMenu = true;
+	CHECK(Retire::Next(facts) == Retire::Step::kWait);
+	facts.inOurMenu = false;
+	CHECK(Retire::Next(facts) == Retire::Step::kDelete);
+}

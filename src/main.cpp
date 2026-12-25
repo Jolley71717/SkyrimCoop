@@ -765,8 +765,8 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 915 bytes today, 103 + 33 + 34 + 34 + 42
-	// + 28 + 28 + 42 + 14 + 14 + 28 + 70 + 134 + 43 + 114 + 14 + 42 + 14 + 14 + 70, by part in docs/PROTOCOL-049.md, "The trampoline"; the hooks of tables
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 943 bytes today, 103 + 33 + 34 + 34 + 42
+	// + 28 + 28 + 42 + 14 + 14 + 28 + 70 + 134 + 43 + 114 + 14 + 42 + 14 + 14 + 70 + 28, by part in docs/PROTOCOL-049.md, "The trampoline"; the hooks of tables
 	// need none. Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(1024);

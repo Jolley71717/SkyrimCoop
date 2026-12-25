@@ -401,3 +401,5 @@ follow.taken = {name} reist schon mit {player} und wartet so lange auf dich.
 follow.back = {name} folgt dir wieder.
 
 drops.pack = Kein Platz mehr, wo es lag: {item} ist wieder in deinem Gepäck.
+
+loot.own_back = Deine eigenen Sachen sind wieder in deinem Gepäck. Dieser Leichnam bleibt nicht.

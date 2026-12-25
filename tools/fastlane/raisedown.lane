@@ -156,6 +156,7 @@ dev crime 00013491
 expect reply ' sees=1 ' -- the witness saw it all
 stop bot:striker
 wait 2
+dev console 00013486.disable -- set-up: the friend's body fell where the smith is to stand, and took the crosshair
 dev console 00013482.setrelationshiprank player 0 -- set-up: a smith who is no friend of our player's, whose first blows he would forgive
 dev console 00013482.setav speedmult 1
 dev console 00013482.moveto player -75 0 0 -- a living man where the body stood
@@ -163,21 +164,15 @@ wait 3
 expect engine 00013482 3d == 1 10
 dev console 00013482.modav carryweight 1
 dev console 00013482.modav carryweight -1
+place 00013482 2239 1324 13348 90 -- an arm's length off: moveto alone does not keep him there
 place 00013491 2164 1474 13348 135 -- set-up: the witness looks at our player again: he turns as he stands
-dev lookat 00013482 aim
-wait 5
-dev lookat stop
 dev crime 00013491 -- asks what he sees, and has the engine look
 wait 1
 dev crime 00013491
-need reply ' sees=1 ' -- set-up: the same witness sees our player right before the blow
+need reply ' sees=1 ' -- set-up: the same witness sees our player
+aim 00013482 10 -- the crosshair on the smith, and the blow at once
 dev pad trigger r 1 150 -- the same blow
 wait until game 'Crime: our player bounty in 000267EA' 20 -- is a crime: the check above can say yes
 dev crime
 expect reply '^bounty=[1-9]' -- (engine)
 dev console player.paycrimegold 0 0 000267EA
-
-step cleanup
-need game
-dev godmode off -- whatever a step before came to: a load does not end it
-expect reply '^godmode=0 '

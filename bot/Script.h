@@ -1177,9 +1177,10 @@ namespace BotScript
 
 	// --relative 1: every point of at, goto, path, loop and waypoint is an offset from the bot's --x --y --z, so a lane can say
 	// "200 units east of where it stands" without knowing where that is. Not layas's: that is how far one body lies from another already, wherever the bot is.
+	// Nor sneakself's, which are no point at all: its noise, weight and light.
 	inline void Offset(Action& a_action, const Point& a_from)
 	{
-		if (a_action.verb == Verb::kLayAs) {
+		if (a_action.verb == Verb::kLayAs || a_action.verb == Verb::kSneakSelf) {
 			return;
 		}
 		for (auto& p : a_action.points) {

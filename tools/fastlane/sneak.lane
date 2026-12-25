@@ -1,7 +1,7 @@
 # Sneaking as two (docs/DESIGN.md, "Sneaking as two"). What an NPC a friend runs has noticed of our player is the friend's
 # word: our sneak attack on its copy counts only when that word says unnoticed, and the word ends with the friend's hold on
 # the NPC. And an NPC of ours hears a sneaking friend behind him run in heavy armour, by what the friend's game says of them,
-# and neither stand nor creep. About three and a half minutes.
+# and neither stand nor creep. About four minutes.
 #   tools\fastlane\fastlane.ps1 sneak
 # Stand anywhere, the hands down: the lane jumps to a test hall and brings the bard of Riverwood there. Do not save, load a
 # save after it.
@@ -37,18 +37,56 @@ place 00013491 2239 1324 13346 90 -- set-up: his back to our player
 dev sneak
 expect reply 'ours=[(]skill=[0-9]' -- our player's own numbers are read
 
+step own
+# What our own game says of our player as they stand, run and creep by the pad's stick, and what a friend's game hears of it: the
+# friend's bot states its own.
+need game
+bot ear --live 1 --relative 1 --at 0,-120,0 --speed 0 --seconds 90 -- out of the way
+wait until bot:ear 'welcomed as player ([0-9]+)' 15
+dev pad button ls 100 -- stands up
+expect engine 14 sneaking == 0 5
+place 14 2314 1474 13348 270 -- set-up: the hall's length before them, past the bard
+wait 1
+dev sneak
+expect reply '^ours=[(][^)]* moving=0 running=0[)]' -- they stand
+dev pad stick l 0 1 1800 -- all the way: runs
+wait 1
+dev sneak
+expect reply '^ours=[(][^)]* moving=1 running=1[)]' -- they run
+wait until bot:ear 'player $ME sneaks skill .* flags [0-9A-F][C-F]$' 5 -- and the friend hears it
+wait until bot:ear 'player $ME sneaks skill .* flags [0-9A-F][0-3]$' 5 -- and that they stopped
+dev sneak
+expect reply '^ours=[(][^)]* moving=0 running=0[)]' -- they stand again
+dev pad button ls 100 -- sneaks
+expect engine 14 sneaking == 1 5
+place 14 2314 1474 13348 270
+wait 1
+dev pad stick l 0 0.3 2500 -- a light tilt: creeps
+wait 1
+dev where -- for the reader: how fast
+dev sneak
+expect reply '^ours=[(][^)]* moving=1 running=0[)]' -- they creep
+wait until bot:ear 'player $ME sneaks skill .* flags [0-9A-F][4-7]$' 5 -- the friend hears that too
+wait until bot:ear 'player $ME sneaks skill .* flags [0-9A-F][0-3]$' 5
+tell bot:ear quit
+expect exit bot:ear 0
+place 14 2164 1324 13348 90 -- back behind the bard
+expect engine 14 sneaking == 1 5
+
 step friend
 # Before any blow, so that the bard is calm. In the dark (light 0) only what he hears counts: with fSneakBaseValue -25, a skill
 # of 10 and 100 of gear, one who stands is about 20 below being noticed, and one who runs above it even out of his sight.
 need game
-need clear -60,-60 -60,60 -- the friend's ground, behind him
-bot thief --live 1 --relative 1 --at -60,-60,0 --sneak 1 --loop -60,-60,0;-60,60,0 --speed 70 --seconds 80 -- goes to and fro behind him
+bot thief --live 1 --x 2104 --y 1264 --z 13348 --sneak 1 --loop 2104,1264,13348;2104,1384,13348 --speed 70 --seconds 80 -- goes to and fro behind him
 wait until bot:thief 'welcomed as player ([0-9]+)' 15
 log THIEF bot:thief 'welcomed as player ([0-9]+)'
 wait until game 'Players: player $THIEF.s stand-in [0-9A-F]{8} placed' 15
 set COPY 'describe standin $THIEF' 'id=([0-9A-F]{8})'
 expect engine $COPY sneaking == 1 10 -- the engine has the stand-in sneaking
 tell bot:thief sneakself 10 1 100 0 -- no sneak, in heavy armour, in the dark, by their own word standing still
+wait 3 -- a word from before those numbers says nothing
+dev sneak look 00013491
+expect reply ' player$THIEF=-[0-9]+( |$)' -- he has not noticed them: so what comes next is the running alone
 wait until bot:thief 'npc 00013491 of player $ME noticed us no' 10 -- not heard: so what comes next is the running alone
 
 step run
@@ -70,21 +108,24 @@ expect exit bot:thief 0
 
 step noticed
 need game
-place 00013491 2239 1324 13346 90 -- set-up: his back to our player
-bot keeper --live 1 --radius 0 --seconds 170 --do 2:claim:00013491:fight --do 3:keep:00013491:$BASE -- the friend's game runs him now
+# He stands 90 units east of the friend who runs him, so our player is on his other side: two on one spot push each other away.
+place 14 2314 1324 13348 270 -- set-up: our player, facing him
+place 00013491 2239 1324 13346 270 -- set-up: his back to our player
+bot keeper --live 1 --x 2149 --y 1324 --z 13346 --radius 0 --face 270 --seconds 170 --do 2:claim:00013491:follower --do 3:keep:00013491:$BASE -- the friend's game runs him now, as one who follows them: a blow of ours does not make him our game's
 wait until bot:keeper 'player $ME sneaks skill [0-9.]+ noise' 15 -- and is told how our player sneaks
 wait until bot:keeper 'owner 00013491 player [0-9]+ \(ours\)' 15
 tell bot:keeper seen 00013491 $ME 60 -- the friend's NPC has noticed our player
 wait 2
 dev sneak look 00013491
 expect reply ' word=60( |$)' -- which our game has heard
-place 14 2164 1324 13348 90
+place 14 2314 1324 13348 270
 aim 00013491 10
 dev pad trigger r 1 150
 wait until bot:keeper 'player $ME hits 00013491 flags [0-9A-F][014589CD]$' 8 -- our blow is no sneak attack
 
 step hidden
 need game
+tell bot:keeper claim 00013491 follower -- said again: it holds for 35 seconds
 tell bot:keeper seen 00013491 $ME -60 -- he has not
 wait 2
 dev sneak look 00013491

@@ -401,3 +401,5 @@ follow.taken = {name} já viaja com {player} e, enquanto isso, espera por você.
 follow.back = {name} voltou a seguir você.
 
 drops.pack = Não há mais lugar onde estava: {item} voltou ao seu inventário.
+
+loot.own_back = Seus próprios itens voltaram ao seu inventário. Este corpo não vai durar.

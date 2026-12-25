@@ -589,6 +589,7 @@ namespace Session
 			LooseObjects::Clear();  // what friends held falls
 			Bodies::Clear();
 			SharedRolls::Clear();
+			LootSync::BodiesGo();  // our player's own things out of the bodies NpcSync takes away
 			NpcSync::Clear();
 			RemotePlayers::Clear();
 			WorldRecord::Clear();

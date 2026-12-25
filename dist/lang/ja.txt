@@ -401,3 +401,5 @@ follow.taken = {name}はすでに{player}と旅をしています。その間、
 follow.back = {name}が再びあなたについてきます。
 
 drops.pack = 元の場所に戻せないため、{item}は持ち物に戻りました。
+
+loot.own_back = 自分だけの品は持ち物に戻りました。この死体はやがて消えます。

@@ -62,6 +62,7 @@ namespace Retire
 		bool                    cellAttached = true;  // its parent cell is attached (no cell: not)
 		bool                    inWorld = true;       // our player is in the world: no load under way
 		bool                    stands = false;       // the next body of its friend is not to be seen yet (Stands)
+		bool                    inOurMenu = false;    // our container menu still shows it: its rows point into its things
 	};
 
 	// Whether the world lets a stand-in be disabled or deleted now (see the top).
@@ -122,7 +123,7 @@ namespace Retire
 			}
 			return a_facts.has3D || a_facts.sincePlaced >= LOAD_WAIT ? Step::kDisable : Step::kWait;
 		}
-		const bool settled = !a_facts.has3D && *a_facts.sinceDisabled >= DELETE_AFTER && a_facts.ticksSinceDisabled >= DELETE_AFTER_TICKS;
+		const bool settled = !a_facts.has3D && !a_facts.inOurMenu && *a_facts.sinceDisabled >= DELETE_AFTER && a_facts.ticksSinceDisabled >= DELETE_AFTER_TICKS;
 		return settled ? Step::kDelete : Step::kWait;
 	}
 

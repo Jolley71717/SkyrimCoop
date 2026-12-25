@@ -738,6 +738,16 @@ TEST("bot script: with --relative the points of a script are offsets from the bo
 	CHECK((parsed.actions[1].points.front() == BotScript::Point{ 0, 300, -600 }));
 }
 
+TEST("bot script: --relative leaves the numbers of sneakself as they were given")
+{
+	auto parsed = BotScript::Parse("0 sneakself 10 1 100 0 running\n");
+	REQUIRE(parsed.error.empty());
+	REQUIRE(parsed.actions.size() == 1);
+	BotScript::Offset(parsed.actions, { 2164, 1324, 13348 });
+	REQUIRE(parsed.actions[0].points.size() == 1);
+	CHECK((parsed.actions[0].points.front() == BotScript::Point{ 1, 100, 0 }));
+}
+
 TEST("bot script and flags: its character's level and the XP its combat skills earn")
 {
 	using V = BotScript::Verb;
