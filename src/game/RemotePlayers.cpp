@@ -34,6 +34,7 @@
 #include "game/PeaceRules.h"
 #include "game/Reactions.h"
 #include "game/Retire.h"
+#include "game/RetireStep.h"
 #include "game/CellKeep.h"
 #include "game/Changes.h"
 #include "game/SpaceRules.h"
@@ -470,19 +471,13 @@ namespace RemotePlayers
 
 		// The stand-ins on their way out of the world (main thread): disabled, then deleted once that is done
 		// (src/game/Retire.h), then held until the game lets go of them. The hook keeps their AI off all the while.
-		struct Grave
+		struct Grave : Retire::Leaving
 		{
 			RE::ActorHandle                  actor;
 			RE::FormID                       id = 0;
 			RE::FormID                       base = 0;    // what it was placed from: a load only removes an actor of that base
-			Clock::time_point                placedAt{};  // long ago for one this game did not place
-			std::optional<Clock::time_point> disabledAt;
-			std::uint64_t                    disabledTick = 0;
-			bool                             deleted = false;
 			bool                             toldStuck = false;
 			bool                             toldHeld = false;  // the log said once it waits for its cell or a load
-			bool                             heldNow = false;   // its cell is not attached or only just, or a load: out of sight (Retire::MayTouch)
-			CellRules::Refusal               refusal;           // the cells do not list it right: it is not given to the collector
 			// The copy of a preset it stood on with its friend's face (Face.h), until its 3D is gone and it is deleted: no
 			// other face is written into that copy meanwhile (FaceRules::CopyBook, a_inUse).
 			const RE::TESNPC* copy = nullptr;
@@ -2170,14 +2165,15 @@ namespace RemotePlayers
 			const auto preset = Face::PresetOf(base);
 			const auto named = preset ? static_cast<const RE::TESBoundObject*>(preset) : base;
 			presetsNamed += preset ? 1 : 0;
-			graveyard.push_back({ .actor = a_actor->GetHandle(),
-				.id = id,
-				.base = named ? named->GetFormID() : 0,
-				.placedAt = a_placedAt,
-				.copy = preset ? base->As<RE::TESNPC>() : nullptr,
-				.leave = leave,
-				.rideFree = rideFree,
-				.listed = !leave.OurPlayer() });
+			auto& grave = graveyard.emplace_back();
+			grave.placedAt = a_placedAt;
+			grave.actor = a_actor->GetHandle();
+			grave.id = id;
+			grave.base = named ? named->GetFormID() : 0;
+			grave.copy = preset ? base->As<RE::TESNPC>() : nullptr;
+			grave.leave = leave;
+			grave.rideFree = rideFree;
+			grave.listed = !leave.OurPlayer();
 			if (leave.OurPlayer()) {
 				return;  // listed as retiring once our player is off (Tend)
 			}
@@ -2372,17 +2368,14 @@ namespace RemotePlayers
 					retiring[actor.get()] = a_grave.id;
 					CountWatched();
 				}
-				const Retire::Facts facts{
+				const auto facts = Retire::Since(a_grave, {
 					.has3D = actor->Is3DLoaded(),
-					.sincePlaced = now - a_grave.placedAt,
-					.sinceDisabled = a_grave.disabledAt ? std::optional{ now - *a_grave.disabledAt } : std::nullopt,
-					.ticksSinceDisabled = a_grave.disabledAt ? tick - a_grave.disabledTick : 0,
 					.cellAttached = attached,
 					.inWorld = inWorld,
 					.cellTicks = CellLists::AttachedTicks(cell),
 					.stands = stands,
 					.inOurMenu = a_grave.disabledAt && LootSync::MenuOpenOn(a_grave.id),
-				};
+				}, now, tick);
 				if (facts.inOurMenu) {
 					LootSync::ShutMenuOn(a_grave.id);  // it opened just as the body went
 				}
@@ -2400,47 +2393,42 @@ namespace RemotePlayers
 						!facts.inWorld ? "our player is not in the world (a load)" : cell ? std::format("its cell {:08X} is {}", cell->GetFormID(), attached ? "only just attached" : "not attached") : std::string{ "it has no cell" },
 						heldForCell);
 				}
-				switch (Retire::Next(facts)) {
-				case Retire::Step::kDisable:
-					DisableNow(actor.get());
-					a_grave.disabledAt = now;
-					a_grave.disabledTick = tick;
-					logs::info("Players: stand-in {:08X} disabled{}; deleted once the game has taken it out", a_grave.id, a_save ? " before the save" : "");
-					break;
-				case Retire::Step::kDelete:
-					{
-						if (!a_grave.refusal.Due(now)) {
-							break;
+				const auto did = Retire::Advance(
+					a_grave, facts, now, tick,
+					[&] { DisableNow(actor.get()); },
+					[&] { return EngineDelete::ListingOf(actor.get()); },
+					[&](CellRules::Listing a_listing, CellRules::Refusal::Say a_say) {
+						if (a_say == CellRules::Refusal::Say::kFirst) {
+							logs::warn("Players: stand-in {:08X} is not given to the game to free yet: {} (its cell: {:08X}); looked at again", a_grave.id,
+								CellRules::Name(a_listing), cell ? cell->GetFormID() : 0);
+						} else if (a_say == CellRules::Refusal::Say::kGaveUp) {
+							logs::error("Players: stand-in {:08X} is left disabled and not deleted: {} (its cell: {:08X})", a_grave.id, CellRules::Name(a_listing),
+								cell ? cell->GetFormID() : 0);
 						}
-						if (const auto listing = EngineDelete::ListingOf(actor.get()); !CellRules::MayCollect(listing, true)) {
-							const auto say = a_grave.refusal.Refused(now);
-							if (say == CellRules::Refusal::Say::kFirst) {
-								logs::warn("Players: stand-in {:08X} is not given to the game to free yet: {} (its cell: {:08X}); looked at again", a_grave.id,
-									CellRules::Name(listing), cell ? cell->GetFormID() : 0);
-							} else if (say == CellRules::Refusal::Say::kGaveUp) {
-								logs::error("Players: stand-in {:08X} is left disabled and not deleted: {} (its cell: {:08X})", a_grave.id, CellRules::Name(listing),
-									cell ? cell->GetFormID() : 0);
-							}
-							break;
-						}
-						if (!EngineDelete::MayNow(actor.get(), EngineDelete::Kind::kActor, a_save)) {
-							break;  // kept out of this save below, as any other is; deleted at a later tick
-						}
+					},
+					[&] { return EngineDelete::MayNow(actor.get(), EngineDelete::Kind::kActor, a_save); },  // if not, kept out of this save below, as any other is
+					[&] {
 						PutPresetBack(actor.get());
 						a_grave.copy = nullptr;  // its 3D is gone: the copy may hold another face now
-						if (EngineDelete::Delete(actor.get(), EngineDelete::Kind::kActor, a_save) == EngineDelete::Done::kCollected) {
-							// Its id may be the next placed one's: the books let go of it now, not when the actor is found gone.
-							logs::info("Players: stand-in {:08X} marked for deletion and given to the game to free, {} ms and {} ticks after it was disabled", a_grave.id,
-								std::chrono::duration_cast<std::chrono::milliseconds>(*facts.sinceDisabled).count(), facts.ticksSinceDisabled);
-							LetGo(a_grave);
-							return true;
-						}
-					}
-					a_grave.deleted = true;
+						return EngineDelete::Delete(actor.get(), EngineDelete::Kind::kActor, a_save) == EngineDelete::Done::kCollected;
+					});
+				switch (did) {
+				case Retire::Did::kDisabled:
+					logs::info("Players: stand-in {:08X} disabled{}; deleted once the game has taken it out", a_grave.id, a_save ? " before the save" : "");
+					break;
+				case Retire::Did::kCollected:
+					// Its id may be the next placed one's: the books let go of it now, not when the actor is found gone.
+					logs::info("Players: stand-in {:08X} marked for deletion and given to the game to free, {} ms and {} ticks after it was disabled", a_grave.id,
+						std::chrono::duration_cast<std::chrono::milliseconds>(*facts.sinceDisabled).count(), facts.ticksSinceDisabled);
+					LetGo(a_grave);
+					return true;
+				case Retire::Did::kMarked:
 					logs::info("Players: stand-in {:08X} marked for deletion, {} ms and {} ticks after it was disabled", a_grave.id,
 						std::chrono::duration_cast<std::chrono::milliseconds>(*facts.sinceDisabled).count(), facts.ticksSinceDisabled);
 					break;
-				case Retire::Step::kWait:
+				case Retire::Did::kPutOff:
+					break;
+				case Retire::Did::kWaits:
 					if (Retire::Stuck(facts) && !a_grave.toldStuck) {
 						a_grave.toldStuck = true;
 						logs::warn("Players: stand-in {:08X} was disabled {} s ago and still has its 3D; left disabled, not deleted", a_grave.id,
