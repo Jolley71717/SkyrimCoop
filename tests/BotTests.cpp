@@ -176,6 +176,10 @@ TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doo
 	CHECK(!BotScript::Parse("3 drop 1397E 1 0.5 45D58 800 Gift\n").error.empty());
 	CHECK(BotScript::Parse("0 place 0 0 1 2 3\n").error == "line 1: wants place CELL WORLD X Y Z (one of the two 0)");
 	CHECK(BotScript::Parse("0 drop F 0\n").error == "line 1: wants drop BASE COUNT (1 to 1000) [HEALTH (above 1) ENCH CHARGE NAME]");
+	const auto bring = BotScript::Parse("0 bring\n");
+	REQUIRE(bring.actions.size() == 1);
+	CHECK(bring.actions[0].verb == V::kBring);
+	CHECK(BotScript::Parse("0 bring 1\n").error == "line 1: wants bring");
 	const auto picked = BotScript::Parse("0 pickup A1C20 12FEC\n");
 	REQUIRE(picked.actions.size() == 1);
 	CHECK(picked.actions[0].verb == V::kPickUp);

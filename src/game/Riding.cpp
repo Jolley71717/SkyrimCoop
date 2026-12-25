@@ -803,6 +803,19 @@ namespace Riding
 		}
 	}
 
+	std::optional<bool> MountFlies(std::uint32_t a_playerId)
+	{
+		const auto it = std::ranges::find_if(wanted, [&](const auto& a_one) { return a_one.first.player == a_playerId; });
+		if (a_playerId == 0 || it == wanted.end() || !it->second.on || it->second.mount.id == 0) {
+			return std::nullopt;
+		}
+		const auto& key = it->second.mount;
+		const auto  here = NpcSync::ActorOf(key);
+		const auto  mount = here ? here.get() : key.IsSpawn() ? nullptr : RE::TESForm::LookupByID<RE::Actor>(key.id);
+		const auto  race = mount ? mount->GetRace() : nullptr;
+		return race ? std::optional{ race->data.flags.any(RE::RACE_DATA::Flag::kFlies) } : std::nullopt;
+	}
+
 	void Left(std::uint32_t a_playerId)
 	{
 		for (auto& [rider, want] : wanted) {
