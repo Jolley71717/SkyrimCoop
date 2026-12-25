@@ -2,7 +2,7 @@
 
 What SkyrimCoop does today, what is coming next, and what is wanted after that. Every line that isn't released yet links to its issue: vote with a thumbs up there, or add what matters to you. The [tracker](https://jolley71717.github.io/SkyrimCoop/) shows how far along each one is. There are no dates.
 
-## In the newest version (0.4.3)
+## In the newest version (0.5.0)
 
 This is an alpha: these are in the released version and still have bugs. The [release notes](https://github.com/Jolley71717/SkyrimCoop/releases) say how each version was tested, what has not been seen in a game yet, and the known issues.
 
@@ -58,6 +58,12 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Bring friends to me (new in 0.4.0) | F8 asks every free friend to come to you |
 | Friendly fire, duels and one difficulty (new in 0.4.0) | Rules the host sets |
 | Dead bodies in the same place (new in 0.4.2) | A body that lies far from where your friend's lies is moved there while you aren't looking, with what it carried. Tried on 1.7.104 with a scripted friend |
+| Go to a friend (new in 0.5.0) | From a friend's page in the menu. It says why when it isn't possible. Tried on 1.7.104 with a scripted friend |
+| Another try when everyone is down (new in 0.5.0) | The whole group starts again at the last safe spot, without loading a save. The host can turn it off. Tried on 1.7.104 with scripted friends |
+| Sneaking as two (new in 0.5.0) | Enemies notice each of you by your own skill, noise and light. Tried on 1.7.104 with a scripted friend |
+| The dead you raise (new in 0.5.0) | They stand up and fight in every game. Tried on 1.7.104 with a scripted friend |
+| Your special things in shared chests (new in 0.5.0) | Improved, enchanted or renamed things stay yours. Tried on 1.7.104 with scripted friends |
+| Enemies that come back (new in 0.5.0) | When a place fills again, its enemies are alive for everyone. Tried on 1.7.104 with scripted friends |
 | A bug report file (new in 0.4.0) | From the menu, and after a crash or a hang, with names, Steam ids and addresses taken out |
 
 ## Next
@@ -71,7 +77,6 @@ This is an alpha: these are in the released version and still have bugs. The [re
 
 | Feature | Issue |
 |---|---|
-| Teleport to a friend | [#140](https://github.com/Jolley71717/SkyrimCoop/issues/140) |
 | Voice chat | [#143](https://github.com/Jolley71717/SkyrimCoop/issues/143) |
 | Player homes, shared or your own (host setting) | [#148](https://github.com/Jolley71717/SkyrimCoop/issues/148) |
 | Kill moves on a friend's character | [#99](https://github.com/Jolley71717/SkyrimCoop/issues/99) |
@@ -83,7 +88,6 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Scenes written for one player | [#160](https://github.com/Jolley71717/SkyrimCoop/issues/160) |
 | Riding dragons (Dragonborn) | [#162](https://github.com/Jolley71717/SkyrimCoop/issues/162) |
 | Leveled NPCs look the same | [#164](https://github.com/Jolley71717/SkyrimCoop/issues/164) |
-| Sneaking and sneak attacks with two players | [#166](https://github.com/Jolley71717/SkyrimCoop/issues/166) |
 | Glow of enchanted weapons and armor on friends | [#167](https://github.com/Jolley71717/SkyrimCoop/issues/167) |
 | Places that reset | [#169](https://github.com/Jolley71717/SkyrimCoop/issues/169) |
 | The host loads an older save, or crashes | [#170](https://github.com/Jolley71717/SkyrimCoop/issues/170) |
@@ -92,7 +96,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 
 ## Skyrim versions
 
-| Version | Newest version (0.4.3) |
+| Version | Newest version (0.5.0) |
 |---|---|
 | 1.7.104, the current Steam version | made and tested on this version |
 | 1.6.317 to 1.7.103, such as 1.6.640 and 1.6.1170 | experimental |
