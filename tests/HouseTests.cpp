@@ -353,6 +353,73 @@ TEST("house: a put the session never answered is remembered until its word comes
 	CHECK(doubts.Without(book).Count(CHEST, PLAIN.kind) == 1);
 }
 
+TEST("house: a put another session was told of, or one given up on, is remembered for good and is in the next save")
+{
+	using Ledger = LootRules::Ledger;
+	using E = Protocol::LootEntry;
+	PutBook            book;
+	HouseRules::Doubts doubts;
+	Ledger             ledger;
+	ledger.Loaded({ 7, 1 });
+	const auto put = ledger.Sent({ .holderId = CHEST, .itemId = PLAIN.kind.item, .count = 1, .kind = E::kPut }, {});
+	ledger.Disconnected();
+	const auto out = [&] {
+		std::set<std::uint32_t> tags;
+		for (const auto& move : ledger.StillOut()) {
+			tags.insert(move.tag);
+		}
+		return tags;
+	};
+	CHECK(doubts.Add(put.tag, CHEST, PLAIN));
+	CHECK(book.Put(CHEST, PLAIN));
+	doubts.Settle(out());
+	CHECK(doubts.Count(CHEST, PLAIN.kind) == 1);
+	CHECK(doubts.Count(OTHER, PLAIN.kind) == 0);
+	CHECK(doubts.Without(book).Size() == 0);  // the ledger's record has it
+	ledger.Begin();
+	const auto ask = ledger.AskDue();
+	REQUIRE(ask);
+	REQUIRE(ledger.CatchUp({}, { .ask = ask->ask, .logId = 8, .from = 1, .next = 1 }, BEN, [](const E&) { return std::optional<std::int64_t>{ 1 }; }));
+	CHECK(ledger.StillOut().empty());
+	doubts.Settle(out());
+	CHECK(doubts.Size() == 0);
+	const auto   saved = doubts.Without(book).Bytes();
+	PutBook      loaded;
+	const auto   same = [](std::uint32_t a_id) { return a_id; };
+	REQUIRE(loaded.Load(saved, same));
+	CHECK(loaded.Count(CHEST, PLAIN.kind) == 1);
+}
+
+TEST("house: a put in doubt that was taken out again after the save is put back in the others' copies by a load")
+{
+	// No gold in the chest. Ben puts 5 there, saves before the answer, takes them out, and loads.
+	using Ledger = LootRules::Ledger;
+	using E = Protocol::LootEntry;
+	constexpr HouseRules::Kind GOLD{ 0xF, 0 };
+	Ledger ledger;
+	ledger.Loaded({ 7, 1 });
+	auto       put = ledger.Sent({ .holderId = CHEST, .itemId = GOLD.item, .count = 5, .kind = E::kPut }, {});
+	const auto saved = ledger.StillOut();
+	auto       take = ledger.Sent({ .holderId = CHEST, .itemId = GOLD.item, .count = 5, .kind = E::kTake }, {});
+	ledger.Loaded({ 7, 1 }, saved);
+	PutBook            book;
+	HouseRules::Doubts doubts;
+	CHECK(doubts.Add(put.tag, CHEST, { GOLD, 5 }));
+	CHECK(book.Put(CHEST, { GOLD, 5 }));
+	ledger.Begin();
+	const auto ask = ledger.AskDue();
+	REQUIRE(ask);
+	put.playerId = take.playerId = BEN;
+	put.number = 1;
+	take.number = 2;
+	const auto have = [&](const E&) -> std::optional<std::int64_t> { return HouseRules::ForOthers(5, book.Count(CHEST, GOLD) - doubts.Count(CHEST, GOLD)); };
+	REQUIRE(ledger.CatchUp({ put, take }, { .ask = ask->ask, .logId = 7, .from = 1, .next = 3 }, BEN, have));
+	const auto back = ledger.TakeBack();
+	REQUIRE(back.size() == 1);
+	CHECK(back[0].kind == E::kPut);
+	CHECK(back[0].count == 5);
+}
+
 TEST("house: what can't be read now keeps its last answer, and holds back only the first for a while")
 {
 	using Ids = std::set<std::uint32_t>;
@@ -479,19 +546,51 @@ TEST("house rights: a session full of owners says so, and one who owns nothing m
 	CHECK(book.Say(1000, Owner(Houses::Rule::kOwner), now));
 }
 
-TEST("house rights: the owner's game says which house a chest is in, and what another names counts for that move alone")
+TEST("house rights: each owner's game says which house a chest is in, for as long as they are here and own it")
 {
 	Houses::Chests chests;
-	CHECK(chests.Name(1, 0, false) == 0);
-	CHECK(chests.Name(1, HJERIM, false) == HJERIM);
 	CHECK(chests.HouseOf(1) == 0);
-	CHECK(chests.Name(1, BREEZEHOME, true) == BREEZEHOME);
-	CHECK(chests.Name(1, 0, false) == BREEZEHOME);
-	CHECK(chests.Name(1, HJERIM, false) == BREEZEHOME);
-	CHECK(chests.Name(1, HJERIM, true) == BREEZEHOME);
+	CHECK(chests.HouseOf(1, HJERIM) == HJERIM);  // for that move alone
+	CHECK(chests.HouseOf(1) == 0);
+	chests.Say(ADA, 1, BREEZEHOME);
 	CHECK(chests.HouseOf(1) == BREEZEHOME);
-	CHECK(chests.Name(0, HJERIM, true) == HJERIM);
-	CHECK(chests.HouseOf(0) == 0);
+	CHECK(chests.HouseOf(1, HJERIM) == BREEZEHOME);
+	chests.Say(BEN, 1, HJERIM);  // of another opinion
+	CHECK(chests.HouseOf(1, HJERIM) == HJERIM);
+	CHECK(chests.HouseOf(1, BREEZEHOME) == BREEZEHOME);
+	CHECK(chests.HouseOf(1, FARM) != FARM);
+	chests.Lost(ADA, HJERIM);
+	CHECK(chests.HouseOf(1) == BREEZEHOME);
+	chests.Lost(ADA, BREEZEHOME);
+	CHECK(chests.HouseOf(1) == HJERIM);
+	chests.Left(BEN);
+	CHECK(chests.HouseOf(1) == 0);
+	for (std::uint32_t chest = 1; chest <= Houses::Chests::MAX_CHESTS + 1; ++chest) {
+		chests.Say(BEN, chest, HJERIM);
+	}
+	CHECK(chests.HouseOf(Houses::Chests::MAX_CHESTS) == HJERIM);
+	CHECK(chests.HouseOf(Houses::Chests::MAX_CHESTS + 1) == 0);
+	chests.Say(ADA, Houses::Chests::MAX_CHESTS + 1, BREEZEHOME);  // each has room of their own
+	CHECK(chests.HouseOf(Houses::Chests::MAX_CHESTS + 1) == BREEZEHOME);
+}
+
+TEST("house rights: of what was done before the owner's word, their copy gets what a friend put there and took out again, no more")
+{
+	using E = Protocol::LootEntry;
+	const auto move = [](std::uint8_t a_kind, std::uint32_t a_count, bool a_undo = false, std::uint32_t a_player = BEN) {
+		return E{ .playerId = a_player, .holderId = CHEST, .itemId = 0xF, .count = a_count, .undo = a_undo, .kind = a_kind };
+	};
+	Houses::BeforeOwner before;
+	CHECK(before.Withholds(move(E::kTake, 5)));
+	CHECK(!before.Withholds(move(E::kPut, 7)));
+	CHECK(before.Withholds(move(E::kTake, 5, false, CLEO)));  // what Ben put covers Ben's takes alone
+	CHECK(!before.Withholds(move(E::kTake, 4)));
+	CHECK(before.Withholds(move(E::kTake, 4)));  // 3 of it are his: rather there twice
+	CHECK(!before.Withholds(move(E::kTake, 3)));
+	CHECK(before.Withholds(move(E::kTake, 1)));
+	CHECK(before.Withholds(move(E::kPut, 10, true)));  // gives back what never left her copy
+	CHECK(!before.Withholds(move(E::kPut, 1, true)));
+	CHECK(before.Withholds(move(E::kEmptied, 0)));
 }
 
 // ---- the server -----------------------------------------------------------------------------------------------
@@ -665,15 +764,17 @@ TEST("house session: what a friend put in a house before its owner said it is th
 	s.Join(1, "Ada", 0xA);
 	s.Join(2, "Ben", 0xB);
 	s.f.fake->Drop(1);
-	s.Report(2, { Move(E::kPut, 7, 1), Move(E::kTake, 5, 2) });
+	s.Report(2, { Move(E::kTake, 5, 1), Move(E::kPut, 7, 2), Move(E::kTake, 4, 3) });
 	REQUIRE(s.f.Join(4, Fixture::MakeHello("Ada", 0xA), 30s, false));
 	s.f.fake->Deliver(4, Protocol::Encode(Protocol::LootAsk{ .ask = 1, .logId = 0, .from = 1 }));
 	s.Got(4);
 	s.Say(4, { { BREEZEHOME }, Protocol::HouseRule::kOwner, {} });
 	const auto moves = Session::Moves(s.Got(4));
-	REQUIRE(moves.size() == 1);
+	REQUIRE(moves.size() == 2);
 	CHECK(moves[0].kind == E::kPut);
 	CHECK(moves[0].count == 7);
+	CHECK(moves[1].kind == E::kTake);
+	CHECK(moves[1].count == 4);
 }
 
 TEST("house session: a load's undoing gives back as many as its player took there, when it says more")

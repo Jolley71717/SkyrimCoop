@@ -40,10 +40,13 @@ namespace HouseChests
 	// in, unless the move names the house (then the server has judged it).
 	[[nodiscard]] bool MayBeMade(RE::TESObjectREFR* a_ref, const Protocol::LootEntry& a_move, std::uint32_t a_ourId);
 	// How many plain and stolen ones of an item in a_ref are our player's own, and in no other game.
-	[[nodiscard]] std::int64_t Kept(RE::TESObjectREFR* a_ref, RE::FormID a_item);
+	// a_doubts false: but for those the session may have after all (Unanswered), for a count that has them already.
+	[[nodiscard]] std::int64_t Kept(RE::TESObjectREFR* a_ref, RE::FormID a_item, bool a_doubts = true);
 	// Moves of ours the session has not answered, as it ends or a save made then is loaded; and one of them it has after all.
 	void Unanswered(const std::vector<Protocol::LootEntry>& a_moves);
 	void Arrived(std::uint32_t a_tag);
+	// All of ours the session may still have or take, at a catch-up's end and at a save: no other is in doubt any more.
+	void Settled(const std::vector<Protocol::LootEntry>& a_out);
 	// The session did not take a move of ours made in this world (LootEntry::answer).
 	void NotTaken(const Protocol::LootEntry& a_move, std::uint8_t a_answer);
 

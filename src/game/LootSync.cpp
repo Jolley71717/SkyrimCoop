@@ -1147,7 +1147,9 @@ namespace LootSync
 	{
 		std::lock_guard guard{ stateLock };
 		// How many of a move's item its holder holds here now, when that can be known.
-		const auto have = [](const LootEntry& a_heard) -> std::optional<std::int64_t> {
+		// CatchUp itself takes off our moves still out, when they are this log's: they aren't taken off as in doubt as well.
+		const bool same = ledger.Saved().logId == a_msg.logId;
+		const auto have = [same](const LootEntry& a_heard) -> std::optional<std::int64_t> {
 			const auto move = Localized(a_heard);
 			if ((a_heard.spawner != 0 && a_heard.spawner != ourId) || move.holderId == 0 || waiting.Has(move.holderId) || !LocalPlayer::InWorld()) {
 				return std::nullopt;
@@ -1158,7 +1160,7 @@ namespace LootSync
 				return std::nullopt;
 			}
 			(void)ref->GetInventoryChanges();  // its roll, as in Make
-			return HouseRules::ForOthers(PlainCount(ref, item), HouseChests::Kept(ref, move.itemId));
+			return HouseRules::ForOthers(PlainCount(ref, item), HouseChests::Kept(ref, move.itemId, !same));
 		};
 		const auto steps = ledger.CatchUp(catching, a_msg, ourId, have);
 		if (!steps) {
@@ -1174,6 +1176,7 @@ namespace LootSync
 			Do(step.move, step.what, now);
 			counts.caughtUpMade += step.what == LootRules::Ledger::Heard::kMake ? 1 : 0;
 		}
+		HouseChests::Settled(ledger.StillOut());
 		++counts.caughtUp;
 		logs::info("Loot: caught up with the session's moves from {} to {} (ask {}; {} made here, {} waiting for their holder)", a_msg.from, a_msg.next, a_msg.ask,
 			counts.caughtUpMade, waiting.Size());
@@ -1246,6 +1249,12 @@ namespace LootSync
 			logs::info("Loot: {} move(s) of our player read at the save, before the copies are taken out of it; sent with the next frame", read);
 		}
 		TagUnsent(now);
+	}
+
+	bool CatchingUp()
+	{
+		std::lock_guard guard{ stateLock };
+		return ledger.Asking();
 	}
 
 	bool MenuShows(RE::FormID a_holder)
@@ -1408,6 +1417,7 @@ namespace LootSync
 		// Our moves the session has not numbered yet: this save holds them, and the ledger's number does not say so.
 		auto       stillOut = ledger.StillOut();
 		const auto outCount = stillOut.size();
+		HouseChests::Settled(stillOut);  // its record, written after this, leaves out what this one holds
 		saveBook.Note(std::exchange(savingName, {}), mark, stillOut);
 		// Into the save too, for a game started anew: also when there are none, so that is known.
 		if (mark.logId != 0 || waiting.Size() != 0 || outCount != 0) {

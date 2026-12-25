@@ -399,6 +399,23 @@ namespace HouseRules
 			return true;
 		}
 
+		// a_out: our moves the session may still answer or number, by their tags. One in doubt that isn't among them (it went to
+		// another session, or was given up on) never is: ours alone, as if refused.
+		void Settle(const std::set<std::uint32_t>& a_out)
+		{
+			std::erase_if(puts, [&](const auto& a_put) { return !a_out.contains(a_put.first); });
+		}
+
+		// How many of a kind in a chest are in doubt.
+		[[nodiscard]] std::int64_t Count(std::uint32_t a_chest, const Kind& a_kind) const
+		{
+			std::int64_t count = 0;
+			for (const auto& [tag, put] : puts) {
+				count += put.first == a_chest && put.second.kind == a_kind ? put.second.count : 0;
+			}
+			return count;
+		}
+
 		[[nodiscard]] PutBook Without(PutBook a_book) const
 		{
 			for (const auto& [tag, put] : puts) {

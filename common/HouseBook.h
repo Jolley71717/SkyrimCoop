@@ -10,6 +10,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -227,36 +228,94 @@ namespace Houses
 		std::size_t         refused = 0;
 	};
 
-	// Which house a chest is in, as the game of a player who owns the house says it: kept, and what counts for everybody. What
-	// another game names with a move counts for that move alone.
+	// Which house a chest is in, as the games of the players who own the house say it. Each player's word is kept by itself, for
+	// as long as they are here and the house is theirs, and what they do at a house of their own is always there. What a game
+	// names of a house that isn't its player's counts for that move alone.
 	class Chests
 	{
 	public:
-		static constexpr std::size_t MAX_CHESTS = 8192;
+		using Player = Book::Player;
+		static constexpr std::size_t MAX_CHESTS = 4096;  // of one player
 
-		// a_house: what a move at a_chest names (0: none). a_owner: its player owns that house. The house the chest is in.
-		std::uint32_t Name(std::uint32_t a_chest, std::uint32_t a_house, bool a_owner)
+		// a_who's game says a_chest is in a_house, which is theirs.
+		void Say(Player a_who, std::uint32_t a_chest, std::uint32_t a_house)
 		{
-			const auto it = chests.find(a_chest);
-			if (it != chests.end()) {
-				return it->second;
+			if (a_who == 0 || a_chest == 0 || a_house == 0) {
+				return;
 			}
-			if (a_owner && a_house != 0 && a_chest != 0 && chests.size() < MAX_CHESTS) {
-				chests.emplace(a_chest, a_house);
+			auto& theirs = said[a_who];
+			if (theirs.size() < MAX_CHESTS || theirs.contains(a_chest)) {
+				theirs[a_chest] = a_house;
 			}
-			return a_house;
 		}
 
-		// 0: no owner's game has named it.
-		[[nodiscard]] std::uint32_t HouseOf(std::uint32_t a_chest) const
+		// The house a move at a_chest is judged by. a_named: the one it names (0: none), which holds if a game said the same.
+		[[nodiscard]] std::uint32_t HouseOf(std::uint32_t a_chest, std::uint32_t a_named = 0) const
 		{
-			const auto it = chests.find(a_chest);
-			return it == chests.end() ? 0 : it->second;
+			std::uint32_t house = 0;
+			for (const auto& [player, theirs] : said) {
+				if (const auto it = theirs.find(a_chest); it != theirs.end()) {
+					if (it->second == a_named) {
+						return a_named;
+					}
+					house = house == 0 ? it->second : house;
+				}
+			}
+			return house != 0 ? house : a_named;
 		}
 
-		void Clear() { chests.clear(); }
+		// a_house is no longer a_who's.
+		void Lost(Player a_who, std::uint32_t a_house)
+		{
+			if (const auto it = said.find(a_who); it != said.end()) {
+				std::erase_if(it->second, [&](const auto& a_one) { return a_one.second == a_house; });
+			}
+		}
+		void Left(Player a_who) { said.erase(a_who); }
+		void Clear() { said.clear(); }
 
 	private:
-		std::map<std::uint32_t, std::uint32_t> chests;
+		std::map<Player, std::map<std::uint32_t, std::uint32_t>> said;
+	};
+
+	// What was done at a house's chests before its owner said it is theirs, by those the owner doesn't let in, move by move in
+	// the log's order: what they put there reaches the owner's copy, or it would be nowhere, and so does their taking that out
+	// again. What they took of the owner's does not, nor what gave that back.
+	class BeforeOwner
+	{
+	public:
+		using Player = Book::Player;
+		[[nodiscard]] bool Withholds(const Protocol::LootEntry& a_move)
+		{
+			if (a_move.kind == Protocol::LootEntry::kEmptied) {
+				return true;
+			}
+			auto&      one = sums[{ a_move.playerId, a_move.holderId, a_move.itemId }];
+			const auto less = [&](std::int64_t& a_sum) {
+				const bool covered = a_sum >= a_move.count;
+				a_sum -= covered ? a_move.count : 0;
+				return covered;
+			};
+			if (a_move.Puts()) {
+				if (a_move.undo && less(one.kept)) {
+					return true;
+				}
+				one.put += a_move.count;
+				return false;
+			}
+			if (less(one.put)) {
+				return false;
+			}
+			one.kept += a_move.count;
+			return true;
+		}
+
+	private:
+		struct Sum
+		{
+			std::int64_t put = 0;   // theirs in the owner's copy
+			std::int64_t kept = 0;  // taken, but not from the owner's copy
+		};
+		std::map<std::tuple<Player, std::uint32_t, std::uint32_t>, Sum> sums;  // by the player, the chest and the item
 	};
 }

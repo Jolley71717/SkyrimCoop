@@ -22,6 +22,7 @@ namespace HouseChests
 
 		constexpr RE::FormID  PLAYER_REF = 0x14;
 		constexpr auto        LOOK_EVERY = std::chrono::seconds(1);
+		constexpr auto        SAY_AGAIN = std::chrono::seconds(30);  // the server may not have known the house for ours yet
 		constexpr auto        READ_EVERY = std::chrono::seconds(5);  // an open house's chests, for what is gone from them
 		constexpr std::size_t MAX_MOVED = 2048;
 		constexpr std::size_t MAX_OWED = 1024;
@@ -45,7 +46,7 @@ namespace HouseChests
 		Clock::time_point     nextRead{};
 
 		HouseRules::Doubts    doubts;
-		std::set<RE::FormID>  cellsSaid;  // whose chests the server has heard on this connection
+		std::map<RE::FormID, Clock::time_point> cellsSaid;  // when the server was last told of a cell's chests, on this connection
 		Clock::time_point     nextNews{};
 
 		std::mutex            pressLock;
@@ -283,6 +284,7 @@ namespace HouseChests
 		void LookAtChests(RE::FormID a_open, bool a_readAll)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
+			const bool awaited = LootSync::CatchingUp();  // what is in doubt the catch-up may have: it waits
 			for (const auto id : book.Chests()) {
 				const auto chest = Chest(id);
 				if (!chest || id == a_open || !Loaded(chest)) {
@@ -306,7 +308,7 @@ namespace HouseChests
 				if (!closed) {
 					continue;
 				}
-				for (const auto& stack : book.HandBack(id, there)) {
+				for (const auto& stack : (awaited ? doubts.Without(book) : book).HandBack(id, there)) {
 					const auto n = Give(chest, player, stack);
 					if (n != 0) {
 						book.Took(id, { stack.kind, n });
@@ -483,7 +485,7 @@ namespace HouseChests
 		return HouseRules::MayBeMade(house, Houses::Ours(house), a_move.house, Houses::LetsIn(a_move.playerId));
 	}
 
-	std::int64_t Kept(RE::TESObjectREFR* a_ref, RE::FormID a_item)
+	std::int64_t Kept(RE::TESObjectREFR* a_ref, RE::FormID a_item, bool a_doubts)
 	{
 		const auto id = a_ref ? a_ref->GetFormID() : 0;
 		if (!remembers || HouseOf(id) == 0) {
@@ -497,7 +499,7 @@ namespace HouseChests
 		}
 		std::int64_t kept = 0;
 		for (const auto mark : marks) {
-			kept += book.Count(id, { a_item, mark });
+			kept += book.Count(id, { a_item, mark }) - (a_doubts ? 0 : doubts.Count(id, { a_item, mark }));
 		}
 		return kept;
 	}
@@ -526,6 +528,18 @@ namespace HouseChests
 		remembers = book.Size() != 0;
 	}
 
+	void Settled(const std::vector<LootEntry>& a_out)
+	{
+		if (doubts.Size() == 0) {
+			return;
+		}
+		std::set<std::uint32_t> tags;
+		for (const auto& move : a_out) {
+			tags.insert(move.tag);
+		}
+		doubts.Settle(tags);
+	}
+
 	std::optional<Protocol::HouseChestList> News()
 	{
 		const auto now = Clock::now();
@@ -536,17 +550,26 @@ namespace HouseChests
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto cell = player ? player->GetParentCell() : nullptr;
 		const auto house = cell && cell->IsAttached() ? Houses::Of(player) : 0;
-		if (!Houses::Ours(house) || !Houses::Said(house) || !cellsSaid.insert(cell->GetFormID()).second) {
+		if (!Houses::Ours(house) || !Houses::Said(house)) {
 			return std::nullopt;
 		}
+		const auto [said, first] = cellsSaid.try_emplace(cell->GetFormID(), now);
+		if (!first && now - said->second < SAY_AGAIN) {
+			return std::nullopt;
+		}
+		said->second = now;
+		std::size_t count = 0;
 		Protocol::HouseChestList list{ .house = house };
 		cell->ForEachReference([&](RE::TESObjectREFR* a_ref) {
 			const auto base = a_ref ? a_ref->GetBaseObject() : nullptr;
-			if (base && base->Is(RE::FormType::Container) && !FormIds::IsRuntime(a_ref->GetFormID()) && list.chests.size() < Protocol::MAX_HOUSE_CHESTS) {
+			if (base && base->Is(RE::FormType::Container) && !FormIds::IsRuntime(a_ref->GetFormID()) && ++count <= Protocol::MAX_HOUSE_CHESTS) {
 				list.chests.push_back(a_ref->GetFormID());
 			}
 			return RE::BSContainer::ForEachResult::kContinue;
 		});
+		if (first && count > Protocol::MAX_HOUSE_CHESTS) {
+			logs::warn("Houses: {} containers in the cell {:08X} of our player's house, and the session hears of {} at most", count, cell->GetFormID(), Protocol::MAX_HOUSE_CHESTS);
+		}
 		return list.chests.empty() ? std::nullopt : std::optional{ std::move(list) };
 	}
 

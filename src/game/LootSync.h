@@ -68,6 +68,8 @@ namespace LootSync
 	// written into the save (COSAVE_OUT) and remembered by its name (LootRules::SaveBook), as the save holds them.
 	void BeforeSave(std::string_view a_name);
 
+	// Whether the session's moves this world lacks are asked for and not here yet.
+	[[nodiscard]] bool CatchingUp();
 	// Whether our container menu shows a_holder now (its open event, or the UI asked): NpcSync keeps a spawn's body that
 	// shows there (NpcRules::KeepsSpawnBody). Main thread.
 	[[nodiscard]] bool MenuShows(RE::FormID a_holder);
