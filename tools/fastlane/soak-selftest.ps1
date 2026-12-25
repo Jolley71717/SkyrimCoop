@@ -344,6 +344,12 @@ $log = "[13:14:54.957] [3772 ] [I] Players: player 2 joined`n[13:14:54.957] [377
 Check 'red lines: an error and a stopped tick, not a plain warning' ((Get-RedLines $log).Count -eq 2)
 $stale = 'Cells: STALE ENTRY LEFT: FF000801 was given to the game to free and cell 000096F3 still lists its address (1 so far)'
 Check 'red lines: a stale entry in a cell''s list, at any level' ((Get-RedLines "[13:14:54.957] [3772 ] [E] $stale`n[13:14:54.957] [3772 ] [W] $stale`n[13:14:54.957] [3772 ] [I] $stale").Count -eq 3 -and (Get-RedLines '[13:14:54.957] [3772 ] [I] cells: placed=9 staleFound=0 staleLeft=0').Count -eq 0)
+Check 'red lines: one the game''s collector did not take, though only a warning' ((Get-RedLines "[13:14:54.957] [3772 ] [W] Delete: FF000801 was given to the game's collector and not listed").Count -eq 1)
+Check 'the storm: the ones who left are out of the session, by its number of players' (Test-OthersIn 'players=4 standins=0 leaving=3 (disabled=0 deleted=0 held=3)' 4)
+Check 'the storm: one who did not leave is seen, though no copy is here; so is a reply with no number' (-not (Test-OthersIn 'players=5 standins=0 leaving=3 (disabled=0 deleted=0 held=3)' 4) -and -not (Test-OthersIn 'standins=4' 4) -and -not (Test-OthersIn '' 0))
+$homeAt = [pscustomobject]@{ World = '0000003C'; X = 1000.0; Y = 2000.0 }
+Check 'home: near where the soak began' (Test-AtHome ([pscustomobject]@{ World = '0000003C'; X = 1500.0; Y = 1800.0 }) $homeAt 3000)
+Check 'home: not in the inn, not far off, not where nothing is read' (-not (Test-AtHome ([pscustomobject]@{ World = '0'; X = 1000.0; Y = 2000.0 }) $homeAt 3000) -and -not (Test-AtHome ([pscustomobject]@{ World = '0000003C'; X = 9000.0; Y = 2000.0 }) $homeAt 3000) -and -not (Test-AtHome $null $homeAt 3000))
 Check 'a line in the log''s shape counts as read, another does not' ((Test-LogLine '[13:14:54.957] [3772 ] [I] Players: x') -and -not (Test-LogLine 'I: Players: x') -and -not (Test-LogLine ''))
 Check 'a warning''s kind leaves its numbers out' ((Get-WarningKind '[13:14:54.957] [3772 ] [W] NPCs: FF000801 lost 3.5 u') -eq (Get-WarningKind '[13:14:55.000] [1 ] [W] NPCs: FF0008A2 lost 12 u'))
 
@@ -414,7 +420,7 @@ if (-not $Quick) {
 		Test-Run 'a planted hang: the run ends' 'hang' 2 'rejoin,weather' 1 @('no longer answers|the game hangs')
 		Test-Run 'a game that ends by itself: the run ends' 'crash' 2 'rejoin,weather' 1 @('the game ended by itself|no longer answers')
 		Test-Run 'a planted red line: the run ends' 'red' 2 'rejoin,weather' 1 @('a red line in the game.s log', 'a planted error')
-		Test-Run 'the storm: PASS, and seen' 'none' 1.2 'storm' 0 @('soak: PASS', 'coverage: storm [1-9]', 'who left while we were in are gone', 'are here again after \d rounds at once') 1
+		Test-Run 'the storm: PASS, and seen' 'none' 1.2 'storm' 0 @('soak: PASS', 'coverage: storm [1-9]', 'who left while we were in are out of the session', 'seen: our player is home again', 'are here again after \d rounds at once') 1
 		Test-Run 'a planted stale entry: the run ends' 'stale' 2 'rejoin,weather' 1 @('a red line in the game.s log', 'STALE ENTRY LEFT')
 		Test-Run 'a stale entry only counted: the run ends at the quiet point' 'staleleft' 1 'rejoin' 1 @('after the last friend left: .*stale entries left=1') 1
 		Test-Run 'one given and never freed: the run ends at the quiet point' 'lostcount' 1 'rejoin' 1 @('after the last friend left: .*actors given and never freed=1') 1
