@@ -1,10 +1,13 @@
 #pragma once
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 // What a dead body holds, told in a way that outlives the reference: our copy of a friend's horse, summon or made NPC is a new
@@ -115,6 +118,92 @@ namespace BodyThings
 		}
 		return change;
 	}
+
+	// A body that is in no save is no place for what is a player's alone (LootRules::ItemScope: a tempered, enchanted, named or
+	// poisoned thing, a brewed potion, a key, a book): the others are not told of it, and it goes with the body as its friend's game
+	// deletes it or a save is loaded. What our player put into one, less what they took out, goes back into their bag as the menu shuts.
+	class PutIn
+	{
+	public:
+		using Body = std::pair<std::uint32_t, std::uint32_t>;  // its id and its handle
+
+		// a_shown: made in the menu that shows the body. Outside it a take is of no account, but for what was just put in.
+		void Moved(const Body& a_body, Kind a_kind, bool a_quest, std::uint32_t a_count, bool a_put, bool a_shown)
+		{
+			a_kind.owner = 0;  // a take of somebody else's thing marks it stolen
+			auto       it = bodies.find(a_body);
+			const auto known = [&](const Net& a_one) { return a_one.quest == a_quest && a_one.kind == a_kind; };
+			if (!a_put && !a_shown && (it == bodies.end() || std::ranges::none_of(it->second, known))) {
+				return;
+			}
+			if (it == bodies.end()) {
+				it = bodies.emplace(a_body, std::vector<Net>{}).first;
+			}
+			auto one = std::ranges::find_if(it->second, known);
+			if (one == it->second.end()) {
+				one = it->second.insert(it->second.end(), Net{ std::move(a_kind), a_quest, 0 });
+			}
+			one->count += a_put ? static_cast<std::int64_t>(a_count) : -static_cast<std::int64_t>(a_count);
+		}
+
+		[[nodiscard]] std::vector<Body> Bodies() const
+		{
+			std::vector<Body> out;
+			for (const auto& [body, net] : bodies) {
+				out.push_back(body);
+			}
+			return out;
+		}
+
+		// What goes back from a_body, once. Our player's own alone: the body's own thing taken out and put in again is none.
+		[[nodiscard]] Things Back(const Body& a_body)
+		{
+			Things     out;
+			const auto it = bodies.find(a_body);
+			if (it != bodies.end()) {
+				for (auto& one : it->second) {
+					if (one.count > 0) {
+						out.push_back({ .kind = std::move(one.kind), .count = static_cast<std::uint32_t>(one.count), .quest = one.quest });
+					}
+				}
+				bodies.erase(it);
+			}
+			return out;
+		}
+
+		void Clear() { bodies.clear(); }
+
+	private:
+		struct Net
+		{
+			Kind         kind;
+			bool         quest = false;
+			std::int64_t count = 0;
+		};
+		std::map<Body, std::vector<Net>> bodies;
+	};
+
+	// When a body is read: every EVERY, at once after our player moved something there or its menu shut, and still due until a
+	// reading was made.
+	class Readings
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		using Key = std::pair<std::uint32_t, std::uint32_t>;
+		static constexpr auto EVERY = std::chrono::seconds(2);
+
+		[[nodiscard]] bool Due(const Key& a_key, Clock::time_point a_now) const
+		{
+			const auto it = next.find(a_key);
+			return it == next.end() || a_now >= it->second;
+		}
+		void Read(const Key& a_key, Clock::time_point a_now) { next[a_key] = a_now + EVERY; }
+		void AtOnce(const Key& a_key) { next.erase(a_key); }
+		void Clear() { next.clear(); }
+
+	private:
+		std::map<Key, Clock::time_point> next;
+	};
 
 	[[nodiscard]] inline std::size_t Count(std::span<const Stack> a_things)
 	{

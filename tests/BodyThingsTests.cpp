@@ -66,13 +66,47 @@ namespace
 		}
 	};
 
-	// As LootSync's frame with the body lying dead here (LootSync::TendBodies, SyncSpawn).
-	void Frame(Book& a_book, Body& a_body, bool a_waits = false)
+	// This game: the book, when bodies are read, and our player's bag.
+	struct Here : Book
 	{
+		BodyThings::Readings                    readings;
+		BodyThings::PutIn                       putIn;
+		BodyThings::Readings::Clock::time_point now{ std::chrono::seconds(1000) };
+		bool                                    menu = false;  // it shows the body
+		Things                                  bag;
+
+		// Our player moves a thing that is theirs alone, or the body's own marked one: nobody else is told.
+		void Moves(Body& a_body, const Stack& a_stack, bool a_put)
+		{
+			Body hands{ {}, std::move(bag) };
+			(a_put ? hands : a_body).Drop(a_stack);
+			BodyThings::Add(a_put ? a_body.things : hands.things, a_stack);
+			bag = std::move(hands.things);
+			putIn.Moved({ a_body.copy.id, a_body.copy.handle }, a_stack.kind, a_stack.quest, a_stack.count, a_put, menu);
+			readings.AtOnce(HORSE);
+		}
+	};
+
+	// As LootSync's frame with the body lying dead here (LootSync::GiveBack, TendBodies, SyncSpawn), 16 ms after the one before:
+	// a body is read every two seconds, not each frame.
+	void Frame(Here& a_book, Body& a_body, bool a_waits = false)
+	{
+		a_book.now += std::chrono::milliseconds(16);
+		if (a_book.menu) {
+			a_book.readings.AtOnce(HORSE);
+			return;
+		}
+		for (const auto& on : a_book.putIn.Bodies()) {
+			for (const auto& stack : a_book.putIn.Back(on)) {
+				a_body.Drop(stack);
+				BodyThings::Add(a_book.bag, stack);
+			}
+		}
 		if (const auto held = a_book.Held(HORSE, a_body.copy)) {
 			a_body.Change(BodyThings::ToHold(a_body.things, held->things));
 			a_book.Given(HORSE, a_body.copy);
-		} else if (a_book.Reads(HORSE, a_body.copy, a_waits)) {
+		} else if (a_book.readings.Due(HORSE, a_book.now) && a_book.Reads(HORSE, a_body.copy, a_waits)) {
+			a_book.readings.Read(HORSE, a_book.now);
 			a_book.Keep(HORSE, a_body.copy, a_body.things, {});
 		}
 		for (const auto& move : a_book.Sync(HORSE, a_body.copy)) {
@@ -86,17 +120,18 @@ namespace
 	}
 
 	// Our player's own move on the copy shown.
-	void Ours(Book& a_book, Body& a_body, std::uint8_t a_kind, std::uint32_t a_item, std::uint32_t a_count)
+	void Ours(Here& a_book, Body& a_body, std::uint8_t a_kind, std::uint32_t a_item, std::uint32_t a_count)
 	{
 		const auto move = Move(0, a_kind, a_item, a_count);
 		a_body.Make(move);
+		a_book.readings.AtOnce(HORSE);
 		CHECK(a_book.Add(move, a_body.copy));
 	}
 }
 
 TEST("body things: a body placed again holds what the first one did, not another roll")
 {
-	Book book;
+	Here book;
 	Body first{ { 0xFF000D01, 1 }, { Of(HIDE, 1), Of(POTION, 1) } };
 	Frame(book, first);
 	Body second{ { 0xFF000D02, 2 }, { Of(HIDE, 1), Of(SEPTIMS, 40), Of(0x3ADA4, 1) } };
@@ -110,12 +145,13 @@ TEST("body things: a body placed again holds what the first one did, not another
 
 TEST("body things: what a player took of the roll stays taken, walk after walk")
 {
-	Book book;
+	Here book;
 	Body body{ { 0xFF000D01, 1 }, { Of(HIDE, 1), Of(POTION, 1) } };
 	Frame(book, body);
 	Ours(book, body, LootEntry::kTake, POTION, 1);
 	for (std::uint32_t walk = 2; walk < 8; ++walk) {
 		if (walk % 2 == 0) {
+			book.now += BodyThings::Readings::EVERY;
 			Frame(book, body);  // read again before they go, or not
 		}
 		body = { { 0xFF000D00 + walk, walk }, { Of(HIDE, 1), Of(POTION + walk, 1) } };
@@ -126,7 +162,7 @@ TEST("body things: what a player took of the roll stays taken, walk after walk")
 
 TEST("body things: the moves a body's things hold already are not made on the next copy again, the later ones are, once")
 {
-	Book book;
+	Here book;
 	Body first{ { 0xFF000D01, 1 }, { Of(HIDE, 1) } };
 	Frame(book, first);
 	Ours(book, first, LootEntry::kPut, SEPTIMS, 5);
@@ -180,7 +216,7 @@ TEST("body things: moves past the book's bounds are in what is read, so the body
 
 TEST("body things: no more bodies than the bound are kept; one kept is still read again")
 {
-	Book book;
+	Here book;
 	for (std::uint32_t i = 0; i < Book::MAX_BODIES; ++i) {
 		const Book::Key key{ 0xFF100000u + i, 1u };
 		REQUIRE(book.Reads(key, { 0xFF200000u + i, i + 1 }, false));
@@ -242,11 +278,143 @@ TEST("body things: a marker means the same for the copy placed next")
 	CHECK(taken.Emptied(0xFF000D03, 10, none).empty());
 }
 
+namespace
+{
+	const Stack DAWN{ .kind = { .base = SWORD, .health = 1.6f, .effects = { { 0x3EB43, 20.0f, 0, 3 } }, .enchantmentMax = 500, .charge = 120.0f, .name = "Dawn" }, .count = 1 };
+
+	std::uint32_t Has(const Things& a_things, const Stack& a_stack)
+	{
+		std::uint32_t n = 0;
+		for (const auto& one : a_things) {
+			n += one.kind == a_stack.kind ? one.count : 0;
+		}
+		return n;
+	}
+}
+
+TEST("body things: what is our player's alone goes back into the bag as the menu shuts, once, as it was")
+{
+	Here book;
+	book.bag = { DAWN };
+	Body body{ { 0xFF000D01, 1 }, { Of(HIDE, 1) } };
+	Frame(book, body);
+	book.menu = true;
+	book.Moves(body, DAWN, true);
+	Frame(book, body);
+	CHECK(Has(body.things, DAWN) == 1u);  // the menu shows it there
+	CHECK(book.bag.empty());
+	book.menu = false;
+	Frame(book, body);
+	CHECK((book.bag == Things{ DAWN }));
+	CHECK((body.things == Things{ Of(HIDE, 1) }));
+	Frame(book, body);
+	Body next{ { 0xFF000D02, 2 }, { Of(POTION, 1) } };
+	Frame(book, next);
+	CHECK((book.bag == Things{ DAWN }));
+	CHECK((next.things == Things{ Of(HIDE, 1) }));
+}
+
+TEST("body things: put in, taken back and left, a thing is there once; so with no menu, and across two menus")
+{
+	for (const int way : { 0, 1, 2 }) {
+		Here book;
+		book.bag = { DAWN };
+		Body body{ { 0xFF000D01, 1 }, { Of(HIDE, 1) } };
+		Frame(book, body);
+		book.menu = way != 1;
+		book.Moves(body, DAWN, true);
+		Frame(book, body);
+		if (way != 1) {
+			if (way == 2) {
+				book.menu = false;
+				Frame(book, body);
+				book.menu = true;
+				Frame(book, body);
+			}
+			if (Has(body.things, DAWN) != 0) {
+				book.Moves(body, DAWN, false);
+			}
+			book.menu = false;
+			Frame(book, body);
+		}
+		Body next{ { 0xFF000D02, 2 }, {} };
+		Frame(book, next);
+		CHECK(Has(book.bag, DAWN) == 1u);
+		CHECK(Has(next.things, DAWN) == 0u);
+	}
+}
+
+TEST("body things: the body's own enchanted thing stays its own, and taken right before our player leaves it is not on the next copy")
+{
+	Here book;
+	Body body{ { 0xFF000D01, 1 }, { DAWN } };
+	Frame(book, body);
+	book.menu = true;
+	book.Moves(body, DAWN, false);
+	book.Moves(body, DAWN, true);  // taken, and put in again
+	book.menu = false;
+	Frame(book, body);
+	CHECK((body.things == Things{ DAWN }));
+	CHECK(book.bag.empty());
+	book.menu = true;
+	Frame(book, body);
+	book.Moves(body, DAWN, false);
+	book.menu = false;
+	Frame(book, body);  // the one frame before they are gone
+	Body next{ { 0xFF000D02, 2 }, {} };
+	Frame(book, next);
+	CHECK(Has(next.things, DAWN) == 0u);
+	CHECK((book.bag == Things{ DAWN }));
+}
+
+TEST("body things: a take no menu shows is not our player's put turned round, and what goes back is counted by kind")
+{
+	BodyThings::PutIn             putIn;
+	const BodyThings::PutIn::Body on{ 0xFF000D01, 1 };
+	putIn.Moved(on, DAWN.kind, false, 1, false, false);
+	CHECK(putIn.Bodies().empty());
+	putIn.Moved(on, DAWN.kind, false, 1, true, false);
+	auto plain = DAWN.kind;
+	plain.health = 0.0f;
+	putIn.Moved(on, plain, false, 3, true, true);
+	auto stolen = plain;
+	stolen.owner = 0x13BA1;  // the mark a take gives
+	putIn.Moved(on, stolen, false, 1, false, true);
+	const auto back = putIn.Back(on);
+	REQUIRE(back.size() == 2u);
+	CHECK(back[0] == DAWN);
+	CHECK((back[1] == Stack{ .kind = plain, .count = 2 }));
+	CHECK(putIn.Back(on).empty());
+}
+
+TEST("body things: a reading that could not be made is still due the next frame")
+{
+	BodyThings::Readings readings;
+	const auto           t = BodyThings::Readings::Clock::time_point{ std::chrono::seconds(1000) };
+	CHECK(readings.Due(HORSE, t));
+	CHECK(readings.Due(HORSE, t));  // it was not made: a move was not noted yet
+	readings.Read(HORSE, t);
+	CHECK(!readings.Due(HORSE, t + std::chrono::milliseconds(1999)));
+	CHECK(readings.Due(HORSE, t + BodyThings::Readings::EVERY));
+	readings.AtOnce(HORSE);
+	CHECK(readings.Due(HORSE, t));
+}
+
+TEST("body things: a staff's charge is part of it, so it does not come back full")
+{
+	const Stack used{ .kind = { .base = SWORD, .charge = 40.0f }, .count = 1 };
+	CHECK(!used.kind.Plain());
+	const auto change = BodyThings::ToHold(Things{ Of(SWORD, 1) }, Things{ used });
+	CHECK((change.out == Things{ Of(SWORD, 1) }));
+	CHECK((change.in == Things{ used }));
+}
+
 // The horse's friend has left, and our player saves beside it: the save has our player's bags, and of the horse only our moves
-// that were still on their way. The horse itself is in no save; it is placed again after it, from memory.
+// that were still on their way. The horse itself is in no save; it is placed again after it, from memory. That the moves are written
+// and read back as they are was so before bodies were kept (LootSaveRecord): held here for a body's. The horse placed after it is new.
 TEST("body things: with its friend gone, a save writes the horse's moves on their way as they are, and reads them back so")
 {
-	Book book;
+	Here book;
 	Body horse{ { 0xFF000D01, 1 }, { Of(HIDE, 1), Of(POTION, 1) } };
 	Frame(book, horse);
 	auto take = Move(0, LootEntry::kTake, POTION, 1);

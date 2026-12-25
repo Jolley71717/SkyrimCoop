@@ -1551,7 +1551,16 @@ namespace DropSync
 		}
 	}
 
-	void DressStack(RE::ExtraDataList& a_list, const Protocol::DroppedItem& a_item) { Dress(a_list, a_item); }
+	void DressStack(RE::ExtraDataList& a_list, const Protocol::DroppedItem& a_item)
+	{
+		Dress(a_list, a_item);
+		// A staff's, or a game-made enchanted weapon's: its enchantment is the form's own, and the stack has its charge alone.
+		if (a_item.enchantment == 0 && a_item.charge >= 0.0f && !a_list.HasType<RE::ExtraCharge>()) {
+			auto charge = new RE::ExtraCharge();
+			charge->charge = a_item.charge;
+			a_list.Add(charge);
+		}
+	}
 
 	bool Install()
 	{
