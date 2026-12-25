@@ -1,0 +1,148 @@
+# A body a friend's spell has up is up for everyone, and falls as the body it was (docs/DESIGN.md, "Raised dead"). Our own dead
+# villager stands as their zombie, takes a blow of ours, and is saved meanwhile. Then it falls with the friend there. Our player's
+# dagger brings a kill move on a living man, and none on the raised body, which falls by the plain blow. Last the save is loaded
+# without the session: he lies there dead with all he carries. About six minutes. One our own player raises: the lane raisedown.
+#   tools\fastlane\fastlane.ps1 raised
+# It goes to its own cell (WarehouseBookshelves), kills two of a village and writes one save of its own (SkyrimCoopLaneRaised), and
+# no other. Load a save after it. Not here: two casters at once and a caster who leaves (tests/RaisedTests.cpp), and how it looks in a
+# friend's real game.
+title a raised body stands, is struck and falls in every game, and a save has it as a body
+
+step setup
+need game
+dev session leave -- alone: he dies before the session
+dev console coc WarehouseBookshelves
+wait 6
+expect engine 14 3d == 1 60
+dev console tgm
+dev console 00013486.moveto player 0 100 0
+wait 3
+expect engine 00013486 3d == 1 10
+dev console 00013486.additem 3ADA4 77 -- set-up: something to know his bag by
+dev npcs deaths 00013486 -- counted from here
+dev console 00013486.kill
+expect engine 00013486 life == 2 10
+dev loot inv 00013486
+expect reply ' 0003ADA4:77:' -- set-up: it is in his bag
+dev session host
+expect reply '^hosting '
+wait 4
+dev session status
+expect reply 'role=host connection=up welcomed=1 '
+
+step friends
+need game
+dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
+wait 2
+dev use 00013486 -- our player looks into his body
+expect reply '^used'
+wait 2
+dev where
+expect reply 'menus=.*ContainerMenu' -- set-up
+bot friend --server 127.0.0.1:7780 --identity B0E1 --relative 1 --at 0,150,0 --speed 0 --seconds 170 --do '4:raise:13486;4.1:keep:13486:13479;90:fell:13486' -- in the game this one hosts, not the lane's own server
+wait until bot:friend 'welcomed as player [0-9]+' 15
+wait until game 'NPCs: copy 00013486 is not raised while our player looks into it' 15
+dev loot take 00013486 3ADA4 1 -- and takes one thing meanwhile
+expect reply '^took 1'
+wait 2
+expect engine 00013486 life == 2 -- he lies while he is searched (engine state)
+dev pad button b -- the menu shuts
+wait until game 'NPCs: 00013486, which player [0-9]+.s spell raised, stands here' 15
+wait until bot:friend 'loot 00013486 take 0003ADA4 x1 ' 5 -- what was taken is known in the raiser's game
+expect engine 00013486 life == 4 5 -- up as the engine has a raised body (engine state)
+expect engine 00013486 headUp > 60 15 -- on its feet
+dev console 00013486.kill player -- our player's blow
+wait until bot:friend 'player [0-9]+ hits 00013486 ' 10 -- counted in its caster's game
+expect engine 00013486 life == 4 5 -- and it falls there, not here
+
+step saved
+need game
+dev console save SkyrimCoopLaneRaised
+wait until game 'Save: 00013486, which a friend.s spell has up, is written as the body it is' 15
+expect engine 00013486 life == 4 5 -- up again once it is written
+
+step falls
+need game
+wait until game 'NPCs: 00013486, raised by a friend, lies again here' 100
+expect engine 00013486 life == 2 5
+dev loot inv 00013486
+expect reply ' 0003ADA4:76:' -- nothing he carried is gone, nor twice there
+wait 5
+expect engine 00013486 life == 2 -- and he stays down
+dev npcs deaths 00013486
+expect reply '^deaths=1$' -- told of once, as he was killed, and not again as he fell
+
+stop bot:friend
+
+step control
+need game
+dev console set killmove to 1 -- set-up: a kill move whenever one fits
+dev console player.additem 0001397E 1 -- set-up: a dagger
+dev console player.equipitem 0001397E
+wait 1
+dev pad stick l 0 0 100
+wait 1
+dev pad button x 100 -- set-up: drawn
+wait 3
+dev where
+expect reply 'flags=0x[0-9A-Fa-f]*[4567CDEFcdef]\b' -- our player's dagger is out
+dev pad trigger r 1 150 -- set-up: one blow at the air: the draw is over with it
+wait 3
+place 14 2314 1324 13348 270 -- set-up: our player, facing west along the hall
+dev console 00013491.setav speedmult 1 -- set-up: the bard, who stays where he is put
+dev console 00013491.moveto player -75 0 0
+wait 3
+expect engine 00013491 3d == 1 10
+dev console 00013491.modav carryweight 1
+dev console 00013491.modav carryweight -1
+place 00013491 2239 1324 13346 90
+dev console 00013491.setav health 1 -- set-up: the next blow kills him
+dev lookat 00013491 aim
+wait 5
+dev lookat stop
+dev pad trigger r 1 150 -- a plain blow of our player's
+expect engine 14 killMove == 1 5 -- brings a kill move on him: what is read of the raised body below can say yes (engine state)
+expect engine 00013491 dead == 1 15
+expect engine 14 killMove == 0 12
+dev console 00013491.disable -- set-up: out of the way
+
+step struck
+need game
+place 14 2314 1324 13348 270 -- the kill move may have moved our player
+bot striker --server 127.0.0.1:7780 --identity B0E3 --live 1 --x 2149 --y 1324 --z 13346 --radius 0 --face 90 --seconds 120 -- what it keeps stands 90 units east of it, an arm's length from our player
+wait until bot:striker 'welcomed as player [0-9]+' 15
+tell bot:striker raise 13486 0.02 -- up again, one blow from falling
+tell bot:striker keep 13486 13479
+wait until game 'NPCs: 00013486, which player [0-9]+.s spell raised, stands here' 15
+expect engine 00013486 headUp > 60 15 -- on his feet
+dev lookat 00013486 aim
+wait 5
+dev lookat stop
+dev pad trigger r 1 150 -- the same blow
+wait until game 'Pairs: no kill move of 00000014 on the body a friend has up, 00013486' 5 -- the game would have had one: refused
+wait until bot:striker 'player [0-9]+ hits 00013486 ' 5 -- the blow itself is its caster's game's
+expect engine 14 killMove == 0 -- no pair began
+expect game none 'held while in a pair with' -- nor was his body held in one
+tell bot:striker fell 13486 -- that game has him down
+wait until game 'NPCs: 00013486, raised by a friend, lies again here' 10
+expect engine 00013486 life == 2 5
+wait 2
+expect engine 14 killMove == 0 -- our player is free
+dev npcs deaths 00013486
+expect reply '^deaths=0$' -- and no script heard of a death
+stop bot:striker
+
+step alone
+need game
+dev session leave
+dev console load SkyrimCoopLaneRaised
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+expect engine 00013486 3d == 1 10
+expect engine 00013486 life == 2 10 -- the save has him dead (engine state)
+wait 10
+expect engine 00013486 life == 2 -- and nothing raises him
+dev npcs deaths 00013486
+expect reply '^deaths=0$' -- no script hears of his death again as he loads
+dev loot inv 00013486
+expect reply ' 0003ADA4:76:'

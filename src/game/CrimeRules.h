@@ -23,10 +23,12 @@ namespace CrimeRules
 {
 	// Whether the engine's assault alarm is raised for a blow. Not with a friend's stand-in on either side: the engine takes
 	// it for a person of this game, so a foe's blow on our player (friendly fire, a duel) would have it a criminal and bring
-	// the guards. And not between friends (Allies::Between).
-	[[nodiscard]] constexpr bool RaisesAssault(bool a_victimStandIn, bool a_attackerStandIn, bool a_betweenFriends)
+	// the guards. And not between friends (Allies::Between). Nor on a body a spell in another game has up (a_victimRaised): with its
+	// caster there, the engine asks about a commanded victim by its caster (+68C170, ID 37534; SE +5E7610, 36534), and striking the
+	// raised dead of one who fights us is no crime. Here nobody commands it, so it passed for the villager it was, and its own witness.
+	[[nodiscard]] constexpr bool RaisesAssault(bool a_victimStandIn, bool a_attackerStandIn, bool a_betweenFriends, bool a_victimRaised)
 	{
-		return !a_victimStandIn && !a_attackerStandIn && !a_betweenFriends;
+		return !a_victimStandIn && !a_attackerStandIn && !a_betweenFriends && !a_victimRaised;
 	}
 
 	using Clock = std::chrono::steady_clock;

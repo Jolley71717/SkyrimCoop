@@ -83,6 +83,7 @@ namespace LootRules
 	{
 		HolderKind kind = HolderKind::kOther;
 		bool       dead = false;     // an actor that is dead here
+		bool       raised = false;   // a body a spell has up: the engine calls it living, till it falls
 		bool       vendor = false;   // some faction's merchant container
 		bool       storage = false;  // the player's own (owned by the player or the player's faction, or in a cell they own)
 		bool       stash = false;    // keeps a player's own things for a while (IsStash)
@@ -384,7 +385,7 @@ namespace LootRules
 	enum class Verdict : std::uint8_t
 	{
 		kMake,  // make it here now
-		kWait,  // the holder is not loaded here (or its inventory not made yet): wait for it
+		kWait,  // the holder is not loaded here (or its inventory not made yet), or a body a spell has up: wait for it
 		kDead,  // the holder is an actor alive here: wait for its death (up to LIVING_WAIT)
 		kSkip,  // not this game's to make (Judge's scope says why)
 	};
@@ -403,7 +404,8 @@ namespace LootRules
 		}
 		auto holder = HolderScope(a_holder, false, a_pocket);
 		if (holder == Scope::kLiving) {
-			return { Verdict::kDead, holder };
+			// A raised body falls sooner or later, a thrall after hours: its moves are never given up on.
+			return { a_holder.raised ? Verdict::kWait : Verdict::kDead, holder };
 		}
 		if (holder != Scope::kShared) {
 			return { Verdict::kSkip, holder };
