@@ -837,3 +837,43 @@ TEST("use: a lent item the stand-in's run hands on leaves the loan, oldest first
 	CHECK(!UseRules::TakeOutOfHolder(UseRules::LentWent::kUsedUp));
 	CHECK(std::string{ UseRules::LentWentName(UseRules::LentWent::kSharedHolder) } == "put in a holder the session shares");
 }
+
+TEST("use: a script a friend's use began takes no gear from our player, whatever it asks for")
+{
+	for (const auto kind : { ItemKind::kEquippable, ItemKind::kPotion }) {
+		CHECK(!UseRules::MayTakeOurs(true, kind));  // a mask, a sword, bolts: lent to nobody, so it would be ours
+		CHECK(UseRules::MayTakeOurs(false, kind));  // our own use takes what it always took
+	}
+	for (const auto kind : { ItemKind::kMisc, ItemKind::kKey, ItemKind::kSoulGem, ItemKind::kBook, ItemKind::kIngredient }) {
+		CHECK(UseRules::MayTakeOurs(true, kind));  // lent to our player for that use, and the loan's to settle
+	}
+}
+
+TEST("use: a box meant for the friend stays off our screen, one that asks something does not")
+{
+	CHECK(UseRules::HidesBox(true, true, 1));
+	CHECK(UseRules::HidesBox(true, true, 0));   // the game's own OK
+	CHECK(!UseRules::HidesBox(true, true, 2));  // a question
+	CHECK(!UseRules::HidesBox(true, false, 0));
+	CHECK(!UseRules::HidesBox(false, true, 1));  // our own use
+}
+
+TEST("use: a run is whose it was at the first look, and another object's or a later run is judged anew")
+{
+	using std::chrono::minutes;
+	constexpr std::uint32_t ALTAR = 0xA1;
+	const Clock::time_point t0{};
+	UseRules::ObjectRuns    runs;
+	CHECK(runs.Friends(7, ALTAR, true, t0));
+	CHECK(runs.Friends(7, ALTAR, false, t0 + seconds(5)));  // its script wrote over who used it
+	CHECK(!runs.Friends(8, ALTAR, false, t0));              // our own use of it at the same time
+	CHECK(!runs.Friends(8, ALTAR, true, t0 + seconds(5)));
+	CHECK(!runs.Friends(7, ALTAR + 1, false, t0));
+	CHECK(!runs.Friends(7, ALTAR, false, t0 + minutes(3)));  // so long after, the number is another run's
+	for (std::uint32_t i = 0; i < UseRules::ObjectRuns::MOST; ++i) {
+		CHECK(runs.Friends(100 + i, ALTAR, true, t0 + minutes(3)));
+	}
+	CHECK(!runs.Friends(7, ALTAR + 1, false, t0 + minutes(3)));
+	runs.Clear();
+	CHECK(!runs.Friends(100, ALTAR, false, t0 + minutes(3)));
+}

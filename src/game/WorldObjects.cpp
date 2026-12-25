@@ -7,6 +7,7 @@
 #include "DevLine.h"
 #include "game/ContainerEvent.h"
 #include "game/GameThread.h"
+#include "game/Keeps.h"
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
 #include "game/QuestSync.h"
@@ -2669,6 +2670,7 @@ namespace WorldObjects
 		// words on what the script moves wait until it has run (RefRules::Settle). The stand-in holds what the user held
 		// that the mechanism's scripts name (a claw, a key) while it does, so a script that checks its user finds it.
 		NoteThread("a stand-in's use of a mechanism");
+		Keeps::BeforeUse();
 		Lend(standIn, a_use.lent);
 		if (!ref->ActivateRef(standIn, 0, nullptr, 0, false)) {
 			++counts.usesRefused;
@@ -2717,6 +2719,20 @@ namespace WorldObjects
 				WorldRecord::Owe(mark);
 			}
 		}
+	}
+
+	bool FriendsUseMayTake(const RE::TESForm* a_form)
+	{
+		const auto may = [](const RE::TESForm* a_one) {
+			const auto ref = a_one ? a_one->As<RE::TESObjectREFR>() : nullptr;
+			return UseRules::MayTakeOurs(true, KindOf(ref ? ref->GetBaseObject() : a_one));
+		};
+		const auto list = a_form ? a_form->As<RE::BGSListForm>() : nullptr;
+		if (!list) {
+			return may(a_form);
+		}
+		return std::ranges::all_of(list->forms, may) &&
+		       (!list->scriptAddedTempForms || std::ranges::all_of(*list->scriptAddedTempForms, [&](RE::FormID a_id) { return may(RE::TESForm::LookupByID(a_id)); }));
 	}
 
 	bool LentToUs(std::uint32_t a_base)
