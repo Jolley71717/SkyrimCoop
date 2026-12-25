@@ -105,6 +105,7 @@ TEST("controls: nothing while our player can move, whatever the quests say")
 	CHECK(!play.Run(300).has_value());
 	auto council = Council();
 	council.player.canMove = true;
+	council.heres[RowOf("MQ302")].scene = true;  // its talks go on
 	CHECK(!council.Run(300).has_value());
 }
 
