@@ -158,6 +158,16 @@ namespace NpcBook
 			return Outcome::kGranted;
 		}
 
+		// Its body is up by a_player's spell (common/NpcUps.h): that game runs it from now, whoever did. False: no room for it.
+		bool Give(std::uint32_t a_player, const Protocol::NpcKey& a_key, Clock::time_point a_now)
+		{
+			if (a_player == 0 || (entries.size() >= Protocol::MAX_NPCS && !entries.contains(a_key))) {
+				return false;
+			}
+			entries[a_key] = Entry{ .owner = a_player, .since = a_now };
+			return true;
+		}
+
 		// It is in a paired animation just passed on, on either side: with its runner until that is over. Said again meanwhile, or
 		// soon after, it is held no longer: pairs without end would keep an NPC from everyone else.
 		void Paired(const Protocol::NpcKey& a_key, Clock::time_point a_now)

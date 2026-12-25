@@ -60,6 +60,9 @@ namespace NpcSync
 	void HitAnswers(const Protocol::NpcHitAnswers& a_msg);
 	void Healths(const Protocol::NpcHealths& a_msg);
 	void Deaths(const Protocol::NpcDeaths& a_msg);
+	// Raised dead (docs/DESIGN.md, "Raised dead"): a body a friend's spell has up again, its health, that it fell; or what the
+	// server says of one of ours.
+	void Raised(const Protocol::NpcUp& a_msg);
 	// Run-time NPCs (docs/DESIGN.md, "Run-time NPCs"): what made the NPCs a friend's game made as it ran (kept, so a
 	// copy of one is kept as ours when its maker lets go of it here), and the server's answers to ours: shared as our
 	// spawn, the twin of a friend's (ours shows theirs), or no room yet.
@@ -85,6 +88,7 @@ namespace NpcSync
 	// `npcs spells refuse <on|off>`, `npcs made` (the NPCs this game made as it ran and the friends' it heard of: what
 	// made each, shared, twin or kept from a friend) and `npcs made quests [<from>]` (quests that create an NPC at an
 	// alias, for the rig's step `made`).
+	// `npcs deaths <form id>`: how often the engine told the scripts of its death (OnDeath) since that was last asked.
 	[[nodiscard]] std::string Describe(std::string_view a_args);
 	// Developer channel `swim` (the copies' part, after ours and the stand-ins': Water::Command): how many copies' runners
 	// have them swimming and under water, how many are shown swimming, the swim events their graphs took and turned
@@ -123,6 +127,9 @@ namespace NpcSync
 	// For the effect hook (any thread, no lock): whether a_actor is a copy of an NPC another game runs (src/game/Effects.h:
 	// our player's magic on it is dealt in its runner's game).
 	[[nodiscard]] bool                                                             OthersCopy(const RE::Actor* a_actor);
+	// For the choice of a kill move (Pairs; any thread, no lock): whether a_actor shows a body a spell in another game has up,
+	// from the moment it stands here.
+	[[nodiscard]] bool                                                             RaisedElsewhere(const RE::Actor* a_actor);
 	// For the melee hit hook (PlayerHits; any thread): whether our player struck a_id in the last NpcRules::FIGHT_HOLD
 	// (its blows on our player do not count).
 	[[nodiscard]] bool                                                             StruckByUs(RE::FormID a_id);

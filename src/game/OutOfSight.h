@@ -27,6 +27,8 @@ namespace OutOfSight
 
 	// Main thread. Who is out of sight from now on; anyone else is back at once.
 	void Keep(const std::set<std::uint32_t>& a_ids);
+	// The same, beside those of Keep: our bodies a friend's spell has up somewhere else (docs/DESIGN.md, "Raised dead").
+	void KeepBodies(const std::set<std::uint32_t>& a_ids);
 	// Main thread, every frame: 3D made anew since is hidden as well.
 	void Frame();
 	// SKSE's kSaveGame, main thread: the one mark a save would hold is off them; the next frame puts it on again.

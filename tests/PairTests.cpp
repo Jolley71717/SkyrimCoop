@@ -903,10 +903,35 @@ TEST("pair rules: an attacker's event with no partner yet is asked again for PAR
 TEST("pairs: the game's own kill move is never picked on a friend's stand-in, and on anybody else as the game says")
 {
 	using PairRules::MayPickKill;
-	CHECK(!MayPickKill(true, true, false));
-	CHECK(MayPickKill(true, false, false));
-	CHECK(!MayPickKill(false, false, false));
+	CHECK(!MayPickKill(true, true, false, false));
+	CHECK(MayPickKill(true, false, false, false));
+	CHECK(!MayPickKill(false, false, false, false));
 	// A pair this mod plays on a stand-in is let through its idle's conditions, where the game itself says yes.
-	CHECK(MayPickKill(true, true, true));
-	CHECK(!MayPickKill(false, true, true));
+	CHECK(MayPickKill(true, true, false, true));
+	CHECK(!MayPickKill(false, true, false, true));
+}
+
+TEST("pairs: no kill move is picked on a body another game's spell has up, whoever raised it and whoever strikes; a friend's pair on it is played")
+{
+	using PairRules::MayPickKill;
+	CHECK(!MayPickKill(true, false, true, false));  // (its caster, a friend's follower or any NPC of theirs, is not asked)
+	CHECK(!MayPickKill(false, false, true, false));
+	CHECK(MayPickKill(true, false, true, true));
+}
+
+TEST("pairs: the victim of an own pair on a raised body is laid only once its attacker is out, who is stopped by nothing till then")
+{
+	using namespace PairRules;
+	// Theirs: at once, the engine's stop kept from the attacker, the pair cut if they stay in it.
+	CHECK(LaysNow(false, true, 0ms));
+	CHECK(KeptFromAttacker("PairedStop", true));
+	// Ours: no stop is kept from our player (their graph is not asked), so there is to be none.
+	CHECK(!LaysNow(true, true, 0ms));
+	CHECK(!LaysNow(true, true, MAX_OWN_HOLD - 1ms));
+	CHECK(LaysNow(true, false, 0ms));  // out of it
+	CHECK(LaysNow(true, true, MAX_OWN_HOLD));
+	// The pair goes on while they are in it, the kill held, and ends with them.
+	const auto t0 = Clock::time_point{} + 50s;
+	CHECK(HoldStep(t0, t0 + 3s, true, true, true, true) == Hold::kHold);
+	CHECK(HoldStep(t0, t0 + 3s, true, false, true, true) == Hold::kEnded);
 }

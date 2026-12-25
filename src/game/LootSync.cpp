@@ -409,6 +409,8 @@ namespace LootSync
 			if (const auto actor = a_ref->As<RE::Actor>()) {
 				holder.kind = LootRules::HolderKind::kActor;
 				holder.dead = actor->IsDead();
+				const auto state = actor->AsActorState();
+				holder.raised = state && state->IsReanimated();
 				holder.spawn = holder.runtime && SpawnOf(actor).has_value();
 				holder.follower = !holder.runtime && (Followers::IsFollower(a_ref->GetFormID()) || NpcSync::DiedFollower(a_ref->GetFormID()));
 			} else if (const auto base = a_ref->GetBaseObject(); base && base->GetFormType() == RE::FormType::Container) {

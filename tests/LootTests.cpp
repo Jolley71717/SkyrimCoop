@@ -749,6 +749,10 @@ TEST("loot judge: made when loaded and shared here; a holder not loaded waits, a
 	CHECK(Judge(false, CHEST, SWORD, false).verdict == Verdict::kWait);
 	CHECK(Judge(false, LIVING, SWORD, false).verdict == Verdict::kWait);
 	CHECK(Judge(true, LIVING, SWORD, false).verdict == Verdict::kDead);
+	const Holder raised{ .kind = HolderKind::kActor, .raised = true };
+	CHECK(Judge(true, raised, SWORD, false).verdict == Verdict::kWait);
+	CHECK(Judge(true, raised, SWORD, false).scope == Scope::kLiving);
+	CHECK(!Countable(true, raised));
 	CHECK(Judge(true, BODY, SWORD, false).verdict == Verdict::kMake);
 	const auto vendor = Judge(true, Holder{ .kind = HolderKind::kContainer, .vendor = true }, GOLD, false);
 	CHECK(vendor.verdict == Verdict::kSkip);
@@ -1965,6 +1969,23 @@ TEST("loot waiting: each holder's moves in order, a waiting one holding back its
 	waiting.ForEach([&](const LootEntry& a_move) { all.push_back(a_move.number); });
 	CHECK((all == std::vector<std::uint32_t>{ 4, 5 }));
 	waiting.Clear();
+	CHECK(waiting.Size() == 0);
+}
+
+TEST("loot waiting: what was taken from a body a spell has up waits for its fall, however long, and is made then")
+{
+	Waiting waiting;
+	waiting.Add(Numbered(Take(0xA, 0xF, 1), 1, 2), T0);
+	Holder     body{ .kind = HolderKind::kActor, .raised = true };
+	const auto judge = [&](const LootEntry&) { return Judge(true, body, Item{ .kind = ItemKind::kWeapon }, false).verdict; };
+	waiting.Retry(T0, judge);
+	waiting.Retry(T0 + Waiting::LIVING_WAIT + 1s, judge);
+	waiting.Retry(T0 + 10h, judge);
+	CHECK(waiting.Size() == 1);
+	CHECK(waiting.Expired() == 0);
+	body = { .kind = HolderKind::kActor, .dead = true };  // it fell
+	CHECK(Judge(true, body, Item{ .kind = ItemKind::kWeapon }, false).verdict == Verdict::kMake);
+	waiting.Retry(T0 + 10h, judge);
 	CHECK(waiting.Size() == 0);
 }
 
