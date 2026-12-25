@@ -6,7 +6,10 @@
 #include "game/Traps.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -22,7 +25,7 @@ namespace SafeSpots
 		constexpr float GROUND_BELOW = 128.0f;  // ... to this far under it
 		constexpr float PAST = 2.0f;            // a ray goes on this far behind what does not count
 		constexpr int   PASSED = 6;             // such things one ray goes past
-		constexpr int   LOOKS_A_FRAME = 8;      // of a search, each a row of rays: the engine turns picks away once a frame's took too long
+		constexpr int   LOOKS_A_FRAME = 8;      // of a search, each a sweep or a ray: the engine turns rays away once a frame's took too long
 		constexpr float LANDED_WITHIN = 512.0f; // a queue the engine leaves set after the move lands on our player's own spot (as Party's)
 
 		SafeSpot::Way               way;
@@ -114,23 +117,110 @@ namespace SafeSpots
 			return {};
 		}
 
-		Met Along(RE::PlayerCharacter* a_player, const Point& a_from, const Point& a_to)
+		// The bodies a sweep meets, each once. Laid out as hkpCdPointCollector (its destructor, AddCdPoint and Reset in this order).
+		struct Bodies
 		{
-			const float length = std::hypot(a_to.x - a_from.x, a_to.y - a_from.y);
-			const float across = length > 1.0f ? (a_from.y - a_to.y) / length : 1.0f;
-			const float along = length > 1.0f ? (a_to.x - a_from.x) / length : 0.0f;
-			Met         met;
-			for (const float aside : SafeSpot::RAYS_ASIDE) {
-				const float x = across * aside, y = along * aside;
-				const Met   one = Ray(a_player, { a_from.x + x, a_from.y + y, a_from.z + CHEST }, { a_to.x + x, a_to.y + y, a_to.z + CHEST });
-				if (one.what == Met::kThing) {
-					return one;
+			virtual ~Bodies() = default;
+			virtual void AddCdPoint(const RE::hkpCdPoint& a_point)
+			{
+				const auto root = [](const RE::hkpCdBody* a_body) {
+					while (a_body && a_body->parent) {
+						a_body = a_body->parent;
+					}
+					return static_cast<const RE::hkpCollidable*>(a_body);
+				};
+				const auto body = root(a_point.cdBodyA) == own ? root(a_point.cdBodyB) : root(a_point.cdBodyA);
+				if (!body || std::find(met.begin(), met.begin() + count, body) != met.begin() + count) {
+					return;
 				}
-				if (one.what != Met::kNothing) {
-					met = one;
+				if (count == met.size()) {
+					more = true;
+					return;
+				}
+				met[count++] = body;
+			}
+			virtual void Reset() {}
+
+			float                                    earlyOutDistance = (std::numeric_limits<float>::max)();  // 08: all of them, not the first alone
+			std::uint32_t                            pad0C = 0;
+			const RE::hkpCollidable*                 own = nullptr;
+			std::array<const RE::hkpCollidable*, 32> met{};
+			std::size_t                              count = 0;
+			bool                                     more = false;
+		};
+		static_assert(offsetof(Bodies, earlyOutDistance) == 0x08);
+
+		// A ball of this radius swept along the step at the height of the chest, by the world's own linear cast (+B59D80; 1.5.97
+		// +A7B4C0), set up as the engine does for a projectile with a radius (+868130; 1.5.97 +7BBF90): a sphere shape and a
+		// collidable of its own that are in no world, under the world's read lock. The layer and the group are the rays': shapes
+		// and rays are asked by the same function what they meet (+107C870).
+		Met Along(RE::PlayerCharacter* a_player, const Point& a_from, const Point& a_to, float a_wide)
+		{
+			const auto cell = CellAt(a_player, a_from);
+			const auto end = CellAt(a_player, a_to);
+			const auto physics = cell && cell->IsAttached() && end && end->IsAttached() ? cell->GetbhkWorld() : nullptr;
+			const auto world = physics ? physics->GetWorld1() : nullptr;
+			if (!world) {
+				return { Met::kFar };
+			}
+			if (SafeSpot::Between(a_from, a_to) < 1.0f) {
+				return {};
+			}
+			const float scale = RE::bhkWorld::GetWorldScale();
+			RE::CFilter filter{};
+			{
+				RE::CFilter own{};
+				a_player->GetCollisionFilterInfo(own);
+				filter.SetSystemGroup(own.GetSystemGroup());
+				filter.SetCollisionLayer(RE::COL_LAYER::kCharController);
+			}
+
+			alignas(16) std::byte memory[sizeof(RE::hkpSphereShape)]{};
+			using Make = RE::hkpSphereShape*(void*, float);
+			static REL::Relocation<Make> make{ RELOCATION_ID(59663, 60349) };  // +B3A8F0; SE +A5C510
+			const auto                   ball = make(memory, a_wide * scale);
+
+			alignas(16) float at[16]{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, a_from.x * scale, a_from.y * scale, (a_from.z + CHEST) * scale, 0 };  // an hkTransform
+			static_assert(sizeof(at) == sizeof(RE::hkTransform));
+
+			alignas(16) std::byte room[sizeof(RE::hkpCollidable)]{};
+			const auto            body = reinterpret_cast<RE::hkpCollidable*>(room);
+			body->shape = ball;
+			body->shapeKey = RE::HK_INVALID_SHAPE_KEY;
+			body->motion = at;
+			body->forceCollideOntoPpu = 8;
+			body->broadPhaseHandle.ownerOffset = static_cast<std::int8_t>(-static_cast<int>(offsetof(RE::hkpCollidable, broadPhaseHandle)));
+			body->broadPhaseHandle.objectQualityType = -1;
+			body->broadPhaseHandle.collisionFilterInfo = filter;
+			body->boundingVolumeData.min[0] = 1;  // none worked out (+B3B520)
+			body->allowedPenetrationDepth = -1.0f;
+
+			RE::hkpLinearCastInput input{};
+			input.to = RE::hkVector4{ a_to.x * scale, a_to.y * scale, (a_to.z + CHEST) * scale, 0.0f };
+			input.maxExtraPenetration = input.startPointTolerance = std::numeric_limits<float>::epsilon();
+
+			Bodies met;
+			met.own = body;
+			{
+				RE::BSReadLockGuard guard{ physics->worldLock };
+				auto&               collector = reinterpret_cast<RE::hkpCdPointCollector&>(met);
+				world->LinearCast(body, input, collector, &collector);  // what it stands in at the start counts too
+			}
+			for (std::size_t i = 0; i < met.count; ++i) {
+				const auto ref = RE::TESHavokUtilities::FindCollidableRef(*met.met[i]);
+				if (!Passes(ref)) {
+					return { Met::kThing, ref ? ref->GetFormID() : 0 };
 				}
 			}
-			return met;
+			return met.more ? Met{ Met::kThing } : Met{};
+		}
+
+		// The radius of our player's own body (a werewolf's is another), as their character controller was made with.
+		float Body(RE::PlayerCharacter* a_player)
+		{
+			const auto  controller = a_player->GetCharController();
+			const float radius = controller ? controller->radius / RE::bhkWorld::GetWorldScale() : 0.0f;
+			return radius >= 4.0f && radius <= 64.0f ? radius : SafeSpot::BODY;
 		}
 
 		Met Down(RE::PlayerCharacter* a_player, const Point& a_at)
@@ -236,13 +326,15 @@ namespace SafeSpots
 		if (!place || !std::isfinite(at.x) || !std::isfinite(at.y) || !std::isfinite(at.z)) {
 			return;
 		}
-		const bool looks = a_now - lookedAt >= SafeSpot::LOOK_EVERY;
-		const bool calm = looks && a_up && Calm(a_player);
+		const float body = Body(a_player);
+		const auto  sweep = [&](const Point& a_from, const Point& a_to, float a_wide) { return Along(a_player, a_from, a_to, a_wide); };
+		const bool  looks = a_now - lookedAt >= SafeSpot::LOOK_EVERY;
+		const bool  calm = looks && a_up && Calm(a_player);
 		if (looks) {
 			lookedAt = a_now;
 		}
 		if (!looks || !way.Due(*place, at, calm)) {
-			if (way.Passed(*place, at)) {
+			if (way.Passed(*place, at, body, sweep)) {
 				changed();
 			}
 			return;
@@ -250,7 +342,7 @@ namespace SafeSpots
 		changed();
 		SafeSpot::Sample sample{ .at = at, .heading = a_player->GetAngleZ(), .calm = calm };
 		sample.ground = Down(a_player, at).what == Met::kThing;
-		if (const auto stands = way.Keep(*place, sample, [&](const Point& a_from, const Point& a_to) { return Along(a_player, a_from, a_to); })) {
+		if (const auto stands = way.Keep(*place, sample, body, sweep)) {
 			logs::info("SafeSpots: {:08X} stands in the step our player just took to ({:.0f},{:.0f},{:.0f})", stands->ref, at.x, at.y, at.z);
 		}
 	}
@@ -292,7 +384,7 @@ namespace SafeSpots
 			return ask([&]() -> Answer { return { .met = ++looks > LOOKS_A_FRAME ? Met{ Met::kLater } : a_ray() }; }).met;
 		};
 		const auto found = way.Find(
-			*place, *answersFor, [&](const Point& a_from, const Point& a_to) { return cast([&] { return Along(a_player, a_from, a_to); }); },
+			*place, *answersFor, Body(a_player), [&](const Point& a_from, const Point& a_to, float a_wide) { return cast([&] { return Along(a_player, a_from, a_to, a_wide); }); },
 			[&](const Point& a_at) {
 				// Not known (kLater, kFar) is no ground gone: the search ends as open, or at the next step.
 				return cast([&] { return Down(a_player, a_at); }).what != Met::kNothing;

@@ -305,6 +305,7 @@ TEST("group down: with little of one's wait left as the last of them falls, all 
 namespace
 {
 	using SafeSpot::Met;
+	using SafeSpot::BODY;
 	using SafeSpot::Point;
 
 	// A corridor along x: walls and holes as they stand now, and what is not safe.
@@ -340,7 +341,7 @@ namespace
 
 	auto Looks(const World& a_world)
 	{
-		return [&a_world](const Point& a_from, const Point& a_to) { return a_world.Look(a_from, a_to); };
+		return [&a_world](const Point& a_from, const Point& a_to, float) { return a_world.Look(a_from, a_to); };
 	}
 
 	void WalkTo(SafeSpot::Way& a_way, const World& a_world, int a_from, int a_to, bool a_calm = true)
@@ -349,14 +350,14 @@ namespace
 			const Point      at{ static_cast<float>(i) * SafeSpot::STEP, 0.0f, 0.0f };
 			SafeSpot::Sample sample{ .at = at, .calm = a_calm, .ground = a_world.Ground(at) };
 			CHECK(a_way.Due(HERE, at, a_calm));
-			a_way.Keep(HERE, sample, Looks(a_world));
+			a_way.Keep(HERE, sample, BODY, Looks(a_world));
 		}
 	}
 
 	SafeSpot::Found Back(const SafeSpot::Way& a_way, const World& a_world, float a_lies, const SafeSpot::Place& a_place = HERE)
 	{
 		return a_way.Find(
-			a_place, { a_lies, 0.0f, 0.0f }, [&](const Point& a_from, const Point& a_to) { return a_world.Look(a_from, a_to); }, [&](const Point& a_at) { return a_world.Ground(a_at); },
+			a_place, { a_lies, 0.0f, 0.0f }, BODY, Looks(a_world), [&](const Point& a_at) { return a_world.Ground(a_at); },
 			[&](const Point& a_at) { return a_world.Safe(a_at); });
 	}
 
@@ -422,7 +423,7 @@ namespace
 		bool gate = false;
 		bool wall = true;
 
-		Met operator()(const Point& a_from, const Point& a_to) const
+		Met operator()(const Point& a_from, const Point& a_to, float) const
 		{
 			if ((a_from.x < 0.0f) == (a_to.x < 0.0f)) {
 				return {};
@@ -436,18 +437,20 @@ namespace
 	};
 
 	// As SafeSpots::Walk does: a look, and a place kept where one is due.
-	void LookAt(SafeSpot::Way& a_way, const Room& a_room, const Point& a_at)
+	template <class Sweep>
+	void LookAt(SafeSpot::Way& a_way, const Sweep& a_look, const Point& a_at)
 	{
 		if (a_way.Due(HERE, a_at, true)) {
-			a_way.Keep(HERE, { .at = a_at, .calm = true }, a_room);
+			a_way.Keep(HERE, { .at = a_at, .calm = true }, BODY, a_look);
 		} else {
-			a_way.Passed(HERE, a_at);
+			a_way.Passed(HERE, a_at, BODY, a_look);
 		}
 	}
 
-	SafeSpot::Found Back(const SafeSpot::Way& a_way, const Room& a_room, const Point& a_lies)
+	template <class Sweep>
+	SafeSpot::Found Back(const SafeSpot::Way& a_way, const Sweep& a_look, const Point& a_lies)
 	{
-		return a_way.Find(HERE, a_lies, a_room, [](const Point&) { return true; }, [](const Point&) { return true; });
+		return a_way.Find(HERE, a_lies, BODY, a_look, [](const Point&) { return true; }, [](const Point&) { return true; });
 	}
 }
 
@@ -555,21 +558,39 @@ TEST("safe spot: one who walks about within a step has the loop left out, and a 
 
 namespace
 {
-	// A wall along x < 0, y = 0, whose end is the corner, met as the game's side does: by a row of rays beside the line.
-	Met Corner(const Point& a_from, const Point& a_to)
+	// From above: how near the line from a_from to a_to comes to a point.
+	float Near(const Point& a_from, const Point& a_to, float a_x, float a_y)
 	{
-		const float dx = a_to.x - a_from.x, dy = a_to.y - a_from.y, length = std::hypot(dx, dy);
-		if (length < 1.0f) {
+		const float dx = a_to.x - a_from.x, dy = a_to.y - a_from.y, square = dx * dx + dy * dy;
+		const float on = square > 0.0f ? std::clamp(((a_x - a_from.x) * dx + (a_y - a_from.y) * dy) / square, 0.0f, 1.0f) : 0.0f;
+		return std::hypot(a_from.x + dx * on - a_x, a_from.y + dy * on - a_y);
+	}
+
+	// A wall along x < 0, y = 0, whose end is the corner, met as the game's side does: by a ball swept along the line.
+	Met Corner(const Point& a_from, const Point& a_to, float a_wide)
+	{
+		const auto beside = [&](const Point& a_at) { return a_at.x < 0.0f && std::abs(a_at.y) <= a_wide; };
+		const bool through = (a_from.y < 0.0f) != (a_to.y < 0.0f) && a_from.x + (a_to.x - a_from.x) * (0.0f - a_from.y) / (a_to.y - a_from.y) < 0.0f;
+		return through || beside(a_from) || beside(a_to) || Near(a_from, a_to, 0.0f, 0.0f) <= a_wide ? Met{ Met::kThing, 0x1 } : Met{};
+	}
+
+	// A gate of single poles along x = 0, one each a_every, as the game's own (PortGatePole01 to 06: 4 wide, 24 to 40 apart).
+	struct Poles
+	{
+		float every = 0.0f;
+		float wide = 4.0f;
+		bool  up = false;
+
+		Met operator()(const Point& a_from, const Point& a_to, float a_wide) const
+		{
+			for (int i = -8; up && i <= 8; ++i) {
+				if (Near(a_from, a_to, 0.0f, every * static_cast<float>(i)) <= a_wide + wide / 2.0f) {
+					return { Met::kThing, 0x2 };
+				}
+			}
 			return {};
 		}
-		for (const float aside : SafeSpot::RAYS_ASIDE) {
-			const float x = a_from.x - dy / length * aside, y = a_from.y + dx / length * aside;
-			if ((y < 0.0f) != (y + dy < 0.0f) && x + dx * (0.0f - y) / dy < 0.0f) {
-				return { Met::kThing, 0x1 };
-			}
-		}
-		return {};
-	}
+	};
 
 	// Our player along the wall, round its end at a_past and back along its other side, a_frame units a frame; the game's side
 	// asks whether a place is due every a_due frames.
@@ -591,21 +612,24 @@ namespace
 				at = { ALONG + arc - s, -a_past, 0.0f };
 			}
 			if (n % a_due == 0 && way.Due(HERE, at, true)) {
-				way.Keep(HERE, { .at = at, .calm = true }, Corner);
+				way.Keep(HERE, { .at = at, .calm = true }, BODY, Corner);
 			} else {
-				way.Passed(HERE, at);
+				way.Passed(HERE, at, BODY, Corner);
 			}
 		}
-		return way.Find(HERE, at, Corner, [](const Point&) { return true; }, [](const Point&) { return true; });
+		return way.Find(HERE, at, BODY, Corner, [](const Point&) { return true; }, [](const Point&) { return true; });
 	}
 }
 
 TEST("safe spot: a corner taken closely at a run shuts nothing, wherever the frames fall")
 {
-	// 20 units from the corner, 50 units each 100 ms: six frames.
-	for (float begin = 0.0f; begin < 100.0f; begin += 2.5f) {
-		CHECK(!Round(20.0f, 50.0f / 6.0f, 6, begin).shut);
-		CHECK(!Round(20.0f, 70.0f / 6.0f, 6, begin).shut);  // at a sprint
+	// 20 units from the corner, and 16, where a body of 18 rubs along it; 50 units each 100 ms: six frames.
+	for (const float past : { 16.0f, 20.0f }) {
+		for (float begin = 0.0f; begin < 100.0f; begin += 2.5f) {
+			CHECK(!Round(past, 50.0f / 6.0f, 6, begin).shut);
+			CHECK(!Round(past, 70.0f / 6.0f, 6, begin).shut);  // at a sprint
+			CHECK(!Round(past, 50.0f / 3.0f, 3, begin).shut);  // at 30 frames a second
+		}
 	}
 	// The model can say no: with a look each 100 ms alone some of these are cut.
 	int cut = 0;
@@ -624,9 +648,9 @@ TEST("safe spot: what only crosses the step as it is kept shuts nothing, and is 
 		for (float x = a_from; x <= a_to; x += 12.0f) {
 			const Point at{ x, 0.0f, 0.0f };
 			if (way.Due(HERE, at, true)) {
-				said += way.Keep(HERE, { .at = at, .calm = true }, room) == Met{ Met::kThing, 0x2 } ? 1 : 0;
+				said += way.Keep(HERE, { .at = at, .calm = true }, BODY, room) == Met{ Met::kThing, 0x2 } ? 1 : 0;
 			} else {
-				way.Passed(HERE, at);
+				way.Passed(HERE, at, BODY, room);
 			}
 		}
 		return said;
@@ -645,7 +669,7 @@ TEST("safe spot: what only crosses the step as it is kept shuts nothing, and is 
 TEST("safe spot: one thrown over a rail as they fell still has a way back, by the looks while they fly")
 {
 	// The rail stands across the straight line, its top at 90.
-	const auto rail = [](const Point& a_from, const Point& a_to) -> Met {
+	const auto rail = [](const Point& a_from, const Point& a_to, float) -> Met {
 		if ((a_from.x < 50.0f) == (a_to.x < 50.0f)) {
 			return {};
 		}
@@ -654,33 +678,50 @@ TEST("safe spot: one thrown over a rail as they fell still has a way back, by th
 	const auto    yes = [](const Point&) { return true; };
 	SafeSpot::Way way;
 	for (float x = -960.0f; x <= 0.0f; x += 96.0f) {
-		way.Keep(HERE, { .at = { x, 0.0f, 0.0f }, .calm = true }, rail);
+		way.Keep(HERE, { .at = { x, 0.0f, 0.0f }, .calm = true }, BODY, rail);
 	}
 	const Point lies{ 90.0f, 0.0f, 0.0f };
-	CHECK(way.Find(HERE, lies, rail, yes, yes).shut);  // with none
+	CHECK(way.Find(HERE, lies, BODY, rail, yes, yes).shut);  // with none
 	for (const Point& at : { Point{ 20, 0, 60 }, Point{ 40, 0, 100 }, Point{ 60, 0, 100 }, Point{ 80, 0, 50 } }) {
-		CHECK(way.Passed(HERE, at));  // the search begins anew
+		CHECK(way.Passed(HERE, at, BODY, rail));  // the search begins anew
 	}
-	CHECK(way.Passed(HERE, lies));
-	CHECK(!way.Passed(HERE, lies));  // still: it goes on
-	const auto found = way.Find(HERE, lies, rail, yes, yes);
+	CHECK(way.Passed(HERE, lies, BODY, rail));
+	CHECK(!way.Passed(HERE, lies, BODY, rail));  // still: it goes on
+	const auto found = way.Find(HERE, lies, BODY, rail, yes, yes);
 	CHECK(!found.shut);
 	CHECK(found.spot.has_value());
 }
 
-TEST("safe spot: a row of rays meets the bars of the game's own gates wherever it goes through")
+TEST("safe spot: a gate of poles our player can't pass is never gone back through, however far apart they stand and wherever they went")
 {
-	const auto meets = [](float a_bar, float a_every) {
-		for (float at = 0.0f; at < a_every; at += 0.1f) {
-			if (std::ranges::none_of(SafeSpot::RAYS_ASIDE, [&](float a_aside) { return std::fmod(at + a_aside + 10 * a_every, a_every) <= a_bar; })) {
-				return false;
+	// Where our player went through, and how far they had come as it rose: long gone, or not yet at the next place.
+	const auto outside = [](Poles a_poles, float a_rises) {
+		int out = 0;
+		for (float y = 0.0f; y < a_poles.every; y += 1.0f) {
+			for (float begin = -700.0f; begin < -604.0f; begin += 12.0f) {
+				SafeSpot::Way way;
+				Point         at;
+				a_poles.up = false;
+				for (float x = begin; x < 600.0f; x += 7.0f) {
+					at = { x, y, 0.0f };
+					a_poles.up = x > a_rises;
+					LookAt(way, a_poles, at);
+				}
+				const auto found = Back(way, a_poles, at);
+				out += !found.shut || (found.spot && found.spot->at.x < 0.0f) ? 1 : 0;
 			}
 		}
-		return true;
+		return out;
 	};
-	CHECK(meets(9.0f, 23.0f));  // the Nordic portcullis
-	CHECK(meets(3.8f, 21.9f));  // the Imperial one, at its widest gap
-	CHECK(!meets(3.8f, 23.0f));  // the sum itself can say no
+	for (const float rises : { 24.0f, 60.0f, 590.0f }) {
+		for (const float every : { 21.5f, 24.0f, 28.0f, 32.0f, 36.0f, 40.0f }) {
+			CHECK(outside({ .every = every }, rises) == 0);
+		}
+		CHECK(outside({ .every = 21.9f * 1.55f, .wide = 3.8f * 1.55f }, rises) == 0);  // the Imperial portcullis, placed larger
+		CHECK(outside({ .every = 23.0f * 2.45f, .wide = 9.0f * 2.45f }, rises) == 0);  // the Nordic one
+	}
+	// Our player can walk through this one as it stands: it shuts nothing for those who go through its middle.
+	CHECK(outside({ .every = 60.0f }, 590.0f) > 0);
 }
 
 TEST("safe spot: ground that is gone, or a move that was no walk, is no way back")
@@ -725,11 +766,11 @@ TEST("safe spot: another place begins the way anew, and there is no spot in one 
 	SafeSpot::Way way;
 	WalkTo(way, world, 0, 60);
 	CHECK(!Back(way, world, 0.0f, { .world = 0x3C }).spot);
-	way.Keep({ .world = 0x3C }, { .calm = true }, Looks(world));
+	way.Keep({ .world = 0x3C }, { .calm = true }, BODY, Looks(world));
 	CHECK(way.Size() == 1u);
 	CHECK(!Back(way, world, 0.0f).spot);
 	for (std::size_t i = 0; i < SafeSpot::MOST + 50; ++i) {
-		way.Keep({ .world = 0x3C }, { .at = { static_cast<float>(i), 0.0f, 0.0f } }, Looks(world));
+		way.Keep({ .world = 0x3C }, { .at = { static_cast<float>(i), 0.0f, 0.0f } }, BODY, Looks(world));
 	}
 	CHECK(way.Size() == SafeSpot::MOST);
 	way.Clear();
@@ -741,11 +782,11 @@ TEST("safe spot: a place is kept each step, and at once where a fight is over")
 	const World   world;
 	SafeSpot::Way way;
 	CHECK(way.Due(HERE, {}, false));
-	way.Keep(HERE, { .calm = false }, Looks(world));
+	way.Keep(HERE, { .calm = false }, BODY, Looks(world));
 	CHECK(!way.Due(HERE, { 10.0f, 0.0f, 0.0f }, false));
 	CHECK(way.Due(HERE, { 10.0f, 0.0f, 0.0f }, true));
 	CHECK(way.Due(HERE, { SafeSpot::STEP, 0.0f, 0.0f }, false));
-	way.Keep(HERE, { .calm = true }, Looks(world));
+	way.Keep(HERE, { .calm = true }, BODY, Looks(world));
 	CHECK(!way.Due(HERE, { 10.0f, 0.0f, 0.0f }, true));
 }
 
