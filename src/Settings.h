@@ -44,6 +44,8 @@ namespace Settings
 		bool          passwordLost = false;  // the file has one, protected, that can't be opened here (PasswordStore.h)
 		// When hosting: we are asked before a player is let in (Protocol::JoinRule).
 		bool askBeforeJoin = false;
+		// When hosting: in a story with two sides the group takes one (docs/DESIGN.md, "One side for the group").
+		bool oneSide = true;
 		// When hosting: whose level the session's levelled enemies are rolled at (common/SessionLevel.h): "average",
 		// "highest", "host" or "own".
 		std::string   npcLevel = "average";
@@ -205,6 +207,9 @@ namespace Settings
 		}
 		if (const auto ask = IniFile::GetValue(a_text, "bAskBeforeJoin")) {
 			values.askBeforeJoin = detail::ParseBool(*ask, values.askBeforeJoin);
+		}
+		if (const auto one = IniFile::GetValue(a_text, "bOneSide")) {
+			values.oneSide = detail::ParseBool(*one, values.oneSide);
 		}
 		if (const auto level = IniFile::GetValue(a_text, "sNpcLevel")) {
 			if (const auto rule = SessionLevel::Parse(*level)) {

@@ -40,6 +40,7 @@
 #include "RollBook.h"
 #include "SessionLevel.h"
 #include "RoomBook.h"
+#include "SideBook.h"
 #include "SitBook.h"
 #include "TalkBook.h"
 #include "Text.h"
@@ -202,6 +203,10 @@ namespace
 		TokenBucket questPlanBudget{ 128.0, 1.0 };
 		bool        toldPlanApart = false;
 		bool        toldRulesNotHost = false;
+		// The side its world is on in the stories with two (kOwnSides): at its welcome, a load, an oath. Past it dropped: the
+		// game says the whole of it again with its next word.
+		TokenBucket sideBudget{ 32.0, 1.0 };
+		bool        toldSidesNotHost = false;
 		TokenBucket questAskBudget{ 2.0, 0.2 };
 		bool        questAsksOwed = false;
 		std::uint64_t questsDropped = 0;
@@ -574,6 +579,9 @@ void Server::Run()
 	bool      printsFullSaid = false;
 	// ... and the host's co-op rules (docs/COOP-RULES.md), as its game last said them.
 	std::vector<Protocol::QuestRule> coopRules;
+	// ... and the stories with two sides, of which the group takes one (common/SideBook.h): which, as the host's game says,
+	// and the group's side in each, which is the host's world's: started again with each new world of it.
+	SideRules::SideBook sides;
 	// ... and the runs of its quests (common/QuestRuns.h): the host's word on each quest its game started, the
 	// references in its aliases, and the radiant jobs stopped. Kept and cleared with the quests.
 	QuestRuns questRuns;
@@ -923,6 +931,7 @@ void Server::Run()
 		objects.Leave(a_peer.playerId);
 		bodies.Leave(a_peer.playerId);
 		partFollowers(a_key, a_peer, a_goodbye);
+		sides.Left(a_peer.playerId);
 		rests.Left(a_peer.playerId, Clock::now());  // their yes is not waited for any more, and their own ask ends
 		updateLevel(a_peer.playerId);
 	};
@@ -1147,6 +1156,7 @@ void Server::Run()
 		prints.Clear();        // what they look like
 		printsFullSaid = false;
 		coopRules.clear();     // and how they are judged
+		sides.Clear();         // and which side it was on
 		sessionClock.reset();  // its clock was another world's
 		dragonWait = {};       // as was its wait for a dragon
 		minds.Clear();         // and what was on its NPCs' minds
@@ -1245,6 +1255,11 @@ void Server::Run()
 		if (!coopRules.empty()) {
 			for (const auto& packet : Protocol::RuleBatches(coopRules)) {
 				send(a_key, packet, true);  // ... and how the host's rules files have them judged
+			}
+		}
+		if (!sides.Marks().empty()) {
+			for (const auto& packet : Protocol::SideRowBatches(sides.Marks())) {
+				send(a_key, packet, true);  // ... and which of them have two sides: its game says its own before it makes anything of them
 			}
 		}
 		sendQuests(a_key);  // ... and its quests: the stages done, the objectives, the ends
@@ -2157,6 +2172,12 @@ void Server::Run()
 							answers.push_back(answer);
 							continue;
 						}
+						if (const auto word = sides.Judge(a_peer.playerId, e.questId); word != SideRules::SideBook::Word::kTaken) {
+							// a story with two sides: this player's is not the group's, or not known yet
+							answer.value = word == SideRules::SideBook::Word::kWait ? E::kBusy : E::kRefused;
+							answers.push_back(answer);
+							continue;
+						}
 						switch (quests.Report(e, out)) {
 						case QuestBook::Take::kNews:
 							news.push_back(out);
@@ -2233,6 +2254,46 @@ void Server::Run()
 				broadcast(Protocol::Encode(*rules), true, &a_key);
 			}
 			break;
+		case MT::kSideRows:
+			// The stories with two sides, as the host's game has them; none: every quest is judged as without.
+			if (auto rows = Protocol::DecodeSideRows(a_data)) {
+				if (a_peer.playerId != hostId || hostId == 0) {
+					if (!std::exchange(a_peer.toldSidesNotHost, true)) {
+						log(std::format("server: player {} is not the host: its stories with two sides are not the session's", a_peer.playerId));
+					}
+					break;
+				}
+				sides.Rows(*rows);
+				broadcast(Protocol::Encode(*rows), true, &a_key);
+			}
+			break;
+		case MT::kOwnSides:
+			if (const auto said = Protocol::DecodeOwnSides(a_data); said && a_peer.sideBudget.Take(Clock::now())) {
+				if (sides.Say(a_peer.playerId, *said, a_peer.playerId == hostId && hostId != 0, a_peer.questResetsOwed != 0,
+						[&](const Protocol::SideMark& a_mark) { return quests.Find({ a_mark.questId, Protocol::QuestEntry::kStage, a_mark.stage, 0 }) != nullptr; })) {
+					for (std::size_t story = 0; story < Protocol::MAX_SIDE_STORIES; ++story) {
+						if (const auto group = sides.Of(story); group.side != Protocol::kNoSide) {
+							log(std::format("server: in story {} the group is on side {}{}{}", story, group.side,
+								group.from != Protocol::kNoSide ? std::format(", it was on {}", group.from) : std::string{},
+								group.by != 0 ? std::format(" (player {} chose)", group.by) : std::string{ " (the host's world)" }));
+						}
+					}
+					for (const auto& [key, peer] : peers) {
+						if (const auto word = peer.joined && !peer.apart ? sides.For(peer.playerId) : std::nullopt) {
+							send(key, Protocol::Encode(*word), true);
+						}
+					}
+				} else if (const auto word = sides.For(a_peer.playerId)) {
+					send(a_key, Protocol::Encode(*word), true);
+				}
+			}
+			break;
+		case MT::kSideAsk:
+			if (auto ask = Protocol::DecodeSideAsk(a_data); ask && sides.Ask(a_peer.playerId, *ask)) {
+				ask->playerId = a_peer.playerId;
+				broadcast(Protocol::Encode(*ask), true, nullptr);
+			}
+			break;
 		case MT::kAskQuests:
 			if (a_data.size() == 1) {
 				if (a_peer.questAskBudget.Take(Clock::now())) {
@@ -2254,6 +2315,7 @@ void Server::Run()
 					break;
 				}
 				quests.Clear();
+				sides.NewWorld();  // its game says next which side this one is on
 				questsFullSaid = false;
 				questRuns.Clear();
 				questRunsFullSaid = false;

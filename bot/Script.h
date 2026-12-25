@@ -133,6 +133,11 @@
 //   questrun HEX [ALIAS=[L]HEX ...]   the bot is the host: that quest runs in its game, its aliases holding those references
 //                          (L: a location) (kQuestRun)
 //   questlooks HEX HEX     what that quest looks like in the bot's game (kQuestPlan)
+//   side STORY a|b|none [was]   the side the bot's own world is on in that story with two (kOwnSides): sworn now, or (was) before
+//                          it came (docs/DESIGN.md, "One side for the group"; 0 the civil war, 1 Dawnguard, 2 Thirsk)
+//   siderows [STORY=KIND=STAGE=HEX ...]   the bot is the host: the marks of the stories with two sides (kSideRows; KIND: Protocol::SideMark::Kind);
+//                          none: the rule is off
+//   sideask STORY [crown]  the bot's player is about to choose there (crown: has the crown)
 //   act EVENT [MAGNITUDE [DIRECTION]]        its graph takes EVENT, as a player's does (PlayerActions: staggerStart, recoilStart,
 //                                            blockHitStart...); a stagger's size (0 to 2) and way (0 to 1 of a turn)
 //   react HEX EVENT [MAGNITUDE [DIRECTION]]  its blow gave that NPC, which another game runs, a hit reaction (NpcReactions)
@@ -285,6 +290,9 @@ namespace BotScript
 		kQuestStart,
 		kQuestRun,
 		kQuestLooks,
+		kSide,
+		kSideRows,
+		kSideAsk,
 		kAct,
 		kReact,
 		kKillMove,
@@ -352,6 +360,7 @@ namespace BotScript
 		std::uint32_t      lacks = 0;   // wear: the slots of pieces from a mod no game here has, a bit each from slot 30
 		std::vector<Protocol::AliasFill> fills;  // queststart, questrun
 		std::uint64_t      print = 0;   // questlooks
+		std::vector<Protocol::SideMark> marks;  // siderows
 		std::string        said;        // say, chat: the line; drop: the item's name
 		std::string        text;        // the line as written (the verb and its words), for the bot's log
 
@@ -708,6 +717,41 @@ namespace BotScript
 			a.verb = Verb::kQuestLooks;
 			if (n != 2 || !Hex(a_words[1], a.ref) || !Replay::detail::Number(a_words[2], a.print, 16)) {
 				return bad("questlooks HEX HEX");
+			}
+		} else if (verb == "side") {
+			a.verb = Verb::kSide;
+			const auto side = n >= 2 ? a_words[2] : std::string_view{};
+			a.on = n == 3 && a_words[3] == "was";
+			a.flags = side == "a" ? std::uint8_t{ Protocol::kSideA } : side == "b" ? std::uint8_t{ Protocol::kSideB } : std::uint8_t{ Protocol::kNoSide };
+			if (n < 2 || n > 3 || (n == 3 && !a.on) || (a.flags == Protocol::kNoSide && side != "none") || !Replay::detail::Number(a_words[1], a.count) ||
+				a.count >= Protocol::MAX_SIDE_STORIES) {
+				return bad("side STORY a|b|none [was]");
+			}
+		} else if (verb == "siderows") {
+			a.verb = Verb::kSideRows;
+			for (std::size_t i = 1; i < a_words.size(); ++i) {
+				std::uint32_t            field[3]{};
+				Protocol::SideMark       mark;
+				std::string_view         rest = a_words[i];
+				bool                     ok = i <= Protocol::MAX_SIDE_MARKS;
+				for (std::size_t f = 0; ok && f < 3; ++f) {
+					const auto at = rest.find('=');
+					ok = at != std::string_view::npos && Replay::detail::Number(rest.substr(0, at), field[f]);
+					rest = ok ? rest.substr(at + 1) : rest;
+				}
+				if (!ok || field[0] >= Protocol::MAX_SIDE_STORIES || field[1] >= Protocol::SideMark::kKinds || field[2] > 0xFFFF || !Hex(rest, mark.questId)) {
+					return bad("siderows [STORY=KIND=STAGE=HEX ...]");
+				}
+				mark.story = static_cast<std::uint8_t>(field[0]);
+				mark.kind = static_cast<std::uint8_t>(field[1]);
+				mark.stage = static_cast<std::uint16_t>(field[2]);
+				a.marks.push_back(mark);
+			}
+		} else if (verb == "sideask") {
+			a.verb = Verb::kSideAsk;
+			a.on = n == 2 && a_words[2] == "crown";
+			if (n < 1 || n > 2 || (n == 2 && !a.on) || !Replay::detail::Number(a_words[1], a.count) || a.count >= Protocol::MAX_SIDE_STORIES) {
+				return bad("sideask STORY [crown]");
 			}
 		} else if (verb == "queststart" || verb == "questrun") {
 			const bool run = verb == "questrun";

@@ -65,6 +65,12 @@ namespace QuestSync
 	// The host's co-op rules files (kQuestRules): how some quests of mods are judged for everyone (docs/COOP-RULES.md).
 	void HeardRules(const Protocol::QuestRuleSet& a_rules);
 
+	// The stories with two sides (docs/DESIGN.md, "One side for the group"): the host's, the group's side in each and how our
+	// player stands, and a player who is about to choose.
+	void HeardSideRows(const Protocol::SideRows& a_rows);
+	void HeardSides(const Protocol::Sides& a_sides);
+	void HeardSideAsk(const Protocol::SideAsk& a_ask);
+
 	// The host's game: a friend's started a quest, or stopped one it asked for (kFriendRun). A friend's: what became of its
 	// ask (docs/DESIGN.md, "Quests", "Runs and aliases").
 	void HeardFriendRun(const Protocol::QuestRun& a_run);

@@ -956,6 +956,21 @@ namespace Session
 					QuestSync::HeardRules(*msg);
 				}
 				break;
+			case Protocol::MessageType::kSideRows:
+				if (const auto msg = Protocol::DecodeSideRows(a_data); msg && welcomed) {
+					QuestSync::HeardSideRows(*msg);
+				}
+				break;
+			case Protocol::MessageType::kSides:
+				if (const auto msg = Protocol::DecodeSides(a_data); msg && welcomed) {
+					QuestSync::HeardSides(*msg);
+				}
+				break;
+			case Protocol::MessageType::kSideAsk:
+				if (const auto msg = Protocol::DecodeSideAsk(a_data); msg && welcomed) {
+					QuestSync::HeardSideAsk(*msg);
+				}
+				break;
 			case Protocol::MessageType::kFriendRun:
 				if (const auto msg = Protocol::DecodeQuestRun(a_data); msg && welcomed) {
 					QuestSync::HeardFriendRun(*msg);

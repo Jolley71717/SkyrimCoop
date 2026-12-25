@@ -253,6 +253,10 @@ namespace ProtocolSamples
 		add("quest reset from the server", Encode(QuestReset{ 1 }, true), [](std::span<const std::uint8_t> a_data) { return DecodeQuestReset(a_data, true).has_value(); });
 		bare("quest reset seen", MT::kQuestResetSeen);
 		add("quest plan", Encode(QuestPlan{ { { QUEST, 0x1234 } } }), D(DecodeQuestPlan));
+		add("side rows", Encode(SideRows{ true, { { 0, SideMark::kCommitA, 200, QUEST } } }), D(DecodeSideRows));
+		add("own sides", Encode(OwnSides{ 1, true, { { 0, kSideA } } }), D(DecodeOwnSides));
+		add("sides", Encode(Sides{ 1, { { 0, kSideA, false, 2 } } }), D(DecodeSides));
+		add("side ask", Encode(SideAsk{ 2, 0, false }), D(DecodeSideAsk));
 		add("quest rules", Encode(QuestRuleSet{ true, { { QUEST, 10, 20, 1, 10, false } } }), D(DecodeQuestRules));
 		const QuestRun run{ 2, QUEST, 1, QuestRun::kFresh | QuestRun::kFilled, { { 1, REF, AliasFill::kRef }, { 2, 0, AliasFill::kEmpty } } };
 		add("quest run", Encode(run, MT::kQuestRun), D(DecodeQuestRun));

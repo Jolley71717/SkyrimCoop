@@ -268,7 +268,11 @@ namespace Protocol
 	// 50: sneaking as two (docs/DESIGN.md "Sneaking as two"; message types 113 and 114): what the game's detection reads of a
 	//    player beyond their crouch, whether they move and run with it (kSneakSelf), for the games that run the NPCs near them, and how far an NPC has noticed
 	//    a sneaking player, from its runner to that player's game alone (kSneakSeen).
-	inline constexpr std::uint16_t VERSION = 50;
+	// 51: one side for the group (docs/DESIGN.md "One side for the group"; message types 250 to 253): the host's game says
+	//    which quests make a story with two sides (kSideRows), each game says which side its own world took (kOwnSides), and
+	//    the server says which is the group's and who stands apart from it (kSides); who is about to choose is said to
+	//    everyone (kSideAsk).
+	inline constexpr std::uint16_t VERSION = 51;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -512,6 +516,11 @@ namespace Protocol
 		kDropsLent = 234,   // server -> one game, reliable: its drops others took that no save of theirs holds yet (after its kDropRecord)
 		kDropYours = 235,   // server -> one game, reliable: a drop it took, that its world lacks, and whose owner has left: into its own world
 		kChallenge = 236,         // server -> one who says hello to a session with a password: a salt and a nonce to answer (JoinProof.h)
+		// Protocol 51: one side for the group (docs/DESIGN.md); 254 kept for it.
+		kSideRows = 250,          // host -> server -> the others, and a joiner ahead of the quests, reliable: which quests make a story with two sides (none: the rule is off)
+		kOwnSides = 251,          // client -> server, reliable: the side our own world is on in each story
+		kSides = 252,             // server -> each game, reliable: the group's sides, and the stories this player stands apart in
+		kSideAsk = 253,           // client -> server -> everyone, reliable: a player is about to choose
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -1310,6 +1319,87 @@ namespace Protocol
 	};
 	inline constexpr std::size_t MAX_QUEST_RULES = 100;           // in a message
 	inline constexpr std::size_t MAX_SESSION_QUEST_RULES = 8000;  // in a session: CoopRules::MAX_SESSION_RULES
+
+	// A story with two sides, of which the group takes one (docs/DESIGN.md, "One side for the group"): what a quest, or a
+	// stage of it, is in it. kSideRows is every mark of every story; none at all: each game's quests are judged as without.
+	struct SideMark
+	{
+		enum Kind : std::uint8_t
+		{
+			kPart = 0,     // the quest is of the story: of one side or of both (its stage says nothing)
+			kCommitA = 1,  // this stage done: the player is on side A
+			kCommitB = 2,
+			kToA = 3,      // this stage done after the other side's commit: they changed to side A
+			kToB = 4,
+			kNotice = 5,   // the last stage before the choice
+			kCrown = 6,    // the last stage before a change of sides is possible
+			kBringA = 7,   // this stage takes a player of no side to side A, in a game that never started the quest
+			kBringB = 8,
+			kKinds = 9,
+		};
+		std::uint8_t  story = 0;  // below MAX_SIDE_STORIES
+		std::uint8_t  kind = kPart;
+		std::uint16_t stage = 0;
+		std::uint32_t questId = 0;
+		bool operator==(const SideMark&) const = default;
+	};
+	struct SideRows
+	{
+		bool                  first = false;  // begins the set again
+		std::vector<SideMark> marks;
+		bool operator==(const SideRows&) const = default;
+	};
+	inline constexpr std::size_t MAX_SIDE_MARKS = 100;           // in a message
+	inline constexpr std::size_t MAX_SESSION_SIDE_MARKS = 2000;  // in a session
+	inline constexpr std::size_t MAX_SIDE_STORIES = 32;
+
+	// The side a game's own world is on in each story (kOwnSides): said when its world is another (a welcome, a load, the
+	// rows new: base), and when a commit is made there. Every story below the last one named and not named itself: none.
+	enum Side : std::uint8_t
+	{
+		kNoSide = 0,
+		kSideA = 1,
+		kSideB = 2,
+		kBothSides = 3,  // a world that took both before there was a rule: it is with whichever the group has
+	};
+	struct OwnSide
+	{
+		std::uint8_t story = 0;
+		std::uint8_t side = kNoSide;
+		bool operator==(const OwnSide&) const = default;
+	};
+	struct OwnSides
+	{
+		std::uint32_t        turn = 0;  // counts a game's words; the answer names the last one heard
+		bool                 base = false;
+		std::vector<OwnSide> sides;
+		bool operator==(const OwnSides&) const = default;
+	};
+
+	// The group's sides, to each game its own copy (kSides): every story the group has a side in, or this player stands apart in.
+	struct GroupSide
+	{
+		std::uint8_t  story = 0;
+		std::uint8_t  side = kNoSide;  // the group's
+		bool          apart = false;   // this player's game keeps the story to itself
+		std::uint32_t by = 0;          // the player who chose it in this session; 0: it was so in the host's world
+		bool operator==(const GroupSide&) const = default;
+	};
+	struct Sides
+	{
+		std::uint32_t          turn = 0;
+		std::vector<GroupSide> sides;
+		bool operator==(const Sides&) const = default;
+	};
+
+	// A player is about to choose (kSideAsk): from the game that reached the stage before it (playerId 0), then to everyone.
+	struct SideAsk
+	{
+		std::uint32_t playerId = 0;
+		std::uint8_t  story = 0;
+		bool          crown = false;  // the group has a side already, and this could change it
+		bool operator==(const SideAsk&) const = default;
+	};
 
 	// The host's world is new (kQuestReset): from the host, empty; from the server, to the others and back to the host, the host's player id.
 	struct QuestReset
@@ -4514,6 +4604,189 @@ namespace Protocol
 		if (!r.AtEnd()) {
 			return std::nullopt;
 		}
+		return msg;
+	}
+
+	// kSideRows: whether it begins the set, a count (0 only in a message that begins it), then each mark.
+	inline std::vector<std::uint8_t> Encode(const SideRows& a_msg)
+	{
+		Writer     w{ MessageType::kSideRows };
+		const auto count = (std::min)(a_msg.marks.size(), MAX_SIDE_MARKS);
+		w.U8(a_msg.first ? 1 : 0);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& m = a_msg.marks[i];
+			w.U8(m.story);
+			w.U8(m.kind);
+			w.U16(m.stage);
+			w.U32(m.questId);
+		}
+		return w.Data();
+	}
+
+	// A whole set in messages of MAX_SIDE_MARKS, the first of them beginning it (one for an empty set).
+	inline std::vector<std::vector<std::uint8_t>> SideRowBatches(const std::vector<SideMark>& a_marks)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		std::size_t                            at = 0;
+		do {
+			const auto end = (std::min)(a_marks.size(), at + MAX_SIDE_MARKS);
+			out.push_back(Encode(SideRows{ at == 0, { a_marks.begin() + static_cast<std::ptrdiff_t>(at), a_marks.begin() + static_cast<std::ptrdiff_t>(end) } }));
+			at = end;
+		} while (at < a_marks.size());
+		return out;
+	}
+
+	inline std::optional<SideRows> DecodeSideRows(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kSideRows) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		SideRows   msg;
+		const auto first = r.U8();
+		const auto count = r.U8();
+		if (first > 1 || count > MAX_SIDE_MARKS || (count == 0 && first == 0)) {
+			return std::nullopt;
+		}
+		msg.first = first != 0;
+		msg.marks.reserve(count);
+		for (std::uint8_t i = 0; i < count; ++i) {
+			SideMark m;
+			m.story = r.U8();
+			m.kind = r.U8();
+			m.stage = r.U16();
+			m.questId = r.U32();
+			if (m.story >= MAX_SIDE_STORIES || m.kind >= SideMark::kKinds || m.questId == 0) {
+				return std::nullopt;
+			}
+			msg.marks.push_back(m);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kOwnSides: the turn, whether it is a base, a count, then each story's side, the stories in order.
+	inline std::vector<std::uint8_t> Encode(const OwnSides& a_msg)
+	{
+		Writer     w{ MessageType::kOwnSides };
+		const auto count = (std::min)(a_msg.sides.size(), MAX_SIDE_STORIES);
+		w.U32(a_msg.turn);
+		w.U8(a_msg.base ? 1 : 0);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U8(a_msg.sides[i].story);
+			w.U8(a_msg.sides[i].side);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<OwnSides> DecodeOwnSides(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kOwnSides) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		OwnSides msg;
+		msg.turn = r.U32();
+		const auto base = r.U8();
+		const auto count = r.U8();
+		if (base > 1 || count > MAX_SIDE_STORIES) {
+			return std::nullopt;
+		}
+		msg.base = base != 0;
+		for (std::uint8_t i = 0; i < count; ++i) {
+			OwnSide one;
+			one.story = r.U8();
+			one.side = r.U8();
+			if (one.story >= MAX_SIDE_STORIES || one.side > kBothSides || (!msg.sides.empty() && one.story <= msg.sides.back().story)) {
+				return std::nullopt;
+			}
+			msg.sides.push_back(one);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kSides: the turn of the player's word it answers, a count, then each story, in order.
+	inline std::vector<std::uint8_t> Encode(const Sides& a_msg)
+	{
+		Writer     w{ MessageType::kSides };
+		const auto count = (std::min)(a_msg.sides.size(), MAX_SIDE_STORIES);
+		w.U32(a_msg.turn);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& s = a_msg.sides[i];
+			w.U8(s.story);
+			w.U8(s.side);
+			w.U8(s.apart ? 1 : 0);
+			w.U32(s.by);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<Sides> DecodeSides(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kSides) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		Sides msg;
+		msg.turn = r.U32();
+		const auto count = r.U8();
+		if (count > MAX_SIDE_STORIES) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count; ++i) {
+			GroupSide s;
+			s.story = r.U8();
+			s.side = r.U8();
+			const auto apart = r.U8();
+			s.by = r.U32();
+			if (s.story >= MAX_SIDE_STORIES || s.side > kBothSides || apart > 1 || (!msg.sides.empty() && s.story <= msg.sides.back().story)) {
+				return std::nullopt;
+			}
+			s.apart = apart != 0;
+			msg.sides.push_back(s);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kSideAsk: the player (0 from their own game), the story, whether it is a change of sides.
+	inline std::vector<std::uint8_t> Encode(const SideAsk& a_msg)
+	{
+		Writer w{ MessageType::kSideAsk };
+		w.U32(a_msg.playerId);
+		w.U8(a_msg.story);
+		w.U8(a_msg.crown ? 1 : 0);
+		return w.Data();
+	}
+
+	inline std::optional<SideAsk> DecodeSideAsk(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kSideAsk) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		SideAsk msg;
+		msg.playerId = r.U32();
+		msg.story = r.U8();
+		const auto crown = r.U8();
+		if (!r.AtEnd() || msg.story >= MAX_SIDE_STORIES || crown > 1) {
+			return std::nullopt;
+		}
+		msg.crown = crown != 0;
 		return msg;
 	}
 

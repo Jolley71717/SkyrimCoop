@@ -62,7 +62,8 @@ namespace PexRead
 	struct Instruction
 	{
 		std::uint8_t             op = 0;
-		std::vector<std::string> args;  // a name; a text, a number or a truth value reads as "" (none of the rules asks)
+		std::vector<std::string> args;  // a name; a text, a number or a truth value reads as ""
+		std::vector<std::int32_t> numbers{};  // of each argument: a whole number's value, -1 for anything else
 	};
 
 	struct Named
@@ -167,6 +168,13 @@ namespace PexRead
 				}
 			}
 
+			void Argument(Instruction& a_to)
+			{
+				std::uint32_t number = 0xFFFFFFFF;
+				a_to.args.push_back(Value(&number));
+				a_to.numbers.push_back(static_cast<std::int32_t>(number));
+			}
+
 			std::vector<std::string> names;
 			bool                     failed = false;
 
@@ -202,13 +210,13 @@ namespace PexRead
 					break;
 				}
 				for (std::size_t k = 0; k < FIXED[i.op]; ++k) {
-					i.args.push_back(a_in.Value());
+					a_in.Argument(i);
 				}
 				if (i.op == kCallMethod || i.op == kCallParent || i.op == kCallStatic) {
 					std::uint32_t more = 0;
 					a_in.Value(&more);
 					for (; more > 0 && !a_in.failed; --more) {
-						i.args.push_back(a_in.Value());
+						a_in.Argument(i);
 					}
 				}
 				out.code.push_back(std::move(i));

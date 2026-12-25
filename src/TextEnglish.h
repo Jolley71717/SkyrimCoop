@@ -208,6 +208,8 @@ namespace Text
 		{ "set.sharemap.what", "Places friends discover show up on your map, ready for fast travel, and yours on theirs." },
 		{ "set.askjoin", "Ask before players join" },
 		{ "set.askjoin.what", "You let in or turn away each player who wants to join. Off: anyone who can reach your game and has the password gets in." },
+		{ "set.oneside", "One side for the group" },
+		{ "set.oneside.what", "In a story with two sides (the civil war, the Dawnguard, Thirsk), the first choice counts for everyone. Off: every choice is made in everyone's game." },
 		{ "set.friendlyfire", "Friendly fire" },
 		{ "set.friendlyfire.what", "Players can hurt each other, by their weapons, skills and perks, without sneak or critical bonuses. The host decides for everyone; followers and summons stay safe." },
 		{ "set.duels", "Duels" },
@@ -418,6 +420,18 @@ namespace Text
 		{ "quest.other_version", "Your {plugin} is another version. Quests that differ are yours alone." },
 		{ "quest.mods_apart", "Quests added by mods are not shared in this session. The log says why." },
 		{ "quest.everyone_moves", "The story takes you along with your friends in {seconds} seconds." },
+		// ... and the group's side in a story with two: who is about to choose, the choice, a story that is our player's own, and the
+		// sides' names ({sides}: both, with a stroke between)
+		{ "side.ask", "{player} is about to choose a side ({sides}). It counts for the whole group." },
+		{ "side.crown", "{player} has the crown. Who gets it decides the group's side ({sides})." },
+		{ "side.chosen", "The group has chosen its side ({side})." },
+		{ "side.apart", "The group is on the other side ({side}). This story goes on for you alone." },
+		{ "side.legion", "Legion" },
+		{ "side.stormcloaks", "Stormcloaks" },
+		{ "side.vampires", "vampires" },
+		{ "side.dawnguard", "Dawnguard" },
+		{ "side.nords", "Nords" },
+		{ "side.rieklings", "rieklings" },
 		// --- Text chat (src/game/Chat.cpp, MenuModel.h): the menu's chat page (chat.say stands before the line being typed,
 		// chat.you before a line of our own), the notices when a line did not go out, and the page that mutes a player ---
 		{ "chat.title", "Chat" },

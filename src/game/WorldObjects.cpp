@@ -2074,6 +2074,8 @@ namespace WorldObjects
 		}
 	}
 
+	const PexRead::Script* Script(std::string_view a_type) { return ScriptOf(a_type); }
+
 	bool Install()
 	{
 		if (installed) {

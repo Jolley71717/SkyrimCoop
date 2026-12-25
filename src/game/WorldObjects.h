@@ -9,6 +9,11 @@
 #include <string_view>
 #include <vector>
 
+namespace PexRead
+{
+	struct Script;
+}
+
 // Doors, locks and mechanisms in a session (docs/DESIGN.md, "Doors, locks and mechanisms"; the rules, free of the game,
 // are src/game/RefRules.h). The game's own events say what changed: a door or gate opened or closed
 // (TESOpenCloseEvent), a lock changed (TESLockChangedEvent: picked, unlocked with a key, locked by a script), our
@@ -88,6 +93,9 @@ namespace WorldObjects
 	// SKSE's kSaveGame, before the game writes the save (and before the stand-ins are taken out): the items lent for
 	// friends' uses are taken back.
 	void BeforeSave();
+
+	// A compiled script of the game's, read once from its file (none: it could not be): what it points to stays as it is.
+	[[nodiscard]] const PexRead::Script* Script(std::string_view a_type);
 
 	// From the session: a report of ours it did not take (kRefRefused). It is no longer out; a busy one goes again.
 	void Refused(const Protocol::RefRefusal& a_refusal);

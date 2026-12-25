@@ -67,7 +67,7 @@
 //   a message left with none is not sent; the object that gave it is a detail;
 // - what a mod's quest looks like (kQuestPlan) whose quest has no ID on the other side is left out, and a message left with
 //   none is not sent (kDrop).
-// - a co-op rule (kQuestRules) whose quest has no ID on the other side is left out; a message left with none is not sent
+// - a co-op rule (kQuestRules), or a mark of a story with two sides (kSideRows), whose quest has no ID on the other side is left out; a message left with none is not sent
 //   (kDrop) unless it begins the set.
 // - an NPC's form or hover (kNpcRace, kHover) whose NPC or new race has none is not sent (kDrop): it stays as it is there.
 // - a raised body (kNpcUp) that has none is not sent (kDrop).
@@ -213,9 +213,13 @@ namespace FormTranslate
 		case MT::kRemoteQuestGifts:
 		case MT::kQuestPlan:
 		case MT::kQuestRules:
+		case MT::kSideRows:
 		case MT::kFriendRun:
 		case MT::kFriendRunAnswer:
 			return true;
+		case MT::kOwnSides:  // stories by their number
+		case MT::kSides:
+		case MT::kSideAsk:
 		case MT::kClaimDrop:  // drop numbers, no forms
 		case MT::kChat:  // a player's words, and numbers
 		case MT::kRemoteChat:
@@ -882,6 +886,33 @@ namespace FormTranslate
 			}
 			if (a_ctx.changed || left != 0) {
 				msg->rules = std::move(kept);
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg);
+			}
+		}
+
+		// The marks of the stories with two sides: those whose quest the other side has.
+		inline void ApplySideRows(std::span<const std::uint8_t> a_packet, Context& a_ctx)
+		{
+			auto msg = Protocol::DecodeSideRows(a_packet);
+			if (!msg) {
+				return;
+			}
+			std::vector<Protocol::SideMark> kept;
+			kept.reserve(msg->marks.size());
+			for (auto mark : msg->marks) {
+				if (a_ctx.Key(mark.questId)) {
+					kept.push_back(mark);
+				}
+			}
+			const auto left = msg->marks.size() - kept.size();
+			a_ctx.out.entries += static_cast<std::uint32_t>(left);
+			if (kept.empty() && !msg->first) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+				return;
+			}
+			if (a_ctx.changed || left != 0) {
+				msg->marks = std::move(kept);
 				a_ctx.out.kind = Result::Kind::kChanged;
 				a_ctx.out.packet = Protocol::Encode(*msg);
 			}
@@ -1593,6 +1624,9 @@ namespace FormTranslate
 			break;
 		case MT::kQuestRules:
 			detail::ApplyQuestRules(a_packet, ctx);
+			break;
+		case MT::kSideRows:
+			detail::ApplySideRows(a_packet, ctx);
 			break;
 		case MT::kFriendRunAnswer:
 			detail::ApplyFriendRunAnswer(a_packet, ctx);

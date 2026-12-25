@@ -512,6 +512,18 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	REQUIRE(looks.actions.size() == 1);
 	CHECK(looks.actions[0].print == 0x1234567890ABCDEFull);
 	CHECK(!BotScript::Parse("5 questlooks FE001801\n").error.empty());
+	const auto side = BotScript::Parse("5 side 0 b was\n6 sideask 0 crown\n");
+	REQUIRE(side.error.empty() && side.actions.size() == 2);
+	CHECK(side.actions[0].flags == Protocol::kSideB && side.actions[0].on && side.actions[0].count == 0);
+	CHECK(side.actions[1].on);
+	const auto rows = BotScript::Parse("5 siderows 0=1=200=D517A 0=2=200=E2D29\n");
+	REQUIRE(rows.error.empty() && rows.actions[0].marks.size() == 2);
+	CHECK((rows.actions[0].marks[1] == Protocol::SideMark{ 0, Protocol::SideMark::kCommitB, 200, 0xE2D29 }));
+	CHECK(!BotScript::Parse("5 siderows 0=9=200=D517A\n").error.empty());
+	CHECK(!BotScript::Parse("5 siderows 0=1=D517A\n").error.empty());
+	CHECK(!BotScript::Parse("5 side 0 c\n").error.empty());
+	CHECK(!BotScript::Parse("5 side 99 a\n").error.empty());
+	CHECK(!BotScript::Parse("5 sideask 0 b\n").error.empty());
 }
 
 TEST("bot script: a clock read before the welcome makes no later action due")

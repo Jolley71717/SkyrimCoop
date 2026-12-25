@@ -1,0 +1,290 @@
+#pragma once
+
+#include "SideBook.h"
+#include "game/QuestRules.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <set>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// The stories with two sides (docs/DESIGN.md, "One side for the group"), and what a game does by the group's side. No game
+// here: tests/SideTests.cpp.
+namespace SideRules
+{
+	// The stories of the game and its add-ons, by their number in a session. Those found in mods (SideScripts.h) come after.
+	enum Story : std::uint8_t
+	{
+		kCivilWar = 0,   // A: the Imperial Legion, B: the Stormcloaks
+		kDawnguard = 1,  // A: the vampires of Volkihar, B: the Dawnguard
+		kThirsk = 2,     // A: the Nords, B: the rieklings
+		kStories = 3,
+	};
+
+	struct NamedMark
+	{
+		std::uint8_t     story;
+		std::uint8_t     kind;
+		std::uint16_t    stage;
+		std::string_view quest;  // its editor id
+	};
+
+	// Read from the quests' own scripts. CW01A and CW01B are the oaths: stage 200 of one fails the other at 999 (each through
+	// CW's PlayerTookOath). In CW02A and CW02B the Jagged Crown is found at 180 and can be brought to the other side at 220.
+	// DLC1VQ02 parts at Harkon's offer: 40 (his blood taken there) or 180 (asked for later) and 30 (refused); its 15 is the
+	// offer. Stage 20 of DLC2MH01 and 35 of DLC2MH02 each set the other quest's 205, which stops it.
+	inline constexpr auto NAMED_MARKS = std::to_array<NamedMark>({
+		{ kCivilWar, SideMark::kNotice, 160, "CW01A" },
+		{ kCivilWar, SideMark::kNotice, 160, "CW01B" },
+		{ kCivilWar, SideMark::kCommitA, 200, "CW01A" },
+		{ kCivilWar, SideMark::kCommitB, 200, "CW01B" },
+		{ kCivilWar, SideMark::kBringA, 200, "CW01A" },
+		{ kCivilWar, SideMark::kBringB, 200, "CW01B" },
+		{ kCivilWar, SideMark::kCrown, 180, "CW02A" },
+		{ kCivilWar, SideMark::kCrown, 180, "CW02B" },
+		{ kCivilWar, SideMark::kToB, 220, "CW02A" },
+		{ kCivilWar, SideMark::kToA, 220, "CW02B" },
+		{ kDawnguard, SideMark::kNotice, 15, "DLC1VQ02" },
+		{ kDawnguard, SideMark::kCommitA, 40, "DLC1VQ02" },
+		{ kDawnguard, SideMark::kCommitA, 180, "DLC1VQ02" },
+		{ kDawnguard, SideMark::kCommitB, 30, "DLC1VQ02" },
+		{ kThirsk, SideMark::kNotice, 30, "DLC2MH02" },
+		{ kThirsk, SideMark::kCommitA, 20, "DLC2MH01" },
+		{ kThirsk, SideMark::kCommitB, 35, "DLC2MH02" },
+		{ kThirsk, SideMark::kBringA, 20, "DLC2MH01" },
+		{ kThirsk, SideMark::kBringB, 35, "DLC2MH02" },
+	});
+
+	// The story a quest of the game or its add-ons is of, by its name: both sides' own and what they have in common.
+	[[nodiscard]] inline std::optional<std::uint8_t> StoryOf(std::string_view a_name)
+	{
+		const auto starts = [&](std::string_view a_with) { return a_name.size() >= a_with.size() && QuestRules::SameName(a_name.substr(0, a_with.size()), a_with); };
+		if (starts("CW")) {
+			return kCivilWar;
+		}
+		if (starts("DLC1VampireBaseIntro") || starts("DLC1HunterBase") || starts("DLC1RH0") || starts("DLC1RV") || starts("DLC1VQElder")) {
+			return kDawnguard;
+		}
+		if (starts("DLC1VQ0") && a_name.size() > 7 && a_name[7] >= '2') {  // 00 and 01 are before the choice
+			return kDawnguard;
+		}
+		if (starts("DLC2MH0")) {
+			return kThirsk;
+		}
+		return std::nullopt;
+	}
+
+	// The marks of the game's own stories. a_quests: the name and the id of each shared quest and radiant job of the game
+	// and its add-ons in this load order. A story whose commits are not both there is left out: a side nobody can take.
+	[[nodiscard]] inline std::vector<SideMark> MarksOf(const std::vector<std::pair<std::string_view, std::uint32_t>>& a_quests)
+	{
+		std::vector<SideMark> out;
+		for (const auto& [name, id] : a_quests) {
+			if (const auto story = StoryOf(name)) {
+				out.push_back({ *story, SideMark::kPart, 0, id });
+			}
+		}
+		for (const auto& mark : NAMED_MARKS) {
+			const auto it = std::ranges::find_if(a_quests, [&](const auto& a_q) { return QuestRules::SameName(a_q.first, mark.quest); });
+			if (it != a_quests.end()) {
+				out.push_back({ mark.story, mark.kind, mark.stage, it->second });
+			}
+		}
+		for (std::uint8_t story = 0; story < kStories; ++story) {
+			const auto has = [&](std::uint8_t a_kind) { return std::ranges::any_of(out, [&](const SideMark& a_m) { return a_m.story == story && a_m.kind == a_kind; }); };
+			if (!has(SideMark::kCommitA) || !has(SideMark::kCommitB)) {
+				std::erase_if(out, [&](const SideMark& a_m) { return a_m.story == story; });
+			}
+		}
+		return out;
+	}
+
+	// A game's side of it: what its own world is on, what it heard of the group, and which quests that makes its own.
+	class SideWatch
+	{
+	public:
+		static constexpr auto SAY_AGAIN = std::chrono::seconds{ 10 };
+
+		// The session's stories (kSideRows; the host's own). A set begun again: everything is asked anew.
+		void Rows(const Protocol::SideRows& a_rows)
+		{
+			if (a_rows.first) {
+				marks.clear();
+				group.clear();
+			}
+			if (marks.size() + a_rows.marks.size() <= Protocol::MAX_SESSION_SIDE_MARKS) {
+				marks.insert(marks.end(), a_rows.marks.begin(), a_rows.marks.end());
+			}
+			own.assign(Stories(marks), Side::kNoSide);
+			told.clear();
+			heard = false;
+			base = true;
+		}
+
+		// Our world is another (a load, a welcome, the host's reset): its sides are its past.
+		void NewWorld() { base = true; }
+
+		// Nothing of any session. The count goes on, so no answer of an old one is taken for one of the next.
+		void Clear()
+		{
+			const auto kept = turn;
+			*this = {};
+			turn = answered = kept;
+		}
+
+		// Once a frame, before anything of the quests is said: our word, when there is one to say.
+		template <class Done>
+		[[nodiscard]] std::optional<Protocol::OwnSides> Step(Done&& a_done, std::chrono::steady_clock::time_point a_now)
+		{
+			if (marks.empty()) {
+				base = false;
+				answered = turn;
+				return std::nullopt;
+			}
+			Protocol::OwnSides said{ .base = base };
+			bool               changed = base;
+			for (std::size_t story = 0; story < own.size(); ++story) {
+				const auto side = OwnSide(marks, static_cast<std::uint8_t>(story), a_done);
+				changed = changed || side != own[story];
+				own[story] = side;
+				if (side != Side::kNoSide) {
+					said.sides.push_back({ static_cast<std::uint8_t>(story), side });
+				}
+			}
+			if (!changed) {
+				if (answered == turn || a_now - saidAt < SAY_AGAIN) {
+					return std::nullopt;
+				}
+				said.base = saidBase;  // no answer: the word was past the server's budget, or the host's world is not known yet
+			}
+			base = false;
+			saidBase = said.base;
+			saidAt = a_now;
+			said.turn = ++turn;
+			return said;
+		}
+
+		// What our player is to be told of the group's word.
+		struct News
+		{
+			std::vector<Protocol::GroupSide> chosen;  // a player brought the group to this side just now
+			std::vector<Protocol::GroupSide> apart;   // ours is the other side
+		};
+
+		News Heard(const Protocol::Sides& a_sides)
+		{
+			News news;
+			if (a_sides.turn != turn || base) {
+				return news;  // of before our last word: its answer comes
+			}
+			const bool first = !std::exchange(heard, true);
+			answered = turn;
+			for (const auto& now : a_sides.sides) {
+				const auto before = std::ranges::find(group, now.story, &Protocol::GroupSide::story);
+				const auto was = before == group.end() ? static_cast<std::uint8_t>(Side::kNoSide) : before->side;
+				if (!OneOfTwo(now.side)) {
+					continue;
+				}
+				if (now.apart) {
+					if (told.insert({ now.story, now.side }).second) {
+						news.apart.push_back(now);
+					}
+				} else if (now.by != 0 && now.side != was && !first) {
+					news.chosen.push_back(now);
+				}
+			}
+			group = a_sides.sides;
+			return news;
+		}
+
+		// Our last word has no answer yet: how we stand is not known, and nothing of these stories is made here meanwhile.
+		[[nodiscard]] bool Waits(std::uint32_t a_quest) const { return (base || answered != turn) && Has(a_quest); }
+		[[nodiscard]] bool Waits() const { return !marks.empty() && (base || answered != turn); }
+
+		// The quest is of a story whose other side the group took: our player's own.
+		[[nodiscard]] bool Apart(std::uint32_t a_quest) const
+		{
+			return std::ranges::any_of(group, [&](const Protocol::GroupSide& a_g) {
+				return a_g.apart && std::ranges::any_of(marks, [&](const SideMark& a_m) { return a_m.story == a_g.story && a_m.questId == a_quest; });
+			});
+		}
+		[[nodiscard]] std::set<std::uint32_t> ApartQuests() const
+		{
+			std::set<std::uint32_t> out;
+			for (const auto& m : marks) {
+				if (Apart(m.questId)) {
+					out.insert(m.questId);
+				}
+			}
+			return out;
+		}
+		[[nodiscard]] bool AnyApart() const { return !Waits() && std::ranges::any_of(group, &Protocol::GroupSide::apart); }
+
+		// Our player is on no side of a story the group chose in, and this quest holds the oath: it is taken here at its own
+		// stage, with all the game does there (the other side's quest closed among it).
+		[[nodiscard]] bool Brings(std::uint32_t a_quest) const
+		{
+			return std::ranges::any_of(marks, [&](const SideMark& a_m) {
+				return a_m.questId == a_quest && (a_m.kind == SideMark::kBringA || a_m.kind == SideMark::kBringB) && own[a_m.story] == Side::kNoSide &&
+				       OneOfTwo(SideOf(a_m.story));
+			});
+		}
+		// ... and what of that quest was before the oath is passed over (a_stage), as our player never walked it.
+		[[nodiscard]] bool Oath(std::uint32_t a_quest, std::uint16_t a_stage) const
+		{
+			return std::ranges::any_of(marks, [&](const SideMark& a_m) {
+				return a_m.questId == a_quest && (a_m.kind == SideMark::kBringA || a_m.kind == SideMark::kBringB) && a_m.stage == a_stage;
+			});
+		}
+
+		// Our player came to this stage by themselves: whether everyone is to know that they are about to choose.
+		[[nodiscard]] std::optional<Protocol::SideAsk> Asks(std::uint32_t a_quest, std::uint16_t a_stage) const
+		{
+			for (const auto& m : marks) {
+				if (m.questId != a_quest || m.stage != a_stage || (m.kind != SideMark::kNotice && m.kind != SideMark::kCrown)) {
+					continue;
+				}
+				const auto side = SideOf(m.story);
+				const bool crown = m.kind == SideMark::kCrown;
+				if (crown ? OneOfTwo(side) && own[m.story] == side : side == Side::kNoSide && own[m.story] == Side::kNoSide) {
+					return Protocol::SideAsk{ 0, m.story, crown };
+				}
+			}
+			return std::nullopt;
+		}
+
+		[[nodiscard]] std::uint8_t                 SideOf(std::uint8_t a_story) const
+		{
+			const auto it = std::ranges::find(group, a_story, &Protocol::GroupSide::story);
+			return it == group.end() ? static_cast<std::uint8_t>(Side::kNoSide) : it->side;
+		}
+		[[nodiscard]] const std::vector<SideMark>&            Marks() const { return marks; }
+		[[nodiscard]] const std::vector<std::uint8_t>&        Own() const { return own; }
+		[[nodiscard]] const std::vector<Protocol::GroupSide>& Group() const { return group; }
+		// The quest a story's side is named by, where it is a mod's: the one its commit is in.
+		[[nodiscard]] std::uint32_t QuestOf(std::uint8_t a_story, std::uint8_t a_side) const
+		{
+			const auto it = std::ranges::find_if(marks, [&](const SideMark& a_m) { return a_m.story == a_story && a_m.kind == (a_side == Side::kSideA ? SideMark::kCommitA : SideMark::kCommitB); });
+			return it == marks.end() ? 0u : it->questId;
+		}
+
+	private:
+		[[nodiscard]] bool Has(std::uint32_t a_quest) const { return std::ranges::contains(marks, a_quest, &SideMark::questId); }
+
+		std::vector<SideMark>                          marks;
+		std::vector<std::uint8_t>                      own;
+		std::vector<Protocol::GroupSide>               group;  // as last heard
+		std::set<std::pair<std::uint8_t, std::uint8_t>> told;   // story and the group's side our player was told they are apart from
+		std::uint32_t                                  turn = 0;
+		std::uint32_t                                  answered = 0;
+		std::chrono::steady_clock::time_point          saidAt{};
+		bool                                           saidBase = false;
+		bool                                           base = false;
+		bool                                           heard = false;  // an answer since the rows came
+	};
+}

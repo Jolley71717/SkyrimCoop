@@ -203,6 +203,9 @@ namespace
 		case V::kQuestStart:
 		case V::kQuestRun:
 		case V::kQuestLooks:
+		case V::kSide:
+		case V::kSideRows:
+		case V::kSideAsk:
 		case V::kAct:
 		case V::kReact:
 		case V::kHover:
@@ -1280,6 +1283,28 @@ int main(int argc, char* argv[])
 		case V::kQuestLooks:
 			Net::Send(peer, Protocol::Encode(Protocol::QuestPlan{ { { a_action.ref, a_action.print } } }), true);
 			break;
+		case V::kSide:
+			{
+				static std::map<std::uint8_t, std::uint8_t> own;  // every story's, said whole each time
+				static std::uint32_t                        turn = 0;
+				own[static_cast<std::uint8_t>(a_action.count)] = a_action.flags;
+				Protocol::OwnSides said{ .turn = ++turn, .base = a_action.on };
+				for (const auto& [story, side] : own) {
+					if (side != Protocol::kNoSide) {
+						said.sides.push_back({ story, side });
+					}
+				}
+				Net::Send(peer, Protocol::Encode(said), true);
+			}
+			break;
+		case V::kSideRows:
+			for (const auto& packet : Protocol::SideRowBatches(a_action.marks)) {
+				Net::Send(peer, packet, true);
+			}
+			break;
+		case V::kSideAsk:
+			Net::Send(peer, Protocol::Encode(Protocol::SideAsk{ 0, static_cast<std::uint8_t>(a_action.count), a_action.on }), true);
+			break;
 		case V::kQuestRun:
 			{
 				Protocol::QuestRun run;
@@ -1952,6 +1977,35 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kQuestRules:
 						if (const auto msg = Protocol::DecodeQuestRules(data)) {
 							std::cout << std::format("heard {} rule(s) of the host's files", msg->rules.size()) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kQuestAnswer:
+						if (const auto msg = Protocol::DecodeQuestBatch(data)) {
+							for (const auto& e : msg->entries) {
+								if (e.value == Protocol::QuestEntry::kRefused) {
+									std::cout << std::format("our word on quest {:08X} stage {} is refused", e.questId, e.index) << std::endl;
+								}
+							}
+						}
+						break;
+					case Protocol::MessageType::kSideRows:
+						if (const auto msg = Protocol::DecodeSideRows(data)) {
+							std::cout << std::format("heard {} mark(s) of stories with two sides{}", msg->marks.size(), msg->first ? ", a set begun" : "") << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kSides:
+						if (const auto msg = Protocol::DecodeSides(data)) {
+							std::cout << std::format("heard sides, {} of them, answer to word {}", msg->sides.size(), msg->turn) << std::endl;
+							for (const auto& one : msg->sides) {
+								std::cout << std::format("heard story {} side {} {} by player {}", one.story, one.side == Protocol::kSideA ? "a" : one.side == Protocol::kSideB ? "b" : one.side == Protocol::kBothSides ? "both" : "none",
+												 one.apart ? "apart" : "with", one.by)
+										  << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kSideAsk:
+						if (const auto msg = Protocol::DecodeSideAsk(data)) {
+							std::cout << std::format("heard player {} is about to choose in story {}{}", msg->playerId, msg->story, msg->crown ? ", with the crown" : "") << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kQuestPlan:

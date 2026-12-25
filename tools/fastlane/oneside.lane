@@ -1,0 +1,110 @@
+# One side for the group (docs/DESIGN.md), in the civil war. First a bot is the host: our player, on no side, joins a group that
+# is the Legion's and takes its oath, and the Stormcloaks' is closed to them; then a group that is the Stormcloaks', where the
+# story is our player's own, until that group is the Legion's too. Then our game is the host: a friend's oath to the other side
+# is not the session's, one who has the crown is announced, and the host's switch turns it all off. About four minutes.
+#   tools\fastlane\fastlane.ps1 oneside
+# Load a save in which the player has sworn to nobody in the civil war, and load it again afterwards: do not save. The second
+# half hosts for this PC alone (UDP 7780), as askjoin does. The switch is changed by the dev channel, not in the menu's file.
+title the group takes one side in the civil war, and who is on the other keeps their own story
+server --host C0FFEE
+
+step setup
+need game
+dev quest 000D517A
+expect reply 'quest=CW01A .* completed=0 failed=0 ' -- scene: no oath to the Legion
+set CROWN 'quest 0002D75C' 'id=([0-9A-F]{8})'
+dev quest 000E2D29
+expect reply 'quest=CW01B .* completed=0 failed=0 ' -- scene: nor to the Stormcloaks
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+
+step brought
+need game
+dev session leave
+wait 3
+bot legion --identity C0FFEE --cell 000AD5A1 --worldspace 0 --x 0 --y 0 --z 0 --live 1 --seconds 120
+wait until bot:legion 'welcomed as player' 15
+tell bot:legion siderows 0=1=200=D517A 0=2=200=E2D29 0=7=200=D517A 0=8=200=E2D29 0=0=0=19E53 0=3=220=2610B 0=4=220=2D75C
+tell bot:legion side 0 a was
+wait until bot:legion 'heard story 0 side a with' 10
+tell bot:legion queststage D517A 200
+dev session join 127.0.0.1:$PORT
+wait until bot:legion 'player [0-9]+ is here' 30 -- our game joins it, a friend on no side
+wait until game 'Quests: made CW01A stage 200 here' 60
+wait 8
+dev quest 000D517A
+expect reply 'quest=CW01A .* done=[0-9,]*200' -- our player took the group's oath (engine state)
+dev quest 000E2D29
+expect reply 'quest=CW01B .* failed=1 ' -- and the other's is closed (engine state)
+dev quests sides
+expect reply '0 .*: ours=a group=a with'
+tell bot:legion quit
+wait 2
+
+step apart
+need game
+dev session leave
+wait 3
+bot storm --identity C0FFEE --cell 000AD5A1 --worldspace 0 --x 0 --y 0 --z 0 --live 1 --seconds 120
+wait until bot:storm 'welcomed as player' 15
+tell bot:storm siderows 0=1=200=D517A 0=2=200=E2D29 0=7=200=D517A 0=8=200=E2D29 0=0=0=19E53 0=0=0=2D75C 0=3=220=2610B 0=4=220=2D75C
+tell bot:storm side 0 b was
+wait until bot:storm 'heard story 0 side b with' 10
+dev session join 127.0.0.1:$PORT
+wait until bot:storm 'player [0-9]+ is here' 30
+wait until game 'the group is on side 2 in story 0 and our player on the other' 30
+dev hudtext
+expect reply 'on the other side' -- our player reads it
+dev quest 0002D75C
+expect reply 'quest=CW02A .* class=own enabled=1 ' -- the next quest runs on, our player's own (engine state)
+dev console setstage CW02A 20
+wait 3
+dev quest 0002D75C
+expect reply 'quest=CW02A .* done=[0-9,]*20[, ]' -- it goes on (engine state)
+expect bot:storm none 'heard quest $CROWN stage' -- and nobody else hears of it
+tell bot:storm side 0 a -- that group gives the crown over
+wait 3
+dev quests sides
+expect reply '0 .*: ours=a group=a with' -- one side again
+dev quest 0002D75C
+expect reply 'quest=CW02A .* class=shared '
+wait until bot:storm 'heard quest 0002D75C stage 20' 20 -- and what our player did is the session's
+tell bot:storm quit
+wait 2
+
+step host
+need game
+dev session leave
+wait 2
+dev session host
+expect reply '^hosting '
+wait 4
+dev session ask off
+wait until game 'one side for the group is on: [3-9]' 20
+bot other --server 127.0.0.1:7780 --identity B051 --live 1 --seconds 90
+wait until bot:other 'heard [0-9]+ mark.s. of stories' 15
+tell bot:other side 0 b was
+wait until bot:other 'heard story 0 side a apart' 15
+tell bot:other queststage E2D29 200
+wait until bot:other 'our word on quest 000E2D29 stage 200 is refused' 10
+dev quest 000E2D29
+expect reply 'quest=CW01B .* failed=1 ' -- our game made nothing of it (engine state)
+bot mate --server 127.0.0.1:7780 --identity B052 --live 1 --seconds 80
+wait until bot:mate 'heard [0-9]+ mark.s. of stories' 15
+tell bot:mate side 0 a was
+wait until bot:mate 'heard story 0 side a with' 15
+tell bot:mate sideask 0 crown
+wait 1
+dev hudtext
+expect reply 'has the crown' -- the notice
+wait until bot:other 'is about to choose in story 0, with the crown' 5
+
+step switch
+need game
+dev quests sides off
+wait until bot:other 'heard 0 mark.s. of stories with two sides, a set begun' 10
+dev quests sides setting
+wait until bot:mate 'heard [1-9][0-9]* mark.s. of stories with two sides, a set begun' 10
+tell bot:other quit
+tell bot:mate quit

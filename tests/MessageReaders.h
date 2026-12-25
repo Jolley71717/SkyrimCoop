@@ -30,6 +30,7 @@
 #include "game/RideRules.h"
 #include "game/RollRules.h"
 #include "game/ShotRules.h"
+#include "game/SideRows.h"
 #include "game/SitRules.h"
 #include "game/SneakRules.h"
 #include "game/StateBuffer.h"
@@ -299,6 +300,27 @@ namespace MessageReaders
 				PlanRules::Plan plan;
 				plan.SetOurs(0x00012347, 1);
 				static_cast<void>(plan.Heard(msg->entries));
+			}
+			break;
+		case MT::kSideRows:
+			if (const auto msg = Protocol::DecodeSideRows(a_data)) {
+				SideRules::SideWatch watch;
+				watch.Rows(*msg);
+				static_cast<void>(watch.Step([](std::uint32_t, std::uint16_t a_stage) { return a_stage % 2 == 0; }, now));
+				static_cast<void>(watch.ApartQuests());
+			}
+			break;
+		case MT::kSides:
+			if (const auto msg = Protocol::DecodeSides(a_data)) {
+				SideRules::SideWatch watch;
+				watch.Rows({ true, { { 0, Protocol::SideMark::kBringA, 200, 1 }, { 1, Protocol::SideMark::kNotice, 10, 2 } } });
+				static_cast<void>(watch.Step([](std::uint32_t, std::uint16_t) { return false; }, now));
+				auto sides = *msg;
+				sides.turn = 1;  // the answer to that word
+				static_cast<void>(watch.Heard(sides));
+				static_cast<void>(watch.ApartQuests());
+				static_cast<void>(watch.Brings(1));
+				static_cast<void>(watch.Asks(2, 10));
 			}
 			break;
 		case MT::kSneakSelf:
