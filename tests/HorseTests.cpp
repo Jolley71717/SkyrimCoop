@@ -1,3 +1,4 @@
+#include <thread>
 #include "Test.h"
 
 #include "FormTranslate.h"
@@ -185,6 +186,12 @@ TEST("horses: ours is out of sight while lent, and the world's while the same on
 	CHECK((HorseRules::ShownAs({}) == Shown::kWorld));
 	CHECK((HorseRules::ShownAs({ .friendsNear = true }) == Shown::kUnseen));
 	CHECK((HorseRules::ShownAs({ .friendsNear = true, .free = false }) == Shown::kWorld));
+	CHECK((HorseRules::ShownAs({ .friendsNear = true, .needed = true }) == Shown::kWorld));  // our player looks for Frost
+	CHECK(!HorseRules::QuestWants({}));
+	CHECK(!HorseRules::QuestWants({ .running = true }));  // the stables' own quest
+	CHECK(HorseRules::QuestWants({ .running = true, .objective = true }));
+	CHECK(HorseRules::QuestWants({ .running = true, .questObject = true }));
+	CHECK(!HorseRules::QuestWants({ .objective = true, .questObject = true }));
 }
 
 // ---- back to its owner ----
@@ -442,6 +449,9 @@ TEST("horses: ours is named as ours when it lies dead too, a stolen or a friend'
 	CHECK(HorseRules::Named({ .mount = true, .dead = true, .ownerUs = true }));
 	CHECK(!HorseRules::Ours({ .mount = true, .dead = true, .ownerUs = true }));  // none to lend
 	CHECK(!HorseRules::Named({ .mount = true, .dead = true }));
+	CHECK(HorseRules::Named({ .mount = true, .commanded = true, .raised = true, .ownerUs = true }));  // its body, up by a spell
+	CHECK(!HorseRules::Ours({ .mount = true, .commanded = true, .raised = true, .ownerUs = true }));
+	CHECK(!HorseRules::Named({ .mount = true, .commanded = true, .ownerUs = true }));
 	CHECK(!HorseRules::Named({ .mount = true, .dead = true, .borrowed = true, .ownerUs = true }));
 	CHECK(!HorseRules::Named({ .mount = true, .horseFaction = true, .ownerOther = true }));
 }
@@ -534,6 +544,25 @@ TEST("horses: the rider is told when the owner loads another world")
 	REQUIRE(NextHorses(f, 2));
 	REQUIRE((AskHorse(f, 2, { 1, SHADOWMERE }) == Protocol::HorseAnswer{ 1, SHADOWMERE, Protocol::HorseWord::kLent }));
 	f.fake->Deliver(1, Protocol::Encode(Protocol::Horses{ .ids = { SHADOWMERE }, .anew = true }));
+	const auto packet = f.fake->WaitFor(2, Fixture::Type(MT::kHorseAnswer));
+	REQUIRE(packet);
+	CHECK((Protocol::DecodeHorseAnswer(*packet) == Protocol::HorseAnswer{ 1, SHADOWMERE, Protocol::HorseWord::kEnded }));
+}
+
+TEST("horses: that a world was loaded is not lost with a message past the budget")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Ben")));
+	f.fake->Deliver(1, SayHorses({ SHADOWMERE }));
+	REQUIRE(NextHorses(f, 2));
+	REQUIRE((AskHorse(f, 2, { 1, SHADOWMERE }) == Protocol::HorseAnswer{ 1, SHADOWMERE, Protocol::HorseWord::kLent }));
+	for (int i = 0; i < 12; ++i) {
+		f.fake->Deliver(1, SayHorses({ SHADOWMERE }));
+	}
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Horses{ .ids = { SHADOWMERE }, .anew = true }));
+	std::this_thread::sleep_for(700ms);
+	f.fake->Deliver(1, SayHorses({ SHADOWMERE }));
 	const auto packet = f.fake->WaitFor(2, Fixture::Type(MT::kHorseAnswer));
 	REQUIRE(packet);
 	CHECK((Protocol::DecodeHorseAnswer(*packet) == Protocol::HorseAnswer{ 1, SHADOWMERE, Protocol::HorseWord::kEnded }));

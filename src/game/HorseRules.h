@@ -22,6 +22,7 @@ namespace HorseRules
 		bool mount = false;       // of a race that can be ridden, and no dragon
 		bool dead = false;
 		bool commanded = false;   // a summon (Arvak): its caster's as any summon is
+		bool raised = false;      // up as a spell's thrall, its body all the same
 		bool borrowed = false;    // a friend's, that we show or ride
 		bool gone = false;        // disabled or deleted: not there yet, or no longer
 		bool ownerUs = false;     // the reference's owner is our player or their faction: bought at a stable, Frost once he is ours
@@ -42,11 +43,12 @@ namespace HorseRules
 		return a_facts.ownerUs || (!a_facts.ownerOther && (a_facts.horseFaction || a_facts.given));
 	}
 
-	// Whether the session names it with our player as its owner: any of theirs, a body too, so its death is told of that horse and
+	// Whether the session names it with our player as its owner: any of theirs, a body too, lying or raised, so its death is told of that horse and
 	// not of the same reference in everybody's world.
 	[[nodiscard]] constexpr bool Named(Facts a_facts)
 	{
 		a_facts.dead = false;
+		a_facts.commanded = a_facts.commanded && !a_facts.raised;
 		return Ours(a_facts);
 	}
 
@@ -68,15 +70,27 @@ namespace HorseRules
 		bool ours = false;
 		bool lent = false;        // ours, and a friend rides it
 		bool friendsNear = false; // not ours, but a friend's in their world, and the copy that shows theirs is near
-		bool free = true;         // nothing holds it: our player on it, a scene, a fight
+		bool free = true;         // nothing holds it: our player on it, a talk, a scene
+		bool needed = false;      // a quest of ours has our player after it (QuestWants)
 	};
+	// Asked again all the while: what comes to hold it brings it back in sight at once.
 	[[nodiscard]] constexpr Shown ShownAs(const RefFacts& a_facts)
 	{
 		if (a_facts.ours) {
 			return a_facts.lent ? Shown::kUnseen : Shown::kOurs;
 		}
-		return a_facts.friendsNear && a_facts.free ? Shown::kUnseen : Shown::kWorld;
+		return a_facts.friendsNear && a_facts.free && !a_facts.needed ? Shown::kUnseen : Shown::kWorld;
 	}
+
+	// A quest that holds the horse in an alias. That alone says nothing: the stables' own quest holds every horse for sale, and the
+	// latest one bought.
+	struct QuestFacts
+	{
+		bool running = false;
+		bool objective = false;    // it has shown our player an objective, done or not
+		bool questObject = false;  // the alias is marked a quest object
+	};
+	[[nodiscard]] constexpr bool QuestWants(const QuestFacts& a_facts) { return a_facts.running && (a_facts.objective || a_facts.questObject); }
 
 	// ---- back to its owner ----
 

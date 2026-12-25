@@ -7,6 +7,7 @@
 #include "game/LocalPlayer.h"
 #include "game/NpcSync.h"
 #include "game/OutOfSight.h"
+#include "game/QuestFlags.h"
 
 #include <format>
 #include <map>
@@ -60,6 +61,7 @@ namespace Horses
 				.mount = a_actor->IsAMount() && !(race && race->data.flags.all(RE::RACE_DATA::Flag::kFlies)),
 				.dead = a_actor->IsDead(),
 				.commanded = static_cast<bool>(a_actor->GetCommandingActor()),
+				.raised = a_actor->AsActorState() && a_actor->AsActorState()->IsReanimated(),
 				.borrowed = FormIds::IsRuntime(id) && !NpcSync::StaysInSave(a_actor),  // any copy we placed, one on its way out as well
 				.gone = a_actor->IsDisabled() || a_actor->IsDeleted(),
 				.ownerUs = us,
@@ -128,6 +130,28 @@ namespace Horses
 			}
 		}
 
+		bool QuestWants(RE::Actor* a_actor)
+		{
+			const auto extra = a_actor->extraList.GetByType<RE::ExtraAliasInstanceArray>();
+			if (!extra) {
+				return false;
+			}
+			RE::BSReadLockGuard l{ extra->lock };
+			for (const auto data : extra->aliases) {
+				if (!data || !data->alias || !data->quest) {
+					continue;
+				}
+				HorseRules::QuestFacts facts{ .running = QuestFlags::Runs(*data->quest), .questObject = data->alias->IsQuestObject() };
+				for (const auto objective : data->quest->objectives) {
+					facts.objective = facts.objective || (objective && objective->state.get() != RE::QUEST_OBJECTIVE_STATE::kDormant);
+				}
+				if (HorseRules::QuestWants(facts)) {
+					return true;
+				}
+			}
+			return false;
+		}
+
 		std::string Marks(const HorseRules::Facts& a_facts)
 		{
 			std::string out;
@@ -184,6 +208,9 @@ namespace Horses
 
 	void KeepUnseen(const std::set<std::uint32_t>& a_near)
 	{
+		if (!OutOfSight::Ready()) {
+			return;
+		}
 		const auto now = Clock::now();
 		auto       ids = a_near;
 		ids.merge(unseen.Known());
@@ -197,8 +224,9 @@ namespace Horses
 			const bool drawn = actor->Is3DLoaded();
 			// The one our player rode last stays: they left it there and may want it again.
 			const bool free = id != LastRidden() && !actor->GetCurrentScene() && Followers::Free(actor);
-			const bool apart = !actor->IsDead() && HorseRules::ShownAs({ .ours = Named(id), .friendsNear = true }) == HorseRules::Shown::kUnseen;
-			const bool is = unseen.Tend(id, { .copyNear = a_near.contains(id) && drawn, .apart = apart, .drawn = drawn, .free = free, .fighting = !was && actor->IsInCombat() }, now);
+			const HorseRules::RefFacts facts{ .ours = Named(id), .friendsNear = true, .free = free, .needed = QuestWants(actor) };
+			const bool apart = !actor->IsDead() && HorseRules::ShownAs(facts) == HorseRules::Shown::kUnseen;
+			const bool is = unseen.Tend(id, { .copyNear = a_near.contains(id) && drawn, .apart = apart, .drawn = drawn, .free = true, .fighting = !was && actor->IsInCombat() }, now);
 			if (is != was) {
 				logs::info("Horses: our world's {:08X} is {}", id, is ? "out of sight: a friend's own of the same is near" : "back in sight, where it was");
 			}

@@ -353,6 +353,7 @@ namespace
 		// A player's followers (kFollowers), as their companions: past it dropped, said again by their game in a few seconds.
 		TokenBucket followerBudget{ 8.0, 2.0 };
 		TokenBucket horseBudget{ 8.0, 2.0 };  // kHorses, likewise
+		bool        horsesAnew = false;       // one past it said that game loaded a world: the next one taken says so for it
 		// What NPCs a game runs did to friends' stand-ins, passed to each friend's game (kPlayerHits): a burst of 32, then 16 a
 		// second (a few NPCs' target-actor spells at once). Past it dropped (said once): the NPC's next does it again.
 		TokenBucket playerHitBudget{ 32.0, 16.0 };
@@ -3757,7 +3758,11 @@ void Server::Run()
 			}
 			break;
 		case MT::kHorses:
-			if (const auto msg = Protocol::DecodeHorses(a_data); msg && a_peer.horseBudget.Take(Clock::now()) && horses.Say(a_peer.playerId, msg->ids, msg->anew)) {
+			if (const auto msg = Protocol::DecodeHorses(a_data)) {
+				a_peer.horsesAnew = a_peer.horsesAnew || msg->anew;
+				if (!a_peer.horseBudget.Take(Clock::now()) || !horses.Say(a_peer.playerId, msg->ids, std::exchange(a_peer.horsesAnew, false))) {
+					break;
+				}
 				broadcast(Protocol::Encode(Protocol::HorseOwners{ horses.Entries() }), true, nullptr);
 				for (const auto& [horse, by] : horses.TakeEnded()) {
 					for (const auto& [key, peer] : peers) {

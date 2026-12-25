@@ -1734,7 +1734,7 @@ namespace NpcSync
 						 const auto held = a_handle != 0 ? RE::TESObjectREFR::LookupByHandle(a_handle) : nullptr;
 						 return held && held->GetFormID() == a_id && !held->IsDeleted();
 					 },
-					 [](std::uint32_t a_id) { return IdHeld(a_id); })) {
+					 [](std::uint32_t a_id) { return !FormIds::IsRuntime(a_id) || IdHeld(a_id); })) {
 				EndedSince(Key{ id, ourId });
 			}
 		}
@@ -1967,10 +1967,10 @@ namespace NpcSync
 					if (spawnCopies.contains(id) || RemotePlayers::IsOurs(actor.get())) {
 						continue;  // our stand-ins and the copies we placed are no NPC of this game's
 					}
-					if (Horses::IsUnseen(id)) {
+					const bool ourHorse = Horses::Name(actor.get());
+					if (!ourHorse && Horses::IsUnseen(id)) {
 						continue;  // a friend's own is seen in its place: nobody's to run here
 					}
-					const bool ourHorse = Horses::Name(actor.get());
 					bool deathOwed = false;
 					if (!FormIds::IsRuntime(id)) {
 						const auto read = ReadOurs(actor.get());
@@ -2066,7 +2066,9 @@ namespace NpcSync
 					// once the reference is freed (its form id may be another spawn's by then), or finds it flagged deleted.
 					if (it->first.IsSpawn() && it->first.spawner == ourId) {
 						const auto held = it->second.handle.get();
-						if (!held || held->GetFormID() != it->second.id || held->IsDeleted()) {
+						// One of the load order out of memory is only not loaded.
+						const bool lost = !held || held->GetFormID() != it->second.id;
+						if (lost ? !NpcRules::OfLoadOrder(it->first) : held->IsDeleted()) {
 							leftSpawns.Forget(it->second.id);
 							if (Runs(it->first)) {
 								deletedSpawns.insert(it->first);  // said with its release
@@ -2900,10 +2902,11 @@ namespace NpcSync
 						}
 						// A horse of everybody's world that is our player's own in ours: a placed copy shows it, never ours. And none does
 						// while a friend's own of the same is seen here.
-						if (Horses::Named(key.id)) {
+						const bool unseen = Horses::IsUnseen(key.id);
+						if (unseen || Horses::Named(key.id)) {
 							ours = {};
 						}
-						const auto by = NpcRules::WhoShows(ours, keepBody, othersRun && (Changes::Told(key) || Horses::IsUnseen(key.id)));
+						const auto by = NpcRules::WhoShows(ours, keepBody, othersRun && (Changes::Told(key) || unseen));
 						changed = by == NpcRules::ShownBy::kNobody;
 						if (by == NpcRules::ShownBy::kOurs) {
 							actor = found;
@@ -2971,6 +2974,7 @@ namespace NpcSync
 							std::string why;
 							if (mode == NpcRules::Mode::kMirror && !actor) {
 								why = !made       ? std::format("its base {:08X} is no NPC of this game's", copy.base) :
+								      Horses::IsUnseen(key.id) ? "a friend's own of the same is seen here" :
 								      changed     ? "it is something else in its runner's game" :
 								      ours.coming ? "our own is being drawn" :
 								      !scriptsHooked ? "the game would run its story's scripts on a copy (their hook is not set)" :
