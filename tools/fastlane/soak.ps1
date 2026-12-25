@@ -862,11 +862,14 @@ $DO.loadleave = { param($f, $rng)
 $DO.storm = { param($f, $rng)
 	$away = @($friends | Where-Object { $_ -eq $f -or $rng.Next(2) })
 	$was = @{}; foreach ($a in $friends) { $was[$a.Name] = Count-In $a 'welcomed as player' }
-	$old = Get-Id $f
+	$all = $friends.Count + $Residents
 	if (-not (Enter-Inn)) { return 'missed' }
+	# by the players in the session: the copies outside are out of sight from in here, whoever leaves
+	$ok = Seen "all $all are in the session as we are in" (Pump 15 { Test-OthersIn (Look 'standins') $all })
 	foreach ($a in $away) { Tell $a 'leave' }
-	$ok = Seen "the $($away.Count) who left while we were in are gone" (Pump 15 { Test-Gone $old })
+	$ok = (Seen "the $($away.Count) who left while we were in are out of the session" (Pump 15 { Test-OthersIn (Look 'standins') ($all - $away.Count) })) -and $ok
 	Go-Home
+	$ok = (Seen 'our player is home again' (Test-AtHome (Get-Where) $home0 3000)) -and $ok
 	$rounds = $rng.Next(3, 6)
 	for ($i = 0; $i -lt $rounds; $i++) {
 		foreach ($a in $friends) { if ($i -or $away -notcontains $a) { Tell $a 'leave' }; Tell $a 'rejoin' }
@@ -874,8 +877,7 @@ $DO.storm = { param($f, $rng)
 	}
 	foreach ($a in $friends) { Set-Beside $a }
 	$ok = (Seen "all $($friends.Count) are here again after $rounds rounds at once" (Pump 45 { foreach ($a in $friends) { if ((Count-In $a 'welcomed as player') -le $was[$a.Name]) { return $false } }; Test-AllHere })) -and $ok
-	$want = $friends.Count + $Residents
-	$ok = (Seen 'and none of them twice' (Pump 15 { (Field (Look 'standins') 'standins') -eq "$want" -and (Field (Look 'strays') 'strays') -eq '0' })) -and $ok
+	$ok = (Seen 'and none of them twice' (Pump 15 { (Field (Look 'standins') 'standins') -eq "$all" -and (Field (Look 'strays') 'strays') -eq '0' })) -and $ok
 	Outcome $ok
 }
 $DO.crash = { param($f, $rng)

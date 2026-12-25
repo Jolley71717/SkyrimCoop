@@ -126,8 +126,17 @@ function Test-WeatherSeen([int]$ours, [int]$friends) {
 
 # Lines of the game's log that end a run at once: an error the mod logs ([E] and [C]), and the warnings of its own
 # watches (GameThread.cpp, MainThread.cpp) that say the game stopped or a call ran where it must not. A cell that still lists
-# an actor the game freed (CellLists.cpp) crashes it later, so that line is red whatever its level.
-$SOAK_RED = '^\[[^\]]*\] \[[^\]]*\] \[[EC]\]|Game thread: (the tick begun .* has not ended|no tick for|the tick failed)|Main thread: .*(ran off the game''s main thread|pieces of work wait)|STALE ENTRY'
+# an actor the game freed (CellLists.cpp) crashes it later, so that line is red whatever its level. So is one the game's
+# collector did not take (EngineDelete.cpp): it is neither freed nor waited for, and the next load would hide it.
+$SOAK_RED = '^\[[^\]]*\] \[[^\]]*\] \[[EC]\]|Game thread: (the tick begun .* has not ended|no tick for|the tick failed)|Main thread: .*(ran off the game''s main thread|pieces of work wait)|STALE ENTRY|given to the game''s collector and not listed'
+# How many others the game knows in the session, by `standins` (players=N), wherever they are: a copy that is not here may only
+# be in another place. A reply that does not say it is never the number wanted.
+function Test-OthersIn([string]$standins, [int]$want) { return $standins -match '(^| )players=(\d+)( |$)' -and [int]$Matches[2] -eq $want }
+
+# Whether our player is at home: the same world, and near where the soak began. No place read is not at home.
+function Test-AtHome($at, $home0, [double]$within) {
+	return [bool]($at -and $home0 -and $at.World -eq $home0.World -and [Math]::Abs($at.X - $home0.X) -lt $within -and [Math]::Abs($at.Y - $home0.Y) -lt $within)
+}
 function Get-RedLines([string]$text) { return , @($text -split "`r?`n" | Where-Object { $_ -match $SOAK_RED }) }
 
 # A spawn of our own (an id made as the game ran: a friend's is a copy here, never one of ours to kill) that this game
