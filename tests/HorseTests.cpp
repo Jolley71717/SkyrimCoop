@@ -211,12 +211,18 @@ TEST("horses: never moved indoors, nor from under a quest")
 
 // ---- borrowing ----
 
+namespace
+{
+	constexpr Protocol::NpcKey HIS{ SHADOWMERE, 1 };
+	constexpr Protocol::NpcKey OTHER{ BOUGHT, 1 };
+}
+
 TEST("horses: borrowed by a press, ridden, and given back once we are off for good")
 {
 	Loan loan;
-	CHECK(loan.Press(T0));
-	CHECK(!loan.Press(T0 + 1s));  // pressed twice: asked once
-	CHECK((loan.Answered(true, T0 + 1s) == Do::kGetOn));
+	CHECK(loan.Press(HIS, T0));
+	CHECK(!loan.Press(HIS, T0 + 1s));  // pressed twice: asked once
+	CHECK((loan.Answered(HIS, true, T0 + 1s) == Do::kGetOn));
 	CHECK((loan.Tick({ .on = false }, T0 + 10s) == Do::kNothing));
 	CHECK((loan.Tick({ .on = true }, T0 + 12s) == Do::kNothing));
 	CHECK((loan.Tick({ .on = true }, T0 + 500s) == Do::kNothing));
@@ -231,12 +237,12 @@ TEST("horses: borrowed by a press, ridden, and given back once we are off for go
 TEST("horses: one we never got on goes back, and so does one that is gone or dies under us")
 {
 	Loan loan;
-	loan.Press(T0);
-	loan.Answered(true, T0);
+	loan.Press(HIS, T0);
+	loan.Answered(HIS, true, T0);
 	CHECK((loan.Tick({ .on = false }, T0 + 14s) == Do::kNothing));
 	CHECK((loan.Tick({ .on = false }, T0 + 15s) == Do::kGiveBack));
-	loan.Press(T0 + 20s);
-	loan.Answered(true, T0 + 20s);
+	loan.Press(HIS, T0 + 20s);
+	loan.Answered(HIS, true, T0 + 20s);
 	loan.Tick({ .on = true }, T0 + 21s);
 	CHECK((loan.Tick({ .on = true, .there = false }, T0 + 22s) == Do::kGiveBack));
 }
@@ -244,23 +250,23 @@ TEST("horses: one we never got on goes back, and so does one that is gone or die
 TEST("horses: a refusal leaves us free to ask again, and a yes too late is given back")
 {
 	Loan loan;
-	loan.Press(T0);
-	CHECK((loan.Answered(false, T0 + 1s) == Do::kNothing));
-	CHECK(loan.Press(T0 + 2s));
+	loan.Press(HIS, T0);
+	CHECK((loan.Answered(HIS, false, T0 + 1s) == Do::kNothing));
+	CHECK(loan.Press(HIS, T0 + 2s));
 	loan.Tick({}, T0 + 7s);
 	CHECK((loan.Now() == Loan::State::kNone));
-	CHECK((loan.Answered(true, T0 + 8s) == Do::kGiveBack));
-	CHECK((loan.Answered(false, T0 + 9s) == Do::kNothing));
+	CHECK((loan.Answered(HIS, true, T0 + 8s) == Do::kGiveBack));
+	CHECK((loan.Answered(HIS, false, T0 + 9s) == Do::kNothing));
 }
 
 TEST("horses: a load or the session's end gives back only what we have")
 {
 	Loan loan;
 	CHECK(!loan.Drop());
-	loan.Press(T0);
+	loan.Press(HIS, T0);
 	CHECK(!loan.Drop());
-	loan.Press(T0);
-	loan.Answered(true, T0);
+	loan.Press(HIS, T0);
+	loan.Answered(HIS, true, T0);
 	CHECK(loan.Drop());
 	CHECK((loan.Now() == Loan::State::kNone));
 }
@@ -278,6 +284,102 @@ TEST("horses: after a borrowed one our own is the horse that travels with us aga
 	last.Borrowed(0);  // had none: none again
 	const auto none = last.Returned(0xFF00BBBB, 0xFF00BBBB);
 	CHECK((none && *none == 0u));
+}
+
+TEST("horses: a yes about the one asked for before is given back only when the later answer is no")
+{
+	using Do = Loan::Do;
+	Loan loan;
+	loan.Press(HIS, T0);
+	loan.Tick({}, T0 + Loan::ANSWER_WAIT);
+	loan.Press(OTHER, T0 + 6s);
+	CHECK((loan.Answered(HIS, true, T0 + 6s) == Do::kNothing));
+	CHECK((loan.Answered(OTHER, false, T0 + 7s) == Do::kGiveBack));
+	loan.Press(HIS, T0 + 8s);
+	loan.Tick({}, T0 + 13s);
+	loan.Press(OTHER, T0 + 14s);
+	CHECK((loan.Answered(HIS, true, T0 + 14s) == Do::kNothing));
+	CHECK((loan.Answered(OTHER, true, T0 + 15s) == Do::kGetOn));
+	CHECK((loan.Horse() == OTHER));
+	loan.Drop();
+	loan.Press(HIS, T0 + 20s);
+	loan.Answered(OTHER, true, T0 + 20s);
+	CHECK((loan.Tick({}, T0 + 25s) == Do::kGiveBack));  // no word on the later one at all
+}
+
+TEST("horses: a loan its owner's load ended is over for the rider, with nothing to give back")
+{
+	Loan loan;
+	CHECK(!loan.Ended(HIS));
+	loan.Press(HIS, T0);
+	loan.Answered(HIS, true, T0);
+	CHECK(!loan.Ended(OTHER));
+	CHECK(loan.Ended(HIS));
+	CHECK(!loan.Drop());
+}
+
+TEST("horses: a save has our own as the last ridden one, and the borrowed one is it again after")
+{
+	constexpr std::uint32_t COPY = 0xFF00BBBB;
+	HorseRules::LastMount last;
+	CHECK(!last.ForSave(COPY, COPY));
+	last.Borrowed(BOUGHT);
+	CHECK((last.ForSave(COPY, COPY) == std::optional{ BOUGHT }));
+	CHECK((last.AfterSave(BOUGHT, COPY) == std::optional{ COPY }));
+	CHECK(!last.ForSave(SHADOWMERE, COPY));
+	CHECK((last.Returned(COPY, COPY) == std::optional{ BOUGHT }));  // still known after the save
+	CHECK(!last.AfterSave(BOUGHT, COPY));
+}
+
+TEST("horses: the owner's lent one goes on none of their trips, and is theirs to travel with again after, and in a save")
+{
+	HorseRules::SetAside aside;
+	bool                 lent = false;
+	const auto           with = [&](std::uint32_t a_id) { return lent && a_id == BOUGHT; };
+	CHECK(!aside.Tick(BOUGHT, with));
+	lent = true;
+	CHECK((aside.Tick(BOUGHT, with) == std::optional{ 0u }));
+	CHECK(!aside.Tick(0, with));
+	CHECK((aside.ForSave(0) == std::optional{ BOUGHT }));
+	CHECK((aside.Tick(BOUGHT, with) == std::optional{ 0u }));  // after the save
+	lent = false;
+	CHECK((aside.Tick(0, with) == std::optional{ BOUGHT }));
+	CHECK(!aside.Tick(BOUGHT, with));
+	lent = true;
+	(void)aside.Tick(BOUGHT, with);
+	CHECK(!aside.Tick(SHADOWMERE, with));  // they rode another meanwhile
+	lent = false;
+	CHECK(!aside.Tick(SHADOWMERE, with));
+	CHECK(!aside.Tick(0, with));
+	CHECK(!aside.ForSave(0));
+}
+
+TEST("horses: a press on a friend's asks for it, one on a body or on any other is the engine's")
+{
+	using HorseRules::OnPress;
+	using HorseRules::Press;
+	CHECK((OnPress({ .friends = true }) == Press::kAsk));
+	CHECK((OnPress({}) == Press::kEngine));
+	CHECK((OnPress({ .friends = true, .dead = true }) == Press::kEngine));  // searched
+	CHECK((OnPress({ .friends = true, .ridden = true }) == Press::kNothing));
+	CHECK((OnPress({ .friends = true, .busy = true }) == Press::kNothing));
+}
+
+TEST("horses: who sits on nothing after a load is got up, once, and nobody else is")
+{
+	HorseRules::SitsOnNothing sits;
+	CHECK(!sits.Tick({ .sitting = true }, T0));  // no load
+	sits.Loaded();
+	CHECK(!sits.Tick({ .sitting = true }, T0));
+	CHECK(!sits.Tick({ .sitting = true }, T0 + 1s));
+	CHECK(sits.Tick({ .sitting = true }, T0 + 2s));
+	CHECK(!sits.Tick({ .sitting = true }, T0 + 9s));
+	for (const HorseRules::SitsOnNothing::See right : { HorseRules::SitsOnNothing::See{}, { .sitting = true, .mount = true }, { .sitting = true, .furniture = true } }) {
+		sits.Loaded();
+		CHECK(!sits.Tick(right, T0));
+		CHECK(!sits.Tick({ .sitting = true }, T0 + 1s));
+		CHECK(!sits.Tick({ .sitting = true }, T0 + 9s));
+	}
 }
 
 // ---- the server ----
@@ -389,4 +491,73 @@ TEST("horses: named with its owner, one of a plugin goes by that plugin, what is
 	REQUIRE(got);
 	CHECK(got->entries[0].holderId == 0x01000800u);
 	CHECK(got->entries[1].holderId == BOUGHT);
+}
+
+namespace
+{
+	std::optional<Protocol::HorseAnswer> AskHorse(Fixture& a_fixture, PeerId a_peer, Protocol::HorseAsk a_ask)
+	{
+		a_fixture.fake->Deliver(a_peer, Protocol::Encode(a_ask));
+		const auto packet = a_fixture.fake->WaitFor(a_peer, Fixture::Type(MT::kHorseAnswer));
+		return packet ? Protocol::DecodeHorseAnswer(*packet) : std::nullopt;
+	}
+}
+
+TEST("horses: the server lends one to one friend at a time, never from under its owner, and tells everyone")
+{
+	using Word = Protocol::HorseWord;
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Ben")));
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cid")));
+	f.fake->Deliver(1, SayHorses({ SHADOWMERE, BOUGHT }));
+	REQUIRE(NextHorses(f, 2));
+	CHECK((AskHorse(f, 2, { 1, SHADOWMERE }) == Protocol::HorseAnswer{ 1, SHADOWMERE, Word::kLent }));
+	CHECK((NextHorses(f, 2) == Protocol::HorseOwners{ { { 1, SHADOWMERE, 2 }, { 1, BOUGHT, 0 } } }));
+	CHECK((AskHorse(f, 3, { 1, SHADOWMERE }) == Protocol::HorseAnswer{ 1, SHADOWMERE, Word::kTaken }));
+	CHECK((AskHorse(f, 1, { 1, BOUGHT }) == Protocol::HorseAnswer{ 1, BOUGHT, Word::kOwn }));
+	CHECK((AskHorse(f, 3, { 2, BOUGHT }) == Protocol::HorseAnswer{ 2, BOUGHT, Word::kUnknown }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Rides{ .rides = { { .player = 1, .mount = { BOUGHT, 1 }, .on = true } } }));
+	CHECK((AskHorse(f, 1, { 1, BOUGHT }) == Protocol::HorseAnswer{ 1, BOUGHT, Word::kOwn }));  // (the ride is in the book by now)
+	CHECK((AskHorse(f, 3, { 1, BOUGHT }) == Protocol::HorseAnswer{ 1, BOUGHT, Word::kRidden }));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::HorseAsk{}));
+	CHECK((NextHorses(f, 2) == Protocol::HorseOwners{ { { 1, SHADOWMERE, 0 }, { 1, BOUGHT, 0 } } }));
+	CHECK((AskHorse(f, 3, { 1, SHADOWMERE }) == Protocol::HorseAnswer{ 1, SHADOWMERE, Word::kLent }));
+}
+
+TEST("horses: the rider is told when the owner loads another world")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Ben")));
+	f.fake->Deliver(1, SayHorses({ SHADOWMERE }));
+	REQUIRE(NextHorses(f, 2));
+	REQUIRE((AskHorse(f, 2, { 1, SHADOWMERE }) == Protocol::HorseAnswer{ 1, SHADOWMERE, Protocol::HorseWord::kLent }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Horses{ .ids = { SHADOWMERE }, .anew = true }));
+	const auto packet = f.fake->WaitFor(2, Fixture::Type(MT::kHorseAnswer));
+	REQUIRE(packet);
+	CHECK((Protocol::DecodeHorseAnswer(*packet) == Protocol::HorseAnswer{ 1, SHADOWMERE, Protocol::HorseWord::kEnded }));
+}
+
+TEST("horses: asked for by the other game's own id, and none of a mod the session lacks; words out of range are none")
+{
+	const std::vector<std::string> host{ "Skyrim.esm", "A.esp", "Horse.esp" };
+	const std::vector<std::string> guest{ "Skyrim.esm", "Horse.esp" };
+	std::vector<std::string>       session;
+	FormIds::Extend(session, host);
+	FormIds::Extend(session, guest);
+	const FormIds::Mapper edge(guest, session);
+	using Way = FormTranslate::Way;
+	using Kind = FormTranslate::Result::Kind;
+	const auto ask = FormTranslate::Translate(edge, Way::kToSession, Protocol::Encode(Protocol::HorseAsk{ 1, 0x01000800 }));
+	REQUIRE(ask.kind == Kind::kChanged);
+	CHECK((Protocol::DecodeHorseAsk(ask.packet) == Protocol::HorseAsk{ 1, 0x02000800 }));
+	CHECK(FormTranslate::Translate(edge, Way::kToSession, Protocol::Encode(Protocol::HorseAsk{})).kind != Kind::kDrop);
+	CHECK(FormTranslate::Translate(edge, Way::kToSession, Protocol::Encode(Protocol::HorseAsk{ 1, BOUGHT })).kind != Kind::kDrop);
+	CHECK(FormTranslate::Translate(edge, Way::kToLocal, Protocol::Encode(Protocol::HorseAnswer{ 1, 0x01000900, Protocol::HorseWord::kLent })).kind == Kind::kDrop);
+	auto packet = Protocol::Encode(Protocol::HorseAnswer{ 1, BOUGHT, Protocol::HorseWord::kEnded });
+	CHECK(Protocol::DecodeHorseAnswer(packet));
+	packet.back() = Protocol::HORSE_WORD_COUNT;
+	CHECK(!Protocol::DecodeHorseAnswer(packet));
+	CHECK(!Protocol::DecodeHorseAsk(Protocol::Encode(Protocol::HorseAsk{ 1, 0 })));
 }

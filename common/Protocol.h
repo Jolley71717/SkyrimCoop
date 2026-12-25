@@ -268,8 +268,9 @@ namespace Protocol
 	// 50: sneaking as two (docs/DESIGN.md "Sneaking as two"; message types 113 and 114): what the game's detection reads of a
 	//    player beyond their crouch, whether they move and run with it (kSneakSelf), for the games that run the NPCs near them, and how far an NPC has noticed
 	//    a sneaking player, from its runner to that player's game alone (kSneakSeen).
-	// 51: a player's own horses (docs/DESIGN.md "Your own horse"; message types 244 and 245): each game says which are its
-	//    player's (kHorses), and the server says whose each is (kHorseOwners). A horse is named with its owner.
+	// 51: a player's own horses (docs/DESIGN.md "Your own horse"; message types 244 to 247): each game says which are its
+	//    player's (kHorses), and the server says whose each is (kHorseOwners). A horse is named with its owner. A friend
+	//    asks for one to ride (kHorseAsk, kHorseAnswer).
 	inline constexpr std::uint16_t VERSION = 51;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -516,6 +517,8 @@ namespace Protocol
 		kChallenge = 236,         // server -> one who says hello to a session with a password: a salt and a nonce to answer (JoinProof.h)
 		kHorses = 244,       // client -> server, reliable: our player's own horses, all of them
 		kHorseOwners = 245,  // server -> everyone (and to a joiner), reliable: whose each horse is and who has it, all of them
+		kHorseAsk = 246,     // client -> server, reliable: our player wants to ride a friend's horse, or is off it for good
+		kHorseAnswer = 247,  // server -> the asker, reliable: whether they have it; and later, that they have it no more
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -7470,6 +7473,74 @@ namespace Protocol
 	}
 
 	static_assert(1 + 1 + MAX_HORSE_OWNERS * 12 <= 1200, "a message of horses stays one datagram");
+
+	// kHorseAsk: the horse a_owner's game calls `id`; both 0: the one the sender has goes back.
+	struct HorseAsk
+	{
+		std::uint32_t owner = 0;
+		std::uint32_t id = 0;
+		[[nodiscard]] bool GivesBack() const { return owner == 0; }
+		bool operator==(const HorseAsk&) const = default;
+	};
+	enum class HorseWord : std::uint8_t
+	{
+		kLent = 0,
+		kUnknown = 1,  // no such horse (any more)
+		kOwn = 2,      // it is the asker's own: nothing to borrow
+		kRidden = 3,   // its owner is on it
+		kTaken = 4,    // another friend has it
+		kEnded = 5,    // never an answer: the loan is over, as the owner has the horse no more or loaded another world
+	};
+	inline constexpr std::uint8_t HORSE_WORD_COUNT = 6;
+	struct HorseAnswer
+	{
+		std::uint32_t owner = 0;
+		std::uint32_t id = 0;
+		HorseWord     word = HorseWord::kUnknown;
+		bool operator==(const HorseAnswer&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const HorseAsk& a_msg)
+	{
+		Writer w{ MessageType::kHorseAsk };
+		w.U32(a_msg.owner);
+		w.U32(a_msg.id);
+		return w.Data();
+	}
+
+	inline std::optional<HorseAsk> DecodeHorseAsk(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		HorseAsk msg;
+		msg.owner = r.U32();
+		msg.id = r.U32();
+		return r.AtEnd() && (msg.owner == 0) == (msg.id == 0) ? std::optional{ msg } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const HorseAnswer& a_msg)
+	{
+		Writer w{ MessageType::kHorseAnswer };
+		w.U32(a_msg.owner);
+		w.U32(a_msg.id);
+		w.U8(static_cast<std::uint8_t>(a_msg.word));
+		return w.Data();
+	}
+
+	inline std::optional<HorseAnswer> DecodeHorseAnswer(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		HorseAnswer msg;
+		msg.owner = r.U32();
+		msg.id = r.U32();
+		const auto word = r.U8();
+		if (!r.AtEnd() || msg.owner == 0 || msg.id == 0 || word >= HORSE_WORD_COUNT) {
+			return std::nullopt;
+		}
+		msg.word = static_cast<HorseWord>(word);
+		return msg;
+	}
 
 	inline constexpr std::size_t MAX_ALLIES_SIZE = 1 + 4 + 1 + MAX_ALLIES * 8;
 	static_assert(MAX_ALLIES <= 0xFF && MAX_ALLIES_SIZE <= 1200, "a message of companions stays one datagram");

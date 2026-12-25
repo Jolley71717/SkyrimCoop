@@ -161,6 +161,8 @@ namespace FormTranslate
 		case MT::kFollowers:
 		case MT::kHorses:
 		case MT::kHorseOwners:
+		case MT::kHorseAsk:
+		case MT::kHorseAnswer:
 		case MT::kFollowerOwners:
 		case MT::kPlayerHits:
 		case MT::kNpcMinds:
@@ -1437,6 +1439,27 @@ namespace FormTranslate
 				[&](Protocol::Followers& a_msg) { ctx.Entries(a_msg.ids, [&](std::uint32_t& a_id) { return ctx.Key(a_id); }); });
 			break;
 		// Horses: one of a plugin the other side lacks is left out; one made as its owner's game ran is named with them alone.
+		// One of a plugin the server lacks can't be asked for: the packet goes, and the asker is told nothing (HorseRules::Loan).
+		case MT::kHorseAsk:
+			{
+				bool had = true;
+				detail::Apply<Protocol::HorseAsk>(a_packet, ctx, Protocol::DecodeHorseAsk,
+					[&](Protocol::HorseAsk& a_msg) { had = a_msg.GivesBack() || FormIds::IsRuntime(a_msg.id) || ctx.Key(a_msg.id); });
+				if (!had) {
+					ctx.out.kind = Result::Kind::kDrop;
+				}
+				break;
+			}
+		case MT::kHorseAnswer:
+			{
+				bool had = true;
+				detail::Apply<Protocol::HorseAnswer>(a_packet, ctx, Protocol::DecodeHorseAnswer,
+					[&](Protocol::HorseAnswer& a_msg) { had = FormIds::IsRuntime(a_msg.id) || ctx.Key(a_msg.id); });
+				if (!had) {
+					ctx.out.kind = Result::Kind::kDrop;
+				}
+				break;
+			}
 		case MT::kHorses:
 			detail::Apply<Protocol::Horses>(a_packet, ctx, Protocol::DecodeHorses,
 				[&](Protocol::Horses& a_msg) { ctx.Entries(a_msg.ids, [&](std::uint32_t& a_id) { return FormIds::IsRuntime(a_id) || ctx.Key(a_id); }); });

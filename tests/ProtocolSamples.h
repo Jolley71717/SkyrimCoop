@@ -332,6 +332,9 @@ namespace ProtocolSamples
 		add("npc minds", Encode(NpcMinds{ 2, true, { { NPC, { { MAGIC_ITEM, 0, EFFECT, 10.0f, 0, 1, 1, 1, 60.0f, 30.0f, 2 } }, false, false } } }), D(DecodeNpcMinds));
 		add("allies", Encode(Allies{ 2, { NPC, SPAWN } }), D(DecodeAllies));
 		add("horses", Encode(Horses{ { REF, 0xFF001234 }, true }), D(DecodeHorses));
+		add("horse ask", Encode(HorseAsk{ 1, REF }), D(DecodeHorseAsk));
+		add("horse given back", Encode(HorseAsk{}), D(DecodeHorseAsk));
+		add("horse answer", Encode(HorseAnswer{ 1, REF, HorseWord::kTaken }), D(DecodeHorseAnswer));
 		add("horse owners", Encode(HorseOwners{ { { 1, REF, 2 }, { 2, 0xFF001234, 0 } } }), D(DecodeHorseOwners));
 		add("followers", Encode(Followers{ { REF } }), D(DecodeFollowers));
 		add("follower owners", Encode(FollowerOwners{ { { REF, 2 } } }), D(DecodeFollowerOwners));

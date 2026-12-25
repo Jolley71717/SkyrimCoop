@@ -3759,6 +3759,34 @@ void Server::Run()
 		case MT::kHorses:
 			if (const auto msg = Protocol::DecodeHorses(a_data); msg && a_peer.horseBudget.Take(Clock::now()) && horses.Say(a_peer.playerId, msg->ids, msg->anew)) {
 				broadcast(Protocol::Encode(Protocol::HorseOwners{ horses.Entries() }), true, nullptr);
+				for (const auto& [horse, by] : horses.TakeEnded()) {
+					for (const auto& [key, peer] : peers) {
+						if (peer.joined && peer.playerId == by) {
+							send(key, Protocol::Encode(Protocol::HorseAnswer{ horse.owner, horse.id, Protocol::HorseWord::kEnded }), true);
+						}
+					}
+				}
+			}
+			break;
+		// The book first, then the answer: a borrower who hears yes knows it as theirs. Giving back waits for no budget.
+		case MT::kHorseAsk:
+			if (const auto msg = Protocol::DecodeHorseAsk(a_data); msg && (msg->GivesBack() || a_peer.horseBudget.Take(Clock::now()))) {
+				if (msg->GivesBack()) {
+					if (horses.Back(a_peer.playerId)) {
+						broadcast(Protocol::Encode(Protocol::HorseOwners{ horses.Entries() }), true, nullptr);
+					}
+					break;
+				}
+				const auto all = rides.All();
+				const bool ownerOn = std::ranges::any_of(all, [&](const Protocol::Ride& a_ride) {
+					return a_ride.player == msg->owner && a_ride.mount == Protocol::NpcKey{ .id = msg->id, .spawner = msg->owner };
+				});
+				const auto before = horses.Entries();
+				const auto word = horses.Ask(a_peer.playerId, { msg->owner, msg->id }, ownerOn);
+				if (auto now = horses.Entries(); now != before) {
+					broadcast(Protocol::Encode(Protocol::HorseOwners{ std::move(now) }), true, nullptr);
+				}
+				send(a_key, Protocol::Encode(Protocol::HorseAnswer{ msg->owner, msg->id, word }), true);
 			}
 			break;
 		case MT::kPlayerHits:

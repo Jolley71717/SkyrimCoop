@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <utility>
 #include <vector>
 
 // Whose horse is whose, and who has borrowed one: the server's book (docs/DESIGN.md, "Your own horse"). Each game says all
@@ -26,14 +27,7 @@ namespace HorseBook
 		auto operator<=>(const Horse&) const = default;
 	};
 
-	enum class Answer : std::uint8_t
-	{
-		kLent = 0,
-		kUnknown = 1,  // no such horse (any more)
-		kOwn = 2,      // it is the asker's own: nothing to borrow
-		kRidden = 3,   // its owner is on it
-		kTaken = 4,    // another friend has it
-	};
+	using Answer = Protocol::HorseWord;
 
 	class Book
 	{
@@ -53,7 +47,11 @@ namespace HorseBook
 				return false;
 			}
 			const bool ended = std::erase_if(loans, [&](const auto& a_loan) {
-				return a_loan.first.owner == a_player && (a_anew || !std::ranges::binary_search(ids, a_loan.first.id));
+				const bool over = a_loan.first.owner == a_player && (a_anew || !std::ranges::binary_search(ids, a_loan.first.id));
+				if (over) {
+					cut.push_back({ a_loan.first, a_loan.second });
+				}
+				return over;
 			}) != 0;
 			if (Of(a_player) == ids) {
 				return ended;
@@ -112,6 +110,15 @@ namespace HorseBook
 			return Back(a_player).has_value() || had;
 		}
 
+		// The loans Say ended since this was last asked, for their borrowers to be told: they sit on a horse that is no more.
+		struct Ended
+		{
+			Horse         horse;
+			std::uint32_t by = 0;
+			bool          operator==(const Ended&) const = default;
+		};
+		[[nodiscard]] std::vector<Ended> TakeEnded() { return std::exchange(cut, {}); }
+
 		// Who has borrowed it; 0: nobody.
 		[[nodiscard]] std::uint32_t By(const Horse& a_horse) const
 		{
@@ -142,5 +149,6 @@ namespace HorseBook
 
 		std::map<std::uint32_t, std::vector<std::uint32_t>> owned;  // sorted; never empty
 		std::map<Horse, std::uint32_t>                      loans;
+		std::vector<Ended>                                  cut;
 	};
 }

@@ -110,6 +110,7 @@ namespace CountedProtocol
 	COUNTED(DecodeDropsSaved)
 	COUNTED(DecodeDuelSay)
 	COUNTED(DecodeFollowers)
+	COUNTED(DecodeHorseAsk)
 	COUNTED(DecodeHorses)
 	COUNTED(DecodeFriendRunAnswer)
 	COUNTED(DecodeHealsRestored)

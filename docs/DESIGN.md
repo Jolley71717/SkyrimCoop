@@ -358,7 +358,7 @@ Issue 183, protocol 51. Steps 1 and 2 are written and not run in a game yet: eac
 
 **The press.** A copy blocked from activation never reaches its own `Activate`, so a press on a friend's horse is caught where every press comes by, at the start of `ActivateRef` (+2F11B0, ID 19796; 1.5.97 ID 19369). A copy with no owner is no theft: for an actor only its own owner counts (+300CF0, ID 20210; 1.5.97 ID 19805).
 
-**Messages:** `kHorses` 244, each game's list of its player's horses, and `kHorseOwners` 245, the server's book for everybody. Still to come: a borrower's asking and giving back, and the answer.
+**Messages:** `kHorses` 244, each game's list of its player's horses, and `kHorseOwners` 245, the server's book for everybody. `kHorseAsk` 246, a borrower's asking (its owner and its ID) and giving back (both 0), and `kHorseAnswer` 247, the server's word to them, also when a loan is over because its owner loaded a world: then they get off and the copy goes. The server's side of these and the rules (`HorseRules::Loan`, `LastMount`, `SetAside`, `OnPress`, `SitsOnNothing`) are written and tested; the game doesn't use them yet.
 
 **Known limits.** Being out of sight doesn't stop a quest's script from acting on the horse. A copy of Frost's base runs his script and may switch itself off as it unloads. One for sale that a stable placed as the game ran may be shown as the twin of a friend's ("Run-time NPCs"); once that friend buys theirs, ours keeps showing it and leaves the stable with them. **To be seen in a game:** whether a horse far away is in one of the engine's lists of actors after a load; if not, it is known only once our player comes near it.
 

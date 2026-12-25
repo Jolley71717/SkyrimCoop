@@ -1,8 +1,11 @@
 #pragma once
 
+#include "Protocol.h"
+
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <utility>
 
 // A player's own horse in a session (docs/DESIGN.md, "Your own horse"): which are ours, what becomes of our own reference
 // while a friend's horse is the same one, and how a friend's is borrowed and given back. The server says whose each is and who
@@ -137,25 +140,43 @@ namespace HorseRules
 		};
 
 		// Our player pressed a friend's horse. Whether to ask the server.
-		bool Press(Clock::time_point a_now)
+		bool Press(const Protocol::NpcKey& a_horse, Clock::time_point a_now)
 		{
 			if (state != State::kNone) {
 				return false;
 			}
 			state = State::kAsked;
+			horse = a_horse;
 			since = a_now;
 			return true;
 		}
 
-		// The server's answer. A yes that comes too late is given back: our player walked on.
-		Do Answered(bool a_lent, Clock::time_point a_now)
+		// The server's answer about a_horse. A yes that comes too late is given back: our player walked on. One about another
+		// than we asked for since is given back only once the later answer is no: a yes to that one took its place at the server.
+		Do Answered(const Protocol::NpcKey& a_horse, bool a_lent, Clock::time_point a_now)
 		{
 			if (state != State::kAsked) {
 				return a_lent && state == State::kNone ? Do::kGiveBack : Do::kNothing;
 			}
+			if (a_horse != horse) {
+				late = late || a_lent;
+				return Do::kNothing;
+			}
+			const bool owed = std::exchange(late, false);
 			state = a_lent ? State::kGettingOn : State::kNone;
 			since = a_now;
-			return a_lent ? Do::kGetOn : Do::kNothing;
+			return a_lent ? Do::kGetOn : owed ? Do::kGiveBack : Do::kNothing;
+		}
+
+		// The server's word that the loan of a_horse is over: its owner's game has it no more, or another world. Whether our
+		// player is to get off, and our copy to go; there is nothing to give back.
+		bool Ended(const Protocol::NpcKey& a_horse)
+		{
+			if (a_horse != horse || (state != State::kGettingOn && state != State::kRiding)) {
+				return false;
+			}
+			state = State::kNone;
+			return true;
 		}
 
 		// Once a tick.
@@ -167,6 +188,7 @@ namespace HorseRules
 			case State::kAsked:
 				if (a_now - since >= ANSWER_WAIT) {
 					state = State::kNone;
+					return std::exchange(late, false) ? Do::kGiveBack : Do::kNothing;
 				}
 				return Do::kNothing;
 			case State::kGettingOn:
@@ -191,13 +213,16 @@ namespace HorseRules
 		{
 			const bool had = state == State::kGettingOn || state == State::kRiding;
 			state = State::kNone;
-			return had;
+			return std::exchange(late, false) || had;
 		}
 
-		[[nodiscard]] State Now() const { return state; }
+		[[nodiscard]] State                   Now() const { return state; }
+		[[nodiscard]] const Protocol::NpcKey& Horse() const { return horse; }
 
 	private:
 		State             state = State::kNone;
+		Protocol::NpcKey  horse;
+		bool              late = false;  // a yes for one before it came meanwhile: we have that one
 		Clock::time_point since{};
 	};
 
@@ -219,9 +244,113 @@ namespace HorseRules
 			before.reset();
 			return was && a_now == a_borrowed ? was : std::nullopt;
 		}
+		// Around a save, which has no copy in it: what it is to be while the save is written, and what after. None: as it is.
+		[[nodiscard]] std::optional<std::uint32_t> ForSave(std::uint32_t a_now, std::uint32_t a_borrowed) const
+		{
+			return before && a_borrowed != 0 && a_now == a_borrowed ? before : std::nullopt;
+		}
+		[[nodiscard]] std::optional<std::uint32_t> AfterSave(std::uint32_t a_now, std::uint32_t a_borrowed) const
+		{
+			return before && a_borrowed != 0 && a_now == *before ? std::optional{ a_borrowed } : std::nullopt;
+		}
 		void Forget() { before.reset(); }
 
 	private:
 		std::optional<std::uint32_t> before;
+	};
+
+	// The owner's side of the same: their own trips take their last ridden horse along from any distance, so while a friend has it
+	// it is not that one. It is again after the loan, and in every save. Each: what to set it to, if anything (0: none).
+	class SetAside
+	{
+	public:
+		// Once a tick. a_now: the last ridden one; a_lent: whether a horse is with a friend.
+		template <class Lent>
+		[[nodiscard]] std::optional<std::uint32_t> Tick(std::uint32_t a_now, Lent&& a_lent)
+		{
+			if (a_now != 0) {
+				aside = a_lent(a_now) ? a_now : 0;  // (another one ridden since: our player's choice)
+				return aside != 0 ? std::optional{ 0u } : std::nullopt;
+			}
+			if (aside != 0 && !a_lent(aside)) {
+				return std::exchange(aside, 0);
+			}
+			return std::nullopt;
+		}
+		// Before a save, and before the session's end; the next tick sets it aside again.
+		[[nodiscard]] std::optional<std::uint32_t> ForSave(std::uint32_t a_now) const
+		{
+			return a_now == 0 && aside != 0 ? std::optional{ aside } : std::nullopt;
+		}
+		void Forget() { aside = 0; }
+
+	private:
+		std::uint32_t aside = 0;
+	};
+
+	// ---- the press ----
+
+	struct PressFacts
+	{
+		bool friends = false;  // a copy of a friend's own horse
+		bool dead = false;
+		bool ridden = false;   // somebody is on it here
+		bool busy = false;     // our player sits, rides, or is in a scene or a pair
+	};
+	enum class Press
+	{
+		kEngine,   // none of ours: the engine's own way with it
+		kAsk,
+		kNothing,  // swallowed
+	};
+	[[nodiscard]] constexpr Press OnPress(const PressFacts& a_facts)
+	{
+		if (!a_facts.friends || a_facts.dead) {
+			return Press::kEngine;
+		}
+		return a_facts.ridden || a_facts.busy ? Press::kNothing : Press::kAsk;
+	}
+
+	// ---- after a load ----
+
+	// A save made on a friend's horse lacks it, and the engine lets the ride go at the load. Should it not, our player sits on nothing
+	// and can't move: they are got up, once, when it has been so for a while with the world up.
+	class SitsOnNothing
+	{
+	public:
+		static constexpr auto FOR = 2s;
+
+		struct See
+		{
+			bool sitting = false;    // the engine has our player sitting or riding, or on their way
+			bool mount = false;      // ... on a mount that is there
+			bool furniture = false;  // ... on a piece of furniture
+		};
+		void Loaded()
+		{
+			watches = true;
+			since.reset();
+		}
+		// Once a tick with the world up. Whether to get them up now.
+		bool Tick(const See& a_see, Clock::time_point a_now)
+		{
+			if (!watches) {
+				return false;
+			}
+			if (!a_see.sitting || a_see.mount || a_see.furniture) {
+				watches = false;  // as the save should have them
+				return false;
+			}
+			since = since.value_or(a_now);
+			if (a_now - *since < FOR) {
+				return false;
+			}
+			watches = false;
+			return true;
+		}
+
+	private:
+		bool                             watches = false;
+		std::optional<Clock::time_point> since;
 	};
 }
