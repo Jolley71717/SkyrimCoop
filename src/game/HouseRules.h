@@ -6,8 +6,9 @@
 #include <cstring>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
-#include <tuple>
+#include <string>
 #include <vector>
 
 // Who may use a house's chests, this game's part (docs/DESIGN.md, "A house's chests"): what our player put into a chest of
@@ -18,8 +19,52 @@
 // Kept free of the engine: tests/HouseTests.cpp. Houses and LootSync read and move the things.
 namespace HouseRules
 {
-	// A kind of stack in a chest: the item, and what tells its stack from a plain one (0: plain; else a fingerprint of its
-	// name, temper, enchantment and poison, the same for the same stack in a later run of the game).
+	// What tells a stack from a plain one of its item, as far as it stays the same while it lies in a chest and in a later run
+	// of the game. An enchantment and a poison are given as numbers of the caller's: the form's ID, or, for one a player made
+	// (whose ID is only that run's), its effects. Left out is what use changes: an enchantment's charge, a poison's doses.
+	struct Traits
+	{
+		std::string                name;         // one a player gave it
+		float                      health = 1.0f;  // 1: not tempered
+		std::vector<std::uint32_t> enchantment;
+		std::vector<std::uint32_t> poison;
+		std::uint8_t               soul = 0;        // what a gem was filled with
+		std::uint32_t              stolenFrom = 0;
+		bool                       quest = false;  // a quest holds it
+	};
+
+	// 0: a plain stack, and nothing else is.
+	[[nodiscard]] inline std::uint64_t Mark(const Traits& a_traits)
+	{
+		const auto temper = static_cast<std::uint32_t>(a_traits.health * 100.0f + 0.5f);
+		if (a_traits.name.empty() && temper == 100 && a_traits.enchantment.empty() && a_traits.poison.empty() && a_traits.soul == 0 && a_traits.stolenFrom == 0 && !a_traits.quest) {
+			return 0;
+		}
+		std::uint64_t hash = 0xCBF29CE484222325ull;  // FNV-1a
+		const auto    byte = [&](std::uint8_t a_byte) { hash = (hash ^ a_byte) * 0x100000001B3ull; };
+		const auto    number = [&](std::uint32_t a_value) {
+			for (int i = 0; i < 4; ++i) {
+				byte(static_cast<std::uint8_t>(a_value >> (8 * i)));
+			}
+		};
+		const auto list = [&](const std::vector<std::uint32_t>& a_list) {
+			number(static_cast<std::uint32_t>(a_list.size()));
+			std::ranges::for_each(a_list, number);
+		};
+		number(static_cast<std::uint32_t>(a_traits.name.size()));
+		for (const char c : a_traits.name) {
+			byte(static_cast<std::uint8_t>(c));
+		}
+		number(temper);
+		list(a_traits.enchantment);
+		list(a_traits.poison);
+		byte(a_traits.soul);
+		number(a_traits.stolenFrom);
+		byte(a_traits.quest ? 1 : 0);
+		return hash != 0 ? hash : 1;
+	}
+
+	// A kind of stack in a chest: the item, and what tells its stack from a plain one (Mark).
 	struct Kind
 	{
 		std::uint32_t item = 0;
@@ -43,8 +88,11 @@ namespace HouseRules
 	class PutBook
 	{
 	public:
-		// Our player put a_stack into a_chest, and no other game has it there. False: no room to remember it, so it must not
-		// stay behind a chest that closes (the caller hands it back at once if the chest is closed to our player).
+		static constexpr std::size_t ENTRY_SIZE = 4 + 4 + 8 + 4;
+		static constexpr std::size_t MAX_BYTES = 4 + MAX_PUTS * ENTRY_SIZE;
+
+		// Our player put a_stack into a_chest, and no other game has it there. False: no room to remember it, so the caller
+		// hands it back at once, the chest open or not.
 		bool Put(std::uint32_t a_chest, const Stack& a_stack)
 		{
 			if (a_chest == 0 || a_stack.kind.item == 0 || a_stack.count == 0) {
@@ -63,7 +111,8 @@ namespace HouseRules
 			return true;
 		}
 
-		// a_stack left a_chest by our player's own hand, or was handed back: no longer there to hand back.
+		// a_stack left a_chest by our player's own hand, or was handed back: no longer there to hand back. Not for a take of plain
+		// ones that went to the session: whether it was ours that went only the chest can say (Read).
 		void Took(std::uint32_t a_chest, const Stack& a_stack)
 		{
 			const auto it = puts.find(Key{ a_chest, a_stack.kind });
@@ -77,28 +126,92 @@ namespace HouseRules
 			}
 		}
 
-		// What of a_chest goes back to our player, now that it is closed to them: what they put there, as far as a_there (all
-		// the chest holds in this game now) still has it. A plan only: the book keeps each stack until Took says it moved, so
-		// one cut short (a load, the session's end) is made again, and one done twice finds nothing left.
+		// A script moved a_count of a_item from chest to chest (a room furnished anew empties into its successor), whichever
+		// stacks: ours that a_there, what a_from holds since, no longer has went along.
+		void Followed(std::uint32_t a_from, std::uint32_t a_to, std::uint32_t a_item, std::uint32_t a_count, std::span<const Stack> a_there)
+		{
+			if (a_from == a_to || a_to == 0) {
+				return;
+			}
+			std::vector<Stack> gone;
+			for (auto it = puts.lower_bound(Key{ a_from, { a_item, 0 } }); it != puts.end() && it->first.first == a_from && it->first.second.item == a_item && a_count != 0; ++it) {
+				const auto stays = HasOf(a_there, it->first.second);
+				if (const auto n = stays >= it->second ? 0 : (std::min)(it->second - static_cast<std::uint32_t>(stays), a_count); n != 0) {
+					gone.push_back({ it->first.second, n });
+					a_count -= n;
+				}
+			}
+			for (const auto& stack : gone) {
+				Took(a_from, stack);
+				Put(a_to, stack);
+			}
+		}
+
+		// Nothing there is to be handed back any more: the house is our player's own.
+		void Forget(std::uint32_t a_chest)
+		{
+			std::erase_if(puts, [&](const auto& a_put) { return a_put.first.first == a_chest; });
+		}
+
+		// What a_chest holds, read whole (every move of our player's before it told to the book): no entry is for more than is
+		// there, or a later thing of its kind would be handed out for it. A marked thing whose mark has changed is the one
+		// marked stack of its item that no entry is for; with several, or if the chest reads as empty (one not filled yet
+		// does too), the book stays as it is. How many entries it couldn't place.
+		std::size_t Read(std::uint32_t a_chest, std::span<const Stack> a_there)
+		{
+			std::map<Kind, std::uint64_t> there;
+			for (const auto& stack : a_there) {
+				if (stack.count != 0) {
+					there[stack.kind] += stack.count;
+				}
+			}
+			std::map<Kind, std::uint32_t> ours;
+			for (auto it = puts.lower_bound(Key{ a_chest, {} }); it != puts.end() && it->first.first == a_chest; ++it) {
+				ours.insert({ it->first.second, it->second });
+			}
+			if (there.empty()) {
+				return ours.size();
+			}
+			std::size_t unplaced = 0;
+			for (const auto& [kind, count] : ours) {
+				auto now = kind;
+				if (!there.contains(kind) && kind.mark != 0) {
+					std::vector<Kind> others;
+					for (const auto& [other, n] : there) {
+						if (other.item == kind.item && other.mark != 0 && !puts.contains(Key{ a_chest, other })) {
+							others.push_back(other);
+						}
+					}
+					if (others.size() > 1) {
+						++unplaced;
+						continue;
+					}
+					if (others.size() == 1) {
+						now = others.front();
+					}
+				}
+				puts.erase(Key{ a_chest, kind });
+				if (const auto it = there.find(now); it != there.end()) {
+					puts.emplace(Key{ a_chest, now }, static_cast<std::uint32_t>((std::min)(it->second, static_cast<std::uint64_t>(count))));
+				}
+			}
+			return unplaced;
+		}
+
+		// What of a_chest goes back to our player, now that it is closed to them: what they put there, as far as a_there (what
+		// the chest holds in this game now) still has it. After Read, which knows a thing whose mark has changed. A plan only:
+		// the book keeps each stack until Took says it moved, so one cut short (a load, the session's end) is made again, and
+		// one done twice finds nothing left.
 		[[nodiscard]] std::vector<Stack> HandBack(std::uint32_t a_chest, std::span<const Stack> a_there) const
 		{
 			std::vector<Stack> out;
 			for (auto it = puts.lower_bound(Key{ a_chest, {} }); it != puts.end() && it->first.first == a_chest; ++it) {
-				std::uint64_t there = 0;
-				for (const auto& stack : a_there) {
-					there += stack.kind == it->first.second ? stack.count : 0;
-				}
+				const auto there = HasOf(a_there, it->first.second);
 				if (const auto count = static_cast<std::uint32_t>((std::min)(there, static_cast<std::uint64_t>(it->second))); count != 0) {
 					out.push_back({ it->first.second, count });
 				}
 			}
 			return out;
-		}
-
-		// a_chest was read whole and everything HandBack named has moved: what is left in the book of it is there no more.
-		void Settled(std::uint32_t a_chest)
-		{
-			std::erase_if(puts, [&](const auto& a_put) { return a_put.first.first == a_chest; });
 		}
 
 		// The chests that hold something of our player's, each once.
@@ -143,7 +256,7 @@ namespace HouseRules
 		// Reads such a record. a_form: the form an ID of the save is in this load order, 0 for one whose plugin is gone (its
 		// chest or the thing is gone with it). False: not one of ours, and the book is empty.
 		template <class Form>
-		bool Read(std::span<const std::uint8_t> a_bytes, Form a_form)
+		bool Load(std::span<const std::uint8_t> a_bytes, Form a_form)
 		{
 			puts.clear();
 			std::size_t at = 0;
@@ -172,12 +285,87 @@ namespace HouseRules
 
 	private:
 		using Key = std::pair<std::uint32_t, Kind>;
-		static constexpr std::size_t ENTRY_SIZE = 4 + 4 + 8 + 4;
+
+		static std::uint64_t HasOf(std::span<const Stack> a_there, const Kind& a_kind)
+		{
+			std::uint64_t n = 0;
+			for (const auto& stack : a_there) {
+				n += stack.kind == a_kind ? stack.count : 0;
+			}
+			return n;
+		}
 
 		std::map<Key, std::uint32_t> puts;
 	};
 
-	// Whether a put of our player's is remembered: at a chest of a house that isn't theirs, when no other game has it there.
+	// What our player's own hand moves at the chest their container menu shows, told by what it holds before and after: the
+	// game says which item moved, not which of its stacks. Nothing else moves there meanwhile (LootSync's moves wait).
+	class HandWatch
+	{
+	public:
+		struct Change
+		{
+			Stack stack;
+			bool  take = false;
+
+			bool operator==(const Change&) const = default;
+		};
+
+		void Opened(std::uint32_t a_chest, std::span<const Stack> a_there)
+		{
+			*this = {};
+			chest = a_chest;
+			Sum(a_there, before);
+		}
+		// A move there went to the session: the others have it too, so it is none to remember.
+		void Reported(const Stack& a_stack, bool a_take) { (a_take ? takes : puts)[a_stack.kind] += a_stack.count; }
+
+		// Every move made so far is told: what they came to, less what went to the session.
+		[[nodiscard]] std::vector<Change> Settle(std::span<const Stack> a_there)
+		{
+			std::map<Kind, std::int64_t> now;
+			Sum(a_there, now);
+			auto sums = now;
+			for (const auto& [kind, count] : before) {
+				sums[kind] -= count;
+			}
+			for (const auto& [kind, count] : puts) {
+				sums[kind] -= count;
+			}
+			for (const auto& [kind, count] : takes) {
+				sums[kind] += count;
+			}
+			std::vector<Change> out;
+			for (const auto& [kind, count] : sums) {
+				if (count != 0) {
+					out.push_back({ { kind, static_cast<std::uint32_t>((std::min)(count < 0 ? -count : count, std::int64_t{ MAX_COUNT })) }, count < 0 });
+				}
+			}
+			before = std::move(now);
+			puts.clear();
+			takes.clear();
+			return out;
+		}
+
+		[[nodiscard]] std::uint32_t Chest() const { return chest; }
+		void                        Shut() { *this = {}; }
+
+	private:
+		static void Sum(std::span<const Stack> a_there, std::map<Kind, std::int64_t>& a_out)
+		{
+			for (const auto& stack : a_there) {
+				a_out[stack.kind] += stack.count;
+			}
+		}
+
+		std::uint32_t                chest = 0;
+		std::map<Kind, std::int64_t> before;
+		std::map<Kind, std::int64_t> puts;
+		std::map<Kind, std::int64_t> takes;
+	};
+
+	// Whether a put of our player's is remembered: at a chest of a house that isn't theirs in their own save, when no other game
+	// has it there (with no session, none has).
 	// a_reported: it went to the session as a move (one the session refuses after all is remembered then).
 	[[nodiscard]] constexpr bool Remembers(bool a_house, bool a_ours, bool a_reported) { return a_house && !a_ours && !a_reported; }
 

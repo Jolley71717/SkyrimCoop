@@ -315,7 +315,7 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* a horse is a follower-like NPC owned by its player's game.
 
-**Houses.** A house bought in the host's world belongs to the group: anyone can go in, sleep there and use its chests, which are shared like any container. Decorations bought from the steward are there for everyone. Building a Hearthfire house together comes later.
+**Houses.** A house bought in the host's world belongs to the group: anyone can go in, sleep there and use its chests, which are shared like any container, unless its owner says otherwise: everyone, the friends they choose, or only themselves (the menu, "Houses' chests"; the host sets what counts for an owner who chose nothing). A chest closed to a friend stays shut and says whose it is, and what only that friend had put there comes back to them. Display shelves, weapon racks and mannequins are not covered. Decorations bought from the steward are there for everyone. Building a Hearthfire house together comes later.
 
 *How:* a house purchase is quest stages and doors, shared as such. Mannequins, weapon plaques and display cases are objects with contents: later, with the sister mod's weapon racks as the model. Hearthfire's building menus run scripts that place pieces: a quest-and-object problem for later.
 
@@ -536,6 +536,6 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 8. **Warn when two players have different versions of the same mod?** Recommended: yes, a warning in the compare page, never a refusal; it costs a checksum of each plugin at start.
 9. **Whose level do leveled enemies use?** Recommended: the group's average, as the sister mod, with the host able to choose the host's level or the highest.
 10. **Dragon souls: one for whoever is closest, or one each?** Recommended: one each for every player near the dragon when it dies. It is what each game's own death script does anyway, and nobody misses shouts.
-11. **Home chests: shared like any container?** Recommended: yes, so a group can keep its stash in a house; a player's own items are safe in their own inventory.
+11. **Home chests: shared like any container?** Yes, unless the owner closes them, so a group can keep its stash in a house; a player's own items are safe in their own inventory.
 12. **The old game (1.5.97) that many heavily modded setups keep: support it?** Decided after v0.1, when a player asked: yes, in the same DLL (DESIGN.md, "Both game lines"), as an experiment until the whole mod has been tested on it.
 13. **Radiant quests in v0.1: each player's own, or held back until they can be shared?** Recommended: each player's own in v0.1 (they work, just not together), shared in v0.2.

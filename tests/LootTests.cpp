@@ -1917,8 +1917,15 @@ TEST("loot and saves: a spawn's body keeps its spawner's name, holders and items
 	body.spawner = 2;
 	auto own = body;
 	own.spawner = 1;
+	auto housed = Take(0x1A332, 0x12EB7, 1);
+	housed.house = 0x165A3;
+	const auto undoing = [](LootEntry a_move, std::uint32_t a_house = 0) {
+		a_move.undo = true;
+		a_move.house = a_house;
+		return a_move;
+	};
 	std::uint32_t n = 0;
-	for (const auto& move : { body, own, Take(0x1A332, 0x12EB7, 1), Put(0x1A333, 0xF, Protocol::MAX_LOOT_COUNT), Put(0x1A333, 0xF, 5), Emptied(0x1A332, 1) }) {
+	for (const auto& move : { body, own, housed, Put(0x1A333, 0xF, Protocol::MAX_LOOT_COUNT), Put(0x1A333, 0xF, 5), Emptied(0x1A332, 1) }) {
 		CHECK(ledger.Take(Numbered(move, ++n, 1), ask->ask, 1) == Ledger::Heard::kUndone);
 	}
 	CHECK(ledger.TakesUndone(0xFF000801, 2));
@@ -1927,10 +1934,10 @@ TEST("loot and saves: a spawn's body keeps its spawner's name, holders and items
 	CHECK(ledger.CaughtUp({ .ask = ask->ask, .logId = 5, .from = 1, .next = n + 1 }));
 	const auto told = ledger.TakeBack();
 	REQUIRE(told.size() == 5);
-	CHECK(told[0] == Put(0x1A332, 0x12EB7, 1));
-	CHECK(told[1] == Take(0x1A333, 0xF, Protocol::MAX_LOOT_COUNT));
-	CHECK(told[2] == Take(0x1A333, 0xF, 5));
-	auto back = Put(0xFF000801, 0xF, 7);
+	CHECK(told[0] == undoing(Put(0x1A332, 0x12EB7, 1), 0x165A3));
+	CHECK(told[1] == undoing(Take(0x1A333, 0xF, Protocol::MAX_LOOT_COUNT)));
+	CHECK(told[2] == undoing(Take(0x1A333, 0xF, 5)));
+	auto back = undoing(Put(0xFF000801, 0xF, 7));
 	back.spawner = 1;
 	CHECK(told[3] == back);
 	back.spawner = 2;
@@ -2496,6 +2503,8 @@ TEST("loot save record: written and read; none at all from one cut short, longer
 	auto put = Put(0x1A332, 0xF, 5);
 	put.tag = 7;
 	put.stolenFrom = 0x13479;
+	put.house = 0x165A3;
+	put.undo = true;
 	auto body = Take(0xFF000812, 0x1397E, 1);
 	body.tag = 8;
 	body.spawner = 2;
@@ -2517,6 +2526,19 @@ TEST("loot save record: written and read; none at all from one cut short, longer
 	longer.push_back(0);
 	CHECK(!read(longer));
 	CHECK(!LootSaveRecord::Read(LootSaveRecord::VERSION + 1, bytes));
+	// A save of a build before the houses: the same, without the two fields at each move's end.
+	std::vector<std::uint8_t> old{ bytes.begin(), bytes.begin() + LootSaveRecord::HEAD_BYTES };
+	for (std::size_t at = LootSaveRecord::HEAD_BYTES; at < bytes.size(); at += LootSaveRecord::MOVE_BYTES) {
+		old.insert(old.end(), bytes.begin() + static_cast<std::ptrdiff_t>(at), bytes.begin() + static_cast<std::ptrdiff_t>(at + LootSaveRecord::MOVE_BYTES_1));
+	}
+	auto before = record;
+	for (auto& move : before.moves) {
+		move.house = 0;
+		move.undo = false;
+	}
+	REQUIRE(LootSaveRecord::Read(1, old));
+	CHECK((*LootSaveRecord::Read(1, old) == before));
+	CHECK(!LootSaveRecord::Read(1, bytes));
 	CHECK(!LootSaveRecord::Read(0, bytes));
 	const auto with = [&](std::size_t a_at, std::uint8_t a_value) {
 		auto changed = bytes;

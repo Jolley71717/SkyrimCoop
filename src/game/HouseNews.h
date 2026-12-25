@@ -12,7 +12,7 @@
 // What our game knows of the houses' rules, with no game in it (Houses.cpp holds one).
 namespace Houses
 {
-	class Ours
+	class Known
 	{
 	public:
 		// The server knows whom we chose from our last connection of this session: our own set is empty after a restart of

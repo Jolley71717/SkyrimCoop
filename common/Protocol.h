@@ -851,7 +851,7 @@ namespace Protocol
 		kOwner = 3,     // nobody but the owner
 	};
 	inline constexpr std::uint8_t HOUSE_RULES = 4;
-	inline constexpr std::size_t  MAX_HOUSES = 256;         // one player's
+	inline constexpr std::size_t  MAX_HOUSES = 32;          // one player's
 	inline constexpr std::size_t  MAX_HOUSE_CHOSEN = 64;
 	inline constexpr std::size_t  MAX_HOUSES_CLOSED = 256;  // said to one player
 

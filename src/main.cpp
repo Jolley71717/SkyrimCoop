@@ -23,6 +23,8 @@
 #include "game/Furniture.h"
 #include "game/NewGame.h"
 #include "game/HelpBoxes.h"
+#include "game/HouseChests.h"
+#include "game/Houses.h"
 #include "game/Keeps.h"
 #include "game/FriendMarkers.h"
 #include "game/HostWorld.h"
@@ -222,6 +224,7 @@ namespace
 		Beasts::ForgetWorld();  // an NPC changed for a friend's game: its record is its own again before the load
 		Followers::BeforeLoad();  // undone in this world first
 		Followers::ForgetWorld();
+		Houses::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
 		RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
@@ -285,6 +288,7 @@ namespace
 		PlayerHits::ForgetWorld();
 		Beasts::ForgetWorld();
 		Followers::ForgetWorld();
+		Houses::ForgetWorld();
 		NpcSync::ForgetWorld();
 		Crime::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
@@ -456,6 +460,7 @@ namespace
 		if (!LootSync::Install()) {
 			logs::warn("Loot: containers and loot are not shared in this game; a session still runs");
 		}
+		HouseChests::Install();
 		if (!DropSync::Install()) {
 			logs::warn("Drops: dropped items are not given in this game; a session still runs");
 		}
@@ -623,7 +628,8 @@ namespace
 	// session's runs (QuestSync), so a load stops one no run claims; the levelled NPCs a session rolled
 	// above our player's level (SharedRolls), so they are put back after it, and those our player gave to or took from, so
 	// none is rolled again with a gift on it; what each quest gave our player (Keeps), which is all a friend's stage may
-	// take back; and what the quests' objects gave them (QuestGifts), so nothing is given twice or lost. Nothing else of a
+	// take back; and what the quests' objects gave them (QuestGifts), so nothing is given twice or lost; what our
+	// player has in the chests of others' houses that no other game has there (HouseChests). Nothing else of a
 	// session is kept.
 	void OnSave(SKSE::SerializationInterface* a_intf)
 	{
@@ -635,6 +641,7 @@ namespace
 		QuestSync::WriteCaughtUp(a_intf);
 		Keeps::WriteCoSave(a_intf);
 		LootSync::WriteKept(a_intf);
+		HouseChests::WriteCoSave(a_intf);
 		QuestGifts::WriteCoSave(a_intf);
 		WorldRecord::WriteCoSave(a_intf);
 	}
@@ -669,6 +676,8 @@ namespace
 				Keeps::ReadCoSave(a_intf, version, length);
 			} else if (type == LootSync::COSAVE_KEPT) {
 				LootSync::ReadKept(a_intf, version, length);
+			} else if (type == HouseChests::COSAVE_CHESTS) {
+				HouseChests::ReadCoSave(a_intf, version, length);
 			} else if (type == QuestGifts::COSAVE_GIFTS) {
 				QuestGifts::ReadCoSave(a_intf, version, length);
 			} else if (type == WorldRecord::COSAVE_WORLD) {
@@ -704,6 +713,8 @@ namespace
 		Crime::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
 		LootSync::RevertCoSave();
+		HouseChests::RevertCoSave();
+		Houses::ForgetWorld();
 		DropSync::RevertCoSave();
 		QuestSync::RevertCoSave();
 		SharedRolls::RevertCoSave();

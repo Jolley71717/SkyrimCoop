@@ -33,6 +33,7 @@
 #include "game/LooseObjects.h"
 #include "game/GameThread.h"
 #include "game/HelpBoxes.h"
+#include "game/HouseChests.h"
 #include "game/Keeps.h"
 #include "game/LocalPlayer.h"
 #include "game/Conversations.h"
@@ -1029,6 +1030,12 @@ namespace DevCommands
 		std::string LootCommand(std::string_view a_args)
 		{
 			return LootSync::Command(a_args);
+		}
+
+		// house: whose houses are whose, and what of our player's is remembered in the chests of others' (HouseChests)
+		std::string HouseCommand(std::string_view)
+		{
+			return HouseChests::Describe();
 		}
 
 		// drops [list | drop <item> <n> | take <drop id> | count <item> | ref <ref> | made [<item>] | menu [open | close | <item>]]: items given by dropping them (DropSync)
@@ -2243,6 +2250,7 @@ namespace DevCommands
 			{ "clock", ClockCommand },
 			{ "crime", CrimeCommand },
 			{ "loot", LootCommand },
+			{ "house", HouseCommand },
 			{ "drops", DropsCommand },
 			{ "pickups", PickupsCommand },
 			{ "traps", TrapsCommand },

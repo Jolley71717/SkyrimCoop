@@ -63,7 +63,14 @@ public:
 	void Ended(const Protocol::NpcKey& a_spawn)
 	{
 		const Key key{ a_spawn.id, a_spawn.spawner };
-		std::erase_if(moves, [&](const Protocol::LootEntry& a_move) { return Key{ a_move.holderId, a_move.spawner } == key; });
+		std::erase_if(moves, [&](const Protocol::LootEntry& a_move) {
+			const bool gone = Key{ a_move.holderId, a_move.spawner } == key;
+			if (gone) {
+				notFor.erase(a_move.number);
+				late.erase(late.lower_bound({ a_move.number, 0 }), late.lower_bound({ a_move.number + 1, 0 }));
+			}
+			return gone;
+		});
 		if (ended.size() >= MAX_ENDED) {
 			ended.clear();
 		}
@@ -101,7 +108,67 @@ public:
 	[[nodiscard]] bool Hears(std::uint32_t a_player, std::uint32_t a_number) const
 	{
 		const auto it = notFor.find(a_number);
-		return it == notFor.end() || std::ranges::find(it->second, a_player) == it->second.end();
+		return (it == notFor.end() || std::ranges::find(it->second, a_player) == it->second.end()) && !late.contains({ a_number, a_player });
+	}
+
+	// a_player's game has been sent all of the log there is for it.
+	void Told(std::uint32_t a_player) { told[a_player] = next; }
+
+	// a_player's game never hears of the moves numbered a_from and later that a_which picks (Houses: made at a house before they
+	// said it is theirs, by one their rule shuts out). How many. One it was sent already (Told) is only no longer in its
+	// catch-ups: its copy may have lost the thing by it, so what undoes it still goes there.
+	template <class Which>
+	std::size_t Withhold(std::uint32_t a_player, std::uint32_t a_from, Which a_which)
+	{
+		std::size_t count = 0;
+		const auto  sent = told.find(a_player);
+		for (auto it = std::ranges::lower_bound(moves, a_from, {}, &Protocol::LootEntry::number); it != moves.end(); ++it) {
+			if (Hears(a_player, it->number) && a_which(std::as_const(*it))) {
+				if (sent != told.end() && it->number < sent->second) {
+					late.emplace(it->number, a_player);
+				} else {
+					notFor[it->number].push_back(a_player);
+				}
+				++count;
+			}
+		}
+		return count;
+	}
+
+	// What a_undo, a move of a_maker's that undoes earlier ones (LootEntry::undo), can still undo: how many of that item they
+	// took out of that holder (for an undoing take: put into it) less what was undone since. In all, and, for each player whose
+	// game did not hear of all of it, in their copy.
+	struct Undoes
+	{
+		std::int64_t                          all = 0;
+		std::map<std::uint32_t, std::int64_t> heard;
+	};
+	[[nodiscard]] Undoes UndoneBy(std::uint32_t a_maker, const Protocol::LootEntry& a_undo) const
+	{
+		using E = Protocol::LootEntry;
+		Undoes                                              out;
+		std::vector<std::pair<std::uint32_t, std::int64_t>> theirs;
+		const auto                                          made = a_undo.kind == E::kPut ? E::kTake : E::kPut;
+		for (const auto& move : moves) {
+			const bool back = move.undo && move.kind == a_undo.kind;
+			if (move.playerId != a_maker || move.holderId != a_undo.holderId || move.spawner != a_undo.spawner || move.itemId != a_undo.itemId || !(back || (!move.undo && move.kind == made))) {
+				continue;
+			}
+			theirs.emplace_back(move.number, back ? -std::int64_t{ move.count } : std::int64_t{ move.count });
+			out.all += theirs.back().second;
+			if (const auto it = notFor.find(move.number); it != notFor.end()) {
+				for (const auto player : it->second) {
+					out.heard.emplace(player, 0);
+				}
+			}
+		}
+		for (auto& [player, count] : out.heard) {
+			for (const auto& [number, n] : theirs) {
+				const auto it = notFor.find(number);
+				count += it == notFor.end() || std::ranges::find(it->second, player) == it->second.end() ? n : 0;
+			}
+		}
+		return out;
 	}
 
 	// Where a catch-up asked by a game with ledger (a_logId, a_from) starts: its number when the ledger is of this log
@@ -116,6 +183,8 @@ public:
 	{
 		moves.clear();
 		notFor.clear();
+		late.clear();
+		told.clear();
 		ended.clear();
 		next = 1;
 		id = a_id != 0 ? a_id : 1;
@@ -131,6 +200,8 @@ private:
 	std::size_t                     max;
 	std::vector<Protocol::LootEntry> moves;  // numbered 1 up, in order; a gap where a spawn's were (Ended)
 	std::map<std::uint32_t, std::vector<std::uint32_t>> notFor;  // by the move's number: who never hears of it
+	std::set<std::pair<std::uint32_t, std::uint32_t>>   late;    // a move's number, and who heard of it as it was made and doesn't again
+	std::map<std::uint32_t, std::uint32_t>              told;    // by player: from which number on nothing was sent to them
 	std::set<Key>                    ended;  // spawns gone, none under their key since
 	std::uint32_t                   next = 1;
 	std::uint64_t                   id = 1;

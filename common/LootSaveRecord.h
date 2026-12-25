@@ -17,10 +17,11 @@ namespace LootSaveRecord
 {
 	using Protocol::LootEntry;
 
-	inline constexpr std::uint32_t VERSION = 1;
+	inline constexpr std::uint32_t VERSION = 2;  // 2: the house a move's chest is in, and whether it undoes one of before a load
 	inline constexpr std::size_t   MAX_MOVES = 4096;  // LootRules::Ledger::MAX_OUT
 	inline constexpr std::size_t   HEAD_BYTES = sizeof(std::uint64_t) + 3 * sizeof(std::uint32_t);
-	inline constexpr std::size_t   MOVE_BYTES = 6 * sizeof(std::uint32_t) + 1;
+	inline constexpr std::size_t   MOVE_BYTES_1 = 6 * sizeof(std::uint32_t) + 1;
+	inline constexpr std::size_t   MOVE_BYTES = MOVE_BYTES_1 + sizeof(std::uint32_t) + 1;
 	inline constexpr std::size_t   MAX_BYTES = HEAD_BYTES + MAX_MOVES * MOVE_BYTES;
 
 	struct Record
@@ -69,6 +70,8 @@ namespace LootSaveRecord
 			w.U32(move.count);
 			w.U32(move.stolenFrom);
 			w.U8(move.kind);
+			w.U32(move.house);
+			w.U8(move.undo ? 1 : 0);
 		}
 		return w.Data();
 	}
@@ -76,7 +79,7 @@ namespace LootSaveRecord
 	// What a record says, or nothing: all of it is right, or none of it is taken.
 	[[nodiscard]] inline std::optional<Record> Read(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes)
 	{
-		if (a_version != VERSION || a_bytes.size() < HEAD_BYTES || a_bytes.size() > MAX_BYTES) {
+		if (a_version == 0 || a_version > VERSION || a_bytes.size() < HEAD_BYTES || a_bytes.size() > MAX_BYTES) {
 			return std::nullopt;
 		}
 		Protocol::Reader r{ a_bytes };
@@ -85,7 +88,8 @@ namespace LootSaveRecord
 		record.next = r.U32();
 		record.owner = r.U32();
 		const std::size_t count = r.U32();
-		if (count > MAX_MOVES || a_bytes.size() != HEAD_BYTES + count * MOVE_BYTES) {
+		const std::size_t each = a_version == 1 ? MOVE_BYTES_1 : MOVE_BYTES;
+		if (count > MAX_MOVES || a_bytes.size() != HEAD_BYTES + count * each) {
 			return std::nullopt;
 		}
 		record.moves.reserve(count);
@@ -98,6 +102,14 @@ namespace LootSaveRecord
 			move.count = r.U32();
 			move.stolenFrom = r.U32();
 			move.kind = r.U8();
+			if (a_version >= 2) {
+				move.house = r.U32();
+				const auto undo = r.U8();
+				if (undo > 1) {
+					return std::nullopt;
+				}
+				move.undo = undo == 1;
+			}
 			const bool counts = move.kind == LootEntry::kEmptied || (move.count != 0 && move.count <= Protocol::MAX_LOOT_COUNT);
 			if (move.tag == 0 || move.kind > LootEntry::KIND_MAX || !counts) {
 				return std::nullopt;

@@ -574,6 +574,7 @@ namespace LootRules
 				auto& sum = undone[KeyOf(a_move)];
 				sum.of[a_move.stolenFrom] += a_move.Puts() ? std::int64_t{ a_move.count } : -std::int64_t{ a_move.count };
 				sum.pocket = sum.pocket || a_move.Pocket();
+				sum.house = a_move.house != 0 ? a_move.house : sum.house;
 			}
 			return Heard::kUndone;
 		}
@@ -701,7 +702,7 @@ namespace LootRules
 					const auto kind = puts ? (sum.pocket ? LootEntry::kPlant : LootEntry::kPut) : (sum.pocket ? LootEntry::kPick : LootEntry::kTake);
 					for (const auto& [from, n] : sum.of) {
 						for (auto left = puts ? -n : n; left > 0; left -= Protocol::MAX_LOOT_COUNT) {
-							moves.push_back({ .holderId = std::get<1>(key), .itemId = std::get<2>(key), .count = Most(left), .spawner = std::get<0>(key), .stolenFrom = from, .kind = kind });
+							moves.push_back({ .holderId = std::get<1>(key), .itemId = std::get<2>(key), .count = Most(left), .spawner = std::get<0>(key), .stolenFrom = from, .house = sum.house, .undo = true, .kind = kind });
 						}
 					}
 				}
@@ -844,6 +845,7 @@ namespace LootRules
 		{
 			std::map<std::uint32_t, std::int64_t> of;
 			bool                                  pocket = false;  // a living person's pockets
+			std::uint32_t                         house = 0;       // the one whose chest the holder is
 
 			[[nodiscard]] std::int64_t Count() const
 			{

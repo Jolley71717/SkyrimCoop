@@ -49,6 +49,7 @@
 #include "game/Downed.h"
 #include "game/GameThread.h"
 #include "game/HostRules.h"
+#include "game/HouseChests.h"
 #include "game/Houses.h"
 #include "game/Duels.h"
 #include "game/OutOfSight.h"
@@ -1803,6 +1804,10 @@ namespace Session
 		GameThread::Stage("SharedRolls::Tend");
 		SharedRolls::Busy(role != Role::kNone);
 		SharedRolls::Tend();  // in a session or not: what one left harder is put back after it
+		GameThread::Stage("HouseChests::Frame");
+		Houses::Look();  // before anything is said or asked of this world
+		LootSync::Alone();
+		HouseChests::Frame();
 		GameThread::Stage("DropSync::Idle");
 		DropSync::Idle();  // in a session or not: copies on their way out, our items back after one
 		WorldRecord::Tick();

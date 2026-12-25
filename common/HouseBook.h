@@ -31,7 +31,7 @@ namespace Houses
 		static constexpr auto        GRACE = std::chrono::seconds(10);
 		static constexpr std::size_t MAX_HOUSES = Protocol::MAX_HOUSES;
 		static constexpr std::size_t MAX_CHOSEN = Protocol::MAX_HOUSE_CHOSEN;
-		static constexpr std::size_t MAX_OWNERS = 256;  // in a session's run
+		static constexpr std::size_t MAX_OWNERS = 256;  // in a session's run, whoever owns none making way
 
 		explicit Book(Clock::duration a_grace = GRACE) :
 			grace(a_grace)
@@ -54,6 +54,7 @@ namespace Houses
 		}
 
 		// a_who's game says its houses and their rule, all of it. Whether anything changed. Past MAX_HOUSES the rest is left out.
+		// One with no house and nobody chosen is not kept. Full of others' houses it takes no new owner (Refused).
 		bool Say(Player a_who, Owner a_owner, Clock::time_point a_now)
 		{
 			if (a_who == 0) {
@@ -69,13 +70,22 @@ namespace Houses
 			a_owner.chosen.erase(0);
 			a_owner.chosen.erase(a_who);
 			const auto it = owners.find(a_who);
-			if (it == owners.end() && owners.size() >= MAX_OWNERS) {
+			const bool nothing = a_owner.houses.empty() && a_owner.chosen.empty();
+			if (it == owners.end() ? nothing : it->second == a_owner) {
 				return false;
 			}
-			if (it != owners.end() && it->second == a_owner) {
-				return false;
+			if (it == owners.end() && owners.size() >= MAX_OWNERS) {
+				const auto idle = std::ranges::find_if(owners, [](const auto& a_one) { return a_one.second.houses.empty(); });
+				if (idle == owners.end()) {
+					++refused;
+					return false;
+				}
+				owners.erase(idle);  // it owns nothing, so nobody's rights change
 			}
 			return Change(a_now, [&] {
+				if (nothing) {
+					return owners.erase(a_who) != 0;
+				}
 				owners[a_who] = std::move(a_owner);
 				return true;
 			});
@@ -85,6 +95,16 @@ namespace Houses
 		{
 			const auto it = owners.find(a_who);
 			return a_who != 0 && it != owners.end() && it->second.houses.contains(a_house);
+		}
+
+		// How many owners it had no room for.
+		[[nodiscard]] std::size_t Refused() const { return refused; }
+
+		// Whether a_owner lets a_who at their chests (their own say, whatever another owner's is).
+		[[nodiscard]] bool LetsIn(Player a_owner, Player a_who) const
+		{
+			const auto it = owners.find(a_owner);
+			return a_who == a_owner || it == owners.end() || Lets(it->second, session, a_who);
 		}
 
 		// Whether a_who may use that house's chests: a house nobody owns, their own (in their own save, whoever else owns it
@@ -149,6 +169,7 @@ namespace Houses
 		{
 			owners.clear();
 			before.clear();
+			refused = 0;
 		}
 
 	private:
@@ -203,5 +224,48 @@ namespace Houses
 		Owners              owners;
 		std::vector<Before> before;
 		Rule                session = Rule::kEveryone;
+		std::size_t         refused = 0;
+	};
+
+	// Which house a chest is in, as the games name it with their moves: one that leaves the house out, or names another, gets at
+	// no closed chest by it. A game whose player owns the house it names is believed over one that doesn't.
+	class Chests
+	{
+	public:
+		static constexpr std::size_t MAX_CHESTS = 8192;
+
+		// a_house: what a move at a_chest names (0: none). a_owner: its player owns that house. The house the chest is in.
+		std::uint32_t Name(std::uint32_t a_chest, std::uint32_t a_house, bool a_owner)
+		{
+			const auto it = chests.find(a_chest);
+			if (it != chests.end() && (a_house == 0 || it->second.owner || !a_owner)) {
+				return it->second.house;
+			}
+			if (a_house != 0 && a_chest != 0) {
+				if (it != chests.end()) {
+					it->second = { a_house, true };
+				} else if (chests.size() < MAX_CHESTS) {
+					chests.emplace(a_chest, Named{ a_house, a_owner });
+				}
+			}
+			return a_house;
+		}
+
+		// 0: no game has named it.
+		[[nodiscard]] std::uint32_t HouseOf(std::uint32_t a_chest) const
+		{
+			const auto it = chests.find(a_chest);
+			return it == chests.end() ? 0 : it->second.house;
+		}
+
+		void Clear() { chests.clear(); }
+
+	private:
+		struct Named
+		{
+			std::uint32_t house = 0;
+			bool          owner = false;
+		};
+		std::map<std::uint32_t, Named> chests;
 	};
 }
