@@ -150,7 +150,28 @@ namespace Downed
 			const float most = a_player->GetActorValueMax(RE::ActorValue::kHealth);
 			const float now = values->GetActorValue(RE::ActorValue::kHealth);
 			if (const float give = most * DownRules::HEALTH_ON_UP - now; give > 0.0f) {
+				// Health of 1 and more ends an essential one's down at once (+6C68A0, ID 38492; 1.5.97 +6227A0, ID 37543), and
+				// while its down timer runs the engine heals it whole with that (+693940). Every down's end sets the timer to 2 s
+				// (+693200), and in a game a get-up three minutes later still gave our player all their health. Done here as
+				// there, without the heal: their fight is over, the timer at 0.
+				if (const auto process = a_player->GetActorRuntimeData().currentProcess; process && process->essentialDownTimer > 0.0f) {
+					process->essentialDownTimer = 0.0f;
+					a_player->StopCombat();
+				}
 				values->RestoreActorValue(RE::ActorValue::kHealth, give);
+				logs::info("Downed: our player is given health: {:.0f} of {:.0f} now", values->GetActorValue(RE::ActorValue::kHealth), most);
+			}
+		}
+
+		// The end of a knock, what the get-up's own end comes to (GetUpEndHandler, +7CEC80, through the engine's queue): the knock
+		// state back to normal, the ragdoll let go, the camera's bleedout view ended. Main thread, as the engine's calls of it are
+		// (a move of an actor, +677370, among them).
+		void EndKnock(RE::PlayerCharacter* a_player)
+		{
+			if (const auto process = a_player->GetActorRuntimeData().currentProcess) {
+				using end_t = void(RE::AIProcess*, RE::Actor*);
+				static REL::Relocation<end_t> endKnock{ REL::RelocationID(38860, 39897) };  // +723FF0; SE +67DD70
+				endKnock(process, a_player);
 			}
 		}
 
@@ -248,14 +269,7 @@ namespace Downed
 			}
 			if (a_step.endKnock) {
 				logs::warn("Downed: our player went down lying on the ground and is still getting up off it: ended as the engine ends it ({} so far)", self.counts.knocksEnded);
-				// The end of a knock, what the get-up's own end comes to (GetUpEndHandler, +7CEC80, through the engine's queue):
-				// the knock state back to normal, the ragdoll let go, the camera's bleedout view ended. Main thread, as the
-				// engine's calls of it are (a move of the actor, +677370, among them).
-				if (const auto process = a_player->GetActorRuntimeData().currentProcess) {
-					using end_t = void(RE::AIProcess*, RE::Actor*);
-					static REL::Relocation<end_t> endKnock{ REL::RelocationID(38860, 39897) };  // +723FF0; SE +67DD70
-					endKnock(process, a_player);
-				}
+				EndKnock(a_player);
 			}
 			if (a_step.knockStuck) {
 				logs::warn("Downed: our player is still getting up off the ground after {} ends: left alone", DownRules::KNOCK_TRIES);
@@ -454,6 +468,12 @@ namespace Downed
 		if (moves) {
 			logs::info("Downed: everybody is down: our player starts again at ({:.0f},{:.0f},{:.0f}) ({} in a row)", a_msg.at.x, a_msg.at.y, a_msg.at.z, starts.Row());
 			SafeSpots::Clear();  // the way begins anew at the spot: no walk leads there from here
+			// Thrown or lying: the engine ends the knock of any actor it moves (+677370), but not in our player's own queued move
+			// (+75ED50). The ragdoll then stays behind and takes them back to it (seen in a game).
+			if (const auto state = player->AsActorState(); state && state->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal) {
+				logs::info("Downed: our player is in a knock (state {}): ended before the move", std::to_underlying(state->GetKnockState()));
+				EndKnock(player);
+			}
 			Bring::MoveOurs(player, place->cell != 0 ? player->GetParentCell() : nullptr, place->cell != 0 ? nullptr : player->GetWorldspace(), { a_msg.at.x, a_msg.at.y, a_msg.at.z }, a_msg.heading);
 			Show(Text::Get("down.group"));
 		} else {
