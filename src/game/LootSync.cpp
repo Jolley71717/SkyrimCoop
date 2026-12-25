@@ -530,6 +530,24 @@ namespace LootSync
 			return a_holder != 0 && (menuHolder.load() == a_holder || OpenHolder() == a_holder);
 		}
 
+		// The menu's rows point at the holder's own extra data lists, and a row is made anew only for an item named as changed: with
+		// its holder gone the others point at freed memory. A list that waits for an update (the flag ItemList::Update sets, +905930, ID 51031;
+		// SE +856A50, ID 50099) has no row for a click, a hover or "take all". The flag alone, not that call: the refresh it queues would
+		// be done before the hide, and lift it.
+		void ShutMenu(RE::FormID a_holder)
+		{
+			const auto ui = RE::UI::GetSingleton();
+			const auto queue = RE::UIMessageQueue::GetSingleton();
+			if (!ui || !queue || !ShownInMenu(a_holder) || !ui->IsMenuOpen(RE::ContainerMenu::MENU_NAME)) {
+				return;
+			}
+			if (const auto menu = ui->GetMenu<RE::ContainerMenu>(); menu && menu->GetRuntimeData().itemList) {
+				menu->GetRuntimeData().itemList->updatePending = true;
+			}
+			queue->AddMessage(RE::ContainerMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
+			logs::info("Loot: our container menu is shut: {:08X}, which it shows, goes from our world", a_holder);
+		}
+
 		// Whether this game can make a move at a_ref now: its cell is in the game's loaded area (an ash pile's or a
 		// disabled body's too).
 		bool Loaded(RE::TESObjectREFR* a_ref)
@@ -896,8 +914,11 @@ namespace LootSync
 		void GiveBack(bool a_all = false)
 		{
 			for (const auto& on : putIn.Bodies()) {
-				if (!a_all && ShownInMenu(on.first)) {
-					continue;
+				if (ShownInMenu(on.first)) {
+					if (!a_all) {
+						continue;
+					}
+					ShutMenu(on.first);
 				}
 				const auto player = Player();
 				const auto body = Find(on.first);
@@ -1008,8 +1029,11 @@ namespace LootSync
 				const auto                      since = deadSince.try_emplace(key, a_now).first->second;
 				const auto                      copy = AsCopy(body.get());
 				if (ShownInMenu(copy.id)) {
-					readings.AtOnce(key);  // as it shuts
-					continue;
+					if (!a_all) {
+						readings.AtOnce(key);  // as it shuts
+						continue;
+					}
+					ShutMenu(copy.id);  // a save takes it out next
 				}
 				if (!Loaded(body.get()) || !body->Is3DLoaded()) {
 					continue;
@@ -1681,7 +1705,7 @@ namespace LootSync
 			counts.readAtSave += read;
 			logs::info("Loot: {} move(s) of our player read at the save, before the copies are taken out of it; sent with the next frame", read);
 		}
-		GiveBack();
+		GiveBack(true);
 		TendBodies(now, true);  // the copies are taken out next
 		for (const auto& move : Undone()) {
 			(void)ledger.Sent(move, now, true, true);
@@ -1694,6 +1718,17 @@ namespace LootSync
 	bool MenuShows(RE::FormID a_holder)
 	{
 		return ShownInMenu(a_holder) || (a_holder != 0 && menuLeft.load() == a_holder);
+	}
+
+	bool MenuOpenOn(RE::FormID a_holder)
+	{
+		const auto ui = RE::UI::GetSingleton();
+		return ui && ui->IsMenuOpen(RE::ContainerMenu::MENU_NAME) && ShownInMenu(a_holder);  // a close event missed holds nothing
+	}
+
+	void ShutMenuOn(RE::FormID a_holder)
+	{
+		ShutMenu(a_holder);
 	}
 
 	void BodiesGo()
