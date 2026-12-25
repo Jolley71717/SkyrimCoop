@@ -128,6 +128,15 @@ TEST("pair wiring: a stand-in and a copy a kill move had are handed back where i
 	CHECK(copies.contains("a_actor->SetHeading(heading);"));
 }
 
+TEST("house wiring: whose the houses are is said anew each time our game comes into the session's world")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto enters = Body(SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "net" / "Session.cpp")), "void EnterWorld(");
+	CHECK(enters.contains("Houses::Joined();"));
+	CHECK(enters.contains("HouseChests::Joined();"));
+}
+
 TEST("npc wiring: a player who left takes what was on their spawns' minds along")
 {
 	const auto root = SourceTree::Root();

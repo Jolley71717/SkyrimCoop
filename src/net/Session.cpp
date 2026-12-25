@@ -524,6 +524,8 @@ namespace Session
 			QuestRewards::Welcomed(playerId);  // ... and its quest rewards: none from before is said or given
 			WorldClock::Welcomed(playerId);  // ... and its clock: lined up afresh with the owner's
 			Conversations::Welcomed(playerId);  // ... and its conversations: a talk under way is said again
+			Houses::Joined();  // ... and whose the houses are: said again, back from our own opening too (the server forgot it), even when it is the same
+			HouseChests::Joined();
 			LootSync::Welcomed(playerId);    // ... and its loot: the moves this world lacks asked for
 			DropSync::Welcomed(playerId, a_back);    // ... and its dropped items: this world's record told once their book has a name
 			Pairs::Started(playerId);

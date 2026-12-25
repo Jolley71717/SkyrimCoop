@@ -282,7 +282,7 @@ namespace Houses
 	void Look()
 	{
 		const auto now = Clock::now();
-		if (!LocalPlayer::InWorld() || (mineRead && now < nextRead)) {
+		if (!LocalPlayer::InWorld() || now < nextRead) {
 			return;
 		}
 		Read(now);

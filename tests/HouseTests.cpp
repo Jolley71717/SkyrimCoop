@@ -1229,6 +1229,37 @@ TEST("house session: a container that a quest of one game needs is open in every
 	CHECK(known.Told({}));  // whose the houses are is all the asking for moves waits on
 }
 
+TEST("house session: back from their own opening, a game says the same houses again, and is sent the moves it asks for")
+{
+	Session    s;
+	s.Join(1, "Ada", 0xA);
+	const auto welcome = s.f.Join(2, Fixture::MakeHello("Ben", 0xB), 30s, false);
+	REQUIRE(welcome);
+	Houses::Known known;
+	const auto    say = [&] {
+		const auto rights = Session::Rights(s.Got(2));
+		REQUIRE(rights);
+		known.Heard(*rights);
+		const auto claim = known.News(Protocol::HouseRule::kSession, {});
+		REQUIRE(claim);
+		CHECK(known.Told({}));
+		s.Say(2, *claim);
+	};
+	const auto ask = [&](std::uint32_t a_ask) {
+		s.f.fake->Deliver(2, Protocol::Encode(Protocol::LootAsk{ .ask = a_ask, .logId = 0, .from = 1 }));
+		return std::ranges::any_of(s.Got(2), [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kLootCaughtUp; });
+	};
+	say();
+	CHECK(ask(1));
+	s.f.fake->Deliver(2, Protocol::Encode(Protocol::Apart{ 0, true, 1 }));
+	s.Got(2);
+	s.f.fake->Deliver(2, Protocol::Encode(Protocol::Apart{ 0, false, 2 }));
+	known.Joined();  // as Session's EnterWorld has it
+	CHECK(!known.Told({}));
+	say();
+	CHECK(ask(2));
+}
+
 TEST("house news: whom our player lets in, by their own rule or the session's, and which houses the server has heard of")
 {
 	using Rule = Protocol::HouseRule;
