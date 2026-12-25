@@ -365,8 +365,8 @@ namespace LootRules
 	};
 
 	// Which stack the next of a take's a_left items, stolen from a_from, come out of, and how many of them: the first marked
-	// so. nullopt: none is (or the take is of clean goods), and the engine takes the rest where it likes. Asked again after
-	// each, since a stack taken whole is gone.
+	// so. nullopt: none is (or the take is of clean goods), and the rest is any plain one (NextPlain). Asked again after each,
+	// since a stack taken whole is gone.
 	[[nodiscard]] constexpr std::optional<Pick> NextStack(std::span<const Stack> a_stacks, std::uint32_t a_left, std::uint32_t a_from)
 	{
 		if (a_from == 0 || a_left == 0) {
@@ -378,6 +378,36 @@ namespace LootRules
 			}
 		}
 		return std::nullopt;
+	}
+
+	// Which plain ones the next of a_left come out of: those in no list first (Pick::stack UNLISTED: the engine is given no list and
+	// takes them itself), then a clean stack, then any that is not kept: a used staff or a used game-made enchanted weapon has a list
+	// for its charge and is plain. nullopt: only kept ones are left, and nothing more is taken. Never the engine's own choice there:
+	// with none unlisted it takes the first list it finds, which may be a tempered one of the same kind.
+	inline constexpr std::size_t UNLISTED = static_cast<std::size_t>(-1);
+
+	[[nodiscard]] constexpr std::optional<Pick> NextPlain(std::span<const Stack> a_stacks, std::int64_t a_unlisted, std::uint32_t a_left)
+	{
+		if (a_left == 0) {
+			return std::nullopt;
+		}
+		if (a_unlisted > 0) {
+			return Pick{ UNLISTED, static_cast<std::uint32_t>((std::min)(static_cast<std::int64_t>(a_left), a_unlisted)) };
+		}
+		std::optional<Pick> any;
+		for (std::size_t i = 0; i < a_stacks.size(); ++i) {
+			if (a_stacks[i].count == 0 || a_stacks[i].kept) {
+				continue;
+			}
+			const Pick pick{ i, (std::min)(a_left, a_stacks[i].count) };
+			if (a_stacks[i].stolenFrom == 0) {
+				return pick;
+			}
+			if (!any) {
+				any = pick;
+			}
+		}
+		return any;
 	}
 
 	// What a game does with a move of the session's (another player's, or its own from a catch-up), by its own facts: the

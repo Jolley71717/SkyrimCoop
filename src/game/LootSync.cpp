@@ -386,36 +386,46 @@ namespace LootSync
 			return true;
 		}
 
-		// n of a_item out of a_ref, the stacks stolen from a_from first (0: whichever the engine takes).
-		void TakeOut(RE::TESObjectREFR* a_ref, RE::TESBoundObject* a_item, std::uint32_t a_count, RE::FormID a_from)
+		// n plain ones of a_item out of a_ref, the stacks stolen from a_from first. How many went: never an instance or a quest's, so
+		// fewer when the plain ones run out (LootRules::NextPlain says why the engine is not left to choose; +22DA70, ID 16059, with no
+		// list named takes what is in none, and then the first list).
+		std::uint32_t TakeOut(RE::TESObjectREFR* a_ref, RE::TESBoundObject* a_item, std::uint32_t a_count, RE::FormID a_from)
 		{
 			auto left = a_count;
 			// Read anew for each stack: taking one whole frees its list.
-			for (int tries = 0; a_from != 0 && left != 0 && tries < 64; ++tries) {
+			for (int tries = 0; left != 0 && tries < 256; ++tries) {
 				std::vector<RE::ExtraDataList*> lists;
 				std::vector<LootRules::Stack>   stacks;
+				std::int64_t                    unlisted = 0;
 				auto                            inventory = a_ref->GetInventory([&](RE::TESBoundObject& a_object) { return &a_object == a_item; });
 				for (const auto& [object, value] : inventory) {
+					unlisted += value.first;
 					if (!value.second || !value.second->extraLists) {
 						continue;
 					}
 					for (const auto list : *value.second->extraLists) {
 						if (list) {
+							const auto size = static_cast<std::uint32_t>((std::max)(list->GetCount(), 1));
 							lists.push_back(list);
-							stacks.push_back({ StolenFrom(list), static_cast<std::uint32_t>((std::max)(list->GetCount(), 1)), IsInstance(list) || IsQuestList(list) });
+							stacks.push_back({ StolenFrom(list), size, IsInstance(list) || IsQuestList(list) });
+							unlisted -= size;
 						}
 					}
 				}
-				const auto pick = LootRules::NextStack(stacks, left, a_from);
+				auto pick = LootRules::NextStack(stacks, left, a_from);
+				if (!pick) {
+					pick = LootRules::NextPlain(stacks, unlisted, left);
+				}
 				if (!pick) {
 					break;
 				}
-				a_ref->RemoveItem(a_item, static_cast<std::int32_t>(pick->count), RE::ITEM_REMOVE_REASON::kRemove, lists[pick->stack], nullptr);
+				a_ref->RemoveItem(a_item, static_cast<std::int32_t>(pick->count), RE::ITEM_REMOVE_REASON::kRemove, pick->stack == LootRules::UNLISTED ? nullptr : lists[pick->stack], nullptr);
 				left -= pick->count;
 			}
 			if (left != 0) {
-				a_ref->RemoveItem(a_item, static_cast<std::int32_t>(left), RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+				logs::warn("Loot: {} of {:08X} not taken out of {:08X}: only tempered, enchanted, named or quest ones are left there", left, a_item->GetFormID(), a_ref->GetFormID());
 			}
+			return a_count - left;
 		}
 
 		LootRules::Holder HolderOf(RE::TESObjectREFR* a_ref)
@@ -580,7 +590,7 @@ namespace LootSync
 						++counts.shortTakes;
 					}
 					if (n > 0) {
-						TakeOut(ref, item, n, a_move.stolenFrom);
+						(void)TakeOut(ref, item, n, a_move.stolenFrom);
 					}
 					taken.Took(a_move.holderId, a_move.itemId, a_move.playerId != ourId);
 					++counts.takes;
@@ -606,8 +616,7 @@ namespace LootSync
 						const auto object = RE::TESForm::LookupByID<RE::TESBoundObject>(itemId);
 						const auto n = object ? LootRules::EmptyHere(PlainCount(ref, object), keep) : 0;
 						if (n > 0) {
-							ref->RemoveItem(object, static_cast<std::int32_t>(n), RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
-							counts.removed += n;
+							counts.removed += TakeOut(ref, object, n, 0);
 						}
 					}
 					++counts.emptied;
@@ -876,7 +885,7 @@ namespace LootSync
 				left -= n;
 			}
 			if (left != 0 && a_stack.kind.Plain()) {
-				a_body->RemoveItem(item, static_cast<std::int32_t>(left), RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+				(void)TakeOut(a_body, item, left, 0);
 			}
 		}
 
@@ -1240,7 +1249,11 @@ namespace LootSync
 		{
 			const auto player = Player();
 			if (!a_to || !a_item || !a_list || !a_from || !player || (a_to->owner != player && a_from != player)) {
-				return give[N](a_to, a_item, a_list, a_count, a_from);  // a plain one, or none of our player's
+				// A plain one, or none of our player's: made within another move (by a mod, at its event), it is not that one's stack.
+				const auto outer = std::exchange(moving, nullptr);
+				give[N](a_to, a_item, a_list, a_count, a_from);
+				moving = outer;
+				return;
 			}
 			const Moving now{ .item = a_item->GetFormID(), .read = true, .instance = IsInstance(a_list), .stack = StackOf(a_item, a_list, 1) };
 			const auto   before = std::exchange(moving, &now);
