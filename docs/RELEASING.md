@@ -79,6 +79,7 @@ The soak of a candidate is the one test that is played with Steam on (`bSteam = 
 It replaces a 90-minute run. Time alone finds little; what goes wrong over hours goes wrong because something was done often: a copy left behind each time a friend leaves, a little memory at each load. So the soak does those things as often as it can, in a shuffled order from a seed it prints (`-Seed N` runs the same order again):
 
 - friends join, leave, come back, all at once and one by one, in the saddle, in a chair, swimming, in a fight, down, while the game loads, with their spawns out, and with no goodbye at all; the game itself leaves the session and joins again;
+- the storm, which once crashed a candidate: friends leave while the player is in the inn, and all come and go at once as the player steps out; it is part of every release's soak. Any `STALE ENTRY` line, a `staleLeft` above 0, or a copy given to the game to free that never was, fails the soak;
 - the player goes in and out of the inn, fast travels, saves and loads (with a friend in the saddle too), goes down and is helped up, moves doors, gold, chests and drops, talks, and fights;
 - friends' arrows, weather and downs come in while all that goes on.
 

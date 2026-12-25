@@ -125,8 +125,9 @@ function Test-WeatherSeen([int]$ours, [int]$friends) {
 }
 
 # Lines of the game's log that end a run at once: an error the mod logs ([E] and [C]), and the warnings of its own
-# watches (GameThread.cpp, MainThread.cpp) that say the game stopped or a call ran where it must not.
-$SOAK_RED = '^\[[^\]]*\] \[[^\]]*\] \[[EC]\]|Game thread: (the tick begun .* has not ended|no tick for|the tick failed)|Main thread: .*(ran off the game''s main thread|pieces of work wait)'
+# watches (GameThread.cpp, MainThread.cpp) that say the game stopped or a call ran where it must not. A cell that still lists
+# an actor the game freed (CellLists.cpp) crashes it later, so that line is red whatever its level.
+$SOAK_RED = '^\[[^\]]*\] \[[^\]]*\] \[[EC]\]|Game thread: (the tick begun .* has not ended|no tick for|the tick failed)|Main thread: .*(ran off the game''s main thread|pieces of work wait)|STALE ENTRY'
 function Get-RedLines([string]$text) { return , @($text -split "`r?`n" | Where-Object { $_ -match $SOAK_RED }) }
 
 # A spawn of our own (an id made as the game ran: a friend's is a copy here, never one of ours to kill) that this game

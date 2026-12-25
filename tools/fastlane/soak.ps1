@@ -62,7 +62,7 @@ $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'lib.ps1')
 . (Join-Path $PSScriptRoot 'soak-rules.ps1')
 
-$ACTIONS = 'rejoin', 'ride', 'swim', 'fight', 'spawn', 'cells', 'travel', 'door', 'down', 'save', 'drops', 'loot', 'talk', 'weather', 'shots', 'burst', 'session', 'crash', 'sit', 'downleave', 'loadleave'
+$ACTIONS = 'rejoin', 'ride', 'swim', 'fight', 'spawn', 'cells', 'travel', 'door', 'down', 'save', 'drops', 'loot', 'talk', 'weather', 'shots', 'burst', 'session', 'crash', 'sit', 'downleave', 'loadleave', 'storm'
 $names = $ACTIONS
 if ($Only) { $names = @($Only -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
 foreach ($n in $names) { if ($ACTIONS -notcontains $n) { Write-Host "soak: no action '$n' (there are: $($ACTIONS -join ', '))"; exit 2 } }
@@ -622,6 +622,7 @@ $DO.save = { param($f, $rng)
 	$mark = Get-Mark
 	if (-not (Invoke-Load "console load $name" { (Test-LogSince $mark 'Load: (done|failed)') -and (Get-Where) })) { return 'missed' }
 	$ok = Seen 'the load is done' (Test-LogSince $mark 'Load: done')
+	[void](Read-Left)  # what this load made the mod forget is read at once, so that nothing lost later is taken for it
 	$ok = (Seen 'still in the session' (Pump 15 { (Field (Look 'session status') 'welcomed') -eq '1' })) -and $ok
 	Tell $f 'dismount'
 	foreach ($a in $friends) { Set-Beside $a }
@@ -856,6 +857,27 @@ $DO.loadleave = { param($f, $rng)
 	$ok = (Seen 'and all are here outside' (Pump 40 { (Count-In $f 'welcomed as player') -gt $welcomes -and (Test-AllHere) })) -and $ok
 	Outcome $ok
 }
+# What once crashed the game: our player goes into the inn, some friends leave meanwhile (their copies stay in the cell outside,
+# left alone), and as our player comes back out all are thrown out and made anew at once, several times over.
+$DO.storm = { param($f, $rng)
+	$away = @($friends | Where-Object { $_ -eq $f -or $rng.Next(2) })
+	$was = @{}; foreach ($a in $friends) { $was[$a.Name] = Count-In $a 'welcomed as player' }
+	$old = Get-Id $f
+	if (-not (Enter-Inn)) { return 'missed' }
+	foreach ($a in $away) { Tell $a 'leave' }
+	$ok = Seen "the $($away.Count) who left while we were in are gone" (Pump 15 { Test-Gone $old })
+	Go-Home
+	$rounds = $rng.Next(3, 6)
+	for ($i = 0; $i -lt $rounds; $i++) {
+		foreach ($a in $friends) { if ($i -or $away -notcontains $a) { Tell $a 'leave' }; Tell $a 'rejoin' }
+		[void](Pump ($rng.Next(3, 25) / 10.0))
+	}
+	foreach ($a in $friends) { Set-Beside $a }
+	$ok = (Seen "all $($friends.Count) are here again after $rounds rounds at once" (Pump 45 { foreach ($a in $friends) { if ((Count-In $a 'welcomed as player') -le $was[$a.Name]) { return $false } }; Test-AllHere })) -and $ok
+	$want = $friends.Count + $Residents
+	$ok = (Seen 'and none of them twice' (Pump 15 { (Field (Look 'standins') 'standins') -eq "$want" -and (Field (Look 'strays') 'strays') -eq '0' })) -and $ok
+	Outcome $ok
+}
 $DO.crash = { param($f, $rng)
 	$old = Get-Id $f
 	$goes = "server: player $old left \("
@@ -905,12 +927,22 @@ function Read-Left {
 	}
 	if (-not $CountUnfreed) {
 		# What was given to the game to free, by kind (src/game/Collect.h). Given is the proof that there was something.
+		$loadsDone = [regex]::Matches($gameText.ToString(), 'Load: done').Count
 		$c = Look 'collect'
 		foreach ($kind in 'actors', 'items') {
 			$part = Part $c "$kind`:"
 			$have["$kind not freed"] = Field $part 'waiting'
 			if ((Number $part 'given') -gt 0) { $counted["$kind not freed"] = 1 }
+			# Freed must reach given. A load takes the whole world, and the mod then forgets those it still waited for
+			# (EngineDelete::Forget): how many is read after each load, and only they may be missing.
+			$short = (Number $part 'given') - (Number $part 'freed')
+			if ($forgotten.Loads -ne $loadsDone) { $forgotten[$kind] = $short - (Number $part 'waiting') }
+			$have["$kind given and never freed"] = if ((Field $part 'given') -and (Field $part 'freed')) { "$($short - $forgotten[$kind])" } else { '' }
 		}
+		$forgotten.Loads = $loadsDone
+		# What the cells' lists still hold of actors that are gone (src/game/CellLists.h): never any.
+		$part = Part $c 'cells:'
+		$have['stale entries found'] = Field $part 'staleFound'; $have['stale entries left'] = Field $part 'staleLeft'
 		$have['stand-ins not freed'] = "$((Get-Leaving $s).Deleted)"
 		if ($counted['actors not freed']) { $counted['stand-ins not freed'] = 1 }
 	}
@@ -924,6 +956,7 @@ function Read-Left {
 # A counter seen at 0 at the quiet point proves something only if it was seen above 0 while there was something to count.
 # Each is looked at when it should be (the server says its books every 2 s); the verdict fails one that never was.
 $counted = @{}; $shouldCount = @{}; $watched = @{}
+$forgotten = @{ Loads = -1; actors = 0; items = 0 }
 function Confirm-Counted([string[]]$keys) {
 	foreach ($k in $keys) { if ($serverUp -or $k -notlike 'server *') { $shouldCount[$k] = $true } }
 	$most = Pump 6 { $h = Read-Left; @($keys | Where-Object { $shouldCount[$_] -and "$($h[$_])" -notmatch '^[1-9]' }).Count -eq 0 }
