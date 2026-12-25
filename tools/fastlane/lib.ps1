@@ -359,6 +359,18 @@ function Stop-Encounters {
 	Write-Host "  the game's random encounters switched off (WEEnabled, WIEventsEnabled): $now"
 	return $now
 }
+# Shuts what a lane left open: the game told to quit with a chest open crashed in its own shutdown (+1193E50, the menus' memory; read in the
+# game's code, seen once). By the pad's B, as a player would; pressed only while such a menu is open, as B in the world opens another.
+$script:shutsByB = '^(ContainerMenu|InventoryMenu|BarterMenu|MagicMenu|MapMenu|StatsMenu|Journal_Menu|TweenMenu|FavoritesMenu|GiftMenu|Crafting_Menu|Book_Menu|Lockpicking_Menu|Sleep/Wait_Menu|Dialogue_Menu|Training_Menu)$'
+function Close-Menus {
+	$had = ''
+	for ($i = 0; $i -lt 12; $i++) {
+		$open = @((Field (Dev 'where') 'menus') -split ',' | Where-Object { $_ -match $script:shutsByB }) -join ','
+		if (-not $open) { break }; if (-not $had) { $had = $open }
+		[void](Dev 'pad button b'); Start-Sleep -Milliseconds 700
+	}
+	if ($had) { Write-Host "  the lane left $had open: $(if ($open) { "STILL OPEN: $open" } else { 'shut' })" }
+}
 # Quits the game (qqq) and says what was wrong with its end, or ''. SKSE's own log is the judge: Windows gives a game that
 # crashed as it ended the exit code 0 as often as not. SKSE writes of a crash only with its minidumps on, so with them off
 # nothing is known and that is said. $status: `session status` before it. A game in a session must have ended it first (the
@@ -374,6 +386,7 @@ function Get-QuitFault([string]$status, [string]$says = '') {
 	[void]$process.Handle  # keeps the exit code readable once it has ended
 	if ((Read-Text $skse) -notmatch 'minidumps enabled') { return 'not quit: SKSE writes of a crash only with WriteMinidumps=1 under [Debug] in Data\SKSE\SKSE.ini, and this game was started without it' }
 	$before = (Read-Text $ours).Length
+	Close-Menus
 	[void](Dev 'console qqq')
 	if (-not $process.WaitForExit(60000)) { return 'it still runs 60 s after qqq' }
 	$script:gameGone = $true
