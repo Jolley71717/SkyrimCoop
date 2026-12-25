@@ -4,6 +4,8 @@
 #include "Text.h"
 
 #include "DevLine.h"
+#include "game/BodyThings.h"
+#include "game/CallHook.h"
 #include "game/DropSync.h"
 #include "FormIds.h"
 #include "game/GameThread.h"
@@ -15,7 +17,9 @@
 #include "net/FormsCommand.h"
 #include "net/Identity.h"
 
+#include <array>
 #include <memory>
+#include <utility>
 
 namespace LootSync
 {
@@ -25,12 +29,22 @@ namespace LootSync
 		using LootEntry = Protocol::LootEntry;
 
 		// A move of our player's the sink queued, read on the next frame.
+		// What the moved stack itself was, read as the engine gave it over (GiveCall): its list, or null for a plain one.
+		struct Moving
+		{
+			RE::FormID        item = 0;
+			bool              read = false;
+			bool              instance = false;
+			BodyThings::Stack stack;
+		};
+
 		struct Event
 		{
 			RE::FormID    holder = 0;
 			RE::FormID    item = 0;
 			std::uint32_t count = 0;
-			std::uint16_t uniqueID = 0;  // the moved stack's own id, when it has extras (0: a plain stack)
+			Moving        moving;        // which stack it was
+			std::uint16_t uniqueID = 0;  // the moved stack's own id: the engine gives one only to the forms a script is on (GiveCall)
 			bool          take = true;   // from the holder to our player; false: from our player into the holder
 			bool          pocket = false;  // through the pickpocket menu: the holder is a living person
 			bool          shown = false;   // made while our container menu showed the holder: the stolen ones are known (StolenBook)
@@ -430,13 +444,18 @@ namespace LootSync
 			return holder;
 		}
 
-		// The item a move is about, as the side that holds it now reads it: the stack moved (by its unique id, when it has
-		// one) is an instance or a quest object, or a plain stack (then a quest object of that item there counts).
-		LootRules::Item ItemOf(RE::TESBoundObject* a_item, RE::TESObjectREFR* a_side, std::uint16_t a_uniqueID)
+		// The item a move is about: the stack moved as it was read when it went (a_moving), else as the side that holds it now
+		// reads it by its unique id, is an instance or a quest object, or a plain stack (then a quest object of that item there counts).
+		LootRules::Item ItemOf(RE::TESBoundObject* a_item, RE::TESObjectREFR* a_side, std::uint16_t a_uniqueID, const Moving& a_moving = {})
 		{
 			LootRules::Item item;
 			item.kind = KindOf(a_item);
 			item.runtime = FormIds::IsRuntime(a_item->GetFormID());
+			if (a_moving.read) {
+				item.instance = a_moving.instance;
+				item.quest = a_moving.stack.quest;
+				return item;
+			}
 			if (!a_side) {
 				return item;
 			}
@@ -1093,7 +1112,7 @@ namespace LootSync
 			Meet(ref);
 			const auto holder = HolderOf(ref);
 			const auto barter = Bartering(a_now);
-			const auto itemFacts = ItemOf(item, a_event.take ? Player() : ref, a_event.uniqueID);
+			const auto itemFacts = ItemOf(item, a_event.take ? Player() : ref, a_event.uniqueID, a_event.moving);
 			const auto scope = LootRules::Of(holder, itemFacts, barter, a_event.pocket);
 			++counts.kept[static_cast<std::size_t>(scope)];
 			if (scope == LootRules::Scope::kShared) {
@@ -1115,7 +1134,7 @@ namespace LootSync
 				if (const auto key = SpawnOf(body); key && key->spawner != ourId) {
 					readings.AtOnce({ key->id, key->spawner });
 					if (LootRules::ItemScope(itemFacts) != LootRules::Scope::kShared) {
-						const auto stack = MovedStack(item, a_event.take ? Player() : ref, a_event.uniqueID);
+						const auto stack = a_event.moving.read ? a_event.moving.stack : MovedStack(item, a_event.take ? Player() : ref, a_event.uniqueID);
 						putIn.Moved({ a_event.holder, body->GetHandle().native_handle() }, stack.kind, stack.quest, a_event.count, !a_event.take, a_event.shown);
 					}
 				}
@@ -1197,6 +1216,50 @@ namespace LootSync
 			}
 		}
 
+		// The event of a move names its stack by a unique id, and the engine gives a stack one only when its form or reference must
+		// keep its id (+22C310, ID 16053, asks bit 22 of the form's flags; SE +1D9E10, ID 15815), which a script on it sets. A tempered
+		// or enchanted thing has none and looked plain. So the stack's list is read where the engine hands it to the one that gets it:
+		// TESObjectREFR::AddObjectToContainer (+2E7C40, ID 19688; SE +28D960, ID 19262) and its like for a list that is owned (+2E8940,
+		// ID 19708; SE +28E680, ID 19282), each with one call of the add. The event is sent within that call, on the same thread, and
+		// the list may be merged into another by then (+22C310's own end), so it is read before.
+		using Give = void (*)(RE::InventoryChanges*, RE::TESBoundObject*, RE::ExtraDataList*, std::int32_t, RE::TESObjectREFR*);
+		std::array<Give, 2>        give{};
+		thread_local const Moving* moving = nullptr;
+
+		template <std::size_t N>
+		void GiveCall(RE::InventoryChanges* a_to, RE::TESBoundObject* a_item, RE::ExtraDataList* a_list, std::int32_t a_count, RE::TESObjectREFR* a_from)
+		{
+			const auto player = Player();
+			if (!a_to || !a_item || !a_list || !a_from || !player || (a_to->owner != player && a_from != player)) {
+				return give[N](a_to, a_item, a_list, a_count, a_from);  // a plain one, or none of our player's
+			}
+			const Moving now{ .item = a_item->GetFormID(), .read = true, .instance = IsInstance(a_list), .stack = StackOf(a_item, a_list, 1) };
+			const auto   before = std::exchange(moving, &now);
+			give[N](a_to, a_item, a_list, a_count, a_from);
+			moving = before;
+		}
+
+		Moving MovingOf(RE::FormID a_item)
+		{
+			return moving && moving->item == a_item ? *moving : Moving{};
+		}
+
+		bool HookGive()
+		{
+			const auto add = RELOCATION_ID(15815, 16053).address();  // +22C310; SE +1D9E10
+			const bool se = REL::Module::IsSE();
+			const auto plain = RELOCATION_ID(19262, 19688).address();  // +2E7C40; SE +28D960
+			const auto owning = RELOCATION_ID(19282, 19708).address();  // +2E8940; SE +28E680
+			const auto one = CallHook::Find(plain, se ? 0x73 : 0x6F, add, 1, "Loot", "a thing given to a container");
+			const auto owned = CallHook::Find(owning, 0x240, add, 1, "Loot", "an owned thing given to a container");
+			if (one.empty() || owned.empty()) {
+				return false;
+			}
+			CallHook::Write(one[0], &GiveCall<0>, give[0]);
+			CallHook::Write(owned[0], &GiveCall<1>, give[1]);
+			return true;
+		}
+
 		class Sink : public RE::BSTEventSink<RE::TESContainerChangedEvent>
 		{
 		public:
@@ -1215,7 +1278,7 @@ namespace LootSync
 					if (count == 0) {
 						return RE::BSEventNotifyControl::kContinue;
 					}
-					Push({ .holder = a_event->oldContainer, .item = a_event->baseObj, .count = count, .uniqueID = a_event->uniqueID, .take = true,
+					Push({ .holder = a_event->oldContainer, .item = a_event->baseObj, .count = count, .moving = MovingOf(a_event->baseObj), .uniqueID = a_event->uniqueID, .take = true,
 						.pocket = menuPocket && menuHolder == a_event->oldContainer, .shown = devMoving || menuHolder == a_event->oldContainer });
 				} else if (a_event->oldContainer == PLAYER_REF && a_event->newContainer != 0 && a_event->newContainer != PLAYER_REF) {
 					const bool byHand = devMoving || menuHolder == a_event->newContainer;  // else a script put it there
@@ -1223,7 +1286,7 @@ namespace LootSync
 					if (count == 0) {
 						return RE::BSEventNotifyControl::kContinue;
 					}
-					Push({ .holder = a_event->newContainer, .item = a_event->baseObj, .count = count, .uniqueID = a_event->uniqueID, .take = false,
+					Push({ .holder = a_event->newContainer, .item = a_event->baseObj, .count = count, .moving = MovingOf(a_event->baseObj), .uniqueID = a_event->uniqueID, .take = false,
 						.pocket = menuPocket && menuHolder == a_event->newContainer, .shown = byHand });
 				}
 				return RE::BSEventNotifyControl::kContinue;
@@ -1290,6 +1353,9 @@ namespace LootSync
 		if (!events) {
 			logs::warn("Loot: the game's event source is not there; containers and loot are not shared");
 			return false;
+		}
+		if (!HookGive()) {
+			logs::warn("Loot: a tempered, enchanted or named thing our player moves is told as a plain one of its kind");
 		}
 		events->AddEventSink<RE::TESContainerChangedEvent>(&sink);
 		if (const auto ui = RE::UI::GetSingleton()) {
