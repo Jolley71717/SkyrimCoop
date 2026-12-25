@@ -116,7 +116,7 @@ Someone standing there is given 30 s to move on. It looks once, before the walk:
 `need reply <regex>` is on the last `dev` line's answer, for what the save must be before the lane can say anything (a quest that has not
 begun): when it is not so, the lane ends there as NOT JUDGED, exit 2, no fault of the mod and no pass.
 `dev godmode on` and `dev godmode off` read the game's flag first and answer `godmode=1 was=0`; the console's `tgm` only toggles, so a lane
-that uses it twice, or loads in between, no longer knows which it is.
+that uses it twice, or loads in between, no longer knows which it is. The runner takes it off again however the lane ends.
 When a copy was held somewhere, `dev 'ground around X,Y,Z'` with the place it stopped at names what stands about it.
 
 **Saves.** A lane saves only as `console save SkyrimCoopLane<name>`, or has the game save by itself (`savenow quick`, `savenow auto`, `savenow on` for its autosave as our player travels, `savenow menu` as the pause menu's New Save; the runner puts the autosaves back with `savenow off`), which is not begun where a save of that kind lies. It is not begun while a file of that name is there, whatever its
