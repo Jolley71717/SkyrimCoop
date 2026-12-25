@@ -13,6 +13,7 @@
 #include "RuntimeFeatures.h"
 #include "RuntimeSupport.h"
 #include "Text.h"
+#include "TrampolineRoom.h"
 #include "game/ArrowLandings.h"
 #include "game/DropSync.h"
 #include "game/Beasts.h"
@@ -428,6 +429,17 @@ namespace
 		return true;
 	}
 
+	// Every hook in code is in by now: what they took of the room, and an error while there is still some when it gets short.
+	void CheckHookRoom()
+	{
+		const auto& room = SKSE::GetTrampoline();
+		logs::info("Hooks: {} of {} bytes used, {} left", room.allocated_size(), room.capacity(), room.free_size());
+		if (!TrampolineRoom::Enough(room.free_size())) {
+			logs::error("Hooks: only {} bytes are left for hooks, and {} are to be kept free: one that finds no room ends the game at its start", room.free_size(),
+				TrampolineRoom::RESERVE);
+		}
+	}
+
 	void OnDataLoaded()
 	{
 		Text::Load();  // the game's own sLanguage is known by now
@@ -521,6 +533,7 @@ namespace
 		logs::info("Config: the game's sound is {} ([Audio] bEnableAudio)", !audio ? "unknown" : audio->GetBool() ? "on" : "off");
 		VirtualKeys::Install();  // developer channel only; the game has made its input devices by now
 		GameThread::Install(OnFrame, OnQuit);
+		CheckHookRoom();
 	}
 
 	void OnSKSEMessage(SKSE::MessagingInterface::Message* a_msg)
@@ -767,11 +780,11 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 986 bytes today, 103 + 33 + 34 + 34 + 42
-	// + 28 + 28 + 42 + 14 + 14 + 28 + 70 + 134 + 43 + 114 + 14 + 42 + 14 + 14 + 70 + 28 + 43, by part in docs/PROTOCOL-049.md, "The trampoline"; the hooks of tables
-	// need none. Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
-	// second one adds nothing and a hook that finds no room ends the game at its start.
-	SKSE::AllocTrampoline(1024);
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 1014 bytes today, by part in
+	// docs/PROTOCOL-049.md, "The trampoline"; the hooks of tables need none. Here and once only: CommonLib heeds the first
+	// call alone (InitTrampoline is under std::call_once), so a second one adds nothing and a hook that finds no room ends
+	// the game at its start.
+	SKSE::AllocTrampoline(TrampolineRoom::SIZE);
 	Log::InstallScrubber();
 	MainThread::NoteMain();
 
