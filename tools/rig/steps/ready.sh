@@ -463,13 +463,16 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "encounters: on for a soak, read back" "$(enc "$E1" eval '[ -z "$(encounters_on vm)" ] && pass x y')" "PASS:1 | WEEnabled=1x1 WIEventsEnabled=1x1 "
 	t "encounters: ... one switch still off, no command, no reply: said why" "$(for r in "${E1/eventSwitch=1/eventSwitch=0}" "$E0" "$UN" ""; do enc "$r" eval '[ -n "$(encounters_on vm)" ] && pass x y' | cut -d'|' -f1; done | tr -d '\n')" "PASS:1 PASS:1 PASS:1 PASS:1 "
 	# soak.sh on two fake games and a fake soak.ps1: it starts only when both have them on
+	export AW=""
 	so() { ( mkdir -p "$d/so/rig" "$d/so/fastlane"; : > "$d/so/fastlane/soak.ps1"; cp "$RIG/soak.sh" "$d/so/rig/"
 		printf 'RIG=%s\n' "$d/so/rig" > "$d/so/rig/assert.sh"
 		{ declare -f encounters_on field; echo "ENCOUNTER_SWITCHES='$ENCOUNTER_SWITCHES'"; echo "dc() { case \"\$2\" in encounters) [ \"\$1\" = vm ] && echo '$1' || echo '$E1' ;; *) echo ran ;; esac; }"
-			echo 'cygpath() { echo "$2"; }; rig_guard() { :; }; lock_keepalive() { :; }; powershell() { echo "STARTED ${*: -3}"; return 7; }'; } > "$d/so/rig/steps.sh"
+			echo 'cygpath() { echo "$2"; }; rig_guard() { :; }; lock_keepalive() { :; }; awards_check() { [ -z "${AW:-}" ] || [ "$AW" != "$1" ] || { AWARDS_WHY="$1: not kept"; return 1; }; }; powershell() { echo "STARTED ${*: -3}"; return 7; }'; } > "$d/so/rig/steps.sh"
 		bash "$d/so/rig/soak.sh" -Minutes 30 > "$d/so/out"; echo "rc=$? $(grep -c '^STARTED 1 -Minutes 30' "$d/so/out") $(grep -c "^NOT JUDGED  soak: .* on in the vm's game" "$d/so/out")" ); }
 	t "soak.sh: both games have them on: the soak starts, its exit code kept" "$(so "$E1")" "rc=7 1 0"
 	t "soak.sh: the VM's stay off: it does not start, not judged, and says whose" "$(so "$E0")" "rc=2 0 1"
+	t "soak.sh: achievements not kept out before it: it does not start" "$(AW="before the soak" so "$E1")" "rc=2 0 0"
+	t "soak.sh: ... nor as it ended: not judged, whatever soak.ps1 said" "$(AW="as the soak ended" so "$E1")" "rc=2 1 0"
 	t "encounters: the preflight asks both games" "$(declare -f step_preflight | grep -A2 'for w in host vm' | grep -c 'encounters_watch "$w" || return')" 1
 	t "encounters: on (the soak): left alone" "$(enc "$E0" eval 'ENCOUNTERS=on; encounters_off vm x')" "| "
 	t "encounters: set back to what they were" "$(enc "$E0" eval 'encounters_off vm x; encounters_back vm; encounters_back vm')" "| WEEnabled=0x1 WEEnabled=1x1 WIEventsEnabled=0x1 WIEventsEnabled=1x1 "

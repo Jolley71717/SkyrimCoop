@@ -79,16 +79,30 @@ prune() {
 
 if [ $mode = undo ]; then
 	rc=0
+	# both machines are looked at before either is touched: a later install on top of this one is undone first (install.ps1).
+	# A VM that gives no answer doesn't keep the host from its undo; its own undo then fails below.
+	if [ $host = 1 ] && [ -e "$HOST_RECORD" ]; then
+		powershell -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$RIG/install.ps1")" -Game "$(winpath "$HOST_GAME")" -Later -Record "$(winpath "$HOST_RECORD")" || { say "host: undo refused, neither machine was touched"; exit 1; }
+	fi
+	vm_ready=1
+	if [ $vmside = 1 ]; then
+		vmscp "$RIG/install.ps1" "$VM_SSH:$VM_DIR/install.ps1" || vm_ready=0   # the one there may be older, without this look
+		look=$(vmssh "if (Test-Path $VM_RECORD) { powershell -NoProfile -ExecutionPolicy Bypass -File $VM_DIR/install.ps1 -Game '$VM_GAME' -Later -Record $VM_RECORD; 'vm look ' + \$LASTEXITCODE } else { 'vm look 0' }" | tr -d '\r'); echo "$look"
+		case "$look" in *"vm look 0"*) ;; *"vm look "*) say "vm: undo refused, neither machine was touched"; exit 1 ;; *) vm_ready=0 ;; esac
+		[ $vm_ready = 1 ] || { say "vm: no look at its records (no answer): not undone there"; rc=1; }
+	fi
+	vmrc=$rc; rc=0
 	if [ $host = 1 ] && [ -n "$missing_ok" ] && [ ! -e "$HOST_RECORD" ]; then say "host: no record $HOST_RECORD, nothing to undo"
 	elif [ $host = 1 ]; then
 		powershell -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$RIG/install.ps1")" -Game "$(winpath "$HOST_GAME")" -Undo -Record "$(winpath "$HOST_RECORD")" || rc=1
 		[ $rc = 0 ] && mv -f "$HOST_RECORD" "$HOST_RECORD.undone-$(date +%Y%m%d-%H%M%S)"
 	fi
-	if [ $vmside = 1 ]; then
+	if [ $vmside = 1 ] && [ $vmrc = 0 ]; then
 		# no record on the VM: an error, or with --missing-ok nothing to undo; a VM that gives no answer is a failed undo
 		none="'vm: no record $VM_RECORD'; 'vm undo FAILED'"; [ -n "$missing_ok" ] && none="'vm: no record, nothing to undo'; 'vm undo ok'"
 		vmssh "if (-not (Test-Path $VM_RECORD)) { $none } else { powershell -NoProfile -ExecutionPolicy Bypass -File $VM_DIR/install.ps1 -Game '$VM_GAME' -Undo -Record $VM_RECORD; if (\$LASTEXITCODE -eq 0) { Move-Item $VM_RECORD ('$VM_RECORD.undone-' + (Get-Date -Format yyyyMMdd-HHmmss)); 'vm undo ok' } else { 'vm undo FAILED' } }" | tee /dev/stderr | grep -q 'vm undo ok' || rc=1
 	fi
+	[ $vmrc = 0 ] || rc=1
 	[ $rc = 0 ] && prune
 	exit $rc
 fi

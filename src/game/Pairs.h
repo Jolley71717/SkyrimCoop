@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/EngineDrive.h"
 #include "game/PairRules.h"
 
 #include <functional>
@@ -68,6 +69,11 @@ namespace Pairs
 	// Whether a_actor is held by a pair played here: not placed by the update hooks, its walk not told, the engine's own
 	// update run for it (any thread).
 	[[nodiscard]] bool Held(const RE::Actor* a_actor);
+
+	// A body a pair had is given back to its states, this far off its place (EngineDrive::HandBack): counted, and said of the first
+	// (any thread). Lifted: at the end of its way a stand-in was still under its place, and was put there.
+	void NoteHandBack(const RE::Actor* a_actor, const EngineDrive::HandBack::Left& a_left);
+	void NoteLifted(const RE::Actor* a_actor, float a_up);
 
 	// The victim of a friend's kill move is laid down as the move's kill was held on it (Knocks::StayDown): it is out of the move,
 	// as one killed is, and its attacker plays it out. The game's main thread.

@@ -50,7 +50,8 @@ namespace Face
 
 	// Our own player's head, for FaceRules::Watch: its third-person 3D loaded, a face node on it, and whether it can be
 	// judged now (judged: in the race it last had a face node in, so not a werewolf's or a vampire lord's form, not in
-	// first person, no face editor open). Each read notes the race when a face node is seen.
+	// first person, no face editor open). Each read notes the race when a face node is seen in one that has faces
+	// (FaceRules::OwnHead).
 	struct Ours
 	{
 		bool loaded = false;

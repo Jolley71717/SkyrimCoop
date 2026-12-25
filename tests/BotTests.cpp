@@ -307,6 +307,21 @@ TEST("bot script: types a chat line, as a line of a script and as a flag that ke
 	CHECK(flags[0].said == "Now: go, go");
 }
 
+TEST("bot script: says what its last ping means, and that it is gone")
+{
+	using V = BotScript::Verb;
+	const auto p = BotScript::Parse("0 pingword enemy\n1 pingword going\n2 pingword look\n3 pingword gone\n4 pingword 77\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 5);
+	const std::uint32_t words[] = { 1, 2, 0, Protocol::PingWord::kGone, 77 };
+	for (std::size_t i = 0; i < 5; ++i) {
+		CHECK(p.actions[i].verb == V::kPingWord && p.actions[i].ref == words[i]);
+	}
+	for (const auto bad : { "0 pingword\n", "0 pingword foe\n", "0 pingword 256\n", "0 pingword enemy going\n" }) {
+		CHECK(BotScript::Parse(bad).error == "line 1: wants pingword enemy|going|look|gone|NUMBER");
+	}
+}
+
 TEST("bot script: points things out, and places and removes its map marker")
 {
 	using V = BotScript::Verb;
@@ -361,6 +376,15 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(flags[2].said == "Hello there, friend.");
 	CHECK(flags[3].ms == 4000);
 
+	const auto lay = BotScript::Parse("3 layas 13491 1348A 0 250 -5\n");
+	REQUIRE(lay.error.empty());
+	CHECK(lay.actions[0].verb == V::kLayAs);
+	CHECK(lay.actions[0].ref == 0x13491);
+	CHECK(lay.actions[0].item == 0x1348A);
+	REQUIRE(lay.actions[0].points.size() == 1);
+	CHECK(lay.actions[0].points[0].y == 250.0f);
+	CHECK(lay.actions[0].points[0].z == -5.0f);
+	CHECK(BotScript::Parse("0 layas 13491 1348A 0 250\n").error == "line 1: wants layas HEX OTHER DX DY DZ");
 	const auto end = BotScript::Parse("4 endquest 4E50D\n");
 	REQUIRE(end.error.empty());
 	REQUIRE(end.actions.size() == 1);
@@ -457,6 +481,14 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(BotScript::Parse("5 queststart FE001803\n").error.empty());
 	CHECK(!BotScript::Parse("5 queststart FE001803 0\n").error.empty());
 	CHECK(!BotScript::Parse("5 queststart FE001803 0=0\n").error.empty());
+	const auto run = BotScript::Parse("5 questrun E0E04 2=L19157 3=14\n");
+	REQUIRE(run.error.empty());
+	CHECK(run.actions[0].verb == V::kQuestRun);
+	REQUIRE(run.actions[0].fills.size() == 2);
+	CHECK((run.actions[0].fills[0] == Protocol::AliasFill{ 2, 0x19157, Protocol::AliasFill::kLoc }));
+	CHECK((run.actions[0].fills[1] == Protocol::AliasFill{ 3, 0x14, Protocol::AliasFill::kRef }));
+	CHECK(!BotScript::Parse("5 questrun E0E04 2=L\n").error.empty());
+	CHECK(!BotScript::Parse("5 queststart E0E04 2=L19157\n").error.empty());  // a friend's start names references alone
 	const auto looks = BotScript::Parse("5 questlooks FE001801 1234567890ABCDEF\n");
 	REQUIRE(looks.actions.size() == 1);
 	CHECK(looks.actions[0].print == 0x1234567890ABCDEFull);
@@ -674,6 +706,17 @@ TEST("bot flags: --face keeps a heading whichever way it goes (a strafe); --rela
 	// Going east (a quarter turn clockwise of north) while facing north is going right: 64 of 256.
 	CHECK(Protocol::PackDirection(0.25f) == 64);
 	CHECK(Protocol::PackDirection(-0.25f) == 192);
+}
+
+TEST("bot script: with --relative the points of a script are offsets from the bot's place, but layas's, a distance between two bodies, stays")
+{
+	auto parsed = BotScript::Parse("1 goto 0 200 0\n2 layas 13491 13483 0 300 -600\n");
+	REQUIRE(parsed.error.empty());
+	REQUIRE(parsed.actions.size() == 2);
+	BotScript::Offset(parsed.actions, { 1000, -2000, 50 });
+	CHECK((parsed.actions[0].points.front() == BotScript::Point{ 1000, -1800, 50 }));
+	REQUIRE(parsed.actions[1].points.size() == 1);
+	CHECK((parsed.actions[1].points.front() == BotScript::Point{ 0, 300, -600 }));
 }
 
 TEST("bot script and flags: its character's level and the XP its combat skills earn")

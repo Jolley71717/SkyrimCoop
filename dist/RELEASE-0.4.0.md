@@ -79,6 +79,7 @@ Known issues:
 - If the friend who dropped an item leaves before you have saved, you may each have one.
 - **Sitting, sleeping, leaning and working at crafting stations** aren't reliable yet: in the other game your friend or an NPC may stand beside the seat, or stand up again.
 - If someone doesn't answer when you talk to them while they sit down or get up, press again. The game itself does that.
+- **Werewolves and vampire lords.** When a friend changes shape, they're gone for a moment (about a third of a second) and then fade in. After you turn into a vampire lord yourself, a friend can have another face in your game for the rest of the session. The fix for both is planned for 0.4.1.
 - A dead body can lie in a different place or pose in your friend's game, mostly when it carries certain weapons.
 - On a steep slope, a friend who is paralysed or knocked down can lie somewhere else in your game until they get up.
 - If a quest from another mod sends you to another place and kills somebody at the same moment, they can still be alive in your friend's game.

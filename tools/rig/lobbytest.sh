@@ -25,6 +25,7 @@ done
 [ "$join" = dev ] || [ "$join" = url ] || { echo "--join dev or --join url"; exit 2; }
 rig_guard || exit 1
 no_fallout || exit 1
+r=$(awards_foreign); [ -z "$r" ] || { say "refusing: $r"; exit 1; }
 
 run=$CHECKS/skyrim-lobby-$(date +%Y%m%d-%H%M%S); mkdir -p "$run" || exit 1
 exec > >(tee "$run/run.log") 2>&1
@@ -55,6 +56,7 @@ say "the two games: dev channels"
 running_host "$GAME_EXE" || { fail 0 "Skyrim does not run on the host (start.sh first)"; finish; }
 running_vm "$GAME_EXE" || { fail 0 "Skyrim does not run on the VM (start.sh first)"; finish; }
 vm_token_fetch && tunnel || { fail 0 "the VM's dev channel can't be reached (no token, or no tunnel)"; finish; }
+awards_check "before the test" || { fail 0 "$AWARDS_WHY"; finish; }
 hs=$(host status); vs=$(vm status)
 say "host: $hs"; say "vm:   $vs"
 [ -n "$hs" ] && [ -n "$vs" ] || { fail 0 "a game's dev channel gives no status (host '${hs:0:20}', vm '${vs:0:20}')"; finish; }
@@ -99,6 +101,7 @@ else
 	url=$(host "steam joinurl")
 	[[ $url =~ ^steam://joinlobby/$APP_ID/$lobby/[0-9]+$ ]] || { fail 3 "the host gave no join address"; finish; }
 	vm "steam expectjoin" >/dev/null
+	r=$(awards_game vm); [ -n "$r" ] && [ "$r" = "$(_awards_started vm)" ] || { url=""; fail 3 "the VM's game does not run any more: given the address, Steam would start one itself, with achievements on. One may have been started all the same: look on the VM"; finish; }
 	say "vm: giving its Steam client the lobby's steam://joinlobby address"
 	task=SkyrimCoop-Join-$(date +%H%M%S)
 	started=$(vmssh "& $VM_RUN -Name '$task' -Exe 'C:\Program Files (x86)\Steam\steam.exe' -Arguments '$url'")

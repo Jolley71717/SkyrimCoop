@@ -2,7 +2,7 @@
 
 What SkyrimCoop does today, what is coming next, and what is wanted after that. Every line that isn't released yet links to its issue: vote with a thumbs up there, or add what matters to you. The [tracker](https://jolley71717.github.io/SkyrimCoop/) shows how far along each one is. There are no dates.
 
-## In the newest version (0.4.0)
+## In the newest version (0.4.3)
 
 This is an alpha: these are in the released version and still have bugs. The [release notes](https://github.com/Jolley71717/SkyrimCoop/releases) say how each version was tested, what has not been seen in a game yet, and the known issues.
 
@@ -41,6 +41,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Quest catch-up (new in 0.4.0) | A friend who joins later catches up with the quests the group has done |
 | The world as it is, for a late friend (new in 0.4.0) | Doors, levers and bridges you have used are moved for them too |
 | Catch-up XP (new in 0.4.0) | A player below the average level earns more from using skills until they catch up. The host sets how much |
+| Shared combat XP (new in 0.4.0) | What one player's combat skills earn is given in part to the others too. The host sets how much; it is off by default. Tried on 1.7.104 with a scripted friend |
 | Letting players in (new in 0.4.0) | The host can be asked before anyone joins, can remove or ban a player, and can change the password in the menu |
 | Followers (new in 0.4.0) | A follower belongs to the player who hired them and goes along in every game |
 | Crime (new in 0.4.0) | A bounty is its own player's alone; friends hear of it |
@@ -50,11 +51,13 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Things that start when you walk in (new in 0.4.0) | An ambush or scene starts once for the whole group |
 | Magic on NPCs (new in 0.4.0) | Calm, fear, fury, paralysis and the Wabbajack show in every game |
 | Werewolves and vampire lords (new in 0.4.0) | Friends see them |
-| Looks from RaceMenu (new in 0.4.0) | Body sliders and sculpted faces show on your character in a friend's game, if you both have the same mods. Tattoos and body paint don't yet |
+| Looks from RaceMenu (new in 0.4.0) | Body sliders and sculpted faces show on your character in a friend's game, if you both have the same mods. Tattoos and body paint too, since 0.4.2 |
 | Sleeping and waiting (new in 0.4.0) | The hours pass once everyone has agreed |
-| Text chat, pointing something out, map markers (new in 0.4.0) | Y to write, V to point, and each other's marker on the map |
+| Text chat, pings, map markers (new in 0.4.0) | Y to write, V to point, and each other's marker on the map. Since 0.4.3 a ping says "look here", "enemy here" or "going here", and pings show on the compass |
+| A friend above or below you (new in 0.4.3) | A small arrow next to their marker on the compass |
 | Bring friends to me (new in 0.4.0) | F8 asks every free friend to come to you |
 | Friendly fire, duels and one difficulty (new in 0.4.0) | Rules the host sets |
+| Dead bodies in the same place (new in 0.4.2) | A body that lies far from where your friend's lies is moved there while you aren't looking, with what it carried. Tried on 1.7.104 with a scripted friend |
 | A bug report file (new in 0.4.0) | From the menu, and after a crash or a hang, with names, Steam ids and addresses taken out |
 
 ## Next
@@ -70,7 +73,6 @@ This is an alpha: these are in the released version and still have bugs. The [re
 |---|---|
 | Teleport to a friend | [#140](https://github.com/Jolley71717/SkyrimCoop/issues/140) |
 | Voice chat | [#143](https://github.com/Jolley71717/SkyrimCoop/issues/143) |
-| Shared combat skill XP (host setting) | [#147](https://github.com/Jolley71717/SkyrimCoop/issues/147) |
 | Player homes, shared or your own (host setting) | [#148](https://github.com/Jolley71717/SkyrimCoop/issues/148) |
 | Kill moves on a friend's character | [#99](https://github.com/Jolley71717/SkyrimCoop/issues/99) |
 | Three and more players | [#153](https://github.com/Jolley71717/SkyrimCoop/issues/153) |
@@ -90,7 +92,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 
 ## Skyrim versions
 
-| Version | Newest version (0.4.0) |
+| Version | Newest version (0.4.3) |
 |---|---|
 | 1.7.104, the current Steam version | made and tested on this version |
 | 1.6.317 to 1.7.103, such as 1.6.640 and 1.6.1170 | experimental |

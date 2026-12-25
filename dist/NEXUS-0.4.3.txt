@@ -1,0 +1,9 @@
+0.4.3 plays together with 0.4.0, 0.4.1 and 0.4.2, but not with 0.3.x. It's best if everyone updates.
+Made and tested on Skyrim Special Edition 1.7.104. Older versions are experimental.
+Three kinds of pings on V. Tap for "Look here", tap twice for "Enemy here", hold for "Going here". The host needs 0.4.3 for this.
+An arrow next to a friend's marker on the compass shows when they are clearly above or below you.
+Pings and each other's map marker now show on the compass. Before, they were never visible there.
+Remove and Ban ask first, and a double press no longer lets somebody in, lifts a ban or starts hosting a game.
+The message after a crash or a freeze is short and stays long enough to read.
+Messages at the top left fit on their line in all 14 languages.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.

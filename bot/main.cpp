@@ -162,6 +162,7 @@ namespace
 		case V::kClaim:
 		case V::kRelease:
 		case V::kDied:
+		case V::kLayAs:
 		case V::kKeep:
 		case V::kFollower:
 		case V::kDismiss:
@@ -192,6 +193,7 @@ namespace
 		case V::kSay:
 		case V::kChat:
 		case V::kPing:
+		case V::kPingWord:
 		case V::kWaypoint:
 		case V::kNoWaypoint:
 		case V::kFailQuest:
@@ -199,6 +201,7 @@ namespace
 		case V::kQuestStage:
 		case V::kQuestGift:
 		case V::kQuestStart:
+		case V::kQuestRun:
 		case V::kQuestLooks:
 		case V::kAct:
 		case V::kReact:
@@ -493,6 +496,7 @@ int main(int argc, char* argv[])
 	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0, lootTag = 0;
 	const std::uint32_t              run = std::random_device{}() | 1;  // PlayerHits::run: this run's own number
 	bool                             replayToldDone = false;
+	std::map<std::uint32_t, Protocol::Body> heardRests;  // the last rest heard of each body (layas)
 	// A new game together (common/RoomBook.h) and its own opening (common/ApartRules.h)
 	Protocol::Room                   room;
 	bool                             wantReady = false, wantStart = false;
@@ -936,6 +940,25 @@ int main(int argc, char* argv[])
 				Net::Send(peer, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { who, a_action.on ? a_action.item : playerId, 0 } } }), true);
 			}
 			break;
+		case V::kLayAs:
+			if (const auto it = heardRests.find(a_action.item); it != heardRests.end()) {
+				auto        body = it->second;
+				const auto& by = a_action.points.front();
+				body.key = key(a_action.ref);
+				body.x += by.x;
+				body.y += by.y;
+				body.z += by.z;
+				for (auto& bone : body.bones) {
+					bone.x += by.x;
+					bone.y += by.y;
+					bone.z += by.z;
+				}
+				Net::Send(peer, Protocol::Encode(Protocol::Bodies{ .bodies = { body } }), true);
+			} else {
+				std::cout << std::format("no rest of {:08X} heard to lay {:08X} by", a_action.item, a_action.ref) << std::endl;
+				refused = true;
+			}
+			break;
 		case V::kTalk:
 			talking.insert(a_action.ref);
 			watched.insert(a_action.ref);
@@ -1209,6 +1232,9 @@ int main(int argc, char* argv[])
 				Net::Send(peer, Protocol::Encode(ping), true);
 			}
 			break;
+		case V::kPingWord:
+			Net::Send(peer, Protocol::Encode(Protocol::PingWord{ .word = static_cast<std::uint8_t>(a_action.ref) }), true);
+			break;
 		case V::kWaypoint:
 			{
 				const auto at = a_action.points.empty() ? BotScript::Point{ walker.at.x, walker.at.y, walker.at.z } : a_action.points.front();
@@ -1237,6 +1263,16 @@ int main(int argc, char* argv[])
 			break;
 		case V::kQuestLooks:
 			Net::Send(peer, Protocol::Encode(Protocol::QuestPlan{ { { a_action.ref, a_action.print } } }), true);
+			break;
+		case V::kQuestRun:
+			{
+				Protocol::QuestRun run;
+				run.questId = a_action.ref;
+				run.run = ++runNumber;
+				run.flags = Protocol::QuestRun::kFilled;
+				run.fills = a_action.fills;
+				Net::Send(peer, Protocol::Encode(run, Protocol::MessageType::kQuestRun), true);
+			}
 			break;
 		case V::kQuestStart:
 			{
@@ -1665,6 +1701,16 @@ int main(int argc, char* argv[])
 							}
 						}
 						break;
+					case Protocol::MessageType::kBodies:
+						if (const auto msg = Protocol::DecodeBodies(data)) {
+							for (const auto& body : msg->bodies) {
+								if (body.kind == Protocol::BodyKind::kRest) {
+									heardRests[body.key.id] = body;
+									std::cout << std::format("body {:08X} at rest, {} bones", body.key.id, body.bones.size()) << std::endl;
+								}
+							}
+						}
+						break;
 					case Protocol::MessageType::kNpcHits:
 						if (const auto msg = Protocol::DecodeNpcHits(data)) {
 							for (const auto& hit : msg->hits) {
@@ -1975,6 +2021,15 @@ int main(int argc, char* argv[])
 							std::cout << std::format("ping from player {}: {} {:X} cell {:08X} world {:08X} at {:.0f},{:.0f},{:.0f}", msg->playerId,
 											 msg->kind == Protocol::PingKind::kSpot ? "spot" : msg->kind == Protocol::PingKind::kPlayer ? "player" : "thing", msg->target, msg->cell,
 											 msg->worldspace, msg->x, msg->y, msg->z)
+									  << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kPingWord:
+						if (const auto msg = Protocol::DecodePingWord(data)) {
+							using Word = Protocol::PingWord;
+							std::cout << (msg->word == Word::kPassedOn ? std::string{ "ping words: passed on here" } :
+																		 std::format("ping word from player {}: {}", msg->playerId,
+																			 msg->word == 1 ? "enemy" : msg->word == 2 ? "going" : msg->word == Word::kGone ? "gone" : std::to_string(msg->word)))
 									  << std::endl;
 						}
 						break;

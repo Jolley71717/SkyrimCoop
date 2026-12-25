@@ -34,6 +34,7 @@
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
 #include "game/Menu.h"
+#include "game/TextShow.h"
 #include "game/MapShare.h"
 #include "game/Bring.h"
 #include "game/TextureRelease.h"
@@ -46,6 +47,7 @@
 #include "game/PlayerHits.h"
 #include "game/QuitCrosshair.h"
 #include "game/QuitPairs.h"
+#include "game/QuitSearches.h"
 #include "game/QuestSync.h"
 #include "game/RaceMenu.h"
 #include "game/RemotePlayers.h"
@@ -341,11 +343,13 @@ namespace
 		Log::Flush();  // info and up are written at once; a debug line would wait for the end, where nothing of ours runs (PluginEntry.cpp)
 		QuitPairs::End();  // before the crosshair: what lets go of an actor last must find no running pair
 		try {
+			RemotePlayers::ReplacedLooksGo();  // one standing on for its friend's next is none of StandIns any more
 			RaceMenu::AtQuit(RemotePlayers::StandIns());
 		} catch (const std::exception& e) {
 			logs::error("Quit: the stand-ins' looks were not taken back: {}", e.what());
 		}
-		QuitCrosshair::LetGo();  // while the game still has its data. Last: SKSE tells every plugin that nobody is there
+		QuitCrosshair::LetGo();  // while the game still has its data. SKSE tells every plugin that nobody is there
+		QuitSearches::Hold();  // last: from here to the game's shutdown nothing of ours asks for a path
 	}
 
 	// About once a frame on the main thread (GameThread). Steam first, so a friend's first message is let in
@@ -381,6 +385,7 @@ namespace
 		HelpBoxes::Frame();  // the rig only: no tutorial box
 		GameThread::Stage("Menu::Frame");
 		Menu::Frame();  // before the session: what the player chose is done in this tick
+		TextShow::Frame();
 		GameThread::Stage("RemotePlayers::SendOutReturned");
 		RemotePlayers::SendOutReturned();  // before the session's frame: its scan never sees one
 		GameThread::Stage("Session::Frame");

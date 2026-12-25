@@ -68,6 +68,7 @@
 //   release HEX            lets go of it, for another game to run (a hand-over)
 //   died HEX [PLAYER]      that NPC, which the bot runs (claim it first), died in its game, by the bot's hand or that player's
 //                          (0: nobody's) (NpcDeaths); HEX spawn: the last NPC its game made (spawn)
+//   layas HEX OTHER DX DY DZ   that NPC's body lies in its game as OTHER's last heard at rest, that far from it (Bodies)
 //   follower HEX           that NPC is its player's follower (kFollowers: whose each is comes back, printed), run or not
 //   dismiss HEX            and no longer
 //   talk HEX               talks with that NPC (Talk on, again every 2 s)
@@ -116,6 +117,7 @@
 //                          (a comma is a blank in a script: --chat keeps it)
 //   ping [HEX]             points out where the bot is, or HEX there (kPing)
 //   pingplayer ID          points out that player, where the bot is
+//   pingword WORD          of its last ping: enemy, going, look or gone, or a number (kPingWord)
 //   waypoint [X Y Z]       puts its own map marker there (none given: where the bot is), in the worldspace it is in (kWaypoint)
 //   nowaypoint             takes it off its map
 //   failquest HEX          that quest failed in the bot's game (a quest's end, kFailed)
@@ -125,6 +127,8 @@
 //                          (kQuestGifts), or, with REF, put that reference in its world (alias: it is a thing one of the
 //                          quest's aliases holds); FROM: the object
 //   queststart HEX [ALIAS=HEX ...]   that quest was started in the bot's game, those references in its aliases (kFriendRun)
+//   questrun HEX [ALIAS=[L]HEX ...]   the bot is the host: that quest runs in its game, its aliases holding those references
+//                          (L: a location) (kQuestRun)
 //   questlooks HEX HEX     what that quest looks like in the bot's game (kQuestPlan)
 //   act EVENT [MAGNITUDE [DIRECTION]]        its graph takes EVENT, as a player's does (PlayerActions: staggerStart, recoilStart,
 //                                            blockHitStart...); a stagger's size (0 to 2) and way (0 to 1 of a turn)
@@ -225,6 +229,7 @@ namespace BotScript
 		kClaim,
 		kRelease,
 		kDied,
+		kLayAs,
 		kFollower,
 		kDismiss,
 		kTalk,
@@ -261,6 +266,7 @@ namespace BotScript
 		kSay,
 		kChat,
 		kPing,
+		kPingWord,
 		kWaypoint,
 		kNoWaypoint,
 		kFailQuest,
@@ -268,6 +274,7 @@ namespace BotScript
 		kQuestStage,
 		kQuestGift,
 		kQuestStart,
+		kQuestRun,
 		kQuestLooks,
 		kAct,
 		kReact,
@@ -329,7 +336,7 @@ namespace BotScript
 		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state; questgift: Protocol::QuestGift's; restanswer, restall: Protocol::RestWord; restself: Protocol::RestBlock
 		std::vector<Protocol::LentItem> lent;  // use; wear: what it puts on
 		std::uint32_t      lacks = 0;   // wear: the slots of pieces from a mod no game here has, a bit each from slot 30
-		std::vector<Protocol::AliasFill> fills;  // queststart
+		std::vector<Protocol::AliasFill> fills;  // queststart, questrun
 		std::uint64_t      print = 0;   // questlooks
 		std::string        said;        // say, chat: the line; drop: the item's name
 		std::string        text;        // the line as written (the verb and its words), for the bot's log
@@ -627,6 +634,11 @@ namespace BotScript
 			if (n != 1 || !Hex(a_words[1], a.ref)) {
 				return bad(std::format("{} HEX", verb));
 			}
+		} else if (verb == "layas") {
+			a.verb = Verb::kLayAs;
+			if (n != 5 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || a.ref == a.item || !Points(a_words, 3, a.points)) {
+				return bad("layas HEX OTHER DX DY DZ");
+			}
 		} else if (verb == "ping") {
 			a.verb = Verb::kPing;
 			if (n > 1 || (n == 1 && !Hex(a_words[1], a.ref))) {
@@ -636,6 +648,13 @@ namespace BotScript
 			a.verb = Verb::kPing;
 			if (n != 1 || !Replay::detail::Number(a_words[1], a.player) || a.player == 0) {
 				return bad("pingplayer ID");
+			}
+		} else if (verb == "pingword") {
+			a.verb = Verb::kPingWord;
+			const auto word = n == 1 ? a_words[1] : std::string_view{};
+			a.ref = word == "enemy" ? 1 : word == "going" ? 2 : word == "gone" ? Protocol::PingWord::kGone : 0;
+			if (n != 1 || (a.ref == 0 && word != "look" && !Replay::detail::Number(word, a.ref)) || a.ref > 0xFF) {
+				return bad("pingword enemy|going|look|gone|NUMBER");
 			}
 		} else if (verb == "waypoint") {
 			a.verb = Verb::kWaypoint;
@@ -676,18 +695,24 @@ namespace BotScript
 			if (n != 2 || !Hex(a_words[1], a.ref) || !Replay::detail::Number(a_words[2], a.print, 16)) {
 				return bad("questlooks HEX HEX");
 			}
-		} else if (verb == "queststart") {
-			a.verb = Verb::kQuestStart;
+		} else if (verb == "queststart" || verb == "questrun") {
+			const bool run = verb == "questrun";
+			a.verb = run ? Verb::kQuestRun : Verb::kQuestStart;
 			bool ok = n >= 1 && Hex(a_words[1], a.ref);
 			for (std::size_t i = 2; ok && i < a_words.size(); ++i) {
 				const auto          at = a_words[i].find('=');
 				Protocol::AliasFill fill;
 				fill.kind = Protocol::AliasFill::kRef;
-				ok = at != std::string_view::npos && Replay::detail::Number(a_words[i].substr(0, at), fill.aliasId) && Hex(a_words[i].substr(at + 1), fill.refId) && fill.refId != 0;
+				auto                form = at != std::string_view::npos ? a_words[i].substr(at + 1) : std::string_view{};
+				if (run && form.starts_with('L')) {
+					fill.kind = Protocol::AliasFill::kLoc;
+					form.remove_prefix(1);
+				}
+				ok = at != std::string_view::npos && Replay::detail::Number(a_words[i].substr(0, at), fill.aliasId) && Hex(form, fill.refId) && fill.refId != 0;
 				a.fills.push_back(fill);
 			}
 			if (!ok) {
-				return bad("queststart HEX [ALIAS=HEX ...]");
+				return bad(run ? "questrun HEX [ALIAS=[L]HEX ...]" : "queststart HEX [ALIAS=HEX ...]");
 			}
 		} else if (verb == "use") {
 			a.verb = Verb::kUse;
@@ -1088,9 +1113,12 @@ namespace BotScript
 	}
 
 	// --relative 1: every point of at, goto, path, loop and waypoint is an offset from the bot's --x --y --z, so a lane can say
-	// "200 units east of where it stands" without knowing where that is.
+	// "200 units east of where it stands" without knowing where that is. Not layas's: that is how far one body lies from another already, wherever the bot is.
 	inline void Offset(Action& a_action, const Point& a_from)
 	{
+		if (a_action.verb == Verb::kLayAs) {
+			return;
+		}
 		for (auto& p : a_action.points) {
 			p = { p.x + a_from.x, p.y + a_from.y, p.z + a_from.z };
 		}

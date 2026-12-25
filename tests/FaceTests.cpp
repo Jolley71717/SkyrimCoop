@@ -1028,3 +1028,25 @@ TEST("faces: a tint put on our player's list goes at its race asset's own place,
 	place = PlaceTint(0, 3, false);
 	CHECK(place.put && !place.replace && place.fillers == 3);
 }
+
+TEST("face rules: a change into a beast, its old face still there for a moment, does not make its head one to miss")
+{
+	constexpr std::uint32_t KHAJIIT = 0x00013745;
+	constexpr std::uint32_t LORD = 0x0200283A;  // no heads built from face parts, as the werewolf (000CDD84)
+	FaceRules::OwnHead      own;
+	CHECK(own.Judged(KHAJIIT, true, true));
+	CHECK(!own.Judged(LORD, false, true));  // the race is the new one already, the 3D not yet
+	CHECK(!own.Judged(LORD, false, false));
+	CHECK(own.Race() == KHAJIIT);
+	// So a friend's face stays, however long the change lasts.
+	FaceRules::Watch watch;
+	const auto       t0 = FaceRules::Clock::now();
+	for (int i = 0; i < 600; ++i) {
+		const bool head = i < 1;
+		const FaceRules::Watch::Facts facts{ .loaded = true, .head = true, .oursLoaded = true, .oursHead = head, .oursJudged = own.Judged(LORD, false, head) };
+		CHECK(watch.Next(facts, t0 + std::chrono::seconds(i)) != FaceRules::Watch::Step::kGiveUpOurs);
+	}
+	// A person again: a head that goes in that race is missed as ever.
+	CHECK(own.Judged(KHAJIIT, true, false));
+	CHECK(!own.Judged(0, true, true));
+}

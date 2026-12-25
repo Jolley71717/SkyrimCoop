@@ -180,7 +180,7 @@ namespace Session
 		std::uint64_t                     leftSession = 0;     // the one whose world we last left with its connection; 0: none we may go back to
 		bool                              dropsKept = false;   // what our player drops and takes waits for the return to it
 		Protocol::SessionRules            sessionRules;  // the host's, from the welcome: for catch-up XP
-		std::string                       problem;
+		Text::Note                        problem;
 		bool                              turnedAway = false;  // the host said why, so the end of the connection says nothing more
 		bool                              helloSaid = false;   // the connection opened and our hello went: no welcome after it is the host not answering
 		// This game's edge to the session's form IDs (common/FormTranslate.h): our load order as the hello sent it, and
@@ -462,16 +462,15 @@ namespace Session
 		{
 			keeper.Join();
 			target = { .host = a_host };
-			problem.clear();
+			problem = {};
 			Connect();
 			logs::info("Session: joining the host {} through Steam", Redact::Alias(a_host));
 		}
 
 		// What a friend is dressed in or holds is from a mod this game lacks: said on screen once for each friend, with the
-		// mods' names. The log has every such mod (Note).
+		// first mod's name and how many more there are, so it stays on the HUD's one line. The log has every such mod (Note).
 		void SayMissing(std::uint32_t a_player, const FormTranslate::Result& a_result)
 		{
-			constexpr std::size_t    MOST = 3;
 			std::vector<std::string> mods;
 			for (const auto id : a_result.unmapped) {
 				const auto plugin = FormIds::IsRuntime(id) ? std::string{} : forms.SessionPlugin(id);
@@ -482,12 +481,9 @@ namespace Session
 			if (mods.empty() || !toldMissing.insert(a_player).second) {
 				return;
 			}
-			std::string names;
-			for (std::size_t i = 0; i < (std::min)(mods.size(), MOST); ++i) {
-				names += (i == 0 ? "" : ", ") + FormsCommand::Shown(mods[i]);
-			}
-			if (mods.size() > MOST) {
-				names += " ...";
+			auto names = FormsCommand::Shown(mods.front());
+			if (mods.size() > 1) {
+				names += std::format(" +{}", mods.size() - 1);
 			}
 			RE::SendHUDMessage::ShowHUDMessage(Text::Format("looks.missing", { { "player", RemotePlayers::NameOf(a_player) }, { "mods", names } }).c_str());
 		}
@@ -515,7 +511,7 @@ namespace Session
 			Shots::Started(playerId);
 			WorldRecord::Welcomed(playerId == hostId);  // the host's world's doors and traps from before are told
 			WorldObjects::Welcomed(playerId);  // the session's doors follow the welcome
-			QuestSync::Welcomed(playerId, playerId == hostId, a_joins);  // ... and its quests (the host's game says its own)
+			QuestSync::Welcomed(playerId, playerId == hostId, a_joins, a_back);  // ... and its quests (the host's game says its own)
 			QuestRewards::Welcomed(playerId);  // ... and its quest rewards: none from before is said or given
 			WorldClock::Welcomed(playerId);  // ... and its clock: lined up afresh with the owner's
 			Conversations::Welcomed(playerId);  // ... and its conversations: a talk under way is said again
@@ -753,7 +749,7 @@ namespace Session
 						break;
 					}
 					if (back) {
-						problem.clear();
+						problem = {};
 						RE::SendHUDMessage::ShowHUDMessage(Text::Get("notice.back").c_str());
 						logs::info("Session: back in");
 					}
@@ -794,7 +790,7 @@ namespace Session
 					logs::warn("Session: the host turned us away: {}", Redact::OneLine(msg->reason));
 					turnedAway = true;
 					wrongPassword = Text::IsWrongPassword(msg->reason);
-					Tell(Text::Reject(msg->reason));
+					Tell(Text::Note::Refusal(msg->reason));
 				}
 				break;
 			case Protocol::MessageType::kPlayerJoined:
@@ -824,7 +820,7 @@ namespace Session
 				if (const auto msg = Protocol::DecodeRemoved(a_data)) {
 					logs::warn("Session: the host {} us", msg->banned ? "banned" : "removed");
 					turnedAway = true;
-					Tell(Text::Get(msg->banned ? "notice.banned" : "notice.kicked"));
+					Tell(Text::Note{ msg->banned ? "notice.banned" : "notice.kicked" });
 				}
 				break;
 			case Protocol::MessageType::kRules:
@@ -846,7 +842,7 @@ namespace Session
 				if (auto msg = Protocol::DecodeHostInfo(a_data); msg && role == Role::kHost) {
 					bans = std::move(msg->bans);
 					if (msg->result == Protocol::HostResult::kNotSaved || msg->result == Protocol::HostResult::kNotBanned) {
-						Tell(Text::Get(msg->result == Protocol::HostResult::kNotSaved ? "notice.ban_unsaved" : "notice.not_banned"));
+						Tell(Text::Note{ msg->result == Protocol::HostResult::kNotSaved ? "notice.ban_unsaved" : "notice.not_banned" });
 					}
 				}
 				break;
@@ -1013,7 +1009,7 @@ namespace Session
 			case Protocol::MessageType::kRemoteChat:
 				if (const auto msg = Protocol::DecodeChatLine(a_data); msg && welcomed) {
 					const auto name = names.find(msg->playerId);
-					Chat::Heard(*msg, msg->playerId == playerId ? Text::Get("chat.you") : name == names.end() ? std::string{} : name->second);
+					Chat::Heard(*msg, name == names.end() ? std::string{} : name->second);
 				}
 				break;
 			case Protocol::MessageType::kChatRefused:
@@ -1109,6 +1105,11 @@ namespace Session
 				break;
 			case Protocol::MessageType::kPing:
 				if (const auto msg = Protocol::DecodePing(a_data); msg && names.contains(msg->playerId)) {
+					Pings::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kPingWord:
+				if (const auto msg = Protocol::DecodePingWord(a_data); msg && (msg->word == Protocol::PingWord::kPassedOn ? msg->playerId == 0 : names.contains(msg->playerId))) {
 					Pings::Heard(*msg);
 				}
 				break;
@@ -1496,11 +1497,11 @@ namespace Session
 				}
 			}
 			if (Steam::TakeAskedAgain()) {
-				Tell(Text::Get("notice.steam_back"));
+				Tell(Text::Note{ "notice.steam_back" });
 			}
 			if (const auto refusal = Steam::TakeLobbyRefusal()) {
 				Menu::SteamAnswered();
-				Tell(Text::Get(*refusal == Steam::LobbyRefusal::kFull ? "notice.lobby_full" : "notice.no_answer"));
+				Tell(Text::Note{ *refusal == Steam::LobbyRefusal::kFull ? "notice.lobby_full" : "notice.no_answer" });
 			}
 			const auto asked = Steam::TakeJoinTarget();
 			if (!asked) {
@@ -1563,7 +1564,7 @@ namespace Session
 			// Connected and said hello, and no word back (no welcome, no refusal): the host took the connection and never
 			// answered, which is not "could not be reached".
 			const bool silent = helloSaid && !wasIn && !told;
-			const auto ownGame = wasIn ? NewGame::LostText() : std::string{};  // before EndNow forgets the room
+			const auto ownGame = wasIn ? NewGame::LostNote() : Text::Note{};  // before EndNow forgets the room
 			if (silent) {
 				logs::warn("Session: the host took our connection and our hello, and never answered (no welcome, no refusal)");
 			}
@@ -1573,11 +1574,11 @@ namespace Session
 			if (keeper.Ended(end, LocalPlayer::InWorld(), Clock::now())) {
 				if (!trying) {
 					logs::info("Session: trying to get back in every {} s, for {} min", ReconnectRules::DELAY.count(), ReconnectRules::WITHIN.count());
-					Tell(Text::Get(wasIn ? "notice.lost_trying" : "notice.not_in_trying"));
+					Tell(Text::Note{ wasIn ? "notice.lost_trying" : "notice.not_in_trying" });
 				}
 			} else if (!told) {
-				Tell(!ownGame.empty() ? ownGame :
-				                        Text::Get(end == End::kHostClosed ? "notice.host_closed" : wasIn ? "notice.lost" : silent ? "notice.no_welcome" : "notice.not_in"));
+				Tell(!ownGame.Empty() ? ownGame :
+				                        Text::Note{ end == End::kHostClosed ? "notice.host_closed" : wasIn ? "notice.lost" : silent ? "notice.no_welcome" : "notice.not_in" });
 			}
 		}
 
@@ -1594,15 +1595,15 @@ namespace Session
 				break;
 			case Do::kSaySteam:
 				logs::info("Session: our Steam has no connection to its servers: waiting for it before the next try");
-				Tell(Text::Get("notice.steam_down"));
+				Tell(Text::Note{ "notice.steam_down" });
 				break;
 			case Do::kSaySteamBack:
 				logs::info("Session: our Steam is connected again: going on trying");
-				Tell(Text::Get("notice.steam_back"));
+				Tell(Text::Note{ "notice.steam_back" });
 				break;
 			case Do::kGiveUp:
 				logs::info("Session: not back in after {} min: no more tries", ReconnectRules::WITHIN.count());
-				Tell(Text::Get("notice.gave_up"));
+				Tell(Text::Note{ "notice.gave_up" });
 				break;
 			case Do::kNothing:
 				break;
@@ -1632,12 +1633,12 @@ namespace Session
 		const bool  steam = config.steam && config.transport != "enet" && !hostHere;
 		if (steam && !Steam::Available()) {
 			a_why = "Steam is not available: " + Steam::Unavailable();
-			Tell(Text::Get(Steam::SecondGame() ? "notice.second_game" : "menu.no_steam"));
+			Tell(Text::Note{ Steam::SecondGame() ? "notice.second_game" : "menu.no_steam" });
 			return false;
 		}
 		if (config.passwordLost) {  // never open to everyone in its place
 			a_why = "the saved password can't be read on this PC";
-			Tell(Text::Get("notice.password_lost"));
+			Tell(Text::Note{ "notice.password_lost" });
 			return false;
 		}
 		// New for each time we host, and kept while we do.
@@ -1668,14 +1669,14 @@ namespace Session
 		if (!server->Start(options, std::move(extra))) {
 			server.reset();
 			a_why = std::format("the session server could not start (UDP port {} in use?)", config.port);
-			Tell(Text::Format("notice.port", { { "port", config.port } }));
+			Tell(Text::Note{ "notice.port", { { "port", config.port } } });
 			return false;
 		}
 		if (steam) {
 			Steam::StartHosting(Protocol::Seats(config.maxPlayers));
 		}
 		Reset();
-		problem.clear();
+		problem = {};
 		role = Role::kHost;
 		client = std::make_unique<NetClient>();
 		client->Connect("127.0.0.1", config.port);
@@ -1694,7 +1695,7 @@ namespace Session
 		}
 		keeper.Join();
 		target = { .address = a_address };
-		problem.clear();
+		problem = {};
 		Connect();
 		logs::info("Session: joining an address over UDP");
 		return true;
@@ -1711,7 +1712,7 @@ namespace Session
 	{
 		if (keeper.Trying()) {
 			logs::info("Session: no more tries to get back in ({})", a_why);
-			problem.clear();
+			problem = {};
 		}
 		keeper.Stop();
 		EndNow(a_why);
@@ -1754,7 +1755,7 @@ namespace Session
 		if (keeper.WorldGone()) {
 			logs::info("Session: no more tries to get back in ({})", a_why);
 			EndNow(a_why);  // a try under way, if there is one
-			Tell(Text::Get("notice.world_gone"));
+			Tell(Text::Note{ "notice.world_gone" });
 		}
 	}
 
@@ -1791,6 +1792,7 @@ namespace Session
 			GameThread::Stage("Downed::Frame");
 			WorldObjects::Alone();  // the world's record is kept outside a session too
 			Traps::Alone();
+			QuestSync::Alone();
 			Downed::Frame(0, {});  // no friends: our flag off, or a down that began in a session goes on its clock
 			return;
 		}
@@ -1809,7 +1811,7 @@ namespace Session
 				Handle(event.data);
 				if (std::exchange(otherSession, false)) {
 					EndNow("another session than the one that was lost");
-					Tell(Text::Get("notice.other_session"));
+					Tell(Text::Note{ "notice.other_session" });
 					return;
 				}
 				break;
@@ -1823,6 +1825,7 @@ namespace Session
 		if (!welcomed || door.Shut()) {
 			WorldObjects::Alone();  // not let in yet, or in our own opening: our world alone still
 			Traps::Alone();
+			QuestSync::Alone();
 		}
 		if (welcomed) {
 			Beat(Clock::now());
@@ -1985,16 +1988,16 @@ namespace Session
 		return wrongPassword;
 	}
 
-	const std::string& Problem()
+	std::string Problem()
 	{
-		return problem;
+		return problem.Now();
 	}
 
 	// Never in the log: the text may hold what another player's game sent (a changed server's refusal).
-	void Tell(std::string a_text)
+	void Tell(Text::Note a_note)
 	{
-		problem = std::move(a_text);
-		RE::SendHUDMessage::ShowHUDMessage(problem.c_str());
+		problem = std::move(a_note);
+		RE::SendHUDMessage::ShowHUDMessage(problem.Now().c_str());
 	}
 
 	bool Active()

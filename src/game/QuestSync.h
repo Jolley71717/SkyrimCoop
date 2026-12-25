@@ -42,8 +42,9 @@ namespace QuestSync
 	// The session let us in as a_playerId (the host's game when a_host): what this game knew of the session's quests
 	// is forgotten; the host's game says its world's quests next,
 	// in the place of the session's; or added to them when a_joins: it comes into a new game it started together with the
-	// others, whose games have said what they did in it already.
-	void Welcomed(std::uint32_t a_playerId, bool a_host, bool a_joins = false);
+	// others, whose games have said what they did in it already; or when it is a_back in the session whose connection it
+	// lost, in the world it left it in (QuestRules::AddsWorld).
+	void Welcomed(std::uint32_t a_playerId, bool a_host, bool a_joins = false, bool a_back = false);
 
 	// Once a tick while in a session and let in: reports what is new here, makes the session's word where this game is
 	// behind, and says the host's world or asks for the session's word again after a load.
@@ -106,7 +107,7 @@ namespace QuestSync
 	[[nodiscard]] bool HostsWorld();
 	// The host's game: its world is new (its welcome, a load) and the session does not know it yet: ResetDue until its reset is
 	// sent (this frame's or the next's QuestSync::Frame), AwaitsReset until that came back too. What others did, heard until
-	// then, they did in the world before. Neither after a new game started together: the session's world is that one already.
+	// then, they did in the world before. Neither after a new game started together, nor back after a lost connection in the same world: the session's world is that one already.
 	[[nodiscard]] bool ResetDue();
 	[[nodiscard]] bool AwaitsReset();
 	// Whether a friend is near our player, or was a moment ago (as a stage that moves the player is judged).
@@ -121,7 +122,8 @@ namespace QuestSync
 	void AfterLoad(bool a_worked);
 
 	// The co-save: the radiant jobs this game runs for the session's runs as it saves, so that a load of that save stops
-	// each one no run of the session claims (a job left running for a run that is over). Read before AfterLoad; a revert
+	// each one no run of the session claims (a job left running for a run that is over); and the shared quests stopped to
+	// start again with the host's location, so that a load of a save made in between starts them. Read before AfterLoad; a revert
 	// (a new game, a save without it) leaves none.
 	inline constexpr std::uint32_t COSAVE_RUNS = 0x52514B53;  // "SKQR"
 	inline constexpr std::uint32_t COSAVE_RUNS_VERSION = 1;
@@ -134,6 +136,9 @@ namespace QuestSync
 	inline constexpr std::uint32_t COSAVE_CAUGHT_UP_VERSION = 1;
 	void WriteCaughtUp(SKSE::SerializationInterface* a_intf);
 	void ReadCaughtUp(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+
+	// A frame outside a session, or not let into one yet: a shared quest stopped for the host's location runs on as our own.
+	void Alone();
 
 	// The session ended.
 	void Clear();

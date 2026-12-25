@@ -403,25 +403,25 @@ TEST("chat: the last hundred lines are kept, and six are on the screen for twelv
 {
 	ChatRules::Log log;
 	log.Welcomed(2, 77);
-	CHECK(log.Lines().empty());
+	CHECK(log.Lines("You").empty());
 	for (int i = 1; i <= 105; ++i) {
 		CHECK(log.Heard(1, "Lydia", std::format("line {}", i), START + 1s * i));
 	}
-	const auto lines = log.Lines();
+	const auto lines = log.Lines("You");
 	REQUIRE(lines.size() == ChatRules::KEPT);
 	CHECK(lines.front().text == "line 6");
 	CHECK(lines.back().text == "line 105");
 	CHECK(lines.back().number == 105u);
 	CHECK(lines.back().name == "Lydia");
 	CHECK(!lines.back().own);
-	const auto recent = log.Recent(START + 105s);
+	const auto recent = log.Recent(START + 105s, "You");
 	REQUIRE(recent.size() == ChatRules::ON_SCREEN);
 	CHECK(recent.front().text == "line 100");
 	CHECK(recent.back().text == "line 105");
-	CHECK(log.Recent(START + 105s + 11s).size() == 1u);
-	CHECK(log.Recent(START + 105s + 12s).empty());
+	CHECK(log.Recent(START + 105s + 11s, "You").size() == 1u);
+	CHECK(log.Recent(START + 105s + 12s, "You").empty());
 	CHECK(log.Heard(2, "You", "mine", START));
-	CHECK(log.Lines().back().own);
+	CHECK(log.Lines("You").back().own);
 }
 
 TEST("chat: a line that is none by the rules is not shown, whatever server sent it")
@@ -431,7 +431,7 @@ TEST("chat: a line that is none by the rules is not shown, whatever server sent 
 	for (const std::string_view text : { "", " ", "<b>x</b>", "a  b", "\xFF" }) {
 		CHECK(!log.Heard(1, "Lydia", text, START));
 	}
-	CHECK(log.Lines().empty());
+	CHECK(log.Lines("You").empty());
 }
 
 TEST("chat: a muted player's lines go from the screen and stay away, for this session and through a lost connection")
@@ -444,16 +444,16 @@ TEST("chat: a muted player's lines go from the screen and stay away, for this se
 	CHECK(log.Muted(1));
 	CHECK(log.MutedCount() == 1u);
 	CHECK(!log.Heard(1, "Lydia", "while muted", START));
-	REQUIRE(log.Lines().size() == 1u);
-	CHECK(log.Lines().front().text == "hers");
-	CHECK(log.Recent(START).size() == 1u);
+	REQUIRE(log.Lines("You").size() == 1u);
+	CHECK(log.Lines("You").front().text == "hers");
+	CHECK(log.Recent(START, "You").size() == 1u);
 
 	log.Welcomed(2, 77);  // the connection came back
 	CHECK(log.Muted(1));
 	CHECK(!log.Heard(1, "Lydia", "still", START));
 	log.Mute(1, false);
 	CHECK(log.Heard(1, "Lydia", "after", START));
-	const auto lines = log.Lines();
+	const auto lines = log.Lines("You");
 	REQUIRE(lines.size() == 3u);  // what was said while muted is not among them
 	CHECK(lines[0].text == "before");
 	CHECK(lines[2].text == "after");
@@ -464,7 +464,7 @@ TEST("chat: a muted player's lines go from the screen and stay away, for this se
 	log.Mute(1, true);
 	log.Welcomed(1, 78);  // another session: its player 1 is somebody else
 	CHECK(!log.Muted(1));
-	CHECK(log.Lines().empty());
+	CHECK(log.Lines("You").empty());
 }
 
 TEST("chat: a line the server refused waits to be sent again, once, and never over a newer one")
@@ -495,10 +495,34 @@ TEST("chat: our own lines are of another color than a friend's, whatever the fri
 	log.Welcomed(2, 77);
 	CHECK(log.Heard(1, "You", "not you", START));
 	CHECK(log.Heard(2, "You", "me", START));
-	const auto lines = log.Lines();
+	const auto lines = log.Lines("You");
 	REQUIRE(lines.size() == 2u);
 	CHECK(lines[0].name == lines[1].name);
 	CHECK(ChatRules::NameColor(lines[0].own) != ChatRules::NameColor(lines[1].own));
+}
+
+TEST("chat: our own lines have the word for us of the language the player reads now, a friend's their name")
+{
+	ChatRules::Log log;
+	log.Welcomed(2, 77);
+	CHECK(log.Heard(2, "Ysolda", "mine", START));  // whatever name comes with it
+	CHECK(log.Heard(1, "You", "a friend's", START));
+	const auto names = [&] {
+		std::vector<std::string> out;
+		for (const auto& line : log.Lines(Text::Get("chat.you"))) {
+			out.push_back(line.name);
+		}
+		for (const auto& line : log.Recent(START, Text::Get("chat.you"))) {
+			out.push_back(line.name);
+		}
+		return out;
+	};
+	CHECK((names() == std::vector<std::string>{ "You", "You", "You", "You" }));
+	Text::Use("de", Text::Parse("chat.you = Du\n"));
+	const auto german = names();
+	Text::Use("en", {});
+	CHECK((german == std::vector<std::string>{ "Du", "You", "Du", "You" }));
+	CHECK((names() == std::vector<std::string>{ "You", "You", "You", "You" }));
 }
 
 TEST("chat: the HUD's lines are clear of the subtitles and of the middle of the screen")
@@ -755,12 +779,12 @@ TEST("chat page: a session that ends takes it and the players' page along")
 	Model      model;
 	const auto world = InSession();
 	model.OpenChat();
-	CHECK(model.SessionChanged() == Command{ Command::Kind::kClose });
+	CHECK(model.SessionChanged(world.now) == Command{ Command::Kind::kClose });
 	model.Open();
 	while (model.Show(world).rows.at(model.Show(world).focus).id != "players") {
 		(void)model.Press(Key::kDown, world);
 	}
 	(void)model.Press(Key::kSelect, world);
-	CHECK(!model.SessionChanged());
+	CHECK(!model.SessionChanged(world.now));
 	CHECK(model.At() == Page::kMain);
 }

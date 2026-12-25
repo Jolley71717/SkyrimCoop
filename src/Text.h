@@ -317,8 +317,9 @@ namespace Text
 	}
 
 	// Picks the language (sLanguage in SkyrimCoop.ini, else the game's own sLanguage, else English) and reads its
-	// file from Data/SKSE/Plugins/SkyrimCoop/lang. Once, when the game's data is loaded (Text.cpp, the plugin only).
-	void Load();
+	// file from Data/SKSE/Plugins/SkyrimCoop/lang. When the game's data is loaded, and when the player picks another (Text.cpp,
+	// the plugin only). a_instead: this language, whatever is set, until the next Load (the developer channel's `texts`).
+	void Load(std::string_view a_instead = {});
 
 	// The English text of a key (the key itself for one that does not exist, so a typo shows where it is read).
 	[[nodiscard]] inline std::string GetEnglish(std::string_view a_key)
@@ -326,6 +327,13 @@ namespace Text
 		const auto& english = detail::EnglishMap();
 		const auto  it = english.find(a_key);
 		return it != english.end() ? std::string{ it->second } : std::string{ a_key };
+	}
+
+	// The English a server sends for a refusal (SENT_TABLE), for the others the same as GetEnglish.
+	[[nodiscard]] inline std::string GetSent(std::string_view a_key)
+	{
+		const auto it = std::ranges::find(SENT_TABLE, a_key, &Entry::key);
+		return it != std::end(SENT_TABLE) ? std::string{ it->text } : GetEnglish(a_key);
 	}
 
 	// The text of a key in the current language: the file's, else the English.
@@ -348,6 +356,11 @@ namespace Text
 	[[nodiscard]] inline std::string FormatEnglish(std::string_view a_key, std::initializer_list<Arg> a_args)
 	{
 		return Expand(GetEnglish(a_key), a_args);
+	}
+
+	[[nodiscard]] inline std::string FormatSent(std::string_view a_key, std::initializer_list<Arg> a_args)
+	{
+		return Expand(GetSent(a_key), a_args);
 	}
 
 	// The placeholders' values when a_text is a_template filled in, or nothing when it is not. Each placeholder takes
@@ -402,7 +415,7 @@ namespace Text
 	}
 
 	// A server's refusal as the joining player reads it. The server's texts are English on the wire (it builds them
-	// from the reject.* keys with FormatEnglish, so any version of the server, or a dedicated one, sends the same);
+	// from the reject.* keys with FormatEnglish or FormatSent, so any version of the server, or a dedicated one, sends the same);
 	// the ones this game knows are shown in its language, and any other text (a changed server's) as it came.
 	[[nodiscard]] inline std::string Reject(std::string_view a_reason)
 	{
@@ -410,10 +423,48 @@ namespace Text
 			if (!entry.key.starts_with("reject.")) {
 				continue;
 			}
-			if (const auto values = Match(entry.text, a_reason)) {
+			if (const auto values = Match(GetSent(entry.key), a_reason)) {
 				return Expand(Get(entry.key), std::span<const Arg>{ *values });
 			}
 		}
 		return std::string{ a_reason };
 	}
+
+	// A text to show later or for long: which one it is and its placeholders' values, so that Now() is in the language the
+	// player reads by then. A server's refusal is kept as it came (Reject).
+	class Note
+	{
+	public:
+		Note() = default;
+		// a_texts: placeholders whose value is another text, by its key ({ "join", "menu.join" }).
+		explicit Note(std::string_view a_key, std::vector<Arg> a_args = {}, std::vector<Arg> a_texts = {}) :
+			key(a_key), args(std::move(a_args)), texts(std::move(a_texts))
+		{}
+
+		[[nodiscard]] static Note Refusal(std::string_view a_reason)
+		{
+			Note note;
+			note.reason = a_reason;
+			return note;
+		}
+
+		[[nodiscard]] bool        Empty() const { return key.empty() && reason.empty(); }
+		[[nodiscard]] std::string Now() const
+		{
+			if (key.empty()) {
+				return reason.empty() ? std::string{} : Reject(reason);
+			}
+			auto values = args;
+			for (const auto& text : texts) {
+				values.emplace_back(text.name, Get(text.value));
+			}
+			return Expand(Get(key), std::span<const Arg>{ values });
+		}
+
+	private:
+		std::string      key;
+		std::vector<Arg> args;
+		std::vector<Arg> texts;
+		std::string      reason;  // the server's own English
+	};
 }

@@ -1,7 +1,10 @@
 #!/bin/bash
 # start.sh [--cell <cell>] [--host-only | --vm-only]   starts Skyrim through SKSE on both machines, unattended, and
 #                                                       waits for the plugin; then makes the VM's dev channel reachable
-# start.sh stop [--host-only | --vm-only]              closes Skyrim on both (and puts Skyrim.ini back after a --cell start)
+# start.sh stop [--host-only | --vm-only]              closes Skyrim on both, any that runs (and puts Skyrim.ini back after a
+#                                                       --cell start): for a person at the keyboard
+# start.sh stop --ours [--host-only | --vm-only]       the same for scripts: on the host only the game start.sh started, since
+#                                                       another one there is its user's own (left open, exit code 1)
 #
 # The host's game is started here (this shell runs on the host's desktop); the VM's through ssh and the rig's
 # scheduled-task helper ($VM_RUN), since an ssh session can't show a window. Without --cell both stay at the main
@@ -10,9 +13,42 @@
 # passes only when each game says (`where`) its player is in that world with no box open over it (menus ... modal=0;
 # a new game's one-time questions, such as Survival Mode's, are answered by the plugin on the rig: main.cpp).
 # Steam must be running and signed in on both machines.
+#
+# Each game is told to keep its achievements from the player before anything else is done with it, and must say that it does
+# (awards.sh), again once its player is in the world. When one does not, both are closed and this ends with exit code 3.
+# A Skyrim that runs already is never touched: exit code 1, and nothing is started.
 . "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 set -u
 VM_RUN=${VM_RUN:-C:/F4MP/in-vm-run.ps1}
+# awards_or_close <host|vm> <when>: that game keeps its achievements from the player, or both are closed and this ends (exit 3)
+awards_or_close() {
+	local why; why=$(awards_fault "$1")
+	if [ -z "$why" ]; then say "$1: achievements are kept from the player ($2)"; return 0; fi
+	if awards_gone "$1"; then say "$1: its game does not run ($2): nothing to keep from anyone"; rc=1; return 0; fi
+	if [ "$1" = host ] && [ -n "${vmpid:-}" ]; then  # the VM's may be on its way up yet: closed once its start has ended
+		awards_close "$2: $why" host; wait "$vmpid"; vm_began
+		awards_close "$2: $why" vm
+	else awards_close "$2: $why"; fi
+	exit 3
+}
+# launched <host|vm>: 0 when start.ps1 got as far as launching that game, which is then ours. It says "launching" right before;
+# a refusal (a game that runs already) comes earlier, and what runs there is then not ours. The VM's log with no "exit" line was
+# cut off with ssh: its game may have been launched (none ran as this start began)
+launched() {
+	local f="$STAGE/skyrim-$1-start.log"
+	grep -q '^launching ' "$f" || { [ "$1" = vm ] && ! grep -q '^exit ' "$f"; }
+}
+# mark_or_say <host|vm>: that game written down as ours; 1, said loudly, when it can't be
+mark_or_say() { awards_mark "$1" && return 0; say "$1: THE RIG'S OWN GAME MAY BE OPEN THERE, and could not be read or written down as ours: this start fails"; return 1; }
+vm_began() { launched vm && mark_or_say vm; }
+# mark_or_close <host|vm>: ... and then every game this start knows to be its own is closed, and it ends (exit 3)
+mark_or_close() {
+	mark_or_say "$1" && return 0
+	awards_close "the $1's game is not known to be ours" "$1"
+	if [ "$1" = host ] && [ $vmside = 1 ]; then wait "$vmpid"; vm_began; awards_close "this start failed" vm; fi
+	if [ "$1" = vm ] && [ $host = 1 ]; then awards_close "this start failed" host; fi
+	exit 3
+}
 # into_world <host|vm>: coc to the cell from the main menu, then up to 90 s for the player in the world with no modal box
 into_world() {
 	local who=$1 r w i
@@ -71,14 +107,15 @@ if [ "${1:-}" = selftest ]; then
 	[ $bad = 0 ] && echo "start.sh selftest: all ok" || echo "start.sh selftest: FAILED"
 	exit $bad
 fi
-what=start; cell=""; host=1; vmside=1
+what=start; cell=""; host=1; vmside=1; ours=0
 while [ $# -gt 0 ]; do
 	case "$1" in
 	stop) what=stop ;;
+	--ours) ours=1 ;;
 	--cell) cell=$2; shift ;;
 	--host-only) vmside=0 ;;
 	--vm-only) host=0 ;;
-	*) sed -n '2,4p' "$0"; exit 2 ;;
+	*) sed -n '2,8p' "$0"; exit 2 ;;
 	esac
 	shift
 done
@@ -88,14 +125,23 @@ done
 rig_guard || exit 1
 lock_keepalive
 
+stopped() { if awards_gone "$1"; then say "$1: stopped"; else say "$1: ITS GAME MAY STILL RUN"; left=1; fi; }
 if [ $what = stop ]; then
 	# Stop-Process, as the Fallout rig's restarts do: a scripted quit through the menus would need input this PR doesn't have
-	[ $host = 1 ] && { taskkill //IM "$GAME_EXE.exe" //F >/dev/null 2>&1; taskkill //IM skse64_loader.exe //F >/dev/null 2>&1; sleep 3; powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$RIG/start.ps1")" -RestoreIni; say "host: stopped"; }
-	[ $vmside = 1 ] && { vmssh "Stop-Process -Name $GAME_EXE,skse64_loader -Force -ErrorAction SilentlyContinue; Start-Sleep 3; powershell -NoProfile -ExecutionPolicy Bypass -File $VM_DIR/start.ps1 -RestoreIni"; say "vm: stopped"; }
-	exit 0
+	left=0
+	if [ $host = 1 ] && [ $ours = 1 ]; then
+		if awards_end host; then powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$RIG/start.ps1")" -RestoreIni; else left=1; fi
+	elif [ $host = 1 ]; then taskkill //IM "$GAME_EXE.exe" //F >/dev/null 2>&1; taskkill //IM skse64_loader.exe //F >/dev/null 2>&1; sleep 3; powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$RIG/start.ps1")" -RestoreIni; stopped host; fi
+	[ $vmside = 1 ] && { vmssh "Stop-Process -Name $GAME_EXE,skse64_loader -Force -ErrorAction SilentlyContinue; Start-Sleep 3; powershell -NoProfile -ExecutionPolicy Bypass -File $VM_DIR/start.ps1 -RestoreIni"; stopped vm; }
+	exit $left
 fi
 
 no_fallout || exit 1
+# A game that runs already is not started again, told anything or closed: it may be somebody's own. Both sides looked at first.
+for w in $([ $host = 1 ] && echo host) $([ $vmside = 1 ] && echo vm); do
+	r=$(awards_game $w)
+	[ "$r" = none ] || { say "refusing: $([ -n "$r" ] && echo "a Skyrim runs on the $w already: left as it is" || echo "whether a Skyrim runs on the $w can't be told (no answer)"); nothing is started"; exit 1; }
+done
 cellarg=(); vmcell=""
 # --cell is not given to start.ps1: Skyrim SE never runs Skyrim.ini's sStartingConsoleCommand (both games sat at the main
 # menu). Each game is told "coc <cell>" over its developer channel once it is up (into_world, below).
@@ -113,21 +159,28 @@ if [ $vmside = 1 ]; then
 fi
 if [ $host = 1 ]; then
 	say "host: starting"
-	powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$RIG/start.ps1")" -Game "$(cygpath -w "$HOST_GAME")" "${cellarg[@]}" || rc=1
+	powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$RIG/start.ps1")" -Game "$(cygpath -w "$HOST_GAME")" "${cellarg[@]}" > "$STAGE/skyrim-host-start.log" || rc=1
+	cat "$STAGE/skyrim-host-start.log"
 	[ $rc = 0 ] && { r=$(host ping); [ "$r" = pong ] && say "host: dev channel answers" || { say "host: dev channel gives no answer ('$r')"; rc=1; }; }
+	if launched host; then mark_or_close host; awards_or_close host "as it started"; fi
 fi
 if [ $vmside = 1 ]; then
 	wait "$vmpid"
 	cat "$STAGE/skyrim-vm-start.log"
 	grep -q '^exit 0' "$STAGE/skyrim-vm-start.log" || rc=1
+	launched vm && mark_or_close vm
 	if vm_token_fetch && tunnel; then
 		r=$(vm ping); [ "$r" = pong ] && say "vm: dev channel answers (through the tunnel on $VM_TUNNEL_PORT)" || { say "vm: dev channel gives no answer ('$r')"; rc=1; }
 	else
 		say "vm: no dev token read, or no tunnel made"; rc=1
 	fi
+	if launched vm; then awards_or_close vm "as it started"; fi
 fi
+vmpid=""
 if [ $rc = 0 ] && [ -n "$cell" ]; then
 	[ $host = 1 ] && { into_world host || rc=1; }
 	[ $vmside = 1 ] && { into_world vm || rc=1; }
+	[ $host = 1 ] && awards_or_close host "in the world"
+	[ $vmside = 1 ] && awards_or_close vm "in the world"
 fi
 exit $rc

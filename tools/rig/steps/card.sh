@@ -97,7 +97,7 @@ game_again() {
 	life_end "$w" "started afresh before $2"
 	log_keep "$w"
 	dc vm 'session leave' >/dev/null; dc host 'session leave' >/dev/null; dc host 'steam stophost' >/dev/null
-	bash "$RIG/start.sh" stop "--$w-only" > "$log" 2>&1
+	bash "$RIG/start.sh" stop --ours "--$w-only" > "$log" 2>&1
 	if ! bash "$RIG/start.sh" "--$w-only" --cell "$SMOKE_CELL" >> "$log" 2>&1; then _rig_stop "the $w's game did not start again" "see $log"; return 1; fi
 	if [ "$w" = vm ]; then vm_token_fetch && tunnel || { _rig_stop "the VM's dev channel can't be reached" "after its game was started afresh"; return 1; }; fi
 	log_fresh "$w"

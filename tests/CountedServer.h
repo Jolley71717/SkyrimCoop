@@ -1,0 +1,231 @@
+#pragma once
+
+// common/Server.cpp built once more, with every decoder it calls counted by the type of the message: that a message was sent
+// does not say its handler ever saw it. For one source file of a program (tests/HostileServerTests.cpp,
+// tools/fuzz/ServerFuzz.cpp), where Server and Fixture mean the counted ones from here on.
+
+#define Server CountedServer
+#define Fixture CountedFixture
+#include "ServerFixture.h"
+
+#include "MessageReaders.h"
+#include "SourceTree.h"
+
+// What common/Server.cpp includes, before the names below change.
+#include "BanList.h"
+#include "DropStore.h"
+#include "DuelBook.h"
+#include "EnetTransport.h"
+#include "FormIds.h"
+#include "GuessPace.h"
+#include "JoinBook.h"
+#include "JoinProof.h"
+#include "KeyMaker.h"
+#include "LootLog.h"
+#include "MapBook.h"
+#include "Name.h"
+#include "MadeBook.h"
+#include "FollowerBook.h"
+#include "DragonBook.h"
+#include "MindBook.h"
+#include "ModLooks.h"
+#include "NpcBook.h"
+#include "NpcFates.h"
+#include "PickupBook.h"
+#include "GiftBook.h"
+#include "PrintBook.h"
+#include "TrapBook.h"
+#include "TriggerBook.h"
+#include "UseMarkBook.h"
+#include "QuestBook.h"
+#include "ApartRules.h"
+#include "BodyBook.h"
+#include "ChatText.h"
+#include "ObjectBook.h"
+#include "QuestRuns.h"
+#include "Redact.h"
+#include "RefBook.h"
+#include "RestBook.h"
+#include "RideBook.h"
+#include "RollBook.h"
+#include "SessionLevel.h"
+#include "RoomBook.h"
+#include "SitBook.h"
+#include "TalkBook.h"
+#include "Text.h"
+#include "TokenBucket.h"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <format>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <random>
+#include <set>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+
+namespace
+{
+	// How often a decoder was called for a message of each type, by the servers of this program.
+	std::array<std::atomic<std::uint32_t>, 256> g_looked{};
+}
+
+// Protocol, with the decoders the server calls counted. One missing here leaves its type at nothing, and the test says so.
+namespace CountedProtocol
+{
+	using namespace ::Protocol;
+
+#define COUNTED(a_decoder)                                                          \
+	template <class... Args>                                                        \
+	auto a_decoder(std::span<const std::uint8_t> a_data, Args... a_args)            \
+	{                                                                               \
+		if (!a_data.empty()) {                                                      \
+			++g_looked[a_data[0]];                                                  \
+		}                                                                           \
+		return ::Protocol::a_decoder(a_data, a_args...);                            \
+	}
+	COUNTED(DecodeActivation)
+	COUNTED(DecodeAllies)
+	COUNTED(DecodeApart)
+	COUNTED(DecodeAskObjectRests)
+	COUNTED(DecodeBlowDamage)
+	COUNTED(DecodeBodies)
+	COUNTED(DecodeBring)
+	COUNTED(DecodeChatSay)
+	COUNTED(DecodeClaimDrop)
+	COUNTED(DecodeClockState)
+	COUNTED(DecodeCrimeNews)
+	COUNTED(DecodeDowned)
+	COUNTED(DecodeDragonAttacks)
+	COUNTED(DecodeDragonWait)
+	COUNTED(DecodeDragonsUp)
+	COUNTED(DecodeDropRecord)
+	COUNTED(DecodeDroppedItem)
+	COUNTED(DecodeDropsSaved)
+	COUNTED(DecodeDuelSay)
+	COUNTED(DecodeFollowers)
+	COUNTED(DecodeFriendRunAnswer)
+	COUNTED(DecodeHealsRestored)
+	COUNTED(DecodeHeartbeat)
+	COUNTED(DecodeHello)
+	COUNTED(DecodeHelpUp)
+	COUNTED(DecodeHostCommand)
+	COUNTED(DecodeHostForgot)
+	COUNTED(DecodeHostRefs)
+	COUNTED(DecodeHostWorld)
+	COUNTED(DecodeHover)
+	COUNTED(DecodeJoinAnswer)
+	COUNTED(DecodeJoinRule)
+	COUNTED(DecodeKnocks)
+	COUNTED(DecodeLine)
+	COUNTED(DecodeLooks)
+	COUNTED(DecodeLootAsk)
+	COUNTED(DecodeLootBatch)
+	COUNTED(DecodeMadeEffects)
+	COUNTED(DecodeMapMarkers)
+	COUNTED(DecodeModLookPart)
+	COUNTED(DecodeMyLevel)
+	COUNTED(DecodeNpcActions)
+	COUNTED(DecodeNpcChanged)
+	COUNTED(DecodeNpcClaims)
+	COUNTED(DecodeNpcDeaths)
+	COUNTED(DecodeNpcEffects)
+	COUNTED(DecodeNpcGear)
+	COUNTED(DecodeNpcHealths)
+	COUNTED(DecodeNpcHitAnswers)
+	COUNTED(DecodeNpcHits)
+	COUNTED(DecodeNpcMades)
+	COUNTED(DecodeNpcMinds)
+	COUNTED(DecodeNpcRace)
+	COUNTED(DecodeNpcReactions)
+	COUNTED(DecodeNpcStates)
+	COUNTED(DecodeObjectHolds)
+	COUNTED(DecodeObjectRests)
+	COUNTED(DecodePairs)
+	COUNTED(DecodePickupBatch)
+	COUNTED(DecodePing)
+	COUNTED(DecodePingWord)
+	COUNTED(DecodePlayerActions)
+	COUNTED(DecodePlayerFace)
+	COUNTED(DecodePlayerHits)
+	COUNTED(DecodePlayerJoined)
+	COUNTED(DecodePlayerLooks)
+	COUNTED(DecodePlayerState)
+	COUNTED(DecodePlayerStatus)
+	COUNTED(DecodeQuestBatch)
+	COUNTED(DecodeQuestGifts)
+	COUNTED(DecodeQuestPlan)
+	COUNTED(DecodeQuestReset)
+	COUNTED(DecodeQuestReward)
+	COUNTED(DecodeQuestRules)
+	COUNTED(DecodeQuestRun)
+	COUNTED(DecodeRefState)
+	COUNTED(DecodeRestAnswer)
+	COUNTED(DecodeRestAsk)
+	COUNTED(DecodeRestDo)
+	COUNTED(DecodeRestSelf)
+	COUNTED(DecodeRides)
+	COUNTED(DecodeRolls)
+	COUNTED(DecodeRoomStart)
+	COUNTED(DecodeRoomWord)
+	COUNTED(DecodeRules)
+	COUNTED(DecodeShots)
+	COUNTED(DecodeSits)
+	COUNTED(DecodeSkillShare)
+	COUNTED(DecodeSlowTime)
+	COUNTED(DecodeTalk)
+	COUNTED(DecodeTrapBatch)
+	COUNTED(DecodeTriggersDone)
+	COUNTED(DecodeTrip)
+	COUNTED(DecodeUseEffects)
+	COUNTED(DecodeUseMarks)
+	COUNTED(DecodeWaypoint)
+	COUNTED(DecodeWeatherAsk)
+	COUNTED(DecodeZoneLevels)
+#undef COUNTED
+}
+
+#define Protocol CountedProtocol
+#include "../common/Server.cpp"
+#undef Protocol
+
+namespace
+{
+	// The types a server hears from the host's game alone: it looks at no other's.
+	const std::set<MT> HOST_ONLY{ MT::kHostWorld, MT::kHostForgot, MT::kHostRefs, MT::kHostTraps, MT::kHostTriggers, MT::kHostMarks,
+		MT::kRules, MT::kHostCommand, MT::kJoinRule, MT::kJoinAnswer };
+
+	// The types that are nothing but their type, which no decoder reads: the last test in
+	// HostileServerTests.cpp looks at what each brings.
+	const std::set<MT> BARE{ MT::kAskRefStates, MT::kAskQuests, MT::kAskPickups, MT::kAskTraps, MT::kAskTriggers, MT::kQuestResetSeen };
+
+	// The server's own word, never taken from a game: its handler does nothing.
+	const std::set<MT> TAKEN_FOR_NOTHING{ MT::kNpcMadeAnswers };
+
+	// The types the server has a handler for, read where it is written (common/Server.cpp, onPacket), by name.
+	std::map<std::string, MT> Handled()
+	{
+		const auto root = SourceTree::Root();
+		REQUIRE(root);
+		const auto                 protocol = SourceTree::WithoutComments(SourceTree::Read(*root / "common" / "Protocol.h"));
+		const auto                 server = SourceTree::WithoutComments(SourceTree::Read(*root / "common" / "Server.cpp"));
+		const auto                 from = server.find("const auto onPacket");
+		const auto                 to = server.find("\n\t\tdefault:", from);
+		const auto                 types = protocol.find("enum class MessageType");
+		std::map<std::string, MT> out;
+		REQUIRE(from != std::string::npos && to != std::string::npos && types != std::string::npos);
+		constexpr std::string_view LABEL = "\n\t\tcase MT::";
+		for (auto at = server.find(LABEL, from); at < to; at = server.find(LABEL, at + 1)) {
+			const auto begin = at + LABEL.size();
+			const auto name = server.substr(begin, server.find(':', begin) - begin);
+			const auto value = protocol.find("\t" + name + " = ", types);
+			REQUIRE(value != std::string::npos);
+			out[name] = static_cast<MT>(std::atoi(protocol.c_str() + value + name.size() + 4));
+		}
+		return out;
+	}
+}

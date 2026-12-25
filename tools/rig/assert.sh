@@ -199,9 +199,29 @@ warn_gt() {  # warn_gt <label> <got> <soft limit> [unit]
 
 # --- reading the games -----------------------------------------------------------------------------------------
 dc() {
+	# a game that no longer kept its achievements from the player was closed (awards_loaded): nothing more is sent to either
+	[ ! -s "${A_OUT:-/nonexistent}/awards-lost" ] || return 1
+	[[ ${2:-} != "console load "* ]] || [ ! -d "${A_OUT:-}" ] || : > "$A_OUT/awards-again-$1"
 	# a load brings the save's own switches back: in_world sets them again (steps/ready.sh, encounters_off)
 	[[ ${2:-} != "console load "* ]] || [ ! -d "${A_OUT:-}" ] || : > "$A_OUT/encounters-again-$1"
 	case "$1" in host) host "${@:2}" ;; vm) vm "${@:2}" ;; *) return 2 ;; esac
+}
+# awards_loaded <host|vm>: after a load, asked again before anything goes on (in_world); 1 when that game does not keep its
+# achievements from the player: both are closed at once, and the run stops at the step's end (a step may ask from a
+# subshell, which cannot stop the run itself; awards-lost says why)
+awards_loaded() {
+	[ -e "${A_OUT:-}/awards-again-$1" ] || return 0
+	local why; why=$(awards_fault "$1")
+	if [ -n "$why" ]; then echo "after a load: $why" > "$A_OUT/awards-lost"; awards_close "after a load: $why" >&2; return 1; fi
+	rm -f "$A_OUT/awards-again-$1"
+}
+# awards_guard <when>: both games asked; the run stops, both closed, when one does not keep them
+awards_guard() {
+	local lost; [ -z "$A_RIG_STOPPED" ] || return 1
+	lost=$(cat "$A_OUT/awards-lost" 2>/dev/null)
+	[ -n "$lost" ] || { awards_check "$1" && return 0; lost=$AWARDS_WHY; echo "$lost" > "$A_OUT/awards-lost"; }
+	_rig_stop "achievements not kept out" "$lost"
+	return 1
 }
 xyz() { sed -n "s/.*$1(\([-0-9.]*\),\([-0-9.]*\),\([-0-9.]*\)).*/\1 \2 \3/p" <<<"$2" | head -1; }
 dist2() {  # dist2 "x y z" "x y z": the distance on the ground, whole units; empty when either is missing

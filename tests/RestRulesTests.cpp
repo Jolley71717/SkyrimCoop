@@ -580,6 +580,7 @@ TEST("menu: asking for hours, answering an ask, and giving one's own up")
 		for (int i = 0; i < 40; ++i) {
 			const auto view = model.Show(world);
 			if (view.rows[view.focus].id == a_id) {
+				model.Unhurried();
 				return model.Press(Key::kSelect, world);
 			}
 			(void)model.Press(Key::kDown, world);
@@ -599,11 +600,11 @@ TEST("menu: asking for hours, answering an ask, and giving one's own up")
 	CHECK((press("hours:24") == Command{ .kind = Kind::kRestAsk, .value = "24" }));
 	CHECK(model.At() == MenuModel::Page::kMain);
 
-	// A friend's ask comes while the player is on the row that asks: that row is the refusal now, never a yes.
+	// A friend's ask comes while the player is on the row that asks: that row is gone, and they are on none that answers.
 	(void)model.Press(Key::kEnd, world);
 	world.rest = { .answerable = true, .lines = "Bo asks" };
 	view = model.Show(world);
-	CHECK(view.rows[view.focus].id == "rest_no");
+	CHECK(view.rows[view.focus].id == "settings");
 	CHECK(view.body == "Bo asks");
 	CHECK(ids() == "bring leave players chat mods settings about close rest_no rest_yes rest_too ");
 	CHECK(press("rest_yes")->kind == Kind::kRestYes);
@@ -617,6 +618,6 @@ TEST("menu: asking for hours, answering an ask, and giving one's own up")
 
 	model.OpenRest();
 	CHECK(model.At() == MenuModel::Page::kRest);
-	(void)model.SessionChanged();
+	(void)model.SessionChanged(world.now);
 	CHECK(model.At() == MenuModel::Page::kMain);
 }

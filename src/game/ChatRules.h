@@ -51,7 +51,7 @@ namespace ChatRules
 	{
 		std::uint64_t     number = 0;  // from 1, in the order heard
 		std::uint32_t     playerId = 0;
-		std::string       name;  // as it was then: the player may have left since
+		std::string       name;  // as it was then: the player may have left since. Ours is only as Lines and Recent give it
 		std::string       text;
 		Clock::time_point at{};
 		bool              own = false;
@@ -103,7 +103,7 @@ namespace ChatRules
 			if (Muted(a_player)) {
 				return false;
 			}
-			lines.push_back({ ++lastHeard, a_player, ChatText::ShownName(a_name, a_player), std::string{ a_text }, a_now, own });
+			lines.push_back({ ++lastHeard, a_player, own ? std::string{} : ChatText::ShownName(a_name, a_player), std::string{ a_text }, a_now, own });
 			if (lines.size() > KEPT) {
 				lines.pop_front();
 			}
@@ -142,31 +142,40 @@ namespace ChatRules
 		[[nodiscard]] bool        Muted(std::uint32_t a_player) const { return muted.contains(a_player); }
 		[[nodiscard]] std::size_t MutedCount() const { return muted.size(); }
 
-		// The lines to look back over, oldest first, without a muted player's.
-		[[nodiscard]] std::vector<Line> Lines() const
+		// The lines to look back over, oldest first, without a muted player's. a_you is the word before our own, asked for each
+		// time: the player may have changed the language since.
+		[[nodiscard]] std::vector<Line> Lines(std::string_view a_you) const
 		{
 			std::vector<Line> out;
 			for (const auto& line : lines) {
 				if (!Muted(line.playerId)) {
-					out.push_back(line);
+					out.push_back(Named(line, a_you));
 				}
 			}
 			return out;
 		}
 
-		// The lines on the screen while playing, oldest first.
-		[[nodiscard]] std::vector<Line> Recent(Clock::time_point a_now) const
+		// The lines on the screen while playing, oldest first; a_you as in Lines.
+		[[nodiscard]] std::vector<Line> Recent(Clock::time_point a_now, std::string_view a_you) const
 		{
 			std::vector<Line> out;
 			for (auto it = lines.rbegin(); it != lines.rend() && out.size() < ON_SCREEN && a_now - it->at < SHOWN_FOR; ++it) {
 				if (!Muted(it->playerId)) {
-					out.insert(out.begin(), *it);
+					out.insert(out.begin(), Named(*it, a_you));
 				}
 			}
 			return out;
 		}
 
 	private:
+		[[nodiscard]] static Line Named(Line a_line, std::string_view a_you)
+		{
+			if (a_line.own) {
+				a_line.name = a_you;
+			}
+			return a_line;
+		}
+
 		std::uint64_t                                      session = 0;
 		std::uint32_t                                      ourId = 0;
 		std::uint64_t                                      lastHeard = 0;

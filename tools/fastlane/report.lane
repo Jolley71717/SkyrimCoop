@@ -2,12 +2,13 @@
 # Steam ids and name, the addresses, the players of the session. They are read as the lane runs, put into a file the report
 # gathers, and looked for in it; the lane prints how many, never which. A lane's game is off Steam, so the Steam name is not
 # known to the mod: a crash logger's log, which may hold it, must be left out, and the report must say so. The dev channel's report, then the menu's own row.
-# A quarter of a minute. The report files are deleted, the player's own older ones kept.
+# Then the message after a crash: still on the HUD when one said once is long gone.
+# Half a minute. The report files are deleted, the player's own older ones kept.
 #   tools\fastlane\fastlane.ps1 report
 title the bug report gives away nobody
 
 step join
-bot friend --name 'Quillon Vexmoor' --seconds 60 -- a friend with a name to leave out
+bot friend --name 'Quillon Vexmoor' --seconds 120 -- a friend with a name to leave out
 wait until bot:friend 'welcomed as player ([0-9]+)' 15
 need game
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20
@@ -17,6 +18,31 @@ need game
 plant names 'Quillon Vexmoor'
 dev report
 expect reply '^report=%USERPROFILE%.*SkyrimCoop-report-[-0-9_]+\.txt$' -- written, its place said without the user's name
+expect report clean
+
+step after-a-crash
+need game
+wait 5 -- the last step's message is gone
+dev 'report crash'
+wait until game 'Bug report: the HUD says so now' 5
+dev hudtext
+wait 12 -- a message said once is up for three seconds
+dev hudtext
+wait 1
+dev hudtext
+expect reply 'The game crashed or froze' -- still there to read (the game in English)
+dev menu open
+wait 1
+dev menu press to:about
+dev menu press select -- the page of the reports: the player knows now
+expect reply 'page=about '
+wait 1
+dev menu close
+wait 5 -- the line that was up goes, and two more would have come
+dev hudtext
+wait 1
+dev hudtext
+expect reply '^n=[0-9]+(?!.*The game crashed or froze)' -- it is not said again
 expect report clean
 
 step menu

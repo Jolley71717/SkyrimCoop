@@ -43,6 +43,8 @@ VM_TOKEN="$STAGE/skyrim-vm-dev.token"
 
 # where each cell a player is put in is (is_at)
 . "$RIG/places.sh"
+# no achievement for either player while a test plays (awards_check)
+. "$RIG/awards.sh"
 
 # say <text>: one line with the time, to stdout (a run's own log keeps it)
 say() { printf '%s %s\n' "$(date +%T)" "$*"; }

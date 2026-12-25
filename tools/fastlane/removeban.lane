@@ -34,6 +34,8 @@ expect reply 'page=player .*rows=mute:Off,kick,ban,back$'
 dev menu press to:kick
 expect reply 'page=player focus=kick '
 dev menu press select
+expect reply 'page=sure focus=back .*rows=yes:kick,back$' -- asked first, on No
+dev menu press to:yes:kick select
 wait until bot:friend 'removed by the host' 5 -- the friend is told why
 expect exit bot:friend 3
 wait until game 'Players: player $FRIEND left' 10
@@ -55,6 +57,8 @@ expect reply 'page=player .*rows=mute:Off,kick,ban,back$'
 dev menu press to:ban
 expect reply 'page=player focus=ban '
 dev menu press select
+expect reply 'page=sure focus=back .*rows=yes:ban,back$'
+dev menu press to:yes:ban select
 wait until bot:again 'banned by the host' 5
 expect exit bot:again 3
 wait until game 'Players: player $AGAIN left' 10
