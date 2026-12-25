@@ -112,8 +112,11 @@ namespace HouseChests
 		std::uint64_t MarkOf(RE::ExtraDataList* a_list)
 		{
 			HouseRules::Traits traits;
-			if (const auto text = a_list->GetByType<RE::ExtraTextDisplayData>(); text && text->customNameLength != 0) {
-				traits.name = std::string{ text->displayName.c_str() }.substr(0, text->customNameLength);
+			if (const auto text = a_list->GetExtraTextDisplayData(); text && text->IsPlayerSet() && !text->displayName.empty()) {
+				traits.name = text->displayName.c_str();
+				if (text->customNameLength > 0 && text->customNameLength < traits.name.size()) {
+					traits.name.resize(text->customNameLength);  // without the temper's word
+				}
 			}
 			if (const auto health = a_list->GetByType<RE::ExtraHealth>()) {
 				traits.health = health->health;
