@@ -15,7 +15,7 @@
 // or a key a friend stores there is in that friend's own game and nowhere else, and so is all they stored with no session.
 // Shut out of the chest they could never get it back: it is remembered here, and handed back once the chest is closed to
 // them. The rule for every doubt: nothing is lost, and a thing may rarely be there twice.
-// Kept free of the engine: tests/HouseTests.cpp. House and HouseSync read and move the things.
+// Kept free of the engine: tests/HouseTests.cpp. Houses and LootSync read and move the things.
 namespace HouseRules
 {
 	// A kind of stack in a chest: the item, and what tells its stack from a plain one (0: plain; else a fingerprint of its

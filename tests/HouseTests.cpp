@@ -122,6 +122,21 @@ TEST("house: what is no longer in the chest is not made again, and what is left 
 	CHECK(world.bag[BOOKS.kind] == 0);
 }
 
+TEST("house: the house's own things stay in the chest, more of the same kind and a plain one of a tempered sword")
+{
+	auto world = Friend();
+	world.chest = { { BOOKS.kind, 2 }, { PLAIN.kind, 1 } };
+	world.Put(BOOKS);
+	world.Put(SWORD);
+	world.chest[SWORD.kind] = 0;  // taken out meanwhile; the plain one is not it
+	world.Close();
+	CHECK(world.bag[BOOKS.kind] == 3);
+	CHECK(world.chest[BOOKS.kind] == 2);
+	CHECK(world.bag[PLAIN.kind] == 0);
+	CHECK(world.chest[PLAIN.kind] == 1);
+	CHECK(world.bag[SWORD.kind] == 0);
+}
+
 TEST("house: a load or the session's end halfway leaves the rest remembered, and nothing goes back twice")
 {
 	auto world = Friend();
