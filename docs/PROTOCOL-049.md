@@ -100,7 +100,7 @@ Each has a tag of its own (a test looks at that). All numbers are little-endian.
 
 ## The trampoline
 
-Every hook put in the game's code takes room from one trampoline, made once (`src/main.cpp`: 1024 bytes). A call or a jump takes 14; an entry hook takes its function's first instructions and 28 (`src/game/EntryHook.h`). Hooks of virtual tables take none.
+Every hook put in the game's code takes room from one trampoline, made once (`src/TrampolineRoom.h`: 1280 bytes, of which at least 128 stay free; the log says at each start how many are left, and it is an error when there are fewer). A call or a jump takes 14; an entry hook takes its function's first instructions and 28 (`src/game/EntryHook.h`). Hooks of virtual tables take none.
 
 | Part | Hooks | Bytes |
 | --- | --- | --- |
@@ -120,11 +120,12 @@ Every hook put in the game's code takes room from one trampoline, made once (`sr
 | WorldRecord | one entry: 15 + 28 | 43 |
 | OutOfSight | three entries: 5, 5 and 6 bytes, and 28 each; a call | 33 + 33 + 34 + 14 = 114 |
 | Followers | a call | 14 |
-| Pairs | three calls | 42 |
+| Pairs | five calls | 70 |
 | SaveCall | a call | 14 |
 | LoadCall | a call | 14 |
 | Sneaking | five calls | 70 |
 | LootSync | two calls | 28 |
-| **All** | | **943** |
+| ArrowLandings | one entry: 15 + 28 | 43 |
+| **All** | | **1014** |
 
-Each is the most either version of the game takes.
+Each is the most either version of the game takes. Every call is counted, though calls that go to the same function of ours share one jump: the log can say a little less.
