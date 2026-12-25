@@ -7,8 +7,6 @@
   "A swimming friend can jump to one side, or look level while diving",
   "A quest to a random place that both of you had begun can point each of you somewhere else",
   "Diplomatic Immunity and The Black Star can leave you without controls",
-  "Speaking With Silence half done can leave you without controls when you join",
-  "Leaving the peace council early can leave the other player without controls",
   "Two players can pickpocket the same item at the same moment",
   "The Respite perk's stamina reaches a healed friend only if both have the perk",
   "A weather spell isn't shared when it sets the weather already showing",
@@ -16,7 +14,7 @@
   "A horse made by a mod or the console stays when its rider leaves the session",
   "Skyrim can crash as it closes"
  ],
- "updated": "2026-12-25T14:49:30+00:00",
+ "updated": "2026-12-25T17:20:51+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -702,9 +700,10 @@
    "id": "leaving-the-peace-council-early-can-leave-the-other-player-w",
    "title": "Leaving the peace council early can leave the other player without controls",
    "kind": "bug",
-   "stage": 0,
+   "stage": 7,
    "note": "",
    "issue": 206,
+   "milestone": "After 0.4.2",
    "desc": "At the peace council in High Hrothgar, if the player who started the talks leaves the session before they're over, the other can be left without controls.\n\n**How to get around it**\nBoth stay until the talks are over. If it has happened, load a save from before the council, outside the session.\n\nVersion 0.3.0."
   },
   {
@@ -1059,9 +1058,10 @@
    "id": "speaking-with-silence-half-done-can-leave-you-without-contro",
    "title": "Speaking With Silence half done can leave you without controls when you join",
    "kind": "bug",
-   "stage": 0,
+   "stage": 7,
    "note": "",
    "issue": 204,
+   "milestone": "After 0.4.2",
    "desc": "If you've started Speaking With Silence but not finished it, and you join a friend who's already past it, you can be left without controls.\n\n**How to get around it**\nFinish the quest before you join. If it has happened, load a save from before you joined.\n\nVersion 0.3.0."
   },
   {
