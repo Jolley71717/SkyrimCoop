@@ -243,6 +243,7 @@ public class FakeSkyrimGame
 		case "pickinfo":
 			if (w.Length != 2) { return "error: usage: pickinfo <refHex>"; }
 			return "ref=" + w[1] + " loaded3D=1 player=150 pick: target=" + (aim && looks >= 2 ? w[1] : "none") + " targetActor=none grab=none hit=(0,0,0)";
+		case "godmode": File.AppendAllText(Path.Combine(saves, "..", "godmode"), c + "\n"); return "godmode=" + (c == "godmode on" ? "1 was=0" : "0 was=1");
 		case "savenow": if (c == "savenow off") { File.WriteAllText(Path.Combine(saves, "..", "savenow-off"), ""); return "autosaves as they were"; } File.WriteAllText(Path.Combine(saves, c == "savenow menu" ? "Save7_0A.ess" : "Quicksave0.ess"), "save"); return "asked";
 		case "console":
 			if (c == "console qqq" && process != null) { File.AppendAllText(skseLog, lastWords + "\n"); if (joined && goodbye != null) { Log("Session: ended, the game quits" + goodbye); } if (quitLine != "") { Log(quitLine); } joined = false; crashed = true; File.WriteAllText(skseLog + ".end", ""); return "ran"; }
@@ -1268,6 +1269,12 @@ expect engine 14 3d == 1 -- does not run in a later step
 "@
 	Test-Case 'need reply: a save that does not fit is NOT JUDGED, exit 2, and ends the lane' @($fits) 2 @('as the lane needs it: not begun', 'PASS +runs on a save that fits',
 		'not judged, this save is not one for this lane: step begun, begun already: .*done=0,10', 'FASTLANE: NOT JUDGED [1-9][0-9]* PASS, 0 FAIL') @('  FAIL  ', 'does not run')
+	# God mode is taken off by the runner, whatever ended the lane: no step runs after a need reply that does not fit.
+	$god = Write-Lane 'godmode' "title a lane in god mode that is not judged`nstep one`nneed game`nexpect engine 14 3d == 1`ndev godmode on`nneed reply '^godmode=1 '`ndev 'fake ground done=5 '`ndev 'ground clear 1,0'`nneed reply 'done=0 ' -- begun already"
+	$said = Join-Path $saveDir '..\godmode'
+	if (-not $ReadOnly) { Remove-Item $said -ErrorAction SilentlyContinue }
+	Test-Case 'a lane in god mode that is not judged' @($god) 2 @('FASTLANE: NOT JUDGED')
+	if (-not $ReadOnly -and (@(Get-Content $said -ErrorAction SilentlyContinue) -join ',') -ne 'godmode on,godmode off') { $failed++; Write-Host 'FAIL  god mode was not taken off at the end' -ForegroundColor Red }
 	$fault = Write-Lane 'fits-fault' "title a fault before it stays a fault`nstep one`nneed game`nexpect engine 14 3d == 7 -- a fault`ndev 'fake ground done=5 '`ndev 'ground clear 1,0'`nneed reply 'done=0 ' -- begun already"
 	Test-Case 'need reply after a FAIL: the lane still fails' @($fault) 1 @('FAIL +a fault', 'not judged, this save', 'FASTLANE: FAIL')
 
