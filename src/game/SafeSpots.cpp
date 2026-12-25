@@ -25,6 +25,7 @@ namespace SafeSpots
 		constexpr float GROUND_BELOW = 128.0f;  // ... to this far under it
 		constexpr float PAST = 2.0f;            // a ray goes on this far behind what does not count
 		constexpr int   PASSED = 6;             // such things one ray goes past
+		constexpr int   TRIGGERS = 32;          // ... and trigger boxes, which hold no one up
 		constexpr int   LOOKS_A_FRAME = 8;      // of a search, each a sweep or a ray: the engine turns rays away once a frame's took too long
 		constexpr float LANDED_WITHIN = 512.0f; // a queue the engine leaves set after the move lands on our player's own spot (as Party's)
 
@@ -46,26 +47,49 @@ namespace SafeSpots
 
 		Point ToPoint(const RE::NiPoint3& a_at) { return { a_at.x, a_at.y, a_at.z }; }
 
-		// What does not shut a way though a ray meets it: people and beasts, loose things, and a door anybody can open
-		// (one whose use a script blocks, or a locked one, nobody can).
-		bool Passes(RE::TESObjectREFR* a_ref)
+		// What a sweep or a ray met belongs to.
+		SafeSpot::Kind KindOf(RE::TESObjectREFR* a_ref)
 		{
+			using SafeSpot::Kind;
 			if (!a_ref) {
-				return false;
+				return Kind::kFixed;
 			}
 			if (a_ref->As<RE::Actor>()) {
-				return true;
+				return Kind::kActor;
 			}
 			const auto base = a_ref->GetBaseObject();
 			if (!base) {
-				return false;
+				return Kind::kFixed;
 			}
 			if (base->Is(RE::FormType::Door)) {
 				const auto lock = a_ref->GetLock();
-				return !a_ref->IsActivationBlocked() && (!lock || !lock->IsLocked());
+				return !a_ref->IsActivationBlocked() && (!lock || !lock->IsLocked()) ? Kind::kOpen : Kind::kShut;
 			}
-			return base->IsInventoryObject() || base->Is(RE::FormType::MovableStatic);
+			if (base->Is(RE::FormType::Activator) || base->Is(RE::FormType::TalkingActivator)) {
+				return Kind::kActivator;
+			}
+			return base->IsInventoryObject() || base->Is(RE::FormType::MovableStatic) ? Kind::kLoose : Kind::kFixed;
 		}
+
+		// The trigger volumes among the collision layers, by the load order's own records.
+		std::uint64_t TriggerLayers()
+		{
+			static const std::uint64_t mask = [] {
+				std::uint64_t out = SafeSpot::TRIGGER_LAYERS;
+				if (const auto data = RE::TESDataHandler::GetSingleton()) {
+					for (const auto layer : data->GetFormArray<RE::BGSCollisionLayer>()) {
+						if (layer && layer->collisionIdx < 64 && layer->flags.any(RE::BGSCollisionLayer::FLAG::kTriggerVolume)) {
+							out |= std::uint64_t{ 1 } << layer->collisionIdx;
+						}
+					}
+				}
+				return out;
+			}();
+			return mask;
+		}
+
+		// The layer a body is on, by its own filter.
+		std::uint32_t LayerOf(const RE::hkpCollidable& a_body) { return static_cast<std::uint32_t>(a_body.broadPhaseHandle.collisionFilterInfo.GetCollisionLayer()); }
 
 		RE::TESObjectCELL* CellAt(RE::PlayerCharacter* a_player, const Point& a_at)
 		{
@@ -90,7 +114,7 @@ namespace SafeSpots
 			const float scale = RE::bhkWorld::GetWorldScale();
 			RE::CFilter own{};
 			a_player->GetCollisionFilterInfo(own);
-			for (int i = 0; i < PASSED; ++i) {
+			for (int i = 0, triggers = 0; i < PASSED; ++i) {
 				const float length = SafeSpot::Between(a_from, a_to);
 				if (length <= PAST) {
 					return {};
@@ -107,9 +131,13 @@ namespace SafeSpots
 				if (!pick.rayOutput.HasHit()) {
 					return {};
 				}
-				const auto ref = RE::TESHavokUtilities::FindCollidableRef(*pick.rayOutput.rootCollidable);
-				if (!Passes(ref)) {
-					return { Met::kThing, ref ? ref->GetFormID() : 0 };
+				if (SafeSpot::Triggers(LayerOf(*pick.rayOutput.rootCollidable), TriggerLayers())) {
+					i -= ++triggers <= TRIGGERS ? 1 : 0;  // not one of PASSED
+				} else {
+					const auto ref = RE::TESHavokUtilities::FindCollidableRef(*pick.rayOutput.rootCollidable);
+					if (const auto kind = KindOf(ref); !SafeSpot::Passes(LayerOf(*pick.rayOutput.rootCollidable), kind)) {
+						return { Met::kThing, ref ? ref->GetFormID() : 0, SafeSpot::Moves(kind) };
+					}
 				}
 				const float on = (std::min)(1.0f, pick.rayOutput.hitFraction + PAST / length);
 				a_from = { a_from.x + (a_to.x - a_from.x) * on, a_from.y + (a_to.y - a_from.y) * on, a_from.z + (a_to.z - a_from.z) * on };
@@ -130,7 +158,7 @@ namespace SafeSpots
 					return static_cast<const RE::hkpCollidable*>(a_body);
 				};
 				const auto body = root(a_point.cdBodyA) == own ? root(a_point.cdBodyB) : root(a_point.cdBodyA);
-				if (!body || std::find(met.begin(), met.begin() + count, body) != met.begin() + count) {
+				if (!body || SafeSpot::Triggers(LayerOf(*body), triggers) || std::find(met.begin(), met.begin() + count, body) != met.begin() + count) {
 					return;
 				}
 				if (count == met.size()) {
@@ -144,6 +172,7 @@ namespace SafeSpots
 			float                                    earlyOutDistance = (std::numeric_limits<float>::max)();  // 08: all of them, not the first alone
 			std::uint32_t                            pad0C = 0;
 			const RE::hkpCollidable*                 own = nullptr;
+			std::uint64_t                            triggers = 0;  // the layers left out
 			std::array<const RE::hkpCollidable*, 32> met{};
 			std::size_t                              count = 0;
 			bool                                     more = false;
@@ -201,18 +230,24 @@ namespace SafeSpots
 
 			Bodies met;
 			met.own = body;
+			met.triggers = TriggerLayers();
 			{
 				RE::BSReadLockGuard guard{ physics->worldLock };
 				auto&               collector = reinterpret_cast<RE::hkpCdPointCollector&>(met);
 				world->LinearCast(body, input, collector, &collector);  // what it stands in at the start counts too
 			}
+			Met stands = met.more ? Met{ .what = Met::kThing, .moves = true } : Met{};  // more than it holds: what they are is not known
 			for (std::size_t i = 0; i < met.count; ++i) {
 				const auto ref = RE::TESHavokUtilities::FindCollidableRef(*met.met[i]);
-				if (!Passes(ref)) {
-					return { Met::kThing, ref ? ref->GetFormID() : 0 };
+				const auto kind = KindOf(ref);
+				if (SafeSpot::Passes(LayerOf(*met.met[i]), kind)) {
+					continue;
+				}
+				if (stands.what == Met::kNothing || (SafeSpot::Moves(kind) && !stands.moves)) {
+					stands = { Met::kThing, ref ? ref->GetFormID() : 0, SafeSpot::Moves(kind) };  // the gate is named, not the wall beside it
 				}
 			}
-			return met.more ? Met{ Met::kThing } : Met{};
+			return stands;
 		}
 
 		// The radius of our player's own body (a werewolf's is another), as their character controller was made with.

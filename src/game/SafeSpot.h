@@ -41,7 +41,8 @@ namespace SafeSpot
 	// One look along a step is a ball swept along it. As wide as our player's own body it can't pass where they can't, whatever
 	// the spacing or the scale of a gate's poles: a row of single poles 4 wide and 40 apart leaves 36, and the body is 36 wide.
 	// By a corner taken closely the line between two looks comes nearer to it than they did: a piece that was not clear for the
-	// body as it was walked is looked along with a narrower ball, one that still can't pass poles of 4 with 28 apart.
+	// body as it was walked is looked along with a narrower ball, one that still can't pass poles of 4 with 28 apart. Only where the
+	// land or a fixed thing was in it: a gate or a door met then keeps the body's width.
 	inline constexpr float BODY = 18.0f;   // the radius of a human's, half of the skeleton's bound of 22 and 14 (+10629A0; 1.5.97 the same)
 	inline constexpr float NARROW = 0.72f;  // of the body's
 
@@ -76,8 +77,43 @@ namespace SafeSpot
 		};
 		What          what = kNothing;
 		std::uint32_t ref = 0;
+		bool          moves = false;  // kThing: a door or an activator is among what it met, which may not have stood so as our player passed
 		bool operator==(const Met&) const = default;
 	};
+
+	// What one body met belongs to, as far as a way asks.
+	enum class Kind : std::uint8_t
+	{
+		kFixed,     // the land, a static thing, an invisible wall, or whatever else neither opens nor goes
+		kActor,     // people and beasts
+		kLoose,     // what our player can push or take
+		kOpen,      // a door anybody can open
+		kShut,      // a locked one, or one whose use a script blocks
+		kActivator, // a gate, bars
+	};
+
+	// The collision layers that hold no one up: a box or a ball that only tells who is in it. The game's own collision layer records
+	// marked as trigger volumes (GNAM, bit 0): trigger 12, actor zone 22, projectile zone 23, gas trap 24, dead actor zone 47, falling
+	// trap's trigger 48, spell trigger 51, living and dead actors 52, trap trigger 54. The engine gives a turned box and any ball a
+	// real shape on such a layer (+2EC7B0, ID 19737; SE +2921E0, ID 19310), and a sweep and a ray on the character controllers' layer
+	// meet it, though it stops nobody. Its reference is an activator, as a gate's is: the layer tells them apart, not the kind.
+	inline constexpr std::uint64_t TRIGGER_LAYERS = [] {
+		std::uint64_t mask = 0;
+		for (const int layer : { 12, 22, 23, 24, 47, 48, 51, 52, 54 }) {
+			mask |= std::uint64_t{ 1 } << layer;
+		}
+		return mask;
+	}();
+
+	[[nodiscard]] constexpr bool Triggers(std::uint32_t a_layer, std::uint64_t a_triggers) { return a_layer < 64 && (a_triggers >> a_layer & 1) != 0; }
+
+	// Whether a way goes on past it.
+	[[nodiscard]] constexpr bool Passes(std::uint32_t a_layer, Kind a_kind, std::uint64_t a_triggers = TRIGGER_LAYERS)
+	{
+		return Triggers(a_layer, a_triggers) || a_kind == Kind::kActor || a_kind == Kind::kLoose || a_kind == Kind::kOpen;
+	}
+
+	[[nodiscard]] constexpr bool Moves(Kind a_kind) { return a_kind == Kind::kShut || a_kind == Kind::kActivator; }
 
 	// A look: where, and how wide the ball is for which the piece to it was clear as it was walked.
 	struct Look
@@ -262,7 +298,8 @@ namespace SafeSpot
 		template <class Sweep>
 		static float Wide(const Point& a_from, const Point& a_to, float a_body, Sweep&& a_look)
 		{
-			return a_look(a_from, a_to, a_body).what == Met::kNothing ? a_body : a_body * NARROW;
+			const Met met = a_look(a_from, a_to, a_body);
+			return met.what == Met::kThing && !met.moves ? a_body * NARROW : a_body;
 		}
 
 		// The first thing met on the step from a_from to a_to, by the way it was walked.

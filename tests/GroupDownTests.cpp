@@ -585,7 +585,7 @@ namespace
 		{
 			for (int i = -8; up && i <= 8; ++i) {
 				if (Near(a_from, a_to, 0.0f, every * static_cast<float>(i)) <= a_wide + wide / 2.0f) {
-					return { Met::kThing, 0x2 };
+					return { .what = Met::kThing, .ref = 0x2, .moves = true };
 				}
 			}
 			return {};
@@ -722,6 +722,46 @@ TEST("safe spot: a gate of poles our player can't pass is never gone back throug
 	}
 	// Our player can walk through this one as it stands: it shuts nothing for those who go through its middle.
 	CHECK(outside({ .every = 60.0f }, 590.0f) > 0);
+}
+
+TEST("safe spot: a gate that stands already as the step through it is measured is no reason for a narrower ball")
+{
+	// It rose behind our player as they took the step, so each look of it was met by the gate, 32 to 40 apart.
+	for (const float every : { 32.0f, 36.0f, 40.0f }) {
+		for (float y = 0.0f; y < every; y += 1.0f) {
+			SafeSpot::Way way;
+			Poles         poles{ .every = every };
+			Point         at;
+			for (float x = -700.0f; x < 600.0f; x += 7.0f) {
+				at = { x, y, 0.0f };
+				poles.up = x > -10.0f;
+				LookAt(way, poles, at);
+			}
+			CHECK(Back(way, poles, at).shut);
+		}
+	}
+}
+
+TEST("safe spot: a trigger box stops nobody, whatever it belongs to; a gate and an invisible wall do")
+{
+	using SafeSpot::Kind;
+	using SafeSpot::Passes;
+	constexpr std::uint32_t STATIC = 1, ANIM_STATIC = 2, TRIGGER = 12, TERRAIN = 13, ACTOR_ZONE = 22, GAS_TRAP = 24, INVISIBLE_WALL = 27, LIVING_AND_DEAD = 52, TRAP_TRIGGER = 54;
+	for (const auto layer : { TRIGGER, ACTOR_ZONE, GAS_TRAP, LIVING_AND_DEAD, TRAP_TRIGGER }) {
+		CHECK(Passes(layer, Kind::kActivator));  // a turned box: an activator, as a gate is
+		CHECK(Passes(layer, Kind::kFixed));
+	}
+	CHECK(!Passes(ANIM_STATIC, Kind::kActivator));  // a gate, bars
+	CHECK(!Passes(STATIC, Kind::kActivator));
+	CHECK(!Passes(INVISIBLE_WALL, Kind::kFixed));
+	CHECK(!Passes(TERRAIN, Kind::kFixed));
+	CHECK(!Passes(STATIC, Kind::kShut));
+	CHECK(Passes(STATIC, Kind::kOpen));
+	CHECK(Passes(STATIC, Kind::kActor));
+	CHECK(Passes(STATIC, Kind::kLoose));
+	CHECK(!Passes(200, Kind::kActivator));  // no layer at all
+	CHECK(Passes(60, Kind::kActivator, SafeSpot::TRIGGER_LAYERS | std::uint64_t{ 1 } << 60));  // one a mod's record marks
+	CHECK(!Passes(60, Kind::kActivator));
 }
 
 TEST("safe spot: ground that is gone, or a move that was no walk, is no way back")

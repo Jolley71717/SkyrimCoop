@@ -4,8 +4,8 @@
 # with one far off, and after a fall in a knock-down with a follower along. After each: the health, the hands, the view and the legs
 # of our player, their things and gold, and that nothing was saved or loaded. About nine minutes.
 #   tools\fastlane\fastlane.ps1 groupdown
-# God mode must be off, as in a game just started. Do not save after it: load a save. It moves a gate and an invisible wall of two
-# dungeons into its own cell (WarehouseBookshelves: floor at 13344 from x 1560 to 3060, y 1150 to 1770, shelves along the north wall, nobody in it).
+# God mode must be off, as in a game just started. Do not save after it: load a save. It moves a gate, an invisible wall and a trigger box of other
+# places into its own cell (WarehouseBookshelves: floor at 13344 from x 1560 to 3060, y 1150 to 1770, shelves along the north wall, nobody in it).
 # The friend is the bot: it says it is down, and where it lies; its own spot is what its line names. Its body has no health to look at.
 # Gaps: a friend's own game is not played here; the ride there (a loading screen) has none, as nobody leaves their cell.
 title with everybody down the group starts again together at the last safe spot
@@ -34,6 +34,7 @@ dev console player.additem 12E49 1
 dev console player.equipitem 12E49
 dev console 0003D78D.disable -- a portcullis (Ansilvund's), whose use opens and shuts it
 dev console 000D870D.disable -- an invisible wall (Ustengrav's), 216 wide
+dev console 000B1142.disable -- a trigger box with no script (Winterhold's inn), 256 by 240
 wait 1
 dev console 0003D78D.moveto player
 dev console 000D870D.moveto player
@@ -172,10 +173,21 @@ expect reply ' together=2 moveLost=0 .* inARow=2 '
 expect game none 'Save: '
 expect game none 'Load: about to load'
 
-step third
+# Through a turned trigger box, as stands at many a boss room's door: it stops nobody, so they are put back beyond it.
+step third-through-a-box
 need game
 dev console 000D870D.disable
-wait 2
+dev console 000B1142.moveto player
+wait 1
+dev console 000B1142.setpos x 2000
+dev console 000B1142.setpos y 1400
+dev console 000B1142.setpos z 13464
+dev console 000B1142.setangle z 45 -- turned: the engine gives it a real shape
+wait 1
+dev console 000B1142.enable
+wait 3
+dev ground around 1760,1400,13384
+need reply 'ref=000B1142 ' -- it stands in the way, and a ray meets it
 dev console player.restoreav health 1000
 place 14 1650 1400 13346 90
 wait 1
@@ -187,7 +199,8 @@ tell bot:friend down waiting
 dev console player.damageav health 5000
 wait until game 'Downed: everybody is down: our player starts again at .*3 in a row' 15
 expect engine 14 life == 0 15
-expect engine 14 x < 1800 -- with nothing shut, all the way back
+expect engine 14 x < 1800 -- with nothing shut, all the way back, beyond the box
+dev console 000B1142.disable
 wait 1
 
 step fourth-and-last-help
