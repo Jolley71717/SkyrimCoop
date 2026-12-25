@@ -150,7 +150,14 @@ namespace SkillXp
 	bool Install()
 	{
 		const auto code = reinterpret_cast<const std::uint8_t*>(REL::RelocationID(39413, 40488).address());  // +7499E0; SE +6A2540
-		if (const auto at = SkillXpRules::Differs({ code, SkillXpRules::CODE_SIZE }, REL::Module::IsSE())) {
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (!player) {
+			logs::warn("XP: no player yet: not hooked, no catch-up XP and no shared combat XP in this game");
+			return false;
+		}
+		// Where this version's player keeps the skills, as the library reads them (Read above): the game's code must agree.
+		const auto skills = reinterpret_cast<std::uintptr_t>(&player->GetInfoRuntimeData().skills) - reinterpret_cast<std::uintptr_t>(player);
+		if (const auto at = SkillXpRules::Differs({ code, SkillXpRules::CODE_SIZE }, skills)) {
 			logs::warn("XP: the game's use of a skill is not as it should be (byte {} is {:02X}): not hooked, no catch-up XP and no shared combat XP in this game", *at,
 				code[*at]);
 			return false;

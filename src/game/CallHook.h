@@ -104,6 +104,28 @@ namespace CallHook
 		return found.size() == 1 ? a_function + found[0] : 0;
 	}
 
+	// Where the game's function calls a_expected: at a_at, where it was read, or, when that place is no call of it nor
+	// another plugin's, at the only call of it the function makes (an older build has it elsewhere). a_at when neither is
+	// so: the caller judges the place as before, and refuses it.
+	inline std::uintptr_t Where(std::uintptr_t a_function, std::size_t a_at, std::uintptr_t a_expected)
+	{
+		std::uint8_t call[5]{};
+		std::memcpy(call, reinterpret_cast<const void*>(a_function + a_at), sizeof(call));
+		const auto           target = HookTarget::CallTarget(a_function + a_at, call);
+		const detail::Memory memory{ target };
+		if (target == a_expected || (memory.Code() && !memory.Game())) {
+			return a_function + a_at;
+		}
+		std::vector<std::uint8_t> code(SizeOf(a_function));
+		std::memcpy(code.data(), reinterpret_cast<const void*>(a_function), code.size());
+		const auto found = HookTarget::FindCalls(a_function, code, [&](std::uintptr_t a_target) { return a_target == a_expected; });
+		if (found.size() != 1) {
+			return a_function + a_at;
+		}
+		logs::info("Hooks: a call read at +{:X} of game+{:X} is at +{:X} in this version", a_at, a_function - REL::Module::get().base(), found[0]);
+		return a_function + found[0];
+	}
+
 	struct Site
 	{
 		std::uintptr_t at = 0;

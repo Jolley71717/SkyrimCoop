@@ -3,6 +3,7 @@
 #include "DevLine.h"
 #include "game/Allies.h"
 #include "game/Furniture.h"
+#include "game/CallHook.h"
 #include "game/HookTarget.h"
 #include "game/NpcSync.h"
 #include "game/PairRules.h"
@@ -661,8 +662,8 @@ namespace Pairs
 			if (originalRoom) {
 				return;
 			}
-			const auto site = REL::RelocationID(32039, 32792).address() + REL::Relocate(0x5C7, 0x5E9);  // +54E170+5E9; SE +4EBAD0+5C7
 			const auto room = REL::RelocationID(76421, 78260).address();  // +1063E80; SE +DBE770
+			const auto site = CallHook::Where(REL::RelocationID(32039, 32792).address(), REL::Relocate(0x5C7, 0x5E9), room);  // +54E170+5E9; SE +4EBAD0+5C7
 			std::uint8_t code[5]{};
 			std::memcpy(code, reinterpret_cast<const void*>(site), sizeof(code));
 			if (HookTarget::CallTarget(site, code) != room) {
@@ -679,8 +680,8 @@ namespace Pairs
 			if (originalPlace) {
 				return;
 			}
-			const auto site = REL::RelocationID(32049, 32803).address() + REL::Relocate(0x122, 0x118);  // +54FAC0+118; SE +4ED090+122
 			const auto place = REL::RelocationID(32039, 32792).address();  // +54E170; SE +4EBAD0
+			const auto site = CallHook::Where(REL::RelocationID(32049, 32803).address(), REL::Relocate(0x122, 0x118), place);  // +54FAC0+118; SE +4ED090+122
 			std::uint8_t code[5]{};
 			std::memcpy(code, reinterpret_cast<const void*>(site), sizeof(code));
 			if (HookTarget::CallTarget(site, code) != place) {
@@ -732,8 +733,8 @@ namespace Pairs
 			if (originalWant) {
 				return;
 			}
-			const auto site = REL::RelocationID(63069, 63981).address() + REL::Relocate(0xE3, 0xE5);  // +BE8630+E5; SE +B09FB0+E3
 			const auto want = REL::RelocationID(63076, 63989).address();  // +BE8F30; SE +B0A820
+			const auto site = CallHook::Where(REL::RelocationID(63069, 63981).address(), REL::Relocate(0xE3, 0xE5), want);  // +BE8630+E5; SE +B09FB0+E3
 			std::uint8_t code[5]{};
 			std::memcpy(code, reinterpret_cast<const void*>(site), sizeof(code));
 			if (HookTarget::CallTarget(site, code) != want) {
@@ -803,8 +804,8 @@ namespace Pairs
 			}
 			const auto pick = REL::RelocationID(37606, 38559).address();  // +6C9200; SE +625000
 			const std::array sites{
-				REL::RelocationID(21285, 21744).address() + 0x3B,                       // +33E920+3B; SE +2E2340+3B
-				REL::RelocationID(47745, 48846).address() + REL::Relocate(0x12C, 0xF6),  // +8AC6E0+F6; SE +800810+12C
+				CallHook::Where(REL::RelocationID(21285, 21744).address(), 0x3B, pick),                       // +33E920+3B; SE +2E2340+3B
+				CallHook::Where(REL::RelocationID(47745, 48846).address(), REL::Relocate(0x12C, 0xF6), pick),  // +8AC6E0+F6; SE +800810+12C
 			};
 			for (const auto site : sites) {
 				std::uint8_t code[5]{};
