@@ -98,6 +98,9 @@ namespace SneakRules
 	};
 
 	// The same with the friend's own numbers. Their perks were reckoned in their own game, where the perks' conditions hold.
+	// Whether they move and run is theirs too: the engine reads both off the stand-in's movement controller (+6AEFA0, ID
+	// 37953; SE +608B30, ID 36928, and +6742A0, ID 37234; SE +5D1190, ID 36252), whose AI goes nowhere: always standing
+	// still, and without moving the formula has no sound of theirs at all, however loud or heavy they are.
 	// moving has no place of its own among the arguments: the formula takes it times (100 - blind) / 100, so it goes there.
 	[[nodiscard]] inline Asked Theirs(const Protocol::SneakSelf& a_self, Asked a_asked)
 	{
@@ -109,6 +112,8 @@ namespace SneakRules
 		a_asked.unseen = (a_self.flags & Protocol::SneakSelf::kUnseen) != 0;
 		a_asked.weight = a_self.weight;
 		a_asked.noise = a_self.noise;
+		a_asked.moving = (a_self.flags & Protocol::SneakSelf::kMoving) != 0;
+		a_asked.running = (a_self.flags & Protocol::SneakSelf::kRunning) != 0;
 		if ((a_self.flags & Protocol::SneakSelf::kLightFoot) != 0) {
 			a_asked.running = false;  // as the engine does for entry point 0F (+6A33B0)
 			if (a_asked.sneaking) {
@@ -116,6 +121,16 @@ namespace SneakRules
 			}
 		}
 		return a_asked;
+	}
+
+	// The same while their states come (a_goesOn: StateBuffer has them not held). Once those stop the stand-in stands where
+	// it is, and is heard as one who stands: a last word of a run does not go on for good.
+	[[nodiscard]] inline Protocol::SneakSelf WhileComing(Protocol::SneakSelf a_self, bool a_goesOn)
+	{
+		if (!a_goesOn) {
+			a_self.flags &= static_cast<std::uint8_t>(~(Protocol::SneakSelf::kMoving | Protocol::SneakSelf::kRunning));
+		}
+		return a_self;
 	}
 
 	// The friends' numbers by their stand-ins, for the engine's job. One writer; a reader that meets a write tries again a
@@ -236,6 +251,11 @@ namespace SneakRules
 		{
 			std::erase_if(seen, [&](const auto& a_entry) { return a_now - a_entry.second.looked > 2 * LOOK_EVERY; });
 		}
+		// This friend stands up: what was said of them is over in their game (Words::Live), so all is said anew.
+		void Stood(std::uint32_t a_player)
+		{
+			std::erase_if(seen, [&](const auto& a_entry) { return a_entry.first.first == a_player; });
+		}
 		void                      Clear() { seen.clear(); }
 		[[nodiscard]] std::size_t Size() const { return seen.size(); }
 
@@ -250,6 +270,41 @@ namespace SneakRules
 		std::map<std::pair<std::uint32_t, Protocol::NpcKey>, One> seen;
 	};
 
+	// How long the questions of one look take, all its friends and NPCs together: said once, over the first looks at a crowd.
+	class Cost
+	{
+	public:
+		static constexpr std::size_t CROWD = 20;  // questions in one look
+		static constexpr int         LOOKS = 40;  // ten seconds of them
+
+		struct Told
+		{
+			std::size_t               most = 0;  // questions in one look
+			std::chrono::microseconds average{};
+			std::chrono::microseconds longest{};
+		};
+
+		[[nodiscard]] std::optional<Told> Took(std::size_t a_asked, std::chrono::microseconds a_time)
+		{
+			if (a_asked < CROWD || looks >= LOOKS) {
+				return std::nullopt;
+			}
+			told.most = (std::max)(told.most, a_asked);
+			told.longest = (std::max)(told.longest, a_time);
+			sum += a_time;
+			if (++looks < LOOKS) {
+				return std::nullopt;
+			}
+			told.average = sum / LOOKS;
+			return told;
+		}
+
+	private:
+		int                       looks = 0;
+		std::chrono::microseconds sum{};
+		Told                      told;
+	};
+
 	// ---- the one who sneaks: what the runners said of their NPCs ----
 
 	class Words
@@ -262,10 +317,14 @@ namespace SneakRules
 			}
 		}
 		// The words that hold: said lately, by who runs the NPC now (a_runnerOf: 0, nobody). The rest are dropped, so an NPC
-		// that changed hands, or whose runner left, has none until its new runner says one.
+		// that changed hands, or whose runner left, has none until its new runner says one. All are over once our player
+		// stands up (a_sneaking): the runners look at one who sneaks only, so an old word would meet the next crouch.
 		template <class RunnerOf>
-		[[nodiscard]] std::vector<std::pair<Protocol::NpcKey, std::int8_t>> Live(Clock::time_point a_now, RunnerOf a_runnerOf)
+		[[nodiscard]] std::vector<std::pair<Protocol::NpcKey, std::int8_t>> Live(Clock::time_point a_now, bool a_sneaking, RunnerOf a_runnerOf)
 		{
+			if (!a_sneaking) {
+				words.clear();
+			}
 			std::erase_if(words, [&](const auto& a_word) {
 				return a_now - a_word.second.at > KEEP || a_word.second.by == 0 || a_runnerOf(a_word.first) != a_word.second.by;
 			});

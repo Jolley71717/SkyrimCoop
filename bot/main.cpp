@@ -1370,7 +1370,7 @@ int main(int argc, char* argv[])
 			break;
 		case V::kSneakSelf:
 			Net::Send(peer, Protocol::Encode(Protocol::SneakSelf{ .skill = a_action.value, .noise = a_action.points[0].x, .weight = a_action.points[0].y, .light = a_action.points[0].z,
-										  .flags = a_action.on ? Protocol::SneakSelf::kUnseen : std::uint8_t{ 0 } }), true);
+										  .flags = a_action.flags }), true);
 			break;
 		case V::kSeen:
 			if (a_action.on) {

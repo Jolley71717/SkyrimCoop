@@ -33,9 +33,9 @@ The friend you see is a stand-in: a character in your game that looks like your 
 
 *How:* built in a first form: states at 20 Hz, `StateBuffer` 120 ms behind, Speed and Direction through the hooked graph channels, the move and sprint events from `Gait`. Seen in the rig's logs only.
 
-**Sneak.** A sneaking friend crouches and moves in the sneak walk. Each enemy notices each player by that player's own sneaking (skill, perks, light, noise, what they wear, invisibility), whichever game runs the enemy, and a sneak attack counts for the player the enemy hasn't noticed. Not run in a game yet.
+**Sneak.** A sneaking friend crouches and moves in the sneak walk. Each enemy notices each player by that player's own sneaking (skill, perks, light, whether they move or run and how loud that is, what they wear, invisibility), whichever game runs the enemy, and a sneak attack counts for the player the enemy hasn't noticed. Not run in a game yet.
 
-*How:* the sneak flag is sent and turned into the graph's sneak events (written). The game's own detection works on the stand-in, which counts as sneaking there; until protocol 50 it read the stand-in's own skill, light and gear, and nothing of the friend's. Now each game sends its player's (`kSneakSelf`), and the game that runs an enemy tells a sneaking friend's game what that enemy has noticed (`kSneakSeen`), which decides the friend's sneak attack ([DESIGN.md](DESIGN.md), "Sneaking as two"). Written and unit-tested; not run in a game yet.
+*How:* the sneak flag is sent and turned into the graph's sneak events (written). The game's own detection works on the stand-in, which counts as sneaking there; until protocol 50 it read the stand-in's own skill, light and gear, nothing of the friend's, and never heard them move. Now each game sends its player's (`kSneakSelf`), and the game that runs an enemy tells a sneaking friend's game what that enemy has noticed (`kSneakSeen`), which decides the friend's sneak attack ([DESIGN.md](DESIGN.md), "Sneaking as two"). Written and unit-tested; not run in a game yet.
 
 **Jump, fall and land.** Friends jump, fall and land with the game's own animations; a long fall shows the hard landing. Fall damage is the falling player's own.
 

@@ -310,7 +310,7 @@ namespace MessageReaders
 			if (const auto msg = Protocol::DecodeSneakSeen(a_data)) {
 				SneakRules::Words words;
 				words.Heard(*msg, {});
-				static_cast<void>(words.Live({}, [&](const Protocol::NpcKey&) { return msg->player; }));
+				static_cast<void>(words.Live({}, true, [&](const Protocol::NpcKey&) { return msg->player; }));
 			}
 			break;
 		case MT::kNpcReactions:

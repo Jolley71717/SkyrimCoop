@@ -26,7 +26,8 @@ namespace Sneaking
 	void Frame(const SendFn& a_send);
 	void Heard(const Protocol::SneakSelf& a_msg);
 	void Heard(const Protocol::SneakSeen& a_msg);
-	// The session ended, or a load.
+	// The session ended. A load needs none: the stand-ins and copies are read anew each frame, and what the friends said of
+	// themselves still holds (they say it only when it changes).
 	void Clear();
 
 	// Developer channel `sneak`: ours, each friend's, what was said and heard, and how often the engine was given either.

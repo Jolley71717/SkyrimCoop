@@ -3880,6 +3880,14 @@ namespace RemotePlayers
 		return it == players.end() ? std::string{} : it->second.name;
 	}
 
+	bool GoesOn(std::uint32_t a_playerId)
+	{
+		std::scoped_lock l{ lock };
+		const auto       it = players.find(a_playerId);
+		const auto       sampled = it != players.end() ? it->second.buffer.Sample(Clock::now()) : std::nullopt;
+		return sampled && !sampled->held;
+	}
+
 	std::vector<std::pair<std::uint32_t, RE::NiPointer<RE::Actor>>> StandIns()
 	{
 		std::vector<std::tuple<std::uint32_t, RE::ActorHandle, RE::FormID>> placed;

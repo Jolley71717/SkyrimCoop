@@ -24,6 +24,7 @@ namespace Sneaking
 		std::optional<Protocol::SneakSelf>           ours;  // as last read
 		std::map<std::uint32_t, Protocol::SneakSelf> theirs;
 		SneakRules::Watch                            watch;
+		SneakRules::Cost                             cost;
 		SneakRules::Words                            words;
 		Clock::time_point                            nextLook{};
 		std::uint64_t                                selvesSaid = 0;
@@ -207,16 +208,22 @@ namespace Sneaking
 			self.moving = Sound(perks(EntryPoint::kModDetectionMovement, 1.0f), 1.0f);
 			float lightFoot = 0.0f;
 			RE::BGSEntryPoint::HandleEntryPoint(EntryPoint::kIgnoreRunningDuringDetection, player, &lightFoot);
-			self.flags = static_cast<std::uint8_t>((values->GetActorValue(RE::ActorValue::kInvisibility) > 0.0f ? Protocol::SneakSelf::kUnseen : 0) |
+			// As the engine has it of our player, whose controller moves them. In a paused game it keeps the last speed.
+			const auto ui = RE::UI::GetSingleton();
+			const bool moves = !(ui && ui->GameIsPaused()) && player->IsMoving();
+			// engine-direct: no quest: Actor::IsRunning is the engine's own function, the detection's question, +6742A0; SE +5D1190
+			self.flags = static_cast<std::uint8_t>((moves ? Protocol::SneakSelf::kMoving : 0) | (moves && player->IsRunning() ? Protocol::SneakSelf::kRunning : 0) |
+												   (values->GetActorValue(RE::ActorValue::kInvisibility) > 0.0f ? Protocol::SneakSelf::kUnseen : 0) |
 												   (lightFoot != 0.0f ? Protocol::SneakSelf::kLightFoot : 0));
 			return self;
 		}
 
 		std::string Say(const Protocol::SneakSelf& a_self)
 		{
-			return std::format("skill={:.1f} noise={:.2f} weight={:.1f} light={:.0f} lightPerks=x{:.2f}{:+.1f} moving={:.2f} unseen={} lightFoot={}", a_self.skill, a_self.noise,
+			return std::format("skill={:.1f} noise={:.2f} weight={:.1f} light={:.0f} lightPerks=x{:.2f}{:+.1f} seenMoving=x{:.2f} unseen={} lightFoot={} moving={} running={}", a_self.skill, a_self.noise,
 				a_self.weight, a_self.light, a_self.lightTimes, a_self.lightPlus, a_self.moving, (a_self.flags & Protocol::SneakSelf::kUnseen) != 0 ? 1 : 0,
-				(a_self.flags & Protocol::SneakSelf::kLightFoot) != 0 ? 1 : 0);
+				(a_self.flags & Protocol::SneakSelf::kLightFoot) != 0 ? 1 : 0, (a_self.flags & Protocol::SneakSelf::kMoving) != 0 ? 1 : 0,
+				(a_self.flags & Protocol::SneakSelf::kRunning) != 0 ? 1 : 0);
 		}
 
 		// ---- each frame ----
@@ -227,7 +234,8 @@ namespace Sneaking
 			for (const auto& [player, actor] : a_standIns) {
 				const auto it = theirs.find(player);
 				if (actor && it != theirs.end() && entries.size() < SneakRules::Friends::MOST) {
-					entries.push_back({ actor->GetFormID(), actor->GetActorRuntimeData().currentProcess, it->second });
+					entries.push_back({ actor->GetFormID(), actor->GetActorRuntimeData().currentProcess,
+						SneakRules::WhileComing(it->second, RemotePlayers::GoesOn(player)) });
 				}
 			}
 			friends.Assign(entries);
@@ -237,7 +245,9 @@ namespace Sneaking
 		void ShowWords(Clock::time_point a_now)
 		{
 			std::vector<std::pair<std::uint32_t, std::int8_t>> ready;
-			for (const auto& [key, level] : words.Live(a_now, [](const Protocol::NpcKey& a_key) { return NpcSync::RunnerOf(a_key); })) {
+			const auto                                         us = RE::PlayerCharacter::GetSingleton();
+			const bool                                         sneaking = us && us->IsSneaking();
+			for (const auto& [key, level] : words.Live(a_now, sneaking, [](const Protocol::NpcKey& a_key) { return NpcSync::RunnerOf(a_key); })) {
 				if (const auto actor = NpcSync::ActorOf(key); actor && NpcSync::OthersCopy(actor.get())) {
 					ready.emplace_back(actor->GetFormID(), level);
 				}
@@ -251,8 +261,11 @@ namespace Sneaking
 		{
 			std::vector<std::pair<Protocol::NpcKey, RE::NiPointer<RE::Actor>>> run;
 			bool                                                                 listed = false;
+			std::size_t                                                          asked = 0;
+			const auto                                                           began = Clock::now();
 			for (const auto& [player, standIn] : a_standIns) {
 				if (!standIn || standIn->IsDead() || !standIn->Is3DLoaded() || !standIn->IsSneaking()) {
+					watch.Stood(player);
 					continue;
 				}
 				if (!listed) {
@@ -269,6 +282,7 @@ namespace Sneaking
 					if (!npc || npc->IsDead() || !npc->Is3DLoaded()) {
 						continue;
 					}
+					++asked;
 					if (const auto level = watch.Look(player, key, npc->RequestDetectionLevel(standIn.get()), a_now)) {
 						msg.npcs.push_back({ key, *level });
 						if (msg.npcs.size() == Protocol::MAX_SNEAK_SEEN) {
@@ -281,6 +295,10 @@ namespace Sneaking
 				}
 			}
 			watch.Forget(a_now);
+			if (const auto told = cost.Took(asked, std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - began))) {
+				logs::info("Sneaking: asking what our NPCs noticed of friends takes {} us a look, {} at most, for up to {} questions, four looks a second", told->average.count(),
+					told->longest.count(), told->most);
+			}
 		}
 	}
 

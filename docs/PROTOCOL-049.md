@@ -10,7 +10,7 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 110 | Catch-up XP | `kSkillShare` |
 | 111 | Looks from mods | `kModLook` |
 | 112 | free | |
-| 113, 114 | Sneaking as two (protocol 50) | `kSneakSelf`, `kSneakSeen` |
+| 113, 114 | Sneaking as two (protocol 50) | `kSneakSelf` (skill, light, gear and noise, and whether they move and run, without which noise and gear count for nothing), `kSneakSeen` |
 | 115 to 119 | free | |
 | 120 to 124 | Shared enemy rolls | `kMyLevel`, `kSessionLevel`, `kZoneLevels`, `kRolls`, `kSessionRolls` |
 | 125 to 129 | free | |

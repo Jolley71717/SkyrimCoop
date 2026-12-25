@@ -264,7 +264,7 @@ namespace Protocol
 	// 49: a player whose world stands still (kStatusInMenu: a menu that pauses the game): their name says so, and no NPC is
 	//    let go of for them (docs/DESIGN.md, "NPCs").
 	// 50: sneaking as two (docs/DESIGN.md "Sneaking as two"; message types 113 and 114): what the game's detection reads of a
-	//    player beyond their crouch (kSneakSelf), for the games that run the NPCs near them, and how far an NPC has noticed
+	//    player beyond their crouch, whether they move and run with it (kSneakSelf), for the games that run the NPCs near them, and how far an NPC has noticed
 	//    a sneaking player, from its runner to that player's game alone (kSneakSeen).
 	inline constexpr std::uint16_t VERSION = 50;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
@@ -668,7 +668,9 @@ namespace Protocol
 		static constexpr float        MOST = 100000.0f;
 		static constexpr std::uint8_t kUnseen = 1 << 0;     // invisible
 		static constexpr std::uint8_t kLightFoot = 1 << 1;  // a perk has their running not heard
-		static constexpr std::uint8_t kKinds = kUnseen | kLightFoot;
+		static constexpr std::uint8_t kMoving = 1 << 2;     // on the move, as their own game's detection has it
+		static constexpr std::uint8_t kRunning = 1 << 3;    // ... and as fast as a run
+		static constexpr std::uint8_t kKinds = kUnseen | kLightFoot | kMoving | kRunning;
 
 		std::uint32_t player = 0;       // the server's to set
 		float         skill = 0;        // the sneak skill, as the game counts a player's

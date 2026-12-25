@@ -4,6 +4,7 @@
 #include "Protocol.h"
 #include "ServerFixture.h"
 #include "game/SneakRules.h"
+#include "game/StateBuffer.h"
 
 #include <atomic>
 #include <limits>
@@ -95,7 +96,7 @@ TEST("sneak protocol: no number, one past the most, an unknown flag or level, an
 	CHECK(refused([](SneakSelf& a_s) { a_s.skill = std::numeric_limits<float>::quiet_NaN(); }));
 	CHECK(refused([](SneakSelf& a_s) { a_s.moving = std::numeric_limits<float>::infinity(); }));
 	CHECK(refused([](SneakSelf& a_s) { a_s.light = SneakSelf::MOST * 2; }));
-	CHECK(refused([](SneakSelf& a_s) { a_s.flags = 4; }));
+	CHECK(refused([](SneakSelf& a_s) { a_s.flags = 16; }));
 	auto bytes = Protocol::Encode(THIEF);
 	bytes.push_back(0);
 	CHECK(!Protocol::DecodeSneakSelf(bytes));
@@ -181,6 +182,8 @@ TEST("sneak rules: our numbers are said first and when they change by what an NP
 	CHECK(worth([](SneakSelf& a_s) { a_s.lightPlus = 0.0f; }));
 	CHECK(worth([](SneakSelf& a_s) { a_s.moving = 1.0f; }));
 	CHECK(worth([](SneakSelf& a_s) { a_s.flags |= SneakSelf::kUnseen; }));
+	CHECK(worth([](SneakSelf& a_s) { a_s.flags |= SneakSelf::kMoving; }));
+	CHECK(worth([](SneakSelf& a_s) { a_s.flags |= SneakSelf::kRunning; }));
 	teller.Clear();
 	CHECK(teller.Say(self));  // a new session hears it anew
 	CHECK(SneakRules::Sound(std::numeric_limits<float>::quiet_NaN(), 1.0f) == 1.0f);
@@ -195,17 +198,20 @@ TEST("sneak rules: the formula is given the friend's numbers for the stand-in's,
 	const auto              thief = SneakRules::Theirs(THIEF, standIn);
 	CHECK((thief == SneakRules::Asked{ .skill = 80, .light = 20, .blind = 50, .unseen = false, .weight = 12, .moving = false, .sneaking = true, .noise = 0.5f, .running = false }));
 
-	// Standing, a light foot is heard moving, as the engine has it.
+	// A light foot who runs: standing, they are heard moving, as the engine has it.
 	auto standing = standIn;
 	standing.sneaking = false;
-	CHECK(SneakRules::Theirs(THIEF, standing).moving);
-	CHECK(!SneakRules::Theirs(THIEF, standing).running);
+	auto runner = THIEF;
+	runner.flags |= SneakSelf::kMoving | SneakSelf::kRunning;
+	CHECK(SneakRules::Theirs(runner, standing).moving);
+	CHECK(!SneakRules::Theirs(runner, standing).running);
+	CHECK(!SneakRules::Theirs(runner, standIn).moving);
 
 	// One with no perks and nothing on: the observer's blindness and the rest as they were.
 	auto plain = standIn;
 	plain.blind = 30;
 	plain.unseen = true;
-	const auto theirs = SneakRules::Theirs(SneakSelf{ .skill = 15, .noise = 1, .weight = 40, .light = 50 }, plain);
+	const auto theirs = SneakRules::Theirs(SneakSelf{ .skill = 15, .noise = 1, .weight = 40, .light = 50, .flags = SneakSelf::kMoving | SneakSelf::kRunning }, plain);
 	plain.unseen = false;  // a stand-in shown as unseen a moment longer than its friend is
 	CHECK(theirs == plain);
 	CHECK(SneakRules::Theirs(SneakSelf{ .flags = SneakSelf::kUnseen }, standIn).unseen);
@@ -213,6 +219,48 @@ TEST("sneak rules: the formula is given the friend's numbers for the stand-in's,
 	auto half = standIn;
 	half.blind = 50;
 	CHECK(SneakRules::Theirs(SneakSelf{ .moving = 2.0f }, half).blind == 0);
+}
+
+TEST("sneak rules: a friend is heard moving and running as their own game says, whatever the stand-in's controller has")
+{
+	// What the engine reads of a stand-in: its AI goes nowhere, so it never moves nor runs.
+	const SneakRules::Asked still{ .skill = 15, .weight = 0, .moving = false, .sneaking = true, .noise = 1, .running = false };
+	SneakSelf               plate{ .skill = 15, .noise = 1, .weight = 80 };
+	CHECK(!SneakRules::Theirs(plate, still).moving);
+	plate.flags = SneakSelf::kMoving;
+	CHECK(SneakRules::Theirs(plate, still).moving);
+	CHECK(!SneakRules::Theirs(plate, still).running);
+	plate.flags |= SneakSelf::kRunning;
+	CHECK((SneakRules::Theirs(plate, still) == SneakRules::Asked{ .skill = 15, .weight = 80, .moving = true, .sneaking = true, .noise = 1, .running = true }));
+	// The controller of one still pushed along says nothing for a friend who stands.
+	auto pushed = still;
+	pushed.moving = pushed.running = true;
+	plate.flags = 0;
+	CHECK((!SneakRules::Theirs(plate, pushed).moving && !SneakRules::Theirs(plate, pushed).running));
+}
+
+TEST("sneak rules: a friend whose states stop is no longer heard running, and is again when they come")
+{
+	SneakSelf runner{ .skill = 15, .weight = 80, .flags = SneakSelf::kUnseen | SneakSelf::kMoving | SneakSelf::kRunning };
+	StateBuffer::Buffer buffer;
+	const auto          heard = [&](Steady::time_point a_at) {
+        const auto sampled = buffer.Sample(a_at);
+        return SneakRules::WhileComing(runner, sampled && !sampled->held).flags;
+	};
+	CHECK(heard(T0) == SneakSelf::kUnseen);  // none came yet
+	std::uint32_t n = 0;
+	const auto    come = [&](Steady::time_point a_from) {
+        for (int i = 0; i < 10; ++i) {
+            ++n;
+            CHECK(buffer.Push({ .sequence = n, .worldspace = 0x3C, .x = 18.0f * static_cast<float>(n), .speed = 370.0f }, a_from + i * 50ms));
+        }
+	};
+	come(T0);
+	CHECK(heard(T0 + 460ms) == runner.flags);
+	CHECK(heard(T0 + 1s) == SneakSelf::kUnseen);  // half a second without one: it stands
+	CHECK(heard(T0 + 60s) == SneakSelf::kUnseen);
+	come(T0 + 61s);
+	CHECK(heard(T0 + 61s + 460ms) == runner.flags);
 }
 
 TEST("sneak rules: the friends' table is found by form and by process, and one who left is gone")
@@ -300,7 +348,7 @@ TEST("sneak rules: a word ends at once when its NPC changes hands or its runner 
 	SneakRules::Words                        words;
 	std::map<Protocol::NpcKey, std::uint32_t> runners{ { GUARD, 1 }, { WOLF, 3 } };
 	const auto live = [&](Steady::time_point a_now) {
-		return words.Live(a_now, [&](const Protocol::NpcKey& a_key) { return runners[a_key]; });
+		return words.Live(a_now, true, [&](const Protocol::NpcKey& a_key) { return runners[a_key]; });
 	};
 	using Live = std::vector<std::pair<Protocol::NpcKey, std::int8_t>>;
 	words.Heard({ 1, { { GUARD, -30 } } }, T0);
@@ -320,6 +368,42 @@ TEST("sneak rules: a word ends at once when its NPC changes hands or its runner 
 	CHECK(live(T0 + 6s).size() == 1u);
 	CHECK(live(T0 + 6s + 1ms).empty());
 	static_assert(SneakRules::KEEP > 2 * SneakRules::SAY_AGAIN);  // one said late does not end it
+}
+
+TEST("sneak rules: standing up ends every word, and the next crouch has none until the runner says one anew")
+{
+	SneakRules::Words words;
+	const auto        size = [&](Steady::time_point a_now, bool a_sneaking) { return words.Live(a_now, a_sneaking, [](const Protocol::NpcKey&) { return 1u; }).size(); };
+	words.Heard({ 1, { { GUARD, -30 }, { WOLF, 50 } } }, T0);
+	CHECK(size(T0, true) == 2u);
+	CHECK(size(T0 + 100ms, false) == 0u);
+	CHECK(size(T0 + 200ms, true) == 0u);
+	words.Heard({ 1, { { GUARD, 20 } } }, T0 + 300ms);
+	CHECK(size(T0 + 300ms, true) == 1u);
+
+	// The runner's side: the same level is news again after they stood, and another friend's is not.
+	SneakRules::Watch watch;
+	CHECK(watch.Look(2, GUARD, -30, T0));
+	CHECK(watch.Look(3, GUARD, -30, T0));
+	watch.Stood(2);
+	CHECK(watch.Look(2, GUARD, -30, T0 + 250ms) == std::int8_t{ -30 });
+	CHECK(!watch.Look(3, GUARD, -30, T0 + 250ms));
+}
+
+TEST("sneak rules: how long a crowd's questions take is told once, over forty looks, and small ones don't count")
+{
+	SneakRules::Cost cost;
+	CHECK(!cost.Took(SneakRules::Cost::CROWD - 1, 900us));
+	for (int i = 1; i < SneakRules::Cost::LOOKS; ++i) {
+		CHECK(!cost.Took(30, 100us));
+	}
+	const auto told = cost.Took(60, 500us);
+	REQUIRE(told);
+	CHECK((told->most == 60u && told->average == 110us && told->longest == 500us));
+	CHECK(!cost.Took(60, 500us));
+	for (int i = 0; i < 2 * SneakRules::Cost::LOOKS; ++i) {
+		CHECK(!cost.Took(60, 500us));
+	}
 }
 
 TEST("sneak rules: the copies' table keeps each level with its own copy")

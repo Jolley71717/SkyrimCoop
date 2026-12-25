@@ -1,11 +1,13 @@
 # Sneaking as two (docs/DESIGN.md, "Sneaking as two"). What an NPC a friend runs has noticed of our player is the friend's
 # word: our sneak attack on its copy counts only when that word says unnoticed, and the word ends with the friend's hold on
-# the NPC. And an NPC of ours notices a sneaking friend by the numbers the friend's game says. About three minutes.
+# the NPC. And an NPC of ours hears a sneaking friend behind him run in heavy armour, by what the friend's game says of them,
+# and neither stand nor creep. About three and a half minutes.
 #   tools\fastlane\fastlane.ps1 sneak
 # Stand anywhere, the hands down: the lane jumps to a test hall and brings the bard of Riverwood there. Do not save, load a
 # save after it.
-# Shown failing by hand: with the bot's `seen` lines left out, `noticed` and `hidden` have no word to read; on a build before
-# protocol 50 the bot is not let in.
+# What fails without the feature (reasoned from the code, not run): with the bot's `seen` lines left out, `noticed` and `hidden`
+# have no word to read; with the friend's moving and running left out of SneakRules::Theirs, `run` never hears them; on a build
+# before protocol 50 the bot is not let in.
 # Gaps: a real enemy's AI and a real friend's game (the bot has neither), how the sneak eye looks, Muffle and invisibility.
 title a sneak attack counts when the friend's NPC has not noticed us, and our NPC notices a friend by their own sneaking
 
@@ -35,8 +37,40 @@ place 00013491 2239 1324 13346 90 -- set-up: his back to our player
 dev sneak
 expect reply 'ours=[(]skill=[0-9]' -- our player's own numbers are read
 
+step friend
+# Before any blow, so that the bard is calm. In the dark (light 0) only what he hears counts: with fSneakBaseValue -25, a skill
+# of 10 and 100 of gear, one who stands is about 20 below being noticed, and one who runs above it even out of his sight.
+need game
+need clear -60,-60 -60,60 -- the friend's ground, behind him
+bot thief --live 1 --relative 1 --at -60,-60,0 --sneak 1 --loop -60,-60,0;-60,60,0 --speed 70 --seconds 80 -- goes to and fro behind him
+wait until bot:thief 'welcomed as player ([0-9]+)' 15
+log THIEF bot:thief 'welcomed as player ([0-9]+)'
+wait until game 'Players: player $THIEF.s stand-in [0-9A-F]{8} placed' 15
+set COPY 'describe standin $THIEF' 'id=([0-9A-F]{8})'
+expect engine $COPY sneaking == 1 10 -- the engine has the stand-in sneaking
+tell bot:thief sneakself 10 1 100 0 -- no sneak, in heavy armour, in the dark, by their own word standing still
+wait until bot:thief 'npc 00013491 of player $ME noticed us no' 10 -- not heard: so what comes next is the running alone
+
+step run
+need game
+tell bot:thief speed 370
+tell bot:thief sneakself 10 1 100 0 running -- the same, running
+wait until bot:thief 'npc 00013491 of player $ME noticed us yes' 10 -- heard, and their game is told
+
+step creep
+need game
+tell bot:thief speed 70
+tell bot:thief sneakself 90 0.5 10 0 moving -- a skilled one in light gear, creeping
+wait until bot:thief 'npc 00013491 of player $ME noticed us no' 10 -- not heard any more
+dev sneak
+expect reply ' reckoned=[1-9][0-9]* lit=[1-9]' -- by the friend's numbers, in the engine's own formula
+expect reply ' skill=90.0 .* moving=1 running=0' -- the friend creeps, by their own word
+tell bot:thief quit
+expect exit bot:thief 0
+
 step noticed
 need game
+place 00013491 2239 1324 13346 90 -- set-up: his back to our player
 bot keeper --live 1 --radius 0 --seconds 170 --do 2:claim:00013491:fight --do 3:keep:00013491:$BASE -- the friend's game runs him now
 wait until bot:keeper 'player $ME sneaks skill [0-9.]+ noise' 15 -- and is told how our player sneaks
 wait until bot:keeper 'owner 00013491 player [0-9]+ \(ours\)' 15
@@ -70,21 +104,4 @@ wait 1
 dev sneak look 00013491
 expect reply ' word=none( |$)' -- the friend's word is over
 tell bot:keeper quit
-
-step friend
-need game
-bot thief --live 1 --relative 1 --at 150,0,0 --sneak 1 --seconds 60 -- a friend who sneaks right by him
-wait until bot:thief 'welcomed as player ([0-9]+)' 15
-log THIEF bot:thief 'welcomed as player ([0-9]+)'
-wait until game 'Players: player $THIEF.s stand-in [0-9A-F]{8} placed' 15
-set COPY 'describe standin $THIEF' 'id=([0-9A-F]{8})'
-expect engine $COPY sneaking == 1 10 -- the engine has the stand-in sneaking
-tell bot:thief sneakself 0 3 80 200 -- no skill, loud, heavy and lit
-wait until bot:thief 'npc 00013491 of player $ME noticed us yes' 10 -- our NPC notices them, and their game is told
-tell bot:thief sneakself 1000 0 0 0 unseen -- none more hidden
-wait until bot:thief 'npc 00013491 of player $ME noticed us no' 10 -- he does not any more
-dev sneak
-expect reply ' reckoned=[1-9][0-9]* lit=[1-9]' -- by the friend's numbers, in the engine's own formula
-tell bot:thief quit
-expect exit bot:thief 0
 dev pad button ls 100 -- stands up again
