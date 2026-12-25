@@ -105,7 +105,6 @@ TEST("controls: nothing while our player can move, whatever the quests say")
 	CHECK(!play.Run(300).has_value());
 	auto council = Council();
 	council.player.canMove = true;
-	council.heres[RowOf("MQ302")].scene = true;  // its talks go on
 	CHECK(!council.Run(300).has_value());
 }
 
@@ -127,6 +126,7 @@ TEST("controls: the giving stage still to come is the quest's own: nothing")
 	CHECK(!play.Run(300).has_value());
 	auto council = Council();
 	council.heres[RowOf("MQ302")].given = false;
+	council.heres[RowOf("MQ302")].scene = true;  // its talks go on
 	CHECK(!council.Run(300).has_value());
 }
 

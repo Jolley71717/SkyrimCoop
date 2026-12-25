@@ -14,7 +14,7 @@ How to play: press **F1**, in the game or on the main menu, to open the mod's me
 
 Fixed in 0.5.1:
 
-- **Weapons a door or a trap asks for.** When a friend used the ceremonial door in Volunruud or a crossbow mount, your game could take the matching weapons from you. Now a friend's use never takes your weapons, armor or ammunition. If you lost ceremonial weapons this way in an earlier version, a save from before has them.
+- **Weapons a door or a trap asks for.** When a friend used the ceremonial door in Volunruud or a crossbow mount, your game could take the matching weapons from you. Now what a friend uses no longer takes weapons, armor or ammunition from you. If you lost ceremonial weapons this way in an earlier version, a save from before has them.
 - **The peace council in High Hrothgar.** If the talks stop because the player who started them left, you get your controls back after about two minutes.
 - **Doors after a friend loads a save.** A door that your own quest had opened is no longer shut or locked again when you load a save in a friend's session.
 - **Speaking With Silence and The Black Star** no longer leave you without controls. An earlier version fixed that already, and the notes still listed it.
@@ -30,7 +30,7 @@ Known issues:
 - **Friendly fire and duels.** An explosion with an enchantment that seeks its target does nothing to a friend. With friendly fire on, a friend's Disarm knocks your weapon out of your hand. It lies near you, and usually only you see it.
 - **The same enemies.** If a friend's own save had been in a place before, an enemy you killed there before they came can still be a different one for them.
 - **Enemies from an older save.** Enemies your save already holds stay as they are. `bTurnEnemies` can turn them into the session's, but what they carried is lost, so it is off by default and hasn't been tried in a game.
-- **Loading in a session.** After the host loads an older save, a door that a quest had locked since can be open for the others too early. Nobody is locked out by it.
+- **Loading in a session.** After the host loads an older save, a door that a quest had locked since can be open for the others too early. Nobody is locked out by it. The same goes for a door someone locked, when you load an older save of yours in a friend's session.
 - A door your friend closed can stay closed in yours if you leave the session right then.
 - Some doors can still end up locked in your game by a friend's quest, among them the Night Mother's chamber and the city gates of Windhelm and Solitude during a siege. They should get an ordinary lock that can be picked. A door that an earlier version already locked in your save stays locked.
 - **A separate dedicated server on the host's own PC.** If the host's game loses the connection to it, a quest reward that a friend gets from a conversation in that time can still be missing for the host. What friends did in a radiant quest from a mod can be missing too, if that quest is only shared after the host is back. A game hosted from the menu isn't affected.
@@ -49,7 +49,7 @@ Known issues:
 - A swimming friend can jump a little to one side for a moment. Now and then a diving friend's body looks level instead of pointing down.
 - Hinged traps, falling rocks and breakaway floors are meant to be shared too, but haven't been tried in the game.
 - **Diplomatic Immunity.** On the carriage ride to the embassy, stay close to your friend until the scene is over. If they are far away, your controls should come back about a minute after their quest has gone on. We've seen that in The Black Star, not in this quest.
-- **The peace council in High Hrothgar.** If the player who started the talks leaves, the talks can end there for the other one. Your controls come back after about two minutes. To see the talks to their end, both stay.
+- **The peace council in High Hrothgar.** If the player who started the talks leaves, the talks can end there for the other one. Your controls come back after about two minutes. That can also happen when the other player leaves a question open for that long. To see the talks to their end, both stay.
 - The Creation "A Dying Wish" isn't shared: each player plays it for themselves. Don't go into its pit through the exit door while you play alone, if a friend opened it in an earlier session. If you're stuck, join or host a session.
 - When two players take or pickpocket the same thing at the same moment, both can keep it.
 - If a friend leaves while riding a horse made by a mod or the console, that horse stays in your game. Get off before you leave.

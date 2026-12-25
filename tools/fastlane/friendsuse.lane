@@ -2,7 +2,8 @@
 # own"): the ceremonial axe and sword the door of Volunruud asks for. Our own use of it takes them as ever. The counts are the
 # engine's inventory. About two minutes.
 #   tools\fastlane\fastlane.ps1 friendsuse
-# Stand anywhere, in a game that has not opened that door. Load a save after it.
+# Stand anywhere, in a game that has not opened that door. It writes and loads a save of its own, SkyrimCoopLaneFriendsUse, and
+# no other. Load a save after it.
 title a friend's use of Volunruud's door leaves our player's ceremonial weapons alone
 
 step setup
@@ -28,6 +29,9 @@ dev drops count $ONE
 need reply 'count=1$'
 dev drops count $TWO
 need reply 'count=1$'
+dev console save SkyrimCoopLaneFriendsUse -- for our own use of it after the friend's: the door counts them as laid then
+wait until game 'Save: saving .SkyrimCoopLaneFriendsUse' 15
+wait 5
 
 step friend
 need game
@@ -44,6 +48,14 @@ expect exit bot:user 0
 
 step own
 need game
+dev session leave -- alone
+wait 3
+dev console load SkyrimCoopLaneFriendsUse -- the door as it was before the friend
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev drops count $ONE
+need reply 'count=1$'
 dev script 000CDDA4
 dev use 000CDDA4 -- our own use
 wait 8

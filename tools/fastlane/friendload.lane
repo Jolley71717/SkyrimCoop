@@ -27,7 +27,7 @@ wait 3
 
 step load
 need game
-bot locks --seconds 100 --do 3:door:$DOOR:lock:$INN;70:door:$DOOR:lock:$INN -- a friend locks it, and again long after our load
+bot locks --seconds 120 --do 3:door:$DOOR:lock:$INN;80:door:$DOOR:unlock:$INN;85:door:$DOOR:lock:$INN -- a friend locks it; long after our load they unlock it and lock it again
 wait until bot:locks 'welcomed as player ([0-9]+)' 15
 wait 8
 dev refs is $DOOR
@@ -38,6 +38,9 @@ expect engine 14 3d == 1 60
 wait 15
 dev refs is $DOOR
 expect reply 'here=1 .* locked=0' -- not locked by the word from before our load (engine state)
+wait 50 -- the friend's second lock is at 85 s
+dev refs is $DOOR
+expect reply 'here=1 .* locked=1' -- what they do after our load counts whole
 
 step out
 need game
