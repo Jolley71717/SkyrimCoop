@@ -882,7 +882,10 @@ TEST("downed: a new start moves our player first and gets them up once they are 
 	CHECK(self.Now() == DownRules::Phase::kMoving);
 	facts.landed = true;
 	step = self.Frame(facts, t + 40100ms);
+	CHECK(!step.health);  // there, but not yet for a moment
+	step = self.Frame(facts, t + 40100ms + DownRules::LANDED_FOR);
 	CHECK(step.health);
+	CHECK(step.moved == std::optional<bool>{ true });
 	CHECK(step.recovery);
 	CHECK(!step.noRecovery);
 	CHECK(self.Now() == DownRules::Phase::kGettingUp);
@@ -900,15 +903,60 @@ TEST("downed: a move that never comes leaves nobody lying: up after ten seconds 
 	REQUIRE(self.StartAgain(true, t));
 	auto facts = DownFacts();
 	facts.landed = false;
+	facts.moveWaits = true;
 	bool up = false;
 	int  frames = 0;
 	for (; frames < 200 && !up; ++frames) {
 		t += 100ms;
-		up = self.Frame(facts, t).health;
+		const auto step = self.Frame(facts, t);
+		up = step.health;
+		CHECK((!up || step.moved == std::optional<bool>{ false }));
 	}
 	CHECK(frames == 100);
 	CHECK(self.counts.moveLost == 1u);
 	CHECK(self.Now() == DownRules::Phase::kGettingUp);
+}
+
+TEST("downed: one taken back by their own ragdoll is not there yet: moved again, and up at the new start")
+{
+	auto t = Clock::time_point{ 1000s };
+	auto self = Fallen(t);
+	REQUIRE(self.StartAgain(true, t));
+	auto facts = DownFacts();
+	CHECK(!self.Frame(facts, t += 50ms).health);  // there for two frames
+	CHECK(!self.Frame(facts, t += 50ms).health);
+	facts.landed = false;                          // and back where they fell, with no move on its way
+	int again = 0;
+	for (int i = 0; i < 15; ++i) {
+		const auto step = self.Frame(facts, t += 100ms);
+		CHECK(!step.health);
+		again += step.moveAgain ? 1 : 0;
+	}
+	CHECK(again == 1);
+	CHECK(self.counts.movesAgain == 1u);
+	facts.moveWaits = true;  // on its way: not asked for a third time, however long it takes
+	for (int i = 0; i < 15; ++i) {
+		CHECK(!self.Frame(facts, t += 100ms).moveAgain);
+	}
+	facts.moveWaits = false;
+	facts.landed = true;
+	bool up = false;
+	for (int i = 0; i < 10 && !up; ++i) {
+		const auto step = self.Frame(facts, t += 100ms);
+		up = step.health;
+		CHECK((!up || step.moved == std::optional<bool>{ true }));
+	}
+	CHECK(up);
+	CHECK(self.counts.moveLost == 0u);
+}
+
+TEST("downed: a text of several sentences is said a line each, in every language's own full stop")
+{
+	using V = std::vector<std::string>;
+	CHECK((DownRules::Sentences("You are down. A friend can help. You have 45 seconds.") == V{ "You are down.", "A friend can help.", "You have 45 seconds." }));
+	CHECK((DownRules::Sentences("\xE5\x80\x92\xE3\x80\x82\xE4\xBD\xA0\xE3\x80\x82") == V{ "\xE5\x80\x92\xE3\x80\x82", "\xE4\xBD\xA0\xE3\x80\x82" }));
+	CHECK((DownRules::Sentences("One line, 1.5 long") == V{ "One line, 1.5 long" }));
+	CHECK(DownRules::Sentences("").empty());
 }
 
 TEST("downed: with no spot they get up where they lie; never one who is up, helped already or down in a duel")

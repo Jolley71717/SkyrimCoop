@@ -72,6 +72,7 @@ wait until game 'Downed: with everybody down our player would start again at' 6 
 wait 7
 dev downed
 expect reply '^phase=down ' -- they wait on: a friend is on their feet
+expect reply ' hudsBack=1 ' -- and the HUD is up: the pictures show what our player is told
 expect reply ' together=0 '
 expect reply ' offersSent=[1-9]'
 tell bot:friend help $ME

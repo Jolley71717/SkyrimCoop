@@ -4,8 +4,10 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 // A player's death in a session, and what follows it (docs/DESIGN.md, "Downed and helped up"), the parts that need no
 // game. Chosen as the sister project (F4Multiplayer) does it, with the bugs it fixed over time designed out:
@@ -43,6 +45,8 @@ namespace DownRules
 	inline constexpr auto  GET_UP_RETRY = 1s;         // then it is done by hand, again this often
 	inline constexpr auto  GET_UP_MAX = 20s;          // of play: a get-up that never happens ends in the bleed-out's death
 	inline constexpr auto  MOVE_MAX = 10s;            // of play: the move to the group's new start is waited for this long, then up it is
+	inline constexpr auto  LANDED_FOR = 300ms;        // there this long is there: a ragdoll left behind takes our player back within it
+	inline constexpr auto  MOVE_AGAIN = 1s;           // elsewhere this long with no move on its way: moved again
 	inline constexpr auto  MOVE_FRAME = 1s;           // of that, what one frame counts for at most (a loading screen lies between two)
 	inline constexpr auto  KILL_RETRY = 2s;           // a kill the game did not take is tried again
 	inline constexpr auto  CAMERA_STRAY = 1s;         // a bleedout camera with nobody down this long is ended
@@ -116,9 +120,34 @@ namespace DownRules
 		bool paused = false;         // a menu stops the game
 		bool bleedCamera = false;    // the camera is in its bleedout state
 		bool knocked = false;        // in a knock (thrown, lying, getting up): the engine's knock has the bleedout view too
-		bool landed = true;          // no move of our player is on its way
+		bool landed = true;          // no move of our player is on its way, and they are at the place they were sent to
+		bool moveWaits = false;      // a move of our player is on its way
 		bool offGround = false;      // that knock is at its last state, getting up (6), the ragdoll let go
 	};
+
+	// A text's sentences, each a line of its own on the HUD: it writes a long line so small that nobody can read it.
+	[[nodiscard]] inline std::vector<std::string> Sentences(std::string_view a_text)
+	{
+		constexpr std::string_view full = "\xE3\x80\x82";  // the full stop of Japanese and Chinese, with no space after it
+		std::vector<std::string> out;
+		std::size_t              from = 0;
+		const auto               cut = [&](std::size_t a_to, std::size_t a_next) {
+			if (a_to > from) {
+				out.emplace_back(a_text.substr(from, a_to - from));
+			}
+			from = a_next;
+		};
+		for (std::size_t i = 0; i < a_text.size(); ++i) {
+			if (a_text.substr(i).starts_with(full)) {
+				cut(i + full.size(), i + full.size());
+				i += full.size() - 1;
+			} else if (a_text[i] == '.' && i + 1 < a_text.size() && a_text[i + 1] == ' ') {
+				cut(i + 1, i + 2);
+			}
+		}
+		cut(a_text.size(), a_text.size());
+		return out;
+	}
 
 	// What to do, in this order: the flag, then the rest.
 	struct Step
@@ -130,6 +159,8 @@ namespace DownRules
 		bool ownUp = false;             // up by themselves: they went down in a duel
 		bool health = false;            // give HEALTH_ON_UP of the most health (helped)
 		bool standUp = false;           // end the bleedout by hand (the engine's own get-up did not come)
+		std::optional<bool> moved;      // the wait for the move is over: at the new start (true), or up where they are (false)
+		bool moveAgain = false;         // not there and no move on its way: ask for it again
 		bool flagless = false;          // (with standUp) the down was no flag's: a save made while down, loaded
 		bool kill = false;
 		bool gotUp = false;
@@ -148,6 +179,7 @@ namespace DownRules
 		std::uint64_t helpsRefused = 0; // helps that came while not waiting
 		std::uint64_t together = 0;     // new starts with the whole group down
 		std::uint64_t moveLost = 0;     // ... whose move did not come in time: got up all the same
+		std::uint64_t movesAgain = 0;   // moves asked for again: our player was not where they were sent
 		std::uint64_t ownUps = 0;       // got up with nobody's help: a duel's down
 		std::uint64_t gotUp = 0;
 		std::uint64_t flagless = 0;     // downs no flag held (a save made while down, loaded): stood up
@@ -260,12 +292,23 @@ namespace DownRules
 				if (!a_facts.noRecovery) {
 					step.noRecovery = true;
 				}
-				moving += (std::min)(played, Clock::duration{ MOVE_FRAME });
-				if (a_facts.landed || moving >= MOVE_MAX) {
-					counts.moveLost += a_facts.landed ? 0 : 1;
+				{
+					const auto frame = (std::min)(played, Clock::duration{ MOVE_FRAME });
+					moving += frame;
+					// Counted from the first frame that finds them there, or not there.
+					landedFor = !a_facts.landed ? std::nullopt : std::optional{ landedFor ? *landedFor + frame : Clock::duration::zero() };
+					elsewhereFor = a_facts.landed || a_facts.moveWaits ? std::nullopt : std::optional{ elsewhereFor ? *elsewhereFor + frame : Clock::duration::zero() };
+				}
+				if (const bool there = landedFor && *landedFor >= LANDED_FOR; there || moving >= MOVE_MAX) {
+					counts.moveLost += there ? 0 : 1;
 					StartUp(a_now);
+					step.moved = there;
 					step.noRecovery = false;
 					step.health = step.recovery = true;
+				} else if (elsewhereFor && *elsewhereFor >= MOVE_AGAIN) {
+					elsewhereFor.reset();
+					++counts.movesAgain;
+					step.moveAgain = true;
 				}
 				break;
 			case Phase::kGettingUp:
@@ -393,6 +436,8 @@ namespace DownRules
 			if (a_moved) {
 				phase = Phase::kMoving;
 				moving = Clock::duration::zero();
+				landedFor.reset();
+				elsewhereFor.reset();
 			} else {
 				StartUp(a_now);
 				helpPending = true;
@@ -473,6 +518,8 @@ namespace DownRules
 		Clock::time_point                helpedAt{};
 		Clock::duration                  gettingUp{};
 		Clock::duration                  moving{};
+		std::optional<Clock::duration>   landedFor;     // at the new start this long
+		std::optional<Clock::duration>   elsewhereFor;  // ... or not there, with no move on its way
 		Clock::duration                  flagless{};  // play time down with no flag, while up
 		bool                             fromGround = false;  // up from a down, the ground's knock still on
 		Clock::duration                  risingFor{};  // play time its last state has lasted
