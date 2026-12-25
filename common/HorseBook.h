@@ -1,0 +1,145 @@
+#pragma once
+
+#include "Protocol.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <vector>
+
+// Whose horse is whose, and who has borrowed one: the server's book (docs/DESIGN.md, "Your own horse"). Each game says all
+// of its player's horses, at each change and again now and then. A horse is named with its owner, so two players who both own
+// Shadowmere, one reference of the game's in each world, have two horses in the session and neither waits for the other.
+// A friend who presses one asks for it, and has it while they ride: one rider at a time, never while its owner rides it. The
+// loan is the borrower's to end (they got off), or ends as they leave. It outlasts its owner: whoever sits on a horse as its
+// owner leaves rides on, and an owner who comes back meanwhile finds it lent, not there twice.
+// No game and no network here: tests/HorseTests.cpp.
+namespace HorseBook
+{
+	inline constexpr std::size_t MAX_OWNED = 16;  // of one player; what a message holds
+
+	struct Horse
+	{
+		std::uint32_t owner = 0;
+		std::uint32_t id = 0;  // as its owner's game says it: a load-order reference in the session's numbering, or a run-time one of that game
+		auto operator<=>(const Horse&) const = default;
+	};
+
+	enum class Answer : std::uint8_t
+	{
+		kLent = 0,
+		kUnknown = 1,  // no such horse (any more)
+		kOwn = 2,      // it is the asker's own: nothing to borrow
+		kRidden = 3,   // its owner is on it
+		kTaken = 4,    // another friend has it
+	};
+
+	class Book
+	{
+	public:
+		struct Entry
+		{
+			Horse         horse;
+			std::uint32_t by = 0;  // the friend who has it now; 0: nobody
+			bool          operator==(const Entry&) const = default;
+		};
+
+		// a_player's game says its player's horses, all of them. Whether anything changed for the others.
+		bool Say(std::uint32_t a_player, const std::vector<std::uint32_t>& a_ids)
+		{
+			std::vector<std::uint32_t> ids;
+			for (const auto id : a_ids) {
+				if (id != 0 && ids.size() < MAX_OWNED && std::ranges::find(ids, id) == ids.end()) {
+					ids.push_back(id);
+				}
+			}
+			std::ranges::sort(ids);
+			if (a_player == 0 || Of(a_player) == ids) {
+				return false;
+			}
+			if (ids.empty()) {
+				owned.erase(a_player);
+			} else {
+				owned[a_player] = std::move(ids);
+			}
+			return true;
+		}
+
+		// a_player wants to ride a_horse. a_ownerOn: its owner rides it now (the server's book of rides). Asked again by the one
+		// who has it: theirs still. One rider has one horse, so what they had before goes back.
+		Answer Ask(std::uint32_t a_player, const Horse& a_horse, bool a_ownerOn)
+		{
+			const auto it = owned.find(a_horse.owner);
+			if (a_player == 0 || it == owned.end() || std::ranges::find(it->second, a_horse.id) == it->second.end()) {
+				return Answer::kUnknown;
+			}
+			if (a_horse.owner == a_player) {
+				return Answer::kOwn;
+			}
+			const auto by = By(a_horse);
+			if (by == a_player) {
+				return Answer::kLent;
+			}
+			if (by != 0) {
+				return Answer::kTaken;
+			}
+			if (a_ownerOn) {
+				return Answer::kRidden;
+			}
+			(void)Back(a_player);
+			loans[a_horse] = a_player;
+			return Answer::kLent;
+		}
+
+		// a_player got off: what they had is its owner's again. The horse, when they had one.
+		std::optional<Horse> Back(std::uint32_t a_player)
+		{
+			const auto it = std::ranges::find_if(loans, [&](const auto& a_one) { return a_one.second == a_player; });
+			if (it == loans.end()) {
+				return std::nullopt;
+			}
+			const auto horse = it->first;
+			loans.erase(it);
+			return horse;
+		}
+
+		// A player left, whatever the way: their horses leave with them, and what they had borrowed goes back at once. Their
+		// horse under a friend stays that friend's until they get off (Entries leaves it out, By knows it).
+		bool Left(std::uint32_t a_player)
+		{
+			const bool had = owned.erase(a_player) != 0;
+			return Back(a_player).has_value() || had;
+		}
+
+		// Who has borrowed it; 0: nobody.
+		[[nodiscard]] std::uint32_t By(const Horse& a_horse) const
+		{
+			const auto it = loans.find(a_horse);
+			return it == loans.end() ? 0 : it->second;
+		}
+
+		// Everybody's horses, for the others and for a joiner.
+		[[nodiscard]] std::vector<Entry> Entries() const
+		{
+			std::vector<Entry> out;
+			for (const auto& [owner, ids] : owned) {
+				for (const auto id : ids) {
+					const Horse horse{ owner, id };
+					out.push_back({ horse, By(horse) });
+				}
+			}
+			return out;
+		}
+
+	private:
+		[[nodiscard]] std::vector<std::uint32_t> Of(std::uint32_t a_player) const
+		{
+			const auto it = owned.find(a_player);
+			return it == owned.end() ? std::vector<std::uint32_t>{} : it->second;
+		}
+
+		std::map<std::uint32_t, std::vector<std::uint32_t>> owned;  // sorted; never empty
+		std::map<Horse, std::uint32_t>                      loans;
+	};
+}

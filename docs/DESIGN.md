@@ -335,6 +335,24 @@ Written (protocol 34, messages 89-90), not run in a game yet; the rig step `made
 - **Not yet**: two different encounters rolled at one spot are both shown in both games (the sister project stops the later one's run; not done here); a script that places leveled NPCs at no marker pairs them only at the very spot; one kept from a friend goes at a save; a twin's own NPC not loaded in its game shows nothing there.
 - On the rig: `npcs made` (developer channel) gives the counts (`said`, `shared`, `twins`, `paired`, `unpaired`, `adoptedIn`, `adoptedOut`, `gone`) and each made NPC with its phase and source; `npcs list` marks a copy that is our own NPC (`twin=1`) or kept from a friend (`adopted=1`); `npcs made quests` names quests that create an NPC at a fixed reference, for the rig. `tools/rig/steps/made.sh` checks a placed NPC shared and copied, one NPC placed in both games at one marker paired, a maker walking away leaving its copy kept, and a save taking out only what is ours.
 
+## Your own horse
+
+Planned (issue 183); only the rules are written, `common/HorseBook.h` (the server's book) and `src/game/HorseRules.h` (our own game's), tested in `tests/HorseTests.cpp`. Nothing calls them yet, so today a friend who mounts a horse of the load order has it, wherever they take it.
+
+**What is asked.** A horse a player bought, tamed or was given is theirs in the session. It isn't lost or moved away as a friend rides it, travels or loads a save. A friend who mounts it borrows it, and it is back with its owner once they get off or leave. Two players may own the same horse: Shadowmere and Frost are one reference in each player's world.
+
+**Whose it is** (`HorseRules::Ours`). Our player's: one the game's data says they own, and one nobody owns that they ride or rode last (a tamed one). Never a stolen one, a summon, a dragon, a dead one, or a friend's.
+
+**An owned horse is named with its owner**, as a run-time NPC is by its spawner, also when it is a reference of the load order. So two Shadowmeres are two horses, each run by its owner's game and shown in the others by a placed copy. Where a friend's copy of a horse is near, our own world's reference of the same one goes out of sight, as a friend's follower does ("Followers"), unless it is our player's own: that one is always shown (`HorseRules::ShownAs`).
+
+**Borrowing.** A friend's press on the copy asks the server, which lends a horse to one rider at a time, and never from under its owner. On a yes the borrower's own copy becomes their mount, said to everybody as any ride is. The owner's real horse doesn't go along: it stays where it stands, out of sight, until the loan ends. So no ride, death, trip or load of a friend's can lose it or leave it far away, and no save of the owner's has it anywhere else. The loan ends 3 s after the borrower got off, or as they leave, load a save or lose the horse (`HorseRules::Loan`). An owner who leaves takes nothing from under a friend; back again, they find it still lent.
+
+**Back to its owner** (`HorseRules::GoesBack`). Where the borrower got off, if that is within 4096 units of the owner; else where it stood. If it is the horse that travels with the owner and they went on without it, it comes to their side, outdoors only. One a quest or a scene holds is never moved. The engine keeps one last ridden mount for a player and takes that one along on a fast travel: a borrowed horse becomes it, so the borrower's own is put back there as the loan ends (`HorseRules::LastMount`).
+
+**Messages** (from 244 on): each game's list of its player's horses, the server's book for everybody, a borrower's asking and giving back, and the answer.
+
+**In steps.** 1. Whose each horse is, and the last ridden mount put right. 2. Named with the owner, and shown by copies. 3. Borrowing. Each step is one change with its own game test.
+
 ## Shared enemy rolls
 
 **Not tested in a game yet.** Checked so far by reading the engine and by unit tests (`tests/SharedRollTests.cpp`).

@@ -1,0 +1,211 @@
+#pragma once
+
+#include <chrono>
+#include <cstdint>
+#include <optional>
+
+// A player's own horse in a session (docs/DESIGN.md, "Your own horse"): which are ours, what becomes of our own reference
+// while a friend's horse is the same one, and how a friend's is borrowed and given back. The server says whose each is and who
+// has it (common/HorseBook.h). No game here: tests/HorseTests.cpp.
+namespace HorseRules
+{
+	using Clock = std::chrono::steady_clock;
+	using namespace std::chrono_literals;
+
+	// ---- which are ours ----
+
+	struct Facts
+	{
+		bool mount = false;       // of a race that can be ridden, and no dragon
+		bool dead = false;
+		bool commanded = false;   // a summon (Arvak): its caster's as any summon is
+		bool borrowed = false;    // a friend's, that we show or ride
+		bool ownerUs = false;     // the game's data says our player owns it: bought, or a quest gave it
+		bool ownerOther = false;  // ... or somebody else does: a stable's, a guard's; stolen when ridden
+		bool lastRidden = false;  // the engine's own "last ridden mount" of our player
+	};
+
+	// Bought and given ones by their owner. A tamed one has none, so it is ours once it is the one we ride or rode last, as the
+	// engine itself has it follow us on a fast travel. A stolen one never is: it stays the world's, as any NPC of the load order.
+	[[nodiscard]] constexpr bool Ours(const Facts& a_facts)
+	{
+		if (!a_facts.mount || a_facts.dead || a_facts.commanded || a_facts.borrowed) {
+			return false;
+		}
+		return a_facts.ownerUs || (a_facts.lastRidden && !a_facts.ownerOther);
+	}
+
+	// ---- our own reference of a horse ----
+
+	// What the session makes of a load-order horse of our world.
+	enum class Shown
+	{
+		kWorld,  // nobody's: run and copied as any NPC of the load order
+		kOurs,   // our player's: said to the others as ours, whatever the same reference is in their worlds
+		kUnseen, // out of sight where it stands (OutOfSight.h: nothing of it is in a save), so it isn't there twice
+	};
+	struct RefFacts
+	{
+		bool ours = false;
+		bool lent = false;        // ours, and a friend rides it
+		bool friendsNear = false; // not ours, but a friend's in their world, and the copy that shows theirs is near
+		bool free = true;         // nothing holds it: our player on it, a scene, a fight
+	};
+	[[nodiscard]] constexpr Shown ShownAs(const RefFacts& a_facts)
+	{
+		if (a_facts.ours) {
+			return a_facts.lent ? Shown::kUnseen : Shown::kOurs;
+		}
+		return a_facts.friendsNear && a_facts.free ? Shown::kUnseen : Shown::kWorld;
+	}
+
+	// ---- back to its owner ----
+
+	inline constexpr float NEAR_OWNER = 4096.0f;  // a cell: a call away
+
+	struct BackFacts
+	{
+		std::optional<float> leftFrom;     // how far from us the friend got off; none: in another place than ours
+		std::optional<float> standsFrom;   // how far from us ours stands, out of sight all the while; none: elsewhere
+		bool                 lastRidden = false;  // it is the horse that goes with us (we have ridden no other since)
+		bool                 outdoors = false;    // our player is where a horse can be
+		bool                 held = false;        // a quest or a scene of ours has it: never moved
+	};
+	enum class Back
+	{
+		kStays,      // where it stood all along
+		kWhereLeft,  // where the friend got off, close by us
+		kToUs,       // to our side: we went on without it while it was lent
+	};
+	// Never far from us by a friend's ride, so no save of ours has it lost: moved only to a place near us, or not at all.
+	[[nodiscard]] constexpr Back GoesBack(const BackFacts& a_facts)
+	{
+		if (a_facts.held) {
+			return Back::kStays;
+		}
+		if (a_facts.outdoors && a_facts.leftFrom && *a_facts.leftFrom <= NEAR_OWNER) {
+			return Back::kWhereLeft;
+		}
+		const bool here = a_facts.standsFrom && *a_facts.standsFrom <= NEAR_OWNER;
+		return a_facts.outdoors && a_facts.lastRidden && !here ? Back::kToUs : Back::kStays;
+	}
+
+	// ---- borrowing ----
+
+	// The one friend's horse our player asked for or rides. The copy that shows it here becomes our player's mount, said to the
+	// others as any made mount of ours; its owner's own is out of sight in their world for so long.
+	class Loan
+	{
+	public:
+		static constexpr auto ANSWER_WAIT = 5s;   // for the server's word
+		static constexpr auto GET_ON_WAIT = 15s;  // from its yes until the engine has us in the saddle
+		static constexpr auto OFF_FOR = 3s;       // on foot this long is off for good: not a fall and up again
+
+		enum class State
+		{
+			kNone,
+			kAsked,
+			kGettingOn,
+			kRiding,
+		};
+		enum class Do
+		{
+			kNothing,
+			kGetOn,     // the engine's own way onto it, now
+			kGiveBack,  // say so, and take our copy away
+		};
+		struct See
+		{
+			bool on = false;       // the engine has our player on it, or getting on or off it
+			bool there = true;     // the copy is in our world, alive
+		};
+
+		// Our player pressed a friend's horse. Whether to ask the server.
+		bool Press(Clock::time_point a_now)
+		{
+			if (state != State::kNone) {
+				return false;
+			}
+			state = State::kAsked;
+			since = a_now;
+			return true;
+		}
+
+		// The server's answer. A yes that comes too late is given back: our player walked on.
+		Do Answered(bool a_lent, Clock::time_point a_now)
+		{
+			if (state != State::kAsked) {
+				return a_lent && state == State::kNone ? Do::kGiveBack : Do::kNothing;
+			}
+			state = a_lent ? State::kGettingOn : State::kNone;
+			since = a_now;
+			return a_lent ? Do::kGetOn : Do::kNothing;
+		}
+
+		// Once a tick.
+		Do Tick(const See& a_see, Clock::time_point a_now)
+		{
+			switch (state) {
+			case State::kNone:
+				return Do::kNothing;
+			case State::kAsked:
+				if (a_now - since >= ANSWER_WAIT) {
+					state = State::kNone;
+				}
+				return Do::kNothing;
+			case State::kGettingOn:
+			case State::kRiding:
+				break;
+			}
+			if (a_see.there && a_see.on) {
+				state = State::kRiding;
+				since = a_now;
+				return Do::kNothing;
+			}
+			const Clock::duration wait = state == State::kRiding ? Clock::duration{ OFF_FOR } : Clock::duration{ GET_ON_WAIT };
+			if (a_see.there && a_now - since < wait) {
+				return Do::kNothing;
+			}
+			state = State::kNone;
+			return Do::kGiveBack;
+		}
+
+		// Our world goes (a load, the session's end). Whether there is something to give back.
+		bool Drop()
+		{
+			const bool had = state == State::kGettingOn || state == State::kRiding;
+			state = State::kNone;
+			return had;
+		}
+
+		[[nodiscard]] State Now() const { return state; }
+
+	private:
+		State             state = State::kNone;
+		Clock::time_point since{};
+	};
+
+	// The engine keeps one "last ridden mount" of our player, and takes that one along on a fast travel. A borrowed horse becomes
+	// it, so our own would be left behind on the next trip: what it was before is kept and given back with the loan.
+	class LastMount
+	{
+	public:
+		void Borrowed(std::uint32_t a_before)
+		{
+			if (!before) {  // a second one borrowed right after the first: ours is still the one before both
+				before = a_before;
+			}
+		}
+		// What to set it to, if anything. a_now: what it is; a_borrowed: the copy given back. Another since: our player's choice.
+		[[nodiscard]] std::optional<std::uint32_t> Returned(std::uint32_t a_now, std::uint32_t a_borrowed)
+		{
+			const auto was = before;
+			before.reset();
+			return was && a_now == a_borrowed ? was : std::nullopt;
+		}
+		void Forget() { before.reset(); }
+
+	private:
+		std::optional<std::uint32_t> before;
+	};
+}
