@@ -492,6 +492,34 @@ Written (protocol 27, messages 77-78; `src/game/Downed`, `src/game/DownRules.h`)
 - On the rig: dev `downed` gives `phase=`, `said=`, `secondsLeft=`, `oursOn=`, `essential=`, `lifeState=` and the counts (downs, helped, gotUp, standUps, bledOut, neverUp, kills, cameraFixes, camerasStuck, helpsIn, helpsSent), and per friend `said=`, `kneeling=`, `approaches=`, `helpsSent=`; the server logs each down, up and help.
 - Open, for the rig: whether the engine stands the player up on its own once the health is given and the recovery flag is off (else the by-hand path does it), whether the player's controls come back after a get-up by hand, and whether NPCs leave a downed player alone. Not yet: a host's setting for the wait and for turning it off, a limit on helps per fight, giving up at once by a key, a quest's own essential flag taken over by ours while ours is on.
 
+## Sneaking as two
+
+Protocol 50 (messages 113 `kSneakSelf` and 114 `kSneakSeen`). Written and unit-tested; not run in a game yet (the lane `sneak` is ready). The rules, free of the game, are `src/game/SneakRules.h`; the game's side is `src/game/Sneaking`; tests in `tests/SneakTests.cpp`.
+
+Every NPC notices each player by that player's own sneaking, whichever game runs the NPC, and a sneak attack counts for the player the NPC hasn't noticed.
+
+**What the engine does.** One job of each frame's list, on any of the game's job threads, works out who has noticed whom (`+7C5220` ID 42742, SE `+719990` ID 41659). For each asked pair `+6A33B0` (ID 37774; SE `+5FD870` ID 36758) reads the two actors and hands what it read to one formula (`+41CD90` ID 26365; SE `+3BC410` ID 25812): distance, sight, and of the one who may be noticed the sneak skill, the light on them, the weight they wear, whether they move or run, their movement noise (Muffle) and invisibility. Perks come in at four entry points (0F, 2F, 30, 39). Above 0 is noticed. The player's skill first goes through two settings of its own (`fPlayerDetectionSneakBase`, `fPlayerDetectionSneakMult`), a stand-in's doesn't. The sneak attack bonus (`+7F17C0` ID 44016; SE `+7442F0` ID 42844) is given to the player at the keyboard alone, and only when the target's answer is not above 0.
+
+Everything heard of them (their noise, what their gear weighs, the doubling for a run) counts only while they move, and the engine reads moving (`+6AEFA0` ID 37953; SE `+608B30` ID 36928) and running (`+6742A0` ID 37234; SE `+5D1190` ID 36252) off the speed their movement controller has settled on.
+
+**So, without this,** an NPC noticed a friend by the skill, light and gear of the stand-in and never heard them: a stand-in's AI goes nowhere, so its controller's speed is 0, and what moves it (`ActorEngine`) comes after that and isn't told to the controller. And a sneak attack on a copy went by what the copy had noticed, whose AI never runs and which knows nothing of the real NPC being alert.
+
+**How a player sneaks** goes to every other game (`kSneakSelf`): looked at four times a second, sent when it changed by what an NPC would notice, kept by the server for who joins later. Whether they move and run is said with it, as the engine's own two questions answer in their game; it counts while their states come, so a friend whose game stops sending is heard as one who stands, just as their stand-in does. The perks are reckoned in the player's own game. The ranks of the game's Stealth perk switch each other off by asking what other perks their owner has, which only that game can answer. The formula's call and the light's are hooked, and a friend's stand-in gets its friend's numbers there. Distance, sight, the observer's skill and the formula itself stay the engine's, so a mod's settings, perks and gear count.
+
+**What an NPC has noticed** of a friend who sneaks goes from its runner to that friend's game alone (`kSneakSeen`): the runner asks its engine four times a second and says a level that crossed 0 or moved by 10, and each again after 2 seconds. The engine's empty answer (-1000) counts as unnoticed only the third time in a row, since it is also what the engine says before it has worked anything out. The server passes on only the word of the game that runs the NPC.
+
+**When a word ends.** Each frame a word is dropped when the NPC's runner is not the one who said it: it changed hands, or the runner left. It also ends 5 seconds after it was last said (the runner's game is loading, or paused). When our player stands up every word ends, since the runners look only at one who sneaks. Without a word the copy's own answer counts, as before. A friend's numbers go with their stand-in: gone when it is, and found by the new one when it is made anew (a werewolf, a vampire lord), whose own numbers their game sends. Perks go as numbers, so none can be missing from another load order.
+
+**Where a word counts.** In two places, each hooked at its own call. The sneak attack goes by the word alone. The sneak eye shows whichever noticed more, the copy or the word, so it never says hidden while a witness in this game sees the player.
+
+**Crime is untouched.** Theft, trespass, pickpocketing and who saw it go by the copy's own detection of our player, in our player's game, as described under "Crime and bounty". No bounty comes or stays away because of a word.
+
+**The hooks** read ready tables of atomics: no lock, no memory taken, no form looked up (`SneakRules::Friends`, `SneakRules::Sights`; the main thread writes them once a frame). A call another plugin has made its own is chained to. Where the game's code is not as it was read, that part is not hooked and the log says so.
+
+**What it costs.** Each friend who sneaks is asked about by every NPC a game runs, four times a second. The log says once how long that takes with a crowd (20 questions or more in one look).
+
+**Not covered.** The sound of what a friend does (a swing, a shout) is the stand-in's own. A perk of a mod that makes a player harder to notice for some observers only (by a condition on the observer) is reckoned with the player as the observer; no perk of the base game or its add-ons has one at these four points. A mod that replaces the detection altogether is on its own.
+
 ## Crime and bounty
 
 Since protocol 49. Written and unit-tested; not seen in a game yet (the lanes `crime`, `guard`, `jail`, `stolen`, `wolf` and `comrade` are ready). The rules, free of the game, are `src/game/CrimeRules.h`; the game's side is `src/game/Crime`; tests in `tests/CrimeTests.cpp`.

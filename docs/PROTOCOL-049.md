@@ -9,7 +9,9 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 104 to 109 | Start new with friends, names, bring my friends | `kRoomWord`, `kRoom`, `kRoomStart`, `kApart`, `kName`, `kBring` |
 | 110 | Catch-up XP | `kSkillShare` |
 | 111 | Looks from mods | `kModLook` |
-| 112 to 119 | free | |
+| 112 | free | |
+| 113, 114 | Sneaking as two (protocol 50) | `kSneakSelf` (skill, light, gear and noise, and whether they move and run, without which noise and gear count for nothing), `kSneakSeen` |
+| 115 to 119 | free | |
 | 120 to 124 | Shared enemy rolls | `kMyLevel`, `kSessionLevel`, `kZoneLevels`, `kRolls`, `kSessionRolls` |
 | 125 to 129 | free | |
 | 130 to 133 | Quests of mods, co-op rules, a quest a friend starts | `kQuestPlan`, `kQuestRules`, `kFriendRun`, `kFriendRunAnswer` |
@@ -115,6 +117,7 @@ Every hook put in the game's code takes room from one trampoline, made once (`sr
 | Pairs | three calls | 42 |
 | SaveCall | a call | 14 |
 | LoadCall | a call | 14 |
-| **All** | | **845** |
+| Sneaking | five calls | 70 |
+| **All** | | **915** |
 
 Each is the most either version of the game takes.
