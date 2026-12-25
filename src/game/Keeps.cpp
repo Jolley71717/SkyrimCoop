@@ -7,8 +7,11 @@
 #include "game/QuestRules.h"
 #include "game/RewardRules.h"
 #include "game/QuestSync.h"
+#include "game/RemotePlayers.h"
 #include "game/StageMoves.h"
+#include "game/UseRules.h"
 #include "game/VtableHook.h"
+#include "game/WorldObjects.h"
 
 #include <array>
 #include <atomic>
@@ -31,6 +34,7 @@ namespace Keeps
 		KeepRules::Marks  marks;
 		KeepRules::Ledger ledger;
 		StageMoves::Screens screens;
+		UseRules::ObjectRuns objectRuns;  // whose use of an object a script runs for
 		bool              installed = false;
 
 		struct Counts
@@ -48,6 +52,8 @@ namespace Keeps
 			std::uint64_t pastAwards = 0;  // ... achievements
 			std::uint64_t again = 0;      // stages that would start a quest that is over again, not set
 			std::uint64_t allowed = 0;    // takes a friend's stage made: the quest's own things
+			std::uint64_t friendsUse = 0;  // takes from our player by the script of an object a friend used, not made
+			std::uint64_t friendsBoxes = 0;  // ... boxes it would show them, not shown
 			std::uint64_t moves = 0;      // a far friend's stage that would move or hold our player: that call not made
 		};
 		Counts      counts;
@@ -68,6 +74,7 @@ namespace Keeps
 			// a script of an object, or of a reference alias, at its own event (no quest above): what runs in one game only
 			bool          object = false;
 			std::uint32_t giver = 0;  // that object, when it is known
+			std::uint32_t by = 0;     // ... and who the event names first (who used it, walked into it, hit it), a reference
 		};
 
 		Origin OriginOf(const Stack& a_stack)
@@ -110,6 +117,12 @@ namespace Keeps
 				const auto held = alias ? static_cast<RE::BGSRefAlias*>(alias)->GetReference() : nullptr;
 				out.object = alias != nullptr;
 				out.giver = held ? held->GetFormID() : 0;
+			}
+			if (out.object && frame->owningFunction->GetParamCount() != 0) {
+				if (const auto& first = frame->GetStackFrameVariable(0, frame->GetPageForFrame()); first.IsObject()) {
+					const auto by = first.Unpack<RE::TESObjectREFR*>();
+					out.by = by ? by->GetFormID() : 0;
+				}
 			}
 			if (const auto name = frame->owningFunction->GetName().c_str()) {
 				out.function = name;
@@ -187,6 +200,8 @@ namespace Keeps
 			kGiveItem,    // ObjectReference.AddItem
 			kTakeItem,    // ObjectReference.RemoveItem
 			kTakeAll,     // ObjectReference.RemoveAllItems
+			kDrop,        // ObjectReference.DropObject
+			kShow,        // Message.Show
 			kSetRace,     // Actor.SetRace
 			kValue,       // Actor.ModActorValue
 			kAddSpell,    // Actor.AddSpell
@@ -227,6 +242,8 @@ namespace Keeps
 				add("ObjectReference", "AddItem", Act::kGiveItem);
 				add("ObjectReference", "RemoveItem", Act::kTakeItem);
 				add("ObjectReference", "RemoveAllItems", Act::kTakeAll);
+				add("ObjectReference", "DropObject", Act::kDrop);
+				add("Message", "Show", Act::kShow);
 				add("Actor", "SetRace", Act::kSetRace);
 				add("Actor", "ModActorValue", Act::kValue);
 				add("Actor", "AddSpell", Act::kAddSpell);
@@ -339,8 +356,51 @@ namespace Keeps
 			return std::ranges::any_of(QuestRules::STAGE_OWED, [&](const auto& a_o) { return a_o.instead != 0 && a_o.instead == a_base->GetFormID(); });
 		}
 
-		// The game's own call, or none: the function answers nothing, as one that does nothing.
-		bool Judge(const Asked& a_asked, Stack& a_stack)
+		// The script of an object a friend used, run here by their stand-in, takes from our player (UseRules::MayTakeOurs). False:
+		// that is not made.
+		bool FriendsRun(const Origin& a_origin, std::uint32_t a_stack)  // under the lock
+		{
+			return objectRuns.Friends(a_stack, a_origin.giver, a_origin.by != 0 && RemotePlayers::IsStandInId(a_origin.by), Clock::now());
+		}
+
+		// ... or puts a box on the screen that is meant for the friend.
+		bool FriendsUseShows(const Origin& a_origin, std::uint32_t a_stack, const StackFrame& a_frame)
+		{
+			const auto  message = a_frame.self.IsObject() ? a_frame.self.Unpack<RE::BGSMessage*>() : nullptr;
+			std::size_t buttons = 0;
+			if (message) {
+				for ([[maybe_unused]] const auto* one : message->menuButtons) {
+					++buttons;
+				}
+			}
+			std::lock_guard guard{ lock };
+			if (!UseRules::HidesBox(FriendsRun(a_origin, a_stack), message && message->flags.any(RE::BGSMessage::MessageFlag::kMessageBox), buttons)) {
+				return false;
+			}
+			++counts.friendsBoxes;
+			logs::info("Keeps: the object {:08X}, used by a friend, would show our player the box {:08X}: not shown", a_origin.giver, message->GetFormID());
+			return true;
+		}
+
+		bool FriendsUseTakes(const Asked& a_asked, const Origin& a_origin, std::uint32_t a_stack, const StackFrame& a_frame, const Variable& a_what)
+		{
+			const auto from = a_frame.self.IsObject() ? a_frame.self.Unpack<RE::TESObjectREFR*>() : nullptr;
+			const bool ours = from && from->GetFormID() == PLAYER_REF;
+			std::lock_guard guard{ lock };
+			if (!FriendsRun(a_origin, a_stack) || !ours) {
+				return true;
+			}
+			const auto what = a_asked.act != Act::kTakeAll && a_what.IsObject() ? a_what.Unpack<RE::TESForm*>() : nullptr;
+			if (a_asked.act != Act::kTakeAll && WorldObjects::FriendsUseMayTake(what)) {
+				return true;
+			}
+			++counts.friendsUse;
+			logs::info("Keeps: the object {:08X}, used by a friend, would take {} from our player ({}): not done here", a_origin.giver, what ? std::format("{:08X}", what->GetFormID()) : "all they carry", a_asked.function);
+			return false;
+		}
+
+		// The game's own call, or none: the function answers nothing, as one that does nothing, or a_answer.
+		bool Judge(const Asked& a_asked, Stack& a_stack, std::optional<std::int32_t>& a_answer)
 		{
 			const auto* frame = a_stack.top;
 			if (!frame) {
@@ -383,6 +443,16 @@ namespace Keeps
 					logs::info("Keeps: {} is over here and its stage {} was left out: a script that sets it now would start the quest again, so it is not set", QuestName(quest->GetFormID()), stage);
 					return false;
 				}
+			}
+			if (a_asked.act == Act::kShow) {
+				if (!origin.object || !FriendsUseShows(origin, a_stack.stackID, *frame)) {
+					return true;
+				}
+				a_answer = 0;  // its one button
+				return false;
+			}
+			if (origin.object && (a_asked.act == Act::kTakeItem || a_asked.act == Act::kTakeAll || a_asked.act == Act::kDrop) && !FriendsUseTakes(a_asked, origin, a_stack.stackID, *frame, arg(0))) {
+				return false;
 			}
 			if (origin.object && a_asked.act == Act::kSetStage && arg(0).IsInt()) {
 				if (const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr) {
@@ -564,10 +634,15 @@ namespace Keeps
 			// the table is the function's own: the one asked about is the struct it lies in
 			const auto table = *reinterpret_cast<const std::uintptr_t*>(a_function);
 			const auto asked = reinterpret_cast<const Asked*>(table - sizeof(std::uintptr_t) - offsetof(Asked, table));
-			if (a_stack && !Judge(*asked, *a_stack)) {
+			std::optional<std::int32_t> answer;
+			if (a_stack && !Judge(*asked, *a_stack, answer)) {
 				// Also right for a function the script waits on (latent): the stack is put to sleep in the call left out here
 				// (+14A9C10 calls +14B9EE0), so nothing has to wake it. Never leave out a latent function's code itself.
-				a_stack->returnValue.SetNone();
+				if (answer) {
+					a_stack->returnValue.SetSInt(*answer);
+				} else {
+					a_stack->returnValue.SetNone();
+				}
 				return CallResult::kCompleted;
 			}
 			return asked->call(a_function, a_stack, a_logger, a_vm, a_tasklet);
@@ -612,6 +687,9 @@ namespace Keeps
 			for (const auto& asked : AllAsked()) {
 				bool       unlinked = false;
 				const auto function = FunctionOf(*vm, asked->type, asked->function, &unlinked);
+				if (!function && asked->act == Act::kShow) {
+					continue;  // the type is there once a script uses it: asked again before each use; no part of the guard over stages
+				}
 				if (!function && unlinked) {
 					now.unlinked.push_back(std::format("{}.{}", asked->type, asked->function));
 					continue;
@@ -753,6 +831,11 @@ namespace Keeps
 		}
 	}
 
+	void BeforeUse()
+	{
+		AfterLoad();
+	}
+
 	bool BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_past, bool a_near)
 	{
 		if (!installed || !a_quest) {
@@ -889,6 +972,7 @@ namespace Keeps
 		ledger.Load({});
 		marks.Clear();
 		screens.Clear();
+		objectRuns.Clear();
 	}
 
 	std::string Command(std::string_view a_args)
@@ -943,8 +1027,8 @@ namespace Keeps
 			asked += one->original != 0 ? 1 : 0;
 		}
 		std::lock_guard guard{ lock };
-		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} spells={} curses={} calls={} allowed={} pastItems={} pastAwards={} testAwards={} again={} moves={} lastMove=\"{}\" ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
+		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} spells={} curses={} calls={} allowed={} pastItems={} pastAwards={} testAwards={} again={} friendsUse={} friendsBoxes={} moves={} lastMove=\"{}\" ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
 			values ? values->GetActorValue(RE::ActorValue::kDragonSouls) : 0.0f, installed ? 1 : 0, asked,
-			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.spells, counts.curses, counts.calls, counts.allowed, counts.pastItems, counts.pastAwards, awardsStopped.load(), counts.again, counts.moves, lastMove, ledger.Size(), last);
+			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.spells, counts.curses, counts.calls, counts.allowed, counts.pastItems, counts.pastAwards, awardsStopped.load(), counts.again, counts.friendsUse, counts.friendsBoxes, counts.moves, lastMove, ledger.Size(), last);
 	}
 }

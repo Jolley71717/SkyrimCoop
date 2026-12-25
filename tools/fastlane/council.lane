@@ -1,0 +1,41 @@
+# The peace council's talks end with our player at the table and nobody to go on with them (docs/DESIGN.md, "Controls a quest
+# never gives back"): stage 60 of MQ302 has taken the controls, no scene of the quest plays here, and stage 300 never comes.
+# Two minutes of play later they are given back. About four minutes.
+#   tools\fastlane\fastlane.ps1 council
+# Load a save before it in which the main story is not begun (a new character will do), and load it again afterwards: do not
+# save.
+title a peace council that stops lets our player go
+
+step setup
+need game
+dev console tgm -- set-up
+dev console coc HighHrothgar -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is there, drawn (engine state)
+dev where
+expect reply 'cell=00087764' -- in the hall
+wait 5
+dev downed
+expect reply 'movement=1 .*controls=' -- the controls are on before it
+dev console startquest MQ302 -- set-up: the quest runs here
+wait 3
+dev console setstage MQ302 60 -- set-up: the talks take the controls
+wait 5
+dev 'quest MQ302'
+expect reply 'quest=MQ302 .*enabled=1 .*current=60 '
+dev downed
+expect reply 'movement=0 .*controls=' -- they are off (engine state)
+
+step stopped
+need game
+wait 60
+dev downed
+expect reply 'movement=0 .*controls=' -- not at once: a pause between two scenes is no end
+wait until game 'MQ302 its stage 60 took them, and nothing of its scene goes on here any more' 120
+wait 3
+dev downed
+expect reply 'movement=1 .*controls=' -- our player can move again (engine state)
+
+step out
+need game
+dev console tgm -- god mode off again

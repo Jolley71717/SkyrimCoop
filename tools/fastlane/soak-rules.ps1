@@ -38,11 +38,13 @@ $SOAK_LIMITS = @{
 }
 
 # The friends of each cycle and the order of the actions, all from the seed: a deck of every action, shuffled and dealt,
-# shuffled again when it runs out, so each comes up as often as any other and none waits longer than two decks.
+# shuffled again when it runs out, so each comes up as often as any other and none waits longer than two decks. The `weather` cards go
+# before and after a `session` in turn, one put in if the cycle has none: once our game came back after its friends, one of
+# them keeps the clock. A whole soak must see both (Test-WeatherSeen), whatever the deck deals.
 function New-SoakPlan([int]$seed, [string[]]$actions, [int]$cycles, [int]$perCycle, [int]$mostFriends) {
 	$rng = New-Object Random($seed)
 	$deck = New-Object System.Collections.Generic.Queue[string]
-	$plan = @()
+	$plan = @(); $skies = 0
 	for ($c = 0; $c -lt $cycles; $c++) {
 		$dealt = @()
 		while ($dealt.Count -lt $perCycle) {
@@ -51,6 +53,16 @@ function New-SoakPlan([int]$seed, [string[]]$actions, [int]$cycles, [int]$perCyc
 				while ($left.Count) { $i = $rng.Next($left.Count); $deck.Enqueue($left[$i]); $left.RemoveAt($i) }
 			}
 			$dealt += $deck.Dequeue()
+		}
+		if ($actions -contains 'session') {
+			$order = New-Object System.Collections.Generic.List[string]
+			foreach ($d in $dealt) {
+				$back = $order.IndexOf('session')
+				if ($d -ne 'weather') { $order.Add($d) }
+				elseif (++$skies % 2) { if ($back -ge 0) { $order.Insert($back, $d) } else { $order.Add($d) } }
+				else { if ($back -lt 0) { $order.Add('session') }; $order.Add($d) }
+			}
+			$dealt = $order.ToArray()
 		}
 		# the first cycle is a full house (every place on the server taken), the others from two friends up
 		$friends = if ($c -eq 0) { $mostFriends } else { $rng.Next(2, $mostFriends + 1) }

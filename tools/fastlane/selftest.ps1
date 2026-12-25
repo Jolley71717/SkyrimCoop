@@ -244,6 +244,8 @@ public class FakeSkyrimGame
 			if (w.Length != 2) { return "error: usage: pickinfo <refHex>"; }
 			return "ref=" + w[1] + " loaded3D=1 player=150 pick: target=" + (aim && looks >= 2 ? w[1] : "none") + " targetActor=none grab=none hit=(0,0,0)";
 		case "godmode": File.AppendAllText(Path.Combine(saves, "..", "godmode"), c + "\n"); return "godmode=" + (c == "godmode on" ? "1 was=0" : "0 was=1");
+		case "use": menus = "ContainerMenu,HUD_Menu"; return "used";
+		case "pad": if (c == "pad button b" && menus != "HUD_Menu") { menus = "HUD_Menu"; File.AppendAllText(Path.Combine(saves, "..", "shut"), c + "\n"); } return "ok";
 		case "savenow": if (c == "savenow off") { File.WriteAllText(Path.Combine(saves, "..", "savenow-off"), ""); return "autosaves as they were"; } File.WriteAllText(Path.Combine(saves, c == "savenow menu" ? "Save7_0A.ess" : "Quicksave0.ess"), "save"); return "asked";
 		case "console":
 			if (c == "console qqq" && process != null) { File.AppendAllText(skseLog, lastWords + "\n"); if (joined && goodbye != null) { Log("Session: ended, the game quits" + goodbye); } if (quitLine != "") { Log(quitLine); } joined = false; crashed = true; File.WriteAllText(skseLog + ".end", ""); return "ran"; }
@@ -1275,6 +1277,18 @@ expect engine 14 3d == 1 -- does not run in a later step
 	if (-not $ReadOnly) { Remove-Item $said -ErrorAction SilentlyContinue }
 	Test-Case 'a lane in god mode that is not judged' @($god) 2 @('FASTLANE: NOT JUDGED')
 	if (-not $ReadOnly -and (@(Get-Content $said -ErrorAction SilentlyContinue) -join ',') -ne 'godmode on,godmode off') { $failed++; Write-Host 'FAIL  god mode was not taken off at the end' -ForegroundColor Red }
+	# The console's tgm only toggles: whichever way the lane left it, it ends off.
+	$tgm = Write-Lane 'tgm' "title a lane in god mode by the console`nstep one`nneed game`nexpect engine 14 3d == 1`ndev console tgm`n"
+	if (-not $ReadOnly) { Remove-Item $said -ErrorAction SilentlyContinue }
+	Test-Case "a lane in god mode by the console's tgm" @($tgm) 0 @('FASTLANE: PASS')
+	if (-not $ReadOnly -and (@(Get-Content $said -ErrorAction SilentlyContinue) -join ',') -ne 'godmode off') { $failed++; Write-Host "FAIL  god mode by the console's tgm was not taken off at the end" -ForegroundColor Red }
+	# A menu the lane left open is shut, a failed step's too: once, and only while it is open.
+	$shut = Join-Path $saveDir '..\shut'
+	$chest = Write-Lane 'menu-left' "title a lane that fails with a chest open`nstep one`nneed game`ndev use 0003A7C3`nexpect engine 14 3d == 7 -- a fault"
+	if (-not $ReadOnly) { Remove-Item $shut -ErrorAction SilentlyContinue }
+	Test-Case 'a lane that fails with a menu open: it is shut' @($chest) 1 @('the lane left ContainerMenu open: shut', 'FASTLANE: FAIL')
+	if (-not $ReadOnly -and (@(Get-Content $shut -ErrorAction SilentlyContinue) -join ',') -ne 'pad button b') { $failed++; Write-Host 'FAIL  the menu the lane left open was not shut once' -ForegroundColor Red }
+	if (-not $ReadOnly) { $game.menus = 'HUD_Menu' }
 	$fault = Write-Lane 'fits-fault' "title a fault before it stays a fault`nstep one`nneed game`nexpect engine 14 3d == 7 -- a fault`ndev 'fake ground done=5 '`ndev 'ground clear 1,0'`nneed reply 'done=0 ' -- begun already"
 	Test-Case 'need reply after a FAIL: the lane still fails' @($fault) 1 @('FAIL +a fault', 'not judged, this save', 'FASTLANE: FAIL')
 

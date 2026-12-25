@@ -37,6 +37,13 @@ namespace ControlsBack
 			return same && trigger->GetPosition().GetDistance(a_player->GetPosition()) <= AT_TRIGGER;
 		}
 
+		// A scene of the quest plays in this game (BGSScene::isPlaying, as Scene.IsPlaying answers).
+		bool ScenePlays(std::string_view a_quest)
+		{
+			const auto quest = RE::TESForm::LookupByEditorID<RE::TESQuest>(a_quest);
+			return quest && std::ranges::any_of(quest->scenes, [](const RE::BGSScene* a_scene) { return a_scene && a_scene->isPlaying; });
+		}
+
 		ControlsRule::Watch::Heres Look(const RE::PlayerCharacter* a_player)
 		{
 			ControlsRule::Watch::Heres heres{};
@@ -54,6 +61,8 @@ namespace ControlsBack
 				here.past = row.past != 0 && quest->current >= row.past;
 				here.atTrigger = AtTrigger(a_player, row.trigger);
 				here.inHall = row.hall == 0 || !cell || cell->GetFormID() == row.hall;
+				here.scene = row.hall != 0 && ScenePlays(row.quest);
+				here.current = quest->current;
 			}
 			return heres;
 		}
@@ -136,6 +145,8 @@ namespace ControlsBack
 		last = std::string{ row.quest };
 		const auto why = back->why == ControlsRule::Why::kNotThere ?
 		                     std::format("its stage {} took them for a scene our player is not at", row.take) :
+		                 back->why == ControlsRule::Why::kSceneOver ?
+		                     std::format("its stage {} took them, and nothing of its scene goes on here any more", row.take) :
 		                 back->why == ControlsRule::Why::kPassed ?
 		                     std::format("its stage {}, which gives them back, was left out here and the quest is past it", row.give) :
 		                     std::format("its stage {}, which gives them back, is done already", row.give);

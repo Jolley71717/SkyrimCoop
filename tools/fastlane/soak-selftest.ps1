@@ -329,6 +329,13 @@ Check 'a new NPC of ours killed for an old one''s death is named' ((Get-RebornKi
 Check 'an NPC of the load order killed as it loaded is right, not named' ((Get-RebornKills ($born -replace 'FF000ECC', '00013485')).Count -eq 0 -and (Get-RebornKills '[04:39:54.668] [50348] [I] NPCs: FF000ECC (player 1''s spawn) died here (killer: player 0)').Count -eq 0)
 
 $all = 'a', 'b', 'c', 'd', 'e', 'f', 'g'
+$SOAK_ALL = @([regex]::Matches((Get-Content (Join-Path $PSScriptRoot 'soak.ps1') | Where-Object { $_.StartsWith('$ACTIONS = ') }), '\w+(?='')') | ForEach-Object { $_.Value })
+$poor = @(foreach ($s in @(896547) + 1..200) {
+	$theirs = 0; $ours = 0
+	foreach ($c in (New-SoakPlan $s $SOAK_ALL 23 6 7)) { $back = $false; foreach ($a in $c.Actions) { if ($a -eq 'session') { $back = $true } elseif ($a -eq 'weather') { if ($back) { $theirs++ } else { $ours++ } } } }
+	if (Test-WeatherSeen $ours $theirs) { "$s ($ours/$theirs)" }
+})
+Check 'in as many cycles as a release soak has, the weather comes up both ways, whatever the seed' ($SOAK_ALL.Count -gt 20 -and $poor.Count -eq 0) "seeds $($poor -join ', ')"
 $p1 = New-SoakPlan 7 $all 20 3 7; $p2 = New-SoakPlan 7 $all 20 3 7; $p3 = New-SoakPlan 8 $all 20 3 7
 $flat = { param($p) ($p | ForEach-Object { "$($_.Friends):$($_.Actions -join ',')" }) -join ' ' }
 Check 'the same seed gives the same plan' ((& $flat $p1) -eq (& $flat $p2))

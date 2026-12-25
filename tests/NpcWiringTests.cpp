@@ -208,3 +208,29 @@ TEST("peace wiring: a stand-in's target check lets each of a friend's deeds thro
 	// PlayerHits says so for as long as the engine puts the friend's spell on our player, and no longer.
 	CHECK(Body(read("PlayerHits.cpp"), "void Heard(const Protocol::PlayerHits&").contains("applying=true;constbooltook=target->AddTarget(data);applying=false;"));
 }
+
+TEST("keeps wiring: every way a script takes from our player asks first whether a friend's use began it")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "Keeps.cpp"));
+	for (const auto one : { "\"RemoveItem\", Act::kTakeItem", "\"RemoveAllItems\", Act::kTakeAll", "\"DropObject\", Act::kDrop" }) {
+		CHECK(code.contains(one));
+	}
+	const auto judge = Body(code, "bool Judge(");
+	const auto asks = judge.find("(a_asked.act==Act::kTakeItem||a_asked.act==Act::kTakeAll||a_asked.act==Act::kDrop)&&!FriendsUseTakes(");
+	REQUIRE(asks != std::string::npos);
+	CHECK(asks < judge.find("if(origin.quest==0)"));  // before an object's run is let through as nobody's
+	const auto takes = Body(code, "bool FriendsUseTakes(");
+	CHECK(takes.contains("if(!FriendsRun(a_origin,a_stack)||!ours)"));
+	CHECK(Body(code, "bool FriendsRun(").contains("RemotePlayers::IsStandInId(a_origin.by)"));
+	CHECK(judge.contains("if(!origin.object||!FriendsUseShows(origin,a_stack.stackID,*frame)){returntrue;}a_answer=0;"));  // a box: its one button, never nothing
+	const auto use = Body(SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "WorldObjects.cpp")), "void Use(const Protocol::Activation& a_use");
+	const auto ready = use.find("Keeps::BeforeUse();");
+	REQUIRE(ready != std::string::npos);
+	CHECK(ready < use.find("ref->ActivateRef(standIn"));
+	CHECK(takes.contains("WorldObjects::FriendsUseMayTake(what)"));
+	const auto may = Body(SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "WorldObjects.cpp")), "bool FriendsUseMayTake(");
+	CHECK(may.contains("UseRules::MayTakeOurs(true,"));
+	CHECK(may.contains("std::ranges::all_of(list->forms,may)"));
+}
