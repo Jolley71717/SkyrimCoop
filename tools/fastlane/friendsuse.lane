@@ -35,7 +35,7 @@ wait 5
 
 step friend
 need game
-bot user --use 000CDDA4:5 --seconds 25
+bot user --x 300 --y -500 --z 242 --radius 0 --use 000CDDA4:5 --seconds 25 -- beside the door, which lies at 233 -401 242 (our own player stays at the way in)
 wait until bot:user 'welcomed as player ([0-9]+)' 15
 wait until game 'World: player [0-9]+ used 000CDDA4 ' 20 -- the friend's stand-in uses it here
 wait 8

@@ -38,7 +38,7 @@ expect engine 14 3d == 1 60
 wait 15
 dev refs is $DOOR
 expect reply 'here=1 .* locked=0' -- not locked by the word from before our load (engine state)
-wait 50 -- the friend's second lock is at 85 s
+wait 68 -- the friend's second lock is at 85 s of theirs, which began about 15 s before our load was done
 dev refs is $DOOR
 expect reply 'here=1 .* locked=1' -- what they do after our load counts whole
 
