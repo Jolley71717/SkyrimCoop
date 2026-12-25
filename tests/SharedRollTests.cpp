@@ -1833,3 +1833,25 @@ TEST("roll server: a raised body is of its own life: up for all while that one i
 		CHECK(raised[0].life == 1);
 	}
 }
+
+TEST("hooks: a call known by the one after it is found wherever the version has it, and only that one")
+{
+	// A function at 0x1000 that calls 0x5000 twice: once before 0x6000, once before 0x7000 (the one wanted).
+	std::vector<std::uint8_t> code(0x80, 0x90);
+	const auto call = [&](std::size_t a_at, std::uint32_t a_target) {
+		const auto rel = a_target - static_cast<std::uint32_t>(0x1000 + a_at + 5);
+		code[a_at] = 0xE8;
+		for (std::size_t i = 0; i < 4; ++i) {
+			code[a_at + 1 + i] = static_cast<std::uint8_t>(rel >> (8 * i));
+		}
+	};
+	call(0x08, 0x5000);
+	call(0x10, 0x6000);
+	call(0x41, 0x5000);
+	call(0x49, 0x7000);
+	CHECK(HookTarget::FindCallsBefore(0x1000, code, 0x5000, 0x7000, 0x20) == std::vector<std::size_t>{ 0x41 });
+	CHECK(HookTarget::FindCallsBefore(0x1000, code, 0x5000, 0x6000, 0x20) == std::vector<std::size_t>{ 0x08 });
+	CHECK(HookTarget::FindCallsBefore(0x1000, code, 0x5000, 0x7000, 0x04).empty());  // too far on
+	CHECK(HookTarget::FindCallsBefore(0x1000, code, 0x5000, 0x8000, 0x20).empty());  // not called at all
+	CHECK(HookTarget::FindCallsBefore(0x1000, code, 0x7000, 0x5000, 0x20).empty());  // before it, not after
+}

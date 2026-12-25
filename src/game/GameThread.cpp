@@ -1,6 +1,7 @@
 #include "game/GameThread.h"
 
 #include "MainThread.h"
+#include "game/CallHook.h"
 #include "game/HookTarget.h"
 
 #include <Windows.h>
@@ -38,6 +39,7 @@ namespace GameThread
 		// run on, and the scrap the tick's engine calls take is cleaned in the same frame.
 		constexpr std::uintptr_t FRAME_CALL = 0xC26;
 		constexpr std::uintptr_t FRAME_CALL_SE = 0x731;
+		constexpr std::size_t    CLEAN_WITHIN = 0x20;  // from that call to the one that cleans the heap
 		using ScrapFn = void* (*)(void*, const char*);
 		ScrapFn nextScrap = nullptr;  // set before the call is written: the game's function, or the hook we chain to
 		bool    fromFrame = false;
@@ -227,10 +229,21 @@ namespace GameThread
 			return true;
 		}
 		const bool se = REL::Module::IsSE();
-		const auto site = REL::RelocationID(35565, 36564).address() + (se ? FRAME_CALL_SE : FRAME_CALL);  // +658870 + C26; SE +5B2FF0 + 731
+		const auto frame = REL::RelocationID(35565, 36564).address();  // +658870; SE +5B2FF0
+		auto       site = frame + (se ? FRAME_CALL_SE : FRAME_CALL);  // +658870 + C26; SE +5B2FF0 + 731
 		const auto expected = REL::RelocationID(66841, 68088).address();                                // +CDD7E0; SE +C01800
 		const auto image = REL::Module::get().base();
-		const auto found = Read(site, expected);
+		auto       found = Read(site, expected);
+		if (found.verdict == HookTarget::CallVerdict::kNotTheCall) {
+			// An older build of the line (1.6.640 has it elsewhere): found by the call that comes next, the heap's cleaning.
+			// Of the update's two calls for the heap only this one has it.
+			const auto clean = REL::RelocationID(66890, 68151).address();  // +CDFE10; SE +C03C70
+			if (const auto there = CallHook::OnlyCallBefore(frame, expected, clean, CLEAN_WITHIN)) {
+				site = there;
+				found = Read(site, expected);
+				logs::info("Game thread: the frame's call found by the one after it (the update's +{:X})", site - frame);
+			}
+		}
 		if (found.verdict == HookTarget::CallVerdict::kNotTheCall) {
 			logs::error("Game thread: the game's main update does not make the call the frame hook takes (game+{:X}: {:02X} to {:#x}): not hooked; multiplayer is off this run",
 				site - image, found.first, found.target);
