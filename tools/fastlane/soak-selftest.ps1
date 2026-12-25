@@ -116,6 +116,7 @@ public class FakeSoakGame
 		if (plant == "hang") { planted = true; Thread.Sleep(3600000); }
 		if (plant == "crash") { Environment.Exit(3); }
 		if (plant == "red") { planted = true; Log("E", "Players: a planted error"); }
+		if (plant == "stale") { planted = true; Log("E", "Cells: STALE ENTRY LEFT: FF000801 was given to the game to free and cell 000096F3 still lists its address (1 so far)"); }
 		if (plant == "lost") { planted = true; Log("W", "the renderer's device: removed, reason 887A0005"); Thread.Sleep(3600000); }
 	}
 
@@ -161,6 +162,17 @@ public class FakeSoakGame
 				foreach (Match m in Regex.Matches(new StreamReader(f).ReadToEnd(), "< (?:askweather \\w+ (\\w+)|endweather)")) weather = m.Groups[1].Success ? m.Groups[1].Value : "0010A230";
 		} catch (IOException) { }
 		return weather;
+	}
+
+	// All the arrows the friends were told to loose, by the soak's own list of what it told them.
+	int Loosed()
+	{
+		var all = 0;
+		try {
+			using (var f = new FileStream(Path.Combine(work, "out", "actions.log"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+				foreach (Match m in Regex.Matches(new StreamReader(f).ReadToEnd(), "< shoot \\w+ \\w+ \\w+ (\\d+)")) all += int.Parse(m.Groups[1].Value);
+		} catch (IOException) { }
+		return all;
 	}
 
 	string KeepersHour()
@@ -225,12 +237,12 @@ public class FakeSoakGame
 		case "keeps":
 			if (plant == "loaddies" && loads > 0) { bot.Kill(); Environment.Exit(3); }
 			return plant == "awards" || plant == "onendawards" && left || (plant == "awardsload" && loads > 0) ? "awards=on asked=0 exit=0 stopped=0" : "awards=off asked=1 exit=1 stopped=0";
-		case "collect": return plant == "keeps" ? "error: unknown command collect" : "actors: given=" + (plant == "ungiven" ? 0 : joins) + " freed=0 waiting=0 | items: given=0 freed=0 waiting=0 | markers: given=0 freed=0 waiting=0";
+		case "collect": return plant == "keeps" ? "error: unknown command collect" : "actors: given=" + (plant == "ungiven" ? 0 : joins) + " freed=" + (plant == "ungiven" ? 0 : plant == "unfreed" ? 0 : Math.Max(0, joins - (plant == "lostcount" && joins > 3 ? 1 : 0))) + " waiting=0 | items: given=0 freed=0 waiting=0 | markers: given=0 freed=0 waiting=0 | cells: placed=" + joins + " staleFound=0 staleLeft=" + (plant == "staleleft" && joins > 3 ? 1 : 0);
 		case "strays": return "strays=0 standins=" + count + " held=0 presetActors=" + count;
 		case "refs": return "installed=1 book=0 outstanding=0 pending=0 held=0";
 		case "loot": return "installed=1 out=0 waiting=0 again=0 sent=0";
 		case "drops": return "installed=1 lying=0 copies=0 pending=0 reported=0 unconfirmed=0";
-		case "shots": return "shots active=1 | ours seen=0 | theirs in=0 launched=0 queued=0 | flying live=0";
+		case "shots": { var loosed = Loosed(); return "shots active=1 | ours seen=0 | theirs in=" + loosed + " launched=" + loosed + " queued=0 | flying live=0" + (plant == "uncounted" ? "" : " | landed adds=" + (plant == "bounce" ? 0 : loosed) + " met=" + loosed / 9); }
 		case "npcs": return w.Length == 1 ? "active=1 loaded=0 run=0 copies=0 shown=0 spawnCopies=0" : "npcs=0";
 		case "ride": return "ours on=0 mount=none | rides sent=0";
 		case "ground": return "path=1000,2200,-50;1200,2400,-50 points=2";
@@ -341,6 +353,18 @@ Check 'an action only ever skipped fails the coverage' (-not $cover.Ok -and "$($
 Check 'one that never came up fails a full run only' ("$($cover.Fails)" -notmatch 'c never' -and "$((Test-Coverage $tally @('a', 'b', 'c') $true).Fails)" -match 'c never came up')
 $log = "[13:14:54.957] [3772 ] [I] Players: player 2 joined`n[13:14:54.957] [3772 ] [W] Text: a key 12`n[13:14:54.957] [3772 ] [W] Game thread: the tick begun 3000 ms ago has not ended`n[13:14:54.957] [3772 ] [E] Save: no"
 Check 'red lines: an error and a stopped tick, not a plain warning' ((Get-RedLines $log).Count -eq 2)
+$stale = 'Cells: STALE ENTRY LEFT: FF000801 was given to the game to free and cell 000096F3 still lists its address (1 so far)'
+Check 'red lines: a stale entry in a cell''s list, at any level' ((Get-RedLines "[13:14:54.957] [3772 ] [E] $stale`n[13:14:54.957] [3772 ] [W] $stale`n[13:14:54.957] [3772 ] [I] $stale").Count -eq 3 -and (Get-RedLines '[13:14:54.957] [3772 ] [I] cells: placed=9 staleFound=0 staleLeft=0').Count -eq 0)
+Check 'red lines: one the game''s collector did not take, though only a warning' ((Get-RedLines "[13:14:54.957] [3772 ] [W] Delete: FF000801 was given to the game's collector and not listed").Count -eq 1)
+Check 'the storm: the ones who left are out of the session, by its number of players' (Test-OthersIn 'players=4 standins=0 leaving=3 (disabled=0 deleted=0 held=3)' 4)
+Check 'the storm: one who did not leave is seen, though no copy is here; so is a reply with no number' (-not (Test-OthersIn 'players=5 standins=0 leaving=3 (disabled=0 deleted=0 held=3)' 4) -and -not (Test-OthersIn 'standins=4' 4) -and -not (Test-OthersIn '' 0))
+$some = Get-Landed 'shots active=1 | flying live=0 | landed adds=40 met=3'; $more = Get-Landed 'shots active=1 | flying live=0 | landed adds=103 met=9 | aim reaimed=0'
+Check 'the arrows: enough of a burst stuck, by the game''s own count' ($more.Met -eq 9 -and (Test-Landed $some $more 63))
+Check 'the arrows: none stuck, or a build that does not count them, is no burst' (-not (Test-Landed $some $some 63) -and -not (Test-Landed (Get-Landed 'shots active=1 | flying live=0') $more 63) -and -not (Test-Landed $some (Get-Landed '') 63))
+Check 'the arrows: never more at once than fly at a time' ((Get-Volley 7) -eq 9 -and (Get-Volley 2) -eq 9 -and (Get-Volley 8) -eq 8 -and (Get-Volley 0) -eq 9)
+$homeAt = [pscustomobject]@{ World = '0000003C'; X = 1000.0; Y = 2000.0 }
+Check 'home: near where the soak began' (Test-AtHome ([pscustomobject]@{ World = '0000003C'; X = 1500.0; Y = 1800.0 }) $homeAt 3000)
+Check 'home: not in the inn, not far off, not where nothing is read' (-not (Test-AtHome ([pscustomobject]@{ World = '0'; X = 1000.0; Y = 2000.0 }) $homeAt 3000) -and -not (Test-AtHome ([pscustomobject]@{ World = '0000003C'; X = 9000.0; Y = 2000.0 }) $homeAt 3000) -and -not (Test-AtHome $null $homeAt 3000))
 Check 'a line in the log''s shape counts as read, another does not' ((Test-LogLine '[13:14:54.957] [3772 ] [I] Players: x') -and -not (Test-LogLine 'I: Players: x') -and -not (Test-LogLine ''))
 Check 'a warning''s kind leaves its numbers out' ((Get-WarningKind '[13:14:54.957] [3772 ] [W] NPCs: FF000801 lost 3.5 u') -eq (Get-WarningKind '[13:14:55.000] [1 ] [W] NPCs: FF0008A2 lost 12 u'))
 
@@ -411,6 +435,13 @@ if (-not $Quick) {
 		Test-Run 'a planted hang: the run ends' 'hang' 2 'rejoin,weather' 1 @('no longer answers|the game hangs')
 		Test-Run 'a game that ends by itself: the run ends' 'crash' 2 'rejoin,weather' 1 @('the game ended by itself|no longer answers')
 		Test-Run 'a planted red line: the run ends' 'red' 2 'rejoin,weather' 1 @('a red line in the game.s log', 'a planted error')
+		Test-Run 'the storm: PASS, and seen' 'none' 1.2 'storm' 0 @('soak: PASS', 'coverage: storm [1-9]', 'who left while we were in are out of the session', 'seen: our player is home again', 'are here again after \d rounds at once') 1
+		Test-Run 'arrows at once: PASS, and counted' 'none' 1 'arrows' 0 @('soak: PASS', 'coverage: arrows [1-9]', 'arrows at once: [1-9]\d* shot in \d+ bursts, [1-9]\d* stuck, [1-9]\d* of them while another') 1
+		Test-Run 'arrows that never stick: FAIL' 'bounce' 0.5 'arrows' 1 @('arrows did not take effect') 1
+		Test-Run 'a build that does not count what stuck: FAIL' 'uncounted' 0.5 'arrows' 1 @('arrows did not take effect') 1
+		Test-Run 'a planted stale entry: the run ends' 'stale' 2 'rejoin,weather' 1 @('a red line in the game.s log', 'STALE ENTRY LEFT')
+		Test-Run 'a stale entry only counted: the run ends at the quiet point' 'staleleft' 1 'rejoin' 1 @('after the last friend left: .*stale entries left=1') 1
+		Test-Run 'one given and never freed: the run ends at the quiet point' 'lostcount' 1 'rejoin' 1 @('after the last friend left: .*actors given and never freed=1') 1
 		Test-Run 'a copy left behind: the run ends at the quiet point' 'leftover' 3 'rejoin,crash' 1 @('after the last friend left: .*stand-ins=1')
 		Test-Run 'an action that never lands: FAIL' 'deaf' 1 'rejoin,weather' 1 @('weather did not take effect', 'weather was tried \d+ times and never took effect')
 		Test-Run 'a counter the game no longer says: FAIL' 'renamed' 1 'rejoin' 1 @('stand-ins leaving is not in the reply') 1

@@ -1,0 +1,13 @@
+Everyone in the group needs 0.5.0. It can't play together with 0.4.x or 0.3.x.
+Made and tested on Skyrim Special Edition 1.7.104. Older versions are experimental.
+Go to a friend from the menu. A message tells you when it isn't possible, and why.
+When the whole group goes down, you all start again at the last safe spot, without loading a save. The host can turn this off.
+Sneak as two. Enemies notice each of you by your own skill, noise and light.
+The dead you raise stand up and fight in every player's game.
+Things you improved, renamed or enchanted yourself stay yours in a shared chest. To give an improved or renamed one to a friend, drop it. Ones you enchanted can't be given yet.
+A friend's dead horse stays where it fell when you save or walk away, and such bodies hold the same things each time you come back.
+Enemies that come back after their area resets are alive for everyone, with new things to find.
+Helped up by a friend, you get up with 30% of your health, and messages can be read while you're down.
+Being brought to a friend at the Hall of Valor before your own story is that far no longer kills you.
+A crash when several arrows landed at the same moment is fixed. The fault is in the game itself.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.
