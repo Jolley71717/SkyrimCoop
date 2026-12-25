@@ -43,6 +43,7 @@ HobsFallCave01 0001525F - -
 Valthume02 000336FB - -
 ccKRTSSE001QPInterior01 01002FD6 - -
 ccKRTSSE001QPInterior03 01002FD4 - -
+SolitudeBluePalace 00016A04 - -
 FalkreathWatchtowerExterior 00009BFD 0000003C -9,-18
 '
 place_row() { awk -v n="$1" 'NF == 4 && tolower($1) == tolower(n) { print $2, $3, $4; exit }' <<<"$PLACES"; }

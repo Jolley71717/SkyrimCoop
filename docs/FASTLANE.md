@@ -328,6 +328,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `leftout` | anywhere (it jumps to Riverwood's inn), a save in which "The Black Star" is not begun; load it again after | a stage left out here for a far friend does not keep our player's controls: they come back alone, and our player is not moved |
 | `latescene` | anywhere (it jumps to Riverwood's inn and to Snow Veil Sanctum), a save in which "Speaking With Silence" is not begun; load it again after | a scene our player comes to 20 s after the friend plays to its end: the friend's stages neither begin it late nor end it in the middle |
 | `pastscene` | the same | a player whose own quest is before that scene, joining a session past it, is brought to the quest's end without it, and the box in the ruin does not start it again |
+| `scenecast` | anywhere (it jumps to the Blue Palace); a new character will do; load a save again after | not played yet, and it measures: whether a scene with a walk comes to its end when a friend's game runs the one who walks, for one that walks to the goal, one that stands still and one whose states don't come |
 | `reborn` | outdoors, flat, nobody near (`cow Tamriel -4 -6`) | a horse of ours killed and deleted, and the next one the engine makes under its form id: it lives, and dies only of its own death (a summon ends the same way; the console's cast makes none here) |
 | `reused` | outdoors, flat, nobody near (`cow Tamriel -4 -6`) | a friend's spawn whose form id goes to its game's next NPC: the old copy goes and a new one is placed, the old one's end said or not |
 | `madeback` | outdoors, flat, nobody near (`cow Tamriel -4 -6`), autosaves off | a horse our game made, killed, then alive again by a load of a save from before: its old end is said first, the server keeps what made it, and its later end is told |
@@ -580,6 +581,17 @@ expect samples all pathOff <= 64
 
 It judges what happens while it samples: put it after the check that sees the friend do the thing. A pass says the body
 did nothing the table forbids, not that it did the thing.
+
+## `watch`: several things, once a second
+
+```
+watch 130 'current=10 ' 'describe 00029985' 'package=\S+| x=\S+' 'quest MS06Start' 'current=\S+ ' bot:first 'heard \S+ say'
+```
+
+The runner asks each dev command once a second and keeps every match of the regex after it; of `server` or `bot:<name>` it keeps
+the newest line of the step that matches. It ends at the seconds given, or when the first regex matches the reading. A reading
+is shown when it differs from the one before it, and all of them stay in the run's folder (`watch-NN-<step>.txt`, with
+`-KeepLogs` or on a FAIL). It judges nothing by itself: the last reading is the reply an `expect reply` after it looks at.
 
 ## Gaps
 

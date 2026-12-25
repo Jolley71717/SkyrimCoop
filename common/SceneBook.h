@@ -1,0 +1,169 @@
+#pragma once
+
+#include "Protocol.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <vector>
+
+// Which game leads a scene of the game's own that its quest waits for, as the server keeps it (docs/DESIGN.md, "Scenes that move
+// a quest"). Such a scene plays in every game near it, each by itself, but each of its actors is run by one game alone. So the
+// first game to say it plays it leads: it is given the scene's cast to run and keeps them until the scene is over. The others
+// play on beside it and hear how far it is (src/game/SceneRules.h).
+// - one row a scene: a second game is told who leads, never made a second leader;
+// - the row ends as its leader says the scene is over, leaves, or was not heard for LAPSE (a load, a game that hangs). Its cast
+//   then stays with whoever runs each, under the usual rules (common/NpcBook.h), so no actor is left with nobody;
+// - an actor in two scenes at once is in the cast of the one said first;
+// - a player on another way through that quest than the leader's is not led by them: they wait, and lead their own after.
+// No game and no network here: tests/SceneTests.cpp.
+namespace SceneBook
+{
+	using Clock = std::chrono::steady_clock;
+	using namespace std::chrono_literals;
+
+	// A game says a scene it plays this often, and a leader not heard for LAPSE (two of them missed) leads no more.
+	inline constexpr auto        SAY_EVERY = 2s;
+	inline constexpr auto        LAPSE = 6s;
+	inline constexpr std::size_t MAX_CAST = 32;
+	inline constexpr std::size_t MAX_ROWS_EACH = 8;  // the scenes one player's game leads at once
+
+	// How far a leader is: the round counts the times the scene began in its game this session, so a scene that begins again
+	// is not taken for one that went back a phase.
+	struct Place
+	{
+		std::uint32_t round = 0;
+		std::uint32_t phase = 0;
+		auto          operator<=>(const Place&) const = default;
+	};
+
+	enum class Answer
+	{
+		kLeads,    // it is theirs, with the cast in Said::given
+		kFollows,  // another game leads it
+		kWaits,    // another game leads it, on another way through the quest
+		kRefused,  // more scenes than one game leads
+	};
+
+	struct Said
+	{
+		Answer                        answer = Answer::kRefused;
+		std::uint32_t                 leader = 0;
+		std::vector<Protocol::NpcKey> given;  // the cast this leader holds
+	};
+
+	class Book
+	{
+	public:
+		// a_player's game plays a_scene. a_free: whether that game may have this actor (not a friend's follower, not another
+		// player's own spawn); asked each time, so one refused now is given once it is free. a_together: whether a_player and
+		// the leader go through the scene's quest as one.
+		Said Say(std::uint32_t a_player, std::uint32_t a_scene, Place a_at, const std::vector<Protocol::NpcKey>& a_cast,
+			const std::function<bool(const Protocol::NpcKey&)>& a_free, const std::function<bool(std::uint32_t)>& a_together, Clock::time_point a_now)
+		{
+			auto it = rows.find(a_scene);
+			if (it != rows.end() && it->second.leader != a_player) {
+				if (a_now - it->second.heard < LAPSE) {
+					return { a_together(it->second.leader) ? Answer::kFollows : Answer::kWaits, it->second.leader, {} };
+				}
+				rows.erase(it);
+				it = rows.end();
+			}
+			if (it == rows.end()) {
+				if (std::ranges::count_if(rows, [&](const auto& a_row) { return a_row.second.leader == a_player; }) >= static_cast<std::ptrdiff_t>(MAX_ROWS_EACH)) {
+					return {};
+				}
+				it = rows.emplace(a_scene, Row{ .leader = a_player }).first;
+			}
+			auto& row = it->second;
+			row.at = a_at;
+			row.heard = a_now;
+			row.cast.clear();
+			for (const auto& key : a_cast) {
+				if (row.cast.size() >= MAX_CAST) {
+					break;
+				}
+				if (std::ranges::find(row.cast, key) == row.cast.end() && !HeldElsewhere(a_scene, key, a_now) && a_free(key)) {
+					row.cast.push_back(key);
+				}
+			}
+			return { Answer::kLeads, a_player, row.cast };
+		}
+
+		// The scene is over in a_player's game. True: it led, and the others are told so.
+		bool End(std::uint32_t a_player, std::uint32_t a_scene)
+		{
+			const auto it = rows.find(a_scene);
+			if (it == rows.end() || it->second.leader != a_player) {
+				return false;
+			}
+			rows.erase(it);
+			return true;
+		}
+
+		// A player left: the scenes that have no leader now, for the others to hear.
+		std::vector<std::uint32_t> Leave(std::uint32_t a_player)
+		{
+			return Drop([&](const Row& a_row) { return a_row.leader == a_player; });
+		}
+
+		// The scenes whose leader fell silent, the same way.
+		std::vector<std::uint32_t> Lapsed(Clock::time_point a_now)
+		{
+			return Drop([&](const Row& a_row) { return a_now - a_row.heard >= LAPSE; });
+		}
+
+		// Who leads the scene this actor is held for; 0: none does. No fight, crime, effect or hire takes it from them.
+		[[nodiscard]] std::uint32_t HeldBy(const Protocol::NpcKey& a_key, Clock::time_point a_now) const
+		{
+			for (const auto& [scene, row] : rows) {
+				if (a_now - row.heard < LAPSE && std::ranges::find(row.cast, a_key) != row.cast.end()) {
+					return row.leader;
+				}
+			}
+			return 0;
+		}
+
+		[[nodiscard]] std::uint32_t Leader(std::uint32_t a_scene) const
+		{
+			const auto it = rows.find(a_scene);
+			return it == rows.end() ? 0 : it->second.leader;
+		}
+		[[nodiscard]] std::size_t Size() const { return rows.size(); }
+
+	private:
+		struct Row
+		{
+			std::uint32_t                 leader = 0;
+			Place                         at;
+			Clock::time_point             heard{};
+			std::vector<Protocol::NpcKey> cast;
+		};
+
+		[[nodiscard]] bool HeldElsewhere(std::uint32_t a_scene, const Protocol::NpcKey& a_key, Clock::time_point a_now) const
+		{
+			return std::ranges::any_of(rows, [&](const auto& a_row) {
+				return a_row.first != a_scene && a_now - a_row.second.heard < LAPSE && std::ranges::find(a_row.second.cast, a_key) != a_row.second.cast.end();
+			});
+		}
+
+		template <class Which>
+		std::vector<std::uint32_t> Drop(Which a_which)
+		{
+			std::vector<std::uint32_t> out;
+			for (auto it = rows.begin(); it != rows.end();) {
+				if (a_which(it->second)) {
+					out.push_back(it->first);
+					it = rows.erase(it);
+				} else {
+					++it;
+				}
+			}
+			return out;
+		}
+
+		std::map<std::uint32_t, Row> rows;
+	};
+}

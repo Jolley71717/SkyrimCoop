@@ -1080,6 +1080,29 @@ No stage is set, nothing is given, and no friend's game is told. Of the interior
 - A choice a quest keeps in a script variable rather than a stage (which side a player took in a dialogue) is not shared. `tools/questscan.ps1 -Choices` lists them: in the base game dialogue and scene fragments (which run only in the game whose player talks or watches) write 359 properties of 85 shared quests' scripts, and the quests' own scripts read 24 of them again (where to meet Esbern in `MQ203`, who pays in `MS05`, Maven in `MS03`); the rest are read by the dialogue's conditions, if at all.
 - A quest a friend took further in its own save than the host has (apart) stays the friend's own until the host reaches that stage; the friend cannot hand it to the host.
 
+## Scenes that move a quest
+
+*The rules and their tests only (`common/SceneBook.h`, `src/game/SceneRules.h`, `tests/SceneTests.cpp`): nothing in the game or on the network uses them yet. The fast lane `scenecast` measures first what a copy's walk does to a scene as things are; it has not been played.*
+
+**What can go wrong.** A scene of the game's own plays in each game near it, by itself, but each of its actors is run by one game. A step of a scene that is a package (a walk, a seat) is done when that actor's package is, and a copy's body goes where its runner's does. If the runner's game does not play the scene, or keeps the actor elsewhere, the step may never be done here: the phase waits, and the stage at the scene's end is never set. Lines, timers and phases with a condition of their own do not wait for a copy.
+
+**Which scenes.** Told from the data, so a mod's are judged too (`SceneRules::Matters`): its quest is shared, whole or in part; a step of it is a package; and a fragment of it sets a stage or an objective, completes a quest or starts a quest or scene, or another record's condition asks whether a step of it is done. In the game's own files that is 246 of 2139 scenes. A town's scenes, which come round all day, belong to quests nobody shares: they keep the usual rule, and their people go to the nearer player's game.
+
+**Who leads.** The first game to say it plays such a scene. It says every 2 s how far it is (the round, counted up each time the scene begins there, and the phase) and who its cast is, and the server gives it each of them it may have. While it leads, no fight, crime, effect or hire takes one of them away; a friend's blow still goes to the runner, as ever. A second game that begins the same scene follows: its own goes on, and nobody is run twice.
+
+**The end.** As the leader's scene ends, as they leave, or after 6 s with no word (a load), the row is gone and the cast stays with whoever runs each, under the usual rules ("NPCs").
+
+**A follower's steps.** Once the leader is past a walk's last phase, or their scene is over, that step of a copy is marked done here, by the engine's own function for it, which sets the mark and does nothing else. The phase then ends by itself and its fragments run once, as ever. If the leader is lost in the middle, whoever still plays the scene asks for the cast and goes on from their own phase.
+
+**Each kind of actor:**
+- a friend's follower stays with the friend, and a friend's own spawn with its maker: neither is given. Their step holds the leader's scene 30 s, then it counts as done;
+- one who is down and can't die stays with the leader, and plays on once up;
+- one who died leaves the cast; the engine counts a body's steps as done itself;
+- a player in the cast is never in what is sent: each game has its own player play that part;
+- of an actor in two scenes at once, the one said first has them.
+
+Two players on different ways through the quest do not follow each other: the second's walks wait, 30 s each at most, and they lead their own scene after.
+
 ## Conversations
 
 Since protocol 15. Not tested in a game yet; the rig step `talk` is ready for it. The rules, free of the game, are `src/game/TalkRules.h` (with `src/game/SubtitleTime.h` and `src/game/LineSounds.h`, ported from the sister project); the server's book is `common/TalkBook.h`; the game side is `src/game/Conversations`; tests in `tests/TalkTests.cpp` and `tests/LineSoundsTests.cpp`.
