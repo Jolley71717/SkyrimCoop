@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <utility>
 
 // A player's own horse in a session (docs/DESIGN.md, "Your own horse"): which are ours, what becomes of our own reference
@@ -120,10 +121,10 @@ namespace HorseRules
 	struct BackFacts
 	{
 		std::optional<float> leftFrom;     // how far from us the friend got off; none: in another place than ours
-		std::optional<float> standsFrom;   // how far from us ours stands, out of sight all the while; none: elsewhere
+		std::optional<float> standsFrom;   // how far from us ours stands, out of sight all the while; none: in another place than ours
 		bool                 lastRidden = false;  // it is the horse that goes with us (we have ridden no other since)
 		bool                 outdoors = false;    // our player is where a horse can be
-		bool                 held = false;        // a quest or a scene of ours has it: never moved
+		bool                 held = false;        // a quest or a scene of ours has it, or somebody is on it: never moved
 	};
 	enum class Back
 	{
@@ -131,18 +132,46 @@ namespace HorseRules
 		kWhereLeft,  // where the friend got off, close by us
 		kToUs,       // to our side: we went on without it while it was lent
 	};
-	// Never far from us by a friend's ride, so no save of ours has it lost: moved only to a place near us, or not at all.
+	// Never far from us by a friend's ride, so no save of ours has it lost: moved only to a place near us, or not at all. And only within
+	// the worldspace it stands in: a walled city is one of its own, and our fast travel leaves a horse behind that stands in another
+	// than where we start and arrive (+744600).
 	[[nodiscard]] constexpr Back GoesBack(const BackFacts& a_facts)
 	{
-		if (a_facts.held) {
+		if (a_facts.held || !a_facts.standsFrom) {
 			return Back::kStays;
 		}
 		if (a_facts.outdoors && a_facts.leftFrom && *a_facts.leftFrom <= NEAR_OWNER) {
 			return Back::kWhereLeft;
 		}
-		const bool here = a_facts.standsFrom && *a_facts.standsFrom <= NEAR_OWNER;
+		const bool here = *a_facts.standsFrom <= NEAR_OWNER;
 		return a_facts.outdoors && a_facts.lastRidden && !here ? Back::kToUs : Back::kStays;
 	}
+
+	// Whether a_z is a height a horse can be put down at: by the land there. A friend who fell through the world leaves the copy far
+	// below it; on a bridge or in deep water the land is no guide, and it isn't put there either.
+	inline constexpr float BY_LAND = 200.0f;
+	[[nodiscard]] constexpr bool ByLand(float a_z, std::optional<float> a_land)
+	{
+		return a_land && a_z - *a_land <= BY_LAND && *a_land - a_z <= BY_LAND;
+	}
+
+	// The book's word that ours are lent, once our player loaded another world: a number of ours may be another horse there. Not
+	// believed until the book has said it free since, which it does as it hears of the load.
+	class OldLoans
+	{
+	public:
+		void Loaded(std::set<std::uint32_t> a_lent) { old.merge(a_lent); }
+		// Each time the book is heard, with those of ours it has lent.
+		void Heard(const std::set<std::uint32_t>& a_lent)
+		{
+			std::erase_if(old, [&](std::uint32_t a_id) { return !a_lent.contains(a_id); });
+		}
+		[[nodiscard]] bool Has(std::uint32_t a_id) const { return old.contains(a_id); }
+		void               Forget() { old.clear(); }
+
+	private:
+		std::set<std::uint32_t> old;
+	};
 
 	// ---- borrowing ----
 
@@ -332,10 +361,14 @@ namespace HorseRules
 	class SetAside
 	{
 	public:
-		// Once a tick. a_now: the last ridden one; a_lent: whether a horse is with a friend.
+		// Once a tick. a_now: the last ridden one; a_borrowed: a friend's that our player has (0: none), which is no choice of
+		// theirs over ours: LastMount has ours meanwhile; a_lent: whether a horse is with a friend.
 		template <class Lent>
-		[[nodiscard]] std::optional<std::uint32_t> Tick(std::uint32_t a_now, Lent&& a_lent)
+		[[nodiscard]] std::optional<std::uint32_t> Tick(std::uint32_t a_now, std::uint32_t a_borrowed, Lent&& a_lent)
 		{
+			if (a_now != 0 && a_now == a_borrowed) {
+				return std::nullopt;
+			}
 			if (a_now != 0) {
 				aside = a_lent(a_now) ? a_now : 0;  // (another one ridden since: our player's choice)
 				return aside != 0 ? std::optional{ 0u } : std::nullopt;

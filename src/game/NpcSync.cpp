@@ -2736,6 +2736,7 @@ namespace NpcSync
 				Protocol::PlayerState at;
 			};
 			std::vector<Work> work;
+			std::vector<std::uint32_t> openHorses;  // copies of friends' horses open to our player's press (Horses::KeepOpen)
 			std::set<std::uint32_t> horsesNear;  // horses of the load order whose copy, a friend's own, stands here (Horses::KeepUnseen)
 			std::set<std::uint32_t> apartNear;  // friends' followers a copy near our player shows, ours loaded too (Followers::KeepUnseen)
 			std::size_t       placing = 0;  // copies of load-order NPCs placed this tick (NpcRules::PLACED_A_TICK)
@@ -2911,6 +2912,9 @@ namespace NpcSync
 							if (const bool open = Horses::MayPress() && Horses::Friends(key); open != copy.pressable) {
 								BlockActivation(actor, !open);
 								copy.pressable = open;
+							}
+							if (copy.pressable) {
+								openHorses.push_back(copy.actorId);
 							}
 						}
 					} else {
@@ -3117,6 +3121,7 @@ namespace NpcSync
 			ResetLetGo();
 			Followers::KeepUnseen(apartNear);
 			Horses::KeepUnseen(horsesNear);
+			Horses::KeepOpen(openHorses);
 			// What calls the game at length (placing, equipping) runs outside the lock: the hook takes it on job threads,
 			// and a placed actor's first update may come at once.
 			for (const auto& job : work) {
@@ -5653,7 +5658,8 @@ namespace NpcSync
 				return 0;
 			}
 			actor = it->second.handle.get();
-			if (!actor || actor->GetFormID() != it->second.actorId || actor->IsDeleted() || actor->IsDead() || !actor->Is3DLoaded()) {
+			RE::NiPointer<RE::Actor> rider;
+			if (!actor || actor->GetFormID() != it->second.actorId || actor->IsDeleted() || actor->IsDead() || !actor->Is3DLoaded() || (actor->GetMountedBy(rider) && rider)) {
 				return 0;
 			}
 			borrowing = Borrowing{ actor->GetHandle(), it->second.actorId, it->second.placedBase, it->second.placedAt };

@@ -3,6 +3,7 @@
 #include "JoinProof.h"
 #include "KeyMaker.h"
 #include "Protocol.h"
+#include "HorseBook.h"
 #include "RideBook.h"
 #include "Transport.h"
 
@@ -85,6 +86,7 @@ public:
 
 		// How long the ride or sit of an NPC its game let go of waits to be said anew. Tests change it.
 		std::chrono::milliseconds rideWait = RideBook::LEFT_WAIT;
+		std::chrono::milliseconds horseWait = HorseBook::IDLE_WAIT;  // a lent horse nobody is on goes back after this
 
 		// How often the server logs the sizes of its books ("server: books players=... npcs=..."); 0: never. The soak
 		// (tools/fastlane/soak.ps1) reads them: a book that only grows is a leak.

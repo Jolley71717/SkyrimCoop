@@ -3,9 +3,11 @@
 #include "Protocol.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -18,7 +20,10 @@
 // No game and no network here: tests/HorseTests.cpp.
 namespace HorseBook
 {
+	using Clock = std::chrono::steady_clock;
 	inline constexpr std::size_t MAX_OWNED = Protocol::MAX_HORSES;
+	// Longer than a borrower's game waits for them to be in the saddle (src/game/HorseRules.h, GET_ON_WAIT).
+	inline constexpr std::chrono::milliseconds IDLE_WAIT{ 20000 };
 
 	struct Horse
 	{
@@ -34,7 +39,8 @@ namespace HorseBook
 	public:
 		// a_player's game says its player's horses, all of them. Whether anything changed for the others. The loan of one it no
 		// longer has ends; a_anew (its world was loaded since it said the last): of every one, as the same ID may be another horse.
-		bool Say(std::uint32_t a_player, const std::vector<std::uint32_t>& a_ids, bool a_anew = false)
+		// a_keeps: none of theirs is lent from now.
+		bool Say(std::uint32_t a_player, const std::vector<std::uint32_t>& a_ids, bool a_anew = false, bool a_keeps = false)
 		{
 			std::vector<std::uint32_t> ids;
 			for (const auto id : a_ids) {
@@ -46,10 +52,15 @@ namespace HorseBook
 			if (a_player == 0) {
 				return false;
 			}
+			if (a_keeps) {
+				keep.insert(a_player);
+			} else {
+				keep.erase(a_player);
+			}
 			const bool ended = std::erase_if(loans, [&](const auto& a_loan) {
 				const bool over = a_loan.first.owner == a_player && (a_anew || !std::ranges::binary_search(ids, a_loan.first.id));
 				if (over) {
-					cut.push_back({ a_loan.first, a_loan.second });
+					cut.push_back({ a_loan.first, a_loan.second.by });
 				}
 				return over;
 			}) != 0;
@@ -75,6 +86,9 @@ namespace HorseBook
 			if (a_horse.owner == a_player) {
 				return Answer::kOwn;
 			}
+			if (keep.contains(a_horse.owner)) {
+				return Answer::kUnknown;
+			}
 			const auto by = By(a_horse);
 			if (by == a_player) {
 				return Answer::kLent;
@@ -86,14 +100,14 @@ namespace HorseBook
 				return Answer::kRidden;
 			}
 			(void)Back(a_player);
-			loans[a_horse] = a_player;
+			loans[a_horse] = Loan{ .by = a_player };
 			return Answer::kLent;
 		}
 
 		// a_player got off: what they had is its owner's again. The horse, when they had one.
 		std::optional<Horse> Back(std::uint32_t a_player)
 		{
-			const auto it = std::ranges::find_if(loans, [&](const auto& a_one) { return a_one.second == a_player; });
+			const auto it = std::ranges::find_if(loans, [&](const auto& a_one) { return a_one.second.by == a_player; });
 			if (it == loans.end()) {
 				return std::nullopt;
 			}
@@ -107,10 +121,44 @@ namespace HorseBook
 		bool Left(std::uint32_t a_player)
 		{
 			const bool had = owned.erase(a_player) != 0;
+			keep.erase(a_player);
 			return Back(a_player).has_value() || had;
 		}
 
-		// The loans Say ended since this was last asked, for their borrowers to be told: they sit on a horse that is no more.
+		// Its owner has it again, whoever rides it: they called it back, or were on it before the asking came. Whether it was lent.
+		bool Recall(const Horse& a_horse)
+		{
+			const auto it = loans.find(a_horse);
+			if (it == loans.end()) {
+				return false;
+			}
+			cut.push_back({ it->first, it->second.by });
+			loans.erase(it);
+			return true;
+		}
+
+		// Once a while. a_rides(player): whether the book of rides has them on a mount of theirs, as a borrowed one is. One nobody has
+		// been on for a_wait goes back, whatever became of the word that they got off. Whether any did.
+		template <class Rides>
+		bool Tick(Clock::time_point a_now, Clock::duration a_wait, Rides&& a_rides)
+		{
+			return std::erase_if(loans, [&](auto& a_loan) {
+				auto& loan = a_loan.second;
+				if (a_rides(loan.by)) {
+					loan.idle.reset();
+					return false;
+				}
+				loan.idle = loan.idle.value_or(a_now);
+				if (a_now - *loan.idle < a_wait) {
+					return false;
+				}
+				cut.push_back({ a_loan.first, loan.by });
+				return true;
+			}) != 0;
+		}
+		[[nodiscard]] bool AnyLent() const { return !loans.empty(); }
+
+		// The loans ended since this was last asked, for their borrowers to be told: they sit on a horse that is no more.
 		struct Ended
 		{
 			Horse         horse;
@@ -123,7 +171,7 @@ namespace HorseBook
 		[[nodiscard]] std::uint32_t By(const Horse& a_horse) const
 		{
 			const auto it = loans.find(a_horse);
-			return it == loans.end() ? 0 : it->second;
+			return it == loans.end() ? 0 : it->second.by;
 		}
 
 		// Everybody's horses, for the others and for a joiner.
@@ -148,7 +196,13 @@ namespace HorseBook
 		}
 
 		std::map<std::uint32_t, std::vector<std::uint32_t>> owned;  // sorted; never empty
-		std::map<Horse, std::uint32_t>                      loans;
+		struct Loan
+		{
+			std::uint32_t                    by = 0;
+			std::optional<Clock::time_point> idle;  // since when nobody is on it
+		};
+		std::set<std::uint32_t> keep;  // players whose horses are not lent
+		std::map<Horse, Loan>   loans;
 		std::vector<Ended>                                  cut;
 	};
 }

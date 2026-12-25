@@ -7389,6 +7389,7 @@ namespace Protocol
 	{
 		std::vector<std::uint32_t> ids;
 		bool                       anew = false;  // the first since that game loaded a world: a horse of the same ID may be another
+		bool                       keeps = false;  // none is lent: that game can't have its own out of sight meanwhile, and would see two
 		bool operator==(const Horses&) const = default;
 	};
 	struct HorseOwner
@@ -7408,7 +7409,7 @@ namespace Protocol
 	inline std::vector<std::uint8_t> Encode(const Horses& a_msg)
 	{
 		Writer     w{ MessageType::kHorses };
-		w.U8(a_msg.anew ? 1 : 0);
+		w.U8(static_cast<std::uint8_t>((a_msg.anew ? 1 : 0) | (a_msg.keeps ? 2 : 0)));
 		const auto count = (std::min)(a_msg.ids.size(), MAX_HORSES);
 		w.U8(static_cast<std::uint8_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
@@ -7422,10 +7423,11 @@ namespace Protocol
 		Reader r{ a_data };
 		r.U8();
 		Horses     msg;
-		const auto anew = r.U8();
+		const auto flags = r.U8();
 		const auto count = r.U8();
-		msg.anew = anew == 1;
-		if (!r.Ok() || anew > 1 || count > MAX_HORSES) {
+		msg.anew = (flags & 1) != 0;
+		msg.keeps = (flags & 2) != 0;
+		if (!r.Ok() || flags > 3 || count > MAX_HORSES) {
 			return std::nullopt;
 		}
 		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
@@ -7474,7 +7476,8 @@ namespace Protocol
 
 	static_assert(1 + 1 + MAX_HORSE_OWNERS * 12 <= 1200, "a message of horses stays one datagram");
 
-	// kHorseAsk: the horse a_owner's game calls `id`; both 0: the one the sender has goes back.
+	// kHorseAsk: the horse a_owner's game calls `id`; both 0: the one the sender has goes back; the sender's own: called back from
+	// whoever rides it.
 	struct HorseAsk
 	{
 		std::uint32_t owner = 0;
@@ -7489,7 +7492,7 @@ namespace Protocol
 		kOwn = 2,      // it is the asker's own: nothing to borrow
 		kRidden = 3,   // its owner is on it
 		kTaken = 4,    // another friend has it
-		kEnded = 5,    // never an answer: the loan is over, as the owner has the horse no more or loaded another world
+		kEnded = 5,    // never an answer: the loan is over: the owner has the horse no more, loaded another world, rides it or called it back
 	};
 	inline constexpr std::uint8_t HORSE_WORD_COUNT = 6;
 	struct HorseAnswer

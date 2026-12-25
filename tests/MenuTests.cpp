@@ -1434,11 +1434,25 @@ TEST("menu: the mark is moved only onto rows that are named for it, so never ont
 	}
 }
 
+TEST("menu: our own horse is called back only while a friend rides it")
+{
+	Model model;
+	auto  world = Playing();
+	world.role = Role::kFriend;
+	world.welcomed = true;
+	world.others = { { 1, "Host" } };
+	model.Open();
+	CHECK(!RowOf(model.Show(world), "horse"));
+	world.horseLent = true;
+	const auto command = Select(model, world, "horse");
+	CHECK((command && *command == Command{ .kind = Command::Kind::kHorseBack }));
+}
+
 TEST("menu: every row of every page is known to end something or not to")
 {
 	// The rows a double click may land on. One that ends something, or sends somebody away, goes in Model::Ends instead.
 	const std::set<std::string> others{ "host", "together", "friends", "address", "room", "bring", "invite", "duelasked", "players", "requests", "chat", "mods",
-		"settings", "about", "close", "rest", "rest_yes", "rest_too", "hours:", "back", "friend:", "again", "say", "report", "player:", "bans", "mute", "goto", "duel:yes",
+		"settings", "about", "close", "rest", "rest_yes", "rest_too", "hours:", "back", "friend:", "again", "say", "report", "player:", "bans", "mute", "goto", "horse", "duel:yes",
 		"duel:ask", "request:", "letin", "mods:", "mod:", "mod:more", "member:", "start", "ready", "begin", "option:", "type", "set:" };
 	const auto root = SourceTree::Root();
 	REQUIRE(root);

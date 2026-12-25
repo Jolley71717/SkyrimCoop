@@ -9,6 +9,7 @@
 #include "game/NpcSync.h"
 #include "game/OutOfSight.h"
 #include "game/Pairs.h"
+#include "game/PeaceRules.h"
 #include "game/QuestFlags.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
@@ -78,6 +79,10 @@ namespace Horses
 		};
 		std::map<std::uint32_t, Lent> lent;
 		HorseRules::SetAside          aside;
+		HorseRules::OldLoans          oldLoans;
+		bool                          callsBack = false;
+
+		PeaceRules::IdSet<Protocol::MAX_HORSE_OWNERS> open;  // copies of friends' horses open to a press (any thread)
 
 		std::uint32_t LastRidden()
 		{
@@ -119,6 +124,25 @@ namespace Horses
 			}
 			const auto cell = a_ref->GetParentCell();
 			return cell ? cell->GetFormID() : 0;
+		}
+
+		// Ours that the book has with a friend.
+		std::set<std::uint32_t> LentInBook()
+		{
+			std::set<std::uint32_t> out;
+			for (const auto& one : book) {
+				if (one.player == ourId && one.by != 0 && one.by != ourId) {
+					out.insert(one.id);
+				}
+			}
+			return out;
+		}
+
+		std::optional<float> LandAt(const RE::NiPoint3& a_at)
+		{
+			const auto tes = RE::TES::GetSingleton();
+			float      land = 0.0f;
+			return tes && tes->GetLandHeight(a_at, land) && std::isfinite(land) ? std::optional{ land } : std::nullopt;
 		}
 
 		HorseRules::Facts Read(RE::Actor* a_actor, std::uint32_t a_last, const RE::TESFaction* a_horses)
@@ -195,6 +219,12 @@ namespace Horses
 			for (const auto& [id, facts] : now) {
 				known.insert(id);
 			}
+			// A lent one whose place unloaded here is ours still: left out, its loan would end and throw the friend off.
+			for (const auto& [id, one] : lent) {
+				if (known.size() < Protocol::MAX_HORSES && !RE::TESForm::LookupByID(id)) {
+					known.insert(id);
+				}
+			}
 			ours = std::move(now);
 			if (std::exchange(tooMany, more) != more && more != 0) {
 				logs::warn("Horses: our player has {} horses; those past the first {} are not said, so they are nobody's in the session", ours.size() + more, Protocol::MAX_HORSES);
@@ -257,7 +287,8 @@ namespace Horses
 		// ---- the press ----
 
 		// TESNPC::Activate (vtable slot 37, called by ActivateRef +2F11B0, ID 19796; SE ID 19369). A friend's horse is open to
-		// activation, so the crosshair names it, and the press is ours here, before the engine has our player on it.
+		// activation, so the crosshair names it, and the press is ours here. We say false: on a true ActivateRef itself has the activator
+		// get on, once this returns (+6A77C0, ID 37864; SE ID 36840), before the server's word.
 		constexpr std::size_t ACTIVATE_INDEX = 0x37;
 		using ActivateFn = bool (*)(RE::TESNPC*, RE::TESObjectREFR*, RE::TESObjectREFR*, std::uint8_t, RE::TESBoundObject*, std::int32_t);
 		ActivateFn originalActivate = nullptr;
@@ -272,6 +303,11 @@ namespace Horses
 		bool ActivateHook(RE::TESNPC* a_this, RE::TESObjectREFR* a_target, RE::TESObjectREFR* a_by, std::uint8_t a_arg3, RE::TESBoundObject* a_object, std::int32_t a_count)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
+			// An NPC of our world that wants a mount leaves a friend's alone; the stand-in or the copy that rides it there gets on. Their
+			// packages get on by another way as well (+6ABE40 itself): KeepOpen has those off.
+			if (a_target && a_by && a_by != player && open.Contains(a_target->GetFormID()) && !RemotePlayers::IsStandInId(a_by->GetFormID()) && !NpcSync::OthersCopy(a_by->As<RE::Actor>())) {
+				return false;
+			}
 			if (player && a_by == player && a_target && MainThread::IsMain() && active) {
 				const auto horse = a_target->As<RE::Actor>();
 				const auto key = horse && horse->IsAMount() && !NpcSync::StaysInSave(horse) ? NpcSync::KeyOf(horse) : std::nullopt;
@@ -283,9 +319,9 @@ namespace Horses
 						break;
 					case HorseRules::Press::kAsk:
 						asks = loan.Press(*key, Clock::now()) || asks;
-						return true;
+						return false;
 					case HorseRules::Press::kNothing:
-						return true;
+						return false;
 					}
 				}
 			}
@@ -354,23 +390,29 @@ namespace Horses
 
 		// ---- ours, lent ----
 
+		// Whether the engine keeps it in memory by itself: our player's last ridden one, or the one that is it again in a while.
+		bool IsLast(std::uint32_t a_id) { return a_id == LastRidden() || a_id == aside.Aside() || lastMount.Before() == a_id; }
+
 		void ComesBack(std::uint32_t a_id, const Lent& a_was, Clock::time_point a_now)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
-			const auto horse = RE::TESForm::LookupByID<RE::Actor>(a_id);
+			const RE::NiPointer<RE::Actor> horse{ RE::TESForm::LookupByID<RE::Actor>(a_id) };  // held: the move may let go of it
 			if (!player || !horse || horse->IsDead() || horse->IsDisabled() || horse->IsDeleted()) {
+				logs::warn("Horses: our {:08X} is no longer lent, and {}: left as it is", a_id, !horse ? "isn't in memory here" : "is dead or gone");
 				return;
 			}
 			const auto cell = player->GetParentCell();
 			const auto at = player->GetPosition();
 			const auto space = SpaceOf(player);
 			const bool known = a_was.seenAt && a_now - *a_was.seenAt <= HorseRules::LEFT_KNOWN && a_was.space == space;
+			RE::NiPointer<RE::Actor> rider;
+			const bool ridden = (horse->GetMountedBy(rider) && rider) || horse->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kGettingOnOffMount);
 			const HorseRules::BackFacts facts{
-				.leftFrom = known ? std::optional{ a_was.at.GetDistance(at) } : std::nullopt,
-				.standsFrom = SpaceOf(horse) == space ? std::optional{ horse->GetPosition().GetDistance(at) } : std::nullopt,
+				.leftFrom = known && HorseRules::ByLand(a_was.at.z, LandAt(a_was.at)) ? std::optional{ a_was.at.GetDistance(at) } : std::nullopt,
+				.standsFrom = SpaceOf(horse.get()) == space ? std::optional{ horse->GetPosition().GetDistance(at) } : std::nullopt,
 				.lastRidden = aside.Aside() == a_id || LastRidden() == a_id,
 				.outdoors = cell && !cell->IsInteriorCell(),
-				.held = horse->GetCurrentScene() || QuestWants(horse),
+				.held = horse->GetCurrentScene() || QuestWants(horse.get()) || ridden,
 			};
 			const auto back = HorseRules::GoesBack(facts);
 			if (back == HorseRules::Back::kStays) {
@@ -381,22 +423,24 @@ namespace Horses
 			if (back == HorseRules::Back::kToUs) {
 				const auto heading = player->GetAngleZ();
 				to = { at.x - std::sin(heading) * BEHIND, at.y - std::cos(heading) * BEHIND, at.z };
-				const auto tes = RE::TES::GetSingleton();
-				float      land = 0.0f;
 				// On a slope the ground is there; on a bridge or a roof it is far below, and our player's own place is the safe one.
-				to = tes && tes->GetLandHeight(to, land) && std::isfinite(land) && std::abs(land - at.z) <= BEHIND ? RE::NiPoint3{ to.x, to.y, land } : at;
+				const auto land = LandAt(to);
+				to = HorseRules::ByLand(at.z, land) ? RE::NiPoint3{ to.x, to.y, *land } : at;
 			}
-			horse->MoveTo(player);
-			horse->SetPosition(to, true);  // engine-direct: beside our player, whose own place the move before it (MoveTo) took it to; the game's own placing, +6770A0
-			ActorEngine::NotePlaced(horse);
+			// The scripts' MoveTo with the place itself: the move alone puts it in the right cell, SetPosition after it would not. `to` is by
+			// land that is loaded, or our player's own place.
+			using MoveFn = void (*)(RE::TESObjectREFR*, const RE::ObjectRefHandle&, RE::TESObjectCELL*, RE::TESWorldSpace*, const RE::NiPoint3&, const RE::NiPoint3&);
+			static REL::Relocation<MoveFn> move{ REL::RelocationID(56227, 56626) };  // +A5D370; SE +9AE5C0
+			move(horse.get(), player->GetHandle(), cell, player->GetWorldspace(), to, RE::NiPoint3{ 0.0f, 0.0f, player->GetAngleZ() });
+			ActorEngine::NotePlaced(horse.get());
 			logs::info("Horses: our {:08X} is back, {}", a_id, back == HorseRules::Back::kToUs ? "at our side" : "where its rider got off");
 		}
 
-		void TendLent(Clock::time_point a_now)
+		void TendLent(const SendFn& a_send, Clock::time_point a_now)
 		{
 			std::map<std::uint32_t, std::uint32_t> now;
 			for (const auto& one : book) {
-				if (one.player == ourId && one.by != 0 && one.by != ourId) {
+				if (one.player == ourId && one.by != 0 && one.by != ourId && !oldLoans.Has(one.id)) {
 					now[one.id] = one.by;
 				}
 			}
@@ -406,12 +450,16 @@ namespace Horses
 					continue;
 				}
 				ComesBack(it->first, it->second, a_now);
+				if (!IsLast(it->first)) {
+					Pin(it->first, false);
+				}
 				it = lent.erase(it);
 			}
 			for (const auto& [id, by] : now) {
 				auto& one = lent[id];
 				if (one.by != by) {
 					one = { .by = by };
+					Pin(id, true);  // out of a place that unloads it would be gone, and never come back
 					logs::info("Horses: our {:08X} is with player {}", id, by);
 				}
 				if (const auto mount = Riding::MountKeyOf(by); mount && mount->spawner == by) {
@@ -426,12 +474,21 @@ namespace Horses
 			}
 			const auto before = aside.Aside();
 			const auto last = LastRidden();
-			const auto set = aside.Tick(last, [](std::uint32_t a_id) { return IsLent(a_id); });
-			if (before != 0 && last != 0 && last != before) {
-				Pin(before, false);  // another was ridden meanwhile: the engine would have let go of this one
+			const auto set = aside.Tick(last, borrowed, [](std::uint32_t a_id) { return IsLent(a_id); });
+			if (before != 0 && last != 0 && last != before && last != borrowed) {
+				// Another was ridden meanwhile: the engine would have let go of this one. One a friend has is kept until it is back.
+				if (!lent.contains(before)) {
+					Pin(before, false);
+				}
 			}
 			if (set) {
 				SetLastRidden(*set);
+			}
+			if (std::exchange(callsBack, false)) {
+				for (const auto& [id, one] : lent) {
+					logs::info("Horses: our player calls {:08X} back from player {}", id, one.by);
+					a_send(Protocol::Encode(Protocol::HorseAsk{ ourId, id }), true);
+				}
 			}
 		}
 	}
@@ -447,6 +504,24 @@ namespace Horses
 
 	bool MayPress() { return active && pressHooked; }
 
+	void KeepOpen(const std::vector<std::uint32_t>& a_ids)
+	{
+		open.Assign(a_ids);
+		for (const auto id : a_ids) {
+			const auto               horse = RE::TESForm::LookupByID<RE::Actor>(id);
+			RE::NiPointer<RE::Actor> rider;
+			if (!horse || !horse->GetMountedBy(rider) || !rider || rider->IsPlayerRef() || RemotePlayers::IsStandInId(rider->GetFormID()) || NpcSync::OthersCopy(rider.get())) {
+				continue;
+			}
+			logs::info("Horses: our NPC {:08X} got on a friend's horse {:08X}: off it", rider->GetFormID(), id);
+			rider->StopInteractingQuick(true);  // engine-direct: at once, a friend may ride it in the next moment, +6AC260
+		}
+	}
+
+	void CallBack() { callsBack = active && !lent.empty(); }
+
+	bool AnyLent() { return active && !lent.empty(); }
+
 	void Started(std::uint32_t a_ourId)
 	{
 		ourId = a_ourId;
@@ -460,6 +535,10 @@ namespace Horses
 	{
 		if (active) {
 			book = a_msg.horses;
+			if (anew) {
+				oldLoans.Loaded(LentInBook());  // said before the server heard that our player loaded a world
+			}
+			oldLoans.Heard(LentInBook());
 		}
 	}
 
@@ -471,7 +550,7 @@ namespace Horses
 		const Protocol::NpcKey horse{ .id = a_msg.id, .spawner = a_msg.owner };
 		if (a_msg.word == Protocol::HorseWord::kEnded) {
 			if (loan.Ended(horse)) {
-				logs::info("Horses: the loan of player {}'s {:08X} is over: their game has it no more", a_msg.owner, a_msg.id);
+				logs::info("Horses: the loan of player {}'s {:08X} is over: the server ended it", a_msg.owner, a_msg.id);
 				Notice("horse.ended", a_msg.owner);
 				EndLoan();
 			}
@@ -481,7 +560,7 @@ namespace Horses
 		const auto now = Clock::now();
 		switch (loan.Answered(horse, a_msg.word == Protocol::HorseWord::kLent, now)) {
 		case HorseRules::Loan::Do::kGetOn:
-			lastMount.Borrowed(LastRidden());
+			lastMount.Borrowed(aside.Aside() != 0 && LastRidden() == 0 ? aside.Aside() : LastRidden());  // ours that a friend has is ours still
 			borrowed = NpcSync::Borrow(horse);  // none here any more: the next tick gives it back
 			getOn.Begin(now);
 			logs::info("Horses: player {}'s {:08X} is lent to us: our copy {:08X}", a_msg.owner, a_msg.id, borrowed);
@@ -564,7 +643,7 @@ namespace Horses
 			return;
 		}
 		TendLoan(a_send, now);
-		TendLent(now);
+		TendLent(a_send, now);
 		if (now < nextLook) {
 			return;
 		}
@@ -575,7 +654,7 @@ namespace Horses
 			if (news && (said || !known.empty())) {
 				logs::info("Horses: our player's are {}", Describe());
 			}
-			a_send(Protocol::Encode(Protocol::Horses{ { known.begin(), known.end() }, std::exchange(anew, false) }), true);
+			a_send(Protocol::Encode(Protocol::Horses{ { known.begin(), known.end() }, std::exchange(anew, false), !OutOfSight::Ready() }), true);
 			said = known;
 			saidAt = now;
 		}
@@ -621,7 +700,9 @@ namespace Horses
 		saved = false;
 		asks = false;
 		lent.clear();
+		callsBack = false;
 		aside.Forget();
+		oldLoans.Loaded(LentInBook());
 		known.clear();
 		ours.clear();
 		named.clear();
@@ -642,7 +723,16 @@ namespace Horses
 		if (const auto last = aside.ForSave(LastRidden())) {
 			SetLastRidden(*last);
 		}
+		for (const auto& [id, one] : lent) {
+			if (!IsLast(id)) {
+				Pin(id, false);
+			}
+		}
+		const bool heardOf = !anew;
 		ForgetWorld();
+		anew = !heardOf;  // the same world goes on: back in the session, a friend still rides ours
+		oldLoans.Forget();
+		open.Assign({});
 		active = false;
 		ourId = 0;
 		owes = false;

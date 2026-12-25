@@ -125,6 +125,7 @@ namespace MenuModel
 		bool                     reportFailed = false;  // the last bug report could not be written
 		Room                     room;             // the waiting room of a new game together
 		Rest                     rest;
+		bool                     horseLent = false;  // a friend rides a horse of our player's
 		std::chrono::steady_clock::time_point now{};  // when this was looked at
 	};
 
@@ -158,6 +159,7 @@ namespace MenuModel
 			kReady,          // value "true" or "false": our player is ready in the waiting room, or no longer
 			kStartTogether,  // the host starts the new game in every game of the room
 			kGoTo,   // id: the player to go to (src/game/GoTo.h), then close
+			kHorseBack,  // call back what friends ride of our player's horses (src/game/Horses.h), then close
 			kBring,  // ask every other player to come to ours (src/game/Bring.h), then close
 			kBegin,  // our own new game, in a room that started without us (src/game/NewGame.h)
 			kRestAsk,  // value: hours
@@ -922,6 +924,9 @@ namespace MenuModel
 			if (a_id == "bring") {
 				return Command{ Command::Kind::kBring };
 			}
+			if (a_id == "horse") {
+				return Command{ Command::Kind::kHorseBack };
+			}
 			if (a_id == "friends") {
 				Go(Page::kFriends);
 				return Command{ Command::Kind::kLookForFriends };
@@ -1177,6 +1182,9 @@ namespace MenuModel
 						add("together", "menu.together", "menu.together.what", a_world.welcomed);
 					}
 					add("bring", "menu.bring", "menu.bring.what", a_world.welcomed && a_world.inWorld && !a_world.apart && !a_world.others.empty());
+					if (a_world.horseLent) {
+						add("horse", "menu.horse", "menu.horse.what");
+					}
 					if (a_world.role == Role::kHost) {
 						add("invite", "menu.invite", a_world.steam ? "menu.invite.what" : "menu.no_steam", a_world.lobby);
 						add("leave", "menu.stop", "menu.stop.what");

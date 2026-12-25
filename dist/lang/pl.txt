@@ -30,6 +30,8 @@ menu.invite = Zaproś znajomych
 menu.invite.what = Otwiera listę znajomych Steam do zaproszenia.
 menu.bring = Sprowadź do mnie przyjaciół
 menu.bring.what = Prosi wszystkich pozostałych graczy, by przyszli do ciebie. Gra każdego z nich go przenosi, jeśli nie jest zajęty.
+menu.horse = Przywołaj mojego konia
+menu.horse.what = Znajomy jedzie na twoim koniu. Zsiada z niego, a koń wraca do ciebie.
 menu.stop = Przestań hostować
 menu.stop.what = Sesja kończy się dla wszystkich, którzy w niej są.
 menu.leave = Opuść sesję
@@ -396,6 +398,6 @@ players.mute.what = Wycisza tego gracza tylko u ciebie albo znów pokazuje, co p
 follow.taken = {name} jest już w drużynie gracza {player} i na razie czeka na ciebie.
 follow.back = {name} znowu podąża za tobą.
 horse.taken = Ktoś już jedzie na koniu gracza {player}.
-horse.ended = {player} nie ma już tego konia.
+horse.ended = Nie możesz już jeździć na koniu gracza {player}.
 
 drops.pack = Nie ma już miejsca, gdzie leżało: {item} wraca do twojego ekwipunku.

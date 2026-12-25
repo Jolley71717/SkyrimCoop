@@ -7,6 +7,7 @@
 #include "Text.h"
 #include "game/Bring.h"
 #include "game/GoTo.h"
+#include "game/Horses.h"
 #include "game/Canvas.h"
 #include "game/Chat.h"
 #include "game/LocalPlayer.h"
@@ -317,6 +318,7 @@ namespace Menu
 			}
 			world.duels = HostRules::Duels();
 			world.duelWith = Duels::Ours().With();
+			world.horseLent = Horses::AnyLent();
 			world.duelAsks = Duels::Ours().Asks();
 			world.duelAsked = Duels::Ours().Asked();
 			for (const auto& request : session.requests) {
@@ -595,6 +597,11 @@ namespace Menu
 				BugReport::WriteSoon(BugReport::Why::kAsked);  // off the main thread: the HUD says when it is written
 				break;
 
+			case Kind::kHorseBack:
+				Horses::CallBack();
+				closing = true;
+				closeBy = a_now + CLOSE_WITHIN;
+				break;
 			case Kind::kBring:
 				Bring::Ask();  // the next frame of the session sends it (and says how many, or why not)
 				closing = true;

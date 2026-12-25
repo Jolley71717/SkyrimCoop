@@ -30,6 +30,8 @@ menu.invite = 邀請好友
 menu.invite.what = 開啟 Steam 好友名單以便邀請。
 menu.bring = 把好友叫到身邊
 menu.bring.what = 請其他所有玩家來到你身邊。如果他們不忙，各自的遊戲會把他們帶過來。
+menu.horse = 召回我的馬
+menu.horse.what = 好友正騎著你的馬。好友會下馬，馬會回到你這裡。
 menu.stop = 停止開房
 menu.stop.what = 房間裡所有人的連線都會結束。
 menu.leave = 離開連線
@@ -396,6 +398,6 @@ players.mute.what = 只為自己將這名玩家靜音，或重新顯示對方的
 follow.taken = {name}已在與{player}同行，期間會等著你。
 follow.back = {name}又開始跟隨你了。
 horse.taken = 已經有人騎著{player}的馬了。
-horse.ended = {player}已經沒有那匹馬了。
+horse.ended = 你不能再騎{player}的馬了。
 
 drops.pack = 原來的位置已無法放置：{item}已回到你的物品欄。

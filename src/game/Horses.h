@@ -40,6 +40,11 @@ namespace Horses
 	[[nodiscard]] std::uint32_t LentTo(const Protocol::NpcKey& a_key);
 	// Whether the copy of a friend's horse is open to our player's press: the press is caught.
 	[[nodiscard]] bool MayPress();
+	// From NpcSync, once a tick: the copies that are open for it. Nobody else gets on one.
+	void KeepOpen(const std::vector<std::uint32_t>& a_ids);
+	// Our player calls back what friends ride of theirs (the menu); and whether there is any.
+	void               CallBack();
+	[[nodiscard]] bool AnyLent();
 	void Clear();
 	// A load or a new game takes the world.
 	void ForgetWorld();

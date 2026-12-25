@@ -30,6 +30,8 @@ menu.invite = フレンドを招待する
 menu.invite.what = 招待するSteamフレンドの一覧を開きます。
 menu.bring = フレンドを呼び寄せる
 menu.bring.what = 他のすべてのプレイヤーに、あなたのところへ来るよう頼みます。忙しくなければ、各自のゲームが移動させます。
+menu.horse = 自分の馬を呼び戻す
+menu.horse.what = フレンドがあなたの馬に乗っています。フレンドは馬から降り、馬はあなたのもとに戻ります。
 menu.stop = ホストをやめる
 menu.stop.what = 参加している全員のセッションが終わります。
 menu.leave = セッションを抜ける
@@ -396,6 +398,6 @@ players.mute.what = このプレイヤーを自分だけミュートするか、
 follow.taken = {name}はすでに{player}と旅をしています。その間、あなたを待っています。
 follow.back = {name}が再びあなたについてきます。
 horse.taken = {player}の馬にはすでに誰かが乗っています。
-horse.ended = {player}はもうその馬を持っていません。
+horse.ended = {player}の馬にはもう乗れません。
 
 drops.pack = 元の場所に戻せないため、{item}は持ち物に戻りました。
