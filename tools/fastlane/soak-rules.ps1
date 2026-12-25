@@ -4,6 +4,8 @@
 $SOAK_LIMITS = @{
 	# One frame, outside the loads the soak itself asks for. A frame this long is a hitch every player notices.
 	FrameMs = 1000
+	# Of a burst of arrows shot at the ground, the least part that must have stuck, by the game's own list.
+	StuckShare = 0.5
 	# A load the soak asked for (coc, fast travel, a save) that has not ended by now is a hang.
 	LoadSeconds = 90
 	# No answer from the game's main thread for this long, outside a load, is a hang (the channel itself gives up at 12 s).
@@ -132,6 +134,17 @@ $SOAK_RED = '^\[[^\]]*\] \[[^\]]*\] \[[EC]\]|Game thread: (the tick begun .* has
 # How many others the game knows in the session, by `standins` (players=N), wherever they are: a copy that is not here may only
 # be in another place. A reply that does not say it is never the number wanted.
 function Test-OthersIn([string]$standins, [int]$want) { return $standins -match '(^| )players=(\d+)( |$)' -and [int]$Matches[2] -eq $want }
+
+# How many projectiles came on the game's list of what stuck, and how many of them while another was being added, as `shots` says
+# it (landed adds=N met=M). -1 for a reply that does not say it: never enough.
+function Get-Landed([string]$shots) {
+	if ($shots -match '\| landed adds=(\d+) met=(\d+)( |$)') { return [pscustomobject]@{ Adds = [int]$Matches[1]; Met = [int]$Matches[2] } }
+	return [pscustomobject]@{ Adds = -1; Met = -1 }
+}
+# The arrows each friend looses at once: no more in all than the mod flies at a time (64), and a handful at most.
+function Get-Volley([int]$friends) { return [Math]::Min(9, [Math]::Floor(64 / [Math]::Max(1, $friends))) }
+# Whether a burst's arrows did stick: a part of them (SOAK_LIMITS.StuckShare), as some hit water, wood or a friend and break or bounce.
+function Test-Landed($was, $now, [int]$shot) { return $was.Adds -ge 0 -and $now.Adds -ge 0 -and $now.Adds - $was.Adds -ge $shot * $SOAK_LIMITS.StuckShare }
 
 # Whether our player is at home: the same world, and near where the soak began. No place read is not at home.
 function Test-AtHome($at, $home0, [double]$within) {

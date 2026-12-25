@@ -489,6 +489,7 @@ of them, everyone leaves (now and then one with no goodbye), and at the quiet po
 | `ride` `swim` `fight` | `mounted`, `swimming`, wolves in combat, with a leave and a rejoin in the middle; the horse without a rider, the wolves dead and gone |
 | `sit` `downleave` `loadleave` | a friend who leaves in a chair (whether it really sits and gets up is said, not judged: its fix comes after 0.3.0), on its knees and on the way down, and as our game goes in and out of the inn; back each time |
 | `storm` | our game goes into the inn, some friends leave meanwhile, and as it comes back out all leave and join at once, several times over: all here again, none twice. After every cycle the cells list nothing that is gone, and what was given to the game to free was freed |
+| `arrows` | every friend looses up to nine arrows at the ground at the same moment, a few times over: all fly here, none is left in the air, and the game's own count says enough of them stuck. The summary says how many, and how many while another was being added |
 | `spawn` | a friend's spawns copied here, and gone when it takes them away or leaves |
 | `cells` `travel` `door` `talk` | in the inn and back, fast travel and back, those who came along there and those who stayed not; a door moved by each side; a talk by each side (ours asked again for 20 s when the game refuses it: the NPC is busy; the summary counts those refusals and says what the NPC was doing) |
 | `save` | a save (sometimes with a friend in the saddle) and its load: still in the session, all back, no copy out of the save |

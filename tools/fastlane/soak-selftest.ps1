@@ -164,6 +164,17 @@ public class FakeSoakGame
 		return weather;
 	}
 
+	// All the arrows the friends were told to loose, by the soak's own list of what it told them.
+	int Loosed()
+	{
+		var all = 0;
+		try {
+			using (var f = new FileStream(Path.Combine(work, "out", "actions.log"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+				foreach (Match m in Regex.Matches(new StreamReader(f).ReadToEnd(), "< shoot \\w+ \\w+ \\w+ (\\d+)")) all += int.Parse(m.Groups[1].Value);
+		} catch (IOException) { }
+		return all;
+	}
+
 	string KeepersHour()
 	{
 		var at = "8.0";
@@ -231,7 +242,7 @@ public class FakeSoakGame
 		case "refs": return "installed=1 book=0 outstanding=0 pending=0 held=0";
 		case "loot": return "installed=1 out=0 waiting=0 again=0 sent=0";
 		case "drops": return "installed=1 lying=0 copies=0 pending=0 reported=0 unconfirmed=0";
-		case "shots": return "shots active=1 | ours seen=0 | theirs in=0 launched=0 queued=0 | flying live=0";
+		case "shots": { var loosed = Loosed(); return "shots active=1 | ours seen=0 | theirs in=" + loosed + " launched=" + loosed + " queued=0 | flying live=0" + (plant == "uncounted" ? "" : " | landed adds=" + (plant == "bounce" ? 0 : loosed) + " met=" + loosed / 9); }
 		case "npcs": return w.Length == 1 ? "active=1 loaded=0 run=0 copies=0 shown=0 spawnCopies=0" : "npcs=0";
 		case "ride": return "ours on=0 mount=none | rides sent=0";
 		case "ground": return "path=1000,2200,-50;1200,2400,-50 points=2";
@@ -347,6 +358,10 @@ Check 'red lines: a stale entry in a cell''s list, at any level' ((Get-RedLines 
 Check 'red lines: one the game''s collector did not take, though only a warning' ((Get-RedLines "[13:14:54.957] [3772 ] [W] Delete: FF000801 was given to the game's collector and not listed").Count -eq 1)
 Check 'the storm: the ones who left are out of the session, by its number of players' (Test-OthersIn 'players=4 standins=0 leaving=3 (disabled=0 deleted=0 held=3)' 4)
 Check 'the storm: one who did not leave is seen, though no copy is here; so is a reply with no number' (-not (Test-OthersIn 'players=5 standins=0 leaving=3 (disabled=0 deleted=0 held=3)' 4) -and -not (Test-OthersIn 'standins=4' 4) -and -not (Test-OthersIn '' 0))
+$some = Get-Landed 'shots active=1 | flying live=0 | landed adds=40 met=3'; $more = Get-Landed 'shots active=1 | flying live=0 | landed adds=103 met=9 | aim reaimed=0'
+Check 'the arrows: enough of a burst stuck, by the game''s own count' ($more.Met -eq 9 -and (Test-Landed $some $more 63))
+Check 'the arrows: none stuck, or a build that does not count them, is no burst' (-not (Test-Landed $some $some 63) -and -not (Test-Landed (Get-Landed 'shots active=1 | flying live=0') $more 63) -and -not (Test-Landed $some (Get-Landed '') 63))
+Check 'the arrows: never more at once than fly at a time' ((Get-Volley 7) -eq 9 -and (Get-Volley 2) -eq 9 -and (Get-Volley 8) -eq 8 -and (Get-Volley 0) -eq 9)
 $homeAt = [pscustomobject]@{ World = '0000003C'; X = 1000.0; Y = 2000.0 }
 Check 'home: near where the soak began' (Test-AtHome ([pscustomobject]@{ World = '0000003C'; X = 1500.0; Y = 1800.0 }) $homeAt 3000)
 Check 'home: not in the inn, not far off, not where nothing is read' (-not (Test-AtHome ([pscustomobject]@{ World = '0'; X = 1000.0; Y = 2000.0 }) $homeAt 3000) -and -not (Test-AtHome ([pscustomobject]@{ World = '0000003C'; X = 9000.0; Y = 2000.0 }) $homeAt 3000) -and -not (Test-AtHome $null $homeAt 3000))
@@ -421,6 +436,9 @@ if (-not $Quick) {
 		Test-Run 'a game that ends by itself: the run ends' 'crash' 2 'rejoin,weather' 1 @('the game ended by itself|no longer answers')
 		Test-Run 'a planted red line: the run ends' 'red' 2 'rejoin,weather' 1 @('a red line in the game.s log', 'a planted error')
 		Test-Run 'the storm: PASS, and seen' 'none' 1.2 'storm' 0 @('soak: PASS', 'coverage: storm [1-9]', 'who left while we were in are out of the session', 'seen: our player is home again', 'are here again after \d rounds at once') 1
+		Test-Run 'arrows at once: PASS, and counted' 'none' 1 'arrows' 0 @('soak: PASS', 'coverage: arrows [1-9]', 'arrows at once: [1-9]\d* shot in \d+ bursts, [1-9]\d* stuck, [1-9]\d* of them while another') 1
+		Test-Run 'arrows that never stick: FAIL' 'bounce' 0.5 'arrows' 1 @('arrows did not take effect') 1
+		Test-Run 'a build that does not count what stuck: FAIL' 'uncounted' 0.5 'arrows' 1 @('arrows did not take effect') 1
 		Test-Run 'a planted stale entry: the run ends' 'stale' 2 'rejoin,weather' 1 @('a red line in the game.s log', 'STALE ENTRY LEFT')
 		Test-Run 'a stale entry only counted: the run ends at the quiet point' 'staleleft' 1 'rejoin' 1 @('after the last friend left: .*stale entries left=1') 1
 		Test-Run 'one given and never freed: the run ends at the quiet point' 'lostcount' 1 'rejoin' 1 @('after the last friend left: .*actors given and never freed=1') 1
