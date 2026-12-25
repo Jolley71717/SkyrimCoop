@@ -42,7 +42,7 @@ step once
 need game
 dev console save SkyrimCoopLaneOldA
 wait until game 'Save: [1-9][0-9]* copy.ies. of other players. NPCs taken out' 15
-wait until game 'the body of player 2.s spawn [0-9A-F]{8} placed again after the save' 20
+wait until game 'the body of player 2.s spawn [0-9A-F]{8} placed again where it lay' 20
 wait until game 'NPCs: copy [0-9A-F]{8} of [0-9A-F]{8} killed' 15 -- killed again, as a body is
 wait 1
 set AGAIN 'npcs $SPAWN' 'local=(FF[0-9A-F]{6}) '
@@ -59,7 +59,7 @@ dev console 00013482.moveto player
 wait 2
 dev console save SkyrimCoopLaneOldB
 wait until game 'Save: [1-9][0-9]* copy.ies. of other players. NPCs taken out' 15
-wait until game 'the body of player 2.s spawn [0-9A-F]{8} placed again after the save' 20
+wait until game 'the body of player 2.s spawn [0-9A-F]{8} placed again where it lay' 20
 wait until game 'NPCs: copy [0-9A-F]{8} of [0-9A-F]{8} killed' 15
 wait 1
 set THIRD 'npcs $SPAWN' 'local=(FF[0-9A-F]{6}) '
@@ -70,7 +70,7 @@ dev peace
 expect reply 'bounty=0' -- nor a third
 expect engine 00013482 combat == 0
 dev console save SkyrimCoopLaneOldC -- the count of murders after both
-wait until game 'the body of player 2.s spawn [0-9A-F]{8} placed again after the save' 25
+wait until game 'the body of player 2.s spawn [0-9A-F]{8} placed again where it lay' 25
 wait until game 'NPCs: copy [0-9A-F]{8} of [0-9A-F]{8} killed' 15
 stop bot:maker
 wait until game 'Players: player 2 left' 40
