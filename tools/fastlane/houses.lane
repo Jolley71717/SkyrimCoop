@@ -16,7 +16,7 @@
 #
 # Not here, for it takes a second real game: what a friend's game does at our chests.
 #   tools\fastlane\fastlane.ps1 houses
-# Stand anywhere: the lane jumps into the house. About ten minutes.
+# Stand anywhere: the lane jumps into the house. About twelve minutes.
 title a friend's house: its chests as its owner lets us, and our things back when they close
 
 step setup
@@ -207,6 +207,8 @@ dev loot marks 14 1397E
 expect reply '^count=1 marked=1 \| .*1\.6' -- check: our player has it again, tempered, and once
 dev loot inv 000F3922
 expect reply '0001397E:3:' -- check: the three stay in the chest
+dev loot marks 000F3922 1397E
+expect reply '^count=3 marked=0' -- check: and no tempered one with them
 dev house
 expect reply ' refused=[0-9]+ .* handedBack=[1-9][0-9]* ' -- check
 expect reply ' remembered=0 ' -- check: nothing is owed any more
@@ -214,6 +216,76 @@ expect reply ' remembered=0 ' -- check: nothing is owed any more
 step cleanup
 tell bot:host quit
 expect exit bot:host 0
+
+step setup
+need game
+dev console coc WhiterunBreezehome -- scene: a house nobody lives in
+wait 5
+expect engine 14 3d == 1 60 -- scene: our player is in it
+dev console 000C6E3B.enable -- scene: the living room's furniture, which has the bookshelves
+wait 3
+dev house
+expect reply '^interiors=[1-9][0-9]* here=0001F86F mine=(?![^ ]*0001F86F)' -- scene: the game has houses, this is the one, and not ours in this save
+dev console player.removeitem 1397E 999 -- scene: none of these with our player
+dev console 000F3922.removeallitems
+dev console 000F3922.additem 1397E 3 -- scene: three plain iron daggers in the chest
+wait 1
+dev loot inv 000F3922
+expect reply '0001397E:3:'
+set US 'session status' 'player=([0-9]+)'
+dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
+bot lender --live 1 --relative 1 --at 0,0,0 --radius 0 --seconds 280 -- scene: a friend
+wait until bot:lender 'welcomed as player ([0-9]+)' 15
+log FRIEND bot:lender 'welcomed as player ([0-9]+)'
+wait until bot:lender 'houses closed=none held=none' 5
+tell bot:lender house at 0001F86F
+tell bot:lender house own 0001F86F -- scene: it is the friend's house
+tell bot:lender house rule everyone
+tell bot:lender house chests 0001F86F 000F3922 00102A59
+wait 2
+dev house
+expect reply ' here=0001F86F .* closed=none ' -- scene: open to us
+tell bot:lender at 60 0 60 -- from the hand's height: at the floor's own a thing falls through
+tell bot:lender drop 1397E 1 1.6
+wait until bot:lender 'drop [0-9]+ of 0001397E lies' 20
+wait 3
+set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 [^|]*copy=[0-9A-F]{8}'
+dev drops take $GIFT -- scene: a tempered dagger for our player, which no other game can be told of
+wait 3
+dev loot marks 14 1397E
+expect reply '^count=1 marked=1 \| .*1\.6' -- scene: our player has it
+
+# A chest a quest needs is open though its house is closed: what our player puts there stays, and comes back when the quest is done.
+step needed
+need game
+tell bot:lender house needs 000F3922
+tell bot:lender house rule owner
+wait until game 'Houses: .* closed=0001F86F ' 5 -- happened: our game has the owner's word
+wait 2
+dev house
+expect reply ' closed=0001F86F .* heldByAny=000F3922 ' -- happened: the house is closed, and that chest needed
+dev loot put 000F3922 1397E 1 marked -- scene: our player puts it in
+expect reply '^put 1 marked '
+wait 3
+dev house
+expect reply ' remembered=1 ' -- check: our game remembers it is theirs
+dev loot marks 000F3922 1397E
+expect reply '^count=4 marked=1 ' -- happened: it is in the chest, with the three
+wait 12 -- an open house's chests are read every five seconds
+dev loot marks 000F3922 1397E
+expect reply '^count=4 marked=1 ' -- check: it stays there while the quest needs the chest
+tell bot:lender house needs none
+wait until game 'Houses: 1 x 0001397E of our player.s handed back from 000F3922, a chest closed to them' 10 -- check
+dev loot marks 14 1397E
+expect reply '^count=1 marked=1 \| .*1\.6' -- check: our player has it again, tempered, and once
+dev loot inv 000F3922
+expect reply '0001397E:3:' -- check: the three stay in the chest
+dev loot marks 000F3922 1397E
+expect reply '^count=3 marked=0' -- check: and no tempered one with them
+
+step cleanup
+tell bot:lender quit
+expect exit bot:lender 0
 
 step setup
 need game
@@ -273,6 +345,8 @@ dev loot marks 14 1397E
 expect reply '^count=1 marked=1 \| .*1\.6' -- check: our player has it again, tempered, and once
 dev loot inv 000F3922
 expect reply '0001397E:3:' -- check: the three stay in the chest
+dev loot marks 000F3922 1397E
+expect reply '^count=3 marked=0' -- check: and no tempered one with them
 dev console load SkyrimCoopLaneHouses -- the world in which it is still in the chest
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
@@ -284,6 +358,8 @@ dev loot marks 14 1397E
 expect reply '^count=1 marked=1 \| .*1\.6' -- check: our player has it again, tempered, and once
 dev loot inv 000F3922
 expect reply '0001397E:3:' -- check: the three stay in the chest
+dev loot marks 000F3922 1397E
+expect reply '^count=3 marked=0' -- check: and no tempered one with them
 dev pad stick l 0 0 100 -- a load unplugs the virtual pad
 wait 3
 set BEFORE 'house' ' refused=([0-9]+) '
@@ -324,6 +400,8 @@ wait until bot:guest 'houses closed=none held=none' 5
 tell bot:guest house at 0001F86F
 dev console setcellownership WhiterunBreezehome 00000DB1 -- scene: our player bought it: the cell is their faction's, as the purchase has it
 wait 5 -- ours are read every three seconds
+dev house
+expect reply ' rule=0 session=1 ' -- scene: our player chose no rule, and the host's lets everyone
 
 # Our own house: known for ours, open to the friend by the host's rule, and ours still after a save and a load.
 step ours
@@ -364,14 +442,14 @@ wait until bot:seller 'welcomed as player ([0-9]+)' 15
 tell bot:seller house own $HJERIM -- scene: it is their house
 tell bot:seller house rule owner
 wait until game 'Houses: .* closed=$HJERIM ' 5
-dev console startquest MS11 -- scene: Blood on Ice, which needs a chest there. It starts only when somebody fit for it lives
-wait 6
-dev quest MS11
-expect reply ' enabled=1' -- scene: it runs
 
 # A quest of our own game needs a chest of the friend's house: every game hears so, until it is done.
 step quest
 need game
+dev console startquest MS11 -- it starts only when somebody fit for it lives
+wait 6
+dev quest MS11
+need reply ' enabled=1' -- it runs; else nothing can be judged here
 dev house
 expect reply ' closed=$HJERIM .* held=[^ ]*000E0E51' -- check: read from the quest
 wait until bot:seller 'houses closed=none held=[^ ]*000E0E51' 5 -- check: the friend's game hears it
