@@ -509,10 +509,10 @@ TEST("safe spot: with something in the step and no look in between to say how it
 {
 	Room          room;
 	SafeSpot::Way way;
-	for (float x = -960.0f; x <= -40.0f; x += 40.0f) {
+	for (float x = -960.0f; x <= -96.0f; x += 96.0f) {
 		LookAt(way, room, { x, 0.0f, 0.0f });
 	}
-	room.gate = true;  // while the game hung
+	room.gate = true;  // while the game hung, as a place had just been kept
 	for (float x = 160.0f; x <= 800.0f; x += 40.0f) {
 		LookAt(way, room, { x, 0.0f, 0.0f });
 	}
@@ -553,6 +553,121 @@ TEST("safe spot: one who walks about within a step has the loop left out, and a 
 	CHECK(way.Size() == 2u);
 }
 
+namespace
+{
+	// A wall along x < 0, y = 0, whose end is the corner, met as the game's side does: by a row of rays beside the line.
+	Met Corner(const Point& a_from, const Point& a_to)
+	{
+		const float dx = a_to.x - a_from.x, dy = a_to.y - a_from.y, length = std::hypot(dx, dy);
+		if (length < 1.0f) {
+			return {};
+		}
+		for (const float aside : SafeSpot::RAYS_ASIDE) {
+			const float x = a_from.x - dy / length * aside, y = a_from.y + dx / length * aside;
+			if ((y < 0.0f) != (y + dy < 0.0f) && x + dx * (0.0f - y) / dy < 0.0f) {
+				return { Met::kThing, 0x1 };
+			}
+		}
+		return {};
+	}
+
+	// Our player along the wall, round its end at a_past and back along its other side, a_frame units a frame; the game's side
+	// asks whether a place is due every a_due frames.
+	SafeSpot::Found Round(float a_past, float a_frame, int a_due, float a_begin)
+	{
+		constexpr float PI = 3.14159265f;
+		constexpr float ALONG = 500.0f;
+		const float     arc = PI * a_past;
+		SafeSpot::Way   way;
+		Point           at;
+		int             n = 0;
+		for (float s = a_begin; s < 2 * ALONG + arc; s += a_frame, ++n) {
+			if (s < ALONG) {
+				at = { s - ALONG, a_past, 0.0f };
+			} else if (s < ALONG + arc) {
+				const float turn = (s - ALONG) / a_past;
+				at = { a_past * std::sin(turn), a_past * std::cos(turn), 0.0f };
+			} else {
+				at = { ALONG + arc - s, -a_past, 0.0f };
+			}
+			if (n % a_due == 0 && way.Due(HERE, at, true)) {
+				way.Keep(HERE, { .at = at, .calm = true }, Corner);
+			} else {
+				way.Passed(HERE, at);
+			}
+		}
+		return way.Find(HERE, at, Corner, [](const Point&) { return true; }, [](const Point&) { return true; });
+	}
+}
+
+TEST("safe spot: a corner taken closely at a run shuts nothing, wherever the frames fall")
+{
+	// 20 units from the corner, 50 units each 100 ms: six frames.
+	for (float begin = 0.0f; begin < 100.0f; begin += 2.5f) {
+		CHECK(!Round(20.0f, 50.0f / 6.0f, 6, begin).shut);
+		CHECK(!Round(20.0f, 70.0f / 6.0f, 6, begin).shut);  // at a sprint
+	}
+	// The model can say no: with a look each 100 ms alone some of these are cut.
+	int cut = 0;
+	for (float begin = 0.0f; begin < 100.0f; begin += 2.5f) {
+		cut += Round(20.0f, 50.0f, 1, begin).shut ? 1 : 0;
+	}
+	CHECK(cut > 0);
+}
+
+TEST("safe spot: what only crosses the step as it is kept shuts nothing, and is said")
+{
+	Room          room;
+	SafeSpot::Way way;
+	const auto    walk = [&](float a_from, float a_to) {
+		int said = 0;
+		for (float x = a_from; x <= a_to; x += 12.0f) {
+			const Point at{ x, 0.0f, 0.0f };
+			if (way.Due(HERE, at, true)) {
+				said += way.Keep(HERE, { .at = at, .calm = true }, room) == Met{ Met::kThing, 0x2 } ? 1 : 0;
+			} else {
+				way.Passed(HERE, at);
+			}
+		}
+		return said;
+	};
+	CHECK(walk(-960.0f, -6.0f) == 0);
+	room.gate = true;  // a blade, as the place beyond is kept
+	CHECK(walk(6.0f, 150.0f) == 1);
+	room.gate = false;
+	CHECK(walk(162.0f, 800.0f) == 0);
+	const auto found = Back(way, room, { 800.0f, 0.0f, 0.0f });
+	CHECK(!found.shut);
+	REQUIRE(found.spot.has_value());
+	CHECK(found.spot->at.x < 0.0f);
+}
+
+TEST("safe spot: one thrown over a rail as they fell still has a way back, by the looks while they fly")
+{
+	// The rail stands across the straight line, its top at 90.
+	const auto rail = [](const Point& a_from, const Point& a_to) -> Met {
+		if ((a_from.x < 50.0f) == (a_to.x < 50.0f)) {
+			return {};
+		}
+		return a_from.z + (a_to.z - a_from.z) * (50.0f - a_from.x) / (a_to.x - a_from.x) < 90.0f ? Met{ Met::kThing, 0x3 } : Met{};
+	};
+	const auto    yes = [](const Point&) { return true; };
+	SafeSpot::Way way;
+	for (float x = -960.0f; x <= 0.0f; x += 96.0f) {
+		way.Keep(HERE, { .at = { x, 0.0f, 0.0f }, .calm = true }, rail);
+	}
+	const Point lies{ 90.0f, 0.0f, 0.0f };
+	CHECK(way.Find(HERE, lies, rail, yes, yes).shut);  // with none
+	for (const Point& at : { Point{ 20, 0, 60 }, Point{ 40, 0, 100 }, Point{ 60, 0, 100 }, Point{ 80, 0, 50 } }) {
+		CHECK(way.Passed(HERE, at));  // the search begins anew
+	}
+	CHECK(way.Passed(HERE, lies));
+	CHECK(!way.Passed(HERE, lies));  // still: it goes on
+	const auto found = way.Find(HERE, lies, rail, yes, yes);
+	CHECK(!found.shut);
+	CHECK(found.spot.has_value());
+}
+
 TEST("safe spot: a row of rays meets the bars of the game's own gates wherever it goes through")
 {
 	const auto meets = [](float a_bar, float a_every) {
@@ -564,8 +679,8 @@ TEST("safe spot: a row of rays meets the bars of the game's own gates wherever i
 		return true;
 	};
 	CHECK(meets(9.0f, 23.0f));  // the Nordic portcullis
-	CHECK(meets(4.0f, 21.5f));  // the Imperial one
-	CHECK(!meets(1.0f, 21.5f));  // the sum itself can say no
+	CHECK(meets(3.8f, 21.9f));  // the Imperial one, at its widest gap
+	CHECK(!meets(3.8f, 23.0f));  // the sum itself can say no
 }
 
 TEST("safe spot: ground that is gone, or a move that was no walk, is no way back")

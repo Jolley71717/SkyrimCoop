@@ -11,8 +11,8 @@
 // player walks is kept, and with them down it is walked back by the engine's own rays. Main thread.
 namespace SafeSpots
 {
-	// Each frame our player is up in a session: the way kept.
-	void Walk(RE::PlayerCharacter* a_player, SafeSpot::Clock::time_point a_now);
+	// Each frame our player is up in a session, or lies waiting (a_up false: they may still slide or fly): the way kept.
+	void Walk(RE::PlayerCharacter* a_player, SafeSpot::Clock::time_point a_now, bool a_up);
 	// Down: where our player lies, and the spot to start again from. None: not known yet, ask again next frame.
 	[[nodiscard]] std::optional<Protocol::GroupDown> Offer(RE::PlayerCharacter* a_player);
 	// The interior cell or the worldspace our player is in.

@@ -26,10 +26,10 @@ namespace SafeSpots
 		constexpr float LANDED_WITHIN = 512.0f; // a queue the engine leaves set after the move lands on our player's own spot (as Party's)
 
 		SafeSpot::Way               way;
-		SafeSpot::Clock::time_point lookedAt{};
+		SafeSpot::Clock::time_point lookedAt{};  // whether a place is due
 
 		// A search over some frames: what each question was answered is kept, and the search goes over them again up to the first
-		// one open. The questions come in the same order, as nothing is added to the way while our player is down.
+		// one open. The questions come in the same order while the way is as it was; it begins anew when a look is added (one thrown over a rail).
 		struct Answer
 		{
 			Met  met;
@@ -222,27 +222,37 @@ namespace SafeSpots
 		return world ? std::optional{ SafeSpot::Place{ .world = world->GetFormID() } } : std::nullopt;
 	}
 
-	void Walk(RE::PlayerCharacter* a_player, SafeSpot::Clock::time_point a_now)
+	void Walk(RE::PlayerCharacter* a_player, SafeSpot::Clock::time_point a_now, bool a_up)
 	{
-		if (a_now - lookedAt < SafeSpot::LOOK_EVERY || MoveWaits(a_player)) {
+		if (MoveWaits(a_player)) {
 			return;
 		}
-		lookedAt = a_now;
-		answers.clear();
-		answersFor.reset();
+		const auto changed = [] {
+			answers.clear();
+			answersFor.reset();
+		};
 		const auto place = PlaceOf(a_player);
 		const auto at = ToPoint(a_player->GetPosition());
 		if (!place || !std::isfinite(at.x) || !std::isfinite(at.y) || !std::isfinite(at.z)) {
 			return;
 		}
-		const bool calm = Calm(a_player);
-		if (!way.Due(*place, at, calm)) {
-			way.Passed(*place, at);
+		const bool looks = a_now - lookedAt >= SafeSpot::LOOK_EVERY;
+		const bool calm = looks && a_up && Calm(a_player);
+		if (looks) {
+			lookedAt = a_now;
+		}
+		if (!looks || !way.Due(*place, at, calm)) {
+			if (way.Passed(*place, at)) {
+				changed();
+			}
 			return;
 		}
+		changed();
 		SafeSpot::Sample sample{ .at = at, .heading = a_player->GetAngleZ(), .calm = calm };
 		sample.ground = Down(a_player, at).what == Met::kThing;
-		way.Keep(*place, sample, [&](const Point& a_from, const Point& a_to) { return Along(a_player, a_from, a_to); });
+		if (const auto stands = way.Keep(*place, sample, [&](const Point& a_from, const Point& a_to) { return Along(a_player, a_from, a_to); })) {
+			logs::info("SafeSpots: {:08X} stands in the step our player just took to ({:.0f},{:.0f},{:.0f})", stands->ref, at.x, at.y, at.z);
+		}
 	}
 
 	std::optional<Protocol::GroupDown> Offer(RE::PlayerCharacter* a_player)

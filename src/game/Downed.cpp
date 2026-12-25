@@ -427,8 +427,9 @@ namespace Downed
 			lastSaid = self.Says();
 			a_send(Protocol::Encode(Protocol::Downed{ .state = static_cast<std::uint8_t>(lastSaid), .secondsLeft = static_cast<std::uint16_t>(self.SecondsLeft(now)), .sentMs = Protocol::SentMs(now) }), true);
 		}
-		if (self.Now() == DownRules::Phase::kUp && a_friends > 0 && HostRules::GroupUp()) {
-			SafeSpots::Walk(player, now);
+		const bool up = self.Now() == DownRules::Phase::kUp;
+		if ((up || self.WaitsForHelp()) && a_friends > 0 && HostRules::GroupUp()) {
+			SafeSpots::Walk(player, now, up);
 		}
 		OfferStart(player, a_send, now);  // after the down is said: the server takes none from one who is up
 		Friends(player, facts, a_send, now);

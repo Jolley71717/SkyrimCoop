@@ -146,12 +146,12 @@ need game
 dev use 0003D78D -- up again
 wait 5
 dev console player.restoreav health 1000
-place 14 1600 1400 13346 90
+place 14 1690 1400 13346 90 -- a place is kept every 96: the last before the wall by 2000, the next by 2090
 wait 1
-dev walkto 2500 1400 0.3 40 30 -- slowly: the wall is there within the same step
+dev walkto 2500 1400 0.3 40 30 -- slowly: the wall is there within that step
 expect engine 14 x > 2022 20
 dev console 000D870D.enable
-wait 1
+wait until game 'SafeSpots: 000D870D stands in the step our player just took' 5 -- it was there as the place beyond was kept. No such line: the wall came too late, which is this lane's fault and proves nothing
 tell bot:friend down waiting
 dev console player.damageav health 5000
 wait until game 'Downed: our player is down; waiting' 5
@@ -159,7 +159,7 @@ dev walkto stop
 dev where
 dev ground around 1980,1400,13408
 expect reply 'ref=000D870D ' -- the wall stands
-wait until game 'Downed: with everybody down our player would start again .*on this side of what shut' 6 -- noticed, though it was in the way before the next place was kept
+wait until game 'Downed: with everybody down our player would start again .*on this side of what shut' 6 -- and the search finds it by the looks in between
 wait until game 'Downed: everybody is down: our player ' 10
 expect engine 14 life == 0 15
 expect engine 14 x > 2010 -- on the inner side
