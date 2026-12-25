@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <initializer_list>
 #include <iterator>
 #include <optional>
@@ -57,6 +58,54 @@ namespace UseRules
 	};
 
 	constexpr bool Lendable(ItemKind a_kind) { return a_kind <= ItemKind::kIngredient; }
+
+	// Whether a script's run may take a thing of this kind from our player. a_friends: a friend's stand-in began it, by using an
+	// altar, a rack, a trap, anything. Such a script often takes from "the player", whoever used it, and in this game that is
+	// ours: by form, the piece they wear first. What the friend held of a kind that is lent was given to our player for it, and
+	// the loan settles whose it was (Loans); nothing else is the friend's, so nothing else is taken.
+	constexpr bool MayTakeOurs(bool a_friends, ItemKind a_kind) { return !a_friends || a_kind == ItemKind::kNotItem || Lendable(a_kind); }
+
+	// Whether a script's message is kept off our player's screen: a box ("you lack the required item") meant for the friend whose
+	// use began the run. Answered as its one button pressed. One that asks something (more buttons) is shown as ever, for nobody
+	// knows here what the friend answered; a line in the corner stops no one.
+	constexpr bool HidesBox(bool a_friends, bool a_box, std::size_t a_buttons) { return a_friends && a_box && a_buttons <= 1; }
+
+	// Whose run of an object's script it is: one stack of the script engine, by who the event that began it names (who used the
+	// object, walked into it, hit it). Remembered from the first call asked about, as a script may write over it later.
+	class ObjectRuns
+	{
+	public:
+		static constexpr auto        KEEP = std::chrono::minutes(2);
+		static constexpr std::size_t MOST = 64;
+
+		// a_standIn: the event names a friend's stand-in, as the stack reads now. True: the run is the friend's.
+		bool Friends(std::uint32_t a_stack, std::uint32_t a_object, bool a_standIn, Clock::time_point a_now)
+		{
+			std::erase_if(runs, [&](const Run& a_r) { return a_now - a_r.last > KEEP; });
+			const auto it = std::ranges::find_if(runs, [&](const Run& a_r) { return a_r.stack == a_stack && a_r.object == a_object; });
+			if (it != runs.end()) {
+				it->last = a_now;
+				return it->friends;
+			}
+			if (runs.size() >= MOST) {
+				runs.pop_front();
+			}
+			runs.push_back({ a_stack, a_object, a_standIn, a_now });
+			return a_standIn;
+		}
+
+		void Clear() { runs.clear(); }  // a load: a stack's number says nothing after it
+
+	private:
+		struct Run
+		{
+			std::uint32_t     stack = 0;
+			std::uint32_t     object = 0;
+			bool              friends = false;
+			Clock::time_point last{};
+		};
+		std::deque<Run> runs;
+	};
 
 	// A form a mechanism's script names, and how many of it our player holds now.
 	struct Named

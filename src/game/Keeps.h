@@ -35,6 +35,9 @@ namespace Keeps
 	// After a load or a new game: the functions asked about, in a script engine that may have made them anew.
 	void AfterLoad();
 
+	// Before a friend's stand-in uses an object here: the same, as what its script takes is asked about too.
+	void BeforeUse();
+
 	// Before a stage of the session's word is made here, or a quest started for it. a_past: a stage of a quest the session
 	// had finished before our player came to it (KeepRules::PAST_GIFTS). a_near:
 	// the player who set it is near ours, so it may take our player along (StageMoves.h).
