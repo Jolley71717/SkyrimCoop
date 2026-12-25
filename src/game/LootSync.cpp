@@ -1866,21 +1866,93 @@ namespace LootSync
 			return out;
 		}
 
+		std::string MarksText(const BodyThings::Kind& a_kind)
+		{
+			return std::format("health={:.2f} ench={:08X} effects={} max={} charge={:.0f} name={}", a_kind.health, a_kind.enchantment, a_kind.effects.size(), a_kind.enchantmentMax,
+				a_kind.charge, a_kind.name.empty() ? "-" : a_kind.name);
+		}
+
+		// `loot marks <hex> <item>`: how many of the item a reference holds, and the marks of each stack of it that is no plain one.
+		std::string Marks(const std::vector<std::string_view>& a_words)
+		{
+			const auto id = a_words.size() == 3 ? FormsCommand::ParseHex(a_words[1]) : std::nullopt;
+			const auto itemId = a_words.size() == 3 ? FormsCommand::ParseHex(a_words[2]) : std::nullopt;
+			const auto ref = id ? Find(*id) : nullptr;
+			const auto item = itemId ? RE::TESForm::LookupByID<RE::TESBoundObject>(*itemId) : nullptr;
+			if (!ref || !item) {
+				return "error: usage: loot marks <hex id of a reference loaded here> <item hex>";
+			}
+			std::int64_t all = 0;
+			std::size_t  marked = 0;
+			std::string  text;
+			auto         inventory = ref->GetInventory([&](RE::TESBoundObject& a_object) { return &a_object == item; });
+			for (const auto& [object, value] : inventory) {
+				all += value.first;
+				if (!value.second || !value.second->extraLists) {
+					continue;
+				}
+				for (const auto list : *value.second->extraLists) {
+					if (!list) {
+						continue;
+					}
+					if (const auto kind = StackOf(item, list, 1).kind; !kind.Plain()) {
+						++marked;
+						text += " | " + MarksText(kind);
+					}
+				}
+			}
+			return std::format("count={} marked={}{}", all, marked, text);
+		}
+
+		// `loot take|put <holder> <item> 1 marked`: one that is no plain item (tempered, enchanted, named), its own marks with it, as the
+		// menu hands the engine the stack's list. The answer says the marks, read before it moves.
+		std::string MoveMarked(RE::TESObjectREFR* a_from, RE::TESObjectREFR* a_to, RE::TESBoundObject* a_item, bool a_take, RE::TESObjectREFR* a_holder)
+		{
+			auto inventory = a_from->GetInventory([&](RE::TESBoundObject& a_object) { return &a_object == a_item; });
+			for (const auto& [object, value] : inventory) {
+				if (!value.second || !value.second->extraLists) {
+					continue;
+				}
+				for (const auto list : *value.second->extraLists) {
+					if (!list || IsQuestList(list)) {
+						continue;
+					}
+					const auto kind = StackOf(a_item, list, 1).kind;
+					if (kind.Plain()) {
+						continue;
+					}
+					if (menuHolder.load() == 0) {
+						ReadStolen(a_holder->GetFormID());
+					}
+					devMoving = true;
+					a_from->RemoveItem(a_item, 1, RE::ITEM_REMOVE_REASON::kStoreInContainer, list, a_to);
+					devMoving = false;
+					return std::format("{} 1 marked {}", a_take ? "took" : "put", MarksText(kind));
+				}
+			}
+			return std::format("error: {} holds none of {:08X} with marks", a_take ? "the holder" : "our player", a_item->GetFormID());
+		}
+
 		// `loot take|put <holder> <item> <n>`: our player moves n of the item as the container menu's take and store do.
 		std::string Move(const std::vector<std::string_view>& a_words)
 		{
 			const bool take = a_words[0] == "take";
-			const auto holderId = a_words.size() == 4 ? FormsCommand::ParseHex(a_words[1]) : std::nullopt;
-			const auto itemId = a_words.size() == 4 ? FormsCommand::ParseHex(a_words[2]) : std::nullopt;
-			const auto n = a_words.size() == 4 ? DevLine::Number(a_words[3]) : std::nullopt;
+			const bool marked = a_words.size() == 5 && a_words[3] == "1" && a_words[4] == "marked";
+			const bool reads = a_words.size() == 4 || marked;
+			const auto holderId = reads ? FormsCommand::ParseHex(a_words[1]) : std::nullopt;
+			const auto itemId = reads ? FormsCommand::ParseHex(a_words[2]) : std::nullopt;
+			const auto n = reads ? DevLine::Number(a_words[3]) : std::nullopt;
 			const auto holder = holderId ? Find(*holderId) : nullptr;
 			const auto item = itemId ? RE::TESForm::LookupByID<RE::TESBoundObject>(*itemId) : nullptr;
 			const auto player = Player();
 			if (!holder || !item || !n || *n == 0 || *n > Protocol::MAX_LOOT_COUNT || !player || holder == player) {
-				return std::format("error: usage: loot {} <holder hex> <item hex> <count>", take ? "take" : "put");
+				return std::format("error: usage: loot {} <holder hex> <item hex> <count>, or 1 marked", take ? "take" : "put");
 			}
 			const auto from = take ? holder : static_cast<RE::TESObjectREFR*>(player);
 			const auto to = take ? static_cast<RE::TESObjectREFR*>(player) : holder;
+			if (marked) {
+				return MoveMarked(from, to, item, take, holder);
+			}
 			const auto have = PlainCount(from, item);
 			if (have < static_cast<std::int64_t>(*n)) {
 				return std::format("error: {} holds {} of {:08X} plain", take ? "the holder" : "our player", have, item->GetFormID());
@@ -1974,12 +2046,15 @@ namespace LootSync
 		if (words[0] == "inv") {
 			return Inventory(words);
 		}
+		if (words[0] == "marks") {
+			return Marks(words);
+		}
 		if (words[0] == "take" || words[0] == "put") {
 			return Move(words);
 		}
 		if (words[0] == "find") {
 			return FindKind(words);
 		}
-		return "error: usage: loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>]";
+		return "error: usage: loot [near [radius] | inv <hex> | marks <hex> <item> | take <holder> <item> <n>|1 marked | put <holder> <item> <n>|1 marked | find <book|key|weapon|misc>]";
 	}
 }
