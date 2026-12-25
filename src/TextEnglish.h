@@ -438,6 +438,8 @@ namespace Text
 		{ "follow.back", "{name} follows you again." },
 		// --- an item of ours lying in a session whose place in our own world can't be used ({item}: its name) ---
 		{ "drops.pack", "No place left where it lay: {item} is back in your pack." },
+		// --- what is the player's alone (tempered, enchanted, named; a brewed potion, a key, a book) and was put into a friend's dead horse, summon or made NPC ---
+		{ "loot.own_back", "Your own things are back in your bag. This body won't last." },
 	};
 
 	// Refusals whose words on the wire are longer than what players read now. A server goes on sending these: a game knows a

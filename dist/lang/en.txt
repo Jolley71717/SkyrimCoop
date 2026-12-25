@@ -408,3 +408,5 @@ follow.taken = {name} already travels with {player}, and waits for you meanwhile
 follow.back = {name} follows you again.
 
 drops.pack = No place left where it lay: {item} is back in your pack.
+
+loot.own_back = Your own things are back in your bag. This body won't last.

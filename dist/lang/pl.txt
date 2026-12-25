@@ -397,3 +397,5 @@ follow.taken = {name} jest już w drużynie gracza {player} i na razie czeka na 
 follow.back = {name} znowu podąża za tobą.
 
 drops.pack = Nie ma już miejsca, gdzie leżało: {item} wraca do twojego ekwipunku.
+
+loot.own_back = Twoje własne rzeczy wracają do twojego ekwipunku. To ciało nie przetrwa.
