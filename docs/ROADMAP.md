@@ -2,7 +2,7 @@
 
 What SkyrimCoop does today, what is coming next, and what is wanted after that. Every line that isn't released yet links to its issue: vote with a thumbs up there, or add what matters to you. The [tracker](https://jolley71717.github.io/SkyrimCoop/) shows how far along each one is. There are no dates.
 
-## In the newest version (0.5.1)
+## In the newest version (0.5.2)
 
 This is an alpha: these are in the released version and still have bugs. The [release notes](https://github.com/Jolley71717/SkyrimCoop/releases) say how each version was tested, what has not been seen in a game yet, and the known issues.
 
@@ -96,13 +96,15 @@ This is an alpha: these are in the released version and still have bugs. The [re
 
 ## Skyrim versions
 
-| Version | Newest version (0.5.1) |
+| Version | Newest version (0.5.2) |
 |---|---|
 | 1.7.104, the current Steam version | made and tested on this version |
-| 1.6.317 to 1.7.103, such as 1.6.640 and 1.6.1170 | experimental |
-| 1.5.97, the last Special Edition version | experimental |
+| 1.6.1170 | main features tried |
+| 1.6.640 | main features tried |
+| 1.5.97, the last Special Edition version | main features tried |
+| the others from 1.6.317 to 1.7.103 | experimental |
 | Skyrim VR, the 2011 game, GOG and Microsoft Store | no |
 
-Experimental: the mod loads, but the whole mod has not been tested there, so expect more bugs. Testing those versions comes later ([#152](https://github.com/Jolley71717/SkyrimCoop/issues/152)).
+Main features tried: joining, movement, weather, chests, kill moves, riding and shared XP passed our tests there in one real game with scripted friends. The rest has not been tested on that version, nor have two versions in one session. Experimental: the mod loads, but has not been tested there, so expect more bugs. Tell us how it goes ([#152](https://github.com/Jolley71717/SkyrimCoop/issues/152)).
 
 Your idea isn't here? [Propose it](https://github.com/Jolley71717/SkyrimCoop/issues/new?template=idea.yml).

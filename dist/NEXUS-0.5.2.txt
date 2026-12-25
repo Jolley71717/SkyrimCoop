@@ -1,0 +1,6 @@
+0.5.2 plays together with 0.5.1 and 0.5.0, but not with 0.4.x or 0.3.x.
+Multiplayer now works on Skyrim 1.6.640 and 1.6.1170. Before, the mod loaded there but switched multiplayer off.
+Catch-up XP, shared combat XP and friends' kill moves beside walls work there too.
+Tried on 1.5.97 as well, with one fix for enemies there.
+Made and tested on Skyrim Special Edition 1.7.104. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried. Other older versions are experimental.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.

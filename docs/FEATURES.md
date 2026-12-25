@@ -223,7 +223,7 @@ Lots of people play Skyrim with mods, often hundreds. Asking a group to have exa
 
 *How:* carry the sister mod's `FormTranslate.h` and its session plugin table: every form id on the wire is the session's; each game maps by plugin name at `Session`'s send and receive; a message type without a case in the translator stops the build. Full plugins (`.esm`, `.esp`) and light plugins (`.esl`, and `.esp` or `.esm` flagged light) are mapped apart, a plugin light in one game and full in the other included; ids made at run time (`FF`) pass untouched.
 
-**What must match.** The same SkyrimCoop protocol, and SKSE with the Address Library for each game's version. The mod is made and tested on 1.7.104; older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there, nor two versions in one session. Nothing else is required to join.
+**What must match.** The same SkyrimCoop protocol, and SKSE with the Address Library for each game's version. The mod is made and tested on 1.7.104; the main features were also tried on 1.5.97, 1.6.640 and 1.6.1170, and every other version from 1.6.317 is experimental. Two versions of the game in one session have not been tested. Nothing else is required to join.
 
 *How:* the hello's checks: protocol version, password, room. The load-order hash is needed only for a hello without a list (a test bot).
 

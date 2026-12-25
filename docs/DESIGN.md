@@ -20,7 +20,7 @@ It is the design of [F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer
 
 | Decision | Why |
 | --- | --- |
-| The game is Skyrim Special Edition on Steam: the mod is made and tested on 1.7.104, the current version. Older ones (1.5.97, the Special Edition's last build, and 1.6.317 and later) are experimental: the same DLL loads ("Both game lines" below), but the whole mod has not been tested there. Not the 2011 game, not Skyrim VR, not the GOG or Microsoft Store versions, for now. | Many players keep 1.5.97 for their mods, and a player asked for it. Steam is how players join, so a version without Steam has no way in. |
+| The game is Skyrim Special Edition on Steam: the mod is made and tested on 1.7.104, the current version. The main features were tried in one real game on 1.5.97, 1.6.640 and 1.6.1170 too; the other builds from 1.6.317 are experimental: the same DLL loads ("Both game lines" below), but the whole mod has not been tested there. Not the 2011 game, not Skyrim VR, not the GOG or Microsoft Store versions, for now. | Many players keep 1.5.97 for their mods, and a player asked for it. Steam is how players join, so a version without Steam has no way in. |
 | The plugin is an SKSE64 plugin built on CommonLibSSE-NG, finding the game's functions through the Address Library. | The same stack as the sister project's (F4SE, CommonLibF4, Address Library), so the same habits apply. Address Library ids survive most game updates. |
 | The host owns the world; friends follow. | One source of truth. Two games that both decide drift apart, and no save can hold two worlds. |
 | Steam lobbies, invites and the relay first; join by address second. | The reason for the project: joining should be an invite, not network administration. |
@@ -65,6 +65,8 @@ It is the design of [F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer
 - **Privacy** (`common/Redact.h`): players are `player N` in every log line; addresses are masked; a last scrub runs over every line.
 
 ## Both game lines
+
+A call inside a function is hooked where it was read in 1.7.104 or 1.5.97; when an older build of the line has it elsewhere, it is found by what it calls (`CallHook::Where`), and the frame's call, which its function makes twice, by the call after it (`CallHook::OnlyCallBefore`). Found zero or more than one time, the hook is refused as before.
 
 One SkyrimCoop.dll runs on both lines of the game: 1.5.97, the Special Edition's last build ("SE"), and 1.6.317 and later, the Anniversary Edition update line ("AE"; 1.7.104 is the tested build). CommonLibSSE-NG is built for both (`skyrim_se` and `skyrim_ae` on, VR off), and the plugin declares itself version-independent through the Address Library, so SKSE 2.0.20 loads it on 1.5.97 (its Query) and SKSE 2.2 and later on AE (its version data). A 1.5.97 game reads `version-1-5-97-0.bin`, the AE ones `versionlib-<version>.bin`, both from the Address Library mod. At startup the log says which line it runs on (`Runtime: SE` or `Runtime: AE`) and every feature turned off on that line; the dev channel's `status` says the same (`runtime=`, `seoff=`), and the rig's preflight checks it.
 
