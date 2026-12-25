@@ -194,6 +194,7 @@ namespace
 		case V::kChat:
 		case V::kPing:
 		case V::kPingWord:
+		case V::kHouse:
 		case V::kWaypoint:
 		case V::kNoWaypoint:
 		case V::kFailQuest:
@@ -499,6 +500,9 @@ int main(int argc, char* argv[])
 	Protocol::RestWord  restAll = Protocol::RestWord::kNone;  // answers each ask so (none: by the script only)
 	std::set<std::uint32_t>          watched;  // NPCs it named: their owners are printed
 	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0, lootTag = 0;
+	Protocol::HouseClaim             houseClaim;      // whose the houses are, as its game says it (house own|rule|needs)
+	std::uint32_t                    houseAt = 0;     // house at: the house its moves of loot are in
+	bool                             housesSaid = false;  // since it came into the world: the session sends no loot before
 	const std::uint32_t              run = std::random_device{}() | 1;  // PlayerHits::run: this run's own number
 	bool                             replayToldDone = false;
 	std::map<std::uint32_t, Protocol::Body> heardRests;  // the last rest heard of each body (layas)
@@ -647,6 +651,7 @@ int main(int argc, char* argv[])
 	};
 	const auto goApart = [&](bool a_on) {
 		apart = a_on;
+		housesSaid = false;  // the server forgets it as we go
 		Net::Send(peer, Protocol::Encode(Protocol::Apart{ 0, a_on, ++apartTurn }), true);
 		std::cout << (a_on ? "apart: in its own opening" : "back in the world") << std::endl;
 		if (!a_on) {
@@ -1023,6 +1028,7 @@ int main(int argc, char* argv[])
 				move.itemId = a_action.item;
 				move.count = a_action.count;
 				move.stolenFrom = a_action.ammo;
+				move.house = houseAt;
 				for (const auto& packet : Protocol::LootBatches({ move }, Protocol::MessageType::kLoot)) {
 					Net::Send(peer, packet, true);
 				}
@@ -1250,6 +1256,23 @@ int main(int argc, char* argv[])
 			break;
 		case V::kPingWord:
 			Net::Send(peer, Protocol::Encode(Protocol::PingWord{ .word = static_cast<std::uint8_t>(a_action.ref) }), true);
+			break;
+		case V::kHouse:
+			if (a_action.event == "at") {
+				houseAt = a_action.ref;
+			} else if (a_action.event == "chests") {
+				Net::Send(peer, Protocol::Encode(Protocol::HouseChestList{ a_action.ref, a_action.ids }), true);
+			} else {
+				if (a_action.event == "own") {
+					houseClaim.houses = a_action.ids;
+				} else if (a_action.event == "needs") {
+					houseClaim.held = a_action.ids;
+				} else {
+					houseClaim.rule = static_cast<Protocol::HouseRule>(a_action.index);
+					houseClaim.chosen = a_action.ids;
+				}
+				Net::Send(peer, Protocol::Encode(houseClaim), true);
+			}
 			break;
 		case V::kWaypoint:
 			{
@@ -1484,6 +1507,7 @@ int main(int argc, char* argv[])
 							}
 							std::cout << "welcomed as player " << msg->playerId << (msg->hostId ? " (a host is in the session)" : "") << std::endl;
 							std::cout << std::format("rules: catch-up XP {} % a level, combat XP shared {} %", msg->rules.catchUpXp, msg->rules.shareCombatXp) << std::endl;
+							housesSaid = false;
 							apart = false;  // a new connection is in the world until it says otherwise
 							room = {};
 							saidReady.reset();
@@ -2133,6 +2157,29 @@ int main(int argc, char* argv[])
 								std::cout << std::format("loot {:08X} {} {:08X} x{} player {}{}", e.holderId, e.Puts() ? "put" : e.kind == Protocol::LootEntry::kEmptied ? "emptied" : "take",
 											 e.itemId, e.count, e.playerId, e.stolenFrom != 0 ? std::format(" from {:08X}", e.stolenFrom) : std::string{})
 										  << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kLootAnswer:
+						if (const auto msg = Protocol::DecodeLootBatch(data)) {
+							constexpr std::array<std::string_view, 4> WHY{ "busy", "full", "refused", "closed" };
+							for (const auto& e : msg->entries) {
+								std::cout << std::format("loot not taken, {}: {:08X} {} {:08X} x{}", WHY[e.answer], e.holderId, e.Puts() ? "put" : "take", e.itemId, e.count) << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kHouseRights:
+						if (const auto msg = Protocol::DecodeHouseRights(data)) {
+							std::string closed, held;
+							for (const auto& one : msg->closed) {
+								closed += std::format("{}{:08X}", closed.empty() ? "" : ",", one.house);
+							}
+							for (const auto id : msg->held) {
+								held += std::format("{}{:08X}", held.empty() ? "" : ",", id);
+							}
+							std::cout << std::format("houses closed={} held={}", closed.empty() ? "none" : closed, held.empty() ? "none" : held) << std::endl;
+							if (!std::exchange(housesSaid, true)) {
+								Net::Send(peer, Protocol::Encode(houseClaim), true);  // as each game does, before it hears of any loot
 							}
 						}
 						break;

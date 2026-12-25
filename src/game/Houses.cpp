@@ -262,7 +262,7 @@ namespace Houses
 			for (const auto& one : rights.closed) {
 				closed.push_back(one.house);
 			}
-			return std::format("mine={} closed={} rule={} session={} chosen={} held={} heldByAny={}", mineRead ? Hex(mine) : "unread", Hex(closed), static_cast<unsigned>(rights.rule),
+			return std::format("interiors={} here={:08X} mine={} closed={} rule={} session={} chosen={} held={} heldByAny={}", Cells().size(), Of(RE::PlayerCharacter::GetSingleton()), mineRead ? Hex(mine) : "unread", Hex(closed), static_cast<unsigned>(rights.rule),
 				static_cast<unsigned>(rights.session), rights.chosen.size(), Hex(held), Hex(rights.held));
 		}
 	}

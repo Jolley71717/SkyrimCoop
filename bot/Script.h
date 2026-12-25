@@ -118,6 +118,12 @@
 //                          (a comma is a blank in a script: --say keeps it)
 //   chat TEXT...           types a line of the text chat (kChat), sent as it stands: one that breaks the rules is refused
 //                          (a comma is a blank in a script: --chat keeps it)
+//   house own HEX...       its player owns those houses (their locations: kHouses), or none: house own none
+//   house rule session|everyone|chosen|owner [ID...]   who may use their chests (chosen: those players)
+//   house needs HEX...|none   its game's quests need those containers in houses, whoever's they are
+//   house chests HOUSE HEX...   the containers of a house its player owns (kHouseChests)
+//   house at HEX|none      its takes and puts from now on say they are at a chest of that house, as a game does. What may be
+//                          of the houses, and a move the session did not take, are printed; it owns none until it says so
 //   ping [HEX]             points out where the bot is, or HEX there (kPing)
 //   pingplayer ID          points out that player, where the bot is
 //   pingword WORD          of its last ping: enemy, going, look or gone, or a number (kPingWord)
@@ -178,6 +184,7 @@
 #include "Replay.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <format>
@@ -276,6 +283,7 @@ namespace BotScript
 		kChat,
 		kPing,
 		kPingWord,
+		kHouse,
 		kWaypoint,
 		kNoWaypoint,
 		kFailQuest,
@@ -352,6 +360,7 @@ namespace BotScript
 		std::uint32_t      lacks = 0;   // wear: the slots of pieces from a mod no game here has, a bit each from slot 30
 		std::vector<Protocol::AliasFill> fills;  // queststart, questrun
 		std::uint64_t      print = 0;   // questlooks
+		std::vector<std::uint32_t> ids;  // house: the houses, containers or players (event what, index the rule, ref the house of chests and at)
 		std::string        said;        // say, chat: the line; drop: the item's name
 		std::string        text;        // the line as written (the verb and its words), for the bot's log
 
@@ -669,6 +678,34 @@ namespace BotScript
 			a.ref = word == "enemy" ? 1 : word == "going" ? 2 : word == "gone" ? Protocol::PingWord::kGone : 0;
 			if (n != 1 || (a.ref == 0 && word != "look" && !Replay::detail::Number(word, a.ref)) || a.ref > 0xFF) {
 				return bad("pingword enemy|going|look|gone|NUMBER");
+			}
+		} else if (verb == "house") {
+			a.verb = Verb::kHouse;
+			const auto what = n >= 1 ? a_words[1] : std::string_view{};
+			a.event = what;
+			constexpr std::array<std::string_view, Protocol::HOUSE_RULES> RULES{ "session", "everyone", "chosen", "owner" };
+			const auto rule = n >= 2 ? std::ranges::find(RULES, a_words[2]) : RULES.end();
+			const auto read = [&](std::size_t a_from, bool a_hex) {
+				for (std::size_t i = a_from; i <= n; ++i) {
+					if (std::uint32_t id = 0; a_hex ? Hex(a_words[i], id) : Replay::detail::Number(a_words[i], id) && id != 0) {
+						a.ids.push_back(id);
+					} else {
+						return false;
+					}
+				}
+				return true;
+			};
+			const bool none = n == 2 && a_words[2] == "none";
+			const bool ok = what == "own" || what == "needs" ? none || (n >= 2 && read(2, true)) :
+			                what == "rule"                   ? rule != RULES.end() && (n == 2 || a_words[2] == "chosen") && read(3, false) :
+			                what == "chests"                 ? n >= 3 && Hex(a_words[2], a.ref) && read(3, true) :
+			                what == "at"                     ? none || (n == 2 && Hex(a_words[2], a.ref)) :
+			                                                   false;
+			if (!ok) {
+				return bad("house own|needs HEX...|none, house rule session|everyone|chosen|owner [ID...], house chests HOUSE HEX..., or house at HEX|none");
+			}
+			if (what == "rule") {
+				a.index = static_cast<std::uint8_t>(rule - RULES.begin());
 			}
 		} else if (verb == "waypoint") {
 			a.verb = Verb::kWaypoint;
