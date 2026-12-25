@@ -88,6 +88,7 @@ namespace WorldObjects
 		RefRules::Settle    settle;    // a friend's use made here: its script runs before the words it caused apply
 		RefRules::OpenWatch watch;     // open states read near our player, for changes no event told of
 		bool                askAgain = false;
+		bool                ownLoad = false;  // a friend's game that loaded a save of its world in this session: its own quests may have opened a door too
 		std::uint32_t       listBehind = 0;  // the developer command `refs late`: the list with this area comes right behind our next walk into it
 		std::atomic<bool>   newWorld{ false };  // a save loaded or a new game begun, our player not in it yet (the walk hooks ask)
 		Clock::time_point   nextRetry{};
@@ -2188,7 +2189,7 @@ namespace WorldObjects
 		Forget();
 		words.Clear();
 		bookBefore.Clear();
-		askAgain = false;
+		askAgain = ownLoad = false;
 	}
 
 	void Frame(const SendFn& a_send)
@@ -2474,6 +2475,15 @@ namespace WorldObjects
 			if (const auto old = sinceLoad.Old(want); old.open == RefState::kNo || old.locked == RefState::kYes) {
 				openHere.insert(want.refId);
 			}
+			want = sinceLoad.Cut(want);
+			if (!want.Says()) {
+				pending.Remove(want.refId);
+				return;
+			}
+		} else if (ownLoad) {
+			// Our own load, as a friend: a door our quest opened, with nobody near, was never told, and the session's word from
+			// before the load would shut or lock it again. It only opens and unlocks, as in the host's game; the others are not
+			// told, for the world is the host's.
 			want = sinceLoad.Cut(want);
 			if (!want.Says()) {
 				pending.Remove(want.refId);
@@ -2808,6 +2818,7 @@ namespace WorldObjects
 			words.NewWorld();
 		}
 		askAgain = ourId != 0 && !a_other;
+		ownLoad = askAgain;
 	}
 
 	void Clear()
@@ -2818,7 +2829,7 @@ namespace WorldObjects
 		Forget();
 		words.Clear();
 		bookBefore.Clear();
-		askAgain = false;
+		askAgain = ownLoad = false;
 	}
 
 	std::string Command(std::string_view a_args)
@@ -3057,6 +3068,10 @@ namespace WorldObjects
 							out += std::format(" {}={}", vars[i].name.c_str(), value->GetSInt());
 						} else if (value->IsBool()) {
 							out += std::format(" {}={}", vars[i].name.c_str(), value->GetBool() ? 1 : 0);
+						} else if (value->IsObject()) {
+							if (const auto form = value->Unpack<RE::TESForm*>()) {
+								out += std::format(" {}={:08X}", vars[i].name.c_str(), form->GetFormID());
+							}
 						}
 					}
 				}

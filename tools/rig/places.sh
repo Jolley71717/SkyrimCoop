@@ -29,6 +29,8 @@ WarehouseTraps 000243DF - -
 RiftenEsbernsVault 0003B696 - -
 DarkBrotherhoodSanctuary 000AD5A1 - -
 BleakFallsBarrow01 000371DE - -
+Volunruud01 000151FB - -
+HighHrothgar 00087764 - -
 NightcallerTemple01 0009AA4A - -
 BleakFallsBarrow02 000371DD - -
 EmbershardMine01 000B6BE6 - -

@@ -1,0 +1,45 @@
+# A friend's game (ours: the session is another's) that loads a save of its own keeps a door open that its save has open, though
+# the session's word from before the load has it locked (docs/DESIGN.md, "Owed"). What someone does after the load counts whole.
+# About four minutes.
+#   tools\fastlane\fastlane.ps1 friendload
+# It writes and loads a save of its own, SkyrimCoopLaneFriendLoad, and no other. Load a save after it.
+title a friend's own load does not lock a door again that their world has open
+
+step setup
+need game
+dev session leave -- alone: nothing below comes from a session
+dev console tgm -- set-up
+dev console set gamehour to 12 -- set-up: nobody is getting up or going to bed
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 5
+set INN 'where' 'cell=([0-9A-Fa-f]+)'
+set DOOR 'refs near 3000 door' 'ref=(000E3A79) kind=door [^|]*loaded=1' -- the one plain door of the inn that is always in memory
+dev console save SkyrimCoopLaneFriendLoad
+wait until game 'Save: saving .SkyrimCoopLaneFriendLoad' 15
+wait 5
+dev session join 127.0.0.1:$PORT
+wait 6
+dev session status
+need reply 'welcomed=1'
+wait 3
+
+step load
+need game
+bot locks --seconds 100 --do 3:door:$DOOR:lock:$INN;70:door:$DOOR:lock:$INN -- a friend locks it, and again long after our load
+wait until bot:locks 'welcomed as player ([0-9]+)' 15
+wait 8
+dev refs is $DOOR
+need reply 'here=1 .* locked=1' -- locked here too, as the friend did it (engine state)
+dev console load SkyrimCoopLaneFriendLoad -- our own save, the door unlocked in it
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 15
+dev refs is $DOOR
+expect reply 'here=1 .* locked=0' -- not locked by the word from before our load (engine state)
+
+step out
+need game
+expect exit bot:locks 0
+dev console tgm

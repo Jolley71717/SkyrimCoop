@@ -1,0 +1,6 @@
+0.5.1 plays together with 0.5.0, but not with 0.4.x or 0.3.x. It's best if everyone updates.
+Made and tested on Skyrim Special Edition 1.7.104. Older versions are experimental.
+A friend who uses the ceremonial door in Volunruud or a crossbow mount no longer takes your weapons.
+If the peace council in High Hrothgar stops because the player who started it left, you get your controls back after about two minutes.
+A door your own quest opened stays open when you load a save in a friend's session.
+All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.
