@@ -2764,7 +2764,8 @@ namespace NpcSync
 						if (body) {
 							// A load-order NPC's stays shut: the session has its things as that reference's, not this copy's, and
 							// what this copy carries is no one's to take.
-							if (!copy.opened && copy.spawned && key.IsSpawn()) {
+							// Nor before it holds what the spawn's body held when a copy of it lay here before.
+							if (!copy.opened && copy.spawned && key.IsSpawn() && LootSync::BodyHolds(key, body)) {
 								// Placed blocked to activation (PlaceActor: a living copy is nothing to say to here). A body
 								// is searched by activating it (TESObjectREFR::ActivateRef +2F11B0, ID 19796, refuses a
 								// reference whose ExtraFlags hold kBlockActivate), and its loot is the session's
@@ -5691,6 +5692,21 @@ namespace NpcSync
 		const auto       by = copyByActor.find(const_cast<RE::Actor*>(a_actor));
 		const auto       copy = by != copyByActor.end() ? copies.find(by->second) : copies.end();
 		return LootRules::Waiting::StaysInSave(copy != copies.end() && copy->second.spawned, adopted.contains(a_actor->GetFormID()));
+	}
+
+	std::vector<std::pair<Protocol::NpcKey, RE::NiPointer<RE::Actor>>> SpawnBodies()
+	{
+		std::vector<std::pair<Protocol::NpcKey, RE::NiPointer<RE::Actor>>> out;
+		std::scoped_lock                                                   l{ copyLock };
+		for (const auto& [key, copy] : copies) {
+			if (copy.actorId == 0 || !copy.spawned || !key.IsSpawn() || key.spawner == ourId || copy.OldBody()) {
+				continue;
+			}
+			if (auto actor = copy.handle.get(); actor && actor->GetFormID() == copy.actorId && !actor->IsDeleted() && actor->IsDead()) {
+				out.emplace_back(key, std::move(actor));
+			}
+		}
+		return out;
 	}
 
 	RE::NiPointer<RE::Actor> ActorOf(const Protocol::NpcKey& a_key)

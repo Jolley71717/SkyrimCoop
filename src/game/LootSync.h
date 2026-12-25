@@ -52,6 +52,9 @@ namespace LootSync
 	void SpawnGone(const Protocol::NpcKey& a_spawn);
 	// Its cell brought a levelled NPC back in this game, with its first things: what was noted of its last body is over.
 	void NextLife(std::uint32_t a_ref);
+	// Whether a_body, the copy of a_spawn that lies dead here, may be searched: it holds what the spawn's body held as a copy of it
+	// lay here before, or none did (LootRules::SpawnBook). A lock of its own, so NpcSync may ask under copyLock.
+	[[nodiscard]] bool BodyHolds(const Protocol::NpcKey& a_spawn, RE::Actor* a_body);
 	// Friends' spawns more was moved at than is held for a copy placed again: a body of theirs is not placed again, as it would
 	// hold what was taken (NpcSync's copyLock not held).
 	[[nodiscard]] LootRules::SpawnBook::Cut BodiesCutShort();
@@ -73,6 +76,15 @@ namespace LootSync
 	// Whether our container menu shows a_holder now (its open event, or the UI asked): NpcSync keeps a spawn's body that
 	// shows there (NpcRules::KeepsSpawnBody). Main thread.
 	[[nodiscard]] bool MenuShows(RE::FormID a_holder);
+	// Whether our container menu is open on a_holder now. Unlike MenuShows, not its last moves still to be read: those are read
+	// in a session alone. Any lock may be held.
+	[[nodiscard]] bool MenuOpenOn(RE::FormID a_holder);
+	// a_holder goes from our world: the menu that shows it is locked and shut first. Main thread.
+	void ShutMenuOn(RE::FormID a_holder);
+
+	// The session ends, and friends' dead spawns go from our world next: what our player put into one and is theirs alone goes back
+	// into their bag. Before NpcSync::Clear. Main thread.
+	void BodiesGo();
 
 	// The session ended. The ledger and the moves still waiting stay (they are this world's).
 	void Clear();
