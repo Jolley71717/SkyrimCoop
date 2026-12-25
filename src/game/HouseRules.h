@@ -113,7 +113,7 @@ namespace HouseRules
 		}
 
 		// a_stack left a_chest by our player's own hand, or was handed back: no longer there to hand back. Not for a take of plain
-		// ones that went to the session: whether it was ours that went only the chest can say (Read).
+		// ones the session shares: whether it was ours that went only the chest can say (TookOwn).
 		void Took(std::uint32_t a_chest, const Stack& a_stack)
 		{
 			const auto it = puts.find(Key{ a_chest, a_stack.kind });
@@ -125,6 +125,20 @@ namespace HouseRules
 			} else {
 				it->second -= a_stack.count;
 			}
+		}
+
+		// Our player took a_stack, of a kind the session shares, and a_left of that kind lie there since. How many of those they took
+		// were theirs alone: what isn't comes first, as with a friend's take (ForOthers), so the book's that a_left no longer has.
+		// They leave the book at once, and the session is told of the others only: told of all, the owner's copy would lose as many
+		// of its own. Several takes read after the last of them was made come to the same, in any order.
+		[[nodiscard]] std::uint32_t TookOwn(std::uint32_t a_chest, const Stack& a_stack, std::int64_t a_left)
+		{
+			const auto gone = std::int64_t{ Count(a_chest, a_stack.kind) } - (std::max)(a_left, std::int64_t{ 0 });
+			const auto own = static_cast<std::uint32_t>(std::clamp(gone, std::int64_t{ 0 }, std::int64_t{ a_stack.count }));
+			if (own != 0) {
+				Took(a_chest, { a_stack.kind, own });
+			}
+			return own;
 		}
 
 		// A script moved a_count of a_item from chest to chest (a room furnished anew empties into its successor), whichever
@@ -318,7 +332,7 @@ namespace HouseRules
 			chest = a_chest;
 			Sum(a_there, before);
 		}
-		// A move there went to the session: the others have it too, so it is none to remember.
+		// A move there that is dealt with already: it went to the session, so the others have it too, or the book knows of it.
 		void Reported(const Stack& a_stack, bool a_take) { (a_take ? takes : puts)[a_stack.kind] += a_stack.count; }
 
 		// Every move made so far is told: what they came to, less what went to the session.
@@ -441,6 +455,31 @@ namespace HouseRules
 		std::map<std::uint32_t, std::pair<std::uint32_t, Stack>> puts;  // by the move's tag
 	};
 
+	// A quest's hold on a container in a house.
+	struct HoldFacts
+	{
+		bool running = false;
+		bool completed = false;  // some are never stopped once they are done
+		bool exact = false;      // the alias names that very reference, none found by type or condition: the adoptions' quest holds the child's chest of the home so, for good
+	};
+	// Whether the container stays open to everybody, whoever's the house is: the quest can't go on without it.
+	[[nodiscard]] constexpr bool HoldsOpen(const HoldFacts& a_facts) { return a_facts.running && !a_facts.completed && a_facts.exact; }
+
+	// The chest a menu of our player's is up on, as it opened and now.
+	struct MenuFacts
+	{
+		bool closedThen = false;  // the house was closed to them
+		bool heldThen = false;    // a quest needed the chest
+		bool closedNow = false;
+		bool heldNow = false;
+	};
+	// Whether the menu is shut. Opened with the right, it goes with it, needed or not: what is moved in it goes to the session, and
+	// opened again it doesn't. One opened for a quest's sake goes as that ends; one a script opened on a closed chest stays.
+	[[nodiscard]] constexpr bool ShutsMenu(const MenuFacts& a_facts)
+	{
+		return a_facts.closedNow && (!a_facts.closedThen || (a_facts.heldThen && !a_facts.heldNow));
+	}
+
 	// The houses our player owns, read from several places of the game's data. One that can't be read just now says nothing new:
 	// what it said last holds, or its houses would stand open to all.
 	class Owned
@@ -518,7 +557,7 @@ namespace HouseRules
 	};
 
 	// How many are to be remembered as the put itself is read: one a script or another mod made ("store all"), which no menu showed.
-	// What the menu is seen to do as well, in the same frame, is remembered twice until the chest is read (PutBook::Read).
+	// One made while the menu is watched all the same is then told to the watch (HandWatch::Reported), or it would count twice.
 	[[nodiscard]] constexpr std::uint32_t Unwatched(const PutFacts& a_put)
 	{
 		return a_put.watched || a_put.keepsOwn || a_put.quest || a_put.reported >= a_put.count ? 0 : a_put.count - a_put.reported;

@@ -23,16 +23,19 @@ namespace HouseChests
 	void Opened(RE::FormID a_chest);
 	// Our player's hand moved something at the chest shown.
 	void Touched(RE::FormID a_chest);
-	// The house to name with a move at a_ref (0: in none), and whether the session is told of the move: not when the chest is closed
-	// to our player and a script made it or opened the menu it was made in. That stays this game's own.
+	// The house to name with a move at a_ref (0: in none), and whether the session is told of the move: not when the chest's house is
+	// closed to our player and a quest has it open all the same (HouseRules::HoldsOpen), or a script made it or opened the menu it was made in. That stays this game's own.
 	struct Where
 	{
 		std::uint32_t house = 0;
 		bool          told = true;
 	};
 	[[nodiscard]] Where At(RE::TESObjectREFR* a_ref, bool a_byHand);
-	// A move at a house's chest goes to the session: the others have it too.
+	// A move at a house's chest that is dealt with: what of it others have goes to the session, the rest is off the book (TookOwn).
 	void Reported(const Protocol::LootEntry& a_move);
+	// Our player took a_count of a_item, stolen from a_from (0: nobody), out of a_ref, and a_left such lie there now: how many of them
+	// were our player's own there, in no other game (HouseRules::PutBook::TookOwn). The session is told of the others.
+	[[nodiscard]] std::uint32_t TookOwn(RE::TESObjectREFR* a_ref, RE::FormID a_item, std::uint32_t a_from, std::uint32_t a_count, std::int64_t a_left);
 	// All our player's moves so far are read.
 	void Settle();
 	// Whether moves of our player's at a_chest may still be unread: nothing else is to be moved there now.

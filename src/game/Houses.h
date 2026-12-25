@@ -27,6 +27,12 @@ namespace Houses
 	// Whether the server has heard on this connection that a_house is ours.
 	[[nodiscard]] bool Said(std::uint32_t a_house);
 
+	// Whether the houses our player owns in the world loaded now are read, and the server has heard of them on this connection.
+	[[nodiscard]] bool Told();
+
+	// Whether a quest of any game in the session needs a_chest: a container in a house, open to everybody meanwhile. Any thread.
+	[[nodiscard]] bool Held(std::uint32_t a_chest);
+
 	// Whether our player may not use the chests of a_house, and whose it is. Any thread.
 	[[nodiscard]] std::optional<std::string> ClosedBy(std::uint32_t a_house);
 

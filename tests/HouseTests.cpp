@@ -324,6 +324,81 @@ TEST("house: another player's take comes out of what isn't our player's own ther
 	CHECK(ForOthers({ { 0, 5 }, { FROM, 5 } }, { { 0, 2 }, { FROM, 9 } }) == 3);
 }
 
+TEST("house: a friend's take of their own things is not told, so a load after it brings back all of theirs and none of the owner's is gone")
+{
+	// Ben put 10 gold into Ada's chest while alone; Ada has 10 of her own there, which his copy has as well or not.
+	using Ledger = LootRules::Ledger;
+	using E = Protocol::LootEntry;
+	constexpr HouseRules::Kind GOLD{ 0xF, 0 };
+	for (const std::int64_t hers : { 0, 10 }) {
+		PutBook saved;
+		CHECK(saved.Put(CHEST, { GOLD, 10 }));
+		auto       book = saved;
+		const auto told = 10 - book.TookOwn(CHEST, { GOLD, 10 }, hers);
+		CHECK(told == hers);  // with hers there it is hers that he takes first, and his stay
+		CHECK(book.Count(CHEST, GOLD) == hers);
+		std::int64_t ada = 10 - told;
+		// He loads the save of before it: the session's word on what he told is all there is to undo.
+		Ledger ledger;
+		ledger.Loaded({ 7, 1 });
+		std::vector<E> log;
+		if (told != 0) {
+			auto take = ledger.Sent({ .holderId = CHEST, .itemId = GOLD.item, .count = told, .kind = E::kTake }, {});
+			take.playerId = BEN;
+			take.number = 1;
+			log.push_back(take);
+		}
+		ledger.Loaded({ 7, 1 });
+		ledger.Begin();
+		const auto ask = ledger.AskDue();
+		REQUIRE(ask);
+		const auto have = [&](const E&) -> std::optional<std::int64_t> { return HouseRules::ForOthers({ { 0, 10 + hers } }, { { 0, saved.Count(CHEST, GOLD) } }); };
+		REQUIRE(ledger.CatchUp(log, { .ask = ask->ask, .logId = 7, .from = 1, .next = static_cast<std::uint32_t>(1 + log.size()) }, BEN, have));
+		for (const auto& back : ledger.TakeBack()) {
+			CHECK(back.kind == E::kPut);
+			ada += back.count;
+		}
+		CHECK(ada == 10);
+	}
+}
+
+TEST("house: takes read after the last of them was made leave the book as many as the chest has, whichever is read first")
+{
+	constexpr HouseRules::Kind GOLD{ 0xF, 0 };
+	for (const bool turned : { false, true }) {
+		PutBook book;
+		CHECK(book.Put(CHEST, { GOLD, 10 }));
+		// 25 there, 10 of them ours: 7 and 12 are taken, 6 are left.
+		const auto own = book.TookOwn(CHEST, { GOLD, turned ? 12u : 7u }, 6) + book.TookOwn(CHEST, { GOLD, turned ? 7u : 12u }, 6);
+		CHECK(own == 4);
+		CHECK(book.Count(CHEST, GOLD) == 6);
+	}
+	PutBook book;
+	CHECK(book.TookOwn(CHEST, { GOLD, 5 }, 0) == 0);  // none is ours
+	CHECK(book.Put(CHEST, { GOLD, 10 }));
+	CHECK(book.TookOwn(OTHER, { GOLD, 5 }, 0) == 0);
+	CHECK(book.TookOwn(CHEST, { { 0xF, 0x77 }, 5 }, 0) == 0);  // another kind
+	CHECK(book.TookOwn(CHEST, { GOLD, 5 }, -1) == 5);
+	CHECK(book.Count(CHEST, GOLD) == 5);
+}
+
+TEST("house: a put a script makes while the menu shows the chest is remembered once")
+{
+	HouseRules::HandWatch watch;
+	PutBook               book;
+	watch.Opened(CHEST, {});
+	CHECK(HouseRules::Unwatched({ .count = 3 }) == 3);
+	CHECK(book.Put(CHEST, BOOKS));
+	watch.Reported(BOOKS, false);
+	const std::vector<Stack> there{ BOOKS, SWORD };  // and a sword by hand
+	for (const auto& change : watch.Settle(there)) {
+		CHECK(!change.take);
+		CHECK(book.Put(CHEST, change.stack));
+	}
+	CHECK(book.Count(CHEST, BOOKS.kind) == 3);
+	CHECK(book.Count(CHEST, SWORD.kind) == 1);
+}
+
 TEST("house: a take leaves our player's own of each kind where they are, wherever the engine keeps them")
 {
 	constexpr std::uint32_t FROM = 0x13479;
@@ -614,30 +689,32 @@ TEST("house rights: a session full of owners says so, and one who owns nothing m
 
 TEST("house rights: each owner's game says which house a chest is in, for as long as they are here and own it")
 {
+	using Others = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
 	Houses::Chests chests;
-	CHECK(chests.HouseOf(1) == 0);
-	CHECK(chests.HouseOf(1, HJERIM) == HJERIM);  // for that move alone
-	CHECK(chests.HouseOf(1) == 0);
+	CHECK(!chests.In(1, BREEZEHOME));
+	CHECK(chests.Others(1, HJERIM).empty());
 	chests.Say(ADA, 1, BREEZEHOME);
-	CHECK(chests.HouseOf(1) == BREEZEHOME);
-	CHECK(chests.HouseOf(1, HJERIM) == BREEZEHOME);
+	CHECK(chests.In(1, BREEZEHOME));
+	CHECK(!chests.In(1, HJERIM));
+	CHECK(chests.Others(1, BREEZEHOME).empty());
+	CHECK((chests.Others(1, 0) == Others{ { ADA, BREEZEHOME } }));
 	chests.Say(BEN, 1, HJERIM);  // of another opinion
-	CHECK(chests.HouseOf(1, HJERIM) == HJERIM);
-	CHECK(chests.HouseOf(1, BREEZEHOME) == BREEZEHOME);
-	CHECK(chests.HouseOf(1, FARM) != FARM);
+	CHECK(chests.In(1, HJERIM));
+	CHECK((chests.Others(1, HJERIM) == Others{ { ADA, BREEZEHOME } }));
+	CHECK((chests.Others(1, FARM) == Others{ { ADA, BREEZEHOME }, { BEN, HJERIM } }));
 	chests.Lost(ADA, HJERIM);
-	CHECK(chests.HouseOf(1) == BREEZEHOME);
+	CHECK(chests.In(1, BREEZEHOME));
 	chests.Lost(ADA, BREEZEHOME);
-	CHECK(chests.HouseOf(1) == HJERIM);
+	CHECK(!chests.In(1, BREEZEHOME));
 	chests.Left(BEN);
-	CHECK(chests.HouseOf(1) == 0);
+	CHECK(chests.Others(1, 0).empty());
 	for (std::uint32_t chest = 1; chest <= Houses::Chests::MAX_CHESTS + 1; ++chest) {
 		chests.Say(BEN, chest, HJERIM);
 	}
-	CHECK(chests.HouseOf(Houses::Chests::MAX_CHESTS) == HJERIM);
-	CHECK(chests.HouseOf(Houses::Chests::MAX_CHESTS + 1) == 0);
+	CHECK(chests.In(Houses::Chests::MAX_CHESTS, HJERIM));
+	CHECK(!chests.In(Houses::Chests::MAX_CHESTS + 1, HJERIM));
 	chests.Say(ADA, Houses::Chests::MAX_CHESTS + 1, BREEZEHOME);  // each has room of their own
-	CHECK(chests.HouseOf(Houses::Chests::MAX_CHESTS + 1) == BREEZEHOME);
+	CHECK(chests.In(Houses::Chests::MAX_CHESTS + 1, BREEZEHOME));
 }
 
 TEST("house rights: of what was done before the owner's word, their copy gets what a friend put there and took out again, no more")
@@ -824,6 +901,22 @@ TEST("house session: what was done at a house before its owner said it is theirs
 	}
 }
 
+TEST("house session: a move that names no house is of the one another owner says its chest is in, as an owner comes later")
+{
+	Session s;
+	s.Join(1, "Cleo", 0xC);
+	s.Join(2, "Ben", 0xB);
+	s.Say(1, { { BREEZEHOME }, Protocol::HouseRule::kEveryone, {} });
+	s.f.fake->Deliver(1, Protocol::Encode(Protocol::HouseChestList{ BREEZEHOME, { HOUSE_CHEST } }));
+	s.Got(1);
+	s.Report(2, { Move(E::kTake, 5, 1, 0) });
+	CHECK(Session::Moves(s.Got(1)).size() == 1);
+	REQUIRE(s.f.Join(3, Fixture::MakeHello("Ada", 0xA), 30s, false));
+	s.Say(3, { { BREEZEHOME }, Protocol::HouseRule::kOwner, {} });
+	s.f.fake->Deliver(3, Protocol::Encode(Protocol::LootAsk{ .ask = 1, .logId = 0, .from = 1 }));
+	CHECK(Session::Moves(s.Got(3)).empty());
+}
+
 TEST("house session: what a friend put in a house before its owner said it is theirs reaches the owner's copy")
 {
 	Session s;
@@ -866,23 +959,66 @@ TEST("house session: a load's undoing gives back as many as its player took ther
 	CHECK(Session::Moves(s.Got(2), MT::kLootAnswer).size() == 1);
 }
 
-TEST("house session: the chests an owner's game lists are closed whatever a move names, and only an owner's list counts")
+TEST("house session: a move goes by the house it names, and stays out of the copy of an owner who lists its chest and shuts its maker out")
 {
 	Server::Options options;
 	options.houseGrace = 0ms;
 	Session s{ options };
 	s.Join(1, "Ada", 0xA);
 	s.Join(2, "Ben", 0xB);
+	s.Join(3, "Cleo", 0xC);
 	s.Say(1, { { BREEZEHOME }, Protocol::HouseRule::kOwner, {} });
 	s.f.fake->Deliver(2, Protocol::Encode(Protocol::HouseChestList{ BREEZEHOME, { HOUSE_CHEST + 1 } }));  // not his house
 	s.f.fake->Deliver(1, Protocol::Encode(Protocol::HouseChestList{ BREEZEHOME, { HOUSE_CHEST } }));
-	s.Got(1), s.Got(2);
-	s.Report(2, { Move(E::kTake, 5, 1, 0), Elsewhere(Move(E::kTake, 5, 2, 0)) });
+	s.Got(1), s.Got(2), s.Got(3);
+	auto undo = Move(E::kPut, 5, 4, 0);
+	undo.undo = true;
+	s.Report(2, { Move(E::kTake, 5, 1, 0), Move(E::kTake, 5, 2, HJERIM), Elsewhere(Move(E::kTake, 5, 3, 0)), undo, Move(E::kTake, 5, 5) });
 	const auto back = Session::Moves(s.Got(2), MT::kLootAnswer);
 	REQUIRE(back.size() == 1);
-	CHECK(back[0].tag == 1);
+	CHECK(back[0].tag == 5);
 	CHECK(back[0].answer == E::kClosed);
+	const auto hers = Session::Moves(s.Got(1));
+	REQUIRE(hers.size() == 1);
+	CHECK(hers[0].tag == 3);
+	CHECK(Session::Moves(s.Got(3)).size() == 4);
+	s.f.fake->Deliver(1, Protocol::Encode(Protocol::LootAsk{ .ask = 1, .logId = 0, .from = 1 }));
 	CHECK(Session::Moves(s.Got(1)).size() == 1);
+	s.Say(1, { { BREEZEHOME }, Protocol::HouseRule::kEveryone, {} });
+	s.Report(2, { Move(E::kTake, 5, 6, 0) });  // let in
+	CHECK(Session::Moves(s.Got(1)).size() == 1);
+}
+
+TEST("house session: the chests of one the host removed are open until they are back, and what was done there meanwhile stays out of their copy")
+{
+	Server::Options options;
+	options.houseGrace = 0ms;
+	options.hostIdentity = 0xD;
+	Session s{ options };
+	s.f.fake->SetLocal(3);
+	const auto ada = s.Join(1, "Ada", 0xA);
+	s.Join(2, "Ben", 0xB);
+	s.Join(3, "Dora", 0xD);
+	s.Say(1, { { BREEZEHOME }, Protocol::HouseRule::kEveryone, {} });
+	s.Report(2, { Move(E::kTake, 1, 9) });  // let in: hers for good
+	s.Got(1), s.Got(2);
+	s.Say(1, { { BREEZEHOME }, Protocol::HouseRule::kOwner, {} });
+	REQUIRE(Session::Rights(s.Got(2)));
+	s.f.fake->Deliver(3, Protocol::Encode(Protocol::HostCommand{ Protocol::HostAction::kKick, ada }));
+	auto rights = Session::Rights(s.Got(2));
+	REQUIRE(rights);
+	CHECK(rights->closed.empty());
+	s.Report(2, { Move(E::kTake, 5, 1) });
+	CHECK(Session::Moves(s.Got(2), MT::kLootAnswer).empty());
+	REQUIRE(s.f.Join(4, Fixture::MakeHello("Ada", 0xA), 30s, false));
+	s.Say(4, { { BREEZEHOME }, Protocol::HouseRule::kOwner, {} });
+	s.f.fake->Deliver(4, Protocol::Encode(Protocol::LootAsk{ .ask = 1, .logId = 0, .from = 1 }));
+	const auto hers = Session::Moves(s.Got(4));
+	REQUIRE(hers.size() == 1);
+	CHECK(hers[0].count == 1);
+	rights = Session::Rights(s.Got(2));
+	REQUIRE(rights);
+	CHECK(rights->closed.size() == 1);
 }
 
 TEST("house session: an owner on a save of before they bought the house, and then on the later one, keeps what they had there")
@@ -905,7 +1041,7 @@ TEST("house session: an owner on a save of before they bought the house, and the
 	CHECK(moves[0].count == 1);
 }
 
-TEST("house session: a move that leaves out the house, or undoes what was never done, gets at no closed chest")
+TEST("house session: a move that leaves out the house, or undoes what was never done, changes nothing in the owner's copy")
 {
 	Server::Options options;
 	options.houseGrace = 0ms;
@@ -917,10 +1053,11 @@ TEST("house session: a move that leaves out the house, or undoes what was never 
 	s.Got(1), s.Got(2);
 	auto undo = Move(E::kPut, 5, 3);
 	undo.undo = true;
-	s.Report(2, { Move(E::kTake, 5, 1, 0), Move(E::kTake, 5, 2, HJERIM), undo });
+	s.Report(2, { undo, Move(E::kTake, 5, 1, 0), Move(E::kTake, 5, 2, HJERIM) });
 	const auto back = Session::Moves(s.Got(2), MT::kLootAnswer);
-	REQUIRE(back.size() == 3);
-	CHECK(std::ranges::all_of(back, [](const E& a_e) { return a_e.answer == E::kClosed; }));
+	REQUIRE(back.size() == 1);
+	CHECK(back[0].tag == 3);
+	CHECK(back[0].answer == E::kClosed);
 	CHECK(Session::Moves(s.Got(1)).empty());
 }
 
@@ -1017,6 +1154,79 @@ TEST("house news: nothing is said before the server's word, which brings back wh
 	CHECK(!ours.News(Protocol::HouseRule::kOwner, {}));
 	ours.Heard({});
 	CHECK(ours.News(Protocol::HouseRule::kOwner, {}));
+}
+
+TEST("house news: after a load the server knows whose the houses are once it was told those of the world loaded")
+{
+	Houses::Known known;
+	CHECK(!known.Told({}));
+	known.Heard({});
+	REQUIRE(known.News(Protocol::HouseRule::kSession, {}));
+	CHECK(known.Told({}));
+	CHECK(!known.Told({ BREEZEHOME, HJERIM }));  // read since, not said yet
+	REQUIRE(known.News(Protocol::HouseRule::kSession, { HJERIM, BREEZEHOME }));
+	CHECK(known.Told({ HJERIM, BREEZEHOME }));
+	known.Joined();
+	CHECK(!known.Told({ BREEZEHOME, HJERIM }));
+}
+
+TEST("house: a quest holds a container open while it runs, isn't completed, and names that very one")
+{
+	using HouseRules::HoldsOpen;
+	CHECK(HoldsOpen({ .running = true, .exact = true }));
+	CHECK(!HoldsOpen({ .exact = true }));
+	CHECK(!HoldsOpen({ .running = true, .completed = true, .exact = true }));
+	CHECK(!HoldsOpen({ .running = true }));  // found by type
+}
+
+TEST("house: a menu is shut as the right it was opened with goes, or the quest is done with the chest")
+{
+	using HouseRules::ShutsMenu;
+	CHECK(!ShutsMenu({}));
+	CHECK(ShutsMenu({ .closedNow = true }));
+	CHECK(ShutsMenu({ .closedNow = true, .heldNow = true }));
+	CHECK(!ShutsMenu({ .closedThen = true, .closedNow = true }));  // a script opened it
+	CHECK(!ShutsMenu({ .closedThen = true, .heldThen = true, .closedNow = true, .heldNow = true }));
+	CHECK(ShutsMenu({ .closedThen = true, .heldThen = true, .closedNow = true }));
+	CHECK(!ShutsMenu({ .closedThen = true, .heldThen = true }));  // let in since
+}
+
+TEST("house session: a container that a quest of one game needs is open in every game, until no game's does")
+{
+	Session s;
+	s.Join(1, "Ada", 0xA);
+	s.Join(2, "Ben", 0xB);
+	s.Join(3, "Cleo", 0xC);
+	s.Got(1), s.Got(2), s.Got(3);
+	const Protocol::HouseClaim owns{ { HJERIM }, Protocol::HouseRule::kOwner, {} };
+	const Protocol::HouseClaim needs{ {}, Protocol::HouseRule::kSession, {}, { HOUSE_CHEST } };
+	s.Say(1, owns);
+	auto rights = Session::Rights(s.Got(2));
+	REQUIRE(rights);
+	CHECK(rights->held.empty());
+	s.Say(2, needs);
+	for (const PeerId peer : { 1, 2, 3 }) {
+		rights = Session::Rights(s.Got(peer));
+		REQUIRE(rights);
+		CHECK((rights->held == std::vector<std::uint32_t>{ HOUSE_CHEST }));
+		CHECK(rights->closed.size() == (peer == 1 ? 0u : 1u));
+	}
+	s.Say(3, needs);
+	s.Say(2, {});  // done with it there
+	CHECK(!Session::Rights(s.Got(1)));
+	s.f.fake->Drop(3);
+	const auto packet = s.f.fake->WaitFor(1, Fixture::Type(MT::kHouseRights));
+	REQUIRE(packet);
+	CHECK(Protocol::DecodeHouseRights(*packet)->held.empty());
+	Houses::Known known;
+	known.Heard(*rights);
+	CHECK(known.Held(HOUSE_CHEST));
+	CHECK(!known.Held(HOUSE_CHEST + 1));
+	REQUIRE(known.News(Protocol::HouseRule::kSession, {}, {}));
+	const auto said = known.News(Protocol::HouseRule::kSession, {}, { HOUSE_CHEST });
+	REQUIRE(said);
+	CHECK((said->held == std::vector<std::uint32_t>{ HOUSE_CHEST }));
+	CHECK(known.Told({}));  // whose the houses are is all the asking for moves waits on
 }
 
 TEST("house news: whom our player lets in, by their own rule or the session's, and which houses the server has heard of")

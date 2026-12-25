@@ -1222,10 +1222,17 @@ namespace LootSync
 			if (scope == LootRules::Scope::kShared && at.told) {
 				const auto kind = a_event.pocket ? (a_event.take ? LootEntry::kPick : LootEntry::kPlant) : (a_event.take ? LootEntry::kTake : LootEntry::kPut);
 				for (const auto& share : stolenBook.Moved(a_event.holder, a_event.item, StolenAt(ref, item), (std::min)(a_event.count, Protocol::MAX_LOOT_COUNT), a_event.take, a_event.shown)) {
-					const LootEntry move{ .holderId = a_event.holder, .itemId = a_event.item, .count = share.count, .stolenFrom = share.stolenFrom, .house = at.house, .kind = kind };
-					Queue(move);
+					LootEntry move{ .holderId = a_event.holder, .itemId = a_event.item, .count = share.count, .stolenFrom = share.stolenFrom, .house = at.house, .kind = kind };
 					HouseChests::Reported(move);
 					reported += share.count;
+					if (a_event.take && at.house != 0) {
+						auto left = PlainBy(ref, item);
+						move.count -= HouseChests::TookOwn(ref, a_event.item, share.stolenFrom, share.count, left[share.stolenFrom]);
+						if (move.count == 0) {
+							continue;
+						}
+					}
+					Queue(move);
 					if (share.stolenFrom != 0) {
 						++counts.stolenSaid;
 						logs::info("Loot: {} of {:08X} our player {} {:08X} were stolen from {:08X}: said so", share.count, a_event.item, a_event.take ? "took from" : "put into",
@@ -1545,6 +1552,8 @@ namespace LootSync
 		return holder != 0 ? holder : OpenHolder();
 	}
 
+	bool Unread() { return HasQueued(); }
+
 	void Alone()
 	{
 		std::lock_guard guard{ stateLock };
@@ -1574,7 +1583,9 @@ namespace LootSync
 			if (!LocalPlayer::InWorld()) {
 				return;  // a loading screen, the main menu: the events wait in the queue, the ask waits, moves heard are held
 			}
-			if (const auto ask = ledger.AskDue()) {
+			// Not before the server knows whose the houses are in this world: until then it goes by the world before a load, and would send
+			// moves at a chest that is our player's own here.
+			if (const auto ask = Houses::Told() ? ledger.AskDue() : std::nullopt) {
 				packets.push_back(Protocol::Encode(*ask));
 				++counts.asks;
 				logs::info("Loot: asked the session for its moves from {} ({}; ask {})", ask->from, ask->logId == 0 ? "this world was in no session" : "this world's ledger",
@@ -1720,6 +1731,9 @@ namespace LootSync
 		// How many of a move's item its holder holds here now, when that can be known.
 		// CatchUp itself takes off our moves still out, when they are this log's: they aren't taken off as in doubt as well.
 		const bool same = ledger.Saved().logId == a_msg.logId;
+		if (ledger.Awaits(a_msg.ask) && LocalPlayer::InWorld()) {
+			(void)ReadQueued(Clock::now());  // what our player took out of a house's chest of their own is off the book first
+		}
 		const auto have = [same](const LootEntry& a_heard) -> std::optional<std::int64_t> {
 			const auto move = Localized(a_heard);
 			if ((a_heard.spawner != 0 && a_heard.spawner != ourId) || move.holderId == 0 || waiting.Has(move.holderId) || !LocalPlayer::InWorld()) {

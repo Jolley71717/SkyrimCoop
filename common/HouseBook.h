@@ -229,8 +229,8 @@ namespace Houses
 	};
 
 	// Which house a chest is in, as the games of the players who own the house say it. Each player's word is kept by itself, for
-	// as long as they are here and the house is theirs, and what they do at a house of their own is always there. What a game
-	// names of a house that isn't its player's counts for that move alone.
+	// as long as they are here and the house is theirs, and counts for their own copy alone: a move goes by the house it names,
+	// and where that is another than an owner says (or none), it isn't made in the copy of that owner, unless they let its maker in.
 	class Chests
 	{
 	public:
@@ -249,19 +249,25 @@ namespace Houses
 			}
 		}
 
-		// The house a move at a_chest is judged by. a_named: the one it names (0: none), which holds if a game said the same.
-		[[nodiscard]] std::uint32_t HouseOf(std::uint32_t a_chest, std::uint32_t a_named = 0) const
+		// Whether a game said that a_chest is in a_house.
+		[[nodiscard]] bool In(std::uint32_t a_chest, std::uint32_t a_house) const
 		{
-			std::uint32_t house = 0;
+			return std::ranges::any_of(said, [&](const auto& a_one) {
+				const auto it = a_one.second.find(a_chest);
+				return it != a_one.second.end() && it->second == a_house;
+			});
+		}
+
+		// The players who say that a_chest is in another house than a_named (0: none is named), each with theirs.
+		[[nodiscard]] std::vector<std::pair<Player, std::uint32_t>> Others(std::uint32_t a_chest, std::uint32_t a_named) const
+		{
+			std::vector<std::pair<Player, std::uint32_t>> out;
 			for (const auto& [player, theirs] : said) {
-				if (const auto it = theirs.find(a_chest); it != theirs.end()) {
-					if (it->second == a_named) {
-						return a_named;
-					}
-					house = house == 0 ? it->second : house;
+				if (const auto it = theirs.find(a_chest); it != theirs.end() && it->second != a_named) {
+					out.emplace_back(player, it->second);
 				}
 			}
-			return house != 0 ? house : a_named;
+			return out;
 		}
 
 		// a_house is no longer a_who's.
@@ -276,6 +282,42 @@ namespace Houses
 
 	private:
 		std::map<Player, std::map<std::uint32_t, std::uint32_t>> said;
+	};
+
+	// The containers in houses that a quest needs, as each game in the session says it of its own quests: one game's word is enough,
+	// since a click can take a thing out of a quest's hands in one game alone.
+	class Held
+	{
+	public:
+		using Player = Book::Player;
+
+		// All of a_who's. Whether that changes what is held at all.
+		bool Say(Player a_who, const std::vector<std::uint32_t>& a_chests)
+		{
+			const auto was = All();
+			std::set<std::uint32_t> now{ a_chests.begin(), a_chests.end() };
+			now.erase(0);
+			if (now.empty()) {
+				held.erase(a_who);
+			} else {
+				held[a_who] = std::move(now);
+			}
+			return All() != was;
+		}
+		bool Left(Player a_who) { return Say(a_who, {}); }
+
+		[[nodiscard]] std::vector<std::uint32_t> All() const
+		{
+			std::set<std::uint32_t> out;
+			for (const auto& [player, theirs] : held) {
+				out.insert(theirs.begin(), theirs.end());
+			}
+			return { out.begin(), out.end() };
+		}
+		void Clear() { held.clear(); }
+
+	private:
+		std::map<Player, std::set<std::uint32_t>> held;
 	};
 
 	// What was done at a house's chests before its owner said it is theirs, by those the owner doesn't let in, move by move in

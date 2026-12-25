@@ -1,8 +1,10 @@
 #include "game/Houses.h"
 
+#include "FormIds.h"
 #include "game/HouseNews.h"
 #include "game/HouseRules.h"
 #include "game/LocalPlayer.h"
+#include "game/QuestFlags.h"
 #include "game/QuestSync.h"
 
 #include <array>
@@ -64,6 +66,7 @@ namespace Houses
 		std::set<RE::FormID>  mine;
 		bool                  mineRead = false;  // of this world
 		HouseRules::Owned     owned;             // what mine is made of
+		std::set<RE::FormID>  held;              // the containers in houses that our game's quests need
 		Clock::time_point     nextRead{};
 
 		struct Forms
@@ -205,6 +208,44 @@ namespace Houses
 			owned.Read(place++, ReadCreations(), a_now);
 		}
 
+		// The containers in anybody's houses that a quest of our game needs (HouseRules::HoldsOpen). An alias a script fills is seen as
+		// any other, in the game that filled it. Main thread, in the world.
+		std::set<RE::FormID> ReadHeld()
+		{
+			std::set<RE::FormID> out;
+			const auto           data = RE::TESDataHandler::GetSingleton();
+			if (!data) {
+				return out;
+			}
+			for (const auto quest : data->GetFormArray<RE::TESQuest>()) {
+				if (!quest || !QuestFlags::Runs(*quest) || quest->IsCompleted()) {
+					continue;
+				}
+				std::vector<RE::ObjectRefHandle> handles;
+				{
+					RE::BSReadLockGuard guard{ quest->aliasAccessLock };
+					for (const auto alias : quest->aliases) {
+						using Fill = RE::BGSBaseAlias::FILL_TYPE;
+						if (!alias || alias->GetVMTypeID() != RE::BGSRefAlias::VMTYPEID ||
+							!HouseRules::HoldsOpen({ .running = true, .exact = alias->fillType == Fill::kForced || alias->fillType == Fill::kUniqueActor })) {
+							continue;
+						}
+						if (const auto it = quest->refAliasMap.find(alias->aliasID); it != quest->refAliasMap.end()) {
+							handles.push_back(it->second);
+						}
+					}
+				}
+				for (const auto& handle : handles) {
+					const auto ref = handle.get();
+					const auto base = ref ? ref->GetBaseObject() : nullptr;
+					if (base && base->Is(RE::FormType::Container) && !FormIds::IsRuntime(ref->GetFormID()) && Of(ref.get()) != 0 && out.size() < Protocol::MAX_HOUSE_HELD) {
+						out.insert(ref->GetFormID());
+					}
+				}
+			}
+			return out;
+		}
+
 		std::string Hex(const auto& a_ids)
 		{
 			std::string out;
@@ -221,8 +262,8 @@ namespace Houses
 			for (const auto& one : rights.closed) {
 				closed.push_back(one.house);
 			}
-			return std::format("mine={} closed={} rule={} session={} chosen={}", mineRead ? Hex(mine) : "unread", Hex(closed), static_cast<unsigned>(rights.rule),
-				static_cast<unsigned>(rights.session), rights.chosen.size());
+			return std::format("mine={} closed={} rule={} session={} chosen={} held={} heldByAny={}", mineRead ? Hex(mine) : "unread", Hex(closed), static_cast<unsigned>(rights.rule),
+				static_cast<unsigned>(rights.session), rights.chosen.size(), Hex(held), Hex(rights.held));
 		}
 	}
 
@@ -246,7 +287,12 @@ namespace Houses
 		}
 		Read(now);
 		auto            read = owned.All(now);
+		auto            needed = ReadHeld();
 		std::lock_guard guard{ lock };
+		if (needed != held) {
+			held = std::move(needed);
+			logs::info("Houses: a quest of ours needs these containers in houses: {}", Hex(held));
+		}
 		nextRead = now + (read ? READ_EVERY : std::chrono::seconds(1));
 		if (read && (!mineRead || *read != mine)) {
 			mine = std::move(*read);
@@ -277,6 +323,18 @@ namespace Houses
 		return known.Said(a_house);
 	}
 
+	bool Told()
+	{
+		std::lock_guard guard{ lock };
+		return mineRead && known.Told({ mine.begin(), mine.end() });
+	}
+
+	bool Held(std::uint32_t a_chest)
+	{
+		std::lock_guard guard{ lock };
+		return held.contains(a_chest) || known.Held(a_chest);
+	}
+
 	std::optional<std::string> ClosedBy(std::uint32_t a_house)
 	{
 		std::lock_guard guard{ lock };
@@ -299,7 +357,7 @@ namespace Houses
 	{
 		std::lock_guard guard{ lock };
 		// "None" would open our houses to everyone: said only when the game has told us so.
-		return mineRead ? known.News(a_rule, { mine.begin(), mine.end() }) : std::nullopt;
+		return mineRead ? known.News(a_rule, { mine.begin(), mine.end() }, { held.begin(), held.end() }) : std::nullopt;
 	}
 
 	void Joined()
@@ -312,6 +370,7 @@ namespace Houses
 	{
 		std::lock_guard guard{ lock };
 		mine.clear();
+		held.clear();
 		mineRead = false;
 		owned.Clear();
 		nextRead = {};

@@ -272,7 +272,7 @@ namespace Protocol
 	//    its player owns and whom they let in (kHouses) and which chests are in them (kHouseChests), the server tells each game which are closed to its player
 	//    (kHouseRights), and the host changes the session's default as it plays (kHouseDefault). A move of loot says the house
 	//    its chest is in, and whether it undoes one of before a load (LootEntry::house, undo); one at a chest closed to its
-	//    player is not taken (kClosed).
+	//    player is not taken (kClosed). A container there that a quest of any game needs is open to everybody (HouseClaim::held, HouseRights::held).
 	inline constexpr std::uint16_t VERSION = 51;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -855,6 +855,8 @@ namespace Protocol
 	inline constexpr std::size_t  MAX_HOUSES = 32;          // one player's
 	inline constexpr std::size_t  MAX_HOUSE_CHOSEN = 64;
 	inline constexpr std::size_t  MAX_HOUSES_CLOSED = 256;  // said to one player
+	inline constexpr std::size_t  MAX_HOUSE_HELD = 64;      // one game's
+	inline constexpr std::size_t  MAX_HOUSES_HELD = 256;    // all games', said to one player
 
 	// kHouses: all of it each time. The chosen are player IDs of the session, one who left too.
 	struct HouseClaim
@@ -862,6 +864,7 @@ namespace Protocol
 		std::vector<std::uint32_t> houses;
 		HouseRule                  rule = HouseRule::kSession;
 		std::vector<std::uint32_t> chosen;
+		std::vector<std::uint32_t> held;  // the containers in anybody's houses that a quest of this game needs (HouseRules::HoldsOpen)
 
 		bool operator==(const HouseClaim&) const = default;
 	};
@@ -890,6 +893,7 @@ namespace Protocol
 		HouseRule                  rule = HouseRule::kSession;      // the reader's own
 		std::vector<std::uint32_t> chosen;
 		std::vector<Closed>        closed;
+		std::vector<std::uint32_t> held;  // the containers there that a quest of any game needs: open to everybody (HouseClaim::held)
 
 		bool operator==(const HouseRights&) const = default;
 	};
@@ -3902,6 +3906,7 @@ namespace Protocol
 		w.U8(static_cast<std::uint8_t>(a_msg.rule));
 		detail::WriteIds(w, a_msg.houses, MAX_HOUSES);
 		detail::WriteIds(w, a_msg.chosen, MAX_HOUSE_CHOSEN);
+		detail::WriteIds(w, a_msg.held, MAX_HOUSE_HELD);
 		return w.Data();
 	}
 
@@ -3911,7 +3916,8 @@ namespace Protocol
 		r.U8();
 		const auto rule = r.U8();
 		HouseClaim msg;
-		if (rule >= HOUSE_RULES || !detail::ReadIds(r, msg.houses, MAX_HOUSES) || !detail::ReadIds(r, msg.chosen, MAX_HOUSE_CHOSEN) || !r.AtEnd()) {
+		if (rule >= HOUSE_RULES || !detail::ReadIds(r, msg.houses, MAX_HOUSES) || !detail::ReadIds(r, msg.chosen, MAX_HOUSE_CHOSEN) ||
+			!detail::ReadIds(r, msg.held, MAX_HOUSE_HELD) || !r.AtEnd()) {
 			return std::nullopt;
 		}
 		msg.rule = static_cast<HouseRule>(rule);
@@ -3938,7 +3944,7 @@ namespace Protocol
 		return msg;
 	}
 
-	// kHouseRights: the session's rule, the reader's, their chosen, then a count and each closed house with its owner's name.
+	// kHouseRights: the session's rule, the reader's, their chosen, then a count and each closed house with its owner's name, and the containers held.
 	inline std::vector<std::uint8_t> Encode(const HouseRights& a_msg)
 	{
 		Writer w{ MessageType::kHouseRights };
@@ -3951,6 +3957,7 @@ namespace Protocol
 			w.U32(a_msg.closed[i].house);
 			w.Str(a_msg.closed[i].owner, MAX_NAME_LENGTH);
 		}
+		detail::WriteIds(w, a_msg.held, MAX_HOUSES_HELD);
 		return w.Data();
 	}
 
@@ -3976,7 +3983,7 @@ namespace Protocol
 			closed.owner = r.Str(MAX_NAME_LENGTH);
 			msg.closed.push_back(std::move(closed));
 		}
-		if (!r.AtEnd()) {
+		if (!r.Ok() || !detail::ReadIds(r, msg.held, MAX_HOUSES_HELD) || !r.AtEnd()) {
 			return std::nullopt;
 		}
 		return msg;

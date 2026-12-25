@@ -32,6 +32,9 @@ namespace Houses
 			return a_house == 0 || it == rights.closed.end() ? std::nullopt : std::optional{ it->owner };
 		}
 
+		// Whether a quest of any game needs a_chest: open to everybody, whoever's the house is.
+		[[nodiscard]] bool Held(std::uint32_t a_chest) const { return std::ranges::find(rights.held, a_chest) != rights.held.end(); }
+
 		// Whether our player lets a_player at their own chests, as the server last had it.
 		[[nodiscard]] bool LetsIn(std::uint32_t a_player) const
 		{
@@ -41,6 +44,13 @@ namespace Houses
 
 		// The server has heard that a_house is ours.
 		[[nodiscard]] bool Said(std::uint32_t a_house) const { return said && std::ranges::find(said->houses, a_house) != said->houses.end(); }
+
+		// The server's last word from us is that a_houses are all of ours: what it sends of the moves at them is judged by that.
+		[[nodiscard]] bool Told(std::vector<std::uint32_t> a_houses) const
+		{
+			std::ranges::sort(a_houses);
+			return said && said->houses == a_houses;
+		}
 
 		void Choose(std::uint32_t a_player, bool a_in)
 		{
@@ -54,13 +64,14 @@ namespace Houses
 		[[nodiscard]] bool Chosen(std::uint32_t a_player) const { return chosen.contains(a_player); }
 
 		// Nothing before the server's first word: it brings back whom we chose.
-		[[nodiscard]] std::optional<Protocol::HouseClaim> News(Protocol::HouseRule a_rule, std::vector<std::uint32_t> a_houses)
+		[[nodiscard]] std::optional<Protocol::HouseClaim> News(Protocol::HouseRule a_rule, std::vector<std::uint32_t> a_houses, std::vector<std::uint32_t> a_held = {})
 		{
 			if (!heard) {
 				return std::nullopt;
 			}
 			std::ranges::sort(a_houses);
-			Protocol::HouseClaim now{ std::move(a_houses), a_rule, { chosen.begin(), chosen.end() } };
+			std::ranges::sort(a_held);
+			Protocol::HouseClaim now{ std::move(a_houses), a_rule, { chosen.begin(), chosen.end() }, std::move(a_held) };
 			if (now == said) {
 				return std::nullopt;
 			}

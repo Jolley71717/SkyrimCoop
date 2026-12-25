@@ -129,6 +129,9 @@ namespace FormTranslate
 		case MT::kLoot:
 		case MT::kRemoteLoot:
 		case MT::kLootAnswer:
+		case MT::kHouses:
+		case MT::kHouseChests:
+		case MT::kHouseRights:
 		case MT::kReportDrop:
 		case MT::kDropPlaced:
 		case MT::kDropList:
@@ -1496,7 +1499,10 @@ namespace FormTranslate
 		// Houses: one of a plugin the other side lacks is nowhere there.
 		case MT::kHouses:
 			detail::Apply<Protocol::HouseClaim>(a_packet, ctx, Protocol::DecodeHouseClaim,
-				[&](Protocol::HouseClaim& a_msg) { ctx.Entries(a_msg.houses, [&](std::uint32_t& a_id) { return ctx.Key(a_id); }); });
+				[&](Protocol::HouseClaim& a_msg) {
+					ctx.Entries(a_msg.houses, [&](std::uint32_t& a_id) { return ctx.Key(a_id); });
+					ctx.Entries(a_msg.held, [&](std::uint32_t& a_id) { return ctx.Key(a_id); });
+				});
 			break;
 		case MT::kHouseChests:
 			detail::Apply<Protocol::HouseChestList>(a_packet, ctx, Protocol::DecodeHouseChestList, [&](Protocol::HouseChestList& a_msg) {
@@ -1508,7 +1514,10 @@ namespace FormTranslate
 			break;
 		case MT::kHouseRights:
 			detail::Apply<Protocol::HouseRights>(a_packet, ctx, Protocol::DecodeHouseRights,
-				[&](Protocol::HouseRights& a_msg) { ctx.Entries(a_msg.closed, [&](Protocol::HouseRights::Closed& a_one) { return ctx.Key(a_one.house); }); });
+				[&](Protocol::HouseRights& a_msg) {
+					ctx.Entries(a_msg.closed, [&](Protocol::HouseRights::Closed& a_one) { return ctx.Key(a_one.house); });
+					ctx.Entries(a_msg.held, [&](std::uint32_t& a_id) { return ctx.Key(a_id); });
+				});
 			break;
 		// Bring my friends: an asker's place the reader lacks reads nowhere (both 0), which the friend refuses.
 		case MT::kBring:
