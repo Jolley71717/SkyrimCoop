@@ -265,7 +265,7 @@ TEST("host rules: they come back as they went, and nothing out of range is read"
 	CHECK(!Protocol::DecodeRules(Protocol::Encode(Protocol::Rules{ .downSeconds = 601 })));
 	CHECK(!Protocol::DecodeRules(Protocol::Encode(Protocol::Rules{ .difficulty = 6 })));
 	auto packet = Protocol::Encode(rules);
-	packet[1] = 4;
+	packet[1] = 8;
 	CHECK(!Protocol::DecodeRules(packet));
 	packet.pop_back();
 	CHECK(!Protocol::DecodeRules(packet));

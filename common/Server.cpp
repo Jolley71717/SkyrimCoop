@@ -4,6 +4,7 @@
 
 #include "DropStore.h"
 #include "DuelBook.h"
+#include "GroupBook.h"
 #include "EnetTransport.h"
 #include "FormIds.h"
 #include "GuessPace.h"
@@ -368,6 +369,7 @@ namespace
 		// pass a burst of 8, then 2 a second (a change now and then, a wait's seconds every 5 s); helps asked a burst of 4,
 		// then 1 a second (one per downed friend every 3 s). Past either, dropped (the next says it again), said once.
 		std::optional<Protocol::Downed> downed;
+		Clock::time_point               downedAt{};    // when its game last said so
 		TokenBucket                     downBudget{ 8.0, 2.0 };
 		TokenBucket                     helpBudget{ 4.0, 1.0 };
 		bool                            toldDownsDropped = false;
@@ -503,6 +505,7 @@ void Server::Run()
 	BanList                                          bans;
 	Protocol::Rules                                  rules;  // the host's (kRules); the defaults without one
 	DuelBook                                         duels;  // who asked whom, and who fights
+	GroupBook                                        groupDown;  // whether anybody is left to help
 	// Whether the host is asked before a player is let in (kJoinRule); never on a dedicated server, which has none.
 	bool askToJoin = options.askToJoin && options.hostIdentity != 0;
 	using Known = JoinBook::Known;
@@ -974,6 +977,7 @@ void Server::Run()
 		objects.Leave(a_peer.playerId);
 		bodies.Leave(a_peer.playerId);
 		partFollowers(a_key, a_peer, a_goodbye);
+		groupDown.Up(a_peer.playerId);
 		rests.Left(a_peer.playerId, Clock::now());  // their yes is not waited for any more, and their own ask ends
 		updateLevel(a_peer.playerId);
 	};
@@ -1018,6 +1022,34 @@ void Server::Run()
 			}
 		}
 		return longest ? longest->playerId : 0;
+	};
+
+	// Everybody down, and nobody left to help (common/GroupBook.h): each one's own game is told where they start again.
+	const auto startGroupAgain = [&](Clock::time_point a_now) {
+		if (!rules.groupUp || std::ranges::none_of(peers, [](const auto& a_entry) { return a_entry.second.downed.has_value(); })) {
+			return;
+		}
+		std::vector<GroupBook::Seen> seen;
+		for (const auto& [key, peer] : peers) {
+			if (!peer.joined || peer.apart) {
+				continue;  // not of this world: no help from there
+			}
+			constexpr auto  AWAY = Protocol::kStatusTravelling | Protocol::kStatusInMenu;
+			GroupBook::Seen one{ .player = peer.playerId, .inWorld = peer.status.has_value() };
+			one.waiting = peer.downed && peer.downed->state == 1;
+			one.away = !peer.downed && (!peer.status || (peer.status->flags & AWAY) != 0);
+			one.dead = !peer.downed && peer.status && peer.status->health == 0 && (peer.status->flags & Protocol::kStatusTravelling) == 0;
+			if (one.waiting) {
+				one.left = std::chrono::seconds{ peer.downed->secondsLeft } - std::chrono::duration_cast<std::chrono::seconds>(a_now - peer.downedAt);
+			}
+			seen.push_back(one);
+		}
+		for (const auto& start : groupDown.Tick(seen, a_now)) {
+			if (const auto key = peerOf(start.player)) {
+				log(std::format("server: everybody is down: player {} starts again {}", start.player, start.word.spot ? "at a safe spot" : "where they lie"));
+				send(*key, Protocol::Encode(start.word), true);
+			}
+		}
 	};
 
 	// What the rest book has to say: to one player, or to everyone (the asker too). An ask's turns are in the log by number.
@@ -1632,6 +1664,7 @@ void Server::Run()
 			newWorld();            // ... and everything kept of the old one was numbered by it
 			rules = {};            // ... and its host's rules
 			duels.Clear();
+			groupDown.Clear();
 		} else if (otherOrder) {
 			// Not their name, and no player number yet: where they come from (masked) says which joiner it was.
 			log(std::format("server: {} has another load order ({}); its form IDs are translated by plugin name", transports[a_key.first]->Describe(a_key.second),
@@ -3935,6 +3968,9 @@ void Server::Run()
 			if (auto msg = Protocol::DecodeDowned(a_data)) {
 				msg->player = a_peer.playerId;
 				const bool up = msg->state == static_cast<std::uint8_t>(0);
+				if (msg->state != 1) {
+					groupDown.Up(a_peer.playerId);  // whatever becomes of the word below
+				}
 				if (up && !a_peer.downed) {
 					break;
 				}
@@ -3947,6 +3983,7 @@ void Server::Run()
 				}
 				const bool was = a_peer.downed.has_value();
 				a_peer.downed = up ? std::nullopt : std::optional{ *msg };
+				a_peer.downedAt = Clock::now();
 				if (was != a_peer.downed.has_value()) {
 					log(std::format("server: player {} is {}", a_peer.playerId, up ? "up again" : msg->state == 1 ? "down, waiting for help" : "down, getting up"));
 				}
@@ -3955,6 +3992,14 @@ void Server::Run()
 				if (!up) {
 					tellDuels(duels.Down(a_peer.playerId));
 				}
+			}
+			break;
+		case MT::kGroupDown:
+			// Where a downed player lies and the safe spot their game knows: for the book, which counts it while they wait for
+			// help. With no budget: it is one entry written over and passed on to nobody, and one dropped would be the newest,
+			// the one that counts (several may come at once after a stall).
+			if (const auto msg = Protocol::DecodeGroupDown(a_data); msg && msg->kind == Protocol::GroupDown::kOffer) {
+				groupDown.Offer(a_peer.playerId, *msg);
 			}
 			break;
 		case MT::kHelpUp:
@@ -4188,7 +4233,7 @@ void Server::Run()
 				}
 			} else if (const auto said = Protocol::DecodeRules(a_data); said && *said != rules) {
 				rules = *said;
-				log(std::format("server: the host's rules: friendly fire {}, duels {}, {} s to be helped up, difficulty {}", rules.friendlyFire ? "on" : "off", rules.duels ? "allowed" : "off", rules.downSeconds,
+				log(std::format("server: the host's rules: friendly fire {}, duels {}, {} s to be helped up, a new start with everybody down {}, difficulty {}", rules.friendlyFire ? "on" : "off", rules.duels ? "allowed" : "off", rules.downSeconds, rules.groupUp ? "on" : "off",
 					rules.difficulty == Protocol::Rules::OWN_DIFFICULTY ? std::string{ "each player's own" } : std::to_string(rules.difficulty)));
 				broadcast(Protocol::Encode(rules), true, nullptr);
 				if (!rules.duels) {
@@ -4333,6 +4378,7 @@ void Server::Run()
 		rests.Tick(clockOwner(), now);
 		sendRests(now);
 		tellDuels(duels.Tick(Clock::now()));
+		startGroupAgain(now);
 		// The rides and sits of NPCs let go of that nobody said anew (RideBook.h).
 		sendRides(nullptr, nullptr, rides.Overdue(now, options.rideWait), false);
 		sendSits(nullptr, nullptr, sits.Overdue(now, options.rideWait), false);

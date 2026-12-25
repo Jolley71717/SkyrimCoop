@@ -191,6 +191,8 @@ set.duels = Duelle
 set.duels.what = Zwei Spieler können sich im Menü unter Spieler auf ein Duell einigen. Nur diese beiden können einander verletzen. Der Host entscheidet für alle.
 set.downtime = Zeit für Hilfe
 set.downtime.what = Wie viele Sekunden ein Spieler am Boden auf Hilfe wartet, bevor er stirbt. Der Host entscheidet für alle.
+set.grouprestart = Neuanfang, wenn alle am Boden sind
+set.grouprestart.what = Liegen alle Spieler am Boden, stirbt niemand. Ihr fangt gemeinsam am letzten sicheren Ort neu an. Der Host entscheidet für alle.
 set.difficulty = Schwierigkeitsgrad
 set.difficulty.what = Ein Schwierigkeitsgrad für alle, solange du hostest, oder für jeden der eigene. Danach gilt wieder deine Einstellung.
 set.showpings = Hinweise von Freunden zeigen
@@ -278,6 +280,8 @@ crime.jailed = {player} sitzt im Gefängnis ({place}).
 
 down.you = Du bist am Boden. Ein Freund, der bei dir bleibt, kann dir aufhelfen. Du hast {n} Sekunden.
 down.duel = Du bist am Boden. Du stehst gleich von selbst wieder auf.
+down.group = Alle sind am Boden. Ihr fangt gemeinsam am letzten sicheren Ort neu an.
+down.group_here = Alle sind am Boden. Du stehst dort wieder auf, wo du gefallen bist.
 down.left = Noch {n} Sekunden, bis dir ein Freund aufhelfen muss.
 down.friend = {player} ist am Boden. Bleib bei ihm, um ihm aufzuhelfen.
 down.helping = Du hilfst {player} auf ...

@@ -67,6 +67,7 @@ namespace Settings
 		bool          friendlyFire = false;
 		bool          duels = false;
 		std::uint32_t downSeconds = 45;
+		bool          groupUp = true;
 		std::string   difficulty = "own";
 		// The shapes a player gave body and clothes with a tool like BodySlide (src/game/WornShapes.h): ours sent to friends who
 		// have the same meshes, theirs shown. Off: neither.
@@ -239,6 +240,9 @@ namespace Settings
 		if (const auto duels = IniFile::GetValue(a_text, "bDuels")) {
 			values.duels = detail::ParseBool(*duels, values.duels);
 		}
+		if (const auto group = IniFile::GetValue(a_text, "bGroupRestart")) {
+			values.groupUp = detail::ParseBool(*group, values.groupUp);
+		}
 		if (const auto down = IniFile::GetValue(a_text, "iDownSeconds")) {
 			std::uint32_t number = 0;
 			if (detail::ParseNumber(*down, number) && number >= Protocol::Rules::MIN_DOWN && number <= Protocol::Rules::MAX_DOWN) {
@@ -379,6 +383,7 @@ namespace Settings
 		return { .friendlyFire = a_values.friendlyFire,
 			.duels = a_values.duels,
 			.downSeconds = static_cast<std::uint16_t>(a_values.downSeconds),
+			.groupUp = a_values.groupUp,
 			.difficulty = at == DIFFICULTIES.end() ? Protocol::Rules::OWN_DIFFICULTY : static_cast<std::uint8_t>(at - DIFFICULTIES.begin()) };
 	}
 

@@ -1,6 +1,7 @@
 #include "game/PlayerActions.h"
 
 #include "DevLine.h"
+#include "game/Downed.h"
 #include "game/Furniture.h"
 #include "game/Pairs.h"
 #include "game/Reactions.h"
@@ -73,7 +74,7 @@ namespace PlayerActions
 			// Nor a paired animation's (a kill move): its beginning is said as a pair, and every game plays the whole pair on
 			// the actors that show both (Pairs.h).
 			Pairs::Noted(player, name);
-			if (Pairs::EventsStay(player) || Knocks::EventsStay(player)) {
+			if (Pairs::EventsStay(player) || Knocks::EventsStay(player) || Downed::EventsStay()) {
 				return taken;
 			}
 			std::scoped_lock l{ lock };

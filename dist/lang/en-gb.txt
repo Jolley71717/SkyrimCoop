@@ -191,6 +191,8 @@ set.duels = Duels
 set.duels.what = Two players can agree to a duel, in the menu under Players. Only those two can hurt each other. The host decides for everyone.
 set.downtime = Time to be helped up
 set.downtime.what = How many seconds a downed player waits for help before dying. The host decides for everyone.
+set.grouprestart = New start when everyone is down
+set.grouprestart.what = With every player down, nobody dies. You all start again together at the last safe spot. The host decides for everyone.
 set.difficulty = Difficulty
 set.difficulty.what = One difficulty for everyone while you host, or each player's own. Your own setting comes back after the session.
 set.showpings = Show friends' pings
@@ -278,6 +280,8 @@ crime.jailed = {player} is in jail in {place}.
 
 down.you = You are down. A friend who stays by your side can help you up. You have {n} seconds.
 down.duel = You are down. You get up by yourself in a moment.
+down.group = Everyone is down. You start again together at the last safe spot.
+down.group_here = Everyone is down. You get up again where you fell.
 down.left = {n} seconds left for a friend to help you up.
 down.friend = {player} is down. Stay by their side to help them up.
 down.helping = Helping {player} up...

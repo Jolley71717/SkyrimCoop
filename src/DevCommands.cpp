@@ -38,6 +38,7 @@
 #include "game/Conversations.h"
 #include "game/LootSync.h"
 #include "game/MapShare.h"
+#include "game/MetBody.h"
 #include "game/Bring.h"
 #include "game/GoTo.h"
 #include "game/TextureRelease.h"
@@ -424,12 +425,17 @@ namespace DevCommands
 				pick.rayInput.from = RE::hkVector4{ ray.from.x * scale, ray.from.y * scale, ray.from.z * scale, 0.0f };
 				pick.rayInput.to = RE::hkVector4{ ray.to.x * scale, ray.to.y * scale, ray.to.z * scale, 0.0f };
 				pick.rayInput.filterInfo.SetCollisionLayer(RE::COL_LAYER::kCharController);
-				world->PickObject(pick);
-				if (pick.pickFailed) {
-					return "error: the engine turned a pick away (too many this frame)";
-				}
-				if (!pick.rayOutput.HasHit()) {
-					continue;
+				MetBody::Owner owner;
+				{
+					RE::BSReadLockGuard guard{ world->worldLock };  // a pick within it gets in (SafeSpots' Ray)
+					world->PickObject(pick);
+					if (pick.pickFailed) {
+						return "error: the engine turned a pick away (too many this frame)";
+					}
+					if (!pick.rayOutput.HasHit()) {
+						continue;
+					}
+					owner = MetBody::OwnerOf(*pick.rayOutput.rootCollidable);
 				}
 				float along = 0.0f;
 				for (std::size_t i = 1; i <= ray.leg; ++i) {
@@ -438,7 +444,7 @@ namespace DevCommands
 				const float share = pick.rayOutput.hitFraction;
 				const auto  at = RE::NiPoint3{ ray.from.x + (ray.to.x - ray.from.x) * share, ray.from.y + (ray.to.y - ray.from.y) * share,
                     ray.from.z + (ray.to.z - ray.from.z) * share };
-				const auto  ref = RE::TESHavokUtilities::FindCollidableRef(*pick.rayOutput.rootCollidable);
+				const auto  ref = MetBody::RefOf(owner);
 				const auto  base = ref ? ref->GetBaseObject() : nullptr;
 				return std::format("clear=0 along={:.0f} at={:.0f},{:.0f},{:.0f} over={:.0f} actor={} ref={} base={}", along, at.x, at.y, at.z, at.z - a_points[ray.leg].z,
 					ref && ref->As<RE::Actor>() ? 1 : 0, ref ? std::format("{:08X}", ref->GetFormID()) : "none", base ? std::format("{:08X}", base->GetFormID()) : "none");
@@ -481,14 +487,19 @@ namespace DevCommands
 				pick.rayInput.from = RE::hkVector4{ ray.from.x * scale, ray.from.y * scale, ray.from.z * scale, 0.0f };
 				pick.rayInput.to = RE::hkVector4{ ray.to.x * scale, ray.to.y * scale, ray.to.z * scale, 0.0f };
 				pick.rayInput.filterInfo.SetCollisionLayer(RE::COL_LAYER::kCharController);
-				world->PickObject(pick);
-				if (pick.pickFailed) {
-					return "error: the engine turned a pick away (too many this frame)";
+				MetBody::Owner owner;
+				{
+					RE::BSReadLockGuard guard{ world->worldLock };  // a pick within it gets in (SafeSpots' Ray)
+					world->PickObject(pick);
+					if (pick.pickFailed) {
+						return "error: the engine turned a pick away (too many this frame)";
+					}
+					if (!pick.rayOutput.HasHit()) {
+						continue;
+					}
+					owner = MetBody::OwnerOf(*pick.rayOutput.rootCollidable);
 				}
-				if (!pick.rayOutput.HasHit()) {
-					continue;
-				}
-				const auto  ref = RE::TESHavokUtilities::FindCollidableRef(*pick.rayOutput.rootCollidable);
+				const auto  ref = MetBody::RefOf(owner);
 				const auto  base = ref ? ref->GetBaseObject() : nullptr;
 				const Met   one{ pick.rayOutput.hitFraction * GroundRules::AROUND, ray.from.z - at[2], ray.leg, ref && ref->As<RE::Actor>(), base ? base->GetFormID() : 0 };
 				const auto [it, fresh] = met.try_emplace(ref ? ref->GetFormID() : 0, one);

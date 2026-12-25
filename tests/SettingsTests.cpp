@@ -123,6 +123,7 @@ TEST("settings: the host's rules, as the ini names them and as they are sent")
 	CHECK(notes.empty());
 	CHECK((Settings::RulesOf(values) == Protocol::Rules{ .friendlyFire = true, .duels = true, .downSeconds = 90, .difficulty = 5 }));
 	CHECK(Settings::RulesOf(Settings::Parse("sDifficulty = novice")).difficulty == 0);
+	CHECK(!Settings::RulesOf(Settings::Parse("bGroupRestart = false")).groupUp);
 	const auto wrong = Settings::Parse("iDownSeconds = 5\nsDifficulty = survival\n", &notes);
 	CHECK(notes.size() == 2u);
 	CHECK((Settings::RulesOf(wrong) == Protocol::Rules{}));

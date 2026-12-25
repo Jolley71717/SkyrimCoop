@@ -23,6 +23,7 @@ namespace HostRules
 	// Any thread.
 	[[nodiscard]] bool FriendlyFire();
 	[[nodiscard]] bool Duels();
+	[[nodiscard]] bool GroupUp();
 	[[nodiscard]] std::chrono::seconds DownFor();
 
 	// Developer channel `rules`.
