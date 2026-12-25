@@ -49,6 +49,9 @@ namespace Downed
 
 	// Our player is down, or getting up.
 	[[nodiscard]] bool OursIsDown();
+	// The graph event our player's graph takes now is our own get-up of a thrown body: not sent to the others, whose games got
+	// their stand-in up when the knock ended (Knocks). On the thread that asks.
+	[[nodiscard]] bool EventsStay();
 
 	// Developer channel `downed`: ours (phase, flag, life state, seconds left, counts) and each friend's (said, kneel,
 	// help). For the rig.

@@ -988,6 +988,50 @@ TEST("downed: a body whose knock was ended for the move is told to get up once, 
 	CHECK(!other.Frame(standing, t + 100ms).bodyUp);
 }
 
+TEST("downed: with a knock on as they come up the engine gets the body up, and ours is never asked for after it")
+{
+	// Paralysed for longer than the move is waited for: the engine would not end the knock.
+	auto t = Clock::time_point{ 1000s };
+	auto self = Fallen(t);
+	REQUIRE(self.StartAgain(1, true, t));
+	auto facts = DownFacts();
+	facts.bodyLies = facts.knocked = true;
+	facts.landed = false;
+	bool health = false;
+	for (int i = 0; i < 200 && !health; ++i) {
+		const auto step = self.Frame(facts, t += 100ms);
+		CHECK(!step.bodyUp);
+		health = step.health;
+	}
+	REQUIRE(health);
+	facts.down = false;
+	const auto up = self.Frame(facts, t += 100ms);
+	CHECK(up.gotUp);
+	CHECK(!up.bodyUp);
+	for (int i = 0; i < 100; ++i) {
+		facts.knocked = i < 50;  // over by the engine's own get-up
+		CHECK(!self.Frame(facts, t += 100ms).bodyUp);
+	}
+
+	// Thrown a second time right before the up.
+	auto again = Fallen(t);
+	REQUIRE(again.StartAgain(1, true, t));
+	facts = DownFacts();
+	facts.bodyLies = true;
+	health = false;
+	for (int i = 0; i < 10 && !health; ++i) {
+		health = again.Frame(facts, t += 100ms).health;
+	}
+	REQUIRE(health);
+	facts.down = false;
+	facts.knocked = true;
+	const auto thrown = again.Frame(facts, t += 100ms);
+	CHECK(thrown.gotUp);
+	CHECK(!thrown.bodyUp);
+	facts.knocked = false;
+	CHECK(!again.Frame(facts, t += 100ms).bodyUp);
+}
+
 TEST("downed: one who is in another place by then is not moved again: up where they are, at once")
 {
 	auto t = Clock::time_point{ 1000s };

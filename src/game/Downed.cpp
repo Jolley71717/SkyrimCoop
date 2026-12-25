@@ -60,6 +60,7 @@ namespace Downed
 		std::optional<Goal>                      goal;
 		bool                                     bodyLies = false;  // a knock was ended for the move (EndKnock): their graph is still in it
 		std::uint64_t                            bodiesUp = 0;
+		thread_local bool                        gettingBodyUp = false;  // in BodyUp's action now
 		bool                                     hudBack = false;   // the HUD was given back in this bleedout view
 		std::uint64_t                            hudsBack = 0;
 		DownRules::Said                          lastSaid = DownRules::Said::kUp;
@@ -231,7 +232,9 @@ namespace Downed
 		{
 			// engine-direct: the engine's own get-up writes the same variable the same way right before the action, +735C20
 			a_player->SetGraphVariableInt("iGetUpType", 1);
+			gettingBodyUp = true;  // the graph is told within the action, on this thread: not for the others (EventsStay)
 			const bool taken = EngineAction::Do(a_player, RE::DEFAULT_OBJECT::kActionGetUp, RE::ActionInput::Priority::kTry);
+			gettingBodyUp = false;
 			bodiesUp += taken ? 1 : 0;
 			logs::info("Downed: our player's body gets up off the ground after the move: {}", taken ? "taken" : "turned away by the game");
 		}
@@ -243,7 +246,7 @@ namespace Downed
 			if (const auto state = a_player->AsActorState(); state && state->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal) {
 				logs::info("Downed: our player is in a knock (state {}): ended before the move", std::to_underlying(state->GetKnockState()));
 				EndKnock(a_player);
-				bodyLies = true;
+				bodyLies = state->GetKnockState() == RE::KNOCK_STATE_ENUM::kNormal;  // +723FF0 leaves one who is paralysed as they are
 			}
 			const auto cell = a_player->GetParentCell();
 			const bool inside = cell && cell->IsInteriorCell();
@@ -499,6 +502,11 @@ namespace Downed
 				}
 			}
 		}
+	}
+
+	bool EventsStay()
+	{
+		return gettingBodyUp;
 	}
 
 	bool OursIsDown()

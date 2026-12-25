@@ -392,13 +392,14 @@ namespace DownRules
 			// stayed at getting up. After a down of ours alone, and long past any get-up's length, it is ended as the engine
 			// ends it. A knock with no down of ours is the engine's, as ever.
 			// One whose knock was ended for a move has no knock left, and a body that still lies: it is told to get up, and the
-			// knock's last state comes back with that.
+			// knock's last state comes back with that. Once, as they come up, and not with a knock on (one the engine would not
+			// end, as they were paralysed; a second throw): the engine gets those up itself, body and all, when it is over.
 			if (step.gotUp) {
 				fromGround = a_facts.knocked;
 				risingFor = Clock::duration::zero();
 				knockTries = 0;
-				step.bodyUp = a_facts.bodyLies;
-				riseComes = a_facts.bodyLies ? Clock::duration{ RISE_COMES } : Clock::duration::zero();
+				step.bodyUp = a_facts.bodyLies && !a_facts.knocked;
+				riseComes = step.bodyUp ? Clock::duration{ RISE_COMES } : Clock::duration::zero();
 			} else if (riseComes > Clock::duration::zero()) {
 				riseComes -= played;
 				if (a_facts.knocked) {
