@@ -146,6 +146,8 @@
 //                          both; in neither it is refused, and the bot's exit code is 6 (Held)
 //   down waiting|gettingup|up   it is downed and waits for help, gets up, is up (Downed)
 //   help ID                helps that downed player up (HelpUp)
+//   bring                  asks the others to come to where it stands (Bring); each one's answer is printed: "player ID answers
+//                          bring NUMBER" (BringRules::Answer)
 //   duel ask|yes|no ID     asks that player for a duel, or answers theirs; duel stop: takes it back, or ends it (kDuel)
 //   rules on|off SECONDS DIFFICULTY|own [duels]   the host's rules (Rules: friendly fire, how long one who is down waits, the
 //                          difficulty 0 to 5), as the host's game says them: the server takes them from its host alone
@@ -296,6 +298,7 @@ namespace BotScript
 		kGetUp,
 		kDown,
 		kHelp,
+		kBring,
 		kRules,
 		kDuel,
 		kBlows,
@@ -1057,6 +1060,11 @@ namespace BotScript
 			if (n != 1 || !Replay::detail::Number(a_words[1], a.player) || a.player == 0) {
 				return bad("help ID");
 			}
+		} else if (verb == "bring") {
+			a.verb = Verb::kBring;
+			if (n != 0) {
+				return bad("bring");
+			}
 		} else if (verb == "rules") {
 			using R = Protocol::Rules;
 			a.verb = Verb::kRules;
@@ -1164,9 +1172,10 @@ namespace BotScript
 
 	// --relative 1: every point of at, goto, path, loop and waypoint is an offset from the bot's --x --y --z, so a lane can say
 	// "200 units east of where it stands" without knowing where that is. Not layas's: that is how far one body lies from another already, wherever the bot is.
+	// Nor sneakself's, which are no point at all: its noise, weight and light.
 	inline void Offset(Action& a_action, const Point& a_from)
 	{
-		if (a_action.verb == Verb::kLayAs) {
+		if (a_action.verb == Verb::kLayAs || a_action.verb == Verb::kSneakSelf) {
 			return;
 		}
 		for (auto& p : a_action.points) {

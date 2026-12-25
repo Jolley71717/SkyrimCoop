@@ -4,6 +4,7 @@
 #include "game/RideRules.h"
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -47,6 +48,9 @@ namespace Riding
 	// Whether the engine has yet to get a_actor into its saddle: boarding, or on its mount with the climb still on
 	// (RideRules::CLIMB_MAX at most). A stand-in's weapon is away for so long (RideRules::ShowsDrawn), a copy's is not (any thread).
 	[[nodiscard]] bool GettingOn(const RE::Actor* a_actor);
+	// Whether what a friend rides, as their game says, can fly (a dragon). None when they ride nothing, or a mount this game
+	// doesn't know: one of a mod it lacks, or one made as a game ran that isn't here.
+	[[nodiscard]] std::optional<bool> MountFlies(std::uint32_t a_playerId);
 	// Developer channel `ride`: ours (on a mount or not, the mount's key and actor, the rides said), then each rider
 	// another game says rides: on or not, the mount's key and the actor that shows it here, the rider's actor, what the
 	// engine says (on that mount, on another, getting on or off), seated, the rounds tried and how, given up, its distance

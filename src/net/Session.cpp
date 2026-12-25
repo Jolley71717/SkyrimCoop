@@ -71,6 +71,7 @@
 #include "game/Sneaking.h"
 #include "game/StandInPeace.h"
 #include "game/Bring.h"
+#include "game/GoTo.h"
 #include "game/Rest.h"
 #include "game/TravelTogether.h"
 #include "game/Water.h"
@@ -502,6 +503,7 @@ namespace Session
 		void EnterWorld(bool a_joins, bool a_back = false)
 		{
 			Bring::Clear();  // a press of the key while apart is no ask now
+			GoTo::Clear();
 			sentLooks.reset();
 			sentBlows.reset();
 			sentFace.reset();
@@ -593,6 +595,7 @@ namespace Session
 			LooseObjects::Clear();  // what friends held falls
 			Bodies::Clear();
 			SharedRolls::Clear();
+			LootSync::BodiesGo();  // our player's own things out of the bodies NpcSync takes away
 			NpcSync::Clear();
 			RemotePlayers::Clear();
 			WorldRecord::Clear();
@@ -617,6 +620,7 @@ namespace Session
 			TravelTogether::Clear();
 			Pings::Clear();
 			Bring::Clear();
+			GoTo::Clear();
 			if (a_lost) {  // what was taken out of this world stays out: this world's now
 				Pickups::LinkLost();
 			} else {
@@ -1960,6 +1964,8 @@ namespace Session
 			TravelTogether::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Bring::Frame");
 			Bring::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("GoTo::Frame");
+			GoTo::Frame();
 			GameThread::Stage("Pings::Frame");
 			Pings::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("LooseObjects::Frame");

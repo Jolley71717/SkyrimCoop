@@ -159,6 +159,7 @@ namespace MenuModel
 			kTogether,       // host from the main menu and open the waiting room of a new game together
 			kReady,          // value "true" or "false": our player is ready in the waiting room, or no longer
 			kStartTogether,  // the host starts the new game in every game of the room
+			kGoTo,   // id: the player to go to (src/game/GoTo.h), then close
 			kBring,  // ask every other player to come to ours (src/game/Bring.h), then close
 			kBegin,  // our own new game, in a room that started without us (src/game/NewGame.h)
 			kRestAsk,  // value: hours
@@ -418,8 +419,8 @@ namespace MenuModel
 		}
 
 		// The rows on which neither a click nor Enter does anything for half a second after one brought their page: those that
-		// Ends, and the one that lets somebody in.
-		[[nodiscard]] static bool Waits(std::string_view a_id) { return Ends(a_id) || a_id == "letin"; }
+		// Ends, the one that lets somebody in, and the one that takes our player to a friend.
+		[[nodiscard]] static bool Waits(std::string_view a_id) { return Ends(a_id) || a_id == "letin" || a_id == "goto"; }
 
 		// The next key comes from no hand that could have pressed twice by mistake (the developer channel's).
 		void Unhurried() { came.reset(); }
@@ -984,6 +985,13 @@ namespace MenuModel
 			if (a_id == "housefriend") {
 				return Command{ .kind = Command::Kind::kHouseFriend, .id = pages.back().player };
 			}
+			if (a_id == "goto") {
+				const auto who = std::ranges::find(a_world.others, pages.back().player, &Player::id);
+				if (who == a_world.others.end()) {
+					return std::nullopt;
+				}
+				return Command{ .kind = Command::Kind::kGoTo, .id = who->id };
+			}
 			if (a_id == "kick" || a_id == "ban") {
 				const auto id = pages.back().player;
 				Go(Page::kSure, a_id == "kick" ? "kick" : "ban", 1);  // on "no"
@@ -1259,6 +1267,9 @@ namespace MenuModel
 					if (a_world.settings.houses == Protocol::HouseRule::kChosen) {
 						add("housefriend", "players.house", "players.house.what").value = Text::Get(who->houseFriend ? "value.on" : "value.off");
 					}
+					auto& go = add("goto", "menu.goto", "menu.goto.what", a_world.inWorld && !a_world.apart);
+					go.label = Text::Format("menu.goto", { { "name", ChatText::ShownName(who->name, who->id) } });
+					go.personal = true;
 					if (a_world.duelWith == at.player) {
 						add("duel:stop", "menu.duel.stop", "menu.duel.stop.what");
 					} else if (a_world.duelAsks == at.player) {

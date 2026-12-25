@@ -1082,6 +1082,7 @@ namespace WorldObjects
 					NoteThread("an item lent for a friend's use taken back");
 					takingBack = true;
 					standIn->RemoveItem(base, back, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+					RE::SendUIMessage::SendInventoryUpdateMessage(standIn, nullptr);  // as Papyrus' RemoveItem: a menu open on it makes its rows anew
 					takingBack = false;
 				}
 				useCounts.lentBack += static_cast<std::uint64_t>(back);
@@ -1114,6 +1115,7 @@ namespace WorldObjects
 			if (n > 0) {
 				NoteThread("a lent item taken back out of the holder it went into");
 				holder->RemoveItem(base, n, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+				RE::SendUIMessage::SendInventoryUpdateMessage(holder, nullptr);  // as Papyrus' RemoveItem: a menu open on it makes its rows anew
 				useCounts.lentUndone += static_cast<std::uint64_t>(n);
 			}
 			return n;

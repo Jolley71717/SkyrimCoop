@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/BringRules.h"
 
 #include <cstdint>
 #include <functional>
@@ -24,6 +25,17 @@ namespace Bring
 	void Frame(const SendFn& a_send);
 	// A friend's ask or answer (kBring).
 	void Heard(const Protocol::Bring& a_msg);
+	// Where a friend stands: an interior cell, or a worldspace, and the spot there.
+	struct Spot
+	{
+		std::uint32_t cell = 0;
+		std::uint32_t world = 0;
+		float         x = 0.0f, y = 0.0f, z = 0.0f;
+		float         heading = 0.0f;
+	};
+	// Our player to a friend: next to their stand-in when it is loaded here, else to the spot. Or why not, by Bring's rule
+	// (BringRules::Refuse): kCame when moved, and a_how says how. Nothing is shown or sent (also GoTo.cpp's move).
+	[[nodiscard]] BringRules::Answer Move(std::uint32_t a_friend, const Spot& a_spot, std::string& a_how);
 	// Leaving the session.
 	void Clear();
 	// Dev channel `bring [status]`: `bring` asks as the key does; `bring status` says the counters:

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/HouseRules.h"
 
 #include <cstdint>
 #include <optional>
@@ -39,9 +40,13 @@ namespace HouseChests
 	// Whether a move of the session's may be made at a_ref: not a take at a chest of our player's own house by one they don't let
 	// in, unless the move names the house (then the server has judged it).
 	[[nodiscard]] bool MayBeMade(RE::TESObjectREFR* a_ref, const Protocol::LootEntry& a_move, std::uint32_t a_ourId);
-	// How many plain and stolen ones of an item in a_ref are our player's own, and in no other game.
+	// What tells a stack from a plain one of its item (HouseRules::Mark). Any thread, on a list nothing else changes meanwhile.
+	[[nodiscard]] std::uint64_t MarkOf(RE::ExtraDataList* a_list);
+	// a_count of a kind went from our player into a_ref unseen by the menu (HouseRules::Unwatched): remembered, in a house not theirs.
+	void PutUnwatched(RE::TESObjectREFR* a_ref, const HouseRules::Stack& a_stack);
+	// Of a_there, the plain ones of an item in a_ref, how many of each kind are our player's own, and in no other game.
 	// a_doubts false: but for those the session may have after all (Unanswered), for a count that has them already.
-	[[nodiscard]] std::int64_t Kept(RE::TESObjectREFR* a_ref, RE::FormID a_item, bool a_doubts = true);
+	[[nodiscard]] HouseRules::ByOwner Kept(RE::TESObjectREFR* a_ref, RE::FormID a_item, const HouseRules::ByOwner& a_there, bool a_doubts = true);
 	// Moves of ours the session has not answered, as it ends or a save made then is loaded; and one of them it has after all.
 	void Unanswered(const std::vector<Protocol::LootEntry>& a_moves);
 	void Arrived(std::uint32_t a_tag);

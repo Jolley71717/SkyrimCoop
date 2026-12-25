@@ -365,9 +365,20 @@ namespace HouseRules
 		std::map<Kind, std::int64_t> takes;
 	};
 
+	// The plain ones of an item in a chest, by whom they were stolen from (0: nobody).
+	using ByOwner = std::map<std::uint32_t, std::int64_t>;
+
 	// Of a_plain in a chest, how many another player's take may come out of: not our player's own that lie there (a_ours), which
-	// no other game has and the take was never of.
-	[[nodiscard]] constexpr std::int64_t ForOthers(std::int64_t a_plain, std::int64_t a_ours) { return (std::max)(std::int64_t{ 0 }, a_plain - (std::max)(std::int64_t{ 0 }, a_ours)); }
+	// no other game has and the take was never of. Each kind by itself: ours of one, gone from there or not, are none of another.
+	[[nodiscard]] inline std::int64_t ForOthers(const ByOwner& a_plain, const ByOwner& a_ours)
+	{
+		std::int64_t n = 0;
+		for (const auto& [from, there] : a_plain) {
+			const auto it = a_ours.find(from);
+			n += (std::max)(std::int64_t{ 0 }, there - (it == a_ours.end() ? 0 : (std::max)(std::int64_t{ 0 }, it->second)));
+		}
+		return n;
+	}
 
 	// Whether another player's take is made at a chest of our own game. a_ours: the house it is in is our player's. a_named: the
 	// house the take names. One that names it the server has judged, by our rule as it was then; any other only our game can.
@@ -495,6 +506,23 @@ namespace HouseRules
 	// has it there (with no session, none has).
 	// a_reported: it went to the session as a move (one the session refuses after all is remembered then).
 	[[nodiscard]] constexpr bool Remembers(bool a_house, bool a_ours, bool a_reported) { return a_house && !a_ours && !a_reported; }
+
+	// Something of our player's went into a container.
+	struct PutFacts
+	{
+		std::uint32_t count = 0;
+		std::uint32_t reported = 0;  // of them, went to the session
+		bool          watched = false;   // by their hand in the menu, open for a frame at least: HandWatch tells it
+		bool          keepsOwn = false;  // a jail's, a script's stash, a merchant's: who put it there gives it back
+		bool          quest = false;     // a quest holds the thing, and its script has put it where it wants it
+	};
+
+	// How many are to be remembered as the put itself is read: one a script or another mod made ("store all"), which no menu showed.
+	// What the menu is seen to do as well, in the same frame, is remembered twice until the chest is read (PutBook::Read).
+	[[nodiscard]] constexpr std::uint32_t Unwatched(const PutFacts& a_put)
+	{
+		return a_put.watched || a_put.keepsOwn || a_put.quest || a_put.reported >= a_put.count ? 0 : a_put.count - a_put.reported;
+	}
 
 	// The session refused a take of ours at a closed chest: how many of the a_count go back into it, of the a_has our player
 	// still has. What was used or sold meanwhile is there twice.

@@ -21,6 +21,7 @@
 #include "game/Gear.h"
 #include "game/HeelRules.h"
 #include "game/LocalPlayer.h"
+#include "game/LootSync.h"
 #include "game/MoveActions.h"
 #include "game/NpcSync.h"
 #include "game/Pairs.h"
@@ -2376,7 +2377,11 @@ namespace RemotePlayers
 					.cellAttached = attached,
 					.inWorld = inWorld,
 					.stands = stands,
+					.inOurMenu = a_grave.disabledAt && LootSync::MenuOpenOn(a_grave.id),
 				};
+				if (facts.inOurMenu) {
+					LootSync::ShutMenuOn(a_grave.id);  // it opened just as the body went
+				}
 				a_grave.heldNow = !Retire::MayTouch(facts);
 				if (a_grave.heldNow && !a_grave.toldHeld) {
 					// Its disable's task would run after the load unloads its cell (Retire.h): the game takes it with the
@@ -4107,6 +4112,7 @@ namespace RemotePlayers
 
 	void TakeOut(RE::Actor* a_actor, std::chrono::steady_clock::time_point a_placedAt)
 	{
+		LootSync::ShutMenuOn(a_actor->GetFormID());
 		drive.Erase(a_actor);
 		SendOut(a_actor, a_placedAt);
 	}

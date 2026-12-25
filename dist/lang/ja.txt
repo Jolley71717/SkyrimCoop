@@ -55,6 +55,8 @@ menu.mods.more.what = SkyrimCoop.logにすべて書かれています。
 menu.players = プレイヤー
 menu.players.what = プレイヤーを退出させる、参加を禁止する、または禁止を解除します。
 menu.players.duel = プレイヤーに決闘を申し込みます。
+menu.goto = {name}のところへ行く
+menu.goto.what = ファストトラベルのように移動します。従者はその場に残ります。
 menu.kick = ゲームから退出させる
 menu.kick.what = すぐに退出しますが、また参加できます。
 menu.kick.ask = {name}はすぐに退出しますが、また参加できます。
@@ -328,6 +330,14 @@ bring.why.mounted = 騎乗中、先に降りてください
 bring.why.busy = メニューまたは会話中
 bring.why.controls = シーンが操作を制御中
 bring.why.place = どちらかにないMODの場所
+bring.why.story = 物語がまだそこまで進んでいない
+go.wait = {seconds}秒後にまたフレンドのところへ行けます。
+go.cant_you = 今は{player}のところへ行けません ({why})。
+go.cant_them = 今は{player}のところへ行けません (相手: {why})。
+go.why.away = ロード中またはメニュー中
+go.why.opening = まだオープニング中
+go.why.air = 空中、または不明な乗り物の上
+go.why.closed = そこからは出られない
 
 rest.menu = 一緒に眠る・待つ
 rest.menu.what = 時間は全員で共通なので、先にフレンドに確認します。最大でどれだけ進めるかを選んでください。
@@ -399,3 +409,5 @@ follow.taken = {name}はすでに{player}と旅をしています。その間、
 follow.back = {name}が再びあなたについてきます。
 
 drops.pack = 元の場所に戻せないため、{item}は持ち物に戻りました。
+
+loot.own_back = 自分だけの品は持ち物に戻りました。この死体はやがて消えます。

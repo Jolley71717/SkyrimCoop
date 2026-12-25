@@ -176,6 +176,10 @@ TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doo
 	CHECK(!BotScript::Parse("3 drop 1397E 1 0.5 45D58 800 Gift\n").error.empty());
 	CHECK(BotScript::Parse("0 place 0 0 1 2 3\n").error == "line 1: wants place CELL WORLD X Y Z (one of the two 0)");
 	CHECK(BotScript::Parse("0 drop F 0\n").error == "line 1: wants drop BASE COUNT (1 to 1000) [HEALTH (above 1) ENCH CHARGE NAME]");
+	const auto bring = BotScript::Parse("0 bring\n");
+	REQUIRE(bring.actions.size() == 1);
+	CHECK(bring.actions[0].verb == V::kBring);
+	CHECK(BotScript::Parse("0 bring 1\n").error == "line 1: wants bring");
 	const auto picked = BotScript::Parse("0 pickup A1C20 12FEC\n");
 	REQUIRE(picked.actions.size() == 1);
 	CHECK(picked.actions[0].verb == V::kPickUp);
@@ -732,6 +736,16 @@ TEST("bot script: with --relative the points of a script are offsets from the bo
 	CHECK((parsed.actions[0].points.front() == BotScript::Point{ 1000, -1800, 50 }));
 	REQUIRE(parsed.actions[1].points.size() == 1);
 	CHECK((parsed.actions[1].points.front() == BotScript::Point{ 0, 300, -600 }));
+}
+
+TEST("bot script: --relative leaves the numbers of sneakself as they were given")
+{
+	auto parsed = BotScript::Parse("0 sneakself 10 1 100 0 running\n");
+	REQUIRE(parsed.error.empty());
+	REQUIRE(parsed.actions.size() == 1);
+	BotScript::Offset(parsed.actions, { 2164, 1324, 13348 });
+	REQUIRE(parsed.actions[0].points.size() == 1);
+	CHECK((parsed.actions[0].points.front() == BotScript::Point{ 1, 100, 0 }));
 }
 
 TEST("bot script and flags: its character's level and the XP its combat skills earn")

@@ -55,6 +55,8 @@ menu.mods.more.what = SkyrimCoop.log wymienia wszystkie.
 menu.players = Gracze
 menu.players.what = Usuń lub zablokuj gracza albo zdejmij blokadę.
 menu.players.duel = Wyzwij gracza na pojedynek.
+menu.goto = Idź do: {name}
+menu.goto.what = Przenosi cię tam jak szybka podróż. Twoi towarzysze zostają na miejscu.
 menu.kick = Usuń z gry
 menu.kick.what = Opuszcza grę teraz i może dołączyć ponownie.
 menu.kick.ask = {name} opuszcza grę teraz i może dołączyć ponownie.
@@ -328,6 +330,14 @@ bring.why.mounted = na koniu, najpierw zsiądź
 bring.why.busy = w menu lub w rozmowie
 bring.why.controls = scena przejęła sterowanie
 bring.why.place = miejsce z moda, którego jednemu z was brakuje
+bring.why.story = jeszcze nie ten etap historii
+go.wait = Możesz ponownie iść do przyjaciela za {seconds} s.
+go.cant_you = Nie możesz teraz iść do: {player} ({why}).
+go.cant_them = Nie można teraz dotrzeć do: {player} ({why}).
+go.why.away = wczytywanie lub menu
+go.why.opening = wciąż na początku gry
+go.why.air = w powietrzu lub na nieznanym wierzchowcu
+go.why.closed = stamtąd nie ma wyjścia
 
 rest.menu = Wspólny sen lub czekanie
 rest.menu.what = Czas jest wspólny dla wszystkich, więc najpierw pytani są znajomi. Wybierz, ile najwyżej ma go upłynąć.
@@ -399,3 +409,5 @@ follow.taken = {name} jest już w drużynie gracza {player} i na razie czeka na 
 follow.back = {name} znowu podąża za tobą.
 
 drops.pack = Nie ma już miejsca, gdzie leżało: {item} wraca do twojego ekwipunku.
+
+loot.own_back = Twoje własne rzeczy wracają do twojego ekwipunku. To ciało nie przetrwa.

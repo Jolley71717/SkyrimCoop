@@ -311,12 +311,78 @@ TEST("house: only a put no other game has is remembered, and a refused take goes
 TEST("house: another player's take comes out of what isn't our player's own there")
 {
 	// Ben's copy of Ada's chest: 1000 of the house's gold and 100 only his game has. Ada takes all of hers.
-	CHECK(HouseRules::ForOthers(1100, 100) == 1000);
-	CHECK(HouseRules::ForOthers(100, 100) == 0);
-	CHECK(HouseRules::ForOthers(50, 100) == 0);
-	CHECK(HouseRules::ForOthers(50, 0) == 50);
-	CHECK(HouseRules::ForOthers(50, -1) == 50);
-	CHECK(LootRules::TakeHere(1000, HouseRules::ForOthers(600, 100)) == 500);
+	using HouseRules::ForOthers;
+	CHECK(ForOthers({ { 0, 1100 } }, { { 0, 100 } }) == 1000);
+	CHECK(ForOthers({ { 0, 100 } }, { { 0, 100 } }) == 0);
+	CHECK(ForOthers({ { 0, 50 } }, { { 0, 100 } }) == 0);
+	CHECK(ForOthers({ { 0, 50 } }, {}) == 50);
+	CHECK(ForOthers({ { 0, 50 } }, { { 0, -1 } }) == 50);
+	CHECK(LootRules::TakeHere(1000, ForOthers({ { 0, 600 } }, { { 0, 100 } })) == 500);
+	// Clean and stolen ones each by themselves: the book's 10 clean ones, of which 5 are left, are none of the 5 stolen.
+	constexpr std::uint32_t FROM = 0x13479;
+	CHECK(ForOthers({ { 0, 5 }, { FROM, 5 } }, { { 0, 10 } }) == 5);
+	CHECK(ForOthers({ { 0, 5 }, { FROM, 5 } }, { { 0, 2 }, { FROM, 9 } }) == 3);
+}
+
+TEST("house: a take leaves our player's own of each kind where they are, wherever the engine keeps them")
+{
+	constexpr std::uint32_t FROM = 0x13479;
+	using LootRules::Stack;
+	// 3 in no list, 4 clean in one, 5 stolen and a tempered one. Ours: 5 clean, 2 stolen.
+	std::vector<Stack> stacks{ { 0, 4 }, { FROM, 5 }, { 0, 1, true } };
+	std::int64_t       unlisted = 3;
+	LootRules::Reserve(stacks, unlisted, { { 0, 5 }, { FROM, 2 } });
+	CHECK(unlisted == 2);
+	CHECK(stacks[0].count == 0u);
+	CHECK(stacks[1].count == 3u);
+	CHECK(stacks[2].count == 1u);
+	CHECK((LootRules::NextStack(stacks, 9, FROM) == LootRules::Pick{ 1, 3 }));
+	CHECK((LootRules::NextPlain(stacks, unlisted, 9) == LootRules::Pick{ LootRules::UNLISTED, 2 }));
+	LootRules::Reserve(stacks, unlisted, { { FROM, 3 } });  // all of the stolen are ours: a take of one so marked gets a clean one
+	CHECK(!LootRules::NextStack(stacks, 1, FROM));
+	CHECK((LootRules::NextPlain(stacks, unlisted, 1) == LootRules::Pick{ LootRules::UNLISTED, 1 }));
+	LootRules::Reserve(stacks, unlisted, { { 0, 7 } });
+	CHECK(!LootRules::NextPlain(stacks, unlisted, 1));
+}
+
+TEST("house: a tempered thing put by hand is this game's own, and the plain one beside it the session's")
+{
+	constexpr LootRules::Holder CHEST_OF_A_HOUSE{ .kind = LootRules::HolderKind::kContainer, .house = true };
+	HouseRules::HandWatch       watch;
+	PutBook                     book;
+	watch.Opened(CHEST, {});
+	// As LootSync::Look tells the session of a put: what the hook read of the stack says whether it is a plain one.
+	const auto put = [&](const Stack& a_stack, bool a_instance) {
+		if (LootRules::Of(CHEST_OF_A_HOUSE, { .kind = LootRules::ItemKind::kWeapon, .instance = a_instance }, false) == LootRules::Scope::kShared) {
+			watch.Reported(a_stack, false);
+		}
+	};
+	put(PLAIN, false);
+	put(SWORD, true);
+	const std::vector<Stack> there{ PLAIN, SWORD };
+	for (const auto& change : watch.Settle(there)) {
+		CHECK(!change.take);
+		book.Put(CHEST, change.stack);
+	}
+	CHECK((book.HandBack(CHEST, there) == std::vector<Stack>{ SWORD }));
+}
+
+TEST("house: a put no menu showed is remembered as it is read, less what the session has")
+{
+	using HouseRules::Unwatched;
+	CHECK(Unwatched({ .count = 5 }) == 5u);
+	CHECK(Unwatched({ .count = 5, .reported = 5 }) == 0u);
+	CHECK(Unwatched({ .count = 5, .reported = 2 }) == 3u);
+	CHECK(Unwatched({ .count = 5, .watched = true }) == 0u);
+	CHECK(Unwatched({ .count = 5, .keepsOwn = true }) == 0u);  // where a jail or a trial puts all they carry
+	CHECK(Unwatched({ .count = 1, .quest = true }) == 0u);
+	// "Store all" beside a menu that saw it too: twice in the book, once in the chest, once back.
+	PutBook book;
+	book.Put(CHEST, SWORD);
+	book.Put(CHEST, SWORD);
+	const std::vector<Stack> there{ SWORD, PLAIN };
+	book.Read(CHEST, there);
+	CHECK((book.HandBack(CHEST, there) == std::vector<Stack>{ SWORD }));
 }
 
 TEST("house: a take at our own house's chest is made unless it leaves out the house and we don't let its maker in")
@@ -412,7 +478,7 @@ TEST("house: a put in doubt that was taken out again after the save is put back 
 	put.playerId = take.playerId = BEN;
 	put.number = 1;
 	take.number = 2;
-	const auto have = [&](const E&) -> std::optional<std::int64_t> { return HouseRules::ForOthers(5, book.Count(CHEST, GOLD) - doubts.Count(CHEST, GOLD)); };
+	const auto have = [&](const E&) -> std::optional<std::int64_t> { return HouseRules::ForOthers({ { 0, 5 } }, { { 0, book.Count(CHEST, GOLD) - doubts.Count(CHEST, GOLD) } }); };
 	REQUIRE(ledger.CatchUp({ put, take }, { .ask = ask->ask, .logId = 7, .from = 1, .next = 3 }, BEN, have));
 	const auto back = ledger.TakeBack();
 	REQUIRE(back.size() == 1);

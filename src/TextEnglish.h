@@ -76,6 +76,8 @@ namespace Text
 		{ "menu.players", "Players" },
 		{ "menu.players.what", "Remove or ban a player, or lift a ban." },
 		{ "menu.players.duel", "Ask a player for a duel." },
+		{ "menu.goto", "Go to {name}" },
+		{ "menu.goto.what", "Moves you to them, as fast travel would. Your followers stay behind." },
 		{ "menu.kick", "Remove from the game" },
 		{ "menu.kick.what", "They leave now and can join again." },
 		{ "menu.kick.ask", "{name} leaves now and can join again." },
@@ -359,6 +361,14 @@ namespace Text
 		{ "bring.why.busy", "in a menu or a conversation" },
 		{ "bring.why.controls", "a scene has the controls" },
 		{ "bring.why.place", "a place from a mod one of you lacks" },
+		{ "bring.why.story", "not that far in the story yet" },
+		{ "go.wait", "You can go to a friend again in {seconds} s." },
+		{ "go.cant_you", "You can't go to {player} right now ({why})." },
+		{ "go.cant_them", "{player} can't be reached right now ({why})." },
+		{ "go.why.away", "loading or in a menu" },
+		{ "go.why.opening", "still in the opening" },
+		{ "go.why.air", "in the air or on an unknown mount" },
+		{ "go.why.closed", "no way out of there" },
 
 		// --- Sleep and wait together (src/game/Rest.cpp): the ask and its answers in the menu, the notices, whom it waits
 		// for and why ---
@@ -440,6 +450,8 @@ namespace Text
 		{ "follow.back", "{name} follows you again." },
 		// --- an item of ours lying in a session whose place in our own world can't be used ({item}: its name) ---
 		{ "drops.pack", "No place left where it lay: {item} is back in your pack." },
+		// --- what is the player's alone (tempered, enchanted, named; a brewed potion, a key, a book) and was put into a friend's dead horse, summon or made NPC ---
+		{ "loot.own_back", "Your own things are back in your bag. This body won't last." },
 	};
 
 	// Refusals whose words on the wire are longer than what players read now. A server goes on sending these: a game knows a

@@ -55,6 +55,8 @@ menu.mods.more.what = SkyrimCoop.log lista todos.
 menu.players = Jogadores
 menu.players.what = Remova ou bana um jogador, ou retire um banimento.
 menu.players.duel = Desafie um jogador para um duelo.
+menu.goto = Ir até {name}
+menu.goto.what = Leva você até lá, como uma viagem rápida. Seus seguidores ficam para trás.
 menu.kick = Remover da partida
 menu.kick.what = Sai agora e pode entrar de novo.
 menu.kick.ask = {name} sai agora e pode entrar de novo.
@@ -328,6 +330,14 @@ bring.why.mounted = a cavalo, desmonte primeiro
 bring.why.busy = em um menu ou numa conversa
 bring.why.controls = uma cena está com os controles
 bring.why.place = um lugar de um mod que falta a um de vocês
+bring.why.story = ainda não chegou a essa parte da história
+go.wait = Você pode ir até um amigo de novo em {seconds} s.
+go.cant_you = Você não pode ir até {player} agora ({why}).
+go.cant_them = Não dá para chegar até {player} agora ({why}).
+go.why.away = carregando ou em um menu
+go.why.opening = ainda na abertura
+go.why.air = no ar ou em uma montaria desconhecida
+go.why.closed = lá não há saída
 
 rest.menu = Dormir ou esperar juntos
 rest.menu.what = O tempo é o mesmo para todos, então seus amigos são consultados primeiro. Escolha quanto dele deve passar no máximo.
@@ -399,3 +409,5 @@ follow.taken = {name} já viaja com {player} e, enquanto isso, espera por você.
 follow.back = {name} voltou a seguir você.
 
 drops.pack = Não há mais lugar onde estava: {item} voltou ao seu inventário.
+
+loot.own_back = Seus próprios itens voltaram ao seu inventário. Este corpo não vai durar.

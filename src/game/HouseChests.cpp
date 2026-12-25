@@ -117,32 +117,6 @@ namespace HouseChests
 			return out;
 		}
 
-		std::uint64_t MarkOf(RE::ExtraDataList* a_list)
-		{
-			HouseRules::Traits traits;
-			if (const auto text = a_list->GetExtraTextDisplayData(); text && text->IsPlayerSet() && !text->displayName.empty()) {
-				traits.name = text->displayName.c_str();
-				if (text->customNameLength > 0 && text->customNameLength < traits.name.size()) {
-					traits.name.resize(text->customNameLength);  // without the temper's word
-				}
-			}
-			if (const auto health = a_list->GetByType<RE::ExtraHealth>()) {
-				traits.health = health->health;
-			}
-			if (const auto enchantment = a_list->GetByType<RE::ExtraEnchantment>()) {
-				traits.enchantment = Named(enchantment->enchantment);
-			}
-			if (const auto poison = a_list->GetByType<RE::ExtraPoison>()) {
-				traits.poison = Named(poison->poison);
-			}
-			if (const auto soul = a_list->GetByType<RE::ExtraSoul>()) {
-				traits.soul = static_cast<std::uint8_t>(soul->soul.underlying());
-			}
-			traits.stolenFrom = LootSync::StolenFrom(a_list);
-			traits.quest = a_list->HasQuestObjectAlias();
-			return HouseRules::Mark(traits);
-		}
-
 		struct Real
 		{
 			RE::TESBoundObject* item = nullptr;
@@ -245,15 +219,13 @@ namespace HouseChests
 		// The chest closed to our player as its menu is up: shut, once. What they moved until then is still told (Settle).
 		void ShutMenu(RE::FormID a_open)
 		{
-			if (a_open == 0 || openedClosed || shutAsked || !Houses::ClosedBy(HouseOf(a_open))) {
+			if (a_open == 0 || openedClosed || shutAsked || !Houses::ClosedBy(HouseOf(a_open)) || !LootSync::MenuOpenOn(a_open)) {
 				return;
 			}
 			shutAsked = true;
 			++counts.shut;
 			logs::info("Houses: the chest {:08X} our player has open is closed to them now: its menu shut", a_open);
-			if (const auto queue = RE::UIMessageQueue::GetSingleton()) {
-				queue->AddMessage(RE::ContainerMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
-			}
+			LootSync::ShutMenuOn(a_open);  // and none of its rows can be pressed from now
 		}
 
 		// Both ways, whatever became of the right since: a_owed is cleared of what is done or can't be.
@@ -382,6 +354,32 @@ namespace HouseChests
 		};
 	}
 
+	std::uint64_t MarkOf(RE::ExtraDataList* a_list)
+	{
+		HouseRules::Traits traits;
+		if (const auto text = a_list->GetExtraTextDisplayData(); text && text->IsPlayerSet() && !text->displayName.empty()) {
+			traits.name = text->displayName.c_str();
+			if (text->customNameLength > 0 && text->customNameLength < traits.name.size()) {
+				traits.name.resize(text->customNameLength);  // without the temper's word
+			}
+		}
+		if (const auto health = a_list->GetByType<RE::ExtraHealth>()) {
+			traits.health = health->health;
+		}
+		if (const auto enchantment = a_list->GetByType<RE::ExtraEnchantment>()) {
+			traits.enchantment = Named(enchantment->enchantment);
+		}
+		if (const auto poison = a_list->GetByType<RE::ExtraPoison>()) {
+			traits.poison = Named(poison->poison);
+		}
+		if (const auto soul = a_list->GetByType<RE::ExtraSoul>()) {
+			traits.soul = static_cast<std::uint8_t>(soul->soul.underlying());
+		}
+		traits.stolenFrom = LootSync::StolenFrom(a_list);
+		traits.quest = a_list->HasQuestObjectAlias();
+		return HouseRules::Mark(traits);
+	}
+
 	bool Install()
 	{
 		static bool installed = false;
@@ -485,23 +483,27 @@ namespace HouseChests
 		return HouseRules::MayBeMade(house, Houses::Ours(house), a_move.house, Houses::LetsIn(a_move.playerId));
 	}
 
-	std::int64_t Kept(RE::TESObjectREFR* a_ref, RE::FormID a_item, bool a_doubts)
+	HouseRules::ByOwner Kept(RE::TESObjectREFR* a_ref, RE::FormID a_item, const HouseRules::ByOwner& a_there, bool a_doubts)
 	{
-		const auto id = a_ref ? a_ref->GetFormID() : 0;
-		if (!remembers || HouseOf(id) == 0) {
-			return 0;
-		}
-		std::set<std::uint64_t> marks;  // of the stacks a take may come out of
-		for (const auto& real : Holds(a_ref, a_item)) {
-			if (real.stack.kind.mark == 0 || real.stack.kind.mark == HouseRules::Mark({ .stolenFrom = LootSync::StolenFrom(real.list) })) {
-				marks.insert(real.stack.kind.mark);
+		HouseRules::ByOwner kept;
+		const auto          id = a_ref ? a_ref->GetFormID() : 0;
+		if (remembers && HouseOf(id) != 0) {
+			for (const auto& [from, there] : a_there) {
+				const Kind kind{ a_item, HouseRules::Mark({ .stolenFrom = from }) };
+				kept[from] = book.Count(id, kind) - (a_doubts ? 0 : doubts.Count(id, kind));
 			}
 		}
-		std::int64_t kept = 0;
-		for (const auto mark : marks) {
-			kept += book.Count(id, { a_item, mark }) - (a_doubts ? 0 : doubts.Count(id, { a_item, mark }));
-		}
 		return kept;
+	}
+
+	void PutUnwatched(RE::TESObjectREFR* a_ref, const Stack& a_stack)
+	{
+		const auto id = a_ref ? a_ref->GetFormID() : 0;
+		const auto house = HouseOf(id);
+		if (a_stack.count != 0 && HouseRules::Remembers(house != 0, Houses::Ours(house), false)) {
+			logs::info("Houses: {} x {:08X} put into {:08X} by no hand in its menu: remembered as our player's", a_stack.count, a_stack.kind.item, id);
+			Remember(id, a_stack);
+		}
 	}
 
 	void Unanswered(const std::vector<LootEntry>& a_moves)

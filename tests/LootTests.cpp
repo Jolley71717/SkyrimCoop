@@ -2888,3 +2888,66 @@ TEST("loot holders: another body under a known run-time id owes nothing of the o
 	CHECK(!watch.Another(0x1A332, 0x200));
 	CHECK(!watch.Another(BODY, 0));  // no handle: nothing known
 }
+
+// ---- a take of plain ones beside a marked one of the same kind ----
+
+namespace
+{
+	// Takes as LootSync::TakeOut does: read anew for each. How many were not to be had.
+	std::uint32_t TakePlain(std::vector<LootRules::Stack>& a_stacks, std::int64_t& a_unlisted, std::uint32_t a_count, std::uint32_t a_from = 0)
+	{
+		for (int tries = 0; a_count != 0 && tries < 64; ++tries) {
+			auto pick = LootRules::NextStack(a_stacks, a_count, a_from);
+			if (!pick) {
+				pick = LootRules::NextPlain(a_stacks, a_unlisted, a_count);
+			}
+			if (!pick) {
+				break;
+			}
+			a_count -= pick->count;
+			if (pick->stack == LootRules::UNLISTED) {
+				a_unlisted -= pick->count;
+				continue;
+			}
+			a_stacks[pick->stack].count -= pick->count;
+			if (a_stacks[pick->stack].count == 0) {
+				a_stacks.erase(a_stacks.begin() + static_cast<std::ptrdiff_t>(pick->stack));
+			}
+		}
+		return a_count;
+	}
+}
+
+TEST("loot: a used one is taken, never the tempered one beside it, in either order and however many are asked for")
+{
+	using LootRules::Stack;
+	const Stack used{ 0, 1, false }, tempered{ 0, 1, true };
+	for (const bool first : { true, false }) {
+		for (const std::uint32_t asked : { 1u, 2u, 5u }) {
+			std::vector<Stack> stacks = first ? std::vector<Stack>{ tempered, used } : std::vector<Stack>{ used, tempered };
+			std::int64_t       unlisted = 0;
+			CHECK(TakePlain(stacks, unlisted, asked) == asked - 1);  // the rest is not there: nothing more is taken
+			REQUIRE(stacks.size() == 1u);
+			CHECK(stacks[0].kept);
+			CHECK(stacks[0].count == 1u);
+		}
+	}
+	// With unlisted ones there: those go first, then the used one.
+	std::vector<Stack> stacks{ tempered, used };
+	std::int64_t       unlisted = 2;
+	CHECK(TakePlain(stacks, unlisted, 2) == 0u);
+	CHECK(unlisted == 0);
+	CHECK(stacks.size() == 2u);
+	CHECK(TakePlain(stacks, unlisted, 3) == 2u);
+	REQUIRE(stacks.size() == 1u);
+	CHECK(stacks[0].kept);
+	// Clean ones before stolen ones; and of stolen ones asked for, those first.
+	std::vector<Stack> mixed{ { 0x13BA1, 2 }, { 0, 2 }, { 0, 1, true } };
+	std::int64_t       none = 0;
+	CHECK(TakePlain(mixed, none, 2) == 0u);
+	REQUIRE(mixed.size() == 2u);
+	CHECK(mixed[0].stolenFrom == 0x13BA1u);
+	CHECK(TakePlain(mixed, none, 4, 0x13BA1) == 2u);
+	REQUIRE(mixed.size() == 1u);
+	CHECK(mixed[0].kept);
+}

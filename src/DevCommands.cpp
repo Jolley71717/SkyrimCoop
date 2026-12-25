@@ -40,6 +40,7 @@
 #include "game/LootSync.h"
 #include "game/MapShare.h"
 #include "game/Bring.h"
+#include "game/GoTo.h"
 #include "game/TextureRelease.h"
 #include "game/TravelTogether.h"
 #include "game/NpcSync.h"
@@ -635,6 +636,12 @@ namespace DevCommands
 		std::string BringCommand(std::string_view a_args)
 		{
 			return Bring::Command(a_args);
+		}
+		// goto <player> | status: `goto 2` goes to player 2 as the menu's row does (with no question first); `goto status`
+		// the counts and, for each friend, whether they can be gone to and whether there is a way out there (GoTo::Command).
+		std::string GoToCommand(std::string_view a_args)
+		{
+			return GoTo::Command(a_args);
 		}
 		// rest [ask <hours> | yes | too | no | key]: sleep and wait together: the ask that stands and what our game does about
 		// it; `ask` to `no` answer as the menu does, `key` presses the rest key (Rest::Command).
@@ -2199,6 +2206,7 @@ namespace DevCommands
 			{ "travel", TravelCommand },
 			{ "newgame", NewGameCommand },
 			{ "bring", BringCommand },
+			{ "goto", GoToCommand },
 			{ "rest", RestCommand },
 			{ "godmode", GodMode },
 			{ "peace", PeaceCommand },

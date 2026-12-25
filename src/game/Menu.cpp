@@ -7,6 +7,7 @@
 #include "Config.h"
 #include "Text.h"
 #include "game/Bring.h"
+#include "game/GoTo.h"
 #include "game/Canvas.h"
 #include "game/Chat.h"
 #include "game/LocalPlayer.h"
@@ -597,6 +598,11 @@ namespace Menu
 
 			case Kind::kBring:
 				Bring::Ask();  // the next frame of the session sends it (and says how many, or why not)
+				closing = true;
+				closeBy = a_now + CLOSE_WITHIN;
+				break;
+			case Kind::kGoTo:
+				GoTo::Ask(static_cast<std::uint32_t>(a_command.id));  // goes once this menu is closed, or says why not
 				closing = true;
 				closeBy = a_now + CLOSE_WITHIN;
 				break;
