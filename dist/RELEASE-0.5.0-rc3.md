@@ -1,4 +1,4 @@
-## 0.5.0-rc2 (Alpha, release candidate)
+## 0.5.0-rc3 (Alpha, release candidate)
 
 **SkyrimCoop 0.5.0 lets you go straight to a friend, gives a group that falls together another try, and lets you sneak as two.**
 
@@ -28,6 +28,8 @@ Fixed in 0.5.0:
 - **Helped up by a friend,** you get up with 30% of your health, as intended. Before, the game sometimes healed you fully.
 - **Messages while you're down** can be read now. Before, the game hid them.
 - **Being brought to a friend at the Hall of Valor in Sovngarde** before your own story is that far no longer kills you. You stay where you are.
+- **A crash when several arrows landed at the same moment.** The fault is in the game itself, and many archers at once brought it out.
+- **Friends' characters** are taken away more carefully when a friend leaves, goes far away or comes back.
 
 Known issues:
 
@@ -64,7 +66,6 @@ Known issues:
 - The Creation "A Dying Wish" isn't shared: each player plays it for themselves. Don't go into its pit through the exit door while you play alone, if a friend opened it in an earlier session. If you're stuck, join or host a session.
 - When two players take or pickpocket the same thing at the same moment, both can keep it.
 - If a friend leaves while riding a horse made by a mod or the console, that horse stays in your game. Get off before you leave.
-- **Friends leaving and coming back in quick turns** can crash the game. It happened once in our tests, with scripted friends, in a candidate that wasn't published. This version is more careful when it takes a friend's character away, but we don't know the cause for certain.
 - Closing the window in the middle of a loading screen can still crash the game. Let the loading end first.
 - Skyrim can crash as it closes. We saw it with the character menu open, without this mod too, and once with a chest open, so close menus first. Once in our tests it also crashed as the test closed the game while a character was in the middle of an animation. We don't know the cause for certain.
 - If you changed your own character's body with RaceMenu, Skyrim can crash as it closes, after everything is saved.
@@ -91,4 +92,4 @@ Not seen in a game yet: an enemy killed a moment ago whose place is reset by for
 
 Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach the bug report file (F1 > About > Write a bug report). Read it before you post it.
 
-File: `SkyrimCoop-0.5.0-rc2.zip` (with the dedicated server, which a normal game does not need).
+File: `SkyrimCoop-0.5.0-rc3.zip` (with the dedicated server, which a normal game does not need).

@@ -9,4 +9,5 @@ A friend's dead horse stays where it fell when you save or walk away, and such b
 Enemies that come back after their area resets are alive for everyone, with new things to find.
 Helped up by a friend, you get up with 30% of your health, and messages can be read while you're down.
 Being brought to a friend at the Hall of Valor before your own story is that far no longer kills you.
+A crash when several arrows landed at the same moment is fixed. The fault is in the game itself.
 All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.
