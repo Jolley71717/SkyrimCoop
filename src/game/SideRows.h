@@ -114,6 +114,9 @@ namespace SideRules
 		void Rows(const Protocol::SideRows& a_rows)
 		{
 			if (a_rows.first) {
+				// Whoever stands apart stays so until the new set is answered; with no stories in it (the host turned the rule
+				// off) for the whole session: the group's side is not made in their world for a switch in a menu.
+				kept = ApartQuests();
 				marks.clear();
 				group.clear();
 			}
@@ -121,7 +124,10 @@ namespace SideRules
 				marks.insert(marks.end(), a_rows.marks.begin(), a_rows.marks.end());
 			}
 			own.assign(Stories(marks), Side::kNoSide);
+			before.assign(own.size(), Side::kNoSide);
 			told.clear();
+			comes.clear();
+			proof.clear();
 			heard = false;
 			base = true;
 		}
@@ -143,6 +149,7 @@ namespace SideRules
 		{
 			if (marks.empty()) {
 				base = false;
+				proof.clear();
 				answered = turn;
 				return std::nullopt;
 			}
@@ -150,8 +157,13 @@ namespace SideRules
 			bool               changed = base;
 			for (std::size_t story = 0; story < own.size(); ++story) {
 				const auto side = OwnSide(marks, static_cast<std::uint8_t>(story), a_done);
-				changed = changed || side != own[story];
-				own[story] = side;
+				const auto was = std::exchange(own[story], side);
+				if (side != was && !std::exchange(changed, true)) {
+					proof.clear();
+				}
+				if (side != was && !base) {
+					Prove(static_cast<std::uint8_t>(story), was, side, a_done);
+				}
 				if (side != Side::kNoSide) {
 					said.sides.push_back({ static_cast<std::uint8_t>(story), side });
 				}
@@ -162,6 +174,9 @@ namespace SideRules
 				}
 				said.base = saidBase;  // no answer: the word was past the server's budget, or the host's world is not known yet
 			}
+			if (base) {
+				proof.clear();
+			}
 			base = false;
 			saidBase = said.base;
 			saidAt = a_now;
@@ -169,11 +184,17 @@ namespace SideRules
 			return said;
 		}
 
+		// The stages that make what our last word says (an oath, a change of sides by one who is with the group): reported right
+		// behind it, each time it is said, as the server takes a side only with its stage.
+		[[nodiscard]] const std::vector<SideMark>& Proof() const { return proof; }
+
 		// What our player is to be told of the group's word.
 		struct News
 		{
 			std::vector<Protocol::GroupSide> chosen;  // a player brought the group to this side just now
 			std::vector<Protocol::GroupSide> apart;   // ours is the other side
+			std::vector<Protocol::GroupSide> alone;   // ours is one, and the group has none
+			std::vector<Protocol::GroupSide> sworn;   // our world has come to the side the group has: a joiner's oath, made here
 		};
 
 		News Heard(const Protocol::Sides& a_sides)
@@ -184,10 +205,17 @@ namespace SideRules
 			}
 			const bool first = !std::exchange(heard, true);
 			answered = turn;
+			kept.clear();
+			proof.clear();
 			for (const auto& now : a_sides.sides) {
-				const auto before = std::ranges::find(group, now.story, &Protocol::GroupSide::story);
-				const auto was = before == group.end() ? static_cast<std::uint8_t>(Side::kNoSide) : before->side;
-				if (!OneOfTwo(now.side)) {
+				const auto last = std::ranges::find(group, now.story, &Protocol::GroupSide::story);
+				const auto was = last == group.end() ? static_cast<std::uint8_t>(Side::kNoSide) : last->side;
+				if (!now.apart) {
+					std::erase_if(told, [&](const auto& a_told) { return a_told.first == now.story; });  // apart again is news again
+				} else if (now.side == Side::kNoSide && told.insert({ now.story, now.side }).second) {
+					news.alone.push_back(now);
+				}
+				if (!OneOfTwo(now.side) || now.story >= own.size()) {
 					continue;
 				}
 				if (now.apart) {
@@ -196,9 +224,17 @@ namespace SideRules
 					}
 				} else if (now.by != 0 && now.side != was && !first) {
 					news.chosen.push_back(now);
+					if (own[now.story] != now.side) {
+						comes.insert(now.story);  // told now: their own oath, made here next, is no other news
+					}
+				} else if (now.side == was && !saidBase && own[now.story] == now.side && before[now.story] != now.side) {
+					if (comes.erase(now.story) == 0) {
+						news.sworn.push_back(now);
+					}
 				}
 			}
 			group = a_sides.sides;
+			before = own;
 			return news;
 		}
 
@@ -209,13 +245,13 @@ namespace SideRules
 		// The quest is of a story whose other side the group took: our player's own.
 		[[nodiscard]] bool Apart(std::uint32_t a_quest) const
 		{
-			return std::ranges::any_of(group, [&](const Protocol::GroupSide& a_g) {
+			return kept.contains(a_quest) || std::ranges::any_of(group, [&](const Protocol::GroupSide& a_g) {
 				return a_g.apart && std::ranges::any_of(marks, [&](const SideMark& a_m) { return a_m.story == a_g.story && a_m.questId == a_quest; });
 			});
 		}
 		[[nodiscard]] std::set<std::uint32_t> ApartQuests() const
 		{
-			std::set<std::uint32_t> out;
+			std::set<std::uint32_t> out = kept;
 			for (const auto& m : marks) {
 				if (Apart(m.questId)) {
 					out.insert(m.questId);
@@ -239,6 +275,16 @@ namespace SideRules
 		{
 			return std::ranges::any_of(marks, [&](const SideMark& a_m) {
 				return a_m.questId == a_quest && (a_m.kind == SideMark::kBringA || a_m.kind == SideMark::kBringB) && a_m.stage == a_stage;
+			});
+		}
+
+		// The stage makes the side our player is on already, by another way than theirs: in a quest that never began here it is
+		// passed over (a crown handed over to their side by a group that was on the other).
+		[[nodiscard]] bool Already(std::uint32_t a_quest, std::uint16_t a_stage) const
+		{
+			return std::ranges::any_of(marks, [&](const SideMark& a_m) {
+				return a_m.questId == a_quest && a_m.stage == a_stage &&
+				       ((a_m.kind == SideMark::kToA && own[a_m.story] == Side::kSideA) || (a_m.kind == SideMark::kToB && own[a_m.story] == Side::kSideB));
 			});
 		}
 
@@ -274,11 +320,32 @@ namespace SideRules
 		}
 
 	private:
+		template <class Done>
+		void Prove(std::uint8_t a_story, std::uint8_t a_was, std::uint8_t a_side, Done&& a_done)
+		{
+			const auto theirs = SideOf(a_story);
+			const bool oath = a_was == Side::kNoSide && theirs == Side::kNoSide;
+			const bool change = OneOfTwo(a_was) && theirs == a_was && a_side == Other(a_was);
+			if (!OneOfTwo(a_side) || (!oath && !change)) {
+				return;
+			}
+			const auto a = static_cast<std::uint8_t>(oath ? SideMark::kCommitA : SideMark::kToA);
+			const auto b = static_cast<std::uint8_t>(oath ? SideMark::kCommitB : SideMark::kToB);
+			for (const auto& m : marks) {
+				if (m.story == a_story && m.kind == (a_side == Side::kSideA ? a : b) && a_done(m.questId, m.stage)) {
+					proof.push_back(m);
+				}
+			}
+		}
 		[[nodiscard]] bool Has(std::uint32_t a_quest) const { return std::ranges::contains(marks, a_quest, &SideMark::questId); }
 
 		std::vector<SideMark>                          marks;
 		std::vector<std::uint8_t>                      own;
 		std::vector<Protocol::GroupSide>               group;  // as last heard
+		std::vector<std::uint8_t>                      before;  // our own as the last answer came
+		std::vector<SideMark>                          proof;
+		std::set<std::uint8_t>                         comes;   // stories our player was told of, their own part in it to come
+		std::set<std::uint32_t>                        kept;    // our player's own though the stories are not known now
 		std::set<std::pair<std::uint8_t, std::uint8_t>> told;   // story and the group's side our player was told they are apart from
 		std::uint32_t                                  turn = 0;
 		std::uint32_t                                  answered = 0;

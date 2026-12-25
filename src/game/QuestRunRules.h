@@ -1417,6 +1417,9 @@ namespace QuestRunRules
 			return run;
 		}
 
+		// The quest the next start is of (0: none waits).
+		[[nodiscard]] std::uint32_t First() const { return waiting.empty() ? 0 : waiting.front().run.questId; }
+
 		// Whether a start of the quest is waiting: its stages wait behind it, or the first would start it with our own picks.
 		[[nodiscard]] bool Waits(std::uint32_t a_questId) const
 		{

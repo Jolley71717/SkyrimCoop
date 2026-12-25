@@ -94,8 +94,10 @@ namespace WorldObjects
 	// friends' uses are taken back.
 	void BeforeSave();
 
-	// A compiled script of the game's, read once from its file (none: it could not be): what it points to stays as it is.
-	[[nodiscard]] const PexRead::Script* Script(std::string_view a_type);
+	// Reads compiled scripts from their files on the thread that reads ahead, one behind another and behind what the areas around
+	// our player need: a_each is called there with each one (none: it could not be read), which is not kept,
+	// and the milliseconds it took.
+	void ReadScripts(std::vector<std::string> a_types, std::function<void(const std::string&, const PexRead::Script*, double)> a_each);
 
 	// From the session: a report of ours it did not take (kRefRefused). It is no longer out; a busy one goes again.
 	void Refused(const Protocol::RefRefusal& a_refusal);

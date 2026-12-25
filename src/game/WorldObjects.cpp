@@ -26,6 +26,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <deque>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -652,7 +653,37 @@ namespace WorldObjects
 		std::mutex               aheadLock;
 		std::condition_variable  aheadWake;
 		std::vector<std::string> ahead;               // under aheadLock
+		std::deque<std::function<void()>> aheadJobs;  // ... and what else is to be read, once no type waits
 		bool                     aheadRuns = false;  // ... this too
+
+		// Under aheadLock.
+		void WakeReader()
+		{
+			if (!std::exchange(aheadRuns, true)) {
+				std::thread([] {
+					for (;;) {
+						std::vector<std::string> types;
+						std::function<void()>    job;
+						{
+							std::unique_lock wait{ aheadLock };
+							aheadWake.wait(wait, [] { return !ahead.empty() || !aheadJobs.empty(); });
+							types.swap(ahead);
+							if (types.empty()) {
+								job = std::move(aheadJobs.front());
+								aheadJobs.pop_front();
+							}
+						}
+						for (const auto& type : types) {
+							AnswerOf(type, true);
+						}
+						if (job) {
+							job();
+						}
+					}
+				}).detach();
+			}
+			aheadWake.notify_one();
+		}
 
 		void ReadAhead(std::vector<std::string> a_types)
 		{
@@ -662,22 +693,7 @@ namespace WorldObjects
 			}
 			std::lock_guard guard{ aheadLock };
 			ahead.insert(ahead.end(), std::make_move_iterator(a_types.begin()), std::make_move_iterator(a_types.end()));
-			if (!std::exchange(aheadRuns, true)) {
-				std::thread([] {
-					for (;;) {
-						std::vector<std::string> types;
-						{
-							std::unique_lock wait{ aheadLock };
-							aheadWake.wait(wait, [] { return !ahead.empty(); });
-							types.swap(ahead);
-						}
-						for (const auto& type : types) {
-							AnswerOf(type, true);
-						}
-					}
-				}).detach();
-			}
-			aheadWake.notify_one();
+			WakeReader();
 		}
 
 		// A script bound to a reference, or to a quest alias it is in now.
@@ -2074,7 +2090,21 @@ namespace WorldObjects
 		}
 	}
 
-	const PexRead::Script* Script(std::string_view a_type) { return ScriptOf(a_type); }
+	void ReadScripts(std::vector<std::string> a_types, std::function<void(const std::string&, const PexRead::Script*, double)> a_each)
+	{
+		if (a_types.empty()) {
+			return;
+		}
+		std::lock_guard guard{ aheadLock };
+		for (auto& type : a_types) {
+			aheadJobs.push_back([type = std::move(type), a_each] {
+				const auto since = std::chrono::steady_clock::now();
+				const auto script = ReadScript(type);
+				a_each(type, script ? &*script : nullptr, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - since).count());
+			});
+		}
+		WakeReader();
+	}
 
 	bool Install()
 	{

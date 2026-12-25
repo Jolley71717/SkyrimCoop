@@ -101,9 +101,12 @@ namespace QuestSync
 		std::optional<bool>            sidesAsked;    // ... the developer channel's word on that, over the setting's
 		std::vector<Protocol::SideAsk> sideAsks;      // our player is about to choose: to say
 		std::vector<std::string>       sideNotices;   // to show
+		std::vector<StageEvent>        sideHeld;      // what our own world did in a story whose answer is not here yet (HoldForSides)
 		// ... and the two-sided stories of mods, found in their quests' scripts a few quests a frame (StepSideScan)
-		std::size_t                    sideScan = 0;  // how far, in the catalog
-		std::vector<SideScripts::Shuts>  sideShuts;
+		std::size_t                    sideScan = 0;       // how far, in the catalog
+		double                         sideScanMs = 0;     // the time it took the game's own thread
+		bool                           sideRead = false;   // its scripts are with the reading thread, or read
+		std::vector<SideQuests::Fragment> sideFragments;
 		std::vector<Protocol::SideMark>  modSides;
 
 		std::uint32_t                  ourId = 0;
@@ -1420,7 +1423,8 @@ namespace QuestSync
 		void StartForFriend(const SendFn& a_send, bool a_busy, Clock::time_point a_now)
 		{
 			bool       late = false;
-			const auto run = friendStarts.Next(a_busy, a_now, late);
+			// ... none of a story while our own oath in it is not answered: which side's quests are the group's is not known yet
+			const auto run = friendStarts.Next(a_busy || sides.Waits(friendStarts.First()), a_now, late);
 			if (!run) {
 				return;
 			}
@@ -1614,6 +1618,7 @@ namespace QuestSync
 			sidesOn.reset();
 			sideAsks.clear();
 			sideNotices.clear();
+			sideHeld.clear();
 			Reclass();
 		}
 
@@ -1878,6 +1883,7 @@ namespace QuestSync
 			const bool brings = sides.Brings(quest->GetFormID());
 			here.caughtUp = brings || story.Begun(quest->GetFormID());
 			here.beforeOath = brings && a_reporter == 0 && !here.started && Current(quest) == 0 && a_entry.kind == Entry::kStage && !sides.Oath(quest->GetFormID(), a_entry.index);
+			here.beforeOath = here.beforeOath || (a_entry.kind == Entry::kStage && !here.started && Current(quest) == 0 && sides.Already(quest->GetFormID(), a_entry.index));
 			here.sessionEnded = view.Known(Entry{ a_entry.questId, Entry::kCompleted, 0, 0 }) || view.Known(Entry{ a_entry.questId, Entry::kFailed, 0, 0 });
 			here.current = Current(quest);
 			switch (a_entry.kind) {
@@ -2397,7 +2403,9 @@ namespace QuestSync
 		// The events waiting, known as set here and not reported.
 		void TakeAsPast()
 		{
-			for (const auto& event : TakeQueue()) {
+			auto past = std::exchange(sideHeld, {});
+			std::ranges::move(TakeQueue(), std::back_inserter(past));
+			for (const auto& event : past) {
 				if (event.kind == StageEvent::kStage) {
 					seen[event.quest].insert(event.stage);
 				} else if (event.kind == StageEvent::kStop) {
@@ -2808,45 +2816,64 @@ namespace QuestSync
 				*sidesOn && !modSides.empty() ? SideRules::Stories(marks) - SideRules::kStories : 0);
 		}
 
-		// Two quests of a mod that shut each other are a story with two sides too (SideScripts.h). Read once in a game, a few
-		// quests a frame: their scripts are read from their files. True: some were found, now that all are read.
+		// Two quests of a mod that shut each other are a story with two sides too (SideScripts.h). Looked for once in a game: a few
+		// quests a frame are asked which scripts their stages run, the thread that reads ahead reads those from their files, and
+		// then the quests they speak of are looked up. True: some stories were found, now that all are read.
 		bool StepSideScan()
 		{
 			constexpr int A_FRAME = 4;
-			if (sideScan >= catalog.size()) {
-				return false;
-			}
-			for (int n = 0; sideScan < catalog.size() && n < A_FRAME; ++sideScan) {
-				const auto& known = catalog[sideScan];
-				const auto  id = known.quest->GetFormID();
-				if (known.record != Class::kShared || QuestRules::OfAuditedMaster(id) || FormIds::IsRuntime(id)) {
-					continue;
-				}
-				++n;
-				std::size_t walked = 0;
-				for (auto node = reinterpret_cast<const StageNode*>(&known.quest->executedStages); node && walked < MAX_STAGES; node = node->next, ++walked) {
-					// a quest's start-up stage is no choice: two quests of which one runs at a time are not two sides
-					if (!node->stage || node->stage->data.flags.any(RE::QUEST_STAGE_DATA::Flag::kStartUpStage)) {
+			const auto    began = Clock::now();
+			const auto    spent = [&] { sideScanMs += std::chrono::duration<double, std::milli>(Clock::now() - began).count(); };
+			if (sideScan < catalog.size()) {
+				for (int n = 0; sideScan < catalog.size() && n < A_FRAME; ++sideScan) {
+					const auto& known = catalog[sideScan];
+					const auto  id = known.quest->GetFormID();
+					if (known.record != Class::kShared || QuestRules::OfAuditedMaster(id) || FormIds::IsRuntime(id)) {
 						continue;
 					}
-					std::uint8_t items = 0;
-					for (auto at = ItemsOf(node->stage); at && items < 32; at = at->next) {
-						++items;
-					}
-					for (const auto& [other, stage] : SideQuests::SetsOf(*known.quest, node->stage->data.index, items)) {
-						const auto to = QuestOf(other);
-						const auto stages = Stages(to);
-						const auto it = std::ranges::find(stages, stage, &StageRead::index);
-						if (it != stages.end() && (it->ends || it->shutDown)) {
-							sideShuts.push_back({ id, node->stage->data.index, other });
+					++n;
+					std::size_t walked = 0;
+					for (auto node = reinterpret_cast<const StageNode*>(&known.quest->executedStages); node && walked < MAX_STAGES; node = node->next, ++walked) {
+						// a quest's start-up stage is no choice: two quests of which one runs at a time are not two sides
+						if (!node->stage || node->stage->data.flags.any(RE::QUEST_STAGE_DATA::Flag::kStartUpStage)) {
+							continue;
 						}
+						std::uint8_t items = 0;
+						for (auto at = ItemsOf(node->stage); at && items < 32; at = at->next) {
+							++items;
+						}
+						std::ranges::move(SideQuests::FragmentsOf(id, node->stage->data.index, items), std::back_inserter(sideFragments));
+					}
+				}
+				spent();
+				return false;
+			}
+			if (!std::exchange(sideRead, true)) {
+				SideQuests::Read(std::exchange(sideFragments, {}));
+			}
+			const auto read = SideQuests::Take();
+			if (!read) {
+				return false;
+			}
+			std::vector<SideScripts::Shuts> shuts;
+			for (const auto& one : read->found) {
+				const auto quest = QuestOf(one.fragment.quest);
+				for (const auto& set : one.sets) {
+					const auto to = quest ? QuestOf(SideQuests::QuestIn(*quest, one.fragment.script, set.property)) : nullptr;
+					if (!to || to == quest) {
+						continue;
+					}
+					const auto stages = Stages(to);
+					const auto it = std::ranges::find(stages, set.stage, &StageRead::index);
+					if (it != stages.end() && (it->ends || it->shutDown)) {
+						shuts.push_back({ one.fragment.quest, one.fragment.stage, to->GetFormID() });
 					}
 				}
 			}
-			if (sideScan < catalog.size()) {
-				return false;
-			}
-			modSides = SideScripts::Stories(sideShuts, SideRules::kStories);
+			modSides = SideScripts::Stories(shuts, SideRules::kStories);
+			spent();
+			logs::info("Quests: looked for mods' stories with two sides: {} marks; {} scripts read in {:.1f} ms on the reading thread, {:.1f} ms of the game's own in all",
+				modSides.size(), read->scripts, read->ms, sideScanMs);
 			for (const auto& mark : modSides) {
 				if (mark.kind == Protocol::SideMark::kCommitA || mark.kind == Protocol::SideMark::kCommitB) {
 					logs::info("Quests: {} stage {} is a choice of side {} in a mod's story with two (it shuts the other's quest, and that one this)", QuestName(mark.questId), mark.stage,
@@ -2863,9 +2890,37 @@ namespace QuestSync
 				const auto quest = QuestOf(a_quest);
 				return quest && StageDone(quest, a_stage);
 			}, a_now);
-			if (said) {
-				a_send(Protocol::Encode(*said));
+			if (!said) {
+				return;
 			}
+			a_send(Protocol::Encode(*said));
+			// ... and the stages that make it so, right behind it: the server takes a side only with them
+			std::vector<Entry> made;
+			for (const auto& mark : sides.Proof()) {
+				made.push_back({ mark.questId, Entry::kStage, mark.stage, 0 });
+				(void)view.Offer(made.back());  // its event, read next, says it no second time
+			}
+			for (auto& packet : Protocol::Batches(made, Protocol::MessageType::kQuests)) {
+				a_send(std::move(packet));
+			}
+		}
+
+		// The events to read now: those of a story whose answer is still to come wait for it. An oath starts its side's next
+		// quest within its own stage, and in a tie with another player's that quest is our player's own: nothing of it is said
+		// or asked of the host's game before it is known.
+		std::vector<StageEvent> HoldForSides(std::vector<StageEvent> a_events)
+		{
+			auto all = std::exchange(sideHeld, {});
+			std::ranges::move(a_events, std::back_inserter(all));
+			std::vector<StageEvent> now;
+			for (const auto& event : all) {
+				if (sides.Waits(event.quest) && sideHeld.size() < MAX_QUEUED) {
+					sideHeld.push_back(event);
+				} else {
+					now.push_back(event);
+				}
+			}
+			return now;
 		}
 
 		// The quests of a story whose other side the group took are our player's own, all of them, those both sides have too:
@@ -3103,16 +3158,21 @@ namespace QuestSync
 		// start it there with the host's own picks
 		const auto startsHere = [](RE::TESQuest* a_quest) { return !host && a_quest && a_quest->IsEnabled() && StartUnderWay(a_quest) && !follower.PhaseOf(a_quest->GetFormID()); };
 		for (const auto held = std::exchange(heldStages, {}); const auto& entry : held) {
-			if (startsHere(QuestOf(entry.questId))) {
+			if (startsHere(QuestOf(entry.questId)) || sides.Waits(entry.questId)) {
 				heldStages.push_back(entry);
 				continue;
 			}
 			OfferStage(entry, now, news);
 		}
 		// the events first: a stage is done before its event is sent, so a side said now is that of every stage said below
-		const auto events = TakeQueue();
+		auto fresh = TakeQueue();
+		for (const auto& event : fresh) {
+			if (event.kind == StageEvent::kStage) {
+				seen[event.quest].insert(event.stage);  // done, though its event may wait below: the side is read from it
+			}
+		}
 		SaySides(a_send, now);
-		for (const auto& event : events) {
+		for (const auto& event : HoldForSides(std::move(fresh))) {
 			++counts.events;
 			const auto quest = QuestOf(event.quest);
 			if (event.kind == StageEvent::kStage) {
@@ -3192,7 +3252,7 @@ namespace QuestSync
 				// now as the event would have (a late event of the same start then begins nothing: Keeper::Begins)
 				for (const auto& known : catalog) {
 					if ((known.cls == Class::kShared || known.cls == Class::kRadiant) && !FormIds::IsRuntime(known.quest->GetFormID()) &&
-						keeper.Unbegun(known.quest->GetFormID(), Running(known.quest))) {
+						!sides.Waits(known.quest->GetFormID()) && keeper.Unbegun(known.quest->GetFormID(), Running(known.quest))) {
 						BeginRun(a_send, known.quest, known.cls, true, now, news);
 						++counts.runsCaught;
 						logs::info("Quests: {} runs here with no start of it heard (its start event did not come): run {} of the session's from now",
@@ -3641,6 +3701,14 @@ namespace QuestSync
 		ApplySides(now);
 		for (const auto& one : news.chosen) {
 			sideNotices.push_back(Text::Format("side.chosen", { { "side", SideName(one.story, one.side) } }));
+		}
+		for (const auto& one : news.sworn) {
+			sideNotices.push_back(Text::Format("side.sworn", { { "side", SideName(one.story, one.side) } }));
+			logs::info("Quests: our player has come to the group's side {} in story {}", one.side, one.story);
+		}
+		for (const auto& one : news.alone) {
+			sideNotices.push_back(Text::Format("side.alone", { { "sides", StoryName(one.story) } }));
+			logs::info("Quests: the group is on no side in story {} and our player on one: that story is their own until the group has theirs", one.story);
 		}
 		for (const auto& one : news.apart) {
 			sideNotices.push_back(Text::Format("side.apart", { { "side", SideName(one.story, one.side) } }));

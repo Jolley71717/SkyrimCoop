@@ -84,7 +84,11 @@ namespace
 		{
 			auto& game = games.at(a_player);
 			while (const auto own = game.Step()) {
-				if (book.Say(a_player, *own, a_player == 1, false, [&](const SideMark& a_m) { return said.contains({ a_m.questId, a_m.stage }); })) {
+				bool changed = book.Say(a_player, *own, a_player == 1, false, [&](const SideMark& a_m) { return said.contains({ a_m.questId, a_m.stage }); });
+				for (const auto& mark : game.watch.Proof()) {
+					changed = book.Commit(a_player, mark.questId, mark.stage, a_player == 1) || changed;  // reported right behind the word
+				}
+				if (changed) {
 					for (auto& [id, other] : games) {
 						Tell(id);
 					}
@@ -155,6 +159,21 @@ namespace
 	std::vector<std::uint8_t> Stage(std::uint32_t a_quest, std::uint16_t a_stage, MT a_type = MT::kQuests)
 	{
 		return Protocol::Batches({ QuestEntry{ a_quest, QuestEntry::kStage, a_stage, 0 } }, a_type).front();
+	}
+
+	std::vector<std::uint8_t> Start(std::uint32_t a_quest, std::uint32_t a_run)
+	{
+		Protocol::QuestRun run;
+		run.questId = a_quest;
+		run.run = a_run;
+		run.flags = Protocol::QuestRun::kFilled;
+		return Protocol::Encode(run, MT::kFriendRun);
+	}
+	std::optional<std::uint8_t> AnswerTo(Fixture& a_f, PeerId a_peer)
+	{
+		const auto packet = a_f.fake->WaitFor(a_peer, Type(MT::kFriendRunAnswer));
+		const auto answer = packet ? Protocol::DecodeFriendRunAnswer(*packet) : std::nullopt;
+		return answer ? std::optional{ answer->answer } : std::nullopt;
 	}
 
 	std::optional<Sides> SidesTo(Fixture& a_f, PeerId a_peer)
@@ -232,8 +251,10 @@ TEST("sides: the first oath the server hears is the group's, and everyone goes w
 		CHECK(!s.Apart(id));
 		CHECK(s.Takes(id, WAR));
 		CHECK(s.last[id].chosen.size() == 1);  // each is told
+		CHECK(s.last[id].sworn.empty());
 	}
 	s.Do(3, LEGION_OATH, 200);  // the session's word made in the others' games
+	CHECK(s.last[3].sworn.empty());  // which they were told of already
 	s.Do(1, LEGION_OATH, 200);
 	CHECK(s.book.Of(0).side == LEGION);
 	CHECK(!s.Apart(1) && !s.Apart(2) && !s.Apart(3));
@@ -261,6 +282,7 @@ TEST("sides: a tie: the second oath is not the group's, its player keeps what th
 	CHECK(!s.Apart(1) && !s.Apart(2));
 	s.Tell(3);
 	CHECK(s.last[3].apart.empty());  // told once
+	CHECK(!s.book.Commit(3, STORM_OATH, 200, false));  // nor does its stage, reported again, move anything
 	s.Do(3, STORM_CROWN, 180);
 	CHECK(s.last[3].apart.empty());
 }
@@ -286,7 +308,12 @@ TEST("sides: between an oath and the server's answer a game makes nothing of the
 	REQUIRE(again);
 	CHECK(!again->base);
 	CHECK(again->turn == said->turn + 1);
-	CHECK(s.book.Say(2, *again, false));
+	(void)s.book.Say(2, *again, false);
+	CHECK(!s.book.For(2));  // no answer before the oath's stage is there too
+	CHECK(s.book.Judge(2, WAR) == SideBook::Word::kWait);
+	REQUIRE(game.watch.Proof().size() == 1);
+	CHECK((game.watch.Proof()[0] == SideMark{ 0, SideMark::kCommitB, 200, STORM_OATH }));
+	CHECK(s.book.Commit(2, STORM_OATH, 200, false));
 	(void)game.watch.Heard(*s.book.For(2));
 	CHECK(!game.watch.Waits(WAR));
 	CHECK(s.book.Of(0).side == STORM);
@@ -339,6 +366,7 @@ TEST("sides: a joiner on no side is brought to the group's by its oath alone")
 	CHECK(!watch.Oath(LEGION_OATH, 160));  // what came before it is passed over
 	CHECK(!watch.Brings(LEGION_CROWN));
 	s.Do(2, LEGION_OATH, 200);  // made there
+	CHECK(s.last[2].sworn.size() == 1);  // and they are told
 	CHECK(!watch.Brings(LEGION_OATH));
 	CHECK(!s.Apart(2));
 	CHECK(s.book.Of(0).by == 0);
@@ -420,6 +448,9 @@ TEST("sides: an older save of the host's leaves no side its world does not have"
 	CHECK(s.book.Of(0).side == NONE);
 	CHECK(!s.Apart(1));
 	CHECK(s.Apart(2));  // sworn already: their own until the group is there
+	CHECK(s.last[2].alone.size() == 1);  // told at once
+	CHECK(!s.book.Commit(2, LEGION_OATH, 200, false));  // the host may have loaded to undo it: it is no oath in this world
+	CHECK(s.book.Of(0).side == NONE);
 	CHECK(s.Takes(1, WAR));
 	s.Do(1, STORM_OATH, 200);
 	CHECK(s.book.Of(0).side == STORM);
@@ -441,7 +472,9 @@ TEST("sides: what a friend says before its game heard of the host's new world is
 	CHECK(book.For(2));
 	book.NewWorld();
 	CHECK(!book.Say(2, Own(2, false, STORM), false, true));
+	CHECK(!book.Commit(2, STORM_OATH, 200, false));
 	CHECK(book.Say(1, Own(2, true, NONE), true));
+	CHECK(!book.Commit(2, STORM_OATH, 200, false));  // their game has not heard of that world yet
 	CHECK(book.Of(0).side == NONE);
 	(void)book.Say(3, Own(1, false, STORM), false);  // a first word is of the past, whatever it says of itself
 	CHECK(book.Of(0).side == NONE);
@@ -511,10 +544,122 @@ TEST("sides: with the host's switch off there are no stories, and every word is 
 		game.watch.Rows({ true, {} });
 		CHECK(!game.Step());
 		CHECK(!game.watch.Waits(WAR));
-		CHECK(!game.watch.Apart(WAR));
+		CHECK(game.watch.Apart(WAR) == (id == 2));  // who stood apart does so until the next session
 		CHECK(!game.watch.Brings(LEGION_OATH));
 	}
 	CHECK(s.Takes(2, STORM_OATH));
+}
+
+TEST("sides: the switch turned off in a session leaves who stands apart as they are until the next one")
+{
+	Session s;
+	s.Join(1, { { LEGION_OATH, 200 } });
+	s.Join(2, { { STORM_OATH, 200 } });
+	s.Join(3, { { LEGION_OATH, 200 } });
+	auto& apart = s.games.at(2);
+	for (auto& [id, game] : s.games) {
+		game.watch.Rows({ true, {} });
+		CHECK(!game.Step());
+	}
+	CHECK(!apart.watch.Waits());
+	CHECK(apart.watch.Apart(WAR));  // nothing of the group's side is made in their world for it
+	CHECK(apart.watch.ApartQuests().contains(LEGION_OATH));
+	CHECK(!s.games.at(3).watch.Apart(WAR));
+	// on again, and off again before the answer: the same
+	apart.watch.Rows({ true, War() });
+	CHECK(apart.watch.Apart(WAR));
+	apart.watch.Rows({ true, {} });
+	CHECK(apart.watch.Apart(WAR));
+	apart.watch.Clear();  // the next session
+	CHECK(!apart.watch.Apart(WAR));
+}
+
+TEST("sides: a side counts once its stage is there, and one that never comes keeps nobody waiting for good")
+{
+	SideBook book;
+	book.Rows({ true, War() });
+	(void)book.Say(1, Own(1, true, NONE), true);
+	(void)book.Say(2, Own(1, true, NONE), false);
+	CHECK(!book.Say(2, Own(2, false, LEGION), false));
+	CHECK(book.Of(0).side == NONE);
+	CHECK(!book.For(2));
+	CHECK(!book.Commit(2, STORM_OATH, 200, false));   // not the side they said
+	CHECK(!book.Commit(2, LEGION_OATH, 160, false));  // no oath
+	CHECK(!book.Commit(3, LEGION_OATH, 200, false));  // nobody
+	(void)book.Say(2, Own(3, false, LEGION), false);
+	const auto told = book.For(2);
+	REQUIRE(told);
+	CHECK((*told == Sides{ 3, { { 0, NONE, true, 0 } } }));
+	CHECK(book.Commit(2, LEGION_OATH, 200, false));  // late, and good all the same
+	CHECK(book.Of(0).side == LEGION);
+	// a change the same way
+	CHECK(!book.Say(2, Own(4, false, STORM), false));
+	CHECK(book.Of(0).side == LEGION);
+	CHECK(book.Commit(2, LEGION_CROWN, 220, false));
+	CHECK(book.Of(0).side == STORM);
+}
+
+TEST("sides: a friend changes the group's side once in a story, until the host's next world; the host as often as the game lets them")
+{
+	SideBook   book;
+	const auto change = [&](std::uint32_t a_player, std::uint32_t a_turn, std::uint8_t a_side) {
+		(void)book.Say(a_player, Own(a_turn, false, a_side), a_player == 1);
+		return book.Commit(a_player, a_side == STORM ? LEGION_CROWN : STORM_CROWN, 220, a_player == 1);
+	};
+	book.Rows({ true, War() });
+	(void)book.Say(1, Own(1, true, LEGION), true);
+	(void)book.Say(2, Own(1, true, LEGION), false);
+	CHECK(change(2, 2, STORM));
+	CHECK(book.Of(0).side == STORM);
+	(void)change(2, 3, LEGION);
+	CHECK(book.Of(0).side == STORM);
+	CHECK(book.Judge(2, WAR) == SideBook::Word::kRefused);  // that one is their own, and they are told
+	CHECK((book.For(2) == Sides{ 3, { { 0, STORM, true, 2 } } }));
+	CHECK(change(1, 2, STORM) == false);  // the host's game makes the group's change
+	CHECK(change(1, 3, LEGION));
+	CHECK(change(1, 4, STORM));
+	CHECK(book.Of(0).side == STORM);
+	book.NewWorld();
+	(void)book.Say(1, Own(5, true, LEGION), true);
+	(void)book.Say(2, Own(4, true, LEGION), false);
+	CHECK(change(2, 5, STORM));
+}
+
+TEST("sides: an oath given while the host was loading is heard once the host's world has spoken, unless that is on the other side")
+{
+	for (const auto hosts : { NONE, STORM }) {
+		SideBook book;
+		book.Rows({ true, War() });
+		(void)book.Say(1, Own(1, true, NONE), true);
+		(void)book.Say(2, Own(1, true, NONE), false);
+		book.NewWorld();
+		(void)book.Say(2, Own(2, false, LEGION), false, true);
+		book.Keep(2, LEGION_OATH, 200);
+		book.Keep(2, STORM_OATH, 200);  // not what they said
+		CHECK(book.Ripe().empty());
+		(void)book.Say(1, Own(2, true, hosts), true);
+		CHECK(book.Ripe().empty());  // their game has not said its world again yet
+		(void)book.Say(2, Own(3, true, LEGION), false);
+		const auto ripe = book.Ripe();
+		CHECK((ripe == std::vector<SideBook::Oath>{ { 2, LEGION_OATH, 200 } }));
+		CHECK(book.Commit(2, LEGION_OATH, 200, false) == (hosts == NONE));
+		CHECK(book.Of(0).side == (hosts == NONE ? LEGION : STORM));
+		CHECK(book.Ripe().empty());
+		REQUIRE(book.For(2));
+		CHECK(book.For(2)->sides[0].apart == (hosts != NONE));
+	}
+}
+
+TEST("sides: a change of sides to the one our player is on already is not made in a quest that never began here")
+{
+	Session s;
+	s.Join(1, { { STORM_OATH, 200 } });
+	s.Join(2, { { LEGION_OATH, 200 } });
+	CHECK(s.games.at(2).watch.Already(STORM_CROWN, 220));
+	CHECK(!s.games.at(2).watch.Already(LEGION_CROWN, 220));
+	CHECK(!s.games.at(2).watch.Already(STORM_CROWN, 180));
+	s.Do(1, STORM_CROWN, 220);
+	CHECK(!s.Apart(2));
 }
 
 TEST("sides: a world that took both sides before the rule is with the group whatever that has")
@@ -612,8 +757,21 @@ TEST("sides: over the server the group's side is the first oath's, the other's w
 
 	f.fake->Deliver(2, Protocol::Encode(Own(2, false, LEGION)));
 	f.fake->Deliver(3, Protocol::Encode(Own(2, false, STORM)));
+	// the oath starts its side's next quest within its own stage: not known yet whose side counts, so the host's game is not asked
+	f.fake->Deliver(3, Start(STORM_CROWN, 1));
+	CHECK(AnswerTo(f, 3) == Protocol::FriendRunAnswer::kNotNow);
 	f.fake->Deliver(2, Stage(LEGION_OATH, 200));
 	f.fake->Deliver(3, Stage(STORM_OATH, 200));
+	f.fake->Deliver(3, Start(STORM_CROWN, 2));  // nor now that it is known
+	CHECK(AnswerTo(f, 3) == Protocol::FriendRunAnswer::kNotNow);
+	f.fake->Deliver(3, Start(OTHER, 3));
+	const auto start = f.fake->WaitFor(1, Type(MT::kFriendRun));
+	REQUIRE(start);
+	CHECK(Protocol::DecodeQuestRun(*start)->questId == OTHER);  // the first the host heard of
+	f.fake->Deliver(2, Start(LEGION_CROWN, 1));
+	const auto theirs = f.fake->WaitFor(1, Type(MT::kFriendRun));
+	REQUIRE(theirs);
+	CHECK(Protocol::DecodeQuestRun(*theirs)->questId == LEGION_CROWN);  // the group's side's goes on as any quest
 	auto toCat = SidesTo(f, 3);
 	REQUIRE(toCat);
 	if (toCat->turn == 1) {
@@ -653,4 +811,139 @@ TEST("sides: over the server the group's side is the first oath's, the other's w
 	const auto anew = SidesTo(f, 1);
 	REQUIRE(anew);
 	CHECK((*anew == Sides{ 2, {} }));
+}
+
+namespace
+{
+	// Three in a session with the civil war's rows, on no side.
+	void Undecided(Fixture& a_f)
+	{
+		Hosted(a_f);
+		a_f.fake->Deliver(1, Protocol::Encode(SideRows{ true, War() }));
+		for (const PeerId peer : { 1, 2, 3 }) {
+			a_f.fake->Deliver(peer, Protocol::Encode(Own(1, true, NONE)));
+			REQUIRE(SidesTo(a_f, peer));
+		}
+	}
+
+	Server::Options Hosts()
+	{
+		Server::Options options;
+		options.hostIdentity = 77;
+		return options;
+	}
+
+	// The oaths a game was told of since it was last looked at.
+	std::vector<QuestEntry> OathsTo(Fixture& a_f, PeerId a_peer)
+	{
+		REQUIRE(a_f.fake->Settle());
+		std::vector<QuestEntry> out;
+		for (const auto& packet : a_f.fake->Take(a_peer)) {
+			if (const auto batch = Protocol::PeekType(packet) == MT::kRemoteQuests ? Protocol::DecodeQuestBatch(packet) : std::nullopt) {
+				std::ranges::copy_if(batch->entries, std::back_inserter(out), [](const QuestEntry& a_e) { return a_e.questId == LEGION_OATH || a_e.questId == STORM_OATH; });
+			}
+		}
+		return out;
+	}
+}
+
+TEST("sides: over the server an oath given while the host loads is the group's once the host's world has spoken")
+{
+	Fixture f{ Hosts() };
+	Undecided(f);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::QuestReset{}, false));  // the host has loaded
+	REQUIRE(f.fake->WaitFor(2, Type(MT::kQuestReset)));
+	f.fake->Deliver(2, Protocol::Encode(Own(2, false, LEGION)));  // sworn before their game heard of it
+	f.fake->Deliver(2, Stage(LEGION_OATH, 200));
+	f.fake->Deliver(1, Protocol::Encode(Own(2, true, NONE)));
+	CHECK(OathsTo(f, 1).empty());
+	f.fake->Deliver(2, Protocol::Writer{ MT::kQuestResetSeen }.Data());
+	f.fake->Deliver(2, Protocol::Encode(Own(3, true, LEGION)));
+	const auto heard = OathsTo(f, 1);  // the host's game makes it, as any friend's
+	REQUIRE(heard.size() == 1);
+	CHECK(heard[0].questId == LEGION_OATH);
+	f.fake->Deliver(1, Protocol::Encode(Own(3, false, LEGION)));
+	const auto side = SidesTo(f, 1);
+	REQUIRE(side);
+	CHECK((*side == Sides{ 3, { { 0, LEGION, false, 2 } } }));
+}
+
+TEST("sides: over the server an oath from before the host's older save swears nobody again, and who gave it is told")
+{
+	Fixture f{ Hosts() };
+	Undecided(f);
+	f.fake->Deliver(2, Protocol::Encode(Own(2, false, LEGION)));
+	f.fake->Deliver(2, Stage(LEGION_OATH, 200));
+	REQUIRE(OathsTo(f, 1).size() == 1);
+	(void)f.fake->Take(2);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::QuestReset{}, false));
+	f.fake->Deliver(1, Protocol::Encode(Own(2, true, NONE)));
+	f.fake->Deliver(2, Protocol::Writer{ MT::kQuestResetSeen }.Data());
+	f.fake->Deliver(2, Protocol::Encode(Own(3, true, LEGION)));
+	const auto told = SidesTo(f, 2);
+	REQUIRE(told);
+	CHECK((*told == Sides{ 3, { { 0, NONE, true, 0 } } }));
+	f.fake->Deliver(2, Stage(LEGION_OATH, 200));
+	CHECK(OathsTo(f, 1).empty());
+	// the host takes the same side: together again
+	f.fake->Deliver(1, Protocol::Encode(Own(3, false, LEGION)));
+	f.fake->Deliver(1, Stage(LEGION_OATH, 200));
+	const auto again = SidesTo(f, 2);
+	REQUIRE(again);
+	CHECK((*again == Sides{ 3, { { 0, LEGION, false, 1 } } }));
+}
+
+TEST("sides: over the server a side said with no stage of it moves nobody, and a friend changes the group's once")
+{
+	Fixture f{ Hosts() };
+	Undecided(f);
+	f.fake->Deliver(2, Protocol::Encode(Own(2, false, LEGION)));
+	f.fake->Deliver(3, Protocol::Encode(Own(2, true, NONE)));
+	const auto none = SidesTo(f, 3);
+	REQUIRE(none);
+	CHECK((*none == Sides{ 2, {} }));
+	f.fake->Deliver(2, Stage(LEGION_OATH, 200));
+	const auto sworn = SidesTo(f, 3);
+	REQUIRE(sworn);
+	CHECK((*sworn == Sides{ 2, { { 0, LEGION, false, 2 } } }));
+	f.fake->Deliver(2, Protocol::Encode(Own(3, false, STORM)));
+	f.fake->Deliver(2, Stage(LEGION_CROWN, 220));
+	const auto changed = SidesTo(f, 3);
+	REQUIRE(changed);
+	CHECK((*changed == Sides{ 2, { { 0, STORM, false, 2 } } }));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(1);
+	f.fake->Deliver(2, Protocol::Encode(Own(4, false, LEGION)));
+	f.fake->Deliver(2, Stage(STORM_CROWN, 220));
+	REQUIRE(f.fake->Settle());
+	for (const auto& packet : f.fake->Take(1)) {
+		CHECK(Protocol::PeekType(packet) != MT::kRemoteQuests);  // the second is their own
+		if (const auto word = Protocol::DecodeSides(packet)) {
+			CHECK(word->sides[0].side == STORM);
+		}
+	}
+}
+
+TEST("sides: over the server a player says only a few times that they are about to choose")
+{
+	Fixture f{ Hosts() };
+	Hosted(f);
+	std::vector<SideMark> marks;  // many stories, so each is news
+	for (std::uint8_t story = 0; story < 20; ++story) {
+		marks.push_back({ story, SideMark::kNotice, 10, 100u + story });
+	}
+	f.fake->Deliver(1, Protocol::Encode(SideRows{ true, marks }));
+	for (const PeerId peer : { 1, 2 }) {
+		f.fake->Deliver(peer, Protocol::Encode(Own(1, true, NONE)));
+		REQUIRE(SidesTo(f, peer));
+	}
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(3);
+	for (std::uint8_t story = 0; story < 20; ++story) {
+		f.fake->Deliver(2, Protocol::Encode(Protocol::SideAsk{ 0, story, false }));
+	}
+	REQUIRE(f.fake->Settle());
+	const auto told = std::ranges::count_if(f.fake->Take(3), [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kSideAsk; });
+	CHECK(told >= 8);
+	CHECK(told <= 10);
 }

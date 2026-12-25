@@ -63,8 +63,9 @@ namespace SideRules
 	// The side is the host's world's. It says so as its world comes into the session (its base: a welcome, a load); a load of an
 	// older save says it anew, so no side is left that the host's world does not have. While that world has none, the first
 	// player whose oath the server hears brings the group to a side; one who was with the group and changes sides takes it
-	// along. Nobody else's word moves it: a friend whose world was on a side before, or who comes second, stands apart, and
-	// the story is their own until their side and the group's are the same.
+	// along. An oath or a change counts once the stage that makes it is reported too (Commit), so the group is never on a side
+	// whose oath nobody's game can make. Nobody else's word moves it: a friend whose world was on a side before, or who comes
+	// second, stands apart, and the story is their own until their side and the group's are the same.
 	class SideBook
 	{
 	public:
@@ -99,9 +100,14 @@ namespace SideRules
 		{
 			hostSaid = false;
 			asked.clear();
+			changers.clear();
 			std::ranges::fill(groups, Group{});
 			for (auto& [id, player] : players) {
-				std::ranges::fill(player.with, false);
+				// an oath given before is of the world before, and is no oath in this one: the host may have loaded to undo it
+				player.current = false;
+				for (auto& at : player.stories) {
+					at = { .own = at.own };
+				}
 			}
 		}
 
@@ -114,64 +120,145 @@ namespace SideRules
 		void Left(std::uint32_t a_player) { players.erase(a_player); }
 
 		// A game's word on its own world. True: the group's side is another now, so everyone is to hear theirs. a_oldWorld: it
-		// has not heard yet that the host's world is new, so what it says is of before, and no oath of now. a_walked: whether
-		// the session's word has a mark's stage (an oath refused is not in it).
+		// has not heard yet that the host's world is new. a_walked: whether the session's word has a mark's stage (an oath
+		// refused is not in it).
 		bool Say(std::uint32_t a_player, const Protocol::OwnSides& a_said, bool a_host, bool a_oldWorld = false, const std::function<bool(const SideMark&)>& a_walked = {})
 		{
 			auto&      player = players[a_player];
-			const bool now = !a_said.base && !a_oldWorld && hostSaid && player.said;
+			const bool news = !a_said.base && player.said;
 			player.turn = a_said.turn;
 			player.said = true;
-			player.own.resize(groups.size(), Side::kNoSide);
-			player.with.resize(groups.size(), false);
-			bool       changed = false;
+			player.current = !a_oldWorld;
+			player.stories.resize(groups.size());
+			bool changed = false;
 			for (std::size_t story = 0; story < groups.size(); ++story) {
 				const auto it = std::ranges::find(a_said.sides, static_cast<std::uint8_t>(story), &Protocol::OwnSide::story);
 				const auto side = it == a_said.sides.end() ? static_cast<std::uint8_t>(Side::kNoSide) : it->side;
-				const auto before = std::exchange(player.own[story], side);
+				auto&      at = player.stories[story];
 				auto&      group = groups[story];
-				if (group.side == Side::kNoSide) {
-					if (a_host ? side != Side::kNoSide : now && before == Side::kNoSide && OneOfTwo(side)) {
-						group = { side, Side::kNoSide, now ? a_player : 0u };
-						changed = true;
-						std::erase_if(asked, [&](const auto& a_ask) { return a_ask.first == story; });  // what comes next is the crown
-					}
-				} else if (now && player.with[story] && OneOfTwo(side) && before == group.side && side == Other(before)) {
-					group = { side, before, a_player };
+				const auto before = std::exchange(at.own, side);
+				if (side != before) {
+					at.sworn = news && before == Side::kNoSide && OneOfTwo(side);
+					at.moved = news && !a_oldWorld && OneOfTwo(before) && side == Other(before);
+					at.words = 0;
+					at.kept.clear();
+				}
+				if (hostSaid && at.sworn) {
+					++at.words;
+				}
+				if (a_host && a_said.base && group.side == Side::kNoSide && side != Side::kNoSide) {
+					group = { side, Side::kNoSide, 0 };
 					changed = true;
-					std::erase_if(asked, [&](const auto& a_ask) { return a_ask.first == story; });  // the crown may come up again
 				}
 				// the other side's oath, by one who was on none: a second oath, and the story is their own from here on. But where
 				// the group swore that one itself and changed sides later, they are only on its way, and the change comes next
-				if (OneOfTwo(side) && side == Other(group.side) && before != group.side && before != side && !(now && before == Side::kNoSide && Walked(story, side, a_walked))) {
-					player.with[story] = false;
+				if (OneOfTwo(side) && side == Other(group.side) && before != group.side && before != side &&
+					!(news && hostSaid && before == Side::kNoSide && Walked(story, side, a_walked))) {
+					at.with = false;
 				}
 			}
 			if (a_host && !hostSaid) {
 				hostSaid = true;
 				changed = true;  // those who spoke before it wait for their answer
 			}
-			for (auto& [id, other] : players) {
-				Stand(other);
+			StandAll();
+			return changed;
+		}
+
+		// A stage a player reports: whether it makes the oath or the change of sides their game said just before, and the group's
+		// side is another by it. A friend changes the group's side once in a story, until the host's next world.
+		bool Commit(std::uint32_t a_player, std::uint32_t a_quest, std::uint16_t a_stage, bool a_host)
+		{
+			const auto it = players.find(a_player);
+			if (it == players.end() || !it->second.current || !hostSaid) {
+				return false;
+			}
+			bool changed = false;
+			for (const auto& m : marks) {
+				if (m.questId != a_quest || m.stage != a_stage || m.story >= it->second.stories.size()) {
+					continue;
+				}
+				auto&      at = it->second.stories[m.story];
+				auto&      group = groups[m.story];
+				const auto side = CommitOf(m.kind);
+				const auto to = ChangeOf(m.kind);
+				if (side != Side::kNoSide && at.sworn && at.own == side && group.side == Side::kNoSide) {
+					group = { side, Side::kNoSide, a_player };
+				} else if (to != Side::kNoSide && at.moved && at.with && at.own == to && group.side == Other(to)) {
+					at.moved = false;
+					if (!a_host && !changers.insert({ m.story, a_player }).second) {
+						at.with = false;  // theirs alone from here on, and they are told
+						changed = true;
+						continue;
+					}
+					group = { to, Other(to), a_player };
+				} else {
+					continue;
+				}
+				changed = true;
+				std::erase_if(asked, [&](const auto& a_ask) { return a_ask.first == m.story; });  // the crown may come up now, or again
+			}
+			if (changed) {
+				StandAll();
 			}
 			return changed;
+		}
+
+		// ... one reported while the host was loading: dropped with all of the world before, but an oath given then is of no world
+		// that is gone. It is kept, and heard (Ripe) once the host's world and that player's game have spoken.
+		struct Oath
+		{
+			std::uint32_t player = 0;
+			std::uint32_t quest = 0;
+			std::uint16_t stage = 0;
+			bool operator==(const Oath&) const = default;
+		};
+		void Keep(std::uint32_t a_player, std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			const auto it = players.find(a_player);
+			for (const auto& m : marks) {
+				if (it == players.end() || m.questId != a_quest || m.stage != a_stage || m.story >= it->second.stories.size()) {
+					continue;
+				}
+				auto&      at = it->second.stories[m.story];
+				const Oath oath{ a_player, a_quest, a_stage };
+				if (at.sworn && CommitOf(m.kind) == at.own && !std::ranges::contains(at.kept, oath)) {
+					at.kept.push_back(oath);  // at most one for each mark
+				}
+			}
+		}
+		[[nodiscard]] std::vector<Oath> Ripe()
+		{
+			std::vector<Oath> out;
+			for (auto& [id, player] : players) {
+				for (auto& at : player.stories) {
+					if (hostSaid && player.current && !at.kept.empty()) {
+						out.insert(out.end(), at.kept.begin(), at.kept.end());
+						at.kept.clear();
+					}
+				}
+			}
+			return out;
 		}
 
 		// Whether the host's world has said its side: until then nobody else can be told how they stand.
 		[[nodiscard]] bool Known() const { return hostSaid; }
 
-		// What a player is told: none before they said their own.
+		// What a player is told: none before they said their own (in the host's world as it is), and none between their oath and its stage.
 		[[nodiscard]] std::optional<Protocol::Sides> For(std::uint32_t a_player) const
 		{
 			const auto it = players.find(a_player);
-			if (it == players.end() || !it->second.said || !hostSaid) {
+			if (it == players.end() || !it->second.said || !it->second.current || !hostSaid) {
 				return std::nullopt;
 			}
 			Protocol::Sides out{ .turn = it->second.turn };
-			for (std::size_t story = 0; story < groups.size() && story < it->second.with.size(); ++story) {
-				const bool apart = !it->second.with[story];
-				if (groups[story].side != Side::kNoSide || apart) {
-					out.sides.push_back({ static_cast<std::uint8_t>(story), groups[story].side, apart, groups[story].by });
+			for (std::size_t story = 0; story < groups.size() && story < it->second.stories.size(); ++story) {
+				const auto& at = it->second.stories[story];
+				if (Unsettled(at, groups[story])) {
+					return std::nullopt;
+				}
+				if (groups[story].side != Side::kNoSide || !at.with) {
+					out.sides.push_back({ static_cast<std::uint8_t>(story), groups[story].side, !at.with, groups[story].by });
 				}
 			}
 			return out;
@@ -194,14 +281,18 @@ namespace SideRules
 			if (it == players.end() || !it->second.said || !hostSaid) {
 				return Word::kWait;
 			}
-			return std::ranges::all_of(quest->second, [&](std::uint8_t a_story) { return it->second.with[a_story]; }) ? Word::kTaken : Word::kRefused;
+			const auto& stories = it->second.stories;
+			if (std::ranges::any_of(quest->second, [&](std::uint8_t a_story) { return Unsettled(stories[a_story], groups[a_story]); })) {
+				return Word::kWait;
+			}
+			return std::ranges::all_of(quest->second, [&](std::uint8_t a_story) { return stories[a_story].with; }) ? Word::kTaken : Word::kRefused;
 		}
 
 		// A player is about to choose: whether everyone is told (once for each player, until the group's side is another).
 		[[nodiscard]] bool Ask(std::uint32_t a_player, const Protocol::SideAsk& a_ask)
 		{
 			const auto it = players.find(a_player);
-			if (a_ask.story >= groups.size() || it == players.end() || !it->second.said || !it->second.with[a_ask.story] ||
+			if (a_ask.story >= groups.size() || it == players.end() || !it->second.said || !it->second.stories[a_ask.story].with ||
 				a_ask.crown != OneOfTwo(groups[a_ask.story].side) || groups[a_ask.story].side == Side::kBothSides) {
 				return false;
 			}
@@ -212,13 +303,38 @@ namespace SideRules
 		[[nodiscard]] Group                        Of(std::size_t a_story) const { return a_story < groups.size() ? groups[a_story] : Group{}; }
 
 	private:
+		struct At
+		{
+			std::uint8_t      own = Side::kNoSide;
+			bool              with = false;
+			bool              sworn = false;  // that side was sworn in this session, in the host's world as it is
+			bool              moved = false;  // ... changed to, and its stage not reported yet
+			std::uint8_t      words = 0;      // how often it was said since the host's world was known
+			std::vector<Oath> kept;
+		};
 		struct Player
 		{
-			std::uint32_t             turn = 0;
-			bool                      said = false;
-			std::vector<std::uint8_t> own;
-			std::vector<bool>         with;
+			std::uint32_t   turn = 0;
+			bool            said = false;
+			bool            current = false;  // ... since its game heard of the host's world
+			std::vector<At> stories;
 		};
+
+		[[nodiscard]] static constexpr std::uint8_t CommitOf(std::uint8_t a_kind)
+		{
+			return a_kind == SideMark::kCommitA ? Side::kSideA : a_kind == SideMark::kCommitB ? Side::kSideB : Side::kNoSide;
+		}
+		[[nodiscard]] static constexpr std::uint8_t ChangeOf(std::uint8_t a_kind)
+		{
+			return a_kind == SideMark::kToA ? Side::kSideA : a_kind == SideMark::kToB ? Side::kSideB : Side::kNoSide;
+		}
+
+		// Sworn, and the stage that makes it so is still to come: how they stand is not known. Said twice with no stage: they
+		// are told as it is, so nobody waits for good.
+		[[nodiscard]] static bool Unsettled(const At& a_at, const Group& a_group)
+		{
+			return a_at.sworn && OneOfTwo(a_at.own) && a_group.side == Side::kNoSide && a_at.words <= 1;
+		}
 
 		[[nodiscard]] bool Walked(std::size_t a_story, std::uint8_t a_side, const std::function<bool(const SideMark&)>& a_walked) const
 		{
@@ -227,17 +343,20 @@ namespace SideRules
 			});
 		}
 
-		void Stand(Player& a_player) const
+		void StandAll()
 		{
-			if (!a_player.said) {
-				return;
-			}
-			for (std::size_t story = 0; story < groups.size(); ++story) {
-				const auto own = a_player.own[story];
-				const auto group = groups[story];
-				// one who was with the group on the side it left (or is on its way, Say) is with it still: their game makes the change next
-				a_player.with[story] = own == Side::kNoSide || own == Side::kBothSides || group.side == Side::kBothSides || own == group.side ||
-				                       (group.side != Side::kNoSide && a_player.with[story]);
+			for (auto& [id, player] : players) {
+				if (!player.said) {
+					continue;
+				}
+				player.stories.resize(groups.size());
+				for (std::size_t story = 0; story < groups.size(); ++story) {
+					auto&      at = player.stories[story];
+					const auto group = groups[story];
+					// one who was with the group on the side it left (or is on its way, Say) is with it still: their game makes the change next
+					at.with = at.own == Side::kNoSide || at.own == Side::kBothSides || group.side == Side::kBothSides || at.own == group.side ||
+					          (group.side != Side::kNoSide && at.with);
+				}
 			}
 		}
 
@@ -246,6 +365,7 @@ namespace SideRules
 		std::unordered_map<std::uint32_t, std::set<std::uint8_t>>    quests;   // the stories each is of
 		std::map<std::uint32_t, Player>                              players;
 		std::set<std::pair<std::size_t, std::uint32_t>>              asked;    // story, player
+		std::set<std::pair<std::size_t, std::uint32_t>>              changers;  // ... who changed the group's side there
 		bool                                                         hostSaid = false;
 	};
 }

@@ -2,8 +2,8 @@
 # is the Legion's and takes its oath, and the Stormcloaks' is closed to them; then a group that is the Stormcloaks', where the
 # story is our player's own, until that group is the Legion's too. Then our game is the host: a friend's oath to the other side
 # is not the session's, one who has the crown is announced, and the host's switch turns it all off. About four minutes.
-#   tools\fastlane\fastlane.ps1 oneside
-# Load a save in which the player has sworn to nobody in the civil war, and load it again afterwards: do not save. The second
+#   tools\fastlane\fastlane.ps1 oneside -GoTo 'coc RiverwoodSleepingGiantInn'
+# From the main menu: that is a world in which nobody has sworn to anyone, and the opening does not run. Do not save. The second
 # half hosts for this PC alone (UDP 7780), as askjoin does. The switch is changed by the dev channel, not in the menu's file.
 title the group takes one side in the civil war, and who is on the other keeps their own story
 server --host C0FFEE
@@ -11,10 +11,10 @@ server --host C0FFEE
 step setup
 need game
 dev quest 000D517A
-expect reply 'quest=CW01A .* completed=0 failed=0 ' -- scene: no oath to the Legion
+need reply 'quest=CW01A .* completed=0 failed=0 ' -- scene: no oath to the Legion
 set CROWN 'quest 0002D75C' 'id=([0-9A-F]{8})'
 dev quest 000E2D29
-expect reply 'quest=CW01B .* completed=0 failed=0 ' -- scene: nor to the Stormcloaks
+need reply 'quest=CW01B .* completed=0 failed=0 ' -- scene: nor to the Stormcloaks
 dev console coc RiverwoodSleepingGiantInn -- set-up
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
@@ -39,6 +39,7 @@ dev quest 000E2D29
 expect reply 'quest=CW01B .* failed=1 ' -- and the other's is closed (engine state)
 dev quests sides
 expect reply '0 .*: ours=a group=a with'
+wait until game 'our player has come to the group.s side 1 in story 0' 5 -- and is told
 tell bot:legion quit
 wait 2
 
@@ -64,11 +65,14 @@ dev quest 0002D75C
 expect reply 'quest=CW02A .* done=[0-9,]*20[, ]' -- it goes on (engine state)
 expect bot:storm none 'heard quest $CROWN stage' -- and nobody else hears of it
 tell bot:storm side 0 a -- that group gives the crown over
+tell bot:storm queststage 2610B 220
 wait 3
 dev quests sides
 expect reply '0 .*: ours=a group=a with' -- one side again
 dev quest 0002D75C
 expect reply 'quest=CW02A .* class=shared '
+dev quest 0002610B
+expect reply 'quest=CW02B .* enabled=0 ' -- their crown quest is not begun in our world (engine state)
 wait until bot:storm 'heard quest 0002D75C stage 20' 20 -- and what our player did is the session's
 tell bot:storm quit
 wait 2
@@ -99,6 +103,23 @@ wait 1
 dev hudtext
 expect reply 'has the crown' -- the notice
 wait until bot:other 'is about to choose in story 0, with the crown' 5
+
+step tie
+need game
+bot late --server 127.0.0.1:7780 --identity B053 --live 1 --seconds 60
+wait until bot:late 'heard [0-9]+ mark.s. of stories' 15
+tell bot:late side 0 none was
+wait until bot:late 'heard story 0 side a with' 15
+tell bot:late side 0 b -- sworn the other way, a moment after the group
+tell bot:late queststage E2D29 200
+tell bot:late queststart 2610B -- which its oath starts at once
+wait until bot:late 'heard story 0 side a apart' 10
+wait until bot:late 'our word on quest 000E2D29 stage 200 is refused' 10
+wait until bot:late 'heard answer 7 on 0002610B' 10 -- not now
+wait 3
+dev quest 0002610B
+expect reply 'quest=CW02B .* enabled=0 ' -- the loser's next quest is not begun in our world (engine state)
+tell bot:late quit
 
 step switch
 need game
