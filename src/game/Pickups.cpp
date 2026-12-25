@@ -1,5 +1,6 @@
 #include "game/Pickups.h"
 
+#include "ActionLog.h"
 #include "MainThread.h"
 
 #include "DevLine.h"
@@ -402,6 +403,7 @@ namespace Pickups
 				a_ref->formFlags |= RE::TESObjectREFR::RecordFlags::kHarvested;
 				a_ref->AddChange(static_cast<std::uint32_t>(RE::TESForm::ChangeFlags::kFlags) | static_cast<std::uint32_t>(RE::TESObjectREFR::ChangeFlags::kEmpty));  // kept in a save
 				if (a_ref->Is3DLoaded()) {
+					ActionLog::Did("disable", a_ref);
 					a_ref->Disable();  // its 3D made again, harvested
 					a_ref->Enable(false);
 				}
@@ -410,6 +412,7 @@ namespace Pickups
 				return;
 			}
 			NoteThread("a reference taken out of the world for the session");
+			ActionLog::Did("disable", a_ref);
 			a_ref->Disable();  // never deleted: a load of a save brings back what its plugin placed
 			++counts.applied;
 		}
@@ -1213,6 +1216,7 @@ namespace Pickups
 				return "error: taking it is a crime here";
 			}
 			logs::info("Pickups: the developer channel has our player activate {:08X}", *id);
+			ActionLog::Did("use", ref);
 			// the stack's own count, as the activate key passes it (+751580): with 0 the reference goes and nothing is gained
 			ref->ActivateRef(player, 0, nullptr, ref->extraList.GetCount(), false);
 			return "activated";

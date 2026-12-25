@@ -2,6 +2,7 @@
 
 #include "IniFile.h"
 #include "PasswordStore.h"
+#include "PoolRules.h"
 #include "Protocol.h"
 #include "SessionLevel.h"
 
@@ -118,6 +119,10 @@ namespace Settings
 		// The developer channel (DevChannel.h): test tools on this PC drive the game through it. Off for players.
 		bool          devChannel = false;
 		std::uint16_t devChannelPort = DEV_CHANNEL_PORT;
+		// The memory guard of test runs (src/game/MemoryGuard.h): nothing without the developer channel. The size is for the
+		// mode that gives the blocks of one size a page each. Both count when the game starts.
+		PoolRules::Mode memoryGuard = PoolRules::Mode::kCopy;
+		std::uint32_t   memoryGuardSize = 176;
 
 		friend bool operator==(const Values&, const Values&) = default;
 	};
@@ -362,6 +367,21 @@ namespace Settings
 				note("iDevChannelPort = " + *port + " is not a port (1024 to 65535); it is " + std::to_string(values.devChannelPort));
 			}
 		}
+		if (const auto guard = IniFile::GetValue(a_text, "sMemoryGuard")) {
+			if (const auto mode = PoolRules::ModeOf(*guard)) {
+				values.memoryGuard = *mode;
+			} else {
+				note("sMemoryGuard = " + *guard + " is not off, copy, mark or page; it is " + std::string{ PoolRules::Name(values.memoryGuard) });
+			}
+		}
+		if (const auto size = IniFile::GetValue(a_text, "iMemoryGuardSize")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*size, number) && number >= 8 && number <= PoolRules::LARGEST && number % 8 == 0) {
+				values.memoryGuardSize = number;
+			} else {
+				note("iMemoryGuardSize = " + *size + " is not a size of the game's pool (8 to 512, by eights); it is " + std::to_string(values.memoryGuardSize));
+			}
+		}
 		if (const auto level = IniFile::GetValue(a_text, "sLogLevel")) {
 			if (*level == "info" || *level == "debug") {
 				values.logLevel = *level;
@@ -391,6 +411,8 @@ namespace Settings
 		values.steam = a_running.steam;
 		values.devChannel = a_running.devChannel;
 		values.devChannelPort = a_running.devChannelPort;
+		values.memoryGuard = a_running.memoryGuard;
+		values.memoryGuardSize = a_running.memoryGuardSize;
 		return values;
 	}
 }

@@ -198,6 +198,22 @@ TEST("runtime support: 1.7.104 is the tested build, the rest of the Anniversary 
 	CHECK(Judge(2, 0, 0) == Verdict::kNewer);
 }
 
+TEST("settings: the memory guard's mode and size, and what is none")
+{
+	const auto defaults = Settings::Parse("");
+	CHECK(defaults.memoryGuard == PoolRules::Mode::kCopy);  // which counts for nothing without the developer channel
+	CHECK(defaults.memoryGuardSize == 176);
+	const auto page = Settings::Parse("sMemoryGuard = page\niMemoryGuardSize = 64\n");
+	CHECK(page.memoryGuard == PoolRules::Mode::kPage);
+	CHECK(page.memoryGuardSize == 64);
+	std::vector<std::string> notes;
+	const auto               wrong = Settings::Parse("sMemoryGuard = yes\niMemoryGuardSize = 100\n", &notes);
+	CHECK(wrong.memoryGuard == PoolRules::Mode::kCopy);
+	CHECK(wrong.memoryGuardSize == 176);
+	CHECK(notes.size() == 2);
+	CHECK(Settings::AtRun(page, defaults).memoryGuard == PoolRules::Mode::kCopy);  // read as the game starts
+}
+
 TEST("settings: the developer channel is off by default, on its own port, and refuses ports below 1024")
 {
 	const auto defaults = Settings::Parse("");

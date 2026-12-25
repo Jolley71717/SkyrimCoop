@@ -451,8 +451,10 @@ try {
 	if (-not $NoGame) { $why = Open-Dev }
 	if (-not $why) {
 		$fault = Get-GuardFault $awardsNone | Select-Object -Last 1
+		if (-not $fault) { $fault = Get-MemoryGuardFault | Select-Object -Last 1 }
 		if ($fault) { Write-Host "fastlane: NOT JUDGED, nothing was played: $fault" -ForegroundColor Yellow; $failedToRun = $true; exit 4 }
 		Write-Host "  this game leaves Steam alone, and $(if ($awardsNone) { 'the lane touches nothing that gives an achievement' } else { 'keeps achievements from the user' })"
+		Write-Host "  $guardSays"
 		$fault = Get-ArchiveFault | Select-Object -Last 1
 		if ($fault) { Write-Host "fastlane: $fault"; $failedToRun = $true; exit 2 }
 	}

@@ -3,8 +3,10 @@
 #include "BugReport.h"
 
 #include "Config.h"
+#include "CrashDump.h"
 #include "HangWatch.h"
 #include "Log.h"
+#include "game/MemoryGuard.h"
 
 #include <Windows.h>
 #include <Psapi.h>
@@ -50,9 +52,10 @@ namespace CrashWatch
 		std::atomic<std::uint8_t>    session{ 0 };
 		std::atomic<std::uint32_t>   players{ 0 };
 		std::atomic<bool>            reporting{ false };   // one report per game: a second crash goes straight on
-		std::atomic<bool>            reportDone{ false };  // ... after waiting for the first to be written (REPORT_WAIT)
+		std::atomic<bool>            reportDone{ false };  // ... after waiting for the first to be written (reportWait)
 		thread_local int             inFilter = 0;         // how deep this thread is inside our filter already (CrashReport::HandOn)
-		constexpr DWORD              REPORT_WAIT = 5000;   // ms a second crashing thread waits for the first's report
+		// ms a second crashing thread waits for the first's report; in a test run also for its dump (CrashDump.h's MOST_WAIT)
+		DWORD                        reportWait = 5000;
 		constexpr ULONG              STACK_GUARANTEE = 64 * 1024;  // of the main thread's stack kept for the report after a stack overflow
 
 		// What the crash fills in: static, so neither the crashing thread's stack (a stack overflow has next to none left)
@@ -279,6 +282,20 @@ namespace CrashWatch
 			return nullptr;
 		}
 
+		// To the end of the report's file and of the log.
+		void WriteOn(std::string_view a_text)
+		{
+			if (a_text.empty()) {
+				return;
+			}
+			if (folder[0] != L'\0') {
+				WriteWhole(filePath.data(), FILE_APPEND_DATA, OPEN_EXISTING, a_text);
+			}
+			if (logPath[0] != L'\0') {
+				WriteWhole(logPath.data(), FILE_APPEND_DATA, OPEN_ALWAYS, a_text);
+			}
+		}
+
 		void Report(const EXCEPTION_POINTERS* a_info)
 		{
 			const auto& record = *a_info->ExceptionRecord;
@@ -371,16 +388,14 @@ namespace CrashWatch
 				WriteWhole(logPath.data(), FILE_APPEND_DATA, OPEN_ALWAYS, text.View());
 			}
 
+			// In a test run, what is known of the memory it was at, the mod's last actions and a dump of it all.
+			MemoryGuard::AtCrash(const_cast<EXCEPTION_POINTERS*>(a_info), &WriteOn);
+
 			// Last, the heap's check, after the report is out: it walks the whole heap (a second or so at worst), and a heap
 			// too far gone can fault in it, which ReportGuarded's handler ends.
 			heapLine.Clear();
 			CrashReport::AppendHeapCheck(heapLine, CheckHeap(!facts.logger.empty()));
-			if (folder[0] != L'\0') {
-				WriteWhole(filePath.data(), FILE_APPEND_DATA, OPEN_EXISTING, heapLine.View());
-			}
-			if (logPath[0] != L'\0') {
-				WriteWhole(logPath.data(), FILE_APPEND_DATA, OPEN_ALWAYS, heapLine.View());
-			}
+			WriteOn(heapLine.View());
 		}
 
 		// No C++ object with a destructor in here: the structured handler below needs none to unwind.
@@ -404,7 +419,7 @@ namespace CrashWatch
 				} else {
 					// Another thread is writing the report (or wrote it): this one waits for it, briefly, so the file and the
 					// log are whole before anything ends the process.
-					for (DWORD waited = 0; !reportDone && waited < REPORT_WAIT; waited += 50) {
+					for (DWORD waited = 0; !reportDone && waited < reportWait; waited += 50) {
 						Sleep(50);
 					}
 				}
@@ -450,7 +465,7 @@ namespace CrashWatch
 			} else {
 				// Another thread is writing its report (Filter's): the fast fail after this would end it half written. Wait for
 				// it, briefly, as Filter does. (A filter chain that called abort on the reporting thread finds it done.)
-				for (DWORD waited = 0; !reportDone && waited < REPORT_WAIT; waited += 50) {
+				for (DWORD waited = 0; !reportDone && waited < reportWait; waited += 50) {
 					Sleep(50);
 				}
 			}
@@ -604,6 +619,9 @@ namespace CrashWatch
 		}
 		mainThreadId = GetCurrentThreadId();  // the plugin loads on the game's main thread
 		loadedAt = GetTickCount64();
+		if (Config::Get().devChannel) {
+			reportWait = CrashDump::MOST_WAIT + 5000;
+		}
 		const auto versionText = BugReport::Version();
 		const auto n = (std::min)(versionText.size(), version.size() - 1);
 		std::memcpy(version.data(), versionText.data(), n);

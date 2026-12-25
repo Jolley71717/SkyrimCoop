@@ -1,5 +1,6 @@
 #include "game/Pairs.h"
 
+#include "ActionLog.h"
 #include "DevLine.h"
 #include "game/Allies.h"
 #include "game/Furniture.h"
@@ -883,8 +884,10 @@ namespace Pairs
 				if (!actor || actor->IsDead()) {
 					continue;
 				}
+				ActionLog::Often("animation event to", actor);
 				// engine-direct: as the engine itself ends a pair whose clip stopped, PairEnd and else PairedStop, +54F110
 				if (!actor->NotifyAnimationGraph("PairEnd")) {
+					ActionLog::Often("animation event to", actor);
 					// engine-direct: the same, +54F110
 					actor->NotifyAnimationGraph("PairedStop");
 				}
@@ -1496,6 +1499,7 @@ namespace Pairs
 		if (held(a_victim)) {
 			lift(a_victim, false);
 		}
+		ActionLog::Did("kill", a_victim);
 		a_victim->KillImpl(a_attacker, 0.0f, true, false);
 		return a_victim->IsDead();
 	}

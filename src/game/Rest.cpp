@@ -1,5 +1,6 @@
 #include "game/Rest.h"
 
+#include "ActionLog.h"
 #include "Config.h"
 #include "DevLine.h"
 #include "Text.h"
@@ -241,6 +242,7 @@ namespace Rest
 					// Asks the game itself whether waiting is allowed, and says why not; it would shut a menu that is up (free: none is).
 					RE::SleepWaitMenu::ToggleOpenMenu(false);
 				} else if (ref && ref->Is3DLoaded() && !ref->IsDisabled() && !ref->IsDeleted()) {
+					ActionLog::Did("use", ref);
 					ref->ActivateRef(player, 0, nullptr, 0, false);
 				} else {
 					return;  // told to do it themselves, as anyone is

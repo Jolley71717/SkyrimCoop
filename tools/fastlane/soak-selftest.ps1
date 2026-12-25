@@ -225,6 +225,7 @@ public class FakeSoakGame
 		case "keeps":
 			if (plant == "loaddies" && loads > 0) { bot.Kill(); Environment.Exit(3); }
 			return plant == "awards" || plant == "onendawards" && left || (plant == "awardsload" && loads > 0) ? "awards=on asked=0 exit=0 stopped=0" : "awards=off asked=1 exit=1 stopped=0";
+		case "memguard": return plant == "unguarded" ? "wanted=copy in=0 seen=0 found=0 why=(planted)" : plant == "unseen" ? "wanted=copy in=1 seen=0 found=0" : plant == "guardoff" ? "wanted=off in=0 seen=0 found=0" : "wanted=copy in=1 seen=1 found=0";
 		case "collect": return plant == "keeps" ? "error: unknown command collect" : "actors: given=" + (plant == "ungiven" ? 0 : joins) + " freed=0 waiting=0 | items: given=0 freed=0 waiting=0 | markers: given=0 freed=0 waiting=0";
 		case "strays": return "strays=0 standins=" + count + " held=0 presetActors=" + count;
 		case "refs": return "installed=1 book=0 outstanding=0 pending=0 held=0";
@@ -384,6 +385,9 @@ if (-not $Quick) {
 		Test-Run 'nothing planted: PASS, every action seen' 'none' 3.5 'rejoin,burst,crash,session,save,weather' 0 @('soak: PASS', 'looked at: [1-9]\d* lines of the game.s log, [1-9]\d* frames, [1-9]\d* quiet points', 'back at 0 after having been above it: .*actors not freed.*stand-ins not freed', 'back at 0 after having been above it: .*server players, stand-ins', 'memory in use \(MB\).*\(at most', 'coverage: rejoin [1-9]', 'saves the run made, removed \([1-9]') 3
 		Test-Run 'a game that does not say it leaves Steam alone: not begun' 'steam' 1 'rejoin' 2 @('soak: NOT JUDGED, nothing was played: the game.s log does not say .Steam: left alone')
 		Test-Run 'a game that does not keep achievements from the user: not begun' 'awards' 1 'rejoin' 2 @('soak: NOT JUDGED, nothing was played: achievements are not kept from the user')
+		Test-Run 'a memory guard that was wanted and is not in: not begun' 'unguarded' 1 'rejoin' 2 @('soak: NOT JUDGED, nothing was played: the memory guard was wanted .*why=\(planted\)')
+		Test-Run 'a memory guard that sees nothing: not begun' 'unseen' 1 'rejoin' 2 @('soak: NOT JUDGED, nothing was played: the memory guard was wanted .*in=1 seen=0')
+		Test-Run 'a memory guard turned off: played, and said' 'guardoff' 0.3 'rejoin' 0 @('soak: PASS', 'the memory guard: wanted=off') 1
 		$wasOpen = 'soak: NOT JUDGED, the game was open to Steam friends', 'was closed at once'
 		Test-Run 'Steam on as in a release soak, nothing hosted: PASS, looked at to the end and after each load' 'on' 1 'rejoin,save' 0 @('soak: PASS', 'a release soak: Steam is on; the game hosts nothing', 'Steam: on; looked at \d{2,} times, the end among them: hosted nothing, in no lobby; achievements kept from the user, asked ([3-9]|\d{2,}) times') 2
 		Test-Run 'Steam on and hosting as it starts: the game is closed, nothing played' 'onhosts' 1 'rejoin' 2 @('soak: NOT JUDGED, nothing was played: the game was open to the user.s Steam friends during the first look, and was closed at once')

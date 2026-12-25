@@ -1,5 +1,6 @@
 #include "game/EngineDelete.h"
 
+#include "ActionLog.h"
 #include "FormIds.h"
 #include "game/LocalPlayer.h"
 
@@ -85,6 +86,7 @@ namespace EngineDelete
 			return Done::kWait;
 		}
 		auto done = Done::kMarked;
+		ActionLog::Did("delete", a_ref);
 		for (const auto step : steps) {
 			switch (step) {
 			case DeleteRules::Step::kFlagDeleted:

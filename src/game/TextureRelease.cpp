@@ -1,5 +1,6 @@
 #include "game/TextureRelease.h"
 
+#include "ActionLog.h"
 #include "game/TextureReleaseRules.h"
 
 #include <array>
@@ -49,6 +50,7 @@ namespace TextureRelease
 			if (!TextureReleaseRules::WasLast(std::atomic_ref{ a_record->users }.fetch_sub(1))) {
 				return;
 			}
+			ActionLog::Often("free a texture", 0u);
 			held.fetch_add(TextureReleaseRules::ReleaseEach(a_record->texture, a_record->second, a_record->view), std::memory_order_relaxed);
 			freed.fetch_add(1, std::memory_order_relaxed);
 			RE::free(a_record);  // the engine's own heap, as +100F190 ends (+10BA70)

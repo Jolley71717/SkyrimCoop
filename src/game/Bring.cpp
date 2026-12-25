@@ -1,5 +1,6 @@
 #include "game/Bring.h"
 
+#include "ActionLog.h"
 #include "Config.h"
 #include "Text.h"
 #include "game/BringRules.h"
@@ -246,6 +247,7 @@ namespace Bring
 			return answer;
 		}
 		if (standIn) {
+			ActionLog::Did("move to a reference", player);
 			player->MoveTo(standIn.get());  // the console's player.moveto <stand-in>
 			a_how = std::format("went to player {} (by their stand-in {:08X})", a_friend, standIn->GetFormID());
 			return Answer::kCame;

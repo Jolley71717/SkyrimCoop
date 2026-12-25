@@ -36,6 +36,7 @@
 #include "game/Menu.h"
 #include "game/TextShow.h"
 #include "game/MapShare.h"
+#include "game/MemoryGuard.h"
 #include "game/Bring.h"
 #include "game/TextureRelease.h"
 #include "game/TravelTogether.h"
@@ -433,6 +434,7 @@ namespace
 		CrashWatch::OnDataReady();  // every plugin is in: a crash logger is known, and ours goes back in front of the game's filter
 		HangWatch::Start();
 		BugReport::OnDataReady();
+		MemoryGuard::OnDataReady();
 		const auto plugins = LoadOrder::Read();
 		logs::info("Game data loaded ({} plugins read)", plugins.full.size() + plugins.light.size());
 		if (Config::Get().steam) {
@@ -767,7 +769,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
 	// The room for every hook put in code (src/game/EntryHook.h says what each takes): 943 bytes today, 103 + 33 + 34 + 34 + 42
 	// + 28 + 28 + 42 + 14 + 14 + 28 + 70 + 134 + 43 + 114 + 14 + 42 + 14 + 14 + 70 + 28, by part in docs/PROTOCOL-049.md, "The trampoline"; the hooks of tables
-	// need none. Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
+	// need none, and the memory guard's one entry (test runs, sMemoryGuard = page) takes 35 more. Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(1024);
 	Log::InstallScrubber();
@@ -817,6 +819,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	}
 
 	CrashWatch::Install();  // after the ini (bCrashReport) and the log
+	MemoryGuard::Install(Config::Get().devChannel, Config::Get().memoryGuard, Config::Get().memoryGuardSize, REL::Module::get().version() == SKSE::RUNTIME_SSE_1_7_104);
 	{
 		const auto skse = a_skse->SKSEVersion();  // packed as SKSE packs it: major, minor, build in its top 8, 8 and 12 bits
 		BugReport::Install(std::format("{}, SKSE {}.{}.{}", a_skse->RuntimeVersion().string("."), skse >> 24, (skse >> 16) & 0xFF, (skse >> 4) & 0xFFF));

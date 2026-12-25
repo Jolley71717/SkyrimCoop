@@ -1,5 +1,6 @@
 #include "game/NpcSync.h"
 
+#include "ActionLog.h"
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/ActorEngine.h"
@@ -455,6 +456,7 @@ namespace NpcSync
 		// 37186, called by the effect's end, +5DAA70, 34751; SE +5CED30, 36207, and +55B440, 33951). Nothing it carries is touched.
 		void LayDown(RE::Actor* a_actor)
 		{
+			ActionLog::Did("stop the combat of", a_actor);
 			a_actor->StopCombat();
 			SetLife(a_actor, RaisedRules::LIFE_DEAD);
 			if (a_actor->Is3DLoaded()) {
@@ -999,6 +1001,7 @@ namespace NpcSync
 				// Its sneak and its sprint are the engine's actions, as a stand-in's. Its jumps are still events: it is placed
 				// each frame, so its controller neither jumps nor lands.
 				const auto teller = Gait::TellerOf(event);
+				ActionLog::Often("animation event or action by", a_actor);
 				const bool ok = teller == Gait::Teller::kSneak  ? MoveActions::Sneak(a_actor, event == Gait::SNEAK_START, true) :
 				                teller == Gait::Teller::kSprint ? MoveActions::Sprint(a_actor, event == Gait::SPRINT_START) :
 				                                                  a_actor->NotifyAnimationGraph(Name(event));  // engine-direct: a copy is placed each frame, so the controller's jump (+675110) can't carry it: its jump is shown by events
@@ -1200,6 +1203,7 @@ namespace NpcSync
 					continue;
 				}
 				GameThread::Stage("NpcSync::ResetLetGo", actor->GetFormID());
+				ActionLog::Often("animation event to", actor);
 				if (actor->NotifyAnimationGraph(Name("IdleForceDefaultState"))) {
 					++counts.graphsReset;
 				}
@@ -1356,12 +1360,14 @@ namespace NpcSync
 			if (!player || !base) {
 				return nullptr;
 			}
+			ActionLog::Did("place a copy of", base);
 			const auto placed = player->PlaceObjectAtMe(base, false);
 			const auto actor = placed ? placed->As<RE::Actor>() : nullptr;
 			if (!actor) {
 				return nullptr;
 			}
 			RemotePlayers::NotPutBy(actor->GetFormID());
+			ActionLog::Did("move", actor);
 			actor->SetPosition({ a_at.x, a_at.y, a_at.z }, true);
 			ActorEngine::NotePlaced(actor);
 			actor->SetHeading(a_at.heading);
@@ -2226,8 +2232,10 @@ namespace NpcSync
 								}
 								OnWord word;  // the session's word (a copy's kill passes the kill hook as its runner's death does)
 								if (tries % 2 == 1) {
+									ActionLog::Did("kill", actor);
 									actor->KillImpl(by.get(), 0.0f, true, false);
 								} else {
+									ActionLog::Did("kill", actor);
 									actor->KillImmediate();
 								}
 								break;
@@ -2258,6 +2266,7 @@ namespace NpcSync
 							NobodyKills(npc.id, a_now);
 						}
 						OnWord word;
+						ActionLog::Did("kill", actor);
 						actor->KillImpl(*owed ? player : nullptr, 0.0f, true, false);
 					}
 				}
@@ -3142,6 +3151,7 @@ namespace NpcSync
 						}
 					}
 					if (actor && actor->Is3DLoaded() && !actor->IsDead()) {
+						ActionLog::Did("move", actor);
 						actor->SetPosition({ job.at.x, job.at.y, job.at.z }, true);
 						ActorEngine::NotePlaced(actor.get());
 						actor->SetHeading(job.at.heading);
@@ -3740,6 +3750,7 @@ namespace NpcSync
 			}
 			{
 				const OnWord word;
+				ActionLog::Did("kill", a_actor);
 				a_actor->KillImpl(a_killer, a_damage, true, false);
 			}
 			if (!a_actor->IsDead()) {
@@ -4086,6 +4097,7 @@ namespace NpcSync
 						logs::info("NPCs: copy {:08X} of {:08X} killed: its runner (player {}) said it died{} (killer said: player {}, here: player {})", one.id, one.key.id, one.runner,
 							step.old ? " before" : "", said, killer);
 						OnWord word;
+						ActionLog::Did("kill", actor);
 						actor->KillImpl(by, 0.0f, true, false);
 					}
 					break;
@@ -4096,6 +4108,7 @@ namespace NpcSync
 						const bool         up = theirUps.contains(one.key);
 						const StaysCounted counted{ up ? actor.get() : nullptr };
 						const bool         told = actor->GetActorRuntimeData().boolBits.all(RE::Actor::BOOL_BITS::kSetOnDeath);
+						ActionLog::Did("resurrect", actor);
 						actor->Resurrect(false, true);
 						if (up) {
 							StandUp(one.key, actor.get(), one.placed, told);
@@ -4711,6 +4724,7 @@ namespace NpcSync
 				}
 			} else if (killing && (script || !actor->IsEssential())) {
 				const OnWord word;  // the friend's: with no stand-in of theirs here it names no killer, and is still theirs
+				ActionLog::Did("kill", actor);
 				actor->KillImpl(theirs ? by : nullptr, damage, true, false);  // killed first, so the friend is its killer
 			}
 			if (damage > 0.0f) {
@@ -4970,6 +4984,7 @@ namespace NpcSync
 			TellCopy(a_actor, key, step, events, runnerDrawn, logLeft);
 			return true;
 		}
+		ActionLog::Often("move", a_actor);
 		// Its AI does not run: where its runner has it, turned its way (a flyer pitched too, and a swimmer under water),
 		// its legs its runner's.
 		a_actor->SetPosition({ sample->state.x + place.off.x, sample->state.y + place.off.y, sample->state.z + place.off.z }, true);  // engine-direct: its AI is held, so no step of the engine's moves it; this is the game's own placing, +6770A0

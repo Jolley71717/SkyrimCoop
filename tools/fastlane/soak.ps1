@@ -985,8 +985,10 @@ try {
 	if ($no) { Write-Host "soak: $no"; exit 2 }
 	if (-not $game) { Write-Host "soak: no process on this PC holds the dev channel's port $devPort (run the soak on the game's own PC: it reads its memory)"; exit 2 }
 	if ($steam.On) { $no = Get-ReleaseFault | Select-Object -Last 1 } else { $no = Get-GuardFault $false | Select-Object -Last 1 }
+	if (-not $no) { $no = Get-MemoryGuardFault | Select-Object -Last 1 }
 	if ($no) { Write-Host "soak: NOT JUDGED, nothing was played: $no"; exit 2 }
 	$awards.Read++
+	Note $guardSays
 	$dll = @($game.Modules | Where-Object { $_.ModuleName -eq 'SkyrimCoop.dll' } | ForEach-Object { $_.FileName })
 	$dllHash = if ($dll.Count) { (Get-FileHash $dll[0] -Algorithm SHA256).Hash.ToLower() } else { '' }
 	Note $(if ($steam.On) { 'a release soak: Steam is on; the game hosts nothing and is in no lobby, and keeps achievements from the user' } else { 'the game leaves Steam alone, and keeps achievements from the user' })
@@ -1106,6 +1108,7 @@ try {
 			if ($open) { Close-Open $open } elseif ($null -ne $status) {
 				$steam.Ended = $true
 				# a load after the last look at the log (a death's) is judged by this one too
+				[void](Get-MemoryGuardFault); Note "at the end, $guardSays"
 				$no = Get-AwardsFault $false | Select-Object -Last 1
 				if (-not $no) { $awards.Read++; $awards.Last = 'kept' }
 				elseif ($no -match $SOAK_NO_ANSWER) { $awards.Last = 'no answer'; Start-Sleep -Milliseconds 1500; if (-not $game.HasExited) { Fault "the game no longer answers at the end: $no" } }

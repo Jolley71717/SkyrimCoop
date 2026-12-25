@@ -1,5 +1,6 @@
 #include "game/ActorEngine.h"
 
+#include "ActionLog.h"
 #include "game/GameThread.h"
 #include "game/OutOfSight.h"
 #include "game/VtableHook.h"
@@ -178,6 +179,7 @@ namespace ActorEngine
 		}
 		const auto now = Clock::now();
 		const auto id = a_actor->GetFormID();
+		ActionLog::Often("walk", id);
 		const auto found = ToVec(a_actor->GetPosition());
 		auto       snap = EngineDrive::Check(found, a_target.position, a_body.space == a_space || !a_body.moved, a_body.controller == controller && a_body.moved,
 			table.Stalled(a_actor, id, now), a_target.height);
@@ -219,6 +221,7 @@ namespace ActorEngine
 			a_body.snapAt = now;
 			const auto count = ++snaps;
 			if (++a_body.said <= 20) {  // of each: a count of all would fall silent in a long session, and a lane reads this line
+				ActionLog::Did("put on its path", id);
 				logs::info("Engine: {:08X} put on its path ({}; {:.0f} u off, {:.0f} up or down; {} so far)", id, EngineDrive::Name(snap),
 					(a_target.position - found).LengthXY(), std::abs(a_target.position.z - found.z), count);
 			}

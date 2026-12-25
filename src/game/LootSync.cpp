@@ -1,5 +1,6 @@
 #include "game/LootSync.h"
 
+#include "ActionLog.h"
 #include "MainThread.h"
 #include "Text.h"
 
@@ -372,6 +373,7 @@ namespace LootSync
 				const auto n = (std::min)(left, MOST);
 				const auto memory = RE::malloc(LIST_BYTES);
 				if (!memory) {
+					ActionLog::Did("give an item to", a_ref);
 					a_ref->AddObjectToContainer(a_item, nullptr, static_cast<std::int32_t>(left), nullptr);  // never lost for a mark
 					return true;
 				}
@@ -380,6 +382,7 @@ namespace LootSync
 					list->SetCount(static_cast<std::uint16_t>(n));
 				}
 				list->SetOwner(owner);
+				ActionLog::Did("give an item to", a_ref);
 				a_ref->AddObjectToContainer(a_item, list, static_cast<std::int32_t>(n), nullptr);
 				left -= n;
 			}
@@ -419,6 +422,7 @@ namespace LootSync
 				if (!pick) {
 					break;
 				}
+				ActionLog::Did("take an item from", a_ref);
 				a_ref->RemoveItem(a_item, static_cast<std::int32_t>(pick->count), RE::ITEM_REMOVE_REASON::kRemove, pick->stack == LootRules::UNLISTED ? nullptr : lists[pick->stack], nullptr);
 				left -= pick->count;
 			}
@@ -619,6 +623,7 @@ namespace LootSync
 				if (a_move.stolenFrom != 0 && AddStolen(ref, item, a_move.count, a_move.stolenFrom)) {
 					++counts.stolenPuts;
 				} else {
+					ActionLog::Did("give an item to", ref);
 					ref->AddObjectToContainer(item, nullptr, static_cast<std::int32_t>(a_move.count), nullptr);
 				}
 				taken.Put(a_move.holderId, a_move.itemId, a_move.count, a_move.number);
@@ -849,6 +854,7 @@ namespace LootSync
 				const auto n = (std::min)(left, MOST);
 				const auto memory = kind.Plain() ? nullptr : RE::malloc(LIST_BYTES);
 				if (!memory) {
+					ActionLog::Did("give an item to", a_body);
 					a_body->AddObjectToContainer(item, nullptr, static_cast<std::int32_t>(left), nullptr);
 					return;
 				}
@@ -871,6 +877,7 @@ namespace LootSync
 				if (const auto owner = kind.owner != 0 ? RE::TESForm::LookupByID(kind.owner) : nullptr; owner && owner->Is(RE::FormType::NPC, RE::FormType::Faction)) {
 					list->SetOwner(owner);
 				}
+				ActionLog::Did("give an item to", a_body);
 				a_body->AddObjectToContainer(item, list, static_cast<std::int32_t>(n), nullptr);
 				left -= n;
 			}
@@ -899,6 +906,7 @@ namespace LootSync
 				if (!from) {
 					break;
 				}
+				ActionLog::Did("take an item from", a_body);
 				a_body->RemoveItem(item, static_cast<std::int32_t>(n), RE::ITEM_REMOVE_REASON::kRemove, from, nullptr);
 				left -= n;
 			}
@@ -968,6 +976,7 @@ namespace LootSync
 						}
 						const auto had = PlayerCount(item);
 						givingBack = true;
+						ActionLog::Did("take an item from", body);
 						body->RemoveItem(item, static_cast<std::int32_t>(n), RE::ITEM_REMOVE_REASON::kStoreInContainer, from, player);
 						givingBack = false;
 						if (PlayerCount(item) <= had) {
@@ -1008,8 +1017,10 @@ namespace LootSync
 						continue;
 					}
 					if (on) {
+						ActionLog::Did("equip", a_body);
 						manager->EquipObject(a_body, armor, nullptr, 1, nullptr, false, true, false, true);
 					} else {
+						ActionLog::Did("unequip", a_body);
 						manager->UnequipObject(a_body, armor, nullptr, 1, nullptr, false, true, false, true);
 					}
 				}
@@ -2186,6 +2197,7 @@ namespace LootSync
 						ReadStolen(a_holder->GetFormID());
 					}
 					devMoving = true;
+					ActionLog::Did("take an item from", a_from);
 					a_from->RemoveItem(a_item, 1, RE::ITEM_REMOVE_REASON::kStoreInContainer, list, a_to);
 					devMoving = false;
 					return std::format("{} 1 marked {}", a_take ? "took" : "put", MarksText(kind));
@@ -2224,6 +2236,7 @@ namespace LootSync
 				ReadStolen(holder->GetFormID());  // as the menu's opening does; a tick later it is dropped, once the move is read
 			}
 			devMoving = true;
+			ActionLog::Did("take an item from", from);
 			from->RemoveItem(item, static_cast<std::int32_t>(*n), RE::ITEM_REMOVE_REASON::kStoreInContainer, nullptr, to);
 			devMoving = false;
 			return std::format("{} {}", take ? "took" : "put", *n);

@@ -1,5 +1,6 @@
 #include "game/DropSync.h"
 
+#include "ActionLog.h"
 #include "MainThread.h"
 
 #include "DevLine.h"
@@ -462,6 +463,7 @@ namespace DropSync
 			}
 			if (!it->disabledAt) {
 				NoteThread("our dropped item disabled for the session's copy");
+				ActionLog::Did("disable", a_ref);
 				a_ref->Disable();
 				it->disabledAt = a_now;
 				it->disabledTick = GameThread::Ticks();
@@ -566,9 +568,11 @@ namespace DropSync
 				}
 				giving = a_item.base;
 				givingTold = false;
+				ActionLog::Did("give an item to", player);
 				player->AddObjectToContainer(base, list, static_cast<std::int32_t>(a_item.count), nullptr);
 				giving = 0;
 			} else {
+				ActionLog::Did("place a copy of", base);
 				placed = player->PlaceObjectAtMe(base, false);
 				const auto ref = placed.get();
 				if (!ref) {
@@ -584,6 +588,7 @@ namespace DropSync
 				}
 				giving = a_item.base;
 				givingTold = false;
+				ActionLog::Did("pick up", ref);
 				player->PickUpObject(ref, static_cast<std::int32_t>(a_item.count), false, false);
 				giving = 0;
 			}
@@ -765,6 +770,7 @@ namespace DropSync
 				}
 				if (!it->disabledAt) {
 					NoteThread("a copy disabled");
+					ActionLog::Did("disable", ref);
 					ref->Disable();
 					it->disabledAt = a_now;
 					it->disabledTick = ticks;
@@ -1140,6 +1146,7 @@ namespace DropSync
 		{
 			NoteThread("a granted copy picked up");
 			a_copy->SetActivationBlocked(false);
+			ActionLog::Did("use", a_copy);
 			a_copy->ActivateRef(Player(), 0, nullptr, static_cast<std::int32_t>(a_count), true);
 		}
 
@@ -2310,6 +2317,7 @@ namespace DropSync
 				}
 			}
 			devDropping = true;
+			ActionLog::Did("drop from", player);
 			// ... else the one stack of exactly this many, with all it carries (whose it was, a temper).
 			const auto handle = player->DropObject(item, kept ? kept : StackOf(item, static_cast<std::uint32_t>(*n)), static_cast<std::int32_t>(*n), nullptr, nullptr);
 			devDropping = false;
@@ -2338,6 +2346,7 @@ namespace DropSync
 				return "error: no copy of that drop here";
 			}
 			logs::info("Drops: the developer channel has our player take drop {}", dropId);
+			ActionLog::Did("use", copy);
 			// As Take on it: the activation is blocked, and the event is our claim.
 			copy->ActivateRef(player, 0, nullptr, 0, false);
 			return "asked";

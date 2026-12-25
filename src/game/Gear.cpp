@@ -1,5 +1,6 @@
 #include "game/Gear.h"
 
+#include "ActionLog.h"
 #include "FormIds.h"
 
 // Windows' headers name GetObjectA GetObject; BGSDefaultObjectManager's GetObject is meant here.
@@ -179,6 +180,7 @@ namespace Gear
 		for (const auto& item : steps.unequip) {
 			const auto form = formOf(item.id);
 			if (const auto bound = form ? form->As<RE::TESBoundObject>() : nullptr) {
+				ActionLog::Did("unequip", a_actor);
 				manager->UnequipObject(a_actor, bound, nullptr, 1, HandSlot(item.hand, bound), false, true, false, true);
 				++out.unequipped;
 			} else {
@@ -191,6 +193,7 @@ namespace Gear
 		}
 		for (const auto& item : steps.reselect) {
 			const auto spell = spellOf(item.id);
+			ActionLog::Did("equip a spell on", a_actor);
 			manager->EquipSpell(a_actor, spell, HandSlot(item.hand, spell));
 		}
 		for (const auto& add : plan.add) {
@@ -198,15 +201,18 @@ namespace Gear
 			if (const auto spell = IsSpell(form) ? form->As<RE::SpellItem>() : nullptr) {
 				a_actor->AddSpell(spell);  // taught once, whatever the count (a spell in both hands is one spell)
 			} else if (const auto bound = form ? form->As<RE::TESBoundObject>() : nullptr; bound && add.count > 0) {
+				ActionLog::Did("give an item to", a_actor);
 				a_actor->AddObjectToContainer(bound, nullptr, add.count, nullptr);
 			}
 		}
 		for (const auto& item : plan.equip) {
 			const auto form = formOf(item.id);
 			if (const auto spell = IsSpell(form) ? form->As<RE::SpellItem>() : nullptr) {
+				ActionLog::Did("equip a spell on", a_actor);
 				manager->EquipSpell(a_actor, spell, TwoHanded(spell) ? nullptr : HandSlot(item.hand == NpcRules::Hand::kNone ? NpcRules::Hand::kRight : item.hand, spell));
 				++out.equipped;
 			} else if (const auto bound = form ? form->As<RE::TESBoundObject>() : nullptr) {
+				ActionLog::Did("equip", a_actor);
 				manager->EquipObject(a_actor, bound, nullptr, 1, HandSlot(item.hand, bound), false, holdOn, false, true);
 				++out.equipped;
 			} else {
@@ -295,6 +301,7 @@ namespace Gear
 			if (!a_actor->HasSpell(spell)) {
 				return "a spell it does not know";
 			}
+			ActionLog::Did("equip a spell on", a_actor);
 			manager->EquipSpell(a_actor, spell, TwoHanded(spell) ? nullptr : HandSlot(a_hand, spell));
 			return {};
 		}
@@ -309,6 +316,7 @@ namespace Gear
 		if (CountOf(a_actor, bound->GetFormID()) <= 0) {
 			return "not carried";
 		}
+		ActionLog::Did("equip", a_actor);
 		manager->EquipObject(a_actor, bound, nullptr, 1, HandSlot(a_hand, bound), false, true, false, true);
 		return {};
 	}
@@ -333,6 +341,7 @@ namespace Gear
 			if (!a_mayAdd && !a_actor->HasShout(shout)) {
 				return false;
 			}
+			ActionLog::Did("equip a shout on", a_actor);
 			manager->EquipShout(a_actor, shout);
 			return true;
 		}
@@ -342,6 +351,7 @@ namespace Gear
 			} else if (!a_actor->HasSpell(power)) {
 				return false;
 			}
+			ActionLog::Did("equip a spell on", a_actor);
 			manager->EquipSpell(a_actor, power, SlotObject(RE::DEFAULT_OBJECTS::kVoiceEquip));
 			return true;
 		}

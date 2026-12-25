@@ -1,5 +1,6 @@
 #include "game/PathGuard.h"
 
+#include "ActionLog.h"
 #include "game/HookTarget.h"
 #include "game/PathGuardRules.h"
 
@@ -21,6 +22,7 @@ namespace PathGuard
 		void Note(RE::Actor* a_actor)
 		{
 			const auto id = a_actor->GetFormID();
+			ActionLog::Did("hold back a missing path of", id);
 			{
 				const std::scoped_lock lock{ notedLock };
 				if (!noted.insert(id).second) {

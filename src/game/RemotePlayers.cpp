@@ -1,5 +1,6 @@
 #include "game/RemotePlayers.h"
 
+#include "ActionLog.h"
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/ActorEngine.h"
@@ -983,6 +984,7 @@ namespace RemotePlayers
 				StartCast(caster);
 				return Played::kTaken;
 			case StandInRules::CastDo::kInterrupt:
+				ActionLog::Did("interrupt a cast", 0u);
 				caster->InterruptCast(false);
 				return Played::kTaken;
 			case StandInRules::CastDo::kShown:
@@ -1052,6 +1054,7 @@ namespace RemotePlayers
 					results.emplace_back(event, jumped);
 					continue;
 				}
+				ActionLog::Often("animation event or action by", a_actor);
 				const bool ok = teller == Gait::Teller::kSneak  ? MoveActions::Sneak(a_actor, event == Gait::SNEAK_START) :
 				                teller == Gait::Teller::kSprint ? MoveActions::Sprint(a_actor, event == Gait::SPRINT_START) :
 				                                                  a_actor->NotifyAnimationGraph(Name(event));  // engine-direct: only the jumps of a stand-in placed each frame (dev: standins move off), which +675110 can't carry
@@ -1978,6 +1981,7 @@ namespace RemotePlayers
 					ActorEngine::Release(a_this, body);  // so that Move, next, puts it on its path
 				}
 				if (!seated && (!walks || !ActorEngine::Move(a_this, { at, velocity, heading, height }, to.cell ? to.cell : to.worldspace, body))) {
+					ActionLog::Often("move", a_this);
 					a_this->SetPosition({ at.x, at.y, at.z }, true);  // engine-direct: where the engine's step can't have it (water); the game's own placing, +6770A0
 					ActorEngine::NotePlaced(a_this);
 					a_this->SetHeading(heading);
@@ -2694,6 +2698,7 @@ namespace RemotePlayers
 			if (base != preset && !IsBeast(a_remote)) {
 				HeadShape::Give(base, a_remote.head.value_or(HeadShape::Shape{}));  // for its head from the first; none: a copy used again keeps no other's
 			}
+			ActionLog::Did("place a copy of", base);
 			const auto placed = player->PlaceObjectAtMe(base, false);
 			const auto actor = placed ? placed->As<RE::Actor>() : nullptr;
 			if (!actor) {
@@ -2715,6 +2720,7 @@ namespace RemotePlayers
 				actor->formFlags |= RE::TESForm::RecordFlags::kDisableFade;  // engine-direct: the game sets this bit directly too, +365360
 			}
 			lost.Forget(actor->GetFormID());
+			ActionLog::Did("move", actor);
 			actor->SetPosition({ a_at.x, a_at.y, a_at.z }, true);
 			ActorEngine::NotePlaced(actor);
 			actor->SetHeading(a_at.heading);
@@ -3027,6 +3033,7 @@ namespace RemotePlayers
 				return;
 			}
 			if (const auto add = StandInRules::AmmoToAdd(Gear::CountOf(a_actor, ammo->GetFormID())); add > 0) {
+				ActionLog::Did("give an item to", a_actor);
 				a_actor->AddObjectToContainer(ammo, nullptr, add, nullptr);
 				a_remote.ammoGiven += static_cast<std::uint64_t>(add);
 			}
@@ -4492,6 +4499,7 @@ namespace RemotePlayers
 		}
 		const auto what = words.size() > 1 ? words[1] : std::string_view{ "vars" };
 		if (what == "event" && words.size() == 3) {
+			ActionLog::Often("animation event to", actor);
 			const bool taken = actor->NotifyAnimationGraph(Name(words[2]));
 			logs::info("Players: graph event {} sent to {:08X}: {}", words[2], actor->GetFormID(), taken ? "taken" : "refused");
 			return std::format("event {} {}", words[2], taken ? "taken" : "refused");

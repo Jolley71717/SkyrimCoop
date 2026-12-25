@@ -1,5 +1,6 @@
 #include "game/Bodies.h"
 
+#include "ActionLog.h"
 #include "DevLine.h"
 #include "game/ActorEngine.h"
 #include "game/BodyRules.h"
@@ -543,6 +544,7 @@ namespace Bodies
 			// its bones.
 			const auto from = At(actor.get());
 			if (ObjectRules::Distance(from, there) > BodyRules::REF_SLACK) {
+				ActionLog::Often("move", actor);
 				actor->SetPosition(RE::NiPoint3{ there.x, there.y, there.z }, true);
 				ActorEngine::NotePlaced(actor.get());
 				++counts.moved;
@@ -552,6 +554,7 @@ namespace Bodies
 			const auto [fresh, carried] = PartedOf(actor.get());
 			if (const auto fitting = BodyRules::FitOf(JustBones(fresh), a_rest.bones); fitting.fit != BodyRules::Fit::kWhole) {
 				if (ObjectRules::Distance(At(actor.get()), from) > BodyRules::REF_SLACK) {
+					ActionLog::Often("move", actor);
 					actor->SetPosition(RE::NiPoint3{ from.x, from.y, from.z }, true);
 					ActorEngine::NotePlaced(actor.get());
 				}
@@ -589,6 +592,7 @@ namespace Bodies
 			// Read back: a bone that came out broken, or a body that is gone, puts every bone, and the reference, back where they lay.
 			if (const auto after = PartedOf(actor.get()); !BodyRules::ReadsBack(JustBones(after.ragdoll), after.carried.size(), fresh.size(), carried.size())) {
 				write(here, BodyRules::BackOf(JustBones(carried), JustBones(carriedBefore)));
+				ActionLog::Often("move", actor);
 				actor->SetPosition(RE::NiPoint3{ from.x, from.y, from.z }, true);
 				ActorEngine::NotePlaced(actor.get());
 				++counts.restored;

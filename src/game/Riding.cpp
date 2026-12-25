@@ -1,5 +1,6 @@
 #include "game/Riding.h"
 
+#include "ActionLog.h"
 #include "DevLine.h"
 #include "game/ActorEngine.h"
 #include "game/Console.h"
@@ -408,6 +409,7 @@ namespace Riding
 				++counts.activates;
 				logs::info("Riding: {} is seated on {} ({:08X}): the mount activated by its rider ({})", RiderText(a_rider), KeyText(a_wanted.mount), mount->GetFormID(),
 					ActivateReadings(rider.get(), mount.get()));
+				ActionLog::Did("use", mount);
 				Unblocked(mount.get(), a_wanted.mount, [&] { mount->ActivateRef(rider.get(), 0, nullptr, 1, false); });
 				break;
 			case RideRules::Act::kConsole:
@@ -443,6 +445,7 @@ namespace Riding
 					break;
 				case RideRules::Act::kHold:
 					++counts.holds;
+					ActionLog::Often("move", rider);
 					rider->SetPosition(mountAt, true);
 					ActorEngine::NotePlaced(rider.get());
 					break;

@@ -158,6 +158,30 @@ The game ends, with or without this mod, when an NPC at middle distance is to tr
 
 `src/game/PathGuard` stands on that one call (+48965F). With a path the call goes on as it came. With none it answers "not taken", which is what the game answers for a path it cannot use: the procedure returns, and makes a path at a later update, once the getting on or off has begun. The log names each NPC once. It is put in only where the code around the call is the game's own as read (`PathGuardRules.h`); otherwise nothing is written and the log says so. 1.5.97 has the same gap and the same code around it, by reading; it has not been seen there.
 
+## The memory guard
+
+A crash report says where the game fell, not who broke what it fell over. So a test run (the developer channel on) has more; a player's game has none of it, and `src/game/MemoryGuard` does not touch it.
+
+**The pool.** The game takes its blocks of up to 512 bytes from one pool (`BSSmallBlockAllocator`, made by +CE9970, 1 GB of addresses). It holds pages of 8 KB, each cut into blocks of one size, back to back; a free block's first 8 bytes lead to the next free one. The allocate (+CEA730, ID 68432) and the free (+CEA5B0, ID 68430) check nothing. A block freed twice is on the list twice and is handed to two owners, and what falls later is whoever comes by. The memory manager calls both through the pool's function table (+1A22910) and nobody calls them otherwise, so three changed entries of that table see every block. The code is compared with what was read first; in another version, or with another plugin in the table, the guard stays out and the log says so.
+
+**What it does** (`src/PoolGuard.h`, its rules in `src/PoolRules.h`). Each block has a record: who made it and who freed it (thread, time, 12 callers), and how it stands. A freed block is kept back until 512 KB of its size have been freed after it, then compared with what it held and given to the pool. It finds:
+
+- a block freed twice, or freed by a wrong address: at that free;
+- a block written to after its free: when it is given to the pool or out again. The bytes, the maker and the one who freed it are known, **not who wrote**;
+- the pool's list written over, and a block given out while it is in use.
+
+The modes (`sMemoryGuard`): `copy`, the default, leaves a freed block as the pool would, so the game reads what a player's game reads; `mark` writes a value over it that is no address, so whoever uses the block after its free falls at once; `page` is `copy`, and gives each block of one size (`iMemoryGuardSize`) a page of its own that is taken away at the free, so that the writer itself falls, at its own instruction.
+
+A second free goes no further, which heals the game. Therefore every finding is an error in the log, and a lane or soak that wanted the guard and has none is not judged.
+
+**What it changes all the same.** Freed blocks come back into use later, so a fault can stay without its usual consequence (it is still found, if it is a free or a write; a *read* after the free is found by `mark` and `page` only). It costs time and memory, below. A function that ends in a call is not on the call stack, as in any optimised program.
+
+**What it costs.** Measured in the tests' own pool, optimised, on a test PC: about 0.15 to 0.2 µs for a block made and freed in `copy` and `mark` (0.03 without the guard), 3.5 to 4 µs in `page` for its one size. A game's callers are deeper and its caches colder, so the game's own figure is higher: `memguard` says what it is (`main_s`, seconds of the main thread's time in the guard since the start, by one call in 64). Memory: up to 64 MB of blocks kept back and their copies, up to 60 MB of call stacks, 40 bytes a block; `page` takes 80 MB more and 4 KB for each live block of its size.
+
+**At a crash** the report also says, for the address and each register that points into the pool, what is known of that block, and lists the mod's last actions (`src/ActionLog.h`: what was disabled, deleted, moved, given, equipped, used, killed or placed, by which thread and from which line; what happens many times a second in a ring of its own). Not in it: console commands, quest stages, and hooks that only change an answer. Then the game's memory is written to `SkyrimCoop-dumps` next to the log (`src/CrashDump.h`): by the mod itself, from a snapshot, with no setting of Windows; gigabytes; the newest three stay, and only where the disk keeps 10 GB free. A dump holds everything the game held. It stays on that PC: no bug report takes it.
+
+**Next:** blocks over 512 bytes and the game's other heaps are not watched. Neither is 1.5.97, whose pool has not been read.
+
 ## Players
 
 The first stand-in (`src/game/RemotePlayers`), kept simple on purpose:

@@ -1,5 +1,7 @@
 #include "game/EngineAction.h"
 
+#include "ActionLog.h"
+
 #include <algorithm>
 #include <cctype>
 #include <memory>
@@ -30,6 +32,7 @@ namespace EngineAction
 		data->source.reset(a_actor);
 		data->action = action;
 		data->priority = a_priority;
+		ActionLog::Often("engine action by", a_actor);
 		return data->Process();
 	}
 

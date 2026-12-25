@@ -48,6 +48,10 @@ tools\fastlane\selftest.ps1                       # the runner against a faked g
    Before that it says `session here on`: whatever the lane hosts, by the menu too, is for this PC alone (127.0.0.1, no Steam
    lobby, bans in a list of their own), so nobody on the player's friends list sees it or can come in. A lane that hosts is
    not begun on an older build unless that has `bSteam = false`. `menu press to:<row id>` goes down to the row of that name.
+   With the channel on, the memory guard is in too ([DESIGN.md](DESIGN.md), "The memory guard"; `sMemoryGuard` in the ini). The
+   runner and `soak.ps1` ask `memguard` for it: wanted and not in, or in and seeing nothing, the run is NOT JUDGED. On 1.5.97,
+   where there is none, set `sMemoryGuard = off`. What it finds is an error in the game's log, so a soak ends at it. A finding
+   can be planted: `memguard plant twice`, `plant wrong` or `plant write`; the log must be red after it.
 
 A lane with the line `menu` before its first step starts from the game's main menu instead of a world: leave the game there,
 loaded into nothing. The runner joins it to nothing; the lane does that itself, and takes `$HASH` from the game's log.
