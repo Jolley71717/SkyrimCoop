@@ -62,7 +62,7 @@ $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 . (Join-Path $PSScriptRoot 'lib.ps1')
 . (Join-Path $PSScriptRoot 'soak-rules.ps1')
 
-$ACTIONS = 'rejoin', 'ride', 'swim', 'fight', 'spawn', 'cells', 'travel', 'door', 'down', 'save', 'drops', 'loot', 'talk', 'weather', 'shots', 'burst', 'session', 'crash', 'sit', 'downleave', 'loadleave', 'storm'
+$ACTIONS = 'rejoin', 'ride', 'swim', 'fight', 'spawn', 'cells', 'travel', 'door', 'down', 'save', 'drops', 'loot', 'talk', 'weather', 'shots', 'burst', 'session', 'crash', 'sit', 'downleave', 'loadleave', 'storm', 'arrows'
 $names = $ACTIONS
 if ($Only) { $names = @($Only -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) }
 foreach ($n in $names) { if ($ACTIONS -notcontains $n) { Write-Host "soak: no action '$n' (there are: $($ACTIONS -join ', '))"; exit 2 } }
@@ -880,6 +880,27 @@ $DO.storm = { param($f, $rng)
 	$ok = (Seen 'and none of them twice' (Pump 15 { (Field (Look 'standins') 'standins') -eq "$all" -and (Field (Look 'strays') 'strays') -eq '0' })) -and $ok
 	Outcome $ok
 }
+# What crashed another candidate: arrows of many friends that stick at the same moment. The game keeps a list of what stuck, and
+# adds to it from several threads at once. Every friend looses a handful at the ground before it, all in the same moment, a few
+# times over; the game's own count says how many came on that list, and how many of them while another was being added.
+$landing = @{ Shot = 0; Added = 0; Met = 0; Bursts = 0 }
+$DO.arrows = { param($f, $rng)
+	foreach ($a in $friends) { Set-Beside $a $false; Tell $a 'draw on' }
+	[void](Pump 2)
+	$was = Get-Landed (Look 'shots'); $each = Get-Volley $friends.Count; $bursts = $rng.Next(3, 6); $ok = $true
+	for ($i = 0; $i -lt $bursts; $i++) {
+		$had = Number (Part (Look 'shots') 'theirs') 'launched'
+		$down = -1 * (75, 60, 45)[$rng.Next(3)]
+		foreach ($a in $friends) { Tell $a "shoot 3BE11 13985 1397D $each $down" }
+		$ok = (Seen "$each arrows of each of the $($friends.Count) fly here at once" (Pump 10 { (Number (Part (Look 'shots') 'theirs') 'launched') -ge $had + $each * $friends.Count })) -and $ok
+		$ok = (Seen 'and none is left in the air' (Pump 20 { (Field (Part (Look 'shots') 'flying') 'live') -eq '0' })) -and $ok
+	}
+	$now = Get-Landed (Look 'shots'); $shot = $bursts * $each * $friends.Count
+	$ok = (Seen "of $shot arrows $($now.Adds - $was.Adds) stuck where they hit, $($now.Met - $was.Met) of them as another did" (Test-Landed $was $now $shot)) -and $ok
+	if ($was.Adds -ge 0 -and $now.Adds -ge 0) { $landing.Shot += $shot; $landing.Added += $now.Adds - $was.Adds; $landing.Met += $now.Met - $was.Met; $landing.Bursts += $bursts }
+	foreach ($a in $friends) { Tell $a 'draw off'; Set-Beside $a }
+	Outcome $ok
+}
 $DO.crash = { param($f, $rng)
 	$old = Get-Id $f
 	$goes = "server: player $old left \("
@@ -1221,6 +1242,9 @@ if ($tally['talk'] -and $tally['talk'].Tried) {
 foreach ($k in $later.Keys) { Note "not judged until its fix is in: $k (seen $($later[$k].Seen), not seen $($later[$k].Not))" }
 if ($tally['weather'] -and $tally['weather'].Tried) {
 	Note "weather changes seen: $($skies.Ours) while our game kept the clock, $($skies.Friends) while a friend did; $($tally['weather'].Skipped) skipped, not counted"
+}
+if ($tally['arrows'] -and $tally['arrows'].Tried) {
+	Note "arrows at once: $($landing.Shot) shot in $($landing.Bursts) bursts, $($landing.Added) stuck, $($landing.Met) of them while another was being added to the game's list"
 }
 $few = Test-WeatherSeen $skies.Ours $skies.Friends
 if ($full -and -not $limit -and $few) { Fault $few }
