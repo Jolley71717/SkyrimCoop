@@ -2,7 +2,7 @@
 
 What SkyrimCoop does today, what is coming next, and what is wanted after that. Every line that isn't released yet links to its issue: vote with a thumbs up there, or add what matters to you. The [tracker](https://jolley71717.github.io/SkyrimCoop/) shows how far along each one is. There are no dates.
 
-## In the newest version (0.6.0)
+## In the newest version (0.6.1)
 
 This is an alpha: these are in the released version and still have bugs. The [release notes](https://github.com/Jolley71717/SkyrimCoop/releases) say how each version was tested, what has not been seen in a game yet, and the known issues.
 
@@ -64,10 +64,11 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | The dead you raise (new in 0.5.0) | They stand up and fight in every game. Tried on 1.7.104 with a scripted friend |
 | Your special things in shared chests (new in 0.5.0) | Improved, enchanted or renamed things stay yours. Tried on 1.7.104 with scripted friends |
 | Enemies that come back (new in 0.5.0) | When a place fills again, its enemies are alive for everyone. Tried on 1.7.104 with scripted friends |
-| One side for the group (new in 0.6.0) | In the civil war, Dawnguard and Thirsk, the first choice counts for the whole group. Who had sworn to the other side keeps that story to themselves. The host can turn it off. The civil war's choice was tried on 1.7.104 with scripted friends, Dawnguard and Thirsk not yet |
+| One side for the group (new in 0.6.0) | In the civil war, Dawnguard and Thirsk, the first choice counts for the whole group. Who had sworn to the other side keeps that story to themselves. The host can turn it off. Tried on 1.7.104 with scripted friends, in Dawnguard and at Thirsk not with the game's own scenes yet |
 | Your house, your chests (new in 0.6.0) | You choose who may use the chests in your houses: everyone, the friends you pick, or only you. Your things in a friend's closed house come back to you. Tried on 1.7.104 with a scripted friend |
 | Your own horse (new in 0.6.0) | Your horse stays yours. A friend can borrow it, and it is back with you once they get off or leave. Tried both ways on 1.7.104 with a scripted friend |
 | The dragon priest masks (new in 0.6.0) | A mask on its altar in Labyrinthian lies there for the whole group, and each player gets their own Konahrik. Tried on 1.7.104 with a scripted friend |
+| Friends' creatures are no enemies (new in 0.6.1) | Your game no longer takes a friend's summoned creatures, raised dead and followers for enemies. You and your companions leave them alone, real enemies can fight them, and whoever they strike can fight back. Not seen in a game yet |
 | A bug report file (new in 0.4.0) | From the menu, and after a crash or a hang, with names, Steam ids and addresses taken out |
 
 ## Next
@@ -100,7 +101,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 
 ## Skyrim versions
 
-| Version | Newest version (0.6.0) |
+| Version | Newest version (0.6.1) |
 |---|---|
 | 1.7.104, the current Steam version | made and tested on this version |
 | 1.6.1170 | main features tried |
