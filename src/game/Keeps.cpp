@@ -1,5 +1,6 @@
 #include "game/Keeps.h"
 
+#include "game/Altars.h"
 #include "game/CharacterCalls.h"
 #include "game/KeepRules.h"
 #include "game/LootSync.h"
@@ -199,6 +200,7 @@ namespace Keeps
 		{
 			kGiveItem,    // ObjectReference.AddItem
 			kTakeItem,    // ObjectReference.RemoveItem
+			kCountItem,   // ObjectReference.GetItemCount
 			kTakeAll,     // ObjectReference.RemoveAllItems
 			kDrop,        // ObjectReference.DropObject
 			kShow,        // Message.Show
@@ -241,6 +243,8 @@ namespace Keeps
 				const auto add = [&](std::string_view a_type, std::string_view a_name, Act a_act) { out.push_back(std::make_unique<Asked>(Asked{ a_type, a_name, a_act })); };
 				add("ObjectReference", "AddItem", Act::kGiveItem);
 				add("ObjectReference", "RemoveItem", Act::kTakeItem);
+				// a native of ObjectReference, put there by +A4A610 (SE +998840); it reads the holder's count, of a list the sum
+				add("ObjectReference", "GetItemCount", Act::kCountItem);
 				add("ObjectReference", "RemoveAllItems", Act::kTakeAll);
 				add("ObjectReference", "DropObject", Act::kDrop);
 				add("Message", "Show", Act::kShow);
@@ -360,7 +364,9 @@ namespace Keeps
 		// that is not made.
 		bool FriendsRun(const Origin& a_origin, std::uint32_t a_stack)  // under the lock
 		{
-			return objectRuns.Friends(a_stack, a_origin.giver, a_origin.by != 0 && RemotePlayers::IsStandInId(a_origin.by), Clock::now());
+			const bool friends = (a_origin.by != 0 && RemotePlayers::IsStandInId(a_origin.by)) ||
+			                     Altars::NotOurs(a_origin.giver, a_origin.by, ::_stricmp(a_origin.function.c_str(), "OnActivate") == 0);
+			return objectRuns.Friends(a_stack, a_origin.giver, friends, Clock::now());
 		}
 
 		// ... or puts a box on the screen that is meant for the friend.
@@ -374,7 +380,11 @@ namespace Keeps
 				}
 			}
 			std::lock_guard guard{ lock };
-			if (!UseRules::HidesBox(FriendsRun(a_origin, a_stack), message && message->flags.any(RE::BGSMessage::MessageFlag::kMessageBox), buttons)) {
+			const bool friends = FriendsRun(a_origin, a_stack);
+			if (friends && Altars::Nobodys(a_stack, a_origin.giver, a_origin.by)) {
+				return true;  // nobody used it: a line in the corner is for nobody too
+			}
+			if (!UseRules::HidesBox(friends, message && message->flags.any(RE::BGSMessage::MessageFlag::kMessageBox), buttons)) {
 				return false;
 			}
 			++counts.friendsBoxes;
@@ -430,6 +440,9 @@ namespace Keeps
 				}
 				return true;
 			}
+			if (a_asked.act == Act::kCountItem && !Altars::Answers()) {  // many scripts count: only a friend's run is told otherwise
+				return true;
+			}
 			const auto origin = OriginOf(a_stack);
 			const auto page = frame->GetPageForFrame();
 			const auto arg = [&](std::uint32_t a_index) -> Variable& { return frame->GetStackFrameVariable(a_index, page); };
@@ -451,6 +464,30 @@ namespace Keeps
 				a_answer = 0;  // its one button
 				return false;
 			}
+			bool laidBefore = false;
+			if (origin.object && (a_asked.act == Act::kCountItem || a_asked.act == Act::kTakeItem || a_asked.act == Act::kGiveItem) && arg(0).IsObject()) {
+				Altars::Call call{ .act = a_asked.act == Act::kCountItem ? Altars::Act::kCount : a_asked.act == Act::kTakeItem ? Altars::Act::kTake : Altars::Act::kGive,
+					.stack = a_stack.stackID, .object = origin.giver, .user = origin.by };
+				{
+					std::lock_guard guard{ lock };
+					call.friends = FriendsRun(origin, a_stack.stackID);
+				}
+				call.on = frame->self.IsObject() ? frame->self.Unpack<RE::TESObjectREFR*>() : nullptr;
+				call.form = arg(0).Unpack<RE::TESForm*>();
+				call.count = call.act != Altars::Act::kCount && arg(1).IsInt() ? arg(1).GetSInt() : 0;
+				if (const auto say = Altars::Judge(call)) {
+					if (!say->made) {
+						if (call.act == Altars::Act::kCount) {
+							a_answer = say->answer;
+						}
+						return false;
+					}
+					laidBefore = say->laid;
+				}
+			}
+			if (a_asked.act == Act::kCountItem) {
+				return true;
+			}
 			if (origin.object && (a_asked.act == Act::kTakeItem || a_asked.act == Act::kTakeAll || a_asked.act == Act::kDrop) && !FriendsUseTakes(a_asked, origin, a_stack.stackID, *frame, arg(0))) {
 				return false;
 			}
@@ -461,7 +498,8 @@ namespace Keeps
 			}
 			if (origin.object && a_asked.act == Act::kGiveItem && arg(0).IsObject() && arg(1).IsInt()) {
 				const auto to = frame->self.IsObject() ? frame->self.Unpack<RE::TESObjectREFR*>() : nullptr;
-				return !to || to->GetFormID() != PLAYER_REF || ObjectGives(origin, a_stack.stackID, to, arg(0).Unpack<RE::TESForm*>(), arg(1).GetSInt());
+				// what was laid there and is taken back is no gift, and no second one
+				return laidBefore || !to || to->GetFormID() != PLAYER_REF || ObjectGives(origin, a_stack.stackID, to, arg(0).Unpack<RE::TESForm*>(), arg(1).GetSInt());
 			}
 			if (a_asked.act == Act::kStartScene) {  // a trigger box's too: a scene the session started once is our player's then
 				if (const auto scene = frame->self.IsObject() ? frame->self.Unpack<RE::BGSScene*>() : nullptr) {

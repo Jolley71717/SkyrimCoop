@@ -5,6 +5,7 @@
 #include "UseMarkBook.h"
 
 #include "DevLine.h"
+#include "game/AltarScripts.h"
 #include "game/ContainerEvent.h"
 #include "game/GameThread.h"
 #include "game/Keeps.h"
@@ -926,6 +927,7 @@ namespace WorldObjects
 			case RE::FormType::Weapon:
 			case RE::FormType::Armor:
 			case RE::FormType::Ammo:
+				return Kind::kGear;
 			case RE::FormType::Scroll:
 			case RE::FormType::Light:
 				return Kind::kEquippable;
@@ -948,7 +950,9 @@ namespace WorldObjects
 		// The forms a reference's Papyrus scripts name in their variables (properties' too): each one an item, a list of
 		// forms (each of them), or a reference alias (the base of the reference it holds); arrays of them as well. What a
 		// mechanism's script may check its user for (a claw door's claw, a keyhole's key). At most 64 forms.
-		std::vector<RE::TESForm*> ScriptForms(RE::TESObjectREFR* a_ref)
+		// a_only: of these variables alone, by their script's type, both in small letters.
+		using Variables = std::unordered_map<std::string, std::set<std::string>>;
+		std::vector<RE::TESForm*> ScriptForms(RE::TESObjectREFR* a_ref, const Variables* a_only = nullptr)
 		{
 			using namespace RE::BSScript;
 			std::vector<RE::TESForm*> out;
@@ -1008,7 +1012,18 @@ namespace WorldObjects
 				const auto object = script.get();
 				const auto type = object ? object->GetTypeInfo() : nullptr;
 				const auto vars = type ? type->GetVariableIter() : nullptr;
+				const std::set<std::string>* only = nullptr;
+				if (a_only) {
+					const auto of = type && type->GetName() ? a_only->find(PexRead::Lowered(type->GetName())) : a_only->end();
+					if (of == a_only->end()) {
+						continue;
+					}
+					only = &of->second;
+				}
 				for (std::uint32_t i = 0; vars && i < type->GetNumVariables(); ++i) {
+					if (only && !only->contains(PexRead::Lowered(vars[i].name.c_str()))) {
+						continue;
+					}
 					const auto value = object->GetVariable(vars[i].name);
 					if (!value) {
 						continue;
@@ -1029,10 +1044,33 @@ namespace WorldObjects
 			return out;
 		}
 
+		// The variables of a script's type that name what it takes from whoever uses it (AltarScripts), read once.
+		std::mutex                                             takesLock;
+		std::unordered_map<std::string, std::set<std::string>> scriptTakes;
+		std::set<std::string>                                  TakesOf(const std::string& a_type)
+		{
+			const auto key = PexRead::Lowered(a_type);
+			{
+				std::lock_guard guard{ takesLock };
+				if (const auto it = scriptTakes.find(key); it != scriptTakes.end()) {
+					return it->second;
+				}
+			}
+			auto            takes = AltarScripts::Takes(key, [](std::string_view a_name) { return ScriptOf(a_name); });
+			std::lock_guard guard{ takesLock };
+			return scriptTakes.try_emplace(key, std::move(takes)).first->second;
+		}
+
 		// What our player's use of a_ref lends: the items its scripts name that our player holds (UseRules::PickLent).
-		UseRules::LendPick LendFor(RE::TESObjectREFR* a_ref)
+		// ... and says it holds of what the altars it reaches take.
+		UseRules::LendPick LendFor(RE::TESObjectREFR* a_ref, const std::vector<Altars::Place>& a_altars)
 		{
 			std::vector<UseRules::Named> named;
+			for (const auto& altar : a_altars) {
+				for (const auto id : altar.named) {
+					named.push_back({ id, UseRules::ItemKind::kGear, Held(Player(), RE::TESForm::LookupByID<RE::TESBoundObject>(id)) });
+				}
+			}
 			for (const auto form : ScriptForms(a_ref)) {
 				const auto kind = KindOf(form);
 				if (kind == UseRules::ItemKind::kNotItem || !RefRules::Shareable(form->GetFormID())) {
@@ -1764,9 +1802,9 @@ namespace WorldObjects
 					// effects, said after). Both were read in the activate event's sink, before the mechanism's script ran
 					// (a script that takes the item, plays an animation or disables a wall in that frame is caught); read
 					// now only when the sink did not.
-					const auto pick = a_event.read ? a_event.pick : LendFor(ref);
+					const auto pick = a_event.read ? a_event.pick : LendFor(ref, AltarsOf(ref));
 					const auto at = a_event.read ? a_event.at : a_now;
-					Protocol::Activation use{ .refId = a_event.ref, .seq = ++useSeq, .lent = pick.lent };
+					Protocol::Activation use{ .refId = a_event.ref, .seq = ++useSeq, .lent = pick.Said() };
 					a_send(Protocol::Encode(use));
 					++counts.usesSent;
 					for (const auto& item : pick.lent) {
@@ -1887,7 +1925,9 @@ namespace WorldObjects
 			a_event.at = Clock::now();
 			ownUseAt.store(a_event.at.time_since_epoch().count(), std::memory_order_relaxed);
 			mirror.OurUse();
-			a_event.pick = LendFor(a_ref);
+			auto altars = AltarsOf(a_ref);
+			a_event.pick = LendFor(a_ref, altars);
+			Altars::OurUse(std::move(altars));
 			a_event.baseline = EnableReads(a_ref);
 			a_event.read = true;
 		}
@@ -2682,6 +2722,7 @@ namespace WorldObjects
 		NoteThread("a stand-in's use of a mechanism");
 		Keeps::BeforeUse();
 		Lend(standIn, a_use.lent);
+		Altars::FriendsUse(AltarsOf(ref), standIn->GetFormID(), a_use.lent);
 		if (!ref->ActivateRef(standIn, 0, nullptr, 0, false)) {
 			++counts.usesRefused;
 			lastRefused = "the game refused it";
@@ -2691,8 +2732,9 @@ namespace WorldObjects
 		settle.Used(Clock::now());
 		mirror.MadeHere(a_use.playerId, a_use.seq);  // its own run does what the use did, as a rule: its effects wait longer
 		++counts.usesMade;
+		const auto lent = std::ranges::count_if(a_use.lent, [](const Protocol::LentItem& a_l) { return UseRules::Lendable(KindOf(RE::TESForm::LookupByID(a_l.base))); });
 		logs::info("World: player {} used {:08X} ({}), use {}; their stand-in used it here{}", a_use.playerId, a_use.refId, RefRules::KindName(facts), a_use.seq,
-			a_use.lent.empty() ? "" : std::format(", holding {} lent item(s) while it does", a_use.lent.size()));
+			lent == 0 ? "" : std::format(", holding {} lent item(s) while it does", lent));
 	}
 	}
 
@@ -2743,6 +2785,74 @@ namespace WorldObjects
 		}
 		return std::ranges::all_of(list->forms, may) &&
 		       (!list->scriptAddedTempForms || std::ranges::all_of(*list->scriptAddedTempForms, [&](RE::FormID a_id) { return may(RE::TESForm::LookupByID(a_id)); }));
+	}
+
+	Altars::Place AltarOf(RE::TESObjectREFR* a_ref)
+	{
+		Altars::Place out{ .ref = a_ref ? a_ref->GetFormID() : 0 };
+		if (!a_ref || !RefRules::Shareable(out.ref) || Traps::IsTrap(a_ref)) {
+			return out;  // a trap's use is its own word's (src/game/Traps.h)
+		}
+		Variables takes;
+		for (const auto& script : ScriptsOf(a_ref)) {
+			if (script.alias) {
+				continue;
+			}
+			if (auto of = TakesOf(script.type); !of.empty()) {
+				takes.try_emplace(PexRead::Lowered(script.type), std::move(of));
+				out.scripts.push_back(script.type);
+			}
+		}
+		if (takes.empty()) {
+			return out;
+		}
+		for (const auto form : ScriptForms(a_ref, &takes)) {
+			if (KindOf(form) == UseRules::ItemKind::kGear && RefRules::Shareable(form->GetFormID())) {
+				out.named.push_back(form->GetFormID());
+			}
+		}
+		if (out.named.empty()) {
+			out.scripts.clear();  // it takes a gem, a key: lent
+		}
+		return out;
+	}
+
+	std::vector<Altars::Place> AltarsOf(RE::TESObjectREFR* a_ref)
+	{
+		std::vector<Altars::Place> out;
+		if (!a_ref) {
+			return out;
+		}
+		if (auto own = AltarOf(a_ref); !own.named.empty()) {
+			out.push_back(std::move(own));
+		}
+		// Those its use passes on to, one step: the game activates each reference whose record names a_ref as its activate parent,
+		// with a_ref as the user (in ActivateRef, ID 19796, +2F11B0; SE +296C00), and a pedestal's script activates the one it
+		// is linked to so.
+		std::vector<RE::NiPointer<RE::TESObjectREFR>> next;
+		if (const auto kids = a_ref->extraList.GetByType<RE::ExtraActivateRefChildren>()) {
+			for (const auto data : kids->children) {
+				if (auto child = data ? data->activateRef.get() : RE::NiPointer<RE::TESObjectREFR>{}) {
+					next.push_back(std::move(child));
+				}
+			}
+		}
+		if (const auto links = a_ref->extraList.GetByType<RE::ExtraLinkedRef>()) {
+			for (const auto& link : links->linkedRefs) {
+				if (link.refr) {
+					next.emplace_back(link.refr);
+				}
+			}
+		}
+		for (const auto& one : next) {
+			if (one.get() == a_ref || std::ranges::find(out, one->GetFormID(), &Altars::Place::ref) != out.end()) {
+				continue;
+			}
+			auto place = AltarOf(one.get());
+			place.via = a_ref->GetFormID();
+			out.push_back(std::move(place));
+		}
+		return out;
 	}
 
 	bool LentToUs(std::uint32_t a_base)

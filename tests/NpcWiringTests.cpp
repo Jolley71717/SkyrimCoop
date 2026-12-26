@@ -152,6 +152,42 @@ TEST("house wiring: whose the houses are is said anew each time our game comes i
 	CHECK(enters.contains("HouseChests::Joined();"));
 }
 
+TEST("altar wiring: a load, a new world, the host's world and the co-save all reach what lies on altars")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / a_file)); };
+	const auto session = read("net/Session.cpp");
+	CHECK(Body(session, "void EnterWorld(").contains("Altars::Welcomed(playerId,playerId==hostId);"));
+	CHECK(Body(session, "void LeaveWorld(").contains("Altars::Clear();"));
+	CHECK(session.contains("Altars::HostWorldNew();"));
+	const auto main = read("main.cpp");
+	CHECK(Body(main, "void LoadedWorld(").contains("Altars::AfterLoad(a_worked);"));
+	CHECK(Body(main, "void NewWorld(").contains("Altars::RevertCoSave();Altars::AfterLoad(true);"));
+	CHECK(Body(main, "void OnSave(").contains("Altars::WriteCoSave(a_intf);"));
+	CHECK(Body(main, "void OnRevert(").contains("Altars::RevertCoSave();"));
+	CHECK(main.contains("Altars::BeforeLoad();"));
+	CHECK(main.contains("Altars::ReadCoSave(a_intf, version, length);"));
+}
+
+TEST("altar wiring: a friend's use is told to the altars before the stand-in makes it, and an altar's run is judged before our player's gear is")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
+	const auto use = Body(read("WorldObjects.cpp"), "void Use(const Protocol::Activation& a_use");
+	const auto told = use.find("Altars::FriendsUse(AltarsOf(ref),standIn->GetFormID(),a_use.lent);");
+	REQUIRE(told != std::string::npos);
+	CHECK(told < use.find("ref->ActivateRef(standIn"));
+	const auto keeps = read("Keeps.cpp");
+	CHECK(keeps.contains("\"GetItemCount\", Act::kCountItem"));
+	CHECK(Body(keeps, "bool FriendsRun(").contains("Altars::NotOurs(a_origin.giver,a_origin.by,"));
+	const auto judge = Body(keeps, "bool Judge(");
+	const auto asks = judge.find("Altars::Judge(call)");
+	REQUIRE(asks != std::string::npos);
+	CHECK(asks < judge.find("!FriendsUseTakes("));
+}
+
 TEST("npc wiring: a player who left takes what was on their spawns' minds along")
 {
 	const auto root = SourceTree::Root();

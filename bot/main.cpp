@@ -184,6 +184,8 @@ namespace
 		case V::kCastAt:
 		case V::kSwing:
 		case V::kTrap:
+		case V::kAltar:
+		case V::kAskAltars:
 		case V::kRollLevel:
 		case V::kRolled:
 		case V::kTrigger:
@@ -1034,6 +1036,20 @@ int main(int argc, char* argv[])
 				batch.entries.push_back({ .ref = a_action.ref, .base = a_action.item, .kind = static_cast<Protocol::TrapKind>(a_action.index), .phase = a_action.flags });
 				Net::Send(peer, Protocol::Encode(batch), true);
 			}
+			break;
+		case V::kAltar:
+			{
+				Protocol::Altar altar{ .ref = a_action.ref };
+				for (const auto& item : a_action.lent) {
+					altar.things.push_back({ .base = item.base, .count = item.count });
+				}
+				for (const auto& packet : Protocol::AltarBatches({ altar }, Protocol::MessageType::kAltars)) {
+					Net::Send(peer, packet, true);
+				}
+			}
+			break;
+		case V::kAskAltars:
+			Net::Send(peer, Protocol::Writer{ Protocol::MessageType::kAskAltars }.Data(), true);
 			break;
 		case V::kRollLevel:
 			Net::Send(peer, Protocol::Encode(Protocol::MyLevel{ static_cast<std::uint16_t>(a_action.count), a_action.on }), true);
@@ -2220,6 +2236,17 @@ int main(int argc, char* argv[])
 								std::cout << std::format("trap {:08X} base {:08X} kind {} phase {} player {}{}", e.ref, e.base, static_cast<int>(e.kind), e.phase, e.playerId,
 											 msg->catchUp ? " (kept)" : "")
 										  << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteAltars:
+						if (const auto msg = Protocol::DecodeAltarBatch(data)) {
+							for (const auto& altar : msg->altars) {
+								std::string things;
+								for (const auto& one : altar.things) {
+									things += std::format(" {:08X}:{}", one.base, one.count);
+								}
+								std::cout << std::format("altar {:08X} player {} has{}{}", altar.ref, altar.playerId, things.empty() ? " nothing" : things, msg->last ? " (kept)" : "") << std::endl;
 							}
 						}
 						break;

@@ -108,6 +108,8 @@
 //   trap HEX BASE KIND PHASE   says what became of a trap or a claw door's puzzle (kTraps): KIND tripwire, hinge, rockfall,
 //                          breakaway, bear, soulgem, ring or clawdoor; PHASE fired, disarmed or armed, and for a ring
 //                          its position, 1 to 3
+//   altar HEX nothing|ITEM:COUNT ...   says what lies on that altar now, as a game does after its player's use (kAltars)
+//   askaltars              asks for all the session has on altars again, as a game does after a load
 //   rolllevel N [own]      its player is level N (kMyLevel), which the session's enemies are rolled at with the others'; own:
 //                          its game can't roll the session's way
 //   rolled HEX BASE PICK [LIFE]   its game rolled that levelled NPC, placed as BASE, as PICK (kRolls), in its life LIFE (0)
@@ -278,6 +280,8 @@ namespace BotScript
 		kCastAt,
 		kSwing,
 		kTrap,
+		kAltar,
+		kAskAltars,
 		kRollLevel,
 		kRolled,
 		kTrigger,
@@ -367,7 +371,7 @@ namespace BotScript
 		std::uint32_t      count = 1;   // take, put, drop, shoot; queststage, questgift: the stage (questgift: item, ammo the reference, player who gave it); rules: the seconds; level, rolllevel: the level; rolled: the life
 		std::uint8_t       index = 0;   // hitplayer, healplayer: its effect; trap: its kind (Protocol::TrapKind); rules: the difficulty
 		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; sneakself: Protocol::SneakSelf's; trap: its phase; down: Protocol::Downed::state; questgift: Protocol::QuestGift's; restanswer, restall: Protocol::RestWord; restself: Protocol::RestBlock
-		std::vector<Protocol::LentItem> lent;  // use; wear: what it puts on
+		std::vector<Protocol::LentItem> lent;  // use; wear: what it puts on; altar: what lies there
 		std::uint32_t      lacks = 0;   // wear: the slots of pieces from a mod no game here has, a bit each from slot 30
 		std::vector<Protocol::AliasFill> fills;  // queststart, questrun
 		std::uint64_t      print = 0;   // questlooks
@@ -809,6 +813,20 @@ namespace BotScript
 			}
 			a.index = static_cast<std::uint8_t>(*kind);
 			a.flags = TrapPhaseOf(*kind, a_words[4]);
+		} else if (verb == "altar") {
+			a.verb = Verb::kAltar;
+			bool ok = n >= 2 && n <= 1 + Protocol::MAX_ALTAR_THINGS && Hex(a_words[1], a.ref);
+			for (std::size_t i = 2; ok && !(n == 2 && a_words[2] == "nothing") && i < a_words.size(); ++i) {
+				ok = Lent(a_words[i], a.lent.emplace_back());
+			}
+			if (!ok) {
+				return bad("altar HEX nothing|ITEM:COUNT ...");
+			}
+		} else if (verb == "askaltars") {
+			a.verb = Verb::kAskAltars;
+			if (n != 0) {
+				return bad("askaltars");
+			}
 		} else if (verb == "piece") {
 			a.verb = Verb::kPiece;
 			if (n < 3 || n > 4 || !Hex(a_words[1], a.ref) || !Hex(a_words[3], a.item) || a_words[2].empty() || a_words[2].size() > Protocol::MAX_ANIM_EVENT ||

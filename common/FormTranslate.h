@@ -202,6 +202,8 @@ namespace FormTranslate
 		case MT::kRemotePickups:
 		case MT::kTraps:
 		case MT::kRemoteTraps:
+		case MT::kAltars:
+		case MT::kRemoteAltars:
 		case MT::kTriggersDone:
 		case MT::kHostTriggers:
 		case MT::kHostMarks:
@@ -267,6 +269,7 @@ namespace FormTranslate
 		case MT::kAskObjectRests:  // the type alone
 		case MT::kAskPickups:
 		case MT::kAskTraps:
+		case MT::kAskAltars:
 		case MT::kAskTriggers:
 		case MT::kQuestResetSeen:
 		case MT::kMyLevel:  // levels alone
@@ -967,6 +970,37 @@ namespace FormTranslate
 			}
 		}
 
+		// Altars, written back with their own type: an altar goes whole or not at all. One of whose things the other side lacks would
+		// be told of less than lies there, and hand it back. The last batch goes though none is left: it says that was all.
+		inline void ApplyAltars(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
+		{
+			auto msg = Protocol::DecodeAltarBatch(a_packet);
+			if (!msg) {
+				return;
+			}
+			const auto                   key = [&](std::uint32_t& a_id) { return a_id == 0 || a_ctx.Key(a_id); };
+			std::vector<Protocol::Altar> kept;
+			kept.reserve(msg->altars.size());
+			for (auto& altar : msg->altars) {
+				bool whole = a_ctx.Key(altar.ref) && key(altar.via);
+				for (auto& thing : altar.things) {
+					whole = whole && a_ctx.Key(thing.base) && key(thing.via);
+				}
+				if (whole) {
+					kept.push_back(std::move(altar));
+				}
+			}
+			const auto left = msg->altars.size() - kept.size();
+			msg->altars = std::move(kept);
+			a_ctx.out.entries += static_cast<std::uint32_t>(left);
+			if (msg->altars.empty() && !msg->last) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+			} else if (a_ctx.changed || left != 0) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg, a_type);
+			}
+		}
+
 		// A talk with an NPC (kTalk) and its answer (kTalkAnswer): kDrop when the NPC has no ID on the other side. That NPC
 		// is the game's own (a mod's some game lacks): nobody else can talk with it in their game, so no talk of it is
 		// kept, and a game that hears no answer talks on.
@@ -1634,6 +1668,10 @@ namespace FormTranslate
 		case MT::kRemoteTraps:
 		case MT::kHostTraps:
 			detail::ApplyTraps(a_packet, ctx, *type);
+			break;
+		case MT::kAltars:
+		case MT::kRemoteAltars:
+			detail::ApplyAltars(a_packet, ctx, *type);
 			break;
 		case MT::kTriggersDone:
 		case MT::kHostTriggers:

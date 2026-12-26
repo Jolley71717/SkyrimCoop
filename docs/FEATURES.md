@@ -281,6 +281,8 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 **Activators, puzzles and traps.** Levers, chains, buttons, rotating puzzle pillars and claw doors turn for everyone. Pressure plates, swinging blades, dart traps, falling rocks and oil set alight go off once, and are set off or disarmed for everyone.
 
+**Altars.** A Dragon Priest mask laid on its bust, or a weapon laid on a pedestal or in a door that asks for it, lies there for everyone; nobody else's own is taken for it, and who takes it back has it. What an altar hands out of its own, as Konahrik, each player gets for themselves. *Written, not tested in a game yet.*
+
 *How:* activations by a player are sent and replayed on the same reference in the other games (the sister mod's "a friend's press is made in your game by their stand-in"); trap state from its trap rules, rewritten for Skyrim's traps.
 
 **Crafting.** Each player smiths, enchants, makes potions and cooks for themselves, with their own materials and skills; what they make is theirs, and friends see them at the station.

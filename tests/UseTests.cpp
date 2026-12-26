@@ -315,13 +315,14 @@ TEST("use: a use lends each named item our player holds once, all of it, never w
 	CHECK(UseRules::Lendable(ItemKind::kIngredient));
 	CHECK(!UseRules::Lendable(ItemKind::kPotion));
 	CHECK(!UseRules::Lendable(ItemKind::kEquippable));
+	CHECK(!UseRules::Lendable(ItemKind::kGear));
 	CHECK(!UseRules::Lendable(ItemKind::kNotItem));
 
 	const auto pick = UseRules::PickLent({
 		Named{ GOLDEN_CLAW, ItemKind::kMisc, 1 },
 		Named{ GOLDEN_CLAW, ItemKind::kMisc, 1 },     // named twice (a property and a list): once
 		Named{ 0x00000010, ItemKind::kKey, 0 },       // not held
-		Named{ 0x00000011, ItemKind::kEquippable, 1 },  // a sword: kept
+		Named{ 0x00000011, ItemKind::kGear, 1 },  // a sword: kept
 		Named{ 0x00000012, ItemKind::kPotion, 3 },    // kept
 		Named{ 0x00000013, ItemKind::kNotItem, 1 },   // a sound, a message: passed over
 		Named{ 0x0000000F, ItemKind::kMisc, 100000 },  // gold, more than a count holds
@@ -329,6 +330,13 @@ TEST("use: a use lends each named item our player holds once, all of it, never w
 	});
 	CHECK(pick.lent == (std::vector<LentItem>{ { GOLDEN_CLAW, 1 }, { 0x0000000F, 0xFFFF } }));
 	CHECK(pick.kept == 2);
+	// ... but said, after what is lent, for an altar there that takes it (AltarRules.h)
+	REQUIRE(pick.gear.size() == 1);
+	CHECK(pick.gear[0].base == 0x00000011);
+	const auto said = pick.Said();
+	REQUIRE(said.size() == pick.lent.size() + 1);
+	CHECK(said.back() == pick.gear[0]);
+	CHECK(std::equal(pick.lent.begin(), pick.lent.end(), said.begin()));
 	CHECK(pick.cut == 0);
 
 	std::vector<Named> many;
@@ -840,7 +848,7 @@ TEST("use: a lent item the stand-in's run hands on leaves the loan, oldest first
 
 TEST("use: a script a friend's use began takes no gear from our player, whatever it asks for")
 {
-	for (const auto kind : { ItemKind::kEquippable, ItemKind::kPotion }) {
+	for (const auto kind : { ItemKind::kGear, ItemKind::kEquippable, ItemKind::kPotion }) {
 		CHECK(!UseRules::MayTakeOurs(true, kind));  // a mask, a sword, bolts: lent to nobody, so it would be ours
 		CHECK(UseRules::MayTakeOurs(false, kind));  // our own use takes what it always took
 	}

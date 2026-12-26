@@ -1,0 +1,198 @@
+# Altars that take armor or weapons (docs/DESIGN.md, "Altars that take armor or weapons"): the busts of Bromjunaar and their masks.
+#
+# CLAIM    A mask a friend lays on a bust lies there in our game too, and our player's own one stays with them; one they take back is
+#          off it. Ours, laid, is told to the friend. A word alone (a friend who was elsewhere) is made here by the bust's own script.
+#          After a load that undid our laying it the friend hears so. Konahrik is each player's own.
+# COVERS   src/game/Altars.cpp, AltarRules.h, AltarScripts.h, the part of Keeps.cpp and WorldObjects.cpp they use; AltarBook.h on the server.
+# ENGINE   `script <ref>` has the bust's own script variables as the script engine holds them (`placed=`), `drops count` the engine's
+#          inventory of our player. The script itself was read: with nothing placed it asks the user for its mask, takes it and shows it;
+#          with one placed it gives it back. `altars <ref>` is the mod's own book: what it believes lies there, and what it still owes.
+# SCENE    Our player in the sanctuary of Labyrinthian, one plain mask of the first bust in their bag, every bust empty as in a save
+#          that never was there. A friend beside the busts. A bot has no game: it says its use with what it held, then what lies there.
+# HAPPENED `placed=` turns over in the bust's script each time, so its run did ask and did take or give.
+# ELSE     A mask that is worn could be taken off and look gone: the count is of the bag, worn or not.
+# BREAK    Unit tests with planted faults for the rules (tests/AltarTests.cpp, tests/AltarScriptTests.cpp). Never played yet, so
+#          never seen to fail in a game.
+# BACK     It writes and loads a save of its own, SkyrimCoopLaneAltars: load another one after the lane.
+#
+# Not here, for it takes a second real game: that the friend's own bag loses and gets the mask.
+#   tools\fastlane\fastlane.ps1 altars
+# Stand anywhere, in a save whose player never laid a mask there. About four minutes.
+title a mask on a bust of Bromjunaar lies there for the group, and nobody loses or gets one for it
+
+step setup
+need game
+dev godmode on
+dev console coc LabyrinthianPriestSanctuary -- scene: the busts' own cell
+wait 6
+expect engine 14 3d == 1 60 -- scene: our player is in it, drawn
+dev console player.moveto 000F8486 -- scene: to the first bust
+wait 4
+dev script 000F8486
+need reply ' placed=0' -- nothing on it in this save; else nothing can be judged here
+dev script 000F8488
+need reply ' placed=0'
+dev script 000F8497
+need reply '::placed_var=0' -- nor was Konahrik's ever opened
+set MASK 'script 000F8486' '::myMask_var=([0-9A-F]{8})'
+set SECOND 'script 000F8488' '::myMask_var=([0-9A-F]{8})'
+dev console player.additem $MASK 1 -- scene: one of our player's own
+wait 1
+dev drops count $MASK
+need reply 'count=1$'
+dev drops count $SECOND
+need reply 'count=0$'
+dev altars of 000F8486
+expect reply 'altar=000F8486 via=00000000 takes=$MASKx1' -- scene: its script was read, and it is one
+set US 'session status' 'player=([0-9]+)'
+bot friend --live 1 --cell 00081D5B --x -6143 --y 10250 --z -200 --radius 0 --seconds 420 -- scene: a friend before the busts
+wait until bot:friend 'welcomed as player ([0-9]+)' 15
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- scene: their stand-in is made
+wait 3
+
+# The friend's own mask, laid and taken back: ours is never touched.
+step friend
+need game
+tell bot:friend use 000F8486 $MASK:1
+tell bot:friend altar 000F8486 $MASK:1
+wait until game 'World: player [0-9]+ used 000F8486 ' 20 -- happened: the stand-in used it here
+wait 6
+dev script 000F8486
+expect reply ' placed=1' -- check: the mask lies there
+dev drops count $MASK
+expect reply 'count=1$' -- check: ours is still ours
+dev altars 000F8486
+expect reply 'here=$MASKx1 owes=none' -- check: as the session has it
+tell bot:friend use 000F8486
+tell bot:friend altar 000F8486 nothing
+wait until game 'World: player [0-9]+ used 000F8486 ' 20 -- happened: used once more
+wait 6
+dev script 000F8486
+expect reply ' placed=0' -- check: off it again
+dev drops count $MASK
+expect reply 'count=1$' -- check: and the friend's did not come to us
+
+# A friend with no mask lays nothing, though our player carries one.
+step none
+need game
+tell bot:friend use 000F8486
+wait until game 'World: player [0-9]+ used 000F8486 ' 20
+wait until game 'Altars: 000F8486, used by a friend, asks for $MASK: answered 0' 10 -- happened: the script asked, and was told of none
+wait 3
+dev script 000F8486
+expect reply ' placed=0' -- check: nothing on it
+dev drops count $MASK
+expect reply 'count=1$' -- check: ours stayed
+expect game none 'Altars: [0-9A-F]{8} is run by nobody' -- check: nothing to put right
+
+# Our player's own, laid, told, and taken by the friend: the group's once it lies there.
+step ours
+need game
+dev console player.moveto 000F8486
+wait 3
+dev console save SkyrimCoopLaneAltars -- for step load: our mask still in our bag
+wait until game 'Save: saving .SkyrimCoopLaneAltars' 15
+wait 5
+dev use 000F8486
+wait until bot:friend 'altar 000F8486 player $US has $MASK:1' 15 -- check: the friend's game hears it
+wait 4
+dev script 000F8486
+expect reply ' placed=1' -- happened: it lies there
+dev drops count $MASK
+expect reply 'count=0$' -- check: out of our bag
+
+step load
+need game
+dev console load SkyrimCoopLaneAltars -- the world in which it is still in our bag
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait until bot:friend 'altar 000F8486 player $US has nothing' 30 -- check: the friend's game hears that it is off
+dev script 000F8486
+expect reply ' placed=0' -- happened: the save has it empty
+dev drops count $MASK
+expect reply 'count=1$' -- check: ours again, once
+wait 25
+dev script 000F8486
+expect reply ' placed=0' -- check: and nothing was laid there after
+dev drops count $MASK
+expect reply 'count=1$'
+
+# A word alone, as for a friend who used it while our player was elsewhere: the bust's own script makes it, run by nobody.
+step word
+need game
+tell bot:friend altar 000F8488 $SECOND:1
+wait until game 'Altars: 000F8488 is run by nobody' 40 -- happened
+wait 6
+dev script 000F8488
+expect reply ' placed=1' -- check: it lies there
+dev drops count $SECOND
+expect reply 'count=0$'
+tell bot:friend altar 000F8488 nothing
+wait until game 'Altars: 000F8488 is run by nobody' 40 -- happened
+wait 6
+dev script 000F8488
+expect reply ' placed=0' -- check: off it
+dev drops count $SECOND
+expect reply 'count=0$' -- check: and nobody here got it
+dev altars 000F8488
+expect reply 'here=- owes=none'
+
+# Konahrik: the friend lays all eight and takes theirs; ours is still there for our player.
+step own
+need game
+set M3 'script 000F848A' '::myMask_var=([0-9A-F]{8})'
+set M4 'script 000F848C' '::myMask_var=([0-9A-F]{8})'
+set M5 'script 000F848E' '::myMask_var=([0-9A-F]{8})'
+set M6 'script 000F8490' '::myMask_var=([0-9A-F]{8})'
+set M7 'script 000F8492' '::myMask_var=([0-9A-F]{8})'
+set M8 'script 000F8494' '::myMask_var=([0-9A-F]{8})'
+set KONAHRIK 'script 000F8497' '::ArmorDragonPriestMaskUltraHelmet_var=([0-9A-F]{8})'
+tell bot:friend use 000F8486 $MASK:1
+tell bot:friend altar 000F8486 $MASK:1
+wait 3
+tell bot:friend use 000F8488 $SECOND:1
+tell bot:friend altar 000F8488 $SECOND:1
+wait 3
+tell bot:friend use 000F848A $M3:1
+tell bot:friend altar 000F848A $M3:1
+wait 3
+tell bot:friend use 000F848C $M4:1
+tell bot:friend altar 000F848C $M4:1
+wait 3
+tell bot:friend use 000F848E $M5:1
+tell bot:friend altar 000F848E $M5:1
+wait 3
+tell bot:friend use 000F8490 $M6:1
+tell bot:friend altar 000F8490 $M6:1
+wait 3
+tell bot:friend use 000F8492 $M7:1
+tell bot:friend altar 000F8492 $M7:1
+wait 3
+tell bot:friend use 000F8494 $M8:1
+tell bot:friend altar 000F8494 $M8:1
+wait 15
+dev script 000F8497
+expect reply '::placed_var=1' -- scene: all eight lie there, and Konahrik is out
+dev drops count $KONAHRIK
+expect reply 'count=0$' -- scene: our player has none
+tell bot:friend use 000F8497 -- the friend takes theirs
+wait until game 'Altars: 000F8497, used by a friend, gives $KONAHRIK' 15 -- happened
+wait until game 'Altars: 000F8497 is run by nobody' 40 -- happened: ours goes back on it
+wait 6
+dev script 000F8497
+expect reply '::placed_var=1' -- check: still there for our player
+dev drops count $KONAHRIK
+expect reply 'count=0$' -- check: and not handed to them unasked
+dev console player.moveto 000F8497
+wait 3
+dev use 000F8497 -- our player takes theirs
+wait 6
+dev script 000F8497
+expect reply '::placed_var=0' -- happened
+dev drops count $KONAHRIK
+expect reply 'count=1$' -- check: one of their own
+
+step cleanup
+tell bot:friend quit
+expect exit bot:friend 0
+dev godmode off

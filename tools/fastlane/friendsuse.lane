@@ -43,7 +43,7 @@ dev drops count $ONE
 expect reply 'count=1$' -- ours is still ours (engine inventory)
 dev drops count $TWO
 expect reply 'count=1$'
-expect game has 'Keeps: the object 000CDDA4, used by a friend, would take ' -- its script did ask for them
+expect game has 'Altars: 000CDDA4, used by a friend, asks for ' -- its script did ask for them, and was told what the friend held
 expect exit bot:user 0
 
 step own

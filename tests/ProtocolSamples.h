@@ -242,6 +242,10 @@ namespace ProtocolSamples
 		add("remote traps", Encode(traps, MT::kRemoteTraps), D(DecodeTrapBatch));
 		add("host traps", Encode(traps, MT::kHostTraps), D(DecodeTrapBatch));
 		bare("ask traps", MT::kAskTraps);
+		const AltarBatch altars{ false, false, { { REF, REF_B, 2, { { BASE, 1, REF_B } } }, { REF_B, 0, 0, {} } } };
+		add("altars", Encode(altars, MT::kAltars), D(DecodeAltarBatch));
+		add("remote altars", Encode(altars, MT::kRemoteAltars), D(DecodeAltarBatch));
+		bare("ask altars", MT::kAskAltars);
 		add("triggers done", Encode(TriggersDone{ { REF, REF_B } }), D(DecodeTriggersDone));
 		add("host triggers", Encode(TriggersDone{ { REF, REF_B } }, MT::kHostTriggers), D(DecodeTriggersDone));
 		bare("ask triggers", MT::kAskTriggers);
