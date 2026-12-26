@@ -1,5 +1,11 @@
 #include "Test.h"
 
+#include "SourceTree.h"
+
+#include <cctype>
+#include <filesystem>
+#include <sstream>
+
 #include "../bot/Motion.h"
 #include "../bot/NpcWatch.h"
 #include "../bot/Replay.h"
@@ -1119,4 +1125,45 @@ TEST("bot script: a down names the safe spot its game knows, and the rules can h
 	for (const auto bad : { "0 down up spot 1 2 3\n", "0 down waiting spot 1 2\n", "0 down waiting spot 1 2 3 open\n", "0 down waiting here 1 2 3\n", "0 rules on 45 own nothing\n" }) {
 		CHECK(!BotScript::Parse(bad).error.empty());
 	}
+}
+
+// A command the bot refuses stops a lane in the middle of a game: the houses lane's second step did.
+TEST("bot script: every command a lane tells a bot is one the bot reads")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	int told = 0;
+	for (const auto& file : std::filesystem::directory_iterator(*root / "tools" / "fastlane")) {
+		if (file.path().extension() != ".lane") {
+			continue;
+		}
+		std::istringstream lines{ SourceTree::Read(file.path()) };
+		std::string        line;
+		for (int number = 1; std::getline(lines, line); ++number) {
+			if (!line.starts_with("tell bot:")) {
+				continue;
+			}
+			auto command = line.substr(std::min(line.find(' '), line.size()));
+			command = command.substr(0, command.find(" -- "));
+			// What the lane fills in while it runs: ${X+80} or $X, always a number or an id.
+			std::string filled;
+			for (std::size_t at = 0; at < command.size();) {
+				if (command[at] != '$') {
+					filled += command[at++];
+					continue;
+				}
+				filled += "1";
+				if (++at < command.size() && command[at] == '{') {
+					at = std::min(command.find('}', at), command.size() - 1) + 1;
+				} else {
+					while (at < command.size() && (std::isalnum(static_cast<unsigned char>(command[at])) || command[at] == '_')) {
+						++at;
+					}
+				}
+			}
+			++told;
+			CHECK(file.path().filename().string() + ":" + std::to_string(number) + " " + BotScript::Parse("0" + filled).error == file.path().filename().string() + ":" + std::to_string(number) + " ");
+		}
+	}
+	CHECK(told > 100);
 }

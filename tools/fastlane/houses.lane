@@ -25,6 +25,7 @@ dev console coc WhiterunBreezehome -- scene: a house nobody lives in
 wait 5
 expect engine 14 3d == 1 60 -- scene: our player is in it
 dev console 000C6E3B.enable -- scene: the living room's furniture, which has the bookshelves
+dev console set BookShelfGlobal to 1 -- scene: the game's box about bookshelves, shown at the first one, is over it and takes the button
 wait 3
 dev house
 expect reply '^interiors=[1-9][0-9]* here=0001F86F mine=(?![^ ]*0001F86F)' -- scene: the game has houses, this is the one, and not ours in this save
@@ -67,7 +68,6 @@ press 00102A75 pad button a
 wait 2
 dev loot
 expect reply ' menu=00102A59 ' -- check: the bookshelf's container opens
-wait 2 -- the shelf still swings open
 dev pad button b
 wait 2
 dev loot
@@ -151,6 +151,7 @@ dev console coc WhiterunBreezehome -- scene: a house nobody lives in
 wait 5
 expect engine 14 3d == 1 60 -- scene: our player is in it
 dev console 000C6E3B.enable -- scene: the living room's furniture, which has the bookshelves
+dev console set BookShelfGlobal to 1 -- scene: the game's box about bookshelves, shown at the first one, is over it and takes the button
 wait 3
 dev house
 expect reply '^interiors=[1-9][0-9]* here=0001F86F mine=(?![^ ]*0001F86F)' -- scene: the game has houses, this is the one, and not ours in this save
@@ -174,7 +175,7 @@ wait 2
 dev house
 expect reply ' here=0001F86F .* closed=none ' -- scene: open to us
 tell bot:host at 60 0 60 -- from the hand's height: at the floor's own a thing falls through
-tell bot:host drop 1397E 1 1.6
+tell bot:host drop 1397E 1 1.6 49BB7 500 Lanesedge
 wait until bot:host 'drop [0-9]+ of 0001397E lies' 20
 wait 3
 set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 [^|]*copy=[0-9A-F]{8}'
@@ -228,6 +229,7 @@ dev console coc WhiterunBreezehome -- scene: a house nobody lives in
 wait 5
 expect engine 14 3d == 1 60 -- scene: our player is in it
 dev console 000C6E3B.enable -- scene: the living room's furniture, which has the bookshelves
+dev console set BookShelfGlobal to 1 -- scene: the game's box about bookshelves, shown at the first one, is over it and takes the button
 wait 3
 dev house
 expect reply '^interiors=[1-9][0-9]* here=0001F86F mine=(?![^ ]*0001F86F)' -- scene: the game has houses, this is the one, and not ours in this save
@@ -251,7 +253,7 @@ wait 2
 dev house
 expect reply ' here=0001F86F .* closed=none ' -- scene: open to us
 tell bot:lender at 60 0 60 -- from the hand's height: at the floor's own a thing falls through
-tell bot:lender drop 1397E 1 1.6
+tell bot:lender drop 1397E 1 1.6 49BB7 500 Lanesedge
 wait until bot:lender 'drop [0-9]+ of 0001397E lies' 20
 wait 3
 set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 [^|]*copy=[0-9A-F]{8}'
@@ -300,6 +302,7 @@ dev console coc WhiterunBreezehome -- scene: a house nobody lives in
 wait 5
 expect engine 14 3d == 1 60 -- scene: our player is in it
 dev console 000C6E3B.enable -- scene: the living room's furniture, which has the bookshelves
+dev console set BookShelfGlobal to 1 -- scene: the game's box about bookshelves, shown at the first one, is over it and takes the button
 wait 3
 dev house
 expect reply '^interiors=[1-9][0-9]* here=0001F86F mine=(?![^ ]*0001F86F)' -- scene: the game has houses, this is the one, and not ours in this save
@@ -323,7 +326,7 @@ wait 2
 dev house
 expect reply ' here=0001F86F .* closed=none ' -- scene: open to us
 tell bot:keeper at 60 0 60 -- from the hand's height: at the floor's own a thing falls through
-tell bot:keeper drop 1397E 1 1.6
+tell bot:keeper drop 1397E 1 1.6 49BB7 500 Lanesedge
 wait until bot:keeper 'drop [0-9]+ of 0001397E lies' 20
 wait 3
 set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 [^|]*copy=[0-9A-F]{8}'
@@ -391,6 +394,7 @@ dev console coc WhiterunBreezehome -- scene: a house nobody lives in
 wait 5
 expect engine 14 3d == 1 60 -- scene: our player is in it
 dev console 000C6E3B.enable -- scene: the living room's furniture, which has the bookshelves
+dev console set BookShelfGlobal to 1 -- scene: the game's box about bookshelves, shown at the first one, is over it and takes the button
 wait 3
 dev house
 expect reply '^interiors=[1-9][0-9]* here=0001F86F mine=(?![^ ]*0001F86F)' -- scene: the game has houses, this is the one, and not ours in this save

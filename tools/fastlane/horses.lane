@@ -9,7 +9,7 @@
 #          step needs one before it. What fails in a `setup` is NO SET-UP: nothing of the mod was judged.
 # HAPPENED The friend's game says each answer and whose each horse is, as it hears them from the server; a rider is seen on it.
 # ELSE     A horse that never went away looks like one that came back, so each step first sees it gone. The friend's man in step
-#          `beside` might not know how to ride at all, so the set-up has him on our horse first.
+#          `beside` might not know how to ride at all, so the set-up has him on a plain horse first.
 # BREAK    Unit tests with planted faults for the rules (tests/HorseTests.cpp). Never seen to fail in a game yet.
 # BACK     Each `cleanup` takes its horse, its man and its friend away. The last step loads a save of its own (SkyrimCoopLaneHorses):
 #          load another one after the lane.
@@ -301,13 +301,21 @@ dev console player.placeatme a2c8e 1 -- scene: a housecarl, nobody's enemy
 wait 3
 set MAN 'npcs list' 'FF[0-9A-F]{6} spawner=$US local=([0-9A-F]{8}) owner=[0-9]+ role=run kind=human'
 expect engine $MAN 3d == 1 10
-dev console $MAN.moveto $OWN 80 0 0
+dev console player.placeatme $BASE 1 -- scene: a horse that is nobody's, to see that he can ride at all (the game keeps him off our player's own)
+wait 4
+set PLAIN 'npcs list' 'FF[0-9A-F]{6} spawner=$US local=(?!$OWN)([0-9A-F]{8}) owner=[0-9]+ role=run kind=horse'
+expect engine $PLAIN 3d == 1 10
+dev console $MAN.moveto $PLAIN 80 0 0
 wait 2
-dev console $MAN.mountactor $OWN -- scene: he can ride: on ours first
+dev console $MAN.mountactor $PLAIN
 expect engine $MAN mounted == 1 20
 wait 2
 dev console $MAN.dismountactor
 expect engine $MAN mounted == 0 15
+wait 2
+dev console $PLAIN.disable -- scene: and it is gone again
+dev console $PLAIN.markfordelete
+wait 2
 
 # A man of ours is sent onto the friend's horse and is off it again; then our player borrows it with him beside it, and gives it back.
 step beside
