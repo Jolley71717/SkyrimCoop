@@ -986,6 +986,9 @@ namespace QuestRules
 		bool                        sessionEnded = false;
 		// ... and this game brings our player's story through it now (StoryStarter): its past is made, not put aside.
 		bool                        caughtUp = false;
+		// It is a stage from before the oath of a side our player is brought to (SideRules::SideWatch::Brings): the oath alone
+		// is made, as they never walked the way there.
+		bool                        beforeOath = false;
 
 		// This game ran the quest: it runs, has ended, or was stopped part way (it has a current stage). The one notion of
 		// "started here" the rules use (kParked, PAST_SETTLE, kPassed, kStopped).
@@ -1107,6 +1110,9 @@ namespace QuestRules
 		// stage or end said live, are made as ever.
 		if (!a_here.Ran() && a_reporter == 0 && a_here.sessionEnded && !a_here.caughtUp) {
 			return Verdict::kParked;
+		}
+		if (a_here.beforeOath) {
+			return Verdict::kPassed;
 		}
 		// Stopped here part way (ran, not running, not ended): the session's word does not start it again. Its stages below
 		// where it stopped are passed (below), the rest dropped.

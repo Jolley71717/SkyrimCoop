@@ -856,6 +856,23 @@ namespace QuestRunRules
 			}
 		}
 
+		// a_questId is our player's own from now on, in the middle of the session: the run of it is not made here, and a job that
+		// runs here for it goes on as our player's, whatever becomes of the host's.
+		void OwnNow(std::uint32_t a_questId)
+		{
+			candidates.erase(a_questId);
+			if (const auto it = quests.find(a_questId); it != quests.end()) {
+				Quest own;
+				own.run = it->second.run;
+				own.live = it->second.live;
+				own.filled = it->second.filled;
+				own.fills = std::move(it->second.fills);
+				own.seq = it->second.seq;
+				own.phase = Phase::kNotHere;
+				it->second = std::move(own);
+			}
+		}
+
 		// Whether a_questId came to run as the run after it was given up (its stages dropped meanwhile are to be made
 		// again from the session's word): true once.
 		bool TakeLate(std::uint32_t a_questId)
@@ -1399,6 +1416,9 @@ namespace QuestRunRules
 			waiting.pop_front();
 			return run;
 		}
+
+		// The quest the next start is of (0: none waits).
+		[[nodiscard]] std::uint32_t First() const { return waiting.empty() ? 0 : waiting.front().run.questId; }
 
 		// Whether a start of the quest is waiting: its stages wait behind it, or the first would start it with our own picks.
 		[[nodiscard]] bool Waits(std::uint32_t a_questId) const

@@ -1,5 +1,12 @@
 #include "Test.h"
 
+#include "SourceTree.h"
+
+#include <cctype>
+#include <cstdio>
+#include <filesystem>
+#include <sstream>
+
 #include "../bot/Motion.h"
 #include "../bot/NpcWatch.h"
 #include "../bot/Replay.h"
@@ -534,6 +541,18 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	REQUIRE(looks.actions.size() == 1);
 	CHECK(looks.actions[0].print == 0x1234567890ABCDEFull);
 	CHECK(!BotScript::Parse("5 questlooks FE001801\n").error.empty());
+	const auto side = BotScript::Parse("5 side 0 b was\n6 sideask 0 crown\n");
+	REQUIRE(side.error.empty() && side.actions.size() == 2);
+	CHECK(side.actions[0].flags == Protocol::kSideB && side.actions[0].on && side.actions[0].count == 0);
+	CHECK(side.actions[1].on);
+	const auto rows = BotScript::Parse("5 siderows 0=1=200=D517A 0=2=200=E2D29\n");
+	REQUIRE(rows.error.empty() && rows.actions[0].marks.size() == 2);
+	CHECK((rows.actions[0].marks[1] == Protocol::SideMark{ 0, Protocol::SideMark::kCommitB, 200, 0xE2D29 }));
+	CHECK(!BotScript::Parse("5 siderows 0=9=200=D517A\n").error.empty());
+	CHECK(!BotScript::Parse("5 siderows 0=1=D517A\n").error.empty());
+	CHECK(!BotScript::Parse("5 side 0 c\n").error.empty());
+	CHECK(!BotScript::Parse("5 side 99 a\n").error.empty());
+	CHECK(!BotScript::Parse("5 sideask 0 b\n").error.empty());
 }
 
 TEST("bot script: a clock read before the welcome makes no later action due")
@@ -1141,4 +1160,52 @@ TEST("bot script: a down names the safe spot its game knows, and the rules can h
 	for (const auto bad : { "0 down up spot 1 2 3\n", "0 down waiting spot 1 2\n", "0 down waiting spot 1 2 3 open\n", "0 down waiting here 1 2 3\n", "0 rules on 45 own nothing\n" }) {
 		CHECK(!BotScript::Parse(bad).error.empty());
 	}
+}
+
+// A command the bot refuses stops a lane in the middle of a game: the houses lane's second step did.
+TEST("bot script: every command a lane tells a bot is one the bot reads")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	int         told = 0;
+	std::string refused;
+	for (const auto& file : std::filesystem::directory_iterator(*root / "tools" / "fastlane")) {
+		if (file.path().extension() != ".lane") {
+			continue;
+		}
+		std::istringstream lines{ SourceTree::Read(file.path()) };
+		std::string        line;
+		for (int number = 1; std::getline(lines, line); ++number) {
+			if (!line.starts_with("tell bot:")) {
+				continue;
+			}
+			auto command = line.substr(std::min(line.find(' ', 9), line.size()));
+			command = command.substr(0, command.find(" -- "));
+			// What the lane fills in while it runs: ${X+80} or $X, a number or an id; for goto a whole place.
+			std::string filled;
+			for (std::size_t at = 0; at < command.size();) {
+				if (command[at] != '$') {
+					filled += command[at++];
+					continue;
+				}
+				filled += command.starts_with(" goto ") ? "1 1 1" : "1";
+				if (++at < command.size() && command[at] == '{') {
+					at = std::min(command.find('}', at), command.size() - 1) + 1;
+				} else {
+					while (at < command.size() && (std::isalnum(static_cast<unsigned char>(command[at])) || command[at] == '_')) {
+						++at;
+					}
+				}
+			}
+			++told;
+			if (const auto error = BotScript::Parse("0" + filled).error; !error.empty()) {
+				refused += "\n" + file.path().filename().string() + ":" + std::to_string(number) + filled + ": " + error;
+			}
+		}
+	}
+	if (!refused.empty()) {
+		std::printf("%s\n", refused.c_str());
+	}
+	CHECK(refused.empty());
+	CHECK(told > 100);
 }

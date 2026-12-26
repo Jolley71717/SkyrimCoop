@@ -977,6 +977,21 @@ namespace Session
 					QuestSync::HeardRules(*msg);
 				}
 				break;
+			case Protocol::MessageType::kSideRows:
+				if (const auto msg = Protocol::DecodeSideRows(a_data); msg && welcomed) {
+					QuestSync::HeardSideRows(*msg);
+				}
+				break;
+			case Protocol::MessageType::kSides:
+				if (const auto msg = Protocol::DecodeSides(a_data); msg && welcomed) {
+					QuestSync::HeardSides(*msg);
+				}
+				break;
+			case Protocol::MessageType::kSideAsk:
+				if (const auto msg = Protocol::DecodeSideAsk(a_data); msg && welcomed) {
+					QuestSync::HeardSideAsk(*msg);
+				}
+				break;
 			case Protocol::MessageType::kFriendRun:
 				if (const auto msg = Protocol::DecodeQuestRun(a_data); msg && welcomed) {
 					QuestSync::HeardFriendRun(*msg);
@@ -1517,7 +1532,7 @@ namespace Session
 				if (const auto read = LocalPlayer::HasFace() ? Face::Read() : std::nullopt) {
 					const bool editing = Face::Editing();
 					if (editing && !faceSettle.Editing()) {
-						logs::info("Session: {}: our face is sent when it closes", Face::FaceEditorOpen() ? "a face editor is open" : "a menu that pauses the game is open");
+						logs::info("Session: {}: our face is sent when it closes", Face::FaceEditorOpen() ? std::string{ "a face editor is open" } : "a menu that pauses the game is open (" + LocalPlayer::OpenMenus() + ")");
 					}
 					ReadModLooks(editing);
 					if (const auto face = faceSettle.Next(*read, sentFace, editing)) {

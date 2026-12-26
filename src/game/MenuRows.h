@@ -58,6 +58,7 @@ namespace MenuRows
 		{ "bGroupRestart", "set.grouprestart", "set.grouprestart.what", Kind::kChoice, Applies::kNow },
 		{ "sDifficulty", "set.difficulty", "set.difficulty.what", Kind::kChoice, Applies::kNow },
 		{ "bAskBeforeJoin", "set.askjoin", "set.askjoin.what", Kind::kChoice, Applies::kNow },
+		{ "bOneSide", "set.oneside", "set.oneside.what", Kind::kChoice, Applies::kNow },
 		{ "iCatchUpXp", "set.catchup", "set.catchup.what", Kind::kChoice, Applies::kNextSession },
 		{ "iShareCombatXp", "set.sharexp", "set.sharexp.what", Kind::kChoice, Applies::kNextSession },
 		{ "sHouseDefault", "set.housedefault", "set.housedefault.what", Kind::kChoice, Applies::kNow },
@@ -231,6 +232,9 @@ namespace MenuRows
 		}
 		if (a_key == "bAskBeforeJoin") {
 			return yes(a_values.askBeforeJoin);
+		}
+		if (a_key == "bOneSide") {
+			return yes(a_values.oneSide);
 		}
 		if (a_key == "bFriendlyFire") {
 			return yes(a_values.friendlyFire);

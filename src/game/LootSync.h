@@ -100,6 +100,8 @@ namespace LootSync
 	[[nodiscard]] RE::FormID MenuHolder();
 	// Whether moves of our player's wait to be read.
 	[[nodiscard]] bool Unread();
+	// Whether that menu came up since the last tick here: HouseChests::Opened is still to be told of it.
+	[[nodiscard]] bool MenuUnread();
 	// Each frame with no session: our player's moves are read all the same, for a house's chests alone (HouseChests).
 	void Alone();
 	// Whom a stack is marked as stolen from (0: nobody another game would know).

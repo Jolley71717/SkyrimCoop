@@ -1205,6 +1205,8 @@ TEST("house: a menu is shut as the right it was opened with goes, or the quest i
 	CHECK(!ShutsMenu({ .closedThen = true, .heldThen = true, .closedNow = true, .heldNow = true }));
 	CHECK(ShutsMenu({ .closedThen = true, .heldThen = true, .closedNow = true }));
 	CHECK(!ShutsMenu({ .closedThen = true, .heldThen = true }));  // let in since
+	CHECK(!ShutsMenu({ .closedNow = true, .heldNow = true, .unread = true }));  // opened again on a closed house: what is known is of the time before
+	CHECK(!ShutsMenu({ .closedNow = true, .unread = true }));
 }
 
 TEST("house session: a container that a quest of one game needs is open in every game, until no game's does")

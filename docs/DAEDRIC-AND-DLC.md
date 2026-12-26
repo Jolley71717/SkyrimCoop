@@ -39,8 +39,8 @@ A stage's own fragment runs in every player's game, so what it gives, everyone g
 - The stages' own gifts (the Elder Scrolls handed over, the arrows and the blessing at the end of "Touching the Sky") are in
   every game. They worked.
 - Auriel's Bow is given by an object at the end of "Touching the Sky", which empties the quest's hold on it: B, mended.
-- The side, the vampires or the Dawnguard, is the session's, unless a friend's own world had chosen before (other endings,
-  below).
+- The side, the vampires or the Dawnguard, is the group's: the first a player chooses. Who had chosen the other keeps the
+  whole story to themselves (DESIGN.md, "One side for the group"; not run in a game yet).
 - A friend who comes after the group finished "Touching the Sky", and never began it, gets no Auriel's Bow: a story finished
   without them keeps its gifts (DESIGN.md, "What a friend's stage never takes").
 - What makes a player a vampire is never put on another (DESIGN.md, "What a friend's stage never takes").
