@@ -1,6 +1,7 @@
 #include "game/EngineDelete.h"
 
 #include "FormIds.h"
+#include "game/CellLists.h"
 #include "game/LocalPlayer.h"
 
 #include <algorithm>
@@ -31,7 +32,7 @@ namespace EngineDelete
 			return static_cast<std::size_t>(std::to_underlying(a_kind));
 		}
 
-		std::vector<DeleteRules::Step> PlanFor(RE::TESObjectREFR* a_ref, bool a_saving, bool a_mayWait)
+		std::vector<DeleteRules::Step> PlanFor(RE::TESObjectREFR* a_ref, Kind a_kind, bool a_saving, bool a_mayWait)
 		{
 			using Flag = RE::TESForm::RecordFlags;
 			return DeleteRules::Plan({
@@ -42,6 +43,7 @@ namespace EngineDelete
 				.inWorld = LocalPlayer::InWorld(),
 				.saving = a_saving,
 				.mayWait = a_mayWait,
+				.listed = CellRules::MayCollect(ListingOf(a_ref), a_kind == Kind::kActor),
 			});
 		}
 
@@ -58,6 +60,7 @@ namespace EngineDelete
 			RE::GarbageCollector::GetSingleton()->Add(a_ref, true);  // +64DAB0; SE +5AA050
 			// Add made it a new handle as it listed it. With none it was not listed, and asking for one would make one,
 			// which holds the reference: it goes when the last pointer to it does.
+			CellLists::CheckGone(a_ref, id);
 			const bool listed = a_ref->IsHandleValid();
 			const auto handle = listed ? a_ref->GetHandle() : RE::ObjectRefHandle{};
 			std::scoped_lock l{ lock };
@@ -70,9 +73,14 @@ namespace EngineDelete
 		}
 	}
 
-	bool MayNow(RE::TESObjectREFR* a_ref, bool a_saving)
+	CellRules::Listing ListingOf(const RE::TESObjectREFR* a_ref)
 	{
-		return a_ref && !PlanFor(a_ref, a_saving, true).empty();
+		return CellLists::Look(a_ref);
+	}
+
+	bool MayNow(RE::TESObjectREFR* a_ref, Kind a_kind, bool a_saving)
+	{
+		return a_ref && !PlanFor(a_ref, a_kind, a_saving, true).empty();
 	}
 
 	Done Delete(RE::TESObjectREFR* a_ref, Kind a_kind, bool a_saving, bool a_mayWait)
@@ -80,7 +88,7 @@ namespace EngineDelete
 		if (!a_ref) {
 			return Done::kMarked;
 		}
-		const auto steps = PlanFor(a_ref, a_saving, a_mayWait);
+		const auto steps = PlanFor(a_ref, a_kind, a_saving, a_mayWait);
 		if (steps.empty()) {
 			return Done::kWait;
 		}
@@ -140,6 +148,6 @@ namespace EngineDelete
 		for (const auto& [kind, name] : { std::pair{ Kind::kActor, "actors" }, std::pair{ Kind::kItem, "items" }, std::pair{ Kind::kMarker, "markers" } }) {
 			out += std::format("{}{}: given={} freed={} waiting={}", out.empty() ? "" : " | ", name, said.given[Index(kind)], said.freed[Index(kind)], Waiting(kind));
 		}
-		return out;
+		return out + " | " + CellLists::Describe();
 	}
 }

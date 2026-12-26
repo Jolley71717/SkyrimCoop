@@ -4,6 +4,7 @@
 
 #include "Config.h"
 #include "Text.h"
+#include "game/Downed.h"
 #include "game/LocalPlayer.h"
 #include "game/Menu.h"
 #include "game/MapShare.h"
@@ -390,7 +391,7 @@ namespace TravelTogether
 		// The start of a move under way, not of a queue the engine left set after it landed (TravelRules::Active).
 		const auto queue = ReadQueue(player);
 		const bool queued = TravelRules::Active(queue);
-		if (queued && !wasQueued) {
+		if (queued && !wasQueued && !Downed::OursIsDown()) {  // the whole group down: a new start is no trip to follow
 			Began(player, queue, a_send);
 		}
 		wasQueued = queued;

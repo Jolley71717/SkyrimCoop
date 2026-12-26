@@ -48,6 +48,8 @@ namespace Riding
 	// Whether the engine has yet to get a_actor into its saddle: boarding, or on its mount with the climb still on
 	// (RideRules::CLIMB_MAX at most). A stand-in's weapon is away for so long (RideRules::ShowsDrawn), a copy's is not (any thread).
 	[[nodiscard]] bool GettingOn(const RE::Actor* a_actor);
+	// The mount a friend is on, as their game names it (none: on foot).
+	[[nodiscard]] std::optional<Protocol::NpcKey> MountKeyOf(std::uint32_t a_playerId);
 	// Whether what a friend rides, as their game says, can fly (a dragon). None when they ride nothing, or a mount this game
 	// doesn't know: one of a mod it lacks, or one made as a game ran that isn't here.
 	[[nodiscard]] std::optional<bool> MountFlies(std::uint32_t a_playerId);

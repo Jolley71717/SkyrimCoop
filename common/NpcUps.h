@@ -43,7 +43,7 @@ namespace NpcUps
 					return Took::kTaken;
 				}
 				it->second.share = a_up.share;
-				return Took::kHealth;
+				return Took::kHealth;  // (of the life it was taken in: another life's word never comes here, Server)
 			}
 			if (a_up.key.IsSpawn() && a_up.key.spawner != a_player) {
 				return Took::kRefused;  // a spawn is run by its spawner's game alone
@@ -54,7 +54,7 @@ namespace NpcUps
 			if (ups.size() >= MOST) {
 				return Took::kRefused;
 			}
-			ups.emplace(a_up.key, One{ a_player, a_up.share });
+			ups.emplace(a_up.key, One{ a_player, a_up.share, a_up.life });
 			return Took::kUp;
 		}
 
@@ -99,7 +99,7 @@ namespace NpcUps
 			std::vector<Protocol::NpcUp> out;
 			out.reserve(ups.size());
 			for (const auto& [key, one] : ups) {
-				out.push_back({ .player = one.player, .key = key, .what = Protocol::UpWhat::kUp, .share = one.share });
+				out.push_back({ .player = one.player, .key = key, .what = Protocol::UpWhat::kUp, .share = one.share, .life = one.life });
 			}
 			return out;
 		}
@@ -112,6 +112,7 @@ namespace NpcUps
 		{
 			std::uint32_t player = 0;
 			float         share = 1;
+			std::uint32_t life = 0;  // whose body it is
 		};
 		std::map<Protocol::NpcKey, One> ups;
 	};

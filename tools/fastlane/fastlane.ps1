@@ -1098,10 +1098,11 @@ try {
 } finally {
 	foreach ($b in $bots.Values) { $b.Run.Close() }
 	foreach ($f in @($namesFile)) { if ($f -and (Test-Path -LiteralPath $f)) { Remove-Item -LiteralPath $f -Force } }
+	if ($script:dev -and $gameUp) { Close-Menus }  # before the game is told to quit
 	if ($joined) { [void](Dev 'session leave'); [void](Dev 'session here off') }
 	if ($script:dev) { Remove-Marker; Restore-Encounters }
 	if ($gameSaves -and $gameUp) { [void](Dev 'savenow off') }  # whatever stopped the lane
-	if ($gameUp -and @($lines | Where-Object { ($_.Words -join ' ') -eq 'dc godmode on' }).Count) { [void](Dev 'godmode off') }  # no load ends it, and a lane not judged runs no step after it
+	if ($gameUp -and @($lines | Where-Object { ($_.Words -join ' ') -match '^dc (godmode on|console tgm)$' }).Count) { [void](Dev 'godmode off') }  # no load ends it, and a lane not judged runs no step after it
 	$savesKept = $false
 	if ($gameSaves -and $gameUp) { $ownSaves += @(Get-ChildItem $saveDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "^($gameSaves)" } | ForEach-Object BaseName | Select-Object -Unique) }
 	foreach ($own in $ownSaves) {

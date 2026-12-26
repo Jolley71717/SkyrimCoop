@@ -2,6 +2,7 @@
 
 #include "SourceTree.h"
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <sstream>
@@ -9,7 +10,7 @@
 #include <string_view>
 #include <vector>
 
-// Calls of the game or of CommonLib that crashed a game here, and whose name says nothing of it. The plugin's code runs
+// Calls of the game or of CommonLib that crashed a game here, or can by their code, and whose name says nothing of it. The plugin's code runs
 // only in the game, so they are looked for where it is written; each has a call to use in its place.
 
 namespace
@@ -30,6 +31,8 @@ namespace
 		// An actor's Disable is a task run a frame later. A load begun before that unloads the actor, and the task crashed.
 		Banned{ "->Disable()", "RemotePlayers.cpp", "DisableNow" },
 		Banned{ "->Disable()", "NpcSync.cpp", "RemotePlayers' graveyard" },
+		// By its code, no crash of a game is known to be its: it takes a count of the body's 3D and gives it back, and would delete one on its way out a second time.
+		Banned{ "FindCollidableRef(", "", "MetBody::OwnerOf, under the world's lock" },
 	};
 
 	// Each banned call in a source text, as "line N: ...". What a comment says is no call.
@@ -48,9 +51,65 @@ namespace
 		}
 		return out;
 	}
+
+	// Where a source text meets a body of the physics world, or reads one it met, with no guard of the world's lock still in
+	// force there: "line N: ...". Another thread may take the body out and free it. a_text without its comments.
+	std::vector<std::string> OutsideTheLock(std::string_view a_text)
+	{
+		constexpr std::array     TOUCHES{ std::string_view{ "PickObject(" }, std::string_view{ "->LinearCast(" }, std::string_view{ "rootCollidable" }, std::string_view{ "met.met[" }, std::string_view{ "OwnerOf(*" } };
+		std::vector<std::string> out;
+		std::vector<int>         guards;  // the depth of braces each stands in
+		int                      depth = 0, line = 1;
+		for (std::size_t i = 0; i < a_text.size(); ++i) {
+			const auto rest = a_text.substr(i);
+			if (a_text[i] == '\n') {
+				++line;
+			} else if (a_text[i] == '{') {
+				++depth;
+			} else if (a_text[i] == '}') {
+				--depth;
+				while (!guards.empty() && guards.back() > depth) {
+					guards.pop_back();
+				}
+			} else if (rest.starts_with("BSReadLockGuard guard{") && rest.substr(0, rest.find(';')).contains("worldLock")) {
+				guards.push_back(depth);
+			}
+			for (const auto touch : TOUCHES) {
+				if (guards.empty() && rest.starts_with(touch)) {
+					out.push_back("line " + std::to_string(line) + ": " + std::string{ touch });
+				}
+			}
+		}
+		return out;
+	}
 }
 
-TEST("engine calls: the ones that crashed a game are found in code, not in comments, each where it is wrong")
+TEST("engine calls: a body met is read under the lock it was met under")
+{
+	CHECK(OutsideTheLock("void F() {\n{\nRE::BSReadLockGuard guard{ w->worldLock };\nw->PickObject(p);\no = OwnerOf(*p.rootCollidable);\n}\n}\n").empty());
+	CHECK((OutsideTheLock("void F() {\n{\nRE::BSReadLockGuard guard{ w->worldLock };\nx->LinearCast(b, i, c);\n}\no = OwnerOf(*met.met[i]);\n}\n") ==
+		  std::vector<std::string>{ "line 6: OwnerOf(*", "line 6: met.met[" }));
+	CHECK(OutsideTheLock("void F() {\nw->PickObject(p);\n}\n").size() == 1);
+	CHECK(OutsideTheLock("void F() {\nRE::BSReadLockGuard guard{ vm->otherLock };\nw->PickObject(p);\n}\n").size() == 1);  // another lock
+
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	// Every file that reads a body it met. A ray asked only how far it came (Pings) needs no lock.
+	std::vector<std::string> read;
+	for (const auto& [name, text] : SourceTree::Code(*root, "src")) {
+		if (!text.contains("rootCollidable") && !text.contains("->LinearCast(") && !text.contains("OwnerOf(*")) {
+			continue;
+		}
+		read.push_back(name);
+		for (const auto& found : OutsideTheLock(text)) {
+			CHECK(name + " " + found == "");
+		}
+	}
+	CHECK(std::ranges::find(read, "src/DevCommands.cpp") != read.end());
+	CHECK(std::ranges::find(read, "src/game/SafeSpots.cpp") != read.end());
+}
+
+TEST("engine calls: the ones not to be used are found in code, not in comments, each where it is wrong")
 {
 	CHECK(Found("if (auto partner = RE::Actor::LookupByHandle(process->target); partner) {\n", "Pairs.cpp").size() == 1);
 	CHECK(Found("const auto masks = a_player->GetTintList();\n", "DevCommands.cpp").size() == 1);
@@ -60,7 +119,7 @@ TEST("engine calls: the ones that crashed a game are found in code, not in comme
 	CHECK(Found("RE::TESObjectREFR::LookupByHandle(process->target)\n", "Pairs.cpp").empty());
 }
 
-TEST("engine calls: none of the ones that crashed a game is in the plugin")
+TEST("engine calls: none of the ones not to be used is in the plugin")
 {
 	const auto root = SourceTree::Root();
 	REQUIRE(root);

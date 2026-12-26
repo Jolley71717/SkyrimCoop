@@ -51,9 +51,8 @@ namespace StandInPeace
 		// (+6C93B0 -> +560FC0), a group's merging (+8198E0) and our player's (+854300). A member's joining asks it of each
 		// target (+819430), a hit's reaction asks it of the attacker (+6CCC50), the group's detection of the rest
 		// (+6FDE70). Refused here, a stand-in is on no group's list, so no actor of any kind can pick it, nor be made to by
-		// a console's startcombat. The entry: mov [rsp+8], rbx; push rdi (1.7.104). SE: mov [rsp+18h], rbx; push rdi.
+		// a console's startcombat. The entry: mov [rsp+8], rbx; push rdi, on both game lines (+68C060; SE +5E7500).
 		constexpr std::array<std::uint8_t, 6> CAN_ATTACK_START{ 0x48, 0x89, 0x5C, 0x24, 0x08, 0x57 };
-		constexpr std::array<std::uint8_t, 6> CAN_ATTACK_START_SE{ 0x48, 0x89, 0x5C, 0x24, 0x18, 0x57 };
 		using CanAttackFn = bool (*)(RE::Actor*, RE::Actor*);
 		CanAttackFn originalCanAttack = nullptr;
 
@@ -404,7 +403,7 @@ namespace StandInPeace
 		hooked[static_cast<std::size_t>(Ask::kWatch)] = HookSlot<SpectatorFn>(address, INITIATE_SPECTATOR_INDEX, &Spectator, originalSpectator, "Character spectator start");
 		hooked[static_cast<std::size_t>(Ask::kFlee)] = HookSlot<FleeFn>(address, INITIATE_FLEE_INDEX, &Flee, originalFlee, "Character flee start");
 		hooked[static_cast<std::size_t>(Ask::kAttack)] = EntryHook::Hook<CanAttackFn>(REL::RelocationID(36532, 37532).address(),  // +68C060; SE +5E7500
-			REL::Module::IsSE() ? CAN_ATTACK_START_SE : CAN_ATTACK_START, &CanAttack,
+			CAN_ATTACK_START, &CanAttack,
 			originalCanAttack, "Peace", "actor's may-it-attack check", "a creature may still make a friend's stand-in its combat target; the sweep tells it to stop");
 		if (!hooked[static_cast<std::size_t>(Ask::kTarget)]) {
 			logs::warn("Peace: NPCs here may pick a friend's stand-in as a combat target; the sweep tells them to stop");

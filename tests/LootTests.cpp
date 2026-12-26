@@ -765,6 +765,7 @@ TEST("loot judge: made when loaded and shared here; a holder not loaded waits, a
 	CHECK(Judge(true, BODY, Item{}, true).verdict == Verdict::kMake);
 	CHECK(Judge(true, LIVING, Item{}, true).verdict == Verdict::kDead);
 	CHECK(Judge(true, Holder{ .kind = HolderKind::kContainer, .storage = true }, Item{}, true).verdict == Verdict::kSkip);
+	CHECK(Judge(true, Holder{ .kind = HolderKind::kContainer, .house = true }, Item{}, true).verdict == Verdict::kSkip);  // a player's house, whosever
 	CHECK(Judge(true, Holder{ .kind = HolderKind::kContainer, .storage = true }, GOLD, false).verdict == Verdict::kMake);
 }
 
@@ -1899,7 +1900,7 @@ TEST("loot and saves: a save whose ledger can't be read undoes none of our moves
 	t.Reads(t.us, older);
 	t.us.ledger.Begin();
 	t.Answers(t.us, t.Asks(t.us));
-	CHECK(t.us.ledger.TakesUndone(Looting::CHEST, 0));
+	CHECK(t.us.ledger.AnyTakesUndone(Looting::CHEST, 0));
 	t.log.Restart(78);
 	t.Joins(t.us);
 	CHECK(t.us.told.empty());
@@ -1917,25 +1918,32 @@ TEST("loot and saves: a spawn's body keeps its spawner's name, holders and items
 	body.spawner = 2;
 	auto own = body;
 	own.spawner = 1;
+	auto housed = Take(0x1A332, 0x12EB7, 1);
+	housed.house = 0x165A3;
+	const auto undoing = [](LootEntry a_move, std::uint32_t a_house = 0) {
+		a_move.undo = true;
+		a_move.house = a_house;
+		return a_move;
+	};
 	std::uint32_t n = 0;
-	for (const auto& move : { body, own, Take(0x1A332, 0x12EB7, 1), Put(0x1A333, 0xF, Protocol::MAX_LOOT_COUNT), Put(0x1A333, 0xF, 5), Emptied(0x1A332, 1) }) {
+	for (const auto& move : { body, own, housed, Put(0x1A333, 0xF, Protocol::MAX_LOOT_COUNT), Put(0x1A333, 0xF, 5), Emptied(0x1A332, 1) }) {
 		CHECK(ledger.Take(Numbered(move, ++n, 1), ask->ask, 1) == Ledger::Heard::kUndone);
 	}
-	CHECK(ledger.TakesUndone(0xFF000801, 2));
-	CHECK(!ledger.TakesUndone(0xFF000801, 3));
-	CHECK(!ledger.TakesUndone(0x1A333, 0));  // a put undone: nothing more is there
+	CHECK(ledger.AnyTakesUndone(0xFF000801, 2));
+	CHECK(!ledger.AnyTakesUndone(0xFF000801, 3));
+	CHECK(!ledger.AnyTakesUndone(0x1A333, 0));  // a put undone: nothing more is there
 	CHECK(ledger.CaughtUp({ .ask = ask->ask, .logId = 5, .from = 1, .next = n + 1 }));
 	const auto told = ledger.TakeBack();
 	REQUIRE(told.size() == 5);
-	CHECK(told[0] == Put(0x1A332, 0x12EB7, 1));
-	CHECK(told[1] == Take(0x1A333, 0xF, Protocol::MAX_LOOT_COUNT));
-	CHECK(told[2] == Take(0x1A333, 0xF, 5));
-	auto back = Put(0xFF000801, 0xF, 7);
+	CHECK(told[0] == undoing(Put(0x1A332, 0x12EB7, 1), 0x165A3));
+	CHECK(told[1] == undoing(Take(0x1A333, 0xF, Protocol::MAX_LOOT_COUNT)));
+	CHECK(told[2] == undoing(Take(0x1A333, 0xF, 5)));
+	auto back = undoing(Put(0xFF000801, 0xF, 7));
 	back.spawner = 1;
 	CHECK(told[3] == back);
 	back.spawner = 2;
 	CHECK(told[4] == back);
-	CHECK(!ledger.TakesUndone(0xFF000801, 2));
+	CHECK(!ledger.AnyTakesUndone(0xFF000801, 2));
 }
 
 // ---- moves that wait ----------------------------------------------------------------------------------------------
@@ -2496,6 +2504,8 @@ TEST("loot save record: written and read; none at all from one cut short, longer
 	auto put = Put(0x1A332, 0xF, 5);
 	put.tag = 7;
 	put.stolenFrom = 0x13479;
+	put.house = 0x165A3;
+	put.undo = true;
 	auto body = Take(0xFF000812, 0x1397E, 1);
 	body.tag = 8;
 	body.spawner = 2;
@@ -2517,6 +2527,19 @@ TEST("loot save record: written and read; none at all from one cut short, longer
 	longer.push_back(0);
 	CHECK(!read(longer));
 	CHECK(!LootSaveRecord::Read(LootSaveRecord::VERSION + 1, bytes));
+	// A save of a build before the houses: the same, without the two fields at each move's end.
+	std::vector<std::uint8_t> old{ bytes.begin(), bytes.begin() + LootSaveRecord::HEAD_BYTES };
+	for (std::size_t at = LootSaveRecord::HEAD_BYTES; at < bytes.size(); at += LootSaveRecord::MOVE_BYTES) {
+		old.insert(old.end(), bytes.begin() + static_cast<std::ptrdiff_t>(at), bytes.begin() + static_cast<std::ptrdiff_t>(at + LootSaveRecord::MOVE_BYTES_1));
+	}
+	auto before = record;
+	for (auto& move : before.moves) {
+		move.house = 0;
+		move.undo = false;
+	}
+	REQUIRE(LootSaveRecord::Read(1, old));
+	CHECK((*LootSaveRecord::Read(1, old) == before));
+	CHECK(!LootSaveRecord::Read(1, bytes));
 	CHECK(!LootSaveRecord::Read(0, bytes));
 	const auto with = [&](std::size_t a_at, std::uint8_t a_value) {
 		auto changed = bytes;
@@ -2864,4 +2887,135 @@ TEST("loot holders: another body under a known run-time id owes nothing of the o
 	CHECK(!watch.Another(0x1A332, 0x100));
 	CHECK(!watch.Another(0x1A332, 0x200));
 	CHECK(!watch.Another(BODY, 0));  // no handle: nothing known
+}
+
+// ---- a levelled NPC's lives ------------------------------------------------------------------------------------------
+
+TEST("loot: a move says the life its holder was in, and is made on that one's body alone")
+{
+	auto of1 = Take(0x1A332, 0xF, 5);
+	of1.life = 1;
+	const LootBatch sent{ 0, { of1, Take(0x1A332, 0xF, 5) } };
+	for (const auto type : { MT::kLoot, MT::kLootAnswer }) {
+		CHECK(Protocol::DecodeLootBatch(Protocol::Encode(sent, type)) == sent);
+	}
+	LootLog   log;
+	LootEntry kept;
+	REQUIRE(log.Report(of1, 2, kept) == LootLog::Take::kNews);
+	CHECK(kept.life == 1);  // for one who joins later
+
+	CHECK(!OfAnotherLife(1, 1));
+	CHECK(OfAnotherLife(0, 1) == Verdict::kSkip);  // taken from the last body: this one has all its things
+	CHECK(OfAnotherLife(1, 0) == Verdict::kWait);  // the old body here keeps what it has
+	CHECK(!OfAnotherLife(LootEntry::ANY_LIFE, 3));
+}
+
+TEST("loot: what a load undid at the body of one life is taken back at that one's, not at the next one's")
+{
+	Ledger     ledger;
+	const auto of = [](LootEntry a_move, std::uint32_t a_life, std::uint32_t a_number) {
+		a_move.life = a_life;
+		return Numbered(a_move, a_number, 1);
+	};
+	ledger.Loaded({ 9, 1 });
+	ledger.Begin();
+	const auto ask = ledger.AskDue();
+	REQUIRE(ask);
+	// Ours of both lives, made after the save this game loaded.
+	const std::vector<LootEntry> moves{ of(Take(0x1A332, 0xF, 5), 0, 1), of(Put(0x1A332, 0xF, 3), 1, 2) };
+	REQUIRE(ledger.CatchUp(moves, { .ask = ask->ask, .logId = 9, .from = 1, .next = 3 }, 1, [](const LootEntry&) { return std::optional<std::int64_t>{}; }));
+	CHECK(ledger.TakesUndone(0x1A332, 0, 0xF, 0) == 5);
+	CHECK(ledger.TakesUndone(0x1A332, 0, 0xF, 1) == 0);
+	const auto back = ledger.TakeBack();
+	REQUIRE(back.size() == 2);
+	auto first = Put(0x1A332, 0xF, 5);
+	auto next = Take(0x1A332, 0xF, 3);
+	next.life = 1;
+	CHECK(std::ranges::find(back, first) != back.end());
+	CHECK(std::ranges::find(back, next) != back.end());
+}
+
+TEST("loot: a move of ours still out as a save was made counts at the life the log has it under, as the save's record says none")
+{
+	Ledger ledger;
+	auto   out = Take(0x1A332, 0xF, 5);
+	out.tag = 70;
+	out.life = LootEntry::ANY_LIFE;  // read from the save
+	ledger.Loaded({ 9, 1 }, { out });
+	ledger.Begin();
+	const auto ask = ledger.AskDue();
+	REQUIRE(ask);
+	auto undone = Take(0x1A332, 0xF, 8);  // made after the save, and in the log before the 5
+	undone.tag = 71;
+	undone.life = 1;
+	out.life = 1;
+	const std::vector<LootEntry> moves{ Numbered(undone, 1, 1), Numbered(out, 2, 1) };
+	const auto                   steps = ledger.CatchUp(moves, { .ask = ask->ask, .logId = 9, .from = 1, .next = 3 }, 1, [](const LootEntry&) { return std::optional<std::int64_t>{ 5 }; });
+	REQUIRE(steps);
+	CHECK((*steps)[0].what == Ledger::Heard::kUndone);
+	CHECK((*steps)[1].what == Ledger::Heard::kOwn);
+	CHECK(ledger.TakesUndone(0x1A332, 0, 0xF, 1) == 5);  // of the 10 there they gave 8 and the last 2, and here 5 are left
+}
+
+// ---- a take of plain ones beside a marked one of the same kind ----
+
+namespace
+{
+	// Takes as LootSync::TakeOut does: read anew for each. How many were not to be had.
+	std::uint32_t TakePlain(std::vector<LootRules::Stack>& a_stacks, std::int64_t& a_unlisted, std::uint32_t a_count, std::uint32_t a_from = 0)
+	{
+		for (int tries = 0; a_count != 0 && tries < 64; ++tries) {
+			auto pick = LootRules::NextStack(a_stacks, a_count, a_from);
+			if (!pick) {
+				pick = LootRules::NextPlain(a_stacks, a_unlisted, a_count);
+			}
+			if (!pick) {
+				break;
+			}
+			a_count -= pick->count;
+			if (pick->stack == LootRules::UNLISTED) {
+				a_unlisted -= pick->count;
+				continue;
+			}
+			a_stacks[pick->stack].count -= pick->count;
+			if (a_stacks[pick->stack].count == 0) {
+				a_stacks.erase(a_stacks.begin() + static_cast<std::ptrdiff_t>(pick->stack));
+			}
+		}
+		return a_count;
+	}
+}
+
+TEST("loot: a used one is taken, never the tempered one beside it, in either order and however many are asked for")
+{
+	using LootRules::Stack;
+	const Stack used{ 0, 1, false }, tempered{ 0, 1, true };
+	for (const bool first : { true, false }) {
+		for (const std::uint32_t asked : { 1u, 2u, 5u }) {
+			std::vector<Stack> stacks = first ? std::vector<Stack>{ tempered, used } : std::vector<Stack>{ used, tempered };
+			std::int64_t       unlisted = 0;
+			CHECK(TakePlain(stacks, unlisted, asked) == asked - 1);  // the rest is not there: nothing more is taken
+			REQUIRE(stacks.size() == 1u);
+			CHECK(stacks[0].kept);
+			CHECK(stacks[0].count == 1u);
+		}
+	}
+	// With unlisted ones there: those go first, then the used one.
+	std::vector<Stack> stacks{ tempered, used };
+	std::int64_t       unlisted = 2;
+	CHECK(TakePlain(stacks, unlisted, 2) == 0u);
+	CHECK(unlisted == 0);
+	CHECK(stacks.size() == 2u);
+	CHECK(TakePlain(stacks, unlisted, 3) == 2u);
+	REQUIRE(stacks.size() == 1u);
+	CHECK(stacks[0].kept);
+	// Clean ones before stolen ones; and of stolen ones asked for, those first.
+	std::vector<Stack> mixed{ { 0x13BA1, 2 }, { 0, 2 }, { 0, 1, true } };
+	std::int64_t       none = 0;
+	CHECK(TakePlain(mixed, none, 2) == 0u);
+	REQUIRE(mixed.size() == 2u);
+	CHECK(mixed[0].stolenFrom == 0x13BA1u);
+	CHECK(TakePlain(mixed, none, 4, 0x13BA1) == 2u);
+	REQUIRE(mixed.size() == 1u);
+	CHECK(mixed[0].kept);
 }

@@ -1,20 +1,22 @@
-# A friend's horse lies dead, and our player goes away and comes back: its body is there again, and
+# A friend's spawn (a bandit first, a horse later) lies dead, and our player goes away and comes back: its body is there again, and
 # it goes when the friend's game deletes it (docs/DESIGN.md, "Dragon souls and word walls"). Until 0.4.2 it
 # was gone for good after the first walk away. What our player took from it stays taken; after a load it does not come back
 # (docs/DESIGN.md says why). It writes a save of its own (SkyrimCoopLaneHorse). About four minutes.
 #   tools\fastlane\fastlane.ps1 horsebody
 # Stand outdoors on flat open ground with nobody near (cow Tamriel -4 -6).
-title a friend's dead horse is there again as our player comes back
+title a friend's dead spawn is there again as our player comes back
 
 step body
 need game
-bot friend --relative 1 --at 0,200,0 --speed 0 --seconds 220 --do 2:spawn:68D6E;14:died:spawn;140:despawn -- a horse its game made
+bot friend --relative 1 --at 0,200,0 --speed 0 --seconds 220 --do 2:spawn:39CF6;14:died:spawn;140:despawn -- a bandit its game made: his gear and purse are rolled anew for each copy, a horse has next to nothing
 wait until game 'NPCs: player [0-9]+.s spawn [0-9A-F]{8} shown by a copy' 15
 log COPY game 'spawn [0-9A-F]{8} shown by a copy ([0-9A-F]{8})'
 expect engine $COPY 3d == 1 10 -- drawn
 expect engine $COPY dead == 0 -- alive (engine state)
 wait until game 'the copy $COPY of player [0-9]+.s spawn [0-9A-F]{8} lies dead here' 25
 expect engine $COPY dead == 1 5
+wait until game 'the body $COPY of player [0-9]+.s spawn [0-9A-F]{8} holds .*: kept for its next copy' 10
+log ROLL game 'the body $COPY of player [0-9]+.s spawn [0-9A-F]{8} holds .([^]]*).: kept for its next copy' -- his own roll
 dev console player.additem 3ADA4 3
 dev loot put $COPY 3ADA4 3 -- our player puts three of a thing in
 expect reply '^put 3'
@@ -24,6 +26,8 @@ expect reply '^took 1'
 wait 1
 dev loot inv $COPY
 expect reply ' 0003ADA4:2:'
+wait 3 -- it is read again every two seconds
+log HELD game 'the body $COPY of player [0-9]+.s spawn [0-9A-F]{8} holds .([^]]*0003ADA4:2[^]]*).: kept for its next copy' -- its own rolled things too
 
 step away
 need game
@@ -36,9 +40,11 @@ dev 'console cow Tamriel -4 -6'
 wait until game 'the body of player [0-9]+.s spawn [0-9A-F]{8} placed again where it lay' 40
 log AGAIN game 'spawn [0-9A-F]{8} shown by a copy ([0-9A-F]{8})'
 expect engine $AGAIN 3d == 1 10 -- drawn
-expect engine $AGAIN dead == 1 10 -- a body, not a living horse (engine state)
+expect engine $AGAIN dead == 1 10 -- a body, not a living one (engine state)
 expect game none 'the copy $AGAIN of player .* taken away' -- and it stays
 wait 2
+expect game has 'the body $AGAIN of player [0-9]+.s spawn [0-9A-F]{8} holds .$HELD. as before' -- its rolled things are the same ones, not another roll (read back from the engine)
+expect game none 'the body $AGAIN of player .* .its own roll was .$ROLL.' -- and this copy's own roll was another, so the line above says something
 dev loot inv $AGAIN
 expect reply ' 0003ADA4:2:' -- it holds what it held: nothing taken is back, nothing put is gone or there twice (engine inventory)
 

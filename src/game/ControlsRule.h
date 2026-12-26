@@ -66,6 +66,8 @@ namespace ControlsRule
 		bool past = false;       // the quest went past its giving stage (Row::past), done or not
 		bool atTrigger = false;  // our player is by its trigger
 		bool inHall = true;      // our player is in its hall (true when it has none, or the cell is not known)
+		bool scene = false;      // a scene of the quest plays here (read for a row with a hall)
+		std::uint16_t current = 0;  // the quest's stage
 	};
 
 	// Our player now.
@@ -80,6 +82,11 @@ namespace ControlsRule
 	// So often a row's controls are given back with no lasting effect (on for LASTING) before it is left alone.
 	inline constexpr std::uint32_t MOST_TRIES = 2;
 	inline constexpr auto          LASTING = std::chrono::seconds{ 30 };
+	// A quest with a hall holds our player while its talks go on. They are over, whatever ended them (the player who began them
+	// left the session), once no scene of the quest has played here for SCENE_OVER, or one plays on and on with no new stage
+	// for SCENE_STUCK: all of it play in which our player can neither move nor is asked anything.
+	inline constexpr auto SCENE_OVER = std::chrono::seconds{ 90 };
+	inline constexpr auto SCENE_STUCK = std::chrono::minutes{ 10 };
 	// A look that comes later than this after the last one counts this much: a load, a stall.
 	inline constexpr auto LONGEST_LOOK = std::chrono::seconds{ 2 };
 
@@ -87,6 +94,7 @@ namespace ControlsRule
 	{
 		kGivenAlready,  // the stage that gives them back is done, and they are off all the same
 		kNotThere,      // taken by a scene our player is not at
+		kSceneOver,     // our player is at the scene, and nothing of it goes on any more
 		kPassed,        // the stage that gives them back was left out here, and the quest went past it
 		kGivenUp,       // given back MOST_TRIES times for nothing: said once, then left alone
 	};
@@ -124,7 +132,17 @@ namespace ControlsRule
 			for (std::size_t k = 0; k < ROWS.size(); ++k) {
 				const auto& here = a_heres[k];
 				again = (here.given && !given[k]) || again;
-				again = Holds(ROWS[k], here) || again;
+				const bool holds = Holds(ROWS[k], here);
+				const bool waits = holds && ROWS[k].hall != 0 && !a_player.canMove && !a_player.busy;
+				if (!waits || here.current != stage[k]) {
+					still[k] = silent[k] = Clock::duration{ 0 };
+				} else {
+					still[k] += step;
+					silent[k] = here.scene ? Clock::duration{ 0 } : silent[k] + step;
+				}
+				stage[k] = here.current;
+				over[k] = waits && (silent[k] >= SCENE_OVER || still[k] >= SCENE_STUCK);
+				again = (holds && !over[k]) || again;
 				given[k] = here.given;
 				if (here.taken && !std::exchange(taken[k], here.taken) && !first) {
 					takenAt[k] = a_now;
@@ -174,7 +192,7 @@ namespace ControlsRule
 			if (!a_here.running || !a_here.taken || !(tookThem[a_row] || sinceLoad)) {
 				return std::nullopt;
 			}
-			return a_here.given ? std::optional{ Why::kGivenAlready } : !a_here.inHall ? std::optional{ Why::kNotThere } : std::nullopt;
+			return a_here.given ? std::optional{ Why::kGivenAlready } : !a_here.inHall ? std::optional{ Why::kNotThere } : over[a_row] ? std::optional{ Why::kSceneOver } : std::nullopt;
 		}
 
 		std::optional<Clock::time_point>                             last;
@@ -186,5 +204,9 @@ namespace ControlsRule
 		std::array<std::optional<Clock::time_point>, ROWS.size()>    takenAt{};          // seen to become done, in this world
 		std::array<bool, ROWS.size()>                                tookThem{};         // by that stage, this time
 		std::array<std::uint32_t, ROWS.size()>                       tries{};
+		std::array<std::uint16_t, ROWS.size()>                       stage{};            // as of the last look
+		std::array<Clock::duration, ROWS.size()>                     still{};            // held in its hall with no new stage
+		std::array<Clock::duration, ROWS.size()>                     silent{};           // ... and with no scene of it playing
+		std::array<bool, ROWS.size()>                                over{};
 	};
 }

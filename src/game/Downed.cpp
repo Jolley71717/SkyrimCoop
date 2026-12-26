@@ -1,6 +1,7 @@
 #include "game/Downed.h"
 
 #include "Text.h"
+#include "game/Bring.h"
 #include "game/Damage.h"
 #include "game/DownRules.h"
 #include "game/Duels.h"
@@ -9,6 +10,7 @@
 #include "game/KnockRules.h"
 #include "game/LocalPlayer.h"
 #include "game/RemotePlayers.h"
+#include "game/SafeSpots.h"
 
 namespace Downed
 {
@@ -43,11 +45,58 @@ namespace Downed
 		std::uint64_t                            helpsSent = 0;
 		std::uint64_t                            kneels = 0;
 		std::uint64_t                            kneelsTurnedAway = 0;
+		SafeSpot::Starts                         starts;       // new starts of the group in a row
+		std::optional<Protocol::GroupDown>       offered;      // this down's word on where to start again, as last said
+		Clock::time_point                        lookedAt{};   // when its spot was last looked for
+		std::uint64_t                            offersSent = 0;
+		// The new start our player is being moved to: where, and its heading. Kept until they stand there or get up without.
+		struct Goal
+		{
+			RE::NiPoint3    at;
+			float           heading = 0.0f;
+			SafeSpot::Place place;  // the interior or the worldspace: left by another way, the goal is none any more
+		};
+		constexpr float                          AT_GOAL = 256.0f;  // u: this near it is there (the engine sets them down on the spot itself)
+		std::optional<Goal>                      goal;
+		bool                                     bodyLies = false;  // a knock was ended for the move (EndKnock): their graph is still in it
+		std::uint64_t                            bodiesUp = 0;
+		thread_local bool                        gettingBodyUp = false;  // in BodyUp's action now
+		bool                                     hudBack = false;   // the HUD was given back in this bleedout view
+		std::uint64_t                            hudsBack = 0;
 		DownRules::Said                          lastSaid = DownRules::Said::kUp;
 
 		void Show(const std::string& a_text)
 		{
 			RE::SendHUDMessage::ShowHUDMessage(a_text.c_str());
+		}
+
+		// A text of several sentences, each on a line of its own (DownRules::Sentences). The last one first: the HUD puts each new
+		// line above the ones before it.
+		void ShowLines(const std::string& a_text)
+		{
+			const auto lines = DownRules::Sentences(a_text);
+			for (auto line = lines.rbegin(); line != lines.rend(); ++line) {
+				Show(*line);
+			}
+		}
+
+		// The group's start: its last sentence alone, which says it all ("You start again together..."). Two lines come seconds
+		// apart and read upside down (seen in a game).
+		void ShowLast(const std::string& a_text)
+		{
+			if (const auto lines = DownRules::Sentences(a_text); !lines.empty()) {
+				Show(lines.back());
+			}
+		}
+
+		// The bleedout view hides the whole HUD: its begin (+8F3B90) puts the HUD in the mode "VATSPlayback", its end (+8F3CD0) takes
+		// it off again. Messages run their few seconds unseen meanwhile, so nobody could read what to do while down. Taken off here as
+		// its end does it; the end's own finds it gone and changes nothing.
+		void HudBack()
+		{
+			using end_t = void(const char*);
+			static REL::Relocation<end_t> endMode{ REL::RelocationID(50726, 51621) };  // +9350A0; SE +87F080
+			endMode("VATSPlayback");
 		}
 
 		std::string NameOf(std::uint32_t a_player)
@@ -130,6 +179,11 @@ namespace Downed
 			facts.bleedCamera = camera && camera->IsInBleedoutMode();
 			// In a knock (its state off normal, or its ragdoll still on): the bleedout view is the knock's (DownRules::Facts).
 			facts.knocked = (state && state->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal) || a_player->IsInRagdollState();
+			facts.moveWaits = SafeSpots::MoveWaits(a_player);
+			const auto place = SafeSpots::PlaceOf(a_player);
+			facts.elsewhere = goal && !facts.moveWaits && place && *place != goal->place;
+			facts.bodyLies = bodyLies;
+			facts.landed = !facts.moveWaits && !facts.elsewhere && (!goal || goal->at.GetDistance(a_player->GetPosition()) <= AT_GOAL);
 			facts.offGround = state && KnockRules::PhaseOf(std::to_underlying(state->GetKnockState())) == KnockRules::Phase::kGettingUp && !a_player->IsInRagdollState();
 			return facts;
 		}
@@ -143,12 +197,73 @@ namespace Downed
 			const float most = a_player->GetActorValueMax(RE::ActorValue::kHealth);
 			const float now = values->GetActorValue(RE::ActorValue::kHealth);
 			if (const float give = most * DownRules::HEALTH_ON_UP - now; give > 0.0f) {
+				// Health of 1 and more ends an essential one's down at once (+6C68A0, ID 38492; 1.5.97 +6227A0, ID 37543), and
+				// while its down timer runs the engine heals it whole with that (+693940). Every down's end sets the timer to 2 s
+				// (+693200), and in a game a get-up three minutes later still gave our player all their health. Done here as
+				// there, without the heal: their fight is over, the timer at 0.
+				if (const auto process = a_player->GetActorRuntimeData().currentProcess; process && process->essentialDownTimer > 0.0f) {
+					process->essentialDownTimer = 0.0f;
+					a_player->StopCombat();
+				}
 				values->RestoreActorValue(RE::ActorValue::kHealth, give);
+				logs::info("Downed: our player is given health: {:.0f} of {:.0f} now", values->GetActorValue(RE::ActorValue::kHealth), most);
 			}
+		}
+
+		// The end of a knock, what the get-up's own end comes to (GetUpEndHandler, +7CEC80, through the engine's queue): the knock
+		// state back to normal, the ragdoll let go, the camera's bleedout view ended. Main thread, as the engine's calls of it are
+		// (a move of an actor, +677370, among them).
+		void EndKnock(RE::PlayerCharacter* a_player)
+		{
+			if (const auto process = a_player->GetActorRuntimeData().currentProcess) {
+				using end_t = void(RE::AIProcess*, RE::Actor*);
+				static REL::Relocation<end_t> endKnock{ REL::RelocationID(38860, 39897) };  // +723FF0; SE +67DD70
+				endKnock(process, a_player);
+			}
+		}
+
+		// The body off the ground after such an end. The end lets the ragdoll go and tells the animation graph nothing: it stays
+		// where the knock put it (ActionKnockdown, +7360D0) and the body lies on, wherever they walk (headUp=19 in a game). The
+		// engine's own get-up comes before its end: it writes how (iGetUpType, 1: on dry ground) and does ActionGetUp (+735C20, ID
+		// 40150; SE +68F3C0, ID 39085); the graph's own events then set the knock's last state (+7CEAD0) and end it
+		// (+7CEC80). Those two steps here, not the whole of it: it also counts a fall from where they were thrown, and a lying
+		// state, which the others would be told as a second throw.
+		void BodyUp(RE::PlayerCharacter* a_player)
+		{
+			// engine-direct: the engine's own get-up writes the same variable the same way right before the action, +735C20
+			a_player->SetGraphVariableInt("iGetUpType", 1);
+			gettingBodyUp = true;  // the graph is told within the action, on this thread: not for the others (EventsStay)
+			const bool taken = EngineAction::Do(a_player, RE::DEFAULT_OBJECT::kActionGetUp, RE::ActionInput::Priority::kTry);
+			gettingBodyUp = false;
+			bodiesUp += taken ? 1 : 0;
+			logs::info("Downed: our player's body gets up off the ground after the move: {}", taken ? "taken" : "turned away by the game");
+		}
+
+		void MoveToGoal(RE::PlayerCharacter* a_player)
+		{
+			// Thrown or lying: the engine ends the knock of any actor it moves (+677370), but not in our player's own queued move
+			// (+75ED50). The ragdoll then stays behind and takes them back to it (seen in a game).
+			if (const auto state = a_player->AsActorState(); state && state->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal) {
+				logs::info("Downed: our player is in a knock (state {}): ended before the move", std::to_underlying(state->GetKnockState()));
+				EndKnock(a_player);
+				bodyLies = state->GetKnockState() == RE::KNOCK_STATE_ENUM::kNormal;  // +723FF0 leaves one who is paralysed as they are
+			}
+			const auto cell = a_player->GetParentCell();
+			const bool inside = cell && cell->IsInteriorCell();
+			Bring::MoveOurs(a_player, inside ? cell : nullptr, inside ? nullptr : a_player->GetWorldspace(), goal->at, goal->heading);
 		}
 
 		void Apply(RE::PlayerCharacter* a_player, const DownRules::Step& a_step, Clock::time_point a_now)
 		{
+			if (a_step.moveAgain && goal) {
+				const auto at = a_player->GetPosition();
+				logs::warn("Downed: our player is at ({:.0f},{:.0f},{:.0f}) and not at the new start: moved again ({} so far)", at.x, at.y, at.z, self.counts.movesAgain);
+				MoveToGoal(a_player);
+			}
+			if (a_step.moved) {
+				// Now, not as the move was asked for: said before a move it was never seen (the pictures of a game).
+				ShowLast(Text::Get(*a_step.moved ? "down.group" : "down.group_here"));
+			}
 			if (a_step.essential) {
 				SetOurs(a_player, *a_step.essential);
 			}
@@ -169,7 +284,7 @@ namespace Downed
 				}
 				// What took its health, blow by blow (Damage): the evidence of a down nobody expected.
 				logs::info("Downed: our player's last losses (30 s): {}", Damage::OurLosses(std::chrono::seconds{ 30 }));
-				Show(self.InDuel() ? Text::Get("down.duel") : Text::Format("down.you", { { "n", static_cast<int>(HostRules::DownFor().count()) } }));
+				ShowLines(self.InDuel() ? Text::Get("down.duel") : Text::Format("down.you", { { "n", static_cast<int>(HostRules::DownFor().count()) } }));
 				// A stored set of controls left from before is what the engine's up puts back (DownRules::StoredOnDown).
 				if (const auto map = RE::ControlMap::GetSingleton()) {
 					std::uint32_t enabled = 0;
@@ -239,16 +354,15 @@ namespace Downed
 					endBleedout(camera, false);
 				}
 			}
+			if (a_step.bodyUp) {
+				BodyUp(a_player);
+			}
+			if (a_step.gotUp || a_step.wentDown) {
+				bodyLies = false;
+			}
 			if (a_step.endKnock) {
 				logs::warn("Downed: our player went down lying on the ground and is still getting up off it: ended as the engine ends it ({} so far)", self.counts.knocksEnded);
-				// The end of a knock, what the get-up's own end comes to (GetUpEndHandler, +7CEC80, through the engine's queue):
-				// the knock state back to normal, the ragdoll let go, the camera's bleedout view ended. Main thread, as the
-				// engine's calls of it are (a move of the actor, +677370, among them).
-				if (const auto process = a_player->GetActorRuntimeData().currentProcess) {
-					using end_t = void(RE::AIProcess*, RE::Actor*);
-					static REL::Relocation<end_t> endKnock{ REL::RelocationID(38860, 39897) };  // +723FF0; SE +67DD70
-					endKnock(process, a_player);
-				}
+				EndKnock(a_player);
 			}
 			if (a_step.knockStuck) {
 				logs::warn("Downed: our player is still getting up off the ground after {} ends: left alone", DownRules::KNOCK_TRIES);
@@ -269,6 +383,38 @@ namespace Downed
 				body.attached = cell && cell->IsAttached();
 			}
 			return body;
+		}
+
+		// Down and waiting: where we lie, and the last safe spot there, for the server's book of the whole group (GroupBook.h). Looked
+		// for again every LOOK_AGAIN, as a gate may open or a beast walk off meanwhile. Nothing is said once there have been too many
+		// new starts in a row, nor in a duel: the wait for help then goes on as it is.
+		constexpr auto LOOK_AGAIN = std::chrono::seconds(2);
+		void OfferStart(RE::PlayerCharacter* a_player, const SendFn& a_send, Clock::time_point a_now)
+		{
+			if (!self.WaitsForHelp()) {
+				offered.reset();
+				lookedAt = {};
+				return;
+			}
+			if (!a_send || self.InDuel() || !HostRules::GroupUp() || !starts.Left(a_now) || a_now - lookedAt < LOOK_AGAIN) {
+				return;
+			}
+			auto word = SafeSpots::Offer(a_player);
+			if (!word) {
+				return;  // the engine turned a ray away: on with it next frame
+			}
+			word->down = self.ThisDown();
+			lookedAt = a_now;
+			if (offered && *offered == *word) {
+				return;
+			}
+			if (!offered || offered->spot != word->spot || offered->shut != word->shut) {
+				logs::info("Downed: with everybody down our player would start again {}{}", word->spot ? std::format("at ({:.0f},{:.0f},{:.0f})", word->at.x, word->at.y, word->at.z) : std::string{ "where they lie" },
+					word->shut ? ", on this side of what shut behind them" : "");
+			}
+			offered = word;
+			++offersSent;
+			a_send(Protocol::Encode(*word), true);
 		}
 
 		// A friend who waits: our player near them helps them up (DownRules::Helper); their stand-in kneels while they are on
@@ -358,6 +504,11 @@ namespace Downed
 		}
 	}
 
+	bool EventsStay()
+	{
+		return gettingBodyUp;
+	}
+
 	bool OursIsDown()
 	{
 		return self.Now() != DownRules::Phase::kUp;
@@ -385,11 +536,52 @@ namespace Downed
 		}
 		const auto step = self.Frame(facts, now);
 		Apply(player, step, now);
+		if (self.Now() != DownRules::Phase::kMoving) {
+			goal.reset();
+		}
+		if (!facts.bleedCamera) {
+			hudBack = false;
+		} else if (facts.down && !facts.dead && self.Now() != DownRules::Phase::kUp && !std::exchange(hudBack, true)) {
+			++hudsBack;
+			HudBack();
+		}
 		if (a_send && (step.say || self.Says() != lastSaid)) {
 			lastSaid = self.Says();
 			a_send(Protocol::Encode(Protocol::Downed{ .state = static_cast<std::uint8_t>(lastSaid), .secondsLeft = static_cast<std::uint16_t>(self.SecondsLeft(now)), .sentMs = Protocol::SentMs(now) }), true);
 		}
+		const bool up = self.Now() == DownRules::Phase::kUp;
+		if ((up || self.WaitsForHelp()) && a_friends > 0 && HostRules::GroupUp()) {
+			SafeSpots::Walk(player, now, up);
+		}
+		OfferStart(player, a_send, now);  // after the down is said: an up drops what the server has of it
 		Friends(player, facts, a_send, now);
+	}
+
+	void StartAgain(const Protocol::GroupDown& a_msg)
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto now = Clock::now();
+		if (!player || !LocalPlayer::InWorld()) {
+			offered.reset();  // the server's word is used up: ours is said again once our player is back, if they still lie there
+			lookedAt = {};
+			return;
+		}
+		const auto place = SafeSpots::PlaceOf(player);
+		const bool moves = a_msg.spot && place && place->cell == a_msg.cell && place->world == a_msg.world;
+		if (!self.StartAgain(a_msg.down, moves, now)) {
+			logs::info("Downed: the group starts again from down {}, but our player is {} (down {}): nothing to do", a_msg.down, DownRules::PhaseName(self.Now()), self.ThisDown());
+			return;
+		}
+		starts.Began(now);
+		if (moves) {
+			logs::info("Downed: everybody is down: our player starts again at ({:.0f},{:.0f},{:.0f}) ({} in a row)", a_msg.at.x, a_msg.at.y, a_msg.at.z, starts.Row());
+			SafeSpots::Clear();  // the way begins anew at the spot: no walk leads there from here
+			goal = Goal{ { a_msg.at.x, a_msg.at.y, a_msg.at.z }, a_msg.heading, *place };
+			MoveToGoal(player);
+		} else {
+			logs::info("Downed: everybody is down: our player gets up where they lie ({} in a row)", starts.Row());
+			ShowLast(Text::Get("down.group_here"));
+		}
 	}
 
 	void Heard(const Protocol::Downed& a_msg)
@@ -434,6 +626,8 @@ namespace Downed
 	void Clear()
 	{
 		friends.clear();
+		offered.reset();
+		starts.Clear();
 		ourId = 0;
 		lastSaid = DownRules::Said::kUp;
 	}
@@ -463,6 +657,12 @@ namespace Downed
 			}
 		}
 		self.Forget();
+		goal.reset();
+		bodyLies = false;
+		hudBack = false;
+		SafeSpots::Clear();
+		offered.reset();
+		starts.Clear();
 		for (auto& [id, f] : friends) {
 			f.kneel = {};
 			f.helper = {};
@@ -481,6 +681,10 @@ namespace Downed
 			player && player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kEssential) ? 1 : 0, player && player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kNoBleedoutRecovery) ? 1 : 0, state ? std::to_underlying(state->GetLifeState()) : 0u,
 			c.downs, c.helped, c.helpsRefused, c.ownUps, c.gotUp, c.upElsewise, c.flagless, c.standUps, c.bledOut, c.neverUp, c.kills, c.cameraFixes, c.camerasStuck, c.knocksEnded, c.knocksStuck, helpsIn, helpsSent, downsHeard, kneels,
 			kneelsTurnedAway);
+		const auto camera = RE::PlayerCamera::GetSingleton();
+		const auto controls = RE::ControlMap::GetSingleton();
+		out += std::format(" together={} moveLost={} offersSent={} inARow={} {} view={} moves={}", c.together, c.moveLost, offersSent, starts.Row(), SafeSpots::Describe(),
+			camera && camera->currentState ? static_cast<int>(camera->currentState->id) : -1, controls && controls->IsMovementControlsEnabled() ? 1 : 0);
 		// Our player's health now, and its most: a down read beside what took it (`damage ours`).
 		if (const auto values = player ? player->AsActorValueOwner() : nullptr) {
 			out += std::format(" health={:.1f} max={:.1f}", values->GetActorValue(RE::ActorValue::kHealth), player->GetActorValueMax(RE::ActorValue::kHealth));
@@ -498,8 +702,8 @@ namespace Downed
 				map->GetControlsState(enabled, stored);
 			}
 			out += std::format(" knock={} ragdoll={}", state ? std::to_underlying(state->GetKnockState()) : 0u, player->IsInRagdollState() ? 1 : 0);
-			out += std::format(" looking={} controls={:08X} stored={:08X} storedFixed={} controlsBack={}", map ? (map->IsLookingControlsEnabled() ? 1 : 0) : -1, enabled, stored, storedFixed,
-				controlsBack);
+			out += std::format(" looking={} controls={:08X} stored={:08X} storedFixed={} controlsBack={} hudsBack={} movesAgain={} bodiesUp={}", map ? (map->IsLookingControlsEnabled() ? 1 : 0) : -1, enabled, stored, storedFixed,
+				controlsBack, hudsBack, self.counts.movesAgain, bodiesUp);
 		}
 		for (const auto& [id, f] : friends) {
 			out += std::format(" | friend player={} said={} secondsLeft={} kneeling={} approaches={} helpsSent={} kneelTurnedAway={}"

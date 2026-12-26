@@ -1,5 +1,6 @@
 #include "game/Duels.h"
 #include "game/HostRules.h"
+#include "game/Houses.h"
 #include "game/Menu.h"
 
 #include "BugReport.h"
@@ -7,6 +8,7 @@
 #include "Text.h"
 #include "game/Bring.h"
 #include "game/GoTo.h"
+#include "game/Horses.h"
 #include "game/Canvas.h"
 #include "game/Chat.h"
 #include "game/LocalPlayer.h"
@@ -310,13 +312,14 @@ namespace Menu
 			world.welcomed = session.welcomed;
 			world.trying = session.trying;
 			for (const auto& other : session.others) {
-				world.others.push_back({ other.id, other.name, other.mods, Chat::Muted(other.id) });
+				world.others.push_back({ other.id, other.name, other.mods, Chat::Muted(other.id), Houses::Chosen(other.id) });
 			}
 			for (const auto& ban : session.bans) {
 				world.bans.push_back({ ban.id, ban.name, ban.since });
 			}
 			world.duels = HostRules::Duels();
 			world.duelWith = Duels::Ours().With();
+			world.horseLent = Horses::AnyLent();
 			world.duelAsks = Duels::Ours().Asks();
 			world.duelAsked = Duels::Ours().Asked();
 			for (const auto& request : session.requests) {
@@ -595,6 +598,11 @@ namespace Menu
 				BugReport::WriteSoon(BugReport::Why::kAsked);  // off the main thread: the HUD says when it is written
 				break;
 
+			case Kind::kHorseBack:
+				Horses::CallBack();
+				closing = true;
+				closeBy = a_now + CLOSE_WITHIN;
+				break;
 			case Kind::kBring:
 				Bring::Ask();  // the next frame of the session sends it (and says how many, or why not)
 				closing = true;
@@ -607,6 +615,9 @@ namespace Menu
 				break;
 			case Kind::kMute:
 				Chat::Mute(static_cast<std::uint32_t>(a_command.id), !Chat::Muted(static_cast<std::uint32_t>(a_command.id)));
+				break;
+			case Kind::kHouseFriend:
+				Houses::Choose(static_cast<std::uint32_t>(a_command.id), !Houses::Chosen(static_cast<std::uint32_t>(a_command.id)));
 				break;
 			case Kind::kSay:
 				if (!Chat::Say(a_command.value)) {

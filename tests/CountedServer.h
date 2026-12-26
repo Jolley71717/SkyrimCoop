@@ -110,12 +110,18 @@ namespace CountedProtocol
 	COUNTED(DecodeDropsSaved)
 	COUNTED(DecodeDuelSay)
 	COUNTED(DecodeFollowers)
+	COUNTED(DecodeHorseAsk)
+	COUNTED(DecodeHorses)
 	COUNTED(DecodeFriendRunAnswer)
 	COUNTED(DecodeHealsRestored)
 	COUNTED(DecodeHeartbeat)
 	COUNTED(DecodeHello)
+	COUNTED(DecodeGroupDown)
 	COUNTED(DecodeHelpUp)
 	COUNTED(DecodeHostCommand)
+	COUNTED(DecodeHouseChestList)
+	COUNTED(DecodeHouseClaim)
+	COUNTED(DecodeHouseDefault)
 	COUNTED(DecodeHostForgot)
 	COUNTED(DecodeHostRefs)
 	COUNTED(DecodeHostWorld)
@@ -203,7 +209,7 @@ namespace
 {
 	// The types a server hears from the host's game alone: it looks at no other's.
 	const std::set<MT> HOST_ONLY{ MT::kHostWorld, MT::kHostForgot, MT::kHostRefs, MT::kHostTraps, MT::kHostTriggers, MT::kHostMarks,
-		MT::kRules, MT::kHostCommand, MT::kJoinRule, MT::kJoinAnswer };
+		MT::kRules, MT::kHostCommand, MT::kJoinRule, MT::kJoinAnswer, MT::kHouseDefault };
 
 	// The types that are nothing but their type, which no decoder reads: the last test in
 	// HostileServerTests.cpp looks at what each brings.

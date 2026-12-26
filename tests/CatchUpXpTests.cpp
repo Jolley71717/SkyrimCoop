@@ -251,15 +251,19 @@ TEST("catch-up xp: the game's use of a skill is hooked only when its code is as 
 		0x00, 0xC6, 0x44, 0x24, 0x30, 0x00, 0xC6, 0x44, 0x24, 0x28, 0x01, 0x89, 0x44, 0x24, 0x20, 0xE8 };
 	auto se = AE;
 	se[19] = 0xB0;
-	CHECK(!SkillXpRules::Differs(AE, false));
-	CHECK(!SkillXpRules::Differs(se, true));
-	CHECK(SkillXpRules::Differs(AE, true) == std::size_t{ 19 });  // the other game's: its player keeps the skills elsewhere
+	auto older = AE;
+	older[19] = 0xB8;  // 1.6.1170, as its log showed
+	CHECK(!SkillXpRules::Differs(AE, 0x9C0));
+	CHECK(!SkillXpRules::Differs(se, 0x9B0));
+	CHECK(!SkillXpRules::Differs(older, 0x9B8));
+	CHECK(SkillXpRules::Differs(older, 0x9C0) == std::size_t{ 19 });
+	CHECK(SkillXpRules::Differs(AE, 0x9B0) == std::size_t{ 19 });  // the other game's: its player keeps the skills elsewhere
 	for (std::size_t i = 0; i < AE.size(); ++i) {
 		auto changed = AE;
 		changed[i] ^= 0x01;
-		CHECK(SkillXpRules::Differs(changed, false) == i);
+		CHECK(SkillXpRules::Differs(changed, 0x9C0) == i);
 	}
-	CHECK(SkillXpRules::Differs(std::span{ AE }.first(20), false) == std::size_t{ 20 });
+	CHECK(SkillXpRules::Differs(std::span{ AE }.first(20), 0x9C0) == std::size_t{ 20 });
 }
 
 TEST("xp gained: what a skill gained between two readings, over a level too, and none it can't know")

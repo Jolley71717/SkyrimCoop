@@ -4,6 +4,7 @@
 #include "FormIds.h"
 #include "game/ActorEngine.h"
 #include "game/Allies.h"
+#include "game/CellLists.h"
 #include "game/Damage.h"
 #include "game/EffectRules.h"
 #include "game/Effects.h"
@@ -21,6 +22,7 @@
 #include "game/Gear.h"
 #include "game/HeelRules.h"
 #include "game/LocalPlayer.h"
+#include "game/LootSync.h"
 #include "game/MoveActions.h"
 #include "game/NpcSync.h"
 #include "game/Pairs.h"
@@ -479,7 +481,8 @@ namespace RemotePlayers
 			bool                             deleted = false;
 			bool                             toldStuck = false;
 			bool                             toldHeld = false;  // the log said once it waits for its cell or a load
-			bool                             heldNow = false;   // its cell is not attached, or a load: out of sight, left to the game (Retire::MayTouch)
+			bool                             heldNow = false;   // its cell is not attached or only just, or a load: out of sight (Retire::MayTouch)
+			CellRules::Refusal               refusal;           // the cells do not list it right: it is not given to the collector
 			// The copy of a preset it stood on with its friend's face (Face.h), until its 3D is gone and it is deleted: no
 			// other face is written into that copy meanwhile (FaceRules::CopyBook, a_inUse).
 			const RE::TESNPC* copy = nullptr;
@@ -2338,6 +2341,7 @@ namespace RemotePlayers
 				}
 				const auto cell = actor->GetParentCell();
 				const bool attached = cell && cell->IsAttached();
+				CellLists::Note(actor.get(), cell);
 				const bool stands = !a_grave.disabledAt && StandsStill(a_grave, a_save, now);
 				if (!stands || !attached) {
 					LooksGo(a_grave, actor.get());
@@ -2375,16 +2379,25 @@ namespace RemotePlayers
 					.ticksSinceDisabled = a_grave.disabledAt ? tick - a_grave.disabledTick : 0,
 					.cellAttached = attached,
 					.inWorld = inWorld,
+					.cellTicks = CellLists::AttachedTicks(cell),
 					.stands = stands,
+					.inOurMenu = a_grave.disabledAt && LootSync::MenuOpenOn(a_grave.id),
 				};
+				if (facts.inOurMenu) {
+					LootSync::ShutMenuOn(a_grave.id);  // it opened just as the body went
+				}
 				a_grave.heldNow = !Retire::MayTouch(facts);
+				// Its 3D may come in again with the cell, and its friend's next one may stand there already.
+				if (const auto root = Retire::Hides(facts) ? actor->Get3D() : nullptr; root && !root->GetAppCulled()) {
+					root->SetAppCulled(true);
+				}
 				if (a_grave.heldNow && !a_grave.toldHeld) {
 					// Its disable's task would run after the load unloads its cell (Retire.h): the game takes it with the
 					// cell (it is gone, then remembered as lost), or it is disabled once the cell is attached again.
 					a_grave.toldHeld = true;
 					++heldForCell;
 					logs::info("Players: stand-in {:08X} left as it is for now: {} ({} so far)", a_grave.id,
-						!facts.inWorld ? "our player is not in the world (a load)" : cell ? std::format("its cell {:08X} is not attached", cell->GetFormID()) : std::string{ "it has no cell" },
+						!facts.inWorld ? "our player is not in the world (a load)" : cell ? std::format("its cell {:08X} is {}", cell->GetFormID(), attached ? "only just attached" : "not attached") : std::string{ "it has no cell" },
 						heldForCell);
 				}
 				switch (Retire::Next(facts)) {
@@ -2396,7 +2409,21 @@ namespace RemotePlayers
 					break;
 				case Retire::Step::kDelete:
 					{
-						if (!EngineDelete::MayNow(actor.get(), a_save)) {
+						if (!a_grave.refusal.Due(now)) {
+							break;
+						}
+						if (const auto listing = EngineDelete::ListingOf(actor.get()); !CellRules::MayCollect(listing, true)) {
+							const auto say = a_grave.refusal.Refused(now);
+							if (say == CellRules::Refusal::Say::kFirst) {
+								logs::warn("Players: stand-in {:08X} is not given to the game to free yet: {} (its cell: {:08X}); looked at again", a_grave.id,
+									CellRules::Name(listing), cell ? cell->GetFormID() : 0);
+							} else if (say == CellRules::Refusal::Say::kGaveUp) {
+								logs::error("Players: stand-in {:08X} is left disabled and not deleted: {} (its cell: {:08X})", a_grave.id, CellRules::Name(listing),
+									cell ? cell->GetFormID() : 0);
+							}
+							break;
+						}
+						if (!EngineDelete::MayNow(actor.get(), EngineDelete::Kind::kActor, a_save)) {
 							break;  // kept out of this save below, as any other is; deleted at a later tick
 						}
 						PutPresetBack(actor.get());
@@ -2689,8 +2716,8 @@ namespace RemotePlayers
 			if (base != preset && !IsBeast(a_remote)) {
 				HeadShape::Give(base, a_remote.head.value_or(HeadShape::Shape{}));  // for its head from the first; none: a copy used again keeps no other's
 			}
-			const auto placed = player->PlaceObjectAtMe(base, false);
-			const auto actor = placed ? placed->As<RE::Actor>() : nullptr;
+			const auto placed = CellLists::PlaceActor(base);
+			const auto actor = placed.get();
 			if (!actor) {
 				logs::warn("Players: the game placed no actor for player {}", a_id);
 				a_remote.placeAfter = Clock::now() + 5s;
@@ -3559,6 +3586,7 @@ namespace RemotePlayers
 
 	void TendGraveyard()
 	{
+		CellLists::Tick();  // first: what is attached now, and since when
 		TakeFlagsOff();  // the save is written by the next frame: what stayed through it loses the temporary flag first
 		RaceMenu::AfterSave();  // ... and has its looks from mods with RaceMenu again
 		RaceMenu::Tend();
@@ -3611,6 +3639,7 @@ namespace RemotePlayers
 		retiring.clear();
 		graveyard.clear();
 		EngineDelete::Forget();
+		CellLists::Forget();
 		{
 			std::scoped_lock h{ heardLock };
 			heardBy.clear();
@@ -3663,6 +3692,18 @@ namespace RemotePlayers
 				facts.disabled, facts.anchored, facts.seated, facts.riding);
 			TakeAway(id, remote, "a save is written");
 			++taken;
+		}
+		// A friend's horse that our player has (docs/DESIGN.md, "Your own horse") stays under them, kept out of the save: a load that
+		// finds no mount there has them on foot. The last resort asks our player off it, as for any copy.
+		if (const auto horse = NpcSync::Borrowed()) {
+			const auto base = horse->GetObjectReference();
+			if (KeepOutOfSave(horse.get())) {
+				takenForSave.push_back({ horse->GetFormID(), base ? base->GetFormID() : 0 });
+				logs::info("Players: the friend's horse {:08X} our player has stays through the save, kept out of it", horse->GetFormID());
+			} else {
+				SendOut(horse.get(), {});
+				++taken;
+			}
 		}
 		// And any other placed preset actor (one an earlier save brought back that a sweep missed): none is saved.
 		for (const auto actor : SweepWanted() ? PresetActors() : std::vector<RE::Actor*>{}) {
@@ -4107,6 +4148,7 @@ namespace RemotePlayers
 
 	void TakeOut(RE::Actor* a_actor, std::chrono::steady_clock::time_point a_placedAt)
 	{
+		LootSync::ShutMenuOn(a_actor->GetFormID());
 		drive.Erase(a_actor);
 		SendOut(a_actor, a_placedAt);
 	}

@@ -3,6 +3,7 @@
 #include "FormIds.h"
 #include "LootSaveRecord.h"
 #include "Protocol.h"
+#include "game/BodyThings.h"
 #include "game/StashRows.h"
 
 #include <algorithm>
@@ -85,6 +86,7 @@ namespace LootRules
 		bool       dead = false;     // an actor that is dead here
 		bool       raised = false;   // a body a spell has up: the engine calls it living, till it falls
 		bool       vendor = false;   // some faction's merchant container
+		bool       house = false;    // a container in a player's house, whosever (Houses::Of)
 		bool       storage = false;  // the player's own (owned by the player or the player's faction, or in a cell they own)
 		bool       stash = false;    // keeps a player's own things for a while (IsStash)
 		bool       runtime = false;  // a runtime reference (FF)
@@ -364,8 +366,8 @@ namespace LootRules
 	};
 
 	// Which stack the next of a take's a_left items, stolen from a_from, come out of, and how many of them: the first marked
-	// so. nullopt: none is (or the take is of clean goods), and the engine takes the rest where it likes. Asked again after
-	// each, since a stack taken whole is gone.
+	// so. nullopt: none is (or the take is of clean goods), and the rest is any plain one (NextPlain). Asked again after each,
+	// since a stack taken whole is gone.
 	[[nodiscard]] constexpr std::optional<Pick> NextStack(std::span<const Stack> a_stacks, std::uint32_t a_left, std::uint32_t a_from)
 	{
 		if (a_from == 0 || a_left == 0) {
@@ -377,6 +379,54 @@ namespace LootRules
 			}
 		}
 		return std::nullopt;
+	}
+
+	// Which plain ones the next of a_left come out of: those in no list first (Pick::stack UNLISTED: the engine is given no list and
+	// takes them itself), then a clean stack, then any that is not kept: a used staff or a used game-made enchanted weapon has a list
+	// for its charge and is plain. nullopt: only kept ones are left, and nothing more is taken. Never the engine's own choice there:
+	// with none unlisted it takes the first list it finds, which may be a tempered one of the same kind.
+	inline constexpr std::size_t UNLISTED = static_cast<std::size_t>(-1);
+
+	[[nodiscard]] constexpr std::optional<Pick> NextPlain(std::span<const Stack> a_stacks, std::int64_t a_unlisted, std::uint32_t a_left)
+	{
+		if (a_left == 0) {
+			return std::nullopt;
+		}
+		if (a_unlisted > 0) {
+			return Pick{ UNLISTED, static_cast<std::uint32_t>((std::min)(static_cast<std::int64_t>(a_left), a_unlisted)) };
+		}
+		std::optional<Pick> any;
+		for (std::size_t i = 0; i < a_stacks.size(); ++i) {
+			if (a_stacks[i].count == 0 || a_stacks[i].kept) {
+				continue;
+			}
+			const Pick pick{ i, (std::min)(a_left, a_stacks[i].count) };
+			if (a_stacks[i].stolenFrom == 0) {
+				return pick;
+			}
+			if (!any) {
+				any = pick;
+			}
+		}
+		return any;
+	}
+
+	// Leaves a_ours of the plain ones out of what a take may come out of, by whom they were stolen from (0: nobody): only this game
+	// has those (HouseRules::PutBook), so no move of the session's was ever of them.
+	inline void Reserve(std::span<Stack> a_stacks, std::int64_t& a_unlisted, const std::map<std::uint32_t, std::int64_t>& a_ours)
+	{
+		for (auto [from, left] : a_ours) {
+			for (auto& stack : a_stacks) {
+				if (left > 0 && !stack.kept && stack.stolenFrom == from) {
+					const auto n = static_cast<std::uint32_t>((std::min)(left, static_cast<std::int64_t>(stack.count)));
+					stack.count -= n;
+					left -= n;
+				}
+			}
+			if (from == 0 && left > 0) {
+				a_unlisted -= left;
+			}
+		}
 	}
 
 	// What a game does with a move of the session's (another player's, or its own from a catch-up), by its own facts: the
@@ -411,11 +461,24 @@ namespace LootRules
 			return { Verdict::kSkip, holder };
 		}
 		if (a_emptied) {
-			// Storage keeps what each player put there: an emptied marker never takes from it (its moves are shared).
-			return a_holder.storage ? Judged{ Verdict::kSkip, Scope::kShared } : Judged{ Verdict::kMake, Scope::kShared };
+			// Storage keeps what each player put there, and so does a chest of any player's house (a friend's own things may lie
+			// in it): an emptied marker never takes from it (its moves are shared).
+			return a_holder.storage || a_holder.house ? Judged{ Verdict::kSkip, Scope::kShared } : Judged{ Verdict::kMake, Scope::kShared };
 		}
 		const auto item = ItemScope(a_item);
 		return { item == Scope::kShared ? Verdict::kMake : Verdict::kSkip, item };
+	}
+
+	// A move at a levelled NPC is of one life of it (LootEntry::life), and what lies or stands here is of a_here
+	// (SharedRolls::LifeHere): its cell may have brought it back in one game and not in another. Of the same life, Judge says. One
+	// of a life before is no word on the next one's things: never made here. One of a later life waits for that one: the body here
+	// keeps what it has until its own cell comes back.
+	[[nodiscard]] constexpr std::optional<Verdict> OfAnotherLife(std::uint32_t a_move, std::uint32_t a_here)
+	{
+		if (a_move == a_here || a_move == LootEntry::ANY_LIFE) {
+			return std::nullopt;
+		}
+		return a_move < a_here ? Verdict::kSkip : Verdict::kWait;
 	}
 
 	// Whether what a holder holds here now says what it holds for the session (Ledger::CatchUp counts by it): not while its
@@ -574,6 +637,7 @@ namespace LootRules
 				auto& sum = undone[KeyOf(a_move)];
 				sum.of[a_move.stolenFrom] += a_move.Puts() ? std::int64_t{ a_move.count } : -std::int64_t{ a_move.count };
 				sum.pocket = sum.pocket || a_move.Pocket();
+				sum.house = a_move.house != 0 ? a_move.house : sum.house;
 			}
 			return Heard::kUndone;
 		}
@@ -613,7 +677,12 @@ namespace LootRules
 			std::map<Key, std::int64_t> ahead;
 			for (const auto& o : out) {
 				if (!o.before && (same || o.unsent) && o.move.itemId != 0) {
-					ahead[KeyOf(o.move)] += o.move.Puts() ? -std::int64_t{ o.move.count } : std::int64_t{ o.move.count };
+					auto named = o.move;
+					if (named.life == LootEntry::ANY_LIFE) {  // read from a save, which has none: the log says whose body it was
+						const auto it = std::ranges::find_if(a_moves, [&](const LootEntry& a_move) { return a_ourId != 0 && a_move.playerId == a_ourId && a_move.tag == named.tag; });
+						named.life = it != a_moves.end() ? it->life : named.life;
+					}
+					ahead[KeyOf(named)] += o.move.Puts() ? -std::int64_t{ o.move.count } : std::int64_t{ o.move.count };
 				}
 			}
 			std::map<Key, std::optional<std::int64_t>> held;
@@ -674,16 +743,16 @@ namespace LootRules
 
 		// How much more of an item our moves undone, and not told yet, had taken from a holder than put there: it holds that
 		// again here, which a friend who emptied it did not know.
-		[[nodiscard]] std::uint32_t TakesUndone(std::uint32_t a_holder, std::uint32_t a_spawner, std::uint32_t a_item) const
+		[[nodiscard]] std::uint32_t TakesUndone(std::uint32_t a_holder, std::uint32_t a_spawner, std::uint32_t a_item, std::uint32_t a_life = 0) const
 		{
-			const auto it = undone.find({ a_spawner, a_holder, a_item });
+			const auto it = undone.find({ a_spawner, a_holder, a_item, Life(a_life) });
 			return it != undone.end() && it->second.Count() < 0 ? Most(-it->second.Count()) : 0;
 		}
 		// ... of any item.
-		[[nodiscard]] bool TakesUndone(std::uint32_t a_holder, std::uint32_t a_spawner) const
+		[[nodiscard]] bool AnyTakesUndone(std::uint32_t a_holder, std::uint32_t a_spawner, std::uint32_t a_life = 0) const
 		{
 			return std::ranges::any_of(undone, [&](const auto& a_one) {
-				return std::get<0>(a_one.first) == a_spawner && std::get<1>(a_one.first) == a_holder && a_one.second.Count() < 0;
+				return std::get<0>(a_one.first) == a_spawner && std::get<1>(a_one.first) == a_holder && std::get<3>(a_one.first) == Life(a_life) && a_one.second.Count() < 0;
 			});
 		}
 
@@ -701,7 +770,7 @@ namespace LootRules
 					const auto kind = puts ? (sum.pocket ? LootEntry::kPlant : LootEntry::kPut) : (sum.pocket ? LootEntry::kPick : LootEntry::kTake);
 					for (const auto& [from, n] : sum.of) {
 						for (auto left = puts ? -n : n; left > 0; left -= Protocol::MAX_LOOT_COUNT) {
-							moves.push_back({ .holderId = std::get<1>(key), .itemId = std::get<2>(key), .count = Most(left), .spawner = std::get<0>(key), .stolenFrom = from, .kind = kind });
+							moves.push_back({ .holderId = std::get<1>(key), .itemId = std::get<2>(key), .count = Most(left), .spawner = std::get<0>(key), .stolenFrom = from, .house = sum.house, .undo = true, .kind = kind, .life = std::get<3>(key) });
 						}
 					}
 				}
@@ -844,6 +913,7 @@ namespace LootRules
 		{
 			std::map<std::uint32_t, std::int64_t> of;
 			bool                                  pocket = false;  // a living person's pockets
+			std::uint32_t                         house = 0;       // the one whose chest the holder is
 
 			[[nodiscard]] std::int64_t Count() const
 			{
@@ -878,9 +948,10 @@ namespace LootRules
 				}
 			}
 		};
-		using Key = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>;  // spawner, holder, item
+		using Key = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>;  // spawner, holder, item, the holder's life
 
-		static Key KeyOf(const LootEntry& a_move) { return { a_move.spawner, a_move.holderId, a_move.itemId }; }
+		static std::uint32_t Life(std::uint32_t a_life) { return a_life == LootEntry::ANY_LIFE ? 0 : a_life; }
+		static Key KeyOf(const LootEntry& a_move) { return { a_move.spawner, a_move.holderId, a_move.itemId, Life(a_move.life) }; }
 
 		static std::uint32_t Most(std::int64_t a_count) { return static_cast<std::uint32_t>((std::min<std::int64_t>)(a_count, Protocol::MAX_LOOT_COUNT)); }
 
@@ -1052,6 +1123,43 @@ namespace LootRules
 			return { From::kPage, *a_page };
 		}
 		return { a_there ? From::kIgnored : From::kNowhere, {} };
+	}
+
+	// ---- the houses of moves that wait, in a save ----------------------------------------------------------------------
+
+	// A friend's take at a chest of our own house was judged by the session as they made it, and says the house for that. The
+	// waiting moves' own record leaves it out, so without this one the take would be judged anew after a load, by a rule our
+	// player may have changed since, and left out: the friend and the chest would both have the thing.
+	struct MoveHouse
+	{
+		std::uint32_t number = 0;
+		std::uint32_t house = 0;
+
+		bool operator==(const MoveHouse&) const = default;
+	};
+
+	[[nodiscard]] inline std::vector<MoveHouse> HousesOf(const std::vector<LootEntry>& a_moves)
+	{
+		std::vector<MoveHouse> houses;
+		for (const auto& move : a_moves) {
+			if (move.house != 0) {
+				houses.push_back({ move.number, move.house });
+			}
+		}
+		return houses;
+	}
+
+	inline void NameHouses(std::vector<LootEntry>& a_moves, const std::vector<MoveHouse>& a_houses)
+	{
+		std::unordered_map<std::uint32_t, std::uint32_t> of;
+		for (const auto& [number, house] : a_houses) {
+			of.emplace(number, house);
+		}
+		for (auto& move : a_moves) {
+			if (const auto it = of.find(move.number); it != of.end()) {
+				move.house = it->second;
+			}
+		}
 	}
 
 	// ---- moves that wait ----------------------------------------------------------------------------------------------
@@ -1252,9 +1360,6 @@ namespace LootRules
 			order.clear();
 		}
 
-	private:
-		static constexpr std::size_t MAX_PUTS = 256;
-
 		struct PutAt
 		{
 			std::uint32_t item = 0;
@@ -1266,6 +1371,24 @@ namespace LootRules
 			std::unordered_set<std::uint32_t> taken;
 			std::vector<PutAt>                puts;
 		};
+
+		// What is known of a holder, and the same given to another: a body's copy placed again, which holds what the one before
+		// held (SpawnBook), so a marker means the same for it.
+		[[nodiscard]] Record RecordOf(std::uint32_t a_holder) const
+		{
+			const auto it = holders.find(a_holder);
+			return it != holders.end() ? it->second : Record{};
+		}
+		void Give(std::uint32_t a_holder, const Record& a_record)
+		{
+			Forget(a_holder);
+			if (!a_record.taken.empty() || !a_record.puts.empty()) {
+				Of(a_holder) = a_record;
+			}
+		}
+
+	private:
+		static constexpr std::size_t MAX_PUTS = 256;
 
 		Record& Of(std::uint32_t a_holder)
 		{
@@ -1355,6 +1478,8 @@ namespace LootRules
 	// to hold what they made, as its runner's body does. Each spawn's book knows the copy its moves were made on and
 	// how many; a new copy gets them all again. Told by its handle as well as its form id (as HolderWatch does): the engine
 	// may give a copy placed again the id of the one before, which would pass for the old one and stand there full.
+	// Its base's roll is another each time, too. So once it lies dead what it holds is read (Keep), after its death things came, and
+	// again as that changes; a later copy of it is made to hold exactly that (Held, Given), and gets only the moves after it.
 	// The session's moves are known by their number (a catch-up sends one
 	// again); our own go in as our player makes them (on the copy shown then), their echo is not noted.
 	class SpawnBook
@@ -1364,6 +1489,7 @@ namespace LootRules
 		static constexpr std::size_t MAX_MOVES = 256;  // of one spawn
 
 		static constexpr std::size_t MAX_CUT = 1024;   // spawns known to have had more than that
+		static constexpr std::size_t MAX_BODIES = 512;  // whose things are kept
 
 		using Key = std::pair<std::uint32_t, std::uint32_t>;  // the spawn's id in its spawner's game, the spawner
 
@@ -1440,6 +1566,66 @@ namespace LootRules
 			return out;
 		}
 
+		// What a spawn's body holds, as last read off a copy of it, and what a marker goes by there.
+		struct Body
+		{
+			BodyThings::Things things;
+			TakenBook::Record  taken;
+			Copy               on;        // the copy that holds them
+			std::size_t        after = 0;  // how many of the spawn's moves are in them
+		};
+
+		// Whether a_copy, dead, may be read now: every move there was is made on it (a_waits: one for it still waits), and it holds what
+		// the one before held.
+		[[nodiscard]] bool Reads(const Key& a_key, const Copy& a_copy, bool a_waits) const
+		{
+			if (a_copy.id == 0 || a_waits) {
+				return false;
+			}
+			const auto body = bodies.find(a_key);
+			if (body == bodies.end() ? bodies.size() >= MAX_BODIES : body->second.on != a_copy) {
+				return false;
+			}
+			const auto book = books.find(a_key);
+			return book == books.end() || (book->second.on == a_copy && book->second.made == book->second.moves.size());
+		}
+
+		// What a_copy holds, read (Reads). True: it is news. A move past the bounds, made on it all the same, is in it: not cut short.
+		bool Keep(const Key& a_key, const Copy& a_copy, BodyThings::Things a_things, TakenBook::Record a_taken)
+		{
+			const auto book = books.find(a_key);
+			const auto [it, fresh] = bodies.try_emplace(a_key);
+			auto&      body = it->second;
+			const bool news = fresh || body.things != a_things;
+			body = { std::move(a_things), std::move(a_taken), a_copy, book == books.end() ? 0 : book->second.moves.size() };
+			cut.keys.erase(a_key);
+			return news;
+		}
+
+		// What a_copy, a later one, is to hold before anything else is done with it (none: nothing is known, or it holds it).
+		[[nodiscard]] const Body* Held(const Key& a_key, const Copy& a_copy) const
+		{
+			const auto it = bodies.find(a_key);
+			return it != bodies.end() && a_copy.id != 0 && it->second.on != a_copy ? &it->second : nullptr;
+		}
+
+		// a_copy holds it now: of the moves only the later ones are left to make there (Sync).
+		void Given(const Key& a_key, const Copy& a_copy)
+		{
+			const auto it = bodies.find(a_key);
+			if (it == bodies.end()) {
+				return;
+			}
+			it->second.on = a_copy;
+			++bodiesGiven;
+			if (const auto book = books.find(a_key); book != books.end()) {
+				book->second.on = a_copy;
+				book->second.made = (std::min)(it->second.after, book->second.moves.size());
+			}
+		}
+
+		[[nodiscard]] std::size_t Bodies() const { return bodies.size(); }
+
 		[[nodiscard]] std::vector<Key> Keys() const
 		{
 			std::vector<Key> out;
@@ -1455,6 +1641,7 @@ namespace LootRules
 		void Gone(const Key& a_key)
 		{
 			books.erase(a_key);
+			bodies.erase(a_key);
 			cut.keys.erase(a_key);
 		}
 
@@ -1463,12 +1650,14 @@ namespace LootRules
 		void Clear()
 		{
 			books.clear();
+			bodies.clear();
 			cut = {};
 		}
 		[[nodiscard]] std::size_t Size() const { return books.size(); }
 
 		std::uint64_t overflow = 0;     // moves not noted for the bounds
 		std::uint64_t placedAgain = 0;  // copies placed again, given their spawn's moves again
+		std::uint64_t bodiesGiven = 0;  // copies made to hold what the one before held
 
 	private:
 		struct Book
@@ -1488,5 +1677,6 @@ namespace LootRules
 		}
 		Cut cut;
 		std::map<Key, Book> books;
+		std::map<Key, Body> bodies;
 	};
 }

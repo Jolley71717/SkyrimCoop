@@ -74,7 +74,22 @@ namespace
 		{ "void SendClaims(", "NpcRules::SaysDeath(owner!=owners.end(),npc.aliveUnrun,sessionDead.contains(key),npc.deathOwed)" },
 		{ "void TendCopies(", "autoread=ReadOurs(found);" },
 		{ "void TendCopies(", "ours=NpcRules::OursHere(read);if(scriptsHooked&&othersRun&&!ours.dead&&Followers::Apart(key.id)){" },
-		{ "void TendCopies(", "constautoby=NpcRules::WhoShows(ours,keepBody,othersRun&&Changes::Told(key));" },
+		{ "void TendCopies(", "constautoby=NpcRules::WhoShows(ours,keepBody,othersRun&&(Changes::Told(key)||unseen));" },
+		// A player's own horse, whatever the same reference is in the other worlds (docs/DESIGN.md, "Your own horse").
+		{ "void TendCopies(", "if(unseen||Horses::Named(key.id)){ours={};}" },
+		{ "void TendCopies(", "if(actor&&copy.spawned&&NpcRules::OfLoadOrder(key)){horsesNear.insert(key.id);}" },
+		{ "void TendCopies(", "Horses::KeepUnseen(horsesNear);" },
+		{ "void TendCopies(", "constboolbare=NpcRules::OfLoadOrder(job.key)||job.body;" },
+		{ "void NoteCopyIds(", "constboolplaced=copy.spawned&&(NpcRules::OfLoadOrder(key)||copy.asBody);" },
+		{ "void Scan(", "constboollentToUs=borrowing&&borrowing->id==id;constboolourHorse=Horses::Name(actor.get());if(!ourHorse&&Horses::IsUnseen(id)){continue;}" },
+		{ "void Scan(", "if(FormIds::IsRuntime(id)||ourHorse){" },
+		// Borrowing: ours isn't run here while a friend rides it, one given back is nobody's and said gone, the one lent to us is ours to say.
+		{ "void Scan(", "if(givenBack.contains(id)||Horses::IsLent(id)){continue;}" },
+		{ "void Scan(", "if(!ourHorse&&!lentToUs&&!loaded.contains(Key{id,ourId})&&" },
+		{ "void Scan(", "held->IsDeleted()||givenBack.contains(it->second.id)" },
+		{ "void TendCopies(", "constautohorseIs=key.IsSpawn()?HorseRules::CopyWhile(Horses::LentTo(key),ourId):HorseRules::CopyIs::kShown;" },
+		{ "void TendCopies(", "constboolwant=horseIs==HorseRules::CopyIs::kShown&&NpcRules::PlacesLiving(" },
+		{ "void TendCopies(", ".known=!Horses::Friends(key)&&" },
 		{ "void TendCopyHealth(", "if(!one.key.IsSpawn()){copy.ShownBy(one.id);}" },
 		{ "void KillHook(", "KillPlaced(a_this,a_attacker," },
 		{ "void KillPlaced(", "NpcRules::DeadCountKept(before[i],*count)" },
@@ -126,6 +141,15 @@ TEST("pair wiring: a stand-in and a copy a kill move had are handed back where i
 	CHECK(copies.contains("place=copy.handBack.Next("));
 	CHECK(copies.contains("a_actor->SetPosition({sample->state.x+place.off.x,sample->state.y+place.off.y,sample->state.z+place.off.z},true);"));
 	CHECK(copies.contains("a_actor->SetHeading(heading);"));
+}
+
+TEST("house wiring: whose the houses are is said anew each time our game comes into the session's world")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto enters = Body(SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "net" / "Session.cpp")), "void EnterWorld(");
+	CHECK(enters.contains("Houses::Joined();"));
+	CHECK(enters.contains("HouseChests::Joined();"));
 }
 
 TEST("npc wiring: a player who left takes what was on their spawns' minds along")
@@ -190,7 +214,7 @@ TEST("stand-in wiring: a change of body or face keeps the old one standing for t
 	CHECK(Body(code, "bool FadingIn(").contains("returnstate==State::kIn||state==State::kTeleportIn;"));
 	const auto place = Body(code, "void Place(");
 	const auto unfaded = place.find("a_grave.standsFor==a_id;})){actor->formFlags|=RE::TESForm::RecordFlags::kDisableFade;");
-	const auto placed = place.find("player->PlaceObjectAtMe(base,false)");
+	const auto placed = place.find("CellLists::PlaceActor(base)");
 	CHECK(placed != std::string::npos);
 	CHECK(unfaded != std::string::npos);
 	CHECK(placed < unfaded);
@@ -207,4 +231,30 @@ TEST("peace wiring: a stand-in's target check lets each of a friend's deeds thro
 	CHECK(Body(read("PlayerHits.cpp"), "void Heard(const Protocol::PlayerHits&").contains("Duels::EffectHarms(caster?caster->GetFormID():0,archetype)"));
 	// PlayerHits says so for as long as the engine puts the friend's spell on our player, and no longer.
 	CHECK(Body(read("PlayerHits.cpp"), "void Heard(const Protocol::PlayerHits&").contains("applying=true;constbooltook=target->AddTarget(data);applying=false;"));
+}
+
+TEST("keeps wiring: every way a script takes from our player asks first whether a friend's use began it")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto code = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "Keeps.cpp"));
+	for (const auto one : { "\"RemoveItem\", Act::kTakeItem", "\"RemoveAllItems\", Act::kTakeAll", "\"DropObject\", Act::kDrop" }) {
+		CHECK(code.contains(one));
+	}
+	const auto judge = Body(code, "bool Judge(");
+	const auto asks = judge.find("(a_asked.act==Act::kTakeItem||a_asked.act==Act::kTakeAll||a_asked.act==Act::kDrop)&&!FriendsUseTakes(");
+	REQUIRE(asks != std::string::npos);
+	CHECK(asks < judge.find("if(origin.quest==0)"));  // before an object's run is let through as nobody's
+	const auto takes = Body(code, "bool FriendsUseTakes(");
+	CHECK(takes.contains("if(!FriendsRun(a_origin,a_stack)||!ours)"));
+	CHECK(Body(code, "bool FriendsRun(").contains("RemotePlayers::IsStandInId(a_origin.by)"));
+	CHECK(judge.contains("if(!origin.object||!FriendsUseShows(origin,a_stack.stackID,*frame)){returntrue;}a_answer=0;"));  // a box: its one button, never nothing
+	const auto use = Body(SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "WorldObjects.cpp")), "void Use(const Protocol::Activation& a_use");
+	const auto ready = use.find("Keeps::BeforeUse();");
+	REQUIRE(ready != std::string::npos);
+	CHECK(ready < use.find("ref->ActivateRef(standIn"));
+	CHECK(takes.contains("WorldObjects::FriendsUseMayTake(what)"));
+	const auto may = Body(SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "WorldObjects.cpp")), "bool FriendsUseMayTake(");
+	CHECK(may.contains("UseRules::MayTakeOurs(true,"));
+	CHECK(may.contains("std::ranges::all_of(list->forms,may)"));
 }

@@ -66,6 +66,9 @@ namespace DropSync
 	void Lent(const Protocol::DropList& a_list);
 	void Yours(const Protocol::DroppedItem& a_drop);
 
+	// The marks of an item (its temper, enchantment, poison, soul, name) put on a stack's list, as on a copy placed of a drop.
+	void DressStack(RE::ExtraDataList& a_list, const Protocol::DroppedItem& a_item);
+
 	// kSaveGame: the copies are taken out of the world (named in the co-save), placed again after; and our own items lying in
 	// the session are put into it, for the game's call that writes the save alone.
 	void BeforeSave(std::string_view a_name);  // the save's, as kSaveGame has it

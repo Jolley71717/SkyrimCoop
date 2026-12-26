@@ -4,8 +4,10 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 // A player's death in a session, and what follows it (docs/DESIGN.md, "Downed and helped up"), the parts that need no
 // game. Chosen as the sister project (F4Multiplayer) does it, with the bugs it fixed over time designed out:
@@ -42,11 +44,16 @@ namespace DownRules
 	inline constexpr auto  GET_UP_WAIT = 1500ms;      // the engine's own get-up is waited for this long (play time)
 	inline constexpr auto  GET_UP_RETRY = 1s;         // then it is done by hand, again this often
 	inline constexpr auto  GET_UP_MAX = 20s;          // of play: a get-up that never happens ends in the bleed-out's death
+	inline constexpr auto  MOVE_MAX = 10s;            // of play: the move to the group's new start is waited for this long, then up it is
+	inline constexpr auto  LANDED_FOR = 300ms;        // there this long is there: a ragdoll left behind takes our player back within it
+	inline constexpr auto  MOVE_AGAIN = 1s;           // elsewhere this long with no move on its way: moved again
+	inline constexpr auto  MOVE_FRAME = 1s;           // of that, what one frame counts for at most (a loading screen lies between two)
 	inline constexpr auto  KILL_RETRY = 2s;           // a kill the game did not take is tried again
 	inline constexpr auto  CAMERA_STRAY = 1s;         // a bleedout camera with nobody down this long is ended
 	inline constexpr auto  CAMERA_RETRY = 2s;
 	inline constexpr int   CAMERA_TRIES = 3;          // ends asked for one stray camera; then it is said once and left
 	inline constexpr auto  KNOCK_STUCK = 6s;          // of play: getting up off the ground (a knock's last state) this long after a down is stuck
+	inline constexpr auto  RISE_COMES = 3s;           // of play: a body told to get up is in the knock's last state within this
 	inline constexpr auto  KNOCK_RETRY = 2s;
 	inline constexpr int   KNOCK_TRIES = 3;           // ends asked for one such get-up; then it is said once and left
 	inline constexpr auto  SAY_EVERY = 5s;            // a down is said again (its seconds left) this often
@@ -78,6 +85,7 @@ namespace DownRules
 	{
 		kUp,         // standing (or down by an essential flag not ours: the engine's own bleedout)
 		kDown,       // down by ours: waiting for help
+		kMoving,     // everybody was down: taken to where the group starts again, then up
 		kGettingUp,  // helped: getting up
 		kBledOut,    // no help in time (or a get-up that never came): our flag off, dying
 	};
@@ -89,6 +97,8 @@ namespace DownRules
 			return "up";
 		case Phase::kDown:
 			return "down";
+		case Phase::kMoving:
+			return "moving";
 		case Phase::kGettingUp:
 			return "gettingUp";
 		case Phase::kBledOut:
@@ -111,8 +121,36 @@ namespace DownRules
 		bool paused = false;         // a menu stops the game
 		bool bleedCamera = false;    // the camera is in its bleedout state
 		bool knocked = false;        // in a knock (thrown, lying, getting up): the engine's knock has the bleedout view too
+		bool landed = true;          // no move of our player is on its way, and they are at the place they were sent to
+		bool moveWaits = false;      // a move of our player is on its way
 		bool offGround = false;      // that knock is at its last state, getting up (6), the ragdoll let go
+		bool bodyLies = false;       // their knock was ended for a move: its state is over, their body has not got up
+		bool elsewhere = false;      // in another interior or worldspace than the one they were sent to
 	};
+
+	// A text's sentences, each a line of its own on the HUD: it writes a long line so small that nobody can read it.
+	[[nodiscard]] inline std::vector<std::string> Sentences(std::string_view a_text)
+	{
+		constexpr std::string_view full = "\xE3\x80\x82";  // the full stop of Japanese and Chinese, with no space after it
+		std::vector<std::string> out;
+		std::size_t              from = 0;
+		const auto               cut = [&](std::size_t a_to, std::size_t a_next) {
+			if (a_to > from) {
+				out.emplace_back(a_text.substr(from, a_to - from));
+			}
+			from = a_next;
+		};
+		for (std::size_t i = 0; i < a_text.size(); ++i) {
+			if (a_text.substr(i).starts_with(full)) {
+				cut(i + full.size(), i + full.size());
+				i += full.size() - 1;
+			} else if (a_text[i] == '.' && i + 1 < a_text.size() && a_text[i + 1] == ' ') {
+				cut(i + 1, i + 2);
+			}
+		}
+		cut(a_text.size(), a_text.size());
+		return out;
+	}
 
 	// What to do, in this order: the flag, then the rest.
 	struct Step
@@ -124,11 +162,14 @@ namespace DownRules
 		bool ownUp = false;             // up by themselves: they went down in a duel
 		bool health = false;            // give HEALTH_ON_UP of the most health (helped)
 		bool standUp = false;           // end the bleedout by hand (the engine's own get-up did not come)
+		std::optional<bool> moved;      // the wait for the move is over: at the new start (true), or up where they are (false)
+		bool moveAgain = false;         // not there and no move on its way: ask for it again
 		bool flagless = false;          // (with standUp) the down was no flag's: a save made while down, loaded
 		bool kill = false;
 		bool gotUp = false;
 		bool fixCamera = false;         // end a bleedout camera nobody's down is in
 		bool cameraStuck = false;       // CAMERA_TRIES ends did not take: said once, left alone
+		bool bodyUp = false;            // have their body get up off the ground (Facts::bodyLies)
 		bool endKnock = false;          // end a get-up off the ground that never ended by itself
 		bool knockStuck = false;        // KNOCK_TRIES ends did not take: said once, left alone
 		bool say = false;               // tell the others our down now (Said)
@@ -140,6 +181,9 @@ namespace DownRules
 		std::uint64_t downs = 0;
 		std::uint64_t helped = 0;       // helps taken
 		std::uint64_t helpsRefused = 0; // helps that came while not waiting
+		std::uint64_t together = 0;     // new starts with the whole group down
+		std::uint64_t moveLost = 0;     // ... whose move did not come in time: got up all the same
+		std::uint64_t movesAgain = 0;   // moves asked for again: our player was not where they were sent
 		std::uint64_t ownUps = 0;       // got up with nobody's help: a duel's down
 		std::uint64_t gotUp = 0;
 		std::uint64_t flagless = 0;     // downs no flag held (a save made while down, loaded): stood up
@@ -236,6 +280,41 @@ namespace DownRules
 					step.say = true;
 				}
 				break;
+			case Phase::kMoving:
+				if (a_facts.dead) {
+					phase = Phase::kBledOut;
+					step.say = true;
+					break;
+				}
+				if (!a_facts.down) {
+					phase = Phase::kUp;
+					++counts.gotUp;
+					step.gotUp = step.recovery = step.say = true;
+					break;
+				}
+				keepOurs(a_facts, step);
+				if (!a_facts.noRecovery) {
+					step.noRecovery = true;
+				}
+				{
+					const auto frame = (std::min)(played, Clock::duration{ MOVE_FRAME });
+					moving += frame;
+					// Counted from the first frame that finds them there, or not there.
+					landedFor = !a_facts.landed ? std::nullopt : std::optional{ landedFor ? *landedFor + frame : Clock::duration::zero() };
+					elsewhereFor = a_facts.landed || a_facts.moveWaits ? std::nullopt : std::optional{ elsewhereFor ? *elsewhereFor + frame : Clock::duration::zero() };
+				}
+				if (const bool there = landedFor && *landedFor >= LANDED_FOR; there || a_facts.elsewhere || moving >= MOVE_MAX) {
+					counts.moveLost += there ? 0 : 1;
+					StartUp(a_now);
+					step.moved = there;
+					step.noRecovery = false;
+					step.health = step.recovery = true;
+				} else if (elsewhereFor && *elsewhereFor >= MOVE_AGAIN) {
+					elsewhereFor.reset();
+					++counts.movesAgain;
+					step.moveAgain = true;
+				}
+				break;
 			case Phase::kGettingUp:
 				if (a_facts.dead) {
 					phase = Phase::kBledOut;
@@ -312,10 +391,21 @@ namespace DownRules
 			// (GetUpEndHandler, +7CEC80, then +723FF0), and nothing of the engine's ends it later: cut off by the other, it
 			// stayed at getting up. After a down of ours alone, and long past any get-up's length, it is ended as the engine
 			// ends it. A knock with no down of ours is the engine's, as ever.
+			// One whose knock was ended for a move has no knock left, and a body that still lies: it is told to get up, and the
+			// knock's last state comes back with that. Once, as they come up, and not with a knock on (one the engine would not
+			// end, as they were paralysed; a second throw): the engine gets those up itself, body and all, when it is over.
 			if (step.gotUp) {
 				fromGround = a_facts.knocked;
 				risingFor = Clock::duration::zero();
 				knockTries = 0;
+				step.bodyUp = a_facts.bodyLies && !a_facts.knocked;
+				riseComes = step.bodyUp ? Clock::duration{ RISE_COMES } : Clock::duration::zero();
+			} else if (riseComes > Clock::duration::zero()) {
+				riseComes -= played;
+				if (a_facts.knocked) {
+					fromGround = true;
+					riseComes = Clock::duration::zero();
+				}
 			}
 			if (fromGround && (a_facts.down || a_facts.dead || !a_facts.knocked)) {
 				fromGround = false;
@@ -350,6 +440,27 @@ namespace DownRules
 			return true;
 		}
 
+		// Everybody is down: the group starts again. Taken only while we wait for help, never in a duel, and only for the down it
+		// is about (a_down, as ThisDown said it): one that comes late would end the next down, with a friend on their feet. a_moved: a move of
+		// our player was asked for just now, and they get up once it is done; else at once, where they lie.
+		bool StartAgain(std::uint32_t a_down, bool a_moved, Clock::time_point a_now)
+		{
+			if (phase != Phase::kDown || duel || a_down != ThisDown()) {
+				return false;
+			}
+			++counts.together;
+			if (a_moved) {
+				phase = Phase::kMoving;
+				moving = Clock::duration::zero();
+				landedFor.reset();
+				elsewhereFor.reset();
+			} else {
+				StartUp(a_now);
+				helpPending = true;
+			}
+			return true;
+		}
+
 		// What the frame after a help does first: the health given and the engine let stand us up (its own get-up).
 		[[nodiscard]] bool TakeHelpPending()
 		{
@@ -369,12 +480,15 @@ namespace DownRules
 			last.reset();
 			helpPending = false;
 			fromGround = false;
+			riseComes = Clock::duration::zero();
 		}
 
 		[[nodiscard]] Phase Now() const { return phase; }
+		// The number of the down our player is in, or was last in.
+		[[nodiscard]] std::uint32_t ThisDown() const { return static_cast<std::uint32_t>(counts.downs); }
 		[[nodiscard]] Said Says() const
 		{
-			return phase == Phase::kDown ? Said::kWaiting : phase == Phase::kGettingUp ? Said::kGettingUp : Said::kUp;
+			return phase == Phase::kDown ? Said::kWaiting : phase == Phase::kGettingUp || phase == Phase::kMoving ? Said::kGettingUp : Said::kUp;
 		}
 		[[nodiscard]] bool InDuel() const { return phase == Phase::kDown && duel; }
 		[[nodiscard]] bool WaitsForHelp() const { return phase == Phase::kDown; }
@@ -422,8 +536,12 @@ namespace DownRules
 		Clock::time_point                saidAt{};
 		Clock::time_point                helpedAt{};
 		Clock::duration                  gettingUp{};
+		Clock::duration                  moving{};
+		std::optional<Clock::duration>   landedFor;     // at the new start this long
+		std::optional<Clock::duration>   elsewhereFor;  // ... or not there, with no move on its way
 		Clock::duration                  flagless{};  // play time down with no flag, while up
 		bool                             fromGround = false;  // up from a down, the ground's knock still on
+		Clock::duration                  riseComes{};  // play time left for a body told to get up to begin it
 		Clock::duration                  risingFor{};  // play time its last state has lasted
 		int                              knockTries = 0;
 		bool                             duel = false;  // this down is a duel's
