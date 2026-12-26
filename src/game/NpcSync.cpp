@@ -2141,6 +2141,7 @@ namespace NpcSync
 		std::optional<bool> OwedKill(RE::FormID a_id, bool a_dead, Clock::time_point a_now);  // the kill hook's, below
 		void NobodyKills(RE::FormID a_id, Clock::time_point a_now);
 		bool EssentialNow(RE::Actor* a_actor);
+		RE::TESActorBase* EssentialBase(RE::Actor* a_actor);
 
 		// What becomes of a_actor, alive here and dead in the session, when it may be a leader of a story somebody stands apart in
 		// (StoryLives.h). Asked before every kill for the session's word: the engine's kill that ignores the essential flag
@@ -2152,7 +2153,8 @@ namespace NpcSync
 			}
 			const bool before = storyLeft.Has(a_key.id);
 			const bool essential = EssentialNow(a_actor);
-			const auto word = storyLeft.Judge(a_key.id, QuestSync::StoryHolds(a_actor, essential), essential);
+			const auto base = EssentialBase(a_actor);
+			const auto word = storyLeft.Judge(a_key.id, QuestSync::StoryHolds(a_actor, essential), essential, base && base->IsEssential());
 			if (before && word == StoryLives::Word::kKills) {
 				logs::info("NPCs: {:08X}, dead in the session and left alive here, is protected here no more, and our player is on the group's side: the session's word counts", a_key.id);
 			}
@@ -4166,8 +4168,6 @@ namespace NpcSync
 					StoryWord(one.key, actor.get()) != StoryLives::Word::kKills) {
 					continue;
 				}
-				// ... and one our world's story killed is not raised for the runner's, nor does our save's body kill theirs.
-				const bool storys = actor->IsDead() && !one.placed && !one.key.IsSpawn() && !StoryLives::MayRise(QuestSync::StoryHolds(actor.get(), EssentialNow(actor.get())));
 				const auto max = actor->GetActorValueMax(RE::ActorValue::kHealth);
 				if (!std::isfinite(max) || max <= 0.0f) {
 					continue;
@@ -4179,6 +4179,10 @@ namespace NpcSync
 				if (!one.key.IsSpawn()) {
 					copy.ShownBy(one.id);
 				}
+				// ... and one our world's story killed, now or before this session, is not raised for the runner's, nor does our save's
+				// body kill theirs.
+				const bool storys = actor->IsDead() && !one.placed && !one.key.IsSpawn() &&
+				                    !StoryLives::MayRise(QuestSync::StoryHolds(actor.get(), EssentialNow(actor.get())), copy.SeenAlive());
 				// A copy whose runner has it dead and that a spell here has up as a thrall or a zombie (Reanimated) is still
 				// the body: never killed again for it, the caster's summon until it ends.
 				const bool dead = actor->IsDead() || (copy.RunnerDead() && Reanimated(actor.get()));

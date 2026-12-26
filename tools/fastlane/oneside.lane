@@ -56,6 +56,8 @@ wait until bot:storm 'heard story 0 side b with' 10
 dev session join 127.0.0.1:$PORT
 wait until bot:storm 'player [0-9]+ is here' 30
 wait until game 'the group is on side 2 in story 0 and our player on the other' 30
+dev hudtext -- an answer is the read before's: it asks for the next
+wait 1
 dev hudtext
 expect reply 'on the other side' -- our player reads it
 dev quest 0002D75C
@@ -74,7 +76,13 @@ dev quest 0002D75C
 expect reply 'quest=CW02A .* class=shared '
 dev quest 0002610B
 expect reply 'quest=CW02B .* enabled=0 ' -- their crown quest is not begun in our world (engine state)
-wait until bot:storm 'heard quest 0002D75C stage 20' 20 -- and what our player did is the session's
+wait until game 'Quests: CW02A is further on here .stage 20. than in the session' 20 -- what our player did alone is their own past
+expect bot:storm none 'heard quest $CROWN stage' -- never told: that group's crown is handed over, and its hunt would begin for everyone
+tell bot:storm queststage 2D75C 20 -- the session comes to where our player is
+wait until bot:storm 'heard quest 0002D75C stage 20' 10
+wait 1
+dev console setstage CW02A 30
+wait until bot:storm 'heard quest 0002D75C stage 30' 20 -- and from there what our player does is the session's
 tell bot:storm quit
 wait 2
 
@@ -100,6 +108,8 @@ wait until bot:mate 'heard [0-9]+ mark.s. of stories' 15
 tell bot:mate side 0 a was
 wait until bot:mate 'heard story 0 side a with by player [0-9]+, somebody apart' 15 -- and knows that a friend stands apart
 tell bot:mate sideask 0 crown
+wait 1
+dev hudtext -- an answer is the read before's: it asks for the next
 wait 1
 dev hudtext
 expect reply 'has the crown' -- the notice

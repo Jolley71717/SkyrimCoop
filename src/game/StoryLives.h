@@ -76,17 +76,20 @@ namespace StoryLives
 
 	// Those left alive here. One left stays so for who stands apart, also when the story's own script here takes its protection off
 	// a moment before it kills it: our world's own story is what ends it. For who is on the group's side the story that took the
-	// protection off is the session's too, so its word counts again.
+	// protection off is the session's too, so its word counts again. That is told by the base record alone: one protected only
+	// through a quest's alias is so no more when that quest merely ends.
 	class Left
 	{
 	public:
-		[[nodiscard]] Word Judge(std::uint32_t a_ref, const Hold& a_hold, bool a_essential)
+		// a_essential: now, by its base or an alias; a_byBase: by its base.
+		[[nodiscard]] Word Judge(std::uint32_t a_ref, const Hold& a_hold, bool a_essential, bool a_byBase)
 		{
-			if (left.contains(a_ref)) {
-				if (a_essential || !a_hold.together) {
+			if (const auto it = left.find(a_ref); it != left.end()) {
+				const bool ended = it->second && !a_byBase;
+				if (a_essential || !a_hold.together || !ended) {
 					return Word::kLeaves;
 				}
-				left.erase(a_ref);
+				left.erase(it);
 			}
 			if (!a_essential || a_hold.whose == Whose::kSession) {
 				return Word::kKills;
@@ -94,7 +97,7 @@ namespace StoryLives
 			if (a_hold.whose == Whose::kUnknown) {
 				return Word::kWaits;
 			}
-			left.insert(a_ref);
+			left.emplace(a_ref, a_byBase);
 			return Word::kLeaves;
 		}
 		[[nodiscard]] bool        Has(std::uint32_t a_ref) const { return left.contains(a_ref); }
@@ -103,7 +106,7 @@ namespace StoryLives
 		[[nodiscard]] std::size_t Size() const { return left.size(); }
 
 	private:
-		std::set<std::uint32_t> left;
+		std::map<std::uint32_t, bool> left;  // whether its base record had it essential then
 	};
 
 	// A script's kill of a friend's game, of one this game runs, essential here: refused though that script took the protection
@@ -124,6 +127,10 @@ namespace StoryLives
 	}
 
 	// Whether one dead here may be raised, as its runner's word has it alive: not one of these our
-	// world needed and let die. One never essential here is raised as any other.
-	[[nodiscard]] constexpr bool MayRise(const Hold& a_hold) { return a_hold.whose == Whose::kSession || !a_hold.guarded; }
+	// world needed and let die, nor one that was dead here from the first look (a_seenAlive: not): our save's story may have
+	// ended it. Any other is raised as ever.
+	[[nodiscard]] constexpr bool MayRise(const Hold& a_hold, bool a_seenAlive)
+	{
+		return a_hold.whose == Whose::kSession || (!a_hold.guarded && a_seenAlive);
+	}
 }

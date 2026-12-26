@@ -729,6 +729,7 @@ TEST("sides: once somebody stands apart in a story everyone is told, and its lea
 	CHECK(!s.Apart(1) && !s.Apart(2));
 	CHECK(s.games.at(1).watch.Together(WAR) && s.games.at(2).watch.Together(WAR));
 	CHECK(!s.games.at(3).watch.Together(WAR));
+	CHECK(s.games.at(3).watch.Together(OTHER));  // of no such story: where they stand in the war says nothing of it
 	s.book.Left(3);
 	s.games.erase(3);
 	s.Join(4);
@@ -781,21 +782,26 @@ TEST("sides: the session's word kills no leader our world still needs, and every
 	CHECK(other.together);  // a quest of no such story says nothing of it
 
 	StoryLives::Left left;
-	CHECK(left.Judge(1, SESSION, true) == Word::kKills);
-	CHECK(left.Judge(1, WITH, false) == Word::kKills);
-	CHECK(left.Judge(TULLIUS, UNKNOWN, true) == Word::kWaits);
+	CHECK(left.Judge(1, SESSION, true, true) == Word::kKills);
+	CHECK(left.Judge(1, WITH, false, false) == Word::kKills);
+	CHECK(left.Judge(TULLIUS, UNKNOWN, true, true) == Word::kWaits);
 	CHECK(!left.Has(TULLIUS));
-	CHECK(left.Judge(TULLIUS, APART, true) == Word::kLeaves);
+	CHECK(left.Judge(TULLIUS, APART, true, true) == Word::kLeaves);
 	CHECK(left.Has(TULLIUS));
-	CHECK(left.Judge(TULLIUS, APART, false) == Word::kLeaves);  // our own story takes the protection off: ours to kill
-	CHECK(left.Judge(TULLIUS, UNKNOWN, false) == Word::kLeaves);
-	CHECK(left.Judge(TULLIUS, SESSION, true) == Word::kLeaves);
-	CHECK(left.Judge(TULLIUS, WITH, true) == Word::kLeaves);
-	CHECK(left.Judge(TULLIUS, WITH, false) == Word::kKills);  // the group's story took it off here too: the session's word counts
+	CHECK(left.Judge(TULLIUS, APART, false, false) == Word::kLeaves);  // our own story takes the protection off: ours to kill
+	CHECK(left.Judge(TULLIUS, UNKNOWN, false, false) == Word::kLeaves);
+	CHECK(left.Judge(TULLIUS, SESSION, true, true) == Word::kLeaves);
+	CHECK(left.Judge(TULLIUS, WITH, true, true) == Word::kLeaves);
+	CHECK(left.Judge(TULLIUS, WITH, false, false) == Word::kKills);  // the group's story took it off here too: the session's word counts
 	CHECK(!left.Has(TULLIUS));
-	CHECK(left.Judge(TULLIUS, APART, true) == Word::kLeaves);
+	CHECK(left.Judge(TULLIUS, APART, true, true) == Word::kLeaves);
 	left.Forget(TULLIUS);
-	CHECK(left.Judge(TULLIUS, SESSION, true) == Word::kKills);
+	CHECK(left.Judge(TULLIUS, SESSION, true, true) == Word::kKills);
+
+	// protected through a quest's alias alone, which ends: nobody's story let them die
+	CHECK(left.Judge(HERALD, WITH, true, false) == Word::kLeaves);
+	CHECK(left.Judge(HERALD, WITH, false, false) == Word::kLeaves);
+	CHECK(left.Has(HERALD));
 
 	CHECK(StoryLives::OnScriptKill(Whose::kWorlds, true) == Word::kLeaves);
 	CHECK(StoryLives::OnScriptKill(Whose::kUnknown, true) == Word::kWaits);
@@ -810,8 +816,9 @@ TEST("sides: the session's word kills no leader our world still needs, and every
 	// by a stand-in's or a copy's blow: only one who was essential here
 	CHECK(StoryLives::DiesInOurs(true, true, false, false, true));
 	CHECK(!StoryLives::DiesInOurs(true, false, false, false, true));
-	CHECK(StoryLives::MayRise(SESSION) && !StoryLives::MayRise(WITH) && !StoryLives::MayRise(APART));
-	CHECK(StoryLives::MayRise(Hold{ Whose::kWorlds, false, false }));  // never essential here: raised as any other
+	CHECK(StoryLives::MayRise(SESSION, true) && StoryLives::MayRise(SESSION, false) && !StoryLives::MayRise(WITH, true) && !StoryLives::MayRise(APART, true));
+	CHECK(StoryLives::MayRise(Hold{ Whose::kWorlds, false, false }, true));  // never essential here: raised as any other
+	CHECK(!StoryLives::MayRise(Hold{ Whose::kWorlds, false, false }, false));  // dead since before the session: maybe by our story
 }
 
 TEST("sides: the group's oath is made only once its side has stood a moment, so a tie swears in nobody")

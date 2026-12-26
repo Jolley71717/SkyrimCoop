@@ -283,8 +283,11 @@ namespace SideRules
 		[[nodiscard]] bool Together(std::uint32_t a_quest) const
 		{
 			return !kept.contains(a_quest) && !Waits(a_quest) && std::ranges::none_of(marks, [&](const SideMark& a_m) {
+				if (a_m.questId != a_quest) {
+					return false;  // (asked of every NPC here, each tick)
+				}
 				const auto side = SideOf(a_m.story);
-				return a_m.questId == a_quest && (side == Side::kNoSide || a_m.story >= own.size() || own[a_m.story] != side ||
+				return (side == Side::kNoSide || a_m.story >= own.size() || own[a_m.story] != side ||
 					std::ranges::any_of(group, [&](const Protocol::GroupSide& a_g) { return a_g.story == a_m.story && a_g.apart; }));
 			});
 		}
