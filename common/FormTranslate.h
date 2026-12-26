@@ -162,6 +162,10 @@ namespace FormTranslate
 		case MT::kNpcRace:
 		case MT::kAllies:
 		case MT::kFollowers:
+		case MT::kHorses:
+		case MT::kHorseOwners:
+		case MT::kHorseAsk:
+		case MT::kHorseAnswer:
 		case MT::kFollowerOwners:
 		case MT::kPlayerHits:
 		case MT::kNpcMinds:
@@ -360,9 +364,10 @@ namespace FormTranslate
 
 			// An NPC (Protocol::NpcKey): a load-order reference goes by its plugin, false when it has no ID on the other
 			// side; a spawn's id is its spawner's game's own runtime reference, never translated (no other game has it).
+			// One named with its owner (a player's own horse) may be of the load order: by its plugin too.
 			bool Npc(Protocol::NpcKey& a_key)
 			{
-				return a_key.IsSpawn() || (a_key.id != 0 && Key(a_key.id));
+				return (a_key.IsSpawn() && FormIds::IsRuntime(a_key.id)) || (a_key.id != 0 && Key(a_key.id));
 			}
 
 			// A place that must be had whole (an NPC's): false when either half has no ID on the other side.
@@ -632,7 +637,7 @@ namespace FormTranslate
 				kept.reserve(msg->entries.size());
 				for (auto entry : msg->entries) {
 					// a spawn's body: its spawner's own id, never translated (as a spawn key's)
-					if ((entry.spawner != 0 || a_ctx.Key(entry.holderId)) && a_ctx.Key(entry.itemId)) {
+					if (((entry.spawner != 0 && FormIds::IsRuntime(entry.holderId)) || a_ctx.Key(entry.holderId)) && a_ctx.Key(entry.itemId)) {
 						a_ctx.Detail(entry.house);
 						a_ctx.Detail(entry.stolenFrom);  // someone this game lacks: the item comes all the same, unmarked
 						kept.push_back(entry);
@@ -652,7 +657,7 @@ namespace FormTranslate
 				return;
 			}
 			for (auto& entry : msg->entries) {
-				if (entry.spawner == 0) {
+				if (entry.spawner == 0 || !FormIds::IsRuntime(entry.holderId)) {
 					a_ctx.Detail(entry.holderId);
 				}
 				a_ctx.Detail(entry.itemId);
@@ -1439,6 +1444,36 @@ namespace FormTranslate
 		case MT::kFollowers:
 			detail::Apply<Protocol::Followers>(a_packet, ctx, Protocol::DecodeFollowers,
 				[&](Protocol::Followers& a_msg) { ctx.Entries(a_msg.ids, [&](std::uint32_t& a_id) { return ctx.Key(a_id); }); });
+			break;
+		// Horses: one of a plugin the other side lacks is left out; one made as its owner's game ran is named with them alone.
+		// One of a plugin the server lacks can't be asked for: the packet goes, and the asker is told nothing (HorseRules::Loan).
+		case MT::kHorseAsk:
+			{
+				bool had = true;
+				detail::Apply<Protocol::HorseAsk>(a_packet, ctx, Protocol::DecodeHorseAsk,
+					[&](Protocol::HorseAsk& a_msg) { had = a_msg.GivesBack() || FormIds::IsRuntime(a_msg.id) || ctx.Key(a_msg.id); });
+				if (!had) {
+					ctx.out.kind = Result::Kind::kDrop;
+				}
+				break;
+			}
+		case MT::kHorseAnswer:
+			{
+				bool had = true;
+				detail::Apply<Protocol::HorseAnswer>(a_packet, ctx, Protocol::DecodeHorseAnswer,
+					[&](Protocol::HorseAnswer& a_msg) { had = FormIds::IsRuntime(a_msg.id) || ctx.Key(a_msg.id); });
+				if (!had) {
+					ctx.out.kind = Result::Kind::kDrop;
+				}
+				break;
+			}
+		case MT::kHorses:
+			detail::Apply<Protocol::Horses>(a_packet, ctx, Protocol::DecodeHorses,
+				[&](Protocol::Horses& a_msg) { ctx.Entries(a_msg.ids, [&](std::uint32_t& a_id) { return FormIds::IsRuntime(a_id) || ctx.Key(a_id); }); });
+			break;
+		case MT::kHorseOwners:
+			detail::Apply<Protocol::HorseOwners>(a_packet, ctx, Protocol::DecodeHorseOwners,
+				[&](Protocol::HorseOwners& a_msg) { ctx.Entries(a_msg.horses, [&](Protocol::HorseOwner& a_one) { return FormIds::IsRuntime(a_one.id) || ctx.Key(a_one.id); }); });
 			break;
 		case MT::kFollowerOwners:
 			detail::Apply<Protocol::FollowerOwners>(a_packet, ctx, Protocol::DecodeFollowerOwners,

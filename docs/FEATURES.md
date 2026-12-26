@@ -311,9 +311,9 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* the sister mod's companions: one owner each, the follower runs in the owner's game, a second player's recruiting is refused by the game's own dialogue. Skyrim's followers are a faction and an alias rather than Fallout 4's companion system: the rules carry, the engine side is new.
 
-**Horses.** Your horse is yours: bought, named and stabled in your own game, and shown to friends while you ride or lead it. Friends can't take it.
+**Horses.** Your horse is yours: bought, named and stabled in your own game, and shown to friends while you ride or lead it. A friend can borrow it: it is back with you once they get off or leave, and you can both own the same one.
 
-*How:* a horse is a follower-like NPC owned by its player's game.
+*How:* a horse is a follower-like NPC owned by its player's game (docs/DESIGN.md, "Your own horse": each is shown as its owner's, and lent to one friend at a time).
 
 **Houses.** A house bought in the host's world belongs to the group: anyone can go in, sleep there and use its chests, which are shared like any container, unless its owner says otherwise: everyone, the friends they choose, or only themselves (the menu, "Houses' chests"; the host sets what counts for an owner who chose nothing). A chest closed to a friend stays shut and says whose it is, and what only that friend had put there comes back to them. Display shelves, weapon racks and mannequins are not covered. Decorations bought from the steward are there for everyone. Building a Hearthfire house together comes later.
 

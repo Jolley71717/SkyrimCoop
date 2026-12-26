@@ -17,6 +17,7 @@
 #include "Name.h"
 #include "MadeBook.h"
 #include "FollowerBook.h"
+#include "HorseBook.h"
 #include "DragonBook.h"
 #include "MindBook.h"
 #include "ModLooks.h"
@@ -359,6 +360,8 @@ namespace
 		bool        hovers = false;
 		// A player's followers (kFollowers), as their companions: past it dropped, said again by their game in a few seconds.
 		TokenBucket followerBudget{ 8.0, 2.0 };
+		TokenBucket horseBudget{ 8.0, 2.0 };  // kHorses, likewise
+		bool        horsesAnew = false;       // one past it said that game loaded a world: the next one taken says so for it
 		// What NPCs a game runs did to friends' stand-ins, passed to each friend's game (kPlayerHits): a burst of 32, then 16 a
 		// second (a few NPCs' target-actor spells at once). Past it dropped (said once): the NPC's next does it again.
 		TokenBucket playerHitBudget{ 32.0, 16.0 };
@@ -601,6 +604,7 @@ void Server::Run()
 	NpcBook::Book                                  npcs;
 	// Whose follower each NPC is (common/FollowerBook.h), for whoever joins after.
 	FollowerBook::Book followers;
+	HorseBook::Book    horses;
 	std::map<Protocol::NpcKey, Protocol::NpcGear> npcGear;
 	// NPCs a script changed (kNpcRace) and who said so, and those that hover (kHover), for whoever joins after.
 	constexpr std::size_t                     MAX_NPC_FORMS = 256;
@@ -932,6 +936,23 @@ void Server::Run()
 			broadcast(Protocol::Encode(Protocol::FollowerOwners{ followers.All() }), true, &a_key);
 		}
 	};
+	// Their horses go with them at once, and one they had borrowed goes back.
+	const auto partHorses = [&](const PeerKey& a_key, const Peer& a_peer) {
+		if (horses.Left(a_peer.playerId)) {
+			broadcast(Protocol::Encode(Protocol::HorseOwners{ horses.Entries() }), true, &a_key);
+		}
+	};
+	// The book of horses to everyone, and to each whose loan ended from outside that it did.
+	const auto tellHorses = [&] {
+		broadcast(Protocol::Encode(Protocol::HorseOwners{ horses.Entries() }), true, nullptr);
+		for (const auto& [horse, by] : horses.TakeEnded()) {
+			for (const auto& [key, peer] : peers) {
+				if (peer.joined && peer.playerId == by) {
+					send(key, Protocol::Encode(Protocol::HorseAnswer{ horse.owner, horse.id, Protocol::HorseWord::kEnded }), true);
+				}
+			}
+		}
+	};
 	// What a player holds of the session's world goes with them: as they leave the session, or their game goes apart.
 	const auto leaveWorld = [&](const PeerKey& a_key, const Peer& a_peer, bool a_goodbye = false) {
 		// The NPC they talked with is free for the others.
@@ -993,6 +1014,7 @@ void Server::Run()
 		houseHeldLeft = houseHeld.Left(a_peer.playerId) || houseHeldLeft;
 		partFollowers(a_key, a_peer, a_goodbye);
 		groupDown.Up(a_peer.playerId);
+		partHorses(a_key, a_peer);
 		rests.Left(a_peer.playerId, Clock::now());  // their yes is not waited for any more, and their own ask ends
 		updateLevel(a_peer.playerId);
 	};
@@ -1358,6 +1380,10 @@ void Server::Run()
 			broadcast(Protocol::Encode(Protocol::FollowerOwners{}), true, nullptr);  // the games still in it would keep the old word
 		}
 		followers = {};        // nor whose its followers were
+		if (!horses.Entries().empty()) {
+			broadcast(Protocol::Encode(Protocol::HorseOwners{}), true, nullptr);
+		}
+		horses = {};           // ... and its horses
 		rests.NewWorld(Clock::now());  // nor who would sleep in it: an ask ends for all, and who is in the new one may ask at once
 		for (const auto& [key, peer] : peers) {
 			if (peer.joined && !peer.apart) {
@@ -1445,6 +1471,9 @@ void Server::Run()
 		}
 		if (auto all = followers.All(); !all.empty()) {
 			send(a_key, Protocol::Encode(Protocol::FollowerOwners{ std::move(all) }), true);
+		}
+		if (auto all = horses.Entries(); !all.empty()) {
+			send(a_key, Protocol::Encode(Protocol::HorseOwners{ std::move(all) }), true);
 		}
 		if (auto all = npcs.All(); !all.empty()) {
 			send(a_key, Protocol::Encode(Protocol::NpcOwners{ .full = true, .owners = std::move(all) }), true);
@@ -3655,6 +3684,12 @@ void Server::Run()
 				if (!pass.empty()) {
 					sendRides(nullptr, &a_key, std::move(pass), false, a_peer.playerId);
 				}
+				// An owner who was on it before a friend's asking came has it.
+				for (const auto& ride : msg->rides) {
+					if (ride.on && ride.player == a_peer.playerId && ride.mount.spawner == a_peer.playerId && horses.Recall({ a_peer.playerId, ride.mount.id })) {
+						tellHorses();
+					}
+				}
 			}
 			break;
 		case MT::kSits:
@@ -4046,6 +4081,39 @@ void Server::Run()
 			// Each game says all of its player's; everyone hears whose each is when that changed (the sayer too: its answer).
 			if (const auto msg = Protocol::DecodeFollowers(a_data); msg && a_peer.followerBudget.Take(Clock::now()) && followers.Say(a_peer.playerId, msg->ids)) {
 				broadcast(Protocol::Encode(Protocol::FollowerOwners{ followers.All() }), true, nullptr);
+			}
+			break;
+		case MT::kHorses:
+			if (const auto msg = Protocol::DecodeHorses(a_data)) {
+				a_peer.horsesAnew = a_peer.horsesAnew || msg->anew;
+				if (!a_peer.horseBudget.Take(Clock::now()) || !horses.Say(a_peer.playerId, msg->ids, std::exchange(a_peer.horsesAnew, false), msg->keeps)) {
+					break;
+				}
+				tellHorses();
+			}
+			break;
+		// The book first, then the answer: a borrower who hears yes knows it as theirs. Giving back waits for no budget.
+		case MT::kHorseAsk:
+			if (const auto msg = Protocol::DecodeHorseAsk(a_data); msg && (msg->GivesBack() || a_peer.horseBudget.Take(Clock::now()))) {
+				if (msg->GivesBack()) {
+					if (horses.Back(a_peer.playerId)) {
+						broadcast(Protocol::Encode(Protocol::HorseOwners{ horses.Entries() }), true, nullptr);
+					}
+					break;
+				}
+				if (msg->owner == a_peer.playerId && horses.CallBack({ msg->owner, msg->id }, Clock::now() + options.horseCalledWait)) {
+					tellHorses();
+				}
+				const auto all = rides.All();
+				const bool ownerOn = std::ranges::any_of(all, [&](const Protocol::Ride& a_ride) {
+					return a_ride.player == msg->owner && a_ride.mount == Protocol::NpcKey{ .id = msg->id, .spawner = msg->owner };
+				});
+				const auto before = horses.Entries();
+				const auto word = horses.Ask(a_peer.playerId, { msg->owner, msg->id }, ownerOn, Clock::now());
+				if (auto now = horses.Entries(); now != before) {
+					broadcast(Protocol::Encode(Protocol::HorseOwners{ std::move(now) }), true, nullptr);
+				}
+				send(a_key, Protocol::Encode(Protocol::HorseAnswer{ msg->owner, msg->id, word }), true);
 			}
 			break;
 		case MT::kPlayerHits:
@@ -4567,6 +4635,14 @@ void Server::Run()
 		sendRests(now);
 		tellDuels(duels.Tick(Clock::now()));
 		startGroupAgain(now);
+		if (horses.AnyLent()) {
+			const auto all = rides.All();
+			if (horses.Tick(now, options.horseWait, [&](std::uint32_t a_by) {
+					return std::ranges::any_of(all, [&](const Protocol::Ride& a_ride) { return a_ride.player == a_by && a_ride.mount.spawner == a_by; });
+				})) {
+				tellHorses();
+			}
+		}
 		// The rides and sits of NPCs let go of that nobody said anew (RideBook.h).
 		sendRides(nullptr, nullptr, rides.Overdue(now, options.rideWait), false);
 		sendSits(nullptr, nullptr, sits.Overdue(now, options.rideWait), false);

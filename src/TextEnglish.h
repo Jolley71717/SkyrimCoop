@@ -51,6 +51,8 @@ namespace Text
 		{ "menu.invite.what", "Opens Steam's list of friends to invite." },
 		{ "menu.bring", "Bring friends to me" },
 		{ "menu.bring.what", "Asks every other player to come to you. Each one's game brings them unless they are busy." },
+		{ "menu.horse", "Call my horse back" },
+		{ "menu.horse.what", "A friend is riding your horse. They are set down, and it comes back to you." },
 		{ "menu.stop", "Stop hosting" },
 		{ "menu.stop.what", "The session ends for everyone in it." },
 		{ "menu.leave", "Leave the session" },
@@ -452,6 +454,8 @@ namespace Text
 		// then the friend's, or talk.another); and ours goes with us again ---
 		{ "follow.taken", "{name} already travels with {player}, and waits for you meanwhile." },
 		{ "follow.back", "{name} follows you again." },
+		{ "horse.taken", "Somebody is riding {player}'s horse already." },
+		{ "horse.ended", "You can't ride {player}'s horse any longer." },
 		// --- an item of ours lying in a session whose place in our own world can't be used ({item}: its name) ---
 		{ "drops.pack", "No place left where it lay: {item} is back in your pack." },
 		// --- what is the player's alone (tempered, enchanted, named; a brewed potion, a key, a book) and was put into a friend's dead horse, summon or made NPC ---

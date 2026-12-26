@@ -15,6 +15,7 @@
 #include "game/HouseChests.h"
 #include "game/HouseRules.h"
 #include "game/Houses.h"
+#include "game/Horses.h"
 #include "game/NpcSync.h"
 #include "game/SharedRolls.h"
 #include "game/WorldObjects.h"
@@ -681,7 +682,7 @@ namespace LootSync
 			case LootEntry::kEmptied:
 				{
 					const auto holder = a_move.holderId;
-					const auto spawner = FormIds::IsRuntime(holder) ? ourId : 0;  // our own spawn's body; a friend's comes to no marker while undone (Do)
+					const auto spawner = FormIds::IsRuntime(holder) || Horses::Named(holder) ? ourId : 0;  // our own spawn's body; a friend's comes to no marker while undone (Do)
 					const auto keeps = [&](std::uint32_t a_item) { return ledger.PutsOut(holder, a_item) + ledger.TakesUndone(holder, spawner, a_item, a_move.life); };
 					for (const auto& [itemId, keep] : taken.Emptied(holder, a_move.count, keeps)) {
 						const auto object = RE::TESForm::LookupByID<RE::TESBoundObject>(itemId);
@@ -1158,7 +1159,7 @@ namespace LootSync
 		void Queue(const LootEntry& a_move)
 		{
 			auto move = a_move;
-			if (move.spawner == 0 && FormIds::IsRuntime(move.holderId)) {
+			if (move.spawner == 0 && (FormIds::IsRuntime(move.holderId) || Horses::Named(move.holderId))) {
 				const auto actor = RE::TESForm::LookupByID<RE::Actor>(move.holderId);
 				if (const auto key = actor ? SpawnOf(actor) : std::nullopt) {
 					move.holderId = key->id;
@@ -1184,6 +1185,8 @@ namespace LootSync
 					move.holderId = actor ? actor->GetFormID() : 0;
 				}
 				move.spawner = 0;
+			} else if (Horses::Named(move.holderId)) {
+				move.holderId = 0;  // the same reference in everybody's world: ours is another horse
 			}
 			return move;
 		}
@@ -2167,13 +2170,13 @@ namespace LootSync
 			return;
 		}
 		// Saved in that game's numbering. Each is known by its tag, whatever became of its forms; a spawn's body is named by its
-		// spawner's own number, which is in no load order.
+		// spawner's own number, which is in no load order (a player's own horse may be of it).
 		const auto now = [&](std::uint32_t a_saved) {
 			RE::FormID id = 0;
 			return a_saved != 0 && a_intf->ResolveFormID(a_saved, id) ? id : 0;
 		};
 		for (auto& move : loadedOut->moves) {
-			move.holderId = move.spawner != 0 ? move.holderId : now(move.holderId);
+			move.holderId = move.spawner != 0 && FormIds::IsRuntime(move.holderId) ? move.holderId : now(move.holderId);
 			move.itemId = now(move.itemId);
 			move.stolenFrom = now(move.stolenFrom);
 			move.life = LootEntry::ANY_LIFE;  // as above

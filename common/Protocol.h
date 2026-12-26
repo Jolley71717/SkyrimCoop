@@ -279,6 +279,9 @@ namespace Protocol
 	//    (kHouseRights), and the host changes the session's default as it plays (kHouseDefault). A move of loot says the house
 	//    its chest is in, and whether it undoes one of before a load (LootEntry::house, undo); one at a chest closed to its
 	//    player is not taken (kClosed). A container there that a quest of any game needs is open to everybody (HouseClaim::held, HouseRights::held).
+	//    A player's own horses (docs/DESIGN.md "Your own horse"; message types 244 to 247): each game says which are its
+	//    player's (kHorses), and the server says whose each is (kHorseOwners). A horse is named with its owner. A friend
+	//    asks for one to ride (kHorseAsk, kHorseAnswer).
 	inline constexpr std::uint16_t VERSION = 51;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -528,6 +531,10 @@ namespace Protocol
 		kHouseRights = 241,       // server -> one game, reliable: the houses closed to its player, and its player's own rule as the server has it (HouseRights)
 		kHouseDefault = 242,      // the host's game -> server, reliable: who may use the chests of an owner who set nothing (HouseDefault)
 		kHouseChests = 243,       // client -> server, reliable: which containers are in a house its player owns (HouseChestList)
+		kHorses = 244,       // client -> server, reliable: our player's own horses, all of them
+		kHorseOwners = 245,  // server -> everyone (and to a joiner), reliable: whose each horse is and who has it, all of them
+		kHorseAsk = 246,     // client -> server, reliable: our player wants to ride a friend's horse, or is off it for good
+		kHorseAnswer = 247,  // server -> the asker, reliable: whether they have it; and later, that they have it no more
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -7605,6 +7612,172 @@ namespace Protocol
 	}
 
 	static_assert(1 + 1 + MAX_FOLLOWER_OWNERS * 8 <= 1200, "a message of followers stays one datagram");
+
+	// ---- a player's own horses (docs/DESIGN.md, "Your own horse") ----
+
+	inline constexpr std::size_t MAX_HORSES = 16;  // one player's
+	inline constexpr std::size_t MAX_HORSE_OWNERS = 96;
+
+	// kHorses: every living horse that is the player's, by their own game's reference: of the load order, or made as it ran.
+	struct Horses
+	{
+		std::vector<std::uint32_t> ids;
+		bool                       anew = false;  // the first since that game loaded a world: a horse of the same ID may be another
+		bool                       keeps = false;  // none is lent: that game can't have its own out of sight meanwhile, and would see two
+		bool operator==(const Horses&) const = default;
+	};
+	struct HorseOwner
+	{
+		std::uint32_t player = 0;
+		std::uint32_t id = 0;  // in that player's game
+		std::uint32_t by = 0;  // the friend who has borrowed it; 0: nobody
+		bool operator==(const HorseOwner&) const = default;
+	};
+	// kHorseOwners: all there are.
+	struct HorseOwners
+	{
+		std::vector<HorseOwner> horses;
+		bool operator==(const HorseOwners&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const Horses& a_msg)
+	{
+		Writer     w{ MessageType::kHorses };
+		w.U8(static_cast<std::uint8_t>((a_msg.anew ? 1 : 0) | (a_msg.keeps ? 2 : 0)));
+		const auto count = (std::min)(a_msg.ids.size(), MAX_HORSES);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.ids[i]);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<Horses> DecodeHorses(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Horses     msg;
+		const auto flags = r.U8();
+		const auto count = r.U8();
+		msg.anew = (flags & 1) != 0;
+		msg.keeps = (flags & 2) != 0;
+		if (!r.Ok() || flags > 3 || count > MAX_HORSES) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			msg.ids.push_back(r.U32());
+			if (r.Ok() && msg.ids.back() == 0) {
+				return std::nullopt;
+			}
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const HorseOwners& a_msg)
+	{
+		Writer     w{ MessageType::kHorseOwners };
+		const auto count = (std::min)(a_msg.horses.size(), MAX_HORSE_OWNERS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.horses[i].player);
+			w.U32(a_msg.horses[i].id);
+			w.U32(a_msg.horses[i].by);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<HorseOwners> DecodeHorseOwners(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		HorseOwners msg;
+		const auto  count = r.U8();
+		if (!r.Ok() || count > MAX_HORSE_OWNERS) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			HorseOwner one;
+			one.player = r.U32();
+			one.id = r.U32();
+			one.by = r.U32();
+			if (r.Ok() && (one.player == 0 || one.id == 0)) {
+				return std::nullopt;
+			}
+			msg.horses.push_back(one);
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+
+	static_assert(1 + 1 + MAX_HORSE_OWNERS * 12 <= 1200, "a message of horses stays one datagram");
+
+	// kHorseAsk: the horse a_owner's game calls `id`; both 0: the one the sender has goes back; the sender's own: called back from
+	// whoever rides it.
+	struct HorseAsk
+	{
+		std::uint32_t owner = 0;
+		std::uint32_t id = 0;
+		[[nodiscard]] bool GivesBack() const { return owner == 0; }
+		bool operator==(const HorseAsk&) const = default;
+	};
+	enum class HorseWord : std::uint8_t
+	{
+		kLent = 0,
+		kUnknown = 1,  // no such horse (any more), or called back from them a moment ago
+		kOwn = 2,      // it is the asker's own: nothing to borrow
+		kRidden = 3,   // its owner is on it
+		kTaken = 4,    // another friend has it
+		kEnded = 5,    // never an answer: the loan is over: the owner has the horse no more, loaded another world, rides it or called it back
+	};
+	inline constexpr std::uint8_t HORSE_WORD_COUNT = 6;
+	struct HorseAnswer
+	{
+		std::uint32_t owner = 0;
+		std::uint32_t id = 0;
+		HorseWord     word = HorseWord::kUnknown;
+		bool operator==(const HorseAnswer&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const HorseAsk& a_msg)
+	{
+		Writer w{ MessageType::kHorseAsk };
+		w.U32(a_msg.owner);
+		w.U32(a_msg.id);
+		return w.Data();
+	}
+
+	inline std::optional<HorseAsk> DecodeHorseAsk(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		HorseAsk msg;
+		msg.owner = r.U32();
+		msg.id = r.U32();
+		return r.AtEnd() && (msg.owner == 0) == (msg.id == 0) ? std::optional{ msg } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const HorseAnswer& a_msg)
+	{
+		Writer w{ MessageType::kHorseAnswer };
+		w.U32(a_msg.owner);
+		w.U32(a_msg.id);
+		w.U8(static_cast<std::uint8_t>(a_msg.word));
+		return w.Data();
+	}
+
+	inline std::optional<HorseAnswer> DecodeHorseAnswer(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		HorseAnswer msg;
+		msg.owner = r.U32();
+		msg.id = r.U32();
+		const auto word = r.U8();
+		if (!r.AtEnd() || msg.owner == 0 || msg.id == 0 || word >= HORSE_WORD_COUNT) {
+			return std::nullopt;
+		}
+		msg.word = static_cast<HorseWord>(word);
+		return msg;
+	}
 
 	inline constexpr std::size_t MAX_ALLIES_SIZE = 1 + 4 + 1 + MAX_ALLIES * 8;
 	static_assert(MAX_ALLIES <= 0xFF && MAX_ALLIES_SIZE <= 1200, "a message of companions stays one datagram");
