@@ -316,7 +316,36 @@ wait 2
 dev peace hostile $WOLF $ATR
 expect reply '^hostile=1 mayAttack=1 by=yes ' -- and may fight the friend's atronach as it may the friend
 dev console $WOLF.disable
-wait 2
+dev console player.placeatme 0001713E 1 -- two Imperial soldiers of one faction, no enemies of players: the one it will strike
+dev console player.placeatme 0001713F 1 -- and a comrade beside him
+wait 3
+set MAN 'peace find 1713E 1500' '^actor id=([0-9A-F]{8}) '
+set MATE 'peace find 1713F 1500' '^actor id=([0-9A-F]{8}) '
+dev console $MAN.setrestrained 1
+dev console $MATE.setrestrained 1
+dev console $MAN.setav health 1000
+dev peace hostile $MAN $ATR
+expect reply '^hostile=0 mayAttack=0 by=standin ' -- as they are to the friend: no enemies
+dev peace hostile $MATE $ATR
+expect reply '^hostile=0 mayAttack=0 by=standin '
+set STRIKES 'peace' 'companionStrikes=([0-9]+)'
+dev console $ATR.cast 000F650A $MAN right -- the copy's harmful spell at one of them, put on its target with no ball to fly
+wait 1
+dev peace
+expect reply 'companionStrikes=(?!$STRIKES\b)[0-9]' -- it struck him. Red: the set-up's spell did not take hold, no word on the mod
+dev peace hostile $MAN $ATR
+expect reply '^hostile=1 mayAttack=1 by=yes ' -- he may fight it
+dev peace hostile $MATE $ATR
+expect reply '^hostile=[01] mayAttack=1 ' -- and so may the comrade it never struck, or his group would not take it
+dev console $MAN.startcombat $ATR -- set-up: that fight, whether or not the blow began it
+dev console $MATE.startcombat $ATR
+expect engine $MAN combat == 1 5
+expect engine $MATE combat == 1 5 -- both fight it
+dev peace hostile $MATE $ATR
+expect reply '^hostile=1 mayAttack=1 by=yes ' -- in that fight it is the comrade's enemy too
+dev console $MAN.disable
+dev console $MATE.disable
+wait 1
 
 step friends-familiar
 need game

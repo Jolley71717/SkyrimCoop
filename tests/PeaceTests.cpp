@@ -469,6 +469,29 @@ TEST("ally companions: one that stays is never missing while they are written (t
 	CHECK(missed == 0);
 }
 
+TEST("ally struck: a comrade the companion never struck may join the struck one's fight, for as long as it strikes somebody")
+{
+	AllyRules::Struck<4>    struck;
+	const Steady::time_point t{ 1000s };
+	constexpr std::uint32_t  COMRADE = GUARD + 1;
+	const auto               asked = [&](std::uint32_t a_who, std::uint32_t a_companion, Steady::time_point a_now) {  // may that one attack it
+		return PeaceRules::JudgeCompanion(PeaceRules::Side::kOther, PeaceRules::Side::kFriends, false, struck.Lately(a_who, a_companion, a_now) || struck.LatelyBy(a_companion, a_now), false);
+	};
+	CHECK(!struck.LatelyBy(WOLF, t));
+	CHECK(!struck.LatelyBy(0, t));  // an empty place is nobody's blow
+	CHECK(asked(COMRADE, WOLF, t) == PeaceRules::Judged::kAsStandIn);
+	struck.Note(GUARD, WOLF, t);
+	CHECK(asked(GUARD, WOLF, t + 9s) == PeaceRules::Judged::kYes);
+	CHECK(asked(COMRADE, WOLF, t + 9s) == PeaceRules::Judged::kYes);
+	CHECK(!struck.Lately(COMRADE, WOLF, t));                                  // whose enemy it is stays between the two
+	CHECK(asked(COMRADE, WOLF + 1, t) == PeaceRules::Judged::kAsStandIn);     // another companion struck nobody
+	CHECK(asked(COMRADE, WOLF, t + 10s) == PeaceRules::Judged::kAsStandIn);
+	struck.Note(GUARD + 2, WOLF, t + 8s);                                     // somebody else since
+	CHECK(asked(COMRADE, WOLF, t + 17s) == PeaceRules::Judged::kYes);
+	struck.Clear();
+	CHECK(asked(COMRADE, WOLF, t + 9s) == PeaceRules::Judged::kAsStandIn);
+}
+
 TEST("ally struck: whom a companion struck may fight that one back for a while, and the oldest makes room")
 {
 	AllyRules::Struck<2>    struck;

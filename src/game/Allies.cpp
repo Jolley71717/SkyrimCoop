@@ -142,6 +142,11 @@ namespace Allies
 		return friends.MayHold(a_one) || friends.MayHold(a_other);
 	}
 
+	bool AnyFriends()
+	{
+		return friends.Any();
+	}
+
 	bool Between(const RE::Actor* a_dealer, const RE::Actor* a_target)
 	{
 		if (!a_dealer || !a_target || a_dealer == a_target || !active.load(std::memory_order_relaxed)) {

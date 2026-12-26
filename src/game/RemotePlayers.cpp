@@ -2810,6 +2810,7 @@ namespace RemotePlayers
 				a_remote.actions.Clear();
 				a_remote.aim = 0.0f;
 			}
+			Allies::LookSoon();  // their companions are judged by it from the next tick on (StandInPeace)
 			logs::info("Players: player {}'s stand-in {:08X} placed (base {:08X}, preset {:08X}, face {}) at ({:.0f},{:.0f},{:.0f}) in {:08X}", a_id, a_remote.standInId,
 				base->GetFormID(), preset->GetFormID(), FaceRules::FitName(fit), a_at.x, a_at.y, a_at.z, a_at.cell ? a_at.cell : a_at.worldspace);
 		}

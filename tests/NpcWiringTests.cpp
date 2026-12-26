@@ -411,6 +411,17 @@ TEST("peace wiring: both of the engine's questions are answered for a friend's c
 	CHECK(Body(peace, "bool Answer(").starts_with("{if(!a_asker||!a_other||a_asker==a_other||!Allies::MayBeFriends(a_asker->GetFormID(),a_other->GetFormID())){returna_original(a_asker,a_other);}"));
 	CHECK(Body(peace, "Meeting Meet(").contains("(a_groups||a_one!=a_asker)&&a_one->IsCombatTarget(a_foe)"));
 	CHECK(Body(peace, "Meeting Meet(").contains("standIn&&Duels::Harms(standIn->GetFormID()),fighting,foe)"));
+	// The comrades of one struck may attack it, for his group asks each of them; nobody is its enemy for that.
+	CHECK(Body(peace, "Meeting Meet(").contains("||(!a_groups&&!asker&&struck.LatelyBy(theirs.actor,now))||"));
+	// With no stand-in here nobody is kept as the players' enemy, and a fight between a companion and our side still ends.
+	const auto frame = Body(peace, "void Frame(");
+	const auto alone = frame.find("if(!RemotePlayers::AnyStandIn()){");
+	REQUIRE(alone != std::string::npos);
+	const auto without = frame.substr(alone, frame.find("return;", alone) - alone);
+	CHECK(without.contains("foes.Assign({});foesNow=0;"));
+	CHECK(without.contains("if(Allies::AnyFriends()){") && without.contains("StopApart(apart,now);"));
+	// Their friend's stand-in is what they are judged by: looked for as soon as it is placed.
+	CHECK(read("RemotePlayers.cpp").contains("a_remote.aim = 0.0f;\n\t\t\t}\n\t\t\tAllies::LookSoon();"));
 	CHECK(Body(read("PlayerHits.cpp"), "void HitMe(").contains("StandInPeace::Struck(a_attacker,a_target);originalHitMe("));
 	CHECK(Body(read("NpcSync.cpp"), "void Raised(").contains("Allies::LookSoon();"));
 	CHECK(Body(read("Allies.cpp"), "void Frame(").contains(".player=friendId,.standIn=standIn?standIn->GetHandle().native_handle():0u"));

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -226,6 +227,16 @@ namespace AllyRules
 				}
 			}
 			return false;
+		}
+
+		// Whether a_by struck anybody lately: the struck one's comrades are asked too, for a combat group takes a target only if
+		// each of its members may attack it (+818D90, SE +76A720), and one who joins is asked of each target (+818F00, SE +76A890).
+		[[nodiscard]] bool LatelyBy(std::uint32_t a_by, Clock::time_point a_now) const noexcept
+		{
+			return std::ranges::any_of(slots, [&](const Slot& a_slot) {
+				const auto pair = a_slot.pair.load(std::memory_order_acquire);
+				return pair != 0 && static_cast<std::uint32_t>(pair) == a_by && Ticks(a_now) - a_slot.when.load(std::memory_order_acquire) < Ticks(Clock::time_point{ FOR });
+			});
 		}
 
 		void Clear() noexcept
