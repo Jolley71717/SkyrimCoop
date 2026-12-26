@@ -620,6 +620,15 @@ namespace VirtualPad
 		} else {
 			out += " pick: none";
 		}
+		// What a press goes through before anything is activated (+7B2660, ActivateHandler's ProcessButton): the handler's own
+		// state, whether handlers are told at all, and the controls that are on.
+		if (const auto controls = RE::PlayerControls::GetSingleton(); controls && controls->GetActivateHandler()) {
+			const auto handler = controls->GetActivateHandler();
+			const auto map = RE::ControlMap::GetSingleton();
+			out += std::format(" press: down={} held={} heldDone={} disabled={} told={} activate={} looking={}", handler->unk18, handler->unk19, handler->heldButtonActionSuccess ? 1 : 0,
+				handler->disabled ? 1 : 0, handler->IsInputEventHandlingEnabled() ? 1 : 0, map && map->IsActivateControlsEnabled() ? 1 : 0, map && map->IsLookingControlsEnabled() ? 1 : 0);
+		}
+		logs::info("Pick: {}", out);  // whole: a lane's own lines are cut short
 		return out;
 	}
 }
