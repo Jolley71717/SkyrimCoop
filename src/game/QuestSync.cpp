@@ -99,6 +99,7 @@ namespace QuestSync
 		std::set<std::uint32_t>        sidesApart;    // the quests that are our player's own for it now
 		std::optional<bool>            sidesOn;       // the host's game: whether the rule was on as its rows were said
 		std::optional<bool>            sidesAsked;    // ... the developer channel's word on that, over the setting's
+		StoryLives::Named              leaders;       // whom the records of those stories' quests name (NoteLeaders)
 		std::vector<Protocol::SideAsk> sideAsks;      // our player is about to choose: to say
 		std::vector<std::string>       sideNotices;   // to show
 		std::vector<StageEvent>        sideHeld;      // what our own world did in a story whose answer is not here yet (HoldForSides)
@@ -1615,6 +1616,7 @@ namespace QuestSync
 			warnings.Clear();
 			sides.Clear();
 			sidesApart.clear();
+			leaders.Clear();
 			sidesOn.reset();
 			sideAsks.clear();
 			sideNotices.clear();
@@ -1622,6 +1624,7 @@ namespace QuestSync
 			Reclass();
 		}
 
+		void NoteLeaders();
 		void Catalog()
 		{
 			if (!catalog.empty()) {
@@ -1668,6 +1671,7 @@ namespace QuestSync
 				bit->trusted ? "trusted" : "NOT trusted: only stages seen set and current stages count as done", bit->currentDone, bit->currentChecked, bit->neverRunWithDone);
 			logs::info("Quests: of other plugins {} are shared, {} as the host's runs; {} with an objective are each player's own", addedCounts[0], addedCounts[1], addedCounts[2]);
 			ProbeLocations(data);
+			NoteLeaders();  // the host's rows may have come with the welcome, before the first look at our own quests
 		}
 
 		void Queue(const StageEvent& a_event)
@@ -1878,7 +1882,8 @@ namespace QuestSync
 			// ... or, in the host's game, a friend's start of it waits or is under way
 			here.hold = host ? friendStarts.Waits(quest->GetFormID()) || (friendStarts.StarterOf(quest->GetFormID()) != 0 && quest->IsEnabled() && StartUnderWay(quest)) :
 			                   follower.Hold(quest->GetFormID());
-			here.hold = here.hold || sides.Waits(quest->GetFormID());  // ... or how our player stands in its story is not known yet
+			// ... or how our player stands in its story is not known yet, or its side is the group's since a moment only
+			here.hold = here.hold || sides.Waits(quest->GetFormID()) || sides.Settles(quest->GetFormID(), Clock::now());
 			here.started = Started(quest);
 			const bool brings = sides.Brings(quest->GetFormID());
 			here.caughtUp = brings || story.Begun(quest->GetFormID());
@@ -2789,6 +2794,40 @@ namespace QuestSync
 
 		bool OneSideOn() { return sidesAsked.value_or(Config::Get().oneSide); }
 
+		// Whom the quests of the stories name as theirs in their records (StoryLives.h): a reference forced into an alias, or the unique
+		// actor an alias is of. Not a job that runs again and again (a siege, whose aliases name half a hold's court): it
+		// holds its people only while it runs, which StoryHolds sees. A set of no stories leaves the last one's be, for who stands apart then.
+		void NoteLeaders()
+		{
+			if (sides.Marks().empty()) {
+				return;
+			}
+			leaders.Clear();
+			std::set<std::uint32_t> done;
+			for (const auto& mark : sides.Marks()) {
+				const auto it = byId.find(mark.questId);
+				if (it == byId.end() || catalog[it->second].record != Class::kShared || !done.insert(mark.questId).second) {
+					continue;
+				}
+				const auto quest = catalog[it->second].quest;
+				RE::BSReadLockGuard l{ quest->aliasAccessLock };
+				for (const auto* alias : quest->aliases) {
+					if (!alias || !IsRefAlias(alias)) {
+						continue;
+					}
+					const auto& fill = static_cast<const RE::BGSRefAlias*>(alias)->fillData;
+					if (FillTypeOf(alias) == QuestRunRules::FillType::kForced) {
+						if (const auto ref = fill.forced.forcedRef.get(); ref && ref->As<RE::Actor>()) {
+							leaders.Add(ref->GetFormID(), mark.questId);
+						}
+					} else if (FillTypeOf(alias) == QuestRunRules::FillType::kUniqueActor && fill.uniqueActor.uniqueActor) {
+						leaders.Add(fill.uniqueActor.uniqueActor->GetFormID(), mark.questId);
+					}
+				}
+			}
+			logs::info("Quests: the records of the stories with two sides name {} people of theirs", leaders.Size());
+		}
+
 		// The host's game: the stories with two sides, those of the game and its add-ons and those found in mods.
 		void SaySideRows(const SendFn& a_send)
 		{
@@ -2809,6 +2848,7 @@ namespace QuestSync
 				marks.insert(marks.end(), modSides.begin(), modSides.end());
 			}
 			sides.Rows({ true, marks });
+			NoteLeaders();
 			for (auto& packet : Protocol::SideRowBatches(marks)) {
 				a_send(std::move(packet));
 			}
@@ -2828,7 +2868,8 @@ namespace QuestSync
 				for (int n = 0; sideScan < catalog.size() && n < A_FRAME; ++sideScan) {
 					const auto& known = catalog[sideScan];
 					const auto  id = known.quest->GetFormID();
-					if (known.record != Class::kShared || QuestRules::OfAuditedMaster(id) || FormIds::IsRuntime(id)) {
+					// ... and one the game may start again is no choice for good: two such that end each other take turns
+					if (known.record != Class::kShared || QuestRules::OfAuditedMaster(id) || FormIds::IsRuntime(id) || !SideScripts::ForGood(known.quest->data.flags.underlying())) {
 						continue;
 					}
 					++n;
@@ -3677,6 +3718,7 @@ namespace QuestSync
 			return;
 		}
 		sides.Rows(a_rows);
+		NoteLeaders();
 		logs::info("Quests: the host's game has {} stories with two sides, of which the group takes one", SideRules::Stories(sides.Marks()));
 		ApplySides(Clock::now());  // none: every quest is as without the rule
 	}
@@ -3684,7 +3726,7 @@ namespace QuestSync
 	void HeardSides(const Protocol::Sides& a_sides)
 	{
 		const auto now = Clock::now();
-		const auto news = sides.Heard(a_sides);
+		const auto news = sides.Heard(a_sides, now);
 		if (host) {
 			if (sides.AnyApart()) {
 				// a friend's oath was heard a moment before our player's own, the other way. This game's world is the session's: it
@@ -3714,6 +3756,30 @@ namespace QuestSync
 			sideNotices.push_back(Text::Format("side.apart", { { "side", SideName(one.story, one.side) } }));
 			logs::info("Quests: the group is on side {} in story {} and our player on the other: that story is their own", one.side, one.story);
 		}
+	}
+
+	bool AnyStoryApart()
+	{
+		return !sidesApart.empty() || std::ranges::any_of(sides.Group(), &Protocol::GroupSide::split);
+	}
+
+	StoryLives::Whose StoryHolds(RE::Actor* a_actor)
+	{
+		if (!a_actor || ourId == 0 || leaders.Size() == 0) {
+			return StoryLives::Whose::kSession;
+		}
+		const auto whose = [](std::uint32_t a_quest) { return sides.WhoseIs(a_quest); };
+		const auto base = a_actor->GetActorBase();
+		auto       out = leaders.WhoseIs(a_actor->GetFormID(), base ? base->GetFormID() : 0, whose);
+		if (const auto held = a_actor->extraList.GetByType<RE::ExtraAliasInstanceArray>()) {
+			RE::BSReadLockGuard l{ held->lock };
+			for (const auto* instance : held->aliases) {
+				if (instance && instance->quest) {
+					out = (std::max)(out, whose(instance->quest->GetFormID()));
+				}
+			}
+		}
+		return out;
 	}
 
 	void HeardSideAsk(const Protocol::SideAsk& a_ask)
@@ -4008,6 +4074,7 @@ namespace QuestSync
 				const auto it = std::ranges::find(sides.Group(), number, &Protocol::GroupSide::story);
 				out += std::format(" | {} ({}): ours={} group={} {}", story, StoryName(number), name(sides.Own()[story]), name(sides.SideOf(number)),
 					it != sides.Group().end() && it->apart ? "apart" : "with");
+				out += it != sides.Group().end() && it->split ? " split" : "";
 			}
 			return out;
 		}

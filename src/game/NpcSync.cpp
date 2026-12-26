@@ -33,6 +33,7 @@
 #include "game/Party.h"
 #include "game/PeaceRules.h"
 #include "game/QuestFlags.h"
+#include "game/QuestSync.h"
 #include "game/OutOfSight.h"
 #include "game/RaisedRules.h"
 #include "game/RemotePlayers.h"
@@ -43,6 +44,7 @@
 #include "game/StandInPeace.h"
 #include "game/StandInRules.h"
 #include "game/StateBuffer.h"
+#include "game/StoryLives.h"
 #include "game/VtableHook.h"
 #include "game/Water.h"
 #include "net/FormsCommand.h"
@@ -307,6 +309,7 @@ namespace NpcSync
 		std::vector<Key>                 deathsSaid;      // said since Bodies last took them (TakeDeathsSaid)
 		std::vector<Protocol::NpcDeath>  diedBefore;      // hosting: deaths heard of whom our save had dead already, and since when (not sent yet)
 		auto&                            deadHere = theDead.here;     // the session's dead killed here, since the world loaded
+		StoryLives::Left                 storyLeft;                   // the session's dead that live on here, by the load order's id: leaders of a story that is each world's own
 		NpcRules::StoppedClock           stoppedClock;    // how long a menu has had our world stand still
 		std::mutex                       raiseLock;
 		CopyHealth::Raises               raises;          // under raiseLock: deliberate raises seen here (ResurrectHook, the scan)
@@ -354,6 +357,7 @@ namespace NpcSync
 		// written by TendCopies when the copies change). Far above any scene's; past it, the rest are not judged (said once).
 		constexpr std::size_t                                                                           MAX_COPY_IDS = 512;
 		PeaceRules::IdSet<MAX_COPY_IDS>                                                                 othersCopyIds;
+		PeaceRules::IdSet<MAX_COPY_IDS>                                                                 storyCopyIds;   // ... the ones of our own world that are leaders of a story each world has to itself (StoryLives.h)
 		PeaceRules::IdSet<MAX_COPY_IDS>                                                                 placedCopyIds;  // of them, the copies placed for NPCs of the load order (NpcRules::WhoShows) and the bodies placed again (Copy::asBody)
 		// This thread places a copy for an NPC of the load order, or a body again: its base, and whether the scripts of that base were kept off
 		// it yet (ScriptsHook).
@@ -1346,6 +1350,8 @@ namespace NpcSync
 		{
 			std::vector<std::uint32_t> others;
 			std::vector<std::uint32_t> placedOurs;
+			std::vector<std::uint32_t> story;
+			const bool                 apart = QuestSync::AnyStoryApart();
 			for (const auto& [key, copy] : copies) {
 				if (copy.actorId == 0) {
 					continue;
@@ -1355,10 +1361,14 @@ namespace NpcSync
 				if (RaisedRules::OthersCopy(copy.othersRun, placed, shows && KeptOurs(key, shows.get(), copy.spawned))) {
 					others.push_back(copy.actorId);
 				}
+				if (apart && shows && !copy.spawned && copy.actorId == key.id && QuestSync::StoryHolds(shows->As<RE::Actor>()) == StoryLives::Whose::kWorlds) {
+					story.push_back(copy.actorId);
+				}
 				if (placed) {
 					placedOurs.push_back(copy.actorId);
 				}
 			}
+			static_cast<void>(storyCopyIds.Assign(story));  // (past its room: held for the runner's word, as any other)
 			std::ranges::sort(placedOurs);
 			placedCopyIds.Assign(placedOurs);
 			std::ranges::sort(others);
@@ -2135,6 +2145,23 @@ namespace NpcSync
 
 		std::optional<bool> OwedKill(RE::FormID a_id, bool a_dead, Clock::time_point a_now);  // the kill hook's, below
 		void NobodyKills(RE::FormID a_id, Clock::time_point a_now);
+		bool EssentialNow(RE::Actor* a_actor);
+
+		// What becomes of a_actor, alive here and dead in the session, when it may be a leader of a story somebody stands apart in
+		// (StoryLives.h). Asked before every kill for the session's word: the engine's kill that ignores the essential flag
+		// (+6A1170), and the plain one, which knocks an essential one down each time.
+		StoryLives::Word StoryWord(const Key& a_key, RE::Actor* a_actor)
+		{
+			if (a_key.IsSpawn() || a_actor->GetFormID() != a_key.id) {
+				return StoryLives::Word::kKills;  // another's, or a copy placed for one who is elsewhere: no one of our world
+			}
+			const bool before = storyLeft.Has(a_key.id);
+			const auto word = storyLeft.Judge(a_key.id, QuestSync::StoryHolds(a_actor), EssentialNow(a_actor));
+			if (word == StoryLives::Word::kLeaves && !before) {
+				logs::info("NPCs: {:08X} is dead in the session and lives here: left alive, never run. A story of two sides holds it, and not everybody is on one side of it", a_key.id);
+			}
+			return word;
+		}
 
 		// Our copy of a_key follows its runner's crashing body (NpcRules::HoldsDeath): the session's death waits for the crash.
 		bool CrashHeld(const Key& a_key, Clock::time_point a_now)
@@ -2252,6 +2279,9 @@ namespace NpcSync
 				// (CopyHealth::LookOfDead)
 				if (theDead.Kills(key, looks, ourId == hostId)) {
 					const bool alive = looks == CopyHealth::DeadLooks::kRisen;
+					if (alive && StoryWord(key, actor.get()) != StoryLives::Word::kKills) {
+						continue;  // our own story's: never asked for, as one given up
+					}
 					// A copy here its runner's death just found alive: TendCopyHealth kills it, this same frame, by whom its runner
 					// said (once out of a kill move or a crash). Killed here first it would die by nobody when it was our player's.
 					if (const auto copy = health.find(key); CopyHealth::LeftToCopy(alive, copy != health.end() ? &copy->second : nullptr, healthLooks)) {
@@ -2301,7 +2331,8 @@ namespace NpcSync
 					continue;  // the same of one the session has no death of, or whose death this game said (KillsOnLoad)
 				}
 				// A kill held here while another game ran it, which no blow explains (a script's: a quest here waits on that
-				// death), and its runner never dealt: this game runs it now, so it is put on here.
+				// death), and its runner never dealt: this game runs it now, so it is put on here. (Our own world's word, not the
+				// session's: also for a leader of a story each world has to itself.)
 				if (ours) {
 					if (const auto owed = OwedKill(npc.id, actor->IsDead(), a_now)) {
 						logs::info("NPCs: {:08X} is ours now, and a script's kill held here while another game ran it is still owed: killed", key.id);
@@ -2513,7 +2544,7 @@ namespace NpcSync
 		// Ours, or one that lives here while a friend's world has it dead and raised: no copy of theirs, whatever their game says.
 		bool KeptOurs(const Key& a_key, RE::Actor* a_actor, bool a_placed)
 		{
-			return ourUps.contains(a_key) ||
+			return ourUps.contains(a_key) || (!a_placed && !a_key.IsSpawn() && storyLeft.Has(a_key.id)) ||
 			       (theirUps.contains(a_key) && !a_placed && !a_key.IsSpawn() && !stood.contains(a_key) && !a_actor->IsDead() && !Reanimated(a_actor));
 		}
 
@@ -3565,7 +3596,10 @@ namespace NpcSync
 				const auto moveKill = PairRules::OnMoveKill(move, false, friends);
 				const bool raised = Reanimated(a_this);  // a friend's spell, or their NPC's, has it up
 				const bool ourMove = moveKill == PairRules::MoveKill::kDies || InKillMoveWith(player, a_this);
-				if (!CopyHealth::DiesHere(false, ourMove, friends, raised)) {
+				// A leader of a story each world has to itself, whom our world's story lets die: at once, as alone.
+				const bool ourStory = !friends && !raised && storyCopyIds.Contains(a_this->GetFormID()) &&
+				                      StoryLives::DiesInOurs(true, EssentialNow(a_this), move != PairRules::Whose::kNone && moveKill != PairRules::MoveKill::kDies);
+				if (!ourStory && !CopyHealth::DiesHere(false, ourMove, friends, raised)) {
 					// A blow brings its health to nothing before the kill; a script's (or the console's) kill leaves it as it
 					// was. One in a kill move (a friend's stand-in's) is the move's, whose killing blow its runner gets.
 					const bool noBlow = NoBlowBefore(a_this) && moveKill == PairRules::MoveKill::kNotOne;
@@ -3622,9 +3656,14 @@ namespace NpcSync
 					}
 					return;
 				}
-				++deathsLetMoves;
-				logs::info("NPCs: copy {:08X} dies here in the kill move of {:08X}, ours: its runner is told", a_this->GetFormID(), a_attacker ? a_attacker->GetFormID() : 0);
-				if (moveKill == PairRules::MoveKill::kDies && a_attacker != player) {
+				const bool byStory = ourStory && !ourMove;
+				if (byStory) {
+					logs::info("NPCs: copy {:08X} dies here of our own world's story, which not everybody is on one side of: its runner is told, and may keep it alive there", a_this->GetFormID());
+				} else {
+					++deathsLetMoves;
+					logs::info("NPCs: copy {:08X} dies here in the kill move of {:08X}, ours: its runner is told", a_this->GetFormID(), a_attacker ? a_attacker->GetFormID() : 0);
+				}
+				if ((moveKill == PairRules::MoveKill::kDies || byStory) && (a_attacker != player || (byStory && NoBlowBefore(a_this)))) {
 					std::scoped_lock l{ heldLock };
 					npcMoves[a_this->GetFormID()] = Clock::now();
 				}
@@ -4085,6 +4124,13 @@ namespace NpcSync
 				if (KeptOurs(one.key, actor.get(), one.placed) || !ShowsRaised(one.key, actor.get(), one.placed, one.noStates, a_now)) {
 					continue;
 				}
+				// Its runner said it died: not here, when it is a leader our own world's story still needs.
+				if (const auto word = health.find(one.key); !actor->IsDead() && (sessionDead.contains(one.key) || (word != health.end() && word->second.RunnerDead())) &&
+					StoryWord(one.key, actor.get()) != StoryLives::Word::kKills) {
+					continue;
+				}
+				// ... and one our world's story killed is not raised for the runner's, nor does our save's body kill theirs.
+				const bool storys = actor->IsDead() && !one.placed && !one.key.IsSpawn() && !StoryLives::MayRise(QuestSync::StoryHolds(actor.get()));
 				const auto max = actor->GetActorValueMax(RE::ActorValue::kHealth);
 				if (!std::isfinite(max) || max <= 0.0f) {
 					continue;
@@ -4150,7 +4196,7 @@ namespace NpcSync
 					continue;
 				}
 				auto       step = standsUp ? CopyHealth::Step{ .what = CopyHealth::Do::kRevive, .share = copy.RunnersWord().value_or(1.0f) } :
-											 copy.Look(one.key, seen, ourHit, nextSeq, mayRise && (copy.SeenAlive() || !hostsSave), hostsSave, a_now, healthCounts);
+											 copy.Look(one.key, seen, ourHit, nextSeq, !storys && mayRise && (copy.SeenAlive() || !hostsSave), hostsSave && !storys, a_now, healthCounts);
 				switch (step.what) {
 				case CopyHealth::Do::kSend:
 					// What it took here, in points: its runner takes that off its own health (CopyHealth::PointsOf). A killing blow
@@ -4482,6 +4528,7 @@ namespace NpcSync
 			copyByActor.clear();
 			RemotePlayers::SetCopies(0);
 			othersCopyIds.Assign({});
+			storyCopyIds.Assign({});
 			placedCopyIds.Assign({});
 			othersCopyList.clear();
 		}
@@ -4541,6 +4588,7 @@ namespace NpcSync
 		answersOwed.answers.clear();
 		hitApplied.clear();
 		theDead.Clear();
+		storyLeft.Clear();
 		diedBefore.clear();
 		deathsSaid.clear();
 		std::scoped_lock r{ raiseLock };
@@ -4765,10 +4813,17 @@ namespace NpcSync
 			// script took its protection off there (kHitLifted), and refuses any other, as Skyrim alone would only knock it
 			// down. Refused, it is left as it is and the answer says it lives, so the hitter sends it no more (CopyHealth::OnScriptKill).
 			const bool               script = (hit.flags & Protocol::kHitScript) != 0;
-			const auto               scriptKill = script ? CopyHealth::OnScriptKill(actor->IsEssential(), (hit.flags & Protocol::kHitLifted) == Protocol::kHitLifted) : CopyHealth::ScriptKill::kKill;
+			// (But one a story holds that not everybody is on one side of is each world's own: theirs is dead there already.)
+			const auto               storyKill = script && !hit.key.IsSpawn() ? StoryLives::OnScriptKill(QuestSync::StoryHolds(actor.get()), EssentialNow(actor.get())) : StoryLives::Word::kKills;
+			if (storyKill == StoryLives::Word::kWaits) {
+				answersOwed.answers.push_back(answer);  // not said yet how the players stand: as not loaded here, so it is sent again
+				continue;
+			}
+			const auto               scriptKill = storyKill == StoryLives::Word::kLeaves ? CopyHealth::ScriptKill::kRefuse : script ? CopyHealth::OnScriptKill(actor->IsEssential(), (hit.flags & Protocol::kHitLifted) == Protocol::kHitLifted) : CopyHealth::ScriptKill::kKill;
 			if (script && scriptKill == CopyHealth::ScriptKill::kRefuse) {
 				if (scriptKillsRefused.fetch_add(1) < 20) {
-					logs::info("NPCs: player {}'s script kill of {:08X} refused: it is essential here, and no script there is known to have taken its protection off", a_msg.hitter, hit.key.id);
+					logs::info("NPCs: player {}'s script kill of {:08X} refused: it is essential here, and {}", a_msg.hitter, hit.key.id,
+						storyKill == StoryLives::Word::kLeaves ? "a story of two sides holds it, which not everybody is on one side of" : "no script there is known to have taken its protection off");
 				}
 				answer.verdict = Protocol::HitVerdict::kApplied;
 				answer.share = CopyHealth::LivingShare(CopyHealth::ShareOf(HealthOf(actor.get()), max));
@@ -4893,6 +4948,7 @@ namespace NpcSync
 			sessionDead.erase(npc.key);
 			ourDeaths.erase(npc.key);
 			if (!npc.key.IsSpawn()) {
+				storyLeft.Forget(npc.key.id);
 				SharedRolls::Lives(npc.key.id);
 			}
 		}
@@ -4958,6 +5014,7 @@ namespace NpcSync
 				continue;
 			}
 			++counts.nextLives;
+			storyLeft.Forget(one.ref);
 			// What was heard of the dead one: its runner's death would kill the living one here as its copy.
 			if (const auto it = health.find(key); it != health.end() && it->second.RunnerDead()) {
 				health.erase(it);
@@ -5365,6 +5422,7 @@ namespace NpcSync
 		copyByActor.clear();
 		RemotePlayers::SetCopies(0);
 		othersCopyIds.Assign({});
+		storyCopyIds.Assign({});
 		placedCopyIds.Assign({});
 		othersCopyList.clear();
 		madeEnding.clear();
@@ -5704,6 +5762,7 @@ namespace NpcSync
 			} else {
 				out += " sessionDead=0";
 			}
+			out += storyLeft.Has(key.id) && !key.IsSpawn() ? " storyLeft=1" : " storyLeft=0";
 			if (only && actor) {
 				// One NPC asked for: its base confidence and aggression too (the rig sets them for a fight and puts them back).
 				if (const auto values = actor->AsActorValueOwner()) {

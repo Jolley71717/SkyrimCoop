@@ -49,7 +49,7 @@ The numbers taken by the features of 0.4.0, in one place, so that no two take th
 | 232 to 235 | Dropped items whole across saves | `kDropBook`, `kDropsSaved`, `kDropsLent`, `kDropYours` |
 | 236 | The password, proved | `kChallenge` (the rounds, a salt and a nonce; the answer is in the hello, said again); 237 to 239 kept for joining |
 | 240 to 249 | free | |
-| 250 to 253 | One side for the group (protocol 51) | `kSideRows`, `kOwnSides`, `kSides`, `kSideAsk`; 254 kept for it |
+| 250 to 253 | One side for the group (protocol 51) | `kSideRows`, `kOwnSides`, `kSides` (each story's side, whether this player stands apart in it, and whether anybody does or did), `kSideAsk`; 254 kept for it |
 | 255 | free | |
 
 Every new type is either the session's or the world's: a player in their own opening hears only the session's. `common/ApartRules.h` lists those, and `tests/ApartTests.cpp` holds the same list; a type on neither is the world's.

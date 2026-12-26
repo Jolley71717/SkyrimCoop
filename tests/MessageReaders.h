@@ -317,7 +317,9 @@ namespace MessageReaders
 				static_cast<void>(watch.Step([](std::uint32_t, std::uint16_t) { return false; }, now));
 				auto sides = *msg;
 				sides.turn = 1;  // the answer to that word
-				static_cast<void>(watch.Heard(sides));
+				static_cast<void>(watch.Heard(sides, now));
+				static_cast<void>(watch.Settles(1, now));
+				static_cast<void>(watch.WhoseIs(2));
 				static_cast<void>(watch.ApartQuests());
 				static_cast<void>(watch.Brings(1));
 				static_cast<void>(watch.Asks(2, 10));

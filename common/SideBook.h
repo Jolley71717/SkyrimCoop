@@ -85,6 +85,10 @@ namespace SideRules
 				marks.insert(marks.end(), a_rows.marks.begin(), a_rows.marks.end());
 			}
 			groups.assign(Stories(marks), {});
+			if (a_rows.first && a_rows.marks.empty()) {
+				split.clear();  // the rule is off
+			}
+			split.resize((std::max)(split.size(), groups.size()));
 			quests.clear();
 			for (const auto& m : marks) {
 				quests[m.questId].insert(m.story);
@@ -130,7 +134,8 @@ namespace SideRules
 			player.said = true;
 			player.current = !a_oldWorld;
 			player.stories.resize(groups.size());
-			bool changed = false;
+			bool       changed = false;
+			const auto splitBefore = split;
 			for (std::size_t story = 0; story < groups.size(); ++story) {
 				const auto it = std::ranges::find(a_said.sides, static_cast<std::uint8_t>(story), &Protocol::OwnSide::story);
 				const auto side = it == a_said.sides.end() ? static_cast<std::uint8_t>(Side::kNoSide) : it->side;
@@ -162,7 +167,7 @@ namespace SideRules
 				changed = true;  // those who spoke before it wait for their answer
 			}
 			StandAll();
-			return changed;
+			return changed || (hostSaid && split != splitBefore);  // the first apart in a story: its leaders are each world's own now
 		}
 
 		// A stage a player reports: whether it makes the oath or the change of sides their game said just before, and the group's
@@ -257,8 +262,8 @@ namespace SideRules
 				if (Unsettled(at, groups[story])) {
 					return std::nullopt;
 				}
-				if (groups[story].side != Side::kNoSide || !at.with) {
-					out.sides.push_back({ static_cast<std::uint8_t>(story), groups[story].side, !at.with, groups[story].by });
+				if (groups[story].side != Side::kNoSide || !at.with || split[story]) {
+					out.sides.push_back({ static_cast<std::uint8_t>(story), groups[story].side, !at.with, groups[story].by, split[story] });
 				}
 			}
 			return out;
@@ -356,12 +361,18 @@ namespace SideRules
 					// one who was with the group on the side it left (or is on its way, Say) is with it still: their game makes the change next
 					at.with = at.own == Side::kNoSide || at.own == Side::kBothSides || group.side == Side::kBothSides || at.own == group.side ||
 					          (group.side != Side::kNoSide && at.with);
+					if (hostSaid && !at.with && !Unsettled(at, group)) {
+						split[story] = true;
+					}
 				}
 			}
 		}
 
 		std::vector<SideMark>                                        marks;
 		std::vector<Group>                                           groups;
+		// Somebody stood apart in the story. It stays so when they have left or are on the group's side: what the one side's end
+		// killed in one world would else die in the others from then on (src/game/StoryLives.h).
+		std::vector<bool>                                            split;
 		std::unordered_map<std::uint32_t, std::set<std::uint8_t>>    quests;   // the stories each is of
 		std::map<std::uint32_t, Player>                              players;
 		std::set<std::pair<std::size_t, std::uint32_t>>              asked;    // story, player

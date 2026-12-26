@@ -2103,8 +2103,8 @@ int main(int argc, char* argv[])
 						if (const auto msg = Protocol::DecodeSides(data)) {
 							std::cout << std::format("heard sides, {} of them, answer to word {}", msg->sides.size(), msg->turn) << std::endl;
 							for (const auto& one : msg->sides) {
-								std::cout << std::format("heard story {} side {} {} by player {}", one.story, one.side == Protocol::kSideA ? "a" : one.side == Protocol::kSideB ? "b" : one.side == Protocol::kBothSides ? "both" : "none",
-												 one.apart ? "apart" : "with", one.by)
+								std::cout << std::format("heard story {} side {} {} by player {}{}", one.story, one.side == Protocol::kSideA ? "a" : one.side == Protocol::kSideB ? "b" : one.side == Protocol::kBothSides ? "both" : "none",
+												 one.apart ? "apart" : "with", one.by, one.split ? ", somebody apart" : "")
 										  << std::endl;
 							}
 						}

@@ -2,11 +2,13 @@
 
 #include "SideBook.h"
 #include "game/QuestRules.h"
+#include "game/StoryLives.h"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <set>
 #include <string_view>
@@ -36,8 +38,9 @@ namespace SideRules
 
 	// Read from the quests' own scripts. CW01A and CW01B are the oaths: stage 200 of one fails the other at 999 (each through
 	// CW's PlayerTookOath). In CW02A and CW02B the Jagged Crown is found at 180 and can be brought to the other side at 220.
-	// DLC1VQ02 parts at Harkon's offer: 40 (his blood taken there) or 180 (asked for later) and 30 (refused); its 15 is the
-	// offer. Stage 20 of DLC2MH01 and 35 of DLC2MH02 each set the other quest's 205, which stops it.
+	// DLC1VQ02 parts at Harkon's offer (its 15): 40 (his blood taken) or 30 (refused), one script's two ways out. 180 is the end of
+	// the lesson he gives after 40 (DLC1VampireTutorial, which only 40 begins, sets it), and 30 ends the quest itself, so no
+	// world of the game's own has 30 and 180. Stage 20 of DLC2MH01 and 35 of DLC2MH02 each set the other quest's 205, which stops it.
 	inline constexpr auto NAMED_MARKS = std::to_array<NamedMark>({
 		{ kCivilWar, SideMark::kNotice, 160, "CW01A" },
 		{ kCivilWar, SideMark::kNotice, 160, "CW01B" },
@@ -109,6 +112,9 @@ namespace SideRules
 	{
 	public:
 		static constexpr auto SAY_AGAIN = std::chrono::seconds{ 10 };
+		// How long the group's side must stand before our player's oath to it is made here. In a tie with the host's own player a
+		// friend's oath is the group's for a moment: until the host's game heard it, and its own word came back.
+		static constexpr auto SETTLE = std::chrono::seconds{ 2 };
 
 		// The session's stories (kSideRows; the host's own). A set begun again: everything is asked anew.
 		void Rows(const Protocol::SideRows& a_rows)
@@ -119,6 +125,7 @@ namespace SideRules
 				kept = ApartQuests();
 				marks.clear();
 				group.clear();
+				since.clear();
 			}
 			if (marks.size() + a_rows.marks.size() <= Protocol::MAX_SESSION_SIDE_MARKS) {
 				marks.insert(marks.end(), a_rows.marks.begin(), a_rows.marks.end());
@@ -197,7 +204,7 @@ namespace SideRules
 			std::vector<Protocol::GroupSide> sworn;   // our world has come to the side the group has: a joiner's oath, made here
 		};
 
-		News Heard(const Protocol::Sides& a_sides)
+		News Heard(const Protocol::Sides& a_sides, std::chrono::steady_clock::time_point a_now)
 		{
 			News news;
 			if (a_sides.turn != turn || base) {
@@ -214,6 +221,9 @@ namespace SideRules
 					std::erase_if(told, [&](const auto& a_told) { return a_told.first == now.story; });  // apart again is news again
 				} else if (now.side == Side::kNoSide && told.insert({ now.story, now.side }).second) {
 					news.alone.push_back(now);
+				}
+				if (now.side != was || !since.contains(now.story)) {
+					since[now.story] = a_now;
 				}
 				if (!OneOfTwo(now.side) || now.story >= own.size()) {
 					continue;
@@ -259,6 +269,16 @@ namespace SideRules
 			}
 			return out;
 		}
+		// Whose the quest's story is, for the leaders it holds (StoryLives.h).
+		[[nodiscard]] StoryLives::Whose WhoseIs(std::uint32_t a_quest) const
+		{
+			if (kept.contains(a_quest) || std::ranges::any_of(group, [&](const Protocol::GroupSide& a_g) {
+					return (a_g.split || a_g.apart) && std::ranges::any_of(marks, [&](const SideMark& a_m) { return a_m.story == a_g.story && a_m.questId == a_quest; });
+				})) {
+				return StoryLives::Whose::kWorlds;
+			}
+			return Waits(a_quest) ? StoryLives::Whose::kUnknown : StoryLives::Whose::kSession;
+		}
 		[[nodiscard]] bool AnyApart() const { return !Waits() && std::ranges::any_of(group, &Protocol::GroupSide::apart); }
 
 		// Our player is on no side of a story the group chose in, and this quest holds the oath: it is taken here at its own
@@ -268,6 +288,18 @@ namespace SideRules
 			return std::ranges::any_of(marks, [&](const SideMark& a_m) {
 				return a_m.questId == a_quest && (a_m.kind == SideMark::kBringA || a_m.kind == SideMark::kBringB) && own[a_m.story] == Side::kNoSide &&
 				       OneOfTwo(SideOf(a_m.story));
+			});
+		}
+		// ... but not before the group's side has stood a moment (SETTLE): until then everything of that story waits, as the oath's
+		// own next quests come right behind it.
+		[[nodiscard]] bool Settles(std::uint32_t a_quest, std::chrono::steady_clock::time_point a_now) const
+		{
+			return std::ranges::any_of(marks, [&](const SideMark& a_m) {
+				if (a_m.questId != a_quest || own[a_m.story] != Side::kNoSide || !OneOfTwo(SideOf(a_m.story))) {
+					return false;
+				}
+				const auto it = since.find(a_m.story);
+				return it == since.end() || a_now - it->second < SETTLE;
 			});
 		}
 		// ... and what of that quest was before the oath is passed over (a_stage), as our player never walked it.
@@ -342,6 +374,7 @@ namespace SideRules
 		std::vector<SideMark>                          marks;
 		std::vector<std::uint8_t>                      own;
 		std::vector<Protocol::GroupSide>               group;  // as last heard
+		std::map<std::uint8_t, std::chrono::steady_clock::time_point> since;  // when the group's side in a story came to be what it is
 		std::vector<std::uint8_t>                      before;  // our own as the last answer came
 		std::vector<SideMark>                          proof;
 		std::set<std::uint8_t>                         comes;   // stories our player was told of, their own part in it to come

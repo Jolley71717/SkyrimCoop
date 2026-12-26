@@ -1462,13 +1462,14 @@ namespace Protocol
 		bool operator==(const OwnSides&) const = default;
 	};
 
-	// The group's sides, to each game its own copy (kSides): every story the group has a side in, or this player stands apart in.
+	// The group's sides, to each game its own copy (kSides): every story the group has a side in, or anybody stands apart in.
 	struct GroupSide
 	{
 		std::uint8_t  story = 0;
 		std::uint8_t  side = kNoSide;  // the group's
 		bool          apart = false;   // this player's game keeps the story to itself
 		std::uint32_t by = 0;          // the player who chose it in this session; 0: it was so in the host's world
+		bool          split = false;   // somebody, this player or another, stands apart in it, or did in this session
 		bool operator==(const GroupSide&) const = default;
 	};
 	struct Sides
@@ -4956,7 +4957,7 @@ namespace Protocol
 			const auto& s = a_msg.sides[i];
 			w.U8(s.story);
 			w.U8(s.side);
-			w.U8(s.apart ? 1 : 0);
+			w.U8(static_cast<std::uint8_t>((s.apart ? 1 : 0) | (s.split ? 2 : 0)));
 			w.U32(s.by);
 		}
 		return w.Data();
@@ -4979,12 +4980,13 @@ namespace Protocol
 			GroupSide s;
 			s.story = r.U8();
 			s.side = r.U8();
-			const auto apart = r.U8();
+			const auto stands = r.U8();
 			s.by = r.U32();
-			if (s.story >= MAX_SIDE_STORIES || s.side > kBothSides || apart > 1 || (!msg.sides.empty() && s.story <= msg.sides.back().story)) {
+			if (s.story >= MAX_SIDE_STORIES || s.side > kBothSides || stands > 3 || (!msg.sides.empty() && s.story <= msg.sides.back().story)) {
 				return std::nullopt;
 			}
-			s.apart = apart != 0;
+			s.apart = (stands & 1) != 0;
+			s.split = (stands & 2) != 0;
 			msg.sides.push_back(s);
 		}
 		if (!r.AtEnd()) {

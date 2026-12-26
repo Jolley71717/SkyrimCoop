@@ -3,6 +3,7 @@
 #include "Protocol.h"
 #include "game/GiftRules.h"
 #include "game/RewardRules.h"
+#include "game/StoryLives.h"
 
 #include <cstdint>
 #include <functional>
@@ -70,6 +71,11 @@ namespace QuestSync
 	void HeardSideRows(const Protocol::SideRows& a_rows);
 	void HeardSides(const Protocol::Sides& a_sides);
 	void HeardSideAsk(const Protocol::SideAsk& a_ask);
+	// Whose a leader of such a story is: an NPC that an alias of one of its quests holds here, or that the record of one of them
+	// names. kSession for every other NPC. From the tick only.
+	[[nodiscard]] StoryLives::Whose StoryHolds(RE::Actor* a_actor);
+	// Whether there is a story whose leaders are each world's own now: else nobody needs to ask of every NPC.
+	[[nodiscard]] bool AnyStoryApart();
 
 	// The host's game: a friend's started a quest, or stopped one it asked for (kFriendRun). A friend's: what became of its
 	// ask (docs/DESIGN.md, "Quests", "Runs and aliases").

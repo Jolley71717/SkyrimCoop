@@ -7,6 +7,7 @@
 #include "game/QuestRules.h"
 #include "game/SideRows.h"
 #include "game/SideScripts.h"
+#include "game/StoryLives.h"
 
 #include <algorithm>
 #include <chrono>
@@ -100,7 +101,7 @@ namespace
 		void Tell(std::uint32_t a_player)
 		{
 			if (const auto word = book.For(a_player)) {
-				last[a_player] = games.at(a_player).watch.Heard(*word);
+				last[a_player] = games.at(a_player).watch.Heard(*word, games.at(a_player).now);
 			}
 		}
 		void Join(std::uint32_t a_player, std::set<std::pair<std::uint32_t, std::uint16_t>> a_done = {})
@@ -206,8 +207,11 @@ TEST("sides: the messages go over the wire whole, and nothing out of bounds is r
 	CHECK(Protocol::DecodeOwnSides(Protocol::Encode(own)) == own);
 	CHECK(!Protocol::DecodeOwnSides(Protocol::Encode(OwnSides{ 7, true, { { 2, LEGION }, { 0, LEGION } } })));
 	CHECK(!Protocol::DecodeOwnSides(Protocol::Encode(OwnSides{ 7, true, { { 0, 4 } } })));
-	const Sides group{ 7, { { 0, STORM, true, 2 }, { 1, NONE, true, 0 } } };
+	const Sides group{ 7, { { 0, STORM, true, 2, true }, { 1, NONE, true, 0 }, { 2, LEGION, false, 0, true }, { 3, LEGION, false, 1 } } };
 	CHECK(Protocol::DecodeSides(Protocol::Encode(group)) == group);
+	auto flags = Protocol::Encode(Sides{ 7, { { 0, LEGION, false, 0 } } });
+	flags[flags.size() - 5] = 4;  // apart, split, and nothing else
+	CHECK(!Protocol::DecodeSides(flags));
 	CHECK(!Protocol::DecodeSides(Protocol::Encode(Sides{ 7, { { 0, 4, false, 0 } } })));
 	const Protocol::SideAsk ask{ 2, 0, true };
 	CHECK(Protocol::DecodeSideAsk(Protocol::Encode(ask)) == ask);
@@ -300,7 +304,7 @@ TEST("sides: between an oath and the server's answer a game makes nothing of the
 	CHECK(!said->base);
 	CHECK(game.watch.Waits(WAR));
 	CHECK(!game.watch.Waits(OTHER));
-	(void)game.watch.Heard(*old);
+	(void)game.watch.Heard(*old, game.now);
 	CHECK(game.watch.Waits(WAR));
 	CHECK(!game.Step());
 	game.now += SideWatch::SAY_AGAIN;  // the word was lost past the budget
@@ -314,7 +318,7 @@ TEST("sides: between an oath and the server's answer a game makes nothing of the
 	REQUIRE(game.watch.Proof().size() == 1);
 	CHECK((game.watch.Proof()[0] == SideMark{ 0, SideMark::kCommitB, 200, STORM_OATH }));
 	CHECK(s.book.Commit(2, STORM_OATH, 200, false));
-	(void)game.watch.Heard(*s.book.For(2));
+	(void)game.watch.Heard(*s.book.For(2), game.now);
 	CHECK(!game.watch.Waits(WAR));
 	CHECK(s.book.Of(0).side == STORM);
 }
@@ -589,7 +593,7 @@ TEST("sides: a side counts once its stage is there, and one that never comes kee
 	(void)book.Say(2, Own(3, false, LEGION), false);
 	const auto told = book.For(2);
 	REQUIRE(told);
-	CHECK((*told == Sides{ 3, { { 0, NONE, true, 0 } } }));
+	CHECK((*told == Sides{ 3, { { 0, NONE, true, 0, true } } }));
 	CHECK(book.Commit(2, LEGION_OATH, 200, false));  // late, and good all the same
 	CHECK(book.Of(0).side == LEGION);
 	// a change the same way
@@ -614,7 +618,7 @@ TEST("sides: a friend changes the group's side once in a story, until the host's
 	(void)change(2, 3, LEGION);
 	CHECK(book.Of(0).side == STORM);
 	CHECK(book.Judge(2, WAR) == SideBook::Word::kRefused);  // that one is their own, and they are told
-	CHECK((book.For(2) == Sides{ 3, { { 0, STORM, true, 2 } } }));
+	CHECK((book.For(2) == Sides{ 3, { { 0, STORM, true, 2, true } } }));
 	CHECK(change(1, 2, STORM) == false);  // the host's game makes the group's change
 	CHECK(change(1, 3, LEGION));
 	CHECK(change(1, 4, STORM));
@@ -710,6 +714,116 @@ TEST("sides: the game's own stories, against the audit of its quests")
 	CHECK(SideRules::MarksOf({ { "CW01A", LEGION_OATH }, { "CW", WAR } }).empty());
 }
 
+TEST("sides: once somebody stands apart in a story everyone is told, and its leaders stay each world's own")
+{
+	using StoryLives::Whose;
+	Session s;
+	s.Join(1, { { LEGION_OATH, 200 } });
+	s.Join(2, { { LEGION_OATH, 200 } });
+	CHECK(s.games.at(1).watch.WhoseIs(WAR) == Whose::kSession);
+	s.Join(3, { { STORM_OATH, 200 } });
+	for (const std::uint32_t id : { 1, 2, 3 }) {
+		CHECK(s.games.at(id).watch.WhoseIs(WAR) == Whose::kWorlds);  // the host's, a friend's with the group, and theirs
+		CHECK(s.games.at(id).watch.WhoseIs(OTHER) == Whose::kSession);
+	}
+	CHECK(!s.Apart(1) && !s.Apart(2));
+	s.book.Left(3);
+	s.games.erase(3);
+	s.Join(4);
+	CHECK(s.games.at(4).watch.WhoseIs(WAR) == Whose::kWorlds);
+	s.HostLoads({ { LEGION_OATH, 200 } });
+	CHECK(s.games.at(2).watch.WhoseIs(WAR) == Whose::kWorlds);
+	// before the answer to our own word nobody knows
+	World alone;
+	alone.watch.Rows({ true, War() });
+	CHECK(alone.watch.WhoseIs(WAR) == Whose::kUnknown);
+	CHECK(alone.watch.WhoseIs(OTHER) == Whose::kSession);
+	// the switch turned off is the end of it
+	s.book.Rows({ true, {} });
+	s.book.Rows({ true, War() });
+	(void)s.book.Say(1, Own(9, true, LEGION), true);
+	REQUIRE(s.book.For(1));
+	CHECK(!s.book.For(1)->sides.at(0).split);
+}
+
+TEST("sides: the session's word kills no leader our world still needs, and every other as ever")
+{
+	using StoryLives::Whose;
+	using StoryLives::Word;
+	constexpr std::uint32_t TULLIUS = 0x198BA, BASE = 0x1327E, HERALD = 0x500;
+	StoryLives::Named       named;
+	named.Add(BASE, WAR);  // the unique actor an alias is of
+	named.Add(HERALD, OTHER);
+	named.Add(0, WAR);
+	CHECK(named.Size() == 2);
+	const auto whose = [](std::uint32_t a_quest) { return a_quest == WAR ? Whose::kWorlds : Whose::kUnknown; };
+	CHECK(named.WhoseIs(TULLIUS, BASE, whose) == Whose::kWorlds);
+	CHECK(named.WhoseIs(HERALD, 0x501, whose) == Whose::kUnknown);
+	CHECK(named.WhoseIs(0x777, 0x778, whose) == Whose::kSession);
+	named.Add(HERALD, WAR);
+	CHECK(named.WhoseIs(HERALD, 0, whose) == Whose::kWorlds);
+
+	StoryLives::Left left;
+	CHECK(left.Judge(1, Whose::kSession, true) == Word::kKills);
+	CHECK(left.Judge(1, Whose::kWorlds, false) == Word::kKills);
+	CHECK(left.Judge(TULLIUS, Whose::kUnknown, true) == Word::kWaits);
+	CHECK(!left.Has(TULLIUS));
+	CHECK(left.Judge(TULLIUS, Whose::kWorlds, true) == Word::kLeaves);
+	CHECK(left.Has(TULLIUS));
+	CHECK(left.Judge(TULLIUS, Whose::kWorlds, false) == Word::kLeaves);  // our story takes the protection off: ours to kill
+	CHECK(left.Judge(TULLIUS, Whose::kSession, true) == Word::kLeaves);
+	left.Forget(TULLIUS);
+	CHECK(left.Judge(TULLIUS, Whose::kSession, true) == Word::kKills);
+
+	CHECK(StoryLives::OnScriptKill(Whose::kWorlds, true) == Word::kLeaves);
+	CHECK(StoryLives::OnScriptKill(Whose::kUnknown, true) == Word::kWaits);
+	CHECK(StoryLives::OnScriptKill(Whose::kSession, true) == Word::kKills);
+	CHECK(StoryLives::OnScriptKill(Whose::kWorlds, false) == Word::kKills);
+	CHECK(StoryLives::DiesInOurs(true, false, false));
+	CHECK(!StoryLives::DiesInOurs(true, true, false));
+	CHECK(!StoryLives::DiesInOurs(true, false, true));
+	CHECK(!StoryLives::DiesInOurs(false, false, false));
+	CHECK(StoryLives::MayRise(Whose::kSession) && !StoryLives::MayRise(Whose::kWorlds) && !StoryLives::MayRise(Whose::kUnknown));
+}
+
+TEST("sides: the group's oath is made only once its side has stood a moment, so a tie swears in nobody")
+{
+	Session s;
+	s.Join(1);
+	s.Join(2);
+	s.Join(3);
+	auto& third = s.games.at(3);
+	s.games.at(1).done.insert({ STORM_OATH, 200 });  // the host's own, not said yet
+	s.Do(2, LEGION_OATH, 200);
+	CHECK(third.watch.Brings(LEGION_OATH));
+	CHECK(third.watch.Settles(LEGION_OATH, third.now));
+	CHECK(third.watch.Settles(LEGION_CROWN, third.now));  // all of the story: its next quests come behind the oath
+	CHECK(!third.watch.Settles(OTHER, third.now));
+	third.now += 1500ms;
+	CHECK(third.watch.Settles(LEGION_OATH, third.now));
+	// the host's world is the session's: its side it is now, and that has to stand as long
+	s.HostLoads({ { STORM_OATH, 200 } });
+	REQUIRE(s.book.Of(0).side == STORM);
+	CHECK(third.watch.Brings(STORM_OATH));
+	third.now += 1s;
+	CHECK(third.watch.Settles(STORM_OATH, third.now));
+	s.Tell(3);  // the same word again
+	third.now += 1s;
+	CHECK(!third.watch.Settles(STORM_OATH, third.now));
+	CHECK(third.watch.Oath(STORM_OATH, 200));
+	third.done.insert({ STORM_OATH, 200 });
+	s.Pass(3);
+	CHECK(!third.watch.Settles(STORM_CROWN, third.now));
+}
+
+TEST("sides: a quest the game may start again stands for no side")
+{
+	CHECK(SideScripts::ForGood(QuestRules::FLAG_RUN_ONCE));
+	CHECK(SideScripts::ForGood(QuestRules::FLAG_STARTS_WITH_GAME));
+	CHECK(!SideScripts::ForGood(0));
+	CHECK(!SideScripts::ForGood(QuestRules::FLAG_REPEATS_STAGES));
+}
+
 TEST("sides: two quests of a mod that shut each other are read from their scripts")
 {
 	using PexRead::Instruction;
@@ -778,7 +892,7 @@ TEST("sides: over the server the group's side is the first oath's, the other's w
 		toCat = SidesTo(f, 3);  // that of player 2's oath came first
 		REQUIRE(toCat);
 	}
-	CHECK((*toCat == Sides{ 2, { { 0, LEGION, true, 2 } } }));
+	CHECK((*toCat == Sides{ 2, { { 0, LEGION, true, 2, true } } }));
 	const auto answer = f.fake->WaitFor(3, Type(MT::kQuestAnswer));
 	REQUIRE(answer);
 	const auto refused = Protocol::DecodeQuestBatch(*answer);
@@ -810,7 +924,7 @@ TEST("sides: over the server the group's side is the first oath's, the other's w
 	f.fake->Deliver(1, Protocol::Encode(Own(2, true, NONE)));
 	const auto anew = SidesTo(f, 1);
 	REQUIRE(anew);
-	CHECK((*anew == Sides{ 2, {} }));
+	CHECK((*anew == Sides{ 2, { { 0, NONE, false, 0, true } } }));  // with it again, and the story's leaders stay each world's own
 }
 
 namespace
@@ -882,7 +996,7 @@ TEST("sides: over the server an oath from before the host's older save swears no
 	f.fake->Deliver(2, Protocol::Encode(Own(3, true, LEGION)));
 	const auto told = SidesTo(f, 2);
 	REQUIRE(told);
-	CHECK((*told == Sides{ 3, { { 0, NONE, true, 0 } } }));
+	CHECK((*told == Sides{ 3, { { 0, NONE, true, 0, true } } }));
 	f.fake->Deliver(2, Stage(LEGION_OATH, 200));
 	CHECK(OathsTo(f, 1).empty());
 	// the host takes the same side: together again
@@ -890,7 +1004,7 @@ TEST("sides: over the server an oath from before the host's older save swears no
 	f.fake->Deliver(1, Stage(LEGION_OATH, 200));
 	const auto again = SidesTo(f, 2);
 	REQUIRE(again);
-	CHECK((*again == Sides{ 3, { { 0, LEGION, false, 1 } } }));
+	CHECK((*again == Sides{ 3, { { 0, LEGION, false, 1, true } } }));
 }
 
 TEST("sides: over the server a side said with no stage of it moves nobody, and a friend changes the group's once")

@@ -1,7 +1,8 @@
 # One side for the group (docs/DESIGN.md), in the civil war. First a bot is the host: our player, on no side, joins a group that
 # is the Legion's and takes its oath, and the Stormcloaks' is closed to them; then a group that is the Stormcloaks', where the
 # story is our player's own, until that group is the Legion's too. Then our game is the host: a friend's oath to the other side
-# is not the session's, one who has the crown is announced, and the host's switch turns it all off. About four minutes.
+# is not the session's, one who has the crown is announced, the Legion's general whom that friend's game says dead lives on in
+# ours, and the host's switch turns it all off. About five and a half minutes.
 #   tools\fastlane\fastlane.ps1 oneside -GoTo 'coc RiverwoodSleepingGiantInn'
 # From the main menu: that is a world in which nobody has sworn to anyone, and the opening does not run. Do not save. The second
 # half hosts for this PC alone (UDP 7780), as askjoin does. The switch is changed by the dev channel, not in the menu's file.
@@ -86,7 +87,7 @@ expect reply '^hosting '
 wait 4
 dev session ask off
 wait until game 'one side for the group is on: [3-9]' 20
-bot other --server 127.0.0.1:7780 --identity B051 --live 1 --seconds 90
+bot other --server 127.0.0.1:7780 --identity B051 --live 1 --seconds 240
 wait until bot:other 'heard [0-9]+ mark.s. of stories' 15
 tell bot:other side 0 b was
 wait until bot:other 'heard story 0 side a apart' 15
@@ -94,7 +95,7 @@ tell bot:other queststage E2D29 200
 wait until bot:other 'our word on quest 000E2D29 stage 200 is refused' 10
 dev quest 000E2D29
 expect reply 'quest=CW01B .* failed=1 ' -- our game made nothing of it (engine state)
-bot mate --server 127.0.0.1:7780 --identity B052 --live 1 --seconds 80
+bot mate --server 127.0.0.1:7780 --identity B052 --live 1 --seconds 230
 wait until bot:mate 'heard [0-9]+ mark.s. of stories' 15
 tell bot:mate side 0 a was
 wait until bot:mate 'heard story 0 side a with' 15
@@ -120,6 +121,25 @@ wait 3
 dev quest 0002610B
 expect reply 'quest=CW02B .* enabled=0 ' -- the loser's next quest is not begun in our world (engine state)
 tell bot:late quit
+
+step leader
+need game
+expect bot:mate has 'heard story 0 side a with by player [0-9]+, somebody apart' -- the group's too know that a friend stands apart
+tell bot:other claim 000198BA -- General Tullius, whom that friend's own war has killed: their game runs him, ours is in Riverwood
+wait until bot:other 'owner 000198BA player [0-9]+ .ours.' 20
+tell bot:other died 000198BA
+wait until bot:mate 'npc 000198BA died killer [0-9]+' 10 -- so he is dead in the session
+dev console coc SolitudeCastleDour -- set-up
+wait 6
+expect engine 14 3d == 1 60
+dev console 000198BA.moveto player -- set-up: wherever his day has him
+expect engine 000198BA 3d == 1 30
+wait until game 'NPCs: 000198BA is dead in the session and lives here: left alive' 30 -- our game knows it, and does not kill him
+wait 25 -- longer than its tries at one it kills go on
+dev npcs 000198BA
+expect reply ' dead=0 .*sessionDead=1 .*storyLeft=1.* essential=1 '
+expect engine 000198BA dead == 0 -- the Legion's war has its general (engine state)
+expect game none 'NPCs: 000198BA is dead in the session .*killed'
 
 step switch
 need game

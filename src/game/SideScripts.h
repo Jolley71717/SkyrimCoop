@@ -2,6 +2,7 @@
 
 #include "PexRead.h"
 #include "SideBook.h"
+#include "game/QuestRules.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -74,6 +75,10 @@ namespace SideScripts
 		std::uint16_t stage = 0;
 		std::uint32_t other = 0;
 	};
+
+	// Whether a quest with these flags of its record can stand for a side: one the game runs once, or that starts with the game. One
+	// it may start again (neither) chooses nothing for good.
+	[[nodiscard]] constexpr bool ForGood(std::uint16_t a_flags) { return !QuestRules::RunsAgain(a_flags); }
 
 	// The stories in them: each two quests that shut each other, numbered from a_first on, as marks. The one with the lower id
 	// is side A.
