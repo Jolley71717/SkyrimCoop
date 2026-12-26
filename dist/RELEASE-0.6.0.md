@@ -24,6 +24,7 @@ Fixed in 0.6.0:
 - **A friend's summoned creature** no longer stays behind in your world when you were far away as it ended and then come back.
 - **A crash as the game closes.** The game could still hold on to the face of somebody who had just moved. We saw that once in a test. Other causes of a crash at the end are under the known issues.
 - **Harkon not talking to you.** If you joined a group that was already on the vampires' side in Dawnguard, Harkon could refuse to talk to you, and your story stopped there. This fix hasn't been played with the real scenes in his castle yet. It doesn't mend a save where that already happened. For such a save, the console line `setstage DLC1VampireTutorial 100` may help, but we haven't tried it. Make a backup of the save first.
+- **City houses for characters who skipped Helgen.** If you used an alternate start mod and joined a friend whose main story was under way, the stewards of the cities might never have offered you a house. Now they do, within about a minute of being in your friend's game. We saw the offer begin in the game, but we haven't bought a house that way yet.
 
 Known issues:
 
