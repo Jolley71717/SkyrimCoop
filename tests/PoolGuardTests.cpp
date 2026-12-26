@@ -661,6 +661,98 @@ TEST("memory guard: what a block costs, for docs/DESIGN.md")
 	Test::Print("%s\n", said.c_str());
 }
 
+namespace
+{
+	// What a dump that Windows' writer had trouble with came to, for a machine nobody can sit at: each try, and which single
+	// kind of data that writer fails on there.
+	void SayEachKind(const std::filesystem::path& a_folder, EXCEPTION_POINTERS* a_info)
+	{
+		const auto library = LoadLibraryExW(L"dbghelp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+		const auto write = library ? reinterpret_cast<CrashDump::WriteFn>(reinterpret_cast<void*>(GetProcAddress(library, "MiniDumpWriteDump"))) : nullptr;
+		if (!write) {
+			Test::Print("  no dump writer\n");
+			return;
+		}
+		const auto file = a_folder / "one-kind.tmp";
+		const auto say = [&](const char* a_name, DWORD a_type, bool a_exception) {
+			const auto out = CreateFileW(file.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+			MINIDUMP_EXCEPTION_INFORMATION exception{ .ThreadId = GetCurrentThreadId(), .ExceptionPointers = a_info, .ClientPointers = FALSE };
+			bool                           raised = false;
+			const auto                     error = CrashDump::CallWriter(write, GetCurrentProcess(), out, a_type, a_exception ? &exception : nullptr, nullptr, raised);
+			CloseHandle(out);
+			Test::Print("  the process, %s (%#lx)%s: %s %#lx\n", a_name, a_type, a_exception ? "" : ", no exception named", error == 0 ? "written" : raised ? "faulted" : "error", error);
+		};
+		say("nothing more", MiniDumpNormal, false);
+		say("nothing more", MiniDumpNormal, true);
+		say("private memory", MiniDumpWithPrivateReadWriteMemory, true);
+		say("private memory, what can't be read left out", MiniDumpWithPrivateReadWriteMemory | MiniDumpIgnoreInaccessibleMemory, true);
+		say("data segments", MiniDumpWithDataSegs, true);
+		say("handles", MiniDumpWithHandleData, true);
+		say("thread info", MiniDumpWithThreadInfo, true);
+		say("unloaded modules", MiniDumpWithUnloadedModules, true);
+		say("the memory's map", MiniDumpWithFullMemoryInfo, true);
+		say("full memory", MiniDumpWithFullMemory, true);
+		DeleteFileW(file.c_str());
+	}
+
+	void SayTrouble(const CrashDump::Tries& a_tries, bool a_fine, const std::filesystem::path& a_folder, EXCEPTION_POINTERS* a_info)
+	{
+		if (a_fine) {
+			return;
+		}
+		CrashReport::Text<1600> text;
+		CrashDump::AppendTries(text, a_tries);
+		Test::Print("  tried: %s\n", text.View().data());
+		SayEachKind(a_folder, a_info);
+	}
+
+	// The memory must be in a dump: one of the stacks alone is right only where the disk has no room for more.
+	bool AsItShould(CrashDump::Done a_done, const CrashDump::Tries& a_tries)
+	{
+		return a_done == CrashDump::Done::kWhole || (a_done == CrashDump::Done::kSmall && !a_tries.Memory());
+	}
+
+	// Words the program's own file doesn't hold, made as the test runs: only its memory has them.
+	std::string OnlyInMemory()
+	{
+		std::string word = "ztnedl=nbec=mfb";
+		for (auto& c : word) {
+			c = static_cast<char>(c ^ 1);
+		}
+		return word + std::string(64, '#') + word;
+	}
+
+	std::string Read(const std::filesystem::path& a_file)
+	{
+		std::ifstream in{ a_file, std::ios::binary };
+		return { std::istreambuf_iterator<char>{ in }, {} };
+	}
+
+	// Windows' own writer, but for the kinds a test has it fail on.
+	std::atomic<DWORD> failsOn{ 0 };       // a type with any of these
+	std::atomic<DWORD> faultsStopped{ 0 };  // ... faults instead, with this thread stopped, as Windows' stops those of a process
+	BOOL WINAPI Failing(HANDLE a_process, DWORD a_id, HANDLE a_file, MINIDUMP_TYPE a_type, PMINIDUMP_EXCEPTION_INFORMATION a_exception,
+		PMINIDUMP_USER_STREAM_INFORMATION a_streams, PMINIDUMP_CALLBACK_INFORMATION a_callback)
+	{
+		if ((a_type & failsOn) != 0) {
+			DWORD wrote = 0;
+			WriteFile(a_file, "half", 4, &wrote, nullptr);
+			if (faultsStopped != 0) {
+				const auto thread = OpenThread(THREAD_SUSPEND_RESUME, FALSE, faultsStopped);
+				SuspendThread(thread);
+				CloseHandle(thread);
+				RaiseException(0xC0000005, 0, 0, nullptr);
+			}
+			SetLastError(0xC0000005);
+			return FALSE;
+		}
+		static const auto write = reinterpret_cast<CrashDump::WriteFn>(reinterpret_cast<void*>(GetProcAddress(LoadLibraryExW(L"dbghelp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32), "MiniDumpWriteDump")));
+		return write(a_process, a_id, a_file, a_type, a_exception, a_streams, a_callback);
+	}
+	constexpr DWORD ALL_MEMORY = MiniDumpWithPrivateReadWriteMemory | MiniDumpWithFullMemory;
+	DWORD WINAPI NoSnapshot(HANDLE, PSS_CAPTURE_FLAGS, DWORD, HPSS*) { return ERROR_NOT_ENOUGH_MEMORY; }
+}
+
 TEST("crash dump: it holds the memory, three are kept, a half-written one goes")
 {
 	namespace fs = std::filesystem;
@@ -673,28 +765,23 @@ TEST("crash dump: it holds the memory, three are kept, a half-written one goes")
 	}
 	static CrashDump::Writer writer;
 	REQUIRE(writer.Prepare(folder));
-	// A word made as the test runs, so the program's own file doesn't hold it: only its memory.
-	std::string word = "ztnedl=nbec=mfb";
-	for (auto& c : word) {
-		c = static_cast<char>(c ^ 1);
-	}
-	auto             kept = std::make_unique<std::string>(word + std::string(64, '#') + word);
+	auto             kept = std::make_unique<std::string>(OnlyInMemory());
 	CONTEXT          context{};
 	EXCEPTION_RECORD record{ .ExceptionCode = 0xC0000005, .ExceptionAddress = reinterpret_cast<void*>(&Caught) };
 	RtlCaptureContext(&context);
 	EXCEPTION_POINTERS    info{ &record, &context };
 	CrashReport::Text<96> name;
 	DWORD                 error = 0;
-	const auto            done = writer.Write(&info, name, error);
-	CHECK((done == CrashDump::Done::kWhole || done == CrashDump::Done::kSmall));
+	CrashDump::Tries      tries;
+	const auto            done = writer.Write(&info, name, error, tries);
+	SayTrouble(tries, tries.FirstWorked(), folder, &info);
+	CHECK(AsItShould(done, tries));
 	if (error != 0) {
 		Test::Fail(__FILE__, __LINE__, std::format("error {:#x}", error));
 	}
 	const auto file = folder / std::string{ name.View() };
 	REQUIRE(fs::exists(file));
-	std::ifstream     in{ file, std::ios::binary };
-	const std::string all{ std::istreambuf_iterator<char>{ in }, {} };
-	in.close();
+	const auto all = Read(file);
 	CHECK(all.starts_with("MDMP"));
 	CHECK((done != CrashDump::Done::kWhole || all.contains(*kept)));
 	std::size_t dumps = 0;
@@ -707,20 +794,20 @@ TEST("crash dump: it holds the memory, three are kept, a half-written one goes")
 
 	// One asked for while the game goes on; a crash that comes meanwhile gets its own, after it.
 	static std::atomic<int> told{ 0 };
-	REQUIRE(writer.Ask(0xE0534347, [](CrashDump::Done a_done, std::string_view, DWORD) { told = a_done == CrashDump::Done::kWhole || a_done == CrashDump::Done::kSmall ? 1 : 2; }));
-	const auto after = writer.Write(&info, name, error);
+	REQUIRE(writer.Ask(0xE0534347, [](CrashDump::Done a_done, std::string_view, DWORD, const CrashDump::Tries& a_tries) { told = AsItShould(a_done, a_tries) ? 1 : 2; }));
+	const auto after = writer.Write(&info, name, error, tries);
 	for (int i = 0; i < 500 && told == 0; ++i) {
 		Sleep(10);
 	}
 	CHECK(told == 1);
-	CHECK((after == CrashDump::Done::kWhole || after == CrashDump::Done::kSmall));
+	CHECK(AsItShould(after, tries));
 	CHECK(fs::exists(folder / std::string{ name.View() }));
 
 	// Whoever is told may wait for a lock the crashing thread holds: the crash does not wait for them.
 	static const auto go = CreateEventW(nullptr, TRUE, FALSE, nullptr);
 	static std::atomic<int> telling{ 0 };
 	Sleep(20);  // the last one's telling is over
-	REQUIRE(writer.Ask(0xE0534347, [](CrashDump::Done, std::string_view, DWORD) {
+	REQUIRE(writer.Ask(0xE0534347, [](CrashDump::Done, std::string_view, DWORD, const CrashDump::Tries&) {
 		telling = 1;
 		WaitForSingleObject(go, 20'000);
 		telling = 2;
@@ -728,10 +815,10 @@ TEST("crash dump: it holds the memory, three are kept, a half-written one goes")
 	for (int i = 0; i < 3000 && telling == 0; ++i) {
 		Sleep(10);
 	}
-	const auto meanwhile = writer.Write(&info, name, error);
+	const auto meanwhile = writer.Write(&info, name, error, tries);
 	CHECK(telling == 1);
-	CHECK((meanwhile == CrashDump::Done::kWhole || meanwhile == CrashDump::Done::kSmall));
-	CHECK(!writer.Ask(0xE0534347, [](CrashDump::Done, std::string_view, DWORD) {}));  // one at a time
+	CHECK(AsItShould(meanwhile, tries));
+	CHECK(!writer.Ask(0xE0534347, [](CrashDump::Done, std::string_view, DWORD, const CrashDump::Tries&) {}));  // one at a time
 	SetEvent(go);
 	for (int i = 0; i < 500 && telling == 1; ++i) {
 		Sleep(10);
@@ -745,10 +832,10 @@ TEST("crash dump: with no snapshot a game that goes on gets none and is told; a 
 	const auto folder = Test::TempPath("skyrimcoop-dump-none", "");
 	fs::remove_all(folder);
 	static CrashDump::Writer writer;
-	REQUIRE(writer.Prepare(folder, [](HANDLE, PSS_CAPTURE_FLAGS, DWORD, HPSS*) -> DWORD { return ERROR_NOT_ENOUGH_MEMORY; }));
+	REQUIRE(writer.Prepare(folder, &NoSnapshot));
 	static std::atomic<int>   told{ 0 };
 	static std::atomic<DWORD> why{ 0 };
-	REQUIRE(writer.Ask(0xE0534347, [](CrashDump::Done a_done, std::string_view, DWORD a_error) {
+	REQUIRE(writer.Ask(0xE0534347, [](CrashDump::Done a_done, std::string_view, DWORD a_error, const CrashDump::Tries&) {
 		why = a_error;
 		told = a_done == CrashDump::Done::kNot ? 1 : 2;
 	}));
@@ -765,11 +852,90 @@ TEST("crash dump: with no snapshot a game that goes on gets none and is told; a 
 	EXCEPTION_POINTERS    info{ &record, &context };
 	CrashReport::Text<96> name;
 	DWORD                 error = 0;
-	const auto            done = writer.Write(&info, name, error);
-	CHECK((done == CrashDump::Done::kWhole || done == CrashDump::Done::kSmall));
+	CrashDump::Tries      tries;
+	const auto            done = writer.Write(&info, name, error, tries);
+	SayTrouble(tries, tries.count == 1 && error == 0, folder, &info);  // the process itself at once, as there is no snapshot
+	CHECK(AsItShould(done, tries));
 	CHECK(error == 0);
 	CHECK(fs::exists(folder / std::string{ name.View() }));
 	fs::remove_all(folder);
+}
+
+TEST("crash dump: where Windows' writer fails on one kind of data the memory is written without it, and it is said")
+{
+	namespace fs = std::filesystem;
+	const auto folder = Test::TempPath("skyrimcoop-dump-fewer", "");
+	fs::remove_all(folder);
+	static CrashDump::Writer writer;
+	static CrashDump::Writer unsnapped;  // where the process itself is written
+	REQUIRE(writer.Prepare(folder, &PssCaptureSnapshot, &Failing));
+	REQUIRE(unsnapped.Prepare(folder, &NoSnapshot, &Failing));
+	const auto       kept = std::make_unique<std::string>(OnlyInMemory());
+	CONTEXT          context{};
+	EXCEPTION_RECORD record{ .ExceptionCode = 0xC0000005, .ExceptionAddress = reinterpret_cast<void*>(&Caught) };
+	RtlCaptureContext(&context);
+	EXCEPTION_POINTERS    info{ &record, &context };
+	CrashReport::Text<96> name;
+	DWORD                 error = 0;
+	CrashDump::Tries      tries;
+	if (fs::space(folder).available < CrashDump::LEAVE_FREE + (2ull << 30)) {
+		Test::Print("  the disk has no room for a dump with the memory in it: not judged\n");
+		Test::Checked();
+		return;
+	}
+	const auto files = [&] { return std::distance(fs::directory_iterator{ folder }, fs::directory_iterator{}); };
+
+	// The handles, on the snapshot, and on the process with the crashing thread stopped as the writer faults: it comes back.
+	for (const bool faults : { false, true }) {
+		failsOn = MiniDumpWithHandleData;
+		faultsStopped = faults ? GetCurrentThreadId() : 0;
+		const auto done = (faults ? unsnapped : writer).Write(&info, name, error, tries);
+		CHECK(done == CrashDump::Done::kWhole);
+		CHECK(error == 0);
+		REQUIRE(tries.count >= 2);
+		CHECK(tries.at[0].snapshot == !faults);
+		CHECK(tries.at[0].raised == faults);
+		CHECK(tries.at[0].error == 0xC0000005);
+		CHECK(tries.at[tries.count - 1].error == 0);
+		CHECK(tries.Memory());
+		REQUIRE(fs::exists(folder / std::string{ name.View() }));
+		CHECK(Read(folder / std::string{ name.View() }).contains(*kept));
+		CHECK(files() == 1);  // nothing half written
+		CrashReport::Text<1600> text;
+		CrashDump::AppendTries(text, tries);
+		CHECK(text.View().contains(faults ? "process, everything (0x21A25): faulted, 0xC0000005" : "snapshot, everything (0x21A25): error 0xC0000005"));
+		CHECK(text.View().contains("no handles (0x"));
+		CHECK(text.View().ends_with(" ms"));
+		fs::remove(folder / std::string{ name.View() });
+	}
+
+	// All the memory: the stacks, from the snapshot, stay though the process itself was tried for more after them.
+	faultsStopped = 0;
+	failsOn = ALL_MEMORY;
+	CHECK(writer.Write(&info, name, error, tries) == CrashDump::Done::kSmall);
+	CHECK(error == 0);
+	CHECK(tries.Memory());
+	CHECK(!tries.at[tries.count - 1].snapshot);
+	CHECK(Read(folder / std::string{ name.View() }).starts_with("MDMP"));
+	CHECK(files() == 1);
+	fs::remove(folder / std::string{ name.View() });
+
+	// Every kind but the plainest, which has no flag at all.
+	failsOn = 0xFFFFFFFF;
+	CHECK(unsnapped.Write(&info, name, error, tries) == CrashDump::Done::kSmall);
+	CHECK(tries.count == CrashDump::KINDS.size());
+	fs::remove(folder / std::string{ name.View() });
+	failsOn = 0;
+	fs::remove_all(folder);
+}
+
+TEST("crash dump: no try begins that could outlast a crash's wait")
+{
+	CHECK(CrashDump::MayTry(0, true));
+	CHECK(CrashDump::MayTry(CrashDump::MOST_WAIT / 3 - 1, true));
+	CHECK(!CrashDump::MayTry(CrashDump::MOST_WAIT / 3, true));
+	CHECK(CrashDump::MayTry(CrashDump::MOST_WAIT / 3, false));
+	CHECK(!CrashDump::MayTry(CrashDump::MOST_WAIT / 3 * 2, false));
 }
 
 TEST("crash dump: room is left on the disk")

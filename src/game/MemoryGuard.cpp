@@ -266,13 +266,18 @@ namespace MemoryGuard
 			RefWatch::AppendActionsOn(a_text, a_life, Now(), ActionLog::often, ActionLog::actions);
 		}
 
-		void DumpTold(CrashDump::Done a_done, std::string_view a_name, DWORD a_error)
+		void DumpTold(CrashDump::Done a_done, std::string_view a_name, DWORD a_error, const CrashDump::Tries& a_tries)
 		{
 			if (a_done == CrashDump::Done::kWhole || a_done == CrashDump::Done::kSmall) {
 				logs::info("Memory guard: the dump of the first finding is written: SkyrimCoop-dumps, {}{}", a_name,
-					a_done == CrashDump::Done::kSmall ? " (the stacks alone: too little room on the disk)" : "");
+					a_done != CrashDump::Done::kSmall ? "" : a_tries.Memory() ? " (the stacks alone: the memory could not be written)" : " (the stacks alone: too little room on the disk)");
 			} else {
 				logs::warn("Memory guard: no dump of the first finding: error {:#x}", a_error);
+			}
+			if (!a_tries.FirstWorked()) {
+				CrashReport::Text<1600> tries;
+				CrashDump::AppendTries(tries, a_tries);
+				logs::info("Memory guard: that dump was tried so: {}", tries.View());
 			}
 			Log::Flush();
 		}
@@ -788,7 +793,8 @@ namespace MemoryGuard
 
 		CrashReport::Text<96> name;
 		DWORD                 error = 0;
-		const auto            done = dump.Write(a_info, name, error);
+		CrashDump::Tries      tries;
+		const auto            done = dump.Write(a_info, name, error, tries);
 		crashText.Clear();
 		switch (done) {
 		case CrashDump::Done::kWhole:
@@ -796,7 +802,8 @@ namespace MemoryGuard
 			crashText.Append(name.View());
 			break;
 		case CrashDump::Done::kSmall:
-			crashText.Append("The disk has too little room for a dump with the memory in it; one of the stacks alone: SkyrimCoop-dumps, ");
+			crashText.Append(tries.Memory() ? "No dump with the memory in it could be written" : "The disk has too little room for a dump with the memory in it");
+			crashText.Append("; one of the stacks alone: SkyrimCoop-dumps, ");
 			crashText.Append(name.View());
 			break;
 		case CrashDump::Done::kTimedOut:
@@ -809,6 +816,13 @@ namespace MemoryGuard
 		}
 		crashText.Append("\n");
 		a_write(crashText.View());
+		if ((tries.count != 0 || tries.capture != 0) && !tries.FirstWorked()) {
+			crashText.Clear();
+			crashText.Append("That dump was tried so: ");
+			CrashDump::AppendTries(crashText, tries);
+			crashText.Append("\n");
+			a_write(crashText.View());
+		}
 	}
 
 	void AtQuit() { closing = true; }
