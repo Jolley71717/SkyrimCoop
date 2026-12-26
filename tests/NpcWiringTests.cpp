@@ -258,3 +258,31 @@ TEST("keeps wiring: every way a script takes from our player asks first whether 
 	CHECK(may.contains("UseRules::MayTakeOurs(true,"));
 	CHECK(may.contains("std::ranges::all_of(list->forms,may)"));
 }
+
+TEST("copy back wiring: a copy gone with its cell is put by, never scanned as ours, taken up again or sent out as it is back")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
+	const auto npcs = read("NpcSync.cpp");
+	const auto away = Body(npcs, "void TakeAwaySpawn(");
+	// Only one the game says has ended is let go of; the id it asks after is the copy's, by the engine's own two questions.
+	CHECK(away.contains(".held=IdHeld(a_copy.actorId)})==CopyBack::Went::kEnded){"));
+	CHECK(away.contains("}else{RemotePlayers::PutBy(a_copy.actorId,a_copy.placedBase);a_copy.leftId=a_copy.actorId;"));
+	CHECK(Body(npcs, "void Scan(").contains("||RemotePlayers::IsPutBy(id)){continue;"));
+	CHECK(Body(npcs, "void NoBody(").contains("leftId=0;"));  // its key another NPC's, or another world
+	CHECK(Body(npcs, "void ForgetWorld(").contains("copy.NoBody();"));
+	CHECK(npcs.contains("copy.leftId = 0;"));
+	const auto up = Body(npcs, "bool TakeUp(");
+	const auto judged = up.find("if(then!=CopyBack::Then::kTakeUp){returnfalse;}");
+	REQUIRE(judged != std::string::npos);
+	CHECK(up.find("copy.leftId=0;") < judged);
+	CHECK(judged < up.find("BlockActivation(a_actor);"));
+	CHECK(judged < up.find("copy.actorId=id;"));
+	const auto back = Body(read("RemotePlayers.cpp"), "void SendOutReturned(");
+	const auto asked = back.find("if(NpcSync::TakeUp(actor)){continue;}");
+	REQUIRE(asked != std::string::npos);
+	CHECK(asked < back.find("SendOut(actor,Clock::now());"));
+	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "main.cpp"));
+	CHECK(main.find("RemotePlayers::SendOutReturned();") < main.find("Session::Frame();"));  // before the scan
+}

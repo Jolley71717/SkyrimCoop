@@ -207,6 +207,9 @@ namespace Retire
 			std::erase_if(bodies, [&](const Body& a_body) { return a_body.id == a_id; });
 		}
 
+		// Whether that id is one of theirs still: nothing under it is taken for an NPC of this game's own.
+		[[nodiscard]] bool Has(std::uint32_t a_id) const { return std::ranges::find(bodies, a_id, &Body::id) != bodies.end(); }
+
 		enum class Look
 		{
 			kAway,    // not in the world: kept

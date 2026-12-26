@@ -3577,6 +3577,9 @@ namespace RemotePlayers
 	{
 		for (const auto id : lost.Returned(LookAtLost)) {
 			if (const auto actor = RE::TESForm::LookupByID<RE::Actor>(id)) {
+				if (NpcSync::TakeUp(actor)) {
+					continue;  // it shows its friend's spawn again
+				}
 				++lostBack;
 				logs::info("Players: old {} {:08X} came back with its cell: sent out ({} so far)", IsStandInBase(actor->GetObjectReference()) ? "stand-in" : "copy of an NPC", id, lostBack);
 				SendOut(actor, Clock::now());
@@ -4163,6 +4166,11 @@ namespace RemotePlayers
 	void NotPutBy(RE::FormID a_id)
 	{
 		lost.Forget(a_id);
+	}
+
+	bool IsPutBy(RE::FormID a_id)
+	{
+		return lost.Has(a_id);
 	}
 
 	std::string DescribeHeads()

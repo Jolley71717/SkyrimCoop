@@ -179,8 +179,11 @@ namespace RemotePlayers
 	// makes it again with that cell. Sent out when it is back (Retire::Lost). NotPutBy: the id is an actor's just placed.
 	void PutBy(RE::FormID a_id, RE::FormID a_base);
 	void NotPutBy(RE::FormID a_id);
-	// Those put by that are back in the world go on their way out (each tick, session or not, before the session's frame:
-	// its scan would take a copy that is back for an NPC of this game's own).
+	// Whether that id is one put by that has not come back yet, whatever stands under it now: nothing of this game's own.
+	[[nodiscard]] bool IsPutBy(RE::FormID a_id);
+	// Those put by that are back in the world show their friend's spawn again when it still lives (NpcSync::TakeUp), or go on
+	// their way out (each tick, session or not, before the session's frame: its scan would take a copy that is back for an
+	// NPC of this game's own).
 	void SendOutReturned();
 
 	// Developer channel: `standins` (one line each), `strays` (placed actors of a preset base in the loaded game, less our
