@@ -493,7 +493,8 @@ namespace LootSync
 		// Which life of a levelled NPC a_ref is in here (LootEntry::life); 0 for every other holder.
 		std::uint32_t LifeOf(RE::TESObjectREFR* a_ref)
 		{
-			const auto actor = a_ref && !FormIds::IsRuntime(a_ref->GetFormID()) ? a_ref->As<RE::Actor>() : nullptr;
+			// A player's own horse has none: the others see it as a copy, which has no life to compare.
+			const auto actor = a_ref && !FormIds::IsRuntime(a_ref->GetFormID()) && !Horses::Named(a_ref->GetFormID()) ? a_ref->As<RE::Actor>() : nullptr;
 			return actor ? SharedRolls::LifeHere(actor->GetFormID(), actor->IsDead()) : 0;
 		}
 
@@ -2107,6 +2108,12 @@ namespace LootSync
 			Put(a_intf, move.stolenFrom);
 		}
 		logs::info("Co-save: loot ledger written (next {}, {} move(s) waiting)", mark.next, held.size());
+		// The houses of those moves, in a record of their own: an older version leaves it, and reads the one above as before.
+		const auto houses = LootRules::HousesOf(held);
+		if (!houses.empty() && (!a_intf->OpenRecord(COSAVE_HOUSES, COSAVE_HOUSES_VERSION) ||
+								   !a_intf->WriteRecordData(houses.data(), static_cast<std::uint32_t>(houses.size() * sizeof(LootRules::MoveHouse))))) {
+			logs::warn("Co-save: could not write the houses of the moves of loot that wait");
+		}
 	}
 
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
@@ -2152,6 +2159,25 @@ namespace LootSync
 		loadedMark = mark;
 		logs::info("Co-save: this save's loot ledger is at {} with {} move(s) waiting{}", mark.next, loadedWaiting.size(),
 			lacking ? std::format(" ({} of a plugin no longer loaded dropped)", lacking) : "");
+	}
+
+	void ReadCoSaveHouses(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		std::lock_guard guard{ stateLock };
+		if (a_version != COSAVE_HOUSES_VERSION || a_length % sizeof(LootRules::MoveHouse) != 0 || a_length / sizeof(LootRules::MoveHouse) > LootRules::Waiting::MAX_WAITING) {
+			logs::warn("Co-save: a record of the houses of waiting moves that can't be read (version {}, {} bytes)", a_version, a_length);
+			return;
+		}
+		std::vector<LootRules::MoveHouse> houses(a_length / sizeof(LootRules::MoveHouse));
+		if (a_intf->ReadRecordData(houses.data(), a_length) != a_length) {
+			logs::warn("Co-save: the record of the houses of waiting moves ended early");
+			return;
+		}
+		for (auto& of : houses) {
+			RE::FormID now = 0;
+			of.house = a_intf->ResolveFormID(of.house, now) ? now : 0;
+		}
+		LootRules::NameHouses(loadedWaiting, houses);
 	}
 
 	void ReadCoSaveOut(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)

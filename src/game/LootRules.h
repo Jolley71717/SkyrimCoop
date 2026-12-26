@@ -1125,6 +1125,43 @@ namespace LootRules
 		return { a_there ? From::kIgnored : From::kNowhere, {} };
 	}
 
+	// ---- the houses of moves that wait, in a save ----------------------------------------------------------------------
+
+	// A friend's take at a chest of our own house was judged by the session as they made it, and says the house for that. The
+	// waiting moves' own record leaves it out, so without this one the take would be judged anew after a load, by a rule our
+	// player may have changed since, and left out: the friend and the chest would both have the thing.
+	struct MoveHouse
+	{
+		std::uint32_t number = 0;
+		std::uint32_t house = 0;
+
+		bool operator==(const MoveHouse&) const = default;
+	};
+
+	[[nodiscard]] inline std::vector<MoveHouse> HousesOf(const std::vector<LootEntry>& a_moves)
+	{
+		std::vector<MoveHouse> houses;
+		for (const auto& move : a_moves) {
+			if (move.house != 0) {
+				houses.push_back({ move.number, move.house });
+			}
+		}
+		return houses;
+	}
+
+	inline void NameHouses(std::vector<LootEntry>& a_moves, const std::vector<MoveHouse>& a_houses)
+	{
+		std::unordered_map<std::uint32_t, std::uint32_t> of;
+		for (const auto& [number, house] : a_houses) {
+			of.emplace(number, house);
+		}
+		for (auto& move : a_moves) {
+			if (const auto it = of.find(move.number); it != of.end()) {
+				move.house = it->second;
+			}
+		}
+	}
+
 	// ---- moves that wait ----------------------------------------------------------------------------------------------
 
 	// The session's moves this game can't make yet: their holder is not loaded here (or a body still alive here). Each
