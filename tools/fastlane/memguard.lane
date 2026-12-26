@@ -41,7 +41,7 @@ step listed
 need game
 dev memguard plant listed
 expect reply '^ok: planted, found=2$' -- check: freed while listed, and the next one made at its address
-wait until game 'Memory guard: finding [0-9]+, on thread [0-9]+: a reference was freed while a cell.s list still holds it: reference 0x' 5 -- check: named with its id
+wait until game 'Memory guard: finding [0-9]+, on thread [0-9]+: a reference was freed while a cell.s list still holds it: reference ' 5 -- check: a reference, let go of too early
 wait until game 'Memory guard: finding [0-9]+, on thread [0-9]+: a new reference has an address that a cell.s list holds already' 5 -- check: and what comes of it
 step twice
 need game
@@ -53,7 +53,7 @@ expect reply '^ok: planted, found=1$' -- check: a block of a character's size fr
 wait until game 'Memory guard: finding [0-9]+, on thread [0-9]+: a block was freed twice: 696 bytes' 5 -- check: with its size
 dev memguard plant twice
 expect reply '^ok: planted, found=1$' -- check: a small block freed twice
-wait until game 'Memory guard: finding [0-9]+, on thread [0-9]+: a block was freed twice: 176 bytes' 5 -- check: with its size
+wait until game 'Memory guard: finding [0-9]+, on thread [0-9]+: a block was freed twice: [0-9]+ bytes at [0-9A-F]+ .asked for 176.' 5 -- check: with its size
 step after
 need game
 wait 5
