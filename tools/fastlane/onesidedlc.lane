@@ -19,13 +19,13 @@
 #          in step bitten, by our player's own stage, and not in step first, by the friend's. The door of the shrine room is locked by
 #          its record, so its lock tells nothing between the two: it is read to show that nothing of ours opened it.
 # BREAK    Unit tests with planted faults for the rules (tests/SideTests.cpp). On the build before MayBegin the lesson
-#          was read begun in step apart, after our own 180 too; the checks on it were written after that and are not played yet.
+#          was read begun in step apart, after our own 180 too; the checks on it were played after the fix.
 # BACK     Nothing is put back. It writes and loads a save of its own, SkyrimCoopLaneOneSideDlc: load another one after the lane.
 #
 # Not here: Harkon's offer, his bite, the lesson played to its end, a talk with him, and the fight for Thirsk (they need the places and their scenes); a leader's
 # death (oneside.lane has it); a friend's second real game.
 #   tools\fastlane\fastlane.ps1 onesidedlc.lane -GoTo 'coc RiverwoodSleepingGiantInn'
-# From the main menu: a world in which neither add-on's story has begun. Played once without step bitten and the checks on the lesson: 59 of 59, on 1.7.104. The second half hosts for this PC alone.
+# From the main menu: a world in which neither add-on's story has begun. Played: 71 of 71, on 1.7.104. The second half hosts for this PC alone.
 title the group takes one side in Dawnguard and in Thirsk, who is on the other keeps their own story, and Harkon's lesson is for the one he bit
 server --host C0FFEE
 
