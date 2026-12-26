@@ -23,6 +23,7 @@ Fixed in 0.6.0:
 
 - **A friend's summoned creature** no longer stays behind in your world when you were far away as it ended and then come back.
 - **A crash as the game closes.** The game could still hold on to the face of somebody who had just moved. We saw that once in a test. Other causes of a crash at the end are under the known issues.
+- **Harkon not talking to you.** If you joined a group that was already on the vampires' side in Dawnguard, Harkon could refuse to talk to you, and your story stopped there. This fix hasn't been played with the real scenes in his castle yet. It doesn't mend a save where that already happened. For such a save, the console line `setstage DLC1VampireTutorial 100` may help, but we haven't tried it. Make a backup of the save first.
 
 Known issues:
 
@@ -78,7 +79,7 @@ Known issues:
 
 How it was tested: the automatic tests all pass. The new features were then played in one real game on 1.7.104, with scripted friends:
 
-- *One side:* in the civil war only. Our player joined a Legion group and took its oath, stood apart from a Stormcloak group, and was back with it when that group changed sides. As host, a friend's oath to the other side was turned away, and the switch worked.
+- *One side:* in the civil war, our player joined a Legion group and took its oath, stood apart from a Stormcloak group, and was back with it when that group changed sides. As host, a friend's oath to the other side was turned away, and the switch worked. In a second game, in Dawnguard and at Thirsk, our player came to a friend's side in both, kept both stories to themselves beside a group on the other side, and as host chose for the group.
 - *Masks:* laid, taken back and taken by a friend, before and after loading a save, and a Konahrik left for our player after a friend took theirs.
 - *House chests:* a friend's chest and bookshelf opened for our player when the friend allowed it, and stayed shut when they didn't. A chest that a quest needed opened all the same, until the quest was done. Our player's dagger came back from a closed chest, also after loading a save. With picked friends only, the friend's chest opened for our player once they were picked, and closed again when that was taken back. We also picked a friend for our own house in the menu, and took that back. The friend's game was told both times.
 - *Horses:* a friend borrowed our player's horse and gave it back, also while our player was in Whiterun, and our player called it back. Our player borrowed a friend's horse, and it went back by itself after they got off. A save made while riding it loaded with our player on foot, and each had their own horse again.
@@ -88,7 +89,7 @@ One side in the civil war, the masks, house chests, horses and the returning cre
 
 The 30-minute run of this candidate is in the notes of 0.6.0. How the earlier features were tested is in the notes of [0.5.2](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.5.2) and the versions before it.
 
-Not seen in a game yet: any of the new features with two real players, so also what your friend sees and has in their bag; one side in Dawnguard, at Thirsk and in quests from other mods; that a friend you pick for your house can open its chests in their game; that an NPC keeps off a friend's horse; two players who both own the same horse, such as Shadowmere or Frost; weapons laid at Volunruud's door and on the pedestals of other ruins; and on older versions of the game, two real players and everything new in 0.6.0 that isn't listed above for them. No native speaker has read the translations.
+Not seen in a game yet: any of the new features with two real players, so also what your friend sees and has in their bag; one side in quests from other mods, and in Dawnguard and at Thirsk with the game's own scenes; that a friend you pick for your house can open its chests in their game; that an NPC keeps off a friend's horse; two players who both own the same horse, such as Shadowmere or Frost; weapons laid at Volunruud's door and on the pedestals of other ruins; and on older versions of the game, two real players and everything new in 0.6.0 that isn't listed above for them. No native speaker has read the translations.
 
 Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach the bug report file (F1 > About > Write a bug report). Read it before you post it.
 

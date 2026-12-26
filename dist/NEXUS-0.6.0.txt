@@ -7,5 +7,6 @@ Your horse is your own. A friend can borrow it, and you get it back once they ge
 Gather the dragon priest masks together. A mask on its altar in Labyrinthian lies there for the whole group, and each player gets their own Konahrik.
 A friend's summoned creature no longer stays behind in your world after you were far away.
 One cause of a crash as the game closes is fixed.
+If you join a group that is already on the vampires' side in Dawnguard, Harkon should no longer refuse to talk to you. This doesn't mend a save where that already happened. The console line setstage DLC1VampireTutorial 100 may help there, but we haven't tried it.
 Made and tested on Skyrim Special Edition 1.7.104. On 1.5.97, 1.6.640 and 1.6.1170 the main features were tried in 0.5.2, and one side in the civil war, the masks, house chests and horses in 0.6.0. Other older versions are experimental.
 All known issues, and what hasn't been seen in a game yet, are in the GitHub release notes.

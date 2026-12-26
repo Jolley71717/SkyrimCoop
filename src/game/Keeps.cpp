@@ -53,6 +53,7 @@ namespace Keeps
 			std::uint64_t pastItems = 0;   // items of a story quest finished before us, not given
 			std::uint64_t pastAwards = 0;  // ... achievements
 			std::uint64_t again = 0;      // stages that would start a quest that is over again, not set
+			std::uint64_t notBegun = 0;   // stages and starts of a quest each player plays for themselves, not made for a friend
 			std::uint64_t allowed = 0;    // takes a friend's stage made: the quest's own things
 			std::uint64_t friendsUse = 0;  // takes from our player by the script of an object a friend used, not made
 			std::uint64_t friendsBoxes = 0;  // ... boxes it would show them, not shown
@@ -533,6 +534,13 @@ namespace Keeps
 				if (quest) {
 					std::lock_guard guard{ lock };
 					if (const auto whose = WhoseIs(origin); whose != KeepRules::Whose::kOurs) {
+						if (!KeepRules::MayBegin(whose, QuestSync::OnlyItsPlayerBegins(quest), quest->IsEnabled())) {
+							++counts.notBegun;
+							last = std::format("{}: {} not begun", QuestName(origin.quest), QuestName(quest->GetFormID()));
+							logs::info("Keeps: {} (a stage another player set) would begin {}, which each player plays for themselves: not begun here", QuestName(origin.quest),
+								QuestName(quest->GetFormID()));
+							return false;
+						}
 						const auto now = Clock::now();
 						if (a_asked.act == Act::kSetStage && arg(0).IsInt()) {
 							marks.Stage(quest->GetFormID(), static_cast<std::uint16_t>(arg(0).GetSInt()), now, whose);
@@ -1069,8 +1077,8 @@ namespace Keeps
 			asked += one->original != 0 ? 1 : 0;
 		}
 		std::lock_guard guard{ lock };
-		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} spells={} curses={} calls={} allowed={} pastItems={} pastAwards={} testAwards={} again={} friendsUse={} friendsBoxes={} moves={} lastMove=\"{}\" ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
+		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} spells={} curses={} calls={} allowed={} pastItems={} pastAwards={} testAwards={} again={} notBegun={} friendsUse={} friendsBoxes={} moves={} lastMove=\"{}\" ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
 			values ? values->GetActorValue(RE::ActorValue::kDragonSouls) : 0.0f, installed ? 1 : 0, asked,
-			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.spells, counts.curses, counts.calls, counts.allowed, counts.pastItems, counts.pastAwards, awardsStopped.load(), counts.again, counts.friendsUse, counts.friendsBoxes, counts.moves, lastMove, ledger.Size(), last);
+			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.spells, counts.curses, counts.calls, counts.allowed, counts.pastItems, counts.pastAwards, awardsStopped.load(), counts.again, counts.notBegun, counts.friendsUse, counts.friendsBoxes, counts.moves, lastMove, ledger.Size(), last);
 	}
 }
