@@ -171,6 +171,8 @@ namespace QuestSync
 		constexpr auto       OWED_WAIT = std::chrono::seconds{ 30 };
 		bool                 askAgain = false;
 		QuestRules::StoryStarter story;            // brings our player's story through the quests the session has ended
+		QuestRules::OfferStarter offers;           // begins what the story offers each player, where this game did not
+		Clock::time_point    nextOffers{};
 		BusyRules::Watch     busyWatch;            // our player's talk or scene holds the session's steps back
 		bool                 busyHolds = false;    // ... now, with something waiting (said once)
 		QuestRules::OpeningGate opening;  // a friend's game in the Helgen opening: nothing of the session's quests is made
@@ -215,6 +217,8 @@ namespace QuestSync
 			std::uint64_t owedWords = 0;    // words of power taught here for a stage not made here (STAGE_OWED)
 			std::uint64_t owedStarts = 0;   // next quests started here for one
 			std::uint64_t owedRefused = 0;  // ... the game would not start
+			std::uint64_t offersBegun = 0;    // offers of the story begun here, as the game had not (OfferStarter)
+			std::uint64_t offersRefused = 0;  // ... the game would not start
 			std::uint64_t handed = 0;       // things an object gives, given to our player as its quest ended here (HANDED_THINGS)
 			std::uint64_t handedLate = 0;   // ... not come by the script engine in OWED_WAIT, or a stand-in: one of the kind given
 			std::uint64_t handedNot = 0;    // ... not there to give
@@ -2386,6 +2390,37 @@ namespace QuestSync
 			}
 		}
 
+		// What only offers something, and the story begins for everyone (QuestRules::OfferStarter): begun here when our game has
+		// passed the stage that does so and did not begin it. Asked by what this game has, so a character whose story was
+		// brought through in an earlier session has it too.
+		void StepOffers(Clock::time_point a_now)
+		{
+			if (a_now < nextOffers) {
+				return;
+			}
+			nextOffers = a_now + POLL_EVERY;
+			for (const auto& own : QuestRules::OWN_QUESTS) {
+				if (!own.offers) {
+					continue;
+				}
+				const auto offer = QuestNamed(own.editorId);
+				const auto with = QuestNamed(own.with);
+				if (!offer || !with) {
+					continue;
+				}
+				const bool ran = Started(offer) || Current(offer) != 0 || offer->alreadyRun;
+				if (!offers.Next(own.editorId, StageDone(with, own.withStage) || with->IsCompleted(), ran, a_now) || !MayTouch(offer, Keeps::BeforeStart(offer, false))) {
+					continue;
+				}
+				NoteThread();
+				bool       result = false;
+				const bool took = offer->EnsureQuestStarted(result, true) || result;
+				++(took ? counts.offersBegun : counts.offersRefused);
+				logs::info("Quests: {} is past {} here, which begins {}, and this game had not begun it: {}", own.with, own.withStage, own.editorId,
+					took ? "started now" : "the game would not start it (an alias it needs did not fill)");
+			}
+		}
+
 		// A stage done here: reported, held for the session's word, or this game's own.
 		void OfferStage(const Entry& a_entry, Clock::time_point a_now, std::vector<Entry>& a_news)
 		{
@@ -2429,6 +2464,7 @@ namespace QuestSync
 			view.Clear();
 			maker.Clear();
 			story.Clear();
+			offers.Clear();
 			guard.Clear();
 			apart.Clear();
 			wentOff.Clear();
@@ -3531,6 +3567,7 @@ namespace QuestSync
 		}
 		if (!host && !busy) {
 			StepStory(now);
+			StepOffers(now);
 		}
 		StepWords(now);
 		StepHanded(now);
@@ -4279,7 +4316,7 @@ namespace QuestSync
 							   "forcedAtStart={} locsAtStart={} ownAtStart={} startFailed={} cannotStart={} runsRetried={} runsRefusedOut={} stopsMade={} restarts={} rewanted={} "
 							   "notLoaded={} locApart={} rewritten={} locSlot={} locMap={} locChecked={}/{} locUnread={} stopsHeld={} endsSaid={} endedHere={} "
 							   "stopsOld={} orphansStopped={} candidates={} lastOrphan={} lastStartThread={} lastRun={} runsCaught={} startsBegun={} stagesWaited={} failedStarts={} startsHeldFar={} startsFarGaveUp={} "
-							   "owedWords={} owedWaiting={} owedStarts={} owedRefused={} handed={}/{}/{} versions={}/{} rules={} warned={} friendRuns={}/{}/{} friendStarts={}/{} restartsLeft={} restartsOwn={}",
+							   "owedWords={} owedWaiting={} owedStarts={} owedRefused={} offersBegun={} offersRefused={} handed={}/{}/{} versions={}/{} rules={} warned={} friendRuns={}/{}/{} friendStarts={}/{} restartsLeft={} restartsOwn={}",
 				installed ? 1 : 0, host ? 1 : 0, catalog.size(), classCounts[0], classCounts[1], classCounts[2], classCounts[3], classCounts[4], classCounts[5],
 				auditSame, auditApart, auditMissing, !bit ? "unread" : bit->trusted ? "trusted" : "untrusted", view.Quests(), view.Entries(), view.Outstanding(), view.Based(), view.Kept(), maker.Size(),
 				maker.InFlight(), maker.Held(look, Clock::now()), Counted(counts.events), Counted(counts.sent), Counted(counts.heard), Counted(counts.made), Counted(counts.has),
@@ -4299,7 +4336,7 @@ namespace QuestSync
 				Counted(counts.stopsOld), Counted(counts.orphansStopped), follower.Candidates(), lastOrphan, lastStartThread, lastRun,
 				Counted(counts.runsCaught), Counted(counts.startsBegun), Counted(counts.stagesWaited), Counted(failedStarts.load(std::memory_order_relaxed)),
 				Counted(counts.startsHeldFar), Counted(counts.startsFarGaveUp), Counted(counts.owedWords), owedWords.size(),
-				Counted(counts.owedStarts), Counted(counts.owedRefused), Counted(counts.handed), Counted(counts.handedLate), Counted(counts.handedNot), versions.ApartCount(), versions.Size(), modRules.All().size(), Counted(warned), Counted(friendCounts.asked), Counted(friendCounts.taken), Counted(friendCounts.refused),
+				Counted(counts.owedStarts), Counted(counts.owedRefused), Counted(counts.offersBegun), Counted(counts.offersRefused), Counted(counts.handed), Counted(counts.handedLate), Counted(counts.handedNot), versions.ApartCount(), versions.Size(), modRules.All().size(), Counted(warned), Counted(friendCounts.asked), Counted(friendCounts.taken), Counted(friendCounts.refused),
 				Counted(friendCounts.started), Counted(friendCounts.turnedDown), Counted(counts.restartsLeft), Counted(counts.restartsOwn));
 		}
 		// `quests word <hex>`: a word of power as the game has it for our player, and whether they have its shout.

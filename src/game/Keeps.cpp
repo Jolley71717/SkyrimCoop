@@ -546,6 +546,10 @@ namespace Keeps
 							marks.Stage(quest->GetFormID(), static_cast<std::uint16_t>(arg(0).GetSInt()), now, whose);
 						}
 						marks.Start(quest->GetFormID(), now, whose);  // a stage set on a quest that does not run starts it
+						const auto offer = quest->IsEnabled() ? nullptr : QuestRules::OwnQuestOf(QuestName(quest->GetFormID()));
+						if (offer && offer->offers) {
+							logs::info("Keeps: {} (a stage another player set) begins {}: left to the game", QuestName(origin.quest), offer->editorId);
+						}
 					}
 				}
 				return true;
