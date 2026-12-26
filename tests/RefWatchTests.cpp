@@ -345,6 +345,58 @@ TEST("reference watch: one freed while a cell's list holds it is found, with its
 	CHECK(refFound[1].what == RefRules::Finding::kMadeWhileListed);
 	CHECK(refFound[1].life.form == 0xFF001234);  // the old one, and who let go of it
 	CHECK(refFound[1].life.endedThread != 0);
+
+	// All of it one fault: that, a handle left at the first one's end, and the new one's end while the same list holds it.
+	CHECK(!refFound[0].follows);
+	CHECK(refFound[1].follows);
+	CHECK(game.End(ACTOR));
+	REQUIRE(refFound.size() == 3);
+	CHECK(refFound[2].what == RefRules::Finding::kEndedWhileListed);
+	CHECK(refFound[2].follows);
+	game.watch->HandleLeft(ACTOR, _AddressOfReturnAddress());
+	REQUIRE(refFound.size() == 4);
+	CHECK(refFound[3].follows);
+	CHECK(game.watch->Count().found == 1);
+	CHECK(game.watch->Count().followed == 3);
+
+	// But one that is put into another list and freed out of that is a fault of its own.
+	game.Make(ACTOR);
+	game.Put(OTHER, ACTOR);
+	CHECK(game.End(ACTOR));
+	REQUIRE(refFound.size() == 6);
+	CHECK(!refFound[5].follows);
+	CHECK(game.watch->Count().found == 2);
+}
+
+TEST("reference watch: actions on an earlier or a later one with the same id are not said to be its own")
+{
+	static ActionLog::Ring<64> often;
+	static ActionLog::Ring<64> actions;
+	const auto                 did = [](auto& a_ring, const char* a_what, std::uint32_t a_at, std::uint32_t a_form = 0xFF000838) { a_ring.Add({ .at = a_at, .form = a_form, .what = a_what, .file = "a.cpp" }); };
+	did(often, "move", 90);
+	did(actions, "delete", 99);
+	did(actions, "equip", 100);
+	did(actions, "disable", 200);
+	did(actions, "enable", 201);
+	did(actions, "kill", 150, 0xFF000839);
+	RefWatch::Life life{ .form = 0xFF000838, .ended = true, .madeThread = 1, .madeAt = 100, .endedThread = 1, .endedAt = 200 };
+	const auto     text = [&] {
+		CrashReport::Text<4096> out;
+		RefWatch::AppendActionsOn(out, life, 300, often, actions);
+		return std::string{ out.View() };
+	};
+	CHECK(text() ==
+		  "\nThe mod's last actions on it, newest last:\n"
+		  "  200 ms before, thread 0: equip 0xFF000838 (a.cpp:0)\n  100 ms before, thread 0: disable 0xFF000838 (a.cpp:0)\n"
+		  "Not on it, but on an earlier one with its id:\n"
+		  "  210 ms before, thread 0: move 0xFF000838 (a.cpp:0)\n  201 ms before, thread 0: delete 0xFF000838 (a.cpp:0)\n"
+		  "After its end, on its id:\n  99 ms before, thread 0: enable 0xFF000838 (a.cpp:0)\n");
+	life.madeThread = 0;  // made before the guard went in, at a time not known
+	life.ended = false;
+	CHECK(!text().contains("Not on it"));
+	CHECK(!text().contains("After its end"));
+	life = { .form = 0xFF000838, .madeThread = 1, .madeAt = 250 };
+	CHECK(text().starts_with("\nThe mod's last actions on it: none that is still in the rings\nNot on it, but on an earlier one with its id:\n"));
 }
 
 TEST("reference watch: one that ends as it should is no finding, also after it moved between cells")
@@ -391,6 +443,7 @@ TEST("reference watch: one freed twice is found and not ended again, and a handl
 	REQUIRE(refFound.size() == 2);
 	CHECK(refFound[1].what == RefRules::Finding::kHandleLeft);
 	CHECK(refFound[1].life.form == 0xFF001234);
+	CHECK(!refFound[1].follows);  // nothing was wrong with its end but this
 	CHECK(game.watch->Count().found == 2);
 }
 

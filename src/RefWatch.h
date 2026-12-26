@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ActionLog.h"
 #include "CrashReport.h"
 #include "PoolGuard.h"
 #include "StackDepot.h"
@@ -106,6 +107,8 @@ namespace RefWatch
 		std::uint32_t                     endedAt = 0;
 		std::uint32_t                     endedStack = 0;
 		std::array<std::uintptr_t, CELLS> cells{};  // whose lists it was put into, newest first
+		std::array<std::uintptr_t, CELLS> stale{};  // whose lists held its address as it was made: that is no fault of its own
+		bool                              told = false;  // it ended in a list still, and that was said
 	};
 
 	struct Report
@@ -117,6 +120,7 @@ namespace RefWatch
 		std::uint32_t                     thread = 0;
 		std::uint32_t                     at = 0;
 		std::uint32_t                     here = 0;
+		bool                              follows = false;  // comes of a fault that was said already: no finding of its own
 	};
 	using Sink = void (*)(const Report& a_report);
 	using HoldsFn = bool (*)(std::uintptr_t a_cell, std::uintptr_t a_reference);
@@ -127,6 +131,7 @@ namespace RefWatch
 		std::uint64_t ended = 0;
 		std::uint64_t listed = 0;
 		std::uint64_t found = 0;
+		std::uint64_t followed = 0;  // said, and not among the found: what came of one of those
 	};
 
 	class Watch
@@ -150,7 +155,8 @@ namespace RefWatch
 				auto&        life = shard.lives[a_reference];
 				report.life = life;
 				report.what = RefRules::JudgeMade(Listing(life, a_reference, report.cells));
-				life = { .madeThread = report.thread, .madeAt = report.at, .madeStack = report.here, .cells = report.cells };
+				report.follows = report.life.told;
+				life = { .madeThread = report.thread, .madeAt = report.at, .madeStack = report.here, .cells = report.cells, .stale = report.cells };
 			}
 			made.fetch_add(1, std::memory_order_relaxed);
 			Say(report);
@@ -188,7 +194,10 @@ namespace RefWatch
 				}
 				report.life = life;
 				report.what = RefRules::JudgeEnd(life.ended, Listing(life, a_reference, report.cells));
+				// In no list but those that held its address before it was made: the fault is the older one's.
+				report.follows = report.what == Finding::kEndedWhileListed && std::ranges::all_of(report.cells, [&](std::uintptr_t a_cell) { return a_cell == 0 || std::ranges::contains(life.stale, a_cell); });
 				if (!life.ended) {
+					life.told = report.what == Finding::kEndedWhileListed;
 					life.ended = true;
 					life.endedThread = report.thread;
 					life.endedAt = report.at;
@@ -206,6 +215,7 @@ namespace RefWatch
 			auto report = Here(a_reference, a_from);
 			report.what = Finding::kHandleLeft;
 			report.life = About(a_reference).value_or(Life{});
+			report.follows = report.life.told;  // of the same end
 			Say(report);
 		}
 
@@ -228,7 +238,7 @@ namespace RefWatch
 			return out;
 		}
 
-		[[nodiscard]] Counts Count() const { return { made.load(), ended.load(), listed.load(), found.load() }; }
+		[[nodiscard]] Counts Count() const { return { made.load(), ended.load(), listed.load(), found.load(), followed.load() }; }
 
 	private:
 		using Lives = std::unordered_map<std::uintptr_t, Life>;
@@ -278,7 +288,7 @@ namespace RefWatch
 		void Say(const Report& a_report)
 		{
 			if (a_report.what != Finding::kNone) {
-				found.fetch_add(1);
+				(a_report.follows ? followed : found).fetch_add(1);
 				if (sink) {
 					sink(a_report);
 				}
@@ -294,9 +304,63 @@ namespace RefWatch
 		std::atomic<std::uint64_t> ended{ 0 };
 		std::atomic<std::uint64_t> listed{ 0 };
 		std::atomic<std::uint64_t> found{ 0 };
+		std::atomic<std::uint64_t> followed{ 0 };
 	};
 
 	// --- what a finding and a crash say ---
+
+	enum class Whose : std::uint8_t
+	{
+		kOwn,
+		kEarlier,  // before it was made
+		kLater,    // after its end
+	};
+	// The game gives an id that is free again to the next reference it makes, so an action on an id is not always on this one.
+	[[nodiscard]] constexpr Whose WhoseAction(const Life& a_life, std::uint32_t a_at)
+	{
+		if (a_life.madeThread != 0 && a_at < a_life.madeAt) {
+			return Whose::kEarlier;
+		}
+		return a_life.ended && a_at > a_life.endedAt ? Whose::kLater : Whose::kOwn;
+	}
+
+	// What the mod did last to one reference, and apart from it what it did to its id at other times.
+	template <std::size_t N, std::size_t OFTEN, std::size_t ACTIONS>
+	void AppendActionsOn(CrashReport::Text<N>& a_text, const Life& a_life, std::uint32_t a_now, const ActionLog::Ring<OFTEN>& a_often, const ActionLog::Ring<ACTIONS>& a_actions)
+	{
+		if (a_life.form == 0) {
+			return;
+		}
+		constexpr std::size_t MOST = 12;
+		const auto            say = [&](Whose a_whose, std::size_t a_most, std::string_view a_title, std::string_view a_none) {
+			bool       any = false;
+			const auto from = [&](const auto& a_ring) {
+				std::array<ActionLog::Entry, MOST> last{};
+				std::size_t                        count = 0;
+				a_ring.Last(SIZE_MAX, [&](const ActionLog::Entry& a_entry) {
+					if (a_entry.form == a_life.form && WhoseAction(a_life, a_entry.at) == a_whose) {
+						last[count++ % a_most] = a_entry;
+					}
+				});
+				for (auto i = count > a_most ? count - a_most : 0; i < count; ++i) {
+					if (!any) {
+						a_text.Append(a_title);
+						any = true;
+					}
+					ActionLog::Append(a_text, last[i % a_most], a_now);
+				}
+			};
+			from(a_often);
+			from(a_actions);
+			if (!any) {
+				a_text.Append(a_none);
+			}
+		};
+		a_text.Append("\n");
+		say(Whose::kOwn, MOST, "The mod's last actions on it, newest last:\n", "The mod's last actions on it: none that is still in the rings\n");
+		say(Whose::kEarlier, 4, "Not on it, but on an earlier one with its id:\n", "");
+		say(Whose::kLater, 4, "After its end, on its id:\n", "");
+	}
 
 	template <std::size_t N>
 	void AppendLife(CrashReport::Text<N>& a_text, std::uintptr_t a_reference, const Life& a_life, std::uint32_t a_now, const StackDepot::Depot& a_depot)

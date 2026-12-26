@@ -51,7 +51,9 @@ namespace MemoryGuard
 
 		std::array<wchar_t, 1024>  reportPath{};  // of this launch's findings; empty: the log alone
 		std::atomic<std::uint32_t> said{ 0 };
-		constexpr std::uint32_t    SAID_WHOLE = 20;  // findings written out; the rest are counted and named
+		std::atomic<std::uint32_t> saidAfter{ 0 };  // of what came of a finding
+		constexpr std::uint32_t    SAID_WHOLE = 20;  // written out of each of the two; the rest are named
+		constexpr std::uint32_t    SAID_AT_ALL = 200;  // and those after these only counted
 		std::atomic<std::uint32_t> mainThread{ 0 };
 		CrashReport::Text<8192>    crashText;
 		std::atomic<bool>          dumpAsked{ false };
@@ -249,37 +251,10 @@ namespace MemoryGuard
 			});
 		}
 
-		// What the mod did last to one form, for a finding about it.
 		template <std::size_t N>
-		void AppendActionsOn(CrashReport::Text<N>& a_text, std::uint32_t a_form)
+		void AppendActionsOn(CrashReport::Text<N>& a_text, const RefWatch::Life& a_life)
 		{
-			constexpr std::size_t             MOST = 12;
-			std::array<ActionLog::Entry, MOST> last{};
-			std::size_t                       count = 0;
-			const auto                            now = Now();
-			const auto                            keep = [&](const ActionLog::Entry& a_entry) {
-				if (a_entry.form == a_form) {
-					last[count++ % MOST] = a_entry;
-				}
-			};
-			const auto say = [&] {
-				for (auto i = count > MOST ? count - MOST : 0; i < count; ++i) {
-					ActionLog::Append(a_text, last[i % MOST], now);
-				}
-			};
-			if (a_form == 0) {
-				return;
-			}
-			a_text.Append("\nThe mod's last actions on it, newest last:\n");
-			ActionLog::often.Last(SIZE_MAX, keep);
-			say();
-			const bool any = count != 0;
-			count = 0;
-			ActionLog::actions.Last(SIZE_MAX, keep);
-			say();
-			if (!any && count == 0) {
-				a_text.Append("  none that is still in the rings\n");
-			}
+			RefWatch::AppendActionsOn(a_text, a_life, Now(), ActionLog::often, ActionLog::actions);
 		}
 
 		void DumpTold(CrashDump::Done a_done, std::string_view a_name, DWORD a_error)
@@ -307,12 +282,16 @@ namespace MemoryGuard
 
 		// Every finding is an error, planted ones too: a planted one is there to see the run turn red. a_append writes it.
 		template <class Fn>
-		void Say(std::uint32_t a_thread, std::uint32_t a_at, std::string_view a_name, std::uintptr_t a_where, Fn&& a_append)
+		void Say(std::uint32_t a_thread, std::uint32_t a_at, std::string_view a_name, std::uintptr_t a_where, bool a_follows, Fn&& a_append)
 		{
-			const auto number = said.fetch_add(1) + 1;
+			const auto             number = (a_follows ? saidAfter : said).fetch_add(1) + 1;
+			const std::string_view kind = a_follows ? "what came of a finding, " : "finding ";
 			if (number > SAID_WHOLE) {
-				if (number <= SAID_WHOLE * 10) {
-					logs::error("Memory guard: finding {}: {} (at {:#x}); only the first {} are written out", number, a_name, a_where, SAID_WHOLE);
+				if (number <= SAID_AT_ALL) {
+					logs::error("Memory guard: {}{}: {} (at {:#x}); only the first {} are written out", kind, number, a_name, a_where, SAID_WHOLE);
+				}
+				if (number == SAID_AT_ALL) {
+					logs::error("Memory guard: {} are named here; more are only counted, and the command memguard says how many", SAID_AT_ALL);
 				}
 				return;
 			}
@@ -325,7 +304,7 @@ namespace MemoryGuard
 				const auto end = rest.find('\n');
 				const auto line = rest.substr(0, end);
 				if (first) {
-					logs::error("Memory guard: finding {}, on thread {}: {}", number, a_thread, line);
+					logs::error("Memory guard: {}{}, on thread {}: {}", kind, number, a_thread, line);
 				} else {
 					logs::error("Memory guard: {}", line);
 				}
@@ -334,7 +313,7 @@ namespace MemoryGuard
 			}
 			if (reportPath[0] != L'\0') {
 				const auto write = [](std::string_view a_text) { Append(reportPath.data(), a_text); };
-				write(std::format("Finding {}, {} ms after the guard went in, on thread {}: ", number, a_at, a_thread));
+				write(std::format("{}{}, {} ms after the guard went in, on thread {}: ", a_follows ? "What came of a finding, " : "Finding ", number, a_at, a_thread));
 				write(text.View());
 				write("\n");
 				WriteActions(ActionLog::actions, "The mod's last actions, newest last:\n", 400, write);
@@ -348,12 +327,12 @@ namespace MemoryGuard
 		// A block's: of the pool and of the heaps. If a reference lies there, or did last, it is named.
 		void OnFound(const PoolGuard::Report& a_report)
 		{
-			Say(a_report.thread, a_report.at, PoolRules::Name(a_report.what), a_report.seen.block, [&](auto& a_text) {
+			Say(a_report.thread, a_report.at, PoolRules::Name(a_report.what), a_report.seen.block, false, [&](auto& a_text) {
 				PoolGuard::AppendReport(a_text, a_report);
 				if (const auto life = refs.AboutNow(a_report.seen.block)) {
 					a_text.Append(life->ended ? "\nLast there: " : "\nThere: ");
 					RefWatch::AppendLife(a_text, a_report.seen.block, *life, a_report.at, depot);
-					AppendActionsOn(a_text, life->form);
+					AppendActionsOn(a_text, *life);
 				}
 			});
 		}
@@ -383,7 +362,7 @@ namespace MemoryGuard
 
 		void OnReference(const RefWatch::Report& a_report)
 		{
-			Say(a_report.thread, a_report.at, RefRules::Name(a_report.what), a_report.reference, [&](auto& a_text) {
+			Say(a_report.thread, a_report.at, RefRules::Name(a_report.what), a_report.reference, a_report.follows, [&](auto& a_text) {
 				RefWatch::AppendReport(a_text, a_report, depot, [&](std::uintptr_t a_cell) {
 					const auto facts = FactsOf(a_cell, a_report.reference);
 					a_text.Append(facts.persistent ? "the persistent cell " : "cell ");
@@ -394,7 +373,7 @@ namespace MemoryGuard
 					}
 					a_text.Append(facts.own ? ", the one it says it is in" : ", not the one it says it is in");
 				});
-				AppendActionsOn(a_text, a_report.life.form);
+				AppendActionsOn(a_text, a_report.life);
 			});
 		}
 
@@ -583,7 +562,21 @@ namespace MemoryGuard
 			alignas(16) std::array<std::uint8_t, 0xA0> memory{};
 
 			void* At() { return memory.data(); }
-			void  Make() { reinterpret_cast<MadeFn>(REL::Module::get().base() + 0x2DD7D0)(At()); }
+			// Its start gives it a handle, whose table holds a count of it (+17E640). That is given up as the game does before one
+			// ends (+1C7BB0), with a count of ours on it meanwhile, as the last one's going would free the memory. So nothing is
+			// wrong with it but what a plant does, and no entry of the game's table leads to it afterwards.
+			void Make()
+			{
+				const auto image = REL::Module::get().base();
+				const auto at = reinterpret_cast<std::uintptr_t>(At());
+				reinterpret_cast<MadeFn>(image + 0x2DD7D0)(At());
+				::InterlockedIncrement(reinterpret_cast<volatile LONG*>(at + 0x28));
+				if (const auto bits = Read<std::uint32_t>(at + 0x28); (bits >> 10 & 1) != 0) {
+					const auto index = bits >> 11 & 0xFFFFF;
+					auto       handle = (Read<std::uint32_t>(image + 0x21A4280 + std::uintptr_t{ index } * 16) & 0x3F00000) | index;
+					reinterpret_cast<void (*)(std::uint32_t*)>(image + 0x1C7BB0)(&handle);
+				}
+			}
 			void  End() { reinterpret_cast<DeletedFn>(REL::Module::get().base() + 0x2F90E0)(At(), 0); }  // 0: the memory stays
 		};
 
@@ -596,7 +589,7 @@ namespace MemoryGuard
 			planted = planted + 1;
 		}
 
-		// Two findings: freed while a made-up cell's list holds it, and the next one made at its address.
+		// One finding, freed while a made-up cell's list holds it, and what comes of it: the next one made at its address.
 		__declspec(noinline) void PlantListed()
 		{
 			static MadeUp                                made;
@@ -707,7 +700,7 @@ namespace MemoryGuard
 						crashText.Append(name);
 						crashText.Append(life->ended ? " is where this one was: " : " is ");
 						RefWatch::AppendLife(crashText, value - into, *life, now, depot);
-						AppendActionsOn(crashText, life->form);
+						AppendActionsOn(crashText, *life);
 						crashText.Append("\n");
 						break;
 					}
@@ -750,8 +743,8 @@ namespace MemoryGuard
 			const auto big = heaps.Count();
 			const auto ref = refs.Count();
 			const auto frames = GameThread::Ticks() - markFrames;
-			return std::format("wanted={} in={} seen={} found={} made={} freed={} unknown={} stacks={} slowstacks={} pages={} nopage={} own_s={:.3f} main_s={:.3f} up_ms={} actions={} heapmade={} heapfreed={} heapnoroom={} refsmade={} refsfreed={} refslisted={} frames={} frame_us={:.1f}{}",
-				PoolRules::Name(wanted), in ? 1 : 0, SeenAll() ? 1 : 0, Found(), count.made, count.freed, count.unknown, count.stacks, count.slowStacks, count.pages, count.noPage,
+			return std::format("wanted={} in={} seen={} found={} followed={} written={} writtenmost={} made={} freed={} unknown={} stacks={} slowstacks={} pages={} nopage={} own_s={:.3f} main_s={:.3f} up_ms={} actions={} heapmade={} heapfreed={} heapnoroom={} refsmade={} refsfreed={} refslisted={} frames={} frame_us={:.1f}{}",
+				PoolRules::Name(wanted), in ? 1 : 0, SeenAll() ? 1 : 0, Found(), ref.followed, (std::min)(said.load(), SAID_WHOLE), SAID_WHOLE, count.made, count.freed, count.unknown, count.stacks, count.slowStacks, count.pages, count.noPage,
 				count.seconds, count.mainSeconds, in ? Now() : 0, ActionLog::actions.Count(), big.made, big.freed, big.noRoom, ref.made, ref.ended, ref.listed,
 				frames, frames != 0 ? (MainSeconds() - markSeconds) * 1e6 / static_cast<double>(frames) : 0.0,
 				whyNot.empty() ? "" : " why=" + whyNot);

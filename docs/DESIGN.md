@@ -186,7 +186,11 @@ The modes (`sMemoryGuard`): `copy`, the default, leaves a freed block as the poo
 - a new one whose address a cell's list holds already;
 - one freed while a handle still leads to it, with whether that handle is among the active actors'. A handle in their list that leads nowhere is no fault: the game takes it out in its next round.
 
-A finding names the form id, who made it and who let go of it, and the mod's last actions on it.
+A finding names the form id, who made it and who let go of it, and the mod's last actions on it. The game gives the id of a reference that is gone to the next one it makes, so actions from before this one was made, or after its end, are listed apart as not its own.
+
+**One fault, one finding.** What only comes of a fault that was said already is said too, as "what came of a finding", and counted apart (`followed`): a handle that still leads to a reference freed out of a list, the next reference made at its address, and that one's end while the same list still holds the address.
+
+**How much is written.** The first 20 findings are written out whole, the next 180 are named in one line each, and more are only counted; the log says where each limit is reached. `memguard` says `found`, how many of them are `written` out and the most there can be (`writtenmost`).
 
 A second free goes no further, which heals the game. Therefore every finding is an error in the log, and a lane or soak that wanted the guard and has none is not judged.
 

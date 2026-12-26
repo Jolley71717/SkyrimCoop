@@ -53,7 +53,7 @@ tools\fastlane\selftest.ps1                       # the runner against a faked g
    where there is none, set `sMemoryGuard = off`. What it finds is an error in the game's log, so a soak ends at it. A finding
    can be planted: `memguard plant twice`, `plant wrong`, `plant write`, `plant heap` (a block of a Character's size freed twice),
    `plant ended` (a made-up reference freed twice) or `plant listed` (one freed while a cell's list holds it, and the next made at
-   its address: two findings); the log must be red after it. `memguard dump` asks for a dump of the game as it is.
+   its address: one finding and what came of it); the log must be red after it. `memguard dump` asks for a dump of the game as it is.
    `memguard mark` sets `frames` and `frame_us` to 0: from there they say what the guard costs the main thread in each frame.
    The lane `memguard` plays a minute in which the guard must find nothing and then plants four faults it must report.
 
