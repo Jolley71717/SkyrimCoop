@@ -1,6 +1,8 @@
 # A friend whose character never played the Helgen opening (another start: a mod's, or here a `coc` from the main menu) joins
 # a session far into the main story: none of the quests it has finished ever started in our game, and none would by itself.
-# About five minutes.
+# About five minutes. The stewards' offer (HousePurchase): MQ102's start-up stage 5 sets PerksQuest 20, then MQ00 5, which starts it. The
+# first game here had MQ102 5 set and the offer not running, and not why: each link is read before the mod's own start (15 s after stage
+# 5), the four jarls' quests with them, whose aliases the offer cannot start without. The game's log says which of the two began it.
 #   tools\fastlane\fastlane.ps1 story-start
 # A new character by `coc` from the main menu. Load another save after it, or quit the game: do not save.
 title a character from another start gets the story the session has finished, up to where it is
@@ -19,6 +21,8 @@ dev quest MQ102
 expect reply 'enabled=0 completed=0 .*current=0 ' -- nor what follows it
 dev quest 000A7B33
 need reply 'quest=HousePurchase .* enabled=0 ' -- scene: nor the stewards' offer of a house, which that one's start-up begins
+dev quest MQ00
+expect reply 'enabled=1 .*current=0 ' -- what starts the offer runs from the game's start, and has not
 
 step join
 need game
@@ -34,8 +38,14 @@ wait 5
 dev quests
 dev quest MQ102
 expect reply 'completed=1 ' -- done in our game too (engine state)
+expect reply 'done=5,' -- ... its start-up stage with it
+dev quest PerksQuest
+dev quest MQ00
 dev quest 000A7B33
-expect reply 'quest=HousePurchase .* enabled=1 ' -- check: the stewards sell our player a house too (engine state)
+dev quest DialogueSolitude
+dev quest DialogueWindhelm
+dev quest DialogueRiften
+dev quest DialogueMarkarth
 dev quest MQ103
 expect reply 'completed=1 '
 dev quest MQ104
@@ -46,3 +56,6 @@ dev quest MQ106
 expect reply 'enabled=1 completed=0 .*current=10 ' -- and our story is where the session's is
 dev keeps
 expect reply 'pastItems=[1-9][0-9]* pastAwards=[1-9]' -- the Jarl's gifts and two achievements are not given for what the others did
+wait 20
+dev quest 000A7B33
+expect reply 'quest=HousePurchase .* enabled=1 ' -- check: the stewards sell our player a house too (engine state)
