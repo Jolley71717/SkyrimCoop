@@ -2,7 +2,7 @@
 
 What SkyrimCoop does today, what is coming next, and what is wanted after that. Every line that isn't released yet links to its issue: vote with a thumbs up there, or add what matters to you. The [tracker](https://jolley71717.github.io/SkyrimCoop/) shows how far along each one is. There are no dates.
 
-## In the newest version (0.5.2)
+## In the newest version (0.6.0)
 
 This is an alpha: these are in the released version and still have bugs. The [release notes](https://github.com/Jolley71717/SkyrimCoop/releases) say how each version was tested, what has not been seen in a game yet, and the known issues.
 
@@ -64,6 +64,10 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | The dead you raise (new in 0.5.0) | They stand up and fight in every game. Tried on 1.7.104 with a scripted friend |
 | Your special things in shared chests (new in 0.5.0) | Improved, enchanted or renamed things stay yours. Tried on 1.7.104 with scripted friends |
 | Enemies that come back (new in 0.5.0) | When a place fills again, its enemies are alive for everyone. Tried on 1.7.104 with scripted friends |
+| One side for the group (new in 0.6.0) | In the civil war, Dawnguard and Thirsk, the first choice counts for the whole group. Who had sworn to the other side keeps that story to themselves. The host can turn it off. The civil war's choice was tried on 1.7.104 with scripted friends, Dawnguard and Thirsk not yet |
+| Your house, your chests (new in 0.6.0) | You choose who may use the chests in your houses: everyone, the friends you pick, or only you. Your things in a friend's closed house come back to you. Tried on 1.7.104 with a scripted friend |
+| Your own horse (new in 0.6.0) | Your horse stays yours. A friend can borrow it, and it is back with you once they get off or leave. Tried both ways on 1.7.104 with a scripted friend |
+| The dragon priest masks (new in 0.6.0) | A mask on its altar in Labyrinthian lies there for the whole group, and each player gets their own Konahrik. Tried on 1.7.104 with a scripted friend |
 | A bug report file (new in 0.4.0) | From the menu, and after a crash or a hang, with names, Steam ids and addresses taken out |
 
 ## Next
@@ -78,13 +82,13 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Feature | Issue |
 |---|---|
 | Voice chat | [#143](https://github.com/Jolley71717/SkyrimCoop/issues/143) |
-| Player homes, shared or your own (host setting) | [#148](https://github.com/Jolley71717/SkyrimCoop/issues/148) |
+| Player homes: display shelves, weapon racks and mannequins too (chests are in since 0.6.0) | [#148](https://github.com/Jolley71717/SkyrimCoop/issues/148) |
 | Kill moves on a friend's character | [#99](https://github.com/Jolley71717/SkyrimCoop/issues/99) |
 | Three and more players | [#153](https://github.com/Jolley71717/SkyrimCoop/issues/153) |
 | Dawnguard and Dragonborn stories together | [#155](https://github.com/Jolley71717/SkyrimCoop/issues/155) |
 | Guild questlines together | [#156](https://github.com/Jolley71717/SkyrimCoop/issues/156) |
 | Daedric quests and artifacts | [#157](https://github.com/Jolley71717/SkyrimCoop/issues/157) |
-| The Civil War as a group | [#158](https://github.com/Jolley71717/SkyrimCoop/issues/158) |
+| The Civil War as a group: the battles together (one side for the group is in since 0.6.0) | [#158](https://github.com/Jolley71717/SkyrimCoop/issues/158) |
 | Scenes written for one player | [#160](https://github.com/Jolley71717/SkyrimCoop/issues/160) |
 | Riding dragons (Dragonborn) | [#162](https://github.com/Jolley71717/SkyrimCoop/issues/162) |
 | Leveled NPCs look the same | [#164](https://github.com/Jolley71717/SkyrimCoop/issues/164) |
@@ -96,7 +100,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 
 ## Skyrim versions
 
-| Version | Newest version (0.5.2) |
+| Version | Newest version (0.6.0) |
 |---|---|
 | 1.7.104, the current Steam version | made and tested on this version |
 | 1.6.1170 | main features tried |
@@ -105,6 +109,6 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | the others from 1.6.317 to 1.7.103 | experimental |
 | Skyrim VR, the 2011 game, GOG and Microsoft Store | no |
 
-Main features tried: joining, movement, weather, chests, kill moves, riding and shared XP passed our tests there in one real game with scripted friends. The rest has not been tested on that version, nor have two versions in one session. Experimental: the mod loads, but has not been tested there, so expect more bugs. Tell us how it goes ([#152](https://github.com/Jolley71717/SkyrimCoop/issues/152)).
+Main features tried: joining, movement, weather, chests, kill moves, riding and shared XP passed our tests there in one real game with scripted friends, in 0.5.2, and one side in the civil war, the masks, house chests and horses in 0.6.0. The rest has not been tested on that version, nor have two versions in one session. Experimental: the mod loads, but has not been tested there, so expect more bugs. Tell us how it goes ([#152](https://github.com/Jolley71717/SkyrimCoop/issues/152)).
 
 Your idea isn't here? [Propose it](https://github.com/Jolley71717/SkyrimCoop/issues/new?template=idea.yml).

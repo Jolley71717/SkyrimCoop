@@ -8,12 +8,12 @@ Everyone in a session needs the same version of the mod, and the same mods other
 
 - **The Elder Scrolls V: Skyrim Special Edition on Steam** (the Anniversary Edition is the same game with more content; only the Special Edition has been tested). Not the 2011 game ("Legendary Edition"), not Skyrim VR, not the GOG or Microsoft Store versions.
 - Windows.
-- **SKSE64**, the build made for your game version (2.3.1 for game 1.7.104, 2.0.20 for game 1.5.97), from [skse.silverlock.org](https://skse.silverlock.org/) or [its Nexus page](https://www.nexusmods.com/skyrimspecialedition/mods/30379). The game's version is in the properties of `SkyrimSE.exe`. Copy `skse64_loader.exe` and the `skse64_*.dll` next to `SkyrimSE.exe`, and the archive's `Data` folder into the game's `Data` folder.
+- **SKSE64**, the build made for your game version (2.3.1 for game 1.7.104, 2.2.6 for 1.6.1170, 2.2.3 for 1.6.640, 2.0.20 for 1.5.97), from [skse.silverlock.org](https://skse.silverlock.org/) or [its Nexus page](https://www.nexusmods.com/skyrimspecialedition/mods/30379). The game's version is in the properties of `SkyrimSE.exe`. Copy `skse64_loader.exe` and the `skse64_*.dll` next to `SkyrimSE.exe`, and the archive's `Data` folder into the game's `Data` folder.
 - The **latest Microsoft Visual C++ v14 Redistributable (X64)**, from [Microsoft's own page](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). Many PCs already have it.
-- **Address Library for SKSE Plugins**, the file made for your game version, from [its page on Nexus Mods](https://www.nexusmods.com/skyrimspecialedition/mods/32444?tab=files): "All in One (1.7.104.0)" for the current game, or the Special Edition file `version-1-5-97-0.bin` for game 1.5.97. Without it the plugin does not load, and its log says why.
+- **Address Library for SKSE Plugins**, the file made for your game version, from [its page on Nexus Mods](https://www.nexusmods.com/skyrimspecialedition/mods/32444?tab=files): "All in One (1.7.104.0)" for the current game, or the Special Edition file `version-1-5-97-0.bin` for game 1.5.97. For 1.6.1170 and 1.6.640 the file in `Data\SKSE\Plugins` is `versionlib-1-6-1170-0.bin` or `versionlib-1-6-640-0.bin`. Without it the plugin does not load, and its log says why.
 - This mod: install the zip with a mod manager, or extract it into `Skyrim Special Edition\Data`.
 
-The mod is made and tested on game version 1.7.104 (the current Steam version). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, with a warning in the log, but the whole mod has not been tested there. All others do not load.
+The mod is made and tested on game version 1.7.104 (the current Steam version). The main features were also tried on 1.5.97, 1.6.640 and 1.6.1170, in 0.5.2, and one side in the civil war, the masks, house chests and horses in 0.6.0. Every other version from 1.6.317 is experimental: the mod loads, with a warning in the log, but nobody has tested it there. Older versions are not supported.
 
 Always start the game with SKSE (`skse64_loader.exe`, or your mod manager's SKSE launcher).
 

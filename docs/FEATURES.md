@@ -201,7 +201,7 @@ The rule from the Fallout 4 mod carries: every NPC is run by exactly one game, e
 
 **Exclusive choices.** Some choices close another path: the Stormcloaks or the Legion, the Dawnguard or the vampires, the Dark Brotherhood or its destruction, some Daedric quests. The group lives with the choice made in the host's world.
 
-*How:* shared stages carry the choice; a stage that turns a faction hostile waits until no player stands among that faction (the Fallout 4 mod's hostile hold). Of the civil war, Dawnguard and Thirsk the group takes one side, the first a player chooses, and who is on the other keeps that story to themselves (DESIGN.md, "One side for the group"; not run in a game yet). The Dark Brotherhood's fate and Paarthurnax's have no such rule yet.
+*How:* shared stages carry the choice; a stage that turns a faction hostile waits until no player stands among that faction (the Fallout 4 mod's hostile hold). Of the civil war, Dawnguard and Thirsk the group takes one side, the first a player chooses, and who is on the other keeps that story to themselves (DESIGN.md, "One side for the group"; the civil war's choice was seen in one real game with bots as the friends, Dawnguard and Thirsk not yet). The Dark Brotherhood's fate and Paarthurnax's have no such rule yet.
 
 **What stays each player's own.** The Helgen opening (played alone; join after it), word walls, standing stones and shrine blessings, skill books, diseases, vampirism and lycanthropy as a condition, marriage and adoption, a console quickstart, and quests from mods only one player has. Each is a player's own because it is about that character, not the world.
 
@@ -281,7 +281,7 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 **Activators, puzzles and traps.** Levers, chains, buttons, rotating puzzle pillars and claw doors turn for everyone. Pressure plates, swinging blades, dart traps, falling rocks and oil set alight go off once, and are set off or disarmed for everyone.
 
-**Altars.** A Dragon Priest mask laid on its bust, or a weapon laid on a pedestal or in a door that asks for it, lies there for everyone; nobody else's own is taken for it, and who takes it back has it. What an altar hands out of its own, as Konahrik, each player gets for themselves. *Written, not tested in a game yet.*
+**Altars.** A Dragon Priest mask laid on its bust, or a weapon laid on a pedestal or in a door that asks for it, lies there for everyone; nobody else's own is taken for it, and who takes it back has it. What an altar hands out of its own, as Konahrik, each player gets for themselves. *The masks and Konahrik were seen in one real game with a bot as the friend; weapons on pedestals and doors, and two real games, not yet.*
 
 *How:* activations by a player are sent and replayed on the same reference in the other games (the sister mod's "a friend's press is made in your game by their stand-in"); trap state from its trap rules, rewritten for Skyrim's traps.
 
@@ -315,11 +315,11 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 **Horses.** Your horse is yours: bought, named and stabled in your own game, and shown to friends while you ride or lead it. A friend can borrow it: it is back with you once they get off or leave, and you can both own the same one.
 
-*How:* a horse is a follower-like NPC owned by its player's game (docs/DESIGN.md, "Your own horse": each is shown as its owner's, and lent to one friend at a time).
+*How:* a horse is a follower-like NPC owned by its player's game (docs/DESIGN.md, "Your own horse": each is shown as its owner's, and lent to one friend at a time). Seen both ways in one real game with a bot as the friend; what a friend's game shows was not seen yet.
 
 **Houses.** A house bought in the host's world belongs to the group: anyone can go in, sleep there and use its chests, which are shared like any container, unless its owner says otherwise: everyone, the friends they choose, or only themselves (the menu, "Houses' chests"; the host sets what counts for an owner who chose nothing). A chest closed to a friend stays shut and says whose it is, and what only that friend had put there comes back to them. Display shelves, weapon racks and mannequins are not covered. Decorations bought from the steward are there for everyone. Building a Hearthfire house together comes later.
 
-*How:* a house purchase is quest stages and doors, shared as such. Mannequins, weapon plaques and display cases are objects with contents: later, with the sister mod's weapon racks as the model. Hearthfire's building menus run scripts that place pieces: a quest-and-object problem for later.
+*How:* a house purchase is quest stages and doors, shared as such. The owner's choice (docs/DESIGN.md, "A house's chests") was seen to open and close a friend's chest and bookshelf in one real game with a bot as the friend, and our player's dagger came back from the closed one; what a friend's game does at our chests was not seen yet. Mannequins, weapon plaques and display cases are objects with contents: later, with the sister mod's weapon racks as the model. Hearthfire's building menus run scripts that place pieces: a quest-and-object problem for later.
 
 **Crime and bounty.** A crime is the criminal's own: their bounty, the guards' reaction to them, and their jail. A friend's crime doesn't put a bounty on you.
 
