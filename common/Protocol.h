@@ -283,8 +283,8 @@ namespace Protocol
 	//    player's (kHorses), and the server says whose each is (kHorseOwners). A horse is named with its owner. A friend
 	//    asks for one to ride (kHorseAsk, kHorseAnswer).
 	//    What lies on an altar that takes armor or weapons (docs/DESIGN.md "Altars that take armor or weapons"; message types 217 to
-	//    219): a use says what its player held of those too (Activation::lent), a game says what lies on an altar after its
-	//    player's use (kAltars), and the server keeps the last word on each (kRemoteAltars, kAskAltars).
+	//    219): a use says what its player held of those too (Activation::lent), a game says what its player's use laid on an altar
+	//    and took off it (kAltars), and the server keeps what lies on each (kRemoteAltars, kAskAltars).
 	inline constexpr std::uint16_t VERSION = 51;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -521,8 +521,8 @@ namespace Protocol
 		kChatRefused = 212,       // server -> its sender alone, reliable: a line that was not passed on, and why
 		kFollowers = 215,       // client -> server, reliable: our player's followers, all of them, near them or not
 		kFollowerOwners = 216,  // server -> everyone (and to a joiner), reliable: whose each follower is, all of them
-		kAltars = 217,          // client -> server, reliable: what lies on altars now (AltarBatch): after our player's use, or as the host's world has them
-		kRemoteAltars = 218,    // server -> the others, reliable: ... as the session has them; all of them to a joiner and to one that asks
+		kAltars = 217,          // client -> server, reliable: what our player's uses laid on altars and took off them (AltarBatch), or what lies on the host's world's
+		kRemoteAltars = 218,    // server -> everyone, reliable: what lies on them in the session, the sayer told too; all of them to a joiner and to one that asks
 		kAskAltars = 219,       // client -> server, reliable: the type alone: say them all again (after a load); always answered
 		kHover = 220,             // both ways, reliable: whether a player, or an NPC its game runs, hovers as a vampire lord does; the server names the player
 		kNpcRace = 221,           // both ways, reliable: a script changed an NPC's race in a game, or gave it its own back; the server names the sender
@@ -3026,19 +3026,25 @@ namespace Protocol
 		std::uint32_t base = 0;
 		std::uint32_t count = 0;
 		std::uint32_t via = 0;
+		std::uint32_t playerId = 0;  // who laid it: from the server, and of what is taken (kAltars; 0 there: the sayer)
 
 		bool operator==(const AltarThing&) const = default;
 	};
 	inline constexpr std::size_t MAX_ALTAR_THINGS = 8;
 
-	// One altar's word: all that lies there now, nothing included. via: by which reference's use it came to be so. playerId is the
-	// server's (none in kAltars): whose word the session holds.
+	// One altar. From the server: all that lies there now, nothing included; via: by which reference's use it came to be so; playerId:
+	// who changed it last. From a game (kAltars): what its player's uses laid there (things) and took off (took), never all that lies
+	// there, as a friend's may lie there that this game has not laid yet; or undone alone: a load took back this player's last
+	// changes to it. The host's record: all its world has there, as things. cell: the interior cell it stands in, else its worldspace.
 	struct Altar
 	{
 		std::uint32_t           ref = 0;
 		std::uint32_t           via = 0;
 		std::uint32_t           playerId = 0;
 		std::vector<AltarThing> things;
+		std::uint32_t           cell = 0;        // kAltars
+		bool                    undone = false;  // kAltars
+		std::vector<AltarThing> took;            // kAltars
 
 		bool operator==(const Altar&) const = default;
 	};
@@ -3046,12 +3052,13 @@ namespace Protocol
 	inline constexpr std::size_t MAX_ALTARS = 1024;  // the server keeps for a session; past it a new one is not kept (said once)
 
 	// kAltars (record: the host's world had them so before the session: taken only where it has no word yet) and kRemoteAltars
-	// (last: the end of all of them, sent to a joiner or an asker; it may hold none).
+	// (all: part of all of them, sent to a joiner or an asker; last: the end of that, which may hold none).
 	struct AltarBatch
 	{
 		bool               record = false;
 		bool               last = false;
 		std::vector<Altar> altars;
+		bool               all = false;
 
 		bool operator==(const AltarBatch&) const = default;
 	};
@@ -9452,29 +9459,41 @@ namespace Protocol
 		return out;
 	}
 
-	// kAltars, kRemoteAltars: a flags byte (1: record, 2: last), a count (0 to MAX_ALTAR_BATCH; 0 only for the last), then each altar:
-	// ref, via, playerId (kRemoteAltars), its count of things (0 to MAX_ALTAR_THINGS), each thing: base, count, via. None for an
-	// altar of no reference, a thing of no form or no count, or a form twice.
+	// kAltars, kRemoteAltars: a flags byte (1: record, 2: last, 4: all), a count (0 to MAX_ALTAR_BATCH; 0 only for the last), then each
+	// altar: ref, via. kRemoteAltars: playerId, a count of things (0 to MAX_ALTAR_THINGS), each: base, count, via, playerId. kAltars:
+	// cell, a byte (1: undone), a count of things laid and one of things taken, each: base, count, via, and of one taken playerId. None for an
+	// altar of no reference, a thing of no form or no count, a form twice (laid and taken included), or a change that is none.
 	inline std::vector<std::uint8_t> Encode(const AltarBatch& a_msg, MessageType a_type)
 	{
 		Writer     w{ a_type };
 		const bool remote = a_type == MessageType::kRemoteAltars;
-		w.U8(remote ? (a_msg.last ? 2 : 0) : (a_msg.record ? 1 : 0));
+		w.U8(static_cast<std::uint8_t>(remote ? (a_msg.last ? 2 : 0) | (a_msg.all ? 4 : 0) : (a_msg.record ? 1 : 0)));
 		const auto count = (std::min)(a_msg.altars.size(), MAX_ALTAR_BATCH);
 		w.U8(static_cast<std::uint8_t>(count));
+		const auto list = [&](const std::vector<AltarThing>& a_things, bool a_whose) {
+			const auto things = (std::min)(a_things.size(), MAX_ALTAR_THINGS);
+			w.U8(static_cast<std::uint8_t>(things));
+			for (std::size_t k = 0; k < things; ++k) {
+				w.U32(a_things[k].base);
+				w.U32(a_things[k].count);
+				w.U32(a_things[k].via);
+				if (a_whose) {
+					w.U32(a_things[k].playerId);
+				}
+			}
+		};
 		for (std::size_t i = 0; i < count; ++i) {
 			const auto& altar = a_msg.altars[i];
 			w.U32(altar.ref);
 			w.U32(altar.via);
 			if (remote) {
 				w.U32(altar.playerId);
-			}
-			const auto things = (std::min)(altar.things.size(), MAX_ALTAR_THINGS);
-			w.U8(static_cast<std::uint8_t>(things));
-			for (std::size_t k = 0; k < things; ++k) {
-				w.U32(altar.things[k].base);
-				w.U32(altar.things[k].count);
-				w.U32(altar.things[k].via);
+				list(altar.things, true);
+			} else {
+				w.U32(altar.cell);
+				w.U8(altar.undone ? 1 : 0);
+				list(altar.things, false);
+				list(altar.took, true);
 			}
 		}
 		return w.Data();
@@ -9490,35 +9509,57 @@ namespace Protocol
 		Reader     r{ a_data };
 		r.U8();
 		const auto flags = r.U8();
-		if (flags != 0 && flags != (remote ? 2 : 1)) {
+		if (remote ? flags != 0 && flags != 4 && flags != 6 : flags > 1) {
 			return std::nullopt;
 		}
-		AltarBatch msg{ .record = flags == 1, .last = flags == 2 };
+		AltarBatch msg{ .record = flags == 1, .last = flags == 6, .all = flags >= 4 };
 		const auto count = r.U8();
 		if (!r.Ok() || count > MAX_ALTAR_BATCH || (count == 0 && !msg.last)) {
 			return std::nullopt;
 		}
-		for (std::uint8_t i = 0; i < count; ++i) {
-			Altar altar;
-			altar.ref = r.U32();
-			altar.via = r.U32();
-			if (remote) {
-				altar.playerId = r.U32();
-			}
+		const auto list = [&](std::vector<AltarThing>& a_out, const std::vector<AltarThing>& a_other, bool a_whose) {
 			const auto things = r.U8();
-			if (!r.Ok() || altar.ref == 0 || things > MAX_ALTAR_THINGS) {
-				return std::nullopt;
+			if (!r.Ok() || things > MAX_ALTAR_THINGS) {
+				return false;
 			}
 			for (std::uint8_t k = 0; k < things; ++k) {
 				AltarThing thing;
 				thing.base = r.U32();
 				thing.count = r.U32();
 				thing.via = r.U32();
-				if (!r.Ok() || thing.base == 0 || thing.count == 0 ||
-					std::ranges::any_of(altar.things, [&](const AltarThing& a_t) { return a_t.base == thing.base; })) {
+				if (a_whose) {
+					thing.playerId = r.U32();
+				}
+				const auto same = [&](const AltarThing& a_t) { return a_t.base == thing.base; };
+				if (!r.Ok() || thing.base == 0 || thing.count == 0 || std::ranges::any_of(a_out, same) || std::ranges::any_of(a_other, same)) {
+					return false;
+				}
+				a_out.push_back(thing);
+			}
+			return true;
+		};
+		for (std::uint8_t i = 0; i < count; ++i) {
+			Altar altar;
+			altar.ref = r.U32();
+			altar.via = r.U32();
+			if (remote) {
+				altar.playerId = r.U32();
+			} else {
+				altar.cell = r.U32();
+				const auto undone = r.U8();
+				if (undone > 1 || (undone == 1 && msg.record)) {
 					return std::nullopt;
 				}
-				altar.things.push_back(thing);
+				altar.undone = undone == 1;
+			}
+			if (!r.Ok() || altar.ref == 0 || !list(altar.things, {}, remote) || (!remote && !list(altar.took, altar.things, true))) {
+				return std::nullopt;
+			}
+			if (!remote && (altar.undone ? !altar.things.empty() || !altar.took.empty() : altar.things.empty() && altar.took.empty())) {
+				return std::nullopt;
+			}
+			if (msg.record && !altar.took.empty()) {
+				return std::nullopt;
 			}
 			msg.altars.push_back(std::move(altar));
 		}
@@ -9529,14 +9570,14 @@ namespace Protocol
 	}
 
 	// a_altars in batches of MAX_ALTAR_BATCH, each encoded as a_type. a_flag: the host's record (kAltars), or all of them
-	// (kRemoteAltars): the last batch says so, and there is one with none in it too.
+	// (kRemoteAltars): each batch says so, the last that it is, and there is one with none in it too.
 	inline std::vector<std::vector<std::uint8_t>> AltarBatches(const std::vector<Altar>& a_altars, MessageType a_type, bool a_flag = false)
 	{
 		std::vector<std::vector<std::uint8_t>> out;
 		const bool                             all = a_flag && a_type == MessageType::kRemoteAltars;
 		for (std::size_t at = 0; at < a_altars.size() || (all && out.empty()); at += MAX_ALTAR_BATCH) {
 			const auto end = (std::min)(a_altars.size(), at + MAX_ALTAR_BATCH);
-			AltarBatch batch{ .record = a_flag && !all, .last = all && end == a_altars.size() };
+			AltarBatch batch{ .record = a_flag && !all, .last = all && end == a_altars.size(), .all = all };
 			batch.altars.assign(a_altars.begin() + static_cast<std::ptrdiff_t>(at), a_altars.begin() + static_cast<std::ptrdiff_t>(end));
 			out.push_back(Encode(batch, a_type));
 		}

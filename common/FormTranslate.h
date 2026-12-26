@@ -983,8 +983,11 @@ namespace FormTranslate
 			kept.reserve(msg->altars.size());
 			for (auto& altar : msg->altars) {
 				bool whole = a_ctx.Key(altar.ref) && key(altar.via);
-				for (auto& thing : altar.things) {
-					whole = whole && a_ctx.Key(thing.base) && key(thing.via);
+				whole = whole && key(altar.cell);
+				for (auto* list : { &altar.things, &altar.took }) {
+					for (auto& thing : *list) {
+						whole = whole && a_ctx.Key(thing.base) && key(thing.via);
+					}
 				}
 				if (whole) {
 					kept.push_back(std::move(altar));

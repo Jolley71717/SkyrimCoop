@@ -2,22 +2,23 @@
 #
 # CLAIM    A mask a friend lays on a bust lies there in our game too, and our player's own one stays with them; one they take back is
 #          off it. Ours, laid, is told to the friend. A word alone (a friend who was elsewhere) is made here by the bust's own script.
-#          After a load that undid our laying it the friend hears so. Konahrik is each player's own.
+#          A friend who takes their own off their own bust leaves ours on ours. After a load that undid our laying it the friend
+#          hears so; after a friend's load that undid their taking ours, ours lies there again. Konahrik is each player's own.
 # COVERS   src/game/Altars.cpp, AltarRules.h, AltarScripts.h, the part of Keeps.cpp and WorldObjects.cpp they use; AltarBook.h on the server.
 # ENGINE   `script <ref>` has the bust's own script variables as the script engine holds them (`placed=`), `drops count` the engine's
 #          inventory of our player. The script itself was read: with nothing placed it asks the user for its mask, takes it and shows it;
 #          with one placed it gives it back. `altars <ref>` is the mod's own book: what it believes lies there, and what it still owes.
 # SCENE    Our player in the sanctuary of Labyrinthian, one plain mask of the first bust in their bag, every bust empty as in a save
-#          that never was there. A friend beside the busts. A bot has no game: it says its use with what it held, then what lies there.
+#          that never was there. A friend beside the busts. A bot has no game: it says its use with what it held, then what it laid or took.
 # HAPPENED `placed=` turns over in the bust's script each time, so its run did ask and did take or give.
 # ELSE     A mask that is worn could be taken off and look gone: the count is of the bag, worn or not.
-# BREAK    Unit tests with planted faults for the rules (tests/AltarTests.cpp, tests/AltarScriptTests.cpp). Never played yet, so
-#          never seen to fail in a game.
+# BREAK    Unit tests with planted faults for the rules (tests/AltarTests.cpp, tests/AltarScriptTests.cpp). Played once
+#          before the steps theirs and undo were in it, and passed; never seen to fail in a game.
 # BACK     It writes and loads a save of its own, SkyrimCoopLaneAltars: load another one after the lane.
 #
 # Not here, for it takes a second real game: that the friend's own bag loses and gets the mask.
 #   tools\fastlane\fastlane.ps1 altars
-# Stand anywhere, in a save whose player never laid a mask there. About four minutes.
+# Stand anywhere, in a save whose player never laid a mask there. About six minutes.
 title a mask on a bust of Bromjunaar lies there for the group, and nobody loses or gets one for it
 
 step setup
@@ -64,7 +65,7 @@ expect reply 'count=1$' -- check: ours is still ours
 dev altars 000F8486
 expect reply 'here=$MASKx1 owes=none' -- check: as the session has it
 tell bot:friend use 000F8486
-tell bot:friend altar 000F8486 nothing
+tell bot:friend altar 000F8486 -$MASK:1
 wait until game 'World: player [0-9]+ used 000F8486 ' 20 -- happened: used once more
 wait 6
 dev script 000F8486
@@ -101,12 +102,26 @@ expect reply ' placed=1' -- happened: it lies there
 dev drops count $MASK
 expect reply 'count=0$' -- check: out of our bag
 
+# Two players' masks of one kind: the friend has their own on their own bust, which the session does not count, and takes it.
+step theirs
+need game
+tell bot:friend use 000F8486
+tell bot:friend altar 000F8486 -$MASK:1
+wait until game 'Altars: 000F8486, used by a friend, gives $MASK' 15 -- happened: our bust gave ours to the stand-in
+wait until bot:friend 'altar 000F8486 player $US has $MASK:1' 15 -- check: the session has ours there still
+wait until game 'Altars: 000F8486 is run by nobody' 40 -- happened: ours goes back on it
+wait 6
+dev script 000F8486
+expect reply ' placed=1' -- check: ours lies there
+dev drops count $MASK
+expect reply 'count=0$' -- check: and was not handed to us
+
 step load
 need game
 dev console load SkyrimCoopLaneAltars -- the world in which it is still in our bag
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
-wait until bot:friend 'altar 000F8486 player $US has nothing' 30 -- check: the friend's game hears that it is off
+wait until bot:friend 'altar 000F8486 player [0-9]+ has nothing' 30 -- check: the friend's game hears that it is off
 dev script 000F8486
 expect reply ' placed=0' -- happened: the save has it empty
 dev drops count $MASK
@@ -116,6 +131,32 @@ dev script 000F8486
 expect reply ' placed=0' -- check: and nothing was laid there after
 dev drops count $MASK
 expect reply 'count=1$'
+
+# The friend takes ours, then loads a save from before that: it is not gone for everybody.
+step undo
+need game
+dev use 000F8486
+wait until bot:friend 'altar 000F8486 player $US has $MASK:1' 15
+wait 4
+tell bot:friend use 000F8486
+tell bot:friend altar 000F8486 -$MASK:1:$US
+wait until game 'Altars: the session has - on 000F8486' 15 -- happened: the friend has it
+wait 6
+dev script 000F8486
+expect reply ' placed=0' -- check: off it
+dev drops count $MASK
+expect reply 'count=0$'
+tell bot:friend altar 000F8486 undone
+wait until game 'Altars: the session has $MASKx1 on 000F8486' 15 -- happened: the word before theirs
+wait until game 'Altars: 000F8486 is run by nobody' 40
+wait 6
+dev script 000F8486
+expect reply ' placed=1' -- check: ours lies there again
+dev use 000F8486
+wait until bot:friend 'altar 000F8486 player $US has nothing' 15 -- check: the friend's game hears that we took it
+wait 4
+dev drops count $MASK
+expect reply 'count=1$' -- check: ours, once
 
 # A word alone, as for a friend who used it while our player was elsewhere: the bust's own script makes it, run by nobody.
 step word
@@ -127,7 +168,7 @@ dev script 000F8488
 expect reply ' placed=1' -- check: it lies there
 dev drops count $SECOND
 expect reply 'count=0$'
-tell bot:friend altar 000F8488 nothing
+tell bot:friend altar 000F8488 -$SECOND:1
 wait until game 'Altars: 000F8488 is run by nobody' 40 -- happened
 wait 6
 dev script 000F8488

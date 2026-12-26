@@ -41,15 +41,17 @@ namespace Altars
 		Laid                                                 laid;
 		Laid                                                 before;         // as it was when a load was begun
 		Laid::Things                                         handBefore;
+		std::vector<AltarRules::Uses::Going>                 going;          // runs the loaded save caught halfway, begun again once it is loaded
 		std::vector<Place>                                   known;          // what our player used lately
 		std::unordered_map<std::uint32_t, Clock::time_point> quiet;          // by altar: no run of our own until then
-		std::set<std::uint32_t>                              toSay;          // changed by our player's use
-		Laid::Things                                         toHand;         // our player's own, that an altar gave in nobody's run
+		std::set<std::uint32_t>                              undone;         // our last changes there, which a load took back: to be said
+		Laid::Things                                         toHand;         // our player's own, that an altar gave in nobody's run: a form, or one thing by its reference
 		Clock::time_point                                    nextLook{};
 		std::uint32_t                                        ourId = 0;
 		bool                                                 active = false;  // in a session and let in
 		bool                                                 host = false;
 		bool                                                 askDue = false;
+		bool                                                 loaded = false;     // a load since the session last said all it has
 		bool                                                 recordDue = false;  // the host's: once the session has said all it has
 
 		std::atomic<bool>       inSession{ false };
@@ -76,17 +78,55 @@ namespace Altars
 			until = (std::max)(until, a_until);
 		}
 
+		constexpr std::size_t MAX_GOING = 64;
+		constexpr std::size_t MAX_TOLD = 64;  // forms one of them is told of
+
+		// A user is noted by number, and a stand-in's says nothing after a load: its run names none then.
+		std::vector<AltarRules::Uses::Going> UnderWay(Clock::time_point a_now)  // under the lock
+		{
+			auto out = uses.UnderWay();
+			std::erase_if(out, [&](const auto& a_g) {
+				const auto it = quiet.find(a_g.altar);
+				return it == quiet.end() || it->second <= a_now;  // long over
+			});
+			for (auto& one : out) {
+				if (FormIds::IsRuntime(one.user)) {
+					one.user = 0;
+				}
+			}
+			if (out.size() > MAX_GOING) {
+				out.resize(MAX_GOING);
+			}
+			return out;
+		}
+
 		// The forms a call names: a form, or each one of a list. None for a reference: that is one thing of its own, not one of a kind.
 		std::vector<std::uint32_t> BasesOf(RE::TESForm* a_form)
 		{
 			std::vector<std::uint32_t> out;
 			if (const auto list = a_form ? a_form->As<RE::BGSListForm>() : nullptr) {
 				for (const auto* one : list->forms) {
-					if (one && !one->Is(RE::FormType::Reference)) {
+					if (one && !one->As<RE::TESObjectREFR>()) {
 						out.push_back(one->GetFormID());
 					}
 				}
 			} else if (a_form && !a_form->As<RE::TESObjectREFR>()) {
+				out.push_back(a_form->GetFormID());
+			}
+			return out;
+		}
+
+		// ... and those: a call's own reference, or a list's.
+		std::vector<std::uint32_t> RefsOf(RE::TESForm* a_form)
+		{
+			std::vector<std::uint32_t> out;
+			if (const auto list = a_form ? a_form->As<RE::BGSListForm>() : nullptr) {
+				for (auto* one : list->forms) {
+					if (one && one->As<RE::TESObjectREFR>()) {
+						out.push_back(one->GetFormID());
+					}
+				}
+			} else if (a_form && a_form->As<RE::TESObjectREFR>()) {
 				out.push_back(a_form->GetFormID());
 			}
 			return out;
@@ -113,18 +153,29 @@ namespace Altars
 			return out.empty() ? "-" : out;
 		}
 
-		Protocol::Altar Word(std::uint32_t a_ref)  // under the lock
+		std::vector<Protocol::AltarThing> Taken(const std::vector<Laid::Told>& a_things)
 		{
-			Protocol::Altar out{ .ref = a_ref, .via = laid.Via(a_ref) };
-			for (const auto& one : laid.Here(a_ref)) {
-				out.things.push_back({ one.base, one.count, one.via });
+			std::vector<Protocol::AltarThing> out;
+			for (const auto& one : a_things) {
+				out.push_back({ one.thing.base, one.thing.count, one.thing.via, one.by });
+			}
+			return out;
+		}
+
+		std::vector<Protocol::AltarThing> Named(const Laid::Things& a_things)
+		{
+			std::vector<Protocol::AltarThing> out;
+			for (const auto& one : a_things) {
+				out.push_back({ one.base, one.count, one.via });
 			}
 			return out;
 		}
 
 		// The altar's own script run once more, by nobody: its OnActivate sent to it alone, as SkyrimVM's sink of an activation sends
 		// it (+9DB090; SE +925530), so nothing else hears that something was used, and no lock or blocked activation stands in the
-		// way. Its user is the pedestal that is used for it, or the altar itself. Main thread.
+		// way. The version of the script's current state is run, as the event's is: SendEvent (+14B3800; SE +125A700) and this call
+		// (+14B3FF0; SE +125B000) both go on to the one that looks the function up by the object's state (+14B40E0; SE +125B0F0). Its
+		// user is the pedestal that is used for it, or the altar itself. Main thread.
 		bool Send(RE::TESObjectREFR* a_altar, RE::TESObjectREFR* a_user, const std::vector<std::string>& a_scripts)
 		{
 			using namespace RE::BSScript;
@@ -169,7 +220,8 @@ namespace Altars
 			}
 			for (const auto& one : hand) {
 				const auto base = RE::TESForm::LookupByID(one.base);
-				const bool done = !base || Keeps::Hand(base, one.count, nullptr);
+				const auto thing = base ? base->As<RE::TESObjectREFR>() : nullptr;
+				const bool done = !base || (thing ? Keeps::HandOver(thing) : Keeps::Hand(base, one.count, nullptr));
 				std::lock_guard guard{ lock };
 				if (!done) {
 					toHand.push_back(one);  // the script engine took no call: again next tick
@@ -209,7 +261,7 @@ namespace Altars
 					std::lock_guard guard{ lock };
 					laid.Tried(ref);
 					quiet[ref] = a_now + AGAIN;
-					if (!user || place.scripts.empty()) {
+					if (!user || user->As<RE::Actor>() || place.scripts.empty()) {  // no one is ever said to have used it
 						continue;  // not to be brought here, and not for ever
 					}
 					uses.Begin(ref, user->GetFormID(), named, held, true);
@@ -229,7 +281,8 @@ namespace Altars
 			passed.Clear();
 			known.clear();
 			quiet.clear();
-			toSay.clear();
+			undone.clear();
+			going.clear();
 			listens.store(0, std::memory_order_relaxed);
 		}
 	}
@@ -245,6 +298,7 @@ namespace Altars
 			if (place.named.empty()) {
 				continue;
 			}
+			laid.Placed(place.ref, place.cell);
 			Hush(place.ref, now + QUIET);
 			std::erase_if(known, [&](const Place& a_p) { return a_p.ref == place.ref && a_p.via == place.via; });
 			if (known.size() >= MAX_KNOWN) {
@@ -264,6 +318,7 @@ namespace Altars
 				passed.Begin(place.ref, place.via, now);
 			}
 			if (!place.named.empty()) {
+				laid.Placed(place.ref, place.cell);
 				uses.Begin(place.ref, user, place.named, a_held);
 				Hush(place.ref, now + QUIET);
 				Listen(now);
@@ -271,15 +326,10 @@ namespace Altars
 		}
 	}
 
-	bool NotOurs(std::uint32_t a_object, std::uint32_t a_user, bool a_activated)
+	bool NotOurs(std::uint32_t a_object, std::uint32_t a_user)
 	{
-		// A run that a save caught halfway goes on after the load: its stand-in is gone, or it was nobody's. In a session such a one
-		// is not our player's.
-		if (a_activated && (a_user == 0 || a_user == a_object) && inSession.load(std::memory_order_relaxed)) {
-			return true;
-		}
 		std::lock_guard guard{ lock };
-		return passed.Friends(a_object, a_user);
+		return passed.Friends(a_object, a_user, Clock::now());
 	}
 
 	bool Answers() { return Clock::now().time_since_epoch().count() < listens.load(std::memory_order_relaxed); }
@@ -315,15 +365,10 @@ namespace Altars
 					continue;
 				}
 				thing.via = place->via;
-				bool say = false;
 				if (a_call.act == Act::kTake) {
-					say = laid.Took(place->ref, thing, Who::kOurs);
+					laid.Took(place->ref, thing, Who::kOurs);
 				} else {
-					say = laid.Gave(place->ref, thing, Who::kOurs).say;
-					out.laid = out.laid || say;
-				}
-				if (say) {
-					toSay.insert(place->ref);
+					out.laid = laid.Gave(place->ref, thing, Who::kOurs).laid || out.laid;
 				}
 				last = std::format("ours {:08X} {} {:08X}", place->ref, a_call.act == Act::kTake ? "took" : "gave", thing.base);
 			}
@@ -340,7 +385,7 @@ namespace Altars
 			return std::nullopt;  // a chest beside it, say: each game's own
 		}
 		const auto    who = nobody ? Who::kNobody : Who::kFriend;
-		const auto    via = passed.Friends(a_call.object, a_call.user) && a_call.user != a_call.object ? a_call.user : 0;
+		const auto    via = passed.Friends(a_call.object, a_call.user, now) && a_call.user != 0 && a_call.user != a_call.object ? a_call.user : 0;
 		bool          answered = nobody;
 		std::uint64_t total = 0;
 		for (const auto base : bases) {
@@ -363,6 +408,11 @@ namespace Altars
 				counts.owed += gives.owed ? 1 : 0;
 			}
 		}
+		if (nobody && a_call.act == Act::kGive) {
+			for (const auto ref : RefsOf(a_call.form)) {
+				toHand.push_back({ ref, 1 });  // one thing there is once: our player's, whoever the run is for
+			}
+		}
 		if (!answered) {
 			return std::nullopt;
 		}
@@ -383,7 +433,7 @@ namespace Altars
 		host = a_host;
 		active = true;
 		inSession = true;
-		toSay.clear();
+		undone.clear();
 		// The server sends all it has by itself. To the host it may be of another world: asked for again once it heard which it is in.
 		askDue = a_host;
 		recordDue = a_host;
@@ -401,25 +451,26 @@ namespace Altars
 		const auto now = Clock::now();
 		for (const auto& altar : a_batch.altars) {
 			++counts.heard;
-			Laid::Things things;
+			std::vector<Laid::Told> word;
+			Laid::Things            things;
 			for (const auto& one : altar.things) {
 				things.push_back({ one.base, one.count, one.via });
+				word.push_back({ things.back(), one.playerId == ourId ? 0 : one.playerId });
 			}
-			if (toSay.contains(altar.ref)) {
-				continue;  // our player's use of just now is newer, and on its way
+			laid.Heard(altar.ref, altar.via, std::move(word));
+			logs::info("Altars: the session has {} on {:08X}", Listed(things), altar.ref);
+			if (a_batch.all && loaded && altar.playerId == ourId && laid.Undone(altar.ref)) {
+				undone.insert(altar.ref);
+				Hush(altar.ref, now + QUIET);
+				logs::info("Altars: this load took back what our player did last at {:08X}: the session is told", altar.ref);
 			}
-			if (laid.Heard(altar.ref, altar.via, things, altar.playerId == ourId)) {
-				toSay.insert(altar.ref);
-				logs::info("Altars: {:08X} has not what our player's game told the session before this load: said again as it is", altar.ref);
-			} else {
-				logs::info("Altars: the session has {} on {:08X}", Listed(things), altar.ref);
-			}
-			if (!a_batch.last) {
+			if (!a_batch.all) {
 				Hush(altar.ref, now + QUIET);  // the friend's use may still be on its way to being made here by their stand-in
 			}
 		}
-		if (a_batch.last && host && !askDue) {
-			recordDue = true;
+		if (a_batch.last) {
+			loaded = false;
+			recordDue = recordDue || (host && !askDue);
 		}
 	}
 
@@ -437,7 +488,7 @@ namespace Altars
 		active = host = askDue = recordDue = false;
 		inSession = false;
 		ourId = 0;
-		toSay.clear();
+		undone.clear();
 	}
 
 	void Frame(const SendFn& a_send)
@@ -455,14 +506,18 @@ namespace Altars
 				if (ask) {
 					recordDue = false;  // once all the session has came back
 				}
-				for (const auto ref : std::exchange(toSay, {})) {
-					news.push_back(Word(ref));
-					laid.Said(ref);
+				for (const auto ref : std::exchange(undone, {})) {
+					news.push_back({ .ref = ref, .undone = true });  // where it stands is not known to a save older than its first use
+				}
+				for (const auto ref : laid.Untold()) {
+					if (const auto change = laid.Tell(ref)) {
+						news.push_back({ .ref = ref, .via = change->via, .things = Named(change->laid), .cell = change->cell, .took = Taken(change->took) });
+						logs::info("Altars: our player laid {} on {:08X} and took {} thing(s) off it: the session is told", Listed(change->laid), ref, change->took.size());
+					}
 				}
 				if (host && std::exchange(recordDue, false)) {
 					for (const auto ref : laid.Unsaid()) {
-						record.push_back(Word(ref));
-						laid.Said(ref);
+						record.push_back({ .ref = ref, .via = laid.Via(ref), .things = Named(laid.Here(ref)), .cell = laid.Cell(ref) });
 					}
 				}
 				counts.said += news.size() + record.size();
@@ -475,9 +530,6 @@ namespace Altars
 			}
 			if (ask) {
 				a_send(Protocol::Writer{ Protocol::MessageType::kAskAltars }.Data());
-			}
-			for (const auto& altar : news) {
-				logs::info("Altars: our player's use left {} thing(s) on {:08X}: the session is told", altar.things.size(), altar.ref);
 			}
 			if (!record.empty()) {
 				logs::info("Altars: told the session of {} altar(s) of this world with something on them", record.size());
@@ -506,12 +558,29 @@ namespace Altars
 		if (!a_worked) {
 			laid = before;  // SKSE's revert came, and no save after it
 			toHand = handBefore;
+			going.clear();
 		}
 		before.Clear();
 		handBefore.clear();
 		laid.LeaveSession();
+		auto caught = std::exchange(going, {});
 		ForgetRuns();
+		// The scripts a save caught halfway go on now, told what they were told, and nothing of our player's is in them.
+		const auto now = Clock::now();
+		for (const auto& one : caught) {
+			std::vector<std::uint32_t>      named;
+			std::vector<Protocol::LentItem> held;
+			for (const auto& thing : one.held) {
+				named.push_back(thing.base);
+				held.push_back({ thing.base, static_cast<std::uint16_t>((std::min<std::uint32_t>)(thing.count, 0xFFFF)) });
+			}
+			uses.Begin(one.altar, one.user, named, held, true);
+			passed.Begin(one.altar, one.user, now);
+			Hush(one.altar, now + QUIET);
+			Listen(now);
+		}
 		askDue = active;
+		loaded = true;
 	}
 
 	void WriteCoSave(SKSE::SerializationInterface* a_intf)
@@ -519,10 +588,12 @@ namespace Altars
 		std::vector<std::uint8_t> bytes;
 		{
 			std::lock_guard guard{ lock };
-			if (laid.Size() == 0 && toHand.empty()) {
+			const auto way = UnderWay(Clock::now());
+			if (laid.Size() == 0 && toHand.empty() && way.empty()) {
 				return;
 			}
-			// What is to be handed over goes first: a count, then each form and how many.
+			// What is to be handed over goes first: a count, then each form and how many. Then the runs under way: a count, then
+			// each: the altar, its user, how many things it is told are held, each form and how many.
 			const auto put = [&](std::uint32_t a_n) {
 				for (int i = 0; i < 4; ++i) {
 					bytes.push_back(static_cast<std::uint8_t>(a_n >> (8 * i)));
@@ -534,6 +605,17 @@ namespace Altars
 				put(toHand[i].base);
 				put(toHand[i].count);
 			}
+			put(static_cast<std::uint32_t>(way.size()));
+			for (const auto& one : way) {
+				const auto held = (std::min)(one.held.size(), MAX_TOLD);
+				put(one.altar);
+				put(one.user);
+				put(static_cast<std::uint32_t>(held));
+				for (std::size_t i = 0; i < held; ++i) {
+					put(one.held[i].base);
+					put(one.held[i].count);
+				}
+			}
 			const auto rest = laid.Save();
 			bytes.insert(bytes.end(), rest.begin(), rest.end());
 		}
@@ -544,7 +626,7 @@ namespace Altars
 
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
 	{
-		constexpr std::size_t MOST = Laid::MAX_BYTES + 4 + 8 * AltarRules::MAX_ALTARS;
+		constexpr std::size_t MOST = Laid::MAX_BYTES + 4 + 8 * AltarRules::MAX_ALTARS + 4 + MAX_GOING * (12 + 8 * MAX_TOLD);
 		std::vector<std::uint8_t> bytes;
 		if (a_version == COSAVE_ALTARS_VERSION && a_length <= MOST) {
 			bytes.resize(a_length);
@@ -575,7 +657,26 @@ namespace Altars
 				hand.push_back({ id, many });
 			}
 		}
+		std::vector<AltarRules::Uses::Going> way;
+		const auto                           ways = get();
+		for (std::uint32_t i = 0; i < ways && at < bytes.size(); ++i) {
+			const auto altar = get();
+			const auto user = get();
+			const auto told = get();
+			AltarRules::Uses::Going one{ .altar = altar != 0 ? now(altar) : 0, .user = user != 0 ? now(user) : 0 };
+			for (std::uint32_t k = 0; k < told && at < bytes.size(); ++k) {
+				const auto base = get();
+				const auto many = get();
+				if (const auto id = base != 0 ? now(base) : 0; id != 0) {
+					one.held.push_back({ id, many });
+				}
+			}
+			if (one.altar != 0 && (user == 0 || one.user != 0) && way.size() < MAX_GOING) {
+				way.push_back(std::move(one));
+			}
+		}
 		std::lock_guard guard{ lock };
+		going = std::move(way);
 		if (!laid.Load({ bytes.begin() + static_cast<std::ptrdiff_t>(at), bytes.end() }, now)) {
 			logs::warn("Co-save: the record of what lies on altars can't be read (version {}, {} bytes): it starts empty", a_version, a_length);
 		} else {

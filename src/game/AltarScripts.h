@@ -15,9 +15,9 @@
 // (tests/AltarScriptTests.cpp); src/game/WorldObjects.cpp hands it the files.
 //
 // The walk starts at OnActivate, in every state's version of it, and follows the calls into the script's own functions and the
-// types it extends, with its timers and its states' begins. It looks for one thing: RemoveItem on the one who used it, or on the
-// player, of what a property of the script names. The properties' names are the answer; what they hold is the reference's own, read
-// from the live script. What the code finds as it runs (the weapon in a hand, as a rack takes) is no property, and names nothing.
+// types it extends, with its states' begins; not a timer's event, a run of its own that names nobody whose use began it. It looks
+// for one thing: RemoveItem on the one who used it, or on the player, of what a property of the script names. The properties'
+// names are the answer; what they hold is the reference's own, read from the live script. What the code finds as it runs (the weapon in a hand, as a rack takes) is no property, and names nothing.
 // One that only asks (GetItemCount: an ore vein's pickaxe) takes nothing, and is no altar.
 namespace AltarScripts
 {
@@ -218,8 +218,6 @@ namespace AltarScripts
 					if (Same(name, "gotostate")) {
 						Reach("onbeginstate");
 						Reach("onendstate");
-					} else if (Same(name, "registerforsingleupdate") || Same(name, "registerforupdate")) {
-						Reach("onupdate");
 					}
 					if (Own(a_in, name, a_args, 3, a_args[2])) {
 						return;

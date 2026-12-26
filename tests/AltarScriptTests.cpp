@@ -70,13 +70,12 @@ TEST("altar scripts: one that only asks, or takes from a chest, or what a hand h
 	CHECK(Of({}).empty());
 }
 
-TEST("altar scripts: a use is followed into the script's own functions, its timer, its states and the type it extends")
+TEST("altar scripts: a use is followed into the script's own functions, its states and the type it extends")
 {
 	const auto takes = [](const char* a_in) { return Code(a_in, { Player("::temp0"), Takes("::temp0", "::Mask_var") }); };
 	CHECK(Of({ Code("OnActivate", { Method("Lay", "self", "::none", { "akActionRef" }) }), Code("Lay", { Takes("akActionRef", "::Mask_var") }) }) == MASK);
-	CHECK(Of({ Code("OnActivate", { Method("RegisterForSingleUpdate", "self", "::none", { "1.0" }) }), takes("OnUpdate") }) == MASK);
+	CHECK(Of({ Code("OnActivate", { Method("RegisterForSingleUpdate", "self", "::none", { "1.0" }) }), takes("OnUpdate") }).empty());  // a timer's run names nobody as its user
 	CHECK(Of({ Code("OnActivate", { Method("GotoState", "self", "::none", { "\"laid\"" }) }), takes("OnBeginState") }) == MASK);
-	CHECK(Of({ Code("OnActivate", {}), takes("OnUpdate") }).empty());
 	const Script base{ .name = "AltarBase", .parent = "ObjectReference", .variables = { { "::Mask_var", "Armor" } }, .functions = { Code("OnActivate", { Takes("akActionRef", "::Mask_var") }) } };
 	CHECK(Of({}, "AltarBase", { base }) == MASK);
 }

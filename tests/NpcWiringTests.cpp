@@ -170,6 +170,29 @@ TEST("altar wiring: a load, a new world, the host's world and the co-save all re
 	CHECK(main.contains("Altars::ReadCoSave(a_intf, version, length);"));
 }
 
+TEST("altar wiring: runs a save caught halfway go on as nobody's, a load's undoing is told, and one thing given in nobody's run is handed over itself")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto altars = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / "Altars.cpp"));
+	CHECK(Body(altars, "void WriteCoSave(").contains("UnderWay(Clock::now())"));
+	CHECK(Body(altars, "void ReadCoSave(").contains("going=std::move(way);"));
+	const auto after = Body(altars, "void AfterLoad(");
+	const auto caught = after.find("std::exchange(going,{})");
+	const auto forgets = after.find("ForgetRuns();");
+	REQUIRE((caught != std::string::npos && forgets != std::string::npos));
+	CHECK(caught < forgets);
+	const auto begins = after.find("passed.Begin(one.altar,one.user,now);");
+	REQUIRE(begins != std::string::npos);
+	CHECK(forgets < begins);
+	CHECK(after.contains("uses.Begin(one.altar,one.user,named,held,true);"));
+	CHECK(after.contains("loaded=true;"));
+	CHECK(Body(altars, "void Heard(").contains("laid.Undone(altar.ref)"));
+	CHECK(Body(altars, "void Frame(").contains(".undone=true"));
+	CHECK(Body(altars, "std::optional<Verdict> Judge(").contains("if(nobody&&a_call.act==Act::kGive){for(constautoref:RefsOf(a_call.form)){toHand.push_back({ref,1});"));
+	CHECK(Body(altars, "void Settle(").contains("thing?Keeps::HandOver(thing):Keeps::Hand(base,one.count,nullptr)"));
+}
+
 TEST("altar wiring: a friend's use is told to the altars before the stand-in makes it, and an altar's run is judged before our player's gear is")
 {
 	const auto root = SourceTree::Root();
@@ -181,7 +204,7 @@ TEST("altar wiring: a friend's use is told to the altars before the stand-in mak
 	CHECK(told < use.find("ref->ActivateRef(standIn"));
 	const auto keeps = read("Keeps.cpp");
 	CHECK(keeps.contains("\"GetItemCount\", Act::kCountItem"));
-	CHECK(Body(keeps, "bool FriendsRun(").contains("Altars::NotOurs(a_origin.giver,a_origin.by,"));
+	CHECK(Body(keeps, "bool FriendsRun(").contains("Altars::NotOurs(a_origin.giver,a_origin.by);"));
 	const auto judge = Body(keeps, "bool Judge(");
 	const auto asks = judge.find("Altars::Judge(call)");
 	REQUIRE(asks != std::string::npos);

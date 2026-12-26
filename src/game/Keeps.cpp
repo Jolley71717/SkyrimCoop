@@ -365,7 +365,7 @@ namespace Keeps
 		bool FriendsRun(const Origin& a_origin, std::uint32_t a_stack)  // under the lock
 		{
 			const bool friends = (a_origin.by != 0 && RemotePlayers::IsStandInId(a_origin.by)) ||
-			                     Altars::NotOurs(a_origin.giver, a_origin.by, ::_stricmp(a_origin.function.c_str(), "OnActivate") == 0);
+			                     Altars::NotOurs(a_origin.giver, a_origin.by);
 			return objectRuns.Friends(a_stack, a_origin.giver, friends, Clock::now());
 		}
 

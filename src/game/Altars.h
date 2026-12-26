@@ -27,6 +27,7 @@ namespace Altars
 		std::uint32_t              via = 0;     // the reference our player uses for it (a pedestal), whose script uses this one; 0: itself
 		std::vector<std::uint32_t> named;       // what it takes, of what its scripts name; none: it takes nothing we know of
 		std::vector<std::string>   scripts;     // those that take it
+		std::uint32_t              cell = 0;    // the interior cell it stands in, else its worldspace
 	};
 
 	// Our player uses these now, before their scripts run (the activate event's sink, any thread).
@@ -35,8 +36,9 @@ namespace Altars
 	void FriendsUse(const std::vector<Place>& a_places, std::uint32_t a_standIn, const std::vector<Protocol::LentItem>& a_held);
 
 	// Whether a run of a_object's script that names a_user as its user is a friend's or nobody's, though a_user is no stand-in: a
-	// pedestal a friend used, or our own run that brings the altar to the session's word. Any thread.
-	[[nodiscard]] bool NotOurs(std::uint32_t a_object, std::uint32_t a_user, bool a_activated);
+	// pedestal a friend used, our own run that brings the altar to the session's word, or one of these that a save caught halfway
+	// (a stand-in is none after the load). Any thread.
+	[[nodiscard]] bool NotOurs(std::uint32_t a_object, std::uint32_t a_user);
 	// Whether any run may have to be answered now: GetItemCount is asked by many scripts, and of the others nothing is looked up.
 	[[nodiscard]] bool Answers();
 
@@ -82,9 +84,9 @@ namespace Altars
 	void BeforeLoad();
 	void AfterLoad(bool a_worked);
 
-	// The co-save: what lies on each altar, and what is owed.
+	// The co-save: what lies on each altar, what is owed, and which altars' scripts were running for a friend or for nobody.
 	inline constexpr std::uint32_t COSAVE_ALTARS = 0x4C414B53;  // "SKAL"
-	inline constexpr std::uint32_t COSAVE_ALTARS_VERSION = 1;
+	inline constexpr std::uint32_t COSAVE_ALTARS_VERSION = 2;
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();

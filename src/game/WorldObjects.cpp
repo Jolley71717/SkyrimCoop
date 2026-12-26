@@ -2811,6 +2811,10 @@ namespace WorldObjects
 				out.named.push_back(form->GetFormID());
 			}
 		}
+		if (const auto cell = a_ref->GetParentCell()) {  // as LocalPlayer::Read says where our player is
+			const auto world = cell->IsInteriorCell() ? nullptr : a_ref->GetWorldspace();
+			out.cell = world ? world->GetFormID() : cell->GetFormID();
+		}
 		if (out.named.empty()) {
 			out.scripts.clear();  // it takes a gem, a key: lent
 		}

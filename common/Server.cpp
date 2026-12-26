@@ -311,6 +311,8 @@ namespace
 		TokenBucket   altarAskBudget{ 2.0, 0.2 };
 		bool          altarAsksOwed = false;
 		std::uint64_t altarsDropped = 0;
+		std::uint32_t place = 0;             // the interior cell the player is in, else their worldspace, as last told (0: not yet)
+		bool          toldElsewhere = false;  // a word that takes something off an altar somewhere else (said once)
 		bool        toldNotHost = false;       // a quest reset from a player not the host (said once)
 		bool        toldWorldNotHost = false;  // ... a quest world (said once)
 		// Hits on copies sent on (NpcFates.h): a burst of 64, then 60 a second (a flurry of daggers; a wall of flames and
@@ -2031,6 +2033,7 @@ void Server::Run()
 				}
 				a_peer.anyState = true;
 				a_peer.lastSequence = state->sequence;
+				a_peer.place = state->cell != 0 ? state->cell : state->worldspace;
 				broadcast(Protocol::Encode(Protocol::RemoteState{ a_peer.playerId, *state }), false, &a_key);
 			}
 			break;
@@ -2231,7 +2234,8 @@ void Server::Run()
 			}
 			break;
 		case MT::kAltars:
-			// The last word on each altar is kept and goes to the others. The host's record fills only what has no word yet.
+			// What lies on each altar is kept, and goes to everyone, the sayer too: what others said at the same time is in it. One
+			// that changed nothing is answered with what lies there. The host's record fills only what has no word yet.
 			if (const auto batch = Protocol::DecodeAltarBatch(a_data)) {
 				if (batch->record && (a_peer.playerId != hostId || hostId == 0)) {
 					if (!std::exchange(a_peer.toldNotRecordHost, true)) {
@@ -2246,23 +2250,40 @@ void Server::Run()
 					break;
 				}
 				std::vector<Protocol::Altar> news;
+				std::vector<Protocol::Altar> back;
+				const auto                   answer = [&](std::uint32_t a_ref) {
+                    if (const auto word = altars.Find(a_ref)) {
+                        back.push_back(*word);
+                    }
+				};
 				for (const auto& altar : batch->altars) {
-					switch (batch->record ? altars.Fill(altar, a_peer.playerId) : altars.Report(altar, a_peer.playerId)) {
+					switch (batch->record ? altars.Fill(altar, a_peer.playerId) : altars.Report(altar, a_peer.playerId, a_peer.place)) {
 					case AltarBook::Take::kNews:
 						news.push_back(*altars.Find(altar.ref));
+						break;
+					case AltarBook::Take::kElsewhere:
+						if (!std::exchange(a_peer.toldElsewhere, true)) {
+							log(std::format("server: player {} says they took something off altar {:08X}, which is not where they are; refused", a_peer.playerId, altar.ref));
+						}
+						answer(altar.ref);
+						break;
+					case AltarBook::Take::kSame:
+						answer(altar.ref);
 						break;
 					case AltarBook::Take::kFull:
 						if (!std::exchange(altarsFullSaid, true)) {
 							log(std::format("server: the session keeps {} altars, its most; a new one is not kept or passed on", altars.Size()));
 						}
 						break;
-					case AltarBook::Take::kSame:
 					case AltarBook::Take::kRefused:
 						break;
 					}
 				}
 				for (const auto& packet : Protocol::AltarBatches(news, MT::kRemoteAltars)) {
-					broadcast(packet, true, &a_key);
+					broadcast(packet, true, nullptr);
+				}
+				for (const auto& packet : Protocol::AltarBatches(back, MT::kRemoteAltars)) {
+					send(a_key, packet, true);
 				}
 			}
 			break;

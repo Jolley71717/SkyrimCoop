@@ -1039,10 +1039,11 @@ int main(int argc, char* argv[])
 			break;
 		case V::kAltar:
 			{
-				Protocol::Altar altar{ .ref = a_action.ref };
+				Protocol::Altar altar{ .ref = a_action.ref, .cell = cell ? cell : worldspace, .undone = a_action.on };
 				for (const auto& item : a_action.lent) {
 					altar.things.push_back({ .base = item.base, .count = item.count });
 				}
+				altar.took = a_action.took;
 				for (const auto& packet : Protocol::AltarBatches({ altar }, Protocol::MessageType::kAltars)) {
 					Net::Send(peer, packet, true);
 				}
