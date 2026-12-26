@@ -420,6 +420,9 @@ tell bot:saver quit
 expect exit bot:saver 0
 need game
 wait until game 'Players: player $FRIEND left' 10
+wait 4 -- one still lent comes back first
+dev console $OWN.disable -- no horse of ours is left for the next part to take for the plain one
+dev console $OWN.markfordelete
 
 step setup
 need game
@@ -478,8 +481,8 @@ dev console $MAN.moveto $PLAIN 80 0 0
 wait 2
 dev console $MAN.mountactor $PLAIN
 wait 5
-set SIT 'engine $MAN' ' sit=([0-9]+)' -- how far he is: 0 not begun, 3 on it
-set FAR 'engine $PLAIN' ' rider=([^ ]+)'
+set SIT 'describe $MAN' ' sit=([0-9]+)' -- how far he is: 0 not begun, 3 on it
+set FAR 'describe $PLAIN' ' rider=([^ ]+)'
 expect engine $MAN mounted == 1 30
 wait 2
 dev console $MAN.dismountactor
