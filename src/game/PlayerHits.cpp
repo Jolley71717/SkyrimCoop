@@ -9,6 +9,7 @@
 #include "game/NpcSync.h"
 #include "game/PlayerHitRules.h"
 #include "game/RemotePlayers.h"
+#include "game/StandInPeace.h"
 #include "net/FormsCommand.h"
 
 #include <algorithm>
@@ -366,6 +367,7 @@ namespace PlayerHits
 					standInShots.fetch_add(1, std::memory_order_relaxed);
 				}
 			}
+			StandInPeace::Struck(a_attacker, a_target);  // before the struck one reacts, which is within the hit (+6CCC50)
 			originalHitMe(a_attacker, a_target, a_projectile, a_leftHand);
 			if (values) {
 				values->SetActorValue(RE::ActorValue::kAttackDamageMult, 0.0f);

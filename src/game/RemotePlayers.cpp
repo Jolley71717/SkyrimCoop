@@ -1604,6 +1604,9 @@ namespace RemotePlayers
 				alliesSpared.fetch_add(1, std::memory_order_relaxed);
 				return false;
 			}
+			if (harmful) {
+				StandInPeace::Struck(caster, target);
+			}
 			// Our player's on a copy of an NPC another game runs: what that game deals (all but an absorb and what makes or moves
 			// something here) is held back, or taken here too, and sent to it (Effects.h). Our player's on themselves: a Slow
 			// Time is said.

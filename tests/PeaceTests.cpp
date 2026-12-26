@@ -1,5 +1,6 @@
 #include "Test.h"
 
+#include "game/AllyRules.h"
 #include "game/PeaceRules.h"
 #include "game/StandInRules.h"
 
@@ -369,4 +370,121 @@ TEST("peace line: whoever stands on the line through the stand-in, out past it, 
 	// A stand-in on the caster's own spot: anyone within the reach is on it (no direction to judge by).
 	CHECK(OnLine(caster, { 0.5f, 0.0f }, { 0.0f, 2900.0f }, 3000.0f, 200.0f));
 	CHECK(!OnLine(caster, { 0.5f, 0.0f }, { 0.0f, 3100.0f }, 3000.0f, 200.0f));
+}
+
+// ---- a friend's companion ----
+
+TEST("peace companions: a friend's is no enemy of our side either way, unless that friend and our player may harm each other")
+{
+	using enum PeaceRules::Side;
+	using PeaceRules::Judged;
+	for (const bool fighting : { false, true }) {
+		for (const bool foe : { false, true }) {
+			CHECK(PeaceRules::JudgeCompanion(kFriends, kOurs, false, fighting, foe) == Judged::kNo);
+			CHECK(PeaceRules::JudgeCompanion(kOurs, kFriends, false, fighting, foe) == Judged::kNo);
+			// Friendly fire on, or a duel with that friend: what the stand-in itself would be.
+			CHECK(PeaceRules::JudgeCompanion(kFriends, kOurs, true, fighting, foe) == Judged::kAsStandIn);
+			CHECK(PeaceRules::JudgeCompanion(kOurs, kFriends, true, fighting, foe) == Judged::kAsStandIn);
+			// The friends among themselves, whatever our player may do.
+			for (const bool harm : { false, true }) {
+				CHECK(PeaceRules::JudgeCompanion(kFriends, kFriends, harm, fighting, foe) == Judged::kNo);
+				CHECK(PeaceRules::JudgeCompanion(kFriends, kStandIn, harm, fighting, foe) == Judged::kNo);
+				CHECK(PeaceRules::JudgeCompanion(kStandIn, kFriends, harm, fighting, foe) == Judged::kNo);
+			}
+		}
+	}
+}
+
+TEST("peace companions: anyone else takes a friend's for what the friend is, may fight back, and is attacked by none of its own accord")
+{
+	using enum PeaceRules::Side;
+	using PeaceRules::Judged;
+	for (const bool harm : { false, true }) {
+		CHECK(PeaceRules::JudgeCompanion(kOther, kFriends, harm, false, false) == Judged::kAsStandIn);  // a guard, a townsman
+		CHECK(PeaceRules::JudgeCompanion(kOther, kFriends, harm, false, true) == Judged::kYes);         // an enemy of the players
+		CHECK(PeaceRules::JudgeCompanion(kOther, kFriends, harm, true, false) == Judged::kYes);         // one struck, or in that fight
+		CHECK(PeaceRules::JudgeCompanion(kFriends, kOther, harm, false, false) == Judged::kNo);
+		CHECK(PeaceRules::JudgeCompanion(kFriends, kOther, harm, false, true) == Judged::kNo);
+		CHECK(PeaceRules::JudgeCompanion(kFriends, kOther, harm, true, false) == Judged::kYes);
+	}
+}
+
+TEST("peace companions: where neither is a friend's the engine is asked, whatever else holds")
+{
+	using enum PeaceRules::Side;
+	for (const auto asker : { kOther, kOurs, kStandIn }) {
+		for (const auto other : { kOther, kOurs, kStandIn }) {
+			CHECK(PeaceRules::JudgeCompanion(asker, other, true, true, true) == PeaceRules::Judged::kEngine);
+		}
+	}
+}
+
+TEST("ally companions: each is found with its friend and stand-in, no other is, and what is told anew replaces what was")
+{
+	using AllyRules::Companion;
+	AllyRules::Companions<3> set;
+	CHECK(!set.Any() && !set.MayHold(WOLF) && !set.Of(WOLF));
+	const Companion wolf{ WOLF, 2, 77 };
+	const Companion guard{ GUARD, 3, 0 };
+	CHECK(set.Assign(std::array{ wolf, Companion{}, guard, wolf }));
+	CHECK(set.Any());
+	CHECK(set.Of(WOLF) == wolf);
+	CHECK(set.Of(GUARD) == guard);
+	CHECK(!set.MayHold(WOLF + 1));   // told apart without a walk
+	CHECK(set.MayHold(WOLF + 1024));  // the same last ten bits: looked for, and not found
+	CHECK(!set.Of(WOLF + 1024));
+	CHECK(!set.Of(0));
+	const Companion again{ WOLF, 2, 78 };  // its friend's stand-in was placed anew
+	CHECK(set.Assign(std::array{ again }));
+	CHECK(set.Of(WOLF) == again);
+	CHECK(!set.Of(GUARD) && !set.MayHold(GUARD));
+	CHECK(!set.Assign(std::array{ again, guard, Companion{ 5, 1, 0 }, Companion{ 6, 1, 0 } }));  // one more than fits
+	CHECK(set.Of(WOLF) == again && set.Of(GUARD) == guard && set.Of(5) && !set.Of(6));
+	CHECK(set.Assign({}));
+	CHECK(!set.Any() && !set.Of(WOLF));
+}
+
+TEST("ally companions: one that stays is never missing while they are written (the engine asks on any thread)")
+{
+	using AllyRules::Companion;
+	AllyRules::Companions<8> set;
+	const Companion          stays{ WOLF, 2, 77 };
+	set.Assign(std::array{ stays });
+	std::atomic<bool> stop{ false };
+	std::atomic<int>  missed{ 0 };
+	std::thread       reader{ [&] {
+        while (!stop) {
+            missed += set.Of(WOLF) == stays ? 0 : 1;
+        }
+    } };
+	for (std::uint32_t i = 0; i < 20000; ++i) {
+		if (i % 2 == 0) {
+			set.Assign(std::array{ Companion{ 0xFF001000 + i, 3, i }, stays });
+		} else {
+			set.Assign(std::array{ stays });
+		}
+	}
+	stop = true;
+	reader.join();
+	CHECK(missed == 0);
+}
+
+TEST("ally struck: whom a companion struck may fight that one back for a while, and the oldest makes room")
+{
+	AllyRules::Struck<2>    struck;
+	const Steady::time_point t{ 1000s };
+	CHECK(!struck.Lately(GUARD, WOLF, t));
+	struck.Note(GUARD, WOLF, t);
+	CHECK(struck.Lately(GUARD, WOLF, t + 9s));
+	CHECK(!struck.Lately(GUARD, WOLF, t + 10s));
+	CHECK(!struck.Lately(WOLF, GUARD, t));         // not the other way about
+	CHECK(!struck.Lately(GUARD, WOLF + 1, t));     // nor another's companion
+	struck.Note(GUARD, WOLF, t + 8s);              // struck again
+	CHECK(struck.Lately(GUARD, WOLF, t + 17s));
+	struck.Note(GUARD, WOLF + 1, t + 9s);
+	struck.Note(GUARD, WOLF + 2, t + 9s);
+	CHECK(!struck.Lately(GUARD, WOLF, t + 9s));
+	CHECK(struck.Lately(GUARD, WOLF + 1, t + 9s) && struck.Lately(GUARD, WOLF + 2, t + 9s));
+	struck.Clear();
+	CHECK(!struck.Lately(GUARD, WOLF + 2, t + 9s));
 }

@@ -105,7 +105,7 @@ The rule from the Fallout 4 mod carries: every NPC is run by exactly one game, e
 
 *How:* the cast events of each hand are replayed and the stand-in casts a harmless copy of the same spell, so the effect shows; what a spell does to an NPC is applied by its runner, from the caster's report. A spell on a friend's stand-in (a heal, a buff) is sent to that friend's game and applied to the real player there; that game says how much a heal restored, and the healer's game gives the experience for it. Runes are hazards placed at a spot: shared as an object, set off once.
 
-**Conjured creatures and weapons.** A friend's summoned atronach or familiar, or a corpse they raise, fights beside them in your game. Bound weapons appear in their hands.
+**Conjured creatures and weapons.** A friend's summoned atronach or familiar, or a corpse they raise, fights beside them in your game, and is no enemy of yours or your followers. Bound weapons appear in their hands.
 
 *How:* a summoned creature is an NPC made at run time, run by its caster's game and shown as a copy elsewhere (the Fallout 4 mod's "spawns"). A raised corpse is an NPC everyone already has: its caster's game runs it for as long as it is up and says so to the others, where the same body stands up, fights and falls again as the body it was, with all it carries. It is never counted as alive, so its second fall is no second death. It takes 0.4.3 or newer in the host's game and in the caster's; an older game sees the body lie. Not yet: the body of somebody another player's game made as it ran (a road encounter) can be raised for its caster only. Bound weapons are gear in a hand, sent as gear is.
 

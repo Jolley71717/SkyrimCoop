@@ -238,6 +238,71 @@ namespace PeaceRules
 		return a_ask == Ask::kTarget || a_ask == Ask::kAttack;
 	}
 
+	// ---- a friend's companion ----
+
+	// The engine judges an actor that is led (a teammate, or one commanded: a summon, a raised corpse) by its leader
+	// (+68C170, ID 37534; SE +5E7610, 36534): it is hostile only to whoever has it or its leader in their fight, and one
+	// that asks about it is answered about its leader. A friend's companion is led in its own game alone. Here its copy has
+	// no leader, so it was judged by its own record: an atronach (very aggressive, neutral to all) was everybody's enemy, a
+	// raised bandit still a bandit. So the engine's question about one is answered here as it would be with its leader.
+	enum class Side : std::uint8_t
+	{
+		kOther,    // anyone else: an NPC here, of whatever game
+		kOurs,     // our player, or a companion of theirs
+		kStandIn,  // a friend's stand-in
+		kFriends,  // a friend's companion
+	};
+
+	enum class Judged : std::uint8_t
+	{
+		kEngine,     // the engine's own answer
+		kNo,         // no enemy
+		kYes,        // an enemy
+		kAsStandIn,  // the engine's answer with that friend's stand-in in the companion's place
+	};
+
+	[[nodiscard]] constexpr std::string_view Name(Judged a_judged)
+	{
+		switch (a_judged) {
+		case Judged::kEngine:
+			return "engine";
+		case Judged::kNo:
+			return "no";
+		case Judged::kYes:
+			return "yes";
+		case Judged::kAsStandIn:
+			return "standin";
+		default:
+			return "?";
+		}
+	}
+
+	// Whether a_asker is an enemy of a_other, one of them a friend's companion. a_mayHarm: that friend and our player may harm
+	// each other (Duels::Harms). a_fighting: the two, or the companion's friend and the other, are in a fight already, or the
+	// companion struck the other lately: the engine's first rule, so whoever is struck may fight back, a guard angry with our
+	// player alone too. a_foe: the other is an enemy of the players, not of ours alone (Foe). A stand-in has no factions, so
+	// that is asked before the stand-in is.
+	[[nodiscard]] constexpr Judged JudgeCompanion(Side a_asker, Side a_other, bool a_mayHarm, bool a_fighting, bool a_foe)
+	{
+		if (a_asker != Side::kFriends && a_other != Side::kFriends) {
+			return Judged::kEngine;
+		}
+		const auto against = a_asker == Side::kFriends ? a_other : a_asker;
+		if (against == Side::kFriends || against == Side::kStandIn) {
+			return Judged::kNo;  // the friends' own side
+		}
+		if (against == Side::kOurs) {
+			return a_mayHarm ? Judged::kAsStandIn : Judged::kNo;
+		}
+		if (a_fighting) {
+			return Judged::kYes;
+		}
+		if (a_asker == Side::kFriends) {
+			return Judged::kNo;  // one that is led begins no fight of its own
+		}
+		return a_foe ? Judged::kYes : Judged::kAsStandIn;
+	}
+
 	// ---- the crosshair's prompt over a stand-in ----
 
 	// Whether the game's prompt for a person is shown ("Talk"; "Pickpocket" while our player sneaks; "Search" over one that

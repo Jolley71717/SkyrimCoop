@@ -108,7 +108,7 @@ Every hook put in the game's code takes room from one trampoline, made once (`sr
 | --- | --- | --- |
 | RemotePlayers | three entries: 5, 6 and 8 bytes, and 28 each | 33 + 34 + 36 = 103 |
 | NpcSync | one entry: 5 + 28 | 33 |
-| StandInPeace | one entry: 6 + 28 | 34 |
+| StandInPeace | two entries: 6 and 5 bytes, and 28 each | 34 + 33 = 67 |
 | Conversations | one entry: 6 + 28 | 34 |
 | PlayerHits | three calls | 42 |
 | FaceHook | two calls | 28 |
@@ -129,6 +129,6 @@ Every hook put in the game's code takes room from one trampoline, made once (`sr
 | LootSync | two calls | 28 |
 | ArrowLandings | one entry: 15 + 28 | 43 |
 | MemoryGuard | in test runs only, four entries: 5, 5, 6 and 6 bytes, and 28 each; with `sMemoryGuard = page` one more of 7 | 33 + 33 + 34 + 34 + 35 = 169 |
-| **All** | | **1183** |
+| **All** | | **1216** |
 
 Each is the most either version of the game takes. Every call is counted, though calls that go to the same function of ours share one jump: the log can say a little less.

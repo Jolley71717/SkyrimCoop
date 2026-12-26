@@ -398,3 +398,20 @@ TEST("copy back wiring: a copy gone with its cell is put by, never scanned as ou
 	const auto main = SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "main.cpp"));
 	CHECK(main.find("RemotePlayers::SendOutReturned();") < main.find("Session::Frame();"));  // before the scan
 }
+
+TEST("peace wiring: both of the engine's questions are answered for a friend's companion, and a blow of one is noted before the struck one reacts")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto read = [&](const char* a_file) { return SourceTree::WithoutComments(SourceTree::Read(*root / "src" / "game" / a_file)); };
+	const auto peace = read("StandInPeace.cpp");
+	CHECK(Body(peace, "bool CanAttack(").ends_with("returnAnswer(a_this,a_target,false,&CanAttack,originalCanAttack);}"));
+	CHECK(Body(peace, "bool IsHostile(").contains("returnAnswer(a_this,a_target,true,originalIsHostile,originalIsHostile);"));
+	// Two actors neither of whom is one cost the look at the marks, and nothing before it.
+	CHECK(Body(peace, "bool Answer(").starts_with("{if(!a_asker||!a_other||a_asker==a_other||!Allies::MayBeFriends(a_asker->GetFormID(),a_other->GetFormID())){returna_original(a_asker,a_other);}"));
+	CHECK(Body(peace, "Meeting Meet(").contains("(a_groups||a_one!=a_asker)&&a_one->IsCombatTarget(a_foe)"));
+	CHECK(Body(peace, "Meeting Meet(").contains("standIn&&Duels::Harms(standIn->GetFormID()),fighting,foe)"));
+	CHECK(Body(read("PlayerHits.cpp"), "void HitMe(").contains("StandInPeace::Struck(a_attacker,a_target);originalHitMe("));
+	CHECK(Body(read("NpcSync.cpp"), "void Raised(").contains("Allies::LookSoon();"));
+	CHECK(Body(read("Allies.cpp"), "void Frame(").contains(".player=friendId,.standIn=standIn?standIn->GetHandle().native_handle():0u"));
+}

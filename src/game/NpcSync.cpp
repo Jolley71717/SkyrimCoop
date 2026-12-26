@@ -2788,6 +2788,7 @@ namespace NpcSync
 				const auto life = key.IsSpawn() ? 0 : SharedRolls::LifeHere(npc.id, true);
 				const bool old = !key.IsSpawn() && life < SharedRolls::SessionLife(npc.id);  // its cell brought it back elsewhere since
 				ourUps[key] = { .handle = npc.handle, .id = npc.id, .alone = old, .life = life };
+				Allies::LookSoon();
 				logs::info("NPCs: {} is up here by a spell of {}{}", KeyText(key), by == NpcRules::Commander::kOurPlayer ? "our player's" : "an NPC's we run",
 					upsPassed ? "" : " (this session's server passes no such word on)");
 				wereUp.insert(key);
@@ -3292,6 +3293,7 @@ namespace NpcSync
 					auto& copy = it->second;
 					copy.handle = actor->GetHandle();
 					copy.actorId = actor->GetFormID();
+					Allies::LookSoon();
 					copy.takenUp = false;
 					copy.leftId = 0;  // one that left with its cell goes when it is back
 					copy.spawned = true;
@@ -4743,6 +4745,7 @@ namespace NpcSync
 				continue;
 			}
 			++counts.granted;
+			Allies::LookSoon();  // it may be a summon just made: told whose before the first blow
 			if (was != 0) {
 				++counts.hands;
 			}
@@ -5164,6 +5167,7 @@ namespace NpcSync
 			}
 			if (theirUps.size() < Protocol::MAX_NPCS || theirUps.contains(a_msg.key)) {
 				theirUps[a_msg.key].player = a_msg.player;
+				Allies::LookSoon();
 				if (health.size() < Protocol::MAX_NPCS || health.contains(a_msg.key)) {
 					// Shown at that health as one that lives is; the session has it dead all the same.
 					auto& copy = health[a_msg.key];
