@@ -190,9 +190,11 @@ A finding names the form id, who made it and who let go of it, and the mod's las
 
 **One fault, one finding.** What only comes of a fault that was said already is said too, as "what came of a finding", and counted apart (`followed`): a handle that still leads to a reference freed out of a list, the next reference made at its address, and that one's end while the same list still holds the address.
 
+**Another plugin's own** (`src/GuardBlame.h`). One kind of finding is a warning, fails no lane and no soak, and is counted apart (`others`, and by plugin in `othersof`). All of this must hold: a block was written to after its free; it was found after the game's quit began; one thread made and freed it; the nearest caller outside the game, the C and the C++ runtime is the same plugin both times; our DLL is among neither's callers (the twelve nearest are known); no reference is known at that place. Whatever is missing or unclear is an error, and so is the same thing found during play. Who wrote is not known, and the line says so. The first three of each plugin are written out, then the count is said now and then. The rule knows no plugin by name. Seen so far: RaceMenu's, which lets go of each file's stream once more than it took it. A soak's verdict names the count each time; it looks while the game is still up, so what is found at the quit stands in the game's log alone.
+
 **How much is written.** The first 20 findings are written out whole, the next 180 are named in one line each, and more are only counted; the log says where each limit is reached. `memguard` says `found`, how many of them are `written` out and the most there can be (`writtenmost`).
 
-A second free goes no further, which heals the game. Therefore every finding is an error in the log, and a lane or soak that wanted the guard and has none is not judged.
+A second free goes no further, which heals the game. Therefore every finding but another plugin's own is an error in the log, and a lane or soak that wanted the guard and has none is not judged.
 
 **What it changes all the same.** Freed blocks come back into use later, so a fault can stay without its usual consequence (it is still found, if it is a free or a write; a *read* after the free is found by `mark` and `page` only). It costs time and memory, below. A function that ends in a call is not on the call stack, as in any optimised program.
 

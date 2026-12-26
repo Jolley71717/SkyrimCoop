@@ -162,8 +162,11 @@ namespace
 		__declspec(noinline) bool End(std::uintptr_t a_at, std::uint32_t a_form = 0xFF001234) { return watch->Ends(a_at, a_form, 0x3E, 0, _AddressOfReturnAddress()); }
 		void                      Put(std::uintptr_t a_cell, std::uintptr_t a_at)
 		{
-			lists.emplace_back(a_cell, a_at);
-			watch->Listed(a_cell, a_at, 0xFF001234, 0x3E);
+			const bool held = InList(a_cell, a_at);  // then the game adds nothing
+			if (!held) {
+				lists.emplace_back(a_cell, a_at);
+			}
+			watch->Listed(a_cell, a_at, 0xFF001234, 0x3E, held);
 		}
 		static void Take(std::uintptr_t a_cell, std::uintptr_t a_at) { std::erase(lists, std::pair{ a_cell, a_at }); }
 
@@ -291,7 +294,7 @@ TEST("heap guard: four threads at once, no finding where nothing is wrong; what 
 	Watched    watched;
 	const auto life = time([&] {
 		watched.Make(ACTOR);
-		watched.watch->Listed(CELL, ACTOR, 1, 0x3E);
+		watched.watch->Listed(CELL, ACTOR, 1, 0x3E, false);
 		watched.End(ACTOR);
 	});
 	Test::Print("%s", std::format("  a block of a heap made and freed: {:.2f} us, {:.2f} without the guard; a reference made, listed and ended: {:.2f} us\n", with, without, life).c_str());
@@ -366,6 +369,42 @@ TEST("reference watch: one freed while a cell's list holds it is found, with its
 	REQUIRE(refFound.size() == 6);
 	CHECK(!refFound[5].follows);
 	CHECK(game.watch->Count().found == 2);
+}
+
+TEST("reference watch: one taken out of the list that held its address, put in again and freed in it is a fault of its own")
+{
+	Watched game;
+	game.Make(ACTOR);
+	game.Put(CELL, ACTOR);
+	CHECK(game.End(ACTOR));
+	game.Make(ACTOR);
+	game.Put(CELL, ACTOR);  // held already: nothing is added, and its end there comes of the first one's
+	CHECK(game.End(ACTOR));
+	CHECK(game.watch->Count().found == 1);
+	CHECK(game.watch->Count().followed == 2);
+	game.Make(ACTOR);
+	game.Take(CELL, ACTOR);
+	game.Put(CELL, ACTOR);
+	CHECK(game.End(ACTOR));
+	REQUIRE(!refFound.empty());
+	CHECK(refFound.back().what == RefRules::Finding::kEndedWhileListed);
+	CHECK(!refFound.back().follows);
+	CHECK(game.watch->Count().found == 2);
+}
+
+TEST("reference watch: a dead one put into another list is a fault of its own, seen as the next is made there")
+{
+	Watched game;
+	game.Make(ACTOR);
+	game.Put(CELL, ACTOR);
+	CHECK(game.End(ACTOR));
+	game.Put(OTHER, ACTOR);
+	game.Make(ACTOR);
+	REQUIRE(refFound.size() == 2);
+	CHECK(refFound[1].what == RefRules::Finding::kMadeWhileListed);
+	CHECK(!refFound[1].follows);
+	CHECK(game.watch->Count().found == 2);
+	CHECK(game.watch->Count().followed == 0);
 }
 
 TEST("reference watch: actions on an earlier or a later one with the same id are not said to be its own")

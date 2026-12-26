@@ -237,7 +237,7 @@ public class FakeSoakGame
 		case "keeps":
 			if (plant == "loaddies" && loads > 0) { bot.Kill(); Environment.Exit(3); }
 			return plant == "awards" || plant == "onendawards" && left || (plant == "awardsload" && loads > 0) ? "awards=on asked=0 exit=0 stopped=0" : "awards=off asked=1 exit=1 stopped=0";
-		case "memguard": return plant == "unguarded" ? "wanted=copy in=0 seen=0 found=0 why=(planted)" : plant == "unseen" ? "wanted=copy in=1 seen=0 found=0" : plant == "guardoff" ? "wanted=off in=0 seen=0 found=0" : "wanted=copy in=1 seen=1 found=0";
+		case "memguard": return plant == "unguarded" ? "wanted=copy in=0 seen=0 found=0 why=(planted)" : plant == "unseen" ? "wanted=copy in=1 seen=0 found=0" : plant == "guardoff" ? "wanted=off in=0 seen=0 found=0" : "wanted=copy in=1 seen=1 found=0 followed=0 written=0 writtenmost=20 " + (plant == "others" ? "others=108 othersof=skee64.dll:107,b.dll:1" : "others=0 othersof=none") + " made=1";
 		case "collect": return plant == "keeps" ? "error: unknown command collect" : "actors: given=" + (plant == "ungiven" ? 0 : joins) + " freed=" + (plant == "ungiven" ? 0 : plant == "unfreed" ? 0 : Math.Max(0, joins - (plant == "lostcount" && joins > 3 ? 1 : 0))) + " waiting=0 | items: given=0 freed=0 waiting=0 | markers: given=0 freed=0 waiting=0 | cells: placed=" + joins + " staleFound=0 staleLeft=" + (plant == "staleleft" && joins > 3 ? 1 : 0);
 		case "strays": return "strays=0 standins=" + count + " held=0 presetActors=" + count;
 		case "refs": return "installed=1 book=0 outstanding=0 pending=0 held=0";
@@ -362,6 +362,8 @@ Check 'one that never came up fails a full run only' ("$($cover.Fails)" -notmatc
 $log = "[13:14:54.957] [3772 ] [I] Players: player 2 joined`n[13:14:54.957] [3772 ] [W] Text: a key 12`n[13:14:54.957] [3772 ] [W] Game thread: the tick begun 3000 ms ago has not ended`n[13:14:54.957] [3772 ] [E] Save: no"
 Check 'red lines: an error and a stopped tick, not a plain warning' ((Get-RedLines $log).Count -eq 2)
 $stale = 'Cells: STALE ENTRY LEFT: FF000801 was given to the game to free and cell 000096F3 still lists its address (1 so far)'
+Check 'the memory guard: another plugin''s own is no red line, a finding is' ((Get-RedLines "[13:14:54.957] [3772 ] [W] Memory guard: another plugin's own, a.dll, 1: found as the game closed`n[13:14:54.957] [3772 ] [E] Memory guard: finding 1, on thread 1: a block").Count -eq 1)
+Check 'the memory guard: a reply that does not say how many are other plugins'' own is said to' ((Get-GuardOthers 'wanted=copy in=1 seen=1 found=0') -match 'did not say' -and (Get-GuardOthers '') -match 'did not say')
 Check 'red lines: a stale entry in a cell''s list, at any level' ((Get-RedLines "[13:14:54.957] [3772 ] [E] $stale`n[13:14:54.957] [3772 ] [W] $stale`n[13:14:54.957] [3772 ] [I] $stale").Count -eq 3 -and (Get-RedLines '[13:14:54.957] [3772 ] [I] cells: placed=9 staleFound=0 staleLeft=0').Count -eq 0)
 Check 'red lines: one the game''s collector did not take, though only a warning' ((Get-RedLines "[13:14:54.957] [3772 ] [W] Delete: FF000801 was given to the game's collector and not listed").Count -eq 1)
 Check 'the storm: the ones who left are out of the session, by its number of players' (Test-OthersIn 'players=4 standins=0 leaving=3 (disabled=0 deleted=0 held=3)' 4)
@@ -418,7 +420,8 @@ if (-not $Quick) {
 		Test-Run 'a game that does not keep achievements from the user: not begun' 'awards' 1 'rejoin' 2 @('soak: NOT JUDGED, nothing was played: achievements are not kept from the user')
 		Test-Run 'a memory guard that was wanted and is not in: not begun' 'unguarded' 1 'rejoin' 2 @('soak: NOT JUDGED, nothing was played: the memory guard was wanted .*why=\(planted\)')
 		Test-Run 'a memory guard that sees nothing: not begun' 'unseen' 1 'rejoin' 2 @('soak: NOT JUDGED, nothing was played: the memory guard was wanted .*in=1 seen=0')
-		Test-Run 'a memory guard turned off: played, and said' 'guardoff' 0.3 'rejoin' 0 @('soak: PASS', 'the memory guard: wanted=off') 1
+		Test-Run 'a memory guard turned off: played, and said' 'guardoff' 0.3 'rejoin' 0 @('soak: PASS', 'the memory guard: wanted=off', 'the memory guard was off: nothing of other plugins') 1
+		Test-Run 'findings that are other plugins'' own: played, and the verdict names them' 'others' 0.3 'rejoin' 0 @('soak: PASS', 'other plugins. own, no fault of this run: 108 \(skee64\.dll:107,b\.dll:1\)') 1
 		$wasOpen = 'soak: NOT JUDGED, the game was open to Steam friends', 'was closed at once'
 		Test-Run 'Steam on as in a release soak, nothing hosted: PASS, looked at to the end and after each load' 'on' 1 'rejoin,save' 0 @('soak: PASS', 'a release soak: Steam is on; the game hosts nothing', 'Steam: on; looked at \d{2,} times, the end among them: hosted nothing, in no lobby; achievements kept from the user, asked ([3-9]|\d{2,}) times') 2
 		Test-Run 'Steam on and hosting as it starts: the game is closed, nothing played' 'onhosts' 1 'rejoin' 2 @('soak: NOT JUDGED, nothing was played: the game was open to the user.s Steam friends during the first look, and was closed at once')

@@ -351,6 +351,7 @@ namespace
 	// a process whose threads and Steam were gone: the friends heard no goodbye and waited for the connection to time out.
 	void OnQuit()
 	{
+		MemoryGuard::AtQuit();
 		Session::Quit();
 		RunInBackground();  // out of the session: the player's own setting back (with the developer channel on it stays on)
 		Log::Flush();  // info and up are written at once; a debug line would wait for the end, where nothing of ours runs (PluginEntry.cpp)

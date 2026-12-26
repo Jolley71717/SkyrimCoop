@@ -109,6 +109,7 @@ namespace RefWatch
 		std::array<std::uintptr_t, CELLS> cells{};  // whose lists it was put into, newest first
 		std::array<std::uintptr_t, CELLS> stale{};  // whose lists held its address as it was made: that is no fault of its own
 		bool                              told = false;  // it ended in a list still, and that was said
+		std::array<std::uintptr_t, CELLS> toldIn{};      // of those lists
 	};
 
 	struct Report
@@ -155,15 +156,15 @@ namespace RefWatch
 				auto&        life = shard.lives[a_reference];
 				report.life = life;
 				report.what = RefRules::JudgeMade(Listing(life, a_reference, report.cells));
-				report.follows = report.life.told;
+				report.follows = report.life.told && Within(report.cells, life.toldIn);  // in a list more, that one is a fault of its own
 				life = { .madeThread = report.thread, .madeAt = report.at, .madeStack = report.here, .cells = report.cells, .stale = report.cells };
 			}
 			made.fetch_add(1, std::memory_order_relaxed);
 			Say(report);
 		}
 
-		// The game put it into a cell's list.
-		void Listed(std::uintptr_t a_cell, std::uintptr_t a_reference, std::uint32_t a_form, std::uint8_t a_type)
+		// The game put it into a cell's list. a_held: the list held its address already, so the game added nothing (+2DC2D0).
+		void Listed(std::uintptr_t a_cell, std::uintptr_t a_reference, std::uint32_t a_form, std::uint8_t a_type, bool a_held)
 		{
 			const Locked                      shard{ *this, a_reference };
 			auto&                             life = shard.lives[a_reference];
@@ -175,6 +176,10 @@ namespace RefWatch
 				}
 			}
 			life.cells = kept;
+			if (!a_held) {  // what the list holds from here on is this insert's
+				std::ranges::replace(life.stale, a_cell, std::uintptr_t{ 0 });
+				std::ranges::replace(life.toldIn, a_cell, std::uintptr_t{ 0 });
+			}
 			life.form = a_form;
 			life.type = a_type;
 			listed.fetch_add(1, std::memory_order_relaxed);
@@ -195,9 +200,10 @@ namespace RefWatch
 				report.life = life;
 				report.what = RefRules::JudgeEnd(life.ended, Listing(life, a_reference, report.cells));
 				// In no list but those that held its address before it was made: the fault is the older one's.
-				report.follows = report.what == Finding::kEndedWhileListed && std::ranges::all_of(report.cells, [&](std::uintptr_t a_cell) { return a_cell == 0 || std::ranges::contains(life.stale, a_cell); });
+				report.follows = report.what == Finding::kEndedWhileListed && Within(report.cells, life.stale);
 				if (!life.ended) {
 					life.told = report.what == Finding::kEndedWhileListed;
+					life.toldIn = report.cells;
 					life.ended = true;
 					life.endedThread = report.thread;
 					life.endedAt = report.at;
@@ -271,6 +277,12 @@ namespace RefWatch
 			StackDepot::Stack stack;
 			StackDepot::Walk(stack, a_from);
 			return { .reference = a_reference, .thread = GetCurrentThreadId(), .at = clock(), .here = depot->Put(stack) };
+		}
+
+		// Every cell of a_cells is one of a_known.
+		[[nodiscard]] static bool Within(const std::array<std::uintptr_t, CELLS>& a_cells, const std::array<std::uintptr_t, CELLS>& a_known)
+		{
+			return std::ranges::all_of(a_cells, [&](std::uintptr_t a_cell) { return a_cell == 0 || std::ranges::contains(a_known, a_cell); });
 		}
 
 		// Those of its cells whose lists hold it now.

@@ -81,7 +81,7 @@ namespace PoolRules
 	// the low 16 bits, the count above, 1 to 255 and round again.
 	[[nodiscard]] constexpr std::uint32_t CutAfter(std::uint32_t a_seen, std::uint16_t a_size)
 	{
-		return (a_seen & 0xFFFF) == a_size ? a_seen : (a_seen >> 16) % 255 + 1 << 16 | a_size;
+		return (a_seen & 0xFFFF) == a_size ? a_seen : (((a_seen >> 16) % 255 + 1) << 16) | a_size;
 	}
 
 	// What is known of one block. Stacks are numbers in the depot (StackDepot.h), times milliseconds since the guard went in.

@@ -2,6 +2,7 @@
 
 #include "ActionLog.h"
 #include "CrashDump.h"
+#include "GuardBlame.h"
 #include "HeapGuard.h"
 #include "Log.h"
 #include "PoolGuard.h"
@@ -57,6 +58,8 @@ namespace MemoryGuard
 		std::atomic<std::uint32_t> mainThread{ 0 };
 		CrashReport::Text<8192>    crashText;
 		std::atomic<bool>          dumpAsked{ false };
+		std::atomic<bool>          closing{ false };   // the game's quit has begun
+		GuardBlame::Book&          others = *new GuardBlame::Book;  // other plugins' own; never ended, as refs
 		std::atomic<bool>          planting{ false };  // a planted fault asks for no dump: it would push out a real one
 
 		void* Grow(void* a_pool, std::size_t a_size, std::uint32_t a_align) { return guard.Alloc(a_pool, a_size, a_align, originalGrow, _AddressOfReturnAddress()); }
@@ -217,10 +220,16 @@ namespace MemoryGuard
 
 		std::uint64_t Listed(std::uintptr_t a_list, std::uintptr_t* a_reference)
 		{
-			const auto result = originalListed(a_list, a_reference);
-			if (const auto at = *a_reference) {
+			const auto at = *a_reference;
+			bool       held = false;
+			if (at) {
 				const Cost cost;
-				refs.Listed(a_list - CELL_LIST, at, Read<std::uint32_t>(at + 0x14), Read<std::uint8_t>(at + 0x1A));
+				held = CellHolds(a_list - CELL_LIST, at);
+			}
+			const auto result = originalListed(a_list, a_reference);
+			if (at) {
+				const Cost cost;
+				refs.Listed(a_list - CELL_LIST, at, Read<std::uint32_t>(at + 0x14), Read<std::uint8_t>(at + 0x1A), held);
 			}
 			return result;
 		}
@@ -280,6 +289,28 @@ namespace MemoryGuard
 			}
 		}
 
+		// A report line by line into the log: the lanes look for a red line by its start (tools/fastlane/soak-rules.ps1). And whole
+		// into this launch's file, with the last actions.
+		void WriteOut(spdlog::level::level_enum a_level, std::string_view a_first, std::string_view a_inFile, std::string_view a_text)
+		{
+			auto start = a_first;
+			for (auto rest = a_text; !rest.empty();) {
+				const auto end = rest.find('\n');
+				spdlog::log(a_level, "{}{}", start, rest.substr(0, end));
+				start = "Memory guard: ";
+				rest = end == std::string_view::npos ? std::string_view{} : rest.substr(end + 1);
+			}
+			if (reportPath[0] != L'\0') {
+				const auto write = [](std::string_view a_piece) { Append(reportPath.data(), a_piece); };
+				write(a_inFile);
+				write(a_text);
+				write("\n");
+				WriteActions(ActionLog::actions, "The mod's last actions, newest last:\n", 400, write);
+				WriteActions(ActionLog::often, "Of what it does many times a second:\n", 100, write);
+				write("\n");
+			}
+		}
+
 		// Every finding is an error, planted ones too: a planted one is there to see the run turn red. a_append writes it.
 		template <class Fn>
 		void Say(std::uint32_t a_thread, std::uint32_t a_at, std::string_view a_name, std::uintptr_t a_where, bool a_follows, Fn&& a_append)
@@ -297,36 +328,76 @@ namespace MemoryGuard
 			}
 			CrashReport::Text<8192> text;
 			a_append(text);
-			// Line by line: the lanes look for a red line by its start (tools/fastlane/soak-rules.ps1).
-			auto rest = text.View();
-			bool first = true;
-			while (!rest.empty()) {
-				const auto end = rest.find('\n');
-				const auto line = rest.substr(0, end);
-				if (first) {
-					logs::error("{}{}, on thread {}: {}", kind, number, a_thread, line);
-				} else {
-					logs::error("Memory guard: {}", line);
-				}
-				first = false;
-				rest = end == std::string_view::npos ? std::string_view{} : rest.substr(end + 1);
-			}
-			if (reportPath[0] != L'\0') {
-				const auto write = [](std::string_view a_text) { Append(reportPath.data(), a_text); };
-				write(std::format("{}{}, {} ms after the guard went in, on thread {}: ", a_follows ? "What came of a finding, " : "Finding ", number, a_at, a_thread));
-				write(text.View());
-				write("\n");
-				WriteActions(ActionLog::actions, "The mod's last actions, newest last:\n", 400, write);
-				WriteActions(ActionLog::often, "Of what it does many times a second:\n", 100, write);
-				write("\n");
-			}
+			WriteOut(spdlog::level::err, std::format("{}{}, on thread {}: ", kind, number, a_thread),
+				std::format("{}{}, {} ms after the guard went in, on thread {}: ", a_follows ? "What came of a finding, " : "Finding ", number, a_at, a_thread), text.View());
 			AskForDump();
 			Log::Flush();
+		}
+
+		// Another plugin's own: said, and no error. No dump is asked for: it would be the launch's only one.
+		void SayOther(const PoolGuard::Report& a_report, std::string_view a_module)
+		{
+			const auto number = others.Add(a_module);
+			if (number <= GuardBlame::Book::WHOLE) {
+				CrashReport::Text<8192> text;
+				PoolGuard::AppendReport(text, a_report);
+				const auto what = std::format("another plugin's own, {}, {}: found as the game closed, who wrote is not known: ", a_module, number);
+				WriteOut(spdlog::level::warn, "Memory guard: " + what, std::format("{} ms after the guard went in, {}", a_report.at, what), text.View());
+			} else if (GuardBlame::Book::Counted(number)) {
+				logs::warn("Memory guard: another plugin's own, {}: {} by now, of which the first {} are written out", a_module, number, GuardBlame::Book::WHOLE);
+			}
+			Log::Flush();
+		}
+
+		// The modules of a stack's callers, their names kept here.
+		struct Callers
+		{
+			explicit Callers(const StackDepot::Stack& a_stack) :
+				count(a_stack.count)
+			{
+				for (std::uint32_t i = 0; i < count; ++i) {
+					modules[i] = PoolGuard::NameOf(a_stack.at[i], names[i]).module;
+				}
+			}
+			Callers(const Callers&) = delete;
+			Callers& operator=(const Callers&) = delete;
+
+			[[nodiscard]] std::span<const std::string_view> All() const { return { modules.data(), count }; }
+
+			std::uint32_t                                          count;
+			std::array<std::array<char, 64>, StackDepot::FRAMES> names{};
+			std::array<std::string_view, StackDepot::FRAMES>     modules{};
+		};
+
+		bool IsOther(const PoolGuard::Report& a_report)
+		{
+			if (!closing || a_report.what != PoolRules::Finding::kWrittenAfterFree) {
+				return false;  // as GuardBlame says, and no names are looked up
+			}
+			const Callers        made{ a_report.seen.made };
+			const Callers        freed{ a_report.seen.freed };
+			std::array<char, 64> game{};
+			std::array<char, 64> ours{};
+			const auto           module = GuardBlame::Other({ .what = a_report.what,
+															   .closing = closing,
+															   .reference = refs.AboutNow(a_report.seen.block).has_value(),
+															   .madeThread = a_report.seen.madeThread,
+															   .freedThread = a_report.seen.freedThread,
+															   .made = made.All(),
+															   .freed = freed.All() },
+				PoolGuard::NameOf(REL::Module::get().base() + 0x1000, game).module, PoolGuard::NameOf(reinterpret_cast<std::uintptr_t>(&SayOther), ours).module);
+			if (module) {
+				SayOther(a_report, *module);
+			}
+			return module.has_value();
 		}
 
 		// A block's: of the pool and of the heaps. If a reference lies there, or did last, it is named.
 		void OnFound(const PoolGuard::Report& a_report)
 		{
+			if (IsOther(a_report)) {
+				return;
+			}
 			Say(a_report.thread, a_report.at, PoolRules::Name(a_report.what), a_report.seen.block, false, [&](auto& a_text) {
 				PoolGuard::AppendReport(a_text, a_report);
 				if (const auto life = refs.AboutNow(a_report.seen.block)) {
@@ -619,7 +690,7 @@ namespace MemoryGuard
 
 	namespace
 	{
-		std::uint64_t Found() { return guard.Count().found + heaps.Count().found + refs.Count().found; }
+		std::uint64_t Found() { return guard.Count().found + heaps.Count().found + refs.Count().found - others.All(); }
 		// The main thread's seconds in the guard and its frames, at the last `memguard mark`.
 		double        markSeconds = 0;
 		std::uint64_t markFrames = 0;
@@ -740,6 +811,8 @@ namespace MemoryGuard
 		a_write(crashText.View());
 	}
 
+	void AtQuit() { closing = true; }
+
 	std::string Command(std::string_view a_args)
 	{
 		if (a_args.empty()) {
@@ -747,8 +820,8 @@ namespace MemoryGuard
 			const auto big = heaps.Count();
 			const auto ref = refs.Count();
 			const auto frames = GameThread::Ticks() - markFrames;
-			return std::format("wanted={} in={} seen={} found={} followed={} written={} writtenmost={} made={} freed={} unknown={} stacks={} slowstacks={} pages={} nopage={} own_s={:.3f} main_s={:.3f} up_ms={} actions={} heapmade={} heapfreed={} heapnoroom={} refsmade={} refsfreed={} refslisted={} frames={} frame_us={:.1f}{}",
-				PoolRules::Name(wanted), in ? 1 : 0, SeenAll() ? 1 : 0, Found(), ref.followed, (std::min)(said.load(), SAID_WHOLE), SAID_WHOLE, count.made, count.freed, count.unknown, count.stacks, count.slowStacks, count.pages, count.noPage,
+			return std::format("wanted={} in={} seen={} found={} followed={} written={} writtenmost={} others={} othersof={} made={} freed={} unknown={} stacks={} slowstacks={} pages={} nopage={} own_s={:.3f} main_s={:.3f} up_ms={} actions={} heapmade={} heapfreed={} heapnoroom={} refsmade={} refsfreed={} refslisted={} frames={} frame_us={:.1f}{}",
+				PoolRules::Name(wanted), in ? 1 : 0, SeenAll() ? 1 : 0, Found(), ref.followed, (std::min)(said.load(), SAID_WHOLE), SAID_WHOLE, others.All(), others.Names(), count.made, count.freed, count.unknown, count.stacks, count.slowStacks, count.pages, count.noPage,
 				count.seconds, count.mainSeconds, in ? Now() : 0, ActionLog::actions.Count(), big.made, big.freed, big.noRoom, ref.made, ref.ended, ref.listed,
 				frames, frames != 0 ? (MainSeconds() - markSeconds) * 1e6 / static_cast<double>(frames) : 0.0,
 				whyNot.empty() ? "" : " why=" + whyNot);

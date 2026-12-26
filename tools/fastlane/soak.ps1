@@ -1028,7 +1028,7 @@ $tally = @{}; foreach ($a in $names) { $tally[$a] = @{ Tried = 0; Landed = 0; Mi
 $hash = '0'; $home0 = $null; $ran = $false
 $serverAddress = if ($Server) { $Server } else { "127.0.0.1:$Port" }
 $savesBefore = @{}; $savesKept = Join-Path $logDir 'saves-before'
-$manifest = @{}; $started = 0.0
+$manifest = @{}; $started = 0.0; $guardAtEnd = ''
 Note "soak: seed $Seed, $Minutes minutes, actions $($names -join ' '); logs in $logDir"
 try {
 	$owner = @(Get-NetTCPConnection -LocalPort $devPort -State Listen -ErrorAction SilentlyContinue)
@@ -1164,7 +1164,7 @@ try {
 			if ($open) { Close-Open $open } elseif ($null -ne $status) {
 				$steam.Ended = $true
 				# a load after the last look at the log (a death's) is judged by this one too
-				[void](Get-MemoryGuardFault); Note "at the end, $guardSays"
+				[void](Get-MemoryGuardFault); $guardAtEnd = $guardSays; Note "at the end, $guardSays"
 				$no = Get-AwardsFault $false | Select-Object -Last 1
 				if (-not $no) { $awards.Read++; $awards.Last = 'kept' }
 				elseif ($no -match $SOAK_NO_ANSWER) { $awards.Last = 'no answer'; Start-Sleep -Milliseconds 1500; if (-not $game.HasExited) { Fault "the game no longer answers at the end: $no" } }
@@ -1253,6 +1253,7 @@ $few = Test-WeatherSeen $skies.Ours $skies.Friends
 if ($full -and -not $limit -and $few) { Fault $few }
 $coverage = Test-Coverage $tally $names $full
 Note $coverage.Line
+Note (Get-GuardOthers $guardAtEnd)
 foreach ($c in $coverage.Fails) { if (-not $limit -and $c -notmatch 'did not take effect') { Fault $c } }  # those were said as they happened
 if ($faults.Count) {
 	Write-Host "soak: FAIL, $($faults.Count) fault(s), seed $Seed" -ForegroundColor Red
