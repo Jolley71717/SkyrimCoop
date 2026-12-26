@@ -13,6 +13,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -61,17 +62,20 @@ namespace CrashDump
 	{
 		const char* name;
 		bool        whole;  // the memory in it
+		bool        crash;  // the crash named in it: its thread, record and registers, which the report has too
 		DWORD       type;
 	};
 	inline constexpr DWORD MEMORY = MiniDumpWithPrivateReadWriteMemory | MiniDumpWithDataSegs | MiniDumpIgnoreInaccessibleMemory;
+	inline constexpr DWORD EVERYTHING = MEMORY | MiniDumpWithHandleData | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules | MiniDumpWithFullMemoryInfo;
 	// In the order they are tried. The last with the memory takes it another way: all there is, not region by region.
 	inline constexpr std::array KINDS{
-		Kind{ "everything", true, MEMORY | MiniDumpWithHandleData | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules | MiniDumpWithFullMemoryInfo },
-		Kind{ "no handles", true, MEMORY | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules | MiniDumpWithFullMemoryInfo },
-		Kind{ "memory alone", true, MEMORY },
-		Kind{ "full memory", true, MiniDumpWithFullMemory | MiniDumpIgnoreInaccessibleMemory },
-		Kind{ "stacks", false, MiniDumpNormal | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules },
-		Kind{ "stacks alone", false, MiniDumpNormal },
+		Kind{ "everything", true, true, EVERYTHING },
+		Kind{ "everything, the crash not named", true, false, EVERYTHING },
+		Kind{ "no handles", true, true, MEMORY | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules | MiniDumpWithFullMemoryInfo },
+		Kind{ "memory alone", true, false, MEMORY },
+		Kind{ "full memory", true, false, MiniDumpWithFullMemory | MiniDumpIgnoreInaccessibleMemory },
+		Kind{ "stacks", false, true, MiniDumpNormal | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules },
+		Kind{ "stacks alone", false, false, MiniDumpNormal },
 	};
 
 	// Whether another try may begin a_ms after the first: a crash waits MOST_WAIT for all of them, and one with the memory may
@@ -286,6 +290,7 @@ namespace CrashDump
 			error = 0;
 			tries = {};
 			begun = GetTickCount64();
+			exception.ExceptionPointers = WithRoom(exception.ExceptionPointers);
 			Prune(KEEP - 1);
 			SYSTEMTIME time{};
 			GetLocalTime(&time);
@@ -320,6 +325,37 @@ namespace CrashDump
 			TryKinds(GetCurrentProcess(), false, fits, done == Done::kNot, partial.c_str(), file.c_str());
 		}
 
+		// The crash with its registers copied to where there is room behind them. Where the processor's whole state takes 11567 bytes
+		// (AMX), Windows Server 2022's writer gave up (0x800706F8) on plain registers that lay nearer than that to their stack's end,
+		// and wrote the same dump with the crash not named: it seems to read the whole state's length whatever they hold.
+		EXCEPTION_POINTERS* WithRoom(EXCEPTION_POINTERS* a_info)
+		{
+			__try {
+				if (!a_info || !a_info->ContextRecord) {
+					return a_info;
+				}
+				const auto from = reinterpret_cast<const std::byte*>(a_info->ContextRecord);
+				const auto into = room.data() + reinterpret_cast<std::uintptr_t>(from) % 64;  // the extended state is aligned to so many
+				std::size_t size = sizeof(CONTEXT);
+				if ((a_info->ContextRecord->ContextFlags & CONTEXT_XSTATE & ~CONTEXT_AMD64) != 0) {
+					// CONTEXT_EX, right behind: where all of it begins, from itself, and how long that is. It goes along as it is.
+					std::int32_t  begins = 0;
+					std::uint32_t length = 0;
+					std::memcpy(&begins, from + sizeof(CONTEXT), sizeof(begins));
+					std::memcpy(&length, from + sizeof(CONTEXT) + sizeof(begins), sizeof(length));
+					if (begins != -static_cast<std::int32_t>(sizeof(CONTEXT)) || length < sizeof(CONTEXT) || length > room.size() / 2) {
+						return a_info;
+					}
+					size = length;
+				}
+				std::memcpy(into, from, size);
+				roomy = { a_info->ExceptionRecord, reinterpret_cast<CONTEXT*>(into) };
+				return &roomy;
+			} __except (EXCEPTION_EXECUTE_HANDLER) {
+				return a_info;
+			}
+		}
+
 		// Each kind in turn until one is written. a_whole, a_small: whether those with the memory, and those without, are tried.
 		void TryKinds(HANDLE a_of, bool a_snapshot, bool a_whole, bool a_small, const wchar_t* a_partial, const wchar_t* a_file)
 		{
@@ -337,7 +373,7 @@ namespace CrashDump
 				}
 				auto& now = tries.at[tries.count];
 				now = { .kind = &kind, .snapshot = a_snapshot };
-				now.error = CallWriter(write, a_of, out, kind.type, &exception, a_snapshot ? &callback : nullptr, now.raised);
+				now.error = CallWriter(write, a_of, out, kind.type, kind.crash ? &exception : nullptr, a_snapshot ? &callback : nullptr, now.raised);
 				now.ms = static_cast<DWORD>(GetTickCount64() - from);
 				raised = raised || now.raised;
 				++tries.count;
@@ -397,6 +433,8 @@ namespace CrashDump
 		HANDLE                           allTold = nullptr;  // set while nobody is being told
 		HANDLE                           taken = nullptr;  // the snapshot of one asked for
 		Told                             told = nullptr;   // of one asked for; null: a crash waits for it
+		alignas(64) std::array<std::byte, 64 * 1024> room{};  // of WithRoom
+		EXCEPTION_POINTERS               roomy{};
 		CONTEXT                          context{};
 		EXCEPTION_RECORD                 record{};
 		EXCEPTION_POINTERS               own{};

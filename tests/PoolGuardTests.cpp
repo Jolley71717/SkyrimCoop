@@ -746,7 +746,7 @@ namespace
 		if (a_fine) {
 			return;
 		}
-		CrashReport::Text<1600> text;
+		CrashReport::Text<2000> text;
 		CrashDump::AppendTries(text, a_tries);
 		Test::Print("  tried: %s\n", text.View().data());
 		SayEachKind(a_folder, a_info);
@@ -776,11 +776,22 @@ namespace
 
 	// Windows' own writer, but for the kinds a test has it fail on.
 	std::atomic<DWORD> failsOn{ 0 };       // a type with any of these
+	std::atomic<bool>  failsNamed{ false };  // or with the crash named
+	std::atomic<DWORD> extended{ 0 };        // the flags of a real crash's registers, and of those the writer was handed
+	std::atomic<DWORD> handed{ 1 };
+	std::atomic<bool>  readsOn{ false };     // or, faulting, where what follows the crash's registers can't be read
 	std::atomic<DWORD> faultsStopped{ 0 };  // ... faults instead, with this thread stopped, as Windows' stops those of a process
 	BOOL WINAPI Failing(HANDLE a_process, DWORD a_id, HANDLE a_file, MINIDUMP_TYPE a_type, PMINIDUMP_EXCEPTION_INFORMATION a_exception,
 		PMINIDUMP_USER_STREAM_INFORMATION a_streams, PMINIDUMP_CALLBACK_INFORMATION a_callback)
 	{
-		if ((a_type & failsOn) != 0) {
+		if (readsOn && a_exception) {
+			const auto from = reinterpret_cast<const volatile std::uint8_t*>(a_exception->ExceptionPointers->ContextRecord);
+			for (std::size_t i = 0; i < 16 * 1024; i += 256) {
+				static_cast<void>(from[i]);
+			}
+			handed = a_exception->ExceptionPointers->ContextRecord->ContextFlags;
+		}
+		if ((a_type & failsOn) != 0 || (failsNamed && a_exception)) {
 			DWORD wrote = 0;
 			WriteFile(a_file, "half", 4, &wrote, nullptr);
 			if (faultsStopped != 0) {
@@ -947,7 +958,7 @@ TEST("crash dump: where Windows' writer fails on one kind of data the memory is 
 		REQUIRE(fs::exists(folder / std::string{ name.View() }));
 		CHECK(Read(folder / std::string{ name.View() }).contains(*kept));
 		CHECK(files() == 1);  // nothing half written
-		CrashReport::Text<1600> text;
+		CrashReport::Text<2000> text;
 		CrashDump::AppendTries(text, tries);
 		CHECK(text.View().contains(faults ? "process, everything (0x21A25): faulted, 0xC0000005" : "snapshot, everything (0x21A25): error 0xC0000005"));
 		CHECK(text.View().contains("no handles (0x"));
@@ -955,8 +966,62 @@ TEST("crash dump: where Windows' writer fails on one kind of data the memory is 
 		fs::remove(folder / std::string{ name.View() });
 	}
 
-	// All the memory: the stacks, from the snapshot, stay though the process itself was tried for more after them.
+	// The crash's registers, right before a page that can't be read: the writer gets them with room behind.
 	faultsStopped = 0;
+	failsOn = 0;
+	{
+		const auto pages = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, 64 * 1024, MEM_RESERVE, PAGE_NOACCESS));
+		REQUIRE(pages != nullptr);
+		REQUIRE(VirtualAlloc(pages, 4096, MEM_COMMIT, PAGE_READWRITE) != nullptr);
+		const auto last = reinterpret_cast<CONTEXT*>(pages + 4096 - sizeof(CONTEXT));
+		*last = context;
+		EXCEPTION_POINTERS atEnd{ &record, last };
+		readsOn = true;
+		for (const auto of : { &writer, &unsnapped }) {
+			CHECK(of->Write(&atEnd, name, error, tries) == CrashDump::Done::kWhole);
+			CHECK(!tries.at[0].raised);
+			fs::remove(folder / std::string{ name.View() });
+		}
+		VirtualFree(pages, 0, MEM_RELEASE);
+
+		// Windows' own of a real crash, on a thread whose stack ends right behind them; its extended part goes along.
+		static CrashDump::Done  real = CrashDump::Done::kNot;
+		static CrashDump::Tries realTries;
+		static CrashReport::Text<96> realName;
+		static const auto       of = &unsnapped;
+		const auto              thread = CreateThread(nullptr, 0, [](LPVOID) -> DWORD {
+			const auto write = [](EXCEPTION_POINTERS* a_info) {
+				DWORD why = 0;
+				extended = a_info->ContextRecord->ContextFlags;
+				real = of->Write(a_info, realName, why, realTries);
+				return EXCEPTION_EXECUTE_HANDLER;
+			};
+			__try {
+				*reinterpret_cast<volatile int*>(8) = 1;
+			} __except (write(GetExceptionInformation())) {
+			}
+			return 0;
+		}, nullptr, 0, nullptr);
+		WaitForSingleObject(thread, 60'000);
+		CloseHandle(thread);
+		CHECK(real == CrashDump::Done::kWhole);
+		CHECK(!realTries.at[0].raised);
+		CHECK(extended == handed);  // the flags the writer got are the crash's
+		fs::remove(folder / std::string{ realName.View() });
+		readsOn = false;
+	}
+
+	// The crash itself: the dump has the memory and does not name it.
+	failsNamed = true;
+	for (const auto of : { &writer, &unsnapped }) {
+		CHECK(of->Write(&info, name, error, tries) == CrashDump::Done::kWhole);
+		CHECK(tries.count >= 2);
+		CHECK(Read(folder / std::string{ name.View() }).contains(*kept));
+		fs::remove(folder / std::string{ name.View() });
+	}
+	failsNamed = false;
+
+	// All the memory: the stacks, from the snapshot, stay though the process itself was tried for more after them.
 	failsOn = ALL_MEMORY;
 	CHECK(writer.Write(&info, name, error, tries) == CrashDump::Done::kSmall);
 	CHECK(error == 0);

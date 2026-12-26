@@ -276,7 +276,7 @@ namespace MemoryGuard
 				logs::warn("Memory guard: no dump of the first finding: error {:#x}", a_error);
 			}
 			if (!a_tries.FirstWorked()) {
-				CrashReport::Text<1600> tries;
+				CrashReport::Text<2000> tries;
 				CrashDump::AppendTries(tries, a_tries);
 				logs::info("Memory guard: that dump was tried so: {}", tries.View());
 			}
