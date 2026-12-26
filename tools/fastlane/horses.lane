@@ -390,6 +390,7 @@ dev horses
 expect reply ' loan=riding horse=$FRIEND:$THEIRS copy=[0-9A-F]{8} on=1 ' -- check: on that one
 wait until bot:saver 'horse $THEIRS of player $FRIEND is with player $US' 5 -- check: the friend's game hears so
 wait until bot:saver 'ride player $US on ' 10 -- happened: and that we ride
+wait 4 -- the getting on is over: the game takes no save before
 dev console save SkyrimCoopLaneHorses
 wait until game 'Save: saving .SkyrimCoopLaneHorses' 10
 wait 5

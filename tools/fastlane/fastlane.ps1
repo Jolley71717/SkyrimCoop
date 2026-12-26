@@ -835,7 +835,13 @@ try {
 					if ($got -like 'error*') { break }
 					Start-Sleep -Seconds 1
 					$got = Dev "pickinfo $ref"; $lastReply = $got
-					if ((Field $got 'target') -eq $ref) { break }
+					# On it as the view still turned is not on it: a view that crosses a chest's lid on its way over it was past it by the press.
+					if ((Field $got 'target') -eq $ref) {
+						[void](Dev 'lookat stop')
+						Start-Sleep -Milliseconds 400
+						$got = Dev "pickinfo $ref"; $lastReply = $got
+						if ((Field $got 'target') -eq $ref) { break }
+					}
 				}
 				[void](Dev 'lookat stop')
 				if ((Field $got 'target') -eq $ref) { Say 'PASS' (Name-Of $line "aim $($t[1])") "try $n`: the crosshair is on $ref" }
