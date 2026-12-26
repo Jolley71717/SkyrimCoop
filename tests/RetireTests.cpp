@@ -78,9 +78,14 @@ TEST("retire: a body the game took back with its cell is remembered, and sent ou
 	// an id the game gave to another thing since is forgotten, never sent out
 	CHECK(lost.Returned([](const Retire::Lost::Body&) { return Look::kNotOurs; }).empty());
 	CHECK(lost.All().empty());
-	for (std::uint32_t id = 1; id <= Retire::Lost::MOST + 1; ++id) {
-		lost.Add(id);
+	for (std::uint32_t id = 1; id <= Retire::Lost::MOST; ++id) {
+		CHECK(!lost.Add(id, 0x100 + id));
 	}
+	CHECK(!lost.Add(5));  // known already: nobody makes room for it
+	const auto dropped = lost.Add(Retire::Lost::MOST + 1);
+	REQUIRE(dropped.has_value());  // said by the caller: that one would pass for ours
+	CHECK(dropped->id == 1);
+	CHECK(dropped->base == 0x101);
 	CHECK(lost.All().size() == Retire::Lost::MOST);
 	CHECK(lost.All().front().id == 2);
 }
@@ -95,8 +100,6 @@ TEST("retire: a copy of another game's NPC the game took back is waited for only
 	CHECK((Lost::Judge({ .form = true, .idInUse = true, .ours = true, .here = true }) == Look::kBack));
 	// let go of altogether: the next NPC the game makes may have the id, and is the game's
 	CHECK((Lost::Judge({}) == Look::kNotOurs));
-	// a stand-in is known by its preset alone
-	CHECK((Lost::Judge({ .standIn = true }) == Look::kAway));
 	// another thing's id now, or one held or on its way out already
 	CHECK((Lost::Judge({ .form = true, .idInUse = true, .here = true }) == Look::kNotOurs));
 	CHECK((Lost::Judge({ .form = true, .idInUse = true, .ours = true, .held = true, .here = true }) == Look::kNotOurs));
@@ -113,6 +116,60 @@ TEST("retire: a lost body keeps the base it was placed from, and its id is forgo
 	lost.Forget(0xFF000001);
 	CHECK(lost.All().size() == 1);
 	CHECK(lost.All().front().id == 0xFF000AB3);
+}
+
+TEST("retire: a stand-in put by is waited for only while the game holds its id, as any other")
+{
+	Retire::Lost lost;
+	lost.Add(0xFF000AB3);
+	bool       held = true;
+	const auto look = [&](const Retire::Lost::Body&) { return Retire::Lost::Judge({ .idInUse = held }); };
+	CHECK(lost.Returned(look).empty());
+	CHECK(lost.Has(0xFF000AB3));
+	held = false;  // its record was dropped while its cell was detached: no cell makes it again
+	CHECK(lost.Returned(look).empty());
+	CHECK(!lost.Has(0xFF000AB3));
+}
+
+TEST("retire: one placed without scripts is remembered so, however it was put by first")
+{
+	Retire::Lost lost;
+	lost.Add(0xFF000A9D, 0x00013BB9);
+	lost.Add(0xFF000AB3, 0x00013BB9, true);
+	CHECK(!lost.All()[0].bare);
+	CHECK(lost.All()[1].bare);
+	lost.Add(0xFF000A9D, 0x00013BB9, true);
+	CHECK(lost.All()[0].bare);
+	lost.Add(0xFF000AB3, 0x00013BB9);
+	CHECK(lost.All()[1].bare);
+}
+
+TEST("retire: a save names all that stand, then those put by, never more than its record takes")
+{
+	struct Taken
+	{
+		std::uint32_t id = 0;
+		std::uint32_t base = 0;
+	};
+	Retire::Lost lost;
+	for (std::uint32_t id = 1; id <= Retire::Lost::MOST; ++id) {
+		lost.Add(id, 7);
+	}
+	std::vector<Taken> few{ { 5, 7 }, { 5000, 8 } };
+	CHECK(Retire::NameWithLost(few, lost.All()) == 0);
+	CHECK(few.size() == Retire::Lost::MOST + 1);  // 5 is named once
+	CHECK(few.front().id == 5);
+	CHECK(few.back().base == 7);
+	std::vector<Taken> many;
+	for (std::uint32_t id = 0; id < 300; ++id) {
+		many.push_back({ 5000 + id, 8 });
+	}
+	CHECK(Retire::NameWithLost(many, lost.All()) == 300 + Retire::Lost::MOST - Retire::SAVED_MOST);
+	CHECK(many.size() == Retire::SAVED_MOST);
+	CHECK(many[300].id == Retire::Lost::MOST);  // the newest first
+	std::vector<Taken> past(Retire::SAVED_MOST + 3, Taken{ 9999, 8 });
+	CHECK(Retire::NameWithLost(past, {}) == 3);
+	CHECK(past.size() == Retire::SAVED_MOST);
 }
 
 TEST("retire: nothing is disabled or deleted while its cell is detached or a load is under way (the host's crash of full-8)")

@@ -33,6 +33,9 @@ namespace CellKeep
 			if (!SpaceRules::Recell(parent->IsInteriorCell(), parent->GetFormID(), under ? under->GetFormID() : 0, under && under->IsAttached())) {
 				return std::nullopt;
 			}
+			if (!CellRules::MayMove(parent->IsAttached(), CellLists::AttachedTicks(parent), CellLists::AttachedTicks(under))) {
+				return std::nullopt;  // the caller asks again in a moment
+			}
 			CellLists::Note(a_actor, parent);  // should the move leave it in the old one's list
 			MoveInto(a_actor, under, a_actor->GetWorldspace(), at, a_actor->GetAngle());
 			CellLists::Note(a_actor, under);

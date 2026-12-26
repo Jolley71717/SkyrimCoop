@@ -410,12 +410,14 @@ namespace NpcRules
 	// is silent from its first tick: the rig saw such a copy taken away (silent) 48 ms after it came back. It stays until
 	// it dies here (then the body keep holds it, KeepsSpawnBody), or BODY_BACK_WAIT if the kill never comes.
 	inline constexpr auto BODY_BACK_WAIT = 5s;
-	[[nodiscard]] constexpr bool SpawnLeaves(Mode a_mode, Clock::duration a_placedFor, bool a_bodyBack = false)
+	// a_takenUp: it came back with its cell and shows its spawn again (CopyBack.h), and was not moved by its runner's states yet: they
+	// are on their way, as our player is only just back near it. Silent, it stays as long as one just placed does.
+	[[nodiscard]] constexpr bool SpawnLeaves(Mode a_mode, Clock::duration a_placedFor, bool a_bodyBack = false, bool a_takenUp = false)
 	{
 		if (a_bodyBack) {
 			return a_placedFor >= BODY_BACK_WAIT;
 		}
-		return a_mode != Mode::kElsewhere || a_placedFor >= SPAWN_LEAVE_AFTER;
+		return !(a_mode == Mode::kElsewhere || (a_takenUp && a_mode == Mode::kSilent)) || a_placedFor >= SPAWN_LEAVE_AFTER;
 	}
 
 	// Which actor shows an NPC of the load order that another game runs near our player: this game's own reference when it

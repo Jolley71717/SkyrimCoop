@@ -214,3 +214,14 @@ TEST("cells wiring: actors are placed through the check, and every way out looks
 	CHECK(letGo < drops.find("EngineDelete::ListingOf(ref)", steady));
 	CHECK(has(read("CellKeep.cpp"), "CellLists::Note(a_actor, parent);"));
 }
+
+TEST("cells: an actor goes from one cell's list to another's only when the game is done with both, and a detached one holds nothing up")
+{
+	using CellRules::MayMove;
+	using CellRules::SETTLE_TICKS;
+	CHECK(MayMove(true, SETTLE_TICKS, SETTLE_TICKS));
+	CHECK(!MayMove(true, SETTLE_TICKS, SETTLE_TICKS - 1));  // the one under it only just attached
+	CHECK(!MayMove(true, SETTLE_TICKS - 1, SETTLE_TICKS));  // the one it is in, too
+	CHECK(MayMove(false, 0, SETTLE_TICKS));                 // left behind already: out of it before it goes
+	CHECK(!MayMove(false, 0, 0));
+}
