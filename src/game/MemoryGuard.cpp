@@ -285,10 +285,10 @@ namespace MemoryGuard
 		void Say(std::uint32_t a_thread, std::uint32_t a_at, std::string_view a_name, std::uintptr_t a_where, bool a_follows, Fn&& a_append)
 		{
 			const auto             number = (a_follows ? saidAfter : said).fetch_add(1) + 1;
-			const std::string_view kind = a_follows ? "what came of a finding, " : "finding ";
+			const std::string_view kind = a_follows ? "Memory guard: what came of a finding, " : "Memory guard: finding ";
 			if (number > SAID_WHOLE) {
 				if (number <= SAID_AT_ALL) {
-					logs::error("Memory guard: {}{}: {} (at {:#x}); only the first {} are written out", kind, number, a_name, a_where, SAID_WHOLE);
+					logs::error("{}{}: {} (at {:#x}); only the first {} are written out", kind, number, a_name, a_where, SAID_WHOLE);
 				}
 				if (number == SAID_AT_ALL) {
 					logs::error("Memory guard: {} are named here; more are only counted, and the command memguard says how many", SAID_AT_ALL);
@@ -304,7 +304,7 @@ namespace MemoryGuard
 				const auto end = rest.find('\n');
 				const auto line = rest.substr(0, end);
 				if (first) {
-					logs::error("Memory guard: {}{}, on thread {}: {}", kind, number, a_thread, line);
+					logs::error("{}{}, on thread {}: {}", kind, number, a_thread, line);
 				} else {
 					logs::error("Memory guard: {}", line);
 				}
