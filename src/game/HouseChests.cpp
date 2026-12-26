@@ -232,7 +232,8 @@ namespace HouseChests
 			if (a_open == 0 || shutAsked) {
 				return;
 			}
-			const HouseRules::MenuFacts facts{ .closedThen = openedClosed, .heldThen = openedHeld, .closedNow = Houses::ClosedBy(HouseOf(a_open)).has_value(), .heldNow = Houses::Held(a_open) };
+			const HouseRules::MenuFacts facts{ .closedThen = openedClosed, .heldThen = openedHeld, .closedNow = Houses::ClosedBy(HouseOf(a_open)).has_value(), .heldNow = Houses::Held(a_open),
+				.unread = watch.Chest() != a_open || LootSync::MenuUnread() };
 			if (!HouseRules::ShutsMenu(facts) || !LootSync::MenuOpenOn(a_open)) {
 				return;
 			}
