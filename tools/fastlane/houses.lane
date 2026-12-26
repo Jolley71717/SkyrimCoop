@@ -99,7 +99,10 @@ expect reply ' closed=0001F86F .* heldByAny=000F3922 ' -- happened: our game hea
 place 14 -241 -166 319 157 -- scene: our player before it
 aim 000F3922 10
 press 000F3922 pad button a
-wait 2
+wait 1
+dev boxes -- which menus are open, if the check below fails
+wait 1
+dev boxes
 dev loot
 expect reply ' menu=000F3922 ' -- check: that one opens
 dev pad button b
@@ -140,7 +143,7 @@ dev loot
 expect reply ' menu=00000000 ' -- scene: shut again
 
 step cleanup
-tell bot:owner house rule everyone -- their word stays with the session when they go, and the next friend is another player
+tell bot:owner house own none -- their word stays with the session when they go, and the next friend is another player
 wait 1
 tell bot:owner quit
 expect exit bot:owner 0
@@ -218,7 +221,7 @@ expect reply ' refused=[0-9]+ .* handedBack=[1-9][0-9]* ' -- check
 expect reply ' remembered=0 ' -- check: nothing is owed any more
 
 step cleanup
-tell bot:host house rule everyone -- their word stays with the session when they go, and the next friend is another player
+tell bot:host house own none -- their word stays with the session when they go, and the next friend is another player
 wait 1
 tell bot:host quit
 expect exit bot:host 0
@@ -291,7 +294,7 @@ dev loot marks 000F3922 1397E
 expect reply '^count=3 marked=0' -- check: and no tempered one with them
 
 step cleanup
-tell bot:lender house rule everyone -- their word stays with the session when they go, and the next friend is another player
+tell bot:lender house own none -- their word stays with the session when they go, and the next friend is another player
 wait 1
 tell bot:lender quit
 expect exit bot:lender 0
@@ -383,7 +386,7 @@ dev loot
 expect reply ' menu=00000000 ' -- check: still closed after the load
 
 step cleanup
-tell bot:keeper house rule everyone -- their word stays with the session when they go, and the next friend is another player
+tell bot:keeper house own none -- their word stays with the session when they go, and the next friend is another player
 wait 1
 tell bot:keeper quit
 expect exit bot:keeper 0
@@ -441,7 +444,7 @@ dev house
 expect reply ' mine=[^ ]*0001F86F[^ ]* ' -- check: ours in the save
 
 step cleanup
-tell bot:guest house rule everyone -- their word stays with the session when they go, and the next friend is another player
+tell bot:guest house own none -- their word stays with the session when they go, and the next friend is another player
 wait 1
 tell bot:guest quit
 expect exit bot:guest 0
@@ -476,7 +479,7 @@ dev house
 expect reply ' closed=$HJERIM .* held=(?![^ ]*000E0E51)' -- check: no longer needed
 
 step cleanup
-tell bot:seller house rule everyone -- their word stays with the session when they go, and the next friend is another player
+tell bot:seller house own none -- their word stays with the session when they go, and the next friend is another player
 wait 1
 tell bot:seller quit
 expect exit bot:seller 0

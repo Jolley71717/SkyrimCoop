@@ -1508,7 +1508,7 @@ namespace Session
 				if (const auto read = LocalPlayer::HasFace() ? Face::Read() : std::nullopt) {
 					const bool editing = Face::Editing();
 					if (editing && !faceSettle.Editing()) {
-						logs::info("Session: {}: our face is sent when it closes", Face::FaceEditorOpen() ? "a face editor is open" : "a menu that pauses the game is open");
+						logs::info("Session: {}: our face is sent when it closes", Face::FaceEditorOpen() ? std::string{ "a face editor is open" } : "a menu that pauses the game is open (" + LocalPlayer::OpenMenus() + ")");
 					}
 					ReadModLooks(editing);
 					if (const auto face = faceSettle.Next(*read, sentFace, editing)) {
