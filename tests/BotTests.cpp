@@ -3,6 +3,7 @@
 #include "SourceTree.h"
 
 #include <cctype>
+#include <cstdio>
 #include <filesystem>
 #include <sstream>
 
@@ -1132,7 +1133,8 @@ TEST("bot script: every command a lane tells a bot is one the bot reads")
 {
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	int told = 0;
+	int         told = 0;
+	std::string refused;
 	for (const auto& file : std::filesystem::directory_iterator(*root / "tools" / "fastlane")) {
 		if (file.path().extension() != ".lane") {
 			continue;
@@ -1143,7 +1145,7 @@ TEST("bot script: every command a lane tells a bot is one the bot reads")
 			if (!line.starts_with("tell bot:")) {
 				continue;
 			}
-			auto command = line.substr(std::min(line.find(' '), line.size()));
+			auto command = line.substr(std::min(line.find(' ', 9), line.size()));
 			command = command.substr(0, command.find(" -- "));
 			// What the lane fills in while it runs: ${X+80} or $X, always a number or an id.
 			std::string filled;
@@ -1162,8 +1164,14 @@ TEST("bot script: every command a lane tells a bot is one the bot reads")
 				}
 			}
 			++told;
-			CHECK(file.path().filename().string() + ":" + std::to_string(number) + " " + BotScript::Parse("0" + filled).error == file.path().filename().string() + ":" + std::to_string(number) + " ");
+			if (const auto error = BotScript::Parse("0" + filled).error; !error.empty()) {
+				refused += "\n" + file.path().filename().string() + ":" + std::to_string(number) + filled + ": " + error;
+			}
 		}
 	}
+	if (!refused.empty()) {
+		std::printf("%s\n", refused.c_str());
+	}
+	CHECK(refused.empty());
 	CHECK(told > 100);
 }
