@@ -285,6 +285,16 @@ namespace PeaceRules
 		return a_sameGroup || a_reaction == 2 || a_reaction == 3;
 	}
 
+	// Whether one of two is told to stop its combat: a friend's companion and one on our side, who are no enemies, in a fight
+	// begun before this game knew whose the companion is. a_target: its combat target is the other. a_listed: its combat group
+	// has the other among its targets, whomever it fights itself. The engine asks who may attack whom only as it puts one on
+	// that list (+818870 ID 44704; SE +76A450), and the compass (+776A80 ID 41240; SE +6CFAC0) and our player's own "in combat"
+	// (+779090 ID 41261; SE +6D1F80) go by the list.
+	[[nodiscard]] constexpr bool Apart(Judged a_judged, Side a_against, bool a_target, bool a_listed)
+	{
+		return a_judged == Judged::kNo && a_against == Side::kOurs && (a_target || a_listed);
+	}
+
 	// Whether a_asker is an enemy of a_other, one of them a friend's companion. a_mayHarm: that friend and our player may harm
 	// each other (Duels::Harms). a_fighting: the two, or the companion's friend and the other, are in a fight already, or the
 	// companion struck the other lately: the engine's first rule, so whoever is struck may fight back, a guard angry with our

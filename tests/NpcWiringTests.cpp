@@ -422,6 +422,11 @@ TEST("peace wiring: both of the engine's questions are answered for a friend's c
 	const auto without = frame.substr(alone, frame.find("return;", alone) - alone);
 	CHECK(without.contains("foes.Assign({});foesNow=0;"));
 	CHECK(without.contains("if(Allies::AnyFriends()){") && without.contains("StopApart(apart,now);"));
+	// Its list of targets counts, not its target alone, and every one of ours is asked about, our player too.
+	CHECK(Body(peace, "bool FightsAFriend(").contains("target.get()==a_other,a_actor->IsCombatTarget(a_other));"));
+	const auto seen = Body(peace, "std::vector<Fighter> FightersOfStandIns(");
+	CHECK(seen.contains("std::ranges::copy_if(ours,std::back_inserter(*a_apart),[&](constauto&a_one){returnfightsOne(a_one,theirs);});ours.emplace_back(player);"));
+	CHECK(seen.contains("std::ranges::copy_if(theirs,std::back_inserter(*a_apart),[&](constauto&a_one){returnfightsOne(a_one,ours);});"));
 	// Their friend's stand-in is what they are judged by: looked for as soon as it is placed.
 	CHECK(read("RemotePlayers.cpp").contains("a_remote.aim = 0.0f;\n\t\t\t}\n\t\t\tAllies::LookSoon();"));
 	CHECK(Body(read("PlayerHits.cpp"), "void HitMe(").contains("StandInPeace::Struck(a_attacker,a_target);originalHitMe("));

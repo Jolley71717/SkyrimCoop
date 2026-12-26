@@ -486,6 +486,21 @@ namespace
 	}
 }
 
+TEST("ally apart: a companion that fights another still has our side on its list from before, and is told to stop")
+{
+	using enum PeaceRules::Side;
+	using PeaceRules::Apart;
+	using PeaceRules::Judged;
+	const auto ours = PeaceRules::JudgeCompanion(kFriends, kOurs, false, true, false);
+	CHECK(ours == Judged::kNo);
+	CHECK(Apart(ours, kOurs, true, true));
+	CHECK(Apart(ours, kOurs, false, true));   // its target is a bandit: the compass would show it as our enemy all the same
+	CHECK(Apart(ours, kOurs, true, false));
+	CHECK(!Apart(ours, kOurs, false, false));
+	CHECK(!Apart(PeaceRules::JudgeCompanion(kFriends, kOther, false, true, false), kOther, true, true));   // the bandit's fight goes on
+	CHECK(!Apart(PeaceRules::JudgeCompanion(kFriends, kOurs, true, true, false), kOurs, true, true));      // friendly fire, or a duel
+}
+
 TEST("ally struck: a comrade the companion never struck may join the struck one's fight, for as long as it strikes them")
 {
 	using enum PeaceRules::Judged;

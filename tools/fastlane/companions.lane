@@ -75,6 +75,9 @@ dev console $ATR.startcombat player -- set-up: that fight, whether or not the bl
 dev console $FOL.startcombat $ATR
 expect engine $ATR combat == 1 5 -- set-up: no word on the mod
 expect engine $FOL combat == 1 5 -- set-up
+dev peace hostile $ATR $FOL
+expect reply ' aTargets=[^ ]*00000014' -- set-up: our player is on the list of its targets
+expect reply ' bTargets=[^ ]*$ATR' -- and it on our follower's
 tell bot:friend allies on
 wait 2
 dev allies
@@ -85,14 +88,17 @@ dev peace hostile $ATR $FOL
 expect reply '^hostile=0 mayAttack=0 by=no ' -- nor of our follower's
 dev peace hostile $FOL $ATR
 expect reply '^hostile=0 mayAttack=0 by=no ' -- nor our follower its enemy
-expect engine $ATR combat == 0 8 -- a fight from before is over
-expect engine $FOL combat == 0 8
+# Whom they fight is asked, not whether they do: others live near and fight, and may do so with it. The list is what the compass goes by.
+dev peace hostile $ATR $FOL
+expect reply ' aTargets=(?![^ ]*(00000014|$FOL))' -- a fight from before is over: none of us on its list
+expect reply ' bTargets=(?![^ ]*$ATR)' -- nor it on our follower's
 aim $ATR 10
 dev pad trigger r 1 150 -- the same stray blow
 wait until bot:friend 'player [0-9]+ does [A-Za-z]*ttack' 5
 wait 2
-expect engine $ATR combat == 0 -- begins no fight
-expect engine $FOL combat == 0 -- and our follower joins none
+dev peace hostile $ATR $FOL
+expect reply ' aTargets=(?![^ ]*(00000014|$FOL))' -- begins no fight with any of us
+expect reply ' bTargets=(?![^ ]*$ATR)' -- and our follower joins none with it
 dev peace hostile $ATR 14
 expect reply '^hostile=0 mayAttack=0 by=no '
 dev console $FOL.setrestrained 1 -- set-up: she is out of what follows
@@ -153,7 +159,7 @@ dev console $MATE.startcombat $ATR
 expect engine $MAN combat == 1 5
 expect engine $MATE combat == 1 5 -- both fight it
 dev peace hostile $MATE $ATR
-expect reply '^hostile=1 mayAttack=1 by=yes ' -- in that fight it is the comrade's enemy too
+expect reply '^hostile=1 mayAttack=1 by=yes .* aTargets=[^ ]*$ATR' -- in that fight it is the comrade's enemy too
 dev console $MAN.disable
 dev console $MATE.disable
 wait 1
@@ -171,7 +177,7 @@ dev peace hostile $FAM 14 -- for the reader: what the engine says by its record
 tell bot:friend allies on
 wait 2
 dev peace hostile $FAM 14
-expect reply '^hostile=0 mayAttack=0 by=no '
+expect reply '^hostile=0 mayAttack=0 by=no .* aTargets=(?![^ ]*(00000014|$FOL))' -- whomever it fights, none of us
 tell bot:friend despawn
 
 step friends-raised
@@ -193,7 +199,7 @@ expect reply '^hostile=1 mayAttack=1 by=engine ' -- the fault: an enemy, as it w
 tell bot:friend ally DC584
 wait 2
 dev peace hostile 000DC584 14
-expect reply '^hostile=0 mayAttack=0 by=no ' -- known for the friend's: none
+expect reply '^hostile=0 mayAttack=0 by=no .* aTargets=(?![^ ]*(00000014|$FOL))' -- known for the friend's: none
 dev peace hostile 000DC584 $FOL
 expect reply '^hostile=0 mayAttack=0 by=no '
 tell bot:friend fell DC584
