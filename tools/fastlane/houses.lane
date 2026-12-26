@@ -99,10 +99,9 @@ expect reply ' closed=0001F86F .* heldByAny=000F3922 ' -- happened: our game hea
 place 14 -241 -166 319 157 -- scene: our player before it
 aim 000F3922 10
 press 000F3922 pad button a
-wait 1
-dev boxes -- which menus are open, if the check below fails
-wait 1
-dev boxes
+wait until game 'Houses: the chest 000F3922 of a house closed to our player is used for them .a quest needs it.: the game opens it' 5 -- happened: the press came
+wait until game 'Houses: the menu of 000F3922 is up, its house closed to our player, for a quest needs it' 10 -- check: it opens, once the lid is up
+wait 2
 dev loot
 expect reply ' menu=000F3922 ' -- check: that one opens
 dev pad button b
