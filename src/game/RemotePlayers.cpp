@@ -2231,12 +2231,14 @@ namespace RemotePlayers
 			const auto form = RE::TESForm::LookupByID(a_body.id);
 			const auto actor = form ? form->As<RE::Actor>() : nullptr;
 			const auto changes = RE::BGSSaveLoadGame::GetSingleton();
+			const auto cell = actor ? actor->GetParentCell() : nullptr;
 			return Retire::Lost::Judge({
 				.form = form != nullptr,
 				.idInUse = changes && changes->IsFormIDInUse(a_body.id),
 				.ours = actor && IsBodyBase(actor->GetObjectReference(), a_body.base),
 				.held = actor && (IsCurrentStandIn(actor) || actor->IsDeleted() || InGraveyard(a_body.id)),
-				.here = actor && actor->IsHandleValid() && actor->GetParentCell(),
+				.here = actor && actor->IsHandleValid() && cell,
+				.cellLoading = cell && !cell->IsAttached(),
 			});
 		}
 
@@ -3809,7 +3811,8 @@ namespace RemotePlayers
 	void AfterLoad()
 	{
 		std::size_t named = 0;
-		for (const auto& taken : namedByLoad) {
+		// Backwards: the save names those put by the newest first, and past Lost::MOST the first remembered is the one forgotten.
+		for (const auto& taken : std::views::reverse(namedByLoad)) {
 			// Only an actor of the base it was placed from (a record of version 1: any preset base): the save's form ids
 			// are its own, and one this game placed holds the id it was saved with.
 			const auto actor = RE::TESForm::LookupByID<RE::Actor>(taken.id);

@@ -3,6 +3,8 @@
 #include "game/CopyBack.h"
 #include "game/Retire.h"
 
+#include <ranges>
+
 // A copy of a friend's spawn that the game put by with its cell, and makes again with it (src/game/CopyBack.h).
 
 using CopyBack::HowItWent;
@@ -55,10 +57,40 @@ TEST("copy back: an id put by is nobody else's until it is back, or the game let
 	CHECK(lost.Returned(look).empty());
 	CHECK(lost.Has(0xFF001035));  // made again and in no cell yet: not looked at as ours
 	now.here = true;
+	now.cellLoading = true;  // the game goes through that cell's list still
+	CHECK(lost.Returned(look).empty());
+	CHECK(lost.Has(0xFF001035));
+	now.cellLoading = false;
 	CHECK(lost.Returned(look).size() == 1);
 	CHECK(!lost.Has(0xFF001035));
 	lost.Add(0xFF001035, 0x00068D6E);
 	now = { .form = true, .idInUse = true, .here = true };  // of another base: another thing's id now
 	CHECK(lost.Returned(look).empty());
 	CHECK(!lost.Has(0xFF001035));
+}
+
+TEST("copy back: no new copy is placed while the old one's cell is being loaded, and not for long")
+{
+	using namespace std::chrono_literals;
+	CHECK(!CopyBack::Awaited(std::nullopt));  // it is not made again, or nobody's
+	CHECK(CopyBack::Awaited(0ms));
+	CHECK(CopyBack::Awaited(CopyBack::COMES_WITHIN - 1ms));
+	CHECK(!CopyBack::Awaited(CopyBack::COMES_WITHIN));  // its cell stays in memory, unattached
+}
+
+TEST("copy back: a load that remembers more than there is room for forgets the oldest, not the newest")
+{
+	Retire::Lost put{ 1000 };
+	for (std::uint32_t id = 1; id <= 1000; ++id) {
+		put.Add(id, 7);
+	}
+	std::vector<Retire::Lost::Body> saved;
+	REQUIRE(Retire::NameWithLost(saved, put.All()) == 0);
+	Retire::Lost lost;
+	for (const auto& one : std::views::reverse(saved)) {  // as RemotePlayers::AfterLoad does
+		lost.Add(one.id, one.base);
+	}
+	CHECK(lost.All().size() == Retire::Lost::MOST);
+	CHECK(lost.Has(1000));
+	CHECK(!lost.Has(1));
 }

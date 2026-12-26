@@ -234,6 +234,9 @@ namespace Retire
 			bool ours = false;     // it names an actor of the base ours had
 			bool held = false;     // and it is one we hold, or one already on its way out
 			bool here = false;     // with a handle and a cell: it stands in the world
+			// That cell is not attached: the game may still be making it (its data read +2C5490, its 3D built +2BD4B0, attaching
+			// +2BCEF0, until +1AB080), and goes through its list as it does. Nothing of ours is taken from that list meanwhile.
+			bool cellLoading = false;
 		};
 
 		// A run-time id the game let go of altogether may be given to a new actor (+1BD9F0 lowers the next one to give), but
@@ -248,7 +251,7 @@ namespace Retire
 			if (!a_facts.ours || a_facts.held) {
 				return Look::kNotOurs;
 			}
-			return a_facts.here ? Look::kBack : Look::kAway;
+			return a_facts.here && !a_facts.cellLoading ? Look::kBack : Look::kAway;
 		}
 
 		// a_look: what each one is now. Those back are taken off the list and given.

@@ -171,6 +171,8 @@ namespace NpcSync
 			RE::FormID            placedBase = 0;  // the base of the actor we placed, as the game made it
 			Clock::time_point     placeAfter{};
 			RE::FormID            leftId = 0;  // the copy that left with its cell while it showed this NPC (CopyBack.h); 0: none, or another shows it since
+			std::optional<Clock::time_point> comesSince;  // since when that one is made again, its cell still loading (CopyBack::Awaited)
+			bool                  cellOwed = false;  // placed far off, and could not be moved into the cell under it yet (CellKeep::Keep)
 			bool                  takenUp = false;  // the actor came back so, and its runner's states have not moved it yet (NpcRules::SpawnLeaves)
 			// a body owed: taken out for a save (BeforeSave), or left behind by our player
 			// (NpcRules::OwesBody). Placed again where it lay (NpcRules::PlacesBody). Its runner sends no states of a body, so it is
@@ -183,6 +185,7 @@ namespace NpcSync
 			void NoBody()
 			{
 				leftId = 0;
+				comesSince.reset();
 				bodyAt.reset();
 				bodyLies.reset();
 				bodyBack = false;
@@ -1297,6 +1300,7 @@ namespace NpcSync
 				} else {
 					RemotePlayers::PutBy(a_copy.actorId, a_copy.placedBase, bare);
 					a_copy.leftId = a_copy.actorId;
+					a_copy.comesSince.reset();
 					logs::info("NPCs: the copy {:08X} of {} left with its cell ({}): taken up again or out if it comes back", a_copy.actorId, KeyText(a_key), a_why);
 				}
 			}
@@ -3097,6 +3101,12 @@ namespace NpcSync
 						const auto told = health.find(key);
 						const bool want = horseIs == HorseRules::CopyIs::kShown && NpcRules::PlacesLiving(mode == NpcRules::Mode::kMirror && copy.base != 0, copy.bodyAt.has_value(), told != health.end() && told->second.RunnerDead());
 						const bool body = actor && actor->IsDead() && theirMade.contains(key);
+						if (copy.leftId == 0 || !RemotePlayers::IsPutBy(copy.leftId) || !RE::TESForm::LookupByID(copy.leftId)) {
+							copy.comesSince.reset();
+						} else if (!copy.comesSince) {
+							copy.comesSince = a_now;
+						}
+						const bool comes = CopyBack::Awaited(copy.comesSince ? std::optional{ a_now - *copy.comesSince } : std::nullopt);
 						if (want) {
 							copy.bodyAt.reset();
 						}
@@ -3123,7 +3133,7 @@ namespace NpcSync
 								logs::info("NPCs: {:08X}, run by player {} {:.0f} u from us, is not shown here: {}", key.id, owner->second, fromUs.value_or(0.0f), why);
 							}
 							copy.saidWhyNone = std::move(why);
-						} else if (want && !actor && a_now >= copy.placeAfter && (!NpcRules::OfLoadOrder(key) || (scriptsHooked && OverLoadedCell(sample->state)))) {
+						} else if (want && !actor && !comes && a_now >= copy.placeAfter && (!NpcRules::OfLoadOrder(key) || (scriptsHooked && OverLoadedCell(sample->state)))) {
 							work.push_back({ .key = key, .place = true, .base = copy.base, .at = sample->state });
 						}
 						const bool placed = !work.empty() && work.back().place && work.back().key == key;
@@ -3166,6 +3176,12 @@ namespace NpcSync
 					// Moved by its position alone, as a stand-in is: kept in the cell under it, or the cell it was in is let
 					// go under it as the group walks on (a friend's follower, the horse a stand-in rides).
 					if (mirror && a_now >= copy.nextCellCheck) {
+						copy.nextCellCheck = a_now + SpaceRules::CELL_CHECK_EVERY;
+						work.push_back({ .key = key, .recell = true });
+					}
+					// Placed far off by the snap below, and not in the cell under it yet: asked again while it is far.
+					copy.cellOwed = copy.cellOwed && actor && mode == NpcRules::Mode::kFar;
+					if (copy.cellOwed && a_now >= copy.nextCellCheck) {
 						copy.nextCellCheck = a_now + SpaceRules::CELL_CHECK_EVERY;
 						work.push_back({ .key = key, .recell = true });
 					}
@@ -3236,7 +3252,7 @@ namespace NpcSync
 					if (actor && bare && !kept) {
 						std::scoped_lock l{ copyLock };
 						const bool       empty = actor->IsDeleted();
-						RemotePlayers::TakeOut(actor, a_now);
+						RemotePlayers::TakeOut(actor, a_now, bare);
 						if (empty) {
 							// Its base's leveled list gave nobody: made deleted (+1DCBA0), and no event is sent for such a one (+2E7400).
 							logs::warn("NPCs: the game made nobody for {} (base {:08X})", KeyText(job.key), job.base);
@@ -3261,7 +3277,7 @@ namespace NpcSync
 						continue;
 					}
 					if (it == copies.end() || it->second.actorId != 0) {
-						RemotePlayers::TakeOut(actor, a_now);  // no longer wanted, or shown already
+						RemotePlayers::TakeOut(actor, a_now, bare);  // no longer wanted, or shown already
 						continue;
 					}
 					auto& copy = it->second;
@@ -3310,7 +3326,13 @@ namespace NpcSync
 						ActorEngine::NotePlaced(actor.get());
 						actor->SetHeading(job.at.heading);
 						++counts.farSnaps;
-						CellKeep::Keep(actor.get());
+						bool waits = false;
+						CellKeep::Keep(actor.get(), &waits);
+						std::scoped_lock l{ copyLock };
+						if (const auto it = copies.find(job.key); it != copies.end()) {
+							it->second.cellOwed = waits;
+							it->second.nextCellCheck = a_now + SpaceRules::CELL_CHECK_EVERY;
+						}
 					}
 					continue;
 				}
@@ -3318,11 +3340,19 @@ namespace NpcSync
 					RE::NiPointer<RE::Actor> actor;
 					{
 						std::scoped_lock l{ copyLock };
-						if (const auto it = copies.find(job.key); it != copies.end() && it->second.mirror && it->second.actorId != 0) {
+						if (const auto it = copies.find(job.key); it != copies.end() && (it->second.mirror || it->second.cellOwed) && it->second.actorId != 0) {
 							actor = it->second.handle.get();
 						}
 					}
-					if (const auto moved = actor ? CellKeep::Keep(actor.get()) : std::nullopt) {
+					bool       waits = false;
+					const auto moved = actor ? CellKeep::Keep(actor.get(), &waits) : std::nullopt;
+					{
+						std::scoped_lock l{ copyLock };
+						if (const auto it = copies.find(job.key); it != copies.end()) {
+							it->second.cellOwed = it->second.cellOwed && waits;
+						}
+					}
+					if (moved) {
 						++(moved->mount ? counts.recelledMounts : counts.recelled);
 						logs::info("NPCs: copy {:08X} of {:08X}{} moved from cell {:08X} into {:08X}, the one under it", actor->GetFormID(), job.key.id,
 							moved->mount ? std::format(" (its mount {:08X})", moved->actor) : "", moved->from, moved->to);

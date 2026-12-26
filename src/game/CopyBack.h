@@ -1,6 +1,7 @@
 #pragma once
 
-#include <cstdint>
+#include <chrono>
+#include <optional>
 
 // A copy of a friend's spawn that our game put by with its cell (docs/DESIGN.md, "NPCs"). As our player travels far, the unload
 // (+2DC620; SE +282280) takes every actor made at run time that is not persistent, whoever made it: its handle and its id go at
@@ -26,6 +27,12 @@ namespace CopyBack
 	{
 		return a_id.form ? (a_id.deleted ? Went::kEnded : Went::kWithCell) : a_id.held ? Went::kWithCell : Went::kEnded;
 	}
+
+	// Whether no new copy is placed yet for a spawn whose old one is made again already, in a cell the game is still loading: it is
+	// taken up in a moment (WhatThen). a_since: how long it has been seen so (none: it is not). Not for long: the friend's NPC may
+	// have gone on to our player, and the old copy's cell stay in memory without being attached.
+	inline constexpr auto COMES_WITHIN = std::chrono::seconds(2);
+	[[nodiscard]] constexpr bool Awaited(std::optional<std::chrono::steady_clock::duration> a_since) { return a_since && *a_since < COMES_WITHIN; }
 
 	enum class Then
 	{

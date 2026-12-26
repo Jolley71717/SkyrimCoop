@@ -283,6 +283,13 @@ TEST("copy back wiring: a copy gone with its cell is put by, never scanned as ou
 	CHECK(away.find("constboolbare=") < away.find("a_copy.asBody=false;"));
 	CHECK(away.contains("RemotePlayers::TakeOut(actor.get(),a_copy.placedAt,bare);"));
 	CHECK(npcs.contains("copy.takenUp = copy.takenUp && !mirror;"));
+	CHECK(npcs.contains("want && !actor && !comes && a_now >= copy.placeAfter"));
+	CHECK(npcs.contains("RemotePlayers::TakeOut(actor, a_now, bare);"));
+	CHECK(!npcs.contains("RemotePlayers::TakeOut(actor, a_now);"));  // one just placed: it says whether with scripts
+	// A far one placed at its runner's is moved into the cell under it as soon as that may be, not asked once.
+	CHECK(npcs.contains("it->second.cellOwed = waits;"));
+	CHECK(npcs.contains("if (copy.cellOwed && a_now >= copy.nextCellCheck) {"));
+	CHECK(npcs.contains("(it->second.mirror || it->second.cellOwed)"));
 	CHECK(npcs.contains("copy.bodyBack, copy.takenUp))"));
 	CHECK(Body(npcs, "void Scan(").contains("||RemotePlayers::IsPutBy(id)){continue;"));
 	CHECK(Body(npcs, "void NoBody(").contains("leftId=0;"));  // its key another NPC's, or another world
@@ -299,6 +306,8 @@ TEST("copy back wiring: a copy gone with its cell is put by, never scanned as ou
 	}
 	const auto players = read("RemotePlayers.cpp");
 	const auto back = Body(players, "void SendOutReturned(");
+	CHECK(Body(players, "Retire::Lost::Look LookAtLost(").contains(".cellLoading=cell&&!cell->IsAttached(),"));
+	CHECK(Body(players, "void AfterLoad(").contains(":std::views::reverse(namedByLoad)){"));
 	// Nothing is looked at during a load.
 	CHECK(back.starts_with("{if(!LocalPlayer::InWorld()){return;}"));
 	CHECK(back.contains("NoteBare();"));
@@ -309,9 +318,10 @@ TEST("copy back wiring: a copy gone with its cell is put by, never scanned as ou
 	CHECK(Body(players, "void Remember(").contains("if(constautodropped=lost.Add(a_id,a_base,a_bare)){logs::warn("));
 	CHECK(Body(players, "void BeforeSave(").contains("Retire::NameWithLost(takenForSave,lost.All())"));
 	const auto recell = Body(read("CellKeep.cpp"), "std::optional<Moved> Recell(");
-	const auto settled = recell.find("if(!CellRules::MayMove(parent->IsAttached(),CellLists::AttachedTicks(parent),CellLists::AttachedTicks(under))){returnstd::nullopt;}");
+	const auto settled = recell.find("if(!CellRules::MayMove(parent->IsAttached(),CellLists::AttachedTicks(parent),CellLists::AttachedTicks(under))){");
 	REQUIRE(settled != std::string::npos);
 	CHECK(recell.contains("MoveInto("));
+	CHECK(recell.contains("*a_waits=true;"));
 	CHECK(settled < recell.find("MoveInto("));
 	const auto asked = back.find("if(NpcSync::TakeUp(actor)){continue;}");
 	REQUIRE(asked != std::string::npos);

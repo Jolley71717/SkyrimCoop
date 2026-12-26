@@ -21,7 +21,7 @@ namespace CellKeep
 			func(a_ref, RE::ObjectRefHandle{}, a_cell, a_world, a_position, a_angle);
 		}
 
-		std::optional<Moved> Recell(RE::Actor* a_actor)
+		std::optional<Moved> Recell(RE::Actor* a_actor, bool* a_waits)
 		{
 			const auto parent = a_actor->GetParentCell();
 			const auto tes = RE::TES::GetSingleton();
@@ -30,11 +30,15 @@ namespace CellKeep
 			}
 			const auto at = a_actor->GetPosition();
 			const auto under = parent->IsInteriorCell() ? nullptr : tes->GetCell(at);
-			if (!SpaceRules::Recell(parent->IsInteriorCell(), parent->GetFormID(), under ? under->GetFormID() : 0, under && under->IsAttached())) {
-				return std::nullopt;
+			if (!SpaceRules::Recell(parent->IsInteriorCell(), parent->GetFormID(), under ? under->GetFormID() : 0, true)) {
+				return std::nullopt;  // in the right one, or none is under it
 			}
+			// (one that is not attached has no ticks)
 			if (!CellRules::MayMove(parent->IsAttached(), CellLists::AttachedTicks(parent), CellLists::AttachedTicks(under))) {
-				return std::nullopt;  // the caller asks again in a moment
+				if (a_waits) {
+					*a_waits = true;
+				}
+				return std::nullopt;
 			}
 			CellLists::Note(a_actor, parent);  // should the move leave it in the old one's list
 			MoveInto(a_actor, under, a_actor->GetWorldspace(), at, a_actor->GetAngle());
@@ -43,8 +47,11 @@ namespace CellKeep
 		}
 	}
 
-	std::optional<Moved> Keep(RE::Actor* a_actor)
+	std::optional<Moved> Keep(RE::Actor* a_actor, bool* a_waits)
 	{
+		if (a_waits) {
+			*a_waits = false;
+		}
 		if (!a_actor) {
 			return std::nullopt;
 		}
@@ -53,12 +60,12 @@ namespace CellKeep
 		const bool               hasMount = seated && a_actor->GetMount(mount) && mount;
 		switch (SpaceRules::Whom(seated, hasMount, Furniture::Held(a_actor), Pairs::Held(a_actor) || Knocks::Held(a_actor))) {
 		case SpaceRules::Mover::kSelf:
-			return Recell(a_actor);
+			return Recell(a_actor, a_waits);
 		case SpaceRules::Mover::kMount:
 			if (Furniture::Held(mount.get()) || Pairs::Held(mount.get()) || Knocks::Held(mount.get())) {
 				return std::nullopt;
 			}
-			if (auto moved = Recell(mount.get())) {
+			if (auto moved = Recell(mount.get(), a_waits)) {
 				moved->mount = true;
 				return moved;
 			}
