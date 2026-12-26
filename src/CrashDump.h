@@ -23,9 +23,12 @@
 // held: it stays in its folder on this PC, and no bug report takes it (ReportBundle.h never takes a .dmp).
 //
 // The crashing thread only wakes a thread made beforehand and waits. That one takes a snapshot of the process and writes
-// the dump from it, so no thread of the game is stopped with a lock the writer needs; without a snapshot (too little
-// memory left) it writes from the process itself. The crashing thread may itself hold such a lock (a fault inside the
-// heap): then the wait ends after MOST_WAIT and the crash goes on without a dump. The report is written before any of it.
+// the dump from it, so no thread of the game is stopped with a lock the writer needs. Without a snapshot (too little memory
+// left) a crash's dump is written from the process itself, whose other threads Windows stops for it: one of them, or the
+// crashing one, may hold a lock the writer needs (a fault inside the heap). Then the wait ends after MOST_WAIT and the crash
+// goes on without a dump. The report is written before any of it.
+// A dump asked for by a game that goes on (Ask) is written from a snapshot or not at all: that stop could be for good. Who
+// asked is told on a thread of its own, as telling may wait for a lock (the log's) that a crashing thread holds.
 namespace CrashDump
 {
 	inline constexpr std::string_view FILE_PREFIX = "SkyrimCoop-dump-";
@@ -54,8 +57,10 @@ namespace CrashDump
 	{
 	public:
 		// At start-up: the folder (made here), Windows' dump writer and the thread. False: no dump will be written.
-		bool Prepare(const std::filesystem::path& a_folder)
+		// a_capture: Windows' own but in a test.
+		bool Prepare(const std::filesystem::path& a_folder, decltype(&PssCaptureSnapshot) a_capture = &PssCaptureSnapshot)
 		{
+			capture = a_capture;
 			std::error_code ec;
 			std::filesystem::create_directories(a_folder, ec);
 			const auto library = LoadLibraryExW(L"dbghelp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -69,11 +74,18 @@ namespace CrashDump
 			answered = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 			idle = CreateEventW(nullptr, FALSE, TRUE, nullptr);
 			taken = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-			const auto thread = asked && answered && idle && taken ? CreateThread(nullptr, 0, &Run, this, 0, &writer) : nullptr;
-			if (!thread) {
+			toTell = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+			allTold = CreateEventW(nullptr, FALSE, TRUE, nullptr);
+			if (!asked || !answered || !idle || !taken || !toTell || !allTold) {
 				return false;
 			}
-			CloseHandle(thread);
+			for (const auto run : { &Tell, &Run }) {
+				const auto thread = CreateThread(nullptr, 0, run, this, 0, &writer);  // of the two, Run's is kept
+				if (!thread) {
+					return false;
+				}
+				CloseHandle(thread);
+			}
 			Prune(KEEP);
 			ready = true;
 			return true;
@@ -106,11 +118,16 @@ namespace CrashDump
 
 		using Told = void (*)(Done a_done, std::string_view a_name, DWORD a_error);
 
-		// A dump of the game as it is here, which then goes on: returns once the snapshot is taken, and a_told is called on the
-		// writer's own thread when the file is there. False: none is written (not ready, or one is being written).
+		// A dump of the game as it is here, which then goes on: returns once the snapshot is taken, and a_told is called on a
+		// thread of its own when the file is there or none came of it. False: none is written (not ready, or one is being written
+		// or told of).
 		bool Ask(DWORD a_code, Told a_told)
 		{
 			if (!ready || GetCurrentThreadId() == writer || WaitForSingleObject(idle, 0) != WAIT_OBJECT_0) {
+				return false;
+			}
+			if (WaitForSingleObject(allTold, 0) != WAIT_OBJECT_0) {
+				SetEvent(idle);
 				return false;
 			}
 			RtlCaptureContext(&context);
@@ -139,13 +156,24 @@ namespace CrashDump
 					self.error = GetExceptionCode();
 				}
 				SetEvent(self.taken);  // also where no snapshot came of it
-				if (const auto tell = self.told) {
-					tell(self.done, self.name.View(), self.error);
-					SetEvent(self.idle);
+				if (self.told) {
+					self.outcome = { self.told, self.done, self.error, self.name };
+					SetEvent(self.idle);  // a crash from here on gets its dump, whatever the telling waits for
+					SetEvent(self.toTell);
 				} else {
 					SetEvent(self.answered);
 				}
 			}
+		}
+
+		static DWORD WINAPI Tell(LPVOID a_this)
+		{
+			auto& self = *static_cast<Writer*>(a_this);
+			while (WaitForSingleObject(self.toTell, INFINITE) == WAIT_OBJECT_0) {
+				self.outcome.tell(self.outcome.done, self.outcome.name.View(), self.outcome.error);
+				SetEvent(self.allTold);
+			}
+			return 0;
 		}
 
 		static BOOL CALLBACK OfSnapshot(PVOID, const PMINIDUMP_CALLBACK_INPUT a_input, PMINIDUMP_CALLBACK_OUTPUT a_output)
@@ -188,17 +216,19 @@ namespace CrashDump
 			}
 			HPSS       snapshot = nullptr;
 			const auto flags = PSS_CAPTURE_VA_CLONE | PSS_CAPTURE_HANDLES | PSS_CAPTURE_HANDLE_BASIC_INFORMATION | PSS_CAPTURE_THREADS | PSS_CAPTURE_THREAD_CONTEXT |
-			                   PSS_CREATE_BREAKAWAY_OPTIONAL | PSS_CREATE_USE_VM_ALLOCATIONS | PSS_CREATE_RELEASE_SECTION;
-			const bool snapped = PssCaptureSnapshot(GetCurrentProcess(), static_cast<PSS_CAPTURE_FLAGS>(flags), CONTEXT_ALL, &snapshot) == ERROR_SUCCESS;
+			                   PSS_CREATE_USE_VM_ALLOCATIONS | PSS_CREATE_RELEASE_SECTION;  // BREAKAWAY_OPTIONAL without BREAKAWAY: error 87
+			error = capture(GetCurrentProcess(), static_cast<PSS_CAPTURE_FLAGS>(flags), CONTEXT_ALL, &snapshot);
+			const bool snapped = error == ERROR_SUCCESS;
 			if (snapped) {
 				SetEvent(taken);
 			}
 			MINIDUMP_CALLBACK_INFORMATION callback{ .CallbackRoutine = &OfSnapshot };
 			auto written = snapped && write(static_cast<HANDLE>(snapshot), GetCurrentProcessId(), out, type, &exception, nullptr, &callback);
 			if (snapped) {
+				error = written ? 0 : GetLastError();
 				PssFreeSnapshot(GetCurrentProcess(), snapshot);
 			}
-			if (!written) {
+			if (!written && !told) {
 				SetFilePointer(out, 0, nullptr, FILE_BEGIN);
 				SetEndOfFile(out);
 				written = write(GetCurrentProcess(), GetCurrentProcessId(), out, type, &exception, nullptr, nullptr);
@@ -241,6 +271,8 @@ namespace CrashDump
 		HANDLE                           asked = nullptr;
 		HANDLE                           answered = nullptr;
 		HANDLE                           idle = nullptr;   // set while no dump is asked for or being written
+		HANDLE                           toTell = nullptr;   // outcome is there
+		HANDLE                           allTold = nullptr;  // set while nobody is being told
 		HANDLE                           taken = nullptr;  // the snapshot of one asked for
 		Told                             told = nullptr;   // of one asked for; null: a crash waits for it
 		CONTEXT                          context{};
@@ -252,5 +284,13 @@ namespace CrashDump
 		Done                             done = Done::kNot;
 		DWORD                            error = 0;
 		CrashReport::Text<96>            name;
+		decltype(&PssCaptureSnapshot)    capture = nullptr;
+		struct Outcome
+		{
+			Told                  tell = nullptr;
+			Done                  done = Done::kNot;
+			DWORD                 error = 0;
+			CrashReport::Text<96> name;
+		} outcome;  // the last asked for, for Tell
 	};
 }

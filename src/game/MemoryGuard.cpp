@@ -392,7 +392,10 @@ namespace MemoryGuard
 		constexpr std::array<std::uint8_t, 5>                           REF_LISTED{ 0x48, 0x89, 0x5C, 0x24, 0x10 };
 
 		// The functions' tables and code as they were read; a_table is +1A22910. Empty: they are.
-		std::string Differs(std::uintptr_t a_table)
+		// The memory manager asks this whose a block is, not by the table (+CDDB50, +CDE4A0, +CDE6A0): cmp rdx, [rcx+1238h].
+		constexpr std::array<std::uint8_t, 7> MINE{ 0x48, 0x3B, 0x91, 0x38, 0x12, 0x00, 0x00 };
+
+		std::string Differs(std::uintptr_t a_table, Mode a_mode)
 		{
 			const auto image = REL::Module::get().base();
 			const auto slot = [&](std::size_t a_index) { return reinterpret_cast<const std::uintptr_t*>(a_table)[a_index]; };
@@ -408,6 +411,9 @@ namespace MemoryGuard
 			constexpr std::array<std::uint8_t, 3>  PLAIN{ 0x45, 0x33, 0xC9 };
 			if (!Starts(image + 0xCEA730, ALLOC) || !Starts(slot(5), FREE) || !Starts(slot(4), GROW) || !Starts(slot(6), PLAIN)) {
 				return "the pool's functions do not start as they should (changed by another plugin?)";
+			}
+			if (a_mode == Mode::kPage && !Starts(image + 0xCEA520, MINE)) {
+				return "the pool's look whether a block is its own does not start as it should (changed by another plugin?)";
 			}
 			for (const auto& [index, offset] : HEAP_SLOTS) {
 				if (reinterpret_cast<const std::uintptr_t*>(image + HEAP_TABLE)[index] != image + offset) {
@@ -432,7 +438,7 @@ namespace MemoryGuard
 				return "it is for 1.7.104 only";
 			}
 			const auto table = REL::Module::get().base() + 0x1A22910;
-			if (auto why = Differs(table); !why.empty()) {
+			if (auto why = Differs(table, a_mode); !why.empty()) {
 				return why;
 			}
 			if (!guard.Start(a_mode, a_pageSize, &OnFound, mainThread)) {
@@ -444,6 +450,10 @@ namespace MemoryGuard
 			refs.Start(&OnReference, &CellHolds, depot, &Now);
 			const auto image = REL::Module::get().base();
 			// The ends before the making: one made through the watch always meets its end there.
+			// First, so that nothing else is in if this fails: alone it only passes on what it is asked.
+			if (a_mode == Mode::kPage && !EntryHook::Hook<MineFn>(image + 0xCEA520, MINE, &MineEntry, originalMine, "Memory guard", "pool's look whether a block is its own", "the memory guard stays out")) {
+				return "the pool's look whether a block is its own could not be hooked";
+			}
 			constexpr std::string_view WHO = "Memory guard", LOST = "references are not watched";
 			if (!EntryHook::Hook<EndedFn>(image + 0x2DD6E0, REF_ENDED, &EndedAny, originalEnded, WHO, "end of a reference", LOST) ||
 				!EntryHook::Hook<DeletedFn>(image + 0x2F90E0, REF_ENDED, &EndedPlain, originalDeleted, WHO, "end of a plain reference", LOST) ||
@@ -465,12 +475,6 @@ namespace MemoryGuard
 			originalPlain = reinterpret_cast<PoolGuard::AllocFn>(slot(6));
 			if (a_mode == Mode::kPage) {
 				originalSize = reinterpret_cast<SizeFn>(slot(1));
-				// The memory manager asks this whose a block is, not by the table (+CDDB50, +CDE4A0, +CDE6A0): cmp rdx, [rcx+1238h].
-				constexpr std::array<std::uint8_t, 7> MINE{ 0x48, 0x3B, 0x91, 0x38, 0x12, 0x00, 0x00 };
-				if (!EntryHook::Hook<MineFn>(REL::Module::get().base() + 0xCEA520, MINE, &MineEntry, originalMine, "Memory guard", "pool's look whether a block is its own",
-						"no block gets a page of its own")) {
-					return "the pool's look whether a block is its own does not start as it should";
-				}
 				Swap(table, 1, reinterpret_cast<std::uintptr_t>(&Size));
 				Swap(table, 3, reinterpret_cast<std::uintptr_t>(&MineEntry));
 			}

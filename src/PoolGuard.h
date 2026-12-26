@@ -325,7 +325,8 @@ namespace PoolGuard
 				pages = (std::max)(segments, std::uintptr_t{ 1 }) * (PoolRules::SEGMENT / PoolRules::PAGE);
 				records = base ? static_cast<std::uint8_t*>(VirtualAlloc(nullptr, pages * RECORDS, MEM_RESERVE, PAGE_READWRITE)) : nullptr;
 				ready = records ? static_cast<std::atomic<std::uint8_t>*>(VirtualAlloc(nullptr, pages, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) : nullptr;
-				if (ready) {
+				cuts = ready ? static_cast<std::atomic<std::uint32_t>*>(VirtualAlloc(nullptr, pages * sizeof(*cuts), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)) : nullptr;
+				if (cuts) {
 					pool.store(a_pool, std::memory_order_release);
 				} else {
 					failed = true;
@@ -346,6 +347,17 @@ namespace PoolGuard
 		}
 
 		static const PoolRules::PageHeader& HeaderAt(const PoolRules::Place& a_place) { return *reinterpret_cast<const PoolRules::PageHeader*>(a_place.header); }
+
+		// Which cut of its page a block of a_size is in. The caller has such a block, so the page cannot be cut anew meanwhile.
+		std::uint8_t CutOf(std::uint32_t a_page, std::uint16_t a_size)
+		{
+			auto seen = cuts[a_page].load(std::memory_order_relaxed);
+			auto now = PoolRules::CutAfter(seen, a_size);
+			while (now != seen && !cuts[a_page].compare_exchange_weak(seen, now, std::memory_order_relaxed)) {
+				now = PoolRules::CutAfter(seen, a_size);
+			}
+			return static_cast<std::uint8_t>(now >> 16);
+		}
 
 		// The record of a page's block, its memory taken from Windows as the page is first seen. The smallest blocks need ten
 		// of Windows' pages for a page's records, blocks of 176 bytes one: taken by eighths of the most.
@@ -426,6 +438,7 @@ namespace PoolGuard
 			if (PoolRules::JudgeAddress(header, place->inPage) != Finding::kNone) {
 				return Say(Finding::kListBroken, About(address).value_or(Seen{ .block = address }), a_from);
 			}
+			const auto cut = CutOf(place->page, header.size);
 			const auto record = RecordAt(*place, place->inPage / header.size, true);
 			if (!record) {
 				return;
@@ -433,7 +446,7 @@ namespace PoolGuard
 			const auto state = record->state.load(std::memory_order_acquire);
 			if (const auto what = PoolRules::JudgeGiven(state, record->size, header.size); what != Finding::kNone) {
 				Say(what, Look(*record, address, address), a_from);
-			} else if (state == State::kFreed && record->size == header.size && record->checked) {
+			} else if (state == State::kFreed && record->size == header.size && record->checked == cut) {
 				const auto now = PoolRules::Sum(a_block, header.size);
 				if (now != 0 && now != record->sum) {
 					Say(Finding::kWrittenAfterFree, Look(*record, address, address + 8), nullptr, 0, PoolRules::Word(a_block, 8));
@@ -571,7 +584,7 @@ namespace PoolGuard
 				Say(Finding::kWrittenAfterFree, Look(*record, address, address + *changed), nullptr, PoolRules::Word(was.data(), *changed), PoolRules::Word(is.data(), *changed), true);
 			}
 			record->sum = PoolRules::Sum(out, a_size);
-			record->checked = 1;
+			record->checked = CutOf(place->page, static_cast<std::uint16_t>(a_size));
 			record->state.store(State::kFreed, std::memory_order_release);
 			return out;
 		}
@@ -634,6 +647,7 @@ namespace PoolGuard
 		std::uintptr_t             pages = 0;
 		std::uint8_t*              records = nullptr;
 		std::atomic<std::uint8_t>* ready = nullptr;  // for each page, the eighths of its records that are there
+		std::atomic<std::uint32_t>* cuts = nullptr;  // for each page, PoolRules::CutAfter's
 		Hold*                      holds = nullptr;
 		std::uintptr_t             blockPages = 0;
 		Record*                    pageRecords = nullptr;

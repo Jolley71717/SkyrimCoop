@@ -200,7 +200,7 @@ A second free goes no further, which heals the game. Therefore every finding is 
 
 **At a crash** the report also says, for the address and each register that points into the pool, what is known of that block, and lists the mod's last actions (`src/ActionLog.h`: what was disabled, deleted, moved, given, equipped, used, killed or placed, by which thread and from which line; what happens many times a second in a ring of its own). Not in it: console commands, quest stages, and hooks that only change an answer. Then the game's memory is written to `SkyrimCoop-dumps` next to the log (`src/CrashDump.h`): by the mod itself, from a snapshot, with no setting of Windows; gigabytes; the newest three stay, and only where the disk keeps 10 GB free. A dump holds everything the game held. It stays on that PC: no bug report takes it.
 
-The first finding of a launch that was not planted asks for such a dump too, and the game goes on: it stands still only for the snapshot.
+The first finding of a launch that was not planted asks for such a dump too, and the game goes on: it stands still only for the snapshot. If Windows gives no snapshot, there is no dump, and the log says so: one written from the running game stops its other threads, and that could be for good.
 
 **Next:** the game's scrap heaps and its compacting store are not watched. Neither is 1.5.97, whose pool has not been read.
 

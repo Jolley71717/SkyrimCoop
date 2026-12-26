@@ -76,11 +76,19 @@ namespace PoolRules
 		kFreed,    // freed, and given back to the pool
 	};
 
+	// A page that is empty may be cut anew, for blocks of another size, and later for the first size again: what a block's sum was
+	// taken of is long written over then, by nobody's fault. A page's cuts are counted as its size is seen to change: the size in
+	// the low 16 bits, the count above, 1 to 255 and round again.
+	[[nodiscard]] constexpr std::uint32_t CutAfter(std::uint32_t a_seen, std::uint16_t a_size)
+	{
+		return (a_seen & 0xFFFF) == a_size ? a_seen : (a_seen >> 16) % 255 + 1 << 16 | a_size;
+	}
+
 	// What is known of one block. Stacks are numbers in the depot (StackDepot.h), times milliseconds since the guard went in.
 	struct Record
 	{
 		std::atomic<State> state{ State::kUnknown };
-		std::uint8_t       checked = 0;  // sum holds what the block held as it went back to the pool
+		std::uint8_t       checked = 0;  // sum holds what the block held as it went back to the pool, in this cut of its page (CutAfter); 0: it does not
 		std::uint16_t      size = 0;     // of the block, by its page
 		std::uint16_t      asked = 0;    // what its maker asked for
 		std::uint16_t      inSlot = 0;   // PoolGuard's block pages: where in its page it begins

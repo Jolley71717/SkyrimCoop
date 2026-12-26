@@ -191,14 +191,7 @@ namespace
 				if (number % 256 == PoolRules::PAGES) {
 					return Alloc(a_pool, a_size, a_align);
 				}
-				const auto start = self.base + number * PoolRules::PAGE;
-				page = &self.Header(number);
-				*page = { .blocks = static_cast<std::uint16_t>(PoolRules::PAGE / size), .size = size, .mark = PoolRules::IN_USE };
-				page->freeBlocks = page->blocks;
-				for (std::uint32_t i = 0; i < page->blocks; ++i) {
-					std::memcpy(start + i * size, &page->firstFree, 8);
-					page->firstFree = reinterpret_cast<std::uint64_t>(start + i * size);
-				}
+				page = self.Cut(number, size);
 			}
 			const auto block = reinterpret_cast<void*>(page->firstFree);
 			std::memcpy(&page->firstFree, block, 8);
@@ -218,9 +211,33 @@ namespace
 			*a_block = nullptr;
 		}
 
+		// The first page, all of it free, is cut anew for blocks of another size.
+		bool Recut(std::uint16_t a_size)
+		{
+			if (Header(0).freeBlocks != Header(0).blocks) {
+				return false;
+			}
+			current = {};
+			current[a_size / 8] = Cut(0, a_size);
+			return true;
+		}
+
 		static constexpr std::size_t ROOM = 64 * 1024 * 1024;
 
 	private:
+		PoolRules::PageHeader* Cut(std::uint32_t a_number, std::uint16_t a_size)
+		{
+			const auto start = base + a_number * PoolRules::PAGE;
+			const auto page = &Header(a_number);
+			*page = { .blocks = static_cast<std::uint16_t>(PoolRules::PAGE / a_size), .size = a_size, .mark = PoolRules::IN_USE };
+			page->freeBlocks = page->blocks;
+			for (std::uint32_t i = 0; i < page->blocks; ++i) {
+				std::memcpy(start + i * a_size, &page->firstFree, 8);
+				page->firstFree = reinterpret_cast<std::uint64_t>(start + i * a_size);
+			}
+			return page;
+		}
+
 		template <class T>
 		void Put(std::size_t a_at, T a_value)
 		{
@@ -412,6 +429,41 @@ TEST("memory guard: a write after the guard gave the block back is found when it
 	CHECK(found[0].is == 0x23900000004);
 	CHECK(By(found[0].seen.made, &Maker) == false);
 	CHECK(found[0].seen.freed.count != 0);
+}
+
+TEST("memory guard: a page cut for one size, for another and for the first again is nobody's write")
+{
+	Game       game{ Mode::kCopy };
+	const auto fill = [&](std::uint16_t a_size, int a_with) {
+		std::vector<void*> blocks;
+		for (std::uint32_t i = 0; i < PoolRules::PAGE / a_size; ++i) {
+			blocks.push_back(game.New(a_size));
+			std::memset(blocks.back(), a_with, a_size);
+		}
+		for (const auto block : blocks) {
+			game.Delete(block);
+		}
+		game.Flush();
+		return blocks;
+	};
+	const auto first = fill(176, 0x11);
+	REQUIRE(game.pool->Recut(512));  // 16 blocks: the page's other records stay as they were
+	fill(512, 0x22);
+	REQUIRE(game.pool->Recut(176));
+	const auto again = fill(176, 0x33);
+	CHECK(std::ranges::is_permutation(first, again));
+	CHECK(found.empty());
+
+	// In the cut it was freed in, a write is found as ever.
+	LateWrite(again[40]);
+	fill(176, 0x44);
+	REQUIRE(found.size() == 1);
+	CHECK(found[0].what == Finding::kWrittenAfterFree);
+	CHECK(found[0].seen.block == reinterpret_cast<std::uintptr_t>(again[40]));
+
+	CHECK(PoolRules::CutAfter(0, 176) == (1u << 16 | 176));
+	CHECK(PoolRules::CutAfter(1u << 16 | 176, 176) == (1u << 16 | 176));
+	CHECK(PoolRules::CutAfter(255u << 16 | 176, 64) == (1u << 16 | 64));  // 0 is no cut: it says there is no sum
 }
 
 TEST("memory guard: a wrong address goes no further, a block from before the guard is nobody's fault")
@@ -657,8 +709,65 @@ TEST("crash dump: it holds the memory, three are kept, a half-written one goes")
 	static std::atomic<int> told{ 0 };
 	REQUIRE(writer.Ask(0xE0534347, [](CrashDump::Done a_done, std::string_view, DWORD) { told = a_done == CrashDump::Done::kWhole || a_done == CrashDump::Done::kSmall ? 1 : 2; }));
 	const auto after = writer.Write(&info, name, error);
+	for (int i = 0; i < 500 && told == 0; ++i) {
+		Sleep(10);
+	}
 	CHECK(told == 1);
 	CHECK((after == CrashDump::Done::kWhole || after == CrashDump::Done::kSmall));
+	CHECK(fs::exists(folder / std::string{ name.View() }));
+
+	// Whoever is told may wait for a lock the crashing thread holds: the crash does not wait for them.
+	static const auto go = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+	static std::atomic<int> telling{ 0 };
+	Sleep(20);  // the last one's telling is over
+	REQUIRE(writer.Ask(0xE0534347, [](CrashDump::Done, std::string_view, DWORD) {
+		telling = 1;
+		WaitForSingleObject(go, 20'000);
+		telling = 2;
+	}));
+	for (int i = 0; i < 3000 && telling == 0; ++i) {
+		Sleep(10);
+	}
+	const auto meanwhile = writer.Write(&info, name, error);
+	CHECK(telling == 1);
+	CHECK((meanwhile == CrashDump::Done::kWhole || meanwhile == CrashDump::Done::kSmall));
+	CHECK(!writer.Ask(0xE0534347, [](CrashDump::Done, std::string_view, DWORD) {}));  // one at a time
+	SetEvent(go);
+	for (int i = 0; i < 500 && telling == 1; ++i) {
+		Sleep(10);
+	}
+	fs::remove_all(folder);
+}
+
+TEST("crash dump: with no snapshot a game that goes on gets none and is told; a crash gets one of the process itself")
+{
+	namespace fs = std::filesystem;
+	const auto folder = Test::TempPath("skyrimcoop-dump-none", "");
+	fs::remove_all(folder);
+	static CrashDump::Writer writer;
+	REQUIRE(writer.Prepare(folder, [](HANDLE, PSS_CAPTURE_FLAGS, DWORD, HPSS*) -> DWORD { return ERROR_NOT_ENOUGH_MEMORY; }));
+	static std::atomic<int>   told{ 0 };
+	static std::atomic<DWORD> why{ 0 };
+	REQUIRE(writer.Ask(0xE0534347, [](CrashDump::Done a_done, std::string_view, DWORD a_error) {
+		why = a_error;
+		told = a_done == CrashDump::Done::kNot ? 1 : 2;
+	}));
+	for (int i = 0; i < 3000 && told == 0; ++i) {
+		Sleep(10);
+	}
+	CHECK(told == 1);
+	CHECK(why == ERROR_NOT_ENOUGH_MEMORY);
+	CHECK(fs::is_empty(folder));
+
+	CONTEXT          context{};
+	EXCEPTION_RECORD record{ .ExceptionCode = 0xC0000005, .ExceptionAddress = reinterpret_cast<void*>(&Caught) };
+	RtlCaptureContext(&context);
+	EXCEPTION_POINTERS    info{ &record, &context };
+	CrashReport::Text<96> name;
+	DWORD                 error = 0;
+	const auto            done = writer.Write(&info, name, error);
+	CHECK((done == CrashDump::Done::kWhole || done == CrashDump::Done::kSmall));
+	CHECK(error == 0);
 	CHECK(fs::exists(folder / std::string{ name.View() }));
 	fs::remove_all(folder);
 }
